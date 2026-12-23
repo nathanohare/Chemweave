@@ -12,6 +12,7 @@
 // Structures can sit in items, as they can in a table's cells: see "Structures held in items".
 
 import { maxOf, minOf } from '../io/min-max';
+import { MAX_PLACE } from '../io/far-places';
 import { Doc, isDataFrame, type Arrow, type Contents, type Entity, type Frame, type MadeLabel, type ParaStyle, type Shape, type TextRun } from '../model';
 import { POINTS, selectionBox, type Measure, type Selection } from '../editor/arrange';
 import { plainMeasure } from '../chem/reaction';
@@ -932,8 +933,8 @@ function sliceItem(it: DiagramItem, words: string, fromEnd = false): DiagramItem
  * or by nothing, so "3:1 ratio" names no lane.
  */
 export function laneSplit(text: string): { lane: string; step: string } | null {
-  const m = /^\s*([^:\s][^:]{0,39}?)\s*:(?:\s+(.*?))?\s*$/s.exec(text);
-  return m ? { lane: m[1], step: m[2] ?? '' } : null;
+  const m = /^\s*([^:\s][^:]{0,39}?)\s*:(\s[^]*)?$/.exec(text);
+  return m ? { lane: m[1], step: (m[2] ?? '').trim() } : null;
 }
 
 /** A swimlane's lanes in the order they're first named, with the lines naming each, and its steps in the order written. */
@@ -1294,6 +1295,12 @@ export function diagramParts(d: DiagramData): { shapes: Omit<Shape, 'id'>[]; lin
   return { shapes, lines };
 }
 
+/** The text size, in points to the nearest half, a diagram's items get when none is set: the largest any of its shapes is written in. */
+export function diagramTextSize(d: DiagramData): number | undefined {
+  const got = diagramParts({ ...d, size: undefined }).shapes.flatMap((s) => (s.name?.startsWith('Item') ? (s.text?.runs ?? []).flatMap((r) => r.size ?? []) : []));
+  return got.length ? Math.round(2 * maxOf(got)) / 2 : undefined;
+}
+
 /** The width and height of what is drawn for a diagram (its frame's box). */
 function drawnSize(d: DiagramData): { w: number; h: number } {
   const b = laidBox(d, lay(d));
@@ -1449,6 +1456,9 @@ export function heldLane(s: Pick<Shape, 'name'>): number | null {
   const m = /^Lane (\d{1,5})$/.exec(s.name ?? '');
   return m ? Number(m[1]) : null;
 }
+
+/** The first line of a swimlane diagram's text that names lane `n` (from 1), or null: where its name is changed. */
+export const laneLine = (d: Pick<DiagramData, 'text'>, n: number): number | null => swimLanes(parseOutline(d.text, false)).lines[n - 1]?.[0]?.n ?? null;
 
 /** A shape's words, its paragraphs joined by line breaks. */
 const saidBy = (s: Pick<Shape, 'text'> | null | undefined): string => s?.text?.runs.map((r) => r.text).join('') ?? '';
@@ -1649,7 +1659,7 @@ export function refitDiagrams(doc: Doc, before: ReadonlyMap<string, Entity | nul
 // behaves the same.
 
 /** A selection of just these atoms (to measure a structure). */
-const justAtoms = (atoms: Set<number>): Selection => ({ atoms, bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
+const justAtoms = (atoms: Set<number>, brackets: Iterable<number> = []): Selection => ({ atoms, bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(brackets) });
 
 /** The middle of the box round a structure's atoms. */
 function structureMiddle(doc: Doc, atoms: Set<number>): Vec {
@@ -1893,7 +1903,7 @@ export function renderDiagramDoc(d: DiagramData, structures?: Record<string, Con
       const placed = placeHeldContents(tmp, contents);
       if (!placed.atoms.size) continue;
       placedByLine.set(line, placed);
-      const b = selectionBox(tmp, justAtoms(placed.atoms), m);
+      const b = selectionBox(tmp, justAtoms(placed.atoms, placed.brackets), m);
       if (b) spaces[lineStr] = { w: round2(b.x2 - b.x1 + 2 * margin), h: round2(b.y2 - b.y1 + 2 * margin) };
     }
     const { figs: _was, ...look } = d;
@@ -1905,7 +1915,7 @@ export function renderDiagramDoc(d: DiagramData, structures?: Record<string, Con
     let shifted = false;
     for (const [line, placed] of placedByLine) {
       const room = slots.get(line)?.room;
-      const b = room ? selectionBox(tmp, justAtoms(placed.atoms), m) : null;
+      const b = room ? selectionBox(tmp, justAtoms(placed.atoms, placed.brackets), m) : null;
       if (!(room && b)) {
         for (const cid of placed.captions) tmp.removeCaption(cid);
         for (const s of [...tmp.shapes.values()]) if (pinnedTo(s, placed.atoms)) tmp.removeShape(s.id);
@@ -2060,7 +2070,7 @@ export function applyDiagramStructures(
     const round2 = (v: number) => Math.round(v * 100) / 100;
     const spaces: NonNullable<DiagramData['figs']> = {};
     for (const [line, placed] of placedByLine) {
-      const b = selectionBox(doc, justAtoms(placed.atoms), m);
+      const b = selectionBox(doc, justAtoms(placed.atoms, placed.brackets), m);
       if (b) spaces[String(line)] = { w: round2(b.x2 - b.x1 + 2 * margin), h: round2(b.y2 - b.y1 + 2 * margin) };
     }
 
@@ -2075,7 +2085,7 @@ export function applyDiagramStructures(
     let shifted = false;
     for (const [line, placed] of placedByLine) {
       const room = slots.get(line)?.room;
-      const b = room ? selectionBox(doc, justAtoms(placed.atoms), m) : null;
+      const b = room ? selectionBox(doc, justAtoms(placed.atoms, placed.brackets), m) : null;
       if (!(room && b)) {
         for (const cid of placed.captions) doc.removeCaption(cid);
         for (const s of [...doc.shapes.values()]) if (pinnedTo(s, placed.atoms)) doc.removeShape(s.id);
@@ -2177,7 +2187,7 @@ export function refitDiagramStructures(doc: Doc, before: ReadonlyMap<string, Ent
   const round2 = (v: number) => Math.round(v * 100) / 100;
   let structures: Set<number>[] | undefined;
   let shifted = false;
-  let move: ReturnType<typeof structureMover> | undefined;
+  let move: ReturnType<typeof structureMover> | undefined, bracketsOf: ReturnType<typeof repeatBracketsOf> | undefined;
   for (const frame of frames) {
     const prior = before.get('s' + frame.id) as Shape | null | undefined;
     if (!anyAtomChanged && !prior && !frame.diagram!.figs) continue;
@@ -2206,8 +2216,11 @@ export function refitDiagramStructures(doc: Doc, before: ReadonlyMap<string, Ent
       held.set(line, withCounterIons(doc, first, moved.filter((atoms) => atoms !== first)).atoms);
     }
     const spaces: NonNullable<DiagramData['figs']> = {};
+    // (with the repeat brackets that go with them, which stand out past the atoms)
+    bracketsOf ??= repeatBracketsOf(doc);
+    const brackets = new Map([...held].map(([line, atoms]) => [line, bracketsOf!(atoms)]));
     for (const [line, atoms] of held) {
-      const b = selectionBox(doc, justAtoms(atoms), m);
+      const b = selectionBox(doc, justAtoms(atoms, brackets.get(line)), m);
       if (b) spaces[String(line)] = { w: round2(b.x2 - b.x1 + 2 * margin), h: round2(b.y2 - b.y1 + 2 * margin) };
     }
     if (!sameSpaces(frame.diagram!.figs, spaces)) {
@@ -2223,7 +2236,7 @@ export function refitDiagramStructures(doc: Doc, before: ReadonlyMap<string, Ent
     const movedCaps = new Set<number>();
     for (const [line, atoms] of held) {
       const room = slots.get(line)?.room;
-      const b = room ? selectionBox(doc, justAtoms(atoms), m) : null;
+      const b = room ? selectionBox(doc, justAtoms(atoms, brackets.get(line)), m) : null;
       if (!(room && b)) continue;
       const dx = (room.x1 + room.x2 - b.x1 - b.x2) / 2, dy = (room.y1 + room.y2 - b.y1 - b.y2) / 2;
       if (Math.hypot(dx, dy) < 0.01) continue;
@@ -2286,7 +2299,7 @@ export function cleanDiagram(v: unknown): DiagramData | null {
   if (!v || typeof v !== 'object') return null;
   const o = v as Partial<DiagramData>;
   if (typeof o.layout !== 'string' || typeof o.text !== 'string') return null;
-  const num = (x: unknown, dflt: number) => (typeof x === 'number' && isFinite(x) && x > 0 ? x : dflt);
+  const num = (x: unknown, dflt: number) => (typeof x === 'number' && x > 0 && x <= MAX_PLACE ? x : dflt);
   const drawn = readDrawn(o.drawn);
   return {
     layout: DIAGRAM_BY_ID.has(o.layout) ? o.layout : 'blocks',
@@ -2295,7 +2308,7 @@ export function cleanDiagram(v: unknown): DiagramData | null {
     accent: typeof o.accent === 'string' && /^#[0-9a-f]{6}$/i.test(o.accent) ? o.accent : DIAGRAM_DEFAULTS.accent,
     rounded: o.rounded !== false,
     shadow: !!o.shadow,
-    ...(typeof o.size === 'number' && isFinite(o.size) && o.size > 0 ? { size: o.size } : {}),
+    ...(typeof o.size === 'number' && o.size > 0 && o.size <= MAX_PLACE ? { size: o.size } : {}),
     w: num(o.w, 400), h: num(o.h, 300),
     ...readSpaces(o.figs),
     ...readRich(o.rich),

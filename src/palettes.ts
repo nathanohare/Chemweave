@@ -14,6 +14,8 @@ export interface Palette {
 export const PALETTE_MAX = 24;
 /** The most rows. */
 export const PALETTES_MAX = 20;
+/** The longest a palette's name is, in characters. */
+export const NAME_MAX = 60;
 
 const HEX = /^#[0-9a-f]{6}$/;
 
@@ -38,12 +40,26 @@ export function parsePalettes(raw: unknown): Palette[] {
   for (const p of raw) {
     if (!p || typeof p !== 'object') continue;
     const r = p as Record<string, unknown>;
-    const name = typeof r.name === 'string' && r.name.trim() ? americanName(cutAt(r.name.trim(), 60)) : `Palette ${out.length + 1}`;
+    const name = typeof r.name === 'string' && r.name.trim() ? americanName(cutAt(r.name.trim(), NAME_MAX)) : `Palette ${out.length + 1}`;
     const colors = Array.isArray(r.colors) ? r.colors.map(cleanColour).filter((c): c is string => !!c).slice(0, PALETTE_MAX) : [];
     out.push({ name, colors });
     if (out.length >= PALETTES_MAX) break;
   }
   return out;
+}
+
+/** What of a file's palettes parsePalettes has no room for, as a sentence, or ''. */
+export function palettesCut(raw: unknown): string {
+  if (!Array.isArray(raw)) return '';
+  const rows = raw.filter((p): p is Record<string, unknown> => !!p && typeof p === 'object');
+  const long = rows.slice(0, PALETTES_MAX).filter((p) => Array.isArray(p.colors) && p.colors.filter(cleanColour).length > PALETTE_MAX).length;
+  const named = rows.slice(0, PALETTES_MAX).filter((p) => typeof p.name === 'string' && cutAt(p.name.trim(), NAME_MAX) !== p.name.trim()).length;
+  const more = rows.length - PALETTES_MAX;
+  return [
+    ...(more > 0 ? [`Only the first ${PALETTES_MAX} palettes were kept (the file has ${rows.length}).`] : []),
+    ...(long ? [`${long} palette${long === 1 ? '' : 's'} had more than ${PALETTE_MAX} colors: only the first ${PALETTE_MAX} were kept.`] : []),
+    ...(named ? [`${named} palette name${named === 1 ? ' was' : 's were'} longer than ${NAME_MAX} characters and ${named === 1 ? 'was' : 'were'} cut.`] : []),
+  ].join(' ');
 }
 
 /** Ready-made rows to start from (Edit Palettes > Add a ready-made row). */
@@ -61,6 +77,19 @@ export function withColour(p: Palette, c: string): Palette {
   const k = cleanColour(c);
   if (!k || p.colors.includes(k) || p.colors.length >= PALETTE_MAX) return p;
   return { ...p, colors: [...p.colors, k] };
+}
+
+/** A row with these colours added in their order, and how many of them it had no room for. */
+export function withColours(p: Palette, list: string[]): [Palette, number] {
+  let q = p;
+  const left = new Set<string>();
+  for (const x of list) {
+    const c = cleanColour(x);
+    if (!c) continue;
+    q = withColour(q, c);
+    if (!q.colors.includes(c)) left.add(c);
+  }
+  return [q, left.size];
 }
 
 /** A new row's name that isn't taken yet: "My colours", "My colours 2"… */

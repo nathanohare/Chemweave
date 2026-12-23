@@ -5,6 +5,7 @@
 
 import type { Justify, ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
+import { colorChannels, isCssColor } from '../render/css-color';
 import { cssFamily, safeColor } from '../render/css-string';
 import { allowedLink, ownCopy } from './own-copy';
 import { fitParas, formatNumber, lineGroups, listInfo, listMarkers, LIST_SCHEMES, ownSchemeId, paraCount, splitParagraphs, type NumFormat, type SchemeLevel } from './paragraphs';
@@ -142,12 +143,14 @@ interface ParasHtmlOpts { justify?: Justify; defaultSize?: number | null; font?:
 export const hasOwnText = (html: string): boolean => html.includes(`${OWN_ATTR}=`);
 
 /** HTML for a styled text, for Word and other programs (and for pasting back here exactly). */
-export function richToHtml(text: ClipText, opts: { justify?: Justify; defaultSize?: number; font?: string; objectHtml?: (r: TextRun) => string | null; ownParas?: ParaStyle[] } = {}): string {
+export function richToHtml(text: ClipText, opts: { justify?: Justify; defaultSize?: number; font?: string; objectHtml?: (r: TextRun) => string | null; ownParas?: ParaStyle[]; looks?: rt.RunStyle[] } = {}): string {
   const html = parasHtml(text, opts);
   // (an object written as a block is not in our own copy, as before: the document pastes its objects from its own clipboard)
   const ownRuns = opts.objectHtml ? text.runs.map((r) => (r.obj !== undefined && opts.objectHtml!(r) !== null ? { ...r, obj: undefined, text: '' } : r)) : text.runs;
   // (`ownParas`: the paragraphs as Chemweave keeps them, when the numbers written for other programs differ)
-  const own = esc(JSON.stringify({ runs: ownRuns, paras: fitParas(opts.ownParas ?? text.paras, paraCount(rt.plainText(text.runs))) }));
+  // (`looks`: what the runs of each paragraph, or of all, are shown in where they name nothing else, for a paste that keeps it)
+  const looks = opts.looks?.every((l) => JSON.stringify(l) === JSON.stringify(opts.looks![0])) ? opts.looks.slice(0, 1) : opts.looks;
+  const own = esc(JSON.stringify({ runs: ownRuns, paras: fitParas(opts.ownParas ?? text.paras, paraCount(rt.plainText(text.runs))), ...(looks?.length ? { looks } : {}) }));
   return `<div ${OWN_ATTR}="${own}">${html}</div>`;
 }
 
@@ -247,22 +250,18 @@ export function richToPlain(text: ClipText): string {
 
 // ------------------------------------------------------------------ pasting HTML
 
-interface Ctx extends rt.RunStyle { pos?: 'sub' | 'sup'; /** Inside <pre> (or text styled white-space:pre): spaces and line breaks stay. */ pre?: boolean }
+interface Ctx extends rt.RunStyle { pos?: 'sub' | 'sup'; /** Inside <pre> (or text styled white-space:pre): spaces and line breaks stay. */ pre?: boolean; /** The nearest fill behind the text. */ behind?: 'dark' | 'pale' }
 
 const BLOCKS = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'TR', 'BLOCKQUOTE', 'PRE', 'TABLE', 'UL', 'OL', 'DL', 'DT', 'DD', 'SECTION', 'ARTICLE', 'HEADER', 'FOOTER']);
 const SKIP = new Set(['STYLE', 'SCRIPT', 'HEAD', 'TITLE', 'META', 'LINK', 'XML', 'O:P', 'TEMPLATE', 'NOSCRIPT', 'DESC', 'METADATA', 'DEFS']);
 
-/** CSS colour → #rrggbb (or null for black and anything unreadable). */
+/** CSS colour → #rrggbb (or null for black and anything unreadable), read as CSS reads one (css-color.ts colorChannels). */
 export function cssColor(v: string): string | null {
-  v = v.trim().toLowerCase();
-  let m = /^#([0-9a-f]{3})$/.exec(v);
-  if (m) v = '#' + [...m[1]].map((c) => c + c).join('');
-  m = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/.exec(v);
-  if (m) v = '#' + [m[1], m[2], m[3]].map((x) => Math.min(255, Number(x)).toString(16).padStart(2, '0')).join('');
-  const named: Record<string, string> = { red: '#ff0000', blue: '#0000ff', green: '#008000', black: '#000000', white: '#ffffff', gray: '#808080', grey: '#808080', windowtext: '#000000' };
-  if (named[v]) v = named[v];
-  if (!/^#[0-9a-f]{6}$/.test(v)) return null;
-  return v === '#000000' ? null : v;
+  // (windowtext, which Word's HTML writes, is the system's text colour: black)
+  const k = colorChannels(v);
+  if (!k) return null;
+  const hex = '#' + k.slice(0, 3).map((x) => Math.round(x).toString(16).padStart(2, '0')).join('');
+  return hex === '#000000' ? null : hex;
 }
 
 /** Text size from CSS, in points. */
@@ -274,12 +273,86 @@ function cssSize(v: string): number | null {
   return m[2] === 'px' ? n * 0.75 : m[2] === 'em' || m[2] === '%' ? null : n;
 }
 
+/** Values that CSS takes for any property (CSS Cascade 5 §7.3). */
+const CSS_WIDE = /^(?:inherit|initial|unset|revert|revert-layer)$/i;
+const LENGTH = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:%|r?em|ex|ch|cap|ic|r?lh|px|pt|pc|in|cm|mm|q|(?:[sld]?v|cq)(?:w|h|i|b|min|max))?$|^(?:calc|min|max|clamp|var)\(/i;
+/** The values each property can have, as far as pasted text uses them: a browser passes over any other. */
+const CSS_VALUES: Record<string, RegExp> = {
+  'font-weight': /^(?:normal|bold|bolder|lighter|\d{1,4}(?:\.\d+)?)$/i,
+  'font-style': /^(?:normal|italic|oblique(?:\s.*)?)$/i,
+  'text-decoration': /(?:^|\s)(?:none|underline|overline|line-through|blink)(?:\s|$)/i,
+  'text-decoration-line': /^(?:none|(?:(?:underline|overline|line-through|blink)\s*)+)$/i,
+  'white-space': /^(?:normal|nowrap|pre|pre-wrap|pre-line|break-spaces|collapse|preserve)(?:\s.*)?$/i,
+  'text-align': /^(?:left|right|center|justify|start|end|match-parent|justify-all|-webkit-[a-z]+|-moz-[a-z]+)$/i,
+};
+const VERTICAL = /^(?:baseline|sub|super|top|text-top|middle|bottom|text-bottom)$/i;
+const SIZE_WORD = /^(?:(?:xx?-|xxx-)?(?:small|large)|medium|larger|smaller)$/i;
+
+/** Whether a property can have a value (true for a property not known here). */
+function cssTakes(prop: string, v: string): boolean {
+  if (!v) return false;
+  if (CSS_WIDE.test(v) || /^var\(/i.test(v)) return true;
+  if (prop === 'color' || prop === 'background-color') return isCssColor(v);
+  if (prop === 'vertical-align') return VERTICAL.test(v) || LENGTH.test(v);
+  if (prop === 'font-size') return SIZE_WORD.test(v) || (LENGTH.test(v) && !v.startsWith('-'));
+  if (prop === 'margin-top' || prop === 'margin-bottom') return v.toLowerCase() === 'auto' || LENGTH.test(v);
+  return CSS_VALUES[prop]?.test(v) ?? true;
+}
+
+/** A style's declarations: parted at each ";" that is in no quotes and no brackets (CSS Syntax 3 §5). */
+function declarations(style: string): string[] {
+  const out: string[] = [];
+  let from = 0, quote = '', deep = 0;
+  for (let i = 0; i < style.length; i++) {
+    const c = style[i];
+    if (c === '\\') i++;
+    else if (quote) { if (c === quote || c === '\n') quote = ''; }
+    else if (c === '"' || c === "'") quote = c;
+    else if (c === '(') deep++;
+    else if (c === ')') deep = Math.max(0, deep - 1);
+    else if (c === ';' && !deep) { out.push(style.slice(from, i)); from = i + 1; }
+  }
+  out.push(style.slice(from));
+  return out;
+}
+
+/**
+ * One property of a tag's own style, without an "!important" at its end (CSS Cascade 4 §8.1: it is
+ * no part of the value). Of two, the later one, or the one marked important (§6.1); one the
+ * property can't have is passed over, as CSS passes over a declaration it can't read.
+ */
 export function styleDecl(el: Element, prop: string): string | null {
   const s = el.getAttribute('style');
   if (!s) return null;
-  for (const part of s.split(';')) {
+  let got: string | null = null, strong = false;
+  for (const part of declarations(s)) {
     const i = part.indexOf(':');
-    if (i > 0 && part.slice(0, i).trim().toLowerCase() === prop) return part.slice(i + 1).trim();
+    if (i > 0 && part.slice(0, i).trim().toLowerCase() === prop) {
+      const v = part.slice(i + 1).trim();
+      const mark = v.lastIndexOf('!');
+      const important = mark >= 0 && v.slice(mark + 1).trim().toLowerCase() === 'important';
+      const value = important ? v.slice(0, mark).trim() : v;
+      if ((strong && !important) || !cssTakes(prop, value)) continue;
+      got = value;
+      strong = important;
+    }
+  }
+  return got;
+}
+
+/** Text pale enough to be lost on white. */
+const pale = ([r, g, b]: readonly number[]): boolean => 0.299 * r + 0.587 * g + 0.114 * b > 200;
+export const paleColor = (c: string): boolean => pale(colorChannels(c) ?? [0, 0, 0]);
+
+/** The fill something has of its own, dark or pale; null for none, a see-through one, or one whose color can't be read (a picture). */
+export function fillOf(e: Element): 'dark' | 'pale' | null {
+  const old = e.getAttribute('bgcolor')?.trim();
+  // (bgcolor's color may be written without its #)
+  const css = (styleDecl(e, 'background-color') ?? styleDecl(e, 'background') ?? (old && /^(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(old) ? `#${old}` : old) ?? '').slice(0, 500).replace(/url\([^)]*\)/gi, ' ');
+  for (const [word] of css.matchAll(/[a-z]{1,20}\([^)]*\)|[^\s,/]+/gi)) {
+    const c = colorChannels(word);
+    // (one more see-through than not leaves the page behind it to go by)
+    if (c) return c[3] < 0.5 ? null : pale(c) ? 'pale' : 'dark';
   }
   return null;
 }
@@ -287,11 +360,17 @@ export function styleDecl(el: Element, prop: string): string | null {
 /** How many tags deep htmlToRich follows a page's tags. */
 const MAX_DEPTH = 200;
 
+/** Preformatted text's space, tab and new line as plainTextOf gives them: characters Unicode keeps out of texts (noncharacters, U+FDD0 on). */
+const KEPT = { ' ': '\ufdd0', '\t': '\ufdd1', '\n': '\ufdd2' } as const;
+const kept = (s: string): string => s.replace(/[\ufdd0-\ufdd2]/g, '').replace(/\r\n?/g, '\n').replace(/[ \t\n]/g, (ch) => KEPT[ch as keyof typeof KEPT]);
+const unkept = (s: string): string => s.replace(/\ufdd0/g, ' ').replace(/\ufdd1/g, '\t');
+
 /**
  * The text under a node, by a walk of its own (no recursion): style and script text, and Word's list markers (the text
  * between [if !supportLists] and [endif] comments, and "mso-list: ignore" spans), are left out. A line break (BR) and the
  * start and end of each block are a "\n"; the spaces in the text itself are as they were read (a new line in
- * the source of a text is one space, unless `pre`).
+ * the source of a text is one space). Preformatted text's own spaces, tabs and new lines are put out as KEPT's, to be
+ * told from those that are run together.
  */
 function plainTextOf(root: Node, pre = false): string {
   let out = '';
@@ -310,7 +389,7 @@ function plainTextOf(root: Node, pre = false): string {
       continue;
     }
     // (a new line in the source of a text is a space, as in the tags' own reading, unless it is preformatted; only a BR and a block's edges break)
-    if (n.nodeType === 3) { if (!skipping) out += pre ? (n as Text).data : (n as Text).data.replace(/[\r\n]+/g, ' '); continue; }
+    if (n.nodeType === 3) { if (!skipping) out += pre ? kept((n as Text).data) : (n as Text).data.replace(/[\r\n\ufdd0-\ufdd2]+/g, ' '); continue; }
     if (n.nodeType !== 1 && n !== root) continue;
     if (n.nodeType === 1 && n !== root) {
       const el = n as Element;
@@ -341,7 +420,21 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
     try {
       // (anything on the clipboard can carry the attribute: an own copy that doesn't read as one is
       // left out, and the HTML is read as any other program's)
-      const v = ownCopy(JSON.parse(own.getAttribute(OWN_ATTR)!), 'html');
+      const raw: unknown = JSON.parse(own.getAttribute(OWN_ATTR)!);
+      const v = ownCopy(raw, 'html');
+      if (v && opts.keepFonts) {
+        // (read as runs are, so a size or font that isn't one is left out)
+        const given = (raw as { looks?: unknown }).looks;
+        const looks = Array.isArray(given) ? ownCopy({ runs: given.map((l: unknown) => ({ ...(l as object), text: 'x' })) }, 'html')?.runs.map(({ text: _t, ...l }) => l) : undefined;
+        if (looks?.length) {
+          let p = 0;
+          v.runs = v.runs.flatMap((r) => (r.text.match(/[^\n]*\n|[^\n]+/g) ?? []).map((text) => {
+            const run = { ...looks[Math.min(p, looks.length - 1)], ...r, text };
+            if (text.endsWith('\n')) p++;
+            return run;
+          }));
+        }
+      }
       if (v) return { runs: rt.normalizeRuns(v.runs), paras: fitParas(v.paras, paraCount(rt.plainText(v.runs))) };
     } catch { /* read it as HTML */ }
   }
@@ -398,12 +491,13 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
     if (c.bold) r.bold = true;
     if (c.italic) r.italic = true;
     if (c.underline) r.underline = true;
-    if (c.color) r.color = c.color;
+    // (pale text on a dark fill, a table's heading or a dark box: the fill is not pasted, and the text would not show without it)
+    if (c.color && !(c.behind === 'dark' && paleColor(c.color))) r.color = c.color;
     if (c.pos === 'sub') r.sub = true;
     if (c.pos === 'sup') r.sup = true;
     if (c.link) r.link = c.link;
     if (opts.keepFonts) {
-      if (c.size) r.size = c.size;
+      if (c.size) r.size = Math.min(4000, Math.max(0.5, c.size));
       if (c.font && !rt.isSymbolFont(c.font)) r.font = c.font;
     }
     runs.push(r);
@@ -425,6 +519,9 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
   const styleOf = (el: Element, c: Ctx): Ctx => {
     const n: Ctx = { ...c };
     const tag = el.tagName.toUpperCase();
+    // (a table with a dark column counts as dark: pale text in its other columns shows on nothing else either)
+    const fill = (tag === 'TABLE' && [...el.children].some((x) => (x.tagName === 'COL' || x.tagName === 'COLGROUP') && [x, ...x.children].some((y) => fillOf(y) === 'dark')) ? 'dark' : fillOf(el));
+    if (fill) n.behind = fill;
     if (tag === 'PRE') n.pre = true;
     const ws = styleDecl(el, 'white-space');
     if (ws) n.pre = /^pre(-wrap)?$/i.test(ws);
@@ -446,7 +543,8 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
     const va = styleDecl(el, 'vertical-align');
     if (va) n.pos = va === 'sub' ? 'sub' : va === 'super' ? 'sup' : va === 'baseline' ? undefined : n.pos;
     const col = styleDecl(el, 'color') ?? (tag === 'FONT' ? el.getAttribute('color') : null);
-    if (col) { const v = cssColor(col); if (v) n.color = v; else delete n.color; }
+    // (a value CSS can't read, or one that says the text around it, leaves the color it has)
+    if (col && isCssColor(col.trim()) && !/^(?:inherit|unset|revert|currentcolor|none)$/i.test(col.trim())) { const v = cssColor(col); if (v) n.color = v; else delete n.color; }
     const size = styleDecl(el, 'font-size');
     if (size) { const v = cssSize(size); if (v) n.size = v; }
     const face = styleDecl(el, 'font-family') ?? (tag === 'FONT' ? el.getAttribute('face') : null);
@@ -529,24 +627,67 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
     return !!up && !BLOCKS.has(up.tagName.toUpperCase()) && textAfter(up);
   };
 
+  /** A comment, spaces, or a tag round nothing (one inside another too), but not a picture or a line break. */
+  const nothing = (n: Node): boolean => {
+    let k = n;
+    // bounded: one step down the tree each time
+    while (k.nodeType === 1 && k.firstChild && !k.firstChild.nextSibling && !BLOCKS.has(k.nodeName.toUpperCase())) k = k.firstChild;
+    if (k.nodeType === 1) return !k.firstChild && !BLOCKS.has(k.nodeName.toUpperCase()) && !/^(TD|TH|BR|HR|IMG|SVG|INPUT|CANVAS|OBJECT|EMBED|VIDEO|IFRAME)$/i.test(k.nodeName);
+    return k.nodeType === 8 || !(k.nodeValue ?? '').trim();
+  };
+
+  /** Does the block this node is in end right after it, or another block start there? */
+  const blockEnds = (n: Node): boolean => {
+    const block = (x: Node | null) => x?.nodeType === 1 && (BLOCKS.has(x.nodeName.toUpperCase()) || /^(TD|TH|BODY)$/i.test(x.nodeName));
+    for (let at: Node | null = n; at; at = at.parentNode) {
+      if (at !== n && block(at)) return true;
+      let s = at.nextSibling;
+      // (past spaces, a comment, as the clipboard's EndFragment, and tags with nothing in them; not past more than a page has, as a made-up one could)
+      for (let k = 0; s && k < 200 && nothing(s); k++) s = s.nextSibling;
+      if (s) return block(s);
+    }
+    return true;
+  };
+
+  /** Is a block (a paragraph, a list) the next thing with something in it after this node, or does the block it is in end there? */
+  const blockNext = (n: Node): boolean => {
+    for (let at: Node | null = n; at; at = at.parentNode) {
+      if (at !== n && at.nodeType === 1 && BLOCKS.has((at as Element).tagName.toUpperCase())) return true;
+      for (let s: Node | null = at.nextSibling; s; s = s.nextSibling) {
+        if (s.nodeName === 'BR') return false;
+        if (s.nodeType === 8 || !(s.textContent ?? '').trim()) continue;
+        // (a tag that starts with a block)
+        let k: Node | null = s;
+        while (k && k.nodeType === 1 && !BLOCKS.has((k as Element).tagName.toUpperCase())) { k = k.firstChild; while (k && k.nodeName !== 'BR' && (k.nodeType === 8 || !(k.textContent ?? '').trim())) k = k.nextSibling; }
+        return k?.nodeType === 1;
+      }
+    }
+    return true;
+  };
+
   const walk = (node: Node, c: Ctx) => {
     if (depth >= MAX_DEPTH) {
       // (a page nested thousands deep: its text is read without its tags, not by a recursion that would run out of stack)
       // (each line, from a break or a block's start or end, as a line of its own)
       if (skipping) return;
       let first = true, pending = false, emitted = false;
-      for (const line of plainTextOf(node, c.pre).split('\n')) {
-        const t = line.replace(/[\r\t ]+/g, ' ').replace(/\u00a0/g, ' ');
+      // (preformatted text's new lines are lines, blank ones too)
+      const add = (t: string) => t.split(KEPT['\n']).forEach((x, i) => { if (i > 0) lineBreak(); if (x) addText(unkept(x), c); });
+      const lines = plainTextOf(node, c.pre).split('\n');
+      for (const [i, line] of lines.entries()) {
+        // (preformatted text's last new line ends its line, and starts none where a block ends or nothing follows)
+        const own = line.endsWith(KEPT['\n']) && (i < lines.length - 1 || !textAfter(node)) ? line.slice(0, -1) : line;
+        const t = own.replace(/[\r\t ]+/g, ' ').replace(/\u00a0/g, ' ');
         if (!first) pending = true;
         first = false;
         if (!t.trim()) continue;
         // (a break at the start, or between empty lines, still breaks the line: "One<span><br>Two</span>" is two lines)
-        if (pending) { if (started && !breakWanted) lineBreak(); addText(t.trim(), c); } else addText(started && !breakWanted ? t : t.replace(/^ +/, ''), c);
+        if (pending) { if (started && !breakWanted) lineBreak(); add(t.replace(/^ +/, '')); } else add(started && !breakWanted ? t : t.replace(/^ +/, ''));
         pending = false;
         emitted = true;
       }
-      // (a break or the end of a block after the last line: the next text starts a line of its own)
-      if (pending && emitted) breakWanted = true;
+      // (a break or the end of a block after the last line, or a tag with nothing but one: the next text starts a line of its own, in the same list item)
+      if (pending && started && !breakWanted) { if (blockNext(node)) breakWanted = emitted || breakWanted; else if ((emitted || !cellTab) && textAfter(node)) lineBreak(); }
       return;
     }
     depth++;
@@ -571,7 +712,8 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
           const block = (n: Node | null) => !!n && n.nodeType === 1 && BLOCKS.has((n as Element).tagName.toUpperCase());
           const beside = block(ch.previousSibling) || block(ch.nextSibling);
           if (beside && !raw.trim() && raw.includes('\n')) continue;
-          if (!ch.nextSibling || block(ch.nextSibling)) raw = raw.replace(/\n$/, '');
+          // (the end of the text's own tag is not: <pre><span>a\n</span><span>b</span></pre>, as colored code is)
+          if (raw.endsWith('\n') && blockEnds(ch)) raw = raw.replace(/\n$/, '');
           if (block(ch.previousSibling)) raw = raw.replace(/^\n/, '');
           if (c.font && rt.isSymbolFont(c.font)) raw = rt.fromSymbolFont(raw);
           raw.split('\n').forEach((line, i) => { if (i > 0) lineBreak(); addText(line, c); });
@@ -654,7 +796,8 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
       walk(el, cc);
     }
   };
-  walk(dom.body ?? dom.documentElement, {});
+  const page = dom.body ? fillOf(dom.body) : null;
+  walk(dom.body ?? dom.documentElement, page ? { behind: page } : {});
   // (once every level of a list is met: its items get the scheme that numbers them so)
   let scheme: string | undefined;
   for (const p of paras) {
@@ -714,7 +857,7 @@ function romanValue(s: string): number {
 /** The numbering scheme of a Word list with these levels: the usual 1. a. i. (undefined), one of the library's, or its own. */
 function wordScheme(levels: (SchemeLevel | undefined)[]): string | undefined {
   const fits = LIST_SCHEMES.find((s) => levels.every((l, i) => !l || sameLook(l, s.levels[i])));
-  return (fits ? fits.id : ownSchemeId(LIST_SCHEMES[0].levels.map((l, i) => levels[i] ?? l))) || undefined;
+  return (fits ? fits.id : ownSchemeId(LIST_SCHEMES[0].levels.map((_l, i) => levels[i]))) || undefined;
 }
 
 /** The bullet or number Word writes in front of a list item (null if it has none). */

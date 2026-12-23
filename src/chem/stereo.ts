@@ -6,10 +6,11 @@
 // count as wedges and plain hashed or dashed bonds as hashed wedges, and R groups and labels
 // that can't be read rank above every real atom.
 
-import { Doc, Bond, Atom, StereoInfo, PARTIAL, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, radicalElectrons, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
-import { implicitHydrogens } from './elements';
+import { Doc, Bond, Atom, StereoInfo, PARTIAL, isOxideBond, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, radicalElectrons, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
+import { hasImplicitH, implicitHydrogens } from './elements';
 import { drawnAsSingle } from './aromatic';
 import { axialTags } from './axial';
+import { haworthEdges } from './haworth';
 import { drawnAxes } from './axis-keep';
 import { v2000Counts, v2000Lines } from './engine-guard';
 import { v30Continued, v30Indent } from './reaction-io';
@@ -19,6 +20,7 @@ import { atomLabelGraph, kekulize as labelKekule, labelBonds, labelGraph, labelJ
 import { labelMarksGoTo, placeLabelCharge } from './label-own-marks';
 import { labelCharge } from '../label-charge';
 import { doubleBondGap, wedgeWidth } from '../style';
+import { stereoLook } from './stereo-look';
 import { NumberPlace, numberSlots, numberBox, numberSize, isMapNumber, mapBox, mapPad } from '../render/atom-marks';
 
 export type StereoSense = 'up' | 'down' | 'either';
@@ -45,13 +47,50 @@ export function stereoSense(b: Bond): StereoSense | null {
  * The atom a stereo bond describes, or null for an ordinary bond. A wedge describes the atom at
  * its narrow end (where it starts). Plain bold, hashed and dashed bonds have no narrow end, so,
  * as in ChemDraw, they describe whichever end can be a stereocentre: where the bond starts,
- * unless only the other end has three or more bonds.
+ * unless only the other end has three or more bonds. An end that has them only by the hydrogens drawn
+ * on it gives way to one that has them without, so the bond says the same with them shown or hidden. An end with an
+ * H-Dot has its configuration from the dot, so a bond that starts at another with three bonds is never taken for it.
  */
 export function stereoAnchor(doc: Doc, b: Bond): number | null {
   if (!stereoSense(b)) return null;
   if (isWedge(b.display) || b.display === 'wavy') return b.a1;
-  return doc.degree(b.a1) < 3 && doc.degree(b.a2) >= 3 ? b.a2 : b.a1;
+  const start = centreRank(doc, b.a1);
+  return centreRank(doc, b.a2) > start && !(start && doc.atoms.get(b.a2)?.hDot) ? b.a2 : b.a1;
 }
+
+/**
+ * How far an atom's bonds make it a stereocentre: 0 fewer than three, 1 three or more only with the hydrogens
+ * drawn on it (a CH2, CHO or NH) or with two of one isotope alike (CD3), 2 three or more besides. One
+ * hydrogen counts on a phosphorus, sulfur and the like, which keep their shape (a P–H phosphine), and at the end of
+ * an allene; a metal's hydrides are ligands like any other. Hydrogen and ionic bonds are not among its bonds.
+ */
+export function centreRank(doc: Doc, id: number): 0 | 1 | 2 {
+  const joined = (x: number) => (doc.adj.get(x) ?? []).filter((bid) => { const d = doc.bonds.get(bid)!.display; return d !== 'hydrogen' && d !== 'ionic'; });
+  const adj = joined(id), a = doc.atoms.get(id)!;
+  if (adj.length < 3) return 0;
+  if (!hasImplicitH(a.z)) return 2;
+  // (a D or T typed in the atom's own label, CD or CHT, is one of its groups)
+  let others = /^[A-Z][a-z]?H?[DT]$/.test(a.label ?? '') ? 1 : 0, h = 0, alike = false;
+  const masses = new Set<number>();
+  for (const bid of adj) {
+    const b = doc.bonds.get(bid)!, o = b.a1 === id ? b.a2 : b.a1, n = doc.atoms.get(o)!;
+    const typed = n.label === 'D' ? 2 : n.label === 'T' ? 3 : 0;
+    const mass = typed || n.isotope || 0;
+    if (!typed && (n.z !== 1 || (n.label && n.label !== 'H')) || n.charge || joined(o).length !== 1) others++;
+    else if (!mass) h++;
+    else if (masses.has(mass)) alike = true;
+    else masses.add(mass);
+  }
+  if (h === 1 && (PYRAMIDAL.has(a.z) || endsAllene(doc, id))) others++;
+  return others + masses.size >= 3 && !alike ? 2 : 1;
+}
+/** Elements whose three bonds and lone pair hold still: P, S, As, Se, Sb and Te. */
+const PYRAMIDAL = new Set([15, 16, 33, 34, 51, 52]);
+/** Whether an atom's double bond goes on to another at its far end, as an allene's. */
+const endsAllene = (doc: Doc, id: number): boolean => (doc.adj.get(id) ?? []).some((bid) => {
+  const b = doc.bonds.get(bid)!, o = b.a1 === id ? b.a2 : b.a1;
+  return b.order === 2 && (doc.adj.get(o) ?? []).some((x) => x !== bid && doc.bonds.get(x)!.order === 2);
+});
 
 /**
  * The atoms the chemistry engine can read a configuration for, from the structure's graph alone:
@@ -70,6 +109,8 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
   const ids = [...new Set(atoms)].filter((id) => doc.atoms.has(id) && !doc.atoms.get(id)!.multi);
   const index = new Map(ids.map((id, i) => [id, i]));
   const nb: [number, number][][] = ids.map(() => []);
+  // (a sulfoxide or N-oxide drawn S→O is S⁺–O⁻, as the molfile writer has it: its donor and its oxygen)
+  const oxides: [number, number][] = [];
   // (a 1½ bond that can only be single, in no aromatic ring, is one here, as in a saved file: stereoSense;
   // not those of a Cp ring on a metal, whose carbons are flat)
   const single = drawnAsSingle(doc, ids.flatMap((id) => (doc.adj.get(id) ?? []).filter((bid) => doc.bonds.get(bid)!.order === 1.5)));
@@ -77,11 +118,12 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
   ids.forEach((id, i) => {
     for (const bid of doc.adj.get(id) ?? []) {
       const b = doc.bonds.get(bid)!;
-      if (outsideValence(b)) continue;
+      if (outsideValence(b)) { if (b.a1 === id && index.has(b.a2) && isOxideBond(doc, b)) oxides.push([i, index.get(b.a2)!]); continue; }
       const j = index.get(b.a1 === id ? b.a2 : b.a1);
       if (j !== undefined) nb[i].push([j, single.has(bid) ? 1 : b.order]);
     }
   });
+  for (const [i, j] of oxides) { nb[i].push([j, 1]); nb[j].push([i, 1]); }
   // Each atom as the engine reads it: a label that is one atom with its hydrogens (CH, C, N+, SiH,
   // CHD, CD) is that atom, as the writer exports it, its hydrogens kept with their mass numbers (H,
   // D and T are different groups) and the atom's own mass number (a D label is ²H, a ¹³C set on a CH
@@ -150,6 +192,8 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
     });
     for (const b of bonds) { nb[at(b.a)].push([at(b.b), b.order]); nb[at(b.b)].push([at(b.a), b.order]); }
   });
+  // (after their hydrogens, which are those of the uncharged atoms with the arrow left out)
+  for (const [i, j] of oxides) for (const [k, q] of [[i, 1], [j, -1]]) for (const n of new Set([read[k], nodes[k]])) n.charge += q;
   // A hydrogen drawn as an atom of its own on one ordinary bond (or a D in a label, OCD3) is one of
   // its neighbour's hydrogens, with its mass number, so CH2CH3 drawn with some of its H is Et. One on
   // a label told by its text stays a neighbour of it.
@@ -243,6 +287,10 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
     const hKeys = (read[i].hIso ?? []).map((m) => `h${m}`);
     const groups = new Set([...byClass.keys(), ...hKeys]);
     if (groups.size === nb[i].length + hKeys.length) { full.add(i); return; }
+    // (a spiro atom whose two rings each have the same two different groups on it, C5 of 1,6-dioxaspiro[4.4]nonane:
+    // the rings can be exchanged by turning them, not by a mirror, so it is a center with no partner needed; the spiro
+    // ketals of E. L. Eliel and S. H. Wilen, Stereochemistry of Organic Compounds, 1994, section 14-4)
+    if (blocks[i].length === 2 && nb[i].length === 4 && groups.size === 2 && blocks[i].every((block) => { const l = nb[i].filter(([j]) => block.includes(j)); return l.length === 2 && cls[l[0][0]] !== cls[l[1][0]]; })) { full.add(i); return; }
     // one pair alike, both ring branches, and the rest different (a hydrogen or lone pair is one of the rest)
     const pairs = [...byClass.values()].filter((l) => l.length > 1);
     if (pairs.length === 1 && pairs[0].length === 2 && groups.size === nb[i].length + hKeys.length - 1 && pairs[0].every((j) => inRing(i, j))) ring.add(i);
@@ -259,9 +307,11 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
   };
   const partner = (i: number): boolean => {
     const other = (k: number) => k !== i && (full.has(k) || ring.has(k));
-    if (blocks[i].some((block) => block.some(other))) return true;
+    // (a spiro atom: in the ring its two like branches are of, not its other one, whose center it is no partner of)
+    const own = blocks[i].length > 1 ? blocks[i].filter((block) => likePair(i, block)) : blocks[i];
+    if (own.some((block) => block.some(other))) return true;
     const seen = new Set(blocks[i]);
-    const todo = blocks[i].map((block) => ({ block, turns: 0 }));
+    const todo = own.map((block) => ({ block, turns: 0 }));
     for (const { block, turns } of todo) for (const s of block) {
       if (s === i || blocks[s].length !== 2 || !likePair(s, block)) continue;
       const next = blocks[s].find((b) => b !== block)!;
@@ -278,7 +328,8 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
     // bonds) is held one way round by its bridges, unless it is a ring fusion (decalin): its third
     // ring neighbour, beside the alike pair, another such atom bonded straight to it.
     const ringNbrs = nb[i].filter(([j]) => inRing(i, j)).map(([j]) => j);
-    if (ringNbrs.length >= 3 && !ringNbrs.some((j) => cls[j] !== undefined && (full.has(j) || ring.has(j)) && !nb[i].some(([k]) => k !== j && cls[k] === cls[j]))) continue;
+    // (not a spiro atom, whose ring bonds are two in each of its ring systems: 8-methyl-1-oxaspiro[4.5]decane's C5)
+    if (blocks[i].some((block) => ringNbrs.filter((j) => block.includes(j)).length >= 3) && !ringNbrs.some((j) => cls[j] !== undefined && (full.has(j) || ring.has(j)) && !nb[i].some(([k]) => k !== j && cls[k] === cls[j]))) continue;
     out.add(ids[i]);
   }
   return out;
@@ -356,6 +407,9 @@ export function ringBondIds(doc: Doc, skip?: (b: Bond) => boolean): Set<number> 
  */
 export const contactBond = (b: Bond): boolean => b.display === 'hydrogen' || b.display === 'ionic';
 
+/** Whether an atom has no bond but contacts (contactBond), or none at all: a label there is a molecule or an ion of its own, the SO4 2− beside an Fe2+. */
+export const onContactsOnly = (doc: Doc, id: number): boolean => (doc.adj.get(id) ?? []).every((bid) => { const b = doc.bonds.get(bid); return !b || contactBond(b); });
+
 /**
  * A bond the chemistry engine gets no bond for: a contact (contactBond) or a partial bond. None closes a
  * ring across a double bond or is one of its groups for E and Z (Clean Up's covalentIndexes).
@@ -404,9 +458,12 @@ export function mirrorRule(doc: Doc): (b: Bond) => BondDisplay {
     }
     return got.has(b.id);
   };
+  // the heavy edge of each Haworth ring is turned over whole: in front of the page, it goes behind it
+  let sugars: Set<number> | null = null;
   return (b) => {
     const at = stereoAnchor(doc, b);
     if (at === null) return b.display;
+    if ((sugars ??= haworthEdges(doc, new Set(doc.atoms.keys()))).has(b.id)) return turnedDisplay(b.display);
     if (isWedge(b.display)) return turnedDisplay(b.display);
     // (a ring closed only by a hydrogen or ionic bond is no ring; one closed by a partial bond, as a
     // transition state's chair, is: see contactBond)
@@ -849,6 +906,36 @@ export function shownDescriptor(d: string): string {
   return axialStyle.helicity ? asHelicity(d) : d;
 }
 
+/** A worked-out descriptor as its label says it: (R), or R with the parentheses off. */
+export function stereoText(d: string): string {
+  const t = shownDescriptor(d);
+  return stereoLook.parens ? `(${t})` : t;
+}
+
+/** The size a stereo label with none of its own is drawn at, for an atom label of `labelSize`. */
+export const stereoSize = (labelSize: number): number => (stereoLook.size / 100) * labelSize;
+
+/** The descriptor a label's text gives and nothing more, (R) or R; null for a text that says more, (R*) or rel-(S). */
+const plainDescriptor = (t: string): string | null => /^(?:[RSrsEZMP]|[RS]a)$/.exec(inParens(t) ? t.trim().slice(1, -1) : t.trim())?.[0] ?? null;
+
+const inParens = (t: string): boolean => /^\(.*\)$/.test(t.trim());
+
+/** A label's text without parentheses round a plain descriptor: (R) and R are one label. */
+export const bareLabel = (t: string): string => plainDescriptor(t) ?? t;
+
+/** The text a label came with from its file, as drawn: a plain descriptor with or without parentheses, as Settings says. */
+export function fileStereoText(l: StereoLabel): string {
+  const d = plainDescriptor(l.text);
+  return d === null || inParens(l.text) === stereoLook.parens ? l.text : stereoLook.parens ? `(${d})` : d;
+}
+
+/** How far right a label with a place of its own starts for `text`: one drawn with parentheses it was placed without, or the other way round, keeps its middle. A label with no text of its own has the place of its descriptor in parentheses. */
+function placedShift(l: StereoLabel, text: string, measure: Measure): number {
+  const d = plainDescriptor(text), placed = l.text || `(${d})`;
+  if (l.manual || d === null || plainDescriptor(placed) === null || inParens(placed) === inParens(text)) return 0;
+  return (measure(placed, l.size) - measure(text, l.size)) / 2;
+}
+
 /** Ra and Sa as helicity, M and P; any other descriptor as it is. */
 const asHelicity = (d: string): string => (d === 'Ra' ? 'M' : d === 'Sa' ? 'P' : d);
 
@@ -867,28 +954,61 @@ export function stereoDisagrees(kind: 'a' | 'b', x: Atom | Bond, info: StereoInf
   const d = kind === 'a' ? info.atom(x.id) : info.bond(x.id);
   if (!d) return null;
   // (either way of writing a chiral axis agrees, whichever Settings shows: (Ra) and (M) are one)
-  const file = l.text.trim();
-  return file === `(${d})` || file === `(${asHelicity(d)})` ? null : { file, rules: `(${shownDescriptor(d)})` };
+  const file = l.text.trim(), bare = bareLabel(file);
+  return bare === d || bare === asHelicity(d) ? null : { file, rules: stereoText(d) };
 }
 
 export function atomStereoText(a: Atom, info: StereoInfo | null): string | null {
   const l = a.stereoLabel;
   if (l?.manual) return l.text || null;
-  if (l?.fromFile && info?.asFirst?.('a', a.id)) return l.text || null;
+  if (l?.fromFile && info?.asFirst?.('a', a.id)) return fileStereoText(l) || null;
   if (!a.showStereo && !l) return null;
   const d = info?.atom(a.id);
-  if (d === undefined) return l?.text || null;
-  return d ? `(${shownDescriptor(d)})` : null;
+  if (d === undefined) return l ? fileStereoText(l) || null : null;
+  return d ? stereoText(d) : null;
 }
 
 export function bondStereoText(b: Bond, info: StereoInfo | null): string | null {
   const l = b.stereoLabel;
   if (l?.manual) return l.text || null;
-  if (l?.fromFile && info?.asFirst?.('b', b.id)) return l.text || null;
+  if (l?.fromFile && info?.asFirst?.('b', b.id)) return fileStereoText(l) || null;
   if (!b.showStereo && !l) return null;
   const d = info?.bond(b.id);
-  if (d === undefined) return l?.text || null;
-  return d ? `(${shownDescriptor(d)})` : null;
+  if (d === undefined) return l ? fileStereoText(l) || null : null;
+  return d ? stereoText(d) : null;
+}
+
+/** Each descriptor that a mirror image turns into another one (IUPAC 2013 recommendations, chapter P-9; r, s, E and Z stay). */
+const MIRRORED: Readonly<Record<string, string>> = { R: 'S', S: 'R', Ra: 'Sa', Sa: 'Ra', Rp: 'Sp', Sp: 'Rp', M: 'P', P: 'M' };
+
+/**
+ * The labels a file came with, on the structures (`whole`) mirrored entirely (`ids`), turned into the mirror image's: (Sa)
+ * is then (Ra). Only of a structure that `shows` a configuration, as a wedge does. One the rules give no descriptor of their own keeps showing its text, which would say the wrong hand.
+ * Not one typed by hand. Call inside the flip's edit.
+ */
+export function mirrorFileLabels(doc: Doc, ids: ReadonlySet<number>, whole: Iterable<number>, shows: (structure: ReadonlySet<number>) => boolean): void {
+  const seen = new Set<number>();
+  for (const start of whole) {
+    if (seen.has(start)) continue;
+    const structure = doc.fragmentOf(start);
+    for (const id of structure) seen.add(id);
+    if (![...structure].every((id) => ids.has(id)) || !shows(structure)) continue;
+    const turned = (l: Atom['stereoLabel']) => {
+      if (!l?.fromFile || l.manual) return null;
+      // (each of a list, (2R,3S), with the parentheses it came with)
+      const [, open, list, close] = /^(\(?)([^()]*)(\)?)$/.exec(l.text.trim()) ?? [];
+      const parts = list?.split(',').map((x) => /^(\s*(?:\d+[a-z]?)?)(R|S|Ra|Sa|Rp|Sp|M|P)(\s*)$/.exec(x));
+      return parts?.length && parts.every((x) => x) ? { ...l, text: `${open}${parts.map((x) => `${x![1]}${MIRRORED[x![2]]}${x![3]}`).join()}${close ?? ''}` } : null;
+    };
+    for (const id of structure) {
+      const label = turned(doc.atoms.get(id)!.stereoLabel);
+      if (label) doc.updateAtom(id, { stereoLabel: label });
+      for (const bid of doc.adj.get(id) ?? []) {
+        const b = doc.bonds.get(bid)!, on = b.a1 === id ? turned(b.stereoLabel) : null;
+        if (on) doc.updateBond(bid, { stereoLabel: on });
+      }
+    }
+  }
 }
 
 // ------------------------------------------------------------------ where a label goes
@@ -1019,7 +1139,7 @@ export class StereoPlacer {
   /** Where an atom's R/S label goes: its saved spot, or one worked out. */
   atom(a: Atom, text: string): PlacedLabel {
     const l = a.stereoLabel;
-    if (l) return { x: a.x + l.dx, y: a.y + l.dy, size: l.size, italic: !!l.italic };
+    if (l) return { x: a.x + l.dx + placedShift(l, text, this.measure), y: a.y + l.dy, size: l.size, italic: !!l.italic };
     const key = `a${a.id}|${text}`;
     let p = this.done.get(key);
     if (!p) this.done.set(key, p = this.spotAtom(a, text, true));
@@ -1046,7 +1166,7 @@ export class StereoPlacer {
   bond(b: Bond, text: string): PlacedLabel {
     const p = this.doc.atoms.get(b.a1)!, q = this.doc.atoms.get(b.a2)!;
     const l = b.stereoLabel;
-    if (l) return { x: (p.x + q.x) / 2 + l.dx, y: (p.y + q.y) / 2 + l.dy, size: l.size, italic: !!l.italic };
+    if (l) return { x: (p.x + q.x) / 2 + l.dx + placedShift(l, text, this.measure), y: (p.y + q.y) / 2 + l.dy, size: l.size, italic: !!l.italic };
     const key = `b${b.id}|${text}`;
     let pl = this.done.get(key);
     if (!pl) this.done.set(key, pl = this.spotBond(b, text, true));
@@ -1108,7 +1228,7 @@ export class StereoPlacer {
   private spotAtom(a: Atom, text: string, others: boolean): PlacedLabel {
     const doc = this.doc;
     const k = a.s ?? 1;
-    const size = 0.75 * doc.style.labelSize * k;
+    const size = stereoSize(doc.style.labelSize) * k;
     const L = doc.style.bondLength * k;
     const w = this.measure(text, size);
     const obs = this.obstacles([a.id], { kind: 1, id: a.id, preview: !atomStereoText(a, doc.stereo) }, others);
@@ -1139,7 +1259,7 @@ export class StereoPlacer {
     const doc = this.doc;
     const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
     const k = b.s ?? 1;
-    const size = 0.75 * doc.style.labelSize * k;
+    const size = stereoSize(doc.style.labelSize) * k;
     const L = len(sub(q, p)) || doc.style.bondLength * k;
     const w = this.measure(text, size);
     const mid = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
@@ -1307,14 +1427,14 @@ export class StereoPlacer {
     if (!text && preview && this.preview && !x.showStereo && !x.stereoLabel) {
       const d = kind === 1 ? info?.atom(x.id) : info?.bond(x.id);
       // (as the renderer draws the preview: (M) for (Ra) when Settings writes axes as helicity)
-      if (d) text = `(${shownDescriptor(d)})`;
+      if (d) text = stereoText(d);
     }
     if (!text) return null;
     const saved = x.stereoLabel;
     if (!saved && !auto) return null;
     const cache = kind === 1 ? this.firstAtom : this.firstBond;
     if (!saved && cache.has(x.id)) return cache.get(x.id)!;
-    const size = saved?.size ?? 0.75 * this.doc.style.labelSize * (x.s ?? 1);
+    const size = saved?.size ?? stereoSize(this.doc.style.labelSize) * (x.s ?? 1);
     const p = saved || this.depth < MAX_DEPTH
       ? this.nested(() => (kind === 1 ? this.atom(x as Atom, text) : this.bond(x as Bond, text)))
       : (kind === 1 ? this.spotAtom(x as Atom, text, false) : this.spotBond(x as Bond, text, false));
@@ -1386,6 +1506,39 @@ export function setStereoText(doc: Doc, kind: 'a' | 'b', id: number, text: strin
     const m = doc.atoms.get(b.a1)!, n = doc.atoms.get(b.a2)!;
     doc.updateBond(id, { showStereo: true, stereoLabel: { text: t, dx: p.x - (m.x + n.x) / 2, dy: p.y - (m.y + n.y) / 2, size: p.size, italic: p.italic || undefined, manual: true, ...typedOverOf(b.stereoLabel) } });
   }
+}
+
+/**
+ * Give stereo labels shown on the drawing a size of their own, in points (call inside an edit): each grows or shrinks about
+ * its middle and stays there from then on. A worked-out label is still worked out: the text drawn now is not kept as its
+ * own, or it would stand when an edit leaves the rules undecided. Ones with nothing to show are left.
+ */
+export function setStereoSize(doc: Doc, atoms: Iterable<number>, bonds: Iterable<number>, size: number, measure: Measure): void {
+  const placer = new StereoPlacer(doc, measure);
+  const sized = (l: StereoLabel | undefined, text: string, p: PlacedLabel, at: Vec): StereoLabel => {
+    const c = { x: p.x + measure(text, p.size) / 2, y: p.y - 0.358 * p.size };
+    const q = centred(c, measure(text, size), size);
+    const next: StereoLabel = { ...(l ?? {}), text: l?.text ?? '', dx: q.x - at.x, dy: q.y - at.y, size, italic: p.italic || undefined };
+    // (its place is that of the text it keeps)
+    next.dx -= placedShift(next, text, measure);
+    return next;
+  };
+  // (every label's place is worked out before any is changed: they make room for each other)
+  const next: (() => void)[] = [];
+  for (const id of atoms) {
+    const a = doc.atoms.get(id), text = a && atomStereoText(a, doc.stereo);
+    if (!a || !text) continue;
+    const stereoLabel = sized(a.stereoLabel, text, placer.atom(a, text), a);
+    next.push(() => doc.updateAtom(id, { stereoLabel }));
+  }
+  for (const id of bonds) {
+    const b = doc.bonds.get(id), text = b && bondStereoText(b, doc.stereo);
+    if (!b || !text) continue;
+    const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
+    const stereoLabel = sized(b.stereoLabel, text, placer.bond(b, text), { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 });
+    next.push(() => doc.updateBond(id, { stereoLabel }));
+  }
+  for (const run of next) run();
 }
 
 /** What a label typed over this one keeps of it: its text (and whether that came from a file), once. */

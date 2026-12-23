@@ -13,7 +13,7 @@ import type { SheetSizes } from '../sheet/page-setup';
 import { objectSvg, objectLook, isLine, pictureCrop, pictureClip, cropDrawRect, type SheetObject } from '../sheet/sheet-objects';
 import { shapeDef } from '../render/picture-fx';
 import { flatten } from '../design/geo';
-import { placed } from '../render/emf';
+import { keepLastPart, ownPixels, placed, type ReadPixels } from '../render/emf';
 import { rgbaToPng } from '../render/emf-read';
 import { cropPicturesForSvg } from '../render/svg';
 import { cropFraction } from '../render/crop';
@@ -21,12 +21,13 @@ import type { EmfPixels } from '../render/emf';
 import type { ImageItem } from '../render/vector';
 import { chartData } from '../sheet/chart';
 import { chartCanvas } from '../render/chart-draw';
+import { canvasPngUrl } from '../render/canvas-url';
 import { defaultPaper } from '../print-layout';
 import { cssFamily, safeColor } from '../render/css-string';
 
 export interface SheetPrintDeps {
-  /** A cell's contents and look as a <td> (without the tag's span), for the cells printed; `look`: the text's own look, as CSS escaped for an attribute. */
-  cellHtml(s: Sheet, r: number, c: number): { attrs: string; body: string; look?: string };
+  /** A cell's contents and look as a <td> (without the tag's span), for the cells printed (`w`: how wide the part of a merged block on the page is, in pixels); `look`: the text's own look, as CSS escaped for an attribute. */
+  cellHtml(s: Sheet, r: number, c: number, w?: number): { attrs: string; body: string; look?: string };
   /** Heights of rows grown to fit structures and wrapped text, as the grid shows them. */
   rowHeight(r: number): number;
   /** How wide a cell's text is on one line (text runs on over the empty cells beside it when given). */
@@ -34,8 +35,14 @@ export interface SheetPrintDeps {
 }
 
 export interface PrintedSheet {
-  /** Each page as HTML, `w` × `h` points. */
-  pages: string[];
+  /** How many pages there are. */
+  count: number;
+  /** One page as HTML, `w` × `h` points, made the first time it is asked for. */
+  page(i: number): string;
+  /** How many cells page `i` draws, known before it is made. */
+  cells(i: number): number;
+  /** Every page (all made). */
+  readonly pages: string[];
   w: number;
   h: number;
   scale: number;
@@ -45,7 +52,7 @@ const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 const range = (a: number, b: number) => Array.from({ length: Math.max(0, b - a + 1) }, (_, i) => a + i);
 
 /** What to print of a sheet: `selection`, only these cells (in place of the print area); `ignoreArea`, everything in use. */
-export interface SheetPrintOptions { selection?: { r1: number; c1: number; r2: number; c2: number }; ignoreArea?: boolean; file: string; date?: Date; /** The page numbers of a workbook printed whole: this sheet's first, and how many in all. */ numbers?: { from: number; total: number } }
+export interface SheetPrintOptions { selection?: { r1: number; c1: number; r2: number; c2: number }; ignoreArea?: boolean; file: string; date?: Date; /** The page numbers of a workbook printed whole: this sheet's first, and the last in all (workbookNumbers). */ numbers?: { from: number; total: number } }
 
 /** The sheet cut into pages as it would be printed, or null when there is nothing to print. */
 function sheetLayout(s: Sheet, deps: SheetPrintDeps, opts: SheetPrintOptions) {
@@ -54,7 +61,7 @@ function sheetLayout(s: Sheet, deps: SheetPrintDeps, opts: SheetPrintOptions) {
   if (opts.selection) ps = { ...ps, printArea: [opts.selection] };
   else if (opts.ignoreArea && ps) ps = { ...ps, printArea: undefined };
   const used = printedRange(s, sizes, deps.textWidth && ((r, c) => deps.textWidth!(r, c)));
-  const pag = paginate(ps, sizes, used, defaultPaper(navigator.language));
+  const pag = paginate(ps, sizes, used, defaultPaper(navigator.language), MAX_PAGES_LISTED);
   if (!pag.pages.length) return null;
   return { sizes, ps, pag, colPos: new Positions(sizes.colW), rowPos: new Positions(sizes.rowH) };
 }
@@ -70,11 +77,53 @@ export function printSheet(wb: Workbook, s: Sheet, deps: SheetPrintDeps, opts: S
   if (!L) return null;
   const { sizes, ps, pag, colPos, rowPos } = L;
   const date = opts.date ?? new Date();
-  // (a first page number set for the sheet is used as it is)
-  const first = ps?.firstPage ?? opts.numbers?.from ?? 1;
-  const last = ps?.firstPage === undefined && opts.numbers ? opts.numbers.total : first + pag.pages.length - 1;
-  const pages = pag.pages.map((p, i) => pageHtml(wb, s, opts.cut?.objects ?? s.objects, ps, pag, p, sizes, colPos, rowPos, deps, { page: first + i, pages: last, sheet: s.name, file: opts.file, date }, i === 0));
-  return { pages, w: pag.paper.w, h: pag.paper.h, scale: pag.scale };
+  const first = opts.numbers?.from ?? ps?.firstPage ?? 1;
+  const last = opts.numbers?.total ?? first + pag.pages.length - 1;
+  const made: string[] = [], count = pag.pages.length;
+  const page = (i: number) => (made[i] ??= pageHtml(wb, s, opts.cut?.objects ?? s.objects, ps, pag, pag.pages[i], sizes, colPos, rowPos, deps, { page: first + i, pages: last, sheet: s.name, file: opts.file, date }, i === 0));
+  return { count, page, cells: cellCounter(pag, ps, sizes), get pages() { return pag.pages.map((_p, i) => page(i)); }, w: pag.paper.w, h: pag.paper.h, scale: pag.scale };
+}
+
+/** The most pages listed for printing (a few are picked from them; the Print screen makes far fewer at once). */
+const MAX_PAGES_LISTED = 200_000;
+
+/** The title rows (or columns) a page starting at `first` repeats: titles print on the pages after the ones they are on. */
+const titlesBefore = (titles: readonly [number, number] | null | undefined, first: number): readonly [number, number] | null => (titles && first > titles[1] ? titles : null);
+
+/** How many cells each page draws, its repeated titles too; hidden rows and columns apart. */
+function cellCounter(pag: Pagination, ps: PageSetup | null, sizes: SheetSizes): (i: number) => number {
+  const known = new Map<string, number>();
+  const shown = (kind: 'r' | 'c', [from, to]: readonly [number, number]) => {
+    const key = `${kind}${from},${to}`, size = kind === 'r' ? sizes.rowH : sizes.colW;
+    let n = known.get(key);
+    if (n === undefined) {
+      n = 0;
+      for (let i = from; i <= to; i++) if (size(i) > 0) n++;
+      known.set(key, n);
+    }
+    return n;
+  };
+  return (i) => {
+    const p = pag.pages[i];
+    const tr = titlesBefore(ps?.titleRows, p.rows[0]), tc = titlesBefore(ps?.titleCols, p.cols[0]);
+    return (shown('r', p.rows) + (tr ? shown('r', tr) : 0)) * (shown('c', p.cols) + (tc ? shown('c', tc) : 0));
+  };
+}
+
+/**
+ * The page numbers of a workbook printed whole, sheet by sheet (`count` pages each): they go on from sheet to sheet, as Excel
+ * prints a workbook, and start again at a sheet's own First Page Number (`first`). The last number is that of the last sheet
+ * before the next one that starts again, so no page's number is above it.
+ */
+export function workbookNumbers(sheets: readonly { count: number; first?: number }[]): { from: number; total: number }[] {
+  let next = 1;
+  const out = sheets.map(({ count, first }) => {
+    const from = (count ? first : undefined) ?? next;
+    next = from + count;
+    return { from, total: next - 1 };
+  });
+  for (let i = sheets.length - 2; i >= 0; i--) if (!sheets[i + 1].count || sheets[i + 1].first === undefined) out[i].total = out[i + 1].total;
+  return out;
 }
 
 /** How many pages a sheet prints on. */
@@ -121,7 +170,7 @@ function onBlock(f: Floating, p: PrintPage, colPos: Positions, rowPos: Positions
  * `printed` says whether a piece placed on its own is on a page printed (onPrintedPage): a turned
  * part kept that lands off every page is not drawn, so it is counted in `missed` too.
  */
-export async function cropSheetPictures(objects: SheetObject[], pixels: (src: string) => Promise<EmfPixels | null>, sheet: Sheet | null = null, /** Told how many of the cropped pictures are done, before each and at the end. */ progress?: (done: number, total: number) => void, printed?: (o: SheetObject) => boolean): Promise<CutObjects> {
+export async function cropSheetPictures(objects: SheetObject[], pixels: ReadPixels, sheet: Sheet | null = null, /** Told how many of the cropped pictures are done, before each and at the end. */ progress?: (done: number, total: number) => void, printed?: (o: SheetObject) => boolean): Promise<CutObjects> {
   let missed = 0;
   const out: SheetObject[] = [];
   const hides = (o: SheetObject) => {
@@ -139,6 +188,8 @@ export async function cropSheetPictures(objects: SheetObject[], pixels: (src: st
     if (left > 0) read.set(src, got); else read.delete(src);
     return got;
   };
+  // (the part last read of a photo too large to read whole: copies cropped alike read it once)
+  const partOnce = keepLastPart(pixels);
   const total = progress ? objects.filter(hides).length : 0;
   let done = 0;
   for (const o of objects) {
@@ -151,7 +202,7 @@ export async function cropSheetPictures(objects: SheetObject[], pixels: (src: st
     // the part kept, at the size objectSvg draws it (the whole picture is o.w / cropFraction(l, r) across)
     const W = o.w / cropFraction(c.l, c.r), H = o.h / cropFraction(c.t, c.b);
     const item: ImageItem = { kind: 'image', x: 0, y: 0, w: W * fx, h: H * fy, src: o.src!, ...(cut.l || cut.t || cut.r || cut.b ? { crop: cut } : {}) };
-    const src = await cutPicture(item, await pixelsOnce(o.src!).catch(() => null), pictureClip(o), c, o.w, o.h);
+    const src = await cutPicture(item, await pixelsOnce(o.src!).catch(() => null), pictureClip(o), c, o.w, o.h, partOnce);
     if (!src) { missed++; continue; }
     // an inset, as a fraction of the cut picture
     const inset = { l: Math.min(0, c.l) / fx, t: Math.min(0, c.t) / fy, r: Math.min(0, c.r) / fx, b: Math.min(0, c.b) / fy };
@@ -209,15 +260,16 @@ export interface CutObjects { sheet: Sheet | null; objects: SheetObject[]; misse
  * is cut to (`prst`, in its `w` × `h` box, where the part sits as `c` says) made clear; null when it
  * can't be read or made.
  */
-async function cutPicture(it: ImageItem, px: EmfPixels | null, prst: string | null, c: { l: number; t: number; r: number; b: number }, w: number, h: number): Promise<string | null> {
+async function cutPicture(it: ImageItem, px: EmfPixels | null, prst: string | null, c: { l: number; t: number; r: number; b: number }, w: number, h: number, pixels: ReadPixels): Promise<string | null> {
   if (!px) return null;
   if (!prst) {
-    const got = await cropPicturesForSvg([it], async () => px);
+    const got = await cropPicturesForSvg([it], async (src, part) => (part ? pixels(src, part) : px));
     const pic = got.items[0];
     return !got.missed && pic?.kind === 'image' ? pic.src : null;
   }
   try {
-    const got = placed({ ...it, rot: 0, flipH: false, flipV: false, radius: 0 }, px, Infinity);
+    const own = await ownPixels(it, px, pixels);
+    const got = placed({ ...own.it, rot: 0, flipH: false, flipV: false, radius: 0 }, own.px, Infinity);
     const def = shapeDef(prst);
     if (!got || !def) return null;
     const { w: PW, h: PH } = got.pixels;
@@ -303,10 +355,8 @@ function textRuns(s: Sheet, r: number, blocks: [number[], boolean][], sizes: She
 }
 
 function pageHtml(wb: Workbook, s: Sheet, objects: SheetObject[], ps: PageSetup | null, pag: Pagination, p: PrintPage, sizes: SheetSizes, colPos: Positions, rowPos: Positions, deps: SheetPrintDeps, ctx: HfContext, isFirst: boolean): string {
-  const tr = ps?.titleRows, tc = ps?.titleCols;
-  // titles print on the pages after the ones they are on
-  const titleRows = tr && p.rows[0] > tr[1] ? range(tr[0], tr[1]) : [];
-  const titleCols = tc && p.cols[0] > tc[1] ? range(tc[0], tc[1]) : [];
+  const tr = titlesBefore(ps?.titleRows, p.rows[0]), tc = titlesBefore(ps?.titleCols, p.cols[0]);
+  const titleRows = tr ? range(tr[0], tr[1]) : [], titleCols = tc ? range(tc[0], tc[1]) : [];
   const rows = [...titleRows, ...range(p.rows[0], p.rows[1])].filter((r) => sizes.rowH(r) > 0);
   const cols = [...titleCols, ...range(p.cols[0], p.cols[1])].filter((c) => sizes.colW(c) > 0);
   const headings = !!ps?.headings;
@@ -333,7 +383,7 @@ function pageHtml(wb: Workbook, s: Sheet, objects: SheetObject[], ps: PageSetup 
         const span = `${mc.length > 1 ? ` colspan="${mc.length}"` : ''}${mr.length > 1 ? ` rowspan="${mr.length}"` : ''}`;
         // (its contents print once, at the first of its cells that shows: a hidden first row or column doesn't take them away)
         const top = range(m.r1, m.r2).find((x) => sizes.rowH(x) > 0), left = range(m.c1, m.c2).find((x) => sizes.colW(x) > 0);
-        const cell = top === r && left === c ? deps.cellHtml(s, m.r1, m.c1) : { attrs: '', body: '' };
+        const cell = top === r && left === c ? deps.cellHtml(s, m.r1, m.c1, mc.reduce((a, x) => a + sizes.colW(x), 0)) : { attrs: '', body: '' };
         tds.push(`<td${span}${cell.attrs}>${cell.body}</td>`);
         continue;
       }
@@ -365,7 +415,9 @@ function pageHtml(wb: Workbook, s: Sheet, objects: SheetObject[], ps: PageSetup 
     const at = place(ch);
     if (!at) continue;
     try {
-      const png = chartCanvas(ch, chartData(wb, s, ch), 3).toDataURL('image/png');
+      // (tried again at its own size when the sharp one is past what the browser can write; left off if that fails too)
+      const png = canvasPngUrl(chartCanvas(ch, chartData(wb, s, ch), 3)) ?? canvasPngUrl(chartCanvas(ch, chartData(wb, s, ch), 1));
+      if (!png) continue;
       floats.push(`<img src="${png}" alt="" style="position:absolute;left:${at.x}px;top:${at.y}px;width:${ch.w}px;height:${ch.h}px">`);
     } catch { /* a chart that can't be drawn is left off */ }
   }

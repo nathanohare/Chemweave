@@ -2,7 +2,7 @@
 
 import { isTauri } from '@tauri-apps/api/core';
 import { ask } from './ask';
-import { PROVIDERS, localOnlyBlock, aiKeyRemembered, aiModel, aiModels, aiAsk, aiName, hasAiKey, rememberAiKey, setAiKey, type AiPrefs, type AiProvider } from '../ai/link';
+import { PROVIDERS, localOnlyBlock, aiKeyRemembered, aiModel, aiModels, aiAsk, aiName, hasAiKey, hasOtherKey, rememberAiKey, setAiKey, wholeDocumentOf, wholeDocumentPrefs, WHOLE_DOCUMENT, type AiPrefs, type AiProvider } from '../ai/link';
 
 const NOTE = 'Optional. Link an AI model with your API key to use it where the app offers "Use AI model", such as reading hand-drawn structures, and for the Assistant. '
   + 'Nothing is sent anywhere until you link one; after that, only what you choose to send (such as the picture being read) goes to that service, '
@@ -51,6 +51,14 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void,
       retryNote.dataset.unapplied = '';
       retryNote.textContent = 'The last test of this AI model did not work. Save tests it again.';
     }
+    // the Remember box shows how the key of the service chosen is kept, so it follows the service (and
+    // Other's address) unless the person changed it: a key saved before is only moved when they ask
+    let keptSo = String(aiKeyRemembered(cur));
+    const followKept = (v: Record<string, string>, changed: string): string | undefined => {
+      if ((changed !== 'provider' && changed !== 'base') || v.remember !== keptSo) return undefined;
+      return (keptSo = String(aiKeyRemembered({ ...cur, provider: v.provider as AiProvider, base: v.base.trim() })));
+    };
+    const keyHint = (kept: boolean) => (kept ? 'Saved (leave empty to keep it)' : 'Paste your key');
     const r = await ask(title, [
       ...(extras ? [
         { name: 'hOnline', label: 'Online chemical lookup', value: '', type: 'heading' as const, sec: 'online' },
@@ -62,13 +70,15 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void,
         { value: 'none', label: 'None (nothing is sent)' },
         ...(Object.keys(PROVIDERS) as Exclude<AiProvider, 'none'>[]).map((k) => ({ value: k, label: PROVIDERS[k].name })),
       ] },
-      { name: 'key', label: 'API key', type: 'password', value: carried?.key ?? '', placeholder: had ? 'Saved (leave empty to keep it)' : 'Paste your key',
+      { name: 'key', label: 'API key', type: 'password', value: carried?.key ?? '', placeholder: keyHint(had),
+        placeholderFor: async (v, changed) => (changed !== 'provider' && changed !== 'base' ? undefined
+          : keyHint(await hasAiKey({ ...cur, provider: v.provider as AiProvider, base: v.base.trim() }).catch(() => false))),
         help: Object.values(PROVIDERS).map((p) => p.keyHelp).join(' ') },
       { name: 'model', label: 'Model', value: cur.model, placeholder: 'The service\'s suggested model', suggestions: models,
         help: 'Leave empty for: ' + (['anthropic', 'openai', 'gemini'] as const).map((k) => `${PROVIDERS[k].name.split(' ')[0]} ${PROVIDERS[k].model}`).join(', ') + '. A model must read pictures to read structures.' },
       { name: 'base', label: 'Server URL (Other only)', value: cur.base, placeholder: 'http://localhost:11434/v1',
         help: 'For Other: the service\'s OpenAI-style address, such as https://openrouter.ai/api/v1 or Ollama\'s http://localhost:11434/v1.' },
-      ...(isTauri() ? [] : [{ name: 'remember', label: 'Remember the key in this browser', type: 'checkbox' as const, value: String(carried?.remember ?? aiKeyRemembered(cur)) }]),
+      ...(isTauri() ? [] : [{ name: 'remember', label: 'Remember the key in this browser', type: 'checkbox' as const, value: String(carried?.remember ?? aiKeyRemembered(cur)), follow: followKept }]),
       { name: 'localOnly', label: 'Local only: never send anything off this computer', type: 'checkbox', value: String(cur.localOnly),
         help: 'Only a model on this computer (Ollama or LM Studio, under Other, at a localhost address) is asked; requests to any other address are blocked. For unpublished structures.' },
       { name: 'look', label: 'Assistant shows as', value: cur.assistantLook ?? 'bar', options: [
@@ -76,8 +86,8 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void,
         { value: 'pane', label: 'A pane on the right' },
         { value: 'window', label: 'A floating window' },
       ], help: 'Edit ▸ Assistant (Ctrl+/), there once a model is linked. It can be changed from the Assistant too.' },
-      { name: 'sendDocument', label: 'Assistant: send the whole document when no text is selected', type: 'checkbox', value: String(cur.sendDocument === true),
-        help: 'In Document mode. Off: only selected text is sent; you can still check the whole-document box for a single question. Long documents make large (and costly) requests.' },
+      { name: 'sendDocument', label: 'Assistant: whole document', value: wholeDocumentOf(cur), options: [...WHOLE_DOCUMENT],
+        help: 'In Document mode, selected text is sent, and the whole document\'s text only when it is on under Will send. This is what new files start with; the Assistant can change it for one file. Long documents make large (and costly) requests.' },
       { name: 'forget', label: 'Remove the saved key for this service', type: 'checkbox', value: 'false' },
       ...(extras?.live ? [
         { name: 'hLive', label: 'Live Link (local MCP server)', value: '', type: 'heading' as const, sec: 'live',
@@ -101,7 +111,7 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void,
     const provider = (r.provider as AiProvider) || 'none';
     const next: AiPrefs = { provider, model: r.model.trim(), base: r.base.trim(), localOnly: r.localOnly === 'true', assistant: cur.assistant,
       ...(r.look === 'pane' || r.look === 'window' ? { assistantLook: r.look } : {}),
-      ...(r.sendDocument === 'true' ? { sendDocument: true } : {}) };
+      ...wholeDocumentPrefs(r.sendDocument) };
     const key = r.key.trim();
     // (taking a key away needs no address: it is removed for whatever address it was kept for)
     const forgetting = r.forget === 'true';
@@ -114,7 +124,9 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void,
       continue;
     }
     // a key is sent only to the address it was saved for: after the address was changed here, the one saved is not sent
-    if (testConnection && provider === 'compatible' && had && !key && !forgetting && !(await hasAiKey(next).catch(() => true))) {
+    // (said once for an address: not again each time it is saved)
+    if (testConnection && provider === 'compatible' && (saved.provider !== 'compatible' || next.base !== saved.base) && !key && !forgetting
+      && !(await hasAiKey(next).catch(() => true)) && ((had && cur.provider === 'compatible') || await hasOtherKey().catch(() => false))) {
       const go = await ask('AI Model', [], { ok: 'Save Without Key', note: 'The key saved here was for another address, and a key is only sent to the address it was saved for, so none is sent to this one. Choose Cancel to paste a key for this address, or Save Without Key if this service needs none.' });
       if (!go) {
         cur = next;
@@ -178,12 +190,19 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void,
   }
 }
 
+/** Whether a service's list has the model typed (Ollama lists "llama3.2:latest" and takes "llama3.2" for it). */
+const lists = (names: readonly string[], model: string): boolean => names.includes(model) || (!model.includes(':') && names.includes(`${model}:latest`));
+
 /** Null when the service answers; else why not. */
 async function test(p: AiPrefs): Promise<string | null> {
   try {
     // listing models costs nothing; a service that can't list them gets a tiny question instead
     const names = await aiModels(p).catch(() => null);
-    if (names && names.length && !names.includes(aiModel(p))) return `the service doesn't offer a model called "${aiModel(p)}". It offers: ${names.slice(0, 12).join(', ')}${names.length > 12 ? '…' : ''}.`;
+    if (names && names.length && !lists(names, aiModel(p))) {
+      // (a list can leave out a model the service still takes, under a short name or a new one: asked, before saying so)
+      if (await aiAsk(p, { text: 'Reply with the word OK.', maxTokens: 16 }).then(() => true, () => false)) return null;
+      return `the service doesn't offer a model called "${aiModel(p)}". It offers: ${names.slice(0, 12).join(', ')}${names.length > 12 ? '…' : ''}.`;
+    }
     if (names && names.length) return null;
     await aiAsk(p, { text: 'Reply with the word OK.', maxTokens: 16 });
     return null;

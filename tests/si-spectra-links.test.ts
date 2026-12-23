@@ -239,7 +239,8 @@ describe('the live preview of spectra pages', () => {
     // two to a page: three; four to a page: two (4 + 2); a PDF that can’t be read: none
     expect(await spectraPagesBefore(await example({ per_page: 2 }), host(), 'c-cf3f4417', async () => 3)).toBe(3);
     expect(await spectraPagesBefore(await example({ per_page: 4 }), host(), 'c-cf3f4417', async () => 3)).toBe(2);
-    expect(await spectraPagesBefore(p, host(), 'c-cf3f4417', async () => null)).toBe(0);
+    // (opened again: a project's counts are remembered while its files stay the same)
+    expect(await spectraPagesBefore(await example(), host(), 'c-cf3f4417', async () => null)).toBe(0);
   });
 
   it('shows the whole Spectra section when it is selected', async () => {

@@ -16,7 +16,7 @@
 import { clockText } from '../deck/show-link';
 import { EASE_OUT, fadeContent, motionMs, moving } from './motion';
 import type { Doc } from '../model';
-import type { Deck } from '../deck/deck';
+import { firstSlideNumber, type Deck } from '../deck/deck';
 import { keptHash } from '../long-hash';
 import { paintSlide } from '../deck/slide-view';
 import { MASTER_PAGE } from '../deck/master-view';
@@ -198,6 +198,37 @@ export class SlideList {
     this.rebuild();
   }
 
+  /**
+   * Mark slide i's item as having speaker notes and a rehearsed time, or not. Done to the item as it is, not
+   * by making the list again: both are kept as a click leaves their box, and the item clicked has to be there still.
+   */
+  private markItem(deck: Deck, item: HTMLElement, i: number): void {
+    const s = deck.slides[i];
+    const has = item.querySelector('.sl-has-notes');
+    if (has && !s.notes.trim()) has.remove();
+    else if (!has && s.notes.trim()) {
+      const n = document.createElement('span');
+      n.className = 'sl-has-notes';
+      n.title = 'This slide has speaker notes';
+      n.textContent = '✎';
+      item.append(n);
+    }
+    // a rehearsed time (and recorded narration), under the number, as PowerPoint's Slide Sorter shows them
+    const t = s.transition?.advanceAfter;
+    const narrated = deck.narrated(i);
+    const text = `${t !== undefined ? clockText(t) : ''}${narrated ? (t !== undefined ? ' 🎙' : '🎙') : ''}`;
+    let time = item.querySelector<HTMLElement>('.sl-time');
+    if (!text) { time?.remove(); return; }
+    if (!time) { time = document.createElement('span'); time.className = 'sl-time'; item.append(time); }
+    if (time.textContent !== text) time.textContent = text;
+    time.title = [t !== undefined ? `Advances automatically after ${clockText(t)} (Rehearse Timings, or Design & Transitions ▸ After)` : '', narrated ? 'Has recorded narration (Slide Show ▸ Record)' : ''].filter(Boolean).join('. ');
+  }
+
+  private markItems(): void {
+    const deck = this.deck;
+    deck?.slides.forEach((_, i) => { const item = this.items[i]; if (item) this.markItem(deck, item, i); });
+  }
+
   /** The slides were added, removed, reordered or switched. */
   rebuild(): void {
     const deck = this.deck;
@@ -331,7 +362,7 @@ export class SlideList {
     item.dataset.i = String(i);
     const num = document.createElement('span');
     num.className = 'sl-num';
-    num.textContent = master ? (s.layout === MASTER_PAGE ? '1' : '') : String(i + 1);
+    num.textContent = master ? (s.layout === MASTER_PAGE ? '1' : '') : String(i + firstSlideNumber(deck.settings));
     if (master) {
       const def = deck.pageLayout(i);
       item.classList.add(def ? 'sl-layout' : 'sl-master');
@@ -370,23 +401,7 @@ export class SlideList {
       item.classList.add('is-canvas');
       item.append(fold);
     }
-    if (s.notes.trim()) {
-      const n = document.createElement('span');
-      n.className = 'sl-has-notes';
-      n.title = 'This slide has speaker notes';
-      n.textContent = '✎';
-      item.append(n);
-    }
-    // a rehearsed time (and recorded narration), under the number, as PowerPoint's Slide Sorter shows them
-    const t = s.transition?.advanceAfter;
-    const narrated = deck.narrated(i);
-    if (t !== undefined || narrated) {
-      const n = document.createElement('span');
-      n.className = 'sl-time';
-      n.textContent = `${t !== undefined ? clockText(t) : ''}${narrated ? (t !== undefined ? ' 🎙' : '🎙') : ''}`;
-      n.title = [t !== undefined ? `Advances automatically after ${clockText(t)} (Rehearse Timings, or Design & Transitions ▸ After)` : '', narrated ? 'Has recorded narration (Slide Show ▸ Record)' : ''].filter(Boolean).join('. ');
-      item.append(n);
-    }
+    this.markItem(deck, item, i);
     item.addEventListener('click', (e) => this.onClick(e, i));
     if (this.hooks.open) item.addEventListener('dblclick', () => this.hooks.open!(i));
     item.addEventListener('dragstart', (e) => this.onDragStart(e, i));
@@ -401,7 +416,7 @@ export class SlideList {
     const list = document.createElement('div');
     list.className = 'sl-keys';
     list.setAttribute('role', 'group');
-    list.setAttribute('aria-label', `Keyframes of slide ${i + 1}`);
+    list.setAttribute('aria-label', `Keyframes of slide ${i + firstSlideNumber(deck.settings)}`);
     const w = this.keyW(), h = Math.round((w * deck.size.h) / deck.size.w);
     // go to the slide first, then to its keyframe
     const go = (k: number) => { if (deck.index !== i) this.hooks.go(i); kf.go(k); };
@@ -478,6 +493,7 @@ export class SlideList {
     const deck = this.deck;
     if (!deck) return;
     if (!this.items[deck.index]) { this.rebuild(); return; }
+    this.markItems();
     // the slide gone to has its picture in the list: its section is as open or folded as it is
     this.openedFor = { deck, slide: deck.slides[deck.index] ?? null };
     if (!this.picked.has(deck.index)) this.picked = new Set([deck.index]);
@@ -514,6 +530,7 @@ export class SlideList {
    * edited within the wait are all redrawn when it is over, not just the last one (F839).
    */
   refresh(i = this.deck?.index ?? 0, soon = true): void {
+    this.markItems();
     if (!soon) { this.paint(i, true); return; }
     this.thumbPending.add(i);
     clearTimeout(this.thumbTimer);

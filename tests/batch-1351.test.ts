@@ -50,7 +50,7 @@ it('stops SI packing on a directory entry or file type error', () => {
   expect(list).not.toMatch(/let Ok\(kind\) = e\.file_type\(\) else \{ continue \}/);
   expect(list).toMatch(/Err\(err\) => return Err\(format!\("Could not read an entry/);
   expect(list).toMatch(/Err\(err\) => return Err\(format!\("Could not check/);
-  expect(list).toMatch(/Err\(_\) if optional => continue,\s*Err\(e\) => return Err\(format!\("Could not read the folder/);
+  expect(list).toMatch(/Err\(_\) if optional => continue,\s*(?:\/\/[^\n]*\s*)?Err\(e\) => return Err\(ListError \{ said: format!\("Could not read the folder/);
   // (a file gone since the folder was listed is skipped, and a hidden one kept only because every
   // hidden file is is left out when its type can't be checked, as such a hidden folder is)
   expect(list).toMatch(/Err\(err\) if err\.kind\(\) == std::io::ErrorKind::NotFound => continue,\s*Err\(_\) if optional_here => continue,/);
@@ -101,7 +101,7 @@ it('invalidates the linked SI for the project whose journal changed', () => {
   const siChanged = vi.fn();
   const ws = { tabs: [] as { si: { folder: unknown; key: string } }[] };
   const make = run<() => { onChange(): void }>(fn('function siJournal('), 'siJournal', {
-    JournalFolder: class {}, ws, refreshHistory: () => {}, siMode: null, siSnapshots: null, siChanged,
+    JournalFolder: class {}, ws, refreshHistory: () => {}, siMode: null, siSnapshots: null, siChanged, fieldsSaved: () => {},
   });
   const folder = make();
   ws.tabs.push({ si: { folder: {}, key: 'Other.chemsi' } }, { si: { folder, key: 'Example.chemsi' } });

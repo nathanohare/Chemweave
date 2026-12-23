@@ -8,10 +8,13 @@
 
 import type { Json } from '../si/project';
 import { cloneJson } from '../si/pyjson';
-import { blockAround, cellAt, colCount, deleteColumn, deleteRow, footnotesOf, insertColumn, insertRow, merge, ownerOf, pasteCells, pastedCells, rowsOf, setPicture, spans, split, squareUp, tableFileName, type Align, type Span } from '../si/tables';
-import { SiRichBox } from './si-rich';
+import { blockAround, cellAt, colCount, deleteColumn, deleteRow, footnotesOf, insertColumn, insertRow, merge, ownerOf, pasteCells, pastedCells, rowsOf, setPicture, spans, split, squareUp, tableFileName, tableIds, type Align, type Span } from '../si/tables';
+import { mergeWhole, type Told } from '../si/table-merge';
+import { SiRichBox, selectIn, selectionIn, type BoxSelection } from './si-rich';
 import { SiPictures, type SiPictureHost } from './si-picture';
 import { addInfo } from './info-tip';
+import { FORMAT_KEY, MAX_EDITED_CELLS, tableSize } from '../si/tables';
+import type { TableIds } from '../si/ids';
 import { captionPart, goToTextButton } from './si-object-parts';
 import { scrollToItem } from './motion';
 import type { BorderLine, TableData } from '../model';
@@ -20,6 +23,10 @@ import { nearestSide, shadeCells, valignCells } from '../table';
 import { autoFitContents, autoFitWindow, columnWidthsCm, distributeColumns, setColumnWidthCm, siTableData, storeTableData } from '../si/table-format';
 import { isCellBlock, withoutTrailingBlanks } from './paste-cells';
 import { copyWasRefused } from '../io/clipboard';
+import { rowsLeftOut, type PastedRows } from '../io/table-clip';
+
+/** Said of a change that would give a page's tables more than MAX_EDITED_CELLS. */
+const PAGE_FULL = 'The tables on one page can have at most 20,000 cells.';
 
 /** Pasted rows as the cells to write: a single row's empty cells at its end are left out (see withoutTrailingBlanks). */
 function pastedBlock(rows: Parameters<typeof pastedCells>[0]): ReturnType<typeof pastedCells> {
@@ -38,6 +45,8 @@ export interface SiTableHost extends SiPictureHost {
   /** The pen while Border Painter is on (a click on a cell's edge gives it the line), else null. */
   painter(): BorderLine | null;
   stopPainting(): void;
+  /** How many cells the other tables open on the page have (SiTableEditor.size). */
+  cellsBeside?(t: SiTableEditor): number;
   /** The table's label was typed and saved. */
   labelChanged?(): void;
   /** A change to the table's file as one named step of Undo. */
@@ -66,6 +75,13 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''):
   if (text) e.textContent = text;
   return e;
 };
+
+/** The cell being typed in, and what is selected in its text. */
+interface Typing { r: number; c: number; sel: BoxSelection | null }
+/** The table as it was when a command was given, and how often it had got something from its file by then. */
+interface Seen { t: Json; merges: number }
+/** What a table's rows and columns are called now (a copy: the table's own lists change with it). */
+const idsNow = (t: Json): TableIds | null => { const ids = tableIds(t); return ids && { rows: [...ids.rows], cols: [...ids.cols] }; };
 
 /** One table's editor: its toolbar, grid, label and footnotes. */
 export class SiTableEditor {
@@ -97,12 +113,19 @@ export class SiTableEditor {
     this.el.append(h);
   }
 
+  /** How many cells it has here (none while it isn't open). */
+  get size(): number { return this.t ? tableSize(this.t) : 0; }
+
   /** Read the table and show it. */
   async load(): Promise<void> {
     const t = await this.host.project.readTable(this.host.section, this.id);
     if (!t) { this.el.append(el('p', 'muted si-note', `This table’s file (${await tableFileName(this.host.project.folder, this.host.section.folder, this.id)}) is missing or could not be read.`)); return; }
+    // (its file stays as it is)
+    if (tableSize(t) + this.beside() > MAX_EDITED_CELLS) { this.el.append(el('p', 'muted si-note', `This table (${await tableFileName(this.host.project.folder, this.host.section.folder, this.id)}) is not opened here: the tables on this page would have more than 20,000 cells, too many to edit. It is kept in the project as it is.`)); return; }
     this.t = t;
     squareUp(t);
+    // (its rows and columns are the same ones from now on, whatever is typed in them: said in the table once they change)
+    tableIds(t);
     this.base = cloneJson(t);
     this.cache = null;
     this.el.append(this.grid, this.bottom());
@@ -179,10 +202,10 @@ export class SiTableEditor {
     if (!this.t) return;
     const r = this.sel;
     switch (cmd) {
-      case 'row-above': return this.change(() => insertRow(this.t!, r.r), true, 'Insert Row Above');
-      case 'row-below': return this.change(() => insertRow(this.t!, r.r + r.rows), true, 'Insert Row Below');
-      case 'col-left': return this.change(() => insertColumn(this.t!, r.c), true, 'Insert Column Left');
-      case 'col-right': return this.change(() => insertColumn(this.t!, r.c + r.cols), true, 'Insert Column Right');
+      case 'row-above': return this.change(() => { this.checkRoom(1, 0); insertRow(this.t!, r.r); }, true, 'Insert Row Above');
+      case 'row-below': return this.change(() => { this.checkRoom(1, 0); insertRow(this.t!, r.r + r.rows); }, true, 'Insert Row Below');
+      case 'col-left': return this.change(() => { this.checkRoom(0, 1); insertColumn(this.t!, r.c); }, true, 'Insert Column Left');
+      case 'col-right': return this.change(() => { this.checkRoom(0, 1); insertColumn(this.t!, r.c + r.cols); }, true, 'Insert Column Right');
       case 'del-rows': return this.change(() => { for (let i = r.rows - 1; i >= 0; i--) deleteRow(this.t!, r.r + i); }, true, 'Delete Rows');
       case 'del-cols': return this.change(() => { for (let i = r.cols - 1; i >= 0; i--) deleteColumn(this.t!, r.c + i); }, true, 'Delete Columns');
       case 'merge':
@@ -254,11 +277,11 @@ export class SiTableEditor {
   }
 
   /** Change the table as a document's table (borders, shading, alignment down, margins) and keep what changed: one step of Undo. */
-  setData(f: (t: TableData) => TableData, label: string): Promise<void> {
+  setData(f: (t: TableData) => TableData, label: string, seen?: Seen): Promise<void> {
     const td = this.tableData();
     if (!td) return Promise.resolve();
     const next = f(td);
-    return this.change(() => storeTableData(this.t!, next), true, label);
+    return this.change(() => storeTableData(this.t!, next), true, label, seen);
   }
 
   /** Shade the selected cells with a color, or take their shading off. */
@@ -337,8 +360,9 @@ export class SiTableEditor {
       label: this.host.label,
       mentionable: this.host.mentionable,
       refused: (m) => this.host.flash(m),
-      changed: (v) => void this.change(() => { this.t!.footnotes = v.split('\n').filter((x) => x.trim()); }, false),
+      changed: (v) => { this.notesShown = v; void this.change(() => { this.t!.footnotes = v.split('\n').filter((x) => x.trim()); }, false); },
     }, true, 'a) Isolated yield. b) Determined by ¹H NMR.');
+    this.notesShown = this.noteBox.text;
     this.notes = el('div', 'si-tnotes');
     this.notes.append(nh, this.noteBox.el);
     box.append(row, this.notes);
@@ -357,13 +381,14 @@ export class SiTableEditor {
     const head = Math.max(0, Math.round(Number(t.header_rows ?? 1)) || 0);
     const rows = rowsOf(t);
     const cols = (t.columns as unknown[]) ?? [];
-    const all = spans(t);
+    const byRow: Span[][] = rows.map(() => []);
+    for (const s of spans(t)) byRow[s.r].push(s);
     const body = el('tbody');
     rows.forEach((_, r) => {
       const tr = el('tr');
       if (r < head) tr.className = 'si-thead';
       if (r === head - 1) tr.classList.add('si-thead-last');
-      for (const s of all.filter((x) => x.r === r)) {
+      for (const s of byRow[r]) {
         const cell = cellAt(t, s.r, s.c)!;
         const td = el('td');
         if (s.rows > 1) td.rowSpan = s.rows;
@@ -486,9 +511,7 @@ export class SiTableEditor {
   /** Put the typing back in the selected cell (after a command from the ribbon), the cells selected staying selected. */
   refocus(): void {
     const box = this.grid.querySelector<HTMLElement>(`td[data-r="${this.sel.r}"][data-c="${this.sel.c}"] .si-rich`);
-    if (!box) return;
-    this.refocusing = true;
-    try { box.focus({ preventScroll: true }); } finally { this.refocusing = false; }
+    if (box) this.focusIn(box);
   }
 
   private picture(cell: Json): HTMLElement {
@@ -522,12 +545,22 @@ export class SiTableEditor {
 
   /** Save the table; false when it could not be (said to the person). */
   private save(caption?: string): Promise<boolean> {
-    let ok = true;
+    let ok = true, ids: TableIds | null = null, typing: Typing | null = null;
     this.pending = this.pending.then(async () => {
       try {
+        const was = this.base;
         // (what this editor didn't change is taken from the file: a change made in the Live Preview meanwhile stays)
-        const saved = await this.host.project.saveTableEdits(this.host.section, this.id, this.t!, caption, this.base ?? undefined);
+        const saved = await this.host.project.saveTableEdits(this.host.section, this.id, this.t!, caption, this.base ?? undefined, {
+          before: () => { for (const b of this.boxes) b.commit(); ids = idsNow(this.t!); typing = this.typingNow(); },
+          // (from here on the table is an edit of what the file has now, also when it can't be written)
+          changed: (told, file) => { this.base = cloneJson(file); this.merged(ids, told, typing); this.showNotes(was); },
+        });
+        // (as this table is when it is shown again: a file with short rows, or more columns than here, is no edit of this editor's)
+        squareUp(saved);
         this.base = saved;
+        this.showNotes(was);
+        // (the look of the whole table may be the file's)
+        if (JSON.stringify(was?.[FORMAT_KEY]) !== JSON.stringify(saved[FORMAT_KEY])) this.cache = null;
       } catch (e) {
         ok = false;
         this.host.flash(`The table could not be saved: ${e instanceof Error ? e.message : String(e)}`);
@@ -536,34 +569,115 @@ export class SiTableEditor {
     return this.pending.then(() => ok);
   }
 
+  /** The label and footnotes that were taken from the file (`was`: the table as it was saved before) in their boxes, unless something else is being typed there. */
+  private showNotes(was: Json | null): void {
+    const t = this.t!, label = String(t.label ?? ''), notes = footnotesOf(t).join('\n');
+    if (this.labelBox.value.trim() === String(was?.label ?? '') && label !== this.labelBox.value.trim()) this.labelBox.value = label;
+    if (was && notes !== footnotesOf(was).join('\n') && this.noteBox?.text === this.notesShown) { this.noteBox.set(notes); this.notesShown = this.noteBox.text; }
+  }
+  /** The Footnotes box's text as it was read or last saved. */
+  private notesShown = '';
+
+  /** How often the table got other rows or columns, or anything in them, from its file. */
+  private merges = 0;
+
+  /** What the person is told where both changed one thing. */
+  private tell({ replaced, isBoth }: Told): void {
+    const list = (l: string[]): string => { const said = [...new Set(l)], shown = said.slice(0, 5); return `${shown.join(', ')}${said.length > shown.length ? ` and ${said.length - shown.length} more` : ''}`; };
+    const say = [...(isBoth ? ['Another program saved it, so its rows can’t be matched to yours: the file’s table was added below yours. Delete the rows you don’t need.'] : []), ...(replaced.length ? [`What you entered was kept in place of ${list(replaced)}.`] : [])];
+    if (say.length) this.host.flash(`This table was also changed in the project’s folder. ${say.join(' ')}`);
+  }
+
+  /** The table got something from its file (`ids`: what its own rows and columns were called): shown again, with the cells that were selected still so, and what is selected in the text (`typing`). */
+  private merged(ids: TableIds | null, told: Told, typing: Typing | null): void {
+    this.merges++;
+    this.cache = null;
+    // (a line being painted is of the table as it was)
+    this.drag = null;
+    this.tell(told);
+    if (this.gone) return;
+    this.repaint(ids, typing);
+  }
+
+  /** Shown again after rows or columns came or went (`ids`: what they were called), the same cells selected. */
+  private repaint(ids: TableIds | null, typing: Typing | null): void {
+    const t = this.t!, s = this.sel, now = (squareUp(t), tableIds(t)), rows = rowsOf(t).length, cols = colCount(t);
+    const at = (was: string[] | undefined, is: string[] | undefined, i: number, n: number): number => { const k = was && is ? is.indexOf(was[i]) : -1; return Math.max(0, Math.min(k < 0 ? i : k, n - 1)); };
+    const [r0, r1] = [s.r, s.r + s.rows - 1].map((i) => at(ids?.rows, now?.rows, i, rows)), [c0, c1] = [s.c, s.c + s.cols - 1].map((i) => at(ids?.cols, now?.cols, i, cols));
+    this.paint();
+    if (!rows || !cols) return;
+    this.pick(r0, c0, false);
+    if (s.rows * s.cols > 1) { this.sel = blockAround(t, r0, c0, r1, c1); this.showSel(); }
+    if (!typing) return;
+    // (the caret in the cell it was in, which need not be the first one selected; in none when that one is gone)
+    const [r, c] = [now && ids ? now.rows.indexOf(ids.rows[typing.r]) : typing.r, now && ids ? now.cols.indexOf(ids.cols[typing.c]) : typing.c];
+    const box = this.grid.querySelector<HTMLElement>(`td[data-r="${r}"][data-c="${c}"] .si-rich`);
+    if (!box) return;
+    this.focusIn(box);
+    if (typing.sel) selectIn(box, typing.sel);
+  }
+
+  /** The cell being typed in, and what is selected in its text. */
+  private typingNow(): Typing | null {
+    const box = this.boxes.find((b) => b.el === document.activeElement)?.el, td = box?.closest('td');
+    return box && td ? { r: Number(td.dataset.r), c: Number(td.dataset.c), sel: selectionIn(box) } : null;
+  }
+
+  private focusIn(box: HTMLElement): void {
+    this.refocusing = true;
+    try { box.focus({ preventScroll: true }); } finally { this.refocusing = false; }
+  }
+
+  /**
+   * The table as it is now, for a command that is given now and done later (after a save, or a
+   * dialog): it is done to the cells that were there, wherever they are by then.
+   */
+  private seen(): Seen { return { t: cloneJson(this.t!), merges: this.merges }; }
+
   /**
    * Change the table, save it, and (`repaint`) show it again with the selection kept where it can
    * be. With a `label` (a command, not typing) it is one step of Undo, named for it:
    * what was typed is saved first, as its own step, and a change the project refuses (it was read
-   * again meanwhile) is said and leaves the table as it was.
+   * again meanwhile) is said and leaves the table as it was. `seen`: the table the command was
+   * given for, when that was before now; `first`: what it needs written before.
    */
-  private async change(f: () => void | Promise<void>, repaint = true, label = ''): Promise<void> {
+  private async change(f: () => void, repaint = true, label = '', seen?: Seen, first?: () => Promise<void>): Promise<void> {
     if (!this.t) return;
     // (nothing changes in a project open read-only: not the table shown either)
     if (this.host.project.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
     for (const b of this.boxes) b.commit();
+    if (label) seen ??= this.seen();
     const n0 = rowsOf(this.t).length, m0 = colCount(this.t);
     const changed = (): void => { squareUp(this.t!); this.cache = null; };
     if (label) {
       await this.pending;
       try {
-        await this.host.step(label, async () => { await f(); changed(); await this.save(); });
+        await this.host.step(label, async () => {
+          await first?.();
+          const before = cloneJson(this.t!), was = this.base, had = this.merges;
+          if (seen && seen.merges !== this.merges) this.doneTo(seen, f, before);
+          else f();
+          changed();
+          // (one that can't be saved, which save says, is not shown either)
+          if (!(await this.save())) {
+            // (what came from the file while it was tried stays)
+            this.t = was && this.base && this.base !== was && this.merges !== had ? mergeWhole(was, before, this.base).table : before;
+            this.cache = null;
+          }
+        });
       } catch (e) {
         this.host.flash(e instanceof Error ? e.message : String(e));
         return;
       }
     } else {
       // (at once: commit() waits for the save this starts)
-      void f();
+      f();
       changed();
       await this.save();
     }
     if (!repaint || this.gone) return;
+    // (rows or columns the save took from the file)
+    squareUp(this.t);
     const rows = rowsOf(this.t).length, n = colCount(this.t);
     const was = this.sel;
     const typing = this.grid.contains(document.activeElement) || document.activeElement === document.body;
@@ -577,6 +691,22 @@ export class SiTableEditor {
     }
     // (the cells drawn again: the typing goes back to the cell it was in, not to the page)
     if (typing) this.refocus();
+  }
+
+  /** A command for the table as it was (`seen`), done to that and put together with the table as it is now. */
+  private doneTo(seen: Seen, f: () => void, now: Json): void {
+    const ids = idsNow(now);
+    try {
+      this.t = cloneJson(seen.t);
+      f();
+      squareUp(this.t);
+      const got = mergeWhole(seen.t, this.t, now);
+      if (tableSize(got.table) + this.beside() > MAX_EDITED_CELLS) throw new Error(PAGE_FULL);
+      this.t = got.table;
+      this.tell(got);
+      this.merges++;
+      this.repaint(ids, null);
+    } catch (e) { this.t = now; throw e; }
   }
 
   private align(a: Align): Promise<void> {
@@ -596,25 +726,45 @@ export class SiTableEditor {
   // ------------------------------------------------------------------ pictures
 
   /** The picture just chosen (`got`: one was; written in this same step of Undo) into the cell selected when it was asked for; `id`: its compound, mentioned under it when the cell has no text yet. */
-  private async put(at: Span, got: string | null, what = 'Insert Picture', id = ''): Promise<void> {
+  private async put(at: Span, seen: Seen, got: string | null, what = 'Insert Picture', id = ''): Promise<void> {
     if (!got || !this.t) return;
-    const cell = cellAt(this.t, at.r, at.c);
+    const cell = cellAt(seen.t, at.r, at.c);
     const w = cell && Number(cell.image_width) > 0 ? Number(cell.image_width) : 0;
-    this.sel = at;
-    await this.change(async () => {
-      setPicture(this.t!, at.r, at.c, await this.pics.writePending(got), w);
+    if (seen.merges === this.merges) this.sel = at;
+    let file = '';
+    await this.change(() => {
+      setPicture(this.t!, at.r, at.c, file, w);
       const now = id ? cellAt(this.t!, at.r, at.c) : null;
       if (now && !String(now.text ?? '').trim()) now.text = `**@{${id}}**`;
-    }, true, what);
+    }, true, what, seen, async () => { file = await this.pics.writePending(got); });
   }
 
-  private async pictureFile(): Promise<void> { const at = { ...this.sel }; await this.put(at, await this.pics.fromFile('Picture for the cell')); }
+  private async pictureFile(): Promise<void> { if (!this.t) return; const at = { ...this.sel }, seen = this.seen(); await this.put(at, seen, await this.pics.fromFile('Picture for the cell')); }
+
+  private beside(): number { return this.host.cellsBeside?.(this) ?? 0; }
+
+  /** Refuse a change that gives the table this many more rows and columns, when the page would have too many cells (change says it and leaves the table as it was). */
+  private checkRoom(rows: number, cols: number): void {
+    const t = this.t!;
+    if ((rowsOf(t).length + rows) * (colCount(t) + cols) + this.beside() > MAX_EDITED_CELLS) throw new Error(PAGE_FULL);
+  }
+
+  private async pasteBlock(at: Span, rows: PastedRows, seen?: Seen): Promise<void> {
+    await this.change(() => {
+      // (one cut to its first rows as it was read has too many as well)
+      if (rowsLeftOut(rows)) throw new Error(PAGE_FULL);
+      const cells = pastedBlock(rows), t = this.t!;
+      this.checkRoom(Math.max(0, at.r + cells.length - rowsOf(t).length), Math.max(0, at.c + cells.reduce((n, r) => Math.max(n, r.length), 0) - colCount(t)));
+      pasteCells(t, at.r, at.c, cells);
+    }, true, 'Paste', seen);
+  }
 
   private async pasteButton(): Promise<void> {
-    const at = { ...this.sel };
+    if (!this.t) return;
+    const at = { ...this.sel }, seen = this.seen();
     const p = await this.host.readClipboard().catch(() => null);
-    if (p?.kind === 'table') { await this.change(() => pasteCells(this.t!, at.r, at.c, pastedBlock(p.rows)), true, 'Paste'); return; }
-    await this.put(at, p ? await this.pics.fromRead(p) : await this.pics.fromClipboard(), 'Paste');
+    if (p?.kind === 'table') { await this.pasteBlock(at, p.rows, seen); return; }
+    await this.put(at, seen, p ? await this.pics.fromRead(p) : await this.pics.fromClipboard(), 'Paste');
   }
 
   private pasteEvent(e: ClipboardEvent): void {
@@ -630,26 +780,29 @@ export class SiTableEditor {
     if (!files && !cells && !drawing) return;
     e.preventDefault();
     e.stopPropagation();
-    const at = { ...this.sel };
+    if (!this.t) return;
+    const at = { ...this.sel }, seen = this.seen();
     void this.host.readClipboard(e).then(async (p) => {
-      if (p.kind === 'table') { await this.change(() => pasteCells(this.t!, at.r, at.c, pastedBlock(p.rows)), true, 'Paste'); return; }
+      if (p.kind === 'table') { await this.pasteBlock(at, p.rows, seen); return; }
       const rel = await this.pics.fromPasted(p);
-      if (rel) await this.put(at, rel, 'Paste');
+      if (rel) await this.put(at, seen, rel, 'Paste');
       else if (text && !refused) document.execCommand('insertText', false, text.replace(/\s+/g, (run) => (run.includes('\n') ? ' ' : run)));
     });
   }
 
   private async drawStructure(): Promise<void> {
-    const at = { ...this.sel };
+    if (!this.t) return;
+    const at = { ...this.sel }, seen = this.seen();
     const cell = this.selected();
-    await this.put(at, await this.pics.draw(typeof cell?.image === 'string' ? cell.image : '', 'Table cell picture'), 'Draw Structure');
+    await this.put(at, seen, await this.pics.draw(typeof cell?.image === 'string' ? cell.image : '', 'Table cell picture'), 'Draw Structure');
   }
 
   private async fromCompound(): Promise<void> {
-    const at = { ...this.sel };
+    if (!this.t) return;
+    const at = { ...this.sel }, seen = this.seen();
     const got = await this.pics.fromCompound();
     if (!got) return;
     // (its ID in bold under the structure, when the cell has no text yet)
-    await this.put(at, got.rel, 'Insert Compound', got.id);
+    await this.put(at, seen, got.rel, 'Insert Compound', got.id);
   }
 }

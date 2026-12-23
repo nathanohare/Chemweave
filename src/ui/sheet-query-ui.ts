@@ -11,7 +11,7 @@
 
 import { trimChars, trimEndChars } from '../text/space-runs';
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { answeredWithError, webHost } from '../web-error';
+import { answeredWithError, shownUrl, webHost } from '../web-error';
 import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
 import { placeAboveFoot } from './float-box';
@@ -214,11 +214,14 @@ export function bookTable(wb: Workbook, item: string, maxRows?: number, maxCols?
       const t = s.tables.find((x) => x.name.toLowerCase() === name.toLowerCase());
       if (!t) continue;
       const R = t.range;
+      // (a table can have no header row, and be only its totals row)
+      const from = t.header ? R.r1 + 1 : R.r1;
       const endR = t.totals ? R.r2 - 1 : R.r2;
-      const r2 = maxRows !== undefined ? Math.min(endR, R.r1 + maxRows) : endR;
+      const r2 = maxRows !== undefined ? Math.min(endR, from + maxRows - 1) : endR;
       const c2 = maxCols !== undefined ? Math.min(R.c2, R.c1 + maxCols - 1) : R.c2;
-      const rows = values(s, R.r1, R.c1, r2, c2);
-      const heads = rows.shift()!.map((v, i) => (v === null ? `Column${i + 1}` : String(v)));
+      const rows = values(s, from, R.c1, r2, c2);
+      const named = t.header ? values(s, R.r1, R.c1, R.r1, c2)[0] : [];
+      const heads = Array.from({ length: c2 - R.c1 + 1 }, (_, i) => (named[i] ?? null) === null ? t.header ? `Column${i + 1}` : t.columns?.[i]?.name || `Column${i + 1}` : String(named[i]));
       return { table: { cols: heads, types: heads.map(() => 'any'), rows }, headed: true };
     }
     throw new Error(`The workbook has no table called ${name}.`);
@@ -361,7 +364,7 @@ export class SheetQueries {
     }
     this.host.flash('', 1);
     const text = decodeText(bytes).trimStart();
-    const name = trimEndChars(url.replace(/[?#].*$/, '').replace(/^([a-z]+:\/\/)[^/]*@/i, '$1'), '/').replace(/^.*\//, '') || 'Web';
+      const name = trimEndChars(shownUrl(url), '/').replace(/^.*[/…]/, '') || 'Web';
     if (text.startsWith('{') || text.startsWith('[')) {
       try {
         const path = jsonPaths(JSON.parse(text))[0] ?? '';
@@ -461,6 +464,8 @@ export class SheetQueries {
     const wb = this.wb;
     let q: Query = { ...query, steps: query.steps.slice() };
     let fetched = got;
+    /** How many files Change Source was given: only the last one is shown, however long an earlier one takes to read. */
+    let given = 0;
     // browser session bytes are staged and committed only when Close & Load succeeds, so Cancel leaves the previous source untouched
     let stagedFile: { name: string; bytes: Uint8Array } | null = fresh && 'file' in q.source && q.source.file && got?.bytes && !isUrl(q.source.file)
       ? { name: baseName(q.source.file), bytes: got.bytes } : null;
@@ -675,10 +680,17 @@ export class SheetQueries {
           const g = await openBytesDialog('Data files', types);
           if (!g) return;
           const file = g.ref.kind === 'path' ? g.ref.path : g.name;
+          const turn = ++given;
           // a workbook is read before anything is changed: one that can't be read leaves the editor as it was
           let book: Workbook | undefined;
           if (src.kind === 'workbook') {
-            try { book = await readBook(g.bytes, g.name, wb, q.source.kind === 'workbook' ? q.source.item : undefined); } catch (e) { this.host.flash((e as Error).message, 6000); return; }
+            // (read again when another item was chosen meanwhile: only the sheets the item needs are kept)
+            const item = () => (q.source.kind === 'workbook' ? q.source.item : undefined);
+            try {
+              // bounded: once more for each item the person chooses while the file is read
+              for (let read: string | undefined, first = true; first || (turn === given && item() !== read); first = false) book = await readBook(g.bytes, g.name, wb, (read = item()));
+            } catch (e) { if (turn === given) this.host.flash((e as Error).message, 6000); return; }
+            if (turn !== given) return;
           }
           stagedFile = { name: baseName(file), bytes: g.bytes };
           fetched = book ? { bytes: g.bytes, book } : { bytes: g.bytes };
@@ -818,13 +830,15 @@ export class SheetQueries {
     const moved = `${q.name} was not loaded: another workbook is showing now.`;
     const v = this.host.view;
     const old = fresh ? null : wb.queries.find((x) => x.id === q.id) ?? null;
+    // (a query taken out of the workbook while its editor was open, by Undo say, is put in again as a new one)
+    const added = !old;
     let place = old ? queryTable(wb, old) : null;
     // a new query goes on a new sheet; one that was loaded only as a connection stays one
-    let target: { kind: 'new' } | { kind: 'here'; sheet: Sheet; at: { row: number; col: number } } | { kind: 'none' } = place ? { kind: 'here', sheet: place.sheet, at: { row: place.table.range.r1, col: place.table.range.c1 } } : old && !old.table ? { kind: 'none' } : { kind: 'new' };
+    let target: { kind: 'new' } | { kind: 'here'; sheet: Sheet; at: { row: number; col: number } } | { kind: 'none' } = place ? { kind: 'here', sheet: place.sheet, at: { row: place.table.range.r1, col: place.table.range.c1 } } : !fresh && !(old ?? q).table ? { kind: 'none' } : { kind: 'new' };
     if (where === 'ask') {
       const s = v.sheet!;
       const a = await ask('Import Data', [
-        { name: 'where', label: 'Where do you want to put the data?', value: place ? 'here' : old && !old.table ? 'none' : 'new', options: [{ value: 'new', label: 'New worksheet' }, { value: 'here', label: 'Existing worksheet' }, { value: 'none', label: 'Only Create Connection' }] },
+        { name: 'where', label: 'Where do you want to put the data?', value: target.kind, options: [{ value: 'new', label: 'New worksheet' }, { value: 'here', label: 'Existing worksheet' }, { value: 'none', label: 'Only Create Connection' }] },
         { name: 'cell', label: 'Existing worksheet: top left cell', value: place ? `${place.sheet.name}!${cellName(place.table.range.r1, place.table.range.c1)}` : `${s.name}!${cellName(v.sel.active.r, v.sel.active.c)}` },
       ], { ok: 'Load', note: 'The data is loaded as a table that updates when you click Refresh.' });
       if (!a) return false;
@@ -884,7 +898,7 @@ export class SheetQueries {
     const connectionOnly = target.kind === 'none';
     let errors = 0;
     let shownSheet: Sheet | null = null;
-    wb.edit(fresh ? 'Get Data' : 'Edit Query', () => {
+    wb.edit(added ? 'Get Data' : 'Edit Query', () => {
       let next: Query = { ...q, refreshed: new Date().toISOString() };
       if (target.kind === 'none') {
         // only a connection: a table it loaded before stays, a range of values
@@ -900,14 +914,14 @@ export class SheetQueries {
           own = place && place.sheet === sheet ? place : null;
         }
         // the columns it loaded before the edit tell the ones added by hand, which stay
-        const was = fresh ? undefined : wb.queries.find((x) => x.id === q.id) ?? old;
+        const was = added ? undefined : wb.queries.find((x) => x.id === q.id) ?? old;
         const got = writeResult(sheet, at, t, own?.table ?? null, { ...next, loaded: was?.loaded ?? next.loaded, formats: was?.formats ?? next.formats });
         if (!own) fitWidths(sheet, at, t);
         errors = got.errors;
         next = { ...next, table: got.table.name, loaded: got.cols, formats: got.formats };
         shownSheet = sheet;
       }
-      wb.setQueries(fresh ? [...wb.queries, next] : wb.queries.map((x) => (x.id === q.id ? next : x)));
+      wb.setQueries(!wb.queries.some((x) => x.id === q.id) ? [...wb.queries, next] : wb.queries.map((x) => (x.id === q.id ? next : x)));
     }, v.place());
     if (shownSheet) {
       const i = wb.sheets.indexOf(shownSheet);
@@ -1081,7 +1095,7 @@ export class SheetQueries {
   private paneOf: { queries: Query[]; places: string } | null = null;
 
   private placesNow(): string {
-    return this.wb.queries.map((q) => { const p = queryTable(this.wb, q); return p ? `${p.sheet.name}!${p.table.name} ${p.table.range.r1}:${p.table.range.r2}` : ''; }).join('|');
+    return this.wb.queries.map((q) => { const p = queryTable(this.wb, q); return p ? `${p.sheet.name}!${p.table.name} ${p.table.range.r1}:${p.table.range.r2} ${p.table.range.c1}:${p.table.range.c2}` : ''; }).join('|');
   }
 
   /** Undo or Redo changed the workbook: the window shows the queries as they are now, where it was, and the keys stay where they were. */
@@ -1089,7 +1103,9 @@ export class SheetQueries {
     const w = this.paneWin;
     if (!w || ToolWindow.open !== w || w.guard?.()) return;
     if (this.paneOf?.queries === this.wb.queries && this.paneOf.places === this.placesNow()) return;
-    const at = document.activeElement, { left, top, right } = w.d.style;
+    const at = document.activeElement, name = at?.textContent;
+    const query = at instanceof HTMLElement && w.d.contains(at) ? at.closest<HTMLElement>('.qp-item')?.dataset.query : undefined;
+    const { left, top, right } = w.d.style;
     const down = w.body.scrollTop, listDown = w.body.querySelector('.qp-list')?.scrollTop ?? 0;
     this.queriesPane();
     const now = this.paneWin!;
@@ -1102,6 +1118,8 @@ export class SheetQueries {
     const list = now.body.querySelector('.qp-list');
     if (list) list.scrollTop = listDown;
     if (at instanceof HTMLElement && at.isConnected) at.focus({ preventScroll: true });
+    // (a query's button: the same one of the same query)
+    else if (query) [...now.body.querySelectorAll<HTMLElement>(`.qp-item[data-query="${query}"] button`)].find((b) => b.textContent === name)?.focus({ preventScroll: true });
   }
 
   /** The Queries & Connections window, drawn again when it is open. */
@@ -1126,6 +1144,7 @@ export class SheetQueries {
     }
     for (const q of qs) {
       const item = el('div', 'qp-item');
+      item.dataset.query = String(Number(q.id));
       const place = queryTable(this.wb, q);
       item.append(el('strong', undefined, q.name));
       item.append(el('div', 'muted', sourceText(q.source)));

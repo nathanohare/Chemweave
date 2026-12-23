@@ -9,7 +9,7 @@
 import { applyBase, type Arrow, type ArrowKind, type Atom, type Caption, type Doc, type StepRoles } from '../model';
 import type { Rect, Vec } from '../geom';
 import { dot, norm, sub, turnedCorners } from '../geom';
-import { arrowBox, boxOf, isElbow, shapeRect } from '../objects';
+import { arrowBox, boxOf, isElbow, shapeRect, arrowPoints } from '../objects';
 import { atomsBox, type Measure } from '../editor/arrange';
 import { figureHeld } from '../editor/frames';
 import { isHidden, shownFragments } from '../live/visible';
@@ -278,6 +278,16 @@ export function interpretArrow(r: Arrow, items: Item[], bond: number): StepRoles
   return out;
 }
 
+/** A curved arrow as a straight one running the way its curve does where it ends (`atHead`) or starts, for reading what is in line there. */
+function endTangent(r: Arrow, atHead: boolean): Arrow {
+  const fwd = r.headStyle !== 'none' || r.tailStyle === 'none';
+  const pts = arrowPoints(r, 48), way = fwd ? pts : pts.reverse(), n = way.length;
+  const [p, q] = atHead ? [way[n - 2], way[n - 1]] : [way[0], way[1]];
+  const u = norm(sub(q, p)), L = Math.max(1, Math.hypot(r.head.x - r.tail.x, r.head.y - r.tail.y));
+  const [tail, head] = atHead ? [{ x: q.x - u.x * L, y: q.y - u.y * L }, q] : [p, { x: p.x + u.x * L, y: p.y + u.y * L }];
+  return { ...r, tail, head, sweep: 0, bez: undefined, headStyle: 'full', tailStyle: 'none' };
+}
+
 /** Is this a step with something on both sides of the arrow? */
 export const isStep = (s: StepRoles | null | undefined): boolean => !!s && s.reactants.length > 0 && s.products.length > 0;
 
@@ -291,18 +301,58 @@ export const isStep = (s: StepRoles | null | undefined): boolean => !!s && s.rea
  * step can name a whole group, the scheme round it included: ChemDraw keeps steps that edits
  * have left behind). Text written over or under an arrow after its roles were stored (a step
  * opened from a file, then a reagent typed in) is counted too.
+ *
+ * `within`: the drawing whose other steps' stored roles an open curved arrow leaves alone, when `doc`,
+ * which also has the other steps worked out, isn't given (otherStepsSpecies, which works them out).
  */
-export function rolesOf(r: Arrow, items: Item[], bond: number, doc?: Doc): StepRoles {
-  const st = r.step;
-  if (!st) return interpretArrow(r, items, bond);
+export function rolesOf(r: Arrow, items: Item[], bond: number, doc?: Doc, within: Doc | undefined = doc): StepRoles {
+  if (!r.step) return interpretArrow(r, items, bond);
+  const find = itemFinder(items);
+  return eachOnce(rolesAsStored(r, r.step, items, find, bond, doc, within), find);
+}
+
+/**
+ * Roles with each thing named once: two starting materials joined by a bond since are one structure,
+ * which both their stored references now name (and one joined to a reagent stays the starting material).
+ */
+function eachOnce(st: StepRoles, find: (ref: string) => Item | undefined): StepRoles {
+  const once = (refs: string[], but: readonly string[] = []) => {
+    const seen = new Set<Item | string>(but.map((ref) => find(ref) ?? ref));
+    const kept = refs.filter((ref) => { const it = find(ref) ?? ref; return !seen.has(it) && !!seen.add(it); });
+    return kept.length === refs.length ? refs : kept;
+  };
+  const reactants = once(st.reactants), products = once(st.products);
+  const above = once(st.above, [...reactants, ...products]), below = once(st.below, [...reactants, ...products, ...above]);
+  return reactants === st.reactants && products === st.products && above === st.above && below === st.below ? st : { ...st, reactants, products, above, below };
+}
+
+/** rolesOf, before things two references name are made one. */
+function rolesAsStored(r: Arrow, st: StepRoles, items: Item[], find: (ref: string) => Item | undefined, bond: number, doc?: Doc, within?: Doc): StepRoles {
   if (st.manual) return st;
   const straight = !r.sweep && !r.bez?.length;
   const hasText = items.some((it) => it.caption !== undefined);
-  if (!straight && !hasText) return st;
+  // (a curved arrow whose only starting material or product was deleted: what is at that end now, as for a straight one)
+  const open = !straight && (!st.reactants.length || !st.products.length);
+  if (!straight && !hasText && !open) return st;
   const now = interpretArrow(r, items, bond);
   let out = st;
+  if (open) {
+    // (nothing this step or another names already: the next step's product, in line past an empty place, is not this one's)
+    // (a hidden arrow takes nothing from a shown one, as in otherStepsSpecies)
+    const named = new Set<Item | string>(), shown = !!within && !arrowHidden(within, r);
+    for (const s of [st, ...[...(within?.arrows.values() ?? [])].flatMap((a) => (a.id !== r.id && a.step && !(shown && arrowHidden(within!, a)) ? [a.step] : []))]) {
+      for (const ref of [...s.reactants, ...s.products, ...s.above, ...s.below, ...(s.inside ?? [])]) named.add(find(ref) ?? ref);
+    }
+    const at = (side: 'reactants' | 'products') => {
+      if (st[side].length) return st[side];
+      const free = (refs: string[]) => refs.filter((ref) => !named.has(find(ref) ?? ref));
+      // (in line with the arrow's two ends, or the way its curve runs at that end)
+      const straightOn = free(now[side]);
+      return straightOn.length ? straightOn : free(interpretArrow(endTangent(r, side === 'products'), items, bond)[side]);
+    };
+    out = { ...st, reactants: at('reactants'), products: at('products') };
+  }
   if (straight) {
-    const find = itemFinder(items);
     // (an arrow is never a role; a thing that can't be found, such as an empty caption, is left as it is)
     const real = (refs: string[]) => refs.filter((ref) => ref[0] !== 'r');
     const keep = (refs0: string[], before: boolean) => {
@@ -391,7 +441,7 @@ function otherStepsSpecies(doc: Doc, id: number, items: Item[], bond: number, fi
     per = { doc, arrows, by: new Map() };
     for (const a of arrows) {
       if (!isShownStep(doc, a)) continue;
-      const st = rolesOf(a, items, bond);
+      const st = rolesOf(a, items, bond, undefined, doc);
       // (an arrow not yet a step, one with nothing at one end, claims nothing)
       if (!isStep(st)) continue;
       per.by.set(a.id, [...st.reactants, ...st.products].map((ref) => find(ref) ?? ref));
@@ -485,8 +535,11 @@ export function isStepArrowAmong(r: Arrow, chartArrowIds: ReadonlySet<number>): 
 export function reactionSteps(doc: Doc, items: Item[], o: { keepHidden?: boolean } = {}): { arrow: Arrow; roles: StepRoles }[] {
   const all = arrowRoles(doc, items, o);
   // (a row that went on, in its file, from one hidden since: what was before its arrow is not shown to lead to it, so it is no step)
+  // (only one that starts from what a hidden step makes: another scheme's stays)
   const hid = !o.keepHidden && [...doc.arrows.values()].some((r) => isStepArrow(doc, r) && !isShownStep(doc, r));
-  return all.filter(({ arrow, roles }) => isStep(roles) || arrow.step && !(hid && !arrow.step.manual && isStep(arrow.step)));
+  const find = itemFinder(items), made = new Set(!hid ? [] : arrowRoles(doc, items, { keepHidden: true }).filter(({ arrow }) => !isShownStep(doc, arrow))
+    .flatMap(({ arrow, roles }) => [...roles.products, ...(arrow.step?.products ?? [])]).map((ref) => find(ref) ?? ref));
+  return all.filter(({ arrow, roles }) => isStep(roles) || arrow.step && !(!arrow.step.manual && isStep(arrow.step) && arrow.step.reactants.some((ref) => made.has(find(ref) ?? ref))));
 }
 
 /** reactionSteps before the arrows with nothing at one end are left out: every reaction arrow's roles, the rows linked. */

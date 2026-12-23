@@ -5,9 +5,9 @@
 // Click a slide's number to edit that slide. Bold, italic, underline and sub- and superscripts
 // show as on the slide, and Ctrl+B, Ctrl+I and Ctrl+U set them, as in PowerPoint's outline.
 
-import type { Deck } from '../deck/deck';
+import { firstSlideNumber, type Deck } from '../deck/deck';
 import type { Doc } from '../model';
-import { applyOutline, outlineLooks, outlineText, parseOutline, slideOutline, type OutlineLine, type OutlineLook, type TitleKept } from '../deck/outline';
+import { applyOutline, holdOutline, outlineLooks, outlineRuns, outlineText, parseOutline, slideOutline, type OutlineLine, type OutlineLook, type TitleKept } from '../deck/outline';
 import { RichInput } from './rich-input';
 import type { RunLook, ToggleLook } from '../sheet/rich-text';
 
@@ -84,6 +84,15 @@ class OutlineBox extends RichInput {
     const focused = document.activeElement === this.el, start = this.selectionStart, end = this.selectionEnd;
     this.show(text, looks);
     if (focused) this.setSelectionRange(Math.min(start, text.length), Math.min(end, text.length));
+  }
+
+  /** The looks the slide has now that its text is the box's (none for a character: it keeps its own, as a line break or a level's tab does). */
+  takeLooks(looks: (OutlineLook | undefined)[]): void {
+    const same = (a: RunLook, b: RunLook) => JSON.stringify(lookOf(a)) === JSON.stringify(lookOf(b));
+    const next = this.charLooks.map((c, i) => { const l = looks[i] && boxLook(looks[i]); return l && !same(c, l) ? l : c; });
+    if (next.every((l, i) => l === this.charLooks[i])) return;
+    this.correctLooks(next);
+    this.settle();
   }
 
   /** Each character's look. */
@@ -234,14 +243,15 @@ export class OutlineView {
       const num = document.createElement('button');
       num.type = 'button';
       num.className = 'ol-num';
-      num.textContent = `${i + 1}`;
-      num.title = `Edit slide ${i + 1}${s.hidden ? ' (hidden in the show)' : ''}`;
+      const no = i + firstSlideNumber(d.settings);
+      num.textContent = `${no}`;
+      num.title = `Edit slide ${no}${s.hidden ? ' (hidden in the show)' : ''}`;
       num.addEventListener('click', () => this.hooks.go(i));
       const col = document.createElement('div');
       col.className = 'ol-col';
-      const title = new OutlineBox('ol-title', `Slide ${i + 1} title`, o.title === null ? '(this layout has no title)' : 'Title', o.title === null, true);
+      const title = new OutlineBox('ol-title', `Slide ${no} title`, o.title === null ? '(this layout has no title)' : 'Title', o.title === null, true);
       title.show(text.title, text.titleLooks);
-      const body = new OutlineBox('ol-body', `Slide ${i + 1} text`, o.body === null ? '(no text placeholder)' : 'Text', o.body === null, false);
+      const body = new OutlineBox('ol-body', `Slide ${no} text`, o.body === null ? '(no text placeholder)' : 'Text', o.body === null, false);
       body.show(text.body, text.bodyLooks);
       this.rows[i] = { title, body, doc, version: doc.version };
       body.spellcheck = true;
@@ -298,25 +308,28 @@ export class OutlineView {
     const doc = d.docOf(i), o = slideOutline(doc);
     // (a title is one line: a line break pasted in is a space)
     const t = o.title === null || !newTitle ? null : title.value.replace(/\n/g, ' ');
-    const lines = parseOutline(body.value, o.body ?? []);
+    const lines = parseOutline(body.value, o.body ?? [], Number.isFinite(body.edits().tail) ? body.edits().tail : 0);
     const b = o.body === null || !newBody ? null : lines;
     const looks = { title: title.lookList(), body: bodyLooks(body.value, body.lookList(), lines) };
     const now = outlineLooks(doc);
-    const kept = title.edits();
+    const kept = { title: title.edits(), body: body.edits() };
+    // (where the body's change starts in its lines' own text, without their levels' tabs)
+    const leads = body.value.slice(0, Number.isFinite(kept.body.head) ? kept.body.head : 0).split('\n').map((l, k) => Math.min(l.length, levelLength(body.value, lines, k)));
+    const bodyHead = kept.body.head - leads.reduce((n, l) => n + l, 0);
     title.settle();
     body.settle();
     const sameTitle = t === null || (t === o.title && JSON.stringify(looks.title) === JSON.stringify(now.title ?? []));
     const sameBody = b === null || (outlineText(b) === outlineText(o.body ?? []) && JSON.stringify(looks.body) === JSON.stringify(now.body ?? []));
     if (sameTitle && sameBody) return;
     this.writing = true;
-    try { d.editSlides('Edit Outline', [i], (doc) => { applyOutline(doc, t, b, looks, kept); }); } finally { this.writing = false; }
+    try { d.editSlides('Edit Outline', [i], (doc) => { applyOutline(doc, t, b, looks, kept.title, bodyHead); }); } finally { this.writing = false; }
     // (a box of the row that wasn't changed here shows what the slide holds too: the row is up to date)
     const r = this.rows[i], after = d.docOf(i);
     if (r?.title !== title) return;
-    const text = boxTexts(after);
-    // (text typed inside a citation or a field goes after it on the slide: shown so here too)
-    if (!newTitle) title.follow(text.title, text.titleLooks); else if (!text.noTitle && text.title !== t) reshow(title, text.title, text.titleLooks);
-    if (!newBody) body.follow(text.body, text.bodyLooks); else if (!text.noBody && text.body !== outlineText(b ?? [])) reshow(body, text.body, text.bodyLooks);
+    const text = boxTexts(after), written = outlineLooks(after);
+    // (text typed inside a citation or a field goes after it on the slide, and bold set on part of one is on all of it: shown so here too)
+    if (!newTitle) title.follow(text.title, text.titleLooks); else if (!text.noTitle && text.title !== t) reshow(title, text.title, text.titleLooks); else title.takeLooks(written.title ?? []);
+    if (!newBody) body.follow(text.body, text.bodyLooks); else if (!text.noBody && text.body !== outlineText(b ?? [])) reshow(body, text.body, text.bodyLooks); else body.takeLooks(lines.flatMap((_, k) => [...Array<undefined>(levelLength(body.value, lines, k)).fill(undefined), ...(written.body?.[k] ?? []), undefined]));
     r.doc = after;
     r.version = after.version;
   }
@@ -352,10 +365,14 @@ export class OutlineView {
       const line = v.slice(0, start).split('\n').length - 1;
       this.commit(i, title, body);
       const text = slideOutline(d.docOf(i)).body ?? [], looks = outlineLooks(d.docOf(i), true).body ?? [];
+      const runs = outlineRuns(d.docOf(i));
       const moved = { title: looks[line], body: looks.slice(line + 1) };
       body.value = outlineText(text.slice(0, line));
       this.commit(i, title, body);
-      d.insertSlide(i + 1, 'title-content', (doc) => { applyOutline(doc, text[line]?.text ?? '', text.slice(line + 1), moved); }, 'New Slide');
+      d.insertSlide(i + 1, 'title-content', (doc) => { applyOutline(doc, text[line]?.text ?? '', text.slice(line + 1), moved); holdOutline(doc, runs[line] ?? [], runs.slice(line + 1)); }, 'New Slide');
+      // (a citation shows the number its slide's reference lines give it: the new slide shows those it cites, as this one did)
+      const from = d.slides[i], cited = d.citedOn(i + 1), refs = (from.refs ?? []).filter((id) => cited.has(id));
+      if (refs.length) d.setSlideRefs([i + 1], refs, from.refLook ?? null, undefined, 'New Slide');
       d.joinSince(was, 'New Slide');
       if (!this.current(d)) this.rebuild(true);
       this.el.querySelectorAll<HTMLElement>('.ol-title')[i + 1]?.focus();
@@ -406,6 +423,9 @@ function boxTexts(doc: Doc): { title: string; titleLooks: (OutlineLook | undefin
     bodyLooks: (o.body ?? []).flatMap((l, k) => [...Array<undefined>(l.level).fill(undefined), ...(looks.body?.[k] ?? []), undefined]),
   };
 }
+
+/** How many characters at the start of line `k` of the body's box are its level (tabs, or four spaces), not its text. */
+const levelLength = (text: string, lines: OutlineLine[], k: number): number => (text.split('\n')[k] ?? '').length - (lines[k]?.text.length ?? 0);
 
 /** Each body line's characters' looks, its level's tabs (or four spaces) at its start left out (`lines`: as parseOutline reads it). */
 function bodyLooks(text: string, looks: OutlineLook[], lines: OutlineLine[]): OutlineLook[][] {

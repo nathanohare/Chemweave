@@ -4,9 +4,12 @@
 // MultiAttachment node), and n in ηⁿ is how many atoms that is (IUPAC Red Book IR-10.2.5.1).
 
 import type { Atom, Bond, BondDisplay, Doc } from '../model';
-import { isCentre, isMetalAtom, outsideValence } from '../model';
+import { PARTIAL, isCentre, isMetalAtom, outsideValence } from '../model';
 import { Vec, dist, distToSegment, inPolygon } from '../geom';
 import { ringsThroughBond } from './aromatic';
+import { ETA_LIGAND_VALENCE, implicitHydrogens } from './elements';
+import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
+import { labelCharge } from '../label-charge';
 
 /**
  * Whether these atoms, bonded to a metal through their middle, are an allene drawn as such, C=C=C, or
@@ -64,6 +67,12 @@ function area2(pts: Vec[]): number {
   return s;
 }
 
+/**
+ * The largest ring picked by pointing inside it: nine atoms, the largest
+ * ring a metal is drawn bonded to the middle of (η⁹-cyclononatetraenyl).
+ */
+export const PICK_MAX_RING = 9;
+
 /** The smallest ring drawn round a point (its atoms in order), or null. */
 export function ringAround(doc: Doc, p: Vec, ok?: (atomId: number) => boolean): number[] | null {
   const L = doc.style.bondLength || 14.4;
@@ -76,7 +85,7 @@ export function ringAround(doc: Doc, p: Vec, ok?: (atomId: number) => boolean): 
       seen.add(bid);
       // (a ring of bonds: not one closed by a hydrogen, dative or ionic bond, nor through an atom that can't be picked: a hidden
       // shortcut atom inside a ring would otherwise make every shortest ring pass through it)
-      for (const ring of ringsThroughBond(doc, bid, 8, (e) => !outsideValence(e) && (!ok || (ok(e.a1) && ok(e.a2))))) {
+      for (const ring of ringsThroughBond(doc, bid, PICK_MAX_RING, (e) => !outsideValence(e) && (!ok || (ok(e.a1) && ok(e.a2))))) {
         if (ring.some((id) => doc.atoms.get(id)?.multi)) continue;
         // (a ring with an atom that can't be picked is no ring to pick: the next one out may be)
         if (ok && !ring.every(ok)) continue;
@@ -302,9 +311,14 @@ export function haptoEnd(doc: Doc, b: Bond): Atom | null {
   return c && !c.variable ? c : null;
 }
 
+const CARBON_FAMILY = new Set([6, 14, 32]);
+
+/** How each atom beside a metal counts its bonds (Doc.valenceSum), the ligands' own atoms among `ids` too. */
+const counts = (doc: Doc, ids: readonly number[]): string => ids.map((id) => implicitHydrogens(doc.atoms.get(id)!.z, doc.valenceSum(id), doc.atoms.get(id)!.charge)).join();
+
 /**
- * Turn a hapto bond into one bond to each of its atoms (some draw ferrocene that way), or
- * bonds from a metal to two or more of these atoms into one hapto bond. Call inside an edit.
+ * Turn a hapto bond into one bond to each of its atoms (some draw ferrocene that way). The
+ * ligand keeps its formula. Call inside an edit.
  */
 export function splitHapto(doc: Doc, bondId: number): number[] {
   const b = doc.bonds.get(bondId);
@@ -313,10 +327,55 @@ export function splitHapto(doc: Doc, bondId: number): number[] {
   const c = haptoEnd(doc, b);
   if (!c) return [];
   const metal = c.id === b.a1 ? b.a2 : b.a1;
-  const out: number[] = [];
+  const display = b.display === 'dative' ? 'solid' : b.display;
+  const atoms = c.multi!, free = atoms.filter((id) => !doc.bondBetween(metal, id));
+  // (the atoms whose hydrogens are to stay: the ligand's, and those joined to it)
+  const near = [...new Set(atoms.flatMap((id) => [id, ...(doc.adj.get(id) ?? []).map((x) => { const y = doc.bonds.get(x)!; return y.a1 === id ? y.a2 : y.a1; })]))].filter((id) => { const a = doc.atoms.get(id)!; return !a.multi && !isMetalAtom(a); });
+  const was = counts(doc, near);
+  // The two atoms of an alkene or alkyne each get a bond of their own, so their double or triple bond is
+  // drawn with one bond less, a metallacyclopropane or -propene: the ligand keeps its hydrogens.
+  const pi = atoms.length === 2 && free.length === 2 && !outsideValence({ order: 1, display }) ? doc.bondBetween(atoms[0], atoms[1]) : undefined;
+  const order = pi?.order;
   doc.removeBond(bondId);
-  for (const id of c.multi!) if (!doc.bondBetween(metal, id)) out.push(doc.addBond(metal, id, 1, b.display === 'dative' ? 'solid' : b.display, b.s ? { s: b.s } : {}).id);
+  if (pi && (order === 2 || order === 3)) doc.updateBond(pi.id, { order: order === 3 ? 2 : 1 });
+  // (a wedge narrow at the middle of the ligand is narrow at each of its atoms)
+  const out = free.map((id) => (b.a1 === c.id ? doc.addBond(id, metal, 1, display, b.s ? { s: b.s } : {}) : doc.addBond(metal, id, 1, display, b.s ? { s: b.s } : {})).id);
+  // The lines to a ring, an allyl or a diene take none of its atoms' valence (lineLigands). Where they would
+  // take a hydrogen's place (an agostic C–H, two atoms of a benzene ring, an alkyne beside a carbon with a bond
+  // of its own to the metal) they are partial bonds, which don't. So are those to two atoms on a single bond (an H₂, an
+  // Si–H, a C–H of a full carbon): they share its one pair, where two bonds would give the metal two.
+  if (order === 1 || counts(doc, near) !== was) {
+    if (pi && order !== undefined) doc.updateBond(pi.id, { order });
+    for (const id of out) doc.updateBond(id, { order: PARTIAL });
+  }
   return out;
+}
+
+/**
+ * The metal bonded to the middle of these atoms by one hapto bond, in place of any bonds it had to each
+ * of them. A metallacyclopropane's two atoms, whose bonds to the metal go, are the alkene it was split
+ * from again (splitHapto), and a metallacyclopropene's the alkyne, with the hydrogens kept. Call inside an edit.
+ */
+export function joinHapto(doc: Doc, metal: number, atoms: readonly number[]): void {
+  const own = atoms.map((id) => doc.bondBetween(metal, id));
+  const pi = atoms.length === 2 && own.every((b) => b?.order === 1 && !outsideValence(b) && !doc.haptoWritten(b.a1 === metal ? b.a2 : b.a1)?.spokes.has(b.id)) ? doc.bondBetween(atoms[0], atoms[1]) : undefined;
+  // (only where both atoms have room for one bond more: not between the nitrogens of a hydrazine or a
+  // pyrazolate, nor two carbons labeled CH2 that have their double bond already)
+  const room = (id: number) => {
+    const a = doc.atoms.get(id)!;
+    const used = (doc.adj.get(id) ?? []).map((x) => doc.bonds.get(x)!).filter((y) => !outsideValence(y) && !own.includes(y)).reduce((t, y) => t + y.order, 0);
+    const h = a.label ? labelHydrogens(labelWithoutCharge(a.label, a.z), a.z) : 0;
+    // (a group's label, CHPh, keeps its own hydrogens whatever the bonds are)
+    if (h === null && pi?.order === 2) return false;
+    // (an N⁺ or O⁺ makes a bond more than the neutral atom, a B⁺ one less; a carbon makes one less with either charge)
+    const q = a.charge || labelCharge(a.label ?? '');
+    const most = (ETA_LIGAND_VALENCE[a.z] ?? 0) + (CARBON_FAMILY.has(a.z) ? -Math.abs(q) : a.z === 5 ? -q : q);
+    return used + (h ?? 0) + 1 <= most;
+  };
+  const raise = (pi?.order === 1 || pi?.order === 2) && atoms.every(room);
+  for (const b of own) if (b) doc.removeBond(b.id);
+  if (raise) doc.updateBond(pi.id, { order: pi.order === 2 ? 3 : 2 });
+  bondHapto(doc, metal, [...atoms]);
 }
 
 /**

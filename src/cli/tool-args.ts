@@ -2,12 +2,14 @@
 // tool's arguments (files, an index, the output format, PNG settings) with the same messages, and
 // the picture of a drawing shown to the assistant.
 
+import { STEREO_SIZE_MAX, STEREO_SIZE_MIN } from '../chem/stereo-look';
 import { readFile, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { OUT_FORMATS, figureTransformNote, formatOfName, isOutFormat, readDrawings, unreadNote, type OutFormat, type Drawing, type PagedInput } from './ops';
 import { picturePng, checkColor, type PngOptions } from './png';
 import { cliMeasure } from './png-fonts';
 import { recordPicture, type Picture } from '../render/picture';
+import { colorChannels } from '../render/css-color';
 import { labelsReady } from './engine';
 
 export type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string };
@@ -22,15 +24,9 @@ const READABLE_DPI = 40;
 
 /** How light a CSS color is, from 0 (black) to 1 (white); null for one this doesn't read (taken as dark). */
 function lightness(color: string): number | null {
-  const c = color.trim().toLowerCase();
-  if (c === 'white') return 1;
-  let m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(c);
-  if (m) {
-    const h = m[1].length === 3 ? [...m[1]].map((x) => x + x).join('') : m[1];
-    return [0, 2, 4].reduce((t, i) => t + parseInt(h.slice(i, i + 2), 16), 0) / (3 * 255);
-  }
-  m = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/.exec(c);
-  return m ? (Number(m[1]) + Number(m[2]) + Number(m[3])) / (3 * 255) : null;
+  // (read as CSS reads a color, css-color.ts colorChannels)
+  const k = colorChannels(color);
+  return k ? (k[0] + k[1] + k[2]) / (3 * 255) : null;
 }
 
 /**
@@ -76,6 +72,12 @@ export async function view(d: Drawing, strict = false): Promise<Content[]> {
     return [{ type: 'text', text: `No picture: ${(e as Error).message}` }];
   }
 }
+
+/** What the automatic R, S, E and Z labels are drawn like, for the tools that write or show a drawing (setStereoLook, before each call). */
+export const STEREO_PROPS = {
+  stereo_labels: { type: 'string', enum: ['parentheses', 'plain'], description: 'Automatic R, S, E and Z labels in parentheses (default) or plain.' },
+  stereo_size: { type: ['number', 'string'], minimum: STEREO_SIZE_MIN, maximum: STEREO_SIZE_MAX, description: 'Their size in percent of the atom labels\' (default 75). Labels a file has a size for keep it. draw_structures shows these labels only when one of these two is given.' },
+};
 
 /** dpi and background for PNG files, from a tool's arguments (a number given as text is taken too). */
 export async function pngArgs(args: Args): Promise<PngOptions> {

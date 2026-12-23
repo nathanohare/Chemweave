@@ -4,7 +4,7 @@
 import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import type { SheetCharts } from './sheet-chart-ui';
-import { cardWidth, shownSize, textSize, tileGap } from '../sheet/tile-sizes';
+import { cardWidth, shownSize, textSize, tileGap, tileRow } from '../sheet/tile-sizes';
 import { ask, Field } from './ask';
 import { addInfo, withInfo } from './info-tip';
 import { refText, readRef, nameIsRef, CHART_NAMES, ChartKind, hasLevels, isXY, mapChartRefs, type Chart } from '../sheet/chart';
@@ -38,6 +38,21 @@ const AGGS = Object.keys(AGGREGATE_NAMES) as Aggregate[];
 const groupTitle = (group: Aggregate, ys: string[]): string => `${AGGREGATE_NAMES[group]}${group === 'count' ? '' : ` ${ys.length === 1 ? ys[0] : ''}`}`.trim();
 /** The axis that shows a chart's values, where the title its rows' combining gives goes: the horizontal one of a bar chart. */
 export const valueAxis = (kind: ChartKind): 'x' | 'y' => (kind === 'bar' ? 'x' : 'y');
+/**
+ * The axis that holds the title `title` the rows' combining gave, or null when neither does (a title typed
+ * by hand stays). A bar chart saved by an earlier version has it on the vertical axis, though its values
+ * are on the horizontal one, where a title may have been typed since.
+ */
+const autoTitleAxis = (chart: Chart, title: string): 'x' | 'y' | null => {
+  const a = valueAxis(chart.kind);
+  if (chart[a].title === title) return a;
+  return a === 'x' && chart.y.title === title ? 'y' : null;
+};
+/** A chart with the title taken off one axis (`from`, if any) and `title` put on another, unless that one has a title typed by hand. */
+const moveTitle = (chart: Chart, from: 'x' | 'y' | null, to: 'x' | 'y', title: string | undefined): Chart => {
+  const out = from ? { ...chart, [from]: { ...chart[from], title: undefined } } : chart;
+  return from !== to && out[to].title ? out : { ...out, [to]: { ...out[to], title } };
+};
 /**
  * A chart's series' names as its data names its columns, as the axis title was made from them: a
  * blank header is Column2, a repeated one Score2, spaces around a name go. (A table's columns by
@@ -310,15 +325,17 @@ export class DashboardUi {
         // a chart changed to one that shows every row (a scatter chart, a histogram, a treemap) combines none: its grouping goes, and
         // the axis title the grouping gave with it (one typed by hand stays)
         const t = this.dash?.tiles.find((x): x is ChartTile => x.id === id && x.kind === 'chart');
-        const was = t ? valueAxis(t.chart.kind) : 'y';
-        const auto = !!t?.group && chart[was].title === groupTitle(t.group, seriesNames(this.wb, t.chart));
+        const gave = t?.group ? groupTitle(t.group, seriesNames(this.wb, t.chart)) : null;
+        const held = t && gave !== null ? autoTitleAxis(t.chart, gave) : null;
+        // (still there in the chart as changed)
+        const was = held && chart[held].title === gave ? held : null;
         if (t?.group && !combinesRows(chart.kind)) {
-          this.update(id, { chart: auto ? { ...chart, [was]: { ...chart[was], title: undefined } } : chart, group: undefined } as Partial<ChartTile>, label);
+          this.update(id, { chart: was ? { ...chart, [was]: { ...chart[was], title: undefined } } : chart, group: undefined } as Partial<ChartTile>, label);
           return;
         }
         // (a column chart made a bar chart, or back: the automatic title goes to the axis that now shows the values)
         const now = valueAxis(chart.kind);
-        if (auto && now !== was && chart[now].title === undefined) chart = { ...chart, [was]: { ...chart[was], title: undefined }, [now]: { ...chart[now], title: chart[was].title } };
+        if (was && t && chart.kind !== t.chart.kind && now !== was && !chart[now].title) chart = moveTitle(chart, was, now, chart[was].title);
         this.update(id, (follow ? { chart, pick } : { chart }) as Partial<ChartTile>, label);
       },
       remove: () => this.view.dash.remove(id),
@@ -363,7 +380,7 @@ export class DashboardUi {
         const n = Math.max(2, Math.min(24, Math.round(v)));
         this.set({ ...d, cols: n, tiles: d.tiles.map((x) => ({ ...x, w: Math.min(x.w, n), x: Math.min(x.x, Math.max(0, n - x.w)) })) }, 'Dashboard Columns');
       })));
-      out.push(row('Row height', numberBox(d.rowH, (v) => v && this.set({ ...d, rowH: Math.max(20, v) }, 'Dashboard Row Height'), '', 'px')));
+      out.push(row('Row height', numberBox(tileRow(d.rowH), (v) => v && this.set({ ...d, rowH: Math.max(20, tileRow(v)) }, 'Dashboard Row Height'), '', 'px')));
       out.push(row('Gap', numberBox(tileGap(d.gap), (v) => v !== undefined && this.set({ ...d, gap: tileGap(v) }, 'Dashboard Gap'), '', 'px')));
       out.push(row('Background', colour(d.background ?? '#f3f4f6', (v) => this.set({ ...d, background: v }, 'Dashboard Background')), d.background ? button('Default', () => this.set({ ...d, background: undefined }, 'Dashboard Background')) : null));
       out.push(head('Add a tile'));
@@ -406,13 +423,13 @@ export class DashboardUi {
         const tileSets = new Set(['Size', 'Background', 'Border']);
         if (combinesRows(t.chart.kind)) {
           const same = row('Same labels', select([['', 'One bar or point per row'], ...(['average', 'sum', 'count', 'median', 'min', 'max'] as Aggregate[]).map((a): [string, string] => [a, `${AGGREGATE_NAMES[a]} of each`])], t.group ?? '', (v) => {
-            // (the vertical axis title the rows' combining gave follows it; one typed by hand stays)
+            // (the values axis's title the rows' combining gave follows it; one typed by hand stays)
             const group = (v as Aggregate) || undefined;
             const ys = seriesNames(this.wb, t.chart);
             const a = valueAxis(t.chart.kind);
-            const was = t.chart[a].title;
-            const auto = t.group ? was === groupTitle(t.group, ys) : was === undefined;
-            const chart = auto && t.chart.kind !== 'pie' ? { ...t.chart, [a]: { ...t.chart[a], title: group ? groupTitle(group, ys) : undefined } } : t.chart;
+            const held = t.group ? autoTitleAxis(t.chart, groupTitle(t.group, ys)) : null;
+            const auto = t.group ? held !== null : t.chart[a].title === undefined;
+            const chart = auto && t.chart.kind !== 'pie' ? moveTitle(t.chart, held, a, group ? groupTitle(group, ys) : undefined) : t.chart;
             this.update(t.id, { group, chart } as Partial<ChartTile>, 'Combine Rows');
           }));
           if (t.group === 'average' || t.group === 'median') addInfo(same.firstElementChild, 'Turn on error bars to show the standard deviation of each label.');
@@ -440,7 +457,7 @@ export class DashboardUi {
         out.push(sourceRow(t.source, (s) => this.update(t.id, { source: s } as Partial<KpiTile>)));
         // (a title that only named the old statistic and column, as one added before gets, goes: the automatic one follows)
         const autoTitle = t.title !== undefined && t.title === `${AGGREGATE_NAMES[t.agg]}${t.agg === 'count' ? '' : ` ${t.column}`}` ? { title: undefined } : {};
-        out.push(row('Show the', select(AGGS.map((a) => [a, AGGREGATE_NAMES[a]]), t.agg, (v) => this.update(t.id, { agg: v as Aggregate, ...autoTitle } as Partial<KpiTile>))));
+        out.push(row('Show the', select([...(AGGS.includes(t.agg) ? [] : [[t.agg, 'Unknown statistic'] as [string, string]]), ...AGGS.map((a): [string, string] => [a, AGGREGATE_NAMES[a]])], t.agg, (v) => this.update(t.id, { agg: v as Aggregate, ...autoTitle } as Partial<KpiTile>))));
         out.push(row('Of', select(names, t.column ?? '', (v) => this.update(t.id, { column: v, ...autoTitle } as Partial<KpiTile>))));
         out.push(row('Or a formula', text(t.formula ?? '', (v) => this.update(t.id, { formula: v ? (v.startsWith('=') ? v : '=' + v) : undefined } as Partial<KpiTile>, 'Tile Formula'), '=AVERAGE(Sheet1!C2:C30)', true)));
         out.push(row('Number format', text(t.numFmt ?? '', (v) => this.update(t.id, { numFmt: v || undefined } as Partial<KpiTile>), 'automatic')));

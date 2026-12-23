@@ -8,6 +8,7 @@
 // Only a subset of LaTeX is understood: what equations in chemistry papers use. Anything else is
 // shown as it was typed, so nothing is lost.
 
+import { xmlChars } from '../io/xml';
 import type { Measure } from '../text/layout';
 import { pushAll } from '../io/min-max';
 
@@ -58,7 +59,7 @@ const BIG: Record<string, string> = { sum: '∑', prod: '∏', int: '∫', iint:
 const FUNCTIONS = new Set(['sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'sinh', 'cosh', 'tanh', 'arcsin', 'arccos', 'arctan', 'ln', 'log', 'lg', 'exp', 'lim', 'max', 'min', 'det', 'deg', 'arg', 'dim', 'gcd', 'Pr']);
 const ACCENTS: Record<string, Accent> = { bar: 'bar', overline: 'bar', underline: 'under', underbar: 'under', hat: 'hat', widehat: 'hat', vec: 'vec', overrightarrow: 'vec', dot: 'dot', ddot: 'ddot', tilde: 'tilde', widetilde: 'tilde' };
 const SPACES: Record<string, number> = { ',': 3 / 18, ':': 4 / 18, '>': 4 / 18, ';': 5 / 18, '!': -3 / 18, quad: 1, qquad: 2, ' ': 0.25 };
-/** The brackets named after \left and \right (elsewhere such a name is shown as typed). */
+/** The brackets named after \left and \right, and on their own (\lfloor x \rfloor, at the text's size). */
 const BRACKETS: Record<string, string> = {
   '{': '{', '}': '}', '|': '‖', langle: '⟨', rangle: '⟩', lfloor: '⌊', rfloor: '⌋', lceil: '⌈', rceil: '⌉', vert: '|', lvert: '|', rvert: '|', Vert: '‖', lVert: '‖', rVert: '‖',
   lbrack: '[', rbrack: ']', lbrace: '{', rbrace: '}', backslash: '\\', uparrow: '↑', downarrow: '↓',
@@ -368,6 +369,7 @@ class Reader {
     if (Object.hasOwn(SYMBOLS, name)) { const s = SYMBOLS[name]; return { t: 'sym', s, style: ITALIC_CHARS.test(s) ? 'it' : 'up' }; }
     if (Object.hasOwn(OPERATORS, name)) return { t: 'sym', s: OPERATORS[name], style: 'op' };
     if (Object.hasOwn(BIG, name)) return { t: 'big', op: BIG[name] };
+    if (Object.hasOwn(BRACKETS, name)) return { t: 'sym', s: BRACKETS[name], style: 'up' };
     if (FUNCTIONS.has(name)) return { t: 'sym', s: name, style: 'up' };
     if (Object.hasOwn(ACCENTS, name)) return { t: 'acc', mark: ACCENTS[name], body: this.arg() };
     if (Object.hasOwn(LONG_ARROWS, name)) { const under = this.optional(); return { t: 'arrow', ch: LONG_ARROWS[name], over: this.arg(), under }; }
@@ -413,6 +415,8 @@ class Reader {
 
   /** The bracket after \left or \right ('.' for none), or a name that is no bracket's with its backslash. */
   delimiter(): string {
+    // (spaces before it are nothing, as in TeX: \left ( x \right ))
+    while (this.peek()?.k === 'ch' && /\s/.test((this.peek() as { v: string }).v)) this.i++;
     const t = this.toks[this.i++];
     if (!t) return '';
     if (t.k === 'lbr') return '[';
@@ -859,8 +863,10 @@ export function drawMath(ctx: CanvasRenderingContext2D, b: MathBox, x: number, y
 }
 
 /** A laid-out equation as an SVG picture, `color` throughout (for exports, and programs that can't lay out equations). */
-export function mathSvg(b: MathBox, family: string, color = '#000'): string {
+/** (`fit`: in the middle of a picture of that shape, as large as fits, rather than one just its own size) */
+export function mathSvg(b: MathBox, family: string, color = '#000', fit?: { w: number; h: number }): string {
   const w = Math.max(1, b.w), h = Math.max(1, b.ascent + b.descent), y0 = b.ascent;
+  const k = fit && fit.w > 0 && fit.h > 0 ? Math.min(fit.w / w, fit.h / h) : 0, vw = k ? fit!.w / k : w, vh = k ? fit!.h / k : h;
   const col = esc(color);
   const n = (v: number) => +v.toFixed(2);
   const out: string[] = [];
@@ -873,13 +879,13 @@ export function mathSvg(b: MathBox, family: string, color = '#000'): string {
     const d = it.d.map((c) => (c[0] === 'Z' ? 'Z' : c[0] === 'Q' ? `Q${n(c[1])} ${n(y0 + c[2])} ${n(c[3])} ${n(y0 + c[4])}` : `${c[0]}${n(c[1])} ${n(y0 + c[2])}`)).join('');
     out.push(it.fill ? `<path d="${d}" fill="${col}"/>` : `<path d="${d}" fill="none" stroke="${col}" stroke-width="${n(it.width)}" stroke-linecap="round" stroke-linejoin="round"/>`);
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${n(w)}" height="${n(h)}" viewBox="0 0 ${n(w)} ${n(h)}">` +
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${n(vw)}" height="${n(vh)}" viewBox="${n((w - vw) / 2)} ${n((h - vh) / 2)} ${n(vw)} ${n(vh)}">` +
     `<g font-family="${esc(family)}" fill="${col}">${out.join('')}</g></svg>`;
 }
 
 // ---------------------------------------------------------------- Word's equations (OMML)
 
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const esc = (s: string) => xmlChars(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const ACCENT_CHARS: Record<Accent, string> = { bar: '̅', under: '̲', hat: '̂', vec: '⃗', dot: '̇', ddot: '̈', tilde: '̃' };
 
 function ommlRun(s: string, style: 'it' | 'up' | 'op' | 'text'): string {
@@ -1207,7 +1213,7 @@ export function mathText(src: string): string {
  * it doesn't know, and braces that don't pair up. For the command line, which says so.
  */
 export function mathProblems(src: string): { unknown: string[]; braces: boolean } {
-  const known = new Set<string>([...MATH_NAMES, ...Object.keys(SPACES), 'mathbf', 'operatorname', 'textrm', 'mbox', 'textbf', '{', '}', '%', '$', '#', '&', '_', '|', '\\']);
+  const known = new Set<string>([...MATH_NAMES, ...Object.keys(BRACKETS), ...Object.keys(SPACES), 'mathbf', 'operatorname', 'textrm', 'mbox', 'textbf', '{', '}', '%', '$', '#', '&', '_', '|', '\\']);
   const unknown = new Set<string>();
   // (a name as it is shown: a backslash before a CRLF line break is one before a line break)
   const shown = (name: string) => name.replace(/\r\n?/g, '\n');
@@ -1219,16 +1225,16 @@ export function mathProblems(src: string): { unknown: string[]; braces: boolean 
   const open: string[] = [];
   let depth = 0, braces = false;
   // (the \left brackets not yet closed, each at the brace depth it is at; and whether this token is
-  // a bracket: the reader takes the very next token after \left, or after a \right that closes one,
-  // as its bracket, whatever it is, and nothing else)
+  // a bracket: the reader takes the next token that isn't a space after \left, or after a \right that
+  // closes one, as its bracket, whatever it is, and nothing else)
   const lefts: number[] = [];
   let bracket = false;
   for (let i = 0; i < toks.length; i++) {
     const t = toks[i];
     if (bracket) {
+      if (isSpace(t)) continue;
       bracket = false;
-      // (\langle, \lfloor and the rest are known only here: elsewhere the reader shows them as typed)
-      if (t.k === 'cmd' && !known.has(t.v) && !Object.hasOwn(BRACKETS, t.v)) unknown.add(`\\${shown(t.v)}`);
+      if (t.k === 'cmd' && !known.has(t.v)) unknown.add(`\\${shown(t.v)}`);
       continue;
     }
     if (t.k === 'cmd' && t.v === 'left') { lefts.push(depth); bracket = true; continue; }

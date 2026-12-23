@@ -8,7 +8,7 @@
 
 import { createHash } from 'node:crypto';
 import type { Doc, Shape, Arrow, TextRun, TableData } from '../model';
-import { arrowPoints, shapeBox } from '../objects';
+import { arrowPoints, shapeBox, turnsIn, type TurnOf } from '../objects';
 import { CHIRAL_FLAGS, enhancedText } from '../model';
 import { flagsByAtom } from '../chem/chiral-flag';
 import { TWO_POINT } from '../chem/pins';
@@ -192,8 +192,8 @@ const CURVE_PARTS = 8;
  * at even distances along its line, from the corner of its box. The same line has the same points
  * whichever program cut it into curves.
  */
-function arrowCurve(a: Arrow, box: Box): [number, number][] {
-  const pts = arrowPoints(a, 96);
+function arrowCurve(a: Arrow, box: Box, turnOf?: TurnOf): [number, number][] {
+  const pts = arrowPoints(a, 96, turnOf);
   // (an elbow that ends where it starts is one point)
   if (pts.length < 2) return [];
   if (pointsBack(a)) pts.reverse();
@@ -210,7 +210,7 @@ function arrowCurve(a: Arrow, box: Box): [number, number][] {
 }
 
 /** An arrow's look: its heads (the one it points with as its head), line and kind (curved, equilibrium, no-go…). */
-function arrowDetails(a: Arrow, box: Box): Record<string, unknown> {
+function arrowDetails(a: Arrow, box: Box, turnOf?: TurnOf): Record<string, unknown> {
   const back = pointsBack(a);
   // (an arc's side is told from the end it starts at: one that points back is the same arc the other way
   // round, and one with no way it points is taken along its line's angle, as arrowDirection has it)
@@ -219,7 +219,7 @@ function arrowDetails(a: Arrow, box: Box): Record<string, unknown> {
   return {
     head: back ? a.tailStyle : a.headStyle, tail: back ? a.headStyle : a.tailStyle, headType: a.headType, line: a.line,
     ...(a.equilibrium ? { equilibrium: true } : {}), ...(a.noGo ? { noGo: a.noGoKind ?? 'cross' } : {}), ...(a.dipole ? { dipole: true } : {}),
-    ...(a.elbow || a.bez?.length ? { ...(a.elbow ? { elbow: true } : {}), curve: arrowCurve(a, box) } : a.sweep ? { curved: r2(((fromHead ? -a.sweep : a.sweep) * 180) / Math.PI) } : {}), ...(a.shaftSpacing ? { shafts: 2 } : {}), ...(a.hidden ? { hidden: true } : {}), ...(col(a.color) ? { color: col(a.color) } : {}),
+    ...(a.elbow || a.bez?.length ? { ...(a.elbow ? { elbow: true } : {}), curve: arrowCurve(a, box, turnOf) } : a.sweep ? { curved: r2(((fromHead ? -a.sweep : a.sweep) * 180) / Math.PI) } : {}), ...(a.shaftSpacing ? { shafts: 2 } : {}), ...(a.hidden ? { hidden: true } : {}), ...(col(a.color) ? { color: col(a.color) } : {}),
   };
 }
 
@@ -232,7 +232,9 @@ function bendSide(a: Arrow): string {
   const off = pts.map((v) => ((q.x - p.x) * (v.y - p.y) - (q.y - p.y) * (v.x - p.x)) / (long * long));
   // (down the page is positive, so off to the right of the way it points)
   const right = off.some((v) => v > 0.02), left = off.some((v) => v < -0.02);
-  return right && left ? 'curved both ways' : right ? 'curved right' : left ? 'curved left' : '';
+  // (an S-shaped one by the side it bends to first, so its mirror image differs)
+  if (right && left) return `curved both ways, ${off.find((v) => Math.abs(v) > 0.02)! > 0 ? 'right' : 'left'} first`;
+  return right ? 'curved right' : left ? 'curved left' : '';
 }
 
 /** An arrow's look in a few words, without where its line runs: what tells a frame's arrows apart besides their directions. */
@@ -345,11 +347,13 @@ export async function drawnObjects(doc: Doc, chemistry = true, notes: string[] =
       const look = runLook(c.runs);
       out.push({ kind: 'text', box: roundBox(capBox(c.id)), ...turned(c.rot), text: capText(doc, c.id), ...(look.length ? { details: { format: look } } : {}) });
     }
+    // (an elbow stuck to a turned shape runs as it is drawn: out of the side as turned)
+    const turnOf = turnsIn(doc.shapes);
     for (const a of doc.arrows.values()) {
       if (inFigure.arrows.has(a.id)) continue;
       const bent = !!(a.elbow || a.bez?.length || a.sweep);
-      const box = roundBox(join((bent ? arrowPoints(a, 96) : [a.tail, a.head]).map((p) => ({ x1: p.x, y1: p.y, x2: p.x, y2: p.y })))!);
-      out.push({ kind: 'arrow', box, ...turned(arrowDirection(a)), details: arrowDetails(a, box), ...(bent ? { span: r2(Math.hypot(a.head.x - a.tail.x, a.head.y - a.tail.y)) } : {}) });
+      const box = roundBox(join((bent ? arrowPoints(a, 96, turnOf) : [a.tail, a.head]).map((p) => ({ x1: p.x, y1: p.y, x2: p.x, y2: p.y })))!);
+      out.push({ kind: 'arrow', box, ...turned(arrowDirection(a)), details: arrowDetails(a, box, turnOf), ...(bent ? { span: r2(Math.hypot(a.head.x - a.tail.x, a.head.y - a.tail.y)) } : {}) });
     }
     for (const s of doc.shapes.values()) {
       if (inFigure.shapes.has(s.id)) continue;

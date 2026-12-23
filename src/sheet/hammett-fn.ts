@@ -1,6 +1,6 @@
 // HAMMETT(B2, "sigma", "wavy"): a Hammett constant of the groups on a structure's benzene ring,
 // counted from its reference position: an attachment point drawn on the structure ("wavy",
-// "star", or a numbered diamond's number), or a core in SMILES with * where the group changes
+// "star", "bead", or a numbered diamond's number), or a core in SMILES with * where the group changes
 // (src/chem/hammett-match.ts). Values from "A Survey of Hammett Substituent Constants and Resonance
 // and Field Parameters", Chem. Rev. 1991, 91, 165,
 // Tables I and V (src/kb/hammett.ts). Several groups add up (Σσ, ΣF, ΣR), as Hammett's additivity has it.
@@ -60,7 +60,7 @@ export function hammettValue(res: HammettResult | CellError, what: HammettWhat, 
   const { sites } = res;
   for (const s of sites) {
     if (s.fused) return ERR.na(`The ${s.place} position is part of a fused ring: no single-group Hammett constant applies`);
-    if (s.row < 0) return ERR.na(`The ${s.place} group (${s.smiles}) isn't in the Hammett table${/[/\\]/.test(s.smiles) ? ' with the E or Z geometry drawn' : ''}: Knowledge Base ▸ Hammett Constants lists the groups, and Import Table adds more`);
+    if (s.row < 0) return ERR.na(`The ${s.place} group (${s.smiles}) isn't in the Hammett table${/[/\\]/.test(s.smiles) ? ' with the E or Z geometry drawn' : ''}: Knowledge Base ▸ Hammett Constants lists the groups`);
     if (s.place === 'ipso') return ERR.na('A marked position is the reaction center\'s own ring atom');
   }
   if (what === 'group') {

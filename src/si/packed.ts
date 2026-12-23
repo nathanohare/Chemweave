@@ -78,7 +78,7 @@ export class ChangeCounter implements SiFolder {
   readBytes(rel: string): Promise<Uint8Array | null> { return this.inner.readBytes(rel); }
   readOrLink(rel: string): Promise<Uint8Array | null | 'link'> { return this.inner.readOrLink?.(rel) ?? this.inner.readBytes(rel); }
   exists(rel: string): Promise<boolean> { return this.inner.exists(rel); }
-  list(rel: string, extensions: readonly string[]): Promise<string[]> { return this.inner.list(rel, extensions); }
+  list(rel: string, extensions: readonly string[], leftOut?: (why: readonly string[]) => void): Promise<string[]> { return this.inner.list(rel, extensions, leftOut); }
   entries(rel: string, opts?: { hidden?: boolean }): Promise<FolderEntry[]> { return this.inner.entries(rel, opts); }
   remove(rel: string): Promise<void> { return this.inner.remove(rel); }
   keepHiddenCopy(from: string, to: string): Promise<void> { return this.inner.keepHiddenCopy?.(from, to) ?? Promise.resolve(); }
@@ -220,8 +220,8 @@ export class SiFiles {
   }
 }
 
-/** A working copy found at start: whether this run of the app made it, and the project's folder in it ("" when none). */
-export interface LeftOver { working: string; modified: number; mine: boolean; root: string }
+/** A working copy found at start: whether this run of the app made it, the project's folder in it ("" when none), and whether its delete was cut short. */
+export interface LeftOver { working: string; modified: number; mine: boolean; root: string; deleting?: boolean }
 
 /** How old a working copy with no project folder and no note may get before it is deleted at start. */
 export const STRAY_COPY_DAYS = 14;
@@ -235,10 +235,12 @@ export const STRAY_COPY_DAYS = 14;
  * says everything in it was saved, or it has no note at all (an unpack cut short, most likely; a note that
  * doesn't say whether changes are unsaved is kept, as unsaved)
  * and its folder was last changed more than STRAY_COPY_DAYS ago (`now`, ms), so it isn't kept
- * forever. A note that says changes are unsaved keeps it, however old.
+ * forever. A note that says changes are unsaved keeps it, however old. One whose delete was cut short
+ * (its changes saved or given up by then) is deleted, whatever its note says.
  */
 export function recoveryAction(l: LeftOver, src: SiSource | null, open: ReadonlySet<string>, now = Date.now()): 'skip' | 'discard' | 'offer' {
   if (l.mine || open.has(l.working)) return 'skip';
+  if (l.deleting) return 'discard';
   if (src && !src.unsaved) return 'discard';
   if (!l.root) return !src && l.modified > 0 && now - l.modified > STRAY_COPY_DAYS * 24 * 3600 * 1000 ? 'discard' : 'skip';
   return 'offer';

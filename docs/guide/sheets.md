@@ -18,7 +18,7 @@ The ribbon has **Home**, **Insert**, **Page Layout**, **Formulas**, **Data**, **
 
 Cells work as in Excel:
 
-- Type, then Enter or Tab. F2 or a double-click edits a cell. The arrow keys, Ctrl+arrow, Ctrl+Z and Ctrl+Y work as you expect.
+- Type, then Enter or Tab. Enter moves down; **Edit ▸ Settings ▸ Documents, Sheets and Export** can make it move right, up, left or not at all. F2 or a double-click edits a cell. The arrow keys, Ctrl+arrow, Ctrl+Z and Ctrl+Y work as you expect.
 - Drag column and row borders to resize them. One dragged shut (or given a size of 0) is hidden: select across it and choose **Show Hidden Columns** or **Show Hidden Rows** (Ctrl+Shift+0, Ctrl+Shift+9) to have it back at its size. The worksheet tabs at the bottom switch sheets; Shift+F11 adds one.
 - Drag the small square at the corner of the selection to fill. Compound numbers count on: drag **2a** down for 2b, 2c…, or **S1** for S2, S3. Hold Ctrl while dragging to copy instead. Ctrl+D and Ctrl+R fill down and right.
 - **Home** tab ▸ **Insert** and **Delete** add or remove rows, columns and worksheets.
@@ -35,6 +35,7 @@ When the pointer turns into a pointing hand over a cell, that cell holds a struc
 - **Draw one:** select a cell and click **Home** tab ▸ **Structure** (or **Insert ▸ Structure in Cell**). The drawing tools open in a 6 × 4 in drawing area over the sheet (**Enlarge** makes it 9 × 6 in, then the whole window, then back); draw, press **Apply** (or Ctrl+Enter), and the structure sits in the cell. **Cancel**, or Esc with nothing selected, leaves the cell as it was.
 - **From names or SMILES:** type a column of names or SMILES, select them and click **From Name** (Ctrl+Shift+N). Each one is drawn in a new column beside it.
 - **Paste:** copy a structure from a canvas tab, or from ChemDraw (Windows app), and paste it into a cell.
+- **Labels already used:** if the structure has a compound label that a different compound in the workbook already has, you are asked before it goes in. Check **Don't ask again for this spreadsheet** to stop that for the file, or turn it off for all spreadsheets in **Edit ▸ Settings ▸ Structure Drawing** under **Pasting and inserting**.
 
 ### Property columns
 
@@ -80,7 +81,7 @@ A name stands for cells, a number or a formula, so `=SUM(Yields)` can replace `=
 
 - **Define Name** names the selected cells (it suggests the column's heading). Typing a new name in the name box, left of the formula bar, does the same; typing an existing name there goes to its cells.
 - **Create from Selection** names each column (or row) of the selection by its heading.
-- **Name Manager** (Ctrl+F3) lists the names with their values, and adds, changes or deletes them. A name belongs to the workbook or to one sheet. Renaming one changes the formulas that use it.
+- **Name Manager** (Ctrl+F3) lists the names with their values, and adds, changes or deletes them. A name belongs to the workbook or to one sheet. Renaming one changes the formulas that use it. As in Excel, `$` in what a name refers to keeps the same cells in every formula; without it the cells depend on the cell using the name, counted from the active cell (`=Sheet1!A1`, defined with B1 active, is the cell to the left).
 - **Use in Formula** (or F3 while typing) puts a name into the formula.
 
 Names, spilling formulas and LAMBDAs are saved in .xlsx files the way Excel saves them, and read back from Excel's files.
@@ -112,9 +113,9 @@ For `ISOMZ` and `ISOABUND`, the compound can also be a formula in quotes (`"C9H8
 
 You can combine them as usual: `=1000*D2/MW(B2)` turns mg into mmol.
 
-`SIGMA(group, position)` gives a Hammett substituent constant (Hansch, Leo and Taft, *Chem. Rev.* 1991, 91, 165): `=SIGMA("NO2","para")` is 0.78. Positions are `"para"`, `"meta"` and `"para-"` (σp⁻, for a lone pair or negative charge the group takes through the ring, as in phenol and anilinium acidities). Groups are written as formulas or abbreviations: NO2, CN, CF3, Cl, Br, OMe, NMe2, CO2Me, Me, H, and any other group of the Knowledge Base's Hammett table by its name there (i-C3H7, CHF2, OCH=CH2).
+`SIGMA(group, position)` gives a Hammett substituent constant (Hansch, Leo and Taft, *Chem. Rev.* 1991, 91, 165): `=SIGMA("NO2","para")` is 0.78. Positions are `"para"`, `"meta"` and `"para-"` (σp⁻, for a lone pair or negative charge the group takes through the ring, as in phenol and anilinium acidities). Groups are written as formulas or abbreviations: NO2, CN, CF3, Cl, Br, OMe, NMe2, CO2Me, Me, H, and any other group of the Knowledge Base's Hammett table by its name there (i-C3H7, CHF2, OCH=CH2). A group whose σp⁻ was never measured, such as NHMe, gives #N/A for `"para-"`, as `HAMMETT` does.
 
-`HAMMETT(structure, quantity, reference)` reads the groups off a drawn structure instead. The reference is the position they are counted from: `"wavy"` for a wavy bond on the ring carbon, `"star"`, or a diamond's number. The quantity is `"sigma"` (σm for meta groups, σp for para), `"sm"`, `"sp"`, `"sp+"`, `"sp-"`, `"F"`, `"R"` or `"group"`. Several groups add up. Ortho groups give #N/A, since Hammett σ has no ortho values, unless you add `"ortho=sp"`.
+`HAMMETT(structure, quantity, reference)` reads the groups off a drawn structure instead. The reference is the position they are counted from: `"wavy"` for a wavy bond on the ring carbon, `"star"`, `"bead"` for a polymer bead, or a diamond's number. The quantity is `"sigma"` (σm for meta groups, σp for para), `"sm"`, `"sp"`, `"sp+"`, `"sp-"`, `"F"`, `"R"` or `"group"`. Several groups add up. Ortho groups give #N/A, since Hammett σ has no ortho values, unless you add `"ortho=sp"`.
 
 `LOGS`, `PKA`, `PKAH`, `BP` and `MP` are estimates from the structure alone, for a first look. `CLOGP`, `LOGS`, `BP` and `MP` add up the atoms or groups of one compound, so they give #N/A for a structure of more than one molecule or ion (a salt drawn as its ions, or with a bond from Na, K or another alkali or alkaline earth metal to O, N, S or a halogen, or a mixture); `CLOGP` and `LOGS` also for a lone ion such as Na⁺. Where no rule covers the structure, or the estimate falls outside its method's range (`LOGS` above 55 mol/L, the molarity of water itself, as for long polyols, salts and oligosaccharides), they give #N/A. For measured values, use the Compound data type or the Knowledge Base.
 
@@ -236,7 +237,7 @@ A **PivotChart** (Insert tab, or the PivotTable tab) charts the report and chang
 
 ### Data Analysis (the Analysis ToolPak)
 
-**Data Analysis** lists Excel's nineteen tools: Anova (single factor, two-factor with and without replication), Correlation, Covariance, Descriptive Statistics, Exponential Smoothing, F-Test, Fourier Analysis, Histogram (with Pareto order, cumulative percentages and a chart), Moving Average, Random Number Generation, Rank and Percentile, Regression (with residuals, standardized residuals and normal probability), Sampling, the three t-Tests and the z-Test. Each writes its results as Excel does, to a range or a new sheet. New functions for these: F.DIST, F.DIST.RT, F.INV, F.INV.RT, F.TEST, SKEW, KURT, MODE.SNGL, COVARIANCE.P/S, PERCENTRANK.INC/EXC, SUMXMY2, SUMX2MY2 and SUMX2PY2.
+**Data Analysis** lists Excel's nineteen tools: Anova (single factor, two-factor with and without replication), Correlation, Covariance, Descriptive Statistics, Exponential Smoothing, F-Test, Fourier Analysis, Histogram (with Pareto order, cumulative percentages and a chart), Moving Average, Random Number Generation, Rank and Percentile, Regression (with residuals, standardized residuals and normal probability), Sampling, the three t-Tests and the z-Test. Each writes its results as Excel does, to a range or a new sheet. New functions for these: F.DIST, F.DIST.RT, F.INV, F.INV.RT, F.TEST, CHISQ.DIST, CHISQ.DIST.RT, CHISQ.INV, CHISQ.INV.RT, CHISQ.TEST, SKEW, KURT, MODE.SNGL, COVARIANCE.P/S, PERCENTRANK.INC/EXC, SUMXMY2, SUMX2MY2 and SUMX2PY2.
 
 ## Charts
 
@@ -250,7 +251,7 @@ Select a block of cells and choose **Insert** tab ▸ **Scatter**, **Line**, **C
 - **Doughnut** in a pie chart's panel makes it a doughnut, with a ring for each series, and **Doughnut Hole Size** sets its hole.
 - **Error Bars**: a fixed amount, a percentage, standard deviations, or amounts from cells (a column of standard deviations from repeat runs). In the panel, **Direction** draws them both ways, or up (**Plus**) or down (**Minus**) only, as Excel's Direction does; it is saved with the chart for Excel, Word and PowerPoint.
 - **Fit Line**: straight line, polynomial (x² or x³), exponential, logarithmic or power. The equation and R² appear in an empty corner of the chart, and you can drag the label. In the panel, **Put in cells…** writes the slope, intercept, R² and standard error to the sheet as live formulas.
-- **Chemistry fits** (under **Fit Line**, after the line): **First-Order Decay** (y = y₀·e^(−kt), with k and t½; leave the intercept free or set y₀), **Second-Order Decay** (1/y = 1/y₀ + kt), **Arrhenius** (k against T: Eₐ in kJ/mol and A), **Eyring** (k against T: ΔH‡, ΔS‡ and ΔG‡ at 298 K) and **Hammett** (log(k/k₀) against σ: ρ, optionally through the origin). Each is fitted on its straight-line form (ln y against t, 1/y against t, ln k or ln(k/T) against 1/T) and drawn on your axes, with the results under the equation. For Arrhenius and Eyring, choose whether T is in kelvin or °C. Excel has no such trendlines, so a first-order fit is saved as Excel's exponential trendline and a Hammett fit as a straight line; the others keep Chemweave's picture of the chart.
+- **Chemistry fits** (under **Fit Line**, after the line): **First-Order Decay** (y = y₀·e^(−kt), with k and t½; leave the intercept free or set y₀), **Second-Order Decay** (1/y = 1/y₀ + kt), **Arrhenius** (k against T: Eₐ and A), **Eyring** (k against T: ΔH‡, ΔS‡ and ΔG‡ at 298 K) and **Hammett** (log(k/k₀) against σ: ρ, optionally through the origin). Each is fitted on its straight-line form (ln y against t, 1/y against t, ln k or ln(k/T) against 1/T) and drawn on your axes, with the results under the equation. For Arrhenius and Eyring, choose whether T is in kelvin or °C, and whether energies are in kJ/mol or kcal/mol (**Energies in**; **Settings ▸ Analysis** sets the unit for charts that don't choose one). With kcal/mol, ΔS‡ is in cal/(mol·K). Excel has no such trendlines, so a first-order fit is saved as Excel's exponential trendline and a Hammett fit as a straight line; the others keep Chemweave's picture of the chart.
 - **Copy as Picture** to paste the chart into Word, PowerPoint or a document or slide here; **Save as Picture…** for a PNG or SVG; **Delete Chart**.
 
 ### Combo, histogram, box, bubble and radar charts
@@ -343,7 +344,7 @@ The **Page Layout** tab sets how a sheet prints, as in Excel: **Margins**, **Ori
 - Open the .xlsx here again and the structures, chemistry formulas and full dashboard come back, even after Excel has saved the file.
 - They come back in the right cells after rows or columns were inserted, deleted or sorted in Excel. A structure whose SMILES was changed in Excel stays as Excel left it, with the SMILES showing.
 - Workbook settings and links made in Excel are kept on save: dates in workbooks that count from 1904 (an old Mac setting) show and save as they did in Excel, formulas that read other workbooks (`[1]Sheet1!A1`) keep their links for Excel to update, and array formulas entered with Ctrl+Shift+Enter keep filling their whole block.
-- **Save As** also writes a CSV file or an SD file (.sdf). A CSV file keeps only the values of the sheet showing. An SD file keeps the structures of the sheet showing (those of one column; any others only as SMILES) and its values.
+- **Save As** also writes a CSV file or an SD file (.sdf). A CSV file keeps only the values of the sheet showing, separated by commas, or by semicolons or tabs if **Edit ▸ Settings ▸ Documents, Sheets and Export ▸ CSV separator** says so. An SD file keeps the structures of the sheet showing (those of one column; any others only as SMILES) and its values.
 - **File ▸ Open** reads .xlsx, .xlsm, .xls and .ods workbooks, text files (.csv and tab-separated) and SD files (see [File types](files-and-sharing.md#file-types)). An SD file gives one row per structure, with its data fields as columns.
 - Copy cells here and paste into Excel to get the values, with SMILES for structures. Cells copied in Excel paste here.
 - **File ▸ Print…** (Ctrl+P) prints the sheet, the selected cells or the entire workbook, portrait or landscape, with or without gridlines. Structures print as pictures.

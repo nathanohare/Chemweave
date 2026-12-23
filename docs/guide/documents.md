@@ -82,6 +82,7 @@ The **Design** tab's **Page Background** group sets what is behind the text on e
 - **Insert** tab ▸ **Structure** opens the drawing tools right at the cursor. Draw, press **Apply**, and the structure sits in the text there.
 - **Insert** tab ▸ **From Name** draws a structure from a name or SMILES.
 - Paste a structure copied from a canvas tab, or from ChemDraw (Windows app).
+- If a structure you paste or insert has a compound label (such as **1a**) that a different compound in the document already has, you are asked before it goes in. Check **Don't ask again for this document** to stop that for the file, or turn it off for all documents in **Edit ▸ Settings ▸ Structure Drawing** under **Pasting and inserting**.
 - **Insert** tab ▸ **Picture** adds a picture from a file; you can also paste or drop one.
 - **Insert** tab ▸ **Figure**: drag on the page to mark out an area for structures (a click gives one 3 × 2 in). Text wraps around it, even while it is empty, and it opens at once for drawing. A figure keeps its size whatever you draw in it, so changing a structure never moves the text around it. If what you draw reaches past its edges, **Apply** asks to grow the figure (or go back to drawing); nothing is cut off. A figure has no border or background on paper or in files; on screen an empty one has a faint dashed outline, and any figure shows light gray when the pointer is over it. Drag its corner handle to change its area. Right-click a structure for **Convert Structure to Figure** (an area just around it), and a figure for **Fit Figure to Structure** or **Convert Figure to Structure**.
 - When you open a document whose structures aren't figures, a bar over the pages offers to make them figures. **Preview Figures…** shows how they would be grouped (structures side by side in one line become one figure) with each figure's area drawn on the page: drag its edges or corners to change it, click its label to leave it out, then **Convert to Figures** (one step to undo). **Insert** tab ▸ Chemistry group ▸ **All Structures to Figures** (the command **Convert All Structures to Figures…** in Search and Keyboard Shortcuts) does the same later, for the whole document.
@@ -332,7 +333,7 @@ The contents keep themselves up to date: page numbers change as text moves, and 
 
 ## Table of figures
 
-**References** tab ▸ **Table of Figures** (also **Insert ▸ Tables and Indexes ▸ Table of Figures…**) lists the captions made with Insert Caption, each with its page number after a line of dots. Choose Figure, Scheme, Table or Chart captions, or all of them. Like the contents, it keeps itself up to date; double-click it to list other captions. In Word it is Word's own table of figures.
+**References** tab ▸ **Table of Figures** (also **Insert ▸ Tables and Indexes ▸ Table of Figures…**) lists the captions made with Insert Caption, each with its page number after a line of dots. Choose Figure, Scheme, Table or Chart captions, or all of them. Captions in table cells are listed too, but those in text boxes are not. Like the contents, it keeps itself up to date; double-click it to list other captions. In Word it is Word's own table of figures.
 
 ## Index
 

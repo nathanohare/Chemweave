@@ -6,16 +6,18 @@
 // frame's numbers travel with it.
 
 import { Doc, outsideValence, type Arrow, type Atom, type Caption, type Frame, type Shape } from '../model';
-import type { Vec } from '../geom';
+import { crosses, type Vec } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { chemRuns } from '../text/chemtext';
 import { frameBox, frameMembers, keepHideLock } from '../editor/frames';
 import { labelSpec, layoutLabel, massHead, tokenize, type Token } from '../chem/labels';
-import { hasNumbered, repeatGroups } from '../chem/polymer';
+import { repeatCount, repeatGroups } from '../chem/polymer';
+import { haworthFaces } from '../chem/haworth';
 import { idealGroups, sizeRanks, type NewmanGroup } from '../chem/newman';
 import { elementNumber, GROUP_LIKE, SYMBOLS } from '../chem/elements';
 import { writeMark } from '../chem/label-marks';
-import { possibleStereocentres, shownDescriptor, stereoAnchor, stereoSense } from '../chem/stereo';
+import { possibleStereocentres, stereoSize, stereoText, stereoAnchor, stereoSense } from '../chem/stereo';
+import { stereoLook } from '../chem/stereo-look';
 import { doubleBondGap } from '../style';
 import { OLD_RING_ARC, type EyeStyle, type NewmanLook } from './newman-prefs';
 import { frameRedrawn } from './frame-redrawn';
@@ -409,9 +411,9 @@ export function drawNewman(doc: Doc, m: Measure, d: NewmanData, c: Vec): NewmanP
   }
   if (look.rs && d.centres) {
     const rs0 = cleanCentre(d.centres[0]).rs, rs1 = cleanCentre(d.centres[1]).rs;
-    const rsSize = Math.round(Math.max(5.5, 0.72 * size(scale)) * 100) / 100;
+    const rsSize = Math.round(Math.max(5.5, 0.72 * size(scale) * (stereoLook.size / 75)) * 100) / 100;
     const placeRs = (rs: 'R' | 'S', isBack: boolean, avoidBoxes: Box[]) => {
-      const text = `(${shownDescriptor(rs)})`;
+      const text = stereoText(rs);
       const runs = [{ text, italic: true, size: rsSize, ...(tx?.font ? { font: tx.font } : {}) }];
       const cap = doc.addCaption({ x: 0, y: 0, runs, justify: 'left', chem: false });
       const cb = m.captionBox(cap);
@@ -581,7 +583,7 @@ function drawSawhorse(doc: Doc, d: NewmanData, c: Vec): NewmanParts {
   if (look.rs) {
     // R/S labels in the clearest spot beside each atom: as far as can be from every bond and
     // group label of the drawing (they can be dragged like any stereo label)
-    const size = 0.75 * doc.style.labelSize * (scale ?? 1), w = 1.75 * size;
+    const size = stereoSize(doc.style.labelSize) * (scale ?? 1), w = (stereoLook.parens ? 1.75 : 0.95) * size;
     const segs: [Vec, Vec][] = [[cf, cbk], ...tips.map((t): [Vec, Vec] => [t.from, t.at])];
     const h = 0.8 * size;
     // how far a point is from the label's box when the label is centred at q
@@ -605,8 +607,9 @@ function drawSawhorse(doc: Doc, d: NewmanData, c: Vec): NewmanParts {
       taken.push(best);
       doc.updateAtom(atom.id, {
         stereoLabel: {
-          text: savedRs ? `(${shownDescriptor(savedRs)})` : '',
-          dx: best.x - atom.x - w / 2,
+          text: savedRs ? stereoText(savedRs) : '',
+          // (one with no text of its own is placed as if in parentheses: StereoPlacer)
+          dx: best.x - atom.x - (savedRs ? w : 1.75 * size) / 2,
           dy: best.y - atom.y + 0.36 * size,
           size,
           italic: true,
@@ -772,10 +775,10 @@ const KEY_2 = '2;';
 /**
  * The structure as far as its projection cares: its atoms (ids, elements, labels, charges,
  * isotopes, radicals, ring-fusion hydrogens, points of attachment), bonds (orders and wedges, which way round), which
- * way round each stereocenter is, and its numbered repeat groups, whose units the projection is worked out with (no
+ * way round each stereocenter is (on a Haworth ring, the side each group is on), and its numbered repeat groups, whose units the projection is worked out with (no
  * groups, no more key), not where they are drawn. `like`: a key to write it in the form of
  * (one saved by an earlier version has no radicals, stereocenters or repeat groups). `at`: its atoms as they
- * were before an edit.
+ * were before an edit. (A key saved before the sides of a Haworth ring's groups counted is compared without them.)
  */
 export function structureKey(doc: Doc, ids: Iterable<number>, like = KEY_2, at: AtomAt = (id) => doc.atoms.get(id)): string {
   const full = like.startsWith(KEY_2);
@@ -794,7 +797,11 @@ export function structureKey(doc: Doc, ids: Iterable<number>, like = KEY_2, at: 
   const hands = set.map((id) => { const h = handOf(doc, id, at, !!deep?.has(id)); return h ? `${id}${h > 0 ? '+' : '-'}` : ''; }).filter(Boolean);
   const groups = repeatGroups(doc).filter((g) => g.count !== null && g.count !== 1 && g.inner.some((id) => inSet.has(id)))
     .map((g) => `${g.count}*${[...g.inner].sort((p, q) => p - q).join('+')}`);
-  return `${KEY_2}${key}|${hands.join(',')}${groups.length ? '|' + groups.sort().join(',') : ''}`;
+  // (a Haworth ring's groups are above or below it, with no wedge or depth: the side each stands on)
+  // (`^` at the start says that they were looked for, also where there are none)
+  const old = like !== KEY_2 && !like.startsWith(`${KEY_2}^`);
+  const sides = old ? [] : haworthFaces(doc, inSet).flatMap((h) => [...h.toward].map(([bond, side]) => `${bond}${side > 0 ? '^' : '_'}`)).sort();
+  return `${KEY_2}${old ? '' : '^'}${key}|${[...hands, ...sides].join(',')}${groups.length ? '|' + groups.sort().join(',') : ''}`;
 }
 
 /**
@@ -808,6 +815,7 @@ export function fragmentKey(doc: Doc, atom: number, like?: string): string {
 
 /** Draw a projection's viewing mark at the bond as it is now drawn, with its look's eye (the old one goes). Returns the mark. Call inside an edit. */
 export function putMark(doc: Doc, d: NewmanData, color: string): NewmanData['mark'] {
+  const was = (d.mark?.shapes ?? []).flatMap((x) => doc.shapes.get(x) ?? []), wasArrows = (d.mark?.arrows ?? []).flatMap((x) => doc.arrows.get(x) ?? []);
   if (d.mark) {
     for (const x of d.mark.arrows) doc.removeArrow(x);
     for (const x of d.mark.shapes) doc.removeShape(x);
@@ -816,7 +824,15 @@ export function putMark(doc: Doc, d: NewmanData, color: string): NewmanData['mar
   if (!f || !b) return undefined;
   // (the mark's own eye says only how it was drawn, to find it by on opening a file)
   const eye = d.look.eye ?? 'plain';
-  return { ...drawEyeMark(doc, f, b, color, eye), color, at: [f.x, f.y, b.x, b.y], ...(eye !== 'plain' ? { eye } : {}) };
+  const drawn = drawEyeMark(doc, f, b, color, eye);
+  // (one hidden or locked in the Layers panel stays so when it is drawn again)
+  // line by line, or all of them where another eye has other lines
+  const all = was.length ? { ...was[0], hidden: was.every((s) => s.hidden), locked: was.every((s) => s.locked) } : undefined;
+  drawn.shapes.forEach((x, i) => keepHideLock(doc, was.length === drawn.shapes.length ? was[i] : all, [x]));
+  // (its arrows too, which the panel lists and hides by themselves)
+  const allArrows = wasArrows.length > 0 && wasArrows.every((r) => r.hidden);
+  drawn.arrows.forEach((x, i) => { if (wasArrows.length === drawn.arrows.length ? wasArrows[i].hidden : allArrows) doc.updateArrow(x, { hidden: true }); });
+  return { ...drawn, color, at: [f.x, f.y, b.x, b.y], ...(eye !== 'plain' ? { eye } : {}) };
 }
 
 /** A projection given another look: its viewing mark is drawn again where that look has another eye (one moved by hand stays put otherwise). Call inside an edit. */
@@ -840,6 +856,21 @@ export interface StaleStep { step: object | undefined; key: string }
  */
 export function staleStep(had: StaleStep | undefined, key: string, last: object | undefined): StaleStep {
   return had && had.key === key ? had : { step: last, key };
+}
+
+/** Whether an edit changed the number on a bracket of this structure's (`before`: the shapes as they were, by 's' and id), or put one there or took it away. */
+function unitsChanged(doc: Doc, frag: ReadonlySet<number>, before: ReadonlyMap<string, unknown>): boolean {
+  const units = (s: Shape | null | undefined) => (s?.kind === 'bracket' && s.repeat ? repeatCount(s.repeat) ?? s.repeat.trim() : 1);
+  const at = (s: Shape) => [...frag].some((id) => (doc.adj.get(id) ?? []).some((bid) => {
+    const b = doc.bonds.get(bid)!, p = doc.atoms.get(b.a1), q = doc.atoms.get(b.a2);
+    return !!p && !!q && crosses(p, q, { x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 });
+  }));
+  return [...before].some(([k, was]) => {
+    if (k[0] !== 's') return false;
+    const old = was as Shape | null | undefined, now = doc.shapes.get(Number(k.slice(1)));
+    return units(old) !== units(now) && [old, now].some((s) => !!s && at(s))
+      || (units(old) !== units(now) && !!now && repeatGroups(doc).some((g) => g.label.id === now.id && g.inner.some((id) => frag.has(id))));
+  });
 }
 
 export function refitNewman(doc: Doc, before: ReadonlyMap<string, unknown>): number[] {
@@ -887,8 +918,10 @@ export function refitNewman(doc: Doc, before: ReadonlyMap<string, unknown>): num
     const old = !saved.startsWith(KEY_2) && structureKey(doc, frag, saved) === saved;
     const key = old ? structureKey(doc, frag, KEY_2, (id) => (before.get('a' + id) as Atom | null | undefined) ?? doc.atoms.get(id)) : saved;
     // (nor can it say how many units a numbered repeat group had: a bracket edited there draws it again)
-    if (structureKey(doc, frag) === key && !(old && bracketTouched && hasNumbered(doc, frag))) continue;
-    if (old) doc.updateShape(s.id, { newman: { ...d, link: { ...link, key } } });
+    const same = structureKey(doc, frag, key) === key;
+    if (same && !(old && bracketTouched && unitsChanged(doc, frag, before))) continue;
+    // (its key is then no longer that of the structure as it is now, or the recalculation would find nothing to do)
+    if (old) doc.updateShape(s.id, { newman: { ...d, link: { ...link, key: same ? `${key}|?` : key } } });
     stale.push(s.id);
   }
   return stale;

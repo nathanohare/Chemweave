@@ -43,7 +43,7 @@ To save structures as ChemDraw objects instead of pictures, so that double-click
 
 <!-- index: Accessibility -->
 
-**Alt Text…** (on the right-click menu, the **Review** tab in Presentations, Spreadsheets and Documents, and **Insert ▸ Alt Text…**) gives a picture, chart or structure a description for people using a screen reader. It is saved where Word, PowerPoint and Excel keep their own alt text, and in .cdxml files. A structure with no alt text of its own is described by its SMILES in Office files, as before.
+**Alt Text…** (on the right-click menu, the **Review** tab in Presentations, Spreadsheets and Documents, and **Insert ▸ Alt Text…**) gives a picture, shape, line, table, chart or structure a description for people using a screen reader. It is saved where Word, PowerPoint and Excel keep their own alt text, and in .cdxml files. A shape, line or table keeps its own on slides and in .cdxml files; a drawing in a Word document has one description for all of it. A structure with no alt text of its own is described by its SMILES in Office files, as before.
 
 **File ▸ Check Accessibility** (or **Review** ▸ **Check Accessibility**) lists what makes the file harder to read: pictures, charts and structures with no alt text, text with too little contrast against its background (WCAG 2.2: 4.5:1, or 3:1 for large text), slides with no title or the same title as another, slide titles that a screen reader would not reach first, skipped heading levels, tables with no heading row, floating pictures, merged cells and unnamed sheets. Click an item to go to it; **Add Alt Text…** fixes a missing description there and then. **Check Again** looks again after changes.
 
@@ -146,6 +146,8 @@ To open it again, use **File ▸ Workspace ▸ Open Workspace…** or **File ▸
 
 Files inside the workspace folder are listed by name, so you can move or copy the whole folder (to another computer through a cloud drive, say) and it still opens. If a file has been moved or deleted, the rest open and a message names the missing ones.
 
+A workspace can list files on another computer. One you didn't save on this computer asks before it opens those, unless they are on the same server or shared drive as the workspace itself. After you choose **Open**, the same workspace doesn't ask again until it changes.
+
 ## AutoSave, recovery and Version History
 
 Every kind of tab (canvases, presentations, spreadsheets, documents and designs) is kept safe in three ways. Set them all in **File ▸ Versions and Recovery ▸ AutoSave and Recovery Options…**.
@@ -160,6 +162,8 @@ With AutoSave on, a file that has been saved saves itself a few seconds after yo
 
 - AutoSave never writes CSV, TSV or SD files, which keep only one sheet's values (and an SD file, one column's structures).
 - If AutoSave can't write a file (a full disk, a network drive gone), a notice says so and AutoSave waits until you save it with Ctrl+S. Your changes are still in the tab and in the recovery copies.
+- A file reopened from its recovery copy after a crash isn't AutoSaved until you save it yourself with Ctrl+S.
+- AutoSave is one switch for a file, whichever of its windows you use it in.
 - In a browser, AutoSave works in Chrome and Edge for files opened from or saved to your computer.
 
 ### Version History
@@ -193,7 +197,7 @@ The web version keeps a recent list too in Chrome and Edge, which let a page ope
 **File ▸ Print…** (Ctrl+P) opens the Print screen: the settings are on the left, and the pages on the right are shown exactly as they will print.
 
 - **Pages** prints all of them, the current one, what is selected, or the ones you type (**Custom Print**: `1-3, 5, 8-`). **Odd/Even** then prints only the odd or the even ones of those.
-- **Color** prints in Color, Grayscale, or Pure Black and White (text and lines black, light fills white; a fill with words on it prints white with an outline).
+- **Color** prints in Color, Grayscale, or Pure Black and White (text and lines black, light fills white; a fill with words on it prints white with an outline). Bonds and arrows print black, and white where they cross something dark, such as a dark shape or the dark part of a picture.
 - **Picture Quality** is the most dots per inch pictures print at: 300, 600 or 1200. Drawings, text and lines always print sharp.
 - **Paper**, **Orientation**, **Margins**, **Scaling** and **Pages per Sheet** set how the pages go on the paper. Check **Show Margins** and drag a line to change a margin.
 
@@ -202,8 +206,8 @@ The choices are remembered for each mode. In the Windows app you also pick the p
 | Tab | Its own choices |
 |---|---|
 | Canvas | Each page of the page grid (blank ones skipped) or the whole drawing on one page; the selected structures and objects by themselves |
-| Presentation | Full page slides, notes pages, the outline, or handouts; frames; hidden slides; comments; the slides selected in the slide list |
-| Design | The page at its own size |
+| Presentation | Full page slides, notes pages (long notes on more pages, or scaled to fit), the outline, or handouts; frames; hidden slides; comments; the slides selected in the slide list |
+| Design | Every page, or the ones you pick, at its own size or fitted to the paper |
 | Document | **Print Markup** on (every tracked change marked) or off (as it would be with every change accepted); the selected text by itself |
 | Spreadsheet | The active sheet, the selected cells or the entire workbook; gridlines, headings and **Print Titles…**; the sheet's own page setup |
 

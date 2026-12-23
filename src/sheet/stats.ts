@@ -124,7 +124,8 @@ function gammaP(a: number, x: number): number {
   const lead = Math.exp(-x + a * Math.log(x) - lnGamma(a));
   if (x < a + 1) {
     let sum = 1 / a, term = sum;
-    for (let n = 1; n < 1000; n++) {
+    // (a large a takes more terms: about its square root, some times over)
+    for (let n = 1, most = 1000 + 20 * Math.sqrt(a); n < most; n++) {
       term *= x / (a + n);
       sum += term;
       if (Math.abs(term) < Math.abs(sum) * 1e-17) break;
@@ -137,7 +138,7 @@ function gammaP(a: number, x: number): number {
 function gammaQFraction(a: number, x: number): number {
   const TINY = 1e-300;
   let b = x + 1 - a, c = 1 / TINY, d = 1 / b, h = d;
-  for (let i = 1; i < 1000; i++) {
+  for (let i = 1, most = 1000 + 20 * Math.sqrt(a); i < most; i++) {
     const an = -i * (i - a);
     b += 2;
     d = an * d + b; if (Math.abs(d) < TINY) d = TINY;
@@ -148,6 +149,48 @@ function gammaQFraction(a: number, x: number): number {
     if (Math.abs(del - 1) < 1e-16) break;
   }
   return h;
+}
+
+/** The chi-square distribution past this many degrees of freedom: from the normal one, as its series would take too long. */
+const CHI_NORMAL = 1e6;
+/** Wilson and Hilferty's cube root of a chi-square as a normal z (Proc. Natl. Acad. Sci. USA 1931, 17, 684). */
+const chiZ = (x: number, df: number): number => (Math.cbrt(x / df) - (1 - 2 / (9 * df))) / Math.sqrt(2 / (9 * df));
+
+/** The chi-square distribution: the chance of a value at or below x (the left tail). */
+export function chiCdf(x: number, df: number): number {
+  if (x <= 0) return 0;
+  return df > CHI_NORMAL ? normCdf(chiZ(x, df)) : gammaP(df / 2, x / 2);
+}
+
+/** The chi-square distribution: the chance of a value above x (the right tail), kept exact far out in the tail. */
+export function chiTail(x: number, df: number): number {
+  if (x <= 0) return 1;
+  if (df > CHI_NORMAL) return normTail(chiZ(x, df));
+  const a = df / 2, h = x / 2;
+  return h < a + 1 ? 1 - gammaP(a, h) : gammaQFraction(a, h) * Math.exp(-h + a * Math.log(h) - lnGamma(a));
+}
+
+/** The chi-square density. */
+export function chiPdf(x: number, df: number): number {
+  if (x < 0) return 0;
+  if (x === 0) return df < 2 ? Infinity : df === 2 ? 0.5 : 0;
+  return Math.exp((df / 2 - 1) * Math.log(x) - x / 2 - (df / 2) * Math.LN2 - lnGamma(df / 2));
+}
+
+/** The chi-square with a chance p of a value at or below it (`right`: above it), 0 < p < 1. */
+export function chiInv(p: number, df: number, right = false): number {
+  /** Is x short of the value looked for? */
+  const short = (x: number) => (right ? chiTail(x, df) > p : chiCdf(x, df) < p);
+  let lo = 0, hi = df;
+  // bounded: hi doubles, and no chance that a number holds is past a few thousand times the degrees of freedom
+  while (short(hi) && hi < 1e300) { lo = hi; hi *= 2; }
+  for (let i = 0; i < 1100; i++) {
+    // (by ratio far below 1, where halving the distance would take long)
+    const mid = lo > 0 && hi / lo > 4 ? Math.sqrt(lo) * Math.sqrt(hi) : lo === 0 && hi > 1e-300 ? hi / 16 : (lo + hi) / 2;
+    if (short(mid)) lo = mid; else hi = mid;
+    if (hi - lo <= 1e-15 * hi) break;
+  }
+  return (lo + hi) / 2;
 }
 
 /** erfc(x), accurate in the far tails too. */
@@ -225,6 +268,48 @@ export interface Fit {
 }
 
 /**
+ * The mean of n values and how far each is from it, both taken from the first value on: a sum of values near 1E15
+ * is not exact, and their mean can fall between the numbers that can be held there, but their differences are exact.
+ */
+export function centered(n: number, at: (i: number) => number): { mean: number; off: number[] } {
+  if (!n) return { mean: 0, off: [] };
+  const first = at(0), off = new Array<number>(n);
+  let d = 0;
+  for (let i = 0; i < n; i++) d += off[i] = at(i) - first;
+  const m = d / n;
+  for (let i = 0; i < n; i++) off[i] -= m;
+  return { mean: first + m, off };
+}
+
+/** The step between neighboring numbers of a size. */
+const ulp = (a: number): number => (a > 0 ? 2 ** (Math.floor(Math.log2(a)) - 52) : 0);
+
+/**
+ * Do values that spread this far, the largest of this size, differ by no more than rounding does? A few steps between
+ * neighboring numbers of their size, or, for values that vary by less than a hundredth of their size, 1E-15 (1.0001 - 1
+ * is not 0.0001 to better than that, nor 1.00000001 - 1 1E-8: rounding an operand near 1 leaves about 1E-16 whatever
+ * the size of the result). Tiny values that vary by about their own size (0, 1E-16, 2E-16…) do differ, and so do ones
+ * that vary a little round a large value (1E14 + 0, 1, 2…).
+ */
+const onlyRounding = (spread: number, big: number): boolean => spread <= 8 * ulp(big) || (spread <= 1e-15 && spread < big * 0.01);
+
+/** How many of the values are different, rounding aside (whole numbers up to 2^53 are exact: 1E15 and 1E15 + 1 are two). */
+export function distinctValues(xs: number[]): number {
+  if (!xs.length) return 0;
+  const sorted = [...xs].sort((a, b) => a - b);
+  const big = Math.max(Math.abs(sorted[0]), Math.abs(sorted[sorted.length - 1]));
+  const whole = xs.every(Number.isSafeInteger);
+  const same = (a: number, b: number) => a === b || (!whole && onlyRounding(Math.abs(b - a), big));
+  let count = 0, last = NaN;
+  for (const x of sorted) {
+    if (same(last, x)) continue;
+    last = x;
+    count++;
+  }
+  return count;
+}
+
+/**
  * Least squares of y on the columns of xs (xs[i] holds the x values of observation i). With
  * `constant` false the line goes through the origin. A column that is a combination of the
  * others is dropped (its coefficient and error are 0), as Excel does. Null when there are too few
@@ -233,23 +318,17 @@ export interface Fit {
 export function leastSquares(y: number[], xs: number[][], constant: boolean): Fit | null {
   const n = y.length, k = xs[0]?.length ?? 0;
   const p = k + (constant ? 1 : 0);
-  // design matrix columns: the x's, then a column of ones
-  const col = (j: number, i: number): number => (j < k ? xs[i][j] : 1);
-  // centred data when there is a constant keeps the sums well conditioned; the means are taken
-  // from the first value on (a sum of values near 1E15 is not exact, their differences are)
-  const meanOf = (at: (i: number) => number): number => {
-    if (!n) return 0;
-    const first = at(0);
-    let d = 0;
-    for (let i = 1; i < n; i++) d += at(i) - first;
-    return first + d / n;
-  };
-  const my = constant ? meanOf((i) => y[i]) : 0;
-  const mx = Array.from({ length: k }, (_, j) => (constant ? meanOf((i) => xs[i][j]) : 0));
-  const X = (j: number, i: number) => xs[i][j] - mx[j];
+  // centred data when there is a constant keeps the sums well conditioned
+  const about = (at: (i: number) => number) => (constant ? centered(n, at) : { mean: 0, off: Array.from({ length: n }, (_, i) => at(i)) });
+  const { mean: my, off: Y } = about((i) => y[i]);
+  const cols = Array.from({ length: k }, (_, j) => about((i) => xs[i][j]));
+  const mx = cols.map((c) => c.mean);
+  const X = (j: number, i: number) => cols[j].off[i];
   // normal equations of the centred x's (the intercept follows from the means)
   const A: number[][] = Array.from({ length: k }, (_, a) => Array.from({ length: k }, (_, b) => { let s = 0; for (let i = 0; i < n; i++) s += X(a, i) * X(b, i); return s; }));
-  const rhs = Array.from({ length: k }, (_, a) => { let s = 0; for (let i = 0; i < n; i++) s += X(a, i) * (y[i] - my); return s; });
+  const rhs = Array.from({ length: k }, (_, a) => { let s = 0; for (let i = 0; i < n; i++) s += X(a, i) * Y[i]; return s; });
+  // (x too large for its sums of squares, 1E200 say: nothing can be told, and 0 would pass for an answer)
+  const lost = A.some((row) => row.some((v) => !Number.isFinite(v)));
   // invert by Gauss-Jordan, dropping columns whose pivot vanishes (collinear x's)
   const inv: number[][] = A.map((row, a) => row.map((_, b) => (a === b ? 1 : 0)));
   const M = A.map((r) => [...r]);
@@ -258,18 +337,10 @@ export function leastSquares(y: number[], xs: number[][], constant: boolean): Fi
   // a vanishing part of its own sum of squares (judged against itself, not the largest column:
   // time in seconds beside its cube differ by 1e14 in scale and are still independent); and, with
   // an intercept, a column that doesn't vary is one: its values differ by no more than rounding
-  // does: a few steps between neighbouring numbers of its size, or, for a column that varies by
-  // less than a hundredth of its size, 1E-15 (1.0001 - 1 is not 0.0001 to better than that, nor
-  // 1.00000001 - 1 1E-8: rounding an operand near 1 leaves about 1E-16 whatever the size of the
-  // result). A column of tiny values that varies by about their own size (0, 1E-16, 2E-16…) is
-  // still a column, and so is one that varies a little round a large value (1E14 + 0, 1, 2…).
-  const ulp = (a: number): number => (a > 0 ? 2 ** (Math.floor(Math.log2(a)) - 52) : 0);
+  // does (onlyRounding).
   const constantColumn = (j: number): boolean => {
     if (!constant) return false;
-    let lo = Infinity, hi = -Infinity, big = 0;
-    for (let i = 0; i < n; i++) { const v = xs[i][j]; if (v < lo) lo = v; if (v > hi) hi = v; big = Math.max(big, Math.abs(v)); }
-    const spread = hi - lo;
-    return spread <= 8 * ulp(big) || (spread <= 1e-15 && spread < big * 0.01);
+    return distinctValues(xs.map((row) => row[j])) < 2;
   };
   for (let c = 0; c < k; c++) {
     if (!(A[c][c] > 0) || constantColumn(c) || Math.abs(M[c][c]) <= 1e-12 * A[c][c]) { dropped[c] = true; continue; }
@@ -282,17 +353,18 @@ export function leastSquares(y: number[], xs: number[][], constant: boolean): Fi
     }
   }
   for (let c = 0; c < k; c++) if (dropped[c]) for (let j = 0; j < k; j++) { inv[c][j] = 0; inv[j][c] = 0; }
-  const coef = Array.from({ length: k }, (_, a) => (dropped[a] ? 0 : inv[a].reduce((s, v, b) => s + v * rhs[b], 0)));
+  const coef = Array.from({ length: k }, (_, a) => (lost ? NaN : dropped[a] ? 0 : inv[a].reduce((s, v, b) => s + v * rhs[b], 0)));
   const intercept = constant ? my - coef.reduce((s, m, j) => s + m * mx[j], 0) : 0;
   const used = p - dropped.filter(Boolean).length;
   const df = n - used;
   if (df < 0 || n === 0) return null;
   let ssresid = 0, sstot = 0;
   for (let i = 0; i < n; i++) {
-    let fit = intercept;
-    for (let j = 0; j < k; j++) fit += coef[j] * col(j, i);
-    ssresid += (y[i] - fit) ** 2;
-    sstot += constant ? (y[i] - my) ** 2 : y[i] ** 2;
+    // (from the means, as the fit was made: far from zero, x near 1E15 say, the intercept and slope · x cancel and leave their rounding)
+    let left = Y[i];
+    for (let j = 0; j < k; j++) left -= coef[j] * X(j, i);
+    ssresid += left ** 2;
+    sstot += Y[i] ** 2;
   }
   const ssreg = sstot - ssresid;
   const s2 = df > 0 ? ssresid / df : NaN;

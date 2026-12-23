@@ -16,9 +16,10 @@
 
 import { lineStartsIn } from '../io/line-starts';
 import { unzipSync } from 'fflate';
-import { PASSWORD_NOTE, odfWithPassword, passwordKind, zipEntryBytes } from '../io/ooxml';
+import { PASSWORD_NOTE, odfWithPassword, passwordKind, zipEntryBytes, zipHas } from '../io/ooxml';
 import { nestedDeeperThan, partNestingLimit, parseNoDoctype, partTooDeep, withoutDoctype } from '../io/xml';
 import { pdfTask } from '../render/pdfjs';
+import { goesOnAsSentence } from './caption-sentence';
 import * as P from './ms-parse';
 import type { Rec } from './ms-parse';
 import { shownPage, type PdfPiece } from '../io/pdf-shown-page';
@@ -28,7 +29,7 @@ import { pushAll } from '../io/min-max';
 import { WORD_MAX_COLS } from '../table';
 
 /** Raised whenever reading changes, so that what an older version read (manuscript/check.json) is read again. */
-export const READER_VERSION = 9;
+export const READER_VERSION = 10;
 
 /** Called with a message; return false to stop. */
 export type Progress = ((message: string) => boolean | void) | null;
@@ -66,23 +67,35 @@ export interface ReadOptions {
 }
 
 const CAPTION = /^(Scheme|Table|Figure|Fig\.|Chart)\s*(S?\d+)\b/i;
+/** A caption's label at the start of a paragraph or line, or null (none, or a sentence about the figure). */
+const captionStart = (text: string): RegExpExecArray | null => {
+  const m = CAPTION.exec(text);
+  return m && !goesOnAsSentence(text.slice(m[0].length)) ? m : null;
+};
 const BOLD_FONT = /(bold|black|heavy|semibold|demi|-bd\b|,bold)/i;
 const ITALIC_FONT = /(italic|oblique|-it\b|,italic|-bdit\b|-boldit)/i;
 
 const suffix = (name: string): string => { const m = /\.[^./\\]*$/.exec(name); return m ? m[0].toLowerCase() : ''; };
 export const errName = (e: unknown): string => (e instanceof Error ? (e.name && e.name !== 'Error' ? e.name : e.constructor?.name || 'Error') : 'Error');
 
-/** Read one file of the manuscript folder (by its extension). `bytes` null: it could not be opened just now. */
+/** Whether a file is a Word document of today's kind whatever its name: some programs save one as .doc. (Also one with a password to open, whose reader says so.) */
+export const isWordPackage = (bytes: Uint8Array): boolean => zipHas(bytes, 'word/document.xml') || passwordKind(bytes) === 'ooxml';
+
+const oldKind = (name: string): string => (/\.dot$/i.test(name) ? 'template (.dot)' : 'file (.doc)');
+/** What is said of an old-style Word file or template (.doc, .dot) with a password to open. */
+export const lockedDoc = (name: string): string => `“${name}” is an old-style Word ${oldKind(name)} protected with a password. Open it in Word, take the password off, save it as .docx (File ▸ Save As ▸ Word Document), then add that file instead.`;
+
+/** Read one file of the manuscript folder (by its extension; a .doc by what it holds). `bytes` null: it could not be opened just now. */
 export async function readFile(name: string, bytes: Uint8Array | null, opts: ReadOptions = {}): Promise<Source> {
   const ext = suffix(name);
   const kind = ext === '.cdx' ? 'cdxml' : ext.slice(1);
-  if (['.pdf', '.docx', '.cdxml', '.cdx'].includes(ext)) {
+  if (['.pdf', '.docx', '.cdxml', '.cdx'].includes(ext) || (ext === '.doc' && (bytes === null || isWordPackage(bytes)))) {
     if (bytes === null) {
       return newSource(name, kind, { transient: true, error: `“${name}” could not be opened just now: it may be an online-only OneDrive file while you are offline, or open in another program. It will be read again at the next check.` });
     }
     try {
       if (ext === '.pdf') return await readPdf(name, bytes, opts.progress ?? null);
-      if (ext === '.docx') return readDocx(name, bytes, opts.progress ?? null);
+      if (ext === '.docx' || ext === '.doc') return readDocx(name, bytes, opts.progress ?? null);
       // (by what the file holds: either kind can have the other's extension)
       const { cdxToCdxml, isCdx } = await import('../io/cdx');
       if (isCdx(bytes) || (ext === '.cdx' && !/^\s*</.test(new TextDecoder().decode(bytes.subarray(0, 64))))) {
@@ -94,7 +107,8 @@ export async function readFile(name: string, bytes: Uint8Array | null, opts: Rea
       return newSource(name, kind, { error: `“${name}” could not be read (${errName(e)}). It may be damaged; try saving it again from the program that made it.` });
     }
   }
-  if (ext === '.doc') return newSource(name, 'other', { error: `“${name}” is an old-style Word file (.doc). Open it in Word and save it as .docx (File ▸ Save As ▸ Word Document), then add that file instead.` });
+  if ((ext === '.doc' || ext === '.dot') && bytes && passwordKind(bytes)) return newSource(name, 'other', { error: lockedDoc(name) });
+  if (ext === '.doc' || ext === '.dot') return newSource(name, 'other', { error: `“${name}” is an old-style Word ${oldKind(name)}. Open it in Word and save it as .docx (File ▸ Save As ▸ Word Document), then add that file instead.` });
   return newSource(name, 'other', { error: `“${name}” is not a PDF, Word .docx or ChemDraw .cdxml or .cdx file, so it was not read.` });
 }
 
@@ -273,7 +287,7 @@ export async function readPdf(name: string, bytes: Uint8Array, progress: Progres
       frames.forEach((spans, k) => {
         P.markScripts(spans);
         const lines = P.groupLines(spans);
-        const captions: [number, string][] = lines.flatMap((L) => { const m = CAPTION.exec(L.text); return m ? [[L.bbox[1], trimEndChars(m[0], '.:')] as [number, string]] : []; });
+        const captions: [number, string][] = lines.flatMap((L) => { const m = captionStart(L.text); return m ? [[L.bbox[1], trimEndChars(m[0], '.:')] as [number, string]] : []; });
         const entries = P.footnoteEntries(lines);
         for (const table of P.findTables(lines)) {
           const where = placeOf(nearestCaption(captions, table.bbox[1]), number, `a table on p. ${number}`);
@@ -587,7 +601,7 @@ export function readDocx(name: string, bytes: Uint8Array, progress: Progress = n
       let j: number | null = null;
       for (let k = i - 1; k >= 0; k--) { const x = blocks[k]; if (x.kind === 'tbl' || x.text || x.images.length) { j = k; break; } }
       const prev = j !== null ? blocks[j] : null;
-      const plain = prev !== null && (prev.kind === 'tbl' || prev.images.length > 0 || CAPTION.test(prev.text) || noteBlocks.has(j!));
+      const plain = prev !== null && (prev.kind === 'tbl' || prev.images.length > 0 || captionStart(prev.text) !== null || noteBlocks.has(j!));
       const found = P.footnoteLines([fakeLine(b.text)], plain);
       for (const [marker, text] of Object.entries(found)) footAt.push([i, marker, text]);
       if (Object.keys(found).length) noteBlocks.add(i);
@@ -607,7 +621,7 @@ export function readDocx(name: string, bytes: Uint8Array, progress: Progress = n
     for (const j of order) {
       const b = blocks[j];
       if (b.kind !== 'p') continue;
-      const m = CAPTION.exec(b.text);
+      const m = captionStart(b.text);
       if (m && (!kind || m[1].toLowerCase().startsWith(kind))) return m[0];
     }
     return '';

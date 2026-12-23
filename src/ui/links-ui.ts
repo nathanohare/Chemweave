@@ -10,7 +10,9 @@ import { baseName, joinPath, sepOf, trimEndSep, windowsPath, networkPath } from 
 import { onAnotherComputer } from '../io/network-place';
 import { SHOW_TOOLS, describeLink, doiOf, filePath, joinPlace, keyOfLink, linkKind, normalizeLink, slideOfLink, splitPlace, type LinkKind, type LinkPlace } from '../links';
 import { askOpen, shownPath } from './confirm';
-import { BLANK_START, INVISIBLE_START } from '../text/invisible';
+import { BLANK_START, INVISIBLE_START, blankEnd } from '../text/invisible';
+import { macKeys } from './mac-keys';
+import { shownUrl, withoutPassword, withoutPasswords } from '../web-error';
 
 const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
@@ -51,7 +53,7 @@ export function setLinkHost(h: LinkHost): void {
 /** Text for a link's tooltip: where it goes, and how to follow it. */
 export function linkTip(link: string, ctrl: boolean): string {
   const where = describeLink(link, (p) => host.placeName?.(p) ?? null);
-  return `${where}\n${ctrl ? 'Ctrl+click to follow the link' : 'Click to follow the link'}`;
+  return `${where}\n${ctrl ? macKeys('Ctrl+click to follow the link') : 'Click to follow the link'}`;
 }
 
 /**
@@ -85,9 +87,15 @@ export async function followLink(given: string): Promise<void> {
   // as nothing (invisible.ts BLANK_START, the same set a copied link is judged by, own-copy.ts
   // allowedLink), as the link it is: ' ms-msdt:' is still another program's address, ' https://'
   // still a web page; coordinators #808, from #908)
-  const link = given.replace(BLANK_START, '');
+  // (and past those after it, as allowedLink does, but for the variation selector that belongs to the
+  // character before it, as in ❤️, and for spaces alone, which can end a file's name)
   // (a place in this file is written #name, never with a space before it: ' #notes.cdxml' is a file)
-  const kind = /^[ \u00a0]+#/.test(given.replace(INVISIBLE_START, '')) ? 'file' : linkKind(link);
+  const spacedFile = /^[ \u00a0]+#/.test(given.replace(INVISIBLE_START, ''));
+  let end = blankEnd(given);
+  if (/^[\ufe00-\ufe0f]/.test(given.slice(end))) end++;
+  if (!/^ +$/.test(given.slice(end)) || (!spacedFile && linkKind(given.replace(BLANK_START, '')) !== 'file')) given = given.slice(0, end);
+  const link = given.replace(BLANK_START, '');
+  const kind = spacedFile ? 'file' : linkKind(link);
   if (kind === 'place') {
     if (!host.goTo(link)) host.flash(`The place this link goes to (${describeLink(link, (p) => host.placeName?.(p) ?? null)}) isn't in the file any more.`);
     return;
@@ -95,13 +103,16 @@ export async function followLink(given: string): Promise<void> {
   if (kind === 'file') {
     // another program's address (ms-msdt:, search-ms: and the like) is not a file: links like
     // these have been used to start programs from a document
-    const refuse = () => host.flash(`This link (${link.slice(0, 80)}) isn't a web page, an email address or a file, so it isn't followed.`);
+    const refuse = () => host.flash(`This link (${withoutPassword(link).slice(0, 80)}) isn't a web page, an email address or a file, so it isn't followed.`);
     if (/^[a-z][a-z0-9+.-]+:/i.test(link) && !/^file:/i.test(link)) { refuse(); return; }
     // (file:ms-msdt:… is ms-msdt:… once read as a path: tested before the document's folder goes in front)
     if (/^[a-z][a-z0-9+.-]+:/i.test(filePath(link).replace(BLANK_START, ''))) { refuse(); return; }
     // (nor a path that is nothing but characters that show as nothing: read as a path it would be
     // the document's own folder)
-    if (!filePath(link).replace(BLANK_START, '')) { refuse(); return; }
+    if (!filePath(link).replace(BLANK_START, '')) {
+      if (link) refuse(); else host.flash('This link is empty, so there is nothing to open.');
+      return;
+    }
     // (the path as written: a file whose name starts with a space keeps it; only the characters
     // before it that show as nothing and are no space are dropped, invisible.ts INVISIBLE_START)
     // (and without the place in the file, Book2.xlsx#Sheet1!A1: the file is what opens)
@@ -130,7 +141,8 @@ export async function followLink(given: string): Promise<void> {
       const { openUrl } = await import('@tauri-apps/plugin-opener');
       await openUrl(link);
     } catch (e) {
-      host.flash(`Couldn't open ${link}: ${e}`);
+      // (the reason can name the address again)
+      host.flash(`Couldn't open ${shownUrl(link)}: ${withoutPasswords(String(e).split(link).join(shownUrl(link)))}`);
     }
   } else window.open(link, '_blank', 'noopener');
 }
@@ -145,7 +157,7 @@ export interface LinkMenuLine { label: string; run: () => void; title?: string }
 export function linkMenuLines(link: string, edit: () => void, remove: () => void): LinkMenuLine[] {
   return [
     { label: 'Edit Link…', run: edit },
-    { label: 'Open Link', run: () => void followLink(link), title: 'Or Ctrl+click the link' },
+    { label: 'Open Link', run: () => void followLink(link), title: macKeys('Or Ctrl+click the link') },
     { label: 'Copy Link', run: () => void navigator.clipboard?.writeText(link).catch(() => {}) },
     { label: 'Remove Link', run: remove },
   ];
@@ -204,6 +216,12 @@ export function mailLink(to: string, subject: string, fields: (string | null)[])
   return parts.length ? `${to}?${parts.join('&')}` : to;
 }
 
+/** Email addresses as typed, with commas between them, for a mailto: link; null when one of them isn't an address. */
+export function mailList(typed: string): string | null {
+  const list = typed.trim().replace(/^mailto:/i, '').split(',').map((a) => a.trim()).filter(Boolean);
+  return list.length && list.every((a) => /^[^\s@,;:<>()[\]"\\?#]+@[^\s@,;:<>()[\]"\\?#&]+$/.test(a)) ? list.join(',') : null;
+}
+
 const KINDS: { id: LinkKind; label: string }[] = [
   { id: 'web', label: 'Web Page or DOI' },
   { id: 'place', label: 'Place in This File' },
@@ -229,6 +247,9 @@ export function askLink(q: LinkAsk): Promise<LinkAnswer | null> {
     const d = document.createElement('dialog');
     d.className = 'ask link-dialog';
     const form = document.createElement('form');
+    // (the window says what is missing itself: the browser refuses several addresses, and can't show
+    // its message on a box in a hidden pane)
+    form.noValidate = true;
     const h = document.createElement('h2');
     h.textContent = q.link ? 'Edit Link' : 'Insert Link';
     form.append(h);
@@ -328,10 +349,10 @@ export function askLink(q: LinkAsk): Promise<LinkAnswer | null> {
     mailIn.placeholder = 'name@university.edu';
     const subj = document.createElement('input');
     // the fields the link has besides the address and subject (cc, body…): kept when OK is pressed
-    let mailRest: (string | null)[] = [];
+    let mailRest: (string | null)[] = [], mailHad = '';
     if (startKind === 'mail') {
       const m = mailFields(start);
-      mailIn.value = m.address;
+      mailIn.value = mailHad = m.address;
       subj.value = m.subject;
       mailRest = m.fields;
     }
@@ -386,8 +407,10 @@ export function askLink(q: LinkAsk): Promise<LinkAnswer | null> {
         case 'place': return !list.value ? null : q.placeTyped ? q.placeTyped.make(list.value, typed.value) : list.value;
         case 'file': return normalizeLink(pathIn.value, 'file');
         case 'mail': {
-          const to = normalizeLink(mailIn.value, 'mail');
-          return to ? mailLink(to, subj.value, mailRest) : to;
+          // (addresses a link already had are kept as they are, however they are written)
+          const list = mailIn.value.trim() === mailHad.trim() ? mailIn.value : mailList(mailIn.value);
+          const to = list && normalizeLink(list, 'mail');
+          return to ? mailLink(to, subj.value, mailRest) : null;
         }
         default: return null;
       }
@@ -396,7 +419,7 @@ export function askLink(q: LinkAsk): Promise<LinkAnswer | null> {
       e.preventDefault();
       const link = target();
       if (!link) {
-        note.textContent = kind === 'place' ? 'Choose a place for the link to go to.' : kind === 'file' ? 'Type or browse to the file the link opens.' : kind === 'mail' ? 'Type the email address.' : 'Type the address or DOI the link goes to.';
+        note.textContent = kind === 'place' ? 'Choose a place for the link to go to.' : kind === 'file' ? 'Type or browse to the file the link opens.' : kind === 'mail' ? 'Type a full email address, such as name@university.edu, with commas between several.' : 'Type the address or DOI the link goes to.';
         note.hidden = false;
         return;
       }

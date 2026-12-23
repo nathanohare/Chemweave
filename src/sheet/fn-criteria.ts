@@ -285,7 +285,9 @@ function conditionPairs(args: Arg[], from: number, size: Block | null): { ranges
   if ((args.length - from) % 2 !== 0 || args.length - from < 2) return ERR.value('Give each range with its condition: range, condition, range, condition…');
   const ranges: Block[] = [], conditions: Value[] = [];
   for (let i = from; i < args.length; i += 2) {
-    const r = asBlock(args[i]);
+    const a = args[i];
+    if (isError(a)) return a;
+    const r = asBlock(a);
     const c = scalar(args[i + 1]);
     const ref = size ?? ranges[0];
     if (ref && (r.h !== ref.h || r.w !== ref.w)) return ERR.value('The ranges must all be the same size');
@@ -316,17 +318,19 @@ function total(kind: Total, target: Block, cells: [number, number][]): Value {
 const oneCondition = (kind: Total): FnDef => ({
   min: 2, max: 3,
   fn: (args, host) => {
-    if (!isBlock(args[0])) return ERR.value('The first argument must be a range of cells');
+    if (!isBlock(args[0])) return isError(args[0]) ? args[0] : ERR.value('The first argument must be a range of cells');
     const range = args[0];
     const c = scalar(args[1]);
     // an empty slot, SUMIF(A1:A9,">0",), is left out. A written "" is not: it is read the same way
     // as a "" from a cell, a sum range of one cell holding no number (SUMIF 0, AVERAGEIF #DIV/0!)
+    if (isError(args[2])) return args[2];
     let target = omitted(args, 2) ? range : asBlock(args[2]);
     // Excel reads the sum range from its top-left cell, as large as the range tested
     // (SUMIF(A1:A10,">0",B1) adds B1:B10), however either was given (a reference, a LET name)
     if (target.at && (target.h !== range.h || target.w !== range.w)) {
       const r1 = target.at.r, c1 = target.at.c;
       const R = { r1, c1, r2: Math.min(MAX_ROWS - 1, r1 + range.h - 1), c2: Math.min(MAX_COLS - 1, c1 + range.w - 1) };
+      host.sizedRef?.(target.sheet, R);
       target = { block: host.block(target.sheet, R), h: R.r2 - r1 + 1, w: R.c2 - c1 + 1, at: { r: r1, c: c1 }, ...(target.sheet !== undefined ? { sheet: target.sheet } : {}) };
     }
     const { cells } = matching([range], [c], target);
@@ -338,6 +342,7 @@ const oneCondition = (kind: Total): FnDef => ({
 const manyConditions = (kind: Total): FnDef => ({
   min: 3, max: 255,
   fn: (args) => {
+    if (isError(args[0])) return args[0];
     const target = asBlock(args[0]);
     const p = conditionPairs(args, 1, target);
     if (isError(p)) return p;
@@ -349,7 +354,7 @@ export const CRITERIA_FUNCTIONS: Record<string, FnDef> = {
   COUNTIF: {
     min: 2, max: 2,
     fn: (args) => {
-      if (!isBlock(args[0])) return ERR.value('The first argument must be a range of cells');
+      if (!isBlock(args[0])) return isError(args[0]) ? args[0] : ERR.value('The first argument must be a range of cells');
       const m = matching([args[0]], [scalar(args[1])]);
       return m.cells.length + m.blankRest;
     },

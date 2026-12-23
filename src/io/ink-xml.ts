@@ -3,8 +3,9 @@
 // and it is read back here as the same ink. Its points are the path's, so nothing else is kept.
 
 import type { Vec } from '../geom';
-import { inkSteps, type InkLook } from '../design/ink';
+import { inkSteps, pagePenField, penOfFileName, type InkLook, type InkPen } from '../design/ink';
 import { INK_WIDEST, inkId } from '../design/geo';
+import { emuOf } from './ooxml';
 
 const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 const EMU = 12700;
@@ -22,8 +23,6 @@ export function inkLnXml(width: number, transparency: number, color: (inside: st
   return `<a:ln w="${emu(width)}" cap="rnd"><a:solidFill>${color(see ? `<a:alpha val="${Math.round((1 - see) * 100000)}"/>` : '')}</a:solidFill><a:round/></a:ln>`;
 }
 
-/** The names ink is saved under ("Ink 4"), which tell it from a freeform line drawn in Office. */
-const NAMED = /^Ink \d+$/;
 /** More points than any pen stroke has: a damaged or hostile file's. */
 const MOST = 50_000;
 
@@ -37,8 +36,9 @@ const child = (el: Element | null | undefined, name: string): Element | null => 
  * the thickness and transparency Office gives it now; null for a shape that isn't one. `color` reads
  * the color of a fill's element; `flip`: how the shape was flipped since, which its points then are.
  */
-export function readInkXml(name: string, spPr: Element | null, w: number, h: number, color: (fill: Element) => string | null | undefined, flip?: { flipH?: boolean; flipV?: boolean }): { geo: string; look: InkLook } | null {
-  if (!NAMED.test(name) || !(w > 0) || !(h > 0)) return null;
+export function readInkXml(name: string, spPr: Element | null, w: number, h: number, color: (fill: Element) => string | null | undefined, flip?: { flipH?: boolean; flipV?: boolean }): { geo: string; look: InkLook; /** The pen it was drawn with, where its look doesn't say it. */ pen?: InkPen } | null {
+  const said = penOfFileName(name);
+  if (said === null || !(w > 0) || !(h > 0)) return null;
   const list = child(child(spPr, 'custGeom'), 'pathLst'), path = child(list, 'path'), ln = child(spPr, 'ln');
   if (!path || list!.childElementCount !== 1 || !ln || path.childElementCount > MOST) return null;
   const pw = Number(path.getAttribute('w')), ph = Number(path.getAttribute('h'));
@@ -55,8 +55,8 @@ export function readInkXml(name: string, spPr: Element | null, w: number, h: num
   if (!pts.length || !fill || !c || !/^#[0-9a-f]{6}$/i.test(c)) return null;
   const alpha = child(fill.firstElementChild, 'alpha')?.getAttribute('val');
   const seen = alpha == null ? 1 : Number(alpha.replace('%', '')) / (alpha.endsWith('%') ? 100 : 100000);
-  const wide = Number(ln.getAttribute('w') ?? 9525) / EMU;
+  const wide = emuOf(ln.getAttribute('w') ?? 9525) / EMU;
   const width = Math.max(0.1, Math.min(INK_WIDEST, Number.isFinite(wide) && wide > 0 ? wide : 0.75));
   const transparency = Number.isFinite(seen) ? Math.round((1 - Math.max(0, Math.min(1, seen))) * 100) / 100 : 0;
-  return { geo: inkId(width, pts, { x1: 0, y1: 0, x2: w, y2: h }), look: { color: c.toLowerCase(), width, transparency } };
+  return { geo: inkId(width, pts, { x1: 0, y1: 0, x2: w, y2: h }), look: { color: c.toLowerCase(), width, transparency }, ...(said ? pagePenField(said, transparency) : {}) };
 }

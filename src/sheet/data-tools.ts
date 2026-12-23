@@ -4,13 +4,15 @@
 // Workbook.edit, so it is one step to undo.
 
 import type { Sheet, Cell, CellBlock, CellStyle } from './workbook';
-import { valueInput } from './workbook';
+import { sumRangesIn, valueInput } from './workbook';
 import { Range, keyOf, rangeName, rowOf, colOf, inRange, rangesOverlap, MAX_ROWS, MAX_COLS } from './refs';
-import { shiftFormula, transposeFormula, formulaRefs, mapRefs, type RefToken } from './formula';
-import { Value, isError, readTyped, compareValues, sigFigs15, CellError } from './values';
+import { shiftFormula, transposeFormula, formulaRefs, mapRefs, parseFormula, type RefToken } from './formula';
+import { dateKind } from './numfmt';
+import { Value, isError, isPercent, readTyped, compareValues, sigFigs15, CellError } from './values';
 import { serialParts, dateSerial, daysInMonth } from './dates';
 import { copyNote } from './notes';
 import { structurePrint } from './structure-doc';
+import { fillOnSpill, type SpillHit } from './spill-guard';
 import { elementNumber } from '../chem/elements';
 import { cxMatch } from '../chem/reaction-io';
 import { criteriaNumber, wildcardFinder, wildcardSource } from './fn-criteria';
@@ -120,14 +122,14 @@ export interface FindMatcher {
   replace(text: string, by: string): string;
 }
 
-const SUBSCRIPTS = '₀₁₂₃₄₅₆₇₈₉₊₋−', PLAIN_FOR = '0123456789+--';
+const SUBSCRIPTS = '₀₁₂₃₄₅₆₇₈₉₊₋−\u2010\u2011', PLAIN_FOR = '0123456789+----';
 /**
  * A cell's text, or the words looked for, with subscript digits and signs as plain ones, so H2O
  * finds H₂O and H₂O finds H2O, as the app's other searches do (text/plain-scripts.ts, charPattern;
- * a minus sign counts as a hyphen there too). A superscript stays itself: a search for 2 must not
+ * a minus sign, the Unicode hyphen and a non-breaking hyphen count as a hyphen there too). A superscript stays itself: a search for 2 must not
  * find m². Each character stays one character, so a place in the result is the same place in the text.
  */
-const plainSubscripts = (text: string): string => text.replace(/[₀-₉₊₋−]/g, (c) => PLAIN_FOR[SUBSCRIPTS.indexOf(c)]);
+const plainSubscripts = (text: string): string => text.replace(/[₀-₉₊₋−\u2010\u2011]/g, (c) => PLAIN_FOR[SUBSCRIPTS.indexOf(c)]);
 
 /** The words looked for as a FindMatcher, its patterns built once. `asIs`: subscripts are told from plain characters (they were folded already). */
 export function findMatcher(asked: FindOptions, asIs = false): FindMatcher {
@@ -218,6 +220,9 @@ export function replaceIn(text: string, o: FindOptions, by: string): string {
   return findMatcher(o).replace(text, by);
 }
 
+/** A number with nothing round it: 90, 1,200, .5, 1e-2 (not 5 equiv, $5 or 5%). */
+const PLAIN_NUMBER = /^[-+\u2212]?(?:\d[\d,]*(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?$/i;
+
 /**
  * Replace in one cell: what was typed (a formula's text, or a constant) changes, as Excel's
  * Replace does. Structures and cells worked out by a property column are left alone. True when
@@ -229,7 +234,19 @@ export function replaceCell(s: Sheet, r: number, c: number, o: FindOptions, by: 
   // (text marked with a leading ' is matched without it, and stays text)
   const was = s.editInput(r, c)!, typed = typedPart(was);
   if (!m.test(typed)) return false;
-  const next = m.replace(typed, by);
+  let next = m.replace(typed, by);
+  // (a percentage stays one without its %: 95% with 95% replaced by 90 is 90%, and with the % taken out still 95%, not 9500%)
+  // (text marked with a ' is no percentage; 1,200 is read without its commas, and a date or 1e-2 goes in as it is)
+  if (typed === was && /[\d.]\s*%$/.test(typed) && isPercent(s.styleAt(r, c)?.numFmt) && typeof readTyped(next).value === 'number') {
+    const pct = `${next.trim().replace(/,/g, '')}%`;
+    if (typeof readTyped(pct).value === 'number') next = pct;
+  }
+  // (and with only its number replaced, by one written with commas or as 1e-2, it is that number of percent: 1200%, 0.01%)
+  else if (typed === was && /[\d.]\s*%$/.test(typed) && /%\s*$/.test(next) && typeof readTyped(next).value !== 'number') {
+    const number = next.replace(/%\s*$/, '').trim(), { value, format } = readTyped(number);
+    // (one that is a percentage itself, 5% in 95%, is no number of percent: 5%% is text, as in Excel; nor is one with a unit: 5 equiv% and -78 °C% are text)
+    if (typeof value === 'number' && Number.isFinite(value) && PLAIN_NUMBER.test(number) && !dateKind(format)) next = /e/i.test(String(value)) ? String(+(value / 100).toPrecision(15)) : `${value}%`;
+  }
   if (next === typed) return false;
   s.setInput(r, c, next && typed !== was ? `'${next}` : next);
   return true;
@@ -267,7 +284,22 @@ function refRange(ref: RefToken, s: Sheet): Range {
 function sameSheetRefs(s: Sheet, r: number, c: number): Range[] {
   const f = s.formulas.get(keyOf(r, c)) ?? s.effectiveInput(r, c);
   if (!f?.startsWith('=')) return [];
-  return formulaRefs(f).filter((x) => !x.broken && (!x.sheet || x.sheet.toLowerCase() === s.name.toLowerCase())).map((x) => refRange(x, s));
+  const refs = formulaRefs(f);
+  // (SUMIF(A1:A10,">0",B1) adds B1:B10)
+  if (/\b(?:SUMIF|AVERAGEIF)\s*\(/i.test(f)) try { pushAll(refs, sumRangesIn(parseFormula(f.slice(1)), () => undefined)); } catch { /* not a formula that can be read */ }
+  return refs.filter((x) => !x.broken && (!x.sheet || x.sheet.toLowerCase() === s.name.toLowerCase())).map((x) => refRange(x, s));
+}
+
+/** The runs of rows (or columns) from lo to hi that show, between the hidden ones. */
+function shownRuns(lo: number, hi: number, hidden: Map<number, true>): [number, number][] {
+  const out: [number, number][] = [];
+  let from = lo;
+  for (const i of [...hidden.keys()].filter((x) => x >= lo && x <= hi).sort((a, b) => a - b)) {
+    if (i > from) out.push([from, i - 1]);
+    from = i + 1;
+  }
+  if (from <= hi) out.push([from, hi]);
+  return out;
 }
 
 /**
@@ -310,7 +342,9 @@ export function goToSpecial(s: Sheet, sel: Range, active: { r: number; c: number
         const v = s.values.get(keyOf(r, c));
         const m = s.mergeAt(r, c);
         if (m && (m.r1 !== r || m.c1 !== c)) continue;
-        if ((v === undefined || v === null || v === '') && !s.cell(r, c)?.structure && !s.cell(r, c)?.input) keys.push(keyOf(r, c));
+        const cell = s.cell(r, c);
+        // (a picture placed in a cell, or a link on one, is something in it)
+        if ((v === undefined || v === null || v === '') && !cell?.structure && !cell?.input && !cell?.rich && !cell?.link && !cell?.compound) keys.push(keyOf(r, c));
       }
       break;
     }
@@ -325,24 +359,8 @@ export function goToSpecial(s: Sheet, sel: Range, active: { r: number; c: number
       if (!R) return null;
       const out: Range[] = [];
       // runs of shown rows, each split at hidden columns
-      const colRuns: [number, number][] = [];
-      for (let c = R.c1; c <= Math.min(R.c2, Math.max(s.lastCol + 1, R.c1 + 200)); c++) {
-        if (s.hiddenCols.has(c)) continue;
-        const last = colRuns[colRuns.length - 1];
-        if (last && last[1] === c - 1) last[1] = c; else colRuns.push([c, c]);
-      }
-      if (R.c2 > s.lastCol + 1 && R.c2 - R.c1 > 200 && colRuns.length) colRuns[colRuns.length - 1][1] = R.c2;
-      let r = R.r1;
-      const rEnd = Math.min(R.r2, Math.max(s.lastRow, s.lastDataRow) + 1, MAX_ROWS - 1);
-      while (r <= rEnd) {
-        while (r <= rEnd && s.hiddenRows.has(r)) r++;
-        if (r > rEnd) break;
-        const start = r;
-        while (r + 1 <= rEnd && !s.hiddenRows.has(r + 1)) r++;
-        const end = r === rEnd && R.r2 > rEnd ? R.r2 : r;
-        for (const [c1, c2] of colRuns) out.push({ r1: start, c1, r2: end, c2 });
-        r++;
-      }
+      const colRuns = shownRuns(R.c1, R.c2, s.hiddenCols);
+      for (const [r1, r2] of shownRuns(R.r1, R.r2, s.hiddenRows)) for (const [c1, c2] of colRuns) out.push({ r1, c1, r2, c2 });
       return out.length ? out : null;
     }
     case 'rowdiff': case 'coldiff': {
@@ -567,7 +585,7 @@ function fitLine(ys: number[]): { a: number; b: number } {
  * series ends before passing it (and goes on past a one-cell selection as far as it needs).
  * Returns how many cells were filled.
  */
-export function fillSeries(s: Sheet, R: Range, o: SeriesOptions): number {
+export function fillSeries(s: Sheet, R: Range, o: SeriesOptions, refused: SpillHit[] = []): number {
   const along = o.by === 'rows';
   const lineCount = along ? R.r2 - R.r1 + 1 : R.c2 - R.c1 + 1;
   let selected = along ? R.c2 - R.c1 + 1 : R.r2 - R.r1 + 1;
@@ -609,6 +627,8 @@ export function fillSeries(s: Sheet, R: Range, o: SeriesOptions): number {
     if (o.type === 'auto') {
       const src: Range = along ? { r1: R.r1 + l, c1: R.c1, r2: R.r1 + l, c2: R.c1 + known - 1 } : { r1: R.r1, c1: R.c1 + l, r2: rowAt(known - 1), c2: R.c1 + l };
       const dst: Range = along ? { ...src, c2: R.c2 } : { ...src, r2: R.r2 };
+      const hit = fillOnSpill(s, src, dst);
+      if (hit) { refused.push(hit); continue; }
       if ((along ? dst.c2 : dst.r2) > (along ? src.c2 : src.r2)) { s.fill(src, dst, true); filled += (along ? dst.c2 - src.c2 : dst.r2 - src.r2); }
       continue;
     }
@@ -702,6 +722,7 @@ function* pastePlaces(s: Sheet, block: CellBlock, transpose: boolean | undefined
   block.shown?.forEach((line, si) => line?.forEach((v, sj) => { if (v != null) put(transpose ? sj : si, transpose ? si : sj); }));
   block.notes?.forEach((line, si) => line?.forEach((n, sj) => { if (n) put(transpose ? sj : si, transpose ? si : sj); }));
   for (const k of s.keysIn(target)) put(rowOf(k) - target.r1, colOf(k) - target.c1);
+  for (const k of s.notes.keys()) if (inRange(target, rowOf(k), colOf(k))) put(rowOf(k) - target.r1, colOf(k) - target.c1);
   for (const x of [...seen].sort((a, b) => a - b)) yield [Math.floor(x / cols), x % cols];
 }
 
@@ -714,6 +735,8 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
   const rows = o.transpose ? block.cols : block.rows, cols = o.transpose ? block.rows : block.cols;
   const target: Range = { r1: at.row, c1: at.col, r2: Math.min(MAX_ROWS - 1, at.row + rows - 1), c2: Math.min(MAX_COLS - 1, at.col + cols - 1) };
   const op = o.op && o.op !== 'none' ? o.op : null;
+  // cells that may take their property column's formula from it again (takeColumns)
+  const again: number[] = [];
   // where each row and column of the block came from, as the distance from the copied range's corner (a block of only the rows and columns shown, or of several areas, skips some)
   const rowAt = (i: number) => block.rowFrom?.[i] ?? i, colAt = (j: number) => block.colFrom?.[j] ?? j;
   if (o.what === 'widths') {
@@ -827,11 +850,11 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       }
       // text from another program is typing: kept as text in a cell formatted as Text, and a number with a
       // unit converted to the cell's unit, as a plain paste does (its own look stays on the cell)
-      let foreignStyle: CellStyle | undefined;
-      let foreignLook = false;
+      let foreignStyle = old?.style;
+      const foreignLook = !!block.foreign && !op;
       if (block.foreign && input && !op) {
         const e = s.foreignEntry(r, c, input, old?.style);
-        input = e.input; foreignStyle = e.style; foreignLook = true;
+        input = e.input; foreignStyle = e.style;
       }
       // (a drawn structure has no number to add or multiply: a cell copied from one, or pasted onto one,
       // is passed over, so the destination keeps what it held, #378)
@@ -849,12 +872,17 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       switch (o.what) {
         case 'all': style = s.pastedStyle(r, c, from?.style, lined); break;
         case 'no-borders': style = s.pastedStyle(r, c, from?.style && noBorders(from.style), lined); break;
-        case 'formulas-numfmt': case 'values-numfmt': style = { ...old?.style, numFmt: from?.style?.numFmt }; break;
+        case 'formulas-numfmt': case 'values-numfmt': {
+          // (a cell formatted by its column, row or block keeps that look, with the copied number format)
+          const { numFmt: was, ...look } = s.baseStyle(r, c) ?? {}, numFmt = from?.style?.numFmt;
+          style = numFmt === was ? old?.style : numFmt ? { ...look, numFmt } : look;
+          break;
+        }
         default: style = old?.style;
       }
       if (op && (o.what === 'formulas' || o.what === 'values')) style = old?.style;
       // (text from another program has no look of its own: the cell keeps its own, with the format a unit suggests)
-      if (foreignLook && o.what !== 'formulas-numfmt' && o.what !== 'values-numfmt') style = foreignStyle;
+      if (foreignLook) style = foreignStyle;
       const keepStructure = from?.structure && !op ? from.structure : undefined;
       const link = o.what === 'all' || o.what === 'no-borders' ? from?.link : old?.link;
       // Paste Special ▸ All keeps what a cell is: its rich text and Compound card when its text is
@@ -871,10 +899,13 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
         ...(everything && !o.transpose && from?.array && input?.startsWith('=') ? { array: { ...from.array } } : {}),
       };
       s.setCell(r, c, { input: keepStructure ? undefined : input || undefined, structure: keepStructure, style, link, ...kept });
+      if (!op && !valuesOnly && s.pastesColumn(r, c, from, input)) again.push(keyOf(r, c));
       const n = block.notes?.[si]?.[sj];
-      if ((o.what === 'all' || o.what === 'no-borders') && n) s.setNote(r, c, copyNote(n));
+      // (a cell copied without a note takes the note there away, as Paste does; not text from another program, or with an operation, which keeps the cell)
+      if ((o.what === 'all' || o.what === 'no-borders') && (n || (!op && !block.foreign && (block.origin || block.moved)))) s.setNote(r, c, n && copyNote(n));
     }
   }
+  s.takeColumns(again);
   return target;
 }
 
@@ -1280,7 +1311,10 @@ export function criterionTest(crit: string | number | boolean): (v: Value, shown
   if (!op) {
     // plain text: cells beginning with it (with wildcards); a number: equal to it
     if (num !== null) return (v) => typeof v === 'number' && sigFigs15(v) === sigFigs15(num);
-    const re = findPattern({ text: rest + '*', whole: true });
+    // (a ~ at the end is itself, as in COUNTIF, and doesn't take the * added after it)
+    let ends = 0;
+    while (rest[rest.length - 1 - ends] === '~') ends++;
+    const re = findPattern({ text: `${rest}${ends % 2 ? '~' : ''}*`, whole: true });
     return (_v, shown) => re.test(shown);
   }
   if (op === '=' && rest === '') return (v, shown) => v === null || shown === '';

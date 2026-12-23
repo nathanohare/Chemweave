@@ -5,6 +5,8 @@
 import { Doc, Atom, Bond, BondDisplay, isWedge, outsideValence, radicalElectrons } from '../model';
 import { ringsThroughBond, takesBonds } from './aromatic';
 import { SYMBOLS, tablePosition } from './elements';
+import { keepChairs } from './ring-views';
+import { bracketedCopy, followBrackets } from './bracket-refit';
 import { atomDrawn, atomPickable } from '../editor/frames';
 import { Vec, add, sub, mul, norm, perp, dot, angleOf, fromAngle, dist, normAngle, DEG } from '../geom';
 
@@ -546,13 +548,15 @@ export function straightenAt(doc: Doc, bondId: number): void {
   if (!straightenLinear.on) return;
   const b = doc.bonds.get(bondId);
   if (!b) return;
-  straightenAtom(doc, b.a1, b.a2);
-  straightenAtom(doc, b.a2, b.a1);
+  // (read before either end swings: a swing can give a chair on it, and all it is joined to, depths: keepChairs)
+  const flat = [b.a1, b.a2].map((id) => doc.atoms.get(id)?.depth === undefined);
+  if (flat[0]) straightenAtom(doc, b.a1, b.a2);
+  if (flat[1]) straightenAtom(doc, b.a2, b.a1);
 }
 
 function straightenAtom(doc: Doc, id: number, via: number): void {
   const x = doc.atoms.get(id);
-  if (!x || x.xyz || x.depth !== undefined) return;
+  if (!x || x.xyz) return;
   const bonds = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!);
   // (a label that is its element with a charge typed in, P+, read as the charge it shows; a group label is left as drawn)
   const el = labelElement(x);
@@ -570,12 +574,17 @@ function straightenAtom(doc: Doc, id: number, via: number): void {
   const side = swingQ ? sq! : sp!;
   const t = swingQ ? turn : -turn;
   const c = Math.cos(t), s = Math.sin(t);
-  for (const aid of side) {
-    const a = doc.atoms.get(aid)!;
-    if (a.multi) continue; // a ring's middle follows its atoms
-    const dx = a.x - x.x, dy = a.y - x.y;
-    doc.updateAtom(aid, { x: x.x + dx * c - dy * s, y: x.y + dx * s + dy * c });
-  }
+  const bracketed = bracketedCopy(doc, doc.fragmentOf(id));
+  // (the atom it swings about turns where it is: a chair joined to it turns whole)
+  keepChairs(doc, new Set(side).add(id), () => {
+    for (const aid of side) {
+      const a = doc.atoms.get(aid)!;
+      if (a.multi) continue; // a ring's middle follows its atoms
+      const dx = a.x - x.x, dy = a.y - x.y;
+      doc.updateAtom(aid, { x: x.x + dx * c - dy * s, y: x.y + dx * s + dy * c });
+    }
+  });
+  followBrackets(doc, bracketed);
 }
 
 /**
@@ -649,13 +658,14 @@ export function chainFrom(doc: Doc, atomId: number | null, at: Vec, n: number, c
 
 /**
  * Zig-zag chain points from `start` towards `end` (ChemDraw's acyclic chain tool).
- * `firstUp` picks which side the first bond leans to.
+ * `firstUp` picks which side the first bond leans to, `step` the angle increment (degrees) the
+ * chain's direction snaps to.
  */
-export function chainPoints(start: Vec, end: Vec, L: number, chainAngle = 120, firstUp?: boolean): Vec[] {
+export function chainPoints(start: Vec, end: Vec, L: number, chainAngle = 120, firstUp?: boolean, step = 15): Vec[] {
   const axis = sub(end, start);
   const l = Math.hypot(axis.x, axis.y);
   if (l < L * 0.3) return [start];
-  const ang = Math.round(angleOf(axis) / (15 * DEG)) * 15 * DEG;
+  const ang = Math.round(angleOf(axis) / (step * DEG)) * step * DEG;
   const half = (180 - chainAngleIn(chainAngle)) / 2 * DEG;
   const stepLen = L * Math.cos(half);
   const n = Math.min(MAX_CHAIN, Math.max(1, Math.round(l / stepLen)));

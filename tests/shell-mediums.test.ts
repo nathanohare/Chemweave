@@ -30,7 +30,7 @@ import { copiedDrawing } from '../src/io/clipboard';
 import { foundInContents, libraryPart, numberedLeft, saltMolfile, structuresIn, withSalts } from '../src/library/structures';
 import { pdfPageStandIns, type PdfPageReader } from '../src/render/pdf-page';
 import { applyAtomMap } from '../src/morph/atom-map';
-import { isReactionSmiles, isRxn, parseRxn, reactionSmiles, rxnBlock, splitReactionSmiles } from '../src/chem/reaction-io';
+import { isReactionSmiles, isRxn, parseRxn, reactionFileGroups, reactionSmiles, rxnBlock, splitReactionSmiles } from '../src/chem/reaction-io';
 import { addMolfile, addQueryCounts, countQueries, keptMolfileDoc, molNoteSentences, queryNotes, readMolfile } from '../src/io/chem-formats';
 import { batchSummary } from '../src/io/batch-convert';
 import { is3D } from '../src/io/molfile-3d';
@@ -282,7 +282,7 @@ describe('a recovery note that could not be written is tried again', () => {
 
 describe('the compound library keeps a charged structure\'s counterions', () => {
   const structuresFor = runnable<(d: Doc, parts: { atoms: number[] }[]) => Promise<{ molfile: string; drawing: { captions: Caption[] } }[]>>(body('async function structuresFor('), 'structuresFor', {
-    withSalts, saltMolfile, copiedDrawing, libraryPart, flagOwners, genericNamesOf, numberedLeft, repeatGroups,
+    withSalts, saltMolfile, copiedDrawing, libraryPart, flagOwners, genericNamesOf, numberedLeft, repeatGroups, polymerForm: () => null, placeSpecies, polymerFrom: async () => null,
     weighMolfiles: async (mbs: string[]) => mbs.map(() => ({ smiles: 'x', formula: 'x', mw: 1 })),
   });
   const symbols = (mb: string) => readMolfile(mb)!.atoms.map((a) => a.sym).sort().join(' ');
@@ -506,6 +506,7 @@ describe('an RXN paste with a species that can\'t be read changes nothing', () =
     const doc = new Doc();
     const flashes: string[] = [];
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }) => Promise<boolean>>(body('async function pasteReaction('), 'pasteReaction', {
+      askStereoGroups: async () => 'renumber', reactionFileGroups,
       isRxn, parseRxn, splitReactionSmiles, readMolfile, countQueries, queryNotes, addMolfile, atomsBox, doc, chem: {}, sameDrawing: () => ({ left: () => false }),
       flash: (m: string) => flashes.push(m), finishTyping: () => {}, renderer: { useStyle: () => {} },
       editor: { measure: () => plainMeasure(doc), cleanUpReaction: () => {}, placeClear: () => {} },
@@ -525,6 +526,7 @@ describe('an RXN paste with a species that can\'t be read changes nothing', () =
     const doc = new Doc();
     const flashes: string[] = [];
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }) => Promise<boolean>>(body('async function pasteReaction('), 'pasteReaction', {
+      askStereoGroups: async () => 'renumber', reactionFileGroups,
       isRxn, parseRxn, splitReactionSmiles, readMolfile, countQueries, queryNotes, addMolfile, atomsBox, doc, chem: {}, sameDrawing: () => ({ left: () => false }),
       flash: (m: string) => flashes.push(m), finishTyping: () => {}, renderer: { useStyle: () => {} },
       editor: { measure: () => plainMeasure(doc), cleanUpReaction: () => { throw new Error('Clean Up Reaction failed'); }, placeClear: () => {}, changed: () => {} },
@@ -683,9 +685,9 @@ describe('Batch Convert writes nothing when every input failed', () => {
     const batchConvert = runnable<() => Promise<void>>(body('async function batchConvert('), 'batchConvert', {
       openManyBytesDialog: async () => [{ name: 'list.smi', bytes: new Uint8Array([1]) }], showError: async () => {}, isTauri: () => false, iPadApp: false,
       ask: async () => ({ format: 'smi', dpi: '300' }), batchChoices: {}, BATCH_FORMATS: [], BATCH_INPUTS: [], chem: { ready: true }, doc: { style: {} },
-      pickFolder: async () => null, saveFileDialog: async () => ({ ref: { kind: 'none' }, name: 'list.smi' }), withExtension: (n: string) => n,
+      pickFolder: async () => null, saveCopy: async (_n: string, _t: unknown, write: (t: unknown) => unknown) => write({ ref: { kind: 'none' }, name: 'list.smi' }), withExtension: (n: string) => n,
       pathExists: async () => false, joinPath: (a: string, b: string) => `${a}/${b}`, readBatchFile: async () => { throw new Error('unreadable'); },
-      smilesLine: async () => null, writeBatchItem: async () => null, keepDrawingInPictures: false, freeBatchName: async () => 'x', uniqueName: () => 'x',
+      smilesLine: async () => null, writeBatchItem: async () => null, keepDrawingInPictures: false, freeBatchName: async () => 'x', writeNewBatchFile: async () => 'x', fileThereAlready: () => false, uniqueName: () => 'x',
       writeFile: async (...a: unknown[]) => { written.push(a); }, zipSync: () => new Uint8Array(), baseName: (p: string) => p, flash: (m: string) => flashes.push(m), queryNotes, addQueryCounts, batchSummary,
       sdProgress: () => {}, endSdProgress: () => {},
     });

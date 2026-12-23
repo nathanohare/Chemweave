@@ -1,0 +1,1 @@
+Fixed: Canvas: a label between two bonds that writes out a chain or linking group, such as (CH2)2, CH2CH2, CONH, OCH2 or CO2, has a bond at each end. Both bonds were on its first atom, so SMILES, names and saved files had a branched chain or another wrong structure. An unsymmetrical label reads as shown: the bond on the left meets the left end of its text.

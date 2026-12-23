@@ -89,6 +89,8 @@ export function readTyped(input: string): Typed {
   if (s.length > MAX_TYPED) return { value: input };
   if (NUMBER.test(s)) {
     const v = Number(s);
+    // (too large for a number, 1E500: text, as Excel keeps it)
+    if (!Number.isFinite(v)) return { value: input };
     return { value: v, format: /e/i.test(s) ? '0.00E+00' : undefined };
   }
   if (GROUPED.test(s)) {
@@ -112,12 +114,31 @@ export function readTyped(input: string): Typed {
 }
 
 /**
+ * Whether a number format shows numbers as percentages: a % that is not in quotes, a space as wide as one
+ * (_%) or a fill (*%), in the parts for positive and for negative numbers.
+ */
+export function isPercent(numFmt: string | undefined): boolean {
+  if (!numFmt?.includes('%')) return false;
+  const parts = numFmt.replace(/"[^"]*"|[\\_*].|\[[^\]]*\]/g, '').split(';').slice(0, 2);
+  return parts[0].includes('%') && (parts.length < 2 || parts[1].includes('%') || !/[0#?]/.test(parts[1]));
+}
+
+/** What a number in a cell formatted as a percentage is edited as, as in Excel's formula bar: 0.95 is 95%. Null for any other cell. */
+export function percentToEdit(input: string, numFmt: string | undefined): string | null {
+  const s = input.trim();
+  if (!isPercent(numFmt) || !NUMBER.test(s)) return null;
+  const n = Number((Number(s) * 100).toPrecision(15));
+  // (very large and very small ones are left as they are held: 1E-9 is no clearer as 1E-7%)
+  return Number.isFinite(n) && !/e/i.test(String(n)) ? `${n}%` : null;
+}
+
+/**
  * Excel's automatic percent entry: a number typed into a cell already formatted as a percentage
  * is a percentage when it is 1 or more (95 is 95%), and a fraction already below 1 (0.5 is 50%).
  * Returns what to keep as the cell's typing (95 becomes 95%, so the formula bar shows what is meant).
  */
 export function percentEntry(input: string, numFmt: string | undefined): string {
-  if (!numFmt || !/%/.test(numFmt.replace(/"[^"]*"|\\.|\[[^\]]*\]/g, ''))) return input;
+  if (!isPercent(numFmt)) return input;
   const s = input.trim();
   if (!NUMBER.test(s) || /e/i.test(s) || Math.abs(Number(s)) < 1) return input;
   return `${s}%`;

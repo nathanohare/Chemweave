@@ -58,11 +58,27 @@ export function wellFormed(text: string): string {
 }
 
 /**
+ * Text for an XML or SVG file without the characters XML 1.0 can't write at all, escaped or not (its Char
+ * production, section 2.2): one anywhere makes strict readers refuse the whole file. A vertical tab (a line
+ * break in text from some programs) becomes a space and the others go, or all become `instead`, for a text
+ * that gives a place for each of its characters.
+ */
+export function xmlChars(text: string, instead?: string): string {
+  return wellFormed(text).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, (c) => instead ?? (c === '\u000B' ? ' ' : ''));
+}
+
+/** Whether XML 1.0 allows the character of this number (section 2.2, Char). */
+const xmlCode = (c: number): boolean => c === 9 || c === 10 || c === 13 || (c >= 0x20 && c <= 0xd7ff) || (c >= 0xe000 && c <= 0xfffd) || (c >= 0x10000 && c <= 0x10ffff);
+
+/**
  * An SVG picture as a data: address for an <img>. encodeURIComponent throws on a lone surrogate half
- * (text pasted or read from a file can hold one), which left the picture out, so it is made U+FFFD first.
+ * (text pasted or read from a file can hold one), which left the picture out, so it is made U+FFFD first;
+ * and so is a control character XML 1.0 doesn't allow (section 2.2, Char), which made the browser refuse
+ * the whole picture (a tab and line ends stay), written as itself or as a number (&#1;, which section 4.1 doesn't
+ * allow either).
  */
 export function svgDataUrl(svg: string): string {
-  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(wellFormed(svg));
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xmlChars(svg, '\ufffd').replace(/&#(?:x([0-9a-f]+)|(\d+));/gi, (ref, hex?: string, dec?: string) => (xmlCode(hex ? parseInt(hex, 16) : Number(dec)) ? ref : '\ufffd')));
 }
 
 /**
@@ -78,6 +94,13 @@ export function withoutDoctype(text: string, subsets?: string[]): string {
   // never one for each DOCTYPE)
   if (got !== text && cutDoctypes(got) !== got) throw doctypeRefused();
   return got;
+}
+
+/** Whether the text's DOCTYPE declares entities (or can't be told from the text round it): Office opens no part that does. */
+export function declaresEntities(text: string): boolean {
+  const subsets: string[] = [];
+  try { withoutDoctype(text, subsets); } catch { return true; }
+  return subsets.some((x) => /<!entity/i.test(x));
 }
 
 // (one of the reader's own refusals: a file that declares entities is refused, never read in part)
@@ -282,8 +305,11 @@ export function setPartNesting(levels: number): void {
 /** A part a reader refuses with a reason of its own (nested too deep, not readable XML): the file is refused, never read in part. */
 export class PartRefused extends Error {}
 
+/** A part refused only for being nested deeper than partNestingLimit(): it may be whole all the same. */
+export class PartTooDeep extends PartRefused {}
+
 /** The error for a part nested deeper than partNestingLimit(): `name` cannot be read, it has `what` (parts, objects) nested too deep. */
-export const partTooDeep = (name: string, what = 'parts') => new PartRefused(`${name} cannot be read: it has ${what} nested more than ${partNesting.toLocaleString('en-US')} levels deep.${partNesting < MAX_PART_NESTING ? ` (On the command line, --max-nesting sets a deeper limit, up to ${MAX_PART_NESTING.toLocaleString('en-US')}.)` : ''}`);
+export const partTooDeep = (name: string, what = 'parts') => new PartTooDeep(`${name} cannot be read: it has ${what} nested more than ${partNesting.toLocaleString('en-US')} levels deep.${partNesting < MAX_PART_NESTING ? ` (On the command line, --max-nesting sets a deeper limit, up to ${MAX_PART_NESTING.toLocaleString('en-US')}.)` : ''}`);
 
 /**
  * Whether XML text has elements nested more than `max` levels deep, found in one pass over the text

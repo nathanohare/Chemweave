@@ -115,7 +115,7 @@ export const INSERT_MENU: MenuEntry[] = [
   { id: 'insert-link', label: 'Link…', title: 'Link the selected text to a web page, a DOI, a file or a place in this file (Ctrl+K while typing). Ctrl+click a link to follow it' },
   { id: 'action-settings', label: 'Action…', modes: 'slides', title: 'What a click on the selected shape or action button does in the slide show' },
   { id: 'insert-bookmark', label: 'Bookmark…', modes: 'document', title: 'Name the paragraph the cursor is in, so links can go to it (Ctrl+Shift+F5)' },
-  { id: 'alt-text', label: 'Alt Text…', title: 'Describe the selected picture, chart or structure for screen readers. Saved as alt text in Word, PowerPoint and Excel' },
+  { id: 'alt-text', label: 'Alt Text…', title: 'Describe the selected picture, shape, table, chart or structure for screen readers. Saved as alt text in Word, PowerPoint and Excel, where a drawing in a document has one for all of it' },
   { id: 'new-comment', label: 'New Comment', modes: 'slides sheet document' },
   { id: 'new-note', label: 'New Note', modes: 'sheet' },
   '-',

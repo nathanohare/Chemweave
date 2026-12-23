@@ -4,6 +4,7 @@
 // the web: drag to turn, Shift+drag to turn in the page, the wheel to magnify, drag a label to move
 // it. Place on Page draws it as ovals, lines and text in a frame; double-click it to come back here.
 
+import { MAX_SIDE_PT } from './size-units';
 import { readCif, type CifBlock } from '../chem/cif';
 import { COVALENT, CrystalError, crystalTable, grow, MAX_ATOMS, marksHtml, marksPlain, siteMain, structureFromCif, type M3 } from '../chem/crystal';
 import { atomPoints, axisRotation, bestRotation, crystalPartialNote, crystalShapes, elementColour, labelled, defaultView, fittingZoom, moveLabelOffset, own, paintShapes, putOwn, shapesBounds, specAtoms, turnView, type CrystalSpec, type XAtom, type LabelPlace, type XShape, type XView } from '../design/xray';
@@ -16,6 +17,8 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEl
 
 /** How the last structure was drawn (its style, not its turn), so the next starts the same way. */
 let lastLook: Partial<XView> = {};
+/** The formulas under Shown give deuterium as D (off: counted with the hydrogens, H). Kept for the next structure. */
+let deuteriumAsD = true;
 
 export interface CrystalOptions {
   /** Ask for a CIF file: its name and text, or null when cancelled. */
@@ -62,6 +65,8 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
     const d = el('dialog', { className: 'ask crystal-dialog' });
     d.setAttribute('aria-label', 'Crystal structure');
     const form = el('form', { method: 'dialog' });
+    // (the browser's own check would stop Place on Page without a word for a box on the tab not showing; read() keeps the ranges)
+    form.noValidate = true;
     form.innerHTML = `<h2>${editing ? 'Edit Crystal Structure' : 'Crystal Structure'}</h2>
       <p class="crystal-file"><button type="button" data-act="open">Open CIF…</button> <span class="crystal-name muted">No file open.</span> <select name="block" aria-label="Data block" hidden></select></p>
       <div class="crystal-tabs" role="tablist"><button type="button" role="tab" data-tab="0" aria-selected="true">Structure</button><button type="button" role="tab" data-tab="1" aria-selected="false">Crystal data</button></div>
@@ -152,7 +157,8 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
     const atomControls = (off: boolean) => {
       for (const control of form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('.crystal-atom-list input, .crystal-atom-list select, [data-act=atoms-all], [data-act=atoms-none]')) control.disabled = off;
     };
-    const read = () => {
+    /** `whole`: what is typed is done with, so a size too small is brought up to the smallest (while typing, the 3 of 300 is left alone). */
+    const read = (whole = false) => {
       if (!spec) return;
       const v = spec.view;
       // (a stick, fill or wire view, which the window has no button for, stays as it is: none of the two buttons is on)
@@ -160,15 +166,24 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
       v.probability = Number($<HTMLSelectElement>('select[name=probability]').value) as XView['probability'];
       for (const k of ['hydrogens', 'colour', 'principal', 'labels'] as const) v[k] = input(k).checked;
       const ls = parseFloat(input('labelSize').value);
-      if (ls > 0) v.labelSize = Math.min(30, ls);
+      if (ls > 0) v.labelSize = Math.min(30, Math.max(4, ls));
       v.leaders = input('leaders').checked;
       const gap = parseFloat(input('labelGap').value);
       if (gap >= 0) v.labelGap = Math.min(20, gap);
       v.labelPlace = $<HTMLSelectElement>('select[name=labelPlace]').value as LabelPlace;
       v.labelStyle = $<HTMLSelectElement>('select[name=labelStyle]').value as XView['labelStyle'];
       const w = parseFloat(input('w').value), h = parseFloat(input('h').value);
+      // (at most 200 inches, the longest side a PDF page has)
       // (the boxes show whole points: a size left as it was shown stays exactly what it was)
-      if (w >= 40 && h >= 40) size = { w: w === Math.round(size.w) ? size.w : w, h: h === Math.round(size.h) ? size.h : h };
+      const side = (v: number, was: number) => (v === Math.round(was) || !Number.isFinite(v) || (v < 40 && !whole) ? was : Math.min(MAX_SIDE_PT, Math.max(40, v)));
+      size = { w: side(w, size.w), h: side(h, size.h) };
+      // (and the boxes show what is used)
+      if (whole) {
+        input('w').value = String(Math.round(size.w));
+        input('h').value = String(Math.round(size.h));
+        input('labelSize').value = String(v.labelSize);
+        input('labelGap').value = String(v.labelGap);
+      }
       const ortep = v.style === 'ortep';
       $<HTMLSelectElement>('select[name=probability]').disabled = !ortep;
       input('principal').disabled = !ortep;
@@ -195,12 +210,21 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
         if (note) l.append(infoIcon(note));
         box.append(l);
       };
+      let withD = false;
       if (mols.length > 1) for (const m of mols) {
         const notes: string[] = [];
-        const formula = moleculeFormula(s.atoms.filter((a) => a.mol === m), s.sharedSites, notes);
+        const atoms = s.atoms.filter((a) => a.mol === m);
+        const formula = moleculeFormula(atoms, s.sharedSites, notes, deuteriumAsD);
+        // (as counted, whichever way it is written now: a site shared by H and D can give it too)
+        withD ||= /D(?![a-z])/.test(deuteriumAsD ? formula : moleculeFormula(atoms, s.sharedSites));
         row(`Molecule ${m + 1}: `, !s.view.hiddenMolecules.includes(m), (on) => {
           s.view.hiddenMolecules = on ? s.view.hiddenMolecules.filter((x) => x !== m) : [...s.view.hiddenMolecules, m];
         }, notes.join(' ') || undefined, formula);
+      }
+      // (only where a formula with deuterium in it is listed)
+      if (withD) {
+        row('Deuterium as D in formulas', deuteriumAsD, (on) => { deuteriumAsD = on; fillParts(); $<HTMLInputElement>('.crystal-deuterium').focus(); }, 'Off: deuterium is counted as H.');
+        box.lastElementChild!.querySelector('input')!.classList.add('crystal-deuterium');
       }
       for (const p of parts) {
         row(`Disorder part ${p}`, !s.view.hiddenParts.includes(p), (on) => {
@@ -474,7 +498,7 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
         draw();
       }
     });
-    form.addEventListener('change', (e) => { read(); if ((e.target as HTMLElement).matches('input[name=hydrogens], input[name=labels]')) fillAtoms(); draw(); });
+    form.addEventListener('change', (e) => { read(true); if ((e.target as HTMLElement).matches('input[name=hydrogens], input[name=labels]')) fillAtoms(); draw(); });
     form.addEventListener('input', (e) => { if ((e.target as HTMLElement).matches('input[type=number]')) { read(); draw(); } });
     form.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -580,7 +604,7 @@ function mixedSites<A extends { el: string; xyz?: readonly number[] }>(atoms: re
  * its largest share: crystal.ts oneAtomPerSite) counted with every element's share there, so a 40/30/30 site
  * still holds one atom.
  */
-export function moleculeFormula(atoms: readonly XAtom[], sharedSites: CrystalSpec['sharedSites'], notes?: string[]): string {
+export function moleculeFormula(atoms: readonly XAtom[], sharedSites: CrystalSpec['sharedSites'], notes?: string[], deuterium = true): string {
   const sites = new Map((sharedSites ?? []).map((s) => [s.label, s]));
   return formulaOf(atoms.flatMap((a) => {
     const s = sites.get(a.label);
@@ -590,7 +614,7 @@ export function moleculeFormula(atoms: readonly XAtom[], sharedSites: CrystalSpe
     const total = s.shares.reduce((t, x) => t + x.occupancy, 0);
     if (!(total <= 1 + 0.02) || s.shares.some((x) => x.occupancy >= 1 - 1e-6)) return [{ ...a, occ: Math.min(1, total) || 1 }];
     return s.shares.map((x) => ({ ...a, el: x.element, occ: x.occupancy }));
-  }), notes);
+  }), notes, deuterium);
 }
 
 /**
@@ -626,7 +650,7 @@ function oneOrientation<A extends { label?: string; part?: string }>(atoms: read
   return (a) => { const k = Number(a.part); return k < 0 ? (whole(sites.get(a.part!)?.get(a.label!) ?? 0) ? 1 : 1 / sum) : k > 0 && mixed ? 1 / sum : 1; };
 }
 
-export function formulaOf(atoms: { el: string; label?: string; part?: string; occ?: number; xyz?: readonly number[] }[], notes?: string[]): string {
+export function formulaOf(atoms: { el: string; label?: string; part?: string; occ?: number; xyz?: readonly number[] }[], notes?: string[], deuterium = true): string {
   const grouped = (p: string | undefined): p is string => !!p && p !== '0';
   const old = atoms.some((a) => grouped(a.part) && a.occ === undefined);
   const firstPart = Math.min(...atoms.map((a) => (grouped(a.part) ? Number(a.part) : NaN)).filter((x) => Number.isFinite(x) && x > 0));
@@ -777,8 +801,8 @@ export function formulaOf(atoms: { el: string; label?: string; part?: string; oc
     const h = hd.H, dd = hd.D;
     const all = Math.round(h + dd + 1e-6);
     const d = Math.min(all, Math.ceil(dd - 0.5 - 1e-6));
-    if (d > 0) n.set('D', d); else n.delete('D');
-    if (all - d > 0) n.set('H', all - d); else n.delete('H');
+    if (d > 0 && deuterium) n.set('D', d); else n.delete('D');
+    if (all - (deuterium ? d : 0) > 0) n.set('H', all - (deuterium ? d : 0)); else n.delete('H');
   }
   // (with carbon: C, then H, then D next to it, as in CDCl₃, then the rest by symbol)
   const rank = (e: string) => (n.has('C') ? ['C', 'H', 'D'].indexOf(e) + 1 || 4 : 0);

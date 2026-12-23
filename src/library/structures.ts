@@ -10,23 +10,29 @@ import { plainMeasure, schemeItems } from '../chem/reaction';
 import { labelsOf } from '../chem/scheme-layout';
 import { plainText } from '../richtext';
 import { toMolfile } from '../chem/molfile';
-import { expandNumbered, numberedLeft, repeatGroups, type RepeatExpansion, type RepeatGroup } from '../chem/polymer';
+import { expandNumbered, numberedLeft as leftInDrawing, repeatGroups, speciesDrawnOut, type RepeatGroup } from '../chem/polymer';
 import { flagOwners as flagOwnersOf } from '../chem/chiral-flag';
-export { numberedLeft } from '../chem/polymer';
-import { groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
+import { chargedWithRepeats, groupedIonFragments, groupedIons, placeSpecies } from '../chem/species';
 import { readCdxml } from '../io/cdxml';
 import { chemDrawText, isCdx } from '../io/cdx';
 import type { Selection } from '../editor/editor';
+import { polymerForm, type PolymerForm } from '../chem/polymer-smiles';
 import { extensionOf, SHEET_OPEN_ONLY, SLIDES_OPEN_ONLY } from '../io/files';
 import { DOC_OPEN_ONLY } from '../io/doc-sniff';
 import { addQueryCounts, chemFormatOf, FOREIGN_EXTENSIONS, molfileToKeep, molNoteSentences, readScene, repeatsToWrite, sceneToDoc, type MolNoteSource, type QueryCounts } from '../io/chem-formats';
 import type { DocText } from '../document/document';
+import { shownFigure } from '../document/shown-figure';
 import { usedObjects } from '../document/document';
 import type { Workbook } from '../sheet/workbook';
 import { colOf, rowOf } from '../sheet/refs';
 import { structureDoc } from '../sheet/structure-doc';
 import { ACS_1996, type DocStyle } from '../style';
 import { isHidden } from '../live/visible';
+
+/** Whether a structure, with the ions typed as text beside it, has a numbered repeat group that can't be drawn out (polymer.ts). */
+export function numberedLeft(doc: Doc, atoms: number[], groups?: readonly RepeatGroup[], ions: Iterable<Caption> = []): boolean {
+  return leftInDrawing(doc, atoms, groups, placeSpecies(doc, ions));
+}
 
 /** Where in a file a structure is. */
 export type Spot =
@@ -43,6 +49,12 @@ export interface Found {
   atoms: number[];
   label?: string;
   molblock: string;
+  /** A polymer (brackets labeled n): what its own SMILES is made from, as `molblock` holds one unit only. */
+  polymer?: PolymerForm;
+  /** The drawing it is in, for one that older versions read otherwise (firstVersions): with a numbered repeat group, or racemic or relative stereo. */
+  older?: Doc;
+  /** It has a numbered repeat group (drawn out in `molblock`). */
+  counted?: true;
 }
 
 /** A column's letters (0 → A, 27 → AB). */
@@ -96,12 +108,13 @@ export function structuresIn(doc: Doc): { atoms: number[]; label?: string }[] {
  */
 export function withSalts<P extends { atoms: number[] }>(doc: Doc, parts: P[]): (P & { ions: Caption[] })[] {
   const taken = new Set<number>();
+  let groups: RepeatGroup[] | undefined;
   const out: (P & { ions: Caption[] })[] = [];
   for (const p of parts) {
     if (p.atoms.some((a) => taken.has(a))) continue;
     const atoms = new Set(p.atoms);
     let ions: Caption[] = [];
-    if (p.atoms.reduce((q, id) => { const a = doc.atoms.get(id); return q + (a ? ionCharge(a) : 0); }, 0)) {
+    if (chargedWithRepeats(doc, p.atoms, (groups ??= repeatGroups(doc)))) {
       // (a shown structure takes no hidden ion grouped with it: Find Structure would go to atoms no
       // one can see; rule 6 review of the follow-up to PR #1202)
       const shown = !p.atoms.some((id) => { const a = doc.atoms.get(id); return !!a && isHidden(a); });
@@ -132,12 +145,13 @@ export function withSalts<P extends { atoms: number[] }>(doc: Doc, parts: P[]): 
  * `groups`: every repeat group in the drawing, to look them up once for many structures.
  */
 export function saltMolfile(doc: Doc, s: { atoms: number[]; ions: Caption[] }, forFile = false, flagOwners?: Map<number, Shape>, mols?: MolNoteSource[], groups: readonly RepeatGroup[] = repeatGroups(doc)): string {
-  const species = placeSpecies(doc, s.ions);
   // (each numbered repeat group drawn out, as the Analysis panel weighs it: CH3-[CH2]4-CH3 is
   // hexane, never the propane its drawn atoms alone are. The kept molfile holds the whole molecule
   // with the group as a multiple group (read back here as its brackets and the unit drawn); the
   // drawing kept beside it (libraryPart) keeps the brackets as drawn)
-  const x = drawnOut(doc, s.atoms, groups);
+  const ions = placeSpecies(doc, s.ions);
+  const x = groups.length ? expandNumbered(doc, s.atoms, groups, undefined, ions) : null;
+  const species = speciesDrawnOut(ions, x);
   const d = x?.doc ?? doc, ids = x?.ids ?? s.atoms;
   // (the engine's with the drawn and/or stereo groups and the Rac or Rel flag, as an SI compound's
   // (engineMolfileOf): a racemate is the same library entry whichever way it was added)
@@ -145,6 +159,15 @@ export function saltMolfile(doc: Doc, s: { atoms: number[]; ions: Caption[] }, f
   // flag kept in the library's SMILES, so a racemate is not taken for one enantiomer)
   const owners = flagOwners ?? (x ? flagOwnersOf(doc) : undefined);
   return forFile ? molfileToKeep(d, ids, species, owners, mols, repeatsToWrite(doc, s.atoms, x, undefined, groups)) : toMolfile(d, ids, '', { species, enhanced: true, ...(owners ? { flagOwners: owners } : {}) }).molblock;
+}
+
+/**
+ * A structure's molfiles as versions before numbered repeat groups were drawn out wrote them for the chemistry
+ * engine, each group once: with its stereo groups and Rac or Rel flag, and, as the oldest did, without.
+ */
+export function firstVersions(doc: Doc, atoms: readonly number[]): string[] {
+  const [s] = withSalts(doc, [{ atoms: [...atoms] }]);
+  return [saltMolfile(doc, s, false, undefined, undefined, []), toMolfile(doc, s.atoms, '', { species: placeSpecies(doc, s.ions) }).molblock];
 }
 
 /** A structure as the Compound Library takes it: the molfile it keeps, the engine's (weighed, and the entry it is found by), and what the kept one can't hold. */
@@ -172,18 +195,18 @@ export function libraryPart(doc: Doc, part: { atoms: number[]; ions: Caption[] }
   return { atoms, bonds, captions: new Set(part.ions.map((c) => c.id)), arrows: new Set(), shapes };
 }
 
-/** A structure with its numbered repeat groups drawn out (null when it has none to draw out). */
-function drawnOut(doc: Doc, atoms: number[], groups: readonly RepeatGroup[]): RepeatExpansion | null {
-  return groups.length ? expandNumbered(doc, atoms, groups) : null;
-}
-
 
 /** The structures in a drawing, each with the counterions drawn or typed beside it, as the library keeps them. */
 export function foundIn(doc: Doc, spot: Spot): Found[] {
   // (not one with a numbered repeat group that can't be drawn out: its molfile is one unit of it,
   // another compound, which would be found for that one)
-  const groups = repeatGroups(doc);
-  return withSalts(doc, structuresIn(doc)).filter((s) => !numberedLeft(doc, s.atoms, groups)).map((s) => ({ spot, atoms: s.atoms, ...(s.label ? { label: s.label } : {}), molblock: saltMolfile(doc, s, false, undefined, undefined, groups) }));
+  const groups = repeatGroups(doc), owners = flagOwnersOf(doc);
+  return withSalts(doc, structuresIn(doc)).filter((s) => !numberedLeft(doc, s.atoms, groups, s.ions)).map((s) => {
+    const counted = groups.some((g) => g.count !== null && g.count !== 1 && g.inner.some((id) => s.atoms.includes(id)));
+    const marked = s.atoms.some((id) => owners.has(id) || doc.atoms.get(id)?.enhStereo);
+    const polymer = polymerForm(doc, s.atoms, placeSpecies(doc, s.ions), groups, owners);
+    return { spot, atoms: s.atoms, ...(s.label ? { label: s.label } : {}), molblock: saltMolfile(doc, s, false, undefined, undefined, groups), ...(counted || marked ? { older: doc } : {}), ...(counted ? { counted } : {}), ...(polymer ? { polymer } : {}) };
+  });
 }
 
 /** The structures in a drawing's contents (a slide, a figure, a cell). */
@@ -249,7 +272,7 @@ export function foundInDocument(t: DocText): Found[] {
     const o = t.objects[id];
     if (o?.kind !== 'drawing') continue;
     n++;
-    out.push(...foundInContents(o.contents, { kind: 'figure', object: id, n }, t.drawingStyle ?? ACS_1996));
+    if (o.contents.atoms.length) out.push(...foundIn(shownFigure(o, t.drawingStyle ?? ACS_1996), { kind: 'figure', object: id, n }));
   }
   return out;
 }
@@ -279,8 +302,10 @@ export async function foundInFile(bytes: Uint8Array, name: string, read: FileRea
     const text = new TextDecoder().decode(bytes);
     const fmt = chemFormatOf(name, text);
     const scene = fmt && readScene(fmt, text);
-    if (scene && query) addQueryCounts(query, scene);
-    return scene ? foundIn(sceneToDoc(scene, ACS_1996, null, { fromFile: true }).doc, { kind: 'drawing' }) : [];
+    if (!scene) return [];
+    const { doc } = sceneToDoc(scene, ACS_1996, null, { fromFile: true });
+    if (query) addQueryCounts(query, scene);
+    return foundIn(doc, { kind: 'drawing' });
   }
   // (one saved with a password is a compound file, not a zip: said so, not counted as one with no structures)
   if (passwordKind(bytes) !== null) throw new Error(PASSWORD_NOTE);

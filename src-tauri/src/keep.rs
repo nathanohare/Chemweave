@@ -164,7 +164,7 @@ pub fn who_am_i() -> serde_json::Value {
         .or_else(|| env("HOSTNAME"))
         .or_else(|| std::fs::read_to_string("/etc/hostname").ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()))
         .or_else(|| {
-            std::process::Command::new("hostname")
+            std::process::Command::new(crate::on_path::find("hostname")?)
                 .output()
                 .ok()
                 .and_then(|o| String::from_utf8(o.stdout).ok())
@@ -353,13 +353,20 @@ fn lock_session(text: &str) -> Option<&str> {
     f.next()?.trim_matches(is_space).strip_prefix("chem-illustrator:")
 }
 
+/// Whether a folder can be looked through and has nothing in it.
+fn is_empty(folder: &Path) -> bool {
+    std::fs::read_dir(folder).is_ok_and(|mut d| d.next().is_none())
+}
+
 fn remove_own_lock(p: &Path, session: Option<&str>) -> Result<(), String> {
     if let Some(s) = session {
         match std::fs::read_to_string(p) {
             Ok(text) if lock_session(&text) == Some(s) => {}
             Ok(_) => return Ok(()),
             // (gone, when its folder can be seen: a share that is away also answers "not found" on Windows)
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound && p.parent().is_some_and(|d| d.is_dir()) => return Ok(()),
+            // (on macOS and Linux a share that is away can leave the folder it was mounted on, with nothing in
+            // it: whether the lock is gone isn't known then either)
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && p.parent().is_some_and(|d| d.is_dir() && !(cfg!(unix) && is_empty(d))) => return Ok(()),
             Err(e) => return Err(format!("Could not read {}: {e}", p.display())),
         }
     }
@@ -415,6 +422,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ci-lock-own-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Scheme 3.cdxml"), b"x").unwrap();
         let lock = dir.join(".~lock.Scheme 3.cdxml#");
         assert_eq!(lock_session("Researcher,Researcher,Example Lab,30.11.2026 10:00,chem-illustrator:s1;\n"), Some("s1"));
         assert_eq!(lock_session("Researcher,Researcher,Example Lab,30.11.2026 10:00,file:///x;"), None);
@@ -436,6 +444,12 @@ mod tests {
         std::fs::write(&lock, theirs).unwrap();
         remove_own_lock(&lock, None).unwrap();
         assert!(!lock.exists());
+        // nothing in the folder, as where a share that is away was mounted: not known to be gone
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(dir.join("Scheme 3.cdxml")).unwrap();
+            assert!(remove_own_lock(&lock, Some("s1")).is_err());
+        }
         std::fs::remove_dir_all(&dir).unwrap();
         // the folder can't be seen (its share is away): not known to be gone
         assert!(remove_own_lock(&lock, Some("s1")).is_err());

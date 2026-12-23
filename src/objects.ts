@@ -108,7 +108,9 @@ export function arrowEllipse(r: Pick<Arrow, 'tail' | 'head' | 'bez' | 'ellipse'>
   const P = (q: Vec) => chordPoint(r.tail, r.head, q);
   const center = P(e.center), major = P(e.major), minor = P(e.minor);
   const u = sub(major, center), v = sub(minor, center), bez = r.bez.map(P);
-  const tol = 1e-3 * Math.max(1, dist(r.tail, r.head));
+  // (a file's two decimals put the ends a little off the ellipse, so the arc from the other end, of an arrow turned round, is
+  // up to 0.07 pt from the one it was read with)
+  const tol = Math.max(0.08, 1e-3 * dist(r.tail, r.head));
   // the way its curve goes, not worked out again from its ends (for half an ellipse they don't say)
   for (const way of [1, -1] as const) {
     const pts = ellipseArcPoints(center, u, v, r.tail, r.head, e.angular, way);
@@ -353,26 +355,47 @@ export function gluePoint(s: Shape, port: number): Vec {
 
 /** The connection point nearest `p` within `tol`, on any shape that has them (the top one first). */
 export function portNear(shapes: Iterable<Shape>, p: Vec, tol: number, skip?: number): (Glue & { at: Vec }) | null {
-  let best: (Glue & { at: Vec }) | null = null, bd = tol;
+  let best: (Glue & { at: Vec }) | null = null, bd = Infinity;
   for (const s of shapes) {
     if (s.id === skip) continue;
     const ps = shapePorts(s);
     if (!ps) continue;
     ps.forEach((q, i) => {
       const d = dist(q, p);
-      if (d <= bd) { bd = d; best = { shape: s.id, port: i, at: q }; }
+      if (d <= tol && d < bd) { bd = d; best = { shape: s.id, port: i, at: q }; }
     });
   }
   return best;
 }
 
+/** How far each shape (by its id) is turned, in degrees, for an elbow connector stuck to it (0 for one not there). */
+export type TurnOf = (shape: number) => number;
+
+/** The turns of a drawing's shapes, as its elbow connectors are routed by them. */
+export const turnsIn = (shapes: ReadonlyMap<number, Shape>): TurnOf => (id) => { const s = shapes.get(id); return s ? shapeTurn(s) : 0; };
+
+/** How far an elbow connector runs straight out of a shape before it bends. */
+export const ELBOW_STUB = 12;
+
+/** Which way an elbow leaves the connection point `g`: out of that side of its shape as turned, to the nearest of up, right, down and left. */
+function portOut(g: Glue | undefined, turnOf?: TurnOf): Vec | null {
+  const out = g ? PORT_OUT[g.port] : undefined;
+  if (!g || !out) return null;
+  const turn = turnOf?.(g.shape) ?? 0;
+  if (!Number.isFinite(turn)) return out;
+  // (whole quarter turns, half way going on to the next, so 45° is the same on every computer)
+  const quarters = Math.floor(turn / 90 + 0.5 + 1e-9);
+  return PORT_OUT[(((g.port + quarters) % 4) + 4) % 4];
+}
+
 /**
  * An elbow connector's corners, tail to head: out of each shape square to its side (a short
- * stub), then across and along, as Visio and PowerPoint route them.
+ * stub), then across and along. `turnOf` tells how far the
+ * shapes are turned (turnsIn); without it they count as upright.
  */
-export function elbowRoute(r: Curve): Vec[] {
-  const stub = 12;
-  const outT = r.from ? PORT_OUT[r.from.port] : null, outH = r.to ? PORT_OUT[r.to.port] : null;
+export function elbowRoute(r: Curve, turnOf?: TurnOf): Vec[] {
+  const stub = ELBOW_STUB;
+  const outT = portOut(r.from, turnOf), outH = portOut(r.to, turnOf);
   const dx = r.head.x - r.tail.x, dy = r.head.y - r.tail.y;
   const horiz = (v: Vec | null, fallback: boolean) => (v ? v.x !== 0 : fallback);
   const across = Math.abs(dx) >= Math.abs(dy);
@@ -422,8 +445,8 @@ export function sweepThrough(tail: Vec, head: Vec, p: Vec): number {
 }
 
 /** Points along an arrow's line (two for a straight arrow), for highlighting and bounds. */
-export function arrowPoints(r: Curve, steps = 24): Vec[] {
-  if (isElbow(r)) return elbowRoute(r);
+export function arrowPoints(r: Curve, steps = 24, turnOf?: TurnOf): Vec[] {
+  if (isElbow(r)) return elbowRoute(r, turnOf);
   const bz = bezPoints(r);
   if (bz) {
     const n = (bz.length - 1) / 3;
@@ -442,15 +465,27 @@ export function shaftOffset(r: Pick<Arrow, 'equilibrium' | 'shaftSpacing'>): num
   return r.equilibrium ? 1.5 : r.shaftSpacing ? r.shaftSpacing / 2 : 0;
 }
 
-export function arrowBox(r: Arrow): Rect {
+/** How high the waves of an equilibrium arrow's two shafts may be, so that they stay a line's width apart, or with a thick line half as far as two straight ones; any height for another arrow. */
+export const waveRoom = (r: Pick<Arrow, 'equilibrium' | 'shaftSpacing'>, lw: number): number => (r.equilibrium ? Math.max(0, shaftOffset(r) - lw, (shaftOffset(r) - lw / 2) / 2) : Infinity);
+
+/** How far a wavy arrow's crests reach from its line (traceWave), its own width or else the drawing's (`lineWidth`); 0 for any other. */
+const waveReach = (r: Pick<Arrow, 'line' | 'lineWidth' | 'equilibrium' | 'shaftSpacing'>, lineWidth: number): number => {
+  const lw = r.lineWidth ?? lineWidth;
+  return r.line === 'wavy' ? Math.min(2 * lw, waveRoom(r, lw)) : 0;
+};
+
+/** `lineWidth`: the drawing's own, for an arrow with none. */
+export function arrowBox(r: Arrow, turnOf?: TurnOf, lineWidth = 2): Rect {
   // (a bent double arrow's outer shaft and its head stick out past the curve by both; a wavy line's waves by 2.5 line widths)
-  const pad = (isCurved(r) ? r.headWidth + shaftOffset(r) : Math.max(r.headWidth, shaftOffset(r))) + 1 + (r.line === 'wavy' ? 2.5 * (r.lineWidth ?? 2) : 0);
-  return padRect(boxOf(arrowPoints(r)), pad);
+  const pad = (isCurved(r) ? r.headWidth + shaftOffset(r) : Math.max(r.headWidth, shaftOffset(r))) + 1 + 1.25 * waveReach(r, lineWidth);
+  return padRect(boxOf(arrowPoints(r, 24, turnOf)), pad);
 }
 
-export function arrowHit(r: Arrow, p: Vec, tol: number): boolean {
+/** Whether a click at `p` is on the arrow. `lineWidth`: the drawing's own, for an arrow with none. */
+export function arrowHit(r: Arrow, p: Vec, tol: number, turnOf?: TurnOf, lineWidth = 0): boolean {
+  tol += waveReach(r, lineWidth);
   if (isElbow(r)) {
-    const pts = elbowRoute(r);
+    const pts = elbowRoute(r, turnOf);
     for (let i = 1; i < pts.length; i++) if (distToSegment(p, pts[i - 1], pts[i]) <= tol) return true;
     return false;
   }
@@ -555,7 +590,16 @@ export function shapeRect(s: Shape): Rect {
 export function shapeBox(s: Shape): Rect {
   const rot = shapeTurn(s);
   const r = flatBox(s);
-  return rot ? boxOf(turnedCorners(r, shapeMid(s), rot)) : r;
+  return withPictureShadow(s, rot ? boxOf(turnedCorners(r, shapeMid(s), rot)) : r);
+}
+
+/** `r`, a picture's box as it shows, with its shadow, which falls down and to the right of the page however the picture is turned (renderer.ts). */
+function withPictureShadow(s: Shape, r: Rect): Rect {
+  const sh = s.kind === 'picture' && s.look?.shadow ? PICTURE_SHADOWS[s.look.shadow] : null;
+  if (!sh) return r;
+  // (counted from the picture's own edge, as its frame is: half the line sits outside it)
+  const past = Math.max(0, sh.off + sh.blur - (s.look!.line ?? 0) / 2);
+  return { ...r, x2: r.x2 + past, y2: r.y2 + past };
 }
 
 /**
@@ -580,22 +624,20 @@ export function paintedBox(s: Shape, lineWidth: number): Rect {
   const below = s.reflection ? h * s.reflection.size + (s.reflection.dist ?? 0) : 0;
   r = { x1: r.x1 - pad, y1: r.y1 - pad, x2: r.x2 + pad, y2: r.y2 + pad + below };
   const rot = shapeTurn(s);
-  return rot ? boxOf(turnedCorners(r, shapeMid(s), rot)) : r;
+  return withPictureShadow(s, rot ? boxOf(turnedCorners(r, shapeMid(s), rot)) : r);
 }
 
 /** How far a box's or an oval's shadow sticks out, as drawn: its own size, else four of the drawing's line widths (ChemDraw's). */
 export const boxShadow = (s: Pick<Shape, 'shadowSize'>, lineWidth: number): number => Math.max(0, s.shadowSize ?? 4 * lineWidth);
 
-/** A shape's box before it is turned (with its shadow and frame). */
+/** A shape's box before it is turned (with its shadow and frame; not a picture's shadow, which doesn't turn with it: withPictureShadow). */
 function flatBox(s: Shape, lineWidth = 0.6): Rect {
   const r = { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) };
   if (s.kind === 'bracket') return padRect(r, bracketReach(s));
   if ((s.kind === 'rect' || s.kind === 'oval') && s.shadow) return { ...r, x2: r.x2 + boxShadow(s, lineWidth), y2: r.y2 + boxShadow(s, lineWidth) };
   if (s.kind === 'picture' && s.look) {
-    // half the frame's line sits outside the picture; the shadow reaches down and right
-    const f = (s.look.line ?? 0) / 2, sh = s.look.shadow ? PICTURE_SHADOWS[s.look.shadow] : null;
-    const d = Math.max(f, sh ? sh.off + sh.blur : 0);
-    return { x1: r.x1 - f, y1: r.y1 - f, x2: r.x2 + d, y2: r.y2 + d };
+    // half the frame's line sits outside the picture
+    return padRect(r, (s.look.line ?? 0) / 2);
   }
   return r;
 }

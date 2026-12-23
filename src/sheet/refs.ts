@@ -67,6 +67,14 @@ export function parseRange(s: string): Range | null {
   return normRange({ r1: p.row, c1: p.col, r2: q.row, c2: q.col });
 }
 
+/** A block typed in a window: "A1:C5", "B2", whole columns "B:D" or whole rows "3:5" ($ signs and lower case too); null when it isn't one. */
+export function typedRange(s: string): Range | null {
+  const t = s.trim().replace(/\$/g, '').toUpperCase(), m = /^(?:([A-Z]{1,3}):([A-Z]{1,3})|(\d{1,7}):(\d{1,7}))$/.exec(t);
+  if (!m) return parseRange(t);
+  const r = m[1] ? parseRange(`${m[1]}1:${m[2]}${MAX_ROWS}`) : parseRange(`A${m[3]}:${colName(MAX_COLS - 1)}${m[4]}`);
+  return r && fitsOnSheet(r) ? r : null;
+}
+
 export function normRange(r: Range): Range {
   return { r1: Math.min(r.r1, r.r2), c1: Math.min(r.c1, r.c2), r2: Math.max(r.r1, r.r2), c2: Math.max(r.c1, r.c2) };
 }
@@ -118,14 +126,37 @@ export function sheetNameProblem(name: string, others: readonly string[] = []): 
 
 /** A sheet name Excel takes, made from any text (see sheetNameProblem): "Name (2)" when `others` has it already. */
 export function fixSheetName(name: string, others: readonly string[] = []): string {
+  return sheetNamer(others)(name);
+}
+
+/** The names of a file's sheets, in order, each as fixSheetName makes it with those before it as the others. */
+export function fixSheetNames(list: readonly string[]): string[] {
+  return list.map(sheetNamer([]));
+}
+
+/** Makes sheet names one after another, each unlike `others` and those made before it. */
+function sheetNamer(others: readonly string[]): (name: string) => string {
+  const taken = new Set(others.map((o) => o.toLowerCase()));
+  // (the next number to try for the start of a name and the number's length, so many sheets of one name are not counted
+  // through again for each of them)
+  const next = new Map<string, number>();
   const cut = (t: string, room = 31) => trimChars(t.slice(0, room), "'");
-  let b = cut(name.replace(/[\\/?*[\]:]/g, '_')) || 'Sheet1';
-  if (b.toLowerCase() === 'history') b += '_';
-  if (!sheetNameProblem(b, others)) return b;
-  for (let n = 2; ; n++) {
-    const t = `${cut(b, 31 - String(n).length - 3)} (${n})`;
-    if (!sheetNameProblem(t, others)) return t;
-  }
+  const numbered = (b: string): string => {
+    for (let digits = 1; ; digits++) {
+      const start = cut(b, 31 - digits - 3), key = `${digits} ${start.toLowerCase()}`, end = 10 ** digits;
+      let n = next.get(key) ?? Math.max(2, end / 10);
+      while (n < end && taken.has(`${start} (${n})`.toLowerCase())) n++;
+      next.set(key, n);
+      if (n < end) return `${start} (${n})`;
+    }
+  };
+  return (name) => {
+    let b = cut(name.replace(/[\\/?*[\]:]/g, '_')) || 'Sheet1';
+    if (b.toLowerCase() === 'history') b += '_';
+    if (taken.has(b.toLowerCase())) b = numbered(b);
+    taken.add(b.toLowerCase());
+    return b;
+  };
 }
 
 /** A list of references split at its commas, those inside a quoted sheet name ('Run 1, 2'!A1) left alone. */
@@ -157,4 +188,4 @@ export function quoteSheets(a: string, b: string): string {
 }
 
 /** What a command that inserts rows or columns says when it would push cells with something in them off the sheet (Excel's own refusal, in plain words). */
-export const SHIFT_OFF_SHEET = 'To prevent possible loss of data, Chemweave cannot shift nonblank cells off of the worksheet. Clear or move the cells at the end of the sheet first.';
+export const SHIFT_OFF_SHEET = 'To prevent possible loss of data, Chemweave cannot shift nonblank cells off of the worksheet. Clear or move the cells and sparklines at the end of the sheet first.';

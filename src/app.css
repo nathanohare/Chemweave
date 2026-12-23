@@ -1047,6 +1047,8 @@ dialog.ask:has(.ask-group) { width: min(92vw, 600px); }
 dialog.library-location { width: min(92vw, 560px); box-sizing: border-box; }
 dialog.library-location .ask-form { grid-template-columns: minmax(0, 1fr); }
 dialog.library-location .ask-form > p { margin: 4px 0; }
+dialog.ask.library-check { width: min(92vw, 640px); box-sizing: border-box; }
+dialog.ask.library-check .ask-row.ask-check { max-width: none; }
 /* Slide Show > Record: the microphone warning is a message, so it does not need the width of a settings window. */
 dialog.ask.record-warning { width: min(92vw, 480px); }
 dialog.ask.record-warning .ask-form > p.muted { margin: 4px 0; }
@@ -1140,6 +1142,7 @@ dialog.ask-compact .ask-form { grid-template-columns: max-content minmax(0, 1fr)
 }
 /* a question with a button for each answer (askChoice): its message kept to a readable width */
 .ask-form > .ask-message { max-width: 30em; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ask-form > .ask-tick { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; margin: 4px 0 0; }
 /* Depth Shading: keep the standalone preview and its controls in a compact column. */
 dialog.ask:has(> .ask-form > [data-field='near']):has(> .ask-form > [data-field='thinTo']) { width: min(92vw, 400px); }
 dialog.ask:has(> .ask-form > [data-field='near']):has(> .ask-form > [data-field='thinTo']) > .ask-form { grid-template-columns: max-content minmax(0, 1fr) auto; }
@@ -2985,6 +2988,7 @@ dialog.palette-dialog > p { margin: 2px 0 8px; }
 .palette-hex { width: 9em; }
 /* Customize Toolboxes: every tool and command on the left; the toolbox as jiggling icons on the right */
 dialog.toolbox-dialog { width: min(96vw, 900px); }
+dialog.toolbox-dialog:focus { outline: 2px solid transparent; }
 .tbe-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 14px; }
 @media (max-width: 640px) { .tbe-cols { grid-template-columns: minmax(0, 1fr); } }
 .tbe-all { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
@@ -4101,6 +4105,16 @@ dialog.show-setup { width: min(94vw, 600px); }
 .ask-lines { border-collapse: collapse; margin: 0 0 8px; font-variant-numeric: tabular-nums; max-height: 40vh; }
 .ask-lines td { padding: 1px 16px 1px 0; }
 .ask-lines td:last-child { text-align: right; padding-right: 0; }
+/* Number Compounds: the texts it would replace, each to accept or reject */
+.number-conflicts p { margin: 0 0 8px; }
+.number-conflicts-list { max-height: 50vh; overflow: auto; border: 1px solid var(--line); }
+.number-conflicts table { border-collapse: collapse; width: 100%; }
+.number-conflicts th { position: sticky; top: 0; background: var(--panel); text-align: left; font-weight: 600; }
+.number-conflicts th, .number-conflicts td { padding: 4px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.number-conflicts tbody tr:last-child td { border-bottom: 0; }
+/* (the drawing's own colors, on its own white page) */
+.number-conflicts svg { display: block; width: 120px; height: 72px; background: #fff; }
+.number-conflicts-all { display: flex; gap: 8px; margin-top: 8px; }
 .preflight-pane { width: 360px; }
 .pf-form { display: grid; gap: 4px; margin-bottom: 8px; }
 .preflight-pane .a11y-top { align-items: center; }
@@ -4978,8 +4992,16 @@ body:not(.mode-window) .rb-tabs { background: var(--chrome); border-bottom: 0; }
 :root[data-gray] .ribbon > .rb-panel, :root[data-gray] .doc-ribbon > .rb-panel { --panel: #b4b8bf; --accent-soft: #a5aab3; --line: #969ba4; --muted: #363d4b; }
 /* (the ribbon keeps each mode's own accent and the Color by Type hues as they are, the maintainer's pick of
    2026-12-21: deepened with black from 2026-12-01 they read as muddy. Most icons have an
-   ink outline, which is 3:1 or more on the ribbon and its hover fill; the few drawn only in the accent (Symbol, Equation,
-   small Canvas icons, flyout check marks) are under 3:1 in some modes, accepted with that pick; a pressed button's words and drawing take the text color, below) */
+   ink outline, which is 3:1 or more on the ribbon and its hover fill; the few New icons drawn only in the accent (Symbol,
+   Equation) are under 3:1 in some modes, accepted with that pick; a pressed button's words and drawing take the text color, below) */
+/* the Classic icons are drawn wholly in one color, the accent, which is 2.4 to 2.8:1 there: they take the text color, and a grayed
+   command's the slate of its words. So do a flyout's check mark and the ring round a turned-on command's icon, in both icon sets */
+:root[data-gray][data-icon-set='classic'] .ribbon > .rb-panel :is(.rb-icon, .rb-icon svg, button.cr-minor) { color: var(--text); }
+:root[data-gray][data-icon-set='classic'] .canvas-ribbon .rb-group.cr-roomy button.cr-minor:not(:has(.cr-word)) svg { color: var(--text); }
+:root[data-gray][data-icon-set='classic'] .canvas-ribbon .rb-group.cr-roomy button.cr-minor:not(:has(.cr-word)):is([data-cant-run], :disabled) svg { color: #434956; }
+:root[data-gray][data-icon-set='classic'] .ribbon > .rb-panel :is(button[data-cant-run], button:disabled, .rb-group.rb-idle) :is(.rb-icon, .rb-icon svg) { color: #434956; }
+:root[data-gray] .ribbon .cr-fly-menu .cr-check { color: var(--text); }
+:root[data-gray] .ribbon .cr-fly-menu [aria-checked='true'] .rb-icon { box-shadow: 0 0 0 1px var(--text); }
 /* disabled or idle ribbon controls stay legible (#434956, 4.55:1 on #b4b8bf) in flat slate instead of washing out with opacity */
 :root[data-gray] :is(.ribbon, .doc-ribbon) > .rb-panel :is(button[data-cant-run], button:disabled, .rb-group.rb-idle .rb-sq) { opacity: 1; color: #434956; }
 :root[data-gray] :is(.ribbon, .doc-ribbon) > .rb-panel :is(button[data-cant-run], button:disabled, .rb-group.rb-idle .rb-sq) .ci-ic { --ic-ink: #434956; --ic-acc: #434956; --ic-paper: transparent; }
@@ -5528,6 +5550,7 @@ dialog.key-views { width: min(96vw, 620px); max-height: 92vh; }
 .ai-bar .ai-chip { border: 1px solid var(--line); border-radius: 10px; padding: 0 7px; background: var(--bg); color: var(--text); font-size: var(--fs-sm); line-height: 18px; }
 .ai-bar .ai-chip.off { text-decoration: line-through; color: var(--muted); }
 .ai-bar .ai-chip.fixed { cursor: default; }
+.ai-bar .ai-whole { height: 20px; padding: 0 2px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--bg); color: var(--text); font-size: var(--fs-sm); }
 .ai-bar .ai-links { display: flex; gap: 8px; white-space: nowrap; }
 .ai-bar .ai-link { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font-size: var(--fs-sm); }
 .ai-muted { color: var(--muted); }
@@ -5836,7 +5859,8 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 #si-pane .si-root > .si-ic { color: var(--muted); }
 #si-pane .si-row.on { background: color-mix(in srgb, var(--text) 10%, var(--panel)); box-shadow: inset 2px 0 0 var(--si-ink); }
 :root:not([data-icons='colour']) #si-ribbon .ci-ic { --ic-acc: var(--ic-ink); }
-#si-pane.si-live-off { grid-template-columns: var(--si-tree) minmax(0, 1fr) 22px; }
+/* (the preview folded to its 22px strip: the list keeps the width it was given while the page has its 380px) */
+#si-pane.si-live-off { --si-tree: min(var(--si-tree-w, 260px), max(160px, 100% - 402px)); grid-template-columns: var(--si-tree) minmax(0, 1fr) 22px; }
 /* View ▸ Navigation Pane off: the list of sections and compounds hidden, the page and the preview wider */
 #si-pane.si-tree-off { --si-tree: 0px; grid-template-columns: 0 minmax(0, 1fr) var(--si-live); }
 #si-pane.si-tree-off.si-live-off { grid-template-columns: 0 minmax(0, 1fr) 22px; }

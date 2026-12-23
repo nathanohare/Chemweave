@@ -20,14 +20,16 @@ import * as rt from '../richtext';
 import type { Float, PageBorder } from './document';
 import { pictureScale } from './picture-scale';
 import { isInkId } from '../design/geo';
-import { defaultTabOf, drawingOwnSize, nestedTables, BOX_PAD, LINE_NUMBER_GAP, OBJECT_CHAR, objectOffsets, columnsOf, fieldTexts, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, styleOf, numberStyle, FORM_SHADE, type DocObject, type DocText, type HeaderFooter, type HfKey, type NamedStyle, type PageSetup, type WrapKind } from './document';
+import { defaultTabOf, flatRuns, drawingOwnSize, nestedTables, BOX_PAD, LINE_NUMBER_GAP, OBJECT_CHAR, objectOffsets, columnsOf, fieldTexts, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, styleOf, numberStyle, FORM_SHADE, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageSetup, type WrapKind } from './document';
 import { pageNumText, samePaper, sectionOfParas, sectionsOf } from './sections';
 import { bibliography, type BibEntry } from './references';
 import { emptyTof, tocLevelStyle, tocLines, tocWithLeftOut, tofEntries, type TocEntry } from './toc';
-import { EMPTY_INDEX, emptyToa, indexItems, listLines, markedParas, toaItems, type ListItem } from './index-toa';
+import { EMPTY_INDEX, emptyToa, indexItems, indexSep, listLines, markedPlaces, toaItems, type ListItem } from './index-toa';
 import { ALL_MARKUP, changesIn, documentColours, goneInView, hasChanges, hasChangesAnywhere, showChanges, type Change, type ReviewView } from './revisions';
+import { maxOf } from '../io/min-max';
 import { layoutMath, type MathBox } from './math';
 import { needsPages } from './fields';
+import { innerPageKey, pageOfPlace, type InnerPages, type InnerPlace } from './inner-objects';
 import { borderRoom, paraFrames, type ParaFrame, type ParaSpan } from './para-borders';
 
 /** A table row is at least one line of Normal text tall. */
@@ -48,8 +50,8 @@ export interface ShownParas {
   firstLine?: Set<number>;
   /** The views without pages: footnotes go after the text, with the endnotes. */
   notesAtEnd?: boolean;
-  /** The views without pages: each paragraph's page number as printed, how many pages there are, and the pages the endnotes are on. */
-  printed?: { numbers: string[]; count: number; ends: Map<number, string> };
+  /** The views without pages: each paragraph's page number as printed, how many pages there are, and the pages the endnotes and the insides of tables and text boxes are on. */
+  printed?: { numbers: string[]; count: number; ends: Map<number, string>; inner: InnerPages };
 }
 
 /** Whether something in a document's text shows page numbers (a contents, an index, a page field), so the views without pages need the printed ones. */
@@ -104,7 +106,10 @@ export interface PageBox {
   num?: string;
 }
 
-/** A page's header or footer with more than plain text, laid out where it goes on the page. */
+/** A bar in the left margin by lines with tracked changes. */
+export interface ChangeBar { page: number; x: number; y1: number; y2: number; simple: boolean }
+
+/** A page's header or footer with more than plain text, laid out where it goes on the page (when it is first asked for: HeldHfs). */
 export interface PlacedHf {
   page: number;
   /** Header or footer, and which of the section's (the first page's, even pages' or the usual one). */
@@ -120,6 +125,47 @@ export interface PlacedHf {
   objects: PlacedObject[];
 }
 
+/** What of a header or footer is laid out when it is first asked for. */
+type HfPlaced = Pick<PlacedHf, 'whole' | 'texts' | 'tables' | 'objects'>;
+
+/** The most lines of headers and footers kept laid out, besides those of the last few asked for (a page has its header and its footer). */
+const HF_LINES_HELD = 100_000, HFS_HELD = 4;
+
+/**
+ * The headers and footers of a layout. Every page shows one, from one text for its whole section and those linked to it, so
+ * each is laid out on its page only when something asks for it (the page is drawn, printed or typed in), and those asked for
+ * longest ago are let go: a long header on very many pages takes no more than the pages being looked at.
+ */
+class HeldHfs {
+  private made = new Map<PlacedHf, HfPlaced>();
+  private lines = 0;
+
+  later(page: number, kind: 'header' | 'footer', key: HfKey, make: () => HfPlaced): PlacedHf {
+    const get = (): HfPlaced => {
+      let got = this.made.get(h);
+      if (got) return got;
+      got = make();
+      this.made.set(h, got);
+      this.lines += linesOf(got);
+      for (const [old, was] of this.made) {
+        if (this.lines <= HF_LINES_HELD || this.made.size <= HFS_HELD) break;
+        this.made.delete(old);
+        this.lines -= linesOf(was);
+      }
+      return got;
+    };
+    const h: PlacedHf = {
+      page, kind, key,
+      get whole() { return get().whole; },
+      get texts() { return get().texts; },
+      get tables() { return get().tables; },
+      get objects() { return get().objects; },
+    };
+    return h;
+  }
+}
+const linesOf = (h: HfPlaced): number => h.whole.lines.length + h.tables.reduce((n, { tb }) => n + tb.hs.length * tb.xs.length, 0);
+
 /** A line's number in the margin: its text, right-aligned to end `distance` left of the text (`x` is its left edge), on the line's baseline. */
 export interface LineNumber { page: number; x: number; y: number; text: string; size: number; family: string }
 
@@ -132,7 +178,7 @@ export const EMPTY_BIBLIOGRAPHY = 'Bibliography: no references are cited yet. Ci
  */
 export function bibHang(labels: string[], size: number, font: string, measure: Measure): number {
   const family = withStack(font);
-  const widest = Math.max(0, ...labels.map((l) => measure(l, size, family, '')));
+  const widest = maxOf([0, ...labels.map((l) => measure(l, size, family, ''))]);
   return Math.max(1.5 * size, widest + 0.5 * size);
 }
 
@@ -287,6 +333,8 @@ export interface DocLayout {
   fields: Map<number, string>;
   /** Size each figure, picture and text box is shown at. */
   sizes: Map<number, { w: number; h: number }>;
+  /** The width each figure and picture has to fit in (one wider is shown smaller). */
+  rooms?: Map<number, number>;
   /** Each text box's text, laid out from the top left of the inside of the box. */
   boxes: Map<number, TextLayout>;
   /** The tables in the text. */
@@ -312,10 +360,12 @@ export interface DocLayout {
   lineNums: LineNumber[];
   /** Paragraph borders and shading (Home > Borders, Shading), page by page. */
   frames: ParaFrame[];
-  /** Headers and footers with pictures, tables or formatted text, page by page. */
+  /** Headers and footers with pictures, tables or formatted text, page by page (each is laid out when it is first asked for: HfPlacer). */
   hfs: PlacedHf[];
   /** Bars in the left margin by lines with tracked changes (All and Simple Markup), page by page; `simple` in Simple Markup's red. */
-  changeBars: { page: number; x: number; y1: number; y2: number; simple: boolean }[];
+  readonly changeBars: ChangeBar[];
+  /** Those of one page (which lays out no other page's header and footer). */
+  barsOn(page: number): ChangeBar[];
 }
 
 /** A page setup's text area: the width between the margins, the columns, and the height. */
@@ -356,10 +406,11 @@ function stackFloats(objects: PlacedObject[], t: DocText): void {
 /**
  * Ink placed from its page's edges and anchored in a later line of a paragraph that began on an earlier
  * page: on the page that line is on, where it was drawn (other figures go with the paragraph's first line).
- * A drawing over or under the text that is placed past its page's edges is on the page that far on, as ink is.
+ * A drawing over or under the text that is placed past its page's edges is on the page that far on, as ink is, and so is
+ * a picture that says so (Float.past).
  */
 function placeInk(objects: PlacedObject[], t: DocText, lines: LaidLine[], pages: PageBox[]): void {
-  const over = (o: PlacedObject) => (o.wrap === 'front' || o.wrap === 'behind') && t.objects[o.id]?.kind === 'drawing';
+  const over = (o: PlacedObject) => (o.wrap === 'front' || o.wrap === 'behind') && (t.objects[o.id]?.kind === 'drawing' || (t.objects[o.id]?.kind === 'picture' && floatOf(t.objects[o.id])?.past));
   const at = objects.some((o) => o.wrap && (isInk(t.objects[o.id]) || over(o))) ? objectOffsets(t.runs) : null;
   if (!at) return;
   objects.forEach((o, i) => {
@@ -416,6 +467,20 @@ export function shownSize(own: { w: number; h: number }, scale: number | undefin
   return { w, h };
 }
 
+/** Whether a figure takes no room in a table cell's text: one in front of or behind the text, or hidden. */
+function noRoomInCell(o: DocObject | undefined): boolean {
+  const fl = floatOf(o);
+  return !!fl && (!!fl.hidden || (fl.wrap !== 'square' && fl.wrap !== 'topBottom'));
+}
+
+/** What the text keeps clear of round a floating figure whose box is at (x, y), `w` by `h`: with the distances it keeps from the text. */
+function keptClear(fl: Float, x: number, y: number, w: number, h: number): WrapRect {
+  const g = floatGaps(fl);
+  // (text keeps clear of Word's effects round it too: a border Word drew on a group)
+  const fx = fl.effect ?? { l: 0, t: 0, r: 0, b: 0 };
+  return { x1: x - g.l - fx.l, y1: y - g.t - fx.t, x2: x + w + g.r + fx.r, y2: y + h + g.b + fx.b, wrap: fl.wrap, ...(fl.side ? { side: fl.side } : {}) };
+}
+
 /** How many pages are left out of the document (ParaStyle.leftOut): counted in its number of pages. */
 const pagesLeftOut = (t: DocText): number => t.paras.reduce((n, p) => n + (p?.leftOut?.pages ?? 0), 0);
 
@@ -433,6 +498,8 @@ function leftPage(t: DocText, lay: DocLayout, e: TocEntry): string {
 export class DocLayouter {
   private cache = new Map<string, TextLayout>();
   private used = new Set<string>();
+  /** What was used from one layout to the next, headers and footers laid out after it included. */
+  private usedBefore = new Set<string>();
   /** How tracked changes show (Review > Display for Review). */
   review: ReviewView = ALL_MARKUP;
 
@@ -497,7 +564,7 @@ export class DocLayouter {
           if (i === tb.hs.length - 1) pieces.push({ text: '', start: at + 1, x: x + w, w: 0, dy: 0, size: st.size, family, style: '' });
           lines.push({
             para: 0, start: i === 0 ? at : at + 1, end: at + 1, y, ascent: Math.min(h, st.size), descent: 0, above: h, below: 0,
-            size: st.size, left: x, room, x, width: w, pieces, last: false, block: r.obj,
+            size: st.size, left: x, room, x, width: w, pieces, last: false, block: r.obj, row: i,
           });
         });
         at += 1;
@@ -554,6 +621,7 @@ export class DocLayouter {
       const o = t.objects[id];
       const k = o && (o.kind === 'drawing' || o.kind === 'picture') ? pictureScale(o.scale) : 1;
       const own = o?.kind === 'drawing' ? drawingOwnSize(o, () => this.deps.drawingSize(o.contents, t.drawingStyle)) : o?.kind === 'picture' ? { w: o.w, h: o.h } : null;
+      if (own && noRoomInCell(o)) return { w: 0, ascent: 0 };
       if (own) {
         const [l, tp, r, b] = lookExtent(lookOf(o));
         return { w: own.w * k + l + r, ascent: own.h * k + tp, descent: b };
@@ -563,7 +631,7 @@ export class DocLayouter {
     const resolved = runs.map((r) => (r.font && r.size ? r : { ...r, font: r.font ?? N.font, size: r.size ?? N.size }));
     const ps = fitParas(paras, paraCount(rt.plainText(runs)));
     const lay = this.laidText({ runs: resolved, paras: ps, justify: 'left', boxes: true, markers: listMarkers(ps), markerStyles: ps.map((x) => numberStyle(t, x)), font: N.font, inline }, N.size, this.deps.measure);
-    return Math.max(0, ...lay.lines.map((l) => l.x + l.width)) + 2 * CELL_PAD.x;
+    return maxOf([0, ...lay.lines.map((l) => l.x + l.width)]) + 2 * CELL_PAD.x;
   }
 
   /** naturalWidth with a cell's own margins. */
@@ -585,6 +653,8 @@ export class DocLayouter {
   private leftPages = new Map<string, string>();
   /** Each endnote's page number as last laid out (after the text, not where its number is), for the index and the table of authorities. */
   private notePages = new Map<number, string>();
+  /** The pages of table rows and text boxes as last laid out, for a bookmark in one. */
+  private innerPages: InnerPages = new Map();
 
   /** What this view leaves out of the text (deleted text in No Markup), or undefined when nothing was changed. */
   private goneOf(t: DocText): ((r: TextRun) => boolean) | undefined {
@@ -598,6 +668,15 @@ export class DocLayouter {
     return out;
   }
 
+  /** The page number of each table's rows and of each text box in a layout. */
+  innerPagesOf(t: DocText, lay: DocLayout): InnerPages {
+    const out = new Map<string, string>();
+    const number = (page: number): string => lay.pages[page]?.number ?? '';
+    for (const [id, tb] of lay.tables) tb.rows.forEach((row, r) => out.set(innerPageKey(id, r), number(row.page)));
+    for (const o of lay.objects) if (t.objects[o.id]?.kind === 'textbox') out.set(innerPageKey(o.id), number(o.page));
+    return out;
+  }
+
   /**
    * The document laid out on its pages. With a table of contents, its page numbers are those
    * of the layout before; when a heading turns out to be on another page, it is laid out again
@@ -608,36 +687,46 @@ export class DocLayouter {
     if (only?.printed) {
       this.tocPages = only.printed.numbers;
       this.notePages = only.printed.ends;
+      this.innerPages = only.printed.inner;
       this.pageCount = only.printed.count;
       return this.layoutOnce(t, only);
     }
     const hasToc = Object.values(t.objects).some((o) => o.kind === 'toc' || o.kind === 'tof' || o.kind === 'index' || o.kind === 'toa');
     // an index or table of authorities lists the pages of the paragraphs marked for it
-    const marked = Object.values(t.objects).some((o) => o.kind === 'index' || o.kind === 'toa') ? markedParas(t, this.goneOf(t)) : [];
+    const marked = Object.values(t.objects).some((o) => o.kind === 'index' || o.kind === 'toa') ? markedPlaces(t, this.goneOf(t)) : [];
     // fields that show page numbers (a bookmark's page, the page, the number of pages) settle the same way
     const paged = Object.values(t.objects).some((o) => o.kind === 'field' && needsPages(o));
     let lay = this.layoutRound(t, only);
     for (let pass = 0; (hasToc || paged) && pass < 3; pass++) {
       const now = lay.paraTops.map((pt) => lay.pages[pt.page]?.number ?? '');
-      const ends = this.endPages(t, lay);
+      const ends = this.endPages(t, lay), inner = this.innerPagesOf(t, lay);
       const heads = Object.values(t.objects).flatMap((o) => (o.kind === 'toc' ? tocWithLeftOut(t, o.levels, lay.fields) : o.kind === 'tof' ? tofEntries(t, o.name, lay.fields) : []));
       const left = new Map(heads.filter((e) => e.left).map((e) => [leftKey(e), leftPage(t, lay, e)]));
-      const settled = heads.every((e) => (e.left ? this.leftPages.get(leftKey(e)) === left.get(leftKey(e)) : this.tocPages[e.para] === now[e.para])) && marked.every((p) => this.tocPages[p] === now[p]) && (!marked.length || [...ends].every(([id, x]) => this.notePages.get(id) === x)) && (!paged || (now.every((x, i) => this.tocPages[i] === x) && this.pageCount === lay.pages.length + pagesLeftOut(t)));
+      const listed = pageOfPlace(this.tocPages, this.innerPages), found = pageOfPlace(now, inner);
+      const settled = heads.every((e) => (e.left ? this.leftPages.get(leftKey(e)) === left.get(leftKey(e)) : listed(e.para, e.at) === found(e.para, e.at))) && marked.every((m) => listed(m.para, m.at) === found(m.para, m.at)) && (!marked.length || [...ends].every(([id, x]) => this.notePages.get(id) === x)) && (!paged || (now.every((x, i) => this.tocPages[i] === x) && [...inner].every(([k, x]) => this.innerPages.get(k) === x) && this.pageCount === lay.pages.length + pagesLeftOut(t)));
       if (settled) break;
       this.tocPages = now;
       this.leftPages = left;
       this.notePages = ends;
+      this.innerPages = inner;
       this.pageCount = lay.pages.length + pagesLeftOut(t);
       lay = this.layoutRound(t, only);
     }
     return lay;
   }
 
+  /** What the fields, references and note numbers show, in place of working it out from the text (a part of a document laid out by itself: File > Print > Print Selection). */
+  fieldsFrom: Map<number, string> | null = null;
+  /** The bibliography's entries, in place of the references cited in the text laid out (as fieldsFrom). */
+  entriesFrom: BibEntry[] | null = null;
+
   /** How many pages the last layout had (for the Number of Pages field). */
   private pageCount = 1;
 
   /** The figures the last layoutOnce found reaching over lines set before them, but for those it was told of. */
   private ahead: AheadFloat[] = [];
+  /** The first paragraphs of the headings with a figure floating from them, or from the text after them, that the last layoutOnce left on another page than that text. */
+  private parted: number[] = [];
 
   /**
    * The document laid out, and laid out once more when a figure lies over lines set before the
@@ -649,19 +738,36 @@ export class DocLayouter {
    */
   private layoutRound(t: DocText, only?: ShownParas): DocLayout {
     let lay = this.layoutOnce(t, only);
+    // (how far lines go round a figure is known only once they are set: headings it takes off the page of the text after
+    // them are set again from the top of a page, unless they can't be with it there either)
+    // (one after the other, as moving one moves all below it. Not with a figure over lines set before it: those are set again below)
+    const starts = new Set<number>(), tried = new Set<number>();
+    let left = this.parted, last = true;
+    for (let pass = 0; pass < AHEAD_PASSES && !this.ahead.length; pass++) {
+      const p = left.find((q) => !tried.has(q));
+      if (p === undefined) break;
+      tried.add(p);
+      starts.add(p);
+      const moved = this.layoutOnce(t, only, [], starts);
+      last = this.parted.length < left.length && !this.ahead.length;
+      if (last) { lay = moved; left = this.parted; } else { starts.delete(p); this.ahead = []; }
+    }
+    // (the last one tried was no better: as before it)
+    if (!last) lay = this.layoutOnce(t, only, [], starts);
     const known: AheadFloat[] = [];
     // (the tops the figures placed by an earlier layout were measured from; any other figure, also one in the same paragraph, is measured from the last one's)
     const placed: DocLayout['aheadTops'] = new Map();
     for (let pass = 0; pass < AHEAD_PASSES && this.ahead.length; pass++) {
       pushAll(known, this.ahead);
       for (const a of this.ahead) placed.set(a.id, { para: a.para, ...lay.paraTops[a.para] });
-      lay = { ...this.layoutOnce(t, only, known), aheadTops: placed };
+      lay = Object.assign(this.layoutOnce(t, only, known, starts), { aheadTops: placed });
     }
     return lay;
   }
 
-  private layoutOnce(t: DocText, only?: ShownParas, known: readonly AheadFloat[] = []): DocLayout {
+  private layoutOnce(t: DocText, only?: ShownParas, known: readonly AheadFloat[] = [], starts: ReadonlySet<number> = new Set()): DocLayout {
     this.tabsOf(t);
+    [this.used, this.usedBefore] = [this.usedBefore, this.used];
     this.used.clear();
     const tracked = hasChangesAnywhere(t);
     this.colours = tracked ? documentColours(t) : undefined;
@@ -669,7 +775,7 @@ export class DocLayouter {
     const n = paraCount(text);
     const paras = laidParas(fitParas(t.paras, n));
     const markers = listMarkers(paras);
-    const fields = fieldTexts(t, (p) => this.tocPages[p] ?? '', this.pageCount, this.goneOf(t));
+    const fields = this.fieldsFrom ?? fieldTexts(t, pageOfPlace(this.tocPages, this.innerPages), this.pageCount, this.goneOf(t));
     const hyph = hyphenation(t.hyphen);
     const paraRuns = splitParagraphs(t.runs);
     const marks = paragraphMarks(t.runs);
@@ -697,9 +803,17 @@ export class DocLayouter {
     // sizes of figures and pictures (fitting the width of the section each is in)
     const objWidth = new Map<number, number>();
     paraRuns.forEach((runs, p) => { for (const r of runs) if (r.obj !== undefined) objWidth.set(r.obj, widthOf(p)); });
-    const sizes = new Map<number, { w: number; h: number }>();
+    // (one in a header or footer: between the margins of the sections that show it, the narrowest of them)
+    // (sections linked to one another share its text, so its width comes first and the text is read once)
+    const hfWidth = new Map<HfBody, number>();
+    secs.forEach((x, i) => { for (const b of Object.values(x.hf.bodies ?? {})) if (b) hfWidth.set(b, Math.min(hfWidth.get(b) ?? Infinity, Math.max(36, geoms[i].fullW))); });
+    for (const [b, w] of hfWidth) for (const r of b.runs) if (r.obj !== undefined) objWidth.set(r.obj, Math.min(objWidth.get(r.obj) ?? Infinity, w));
+    const sizes = new Map<number, { w: number; h: number }>(), rooms = new Map<number, number>();
     for (const [k, o] of Object.entries(t.objects)) {
-      const room = objWidth.get(Number(k)) ?? textW;
+      // (one in its line, with its frame's or shadow's; a floating one can stand in the margin)
+      const [el, , er] = (o.kind === 'drawing' || o.kind === 'picture') && !floatOf(o) ? lookExtent(lookOf(o)) : [0, 0, 0, 0];
+      const room = Math.max(6, (objWidth.get(Number(k)) ?? textW) - el - er);
+      if (o.kind === 'drawing' || o.kind === 'picture') rooms.set(Number(k), room);
       if (o.kind === 'drawing') sizes.set(Number(k), shownSize(drawingOwnSize(o, () => this.deps.drawingSize(o.contents, t.drawingStyle)), o.scale ?? 1, room));
       else if (o.kind === 'picture') sizes.set(Number(k), shownSize({ w: o.w, h: o.h }, o.scale ?? 1, room));
     }
@@ -738,7 +852,9 @@ export class DocLayouter {
         if (n?.kind !== 'drawing' && n?.kind !== 'picture') continue;
         const [l, , r] = lookExtent(lookOf(n));
         const own = n.kind === 'drawing' ? drawingOwnSize(n, () => this.deps.drawingSize(n.contents, t.drawingStyle)) : { w: n.w, h: n.h };
-        sizes.set(x.obj!, shownSize(own, n.scale ?? 1, Math.max(6, room - l - r)));
+        const most = Math.max(6, room - l - r);
+        rooms.set(x.obj!, most);
+        sizes.set(x.obj!, shownSize(own, n.scale ?? 1, most));
       }
     };
     // (in a text box, between its inner margins)
@@ -769,19 +885,20 @@ export class DocLayouter {
     }
     // the bibliography's entries (worked out once: every bibliography in the text shows them)
     const hasBib = Object.values(t.objects).some((o) => o.kind === 'bib');
-    const entries = hasBib ? bibliography(t, this.goneOf(t)) : [];
+    const entries = hasBib ? this.entriesFrom ?? bibliography(t, this.goneOf(t)) : [];
     // the contents' headings, for each depth asked for, and their page numbers from the last layout
     const tocs = new Map<number, TocEntry[]>();
     for (const o of Object.values(t.objects)) if (o.kind === 'toc' && !tocs.has(o.levels)) tocs.set(o.levels, tocWithLeftOut(t, o.levels, fields));
     // the tables of figures' captions, for each label asked for
     const tofs = new Map<string, TocEntry[]>();
     for (const o of Object.values(t.objects)) if (o.kind === 'tof' && !tofs.has(o.name)) tofs.set(o.name, tofEntries(t, o.name, fields));
-    const pageOf = (p: number, e?: TocEntry) => (e?.left ? this.leftPages.get(leftKey(e)) : this.tocPages[p]) ?? '';
+    const placed = pageOfPlace(this.tocPages, this.innerPages);
+    const pageOf = (p: number, e?: TocEntry) => (e?.left ? this.leftPages.get(leftKey(e)) ?? '' : placed(p, e?.at));
     const listKey = (m: Map<unknown, TocEntry[]>) => [...m].map(([k, es]) => [k, es.map((e) => [e.level, e.num, e.runs ?? e.text, pageOf(e.para, e), e.para])]);
     // the indexes' and tables of authorities' lines, each kind asked for worked out once
     // (an entry in an endnote is on the endnote's page, as Word lists it; one in deleted text this view hides is not listed)
     const lists = new Map<string, ListItem[]>();
-    const markPage = (p: number, end?: number) => (end !== undefined ? this.notePages.get(end) : undefined) ?? pageOf(p);
+    const markPage = (p: number, end?: number, at?: InnerPlace) => (end !== undefined ? this.notePages.get(end) : undefined) ?? placed(p, at);
     const gone = this.goneOf(t);
     const listOf = (o: Extract<DocObject, { kind: 'index' | 'toa' }>): ListItem[] => {
       const k = o.kind === 'index' ? `i${o.letters ? 1 : 0}` : `a${o.cat}${o.passim ? 'p' : ''}`;
@@ -795,14 +912,14 @@ export class DocLayouter {
     const blockLook = (id: number) => {
       const o = t.objects[id];
       if (o?.kind === 'toc') return [id, o.levels, !!o.noLinks, Array.from({ length: Math.min(9, o.levels) }, (_, i) => tocLevelStyle(t, o, i + 1) ?? null)];
-      return [id, o?.kind === 'index' ? [!!o.right, !!o.letters] : o?.kind === 'toa' ? [o.cat, !!o.passim] : o?.kind === 'tof' ? o.name : 0];
+      return [id, o?.kind === 'index' ? [!!o.right, !!o.letters, o.sep] : o?.kind === 'toa' ? [o.cat, !!o.passim] : o?.kind === 'tof' ? o.name : 0];
     };
     const isBib = (r: { obj?: number }) => r.obj !== undefined && ['bib', 'toc', 'tof', 'index', 'toa'].includes(t.objects[r.obj]?.kind);
     const blockLines = (id: number, st: NamedStyle, ps: ParaStyle, wrap: number): LaidLine[] | null => {
       const o = t.objects[id];
       if (o?.kind === 'toc') return tocLines(tocs.get(o.levels) ?? [], pageOf, st, ps.line, wrap, this.deps.measure, undefined, true, (n) => tocLevelStyle(t, o, n), !o.noLinks, this.tab);
       if (o?.kind === 'tof') return tocLines(tofs.get(o.name) ?? [], pageOf, st, ps.line, wrap, this.deps.measure, emptyTof(o.name), false, undefined, true, this.tab);
-      if (o?.kind === 'index') return listLines(listOf(o), st, ps.line, wrap, this.deps.measure, EMPTY_INDEX, !!o.right, this.tab);
+      if (o?.kind === 'index') return listLines(listOf(o), st, ps.line, wrap, this.deps.measure, EMPTY_INDEX, !!o.right, this.tab, indexSep(o));
       // (a category's heading with nothing marked under it is empty too: its words on what to do)
       if (o?.kind === 'toa') { const items = listOf(o); return listLines(items.some((i) => i.level) ? items : [], st, ps.line, wrap, this.deps.measure, emptyToa(o.cat), true, this.tab); }
       if (o?.kind !== 'bib') return null;
@@ -828,6 +945,9 @@ export class DocLayouter {
       const [l, tp, r, b] = extentOf(id);
       return { w: s.w + l + r, ascent: s.h + tp, descent: b };
     };
+    // (nothing floats in a table's cell, as in a text box or note: a figure said to, with text round it or above and
+    // below it, takes its room in its line there; one in front of or behind the text takes none, as in the text)
+    const inCell = (id: number): InlineBox | null => (floating(id) && !noRoomInCell(t.objects[id]) ? figureRoom(t, sizes, id) : null) ?? inline(id);
     // each table's cells laid out, and its rows' heights
     const tables = new Map<number, TableBox>();
     const N = t.styles.Normal ?? styleOf(t, {});
@@ -835,15 +955,16 @@ export class DocLayouter {
       const f = fields.get(x), s = sizes.get(x);
       // (an equation sits on the baseline by its own split above and below it)
       const m = maths.get(x);
-      return f !== undefined ? `=${f}` : s ? `${s.w.toFixed(3)}x${s.h.toFixed(3)}/${extentOf(x).join(',')}${m ? `/${m.descent.toFixed(3)}` : ''}` : '?';
+      const fl = floatOf(t.objects[x]);
+      return f !== undefined ? `=${f}` : s ? `${s.w.toFixed(3)}x${s.h.toFixed(3)}/${extentOf(x).join(',')}${m ? `/${m.descent.toFixed(3)}` : ''}${fl ? `~${fl.hidden ? 'hidden' : fl.wrap}` : ''}` : '?';
     };
-    this.cellCtx = { N, inline, objKey, t };
+    this.cellCtx = { N, inline: inCell, objKey, t };
     const tableOf = (id: number): TableBox | null => {
       const o = t.objects[id];
       if (o?.kind !== 'table') return null;
       let tb = tables.get(id);
       if (!tb) {
-        tb = this.tableBox(id, o.table, N, inline, objKey, 0, t.tableStyles);
+        tb = this.tableBox(id, o.table, N, inCell, objKey, 0, t.tableStyles);
         tables.set(id, tb);
       }
       return tb;
@@ -853,7 +974,7 @@ export class DocLayouter {
     for (const { id, depth } of nested) {
       const o = t.objects[id];
       if (o?.kind !== 'table') continue;
-      const tb = this.tableBox(id, o.table, N, inline, objKey, depth, t.tableStyles);
+      const tb = this.tableBox(id, o.table, N, inCell, objKey, depth, t.tableStyles);
       tables.set(id, tb);
       sizes.set(id, { w: tb.xs[tb.xs.length - 1], h: sum(tb.hs) });
     }
@@ -886,7 +1007,8 @@ export class DocLayouter {
       const tabs = runs.filter((r) => isTable(r) && !goneInView(r, this.review)).map((r) => tableOf(r.obj!)!);
       const bib = runs.some(isBib) || tabs.length > 0;
       const W = widthOf(p);
-      const key = JSON.stringify([resolved, ps, markers[p], numberStyle(t, ps), W, objs, st.size, st.font, bib ? [t.citeStyle, t.citeOptions, entries.map((e) => [e.label, e.pieces]), st.font, tocKey, runs.filter(isBib).map((r) => blockLook(r.obj!))] : 0, tabs.map((x) => [x.xs, x.hs]), hyph && !ps.noHyphen ? t.hyphen : 0]);
+      // (its section's settings are the page's: a long header there isn't written out for each)
+      const key = JSON.stringify([resolved, ps.section ? { ...ps, section: undefined } : ps, markers[p], numberStyle(t, ps), W, objs, st.size, st.font, bib ? [t.citeStyle, t.citeOptions, entries.map((e) => [e.label, e.pieces]), st.font, tocKey, runs.filter(isBib).map((r) => blockLook(r.obj!))] : 0, tabs.map((x) => [x.xs, x.hs]), hyph && !ps.noHyphen ? t.hyphen : 0]);
       const hy = hyph && !ps.noHyphen ? { hyphenate: hyph } : {};
       let lay = this.cache.get(key);
       if (!lay) {
@@ -927,7 +1049,7 @@ export class DocLayouter {
       return lay;
     };
     // forget paragraphs no longer in the document
-    if (this.cache.size > this.used.size * 2 + 200) for (const k of [...this.cache.keys()]) if (!this.used.has(k)) this.cache.delete(k);
+    if (this.cache.size > this.used.size * 2 + 200) for (const k of [...this.cache.keys()]) if (!this.used.has(k) && !this.usedBefore.has(k)) this.cache.delete(k);
 
     // stack the lines onto pages
     const pages: PageBox[] = [];
@@ -991,7 +1113,19 @@ export class DocLayouter {
     const lineFeet = (l: LaidLine): number[] => {
       if (only?.notesAtEnd) return [];
       const out: number[] = [];
-      for (const g of l.pieces) { const o = g.obj !== undefined && !g.hidden ? t.objects[g.obj] : undefined; if (o?.kind === 'note' && !o.end && !out.includes(g.obj!)) out.push(g.obj!); }
+      const add = (x: LaidLine) => {
+        for (const g of x.pieces) {
+          const o = g.obj !== undefined && !g.hidden ? t.objects[g.obj] : undefined;
+          if (o?.kind === 'note' && !o.end && !out.includes(g.obj!)) out.push(g.obj!);
+          // (a table in a cell: those of all its cells)
+          const tb = o?.kind === 'table' ? tables.get(g.obj!) : undefined;
+          if (tb?.depth) for (const row of tb.cells) for (const cl of row) cl?.lines.forEach(add);
+        }
+      };
+      add(l);
+      // a table's row: those numbered in its cells
+      const tb = l.row !== undefined ? tables.get(l.block!) : undefined;
+      for (const cl of tb?.cells[l.row!] ?? []) cl?.lines.forEach(add);
       return out;
     };
     const putNote = (id: number, x: number, y: number, w: number, line: number) => {
@@ -1114,7 +1248,8 @@ export class DocLayouter {
           if (i === 0 || broken[i]) return false;
           const q = paras[l.para] ?? {};
           if (opens[i]) return !!paras[run[i - 1].para]?.keepNext;
-          return !!q.keepLines || (!q.noWidow && (opens[i - 1] || i + 1 === run.length || opens[i + 1]));
+          // (a table's rows are not lines of text)
+          return !!q.keepLines || (l.row === undefined && run[i - 1].row === undefined && !q.noWidow && (opens[i - 1] || i + 1 === run.length || opens[i + 1]));
         });
         const groups = (): { h: number; ids: number[] }[] => {
           const out: { h: number; ids: number[] }[] = [];
@@ -1179,6 +1314,8 @@ export class DocLayouter {
     // room for paragraph borders above and below the text
     const bRoom = paras.some((q) => q.border) ? borderRoom(paras) : null;
     let paraStart = 0;
+    /** The page and column each paragraph's first line is in, and its last, and the paragraphs that start one. */
+    const setIn: string[] = [], endIn: string[] = [], atTop = new Set<number>();
     /** The frame being set (its top, and its left edge from the column's, and width), while its paragraphs are. */
     let frameAt: { top: number; x: number; w: number } | null = null;
     /** A paragraph is in the frame of the one above it (Word: the same frame properties, and no clearing break between them). */
@@ -1197,10 +1334,32 @@ export class DocLayouter {
     };
     /**
      * How many of a paragraph's first lines must go on one page: two, so its first isn't left alone,
-     * or all three of three, so its last isn't either; one with Widow/Orphan control off.
+     * or all three of three, so its last isn't either; one with Widow/Orphan control off, or of a table
+     * (its rows are not lines of text).
      */
     const startLines = (q: ParaStyle, ls: LaidLine[]): number =>
-      q.noWidow ? 1 : ls.length === 3 && ls.every((l) => l.block === undefined) && sum(ls.map(heightOf)) <= textH ? 3 : 2;
+      q.noWidow || ls[0]?.row !== undefined ? 1 : ls.length === 3 && ls.every((l) => l.block === undefined) && sum(ls.map(heightOf)) <= textH ? 3 : 2;
+    /**
+     * Whether a paragraph with Keep Lines Together can be on one page with the headings kept with it: where it
+     * can't, it is split, so the last of them isn't left alone.
+     */
+    const wholeWithHeads = (p: number): boolean => {
+      const ids: number[] = [];
+      let need = 0;
+      for (let q = p; q >= 0; q--) {
+        if (q < p && (!paras[q].keepNext || startsAnew(q + 1))) return true;
+        // (one taller than a page goes by the rule for such a paragraph; what is left of it is kept with nothing)
+        const own = sum(laid[q].lines.map(heightOf)), feet = laid[q].lines.flatMap(lineFeet);
+        for (const id of feet) ids.push(id);
+        need += own + (q < p ? (paras[q].spaceAfter ?? 0) + (paras[q + 1].spaceBefore ?? 0) : 0);
+        if (need + noteArea(ids) > textH) return q === p && own <= textH;
+      }
+      return true;
+    };
+    /** A paragraph whose lines all stay on one page (Keep lines together, where it can be on one: wholeWithHeads). */
+    const keptWhole = (q: number): boolean => !!paras[q].keepLines && wholeWithHeads(q);
+    /** A paragraph that may go on to the next page after its first lines. */
+    const canSplit = (q: number): boolean => laid[q].lines.length > startLines(paras[q], laid[q].lines) && !keptWhole(q);
     /** A paragraph that starts a page or column whatever is above it: nothing is kept with it. */
     const startsAnew = (q: number): boolean => {
       const s = secOf[q] ?? 0;
@@ -1267,6 +1426,8 @@ export class DocLayouter {
       }
       // space above a paragraph isn't kept at the top of a page, except on the first page
       const before = () => (hasContent || pageIdx === 0 ? ps.spaceBefore ?? 0 : 0) + (bRoom?.above[p] ?? 0);
+      // (what of it is left out at the top of the next page, so it is no part of what must fit there)
+      const goes = () => (hasContent || pageIdx === 0 ? ps.spaceBefore ?? 0 : 0);
       // a heading moves to the next page when the start of the paragraph after it won't fit beside it
       // (nor the figures that float below that paragraph's top)
       // (a table whose first row starts a vertically merged cell: the rows that cell spans, which go
@@ -1282,30 +1443,42 @@ export class DocLayouter {
         // the room it takes with the paragraphs kept with it, up to `last`, and the start of the one after them (with
         // the footnotes of them all); null when that is taller than a page
         const kept = (last: number): { need: number; ids: number[] } | null => {
-          let need = before() + sum(hs) + (ps.spaceAfter ?? 0);
+          let need = before() + sum(hs) + (ps.spaceAfter ?? 0) + (bRoom?.below[p] ?? 0);
           const ids = pl.flatMap(lineFeet);
+          // (how far down a figure floating from one of them reaches: the text after it goes beside it. In columns a figure is
+          // often wider than its column, and the text below it is counted as under it)
+          const beside = cs.n === 1;
+          let reach = first && beside ? before() + floatsBelow(p) : 0;
           for (let q = p + 1; q < n; q++) {
             const next = laid[q].lines;
             const more = q < last && !!paras[q].keepNext && q + 1 < n && !startsAnew(q + 1);
-            const part = more ? next : next.slice(0, startLines(paras[q], next));
-            need += (paras[q].spaceBefore ?? 0) + Math.max(sum(part.map(heightOf)), more ? 0 : keptRows(next, heightOf), floatsBelow(q)) + (more ? (paras[q].spaceAfter ?? 0) + (bRoom ? bRoom.above[q] + bRoom.below[q] : 0) : 0);
+            // (all of one with Keep Lines Together, which goes to the next page whole)
+            const part = more || keptWhole(q) ? next : next.slice(0, startLines(paras[q], next));
+            need += (paras[q].spaceBefore ?? 0) + (bRoom?.above[q] ?? 0);
+            reach = Math.max(reach, need + floatsBelow(q));
+            need += Math.max(sum(part.map(heightOf)), more ? 0 : keptRows(next, heightOf), beside ? 0 : floatsBelow(q)) + (more ? (paras[q].spaceAfter ?? 0) + (bRoom?.below[q] ?? 0) : 0);
             pushAll(ids, part.flatMap(lineFeet));
-            if (need + noteArea(ids) > textH) return null;
-            if (!more) return { need, ids };
+            if (Math.max(need, reach) - goes() + noteArea(ids) > textH) return null;
+            if (!more) return { need: Math.max(need, reach), ids };
           }
           return null;
         };
         // (several in a row, a heading and the subheading below it, all go with the text after them: worked out once,
-        // at the first of them; a row of them taller than a page breaks as if each were kept only with the next)
+        // at the first of them; of a row taller than a page, those down to the start of the first that can be split
+        // stay together, or else it breaks as if each were kept only with the next)
         const first = !(p > 0 && paras[p - 1].keepNext) || startsAnew(p);
-        const k = (first ? kept(n) : null) ?? kept(p + 1);
+        const downTo = () => { let q = p + 1; while (q < n && paras[q].keepNext && !canSplit(q)) q++; return q; };
+        // (one that can be split isn't taken from the one above it: its last lines go on with the paragraph after it)
+        const k = (first ? kept(n) ?? kept(downTo()) : null) ?? (first || !canSplit(p) ? kept(p + 1) : null);
         while (k && canMove() && cursor + k.need > textH - footArea(k.ids) + 0.01) nextColumn();
       }
       // Keep lines together (Word's): a paragraph that won't fit in what is left of the page goes
       // to the next one whole, unless it is taller than a page
-      if (ps.keepLines && canMove()) {
-        const need = before() + sum(hs);
-        while (canMove() && cursor + need > room() + 0.01 && need <= textH) nextColumn();
+      if (canMove() && keptWhole(p)) {
+        const need = before() + sum(hs), alone = need - goes(), ids = pl.flatMap(lineFeet);
+        // (with its footnotes, unless they take it past a page: then as if it had none)
+        const own = alone + noteArea(ids) <= textH ? ids : [];
+        while (canMove() && cursor + need > textH - footArea(own) + 0.01 && alone <= textH) nextColumn();
       }
       // a paragraph's first line isn't left alone at the bottom of a page; and a paragraph whose
       // figures (floating from it, text above and below or round them) would run off the page goes
@@ -1314,6 +1487,7 @@ export class DocLayouter {
       // contents and a bookmark see it, is the page it is on)
       const firstNeed = Math.max(sum(hs.slice(0, startLines(ps, pl))), keptRows(pl, (_l, i) => hs[i]), floatsBelow(p));
       while (canMove() && cursor + before() + firstNeed > room() + 0.01) nextColumn();
+      if (starts.has(p) && canMove()) nextColumn();
       cursor += before();
       paraTops.push({ y: pageTop(pageIdx) + page.top + cursor, page: pageIdx });
       // (the frame's top: its first paragraph's, after the space above it)
@@ -1358,10 +1532,7 @@ export class DocLayouter {
           }
           const { bx, by, bw, bh } = floatSpot(fl, s, extentOf(r.obj!), page, page.top + cursor, isInk(t.objects[r.obj!]));
           objects.push({ id: r.obj!, page: pageIdx, x: ox + bx + el, y: pageTop(pageIdx) + by + et, w: s.w, h: s.h, line: lines.length, wrap: fl.wrap });
-          const g = floatGaps(fl);
-          // (text keeps clear of Word's effects round it too: a border Word drew on a group)
-          const fx = fl.effect ?? { l: 0, t: 0, r: 0, b: 0 };
-          const rect: WrapRect = { x1: bx - page.left - g.l - fx.l, y1: by - page.top - g.t - fx.t, x2: bx + bw - page.left + g.r + fx.r, y2: by + bh - page.top + g.b + fx.b, wrap: fl.wrap, ...(fl.side ? { side: fl.side } : {}) };
+          const rect = keptClear(fl, bx - page.left, by - page.top, bw, bh);
           rects.push(rect);
           // (one as tall as the page leaves no room to go round it)
           if ((fl.wrap === 'square' || fl.wrap === 'topBottom') && bh < 0.9 * textH && !known.some((x) => x.id === r.obj) && covers(bx, by, bw, bh)) found.push({ id: r.obj!, para: p, page: pageIdx, x: bx, y: by, rect });
@@ -1422,7 +1593,9 @@ export class DocLayouter {
           const to = kept.groups.get(row);
           if (to !== undefined) {
             const need = sum(hs.slice(i, i + to - row));
-            while (canMove() && need <= textH && cursor + need > textH - footArea(ft) + 0.01) { nextColumn(); onPage = 0; }
+            // (with the notes of all of them, unless they take the rows past a page)
+            const all = pl.slice(i, i + to - row).flatMap(lineFeet), ids = need + noteArea(all) <= textH ? all : ft;
+            while (canMove() && need <= textH && cursor + need > textH - footArea(ids) + 0.01) { nextColumn(); onPage = 0; }
           }
         }
         let stay = false;
@@ -1438,7 +1611,7 @@ export class DocLayouter {
         }
         if (over()) {
           // its last line isn't left alone at the top of the next page either
-          if (pl.length - i === 1 && onPage >= 3 && !tbk?.merges && !ps.noWidow) {
+          if (pl.length - i === 1 && onPage >= 3 && !tbk && pl[i - 1].row === undefined && !ps.noWidow) {
             i--;
             // (the line taken back to the next page brings its own footnotes)
             ft = lineFeet(pl[i]);
@@ -1452,7 +1625,12 @@ export class DocLayouter {
         }
         // (its first line went to the next page after all, for its footnote: the paragraph is there, for
         // the contents, a bookmark's page and links)
-        if (i === 0) paraTops[paraTops.length - 1] = { y: pageTop(pageIdx) + page.top + cursor, page: pageIdx };
+        if (i === 0) {
+          paraTops[paraTops.length - 1] = { y: pageTop(pageIdx) + page.top + cursor, page: pageIdx };
+          if (!canMove()) atTop.add(p);
+          setIn[p] = `${pageIdx} ${col}`;
+        }
+        endIn[p] = `${pageIdx} ${col}`;
         const l = pl[i];
         const above = l.above ?? l.ascent;
         const top = pageTop(pageIdx) + page.top + cursor;
@@ -1496,8 +1674,9 @@ export class DocLayouter {
     // (nor one numbered past the first line, where that is all of the paragraph it shows)
     const shownObjs = cut?.size && (outOfView?.size ?? 0) < n ? new Set(lines.flatMap((l) => l.pieces.flatMap((g) => g.obj ?? []))) : null;
     const viewRuns = some || shownObjs ? splitParagraphs(t.runs).filter((_r, p) => !some || !outOfView!.has(p))
-      .flat().filter((r) => !shownObjs || r.obj === undefined || t.objects[r.obj]?.kind !== 'note' || shownObjs.has(r.obj)) : t.runs;
-    const inText = objectsInText(viewRuns.filter((r) => !goneInView(r, this.review)));
+      .flat().filter((r) => !shownObjs || r.obj === undefined || (t.objects[r.obj]?.kind !== 'note' && t.objects[r.obj]?.kind !== 'table') || shownObjs.has(r.obj)) : t.runs;
+    // (and those numbered in a table's cells)
+    const inText = objectsInText(flatRuns({ runs: viewRuns, objects: t.objects }, false, (r) => goneInView(r, this.review)));
     const tail = (end: boolean) => inText.filter((id, i) => { const o = t.objects[id]; return o?.kind === 'note' && !!o.end === end && inText.indexOf(id) === i; });
     const lastLine = Math.max(0, lines.length - 1);
     for (const group of [only?.notesAtEnd ? tail(false) : [], tail(true)]) {
@@ -1519,6 +1698,28 @@ export class DocLayouter {
     placeFeet();
     pages[pageIdx].end = lines.length;
     this.ahead = found;
+    this.parted = [];
+    const lastSec = sec;
+    for (let p = 0; p < n; p++) {
+      if (!paras[p].keepNext) continue;
+      const first = p;
+      while (p + 1 < n && paras[p].keepNext && !startsAnew(p + 1)) p++;
+      if (p === first || starts.has(first) || atTop.has(first)) continue;
+      // (on their own section's page, which can be another size than the last one's)
+      useSection(secOf[first] ?? 0);
+      if (cs.n > 1) continue;
+      const chain = Array.from({ length: p - first + 1 }, (_, i) => first + i), reach = chain.map(floatsBelow);
+      if (!reach.some(Boolean) || !chain.slice(1).some((q) => endIn[q - 1] !== undefined && setIn[q] !== undefined && endIn[q - 1] !== setIn[q])) continue;
+      // (not those no page can hold: the headings, and the start of the text or the figures beside them)
+      let at = 0, low = 0;
+      chain.forEach((q, i) => {
+        if (i) at += paras[q].spaceBefore ?? 0;
+        low = Math.max(low, at + reach[i]);
+        at += sum(q < p ? laid[q].lines.map(heightOf) : laid[q].lines.slice(0, 1).map(heightOf)) + (q < p ? paras[q].spaceAfter ?? 0 : 0);
+      });
+      if (Math.max(low, at) <= textH) this.parted.push(first);
+    }
+    useSection(lastSec);
 
     // where each table's rows went, and the structures and pictures (and tables) in its cells
     for (const tb of tables.values()) tb.rows = [];
@@ -1574,13 +1775,13 @@ export class DocLayouter {
     const box = { x1: 0, y1: 0, x2: maxW, y2: last.top + last.h };
     const g0 = geoms[0];
     const textLayout: TextLayout = { lines, boxWidth: g0.textW, box, length: text.length, measure: this.deps.measure };
-    const hfs = this.hfBodies(t, pages, sizes, inline, objKey, N, extentOf, lines, maths, fields);
+    const hfs = this.hfBodies(t, pages, sizes, inline, inCell, objKey, N, extentOf, lines, maths, fields);
     placeInk(objects, t, lines, pages);
-    const changeBars = tracked ? this.changeBars(t, lines, pages, { tables, boxes, notes, objects, hfs }) : [];
+    const barsOn = tracked ? this.changeBars(t, lines, pages, { tables, boxes, notes, objects, hfs }) : () => [];
     stackFloats(objects, t);
     // the structures and pictures in the text boxes and notes, for picking them (each is drawn with its box or note)
     for (const o of objects.slice()) pushAll(objects, boxObjects(t, { boxes, sizes, notes }, o));
-    return { text: textLayout, pages, objects, fields, sizes, boxes, tables, maths, paraTops, aheadTops: new Map(), pageW: maxW, pageH: maxH, textW: g0.textW, cols: { n: g0.cs.n, w: g0.textW, x: g0.colX }, notes, noteRules, lineNums, frames, hfs, changeBars };
+    return { text: textLayout, pages, objects, fields, sizes, rooms, boxes, tables, maths, paraTops, aheadTops: new Map(), pageW: maxW, pageH: maxH, textW: g0.textW, cols: { n: g0.cs.n, w: g0.textW, x: g0.colX }, notes, noteRules, lineNums, frames, hfs, barsOn, get changeBars() { return pages.flatMap((p) => barsOn(p.index)); } };
   }
 
   /**
@@ -1589,128 +1790,193 @@ export class DocLayouter {
    * distance from the bottom, between the margins. Tables in them are placed row by row, and
    * pictures where their lines (or cells) put them.
    */
-  private hfBodies(t: DocText, pages: PageBox[], sizes: Map<number, { w: number; h: number }>, inline: (id: number, room: number) => InlineBox | null, objKey: (id: number) => string, N: NamedStyle, extentOf: (id: number) => number[], lines: LaidLine[], maths: Map<number, PlacedMath>, bodyFields: Map<number, string>): PlacedHf[] {
+  private hfBodies(t: DocText, pages: PageBox[], sizes: Map<number, { w: number; h: number }>, inline: (id: number, room: number) => InlineBox | null, inCell: (id: number, room: number) => InlineBox | null, objKey: (id: number) => string, N: NamedStyle, extentOf: (id: number) => number[], lines: LaidLine[], maths: Map<number, PlacedMath>, bodyFields: Map<number, string>): PlacedHf[] {
     const out: PlacedHf[] = [];
     if (!pages.some((p) => p.hf.bodies)) return out;
     // (the bookmarks and paragraph texts fields look up, found once for all the pages)
     const fieldCache: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string> } = {};
     // a bookmark's page as the text's own fields have it (settled by layout's passes)
-    const pageOfPara = (p: number) => this.tocPages[p] ?? '';
+    const pageOfPara = pageOfPlace(this.tocPages, this.innerPages);
     // (the words of a bookmarked paragraph as the view shows them: without the text it leaves out, with what the objects in it show)
-    const gone = hasChangesAnywhere(t) ? (r: TextRun) => goneInView(r, this.review) : undefined;
+    // (as this layout is made, whenever they are asked for: what the next one is made with may differ)
+    const { review, colours, cellCtx } = this;
+    const gone = hasChangesAnywhere(t) ? (r: TextRun) => goneInView(r, review) : undefined;
+    const place = (pg: PageBox, kind: 'header' | 'footer', body: HfBody): HfPlaced => {
+      const W = Math.max(36, pg.w - pg.setup.left - pg.setup.right);
+      // fields show this page's number (none on a first page left unnumbered)
+      const num = pg.starts && !pg.hf.onFirst && !pg.hf.firstPage && pg.hf.numbers !== 'none' ? '' : pg.num ?? pg.number;
+      const shown = new Map<number, string>();
+      const fieldShown = (id: number, o: FieldObj): string => {
+        let s = shown.get(id);
+        if (s === undefined) { s = hfFieldText(o, t, num, pages.length + pagesLeftOut(t), pageOfPara, fieldCache, lines[pg.first]?.para ?? 0, bodyFields, gone); shown.set(id, s); }
+        return s;
+      };
+      const own = (id: number, room: number): InlineBox | null => {
+        const o = t.objects[id];
+        if (o?.kind === 'field') return { text: fieldShown(id, o) };
+        return inline(id, room);
+      };
+      const ownCell = (id: number, room: number): InlineBox | null => (t.objects[id]?.kind === 'field' ? own(id, room) : inCell(id, room));
+      const ownKey = (id: number) => { const o = t.objects[id]; return o?.kind === 'field' ? `=${fieldShown(id, o)}` : objKey(id); };
+      const parts: ({ lay: TextLayout; frame: TextFrame; size: number; key: string; before: number; after: number } | { id: number; tb: TableBox; align: Justify })[] = [];
+      // (as in the text: what the view leaves out is hidden, and a hidden table has no rows)
+      const shownBody = hasChanges(body.runs) ? showChanges(body.runs, this.review, this.colours) : body.runs;
+      const runsOf = splitParagraphs(shownBody);
+      const hfMarks = paragraphMarks(shownBody);
+      // (a line after a line break, Shift+Enter, has no space above it, as in the text)
+      const ps = laidParas(fitParas(body.paras, runsOf.length));
+      let h = 0;
+      runsOf.forEach((runs, p) => {
+        const solo = runs.filter((r) => r.obj !== undefined || r.text);
+        const tbo = solo.length === 1 && solo[0].obj !== undefined && !solo[0].hide ? t.objects[solo[0].obj] : undefined;
+        if (tbo?.kind === 'table') {
+          const tb = this.tableBox(solo[0].obj!, tbo.table, N, ownCell, ownKey, 0, t.tableStyles);
+          parts.push({ id: solo[0].obj!, tb, align: ps[p].align ?? 'left' });
+          h += sum(tb.hs);
+          return;
+        }
+        const st = styleOf(t, ps[p]);
+        const resolved = runs.map((r) => (r.font && r.size ? r : { ...r, font: r.font ?? st.font, size: r.size ?? st.size }));
+        const mk = hfMarks[p];
+        const lr = resolved.length ? resolved : [{ font: mk?.font ?? st.font, size: mk?.size ?? st.size, text: '' }];
+        const lp = [{ ...ps[p], spaceBefore: ps[p].spaceBefore ?? 0, spaceAfter: ps[p].spaceAfter ?? 0 }];
+        // (laid out once for each look it has: the same on every page but for what its fields show)
+        const objs = runs.filter((r) => r.obj !== undefined).map((r) => `${r.obj}${ownKey(r.obj!)}`);
+        const key = `hf|${JSON.stringify([lr, lp, W, st.size, objs])}`;
+        const frame: TextFrame = { runs: lr, paras: lp, justify: 'left', wrap: W, boxes: true, inline: own };
+        let lay = this.cache.get(key);
+        if (!lay) {
+          lay = this.laidText(frame, st.size, this.deps.measure);
+          this.cache.set(key, lay);
+        }
+        this.used.add(key);
+        const before = ps[p].spaceBefore ?? 0, after = ps[p].spaceAfter ?? 0;
+        parts.push({ lay, frame, size: st.size, key, before, after });
+        h += before + lay.box.y2 - lay.box.y1 + after;
+      });
+      const x0 = pg.x + pg.setup.left;
+      const topOf = (tall: number) => (kind === 'header' ? pg.setup.header : pg.h - pg.setup.footer - tall);
+      // the text goes round the figures floating in it (or below them), as the page's own does; a footer's
+      // height, and so its top, can change with that: laid out again from there, at most a few times
+      const texts = parts.map((q) => ('lay' in q ? q.lay : null));
+      const floatsIn = (lay: TextLayout) => lay.lines.flatMap((l) => l.pieces.flatMap((g) => {
+        const fl = g.obj !== undefined && !g.hidden ? floatOf(t.objects[g.obj]) : undefined, s = g.obj !== undefined ? sizes.get(g.obj) : undefined;
+        return fl && s && !fl.hidden && (fl.wrap === 'square' || fl.wrap === 'topBottom') ? [{ id: g.obj!, fl, s }] : [];
+      }));
+      let top = topOf(h);
+      if (parts.some((q) => 'lay' in q && floatsIn(q.lay).length)) {
+        // (the pass whose text ends nearest above the footer's distance, for one that never settles)
+        let fit: { top: number; room: number; texts: typeof texts } | null = null, done = false;
+        for (let pass = 0; pass < 3 && !done; pass++) {
+          const rects: WrapRect[] = [];
+          top = topOf(h);
+          let at = top, tall = 0;
+          parts.forEach((q, i) => {
+            if (!('lay' in q)) { const th = sum(q.tb.hs); at += th; tall += th; return; }
+            at += q.before;
+            for (const { id, fl, s } of floatsIn(q.lay)) {
+              const { bx, by, bw, bh } = floatSpot(fl, s, extentOf(id), pg.setup, at, isInk(t.objects[id]));
+              rects.push(keptClear(fl, bx - pg.setup.left, by, bw, bh));
+            }
+            const near = rects.filter((r) => r.y2 > at).map((r) => ({ ...r, y1: r.y1 - at, y2: r.y2 - at }));
+            let lay = q.lay;
+            if (near.length) {
+              const key = `${q.key}|${JSON.stringify(near.map((r) => [r.x1, r.y1, r.x2, r.y2, r.wrap, r.side ?? ''].map((v) => (typeof v === 'number' ? +v.toFixed(2) : v))))}`;
+              const got = this.cache.get(key);
+              lay = got ?? this.laidText({ ...q.frame, narrow: (top, lh) => narrowLine(near, top, top + lh, W) }, q.size, this.deps.measure);
+              if (!got) this.cache.set(key, lay);
+              this.used.add(key);
+            }
+            texts[i] = lay;
+            const th = lay.box.y2 - lay.box.y1 + q.after;
+            at += th;
+            tall += q.before + th;
+          });
+          done = Math.abs(tall - h) < 0.01 || kind === 'header';
+          if (!done && tall < h && (!fit || h - tall < fit.room)) fit = { top, room: h - tall, texts: [...texts] };
+          h = tall;
+        }
+        // (none ended above it: moved up to it, over its figure, but never off the page)
+        if (!done && fit) { top = fit.top; fit.texts.forEach((t, i) => { texts[i] = t; }); } else if (!done) top = topOf(h);
+      }
+      let y = pg.top + top;
+      const placed: HfPlaced = { whole: { lines: [], boxWidth: W, box: { x1: x0, y1: y, x2: x0 + W, y2: y }, length: rt.plainText(body.runs).length, measure: this.deps.measure }, texts: [], tables: [], objects: [] };
+      // where each paragraph starts in the whole text
+      const starts: number[] = [];
+      runsOf.reduce((at, runs) => { starts.push(at); return at + rt.plainText(runs).length + 1; }, 0);
+      let p = 0;
+      // (`top`: the paragraph's top from the page's, which the figures floating from it are placed from; in a cell they stay in their line)
+      const picsIn = (lay: TextLayout, dx: number, dy: number, top?: number) => {
+        for (const l of lay.lines) for (const g of l.pieces) {
+          const s = g.obj !== undefined ? sizes.get(g.obj) : undefined;
+          if (!s || g.hidden || t.objects[g.obj!]?.kind === 'field') continue;
+          const fl = floatOf(t.objects[g.obj!]);
+          if (fl?.hidden) continue;
+          if (fl && top !== undefined) {
+            const ext = extentOf(g.obj!);
+            const { bx, by } = floatSpot(fl, s, ext, pg.setup, top, isInk(t.objects[g.obj!]));
+            placed.objects.push({ id: g.obj!, page: pg.index, x: pg.x + bx + ext[0], y: pg.top + by + ext[1], w: s.w, h: s.h, line: -1, wrap: fl.wrap });
+            continue;
+          }
+          placed.objects.push({ id: g.obj!, page: pg.index, x: dx + g.x + (extentOf(g.obj!)[0] ?? 0), y: dy + l.y - s.h + (maths.get(g.obj!)?.descent ?? 0), w: s.w, h: s.h, line: -1 });
+        }
+      };
+      for (const [i, part] of parts.entries()) {
+        if ('lay' in part) {
+          const lay = texts[i] ?? part.lay;
+          y += part.before;
+          const moved = movedLayout(lay, x0, y - lay.box.y1);
+          placed.texts.push(moved);
+          for (const l of moved.lines) placed.whole.lines.push(shiftLine(l, 0, 0, starts[p], p));
+          picsIn(lay, x0, y - lay.box.y1, y - pg.top);
+          y += lay.box.y2 - lay.box.y1 + part.after;
+          p++;
+          continue;
+        }
+        const { tb } = part;
+        const tw = tb.xs[tb.xs.length - 1];
+        const tx = x0 + (part.align === 'center' ? (W - tw) / 2 : part.align === 'right' ? W - tw : tb.indent ?? 0);
+        const rows = tb.hs.map((_rh, r) => { const at = { page: pg.index, x: tx, y: y + sum(tb.hs.slice(0, r)) }; return at; });
+        const box: TableBox = { ...tb, rows };
+        placed.tables.push({ id: part.id, tb: box });
+        // the table as its one character: the caret goes before or after it
+        const th = sum(tb.hs);
+        placed.whole.lines.push({ para: p, start: starts[p], end: starts[p] + 1, y: y + th, ascent: th, descent: 0, size: N.size, left: x0, room: W, x: tx, width: tw, last: true,
+          pieces: [{ text: OBJECT_CHAR, start: starts[p], x: tx, w: tw, dy: 0, size: N.size, family: withStack(N.font), style: '', obj: part.id }] });
+        p++;
+        tb.cells.forEach((row, r) => row.forEach((cl, c) => {
+          if (!cl) return;
+          const m = tb.pads[r][c];
+          picsIn(cl, rows[r].x + tb.xs[c] + m.left, rows[r].y + m.top + tb.drop[r][c] - cl.box.y1);
+        }));
+        y += sum(tb.hs);
+      }
+      placed.whole.box.y2 = y;
+      stackFloats(placed.objects, t);
+      return placed;
+    };
+    const held = new HeldHfs();
     for (const pg of pages) {
       const bodies = pg.hf.bodies;
       if (!bodies) continue;
       for (const kind of ['header', 'footer'] as const) {
         const key = hfKeyFor(pg.hf, kind, !!pg.starts, pg.n ?? pg.index + 1);
         const body = bodies[key];
-        if (!body) continue;
-        const W = Math.max(36, pg.w - pg.setup.left - pg.setup.right);
-        // fields show this page's number (none on a first page left unnumbered)
-        const num = pg.starts && !pg.hf.onFirst && !pg.hf.firstPage && pg.hf.numbers !== 'none' ? '' : pg.num ?? pg.number;
-        const shown = new Map<number, string>();
-        const fieldShown = (id: number, o: FieldObj): string => {
-          let s = shown.get(id);
-          if (s === undefined) { s = hfFieldText(o, t, num, pages.length + pagesLeftOut(t), pageOfPara, fieldCache, lines[pg.first]?.para ?? 0, bodyFields, gone); shown.set(id, s); }
-          return s;
-        };
-        const own = (id: number, room: number): InlineBox | null => {
-          const o = t.objects[id];
-          if (o?.kind === 'field') return { text: fieldShown(id, o) };
-          return inline(id, room);
-        };
-        const ownKey = (id: number) => { const o = t.objects[id]; return o?.kind === 'field' ? `=${fieldShown(id, o)}` : objKey(id); };
-        const parts: ({ lay: TextLayout } | { id: number; tb: TableBox; align: Justify })[] = [];
-        // (as in the text: what the view leaves out is hidden, and a hidden table has no rows)
-        const shownBody = hasChanges(body.runs) ? showChanges(body.runs, this.review, this.colours) : body.runs;
-        const runsOf = splitParagraphs(shownBody);
-        const hfMarks = paragraphMarks(shownBody);
-        // (a line after a line break, Shift+Enter, has no space above it, as in the text)
-        const ps = laidParas(fitParas(body.paras, runsOf.length));
-        let h = 0;
-        runsOf.forEach((runs, p) => {
-          const solo = runs.filter((r) => r.obj !== undefined || r.text);
-          const tbo = solo.length === 1 && solo[0].obj !== undefined && !solo[0].hide ? t.objects[solo[0].obj] : undefined;
-          if (tbo?.kind === 'table') {
-            const tb = this.tableBox(solo[0].obj!, tbo.table, N, own, ownKey, 0, t.tableStyles);
-            parts.push({ id: solo[0].obj!, tb, align: ps[p].align ?? 'left' });
-            h += sum(tb.hs);
-            return;
-          }
-          const st = styleOf(t, ps[p]);
-          const resolved = runs.map((r) => (r.font && r.size ? r : { ...r, font: r.font ?? st.font, size: r.size ?? st.size }));
-          const mk = hfMarks[p];
-          const lr = resolved.length ? resolved : [{ font: mk?.font ?? st.font, size: mk?.size ?? st.size, text: '' }];
-          const lp = [{ ...ps[p], spaceBefore: ps[p].spaceBefore ?? 0, spaceAfter: ps[p].spaceAfter ?? 0 }];
-          // (laid out once for each look it has: the same on every page but for what its fields show)
-          const objs = runs.filter((r) => r.obj !== undefined).map((r) => `${r.obj}${ownKey(r.obj!)}`);
-          const key = `hf|${JSON.stringify([lr, lp, W, st.size, objs])}`;
-          let lay = this.cache.get(key);
-          if (!lay) {
-            lay = this.laidText({ runs: lr, paras: lp, justify: 'left', wrap: W, boxes: true, inline: own }, st.size, this.deps.measure);
-            this.cache.set(key, lay);
-          }
-          this.used.add(key);
-          parts.push({ lay });
-          h += lay.box.y2 - lay.box.y1 + (ps[p].spaceAfter ?? 0);
-        });
-        const x0 = pg.x + pg.setup.left;
-        let y = kind === 'header' ? pg.top + pg.setup.header : pg.top + pg.h - pg.setup.footer - h;
-        const placed: PlacedHf = { page: pg.index, kind, key, whole: { lines: [], boxWidth: W, box: { x1: x0, y1: y, x2: x0 + W, y2: y }, length: rt.plainText(body.runs).length, measure: this.deps.measure }, texts: [], tables: [], objects: [] };
-        // where each paragraph starts in the whole text
-        const starts: number[] = [];
-        runsOf.reduce((at, runs) => { starts.push(at); return at + rt.plainText(runs).length + 1; }, 0);
-        let p = 0;
-        // (`top`: the paragraph's top from the page's, which the figures floating from it are placed from; in a cell they stay in their line)
-        const picsIn = (lay: TextLayout, dx: number, dy: number, top?: number) => {
-          for (const l of lay.lines) for (const g of l.pieces) {
-            const s = g.obj !== undefined ? sizes.get(g.obj) : undefined;
-            if (!s || g.hidden || t.objects[g.obj!]?.kind === 'field') continue;
-            const fl = floatOf(t.objects[g.obj!]);
-            if (fl?.hidden) continue;
-            if (fl && top !== undefined) {
-              const ext = extentOf(g.obj!);
-              const { bx, by } = floatSpot(fl, s, ext, pg.setup, top, isInk(t.objects[g.obj!]));
-              placed.objects.push({ id: g.obj!, page: pg.index, x: pg.x + bx + ext[0], y: pg.top + by + ext[1], w: s.w, h: s.h, line: -1, wrap: fl.wrap });
-              continue;
-            }
-            placed.objects.push({ id: g.obj!, page: pg.index, x: dx + g.x + (extentOf(g.obj!)[0] ?? 0), y: dy + l.y - s.h + (maths.get(g.obj!)?.descent ?? 0), w: s.w, h: s.h, line: -1 });
-          }
-        };
-        for (const part of parts) {
-          if ('lay' in part) {
-            const moved = movedLayout(part.lay, x0, y - part.lay.box.y1);
-            placed.texts.push(moved);
-            for (const l of moved.lines) placed.whole.lines.push(shiftLine(l, 0, 0, starts[p], p));
-            picsIn(part.lay, x0, y - part.lay.box.y1, y - pg.top);
-            y += part.lay.box.y2 - part.lay.box.y1 + (ps[p].spaceAfter ?? 0);
-            p++;
-            continue;
-          }
-          const { tb } = part;
-          const tw = tb.xs[tb.xs.length - 1];
-          const tx = x0 + (part.align === 'center' ? (W - tw) / 2 : part.align === 'right' ? W - tw : tb.indent ?? 0);
-          const rows = tb.hs.map((_rh, r) => { const at = { page: pg.index, x: tx, y: y + sum(tb.hs.slice(0, r)) }; return at; });
-          const box: TableBox = { ...tb, rows };
-          placed.tables.push({ id: part.id, tb: box });
-          // the table as its one character: the caret goes before or after it
-          const th = sum(tb.hs);
-          placed.whole.lines.push({ para: p, start: starts[p], end: starts[p] + 1, y: y + th, ascent: th, descent: 0, size: N.size, left: x0, room: W, x: tx, width: tw, last: true,
-            pieces: [{ text: OBJECT_CHAR, start: starts[p], x: tx, w: tw, dy: 0, size: N.size, family: withStack(N.font), style: '', obj: part.id }] });
-          p++;
-          tb.cells.forEach((row, r) => row.forEach((cl, c) => {
-            if (!cl) return;
-            const m = tb.pads[r][c];
-            picsIn(cl, rows[r].x + tb.xs[c] + m.left, rows[r].y + m.top + tb.drop[r][c] - cl.box.y1);
-          }));
-          y += sum(tb.hs);
-        }
-        placed.whole.box.y2 = y;
-        stackFloats(placed.objects, t);
-        out.push(placed);
+        if (body) out.push(held.later(pg.index, kind, key, () => this.asWas(t, { review, colours, cellCtx }, () => place(pg, kind, body))));
       }
     }
     return out;
+  }
+
+  /** What `make` lays out, as a layout of `t` made earlier with these did. */
+  private asWas<T>(t: DocText, was: { review: ReviewView; colours: Map<string, string> | undefined; cellCtx: DocLayouter['cellCtx'] }, make: () => T): T {
+    const { review, colours, cellCtx, tab } = this;
+    this.tabsOf(t);
+    Object.assign(this, was);
+    try { return make(); } finally {
+      Object.assign(this, { review, colours, cellCtx });
+      if (tab !== this.tab) { this.tab = tab; this.cache.clear(); }
+    }
   }
 
   /**
@@ -1722,10 +1988,10 @@ export class DocLayouter {
    * A bar in the left margin by each line holding a tracked change (a reviewer's hidden or not), as Word marks them:
    * lines of the text, of table cells, text boxes and notes, and of headers and footers.
    */
-  private changeBars(t: DocText, lines: LaidLine[], pages: PageBox[], at: Pick<DocLayout, 'tables' | 'boxes' | 'notes' | 'objects' | 'hfs'>): DocLayout['changeBars'] {
+  private changeBars(t: DocText, lines: LaidLine[], pages: PageBox[], at: Pick<DocLayout, 'tables' | 'boxes' | 'notes' | 'objects' | 'hfs'>): (page: number) => ChangeBar[] {
     const mode = this.review.mode;
-    if (mode !== 'all' && mode !== 'simple') return [];
-    const raw: { page: number; x: number; y1: number; y2: number }[] = [];
+    if (mode !== 'all' && mode !== 'simple') return () => [];
+    let raw: { page: number; x: number; y1: number; y2: number }[] = [];
     // (each text's changes found once, though a header is on every page)
     const found = new Map<TextRun[], Change[]>();
     const changesOf = (runs: TextRun[]) => { let c = found.get(runs); if (!c) { c = changesIn(runs); found.set(runs, c); } return c; };
@@ -1776,21 +2042,34 @@ export class DocLayouter {
       if (tb?.depth) tb.rows.forEach((_row, r) => inRow(o.id, tb, r, left));
     }
     for (const n of at.notes.values()) { const o = t.objects[n.id]; if (o?.kind === 'note') inText(o.runs, n.lay, 0, n.page, n.x); }
-    for (const h of at.hfs) {
-      const pg = pages[h.page], runs = pg.hf.bodies?.[h.key]?.runs;
-      if (runs) inText(runs, h.whole, 0, h.page, marginOf(pg));
-      for (const { id, tb } of h.tables) tb.rows.forEach((_row, r) => inRow(id, tb, r, marginOf(pg)));
-      for (const o of h.objects) inBox(o, marginOf(pg));
-    }
-    // bars that touch are one
-    raw.sort((a, b) => a.page - b.page || a.x - b.x || a.y1 - b.y1);
-    const out: DocLayout['changeBars'] = [];
-    for (const b of raw) {
-      const prev = out[out.length - 1], x = b.x - CHANGE_BAR_GAP;
-      if (prev && prev.page === b.page && Math.abs(prev.x - x) < 0.5 && b.y1 - prev.y2 < 0.5) prev.y2 = Math.max(prev.y2, b.y2);
-      else out.push({ page: b.page, x, y1: b.y1, y2: b.y2, simple: mode === 'simple' });
-    }
-    return out;
+    /** Bars that touch as one. */
+    const joined = (): ChangeBar[] => {
+      raw.sort((a, b) => a.page - b.page || a.x - b.x || a.y1 - b.y1);
+      const out: ChangeBar[] = [];
+      for (const b of raw) {
+        const prev = out[out.length - 1], x = b.x - CHANGE_BAR_GAP;
+        if (prev && prev.page === b.page && Math.abs(prev.x - x) < 0.5 && b.y1 - prev.y2 < 0.5) prev.y2 = Math.max(prev.y2, b.y2);
+        else out.push({ page: b.page, x, y1: b.y1, y2: b.y2, simple: mode === 'simple' });
+      }
+      return out;
+    };
+    const ofText = new Map<number, typeof raw>(), hfsOn = new Map<number, PlacedHf[]>();
+    for (const b of raw) { const on = ofText.get(b.page); if (on) on.push(b); else ofText.set(b.page, [b]); }
+    for (const h of at.hfs) { const on = hfsOn.get(h.page); if (on) on.push(h); else hfsOn.set(h.page, [h]); }
+    const known = new Map<number, ChangeBar[]>();
+    return (page) => {
+      let bars = known.get(page);
+      if (bars) return bars;
+      raw = ofText.get(page)?.slice() ?? [];
+      for (const h of hfsOn.get(page) ?? []) {
+        const pg = pages[page], runs = pg.hf.bodies?.[h.key]?.runs;
+        if (runs) inText(runs, h.whole, 0, page, marginOf(pg));
+        for (const { id, tb } of h.tables) tb.rows.forEach((_row, r) => inRow(id, tb, r, marginOf(pg)));
+        for (const o of h.objects) inBox(o, marginOf(pg));
+      }
+      known.set(page, (bars = joined()));
+      return bars;
+    };
   }
 
   private lineNumbers(t: DocText, lines: LaidLine[], pages: PageBox[], paras: ParaStyle[], secs: ReturnType<typeof sectionsOf>, secOf: number[]): LineNumber[] {
@@ -1833,7 +2112,7 @@ export class DocLayouter {
     const looks = resolved.text;
     // Word makes room for a row's lines: the line along its top (and, for the last row, along its bottom) adds its width
     const lineW = (e: Edge | null | undefined) => (e && e.style !== 'none' ? e.w : 0);
-    const rowLine = (k: number) => Math.max(0, ...(resolved.h[k] ?? []).map(lineW));
+    const rowLine = (k: number) => maxOf([0, ...(resolved.h[k] ?? []).map(lineW)]);
     // cells merged down several rows: the rows they cover make room for them after
     const merged: { r: number; c: number; down: number }[] = [];
     tb.rows.forEach((row, r) => {

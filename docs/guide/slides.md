@@ -71,7 +71,7 @@ The **View** tab's **Show** group has check boxes for these:
 - **Ruler** puts rulers along the top and left of the slide, measured from its middle. Drag out of a ruler to make a guide.
 - **Gridlines** shows a grid over the slide, on screen only.
 - **Guides** shows the drawing guides. Drag one to move it, Ctrl+drag to copy it, and drag it off the slide to remove it. **Add Vertical Guide** and **Add Horizontal Guide** put a new one through the middle of the slide. Guides are saved with the file.
-- **Grid Settings…** sets the grid's spacing and whether things snap to it, the rulers' units, and the smart guides that show while you drag.
+- **Grid Settings…** sets the grid's spacing and whether things snap to it, the units of lengths (**Units**, also in Settings), and the smart guides that show while you drag.
 
 The same group's **Notes** button shows or hides the speaker notes under the slide, and **Warnings** and **Analysis** add those sections to the side panel.
 
@@ -225,7 +225,7 @@ Every drawing tool in the toolbox works on a slide: draw structures, use the Che
 
 - copy a scheme from a canvas tab (or from ChemDraw, in the Windows app) and paste it onto a slide, or the other way around. It lands in the middle of the space below the title, and a scheme too wide or tall for that space is made smaller to fit;
 - choose how structures look on every slide with **Design & Transitions** tab ▸ **Drawing Style…** (a journal's style, or custom). New decks start in **Slides (ACS 1996 × 2)**, the ACS style at twice the size so structures read from the back of a room. To start new decks in another style, pick it in **Drawing Style…** and check **Use this style for new slide decks**;
-- click **Home** tab ▸ **Lock Structures** so clicks pass through structures, which makes text and pictures near them easier to pick. Click it again to edit structures.
+- click **Home** tab ▸ **Lock Structures** so clicks pass through structures, which makes text and pictures near them easier to pick. New bonds and atoms can still be drawn anywhere, also beside a locked structure. Click it again to edit structures.
 
 To put a canvas (or any other tab) beside your slides while you work, see Split Screen in [Files and sharing](files-and-sharing.md).
 
@@ -449,19 +449,20 @@ When the show ends, a window lists each slide's time (🎙 marks the ones with n
 
 - **Rehearse from This Slide** and **Record from This Slide…** (**View ▸ Slide Show**, or the **Clear** button's menu) start at the slide showing; the slides before it keep what they had.
 - **Clear** takes the timing or the narration off the slides selected, or off every slide. Clearing narration leaves the times.
-- **Set Up Show** can play the show without narration or without timings, without clearing them.
+- **Set Up Show** can play the show without narration or without timings, without clearing them. With **End with black slide** off, the show stays on its last slide until Esc. The option is saved in the .pptx file for Chemweave; PowerPoint uses its own **End with black slide** option, and may drop this one when it saves the file.
 
 ## Printing handouts
 
 **File ▸ Print…** (Ctrl+P) opens the [Print screen](files-and-sharing.md). Its **Layout** list has:
 
 - **Full Page Slides**, one to a page;
-- **Notes Pages**, and the **Outline** (each slide's title and text);
+- **Notes Pages**, with the notes' bold, italic, underlined and struck-through words and bullets (**Notes Formatting** off prints them as plain text). Notes too long for the space under their slide go on to more pages; **Long Notes** can scale them to fit one page instead, or cut them off at its end;
+- the **Outline** (each slide's title and text);
 - **Handouts** with 2, 3, 4, 6 or 9 slides a page. Three a page leaves lines beside each slide for notes.
 
-**Frame Slides** draws a border round the slides. **Print Hidden Slides** shows when the presentation has hidden slides. **Print Comments** adds a page of comments after each slide that has any (with full page slides and notes pages). The layout, color, hidden slides, frame and whether slides are scaled to fit the paper are saved in the PowerPoint file when you print.
+**Frame Slides** draws a border around the slides. **Print Hidden Slides** shows when the presentation has hidden slides. **Print Comments** adds a page of comments after each slide that has any (with full page slides and notes pages). When you print, the PowerPoint file keeps the layout and the color, and whether to print hidden slides, frame the slides and scale them to fit the paper.
 
-**View** tab ▸ **Notes Master…** sets how notes pages are laid out (orientation, the size of the slide's picture, the notes' font, header, footer, date and page number), and **Handout Master…** does the same for handouts (slides per page, orientation, borders round the slides, header, footer, date and page number).
+**View** tab ▸ **Notes Master…** sets how notes pages are laid out (orientation, the size of the slide's picture, the notes' font, header, footer, date and page number), and **Handout Master…** does the same for handouts (slides per page, orientation, borders around the slides, header, footer, date and page number).
 
 ## Links
 

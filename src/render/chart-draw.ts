@@ -8,6 +8,7 @@ import type { Piece } from '../sheet/cell-text';
 import { histogram, boxGroups } from '../sheet/chart-stats';
 import { bandAt, drawDecomp, drawSankey, drawTreemap, type Pen } from './level-charts';
 import { fitPoints, fitAt, fitEquation, fitResults, r2Text, Fit, FitKind } from '../sheet/fit';
+import { fitEnergyUnit } from '../energy-unit';
 import { cssFamily } from '../text/layout';
 import { formatValue, generalNumber } from '../sheet/numfmt';
 import { VectorContext, Item, Seg } from './vector';
@@ -227,6 +228,30 @@ function measure(ctx: Ctx, text: string, o: TextOpts): number {
   return w;
 }
 
+/** The most labels measured to find the widest: of more, the widest by their letters' own widths. */
+const MEASURED = 2000;
+/** The width of the widest of some labels (at least `from`). */
+function widestOf(ctx: Ctx, labels: string[], o: TextOpts, from = 0): number {
+  let some = labels;
+  if (labels.length > MEASURED) {
+    const letters = new Map<string, number>();
+    const about = (l: string): number => {
+      let w = 0;
+      for (const ch of l.slice(0, 1000)) {
+        let one = letters.get(ch);
+        if (one === undefined) letters.set(ch, (one = measure(ctx, ch, o)));
+        w += one;
+      }
+      return w;
+    };
+    const wide = labels.map(about), widest = most(wide);
+    some = [];
+    // (letters set close together make a label a little narrower than they are apart)
+    for (let i = 0; i < labels.length && some.length < MEASURED; i++) if (wide[i] >= widest * 0.98) some.push(labels[i]);
+  }
+  return some.reduce((m, l) => Math.max(m, measure(ctx, l, o)), from);
+}
+
 /** Text cut short with an ellipsis to fit `room` pixels ('' when not even one letter fits). */
 function fitText(ctx: Ctx, s: string, room: number, o: TextOpts): string {
   if (measure(ctx, s, o) <= room) return s;
@@ -318,7 +343,9 @@ export function numAxis(lo: number, hi: number, a: ChartAxis, zero: 'always' | '
   }
   const reverse = !!a.reverse;
   const frac = (v: number) => {
-    const f = log ? (Math.log10(v) - Math.log10(min)) / (Math.log10(max) - Math.log10(min)) : (v - min) / (max - min);
+    const f = log ? (Math.log10(v) - Math.log10(min)) / (Math.log10(max) - Math.log10(min))
+      // (in halves where the axis runs over more than a number holds)
+      : Number.isFinite(max - min) ? (v - min) / (max - min) : (v / 2 - min / 2) / (max / 2 - min / 2);
     return reverse ? 1 - f : f;
   };
   const decimals = step > 0 && step < 1 ? Math.ceil(-Math.log10(step) - 1e-9) : 0;
@@ -357,8 +384,64 @@ export function clipSegment(x1: number, y1: number, x2: number, y2: number, b: B
   return [x1 + t0 * dx, y1 + t0 * dy, x1 + t1 * dx, y1 + t1 * dy];
 }
 
+/** The points of a line that are more than its picture can show: a line of fewer is drawn point by point. */
+const THIN_FROM = 5000;
+/** The steps to a pixel that a line in a vector picture is thinned to (about 1,000 to the inch, finer than any printer needs). */
+const VECTOR_STEPS = 10;
+
+/**
+ * A line's points without those that make no difference: of a run of points in one column of the
+ * screen's (or picture's) pixels, the first, the lowest, the highest and the last, in their order, cover what the
+ * whole run covers. A gap (NaN) stays a gap. Only a canvas's own pixels count, so a line zoomed in on has more points.
+ */
+function thinned(ctx: Ctx, pts: [number, number][]): [number, number][] {
+  return byColumn(ctx, pts, 4, (i, end) => {
+    let low = i, high = i;
+    for (let j = i + 1; j <= end; j++) { if (pts[j][1] < pts[low][1]) low = j; if (pts[j][1] > pts[high][1]) high = j; }
+    return [...new Set(low < high ? [i, low, high, end] : [i, high, low, end])].map((j) => pts[j]);
+  });
+}
+
+/** The points kept of a run under an area's edge. */
+const EDGE_POINTS = 16;
+/**
+ * The same for the edge of an area: how much of a column of pixels it fills at each height is what shows, and that is told by
+ * the run's heights in order of size, evenly spread over the column (a line's lowest and highest alone would fill it too far).
+ */
+function thinnedEdge(ctx: Ctx, pts: [number, number][]): [number, number][] {
+  return byColumn(ctx, pts, EDGE_POINTS, (i, end) => {
+    const ys = pts.slice(i, end + 1).map((p) => p[1]).sort((a, b) => a - b), x = pts[i][0], dx = (pts[end][0] - x) / (EDGE_POINTS - 1);
+    return Array.from({ length: EDGE_POINTS }, (_, j) => [x + dx * j, ys[Math.round((j * (ys.length - 1)) / (EDGE_POINTS - 1))]] as [number, number]);
+  });
+}
+
+/** Points with each run of more than `most` in one column of pixels put through `few` (its first and last places); a gap (NaN) stays one gap. */
+function byColumn(ctx: Ctx, pts: [number, number][], most: number, few: (first: number, last: number) => [number, number][]): [number, number][] {
+  if (pts.length < THIN_FROM) return pts;
+  const m = 'items' in ctx ? null : ctx.getTransform?.();
+  // (turned, the columns would not be the screen's: thinned as finely as a vector picture)
+  const k = m && !m.b && !m.c && m.a ? Math.abs(m.a) : Math.max(1, m ? Math.hypot(m.a, m.b) : 1) * VECTOR_STEPS;
+  const out: [number, number][] = [];
+  for (let i = 0; i < pts.length;) {
+    const col = Math.floor(pts[i][0] * k);
+    if (!Number.isFinite(col) || !Number.isFinite(pts[i][1])) {
+      if (!out.length || Number.isFinite(out[out.length - 1][1])) out.push([NaN, NaN]);
+      i++;
+      continue;
+    }
+    let end = i;
+    while (end + 1 < pts.length && Math.floor(pts[end + 1][0] * k) === col && Number.isFinite(pts[end + 1][1])) end++;
+    if (end - i < most) for (let j = i; j <= end; j++) out.push(pts[j]);
+    else for (const p of few(i, end)) out.push(p);
+    i = end + 1;
+  }
+  return out;
+}
+
 /** A line through points (NaN points leave a gap), cut off at the edge of the box. */
-function polyline(ctx: Ctx, pts: [number, number][], box: Box): void {
+function polyline(ctx: Ctx, all: [number, number][], box: Box, dashed = false): void {
+  // (the dashes of a dashed line go by its whole length)
+  const pts = dashed ? all : thinned(ctx, all);
   ctx.beginPath();
   let penX = NaN, penY = NaN;
   for (let i = 1; i < pts.length; i++) {
@@ -471,32 +554,51 @@ export function stackLines(data: SeriesData[]): SeriesData[] {
   return data.map((d) => ({ ...d, ys: d.ys.map((v, j) => (Number.isFinite(v) ? (run[j] = (run[j] ?? 0) + v) : v)) }));
 }
 
+/** What one series of a stacked line chart sits on: points along the categories (1 is the first), as logarithms where the axis is one and they all have one. */
+interface StackBase { pts: [number, number][]; log: boolean }
+
 /**
- * What each series of a stacked line chart sits on, category by category: the values of the series before it
- * (what its own values are added to when it is drawn).
+ * What each series with a fitted line sits on in a stacked line chart (null for the others): the values of the series
+ * before it (what its own values are added to when it is drawn), as far as the longest series goes, joined as the line of
+ * the series before it is, straight or smoothed (up to where that line ends), and on the axis it is drawn on.
  */
-function stackBases(data: SeriesData[]): number[][] {
-  const run: number[] = [];
-  return data.map((d) => {
-    const base = d.ys.map((_, j) => run[j] ?? 0);
-    d.ys.forEach((v, j) => { if (Number.isFinite(v)) run[j] = (run[j] ?? 0) + v; });
+function stackBases(data: SeriesData[], wanted: (i: number) => boolean, smooth: (i: number) => boolean, logAxis: boolean): (StackBase | null)[] {
+  if (!data.some((_, i) => wanted(i))) return data.map(() => null);
+  const run = new Array<number>(most([0, ...data.map((d) => d.ys.length)])).fill(0);
+  return data.map((d, i) => {
+    let base: StackBase | null = null;
+    if (wanted(i)) {
+      const log = logAxis && run.every((v) => v > 0);
+      const pts = run.map((v, j): [number, number] => [j + 1, log ? Math.log10(v) : v]);
+      const end = i > 0 && smooth(i - 1) ? data[i - 1].ys.length : 0;
+      base = { pts: end ? smoothPoints(pts.slice(0, end)).concat(pts.slice(end)) : pts, log };
+    }
+    d.ys.forEach((v, j) => { if (Number.isFinite(v)) run[j] += v; });
     return base;
   });
 }
 
-/** What a line's fitted curve sits on at the category x (1 is the first), between the categories as the lines are drawn between them. */
-function baseAt(base: number[] | undefined, x: number): number {
+/** What a line's fitted curve sits on at the category x, between the points as the lines are drawn between them. */
+function baseAt(on: StackBase | null, x: number): number {
+  const base = on?.pts;
   if (!base?.length) return 0;
-  const p = Math.min(Math.max(x - 1, 0), base.length - 1), j = Math.floor(p), t = p - j;
-  const a = base[j], b = base[Math.min(j + 1, base.length - 1)];
-  return a + (b - a) * t;
+  const value = (v: number) => (on!.log ? 10 ** v : v);
+  if (x <= base[0][0]) return value(base[0][1]);
+  let lo = 0, hi = base.length - 1;
+  if (x >= base[hi][0]) return value(base[hi][1]);
+  // bounded: halves each time
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (base[m][0] <= x) lo = m; else hi = m; }
+  const [a, b] = [base[lo], base[hi]];
+  return value(a[1] + ((b[1] - a[1]) * (x - a[0])) / (b[0] - a[0]));
 }
 
 /**
  * Each value as its share of its category's whole, the sum of the category's values without their
- * signs (as Excel draws a 100% stacked chart); error amounts scaled with it.
+ * signs (as Excel draws a 100% stacked chart); error amounts scaled with it. None of them when a series was left out
+ * (SeriesData.cut): shares of a part of the whole would be wrong.
  */
 export function percentData(data: SeriesData[]): SeriesData[] {
+  if (data.some((d) => d.cut)) return data.map((d) => ({ ...d, ys: [] }));
   const n = Math.max(0, ...data.map((d) => d.ys.length));
   const whole = Array.from({ length: n }, (_, j) => data.reduce((t, d) => t + (Number.isFinite(d.ys[j]) ? Math.abs(d.ys[j]) : 0), 0));
   const share = (v: number, j: number) => (Number.isFinite(v) && whole[j] > 0 ? v / whole[j] : Number.isFinite(v) ? 0 : v);
@@ -538,12 +640,15 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const raw = chart.kind === 'histogram' ? histogramData(chart, data0) : data0;
   // 100% stacked: each category's stack as shares of its whole (labels still say the values)
   const pct = percentStacked(chart);
+  const missing = data0.some((d) => d.cut);
   const shares = pct ? percentData(raw) : raw;
   const data = stackedLines(chart) ? stackLines(shares) : shares;
   // (a stacked line chart's fitted lines are worked out from each series' own values, or its shares for 100%, as the chart
   // pane does; they are drawn on top of what the series before it add up to)
-  const bases = stackedLines(chart) ? stackBases(shares) : null;
+  const bases = stackedLines(chart) ? stackBases(shares, (i) => !!chart.series[i]?.fit, (i) => !!chart.series[i]?.smooth && chart.series[i].line !== false, !!chart.y?.log) : null;
   const lift = (i: number, x: number, y: number) => (bases ? y + baseAt(bases[i], x) : y);
+  // (what a stacked line's fit sits on turns at each category, so the fit is worked out there as well as at its even steps)
+  const turns = (i: number, a: number, b: number): number[] => (bases?.[i] ? bases[i].pts.map((p) => p[0]).filter((x) => x > a && x < b) : []);
   const family = chart.font ? `${cssFamily(chart.font)}, ${CHART_FONT}` : CHART_FONT;
   const fs = chart.fontSize ?? 12;
   const looks: LabelLooks = { cells: new Map(data0.flatMap((d) => [...(d.looks ?? [])])), cut: new Map() };
@@ -566,6 +671,11 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     if (!lines) text(ctx, chart.title, w / 2, top + ts * 0.9, opt(ts, { align: 'center' }));
     else lines.forEach((line, k) => text(ctx, titleMarkup(line), w / 2, top + ts * 0.9 + k * ts * 1.2, opt(ts, { align: 'center', rich: line })));
     top += ts * 1.3 + 4 + ((lines?.length ?? 1) - 1) * ts * 1.2;
+  }
+
+  if (missing) {
+    text(ctx, fitText(ctx, 'Some series have too much data to show.', w - 2 * pad, opt(fs * 0.85, { plain: true })), w / 2, bottom - fs * 0.15, opt(fs * 0.85, { align: 'center', plain: true }));
+    bottom -= fs * 1.3;
   }
 
   // legend
@@ -722,7 +832,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     const xs = xy ? pairedXs(data[i]) : data[i].ys.map((_, j) => j + 1);
     const a = least(xs) - (s.fit.backward ?? 0), b = most(xs) + (s.fit.forward ?? 0);
     if (xy) { growX(a); growX(b); }
-    growY(lift(i, a, fitAt(f, a))); growY(lift(i, b, fitAt(f, b)));
+    for (const x of [a, ...turns(i, a, b), b]) growY(lift(i, x, fitAt(f, x)));
   });
   for (const L of [lim.l, lim.r]) if (L[0] === Infinity) { L[0] = 0; L[1] = 1; }
   if (xlo === Infinity) { xlo = 0; xhi = 1; }
@@ -780,13 +890,13 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   // (category labels in several levels: the outer levels' groups, beside the categories, the next level out first)
   // (a level with no labels, such as one left out past the budget, takes no room)
   const outer = boxes || xy || chart.oneLevel ? [] : (data[0]?.levels ?? []).map((l) => l.slice(0, ncat)).filter((l) => l.some(Boolean));
-  const outerWide = horizontal ? outer.map((l) => Math.min(l.reduce((m, t) => Math.max(m, measure(ctx, t, opt(tickFs, { plain: true }))), 0), w * 0.2)) : [];
+  const outerWide = horizontal ? outer.map((l) => Math.min(widestOf(ctx, l, opt(tickFs, { plain: true })), w * 0.2)) : [];
   // (all the levels together take no more than a quarter of the width, each label cut to its share: several
   // long levels' widths added up pushed the plot past the chart's right edge)
   const outerRoom = Math.max(0, w * 0.25 - outer.length * 8), outerSum = outerWide.reduce((t, x) => t + x, 0);
   const outerW = outerSum > outerRoom ? outerWide.map((x) => (x * outerRoom) / outerSum) : outerWide;
   const leftLabels = horizontal ? cats.slice(0, ncat) : vAxis.ticks.map(vAxis.label);
-  const leftW = leftLabels.reduce((m, l) => Math.max(m, measure(ctx, l, opt(tickFs, { plain: true }))), 0);
+  const leftW = widestOf(ctx, leftLabels, opt(tickFs, { plain: true }));
   const leftRoom = Math.min(leftW, w * 0.35);
   left += leftRoom + 6;
   for (const ow of outerW) left += ow + 8;
@@ -893,11 +1003,16 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       if (stackable) up.forEach((v, j) => (lower[j] = v));
       return { d, up, low };
     });
+    // (on a log axis zero is at minus infinity: an edge there runs along the axis' lowest value, which is
+    // the top of the plot when the axis is reversed, not always the bottom)
+    const edgeY = (v: number) => clampY(vAxis.log && !(v > 0) ? base : valAt(v), plot);
     for (const f of fills) {
       ctx.beginPath();
-      f.up.forEach((v, j) => (j ? ctx.lineTo(catAt(j), clampY(valAt(v), plot)) : ctx.moveTo(catAt(j), clampY(valAt(v), plot))));
+      const edge = (vs: number[]) => thinnedEdge(ctx, vs.map((v, j) => [catAt(j), edgeY(v)] as [number, number]));
+      edge(f.up).forEach(([x, y], j) => (j ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
       // (back along the bottom from the series' own last category: a shorter series ends where its values do)
-      for (let j = f.up.length - 1; j >= 0; j--) ctx.lineTo(catAt(j), clampY(stackable ? valAt(f.low[j]) : base, plot));
+      if (stackable) for (const [x, y] of edge(f.low.slice(0, f.up.length)).reverse()) ctx.lineTo(x, y);
+      else for (const j of [f.up.length - 1, 0]) if (j >= 0) ctx.lineTo(catAt(j), clampY(base, plot));
       ctx.closePath();
       ctx.fillStyle = stackable ? f.d.color : withAlpha(f.d.color, 0.75);
       (ctx as CanvasRenderingContext2D).fill();
@@ -982,7 +1097,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       // joined in the rows' order, as Excel's Scatter with Lines joins them (a loop stays a loop);
       // a point with no x leaves a gap
       if (kind === 'scatter') line = pts.map((p) => (Number.isFinite(p[0]) ? p : [NaN, NaN] as [number, number]));
-      polyline(ctx, s.smooth ? smoothPoints(line) : line, plot);
+      polyline(ctx, s.smooth ? smoothPoints(line) : line, plot, dashOf(s.dash).length > 0);
       ctx.setLineDash([]);
     }
   });
@@ -1001,7 +1116,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
         const x = ptX(d, j);
         if (!Number.isFinite(v) || !Number.isFinite(x) || x < plot.x || x > plot.x + plot.w) return;
         ctx.moveTo(x, zeroY);
-        ctx.lineTo(x, clampY(Y(vAxis.frac(v)), plot));
+        ctx.lineTo(x, vAxis.log && !(v > 0) ? zeroY : clampY(Y(vAxis.frac(v)), plot));
       });
       ctx.stroke();
       ctx.setLineDash([]);
@@ -1085,8 +1200,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     if (!f || !s.fit || !d) return;
     const xs = xy ? pairedXs(d) : d.ys.map((_, j) => j + 1);
     const a = least(xs), b = most(xs);
-    for (let k = 0; k <= 40; k++) {
-      const x = a + ((b - a) * k) / 40, y = lift(i, x, fitAt(f, x));
+    for (const x of [...Array.from({ length: 41 }, (_, k) => a + ((b - a) * k) / 40), ...turns(i, a, b)]) {
+      const y = lift(i, x, fitAt(f, x));
       const [px, py] = at(xAxis ? X(xAxis.frac(x)) : catAt(x - 1), y);
       if (Number.isFinite(px) && Number.isFinite(py)) taken.push([px, py]);
     }
@@ -1103,8 +1218,10 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     const n = f.kind === 'linear' && !vAxis.log && !xAxis?.log ? 1 : 80;
     // (on a log x axis the samples are evenly spread along the axis, so the curve is as smooth at the left as at the right)
     const along = !!xAxis?.log && a > 0 && b > 0;
-    for (let k = 0; k <= n; k++) {
-      const x = along ? a * Math.pow(b / a, k / n) : a + ((b - a) * k) / n, y = lift(i, x, fitAt(f, x));
+    const steps = Array.from({ length: n + 1 }, (_, k) => (along ? a * Math.pow(b / a, k / n) : a + ((b - a) * k) / n));
+    const more = turns(i, a, b);
+    for (const x of more.length ? [...new Set([...steps, ...more])].sort((p, q) => p - q) : steps) {
+      const y = lift(i, x, fitAt(f, x));
       pts.push(Number.isFinite(y) && (!vAxis.log || y > 0) ? at(toX(x), y) : [NaN, NaN]);
     }
     const color = s.fit.color ?? d.color;
@@ -1114,7 +1231,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     ctx.setLineDash([]);
     // a chemistry fit's equation comes with what it works out (k, Ea, ΔH‡…)
     // (the equation's powers are raised whole, e^{0.5x}; what it works out and R² are plain text)
-    const lines = [...(s.fit.showEq ? [fitMarkup(fitEquation(f)), ...fitResults(f)] : []), s.fit.showR2 ? r2Text(f) : ''].filter(Boolean);
+    const lines = [...(s.fit.showEq ? [fitMarkup(fitEquation(f)), ...fitResults(f, undefined, fitEnergyUnit(s.fit.energy))] : []), s.fit.showR2 ? r2Text(f) : ''].filter(Boolean);
     if (!lines.length) return;
     const lfs = fs * 0.95;
     const lineOpt = (k: number, more: Partial<TextOpts> = {}) => opt(lfs, { ...more, plain: !(s.fit!.showEq && k === 0) });
@@ -1192,7 +1309,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     if (xAxis) for (const t of xAxis.ticks) text(ctx, xAxis.label(t), X(xAxis.frac(t)), plot.y + plot.h + tickFs * 1.2, { ...tick, align: 'center' });
     else {
       // (a label is centered on its category and cut short where it would run off the chart's side)
-      const widest = cats.slice(0, ncat).reduce((m, c) => Math.max(m, measure(ctx, c, tick)), 1);
+      const widest = widestOf(ctx, cats.slice(0, ncat), tick, 1);
       labelCats(ctx, cats.slice(0, ncat), catAt, band, widest + 8, (l, p) => text(ctx, fitText(ctx, l, Math.max(10, 2 * Math.min(p, w - p) - 4), tick), p, plot.y + plot.h + tickFs * 1.2, { ...tick, align: 'center' }));
       // (each cut to the chart's width and kept inside its edges: a long group label centered over a category near the
       // side ran off it; the next label is thinned from the place this one is drawn at, not the one it was centered on)
@@ -1302,7 +1419,7 @@ function drawRadar(ctx: Ctx, chart: Chart, data: SeriesData[], area: Box, opt: (
   if (lo === Infinity) { lo = 0; hi = 1; }
   const a = numAxis(lo, hi, { ...chart.y, log: false }, 'auto', 5);
   const cats = (data[0] ? catTexts(data[0]) : []).slice(0, n);
-  const labelW = cats.reduce((m, c) => Math.max(m, measure(ctx, c, opt(tickFs, { plain: true }))), 0);
+  const labelW = widestOf(ctx, cats, opt(tickFs, { plain: true }));
   const cx = area.x + area.w / 2, cy = area.y + area.h / 2;
   const R = Math.max(10, Math.min(area.w / 2 - Math.min(labelW, area.w * 0.25) - 8, area.h / 2 - tickFs * 1.6));
   const ang = (j: number) => -Math.PI / 2 + (2 * Math.PI * j) / n;

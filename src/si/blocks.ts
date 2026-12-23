@@ -10,10 +10,10 @@
 // generated text exactly as typed.
 
 import { CITE, parseMarkup, type Paragraph, type Run } from './markup';
-import { eeWithUnit, fieldDef, hrmsAdduct, hrmsFormulaStyle, partText, percentText, reportNucleus, type FieldDef } from './fields';
+import { eeWithUnit, fieldDef, hrmsAdduct, hrmsFormulaStyle, hrmsLineFormat, partText, percentText, reportNucleus, type FieldDef } from './fields';
 import { fieldKeys, fieldsOf, valuesOf, printedName, type Json, type SiCompound, type SiProject } from './project';
-import { hrmsCalc, hrmsSpecies, hrmsTolerance, monoisotopic, outOfTolerance, parseNumber, printedIonLabel } from './checks';
-import { ChemError, parseAdduct, type MolFacts } from './chem';
+import { hrmsCalc, hrmsSpecies, hrmsTolerance, monoisotopic, outOfTolerance, parseNumber, ppmText, printedIonLabel } from './checks';
+import { ChemError, parseAdduct, ppmError, type MolFacts } from './chem';
 import { nameRuns } from './chem-names';
 import { R, but, chargeRuns, formatChemistry, formatNmr, formulaRuns, ionFormulaRuns, plain, type Leave } from './format';
 import { DEFAULT_GP_SENTENCE, autoValues, fillSentence, purificationSentence, usesPurification } from './procedures';
@@ -153,7 +153,7 @@ export function nmrSentence(report: Json, o: BlockOptions, src?: { text: string;
   return src ? tag(endSentence(runs), src.field) : endSentence(runs);
 }
 
-/** "HRMS (ESI) m/z: [M+Na]⁺ calcd for C₈H₁₀NaO 145.0624; found 145.0625." */
+/** "HRMS (ESI) m/z: [M+Na]⁺ calcd for C₈H₁₀NaO 145.0624; found 145.0625.", or laid out as Project Settings ▸ Output ▸ HRMS line says (fields.ts HRMS_LINE_FORMATS). */
 export function hrmsSentence(p: SiProject, c: SiCompound, facts: MolFacts | null): Run[] {
   const value = valueOf(c, 'hrms');
   const foundText = partText(value.found);
@@ -163,7 +163,9 @@ export function hrmsSentence(p: SiProject, c: SiCompound, facts: MolFacts | null
   // (the label printed may differ from the adduct, e.g. [M−Br]⁺ for a salt: SI Assistant SPEC §13f.3)
   const label = printedIonLabel(p.settings, facts, value);
   const at = (part: string): string => compoundSrc(c.id, 'hrms', part);
-  let runs = [R('HRMS', { bold: true }), ...(ion ? [R(' ('), R(ion, { src: at('ionization') }), R(')')] : []), R(' '), R('m/z', { italic: true }), R(': '), ...chargeRuns(label)];
+  const format = hrmsLineFormat(p.settings);
+  const head = [R('HRMS', { bold: true }), ...(ion ? [R(' ('), R(ion, { src: at('ionization') }), R(')')] : []), R(' '), R('m/z', { italic: true }), R(': ')];
+  let runs = [...head, ...chargeRuns(label)];
   let result = null;
   try {
     const sp = hrmsSpecies(facts, value);
@@ -174,15 +176,20 @@ export function hrmsSentence(p: SiProject, c: SiCompound, facts: MolFacts | null
   if (result) {
     const peak = result.matched && !outOfTolerance(result) ? result.matched : monoisotopic(result);
     // (C12H12N, C12H12N⁺ or [C12H12N]⁺, as Project Settings ▸ Output ▸ HRMS formula says)
-    runs = [...runs, R(' calcd for '), ...ionFormulaRuns(peak.formula, parseAdduct(result.adduct), hrmsFormulaStyle(p.settings)), R(` ${peak.mz.toFixed(4)}`)];
+    const formula = ionFormulaRuns(peak.formula, parseAdduct(result.adduct), hrmsFormulaStyle(p.settings)), mz = peak.mz.toFixed(4);
+    if (format === 'formula-first') runs = [...head, R('calcd for '), ...formula, R(' '), ...chargeRuns(label), R(` ${mz}`)];
+    else if (format === 'ion-last') runs = [...head, R('calcd for '), ...formula, R(` ${mz} `), ...chargeRuns(label)];
+    else runs = [...runs, R(' calcd for '), ...formula, R(` ${mz}`)];
     if (found !== null) runs.push(R('; found '), R(found.toFixed(4), { src: at('found') }));
+    // (from the two masses as printed, so a reader who works it out gets the same)
+    if (found !== null && format === 'with-error') runs.push(R(` (${ppmText(ppmError(Number(found.toFixed(4)), Number(mz)))})`));
   } else if (found !== null) runs.push(R(' found '), R(found.toFixed(4), { src: at('found') }));
   else return [];
   return tag(endSentence(runs), compoundSrc(c.id, 'hrms'));
 }
 
 // (one digit at a time inside the repeat: "\d+" there let a long run of digits split many ways, which is slow on a bad piece)
-const FORMULA_PIECE = /^(\d+(?:\.\d+)?)?((?:\[\d+[A-Z][a-z]?\]|[A-Z][a-z]?|\d)+)$/;
+const FORMULA_PIECE = /^(\d+(?:\.\d+)?)?((?:\[\d+[A-Z][a-z]?\]|[A-Z][a-z]?)(?:\[\d+[A-Z][a-z]?\]|[A-Z][a-z]?|\d)*)$/;
 
 /** A typed formula, maybe a solvate ("C12H15NO·0.25H2O"): only atom counts subscripted; anything else as typed. */
 export function typedFormulaRuns(t: string): Run[] {
@@ -190,6 +197,8 @@ export function typedFormulaRuns(t: string): Run[] {
   const out: Run[] = [];
   for (let i = 0; i < pieces.length; i++) {
     if (i % 2) { out.push(R(pieces[i])); continue; }
+    // (a number alone, "H1·3", is no formula: that piece is as typed)
+    if (/^\d+(?:\.\d+)?$/.test(pieces[i])) { out.push(R(pieces[i])); continue; }
     const m = FORMULA_PIECE.exec(pieces[i]);
     if (!m) return [R(t.trim())];
     if (m[1]) out.push(R(m[1]));

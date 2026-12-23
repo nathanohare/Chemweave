@@ -1,11 +1,11 @@
-// View > Notes Page: every slide on its own page with its speaker notes under it, as the pages
-// print (the Notes Master's way up, picture size and type, and the header and footer from
+// View > Notes Page: every slide on its own page with its speaker notes under it, as plain text, laid out as the
+// first page of each prints (the Notes Master's way up, picture size and type, and the header and footer from
 // Header & Footer > Notes and Handouts). Type in a page's notes; click a slide's picture to
 // go back to Normal view on it. Notes Master and Handout Master are small windows of settings.
 
 import type { Deck, Master, NotesHF } from '../deck/deck';
-import { defaultNotesHF, DATE_FORMATS } from '../deck/deck';
-import { HANDOUT_COUNTS, defaultHandout, notesLayout, pageTexts, type Box, type HandoutSetup, type NotesPageSetup } from '../deck/notes-pages';
+import { firstSlideNumber, defaultNotesHF, DATE_FORMATS } from '../deck/deck';
+import { HANDOUT_COUNTS, handoutSetup, notesLayout, pageTexts, type Box, type HandoutSetup, type NotesPageSetup } from '../deck/notes-pages';
 import { paintSlide } from '../deck/slide-view';
 import { paintFewAtATime, repaintWhenPictures } from '../render/images';
 import { labelledPaint, repaintWhenLabels, type LabelledPaint } from './labelled-paint';
@@ -74,7 +74,8 @@ export class NotesPageView {
       page.style.width = `${W}px`;
       page.style.height = `${L.page.h * k}px`;
       if (i === d.index) page.classList.add('np-current');
-      const t = pageTexts(m.notesHF, i + 1);
+      const n = i + firstSlideNumber(d.settings);
+      const t = pageTexts(m.notesHF, n);
       for (const [key, align] of [['header', 'left'], ['date', 'right'], ['footer', 'left'], ['number', 'right']] as const) {
         if (!t[key]) continue;
         const span = document.createElement('div');
@@ -87,7 +88,7 @@ export class NotesPageView {
       }
       const canvas = document.createElement('canvas');
       canvas.className = 'np-slide';
-      canvas.title = `Slide ${i + 1}: click to edit it`;
+      canvas.title = `Slide ${n}: click to edit it`;
       at(canvas, L.slide);
       todo.push(labelledPaint(() => d.slides[i] && d.docOf(i), () => paintSlide(canvas, L.slide.w * k, L.slide.h * k, window.devicePixelRatio || 1, d.page(i), d.docOf(i))));
       canvas.addEventListener('click', () => this.hooks.open(i));
@@ -95,7 +96,7 @@ export class NotesPageView {
       ta.className = 'np-notes';
       ta.value = s.notes;
       ta.placeholder = 'Click to add notes';
-      ta.setAttribute('aria-label', `Notes for slide ${i + 1}`);
+      ta.setAttribute('aria-label', `Notes for slide ${n}`);
       ta.style.fontFamily = `"${font}", sans-serif`;
       ta.style.fontSize = `${size}px`;
       at(ta, L.notes);
@@ -130,7 +131,7 @@ export class NotesPageView {
       ta.addEventListener('blur', typed);
       const label = document.createElement('div');
       label.className = 'np-label';
-      label.textContent = `Slide ${i + 1}`;
+      label.textContent = `Slide ${n}`;
       page.append(canvas, ta);
       this.el.append(label, page);
     });
@@ -227,7 +228,7 @@ export async function editNotesMaster(m: Master): Promise<Master | null> {
 
 /** View > Handout Master: slides to a page, the page's way up, frames, and the header and footer. */
 export async function editHandoutMaster(m: Master): Promise<Master | null> {
-  const s: HandoutSetup = m.handout ?? defaultHandout();
+  const s: HandoutSetup = handoutSetup(m.handout);
   const hf = m.notesHF ?? defaultNotesHF();
   const v = await ask('Handout Master', [
     { name: 'per', label: 'Slides per page', value: String(s.perPage), options: HANDOUT_COUNTS.map((n) => ({ value: String(n), label: n === 3 ? '3 (with lines for notes)' : String(n) })) },

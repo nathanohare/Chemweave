@@ -5,6 +5,7 @@
 // read again. It is kept on this computer only (in the app's data folder), never in a shared one.
 
 import { PASSWORD_NOTE } from '../io/ooxml';
+import type { PolymerForm, PolymerSmiles } from '../chem/polymer-smiles';
 import type { Found, Spot } from './structures';
 import { ENGINE_BROKE, ENGINE_SKIPPED } from '../chem/client';
 import { addQueryCounts, type QueryCounts } from '../io/chem-formats';
@@ -16,6 +17,10 @@ export interface IndexedStructure {
   label?: string;
   /** Null when the chemistry engine couldn't read it (a valence it doesn't allow). */
   smiles: string | null;
+  /** A polymer's repeat unit, *CC* (polymer-smiles.ts): searched in place of its SMILES, which has one unit with its ends. */
+  unit?: string;
+  /** That unit and its end groups, apart: what a search for a structure inside it reads. */
+  parts?: string;
 }
 
 export interface IndexedFile {
@@ -41,9 +46,10 @@ export interface IndexedFile {
  * password is told by the password and no longer indexed as empty (one an earlier build indexed as
  * having no structures is read again), 8 since a structure the chemistry engine gave no answer for
  * is asked again (an earlier build kept it as one that can't be read) and a slide's compound numbers
- * are found at the slide's own scale.
+ * are found at the slide's own scale, 9 since a polymer is kept as one, with its repeat unit (an
+ * earlier build kept CH3-[CH2CH2]n-CH3 as butane), 10 since a figure flipped in a document is read as it is shown.
  */
-export const INDEX_VERSION = 8;
+export const INDEX_VERSION = 10;
 
 /**
  * The files a search couldn't read, for its status line: each name, with "has a password" for a
@@ -101,15 +107,15 @@ export function freshEntry(ix: FileIndex, f: { path: string; size: number; modif
 }
 
 /** What the index keeps for the structures found in a file, given their SMILES. */
-export function indexEntry(f: { size: number; modified: number }, found: Found[], smiles: EngineSmiles[], now = Date.now()): IndexedFile {
+export function indexEntry(f: { size: number; modified: number }, found: Found[], smiles: EngineSmiles[], now = Date.now(), polymers: readonly (PolymerSmiles | null | undefined)[] = []): IndexedFile {
   return {
     size: f.size, modified: f.modified, read: now,
-    structures: found.map((s, i) => ({ spot: s.spot, atoms: s.atoms.slice(0, MAX_ATOMS), ...(s.label ? { label: s.label } : {}), smiles: smiles[i] || null })),
+    structures: found.map((s, i) => ({ spot: s.spot, atoms: s.atoms.slice(0, MAX_ATOMS), ...(s.label ? { label: s.label } : {}), ...(s.polymer ? { smiles: polymers[i]?.smiles ?? null, ...(polymers[i] ? { unit: polymers[i]!.unit, parts: polymers[i]!.parts } : {}) } : { smiles: smiles[i] || null }) })),
   };
 }
 
-/** The engine's SMILES for a structure: null for one it read and refused, undefined for one it gave no answer for (worth asking again), false for one it stopped on. */
-export type EngineSmiles = string | null | undefined | false;
+/** The engine's SMILES for a structure: null for one it read and refused, undefined for one it gave no answer for (worth asking again), false for one it stopped on, 0 for one not asked again since it stopped on it before. */
+export type EngineSmiles = string | null | undefined | false | 0;
 
 /**
  * The chemistry engine's SMILES for molfiles (EngineSmiles). Rejects when it answered none of them.
@@ -120,10 +126,14 @@ export async function engineSmiles(molblocks: string[], analyze: (mols: { molblo
   const { results } = await analyze(molblocks.map((molblock) => ({ molblock, map: [] })));
   return molblocks.map((_, i) => {
     const r = results[i];
-    if (r?.engineFailed && (r.error === ENGINE_BROKE || r.error === ENGINE_SKIPPED)) return false;
+    if (r?.engineFailed && r.error === ENGINE_BROKE) return false;
+    if (r?.engineFailed && r.error === ENGINE_SKIPPED) return 0;
     return !r || r.engineFailed ? undefined : r.error ? null : r.smiles || null;
   });
 }
+
+/** How many of a file's structures, in words: "its only structure", "both of its structures", "3 of its 12 structures". */
+const ofIts = (n: number, all: number): string => (all === 1 ? 'its only structure' : n < all ? `${n} of its ${all} structures` : n === 2 ? 'both of its structures' : `all ${n} of its structures`);
 
 /** A structure found by a search. */
 export interface Hit {
@@ -142,10 +152,14 @@ export interface SearchDeps {
   found(bytes: Uint8Array, path: string, query?: QueryCounts): Promise<Found[]>;
   /** RDKit's SMILES for each molfile (engineSmiles). */
   smiles(molblocks: string[]): Promise<EngineSmiles[]>;
+  /** A polymer's SMILES and repeat unit (polymerSmiles); null when the engine couldn't write it. Without it, polymers aren't found. */
+  polymer?(form: PolymerForm): Promise<PolymerSmiles | null>;
   /** Which of these SMILES contain the query (see substructureMatches). */
   contains(query: string, smiles: string[]): Promise<(boolean | null)[]>;
   /** After each file: how many done, of how many, and the file. */
   progress?(done: number, total: number, path: string): void;
+  /** When the program (and with it the chemistry engine) was started, in ms: what the engine stopped on before that counts apart. */
+  since?: number;
   /** Stop when this says so (Stop pressed, the window closed). */
   stopped?(): boolean;
   /** Each hit as it is found. */
@@ -166,9 +180,10 @@ export interface SearchResult {
 /**
  * Search the files for a structure (`query`: its SMILES, as RDKit writes it). Files that
  * haven't changed since they were last read come from the index; the others are read and
- * put in it.
+ * put in it. `unit`: the repeat unit of a polymer searched for: "contains" then finds the polymers
+ * with the same unit, whatever their ends.
  */
-export async function searchFiles(files: { path: string; size: number; modified: number }[], query: string, mode: SearchMode, ix: FileIndex, deps: SearchDeps): Promise<SearchResult> {
+export async function searchFiles(files: { path: string; size: number; modified: number }[], query: string, mode: SearchMode, ix: FileIndex, deps: SearchDeps, unit?: string): Promise<SearchResult> {
   const out: SearchResult = { hits: [], read: 0, failed: [], stopped: false };
   let done = 0;
   // structures waiting for the 'contains' check: many files' at once, in one call to the engine
@@ -177,7 +192,8 @@ export async function searchFiles(files: { path: string; size: number; modified:
     if (!waiting.length) return;
     const list = waiting;
     waiting = [];
-    const inside = await deps.contains(query, list.map((w) => w.s.smiles!));
+    // (a polymer is searched by its repeat unit and its end groups, each on its own: one unit with its ends would be found for butane)
+    const inside = unit ? list.map((w) => w.s.unit === unit) : await deps.contains(query, list.map((w) => w.s.parts ?? w.s.smiles!));
     list.forEach((w, i) => {
       const exact = w.s.smiles === query;
       // (null: the engine gave no answer for it, so it may hold the query: the file is listed as not searched in full)
@@ -200,16 +216,23 @@ export async function searchFiles(files: { path: string; size: number; modified:
         const q: QueryCounts = {};
         const found = await deps.found(await deps.read(f.path), f.path, q);
         const smiles = found.length ? await deps.smiles(found.map((s) => s.molblock)) : [];
-        entry = indexEntry(f, found, smiles);
+        const polymers = await Promise.all(found.map((s, i) => (s.polymer && smiles[i] ? deps.polymer?.(s.polymer).catch(() => undefined) ?? null : null)));
+        // (the engine gave no answer for one: as for any other structure, so the file is read again)
+        polymers.forEach((p, i) => { if (p === undefined) smiles[i] = undefined; });
+        entry = indexEntry(f, found, smiles, Date.now(), polymers);
         if (Object.keys(q).length) entry.query = q;
         // (the engine stopped on some of them: the others are searched, and the file is listed as not
         // read in full and read again next time)
         const missed = found.filter((_, i) => smiles[i] === undefined).length;
         // (one it stopped on may be read another time, but one it stops on twice in a row does so each
         // time: asked at every search, it would restart the engine at every search)
-        const structures = smiles.filter((s) => s === false).length, was = ix.files[f.path];
-        if (structures) entry.broke = { structures, times: was && was.size === f.size && was.modified === f.modified ? (was.broke?.times ?? 0) + 1 : 1 };
-        if (missed || entry.broke?.times === 1) entry.error = `The chemistry engine gave no answer for ${missed + structures} of its ${found.length} structures.`;
+        // (one kept back was counted already when this file was read since the program started: one stop counts once)
+        const structures = smiles.filter((s) => s === false || s === 0).length;
+        const was = ix.files[f.path], known = was && was.size === f.size && was.modified === f.modified ? was.broke : undefined;
+        const again = smiles.includes(false) || !known || was.read < (deps.since ?? 0);
+        if (structures) entry.broke = { structures, times: (known?.times ?? 0) + (again ? 1 : 0) };
+        else if (missed && known) entry.broke = known;
+        if (missed || entry.broke?.times === 1) entry.error = `The chemistry engine gave no answer for ${ofIts(missed + structures, found.length)}.`;
       } catch (e) {
         entry = { size: f.size, modified: f.modified, read: Date.now(), structures: [], error: e instanceof Error ? e.message : String(e) };
       }
@@ -217,7 +240,7 @@ export async function searchFiles(files: { path: string; size: number; modified:
       out.read++;
     }
     if (entry.error) out.failed.push({ path: f.path, why: entry.error });
-    else if (entry.broke) out.failed.push({ path: f.path, why: `The chemistry engine stops on ${entry.broke.structures} of its ${entry.structures.length} structures.` });
+    else if (entry.broke) out.failed.push({ path: f.path, why: `The chemistry engine stops on ${ofIts(entry.broke.structures, entry.structures.length)}.` });
     if (entry.query) addQueryCounts(out.query ??= {}, entry.query);
     const withSmiles = entry.structures.filter((s) => s.smiles);
     if (mode === 'contains') {

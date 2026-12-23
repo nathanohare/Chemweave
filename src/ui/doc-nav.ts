@@ -20,7 +20,7 @@ export interface DocNavHost {
   goToPara(p: number): void;
   goToHit(hit: NavHit): void;
   /** Change the document (one undo step), the caret at the start of paragraph `para`. */
-  apply(t: DocText, kind: string, para: number): void;
+  apply(t: DocText, kind: string, para: number, moved: (p: number) => number): void;
   /** Promote or demote a heading with everything under it. */
   level(para: number, op: 'promote' | 'demote'): void;
   /** Delete a heading with everything under it. */
@@ -130,11 +130,11 @@ export class DocNav {
     for (const row of this.list.querySelectorAll<HTMLElement>('.nav-item')) row.classList.toggle('nav-here', row.dataset.para === String(here));
   }
 
-  /** A heading's key for folding: its level, its words and which of those it is (the second "Methods" is not the first). */
+  /** A heading's key for folding: its level, its words (not what its fields show, which changes as numbers do) and which of those it is (the second "Methods" is not the first). */
   private foldKeys(heads: NavHeading[]): string[] {
     const seen = new Map<string, number>();
     return heads.map((h) => {
-      const base = `${h.level}|${h.text}`;
+      const base = `${h.level}|${h.words ?? h.text}`;
       const n = seen.get(base) ?? 0;
       seen.set(base, n + 1);
       return `${base}|${n}`;
@@ -264,7 +264,7 @@ export class DocNav {
           to = this.folded.has(key) || !kids ? subtreeEnd(levels, h.para) : heads[i + 1].para;
         }
         const moved = moveHeading(t, from, to);
-        if (moved) this.host.apply(moved.t, 'Move Heading', moved.para);
+        if (moved) this.host.apply(moved.t, 'Move Heading', moved.para, moved.moved);
       });
       this.list.append(row);
     });
@@ -280,7 +280,7 @@ export class DocNav {
       end.classList.remove('nav-drop-before');
       if (from === null) return;
       const moved = moveHeading(t, from, levelsOf(t).length);
-      if (moved) this.host.apply(moved.t, 'Move Heading', moved.para);
+      if (moved) this.host.apply(moved.t, 'Move Heading', moved.para, moved.moved);
     });
     this.list.append(end);
   }

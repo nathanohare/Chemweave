@@ -8,6 +8,36 @@ import { OBJECT_CHAR, fieldTexts, newDocument, styleOf, usedObjects, type DocObj
 
 /** The longest custom mark a note can have (Word takes ten characters at most). */
 export const MAX_NOTE_MARK = 10;
+/** A note's mark cut to the most characters one has here, none of them cut in half. */
+export function shortMark(mark: string): string {
+  let out = '';
+  for (const ch of mark) { if (out.length + ch.length > MAX_NOTE_MARK) break; out += ch; }
+  return out.trim();
+}
+/** Said when a note's mark was cut (shortMark). */
+export const LONG_MARK_NOTE = `Note marks longer than ${MAX_NOTE_MARK} characters were shortened.`;
+
+/** The fonts of signs rather than letters: a character of one is kept at U+F020 to U+F0FF, as Word keeps it. */
+export const SIGN_FONT = /^(wingdings|webdings|marlett|zapf ?dingbats|monotype sorts)/i;
+/** The largest size Word gives text, in points. */
+const MOST_SIZE = 1638;
+/**
+ * The character a SYMBOL field's instruction gives (its code, decimal or 0x hex, in the font after \\f, else `font`, at the size after \\s; the
+ * code is the font's own, or Unicode with \\u), as its font has it (one of the Symbol font by that font's code), or null for any other field.
+ */
+export function symbolSign(inst: string, font: string): { ch: string; font?: string; size?: number; sign: boolean } | null {
+  const m = /^\s*SYMBOL\s+(0x[0-9a-f]+|\d+)(?![0-9a-z])/i.exec(inst);
+  if (!m) return null;
+  let code = Number(m[1]);
+  if (code < 0x20 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return null;
+  const f = /\\f\s*(?:"([^"]*)"|([^\s"\\]+))/i.exec(inst), size = Number(/\\s\s*(\d{1,4})/i.exec(inst)?.[1]);
+  const named = (f?.[1] ?? f?.[2])?.trim() || undefined, used = named ?? font;
+  // (a character of a font of signs can be given from U+F020 too, as Word keeps it)
+  if (code >= 0xf020 && code <= 0xf0ff && (SIGN_FONT.test(used) || rt.isSymbolFont(used))) code -= 0xf000;
+  const sign = SIGN_FONT.test(used) && code <= 0xff;
+  const own = code > 0xff || rt.isSymbolFont(used) || /\\u\b/i.test(inst);
+  return { ch: sign ? String.fromCharCode(0xf000 + code) : own ? String.fromCodePoint(code) : fromCp1252(code), ...(named ? { font: named } : {}), ...(size > 0 ? { size: Math.min(MOST_SIZE, size) } : {}), sign };
+}
 
 /** Style ids for headings by level, and the title (as Word's and ours are). */
 export const headingId = (level: number): string => `Heading${Math.max(1, Math.min(9, Math.round(level)))}`;

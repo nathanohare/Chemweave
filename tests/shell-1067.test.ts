@@ -93,7 +93,7 @@ describe('Print ▸ a page grid past 10,000 pages', () => {
     expect(got.list).toHaveLength(10000);
     expect(got.note).toContain('first 10,000');
     expect(pageGrid.printedPages(grid(2), new Set(), false)).toEqual({ list: [{ c: 0, r: 0 }, { c: 0, r: 1 }, { c: 0, r: 2 }], note: null });
-    expect(main).toMatch(/const \{ list, note: limit \} = printedPages\([\s\S]{0,1500}note: \[limit, missedNote\(missed\)\]/);
+    expect(main).toMatch(/const \{ list, note: limit \} = printedPages\([\s\S]{0,1500}note: \[limit, missedNote\(missed, pic\.missed\)\]/);
   });
   it('says nothing when every page asked for is printed', () => {
     expect(pageGrid.printLimitNote(grid(9999), new Set(), false)).toBeNull();
@@ -127,6 +127,7 @@ describe('What a drawn SMILES leaves out', () => {
       new Function(...Object.keys(deps), `${ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText}; return ${name};`)(...Object.values(deps)) as T;
     const doc = new Doc(), flashes: string[] = [];
     const pasteReaction = run<(t: string, c: { x: number; y: number }) => Promise<boolean>>('pasteReaction', fn('async function pasteReaction('), {
+      askStereoGroups: async () => 'renumber',
       ...reactionIo, ...chemFormats, atomsBox, pastedReactionNote, doc, sameDrawing: () => ({ left: () => false }),
       chem: { ready: true, smilesToMol: async () => ANY_BOND }, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups,
       flash: (m: string) => flashes.push(m), finishTyping: () => {}, renderer: { useStyle: () => {} },

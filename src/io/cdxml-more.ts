@@ -13,6 +13,7 @@
 import type { Arrow, Atom, Bond, Caption, Frame, MadeLabel, Pin, Shape, StereoLabel, TextRun } from '../model';
 import { takesAction } from '../model';
 import { chemDrawSafeText } from '../richtext';
+import { colorChannels } from '../render/css-color';
 
 /** The tag's name. */
 export const MORE_TAG = 'Chem Illustrator settings';
@@ -95,7 +96,9 @@ export function atomMoreIn(a: Atom, v: Record<string, unknown>, seen: string | n
   const l = v.label as Record<string, unknown> | undefined;
   if (l && typeof l === 'object' && seen !== null && l.seen === seen) {
     if (typeof l.marks === 'string') a.labelMarks = l.marks;
-    if (num(l.z) && Number.isInteger(l.z) && l.z > 0 && l.z <= 118) a.z = l.z;
+    // (not a hydrogen for an element with a mass number no hydrogen has: the 119 an older version kept on the hydrogen of H3Sn is
+    // the tin's, which the file gives as the node's element)
+    if (num(l.z) && Number.isInteger(l.z) && l.z > 0 && l.z <= 118 && !(l.z === 1 && a.isotope > 3 && a.z !== 1 && a.z !== 6)) a.z = l.z;
     if (typeof l.supDigits === 'boolean') a.supDigits = l.supDigits;
     // (not when ChemDraw was told which way it runs: LabelDisplay wins)
     if ((l.just === 'left' || l.just === 'right') && !a.fixedDir) a.just = l.just;
@@ -357,15 +360,15 @@ const NAMED: Record<string, string> = {
   darkyellow: '#808000', olive: '#808000', gray: '#808080', grey: '#808080', darkgray: '#808080', lightgray: '#c0c0c0', silver: '#c0c0c0', black: '#000000', white: '#ffffff',
 };
 
-/** A colour as #rrggbb (from #rgb, #rrggbbaa, rgb(…) or a common name), or null when it isn't one. */
+/**
+ * A highlight's colour as #rrggbb, or null when it isn't one or is fully see-through (no highlight):
+ * Word's names first (its green is not CSS's), then as CSS reads one (css-color.ts colorChannels).
+ */
 function hexColour(c: string): string | null {
   const t = c.trim().toLowerCase();
-  if (/^#[0-9a-f]{6}$/.test(t)) return t;
-  if (/^#[0-9a-f]{8}$/.test(t)) return t.slice(0, 7);
-  if (/^#[0-9a-f]{3}$/.test(t)) return '#' + [...t.slice(1)].map((x) => x + x).join('');
-  const rgb = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,[^)]*)?\)$/.exec(t);
-  if (rgb) return '#' + rgb.slice(1, 4).map((x) => Math.min(255, Number(x)).toString(16).padStart(2, '0')).join('');
-  return NAMED[t] ?? null;
+  if (Object.hasOwn(NAMED, t)) return NAMED[t];
+  const k = colorChannels(t);
+  return k && k[3] > 0 ? '#' + k.slice(0, 3).map((x) => Math.round(x).toString(16).padStart(2, '0')).join('') : null;
 }
 
 /** The runs with the marks (runMarks) put back, split where a mark starts or ends; marks past the text's end are left out. */
@@ -429,6 +432,7 @@ export function shapeMore(s: Shape, ref: RefOut): Record<string, unknown> | null
   const v: Record<string, unknown> = {};
   if (s.name !== undefined) v.name = s.name;
   if (s.hidden) v.hidden = true;
+  if (s.ignoreWarnings) v.ignoreWarnings = true;
   // (a see-through outline: ChemDraw draws it solid)
   if (s.lineTransparency) v.lineTransparency = s.lineTransparency;
   // (what a click on a plain box or oval does in the slide show: a design shape's is in its own tag)
@@ -447,6 +451,7 @@ export function shapeMore(s: Shape, ref: RefOut): Record<string, unknown> | null
 export function shapeMoreIn(s: Shape, v: Record<string, unknown>, ref: RefIn): void {
   if (typeof v.name === 'string') s.name = v.name;
   if (v.hidden === true) s.hidden = true;
+  if (v.ignoreWarnings === true) s.ignoreWarnings = true;
   if (typeof v.lineTransparency === 'number' && v.lineTransparency > 0 && v.lineTransparency <= 1) s.lineTransparency = v.lineTransparency;
   const h = v.holder as { runs?: unknown } | undefined;
   if (h && typeof h === 'object') s.holder = runsOk(h.runs) ? { runs: h.runs } : {};

@@ -2,6 +2,8 @@
 // (1 in = 72 pt = 25.4 mm = 96 px; 1 px = 0.75 pt),
 // shared across the Energy Diagram, Diagram, TLC Plate, Gel, and Smart Scheme controls.
 
+import { lengthUnit } from './length-unit';
+
 export type SizeUnit = 'in' | 'mm' | 'pt' | 'px';
 
 const PT_PER_IN = 72;
@@ -9,13 +11,14 @@ const MM_PER_IN = 25.4;
 const PX_PER_IN = 96;
 const STORAGE_KEY = 'chemweave.diagramSizeUnit';
 
-let memUnit: SizeUnit = 'in';
+/** As last picked in one of these windows (none yet: the unit of Settings ▸ Canvas Page and Navigation). */
+let memUnit: SizeUnit | null = null;
 
 function isSizeUnit(v: string | null | undefined): v is SizeUnit {
   return v === 'in' || v === 'mm' || v === 'pt' || v === 'px';
 }
 
-/** Preferred physical unit remembered across diagram dialogs (defaults to inches). */
+/** Preferred physical unit remembered across diagram dialogs (until one is picked, inches or millimeters as the Units setting says). */
 export function getSizeUnit(): SizeUnit {
   try {
     const stored = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
@@ -26,7 +29,7 @@ export function getSizeUnit(): SizeUnit {
   } catch {
     // localStorage may be unavailable in restricted contexts
   }
-  return memUnit;
+  return memUnit ?? (lengthUnit() === 'cm' ? 'mm' : 'in');
 }
 
 /** Save the preferred physical unit in module state and localStorage. */
@@ -54,6 +57,9 @@ export function unitToPt(val: number, unit: SizeUnit): number {
   if (unit === 'px') return (val * PT_PER_IN) / PX_PER_IN;
   return val;
 }
+
+/** The longest side of a page or figure typed in a window: 200 inches, the most a PDF page has (ISO 32000-1, Annex C). */
+export const MAX_SIDE_PT = 14400;
 
 /** Format a point dimension cleanly for display in `unit`. */
 export function formatSizeVal(pt: number, unit: SizeUnit): string {
@@ -135,14 +141,20 @@ export function bindSizeInputs(
 
   wInput.addEventListener('input', () => {
     const v = parsePositive(wInput.value);
-    if (v !== null) wPt = Math.max(minPt.w, unitToPt(v, unit));
+    if (v !== null) wPt = Math.min(MAX_SIDE_PT, Math.max(minPt.w, unitToPt(v, unit)));
     onChange();
   });
 
   hInput.addEventListener('input', () => {
     const v = parsePositive(hInput.value);
-    if (v !== null) hPt = Math.max(minPt.h, unitToPt(v, unit));
+    if (v !== null) hPt = Math.min(MAX_SIDE_PT, Math.max(minPt.h, unitToPt(v, unit)));
     onChange();
+  });
+
+  // (a size out of range, or what is no size, is shown as the one used, once it is typed)
+  for (const [el, least] of [[wInput, minPt.w], [hInput, minPt.h]] as const) el.addEventListener('change', () => {
+    const v = parsePositive(el.value), pt = v === null ? null : unitToPt(v, unit);
+    if (pt === null || pt > MAX_SIDE_PT || pt < least) el.value = formatSizeVal(el === wInput ? wPt : hPt, unit);
   });
 
   return {

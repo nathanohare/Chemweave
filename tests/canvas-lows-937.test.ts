@@ -253,6 +253,7 @@ describe('Pasting text that only looks like chemistry', () => {
     const text = 'Menu>Edit>Settings';
     expect(reaction.isReactionSmiles(text)).toBe(true);
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }, quiet?: boolean) => Promise<boolean>>(mainBody('async function pasteReaction('), 'pasteReaction', {
+      askStereoGroups: async () => 'renumber', reactionFileGroups: reaction.reactionFileGroups,
       isRxn: reaction.isRxn, parseRxn: reaction.parseRxn, splitReactionSmiles: reaction.splitReactionSmiles, readMolfile: chemFormats.readMolfile,
       countQueries: chemFormats.countQueries, queryNotes: chemFormats.queryNotes, addMolfile: chemFormats.addMolfile, doc,
       chem: { smilesToMol: async () => null }, sameDrawing: () => ({ left: () => false }), flash: (m: string) => flashes.push(m),
@@ -271,6 +272,7 @@ describe('Pasting text that only looks like chemistry', () => {
     const flashes: string[] = [];
     const doc = new Doc();
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }, quiet?: boolean) => Promise<boolean>>(mainBody('async function pasteReaction('), 'pasteReaction', {
+      askStereoGroups: async () => 'renumber', reactionFileGroups: reaction.reactionFileGroups,
       isRxn: reaction.isRxn, parseRxn: reaction.parseRxn, splitReactionSmiles: reaction.splitReactionSmiles, readMolfile: chemFormats.readMolfile,
       countQueries: chemFormats.countQueries, queryNotes: chemFormats.queryNotes, addMolfile: chemFormats.addMolfile, doc,
       chem: { smilesToMol: async () => { throw new Error('The chemistry engine stopped.'); } }, sameDrawing: () => ({ left: () => false }), flash: (m: string) => flashes.push(m),
@@ -381,7 +383,7 @@ describe('Settings that change how labels are drawn', () => {
     const doc = new Doc();
     const axialStyle = { helicity: false };
     let scenes = 0;
-    const showHelicity = runnable<(on: boolean) => void>(mainBody('function showHelicity('), 'showHelicity', { axialStyle, doc, editor: { requestScene: () => { scenes++; } } });
+    const showHelicity = runnable<(on: boolean) => void>(mainBody('function showHelicity('), 'showHelicity', { axialStyle, doc, stylePanel: { refresh: () => {} }, editor: { requestScene: () => { scenes++; } } });
     doc.allDirty = false;
     showHelicity(true);
     expect(axialStyle.helicity).toBe(true);
@@ -418,13 +420,15 @@ describe('Settings that change how labels are drawn', () => {
   }
   /** The names of the app drawingPreferences and applySettings reach that the tests below need nothing from. */
   const PREF_STAND_INS = [
-    'ALKYL_LOOK_CHOICES', 'ARROW_GAP_MAX', 'BOND_END_CHOICES', 'FOCAL_LOOKS', 'LENGTH_UNITS', 'alkylPrefs', 'arrowGap',
-    'arrowGaps', 'arrowRules', 'autoArrowGap', 'axialStyle', 'chiralPrefs', 'labelTips', 'linkLook', 'matchStructure', 'parseAlkylLook', 'resonanceTips',
-    'refreshKeys', 'setFocalDefault', 'setWarnLook', 'showArrowProducts', 'showGroupTips', 'showHelicity',
+    'GROUP_ANSWERS', 'GROUP_CHOICES', 'PASTE_MODES', 'answersStyle', 'cleanAnswers', 'pasteQuestions', 'setFileAnswers',
+    'ALKYL_LOOK_CHOICES', 'ARROW_GAP_MAX', 'STEREO_SIZE_MAX', 'STEREO_SIZE_MIN', 'showStereoLook', 'stereoLook', 'BOND_END_CHOICES', 'FOCAL_LOOKS', 'LENGTH_UNITS', 'alkylPrefs', 'arrowGap',
+    'arrowGaps', 'arrowRules', 'autoArrowGap', 'axialStyle', 'chiralPrefs', 'labelTips', 'linkLook', 'matchStructure', 'nearWarnings', 'parseAlkylLook', 'resonanceTips',
+    'refreshKeys', 'setFocalDefault', 'setNearWarnings', 'setWarnLook', 'showArrowProducts', 'showGroupTips', 'showHelicity',
     'storeSettings', 'straightenLinear'
   ];
   const APPLY_STAND_INS = [
-    'withRenamedTools', 'RENAMED_TOOLS',
+    'pasteQuestions',
+    'withRenamedTools', 'RENAMED_TOOLS', 'setNudge', 'showStereoLook', 'wheelPref',
     'showInk',
     '$', 'addNicknames', 'alkylPrefs', 'applyModeColours', 'applyRibbons', 'applySlidePanes', 'applySplitWidth',
     'arrowGaps', 'arrowRules', 'resonanceTips', 'autoFoldRibbon', 'chemPanes', 'chemText', 'chiralPrefs', 'dark', 'docBoxPrefs', 'docMode',
@@ -433,12 +437,12 @@ describe('Settings that change how labels are drawn', () => {
     'modeStyles', 'ownNicknames', 'ownStyles', 'parseDocPins', 'placeSidePanel', 'placeTabs', 'placeTextBar',
     'placeTitleBar', 'quickBar', 'refreshAlignTips', 'refreshDistributeTips', 'refreshKeys', 'renderRecent', 'ribbonChosen', 'rulerPrefs',
     'setAnalysisPrefs', 'setAppTheme', 'setDensity', 'setFocalDefault', 'setIconLook', 'setIconSet', 'setMenusInFile',
-    'setMotion', 'setNewDocDesign', 'setOneColumnTools', 'setOrient', 'setPageLook', 'setPalettes',
+    'setMotion', 'setNearWarnings', 'setNewDocDesign', 'setOneColumnTools', 'setOrient', 'setPageLook', 'setPalettes',
     'setPreferredStyle', 'setReviewAuthor', 'setRibbonCollapsed', 'setRibbonLook', 'setSchemePrefs', 'setShadows',
     'setShapesInk', 'setToolCells', 'setToolboxScale', 'setTouchMode', 'setTypingPrefs', 'setUiScale', 'setWarnLook',
     'contextBoxes', 'sheetMode', 'showAllRoles', 'showArrowProducts', 'showAssistantMenu', 'showChemPanes', 'showDark', 'showDevTools',
     'showGroupTips', 'showGuides', 'showHelicity', 'showScrollBars', 'showToolTips', 'siPreviewPrefs', 'slideLook',
-    'slidePanes', 'smilesPrefs', 'straightenLinear', 'styleNamed', 'tickAutoSave', 'tickMethylStyle', 'tickToolboxes',
+    'slidePanes', 'sheetPrefs', 'smilesPrefs', 'straightenLinear', 'styleNamed', 'tickAutoSave', 'tickMethylStyle', 'tickToolboxes',
     'toolboxes', 'unitPrefs', 'useOwnTemplates', 'withoutRetired', 'ws'
   ];
   const stand: unknown = new Proxy(function () {}, { get: (_t, k) => (k === Symbol.toPrimitive ? () => '' : k === Symbol.iterator ? () => ({ next: () => ({ done: true }) }) : typeof k === 'symbol' ? undefined : stand), apply: () => stand, set: () => true });
@@ -746,6 +750,7 @@ describe('Copy as RXN keeps AND and OR groups', () => {
     doc.edit('build', () => { doc.addAtom(-200, 0, 6, { enhStereo: { type: 'and', group: 1 } } as never); });
     const said: string[] = [];
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }, quiet?: boolean) => Promise<boolean>>(mainBody('async function pasteReaction('), 'pasteReaction', {
+      askStereoGroups: async () => 'renumber', reactionFileGroups: reaction.reactionFileGroups,
       isRxn: reaction.isRxn, parseRxn: reaction.parseRxn, splitReactionSmiles: reaction.splitReactionSmiles, readMolfile: chemFormats.readMolfile,
       countQueries: chemFormats.countQueries, queryNotes: chemFormats.queryNotes, addMolfile: chemFormats.addMolfile, doc, reactionGroupNames: reaction.reactionGroupNames,
       enhancedGroupsFor: model.enhancedGroupsFor, enhancedGroupsFrom: model.enhancedGroupsFrom, usedStereoGroups: model.usedStereoGroups, rxnWrittenHere: reaction.rxnWrittenHere, chem: { smilesToMol: async () => null }, sameDrawing: () => ({ left: () => false }), flash: (m: string) => said.push(m),

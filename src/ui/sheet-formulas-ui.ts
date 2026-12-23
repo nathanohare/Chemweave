@@ -13,14 +13,15 @@ import { formatValue } from '../sheet/numfmt';
 import { isBlock, type Arg } from '../sheet/args';
 import { Range, sameRange, rangeName, keyOf } from '../sheet/refs';
 import { CATEGORIES, type Category, type FnHelp, functionHelp, searchFunctions, syntaxOf } from '../sheet/fn-help';
+import { nameFormulaAt } from '../sheet/formula';
 import {
-  type DefinedName, nameProblem, findName, resolveName, isBuiltInName, nameTarget, refersTo, renameInFormula, nameFromLabel,
+  type DefinedName, nameProblem, findName, resolveName, isBuiltInName, isRelativeName, nameTarget, refersTo, renameInFormula, nameFromLabel,
 } from '../sheet/names';
 
 export interface FormulasUiHost {
   readonly view: SheetView;
   /** One undoable change to the sheet showing. */
-  edit(label: string, fn: (s: Sheet) => void): void;
+  edit(label: string, fn: (s: Sheet) => void): boolean | void;
   flash(msg: string, ms?: number): void;
 }
 
@@ -370,10 +371,16 @@ export class SheetFormulas {
   nameFor(s: Sheet, r: Range): string | null {
     for (const n of this.shownNames()) {
       if (n.sheet && n.sheet !== s) continue;
-      const t = nameTarget(n.formula);
+      const t = isRelativeName(n) ? null : nameTarget(n.formula);
       if (t && t.sheet?.toLowerCase() === s.name.toLowerCase() && sameRange(t.range, r)) return n.name;
     }
     return null;
+  }
+
+  /** What a name refers to as the active cell reads it, as Excel's Name Manager shows it. */
+  private shownFormula(n: DefinedName): string {
+    const { r, c } = this.view.sel.active;
+    return isRelativeName(n) ? nameFormulaAt(n.formula, r, c) : n.formula;
   }
 
   /** The name box: go to a name's cells. False when the text isn't a name of cells. */
@@ -398,8 +405,8 @@ export class SheetFormulas {
       v.focus();
       return true;
     }
-    const t = nameTarget(n.formula);
-    if (!t) { this.host.flash(`${n.name} is ${n.formula}, not a block of cells.`); return true; }
+    const t = nameTarget(this.shownFormula(n));
+    if (!t) { this.host.flash(`${n.name} is ${this.shownFormula(n)}, not a block of cells.`); return true; }
     const i = t.sheet ? wb.sheets.findIndex((sh) => sh.name.toLowerCase() === t.sheet!.toLowerCase()) : wb.sheets.indexOf(v.sheet);
     if (i < 0) { this.host.flash(`${n.name} refers to a sheet that isn't there (${n.formula}).`); return true; }
     v.goSheet(i);
@@ -433,7 +440,15 @@ export class SheetFormulas {
       wb.setNames(next);
       // only the formulas that mean this name: a workbook name and a sheet's own name of the same
       // spelling are two names, and a formula follows the one it resolves to
-      for (const { from, to, was } of renames) wb.rewriteAllFormulas((f, home) => (resolveName(before, from, wb.sheetNamed(home)) === was ? renameInFormula(f, from, to, /^=?\s*LAMBDA\s*\(/i.test(was.formula)) : f));
+      for (const { from, to, was } of renames) {
+        // (which name a sheet's formulas mean, found once for the sheet)
+        const means = new Map<string, boolean>(), calls = /^=?\s*LAMBDA\s*\(/i.test(was.formula);
+        wb.rewriteAllFormulas((f, home) => {
+          let mine = means.get(home);
+          if (mine === undefined) means.set(home, (mine = resolveName(before, from, wb.sheetNamed(home)) === was));
+          return mine ? renameInFormula(f, from, to, calls) : f;
+        });
+      }
     }, v.place());
     v.refresh();
   }
@@ -459,9 +474,9 @@ export class SheetFormulas {
       comment.style.fontFamily = 'inherit';
       const refers = el('input');
       refers.spellcheck = false;
-      refers.value = was?.formula ?? preset?.formula ?? refersTo(v.sheet!.name, v.sel.range);
+      refers.value = (was && this.shownFormula(was)) ?? preset?.formula ?? refersTo(v.sheet!.name, v.sel.range);
       const refersRow = row('Refers to', refers);
-      addInfo(refersRow.querySelector('span'), 'Cells (=Sheet1!$B$2:$B$20), a number (=0.082057), or a formula, including a LAMBDA (=LAMBDA(mass, mw, mass/mw)) to call it like a function.');
+      addInfo(refersRow.querySelector('span'), 'Cells (=Sheet1!$B$2:$B$20), a number (=0.082057), or a formula, including a LAMBDA (=LAMBDA(mass, mw, mass/mw)) to call it like a function. $ keeps the same cells in every formula. Without $, the cells depend on the cell using the name, counted from the active cell, as in Excel.');
       const problem = el('p', 'dv-problem');
       problem.hidden = true;
       form.append(row('Name', name), row('Scope', scope), row('Comment', comment), refersRow, problem);
@@ -491,6 +506,9 @@ export class SheetFormulas {
         if (!f.startsWith('=')) f = '=' + f;
         const p = wb.formulaProblem(f);
         if (p) return fail(`"Refers to" can't be read: ${p}`);
+        // (kept as cell A1 reads it: what was typed is what the active cell reads)
+        const at = v.sel.active;
+        if (isRelativeName({ name: nm, formula: f })) f = nameFormulaAt(f, -at.r, -at.c);
         const next: DefinedName = { name: nm, formula: f, ...(sheet ? { sheet } : {}), ...(comment.value.trim() ? { comment: comment.value.trim() } : {}), ...(was?.hidden ? { hidden: true } : {}) };
         const list = was ? wb.names.map((n) => (n === was ? next : n)) : [...wb.names, next];
         const renames = was && was.name !== nm ? [{ from: was.name, to: nm, was }] : [];
@@ -510,6 +528,7 @@ export class SheetFormulas {
     const s = v.sheet;
     if (!s || !v.wb) return;
     v.commitEdit();
+    if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
     const R = v.sel.range;
     const above = R.r1 > 0 ? s.shownText(R.r1 - 1, R.c1) : '';
     const top = R.r2 > R.r1 ? s.shownText(R.r1, R.c1) : '';
@@ -524,6 +543,7 @@ export class SheetFormulas {
     const wb = v.wb;
     if (!wb) return;
     v.commitEdit();
+    if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
     const d = el('dialog', 'ask nm-dialog');
     const form = el('form');
     form.method = 'dialog';
@@ -556,16 +576,17 @@ export class SheetFormulas {
     const render = () => {
       body.replaceChildren();
       const q = filter.value.trim().toLowerCase();
-      const list = this.shownNames().filter((n) => !q || n.name.toLowerCase().includes(q) || n.formula.toLowerCase().includes(q));
+      const list = this.shownNames().filter((n) => !q || n.name.toLowerCase().includes(q) || this.shownFormula(n).toLowerCase().includes(q));
       list.sort((a, b) => a.name.localeCompare(b.name) || (a.sheet?.name ?? '').localeCompare(b.sheet?.name ?? ''));
       if (!list.includes(picked!)) picked = null;
       for (const n of list) {
         const tr = el('tr');
         const home = n.sheet ?? v.sheet!;
+        const shown = this.shownFormula(n);
         let val = '';
-        try { val = previewText(wb.formulaArg(home, n.formula, 0, 0)); } catch { val = ''; }
+        try { val = previewText(wb.formulaArg(home, shown, v.sel.active.r, v.sel.active.c)); } catch { val = ''; }
         if (/^=\s*LAMBDA\(/i.test(n.formula)) val = '(a function)';
-        for (const t of [n.name, val, n.formula, n.sheet?.name ?? 'Workbook', n.comment ?? '']) tr.append(el('td', undefined, t));
+        for (const t of [n.name, val, shown, n.sheet?.name ?? 'Workbook', n.comment ?? '']) tr.append(el('td', undefined, t));
         tr.tabIndex = 0;
         tr.setAttribute('aria-selected', String(n === picked));
         tr.addEventListener('click', () => { picked = n; render(); });
@@ -629,6 +650,7 @@ export class SheetFormulas {
     const wb = v.wb;
     if (!s || !wb) return;
     v.commitEdit();
+    if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
     const R = v.sel.range;
     if (R.r1 === R.r2 && R.c1 === R.c2) { this.host.flash('Select the headings and the cells under them (or beside them) first.'); return; }
     const d = el('dialog', 'ask');

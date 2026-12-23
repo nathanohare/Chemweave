@@ -24,28 +24,31 @@ import { isGenericLabel } from '../chem/labels';
 import { carbonCharge } from './carbon-charge';
 export { carbonCharge };
 import { besidePath, pathPoints } from '../arrow-path';
-import { bracketPath, drawnLines, isCurved, shaftOffset, shapeOrder, elbowRoute, isElbow, boxOf, boxShadow, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, type PathStep } from '../objects';
-import { atomStereoText, bondStereoText, shownDescriptor, axialStyle, StereoPlacer, PlacedLabel } from '../chem/stereo';
+import { bracketPath, drawnLines, isCurved, shaftOffset, waveRoom, shapeOrder, elbowRoute, isElbow, boxOf, boxShadow, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, turnsIn, type PathStep } from '../objects';
+import { atomStereoText, bondStereoText, axialStyle, stereoText, StereoPlacer, PlacedLabel } from '../chem/stereo';
+import { stereoLook } from '../chem/stereo-look';
 import { arialWidth } from '../text-metrics';
 import { inkCut, labelInk, ownInk, placeInk, roundInk, type Ink } from '../chem/label-ink';
 import { attachBeadSize, attachDiamondSize, attachStarSize, hasAttachDiamond, hDotOver, isMapNumber, mapBox, traceHDot } from './atom-marks';
 import { paintMapBox } from './map-box';
-import { layoutText, FONT_STACK, withStack, PPT_SINGLE, type TextLayout } from '../text/layout';
+import { layoutText, FONT_STACK, withStack, cssFamily, PPT_SINGLE, type TextLayout } from '../text/layout';
 import { drawLayout } from '../text/draw';
 import { geoDef, moveSteps, shapeOutline, shapeTextArea, traceSteps, type GeoStep } from '../design/geo';
 import { inkLine, inkSteps, plainInk } from '../design/ink';
-import { cutCorners, fillInk, fillShade, flatInk, lineClear, patternClear, patternInk, ringShadowGroups, ringShadowSize, shadowLook, shadowPieces, insetPolygon, dotCentres, gradientBands, hatchLines, isDotPattern, patternAngles, patternSpacing, radialBands, shadedPieces, shapePolygons, signedArea } from './fills';
+import { cutCorners, fillInk, fillShade, flatInk, lineClear, patternClear, patternInk, ringShadowGroups, ringShadowSize, shadowLook, shadowPieces, insetPolygon, dotCentres, gradientBands, hatchLines, linearSpan, radialSpan, type GradientBox, isDotPattern, patternAngles, patternSpacing, radialBands, shadedPieces, shapePolygons, signedArea } from './fills';
 import { placeholderRect, isEmptyText } from '../deck/deck';
 import { imageFor } from './images';
 import { hasShapeFx, shapeFx, type ShapeFxPaints } from './shape-fx';
-import { fxCanvas, fxSideFor, fxSrcToShare, hidesPart, shapeDef, traceShape } from './picture-fx';
+import { fxCanvas, fxSideFor, fxSrcToShare, hidesPart, picFillFx, shapeDef, traceShape, type FxPicture } from './picture-fx';
+import type { LeftOutPicture } from './left-out';
 import { layoutTable, drawTable, type TableLayout, type TablePart } from '../table';
-import type { TableData, TextRun } from '../model';
+import type { StereoLabel, TableData, TextRun } from '../model';
 import { repeatLabelPlace } from '../chem/polymer';
-import { paintChartBox, chartPictureNow } from './chart-box-paint';
-import { paintShapeMath } from '../deck/equation';
+import { paintChartBox, chartPictureAs } from './chart-box-paint';
+import { paintShapeMath, shapeMathPicture } from '../deck/equation';
+import { wholeSize } from './crop';
 import { stackItems, usesStacking } from '../editor/stacking';
-import { figureHeld } from '../editor/frames';
+import { figureHeld, atomDrawn } from '../editor/frames';
 import { pushAll } from '../io/min-max';
 
 /** A run of objects of one kind in the drawing order (see editor/stacking.ts). */
@@ -68,7 +71,7 @@ const PROMPTS = { title: 'Click to add title', subtitle: 'Click to add subtitle'
 const HOLDER_HINT: { runs: TextRun[] } = { runs: [{ text: 'Draw the structure here, or select the box and paste', color: '#8a909b' }] };
 
 /** Something that can record a picture instead of drawing it (the vector recorder). */
-interface PictureSink { picture(s: Shape, radius?: number): void; missed?: number }
+interface PictureSink { picture(s: Shape, radius?: number): void; missed?: number; missedAt?: LeftOutPicture[]; items: unknown[]; cutRound(from: number): boolean }
 
 export interface View {
   /** Screen pixels per point. */
@@ -87,7 +90,7 @@ interface AtomCache {
   /** All the label's letters (without the charge), for a bond that starts from a letter further along. */
   allInk: Ink[];
   margin: number;
-  /** The charge shown by the label: which of `boxes` it is, where a bond touches it, and where a bond touching it stops; and for a wide end the sign itself, with the room it keeps to each side and past its end. */
+  /** The charge shown by the label: which of `boxes` it is (−1 for one typed in the label's text, which isn't picked up on its own), where a bond touches it, and where a bond touching it stops; and for a wide end the sign itself, with the room it keeps to each side and past its end. */
   charge?: { index: number; hit: Rect[]; cut: Rect[]; ink: Ink[]; near: number; gap: number };
   /** The font list the label is set in: the drawing's, or the atom's own. */
   stack: string;
@@ -130,7 +133,8 @@ const screenMeasure: TextMeasure = (text, size, font, style) => {
   let w = widthCache.get(key);
   if (w === undefined) {
     mctx ??= (typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(8, 8).getContext('2d') : document.createElement('canvas').getContext('2d'))!;
-    mctx.font = `${style} 100px ${font}`;
+    // (quoted: a name such as Source Sans 3 is no CSS without it, and the font set before would be measured)
+    mctx.font = `${style} 100px ${cssFamily(font)}`;
     w = mctx.measureText(text).width / 100;
     // (kept to a size: typing measures every slice of a line, and these build up over a session)
     if (widthCache.size > 50000) widthCache.clear();
@@ -194,16 +198,10 @@ const patternPaths = new WeakMap<Shape, { kind: unknown; sig: string; path: Path
 const geoFx = new WeakMap<Shape, { width: number; fx: ShapeFxPaints }>();
 
 /** A canvas's own gradient for a fill that shades from one colour to another, over the shape's box (`ink`: each colour as it is to be painted). */
-function shadeGradient(ctx: CanvasRenderingContext2D, { shaded, from, to, radial, angle }: NonNullable<ReturnType<typeof fillShade>>, ink: (c: string) => string, x: number, y: number, w: number, h: number): CanvasGradient {
+function shadeGradient(ctx: CanvasRenderingContext2D, { shaded, from, to, radial, angle }: NonNullable<ReturnType<typeof fillShade>>, ink: (c: string) => string, box: GradientBox): CanvasGradient {
   let g: CanvasGradient;
-  if (radial && shaded) g = ctx.createRadialGradient(x + w * 0.35, y + h * 0.3, 0, x + w / 2, y + h / 2, Math.max(w, h) * 0.6);
-  else if (radial) g = ctx.createRadialGradient(x + w / 2, y + h / 2, 0, x + w / 2, y + h / 2, Math.hypot(w, h) / 2);
-  else {
-    // across the shape at the angle, from edge to edge
-    const a = (angle * Math.PI) / 180, dx = Math.cos(a), dy = Math.sin(a);
-    const half = (Math.abs(dx) * w + Math.abs(dy) * h) / 2, cx = x + w / 2, cy = y + h / 2;
-    g = ctx.createLinearGradient(cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half);
-  }
+  if (radial) { const r = radialSpan(box, shaded); g = ctx.createRadialGradient(r.fx, r.fy, 0, r.cx, r.cy, r.r); }
+  else { const l = linearSpan(box, angle); g = ctx.createLinearGradient(l.x0, l.y0, l.x1, l.y1); }
   g.addColorStop(0, ink(from));
   g.addColorStop(1, ink(to));
   return g;
@@ -211,6 +209,11 @@ function shadeGradient(ctx: CanvasRenderingContext2D, { shaded, from, to, radial
 
 /** The width a design shape's outline is drawn at (0: none). */
 const geoLineWidth = (s: Shape, lw: number): number => s.lineWidth ?? (s.bold ? lw * 2.5 : lw);
+
+/** Tell a recording (vector.ts) whether what follows are the pieces of one gradient or soft edge. */
+function markBands(ctx: CanvasRenderingContext2D, on: boolean): void {
+  if ('band' in ctx) (ctx as { band: boolean }).band = on;
+}
 
 /** Tell a recording (vector.ts) whether what follows is ink, not a background, and get how it was; a real canvas has no use for it. */
 function markInk(ctx: CanvasRenderingContext2D, on: boolean): boolean {
@@ -344,6 +347,8 @@ export class Renderer {
         for (const n of doc.neighbors(id)) doc.dirtyRects.push({ x1: Math.min(a.x, n.x), y1: Math.min(a.y, n.y), x2: Math.max(a.x, n.x), y2: Math.max(a.y, n.y) });
       }
     }
+    // (a bracket's mark comes and goes with the one facing it, which may be far away)
+    if (this.showWarnings && !doc.allDirty) for (const id of this.checks?.bracketsChanged ?? []) { const s = doc.shapes.get(id); if (s) doc.dirtyRects.push(paintedBox(s, doc.style.lineWidth)); }
     if (doc.allDirty || doc.dirtyRects.length > 20000) {
       this.atomCache.clear();
       this.bondCache.clear();
@@ -529,7 +534,8 @@ export class Renderer {
       layout = layoutLabel(spec, labelBonds(doc, a), size, (t, s, l) => measureText(t, s, stack, [l?.italic && 'italic', (weight || l?.bold) && 'bold'].filter(Boolean).join(' ')), a.just);
       if (weight) layout.bold = true;
       const m = margin;
-      labelInk(layout).forEach((r, i) => { if (r && i !== layout!.charge) allInk.push(placeInk(r, a)); });
+      const sign = layout.charge ?? layout.typedCharge;
+      labelInk(layout).forEach((r, i) => { if (r && i !== sign) allInk.push(placeInk(r, a)); });
       for (const r of ownInk(layout, m)) ink.push(placeInk(r, a));
       for (const b of layout.boxes) boxes.push({ x1: a.x + b.x1 - m, y1: a.y + b.y1 - m, x2: a.x + b.x2 + m, y2: a.y + b.y2 + m });
     }
@@ -542,15 +548,16 @@ export class Renderer {
       boxes.push({ x1: a.x - h, y1: a.y - h, x2: a.x + h, y2: a.y + h });
     }
     const c: AtomCache = { layout, boxes, ink, allInk, margin, stack };
-    if (layout?.charge !== undefined) {
+    const shown = layout?.charge ?? layout?.typedCharge;
+    if (layout && shown !== undefined) {
       // a bond is cut short at the charge only where it would touch the sign itself
-      const r = layout.runs[layout.charge];
+      const r = layout.runs[shown];
       const ink = chargeInk(r.text, a.x + r.dx, a.y + r.dy, r.size, (t, s) => measureText(t, s, stack, layout!.bold ? 'bold' : ''));
       const grow = (m: number): Rect[] => ink.map((b) => ({ x1: b.x1 - m, y1: b.y1 - m, x2: b.x2 + m, y2: b.y2 + m }));
       // (the signs are small, so three quarters of the label margin keeps the same look of space)
       const near = doc.style.lineWidth * k / 2 + CHARGE_ROOM * size;
       const gap = Math.max(near, atomMargin(doc.style, a) * 0.75);
-      c.charge = { index: layout.charge, hit: grow(near), cut: grow(gap), ink: ink.map(boxInk), near, gap };
+      c.charge = { index: layout.charge ?? -1, hit: grow(near), cut: grow(gap), ink: ink.map(boxInk), near, gap };
     }
     return c;
   }
@@ -892,21 +899,25 @@ export class Renderer {
 
   /**
    * About how far the longest atom label reaches from its atom (a long condensed label, or a
-   * label on a structure scaled up), so a tile draws the atoms whose labels reach into it.
+   * label on a structure scaled up), or a stereo label with a place and size of its own from its
+   * atom or bond, so a tile draws the atoms whose labels reach into it.
    * Counted from the labels' lengths, generously, once for each change to the drawing.
    */
   private labelReach(doc: Doc): number {
     const got = this.reachOf;
     if (got && got.doc === doc && got.version === doc.stamp && got.size === doc.style.labelSize) return got.reach;
-    let most = 0;
+    let most = 0, stereo = 0;
+    const own = (l: StereoLabel | undefined) => { if (l) stereo = Math.max(stereo, Math.hypot(l.dx, l.dy) + Math.max(3, l.text.length) * l.size); };
+    for (const b of doc.bonds.values()) own(b.stereoLabel);
     for (const a of doc.atoms.values()) {
+      own(a.stereoLabel);
       if (a.z === 6 && !a.label && !a.showCarbon && !a.isotope) continue;
       // (an element's own label: its symbol, hydrogens and charge)
       const chars = (a.label?.length ?? 4) + (a.charge || a.isotope ? 3 : 0);
       const reach = chars * (a.s ?? 1);
       if (reach > most) most = reach;
     }
-    const reach = most * 0.75 * doc.style.labelSize;
+    const reach = Math.max(most * 0.75 * doc.style.labelSize, stereo);
     this.reachOf = { doc, version: doc.stamp, size: doc.style.labelSize, reach };
     return reach;
   }
@@ -997,7 +1008,7 @@ export class Renderer {
       if (text) draw(text, place.atom(a, text), '#000');
       else if (this.previewStereo && !a.showStereo && !a.stereoLabel) {
         const d = info?.atom(a.id);
-        if (d) { const t = `(${shownDescriptor(d)})`; draw(t, place.atom(a, t), PREVIEW_COLOR); }
+        if (d) { const t = stereoText(d); draw(t, place.atom(a, t), PREVIEW_COLOR); }
       }
       if (a.enhStereo) { const t = enhancedText(a.enhStereo); draw(t, place.enhanced(a, t), a.color ?? '#000'); }
     }
@@ -1008,7 +1019,7 @@ export class Renderer {
       if (text) draw(text, place.bond(b, text), '#000');
       else if (this.previewStereo && !b.showStereo && !b.stereoLabel) {
         const d = info?.bond(b.id);
-        if (d) { const t = `(${shownDescriptor(d)})`; draw(t, place.bond(b, t), PREVIEW_COLOR); }
+        if (d) { const t = stereoText(d); draw(t, place.bond(b, t), PREVIEW_COLOR); }
       }
     }
     return curFont;
@@ -1099,7 +1110,7 @@ export class Renderer {
    * with Arial's published widths, as when saving, so a label sits in the file where it was seen.
    */
   private stereoPlacer(doc: Doc): StereoPlacer {
-    const key = `${doc.stamp}|${doc.stereo?.version ?? 0}|${this.previewStereo}|${axialStyle.helicity}|${chargePrefs.clear}|${chargePrefs.outside}`;
+    const key = `${doc.stamp}|${doc.stereo?.version ?? 0}|${this.previewStereo}|${axialStyle.helicity}|${stereoLook.parens}|${stereoLook.size}|${chargePrefs.clear}|${chargePrefs.outside}`;
     if (!this.placer || this.placerDoc !== doc || this.placerKey !== key) {
       this.placer = new StereoPlacer(doc, arialWidth, { preview: this.previewStereo });
       this.placerDoc = doc;
@@ -1140,14 +1151,14 @@ export class Renderer {
     const heldAtoms = figureHeld(doc).hidden.atoms;
     if (!runs) {
       // the usual layers: shapes behind the structures (filled boxes first), then arrows and text
-      this.drawShapeList(ctx, doc, shapes, vis);
+      this.drawShapeList(ctx, doc, shapes, vis, warns, checks);
       if (!this.drawStructures(ctx, doc, vis, doc.atomsIn(vis).filter((a) => !a.ole?.hidden && !heldAtoms.has(a.id)), warns, checks)) return;
       this.drawArrowList(ctx, doc, doc.arrows.values(), vis);
       this.drawCaptionList(ctx, doc, doc.captions.values(), vis, warns, checks);
     } else {
       // objects put in order with Format > Order, back to front (issue #406)
       for (const run of runs) {
-        if (run.kind === 'shape') this.drawShapeList(ctx, doc, run.shapes, vis);
+        if (run.kind === 'shape') this.drawShapeList(ctx, doc, run.shapes, vis, warns, checks);
         else if (run.kind === 'arrow') this.drawArrowList(ctx, doc, run.arrows, vis);
         else if (run.kind === 'caption') this.drawCaptionList(ctx, doc, run.captions, vis, warns, checks);
         else this.drawStructures(ctx, doc, vis, doc.atomsIn(vis).filter((a) => run.atoms.has(a.id) && !a.ole?.hidden && !heldAtoms.has(a.id)), warns, checks, run.atoms);
@@ -1183,7 +1194,7 @@ export class Renderer {
   }
   private stackDoc: Doc | null = null;
 
-  private drawShapeList(ctx: CanvasRenderingContext2D, doc: Doc, list: Iterable<Shape>, vis: Rect): void {
+  private drawShapeList(ctx: CanvasRenderingContext2D, doc: Doc, list: Iterable<Shape>, vis: Rect, warns: Rect[] = [], checks: Renderer['checks'] | null = null): void {
     const st = doc.style;
     for (const s of list) {
       // (all it paints: a tall shape's reflection reaches tiles far below its box)
@@ -1194,6 +1205,7 @@ export class Renderer {
       if (ink) markInk(ctx, true);
       this.drawShape(ctx, s, st.lineWidth, st.labelSize);
       if (ink) markInk(ctx, false);
+      if (s.kind === 'bracket' && checks?.forShape(s)) warns.push(b);
     }
   }
 
@@ -1327,7 +1339,7 @@ export class Renderer {
         const pad = r.sweep ? Math.hypot(hi - lo, bot - top) : isElbow(r) ? 12 + r.headLength : 10;
         if (hi + pad < vis.x1 || lo - pad > vis.x2 || bot + pad < vis.y1 || top - pad > vis.y2) continue;
       }
-      this.drawArrow(ctx, r, r.lineWidth ?? st.lineWidth);
+      this.drawArrow(ctx, r, r.lineWidth ?? st.lineWidth, doc);
     }
     markInk(ctx, false);
   }
@@ -2293,29 +2305,40 @@ export class Renderer {
     if ('picture' in ctx) {
       // a vector picture has no blur: the shadow is a grey box, lighter when soft
       if (look?.shadow) {
-        const d = PICTURE_SHADOWS[look.shadow].off;
+        // (it falls down and to the right of the page however the picture is turned or flipped, as on screen: the turn and flip drawShape set are undone for the offset)
+        const d = PICTURE_SHADOWS[look.shadow].off, a = -shapeTurn(s) * DEG, free = flipsFreely(s);
+        const dx = (Math.cos(a) - Math.sin(a)) * d, dy = (Math.sin(a) + Math.cos(a)) * d;
         ctx.fillStyle = look.shadow === 'soft' ? '#c9c9c9' : '#8c8c8c';
-        outline(d, d);
+        outline(free && s.flipH ? -dx : dx, free && s.flipV ? -dy : dy);
         ctx.fill();
       }
       // a chart or an equation drawn from its data at the size it has now, not its saved picture
       // stretched (that one is only made again when it is edited in its dialog: coordinators #874)
-      // (rounded corners, and an equation's crop, can't clip shapes in a vector picture: it keeps its picture, cut)
-      const live = (s.chart || (s.math && !s.crop)) && !r;
-      if (live && look?.shadow) {
+      const sink = ctx as unknown as PictureSink;
+      // (not a cropped equation: a crop can't cut its text, so it keeps its picture, cropped)
+      const own = !!(s.chart || (s.math && !s.crop)), from = sink.items.length;
+      if (own && look?.shadow) {
         // as on screen: a white box over the shadow, so it doesn't show through
         ctx.fillStyle = '#ffffff';
         outline();
         ctx.fill();
       }
-      if (live && s.chart) paintChartBox(ctx, s.chart, x, y, w, h);
-      else if (live && s.math) paintShapeMath(ctx, s.math, x, y, w, h, measureText);
-      else {
+      if (s.chart) paintChartBox(ctx, s.chart, x, y, w, h);
+      else if (own && s.math) paintShapeMath(ctx, s.math, x, y, w, h, measureText);
+      // (rounded corners cut its shapes and lines; one with text or a picture past them, which can't be cut, goes in as its picture, cut round)
+      let live = own;
+      if (own && r) { outline(); live = sink.cutRound(from); }
+      if (!live) {
         // (a picture whose effects hide part of it and can't be worked in now is left out, and counted, never given whole)
-        const sink = ctx as unknown as PictureSink;
-        const src = s.chart && !s.fx ? (s.src ? chartPictureNow(s.chart, Math.abs(w), Math.abs(h), s.src) : undefined) : fxSrcToShare(s);
-        if (!src && s.src && !(s.chart && !s.fx)) sink.missed = (sink.missed ?? 0) + 1;
-        sink.picture({ ...s, src }, r);
+        const fresh = s.chart && s.src ? chartPictureAs(s.chart, Math.abs(w), Math.abs(h), s.src) : null;
+        // (an equation in the shape its box has now, whole: its saved picture would be stretched to it)
+        const whole = s.math && !s.fx ? wholeSize(s) : null;
+        const src = fresh ? fresh.src : whole ? shapeMathPicture(s.math!, measureText, whole) : fxSrcToShare(s);
+        if (!src && s.src) {
+          sink.missed = (sink.missed ?? 0) + 1;
+          sink.missedAt?.push({ src: s.src, x, y, w, h });
+        }
+        sink.picture({ ...s, ...fresh, src, ...(whole ? { px: { w: Math.max(1, Math.round(whole.w)), h: Math.max(1, Math.round(whole.h)) } } : {}) }, r);
       }
       edge();
       return;
@@ -2367,7 +2390,7 @@ export class Renderer {
     edge();
   }
 
-  drawArrow(ctx: CanvasRenderingContext2D, r: Arrow, lw: number): void {
+  drawArrow(ctx: CanvasRenderingContext2D, r: Arrow, lw: number, doc?: Doc): void {
     ctx.strokeStyle = ctx.fillStyle = r.color ?? '#000';
     ctx.lineWidth = r.line === 'bold' ? r.boldWidth ?? lw * 2.5 : lw;
     ctx.lineCap = 'butt';
@@ -2390,7 +2413,7 @@ export class Renderer {
       ctx.setLineDash(shaftDash(r, lw));
       ctx.beginPath();
       const s = add(tail, mul(dir, tback)), e = sub(head, mul(dir, back));
-      if (r.line === 'wavy') traceWave(ctx, [s, e], lw);
+      if (r.line === 'wavy') traceWave(ctx, [s, e], lw, waveRoom(r, lw));
       else { ctx.moveTo(s.x, s.y); ctx.lineTo(e.x, e.y); }
       ctx.stroke();
       ctx.setLineDash([]);
@@ -2399,7 +2422,7 @@ export class Renderer {
       this.arrowHead(ctx, tail, mul(dir, -1), tailStyle, r, hl);
     };
     if (isElbow(r)) {
-      this.elbowArrow(ctx, r, lw);
+      this.elbowArrow(ctx, r, lw, doc);
     } else if ((r.equilibrium || r.shaftSpacing) && isCurved(r)) {
       // bent: the two shafts run side by side along the curve
       if (len(sub(r.head, r.tail)) >= 0.1) {
@@ -2427,7 +2450,7 @@ export class Renderer {
     const marks = r.noGo || r.dipole;
     const elbowed = isElbow(r);
     const bz = marks && !elbowed && r.bez?.length ? bezPoints(r) : null;
-    const route = !marks ? null : elbowed ? elbowRoute(r) : bz ? sampleBez(bz) : null;
+    const route = !marks ? null : elbowed ? elbowRoute(r, doc && turnsIn(doc.shapes)) : bz ? sampleBez(bz) : null;
     const L = route ? polylineLength(route) : len(d);
     if (marks && L > 0.1) {
       // a point part way along (on the arc of a curved arrow) and the way the arrow runs there
@@ -2471,8 +2494,8 @@ export class Renderer {
   }
 
   /** An elbow connector: square bends, with its heads along its first and last legs. */
-  private elbowArrow(ctx: CanvasRenderingContext2D, r: Arrow, lw: number): void {
-    const pts = elbowRoute(r);
+  private elbowArrow(ctx: CanvasRenderingContext2D, r: Arrow, lw: number, doc?: Doc): void {
+    const pts = elbowRoute(r, doc && turnsIn(doc.shapes));
     if (pts.length < 2) return;
     const n = pts.length;
     const dirEnd = norm(sub(pts[n - 1], pts[n - 2])), dirStart = norm(sub(pts[0], pts[1]));
@@ -2615,7 +2638,7 @@ export class Renderer {
     ctx.lineJoin = 'round';
     ctx.setLineDash(shaftDash(r, ctx.lineWidth));
     ctx.beginPath();
-    if (r.line === 'wavy') traceWave(ctx, [start, ...(path.length ? sampleBez(path, 24) : []), end], ctx.lineWidth);
+    if (r.line === 'wavy') traceWave(ctx, [start, ...(path.length ? sampleBez(path, 24) : []), end], ctx.lineWidth, waveRoom(r, ctx.lineWidth));
     else {
       ctx.moveTo(start.x, start.y);
       if (path.length) {
@@ -2856,12 +2879,14 @@ export class Renderer {
     if (!screen) {
       const key = layer === fx.fx.shadow ? 'shadow' : 'body';
       const paints = (fx[key] ??= layerPaints(layer, (t, grow) => this.fxLevel(doc, g, fx, t, grow), regionOf(this.fxUnion(doc, g, fx))));
+      markBands(ctx, true);
       for (const p of paints) {
         ctx.fillStyle = p.colour;
         ctx.beginPath();
         traceRegion(ctx, p.region);
         ctx.fill();
       }
+      markBands(ctx, false);
       return;
     }
     const mv = layer.move ?? { x: 0, y: 0 };
@@ -2954,7 +2979,8 @@ export class Renderer {
       pushAll(g.bonds, drawnLines(doc, b, p, q));
       g.lit.push(b);
     }
-    for (const a of atoms) if (a.highlight) of(a.highlight, a.hl, a.s ?? 1).atoms.push(a);
+    // (nothing is drawn at the middle of a hapto ligand)
+    for (const a of atoms) if (a.highlight && !a.multi) of(a.highlight, a.hl, a.s ?? 1).atoms.push(a);
     for (const g of groups.values()) if (g.style.centre) g.at = this.centredSpots(doc, g.lit, g.scale);
     return groups;
   }
@@ -2967,14 +2993,11 @@ export class Renderer {
   private wholeHighlights(doc: Doc, layer?: ReadonlySet<number>): Map<string, HighlightGroup> {
     const got = layer ? this.layerCache.get(layer) : this.wholeCache.get(doc);
     if (got && got.version === doc.stamp && got.doc === doc) return got.groups;
-    // (not the structures of a hidden figure, which aren't drawn: figureHeld)
-    const held = figureHeld(doc).hidden.atoms;
-    const groups = layer
-      ? this.highlightGroups(doc, [...layer].flatMap((id) => (held.has(id) ? [] : doc.atoms.get(id) ?? [])), [...doc.bonds.values()].filter((b) => layer.has(b.a1) && layer.has(b.a2) && !held.has(b.a1) && !held.has(b.a2)))
-      : (() => {
-        return held.size ? this.highlightGroups(doc, [...doc.atoms.values()].filter((a) => !held.has(a.id)), [...doc.bonds.values()].filter((b) => !held.has(b.a1) && !held.has(b.a2)))
-          : this.highlightGroups(doc, doc.atoms.values(), doc.bonds.values());
-      })();
+    // (not the structures of a hidden figure or of a ChemDraw object hidden in PowerPoint, which aren't drawn)
+    const shown = (id: number) => (!layer || layer.has(id)) && atomDrawn(doc, id);
+    const all = !layer && ![...doc.atoms.keys()].some((id) => !shown(id));
+    const groups = all ? this.highlightGroups(doc, doc.atoms.values(), doc.bonds.values())
+      : this.highlightGroups(doc, [...(layer ?? doc.atoms.keys())].flatMap((id) => (shown(id) ? doc.atoms.get(id)! : [])), [...doc.bonds.values()].filter((b) => shown(b.a1) && shown(b.a2)));
     const e = { doc, version: doc.stamp, groups };
     if (layer) this.layerCache.set(layer, e);
     else this.wholeCache.set(doc, e);
@@ -3117,28 +3140,30 @@ export class Renderer {
       const alpha = (col: string) => (clear ? withAlpha(col, 1 - clear) : col);
       const shade = fillShade(s);
       if (shade) {
-        const { from, to, radial, angle } = shade;
+        const { shaded, from, to, radial, angle } = shade;
+        // (where it runs, the same for the screen's gradient and for the bands that stand in for it)
+        const box: GradientBox = { x, y, w, h };
         if (typeof ctx.createLinearGradient === 'function') {
-          ctx.fillStyle = shadeGradient(ctx, shade, alpha, x, y, w, h);
+          ctx.fillStyle = shadeGradient(ctx, shade, alpha, box);
           ctx.fill();
         } else {
           // pictures and copies: bands of colour, which every format can hold
           // (a translucent radial fill is drawn as separate rings, so the bands don't pile up at the middle)
-          const bands: { poly: Vec[]; color: string; hole?: Vec[] }[] = radial ? radialBands(outline(), from, to, 32, clear > 0) : gradientBands(outline(), angle, from, to);
+          const bands: { poly: Vec[]; color: string; step: number; hole?: Vec[] }[] = radial ? radialBands(outline(), from, to, 32, clear > 0, radialSpan(box, shaded)) : gradientBands(outline(), angle, from, to, 48, box);
           // (a band's pieces are filled together: an icon's holes run the other way round and stay clear)
+          markBands(ctx, true);
           for (let i = 0; i < bands.length;) {
-            const p = this.makePath(), color = bands[i].color;
-            for (; i < bands.length && bands[i].color === color; i++) {
-              const b = bands[i];
-              for (const part of b.hole ? [b.poly, b.hole] : [b.poly]) {
-                p.moveTo(part[0].x, part[0].y);
-                for (const v of part.slice(1)) p.lineTo(v.x, v.y);
-                p.closePath();
-              }
+            const { step, color } = bands[i], p = this.makePath();
+            // (a band's pieces of every outline of the shape in one fill, so a hollow shape's hole stays empty)
+            for (; i < bands.length && bands[i].step === step; i++) for (const part of bands[i].hole ? [bands[i].poly, bands[i].hole!] : [bands[i].poly]) {
+              p.moveTo(part[0].x, part[0].y);
+              for (const v of part.slice(1)) p.lineTo(v.x, v.y);
+              p.closePath();
             }
             ctx.fillStyle = alpha(color);
             ctx.fill(p);
           }
+          markBands(ctx, false);
         }
       } else {
         ctx.fillStyle = alpha(flatInk(s));
@@ -3196,9 +3221,9 @@ export class Renderer {
    */
   private paintShares(ctx: CanvasRenderingContext2D, s: Shape, shade: NonNullable<ReturnType<typeof fillShade>>, paints: FxPaint[], x: number, y: number, w: number, h: number): void {
     const solid = 1 - Math.max(0, Math.min(1, s.transparency ?? 0));
-    const screen = typeof ctx.createLinearGradient === 'function', polys = screen ? [] : shapePolygons(s);
+    const screen = typeof ctx.createLinearGradient === 'function', box: GradientBox = { x, y, w, h };
     ctx.save();
-    if (screen) ctx.fillStyle = shadeGradient(ctx, shade, (c) => c, x, y, w, h);
+    if (screen) ctx.fillStyle = shadeGradient(ctx, shade, (c) => c, box);
     const a0 = ctx.globalAlpha;
     for (const p of paints) {
       const a = solid * (p.share ?? 1);
@@ -3207,20 +3232,20 @@ export class Renderer {
         ctx.beginPath();
         traceRegion(ctx, p.region);
         ctx.fill();
-      } else this.paintRegions(ctx, shadedPieces(p.region, polys, shade, a >= 1).map((b) => ({ region: b.region, colour: a < 1 ? withAlpha(b.color, a) : b.color })));
+      } else this.paintRegions(ctx, shadedPieces(p.region, box, shade, a >= 1).map((b) => ({ region: b.region, colour: a < 1 ? withAlpha(b.color, a) : b.color })));
     }
     ctx.restore();
   }
 
   /** Parts of a design shape's picture fill, each at its share (on screen only: a picture or copy has no clipping to an outline). */
-  private paintPicShares(ctx: CanvasRenderingContext2D, s: Shape, paints: FxPaint[], prst: string | undefined, body: GeoStep[], x: number, y: number, w: number, h: number): void {
+  private paintPicShares(ctx: CanvasRenderingContext2D, s: Shape, paints: FxPaint[], body: GeoStep[], x: number, y: number, w: number, h: number): void {
     for (const p of paints) {
       ctx.save();
       ctx.beginPath();
       traceRegion(ctx, p.region);
       ctx.clip();
       ctx.globalAlpha *= p.share ?? 1;
-      this.paintPicFill(ctx, s, prst, body, x, y, w, h);
+      this.paintPicFill(ctx, s, body, x, y, w, h);
       ctx.restore();
     }
   }
@@ -3230,12 +3255,12 @@ export class Renderer {
    * the outline; in pictures and copies it is cut to PowerPoint's shape of that name (a box for
    * a shape PowerPoint has no name for).
    */
-  private paintPicFill(ctx: CanvasRenderingContext2D, s: Shape, prst: string | undefined, body: GeoStep[], x: number, y: number, w: number, h: number): void {
+  private paintPicFill(ctx: CanvasRenderingContext2D, s: Shape, body: GeoStep[], x: number, y: number, w: number, h: number): void {
     const f = s.picFill!;
     const clear = Math.max(0, Math.min(1, f.transparency ?? 0));
     const vector = 'picture' in ctx;
-    const cut = vector && prst && prst !== 'rect' ? prst : undefined;
-    const pic: Shape = { id: s.id, kind: 'picture', src: f.src, px: f.px, x1: x, y1: y, x2: x + w, y2: y + h, ...(cut || clear ? { fx: { ...(cut ? { shape: cut } : {}), ...(clear ? { alpha: clear } : {}) } } : {}) };
+    const fx = vector ? picFillFx(s.geo, clear) : clear ? { alpha: clear } : undefined;
+    const pic: Shape & FxPicture = { id: s.id, kind: 'picture', src: f.src, px: f.px, x1: x, y1: y, x2: x + w, y2: y + h, ...(fx ? { fx } : {}), ...(fx?.shape && (s.flipH || s.flipV) ? { cutFlip: { h: s.flipH, v: s.flipV } } : {}) };
     ctx.save();
     if (!vector) {
       ctx.beginPath();
@@ -3320,7 +3345,7 @@ export class Renderer {
           ctx.save();
           ctx.translate(0, turn);
           ctx.scale(1, -1);
-          if (s.picFill) this.paintPicShares(ctx, s, paints, def.prst, body, x, y, w, h);
+          if (s.picFill) this.paintPicShares(ctx, s, paints, body, x, y, w, h);
           else if (shade) this.paintShares(ctx, s, shade, paints, x, y, w, h);
           ctx.restore();
         }
@@ -3332,8 +3357,8 @@ export class Renderer {
     if (s.picFill) {
       if (fx?.fill && !('picture' in ctx)) {
         // soft edges fade a picture fill too: the picture drawn in each ring of the fade, as see-through as the ring
-        this.paintPicShares(ctx, s, fx.fill, def.prst, body, x, y, w, h);
-      } else this.paintPicFill(ctx, s, def.prst, body, x, y, w, h);
+        this.paintPicShares(ctx, s, fx.fill, body, x, y, w, h);
+      } else this.paintPicFill(ctx, s, body, x, y, w, h);
       ctx.beginPath();
       traceSteps(ctx, body);
     } else if (fx?.fill) {
@@ -3753,14 +3778,15 @@ export function turnAt(ctx: CanvasRenderingContext2D, at: Vec, deg: number): voi
 
 /**
  * A wavy arrow's shaft added to the current path: waves along the line through `pts`, in proportion to the
- * line's width `lw` as a wavy bond's are, starting and ending on the line so the head sits on its end.
+ * line's width `lw` as a wavy bond's are, starting and ending on the line so the head sits on its end. `crest`: the
+ * highest a wave may reach (waveRoom).
  */
-function traceWave(ctx: Pick<CanvasRenderingContext2D, 'moveTo' | 'quadraticCurveTo'>, pts: Vec[], lw: number): void {
+function traceWave(ctx: Pick<CanvasRenderingContext2D, 'moveTo' | 'quadraticCurveTo'>, pts: Vec[], lw: number, crest = Infinity): void {
   const total = polylineLength(pts);
   if (total < 1e-6) return;
   const waves = Math.min(MAX_HASHES, Math.max(2, Math.round(total / (lw * 3.5)))), half = total / waves / 2;
   // (lower on a line too short for whole waves)
-  const high = Math.min(lw * 4, half * 2.5);
+  const high = Math.min(lw * 4, half * 2.5, crest * 2);
   // (walked once along the line: every other stop is a wave's middle)
   let i = 1, gone = 0;
   const next = (want: number): { at: Vec; n: Vec } => {

@@ -16,6 +16,8 @@ import { radioGroup } from './radio-keys';
 import { dragPress } from './drag-press';
 import { keepInRange, setAutoNumber } from './num-range';
 import { markDialogChanged } from './outside-click';
+import { conformerEnergyUnit, fromKcal } from '../energy-unit';
+import { onAnalysisPrefs } from '../chem/analysis-prefs';
 
 /** What the window settles on; the caller makes the projection from it. */
 export interface NewmanChoice {
@@ -140,7 +142,7 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
       </div>
       <div class="np-grid">
         <div class="np-right">
-          <div class="np-list" role="listbox" aria-label="Conformers"><table><thead><tr><th>#</th><th class="np-th-torsion">Torsion</th><th class="num">kcal/mol</th><th class="num">Share</th></tr></thead><tbody></tbody></table></div>
+          <div class="np-list" role="listbox" aria-label="Conformers"><table><thead><tr><th>#</th><th class="np-th-torsion">Torsion</th><th class="num np-th-energy">${conformerEnergyUnit()}</th><th class="num">Share</th></tr></thead><tbody></tbody></table></div>
           <p class="muted small np-status" aria-live="polite"></p>
         </div>
         <div class="np-left">
@@ -151,7 +153,7 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
         <label title="Draw the bonds 120° apart and staggered at exactly 60°, as textbooks do. Off: the conformer's own angles."><input name="ideal" type="checkbox" /> Idealized Angles</label>
         <label title="Make the labels smaller, down to 70%, where they would not fit at full size."><input name="auto" type="checkbox" /> Auto-Scale Text</label>
         <label title="On the sawhorse, a wedge and a hashed wedge on each atom show which groups point toward and away from you."><input name="wedges" type="checkbox" /> Wedges</label>
-        <label title="Show (R) or (S) beside each stereocenter on the Newman and sawhorse projections."><input name="rs" type="checkbox" /> R/S Labels</label>
+        <label title="Show R or S beside each stereocenter on the Newman and sawhorse projections."><input name="rs" type="checkbox" /> R/S Labels</label>
         <label title="Mark the viewing direction on the structure with an eye and a dotted arrow."><input name="mark" type="checkbox" /> Viewing Mark</label>
         <label title="Update the projection automatically whenever its structure changes."><input name="linked" type="checkbox" /> Linked</label>
       </div>
@@ -189,7 +191,7 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
       rsBox.disabled = !ok;
       rsBox.checked = ok ? choice.rs : false;
       rsLabel.title = ok
-        ? 'Show (R) or (S) beside each stereocenter on the Newman and sawhorse projections.'
+        ? 'Show R or S beside each stereocenter on the Newman and sawhorse projections.'
         : 'Neither atom on this bond is an R/S stereocenter.';
     };
     const paint = () => {
@@ -217,10 +219,18 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
         const on = choice.source === 'drawn' || i === choice.index;
         tr.setAttribute('aria-selected', String(on));
         tr.className = on ? 'on' : '';
-        tr.innerHTML = `<td>${choice.source === 'drawn' ? '–' : i + 1}</td><td>${esc(torsionText(c))}</td><td class="num">${c.energy === null ? '–' : c.energy.toFixed(2)}</td><td class="num">${c.population === undefined ? '–' : Math.round(c.population * 100) + '%'}</td>`;
+        tr.innerHTML = `<td>${choice.source === 'drawn' ? '–' : i + 1}</td><td>${esc(torsionText(c))}</td><td class="num">${c.energy === null ? '–' : fromKcal(c.energy, conformerEnergyUnit()).toFixed(2)}</td><td class="num">${c.population === undefined ? '–' : Math.round(c.population * 100) + '%'}</td>`;
         if (choice.source !== 'drawn') tr.addEventListener('click', () => { pick(i); views.find((v) => v.dataset.kind === choice.kind)?.focus(); });
       });
     };
+    // (Settings ▸ Analysis ▸ Energy unit changed while this is open)
+    let unitShown = conformerEnergyUnit();
+    const unitsLeft = onAnalysisPrefs(() => {
+      if (unitShown === conformerEnergyUnit()) return;
+      unitShown = conformerEnergyUnit();
+      $<HTMLElement>('.np-th-energy').textContent = unitShown;
+      fillList();
+    });
     const pick = (i: number) => {
       const was = choice.index;
       choice.index = Math.max(0, Math.min(confs.length - 1, i));
@@ -248,7 +258,7 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
           confs = got;
           if (choice.index >= confs.length) choice.index = 0;
           status.textContent = confs.length ? note : 'No conformers were found.';
-          setInfo(listInfo, `${confs.length} conformer${confs.length === 1 ? '' : 's'} looking down this bond, most stable first (${choice.method === 'xtb' ? 'GFN2-xTB' : 'MMFF94s+'}). Tab in a preview: next conformer. Shift+Tab: previous.`);
+          setInfo(listInfo, `${confs.length} conformer${confs.length === 1 ? '' : 's'} looking down this bond, ${confs[0]?.unrelaxed ? 'not relaxed and in no order of energy: MMFF94s+ has no parameters for one of the atoms' : `most stable first (${choice.method === 'xtb' ? 'GFN2-xTB' : 'MMFF94s+'})`}. Tab in a preview: next conformer. Shift+Tab: previous.`);
         }
       } catch (e) {
         if (ask !== req || over) return;
@@ -379,6 +389,7 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
     const finish = (v: NewmanResult<S> | null) => {
       if (over) return;
       over = true;
+      unitsLeft();
       loading = false;
       const running = searches > 0 || !!chart?.busy();
       chart?.stop();

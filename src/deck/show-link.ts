@@ -9,6 +9,8 @@ import { Deck, type LayoutId, type Master, type SlideSize, type SlideHF } from '
 import type { Anim, Transition } from './animation';
 import type { Background } from './background';
 import type { CanvasData } from './canvas';
+import { axialStyle } from '../chem/stereo';
+import { stereoLook } from '../chem/stereo-look';
 import type { DeckRefs, RefListSpec, RefLook } from './slide-refs';
 
 /** A label worked out for an atom or bond (null: none); true at the end: the label ChemDraw's file came with still stands (StereoInfo.asFirst). */
@@ -63,8 +65,12 @@ export interface DeckData {
   slides: { layout: LayoutId; contents: Contents; transition?: Transition; anims?: Anim[]; background?: Background; hideGraphics?: boolean; hidden?: boolean; hf?: SlideHF; canvas?: CanvasData; ownItems?: boolean; labels?: SentLabels; refs?: string[]; refLook?: Partial<RefLook>; refList?: RefListSpec }[];
   /** The presentation's references, for the reference lines at the foot of slides and the References slide. */
   refs?: DeckRefs;
+  /** The number of the first slide, where it isn't 1 (DeckSettings.firstNumber). */
+  firstNumber?: number;
   /** How the show plays, as the presenter's player does (Set Up Show): its slides in order, without animations, by its timings. */
   play?: { order: number[] | null; noAnimation: boolean; useTimings: boolean; noNarration?: boolean };
+  /** How stereo labels are written (Settings ▸ Structure Drawing), as in the presenter's window. */
+  stereo?: { helicity: boolean; parens: boolean; size: number };
 }
 
 export type ShowMessage =
@@ -95,14 +101,16 @@ export function deckData(deck: Deck, play?: DeckData['play']): DeckData {
     master: deck.master,
     slides: deck.slides.map((s, i) => ({ layout: s.layout, contents: deck.docOf(i).contents(), transition: s.transition, anims: s.anims, background: s.background, hideGraphics: s.hideGraphics, hidden: s.hidden, hf: s.hf, canvas: s.canvas, ...(s.ownItems ? { ownItems: true } : {}), ...labelsOf(deck.docOf(i)), ...(s.refs ? { refs: s.refs } : {}), ...(s.refLook ? { refLook: s.refLook } : {}), ...(s.refList ? { refList: s.refList } : {}) })),
     ...(deck.settings.refs ? { refs: structuredClone(deck.settings.refs) } : {}),
+    ...(deck.settings.firstNumber !== undefined ? { firstNumber: deck.settings.firstNumber } : {}),
     ...(play ? { play } : {}),
+    stereo: { helicity: axialStyle.helicity, ...stereoLook },
   };
 }
 
 /** A deck to play, made from the data sent. */
 export function deckFromData(d: DeckData): Deck {
   const deck = new Deck(new Doc());
-  deck.load(d.slides.map((s) => deck.makeSlide(s.layout, s.contents, '', { transition: s.transition, anims: s.anims, background: s.background, hideGraphics: s.hideGraphics, hidden: s.hidden, hf: s.hf, canvas: s.canvas, ownItems: s.ownItems, refs: s.refs, refLook: s.refLook, refList: s.refList })), d.size, d.master, undefined, d.refs ? { refs: d.refs } : {});
+  deck.load(d.slides.map((s) => deck.makeSlide(s.layout, s.contents, '', { transition: s.transition, anims: s.anims, background: s.background, hideGraphics: s.hideGraphics, hidden: s.hidden, hf: s.hf, canvas: s.canvas, ownItems: s.ownItems, refs: s.refs, refLook: s.refLook, refList: s.refList })), d.size, d.master, undefined, { ...(d.refs ? { refs: d.refs } : {}), ...(d.firstNumber !== undefined ? { firstNumber: d.firstNumber } : {}) });
   d.slides.forEach((s, i) => {
     if (s.labels) takeLabels(deck, i, s.labels);
   });

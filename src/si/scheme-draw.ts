@@ -19,7 +19,9 @@ import type { Rect } from '../geom';
 import { atomsBox } from '../editor/arrange';
 import { freshGroups } from '../editor/groups';
 import { remapRefs } from '../io/remap-refs';
+import { scaleCaption, scaleShape, scaleTable } from '../deck/scale-drawing';
 import { paintedBox, unionRect } from '../objects';
+import { flagPin } from '../chem/chiral-flag';
 import { mapPin } from '../chem/pins';
 import { repeatLabelPlace } from '../chem/polymer';
 import { turnMorphFor } from '../morph/turn-pairing';
@@ -27,7 +29,7 @@ import { plainMeasure } from '../chem/reaction';
 import { arialWidth } from '../text-metrics';
 import { ACS_1996, scaleOwnLabels, type DocStyle } from '../style';
 import type { Json } from './project';
-import { pushAll } from '../io/min-max';
+import { maxOf, minOf, pushAll } from '../io/min-max';
 
 const MM = 72 / 25.4;
 
@@ -144,12 +146,34 @@ export function drawScheme(starting: DrawBox[], steps: DrawStep[], lay: SchemeLa
   };
   const repeatSize = (sh: Shape): number => sh.repeatLook?.size || 0.75 * doc.style.labelSize;
   const isFlag = (sh: Shape): boolean => sh.kind === 'symbol' && !!sh.symbol && sh.symbol in CHIRAL_FLAGS;
-  // a chiral flag `f` times its size: its box is 2 pt clear of the word all round (model.ts flagTextSize), whatever the word's size
-  const flagBox = (sh: Shape, f: number): Pick<Shape, 'x1' | 'y1' | 'x2' | 'y2'> => {
-    const half = (a: number, b: number): number => (Math.max(0, Math.abs(b - a) - 4) * f + 4) / 2;
-    const cx = ((sh.x1 + sh.x2) / 2) * f, cy = ((sh.y1 + sh.y2) / 2) * f, w = half(sh.x1, sh.x2), h = half(sh.y1, sh.y2);
-    return { x1: cx - w, y1: cy - h, x2: cx + w, y2: cy + h };
+  // a chiral flag `f` times its size: its box is 2 pt clear of the word all round (model.ts flagTextSize), whatever the word's
+  // size, so it shrinks less than its structure, whose `atoms` are where they are drawn: its side by them stays in place, and it grows away.
+  // One put by hand inside the structure's own box, clear of them all on neither side, goes by its nearest atom, `by`, instead
+  const flagBox = (sh: Shape, f: number, atoms: readonly { x: number; y: number }[], by?: { x: number; y: number }): Pick<Shape, 'x1' | 'y1' | 'x2' | 'y2'> => {
+    const side = (a: number, b: number, at: readonly number[]): [number, number, boolean] => {
+      const lo = Math.min(a, b), hi = Math.max(a, b), size = Math.max(0, hi - lo - 4) * f + 4;
+      if (at.length && lo * f >= maxOf(at)) return [lo * f, lo * f + size, true];
+      if (at.length && hi * f <= minOf(at)) return [hi * f - size, hi * f, true];
+      return [((lo + hi) / 2) * f - size / 2, ((lo + hi) / 2) * f + size / 2, false];
+    };
+    const boxBy = (at: readonly { x: number; y: number }[]) => ({ y: side(sh.y1, sh.y2, at.map((a) => a.y)), x: side(sh.x1, sh.x2, at.map((a) => a.x)) });
+    let got = boxBy(atoms);
+    if (by && !got.x[2] && !got.y[2]) got = boxBy([by]);
+    return { x1: got.x[0], y1: got.y[0], x2: got.x[1], y2: got.y[1] };
   };
+  // (by the molecule it is stuck to, not another piece beside it, else by all `ids`; its pin then holds it where it is now)
+  const scaledFlag = (sh: Shape, f: number, ids: readonly number[]): Partial<Shape> => {
+    const home = sh.pin?.on === 'atom' && doc.atoms.has(sh.pin.ref[0]) ? sh.pin.ref[0] : undefined;
+    const own = [...(home === undefined ? ids : doc.fragmentOf(home))].map((id) => doc.atoms.get(id)!);
+    // (how far an atom is from the flag's box, not its middle: a flag is wide)
+    const off = (v: number, a: number, b: number): number => Math.max(0, Math.min(a, b) * f - v, v - Math.max(a, b) * f);
+    const far = (a: { x: number; y: number }): number => Math.hypot(off(a.x, sh.x1, sh.x2), off(a.y, sh.y1, sh.y2));
+    const box = flagBox(sh, f, own, own.length ? own.reduce((a, b) => (far(b) < far(a) ? b : a)) : undefined);
+    return { ...box, ...(home === undefined ? {} : { pin: flagPin(doc, box, home) }) };
+  };
+  // the width a shape's line is drawn at (renderer.ts drawFlatShape), for one scaled: undefined for a kind whose line isn't its own
+  const lineOf = (sh: Shape): number | undefined =>
+    sh.kind === 'table' || sh.kind === 'ring' || sh.kind === 'picture' ? undefined : sh.lineWidth ?? (sh.bold ? lw * 2.5 : lw);
   // (a repeat bracket's n or number, by its lower end, is part of what it takes up)
   const shapeRoom = (sh: Shape): Rect => {
     const b = paintedBox(sh, doc.style.lineWidth);
@@ -199,7 +223,7 @@ export function drawScheme(starting: DrawBox[], steps: DrawStep[], lay: SchemeLa
         bondIds.set(bd.id, doc.addBond(a1, a2, bd.order, bd.display, { ...rest, a1, a2 }).id);
       }
       copyCrossing(doc, contents.bonds, bondIds);
-      const captions = contents.captions.map((t) => { const { id: _id, attach: _at, ...rest } = structuredClone(t); return doc.addCaption(f !== 1 ? { ...rest, x: rest.x * f, y: rest.y * f } : rest).id; });
+      const captions = contents.captions.map((t) => { const { id: _id, attach: _at, ...rest } = structuredClone(t); return doc.addCaption(f !== 1 ? { ...rest, ...scaleCaption(t, f, doc.style.captionSize), x: rest.x * f, y: rest.y * f } : rest).id; });
       // what is drawn as shapes round the structure says what it is: a repeat unit's brackets and
       // number, an Abs or Rac flag (without them another compound is printed)
       const shapes: number[] = [];
@@ -209,11 +233,13 @@ export function drawScheme(starting: DrawBox[], steps: DrawStep[], lay: SchemeLa
         // (a ring's fill whose ring is not here fills nothing)
         if (rest.kind === 'ring' && !rest.ring) continue;
         const at = (p: { x: number; y: number }) => ({ x: p.x * f, y: p.y * f });
+        const line = lineOf(rest as Shape);
         shapes.push(doc.addShape(f === 1 ? rest : {
-          ...rest, x1: sh.x1 * f, y1: sh.y1 * f, x2: sh.x2 * f, y2: sh.y2 * f,
+          ...rest, ...scaleShape(rest as Shape, f, doc.style.captionSize), ...(rest.table ? { table: scaleTable(rest.table, f, doc.style.captionSize) } : {}), x1: sh.x1 * f, y1: sh.y1 * f, x2: sh.x2 * f, y2: sh.y2 * f,
           ...(rest.pin ? { pin: mapPin(rest.pin, at) } : {}), ...(rest.poly ? { poly: rest.poly.map(at) } : {}),
           ...(rest.repeat ? { repeatLook: { ...rest.repeatLook, size: repeatSize(rest as Shape) * f } } : {}),
-          ...(isFlag(rest as Shape) ? flagBox(rest as Shape, f) : {}),
+          ...(isFlag(rest as Shape) ? scaledFlag(rest as Shape, f, atoms) : {}),
+          ...(line !== undefined ? { lineWidth: line * f } : {}),
         }).id);
       }
       // (the copies' group numbers are their own: the same structure drawn twice is two groups)

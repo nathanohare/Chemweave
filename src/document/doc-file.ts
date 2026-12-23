@@ -2,7 +2,7 @@
 // The workspace keeps one for each document tab, so switching tabs keeps each document's
 // Undo history and place.
 
-import type { Measure, TextFrame } from '../text/layout';
+import { caretPos, type Measure, type TextFrame } from '../text/layout';
 import { TextEditing, type ChangeKind, type EditMark, type RichText } from '../text/editing';
 import { documentMeasure } from '../text/font-measure';
 import { isInkObject } from './ink-objects';
@@ -11,10 +11,13 @@ import { DocLayouter, boxTextTop, movedLayout, showsPages, type DocLayout } from
 import { goneInView, hasChangesAnywhere, reviewAuthor, revisionDate, type ReviewView } from './revisions';
 import { setPart } from '../table';
 import { FigurePictures } from './figures';
-import { BOX_PAD, newDocument, nextObjectId, noteStyle, runStyleOf, styleOf, type DocObject, type DocText, type HfKey } from './document';
+import { BOX_PAD, fieldTexts, innerObjects, newDocument, objectOffsets, nextObjectId, noteStyle, runStyleOf, styleOf, type DocObject, type DocText, type HfKey } from './document';
 import { bodyAsZones, hfKeyFor, plainLook, zonesAsBody } from './hf-bodies';
+import { bibliography } from './references';
 import { changeSection, sectionsOf } from './sections';
 import { allowedEdit } from './protect';
+import { pageOfPlace, type InnerPages, type PageOf } from './inner-objects';
+import { needsPages } from './fields';
 import type { ParaStyle, TextRun } from '../model';
 import { fitParas, paraCount, storedParas } from '../text/paragraphs';
 import { PRINT_VIEW, continuous, hiddenParas, outlineLevel, screenText, type ScreenView } from './doc-views';
@@ -52,6 +55,8 @@ export function goneAsShown(t: DocText): ((r: TextRun) => boolean) | undefined {
 }
 /** Each endnote's page number as last laid out, by document (for the pages of the index entries and citations in it). */
 export const endnotePages = new WeakMap<DocText, Map<number, string>>();
+/** The pages of each document's table rows and text boxes as last laid out (for a Word file's page references to a bookmark in one). */
+export const innerPages = new WeakMap<DocText, InnerPages>();
 
 /**
  * A text box, note or table cell being typed into: its own editing, the object it makes of the
@@ -100,7 +105,7 @@ export class DocFile {
    * Each paragraph's page number and the number of pages, as last laid out on pages, and the text
    * they are of: what the views without pages show in a contents, an index or a page field.
    */
-  private numbers: { t: DocText; numbers: string[]; count: number; ends: Map<number, string> } | null = null;
+  private numbers: { t: DocText; numbers: string[]; count: number; ends: Map<number, string>; inner: InnerPages } | null = null;
   /** Lays the pages out in another markup view than the screen's, for File > Print. */
   private markupPrinter: DocLayouter | null = null;
   /** How the document is shown (View > Views): Print Layout unless another view is chosen. */
@@ -530,6 +535,14 @@ export class DocFile {
     return this.printed(this.t);
   }
 
+  /** The page of each place in the text and how many pages there are, for text that shows page numbers elsewhere (a copy, for another program): none, and nothing laid out, when no field shows any. */
+  pagesForFields(): { pages?: PageOf; count?: number } {
+    if (!Object.values(this.t.objects).some((o) => o.kind === 'field' && needsPages(o))) return {};
+    const lay = this.printLayout(), t = this.t;
+    if (this.numbers?.t !== t) return { pages: pageOfPlace(lay.paraTops.map((pt) => lay.pages[pt.page]?.number ?? '')), count: lay.pages.length };
+    return { pages: pageOfPlace(this.numbers.numbers, this.numbers.inner), count: this.numbers.count };
+  }
+
   /** Text laid out on the pages it prints on, while a view without pages shows. */
   private printed(t: DocText): DocLayout {
     this.printer ??= { layouter: new DocLayouter({ measure: docMeasure, drawingSize: (c, s) => figures.size(c, s) }), memo: null };
@@ -549,23 +562,24 @@ export class DocFile {
     paragraphPages.set(t, numbers);
     pageTotals.set(t, lay.pages.length);
     endnotePages.set(t, layouter.endPages(t, lay));
-    this.numbers = { t, numbers, count: lay.pages.length, ends: endnotePages.get(t)! };
+    innerPages.set(t, layouter.innerPagesOf(t, lay));
+    this.numbers = { t, numbers, count: lay.pages.length, ends: endnotePages.get(t)!, inner: innerPages.get(t)! };
   }
 
   /**
    * The printed page numbers a view without pages shows. The pages aren't laid out again for every
    * key typed: until freshNumbers does it, the last ones are shown, each still at its own paragraph.
    */
-  private shownNumbers(t: DocText): { numbers: string[]; count: number; ends: Map<number, string> } {
+  private shownNumbers(t: DocText): { numbers: string[]; count: number; ends: Map<number, string>; inner: InnerPages } {
     if (!this.numbers) this.printed(t);
-    const { t: was, numbers, count, ends } = this.numbers!;
+    const { t: was, numbers, count, ends, inner } = this.numbers!;
     const more = was === t ? 0 : t.paras.length - numbers.length;
-    if (!more) return { numbers, count, ends };
+    if (!more) return { numbers, count, ends, inner };
     // (paragraphs put in or taken out: the numbers after them move along)
     const a = rt.plainText(was.runs), b = rt.plainText(t.runs);
     let i = 0, p = 0;
     for (; i < a.length && a[i] === b[i]; i++) if (a[i] === '\n') p++;
-    return { numbers: more > 0 ? [...numbers.slice(0, p), ...Array.from({ length: more }, () => numbers[p] ?? ''), ...numbers.slice(p)] : [...numbers.slice(0, p), ...numbers.slice(p - more)], count, ends };
+    return { numbers: more > 0 ? [...numbers.slice(0, p), ...Array.from({ length: more }, () => numbers[p] ?? ''), ...numbers.slice(p)] : [...numbers.slice(0, p), ...numbers.slice(p - more)], count, ends, inner };
   }
 
   /** The view shows page numbers from before the last changes to the text (freshNumbers brings them up to date). */
@@ -582,11 +596,38 @@ export class DocFile {
     this.box?.ed.relayout();
   }
 
-  /** Other text laid out on pages as this document's prints (File > Print > Print Selection), its own pages left as they are. */
+  /**
+   * A part of this document laid out on pages by itself (File > Print > Print Selection), the document's own pages left as they
+   * are. Its fields, references, note numbers and bibliography read as in the whole document printed the same way.
+   */
   layoutApart(t: DocText, review: ReviewView): DocLayout {
     const l = new DocLayouter({ measure: docMeasure, drawingSize: (c, s) => figures.size(c, s) });
     l.review = review;
+    const whole = this.printLayout(review), numbers = whole.paraTops.map((pt) => whole.pages[pt.page]?.number ?? '');
+    const gone = hasChangesAnywhere(this.t) ? (r: TextRun) => goneInView(r, review) : undefined;
+    l.fieldsFrom = fieldTexts(this.t, pageOfPlace(numbers, l.innerPagesOf(this.t, whole)), whole.pages.length, gone);
+    l.entriesFrom = bibliography(this.t, gone);
     return l.layout(t);
+  }
+
+  /** The page of `lay` (the pages as they print) the cursor is on, in the views with no pages of their own to be on; else null. */
+  caretPage(lay: DocLayout): number | null {
+    if (!continuous(this.shown.kind)) return null;
+    // (in a table's cell, a text box or a note, or one inside another: the page a note is printed on, or the place in the text that has it)
+    let at = this.ed.focus;
+    if (this.box) {
+      const tops = objectOffsets(this.t.runs), holder = new Map<number, number>(), seen = new Set<number>();
+      for (const k of Object.keys(this.t.objects).map(Number)) for (const inner of innerObjects(this.t.objects[k])) if (!holder.has(inner)) holder.set(inner, k);
+      // bounded: each object once, a damaged file's tables that hold each other too
+      for (let id: number | undefined = this.box.id; id !== undefined && !seen.has(id); id = holder.get(id)) {
+        seen.add(id);
+        const note = lay.notes.get(id), top = tops.get(id);
+        if (note) return note.page;
+        if (top !== undefined) { at = top; break; }
+      }
+    }
+    const { line } = caretPos(lay.text, at, !this.box && this.ed.upstream);
+    return Math.max(0, lay.pages.findIndex((p) => line >= p.first && line < p.end));
   }
 
   private layoutOf(frame: TextFrame): DocLayout {

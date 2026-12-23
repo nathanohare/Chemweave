@@ -4,6 +4,7 @@
 // check the manuscript against the SI. The SI itself (compiling it, its pages) comes from the app
 // (SiAccess); the document side is si/manuscript.ts.
 
+import { macKeys } from './mac-keys';
 import { pathKey, samePath } from '../io/same-path';
 import type { DocFile } from '../document/doc-file';
 import type { DocObject, DocText, SiLink } from '../document/document';
@@ -51,6 +52,8 @@ export interface DocSiHost {
   stopBox?(): void;
   /** In a table cell: its typing starts again from here, so what was typed so far is the document's step of Undo. */
   cellAgain?(): void;
+  /** The document changed under a cell, box, note or header typed into: its typing starts again from the text as it is now. */
+  typingAgain?(): void;
 }
 
 /**
@@ -94,19 +97,19 @@ export function newNumberAt(t: Pick<DocText, 'runs' | 'objects'>, shown: Readonl
   return before + 1;
 }
 
-/** The commands that put a compound number or an SI field in, and what each puts in. */
-const HEADERLESS = new Map([['compound-number', 'A compound number'], ['si-compound', 'A compound number'], ['si-reference', 'An SI reference']]);
+/** The commands that put a compound number, a caption or an SI field in, and what each puts in. */
+const HEADERLESS = new Map([['compound-number', 'A compound number'], ['si-compound', 'A compound number'], ['si-reference', 'An SI reference'], ['insert-caption', 'A caption']]);
 
 /**
- * Why a compound number or an SI field can't go where typing goes now: null when it can, undefined
+ * Why a compound number, a caption or an SI field can't go where typing goes now: null when it can, undefined
  * for another command. They are numbered and brought up to date in the document's text only, so
- * one in a header or footer (or in the cell of a table there) would show nothing.
+ * one in a header or footer (or in the cell of a table or a text box there) would show nothing.
  */
 export function whyNotInHeader(cmd: string, f: DocFile | null): string | null | undefined {
   const what = HEADERLESS.get(cmd);
   if (what === undefined) return undefined;
   const b = f?.box;
-  const inHeader = !!b && (!!b.hf || (!!b.cell && hfObjectIds(allHf(f!.t), f!.t.objects).includes(b.id)));
+  const inHeader = !!b && (!!b.hf || hfObjectIds(allHf(f!.t), f!.t.objects).includes(b.id));
   return inHeader ? `${what} can’t go in a header or footer. Double-click the document’s text, then insert it there.` : null;
 }
 
@@ -246,8 +249,11 @@ export class DocSiUI {
       }
     }
     const up = updateSiFields(t, got.view);
+    const before = f.t;
     // (`linked`: the text the link was just made in; what it brings in joins that step, unless the text was typed in since: that step is the typing's)
     if (up.t !== f.t && !f.ed.update(up.t, linked && f.t === linked ? null : made ? 'Make Compound Numbers' : 'Update from SI')) return;
+    // (a cell, box or note typed into has its own copy of its text: it starts again from the text with the numbers and labels in it)
+    if (up.t !== before) this.host.typingAgain?.();
     if (!say && !up.missing.length) return;
     const parts = [made ? `${made} compound number${made === 1 ? '' : 's'} made` : '', changed.length ? `renumbered by first mention: ${changed.map((x) => `${x.from}→${x.to}`).join(', ')}` : '', up.changed ? `${up.changed} SI label${up.changed === 1 ? '' : 's'} updated` : '', up.missing.length ? `${up.missing.length} point${up.missing.length === 1 ? 's' : ''} at something no longer in the SI` : ''].filter(Boolean);
     this.host.flash(`Linked to “${short(got.link.title, 40)}”${parts.length ? ': ' + parts.join('; ') : ': up to date'}.`, 8000);
@@ -457,14 +463,14 @@ export class DocSiUI {
   }
 
   /** The SI field, or compound number linked to an SI compound, under a point (its object id), from the laid-out text. */
-  static fieldAt(lay: TextLayout, t: DocText, x: number, y: number): number | null {
+  static fieldAt(lay: TextLayout, t: DocText, x: number, y: number, gone?: DocFile['gone']): number | null {
     if (!t.siLink) return null;
     for (const l of lay.lines) {
       if (y < l.y - l.ascent || y > l.y + l.descent) continue;
       for (const g of l.pieces) {
         if (g.obj === undefined || x < g.x || x > g.x + g.w) continue;
         if (t.objects[g.obj]?.kind === 'si') return g.obj;
-        return isCompoundNumber(t, g.obj) && numberKey(t, g.obj) ? g.obj : null;
+        return isCompoundNumber(t, g.obj) && numberKey(t, g.obj, gone) ? g.obj : null;
       }
     }
     return null;
@@ -491,10 +497,10 @@ export class DocSiUI {
     const o = f?.t.objects[id];
     if (!f || !o) return '';
     const num = o.kind !== 'si' ? numberKey(f.t, id, f.gone) : null;
-    if (num) return `Compound ${num.id}, linked to the SI. Ctrl+click to open it in the SI.`;
+    if (num) return macKeys(`Compound ${num.id}, linked to the SI. Ctrl+click to open it in the SI.`);
     if (o.kind !== 'si') return '';
     const what = o.what === 'id' ? `Compound ${o.text} in the SI` : o.what === 'page' ? `Page ${o.text} of the SI` : `${o.text} in the SI`;
-    return `${what}. Ctrl+click to open it in the SI.`;
+    return macKeys(`${what}. Ctrl+click to open it in the SI.`);
   }
 }
 

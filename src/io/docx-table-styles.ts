@@ -6,6 +6,7 @@
 
 import type { BorderLine, BorderSide, CellBorders, CellMargins, RowHeight, TableData, TableFloat, TableLook } from '../model';
 import { kid, kids } from './ooxml';
+import { xmlChars } from './xml';
 import { twips } from './docx-base';
 import { coveringCell } from '../table';
 import { DEFAULT_LOOK, PART_ORDER, resolveTable, type PartName, type StyleEdge, type StylePart, type TableStyleDef } from '../document/table-styles';
@@ -80,7 +81,7 @@ const shd = (fill: string | undefined) => (fill ? `<w:shd w:val="clear" w:color=
 export function tableStyleXml(def: TableStyleDef): string {
   const whole = def.parts.whole ?? {};
   const out: string[] = [
-    `<w:style w:type="table" w:styleId="${escapeXml(def.id)}"><w:name w:val="${escapeXml(def.name)}"/><w:basedOn w:val="TableNormal"/><w:uiPriority w:val="${def.group === 'Plain' ? 40 : 46}"/>`,
+    `<w:style w:type="table" w:styleId="${escapeXml(def.id)}"><w:name w:val="${escapeXml(def.name)}"/>${def.id === 'TableNormal' ? '' : '<w:basedOn w:val="TableNormal"/>'}<w:uiPriority w:val="${def.group === 'Plain' ? 40 : 46}"/>`,
     '<w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>',
     rPr(whole),
     `<w:tblPr><w:tblStyleRowBandSize w:val="${def.rowBand ?? 1}"/><w:tblStyleColBandSize w:val="${def.colBand ?? 1}"/>${bordersXml('tblBorders', whole.borders)}</w:tblPr>`,
@@ -98,7 +99,7 @@ export function tableStyleXml(def: TableStyleDef): string {
 }
 
 function escapeXml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  return xmlChars(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 // ---------------------------------------------------------------- reading

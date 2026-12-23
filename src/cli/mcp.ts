@@ -5,10 +5,11 @@
 // Nothing is written to standard output except protocol messages; notes go to standard error.
 
 import { resolve } from 'node:path';
-import { OUT_FORMATS, IN_EXTENSIONS, NAME_NOTE, readDrawings, writeDrawing, describe, captionTexts, drawingOfMany, structures, unreadNote, type Drawing } from './ops';
+import { OUT_FORMATS, IN_EXTENSIONS, NAME_NOTE, readDrawings, writeDrawing, describe, captionTexts, drawingOfMany, showStereo, structures, unreadNote, type Drawing } from './ops';
 import { writeNew, FileExists, extensionNote, convertFile } from './files';
 import { callApp } from './live';
-import { view, wholeArg, withBooleans, pngArgs, pagedInput, needFile, recordAt, str, outFormat, type Content } from './tool-args';
+import { setStereoLook } from '../chem/stereo-look';
+import { STEREO_PROPS, view, wholeArg, withBooleans, pngArgs, pagedInput, needFile, recordAt, str, outFormat, type Content } from './tool-args';
 import { FIGURE_TOOLS, FIGURE_INSTRUCTIONS } from './figure-tools';
 
 /** The protocol versions this server speaks, newest first. */
@@ -26,6 +27,7 @@ interface Tool {
 const PNG_PROPS = {
   dpi: { type: ['number', 'string'], minimum: 10, maximum: 2400, description: 'PNG only: dots per inch (default 300).' },
   background: { type: 'string', description: 'PNG only: a CSS color behind the drawing, such as "white" (default transparent).' },
+  ...STEREO_PROPS,
 };
 
 const FORMAT_LIST = OUT_FORMATS.map((f) => `${f.format} (${f.about})`).join('; ');
@@ -150,6 +152,7 @@ const TOOLS: Tool[] = [
       const output = resolve(str(args, 'output'));
       const format = outFormat(args, output);
       const d = await drawingOfMany(list.map((text) => ({ text, kind: kindOf(args) })), 'structures');
+      if ((args.stereo_labels ?? args.stereo_size) != null) showStereo(d);
       const written = await writeDrawing(d, format, await pngArgs(args));
       try {
         await writeNew(output, written.data, { overwrite: args.overwrite === true, inputs: [] });
@@ -187,6 +190,7 @@ const TOOLS: Tool[] = [
       properties: {
         path: { type: 'string', description: 'The file to look at.' },
         index: { type: ['integer', 'string'], minimum: 0, description: 'For a file of several structures: which one, counting from 0 (default 0).' },
+        ...STEREO_PROPS,
       },
       required: ['path'],
     },
@@ -219,7 +223,7 @@ const TOOLS: Tool[] = [
       const { drawings } = await readDrawings(`${name.replace(/\.[^.]*$/, '') || 'drawing'}.cdxml`, new TextEncoder().encode(got.cdxml));
       const d = drawings[0];
       if (!d) throw new Error(`"${name}" couldn't be read.`);
-      const text = JSON.stringify({ tab: name, kind: got.kind, front: got.front, selected: got.selected ?? [], ...(await describe(d)), text: captionTexts(d.doc) }, null, 1);
+      const text = JSON.stringify({ tab: name, kind: got.kind, front: got.front, selected: got.selected ?? [], ...(typeof got.selectedNote === 'string' ? { selectedNote: got.selectedNote } : {}), ...(await describe(d)), text: captionTexts(d.doc) }, null, 1);
       const picture = args.picture === false ? [] : await view(d);
       return picture.length ? [{ type: 'text', text }, ...picture] : text;
     },
@@ -424,6 +428,8 @@ export async function answer(raw: unknown, version: string): Promise<Json | null
       if (!tool) return fail(-32602, `Unknown tool: ${String(name)}`);
       const args = (isObject(msg.params?.arguments) ? msg.params!.arguments : {}) as Record<string, unknown>;
       try {
+        const looks = 'stereo_labels' in ((tool.inputSchema.properties ?? {}) as object) ? args : {};
+        setStereoLook(looks.stereo_labels, looks.stereo_size, { labels: '"stereo_labels"', size: '"stereo_size"' });
         const out = await tool.run(withBooleans(args, (tool.inputSchema.properties ?? {}) as Record<string, unknown>));
         return reply({ content: typeof out === 'string' ? [{ type: 'text', text: out }] : out });
       } catch (e) {

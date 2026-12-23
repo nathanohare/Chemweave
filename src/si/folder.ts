@@ -21,7 +21,8 @@ export interface SiFolder {
   writeBytes(rel: string, bytes: Uint8Array): Promise<void>;
   exists(rel: string): Promise<boolean>;
   /** Every file under `rel` (and the folders inside it) with one of these extensions, as paths from the project folder. */
-  list(rel: string, extensions: readonly string[]): Promise<string[]>;
+  /** (`leftOut` is called with why, when a folder inside couldn't be listed or there are too many files, so the list isn't whole.) */
+  list(rel: string, extensions: readonly string[], leftOut?: (why: readonly string[]) => void): Promise<string[]>;
   /** Move a file or folder (to the Trash); `to` must not be there yet. */
   move(from: string, to: string): Promise<void>;
   /** Delete one file (the lock), if it is there. */
@@ -45,7 +46,7 @@ export interface SiFolder {
  * `link`: a link (or junction) to another place; `appData`: a portable copy's data folder (its
  * settings and keys). The project's own copies (snapshots, packing) never take either.
  */
-export interface FolderEntry { name: string; folder: boolean; size?: number; modified?: number; link?: boolean; appData?: boolean }
+export interface FolderEntry { name: string; folder: boolean; size?: number; modified?: number; /** For a folder kept in memory, whose files have no time: another number each time a file changes, this session only. */ change?: number; link?: boolean; appData?: boolean }
 
 /**
  * Where, at the project folder's top, Chemweave's own files for its special folder `name` (`build`,
@@ -159,6 +160,15 @@ export class MemoryFolder implements SiFolder {
   /** The project's own folder in that file ("" at its top, or the one folder there): the paths in `renamed` start above it. */
   renamedRoot = '';
   constructor(readonly where = 'memory') {}
+  /** Each file's `change` number, by its bytes: new bytes for a path, or bytes written again, are a change. */
+  private changes = new WeakMap<Uint8Array, number>();
+  private changed = 0;
+  private changedAt(k: string): number {
+    const bytes = this.files.get(k)!;
+    let at = this.changes.get(bytes);
+    if (at === undefined) this.changes.set(bytes, (at = ++this.changed));
+    return at;
+  }
   private async ask(rel: string): Promise<void> { if (this.beforeChange && !unguarded(rel)) await this.beforeChange(rel); }
 
   async readText(rel: string): Promise<string | null> {
@@ -167,7 +177,7 @@ export class MemoryFolder implements SiFolder {
   }
   async readBytes(rel: string): Promise<Uint8Array | null> { return this.files.get(inside(rel) ?? '\0') ?? null; }
   async writeText(rel: string, text: string): Promise<void> { const r = norm(rel); await this.ask(r); this.files.set(r, new TextEncoder().encode(text)); }
-  async writeBytes(rel: string, bytes: Uint8Array): Promise<void> { const r = norm(rel); await this.ask(r); this.files.set(r, bytes); }
+  async writeBytes(rel: string, bytes: Uint8Array): Promise<void> { const r = norm(rel); await this.ask(r); this.changes.delete(bytes); this.files.set(r, bytes); }
   async exists(rel: string): Promise<boolean> {
     const r = inside(rel);
     if (r === null) return false;
@@ -220,7 +230,7 @@ export class MemoryFolder implements SiFolder {
       if (!opts?.hidden && first.startsWith('.')) continue;
       out.set(first, (out.get(first) ?? false) || more.length > 0);
     }
-    return [...out].map(([name, folder]): FolderEntry => (folder ? { name, folder } : { name, folder, size: this.files.get(r ? `${r}/${name}` : name)?.length ?? 0 }))
+    return [...out].map(([name, folder]): FolderEntry => (folder ? { name, folder } : { name, folder, size: this.files.get(r ? `${r}/${name}` : name)!.length, change: this.changedAt(r ? `${r}/${name}` : name) }))
       .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   }
   async removeTrash(rel: string): Promise<void> {
@@ -294,17 +304,20 @@ export class DiskFolder implements SiFolder {
   async writeText(rel: string, text: string): Promise<void> {
     await this.ask(rel);
     await this.parentOf(rel);
-    await this.invoke('write_text_file', { path: this.abs(rel), contents: text });
+    // (`root`: the file is one of the project's own, so one that is a link is not written over;
+    // folders.rs not_over_project_link)
+    await this.invoke('write_text_file', { path: this.abs(rel), contents: text, root: this.where });
   }
   async writeBytes(rel: string, bytes: Uint8Array): Promise<void> {
     await this.ask(rel);
     await this.parentOf(rel);
-    await this.invoke('write_binary_file', bytes as unknown as Record<string, unknown>, { headers: { path: encodeURIComponent(this.abs(rel)) } });
+    await this.invoke('write_binary_file', bytes as unknown as Record<string, unknown>, { headers: { path: encodeURIComponent(this.abs(rel)), root: encodeURIComponent(this.where) } });
   }
   async exists(rel: string): Promise<boolean> { return inside(rel) !== null && this.invoke<boolean>('path_exists', { path: this.abs(rel) }); }
-  async list(rel: string, extensions: readonly string[]): Promise<string[]> {
+  async list(rel: string, extensions: readonly string[], leftOut?: (why: readonly string[]) => void): Promise<string[]> {
     if (!(await this.exists(rel))) return [];
-    const got = await this.invoke<{ files: { path: string }[] }>('list_folder', { path: this.abs(rel), extensions: [...extensions], sub: true });
+    const got = await this.invoke<{ files: { path: string }[]; leftOut?: string[] }>('list_folder', { path: this.abs(rel), extensions: [...extensions], sub: true });
+    if (got.leftOut?.length) leftOut?.(got.leftOut);
     return got.files.map((f) => this.relOf(f.path)).sort();
   }
   async move(from: string, to: string): Promise<void> {

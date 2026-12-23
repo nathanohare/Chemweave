@@ -21,6 +21,7 @@
 
 import { strToU8 } from 'fflate';
 import { NS, REL, partKey, partText, kids, xml, type Package, type PackageReader } from './ooxml';
+import { PartTooDeep, declaresEntities } from './xml';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { CUSTOM_PROPS_FMTID, W_NS } from './docx-base';
 import { reviewAuthor } from '../document/revisions';
@@ -150,7 +151,12 @@ export interface KeptReadOptions {
   theme?: boolean;
   /** Other parts hanging from the main part, by relationship type, kept whole with the parts they lead to (Word's building blocks, its list of people). */
   trees?: string[];
+  /** Told, with the sentence to show, when a damaged one of these parts was left out. */
+  damaged?: (note: string) => void;
 }
+
+/** What is said when a damaged part kept for other programs was left out. */
+export const DAMAGED_KEPT = 'Something in this file that Chemweave only keeps for other programs, such as an add-in\'s settings or the file\'s properties, was damaged and was left out.';
 
 /** Everything another program left in the file that this app doesn't read; undefined when there is none. */
 export function readKeptParts(pkg: PackageReader, opts: KeptReadOptions): KeptParts | undefined {
@@ -161,23 +167,28 @@ export function readKeptParts(pkg: PackageReader, opts: KeptReadOptions): KeptPa
   const add = (path: string) => { const key = partKey(path); if (!items.has(key)) items.set(key, path); };
   for (const r of pkg.rels(opts.main).values()) if (r.type === KEPT_REL.customXml && !r.external) add(r.target);
   for (const name of pkg.names()) if (/^customXml\/item\d+\.xml$/i.test(name)) add(name);
+  let hurt = false;
+  const damaged = () => { hurt = true; };
   const xmlParts: KeptXml[] = [];
   for (const path of items.values()) {
     const text = pkg.text(path);
     if (text === null) continue;
     let root: Element | null = null;
-    try { root = pkg.xml(path)?.documentElement ?? null; } catch { root = null; }
+    try { root = pkg.xml(path)?.documentElement ?? null; } catch { damaged(); }
     // (ink's parts hang by the same relationship as custom XML: kept with it, a line of ink erased here would stay in the file)
     if (!root || root.namespaceURI === NS.inkml || opts.ours?.(root)) continue;
+    if (declaresEntities(text)) { damaged(); continue; }
     const propsPath = pkg.relOfType(path, KEPT_REL.customXmlProps);
-    const props = propsPath ? pkg.text(propsPath) : null;
+    const whole = !propsPath || pkg.bytes(propsPath) === null || readableXml(pkg, propsPath);
+    if (!whole) damaged();
+    const props = propsPath && whole ? pkg.text(propsPath) : null;
     xmlParts.push({ xml: text, ...(props ? { props } : {}) });
   }
   if (xmlParts.length) out.xml = xmlParts;
   // custom document properties
   const propsPath = pkg.relOfType('', KEPT_REL.customProps);
   let propsRoot: Element | null = null;
-  try { propsRoot = propsPath ? pkg.xml(propsPath)?.documentElement ?? null : null; } catch { propsRoot = null; }
+  try { propsRoot = propsPath ? pkg.xml(propsPath)?.documentElement ?? null : null; } catch { damaged(); }
   const props = kids(propsRoot, 'property').filter((p) => !opts.ownProp?.(p.getAttribute('name') ?? '')).map(elementXml);
   if (props.length) out.props = props;
   // add-ins' task panes and settings, from the package and from the main part
@@ -185,21 +196,23 @@ export function readKeptParts(pkg: PackageReader, opts: KeptReadOptions): KeptPa
   for (const [from, part] of [['', ''], ['main', opts.main]] as const) {
     for (const r of pkg.rels(part).values()) {
       if (r.external || (r.type !== KEPT_REL.addinPanes && r.type !== KEPT_REL.addin && !(from === 'main' && opts.trees?.includes(r.type)))) continue;
-      const tree = readTree(pkg, r.target);
+      const tree = readTree(pkg, r.target, false, damaged);
       if (tree) trees.push({ from, type: r.type, path: r.target, ...tree });
     }
   }
   if (trees.length) out.trees = trees;
-  const docProps = readDocProps(pkg);
+  const docProps = readDocProps(pkg, damaged);
   if (docProps) out.docProps = docProps;
   if (opts.theme) {
     // (a theme with pictures of its own, which would need their parts too, is made afresh)
     const path = pkg.relOfType(opts.main, REL.theme);
     let ok = false;
-    try { ok = !!path && !!pkg.xml(path) && !pkg.rels(path).size; } catch { ok = false; }
+    try { ok = !!path && !!pkg.xml(path) && !pkg.rels(path).size; } catch { damaged(); }
     const text = ok && path ? pkg.text(path) : null;
-    if (text) out.theme = { xml: text };
+    if (text && declaresEntities(text)) damaged();
+    else if (text) out.theme = { xml: text };
   }
+  if (hurt) opts.damaged?.(DAMAGED_KEPT);
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -217,11 +230,11 @@ const CORE_PROPS: [keyof typeof CORE_NS, string][] = [
 /** The extended properties a person types in (File > Properties); the rest are counts made afresh on each save. */
 const APP_KEPT = ['Template', 'Manager', 'Company', 'HyperlinkBase'];
 
-/** The file's document properties (null when it has none). */
-function readDocProps(pkg: PackageReader): KeptProps | null {
+/** The file's document properties (null when it has none). `damaged`: called for a part of them that can't be read. */
+function readDocProps(pkg: PackageReader, damaged: () => void): KeptProps | null {
   const root = (type: string): Element | null => {
     const path = pkg.relOfType('', type);
-    try { return path ? pkg.xml(path)?.documentElement ?? null : null; } catch { return null; }
+    try { return path ? pkg.xml(path)?.documentElement ?? null : null; } catch { damaged(); return null; }
   };
   const core: Record<string, string> = {}, app: Record<string, string> = {};
   for (const el of kids(root(REL.coreProps))) {
@@ -304,29 +317,55 @@ function isText(b: Uint8Array): boolean {
   return again.length === b.length - from && again.every((x, i) => x === b[i + from]);
 }
 
+/**
+ * Whether a part can be read as XML, here and in Office (one only nested too deep for this app is whole, and is
+ * kept; one that declares entities is not, used or not: written back, Office would refuse the file).
+ */
+function readableXml(pkg: PackageReader, path: string): boolean {
+  if (declaresEntities(pkg.text(path) ?? '')) return false;
+  // (by how it is refused, never by words in the message: that has the part's name in it, which the file chose)
+  try { return !!pkg.xml(path); } catch (e) { return e instanceof PartTooDeep; }
+}
+
 /** A part and the XML parts it leads to, with their relationships; null when the part isn't there. `raw`: every part
  * as its very bytes, whatever its name and type say (a part another program put there to open itself).
+ * With `damaged`, told of each XML part that can't be read as XML: it is left out, with its
+ * relationship (written back, Word would refuse the file); so is the whole tree when the part it hangs from names it.
  */
-export function readTree(pkg: PackageReader, start: string, raw = false): Pick<KeptTree, 'parts' | 'rels'> | null {
+export function readTree(pkg: PackageReader, start: string, raw = false, damaged?: (path: string) => void): Pick<KeptTree, 'parts' | 'rels'> | null {
   const parts: KeptTree['parts'] = [];
   const rels: KeptTree['rels'] = [];
   const seen = new Set<string>();
-  const visit = (path: string) => {
-    if (seen.has(partKey(path))) return;
+  const broken = new Set<string>();
+  let named = false;
+  /** Reads a part; false for a damaged one, left out. */
+  const visit = (path: string): boolean => {
+    if (seen.has(partKey(path))) return !broken.has(partKey(path));
     seen.add(partKey(path));
     const bytes = pkg.bytes(path);
-    if (!bytes) return;
+    if (!bytes) return true;
     const type = pkg.contentType(path);
     // (its name or type can say XML of a part that isn't: Microsoft's Open XML SDK gives an embedded .docx the type of its main part)
-    const isXml = !raw && (/\.xml$/i.test(path) || /xml$/i.test(type ?? '')) && isText(bytes);
+    const asXml = !raw && (/\.xml$/i.test(path) || /xml$/i.test(type ?? '')), isXml = asXml && isText(bytes);
+    // (one named .xml that isn't even text is damaged too)
+    if ((isXml || (!raw && /\.xml$/i.test(path))) && damaged && !readableXml(pkg, path)) {
+      broken.add(partKey(path));
+      damaged(path);
+      return false;
+    }
     parts.push({ path, ...(isXml ? { xml: pkg.text(path) ?? '' } : { data: dataUrl(bytes, raw ? 'application/octet-stream' : type ?? 'application/octet-stream') }), ...(type ? { type } : {}) });
-    if (!isXml && !raw) return;
+    // (XML in another encoding is kept as its bytes, and still leads to its parts)
+    if (!asXml && !raw) return true;
     for (const [id, r] of pkg.rels(path)) {
       rels.push({ from: path, type: r.type, target: r.target, ...(r.external ? { external: true } : {}), ...(id ? { id } : {}) });
-      if (!r.external) visit(r.target);
+      if (r.external || visit(r.target)) continue;
+      rels.pop();
+      if (id && asXml) named ||= [`"${id}"`, `'${id}'`].some((x) => (pkg.text(path) ?? '').includes(x));
     }
+    return true;
   };
   visit(start);
+  if (named) return null;
   return parts.length ? { parts, rels } : null;
 }
 

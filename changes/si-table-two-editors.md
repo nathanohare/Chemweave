@@ -1,0 +1,1 @@
+Fixed: SI Project: a table saved from its editor keeps rows, columns and cells that another window changed in the project’s folder meanwhile. Where both changed one cell, what you typed stays and a message gives the other text. If another program changed what the table says while you did, its table is added below yours, with a message.

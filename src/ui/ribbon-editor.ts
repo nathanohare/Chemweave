@@ -5,6 +5,7 @@
 // New Group makes a group of your own, which opens like a folder to drag commands into from the
 // list on the left. Every change shows at once in the ribbon; Undo takes them back one at a time.
 
+import { keepFocusIn } from './keep-focus';
 import { inserted, moved, type Pickable } from './toolboxes';
 import { addInfo, setInfo } from './info-tip';
 import { buttonTip, findItem, groupLayout, itemKey, ITEM_BUTTONS, OWN_GROUP_FULL, ownGroupRoom, tabOrder, type RibbonInfo, type RibbonPrefs, type RibbonsPrefs } from './ribbon-custom';
@@ -98,6 +99,7 @@ export class RibbonEditor {
     const d = document.createElement('dialog');
     d.className = 'toolbox-dialog tbe rbe';
     d.setAttribute('aria-label', 'Customize the Ribbon');
+    d.tabIndex = -1; // (it can take the keyboard itself: keepFocus)
     // (every change is kept as it is made: a click outside closes it with nothing to discard)
     d.dataset.outsideClick = 'cancel';
     d.innerHTML = `
@@ -144,12 +146,12 @@ export class RibbonEditor {
     d.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') return;
       e.stopPropagation();
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !(e.target as Element).matches('input[type=text], input[type=search]')) { e.preventDefault(); this.takeBack(); }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z' && !(e.target as Element).matches('input[type=text], input[type=search]')) { e.preventDefault(); this.takeBack(); }
     });
     this.els.pick.addEventListener('change', () => { this.ribbon = this.els.pick.value; this.tab = ''; this.group = null; this.draw(); this.say(''); });
     this.els.tabName.addEventListener('change', () => {
       const v = this.els.tabName.value.trim();
-      this.change((p) => ({ ...p, tabNames: { ...p.tabNames, [this.tab]: v || this.info().tabs.get(this.tab)!.name } }));
+      this.change((p) => ({ ...p, tabNames: { ...p.tabNames, [this.tab]: v || this.info().tabs.get(this.tab)!.name } }), () => this.showNames());
     });
     this.els.tabShown.addEventListener('change', () => this.change((p) => {
       const hidden = new Set(p.hiddenTabs ?? []);
@@ -158,9 +160,9 @@ export class RibbonEditor {
     }));
     this.els.gname.addEventListener('change', () => {
       const g = this.group!, v = this.els.gname.value.trim();
-      if (!v) return;
-      if (g.startsWith('own:')) this.change((p) => ({ ...p, own: { ...p.own, [g.slice(4)]: { ...p.own![g.slice(4)], title: v } } }));
-      else this.change((p) => ({ ...p, groupNames: { ...p.groupNames, [g]: v } }));
+      if (!v) { this.els.gname.value = this.groupName(g); return; }
+      if (g.startsWith('own:')) this.change((p) => ({ ...p, own: { ...p.own, [g.slice(4)]: { ...p.own![g.slice(4)], title: v } } }), () => this.showNames());
+      else this.change((p) => ({ ...p, groupNames: { ...p.groupNames, [g]: v } }), () => this.showNames());
     });
     this.els.gdel.addEventListener('click', () => {
       const g = this.group!;
@@ -191,16 +193,45 @@ export class RibbonEditor {
 
   private say(t: string): void { this.els.say.textContent = t; }
 
-  /** Change this ribbon's settings (kept for Undo), lay it out, and draw the window again. */
-  private change(f: (p: RibbonPrefs) => RibbonPrefs): void {
+  /** Change this ribbon's settings (kept for Undo), lay it out, and draw the window again (or only `show` what changed). */
+  private change(f: (p: RibbonPrefs) => RibbonPrefs, show = () => this.draw()): void {
     const before = this.hooks.get();
     const next = { ...before, [this.ribbon]: f(before[this.ribbon] ?? {}) };
     // (a change that changes nothing, as a drop back where it was, is no step for Undo to take back)
-    if (JSON.stringify(next[this.ribbon]) === JSON.stringify(before[this.ribbon] ?? {})) { this.draw(); return; }
+    if (JSON.stringify(next[this.ribbon]) === JSON.stringify(before[this.ribbon] ?? {})) { show(); return; }
     this.undo.push(before);
     if (this.undo.length > 100) this.undo.shift();
     this.hooks.set(next);
-    this.draw();
+    show();
+  }
+
+  /**
+   * A tab or group was renamed: its names in the window changed where they stand. A name is kept as
+   * its box is left, which is while the mouse goes down on the next button: drawing the window again
+   * would take that button away before its click.
+   */
+  private showNames(): void {
+    this.els.undo.disabled = !this.undo.length;
+    this.els.tabName.value = this.tabName(this.tab);
+    for (const t of this.els.tabs.querySelectorAll<HTMLElement>('.rbe-tab')) this.nameTab(t);
+    const back = this.els.crumb.querySelector('button');
+    if (back) back.textContent = this.backText();
+    if (!this.group) return;
+    const name = this.groupName(this.group);
+    this.els.gname.value = name;
+    // (a hidden group renamed is in the list on the left too)
+    for (const r of this.els.list.querySelectorAll<HTMLElement>('.tbe-row')) if (r.dataset.key === this.group) r.querySelector('.tbe-row-name')!.textContent = name;
+  }
+
+  private backText(): string { return `‹ ${this.tabName(this.tab)}`; }
+
+  /** A tab's name and tip, on its tile. */
+  private nameTab(t: HTMLElement): void {
+    const key = t.dataset.key!;
+    const off = this.prefs().hiddenTabs?.includes(key);
+    const sometimes = !!this.info().tabs.get(key)?.button?.classList.contains('rb-context');
+    t.title = `${this.tabName(key)}${sometimes ? ' (shows only when it applies)' : ''}${off ? ' (hidden)' : ''}. Click to change its groups; drag to move it; drop a group on it to move the group here.`;
+    t.querySelector('.tbe-wig')!.textContent = this.tabName(key);
   }
 
   private takeBack(): void {
@@ -245,7 +276,14 @@ export class RibbonEditor {
 
   // ------------------------------------------------------------ drawing
 
-  private draw(): void {
+  private draw(): void { this.keepFocus(() => this.drawAll()); }
+
+  /** Draw again without losing the keyboard's place. */
+  private keepFocus(redraw: () => void): void {
+    keepFocusIn(this.d!, [['.rbe-tab', 'key'], ['.rbe-groups > .tbe-tile', 'i'], ['.tbe-row', 'key'], ['.tbe-group', 'group']], redraw);
+  }
+
+  private drawAll(): void {
     const ribbons = this.hooks.ribbons();
     const info = this.info();
     const p = this.prefs();
@@ -270,17 +308,15 @@ export class RibbonEditor {
   private tabChip(key: string, i: number): HTMLElement {
     const t = document.createElement('div');
     const p = this.prefs();
-    const sometimes = !!this.info().tabs.get(key)?.button?.classList.contains('rb-context');
     t.className = 'tbe-tile rbe-tab' + (key === this.tab ? ' on' : '') + (p.hiddenTabs?.includes(key) ? ' off' : '');
     t.dataset.key = key;
     t.tabIndex = 0;
     t.setAttribute('role', 'listitem');
-    t.title = `${this.tabName(key)}${sometimes ? ' (shows only when it applies)' : ''}${p.hiddenTabs?.includes(key) ? ' (hidden)' : ''}. Click to change its groups; drag to move it; drop a group on it to move the group here.`;
     const wig = document.createElement('div');
     wig.className = 'tbe-wig';
     wig.style.animationDelay = `${-((i * 37) % 23) / 100}s`;
-    wig.textContent = this.tabName(key);
     t.append(wig);
+    this.nameTab(t);
     t.addEventListener('pointerdown', (e) => dragTile(e, {
       grid: this.els.tabs, layer: this.d!, from: i, el: t,
       ghost: () => { const g = document.createElement('div'); g.className = 'rbe-tab-ghost'; g.textContent = this.tabName(key); return g; },
@@ -298,7 +334,7 @@ export class RibbonEditor {
     t.addEventListener('keydown', (e) => {
       const step = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
       const order = tabOrder(this.info().plan, this.prefs());
-      if (step && (e.ctrlKey || e.altKey)) {
+      if (step && (e.ctrlKey || e.altKey || e.metaKey)) {
         e.preventDefault();
         // (at either end nothing moves: no step for Undo to take back)
         const j = Math.max(0, Math.min(order.length - 1, i + step));
@@ -316,7 +352,7 @@ export class RibbonEditor {
     if (!this.group) return;
     const back = document.createElement('button');
     back.type = 'button';
-    back.textContent = `‹ ${this.tabName(this.tab)}`;
+    back.textContent = this.backText();
     back.addEventListener('click', () => { this.group = null; this.draw(); });
     const own = this.group.startsWith('own:');
     crumb.append(back);
@@ -522,11 +558,12 @@ export class RibbonEditor {
       const head = document.createElement('button');
       head.type = 'button';
       head.className = 'tbe-group';
+      head.dataset.group = g.name;
       head.setAttribute('aria-expanded', String(!shut));
       head.textContent = `${shut ? '▸' : '▾'} ${g.name}`;
       head.addEventListener('click', () => {
         if (shut) { this.shut.delete(g.name); this.shut.add(`open:${g.name}`); } else { this.shut.add(g.name); this.shut.delete(`open:${g.name}`); }
-        this.drawList();
+        this.keepFocus(() => this.drawList());
       });
       list.append(head);
       if (shut) continue;

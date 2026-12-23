@@ -18,7 +18,7 @@ import type { RichText } from '../text/editing';
 import { DEFAULT_TAB, type Measure } from '../text/layout';
 import { ACS_1996, type DocStyle } from '../style';
 import * as rt from '../richtext';
-import { cleanPara, fitParas, paraCount, paraRange } from '../text/paragraphs';
+import { cleanPara, fitParas, paraCount, paraRange, wholeParas } from '../text/paragraphs';
 import { cleanBorders } from './para-borders';
 import { citationTexts, type CiteStyle, type Reference } from './references';
 import type { CiteFormat } from './cite-styles';
@@ -27,7 +27,7 @@ import type { ContentControl, KeptParts } from '../io/kept-parts';
 import type { ChartBox } from '../sheet/chart-box';
 import type { DocHyphenation } from '../text/hyphenate';
 import { allHf, hfObjectIds } from './hf-bodies';
-import { innerObjects, objectsInText } from './inner-objects';
+import { innerObjects, objectsInText, type PageOf } from './inner-objects';
 import { fieldText, needsPages, SEQ_HIDDEN_TEXT, type DocProps, type FieldObj } from './fields';
 import { pushAll } from '../io/min-max';
 
@@ -389,6 +389,11 @@ export interface Float {
    */
   inline?: boolean;
   /**
+   * A picture over or behind the text whose `y` is past its page's bottom is on the page that far on, as ink and
+   * drawings are: so a drawing comes back from an OpenDocument file (Word keeps such a picture on its own page).
+   */
+  past?: boolean;
+  /**
    * Room Word's own effects take round the figure (a border or shadow Word drew, wp:effectExtent),
    * beyond what its look here takes, in points: text keeps clear of it too, as in Word.
    */
@@ -530,7 +535,7 @@ export type DocObject =
    * A text box: text of its own (typed into in place), `w` wide; it grows to fit its text, and is
    * at least `h` tall when that is set. Always placed on the page. `fill` is its background.
    */
-  | { kind: 'textbox'; runs: TextRun[]; paras?: ParaStyle[]; w: number; h?: number; fill?: string; look?: FigureLook; float: Float; /** Word's gradient fill as the file had it (its a:gradFill), shown as `fill` (its first colour) and written back while that is unchanged. */ wfill?: string; /** A shape (Insert > Shapes): the library's outline (design/geo.ts) instead of a plain box, `w` × `h` (it doesn't grow down), its text in the middle; a click picks it and drags it, typing or a double-click goes into its text, as in PowerPoint. */ geo?: string; /** A line of ink's transparency, 0 to 1 (its `geo` holds its points: ink-objects.ts). */ clear?: number }
+  | { kind: 'textbox'; runs: TextRun[]; paras?: ParaStyle[]; w: number; h?: number; fill?: string; look?: FigureLook; float: Float; /** Word's gradient fill as the file had it (its a:gradFill), shown as `fill` (its first colour) and written back while that is unchanged. */ wfill?: string; /** A shape (Insert > Shapes): the library's outline (design/geo.ts) instead of a plain box, `w` × `h` (it doesn't grow down), its text in the middle; a click picks it and drags it, typing or a double-click goes into its text, as in PowerPoint. */ geo?: string; /** A line of ink's transparency, 0 to 1 (its `geo` holds its points: ink-objects.ts). */ clear?: number; /** The pen it was drawn with, where its transparency doesn't say it (design/ink.ts, pagePenOf). */ pen?: 'pen' | 'highlighter' }
   /**
    * A table in the text, typed into in place as in Word: its own paragraph, cells of text that
    * can hold structures and pictures (objects of the document, like those in the text), and
@@ -578,9 +583,10 @@ export type DocObject =
    * An index (References > Insert Index): the entries marked with Mark Entry, A to Z, each with
    * its page numbers (a block of its own, like the contents). `cols` is how many columns it is
    * set in (its own section's), `right` puts the page numbers at the right after dots, and
-   * `letters` puts a letter over each part (A, B, C).
+   * `letters` puts a letter over each part (A, B, C). `sep` is what stands between an entry and its
+   * page numbers where Word had something else than a comma there (INDEX \e " - ").
    */
-  | { kind: 'index'; cols?: number; right?: boolean; letters?: boolean }
+  | { kind: 'index'; cols?: number; right?: boolean; letters?: boolean; sep?: string }
   /**
    * A table of authorities (References > Insert Table of Authorities): the citations marked with
    * Mark Citation in one category (Cases, Statutes…; 0 for every category, each under its
@@ -731,6 +737,10 @@ export function noteStyle(t: Pick<DocText, 'styles'>): NamedStyle {
 /** Paper sizes in points. */
 /** The least and the most width and height of a page, in points (0.1 in and 22 in, Word's own limits). */
 export const MIN_PAPER = 7.2, MAX_PAPER = 1584;
+/** The largest page side read from a file, in points: 3 m, wider than any poster paper. A file's page past MAX_PAPER (a poster) is shown as it is; a damaged file can give any number. */
+export const MOST_PAPER = 8504;
+/** The largest font size read from a file, in points: Word's own largest. */
+export const MOST_SIZE = 1638;
 
 /** The least width and height of the text on a page: what the layout uses when the margins leave less. */
 export const MIN_TEXT = 36;
@@ -760,7 +770,7 @@ export function pageRefusal(was: PageSetup, now: PageSetup): string | null {
 export const HF_OFF_PAGE = 'These settings put the header or footer off the page: its distance from the edge can be no more than the height of the page.';
 
 /** Said when Page Setup refuses a page with no room for its text. */
-export const PAGE_NO_ROOM = 'These settings leave no room for the text: leave at least 0.5 in between the margins, and for each column.';
+export const PAGE_NO_ROOM = 'These settings leave no room for the text: leave at least 0.5 in (1.27 cm) between the margins, and for each column.';
 
 export const LETTER = { w: 612, h: 792 };
 export const A4 = { w: 595.3, h: 841.9 };
@@ -792,6 +802,24 @@ export function defaultStyles(): Record<string, NamedStyle> {
 
 export function defaultPage(): PageSetup {
   return { ...LETTER, top: INCH, bottom: INCH, left: INCH, right: INCH, header: 0.5 * INCH, footer: 0.5 * INCH };
+}
+
+/**
+ * A page read from a file, with the usual margins in place of ones that meet or cross on its paper, as a damaged file can give (less of
+ * them on paper too small for those). Margins that leave little room, but some, stay as the file has them.
+ */
+export function roomyPage(p: PageSetup): PageSetup {
+  const d = defaultPage(), out = { ...p };
+  // (paper too small to lay out on, on either side: the usual paper as a whole)
+  if (p.w < MIN_PAPER || p.h < MIN_PAPER) { out.w = d.w; out.h = d.h; }
+  if (out.left + out.right >= out.w) out.left = out.right = Math.min(d.left, out.w / 4);
+  if (out.top + out.bottom >= out.h) {
+    out.top = out.bottom = Math.min(d.top, out.h / 4);
+    // (the header and footer stay within them, as the usual page has them)
+    out.header = Math.min(out.header, out.top / 2);
+    out.footer = Math.min(out.footer, out.bottom / 2);
+  }
+  return out;
 }
 
 export function defaultHeaderFooter(): HeaderFooter {
@@ -923,6 +951,13 @@ function mapParagraphRuns(runs: TextRun[], f: (r: TextRun, para: number) => Text
     });
   }
   return rt.normalizeRuns(out);
+}
+
+/** The paragraphs from `first` to `last` out to the whole of those with line breaks in them (Shift+Enter): what a style is given to. A table, contents or reference list in the text is one of its own. */
+export function wholeLines(t: DocText, first: number, last: number): [number, number] {
+  const own = new Set<number>();
+  for (const [id, p] of objectParas(t)) if (['table', 'bib', 'toc', 'tof', 'index', 'toa'].includes(t.objects[id]?.kind)) own.add(p);
+  return wholeParas(t.paras, first, last, (p) => own.has(p));
 }
 
 /** Give paragraphs `first` to `last` a named style (Normal, Heading 1…). */
@@ -1074,10 +1109,12 @@ export function newParaStyle(t: DocText, name: string, para: number, look: rt.Ru
     // (the paragraph's lines and shading, as it shows)
     border: cleanBorders(p.border), shade: p.shade,
   };
-  const made = setParaStyle({ ...t, styles: { ...t.styles, [id]: s } }, para, para, id);
+  // (the whole paragraph, its lines after line breaks too)
+  const [first, last] = wholeLines(t, para, para);
+  const made = setParaStyle({ ...t, styles: { ...t.styles, [id]: s } }, first, last, id);
   // (its right indent and its spacing in points, which a style here doesn't hold, stay its own)
   const { indentRight, linePt, lineRule } = p;
-  return { t: { ...made, paras: made.paras.map((q, i) => (i === para ? cleanPara({ ...q, indentRight, linePt, lineRule }) : q)) }, id };
+  return { t: { ...made, paras: made.paras.map((q, i) => (i >= first && i <= last ? cleanPara({ ...q, indentRight, linePt, lineRule }) : q)) }, id };
 }
 
 /** Delete a style made here: its paragraphs go back to Normal (and its text to the paragraph's look). */
@@ -1354,7 +1391,13 @@ export function cellHolding(t: Pick<DocText, 'objects'>, id: number): { id: numb
 
 /** Whether an object is in the text of a text box, footnote or endnote. */
 export function inBoxOrNote(t: Pick<DocText, 'objects'>, id: number): boolean {
-  return Object.values(t.objects).some((o) => (o.kind === 'textbox' || o.kind === 'note') && o.runs.some((x) => x.obj === id));
+  return boxHolding(t, id) !== null;
+}
+
+/** The text box, footnote or endnote whose text holds an object, if any. */
+export function boxHolding(t: Pick<DocText, 'objects'>, id: number): number | null {
+  const at = Object.entries(t.objects).find(([, o]) => (o.kind === 'textbox' || o.kind === 'note') && o.runs.some((x) => x.obj === id));
+  return at ? Number(at[0]) : null;
 }
 
 /** Every object the text uses, with those inside tables. */
@@ -1570,7 +1613,7 @@ function romanValue(text: string): number | null {
  * a reference still shown to a caption left out keeps the text it has with everything counted, until the deletion is accepted.
  * `numbers`, if given, is filled with the count each caption number reached (a hidden one shows nothing, but a file writes the number it counts to).
  */
-export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'references' | 'citeStyle' | 'citeOptions' | 'notes' | 'paras' | 'props' | 'styles'>>, pages?: (para: number) => string, pageCount?: number, gone?: (r: TextRun) => boolean, numbers?: Map<number, number>): Map<number, string> {
+export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'references' | 'citeStyle' | 'citeOptions' | 'notes' | 'paras' | 'props' | 'styles'>>, pages?: PageOf, pageCount?: number, gone?: (r: TextRun) => boolean, numbers?: Map<number, number>): Map<number, string> {
   const shown = new Map<number, string>();
   const counts = new Map<string, number>();
   const top = t.runs, whole = t;
@@ -1645,7 +1688,7 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
  * What each field shows in a saved file: as fieldTexts in the view shown (`gone`), and for the fields
  * that view leaves out, still in the file as tracked changes, what they show with everything counted.
  */
-export function savedFieldTexts(t: Parameters<typeof fieldTexts>[0], pages?: (para: number) => string, pageCount?: number, gone?: (r: TextRun) => boolean, numbers?: Map<number, number>): Map<number, string> {
+export function savedFieldTexts(t: Parameters<typeof fieldTexts>[0], pages?: PageOf, pageCount?: number, gone?: (r: TextRun) => boolean, numbers?: Map<number, number>): Map<number, string> {
   const shown = fieldTexts(t, pages, pageCount, gone, numbers);
   if (!gone) return shown;
   const all = new Map<number, number>();

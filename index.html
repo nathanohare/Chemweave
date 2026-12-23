@@ -99,9 +99,9 @@
     <div class="submenu">
     <button role="menuitem" class="has-sub" aria-haspopup="menu" aria-expanded="false">Margins</button>
     <div class="menu sub" role="menu" hidden>
-        <button role="menuitemradio" aria-checked="false" data-cmd="sheet-margins-normal" title="0.7 in at the sides, 0.75 in top and bottom"><span>Normal</span></button>
-        <button role="menuitemradio" aria-checked="false" data-cmd="sheet-margins-wide" title="1 in all around"><span>Wide</span></button>
-        <button role="menuitemradio" aria-checked="false" data-cmd="sheet-margins-narrow" title="0.25 in at the sides, 0.75 in top and bottom"><span>Narrow</span></button>
+        <button role="menuitemradio" aria-checked="false" data-cmd="sheet-margins-normal" data-length-unit="tip" title="0.7 in at the sides, 0.75 in top and bottom"><span>Normal</span></button>
+        <button role="menuitemradio" aria-checked="false" data-cmd="sheet-margins-wide" data-length-unit="tip" title="1 in all around"><span>Wide</span></button>
+        <button role="menuitemradio" aria-checked="false" data-cmd="sheet-margins-narrow" data-length-unit="tip" title="0.25 in at the sides, 0.75 in top and bottom"><span>Narrow</span></button>
     <hr />
         <button role="menuitem" data-cmd="sheet-margins-custom">Custom Margins…</button>
     </div>
@@ -191,8 +191,8 @@
     <button role="menuitem" data-cmd="copy-cdxml">Copy as CDXML Text</button>
     <button role="menuitem" data-cmd="copy-svg" title="Copy the selection as SVG, which stays sharp at any size in Word, PowerPoint, Inkscape and Illustrator. ChemDraw can't read SVG: use Copy for ChemDraw">Copy as SVG</button>
     <hr />
-    <button role="menuitem" data-cmd="copy-reaction-smiles" title="Copy the selected reaction step (or, with something else selected, the only step) as reaction SMILES (reactants&gt;reagents&gt;products), readable by ELNs and reaction databases">Copy Reaction as SMILES</button>
-    <button role="menuitem" data-cmd="copy-rxn" title="Copy the selected reaction step (or, with something else selected, the only step) as an MDL RXN file, with reagents as agents">Copy Reaction as RXN</button>
+    <button data-modes="drawing slides design" role="menuitem" data-cmd="copy-reaction-smiles" title="Copy the selected reaction step (or, with something else selected, the only step) as reaction SMILES (reactants&gt;reagents&gt;products), readable by ELNs and reaction databases">Copy Reaction as SMILES</button>
+    <button data-modes="drawing slides design" role="menuitem" data-cmd="copy-rxn" title="Copy the selected reaction step (or, with something else selected, the only step) as an MDL RXN file, with reagents as agents">Copy Reaction as RXN</button>
     </div>
     </div>
     <button role="menuitem" data-cmd="format-painter" title="Format Painter: copy the formatting of the selection to the next object you click or drag over. Double-click to apply repeatedly until Esc">Format Painter</button>
@@ -286,7 +286,7 @@
     <button role="menuitem" data-cmd="zoom-in">Zoom In</button>
     <button role="menuitem" data-cmd="zoom-out">Zoom Out</button>
     <button role="menuitem" data-cmd="zoom-fit">Fit to Window</button>
-    <button role="menuitem" data-cmd="zoom-selection" title="Center the selection in the window (zooming out to fit if needed)">Go to Selection</button>
+    <button data-modes="drawing slides design" role="menuitem" data-cmd="zoom-selection" title="Center the selection in the window (zooming out to fit if needed)">Go to Selection</button>
     <button role="menuitem" data-cmd="zoom-actual">Actual Size</button>
     </div>
     </div>
@@ -593,7 +593,7 @@
     <button data-modes="drawing slides design" role="menuitem" data-cmd="link-text" title="Link the selected text to the selected structure (or the nearest), so it moves with it">Link Text to Structure</button>
     <button data-modes="drawing slides design" role="menuitem" data-cmd="unlink-text" title="Leave the selected text where it is, no longer following its structure">Unlink Text</button>
     <hr />
-    <div class="submenu">
+    <div class="submenu" data-modes="drawing slides design sheet document">
     <button role="menuitem" class="has-sub" aria-haspopup="menu" aria-expanded="false">Favorites</button>
     <div class="menu sub" role="menu" hidden>
     <button role="menuitem" data-cmd="save-format-favorite" title="Save the selection's formatting (fill, line, effects, text) under a name to apply with one click in any mode">Save Format as Favorite…</button>
@@ -776,6 +776,7 @@
     <button role="menuitem" data-cmd="compound-library" title="Your compounds, shared across all files: number, structure, names, notes and the files each appears in. Search and insert anywhere">Compound Library…</button>
     <button role="menuitem" data-cmd="add-to-compound-library" title="Keep the selected structures in your Compound Library, with the numbers under them">Add Selected to Compound Library</button>
     <button role="menuitem" data-cmd="library-location" title="Choose where your compound and reference library is stored: this computer, or a shared folder such as OneDrive">Library Location…</button>
+    <button role="menuitem" data-cmd="check-library" title="Find compounds that older versions saved without their racemic or relative stereo, or without a repeat group's count, and choose which to repair">Check Library…</button>
     </div>
     </div>
     <hr />
@@ -1834,8 +1835,8 @@
         <div class="rb-row">
           <div class="rb-col">
             <span class="rb-caption">Indent</span>
-            <label class="rb-field" title="From the left margin, in inches (or type cm, mm or pt)"><span class="rb-lead" data-ic-lead="indent-left"></span>Left <input id="doc-ind-left" class="rb-text rb-num" spellcheck="false" /></label>
-            <label class="rb-field" title="From the right margin, in inches (or type cm, mm or pt)"><span class="rb-lead" data-ic-lead="indent-right"></span>Right <input id="doc-ind-right" class="rb-text rb-num" spellcheck="false" /></label>
+            <label class="rb-field" data-length-unit="tip" title="From the left margin, in inches (or type cm, mm or pt)"><span class="rb-lead" data-ic-lead="indent-left"></span>Left <input id="doc-ind-left" class="rb-text rb-num" spellcheck="false" /></label>
+            <label class="rb-field" data-length-unit="tip" title="From the right margin, in inches (or type cm, mm or pt)"><span class="rb-lead" data-ic-lead="indent-right"></span>Right <input id="doc-ind-right" class="rb-text rb-num" spellcheck="false" /></label>
           </div>
           <div class="rb-col">
             <span class="rb-caption">Spacing</span>
@@ -2361,7 +2362,7 @@
       <div class="rb-group">
         <div class="rb-row">
           <div class="rb-col">
-            <label class="rb-field" title="Width of this column, in inches (or type cm, mm or pt)">Column Width <input id="doc-tbl-width" class="rb-text rb-num" spellcheck="false" /></label>
+            <label class="rb-field" data-length-unit="tip" title="Width of this column, in inches (or type cm, mm or pt)">Column Width <input id="doc-tbl-width" class="rb-text rb-num" spellcheck="false" /></label>
             <button data-doc="table-fit" title="Each column as wide as its widest cell, structures at their own size (Word's AutoFit to Contents)">Fit to Contents</button>
           </div>
           <div class="rb-col">
@@ -3378,7 +3379,7 @@
         </ul>
         <h3>Chemistry checks</h3>
         <ul>
-          <li>Red boxes mark atoms with too many or too few bonds, labels that can't be read, and atoms sitting on top of others. Point at one to see why; the Warnings panel lists them all, with Ignore. Chemistry ▸ Check Structure goes to the next one. They are never printed, saved or copied</li>
+          <li>Red boxes mark atoms with too many or too few bonds, labels that can't be read, and atoms sitting on top of others, nearly touching another structure or loose inside a ring. Point at one to see why; the Warnings panel lists them all, with Ignore. Chemistry ▸ Check Structure goes to the next one. They are never printed, saved or copied</li>
           <li>Hover over an abbreviation or condensed label (OTBS, NHBoc, CO₂Me) to see the group written out, with its name and formula. View ▸ Chemical Abbreviation Tooltips turns this off.</li>
           <li>Axial chirality (biaryls, allenes, alkylidenecycloalkanes) gets <i>R</i><sub>a</sub> or <i>S</i><sub>a</sub> by IUPAC P-93.5.1: draw the groups on one end of the axis with a wedge and a hash (or one wedge) to show which way around it is. Edit ▸ Settings writes them as <i>P</i>/<i>M</i> instead.</li>
           <li><i>R</i>/<i>S</i> and <i>E</i>/<i>Z</i> are calculated for every structure as you draw. Chemistry ▸ Stereo ▸ Show Stereo Labels adds them to the selected structures (or all) as part of the drawing; they update automatically after edits. Select a stereocenter to hide its label or type a custom one (for example (<i>R</i>*)). View ▸ Show R/S Preview shows every label in red on screen</li>
@@ -3386,7 +3387,7 @@
         </ul>
         <h3>Everywhere</h3>
         <ul>
-          <li>Mouse wheel scrolls, <kbd>Ctrl</kbd>+wheel zooms, middle or right drag pans; the View menu zooms too</li>
+          <li>Mouse wheel scrolls, <kbd>Ctrl</kbd>+wheel zooms (or the other way around: Settings ▸ Canvas Page and Navigation), middle or right drag pans; the View menu zooms too</li>
           <li>Copy puts the selection on the clipboard; in the Windows app it pastes into ChemDraw, and into Word and PowerPoint as a picture. Paste takes drawings from ChemDraw, and SMILES or molfile text</li>
           <li>File menu: New ▸ Blank canvas, Blank presentation, Blank spreadsheet, Blank document or Blank design, Open, Save and Save As (.cdxml, .cdx, .pptx, .xlsx, .csv, .sdf), Export PDF, Export Molfile. Each file has a tab; <kbd>Ctrl</kbd>+<kbd>Tab</kbd> moves between them. You can also drop files on the window</li>
         </ul>

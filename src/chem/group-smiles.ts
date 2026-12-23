@@ -2,17 +2,18 @@
 // structure, for nicknames of the person's own and contracted labels.
 
 import { isMetalAtom, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, ringCarbonCharge, type Atom, type Bond, type Doc } from '../model';
-import { SYMBOLS, implicitHydrogens, maxValence, valenceOfBonds, hasImplicitH } from './elements';
+import { GROUP_13, SYMBOLS, implicitHydrogens, maxValence, valenceOfBonds, hasImplicitH } from './elements';
 import { labelIsotopeAtom, labelMarksGoTo, placeLabelCharge } from './label-own-marks';
 import { atomLabelGraph, freshSids, kekulize, labelAtomAt, labelGraph, labelJoinAt, parseSmiles, readAsWritten, sidOf, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
-import { diatomicBridge } from './diatomic-bridge';
+import { labelBridge } from './diatomic-bridge';
 import { chargedMetal, joinsLater, laterJoinValence } from './later-joins';
 import { shownValence } from './molfile';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { inCisRing } from './stereo-ring';
-import { stereoAnchor, stereoSense } from './stereo';
+import { possibleStereocentres, stereoAnchor, stereoSense } from './stereo';
+import { haworthFaces } from './haworth';
 import { aromaticBondInRing } from './aromatic';
-import { givenPairs, headDonations } from './given-pairs';
+import { bondsAt, givenPairs, headDonations, metalZ } from './given-pairs';
 import { groupFormula } from './group-formula';
 import { chiralMark, doubleBondMarks } from './smiles-stereo';
 
@@ -36,10 +37,11 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
   // characters (ChemDraw's BeginAttach and EndAttach) joins that atom, as the molfile writer joins
   // it (F–CH2CH2–Cl has F and Cl on different carbons); otherwise the label's first atom.
   const labelAt = new Map<number, { base: number; label: string; ext: number; n: number }>();
-  // (an N2 or O2 label between two atoms: the bond that meets its second atom, diatomicBridge)
-  const bridgeEnd = new Map<number, number>();
+  // (an N2, O2 or CH2CH2 label between two atoms: the bond that meets a later atom of it, and which; labelBridge)
+  const bridgeEnd = new Map<number, { second: number; at: number }>();
   const endOf = (id: number, b: Bond): number => {
-    if (bridgeEnd.get(id) === b.id) return index.get(id)! + 1;
+    const far = bridgeEnd.get(id);
+    if (far?.second === b.id) return index.get(id)! + far.at;
     const L = labelAt.get(id);
     const i = !L ? 0 : id === b.a1 ? b.beginAttach : id === b.a2 ? b.endAttach : 0;
     const k = L && i ? labelAtomAt(L.label, L.ext, i, joinValence(b), otherIsMetal(doc, b, id)) : null;
@@ -63,8 +65,8 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
       // (less a bond at a later atom of it, which is that atom's, as the molfile writer reads it)
       const read = a.group ? inner : inner - laterJoinValence(doc, id, a.label, inner, (b) => id === start || ids.has(b.a1 === id ? b.a2 : b.a1));
       const inGroup = (b: Bond) => ids.has(b.a1 === id ? b.a2 : b.a1);
-      const bridge = id === start || (doc.adj.get(id) ?? []).every((bid) => inGroup(doc.bonds.get(bid)!)) ? diatomicBridge(doc, a, id === start ? inGroup : undefined) : null;
-      if (bridge) bridgeEnd.set(id, bridge.second);
+      const bridge = id === start || (doc.adj.get(id) ?? []).every((bid) => inGroup(doc.bonds.get(bid)!)) ? labelBridge(doc, a, id === start ? inGroup : undefined) : null;
+      if (bridge) bridgeEnd.set(id, bridge);
       const asRead = bridge?.graph ?? atomLabelGraph(a, read, doc.degree(id));
       if (!asRead) return null;
       const lg = a.group || plain ? asRead : givenPairs(asRead, a.label, { files: true, ext: read, sideOn: false }) ?? asRead;
@@ -298,10 +300,13 @@ function oneGraphPiece(g: MiniGraph): boolean {
  * Does a drawn-out atom of the group give its lone pair to a metal in the group by an ordinary line that
  * the group's SMILES would count as one more bond, giving it a hydrogen (the P of PMe3, the S of SMe2, the
  * carbene C of an NHC)? Not an N with three bonds of its own (pyridine, NMe3): it has room for no
- * hydrogen, and its line to the metal is read back as the lone pair it is.
+ * hydrogen, and its line to the metal is read back as the lone pair it is. So does a diazoalkane's N2 label.
  */
 function givesMetalPair(doc: Doc, id: number, ids: ReadonlySet<number>): boolean {
   const a = doc.atoms.get(id)!;
+  // (a diazoalkane's N2, C=N⁺=N⁻→M)
+  const gives = a.label ? labelBridge(doc, a)?.gives : undefined;
+  if (gives !== undefined) { const b = doc.bonds.get(gives)!; return ids.has(b.a1 === id ? b.a2 : b.a1); }
   if (a.label) return false;
   const bonds = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b));
   if (!bonds.some((b) => otherIsMetal(doc, b, id) && ids.has(b.a1 === id ? b.a2 : b.a1))) return false;
@@ -310,6 +315,21 @@ function givesMetalPair(doc: Doc, id: number, ids: ReadonlySet<number>): boolean
   if (a.z === 6 && !a.charge && !a.radical && bonds.length === 3 && off.length === 2 && off.every((b) => b.order === 1 && doc.atoms.get(b.a1 === id ? b.a2 : b.a1)?.z === 7)) return true;
   const used = valenceOfBonds(bonds.map((b) => b.order), a.z, a.charge);
   return implicitHydrogens(a.z, doc.valenceSum(id), a.charge) !== implicitHydrogens(a.z, used, a.charge);
+}
+
+/**
+ * Whether an atom is a boron, aluminum, gallium, indium or thallium with more bonds in the group than its three and its
+ * charge stand for: one is a lone pair given to it, the chloride's in a ring of two AlMe2 bridged by Cl, and a
+ * SMILES with all of them ordinary bonds is one no program reads. (Not given-pairs.ts pairsWanted, which counts the
+ * drawing's bonds: here only the group's own count, and a charge typed in the label, AlMe2−, does too.)
+ */
+function takesPair(doc: Doc, id: number, ids: ReadonlySet<number>): boolean {
+  const a = doc.atoms.get(id)!;
+  const z = a.label ? atomLabelGraph(a, 1)?.atoms[0]?.z ?? metalZ(a) : a.z;
+  if (!GROUP_13.has(z)) return false;
+  const inside = (doc.adj.get(id) ?? []).filter((bid) => { const b = doc.bonds.get(bid)!; return !outsideValence(b) && ids.has(b.a1 === id ? b.a2 : b.a1); }).length;
+  const charge = a.charge + (a.label ? atomLabelGraph(a, inside)?.atoms[0]?.charge ?? 0 : 0);
+  return inside > 0 && inside + bondsAt(doc, a) - doc.degree(id) - 3 + Math.min(0, charge) > 0;
 }
 
 /**
@@ -352,7 +372,7 @@ export function selectedGroup(doc: Doc, ids: Iterable<number>): { start: number;
   if (reached.size < set.size) return { error: 'Select the atoms of one group: the selection is in more than one piece.' };
   // (a radical isn't written in the group's SMILES: on another of its atoms it would become a hydrogen)
   for (const id of set) if (id !== start && doc.atoms.get(id)!.radical) return { error: 'An atom of the group other than the one where it joins is a radical, which a label can\'t keep. Draw the group without it, or leave it drawn out.' };
-  if ([...set].some((id) => givesMetalPair(doc, id, set))) return { error: 'A ligand in the group gives a metal its lone pair, which a label can\'t keep. Leave the group drawn out.' };
+  if ([...set].some((id) => givesMetalPair(doc, id, set) || takesPair(doc, id, set))) return { error: 'A ligand in the group gives a metal its lone pair, which a label can\'t keep. Leave the group drawn out.' };
   const why: { join?: 'later' | 'gives' } = {};
   let g = groupGraph(doc, set, start, why);
   // (a label refused for where a bond meets it, not for its text: says which)
@@ -520,6 +540,9 @@ export function groupStereoLoss(doc: Doc, ids: Iterable<number>): string | null 
   }
   // ring-fusion hydrogens shown as a dot or a dash (cis- or trans-decalin): the label would lose them
   for (const id of set) if (doc.atoms.get(id)?.hDot) return 'The group has hydrogens shown as H-Dot or H-Dash, and a label can\'t keep their stereochemistry. Contracting it would lose them: keep the group drawn out.';
+  // (a Haworth ring's bold edge is no wedge: its groups show their configuration by standing above or below it)
+  const sugars = haworthFaces(doc, set), centres = sugars.length ? possibleStereocentres(doc, set) : null;
+  if (sugars.some((h) => [...h.centres.keys()].some((id) => centres!.has(id)))) return 'The group has a ring drawn as a Haworth projection, and a label can\'t keep its stereochemistry. Contracting it would lose it: keep the group drawn out.';
   const checked = new Set<number>();
   for (const id of set) {
     for (const bid of doc.adj.get(id) ?? []) {

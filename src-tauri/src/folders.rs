@@ -264,6 +264,23 @@ pub(crate) fn not_through_project_link(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// An error when `path` is a file of the open SI project `root` (the project's folder, which the page
+/// names when it writes a project's own file) and is itself a link: a save puts its temporary file
+/// in the link's place, so the link would be lost and the file it leads to left as it was, and Undo
+/// could not put the link back. Such a file is read as absent (si_read_file), so it is not written
+/// over either. A save that names no project (a drawing, a document), a folder that holds no
+/// project.json (where a snapshot goes), and a file in a linked folder, are not looked at.
+pub(crate) fn not_over_project_link(root: Option<&Path>, path: &Path) -> Result<(), String> {
+    let Some(root) = root else { return Ok(()) };
+    // (the file itself, by its plain path)
+    let file: PathBuf = path.components().collect();
+    let below = file.strip_prefix(root).is_ok_and(|rest| rest.components().next().is_some());
+    if below && root.join("project.json").symlink_metadata().is_ok() && std::fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(format!("{} is a link to another file, inside an SI project's folder, so the app doesn't write over it.", file.display()));
+    }
+    Ok(())
+}
+
 /// Whether the folder `dir` is an SI project's: it has a project.json, and that isn't another
 /// program's file of the same name (which would switch links off in every folder below it, the home
 /// folder say). Another program's is an object with none of the keys an SI project's has, in a folder
@@ -332,7 +349,7 @@ fn without_comments(text: &[u8]) -> Vec<u8> {
 
 /// Where the link at `path` leads, read link by link: for one whose file isn't there, and for a
 /// drive on which the whole path can't be asked for (some memory and network drives).
-fn read_links(path: &Path) -> std::io::Result<PathBuf> {
+pub(crate) fn read_links(path: &Path) -> std::io::Result<PathBuf> {
     let mut at = path.to_path_buf();
     for _ in 0..40 {
         if !std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink()) {
@@ -432,6 +449,70 @@ pub(crate) fn rename_retrying_unless(from: &Path, to: &Path, stopped: impl Fn() 
     }
 }
 
+/// Give `from` the name `to` only when nothing has that name (AlreadyExists otherwise), in one step
+/// of the system's own, so a file that comes to be there meanwhile is never replaced; tried again as
+/// `rename_retrying` tries. Not every disk or share can: any other error means it was not done.
+pub(crate) fn rename_new_retrying(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut tries = 1;
+    loop {
+        match rename_new(from, to) {
+            Err(e) if tries < 10 && held_for_a_moment(&e) => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            done => return done,
+        }
+    }
+}
+
+#[cfg(windows)]
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain(Some(0)).collect() };
+    let (from, to) = (wide(from), wide(to));
+    // (no flags: MOVEFILE_REPLACE_EXISTING left out, so a file of that name makes it fail)
+    // SAFETY: both are paths ending in a zero, alive for the call
+    let done = unsafe { windows_sys::Win32::Storage::FileSystem::MoveFileExW(from.as_ptr(), to.as_ptr(), 0) };
+    if done == 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let (from, to) = (std::ffi::CString::new(from.as_os_str().as_bytes())?, std::ffi::CString::new(to.as_os_str().as_bytes())?);
+    // (rename(2) with RENAME_NOREPLACE, 1; on a Mac renamex_np with RENAME_EXCL, 4)
+    // SAFETY: both are paths ending in a zero, alive for the call
+    #[cfg(target_os = "linux")]
+    let done = unsafe { libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), 1 as libc::c_uint) } == 0;
+    #[cfg(target_os = "macos")]
+    let done = {
+        unsafe extern "C" {
+            fn renamex_np(from: *const libc::c_char, to: *const libc::c_char, flags: libc::c_uint) -> libc::c_int;
+        }
+        unsafe { renamex_np(from.as_ptr(), to.as_ptr(), 4) == 0 }
+    };
+    if done { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+fn rename_new(_from: &Path, _to: &Path) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+/// Remove a file, tried again as `rename_retrying` tries while another program holds it for a moment.
+pub(crate) fn remove_retrying(path: &Path) -> std::io::Result<()> {
+    let mut tries = 1;
+    loop {
+        match std::fs::remove_file(path) {
+            Err(e) if tries < 10 && held_for_a_moment(&e) => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            done => return done,
+        }
+    }
+}
+
 /// Make (or empty) the temporary file `tmp` that will replace `target`, with the target's
 /// permissions where the system has them (Unix): a file only its owner could read stays so after
 /// a save, and is never readable by others even while it is written. A new target gets the usual ones.
@@ -493,7 +574,9 @@ fn really_inside(project: &Path, p: &Path) -> bool {
 /// SI projects (Chem SI Assistant's folders): move a file or folder, such as a deleted compound
 /// into the project's trash folder. Never writes over anything: `to` must not be there yet. Both
 /// must be inside the same project folder: nothing is ever moved into or out of a project here.
-#[tauri::command]
+/// (Off the main thread, `async`, as the file commands in lib.rs are: a rename tried again on a
+/// slow or network disk would freeze the window. Moves are made one at a time: si_file.rs hold_files.)
+#[tauri::command(async)]
 pub fn si_move(app: tauri::AppHandle, from: String, to: String, root: Option<String>) -> Result<(), String> {
     crate::test_copy::may_change(&from)?;
     crate::test_copy::may_change(&to)?;
@@ -504,7 +587,7 @@ pub fn si_move(app: tauri::AppHandle, from: String, to: String, root: Option<Str
 }
 
 /// `si_move` once the keys file is ruled out: the move itself.
-fn move_in_project(from: String, to: String, root: Option<String>) -> Result<(), String> {
+pub(crate) fn move_in_project(from: String, to: String, root: Option<String>) -> Result<(), String> {
     if crate::ai::is_key_file_name(&from) || crate::ai::is_key_file_name(&to) {
         return Err("That file holds the AI keys and is kept by the app itself.".to_string());
     }
@@ -525,6 +608,8 @@ fn move_in_project(from: String, to: String, root: Option<String>) -> Result<(),
     if cfg!(windows) && t.strip_prefix(project).is_ok_and(|rest| crate::windows_device_part(&rest.to_string_lossy())) {
         return Err(format!("{from} was not moved: a name in {to} is one Windows keeps for a device (such as CON, NUL or AUX)."));
     }
+    // (nothing else is moved, and no pack lists the files, until the move and its note in the list are done)
+    let _held = crate::si_file::hold_files();
     if !f.exists() {
         return Err(format!("{from} is not there (it may have been moved or deleted)."));
     }
@@ -546,7 +631,7 @@ fn move_in_project(from: String, to: String, root: Option<String>) -> Result<(),
 
 /// SI projects: record a copied kept hidden file in the working copy's `.~hidden-kept` list
 /// (mirroring `si_move`'s update) when `from` and `to` are both inside one SI project folder.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn si_copy_kept_hidden(app: tauri::AppHandle, from: String, to: String, root: Option<String>) -> Result<(), String> {
     crate::test_copy::may_change(&to)?;
     crate::ai::guard_key_file(&app, &from)?;
@@ -574,8 +659,8 @@ fn copy_kept_hidden_in_project(from: String, to: String, root: Option<String>) -
 }
 
 /// SI projects: take away the project's ".lock" (who has it open) when it is closed. Only a
-/// file called .lock beside a project.json is ever deleted here.
-#[tauri::command]
+/// file called .lock beside a project.json is ever deleted here. (Off the main thread, as si_move.)
+#[tauri::command(async)]
 pub fn si_remove_lock(path: String) -> Result<(), String> {
     crate::test_copy::may_change(&path)?;
     let p = PathBuf::from(&path);
@@ -593,8 +678,8 @@ pub fn si_remove_lock(path: String) -> Result<(), String> {
 /// SI projects: the files and folders directly inside a folder of a project (its Trash, listed
 /// in the Trash window), by name, each marked as a folder or not, with its size in bytes and
 /// when it was last changed (milliseconds since 1970; 0 when not known), so a file need not be
-/// read to know whether it changed or is too large.
-#[tauri::command]
+/// read to know whether it changed or is too large. (Off the main thread, as si_move.)
+#[tauri::command(async)]
 pub fn si_list_dir(path: String) -> Result<serde_json::Value, String> {
     si_list_dir_entries(Path::new(&path), cfg!(windows))
 }
@@ -635,22 +720,24 @@ fn si_list_dir_entries(dir: &Path, skip_devices: bool) -> Result<serde_json::Val
 /// Whether `p` is an SI project's trash folder, or one entry directly inside it, or Chemweave's
 /// undo holding folder (build/chemweave-undo) or one entry inside that (a project folder is one
 /// with a project.json).
-fn is_si_trash(p: &Path) -> bool {
-    is_si_trash_by(p, in_place)
+/// Gives the project it is in.
+fn si_trash_project(p: &Path) -> Option<&Path> {
+    si_trash_project_by(p, in_place)
 }
 
-/// `is_si_trash` by names, with `in_place` asked of each folder on the way down.
-fn is_si_trash_by(p: &Path, in_place: fn(&Path) -> bool) -> bool {
+/// `si_trash_project` by names, with `in_place` asked of each folder on the way down.
+fn si_trash_project_by(p: &Path, in_place: fn(&Path) -> bool) -> Option<&Path> {
     let named = |x: &Path, n: &str| x.file_name().and_then(|f| f.to_str()) == Some(n);
     let project = |x: Option<&Path>| x.is_some_and(|d| d.join("project.json").is_file());
     if p.components().any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::CurDir)) {
-        return false;
+        return None;
     }
     // (each folder on the way down from the project is the real folder of that name in its parent,
     // not a link or junction to somewhere else, so deleting inside it stays inside the project)
     let trash = |x: &Path| named(x, "trash") && project(x.parent()) && in_place(x);
     let holding = |x: &Path| named(x, "chemweave-undo") && in_place(x) && x.parent().is_some_and(|b| named(b, "build") && in_place(b) && project(b.parent()));
-    trash(p) || holding(p) || p.parent().is_some_and(|t| trash(t) || holding(t))
+    // (its folder first: an item of the Trash may be named "trash" itself)
+    [p.parent(), Some(p)].into_iter().flatten().find_map(|t| if trash(t) { t.parent() } else if holding(t) { t.parent()?.parent() } else { None })
 }
 
 /// Whether a path the page sent ends in a folder separator ("a/b/"): the last name in it is then
@@ -676,8 +763,9 @@ fn in_place(x: &Path) -> bool {
 }
 
 /// SI projects: Empty Trash, or remove one item from it, in the Trash window. Only the
-/// project's trash folder or an entry directly inside it is ever deleted here.
-#[tauri::command]
+/// project's trash folder or an entry directly inside it is ever deleted here. (Off the main
+/// thread, as si_move: a large Trash takes a while to delete.)
+#[tauri::command(async)]
 pub fn si_remove_trash(path: String) -> Result<(), String> {
     crate::test_copy::may_change(&path)?;
     let p = PathBuf::from(&path);
@@ -685,23 +773,60 @@ pub fn si_remove_trash(path: String) -> Result<(), String> {
     if ends_in_separator(&path) {
         return Err(format!("not an SI project's Trash: {path}"));
     }
+    // (no save lists the project's files, and nothing is moved, from the checks until it is out of the way: a save
+    // would find another file missing each time it tried again, and give up)
+    let mut held = Some(crate::si_file::hold_files());
     // (a trash item that is not there: nothing to delete, as before the folders were checked)
-    if p.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) && is_si_trash_by(&p, |_| true) {
+    if p.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) && si_trash_project_by(&p, |_| true).is_some() {
         return Ok(());
     }
-    if !is_si_trash(&p) {
+    // (the project whose Trash it is, not a folder in the Trash that has a project.json of its own)
+    let Some(project) = si_trash_project(&p) else {
         return Err(format!("not an SI project's Trash: {path}"));
+    };
+    // (what is in the undo holding folder already is never saved: nothing waits for it to go)
+    if p.starts_with(project.join(UNDO_HOLDING)) {
+        held = None;
+    } else if let Some(aside) = set_aside(project, &p) {
+        crate::si_file::remove_kept_hidden(project, &p);
+        // (deleting a large one takes a while: other moves and saves go on meanwhile. What can't be deleted
+        // now goes when the project closes, or opens again, with the rest of the holding folder)
+        drop(held);
+        let _ = std::fs::remove_dir_all(&aside);
+        return Ok(());
     }
-    match std::fs::remove_dir_all(&p) {
+    // (a plain file someone put there is an item of the Trash too)
+    let file = p.symlink_metadata().is_ok_and(|m| m.is_file());
+    match if file { std::fs::remove_file(&p) } else { std::fs::remove_dir_all(&p) } {
         Ok(()) => {
-            if let Some(project) = p.ancestors().skip(1).find(|d| d.join("project.json").is_file()) {
-                crate::si_file::remove_kept_hidden(project, &p);
-            }
+            // (the list is changed by moves too: one at a time)
+            let _held = held.unwrap_or_else(crate::si_file::hold_files);
+            crate::si_file::remove_kept_hidden(project, &p);
             Ok(())
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(format!("Could not delete {path}: {e}")),
     }
+}
+
+/// Chemweave's undo holding folder in a project (src/si/folder.ts UNDO_HOLDING): never saved, and emptied when the project closes.
+const UNDO_HOLDING: &str = "build/chemweave-undo";
+
+/// Move the project's trash folder, or an entry of it, into the undo holding folder; where it is then, or None when
+/// it was left where it is (it is no folder, the holding folder is a link to somewhere else, a file in it is in use).
+fn set_aside(project: &Path, p: &Path) -> Option<PathBuf> {
+    let holding = project.join(UNDO_HOLDING);
+    let build = holding.parent()?;
+    if !p.symlink_metadata().is_ok_and(|m| m.is_dir()) || (build.symlink_metadata().is_ok() && !in_place(build)) {
+        return None;
+    }
+    std::fs::create_dir_all(&holding).ok()?;
+    if !in_place(&holding) {
+        return None;
+    }
+    let aside = holding.join(format!("trash-{}", crate::si_file::fresh_id()));
+    std::fs::rename(p, &aside).ok()?;
+    Some(aside)
 }
 
 #[cfg(test)]
@@ -883,6 +1008,34 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_file_in_a_project_that_is_a_link_is_not_written_over() {
+        let base = std::env::temp_dir().join(format!("ci-si-leaf-link-{}", std::process::id()));
+        let root = base.join("project");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(root.join("notes")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(root.join("project.json"), "{}").unwrap();
+        std::fs::write(outside.join("notes.txt"), "elsewhere").unwrap();
+        std::os::unix::fs::symlink(outside.join("notes.txt"), root.join("notes").join("linked.txt")).unwrap();
+        std::os::unix::fs::symlink(outside.join("notes.txt"), outside.join("linked.txt")).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("linked")).unwrap();
+        std::fs::write(root.join("notes").join("own.txt"), "x").unwrap();
+        let check = |p: &Path| not_over_project_link(Some(&root), p);
+        assert!(check(&root.join("notes").join("linked.txt")).is_err());
+        // (however its path is written)
+        assert!(check(Path::new(&format!("{}/", root.join("notes").join("linked.txt").display()))).is_err());
+        // a plain file, a new one, a file in a linked folder, and a link outside the project are written
+        assert!(check(&root.join("notes").join("own.txt")).is_ok());
+        assert!(check(&root.join("notes").join("new.txt")).is_ok());
+        assert!(check(&root.join("linked").join("notes.txt")).is_ok());
+        assert!(check(&outside.join("linked.txt")).is_ok());
+        // so is a linked file in a folder that is no project (where a snapshot goes)
+        assert!(not_over_project_link(Some(&outside), &outside.join("linked.txt")).is_ok());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_save_follows_a_link_to_its_file_but_not_out_of_a_project() {
         use std::os::unix::fs::symlink;
         // (canonical, as the answers are: the temporary folder is a link on a Mac)
@@ -1005,6 +1158,28 @@ mod tests {
     }
 
     #[test]
+    fn a_trash_waits_for_a_save_that_is_listing_the_files() {
+        let root = std::env::temp_dir().join(format!("ci-si-trash-held-{}", std::process::id()));
+        let entry = root.join("trash").join("t1");
+        std::fs::create_dir_all(&entry).unwrap();
+        std::fs::write(root.join("project.json"), "{}").unwrap();
+        let held = crate::si_file::hold_files();
+        let path = entry.to_string_lossy().into_owned();
+        let (said, done) = std::sync::mpsc::channel();
+        let at = std::thread::spawn(move || {
+            let got = si_remove_trash(path);
+            said.send(()).unwrap();
+            got
+        });
+        assert!(done.recv_timeout(std::time::Duration::from_millis(300)).is_err());
+        assert!(entry.is_dir());
+        drop(held);
+        at.join().unwrap().unwrap();
+        assert!(!entry.exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn only_a_projects_trash_is_removed() {
         let root = std::env::temp_dir().join(format!("ci-si-trash-{}", std::process::id()));
         let entry = root.join("trash").join("20261118-x");
@@ -1018,14 +1193,43 @@ mod tests {
         assert_eq!(listed[0]["folder"], true);
         si_remove_trash(entry.to_string_lossy().into_owned()).unwrap();
         assert!(!entry.exists() && root.join("trash").exists());
+        // (a plain file put there by hand)
+        let loose = root.join("trash").join("notes.txt");
+        std::fs::write(&loose, "x").unwrap();
+        si_remove_trash(loose.to_string_lossy().into_owned()).unwrap();
+        assert!(!loose.exists() && root.join("trash").exists());
         si_remove_trash(root.join("trash").to_string_lossy().into_owned()).unwrap();
         assert!(!root.join("trash").exists() && root.join("sections").exists());
+        assert_eq!(std::fs::read_dir(root.join("build").join("chemweave-undo")).unwrap().count(), 0);
         let held = root.join("build").join("chemweave-undo").join("u1");
         std::fs::create_dir_all(&held).unwrap();
         assert!(si_remove_trash(root.join("build").to_string_lossy().into_owned()).is_err());
         si_remove_trash(held.to_string_lossy().into_owned()).unwrap();
         si_remove_trash(root.join("build").join("chemweave-undo").to_string_lossy().into_owned()).unwrap();
         assert!(root.join("build").exists() && !root.join("build").join("chemweave-undo").exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A trash folder with a project.json of its own is still the project's trash: the hidden files kept for the
+    /// item deleted are taken off the project's own list, and nothing is made inside the trash.
+    #[test]
+    fn a_project_file_in_the_trash_does_not_make_the_trash_a_project() {
+        let root = std::env::temp_dir().join(format!("ci-si-trash-stray-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let entry = root.join("trash").join("t1");
+        std::fs::create_dir_all(&entry).unwrap();
+        std::fs::write(root.join("project.json"), "{}").unwrap();
+        std::fs::write(root.join("trash").join("project.json"), "{}").unwrap();
+        std::fs::write(root.join(".~hidden-kept"), "trash/t1/.a\0sections/.b\0").unwrap();
+        si_remove_trash(entry.to_string_lossy().into_owned()).unwrap();
+        assert!(!entry.exists() && !root.join("trash").join("build").exists());
+        let kept = std::fs::read_to_string(root.join(".~hidden-kept")).unwrap();
+        assert!(kept.contains("sections/.b") && !kept.contains("trash/t1/.a"));
+        // (an item named "trash" too)
+        let named = root.join("trash").join("trash");
+        std::fs::create_dir_all(&named).unwrap();
+        si_remove_trash(named.to_string_lossy().into_owned()).unwrap();
+        assert!(!named.exists() && !root.join("trash").join("build").exists());
         std::fs::remove_dir_all(&root).unwrap();
     }
 

@@ -6,11 +6,12 @@
 
 import { isWedge, type BondDisplay, type Doc } from '../model';
 import { toMolfile, type MolExport } from '../chem/molfile';
+import { bracketedCopy, followBrackets } from '../chem/bracket-refit';
 import { layerByDepth } from '../chem/crossing';
 import { axesDiffer, drawnAxes } from '../chem/axis-keep';
 import { onlyAxesShown, redrawWedges, wedgeCentres } from '../chem/place3d';
 import { mirrorRule, stereoAnchor, turnedHDot } from '../chem/stereo';
-import { depthCentres, drawnHand, flatCentre, sheetOf } from '../chem/ring-views';
+import { depthCentres, drawnHand, flatCentre, flatUnlessMirrored, haworthToTurn, sheetOf } from '../chem/ring-views';
 import type { PoseResult, Pose } from '../chem/pose3d';
 import {
   IDENT, apply, centroid, cisTrans3d, clearOfEdge, drawingFrame, facingNormal, fitToDrawing, fitTurn, keepsStereo, mirrored, modelScale, neighbours, offPlane, sheetSide, sheetWidth, turnAbout,
@@ -32,7 +33,13 @@ export function depthCues(doc: Doc, ex: MolExport): DepthCues {
     return a ? [a.x, a.y] : null;
   });
   const cues: DepthCues = { xy, wedges: [], near: [], far: [] };
-  for (const b of doc.bonds.values()) {
+  // (a Haworth ring's stereocentres as wedges, its heavy edge in front)
+  const sugar = haworthToTurn(doc, [...index.keys()], false);
+  for (const id of sugar?.edge ?? []) {
+    const b = doc.bonds.get(id)!, i = index.get(b.a1), j = index.get(b.a2);
+    if (i !== undefined && j !== undefined) (b.display === 'hash' || b.display === 'hashWedge' ? cues.far : cues.near).push([i, j]);
+  }
+  for (const b of (sugar?.doc ?? doc).bonds.values()) {
     const i = index.get(b.a1), j = index.get(b.a2);
     if (i === undefined || j === undefined) continue;
     // (a hollow wedge is read as a wedge: toward the reader)
@@ -208,10 +215,24 @@ interface Piece {
   flats?: Map<number, V3>;
   /** For the shape kept for this structure. */
   key?: string;
+  /** A Haworth ring's heavy edge, plain once the ring is turned: its stereocentres are wedged instead. */
+  edge?: Set<number>;
+  /** A Haworth projection's bonds as drawn, for when it is back facing the reader as it was. */
+  asDrawn?: Map<number, { display: BondDisplay; a1: number; a2: number }>;
+  /** The depths its atoms had then (a chair linked to it). */
+  depths?: Map<number, number>;
 }
 
 /** A drawing turned as a flat sheet, keeping any depth its atoms have (a chair, a structure turned before). */
 function flatPiece(doc: Doc, ids: number[]): Piece {
+  // (a Haworth projection is a ring at right angles to the page, turned as the solid it shows: as a
+  // sheet, its bold edge would no longer say what its groups' sides do)
+  const sugar = haworthToTurn(doc, ids, true);
+  if (sugar) {
+    const asDrawn = new Map(ids.flatMap((id) => (doc.adj.get(id) ?? []).map((bid) => { const { display, a1, a2 } = doc.bonds.get(bid)!; return [bid, { display, a1, a2 }] as const; })));
+    const depths = new Map(ids.flatMap((id) => { const d = doc.atoms.get(id)?.depth; return d === undefined ? [] : [[id, d] as const]; }));
+    return { ...flatPiece(sugar.doc, ids), solid: true, edge: sugar.edge, hs: sugar.hs, asDrawn, depths };
+  }
   // (a sheet turned before, as it is read: an atom nudged, or drawn since, turns with it)
   const sheet = ids.some((id) => doc.atoms.get(id)?.depth !== undefined) ? sheetOf(doc, ids) : null;
   const start = sheet?.at ?? ids.map((id) => posOf(doc, id));
@@ -275,6 +296,12 @@ function flatPiece(doc: Doc, ids: number[]): Piece {
  * where the axis is all the configuration drawn (as Place on Page does), and it is 'axis', not used, elsewhere.
  */
 function solidPiece(doc: Doc, ids: number[], pose: Pose, ex: MolExport): Piece | 'axis' | null {
+  // (a Haworth ring's stereocentres are wedged as the shape turns, its bold edge plain)
+  const sugar = haworthToTurn(doc, ids, false);
+  if (sugar) {
+    const piece = solidPiece(sugar.doc, ids, pose, ex);
+    return piece && piece !== 'axis' ? { ...piece, edge: sugar.edge, key: structureKey(doc, ids) } : piece;
+  }
   const as = placedShape(doc, ids, pose, ex, false);
   if (as !== 'axis') return as;
   return onlyAxesShown(doc, ids, drawnAxes(doc, ids)) ? placedShape(doc, ids, pose, ex, true) : 'axis';
@@ -343,6 +370,8 @@ export class PerspectiveTurn {
   lastGood: M3 = IDENT;
   /** What the drawing meant before (a SMILES per structure), to check it still does after. */
   before: Promise<(string | null)[]> | null = null;
+  /** The structures with repeat brackets as they were before the turn, to put the brackets round them again (null: none; undefined: not looked for yet). */
+  private bracketed: Doc | null | undefined;
 
   constructor(readonly pieces: Piece[]) {
     this.centre = centroid(pieces.flatMap((p) => p.start));
@@ -357,17 +386,25 @@ export class PerspectiveTurn {
    */
   apply(doc: Doc, turn: M3, final = false): number {
     let unshown = 0;
+    if (this.bracketed === undefined) this.bracketed = bracketedCopy(doc, new Set(this.atomIds));
     for (const piece of this.pieces) {
       // (a sheet is never left exactly edge-on, where its wedges would be for neither face)
       let R = piece.solid || !piece.normal ? turn : clearOfEdge(turn, piece.normal, piece.width ?? 0);
       for (const n of piece.flats?.values() ?? []) R = clearOfEdge(R, n, doc.style.bondLength || 14.4);
       const pts = turnAbout(R, this.centre, piece.start);
+      // (a Haworth projection only turned round on the page, or not at all, is still one)
+      const upright = !!piece.asDrawn && R[8] > 1 - 1e-9;
       piece.ids.forEach((id, i) => {
         if (!doc.atoms.has(id)) return;
-        const [x, y, depth] = pts[i];
+        const [x, y] = pts[i], depth = upright ? piece.depths?.get(id) : pts[i][2];
         // (ChemDraw's xyz has the reader at −z)
-        doc.updateAtom(id, { x, y, depth, xyz: [x, y, -depth] });
+        doc.updateAtom(id, { x, y, depth, xyz: depth === undefined ? undefined : [x, y, -depth] });
       });
+      if (upright) {
+        for (const [bid, was] of piece.asDrawn!) if (doc.bonds.has(bid)) doc.updateBond(bid, was);
+        continue;
+      }
+      for (const bid of piece.edge ?? []) if (doc.bonds.has(bid)) doc.updateBond(bid, { display: 'solid' });
       if (piece.solid) {
         const hs = piece.hs;
         const hydrogen = final && hs ? (c: number) => { const h = hs.get(c); return h ? turnAbout(R, this.centre, [h])[0] : null; } : undefined;
@@ -394,6 +431,7 @@ export class PerspectiveTurn {
         }
       }
     }
+    followBrackets(doc, this.bracketed, { turned: true, quick: !final });
     layerByDepth(doc, this.atomIds);
     return unshown;
   }
@@ -484,6 +522,20 @@ export function flatten(doc: Doc, atomIds: Iterable<number>): number {
     n++;
   }
   return n;
+}
+
+/**
+ * Flatten each structure that stays the same molecule without its depths (`flattened`, atoms). `kept`: the structures
+ * left as they are, chairs that would turn into their mirror images or lose a configuration. Call inside an edit.
+ */
+export function flattenSafely(doc: Doc, structures: readonly number[][]): { flattened: number; kept: number } {
+  let flattened = 0, kept = 0;
+  for (const ids of structures) {
+    let n = 0;
+    if (flatUnlessMirrored(doc, ids, () => { n = flatten(doc, ids); })) flattened += n;
+    else kept++;
+  }
+  return { flattened, kept };
 }
 
 /**

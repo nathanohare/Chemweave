@@ -12,10 +12,10 @@ export type TextWidth = (row: number, col: number) => number;
 /** The most columns text runs over (as the grid draws it). */
 const MOST = 60;
 
-/** Is a cell empty, so text beside it may run over it? */
+/** Is a cell empty, so text beside it may run over it? (One with a formula isn't, even where it gives "", as in Excel.) */
 export function freeForText(s: Sheet, r: number, c: number): boolean {
   const v = s.values.get(keyOf(r, c));
-  return (v === undefined || v === null || v === '') && !s.cell(r, c)?.structure && !s.mergeAt(r, c);
+  return (v === undefined || v === null || v === '') && !s.cell(r, c)?.structure && !s.mergeAt(r, c) && !s.effectiveInput(r, c) && !s.spillOwner.has(keyOf(r, c));
 }
 
 /** Is it text that would run on over the next cells if they are empty: not a number, wrapped, turned, merged, centered or set to the right? */

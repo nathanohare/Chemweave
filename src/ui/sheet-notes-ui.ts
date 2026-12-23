@@ -9,7 +9,7 @@ import { copyWasRefused } from '../io/clipboard';
 import type { Sheet } from '../sheet/workbook';
 import type { CellNote } from '../sheet/notes';
 import { copyNote } from '../sheet/notes';
-import { keyOf, rowOf, colOf, cellName, inRange } from '../sheet/refs';
+import { keyOf, rowOf, colOf, cellName, inRange, type Range } from '../sheet/refs';
 import { reviewAuthor, revisionDate } from '../document/revisions';
 import { body, looksOf, runsOf, threadCard, type ThreadActions } from './comment-cards';
 import { RichInput } from './rich-input';
@@ -19,7 +19,9 @@ import type { SheetView } from './sheet-view';
 export interface NotesHost {
   readonly view: SheetView;
   /** One undoable change to the sheet showing. */
-  edit(label: string, fn: (s: Sheet) => void): void;
+  edit(label: string, fn: (s: Sheet) => void): boolean | void;
+  /** One undoable change to a sheet that may not be the one showing. */
+  editSheet?(s: Sheet, label: string, fn: (s: Sheet) => void, at: Range): void;
   flash(msg: string, ms?: number): void;
   /** Make sure there is a name to put on notes (asks the first time). */
   askName(): Promise<boolean>;
@@ -211,7 +213,8 @@ export class SheetNotes {
       const draft = this.draft && this.draft.sheet === s && this.draft.r === r && this.draft.c === c;
       this.draft = null;
       const next = fn(copyNote(n));
-      if (s !== this.view.sheet) return;
+      // (another sheet shown while a name was asked for: the answer still goes on its comment)
+      if (s !== this.view.sheet) { this.host.editSheet?.(s, label, (sh) => sh.setNote(r, c, next), { r1: r, c1: c, r2: r, c2: c }); return; }
       this.host.edit(draft ? 'New Comment' : label, (sh) => sh.setNote(r, c, next));
       this.reopen(s, r, c);
     };
@@ -224,8 +227,8 @@ export class SheetNotes {
       reply: (text) => {
         const add = () => change('Reply', (n) => ({ ...n, replies: [...(n.replies ?? []), { ...now(), text }] }));
         // (at once when there is a name: the tab may be about to be left or closed)
-        if (reviewAuthor()) add();
-        else void this.host.askName().then((ok) => { if (ok) add(); });
+        if (reviewAuthor()) { add(); return true; }
+        return this.host.askName().then((ok) => { if (ok) add(); return ok; });
       },
       // (the ids the file gave the replies and their people go with the reply, so the ones after it keep their own)
       removeReply: (i) => change('Delete Reply', (n) => {
@@ -269,6 +272,7 @@ export class SheetNotes {
     if (had) { this.edit(); return; }
     if (!reviewAuthor() && !(await this.host.askName())) return;
     this.view.commitEdit();
+    if (this.view.editing) return; // (refused by its cell's rule: the alert is answered first)
     this.close();
     this.view.reveal(a.r, a.c);
     this.draft = { sheet: a.s, r: a.r, c: a.c, note: { kind: 'note', author: reviewAuthor(), date: revisionDate(), text: '' } };
@@ -285,6 +289,7 @@ export class SheetNotes {
     if (had) { this.open(a.s, a.r, a.c, true); return; }
     if (!reviewAuthor() && !(await this.host.askName())) return;
     this.view.commitEdit();
+    if (this.view.editing) return; // (refused by its cell's rule: the alert is answered first)
     this.close();
     this.view.reveal(a.r, a.c);
     this.draft = { sheet: a.s, r: a.r, c: a.c, note: { kind: 'comment', author: reviewAuthor(), date: revisionDate(), text: '' } };
@@ -336,9 +341,9 @@ export class SheetNotes {
     const notes = s ? [...s.notes].filter(([, n]) => n.kind === 'note') : [];
     if (!notes.length) { this.host.flash('There are no notes on this sheet to convert.'); return; }
     this.close();
-    this.host.edit('Convert Notes to Comments', (sh) => {
+    if (this.host.edit('Convert Notes to Comments', (sh) => {
       for (const [k, n] of notes) sh.setNote(rowOf(k), colOf(k), { kind: 'comment', author: n.author, date: n.date || revisionDate(), text: n.text });
-    });
+    }) === false) return;
     this.host.flash(`${notes.length} note${notes.length > 1 ? 's' : ''} became comment${notes.length > 1 ? 's' : ''}.`);
   }
 

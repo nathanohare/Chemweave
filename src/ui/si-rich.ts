@@ -5,9 +5,10 @@
 // Ctrl+B, Ctrl+I and Ctrl+U as in Word; Ctrl+= subscript, Ctrl+Shift+= superscript; typing
 // "@" offers the project's compounds to mention.
 
+import { savingField } from '../editor/field-keys';
 import { startsAsCdxml } from '../io/cdxml-sniff';
-import { NO_TEXT_IN_DRAWING, copyWasRefused, nativeText, pasteLacksText } from '../io/clipboard';
-import { popupHost } from './popup-host';
+import { NO_TEXT_IN_DRAWING, copyWasRefused, countCopy, nativeText, pasteLacksText } from '../io/clipboard';
+import { popTop, popupHost } from './popup-host';
 import { cleanPastedHtml, hasFormatting } from './si-paste-html';
 import { checkSpelling, formatTyped, spellingMenu } from './si-spell';
 import { newId } from '../si/ids';
@@ -286,6 +287,53 @@ export function typeInto(box: HTMLElement, text: string, flash: (m: string) => v
   document.execCommand('insertText', false, oneLine ? t.replace(/\s*\n\s*/g, ' ') : t);
 }
 
+/** Where the selection in a box starts and ends, as [line, characters into it] (null: not in the box). */
+export type BoxSelection = [[number, number], [number, number]];
+export function selectionIn(box: HTMLElement): BoxSelection | null {
+  const sel = getSelection();
+  if (!sel?.rangeCount) return null;
+  const r = sel.getRangeAt(0);
+  if (!box.contains(r.startContainer) || !box.contains(r.endContainer)) return null;
+  const lines = [...box.childNodes];
+  const place = (n: Node, at: number): [number, number] => {
+    if (n === box) return at < lines.length || !lines.length ? [at, 0] : [lines.length - 1, lines.at(-1)!.textContent!.length];
+    const i = lines.findIndex((x) => x.contains(n)), to = document.createRange();
+    to.setStart(lines[i], 0);
+    to.setEnd(n, at);
+    return [i, to.toString().length];
+  };
+  return [place(r.startContainer, r.startOffset), place(r.endContainer, r.endOffset)];
+}
+/** The selection put back in a box that was drawn again with the same text. */
+export function selectIn(box: HTMLElement, [from, to]: BoxSelection): void {
+  const sel = getSelection(), r = document.createRange();
+  const place = ([line, n]: [number, number]): [Node, number] => {
+    const l = box.childNodes[Math.min(line, box.childNodes.length - 1)];
+    if (!l) return [box, 0];
+    const walk = document.createTreeWalker(l, NodeFilter.SHOW_TEXT);
+    let last: Text | null = null;
+    for (let t = walk.nextNode() as Text | null; t; t = walk.nextNode() as Text | null) {
+      // (never inside a mention, which can't be typed in: after it)
+      const whole = t.parentElement?.closest<HTMLElement>('[data-ref]');
+      if (n <= t.length) return whole && box.contains(whole) ? [whole.parentNode!, [...whole.parentNode!.childNodes].indexOf(whole) + (n ? 1 : 0)] : [t, n];
+      n -= t.length;
+      last = t;
+    }
+    return last ? [last, last.length] : [l, 0];
+  };
+  // (a space at the end of a line is no longer there to type after unless it is one that stays: read back as a plain one)
+  for (const l of box.childNodes) {
+    const walk = document.createTreeWalker(l, NodeFilter.SHOW_TEXT);
+    let end: Text | null = null;
+    while (walk.nextNode()) end = walk.currentNode as Text;
+    if (end?.data.endsWith(' ')) end.data = `${end.data.slice(0, -1)}\u00a0`;
+  }
+  r.setStart(...place(from));
+  r.setEnd(...place(to));
+  sel?.removeAllRanges();
+  sel?.addRange(r);
+}
+
 /** A rich text box over SI text. `multiline` false keeps it to one paragraph (an NMR report). */
 export class SiRichBox {
   readonly el: HTMLDivElement;
@@ -500,6 +548,7 @@ export class SiRichBox {
       e.stopImmediatePropagation();
       e.clipboardData.setData('text/plain', text);
       e.clipboardData.setData('text/html', div.innerHTML);
+      countCopy();
       done = true;
     };
     document.addEventListener('copy', put, true);
@@ -797,6 +846,8 @@ export class SiRichBox {
     const t = this.text;
     if (t === this.last) return;
     this.last = t;
+    // (once saved, it is a step of the project's Undo, and the box has nothing of its own to take back)
+    savingField(this.el);
     this.host.changed(t);
   }
 
@@ -873,9 +924,10 @@ export class SiRichBox {
       menu.append(b);
     });
     const r = sel.getRangeAt(0).getBoundingClientRect();
-    menu.style.left = `${r.left}px`;
-    menu.style.top = `${r.bottom + 4}px`;
     popupHost(this.el).append(menu);
+    // (added first, to be measured: inside the window's right edge and bottom)
+    menu.style.left = `${Math.max(4, Math.min(r.left, innerWidth - menu.offsetWidth - 4))}px`;
+    menu.style.top = `${popTop(r, menu.offsetHeight)}px`;
     // (the caret gone from the "@…", by a click or the arrows: nothing to choose for)
     const moved = (): void => { if (sel.anchorNode !== node || sel.anchorOffset <= start || sel.anchorOffset > end) this.closeMenu(); };
     document.addEventListener('selectionchange', moved);

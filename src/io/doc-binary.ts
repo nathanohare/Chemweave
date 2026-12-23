@@ -13,7 +13,7 @@ import { DocBuilder, fromCp1252, headingId } from './doc-build';
 import { maxOf, pushAll } from './min-max';
 import { hyperlinkParts } from './field-link';
 import { linkFromTarget } from '../links';
-import { tableColumnLimit, wideTableNote } from '../table';
+import { tableColumnLimit, wideTableNote, CellRoom, TableFit } from '../table';
 import { LIST_SCHEMES, ListCounter, ownSchemeId, paraCount, type NumFormat } from '../text/paragraphs';
 import { trimEndNewlines } from '../text/space-runs';
 
@@ -22,9 +22,17 @@ export { isDoc } from './doc-sniff';
 /** Word's 16 standard colours (ico), by index. */
 const ICO = [undefined, '#000000', '#0000ff', '#00ffff', '#00ff00', '#ff00ff', '#ff0000', '#ffff00', '#ffffff', '#000080', '#008080', '#008000', '#800080', '#800000', '#808000', '#808080', '#c0c0c0'];
 
+/** Automatic text color ([MS-DOC] Ico 0, and cvAuto of COLORREF). */
+const AUTO_COLOR = '#000000';
+/** The kinds of underline ([MS-DOC] 2.9.127 Kul) by Word's name (ECMA-376 Part 1, 17.18.99 ST_Underline); a single line has none. */
+const KUL: Record<number, string> = {
+  0x02: 'words', 0x03: 'double', 0x04: 'dotted', 0x06: 'thick', 0x07: 'dash', 0x09: 'dotDash', 0x0a: 'dotDotDash', 0x0b: 'wave', 0x14: 'dottedHeavy',
+  0x17: 'dashedHeavy', 0x19: 'dashDotHeavy', 0x1a: 'dashDotDotHeavy', 0x1b: 'wavyHeavy', 0x27: 'dashLong', 0x2b: 'wavyDouble', 0x37: 'dashLongHeavy',
+};
+
 /** The toggles a run or style can set to the opposite of its style's ([MS-DOC] ToggleOperand 0x81). */
-type Toggle = 'bold' | 'italic' | 'strike' | 'smallCaps' | 'allCaps' | 'hidden';
-interface Chp { flip?: Toggle[]; bold?: boolean; italic?: boolean; strike?: boolean; underline?: boolean; smallCaps?: boolean; allCaps?: boolean; hidden?: boolean; size?: number; sub?: boolean; sup?: boolean; color?: string; font?: number; highlight?: string; deleted?: boolean; special?: boolean; istd?: number; /** A symbol put in with Insert > Symbol: its font and its character there. */ symbol?: { font: number; ch: number }; /** The paragraph style's font (chpAt sets it): what a Symbol character is shown in. */ plain?: number }
+type Toggle = 'bold' | 'italic' | 'strike' | 'dstrike' | 'smallCaps' | 'allCaps' | 'hidden';
+interface Chp { flip?: Toggle[]; bold?: boolean; italic?: boolean; strike?: boolean; dstrike?: boolean; underline?: boolean; /** The underline's kind by Word's name, '' for a single line. */ ukind?: string; smallCaps?: boolean; allCaps?: boolean; hidden?: boolean; size?: number; sub?: boolean; sup?: boolean; color?: string; font?: number; highlight?: string; deleted?: boolean; special?: boolean; istd?: number; /** A symbol put in with Insert > Symbol: its font and its character there. */ symbol?: { font: number; ch: number }; /** The paragraph style's font (chpAt sets it): what a Symbol character is shown in. */ plain?: number }
 interface Pap { istd?: number; align?: Justify; spaceBefore?: number; spaceAfter?: number; indent?: number; firstLine?: number; indentRight?: number; line?: number; linePt?: number; lineRule?: 'exact' | 'atLeast'; inTable?: boolean; rowEnd?: boolean; pageBreak?: boolean; outline?: number; list?: boolean; ilfo?: number; level?: number; row?: RowDef }
 /** A table row's cells ([MS-DOC] 2.9.321 TDefTableOperand): their edges in twips (one more than there are cells) and how each is merged across and down (2.9.317 TCGRF). */
 interface RowDef { edges: number[]; across: number[]; down: number[] }
@@ -89,19 +97,23 @@ function readChp(b: Uint8Array, from: number, to: number): Chp {
     switch (s) {
       case 0x0835: toggle(c, 'bold', b[at]); break;
       case 0x0836: toggle(c, 'italic', b[at]); break;
-      case 0x0837: case 0x2a53: toggle(c, 'strike', b[at]); break;
+      case 0x0837: toggle(c, 'strike', b[at]); break;
+      case 0x2a53: toggle(c, 'dstrike', b[at]); break;
       case 0x083a: toggle(c, 'smallCaps', b[at]); break;
       case 0x083b: toggle(c, 'allCaps', b[at]); break;
       case 0x083c: toggle(c, 'hidden', b[at]); break;
       case 0x0800: c.deleted = !!b[at]; break;
       case 0x0855: c.special = !!b[at]; break;
-      case 0x2a3e: c.underline = b[at] !== 0; break;
+      // (sprmCKul, [MS-DOC] 2.9.127 Kul: a style's kind goes with a line given again)
+      case 0x2a3e: c.underline = b[at] !== 0; c.ukind = KUL[b[at]] ?? ''; break;
       case 0x4a43: c.size = (b[at] | (b[at + 1] << 8)) / 2; break;
       case 0x2a48: c.sup = b[at] === 1; c.sub = b[at] === 2; break;
-      case 0x2a42: c.color = ICO[b[at]]; break;
-      case 0x6870: c.color = b[at + 3] === 0xff ? undefined : `#${[b[at], b[at + 1], b[at + 2]].map((v) => v.toString(16).padStart(2, '0')).join('')}`; break;
+      // (Automatic is a color of its own, black here, so it takes the place of a style's; lookOf leaves it out)
+      case 0x2a42: c.color = b[at] ? ICO[b[at]] : AUTO_COLOR; break;
+      case 0x6870: c.color = b[at + 3] === 0xff ? AUTO_COLOR : `#${[b[at], b[at + 1], b[at + 2]].map((v) => v.toString(16).padStart(2, '0')).join('')}`; break;
       case 0x4a4f: c.font = i16(at); break;
-      case 0x2a0c: c.highlight = ICO[b[at]]; break;
+      // (0 is no highlight, over a style's too)
+      case 0x2a0c: c.highlight = b[at] ? ICO[b[at]] : ''; break;
       // (sprmCSymbol, [MS-DOC] 2.9.47 CSymbolOperand: the font's index, then the character)
       case 0x6a09: c.symbol = { font: b[at] | (b[at + 1] << 8), ch: b[at + 2] | (b[at + 3] << 8) }; break;
       case 0x4a30: c.istd = b[at] | (b[at + 1] << 8); break;
@@ -110,14 +122,38 @@ function readChp(b: Uint8Array, from: number, to: number): Chp {
   return c;
 }
 
-function readPap(b: Uint8Array, from: number, to: number): Pap {
-  const p: Pap = {};
+/** Reads the properties kept in the Data stream at an offset, over the table row given before them; null when there are none there. */
+type DataPap = (at: number, row?: Pap['row']) => Pap | null;
+/** Takes room for so many cells gone over; false when a damaged file has used up what there is. */
+type CellWork = (cells: number) => boolean;
+
+/** A paragraph's properties: its style's index, then its sprms (`data`: reads those kept in the Data stream; `work`: asked before cells are gone over). */
+function readPap(b: Uint8Array, from: number, to: number, data?: DataPap, work?: CellWork): Pap {
+  const p = to - from >= 2 ? { istd: b[from] | (b[from + 1] << 8) } : {};
+  return readPapSprms(b, from + 2, to, p, data, work);
+}
+
+/** The paragraph and table sprms in [from, to), read over `p`. */
+function readPapSprms(b: Uint8Array, from: number, to: number, p: Pap, data?: DataPap, work?: CellWork): Pap {
   const u16 = (at: number) => b[at] | (b[at + 1] << 8);
   const i16 = (at: number) => (u16(at) << 16) >> 16;
   const tw = (v: number) => v / 20;
-  if (to - from >= 2) p.istd = u16(from);
-  for (const [s, at] of sprms(b, from + 2, to)) {
+  let first = true;
+  for (const [s, at] of sprms(b, from, to)) {
+    // sprmPHugePapx (only as the first) and sprmPTableProps ([MS-DOC] 2.6.2): the rest of the properties are in the Data
+    // stream, as those of a table row with many columns are, and nothing after this one counts
+    if (s === 0x646b || (s === 0x6646 && first)) {
+      const got = data?.((u16(at) | (u16(at + 2) << 16)) >>> 0, p.row);
+      if (got) {
+        Object.assign(p, got);
+        if (got.list === false) delete p.ilfo;
+        return p;
+      }
+    }
+    first = false;
     switch (s) {
+      // (sprmPIstd: the paragraph's style, which properties in the Data stream give there, their own index being 0)
+      case 0x4600: p.istd = u16(at); break;
       case 0x2403: case 0x2461: p.align = (['left', 'center', 'right', 'justify'] as (Justify | undefined)[])[b[at]] ?? undefined; break;
       case 0xa413: p.spaceBefore = tw(u16(at)); break;
       case 0xa414: p.spaceAfter = tw(u16(at)); break;
@@ -160,9 +196,13 @@ function readPap(b: Uint8Array, from: number, to: number): Pap {
         break;
       }
       // cells of the row merged (or no longer), across: sprmTMerge and sprmTSplit (2.9.123 ItcFirstLim); down: sprmTVertMerge (2.9.343)
-      case 0x5624: case 0x5625:
-        for (let k = b[at]; p.row && k < Math.min(b[at + 1], p.row.across.length); k++) p.row.across[k] = s === 0x5625 ? 0 : k === b[at] ? 2 : 1;
+      case 0x5624: case 0x5625: {
+        const last = Math.min(b[at + 1], p.row?.across.length ?? 0);
+        // (four bytes go over up to 255 cells, and a damaged file can have many paragraphs read the same ones)
+        if (!p.row || last <= b[at] || (work && !work(last - b[at]))) break;
+        for (let k = b[at]; k < last; k++) p.row.across[k] = s === 0x5625 ? 0 : k === b[at] ? 2 : 1;
         break;
+      }
       case 0xd62b: if (p.row && b[at] >= 2 && b[at + 1] < p.row.down.length) p.row.down[b[at + 1]] = b[at + 2] & 3; break;
     }
   }
@@ -217,7 +257,7 @@ function schemeOfLevels(levels: ListLevel[], at: number): { scheme?: string } {
   const whole = fits.find((sc) => levels.every((l, i) => !fmtOf(l) || i > 8 || same(l, i, sc)));
   let id: string | null | undefined = whole?.id;
   if (id === undefined && levels[at] && fmtOf(levels[at])) {
-    id = ownSchemeId(LIST_SCHEMES[0].levels.map((d, i) => { const l = levels[i], f = l && fmtOf(l); return l && f && l.text.includes('%') ? { fmt: f, text: l.text } : d; }));
+    id = ownSchemeId(LIST_SCHEMES[0].levels.map((d, i) => { const l = levels[i], f = l && fmtOf(l); return l && f ? { fmt: f, text: l.text.includes('%') ? l.text : d.text } : undefined; }));
   }
   id ??= fits[0]?.id;
   return id ? { scheme: id } : {};
@@ -326,6 +366,9 @@ const EDGE_FAR = 960;
 /** How far apart a row's own edges are kept at least (twips). */
 const EDGE_STEP = 20;
 
+/** Said when a damaged file merges cells over and over past what is read. */
+const NOTES_CUT_NOTE = 'Some footnotes could not be read completely: check them.';
+const TABLES_CUT_NOTE = 'Some tables could not be read completely: check them.';
 /** Said when text in cells merged into others is left out, as Word doesn't show it. */
 const HIDDEN_CELLS_NOTE = 'Text hidden under merged table cells was left out.';
 /** Said when a table's rows have too many different cell edges for one set of columns. */
@@ -382,9 +425,9 @@ function mergedAcross(flags: number[]): boolean[] {
  * columns are between all the edges of all the rows, and a cell over several of them is merged across them. A row that
  * starts further in, or ends sooner, than the others has an empty cell there. Rows with more edges between them than a
  * table here may have columns have edges further apart taken as one; where that isn't enough, cells go by their places
- * in the row instead, so no text is lost, and `warn` is told. It is told too of text under merged cells, left out.
+ * in the row instead, so no text is lost, and `warn` is told. `fit` says how many rows are kept. `warn` is told too of text under merged cells, left out.
  */
-function rowsOnGrid(rows: { cells: TableCell[]; def?: RowDef }[], most: number, warn: (note: string) => void): { cols: number[]; rows: TableCell[][] } {
+function rowsOnGrid(rows: { cells: TableCell[]; def?: RowDef }[], most: number, fit: TableFit, warn: (note: string) => void): { cols: number[]; rows: TableCell[][] } {
   // (a row that doesn't say, in a damaged file, has the edges of the row with the most, and an inch for each cell past them)
   const widest = rows.reduce<number[]>((a, r) => (r.def && r.def.edges.length > a.length ? r.def.edges : a), [0]);
   const placed = rows.map((r) => {
@@ -399,7 +442,10 @@ function rowsOnGrid(rows: { cells: TableCell[]; def?: RowDef }[], most: number, 
   while (lines.length - 1 > most && near < EDGE_FAR) ({ lines, at: lineAt } = columnLines(placed, near *= 2));
   const fits = lines.length - 1 <= most;
   if (!fits) warn(UNALIGNED_NOTE);
-  const n = fits ? Math.max(1, lines.length - 1) : maxOf(placed.map((r) => r.cells.length));
+  // (every row is filled out to the width: a row's end takes one byte in the file, and could ask for 63 cells)
+  const over = placed.findIndex((r, row) => !fit.add(fits ? lineAt[row][r.cells.length] : r.cells.length, r.cells.length));
+  if (over >= 0) placed.length = over;
+  const n = fit.end(over >= 0 ? 1 : fits ? lines.length - 1 : maxOf(placed.map((r) => r.cells.length)));
   const cols = fits ? Array.from({ length: n }, (_, k) => ((lines[k + 1] ?? lines[k] + 1440) - lines[k]) / 20)
     : Array.from({ length: n }, (_, k) => (widest[k + 1] === undefined ? 72 : Math.max(12, (widest[k + 1] - widest[k]) / 20)));
   const out: TableCell[][] = [];
@@ -409,7 +455,8 @@ function rowsOnGrid(rows: { cells: TableCell[]; def?: RowDef }[], most: number, 
     const line = Array.from({ length: n }, emptyCell);
     const across = mergedAcross(r.def?.across ?? []);
     const reach = new Map<number, { cell: TableCell; span: number }>();
-    const at = (k: number) => (fits ? lineAt[row][k] : k);
+    const byLine = fits && !fit.tight;
+    const at = (k: number) => (byLine ? lineAt[row][k] : k);
     for (let k = 0; k < r.cells.length;) {
       let to = k + 1;
       while (to < r.cells.length && across[to]) to++;
@@ -430,7 +477,7 @@ function rowsOnGrid(rows: { cells: TableCell[]; def?: RowDef }[], most: number, 
       k = to;
     }
     // (no cells before the first or after the last: one empty cell there)
-    if (fits && r.cells.length) {
+    if (byLine && r.cells.length) {
       const first = at(0), last = at(r.cells.length);
       if (first > 1) line[0].span = first;
       if (n - last > 1) line[last].span = n - last;
@@ -444,7 +491,11 @@ function rowsOnGrid(rows: { cells: TableCell[]; def?: RowDef }[], most: number, 
 class DocReader {
   private wd: Uint8Array;
   private tbl: Uint8Array;
+  /** The Data stream, where properties too big for a formatting page are ([MS-DOC] Data Stream); not every file has one. */
+  private data: Uint8Array | undefined;
+  private dataDepth = 0;
   private warnings = new Set<string>();
+  private tableCells = new CellRoom(this.warnings);
   private b = new DocBuilder();
   private fonts: string[] = [];
   /** The fonts (by index) the file says are symbol fonts. */
@@ -479,6 +530,39 @@ class DocReader {
     const tbl = streams.get(flags & 0x0200 ? '1Table' : '0Table');
     if (!tbl) throw new Error('This Word document is damaged (it has no table stream).');
     this.tbl = tbl;
+    this.data = streams.get('Data');
+  }
+
+  /** Paragraph properties kept in the Data stream, by their offset there (rows alike can share them); null while being read, so a chain that comes back to itself ends. */
+  private dataPaps = new Map<number, Pap | null>();
+  /** How many bytes of them are still read: all the stream's once, and more for those read again over a row; a damaged file can put many over the same bytes. */
+  private dataBudget = -1;
+  /** How many cells merging and splitting still goes over, and copying a row (a real table has at most 63 in a row). */
+  private cellWork = 20_000_000;
+  private takeCells = (cells: number): boolean => {
+    if (cells > this.cellWork) { this.warnings.add(TABLES_CUT_NOTE); return false; }
+    this.cellWork -= cells;
+    return true;
+  };
+
+  /** The paragraph properties at an offset of the Data stream: a PrcData ([MS-DOC]: the size of its sprms, at most 0x3FA2, then the sprms). `row`: the table row given before them, which they can change (cells merged). */
+  private dataPap(at: number, row?: Pap['row']): Pap | null {
+    const kept = row ? undefined : this.dataPaps.get(at);
+    if (kept !== undefined) return kept;
+    const d = this.data;
+    // (each is read inside the one that names it: only so deep)
+    if (!d || at + 2 > d.length || this.dataDepth >= 8) return null;
+    if (this.dataBudget < 0) this.dataBudget = d.length + 20_000_000;
+    const n = this.u16(d, at);
+    if (!n || n > 0x3fa2 || at + 2 + n > d.length || n > this.dataBudget || (row && !this.takeCells(row.across.length))) return null;
+    this.dataBudget -= n;
+    if (!row) this.dataPaps.set(at, null);
+    this.dataDepth++;
+    try {
+      const got = readPapSprms(d, at + 2, at + 2 + n, row ? { row: { edges: row.edges, across: [...row.across], down: [...row.down] } } : {}, (next, r) => this.dataPap(next, r), this.takeCells);
+      if (!row) this.dataPaps.set(at, got);
+      return got;
+    } finally { this.dataDepth--; }
   }
 
   private u16(b: Uint8Array, at: number): number { return at + 2 <= b.length ? b[at] | (b[at + 1] << 8) : 0; }
@@ -508,7 +592,7 @@ class DocReader {
     const chars = this.pieces(fcLcb(33), ccpText + ccpFtn + ccpHdd);
     if (this.hasHeaders(fcLcb(11), chars, ccpText + ccpFtn, ccpHdd)) this.warnings.add('Headers and footers were left out: open the file in Word and save it as .docx to keep them.');
     const chp = this.bins(fcLcb(12), (b, from, to) => readChp(b, from, to), 'chp');
-    const pap = this.bins(fcLcb(13), (b, from, to) => readPap(b, from, to), 'pap');
+    const pap = this.bins(fcLcb(13), (b, from, to) => readPap(b, from, to, (at, row) => this.dataPap(at, row), this.takeCells), 'pap');
     // (SttbfBkmk, PlcfBkf: FibRgFcLcb97 entries 21 and 22, [MS-DOC] 2.5.6, as the example of a bookmark there shows them at 0x142 and 0x14A)
     // (the footnotes' characters follow the text's, 2.4.1: a bookmark in a footnote starts there)
     const marks = this.bookmarks(fcLcb(21), fcLcb(22), ccpText + ccpFtn);
@@ -722,6 +806,7 @@ class DocReader {
     at += 2;
     if (count === 0xffff) { count = this.u16(t, at); at += 2; }
     at += 2; // cbExtra
+    // budget: a 16-bit number, and each name takes a byte or more of the font table
     for (let i = 0; i < count && at < fc + lcb; i++) {
       const cb = t[at];
       const start = at + 1 + 39;
@@ -748,6 +833,7 @@ class DocReader {
     // the default fonts (rgftcStandardChpStsh): the first, for Latin text
     if (cbStshi >= 14) this.defaultFont = this.u16(t, fc + 2 + 12);
     let at = fc + 2 + cbStshi;
+    // budget: a 16-bit number, and each style takes 2 bytes or more of the style sheet
     for (let i = 0; i < cstd && at < fc + lcb; i++) {
       const cb = this.u16(t, at);
       at += 2;
@@ -771,12 +857,13 @@ class DocReader {
     const chpx = stk === 1 ? 1 : stk === 2 ? 0 : -1;
     let list: { ilfo?: number; level?: number; off?: boolean } | undefined;
     let own: Pap | undefined;
+    // budget: four bits, 15 at most
     for (let k = 0; k < cupx && p + 2 <= end; k++) {
       const n = this.u16(t, p);
       // a paragraph style's list ([MS-DOC] 2.9.325 UpxPapx: its istd, then its sprms; sprmPIlfo and sprmPIlvl):
       // a List Number or numbered heading style numbers the paragraphs in it that name no list of their own
       if (stk === 1 && k === 0 && n >= 2) {
-        const pap = readPap(t, p + 2, Math.min(end, p + 2 + n));
+        const pap = readPap(t, p + 2, Math.min(end, p + 2 + n), undefined, this.takeCells);
         own = styledPap(pap);
         if (pap.ilfo !== undefined || pap.level !== undefined || pap.list === false) list = { ...(pap.ilfo !== undefined ? { ilfo: pap.ilfo } : {}), ...(pap.level !== undefined ? { level: pap.level } : {}), ...(pap.list === false ? { off: true } : {}) };
       }
@@ -863,6 +950,7 @@ class DocReader {
       const raw = this.u32(t, at + 4 * (count + 1) + 8 * i + 2);
       const packed = (raw & 0x40000000) !== 0;
       const start = packed ? (raw & ~0x40000000) / 2 : raw;
+      // budget: each pass adds a character, up to n (no more than the stream's bytes)
       for (let k = 0; k < cp1 - cp0 && out.length < n; k++) {
         const f = packed ? start + k : start + 2 * k;
         // a piece that runs past the end of the stream stops there
@@ -916,6 +1004,10 @@ class DocReader {
     const t = this.tbl;
     // (no more notes than both tables hold, whatever a damaged header says)
     const n = Math.min(Math.floor((Math.min(ref.lcb, Math.max(0, t.length - ref.fc)) - 4) / 6), Math.floor((Math.min(txt.lcb, Math.max(0, t.length - txt.fc)) - 4) / 4));
+    // (each note its own part of the footnotes' text: a damaged file can give many the same part. What was read before is
+    // read again for as many characters as there are in all, so that one wrong note takes nothing from those after it)
+    const read = new Uint8Array(Math.max(0, storyEnd - ccpText));
+    let again = read.length;
     for (let i = 0; i < n; i++) {
       const at = this.u32(t, ref.fc + 4 * i);
       const a = ccpText + this.u32(t, txt.fc + 4 * i), b = ccpText + this.u32(t, txt.fc + 4 * (i + 1));
@@ -929,6 +1021,9 @@ class DocReader {
       const fields = new FieldStack();
       // (no further than the footnote story: the header story follows it in the characters, and a damaged end is not read into it)
       for (let cp = a; cp < b && cp < storyEnd; cp++) {
+        if (!read[cp - ccpText]) read[cp - ccpText] = 1;
+        else if (again > 0) again--;
+        else { this.warnings.add(NOTES_CUT_NOTE); break; }
         for (const name of bookmarks.get(cp) ?? []) marks.push({ name, line });
         const { ch, fc } = chars[cp];
         const code = ch.charCodeAt(0);
@@ -1015,8 +1110,8 @@ class DocReader {
 
   private lookOf(c: Chp): rt.RunStyle {
     return rt.cleanStyle({
-      bold: c.bold || undefined, italic: c.italic || undefined, underline: c.underline || undefined, strike: c.strike || undefined, smallCaps: c.smallCaps || undefined, allCaps: c.allCaps || undefined,
-      sub: c.sub || undefined, sup: c.sup || undefined, size: c.size ?? 10, font: (c.font !== undefined ? this.fonts[c.font] : undefined) || (this.defaultFont !== undefined ? this.fonts[this.defaultFont] : undefined) || this.fonts[0] || 'Times New Roman', color: c.color && c.color !== '#000000' ? c.color : undefined, highlight: c.highlight,
+      bold: c.bold || undefined, italic: c.italic || undefined, underline: c.underline || undefined, ukind: (c.underline && c.ukind) || undefined, strike: c.strike || c.dstrike || undefined, dstrike: c.dstrike || undefined, smallCaps: c.smallCaps || undefined, allCaps: c.allCaps || undefined,
+      sub: c.sub || undefined, sup: c.sup || undefined, size: c.size ?? 10, font: (c.font !== undefined ? this.fonts[c.font] : undefined) || (this.defaultFont !== undefined ? this.fonts[this.defaultFont] : undefined) || this.fonts[0] || 'Times New Roman', color: c.color && c.color !== AUTO_COLOR ? c.color : undefined, highlight: c.highlight || undefined,
     });
   }
 
@@ -1077,7 +1172,7 @@ class DocReader {
       // widest, so one damaged row can't make every row huge)
       const most = tableColumnLimit(false, 0);
       if (rows.some((r) => r.cells.length > most)) this.warnings.add(wideTableNote(most));
-      const table: TableData = { ...rowsOnGrid(rows.map((r) => ({ ...r, cells: r.cells.slice(0, most) })), most, (note) => this.warnings.add(note)), head: 0, lines: 'grid' };
+      const table: TableData = { ...rowsOnGrid(rows.map((r) => ({ ...r, cells: r.cells.slice(0, most) })), most, new TableFit(this.tableCells), (note) => this.warnings.add(note)), head: 0, lines: 'grid' };
       this.b.table({ kind: 'table', table });
       // (a table ends a numbered list: what follows it counts again)
       this.counter.step({});

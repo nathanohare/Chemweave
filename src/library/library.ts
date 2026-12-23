@@ -45,8 +45,12 @@ export interface LibCompound {
   name: string;
   /** Other names: trade names, abbreviations, a CAS number written as a name. */
   synonyms: string[];
-  /** RDKit's SMILES (the same structure always gives the same text: how it is matched). */
+  /** RDKit's SMILES (the same structure always gives the same text: how it is matched). A polymer's is a CXSMILES that says which atoms repeat (polymer-smiles.ts). */
   smiles: string;
+  /** A polymer's repeat unit, *CC* (its number of units isn't given, so it has no formula or weight): it is searched by this, never by the one unit drawn with its ends. */
+  unit?: string;
+  /** What a search for a structure inside it reads: that unit and the end groups, apart, as how many units join them isn't known. */
+  parts?: string;
   /** The structure as a molfile (for SD files and the chemistry engine). */
   molfile: string;
   /** The structure as it was drawn (abbreviations, layout), to insert it as drawn. */
@@ -100,6 +104,9 @@ export interface LibCollection {
   zotero?: string;
 }
 
+/** What a library file's lists hold that can't be read as their items, by list. */
+export type UnreadItems = Partial<Record<'references' | 'compounds' | 'collections', unknown[]>>;
+
 export interface LibraryData {
   version: 1;
   references: LibReference[];
@@ -107,6 +114,8 @@ export interface LibraryData {
   collections: LibCollection[];
   /** What was deleted, and when (so a copy on another computer doesn't bring it back). */
   deleted: Record<string, number>;
+  /** Items of the file's lists that can't be read (a compound with no structure, say): written back in their lists as they were. */
+  unread?: UnreadItems;
   /** The file's other top-level parts, which this version doesn't know: written back as they were. */
   extra?: Record<string, unknown>;
 }
@@ -213,6 +222,7 @@ export function cleanCompound(raw: unknown, now = Date.now()): LibCompound | nul
     id: str(c.id) || stableId('c', c),
     label: str(c.label).trim(), name: str(c.name).trim(), synonyms: uniq(strings(c.synonyms)),
     smiles, molfile,
+    ...(str(c.unit).trim() ? { unit: str(c.unit).trim(), parts: str(c.parts).trim() || str(c.unit).trim() } : {}),
     ...(drawing && typeof drawing === 'object' && Array.isArray(drawing.atoms) && Array.isArray(drawing.bonds) ? { drawing } : {}),
     formula: str(c.formula).trim(), mw: num(c.mw), cas: str(c.cas).trim(), notes: str(c.notes),
     tags: uniq(strings(c.tags)), collections: uniq(strings(c.collections)),
@@ -244,18 +254,64 @@ export function parseLibrary(text: string | null | undefined): LibraryData {
   if (!raw || typeof raw !== 'object') return emptyLibrary();
   const deleted: Record<string, number> = {};
   if (raw.deleted && typeof raw.deleted === 'object') for (const [k, v] of Object.entries(raw.deleted as Record<string, unknown>)) if (typeof v === 'number') deleted[k] = v;
-  const byId = <T extends { id: string }>(xs: (T | null)[]): T[] => {
-    const seen = new Set<string>();
-    return xs.filter((x): x is T => !!x && !seen.has(x.id) && !!seen.add(x.id));
+  // (two items of one id: one that holds the same, but for its times and the files it was seen in, is
+  // the same item twice; one that differs is an item too, and gets an id of its own made from what it
+  // holds, the same each time the file is read)
+  const holds = (x: object): string => JSON.stringify({ ...x, added: 0, modified: 0, files: 0 });
+  // (and two of one Zotero item are that item twice, the newer kept: a sync puts right what differs)
+  const zoteroOf = (x: object): string => { const z = (x as { zotero?: unknown }).zotero as LibReference['zotero'] | undefined; return z && typeof z === 'object' ? `${z.library}\n${z.key}` : ''; };
+  const byId = <T extends { id: string; modified: number }>(xs: (T | null)[]): T[] => {
+    // (the newest of each Zotero item under each id, the first of those equally new)
+    const newest = new Map<string, T>();
+    const zoteroKey = (x: T): string => { const z = zoteroOf(x); return z && JSON.stringify([x.id, z]); };
+    const ids = new Set<string>();
+    for (const x of xs) {
+      if (!x) continue;
+      ids.add(x.id);
+      const z = zoteroKey(x), had = z ? newest.get(z) : undefined;
+      if (z && (!had || x.modified > had.modified)) newest.set(z, x);
+    }
+    const out: T[] = [];
+    // (the item that keeps each id, and once a second comes under it, what those met so far hold: each is
+    // written out once, however many share the id)
+    const kept = new Map<string, { first: T; held: Set<string> | null }>();
+    for (const x of xs) {
+      if (!x) continue;
+      const z = zoteroKey(x);
+      if (z && newest.get(z) !== x) continue;
+      const had = kept.get(x.id);
+      if (!had) { kept.set(x.id, { first: x, held: null }); out.push(x); continue; }
+      const held = had.held ??= new Set([holds(had.first)]);
+      const own = holds(x);
+      if (held.has(own)) continue;
+      held.add(own);
+      // (one deleted since under the id it had stays deleted)
+      if (Object.hasOwn(deleted, x.id) && deleted[x.id] >= x.modified) continue;
+      const id = stableId(x.id.slice(0, 1) || 'x', own);
+      if (ids.has(id)) continue;
+      ids.add(id);
+      out.push({ ...x, id });
+    }
+    return out;
+  };
+  const unread: UnreadItems = {};
+  /** A list's items; what can't be read as one is set apart (unread), never dropped: the next save would take it out of the file. */
+  const items = <T extends { id: string; modified: number }>(name: keyof UnreadItems, read: (x: unknown) => T | null): T[] => {
+    const list: unknown[] = Array.isArray(raw[name]) ? raw[name] : [];
+    const got = list.map((x) => (x && typeof x === 'object' && !Array.isArray(x) ? read(x) : null));
+    const left = list.filter((_, i) => !got[i]);
+    if (left.length) unread[name] = left;
+    return byId(got);
   };
   // (parts added by a later version of the same file version are kept, and saved back as they were)
   const extra = Object.fromEntries(Object.entries(raw).filter(([k]) => !KNOWN_PARTS.has(k)));
   return {
     version: 1,
-    references: byId((Array.isArray(raw.references) ? raw.references : []).map((r) => cleanLibRef(r))),
-    compounds: byId((Array.isArray(raw.compounds) ? raw.compounds : []).map((c) => cleanCompound(c))),
-    collections: byId((Array.isArray(raw.collections) ? raw.collections : []).map((c) => cleanCollection(c))),
+    references: items('references', (r) => cleanLibRef(r)),
+    compounds: items('compounds', (c) => cleanCompound(c)),
+    collections: items('collections', (c) => cleanCollection(c)),
     deleted,
+    ...(Object.keys(unread).length ? { unread } : {}),
     ...(Object.keys(extra).length ? { extra } : {}),
   };
 }
@@ -282,8 +338,9 @@ export function libraryTextProblem(text: string): string | null {
   if (lists.some((k) => o[k] !== undefined && !Array.isArray(o[k])) || (o.deleted !== undefined && (!o.deleted || typeof o.deleted !== 'object'))) {
     return 'the file there is damaged, so it was left as it is';
   }
-  // (an object with none of a library's parts is some other file, not an empty library)
-  if (Object.keys(o).length && o.version === undefined && !lists.some((k) => k in o)) return 'the file there is not a library, so it was left as it is';
+  // (an object with none of a library's lists is some other file, not an empty library: this app always
+  // writes them, empty ones too. A version number or deleted marks alone, or nothing at all, don't make it one)
+  if (!lists.some((k) => o[k] !== undefined)) return 'the file there is not a library, so it was left as it is';
   return null;
 }
 
@@ -294,7 +351,9 @@ export function isLibraryText(text: string): boolean {
 
 export function libraryText(lib: LibraryData): string {
   // (the parts this version doesn't know go back at the top level, after its own)
-  const { extra, ...known } = lib;
+  // (and the items it couldn't read, at the end of their lists)
+  const { extra, unread, ...own } = lib;
+  const known = unread ? { ...own, references: [...own.references, ...unread.references ?? []], compounds: [...own.compounds, ...unread.compounds ?? []], collections: [...own.collections, ...unread.collections ?? []] } : own;
   const more = Object.entries(extra ?? {}).filter(([k]) => !KNOWN_PARTS.has(k));
   return JSON.stringify(more.length ? { ...known, ...Object.fromEntries(more) } : known, null, 1);
 }
@@ -307,6 +366,39 @@ export function sortMentions(ms: FileMention[]): FileMention[] {
     if (!had || m.seen > had.seen) best.set(m.path, m);
   }
   return [...best.values()].sort((a, b) => b.seen - a.seen).slice(0, MAX_MENTIONS);
+}
+
+/**
+ * The unread items of two copies of the library together, each once. One with an id is as the first copy
+ * has it (the file read from disk, where there is one: it may have been changed there since), and is
+ * let go once an item with its id that is no older can be read (put right, by `read`) or it was deleted.
+ */
+function mergeUnread(a: UnreadItems | undefined, b: UnreadItems | undefined, read: Pick<LibraryData, keyof UnreadItems>, deleted: Record<string, number>): UnreadItems | undefined {
+  if (!a && !b) return undefined;
+  const out: UnreadItems = {};
+  for (const k of ['references', 'compounds', 'collections'] as const) {
+    const stamped = (x: unknown): { id: string; modified: number } => {
+      const o = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
+      return { id: str(o.id), modified: typeof o.modified === 'number' ? o.modified : 0 };
+    };
+    const good = new Map(read[k].map((x) => [x.id, x.modified]));
+    const first = a?.[k] ?? [];
+    const ids = new Set(first.map((x) => stamped(x).id));
+    const seen = new Set<string>();
+    const all = [...first, ...(b?.[k] ?? []).filter((x) => { const { id } = stamped(x); return !id || !ids.has(id); })].filter((x) => {
+      const { id, modified } = stamped(x), t = JSON.stringify(x);
+      if (seen.has(t) || (id && ((good.get(id) ?? -Infinity) >= modified || (Object.hasOwn(deleted, id) && deleted[id] >= modified)))) return false;
+      return !!seen.add(t);
+    });
+    if (all.length) out[k] = all;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** What to say of the items a library's file holds that can't be read, or ''. */
+export function unreadNote(lib: Pick<LibraryData, 'unread'>): string {
+  const n = Object.values(lib.unread ?? {}).reduce((sum, list) => sum + (list?.length ?? 0), 0);
+  return n ? `${n} item${n === 1 ? '' : 's'} in your library’s file can’t be read, so ${n === 1 ? 'it isn’t' : 'they aren’t'} listed. ${n === 1 ? 'It stays' : 'They stay'} in the file.` : '';
 }
 
 type Stamped = { id: string; modified: number };
@@ -333,12 +425,17 @@ function mergeList<T extends Stamped>(a: T[], b: T[], deleted: Record<string, nu
 export function mergeLibraries(a: LibraryData, b: LibraryData): LibraryData {
   const deleted: Record<string, number> = { ...a.deleted };
   for (const [k, v] of Object.entries(b.deleted)) deleted[k] = Math.max(deleted[k] ?? 0, v);
-  return {
-    version: 1,
+  const lists = {
     references: mergeList(a.references, b.references, deleted),
     compounds: mergeList(a.compounds, b.compounds, deleted, (newer, older) => ({ ...newer, files: sortMentions([...newer.files, ...older.files]) })),
     collections: mergeList(a.collections, b.collections, deleted),
+  };
+  const unread = mergeUnread(a.unread, b.unread, lists, deleted);
+  return {
+    version: 1,
+    ...lists,
     deleted,
+    ...(unread ? { unread } : {}),
     // (the parts neither knows: the first's, as it is the file read from disk where there is one)
     ...(a.extra || b.extra ? { extra: { ...b.extra, ...a.extra } } : {}),
   };
@@ -420,14 +517,14 @@ export function restoreRefs(lib: LibraryData, gone: { ref: LibReference; at: num
 
 // ---------------------------------------------------------------- compounds
 
-/** Text to find a compound by: its number, names, formula, CAS number, tags and notes. */
+/** Text to find a compound by: its number, names, formula, CAS number, tags and notes, and its SMILES (a polymer's unit, as its own starts with one unit's between its ends). */
 export function compoundText(c: LibCompound): string {
-  return [c.label, c.name, ...c.synonyms, c.formula, c.cas, ...c.tags, c.notes, c.smiles].join(' ').toLowerCase();
+  return [c.label, c.name, ...c.synonyms, c.formula, c.cas, ...c.tags, c.notes, ...(c.unit ? ['polymer', c.unit] : [c.smiles])].join(' ').toLowerCase();
 }
 
 /** A compound's name for lists: "12a · ethyl acetate". */
 export function compoundTitle(c: LibCompound): string {
-  return [c.label, c.name || c.synonyms[0] || formulaCharacters(c.formula)].filter(Boolean).join(' · ') || 'Unnamed compound';
+  return [c.label, c.name || c.synonyms[0] || formulaCharacters(c.formula) || (c.unit ? 'Polymer' : '')].filter(Boolean).join(' · ') || 'Unnamed compound';
 }
 
 /** The compound with this structure (the same SMILES), if the library has one. */

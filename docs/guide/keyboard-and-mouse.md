@@ -133,8 +133,8 @@ Start a sequence from a highlight a key set (as above), not from the mouse resti
 | Tab, Shift+Tab | Select the next or previous structure |
 | Delete or Backspace | Delete the selection |
 | Esc | Clear the selection |
-| Arrow keys | Nudge the selection 1 pt |
-| Shift+arrow keys | Nudge the selection 10 pt |
+| Arrow keys | Nudge the selection 1 pt (or the distance set in **Edit ▸ Settings ▸ Canvas Page and Navigation**) |
+| Shift+arrow keys | Nudge the selection 10 pt (set in the same place); **Use these distances in spreadsheets and documents too** sets them for charts and shapes on a sheet and pen strokes on a page |
 | Alt+← / Alt+→ | Rotate 1° counterclockwise / clockwise |
 | Alt+↑ / Alt+↓ | Rotate 15° counterclockwise / clockwise |
 | Ctrl+R | Rotate by an angle… |
@@ -305,7 +305,7 @@ Changes work immediately and are saved in the settings file; the window shows wh
 - **Ctrl+drag** makes a copy: the copy goes with the pointer and the original stays. Ctrl+dragging an unselected atom or bond copies its whole structure. (With a curved arrow tool, Ctrl+drag draws the arrow freehand instead.)
 - **Shift while dragging** keeps the move straight across or straight up and down.
 - **Alt while dragging** turns off snapping to guides (and, in presentations and designs, the smart guides), so you can move freely. It also lets you drop an atom on another without joining them (without Alt, an atom dragged onto another snaps to it and the two become one).
-- **Alt while drawing** a bond, arrow or line lets it point at any angle instead of 15° steps (and ignores fixed bond lengths).
+- **Alt while drawing** a bond, arrow or line lets it point at any angle instead of 15° steps (and ignores fixed bond lengths). A chain is drawn in 15° steps with Alt, whatever **Bond snap angle increment** is set to.
 - **Holding the mouse with a template** on a bond shows a blue outline of where it will go. Move the pointer, or press **Tab** / **Shift+Tab**, to try the other ways it can join (trans or cis for conformers), and release to place it. See [Fusing conformers](drawing.md#fusing-conformers).
 
 ### Rotating
@@ -325,6 +325,7 @@ Boxes, ovals, frames and pictures have square handles on their corners and sides
 
 - The **mouse wheel** scrolls up and down; **Shift+wheel** scrolls sideways. Scrolling stops a little way past the edge of the drawing.
 - **Ctrl+wheel** zooms.
+- To zoom with the wheel alone and scroll with Ctrl+wheel, set **Mouse wheel** to **Zooms** in **Edit ▸ Settings ▸ Canvas Page and Navigation**. **Zooms, in documents and spreadsheets too** does the same there. Slides keep the scrolling wheel, except canvas slides. Two fingers moved up or down on a trackpad count as the wheel, so they zoom too; a pinch zooms either way.
 - **Middle-drag** or **right-drag** pans the drawing.
 
 ## Pen and touch (tablets)

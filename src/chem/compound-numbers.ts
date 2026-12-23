@@ -6,7 +6,7 @@ import type { Doc } from '../model';
 import type { Vec } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { isStepArrow, itemFinder, reactionSteps, schemeItems, type Item } from './reaction';
-import { compoundLabels } from './scheme-layout';
+import { compoundLabels, textsUnder, type TextsUnder } from './scheme-layout';
 import { readingOrder } from './scheme-arrange';
 import { plainText } from '../richtext';
 import { drawnOutMolfile } from './molfile';
@@ -29,6 +29,8 @@ export interface NumberOptions {
   suffix?: string;
   /** Leave structures that have a number already as they are (else they are numbered again). */
   keep?: boolean;
+  /** A new number goes above a yield or other text already under its structure, which moves down (else below that text). */
+  above?: boolean;
   /** Number reagents drawn above or below arrows too. */
   reagents?: boolean;
   /**
@@ -36,6 +38,8 @@ export interface NumberOptions {
    * its atoms. Structures with the same key share an ID; without it each gets its own.
    */
   keyOf?: (atoms: number[]) => string | undefined;
+  /** Captions that read as numbers but are other text (a yield), which stay: their structures get a number of their own. */
+  notNumbers?: ReadonlySet<number>;
 }
 
 /** a, b, … z, aa, ab, … for 1, 2, … 26, 27, 28. */
@@ -132,8 +136,8 @@ function idStart(t: string, style: IdStyle): number | null {
 }
 
 export interface NumberPlan {
-  /** For each structure, in order: its number, and the caption that already holds one (to change), or where a new one goes (its top centre), below any other text under it (`clear`: that text's lower edge). `drop`: the other numbers of a salt whose ions had one each. */
-  labels: { item: Item; text: string; caption?: number; at: Vec; clear?: number; drop?: number[] }[];
+  /** For each structure, in order: its number, and the caption that already holds one (to change), or where a new one goes (its top centre), with the texts standing `under` the structure already, a yield say. `drop`: the other numbers of a salt whose ions had one each. `salt`: the atoms of all its ions. */
+  labels: { item: Item; text: string; caption?: number; at: Vec; under?: TextsUnder; drop?: number[]; salt?: number[] }[];
   /** The last number counted to (start, plus one for each new ID after the first). */
   last: number;
 }
@@ -280,19 +284,22 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
 
   const under = compoundLabels(items, doc, bond);
   const textsOf = (it: Item) => salts.get(it)!.flatMap((x) => under.get(x) ?? []);
+  const standing = textsUnder(items, doc, bond);
   const numbers = new Map<Item, Item>();
   const texts = new Map([...salts.keys()].map((it) => [it, textsOf(it).map((l) => plainText(doc.captions.get(l.caption!)!.runs).trim())]));
+  // (a text kept as it is, though it reads as a number: the salt's other numbers go all the same)
+  const keptText = new Map<Item, Item>();
   for (const it of salts.keys()) {
     const n = numberOf(doc, textsOf(it), opts, [...texts].flatMap(([x, ts]) => (x === it ? [] : ts)), salts.size);
-    if (n) numbers.set(it, n);
+    if (n) (opts.notNumbers?.has(n.caption!) ? keptText : numbers).set(it, n);
   }
   // (ions numbered one by one before they were grouped: the salt keeps one of their numbers, the rest go)
   const more = new Map<Item, Item[]>();
   for (const [it, ions] of salts) {
-    const one = numbers.get(it);
+    const one = numbers.get(it) ?? (opts.keep ? undefined : keptText.get(it));
     if (!one || ions.length < 2) continue;
     const others = [...texts].flatMap(([x, ts]) => (x === it ? [] : ts));
-    const rest = ions.map((x) => numberOf(doc, under.get(x) ?? [], opts, others, salts.size)).filter((l): l is Item => !!l && l !== one);
+    const rest = ions.map((x) => numberOf(doc, under.get(x) ?? [], opts, others, salts.size)).filter((l): l is Item => !!l && l !== one && !opts.notNumbers?.has(l.caption!));
     if (rest.length) more.set(it, rest);
   }
   const out: NumberPlan['labels'] = [];
@@ -300,12 +307,13 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
   // (a salt's key is all its ions': the chloride and the bromide of one cation are two compounds)
   const key = (it: Item) => {
     const ks = salts.get(it)!.map((x) => opts.keyOf?.(x.atoms));
-    return ks.every((k) => k) ? ks.sort().join('.') : undefined;
+    return ks.every((k) => k) ? joinKeys(ks as string[]) : undefined;
   };
   // the same structure, the same ID: labels that stay come first (those kept, and those of the
   // structures not numbered now), so a copy elsewhere takes its ID and no new one is given twice
   const given = new Map<string, string>();
-  const taken = new Set<string>();
+  // (a text kept as it is may be a number all the same: it isn't given to another structure too)
+  const taken = new Set([...(opts.notNumbers ?? [])].flatMap((id) => { const c = doc.captions.get(id); return c ? [plainText(c.runs).trim()] : []; }));
   const now = new Set(order);
   for (const it of [...(opts.keep ? order : []), ...[...salts.keys()].filter((x) => !now.has(x))]) {
     const had = numbers.get(it);
@@ -329,10 +337,103 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
     let text = k ? given.get(k) : undefined;
     if (text === undefined) { text = fresh(); if (k) given.set(k, text); }
     // (a yield or other text just under the structure stays, and a new number goes below it)
-    const clear = had ? undefined : textsOf(it).reduce<number | undefined>((y, l) => Math.max(y ?? -Infinity, l.box.y2), undefined);
-    out.push({ item: it, text, caption: had?.caption, at: { x: (it.box.x1 + it.box.x2) / 2, y: (clear ?? it.box.y2) + 0.3 * bond }, ...(clear !== undefined ? { clear } : {}), ...(more.has(it) ? { drop: more.get(it)!.map((l) => l.caption!) } : {}) });
+    // (under a number that stays, the texts below it make room if the row's numbers are lined up lower)
+    const all = standing(it, new Set([...(had ? [had.caption!] : []), ...(more.get(it)?.map((l) => l.caption!) ?? [])]));
+    const stack = !had || (all && all.box.y1 >= had.box.y2) ? all : undefined;
+    out.push({ item: it, text, caption: had?.caption, at: { x: (it.box.x1 + it.box.x2) / 2, y: ((had ? undefined : stack)?.box.y2 ?? it.box.y2) + 0.3 * bond }, ...(stack ? { under: stack } : {}), ...(more.has(it) ? { drop: more.get(it)!.map((l) => l.caption!) } : {}), ...(salts.get(it)!.length > 1 ? { salt: salts.get(it)!.flatMap((x) => x.atoms) } : {}) });
   }
   return { labels: out, last: opts.start + Math.max(0, next - 1) };
+}
+
+/** A text that Number Compounds would replace, or remove (`to` empty), though it may be something else than a compound's number. */
+export interface NumberConflict {
+  caption: number;
+  /** The atoms of the structure it stands under (of a salt, all its ions'). */
+  atoms: number[];
+  from: string;
+  to: string;
+  /** Has a yield in it, or is a plain number from 10 to 100 that isn't bold and nobody linked, which is as likely a yield without its % sign. */
+  maybeYield: boolean;
+}
+
+/**
+ * The texts a plan would change that may not be compound numbers, to ask about before any is replaced (the maintainer,
+ * 2026-12-23, #1754): each one nobody linked to its structure as its ID label, and a linked one that says more than an ID
+ * (3a, 85%). A linked label that is only an ID is renumbered: Number Compounds and Add ID Label link each one they write.
+ */
+export function numberConflicts(doc: Doc, plan: NumberPlan, opts: Pick<NumberOptions, 'prefix' | 'suffix'> = {}): NumberConflict[] {
+  const out: NumberConflict[] = [];
+  const look = (caption: number, atoms: number[], to: string) => {
+    const c = doc.captions.get(caption)!, from = plainText(c.runs).trim();
+    if (from === to) return;
+    const linked = c.attach?.role === 'label';
+    if (linked && (readsAsId(from) || readsAsId(from, opts.prefix, opts.suffix))) return;
+    const maybeYield = from.includes('%') || (!linked && /^(?:[1-9]\d|100)$/.test(from) && !c.runs.every((r) => r.bold || !r.text.trim()));
+    out.push({ caption, atoms, from, to, maybeYield });
+  };
+  for (const l of plan.labels) {
+    if (l.caption !== undefined) look(l.caption, l.salt ?? l.item.atoms, l.text);
+    for (const id of l.drop ?? []) look(id, l.salt ?? l.item.atoms, '');
+  }
+  return out;
+}
+
+/** What parts the keys of a salt's ions in wholeKey. */
+const ION_JOIN = ' . ';
+
+/** The charge a piece of SMILES has: the sum of its bracket atoms' (OpenSMILES, 3.1.4: +, -, +2, ++, before an atom map). */
+const smilesCharge = (s: string): number => {
+  let q = 0;
+  for (const [, sign, n] of s.matchAll(/([+-])(\d+|\+*|-*)(?::\d+)?\]/g)) q += (sign === '+' ? 1 : -1) * (/^\d/.test(n) ? Number(n) : 1 + n.length);
+  return q;
+};
+
+/**
+ * A key's ions, when it is of a salt: every piece of it has a charge of its own. Any other key is one: the SMILES
+ * of a metal complex has its ligands as pieces too (ethylene, benzene, PPh3; cyclopentadienide, an ion by its charged
+ * carbon), and the free ligand is another compound than its complex. (A carbanion is an ion like any other with an
+ * alkali metal, NaCp or n-BuLi, and so is cyanide.)
+ */
+const ionsOf = (key: string): string[] => {
+  if (key.includes(' ')) return [key];
+  const parts = key.split('.'), alkali = parts.every((s) => smilesCharge(s) <= 0 || /^\[(?:Li|Na|K|Rb|Cs)\+\]$/.test(s));
+  const ion = (s: string) => smilesCharge(s) !== 0 && (alkali || !/\[(?:\d+)?[cC]H?\d*-\d*\]/.test(s.replace(/^\[C-\]#N$|^N#\[C-\]$/, '')));
+  return parts.length > 1 && parts.every(ion) ? parts : [key];
+};
+
+/**
+ * One key for a structure of these keys, in the same order however it was drawn. A salt drawn with an ionic
+ * bond has one key for all its ions, [Cl-].[Na+], and is the salt of the same ions grouped. (Not one with a
+ * stereo group after its SMILES, whose atom numbers count through all its ions.)
+ */
+const joinKeys = (keys: readonly string[]): string => keys.flatMap(ionsOf).sort().join(ION_JOIN);
+
+/**
+ * Can structures with these keys be one compound? The same one, or an ion drawn alone and a grouped salt
+ * of it (the counterion may be left out of a drawing).
+ */
+const mayBeOne = (p: string, q: string): boolean => {
+  const ionOf = (one: string, salt: string) => !one.includes(ION_JOIN) && salt.split(ION_JOIN).includes(one);
+  return p === q || ionOf(p, q) || ionOf(q, p);
+};
+
+/**
+ * The structure each item is part of for comparing labels, as lists of atoms: itself, or every ion of the
+ * grouped salt it is in, by the rule Number Compounds numbers salts by (saltLeaders), so that the salts of a
+ * scheme grouped as one figure stay compounds of their own.
+ */
+export function saltParts(doc: Doc, items: Item[]): Map<Item, number[][]> {
+  const out = new Map<Item, number[][]>();
+  for (const salt of saltLeaders(doc, items.filter((it) => it.atoms.length)).values()) {
+    const parts = salt.map((x) => x.atoms);
+    for (const it of salt) out.set(it, parts);
+  }
+  return out;
+}
+
+/** The key of a structure in these parts (saltParts), from each part's own (structureKeys): those that could be read, or undefined when none could. */
+export function partsKey(keys: ReadonlyMap<number, string>, parts: readonly number[][] | undefined): string | undefined {
+  return joinKeys((parts ?? []).flatMap((p) => keys.get(p[0]) ?? [])) || undefined;
 }
 
 /**
@@ -351,9 +452,12 @@ export function labelClashes(labels: { caption: number; text: string; key?: stri
   for (const [t, ls] of byText) {
     // (a structure that couldn't be read has no key, and is left out rather than guessed at)
     const known = ls.filter((l) => l.key);
-    const keys = new Set(known.map((l) => l.key));
+    const all = [...new Set(known.map((l) => l.key!))];
+    const keys = new Set(all.filter((k) => all.some((x) => !mayBeOne(k, x))));
     if (keys.size < 2) continue;
-    for (const l of known) out.set(l.caption, `The label “${t}” is used for ${keys.size} different structures.`);
+    // (an ion drawn alone and a salt that holds it are one of the structures counted)
+    const count = Math.max(2, all.filter((k) => k.includes(ION_JOIN) || !all.some((x) => x !== k && mayBeOne(k, x))).length);
+    for (const l of known) out.set(l.caption, `The label “${t}” is used for ${count} different structures.`);
   }
   return out;
 }
@@ -412,7 +516,7 @@ export function wholeKey(doc: Doc, keys: ReadonlyMap<number, string>, atoms: Ite
     parts.push(k);
     for (const x of doc.fragmentOf(a)) seen.add(x);
   }
-  return parts.length ? parts.sort().join(' . ') : undefined;
+  return parts.length ? joinKeys(parts) : undefined;
 }
 
 /** The number in a compound label (2 in "2", "2a" or "(±)-2"), if it has one. */
@@ -434,15 +538,18 @@ export function nextNumber(doc: Doc, m: Measure): number {
   return max + 1;
 }
 
-/** Each compound label in a drawing with the structures (their atoms) it is under; captions marked to ignore warnings are left out. */
-function labelledStructures(doc: Doc, m: Measure): Map<string, number[][]> {
-  const out = new Map<string, number[][]>();
-  for (const [it, caps] of compoundLabels(schemeItems(doc, m), doc, doc.style.bondLength)) {
+/** Each compound label in a drawing with the structures (the atoms of each of their ions, saltParts) it is under; captions marked to ignore warnings are left out. */
+function labelledStructures(doc: Doc, m: Measure): Map<string, number[][][]> {
+  const out = new Map<string, number[][][]>();
+  const items = schemeItems(doc, m), labels = compoundLabels(items, doc, doc.style.bondLength);
+  if (!labels.size) return out;
+  const parts = saltParts(doc, items);
+  for (const [it, caps] of labels) {
     for (const c of caps) {
       const cap = c.caption === undefined ? undefined : doc.captions.get(c.caption);
       const text = cap && !cap.ignoreWarnings ? plainText(cap.runs).trim() : '';
       // (only labels with a compound number, 2, 2a or (±)-2: a short caption such as "Me" or "rt" is no label to warn about)
-      if (text && labelNumber(text) !== null && it.atoms.length) out.set(text, [...(out.get(text) ?? []), it.atoms]);
+      if (text && labelNumber(text) !== null && it.atoms.length) out.set(text, [...(out.get(text) ?? []), parts.get(it)!]);
     }
   }
   return out;
@@ -461,13 +568,13 @@ export async function pastedLabelClashes(doc: Doc, src: Doc, m: Measure, mSrc: M
   const here = labelledStructures(doc, m);
   const shared = [...pasted.keys()].filter((t) => here.has(t));
   if (!shared.length) return [];
-  const frags = (side: Map<string, number[][]>) => shared.flatMap((t) => side.get(t)!).map((atoms) => new Set(atoms));
+  // (a salt's grouped ions as one compound, as the label check here has them: each ion keyed, then compared together)
+  const frags = (side: Map<string, number[][][]>) => shared.flatMap((t) => side.get(t)!).flat().map((atoms) => new Set(atoms));
   // (one numbering of R groups for both, so R1 here and R1 pasted are the same group)
   const generic = new Map<string, number>();
   const [hereKeys, pastedKeys] = await Promise.all([structureKeys(doc, frags(here), analyze, generic), structureKeys(src, frags(pasted), analyze, generic)]);
   return shared.filter((t) => {
-    const a = new Set(here.get(t)!.map((s) => hereKeys.get(s[0])).filter(Boolean));
-    const b = pasted.get(t)!.map((s) => pastedKeys.get(s[0])).filter(Boolean);
-    return a.size > 0 && b.some((k) => !a.has(k));
+    const a = here.get(t)!.flatMap((s) => partsKey(hereKeys, s) ?? []), b = pasted.get(t)!.flatMap((s) => partsKey(pastedKeys, s) ?? []);
+    return a.length > 0 && b.some((k) => !a.some((x) => mayBeOne(x, k)));
   });
 }

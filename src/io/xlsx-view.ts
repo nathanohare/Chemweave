@@ -12,7 +12,7 @@ import { SparklineGroup, SparkKind, SparkAxisLimit, SPARK_DEFAULTS, newSparkId }
 import { WorkbookTheme, SCHEME_ELEMENTS, readThemeParts, DEFAULT_THEME, sameTheme } from '../sheet/themes';
 import { cellName, quoteSheet, parseRange } from '../sheet/refs';
 import type { RichValues } from './xlsx-rich';
-import { systemColorHex } from './dml-color';
+import { themeSlotHex } from './dml-color';
 
 const DML = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 export const X14_NS = 'http://schemas.microsoft.com/office/spreadsheetml/2009/9/main';
@@ -107,11 +107,14 @@ export function sparklinesExt(groups: SparklineGroup[], sheet: string): string {
   if (!groups.length) return '';
   const colour = (name: string, c: string | undefined) => (c ? `<x14:${name} rgb="FF${hex6(c)}"/>` : '');
   const body = groups.map((g) => {
+    // (dates whose cells were deleted are none)
+    const dates = g.dates && !g.dates.includes('#REF!') ? g.dates : '';
     const flags = (['markers', 'high', 'low', 'first', 'last', 'negative'] as const).map((k) => (g[k] ? ` ${k}="1"` : '')).join('');
     return `<x14:sparklineGroup${g.weight && g.weight !== 0.75 ? ` lineWeight="${g.weight}"` : ''}${sparkType(g.kind)} displayEmptyCellsAs="${g.empty === 'zero' ? 'zero' : g.empty === 'span' ? 'span' : 'gap'}"${flags}` +
-      `${g.axis ? ' displayXAxis="1"' : ''}${g.hidden ? ' displayHidden="1"' : ''}${axisAttrs('min', g.minAxis)}${axisAttrs('max', g.maxAxis)}${g.rtl ? ' rightToLeft="1"' : ''}>` +
+      `${g.axis ? ' displayXAxis="1"' : ''}${g.hidden ? ' displayHidden="1"' : ''}${axisAttrs('min', g.minAxis)}${axisAttrs('max', g.maxAxis)}${g.rtl ? ' rightToLeft="1"' : ''}${dates ? ' dateAxis="1"' : ''}>` +
       colour('colorSeries', g.color) + colour('colorNegative', g.negColor) + colour('colorAxis', g.axisColor ?? '#000000') + colour('colorMarkers', g.markerColor) +
       colour('colorFirst', g.firstColor) + colour('colorLast', g.lastColor) + colour('colorHigh', g.highColor) + colour('colorLow', g.lowColor) +
+      (dates ? `<xm:f>${xml(qualified(dates, sheet))}</xm:f>` : '') +
       `<x14:sparklines>${g.items.map((it) => `<x14:sparkline><xm:f>${xml(qualified(it.data, sheet))}</xm:f><xm:sqref>${cellName(it.row, it.col)}</xm:sqref></x14:sparkline>`).join('')}</x14:sparklines></x14:sparklineGroup>`;
   }).join('');
   return `<ext uri="${SPARK_EXT}" xmlns:x14="${X14_NS}"><x14:sparklineGroups xmlns:xm="${XM_NS}">${body}</x14:sparklineGroups></ext>`;
@@ -120,6 +123,14 @@ export function sparklinesExt(groups: SparklineGroup[], sheet: string): string {
 /** A worksheet's sparklines, from its extension list. References to its own sheet lose the sheet name. */
 export function readSparklines(ws: Element, sheet: string, theme: (el: Element | null) => string | undefined): SparklineGroup[] {
   const out: SparklineGroup[] = [];
+  /** A block as a sparkline names it here: with no $ signs, and without the sparkline's own sheet. */
+  const refHere = (f: string): string => {
+    const bang = f.lastIndexOf('!');
+    const own = bang > 0 && f.slice(0, bang).replace(/^'(.*)'$/, '$1').replace(/''/g, "'").toLowerCase() === sheet.toLowerCase();
+    // (the $ signs off the cells, not out of another sheet's name: 'Costs ($)'!B2:F2)
+    const cells = f.slice(bang + 1).replace(/\$/g, '');
+    return own || bang <= 0 ? cells : f.slice(0, bang + 1) + cells;
+  };
   for (const el of Array.from(ws.getElementsByTagNameNS(X14_NS, 'sparklineGroup'))) {
     const at = (n: string) => el.getAttribute(n);
     const on = (n: string) => at(n) === '1' || at(n) === 'true';
@@ -139,14 +150,11 @@ export function readSparklines(ws: Element, sheet: string, theme: (el: Element |
       if (!f || !m) return [];
       let c = 0;
       for (const ch of m[1]) c = c * 26 + ch.charCodeAt(0) - 64;
-      // the sparkline's own sheet needs no name
-      const bang = f.lastIndexOf('!');
-      const own = bang > 0 && f.slice(0, bang).replace(/^'(.*)'$/, '$1').replace(/''/g, "'").toLowerCase() === sheet.toLowerCase();
-      // (the $ signs off the cells, not out of another sheet's name: 'Costs ($)'!B2:F2)
-      const cells = f.slice(bang + 1).replace(/\$/g, '');
-      return [{ row: Number(m[2]) - 1, col: c - 1, data: own || bang <= 0 ? cells : f.slice(0, bang + 1) + cells }];
+      return [{ row: Number(m[2]) - 1, col: c - 1, data: refHere(f) }];
     });
     if (!items.length) continue;
+    // the group's own xm:f, beside its sparklines: the dates its points stand at (MS-XLSX CT_SparklineGroup, dateAxis)
+    const dates = on('dateAxis') ? bareFormula(kids(el, 'f').find((x) => x.namespaceURI === XM_NS)?.textContent).trim() : '';
     // (absent, it is zero: the schema's default, [MS-XLSX] 2.6.47 CT_SparklineGroup)
     const empty = at('displayEmptyCellsAs') ?? 'zero';
     const weight = Number(at('lineWeight') ?? 0.75);
@@ -159,6 +167,7 @@ export function readSparklines(ws: Element, sheet: string, theme: (el: Element |
       ...(on('markers') ? { markers: true } : {}), ...(on('high') ? { high: true } : {}), ...(on('low') ? { low: true } : {}),
       ...(on('first') ? { first: true } : {}), ...(on('last') ? { last: true } : {}), ...(on('negative') ? { negative: true } : {}),
       ...(on('displayXAxis') ? { axis: true } : {}), ...(on('displayHidden') ? { hidden: true } : {}), ...(on('rightToLeft') ? { rtl: true } : {}),
+      ...(dates ? { dates: refHere(dates) } : {}),
       ...(empty === 'zero' || empty === 'span' ? { empty } : {}),
       ...(Number.isFinite(weight) && weight !== 0.75 ? { weight } : {}),
       ...(limit('min') !== undefined ? { minAxis: limit('min') } : {}), ...(limit('max') !== undefined ? { maxAxis: limit('max') } : {}),
@@ -255,22 +264,13 @@ export function themeXml(t: WorkbookTheme): string {
     `</a:themeElements><a:objectDefaults/><a:extraClrSchemeLst/></a:theme>`;
 }
 
-/**
- * A theme color's rrggbb from its color element: an RGB color's value, a system color's last color, or
- * without one the window's white and black for the rest (as PowerPoint's reader has them), not its name.
- */
-export function themeSlotHex(c: Element): string | undefined {
-  if (c.localName === 'sysClr') return systemColorHex(c);
-  return c.getAttribute('val') ?? undefined;
-}
-
 /** A workbook's theme from its theme part (null when it is Excel's default, or there is none). */
 export function readWorkbookTheme(doc: Document | null): WorkbookTheme | null {
   if (!doc) return null;
   const scheme = doc.getElementsByTagNameNS(DML, 'clrScheme')[0];
   const colours = SCHEME_ELEMENTS.map((n) => {
     const c = scheme ? kid(scheme, n)?.firstElementChild : null;
-    return c ? themeSlotHex(c) : undefined;
+    return c ? themeSlotHex(c) ?? undefined : undefined;
   });
   const font = (which: string) => doc.getElementsByTagNameNS(DML, which)[0]?.getElementsByTagNameNS(DML, 'latin')[0]?.getAttribute('typeface') ?? undefined;
   const t = readThemeParts(colours, font('majorFont'), font('minorFont'), doc.documentElement.getAttribute('name') ?? undefined);

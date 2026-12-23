@@ -375,20 +375,39 @@ function chiralAlleneEnd(m: Mol, end: number): boolean {
   });
 }
 
+/** Whether an atom is the end of an alkylidenecycloalkane that is a chiral axis itself: its two groups unlike, and those of the ring atom across too, with both ways round the ring the same (else the double bond is E or Z, as in axialTags). */
+function chiralAlkylideneEnd(m: Mol, end: number): boolean {
+  const isRing = (k: number) => ringBond(m, m.bonds[k].a, m.bonds[k].b, k);
+  return m.nbrs[end].some(({ to: ringAtom, order, bond }) => {
+    if (order !== 2 || isRing(bond)) return false;
+    const across = acrossRing(m, ringAtom, isRing);
+    if (across === null) return false;
+    const ways = twoGroups(m, ringAtom, [end]);
+    if (!ways || rankPair(m, ringAtom, ways[0], ways[1]) !== 0) return false;
+    const beside = m.nbrs[across].filter((n) => isRing(n.bond)).map((n) => n.to);
+    const near = twoGroups(m, end, [ringAtom]), far = beside.length === 2 ? twoGroups(m, across, beside) : null;
+    return !!near && !!far && rankPair(m, end, near[0], near[1]) !== 0 && rankPair(m, across, far[0], far[1]) !== 0;
+  });
+}
+
+/** Whether a wedge from this atom shows the axis of the double bonds it ends, not that of a single bond beside it. */
+const ownAxisEnd = (m: Mol, end: number): boolean => chiralAlleneEnd(m, end) || chiralAlkylideneEnd(m, end);
+
 function tilt(m: Mol, end: number, g: number, viaGroup: boolean): number {
   if (g < 0) return 0;
   const sense = (b: MBond) => (b.stereo === 1 ? 1 : b.stereo === 6 ? -1 : 0);
-  // (a wedge from the end of an allene shows the allene's axis, not that of a single bond beside it, to an acyl group)
+  // (a wedge from the end of an allene or an alkylidenecycloalkane shows that axis, not that of a single bond beside it, to an acyl group)
   for (const nb of m.nbrs[end]) {
     const b = m.bonds[nb.bond];
-    if (nb.to === g && b.a === end && sense(b) && !(viaGroup && chiralAlleneEnd(m, end))) return sense(b);
+    if (nb.to === g && b.a === end && sense(b) && !(viaGroup && ownAxisEnd(m, end))) return sense(b);
   }
   // (a wedge further out tilts the end only from a flat group, a ring atom next to the axis (sp2, or
   // a pyrrole-type N, furan O or thiophene S beside one): on a tetrahedral atom it is that atom's own stereocentre)
   if (!viaGroup || !flat(m, g, end)) return 0;
   for (const nb of m.nbrs[g]) {
     const b = m.bonds[nb.bond];
-    if (nb.to !== end && b.a === g && sense(b)) return sense(b);
+    // (nor does one from an allene's end that is itself the group beside the axis)
+    if (nb.to !== end && b.a === g && sense(b) && !ownAxisEnd(m, g)) return sense(b);
   }
   return 0;
 }
@@ -404,7 +423,8 @@ function tilts(m: Mol, e: End, viaGroup: boolean): [number, number] | null {
 /**
  * Where an end's groups are in space. With `stand` false they lie in the page as drawn; with
  * `stand` true the end's plane is turned to stand across the page, each group keeping how far
- * along the axis it is and going up or down by its distance from the axis.
+ * along the axis it is and going up or down by its distance from the axis, or by a tenth of its
+ * bond's length when it lies along the axis: a wedge there puts it up or down all the same.
  */
 function place(m: Mol, e: End, axis: V3, stand: boolean, t: [number, number]): [V3, V3] {
   const at = (i: number): V3 => [m.atoms[i].x, m.atoms[i].y, 0];
@@ -423,7 +443,7 @@ function place(m: Mol, e: End, axis: V3, stand: boolean, t: [number, number]): [
     const v = sub(q, o);
     const along = dot(v, axis);
     const perp = Math.hypot(v[0] - axis[0] * along, v[1] - axis[1] * along);
-    return [o[0] + axis[0] * along, o[1] + axis[1] * along, t[k] * perp] as V3;
+    return [o[0] + axis[0] * along, o[1] + axis[1] * along, t[k] * Math.max(perp, 0.1 * Math.hypot(v[0], v[1]))] as V3;
   }) as [V3, V3];
 }
 
@@ -454,9 +474,15 @@ function axisTurn(m: Mol, a: End, b: End, ta: [number, number], tb: [number, num
   const len = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]);
   if (len < 1e-6) return null;
   const axis: V3 = [(pb[0] - pa[0]) / len, (pb[1] - pa[1]) / len, 0];
+  // (an end's two groups on the same line along the axis: lying in the page, neither is on a side of it)
+  const inLine = ([p, q]: [V3, V3]): boolean => {
+    const v = sub(p, q);
+    return Math.abs(v[0] * axis[1] - v[1] * axis[0]) < 0.01 * len;
+  };
   const at = (standing: 'a' | 'b'): AxialLabel | null => {
     const ga = place(m, a, axis, standing === 'a', ta);
     const gb = place(m, b, axis, standing === 'b', tb);
+    if (inLine(standing === 'a' ? gb : ga)) return null;
     const near1 = ra > 0 ? ga[0] : ga[1], near2 = ra > 0 ? ga[1] : ga[0];
     const far1 = rb > 0 ? gb[0] : gb[1], far2 = rb > 0 ? gb[1] : gb[0];
     const near = sub(near2, near1), far = sub(far1, far2);
@@ -467,9 +493,9 @@ function axisTurn(m: Mol, a: End, b: End, ta: [number, number], tb: [number, num
     if (Math.abs(turn) < 1e-9) return null;
     return turn > 0 ? 'Ra' : 'Sa';
   };
-  // the end with wedges is the one standing across the page; with wedges on both, both readings must agree
+  // the end with wedges is the one standing across the page; with wedges on both, both readings must be there and agree
   const fromA = shownA ? at('a') : null, fromB = shownB ? at('b') : null;
-  if (fromA && fromB) return fromA === fromB ? fromA : null;
+  if (shownA && shownB) return fromA === fromB ? fromA : null;
   return fromA ?? fromB;
 }
 
@@ -718,7 +744,7 @@ function tiltBonds(m: Mol, end: number, g: number, viaGroup: boolean): number[] 
   if (g < 0 || !tilt(m, end, g, viaGroup)) return [];
   const from = (a: number, to: (k: number) => boolean) => m.nbrs[a].filter((n) => { const b = m.bonds[n.bond]; return to(n.to) && b.a === a && (b.stereo === 1 || b.stereo === 6); }).map((n) => n.bond);
   const own = from(end, (k) => k === g);
-  return own.length ? own : from(g, (k) => k !== end);
+  return own.length && !(viaGroup && ownAxisEnd(m, end)) ? own : from(g, (k) => k !== end);
 }
 
 /**

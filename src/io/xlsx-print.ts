@@ -4,14 +4,14 @@
 // _xlnm.Print_Titles, 18.2.5), and pictures, shapes and text boxes in the sheet's drawing part
 // (SpreadsheetML drawing, 20.5).
 
-import { xml, xmlAttr, hex6, kids, kid, rAttr, bareFormula } from './ooxml';
-import { applyColorMods, dmlFraction, systemColorHex } from './dml-color';
+import { xml, xmlAttr, hex6, kids, kid, rAttr, bareFormula, emuOf } from './ooxml';
+import { applyColorMods, dmlFraction, partsColorHex, systemColorHex } from './dml-color';
 import { adjustGdFor, avLst, readAdjustGd } from './picture-xml';
 import { colName, quoteSheet, MAX_COLS, MAX_ROWS, Range, colIndex } from '../sheet/refs';
 import { PageSetup, SHEET_PAPERS, paperFromCode, headerFooterText, readHeaderFooter, isDefaultSetup, DEFAULT_MARGINS, HeaderFooter } from '../sheet/page-setup';
 import { inkGeomXml, inkLnXml, readInkXml } from './ink-xml';
 import { inkAlt, inkXfrmXml, keptInksInOrder, type KeptInk, type OfficeInk } from './inkml';
-import { inkTag } from '../design/ink';
+import { inkFileName, inkTag, pagePenField } from '../design/ink';
 import { isSheetInk, sheetInkLine } from '../sheet/sheet-ink';
 import { SheetObject, ShapeKind, objectLook, isLine, newObjectId, pictureCrop, pictureClip } from '../sheet/sheet-objects';
 import { presetColorHex } from '../css-colors';
@@ -31,6 +31,9 @@ export function pageSetupXml(ps: PageSetup | null): { fitToPage: boolean; printO
   const opts = `${ps.headings ? ' headings="1"' : ''}${ps.gridlines ? ' gridLines="1"' : ''}${ps.centerH ? ' horizontalCentered="1"' : ''}${ps.centerV ? ' verticalCentered="1"' : ''}`;
   const attrs: string[] = [];
   if (ps.paper) attrs.push(`paperSize="${SHEET_PAPERS[ps.paper].code}"`);
+  else if (ps.paperCode) attrs.push(`paperSize="${ps.paperCode}"`);
+  if (ps.paperOwn && !ps.paper && !ps.paperCode && ps.paperOwn.code !== undefined) attrs.push(`paperSize="${ps.paperOwn.code}"`);
+  if (ps.paperOwn) attrs.push(`paperHeight="${xmlAttr(ps.paperOwn.height)}"`, `paperWidth="${xmlAttr(ps.paperOwn.width)}"`);
   if (ps.scale && ps.scale !== 100) attrs.push(`scale="${Math.round(ps.scale)}"`);
   // (a first page number of 1 from a file restarts the numbering at this sheet when the workbook is printed)
   if (ps.firstPage !== undefined) attrs.push(`firstPageNumber="${ps.firstPage}"`);
@@ -43,8 +46,9 @@ export function pageSetupXml(ps: PageSetup | null): { fitToPage: boolean; printO
     return t ? `<${tag}>${xml(t)}</${tag}>` : '';
   };
   const first = ps.differentFirst ? hf('firstHeader', ps.firstHeader) + hf('firstFooter', ps.firstFooter) : '';
-  const body = hf('oddHeader', ps.header) + hf('oddFooter', ps.footer) + first;
-  const headerFooter = body || ps.differentFirst ? `<headerFooter${ps.differentFirst ? ' differentFirst="1"' : ''}>${body}</headerFooter>` : '';
+  const even = (tag: string, t: string | undefined) => (t ? `<${tag}>${xml(t)}</${tag}>` : '');
+  const body = hf('oddHeader', ps.header) + hf('oddFooter', ps.footer) + even('evenHeader', ps.even?.header) + even('evenFooter', ps.even?.footer) + first;
+  const headerFooter = body || ps.differentFirst || ps.even ? `<headerFooter${ps.even ? ' differentOddEven="1"' : ''}${ps.differentFirst ? ' differentFirst="1"' : ''}>${body}</headerFooter>` : '';
   const brk = (tag: string, list: number[] | undefined, max: number) => list?.length
     ? `<${tag} count="${list.length}" manualBreakCount="${list.length}">${list.map((i) => `<brk id="${i}" max="${max}" man="1"/>`).join('')}</${tag}>`
     : '';
@@ -151,8 +155,15 @@ export function readPageSetup(ws: Element, names: Element[], sheetName: string, 
   const setup = kid(ws, 'pageSetup');
   const fitOn = isOn(kid(ws, 'sheetPr', 'pageSetUpPr')?.getAttribute('fitToPage'));
   if (setup) {
-    const paper = paperFromCode(num(setup.getAttribute('paperSize'), 1));
-    if (setup.hasAttribute('paperSize') && paper) ps.paper = paper;
+    const code = num(setup.getAttribute('paperSize'), 1), paper = paperFromCode(code);
+    if (setup.hasAttribute('paperSize')) {
+      if (paper) ps.paper = paper;
+      else if (Number.isInteger(code) && code > 0 && code < 2 ** 31) ps.paperCode = code;
+    }
+    // (18.18.57 ST_PositiveUniversalMeasure: a number and its unit)
+    const width = setup.getAttribute('paperWidth') ?? '', height = setup.getAttribute('paperHeight') ?? '';
+    const measure = /^\d{1,6}(?:\.\d{1,9})?(?:mm|cm|in|pt|pc|pi)$/;
+    if (measure.test(width) && measure.test(height)) ps.paperOwn = { width, height, ...(!ps.paper && !ps.paperCode && code === 0 ? { code } : {}) };
     const o = setup.getAttribute('orientation');
     if (o === 'landscape' || o === 'portrait') ps.orientation = o;
     const scale = num(setup.getAttribute('scale'), 100);
@@ -165,6 +176,10 @@ export function readPageSetup(ws: Element, names: Element[], sheetName: string, 
   if (hf) {
     ps.header = readHeaderFooter(kid(hf, 'oddHeader')?.textContent);
     ps.footer = readHeaderFooter(kid(hf, 'oddFooter')?.textContent);
+    if (isOn(hf.getAttribute('differentOddEven'))) {
+      const header = kid(hf, 'evenHeader')?.textContent, footer = kid(hf, 'evenFooter')?.textContent;
+      ps.even = { ...(header ? { header } : {}), ...(footer ? { footer } : {}) };
+    }
     if (isOn(hf.getAttribute('differentFirst'))) {
       ps.differentFirst = true;
       ps.firstHeader = readHeaderFooter(kid(hf, 'firstHeader')?.textContent);
@@ -250,7 +265,7 @@ export function objectAnchorXml(o: SheetObject, to: Corner, n: number, at: { x: 
       `<xdr:spPr>${xfrm}<a:prstGeom prst="${prst}">${avLst(adjustGdFor(prst, o.clipAdj))}</a:prstGeom>${look.line === 'none' ? '' : ln}</xdr:spPr></xdr:pic>`;
   } else if (isSheetInk(o)) {
     const line = sheetInkLine({ ...o, flipH: undefined, flipV: undefined });
-    body = `<xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="${n}" name="Ink ${n}"${descr}/><xdr:cNvSpPr/></xdr:nvSpPr>` +
+    body = `<xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="${n}" name="${inkFileName(o, n)}"${descr}/><xdr:cNvSpPr/></xdr:nvSpPr>` +
       `<xdr:spPr>${xfrm}${inkGeomXml(line.pts, o.w * 0.75, o.h * 0.75)}<a:noFill/>${inkLnXml(line.width, o.clear ?? 0, (inside) => `<a:srgbClr val="${hex6(look.line)}">${inside}</a:srgbClr>`)}</xdr:spPr></xdr:sp>`;
   } else if (isLine(o)) {
     body = `<xdr:cxnSp macro=""><xdr:nvCxnSpPr><xdr:cNvPr id="${n}" name="${name}"${descr}/><xdr:cNvCxnSpPr/></xdr:nvCxnSpPr>` +
@@ -307,9 +322,10 @@ export function cellFinder(colPx: (c: number) => number, rowPx: (r: number) => n
     return {
       start(i: number) { while (from.length <= Math.min(i, most)) from.push(from[from.length - 1] + size(from.length - 1)); return from[Math.min(i, most)]; }, // bounded: by the sheet's cells
       find(at: number) {
-        while (from.length < most && from[from.length - 1] <= at) from.push(from[from.length - 1] + size(from.length - 1)); // bounded: by the sheet's cells
+        while (from.length <= most && from[from.length - 1] <= at) from.push(from[from.length - 1] + size(from.length - 1)); // bounded: by the sheet's cells
         const i = lastStart(from, Math.max(0, at));
-        return { i, off: hundredth(Math.max(0, at - from[i])) };
+        // (past the sheet's last row or column, as a damaged file can say: at the end of that one)
+        return { i, off: hundredth(Math.min(size(i), Math.max(0, at - from[i]))) };
       },
     };
   };
@@ -360,6 +376,7 @@ export function drawingColour(el: Element | null, theme: string[]): string | und
   else if (el.localName === 'sysClr') hex = systemColorHex(el);
   // (every preset ECMA-376 names: ST_PresetColorVal, Part 1, 20.1.10.48)
   else if (el.localName === 'prstClr') hex = presetColorHex(v ?? '') ?? undefined;
+  else hex = partsColorHex(el) ?? undefined;
   if (!hex || !/^[0-9a-f]{6}$/i.test(hex)) return undefined;
   return applyColorMods(hex, kids(el));
 }
@@ -402,7 +419,7 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
         got.ink.pieces.forEach((p, k) => {
           objects.push({
             id: newObjectId(), kind: 'shape', geo: p.geo, at: got.at[k], w: hundredth(p.w / 0.75), h: hundredth(p.h / 0.75),
-            line: p.color, ...(p.transparency ? { clear: p.transparency } : {}), ...(got.placement !== 'twoCell' ? { placement: got.placement } : {}),
+            line: p.color, ...(p.transparency ? { clear: p.transparency } : {}), ...pagePenField(p.highlighter ? 'highlighter' : 'pen', p.transparency), ...(got.placement !== 'twoCell' ? { placement: got.placement } : {}),
           });
         });
         continue;
@@ -422,12 +439,12 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
     const turn = Number(xf?.getAttribute('rot') ?? 0) / 60000, rot = Number.isFinite(turn) ? Math.round(turn * 100) / 100 : 0;
     // (an object turned about 90 or 270 degrees is anchored by its box turned a quarter, quarterTurned; not one whose
     // anchor is as big as the object itself, as this program's files had it before: Excel keeps the two in step)
-    const ext = kid(xf, 'ext'), size = (k: string) => Number(ext?.getAttribute(k) ?? NaN) / PX;
+    const ext = kid(xf, 'ext'), size = (k: string) => emuOf(ext?.getAttribute(k) ?? NaN) / PX;
     const near = (a: number, b: number) => Math.abs(a - b) < 1.5;
     const asIs = near(size('cx'), placed.w) && near(size('cy'), placed.h) && !near(placed.w, placed.h);
     // (where its turned box starts by its own place, when that is before the sheet's edge and the box still reaches the sheet)
     const off = kid(xf, 'off'), w = size('cx'), h = size('cy');
-    const before = (k: string, own: number, box: number) => { const v = Number(off?.getAttribute(k) ?? NaN) / PX + (own - box) / 2; return v < 0 && v > -box ? v : 0; };
+    const before = (k: string, own: number, box: number) => { const v = emuOf(off?.getAttribute(k) ?? NaN) / PX + (own - box) / 2; return v < 0 && v > -box ? v : 0; };
     const at = quarterTurned(rot) && !asIs ? place(anchor, { left: before('x', w, h), top: before('y', h, w) }) ?? placed : placed;
     const o: SheetObject = {
       id: newObjectId(), kind: 'shape', at: { row: at.from.row, col: at.from.col, dx: Math.round(at.from.colOff), dy: Math.round(at.from.rowOff) },
@@ -443,7 +460,7 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
     const ln = kid(spPr, 'ln');
     const styleEl = kid(el, 'style');
     const lineCol = fillOf(ln, theme) ?? (styleEl ? drawingColour(kid(styleEl, 'lnRef')?.firstElementChild ?? null, theme) : undefined);
-    const lineW = ln?.getAttribute('w') ? Number(ln.getAttribute('w')) / 12700 : undefined;
+    const wide = ln?.getAttribute('w')?.trim() ? emuOf(ln.getAttribute('w')) / 12700 : NaN, lineW = Number.isFinite(wide) ? wide : undefined;
     if (el.localName === 'pic') {
       const blip = el.getElementsByTagNameNS('http://schemas.openxmlformats.org/drawingml/2006/main', 'blip')[0];
       const src = blip ? image(rAttr(blip, 'embed') ?? '') : null;
@@ -479,7 +496,7 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
     const drawnInk = readInkXml(name, spPr, at.w * 0.75, at.h * 0.75, (f) => drawingColour(f.firstElementChild, theme));
     if (drawnInk) {
       delete o.name;
-      objects.push({ ...o, geo: drawnInk.geo, at: { ...o.at, dx: hundredth(at.from.colOff), dy: hundredth(at.from.rowOff) }, w: hundredth(at.w), h: hundredth(at.h), line: drawnInk.look.color, ...(drawnInk.look.transparency ? { clear: drawnInk.look.transparency } : {}) });
+      objects.push({ ...o, geo: drawnInk.geo, at: { ...o.at, dx: hundredth(at.from.colOff), dy: hundredth(at.from.rowOff) }, w: hundredth(at.w), h: hundredth(at.h), line: drawnInk.look.color, ...(drawnInk.look.transparency ? { clear: drawnInk.look.transparency } : {}), ...(drawnInk.pen ? { pen: drawnInk.pen } : {}) });
       continue;
     }
     const prst = kid(spPr, 'prstGeom')?.getAttribute('prst') ?? (kid(spPr, 'custGeom') ? null : 'rect');

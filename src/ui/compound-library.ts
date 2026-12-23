@@ -5,6 +5,7 @@
 // file showing, or an SD file; find one by number, name, formula or tag, or by a drawn
 // substructure; insert it into the drawing, slide, document or cell showing, as it was drawn.
 
+import { repeatCount } from '../chem/polymer';
 import { withInfo } from './info-tip';
 import { formulaHtml } from './analysis-panel';
 import { formulaCharacters } from '../chem/formula';
@@ -16,6 +17,9 @@ import {
   type LibCompound, type LibraryData, type LibSpectrum,
 } from '../library/library';
 import type { Library } from '../library/library-store';
+import { problemText, repairCompounds, undoRepair, type LibraryCheck, type Repaired } from '../library/repair';
+import type { ImportProgress } from './si-import-dialog';
+import { sayInWindow } from './window-drop';
 import type { Contents } from '../model';
 import { ask } from './ask';
 import { typedChemistryText } from '../chem/text-molfile';
@@ -41,6 +45,10 @@ const button = (label: string, title: string, on: () => void, primary = false): 
 export interface StructureIn {
   molfile: string;
   smiles: string;
+  /** A polymer's repeat unit, *CC*: `smiles` is then its CXSMILES, and it has no formula or weight. */
+  unit?: string;
+  /** That unit and the end groups, each on its own, for a search. */
+  parts?: string;
   formula: string;
   mw: number;
   drawing?: Contents;
@@ -85,6 +93,8 @@ export interface CompoundLibraryHost {
   saveSdf(name: string, text: string, notes?: string[]): Promise<void>;
   /** The file showing's path or name (to say which file a structure was added from). */
   fileName(): string;
+  /** Looks for entries older versions saved as another compound (library/check.ts); a string says why it can't, null that it was stopped (`progress` gives false). */
+  check?(compounds: readonly LibCompound[], progress: (done: number, total: number) => boolean): Promise<LibraryCheck | string | null>;
   /** Library Location… */
   location(): Promise<void>;
 }
@@ -98,7 +108,7 @@ export function compareLabels(a: string, b: string): number {
 /** A compound new to the library, from a structure. */
 export function newCompound(s: StructureIn, taken: Iterable<string>, now = Date.now()): LibCompound {
   return {
-    id: newId('c', taken), label: s.label ?? '', name: s.name ?? '', synonyms: [], smiles: s.smiles, molfile: s.molfile,
+    id: newId('c', taken), label: s.label ?? '', name: s.name ?? '', synonyms: [], smiles: s.smiles, molfile: s.molfile, ...(s.unit ? { unit: s.unit, parts: s.parts } : {}),
     ...(s.drawing ? { drawing: s.drawing } : {}),
     formula: s.formula, mw: s.mw, cas: s.cas ?? '', notes: '', tags: [], collections: [], files: [], added: now, modified: now,
   };
@@ -141,6 +151,14 @@ export function addStructures(lib: LibraryData, list: StructureIn[], from: strin
   return { lib: added.length || filled ? { ...lib, compounds } : lib, added, known, addedFrom };
 }
 
+/** The compounds an earlier version kept as one unit of a polymer (CH3–[CH2CH2]n–CH3 as butane): those drawn with brackets that aren't labeled with a count, or imported from a file with a repeat unit (holdsRepeatUnit), and not marked as polymers. */
+export function polymersToMark(lib: LibraryData): LibCompound[] {
+  return lib.compounds.filter((c) => !c.unit && (holdsRepeatUnit(c.molfile) || c.drawing?.shapes?.some((s) => s.kind === 'bracket' && !!s.repeat && repeatCount(s.repeat) === null)));
+}
+
+/** Whether a molfile has a repeat unit (an SRU S-group), which an earlier version may have left out of the drawing it kept. */
+export const holdsRepeatUnit = (molfile: string): boolean => /^M {2}(?:STY[ \dA-Z]{0,80}|V30 \d{1,6} )SRU\b/m.test(molfile);
+
 /** One SD file record for a compound: its structure, with its number, names and notes as data items. */
 export function compoundSdf(c: LibCompound): string {
   const lines = trimEndNewlines(c.molfile.replace(/\r\n?/g, '\n')).split('\n');
@@ -176,8 +194,8 @@ export function compoundSdfNotes(list: LibCompound[]): string[] {
   return molNoteSentences(list.flatMap((c) => {
     if (!c.drawing?.atoms.length) return [];
     const d = structureDoc(c.drawing, ACS_1996);
-    const { quadrupleAsSingle, ionicLeft, partialLeft } = molfileToSave(d, [...d.atoms.keys()]);
-    return [{ quadrupleAsSingle, ionicLeft, partialLeft }];
+    const { quadrupleAsSingle, ionicLeft, partialLeft, partialAsHapto, repeatsDropped, repeatsDrawnOut, unitLabelsDropped } = molfileToSave(d, [...d.atoms.keys()]);
+    return [{ quadrupleAsSingle, ionicLeft, partialLeft, partialAsHapto, repeatsDropped, repeatsDrawnOut, unitLabelsDropped }];
   }));
 }
 
@@ -287,6 +305,8 @@ export class CompoundLibraryWindow {
       ? button('Find in Files…', 'Search a folder for files containing the selected compound', () => { const c = this.current(); if (c) this.host.findInFiles!(c); })
       : null;
     const remove = button('Delete…', 'Delete the compounds selected from your library (the files they are in are not changed)', () => void this.remove());
+    this.undoRepairBtn = button('Undo Repair', 'Save the compounds Check Library repaired as they were before', () => void this.undoRepair());
+    this.undoRepairBtn.hidden = !this.repaired;
     this.selectionButtons = [edit, ...(find ? [find] : []), remove];
     d.append(
       el('div', { className: 'refs-head' }, withInfo(el('h2', { textContent: 'Compound Library' }), 'Your compounds, shared across all files: number, structure, names, notes, and the files each appears in. Insert adds one to the current drawing, slide, document or cell.'), this.search),
@@ -309,6 +329,7 @@ export class CompoundLibraryWindow {
           edit,
           ...(find ? [find] : []),
           remove,
+          ...(this.host.check ? [button('Check Library…', 'Find compounds that older versions saved without their racemic or relative stereo, or without a repeat group\'s count, and choose which to repair', () => void this.check()), this.undoRepairBtn] : []),
           button('Location…', 'Where your library is kept: on this computer, or in a folder such as OneDrive to use it on other computers or share it', () => void this.host.location())),
         el('span', { className: 'refs-insert' }, this.insertBtn)),
     );
@@ -335,11 +356,12 @@ export class CompoundLibraryWindow {
 
   /** The compounds the list shows, in its order. */
   private shown(): LibCompound[] {
-    // (compatibility form: a formula copied from the table, C₈H₁₀N₄O₂, finds C8H10N4O2)
-    const find = (t: string) => t.normalize('NFKC').toLowerCase();
+    // (compatibility form: a formula copied from the table, C₈H₁₀N₄O₂, finds C8H10N4O2; a charge as the table shows it, C₆H₁₆N₂²⁺,
+    // finds C6H16N2 2+)
+    const find = (t: string) => t.normalize('NFKC').toLowerCase().replaceAll('−', '-');
     const q = find(this.search.value.trim());
     return this.lib.now.compounds
-      .filter((c) => (!q || find(compoundText(c)).includes(q)) && (!this.tag || c.tags.includes(this.tag)) && (!this.query || this.query.ids.has(c.id)))
+      .filter((c) => (!q || find(`${compoundText(c)} ${formulaCharacters(c.formula)}`).includes(q)) && (!this.tag || c.tags.includes(this.tag)) && (!this.query || this.query.ids.has(c.id)))
       .sort((a, b) => compareLabels(a.label, b.label) || a.name.localeCompare(b.name));
   }
 
@@ -417,7 +439,7 @@ export class CompoundLibraryWindow {
     const live2 = new Set(data.compounds.map((c) => c.id));
     for (const id of this.rowCache.keys()) if (!live2.has(id)) this.rowCache.delete(id);
     const rows = list.map((c) => {
-      const sig = [c.id, c.modified, c.label, c.name, c.synonyms[0] ?? '', c.tags.join(','), c.formula, c.mw, c.files.map((f) => `${f.path}|${f.label ?? ''}`).join(';'), c.notes, c.spectra?.length ?? 0, c.smiles].join('\u0001');
+      const sig = [c.id, c.modified, c.label, c.name, c.synonyms[0] ?? '', c.tags.join(','), c.formula, c.mw, c.files.map((f) => `${f.path}|${f.label ?? ''}`).join(';'), c.notes, c.spectra?.length ?? 0, c.smiles, c.unit ?? ''].join('\u0001');
       const had = this.rowCache.get(c.id);
       if (had?.sig === sig) {
         const pic = had.tr.firstElementChild as HTMLElement;
@@ -432,11 +454,11 @@ export class CompoundLibraryWindow {
         pic,
         el('td', { textContent: c.label }),
         el('td', { textContent: [c.name || c.synonyms[0] || '', c.tags.length ? `#${c.tags.join(' #')}` : ''].filter(Boolean).join('  ') }),
-        el('td', { innerHTML: formulaHtml(c.formula) }),
+        c.unit ? el('td', { className: 'muted', textContent: 'Polymer' }) : el('td', { innerHTML: formulaHtml(c.formula) }),
         el('td', { textContent: c.mw ? c.mw.toFixed(2) : '' }),
         el('td', { textContent: files }));
       tr.dataset.id = c.id;
-      tr.title = [compoundTitle(c), c.smiles, c.notes, c.spectra?.length ? `${c.spectra.length} NMR spectr${c.spectra.length === 1 ? 'um' : 'a'} saved` : '', ...c.files.slice(0, 8).map((f) => `• ${fileOf(f.path)}${f.label ? ` (as ${f.label})` : ''}`)].filter(Boolean).join('\n');
+      tr.title = [compoundTitle(c), c.unit ? `Polymer: repeat unit ${c.unit}` : '', c.smiles, c.notes, c.spectra?.length ? `${c.spectra.length} NMR spectr${c.spectra.length === 1 ? 'um' : 'a'} saved` : '', ...c.files.slice(0, 8).map((f) => `• ${fileOf(f.path)}${f.label ? ` (as ${f.label})` : ''}`)].filter(Boolean).join('\n');
       if (this.selected.has(c.id)) tr.classList.add('picked');
       this.rowCache.set(c.id, { sig, tr });
       return tr;
@@ -540,7 +562,10 @@ export class CompoundLibraryWindow {
     if (typeof got === 'string' || !got.length) { this.host.flash(typeof got === 'string' ? got : 'Select a structure in the drawing to search for.', 7000); return; }
     const q = got[0].smiles;
     const all = this.lib.now.compounds;
-    const res = await this.host.contains(q, all.map((c) => c.smiles));
+    // (a polymer is searched by its repeat unit and its end groups, each on its own, never by one unit with its ends: butane isn't in
+    // CH3–[CH2CH2]n–CH3; and a polymer searched for finds those with the same unit)
+    const unit = got[0].unit;
+    const res = unit ? all.map((c) => c.unit === unit) : await this.host.contains(q, all.map((c) => c.parts ?? c.smiles));
     this.query = { smiles: q, ids: new Set(all.filter((_, i) => res[i]).map((c) => c.id)) };
     this.fill();
   }
@@ -637,6 +662,101 @@ export class CompoundLibraryWindow {
     this.fill();
   }
 
+  private checking = false;
+  /** What Check Library repaired since the app was opened, for Undo Repair. */
+  private repaired: Repaired[] | null = null;
+  private undoRepairBtn: HTMLButtonElement | null = null;
+
+  /** Said in the window, which the app's message line is behind. */
+  private say(text: string): void {
+    if (this.d) sayInWindow(this.d, text, 8000); else this.host.flash(text, 8000);
+  }
+
+  /** Reads the library as it is in its place now, as another computer may have changed it. False (and said why) when it can't be read: a change made then could replace one made there. */
+  private async reread(): Promise<boolean> {
+    await this.lib.reload();
+    if (!this.lib.unreadWhy) return true;
+    this.say(`${this.lib.unreadWhy.replace(/\.$/, '')}. Nothing was changed.`);
+    return false;
+  }
+
+  /** Check Library: lists the entries that older versions may have saved as another compound, and repairs those left checked. */
+  async check(): Promise<void> {
+    if (this.checking || !this.host.check) return;
+    this.checking = true;
+    let busy: ImportProgress | null = null, timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      if (!(await this.reread())) return;
+      const before = new Map(this.lib.now.compounds.map((c) => [c.id, c]));
+      if (!before.size) { this.say('There are no compounds to check.'); return; }
+      const { importProgress } = await import('./si-import-dialog');
+      let at = '';
+      timer = setTimeout(() => { busy = importProgress('Check Library'); if (at) busy.say(at); }, 400);
+      const got = await this.host.check([...before.values()], (done, total) => { busy?.say(at = `Checking the library: ${done} of ${total}…`); return !busy?.cancelled; });
+      clearTimeout(timer);
+      (busy as ImportProgress | null)?.close();
+      if (!got) return;
+      if (typeof got === 'string') { this.say(got); return; }
+      const named = (id: string) => compoundTitle(before.get(id)!);
+      const some = (all: string[]) => `${all.slice(0, 4).join(', ')}${all.length > 4 ? ` and ${all.length - 4} more` : ''}`;
+      const left = [
+        ...(got.unsure.length ? [`${some(got.unsure.map((u) => `${named(u.id)} (${fileOf(u.file)})`))} may be one of several structures: select the right one in the file and add it.`] : []),
+        ...(got.damaged.length ? [`The saved structure of ${some(got.damaged.map(named))} couldn't be read.`] : []),
+        ...(got.unread.length ? [`${got.unread.length} file${got.unread.length === 1 ? '' : 's'} couldn't be read (moved, on another computer, an SI Project, or in a browser), so what was lost can't be seen there.`] : []),
+      ];
+      if (!got.problems.length) { await ask('Check Library', [], { ok: 'Close', noCancel: true, note: ['No compounds to repair were found.', ...left].join(' ') }); return; }
+      const listed = new Set(got.problems.map((p) => p.id));
+      const v = await ask('Check Library', got.problems.map((p) => {
+        const c = before.get(p.id)!;
+        const twins = [...[...before.values()].filter((x) => !listed.has(x.id) && x.smiles === p.now.smiles).map((x) => x.id), ...got.problems.filter((x) => x.id !== p.id && x.now.smiles === p.now.smiles).map((x) => x.id)];
+        return {
+          name: p.id, type: 'checkbox' as const, value: String(!p.doubt), label: `${compoundTitle(c)}: ${problemText(c, p)}${p.doubt ? ' (may be right)' : ''}`,
+          help: [p.doubt ? `Not checked: ${p.doubt}.` : '', p.file ? `Drawn in ${fileOf(p.file)}.` : '', `Now: ${c.smiles}. Repaired: ${p.now.smiles}.`, twins.length ? `Then the same compound as ${some(twins.map(named))}: both stay, to edit or delete as you like.` : ''].filter(Boolean).join(' '),
+        };
+      }), {
+        ok: 'Repair', className: 'library-check', ...(left.length ? { points: left } : {}),
+        note: 'Older versions saved these compounds without part of their structure. The ones checked are saved again as they were drawn, and keep their number, names, notes and tags. Undo Repair in the Compound Library takes it back until the app is closed.',
+      });
+      if (!v) return;
+      const chosen = new Set(got.problems.filter((p) => v[p.id] === 'true').map((p) => p.id));
+      if (!chosen.size || !(await this.reread())) return;
+      let done: Repaired[] = [];
+      this.lib.change((l) => { const r = repairCompounds(l, got.problems, chosen, before); done = r.done; return r.lib; });
+      if (!done.length) { this.say('Nothing was repaired: the library changed meanwhile.'); return; }
+      // (with those before it: one repaired twice goes back to what it was first)
+      const all = new Map((this.repaired ?? []).map((x) => [x.was.id, x]));
+      for (const x of done) all.set(x.was.id, { was: all.get(x.was.id)?.was ?? x.was, now: x.now });
+      this.repaired = [...all.values()];
+      const ids = done.map((x) => x.now.id);
+      this.selected = new Set(ids);
+      this.anchor = ids[0];
+      this.reveal(ids);
+      this.fill();
+      if (this.undoRepairBtn) this.undoRepairBtn.hidden = false;
+      this.say(`Repaired ${done.length} compound${done.length === 1 ? '' : 's'}${done.length < chosen.size ? `; ${chosen.size - done.length} changed meanwhile and left alone` : ''}.`);
+    } catch (e) {
+      this.say(`Could not check the library: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      clearTimeout(timer);
+      (busy as ImportProgress | null)?.close();
+      this.checking = false;
+    }
+  }
+
+  /** Undo Repair: the entries Check Library repaired, as they were. */
+  private async undoRepair(): Promise<void> {
+    if (this.checking || !this.repaired) return;
+    this.checking = true;
+    try { if (!(await this.reread())) return; } finally { this.checking = false; }
+    const done = this.repaired;
+    let left = 0;
+    this.lib.change((l) => { const back = undoRepair(l, done); left = back.left; return back.lib; });
+    this.repaired = null;
+    if (this.undoRepairBtn) this.undoRepairBtn.hidden = true;
+    this.fill();
+    this.say(!left ? 'The repair was undone.' : left === done.length ? 'The repair can\'t be undone: the compounds changed since.' : `The repair was undone, but for ${left} compound${left === 1 ? '' : 's'} changed since.`);
+  }
+
   /** Edit one compound: its number, names, CAS number, tags and notes; and the files it is in, to open one. */
   private async edit(): Promise<void> {
     const c = this.current();
@@ -651,7 +771,7 @@ export class CompoundLibraryWindow {
       const src = this.picture(c);
       form.append(el('h2', { textContent: 'Edit Compound' }));
       if (src) form.append(el('p', {}, el('img', { src, alt: c.smiles, className: 'compound-pic large' })));
-      form.append(el('p', { className: 'muted small' }, el('span', { innerHTML: formulaHtml(c.formula) }), `${c.mw ? `, ${c.mw.toFixed(2)} g/mol` : ''} · ${c.smiles}`));
+      form.append(el('p', { className: 'muted small' }, c.unit ? `Polymer, repeat unit ${c.unit}` : el('span', { innerHTML: formulaHtml(c.formula) }), `${c.mw ? `, ${c.mw.toFixed(2)} g/mol` : ''} · ${c.smiles}`));
       const row = (label: string, input: HTMLElement) => form.append(el('label', { className: 'ask-row ref-row' }, el('span', { textContent: label }), input));
       const text = (label: string, value: string, placeholder = '') => { const i = el('input', { type: 'text', value, placeholder }); row(label, i); return i; };
       const label = text('Number', c.label, '12a, S3');

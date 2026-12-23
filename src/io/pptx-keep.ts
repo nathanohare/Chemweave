@@ -11,11 +11,12 @@
 
 import { dmlFraction } from './dml-color';
 import { elementXml } from './kept-parts';
-import { kid, kids, emuOf } from './ooxml';
+import { kid, kids, emuOf, MAX_COORD } from './ooxml';
 import { parseNoDoctype } from './xml';
 import { turnAbout } from '../geom';
 import type { BoxText, Caption, ParaStyle, TextRun } from '../model';
 import { inBoxDy } from '../model';
+import { isSymbolFont } from '../richtext';
 
 /** What a run kept (see TextRun.pfx). */
 export interface RunKept {
@@ -89,7 +90,59 @@ const xfrmXml = (x: number, y: number, cx: number, cy: number, rot: number, flip
 const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 /** Whether an element or one inside it names another part by relationship id (r:embed, r:link, r:id). */
 const usesRels = (el: Element): boolean => [el, ...Array.from(el.getElementsByTagName('*'))].some((e) => Array.from(e.attributes).some((a) => a.namespaceURI === NS_R));
-const attrText = (el: Element, skip: Set<string>) => Array.from(el.attributes).filter((x) => !x.prefix && !skip.has(x.name)).map((x) => ` ${x.name}="${x.value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}"`).join('');
+/** DrawingML's attributes that hold a number, a length or a percentage (ECMA-376 Part 1, 20.1 and 21.1). */
+const NUMBER_ATTRS = new Set(['marL', 'marR', 'indent', 'lvl', 'defTabSz', 'sz', 'kern', 'spc', 'baseline', 'w', 'blurRad', 'rad', 'dist', 'dir', 'sx', 'sy', 'kx', 'ky', 'rot', 'pos', 'ang', 'numCol', 'startAt', 'lIns', 'tIns', 'rIns', 'bIns', 'spcCol']);
+/** What the values of some of them can be, whole numbers with no unit (dml-main.xsd of ECMA-376 Part 1: ST_TextFontSize, ST_TextNonNegativePoint, ST_TextIndentLevelType, ST_TextColumnCount, ST_TextBulletStartAtNum, ST_TextMargin, ST_TextIndent, ST_TextBulletSizeDecimal, ST_TextSpacingPoint, ST_TextSpacingPercent). */
+const LIMITS: Record<string, [least: number, most: number]> = {
+  sz: [100, 400000], kern: [0, 400000], lvl: [0, 8], numCol: [1, 16], startAt: [1, 32767], marL: [0, 51206400], marR: [0, 51206400], indent: [-51206400, 51206400],
+  // (a line's width, and angles in 60,000ths of a degree: ST_LineWidth, ST_PositiveFixedAngle, ST_FixedAngle)
+  w: [0, 20116800], dir: [0, 21599999], ang: [0, 21599999], kx: [-5399999, 5399999], ky: [-5399999, 5399999],
+  // (values of elements: points, and percentages in thousandths)
+  buSzPts: [100, 400000], buSzPct: [25000, 400000], spcPts: [0, 158400], spcPct: [0, 13200000],
+};
+/** The largest length, place, percentage or angle any of them can be (ST_Coordinate32Unqualified, ST_PercentageDecimal and ST_Angle are 32-bit whole numbers); letter spacing (spc) no more than 4,000 points either way, ST_TextPointUnqualified. */
+const MOST = 2147483647;
+/** Those that can be longer (ST_PositiveCoordinate). */
+const LONG = new Set(['blurRad', 'rad', 'dist']);
+/** Whether a value is a whole number in what LIMITS allows it. */
+const inLimits = (name: string, v: string): boolean => /^\s*[+-]?\d{1,12}\s*$/.test(v) && Number(v) >= LIMITS[name][0] && Number(v) <= LIMITS[name][1];
+/** Whether a value is a length of 0 or more in EMU, with no unit (20.1.10.42 ST_PositiveCoordinate). */
+const positiveLength = (v: string): boolean => /^\s*\+?\d{1,14}\s*$/.test(v) && Number(v) <= MAX_COORD;
+/** Those that can be a length with its unit (ST_TextPoint, ST_Coordinate32), and those that can be a percentage (ST_Percentage, ST_PositiveFixedPercentage). */
+const WITH_UNIT = new Set(['spc', 'defTabSz', 'pos', 'lIns', 'tIns', 'rIns', 'bIns', 'spcCol']), WITH_PERCENT = new Set(['baseline', 'sx', 'sy', 'pos']);
+/** Whether any other of them is a whole number, or a length or a percentage where it can be one, no larger than its kind can be: a length with a unit is as long as it says (`5000pt`), not its number. */
+const inRange = (name: string, v: string): boolean => {
+  const most = name === 'spc' ? 400000 : MOST, t = v.trim();
+  if (/^[+-]?\d{1,12}$/.test(t)) return Math.abs(Number(t)) <= most;
+  const m = /^(-?\d{1,12}(?:\.\d{1,12})?)(%|mm|cm|in|pt|pc|pi)$/.exec(t);
+  if (!m || !(m[2] === '%' ? WITH_PERCENT : WITH_UNIT).has(name)) return false;
+  // (letter spacing is in hundredths of a point, or a length: 4,000 points at most either way, 20.1.10.74 ST_TextPoint)
+  return Math.abs(m[2] === '%' ? Number(m[1]) * 1000 : emuOf(t)) <= (name === 'spc' ? 4000 * 12700 : MOST);
+};
+/** Whether an attribute of DrawingML's that must be a number isn't one ("wide", "NaN", hundreds of digits), which PowerPoint calls damaged (a light's dir is a word, 20.1.5.9 lightRig, and so is an arrowhead's w, 20.1.8.38 headEnd). */
+const badNumber = (a: Attr): boolean => !a.prefix && NUMBER_ATTRS.has(a.name) && !(a.name === 'dir' && a.ownerElement?.localName === 'lightRig') && !(a.name === 'w' && /^(head|tail)End$/.test(a.ownerElement?.localName ?? '')) && !(Object.hasOwn(LIMITS, a.name) ? inLimits(a.name, a.value) : LONG.has(a.name) ? positiveLength(a.value) : inRange(a.name, a.value));
+/** Whether an element of DrawingML's, or one inside it, holds a value it can't have: such a number, a color that is none, a size of a bullet or a space that is none. */
+function badValues(el: Element): boolean {
+  return [el, ...Array.from(el.getElementsByTagName('*'))].some((e) => {
+    if (e.namespaceURI !== NS_DML) return false;
+    if (Array.from(e.attributes).some(badNumber)) return true;
+    const v = e.getAttribute('val');
+    if (e.localName === 'srgbClr') return !/^[0-9a-f]{6}$/i.test(v ?? '');
+    // (a percentage may be written with its sign, as the Strict schema has it)
+    const pct = /^(buSzPct|spcPct)$/.test(e.localName) ? /^\s*(\d{1,9}(\.\d{1,12})?)%\s*$/.exec(v ?? '') : null;
+    return /^(buSzPts|buSzPct|spcPts|spcPct)$/.test(e.localName) && !inLimits(e.localName, pct ? String(Math.round(Number(pct[1]) * 1000)) : v ?? '');
+  });
+}
+/**
+ * A level of a file's text styles (a:lvl1pPr...) without the numbers a paragraph's or its text's settings can't have; null when it still
+ * holds a value that it can't.
+ */
+export function withoutBadNumbers(level: Element): Element | null {
+  const el = level.cloneNode(true) as Element;
+  for (const e of [el, ...Array.from(el.children).filter((k) => k.localName === 'defRPr')]) for (const a of Array.from(e.attributes)) if (badNumber(a)) e.removeAttributeNode(a);
+  return badValues(el) ? null : el;
+}
+const attrText = (el: Element, skip: Set<string>) => Array.from(el.attributes).filter((x) => !x.prefix && !skip.has(x.name) && !badNumber(x)).map((x) => ` ${x.name}="${x.value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}"`).join('');
 
 /** What a run's own a:rPr has that isn't read here (null when nothing). */
 export function readRunKept(rPr: Element | null): RunKept | null {
@@ -110,7 +163,8 @@ export function readRunKept(rPr: Element | null): RunKept | null {
     if (FILLS.has(n)) { k.fill = xmlOf(ch); hasFill = true; } else if (n === 'solidFill' || n === 'noFill') hasFill = true;
     else if (n === 'effectLst' || n === 'effectDag') k.fx = xmlOf(ch);
     else if (n === 'uLnTx' || n === 'uLn' || n === 'uFillTx' || n === 'uFill') k.ul = (k.ul ?? '') + xmlOf(ch);
-    else if (n === 'latin' && (/^\+/.test(ch.getAttribute('typeface') ?? '') || ch.hasAttribute('pitchFamily') || ch.hasAttribute('charset') || ch.hasAttribute('panose'))) k.lat = xmlOf(ch);
+    // (not the Symbol font: its codes come in as the signs they show, pptx-read's runText, which would be others in it)
+    else if (n === 'latin' && !isSymbolFont(ch.getAttribute('typeface') ?? undefined) && (/^\+/.test(ch.getAttribute('typeface') ?? '') || ch.hasAttribute('pitchFamily') || ch.hasAttribute('charset') || ch.hasAttribute('panose'))) k.lat = xmlOf(ch);
     else if (n === 'ea') k.ea = xmlOf(ch);
     else if (n === 'sym') k.sym = xmlOf(ch);
     else if (n === 'cs') k.cs = xmlOf(ch);
@@ -141,8 +195,8 @@ function fits(text: unknown, want: { not: ReadonlySet<string> } | { names: Reado
   if (had !== undefined) return had;
   const root = parseNoDoctype(`<x xmlns:a="${NS_DML}" xmlns:r="${NS_R}"${attrs ? ` ${text}/>` : `>${text}</x>`}`).documentElement;
   const ok = root.localName === 'x' && (attrs
-    ? !root.childNodes.length && Array.from(root.attributes).every((a) => a.name === 'xmlns:a' || a.name === 'xmlns:r' || (!a.prefix && !want.not.has(a.name)))
-    : Array.from(root.childNodes).every((n) => (n.nodeType === 1 ? (n as Element).namespaceURI === NS_DML && want.names.has((n as Element).localName) && !usesRels(n as Element) : !n.textContent?.trim())));
+    ? !root.childNodes.length && Array.from(root.attributes).every((a) => a.name === 'xmlns:a' || a.name === 'xmlns:r' || (!a.prefix && !want.not.has(a.name) && !badNumber(a)))
+    : Array.from(root.childNodes).every((n) => (n.nodeType === 1 ? (n as Element).namespaceURI === NS_DML && want.names.has((n as Element).localName) && !usesRels(n as Element) && !badValues(n as Element) : !n.textContent?.trim())));
   // (long ones, a picture's worth of gradient stops, are checked each time rather than all held on to)
   if (key.length > 4000) return ok;
   if (checked.size > 2000) checked.clear();
@@ -161,6 +215,26 @@ const RUN_XML: Parameters<typeof onlyFitting<RunKept>>[1] = {
   a: { not: RUN_ATTRS }, fill: { names: FILLS }, fx: { names: new Set(['effectLst', 'effectDag']) }, ul: { names: new Set(['uLnTx', 'uLn', 'uFillTx', 'uFill']) },
   lat: { names: new Set(['latin']) }, ea: { names: new Set(['ea']) }, cs: { names: new Set(['cs']) }, sym: { names: new Set(['sym']) }, end: { names: new Set(['rtl', 'extLst']) },
 };
+
+const ALIGNS = new Set(['l', 'ctr', 'r', 'just', 'justLow', 'dist', 'thaiDist']);
+/** What a paragraph's settings hold, in order, one of each group (CT_TextParagraphProperties, 21.1.2.2.7). */
+const PPR_CHILDREN = [['lnSpc'], ['spcBef'], ['spcAft'], ['buClrTx', 'buClr'], ['buSzTx', 'buSzPct', 'buSzPts'], ['buFontTx', 'buFont'], ['buNone', 'buAutoNum', 'buChar', 'buBlip'], ['tabLst'], ['defRPr'], ['extLst']];
+const LEVELS = new Set(Array.from({ length: 9 }, (_, i) => `lvl${i + 1}pPr`));
+
+/** Whether a placeholder's text styles kept in our tag (its a:lstStyle's levels, as XML) can go back into a master or layout. */
+export function soundLevels(lst: unknown): boolean {
+  try {
+    if (!fits(lst, { names: LEVELS })) return false;
+    let last = '';
+    // (each level once, in order, and in it only what a paragraph's settings hold, in order: 21.1.2.4.12 lstStyle, 21.1.2.2.7 pPr)
+    return !lst || kids(parseNoDoctype(`<x xmlns:a="${NS_DML}" xmlns:r="${NS_R}">${String(lst)}</x>`).documentElement).every((lvl) => {
+      if (lvl.localName <= last || !ALIGNS.has(lvl.getAttribute('algn') ?? 'l')) return false;
+      last = lvl.localName;
+      let at = -1;
+      return Array.from(lvl.children).every((c) => { const i = c.namespaceURI === NS_DML ? PPR_CHILDREN.findIndex((g) => g.includes(c.localName)) : -1; const ok = i > at; at = i; return ok; });
+    });
+  } catch { return false; }
+}
 
 const XFRM = new Set(['xfrm']), BODY_PR = new Set(['bodyPr']);
 
@@ -217,9 +291,9 @@ const PPT_U: Record<string, string> = {
 const WORD_U = Object.fromEntries(Object.entries(PPT_U).filter(([w]) => w !== 'doubleAccounting').map(([w, p]) => [p, w]));
 
 /** A run's underline kind by Word's name, from PowerPoint's (undefined: a single line). */
-export const wordUnderline = (u: string): string | undefined => WORD_U[u];
+export const wordUnderline = (u: string): string | undefined => (Object.hasOwn(WORD_U, u) ? WORD_U[u] : undefined);
 /** PowerPoint's u for a run's underline kind. */
-export const pptUnderline = (kind: string | undefined): string => (kind && PPT_U[kind]) || 'sng';
+export const pptUnderline = (kind: string | undefined): string => kind && Object.hasOwn(PPT_U, kind) ? PPT_U[kind] : 'sng';
 
 // ---------------------------------------------------------------- paragraphs
 
@@ -325,6 +399,8 @@ interface FrameKept {
   rot: number | null;
   /** The text as read (`textSig`), to tell when a box that grows with its text must be fitted to it again. */
   t?: string;
+  /** What else its size depends on (`spacingSig`; left out in frames kept before it was, which are told by `t` alone). */
+  t2?: string;
   /** The text's columns and the space between them as read (left out in frames kept before they were). */
   cols?: number | null;
   colGap?: number | null;
@@ -350,6 +426,24 @@ export function textSig(c: Pick<Caption, 'runs' | 'paras'>): string {
   }
   const paras = (c.paras ?? []).map((p) => [p.line ?? null, p.linePt ?? null, p.spaceBefore ?? 0, p.spaceAfter ?? 0, p.indent ?? 0]);
   return JSON.stringify([parts.filter((x) => x[0] !== ''), paras]);
+}
+
+/**
+ * What else a text box's size depends on (beside `textSig`, whose form is fixed: files saved earlier
+ * hold it): its line spacing and columns, its text's capitals and letter spacing, and its paragraphs' lists and levels.
+ */
+export function spacingSig(c: Pick<Caption, 'runs' | 'paras' | 'lineSpacing' | 'lineHeight' | 'cols' | 'colGap'>): string {
+  const parts: [number, string][] = [];
+  for (const r of c.runs) {
+    const look = `${r.allCaps ? 'A' : r.smallCaps ? 'S' : ''}${r.spacing || ''}`;
+    const last = parts[parts.length - 1];
+    if (last && last[1] === look) last[0] += r.text.length;
+    else if (r.text) parts.push([r.text.length, look]);
+  }
+  // (text with none of these, however long, is the same as before)
+  const caps = parts.some((p) => p[1]) ? parts : [];
+  const paras = (c.paras ?? []).map((p) => [p.list ?? null, p.level ?? 0]);
+  return JSON.stringify([c.lineSpacing ?? null, c.lineHeight ?? null, c.cols ?? null, c.colGap ?? null, caps, paras.some((p) => p[0] || p[1]) ? paras : []]);
 }
 
 /** A bodyPr with the caption's columns (numCol, spcCol: 21.1.2.1.1) in place of those it had. */
@@ -379,6 +473,25 @@ export function keptBox(pbox: string | undefined): { x: number; y: number; w: nu
   return { x, y, w, h, tx: k.x, ty: k.y, wrap: k.wrap, boxH: k.boxH };
 }
 
+/** What a text body's settings that are a word or a number may be (CT_TextBodyProperties, 21.1.2.1.1). */
+const BODY_VALUES: Record<string, RegExp> = {
+  rot: /^[+-]?\d{1,10}$/, numCol: /^\+?0*([1-9]|1[0-6])$/, anchor: /^(t|ctr|b|just|dist)$/, wrap: /^(none|square)$/,
+  vert: /^(horz|vert|vert270|wordArtVert|eaVert|mongolianVert|wordArtVertRtl)$/, vertOverflow: /^(overflow|ellipsis|clip)$/, horzOverflow: /^(overflow|clip)$/,
+};
+/** The largest length a text body's settings hold, in EMU (ST_Coordinate32, 20.1.10.18). */
+const MAX_COORD32 = 2147483647;
+/** A text body's settings as PowerPoint takes them: lengths in whole EMU, and without the values that are none ("wide", "NaN"), which it calls damaged. */
+function soundBody(bp: Element): Element {
+  const sound = bp.cloneNode(true) as Element;
+  for (const a of ['lIns', 'tIns', 'rIns', 'bIns', 'spcCol']) if (bp.hasAttribute(a)) {
+    const v = emuOf(bp.getAttribute(a));
+    if (!Number.isFinite(v) || Math.abs(v) > MAX_COORD32 || (a === 'spcCol' && v < 0)) sound.removeAttribute(a);
+    else sound.setAttribute(a, String(Math.round(v)));
+  }
+  for (const [a, ok] of Object.entries(BODY_VALUES)) if (bp.hasAttribute(a) && !ok.test(bp.getAttribute(a)!)) sound.removeAttribute(a);
+  return sound;
+}
+
 /**
  * A PowerPoint text box's frame, to write back while the box isn't resized here (null without one).
  * A box in a group is kept in slide coordinates (`t`: the groups' scale and offset, in points),
@@ -400,7 +513,7 @@ export function keptFrame(sp: Element, c: Omit<Caption, 'id'>, t?: { sx: number;
   const rot = Math.round(Number(xf.getAttribute('rot') ?? 0)) || 0;
   const on = (a: string) => ['1', 'true'].includes(xf.getAttribute(a) ?? '');
   // (its bodyPr with a: too, so a box that grows with its text, a:spAutoFit, is still found to)
-  const k: FrameKept = { xf: xfrmXml(x, y, cx, cy, rot, on('flipH'), on('flipV')), bp: xmlAsA(bp), ...(c.ph ? { ph: c.ph } : {}), x: c.x, y: c.y, wrap: c.wrap ?? null, boxH: c.boxH ?? null, fit: c.fit ?? null, dir: c.dir ?? null, rot: c.rot ?? null, t: textSig(c), cols: c.cols ?? null, colGap: c.colGap ?? null, ...(c.inBox ? { d: c.inBox.dy, in: inBoxSig(c.inBox) } : !c.ph && c.boxH !== undefined ? { d: inBoxDy(c, { l: 0, t: 0, r: 0, b: 0 }, undefined, 18) } : {}) };
+  const k: FrameKept = { xf: xfrmXml(x, y, cx, cy, rot, on('flipH'), on('flipV')), bp: xmlAsA(soundBody(bp)), ...(c.ph ? { ph: c.ph } : {}), x: c.x, y: c.y, wrap: c.wrap ?? null, boxH: c.boxH ?? null, fit: c.fit ?? null, dir: c.dir ?? null, rot: c.rot ?? null, t: textSig(c), t2: spacingSig(c), cols: c.cols ?? null, colGap: c.colGap ?? null, ...(c.inBox ? { d: c.inBox.dy, in: inBoxSig(c.inBox) } : !c.ph && c.boxH !== undefined ? { d: inBoxDy(c, { l: 0, t: 0, r: 0, b: 0 }, undefined, 18) } : {}) };
   return JSON.stringify(k);
 }
 
@@ -489,10 +602,13 @@ export function frameNow(c: Caption, emu: (pt: number) => number, fit?: TextFit)
   const resized = !near(c.wrap, k.wrap) || !near(c.boxH, k.boxH);
   // (a box that didn't wrap, or now doesn't: made afresh)
   if (resized && (k.wrap === null || c.wrap === undefined)) return null;
+  // (one whose text doesn't wrap there is as wide as the file says, not as the text's room here: made narrower or wider here, it is a box of that width)
+  const wrapped = /\bwrap="none"/.test(k.bp) && !near(c.wrap, k.wrap);
+  if (wrapped) k = { ...k, bp: k.bp.replace(/\bwrap="none"/, 'wrap="square"') };
   // (columns changed here: the kept bodyPr says so, its other settings as read)
   if (k.cols !== undefined && ((c.cols ?? null) !== k.cols || (c.colGap ?? null) !== (k.colGap ?? null))) k = { ...k, bp: withColumns(k.bp, c, emu) };
   const autoFit = /<a:spAutoFit\/>/.test(k.bp);
-  const refit = !!fit && autoFit && k.t !== undefined && k.t !== textSig(c);
+  const refit = !!fit && autoFit && ((k.t !== undefined && k.t !== textSig(c)) || (k.t2 !== undefined && k.t2 !== spacingSig(c)));
   if (!resized && !refit) return { xfrm, bodyPr: k.bp, dx, dy };
   const m = /<a:off x="(-?\d+)" y="(-?\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"/.exec(xfrm);
   if (!m) return { xfrm, bodyPr: k.bp, dx, dy };
@@ -501,7 +617,7 @@ export function frameNow(c: Caption, emu: (pt: number) => number, fit?: TextFit)
     const v = emuOf(new RegExp(` ${n}="([^"]+)"`).exec(k.bp)?.[1] ?? d);
     return Number.isFinite(v) ? v : d;
   };
-  const tIns = ins('tIns', 45720), bIns = ins('bIns', 45720), lr = ins('lIns', 91440) + ins('rIns', 91440);
+  const tIns = ins('tIns', 45720), bIns = ins('bIns', 45720), lIns = ins('lIns', 91440), lr = lIns + ins('rIns', 91440);
   // the text's frame: the file's, the other way round for vertical text, about the same middle
   const vertical = !!c.dir, rot = c.rot ?? 0;
   const w0 = vertical ? cy : cx, h0 = vertical ? cx : cy;
@@ -513,8 +629,14 @@ export function frameNow(c: Caption, emu: (pt: number) => number, fit?: TextFit)
   let fx = mid.x - w0 / 2 + back.x - mid.x, fy = mid.y - h0 / 2 + back.y - mid.y;
   let w1 = w0, h1 = h0;
   if (resized) {
-    w1 = Math.max(1, w0 + emu(c.wrap! - k.wrap!));
-    h1 = k.boxH !== null && c.boxH !== undefined ? h0 + emu(c.boxH - k.boxH) : fit && autoFit ? emu(fit.h) + tIns + bIns : h0;
+    w1 = wrapped ? Math.max(1, emu(c.wrap!) + lr) : Math.max(1, w0 + emu(c.wrap! - k.wrap!));
+    if (wrapped) fx = at.x - lIns;
+    if (k.boxH !== null && c.boxH !== undefined) h1 = h0 + emu(c.boxH - k.boxH);
+    else if (fit && autoFit) {
+      h1 = emu(fit.h) + tIns + bIns;
+      // (fitted from where its text starts: at the middle or bottom of a box that was taller than it, that is not the box's old top)
+      if (/\banchor="(ctr|b)"/.test(k.bp)) fy = emu(fit.top) - tIns;
+    }
   }
   if (refit) {
     const none = /\bwrap="none"/.test(k.bp);

@@ -12,6 +12,7 @@ import { figureHeld } from '../editor/frames';
 import { focalPoint } from './focal';
 import type { Measure } from '../editor/arrange';
 import { atomsShiftedBy, moveItemShape, arrowFrame, chartArrow, inFrame, interpretArrow, isReactionArrow, isSequenceArrow, isStep, itemFinder, linkRows, rolesOf, ROLE_LIMITS, schemeItems, setRoleLimits, type Frame, type Item } from './reaction';
+import { moveShapesRound, moveTextBeside, shapesRound, textBeside } from './scheme-shapes';
 import { plainText } from '../richtext';
 import { minOf } from '../io/min-max';
 import { clampSchemeDistance, SCHEME_LIMITS, type SchemeDistance } from '../style';
@@ -88,9 +89,11 @@ export interface SchemePrefs {
   roleReach?: number | null;
   /** How far either side of the line an arrow points along such a structure can be, in bond lengths; null for 1. */
   roleLane?: number | null;
+  /** Number Compounds puts a new number above a yield or other text already under the structure, which moves down (else below it). */
+  numberAbove: boolean;
 }
 
-export const DEFAULT_SCHEME_PREFS: SchemePrefs = { structGap: null, plusGap: null, textGap: null, textGapBelow: null, textSize: null, textAlign: 'center', textAlignBelow: null, textAlignResults: null, resultsGap: null, resultsMin: null, listLeft: true, helpers: true, fit: true, lead: null, headGap: null, sameLength: true, roleReach: null, roleLane: null };
+export const DEFAULT_SCHEME_PREFS: SchemePrefs = { structGap: null, plusGap: null, textGap: null, textGapBelow: null, textSize: null, textAlign: 'center', textAlignBelow: null, textAlignResults: null, resultsGap: null, resultsMin: null, listLeft: true, helpers: true, fit: true, lead: null, headGap: null, sameLength: true, roleReach: null, roleLane: null, numberAbove: false };
 
 export const schemePrefs: SchemePrefs = { ...DEFAULT_SCHEME_PREFS };
 
@@ -145,6 +148,7 @@ export function parseSchemePrefs(raw: unknown): SchemePrefs {
   if (typeof r.helpers === 'boolean') out.helpers = r.helpers;
   if (typeof r.fit === 'boolean') out.fit = r.fit;
   if (typeof r.sameLength === 'boolean') out.sameLength = r.sameLength;
+  if (typeof r.numberAbove === 'boolean') out.numberAbove = r.numberAbove;
   const bonds = (v: unknown) => (typeof v === 'number' && isFinite(v) && v > 0 ? Math.min(20, Math.max(0.2, v)) : null);
   out.roleReach = bonds(r.roleReach);
   out.roleLane = bonds(r.roleLane);
@@ -332,6 +336,51 @@ export function compoundLabels(items: Item[], doc: Doc, bond: number): Map<Item,
   return labels;
 }
 
+/** The texts standing under a structure, top first. */
+export interface TextsUnder { ids: number[]; box: Rect; /** Whether some are tied below it (Add Caption, the Analysis panel's descriptors). */ tied: boolean; /** Whether one is an arrow's text, which stays where it is: the conditions under a structure drawn over that arrow. */ fixed?: boolean }
+
+/**
+ * The yields and other text standing under a structure (its number left out, `skip`), whatever their length:
+ * each under the one before, no more than 1.4 bonds on, its middle under the structure or the text where
+ * a number would go. A text longer
+ * than a yield line (a legend) counts only when a number under the structure would run into it. Text
+ * an arrow reads as its own isn't the structure's, as in compoundLabels, nor is text nearer the middle of another structure
+ * beside this one. Undefined when there is none.
+ */
+export function textsUnder(items: Item[], doc: Doc, bond: number): (it: Item, skip?: ReadonlySet<number>) => TextsUnder | undefined {
+  const away = arrowTexts(items, doc, bond);
+  const texts = items.filter((t) => t.caption !== undefined && !t.plus).sort((a, b) => a.box.y1 - b.box.y1);
+  const structures = items.filter((s) => s.atoms.length), middle = (s: Item) => (s.box.x1 + s.box.x2) / 2;
+  // (the ions of a grouped salt share its text)
+  const group = (s: Item) => doc.atoms.get(s.atoms[0])?.grp;
+  const nearer = (t: Item, it: Item) => structures.some((s) => s !== it && t.box.y1 >= s.box.y2 - 2 && t.box.y1 - s.box.y2 <= 1.4 * bond && !(group(s) !== undefined && group(s) === group(it))
+    && Math.abs(middle(s) - middle(t)) < Math.abs(middle(it) - middle(t)) - 1e-6);
+  return (it, skip) => {
+    const own = new Set(it.atoms), ids: number[] = [], mid = (it.box.x1 + it.box.x2) / 2;
+    let box: Rect | undefined, tied = false, fixed = false;
+    for (const t of texts) {
+      const id = t.caption!, c = doc.captions.get(id)!, cx = (t.box.x1 + t.box.x2) / 2;
+      if (skip?.has(id) || t.box.y1 < it.box.y2 - 2) continue;
+      if ((cx < it.box.x1 || cx > it.box.x2) && (t.box.x1 > mid + 0.5 * bond || t.box.x2 < mid - 0.5 * bond)) continue;
+      const gap = t.box.y1 - (box?.y2 ?? it.box.y2);
+      if (gap > 1.4 * bond) break;
+      if (c.attach) {
+        if (c.attach.role === 'label' || c.attach.side !== 'below' || !c.attach.atoms.some((a) => own.has(a))) continue;
+        tied = true;
+      } else {
+        const reads = away.get(t.ref);
+        if (reads && !reads.has(it.ref)) continue;
+        if (nearer(t, it)) continue;
+        if (reads) fixed = true;
+        if (plainText(c.runs).trim().length > 40 && gap > bond) continue;
+      }
+      ids.push(id);
+      box = box ? { x1: Math.min(box.x1, t.box.x1), y1: box.y1, x2: Math.max(box.x2, t.box.x2), y2: Math.max(box.y2, t.box.y2) } : { ...t.box };
+    }
+    return box && { ids, box, tied, ...(fixed ? { fixed } : {}) };
+  };
+}
+
 /** Point at (t, s) in a frame. */
 const at = (f: Frame, t: number, s: number): Vec => add(f.tail, add(mul(f.u, t), mul(f.n, s)));
 
@@ -366,11 +415,11 @@ export function planCleanUp(doc: Doc, m: Measure, arrowIds?: Iterable<number>, o
  */
 export interface PlanExtra { held?: boolean; fixStructures?: boolean }
 
-function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanExtra): SchemePlan | null {
+const PARTS = ['reactants', 'products', 'above', 'below', 'plusses'] as const;
+
+/** Every step Clean Up Reaction reads: the straight arrows of the drawing with their roles, and the resonance and retrosynthetic arrows. */
+function stepsRead(doc: Doc, items: Item[]): Step[] {
   const bond = doc.style.bondLength;
-  const items = schemeItems(doc, m);
-  const find = itemFinder(items);
-  const ids = arrowIds ? new Set(arrowIds) : null;
   const all: Step[] = [];
   for (const r of doc.arrows.values()) {
     // (curved arrows, arcs or Bézier curves, as round a catalytic cycle, are laid out by Chemistry > Reactions and Schemes > Arrange Scheme)
@@ -384,6 +433,24 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
   }
   // a row of a wrapped scheme goes on from the last product of the row above
   linkRows(all, items, bond);
+  return all;
+}
+
+/** Whether a step is one Clean Up Reaction lays out: with something on both sides, or conditions. */
+const isLaid = ({ roles }: Step): boolean => isStep(roles) || roles.above.length > 0 || roles.below.length > 0;
+
+/** Does a step Clean Up Reaction would lay out (of `arrowIds`, else any) have a structure in it? */
+export function cleanUpMovesStructures(doc: Doc, m: Measure, arrowIds?: Iterable<number>): boolean {
+  const items = schemeItems(doc, m), find = itemFinder(items), ids = arrowIds ? new Set(arrowIds) : null;
+  return stepsRead(doc, items).some((s) => isLaid(s) && (!ids || ids.has(s.arrow.id)) && PARTS.some((k) => (s.roles[k] ?? []).some((ref) => (find(ref)?.atoms.length ?? 0) > 0)));
+}
+
+function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanExtra): SchemePlan | null {
+  const bond = doc.style.bondLength;
+  const items = schemeItems(doc, m);
+  const find = itemFinder(items);
+  const ids = arrowIds ? new Set(arrowIds) : null;
+  const all = stepsRead(doc, items);
   // (a step with an arrow, structure or text in a locked figure is left as it is: laying it out as if that moved would plan its
   // other parts for a place it never takes; the other steps are still tidied)
   const held = figureHeld(doc).locked;
@@ -391,9 +458,8 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
     const it = find(ref);
     return !!it && isLockedItem(doc, held, it);
   };
-  const PARTS = ['reactants', 'products', 'above', 'below', 'plusses'] as const;
   const partsOf = (roles: StepRoles, ks: readonly (typeof PARTS)[number][] = PARTS): Item[] => ks.flatMap((k) => (roles[k] ?? []).map((r) => find(r)).filter((it): it is Item => !!it));
-  const laid = all.filter(({ roles }) => isStep(roles) || roles.above.length || roles.below.length);
+  const laid = all.filter(isLaid);
   const skipped = new Set(laid.filter(({ arrow, roles }) => held.arrows.has(arrow.id) || PARTS.some((k) => (roles[k] ?? []).some(touchesLocked))));
   // (what a step that is left as it is has, structures and text, stays where it is: the other steps are laid out round it.
   // A step that starts from one of them keeps it as its starting material, so its arrow goes on from there; a step that
@@ -441,7 +507,8 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
   // so a row that goes on from it is still known to start a new row, not pulled up beside it)
   const chosen = new Set(mine), startsOf = new Set<Item>();
   for (const o of steps) for (const r of o.roles.reactants) { const it = find(r); if (it) startsOf.add(it); }
-  for (const s of laid) {
+  // (an arrow that has products only, the start of a scheme, is not laid out at all: so are its products)
+  for (const s of all) {
     if (skipped.has(s) || chosen.has(s)) continue;
     for (const ref of s.roles.products) {
       const it = find(ref);
@@ -539,7 +606,8 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
       if (pinnedL < own.get(st)!) continue;
       // (a product or starting material that lies off the arrow's line, further than one may, is not this arrow's to reach: it stays as drawn)
       const lane = ROLE_LIMITS.lane * bond;
-      if ([...P, ...R].some((it) => { const q = span([it]); return q.s1 > lane || q.s2 < -lane; })) continue;
+      // (what a row that goes on from the end of the row above starts from is up there)
+      if ([...P, ...(wrapped ? R.filter((it) => !anchor.includes(it)) : R)].some((it) => { const q = span([it]); return q.s1 > lane || q.s2 < -lane; })) continue;
     }
     // the arrow fits its conditions, and matches the scheme's other arrows
     let widest = 0;
@@ -677,13 +745,15 @@ export function applySchemePlan(doc: Doc, m: Measure, plan: SchemePlan, label = 
     const find = itemFinder(items);
     // (a locked figure's structures, text and arrows stay where they are, whatever the plan makes of the rest)
     const locked = figureHeld(doc).locked;
-    // (a structure's repeat brackets move with it; outside review of #1285)
-    const move = structureMover(doc);
+    // (a structure's repeat brackets move with it, and so does a box or a pair of brackets drawn round it; outside review of #1285)
+    const move = structureMover(doc), round = shapesRound(doc, items), beside = textBeside(doc, items, round);
     for (const [ref, d] of plan.shifts) {
       if (Math.hypot(d.x, d.y) < 1e-9) continue;
       const it = find(ref);
       if (!it) continue;
       if (it.atoms.some((id) => locked.atoms.has(id)) || (it.caption !== undefined && locked.captions.has(it.caption)) || (it.shape !== undefined && doc.shapes.get(it.shape)?.locked)) continue;
+      moveShapesRound(doc, round, it, d);
+      moveTextBeside(doc, beside, it, d, (ref) => plan.shifts.has(ref) || locked.captions.has(Number(ref.slice(1))));
       if (it.atoms.length) move(it.atoms, d, () => atomsShiftedBy(find, plan.shifts, d));
       else if (it.caption !== undefined) { const c = doc.captions.get(it.caption)!; doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y }); }
       else if (it.shape !== undefined) moveItemShape(doc, it.shape, d, atomsShiftedBy(find, plan.shifts, d));

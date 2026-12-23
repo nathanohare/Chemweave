@@ -9,7 +9,7 @@ import type { DocStyle } from '../style';
 import { recordPicture, pictureSvg, pictureEmfWithPictures, type Picture } from '../render/picture';
 import { CutPictures, cropPicturesForSvg } from '../render/svg';
 import { imagePixels } from '../render/images';
-import { PICTURE_DPI, type EmfPixels } from '../render/emf';
+import { PICTURE_DPI, type ReadPixels } from '../render/emf';
 import type { TextMeasure } from '../render/renderer';
 import { fxDrawingReady } from '../render/fx-ready';
 import { stereoReady } from '../chem/off-screen-stereo';
@@ -55,7 +55,7 @@ export interface OfficePictureDeps {
   cropPicture?: DocxDeps['cropPicture'];
   effectsPicture?: DocxDeps['effectsPicture'];
   /** A picture's pixels, for cutting cropped pictures down to the part shown (the app's canvas when left out). */
-  pixels?(src: string): Promise<EmfPixels | null>;
+  pixels?: ReadPixels;
   /** Structures as ChemDraw objects (Settings ▸ General ▸ Structures in Office Files), read when saving. */
   chemdraw(): boolean;
 }
@@ -114,12 +114,13 @@ export function pptxOptionsWith(deps: OfficePictureDeps): PptxOptions {
 }
 
 /** Pictures of a document's drawings for Word files, and their ChemDraw objects. */
-export function docxDepsWith(deps: OfficePictureDeps, pages?: DocxDeps['pages'], pageCount?: DocxDeps['pageCount'], endnotePages?: DocxDeps['endnotePages'], gone?: DocxDeps['gone']): DocxDeps {
+export function docxDepsWith(deps: OfficePictureDeps, pages?: DocxDeps['pages'], pageCount?: DocxDeps['pageCount'], endnotePages?: DocxDeps['endnotePages'], gone?: DocxDeps['gone'], innerPages?: DocxDeps['innerPages']): DocxDeps {
   return {
     ...(pages ? { pages } : {}),
     ...(pageCount ? { pageCount } : {}),
     ...(endnotePages ? { endnotePages } : {}),
     ...(gone ? { gone } : {}),
+    ...(innerPages ? { innerPages } : {}),
     picture: async (contents, style, frame, want) => {
       const d = structureDoc(contents, style);
       await fxDrawingReady(d);

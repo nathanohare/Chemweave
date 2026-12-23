@@ -23,6 +23,13 @@ export interface CfLook {
   bold?: boolean;
   italic?: boolean;
   underline?: boolean;
+  /**
+   * From an Excel file: what else its look sets (a number format, borders, strikethrough), as the XML of its
+   * dxf's elements by name, not shown here and written back as it was.
+   */
+  fileLook?: Partial<Record<'font' | 'numFmt' | 'alignment' | 'border' | 'protection', string>>;
+  /** From an Excel file: a fill that isn't one plain color (a pattern, a gradient), as its XML, written back while `fill` is the color it came in as (unset: none). */
+  fileFill?: { xml: string; fill?: string };
 }
 
 export type CfOp = 'gt' | 'ge' | 'lt' | 'le' | 'eq' | 'ne' | 'between' | 'notBetween';
@@ -41,8 +48,8 @@ export type CfRule =
   | { kind: 'text'; op: 'contains' | 'notContains' | 'begins' | 'ends'; text: string; look: CfLook }
   /** The highest or lowest values (a number of them, or a percentage). */
   | { kind: 'top'; n: number; percent?: boolean; bottom?: boolean; look: CfLook }
-  /** Values above (or below) the average. */
-  | { kind: 'average'; below?: boolean; look: CfLook }
+  /** Values above (or below) the average, `equal` to it too, or further from it than `stdDev` standard deviations. */
+  | { kind: 'average'; below?: boolean; equal?: boolean; stdDev?: number; look: CfLook }
   /** Values that appear more than once (or only once). */
   | { kind: 'duplicates'; unique?: boolean; look: CfLook }
   /** Empty cells (or cells with something in them). */
@@ -309,8 +316,13 @@ export function workOutLooks(rules: CondFormat[], host: CfHost, lastRow: number,
           const x = nums[i];
           if (x === null) return null;
           const at = Math.max(0, Math.min(1, (x - lo) / span));
-          const from = Math.min(zero, at), to = Math.max(zero, at);
-          return { bar: { from, to: Math.max(to, from + 0.02), color: rule.color, gradient: rule.gradient !== false, negative: x < 0 }, hideValue: rule.barOnly };
+          // (at least a sliver, inside the cell, on its own side of the axis)
+          let from = Math.min(zero, at), to = Math.max(zero, at);
+          if (to - from < 0.02) {
+            if (x < 0) { to = Math.max(to, 0.02); from = to - 0.02; }
+            else { from = Math.min(from, 0.98); to = from + 0.02; }
+          }
+          return { bar: { from, to, color: rule.color, gradient: rule.gradient !== false, negative: x < 0 }, hideValue: rule.barOnly };
         };
         break;
       }
@@ -346,12 +358,15 @@ export function workOutLooks(rules: CondFormat[], host: CfHost, lastRow: number,
       }
       case 'average': {
         const mean = sorted.reduce((s, x) => s + x, 0) / (sorted.length || 1);
-        lookFor = (i) => (nums[i] !== null && (rule.below ? nums[i]! < mean : nums[i]! > mean) ? rule.look : null);
+        // (of all the cells, so the population's: the standard, ECMA-376 Part 1, 18.3.1.10 stdDev, doesn't say which)
+        const sd = rule.stdDev ? Math.sqrt(sorted.reduce((s, x) => s + (x - mean) ** 2, 0) / (sorted.length || 1)) * rule.stdDev : 0;
+        const cut = rule.below ? mean - sd : mean + sd;
+        lookFor = (i) => (nums[i] !== null && ((rule.below ? nums[i]! < cut : nums[i]! > cut) || (!!rule.equal && !rule.stdDev && nums[i] === cut)) ? rule.look : null);
         break;
       }
       case 'duplicates': {
         const counts = new Map<string, number>();
-        const keyOfValue = (v: Value) => (v === null || v === '' || isError(v) ? null : typeof v === 'string' ? 's' + v.toLowerCase() : typeof v + String(v));
+        const keyOfValue = (v: Value) => (v === null || v === '' || isError(v) ? null : typeof v === 'string' ? 's' + v.toLowerCase() : typeof v + String(typeof v === 'number' ? sigFigs15(v) : v));
         for (const v of values) { const k = keyOfValue(v); if (k !== null) counts.set(k, (counts.get(k) ?? 0) + 1); }
         lookFor = (i) => {
           const k = keyOfValue(values[i]);
@@ -443,11 +458,12 @@ export function describeRule(rule: CfRule): string {
   switch (rule.kind) {
     case 'scale': return `Color scale (${rule.stops.length} colors)`;
     case 'bar': return 'Data bar';
-    case 'icons': return `Icons: ${rule.set}`;
+    case 'icons': return `Icons: ${ICON_SETS[rule.set]}`;
     case 'cells': return `Value ${OPS[rule.op]} ${rule.value}${rule.value2 !== undefined && (rule.op === 'between' || rule.op === 'notBetween') ? ` and ${rule.value2}` : ''}`;
     case 'text': return `Text ${rule.op === 'contains' ? 'contains' : rule.op === 'notContains' ? 'does not contain' : rule.op === 'begins' ? 'begins with' : 'ends with'} "${rule.text}"`;
     case 'top': return `${rule.bottom ? 'Bottom' : 'Top'} ${rule.n}${rule.percent ? '%' : ''}`;
-    case 'average': return `${rule.below ? 'Below' : 'Above'} average`;
+    case 'average': return rule.stdDev ? `${rule.stdDev} standard deviation${rule.stdDev === 1 ? '' : 's'} ${rule.below ? 'below' : 'above'} average`
+      : rule.equal ? `Equal to or ${rule.below ? 'below' : 'above'} average` : `${rule.below ? 'Below' : 'Above'} average`;
     case 'duplicates': return rule.unique ? 'Unique values' : 'Duplicate values';
     case 'blank': return rule.not ? 'Non-blank cells' : 'Empty cells';
     case 'formula': return `Formula: ${rule.formula}`;

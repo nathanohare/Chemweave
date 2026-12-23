@@ -6,10 +6,10 @@
 // The pattern is the one the Analysis panel shows (src/chem/analysis.ts): isotopologues one mass
 // unit apart are summed into one peak at their mean m/z, as a mass spectrometer shows them.
 
-import { isotopePattern, ionCounts, formulaCounts, isotopesOf, labeledCounts, tooManyForPattern, type IsotopePeak } from '../chem/analysis';
+import { isotopePattern, peakWindow, ionCounts, formulaCounts, isotopesOf, labeledCounts, tooManyForPattern, type IsotopePeak } from '../chem/analysis';
 export { labeledCounts };
 import { parseAdduct, type Adduct } from '../chem/hrms';
-import { hasWildcard, withoutCharge } from '../chem/formula';
+import { chargeAtEnd, hasWildcard, withoutCharge } from '../chem/formula';
 import { CellError, ERR, isError, type Value } from './values';
 import { colIndex, parseCellRef } from './refs';
 import { elementNumber } from '../chem/elements';
@@ -113,11 +113,10 @@ export function isotopeCell(text: string, filled: (row: number, col: number) => 
  * charge bigger than one) is +2.
  */
 export function formulaWithCharge(text: string): { counts: Map<string, number>; charge: number } | null {
-  const m = /^(.*?)(?:(?:\s+(\d+))?([+-]))?$/.exec(text.trim().replace(/[−–]/g, '-'));
-  if (!m) return null;
-  const counts = formulaCounts(m[1].trim());
+  const t = text.trim().replace(/[−–]/g, '-'), c = chargeAtEnd(t);
+  const counts = formulaCounts((c?.body ?? t).trim());
   if (!counts) return null;
-  return { counts, charge: m[3] ? (m[3] === '+' ? 1 : -1) * (m[2] ? Number(m[2]) : 1) : 0 };
+  return { counts, charge: c ? (c.sign === '+' ? 1 : -1) * (c.size ? Number(c.size) : 1) : 0 };
 }
 
 /** The molecule an isotope function was given: a structure's properties, or a formula. */
@@ -195,19 +194,17 @@ export function isotopeValue(name: string, src: IsotopeSource, adductText: strin
 
 /**
  * The peaks worth listing, by nominal offset, as the Analysis panel lists them: from the first peak of at
- * least `min` % of the tallest to the last such one (so there are no gaps), at most 12 of them. For
+ * least `min` % of the tallest to the last such one (so there are no gaps), at most 12 of them, the
+ * tallest among them (peakWindow). For
  * most molecules that starts at M; for a very large one whose M is too small it starts at M+1 or later,
  * and each number is still the peak's own offset (M+3 stays M+3).
  */
 export function listedPeaks(src: IsotopeSource, adductText: string, min = 0.5): number[] | CellError {
   const got = ionPeaks(src, adductText);
   if ('code' in got) return got;
-  let first = -1, last = -1;
-  got.peaks.forEach((p, k) => { if (p && p.rel >= min) { if (first < 0) first = k; last = k; } });
-  const out: number[] = [];
-  if (first < 0) return out;
-  for (let k = first; k <= Math.min(last, first + 11); k++) out.push(k);
-  return out;
+  // (a hole where a peak is too small to keep, M itself of Br50 among them, is a 0: map would skip it)
+  const w = peakWindow(Array.from(got.peaks, (p) => p?.rel ?? 0), min);
+  return w ? Array.from({ length: w[1] - w[0] + 1 }, (_, i) => w[0] + i) : [];
 }
 
 /** A peak's name: M, M+1, M+2… */

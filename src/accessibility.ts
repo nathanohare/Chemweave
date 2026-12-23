@@ -14,7 +14,9 @@ import { headingsOf } from './document/navigation';
 import { HF_KEYS, hfOnPage, kindOf, numberZone, plainLook, zonesFor } from './document/hf-bodies';
 import { sectionsOf } from './document/sections';
 import { resolveTable } from './document/table-styles';
-import { coveringCell } from './table';
+import { cellRect, coveringCell, layoutTable, type PlacedText } from './table';
+import { arialWidth } from './text-metrics';
+import type { ScreenFills } from './deck/deck';
 import { SCRIPTS, WORD_SCRIPTS } from './text/layout';
 import type { Workbook } from './sheet/workbook';
 import { rowOf, colOf, cellName } from './sheet/refs';
@@ -207,12 +209,16 @@ const holds = (a: Box, x: number, y: number) => x >= a.x1 && x <= a.x2 && y >= a
 export interface DrawingCheck {
   /** Which slide (for slides), counted from 0. */
   slide?: number;
+  /** The number it shows, when the first slide's isn't 1. */
+  slideNumber?: number;
   /** A caption's box on the page (the renderer's, when it is drawing this one; roughly worked out when not given). */
   captionBox?(c: Caption): Box;
   /** Look for slide titles (slides only). */
   slideTitle?: boolean;
   /** The filled shapes the slide's template draws behind everything on it, back to front (deck.ts pageFills). */
   behind?: Shape[];
+  /** A canvas slide: the filled shapes its template keeps on the screen at each keyframe (deck.ts screenFills), and the part of the canvas shown there. */
+  screens?: readonly ScreenFills[];
 }
 
 /** Roughly where a caption's text is: its placeholder's box, or its lines at about half an em a character. */
@@ -246,7 +252,7 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
   const shapeSize = doc.textStyles?.body?.size ?? doc.style.captionSize;
   const textColor = (c: Caption) => base(c)?.color ?? '#000000';
   const captionBox = (c: Caption) => opts.captionBox?.(c) ?? roughCaptionBox(c, base(c)?.size ?? c.runs[0]?.size ?? sizeOf(c));
-  const on = opts.slide !== undefined ? ` on slide ${opts.slide + 1}` : '';
+  const on = opts.slide !== undefined ? ` on slide ${opts.slideNumber ?? opts.slide + 1}` : '';
   const at = (p: Omit<Extract<IssuePlace, { kind: 'drawing' }>, 'kind'>): IssuePlace => ({ kind: 'drawing', ...(opts.slide !== undefined ? { slide: opts.slide } : {}), ...p });
   // pictures and charts without alt text
   let n = 0;
@@ -294,8 +300,10 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
   const bgAt = (b: Box, above?: Shape): string[] => {
     const mx = (b.x1 + b.x2) / 2, my = (b.y1 + b.y2) / 2;
     const top = above ? stack.get(above) ?? Infinity : Infinity;
-    let bg = [doc.background];
-    for (const s of opts.behind ?? []) if (shapeHit(s, { x: mx, y: my }, 0)) bg = fillOver(s, bg);
+    const over = (fills: readonly Shape[], p: { x: number; y: number }): string[] => fills.reduce((under, s) => (shapeHit(s, p, 0) ? fillOver(s, under) : under), [doc.background]);
+    // (on a canvas slide, what is behind it at each keyframe that shows it: it has to stand out at every one)
+    const seen = (opts.screens ?? []).filter((v) => holds(v.view, mx, my));
+    let bg = seen.length ? [...new Set(seen.flatMap((v) => over(v.fills, { x: (mx - v.view.x1) / v.k, y: (my - v.view.y1) / v.k })))] : over(opts.behind ?? [], { x: mx, y: my });
     for (const s of filled) if ((stack.get(s) ?? 0) < top && holds(boxOf(s), mx, my)) bg = fillOver(s, bg);
     return bg;
   };
@@ -336,7 +344,11 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
     tables++;
     const t = s.table, name = s.name?.trim() || `Table ${tables}`;
     if (!t.head && t.rows.length > 1) out.push(issue('table-header', `${name}${on}`, at({ shapes: [s.id] })));
-    const under = bgAt(boxOf(s), s), size = t.size ?? doc.style.captionSize;
+    const size = t.size ?? doc.style.captionSize;
+    // (each cell's own place on the table: what is behind the table can change across it)
+    const lay = layoutTable(t, doc.style.captionSize, (x, sz, _f, st) => arialWidth(x, sz, st.includes('bold')));
+    const behind = (b: Box) => bgAt({ x1: s.x1 + b.x1, y1: s.y1 + b.y1, x2: s.x1 + b.x2, y2: s.y1 + b.y2 }, s);
+    const text = (p: PlacedText | null) => behind(p ? { x1: p.x + p.lay.box.x1, y1: p.y + p.lay.box.y1, x2: p.x + p.lay.box.x2, y2: p.y + p.lay.box.y2 } : { x1: 0, y1: 0, x2: lay.width, y2: lay.height });
     /** The first of these runs that is hard to read on `fill`, listed (one for each table: the rest is the same fix). */
     const flag = (runs: TextRun[] | undefined, fill: string[], sz: number): boolean => {
       const bgs = fill.map(hexOf).filter((x): x is string => !!x);
@@ -350,17 +362,17 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
       }
       return false;
     };
-    if (flag(t.title, under, size) || flag(t.notes, under, size * NOTE_SCALE)) continue;
+    if (flag(t.title, text(lay.title), size) || flag(t.notes, text(lay.notes), size * NOTE_SCALE)) continue;
     t.rows.some((row, r) => row.some((cell, c) => {
       if (!cell.runs.some((x) => x.text.trim()) || isCovered(t, r, c)) return false;
       const look = slideCellLook(t, r, c), own = cell.fill ?? look?.fill;
-      return flag(styledRuns(cell.runs, look), own ? [own] : under, size);
+      return flag(styledRuns(cell.runs, look), own ? [own] : behind(cellRect(t, lay, r, c)), size);
     }));
   }
   if (opts.slideTitle) {
     const title = [...doc.captions.values()].find((c) => c.ph === 'title');
-    if (!title || isEmptyText(title)) out.push(issue('slide-title', `Slide ${(opts.slide ?? 0) + 1}`, at(title ? { captions: [title.id] } : {})));
-    else if (titleOverlaps(doc, title, captionBox(title))) out.push(issue('reading-order', `Slide ${(opts.slide ?? 0) + 1}`, at({ captions: [title.id] }), 'The title overlaps other things, so it is read after them'));
+    if (!title || isEmptyText(title)) out.push(issue('slide-title', `Slide ${opts.slideNumber ?? (opts.slide ?? 0) + 1}`, at(title ? { captions: [title.id] } : {})));
+    else if (titleOverlaps(doc, title, captionBox(title))) out.push(issue('reading-order', `Slide ${opts.slideNumber ?? (opts.slide ?? 0) + 1}`, at({ captions: [title.id] }), 'The title overlaps other things, so it is read after them'));
   }
   return out;
 }
@@ -382,8 +394,8 @@ export function titleOverlaps(doc: Doc, title: Caption, box: Box): boolean {
   return false;
 }
 
-/** The slide titles that more than one slide has (by their text), for the checker. */
-export function repeatedTitles(titles: (string | null)[]): Issue[] {
+/** The slide titles that more than one slide has (by their text), for the checker; `number`: the first slide's. */
+export function repeatedTitles(titles: (string | null)[], number = 1): Issue[] {
   const out: Issue[] = [];
   const seen = new Map<string, number>();
   titles.forEach((t, i) => {
@@ -391,7 +403,7 @@ export function repeatedTitles(titles: (string | null)[]): Issue[] {
     if (!key) return;
     const first = seen.get(key);
     if (first === undefined) seen.set(key, i);
-    else out.push(issue('title-repeated', `Slide ${i + 1}`, { kind: 'drawing', slide: i }, `Same title as slide ${first + 1}: "${t!.trim()}"`));
+    else out.push(issue('title-repeated', `Slide ${i + number}`, { kind: 'drawing', slide: i }, `Same title as slide ${first + number}: "${t!.trim()}"`));
   });
   return out;
 }
@@ -494,12 +506,16 @@ export function checkDocument(t: DocText, page = t.pageColor ?? '#ffffff', pages
   // the headers and footers (each section's own)
   // (text in these takes only its size from its paragraph's style, and is black unless colored itself, as it is drawn)
   const sizeOf = (paras: ParaStyle[] | undefined) => (p: number): Look => ({ size: styleOf(t, paras?.[p]).size });
+  // (a first page left unnumbered shows none: when it is the only page with this footer, there is no number to read)
+  const secs = sectionsOf(t);
+  const numbered = (section: number, key: HfKey) => !pages || pages.some((p) => { const on = hfOnPage(secs, p, kindOf(key)); return on.section === section && on.key === key && !(p.starts && !p.hf.onFirst); });
   for (const { section, key, hf, body } of hfs) {
     const place: IssuePlace = { kind: 'doc-hf', section, key };
     // (a page number is drawn as the text beside it, so it is looked at too: on its own it is all there is)
-    const plain = [...zonesFor(hf, key).filter((z) => z.trim()).map((text) => ({ text })), ...(numberZone(hf, key) >= 0 ? [PAGE_NUMBER] : [])];
+    const plain = [...zonesFor(hf, key).filter((z) => z.trim()).map((text) => ({ text })), ...(numberZone(hf, key) >= 0 && numbered(section, key) ? [PAGE_NUMBER] : [])];
     const isNumber = (r: TextRun) => { const o = r.obj !== undefined ? t.objects[r.obj] : undefined; return o?.kind === 'field' && o.code === 'page'; };
-    const runs = body?.runs.map((r) => (isNumber(r) ? { ...r, obj: undefined, ...PAGE_NUMBER } : r));
+    const noNumber = !hf.firstPage && hf.numbers !== 'none' && !numbered(section, key);
+    const runs = body?.runs.filter((r) => !(noNumber && isNumber(r))).map((r) => (isNumber(r) ? { ...r, obj: undefined, ...PAGE_NUMBER } : r));
     readable(runs ?? plain, body ? sizeOf(body.paras) : () => ({ size: plainLook(t, hf).size }), () => bg, () => place, ` in the ${kindOf(key)}`, true);
   }
   // table cells (on their own shading or their table style's), text boxes and notes

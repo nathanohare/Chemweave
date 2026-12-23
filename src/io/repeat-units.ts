@@ -6,6 +6,7 @@
 
 import { Doc } from '../model';
 import { repeatGroups } from '../chem/polymer';
+import { soundLengths } from './far-places';
 import type { FMol, FScene } from './chem-formats';
 
 /** A repeat group as a Ketcher or Marvin file lists it: its atoms (-1 for one the file hasn't got) and its count or label. */
@@ -125,7 +126,7 @@ export function placeRepeatUnits(scene: FScene): FScene {
 
 /** The scene's middle bond length. */
 function usualBond(scene: FScene): number {
-  const ls = scene.mols.flatMap((m) => m.bonds.map((b) => Math.hypot(m.atoms[b.a].x - m.atoms[b.b].x, m.atoms[b.a].y - m.atoms[b.b].y))).filter((l) => l > 1e-6).sort((p, q) => p - q);
+  const ls = soundLengths(scene.mols.flatMap((m) => m.bonds.map((b) => Math.hypot(m.atoms[b.a].x - m.atoms[b.b].x, m.atoms[b.a].y - m.atoms[b.b].y))).filter((l) => l > 1e-6));
   return ls[ls.length >> 1] || scene.unit || 1;
 }
 
@@ -196,8 +197,8 @@ function readBack(scene: FScene, groups: Placed[]): Placed[] {
   doc.bulk(() => {
     // (the drawing's y goes down, the file's up)
     for (const m of scene.mols) idsOf.set(m, m.atoms.map((a) => doc.addAtom(a.x, -a.y).id));
-    for (const g of groups) g.brackets!.forEach(([x1, y1, x2, y2], k) => {
-      const s = doc.addShape({ kind: 'bracket', bracket: 'square', x1, y1: -y1, x2, y2: -y2, ...(k ? { repeat: g.label } : {}) });
+    for (const [i, g] of groups.entries()) g.brackets!.forEach(([x1, y1, x2, y2], k) => {
+      const s = doc.addShape({ kind: 'bracket', bracket: 'square', x1, y1: -y1, x2, y2: -y2, bracketPair: i + 1, ...(k ? { repeat: g.label } : {}) });
       if (k) shapeOf.set(g, s.id);
     });
   });

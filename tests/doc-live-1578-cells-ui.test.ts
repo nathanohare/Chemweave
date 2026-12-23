@@ -173,6 +173,28 @@ describe('inserting while typing in a table cell', () => {
     expect(JSON.stringify(f.t.objects)).toContain('(Doe, 2020)');
   }, 60000);
 
+  it.each([['1', false], ['<sup>1</sup>', true]] as const)('(%s) typing on in the cell keeps a citation on the line where Zotero put it, or raised', async (html, up) => {
+    const steps: [string, (id: string) => unknown[]][] = [['Application.getActiveDocument', () => []], ['Document.insertField', () => ['doc-1', 'Http', 0]],
+      ['Field.setCode', (id) => ['doc-1', id, 'ITEM CSL_CITATION {}']], ['Field.setText', (id) => ['doc-1', id, html, true]], ['Document.complete', () => ['doc-1']]];
+    let i = 0, id = '';
+    const zoteroPost = async (_e: string, b: string) => {
+      id = /"id":"?(\w+)/.exec(b)?.[1] ?? id;
+      const [command, args] = steps[Math.min(i++, steps.length - 1)];
+      return { status: 200, text: JSON.stringify({ command, arguments: args(id) }) };
+    };
+    const { dm, f, ta } = await docMode(doc(grid([['ab', 'c']])), { zoteroPost, flash: () => {} });
+    (dm as unknown as { startCell(id: number, r: number, c: number): boolean }).startCell(1, 0, 0);
+    f.box!.ed.select(1, 1);
+    dm.run('zotero-cite');
+    await vi.waitFor(() => expect(i).toBeGreaterThanOrEqual(steps.length));
+    await settle();
+    const raised = () => table(f).rows[0][0].runs.find((r) => r.obj !== undefined)!.sup;
+    expect(!!raised()).toBe(up);
+    type(ta, 'x');
+    expect(!!raised()).toBe(up);
+    expect(words(f)[0][0]).toBe(`a${CH}xb`);
+  }, 60000);
+
   const start = async () => { const s = await open(doc(grid([['Date: ', 'b'], ['c', 'd']]))); into(s, 0, 0); return s; };
 
   it('puts a date in the cell, one step of Undo', async () => {
@@ -687,7 +709,8 @@ describe('a block of cells chosen by dragging across them', () => {
     s.ta.dispatchEvent(copy.e);
     expect(copy.set['text/plain'].trim().split(/\r?\n/)).toEqual(['1\ttoluene', '2\tTHF']);
     expect(copy.set['text/html']).toMatch(/<table[^]*toluene[^]*THF/);
-    expect(copy.set['text/html']).not.toMatch(/Solvent|85/);
+    // (without the copy's own stamp, whose random letters and digits can hold an 85)
+    expect(copy.set['text/html'].replace(/ data-chemweave-copy="[^"]*"/, '')).not.toMatch(/Solvent|85/);
     expect(words(s.f)).toEqual(rows);
     press(s.ta, 'Escape'); press(s.ta, 'Escape');
     s.f.ed.setCaret(s.f.ed.text.length);

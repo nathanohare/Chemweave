@@ -5,6 +5,7 @@ import { outsideValence, radicalElectrons, type Doc, type MorphStep, type Pin, t
 import { takesBonds } from './aromatic';
 import { lowestValence, valenceOfBonds } from './elements';
 import { Vec, add, sub, mul, dot, perp, angleOf, len } from '../geom';
+import { keepChairs } from './ring-views';
 import { CHARGE_SIGNS, RADICAL_IONS, makePin, pinPoint, shapeAxis } from './pins';
 
 /**
@@ -277,7 +278,7 @@ export function joinBonds(doc: Doc, b1: number, b2: number): boolean {
     }
   }
   const { turn, pairs } = best!;
-  moveRigid(doc, moveF, mMid, turn, sub(kMid, mMid));
+  keepChairs(doc, moveF, () => moveRigid(doc, moveF, mMid, turn, sub(kMid, mMid)));
   // either ring with its double bonds the other way round, for where they would not fit
   const shifted = shiftDoubles(doc, moveB.id), keepShifted = shiftDoubles(doc, keepB.id);
   const order = moveB.order, circle = !!moveB.circle;
@@ -361,6 +362,8 @@ function fitDoubles(doc: Doc, bid: number, { order, circle }: { order: number; c
   const ways = (keep: boolean) => (moved.size ? [false, true] : [false]).map((turn) => ({ turn, keep, changed: new Map([...(turn ? moved : none), ...(keep ? stayed : none)]) }));
   const apply = (shared: number, changed: Map<number, number>) => {
     if (shared !== now) doc.updateBond(bid, { order: shared, ...(shared === 1.5 && circle ? { circle: true } : {}), ...(bond.display !== 'solid' ? { display: 'solid' as const } : {}) });
+    // (both drawn aromatic: the moved ring's circle needs the shared bond to be part of it too)
+    else if (shared === 1.5 && circle && !bond.circle) doc.updateBond(bid, { circle: true });
     for (const [id, x] of changed) doc.updateBond(id, { order: x });
   };
   for (const { turn, changed } of ways(false)) {

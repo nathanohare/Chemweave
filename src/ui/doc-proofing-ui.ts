@@ -51,6 +51,14 @@ function readsAs(f: DocFile, start: number, end: number): string {
   return readRuns(flatText(f.t).runs, start, end, f.ed.isAnchor);
 }
 
+/** Where a place in the full text is in the text as it reads (`at` from proofedRuns): how many characters kept are before it. */
+function readPlace(at: number[] | null, place: number): number {
+  if (!at) return place;
+  let lo = 0, hi = at.length - 1;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (at[mid] < place) lo = mid + 1; else hi = mid; }
+  return lo;
+}
+
 /**
  * Every problem in the document's text, in order: spelling, grammar and chemistry formatting. `word` gives the
  * text between two places as it reads (without letters tracked as deleted): what suggestions are made for.
@@ -103,6 +111,13 @@ export async function lookUpWord(word: string, fetcher: typeof fetch = fetch): P
     return null;
   }
 }
+
+/** A character of a word, as the Thesaurus takes the word at the cursor: also a nonbreaking hyphen, and an optional hyphen or a joiner, which show nothing there. */
+const LETTER = /^(?:[\p{L}\p{M}'’-]|[\u2010\u2011\u00ad\u200c\u200d\u2060\ufeff])$/u;
+/** What isn't the word's at either end of it. */
+const WORD_EDGE = /['‘’\u2010\u2011\u00ad\u200c\u200d\u2060\ufeff-]/;
+/** A word as it is looked up: with plain hyphens, and nothing that doesn't show. */
+const plainWord = (s: string): string => s.replace(/[\u00ad\u200c\u200d\u2060\ufeff]/g, '').replace(/[\u2010\u2011]/g, '-').trim();
 
 /** A ribbon button to open a box under, if it is showing (else the box opens at the right). */
 const shown = (el: HTMLElement | null | undefined) => (el && el.offsetParent !== null ? el : null);
@@ -180,10 +195,8 @@ export class DocProofingUI {
     const c = this.host.checks();
     const speller = this.host.speller();
     if (this.grammar && this.grammarOf?.t !== f.t) {
-      // (without the text tracked as deleted, so a word replaced reads as the new word)
-      const read = proofedRuns(flatText(f.t).runs, f.ed.isAnchor);
-      const plain = flatText(f.t).text;
-      this.grammarOf = { t: f.t, list: grammarProblems(read.at ? rt.plainText(read.runs) : plain).map((g) => { const [start, end] = proofedPlace(read.at, g.start, g.end); return { ...g, start, end }; }) };
+      const read = this.reading(f);
+      this.grammarOf = { t: f.t, list: grammarProblems(read.text).map((g) => { const [start, end] = proofedPlace(read.at, g.start, g.end); return { ...g, start, end }; }) };
     }
     const grammar = this.grammar && this.grammarOf ? this.grammarOf.list : false;
     const k = this.found;
@@ -195,6 +208,17 @@ export class DocProofingUI {
 
   /** The document's words, those in its tables' cells with them. */
   private textOf(f: DocFile): string { return flatText(f.t).text; }
+
+  /** The document's words as they read (readsAs), kept while the text is the same: each problem shown reads some of them. */
+  private readOf: { t: unknown; at: number[] | null; text: string } | null = null;
+  private reading(f: DocFile): { at: number[] | null; text: string } {
+    if (this.readOf?.t !== f.t) {
+      // (without the text tracked as deleted, so a word replaced reads as the new word)
+      const flat = flatText(f.t), read = proofedRuns(flat.runs, f.ed.isAnchor);
+      this.readOf = { t: f.t, at: read.at, text: read.at ? rt.plainText(read.runs) : flat.text };
+    }
+    return this.readOf!;
+  }
 
   private skippedKey(p: ProofProblem, text: string): string { return `${p.kind}:${p.start}:${text.slice(p.start, p.end)}`; }
 
@@ -295,10 +319,13 @@ export class DocProofingUI {
     pane.body.append(el('div', `pp-kind pp-${p.kind}`, kindName), el('div', 'pp-message', p.message));
     // the words round it, the problem marked
     const ctx = el('div', 'pp-context');
-    const ps = text.lastIndexOf('\n', p.start - 1) + 1, pe = text.indexOf('\n', p.end);
-    const from = Math.max(ps, p.start - 60), to = Math.min(pe < 0 ? text.length : pe, p.end + 60);
-    const mark = el('mark', '', text.slice(p.start, p.end) || '·');
-    ctx.append(`${from > ps ? '…' : ''}${text.slice(from, p.start)}`, mark, `${text.slice(p.end, to)}${to < (pe < 0 ? text.length : pe) ? '…' : ''}`);
+    // (as they read, without text tracked as deleted, as the word itself is shown)
+    const read = this.reading(f), reads = read.text;
+    const start = readPlace(read.at, p.start), end = readPlace(read.at, p.end);
+    const ps = start ? reads.lastIndexOf('\n', start - 1) + 1 : 0, next = reads.indexOf('\n', end), pe = next < 0 ? reads.length : next;
+    const from = Math.max(ps, start - 60), to = Math.min(pe, end + 60);
+    const mark = el('mark', '', reads.slice(start, end) || '·');
+    ctx.append(`${from > ps ? '…' : ''}${reads.slice(from, start)}`, mark, `${reads.slice(end, to)}${to < pe ? '…' : ''}`);
     pane.body.append(ctx);
     const list = el('div', 'pp-choices');
     list.setAttribute('role', 'listbox');
@@ -455,28 +482,26 @@ export class DocProofingUI {
     if (!f) return;
     // the text being typed in (a table cell, a text box or a note too), not the document's own
     const ed = f.textEd;
-    // (as it reads: letters tracked as deleted are no part of the word, nor what is looked up)
-    const read = proofedRuns(ed.t.runs);
+    // (as it reads: letters tracked as deleted are no part of the word, nor what is looked up, nor are ink's anchors)
+    const read = proofedRuns(ed.t.runs, ed.isAnchor);
     const text = read.at ? rt.plainText(read.runs) : ed.text;
-    const within = (at: number): number => {
-      if (!read.at) return at;
-      let lo = 0, hi = text.length;
-      while (lo < hi) { const mid = (lo + hi) >> 1; if (read.at[mid] < at) lo = mid + 1; else hi = mid; }
-      return lo;
-    };
-    let a = within(ed.start), b = within(ed.end);
+    let a = readPlace(read.at, ed.start), b = readPlace(read.at, ed.end);
     if (ed.start === ed.end) {
-      while (a > 0 && /[\p{L}'’-]/u.test(text[a - 1])) a--;
-      while (b < text.length && /[\p{L}'’-]/u.test(text[b])) b++;
+      // (a whole character at a time: some letters are two units long, and an accent can be a character of its own)
+      const back = (i: number) => (i > 1 && /^[\ud800-\udbff][\udc00-\udfff]$/.test(text.slice(i - 2, i)) ? 2 : 1);
+      for (let n; a > 0 && LETTER.test(text.slice(a - (n = back(a)), a)); a -= n); // bounded: a or b moves a character each time, within the text
+      for (let c; b < text.length && LETTER.test(c = String.fromCodePoint(text.codePointAt(b)!)); b += c.length); // bounded: a or b moves a character each time, within the text
+      // (a word starts with a letter: a mark before it belongs to what is there, as an emoji's)
+      while (a < b && /^\p{M}/u.test(text.slice(a, a + 2))) a += text.codePointAt(a)! > 0xffff ? 2 : 1; // bounded: a moves a character each time, up to b
     } else {
       // a selection with a space at either end: the word is what is between, and that is what is replaced (the spaces stay)
       while (a < b && /\s/.test(text[a])) a++;
       while (b > a && /\s/.test(text[b - 1])) b--;
     }
     // (a quotation mark or hyphen at either end is not the word's: ‘active’, dogs’)
-    while (a < b && /['‘’-]/.test(text[a])) a++;
-    while (b > a && /['‘’-]/.test(text[b - 1])) b--;
-    const word = text.slice(a, b).trim();
+    while (a < b && WORD_EDGE.test(text[a])) a++;
+    while (b > a && WORD_EDGE.test(text[b - 1])) b--;
+    const word = plainWord(text.slice(a, b));
     const [start, end] = proofedPlace(read.at, a, b);
     if (!word || word.includes('\n')) { this.host.flash('Put the cursor in a word (or select one) to look it up.'); return; }
     // (the word is what goes to the thesaurus's server: never a selected sentence)
@@ -512,7 +537,7 @@ export class DocProofingUI {
         btn.title = `Put “${w}” in place of “${word}”`;
         btn.addEventListener('mousedown', (e) => e.preventDefault());
         btn.addEventListener('click', () => {
-          if (this.host.file() !== f || f.textEd !== ed || readRuns(ed.t.runs, start, end, ed.isAnchor).trim() !== word) { this.host.flash('The text has changed: look the word up again.'); return; }
+          if (this.host.file() !== f || f.textEd !== ed || plainWord(readRuns(ed.t.runs, start, end, ed.isAnchor)) !== word) { this.host.flash('The text has changed: look the word up again.'); return; }
           // (letters tracked as deleted in it stay so, to be accepted or rejected)
           ed.fix(keepDeleted(ed.t.runs, [{ start, end, text: w }]), 'Thesaurus');
           box.close();

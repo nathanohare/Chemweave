@@ -6,7 +6,8 @@
 import { parseNoDoctype } from './xml';
 import { MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import { dmlFraction } from './dml-color';
-import { xml, xmlAttr, hex6, kid, kids, type Package, bareFormula } from './ooxml';
+import { drawingColour } from './xlsx-print';
+import { xml, xmlAttr, hex6, kid, kids, onOff, emuOf, type Package, bareFormula } from './ooxml';
 import type { Chart, ChartAxis, ChartKind, Series, SeriesData, SeriesFit, ErrorBars, MarkerShape, Bins, BoxOptions } from '../sheet/chart';
 import { MAX_LEVEL_CHARS, MAX_LEVEL_LABELS, nameIsRef, catTexts, seenChartId, isChartEx, hasLevels, doughnutHole, holeSize, comboAs, onSecondAxis, titleMarkup, titleRunsOf, type TitleRun } from '../sheet/chart';
 import type { FitKind } from '../sheet/fit';
@@ -446,7 +447,7 @@ export function readChartExXml(doc: Document, at: Chart['at'], w: number, h: num
     // (the fill's own colour, not a line's beside it)
     const col = colourIn(kid(sp, 'solidFill'));
     if (col) s.color = col;
-    if (kid(e, 'dataLabels', 'visibility')?.getAttribute('value') === '1') s.labels = true;
+    if (onOff(kid(e, 'dataLabels', 'visibility')?.getAttribute('value'))) s.labels = true;
     const lp = kid(e, 'layoutPr');
     if (kind === 'histogram') {
       const bn = kid(lp, 'binning');
@@ -590,17 +591,41 @@ function putTitle(on: { title?: string; titleRuns?: TitleRun[] }, t: { title?: s
 }
 
 const colourIn = (sp: Element | null): string | undefined => {
+  // (as RGB, or by its hue, its parts or its name, with its changes: ECMA-376 Part 1, 20.1.2.3.32 srgbClr, .13 hslClr, .30 scrgbClr, .22 prstClr, .33 sysClr; one of the theme's is kept apart, schemeIn)
+  const plain = !!sp && !kid(sp, 'gradFill') && !kid(sp, 'pattFill');
+  const fill = !sp || !plain ? null : ['solidFill', 'gs', 'fgClr'].includes(sp.localName) ? sp : sp.getElementsByTagNameNS(A_NS, 'solidFill')[0] ?? null;
+  const own = kids(fill)[0], col = own && own.localName !== 'schemeClr' ? drawingColour(own, []) : undefined;
+  if (col) return col.toLowerCase();
   const c = sp?.getElementsByTagNameNS(A_NS, 'srgbClr')[0]?.getAttribute('val');
-  return c ? `#${c.toLowerCase()}` : undefined;
+  return c && /^[0-9a-f]{6}$/i.test(c) ? `#${c.toLowerCase()}` : undefined;
 };
 
 /** A fill's colour of the theme (its schemeClr, with what is done to it: lumMod and the like), as DrawingML text. */
-const schemeIn = (el: Element | null): string | undefined => {
-  const sc = kid(el, 'solidFill', 'schemeClr');
+const schemeOf = (sc: Element | null): string | undefined => {
   const name = sc?.getAttribute('val');
   if (!sc || !name) return undefined;
   const mods = kids(sc).map((m) => `<a:${m.localName}${m.hasAttribute('val') ? ` val="${xmlAttr(m.getAttribute('val')!)}"` : ''}/>`).join('');
   return `<a:schemeClr val="${xmlAttr(name)}"${mods ? `>${mods}</a:schemeClr>` : '/>'}`;
+};
+
+/**
+ * The one color that stands for what a line or a shape is filled with, as RGB or as one of the theme's: a gradient's is that of its first
+ * stop, a pattern's its foreground's (20.1.8.33 gradFill, 20.1.8.36 gs, 20.1.8.47 pattFill); neither for a picture. Null where it has no fill of its own.
+ */
+const paintIn = (el: Element | null): { color?: string; scheme?: string } | null => {
+  const f = kids(el).find((k) => ['solidFill', 'gradFill', 'pattFill', 'blipFill', 'grpFill'].includes(k.localName));
+  if (!f) return null;
+  let of: Element | null = f;
+  if (f.localName === 'gradFill') {
+    // (the first along it, whatever order the file has them in)
+    let least = Infinity;
+    of = null;
+    for (const g of kids(kid(f, 'gsLst'), 'gs')) { const at = dmlFraction(g.getAttribute('pos'), 0); if (at < least) { least = at; of = g; } }
+  } else if (f.localName === 'pattFill') of = kid(f, 'fgClr');
+  else if (f.localName !== 'solidFill') of = null;
+  if (!of) return {};
+  const color = colourIn(of);
+  return color ? { color } : { scheme: schemeOf(kid(of, 'schemeClr')) };
 };
 
 function readAxis(ax: Element | null): ChartAxis {
@@ -616,7 +641,7 @@ function readAxis(ax: Element | null): ChartAxis {
     log: kid(sc, 'logBase') ? true : undefined,
     reverse: val(sc, 'orientation') === 'maxMin' || undefined,
     grid: !!kid(ax, 'majorGridlines'),
-    numFmt: code && code !== 'General' && fmt?.getAttribute('sourceLinked') !== '1' ? code : undefined,
+    numFmt: code && code !== 'General' && !onOff(fmt?.getAttribute('sourceLinked')) ? code : undefined,
   };
   for (const k of Object.keys(a) as (keyof ChartAxis)[]) if (a[k] === undefined) delete a[k];
   return a;
@@ -629,7 +654,7 @@ const MARKER_FROM: Record<string, MarkerShape> = { circle: 'circle', square: 'sq
  * One series of a chart. `lost` gathers what of it can't be shown here (standard error bars);
  * `scatterStyle` is its scatter chart's (c:scatterStyle).
  */
-function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, scatterStyle?: string | null): Series {
+function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its chart group's own labels, for a series with none. */ labels: Element | null, scatterStyle?: string | null): Series {
   const s: Series = { y: '' };
   const tx = kid(ser, 'tx');
   const nameRef = kid(tx, 'strRef', 'f')?.textContent;
@@ -658,7 +683,7 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, scatterSty
   if (kind === 'bubble') s.size = withEq(kid(ser, 'bubbleSize', 'numRef', 'f')?.textContent);
   const sp = kid(ser, 'spPr');
   const ln = kid(sp, 'ln');
-  const lineColour = colourIn(ln);
+  const line = paintIn(ln);
   // (the fill's own colour: a theme fill with a line of a set colour is not that line's colour)
   const fillColour = colourIn(kid(sp, 'solidFill'));
   if (kind === 'scatter' || kind === 'line' || (kind === 'radar' && !fillColour)) {
@@ -667,26 +692,31 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, scatterSty
     // a markers-only chart (scatterStyle, ECMA-376 Part 1, 21.2.3.40)
     if (kind === 'scatter') { if (ln ? !noLine : scatterStyle !== 'marker') s.line = true; }
     else if (noLine) s.line = false;
-    if (lineColour) s.color = lineColour;
-    const w = Number(ln?.getAttribute('w') ?? 0);
+    if (line?.color) s.color = line.color;
+    const w = emuOf(ln?.getAttribute('w'));
     if (w && !noLine && Math.abs(w / 9525 - 2) > 0.3) s.lineWidth = Math.round((w / 9525) * 10) / 10;
     const dash = kid(ln, 'prstDash')?.getAttribute('val');
     if (dash && dash !== 'solid') s.dash = /dot/i.test(dash) && !/dash/i.test(dash) ? 'dot' : 'dash';
     const m = kid(ser, 'marker');
     const sym = val(m, 'symbol');
-    if (sym) s.marker = MARKER_FROM[sym] ?? 'circle';
+    if (sym) s.marker = Object.hasOwn(MARKER_FROM, sym) ? MARKER_FROM[sym] : 'circle';
     const size = numVal(m, 'size');
     if (size && size !== 5) s.markerSize = Math.round(size / 0.75);
     // (the marker's fill colour where it has a fill, as for the series: a theme fill with a border of
     // a set colour is not that border's colour; review of PR #1300)
     const mSp = kid(m, 'spPr');
-    if (!s.color) s.color = kid(mSp, 'solidFill') ? colourIn(kid(mSp, 'solidFill')) : colourIn(mSp);
-    if (!s.color) s.scheme = schemeIn(ln) ?? schemeIn(mSp);
+    // (the line's own first, also one of the theme's: a marker of another color doesn't recolor its line; a marker with no fill, a hollow one, has its border's)
+    if (!s.color) {
+      const p = line?.scheme ? line : paintIn(mSp) ?? paintIn(kid(mSp, 'ln'));
+      if (p?.color) s.color = p.color; else s.scheme = p?.scheme;
+    }
     if (bool(ser, 'smooth')) s.smooth = true;
-  } else if (fillColour && kind !== 'pie') s.color = fillColour;
-  else if (kind !== 'pie') s.scheme = schemeIn(sp);
+  } else if (kind !== 'pie') {
+    const p = paintIn(sp);
+    if (p?.color) s.color = p.color; else s.scheme = p?.scheme;
+  }
   // (labels set for the whole chart group hold for a series with none of its own, 21.2.2.49)
-  const dl = kid(ser, 'dLbls') ?? kid(ser.parentElement, 'dLbls');
+  const dl = kid(ser, 'dLbls') ?? labels;
   if (dl && (bool(dl, 'showVal') || bool(dl, 'showPercent'))) s.labels = true;
   else if (dl && kind === 'scatter' && bool(dl, 'showCatName')) { s.labels = true; s.labelX = true; }
   const lf = kid(dl, 'numFmt');
@@ -719,7 +749,7 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, scatterSty
       s.sticks = true;
       const ebc = colourIn(kid(eb, 'spPr'));
       if (ebc) s.color = ebc;
-      const w = Number(kid(kid(eb, 'spPr'), 'ln')?.getAttribute('w') ?? 0);
+      const w = emuOf(kid(kid(eb, 'spPr'), 'ln')?.getAttribute('w'));
       if (w && Math.abs(w / 9525 - 1.5) > 0.2) s.lineWidth = Math.round((w / 9525) * 10) / 10;
       if (s.marker === 'none') delete s.marker;
     } else if (t === 'cust') {
@@ -822,17 +852,17 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   // (a category axis set to show its labels in one level only: no outer levels, c:noMultiLvlLbl)
   const noLevels = catAxes.some((a) => bool(a, 'noMultiLvlLbl'));
   const series = kind === 'combo'
-    ? found.flatMap((g) => kids(g, 'ser').map((e) => {
+    ? found.flatMap((g) => { const labels = kid(g, 'dLbls'), right = isRight(g); return kids(g, 'ser').map((e) => {
       const as = g.localName === 'barChart' ? 'column' : 'line';
-      const s = readSeries(e, as === 'column' ? 'column' : 'line', lost, undefined);
-      return { s, order: numVal(e, 'order') ?? 0, as, right: isRight(g) } as const;
-    })).sort((a, b) => a.order - b.order).map(({ s, as, right }, i): Series => {
+      const s = readSeries(e, as === 'column' ? 'column' : 'line', lost, labels);
+      return { s, order: numVal(e, 'order') ?? 0, as, right } as const;
+    }); }).sort((a, b) => a.order - b.order).map(({ s, as, right }, i): Series => {
       const out: Series = { ...s };
       if (as !== (i === 0 ? 'column' : 'line')) out.as = as;
       if (right !== i > 0) out.secondary = right;
       return out;
     }).filter((s) => s.y)
-    : found.flatMap((g) => kids(g, 'ser').map((s) => readSeries(s, kind, lost, val(g, 'scatterStyle')))).filter((s) => s.y);
+    : found.flatMap((g) => { const style = val(g, 'scatterStyle'), labels = kid(g, 'dLbls'); return kids(g, 'ser').map((s) => readSeries(s, kind, lost, labels, style)); }).filter((s) => s.y);
   if (!series.length) return null;
   const grouping = val(main, 'grouping');
   let xAx: Element | null, yAx: Element | null, y2Ax: Element | null = null;
@@ -840,7 +870,7 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   else if (kind === 'bar') { xAx = valAxes[0] ?? null; yAx = catAxes[0] ?? null; }
   else if (kind === 'combo') {
     const rights = found.filter(isRight).map(groupAxis), lefts = found.filter((g) => !isRight(g)).map(groupAxis);
-    xAx = catAxes.find((a) => val(a, 'delete') !== '1') ?? catAxes[0] ?? null;
+    xAx = catAxes.find((a) => !onOff(val(a, 'delete'))) ?? catAxes[0] ?? null;
     yAx = lefts[0] ?? valAxes.find((a) => !rights.includes(a)) ?? null;
     y2Ax = rights[0] ?? null;
   } else { xAx = catAxes[0] ?? null; yAx = valAxes[0] ?? null; }
@@ -935,8 +965,10 @@ export function refreshChartCaches(text: string, valuesOf: (ref: string, text: b
       cellsRead += values ? values.length : Math.max(0, work.cells);
       if (!values) { if (work.over) leave(); continue; }
       // (categories whose cells hold text now: numbers can't say them, so they become a reference to labels, as Excel
-      // writes them; its labels are filled in with the others below)
-      if (tag === 'numRef' && /^(cat|xVal)$/.test(el.parentElement?.localName ?? '') && values.some((x) => x === null)) {
+      // writes them; its labels are filled in with the others below. A scatter or bubble chart's x values stay numbers,
+      // so one cell with text among them doesn't have the others drawn at 1, 2, 3…, unless none of them is a number)
+      const holds = el.parentElement?.localName;
+      if (tag === 'numRef' && ((holds === 'cat' && values.some((x) => x === null)) || (holds === 'xVal' && values.every((x) => x === null)))) {
         const words = valuesOf(f, true, work);
         cellsRead += words ? words.length : Math.max(0, work.cells);
         if (words?.some((x, i) => values[i] === null && typeof x === 'string' && x.trim() !== '')) { asLabels(el, cache!); changed = true; continue; }

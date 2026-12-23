@@ -11,7 +11,7 @@ import type { CiteStyle, Reference } from '../document/references';
 import type { CiteFormat } from '../document/cite-styles';
 import type { ChartBox } from '../sheet/chart-box';
 import type { CiteManager } from '../document/live-cites';
-import type { DocObject, FigureFrame, FromPicture } from '../document/document';
+import type { DocObject, DocText, FigureFrame, FromPicture } from '../document/document';
 
 export const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 export const WP_NS = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
@@ -85,6 +85,7 @@ export const W14_FX = ['glow', 'shadow', 'reflection', 'textOutline', 'textFill'
 /** A run's text effects as Word wrote them (its w14 elements one after another), each by its name. */
 export function w14Parts(xml: string): Map<string, string> {
   const out = new Map<string, string>();
+  // redos-ok: the \b lets the name end only where its letters do, so there is one way to split it from what follows
   for (const m of xml.matchAll(/<w14:(\w+)\b[^>]*?(?:\/>|>[^]*?<\/w14:\1>)/g)) out.set(m[1], m[0]);
   return out;
 }
@@ -211,9 +212,9 @@ export interface DocxModel {
   /**
    * Floating figures' groups and Selection Pane names, by their wp:docPr id. A named figure's
    * wp:docPr carries its name (Word's Selection Pane shows it); `was` is the name it would have
-   * had ("Chemweave drawing 3"), which says which of ours it is.
+   * had ("Chemweave drawing 3"), which says which of ours it is. `past`: a picture on a page further on (Float.past).
    */
-  floats?: Record<number, { group?: number; name?: string; was?: string }>;
+  floats?: Record<number, { group?: number; name?: string; was?: string; past?: true }>;
   /** Don't Ask for This File on the Convert to Figures offer (see DocText.noFigureOffer). */
   noFigureOffer?: true;
 }
@@ -233,6 +234,14 @@ export const CHUNK_TEXT = '[Embedded content not shown]';
 export function chunkKey(o: DocObject | undefined): string | null {
   return o?.kind === 'field' && o.code === 'word' && o.instr?.startsWith(` ${CHUNK_FIELD} `) ? o.instr.slice(CHUNK_FIELD.length + 2).trim() : null;
 }
+/** What saving a Word file says of the line for such a part copied from another document, which this one doesn't have. */
+export const CHUNK_GONE_NOTE = `"${CHUNK_TEXT}" was copied from another document without the content it stands for, so only its words were saved.`;
+/** What saving in a format that can't hold such a part says. */
+export const CHUNK_LOST_NOTE = 'Content embedded in this document that is not shown here was left out of the file: save as .docx to keep it.';
+/** Which of the two is said when the words for an embedded part are saved in a file that can't hold it: this document has the part, or its line was copied from another. */
+export const chunkLostNote = (t: DocText, o: DocObject): string => (t.kept?.chunks?.[chunkKey(o) ?? ''] ? CHUNK_LOST_NOTE : CHUNK_GONE_NOTE);
+/** Turned text in a table cell, read. */
+export const TURNED_CELLS_NOTE = 'Vertical text in table cells is shown across the cell here. Its direction is kept in the file when saved.';
 /** The relationship to a part embedded in the text (ECMA-376 Part 1, 11.3.1 Alternative Format Import Part). */
 export const CHUNK_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/aFChunk';
 /** Bookmarks round a bibliography's paragraphs (hidden in Word: they start with _). */

@@ -13,7 +13,7 @@ import { SheetCharts } from './sheet-chart-ui';
 import { addInfo } from './info-tip';
 import { setChartPaneHandle } from './chart-pane-hub';
 import { Workbook, copyRange, type Sheet, type CellBlock, type Cell } from '../sheet/workbook';
-import { Chart, ChartKind, CHART_NAMES, boundedChartFromRange, sameChartData, nameIsRef, mapChartRefs } from '../sheet/chart';
+import { Chart, ChartKind, CHART_NAMES, boundedChartFromRange, sameChartData, nameIsRef, mapChartRefs, hasLevels } from '../sheet/chart';
 import { ChartBox, boxSheetName, sheetCells, trimmedCells, PX_PER_PT, CHART_PRESETS, sizedBox } from '../sheet/chart-box';
 import { parsePasted } from '../sheet/csv';
 import { parseRange, type Range } from '../sheet/refs';
@@ -79,9 +79,10 @@ const sameLine = (a: string | undefined, b: string | undefined): boolean => {
  * The chart charting a block again, keeping its look and each series' own settings, and a name
  * typed in on the series whose values come from the same column as before (the pane's chart
  * follows rows and columns inserted or deleted, ChartPane.load, so that column is where it is now).
+ * `was`: the kind it was when its series were made, for a chart just made another kind.
  * A block too large to chart gives back the chart it was given, the same object.
  */
-export function rechart(c: Chart, s: Sheet, r: Range): Chart {
+export function rechart(c: Chart, s: Sheet, r: Range, was: ChartKind = c.kind): Chart {
   // (bounded as Insert's chart is: one far-off cell, ZZ100000 say, would otherwise make a series of every empty
   // column; a block still too large keeps the chart as it was; outside review of #1304)
   const fresh = boundedChartFromRange(s, r, c.kind);
@@ -89,15 +90,20 @@ export function rechart(c: Chart, s: Sheet, r: Range): Chart {
   // (each series' own settings, error bars and fitted lines, go with the column its values come from, as a typed
   // name does: by place in the list, a bubble chart's columns taken in pairs would give them to another measurement;
   // a chart whose values aren't each one column keeps them by place)
-  const byColumn = c.series.every((o) => { const b = refBlock(o.y); return !!b && b.c1 === b.c2; });
+  // (in a chart of levels every series has the same values, the weights: its column is its level's, the categories)
+  // (its series, as they are, still go by the kind they were made for: made a chart of levels, they all share their categories)
+  const own = (o: Chart['series'][number]) => (hasLevels(was) ? o.x : o.y);
+  const newOwn = (o: Chart['series'][number]) => (hasLevels(c.kind) ? o.x : o.y);
+  // (a series whose column was deleted has none, and the others still go by theirs)
+  const byColumn = c.series.every((o) => { const b = refBlock(own(o)); return b ? b.c1 === b.c2 : !!own(o)?.includes('#REF!'); });
   return {
     ...c,
     series: fresh.series.map((f, i) => {
-      const was = c.series.find((o) => typedName(o) && sameLine(o.y, f.y));
-      const mine = byColumn ? c.series.find((o) => sameLine(o.y, f.y)) : c.series[i];
+      const named = c.series.find((o) => typedName(o) && sameLine(own(o), newOwn(f)));
+      const mine = byColumn ? c.series.find((o) => sameLine(own(o), newOwn(f))) : c.series[i];
       // (a bubble size the block no longer gives goes: kept, the bubbles would stay on the old cells, not follow the table)
-      const { size: _size, ...own } = withoutNameText(mine);
-      return { ...own, ...(typedName(was) ?? { name: f.name }), x: f.x, y: f.y, ...(f.size ? { size: f.size } : {}) };
+      const { size: _size, ...kept } = withoutNameText(mine);
+      return { ...kept, ...(typedName(named) ?? { name: f.name }), x: f.x, y: f.y, ...(f.size ? { size: f.size } : {}) };
     }),
     legend: c.legend === 'none' && fresh.series.length > 1 && c.series.length <= 1 ? 'right' : c.legend,
   };
@@ -171,6 +177,8 @@ function controlKey(root: HTMLElement, el: HTMLElement): { id: string; nth: numb
   return { id, nth: controlsNamed(root, id).indexOf(el) };
 }
 
+const cellCount = (cells: string[][]): number => cells.reduce((n, r) => n + r.length, 0);
+
 class ChartPane {
   readonly el: HTMLElement;
   private body: HTMLElement;
@@ -182,6 +190,8 @@ class ChartPane {
   private wb: Workbook | null = null;
   /** The chart's kept workbook, from the box the pane was given (ChartBox.book). */
   private book: ChartBox['book'];
+  /** Where some of the numbers its file had were too many to keep (ChartBox.cut), how many cells were; 0 where none were left out. */
+  private cut = 0;
   private sheet: Sheet | null = null;
   private view: SheetView | null = null;
   private charts: SheetCharts | null = null;
@@ -433,6 +443,7 @@ class ChartPane {
     if (this.wb) this.wb.onChange = () => {};
     const wb = new Workbook([boxSheetName(start)]);
     if (start.autoChem === false) wb.autoChem = false;
+    wb.forChart = true;
     const sheet = wb.sheet;
     // (the pane's chart isn't on its sheet, so the sheet doesn't move its references: it follows
     // rows and columns inserted or deleted here as a chart on a sheet does, so a name typed in stays
@@ -449,11 +460,13 @@ class ChartPane {
     // (the workbook a Word or PowerPoint chart came with goes back with it: saved as it was while
     // the data and references are unchanged, ChartBox.book; a change to the look keeps it)
     this.book = start.book;
+    this.cut = start.cut ? cellCount(start.cells) : 0;
     this.whole = chartsWhole(this.chart, sheet);
     this.outgrown = false;
     this.lastBlock = usedBlock(sheet);
     const view = this.grid();
     this.view = view;
+    view.wheelBySettings = false;
     const charts = new SheetCharts({ view, edit: (label, fn) => wb.edit(label, () => fn(sheet)), flash: this.flash });
     charts.ownData = true;
     charts.kindHook = (_k, apply) => this.kindChange(apply);
@@ -505,11 +518,11 @@ class ChartPane {
     });
   }
 
-  /** The pane's chart as a box. */
+  /** The pane's chart as a box (with most of its cells gone, its data was replaced: no numbers of its file are missing from that). */
   private box(): ChartBox | null {
     if (!this.chart || !this.sheet) return null;
     const cells = sheetCells(this.sheet);
-    return { chart: this.chart, cells, ...(this.sheet.name !== 'Sheet1' ? { sheet: this.sheet.name } : {}), ...(this.sheet.wb.autoChem ? {} : { autoChem: false as const }), ...(this.book ? { book: this.book } : {}) };
+    return { chart: this.chart, cells, ...(this.sheet.name !== 'Sheet1' ? { sheet: this.sheet.name } : {}), ...(this.sheet.wb.autoChem ? {} : { autoChem: false as const }), ...(this.cut && cellCount(cells) * 2 > this.cut ? { cut: true as const } : {}), ...(this.book ? { book: this.book } : {}) };
   }
 
   /** Something changed here: the panel is drawn again, and the page's chart follows a moment later. */
@@ -596,12 +609,12 @@ class ChartPane {
 
   private kindChange(apply: () => void): void {
     if (!this.sheet) return;
-    const was = this.whole;
+    const was = this.whole, kind = this.chart?.kind;
     apply();
     // a chart of all the data takes it as the new kind takes a table (a bubble chart's columns in pairs, a histogram's one column)
     // (one the new kind can't take whole, a Sankey chart's levels over a block too large, keeps its data, and says so)
     if (was && this.chart) {
-      const next = rechart(this.chart, this.sheet, usedBlock(this.sheet));
+      const next = rechart(this.chart, this.sheet, usedBlock(this.sheet), kind);
       this.whole = next !== this.chart;
       if (!this.whole) this.flash(TOO_LARGE_TYPE, 6000);
       this.outgrown = false;

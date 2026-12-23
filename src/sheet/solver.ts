@@ -132,8 +132,10 @@ export const isSolverName = (n: string): boolean => /^solver_/i.test(n);
 
 /** The model kept in a sheet's hidden names (null when there is none). */
 export function modelFromNames(names: readonly DefinedName[], sheet: Sheet): SolverModel | null {
+  const own = new Map<string, string>();
+  for (const x of names) if (x.sheet === sheet && isSolverName(x.name) && !own.has(x.name.toLowerCase())) own.set(x.name.toLowerCase(), x.formula);
   const get = (n: string) => {
-    const f = names.find((x) => x.sheet === sheet && x.name.toLowerCase() === n)?.formula;
+    const f = own.get(n);
     return f === undefined ? f : ownSheet(f, sheet.name);
   };
   const numOf = (n: string, dflt: number) => {
@@ -146,7 +148,8 @@ export function modelFromNames(names: readonly DefinedName[], sheet: Sheet): Sol
   const typ = numOf('solver_typ', 1);
   const eng = numOf('solver_eng', numOf('solver_lin', 2) === 1 ? 2 : 1);
   const constraints: SolverConstraint[] = [];
-  const count = numOf('solver_num', 0);
+  // (never more than there are names: the number is the file's own, and may say anything)
+  const count = Math.min(numOf('solver_num', 0), own.size);
   for (let i = 1; i <= count; i++) {
     const lhs = get(`solver_lhs${i}`);
     const rel = CODE_REL[numOf(`solver_rel${i}`, 1)];
@@ -294,6 +297,8 @@ export function solve(p: Problem, engine: SolverEngine): SolveResult {
 
 function simplexEngine(p: Problem, ctr: Counter, base: { f: number; g: number[] }): SolveResult {
   const n = p.n, m = p.limits.length;
+  // a limit that is an error at the start has no slope to read (and NaN passes every comparison below)
+  if (!base.g.every(Number.isFinite)) return { status: 'error', x: p.x0, f: base.f, g: base.g, evaluations: ctr.evaluations };
   // the slopes, by a unit step in each variable from the start
   const x0 = p.x0;
   const c: number[] = [], A: number[][] = Array.from({ length: m }, () => new Array<number>(n).fill(0));
@@ -879,6 +884,8 @@ function evolutionary(p: Problem, ctr: Counter): SolveResult {
     still = improved ? 0 : still + 1;
     if (still >= 50) break;
   }
+  // (the best try has a constraint without a number: that is what is wrong, not the limits or the time)
+  if (!best.g.every(Number.isFinite)) return { status: 'error', x: p.x0, f: best.f, g: best.g, evaluations: ctr.evaluations };
   if (best.v > p.precision) return { status: status === 'limit' ? 'limit' : 'infeasible', x: best.x, f: best.f, g: best.g, evaluations: ctr.evaluations };
   return { status, x: best.x, f: best.f, g: best.g, evaluations: ctr.evaluations };
 }

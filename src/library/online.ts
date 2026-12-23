@@ -4,7 +4,7 @@
 // brings in what is new or changed there since the last sync, into collections named as
 // Zotero's.
 
-import { cleanRef, newRefId, plainTitle, type RefType } from '../document/references';
+import { cleanRef, groupAuthor, newRefId, plainTitle, type RefType } from '../document/references';
 import { cleanLibRef, type LibCollection, type LibraryData, type LibReference } from './library';
 import { trimEndChars } from '../text/space-runs';
 
@@ -29,7 +29,14 @@ function idsFrom(line: string, at: number): { ids: string[]; whole: boolean } {
   // (a number short enough to be a list's, with a full stop and more text after it, is the next record's: "2. J Am Chem Soc")
   const next = /(?:[\s,;&]|\band\b)*(?!\d{1,4}\.\s*[\p{L}\p{N}])(\d{1,9})(?![\p{L}\p{N}_])/iuy;
   next.lastIndex = at;
-  for (let m = next.exec(line); m; m = next.exec(line)) { ids.push(m[1]); at = next.lastIndex; }
+  for (let m = next.exec(line); m; m = next.exec(line)) {
+    // (and so is one with a bracket closed after it that none opened, nothing but a space or mark before it: "31234567 2) J Am Chem Soc")
+    if (ids.length && m[1].length <= 4 && line[next.lastIndex] === ')' && /^[\s,;]+\d+$/.test(m[0]) && line.lastIndexOf('(', at - 1) <= line.lastIndexOf(')', at - 1)) break;
+    // (and one with a full stop that ends the line, only a space before it: "PMID: 31234567 2.")
+    if (ids.length && m[1].length <= 4 && /^\s+\d+$/.test(m[0]) && /^\.\s*$/.test(line.slice(next.lastIndex, next.lastIndex + 80))) break;
+    ids.push(m[1]);
+    at = next.lastIndex;
+  }
   const rest = /(?:[\s,;&.]|\band\b)*$/iy;
   rest.lastIndex = at;
   return { ids, whole: rest.test(line) };
@@ -64,9 +71,16 @@ export function parsePmids(text: string): string[] {
   if (out.size) return [...out];
   // no marks: ids alone, separated by commas, semicolons, "and", spaces or new lines
   // (only trailing punctuation goes: a number in brackets, such as a year, means the text is not a list)
-  const parts = text.split(/[\s,;]+|\band\b/).filter((p) => trimEndChars(p, '.:'));
+  const parts = text.split(/[\s,;&]+|\band\b/i).filter((p) => trimEndChars(p, '.:'));
   const alone = parts.map((p) => trimEndChars(p, '.:')).filter((p) => /^\d{1,9}$/.test(p));
-  if (alone.length === parts.length) alone.forEach(add);
+  // (a list's own numbers, "1. 31234567 and 2. 31234568", are no ids: short, with a full stop, each before a longer number, from the first on)
+  const marks = new Set(parts.flatMap((p, i) => (/^\d{1,4}[.:]$/.test(p) && /^\d{5,9}[.:]*$/.test(parts[i + 1] ?? '') ? [i] : [])));
+  // (and those at the very end, whose records were not copied: "1. 31234567 2.")
+  if (marks.has(0)) {
+    const n = marks.size, first = parseInt(parts[0], 10);
+    for (let i = 2 * n; i < parts.length && /^\d{1,4}[.:]$/.test(parts[i]) && parseInt(parts[i], 10) === first + i - n; i++) marks.add(i);
+  }
+  if (alone.length === parts.length) alone.forEach((p, i) => { if (!marks.has(0) || !marks.has(i)) add(p); });
   else for (const p of parts) { const bare = trimEndChars(p.replace(/^[([]+/, ''), ')].:'); if (/^\d{7,9}$/.test(bare)) add(bare); }
   return [...out];
 }
@@ -74,9 +88,13 @@ export function parsePmids(text: string): string[] {
 /** "Smith JA" (PubMed's way) as "Smith, J. A.", and "Smith JA Jr" as "Smith, Jr., J. A."; a group's name stays as it is. */
 export function pubmedAuthor(name: string): string {
   const n = name.trim().normalize('NFC');
-  const m = /^(.+?)\s+(\p{Lu}{1,4})(?:\s+(Jr|Sr|2nd|3rd|\dth|II|III|IV)\.?)?$/u.exec(n);
+  const split = (t: string) => /^(.*\S)\s+(\p{Lu}{1,4})$/u.exec(t);
+  // (a suffix after the initials; with none, "Smith II" has II as its initials)
+  const last = /\s(Jr|Sr|2nd|3rd|\dth|II|III|IV)\.?$/.exec(n);
+  const before = last && split(n.slice(0, last.index).trimEnd());
+  const m = before ?? split(n);
   if (!m) return n;
-  const suffix = m[3] ? `, ${/^[JS]r$/.test(m[3]) ? `${m[3]}.` : m[3]}` : '';
+  const suffix = before && last ? `, ${/^[JS]r$/.test(last[1]) ? `${last[1]}.` : last[1]}` : '';
   return `${m[1]}${suffix}, ${[...m[2]].map((c) => `${c}.`).join(' ')}`;
 }
 
@@ -86,7 +104,7 @@ export function fromPubmed(uid: string, d: Json): LibReference {
   const doi = str(ids.find((x) => str(x.idtype) === 'doi')?.value);
   const year = /\b(\d{4})\b/.exec(str(d.pubdate) || str(d.epubdate))?.[1] ?? '';
   // (a group's name, PubMed's CollectiveName, stays as it is: "ATLAS Collaboration CERN" is no one's initials)
-  const authors = (arr(d.authors) as Json[]).map((a) => (str(a.authtype) === 'CollectiveName' ? str(a.name).trim() : pubmedAuthor(str(a.name)))).filter(Boolean);
+  const authors = (arr(d.authors) as Json[]).map((a) => (str(a.authtype) === 'CollectiveName' ? groupAuthor(str(a.name)) : pubmedAuthor(str(a.name)))).filter(Boolean);
   const title = plainTitle(str(d.title)).replace(/\.$/, '');
   const r = cleanLibRef({ ...cleanRef({ type: 'article', authors, title, journal: plainTitle(str(d.source)), year, volume: str(d.volume), issue: str(d.issue), pages: str(d.pages), doi }), pmid: uid });
   return r;
@@ -145,14 +163,15 @@ export function fromZotero(item: Json, collections: Map<string, string>, known?:
   const type = ZOTERO_TYPES[str(d.itemType)] ?? 'misc';
   const named = (...kinds: string[]) => (arr(d.creators) as Json[])
     .filter((c) => kinds.includes(str(c.creatorType)))
-    .map((c) => (str(c.lastName) ? `${str(c.lastName)}, ${str(c.firstName)}`.replace(/,\s*$/, '') : str(c.name)))
+    .map((c) => (str(c.lastName) ? `${str(c.lastName)}, ${str(c.firstName)}`.replace(/,\s*$/, '') : groupAuthor(str(c.name))))
     .filter(Boolean);
   // (who made it, by the name Zotero has for that in each type of item; a chapter's editors didn't write it:
   // they, then its contributors, stand in only when it names no author)
   const authors = [named('author', 'inventor', 'programmer', 'presenter', 'artist', 'director', 'performer', 'podcaster', 'interviewee', 'cartographer', 'sponsor', ''), named('editor'), named('contributor')].find((l) => l.length) ?? [];
   const year = /\b(\d{4})\b/.exec(str(d.date))?.[1] ?? '';
   const journal = type === 'chapter' ? str(d.bookTitle)
-    : str(d.journalAbbreviation) || str(d.publicationTitle) || str(d.proceedingsTitle) || str(d.encyclopediaTitle) || str(d.dictionaryTitle) || str(d.blogTitle) || str(d.websiteTitle);
+    : str(d.journalAbbreviation) || str(d.publicationTitle) || str(d.proceedingsTitle) || str(d.encyclopediaTitle) || str(d.dictionaryTitle) || str(d.blogTitle) || str(d.websiteTitle)
+      || str(d.forumTitle) || str(d.programTitle) || str(d.code) || str(d.reporter);
   const base = cleanRef({
     id: known?.id, type, authors, title: plainTitle(str(d.title)), journal: plainTitle(journal), year,
     volume: str(d.volume), issue: str(d.issue), pages: str(d.pages), doi: str(d.DOI) || (/\bDOI:\s*(\S+)/i.exec(str(d.extra))?.[1] ?? ''),
@@ -177,12 +196,28 @@ export function fromZotero(item: Json, collections: Map<string, string>, known?:
   });
 }
 
-/** Zotero's collections as library collections ("z-" and Zotero's key, so a second sync finds them). */
-export function zoteroCollections(list: Json[], now = Date.now(), library?: string): LibCollection[] {
+/**
+ * The id each Zotero collection has here, by its key: "z-" and the key, so a second sync finds it. A
+ * key is its library's own, so where another library's collection has that id already (`had`), it is
+ * "z-", the library and the key.
+ */
+function collectionIds(list: Json[], had: LibCollection[], library?: string): Map<string, string> {
+  const byId = new Map(had.map((c) => [c.id, c]));
+  return new Map(list.map((c) => {
+    const key = str(c.key), short = `z-${key}`, long = `z-${library}-${key}`;
+    const owner = byId.get(short)?.zotero;
+    const taken = !!library && (byId.has(long) || (!!owner && owner !== library && owner !== UNKNOWN_LIBRARY));
+    return [key, taken ? long : short];
+  }));
+}
+
+/** Zotero's collections as library collections, with the ids they have here (`ids`, collectionIds). */
+export function zoteroCollections(list: Json[], now = Date.now(), library?: string, ids = collectionIds(list, [], library)): LibCollection[] {
+  const idOf = (key: string) => ids.get(key) ?? `z-${key}`;
   return list.map((c) => {
     const d = (c.data ?? {}) as Json;
     const parent = str(d.parentCollection);
-    return { id: `z-${str(c.key)}`, name: str(d.name) || 'Zotero collection', kind: 'references' as const, ...(parent && parent !== 'false' ? { parent: `z-${parent}` } : {}), modified: now, ...(library ? { zotero: library } : {}) };
+    return { id: idOf(str(c.key)), name: str(d.name) || 'Zotero collection', kind: 'references' as const, ...(parent && parent !== 'false' ? { parent: idOf(parent) } : {}), modified: now, ...(library ? { zotero: library } : {}) };
   });
 }
 
@@ -226,6 +261,20 @@ export async function fetchZotero(link: ZoteroLink, get: WebGet): Promise<Zotero
   return { collections, items };
 }
 
+/** The Zotero link kept on this computer can be opened but not read as one: trying again won't help, connecting again does. */
+export class DamagedZoteroLinkError extends Error {}
+
+/** The Zotero link from its file's text (null when none is kept). One cut short or changed by hand throws DamagedZoteroLinkError, never taken for none. */
+export function parseZoteroLink(text: string | null): ZoteroLink | null {
+  if (text === null) return null;
+  let raw: unknown;
+  try { raw = JSON.parse(text); } catch { throw new DamagedZoteroLinkError('damaged, cut short'); }
+  if (raw === null) return null;
+  const { library, key, version } = raw as Partial<Record<keyof ZoteroLink, unknown>>;
+  if (typeof library !== 'string' || typeof key !== 'string') throw new DamagedZoteroLinkError('damaged');
+  return { library, key, version: typeof version === 'number' && Number.isFinite(version) ? version : 0 };
+}
+
 /** The owner recorded for a collection brought in from Zotero before libraries were recorded, when its library can't be known. */
 export const UNKNOWN_LIBRARY = 'unknown';
 
@@ -238,8 +287,8 @@ export const UNKNOWN_LIBRARY = 'unknown';
  * library are taken as its own. It never decides whose a collection is.
  */
 export function applyZotero(lib: LibraryData, got: ZoteroChanges, link: ZoteroLink, now = Date.now(), lastLibrary: string | null = link.library): ZoteroSync {
-  const cols = zoteroCollections(got.collections, now, link.library);
-  const colIds = new Map(cols.map((c) => [c.id.slice(2), c.id]));
+  const colIds = collectionIds(got.collections, lib.collections, link.library);
+  const cols = zoteroCollections(got.collections, now, link.library, colIds);
   // (an item's key is its library's own: a reference from another library that has the same key is another
   // paper. One brought in before the library was recorded is the library synced last's; with none known, its key decides)
   const libraryOf = (r: LibReference): string => r.zotero!.library || (lastLibrary ?? '');

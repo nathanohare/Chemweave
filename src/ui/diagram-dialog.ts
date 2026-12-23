@@ -4,10 +4,11 @@
 // Edit Diagram omits layout switching and presents a spacious 2-column studio: a detailed outline
 // table on the left and a large live preview (with attached structures) + style settings on the right.
 
+import { bindNumericStep, setAutoNumber } from './num-range';
 import { radioGroup } from './radio-keys';
 import {
   DIAGRAM_BY_ID, DIAGRAM_CATEGORIES, DIAGRAM_COLOURS, DIAGRAM_DEFAULTS, DIAGRAM_LAYOUTS,
-  diagramParts, diagramStructureLines, heldLines, newDiagram, renderDiagramDoc, shownText,
+  diagramParts, diagramStructureLines, diagramTextSize, heldLane, heldLines, laneLine, newDiagram, renderDiagramDoc, shownText,
   type DiagramCategory, type DiagramColours, type DiagramData,
 } from '../design/diagrams';
 import {
@@ -33,6 +34,7 @@ import type { RichField } from './rich-field';
 import { nameFields, nameFromParts, type RichName } from './rich-names';
 import { bindSizeInputs } from './size-units';
 import { minOf } from '../io/min-max';
+import { keyForWindowOver } from './window-drop';
 import { copyWasRefused } from '../io/clipboard';
 
 export type DiagramStructureHooks = EnergyStructureHooks;
@@ -198,6 +200,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
 
     const accent = $<HTMLInputElement>('input[name=accent]');
     const size = $<HTMLInputElement>('input[name=size]');
+    bindNumericStep(size, 0.5, 4, 96);
     const wIn = $<HTMLInputElement>('input[name=w]'), hIn = $<HTMLInputElement>('input[name=h]');
     const rounded = $<HTMLInputElement>('input[name=rounded]'), shadow = $<HTMLInputElement>('input[name=shadow]');
     const rowsBox = $<HTMLDivElement>('.dg-rows');
@@ -420,7 +423,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
         if (t && !pop.contains(t) && !chip.contains(t)) closeIconPop();
       };
       const onEsc = (e: KeyboardEvent) => {
-        if (e.key === 'Escape') {
+        if (e.key === 'Escape' && !keyForWindowOver(e, pop)) {
           e.stopPropagation();
           e.preventDefault();
           closeIconPop();
@@ -1215,6 +1218,8 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
     const draw = (): void => {
       const cur = data();
       const structs = currentStructures();
+      // (what a blank Text Size box stands for, for its arrow keys to go from)
+      setAutoNumber(size, cur.size ? undefined : diagramTextSize(cur));
       const passStructs = Object.keys(structs).length > 0 || o.structures !== undefined || o.structureHooks !== undefined;
       view.innerHTML = passStructs ? o.preview(cur, structs) : o.preview(cur);
       const svg = view.querySelector('svg');
@@ -1222,7 +1227,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
         const parts = diagramParts(cur);
         const ns = 'http://www.w3.org/2000/svg';
         for (const s of parts.shapes) {
-          const line = heldLines(s)?.[0];
+          const lane = heldLane(s), line = lane ? laneLine(cur, lane) : heldLines(s)?.[0];
           if (!line) continue;
           const x = Math.min(s.x1, s.x2), y = Math.min(s.y1, s.y2);
           const w = Math.abs(s.x2 - s.x1), h = Math.abs(s.y2 - s.y1);

@@ -4,18 +4,19 @@
 import type { FragmentResult } from '../worker/chem-worker';
 import type { DescriptorKey, TextRun } from '../model';
 import { parseAdduct, ionMz, MAX_ADDUCT_LENGTH, type Adduct } from '../chem/hrms';
-import { elementalAnalysis, ionCounts, isotopePattern, labeledCounts, labeledElementalAnalysis, labeledHill, labeledIon, nuclideMass, jobackTb, type IsotopePeak, type JobackResult } from '../chem/analysis';
+import { elementalAnalysis, ionCounts, isotopePattern, peakWindow, labeledCounts, labeledElementalAnalysis, labeledHill, labeledIon, nuclideMass, jobackTb, type IsotopePeak, type JobackResult } from '../chem/analysis';
 import type { PkaSite } from '../chem/pka';
-import { chargeText, hasWildcard, hillFormula, withoutCharge } from '../chem/formula';
+import { chargeAtEnd, chargeText, hasWildcard, hillFormula, withoutCharge } from '../chem/formula';
 import { electronPrefs, roman, sup, type MetalCount } from '../chem/electrons';
 import { nameRuns } from '../chem/namer';
 import type { Compound } from '../chem/pubchem';
-import { ownFlash, waterBoils, withoutSolutions } from '../chem/source-values';
+import { ownFlash, waterBoils, withoutSolutions, type Change } from '../chem/source-values';
 import { ESTIMATE_NOTE, readBoilingPoint } from '../chem/boiling-point';
-import { readDensity, readFlashPoint, readTemperature, readPressureAt, readRefractiveIndex, labCalc, labCalcEmptyWhy, calcName, type LabCalc } from '../chem/bench';
+import { readDensity, readFlashPoint, readMeltingPoint, readTemperature, readPressureAt, readRefractiveIndex, labCalc, labCalcEmptyWhy, calcName, type LabCalc } from '../chem/bench';
 import { DEFAULT_ANALYSIS, ROW_NAMES, SECTION_ROWS, DESC_NAMES, DESC_LABELS, analysisPrefs, calcOf, defaultDescriptors, tempText, pressureText, type AnalysisPrefs } from '../chem/analysis-prefs';
 import { after, guardedAt } from '../regex-behind';
 import { isElementList } from '../chem/labels';
+import type { RowExport, RowMass } from '../chem/rgroup';
 import type { Doc } from '../model';
 import { weighLeftUnits, leftUnitsProblem, unitMissText, type RepeatGroup, type UnitMiss } from '../chem/polymer';
 
@@ -24,8 +25,8 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 /** A formula with subscript counts and a superscript charge, as HTML. */
 export function formulaHtml(f: string): string {
   // the charge: + or − at the end, with its size after a space (C4H12N2 2+)
-  const m = /^(.*?)(?:\s+(\d+))?([+−])?$/.exec(f)!;
-  return esc(m[1]).replace(/([A-Za-z])(\d+)/g, '$1<sub>$2</sub>') + (m[3] ? `<sup>${m[2] ?? ''}${m[3]}</sup>` : '');
+  const c = f.endsWith('-') ? null : chargeAtEnd(f);
+  return esc(c?.body ?? f).replace(/([A-Za-z])(\d+)/g, '$1<sub>$2</sub>') + (c ? `<sup>${c.size}${c.sign}</sup>` : '');
 }
 
 /** An adduct label with its charge raised: [M+H]<sup>+</sup>. */
@@ -296,8 +297,8 @@ export function nameHtml(state: NameState): string {
 }
 
 
-/** A bench value: measured (from PubChem) or estimated here; `at`, the temperature a measured vapor pressure is for (°C, null when its source doesn't say); `q`, the < > ~ its source writes before it; `from`, the measurement under vacuum (°C, and its pressure as PubChem gives it) that a boiling point at 1 atm was worked out from. */
-export interface BenchValue { v: number; measured: boolean; at?: number | null; q?: string; from?: { c: number; pressure: string } }
+/** A bench value: measured (from PubChem) or estimated here; `at`, the temperature a measured vapor pressure is for (°C, null when its source doesn't say); `q`, the < > ~ its source writes before it; `from`, the measurement under vacuum (°C, and its pressure as PubChem gives it) that a boiling point at 1 atm was worked out from; `how`, what the compound does at a melting or boiling point besides or instead of melting or boiling. */
+export interface BenchValue { v: number; measured: boolean; how?: Change; at?: number | null; q?: string; from?: { c: number; pressure: string } }
 /** The bench values of a structure, as far as they are known: °C, g/mL, kPa and n. */
 export type Bench = Partial<Record<'density' | 'bp' | 'mp' | 'vp' | 'flash' | 'ri', BenchValue>>;
 
@@ -313,8 +314,9 @@ export function benchValues(r: FragmentResult, c?: Compound | null): Bench {
     // (one measured only under vacuum is worked out at 1 atm, and is an estimate)
     // (a solution's values left out, as Physical Constants does: 111 °C is hypochlorite solution's)
     const bp = readBoilingPoint(c.boilingPoint.map(withoutSolutions).filter((t) => !waterBoils(readTemperature([t]) ?? 0, t, r.smiles)));
-    if (bp && isFinite(bp.c)) out.bp = { v: bp.c, measured: !bp.estimate, ...(bp.from ? { from: bp.from } : {}) };
-    m('mp', readTemperature(c.meltingPoint.map(withoutSolutions)));
+    if (bp && isFinite(bp.c)) out.bp = { v: bp.c, measured: !bp.estimate, ...(bp.how ? { how: bp.how } : {}), ...(bp.from ? { from: bp.from } : {}) };
+    const mp = readMeltingPoint(c.meltingPoint.map(withoutSolutions));
+    if (mp && isFinite(mp.c)) out.mp = { v: mp.c, measured: true, ...(mp.how ? { how: mp.how } : {}) };
     const vp = readPressureAt(c.vaporPressure ?? [], r.smiles);
     // (just 1 atm, with no temperature, for a compound that boils below room temperature only says it is a gas)
     const gas = vp && vp.at === null && Math.abs(vp.kPa - 101.325) < 0.01 && out.bp && out.bp.v < 20;
@@ -367,7 +369,8 @@ function benchText(k: string, x: BenchValue, prefs: AnalysisPrefs): string {
   if (k === 'density') return `${x.v.toFixed(x.measured ? 3 : 2)} g/mL`;
   if (k === 'ri') return x.v.toFixed(4);
   if (k === 'vp') return esc(x.q ?? '') + pressureHtml(x.v, prefs);
-  return tempText(x.v, prefs.units.temp);
+  // ("250 °C (dec.)", as papers write it)
+  return tempText(x.v, prefs.units.temp) + (x.how ? ` (${x.how === 'decomposes' ? 'dec.' : x.how})` : '');
 }
 
 /** Why the estimates worked out from the drawn structure are not given for one with a numbered repeat group counted unit by unit. */
@@ -565,8 +568,7 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
         if (!(ion.pattern && ion.pattern.length)) return wrap('<p class="muted small">No isotope pattern for this ion: an element or isotope label in it isn\'t in the isotope table, or the ion loses a labeled atom.</p>');
         // the peaks of 0.5 % or more (with any between), so a Br6 or Cl4 cluster shows its tallest peaks
         const pat = ion.pattern;
-        const big = pat.map((q, k) => (q.rel >= 0.5 ? k : -1)).filter((k) => k >= 0);
-        const first = big[0] ?? 0, last = Math.min(big[big.length - 1] ?? 5, first + 11);
+        const [first, last] = peakWindow(pat.map((q) => q.rel), 0.5) ?? [0, 5];
         const top = pat.slice(first, last + 1);
         return wrap(`<details class="iso"><summary>Isotope pattern ${adductHtml(ion.adduct.label)}</summary>
       ${patternSvg(top)}
@@ -843,9 +845,26 @@ export async function withLeftUnits(
   return numbered || wild ? { r: { ...w.r, ...(numbered ? { smiles: '' } : {}), ...(wild ? { partial: true } : {}) } } : w;
 }
 
+/**
+ * One compound of the R-Group Table with the repeat groups left in it (rowMolfiles) counted as this panel counts
+ * them: a polymer's formula in parts, with no mass, or null for one that can't be counted.
+ */
+export async function countedRow(doc: Doc, m: RowExport, r: FragmentResult, fragments: Parameters<typeof weighLeftUnits>[3]): Promise<RowMass> {
+  const w = await withLeftUnits(doc, m.groups, m, r, fragments);
+  if (!w || w.r.error || w.r.partial) return null;
+  return w.polymer ? { formula: w.polymer.ends, units: w.polymer.units, mw: null, exact: null } : { formula: w.r.formula, mw: w.r.mw, exact: w.r.exact };
+}
+
 /** A polymer's formula as HTML: (C<sub>2</sub>H<sub>4</sub>)<i>n</i>. */
 export function polymerFormulaHtml(ends: string, units: { text: string; formula: string }[]): string {
   return formulaHtml(ends) + units.map((u) => `(${formulaHtml(u.formula)})<sub><i>${esc(u.text)}</i></sub>`).join('');
+}
+
+/** A structure's card with a line at its foot for each note (a repeat bracket left out of the count). */
+export function withNotes(html: string, notes: readonly string[]): string {
+  if (!notes.length) return html;
+  const end = html.lastIndexOf('</div>');
+  return `${html.slice(0, end)}${[...new Set(notes)].map((n) => `<p class="muted small">${esc(n)}</p>`).join('')}${html.slice(end)}`;
 }
 
 /** The panel for a structure holding a polymer's repeat unit: its formula and the masses of the parts. */

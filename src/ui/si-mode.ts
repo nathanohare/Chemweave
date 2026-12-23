@@ -7,9 +7,11 @@
 // Structures are drawn with the drawing tools (Edit Structure); compounds go to and come from
 // the Compound Library; references come from My Library.
 
+import { savingField } from '../editor/field-keys';
 import { twoD } from '../si/spectrum-2d';
 import { textBlockName } from '../si/front-layout';
-import { dropFailureReason, markFilesTaken } from './window-drop';
+import { lastPageBeforeSpectra, pagesTo, siPageCount, withPageCount, writesPageCount, type Laid, type LaidDoc } from '../si/spectra-pages';
+import { dropFailureReason, keyForWindowOver, markFilesTaken } from './window-drop';
 import { chargeDigitEdits, chargeNote } from '../text/charge-digits';
 import { fieldLabelNodes } from './field-label';
 
@@ -34,7 +36,7 @@ import type { Tab } from '../workspace';
 import type { Contents, Doc } from '../model';
 import type { DocStyle } from '../style';
 import { defaultStyles, defaultWatermark, WATERMARKS, type DocText, type Watermark } from '../document/document';
-import { compileSi, compoundBookmark, siMark, labelKey, objectLabelSets, sectionLandscape, setNewPage, spectraPagesBefore, startsNewPage, type SiPreviewTarget, type SiTableRef } from '../si/compile-doc';
+import { compileSi, compoundBookmark, siMark, labelKey, objectLabelSets, sectionLandscape, setNewPage, spectraPagesBefore, startsNewPage, type CompileHost, type SiPreviewTarget, type SiTableRef } from '../si/compile-doc';
 import type { FlagChange, SiPreview } from './si-preview';
 import { addFlagComments, fieldNameOn } from '../si/flag-comments';
 import { mentionPicker, threadCard } from './comment-cards';
@@ -47,6 +49,7 @@ import { pageOf, pageSettings, storeHyphenation, storeWatermark } from '../si/pa
 import { DocTablesUI, penControlsIn, showPen, wirePen, type PenControls } from './doc-tables-ui';
 import { PT_PER_CM, moveColumnBorder, setColumnWidthCm, setColumnWidthsCm, textWidthOf } from '../si/table-format';
 import { parseLength } from './doc-panel';
+import { cmRead, cmShown, lengthUnit, onLengthUnit, showLengthUnits } from './length-unit';
 import { siPreviewPrefs } from './mode-prefs';
 import { captionSrc, compoundSrc, gpSrc, parseSrc, sectionSrc, sourceAccess } from '../si/source-map';
 import { CUSTOM_TEXT_FILE, customShown, customTextJson, readCustomText, readCustomTextToChange } from '../si/custom-text';
@@ -90,7 +93,7 @@ import { addDictionaryWord, dictionaryWords } from '../si/dictionary';
 import { typingPrefs } from '../text/typing';
 import { editReference } from './references-dialog';
 import { cloneJson } from '../si/pyjson';
-import { blankRef, cleanRef, fetchDoi, newRefId, parseReferenceText, splitDois, type Reference } from '../document/references';
+import { authorShown, blankRef, cleanRef, fetchDoi, groupName, newRefId, parseReferenceText, splitDois, type Reference } from '../document/references';
 import { newTable, tableFileName } from '../si/tables';
 import { NO_TEXT_IN_DRAWING, nativeClipboard, nativeText, pastedElementLists, readClipboardText, type Pasted } from '../io/clipboard';
 import { ask, askChoice } from './ask';
@@ -101,7 +104,7 @@ import { FOUND_FROM_KEY, HRMS_DIR, MAX_FILE_BYTES as MAX_REPORT_BYTES, PRINT_KEY
 import { readReportFile } from '../si/report-files';
 import { adductDisplay, sameFormula, speciesLabel, ChemError, unreadableFacts, type MolFacts, type Peak } from '../si/chem';
 import { ENGINE_SKIPPED } from '../chem/client';
-import { formulaCharacters } from '../chem/formula';
+import { chargeAtEnd, formulaCharacters } from '../chem/formula';
 import { addInfo, infoIcon } from './info-tip';
 import { computeLabels, type SiLabels } from '../si/labels';
 import { projectWarnings, type ProjectWarning } from '../si/project-warnings';
@@ -151,6 +154,8 @@ export interface SiModeHost {
    */
   analyze(molfile: string): Promise<{ formula: string; mw: number; exact: number; labeled: boolean; wildcard?: boolean; note?: string } | null>;
   smiles(molfile: string): Promise<string | null>;
+  /** A polymer's own SMILES and repeat unit, as the Compound Library keeps it; undefined for a structure that isn't one, null for one the engine couldn't write. */
+  polymer?(molfile: string): Promise<{ smiles: string; unit: string; parts: string } | null | undefined>;
   /** Draw a structure with the drawing tools, in `style` (else the project's); `done` gets it (null: cancelled). */
   editStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void, style?: DocStyle): void;
   /** A drawing as an SVG picture and as CDXML (to draw it again), in `style` (else the project's); null when empty. */
@@ -166,7 +171,7 @@ export interface SiModeHost {
   /** Whether Paste gives a drawing copied here that the browser would not put on the clipboard (copyWasRefused). */
   copyRefused?(): boolean;
   /** The library (loaded): what it holds now, and a change to it. */
-  library(): Promise<{ now: LibraryData; change(f: (lib: LibraryData) => LibraryData): void; /** Why it couldn't be read or saved, or ''. */ problem?: string; /** Why changes to it aren't saved now, or ''. */ unsavedWhy?(): string }>;
+  library(): Promise<{ now: LibraryData; change(f: (lib: LibraryData) => LibraryData): void; /** Why it couldn't be read or saved, or ''. */ problem?: string; /** Why changes to it aren't saved now, or ''. */ unsavedWhy?(): string; /** Say it when the save of what was just added fails. */ sayIfNotSaved?(): void }>;
   /** Files chosen to add (spectra, other files). */
   pickFiles(label: string, exts: string[]): Promise<{ name: string; bytes: Uint8Array }[]>;
   /** File ▸ New ▸ SI Project: a new project, opened in its tab (null: none made; absent: can't be made here). */
@@ -442,7 +447,7 @@ const RIBBON = `
     </div><div class="rb-label">Alignment</div></div>
     <div class="rb-group"><div class="rb-row">
       <div class="rb-col">
-        <label class="rb-field" title="Width of the selected cells' columns, in cm (or type in, mm or pt); empty: the column fits its text">Width <input class="rb-text rb-num" data-si-field="col-width" spellcheck="false" /></label>
+        <label class="rb-field" data-length-unit="tip" title="Width of the selected cells' columns, in inches (or type cm, mm or pt); empty: the column fits its text">Width <input class="rb-text rb-num" data-si-field="col-width" spellcheck="false" /></label>
         <button data-si-tbl="distribute" title="Distribute Columns: every column the same width">Distribute Columns</button>
       </div>
       <div class="rb-col">
@@ -459,7 +464,7 @@ const RIBBON = `
         <button data-si-tbl="remove-picture" title="Remove the picture from the selected cell (the file remains in images/)">Remove Picture</button>
       </div>
       <div class="rb-col">
-        <label class="rb-field" title="The picture's printed width (empty: its own size, never wider than the text)">Custom width <input type="number" class="rb-num" data-si-field="width" min="0" step="0.1" /> cm</label>
+        <label class="rb-field" title="The picture's printed width (empty: its own size, never wider than the text)">Custom width <input type="number" class="rb-num" data-si-field="width" min="0" step="0.05" /> <span data-length-unit></span></label>
       </div>
     </div><div class="rb-label">Cell Picture</div></div>
   </div>
@@ -496,7 +501,7 @@ const RIBBON = `
     <div class="rb-group"><div class="rb-row">
       <button class="rb-big" data-si-fig="crop" data-ic="crop" title="Crop: cut the picture's sides (its file is not changed)"><span class="rb-icon"></span>Crop</button>
       <div class="rb-col">
-        <label class="rb-field" title="The figure's printed width (empty: its own size, never wider than the text)">Custom width <input type="number" class="rb-num" data-si-field="fig-width" min="0" step="0.1" /> cm</label>
+        <label class="rb-field" title="The figure's printed width (empty: its own size, never wider than the text)">Custom width <input type="number" class="rb-num" data-si-field="fig-width" min="0" step="0.05" /> <span data-length-unit></span></label>
       </div>
     </div><div class="rb-label">Size</div></div>
     <div class="rb-group"><div class="rb-row">
@@ -976,6 +981,8 @@ export class SiMode {
     this.ribbon.setAttribute('aria-label', 'SI Project');
     this.ribbon.hidden = true;
     this.ribbon.innerHTML = RIBBON;
+    showLengthUnits(this.ribbon);
+    onLengthUnit(() => { if (this.activeTable) this.tableState(this.activeTable); if (this.activeFigure) this.figureChosen(this.activeFigure); });
     // what SI Project mode is, behind an "i" at the right of the tab row (where Canvas mode's warnings are)
     this.ribbon.querySelector('.rb-tabs')!.append(infoIcon('SI Project mode builds a Supporting Information from its sections, compounds and references; the Live Preview shows it as it compiles. An SI project is one file (.chemsi, a zip of the project’s folder): Save (Ctrl+S) or AutoSave keeps it up to date. Select a section or a compound on the left, or the project’s name for its cover page, table of contents and text block.', 'si-mode-info'));
     // (Bullets ▾ and Numbering ▾ offer Document mode's bullet library and number formats)
@@ -1008,7 +1015,7 @@ export class SiMode {
     wirePen(this.penControls(), this.tableUI, () => this.activeTable?.refocus());
     // (Esc stops Border Painter wherever the typing is: the cells are drawn again after each edge painted)
     document.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape' || !this.tableUI.painting || !this.pane.isConnected || this.pane.offsetParent === null) return;
+      if (e.key !== 'Escape' || keyForWindowOver(e, this.pane) || !this.tableUI.painting || !this.pane.isConnected || this.pane.offsetParent === null) return;
       e.preventDefault();
       e.stopPropagation();
       this.tableUI.setPainting(false);
@@ -1073,19 +1080,19 @@ export class SiMode {
       const ds = (e.target as HTMLElement).closest<HTMLSelectElement>('select[data-si-dash]');
       if (ds) { void this.dashCommand(ds.dataset.siDash!, ds.value); return; }
       const f = (e.target as HTMLElement).closest<HTMLInputElement>('[data-si-field]');
-      if (f?.dataset.siField === 'fig-width') { void this.activeFigure?.setWidth(Number(f.value)); return; }
+      if (f?.dataset.siField === 'fig-width') { { const fig = this.activeFigure; if (fig) void fig.setWidth(cmRead(f.value, fig.state.width) ?? 0); }; return; }
       const t = this.activeTable;
       if (!f || !t) return;
       if (f.dataset.siField === 'shade') { void t.shade(f.value.toLowerCase() === '#ffffff' ? undefined : f.value.toLowerCase()); return; }
       if (f.dataset.siField === 'col-width') {
         const v = f.value.trim();
-        const pt = v ? parseLength(v, 'cm') : null;
-        if (v && (pt === null || pt <= 0)) { this.host.flash('Type a width, such as 2.5 (cm), 1 in or 30 mm; leave it empty for the column to fit its text.'); this.tableState(t); return; }
+        const pt = v ? parseLength(v, lengthUnit()) : null;
+        if (v && (pt === null || pt <= 0)) { this.host.flash('Type a width, such as 2.5 cm, 1 in or 30 mm; leave it empty for the column to fit its text.'); this.tableState(t); return; }
         void t.setColumnWidth(pt === null ? null : pt / PT_PER_CM);
         return;
       }
       if (f.dataset.siField === 'head') void t.setHeaderRows(Number(f.value));
-      else void t.setPictureWidth(Number(f.value));
+      else void t.setPictureWidth(cmRead(f.value, t.state.width ?? 0) ?? 0);
     });
     // the Table Layout tab shows while a table's cell is being typed in; the last box typed in takes symbols and formatting
     this.pane.addEventListener('focusin', (e) => {
@@ -1201,7 +1208,7 @@ export class SiMode {
     const people = p.people;
     const close = (): void => { pop.remove(); document.removeEventListener('mousedown', outside, true); document.removeEventListener('keydown', esc, true); if (this.flagPop?.close === close) this.flagPop = null; };
     const outside = (e: MouseEvent): void => { if (!pop.contains(e.target as Node) && !at.contains(e.target as Node)) close(); };
-    const esc = (e: KeyboardEvent): void => { if (e.key === 'Escape' && !(e.target as HTMLElement).closest?.('.cmt-input')) { close(); at.focus(); } };
+    const esc = (e: KeyboardEvent): void => { if (e.key === 'Escape' && !keyForWindowOver(e, pop) && !(e.target as HTMLElement).closest?.('.cmt-input')) { close(); at.focus(); } };
     for (const fl of p.allFlags().filter((x) => anchors.includes(x.anchor))) {
       const iso = (d: string): string => (d && !Number.isNaN(Date.parse(d)) ? new Date(d).toISOString() : '');
       const thread: CommentThread = { author: fl.flag.by || 'SI flag', date: iso(fl.flag.at), text: fl.flag.comment, ...(fl.thread.replies.length ? { replies: fl.thread.replies.map((r) => ({ author: r.by || 'SI flag', date: iso(r.at), text: r.text })) } : {}), ...(fl.resolved ? { done: true } : {}) };
@@ -1519,6 +1526,7 @@ export class SiMode {
     const tab = this.ribbon.querySelector<HTMLElement>('[data-si-tab="table"]')!;
     const design = this.ribbon.querySelector<HTMLElement>('[data-si-tab="tabledesign"]')!;
     if (t === this.activeTable && !tab.hidden === !!t) { if (t) this.tableState(t); return; }
+    if (t !== this.activeTable) this.leaveField((x) => x !== 'fig-width');
     this.activeTable = t;
     tab.hidden = !t;
     design.hidden = !t;
@@ -1572,7 +1580,7 @@ export class SiMode {
       case 'borders': this.tableUI.bordersMenu(r.left, r.bottom + 2, 'ACS Rules Only'); return;
       case 'painter': this.tableUI.setPainting(!this.tableUI.painting); return;
       // (in cm, as the Width box)
-      case 'cell-margins': void this.tableUI.cellMarginsDialog('cm'); return;
+      case 'cell-margins': void this.tableUI.cellMarginsDialog(); return;
       case 'gridlines':
         this.gridlines = !this.gridlines;
         if (this.preview) { this.preview.view.gridlines = this.gridlines; this.preview.view.redraw(); }
@@ -1628,7 +1636,7 @@ export class SiMode {
       contentsOf: (m) => this.host.contentsOf(m),
       sizeOf: (x) => this.host.sizeOf(x),
       pictureOf: (m) => this.host.pictureOf(m),
-      pdfPages: (b, most) => import('../render/pdf-page').then((m) => m.pdfPages(b, most)),
+      pdfPages: (b, most, each) => import('../render/pdf-page').then((m) => m.pdfPages(b, most, each)),
       contentBox: (src) => import('../render/pdf-page').then((m) => m.pictureContentBox(src)),
       inkMap: (src) => import('../render/pdf-page').then((m) => m.pictureInkMap(src)),
       act: (f) => this.act(f, false),
@@ -1856,9 +1864,16 @@ export class SiMode {
     ], { run: () => {} });
   }
 
+  /** A value typed in a ribbon box for the table or figure picked so far goes to that one before another is picked. */
+  private leaveField(mine: (field: string) => boolean): void {
+    const typing = document.activeElement;
+    if (typing instanceof HTMLInputElement && typing.dataset.siField && mine(typing.dataset.siField)) typing.blur();
+  }
+
   /** A figure picked (or none): the Picture Format tab shows (or goes), with that figure's width. */
   private figureChosen(f: SiFigureEditor | null): void {
     const tab = this.ribbon.querySelector<HTMLElement>('[data-si-tab="figure"]')!;
+    if (f !== this.activeFigure) this.leaveField((x) => x === 'fig-width');
     // (a structure picked in the Live Preview lets go: one Picture Format at a time)
     if (f && this.placedStructure) this.preview?.letGo();
     this.activeFigure = f;
@@ -1867,7 +1882,7 @@ export class SiMode {
     if (!f) return;
     const w = this.ribbon.querySelector<HTMLInputElement>('[data-si-field="fig-width"]')!;
     const st = f.state;
-    w.value = st.width ? String(st.width) : '';
+    w.value = st.width ? cmShown(st.width) : '';
     // (Reset Picture only does something to a cropped or rotated picture)
     for (const reset of this.ribbon.querySelectorAll<HTMLButtonElement>('[data-si-fig="reset-picture"]')) reset.disabled = !st.edited;
     this.figurePlaceState();
@@ -1888,12 +1903,12 @@ export class SiMode {
     head.value = String(st.headRows);
     head.max = String(st.rows);
     const w = this.ribbon.querySelector<HTMLInputElement>('[data-si-field="width"]')!;
-    w.value = st.width ? String(st.width) : '';
+    w.value = st.width ? cmShown(st.width) : '';
     w.disabled = st.width === null;
     for (const b of this.ribbon.querySelectorAll<HTMLButtonElement>('[data-si-tbl="remove-picture"]')) b.disabled = st.width === null;
     const active = document.activeElement;
     const cw = this.ribbon.querySelector<HTMLInputElement>('[data-si-field="col-width"]')!;
-    if (cw !== active) cw.value = st.colWidth === null ? '' : String(st.colWidth);
+    if (cw !== active) cw.value = st.colWidth === null ? '' : cmShown(st.colWidth);
     cw.placeholder = st.colWidth === null ? 'Auto' : '';
     const shade = this.ribbon.querySelector<HTMLInputElement>('[data-si-field="shade"]')!;
     if (shade !== active) shade.value = st.fill ?? '#ffffff';
@@ -2209,7 +2224,7 @@ export class SiMode {
     for (const n of nodes) for (let i = 0; i < n.data.length; i++) at.push([n, i]);
     const text = nodes.map((n) => n.data).join('');
     const up = (i: number) => !!at[i]?.[0].parentElement?.closest('sup');
-    const edits = chargeDigitEdits(text, up);
+    const edits = chargeDigitEdits(text, up, 0, text.length, (i) => !!at[i]?.[0].parentElement?.closest('sub'));
     if (!edits.length) { this.host.flash(chargeNote.text || 'Nothing to change: the selection has no charges to raise (Fe³⁺, SO₄²⁻).', 6000); return; }
     // each raised character in a <sup> of its own, from the end so earlier places stay put; any <sub> round it is left
     for (const e of [...edits].sort((x, y) => y.start - x.start)) {
@@ -3209,7 +3224,7 @@ export class SiMode {
       row.setAttribute('role', 'option');
       row.tabIndex = 0;
       row.dataset.ref = id;
-      const authors = Array.isArray(r.authors) ? (r.authors as string[]).join('; ') : '';
+      const authors = Array.isArray(r.authors) ? (r.authors as string[]).map((a) => authorShown(String(a))).join('; ') : '';
       const text = el('div', 'si-ref-text', [authors, r.title, [r.journal, r.year, r.volume, r.pages].filter(Boolean).join(', '), r.doi ? `DOI: ${r.doi}` : ''].map((x) => String(x ?? '').trim().replace(/\.$/, '')).filter(Boolean).join('. '));
       const uses = el('div', 'si-ref-uses muted', '');
       row.append(el('span', 'si-ref-n', String(i + 1)), text, uses);
@@ -3564,6 +3579,7 @@ export class SiMode {
     return {
       project: p,
       section: s,
+      cellsBeside: (t) => this.tables.reduce((n, e) => n + (e === t ? 0 : e.size), 0),
       flash: (m) => this.host.flash(m),
       label: this.label,
       mentionable: this.mentionable,
@@ -3976,13 +3992,17 @@ export class SiMode {
         const go = await askChoice('Apply Defaults to All Spectra', `${own} spectrum file${own === 1 ? ' has' : 's have'} settings of ${own === 1 ? 'its' : 'their'} own (and perhaps a structure box dragged to a place of ${own === 1 ? 'its' : 'their'} own). They will all follow the settings above.`, [{ value: 'go', label: 'Apply Defaults', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
         if (go !== 'go') return;
         await this.act(async () => {
+          // (one that can't be saved keeps its settings, and is named at the end; the others go on)
+          const failed: string[] = [];
+          let why = '';
           for (const c of p.compounds) {
             let touched = false;
             const was = cloneJson(c.data);
             for (const [, i] of spectrumItems(c)) if (i.layout || i.pages) { delete i.layout; delete i.pages; touched = true; }
             // (put back when it can't be saved)
-            if (touched) try { await p.saveCompound(c); } catch (e) { putBack(c.data, was); throw e; }
+            if (touched) try { await p.saveCompound(c); } catch (e) { putBack(c.data, was); failed.push(this.idOf(c)); why ||= e instanceof Error ? e.message : String(e); }
           }
+          if (failed.length) this.host.flash(`Could not apply the defaults to the spectra of ${failed.length > 5 ? `${failed.slice(0, 5).join(', ')} and ${failed.length - 5} more` : failed.join(', ')}: ${why}`, 8000);
         });
       })());
       card.append(reset);
@@ -4951,6 +4971,8 @@ export class SiMode {
   private liveStay = false;
   /** The number of the last page before the Spectra section, as last laid out (null: not since a change): the spectra's go on from it. */
   private wholeLast: number | null = null;
+  /** How many pages the whole SI prints, as last counted (null: not since a change). */
+  private wholeCount: number | null = null;
   /** Changes the preview had to show so far (a page number worked out before the last one isn't kept). */
   private liveChanges = 0;
   /** The pages of each PDF spectrum, by its bytes' fingerprint (counted once). */
@@ -4958,7 +4980,7 @@ export class SiMode {
 
   /** Update the live preview in `ms` (edits close together make one update); `dirty`: something changed, compile again. */
   private liveSoon(ms = 1000, dirty = true): void {
-    if (dirty) { this.liveDirty = true; this.wholeLast = null; this.liveChanges++; }
+    if (dirty) { this.liveDirty = true; this.wholeLast = this.wholeCount = null; this.liveChanges++; }
     // (every spectrum read again: changes close together wait for one another a little longer)
     if (dirty && this.spectraAllFor && ms > 0) ms = Math.max(ms, 2500);
     if (!this.liveOn || !this.project) return;
@@ -4978,7 +5000,7 @@ export class SiMode {
       cellWidths: (d, t) => import('../document/fit-columns').then((m) => m.measuredCellWidths(d, t)),
       counts: {
         pages: (b) => import('../render/pdf-page').then((m) => m.pdfPageStandIns(b)),
-        laid: async (d) => { const { DocFile } = await import('../document/doc-file'); return new DocFile({ ...d, drawingStyle: { ...this.host.siStyle() } }).layout().pages.length; },
+        laid: async (d, para) => pagesTo(await this.laidPages(d), para),
       },
     };
   }
@@ -5036,9 +5058,15 @@ export class SiMode {
       if (spectra) {
         // (their page numbers go on from the SI's last page, and from the spectra before them)
         const last = await this.wholeLastPage(p);
-        const before = target.kind === 'spectra' ? await spectraPagesBefore(p, this.liveHost(1), target.id, (_f, b) => this.pdfCount(b)) : 0;
+        const before = target.kind === 'spectra' ? await spectraPagesBefore(p, this.liveHost(1), target.id, (_f, b) => this.pdfCount(b), last === 0) : 0;
         if (this.project !== p) return;
         if (last !== null) doc = { ...doc, hf: { ...doc.hf, start: last + 1 + before } };
+        // ("S4 of S12": the whole SI's pages, not only the ones shown)
+        if (writesPageCount(doc)) {
+          const total = await this.wholePages(p);
+          doc = withPageCount(doc, total, (await this.laidPages(doc)).pages.length);
+          if (this.project !== p) return;
+        }
       }
       // (for the page still chosen: one chosen while this compiled has its own update coming)
       if (JSON.stringify(this.liveTarget()) === key) this.spectraNotice(target, got.spectraShown);
@@ -5115,15 +5143,26 @@ export class SiMode {
 
   /** The number of the last page before the Spectra section (laid out again when the SI changed since). */
   private async wholeLastPage(p: SiProject): Promise<number | null> {
-    if (this.wholeLast !== null) return this.wholeLast;
-    // (what prints before the Spectra section: the sections after it and the references print after its pages)
+    return this.wholeLast ?? this.counted(p, lastPageBeforeSpectra, (n) => { this.wholeLast = n; });
+  }
+
+  /** How many pages the whole SI prints (counted again when the SI changed since). */
+  private async wholePages(p: SiProject): Promise<number> {
+    return this.wholeCount ?? this.counted(p, siPageCount, (n) => { this.wholeCount = n; });
+  }
+
+  /** What `count` finds in the SI laid out, kept (`keep`) when nothing changed meanwhile. */
+  private async counted<T>(p: SiProject, count: (p: SiProject, host: CompileHost, laid: Laid) => Promise<T>, keep: (n: T) => void): Promise<T> {
     const changes = this.liveChanges;
-    const got = await compileSi(p, this.liveHost(0), { kind: 'whole', beforeSpectra: true });
+    const n = await count(p, this.liveHost(0), (d) => this.laidPages(d));
+    if (changes === this.liveChanges && this.project === p) keep(n);
+    return n;
+  }
+
+  /** A compiled document laid out in the SI's drawing style. */
+  private async laidPages(d: DocText): Promise<LaidDoc> {
     const { DocFile } = await import('../document/doc-file');
-    const lay = new DocFile({ ...got.doc, drawingStyle: { ...this.host.siStyle() } }).layout();
-    const last = lay.pages[lay.pages.length - 1]?.n ?? null;
-    if (changes === this.liveChanges && this.project === p) this.wholeLast = last;
-    return last;
+    return new DocFile({ ...d, drawingStyle: { ...this.host.siStyle() } }).layout();
   }
 
   /** A PDF's number of pages (counted once for each file's bytes). */
@@ -5739,11 +5778,17 @@ export class SiMode {
     };
   }
 
+  /** Change `o` and save it; a save that fails leaves it as it was, so the page shows what is saved and the next save doesn't write this. */
+  private async savedOr(o: Json, change: () => void, save: () => Promise<void>): Promise<void> {
+    const was = cloneJson(o);
+    try { change(); await save(); } catch (e) { putBack(o, was); throw e; }
+  }
+
   /** A change to the view of the dashboard shown (saved as one step of Undo); `redraw`: its grid is drawn again. */
   private async dashChange(f: (t: NonNullable<ReturnType<SiMode['dashTarget']>>) => void, redraw = true): Promise<void> {
     const t = this.dashTarget();
     if (!t || this.project?.readOnly) return;
-    await this.act(async () => { f(t); await t.save(); }, false);
+    await this.act(() => this.savedOr(t.holder, () => f(t), t.save), false);
     if (redraw) this.dashRedraw?.();
     this.dashShown();
   }
@@ -5993,7 +6038,7 @@ export class SiMode {
     if (cmd === 'refresh') { this.forgetStructure(); this.warnings.clear(); this.shownKey = ''; this.refresh(); return; }
     if (p.readOnly) { this.host.flash('This SI project is open read-only: the dashboard’s choices can’t be saved.'); this.dashShown(); return; }
     const change = async (f: () => void): Promise<void> => {
-      await this.act(async () => { f(); await t.save(); }, false);
+      await this.act(() => this.savedOr(t.holder, f, t.save), false);
       this.dashRedraw?.();
       this.dashShown();
     };
@@ -6028,7 +6073,7 @@ export class SiMode {
       const got = await ask('Status Colors', [], { ok: 'Use Colors', note: 'The color of each kind of dashboard cell, for this project. Cells are tinted lightly so their text stays readable.', body: body.el });
       if (!got) return;
       const colors = body.read();
-      await this.act(async () => { storeStatusColors(p.settings, colors); await p.saveSettings(); }, false);
+      await this.act(() => this.savedOr(p.settings, () => storeStatusColors(p.settings, colors), () => p.saveSettings()), false);
       this.dashRedraw?.();
     }
   }
@@ -6715,6 +6760,7 @@ export class SiMode {
       timer = 0;
       if (input.value === last) return;
       last = input.value;
+      savingField(input);
       this.boxSaving = { input, value: input.value };
       try { save(); } finally { this.boxSaving = null; }
     };
@@ -7180,7 +7226,7 @@ export class SiMode {
   }
 
   private async importSiNow(): Promise<void> {
-    const [f] = await this.host.pickFiles('Supporting Information (Word or PDF)', ['docx', 'pdf']);
+    const [f] = await this.host.pickFiles('Supporting Information (Word or PDF)', ['docx', 'doc', 'pdf']);
     if (!f) return;
     await this.commitAll();
     const [{ readSiFile }, I, { askImport, importSummary, importProgress }, { applyPlan }, { emfToSvg }] = await Promise.all([
@@ -7879,8 +7925,9 @@ export class SiMode {
     import('./si-settings').then(({ siSettingsWindow }) => siSettingsWindow(p, {
       save: (change) => this.act(async () => {
         if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
-        await change();
-        await p.saveSettings();
+        // (a save that fails leaves the settings as they were)
+        const was = cloneJson(p.settings);
+        try { await change(); await p.saveSettings(); } catch (e) { putBack(p.settings, was); throw e; }
         // (structures and schemes are drawn again in the style chosen)
         this.forgetStructure();
         this.host.changed();
@@ -8172,13 +8219,14 @@ export class SiMode {
 
   // ---------------------------------------------------------------- libraries
 
-  private async structureIn(c: SiCompound): Promise<{ molfile: string; smiles: string; formula: string; mw: number; drawing?: Contents; label: string; name: string } | null> {
+  private async structureIn(c: SiCompound): Promise<{ molfile: string; smiles: string; unit?: string; parts?: string; formula: string; mw: number; drawing?: Contents; label: string; name: string } | null> {
     const p = this.project!;
     const mol = await p.readStructure(c);
     if (!mol) return null;
-    const [smiles, a] = await Promise.all([this.host.smiles(mol), this.host.analyze(mol)]);
-    if (!smiles) return null;
-    return { molfile: mol, smiles, formula: a?.formula ?? '', mw: a?.mw ?? 0, drawing: this.host.contentsOf(mol) ?? undefined, label: this.idOf(c) === 'ID?' ? '' : this.idOf(c), name: compoundName(c) };
+    const [smiles, a, polymer] = await Promise.all([this.host.smiles(mol), this.host.analyze(mol), this.host.polymer?.(mol)]);
+    // (a polymer the engine couldn't write as one is left out, not kept as the molecule one unit makes)
+    if (!smiles || polymer === null) return null;
+    return { molfile: mol, smiles, formula: a?.formula ?? '', mw: a?.mw ?? 0, ...(polymer ? { ...polymer, formula: '', mw: 0 } : {}), drawing: this.host.contentsOf(mol) ?? undefined, label: this.idOf(c) === 'ID?' ? '' : this.idOf(c), name: compoundName(c) };
   }
 
   /** Keep these compounds' structures in the Compound Library, with their SI IDs, and this project as where they appear. */
@@ -8199,6 +8247,7 @@ export class SiMode {
     const { notSavedYet } = await import('./message-wait');
     const unsaved = notSavedYet(lib.unsavedWhy?.() ?? '');
     this.host.flash(`Compound Library: ${added} added${known ? `, ${known} already there` : ''}. Each lists this SI project as where it appears.${unsaved}`, unsaved ? 9000 : 6000);
+    lib.sayIfNotSaved?.();
   }
 
   /** A new compound page with a compound from the Compound Library. */
@@ -8223,7 +8272,7 @@ export class SiMode {
   private async citeFromLibrary(c: SiCompound | null): Promise<void> {
     const p = this.project!;
     const lib = await this.host.library();
-    const picked = await pickFromList<LibReference>('Cite from My Library', lib.now.references, (r) => r.title || r.doi || 'Untitled', (r) => [r.authors[0], r.journal, r.year].filter(Boolean).join(', '), lib.problem || 'My Library has no references yet: add them in References ▸ My Library.');
+    const picked = await pickFromList<LibReference>('Cite from My Library', lib.now.references, (r) => r.title || r.doi || 'Untitled', (r) => [authorShown(r.authors[0] ?? ''), r.journal, r.year].filter(Boolean).join(', '), lib.problem || 'My Library has no references yet: add them in References ▸ My Library.');
     if (!picked.length) return;
     let done = false;
     await this.act(async () => {
@@ -8252,8 +8301,8 @@ export function formulaNode(f: string): Node {
   const span = el('span', 'si-formula');
   // (an ion's charge, written after a space as the analysis gives it, "C10H8N2 2+", or a sign at the
   // end, "C2H3O2−": raised, its number too, never a count to subscript)
-  const ch = /^(.*?)(?:\s+(\d*[+\-−])|([+\-−]))$/.exec(f);
-  const body = ch ? ch[1] : f;
+  const ch = chargeAtEnd(f);
+  const body = ch ? ch.body.trimEnd() : f;
   for (const part of body.split(/(\[\d+[A-Z][a-z]?\]|\d+)/)) {
     if (!part) continue;
     const iso = /^\[(\d+)([A-Z][a-z]?)\]$/.exec(part);
@@ -8261,7 +8310,7 @@ export function formulaNode(f: string): Node {
     else if (/^\d+$/.test(part)) span.append(el('sub', '', part));
     else span.append(document.createTextNode(part));
   }
-  if (ch) span.append(el('sup', '', (ch[2] ?? ch[3]).replace('-', '−')));
+  if (ch) span.append(el('sup', '', (ch.size + ch.sign).replace('-', '−')));
   return span;
 }
 
@@ -8288,7 +8337,7 @@ function notAdded(failed: string[]): string {
 }
 
 function shortRef(r: Json): string {
-  const a = Array.isArray(r.authors) && r.authors.length ? String(r.authors[0]).split(',')[0] : '';
+  const a = Array.isArray(r.authors) && r.authors.length ? groupName(String(r.authors[0])) ?? String(r.authors[0]).split(',')[0] : '';
   return [a && (Array.isArray(r.authors) && r.authors.length > 1 ? `${a} et al.` : a), partText(r.journal), partText(r.year)].filter(Boolean).join(', ') || partText(r.title) || partText(r.doi);
 }
 

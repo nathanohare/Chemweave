@@ -41,7 +41,7 @@ let spellerFailed = false;
 let project: SiDictionary | null = null;
 let projectWords = new Set<string>();
 /** The personal words the speller was last given (null: none given yet, or the project changed). */
-let personalSeen: string | null = null;
+let personalSeen: { own: readonly string[]; project: ReadonlySet<string>; given: ReadonlySet<string> } | null = null;
 const misspelled = new Map<HTMLElement, Range[]>();
 const formatting = new Map<HTMLElement, { r: Range; issue: Issue; block: Node }[]>();
 const SPELL = 'si-misspelled', FORMAT = 'si-format';
@@ -110,15 +110,27 @@ function rangeOf(at: At[], start: number, end: number): Range | null {
   return r;
 }
 
+let painting = false;
+/**
+ * Draw the lines again, once for all the boxes checked in a row: each box of a page asks for it, and drawn at each one's
+ * asking a page of 20,000 table cells took minutes. (Boxes just put on the page are checked in timers already waiting,
+ * so this one comes after them.)
+ */
+function paintSoon(): void {
+  if (painting || !supported()) return;
+  painting = true;
+  setTimeout(() => { painting = false; paint(); }, 0);
+}
+
 function paint(): void {
   if (!supported()) return;
   for (const [name, map] of [[SPELL, misspelled], [FORMAT, formatting]] as const) {
-    const all: Range[] = [];
+    const all = new Highlight();
     for (const [box, list] of map as Map<HTMLElement, (Range | { r: Range })[]>) {
       if (!box.isConnected) { map.delete(box); continue; }
-      for (const x of list) all.push(x instanceof Range ? x : x.r);
+      for (const x of list) all.add(x instanceof Range ? x : x.r);
     }
-    CSS.highlights.set(name, new Highlight(...all));
+    CSS.highlights.set(name, all);
   }
 }
 
@@ -143,9 +155,9 @@ export function checkSpelling(box: HTMLElement): void {
     }
   }
   formatting.set(box, issues);
-  if (!typingPrefs.spelling) { misspelled.delete(box); paint(); return; }
+  if (!typingPrefs.spelling) { misspelled.delete(box); paintSoon(); return; }
   if (!speller) {
-    paint();
+    paintSoon();
     if (!asked) {
       asked = true;
       void loadSpeller().then((got) => {
@@ -157,12 +169,12 @@ export function checkSpelling(box: HTMLElement): void {
     }
     return;
   }
-  const personal = [...typingPrefs.dictionary, ...projectWords];
-  const key = personal.join('\n');
-  if (personalSeen !== key) {
-    speller.setPersonal(personal);
+  // (the lists are replaced, never added to, when a word is added: joined for each box, a long dictionary took longer than the checks)
+  // (and given again when another editor, which knows no project, has given the speller its own since: it is one for all of them)
+  if (personalSeen?.own !== typingPrefs.dictionary || personalSeen.project !== projectWords || personalSeen.given !== speller.personal) {
+    speller.setPersonal([...typingPrefs.dictionary, ...projectWords]);
     for (const w of ignored) speller.ignore(w);
-    personalSeen = key;
+    personalSeen = { own: typingPrefs.dictionary, project: projectWords, given: speller.personal };
   }
   const ranges: Range[] = [];
   for (const block of blocksOf(box)) {
@@ -174,7 +186,7 @@ export function checkSpelling(box: HTMLElement): void {
     }
   }
   misspelled.set(box, ranges);
-  paint();
+  paintSoon();
 }
 
 const hit = (r: Range, x: number, y: number): boolean => [...r.getClientRects()].some((rect) => x >= rect.left - 1 && x <= rect.right + 1 && y >= rect.top - 1 && y <= rect.bottom + 1);

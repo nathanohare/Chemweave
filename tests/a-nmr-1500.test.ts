@@ -34,7 +34,7 @@ const molOf = (smiles: string): string => {
 
 describe('a boiling point and its pressure', () => {
   // read as the Analysis panel does, from the texts PubChem's sources give, for a structure without estimates of its own
-  const r = { formula: { C: 6, H: 14 }, charge: 0, mw: 86.18, exact: 86.1096, props: null } as unknown as FragmentResult;
+  const r = { formula: 'C6H14', charge: 0, mw: 86.18, exact: 86.1096, props: null } as unknown as FragmentResult;
   const compound = (boilingPoint: string[]) => ({ density: [], meltingPoint: [], boilingPoint }) as unknown as Compound;
   const read = (texts: string[]) => benchValues(r, compound(texts)).bp;
   it('takes the value at 760 mmHg, not one measured under vacuum before it', () => {
@@ -81,16 +81,16 @@ describe('a boiling point and its pressure', () => {
     expect(read(['118 °C at 10 mm Hg', 'Decomposes at 250 °C'])).toMatchObject({ measured: false, from: { c: 118, pressure: '10 mm Hg' } });
     // (it would decompose before the 245 °C it is estimated to boil at)
     expect(read(['118 °C at 10 mm Hg', 'Decomposes at 200 °C'])).toBeUndefined();
-    expect(read(['Decomposes at 250 °C'])).toEqual({ v: 250, measured: true });
-    expect(read(['Boils with decomposition at 200 °C'])).toEqual({ v: 200, measured: true });
+    expect(read(['Decomposes at 250 °C'])).toEqual({ v: 250, measured: true, how: 'decomposes' });
+    expect(read(['Boils with decomposition at 200 °C'])).toEqual({ v: 200, measured: true, how: 'decomposes' });
     // (said after the temperature, as most sources write it)
     for (const t of ['(decomposes)', 'with decomposition', '(dec.)', ', decomposes', '(F) (decomposes)']) {
       expect(read(['118 °C at 10 mm Hg', `250 °C ${t.replace('(F)', '(482 °F)')}`]), t).toMatchObject({ measured: false, from: { c: 118, pressure: '10 mm Hg' } });
       expect(read(['118 °C at 10 mm Hg', `200 °C ${t.replace('(F)', '(392 °F)')}`]), t).toBeUndefined();
     }
-    expect(read(['118 °C at 10 mm Hg', 'Boiling point: 250 °C (decomposes)'])).toEqual({ v: 250, measured: true });
-    expect(read(['118 °C at 10 mm Hg', '250 °C at 760 mm Hg (decomposes)'])).toEqual({ v: 250, measured: true });
-    expect(read(['250 °C (decomposes)'])).toEqual({ v: 250, measured: true });
+    expect(read(['118 °C at 10 mm Hg', 'Boiling point: 250 °C (decomposes)'])).toEqual({ v: 250, measured: true, how: 'decomposes' });
+    expect(read(['118 °C at 10 mm Hg', '250 °C at 760 mm Hg (decomposes)'])).toEqual({ v: 250, measured: true, how: 'decomposes' });
+    expect(read(['250 °C (decomposes)'])).toEqual({ v: 250, measured: true, how: 'decomposes' });
   });
 
   it('gives no value it can\'t carry to 1 atm', () => {

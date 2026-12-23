@@ -329,7 +329,7 @@ describe('the editable drawing keeps hidden things, the picture does not', () =>
     expect(src).toContain('embedDrawingOf(doc, sel)');
     // (what is shown is read before the copy waits for its pictures, so a change made meanwhile is not in it)
     expect(src).toContain('const hiddenOut = !isEmpty(part) && holdsHidden(doc) ? embedDrawingOf(doc, sel) : null;');
-    expect(src.indexOf('const hiddenOut =')).toBeLessThan(src.indexOf('await fxDrawingReady(part)'));
+    expect(src.indexOf('const hiddenOut =')).toBeLessThan(src.indexOf('await fxDrawingReady(part, true)'));
     expect(src).toContain('const shownPart = hiddenOut ?? part;');
     expect(src).toContain('withDrawing(plainEmf, shownOwn)');
     expect(src).toContain("['Embed Source', enc.encode(own)]");
@@ -392,7 +392,7 @@ describe('the drawing and the picture are taken before the Save As window opens'
   it('Export Picture and Export PDF take their copy through takeForExport and keep no live drawing after the window', () => {
     for (const head of ['async function exportPicture(', 'async function exportPdf(']) {
       const src = fnSource(head);
-      const at = src.indexOf('await saveFileDialog(');
+      const at = src.indexOf('await saveCopy(');
       expect(src, head).toContain('takeForExport(doc,');
       expect(src.indexOf('takeForExport(doc,'), head).toBeLessThan(at);
       // (the name too: the tab's name is read before the window)
@@ -402,7 +402,7 @@ describe('the drawing and the picture are taken before the Save As window opens'
   });
   it('Export Picture paints the bitmap after the window from the copy, and records a slide or design before it', () => {
     const src = fnSource('async function exportPicture(');
-    const at = src.indexOf('await saveFileDialog(');
+    const at = src.indexOf('await saveCopy(');
     expect(src.slice(at)).toContain('png(bitmapScale(');
     expect(src.slice(0, at)).not.toContain('png(bitmapScale(');
     expect(src.slice(0, at)).toContain('const recorded = ');

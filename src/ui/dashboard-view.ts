@@ -13,7 +13,7 @@ import { drawChart, hitPart, picksEqual, type ChartHits, type ClickPart } from '
 import { formatValue } from '../sheet/numfmt';
 import { isError } from '../sheet/values';
 import { safeColor } from '../render/css-string';
-import { cardWidth, textSize, tileGap } from '../sheet/tile-sizes';
+import { cardWidth, textSize, tileGrid } from '../sheet/tile-sizes';
 import { dragPress } from './drag-press';
 
 /** Shown when a bar or slice of a chart with no label column is clicked. */
@@ -116,10 +116,7 @@ export class DashboardView {
 
   /** The grid's measures at the width showing. */
   private grid(d: Dashboard): { colW: number; rowH: number; gap: number } {
-    const z = this.host.zoom;
-    const gap = tileGap(d.gap) * z;
-    const width = Math.max(320, this.el.clientWidth - 2);
-    return { colW: (width - gap * (d.cols + 1)) / d.cols, rowH: d.rowH * z, gap };
+    return tileGrid(d, Math.max(320, this.el.clientWidth - 2), this.host.zoom);
   }
 
   private place(el: HTMLElement, t: Tile, g: ReturnType<DashboardView['grid']>): void {
@@ -307,7 +304,7 @@ export class DashboardView {
       const shown = shownRows(res, mask).length;
       const sub = document.createElement('div');
       sub.className = 'dash-sub';
-      sub.textContent = `${shown === res.rows.length ? `All ${shown}` : `${shown} of ${res.rows.length}`} rows of ${sourceName(t.source)}${t.target !== undefined ? ` · target ${t.higherIsBetter === false ? '≤' : '≥'} ${t.target}` : ''}`;
+      sub.textContent = `${shown === res.rows.length ? (shown === 1 ? '1' : `All ${shown}`) : `${shown} of ${res.rows.length}`} row${res.rows.length === 1 ? '' : 's'} of ${sourceName(t.source)}${t.target !== undefined ? ` · target ${t.higherIsBetter === false ? '≤' : '≥'} ${t.target}` : ''}`;
       body.append(sub);
     }
   }

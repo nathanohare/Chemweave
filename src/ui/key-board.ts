@@ -4,7 +4,8 @@
 // space, anywhere) and hold Shift, Ctrl or Alt to see those keys; rest on a key to read its
 // action in full, and click it to give it another one or take it away.
 
-import { keymap, CONTEXTS, DEFAULT_KEYS, actionName, actionsFor, chordOf, displayChord, parseAction, type KeyContext } from '../editor/keymap';
+import { tokenize } from '../chem/labels';
+import { keymap, CONTEXTS, DEFAULT_KEYS, actionName, actionsFor, chordOf, displayChord, parseAction, type KeyContext, keyReserved, RESERVED_KEY } from '../editor/keymap';
 
 /** A key on the board: what it types plain and with Shift, its physical code, and its width in key units. */
 interface BoardKey { key: string; shift?: string; code: string; w?: number; label?: string; tall?: boolean; wide?: boolean }
@@ -211,7 +212,7 @@ export function keyBoard(o: KeyBoardOptions): HTMLElement {
   root.append(bar, wrap, info, edit, legend);
 
   const describe = (chord: string, action: string | undefined) =>
-    `${chord}: ${action ? actionName(action) : 'nothing here'}`;
+    `${displayChord(chord, o.mac)}: ${action ? actionName(action) : 'nothing here'}`;
 
   const makeKeyEl = (b: BoardKey, used: Set<string>): HTMLButtonElement => {
     const el = document.createElement('button');
@@ -234,6 +235,11 @@ export function keyBoard(o: KeyBoardOptions): HTMLElement {
       else if (b.key === 'Control') el.addEventListener('click', () => { state.ctrl = !state.ctrl; state.picked = null; draw(); });
       else if (b.key === 'Alt') el.addEventListener('click', () => { state.alt = !state.alt; state.picked = null; draw(); });
       else el.disabled = true;
+    } else if (keyReserved(state.ctx, chord)) {
+      el.classList.add('kb-modkey');
+      el.disabled = true;
+      el.title = RESERVED_KEY;
+      el.setAttribute('aria-label', RESERVED_KEY);
     } else {
       const action = keymap.lookup(state.ctx, chord);
       el.dataset.chord = chord;
@@ -293,7 +299,7 @@ export function keyBoard(o: KeyBoardOptions): HTMLElement {
   const drawEdit = (focusSearch = false) => {
     edit.replaceChildren();
     const chord = state.picked;
-    if (!chord) return;
+    if (!chord || keyReserved(state.ctx, chord)) return;
     const now = keymap.lookup(state.ctx, chord);
     const shownChord = displayChord(chord, o.mac);
 
@@ -394,6 +400,19 @@ export function keyBoard(o: KeyBoardOptions): HTMLElement {
       draw();
     };
 
+    // the row the mouse moves onto is the one Enter takes; not one the list puts under a mouse at rest,
+    // for which a browser sends the same events
+    // (nor one a hand resting on the mouse stirs it over: a move of a few pixels counts)
+    let mouseAt: { x: number; y: number } | null = null;
+    listBox.addEventListener('mousemove', (e) => {
+      const at = { x: e.screenX, y: e.screenY };
+      const moved = mouseAt !== null && Math.hypot(at.x - mouseAt.x, at.y - mouseAt.y) >= 4;
+      if (!mouseAt || moved) mouseAt = at;
+      const row = moved && e.target instanceof Element ? e.target.closest('.kb-remap-item') : null;
+      const idx = row ? [...listBox.querySelectorAll('.kb-remap-item')].indexOf(row) : -1;
+      if (idx >= 0 && idx !== kbIdx) { kbIdx = idx; syncActiveRow(); }
+    });
+
     let visibleActions: string[] = [];
 
     const syncActiveRow = () => {
@@ -444,20 +463,23 @@ export function keyBoard(o: KeyBoardOptions): HTMLElement {
       listBox.replaceChildren();
       visibleActions = [];
 
-      // Custom atom label quick-create when in 'atom' context and user types a valid token (e.g. OTBS, Bpin)
-      if (state.ctx === 'atom' && q && !/\s/.test(q) && q.length <= 18) {
-        const customAct = `label ${q}`;
-        const exactExists = candidates.some((c) => c === customAct);
-        if (!exactExists && (activeCat === 'all' || activeCat === 'label')) {
-          visibleActions.push(customAct);
-          const customBtn = buildItemRow(customAct, `Label ${q} (new custom label)`, '#2f6fdf', customAct === now, []);
-          customBtn.classList.add('kb-remap-custom');
-          listBox.append(customBtn);
-        }
-      }
+      // An atom label can be typed (OTBS, Bpin). It is first in the list, and what Enter takes, unless the
+      // text names a command (wedge, phenyl): Cy is a label, not Cyclobutyl. A command named has it last.
+      const asLabel = state.ctx === 'atom' && q && !/\s/.test(q) && q.length <= 18 ? `label ${q}` : null;
+      const inCat = grouped.filter((g) => activeCat === 'all' || g.id === activeCat);
+      const forEnter = asLabel
+        ? namedAction(q, inCat.flatMap((g) => g.items.map((it) => it.action)))
+        : null;
+      const addLabel = (action: string) => {
+        visibleActions.push(action);
+        const known = candidates.includes(action);
+        const row = buildItemRow(action, known ? actionName(action) : `Label ${q} (new custom label)`, '#2f6fdf', action === now, known ? keymap.keysFor(state.ctx, action) : []);
+        row.classList.add('kb-remap-custom');
+        listBox.append(row);
+      };
+      if (asLabel && !forEnter) addLabel(asLabel);
 
-      for (const g of grouped) {
-        if (activeCat !== 'all' && g.id !== activeCat) continue;
+      for (const g of inCat) {
         const matching = tokens.length === 0
           ? g.items
           : g.items.filter((it) => tokens.every((t) => it.haystack.includes(t)));
@@ -479,6 +501,8 @@ export function keyBoard(o: KeyBoardOptions): HTMLElement {
         }
       }
 
+      if (asLabel && forEnter && !candidates.includes(asLabel) && (activeCat === 'all' || activeCat === 'label')) addLabel(asLabel);
+
       if (!visibleActions.length) {
         const empty = document.createElement('p');
         empty.className = 'kb-remap-empty muted';
@@ -487,13 +511,16 @@ export function keyBoard(o: KeyBoardOptions): HTMLElement {
           : 'No commands in this category.';
         listBox.append(empty);
       } else {
-        kbIdx = Math.max(0, Math.min(visibleActions.length - 1, kbIdx));
+        // what Enter takes: the command or label named, else (elsewhere than on an atom) the one whose name
+        // starts with the text (Wedge, not Hashed wedge listed before it), else the first
+        const typed = q.toLowerCase();
+        kbIdx = Math.max(0, forEnter ? visibleActions.indexOf(forEnter)
+          : typed && !asLabel ? visibleActions.findIndex((a) => actionName(a).toLowerCase().startsWith(typed)) : 0);
         syncActiveRow();
       }
     };
 
     function buildItemRow(action: string, text: string, colour: string, isCurrent: boolean, existingKeys: string[]): HTMLButtonElement {
-      const idx = visibleActions.length - 1;
       const row = document.createElement('button');
       row.type = 'button';
       row.className = 'kb-remap-item' + (isCurrent ? ' current' : '');
@@ -524,7 +551,6 @@ export function keyBoard(o: KeyBoardOptions): HTMLElement {
       }
 
       row.append(dot, lbl, meta);
-      row.addEventListener('mouseenter', () => { kbIdx = idx; syncActiveRow(); });
       row.addEventListener('click', () => applyChoice(action));
       return row;
     }
@@ -574,6 +600,30 @@ export function keyBoard(o: KeyBoardOptions): HTMLElement {
 }
 
 const defaultFor = (ctx: KeyContext, chord: string): string | null => DEFAULT_KEYS[ctx][chord] ?? null;
+
+/** Whether text reads as an atom label (Cy, Bz, OH, CO2Me), not a word: groups, elements and brackets only. */
+const readsAsLabel = (text: string): boolean => tokenize(text).every((t) => t.kind !== 'other' || /^[()[\]]$/.test(t.text));
+
+/**
+ * The action that text typed in the chooser on an atom names, or null when it is a label of its own.
+ * A command is named by its whole name, or by three letters or more that start a word of it when they
+ * aren't an atom label; a label on a key now by itself, or, for text that is no label, in other capitals (boc).
+ * Fewer letters, or part of a word, name nothing: Cy is in Cyclobutyl and Bz in Cbz, which are other groups.
+ */
+export function namedAction(text: string, actions: string[]): string | null {
+  if (actions.includes(`label ${text}`)) return `label ${text}`;
+  const q = text.toLowerCase();
+  const commands = actions.filter((a) => !a.startsWith('label '));
+  const whole = commands.find((a) => actionName(a).toLowerCase() === q);
+  if (whole) return whole;
+  if (q.length < 3 || readsAsLabel(text)) return null;
+  const starts = (words: string) => words.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((w) => w.startsWith(q));
+  return actions.find((a) => a.toLowerCase() === `label ${q}`)
+    ?? commands.find((a) => actionName(a).toLowerCase().startsWith(q))
+    ?? commands.find((a) => starts(actionName(a)))
+    ?? commands.find((a) => starts(parseAction(a).arg))
+    ?? null;
+}
 
 /** Developer-only diagnostic commands omitted from user-facing remapping lists. */
 const DEV_ONLY_CMDS = new Set([

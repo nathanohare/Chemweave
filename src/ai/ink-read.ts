@@ -40,17 +40,22 @@ const MOST_MARKS = 60;
 const TURNS_BACK = 110, BARB = [12, 70] as const;
 const degrees = (a: Vec, b: Vec) => (Math.acos(Math.max(-1, Math.min(1, (a.x * b.x + a.y * b.y) / (Math.hypot(a.x, a.y) * Math.hypot(b.x, b.y) || 1)))) * 180) / Math.PI;
 
-/** Where along a line (points 1 apart) the shaft of an arrow ends, its head drawn in the same line: it turns back sharply there, and stays near. Null when it has no such head. */
-function headInLine(pts: Vec[]): number | null {
+/** Where along a line (points 1 apart) the shaft of an arrow ends, its head drawn in the same line: it turns back sharply there, and stays near. A small hook or barb before the shaft (`from` is then its end) is passed over. Null when it has no such head. */
+function headInLine(pts: Vec[], from = 0): { from: number; tip: number } | null {
   const w = 3, turn = (i: number) => degrees(sub(pts[i], pts[i - w]), sub(pts[i + w], pts[i]));
-  for (let i = w; i < pts.length - w; i++) {
+  for (let i = from + w; i < pts.length - w; i++) {
     if (turn(i) < TURNS_BACK) continue;
     let tip = i;
     for (let j = i + 1; j <= i + w && j < pts.length - w; j++) if (turn(j) > turn(tip)) tip = j;
     // (the hook a pen makes as it lands is no head)
-    if (tip < 6) { i = tip; continue; }
+    if (tip - from < 6) { i = tip; continue; }
+    // (nor is a longer one, before a straight shaft several times its length: the strokes of an M or N are about as long as each other)
+    if (tip - from < 18) {
+      const later = from ? null : headInLine(pts, tip);
+      return later && later.tip - tip >= tip * 3 && dist(pts[later.tip], pts[tip]) >= (later.tip - tip) * 0.9 ? later : null;
+    }
     // (a shaft long enough to be one, and a head that stays by its end)
-    return tip >= 18 && pts.slice(tip).every((p) => dist(p, pts[tip]) <= tip * 0.45) ? tip : null;
+    return pts.slice(tip).every((p) => dist(p, pts[tip]) <= (tip - from) * 0.45) ? { from, tip } : null;
   }
   return null;
 }
@@ -60,10 +65,10 @@ interface Shaft { pts: Vec[]; tail: boolean; head: boolean }
 
 /** The shaft of an arrow drawn in one line, or the whole line. */
 function shaftOf(l: InkLine): Shaft {
-  const pts = alongStroke(l.pts, 1), tip = headInLine(pts);
-  if (tip !== null) return { pts: pts.slice(0, tip + 1), tail: false, head: true };
+  const pts = alongStroke(l.pts, 1), got = headInLine(pts);
+  if (got) return { pts: pts.slice(got.from, got.tip + 1), tail: false, head: true };
   const back = pts.slice().reverse(), first = headInLine(back);
-  return first === null ? { pts, tail: false, head: false } : { pts: back.slice(0, first + 1), tail: false, head: true };
+  return first === null ? { pts, tail: false, head: false } : { pts: back.slice(first.from, first.tip + 1), tail: false, head: true };
 }
 
 /** Whether a short line is a barb (or both barbs) of a head at the end of a shaft: it starts there and runs back beside it. */

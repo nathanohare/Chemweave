@@ -2,9 +2,10 @@
 // Convert to Text), splitting a table in two (Split Table), and merging a block of cells. Each
 // gives a new document (or table); the caller makes it one undo step.
 
-import type { ParaStyle, TableCell, TableData, TextRun } from '../model';
+import type { Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
 import * as rt from '../richtext';
-import { ListCounter, cleanPara, fitParas, listInfo, paraCount, paraRange, splitParagraphs } from '../text/paragraphs';
+import { cmtIds, cmtString } from './comments';
+import { ListCounter, cleanPara, onceEach, continuesLine, fitParas, listInfo, paraCount, paraRange, splitParagraphs } from '../text/paragraphs';
 import { coveringCell, isCovered, rowHeights, rowSpanOf, spanOf } from '../table';
 import { nextObjectId, objectOffsets, objectRun, paraFromStyle, PARA_KEYS, styleOf, type DocObject, type DocText, type NamedStyle } from './document';
 import type { CellBlock } from './table-styles';
@@ -33,13 +34,13 @@ export function guessSeparator(lines: string[]): Separator {
 /** The most columns a table made from text has (Word's Convert Text to Table takes up to 63). */
 export const MAX_COLUMNS = 63;
 
-/** A paragraph's runs cut at each separator character (the separators left out), into MAX_COLUMNS cells at most: the last one keeps the rest of the text, separators and all. */
-function cutRuns(runs: TextRun[], ch: string): TextRun[][] {
+/** A paragraph's runs cut at each separator character (the separators left out), into `most` cells at most: the last one keeps the rest of the text, separators and all. */
+function cutRuns(runs: TextRun[], ch: string, most: number): TextRun[][] {
   const out: TextRun[][] = [[]];
   for (const r of runs) {
     if (r.obj !== undefined) { out[out.length - 1].push(r); continue; }
     let from = 0;
-    for (let at = r.text.indexOf(ch); at >= 0 && out.length < MAX_COLUMNS; at = r.text.indexOf(ch, from)) {
+    for (let at = r.text.indexOf(ch); at >= 0 && out.length < most; at = r.text.indexOf(ch, from)) {
       if (at > from) out[out.length - 1].push({ ...r, text: r.text.slice(from, at) });
       out.push([]);
       from = at + ch.length;
@@ -61,7 +62,8 @@ export interface TextToTableOptions {
 
 /**
  * Paragraphs `first` to `last` as a table: each paragraph a row, cut into cells at the
- * separator (or, with 'para', each paragraph a cell, `cols` to a row). The table takes their
+ * separator (or, with 'para', each paragraph a cell, `cols` to a row). A line after a line break
+ * (Shift+Enter) goes on in its paragraph's row, in the cell the line before it ends in, as in Word. The table takes their
  * place as a paragraph of its own; its id is given back.
  */
 export function textToTable(t: DocText, first: number, last: number, opts: TextToTableOptions): { t: DocText; id: number } {
@@ -70,21 +72,41 @@ export function textToTable(t: DocText, first: number, last: number, opts: TextT
   last = Math.min(last, paras.length - 1);
   const parts = splitParagraphs(t.runs);
   const ch = sepChar(opts.sep);
-  let rows: { runs: TextRun[]; ps: ParaStyle }[][] = [];
+  // (`more`: the paragraph settings of a cell's lines after its first)
+  type Cut = { runs: TextRun[]; ps: ParaStyle; more: ParaStyle[] };
+  let rows: Cut[][] = [];
+  // the paragraphs, each as its lines, and the number of each one's first line
+  const whole: number[][] = [];
+  for (let p = first; p <= last; p++) if (p > first && continuesLine(paras[p - 1], paras[p])) whole[whole.length - 1].push(p); else whole.push([p]);
+  const line = (p: number): ParaStyle => ({ soft: true, xe: paras[p].xe, ta: paras[p].ta });
+  const cut = (r: TextRun[]) => rt.normalizeRuns(r).filter((x) => x.text);
+  // (the line breaks kept in a cell keep their tracked change: rejecting one put in takes it out again)
+  const breaks: TextRun[] = [];
+  for (const r of t.runs) for (const ch of r.text) if (ch === '\n') breaks.push({ ...r, text: ch });
   if (ch === '\n') {
-    const cells = parts.slice(first, last + 1).map((runs, i) => ({ runs: rt.normalizeRuns(runs).filter((r) => r.text), ps: paras[first + i] }));
+    const cells = whole.map((ps): Cut => ({ runs: cut(ps.flatMap((p, i) => [...(i ? [breaks[p - 1]] : []), ...parts[p]])), ps: paras[ps[0]], more: ps.slice(1).map(line) }));
     const n = Math.max(1, Math.min(MAX_COLUMNS, Math.floor(opts.cols ?? 1) || 1));
     for (let i = 0; i < cells.length; i += n) rows.push(cells.slice(i, i + n));
   } else {
     // (a paragraph's index entries and citations go with its first cell)
-    rows = parts.slice(first, last + 1).map((runs, i) => cutRuns(runs, ch).map((cell, c) => ({ runs: cell, ps: c === 0 ? paras[first + i] : { ...paras[first + i], xe: undefined, ta: undefined } })));
+    rows = whole.map((ps) => {
+      const cells: Cut[] = [];
+      for (const p of ps) {
+        const [head, ...rest] = cutRuns(parts[p], ch, MAX_COLUMNS - Math.max(0, cells.length - 1));
+        const at = cells[cells.length - 1];
+        if (at) { at.runs.push(breaks[p - 1]); for (const r of head) at.runs.push(r); at.more.push(line(p)); } else cells.push({ runs: head, ps: paras[p], more: [] });
+        for (const runs of rest) cells.push({ runs, ps: { ...paras[ps[0]], xe: undefined, ta: undefined }, more: [] });
+      }
+      for (const c of cells) if (c.more.length) c.runs = cut(c.runs);
+      return cells;
+    });
   }
   const n = rows.reduce((most, r) => Math.max(most, r.length), Math.max(1, Math.min(MAX_COLUMNS, Math.floor(opts.cols ?? 0) || 0)));
   const width = Math.max(18 * n, opts.width);
   const Normal = styleOf(t, {});
   const w = Math.floor((width / n) * 100) / 100;
   // each paragraph's number as it shows, for a cell to go on showing it
-  const shownAt = listInfo(paras.slice(0, last + 1)).slice(first).map((x) => x.n ?? 0);
+  const shownAt = listInfo(paras.slice(0, last + 1)).map((x) => x.n ?? 0), numbers = whole.map(([p]) => shownAt[p]);
   const table: TableData = {
     cols: Array(n).fill(w),
     rows: rows.map((row, r) => Array.from({ length: n }, (_, c): TableCell => {
@@ -94,8 +116,10 @@ export function textToTable(t: DocText, first: number, last: number, opts: TextT
       // (left is said too where Normal isn't, so the text is still left when it is made text again)
       if ((x.ps.align ?? 'left') !== 'left' || Normal.align !== 'left') cell.align = x.ps.align ?? 'left';
       // (its paragraph's index entries and citations stay with its text: an index lists a cell's on the table's page)
-      const own = cleanPara({ ...cellSettings(x.ps, Normal, ch === '\n' ? shownAt[r * n + c] : c === 0 ? shownAt[r] : undefined), ...withMarks({}, x.ps) });
-      if (Object.keys(own).length) cell.paras = [own];
+      const own = cleanPara({ ...cellSettings(x.ps, Normal, ch === '\n' ? numbers[r * n + c] : c === 0 ? numbers[r] : undefined), ...withMarks({}, x.ps) });
+      // (its other lines look as its first, with index entries of their own)
+      const more = x.more.map((l) => cleanPara({ ...own, ...l, cont: own.list ? true : undefined, startAt: undefined, restart: undefined }));
+      if (Object.keys(own).length || more.length) cell.paras = [own, ...more];
       return cell;
     })),
     head: 0,
@@ -108,11 +132,19 @@ export function textToTable(t: DocText, first: number, last: number, opts: TextT
   const start = paraRange(text, first).start, end = paraRange(text, last).end;
   const style = rt.styleOf(rt.sliceRuns(t.runs, start, Math.max(start + 1, end))[0] ?? { text: '' });
   const atEnd = end >= text.length;
+  // (the comments on any of its text go on the table, as a comment on part of a cell does when a file is read: docx-read.ts cmtOnObject)
+  // (one only on the last paragraph's end mark too, unless it goes on into the text after it)
+  const idsIn = (a: number, b: number) => rt.sliceRuns(t.runs, a, b).flatMap((r) => cmtIds(r.cmt));
+  const beyond = new Set(atEnd ? [] : idsIn(end + 1, end + 2));
+  const moved = new Set([...idsIn(start, end), ...(atEnd ? [] : idsIn(end, end + 1)).filter((c) => !beyond.has(c))]);
+  const cmt = cmtString(moved);
+  const mark = atEnd ? [] : rt.sliceRuns(t.runs, end, end + 1).map((r) => (r.cmt ? { ...r, cmt: cmtString(cmtIds(r.cmt).filter((c) => !moved.has(c) || beyond.has(c))) || undefined } : r));
   const runs = rt.normalizeRuns([
     ...rt.sliceRuns(t.runs, 0, start),
-    objectRun(id, cleanStyle(style)),
-    ...(atEnd ? [{ ...cleanStyle(style), text: '\n' }] : []),
-    ...rt.sliceRuns(t.runs, end, text.length),
+    { ...objectRun(id, cleanStyle(style)), ...(cmt ? { cmt } : {}) },
+    ...(atEnd ? [{ ...cleanStyle(style), cmt: undefined, text: '\n' }] : []),
+    ...mark,
+    ...rt.sliceRuns(t.runs, atEnd ? end : end + 1, text.length),
   ]);
   // a table's paragraph has no spacing or indent of its own (as in Word)
   // (the bookmarks of the paragraphs it replaces go with it: links to them still find the table)
@@ -168,10 +200,10 @@ const cleanStyle = (s: rt.RunStyle): rt.RunStyle => {
 /** A paragraph's index entries and marked citations (References ▸ Mark Entry, Mark Citation), which go with its text. */
 type Marks = Pick<ParaStyle, 'xe' | 'ta'>;
 
-/** `b`'s marks added to `a`'s. */
+/** `b`'s marks added to `a`'s; one that says the same as one there is not put in again, as the index lists them once. */
 function withMarks(a: Marks, b: Marks | undefined): Marks {
   if (!b?.xe?.length && !b?.ta?.length) return a;
-  return { ...(a.xe || b.xe?.length ? { xe: [...(a.xe ?? []), ...(b.xe ?? [])] } : {}), ...(a.ta || b.ta?.length ? { ta: [...(a.ta ?? []), ...(b.ta ?? [])] } : {}) };
+  return { ...(a.xe || b.xe?.length ? { xe: onceEach(a.xe, b.xe) } : {}), ...(a.ta || b.ta?.length ? { ta: onceEach(a.ta, b.ta) } : {}) };
 }
 
 /**
@@ -207,7 +239,7 @@ function textSettings(p: ParaStyle | undefined, N: ParaStyle): ParaStyle {
 interface TextPiece { runs: TextRun[]; paras: ParaStyle[] }
 
 /** A cell's text as paragraphs of runs (a table in it as its own text, each row a paragraph), each with the settings and marks its paragraph had. */
-function cellParas(t: DocText, cell: TableCell, sep: Separator, N: ParaStyle): (TextPiece & { marks: Marks })[] {
+function cellParas(t: DocText, cell: TableCell, sep: Separator, N: ParaStyle, column?: Justify): (TextPiece & { marks: Marks })[] {
   const out: (TextPiece & { marks: Marks })[] = [];
   splitParagraphs(cell.runs).forEach((para, k) => {
     const inner = para.length === 1 && para[0].obj !== undefined ? t.objects[para[0].obj] : undefined;
@@ -217,9 +249,9 @@ function cellParas(t: DocText, cell: TableCell, sep: Separator, N: ParaStyle): (
       lines.forEach((l, i) => out.push({ runs: l.runs, paras: l.paras, marks: i === 0 ? withMarks(own, l.marks) : l.marks ?? {} }));
       if (!lines.length && (own.xe || own.ta)) out.push({ runs: [], paras: [N], marks: own });
     } else {
-      // (a cell's alignment is its paragraphs', where they have none of their own)
-      const ps = textSettings(cell.paras?.[k], N);
-      out.push({ runs: para, paras: [cell.align && !cell.paras?.[k]?.align ? cleanPara({ ...ps, align: cell.align === 'left' ? undefined : cell.align }) : ps], marks: own });
+      // (a cell's alignment, or its column's, is its paragraphs', where they have none of their own)
+      const ps = textSettings(cell.paras?.[k], N), align = cell.align ?? column;
+      out.push({ runs: para, paras: [align && !cell.paras?.[k]?.align ? cleanPara({ ...ps, align: align === 'left' ? undefined : align }) : ps], marks: own });
     }
   });
   return out.length ? out : [{ runs: [], paras: [N], marks: {} }];
@@ -241,7 +273,7 @@ function tableParas(t: DocText, tab: TableData, sep: Separator, N: ParaStyle): (
       if (o.c !== c) continue;
       // a cell merged down from above stays empty, so the columns still line up
       const cell = o.r === r ? row[c] ?? { runs: [] } : { runs: [] };
-      const ps = cellParas(t, cell, sep, N);
+      const ps = cellParas(t, cell, sep, N, tab.align?.[c]);
       if (ch === '\n') {
         if (o.r !== r) continue;
         pushAll(out, ps);
@@ -256,7 +288,11 @@ function tableParas(t: DocText, tab: TableData, sep: Separator, N: ParaStyle): (
         // (a cell after the first goes on in the paragraph of the one before: its first paragraph's bookmarks go there)
         const [head, ...more] = p.paras;
         const last = lineParas[lineParas.length - 1];
-        if (i > 0 || !last) pushAll(lineParas, p.paras);
+        // (a line after a line break goes on in the row's paragraph, so it looks as that does: its list, alignment, indents)
+        if (i > 0 && last && head?.soft) {
+          lineParas.push(cleanPara({ ...last, soft: true, cont: last.list ? true : undefined, startAt: undefined, restart: undefined, marks: head.marks }));
+          pushAll(lineParas, more);
+        } else if (i > 0 || !last) pushAll(lineParas, p.paras);
         else {
           if (head?.marks) lineParas[lineParas.length - 1] = { ...last, marks: [...new Set([...(last.marks ?? []), ...head.marks])] };
           pushAll(lineParas, more);
@@ -290,6 +326,10 @@ export function tableToText(t: DocText, id: number, sep: Separator): { t: DocTex
     // (a cell's index entries and citations go with its text, on the first paragraph it makes)
     for (let k = 0; k < n; k++) ps.push({ ...(l.paras[k] ?? N), ...(k === 0 ? withMarks({}, l.marks) : {}) });
   });
+  // (a comment on the table that is on none of its text, as one read from a file is, goes on all of it)
+  const onText = new Set(runs.flatMap((r) => cmtIds(r.cmt)));
+  const cmts = cmtIds(rt.sliceRuns(t.runs, at, at + 1)[0]?.cmt).filter((c) => !onText.has(c));
+  if (cmts.length) runs.forEach((r, i) => { runs[i] = { ...r, cmt: cmtString([...cmtIds(r.cmt), ...cmts]) }; });
   // what belongs to the place, not the table (a section or page starting there, bookmarks) stays with its first line
   const own = paras[p] ?? {};
   const marks = [...new Set([...(own.marks ?? []), ...(ps[0]?.marks ?? [])])];
@@ -305,11 +345,21 @@ export function tableToText(t: DocText, id: number, sep: Separator): { t: DocTex
     }
     count.step(ps[i]);
   });
-  const body = rt.normalizeRuns([...rt.sliceRuns(t.runs, 0, at), ...runs, ...rt.sliceRuns(t.runs, at + 1, text.length)]);
+  let before = rt.sliceRuns(t.runs, 0, at), after = rt.sliceRuns(t.runs, at + 1, text.length);
+  let more = 0;
+  // (with no text to go on, as an empty table's of one cell: on the paragraph break the table's place ends with, or at the end the one before it)
+  if (cmts.length && !runs.length) {
+    const on = (r: TextRun): TextRun => ({ ...r, cmt: cmtString(new Set([...cmtIds(r.cmt), ...cmts])) });
+    if (text[at + 1] === '\n') after = [...rt.sliceRuns(after, 0, 1).map(on), ...rt.sliceRuns(after, 1, text.length)];
+    // (nor one before it: the table was all there is, and an empty paragraph after it holds the comment)
+    else if (!before.length && !after.length) { after = [on({ text: '\n' })]; more = 1; }
+    else if (text[at - 1] === '\n') before = [...rt.sliceRuns(before, 0, at - 1), ...rt.sliceRuns(before, at - 1, at).map(on)];
+  }
+  const body = rt.normalizeRuns([...before, ...runs, ...after]);
   const objects: Record<number, DocObject> = { ...t.objects };
   delete objects[id];
   const length = rt.plainText(runs).length;
-  return { t: { ...t, runs: body, paras: [...paras.slice(0, p), ...ps, ...paras.slice(p + 1)], objects }, start: at, end: at + length };
+  return { t: { ...t, runs: body, paras: [...paras.slice(0, p), ...ps, ...paras.slice(p + 1), ...(more ? [{}] : [])], objects }, start: at, end: at + length };
 }
 
 /**

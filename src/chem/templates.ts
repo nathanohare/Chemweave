@@ -15,6 +15,7 @@ import { elementNumber, implicitHydrogens, isMetal, SYMBOLS } from './elements';
 import { atomAt, MERGE_FRACTION } from './chemgeom';
 import { circledRingsThroughBond, circleRing, takesBonds } from './aromatic';
 import { bondHapto } from './hapto';
+import { atomLabelGraph } from './labels';
 import { inRing } from './engine-guard';
 
 /**
@@ -30,6 +31,31 @@ export type TemplateAtom = [number, number, string, number?, string?, TemplateAt
  */
 export interface TemplateAtomMore { iso?: number; rad?: 'singlet' | 'doublet' | 'triplet'; hd?: 'dot' | 'dash'; es?: EnhancedStereo; grp?: string; file?: 'shown' | 'rule' }
 const RADICALS = ['singlet', 'doublet', 'triplet'] as const;
+/** Whether every branch "(" and ring bond number in a SMILES is closed again. */
+function closed(smiles: string): boolean {
+  let deep = 0;
+  const rings = new Set<string>();
+  for (const [t] of smiles.replace(/\[[^[\]]*\]/g, '*').matchAll(/%\d\d|[()\d]/g)) {
+    if (t === '(') deep++;
+    else if (t === ')') { if (--deep < 0) return false; }
+    else { const n = String(Number(t.replace('%', ''))); if (!rings.delete(n)) rings.add(n); }
+  }
+  return !deep && !rings.size;
+}
+/**
+ * Whether a kept group is a structure Chemweave reads (a hand-edited settings file may hold any text there):
+ * one that isn't would hide what the label itself stands for, so the label is read as typed instead.
+ */
+function groupReads(grp: unknown): grp is string {
+  // (SMILES written with its own symbols only, OpenSMILES 3.1 to 3.4: the reader passes over any other letter)
+  // (and every branch and ring it opens closed again: the reader takes an unclosed one as if it were)
+  if (typeof grp !== 'string' || !closed(grp) || !/^(?:Cl|Br|[BCNOPSFIbcnops*]|\[[^[\]]+\]|[-=#$:.()/\\]|\d|%\d\d)+$/.test(grp)) return false;
+  try { return !!atomLabelGraph({ group: grp }); } catch { return false; }
+}
+/** The group a template atom's contracted label stands for (its SMILES), when it is one Chemweave reads. */
+export function templateGroupOf(more: TemplateAtomMore | undefined): string | undefined {
+  return moreOf(more).group;
+}
 /** A template atom's extras as atom fields, leaving out anything that isn't one (a settings file edited by hand). */
 function moreOf(m: unknown): { isotope?: number; radical?: TemplateAtomMore['rad']; hDot?: 'dot' | 'dash'; enhStereo?: EnhancedStereo; group?: string; fileLabel?: boolean; hByRule?: boolean } {
   if (!m || typeof m !== 'object') return {};
@@ -39,7 +65,7 @@ function moreOf(m: unknown): { isotope?: number; radical?: TemplateAtomMore['rad
     ...(Number.isInteger(iso) && iso! > 0 ? { isotope: iso } : {}), ...(RADICALS.includes(rad as never) ? { radical: rad } : {}),
     ...(hd === 'dot' || hd === 'dash' ? { hDot: hd } : {}),
     ...(esOk ? { enhStereo: es!.type === 'abs' ? { type: 'abs' as const } : { type: es!.type, ...(es!.group !== undefined ? { group: es!.group } : {}) } } : {}),
-    ...(typeof grp === 'string' && grp.trim() ? { group: grp } : {}),
+    ...(groupReads(grp) ? { group: grp } : {}),
     ...(file === 'shown' || file === 'rule' ? { fileLabel: true } : {}), ...(file === 'rule' ? { hByRule: true } : {}),
   };
 }
@@ -278,7 +304,8 @@ export function templateFromAtoms(doc: Doc, ids: Iterable<number>, name: string,
   for (let k = 1; k < atoms.length; k++) {
     if (degrees[k] < degrees[attach] || (degrees[k] === degrees[attach] && atoms[k][0] < atoms[attach][0])) attach = k;
   }
-  const ringBond = bonds.find((b) => doc.ringThroughBond(b.id) !== null);
+  // (a ring of the atoms saved, not one of the drawing they are only a part of)
+  const ringBond = bonds.find((b) => doc.ringThroughBond(b.id, undefined, (e) => index.has(e.a1) && index.has(e.a2)) !== null);
   const out: Template = { id, name, group: 'own', atoms, bonds: tb, attach };
   if (hapto.length) out.hapto = hapto;
   if (variable.length) out.variable = variable;
@@ -683,7 +710,7 @@ export function noRoomForDouble(doc: Doc, t: Template, at: readonly (number | nu
     if (o === 2) doubles.push(k);
   });
   const ring = doubles.length > 1 ? ringBonds(t) : [];
-  return !takesBonds(a, Math.ceil(used - 1e-6) + Math.max(1, doubles.filter((k) => !ring[k]).length));
+  return !takesBonds(a, Math.ceil(used - 1e-6) + Math.max(1, doubles.filter((k) => !ring[k]).length), doc);
 }
 
 /** Whether each of the template's bonds is in a ring, its own or one it closes through the drawing (`links`). */

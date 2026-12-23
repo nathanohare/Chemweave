@@ -2,7 +2,7 @@
 // Excel does (text ignoring case, wildcards in exact matches, sorted data searched by halving).
 // CHOOSE, OFFSET and INDIRECT need the formula itself, so they live with the formula engine.
 
-import { Block, FnDef, Vec, asBlock, at, isBlock, lineOf, numArg, omitted, optBool, optNumber, scalar, vector } from './args';
+import { Block, FnDef, Vec, asBlock, at, lineOf, numArg, omitted, optBool, optNumber, scalar, vector } from './args';
 import { placeInLine } from './block-index';
 import { hasWildcards, wildcardRegex } from './fn-criteria';
 import { CellError, ERR, Value, compareValues, isError, toNumber } from './values';
@@ -22,7 +22,7 @@ function exactTest(x: Value, wild: boolean): (v: Value) => boolean {
 
 /** The first (or, from the end, the last) position holding x; −1 when none. */
 function exactIndex(v: Vec, x: Value, wild: boolean, fromEnd = false): number {
-  // (past the cells in use, an array of whole columns holds one value to the foot of the sheet)
+  // (past the cells in use, a range is empty, and an array of whole columns holds one value to the foot of the sheet)
   const rest = v.rest !== undefined && exactTest(x, wild)(v.rest);
   if (rest && fromEnd) return v.n - 1;
   const i = heldIndex(v, x, wild, fromEnd);
@@ -112,14 +112,17 @@ function xmatch(v: Vec, x: Value, mode: number, search: number): number {
 /** Whole numbers from an argument, as Excel cuts them (2.9 → 2). */
 const whole = (x: number): number => Math.trunc(x);
 
-/** Row (or column) i of a block, as an array. */
+/** Where a part of a block read from cells is: `dr` rows down and `dc` columns across. */
+const placed = (b: Block, dr: number, dc: number): Pick<Block, 'at' | 'sheet'> => (b.at ? { at: { r: b.at.r + dr, c: b.at.c + dc }, ...(b.sheet !== undefined ? { sheet: b.sheet } : {}) } : {});
+
+/** Row (or column) i of a block: the cells there, or an array. */
 function line(b: Block, i: number, byRow: boolean): Block {
   if (byRow) {
     // (a row past the ones an array of whole columns holds is worked out as wide as they are)
     const row = b.block[i] ? [...b.block[i]] : b.beyond ? (b.block[0] ?? []).map((_, j) => at(b, i, j)) : [];
-    return { block: [row], h: 1, w: b.w, array: b.array, ...(b.beyond ? { beyond: (_: number, j: number) => at(b, i, j) } : {}) };
+    return { block: [row], h: 1, w: b.w, array: b.array, ...placed(b, i, 0), ...(b.beyond ? { beyond: (_: number, j: number) => at(b, i, j) } : {}) };
   }
-  return { block: b.block.map((r) => [r[i] ?? null]), h: b.h, w: 1, array: b.array, ...(b.beyond ? { beyond: (r: number) => at(b, r, i) } : {}) };
+  return { block: b.block.map((r) => [r[i] ?? null]), h: b.h, w: 1, array: b.array, ...placed(b, 0, i), ...(b.beyond ? { beyond: (r: number) => at(b, r, i) } : {}) };
 }
 
 /** An empty cell looked up by VLOOKUP, HLOOKUP, LOOKUP or MATCH: found nowhere, not in a blank cell of the table either (XLOOKUP and XMATCH do find one). */
@@ -139,7 +142,8 @@ const tableLookup = (byRow: boolean): FnDef => ({
     if (isError(approx)) return approx;
     const n = whole(k);
     if (n < 1) return ERR.value(`The ${byRow ? 'row' : 'column'} number must be 1 or more`);
-    if (n > (byRow ? t.h : t.w)) return ERR.ref(`The table has only ${byRow ? t.h : t.w} ${byRow ? 'rows' : 'columns'}`);
+    const most = byRow ? t.h : t.w;
+    if (n > most) return ERR.ref(`The table has only ${most} ${byRow ? 'row' : 'column'}${most === 1 ? '' : 's'}`);
     const first = lineOf(t, 0, byRow);
     const i = approx ? sortedIndex(first, x, false) : exactIndex(first, x, true);
     if (i < 0) return ERR.na(`${typeof x === 'string' ? `"${x}"` : String(x)} was not found`);
@@ -206,20 +210,9 @@ export const LOOKUP_FUNCTIONS: Record<string, FnDef> = {
   XLOOKUP: {
     min: 3, max: 6,
     fn: (args) => {
-      const x = scalar(args[0]);
-      if (isError(x)) return x;
-      const v = vector(args[1]);
-      if (!v) return ERR.value('XLOOKUP looks in one row or one column');
-      const ret = asBlock(args[2]);
-      // (one cell to look in is read as a column when what is returned from is one row, as Excel does)
-      const look = asBlock(args[1]);
-      const byCol = look.w === 1 && (look.h > 1 || ret.h === 1);
-      if ((byCol ? ret.h : ret.w) !== v.n) return ERR.value('The range to return from must be as long as the range looked in');
-      const mode = optNumber(args, 4, 0), search = optNumber(args, 5, 1);
-      if (isError(mode)) return mode;
-      if (isError(search)) return search;
-      if (![0, -1, 1, 2].includes(whole(mode)) || ![1, -1, 2, -2].includes(whole(search))) return ERR.value('Match mode is 0, −1, 1 or 2; search mode 1, −1, 2 or −2');
-      const i = xmatch(v, x, whole(mode), whole(search));
+      const place = xlookupPlace(args);
+      if (isError(place)) return place;
+      const { i, byCol } = place, ret = asBlock(args[2]);
       if (i < 0) return omitted(args, 3) ? ERR.na('Not found') : args[3];
       // a single row or column to return from gives one value; a wider block gives the whole row (or column)
       if (byCol) return ret.w === 1 ? at(ret, i, 0) : line(ret, i, true);
@@ -240,9 +233,25 @@ export const LOOKUP_FUNCTIONS: Record<string, FnDef> = {
       return at(b, r - 1, c - 1);
     },
   },
-  ROWS: { min: 1, max: 1, fn: (args) => (isBlock(args[0]) ? args[0].h : 1) },
-  COLUMNS: { min: 1, max: 1, fn: (args) => (isBlock(args[0]) ? args[0].w : 1) },
 };
+
+/** Where XLOOKUP finds its value, counted from 0 (-1: nowhere), and whether that is a row of the range to return from, not a column. */
+export function xlookupPlace(args: (Value | Block)[]): { i: number; byCol: boolean } | CellError {
+  const x = scalar(args[0]);
+  if (isError(x)) return x;
+  const v = vector(args[1]);
+  if (!v) return ERR.value('XLOOKUP looks in one row or one column');
+  const ret = asBlock(args[2]);
+  // (one cell to look in is read as a column when what is returned from is one row, as Excel does)
+  const look = asBlock(args[1]);
+  const byCol = look.w === 1 && (look.h > 1 || ret.h === 1);
+  if ((byCol ? ret.h : ret.w) !== v.n) return ERR.value('The range to return from must be as long as the range looked in');
+  const mode = optNumber(args, 4, 0), search = optNumber(args, 5, 1);
+  if (isError(mode)) return mode;
+  if (isError(search)) return search;
+  if (![0, -1, 1, 2].includes(whole(mode)) || ![1, -1, 2, -2].includes(whole(search))) return ERR.value('Match mode is 0, −1, 1 or 2; search mode 1, −1, 2 or −2');
+  return { i: xmatch(v, x, whole(mode), whole(search)), byCol };
+}
 
 /** The row and column of its block INDEX picks, counted from 1 (0: all of them); an error outside it. */
 export function indexPlace(args: (Value | Block)[]): { r: number; c: number } | CellError {

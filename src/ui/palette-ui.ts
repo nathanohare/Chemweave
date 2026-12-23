@@ -4,7 +4,8 @@
 
 import { addInfo } from './info-tip';
 import { showDialog } from './dialog-host';
-import { PRESET_PALETTES, cleanColour, freshName, withColour, type Palette, PALETTES_MAX } from '../palettes';
+import { popTop } from './popup-host';
+import { PRESET_PALETTES, cleanColour, freshName, withColour, withColours, type Palette, NAME_MAX, PALETTES_MAX, PALETTE_MAX } from '../palettes';
 import { STANDARD_COLOURS } from '../colours';
 
 let palettes: Palette[] = [];
@@ -63,7 +64,10 @@ export function paletteRows(value: string | undefined, pick: (c: string) => void
       add.type = 'button';
       add.className = 'colour-cell palette-add';
       add.textContent = '+';
-      add.title = `Add ${k.toUpperCase()} to ${p.name}`;
+      // (a full row takes no more: said, rather than a swatch that is gone when the menu opens again)
+      const full = p.colors.length >= PALETTE_MAX;
+      add.disabled = full;
+      add.title = full ? `${p.name} is full: a palette holds up to ${PALETTE_MAX} colors` : `Add ${k.toUpperCase()} to ${p.name}`;
       add.addEventListener('click', () => {
         const next = palettes.slice();
         next[i] = withColour(p, k);
@@ -139,7 +143,7 @@ function openFor(input: HTMLInputElement): void {
   const r = input.getBoundingClientRect();
   const w = p.offsetWidth, h = p.offsetHeight;
   p.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, r.left))}px`;
-  p.style.top = `${r.bottom + 4 + h > innerHeight - 8 ? Math.max(8, r.top - h - 4) : r.bottom + 4}px`;
+  p.style.top = `${popTop(r, h)}px`;
   pop = p;
   popFor = input;
   (p.querySelector<HTMLElement>('[aria-pressed="true"]') ?? p.querySelector<HTMLElement>('button'))?.focus();
@@ -187,9 +191,9 @@ export function editPalettes(): void {
 }
 
 /** Reusable inline palette editor (used both in the standalone Color Palettes dialog and in Settings ▸ Appearance and Colors). */
-export function renderPaletteEditor(container: HTMLElement, onChanged?: () => void): void {
-  const redraw = () => renderPaletteEditor(container, onChanged);
-  const change = (next: Palette[]) => { setPalettes(next); onChanged?.(); redraw(); };
+export function renderPaletteEditor(container: HTMLElement, onChanged?: () => void, leftOut = 0): void {
+  // (`left`: how many colors a full palette had no room for, said until the next change)
+  const change = (next: Palette[], left = 0) => { setPalettes(next); onChanged?.(); renderPaletteEditor(container, onChanged, left); };
   container.replaceChildren();
   const wrap = document.createElement('div');
   wrap.className = 'palette-editor';
@@ -209,6 +213,7 @@ export function renderPaletteEditor(container: HTMLElement, onChanged?: () => vo
     const name = document.createElement('input');
     name.type = 'text';
     name.value = p.name;
+    name.maxLength = NAME_MAX;
     name.setAttribute('aria-label', 'Palette name');
     name.addEventListener('change', () => {
       const cur = palettes[i] ?? p;
@@ -274,11 +279,15 @@ export function renderPaletteEditor(container: HTMLElement, onChanged?: () => vo
     });
     const add = document.createElement('label');
     add.className = 'palette-add-colour';
-    add.title = 'Add a color';
+    // (a full palette takes no more: withColour)
+    const noRoom = p.colors.length >= PALETTE_MAX;
+    add.title = noRoom ? `This palette is full: it holds up to ${PALETTE_MAX} colors` : 'Add a color';
+    if (noRoom) add.style.opacity = '0.5';
     const addInp = document.createElement('input');
     addInp.type = 'color';
     addInp.dataset.systemPicker = '';
     addInp.value = '#000000';
+    addInp.disabled = noRoom;
     addInp.addEventListener('change', () => {
       const next = palettes.slice();
       next[i] = withColour(palettes[i] ?? p, addInp.value);
@@ -290,18 +299,18 @@ export function renderPaletteEditor(container: HTMLElement, onChanged?: () => vo
     hex.type = 'text';
     hex.className = 'palette-hex';
     hex.placeholder = '#1f5fbf';
+    hex.disabled = noRoom;
     hex.setAttribute('aria-label', 'Add a color by hex code');
     hex.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter') return;
       e.preventDefault();
       // several codes at once, separated by spaces or commas
       const cur = palettes[i] ?? p;
-      let q = cur;
-      for (const part of hex.value.split(/[\s,;]+/)) if (cleanColour(part)) q = withColour(q, part);
+      const [q, left] = withColours(cur, hex.value.split(/[\s,;]+/));
       if (q === cur) { hex.select(); return; }
       const next = palettes.slice();
       next[i] = q;
-      change(next);
+      change(next, left);
     });
     sw.append(add, hex);
     row.append(head, sw);
@@ -331,13 +340,18 @@ export function renderPaletteEditor(container: HTMLElement, onChanged?: () => vo
   fromDrawing.title = 'Create a palette from every color used in the active drawing';
   fromDrawing.disabled = full;
   fromDrawing.addEventListener('click', () => {
-    const used = drawingColours().map(cleanColour).filter((c): c is string => !!c);
-    let p: Palette = { name: freshName(palettes, 'Drawing colors'), colors: [] };
-    for (const c of used) p = withColour(p, c);
+    const [p, left] = withColours({ name: freshName(palettes, 'Drawing colors'), colors: [] }, drawingColours());
     if (!p.colors.length) { fromDrawing.textContent = 'The drawing has no colors yet'; return; }
-    change([...palettes, p]);
+    change([...palettes, p], left);
   });
   bar.append(newRow, fromDrawing, preset);
+  if (leftOut) {
+    const said = document.createElement('span');
+    said.className = 'muted palette-left';
+    said.setAttribute('role', 'status');
+    said.textContent = `${leftOut === 1 ? '1 color was' : `${leftOut} colors were`} left out: a palette holds up to ${PALETTE_MAX}.`;
+    bar.append(said);
+  }
   wrap.append(list, bar);
   container.append(wrap);
 }

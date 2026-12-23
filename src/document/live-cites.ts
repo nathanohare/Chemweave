@@ -17,7 +17,7 @@
 
 import { trimEndChars } from '../text/space-runs';
 import { parseNoDoctype } from '../io/xml';
-import { cleanRef, findDuplicate, namedAuthors, nameParts, newRefId, plainTitle, surname, type RefType, type Reference } from './references';
+import { authorShown, cleanRef, findDuplicate, groupAuthor, groupLike, groupName, namedAuthors, nameParts, newRefId, plainTitle, surname, type RefType, type Reference } from './references';
 import { doiOf } from '../links';
 
 export type CiteManager = 'zotero' | 'mendeley' | 'mendeley-cite' | 'endnote';
@@ -125,7 +125,7 @@ function cslAuthors(item: Json, suffixes = true): string[] {
     if (!a || typeof a !== 'object') continue;
     const family = [str(a['non-dropping-particle']), str(a.family)].filter(Boolean).join(' ');
     if (family) authors.push(`${family}, ${suffixes && str(a.suffix) ? `${str(a.suffix)}, ` : ''}${str(a.given)}`.trim().replace(/,$/, ''));
-    else if (str(a.literal)) authors.push(str(a.literal));
+    else if (str(a.literal)) authors.push(groupAuthor(str(a.literal)));
   }
   return authors;
 }
@@ -155,7 +155,7 @@ export function hasDetails({ id: _i, type: _t, live: _l, ...said }: Reference): 
 /** A family and given name, and a suffix, for CSL ("Fulmer, Gregory R." → family Fulmer, given Gregory R.). */
 function cslName(a: string): Json {
   const n = nameParts(a);
-  return n.literal ? { literal: a } : { family: n.family, given: n.given, ...(n.suffix ? { suffix: n.suffix } : {}) };
+  return n.literal ? { literal: n.family } : { family: n.family, given: n.given, ...(n.suffix ? { suffix: n.suffix } : {}) };
 }
 
 /**
@@ -171,8 +171,9 @@ export function cslFromRef(r: Reference): Json {
   const changed = (k: keyof Reference) => !was || JSON.stringify(was[k]) !== JSON.stringify(now[k]);
   const set = (k: string, v: string) => { if (v) out[k] = v; else delete out[k]; };
   if (changed('type')) out.type = TO_CSL[r.type];
-  // (names kept without their suffixes, by a file saved when those were not read, are the manager's own too)
-  if (changed('authors') && !(stored && JSON.stringify(cslAuthors(stored, false)) === JSON.stringify(r.authors))) out.author = namedAuthors(r.authors).named.map(cslName);
+  // (names kept without their suffixes, or a group's name with a comma but not its braces, by a file saved when those were not read, are the manager's own too)
+  const asKept = (names: string[]) => [names, names.map(authorShown)].some((x) => JSON.stringify(x) === JSON.stringify(r.authors));
+  if (changed('authors') && !(stored && [true, false].some((suffixes) => asKept(cslAuthors(stored, suffixes))))) out.author = namedAuthors(r.authors).named.map(cslName);
   if (changed('title')) set('title', r.title);
   if (changed('journal')) {
     set('container-title', r.journal);
@@ -230,10 +231,16 @@ const el = (p: Element | null | undefined, ...path: string[]): Element | null =>
 };
 const text = (e: Element | null): string => (e?.textContent ?? '').replace(/\s+/g, ' ').trim();
 
+/** A record's authors as EndNote writes them. */
+const endNoteAuthors = (rec: Element): string[] => Array.from(el(rec, 'contributors', 'authors')?.children ?? []).filter((c) => c.localName === 'author').map(text).filter(Boolean);
+/** Whether EndNote's name is a group's: a comma at its end, or two for its first. */
+const isGroupInEndNote = (a: string): boolean => a.includes(',,') || /^[^,]+,$/.test(a);
+const authorOfEndNote = (a: string): string => (!isGroupInEndNote(a) ? a : groupAuthor(a.includes(',,') ? a.replace(',,', ',') : a.slice(0, -1)));
+
 /** A reference from an EndNote record (the XML export format's <record>). */
 export function refFromEndNote(rec: Element, id = newRefId()): Reference {
   const type = EN_TYPES[(el(rec, 'ref-type')?.getAttribute('name') ?? '').toLowerCase()] ?? 'misc';
-  const authors = Array.from(el(rec, 'contributors', 'authors')?.children ?? []).filter((c) => c.localName === 'author').map(text).filter(Boolean);
+  const authors = endNoteAuthors(rec).map(authorOfEndNote);
   const titles = el(rec, 'titles');
   const journal = text(el(rec, 'periodical', 'abbr-1')) || text(el(titles, 'alt-title')) || text(el(titles, 'secondary-title')) || text(el(rec, 'periodical', 'full-title'));
   const url = Array.from(el(rec, 'urls', 'related-urls')?.children ?? []).map(text).find(Boolean) ?? '';
@@ -271,18 +278,38 @@ const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;'
 
 /** A name as EndNote has it: a suffix goes last ("Smith, Jr., John" → "Smith, John, Jr."). */
 function endNoteName(a: string): string {
+  const group = groupName(a);
+  // (a group's name ends with a comma, or has two for its first: how EndNote tells it from a person's)
+  if (group !== null) return group.includes(',') ? group.replace(',', ',,') : `${group},`;
   const n = nameParts(a);
   return n.suffix && n.given ? `${n.family}, ${n.given}, ${n.suffix}` : a;
 }
 
+/** Words of a group's name that say nothing of which group it is. */
+const SMALL_WORDS = new Set(['the', 'and', 'for', 'von', 'van', 'der', 'des', 'del', 'los', 'las', 'les', 'die']);
+
 /** A reference as an EndNote record: the one EndNote gave when nothing was changed here, else written afresh. */
 export function endNoteRecord(r: Reference): string {
   const link = r.live?.app === 'endnote' ? r.live : undefined;
+  // (a group's name with no comma of its own, IUPAC, shows as a person's would: EndNote's record says which it is)
+  const groups = new Map<string, string>();
+  /** Whether an author with no comma, which has nothing of its own to say so, is a new name for one of EndNote's groups. */
+  let renamed = (_a: string): boolean => false;
   if (link?.record) {
     const rec = parseNoDoctype(link.record).documentElement;
+    const had = endNoteAuthors(rec);
+    for (const a of had) if (isGroupInEndNote(a)) groups.set(authorOfEndNote(a), a);
+    const names = new Set(had.map(authorOfEndNote)), words = (a: string) => (a.toLowerCase().match(/\p{L}{3,}/gu) ?? []).filter((w) => !SMALL_WORDS.has(w));
+    // (one of them is gone, and the name reads as a group's or shares a word with the one gone: a person can be put in its place)
+    // (one whose braces are taken off is still there, as a person)
+    const bare = (a: string) => a.replace(/^\{(.*)\}$/, '$1'), here = new Set(r.authors.map(bare));
+    const gone = new Set([...groups.keys()].filter((a) => !here.has(bare(a))).flatMap(words));
+    renamed = (a) => gone.size > 0 && !/[,{}]/.test(a) && !names.has(a) && (groupLike(a) || words(a).some((w) => gone.has(w)));
     const was = refFromEndNote(rec, r.id);
     // (as in cslFromRef: a title kept with its tags is EndNote's own)
-    const now = { ...r, title: plainTitle(r.title), journal: plainTitle(r.journal) };
+    // (and so is a group's name with EndNote's own commas, by a file saved when they were not read)
+    // (one without its braces is a person's now: taken off here)
+    const now = { ...r, title: plainTitle(r.title), journal: plainTitle(r.journal), authors: r.authors.map(authorOfEndNote) };
     const same = (Object.keys(was) as (keyof Reference)[]).every((k) => k === 'typed' || JSON.stringify(was[k]) === JSON.stringify(now[k]));
     if (same) return link.record;
   }
@@ -292,7 +319,7 @@ export function endNoteRecord(r: Reference): string {
   return '<record>' + (num ? `<rec-number>${esc(num)}</rec-number>` : '') +
     (num ? `<foreign-keys><key app="EN"${link?.db ? ` db-id="${esc(link.db)}"` : ''}>${esc(num)}</key></foreign-keys>` : '') +
     `<ref-type name="${tname}">${tn}</ref-type>` +
-    (r.authors.length ? `<contributors><authors>${namedAuthors(r.authors).named.map((a) => tag('author', endNoteName(a))).join('')}</authors></contributors>` : '') +
+    (r.authors.length ? `<contributors><authors>${namedAuthors(r.authors).named.map((a) => tag('author', groups.get(a) ?? (renamed(a) ? `${a},` : endNoteName(a)))).join('')}</authors></contributors>` : '') +
     `<titles>${tag('title', r.title)}${tag('secondary-title', r.journal)}</titles>` +
     (r.journal ? `<periodical>${tag('full-title', r.journal)}</periodical>` : '') +
     tag('pages', r.pages.replace(/–/g, '-')) + tag('volume', r.volume) + tag('number', r.issue) +

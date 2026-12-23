@@ -16,7 +16,7 @@ import { dataUrl, imageSize, webpToPng } from '../render/images';
 export interface ObjectsHost {
   readonly view: SheetView;
   /** One undoable change to the sheet showing. */
-  edit(label: string, fn: (s: Sheet) => void): void;
+  edit(label: string, fn: (s: Sheet) => void): boolean | void;
   flash(msg: string, ms?: number): void;
   /** Ask for a picture file. */
   pickPicture?(): Promise<{ bytes: Uint8Array; mime: string; name: string } | null>;
@@ -48,7 +48,7 @@ export class SheetObjects {
 
   /** Put a new object on the sheet and pick it. */
   private add(o: SheetObject, label: string): void {
-    this.host.edit(label, (s) => s.setObjects([...s.objects, o]));
+    if (this.host.edit(label, (s) => s.setObjects([...s.objects, o])) === false) return;
     this.view.pickObject(o.id);
   }
 
@@ -305,7 +305,7 @@ export class SheetObjects {
       b.addEventListener('click', fn);
       return b;
     };
-    const what = o.kind === 'picture' ? 'A picture' : o.kind === 'text' ? 'A text box' : isSheetInk(o) ? 'Ink' : `A ${SHAPE_NAMES[o.shape ?? 'rect'].toLowerCase()}`;
+    const what = o.kind === 'picture' ? 'A picture' : o.kind === 'text' ? 'A text box' : isSheetInk(o) ? 'Ink' : aShape(o.shape ?? 'rect');
     // the how-to sits in an "i" beside the size line, not lines of its own (UI rule 2)
     const head = para(`${what}, ${Math.round(o.w)} × ${Math.round(o.h)} pixels`);
     addInfo(head, 'Floats over the cells. Drag it to move it, its handles to size it; arrow keys nudge it. Saved in .xlsx files as Excel\'s own pictures and shapes.');
@@ -339,6 +339,9 @@ async function toPng(bytes: Uint8Array, mime: string): Promise<Uint8Array | null
     return null;
   }
 }
+
+/** A shape as a sentence begins with it: "A rectangle", "An oval". */
+export const aShape = (k: ShapeKind): string => { const name = SHAPE_NAMES[k].toLowerCase(); return `${/^[aeiou]/.test(name) ? 'An' : 'A'} ${name}`; };
 
 /** A small picture of a shape for the gallery. */
 export function shapeIcon(k: ShapeKind): string {

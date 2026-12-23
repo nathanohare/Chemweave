@@ -4,6 +4,7 @@
 // CSV and SD files hold only values, so they keep one sheet (the one showing) as it looks:
 // numbers as they are shown, structures as SMILES (CSV) or molfiles (SD).
 
+import { CSV_SEPARATORS, sheetPrefs } from '../sheet/sheet-prefs';
 import { flattenEach, flattenNote, type Flattened } from './molfile-3d';
 import { Doc, Contents } from '../model';
 import type { DocStyle } from '../style';
@@ -12,7 +13,7 @@ import { Workbook, Sheet, makeStructure } from '../sheet/workbook';
 import { molProgramLine } from '../chem/molfile-header';
 import { keyOf, colOf, fixSheetName, MAX_COLS, MAX_ROWS } from '../sheet/refs';
 import { ChemistryEngineError, readTyped } from '../sheet/values';
-import { parseDelimited, toDelimited } from '../sheet/csv';
+import { detectSeparator, parseDelimited, toDelimited } from '../sheet/csv';
 import { structureDoc, structurePrint } from '../sheet/structure-doc';
 import { writeXlsx, readXlsx, XlsxPictures } from './xlsx';
 import { readXls, isXls } from './xls';
@@ -206,17 +207,27 @@ export function bookFromText(text: string, sheetName: string, sep: ',' | '\t' | 
   return wb;
 }
 
-/** A sheet as CSV: each cell as it shows (structures as SMILES). */
-export function csvText(s: Sheet): string {
+/**
+ * A sheet as CSV: each cell as it shows (structures as SMILES), its fields separated as Settings ▸
+ * Documents, Sheets and Export ▸ CSV separator says (a comma unless changed). With a semicolon or tab, a field that holds any of the three is quoted,
+ * so that the file is read back in the same columns (csv.ts detectSeparator); with a comma, only when it wouldn't be otherwise.
+ */
+export function csvText(s: Sheet, sep: ',' | ';' | '\t' = CSV_SEPARATORS[sheetPrefs.csv]): string {
   const rows = sheetRows(s);
   if (!rows.length) return '';
+  const text = csvRows(s, rows, sep, sep !== ',');
+  return sep === ',' && /[;\t]/.test(text) && detectSeparator(text) !== ',' ? csvRows(s, rows, sep, true) : text;
+}
+
+/** csvText's lines; `quoteAll`: a field that holds any of the three separators is quoted. */
+function csvRows(s: Sheet, rows: string[][], sep: ',' | ';' | '\t', quoteAll: boolean): string {
   // an empty row is written once and repeated (the file is as big as the used rectangle, as
   // Excel's is, but no field of it is looked at)
   const done = new Map<string[], string>();
   return rows.map((line, r) => {
     const was = done.get(line);
     if (was !== undefined) return was;
-    const out = toDelimited([line.map((f, c) => (f && formulaLike(s, r, c, f) ? `'${f}` : f))], ',', (f) => f.startsWith("'") && FORMULA_START.test(f.slice(1)));
+    const out = toDelimited([line.map((f, c) => (f && formulaLike(s, r, c, f) ? `'${f}` : f))], sep, (f) => (f.startsWith("'") && FORMULA_START.test(f.slice(1))) || (quoteAll && /[,;\t]/.test(f)));
     done.set(line, out);
     return out;
   }).join('');

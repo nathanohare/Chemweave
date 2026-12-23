@@ -1,0 +1,224 @@
+name: Staging checks
+
+# The slow checks that rarely fail, on staging in small batches (maintainer, 2026-12-23): the speed
+# checks, the essentials sweep and the KWin window check. Pull requests into staging don't run them
+# (ci.yml, slow-checks), so without this a slowdown or a layout break showed only on the pull request
+# into main, among every merge since the last release. They run here once 15 merges have landed
+# since the last commit checked, and once a night on whatever is left. GitHub runs a schedule only
+# from main's copy of this file, so the nightly run there only starts one on staging: a run on main
+# can write the Actions cache every branch and the release builds read, so nothing from staging runs
+# in one (CodeQL's cache poisoning alerts, 2026-12-23). scripts/staging-batch.mjs decides; both speed checks compare the
+# batch's last commit with the commit before its first. A failure, a check that ran out of time
+# included, opens an issue (or adds to the one still open) that names the merges it covered.
+#
+# The last commit checked is kept in this workflow's newest "staging-checked" artifact, written once
+# every check has finished and any failure has its issue: each batch is judged once, and the next
+# starts after it. A run stopped by hand, or an issue that could not be written, leaves no artifact,
+# so the next batch covers its merges too. (Start-up has no "slower start-up expected" label here: a
+# slowdown made on purpose is reported once.)
+# A pull request that changes this file tries it on itself, and records and reports nothing.
+on:
+  push:
+    branches: [staging]
+  schedule:
+    - cron: '23 8 * * *'
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [staging]
+    paths: ['.github/workflows/staging-checks.yml', '.github/workflows/linux-desktop.yml', 'scripts/staging-batch.mjs']
+
+permissions:
+  contents: read
+  actions: read
+
+# One batch at a time for pushes: a merge that lands meanwhile waits, then counts from the batch just
+# checked. GitHub keeps only the newest waiting run, so the nightly run and one by hand share a group
+# of their own on staging (a push, which may find too few merges to run, must not take their place),
+# and the runs on main that start them have another.
+concurrency:
+  group: staging-checks-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.ref_name) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  nightly:
+    # (at night, and for a run by hand on main, which is what Run workflow offers first)
+    name: start the batch on staging
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # to start this workflow on staging
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/actions/workflows/staging-checks.yml/dispatches" -f ref=staging
+
+  # (no job here has the name of a check a ruleset requires: these runs are on staging's newest
+  # commit, which is also the head of the pull request into main)
+  batch:
+    name: batch to check
+    # (only on staging, where its result is recorded, never on main: the jobs after this one run
+    # staging's code)
+    if: ${{ !github.event.pull_request.draft && (github.event_name == 'pull_request' || github.ref == 'refs/heads/staging') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.plan.outputs.run }}
+      base: ${{ steps.plan.outputs.base }}
+      tip: ${{ steps.plan.outputs.tip }}
+    steps:
+      # all commits, without the files of the old ones
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.sha || 'staging' }}
+          fetch-depth: 0
+          filter: blob:none
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=
+          # (only one this workflow made on staging or main: a pull request, a fork's too, can upload one of any name)
+          id=$(node scripts/retry.mjs -- gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=staging-checked&per_page=100" --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id and (.workflow_run.head_branch == "staging" or .workflow_run.head_branch == "main"))] | sort_by(.created_at) | last | .id // empty')
+          if [ -n "$id" ]; then
+            # (written inside the retry, so a try cut off part way is started over)
+            node scripts/retry.mjs -- bash -c "gh api 'repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip' > '$RUNNER_TEMP/checked.zip'"
+            last=$(unzip -p "$RUNNER_TEMP/checked.zip" checked.txt)
+          fi
+          node scripts/staging-batch.mjs plan "$GITHUB_EVENT_NAME" "$last" >> "$GITHUB_OUTPUT"
+
+  # the next three run the same commands as ci.yml's jobs of the same id (tests/staging-batch.test.ts
+  # checks they stay the same), on the batch's first and last commits
+  speed:
+    name: batch speed
+    needs: batch
+    if: needs.batch.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: head
+          ref: ${{ needs.batch.outputs.tip }}
+      - uses: actions/checkout@v7
+        with:
+          path: base
+          ref: ${{ needs.batch.outputs.base }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: head/package-lock.json
+      - run: (cd head && npm ci) && (cd base && npm ci)
+      - run: cp head/bench/core.bench.ts base/bench/core.bench.ts
+      - run: |
+          for n in 1 2; do
+            (cd base && npx vitest bench --run bench/core.bench.ts --outputJson ../base$n.json > /dev/null)
+            (cd head && npx vitest bench --run bench/core.bench.ts --outputJson ../head$n.json > /dev/null)
+          done
+      - run: node head/scripts/bench-gate.mjs base1.json,base2.json head1.json,head2.json
+
+  speed-startup:
+    name: 'batch speed, start-up and redraw'
+    needs: batch
+    if: needs.batch.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: head
+          ref: ${{ needs.batch.outputs.tip }}
+      - uses: actions/checkout@v7
+        with:
+          path: base
+          ref: ${{ needs.batch.outputs.base }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: head/package-lock.json
+      - run: (cd head && npm ci) && (cd base && npm ci)
+      - run: (cd head && npm run build:web > /dev/null) && (cd base && npx vite build > /dev/null)
+      - run: cd head && npx playwright install --with-deps --only-shell chromium
+      - run: |
+          (cd base && npx vite preview --port 4174 --strictPort > /dev/null 2>&1 &)
+          (cd head && npx vite preview --port 4173 --strictPort > /dev/null 2>&1 &)
+          for p in 4173 4174; do timeout 60 bash -c "until curl -sf http://localhost:$p/ > /dev/null; do sleep 1; done" || { echo "The $([ $p = 4174 ] && echo "base branch's" || echo "pull request's") built app did not start on port $p."; exit 1; }; done
+          cd head && node scripts/startup-gate.mjs http://localhost:4174/ http://localhost:4173/
+      # (also when the start-up check failed, as this batch is checked only once)
+      - if: '!cancelled()'
+        run: cd head && node scripts/redraw-gate.mjs http://localhost:4174/ http://localhost:4173/
+
+  essentials:
+    name: batch essentials
+    needs: batch
+    if: needs.batch.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.batch.outputs.tip }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build:web
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: npm run smoke:essentials
+
+  kwin:
+    name: batch KWin
+    needs: batch
+    if: needs.batch.outputs.run == 'true'
+    uses: ./.github/workflows/linux-desktop.yml
+    with:
+      tip: ${{ needs.batch.outputs.tip }}
+
+  finish:
+    name: batch result
+    needs: [batch, speed, speed-startup, essentials, kwin]
+    # (a job that ran out of time counts as cancelled, and is reported; a run stopped by hand is not)
+    if: github.event_name != 'pull_request' && !cancelled() && needs.batch.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write # to open the issue that names a failed batch's merges
+    env:
+      BASE: ${{ needs.batch.outputs.base }}
+      HEAD: ${{ needs.batch.outputs.tip }}
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.batch.outputs.tip }}
+          fetch-depth: 0
+          filter: blob:none
+      - name: Report the failure in an issue that names the merges
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SPEED: ${{ needs.speed.result }}
+          STARTUP: ${{ needs.speed-startup.result }}
+          ESSENTIALS: ${{ needs.essentials.result }}
+          KWIN: ${{ needs.kwin.result }}
+        run: |
+          node scripts/staging-batch.mjs report "$BASE" "$HEAD" "speed=$SPEED" "speed: start-up and redraw=$STARTUP" "essentials=$ESSENTIALS" "KWin window check=$KWIN" > "$RUNNER_TEMP/report.md"
+          echo "The run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >> "$RUNNER_TEMP/report.md"
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+          open=$(node scripts/retry.mjs -- gh api "repos/$GITHUB_REPOSITORY/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" --jq 'map(select(.title == "Staging checks failed"))[0].number // empty')
+          if [ -n "$open" ]; then gh api "repos/$GITHUB_REPOSITORY/issues/$open/comments" -F body=@"$RUNNER_TEMP/report.md" --silent
+          else gh api "repos/$GITHUB_REPOSITORY/issues" -f title='Staging checks failed' -F body=@"$RUNNER_TEMP/report.md" --silent; fi
+      # last, so a batch whose failure could not be reported is checked again
+      - run: echo "$HEAD" > checked.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: staging-checked
+          path: checked.txt
+          if-no-files-found: error
+          overwrite: true # a re-run of the failed jobs writes it again
+          retention-days: 90

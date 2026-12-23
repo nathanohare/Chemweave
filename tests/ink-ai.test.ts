@@ -451,7 +451,7 @@ describe('the window', () => {
 
   it('reads a salt written with spaces round its dot whole, and says when more of a SMILES was not read', async () => {
     await open();
-    ask.answer = answer({ type: 'structure', marks: [1], smiles: 'CC[NH3+] .[Cl-]' }, { type: 'structure', marks: [2], smiles: 'CCO CCN' }, { type: 'text', marks: [3], text: 'O2-' });
+    ask.answer = answer({ type: 'structure', marks: [1], smiles: 'CC[NH3+] .[Cl-]' }, { type: 'structure', marks: [2], smiles: 'CCO CCN' }, { type: 'text', marks: [3], text: 'N3-' });
     button(/^Send$/).click();
     await wait(() => rows().length === 3 && !/Checking/.test(document.querySelector('.ink-review')!.textContent!));
     expect(ticks().map((t) => t.checked)).toEqual([true, false, false]);
@@ -478,7 +478,8 @@ describe('the window', () => {
     button(/^Send$/).click();
     await wait(() => rows().length === 3 && !/Checking/.test(document.querySelector('.ink-review')!.textContent!));
     button(/^Replace/).click();
-    expect([rows().length, document.querySelector('.import-status')!.textContent]).toEqual([3, 'Nothing could be drawn here.']);
+    // (beside how many need a closer look, which it doesn't take the place of)
+    expect([rows().length, document.querySelector('.import-status')!.textContent]).toEqual([3, 'Nothing could be drawn here. Claude (Anthropic), a-model read 3 items. 1 marked ⚠ needs a closer look.']);
     convert.mockReturnValue(null);
     button(/^Replace/).click();
     await done;

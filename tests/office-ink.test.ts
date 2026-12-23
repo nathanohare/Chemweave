@@ -194,6 +194,11 @@ describe('ink made in Word', () => {
     expect(inkParts(await writeDocx(again, picture)).length).toBe(1);
   });
 
+  it('gives each of its lines a name of a sensible length', async () => {
+    const { doc } = await readDocx(await file(INK, 'anchor', (x, run) => x.replace('</w:p>', `${run.replace('name="Ink 1"', `name="${'q'.repeat(50_000)}"`)}</w:p>`)));
+    expect(inks(doc).map(({ o }) => o.float.name?.length)).toEqual([1000, 1000]);
+  });
+
   it('moved as a whole is still that ink; recolored or with a line erased, it is saved as lines', async () => {
     const { doc } = await readDocx(await file());
     const moved = { ...doc, objects: Object.fromEntries(Object.entries(doc.objects).map(([id, o]) => [id, isInkObject(o) ? { ...o, float: { ...o.float, x: o.float.x + 30 } } : o])) } as DocText;
@@ -375,6 +380,30 @@ describe('ink made in PowerPoint', () => {
     const d = open(await file(ONE));
     expect(inks(d).map((s) => s.name)).toEqual(['Ink']);
     expect(inkParts(await deckOf([d])).map(traces)).toEqual([traces(ONE)]);
+  });
+
+  it('in a group that something is stacked among stays in it, and stays ink', async () => {
+    const d = open(await file()), box = { kind: 'geo', geo: 'rect', x1: 90, y1: 190, x2: 300, y2: 270, filled: true } as const;
+    d.bulk(() => {
+      d.addShape({ ...box, name: 'Between' });
+      const top = d.addShape({ ...box, x2: 200 });
+      for (const s of [...inks(d), top]) d.updateShape(s.id, { grp: 1, grpName: 'Mine' });
+    });
+    const saved = await deckOf([d]);
+    expect(text(unzipSync(saved), 'ppt/slides/slide1.xml')).not.toContain('<p:grpSp>');
+    expect(inkParts(saved).map(traces)).toEqual([traces(INK)]);
+    expect([...open(saved).shapes.values()].map((s) => [s.name === 'Between', s.grpName])).toEqual(expect.arrayContaining([[true, undefined], [false, 'Mine'], [false, 'Mine'], [false, 'Mine']]));
+    expect(open(saved).shapes.size).toBe(4);
+  });
+
+  it('stays ink where a group put together round it goes under one of its lines only', async () => {
+    // (the group's first thing is under the second line and clear of the first: the two are one thing all the same)
+    const d = open(await file()), box = { kind: 'geo', geo: 'rect', y1: 240, y2: 300, filled: true, grp: 1 } as const;
+    d.bulk(() => {
+      const under = d.addShape({ ...box, x1: 120, x2: 180 }), far = d.addShape({ ...box, x1: 500, x2: 560 });
+      [under, ...inks(d), far].forEach((s, i) => d.updateShape(s.id, { stack: i + 1 }));
+    });
+    expect(inkParts(await deckOf([d])).map(traces)).toEqual([traces(INK)]);
   });
 
   /** The slide with its ink played by an animation, aimed at `spid`; `put` changes the slide. */

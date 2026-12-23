@@ -85,6 +85,12 @@ export function stackOrder(t: Pick<DocText, 'runs' | 'objects'>): number[] {
   return ids.map((id, i) => ({ id, z: z(id, i), i })).sort((a, b) => a.z - b.z || a.i - b.i).map((x) => x.id);
 }
 
+/** `t` with its floating figures drawn over one another as they are in `was`, where moving them in the text changed that (they are numbered then, as Bring Forward does). */
+export function sameStack(was: Pick<DocText, 'runs' | 'objects'>, t: DocText): DocText {
+  const order = stackOrder(was), now = stackOrder(t);
+  return order.length !== now.length || order.every((id, i) => id === now[i]) ? t : withFloats(t, order.map((id, z) => [id, { z }]));
+}
+
 export type Restack = 'front' | 'back' | 'forward' | 'backward';
 
 /** Bring to Front, Send to Back, Bring Forward or Send Backward: every floating figure numbered again from the back. */
@@ -190,4 +196,12 @@ export function objectName(t: Pick<DocText, 'objects'>, id: number): string {
   const c = o?.kind === 'drawing' ? o.contents : undefined;
   if (c && !c.atoms.length && !c.bonds.length && !c.arrows.length && !c.captions.length && c.shapes.length === 1 && c.shapes[0].kind === 'geo') return `${c.shapes[0].geo?.startsWith('icon:') ? 'Icon' : 'Shape'} ${id}`;
   return `Drawing ${id}`;
+}
+
+/** Whether a point is on a figure turned `rot` degrees about the middle of its box, with `near` points of room round it (the empty corners of a turned one's box aren't it). */
+export function inTurned(b: { x: number; y: number; w: number; h: number }, rot: number, p: { x: number; y: number }, near = 0): boolean {
+  const a = (-rot * Math.PI) / 180, dx = p.x - b.x - b.w / 2, dy = p.y - b.y - b.h / 2;
+  // (not turned: the box's own edges, with nothing rounded)
+  if (!a) return p.x >= b.x - near && p.x <= b.x + b.w + near && p.y >= b.y - near && p.y <= b.y + b.h + near;
+  return Math.abs(dx * Math.cos(a) - dy * Math.sin(a)) <= b.w / 2 + near && Math.abs(dx * Math.sin(a) + dy * Math.cos(a)) <= b.h / 2 + near;
 }

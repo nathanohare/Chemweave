@@ -16,6 +16,10 @@ export type PaperName = 'letter' | 'a4' | 'legal' | 'a3' | 'a5' | 'tabloid';
 
 export interface PageSetup {
   paper?: PaperName;
+  /** Excel's number of a paper from a file that isn't one of SHEET_PAPERS: saved back while `paper` isn't set (pages print here on the usual paper). */
+  paperCode?: number;
+  /** A paper's own width and height from an Excel file, as its text ("210mm"), given with paper number `code`: saved back while the paper isn't changed. */
+  paperOwn?: { width: string; height: string; code?: number };
   orientation?: 'portrait' | 'landscape';
   margins?: Margins;
   /** Percentage, 10 to 400 (unset: 100), used when not fitting to pages. */
@@ -37,6 +41,8 @@ export interface PageSetup {
   firstHeader?: HeaderFooter;
   firstFooter?: HeaderFooter;
   differentFirst?: boolean;
+  /** Even pages' own header and footer from an Excel file, as its text: saved back (every page prints the others' here). */
+  even?: { header?: string; footer?: string };
   /** The number of the first page (unset: 1). */
   firstPage?: number;
   centerH?: boolean;
@@ -75,6 +81,9 @@ export function paperSize(ps: PageSetup | null | undefined, fallback: PaperName 
   const p = SHEET_PAPERS[ps?.paper ?? fallback];
   return ps?.orientation === 'landscape' ? { w: p.h, h: p.w } : { w: p.w, h: p.h };
 }
+
+/** Whether the paper is one of an Excel file's that isn't in the list here (pages print on the usual paper). */
+export const paperFromFile = (ps: PageSetup | null | undefined): boolean => !ps?.paper && !!(ps?.paperCode || ps?.paperOwn);
 
 /** True when nothing differs from Excel's defaults (nothing worth saving). */
 export function isDefaultSetup(ps: PageSetup | null | undefined): boolean {
@@ -176,12 +185,12 @@ export interface Pagination {
 const PT = 0.75;
 
 /** Where pages start along one axis: the first index of each page. */
-function cut(lo: number, hi: number, size: (i: number) => number, room: number, manual: Set<number>): number[] {
+function cut(lo: number, hi: number, size: (i: number) => number, room: (start: number) => number, manual: Set<number>): number[] {
   const starts = [lo];
   let used = 0;
   for (let i = lo; i <= hi; i++) {
     const s = size(i);
-    if (i > starts[starts.length - 1] && (manual.has(i) || (used + s > room + 1e-6 && used > 0))) {
+    if (i > starts[starts.length - 1] && (manual.has(i) || (used + s > room(starts[starts.length - 1]) + 1e-6 && used > 0))) {
       starts.push(i);
       used = 0;
     }
@@ -200,7 +209,7 @@ const sum = (lo: number, hi: number, size: (i: number) => number) => {
  * Split the blocks to print into pages. `used` is the sheet's used range (printed when there is
  * no print area); null when the sheet is empty.
  */
-export function paginate(ps: PageSetup | null, sizes: SheetSizes, used: Range | null, defaultPaper: PaperName = 'letter'): Pagination {
+export function paginate(ps: PageSetup | null, sizes: SheetSizes, used: Range | null, defaultPaper: PaperName = 'letter', /** Refuse (throw) rather than list more pages than this: a print area can be a million rows by thousands of columns. */ most = Infinity): Pagination {
   const paper = paperSize(ps, defaultPaper);
   const m = ps?.margins ?? DEFAULT_MARGINS;
   const inner = { x: m.left * 72, y: m.top * 72, w: Math.max(36, paper.w - (m.left + m.right) * 72), h: Math.max(36, paper.h - (m.top + m.bottom) * 72) };
@@ -214,17 +223,17 @@ export function paginate(ps: PageSetup | null, sizes: SheetSizes, used: Range | 
   const areas = ps?.printArea?.length ? ps.printArea.map(toUsed) : used ? [used] : [];
   const tr = ps?.titleRows, tc = ps?.titleCols;
   const headW = ps?.headings ? 32 : 0, headH = ps?.headings ? 20 : 0;
-  const titleW = (tc ? sum(tc[0], tc[1], sizes.colW) : 0) + headW;
-  const titleH = (tr ? sum(tr[0], tr[1], sizes.rowH) : 0) + headH;
+  const titleW = tc ? sum(tc[0], tc[1], sizes.colW) : 0, titleH = tr ? sum(tr[0], tr[1], sizes.rowH) : 0;
   const rowBreaks = new Set(ps?.rowBreaks ?? []), colBreaks = new Set(ps?.colBreaks ?? []);
   const none = new Set<number>();
 
   const layout = (scale: number, manual: boolean) => {
-    const roomW = inner.w / (PT * scale) - titleW, roomH = inner.h / (PT * scale) - titleH;
+    const roomW = inner.w / (PT * scale) - headW, roomH = inner.h / (PT * scale) - headH;
+    // (the title rows and columns are printed again only on pages that start after them)
+    const wide = (c: number) => Math.max(1, roomW - (tc && c > tc[1] ? titleW : 0)), tall = (r: number) => Math.max(1, roomH - (tr && r > tr[1] ? titleH : 0));
     return areas.map((R) => {
-      // titles inside the block are not printed twice on its first page
-      const rowStarts = cut(R.r1, R.r2, sizes.rowH, Math.max(1, roomH), manual ? rowBreaks : none);
-      const colStarts = cut(R.c1, R.c2, sizes.colW, Math.max(1, roomW), manual ? colBreaks : none);
+      const rowStarts = cut(R.r1, R.r2, sizes.rowH, tall, manual ? rowBreaks : none);
+      const colStarts = cut(R.c1, R.c2, sizes.colW, wide, manual ? colBreaks : none);
       return { R, rowStarts, colStarts };
     });
   };
@@ -248,6 +257,8 @@ export function paginate(ps: PageSetup | null, sizes: SheetSizes, used: Range | 
     }
   }
 
+  const count = blocks.reduce((n, b) => n + b.rowStarts.length * b.colStarts.length, 0);
+  if (count > most) throw new Error(`the print area is ${count.toLocaleString('en-US')} pages. Set a smaller one.`);
   const pages: PrintPage[] = [];
   for (const { R, rowStarts, colStarts } of blocks) {
     const rowSpans = rowStarts.map((s, i) => [s, (rowStarts[i + 1] ?? R.r2 + 1) - 1] as [number, number]);

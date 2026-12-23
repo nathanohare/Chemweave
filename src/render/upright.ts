@@ -5,12 +5,13 @@
 import { jpegTurn, shownJpegSize, TURN_WITHIN, TURNED, withoutTurn } from './image-header';
 import { dataUrl, fromDataUrl } from './images';
 
-const JPEG = /^image\/jpe?g$/;
+// (image/pjpeg: an older name for the same)
+const JPEG = /^image\/p?jpe?g$/;
 
 /** The Exif orientation (2 to 8) of a picture given as a data URL; 1 for one shown as it is stored, or anything else. */
 export function srcTurn(src: string): number {
   // (only the start is decoded, as much as jpegTurn looks at: base64 has 4 characters for 3 bytes)
-  const at = /^data:image\/jpe?g[;,]/i.test(src) ? src.indexOf(';base64,') : -1;
+  const at = /^data:image\/p?jpe?g[;,]/i.test(src) ? src.indexOf(';base64,') : -1;
   if (at < 0) return 1;
   try {
     const bin = atob(src.slice(at + 8, at + 8 + TURN_WITHIN / 3 * 4));
@@ -26,7 +27,10 @@ const round = (v: number) => String(Math.round(v * 1000) / 1000);
 export function turnedSvgImage(src: string, x: number, y: number, w: number, h: number, attrs = ''): string | null {
   const m = TURNED[srcTurn(src)];
   if (!m) return null;
-  const { mime, bytes } = fromDataUrl(src);
+  let got: ReturnType<typeof fromDataUrl>;
+  // (one whose data is damaged past its start is shown as any other picture that can't be read)
+  try { got = fromDataUrl(src); } catch { return null; }
+  const { mime, bytes } = got;
   // (the image one unit across and down, then turned within that square and stretched to the box)
   const at = [m[0] * w, m[1] * h, m[2] * w, m[3] * h, m[4] * w + x, m[5] * h + y].map(round).join(' ');
   return `<g${attrs}><image width="1" height="1" preserveAspectRatio="none" transform="matrix(${at})" href="${dataUrl(withoutTurn(bytes), mime)}"/></g>`;
@@ -88,6 +92,8 @@ export async function uprightPicture<P extends { mime: string; bytes: Uint8Array
 export function placedSrc(src: string, rot: number | undefined): string | null {
   const by = { 3: 180, 6: 90, 8: 270 }[srcTurn(src)];
   if (by === undefined || !rot || Math.abs(((rot % 360) + 360) % 360 - by) > 0.01) return null;
-  const { mime, bytes } = fromDataUrl(src);
-  return dataUrl(withoutTurn(bytes), mime);
+  try {
+    const { mime, bytes } = fromDataUrl(src);
+    return dataUrl(withoutTurn(bytes), mime);
+  } catch { return null; }
 }

@@ -98,12 +98,17 @@ export function deleteRange(runs: TextRun[], start: number, end: number): TextRu
   return replaceRange(runs, start, end, []);
 }
 
-/** What changed from one text to another: `start` to `end` of the old one, with `tail` characters the same after it in both. */
+/** Whether place `i` of a text is in the middle of a character of two units (an emoji, most of them). */
+const inPair = (s: string, i: number): boolean => /[\uD800-\uDBFF]/.test(s.charAt(i - 1)) && /[\uDC00-\uDFFF]/.test(s.charAt(i));
+
+/** What changed from one text to another: `start` to `end` of the old one, with `tail` characters the same after it in both. A character of two units is changed whole. */
 export function changedRange(was: string, now: string): { start: number; end: number; tail: number } {
   const max = Math.min(was.length, now.length);
   let start = 0, tail = 0;
   while (start < max && was[start] === now[start]) start++;
+  if (inPair(was, start) || inPair(now, start)) start--;
   while (tail < max - start && was[was.length - 1 - tail] === now[now.length - 1 - tail]) tail++;
+  if (tail && (inPair(was, was.length - tail) || inPair(now, now.length - tail))) tail--;
   return { start, end: was.length - tail, tail };
 }
 
@@ -140,7 +145,7 @@ export function typedRange(runs: TextRun[], start: number, end: number): [number
   const length = plainText(runs).length;
   const unit = (i: number) => {
     const s = i >= 0 && i < length ? charStyle(runs, i) : null;
-    return s?.cite !== undefined ? `cite ${s.cite}` : s?.field !== undefined ? `field ${s.field}` : null;
+    return s && fieldOf(s);
   };
   /** Is the place before character i inside a citation or field, not at an end of one? */
   const inside = (i: number) => { const u = unit(i); return u !== null && u === unit(i - 1); };
@@ -150,6 +155,23 @@ export function typedRange(runs: TextRun[], start: number, end: number): [number
   while (inside(from)) from--;
   return [from, to];
 }
+
+/**
+ * Text typed inside a citation or field that retextRuns puts after it: `count` characters typed at
+ * `from` that go to `to` (where they start in the new text). Null when all of it stays where it was typed.
+ * `head`: where it was typed, when known: the text alone can't tell a 2 typed before a 2 from one typed after it.
+ */
+export function movedText(runs: TextRun[], text: string, head?: number): { from: number; to: number; count: number } | null {
+  const was = plainText(runs), count = text.length - was.length;
+  const { start, end } = changedRange(was, text);
+  if (start !== end || count <= 0) return null;
+  const from = head !== undefined && head >= 0 && head < start && text.slice(0, head) + text.slice(head + count) === was ? head : start;
+  const [to] = typedRange(runs, from, from);
+  return to > from ? { from, to, count } : null;
+}
+
+/** The citation or field a run is, as text to compare; null for ordinary text. */
+export const fieldOf = (r: RunStyle): string | null => (r.cite !== undefined ? `cite ${r.cite}` : r.field !== undefined ? `field ${r.field}` : null);
 
 /** Style of the character at an offset, or null past the end. */
 function charStyle(runs: TextRun[], i: number): RunStyle | null {
@@ -273,6 +295,9 @@ export function applyStyles(runs: TextRun[], edits: readonly { start: number; en
 /** The change a button makes: off if every character already has it, otherwise on. */
 export function togglePatch(current: RunStyle, key: Toggle, base: RunStyle = {}): Partial<RunStyle> {
   const on = !current[key];
+  // (an underline's kind and color, and a double strikethrough, go with the line: put on again, it is a plain one)
+  if (!on && key === 'underline') return { underline: undefined, ukind: undefined, ucolor: undefined };
+  if (!on && key === 'strike') return { strike: undefined, dstrike: undefined };
   // turning a subscript or superscript off goes back to formula style if that is the default
   if (!on) return key !== 'formula' && POSITION.includes(key) && base.formula ? { [key]: undefined, formula: true } : { [key]: undefined };
   const patch: Partial<RunStyle> = { [key]: true };
@@ -306,18 +331,56 @@ export function clearPatch(s: RunStyle): Partial<RunStyle> {
   return { ...Object.fromEntries(CLEARED.map((k) => [k, undefined])), ...keptNotLook(s) };
 }
 
+/** JSON kept with a run, as an object ({} when there is none or it can't be read). */
+function readKept(json: string | undefined): Record<string, unknown> {
+  if (!json) return {};
+  try {
+    const v: unknown = JSON.parse(json);
+    return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {};
+  } catch { return {}; }
+}
+
+const pickKept = (o: Record<string, unknown>, keys: string[]) => Object.fromEntries(keys.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
+
+/** The part of a run's look kept as Word and PowerPoint wrote it: its effects, borders and fills, without what keptNotLook says is not look. */
+export function keptLook(s: RunStyle): Pick<RunStyle, 'wfx' | 'wrx' | 'pfx'> {
+  const out: Pick<RunStyle, 'wfx' | 'wrx' | 'pfx'> = {};
+  if (s.wfx) out.wfx = s.wfx;
+  const p = readKept(s.pfx), w = readKept(s.wrx);
+  for (const k of ['a', 'end']) delete p[k];
+  if (['kern', 'bl', 'fill', 'fx', 'ul', 'lat', 'cs', 'ea', 'sym', 'pl'].some((k) => p[k] !== undefined)) out.pfx = JSON.stringify(p);
+  // (c, b and f: hidden on the web, the page's grid, and a width this text alone is fitted to)
+  for (const k of ['b', 'c', 'f']) delete w[k];
+  if (typeof w.g === 'string') w.g = (w.g.match(/<w:em\b[^>]*>/g) ?? []).join('');
+  if (typeof w.h === 'string') w.h = (w.h.match(/<w:eastAsianLayout\b[^>]*>/g) ?? []).join('');
+  const word = Object.fromEntries(Object.entries(w).filter(([, v]) => v));
+  if (Object.keys(word).length) out.wrx = JSON.stringify(word);
+  return out;
+}
+
+/** A run's kept properties with their look taken from `look` (keptLook of other text), and what is not look its own. */
+export function relookKept(s: RunStyle, look: Pick<RunStyle, 'wfx' | 'wrx' | 'pfx'>): Pick<RunStyle, 'wfx' | 'wrx' | 'pfx'> {
+  const own = keptNotLook(s), out: Pick<RunStyle, 'wfx' | 'wrx' | 'pfx'> = look.wfx ? { wfx: look.wfx } : {};
+  const pfx = { ...readKept(look.pfx), ...readKept(own.pfx) };
+  if (Object.keys(pfx).length) out.pfx = JSON.stringify(pfx);
+  // (by their place in w:rPr, in its order; in place g the direction comes before the emphasis mark, in h the layout before the separator)
+  const a = readKept(look.wrx), b = { ...readKept(own.wrx), ...pickKept(readKept(s.wrx), ['b', 'f']) };
+  const text = (v: unknown) => (typeof v === 'string' ? v : '');
+  // (the look's other keys are its theme color, theme font and shading pattern, which go as they are)
+  const wrx = { ...a, ...Object.fromEntries([...'abcdefgh'].map((k) => [k, k === 'g' ? text(b[k]) + text(a[k]) : text(a[k]) + text(b[k])])) };
+  for (const k of Object.keys(wrx)) if (!wrx[k]) delete wrx[k];
+  if (Object.keys(wrx).length) out.wrx = JSON.stringify(wrx);
+  return out;
+}
+
 /**
  * What of a run's properties kept from Word (wrx, by place: io/docx-read.ts KEPT_RPR) and PowerPoint
  * (pfx, io/pptx-keep.ts RunKept) is not its look: its other language, no proofing, its direction
  * (right to left, complex script) and what hides it (on the web, or as a style separator). Clear Formatting keeps these.
  */
 export function keptNotLook(s: RunStyle): Partial<RunStyle> {
-  const read = (json: string | undefined): Record<string, unknown> => {
-    if (!json) return {};
-    try { return (JSON.parse(json) ?? {}) as Record<string, unknown>; } catch { return {}; }
-  };
   const out: Partial<RunStyle> = {};
-  const p = read(s.pfx), w = read(s.wrx);
+  const p = readKept(s.pfx), w = readKept(s.wrx);
   const pptx = Object.fromEntries((['a', 'end'] as const).filter((k) => typeof p[k] === 'string').map((k) => [k, p[k]]));
   if (Object.keys(pptx).length) out.pfx = JSON.stringify(pptx);
   // (its place g also holds the emphasis mark, a look, and h two lines set in one)
@@ -396,7 +459,7 @@ export function formulaParts(text: string, before = '', after = ''): Part[] {
     } else raised = false;
   }
   // R groups' numbers go up by Settings ▸ Drawing (CO₂R¹), not down as counts
-  if (rNumberPrefs.superscriptR) for (const i of rNumberDigits(whole)) pos[i] = 'sup';
+  if (rNumberPrefs.superscriptR) for (const i of rNumberDigits(whole, true)) pos[i] = 'sup';
   const out: Part[] = [];
   for (let i = before.length; i < before.length + text.length; i++) {
     const last = out[out.length - 1];
@@ -469,6 +532,9 @@ for (const [k, v] of FROM_SYMBOL) if (!TO_SYMBOL.has(v)) TO_SYMBOL.set(v, k);
 
 export const isSymbolFont = (font: string | undefined): boolean => !!font && /^symbol$/i.test(font.trim());
 
+/** Whether the Symbol font has a sign, or a letter, for this character's code (some, ° and ±, are the character itself). */
+export const hasSymbolSign = (ch: string): boolean => FROM_SYMBOL.has(ch);
+
 /** Text written in the Symbol font, as the characters it shows. */
 export function fromSymbolFont(text: string): string {
   let out = '';
@@ -502,6 +568,10 @@ export const chemDrawSafeText = (text: string): string => (/[\u2103\u2109]/.test
 
 /** Can this character be saved for ChemDraw (directly, through its plain-font equivalent, or through the Symbol font)? */
 export const savableChar = (ch: string): boolean => plainFontChar(ch) || TO_SYMBOL.has(ch) || ch in PLAIN_EQUIV;
+
+/** What to say about text ChemDraw may not show where a drawing is saved for it ('' for text it can). */
+export const unsavableNote = (text: string): string =>
+  [...text].every(savableChar) ? '' : 'ChemDraw may not show this character in a ChemDraw file (it isn\'t in its usual fonts or the Symbol font).';
 
 /**
  * Split text for saving: characters an ordinary font can't hold but the Symbol font can
@@ -546,8 +616,10 @@ export function changeCase(runs: TextRun[], start: number, end: number, mode: Ca
   const text = plainText(runs);
   // where a sentence or a word starts (looking back before the selection, so a word half selected isn't capitalised in the middle)
   const isLetter = (ch: string | undefined) => !!ch && /[\p{L}\p{N}]/u.test(ch);
+  // (the character before an offset, past accents typed as characters of their own: at most 32, so a long run of them is read once)
+  const before = (g: number): number => { let k = g - 1; while (k > g - 33 && /\p{M}/u.test(text[k] ?? '')) k--; return k; };
   // inside a word: after a letter, or after an apostrophe that follows a letter (don't), but not after an opening quote ('hello')
-  const inWord = (g: number): boolean => isLetter(text[g - 1]) || (/['’]/.test(text[g - 1] ?? '') && isLetter(text[g - 2]));
+  const inWord = (g: number): boolean => isLetter(text[before(g)]) || (/['’]/.test(text[g - 1] ?? '') && isLetter(text[before(g - 1)]));
   const sentenceStart = (i: number): boolean => {
     let k = i - 1;
     while (k >= 0 && /[ \t"“'‘(]/.test(text[k])) k--;

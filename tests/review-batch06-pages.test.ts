@@ -31,11 +31,13 @@ vi.mock('../src/si/ms-check', async (orig) => {
     ...actual,
     manuscriptFiles: vi.fn(async () => { await new Promise((r) => setTimeout(r, 30)); return ['a.pdf']; }),
     readAll: vi.fn(async () => {
-      readAllRuns.now++;
-      readAllRuns.most = Math.max(readAllRuns.most, readAllRuns.now);
+      // (the counts of the test it began in: one still reading when the next test starts would take 1 from that one's)
+      const runs = readAllRuns;
+      runs.now++;
+      runs.most = Math.max(runs.most, runs.now);
       await new Promise((r) => setTimeout(r, 50));
-      readAllRuns.now--;
-      if (readAllRuns.fail) throw new Error(readAllRuns.fail);
+      runs.now--;
+      if (runs.fail) throw new Error(runs.fail);
       return [];
     }),
   };
@@ -473,6 +475,18 @@ describe('Import SI window', () => {
     expect(two.title).toBe('My own title');
     expect(two.journal).toBe('Crossref journal');
     expect(one.title).toBe('Crossref title');
+    cancel(d);
+    await asked;
+  });
+
+  it('a figure’s caption is shown whole when it holds a line separator (coordinators #1546)', async () => {
+    const plan = I.analyse([para('**1. General Information**'), para('All reactions were run under nitrogen in flame-dried glassware with magnetic stirring unless stated otherwise in the text.')]);
+    const fig = { key: 'f1', kind: 'cut', label: 'Figure 1', caption: '', keep: true };
+    plan.sections = [{ key: 's1', name: 'General', kind: 'text', parent: '', keep: true, compounds: [], text: '!figure{f1} Setup\u2028used here', figures: new Map([['f1', fig]]) } as never];
+    const asked = askImport(plan, read, host);
+    const d = document.querySelector('dialog.si-import')!;
+    label(d, 'General')!.click();
+    expect([...d.querySelectorAll('textarea')].map((t) => t.value)).toContain('[Figure 1: Setup\u2028used here]');
     cancel(d);
     await asked;
   });

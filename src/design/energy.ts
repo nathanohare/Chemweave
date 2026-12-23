@@ -136,17 +136,26 @@ export function soundEnergies(v: unknown): EnergyPoint['ehs'] {
 
 /**
  * An energy diagram's data, as a file, a slide or the clipboard has it, with what its pathways are measured
- * from (EnergyPath.zero) made sound, or left out when it isn't: the diagram is kept and the zero worked out
- * from its numbers. Anything else in it is for the reader's own checks.
+ * from (EnergyPath.zero) and its species' file energies (`eh`, `ehs`) made sound, or left out when they aren't: the
+ * diagram is kept and the zero worked out from its numbers. Anything else in it is for the reader's own checks.
  */
 export function soundEnergyZeros<T>(energy: T): T {
   const paths = (energy as { paths?: unknown } | null | undefined)?.paths;
-  if (!Array.isArray(paths) || !paths.some((p) => p && typeof p === 'object' && 'zero' in p)) return energy;
+  const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+  const read = (q: unknown): q is Record<string, unknown> => obj(q) && ('eh' in q || 'ehs' in q);
+  if (!Array.isArray(paths) || !paths.some((p) => obj(p) && ('zero' in p || (Array.isArray(p.points) && p.points.some(read))))) return energy;
   return {
     ...energy,
     paths: paths.map((p: unknown) => {
-      if (!p || typeof p !== 'object' || !('zero' in p)) return p;
+      if (!obj(p)) return p;
       const { zero, ...rest } = p, sound = soundEnergies(zero);
+      if (Array.isArray(p.points)) {
+        rest.points = p.points.map((q: unknown) => {
+          if (!read(q)) return q;
+          const { eh, ehs, ...point } = q, all = soundEnergies(ehs);
+          return { ...point, ...(soundEnergyValue(eh) ? { eh } : {}), ...(all ? { ehs: all } : {}) };
+        });
+      }
       return sound ? { ...rest, zero: sound } : rest;
     }),
   };
@@ -379,11 +388,16 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, avoid: 
   const x = (k: number) => at.x + (cols[k] ?? (k + 0.5) * (d.w / n));
   const sizeOf = { label: look.labelSize, value: look.valueSize, axis: look.axisSize } as const;
 
+  const runsOf = (text: string, role: keyof typeof sizeOf, rich?: LabelPart[]) =>
+    labelParts(text, rich).map((r) => ({ ...r, ...(look.font ? { font: look.font } : {}), ...(sizeOf[role] ? { size: sizeOf[role] } : {}) }));
+  /** How tall a text of the diagram is when it is drawn. */
+  const tall = (text: string, role: keyof typeof sizeOf, rich?: LabelPart[]): number => {
+    const b = m.captionBox({ id: 0, x: 0, y: 0, runs: runsOf(text, role, rich), justify: 'left' });
+    return b.y2 - b.y1;
+  };
+
   const caption = (text: string, target: Vec, anchor: 'above' | 'below' | 'left' | 'right' | 'centre', color?: string, extra: Partial<Caption> = {}, role: 'label' | 'value' | 'axis' = 'value', rich?: LabelPart[]): Caption => {
-    const size = sizeOf[role];
-    const runs = labelParts(text, rich).map((r) => ({
-      ...r, ...(color && color !== '#000000' ? { color } : {}), ...(look.font ? { font: look.font } : {}), ...(size ? { size } : {}),
-    }));
+    const runs = runsOf(text, role, rich).map((r) => ({ ...r, ...(color && color !== '#000000' ? { color } : {}) }));
     const c = doc.addCaption({ x: 0, y: 0, runs, justify: 'left', ...extra });
     const b = m.captionBox(c);
     const w = b.x2 - b.x1, h = b.y2 - b.y1;
@@ -410,8 +424,11 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, avoid: 
     }).id);
 
   const gap = 0.25 * L;
+  // (a level is a thick line: half of it on each side, and its texts stay clear of it)
+  const half = (look.levelWidth ?? energyAutoLook(doc.style).levelWidth) / 2, off = Math.max(gap, half) + lw;
   const joinW = look.joinWidth ? { lineWidth: look.joinWidth } : {};
   const fmt = (g: number) => fixedText(g, d.digits);
+  const valueSize = look.valueSize ?? doc.style.captionSize;
   /** On a curve, a peak's name goes over it (the curve falls away beneath). */
   const peakAt = (shown: { q: EnergyPoint }[], i: number): boolean => {
     const prev = shown[i - 1]?.q.g ?? -Infinity, next = shown[i + 1]?.q.g ?? -Infinity;
@@ -433,6 +450,37 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, avoid: 
       if (better) nameAt.set(key, { g: q.g!, peak, paths });
     });
   });
+  /** The names written under or over the level at `g` of column `k`, each once. */
+  const namesAt = (k: number, g: number): EnergyPoint[] => [...new Map(d.paths.flatMap((o) => { const q = o.points[k]; return q?.g === g && q.label && nameAt.get(`${k}|${q.label}`)?.g === g ? [[q.label, q] as const] : []; }).reverse()).values()];
+  /**
+   * Which side of each level of a column (by its energy) its energy and its names go, so that none is on another or
+   * across a level: the energy over it and the names under it where they fit so. Null where nothing fits, or there are
+   * too many levels to try.
+   */
+  const sidesOf = (k: number): Map<number, { under: boolean; over: boolean }> | null => {
+    const gs = [...new Set(d.paths.map((o) => o.points[k]?.g).filter((g): g is number => g !== null && g !== undefined && isFinite(g)))].sort((p, q) => q - p);
+    if (d.style !== 'levels' || gs.length < 2 || gs.length > 5) return null;
+    const at = gs.map((g) => y(g)), values = gs.map((g) => (d.values ? tall(fmt(g), 'value') : 0));
+    const names = gs.map((g) => namesAt(k, g).reduce((t, q) => t + tall(q.label, 'label', q.rich), 0));
+    // (the half of a level its neighbors' texts must stay clear of; where thick levels leave no room for that, only its middle)
+    let best: number[] | null = null, least = Infinity, edge = half;
+    // (what the texts and the bars so far reach down to, the highest first: a text must be below both, a bar below the texts)
+    const go = (i: number, text: number, bars: number, cost: number, picks: number[]): void => {
+      if (cost >= least) return;
+      if (i === gs.length) { best = picks; least = cost; return; }
+      for (const pick of [0, 1, 2, 3]) {
+        const under = !!(pick & 1), over = !!(pick & 2), value = values[i];
+        if ((under && !value) || (over && !names[i])) continue;
+        const up = (under ? 0 : value + (over ? gap / 2 : 0)) + (over ? names[i] : 0), down = (under ? value : 0) + (over ? 0 : names[i]);
+        if (at[i] - edge < text || (up && at[i] - off - up < Math.max(text, bars))) continue;
+        go(i + 1, down ? at[i] + off + down : up ? at[i] - off : text, at[i] + edge, cost + Number(under) + Number(over), [...picks, pick]);
+      }
+    };
+    go(0, -Infinity, -Infinity, 0, []);
+    if (!best && half > lw) { edge = lw; go(0, -Infinity, -Infinity, 0, []); }
+    return best && new Map((best as number[]).map((pick, i) => [gs[i], { under: !!(pick & 1), over: !!(pick & 2) }]));
+  };
+  const columns = Array.from({ length: n }, (_, k) => sidesOf(k));
   const labelled = new Set<string>();
   // how far the text round each drawn level reaches (above and below), so a second name there goes beyond it
   const reach = new Map<string, { top: number; bottom: number }>();
@@ -447,12 +495,20 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, avoid: 
       const shared = d.paths.slice(0, pi).some((o) => o.points[k]?.g === q.g);
       const both = d.paths.slice(pi + 1).some((o) => o.points[k]?.g === q.g);
       const own = both ? '#000000' : color;
-      const peak = peakAt(shown, i);
-      let { top, bottom } = reach.get(spot) ?? { top: yy - gap - (d.style === 'levels' ? lw : 0), bottom: yy + gap + lw };
+      const peak = peakAt(shown, i), side = columns[k]?.get(q.g!);
+      /** Whether another pathway's level in the column is within `lines` lines of text of this one, above (1) or below (-1). */
+      const near = (dir: 1 | -1, lines: number) => d.paths.some((o) => { const g = o.points[k]?.g, by = g === null || g === undefined || !isFinite(g) ? 0 : (yy - y(g)) * dir; return by > 1e-6 && by < lines * valueSize; });
+      /** `from`, or past the text already written round a level that close, where the next text down would be on it. */
+      const past = (from: number) => [...reach].filter(([at]) => at !== spot && at.startsWith(`${k}|`)).map(([, r]) => r).sort((p, q) => p.top - q.top)
+        .reduce((b, r) => (r.top < b + 1.2 * valueSize && r.bottom > b ? r.bottom : b), from);
+      let { top, bottom } = reach.get(spot) ?? { top: yy - (d.style === 'levels' ? off : gap), bottom: yy + (d.style === 'levels' ? off : gap + lw) };
       if (!shared) {
         if (d.style === 'levels') line(x(k) - bar / 2, yy, x(k) + bar / 2, yy, { bold: true, ...(look.levelWidth ? { lineWidth: look.levelWidth } : {}), ...(own !== '#000000' ? { color: own } : {}) });
         // on a curve, a trough's energy goes under it too (the curve rises on either side)
-        const under = d.style === 'curve' && !peak;
+        // (and a level's, where another pathway's is so close over it that the two energies would be written on each
+        // other, with room for it over the next one down)
+        const under = d.style === 'curve' ? !peak : side ? side.under : near(1, 1.2) && !near(-1, 2.6);
+        if (under && d.style === 'levels' && !side) bottom = past(bottom);
         if (d.values && under) bottom = m.captionBox(caption(fmt(q.g!), { x: x(k), y: bottom }, 'below', own)).y2;
         else if (d.values) top = m.captionBox(caption(fmt(q.g!), { x: x(k), y: top }, 'above', own)).y1 - gap / 2;
       }
@@ -462,8 +518,8 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, avoid: 
       if (q.label && !labelled.has(key) && mine?.g === q.g && mine.peak === peak) {
         labelled.add(key);
         const ink2 = pi && d.paths.length > 1 && !both && mine.paths.size < 2 ? color : undefined;
-        if (peak) top = m.captionBox(caption(q.label, { x: x(k), y: top }, 'above', ink2, {}, 'label', q.rich)).y1;
-        else bottom = m.captionBox(caption(q.label, { x: x(k), y: bottom }, 'below', ink2, {}, 'label', q.rich)).y2;
+        if (peak || side?.over) top = m.captionBox(caption(q.label, { x: x(k), y: top }, 'above', ink2, {}, 'label', q.rich)).y1;
+        else bottom = m.captionBox(caption(q.label, { x: x(k), y: d.style === 'levels' && d.values && !side && near(-1, 1.2) ? past(bottom) : bottom }, 'below', ink2, {}, 'label', q.rich)).y2;
       }
       reach.set(spot, { top, bottom });
     });
@@ -2677,18 +2733,28 @@ function pairBySpot(doc: Doc, xs: number[], from: Vec, piece: Contents['atoms'],
     if (spot) spot.stored.push(a); else spots.set(key, { stored: [a], live: [] });
   }
   for (const x of [...xs].sort((p, q) => p - q)) spots.get(drawnKey(doc.atoms.get(x)!, from))?.live.push(x);
+  const joined = new Map<number, number[]>();
+  for (const b of bonds) for (const [p, q] of [[b.a1, b.a2], [b.a2, b.a1]]) { const l = joined.get(p); if (l) l.push(q); else joined.set(p, [q]); }
   const keys = (ats: ({ x: number; y: number; z: number } | undefined)[], at: Vec) => ats.map((a) => (a ? drawnKey(a, at) : '')).sort().join();
   for (const { stored, live } of spots.values()) {
     if (stored.length < 2) { if (live.length) out.set(live[0], stored[0].id); continue; }
-    const was = stored.map((a) => [keys(bonds.filter((b) => b.a1 === a.id || b.a2 === a.id).map((b) => mine.get(b.a1 === a.id ? b.a2 : b.a1)), corner), keys((a.multi ?? []).map((m) => mine.get(m)), corner)]);
+    const was = stored.map((a) => [keys((joined.get(a.id) ?? []).map((id) => mine.get(id)), corner), keys((a.multi ?? []).map((m) => mine.get(m)), corner)]);
     const now = live.map((x) => [
       keys([...(doc.adj.get(x) ?? [])].flatMap((id) => { const b = doc.bonds.get(id); return b ? [doc.atoms.get(b.a1 === x ? b.a2 : b.a1)] : []; }), from),
       keys((doc.atoms.get(x)!.multi ?? []).map((m) => doc.atoms.get(m)), from),
     ]);
-    const pairs = live.flatMap((x, i) => stored.map((a, k) => ({ x, id: a.id, like: 2 * Number(now[i][0] === was[k][0]) + Number(now[i][1] === was[k][1]) })));
+    // the most alike first (both keys, the bonded atoms, those it stands for, any), in number order: each takes the
+    // first stored atom left that says the same, so many atoms on one spot aren't all compared with each other
     const took = new Set<number>();
-    // (the sort is stable: pairs as alike stay in number order)
-    for (const { x, id } of pairs.sort((p, q) => q.like - p.like)) if (!out.has(x) && !took.has(id)) { out.set(x, id); took.add(id); }
+    for (const say of [(k: string[]) => k.join('|'), (k: string[]) => k[0], (k: string[]) => k[1], () => '']) {
+      const left = new Map<string, number[]>();
+      stored.forEach((a, k) => { if (took.has(a.id)) return; const w = say(was[k]), l = left.get(w); if (l) l.push(a.id); else left.set(w, [a.id]); });
+      for (const l of left.values()) l.reverse();
+      live.forEach((x, i) => {
+        const id = out.has(x) ? undefined : left.get(say(now[i]))?.pop();
+        if (id !== undefined) { out.set(x, id); took.add(id); }
+      });
+    }
   }
   return out;
 }

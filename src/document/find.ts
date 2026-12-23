@@ -49,7 +49,12 @@ const charBefore = (text: string, i: number): string | undefined => {
 };
 const charAt = (text: string, i: number): string | undefined => (i < text.length ? String.fromCodePoint(text.codePointAt(i)!) : undefined);
 
-const wordChar = (c: string | undefined) => !!c && /[\p{L}\p{N}_]/u.test(c);
+// (an accent typed as a character of its own is part of its letter; the marks that make an emoji or a keycap are not)
+const wordChar = (c: string | undefined) => !!c && /[\p{L}\p{N}\p{Mn}\p{Mc}_]/u.test(c) && !/[\ufe00-\ufe0f]/.test(c);
+/** Characters that show nothing inside a word: an optional hyphen and joiners. */
+const UNSEEN = /[\u00ad\u200c\u200d\u2060]/;
+const wordBefore = (text: string, i: number): boolean => { while (i > 0 && UNSEEN.test(text[i - 1])) i--; return wordChar(charBefore(text, i)); };
+const wordAfter = (text: string, i: number): boolean => { while (i < text.length && UNSEEN.test(text[i])) i++; return wordChar(charAt(text, i)); };
 
 /** Every place the words are found, in order (never across a paragraph's end, a figure or a field). */
 export function findAll(text: string, query: string, opts: FindOptions = {}): [number, number][] {
@@ -65,7 +70,7 @@ export function findAll(text: string, query: string, opts: FindOptions = {}): [n
     // the 'u' flag a search from inside one starts at the same character, the same match for ever)
     re.lastIndex = a + ((hay.codePointAt(a) ?? 0) > 0xffff ? 2 : 1);
     if (m[0].includes('\n') || m[0].includes(OBJECT_CHAR)) continue;
-    if (opts.wholeWord && (wordChar(charBefore(text, a)) || wordChar(charAt(text, b)))) continue;
+    if (opts.wholeWord && (wordBefore(text, a) || wordAfter(text, b))) continue;
     if (!opts.overlapping && out.length && a < out[out.length - 1][1]) continue;
     out.push([a, b]);
   }
@@ -146,9 +151,9 @@ export function matchingScripts(text: readonly TextRun[], query: string, hits: [
     for (let j = 0; j < qs.length; t += qs[j].length, j++) {
       const w = want[j];
       if (!w) { digitOnLine = false; continue; }
-      const c = full[t] ?? '', letter = /[a-z]/iu.test(c), sign = /[+\-−\u2011–⁺⁻₊₋]/.test(c);
+      const c = full[t] ?? '', letter = /[a-z]/iu.test(c), sign = /[+\-−\u2010\u2011–⁺⁻₊₋]/.test(c);
       // (a subscript or superscript character in the text is already the right one: findAll saw to that)
-      const place = letter || /[0-9+\-−\u2011–]/.test(c) ? placeOf(t) : w;
+      const place = letter || /[0-9+\-−\u2010\u2011–]/.test(c) ? placeOf(t) : w;
       if (place !== 'base' && place !== w) return false;
       // (plain digits and signs are found, as O2- typed on a keyboard is; a plain letter would be found in
       // every word, and an en dash on the line is a range)
@@ -164,7 +169,7 @@ export function matchingScripts(text: readonly TextRun[], query: string, hits: [
 /** The change a look makes to a run's formatting (null: none). */
 export function lookPatch(look: ReplaceLook): Partial<rt.RunStyle> | null {
   const p: Partial<rt.RunStyle> = {};
-  if (look.plain) Object.assign(p, { bold: undefined, italic: undefined, underline: undefined, sub: undefined, sup: undefined, formula: undefined });
+  if (look.plain) Object.assign(p, { bold: undefined, italic: undefined, underline: undefined, ukind: undefined, ucolor: undefined, sub: undefined, sup: undefined, formula: undefined });
   if (look.bold) p.bold = true;
   if (look.italic) p.italic = true;
   if (look.underline) p.underline = true;

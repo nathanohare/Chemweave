@@ -2,10 +2,12 @@
 // Select over a page or a sheet's cells. The drawing area has its own (editor.ts); both make the
 // same lines of ink (design/ink.ts) with the same pens. Everything here is in points.
 
+import { pageNudge } from '../editor/input-prefs';
 import { inPolygon, type Rect, type Vec } from '../geom';
 import { lineNear, thinLine, type InkLook, type InkPen, type Stroke } from '../design/ink';
 import { alongStroke } from '../design/ink-snap';
 import { inkClipHtml, inkFromClip } from '../design/ink-clip';
+import { countCopy } from '../io/clipboard';
 import { inkCursor } from '../editor/cursors';
 
 export type PageInkTool = InkPen | 'eraser' | 'lasso';
@@ -92,6 +94,8 @@ export class PageInk {
   private on: unknown = null;
   private cursorSet = false;
   private asked = 0;
+  /** The Menu key (or Shift+F10) was the last thing pressed: the menu that opens next is for what is selected, wherever the mouse is. */
+  private menuKey = false;
 
   constructor(private host: PageInkHost, private pens: InkPens) {
     const el = host.el, root = el.parentElement ?? el;
@@ -100,11 +104,11 @@ export class PageInk {
       root.addEventListener(type, (e) => {
         // (the page's keys come from the hidden box it is typed in)
         const t = e.target as HTMLElement;
-        if (!(el.contains(t) || (/^(keydown|copy|cut)$/.test(type) && t.matches?.('.doc-input'))) || !fn(e)) return;
+        if (!(el.contains(t) || (/^(keydown|copy|cut|contextmenu)$/.test(type) && t.matches?.('.doc-input'))) || !fn(e)) return;
         e.stopImmediatePropagation();
         e.preventDefault();
       }, { capture: true, passive: false });
-    on('pointerdown', (e) => this.down(e));
+    on('pointerdown', (e) => { this.menuKey = false; return this.down(e); });
     on('pointermove', (e) => this.move(e));
     on('pointerup', (e) => this.up(e, false));
     on('pointercancel', (e) => this.up(e, true));
@@ -112,7 +116,12 @@ export class PageInk {
     on('dblclick', () => this.tool() !== null);
     // (a stylus writing doesn't open the menu by being held still)
     on('contextmenu', (e) => {
+      const byKey = this.menuKey;
+      this.menuKey = false;
       if (this.press !== null) return true;
+      if (byKey) return this.menuAtInk();
+      // (a click's menu is for the page the click was on, not for the field it is typed in)
+      if (!el.contains(e.target as Node)) return false;
       if (!this.pens.menu || !this.host.ready() || !this.inBox(e, 4 / this.host.scale())) return false;
       // (the menu is about the pane clicked: Delete there is of its ink, not of what is selected in the other)
       this.host.begin(e.clientX, e.clientY, 'lasso');
@@ -120,12 +129,23 @@ export class PageInk {
       this.pens.menu(e.clientX, e.clientY);
       return true;
     });
-    on('keydown', (e) => this.key(e));
+    on('keydown', (e) => { this.menuKey = e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey); return this.key(e); });
     on('copy', (e) => this.copy(e, false));
     on('cut', (e) => this.copy(e, true));
     // (an Apple Pencil's stroke never scrolls the page: Safari reads touch-action too early for a pen with no hover)
     on('touchstart', (e) => this.drawsWith('pen') && [...e.changedTouches].some((t) => (t as Touch & { touchType?: string }).touchType === 'stylus') && e.cancelable);
     el.addEventListener('scroll', () => this.paint());
+  }
+
+  /** The Menu key with ink selected: the ink's menu, by its lower right corner where that is in view; false with none selected, and it is the page's. */
+  private menuAtInk(): boolean {
+    this.update();
+    const b = this.host.ready() && this.pens.menu ? this.box() : null;
+    if (!b) return false;
+    const at = this.host.toClient({ x: b.x2, y: b.y2 }), r = this.host.el.getBoundingClientRect();
+    this.pens.changed();
+    this.pens.menu!(Math.max(r.left, Math.min(r.left + this.host.el.clientWidth, at.x)), Math.max(r.top, Math.min(r.top + this.host.el.clientHeight, at.y)));
+    return true;
   }
 
   /** The tool as things are here. */
@@ -334,7 +354,7 @@ export class PageInk {
     if (!this.selected.size || !this.host.ready()) return false;
     const ids = [...this.selected];
     if (e.key === 'Delete' || e.key === 'Backspace') return this.erase();
-    const step = (e.shiftKey ? 7.5 : 0.75);
+    const step = pageNudge(e.shiftKey) * 0.75;
     const by: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
     if (!by[e.key] || e.ctrlKey || e.metaKey || e.altKey) return false;
     this.host.move(ids, ...by[e.key]);
@@ -362,7 +382,7 @@ export class PageInk {
     // (cut lines go back where they were; copied ones beside themselves)
     this.pens.clip = { html, times: cut ? 0 : 1 };
     const gone = () => { if (cut) { this.clear(); this.host.remove(ids); } };
-    if (e?.clipboardData) { e.clipboardData.setData('text/html', html); gone(); return true; }
+    if (e?.clipboardData) { e.clipboardData.setData('text/html', html); countCopy(); gone(); return true; }
     const page = this.host.page();
     // (not taken off the page unless the clipboard has them)
     void this.pens.write(html).then(() => { if (this.host.page() === page) gone(); }, () => undefined);

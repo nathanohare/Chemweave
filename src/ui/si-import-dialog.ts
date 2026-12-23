@@ -5,7 +5,7 @@
 // sections, cover page, references), on the right the page of the selected item, below how the
 // compounds print and where they go.
 
-import { ALL_FIELDS, SPECTRUM_TYPES, nucleusLabel, type FieldDef } from '../si/fields';
+import { markAdductTyped, ALL_FIELDS, SPECTRUM_TYPES, nucleusLabel, type FieldDef } from '../si/fields';
 import { parseMarkup } from '../si/markup';
 import { fetchDoi } from '../document/references';
 import type { ImportedCompound, ImportedGP, ImportPlan } from '../si/si-import';
@@ -375,7 +375,7 @@ export function askImport(plan: ImportPlan, read: ReadResult, host: SiImportDial
     function partsRow(def: FieldDef, value: Record<string, unknown>): HTMLElement {
       const r = el('span', 'si-imp-parts');
       for (const part of def.parts ?? []) {
-        const box = lineBox(String(value[part.key] ?? ''), (v) => { value[part.key] = v; }, `${def.label}: ${part.label || part.key}`, part.label || part.key);
+        const box = lineBox(String(value[part.key] ?? ''), (v) => { value[part.key] = v; if (def.key === 'hrms' && part.key === 'adduct') markAdductTyped(value); }, `${def.label}: ${part.label || part.key}`, part.label || part.key);
         box.title = part.label || part.key;
         if (part.label) r.append(el('span', 'si-imp-part-name', part.label));
         r.append(box);
@@ -569,12 +569,14 @@ export function askImport(plan: ImportPlan, read: ReadResult, host: SiImportDial
         looking = true;
         count();
         for (let k = 0; k < todo.length && !closed; k++) {      // (not after the window has closed)
-          const r = todo[k];
+          const r = todo[k], asking = (r.ref as unknown as Record<string, unknown>).doi;
           status.textContent = `Looking up ${k + 1} of ${todo.length}…`;
           try {
             const ref = r.ref as unknown as Record<string, unknown>;
             const before = asked.get(r) ?? { ...ref };
             const doi = ref.doi;
+            // (taken out while the row waited for its turn: there is nothing to look up)
+            if (!doi) continue;
             const found = await fetchDoi(String(doi));
             if (closed) return;
             // (its DOI changed meanwhile: this is another paper's record, and that one isn't looked up yet)
@@ -588,9 +590,12 @@ export function askImport(plan: ImportPlan, read: ReadResult, host: SiImportDial
             r.looked_up = 'done';
             done++;
           } catch (e) {
-            r.looked_up = e instanceof Error ? e.message : String(e);
-            failed++;
-            if (/connect|network|fetch/i.test(r.looked_up)) break;
+            const why = e instanceof Error ? e.message : String(e);
+            // (its DOI changed meanwhile: what went wrong is the other's, and this one isn't looked up yet)
+            const same = (r.ref as unknown as Record<string, unknown>).doi === asking;
+            r.looked_up = same ? why : '';
+            if (same) failed++;
+            if (/connect|network|fetch/i.test(why)) break;
           }
         }
         looking = false;

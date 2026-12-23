@@ -56,6 +56,15 @@ export function labelMarksGoTo(z: number | undefined, firstZ: number | undefined
   return !!MASSES[firstZ]?.includes(mark) && !heavy.some((h) => h.z !== firstZ && (h.z === 0 || MASSES[h.z]?.includes(mark)));
 }
 
+/** The element that has the mass number (above 3) an older version kept on the hydrogen of a label typed hydrogen first: its one heavy
+ *  element (H3Sn), or the only one with that mass, the S of H2SO4 for 34 and the Sn of H2SnBr for 119; 0 where it can't be told. `possible`: whether an element not in MASSES can have it (isotopeOk). */
+export function massOwner(label: string, mass: number, possible: (z: number, mass: number) => boolean): number {
+  const heavy = [...new Set(heavyOf(label).map((h) => h.z))].filter((z) => z > 1);
+  if (heavy.length < 2) return heavy[0] ?? 0;
+  const can = heavy.filter((z) => (MASSES[z] ? MASSES[z].includes(mass) : possible(z, mass)));
+  return can.length === 1 ? can[0] : 0;
+}
+
 /**
  * Puts a label's own charge (kept apart from its text: NH3 with a +) on the atom of its graph that takes it: the
  * first, or for a negative one the atom the molfile writer gives it (CO2 − is the carboxylate's O⁻), in the place of
@@ -70,9 +79,24 @@ export function placeLabelCharge(label: string, atoms: { z: number; charge: numb
   if (at < 0) return -1;
   const m = atoms[at];
   // (a borate keeps its hydrogens, the BH3 of CH2BH3 −)
-  if (at !== 0 && m.hCount && m.z !== 5 && m.z !== 13) m.hCount -= 1;
+  // (on the first atom, an N or O joined to the rest with no room for them all, the NHMe of N-methylacetamide's anion)
+  const full = at === 0 && charge === -1 && (m.z === 7 || m.z === 8) && used[0] + (m.hCount ?? 0) > (m.z === 7 ? 2 : 1);
+  if ((at !== 0 || full) && m.hCount && m.z !== 5 && m.z !== 13) m.hCount -= 1;
   m.charge += charge;
   return at;
+}
+
+/**
+ * A label's graph with the − typed at its end on its first atom, an N or O joined to the rest (`ext`), or a P, S, As or Se
+ * with only hydrogens: without the hydrogen the − replaces, the NHMe- of CH3–N⁻–CH3, the SH- of a thiolate.
+ */
+export function typedAnion(g: MiniGraph, label: string, ext: number): MiniGraph {
+  const m = g.atoms[0];
+  if (!ext || !m?.hCount || m.charge !== -1 || labelCharge(label) !== -1) return g;
+  const room = m.z === 7 || m.z === 8 || g.atoms.length === 1 ? { 7: 2, 8: 1, 15: 2, 16: 1, 33: 2, 34: 1 }[m.z] : undefined;
+  if (room === undefined) return g;
+  const used = kekulize(g).reduce((t, b) => t + (b.order !== 9 && (b.a === 0 || b.b === 0) ? b.order : 0), ext);
+  return used + m.hCount > room ? { ...g, atoms: g.atoms.map((x, i) => (i ? x : { ...x, hCount: x.hCount! - 1 })) } : g;
 }
 
 /**
@@ -80,7 +104,7 @@ export function placeLabelCharge(label: string, atoms: { z: number; charge: numb
  * `ext` being what the label's bonds to the rest use (`to`: the atom, where the caller knows it). The graph itself when there is no such charge.
  */
 export function withLabelCharge(g: MiniGraph, label: string, charge: number, ext: number, to?: number): MiniGraph {
-  if (!charge || labelCharge(label)) return g;
+  if (!charge || labelCharge(label)) return typedAnion(g, label, ext);
   const atoms = g.atoms.map((m) => ({ ...m }));
   const used = atoms.map((_, k) => (k === 0 ? ext : 0));
   for (const b of kekulize(g)) if (b.order !== 9) { used[b.a] += b.order; used[b.b] += b.order; }

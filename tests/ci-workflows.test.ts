@@ -30,6 +30,9 @@ const NOT_RETRIED: { file: string; match: RegExp; why: string }[] = [
   { file: '*', match: /gh release create\b/, why: 'a create that fails part way can leave the release behind, and creating the same tag again then fails anyway; re-run the job' },
   { file: '*', match: /gh release view\b/, why: 'asks whether a release exists: "no" is a non-zero exit, so trying again would only wait' },
   { file: 'ci.yml', match: /curl -sf http:\/\/localhost/, why: 'the app served on this runner, not an outside service; the loop already waits for it' },
+  { file: 'staging-checks.yml', match: /curl -sf http:\/\/localhost/, why: 'as in ci.yml' },
+  { file: 'staging-checks.yml', match: /staging-checks\.yml\/dispatches"/, why: 'only starts the batch on staging: a failure shows as a red run on main, and the next night covers what it left (the job checks nothing out, so no retry.mjs)' },
+  { file: 'staging-checks.yml', match: /gh api "repos\/\$GITHUB_REPOSITORY\/issues(\/\$open\/comments)?" /, why: 'an issue or comment written twice would be noise; when it fails, the batch is not recorded and the next one reports it' },
   { file: 'main-from-staging.yml', match: /gh api\b/, why: 'moving a pull request opened into main, and its comment: a failure leaves the check red on the pull request at once, and most failures (a fork\'s read-only token, a pull request into staging that already exists) would only fail again' },
   { file: 'main-from-staging.yml', match: /git push --dry-run\b/, why: 'the deploy key check sends nothing, and a failure shows on the pull request into main at once, to re-run there (the job has no checkout, so no retry.mjs)' },
   { file: 'ci.yml', match: /gh api\b/, why: 'pull-request checks: a failure shows on the pull request at once and is re-run there (the first call runs before the checkout)' },
@@ -481,7 +484,7 @@ describe('scripts/retry.mjs', () => {
 describe('draft pull requests', () => {
   // the checks the staging ruleset requires (GET repos/{owner}/{repo}/rules/branches/staging, 2026-12-21)
   const REQUIRED = ['changelog', 'tests (1/2)', 'tests (2/2)', 'build', 'commit identities'];
-  const GATED = ['ci.yml', 'changelog.yml', 'fix-tests.yml', 'linux-desktop.yml', 'chemdraw-library.yml', 'rust.yml'];
+  const GATED = ['ci.yml', 'changelog.yml', 'fix-tests.yml', 'linux-desktop.yml', 'chemdraw-library.yml', 'rust.yml', 'staging-checks.yml'];
 
   type Job = { id: string; name?: string; cond?: string; matrix: Record<string, unknown[]> };
   /** The jobs of a workflow with their name, if and matrix lines (only what this check needs). */
@@ -498,7 +501,7 @@ describe('draft pull requests', () => {
       const job = out[out.length - 1];
       if (!job) continue;
       const name = /^ {4}name: (.*)$/.exec(l);
-      if (name) job.name = name[1].trim().replace(/^'(.*)'$/, '$1');
+      if (name) job.name = name[1].trim().replace(/^(['"])(.*)\1$/, '$2');
       const cond = /^ {4}if: (.*)$/.exec(l);
       if (cond) {
         if (cond[1].trim() === '>-') {
@@ -513,7 +516,7 @@ describe('draft pull requests', () => {
     return out;
   }
 
-  type Ctx = { event: string; draft: boolean | null; base: string; head: string; action: string; matrix: Record<string, unknown> };
+  type Ctx = { event: string; draft: boolean | null; base: string; head: string; action: string; matrix: Record<string, unknown>; slow?: { speed?: string; essentials?: string } };
   /** A GitHub Actions expression of the kinds these workflows use, worked out for one event. */
   function evaluate(expr: string, c: Ctx): unknown {
     const js = expr
@@ -524,11 +527,16 @@ describe('draft pull requests', () => {
       .replace(/github\.event_name/g, 'c.event')
       .replace(/github\.base_ref/g, 'c.base')
       .replace(/github\.head_ref/g, 'c.head')
+      .replace(/github\.ref\b/g, '"refs/pull/1/merge"')
       .replace(/github\.event\.action/g, 'c.action')
       .replace(/github\.event\.label\.name/g, 'null')
       .replace(/github\.event\.changes\.(body|base)/g, 'null')
       .replace(/matrix\.([a-z]+)/g, 'c.matrix.$1')
       .replace(/always\(\)/g, 'true')
+      .replace(/cancelled\(\)/g, 'false')
+      .replace(/inputs\.tip/g, '""')
+      .replace(/needs\.batch\.outputs\.run/g, '""')
+      .replace(/needs\.slow-checks\.outputs\.([a-z]+)/g, '(c.slow ?? {}).$1')
       .replace(/format\(/g, 'fmt(')
       .replace(/!=/g, '!==').replace(/([^=!])==([^=])/g, '$1===$2');
     const fmt = (f: string, ...a: unknown[]) => f.replace(/\{(\d+)\}/g, (_, k) => String(a[Number(k)]));
@@ -579,10 +587,66 @@ describe('draft pull requests', () => {
 
   it('still runs the tests and build when started by hand on a draft\'s branch', () => {
     const ran = checks('ci.yml', { event: 'workflow_dispatch', draft: null, base: '', head: '', action: '' }).filter((x) => x.runs).map((x) => x.name);
-    expect(ran).toEqual(expect.arrayContaining(['tests (1/4)', 'tests (4/4)', 'tests (1/2)', 'tests (2/2)', 'build']));
+    expect(ran).toEqual(expect.arrayContaining(['tests (1/6)', 'tests (6/6)', 'tests (1/2)', 'tests (2/2)', 'build']));
     // (commit identities needs a pull request's commits: by hand it is skipped under another name,
     // so a run by hand never stands in for it)
     expect(ran).not.toContain('commit identities');
     expect(checks('ci.yml', { event: 'workflow_dispatch', draft: null, base: '', head: '', action: '' }).map((x) => x.name)).not.toContain('commit identities');
+  });
+
+  // The speed checks and the essentials sweep rarely catch anything, so they run on the pull request
+  // into main (maintainer, 2026-12-23), and on one into staging only when it changes the check itself.
+  const SPEED = ['speed', 'speed: start-up and redraw'];
+  const SLOW = ['essentials', ...SPEED];
+  /** What the slow-checks job's script, run by bash as on the runner, decides for these changed files. */
+  const slowChecks = (base: string, files: string[]) => {
+    const step = /- name: See what the pull request changes[^]*?run: \|\n([^]*?)\n\n/.exec(text('ci.yml'))![1].replace(/^ {10}/gm, '');
+    const dir = mkdtempSync(join(tmpdir(), 'slow-checks-'));
+    try {
+      const out = join(dir, 'out');
+      writeFileSync(out, '');
+      const r = spawnSync('bash', ['-e', '-c', `gh() { echo "$CHANGED"; }\n${step}`], { cwd: dir, encoding: 'utf8', env: { ...process.env, CHANGED: files.join('\n'), BASE: base, PR: '1', GITHUB_REPOSITORY: 'o/r', GITHUB_OUTPUT: out } });
+      expect(r.status, r.stderr).toBe(0);
+      return Object.fromEntries(readFileSync(out, 'utf8').trim().split('\n').map((l) => l.split('='))) as { speed: string; essentials: string };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const slowRun = (base: string, slow: { speed?: string; essentials?: string }) =>
+    checks('ci.yml', { ...pr(false), base, head: base === 'main' ? 'staging' : 'claude/some-fix', slow }).filter((x) => x.runs && SLOW.includes(x.name)).map((x) => x.name);
+
+  it.skipIf(process.platform === 'win32')('runs the speed checks and the essentials sweep on the pull request into main, not on those into staging', () => {
+    const APP = ['src/main.ts', 'src/ui/ribbon.ts', 'src/styles.css', 'index.html', 'package.json', 'tests/a.test.ts'];
+    expect(slowRun('main', slowChecks('main', APP))).toEqual(SLOW);
+    expect(slowRun('staging', slowChecks('staging', APP))).toEqual([]);
+    // only the guide, tests or other text: nothing to time or sweep, on main either
+    expect(slowRun('main', slowChecks('main', ['docs/developers.md', 'tests/a.test.ts', 'README.md']))).toEqual([]);
+  });
+
+  it.skipIf(process.platform === 'win32')('tries a change to one of those checks on its own pull request into staging', () => {
+    for (const f of ['bench/core.bench.ts', 'bench/startup.mjs', 'bench/redraw.mjs', 'scripts/bench-gate.mjs', 'scripts/startup-gate.mjs', 'scripts/redraw-gate.mjs', 'scripts/is-main.mjs']) {
+      expect(slowRun('staging', slowChecks('staging', ['src/main.ts', f])), f).toEqual(SPEED);
+    }
+    for (const f of ['scripts/essentials-check.mjs', 'scripts/smoke-essentials.mjs']) {
+      expect(slowRun('staging', slowChecks('staging', ['src/main.ts', f])), f).toEqual(['essentials']);
+    }
+    for (const f of ['.github/workflows/ci.yml', 'bench/browser.mjs']) expect(slowRun('staging', slowChecks('staging', [f])), f).toEqual(SLOW);
+  });
+
+  it('runs them all when the job that decides failed, and passes none of them on a draft, by hand or after a merge', () => {
+    // (a skipped check counts as passed, so none of these may leave one skipped under its own name)
+    expect(slowRun('main', {})).toEqual(SLOW);
+    // without !cancelled(), GitHub skips a job whose needs: failed whatever else its if: says
+    for (const id of ['essentials', 'speed', 'speed-startup']) {
+const job = text('ci.yml').split(`\n  ${id}:\n`)[1].split('\n    steps:')[0];
+      expect(job, id).toContain('\n    needs: slow-checks\n');
+      expect(job, id).toMatch(/\n    if: .*!cancelled\(\) && needs\.slow-checks\.outputs\./);
+    }
+    const byHand = checks('ci.yml', { event: 'workflow_dispatch', draft: null, base: '', head: '', action: '' }).map((x) => x.name);
+    for (const n of SLOW) expect(byHand, n).not.toContain(n);
+    const merged = checks('linux-desktop.yml', { event: 'push', draft: null, base: '', head: '', action: '' });
+    expect(merged).toEqual([{ name: 'KWin window check (after a merge)', runs: true }]);
+    const onDraft = [...checks('ci.yml', { ...pr(true), base: 'main', head: 'staging' }), ...checks('linux-desktop.yml', { ...pr(true), base: 'main', head: 'staging' })].map((x) => x.name);
+    for (const n of [...SLOW, 'KWin window check']) expect(onDraft, n).not.toContain(n);
   });
 });

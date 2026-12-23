@@ -13,7 +13,7 @@
 // (One drawn for an arrow is placed by pairStarts in mechanism.ts, which may set it at 90° to the bond the arrow goes to.)
 // The atom's charge is placed after its pairs (charge-signs.ts), in a corner they leave.
 
-import { isMetalAtom, outsideValence } from '../model';
+import { isMetalAtom, isOxideBond, outsideValence } from '../model';
 import type { Arrow, Atom, Doc, Shape } from '../model';
 import { plainText } from '../richtext';
 import { angleOf, DEG, dist, fromAngle, normAngle, perp, type Rect, type Vec } from '../geom';
@@ -22,6 +22,7 @@ import { circledShift, electronsOf, OCTET, sharedOrders, type Electrons } from '
 import { groupNumber, hasImplicitH, implicitHydrogens, valenceOfBonds } from './elements';
 import { heldAtoms } from './hydrogens';
 import { makePin, RADICAL_IONS, shapeAxis, symbolOwner } from './pins';
+import { labelBridge } from './diatomic-bridge';
 import { atomLabelGraph } from './labels';
 import { pushAll } from '../io/min-max';
 import type { Measure } from '../editor/arrange';
@@ -249,25 +250,33 @@ function headElectrons(doc: Doc, id: number): Electrons | null {
   const a = doc.atoms.get(id)!;
   if (!a.label || a.multi || a.attach) return null;
   // (a hydrogen or ionic bond takes none of its electrons; one to a metal is counted as any other)
-  const { orders, given } = sharedOrders(doc, id, true) ?? { orders: [...(doc.adj.get(id) ?? [])].map((b) => doc.bonds.get(b)!.order), given: 0 };
-  const g = atomLabelGraph(a, Math.round(orders.reduce<number>((sum, o) => sum + o, 0))), head = g?.atoms[0];
+  // (OCH2 or CONH between two atoms: the bond that meets its other end is not this atom's)
+  const link = a.group ? null : labelBridge(doc, a);
+  const { orders, given, taken } = link ? { orders: (doc.adj.get(id) ?? []).filter((b) => b !== link.second).map((b) => doc.bonds.get(b)!.order), given: 0, taken: 0 }
+    : sharedOrders(doc, id, true) ?? { orders: [...(doc.adj.get(id) ?? [])].map((b) => doc.bonds.get(b)!.order), given: 0, taken: 0 };
+  const g = link?.graph ?? atomLabelGraph(a, Math.round(orders.reduce<number>((sum, o) => sum + o, 0))), head = g?.atoms[0];
   // (the atom drawn at the label's own place, not the N of a label written from its far end, O2N)
-  if (!g || !head || head.dummy || head.aromatic || head.z !== a.z) return null;
+  if (!g || !head || head.dummy || head.aromatic || (!link && head.z !== a.z)) return null;
   const group = groupNumber(head.z);
   if (group === null || group < 13) return null;
   let bonds = valenceOfBonds(orders, head.z);
   for (const b of g.bonds) if (b.a === 0 || b.b === 0) bonds += b.order;
-  const v = group - 10, charge = (head.charge ?? 0) || a.charge;
+  const v = head.z === 2 ? 2 : group - 10, charge = (head.charge ?? 0) || a.charge;
   // (a label that leaves its hydrogens unsaid still has them: the three of Me)
-  const h = head.hCount ?? (hasImplicitH(head.z) ? implicitHydrogens(head.z, bonds, charge) : 0);
+  // (nor has the O of an N-oxide drawn N→O any)
+  const oxide = (doc.adj.get(id) ?? []).some((b) => { const x = doc.bonds.get(b)!; return x.a2 === id && isOxideBond(doc, x); });
+  const h = oxide ? 0 : head.hCount ?? (hasImplicitH(head.z) ? implicitHydrogens(head.z, bonds, charge) : 0);
   // (the N of an NH in a ring drawn with a circle)
   bonds += circledShift(head.z, orders, v - charge - bonds - h - (a.radical === 'doublet' ? 1 : 0));
-  return { v, h, bonds, nb: v - charge - bonds - h - given };
+  return { v, h, bonds, nb: v - charge - bonds - h - given, dative: given + taken };
 }
+
+/** An atom's electrons (electronsOf), or those of the atom its group's label is read from. */
+export const shellOf = (doc: Doc, id: number): Electrons | null => electronsOf(doc, id, true) ?? (doc.atoms.has(id) ? headElectrons(doc, id) : null);
 
 /** How many lone pairs an atom really has as it is drawn (0 where its electrons can't be told: a metal, a label that can't be read). */
 export function pairCount(doc: Doc, id: number): number {
-  const e = electronsOf(doc, id, true) ?? headElectrons(doc, id);
+  const e = shellOf(doc, id);
   return e ? Math.max(0, Math.floor((e.nb - unpairedOn(doc, id)) / 2)) : 0;
 }
 
@@ -310,18 +319,24 @@ export function pairLook(doc: Doc, id: number, own: readonly Shape[] = pairsOn(d
  * atom's charge as the + and − keys do. False, with nothing changed, where there is no such way.
  */
 export function makeRoomForPair(doc: Doc, id: number, charge: (id: number, to: number) => void): boolean {
-  const a = doc.atoms.get(id), e = electronsOf(doc, id);
-  if (!a || !e) return false;
+  const a = doc.atoms.get(id), e = electronsOf(doc, id, true);
+  // (nor one whose lone pair is in an arrow bond, or that has taken one: H3N→BH3)
+  if (!a || !e || e.dative) return false;
   if (unpairedOn(doc, id) === 1) {
     for (const s of pairsOn(doc, id)) if (s.symbol === 'Electron') doc.removeShape(s.id);
-    // (a •+ or •− shows the unpaired electron too)
-    for (const s of [...doc.shapes.values()]) if (s.symbol && RADICAL_IONS.includes(s.symbol) && symbolOwner(doc, s) === id) doc.removeShape(s.id);
+    // (a •+ or •− shows the unpaired electron too, moved away from its atom or not)
+    for (const s of [...doc.shapes.values()]) if (s.symbol && RADICAL_IONS.includes(s.symbol) && (s.pin?.on === 'atom' ? s.pin.ref[0] : symbolOwner(doc, s)) === id) doc.removeShape(s.id);
     doc.updateAtom(id, { radical: undefined });
     charge(id, a.charge - 1);
     return true;
   }
   if (a.radical) return false;
-  if (a.charge > 0 && e.nb + 2 * (e.bonds + e.h) <= 6) { charge(id, a.charge - 2); return true; }
+  if (a.charge > 0 && e.nb + 2 * (e.bonds + e.h) + e.dative <= 6) {
+    // (never with hydrogens nobody drew: a borenium R2B+ would be read as R2BH2−)
+    if (hasImplicitH(a.z) && implicitHydrogens(a.z, doc.valenceSum(id), a.charge - 2) > e.h) return false;
+    charge(id, a.charge - 2);
+    return true;
+  }
   // (boron and its like gain a hydrogen with a minus charge: BH3 has no way to take a pair)
   if (e.h > 0 && implicitHydrogens(a.z, doc.valenceSum(id), a.charge - 1) < e.h) { charge(id, a.charge - 1); return true; }
   const bonds = [...(doc.adj.get(id) ?? [])].map((b) => doc.bonds.get(b)!), other = (b: { a1: number; a2: number }) => doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!;

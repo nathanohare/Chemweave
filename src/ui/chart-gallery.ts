@@ -7,10 +7,11 @@ import { FloatBox } from './float-box';
 import { addInfo, setInfo } from './info-tip';
 import type { SheetView } from './sheet-view';
 import type { Sheet } from '../sheet/workbook';
-import { CHART_NAMES, chartData, chartFromRange, type ChartKind } from '../sheet/chart';
+import { CHART_NAMES, chartData, chartFromRange, hasLevels, type ChartKind } from '../sheet/chart';
 import { newChartBox, boxData, CHART_PRESETS, type ChartPreset } from '../sheet/chart-box';
 import { chartCanvas } from '../render/chart-draw';
-import type { Range } from '../sheet/refs';
+import { colOf, inRange, rowOf, type Range } from '../sheet/refs';
+import { pickedCells } from './picked-cells';
 
 /** The kinds in groups, as Excel's Insert Chart window has them. */
 const GROUPS: [string, ChartKind[]][] = [
@@ -40,9 +41,11 @@ export function chartTip(k: ChartKind): string {
   return `Insert Chart: ${CHART_NAMES[k]}`;
 }
 
-/** What the "i" by the pane's title says; `example`: nothing selected can be charted, so the pictures show example numbers. */
-function galleryTip(example: boolean): string {
-  const from = example
+/** What the "i" by the pane's title says; `example`: nothing selected can be charted, so the pictures show example numbers; `words`: only the charts of names can be drawn from it. */
+function galleryTip(example: boolean, words = false): string {
+  const from = words
+    ? 'The pictures are drawn from cells with no numbers: the charts that count names show those cells, and the others use example numbers.'
+    : example
     ? 'These charts use example numbers: select cells with numbers, with their header row, to chart those.'
     : 'These charts are drawn from the cells selected, with their header row.';
   return `${from} Click one to insert it. A template puts its own example data in the sheet at the selected cell, with its chart beside it.`;
@@ -56,6 +59,20 @@ const bookId = (wb: object | null | undefined): number => {
   if (!bookIds.has(wb)) bookIds.set(wb, ++lastBookId);
   return bookIds.get(wb)!;
 };
+
+/**
+ * Does a block of cells hold a value of a type? Goes through the cells with a value where they are
+ * fewer than the block's: two cells far apart (A1 and Z1000000) span millions of empty ones, and
+ * this is asked at each change of the selection.
+ */
+export function holds(s: Sheet, R: Range, type: 'number' | 'string'): boolean {
+  if ((R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1) > s.values.size) {
+    for (const [k, v] of s.values) if (typeof v === type && v !== '' && inRange(R, rowOf(k), colOf(k))) return true;
+    return false;
+  }
+  for (let c = R.c1; c <= R.c2; c++) for (let r = R.r1; r <= R.r2; r++) { const v = s.value(r, c); if (typeof v === type && v !== '') return true; }
+  return false;
+}
 
 export class ChartGallery {
   private box: FloatBox;
@@ -75,6 +92,9 @@ export class ChartGallery {
 
   get open(): boolean { return this.box.open; }
 
+  /** Closed when another tab shows: its charts are for the sheet's cells. */
+  close(): void { if (this.box.open) this.box.close(); }
+
   toggle(near?: HTMLElement | null): void {
     if (this.box.open) { this.box.close(); return; }
     this.box.show(near);
@@ -82,14 +102,17 @@ export class ChartGallery {
     this.refresh();
   }
 
-  /** The cells a chart would be made from, as Insert takes them (null: nothing to chart). */
-  private source(): { sheet: Sheet; range: Range } | null {
+  /**
+   * The cells a chart would be made from, as Insert takes them (null: nothing to chart). `words`: the
+   * cells its picture is drawn from hold no number, which only a chart of levels can show (a treemap counts the rows of each name).
+   */
+  private source(): { sheet: Sheet; range: Range; words: boolean } | null {
     const v = this.view();
     const s = v.sheet;
     if (!s || s.dashboard) return null;
-    let R = v.sel.range;
+    let R = pickedCells(s, v.sel.range);
     if (R.r1 === R.r2 && R.c1 === R.c2) {
-      if (s.value(R.r1, R.c1) === null) return null;
+      // (an empty cell beside numbers charts those, as Insert does)
       const t = s.tableAt(R.r1, R.c1);
       R = t ? t.range : s.currentRegion(R.r1, R.c1);
     } else {
@@ -99,7 +122,10 @@ export class ChartGallery {
       if (!used) return null;
       R = used;
     }
-    return R.r1 === R.r2 && R.c1 === R.c2 ? null : { sheet: s, range: R };
+    if (R.r1 === R.r2 && R.c1 === R.c2) return null;
+    const seen = previewRange(R), words = !holds(s, seen, 'number');
+    // (one column of nothing but text, or cells with no text either, have nothing to chart: example numbers)
+    return words && (R.c1 === R.c2 || !holds(s, seen, 'string')) ? null : { sheet: s, range: R, words };
   }
 
   private drawnFor = '';
@@ -134,7 +160,7 @@ export class ChartGallery {
     const src = this.source();
     const v = this.view();
     const round = ++this.round;
-    if (this.info) setInfo(this.info, galleryTip(!src));
+    if (this.info) setInfo(this.info, galleryTip(!src, src?.words));
     this.list.replaceChildren();
     // (the buttons come up at once, empty; each chart is drawn into its own a moment after the one before)
     const todo: (() => void)[] = [];
@@ -158,12 +184,14 @@ export class ChartGallery {
         todo.push(() => {
           let pic: HTMLCanvasElement | null = null;
           try {
-            if (src && v.wb) {
+            if (src && v.wb && (!src.words || hasLevels(k))) {
               const c = { ...chartFromRange(src.sheet, previewRange(src.range), k), w: W, h: H };
               pic = chartCanvas(c, chartData(v.wb, src.sheet, c), 1);
             }
           } catch { pic = null; }
           if (!pic) {
+            // (one kind that can't be drawn from the cells the others are drawn from)
+            if (src) b.title = `${chartTip(k)} (the picture is of example numbers: the cells selected can't be drawn this way)`;
             const ex = newChartBox(k, W * 0.75, H * 0.75);
             pic = chartCanvas({ ...ex.chart, w: W, h: H }, boxData(ex), 1);
           }

@@ -12,6 +12,7 @@ import type { Justify, TableCell, TableData, TextRun } from '../model';
 import { lastStart } from '../text/paragraphs';
 import { coveringCell, rowSpanOf } from '../table';
 import { runMarks, textPrint, withMarks } from './cdxml-more';
+import { placesOf } from './far-places';
 import { kids } from './xml';
 import { safeColor } from '../render/css-string';
 
@@ -46,6 +47,8 @@ export interface TableTag {
   lineW?: number;
   /** The table's own line color (Shape.color), over its style's. */
   color?: string;
+  /** Its alt text (Shape.alt). */
+  alt?: string;
   /**
    * The highlights and languages of its text (runMarks): each cell (row, column) or the title or
    * notes, the print of its text, used only while the text is still the same, and its marks.
@@ -310,6 +313,7 @@ function soundTag(v: TableTag): TableTag {
   if (size(o.lineW, 20)) out.lineW = o.lineW;
   const color = typeof o.color === 'string' ? safeColor(o.color) : null;
   if (color) out.color = color;
+  if (typeof o.alt === 'string' && o.alt) out.alt = o.alt;
   if (typeof o.style === 'string' && o.style.length <= 200) out.style = o.style;
   if (typeof o.styleColor === 'string' && /^#[0-9a-f]{6}$/i.test(o.styleColor)) out.styleColor = o.styleColor;
   if (o.look && typeof o.look === 'object' && !Array.isArray(o.look)) {
@@ -338,8 +342,8 @@ export function parseTableTag(value: string | null): TableTag | null {
  */
 export function cellPageBox(pg: Element): [number, number, number, number] | null {
   const box = (name: string) => {
-    const b = (pg.getAttribute(name) ?? '').trim().split(/\s+/).map(Number);
-    return b.length >= 4 && b.slice(0, 4).every(Number.isFinite) ? b : null;
+    const b = placesOf(pg.getAttribute(name));
+    return b.length >= 4 ? b : null;
   };
   const bb = box('BoundingBox') ?? box('BoundsInParent');
   return bb ? [Math.min(bb[0], bb[2]), Math.min(bb[1], bb[3]), Math.max(bb[0], bb[2]), Math.max(bb[1], bb[3])] : null;

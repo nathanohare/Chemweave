@@ -55,6 +55,29 @@ export function trimEndSep(path: string): string {
 /**
  * A path on another computer: \\server\share, //server/share, or the \??\UNC\ form (with spaces
  * before it). Reading one asks that computer, which may ask this one to sign in to it. By the path
- * alone: `onAnotherComputer` (network-place.ts) also knows a mapped drive and a link to a share.
+ * alone: `onAnotherComputer` (network-place.ts) also knows a mapped drive, a folder a share is
+ * mounted on, and a link to either.
  */
 export const networkPath = (p: string): boolean => /^\s*(?:[\\/]{2}|[\\/]\?\?[\\/])/.test(p);
+
+/**
+ * The computer a share's path names, in lower case (\\server\share, //server/share, \\?\UNC\server\share),
+ * or null for any other path, a device's (\\?\, \\.\) included.
+ */
+export function shareHost(path: string): string | null {
+  const p = path.trimStart().replace(/\//g, '\\').replace(/^\\(?:\\[?.]|\?\?)\\UNC\\/i, '\\\\');
+  const m = /^\\\\([^\\]+)\\/.exec(p);
+  return m && !/^[?.]$/.test(m[1]) ? m[1].toLowerCase() : null;
+}
+
+/**
+ * Whether a path has a "." or ".." part. Where one leads can't be told from the path alone: a share's root is
+ * never left on Windows, and on Mac and Linux ".." after a link leaves the folder the link leads to.
+ */
+export const hasDots = (path: string): boolean => path.split(/[\\/]/).some((part) => /^\.\.?\s*$/.test(part));
+
+/** The place a path starts from when it is no share's own path: its drive ("z:\"), or the folder in /Volumes a share is mounted on. */
+export function mountOf(path: string): string | null {
+  if (networkPath(path)) return null;
+  return /^[A-Za-z]:/.test(path) ? `${path[0].toLowerCase()}:\\` : /^\/Volumes\/[^/]+(?=\/)/.exec(path)?.[0] ?? null;
+}

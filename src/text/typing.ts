@@ -56,7 +56,7 @@ function autoLink(ed: TextEditing, end: number): void {
   const link = typedLink(word);
   if (!link || linkOfChar(ed.t.runs, from) !== undefined) return;
   const to = from + typedLinkLength(word);
-  ed.linkRange(from, to, link);
+  ed.linkRange(from, to, link, true);
 }
 
 export interface TypingPrefs {
@@ -170,7 +170,7 @@ function rNumberWord(ed: TextEditing, end: number, floor = 0): void {
   if (!rNumberPrefs.superscriptR || !rNumberPrefs.plainText) return;
   const { from, word } = shortTokenBefore(ed.text, end, floor);
   const looks = ed.looksBetween(from, end);
-  const edits = rNumberDigits(word).filter((i) => (looks[i]?.pos ?? 'base') === 'base').map((i) => ({ start: from + i, end: from + i + 1, pos: 'sup' as const }));
+  const edits = rNumberDigits(word, true).filter((i) => (looks[i]?.pos ?? 'base') === 'base').map((i) => ({ start: from + i, end: from + i + 1, pos: 'sup' as const }));
   if (edits.length) ed.fix(edits, 'format');
 }
 

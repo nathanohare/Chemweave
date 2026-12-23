@@ -21,10 +21,11 @@ import { drawLayout, drawMarks } from '../text/draw';
 import { drawMath } from '../document/math';
 import { selectionRects, selectionRectsNear, wavyLines, type TextLayout } from '../text/layout';
 import { imageFor, onImageReady } from '../render/images';
-import { fxCanvas, fxSideFor, hasFx, traceShape } from '../render/picture-fx';
+import { fxCanvas, fxSideFor, hasFx, showsFx, traceShape } from '../render/picture-fx';
 import { paintChartBox } from '../render/chart-box-paint';
 import { drawParaBorders, drawParaShading } from '../document/para-borders';
 import { meet } from './print-ink';
+import { pageWheel, wheelBy, wheelFactor } from '../editor/input-prefs';
 
 /** Grey space round the pages, in pixels. */
 const PAD_X = 24;
@@ -161,6 +162,8 @@ export class DocView {
   shownPages: ((index: number) => boolean) | null = null;
   /** Read Mode: the wheel turns the pages two at a time instead of scrolling. */
   turnPages: ((dir: 1 | -1) => void) | null = null;
+  /** The mouse wheel goes by Settings (off for a preview, where it scrolls). */
+  wheelBySettings = true;
   private wheelSum = 0;
   /** Outline: where each paragraph's level mark was drawn (to fold a heading by clicking it). */
   private marks: { para: number; x: number; y: number }[] = [];
@@ -196,16 +199,18 @@ export class DocView {
         if (Math.abs(this.wheelSum) >= 60) { this.turnPages(this.wheelSum > 0 ? 1 : -1); this.wheelSum = 0; }
         return;
       }
+      const does = pageWheel(e, this.wheelBySettings && !this.turnPages);
       // pages side by side: the wheel turns them
-      if (this.sideways && !(e.ctrlKey || e.metaKey) && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      if (this.sideways && does !== 'zoom' && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
         e.preventDefault();
         this.scroller.scrollLeft += e.deltaY;
         return;
       }
-      if (!(e.ctrlKey || e.metaKey)) return;
+      if (!does) return;
       e.preventDefault();
+      if (does === 'scroll') { this.scroller.scrollBy(...wheelBy(e, this.scroller)); return; }
       const r = this.scroller.getBoundingClientRect();
-      this.setZoom(this.zoom * Math.exp(-e.deltaY * 0.0015), { x: e.clientX - r.left, y: e.clientY - r.top });
+      this.setZoom(this.zoom * wheelFactor(e), { x: e.clientX - r.left, y: e.clientY - r.top });
     }, { passive: false });
     this.resizer = new ResizeObserver(() => this.resize());
     this.resizer.observe(host);
@@ -666,6 +671,8 @@ export class DocView {
       const p = win ? { ...page, first: win.first, end: win.end } : page;
       const shows = (y1: number, y2: number) => !win || (y2 >= win.top && y1 <= win.bottom);
       if (!endless) { drawHeaderFooter(ctx, t, p); drawHfBodies(ctx, t, lay, p.index, (o) => this.hfObject(ctx, t, lay, p, o, !!ov.hf)); drawLineNumbers(ctx, lay, p.index, '#555'); drawChangeBars(ctx, lay, p.index); }
+      // (the views without pages have a narrow margin, and Outline its headings' marks beside the text: at its left edge)
+      else drawChangeBars(ctx, lay, p.index, p.x + SHEET_MARGIN / 4, shows);
       drawParaShading(ctx, lay.frames, p.index);
       // the found text and the selection, under the text
       const from = lay.text.lines[p.first]?.start ?? 0;
@@ -736,8 +743,14 @@ export class DocView {
     const onPageOf = (o: PlacedObject) => at(lay.pages[o.page] ?? lay.pages[0]);
     // the picked figure's frame and handle
     if (ov.picked !== null && ov.picked !== this.live?.id) {
-      const o = lay.objects.find((x) => x.id === ov.picked);
-      if (o) {
+      // (one in the header or footer typed into: in that page's own; it has no handles, as its size is not dragged there)
+      const o = ov.hf ? lay.hfs.find((h) => h.page === ov.hf!.page && h.kind === ov.hf!.kind)?.objects.find((x) => x.id === ov.picked) : lay.objects.find((x) => x.id === ov.picked);
+      if (o && ov.hf) {
+        onPageOf(o);
+        ctx.strokeStyle = OBJECT_FRAME;
+        ctx.lineWidth = 1.2 / k;
+        ctx.strokeRect(o.x, o.y, o.w, o.h);
+      } else if (o) {
         onPageOf(o);
         const px = 1 / k;
         ctx.strokeStyle = OBJECT_FRAME;
@@ -1123,7 +1136,7 @@ export class DocView {
     if (!obj) return;
     const look = lookOf(obj);
     // a picture changed in Picture Format (cut to a shape, background out) casts its own shadow
-    const own = obj.kind === 'picture' && !obj.chart && hasFx(obj.fx);
+    const own = obj.kind === 'picture' && showsFx(obj);
     if (look?.shadow && !own) {
       // a shadow is a box's: the figure sits on white, and the white casts it
       const s = SHADOWS[look.shadow];

@@ -95,10 +95,11 @@ export function lineGroups(paras: ParaStyle[], alone: (p: number) => boolean = (
   return out;
 }
 
-/** The lines from `first` to `last`, with the rest of the paragraphs they are in: a line after a line break (Shift+Enter) goes with the one above it. */
-export function wholeParas(paras: ParaStyle[], first: number, last: number): [number, number] {
-  while (first > 0 && continuesLine(paras[first - 1], paras[first])) first--;
-  while (last + 1 < paras.length && continuesLine(paras[last], paras[last + 1])) last++;
+/** The lines from `first` to `last`, with the rest of the paragraphs they are in: a line after a line break (Shift+Enter) goes with the one above it, but for any `alone` says can't join (a table's paragraph). */
+export function wholeParas(paras: ParaStyle[], first: number, last: number, alone: (p: number) => boolean = () => false): [number, number] {
+  const joins = (p: number): boolean => !!paras[p] && !alone(p) && !alone(p - 1) && continuesLine(paras[p - 1], paras[p]);
+  while (first > 0 && joins(first)) first--;
+  while (last + 1 < paras.length && joins(last + 1)) last++;
   return [first, last];
 }
 
@@ -197,7 +198,60 @@ export function paraAfterDeleted(first: ParaStyle, left: ParaStyle): ParaStyle {
 export function withMarksOf(p: ParaStyle, ...others: (ParaStyle | null | undefined)[]): ParaStyle {
   const from = others.filter((o): o is ParaStyle => !!(o?.marks || o?.xe || o?.ta));
   if (!from.length) return p;
-  return cleanPara({ ...p, marks: [...new Set([...(p.marks ?? []), ...from.flatMap((o) => o.marks ?? [])])], xe: [...(p.xe ?? []), ...from.flatMap((o) => o.xe ?? [])], ta: [...(p.ta ?? []), ...from.flatMap((o) => o.ta ?? [])] });
+  return cleanPara({ ...p, marks: [...new Set([...(p.marks ?? []), ...from.flatMap((o) => o.marks ?? [])])], xe: onceEach(p.xe, from.flatMap((o) => o.xe ?? [])), ta: onceEach(p.ta, from.flatMap((o) => o.ta ?? [])) });
+}
+
+/** The index entries and marked citations of text copied and pasted with Track Changes on: they go when it is rejected. */
+export const copiedEntries = new WeakSet<object>();
+
+/** What an index entry or marked citation says, to tell two that say the same, in whatever order each was written. */
+export const saysOf = (x: object): string => JSON.stringify(Object.entries(x).filter(([, v]) => v !== undefined && v !== false).sort(([a], [b]) => (a < b ? -1 : 1)));
+
+/** Index entries or marked citations with others put after them, less those that say the same as one there (of one the document had and one copied with Track Changes on, the document's stays, for when the copy is rejected). */
+export function onceEach<T extends object>(own: readonly T[] | undefined, more: readonly T[] | undefined): T[] {
+  const out = [...(own ?? [])], said = new Map<string, number>();
+  out.forEach((x, i) => { const k = saysOf(x); if (!said.has(k)) said.set(k, i); });
+  for (const x of more ?? []) {
+    const k = saysOf(x), at = said.get(k);
+    if (at === undefined) said.set(k, out.push(x) - 1);
+    else if (copiedEntries.has(out[at]) && !copiedEntries.has(x)) out[at] = x;
+  }
+  return out;
+}
+
+/** A paragraph's style without the index entries and citations that pasted paragraphs bring back in place of text of its own. */
+function withoutSame(p: ParaStyle, pasted: ParaStyle[]): ParaStyle {
+  if (!p.xe && !p.ta) return p;
+  const said = new Set(pasted.flatMap((x) => [...(x?.xe ?? []), ...(x?.ta ?? [])]).map(saysOf));
+  return said.size ? cleanPara({ ...p, xe: p.xe?.filter((x) => !said.has(saysOf(x))), ta: p.ta?.filter((x) => !said.has(saysOf(x))) }) : p;
+}
+
+/** A pasted paragraph's marks on the one it is pasted into (`own`), which keeps its own: an index entry or citation both have is there once. */
+function withPastedMarks(p: ParaStyle, own: ParaStyle, pasted: ParaStyle): ParaStyle {
+  if (!own.marks && !own.xe && !own.ta) return withMarksOf(p, pasted);
+  const { marks: _m, xe: _x, ta: _t, ...bare } = p;
+  return cleanPara({ ...bare, marks: [...new Set([...(pasted.marks ?? []), ...(own.marks ?? [])])], xe: onceEach(own.xe, pasted.xe), ta: onceEach(own.ta, pasted.ta) });
+}
+
+/** The bookmarks (by name, in any case), index entries and marked citations of some paragraphs, for withoutMarks. */
+export interface HeldMarks { names: Set<string>; entries: Set<object> }
+export function marksOf(paras: Iterable<ParaStyle | null | undefined>, { names, entries }: HeldMarks = { names: new Set(), entries: new Set() }): HeldMarks {
+  for (const p of paras) {
+    for (const m of p?.marks ?? []) names.add(m.toLowerCase());
+    for (const x of p?.xe ?? []) entries.add(x);
+    for (const x of p?.ta ?? []) entries.add(x);
+  }
+  return { names, entries };
+}
+
+/**
+ * A paragraph's style without the marks in `held`. A bookmark is known by its name, as there is one of each; an index entry
+ * or marked citation is the entry itself, not one that reads the same: a word is often marked in many paragraphs (Mark All).
+ */
+export function withoutMarks(p: ParaStyle, held: HeldMarks): ParaStyle {
+  const has = (x: object) => held.entries.has(x);
+  if (!p.marks?.some((m) => held.names.has(m.toLowerCase())) && !p.xe?.some(has) && !p.ta?.some(has)) return p;
+  return cleanPara({ ...p, marks: p.marks?.filter((m) => !held.names.has(m.toLowerCase())), xe: p.xe?.filter((x) => !has(x)), ta: p.ta?.filter((x) => !has(x)) });
 }
 
 /**
@@ -223,9 +277,12 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
   const endsLine = inserted.endsWith('\n'), apart = endsLine && restWhole;
   // (typed over paragraphs selected whole: in the one left, as when they are deleted first)
   const over = atStart && restWhole && !breaks;
+  // (paragraphs put in after other text, or with no style of their own: what is left of the last one replaced ends the last of them, and has its own marks)
+  const tail = b > a && !apart && (!atStart || !insertedParas) && breaks > 0 && end < text.length && text[end] !== '\n';
   let base = over ? kept() : all[a];
   // bookmarks, index entries and citations marked in the paragraph joined on keep their place (those of paragraphs deleted whole go with them)
-  if (b > a && !apart && !over) base = withMarksOf(base, all[b]);
+  // (less those that come back in paragraphs pasted after text before them, as when they are copied and pasted over themselves)
+  if (b > a && !apart && !over && !tail) base = withMarksOf(base, insertedParas && breaks > 0 && !atStart && !restWhole ? withoutSame(all[b], insertedParas) : all[b]);
   const carry = (): ParaStyle => cleanPara(carriedPara(base));
   const mid: ParaStyle[] = [base];
   for (let k = 1; k <= breaks; k++) mid.push(insertedParas?.[k] ? cleanPara(insertedParas[k]) : carry());
@@ -245,8 +302,8 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
   // pasted paragraphs replace the style of the one pasted into when they start it
   // (but what carry() leaves with the first part of a split paragraph is where the paragraph is,
   // not how it looks: a section break, a page or column break before it, starting below the
-  // figures beside it, its bookmarks, index entries and marked citations; they stay, so pasting at
-  // a section's first paragraph keeps the section, and the pasted paragraph's own are added)
+  // figures beside it; they stay, so pasting at a section's first paragraph keeps the section.
+  // Its bookmarks, index entries and marked citations go down with its text, when it has any left)
   if (insertedParas?.[0] && breaks > 0 && atStart) {
     const got = insertedParas[0];
     const keep: Partial<ParaStyle> = {};
@@ -255,13 +312,41 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
     if (base.colBreak) keep.colBreak = base.colBreak;
     if (base.clear) keep.clear = base.clear;
     if (base.leftOut) keep.leftOut = base.leftOut;
-    if (base.marks || got.marks) keep.marks = [...(base.marks ?? []), ...(got.marks ?? [])];
-    if (base.xe || got.xe) keep.xe = [...(base.xe ?? []), ...(got.xe ?? [])];
-    if (base.ta || got.ta) keep.ta = [...(base.ta ?? []), ...(got.ta ?? [])];
+    const below = !apart && end < text.length && text[end] !== '\n';
     mid[0] = cleanPara({ ...got, ...keep });
+    // (paragraphs pasted over themselves: an entry that comes back with them is not put in a second time; the last one, when
+    // none of its text was replaced, keeps its own)
+    const own = !(end > start && b > a) ? base : (restWhole && !apart) || below ? withMarksOf(withoutSame(all[a], insertedParas), all[b]) : withoutSame(base, insertedParas);
+    if (below) mid[breaks] = withPastedMarks(mid[breaks], own, mid[breaks]);
+    else mid[0] = withPastedMarks(mid[0], own, got);
+  } else if (insertedParas?.[0] && breaks > 0) {
+    // (pasted after other text, the first pasted paragraph is part of that one now: its marks with it)
+    mid[0] = withPastedMarks(mid[0], mid[0], insertedParas[0]);
+    // (and what follows a last line break has the marks given for it: a line's end cut and put right back)
+    if (endsLine && !apart) mid[breaks] = withMarksOf(mid[breaks], insertedParas[breaks]);
+  }
+  // (less only what the paragraph it ends in brings: one that says the same in another of them is of other text)
+  if (tail) mid[breaks] = withMarksOf(mid[breaks], all[b]);
+  // (one list item pasted where a paragraph has no other text: that paragraph is an item now, as in Word)
+  const item = insertedParas?.[0];
+  if (item?.list && !breaks && inserted && !base.list && atStart && (end === text.length || text[end] === '\n')) {
+    const { list, level, bullet, scheme, numType, startAt, restart } = item;
+    mid[0] = cleanPara({ ...mid[0], list, level, bullet, scheme, numType, startAt, restart });
   }
   return [...all.slice(0, a), ...mid, ...all.slice(b + 1)];
 }
+
+/** The change that makes a list item an ordinary paragraph, whatever else it has. */
+export const NO_LIST: Partial<ParaStyle> = { list: undefined, level: undefined, bullet: undefined, scheme: undefined, numType: undefined, startAt: undefined, restart: undefined, cont: undefined, soft: undefined };
+
+/** The styles that go with a copied stretch of text: words out of one list item are words, not an item (as in Word, where the item's own paragraph mark holds its bullet). */
+export function copiedParas(paras: ParaStyle[], text: string, start: number, end: number): ParaStyle[] {
+  const whole = (start === 0 || text[start - 1] === '\n') && (end === text.length || text[end] === '\n');
+  return paras.length === 1 && paras[0].list && !whole ? [cleanPara({ ...paras[0], ...NO_LIST })] : paras;
+}
+
+/** The paragraphs of pasted text that go with it: those of several, or of one that is a list item (one of other text takes the look of where it goes). */
+export const parasToPaste = (paras: ParaStyle[]): ParaStyle[] | undefined => (paras.length > 1 || paras[0]?.list ? paras : undefined);
 
 /** Change the style of the paragraphs from `first` to `last`. */
 export function patchParas(paras: ParaStyle[], first: number, last: number, patch: Partial<ParaStyle>): ParaStyle[] {
@@ -335,10 +420,16 @@ const FMT_CODE: Record<NumFormat, string> = { decimal: '1', lowerLetter: 'a', up
 const CODE_FMT = Object.fromEntries(Object.entries(FMT_CODE).map(([f, c]) => [c, f])) as Record<string, NumFormat>;
 const owns = new Map<string, ListScheme>();
 
-/** The id of a list's own scheme with these levels (up to nine; the library's 1. a. i. below them); null when a label can't be kept in one (it has a tab or a | in it). */
-export function ownSchemeId(levels: SchemeLevel[]): string | null {
+/**
+ * The id of a list's own scheme with these levels (up to nine; the library's 1. a. i. below them); null when a label can't be kept in one (it has a tab
+ * or a | in it). A level given as undefined has no number of its own (one of bullets, or left out): the library's, but plain numbers where a level below
+ * shows it, so 1-1-1 under two levels of bullets isn't 1-a-1.
+ */
+export function ownSchemeId(given: (SchemeLevel | undefined)[]): string | null {
+  const levels = given.slice(0, 9).map((l, i): SchemeLevel => l
+    ?? (given.slice(i + 1, 9).some((d) => d?.text.includes(`%${i + 1}`)) ? { fmt: 'decimal', text: `%${i + 1}.` } : LIST_SCHEMES[0].levels[i]));
   if (levels.some((l) => /[\t|]/.test(l.text))) return null;
-  return OWN + levels.slice(0, 9).map((l) => FMT_CODE[l.fmt] + l.text).join('\t');
+  return OWN + levels.map((l) => FMT_CODE[l.fmt] + l.text).join('\t');
 }
 
 function ownScheme(id: string): ListScheme | null {

@@ -6,6 +6,7 @@ import { CellError, Value, isError } from './values';
 import { roundTo } from './evaluate';
 import { unitOfFormat } from './units';
 import { readDateTime, serialParts } from './dates';
+import { widePieces } from '../text/layout';
 
 export interface Shown {
   text: string;
@@ -39,16 +40,49 @@ export function generalNumber(n: number): string {
   return s === '-0' ? '0' : s;
 }
 
+/** A cell whose text is turned, in pixels: its size, a line's height, the font's size, the space at the sides, how the text is aligned, and how far in from the right and bottom it is cut. */
+export interface TurnedCell { w: number; h: number; line: number; size?: number; pad?: number; align?: string; valign?: string; cut?: number }
+
+/** Where text turned `rotate` degrees (255: its letters stacked) and `tw` wide on `rows` lines sits in its cell: the middle of the text, from the cell's top left corner. The grid, the printed page and the picture of an embedded workbook all use it. */
+export function turnedPlace(rotate: number, tw: number, rows: number, cell: TurnedCell): { x: number; y: number } {
+  const a = rotate === 255 ? 0 : (rotate * Math.PI) / 180, th = rows * cell.line, pad = cell.pad ?? 3;
+  const bw = Math.abs(tw * Math.cos(a)) + Math.abs(th * Math.sin(a)), bh = Math.abs(tw * Math.sin(a)) + Math.abs(th * Math.cos(a));
+  return {
+    x: cell.align === 'left' ? pad + bw / 2 : cell.align === 'center' ? cell.w / 2 : cell.w - pad - bw / 2,
+    y: cell.valign === 'top' ? 2 + bh / 2 : cell.valign === 'middle' ? cell.h / 2 : cell.h - 2 - bh / 2,
+  };
+}
+
+/** Whether all of a turned text's letters are inside its cell where turnedPlace puts it (the empty room over and under the letters of a line may reach past the edge). */
+export function turnedInside(text: string, rotate: number, cell: TurnedCell, widthOf: (text: string) => number): boolean {
+  const right = cell.w - (cell.cut ?? 0) + 1e-6, bottom = cell.h - (cell.cut ?? 0) + 1e-6, size = cell.size ?? cell.line / 1.22;
+  const chars = [...text], stacked = rotate === 255, at = turnedPlace(rotate, stacked ? cell.line : widthOf(text), stacked ? chars.length : 1, cell);
+  // from the middle of a line: digits and signs reach 0.45 of the font's size up and 0.35 down, brackets, commas and the like 0.55 down
+  const up = 0.45 * size, down = (/^[\d.+\-−–%E#: ]*$/.test(text) ? 0.35 : 0.55) * size;
+  if (stacked) {
+    const half = Math.max(0, ...chars.map(widthOf)) / 2, mid = ((chars.length - 1) / 2) * cell.line;
+    return at.x - half >= -1e-6 && at.x + half <= right && at.y - mid - up >= -1e-6 && at.y + mid + down <= bottom;
+  }
+  const a = (rotate * Math.PI) / 180, cs = Math.cos(a), sn = Math.sin(a), half = widthOf(text) / 2;
+  return [[-half, -up], [half, -up], [half, down], [-half, down]].every(([u, v]) => {
+    const x = at.x + u * cs + v * sn, y = at.y - u * sn + v * cs;
+    return x >= -1e-6 && x <= right && y >= -1e-6 && y <= bottom;
+  });
+}
+
 /**
- * A number in a cell whose text is turned (`rotate` in degrees, 255 for stacked letters): as it is shown where the cell is
- * long enough for it, else shortened (General) or ### as in a narrow column, so a sign or a digit is never cut off.
+ * A number in a cell whose text is turned (`rotate` in degrees, 255 for stacked letters): as it is shown where all of it is
+ * inside the cell, else shortened (General) or ### as in a narrow column, so a sign or a digit is never cut off.
  */
-export function turnedNumber(n: number, text: string, fmt: string | undefined, rotate: number, cell: { w: number; h: number; line: number }, widthOf: (text: string) => number): string {
-  const a = (rotate * Math.PI) / 180, stacked = rotate === 255;
-  const room = stacked ? cell.h : Math.min(cell.w / Math.max(1e-6, Math.abs(Math.cos(a))), cell.h / Math.max(1e-6, Math.abs(Math.sin(a))));
-  const long = (t: string) => (stacked ? t.length * cell.line : widthOf(t));
-  if (long(text) <= room) return text;
-  return (!fmt || /^general$/i.test(fmt) ? generalFitting(n, (t) => long(t) <= room) : null) ?? '#'.repeat(Math.max(1, Math.floor(room / Math.max(1, long('#')))));
+export function turnedNumber(n: number, text: string, fmt: string | undefined, rotate: number, cell: TurnedCell, widthOf: (text: string) => number): string {
+  const inside = (t: string) => turnedInside(t, rotate, cell, widthOf);
+  if (inside(text)) return text;
+  const less = !fmt || /^general$/i.test(fmt) ? generalFitting(n, inside) : null;
+  if (less !== null) return less;
+  // (as many # as go in: a longer row of them never fits where a shorter one doesn't, and none is longer than the cell's two sides)
+  let k = 1, over = 2 + Math.floor((Math.max(0, cell.w) + Math.max(0, cell.h)) / Math.max(1, rotate === 255 ? cell.line : widthOf('#')));
+  while (over - k > 1) { const m = (k + over) >> 1; if (inside('#'.repeat(m))) k = m; else over = m; }
+  return '#'.repeat(k);
 }
 
 /**
@@ -81,6 +115,55 @@ export function generalFitting(n: number, fits: (text: string) => boolean): stri
     if (fits(t)) return t;
   }
   return coarse;
+}
+
+/**
+ * What a cell shows for a number whose text may be too wide for `room`, as in Excel: fewer decimals
+ * or a power of ten in the General format, else ####, never part of its digits. The grid, the
+ * printed page and the picture of an embedded workbook all use it.
+ */
+export function numberFitting(n: number, text: string, numFmt: string | undefined, room: number, widthOf: (t: string) => number): string {
+  if (widthOf(text) <= room) return text;
+  const general = !numFmt || /^general$/i.test(numFmt);
+  return (general ? generalFitting(n, (t) => widthOf(t) <= room) : null) ?? '#'.repeat(Math.max(1, Math.floor(room / Math.max(1, widthOf('#')))));
+}
+
+/**
+ * The same in a cell with Wrap Text on: a date or time can break between its words, so it stays as it
+ * is when each line of it fits; any other number is never broken (12 345 678 would read as two).
+ */
+export function numberWrapping(n: number, text: string, numFmt: string | undefined, room: number, widthOf: (t: string) => number): string {
+  const lines = dateKind(numFmt) ? wrapWords(text, room, widthOf) : text.split('\n');
+  return lines.every((l) => widthOf(l) <= room) ? text : numberFitting(n, text, numFmt, room, widthOf);
+}
+
+/** How many of a word's letters fit a width: at least one (looking no further than the line is long). */
+function lettersFit(word: string, width: number, widthOf: (t: string) => number): number {
+  let fits = 0, over = 1;
+  while (over <= word.length && widthOf(word.slice(0, over)) <= width) { fits = over; over = Math.min(over * 2, Math.max(over + 1, word.length)); }
+  if (fits >= word.length) return word.length;
+  while (over - fits > 1) { const k = (fits + over) >> 1; if (widthOf(word.slice(0, k)) <= width) fits = k; else over = k; }
+  fits = Math.max(1, fits);
+  // (never between the two halves of one character)
+  if (/[\uD800-\uDBFF]/.test(word[fits - 1])) fits += fits > 1 ? -1 : 1;
+  return fits;
+}
+
+/** Text broken between its words (Chinese and Japanese between their characters), and at its own line breaks, into lines that fit a width; `inWords`: inside a word longer than a line too, as Excel breaks text. */
+export function wrapWords(text: string, width: number, widthOf: (t: string) => number, inWords = false): string[] {
+  const out: string[] = [];
+  for (const para of text.split(/\r\n|\r|\n/)) {
+    let line = '';
+    // (the space after a word may hang past the edge)
+    for (const word of (para.match(/\S+\s?|\s/g) ?? [para]).flatMap(widePieces)) {
+      if (line && widthOf((line + word).trimEnd()) <= width) { line += word; continue; }
+      if (line) out.push(line.trimEnd());
+      line = word;
+      if (inWords) for (let n = lettersFit(line, width, widthOf); n < line.trimEnd().length; n = lettersFit(line, width, widthOf)) { out.push(line.slice(0, n)); line = line.slice(n); }
+    }
+    out.push(line.trimEnd());
+  }
+  return out;
 }
 
 interface Section {
@@ -289,6 +372,8 @@ export function formatValue(v: Value, code?: string): Shown {
   if (v === null) return { text: '', align: 'left' };
   if (isError(v)) return { text: (v as CellError).code === '#BUSY!' ? '…' : (v as CellError).code, align: 'center' };
   if (typeof v === 'boolean') return { text: v ? 'TRUE' : 'FALSE', align: 'center' };
+  // (no cell holds one, but whatever asks for one is told so rather than shown NaN.E+Infinity)
+  if (typeof v === 'number' && !Number.isFinite(v)) return { text: '#NUM!', align: 'center' };
   const fmt = code && code.toLowerCase() !== 'general' ? code : '';
   if (typeof v === 'string') {
     if (!fmt) return { text: v, align: 'left' };

@@ -8,7 +8,8 @@ import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
 import { ask, askChoice } from './ask';
 import type { Sheet } from '../sheet/workbook';
-import { Range, fitsOnSheet, rangeName, colName, cellName, parseRange, parseCellRef, keyOf, MAX_ROWS, MAX_COLS } from '../sheet/refs';
+import { spillText, type SpillHit } from '../sheet/spill-guard';
+import { Range, fitsOnSheet, rangeName, colName, cellName, typedRange, parseCellRef, keyOf, MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import {
   foundAreas, FindOptions, findCells, findMatcher, replaceCell, searchedText, goToSpecial, SpecialKind, SpecialOptions, fillSeries, SeriesOptions,
   unmatchedCriterion, PasteSpecialOptions, PasteWhat, PasteOp, splitText, SplitOptions, textToColumns, textToColumnsRange, textToColumnsOverwrites, removeDuplicates, advancedRows, applyAdvancedFilter, extractCovers, extractsReplaced, showAllRows,
@@ -21,11 +22,12 @@ import { WildcardTooLong } from '../sheet/fn-criteria';
 import { windowOpened } from './window-open';
 import { pickedCells } from './picked-cells';
 import { keepAboveFoot } from './float-box';
+import { fieldKeepsUndo, historyKeys, isTypingField, settleField } from '../editor/field-keys';
 
 export interface DataUiHost {
   readonly view: SheetView;
   /** One undoable change to the sheet showing; `after` is the selection afterwards. */
-  edit(label: string, fn: (s: Sheet) => void, after?: () => Range): void;
+  edit(label: string, fn: (s: Sheet) => void, after?: () => Range): boolean | void;
   flash(msg: string, ms?: number): void;
   /** The table around the active cell: its rows of data, and its header row if it has one. */
   table(): { data: Range; header: number | null } | null;
@@ -33,6 +35,9 @@ export interface DataUiHost {
   goTo(text: string): void;
   /** Paste the cells copied, with these choices. */
   pasteSpecial(o: PasteSpecialOptions): void;
+  /** Undo and Redo, for the Find and Replace window after a Replace. */
+  undo?(): void;
+  redo?(): void;
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] => {
@@ -135,7 +140,7 @@ export function copyMeetsList(dest: { row: number; col: number }, L: Range): boo
 }
 
 /** A cell or block typed in a window ("B2", "$A$1:$C$9"); null when it isn't one. */
-const readRange = (t: string): Range | null => parseRange(t.trim().replace(/\$/g, '').toUpperCase());
+const readRange = (t: string): Range | null => typedRange(t);
 const readCell = (t: string): { row: number; col: number } | null => {
   const r = parseCellRef(t.trim().replace(/\$/g, '').toUpperCase());
   return r ? { row: r.row, col: r.col } : null;
@@ -143,6 +148,12 @@ const readCell = (t: string): { row: number; col: number } | null => {
 
 /** A block written with $ signs, as Excel's windows show them. */
 const absName = (r: Range) => rangeName(r).replace(/([A-Z]+)(\d+)/g, '$$$1$$$2');
+
+/** A number of rows, in words. */
+export const rowCount = (n: number): string => `${n} ${n === 1 ? 'row' : 'rows'}`;
+
+/** How many rows a filter shows, as a sentence. */
+export const rowsShow = (shown: number, total: number): string => `${shown} of ${total} ${total === 1 ? 'row shows' : 'rows show'}.`;
 
 export class SheetData {
   /** What Find and Replace last looked for (the window opens with it, and Find Next goes on from it). */
@@ -163,6 +174,7 @@ export class SheetData {
     const s = v.sheet;
     if (!s || s.dashboard) return;
     v.commitEdit();
+    if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
     // (closed, not only taken away, so nothing goes on looking after it)
     this.findWindow?.close();
     this.findWindow?.remove();
@@ -232,9 +244,16 @@ export class SheetData {
     findTab.addEventListener('click', () => setMode(false));
     replTab.addEventListener('click', () => setMode(true));
     x.addEventListener('click', close);
+    // after a Replace, Undo and Redo are the sheet's until something else is typed in the box, as in a document's Find and Replace
+    let replaced = false;
     d.addEventListener('keydown', (e) => {
       e.stopPropagation();
-      if (e.key === 'Escape') { e.preventDefault(); close(); }
+      if (e.key === 'Escape') { e.preventDefault(); close(); return; }
+      const history = replaced ? historyKeys.of(e) : null;
+      if (!history || (isTypingField(e.target) && fieldKeepsUndo(e.target, history === 'redo'))) return;
+      e.preventDefault();
+      status.textContent = '';
+      go(() => { if (history === 'undo') this.host.undo?.(); else this.host.redo?.(); })();
     });
     // the window stays open beside the sheet: it works on the workbook (and sheet) it was opened for, not another one shown since
     const book = v.wb, home = s;
@@ -251,8 +270,14 @@ export class SheetData {
     };
     form.addEventListener('submit', (e) => { e.preventDefault(); go(() => this.findNext(status))(); });
     findAll.addEventListener('click', go(() => this.findAll(list, status, away)));
-    replOne.addEventListener('click', go(() => this.replaceOne(status)));
-    replAll.addEventListener('click', go(() => this.replaceAll(status)));
+    const didReplace = (done: boolean) => {
+      if (!done) return;
+      replaced = true;
+      settleField(what);
+      settleField(by);
+    };
+    replOne.addEventListener('click', go(() => didReplace(this.replaceOne(status))));
+    replAll.addEventListener('click', go(() => didReplace(this.replaceAll(status))));
     setMode(replace);
     document.body.append(d);
     // not modal: the sheet can be clicked and typed in while it is open
@@ -295,11 +320,11 @@ export class SheetData {
   }
 
   /** Find Next: the next match after the active cell (on to the next sheet when looking in the workbook). */
-  findNext(status?: HTMLElement): void {
+  findNext(status?: HTMLElement, before = ''): void {
     const v = this.view;
     if (!this.lastFind.text) { this.findReplace(false); return; }
     const hits = this.matches();
-    const say = (t: string) => { if (status) status.textContent = t; else this.host.flash(t); };
+    const say = (t: string) => { if (status) status.textContent = before + t; else this.host.flash(before + t); };
     if (!hits.length) { say(`Nothing found for "${this.lastFind.text}".`); return; }
     const s = v.sheet!, { r, c } = v.sel.active;
     const after = (h: { r: number; c: number }) => (this.lastFind.byColumns ? h.c > c || (h.c === c && h.r > r) : h.r > r || (h.r === r && h.c > c));
@@ -348,22 +373,25 @@ export class SheetData {
   }
 
   /** Replace: the active cell, if it matches, then on to the next match. */
-  private replaceOne(status: HTMLElement): void {
+  private replaceOne(status: HTMLElement): boolean {
     const v = this.view;
-    const s = v.sheet!, { r, c } = v.sel.active;
+    const { r, c } = v.sel.active;
+    const from = v.sheet!;
     const o = this.lastFind;
-    if (!o.text) return;
+    if (!o.text) return false;
     let done = false;
-    this.host.edit('Replace', (sh) => { done = replaceCell(sh, r, c, o, o.replace); });
-    if (!done) { this.findNext(status); return; }
-    status.textContent = `Replaced in ${cellName(r, c)}${s !== v.sheet ? ` on ${s.name}` : ''}.`;
-    this.findNext(status);
+    if (this.host.edit('Replace', (sh) => { done = replaceCell(sh, r, c, o, o.replace); }) === false) return false;
+    if (!done) { this.findNext(status); return false; }
+    this.findNext(status, `Replaced in ${cellName(r, c)}. `);
+    // (the next match is on another sheet, which shows now: say where the cell replaced is)
+    if (v.sheet !== from) status.textContent = status.textContent!.replace('. ', () => ` on ${from.name}. `);
+    return true;
   }
 
   /** Replace All: every match, as one step to undo. */
-  private replaceAll(status: HTMLElement): void {
+  private replaceAll(status: HTMLElement): boolean {
     const o = this.lastFind;
-    if (!o.text) return;
+    if (!o.text) return false;
     const hits = this.matches();
     const wb = this.view.wb!;
     let n = 0;
@@ -375,6 +403,7 @@ export class SheetData {
     this.view.refresh();
     status.textContent = n ? `Done. ${n} replacement${n === 1 ? '' : 's'} made.` : hits.length ? 'The matching cells contain formulas or structures, so nothing was replaced.' : `Nothing found for "${o.text}".`;
     this.host.flash(status.textContent);
+    return n > 0;
   }
 
   // ---------------------------------------------------------------- go to
@@ -384,6 +413,7 @@ export class SheetData {
     const v = this.view;
     if (!v.sheet || v.sheet.dashboard) return;
     v.commitEdit();
+    if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
     const w = windowOf('Go To', 'sd-goto', 'Go To');
     const ref = el('input');
     ref.placeholder = 'B5 or A1:C9';
@@ -408,6 +438,7 @@ export class SheetData {
     const s = v.sheet;
     if (!s || s.dashboard) return;
     v.commitEdit();
+    if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
     const w = windowOf('Go To Special', 'sd-special', 'Select');
     const kinds: [SpecialKind | 'objects', string][] = [
       ['notes', 'Notes and comments'], ['constants', 'Constants'], ['formulas', 'Formulas'], ['blanks', 'Blanks'],
@@ -470,6 +501,7 @@ export class SheetData {
     const s = v.sheet;
     if (!s || s.dashboard) return;
     v.commitEdit();
+    if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
     const R = v.sel.range;
     const w = windowOf('Series', 'sd-series', 'Fill');
     const tall = R.r2 - R.r1 >= R.c2 - R.c1;
@@ -508,7 +540,9 @@ export class SheetData {
       if (R.r1 === R.r2 && R.c1 === R.c2 && sp === undefined && o.type !== 'auto') return 'With one cell selected, give a stop value (or select the cells to fill first).';
       if (typeof s.value(R.r1, R.c1) !== 'number' && o.type !== 'auto') return `The series starts from ${cellName(R.r1, R.c1)}: type a number (or a date) there first.`;
       let n = 0;
-      this.host.edit('Series', (sh) => { n = fillSeries(sh, R, o); });
+      const refused: SpillHit[] = [];
+      if (this.host.edit('Series', (sh) => { n = fillSeries(sh, R, o, refused); }) === false) return;
+      if (refused.length) { this.host.flash(spillText(refused[0]), 6000); return undefined; }
       const edge = R.r1 === R.r2 && R.c1 === R.c2 && n > 0 && n === (o.by === 'rows' ? MAX_COLS - 1 - R.c1 : MAX_ROWS - 1 - R.r1);
       this.host.flash(n ? `Filled ${n} cell${n === 1 ? '' : 's'}${edge ? `, up to the last ${o.by === 'rows' ? 'column' : 'row'} of the sheet` : ''}.`
         : o.type === 'auto' ? 'Nothing to fill: type the first values, then select them with the empty cells after them.'
@@ -525,6 +559,7 @@ export class SheetData {
     const v = this.view;
     if (!v.sheet || v.sheet.dashboard) return;
     v.commitEdit();
+    if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
     const w = windowOf('Paste Special', 'sd-paste', 'Paste');
     const what = radios<PasteWhat>('sd-what', 'Paste', [
       ['all', 'All'], ['formulas', 'Formulas'], ['values', 'Values'], ['formats', 'Formats'], ['notes', 'Notes and comments'], ['validation', 'Validation'],
@@ -549,6 +584,7 @@ export class SheetData {
     const s = v.sheet;
     if (!s || s.dashboard) return;
     v.commitEdit();
+    if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
     // (one column at a time, as Excel; a column selected whole as far as its last filled cell, and
     // nothing to split on a blank sheet)
     const sel = v.sel.range;
@@ -656,7 +692,7 @@ export class SheetData {
       if (outRange && !fitsOnSheet(outRange)) return 'The split columns do not fit on the sheet: choose a destination further up or to the left.';
       const go = () => {
         let n = 0;
-        this.host.edit('Text to Columns', (sh) => { n = textToColumns(sh, R, o, at); }, () => ({ r1: at.row, c1: at.col, r2: at.row + R.r2 - R.r1, c2: at.col + Math.max(0, n - 1) }));
+        if (this.host.edit('Text to Columns', (sh) => { n = textToColumns(sh, R, o, at); }, () => ({ r1: at.row, c1: at.col, r2: at.row + R.r2 - R.r1, c2: at.col + Math.max(0, n - 1) })) === false) return;
         this.host.flash(n > 1 ? `Split into ${n} columns.` : 'Nothing was split: no delimiter was found in the cells.');
       };
       // cells to the right that hold something (a structure too) are replaced only when asked, as in Excel
@@ -676,6 +712,7 @@ export class SheetData {
     const s = v.sheet;
     if (!s || s.dashboard) return;
     v.commitEdit();
+    if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
     const t = this.host.table();
     if (!t) { this.host.flash(SHEET_REASONS['remove-duplicates']); return; }
     const all: Range = { ...t.data, r1: t.header ?? t.data.r1 };
@@ -707,7 +744,7 @@ export class SheetData {
       const cols = boxes.filter((b) => b.checked).map((b) => Number(b.value));
       if (!cols.length) return 'Select at least one column.';
       let got: { removed: number; kept: number; busy?: number } = { removed: 0, kept: 0 };
-      this.host.edit('Remove Duplicates', (sh) => { got = removeDuplicates(sh, all, cols, header.box.checked); });
+      if (this.host.edit('Remove Duplicates', (sh) => { got = removeDuplicates(sh, all, cols, header.box.checked); }) === false) return;
       // (rows still being worked out match nothing yet, so they are kept: say so)
       const waiting = got.busy ? ` ${got.busy} row${got.busy === 1 ? ' was' : 's were'} still calculating and kept; run Remove Duplicates again when they finish.` : '';
       this.host.flash((got.removed ? `${got.removed} duplicate row${got.removed === 1 ? '' : 's'} found and removed; ${got.kept} unique row${got.kept === 1 ? '' : 's'} remain.` : 'No duplicate rows found.') + waiting, 8000);
@@ -724,6 +761,7 @@ export class SheetData {
     const s = v.sheet;
     if (!s || s.dashboard) return;
     v.commitEdit();
+    if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
     const { r, c } = v.sel.active;
     // the table beside the column: its rows, and the columns of text in them
     const region = s.currentRegion(r, c);
@@ -760,10 +798,10 @@ export class SheetData {
     if (!got) { this.host.flash('Flash Fill couldn\'t see a pattern in the examples. Type another example or two and press Ctrl+E again.', 7000); return; }
     const fills = empty.map((rr, i) => ({ rr, t: got.values[i] })).filter((x) => x.t !== null);
     if (!fills.length) { this.host.flash('The pattern doesn\'t fit the other rows.'); return; }
-    this.host.edit('Flash Fill', (sh) => {
+    if (this.host.edit('Flash Fill', (sh) => {
       // text that would read as a formula is kept as text
       for (const { rr, t } of fills) sh.setTyped(rr, c, readTyped(t!).formula ? `'${t}` : t!);
-    }, () => ({ r1: fills[0].rr, c1: c, r2: fills[fills.length - 1].rr, c2: c }));
+    }, () => ({ r1: fills[0].rr, c1: c, r2: fills[fills.length - 1].rr, c2: c })) === false) return;
     const named = got.describe.replace(/column (\d+)/g, (_, n) => `column ${colName(sources[Number(n) - 1])}`);
     this.host.flash(`Flash Fill: ${fills.length} cell${fills.length === 1 ? '' : 's'} filled (${named}). Undo reverses them.`, 8000);
   }
@@ -776,6 +814,7 @@ export class SheetData {
     const s = v.sheet;
     if (!s || s.dashboard) return;
     v.commitEdit();
+    if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
     const t = this.host.table();
     if (!t) { this.host.flash(SHEET_REASONS['custom-sort']); return; }
     if (t.data.r2 < t.data.r1) { this.host.flash('There are no rows of data to sort.'); return; }
@@ -868,8 +907,8 @@ export class SheetData {
       // the header row (or, left to right, nothing: Excel's headers are only for top to bottom)
       const R: Range = byCols ? all : { ...all, r1: header.box.checked ? all.r1 + 1 : all.r1 };
       if (byCols ? R.c2 <= R.c1 : R.r2 <= R.r1) return byCols ? 'There is only one column to sort.' : 'There is only one row to sort.';
-      this.host.edit('Sort', (sh) => sh.sort(R, keys, { caseSensitive: caseBox.box.checked, byColumns: byCols }));
-      this.host.flash(`Sorted ${byCols ? `${R.c2 - R.c1 + 1} columns` : `${R.r2 - R.r1 + 1} rows`} by ${keys.length} level${keys.length === 1 ? '' : 's'}.`);
+      if (this.host.edit('Sort', (sh) => sh.sort(R, keys, { caseSensitive: caseBox.box.checked, byColumns: byCols })) === false) return;
+      this.host.flash(`Sorted ${byCols ? `${R.c2 - R.c1 + 1} columns` : rowCount(R.r2 - R.r1 + 1)} by ${keys.length} level${keys.length === 1 ? '' : 's'}.`);
       return undefined;
     });
     open(w, levels[0].key);
@@ -883,6 +922,7 @@ export class SheetData {
     const s = v.sheet;
     if (!s || s.dashboard) return;
     v.commitEdit();
+    if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
     const t = this.host.table();
     const listRange = t ? { ...t.data, r1: t.header ?? t.data.r1 } : null;
     const w = windowOf('Advanced Filter', 'sd-adv', 'Apply Filter');
@@ -934,13 +974,13 @@ export class SheetData {
             return false;
           }
         }
-        this.host.edit('Advanced Filter', (sh) => { got = applyAdvancedFilter(sh, { list: L, criteria: C, unique: unique.box.checked, copyTo: dest }); },
-          dest ? () => ({ r1: dest.row, c1: dest.col, r2: dest.row + got.shown, c2: dest.col + L.c2 - L.c1 }) : undefined);
+        if (this.host.edit('Advanced Filter', (sh) => { got = applyAdvancedFilter(sh, { list: L, criteria: C, unique: unique.box.checked, copyTo: dest }); },
+          dest ? () => ({ r1: dest.row, c1: dest.col, r2: dest.row + got.shown, c2: dest.col + L.c2 - L.c1 }) : undefined) === false) return undefined;
       } catch (e) {
         if (e instanceof WildcardTooLong) return `${e.message}. Use fewer * in the criteria range.`;
         throw e;
       }
-      this.host.flash(copy ? `Copied ${got.shown} of ${got.total} rows.` : `${got.shown} of ${got.total} rows show. Data ▸ Clear shows them all again.`, 6000);
+      this.host.flash(copy ? `Copied ${got.shown} of ${rowCount(got.total)}.` : `${rowsShow(got.shown, got.total)} Data ▸ Clear shows them all again.`, 6000);
       return undefined;
     };
     w.onOk(() => run(''));
@@ -960,11 +1000,11 @@ export class SheetData {
     // (a row in both blocks is counted once)
     const was = [...s.hiddenRows.keys()].filter((r) => (r >= R.r1 && r <= R.r2) || (T !== null && r >= T.r1 && r <= T.r2)).length;
     const conditions = s.filter ? Object.keys(s.filter.conditions).length : 0;
-    this.host.edit('Clear Filter', (sh) => {
+    if (this.host.edit('Clear Filter', (sh) => {
       if (sh.filter) for (const c of Object.keys(sh.filter.conditions)) sh.setCondition(Number(c), null);
       showAllRows(sh, R);
       if (T) showAllRows(sh, T);
-    });
+    }) === false) return;
     this.host.flash(was ? `${was} hidden row${was === 1 ? '' : 's'} show again.` : conditions ? 'The filter is cleared.' : 'No rows are hidden here.');
   }
 
@@ -1006,7 +1046,7 @@ export class SheetData {
     // (a cell out of view above the window freezes from row 1, which may leave no room to scroll)
     if (!v.roomToFreeze(rows, cols, top, left)) { this.host.flash('Freezing here would fill the window with frozen rows and columns. Scroll so the cell is in view, select a cell higher in the window, then Freeze Panes, or use Split.', 8000); return; }
     const place = v.keepPlaceForFreeze(rows, cols);
-    this.host.edit(how === 'off' ? 'Unfreeze Panes' : 'Freeze Panes', (sh) => { sh.setSplit(null); sh.setFrozen(rows, cols, top, left); });
+    if (this.host.edit(how === 'off' ? 'Unfreeze Panes' : 'Freeze Panes', (sh) => { sh.setSplit(null); sh.setFrozen(rows, cols, top, left); }) === false) return;
     place();
     if (how === 'off') { this.host.flash('Panes unfrozen.'); return; }
     const parts = [rows ? (rows - top === 1 ? `row ${top + 1}` : `rows ${top + 1}–${rows}`) : '', cols ? (cols - left === 1 ? `column ${colName(left)}` : `columns ${colName(left)}–${colName(cols - 1)}`) : ''].filter(Boolean);
@@ -1020,6 +1060,7 @@ export class SheetData {
     const s = v.sheet;
     if (!s || s.dashboard) return;
     v.commitEdit();
+    if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
     if (s.split) { v.splitAt(0, 0); return; }
     let { r, c } = v.sel.active;
     // from the top left cell, Excel splits the window in four through its middle

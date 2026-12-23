@@ -26,10 +26,10 @@ import { showContextMenu, type MenuItem } from './context-menu';
 import * as rt from '../richtext';
 import type { ParaStyle, TextRun } from '../model';
 import type { CompiledSi, SiStructureRef, SiTableRef } from '../si/compile-doc';
-import { PT_PER_CM, borderDragRange, borderInsideSpan, borderWidthChange } from '../si/table-format';
+import { borderDragRange, borderInsideSpan, borderWidthChange } from '../si/table-format';
 import { paraStyleAt } from '../document/doc-layout';
 import { blockAt, editableSrc, markedPara, fieldOfSrc, pageToFollow, parseSrc, readingLine, spanAt, type SourceBlock, type SourceSpan } from '../si/source-map';
-import { applyPrintedChange, applyToRaw, customIdOf, customSrc, editKind, locateEdit, isCustomSrc, markupOf, printedOf, shiftSpans, takeOut, type TakenOut } from '../si/preview-edit';
+import { EditLog, applyEdits, applyToRaw, customIdOf, customSrc, editKind, keptCaptionsOf, locateEdit, isCustomSrc, markupOf, printedOf, shiftSpans, type TakenOut } from '../si/preview-edit';
 import { customAnchor, customPiece, customShown, newCustomId, followGone, type CustomText, type PlacedCustom } from '../si/custom-text';
 import { siPreviewPrefs } from './mode-prefs';
 import { pastedLooks } from './si-paste-html';
@@ -37,6 +37,7 @@ import { wordAt, type Place } from '../text/layout';
 import { rulerGeometryOf, type RulerGeometry } from './ruler';
 import { addFormat, blockSrc, clearFormats, clearRaised, linkPieceOn, removeLinks, reanchorFormats, LOOK_KEYS, markupFormat, markupOnly, printedFor, type FormatLook, type ParaLook, type PreviewFormat, type RunFormatLook } from '../si/preview-format';
 import { dragPress } from './drag-press';
+import { inchesShown, lengthUnit } from './length-unit';
 
 /** The SI accent (the bar beside the page chosen, a field's text): the SI color the person chose (View > Mode Colors). */
 function siAccent(): string {
@@ -108,7 +109,7 @@ export interface SiPreviewHost {
 
 /** What is being shown: the whole SI (which can be typed into), or the Spectra section's pages. */
 export interface ShownSi {
-  compiled: Pick<CompiledSi, 'doc' | 'sources' | 'blocks' | 'custom'> & { structures?: SiStructureRef[]; tables?: SiTableRef[] };
+  compiled: Pick<CompiledSi, 'doc' | 'sources' | 'blocks' | 'custom'> & { structures?: SiStructureRef[]; tables?: SiTableRef[]; ownCaptions?: CompiledSi['ownCaptions'] };
   key: string;
   editable: boolean;
   /** Why it can't be typed into (said when someone tries). */
@@ -127,6 +128,8 @@ const ctrlKeyOf = (e: KeyboardEvent): boolean => e.ctrlKey || e.metaKey || e.alt
 
 /** Waiting this long after the last key before a field is written (a burst of typing is one step of Undo). */
 const WRITE_AFTER = 700;
+/** This many edits of a field in different places are written without waiting for a pause. */
+const MAX_STEPS = 40;
 /** Synchronous Scrolling: waiting this long after the person stops scrolling before the page it rests on is followed. */
 const SCROLL_SETTLE = 450;
 /** Where in the window the page being read is taken to be (a third of the way down), and how far either side of it the page chosen still counts as read (hysteresis). */
@@ -151,6 +154,8 @@ export class SiPreview {
   /** Where the stretches are now (moved by what was typed since). */
   private spans: SourceSpan[] = [];
   private blocks: SourceBlock[] = [];
+  /** The figures and tables whose own captions the preview shown printed (CompiledSi.ownCaptions). */
+  private ownCaptions: ReadonlySet<string> | undefined;
   private custom: PlacedCustom[] = [];
   /** Fields and custom text typed into and not written yet. */
   private dirty = new Set<string>();
@@ -214,6 +219,8 @@ export class SiPreview {
 
   constructor(readonly host: HTMLElement, private readonly api: SiPreviewHost) {
     this.view = new DocView(host);
+    // (beside the project: it fits its width, and Synchronous Scrolling follows the wheel)
+    this.view.wheelBySettings = false;
     this.view.overlay = () => this.overlay();
     // the flags and comments, as cards beside the pages (as Word's comments)
     this.comments = new DocComments(host, this.view, {
@@ -384,6 +391,7 @@ export class SiPreview {
     this.base = { text, spans: s.compiled.sources };
     this.spans = s.compiled.sources.map((x) => ({ ...x }));
     this.blocks = s.compiled.blocks;
+    this.ownCaptions = s.compiled.ownCaptions;
     this.custom = s.compiled.custom;
     this.structures = s.compiled.structures ?? [];
     this.tableRefs = new Map((s.compiled.tables ?? []).map((x) => [x.obj, x]));
@@ -392,7 +400,7 @@ export class SiPreview {
     // (a structure picked stays picked while it is still there)
     if (this.pickedStructure && !this.structures.some((x) => x.key === this.pickedStructure)) this.unpickStructure();
     this.written.clear();
-    this.tookOut.clear();
+    this.edits = new EditLog();
     this.hovered = null;
     v.file = this.file;
     v.resize();
@@ -634,23 +642,24 @@ export class SiPreview {
     return src === lit || fieldOfSrc(src) === lit;
   }
 
-  /** A place in the text as its source and how far into that source's printed text. */
-  private placeOf(at: number): { src: string; offset: number } | { at: number } {
+  /** A place in the text as its source and how far into that source's printed text (`starts`: at the start of a stretch, after a label the program writes and not before it). */
+  private placeOf(at: number): { src: string; offset: number; starts?: boolean } | { at: number } {
     const s = spanAt(this.spans, at) ?? this.spans.find((x) => x.end === at) ?? null;
     if (!s || !this.file) return { at };
     const { at: into } = printedOf(this.file.ed.text, this.spans, s.src);
-    return { src: s.src, offset: into(at) };
+    return { src: s.src, offset: into(at), ...(at === s.start ? { starts: true } : {}) };
   }
 
   /** Where a kept place is in the text now. */
-  private whereIs(p: { src: string; offset: number } | { at: number }): number {
+  private whereIs(p: { src: string; offset: number; starts?: boolean } | { at: number }): number {
     if ('at' in p) return Math.min(p.at, this.file?.ed.text.length ?? 0);
     const mine = this.spans.filter((s) => s.src === p.src).sort((a, b) => a.start - b.start);
     let left = p.offset;
     for (let i = 0; i < mine.length; i++) {
       const len = mine[i].end - mine[i].start;
-      if (left <= len) return mine[i].start + left;
-      left -= len + (i < mine.length - 1 && this.file?.ed.text.slice(mine[i].end, mine[i + 1].start).includes('\n') ? 1 : 0);
+      const joined = i < mine.length - 1 && !this.file?.ed.text.slice(mine[i].end, mine[i + 1].start).includes('\n');
+      if (left < len || (left === len && !(p.starts && left > 0 && joined))) return mine[i].start + left;
+      left -= len + (joined ? 0 : 1);
     }
     return mine.length ? mine[mine.length - 1].end : 0;
   }
@@ -732,17 +741,18 @@ export class SiPreview {
     this.allowed = k;
     this.pendingEdit = { start, end, typed };
     if (k.kind === 'field' && !isCustomSrc(k.src)) {
-      const had = this.tookOut.get(k.src);
-      if (typed) this.pendingTook = null;
-      else if (had === null) this.pendingTook = null;
-      else { const { at } = printedOf(before, this.spans, k.src); this.pendingTook = takeOut(had, at(start), at(end)); }
+      // (the field's text before is the one the last edit left, but for the place of what is taken out)
+      const known = typed && start === end ? this.edits.now(k.src) : undefined;
+      if (known !== undefined) this.pendingFrom = { marked: known, took: { start: 0, end: 0 } };
+      else { const { marked, at } = printedOf(before, this.spans, k.src); this.pendingFrom = { marked, took: { start: at(start), end: at(end) } }; }
     }
     return true;
   }
 
-  /** What was deleted from each field since it was last written, when only that was done to it (null: more was). */
-  private tookOut = new Map<string, TakenOut | null>();
-  private pendingTook: TakenOut | null = null;
+  /** The edits made to each field since it was last written. */
+  private edits = new EditLog();
+  /** The text of the field of `pendingEdit` before it, and what of it the edit takes out. */
+  private pendingFrom: { marked: string; took: TakenOut } | null = null;
   private pendingEdit: { start: number; end: number; typed: string } | null = null;
   /** The name of the next write of custom text's step of Undo (Insert Equation), when it isn't typing. */
   private writeLabel: string | null = null;
@@ -762,12 +772,20 @@ export class SiPreview {
         src = customSrc(id);
         this.fresh.set(id, { id, ...customAnchor(this.file!.ed.text, this.spans, this.blocks, start) });
         this.shift(start, end, delta, null);
+        this.edits.other();
         this.spans.push({ start, end: start + typed.length, src });
         this.spans.sort((a, b) => a.start - b.start || a.end - b.end);
       } else if (this.allowed.kind === 'field') {
         src = this.allowed.src;
         this.shift(start, end, delta, src);
-        if (!isCustomSrc(src)) this.tookOut.set(src, this.pendingTook);
+        if (isCustomSrc(src) || !this.pendingFrom) this.edits.other();
+        else {
+          const from = this.pendingFrom;
+          this.edits.add(src, this.pendingEdit, from.marked, printedOf(this.file!.ed.text, this.spans, src).marked, from.took);
+          // (a long run of edits in different places, with no pause: written as it goes)
+          if ((this.edits.of(src)?.steps.length ?? 0) >= MAX_STEPS) void this.writeNow();
+        }
+        this.pendingFrom = null;
       } else return;
       this.dirty.add(src);
       this.editGen++;
@@ -813,11 +831,11 @@ export class SiPreview {
     const owner = this.owner;
     const srcs = [...this.dirty];
     this.dirty.clear();
-    const took = this.tookOut;
-    this.tookOut = new Map();
+    const edits = this.edits;
+    this.edits = new EditLog();
     this.busy = true;
     let wrote = true;
-    try { wrote = await this.writeEach(text, spans, srcs, owner, doc, took); } finally { this.busy = false; }
+    try { wrote = await this.writeEach(text, spans, srcs, owner, doc, edits); } finally { this.busy = false; }
     this.writtenGen = Math.max(this.writtenGen, gen);
     if (this.bumpPending && !this.dirty.size && !this.fresh.size) { this.bumpPending = false; this.writtenGen = this.editGen; }
     // (nothing to write, as a letter typed and taken out again: no compile follows, and the text
@@ -862,7 +880,8 @@ export class SiPreview {
   private failed = false;
 
   /** Whether anything was written (or a write failed). */
-  private async writeEach(text: string, spans: SourceSpan[], srcs: string[], owner: unknown, doc: DocText, took: ReadonlyMap<string, TakenOut | null>): Promise<boolean> {
+  private async writeEach(text: string, spans: SourceSpan[], srcs: string[], owner: unknown, doc: DocText, edits: EditLog): Promise<boolean> {
+    const ownCaptions = this.ownCaptions;
     const customs: { id: string; text: string; math?: string[] }[] = [];
     let failed = false;
     let wrote = false;
@@ -884,8 +903,8 @@ export class SiPreview {
         before = { printed: printedOf(this.base.text, this.base.spans, src).marked, raw: raw ?? '' };
       }
       const now = printedOf(text, spans, src).marked;
-      // (each change on its own: two edits far apart in the field leave what is between them as stored)
-      const next = applyPrintedChange(before.raw, before.printed, now, markupOf(src), took.get(src));
+      // (each edit on its own: two in one write leave what is between them as stored)
+      const next = applyEdits(before.raw, before.printed, now, markupOf(src), edits.of(src), keptCaptionsOf(src, ownCaptions));
       if (next === null) {
         this.api.flash(`That edit affects auto-generated text, so it was not saved to ${this.api.labelOf(src)}. Edit it on the SI page instead.`, 8000);
         failed = true;
@@ -1140,7 +1159,7 @@ export class SiPreview {
     d.guide!.style.top = `${sc.top - host.top}px`;
     d.guide!.style.height = `${sc.height}px`;
     const w = d.xs[d.k] - d.xs[d.k - 1] + borderWidthChange(d.x - d.left - d.xs[d.k], d.k, d.xs, d.textW, d.centered);
-    d.tip!.textContent = `${(w / PT_PER_CM).toFixed(2)} cm`;
+    d.tip!.textContent = `${Number(inchesShown(w / 72)).toFixed(2)} ${lengthUnit()}`;
     d.tip!.style.left = `${Math.round(x + 6)}px`;
     d.tip!.style.top = `${Math.round(e.clientY - host.top - 24)}px`;
   }
@@ -1707,7 +1726,7 @@ export class SiPreview {
     // (the places were found in the text shown: it must still be the stored text)
     if (this.dirty.size || this.fresh.size || this.shownGen < this.editGen) { this.api.flash('The Live Preview is still updating. Try again in a moment.'); return 0; }
     const f = this.file;
-    const owner = this.owner, text = f.ed.text;
+    const owner = this.owner, text = f.ed.text, ownCaptions = this.ownCaptions;
     const gen0 = this.editGen;
     const spansNow = this.spans.map((x) => ({ ...x }));
     const printedCache = new Map<string, ReturnType<typeof printedOf>>();
@@ -1737,11 +1756,13 @@ export class SiPreview {
       let printed = printedOfSrc(src).printed, out = raw;
       // (from the last place back, each against the printed text as it is by then)
       for (const [pa, pb, w] of [...places].sort((x, y) => y[0] - x[0])) {
-        const next = applyToRaw(out, printed, pa, pb, w, markupOf(src));
+        // (a place that already reads so is left as it is, its formatting too; a step of Undo is made only for a field that changed)
+        if (printed.slice(pa, pb) === w) { done++; continue; }
+        const next = applyToRaw(out, printed, pa, pb, w, markupOf(src), false, keptCaptionsOf(src, ownCaptions));
         if (next === null) { left++; continue; }
         out = next;
-        printed = printed.slice(0, pa) + w + printed.slice(pb);
         done++;
+        printed = printed.slice(0, pa) + w + printed.slice(pb);
       }
       if (out !== raw) { fields.push({ src, text: out, from: raw }); changedPrinted.push([src, printedOfSrc(src).printed, printed]); }
     }
@@ -1765,6 +1786,10 @@ export class SiPreview {
     }
     const placesSaid = (n: number) => (n === 1 ? 'one place' : `${n} places`);
     const why = 'in a general procedure, typed in the Live Preview, or written by Chemweave (an ID, a heading)';
+    if (done && !fields.length) {
+      this.api.flash(`Nothing replaced: the text already reads so.${left ? ` ${left === 1 ? 'One place was' : `${left} places were`} left: ${why}.` : ''}${also && ` ${also}`}`, left || also ? 9000 : 4000);
+      return 0;
+    }
     if (!done && left) this.api.flash(`Nothing replaced: ${left === 1 ? 'the place is' : 'the places are'} ${why}. Change ${left === 1 ? 'it' : 'them'} where ${left === 1 ? 'it comes' : 'they come'} from.${also && ` ${also}`}`, 9000);
     else if (left) this.api.flash(`Replaced ${placesSaid(done)}. ${left === 1 ? 'One place was' : `${left} places were`} left: ${why}.${also && ` ${also}`}`, 9000);
     else if (done > 1) this.api.flash(`Replaced ${placesSaid(done)}. Ctrl+Z restores them.`, 4000);
@@ -1985,7 +2010,7 @@ export class SiPreview {
     if (this.dirty.size || this.fresh.size) await this.writeNow();
     const f = this.file;
     if (!f) return false;
-    const owner = this.owner;
+    const owner = this.owner, ownCaptions = this.ownCaptions;
     const text = f.ed.text;
     const gen0 = this.editGen;
     // (the text's sources as they are now: a compile shown while the fields are read below doesn't move them)
@@ -2057,7 +2082,7 @@ export class SiPreview {
         if (!stored.has(src)) { const raw = await this.api.read(src, owner); stored.set(src, raw === null ? null : { from: raw, now: raw }); }
         const st = stored.get(src);
         if (!st) { sideFile(src, printed, a, b); continue; }
-        const got = markupFormat(st.now, printed, a, b, look === 'clear' ? 'clear' : look);
+        const got = markupFormat(st.now, printed, a, b, look === 'clear' ? 'clear' : look, keptCaptionsOf(src, ownCaptions));
         if (got.raw !== null) st.now = got.raw;
         if (got.raw === null || look === 'clear' || offKeys.length) {
           // (taking a look off, and Clear All Formatting, also cover what the program put on: a title's bold, the 1 of ¹H)

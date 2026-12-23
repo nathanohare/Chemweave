@@ -18,7 +18,7 @@ import { copyPinned, type PinnedComment } from '../document/comments';
 import { scaleFigure } from '../design/figure-scale';
 import { scaleTableGeometry } from '../table';
 import { Doc, sameData, Arrow, Caption, Placeholder, TextBase, TextRun, ParaStyle, Contents, Shape, CellMargins, TableCell, TableData, applyBase, isWedge, inBoxDy, putInBox, type BoxText } from '../model';
-import { DocStyle, ACS_1996, scaleOwnLabels, scaleOwnWidths } from '../style';
+import { ANSWERS_STEP, DocStyle, keepAnswers, type PasteAnswers, ACS_1996, scaleOwnLabels, scaleOwnWidths } from '../style';
 import { applyStyle, type RestyleHow } from '../drawing-styles';
 import { freshGroups } from '../editor/groups';
 import { shapeOrder } from '../objects';
@@ -38,6 +38,7 @@ import type { ShowSetup, CustomShow } from './show-setup';
 import { deckFormat, refLook, fitEntries, lineGap, mergeReferences, refArea, slideCiteNumbers, slideRefBlock, type DeckRefs, type LaidLine, type Measure, type RefBlock, type RefListSpec, type RefLook, type SlideRefs, type SlideZotero } from './slide-refs';
 import { citeSuper, citeText, findDuplicate, type Reference } from '../document/references';
 import { MASTER_PAGE, masterPageDoc, layoutPageDoc, masterBase, masterBoxes, readMasterPage, readLayoutPage, withLayout, captionLook, pagePlaceholders } from './master-view';
+import { apart } from '../sheet/chart-box';
 
 /**
  * Settings of the deck as a whole that aren't part of its look: how the slide show runs (Set Up
@@ -50,9 +51,17 @@ export interface DeckSettings {
   print?: DeckPrint;
   /** The drawing guides and grid (View > Guides, Grid and Guides). */
   view?: SlideView;
+  /** The number the first slide has, when it isn't 1 (PowerPoint's Slide Size ▸ Number slides from; p:presentation firstSlideNum). */
+  firstNumber?: number;
   /** The presentation's references, their citation style and how the slide lines look (see slide-refs.ts). */
   refs?: DeckRefs;
 }
+
+/** The number the first slide has: DeckSettings.firstNumber, 1 for none or one PowerPoint doesn't take (it takes 0 to 9999). */
+export const firstSlideNumber = (s: DeckSettings | undefined): number => {
+  const n = s?.firstNumber;
+  return typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 9999 ? n : 1;
+};
 
 export const copySettings = (s: DeckSettings): DeckSettings => structuredClone(s);
 
@@ -70,10 +79,12 @@ export const SLIDE_SIZE_TYPES = ['35mm', 'A3', 'A4', 'B4ISO', 'B4JIS', 'B5ISO', 
 export const WIDE: SlideSize = { w: 960, h: 540 };
 export const STANDARD: SlideSize = { w: 720, h: 540 };
 
-export function sizeName(s: SlideSize): string {
+/** A slide size by name, or its width and height in the unit lengths are shown in. */
+export function sizeName(s: SlideSize, unit: 'in' | 'cm' = 'in'): string {
   if (s.w === WIDE.w && s.h === WIDE.h) return 'Widescreen (16:9)';
   if (s.w === STANDARD.w && s.h === STANDARD.h) return 'Standard (4:3)';
-  return `${+(s.w / 72).toFixed(2)} × ${+(s.h / 72).toFixed(2)} in`;
+  const side = (points: number) => +((points / 72) * (unit === 'cm' ? 2.54 : 1)).toFixed(2);
+  return `${side(s.w)} × ${side(s.h)} ${unit}`;
 }
 
 /** Design mode's page sizes, in points (1 in = 72 pt). */
@@ -517,7 +528,7 @@ export function masterGraphics(size: SlideSize, m: Master, layout: LayoutId, z: 
  * deck/slide-view.ts drawScreen draws them: its artwork from PowerPoint, the things put on the
  * master and the layout in Slide Master view, and its bands and corners. For the accessibility
  * check, which needs to know what is behind text. None on a canvas slide, where they stay on the
- * screen while the canvas moves.
+ * screen while the canvas moves (screenFills).
  */
 export function pageFills(p: { size: SlideSize; master: Master; layout: LayoutId; hideGraphics?: boolean; ownItems?: boolean; view?: Rect }): Shape[] {
   if (p.hideGraphics || p.view) return [];
@@ -535,6 +546,16 @@ export function pageFills(p: { size: SlideSize; master: Master; layout: LayoutId
   out.push(...masterGraphics(p.size, p.master, p.layout, 0).map((s) => ({ ...s, id: 0 }) as Shape));
   // (a picture's colors aren't known: its shape's own color, under it, never shows)
   return out.filter((s) => s.filled && !s.hidden && !s.picFill);
+}
+
+/** The filled shapes a canvas slide's template keeps on the screen at a keyframe, in slide points: `view` is the part of the canvas shown there, `k` canvas points to a slide point. */
+export interface ScreenFills { view: Rect; k: number; fills: Shape[] }
+
+/** What a canvas slide's template shows behind its things at one of its keyframes (its page there, Deck.page); null where nothing is. */
+export function screenFills(p: Parameters<typeof pageFills>[0]): ScreenFills | null {
+  if (!p.view) return null;
+  const fills = pageFills({ ...p, view: undefined });
+  return fills.length ? { view: p.view, k: (p.view.x2 - p.view.x1) / p.size.w, fills } : null;
 }
 
 /** ACS Document 1996 at twice the size: structures that read well on a projector. */
@@ -1450,6 +1471,9 @@ function dropItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void 
   }
 }
 
+/** A drawing style picked, and how the drawings already there take it. */
+interface StyleStep { style: DocStyle; how: RestyleHow }
+
 /** The master with the structures and text drawn on it and on its layouts restyled as those on the slides are (applyStyle): from the style `was` to its own. */
 function restyleItems(m: Master, was: DocStyle, how: RestyleHow): Master {
   return editItems(m, was, (t) => applyStyle(t, m.drawing, how));
@@ -1551,7 +1575,8 @@ function followLayout(d: Doc, size: SlideSize, was: { master: Master; layout: La
   }
 }
 
-const sameStyle = (a: DocStyle, b: DocStyle) => JSON.stringify({ ...a, name: '' }) === JSON.stringify({ ...b, name: '' });
+// (the file's paste answers are no look: a change of them redraws nothing)
+const sameStyle = (a: DocStyle, b: DocStyle) => JSON.stringify({ ...a, name: '', pasteAnswers: undefined }) === JSON.stringify({ ...b, name: '', pasteAnswers: undefined });
 
 /**
  * Slide Master view while it is open: the deck's own slides, place and history put aside, and
@@ -1574,6 +1599,8 @@ interface MasterView {
   own: Map<Slide, Partial<Record<Placeholder, PlaceholderFmt>>>;
   /** The deck's settings (guides and grid) as the view opened. */
   settings: DeckSettings;
+  /** The drawing styles picked in the view, in turn, each with how the drawings already there take it: the slides get them once it closes. */
+  styles?: StyleStep[];
 }
 
 type HistoryEntry =
@@ -1592,6 +1619,12 @@ function textChange(was: TextRun[] | undefined, now: TextRun[] | undefined): { w
 const copyAnims = (anims: Anim[]): Anim[] => copyMotion({ anims }).anims ?? [];
 
 let deckUids = 0;
+
+/** Of the slides a command was used on, those it `changed`, as a step of the history names them (one, or several): Undo goes to one of them. */
+function changedOf(slides: Slide[], changed: (k: number) => boolean): [Slide | undefined, Slide[] | undefined] {
+  const list = slides.filter((_, k) => changed(k));
+  return list.length > 1 ? [undefined, list] : [list[0], undefined];
+}
 
 export class Deck {
   /** A number of its own, so slides copied out of it tell which deck they came from. */
@@ -1645,14 +1678,15 @@ export class Deck {
    * canvas slide, `view` is the part of the canvas keyframe `key` shows (the first by default),
    * with the canvas (for its background) and the keyframe's title.
    */
-  page(i = this.index, key = 0): { size: SlideSize; master: Master; layout: LayoutId; index: number; own?: Background; hideGraphics?: boolean; hf?: SlideHF; view?: Rect; canvas?: CanvasData; title?: string; refs?: RefBlock; ownItems?: boolean } {
+  page(i = this.index, key = 0): { size: SlideSize; master: Master; layout: LayoutId; index: number; firstNumber?: number; own?: Background; hideGraphics?: boolean; hf?: SlideHF; view?: Rect; canvas?: CanvasData; title?: string; refs?: RefBlock; ownItems?: boolean } {
     const s = this.slides[i];
     // Slide Master view: the master's or a layout's page, without its own items (they are on the page to edit)
     if (this.view) return { size: this.size, master: s?.layout === MASTER_PAGE ? this.view.shown.master : this.view.shown.layout, layout: s?.layout ?? MASTER_PAGE, index: i };
     const k = s?.canvas?.keys[Math.max(0, Math.min(s.canvas.keys.length - 1, key))];
     const refs = slideRefBlock(this.settings.refs, this.slides, i);
+    const first = firstSlideNumber(this.settings);
     return {
-      size: this.size, master: this.master, layout: s?.layout ?? 'blank', index: i, own: s?.background, hideGraphics: s?.hideGraphics, hf: s?.hf, ...(refs ? { refs } : {}), ...(s?.ownItems ? { ownItems: true } : {}),
+      size: this.size, master: this.master, layout: s?.layout ?? 'blank', index: i, ...(first !== 1 ? { firstNumber: first } : {}), own: s?.background, hideGraphics: s?.hideGraphics, hf: s?.hf, ...(refs ? { refs } : {}), ...(s?.ownItems ? { ownItems: true } : {}),
       ...(k ? { view: keyRect(k, this.size), canvas: s.canvas, ...(k.title ? { title: k.title } : {}) } : {}),
     };
   }
@@ -1878,11 +1912,14 @@ export class Deck {
     const made = this.undoList.slice(start);
     if (made.length < 2 || made.some((e) => e.kind !== 'deck')) return;
     const steps = made as Extract<HistoryEntry, { kind: 'deck' }>[];
+    // (every slide the steps changed, when each says which: Undo goes to one of them)
+    const several = steps.every((e) => e.slide || e.slides) ? [...new Set(steps.flatMap((e) => e.slides ?? [e.slide!]))] : undefined;
     this.undoList.splice(start, made.length, {
       kind: 'deck', label,
       undo: () => { for (let k = steps.length - 1; k >= 0; k--) steps[k].undo(); },
       redo: () => { for (const e of steps) e.redo(); },
-      slide: steps[steps.length - 1].slide,
+      slide: several?.length === 1 ? several[0] : undefined,
+      slides: several && several.length > 1 ? several : undefined,
     });
     this.edits -= made.length - 1;
   }
@@ -1902,11 +1939,14 @@ export class Deck {
     if (deck.length !== parts.length) return;
     this.undoList.length = length;
     const slides = new Set(deck.map((e) => e.slide));
+    // (the slides they changed, when each says which: Undo goes to one of them)
+    const several = deck.every((e) => e.slide || e.slides) ? [...new Set(deck.flatMap((e) => e.slides ?? [e.slide!]))] : undefined;
     this.undoList.push({
       kind: 'deck', label,
       undo: () => { for (const e of [...deck].reverse()) e.undo(); },
       redo: () => { for (const e of deck) e.redo(); },
       slide: slides.size === 1 ? deck[0].slide : undefined,
+      slides: slides.size === 1 && deck[0].slide ? undefined : several,
     });
   }
 
@@ -2249,7 +2289,10 @@ export class Deck {
   duplicate(indices: number[] = [this.index]): void {
     const sorted = [...new Set(indices)].filter((i) => i >= 0 && i < this.slides.length).sort((a, b) => a - b);
     if (!sorted.length) return;
-    const copies = sorted.map((i) => this.makeSlide(this.slides[i].layout, this.docOf(i).contents(), this.slides[i].notes, this.slides[i]));
+    const copies = sorted.map((i) => {
+      const c = this.docOf(i).contents();
+      return this.makeSlide(this.slides[i].layout, { ...c, shapes: c.shapes.map((s) => (s.chart ? { ...s, chart: apart(s.chart) } : s)) }, this.slides[i].notes, this.slides[i]);
+    });
     this.insert(sorted[sorted.length - 1] + 1, copies, sorted.length > 1 ? 'Duplicate Slides' : 'Duplicate Slide');
   }
 
@@ -2586,9 +2629,10 @@ export class Deck {
    * A new master with its layouts (Close Master View): slides whose layout changed (its boxes,
    * its look, its title slide colors) or was deleted have their placeholders put in its places
    * and given its look where they had the old one; slides whose layout was deleted get Title and
-   * Content. A new drawing style redraws the structures on every slide. One undo step.
+   * Content. A new drawing style redraws the structures on every slide, or goes to them as `styles` says
+   * (the styles picked in the view, in turn). One undo step.
    */
-  applyMaster(next: Master, label = 'Edit Slide Master'): void {
+  applyMaster(next: Master, label = 'Edit Slide Master', styles: readonly StyleStep[] = []): void {
     const before = this.master;
     // built-in layouts left as they come are not kept as edits (however their fields were set in
     // order: one read back from Slide Master view's page is the same layout)
@@ -2596,16 +2640,18 @@ export class Deck {
     const after: Master = { ...next, layouts: own };
     if (!own.length) delete after.layouts;
     // (nor is the order a file's layouts were read in)
-    if (sameData({ ...before, layouts: deckLayouts(before) }, { ...after, layouts: deckLayouts(after) })) return;
+    if (!styles.length && sameData({ ...before, layouts: deckLayouts(before) }, { ...after, layouts: deckLayouts(after) })) return;
     const slides = this.slides.slice();
     const laysBefore = slides.map((s) => s.layout);
     const laysAfter = slides.map((s) => (hasLayout(after, s.layout) ? s.layout : 'title-content'));
     const look = (m: Master, l: LayoutId) => JSON.stringify([layoutDef(m, l).boxes, titleLook(m, l), titleOnBand(m), (['title', 'subtitle', 'body'] as const).map((ph) => phFmt(m, l, ph))]);
-    const restyle = !sameStyle(before.drawing, after.drawing);
+    const steps = styles.slice();
+    if (!sameStyle(steps[steps.length - 1]?.style ?? before.drawing, after.drawing)) steps.push({ style: after.drawing, how: 'restyle' });
+    const restyle = steps.length > 0;
     // layout items: unlocked deck-wide, every slide has its own copies (locked again, the copies go)
     const ownBefore = slides.map((s) => !!s.ownItems);
     const ownAfter = slides.map((_, i) => (after.itemsUnlocked ? ownBefore[i] || hasItems(after, laysAfter[i]) : before.itemsUnlocked ? false : ownBefore[i]));
-    const itemsBefore = restyle ? restyleItems({ ...before, drawing: after.drawing }, before.drawing, 'restyle') : before;
+    const itemsBefore = steps.reduce((m, st) => restyleItems({ ...m, drawing: { ...st.style } }, m.drawing, st.how), before);
     const refit = slides.map((_, i) => laysBefore[i] !== laysAfter[i] || look(before, laysBefore[i]) !== look(after, laysAfter[i]));
     const changed = slides.map((_, i) => i).filter((i) => restyle || refit[i] || ownBefore[i] !== ownAfter[i]);
     const use = (m: Master, lays: LayoutId[], own: boolean[]) => {
@@ -2618,7 +2664,9 @@ export class Deck {
       for (const i of changed) {
         const d = this.docOf(i);
         d.bulk(() => {
-          if (restyle) applyStyle(d, after.drawing, 'restyle');
+          // (from the style the slide was drawn in, which `use` has already put the new one in place of)
+          if (restyle) d.style = { ...before.drawing };
+          for (const st of steps) applyStyle(d, st.style, st.how);
           if (refit[i] && laysBefore[i] === laysAfter[i]) this.followMaster(d, slides[i].layout, after, before);
           else if (refit[i]) this.fitPlaceholders(d, slides[i].layout, after, { master: before, layout: laysBefore[i] });
           if (ownAfter[i] && !ownBefore[i]) copyItems(d, after, laysAfter[i]);
@@ -2663,8 +2711,8 @@ export class Deck {
   }
 
   /** Change the master (fonts, colours, background, logo, numbers, drawing style). */
-  setMaster(m: Master): void {
-    const before = this.master;
+  setMaster(master: Master): void {
+    const before = this.master, m = { ...master, drawing: keepAnswers(master.drawing, before.drawing) };
     const restyle = !sameStyle(before.drawing, m.drawing);
     if (this.view && !restyle) {
       // Slide Master view: the master's settings beside its pages (fonts and the rest of the text's look are on its page)
@@ -2702,27 +2750,43 @@ export class Deck {
       this.restyleAll();
     };
     const all = this.slides.map((_, i) => i);
+    const styles = this.styleHold({ style: m.drawing, how: 'restyle' });
     this.contentEdit('Change Slide Master', all, () => {
       for (const i of all) {
         const d = this.docOf(i);
         d.bulk(() => applyStyle(d, m.drawing, 'restyle'));
       }
       use(after);
-    }, () => use(before), () => use(after));
+      styles.put();
+    }, () => { use(before); styles.back(); }, () => { use(after); styles.put(); });
+  }
+
+  /** In Slide Master view, a drawing style picked there put with those the deck's own slides get once it closes, and taken back (undo). */
+  private styleHold(step: StyleStep): { put: () => void; back: () => void } {
+    const v = this.view, before = v?.styles, after = [...(before ?? []), { style: { ...step.style }, how: step.how }];
+    return { put: () => { if (v) v.styles = after; }, back: () => { if (v) v.styles = before; } };
+  }
+
+  /** Whether any slide has a structure on it (in Slide Master view, a slide of the deck's own or a page of the view). */
+  hasStructures(): boolean {
+    return this.slides.some((_, i) => this.docOf(i).atoms.size > 0) || !!this.view?.real.slides.some((s) => s.doc.atoms.size > 0);
   }
 
   /**
    * Draw structures on every slide in another style (File > Drawing Style). 'restyle' redraws
    * what is there in it; 'new-only' keeps what is there looking as it does. One undo step.
    */
-  setDrawingStyle(next: DocStyle, how: RestyleHow): void {
-    const before = this.master;
+  setDrawingStyle(picked: DocStyle, how: RestyleHow): void {
+    const before = this.master, next = keepAnswers(picked, before.drawing);
     // (the structures on the master and its layouts too; in Slide Master view those are on the pages)
     const after = this.view ? { ...before, drawing: { ...next } } : restyleItems({ ...before, drawing: { ...next } }, before.drawing, how);
     const use = (m: Master) => {
       this.master = m;
       this.restyleAll();
     };
+    // (in Slide Master view the slides here are its pages: the deck's own get the style when it closes)
+    // (the style they are in already, picked first: nothing to give them)
+    const styles = this.view && !this.view.styles && sameStyle(next, before.drawing) ? { put: () => {}, back: () => {} } : this.styleHold({ style: next, how });
     const all = this.slides.map((_, i) => i);
     this.contentEdit('Change Drawing Style', all, () => {
       for (const i of all) {
@@ -2730,13 +2794,23 @@ export class Deck {
         d.bulk(() => applyStyle(d, next, how));
       }
       use(after);
-    }, () => use(before), () => use(after));
+      styles.put();
+    }, () => { use(before); styles.back(); }, () => { use(after); styles.put(); });
+  }
+
+  /** The deck's own answers when a structure is pasted (Settings, or "don't ask again" in the window that asks), as one step. */
+  setPasteAnswers(own: PasteAnswers | undefined): void {
+    const put = (drawing: DocStyle) => { this.master = { ...this.master, drawing }; };
+    const before = this.master.drawing, after = keepAnswers(before, { ...before, pasteAnswers: own });
+    put(after);
+    this.record(ANSWERS_STEP, () => put(before), () => put(after));
   }
 
   /** Start a new deck with this master (your template for new decks). Not undoable. */
   useMaster(m: Master): void {
     const band = titleOnBand(this.master) !== titleOnBand(m);
-    this.master = m;
+    // (the template's own paste answers are that file's, not this one's)
+    this.master = { ...m, drawing: keepAnswers(m.drawing, this.master.drawing) };
     this.restyleAll();
     if (band) this.slides.forEach((s, i) => { if (!s.canvas) this.titlesOnBand(this.docOf(i), s.layout, m); });
   }
@@ -2852,7 +2926,7 @@ export class Deck {
       this.onSwitch();
     };
     put(after);
-    this.record(bg ? 'Format Background' : 'Reset Background', () => put(before), () => put(after), slides.length === 1 ? slides[0] : undefined);
+    this.record(bg ? 'Format Background' : 'Reset Background', () => put(before), () => put(after), ...changedOf(slides, (k) => !(sameBackground(before[k].background, after[k].background) && !!before[k].hideGraphics === !!after[k].hideGraphics)));
   }
 
   /**
@@ -2901,7 +2975,7 @@ export class Deck {
       this.onChange();
     };
     put(hidden);
-    this.record(hidden ? 'Hide Slide' : 'Show Slide', () => put(!hidden), () => put(hidden), slides.length === 1 ? slides[0] : undefined);
+    this.record(hidden ? 'Hide Slide' : 'Show Slide', () => put(!hidden), () => put(hidden), slides.length === 1 ? slides[0] : undefined, slides.length > 1 ? slides : undefined);
   }
 
   /** The next slide the show plays after slide i (hidden slides are skipped), or -1 at the end. */
@@ -3197,7 +3271,7 @@ export class Deck {
       this.onSwitch();
     };
     put(master, after);
-    this.record(picked ? 'Header and Footer' : 'Header and Footer on Every Slide', () => put(beforeMaster, before), () => put(master, after));
+    this.record(picked ? 'Header and Footer' : 'Header and Footer on Every Slide', () => put(beforeMaster, before), () => put(master, after), undefined, picked?.size ? [...picked] : undefined);
   }
 
   /** Change the deck's own settings (Set Up Show, custom shows). One undo step. */
@@ -3242,7 +3316,7 @@ export class Deck {
     const after = slides.map(() => (t && (t.kind !== 'none' || t.advanceAfter !== undefined) ? { ...t } : undefined));
     if (JSON.stringify(before) === JSON.stringify(after)) return;
     put(after);
-    this.record(label, () => put(before), () => put(after), slides.length === 1 ? slides[0] : undefined);
+    this.record(label, () => put(before), () => put(after), ...changedOf(slides, (k) => JSON.stringify(before[k]) !== JSON.stringify(after[k])));
   }
 
   /**
@@ -3262,7 +3336,7 @@ export class Deck {
       this.onMotion();
     };
     put(after);
-    this.record(label, () => put(before), () => put(after), slides.length === 1 ? slides[0] : undefined);
+    this.record(label, () => put(before), () => put(after), ...changedOf(slides, (k) => JSON.stringify(before[k]) !== JSON.stringify(after[k])));
   }
 
   /** Take the rehearsed times off these slides (Slide Show > Clear > Timings): they go on with a click again. One undo step. */
@@ -3276,7 +3350,7 @@ export class Deck {
       this.onMotion();
     };
     put(after);
-    this.record(label, () => put(before), () => put(after), slides.length === 1 ? slides[0] : undefined);
+    this.record(label, () => put(before), () => put(after), ...changedOf(slides, (k) => JSON.stringify(before[k]) !== JSON.stringify(after[k])));
     return true;
   }
 
@@ -3370,7 +3444,7 @@ export class Deck {
       this.onSwitch();
     };
     put(after, afterRefs);
-    this.record(label, () => put(before, beforeRefs), () => put(after, afterRefs), picked.size === 1 && !deckLook ? [...picked][0] : undefined);
+    this.record(label, () => put(before, beforeRefs), () => put(after, afterRefs), picked.size === 1 && !deckLook ? [...picked][0] : undefined, picked.size > 1 && !deckLook ? [...picked] : undefined);
   }
 
   /**
@@ -3492,6 +3566,24 @@ export class Deck {
   }
 
   /**
+   * Another citation style, with details of its own changed (`options`). The References slide's list as
+   * Zotero wrote it is in the style it had, so it goes, as in a document, but not when nothing in the style
+   * changes. One undo step.
+   */
+  setCiteStyle(style: string, options?: DeckRefs['options']): void {
+    const { options: _o, ...cur } = this.settings.refs ?? { list: [] };
+    void _o;
+    const next: DeckRefs = { ...cur, style, ...(options && Object.keys(options).length ? { options } : {}) };
+    const listed = JSON.stringify(deckFormat(next)) === JSON.stringify(deckFormat(this.settings.refs)) ? [] : this.slides.filter((s) => s.refList?.zotero?.entries);
+    if (!listed.length) { this.setRefs(next, 'Citation Style'); return; }
+    this.setRefState(next, new Map(listed.map((s) => {
+      const { entries: _e, for: _f, ...zotero } = s.refList!.zotero!;
+      void _e; void _f;
+      return [s.id, { refs: s.refs, refLook: s.refLook, refList: { ...s.refList!, zotero }, zotero: s.zotero }];
+    })), 'Citation Style');
+  }
+
+  /**
    * Unlock Layout Items on these slides (on: copies of the master's and layout's items become the
    * slides' own, to move, change or delete), or lock them again (off: the copies still where the
    * layout has them go, and the layout's show again). One undo step.
@@ -3601,7 +3693,7 @@ export class Deck {
     this.master = v.real.master;
     if (was) this.attach();
     const from = this.undoList.length;
-    this.applyMaster(next, 'Slide Master');
+    this.applyMaster(next, 'Slide Master', v.styles);
     // (guides and grid settings changed in the view stay: their steps went with the view's history, so they are part of this one)
     if (!sameData(v.settings, this.settings)) {
       const before = v.settings, after = copySettings(this.settings);
@@ -3646,7 +3738,7 @@ export class Deck {
    */
   asSaved<T>(fn: () => T): T {
     if (!this.view) return fn();
-    const next = this.master;
+    const next = this.master, styles = this.view.styles;
     return this.outOfView(() => {
       const keep = { edits: this.edits, onChange: this.onChange, onSwitch: this.onSwitch };
       // (outOfView puts the view's histories back: fresh ones here, so the view's redo steps are kept)
@@ -3655,7 +3747,7 @@ export class Deck {
       this.onChange = () => {};
       this.onSwitch = () => {};
       try {
-        this.applyMaster(next);
+        this.applyMaster(next, undefined, styles);
         const step = this.undoList.pop();
         try {
           return fn();

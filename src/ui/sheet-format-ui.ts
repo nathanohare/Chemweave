@@ -7,25 +7,26 @@ import { addInfo } from './info-tip';
 import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import { ask, Field } from './ask';
-import type { Cell, Sheet } from '../sheet/workbook';
+import type { Cell, CellStyle, Sheet } from '../sheet/workbook';
 import { calculatedAt, cellHoldsContent } from '../sheet/cell-holds';
 import { criteriaNumber } from '../sheet/fn-criteria';
 import { readTyped } from '../sheet/values';
 import { pickedCells } from './picked-cells';
 import { tableNames } from '../sheet/query-sheet';
-import { Range, parseRange, rangeName, cellName, rangesOverlap, keyOf, rowOf, colOf, inRange, MAX_ROWS, MAX_COLS, SHIFT_OFF_SHEET } from '../sheet/refs';
+import { Range, typedRange, rangeName, cellName, rangesOverlap, rangeMinus, keyOf, rowOf, colOf, inRange, MAX_ROWS, MAX_COLS, SHIFT_OFF_SHEET } from '../sheet/refs';
 import {
   CondFormat, CfRule, CfLook, CfOp, CfValue, IconSetName, newCondFormat, scaleRule, describeRule,
   PRESET_LOOKS, PRESET_SCALES, PRESET_BARS, ICON_SETS, rulesAt, mixColour, ruleHome,
 } from '../sheet/conditional';
 import { CONDITIONAL, ruleOutside } from '../sheet/rule-moves';
+import { textInput } from '../io/xlsx';
 import { TABLE_STYLES, TableDef, newTable, tableCellLook, tableColumnNames, DEFAULT_TABLE_STYLE, tableStyleInfo } from '../sheet/table-styles';
 import { safeColor } from '../render/css-string';
 
 export interface FormatHost {
   readonly view: SheetView;
   /** One undoable change to the sheet showing. */
-  edit(label: string, fn: (s: Sheet) => void): void;
+  edit(label: string, fn: (s: Sheet) => void): boolean | void;
   flash(msg: string, ms?: number): void;
 }
 
@@ -77,7 +78,7 @@ export function parseRanges(text: string): Range[] | null {
   if (!parts.length) return null;
   const out: Range[] = [];
   for (const p of parts) {
-    const r = parseRange(p);
+    const r = typedRange(p);
     if (!r) return null;
     out.push(r);
   }
@@ -236,22 +237,24 @@ export class SheetFormatting {
         const rule = !on || g.look === 'custom' || (g.a ?? '') === '' ? null : ruleOf(g, PRESET_LOOKS[Number(g.look)].look, on);
         this.tryOut(rule && this.problem(rule) ? null : rule, on);
       },
+      check: (g) => { const on = parseRanges(g.range); return on ? this.problem(ruleOf(g, {}, on)) : NOT_A_RANGE; },
     });
     this.tryOut(null);
     if (!got) return;
     const ranges = parseRanges(got.range);
     if (!ranges) { this.host.flash(NOT_A_RANGE); return; }
-    const bad = this.problem(ruleOf(got, {}, ranges));
-    if (bad) { this.host.flash(bad, 6000); return; }
     const l = await this.pickLook(got);
     if (!l) return;
     this.add(ruleOf(got, l, ranges), 'Highlight Cells', ranges);
   }
 
-  /** What is wrong with a rule's formula, when it can't be read. */
-  private problem(rule: CfRule): string | null {
-    const p = rule.kind === 'formula' ? this.sheet.wb.formulaProblem(rule.formula) : null;
-    return p === null ? null : `The rule wasn't made: its formula can't be read (${p}).`;
+  /** What is wrong with a rule's formula: it can't be read, or names something the workbook hasn't got (`was`: the rule being changed, whose own formula may, as one from a file can). */
+  private problem(rule: CfRule, was?: CfRule): string | null {
+    if (rule.kind !== 'formula') return null;
+    const s = this.sheet, p = s.wb.formulaProblem(rule.formula);
+    if (p !== null) return `The formula can't be read: ${p}`;
+    const unknown = was?.kind === 'formula' && was.formula === rule.formula ? null : s.wb.formulaUnknown(rule.formula, s);
+    return unknown && `The formula can't be calculated: ${unknown}.`;
   }
 
   private async topBottom(bottom: boolean, percent: boolean): Promise<void> {
@@ -323,8 +326,12 @@ export class SheetFormatting {
       { name: 'color', label: 'Text color', type: 'color', value: l?.color ?? '#9c0006' },
       { name: 'nocolor', label: 'No text color', type: 'checkbox', value: String(!!l && !l.color) },
       ...fontFields(l),
+      ...(l?.fileLook || l?.fileFill ? [{ name: 'more', label: 'Keep other formatting from the Excel file', type: 'checkbox' as const, value: 'true' }] : []),
     ];
-    const lookOf = (g: Record<string, string>): CfLook => ({ ...(g.nofill === 'true' ? {} : { fill: g.fill }), ...(g.nocolor === 'true' ? {} : { color: g.color }), ...fontLook(g) });
+    // (what an Excel file's look sets besides these stays with the rule, unless it is taken off)
+    const { fileLook, fileFill } = (start && 'look' in start ? start.look : {}) as CfLook;
+    const fillOf = (g: Record<string, string>) => (g.nofill === 'true' ? undefined : g.fill);
+    const lookOf = (g: Record<string, string>): CfLook => ({ ...(g.more !== 'false' ? { ...(fileLook ? { fileLook } : {}), ...(fileFill && fileFill.fill === fillOf(g) ? { fileFill } : {}) } : {}), ...(g.nofill === 'true' ? {} : { fill: g.fill }), ...(g.nocolor === 'true' ? {} : { color: g.color }), ...fontLook(g) });
     const opOptions = [
       { value: 'gt', label: 'greater than' }, { value: 'ge', label: 'greater than or equal to' }, { value: 'lt', label: 'less than' },
       { value: 'le', label: 'less than or equal to' }, { value: 'eq', label: 'equal to' }, { value: 'ne', label: 'not equal to' },
@@ -406,8 +413,14 @@ export class SheetFormatting {
       }
       case 'average': {
         const a = r?.kind === 'average' ? r : null;
-        fields = [{ name: 'which', label: 'Values', value: a?.below ? 'below' : 'above', options: [{ value: 'above', label: 'Above average' }, { value: 'below', label: 'Below average' }] }, ...lookFields(a?.look)];
-        build = (g) => ({ kind: 'average', ...(g.which === 'below' ? { below: true } : {}), look: lookOf(g) });
+        fields = [{ name: 'which', label: 'Values', value: `${a?.below ? 'below' : 'above'}${a?.stdDev ? ` ${a.stdDev}` : a?.equal ? ' equal' : ''}`, options: [
+          { value: 'above', label: 'Above average' }, { value: 'below', label: 'Below average' }, { value: 'above equal', label: 'Equal to or above average' }, { value: 'below equal', label: 'Equal to or below average' },
+          ...[...new Set([1, 2, 3, ...(a?.stdDev ? [a.stdDev] : [])])].flatMap((n) => ['above', 'below'].map((side) => ({ value: `${side} ${n}`, label: `${n} standard deviation${n === 1 ? '' : 's'} ${side} average` }))),
+        ] }, ...lookFields(a?.look)];
+        build = (g) => {
+          const [side, more] = g.which.split(' ');
+          return { kind: 'average', ...(side === 'below' ? { below: true } : {}), ...(more === 'equal' ? { equal: true } : more ? { stdDev: Number(more), ...(a?.equal && a.stdDev === Number(more) ? { equal: true } : {}) } : {}), look: lookOf(g) };
+        };
         break;
       }
       case 'duplicates': {
@@ -435,16 +448,15 @@ export class SheetFormatting {
         const on = parseRanges(g.range);
         let rule: CfRule | null = null;
         try { rule = on && build(g, on); } catch { rule = null; }
-        this.tryOut(rule && this.problem(rule) ? null : rule, on, existing?.id);
+        this.tryOut(rule && this.problem(rule, existing?.rule) ? null : rule, on, existing?.id);
       },
+      check: (g) => { const on = parseRanges(g.range); return on ? this.problem(build(g, on), existing?.rule) : NOT_A_RANGE; },
     });
     this.tryOut(null);
     if (!got) return;
     const ranges = parseRanges(got.range);
     if (!ranges) { this.host.flash(NOT_A_RANGE); return; }
     const rule = build(got, ranges);
-    const bad = kind === 'cells' ? this.problem(rule) : null;
-    if (bad) { this.host.flash(bad, 6000); return; }
     const stop = got.stop === 'true';
     this.host.edit(existing ? 'Change Rule' : 'New Rule', (s) => {
       if (existing) s.setCondFormats(s.condFormats.map((cf) => (cf.id === existing.id ? { ...cf, rule, ranges, stop: stop || undefined } : cf)));
@@ -620,7 +632,7 @@ export class SheetFormatting {
       { name: 'header', label: 'My table has headers', type: 'checkbox', value: 'true' },
     ]);
     if (!got) return;
-    const range = parseRange(got.range);
+    const range = typedRange(got.range);
     if (!range) { this.host.flash('The cells don\'t read as a range (like A1:D20).'); return; }
     if (s.tables.some((t) => rangesOverlap(t.range, range))) { this.host.flash('Those cells overlap a table already.'); return; }
     const header = got.header === 'true';
@@ -638,7 +650,7 @@ export class SheetFormatting {
     }
     if (!header && (range.r2 + 1 >= MAX_ROWS || s.insertLosesData('row', range.r1, 1))) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
     const merged = s.merges.some((m) => rangesOverlap(m, range));
-    this.host.edit('Format as Table', (sh) => {
+    if (this.host.edit('Format as Table', (sh) => {
       let tr = range;
       if (!header) {
         // a header row goes in above, named as Excel names them
@@ -656,7 +668,7 @@ export class SheetFormatting {
       sh.unmerge(tr);
       sh.setTables([...sh.tables, { ...t, range: tr, header: true }]);
       if (!sh.filter) sh.setFilter({ range: tr, conditions: {} });
-    });
+    }) === false) return;
     this.host.flash(`Formatted as a table. Its settings are on the Table Design tab.${merged ? ' The merged cells in it were unmerged.' : ''}`);
   }
 
@@ -664,8 +676,37 @@ export class SheetFormatting {
     this.host.edit(label, (s) => s.setTables(s.tables.map((x) => (x.id === t.id ? { ...x, ...patch } : x))));
   }
 
-  /** The tables whose totals row was put in as a whole sheet row since the workbook was opened, so taking it out puts everything back. */
-  private rowPutIn = new WeakMap<Sheet, Set<number>>();
+  /**
+   * The tables whose totals row was put in as a whole sheet row since the workbook was opened, each with where the formatting
+   * beside it was then: while it is still there, taking the row out puts everything back (also after Undo of taking it out).
+   */
+  private rowPutIn = new WeakMap<Sheet, Map<number, string>>();
+
+  /**
+   * Header Row turned on for a table whose header row was deleted: a row over its first record with
+   * the names the table kept for its columns. It goes in the row above when that is free, else a row
+   * is made for it, unless cells beside the table would move too (a message says so).
+   */
+  addHeaderRow(t: TableDef): void {
+    const s = this.host.view.sheet, was = s?.tables.find((x) => x.id === t.id);
+    if (!s || !was || was.header) return;
+    const R = was.range, above = R.r1 - 1;
+    const free = above >= 0 && !holdsAnything(s, { r1: above, c1: R.c1, r2: above, c2: R.c2 }, t.id, true);
+    if (!free && besideTable(s, R.r1, R.c1, R.c2)) {
+      this.host.flash('The header row has no room: the row above the table is in use, and cells beside the table would move too. Clear that row or move the cells beside the table first.', 6000);
+      return;
+    }
+    if (!free && s.insertLosesData('row', R.r1, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
+    this.host.edit('Header Row', (sh) => {
+      const row = free ? above : R.r1;
+      if (!free) sh.insertRows(row, 1);
+      const range = { ...R, r1: row, r2: free ? R.r2 : R.r2 + 1 };
+      const names = tableColumnNames(Array.from({ length: R.c2 - R.c1 + 1 }, (_, i) => was.columns?.[i]?.name ?? ''));
+      names.forEach((n, i) => sh.setInput(row, R.c1 + i, textInput(n)));
+      sh.setTables(sh.tables.map((x) => (x.id === t.id ? { ...x, header: true, range } : x)));
+      if (!sh.filter && !was.noFilter) sh.setFilter({ range, conditions: {} });
+    });
+  }
 
   /**
    * Turn the totals row on or off: a row under the table with a sum for each column of numbers.
@@ -675,7 +716,7 @@ export class SheetFormatting {
    * beside it, turning on changes nothing (a message says why) and turning off only clears the row.
    */
   toggleTotals(t: TableDef): void {
-    const moved = (s: Sheet) => { let of = this.rowPutIn.get(s); if (!of) this.rowPutIn.set(s, (of = new Set())); return of; };
+    const moved = (s: Sheet) => { let of = this.rowPutIn.get(s); if (!of) this.rowPutIn.set(s, (of = new Map())); return of; };
     const s = this.host.view.sheet;
     if (!s) return;
     const cur0 = s.tables.find((x) => x.id === t.id);
@@ -700,12 +741,11 @@ export class SheetFormatting {
       // (a note counts here: deleting the row would take a note beside the table with it)
       if (!holdsAnything(s, { r1: row + 1, c1: R0.c1, r2: row + 1, c2: R0.c2 }, t.id, true)) mode = 'clear';
       // (nor formatting, rules and sparklines, which would shift up from their cells, unless turning the row on moved them down)
-      else if (!besideTable(s, row, R0.c1, R0.c2, true) && (moved(s).has(t.id) || !looksBeside(s, row, R0.c1, R0.c2))) mode = 'delete';
+      else if (!besideTable(s, row, R0.c1, R0.c2, true) && (!looksBeside(s, row, R0.c1, R0.c2) || moved(s).get(t.id) === looksBeside(s, row, R0.c1, R0.c2))) mode = 'delete';
       else mode = 'gap';
     }
     if (on && mode === 'shift' && s.insertLosesData('row', R0.r2 + 1, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
-    if (mode === 'shift') moved(s).add(t.id); else moved(s).delete(t.id);
-    this.host.edit(on ? 'Totals Row' : 'No Totals Row', (sh) => {
+    if (this.host.edit(on ? 'Totals Row' : 'No Totals Row', (sh) => {
       const x0 = sh.tables.find((x) => x.id === t.id)!, R = x0.range;
       if (on) {
         const row = R.r2 + 1;
@@ -725,7 +765,9 @@ export class SheetFormatting {
         sh.clear({ r1: row, c1: R.c1, r2: row, c2: R.c2 }, 'all', true);
         if (mode === 'delete') sh.deleteRows(row, 1);
       }
-    });
+    }) === false) return;
+    if (mode === 'shift') moved(s).set(t.id, looksBeside(s, R0.r2 + 1, R0.c1, R0.c2));
+    else if (on) moved(s).delete(t.id);
     if (mode === 'gap') this.host.flash('The totals row is cleared. The cells below it were not shifted up because adjacent cells contain data or formatting.', 6000);
   }
 
@@ -784,17 +826,52 @@ function besideTable(s: Sheet, from: number, c1: number, c2: number, notes = fal
 }
 
 /**
- * Whether cells beside the columns c1 to c2 from a row down (or whole rows there) have a format, a data validation or conditional
- * formatting rule, or a sparkline of their own, which taking a row out would shift. (A block that reaches
- * the sheet's last row covers whole columns: it stays over its cells.)
+ * Where cells beside the columns c1 to c2 from a row down (or whole rows there) have a format, a data validation or conditional
+ * formatting rule, or a sparkline of their own, which taking a row out would shift: '' for nowhere, else the looks, rules and places, counted
+ * from that row and column. (A block that reaches the sheet's last row covers whole columns: it stays over its cells.)
  */
-function looksBeside(s: Sheet, from: number, c1: number, c2: number): boolean {
+function looksBeside(s: Sheet, from: number, c1: number, c2: number): string {
   const out = (c: number) => c < c1 || c > c2;
   const beside = (r: Range) => r.r2 >= from && r.r2 < MAX_ROWS - 1 && (out(r.c1) || out(r.c2));
-  for (const [k, c] of s.cells) if (c.style && rowOf(k) >= from && out(colOf(k))) return true;
-  for (const r of s.rowStyles.keys()) if (r >= from) return true;
-  return s.rangeStyles.some((x) => beside(x.range)) || s.validations.some((v) => v.ranges.some(beside)) || s.condFormats.some((cf) => cf.ranges.some(beside))
-    || s.sparklines.some((g) => g.items.some((it) => it.row >= from && out(it.col)));
+  const at: string[] = [];
+  // (blocks of one rule or one look as the cells they cover, so one cut into pieces, or reaching up beside a table that grew,
+  // is still the same, and another put inside it isn't)
+  const block = (kind: string, blocks: Range[]) => {
+    const parts = blocks.filter(beside).flatMap((r) => rangeMinus({ ...r, r1: Math.max(r.r1, from) }, { r1: 0, c1, r2: MAX_ROWS - 1, c2 }));
+    for (const r of joined(parts)) at.push(`${kind}${r.r1 - from},${r.c1 - c1},${r.r2 - from},${r.c2 - c1}`);
+  };
+  // (a look as text: cells often share one)
+  const texts = new Map<CellStyle, string>();
+  const textOf = (st: CellStyle): string => { let x = texts.get(st); if (x === undefined) texts.set(st, (x = JSON.stringify(st))); return x; };
+  for (const [k, c] of s.cells) if (c.style && rowOf(k) >= from && out(colOf(k))) at.push(`c${rowOf(k) - from},${colOf(k) - c1}${textOf(c.style)}`);
+  for (const [r, st] of s.rowStyles) if (r >= from) at.push(`r${r - from}${textOf(st)}`);
+  const looks = new Map<string, Range[]>();
+  for (const x of s.rangeStyles) { const key = textOf(x.style), had = looks.get(key); if (had) had.push(x.range); else looks.set(key, [x.range]); }
+  for (const [key, blocks] of looks) block(`s${key}`, blocks);
+  for (const v of s.validations) block(`v${v.id}:`, v.ranges);
+  for (const f of s.condFormats) block(`f${f.id}:`, f.ranges);
+  for (const g of s.sparklines) for (const it of g.items) if (it.row >= from && out(it.col)) at.push(`l${it.row - from},${it.col - c1}`);
+  return at.sort().join(' ');
+}
+
+/** The cells some blocks cover, as the fewest full-width bands of columns, the same however the blocks were cut (too many to compare that way: as they are). */
+function joined(blocks: Range[]): Range[] {
+  if (blocks.length > 500) return blocks;
+  const rows = [...new Set(blocks.flatMap((r) => [r.r1, r.r2 + 1]))].sort((a, b) => a - b);
+  const out: Range[] = [];
+  let open: Range[] = [];
+  for (let i = 0; i + 1 < rows.length; i++) {
+    const here: [number, number][] = [];
+    for (const r of blocks.filter((x) => x.r1 <= rows[i] && x.r2 >= rows[i]).sort((a, b) => a.c1 - b.c1)) {
+      const last = here[here.length - 1];
+      if (last && r.c1 <= last[1] + 1) last[1] = Math.max(last[1], r.c2);
+      else here.push([r.c1, r.c2]);
+    }
+    if (open.length && open.length === here.length && open.every((r, j) => r.c1 === here[j][0] && r.c2 === here[j][1])) { for (const r of open) r.r2 = rows[i + 1] - 1; continue; }
+    open = here.map(([a, b]) => ({ r1: rows[i], c1: a, r2: rows[i + 1] - 1, c2: b }));
+    for (const r of open) out.push(r);
+  }
+  return out;
 }
 
 /** The parts of range a outside range b. */

@@ -9,7 +9,7 @@ import {
   applyRefList, restoreRefs, collectionAndInside, collectionsOf, newId, formatTags, parseTags, tagsOf, type LibraryData, type LibReference,
 } from '../library/library';
 import type { Library } from '../library/library-store';
-import { applyZotero, fetchZotero, zoteroLibrary, type WebGet, type ZoteroLink, type ZoteroSync } from '../library/online';
+import { DamagedZoteroLinkError, applyZotero, fetchZotero, zoteroLibrary, type WebGet, type ZoteroLink, type ZoteroSync } from '../library/online';
 import type { HolderPanelContext, RefHolder } from './references-dialog';
 import { ask } from './ask';
 import { notSavedYet } from './message-wait';
@@ -215,7 +215,7 @@ function libraryPanel(lib: Library, host: LibraryRefsHost, show: Show, ctx: Hold
     if (!got) return;
     const t = Date.now();
     // (made once, as above)
-    let madeId: string | undefined;
+    let madeId: string | undefined, inside = false;
     lib.change((l) => {
       const id = got.pick;
       if (!id) {
@@ -231,19 +231,22 @@ function libraryPanel(lib: Library, host: LibraryRefsHost, show: Show, ctx: Hold
           deleted: { ...l.deleted, ...Object.fromEntries([...gone].map((g) => [g, t])) },
         };
       }
-      // (never inside itself or one of its own)
-      const parent = got.parent && got.parent !== KEEP && !collectionAndInside(l, id).has(got.parent) ? got.parent : undefined;
+      // (never inside itself or one of its own: such a choice leaves it where it is, and is said below)
+      const parent = got.parent && got.parent !== KEEP ? got.parent : undefined;
+      const keep = got.parent === KEEP || (!!parent && collectionAndInside(l, id).has(parent));
+      inside = keep && !!parent;
       return {
         ...l, collections: l.collections.map((c) => {
           if (c.id !== id) return c;
           const next = { ...c, name: got.name.trim() || c.name, modified: t };
           // a rename leaves the collection where it is; only a parent picked moves it (or the top)
-          if (got.parent !== KEEP) { if (parent) next.parent = parent; else delete next.parent; }
+          if (!keep) { if (parent) next.parent = parent; else delete next.parent; }
           return next;
         }),
       };
     });
     ctx.refresh();
+    if (inside) ctx.flash('A collection can’t go inside itself or one inside it, so it stays where it is.');
   };
 
   const attachPdf = async () => {
@@ -274,14 +277,28 @@ function libraryPanel(lib: Library, host: LibraryRefsHost, show: Show, ctx: Hold
   };
 
   const zotero = async () => {
-    const had = await host.zotero.read();
+    // (a link that is there but can't be read is never taken for none: said, and nothing is changed; one that is damaged can be made again or disconnected, and so can one that can't be read)
+    let had: ZoteroLink | null = null, unread = false;
+    try { had = await host.zotero.read(); } catch (e) {
+      unread = true;
+      if (!(e instanceof DamagedZoteroLinkError)) {
+        // (one that can never be read, a file with no permission say, can still be replaced: the person decides)
+        const why = (e instanceof Error ? e.message : String(e)).replace(/\.$/, '');
+        if (!await ask('Sync with Zotero', [], { ok: 'Enter Again', note: `The Zotero connection kept on this computer could not be read (${why}). Choose Cancel and try again in a moment. If this keeps happening, choose Enter Again to type your library and API key again in its place.` })) return;
+      } else ctx.flash('The Zotero connection kept on this computer is damaged, so enter your library and API key again.', 12000);
+    }
     const got = await ask('Sync with Zotero', [
       { name: 'library', label: 'Library', value: had?.library.replace(/^users\//, '') ?? '', placeholder: 'your user ID, or groups/12345', help: 'Your user ID is on zotero.org/settings/keys ("Your userID for use in API calls").' },
       { name: 'key', label: 'API key', value: had?.key ?? '', type: 'password', help: 'Make one at zotero.org/settings/keys, with "Allow library access" (read-only is enough). It is kept on this computer only.' },
-      ...(had ? [{ name: 'again', label: 'Full sync (not only changes)', type: 'checkbox' as const, value: 'false' }, { name: 'forget', label: 'Disconnect Zotero', type: 'checkbox' as const, value: 'false' }] : []),
+      ...(had ? [{ name: 'again', label: 'Full sync (not only changes)', type: 'checkbox' as const, value: 'false' }] : []),
+      ...(had || unread ? [{ name: 'forget', label: 'Disconnect Zotero', type: 'checkbox' as const, value: 'false' }] : []),
     ], { ok: 'Sync', note: 'Brings your Zotero references, their tags and collections into your library. Zotero itself is not changed. Each sync brings in only what is new or changed since the last.' });
     if (!got) return;
-    if (got.forget === 'true') { await host.zotero.write(null); ctx.flash('This computer no longer reads your Zotero library. The references brought in stay.'); return; }
+    if (got.forget === 'true') {
+      try { await host.zotero.write(null); } catch (e) { ctx.flash(`Zotero could not be disconnected: ${(e instanceof Error ? e.message : String(e)).replace(/\.$/, '')}.`, 12000); return; }
+      ctx.flash('This computer no longer reads your Zotero library. The references brought in stay.');
+      return;
+    }
     const library = zoteroLibrary(got.library);
     if (!library || !got.key.trim()) { ctx.flash('Type your Zotero user ID (a number) and an API key.', 6000); return; }
     const link: ZoteroLink = { library, key: got.key.trim(), version: had && had.library === library && got.again !== 'true' ? had.version : 0 };

@@ -5,7 +5,7 @@
 
 import { radioGroup } from './radio-keys';
 import { addInfo, infoIcon, setInfo } from './info-tip';
-import { Doc, Arrow, Shape, Caption, Atom, Bond, PICTURE_STYLES, turnsFreely, isDataFrame, applyBase, stripBase, type TextRun, type PictureLook, type StepRoles, type ArrowTextSide, type ArrowKind, type Pattern, type AttachSide, type Attachment, type DescriptorKey, type HighlightEnds, type HighlightFill, type HighlightLine, type HighlightShape, type HighlightSoftSide, type HighlightStyle } from '../model';
+import { Doc, Arrow, Shape, Caption, Atom, Bond, PICTURE_STYLES, turnsFreely, isDataFrame, applyBase, stripBase, type TextRun, type PictureLook, type StepRoles, type ArrowTextSide, type ArrowKind, type Pattern, type AttachSide, type Attachment, type DescriptorKey, type HighlightEnds, type HighlightFill, type HighlightLine, type HighlightShape, type HighlightSoftSide, type HighlightStyle, fileOrderShown } from '../model';
 import { fullStyle, tidyStyle } from '../render/highlight';
 import { INK_WIDTH_MAX, INK_WIDTH_MIN, inkLine, inkWidthPatch, isInk } from '../design/ink';
 import type { HighlightLookPreset } from './highlight-looks';
@@ -17,11 +17,11 @@ import { COMMON_ADDUCTS } from '../chem/hrms';
 import { DOT_DENSITY, hasOutline, lineClear, PATTERN_CHOICES, PATTERNS, RING_FILL_COLOUR, patternSwatch, RING_PATTERN_COLOUR, patternSpacing, ringShadowSize, shadowLook } from '../render/fills';
 import { arrowKind, drawnKind, plainMeasure, type Role } from '../chem/reaction';
 import { chargeSpot } from '../chem/charge-signs';
-import { setStereoShown, setStereoText } from '../chem/stereo';
+import { atomStereoText, bondStereoText, setStereoShown, setStereoSize, setStereoText, shownDescriptor, stereoSize, stereoText } from '../chem/stereo';
 import { arialWidth } from '../text-metrics';
 import { applyCharge, type Selection } from '../editor/editor';
 import { freeformPoints } from '../design/geo';
-import { electronLook, fillElectrons, fillProblems, fromChoices, fromOf, fromValue, MO_ATOMS, MO_CUSTOM, MO_MOLECULES, MO_TWO_ATOMS, moCounts, moleculeHeight, moMolecule, moParts, moPeriod, moPlain, parseMarkup, moSides, setElectrons, setMolecule, setSides, sources, toRelative, withLevel, type MoLevel, type MoSpec } from '../design/mo';
+import { electronLook, fillElectrons, fillProblems, fromChoices, fromOf, fromValue, MO_ATOMS, MO_CUSTOM, MO_MOLECULES, MO_TWO_ATOMS, moCounts, moMolecule, moParts, moPeriod, moPlain, parseMarkup, moSides, pickMolecule, setElectrons, setSides, sources, toRelative, withLevel, type MoLevel, type MoSpec } from '../design/mo';
 import { D_GEOMETRIES, deltaMarkup, dGeometry, dReadout, ionD, lfseMarkup, resetDSplitLevels, setDSplit, spinMatters, splitLevels, type DGeometry, type DSplit } from '../design/dsplit';
 import { ORBITAL_KIND_NAMES, ORBITAL_LOOK_NAMES, orbitalsAmong, readOrbital, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from '../chem/orbitals';
 import { isSmoothPath, reshapeFreeform } from '../design/freeform';
@@ -32,7 +32,7 @@ import { GEOS, geoDef } from '../design/geo';
 import { drawGeoIcon } from './design-panel';
 import { nextNumber } from '../chem/sprouts';
 import { ringFillsOn } from '../chem/ring-fill';
-import { frameMembers } from '../editor/frames';
+import { frameMembers, holdsNothing } from '../editor/frames';
 import { canMarkH, methylState, writeTerminalMethyls, type MethylStyle } from '../chem/hydrogens';
 import type { TableData } from '../model';
 import { canShowGuides, guidesOn } from '../chem/arrow-text';
@@ -787,9 +787,7 @@ export class StylePanel {
     // a molecule this version does not know (a file from a later one): shown as such, so Custom can still be picked
     if (mo.molecule && !molecule) kinds.splice(kinds.length - 1, 0, [mo.molecule, 'Other Molecule']);
     const kind = mo.molecule ? mo.molecule : sides.left === MO_CUSTOM && sides.right === MO_CUSTOM ? MO_CUSTOM : MO_TWO_ATOMS;
-    // a ready-made molecule has twice the levels of most two-atom diagrams: one shorter than 22 bond lengths grows to that, so its names stay apart
-    const tall = moleculeHeight(this.doc.style.bondLength);
-    this.select('Molecule', kinds, kind, (v) => this.plate?.restyle(sh.id, { mo: setMolecule(mo, v), ...(moMolecule(v) && d.h < tall ? { h: tall } : {}) }));
+    this.select('Molecule', kinds, kind, (v) => this.plate?.restyle(sh.id, pickMolecule(mo, d.h, v, this.doc.style.bondLength)));
     const opts: Opt<string>[] = [...MO_ATOMS.map((a): Opt<string> => [a.id, a.name]), [MO_CUSTOM, 'Custom']];
     // the list in groups: the atoms by period, then the single orbitals (Custom on its own)
     const groups: Record<number, string> = { 1: 'Hydrogen to Neon', 2: 'Hydrogen to Neon', 3: 'Sodium to Argon', 0: 'Single Orbitals' };
@@ -1159,7 +1157,8 @@ export class StylePanel {
       this.number('Vertical Padding (pt)', round(f.padY, 10), 0.5, 0, 500, (v) => set('Frame Gap', { padY: v }),
         'Space between the frame and what it surrounds, above and below.');
     }
-    if (!f || !f.fit) {
+    // (one whose contents were all deleted, too: Fit Now takes what lies in it)
+    if (!f || !f.fit || holdsNothing(this.doc, sh)) {
       const row = document.createElement('div');
       row.className = 'style-buttons';
       const b = document.createElement('button');
@@ -1599,7 +1598,7 @@ export class StylePanel {
       const split = document.createElement('button');
       split.type = 'button';
       split.textContent = 'Split into Single Bonds';
-      split.title = 'Replace the hapto bond with an ordinary bond from the metal to each atom (σ bonds, or a κ chelate)';
+      split.title = 'Replace the hapto bond with a bond from the metal to each atom. The ligand keeps its hydrogens; an alkene is drawn as a metallacyclopropane.';
       split.addEventListener('click', () => this.edit('Split Hapto Bond', () => { splitHapto(this.doc, b.id); }));
       row.append(split);
       this.body.appendChild(row);
@@ -1610,7 +1609,10 @@ export class StylePanel {
     // order doesn't offer (a dative, hydrogen or ionic bond made double, triple, aromatic or
     // quadruple, a hollow wedge or hashed bond made double…) becomes a plain bond of that order (as
     // ChemDraw's bond types are), so what is drawn, the formula and the files all follow the order chosen
-    this.select('Order', BOND_ORDERS, String(b.order), (v) => this.edit('Bond Order', () => {
+    // (a ChemDraw order kept from the file, 2.5 drawn as 2, is shown as itself, so the order it is drawn as can be picked)
+    const kept = b.fileOrder && fileOrderShown(b.fileOrder) === b.order ? b.fileOrder : null;
+    this.select('Order', kept ? [[kept, `${kept} (from file)`], ...BOND_ORDERS] : BOND_ORDERS, kept ?? String(b.order), (v) => this.edit('Bond Order', () => {
+      if (v === kept) return;
       const n = Number(v);
       const display = displayForOrder(n, b.display);
       this.doc.updateBond(b.id, { order: n, ...(b.plain ? { plain: undefined } : {}), ...(display !== b.display ? { display } : {}) });
@@ -2103,19 +2105,25 @@ export class StylePanel {
     const info = this.doc.stereo;
     const n = centres.length + dbls.length;
     this.heading(n > 1 ? 'Stereo labels' : centres.length ? 'Stereocenter' : 'Double bond');
-    const found = [...centres.map((a) => info?.atom(a.id)), ...dbls.map((b) => info?.bond(b.id))].filter(Boolean);
-    if (found.length) this.note(`Calculated: ${found.join(', ')}`);
+    const found = [...centres.map((a) => info?.atom(a.id)), ...dbls.map((b) => info?.bond(b.id))].filter((d) => !!d);
+    if (found.length) this.note(`Calculated: ${found.map((d) => shownDescriptor(d!)).join(', ')}`);
     if (centres.some((a) => info?.undecided?.('a', a.id)) || dbls.some((b) => info?.undecided?.('b', b.id))) {
       this.note('Can\'t be calculated here.');
       this.help('An R, Ar or unrecognized group determines priority here, so CIP rules can\'t assign a label. Type one below if needed.');
     }
     const shown = [...centres, ...dbls].every((x) => x.showStereo || x.stereoLabel);
     this.check('Show label on drawing', shown, (v) => this.edit(v ? 'Show Stereo Label' : 'Hide Stereo Label', () => setStereoShown(this.doc, centres.map((a) => a.id), dbls.map((b) => b.id), v)));
+    const own = [...centres.map((a) => ({ x: a as Atom | Bond, text: atomStereoText(a, info) })), ...dbls.map((b) => ({ x: b as Atom | Bond, text: bondStereoText(b, info) }))].filter((o) => o.text);
+    if (own.length) {
+      const sizeOf = (x: Atom | Bond) => round(x.stereoLabel?.size ?? stereoSize(this.doc.style.labelSize) * (x.s ?? 1), 2);
+      this.number('Label size (pt)', sizeOf(own[0].x), 0.5, 1, 100, (v) => this.edit('Stereo Label Size', () => setStereoSize(this.doc, centres.map((a) => a.id), dbls.map((b) => b.id), v, arialWidth)),
+        'The size of the selected labels. New labels start at the size in Settings ▸ Structure Drawing.');
+    }
     if (n === 1) {
       const a = centres[0], b = dbls[0];
       const l = a ? a.stereoLabel : b.stereoLabel;
       const auto = a ? info?.atom(a.id) : info?.bond(b.id);
-      this.text('Label text', l?.manual ? l.text : '', auto ? `(${auto}), calculated` : 'calculated', (v) => this.edit('Stereo Label Text', () => setStereoText(this.doc, a ? 'a' : 'b', a ? a.id : b.id, v, arialWidth)),
+      this.text('Label text', l?.manual ? l.text : '', auto ? `${stereoText(auto)}, calculated` : 'calculated', (v) => this.edit('Stereo Label Text', () => setStereoText(this.doc, a ? 'a' : 'b', a ? a.id : b.id, v, arialWidth)),
         'Type a custom label (for example (R*) or rel-(S)); leave empty to show the calculated one.');
     }
   }

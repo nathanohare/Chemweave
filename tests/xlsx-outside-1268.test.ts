@@ -117,13 +117,13 @@ describe('Excel outside ▸ putting back many equal structures', () => {
     const s: Sheet = wb.sheets[0];
     const raw = new Map<number, string>();
     // no source needed: SMILES for ethanol (a stand-in value, compared as text)
-    wb.build(() => { for (let r = 0; r < N; r++) { s.setCell(r, 0, { input: 'CCO' }); raw.set(keyOf(r, 0), 'CCO'); } });
+    wb.build(() => { for (let r = 0; r < N; r++) { s.setCell(r, 0, { input: 'CCO', style: { numFmt: ';;;' } }); raw.set(keyOf(r, 0), 'CCO'); } });
     const empty = { atoms: [], bonds: [], captions: [], arrows: [], shapes: [] };
     // (saved far below, where Excel no longer has them: each is looked for by its value)
     const cells = Array.from({ length: N }, (_, j) => ({ r: 100000 + j, c: 0, wrote: 'CCO', structure: empty }));
     const ms = { name: 'S', id: 1, cells, defs: [], chemCols: [] } as unknown as ModelSheet;
     keyCalls.n = 0; keyCalls.cap = 3_000_000;
-    try { restoreSheet(s, ms, raw, STILL, new Map(), (a, b) => a === b, ''); } finally { keyCalls.cap = Infinity; }
+    try { expect(restoreSheet(s, ms, raw, STILL, new Map(), (a, b) => a === b, ';;;').structures).toBe(N); } finally { keyCalls.cap = Infinity; }
     expect(keyCalls.n).toBeLessThan(60_000);
   });
 });
@@ -133,11 +133,11 @@ describe('Excel outside ▸ putting back many equal structures', () => {
 describe('Excel outside ▸ stacked line charts can be turned on and off', () => {
   const line = (over: Partial<Chart> = {}): Chart => ({ ...newChartBox('line').chart, ...over });
 
-  it('lets a line chart be stacked, and keeps stacking when a stacked chart becomes a line', () => {
+  it('lets a line chart be stacked, and keeps stacking when its kind is chosen again', () => {
     expect(canStack('line')).toBe(true);
-    const stackedColumn = { ...newChartBox('column').chart, stacked: true } as Chart;
-    expect(withKind(stackedColumn, 'line').stacked).toBe(true);
-    expect(withKind({ ...stackedColumn, percent: true } as Chart, 'line').percent).toBe(true);
+    // (a stacked column chart made a line chart is plain lines: tests/outside-1277-1279.test.ts)
+    expect(withKind(line({ stacked: true }), 'line').stacked).toBe(true);
+    expect(withKind(line({ stacked: true, percent: true }), 'line').percent).toBe(true);
   });
 
   it('shows the Stacked boxes of a line chart, and they turn stacking back on after it was turned off', () => {

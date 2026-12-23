@@ -6,7 +6,7 @@ import { Doc, Atom, Caption, Bond, Arrow, Shape, flipsFreely, turnsFreely } from
 import { Vec, Rect, add, sub, normDegrees } from '../geom';
 import { isOrbitalPart } from '../chem/orbitals';
 import { mapArrowPins, mapCurve, mapPin, pointShape, shapeAxis, shiftArrowPins, shiftPin } from '../chem/pins';
-import { arrowPoints, boxOf, shapeBox, unionRect } from '../objects';
+import { arrowPoints, boxOf, shapeBox, unionRect, turnsIn } from '../objects';
 import { frameMembers } from './frames';
 import { alignPoint, focalDefault, focalPoint, type AlignBy } from '../chem/focal';
 // (design/diagrams imports this file too: only its functions are used here, when called, so the
@@ -14,6 +14,7 @@ import { alignPoint, focalDefault, focalPoint, type AlignBy } from '../chem/foca
 import { diagramContents } from '../design/diagrams';
 import { addStructureParts } from './compound-parts';
 import type { Ink } from '../chem/label-ink';
+import { dropChairDepths, giveChairDepths, shapedChairs, type ShapedChairs } from '../chem/ring-views';
 import { joinedByBrackets, repeatBracketsOf } from '../chem/move-structure';
 
 export interface Selection {
@@ -128,7 +129,7 @@ export function pieces(doc: Doc, sel: Selection, m: Measure): Unit[] {
   let framed: Unit[] = [];
   for (const id of sel.shapes) {
     const s = doc.shapes.get(id);
-    if (!s?.frame?.fit || carried.shapes.has(id)) continue;
+    if (!s || !carriesContents(s) || carried.shapes.has(id)) continue;
     const mem = heldBy(doc, s);
     let u: Unit = { atoms: [...mem.atoms], captions: [...mem.captions], arrows: [...mem.arrows], shapes: [id, ...mem.shapes], box: shapeBox(s), ...frameFocus(doc, [...mem.atoms], shapeBox(s)) };
     // a frame round some of another's contents (one nested in another by hand) is one object with
@@ -179,7 +180,7 @@ export function pieces(doc: Doc, sel: Selection, m: Measure): Unit[] {
     out.push(atomUnit(doc, atoms, atomsBox(doc, atoms, m)));
   }
   for (const id of sel.captions) { const c = doc.captions.get(id); if (c && !carried.captions.has(id)) out.push({ atoms: [], captions: [id], arrows: [], shapes: [], box: m.captionBox(c) }); }
-  for (const id of sel.arrows) { const r = doc.arrows.get(id); if (r && !carried.arrows.has(id)) out.push({ atoms: [], captions: [], arrows: [id], shapes: [], box: boxOf(arrowPoints(r)) }); }
+  for (const id of sel.arrows) { const r = doc.arrows.get(id); if (r && !carried.arrows.has(id)) out.push({ atoms: [], captions: [], arrows: [id], shapes: [], box: boxOf(arrowPoints(r, 24, turnsIn(doc.shapes))) }); }
   for (const id of sel.shapes) { const s = doc.shapes.get(id); if (s && !carried.shapes.has(id)) out.push({ atoms: [], captions: [], arrows: [], shapes: [id], box: shapeBox(s) }); }
   return out;
 }
@@ -200,7 +201,10 @@ export function units(doc: Doc, sel: Selection, m: Measure): Unit[] {
   const bracketsOf = repeatBracketsOf(doc);
   const own = new Set<number>();
   for (const u of us) for (const id of u.atoms.length ? bracketsOf(new Set(u.atoms)) : []) {
-    if (u.shapes.includes(id) || own.has(id)) continue;
+    // (empty brackets that were there before a structure just pasted inside them stay where they are, and a pair just
+    // pasted round a structure that was there isn't that structure's)
+    const added = doc.addedNow('s', id);
+    if (u.shapes.includes(id) || own.has(id) || (added ? !u.atoms.some((a) => doc.addedNow('a', a)) : u.atoms.every((a) => doc.addedNow('a', a)))) continue;
     own.add(id);
     u.shapes.push(id);
     // (a frame round its contents keeps its own box)
@@ -439,6 +443,13 @@ export interface Snapshot {
 }
 
 /**
+ * Whether a frame takes what it holds along when it is moved, turned or lined up: one that follows its
+ * contents, and any diagram, whose boxes and structures are its drawing even in a file that says it does
+ * not follow them.
+ */
+export const carriesContents = (s: Shape): boolean => !!s.frame && (s.frame.fit || !!s.diagram);
+
+/**
  * What a frame holds: its members, and for a diagram the structures sitting in its items too,
  * found by where they are (a frame read from a file may not list them), as Move, Copy, Cut and
  * Delete take them (withCompoundParts).
@@ -462,7 +473,7 @@ export function heldBy(doc: Doc, s: Shape, stay?: ReadonlySet<number>): Selectio
  * frame's contents with it (and the frame fits round them again after, still following them).
  */
 export function withFrameContents(doc: Doc, sel: Selection, stay?: ReadonlySet<number>): Selection {
-  const fits = [...sel.shapes].map((id) => doc.shapes.get(id)).filter((s): s is Shape => !!s?.frame?.fit);
+  const fits = [...sel.shapes].map((id) => doc.shapes.get(id)).filter((s): s is Shape => !!s && carriesContents(s));
   if (!fits.length) return sel;
   const all: Selection = { atoms: new Set(sel.atoms), bonds: new Set(sel.bonds), captions: new Set(sel.captions), arrows: new Set(sel.arrows), shapes: new Set(sel.shapes) };
   for (const f of fits) {
@@ -494,6 +505,9 @@ export function snapshot(doc: Doc, sel: Selection, m: Measure, bracketsOf = repe
   };
 }
 
+/** The chairs of a snapshot whose configuration only their shape on the page shows (shapedChairs), found at its first turn. */
+const chairsOf = new WeakMap<Snapshot, ShapedChairs[]>();
+
 /**
  * Put everything in a snapshot through a rotation or a mirror. Text stays upright: captions
  * and boxes move with their centres. Things that point a way turn with it: a lone pair's two
@@ -502,6 +516,11 @@ export function snapshot(doc: Doc, sel: Selection, m: Measure, bracketsOf = repe
  * facing in. Call inside an edit.
  */
 export function transform(doc: Doc, snap: Snapshot, f: (p: Vec) => Vec, mirror: boolean, turn?: TurnText): void {
+  // (a chair read from its shape alone, as it is before its first turn: a drag turns the same snapshot again and again)
+  // (turned over, they keep the depths they are given: the caller turns those over too where it keeps the configuration)
+  let chairs = chairsOf.get(snap);
+  if (!chairs) chairsOf.set(snap, (chairs = shapedChairs(doc, new Set(snap.atoms.map((a) => a.id)))));
+  giveChairDepths(doc, chairs);
   for (const a of snap.atoms) {
     const p = f(a);
     // a 3-D place kept from a file or a 3-D turn is turned (or mirrored) in the page's plane with
@@ -509,6 +528,7 @@ export function transform(doc: Doc, snap: Snapshot, f: (p: Vec) => Vec, mirror: 
     const q = a.xyz && f({ x: a.xyz[0], y: a.xyz[1] });
     doc.updateAtom(a.id, { x: p.x, y: p.y, ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2]] as [number, number, number] } : {}) });
   }
+  if (!mirror) dropChairDepths(doc, chairs);
   if (mirror) {
     const side: Record<Bond['dpos'], Bond['dpos']> = { auto: 'auto', center: 'center', left: 'right', right: 'left' };
     // (the dashed line of a triple bond is on the left unless it says otherwise)

@@ -2,6 +2,9 @@
 // explanations never get a line of their own. Rest the pointer on it (or focus it with Tab) to
 // read the tip; click or tap it to pin the tip open, which is how it reads on a touch screen.
 
+import { macKeys } from './mac-keys';
+import { keyForWindowOver } from './window-drop';
+
 /** The tip on screen: `pinned` when clicked (stays until a click elsewhere or Escape). */
 let open: { icon: HTMLElement; pop: HTMLElement; pinned: boolean } | null = null;
 let anchorObserver: MutationObserver | undefined;
@@ -72,7 +75,7 @@ function outside(e: Event): void {
 }
 
 function onKey(e: KeyboardEvent): void {
-  if (e.key === 'Escape' && open) {
+  if (e.key === 'Escape' && open && !keyForWindowOver(e, open.pop)) {
     // (a tip whose "i" has gone lets the key through to whatever is on screen now)
     if (!anchorShown(open.icon)) { closeTip(); return; }
     e.stopPropagation();
@@ -87,7 +90,7 @@ function placeTip(icon: HTMLElement, pinned: boolean): void {
   pop.className = 'info-pop';
   pop.setAttribute('role', 'tooltip');
   if (!pinned) pop.classList.add('info-hover');
-  pop.textContent = icon.dataset.tip ?? '';
+  pop.textContent = macKeys(icon.dataset.tip ?? '');
   // the pointer may move from the "i" onto its tip (to select the words) without it closing
   pop.addEventListener('pointerenter', () => clearTimeout(hideTimer));
   pop.addEventListener('pointerleave', () => hideSoon(icon));
@@ -155,7 +158,7 @@ export function infoIcon(text: string, className = ''): HTMLElement {
   i.dataset.tip = text;
   i.tabIndex = 0;
   i.setAttribute('role', 'button');
-  i.setAttribute('aria-label', text);
+  i.setAttribute('aria-label', macKeys(text));
   i.setAttribute('aria-expanded', 'false');
   // inside a <label>, a click must not tick the box or move to the field
   i.addEventListener('click', (e) => {
@@ -204,9 +207,9 @@ export function upgradeInfoIcons(root: ParentNode): void {
 /** Change what an "i" says (for help that follows a choice). Empty text hides it. */
 export function setInfo(icon: HTMLElement, text: string): void {
   icon.dataset.tip = text;
-  icon.setAttribute('aria-label', text);
+  icon.setAttribute('aria-label', macKeys(text));
   icon.hidden = !text;
-  if (open?.icon === icon) open.pop.textContent = text;
+  if (open?.icon === icon) open.pop.textContent = macKeys(text);
 }
 
 /**

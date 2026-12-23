@@ -228,6 +228,14 @@ const HOTSPOT_ACTIONS: Record<string, string> = {
   'far-up': 'Move the highlight about 3 bonds up', 'far-down': 'Move the highlight about 3 bonds down',
 };
 
+/** The nudge commands' names say how far they go (Settings ▸ Canvas Page and Navigation ▸ Nudge distance). */
+export function nameNudges(small: number, large: number): void {
+  for (const way of ['Left', 'Right', 'Up', 'Down']) {
+    COMMAND_NAMES[`nudge-${way.toLowerCase()}`] = `Nudge ${way} ${small} pt`;
+    COMMAND_NAMES[`nudge-far-${way.toLowerCase()}`] = `Nudge ${way} ${large} pt`;
+  }
+}
+
 export const COMMAND_NAMES: Record<string, string> = {
   'ink-pen': 'Pen', 'ink-highlighter': 'Highlighter', 'ink-eraser': 'Ink Eraser', 'ink-snap': 'Snap to Text', 'ink-convert': 'Convert Ink with AI', 'pen-draws-ink': 'Pen Always Draws Ink',
   new: 'New Canvas', open: 'Open…', save: 'Save', 'save-as': 'Save As…', 'export-mol': 'Export Molfile…',
@@ -323,12 +331,12 @@ export const COMMAND_NAMES: Record<string, string> = {
   'accept-all': 'Accept All Changes', 'reject-all': 'Reject All Changes', 'next-change': 'Next Change', 'prev-change': 'Previous Change', 'review-name': 'Your Name on Changes…', 'compare-docs': 'Compare Documents…', 'combine-docs': 'Combine…', 'new-comment': 'New Comment', 'delete-comment': 'Delete the Comment', 'delete-all-comments': 'Delete All Comments', 'resolve-comment': 'Resolve Comment', 'next-comment': 'Next Comment', 'prev-comment': 'Previous Comment', 'show-comments': 'Show Comments', 'compare-slides': 'Compare Presentations…', 'check-accessibility': 'Check Accessibility', 'rehearse-here': 'Rehearse from This Slide', 'record-show-here': 'Record from This Slide…', 'clear-timings-slide': 'Clear Timing on This Slide', 'clear-timings-all': 'Clear Timings on All Slides', 'clear-narration-slide': 'Clear Narration on This Slide', 'clear-narration-all': 'Clear Narration on All Slides', 'preflight': 'Check Figure for Journal…', 'alt-text': 'Alt Text…', 'new-from-template': 'New Document or Spreadsheet from a Template…',
   'view-print': 'Print Layout View', 'view-read': 'Read Mode', 'view-web': 'Web Layout View', 'view-outline': 'Outline View', 'view-draft': 'Draft View',
   'view-sideways': 'Pages Side to Side', 'view-multiple': 'Multiple Pages', 'view-one-page': 'One Page', 'view-split': 'Split',
-  'doc-new-window': 'New Window', 'outline-promote': 'Promote (outline)', 'outline-demote': 'Demote (outline)', 'outline-heading1': 'Promote to Heading 1',
+  'doc-new-window': 'New Window', 'outline-promote': 'Promote (Outline)', 'outline-demote': 'Demote (Outline)', 'outline-heading1': 'Promote to Heading 1',
   'outline-body': 'Demote to Body Text', 'outline-up': 'Move Up (Outline)', 'outline-down': 'Move Down (Outline)',
-  'outline-expand': 'Expand the Heading (outline)', 'outline-collapse': 'Collapse the Heading (outline)', 'outline-all': 'Show All Levels (outline)',
-  'outline-level-1': 'Show Level 1 (outline)', 'outline-level-2': 'Show Levels 1 and 2 (outline)', 'outline-level-3': 'Show Levels 1 to 3 (outline)',
-  'outline-level-4': 'Show Levels 1 to 4 (outline)', 'outline-level-5': 'Show Levels 1 to 5 (outline)', 'outline-level-6': 'Show Levels 1 to 6 (outline)',
-  'outline-level-7': 'Show Levels 1 to 7 (outline)', 'outline-level-8': 'Show Levels 1 to 8 (outline)', 'outline-level-9': 'Show Levels 1 to 9 (outline)',
+  'outline-expand': 'Expand the Heading (Outline)', 'outline-collapse': 'Collapse the Heading (Outline)', 'outline-all': 'Show All Levels (Outline)',
+  'outline-level-1': 'Show Level 1 (Outline)', 'outline-level-2': 'Show Levels 1 and 2 (Outline)', 'outline-level-3': 'Show Levels 1 to 3 (Outline)',
+  'outline-level-4': 'Show Levels 1 to 4 (Outline)', 'outline-level-5': 'Show Levels 1 to 5 (Outline)', 'outline-level-6': 'Show Levels 1 to 6 (Outline)',
+  'outline-level-7': 'Show Levels 1 to 7 (Outline)', 'outline-level-8': 'Show Levels 1 to 8 (Outline)', 'outline-level-9': 'Show Levels 1 to 9 (Outline)',
   'doc-strike': 'Strikethrough', 'doc-small-caps': 'Small Capitals', 'doc-all-caps': 'All Capitals', 'change-case': 'Change Case',
   'clear-char-formatting': 'Clear Text Formatting', 'clear-formatting': 'Clear All Formatting', 'styles-pane': 'Show the Styles Pane', 'styles-launcher': 'Styles Pane (Styles group corner)',
   'style-h4': 'Heading 4 Style', 'style-h5': 'Heading 5 Style', 'style-h6': 'Heading 6 Style',
@@ -502,6 +510,16 @@ export type KeyOverrides = Partial<Record<KeyContext, Record<string, string | nu
 
 const CTX_IDS = CONTEXTS.map((c) => c.id);
 
+/**
+ * Whether a key can't be given an action in a place: Esc on the Canvas and in presentations always
+ * ends what is under way or clears the selection before any action's key is looked up. (In a
+ * document or a spreadsheet it can have one.)
+ */
+export const keyReserved = (ctx: KeyContext, chord: string): boolean => chord === 'Escape' && ['atom', 'bond', 'space', 'command', 'slides'].includes(ctx);
+
+/** Said of a reserved key. */
+export const RESERVED_KEY = 'Esc always cancels a drag, closes a menu or window, or clears the selection, so it can\'t have another action here.';
+
 export class Keymap {
   private maps = {} as Record<KeyContext, Map<string, string>>;
   private changes: KeyOverrides = {};
@@ -544,6 +562,7 @@ export class Keymap {
    * the key's old name would otherwise still come first (lookup).
    */
   bind(ctx: KeyContext, chord: string, action: string | null, e?: KeyPress): string | undefined {
+    if (keyReserved(ctx, chord)) return undefined;
     const before = this.lookup(ctx, chord, e);
     const def = DEFAULT_KEYS[ctx][chord];
     const ch = (this.changes[ctx] ??= {});
@@ -598,7 +617,7 @@ export class Keymap {
       if (!src || typeof src !== 'object') continue;
       const ch: Record<string, string | null> = {};
       for (const [k, v] of Object.entries(src)) {
-        if (!k) continue;
+        if (!k || keyReserved(ctx, k)) continue;
         if (v === null) { if (k in DEFAULT_KEYS[ctx]) ch[k] = null; }
         else if (typeof v === 'string' && validAction(ctx, v)) ch[k] = v;
       }
