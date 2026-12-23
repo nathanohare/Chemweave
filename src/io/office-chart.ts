@@ -180,19 +180,33 @@ function embeddedBook(pkg: PackageReader, path: string, doc: Document): { xlsx?:
 /** The places a cache's points say they have (c:pt idx), read once: a cache can hold a great many. */
 const placesOf = (pts: Element[]): number[] => pts.map((p) => Number(p.getAttribute('idx')));
 
+<<<<<<< HEAD
 /** A cache's point count: a whole number from 0 to `most` (the points past that left out, and counted in `cut`). */
 function pointCount(v: string | null | undefined, places: number[], cut?: { values: number }, most = MAX_POINTS): number {
+=======
+/** A cache's point count: a whole number from 0 to 100000 (the points past that left out, and counted in `cut`). */
+function pointCount(v: string | null | undefined, places: number[], cut?: { values: number }): number {
+>>>>>>> origin/staging
   const n = Math.floor(Number(v));
   // (at least as many as the points' own places say: a count missing, damaged or too small loses none)
   let counted = v !== null && v !== undefined && v.trim() !== '' && Number.isFinite(n) ? Math.max(0, n) : 0, past = 0;
   for (const i of places) {
     if (!Number.isInteger(i) || i < 0) continue;
+<<<<<<< HEAD
     if (i >= most) past++; else if (i >= counted) counted = i + 1;
   }
   // (a count past the most kept: the points there are left out, so the reader can say so; and so are points placed past
   // it where the count is missing or smaller)
   if (cut) cut.values += counted > most ? counted - most : past;
   return Math.min(most, counted);
+=======
+    if (i >= MAX_POINTS) past++; else if (i >= counted) counted = i + 1;
+  }
+  // (a count past the most kept: the points there are left out, so the reader can say so; and so are points placed past
+  // it where the count is missing or smaller)
+  if (cut) cut.values += counted > MAX_POINTS ? counted - MAX_POINTS : past;
+  return Math.min(MAX_POINTS, counted);
+>>>>>>> origin/staging
 }
 
 /** The most points a cache keeps. */
@@ -211,13 +225,22 @@ function named<K extends string>(doc: Document, ns: string, names: readonly K[])
   return out;
 }
 
+<<<<<<< HEAD
 /** The numbers and labels a chart part cached beside each of its references (`most`: the most points of one, and of them all, where they are to be other than a file's usual). */
 export function cachesOf(doc: Document, cut?: { values: number }, file: { values: number } = { values: 0 }, most: { points: number; all: number } = { points: MAX_POINTS, all: CACHE_TOTAL }): { ref: string; values: string[] }[] {
+=======
+/** The numbers and labels a chart part cached beside each of its references. */
+export function cachesOf(doc: Document, cut?: { values: number }, file: { values: number } = { values: 0 }): { ref: string; values: string[] }[] {
+>>>>>>> origin/staging
   const out: { ref: string; values: string[] }[] = [];
   // (at most a million cached values in all, counted before each cache's room is made: a damaged
   // file with many huge caches is cut short instead of using up memory)
   // (and at most FILE_TOTAL in all the charts of its file, counted in `file`)
+<<<<<<< HEAD
   let budget = most.all;
+=======
+  let budget = CACHE_TOTAL;
+>>>>>>> origin/staging
   // (of those, only the points that are there: a long range with few values in it takes nothing from the file's other charts)
   const room = (n: number, points: number): boolean => {
     if (n > budget) { budget = 0; if (cut) cut.values += n; return false; }
@@ -236,7 +259,11 @@ export function cachesOf(doc: Document, cut?: { values: number }, file: { values
     kids(dim, 'lvl').slice(0, block?.levels ?? 1).forEach((lvl, li) => {
       if (!f) return;
       const pts = kids(lvl, 'pt');
+<<<<<<< HEAD
       const places = placesOf(pts), count = pointCount(lvl.getAttribute('ptCount'), places, cut, most.points);
+=======
+      const places = placesOf(pts), count = pointCount(lvl.getAttribute('ptCount'), places, cut);
+>>>>>>> origin/staging
       if (!room(count, pts.length)) return;
       const values: string[] = Array(count).fill('');
       for (let k = 0; k < pts.length; k++) {
@@ -259,7 +286,11 @@ export function cachesOf(doc: Document, cut?: { values: number }, file: { values
       const cache = kids(el, tag === 'numRef' ? 'numCache' : 'strCache')[0];
       if (!f || !cache) continue;
       const pts = kids(cache, 'pt');
+<<<<<<< HEAD
       const places = placesOf(pts), count = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), places, cut, most.points);
+=======
+      const places = placesOf(pts), count = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), places, cut);
+>>>>>>> origin/staging
       if (!room(count, pts.length)) continue;
       const values: string[] = Array(count).fill('');
       for (let k = 0; k < pts.length; k++) {
@@ -277,7 +308,11 @@ export function cachesOf(doc: Document, cut?: { values: number }, file: { values
   for (const el of older.multiLvlStrRef) {
     const cache = kids(el, 'multiLvlStrCache')[0];
     const lvls = kids(cache, 'lvl');
+<<<<<<< HEAD
     const n = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), lvls.flatMap((l) => placesOf(kids(l, 'pt'))), cut, most.points);
+=======
+    const n = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), lvls.flatMap((l) => placesOf(kids(l, 'pt'))), cut);
+>>>>>>> origin/staging
     // (a reference with no cache covers every level its block has, as the Excel reader counts them)
     // (which way the block runs is told by the count the file gives, as the Excel reader tells it: none when it gives none)
     const given = Number(kids(cache, 'ptCount')[0]?.getAttribute('val') ?? 0) || 0;

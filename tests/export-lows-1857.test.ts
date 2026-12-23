@@ -92,10 +92,16 @@ describe('bitmap records of a metafile ([MS-EMF] 2.3.1)', () => {
     expect(pixelsIn(emfToSvg(maskBlt(0xcc000042 | 0))!.svg).map((p) => p.slice(0, 3))).toEqual([[0, 0, 0], GREEN, BLUE, [0, 0, 0]]);
   });
   it('an operation on the bitmap is the same with a flag beside it', () => {
-    // (SRCAND, SRCPAINT, SRCINVERT and NOTSRCCOPY, with CAPTUREBLT and with NOMIRRORBITMAP, wingdi.h)
-    for (const rop of [0x8800c6, 0xee0086, 0x660046, 0x330008]) for (const flag of [0x40000000, 0x80000000]) {
+    // (SRCAND, SRCPAINT, SRCINVERT, NOTSRCCOPY and MERGEPAINT, with CAPTUREBLT and with NOMIRRORBITMAP, wingdi.h)
+    for (const rop of [0x8800c6, 0xee0086, 0x660046, 0x330008, 0xbb0226]) for (const flag of [0x40000000, 0x80000000]) {
       expect(pixelsIn(emfToSvg(bitBlt((rop | flag) | 0))!.svg)).toEqual(pixelsIn(emfToSvg(bitBlt(rop))!.svg));
     }
+  });
+  it('the inverted bitmap ORed or ANDed with what is there is drawn inverted, and nothing where that leaves it as it is', () => {
+    // (MERGEPAINT, wingdi.h, and DSna, 0x00220326, of the ternary raster operations in the Windows GDI reference: red, green and blue are inverted)
+    const inverted = [[0, 255, 255, 255], [255, 0, 255, 255], [255, 255, 0, 255]];
+    expect(pixelsIn(emfToSvg(bitBlt(0xbb0226))!.svg)).toEqual([...inverted, [0, 0, 0, 0]]);
+    expect(pixelsIn(emfToSvg(bitBlt(0x220326))!.svg)).toEqual([...inverted, [0, 0, 0, 255]]);
   });
   it('BitBlt and MaskBlt with a negative size go left and up from their corner, and are not mirrored', () => {
     for (const got of [emfToSvg(bitBlt(0xcc0020, [-2, -2])), emfToSvg(maskBlt(0xaacc0020 | 0, false, [0, 0], [-2, -2]))]) {
