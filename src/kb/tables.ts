@@ -162,6 +162,14 @@ const NUMBERS = /([-−]?\d+(?:\.\d+)?)(?:\s*[×xX]\s*10(?:([⁻⁺]?[⁰¹²³�
 // (the same pattern, kept in step with NUMBERS)
 const WHOLE_NUMBER = /^([-−]?\d+(?:\.\d+)?)(?:\s*[×xX]\s*10(?:([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)|\s*\^\s*([-−+]?\d+)|([-−]\d+))|[eE]([-−+]?\d+)|\s+[eE]([-−+]\d+))?$/;
 
+/**
+ * A cell's text with its numbers written in full: ".5" as "0.5", and an en dash typed as the minus of a number the cell
+ * begins with ("–0.5") as a minus. A dash further on is a range's.
+ */
+const inFull = (t: string): string => t
+  .replace(/(^|[\s(<>~≤≥≈,;])([-−–]?)\.(?=\d)/g, (_, before: string, minus: string) => `${before}${minus}0.`)
+  .replace(/^(\s*(?:[<>~≤≥≈]\s*)?\(?)–(?=\d)/, '$1−');
+
 /** Every number in a cell: "3.76, 1.85" or "7.09 (m), 2.08 (quint)" give each shift. */
 export function cellNumbers(c: Cell): number[] {
   if (c === null) return [];
@@ -169,7 +177,7 @@ export function cellNumbers(c: Cell): number[] {
   // (a typographic minus, as the tables show negative values, counts as a minus; a power of ten is one number:
   // 9.8 × 10⁻¹¹, 1.5 x 10⁻⁵, 1.5 × 10^-5, 1.5 × 10−5 or 10-5 (its raised digits lost in a paste) and 9.8E-11 or 1e-5, as
   // the table's own Copy writes it)
-  return [...c.matchAll(NUMBERS)].map((m) => Number(plainNumber(m)));
+  return [...inFull(c).matchAll(NUMBERS)].map((m) => Number(plainNumber(m)));
 }
 
 /** A number as NUMBERS or WHOLE_NUMBER matched it, written as a sheet reads one: -6.4, 9.8E-11. */
@@ -191,7 +199,7 @@ export function cellShiftRanges(c: Cell): [number, number][] {
   const out: [number, number][] = [];
   // (a hyphen or minus sign right between two digits is the range's dash, "7.40−7.28", not a minus;
   // one after a space, "7.26 −0.50", is a minus)
-  for (const m of c.replace(/(\d)[-−](?=\d)/g, '$1–').matchAll(/([-−]?\d+(?:\.\d+)?)(?:\s*–\s*([-−]?\d+(?:\.\d+)?))?/g)) {
+  for (const m of inFull(c).replace(/(\d)[-−](?=\d)/g, '$1–').matchAll(/([-−]?\d+(?:\.\d+)?)(?:\s*–\s*([-−]?\d+(?:\.\d+)?))?/g)) {
     const a = Number(m[1].replace('−', '-'));
     const b = m[2] === undefined ? a : Number(m[2].replace('−', '-'));
     out.push([Math.min(a, b), Math.max(a, b)]);
@@ -384,16 +392,16 @@ export function tableTsv(t: KbTable, rows: RowMatch[], order?: (columns: KbColum
   // number (a limit's as <4E-8)
   // A number in brackets (a Hammett constant the paper marks as less certain) goes without them, since a
   // sheet reads (0.53) as −0.53; an Uncertain column at the end then names the columns it was in.
-  const bracketed = (c: KbColumn, v: Cell) => ((c.numeric || c.shift) && typeof v === 'string' ? /^\(\s*\+?([-−]?\d+(?:\.\d+)?)\s*\)$/.exec(v.trim())?.[1] ?? null : null);
+  const bracketed = (c: KbColumn, v: Cell) => ((c.numeric || c.shift) && typeof v === 'string' ? /^\(\s*\+?([-−]?\d+(?:\.\d+)?)\s*\)$/.exec(inFull(v.trim()))?.[1] ?? null : null);
   const cell = (c: KbColumn, v: Cell) => {
     const inner = bracketed(c, v);
     if (inner !== null) return inner.replace('−', '-');
     // (a shift column's cell with one shift is a number too; one with several peaks goes as it is shown)
     if (!(c.numeric || c.shift) || typeof v !== 'string') return clean(v);
-    const t = v.trim();
-    const limit = /^[<>~]/.exec(t)?.[0] ?? '';
+    const t = inFull(v.trim());
+    const limit = /^[<>~≤≥≈]\s*/.exec(t)?.[0] ?? '';
     const m = WHOLE_NUMBER.exec(t.slice(limit.length));
-    return m ? limit + plainNumber(m) : clean(v);
+    return m ? limit.trim() + plainNumber(m) : clean(v);
   };
   // (`order`: the columns in the order the window shows them, by table part; a heading is cleaned
   // as a cell is, since an imported CSV heading can hold a line break; outside review of #1302)
@@ -562,7 +570,7 @@ export function parseUserTable(text: string, title: string, id: string): KbTable
   });
   // (a column of numbers sorts as numbers, those written with a power of ten, 9.8E-11 or 1.5 × 10⁻⁵, too: kept as
   // typed, read by cellNumbers when sorted; outside review of #1304)
-  for (const c of columns) if (!c.shift && rows.every((r) => { const v = r[c.key]; return v === null || typeof v === 'number' || WHOLE_NUMBER.test(v.trim()); })) c.numeric = true;
+  for (const c of columns) if (!c.shift && rows.every((r) => { const v = r[c.key]; return v === null || typeof v === 'number' || WHOLE_NUMBER.test(inFull(v.trim())); })) c.numeric = true;
   return { id, title, about: 'A table you imported, kept on this computer.', columns, rows, sources: [{ label: 'Imported by you' }], personal: true };
 }
 
