@@ -402,6 +402,12 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
   return out;
 }
 
+/** The way from one atom to another on the page, as a unit vector. */
+function pageWay(from: Vec, to: Vec): [number, number] {
+  const dx = to.x - from.x, dy = to.y - from.y, l = Math.hypot(dx, dy) || 1;
+  return [dx / l, dy / l];
+}
+
 /**
  * The atom's configuration as a stereo bond on one of its other bonds shows it (a ring's plain
  * bold edge read for it, say), told as the way the bond `sub` would point to show the same: +1
@@ -418,7 +424,7 @@ function ringBondSense(doc: Doc, at: number, sub: number): number {
   const det = (u: number[], w: number[], e: number[]) => u[0] * (w[1] * e[2] - w[2] * e[1]) - u[1] * (w[0] * e[2] - w[2] * e[0]) + u[2] * (w[0] * e[1] - w[1] * e[0]);
   const minus = (u: number[], w: number[]) => u.map((t, k) => t - w[k]);
   const hand = (z: (b: Bond) => number) => {
-    const v = bonds.map((b) => { const q = doc.atoms.get(other(b))!, dx = q.x - p.x, dy = q.y - p.y, l = Math.hypot(dx, dy) || 1; return [dx / l, dy / l, z(b)]; });
+    const v = bonds.map((b) => [...pageWay(p, doc.atoms.get(other(b))!), z(b)]);
     const d = v.length === 3 ? det(v[0], v[1], v[2]) : det(minus(v[1], v[0]), minus(v[2], v[0]), minus(v[3], v[0]));
     return Math.abs(d) < 0.05 ? 0 : Math.sign(d);
   };
@@ -1148,7 +1154,7 @@ function haworthWedges(doc: Doc, atoms: Set<number>, rings: readonly HaworthFace
     const want = Math.sign(handed(nbrs.map((x) => ways.get(x.id)!)));
     if (!want) continue;
     const here = doc.atoms.get(c)!;
-    const flat = nbrs.map((x) => { const q = doc.atoms.get(other(x))!, dx = q.x - here.x, dy = q.y - here.y, l = Math.hypot(dx, dy) || 1; return [dx / l, dy / l]; });
+    const flat = nbrs.map((x) => pageWay(here, doc.atoms.get(other(x))!));
     const opts: { bond: Bond; to: number; sign: number; size: number; between: boolean }[] = [];
     nbrs.forEach((x, k) => {
       if (x.order !== 1 || (x.display !== 'solid' && !edge.has(x.id)) || !atoms.has(other(x))) return;

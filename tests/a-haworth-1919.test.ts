@@ -122,6 +122,7 @@ const NAMES: Record<string, string> = {
 
 describe('a Haworth ring is read by the side of the ring each group is on', () => {
   it('β-D-glucopyranose is PubChem CID 64689, and not β-D-galactopyranose', () => {
+    // https://pubchem.ncbi.nlm.nih.gov/compound/64689 (β-D-glucopyranose, PubChem CID 64689)
     expect(read(template('b-glc'))).toBe(canon('C([C@@H]1[C@H]([C@@H]([C@H]([C@@H](O1)O)O)O)O)O'));
     expect(read(template('b-gal'))).not.toBe(read(template('b-glc')));
   });
