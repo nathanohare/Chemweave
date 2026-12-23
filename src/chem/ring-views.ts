@@ -794,9 +794,22 @@ function nextToDouble(doc: Doc, id: number): boolean {
 const GROUP_ATOMS = 5000;
 
 /** An explicit hydrogen with nothing to tell it from the atom's own (drawn H or typed as the label H, no isotope). */
-export function plainH(doc: Doc, id: number): boolean {
+function plainH(doc: Doc, id: number): boolean {
   const a = doc.atoms.get(id)!;
   return a.z === 1 && (!a.label || a.label === 'H') && !a.isotope && !a.charge && !a.radical;
+}
+
+/**
+ * The plain hydrogens left out of repeat groups (`inner`: the atoms inside the brackets) that are otherwise whole among
+ * `atoms`: the group is there all the same, and a hydrogen not taken is on its atom either way.
+ */
+export function hydrogensOfGroups(doc: Doc, atoms: ReadonlySet<number>, groups: readonly { inner: readonly number[] }[]): number[] {
+  const out = new Set<number>();
+  for (const g of groups) {
+    const left = g.inner.filter((id) => !atoms.has(id));
+    if (left.length && left.length < g.inner.length && left.every((id) => plainH(doc, id) && doc.neighbors(id).every((n) => atoms.has(n.id)))) for (const id of left) out.add(id);
+  }
+  return [...out];
 }
 
 /**

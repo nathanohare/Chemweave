@@ -310,13 +310,15 @@ export class Recovery {
   /**
    * Delete these tabs' copies. The list says so first: should the app stop in between, it names no copy that
    * isn't there, and a copy still there is not offered as one its list hasn't got yet (leftOver). One that
-   * can't be deleted stays named so, and is tried again the next time.
+   * can't be deleted stays named so, and is tried again the next time. A list that can't be written (a full
+   * disk) stops no copy from going: that makes the room, and it is written then.
    */
   private async dropTabs(ids: readonly number[]): Promise<void> {
     for (const id of ids) { const had = this.tabs.get(id); if (had) this.gone.add(had.file); this.forgetTab(id); }
-    await this.writeManifest();
+    const listed = await this.writeManifest().then(() => true, () => false);
     let failed: unknown;
     for (const file of [...this.gone]) try { await this.store.remove(this.key(file)); this.gone.delete(file); } catch (e) { failed ??= e; }
+    if (!listed) await this.writeManifest();
     if (failed) throw failed;
   }
 

@@ -670,6 +670,8 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
         const on = under ?? { rgba: new Uint8Array(rgba.length), blank: !drawn, place: key, w, h, clip: s.clip, at: 0 };
         // (its operation told by its own byte: a flag such as CAPTUREBLT may stand beside it)
         if (mask) { if (!masked(on, rgba, w, h, op, mask, off, size)) return; }
+        // (copied over whatever is there: the bitmap itself)
+        else if (op === SRCCOPY >>> 16) on.rgba = rgba;
         else { const r = rasterOp(op, brushColor()); for (let i = 0; i < rgba.length; i += 4) combineAt(on, i, r, rgba); }
         const el = `<image width="1" height="1" preserveAspectRatio="none" transform="matrix(${key})" href="data:image/png;base64,${base64(rgbaToPng(shownPixels(on), w, h))}"/>`;
         if (under) body[body.length - 1] = el;
@@ -827,7 +829,9 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
     const [a, b, c, d, e, f] = [0, 4, 8, 12, 16, 20].map((k) => dv.getFloat32(at + k, true));
     if (![a, d, e, f].every((v) => Number.isFinite(v) && Math.abs(v) < 1e6) || !a || !d || b || c) return src;
     const x = Math.round(src[0] * a + e), y = Math.round(src[1] * d + f);
-    return [x, y, Math.round((src[0] + src[2]) * a + e) - x, Math.round((src[1] + src[3]) * d + f) - y];
+    // (a part under half a pixel is one pixel: 0 stands for the rest of the bitmap)
+    const long = (n: number, end: number, by: number) => end || Math.sign(n * by);
+    return [x, y, long(src[2], Math.round((src[0] + src[2]) * a + e) - x, a), long(src[3], Math.round((src[1] + src[3]) * d + f) - y, d)];
   };
 
   /** The mask of a MaskBlt or PlgBlt record, whose fields start at `at`; none when it has no bitmap. */

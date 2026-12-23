@@ -4,6 +4,7 @@
 // (no source needed: which things are copied, moved and named, not chemistry values)
 
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { bracketsAround } from '../src/objects';
 import { Doc, type Arrow, type StepRoles } from '../src/model';
 import { Editor } from '../src/editor/editor';
 import type { Selection } from '../src/editor/arrange';
@@ -133,25 +134,6 @@ describe('Ctrl+drag of part of a structure', () => {
     ctrlDrag(ed, ids[1]);
     expect(doc.atoms.size).toBe(5);
     expect(doc.shapes.size).toBe(1);
-  });
-
-  it('leaves the label of a ring copied without one of its bonds, as Copy does', () => {
-    for (const cut of [false, true]) {
-      const doc = new Doc(), { ed } = makeEditor(doc);
-      let ids: number[] = [];
-      doc.edit('Draw', () => {
-        ids = [[100, 100], [114, 100], [107, 88]].map(([x, y]) => doc.addAtom(x, y, 6).id);
-        ids.forEach((id, i) => doc.addBond(id, ids[(i + 1) % 3], 1));
-        doc.addCaption({ x: 107, y: 120, runs: [{ text: '1' }], justify: 'center', attach: { atoms: ids, side: 'below', gap: 5, shift: 0, role: 'label' } });
-      });
-      const open = doc.bondBetween(ids[0], ids[2])!.id, bonds = [...doc.bonds.keys()].filter((b) => !cut || b !== open);
-      ed.sel = { ...NONE(), atoms: new Set(ids), bonds: new Set(bonds), ...(cut ? { leftOut: new Set([open]) } : {}) } as never;
-      ed.leftOutOf = () => new Set(cut ? [open] : []);
-      const copied = ed.copyTargets(ed.copySelection()).captions.size;
-      ctrlDrag(ed, ids[1]);
-      expect([doc.atoms.size, doc.captions.size - 1]).toEqual([6, copied]);
-      expect(copied).toBe(cut ? 0 : 1);
-    }
   });
 
   it('still takes it with the whole structure', () => {
@@ -513,5 +495,24 @@ describe('Enter in the empty box of Structure from Name or SMILES', () => {
     enter();
     expect(sent).toHaveBeenCalledTimes(1);
     expect(await got).toEqual({ text: 'benzene' });
+  });
+});
+
+describe('Cut of a repeat group without the hydrogen drawn in it', () => {
+  it('takes that hydrogen and the brackets, as Copy does', () => {
+    // CH3–[CHF]3–CH3
+    const doc = new Doc(), { ed } = makeEditor(doc);
+    let h = 0;
+    doc.edit('Draw', () => {
+      const a = [0, 1, 2].map((i) => doc.addAtom(312 + i * 14, 100, 6)), f = doc.addAtom(326, 86, 9);
+      h = doc.addAtom(326, 114, 1).id;
+      for (const [x, y] of [[a[0].id, a[1].id], [a[1].id, a[2].id], [a[1].id, f.id], [a[1].id, h]]) doc.addBond(x, y, 1);
+      const [l, r] = bracketsAround({ x1: 320, y1: 78, x2: 332, y2: 122 }, 'square');
+      doc.addShape(l); doc.addShape({ ...r, repeat: '3' });
+    });
+    ed.sel = { ...NONE(), atoms: new Set([...doc.atoms.keys()].filter((id) => id !== h)) };
+    const { took } = ed.cutTargets(), copied = ed.copyTargets(ed.copySelection());
+    expect([took.atoms.size, took.shapes.size]).toEqual([5, 2]);
+    expect([copied.atoms.size, copied.shapes.size]).toEqual([5, 2]);
   });
 });

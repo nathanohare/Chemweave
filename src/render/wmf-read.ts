@@ -45,6 +45,9 @@ function emfIn(wmf: Uint8Array): Uint8Array | null {
 /** Records that draw nothing: the map mode, window and viewport, background, stretch mode, and saving, restoring and comments ([MS-WMF] 2.1.1.1 RecordType). */
 const SETUP = new Set([0x0103, 0x020b, 0x020c, 0x020d, 0x020e, 0x0102, 0x0201, 0x0209, 0x0104, 0x0106, 0x0107, 0x001e, 0x0127, META_ESCAPE]);
 const SRCCOPY = 0x00cc0020;
+/** Those that say where on the page a place is: the map mode, and the window's and the viewport's corner and size. */
+const MAPPING = new Set([0x0103, 0x020b, 0x020c, 0x020d, 0x020e]);
+const SAVE_DC = 0x001e, RESTORE_DC = 0x0127;
 
 /**
  * The packed DIB of a WMF that holds a picture: a bitmap copied whole to the page (META_STRETCHDIB, [MS-WMF] 2.3.1.6, or
@@ -58,11 +61,15 @@ export function dibInWmf(wmf: Uint8Array): Uint8Array | null {
   if (at + 18 > wmf.length || v.getUint16(at + 2, true) !== 9) return null;
   at += 18;
   const drawn: { op: number; dib: Uint8Array; place: string }[] = [];
+  const made = () => (drawn.length === 1 && drawn[0].op === SRCCOPY >>> 16 ? drawn[0].dib : together(drawn));
+  // (the mapping as it is now, and each one saved: the same numbers under another mapping are another place)
+  let mapping: Record<number, string> = {};
+  const saved: Record<number, string>[] = [];
   // bounded: every record is at least 6 bytes (checked), and the loop ends at the file's end
   while (at + 6 <= wmf.length) {
     const size = v.getUint32(at, true) * 2, fn = v.getUint16(at + 4, true);
     if (size < 6 || at + size > wmf.length) return null;
-    if (fn === 0) return drawn.length === 1 && drawn[0].op === SRCCOPY >>> 16 ? drawn[0].dib : together(drawn);
+    if (fn === 0) return made();
     if (fn === 0x0f43 || fn === 0x0b41) {
       // (the size and place copied from, and the size drawn at, come after the raster operation and META_STRETCHDIB's color usage)
       const from = at + (fn === 0x0f43 ? 12 : 10), data = from + 16;
@@ -73,13 +80,21 @@ export function dibInWmf(wmf: Uint8Array): Uint8Array | null {
       const w = core ? v.getUint16(data + 4, true) : v.getInt32(data + 4, true), h = core ? v.getUint16(data + 6, true) : Math.abs(v.getInt32(data + 8, true));
       // (all of it, and neither mirrored nor upside down)
       if (v.getInt16(from, true) !== h || v.getInt16(from + 2, true) !== w || v.getUint32(from + 4, true) !== 0 || v.getInt16(from + 8, true) <= 0 || v.getInt16(from + 10, true) <= 0) return null;
-      drawn.push({ op, dib: wmf.subarray(data, at + size), place: [8, 10, 12, 14].map((k) => v.getInt16(from + k, true)).join() });
+      drawn.push({ op, dib: wmf.subarray(data, at + size), place: JSON.stringify([[8, 10, 12, 14].map((k) => v.getInt16(from + k, true)), mapping]) });
     } else if (!SETUP.has(fn)) return null;
     // (a window or viewport measured the other way turns the picture over)
     else if ((fn === 0x020c || fn === 0x020e) && size >= 10 && (v.getInt16(at + 6, true) < 0 || v.getInt16(at + 8, true) < 0)) return null;
+    else if (MAPPING.has(fn)) mapping = { ...mapping, [fn]: wmf.subarray(at + 6, Math.min(at + size, at + 10)).join() };
+    else if (fn === SAVE_DC) saved.push(mapping);
+    else if (fn === RESTORE_DC && size >= 8) {
+      // (counted back from the last one saved, or from the first; [MS-WMF] 2.3.5.10)
+      const n = v.getInt16(at + 6, true), to = n < 0 ? saved.length + n : n - 1;
+      if (to >= 0 && to < saved.length) { mapping = saved[to]; saved.length = to; }
+    }
     at += size;
   }
-  return null;
+  // (a file without its last record)
+  return made();
 }
 
 /** Bitmaps of one size drawn on one place of the white page, one after another, as one packed DIB (24 bits a pixel); null when they aren't, or one can't be read. */

@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bracketsAround } from '../src/objects';
 import { drawnOutMolfile, savedMolfile } from '../src/chem/molfile';
 import { writePicture } from '../src/io/clipboard';
+import { copiedDrawing } from '../src/io/extract-drawing';
 import { writePdf, type PdfPage } from '../src/io/pdf';
 import { Recovery } from '../src/keep/recovery';
 import { memoryStore } from '../src/keep/store';
@@ -77,6 +78,8 @@ describe('a bitmap of a metafile drawn with what is under it', () => {
     const tall = bitmap(RED, RED, GREEN, GREEN, BLUE, WHITE, WHITE, BLUE);
     expect(only(blt(SRCCOPY, tall, [1, 1], [0, 1], 2))).toEqual(solid(BLUE, WHITE, WHITE, BLUE));
     expect(only(blt(SRCCOPY, tall, [2, 2], [0, 1]))).toEqual(solid(GREEN, GREEN, BLUE, WHITE));
+    // (a quarter of a pixel is one, not all of it)
+    expect(only(blt(SRCCOPY, tall, [1, 1], [0, 4], 0.25))).toEqual(solid(GREEN));
   });
 });
 
@@ -105,6 +108,21 @@ describe('a Windows metafile of bitmaps on one place', () => {
     expect(dibInWmf(wmf(stretch(0xc000ca, a)))).toBeNull();
     expect(dibInWmf(wmf())).toBeNull();
   });
+  it('and not when the page is moved under them, but for a move taken back', () => {
+    const a = bitmap(RED, RED, RED, RED), b = bitmap(BLUE, BLUE, BLUE, BLUE);
+    /** A record of these 16-bit values. */
+    const rec = (fn: number, ...values: number[]) => new Uint8Array(new Uint16Array([3 + values.length, 0, fn, ...values.map((x) => x & 0xffff)]).buffer);
+    // (META_SETWINDOWORG and META_SETVIEWPORTORG, [MS-WMF] 2.3.5.31 and 2.3.5.29)
+    for (const fn of [0x020b, 0x020d]) {
+      expect(dibInWmf(wmf(rec(fn, 0, 0), stretch(SRCCOPY, a), rec(fn, 0, 100), stretch(SRCCOPY, b)))).toBeNull();
+      expect(read(dibInWmf(wmf(rec(fn, 0, 0), stretch(SRCCOPY, a), rec(0x001e), rec(fn, 0, 100), rec(0x0127, -1), stretch(SRCCOPY, b))))).toEqual([BLUE, BLUE, BLUE, BLUE]);
+    }
+  });
+  it('is read without its last record too', () => {
+    const whole = wmf(stretch(SRCCOPY, bitmap(RED, GREEN, BLUE, WHITE)));
+    expect(dibInWmf(whole)).not.toBeNull();
+    expect(dibInWmf(whole.subarray(0, whole.length - 6))).toEqual(dibInWmf(whole));
+  });
 });
 
 describe('a PDF page over 200 inches', () => {
@@ -121,6 +139,11 @@ describe('a PDF page over 200 inches', () => {
     const plain = await pdf(14400, 7200);
     expect(plain).toContain('/MediaBox [0 0 14400 7200] /Resources');
     expect(plain).not.toContain('UserUnit');
+    // (a side that is 200 inches but for rounding, and a page longer than any: no number is written with an exponent)
+    expect(await pdf(14400.000000000002, 7200)).not.toContain('UserUnit');
+    const long = await pdf(3e10, 200);
+    expect(long).toContain('/MediaBox [0 0 14400 3]');
+    expect(long).not.toMatch(/\de-\d/);
   });
 });
 
@@ -144,6 +167,13 @@ describe('a browser’s clipboard that refuses a later copy', () => {
     };
     expect(await copy()).toBeNull();
     expect(had).toEqual(['picture']);
+    // (two copies made after it, both refused)
+    let done!: (b: Blob) => void;
+    const got = writePicture(new Promise<Blob>((ok) => { done = ok; }));
+    await Promise.allSettled([navigator.clipboard.writeText('x'), navigator.clipboard.writeText('y')]);
+    done(new Blob(['x']));
+    expect(await got).toBeNull();
+    had.length = 1;
     refuse = false;
     expect(await copy()).toContain('something else was copied');
     expect(had).toEqual(['picture', 'x']);
@@ -186,6 +216,15 @@ describe('a recovery copy being deleted as the app stops', () => {
       expect(await found(store), `stopped after ${n}`).toEqual(n === 1 ? [] : ['1 2']);
     }
   });
+  it('goes though the list can’t be written, on a full disk', async () => {
+    const store = memoryStore(), put = store.put.bind(store);
+    let full = false;
+    const r = new Recovery({ ...store, list: store.list.bind(store), get: store.get.bind(store), remove: async (k: string) => { await store.remove(k); full = false; }, put: async (...a: Parameters<typeof put>) => { if (full) throw new Error('full'); return put(...a); } } as typeof store, 'me');
+    await r.copy([tab(1), tab(2)]);
+    full = true;
+    await r.closed(1);
+    expect(await found(store)).toEqual(['2 1']);
+  });
   it('that can’t be deleted is tried again', async () => {
     const store = memoryStore(), remove = store.remove.bind(store);
     let held = true;
@@ -224,6 +263,9 @@ it('a repeat group with only its drawn hydrogen left out is still drawn out', ()
   expect(count(savedMolfile(doc, heavy, '').molblock)).toBe(3);
   const smiles = drawnOutMolfile(doc, heavy);
   expect([count(smiles.molblock), smiles.repeatLeft]).toEqual([3, undefined]);
+  // Copy takes the group whole, and Cut leaves nothing of it
+  const part = copiedDrawing(doc, { atoms: new Set(heavy), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
+  expect([part.atoms.size, part.shapes.size]).toEqual([5, 2]);
   // (without its fluorine it is not whole)
   expect(drawnOutMolfile(doc, heavy.filter((id) => doc.atoms.get(id)!.z !== 9)).repeatLeft).toBe(true);
 });

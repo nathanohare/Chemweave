@@ -390,7 +390,7 @@ const MAX_PAGE = 14400;
 /** How many points each of a page's units is (its UserUnit, ISO 32000-1 §7.7.3.3, table 30): 1, and more for a page over 200 inches, which would be cut off or refused. */
 export const pageUnit = (page: { w: number; h: number }): number => {
   const over = Math.max(page.w, page.h) / MAX_PAGE;
-  return over > 1 && Number.isFinite(over) ? Math.ceil(over * 100) / 100 : 1;
+  return over > 1 + 1e-9 && Number.isFinite(over) ? Math.ceil(over * 100) / 100 : 1;
 };
 
 /** Where a place in the file is, as a destination: the page, scrolled to `y` points down from its top (ISO 32000-1 §12.3.2.2, /XYZ). */
@@ -577,7 +577,7 @@ export async function writePdf(pages: PdfPage[], opts: PdfOptions): Promise<Uint
     const ops: string[] = [];
     const usedFonts = new Set<string>(), usedImages = new Set<number>(), usedStates = new Set<string>();
     const unit = pageUnit(page);
-    if (unit !== 1) ops.push(`${1 / unit} 0 0 ${1 / unit} 0 0 cm`);
+    if (unit !== 1) { const by = (1 / unit).toFixed(12); ops.push(`${by} 0 0 ${by} 0 0 cm`); }
     // points from the top left, as recorded: flip the page's y axis
     ops.push(`1 0 0 -1 0 ${num(page.h)} cm`);
     if (page.origin) ops.push(`1 0 0 1 ${num(-page.origin.x)} ${num(-page.origin.y)} cm`);
@@ -694,7 +694,9 @@ export async function writePdf(pages: PdfPage[], opts: PdfOptions): Promise<Uint
       usedStates.size ? `/ExtGState << ${[...usedStates].map((g) => `/${g} ${g.slice(1)} 0 R`).join(' ')} >>` : '',
     ].filter(Boolean).join(' ');
     const annots = linkAnnots(o, page, pages, pageIds);
-    kids.push(o.put(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${num(page.w / unit)} ${num(page.h / unit)}]${unit === 1 ? '' : ` /UserUnit ${num(unit)}`} /Resources << ${res} >> /Contents ${content} 0 R${annots.length ? ` /Annots [${annots.map((n) => `${n} 0 R`).join(' ')}]` : ''} >>`, pageIds[pageNo]));
+    // (3 units is the least a side can be, ISO 32000-1, Annex C: a page long enough can be thinner in its larger units)
+    const side = (v: number) => num(unit === 1 ? v : Math.max(3, v / unit));
+    kids.push(o.put(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${side(page.w)} ${side(page.h)}]${unit === 1 ? '' : ` /UserUnit ${num(unit)}`} /Resources << ${res} >> /Contents ${content} 0 R${annots.length ? ` /Annots [${annots.map((n) => `${n} 0 R`).join(' ')}]` : ''} >>`, pageIds[pageNo]));
   }
   // (a font file that stands in for two families, or is a face's and a fallback too, is written once:
   // each font keeps its own widths and character map)

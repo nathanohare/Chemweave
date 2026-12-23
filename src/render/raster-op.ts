@@ -30,10 +30,12 @@ export function rasterOp(op: number, brush: readonly number[] | null): RasterOp 
   return { op, lo: of(255, 0), loNot: of(0, 0), hi: of(255, 255), hiNot: of(0, 255), idle: op === 0xaa || (!brush && !noBrush(op)), free: noBitmap(op) };
 }
 
+// (used again for every pixel: a photo has millions)
+const was = new Uint8Array(3), is = new Uint8Array(3);
 /** Do operation `r` at pixel `i` of `on`, with the bitmap's pixel at `at` of `s`. */
 export function combineAt(on: Ground, i: number, r: RasterOp, s: ArrayLike<number>, at = i): void {
   if (r.idle) return;
-  const g = on.rgba, known = g[i + 3] === 255, was = [0, 0, 0], is = [0, 0, 0];
+  const g = on.rgba, known = g[i + 3] === 255;
   let whole = true, none = true;
   for (let k = 0; k < 3; k++) {
     const v = s[at + k], d = g[i + k];

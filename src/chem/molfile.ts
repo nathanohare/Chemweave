@@ -15,7 +15,7 @@ import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, chargedDiatomic, isCarbonyl
 import { hasStereoMarks, writeLabelStereo, type LabelAtoms } from './label-stereo';
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticAsSingle, kekuleDoubles } from './aromatic';
-import { flatStandIn, puckeredSixRing, hydrogensReadBy, plainH } from './ring-views';
+import { flatStandIn, puckeredSixRing, hydrogensOfGroups, hydrogensReadBy } from './ring-views';
 import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
 import { loneIon, readSpecies } from './species';
 import { labelBridge, type LabelBridge } from './diatomic-bridge';
@@ -698,18 +698,12 @@ export function repeatsToWrite(doc: Doc, ids: Iterable<number>, x: RepeatExpansi
 
 /**
  * These atoms, with the hydrogens their stereocentres are read by where those were left out (hydrogensReadBy), and
- * the plain hydrogens left out of a repeat group taken otherwise whole: the group is there all the same, and a
- * hydrogen not taken is on its atom either way.
+ * those left out of a repeat group taken otherwise whole (hydrogensOfGroups).
  */
 function withHydrogensReadBy(doc: Doc, atomIds: Iterable<number>, groups: readonly RepeatGroup[]): number[] {
   const ids = [...atomIds], mine = new Set(ids);
   for (const id of hydrogensReadBy(doc, mine)) if (!mine.has(id)) { mine.add(id); ids.push(id); }
-  for (const g of groups) {
-    const out = g.inner.filter((id) => !mine.has(id));
-    if (!out.length || out.length === g.inner.length) continue;
-    if (out.every((id) => plainH(doc, id) && doc.neighbors(id).every((n) => mine.has(n.id)))) for (const id of out) { mine.add(id); ids.push(id); }
-  }
-  return ids;
+  return [...ids, ...hydrogensOfGroups(doc, mine, groups)];
 }
 
 /**
