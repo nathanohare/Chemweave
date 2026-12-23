@@ -1773,9 +1773,11 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       let pic: string | undefined;
       if (o.kind === 'picture') {
         // (a photo turned by its Exif orientation goes in upright)
-        const up = o.src && srcTurn(o.src) > 1 ? await uprightPicture(fromDataUrl(o.src)) : null;
+        let up: { mime: string; bytes: Uint8Array } | null = null;
+        // (one whose data can't be read is left out below, as any other such picture)
+        if (o.src && srcTurn(o.src) > 1) try { up = await uprightPicture(fromDataUrl(o.src)); } catch { /* left out */ }
         const img = o.src ? dataUrlBytes(up ? dataUrl(up.bytes, up.mime) : o.src) : null;
-        if (!img) continue;
+        if (!img) { if (o.src && opts.notes && !opts.notes.includes(PICTURE_LOST_NOTE)) opts.notes.push(PICTURE_LOST_NOTE); continue; }
         imageNo++;
         const media = `xl/media/image${imageNo}.${img.ext}`;
         // (typed as picture-parts.ts places it: an unusual kind by an override of its own)

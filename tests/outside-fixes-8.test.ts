@@ -336,7 +336,7 @@ describe('Saving ▸ a writer\'s note that starts in lower case starts a sentenc
 
 describe('RTF writer ▸ numbered items after a list split twice at one level, and a Start At on a nested item', () => {
   const markers = async (paras: { text: string; ps: Partial<ParaStyle> }[]) => listInfo((await readRtf(await writeRtf(docOf(paras)))).doc.paras).map((x) => x.marker);
-  it('1., bullet, a., bullet, b. reads back with b., not a. again', async () => {
+  it('1., bullet, a., bullet, a. reads back with a., as the page numbers it after an item of another kind at its level', async () => {
     expect(await markers([
       { text: 'One', ps: { list: 'number' } },
       { text: 'Dot', ps: { list: 'bullet', level: 1, bullet: '•' } },
@@ -344,7 +344,7 @@ describe('RTF writer ▸ numbered items after a list split twice at one level, a
       { text: 'Star', ps: { list: 'bullet', level: 1, bullet: '★' } },
       { text: 'Bee', ps: { list: 'number', level: 1 } },
       { text: 'Two', ps: { list: 'number' } },
-    ])).toEqual(['1.', '•', 'a.', '★', 'b.', '2.']);
+    ])).toEqual(['1.', '•', 'a.', '★', 'a.', '2.']);
   });
   it('1., bullet, a., bullet, bullet, e. (Start At 5) reads back with e.', async () => {
     expect(await markers([

@@ -16,6 +16,7 @@
 
 import { Doc, outsideValence, type Bond, type BondDisplay } from '../model';
 import type { Vec } from '../geom';
+import { bracketedCopy, followBrackets } from './bracket-refit';
 import { templateById } from './templates';
 import { ringBonds, ringsThroughBond } from './aromatic';
 import { haworthDepths, haworthEdges, haworthFaces, type HaworthFaces } from './haworth';
@@ -861,6 +862,7 @@ function moveOwnWedge(doc: Doc, c: number, bond: number, ring: number, face: Bon
 
 /** Put a layout into the drawing. Call inside an edit. */
 export function applyLayout(doc: Doc, lay: RingLayout): void {
+  const first = lay.moves.keys().next().value, bracketed = first === undefined ? null : bracketedCopy(doc, doc.fragmentOf(first));
   for (const [id, m] of lay.moves) {
     // (a structure turned in 3-D before: a ring drawn afresh is no longer that turn's shape, so its
     // atoms forget their 3-D places; its groups, still as turned, take theirs along, the reader at −z)
@@ -868,6 +870,7 @@ export function applyLayout(doc: Doc, lay: RingLayout): void {
     const xyz: [number, number, number] | undefined = m.ring || m.depth === undefined ? undefined : [m.x, m.y, -m.depth];
     doc.updateAtom(id, { x: m.x, y: m.y, depth: m.depth, ...(turned ? { xyz } : {}) });
   }
+  followBrackets(doc, bracketed);
   // (a wavy bond the shape drew is marked on the bond, so undo, copy and a save keep it: drawn flat
   // again after any of them it is a plain bond again; coordinators #795, from #393)
   for (const [id, { wavyFromShape: fromShape, ...b }] of lay.bonds) doc.updateBond(id, fromShape ? { ...b, shapeWavy: true } : b);
