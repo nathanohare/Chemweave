@@ -277,9 +277,10 @@ function libraryPanel(lib: Library, host: LibraryRefsHost, show: Show, ctx: Hold
   };
 
   const zotero = async () => {
-    // (a link that is there but can't be read is never taken for none: said, and nothing is changed; one that is damaged can only be made again)
-    let had: ZoteroLink | null = null;
+    // (a link that is there but can't be read is never taken for none: said, and nothing is changed; one that is damaged can be made again or disconnected, and so can one that can't be read)
+    let had: ZoteroLink | null = null, unread = false;
     try { had = await host.zotero.read(); } catch (e) {
+      unread = true;
       if (!(e instanceof DamagedZoteroLinkError)) {
         // (one that can never be read, a file with no permission say, can still be replaced: the person decides)
         const why = (e instanceof Error ? e.message : String(e)).replace(/\.$/, '');
@@ -289,10 +290,15 @@ function libraryPanel(lib: Library, host: LibraryRefsHost, show: Show, ctx: Hold
     const got = await ask('Sync with Zotero', [
       { name: 'library', label: 'Library', value: had?.library.replace(/^users\//, '') ?? '', placeholder: 'your user ID, or groups/12345', help: 'Your user ID is on zotero.org/settings/keys ("Your userID for use in API calls").' },
       { name: 'key', label: 'API key', value: had?.key ?? '', type: 'password', help: 'Make one at zotero.org/settings/keys, with "Allow library access" (read-only is enough). It is kept on this computer only.' },
-      ...(had ? [{ name: 'again', label: 'Full sync (not only changes)', type: 'checkbox' as const, value: 'false' }, { name: 'forget', label: 'Disconnect Zotero', type: 'checkbox' as const, value: 'false' }] : []),
+      ...(had ? [{ name: 'again', label: 'Full sync (not only changes)', type: 'checkbox' as const, value: 'false' }] : []),
+      ...(had || unread ? [{ name: 'forget', label: 'Disconnect Zotero', type: 'checkbox' as const, value: 'false' }] : []),
     ], { ok: 'Sync', note: 'Brings your Zotero references, their tags and collections into your library. Zotero itself is not changed. Each sync brings in only what is new or changed since the last.' });
     if (!got) return;
-    if (got.forget === 'true') { await host.zotero.write(null); ctx.flash('This computer no longer reads your Zotero library. The references brought in stay.'); return; }
+    if (got.forget === 'true') {
+      try { await host.zotero.write(null); } catch (e) { ctx.flash(`Zotero could not be disconnected: ${(e instanceof Error ? e.message : String(e)).replace(/\.$/, '')}.`, 12000); return; }
+      ctx.flash('This computer no longer reads your Zotero library. The references brought in stay.');
+      return;
+    }
     const library = zoteroLibrary(got.library);
     if (!library || !got.key.trim()) { ctx.flash('Type your Zotero user ID (a number) and an API key.', 6000); return; }
     const link: ZoteroLink = { library, key: got.key.trim(), version: had && had.library === library && got.again !== 'true' ? had.version : 0 };

@@ -11,6 +11,7 @@ import { hybridPartsOf, showLostCharges } from '../editor/hybrid-brackets';
 import { fragSpans, fragAtomsIn } from './kept-refs';
 import { signsOf } from '../chem/pins';
 import { repeatBracketsOf } from '../chem/move-structure';
+import { hydrogensReadBy } from '../chem/ring-views';
 
 /** The same for a copy to be put somewhere else: a resonance hybrid's charge is on its atoms where its brackets, beside which it is written, aren't copied too (only some of its atoms were). */
 export function copiedDrawing(doc: Doc, sel: Selection | null, without?: Pick<Selection, 'captions' | 'arrows' | 'shapes'>): Doc {
@@ -145,7 +146,7 @@ export function copiedIds(doc: Doc, sel: Selection | null): Selection {
   // (a compound object's parts as Delete takes them, a diagram's structures and their linked text
   // too, so a cut copies all it deletes; coordinators #796, from #350)
   // (bonds Shift+clicked out of the selection, which Delete leaves: not copied, coordinators #1158)
-  const leftOut = sel?.leftOut;
+  let leftOut = sel?.leftOut;
   if (sel) sel = withFrameMembers(doc, withCompoundParts(doc, sel));
   const atoms = new Set<number>(sel ? sel.atoms : doc.atoms.keys());
   const bonds = new Set<number>(sel ? sel.bonds : doc.bonds.keys());
@@ -153,6 +154,13 @@ export function copiedIds(doc: Doc, sel: Selection | null): Selection {
   for (const id of bonds) {
     const b = doc.bonds.get(id);
     if (b) { atoms.add(b.a1); atoms.add(b.a2); }
+  }
+  // a stereocentre brings the hydrogen it is read by, picked or not (its bond Shift+clicked out too): without it the copy
+  // would lose the configuration (as Hide Hydrogens keeps it)
+  if (sel) {
+    const hs = hydrogensReadBy(doc, atoms, leftOut);
+    for (const h of hs) atoms.add(h);
+    if (hs.length && leftOut?.size) leftOut = new Set([...leftOut].filter((id) => { const b = doc.bonds.get(id); return !b || !hs.includes(b.a1) && !hs.includes(b.a2); }));
   }
   // a ring's middle comes with its atoms; and with the ring and the metal bonded to it, it comes too
   for (const id of [...atoms]) for (const m of doc.atoms.get(id)?.multi ?? []) atoms.add(m);

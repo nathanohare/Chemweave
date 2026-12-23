@@ -22,7 +22,7 @@ import type { BorderLine, Contents, Justify, ParaBorders, ParaStyle, PictureFx, 
 import type { DocStyle } from '../style';
 import { PAGE_SWITCHES, fieldText, pageSwitchFormat } from '../document/fields';
 import { bibliography } from '../document/references';
-import { BOX_PAD, COMPOUND, SHADOWS, emptyContents, promoteCompoundMentions, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NamedStyle, type NumberPlace, type PageNumFormat, type Float, FLOAT_GAP, floatGaps, withFloat } from '../document/document';
+import { BOX_PAD, MIN_PAPER, MOST_PAPER, MOST_SIZE, COMPOUND, SHADOWS, emptyContents, promoteCompoundMentions, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NamedStyle, type NumberPlace, type PageNumFormat, type Float, FLOAT_GAP, floatGaps, withFloat } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { pageOfPlace, type InnerPages, type PageOf } from '../document/inner-objects';
@@ -99,12 +99,15 @@ export function points(v: string | null | undefined): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+/** How many spaces a text:s is (text:c, ODF 1.3 Part 3, 19.763: 1 when not given; 0 is none). */
+const spaceCount = (v: string | null): number => (v !== null && /^\s*\+?\d+\s*$/.test(v) ? Number(v) : 1);
+
 /** A length no longer than a page's size, either way; null when it isn't one. */
 const within = (v: number | null): number | null => (v === null ? null : boxLen(v, -BOX_MAX, 0));
 
 // ---------------------------------------------------------------- reading
 
-interface TextProps { bold?: boolean; italic?: boolean; underline?: boolean; strike?: boolean; sub?: boolean; sup?: boolean; size?: number; font?: string; color?: string; highlight?: string; smallCaps?: boolean; allCaps?: boolean }
+interface TextProps { bold?: boolean; italic?: boolean; underline?: boolean; /** The underline as ODF gives it, each setting its own, as a style can set one alone (cleanText puts them together). */ uStyle?: string; uType?: string; uWidth?: string; uMode?: string; uColor?: string; strike?: boolean; sub?: boolean; sup?: boolean; size?: number; font?: string; color?: string; highlight?: string; smallCaps?: boolean; allCaps?: boolean }
 interface ParaProps { align?: Justify; spaceBefore?: number; spaceAfter?: number; indent?: number; firstLine?: number; indentRight?: number; line?: number; linePt?: number; lineRule?: 'exact' | 'atLeast'; pageBreak?: boolean; keepNext?: boolean; /** A new page after the paragraph (fo:break-after). */ breakAfter?: boolean; keepLines?: boolean; rtl?: boolean; /** Its alignment was given as start or end, not left or right. */ byEnd?: boolean; shade?: string; /** Tab stops, from the paragraph's indent (style:position). */ tabs?: TabStop[];
   // (each side's border and the room inside it a setting of its own, as a style can set one side alone; null for none)
   bTop?: BorderLine | null; bBottom?: BorderLine | null; bLeft?: BorderLine | null; bRight?: BorderLine | null; padLeft?: number; padRight?: number; /** False: paragraphs with the same borders each have their own (style:join-border). */ join?: boolean; /** Page numbers start again here, from this (style:page-number on a style that names a master page). */ restart?: number }
@@ -169,6 +172,22 @@ function cellFlow(el: Element | null): TableCell['textDir'] | null | undefined {
 }
 const attr = (el: Element | null | undefined, ns: keyof typeof NS, name: string): string | null => el?.getAttributeNS(NS[ns], name) ?? null;
 
+/** Word's kinds of underline (ECMA-376 Part 1, 17.18.99 ST_Underline) as ODF gives them: the line's style, whether it is thick, and whether it is double (ODF 1.3 Part 3, 20.387 to 20.391 style:text-underline-...). */
+const ODF_UNDERLINES: Record<string, { style: string; bold?: boolean; double?: boolean; words?: boolean }> = {
+  double: { style: 'solid', double: true }, doubleAccounting: { style: 'solid', double: true }, thick: { style: 'solid', bold: true }, words: { style: 'solid', words: true },
+  dotted: { style: 'dotted' }, dottedHeavy: { style: 'dotted', bold: true }, dash: { style: 'dash' }, dashedHeavy: { style: 'dash', bold: true }, dashLong: { style: 'long-dash' }, dashLongHeavy: { style: 'long-dash', bold: true },
+  dotDash: { style: 'dot-dash' }, dashDotHeavy: { style: 'dot-dash', bold: true }, dotDotDash: { style: 'dot-dot-dash' }, dashDotDotHeavy: { style: 'dot-dot-dash', bold: true },
+  wave: { style: 'wave' }, wavyHeavy: { style: 'wave', bold: true }, wavyDouble: { style: 'wave', double: true },
+};
+/** An underline's kind by Word's name, from ODF's; undefined for a single line. */
+function underlineKind({ uStyle: style, uType: type, uWidth: width, uMode: mode }: TextProps): string | undefined {
+  const bold = width === 'bold' || width === 'thick', double = type === 'double', words = mode === 'skip-white-space';
+  const of = (k: (typeof ODF_UNDERLINES)[string]) => k.style === style && !!k.double === double && (double || !!k.bold === bold);
+  const found = Object.entries(ODF_UNDERLINES).find(([, k]) => of(k) && !k.words)?.[0];
+  // (a double line of a style Word has only single: that style)
+  return found ?? (words ? 'words' : Object.entries(ODF_UNDERLINES).find(([, k]) => k.style === style && !k.double && !k.bold && !k.words)?.[0]);
+}
+
 function textProps(el: Element | null, fonts: Map<string, string>): TextProps {
   if (!el) return {};
   const fo = (n: string) => attr(el, 'fo', n), st = (n: string) => attr(el, 'style', n);
@@ -178,7 +197,8 @@ function textProps(el: Element | null, fonts: Map<string, string>): TextProps {
   const s = fo('font-style');
   if (s) out.italic = s === 'italic' || s === 'oblique';
   const u = st('text-underline-style');
-  if (u) out.underline = u !== 'none';
+  if (u) { out.underline = u !== 'none'; out.uStyle = u; }
+  for (const [k, n] of [['uType', 'type'], ['uWidth', 'width'], ['uMode', 'mode'], ['uColor', 'color']] as const) { const v = st(`text-underline-${n}`); if (v) out[k] = v; }
   const lt = st('text-line-through-style');
   if (lt) out.strike = lt !== 'none';
   const pos = st('text-position');
@@ -188,16 +208,17 @@ function textProps(el: Element | null, fonts: Map<string, string>): TextProps {
     out.sub = first === 'sub' || (parseFloat(first) < 0);
   }
   const size = points(fo('font-size'));
-  if (size) out.size = size;
+  if (size && size > 0) out.size = Math.min(MOST_SIZE, size);
   const name = st('font-name');
-  const fam = (name && fonts.get(name)) ?? name ?? fo('font-family');
+  const fam = (name && fonts.get(name)) || name || fo('font-family');
   if (fam) out.font = fam.replace(/^['"]|['"]$/g, '');
   const c = fo('color');
   if (c && /^#[0-9a-f]{6}$/i.test(c)) out.color = c.toLowerCase();
   // (automatic color, over a color given with it or by the paragraph's style: ODF 1.3 Part 3, style:use-window-font-color)
   if (st('use-window-font-color') === 'true') out.color = undefined;
   const bg = fo('background-color');
-  if (bg && /^#[0-9a-f]{6}$/i.test(bg)) out.highlight = bg.toLowerCase();
+  // (transparent: none, over one of the style it is based on)
+  if (bg) out.highlight = /^#[0-9a-f]{6}$/i.test(bg) ? bg.toLowerCase() : undefined;
   const v = fo('font-variant');
   if (v) out.smallCaps = v === 'small-caps';
   const tt = fo('text-transform');
@@ -702,9 +723,11 @@ class OdtReader {
     if (!pl) return;
     const fo = (n: string) => points(attr(pl, 'fo', n));
     const w = fo('page-width'), h = fo('page-height');
-    if (w) this.page.w = w;
-    if (h) this.page.h = h;
-    const ml = fo('margin-left'), mr = fo('margin-right'), mt = fo('margin-top'), mb = fo('margin-bottom');
+    // (a page smaller than the least paper can't be laid out, as docx-read.ts has it; a damaged file can give any size)
+    if (w && w >= MIN_PAPER) this.page.w = Math.min(MOST_PAPER, w);
+    if (h && h >= MIN_PAPER) this.page.h = Math.min(MOST_PAPER, h);
+    const side = (n: string) => { const v = fo(n); return v === null ? null : Math.max(0, Math.min(MOST_PAPER, v)); };
+    const ml = side('margin-left'), mr = side('margin-right'), mt = side('margin-top'), mb = side('margin-bottom');
     if (ml !== null) this.page.left = ml;
     if (mr !== null) this.page.right = mr;
     if (mt !== null) this.page.top = mt;
@@ -1122,7 +1145,7 @@ class OdtReader {
       if (counter.clone().step(ps).n !== list.want) ps.restart = true;
     }
     counter.step(ps);
-    const base = { ...(into?.bare ? {} : this.b.styleLook(ps)), ...cleanText(into?.bare ? look.own : look.text) };
+    const base = overText(into?.bare ? {} : this.b.styleLook(ps), into?.bare ? look.own : look.text);
     const runs: TextRun[] = [];
     if (!into) {
       if ((ps.pageBreak || this.b.pendingBreak) && (this.b.paraCount || this.b.hasText)) this.pageAt++;
@@ -1264,10 +1287,10 @@ class OdtReader {
       // like, is left out with its own text, which is the shape's, not the paragraph's, and said so, as for Word files)
       if (c.namespaceURI === NS.draw && c.localName !== 'frame') { this.drawShapes(c, look, out, link, cell); continue; }
       switch (c.localName) {
-        case 'span': this.inline(c, { ...look, ...cleanText(this.resolved(attr(c, 'text', 'style-name'), 'text').text) }, out, link, cell); break;
+        case 'span': this.inline(c, overText(look, this.resolved(attr(c, 'text', 'style-name'), 'text').text), out, link, cell); break;
         case 'a': this.inline(c, look, out, attr(c, 'xlink', 'href') ?? undefined, cell); break;
         // (a damaged file can ask for any number of spaces: a thousand is more than any page holds)
-        case 's': out.push({ ...look, ...(link ? { link } : {}), text: ' '.repeat(Math.min(1000, Math.max(1, Number(attr(c, 'text', 'c') ?? '1')))) }); break;
+        case 's': out.push({ ...look, ...(link ? { link } : {}), text: ' '.repeat(Math.min(1000, spaceCount(attr(c, 'text', 'c')))) }); break;
         case 'tab': out.push({ ...look, ...(link ? { link } : {}), text: '\t' }); break;
         case 'line-break': out.push({ ...look, text: '\n' }); break;
         case 'note': {
@@ -1799,7 +1822,7 @@ function bodyText(el: Element, inherited?: string): [string, string | undefined]
     // (a tab, spaces and a line break, which have no text of their own, as inlineIn reads them)
     if (e.namespaceURI === NS.text) {
       if (name === 'tab') { out.push(['\t', link]); continue; }
-      if (name === 's') { out.push([' '.repeat(Math.min(1000, Math.max(1, Number(attr(e, 'text', 'c') ?? '1')))), link]); continue; }
+      if (name === 's') { out.push([' '.repeat(Math.min(1000, spaceCount(attr(e, 'text', 'c')))), link]); continue; }
       if (name === 'line-break') { out.push(['\n', link]); continue; }
     }
     const here = name === 'a' && e.namespaceURI === NS.text ? attr(e, 'xlink', 'href') ?? undefined : link;
@@ -1846,6 +1869,15 @@ function cleanText(t: TextProps): rt.RunStyle {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(t)) out[k] = v === false ? undefined : v;
   return out as rt.RunStyle;
+}
+
+/** `t`'s settings over `look`'s, and the kind and color of underline all of them give. */
+function overText(look: rt.RunStyle, t: TextProps): rt.RunStyle {
+  const out = { ...look, ...cleanText(t) } as rt.RunStyle & TextProps, c = out.uColor;
+  if (out.uStyle === undefined) return out;
+  out.ukind = out.underline ? underlineKind(out) : undefined;
+  out.ucolor = out.underline && c && /^#[0-9a-f]{6}$/i.test(c) ? c.toLowerCase() : undefined;
+  return out;
 }
 
 function base64(b: Uint8Array): string {
@@ -2219,7 +2251,10 @@ class OdtWriter {
     // (bold, italic and a color the paragraph's style has and the text doesn't are set back: left out, they would be taken from the style)
     if (r.bold) p.push('fo:font-weight="bold"'); else if (u?.bold) p.push('fo:font-weight="normal"');
     if (r.italic) p.push('fo:font-style="italic"'); else if (u?.italic) p.push('fo:font-style="normal"');
-    if (r.underline) p.push('style:text-underline-style="solid" style:text-underline-width="auto" style:text-underline-color="font-color"');
+    if (r.underline) {
+      const k = r.ukind && Object.hasOwn(ODF_UNDERLINES, r.ukind) ? ODF_UNDERLINES[r.ukind] : undefined;
+      p.push(`style:text-underline-style="${k?.style ?? 'solid'}"${k?.double ? ' style:text-underline-type="double"' : ''} style:text-underline-width="${k?.bold ? 'bold' : 'auto'}" style:text-underline-color="${r.ucolor && /^#[0-9a-f]{6}$/i.test(r.ucolor) ? r.ucolor.toLowerCase() : 'font-color'}"${k?.words ? ' style:text-underline-mode="skip-white-space"' : ''}`);
+    }
     if (r.strike) p.push('style:text-line-through-style="solid"');
     if (r.sub) p.push('style:text-position="sub 58%"');
     if (r.sup) p.push('style:text-position="super 58%"');
