@@ -1,0 +1,124 @@
+// @vitest-environment jsdom
+//
+// A table open in its editor while its file is changed by another program, person or editor: the
+// next save has what both did, by the rows and columns, and says so where both changed one cell.
+import { describe, expect, it } from 'vitest';
+import { MemoryFolder } from '../src/si/folder';
+import { SiProject, type Json } from '../src/si/project';
+import { deleteRow, insertColumn, insertRow, MAX_EDITED_CELLS, squareUp, tableIds } from '../src/si/tables';
+import { SiTableEditor, type SiTableHost } from '../src/ui/si-table';
+import { fixture } from './si-merge-fixture';
+
+const TEXT = 's-c1aa3466', ID = 't-1ece4eb2';
+type Table = any;
+const cells = (rows: string[][]) => rows.map((r) => r.map((text) => ({ text })));
+const textsOf = (t: Table): string[][] => t.rows.map((r: any[]) => r.map((c) => c?.text ?? ''));
+const START = [['Substrate', 'Yield'], ['Toluene', '81'], ['Benzene', '74'], ['Anisole', '92']];
+
+async function open(rows = START) {
+  const folder = new MemoryFolder(); folder.files = new Map(fixture());
+  const p = await SiProject.open(folder), s = p.sections.find((x) => x.id === TEXT)!;
+  const path = [...folder.files.keys()].find((k) => k.endsWith(`${ID}.json`))!;
+  const raw = (): Table => JSON.parse(new TextDecoder().decode(folder.files.get(path)));
+  const put = (t: Table): void => { folder.files.set(path, new TextEncoder().encode(JSON.stringify(t))); };
+  put({ ...raw(), header_rows: 1, columns: rows[0].map(() => 'center'), rows: cells(rows), chemweave_ids: undefined });
+  const read = async (): Promise<Table> => { const t = (await p.readTable(s, ID))! as Table; squareUp(t); tableIds(t); return t; };
+  /** Changed in Chemweave, in another window; or by a program that knows nothing of the rows' IDs. */
+  const other = async (how: string, f: (t: Table) => void): Promise<void> => { if (how === 'in Chemweave') { const t = await read(); f(t); await p.writeTable(s, t); } else { const t = raw(); f(t); put(t); } };
+  return { p, s, raw, put, read, other };
+}
+const copy = <T>(x: T): T => JSON.parse(JSON.stringify(x));
+const row = (...r: string[]) => cells([r])[0];
+
+describe('a table saved from its editor after its file was changed', () => {
+  for (const how of ['in Chemweave', 'by another program']) {
+    it(`has the rows added there and what was typed here (${how})`, async () => {
+      const o = await open(), mine = await o.read(), base = copy(mine);
+      await o.other(how, (t) => { if (how === 'in Chemweave') { insertRow(t, 2); insertRow(t, 5); t.rows[2] = row('Furan', '55'); t.rows[5] = row('Thiophene', '60'); } else { t.rows.splice(2, 0, row('Furan', '55')); t.rows.push(row('Thiophene', '60')); } });
+      mine.rows[3][1].text = '93';
+      const said: string[][] = [];
+      await o.p.saveTableEdits(o.s, ID, mine, undefined, base, { changed: (r) => said.push(r) });
+      const want = [START[0], START[1], ['Furan', '55'], START[2], ['Anisole', '93'], ['Thiophene', '60']];
+      expect(textsOf(o.raw())).toEqual(want);
+      // (the editor's own table has them too, for its next save)
+      expect(textsOf(mine)).toEqual(want);
+      expect(said).toEqual([[]]);
+      const ids = o.raw().chemweave_ids;
+      expect([ids.rows.length, new Set(ids.rows).size, ids.cols.length]).toEqual([6, 6, 2]);
+      expect((await o.p.readTable(o.s, ID))!.chemweave_ids).toEqual(ids);
+    });
+
+    it(`has a row taken out there or here, and a column added there (${how})`, async () => {
+      const o = await open(), mine = await o.read(), base = copy(mine);
+      await o.other(how, (t) => { if (how === 'in Chemweave') { deleteRow(t, 1); insertColumn(t, 2); } else { t.rows.splice(1, 1); t.columns.push('left'); for (const r of t.rows) r.push({ text: '' }); } t.rows[0][2].text = 'Note'; t.rows[1][2].text = 'dry'; });
+      deleteRow(mine, 3); mine.rows[2][1].text = '75';
+      await o.p.saveTableEdits(o.s, ID, mine, undefined, base);
+      expect(textsOf(o.raw())).toEqual([['Substrate', 'Yield', 'Note'], ['Benzene', '75', 'dry']]);
+      expect(o.raw().chemweave_ids.cols).toHaveLength(3);
+      expect(o.raw().columns).toHaveLength(3);
+    });
+
+    it(`keeps what was typed here where both changed one cell, and says what was there (${how})`, async () => {
+      const o = await open(), mine = await o.read(), base = copy(mine);
+      await o.other(how, (t) => { t.rows[1][1].text = '85'; t.rows[2][1].text = '70'; });
+      mine.rows[1][1].text = '88';
+      const said: string[][] = [];
+      await o.p.saveTableEdits(o.s, ID, mine, undefined, base, { changed: (r) => said.push(r) });
+      expect(textsOf(o.raw())).toEqual([START[0], ['Toluene', '88'], ['Benzene', '70'], START[3]]);
+      expect(said).toEqual([['85']]);
+    });
+  }
+
+  it('keeps many rows added by another program', async () => {
+    const o = await open(), mine = await o.read(), base = copy(mine);
+    await o.other('by another program', (t) => { for (let i = 0; i < 1000; i++) t.rows.push(row(`Row ${i}`, String(i))); });
+    mine.rows[1][1].text = '88';
+    await o.p.saveTableEdits(o.s, ID, mine, undefined, base);
+    expect(o.raw().rows).toHaveLength(1004);
+    expect(textsOf(o.raw())[1]).toEqual(['Toluene', '88']);
+  });
+
+  it('keeps the rows’ IDs when only a column was added there and only a cell typed here', async () => {
+    const o = await open(), mine = await o.read(); insertRow(mine, 2); await o.p.writeTable(o.s, mine);
+    const base = copy(mine), { rows } = mine.chemweave_ids;
+    await o.other('in Chemweave', (t) => { insertColumn(t, 2); });
+    mine.rows[1][1].text = '88';
+    await o.p.saveTableEdits(o.s, ID, mine, undefined, base);
+    expect(o.raw().chemweave_ids.rows).toEqual(rows);
+    expect(o.raw().chemweave_ids.cols).toHaveLength(3);
+  });
+
+  it('is not saved when the two together are too many cells', async () => {
+    const half = Math.floor(MAX_EDITED_CELLS / 4) + 1, many = (x: string) => Array.from({ length: half }, (_, i) => [`${x}${i}`, '']);
+    const o = await open(), mine = await o.read(), base = copy(mine);
+    await o.other('by another program', (t) => { t.rows.push(...cells(many('a'))); });
+    const was = o.raw();
+    mine.rows.push(...cells(many('b'))); delete mine.chemweave_ids; tableIds(mine);
+    await expect(o.p.saveTableEdits(o.s, ID, mine, undefined, base)).rejects.toThrow('more than 20,000 cells');
+    expect(o.raw()).toEqual(was);
+    expect(mine.rows).toHaveLength(4 + half);
+  }, 30_000);
+});
+
+describe('the editor itself', () => {
+  it('shows the rows that came from the file, and types on in the same cell', async () => {
+    const o = await open(), flashes: string[] = [];
+    const host = { project: o.p, section: o.s, flash: (m: string) => { flashes.push(m); }, label: () => '', mentionable: () => [], selectionChanged: () => {}, remove: async () => {}, cellsBeside: () => 0, textWidth: () => 468, painter: () => null, stopPainting: () => {}, step: (_l: string, f: () => Promise<void>) => f() } as unknown as SiTableHost;
+    const e = new SiTableEditor(host, ID, 'Table S1');
+    document.body.replaceChildren(e.el);
+    await e.load();
+    const box = (r: number, c: number): HTMLElement => e.el.querySelector(`td[data-r="${r}"][data-c="${c}"] .si-rich`)!;
+    const typeIn = async (r: number, c: number, text: string): Promise<void> => { const b = box(r, c); b.dispatchEvent(new Event('focus')); b.textContent = text; b.dispatchEvent(new Event('input', { bubbles: true })); await e.commit(); await e.settled(); };
+    await o.other('by another program', (t) => { t.rows.splice(1, 0, row('Furan', '55')); t.rows[2][1].text = '85'; });
+    await typeIn(1, 1, '88');
+    expect(e.el.querySelectorAll('tr')).toHaveLength(5);
+    // (jsdom focuses no such box: the cell selected)
+    expect((e as unknown as { sel: object }).sel).toMatchObject({ r: 2, c: 1 });
+    expect(box(2, 1).textContent).toBe('88');
+    expect(flashes).toHaveLength(1);
+    expect(flashes[0]).toContain('85');
+    await typeIn(3, 1, '79');
+    expect(textsOf(o.raw())).toEqual([START[0], ['Furan', '55'], ['Toluene', '88'], ['Benzene', '79'], START[3]]);
+    expect(flashes).toHaveLength(1);
+  });
+});

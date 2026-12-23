@@ -13,6 +13,7 @@ import { SiRichBox } from './si-rich';
 import { SiPictures, type SiPictureHost } from './si-picture';
 import { addInfo } from './info-tip';
 import { MAX_EDITED_CELLS, tableSize } from '../si/tables';
+import type { TableIds } from '../si/ids';
 import { captionPart, goToTextButton } from './si-object-parts';
 import { scrollToItem } from './motion';
 import type { BorderLine, TableData } from '../model';
@@ -537,11 +538,14 @@ export class SiTableEditor {
 
   /** Save the table; false when it could not be (said to the person). */
   private save(caption?: string): Promise<boolean> {
-    let ok = true;
+    let ok = true, ids: TableIds | null = null;
     this.pending = this.pending.then(async () => {
       try {
         // (what this editor didn't change is taken from the file: a change made in the Live Preview meanwhile stays)
-        const saved = await this.host.project.saveTableEdits(this.host.section, this.id, this.t!, caption, this.base ?? undefined);
+        const saved = await this.host.project.saveTableEdits(this.host.section, this.id, this.t!, caption, this.base ?? undefined, {
+          before: () => { for (const b of this.boxes) b.commit(); ids = tableIds(this.t!); },
+          changed: (replaced) => this.merged(ids, replaced),
+        });
         // (as this table is when it is shown again: a file with short rows, or more columns than here, is no edit of this editor's)
         squareUp(saved);
         this.base = saved;
@@ -551,6 +555,23 @@ export class SiTableEditor {
       }
     }).then(() => {}, () => {});
     return this.pending.then(() => ok);
+  }
+
+  /** The table got rows or columns from its file (`ids`: what its own were called): shown again, with the cell that was selected still so. */
+  private merged(ids: TableIds | null, replaced: string[]): void {
+    const t = this.t!, { r, c } = this.sel, now = (squareUp(t), tableIds(t));
+    this.cache = null;
+    if (replaced.length) {
+      const said = [...new Set(replaced.filter(Boolean))].slice(0, 5).map((x) => `“${x.length > 40 ? `${x.slice(0, 40)}…` : x}”`).join(', ');
+      this.host.flash(`This table was also changed in the project’s folder. What you entered was kept in place of ${said || (replaced.length === 1 ? 'one change' : `${replaced.length} changes`)}.`);
+    }
+    if (this.gone) return;
+    const isTyping = this.grid.contains(document.activeElement);
+    const at = (was: string[] | undefined, is: string[] | undefined, i: number, n: number): number => { const k = was && is ? is.indexOf(was[i]) : -1; return Math.max(0, Math.min(k < 0 ? i : k, n - 1)); };
+    this.paint();
+    if (!rowsOf(t).length || !colCount(t)) return;
+    this.pick(at(ids?.rows, now?.rows, r, rowsOf(t).length), at(ids?.cols, now?.cols, c, colCount(t)), false);
+    if (isTyping) this.refocus();
   }
 
   /**
