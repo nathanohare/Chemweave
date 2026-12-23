@@ -154,7 +154,14 @@ describe('an ion typed as one label', () => {
     expect(attack('AcO -', 6).errors).toEqual([]);
   });
   it('that is superoxide is sent to Expand Label, for its unpaired electron', () => {
-    for (const label of ['O2-', 'O2 -']) expect(attack(label, 8).errors.join(), label).toMatch(/read as superoxide.*Use Expand Label/);
+    for (const label of ['O2 -', 'O₂−', 'O₂⁻', 'O2⁻']) expect(attack(label, 8).errors.join(), label).toMatch(/read as superoxide.*Use Expand Label/);
+    for (const label of ['O3-', 'O₃−']) expect(attack(label, 8).errors.join(), label).toMatch(/read as ozonide/);
+    // (O2- typed plainly is oxide, O²⁻, as S2- is sulfide: it gives a pair and keeps one minus)
+    for (const label of ['O2-', 'O2−']) { const { atom, errors } = attack(label, 8); expect([atom!.label, atom!.charge, errors], label).toEqual(['O', -1, []]); }
+    // (a peroxide typed as an O2 label on a carbon is no superoxide)
+    const doc = new Doc(), [c, o] = doc.edit('x', () => { const p = doc.addAtom(100, 100, 6).id, q = doc.addAtom(100 + L, 100, 8, { label: 'O2-' }).id, r = doc.addAtom(100 + 5 * L, 100, 6).id; doc.addBond(p, q, 1); return [r, q]; });
+    push(doc, atomEnd(o), atomEnd(c));
+    expect(next(doc).errors.map((i) => i.text).join()).not.toMatch(/superoxide/);
   });
 });
 
@@ -172,7 +179,7 @@ describe('a reagent typed as one label', () => {
     }
   });
   it('with a hydride on silicon, tin or a later boron is said to give the pair of that bond', () => {
-    for (const [label, z, bond] of [['Et3SiH', 6, 'an Si–H'], ['HSiCl3', 14, 'an Si–H'], ['Bu3SnH', 6, 'an Sn–H'], ['pinBH', 6, 'a B–H'], ['NH3BH3', 7, 'a B–H']] as const) expect(attack(label, z).errors.join(), label).toContain(`gives are in ${bond} bond.`);
+    for (const [label, z, bond] of [['Et3SiH', 6, 'an Si–H'], ['HSiCl3', 14, 'an Si–H'], ['Bu3SnH', 6, 'an Sn–H'], ['pinBH', 6, 'a B–H'], ['NH3BH3', 7, 'a B–H'], ['H3NBH3', 7, 'a B–H']] as const) expect(attack(label, z).errors.join(), label).toContain(`gives are in ${bond} bond.`);
     for (const label of ['NaH', 'KH']) expect(attack(label, label === 'NaH' ? 11 : 19).errors, label).toEqual([`“${label}” gives the pair of its hydride. Draw the hydride as H⁻, then start the arrow at it.`]);
     // (a silanol's oxygen has pairs of its own)
     expect(attack('HOSiH3', 8).errors.join()).not.toMatch(/Si–H/);

@@ -48,7 +48,7 @@ describe('a percentage with brackets over a reaction arrow', () => {
     return (await stoichRows(doc, [{ role: 'Conditions', atoms: [], cap, species: [] }], async () => ({ results: [] }))).map((r) => [r.role, r.name]);
   };
   it('is a reagent when the brackets say what it is a strength of', async () => {
-    for (const t of ['30% (aq.)', '37% (w/w)', '98% (H2SO4)', '95% (EtOH)', '30% (in water)', '30% (w/w, aq.)', '98% (conc. H2SO4)', '30% (H2O2)', '48% (aq. HBr)', '96% (ethanol)']) expect(await rows(t), t).toEqual([['Reagent', t]]);
+    for (const t of ['30% (aq.)', '37% (w/w)', '98% (H2SO4)', '95% (EtOH)', '30% (in water)', '30% (w/w, aq.)', '98% (conc. H2SO4)', '30% (H2O2)', '48% (aq. HBr)', '96% (ethanol)', '98% (H₂SO₄)', '30% (H₂O₂)', '50% (wt./wt.)']) expect(await rows(t), t).toEqual([['Reagent', t]]);
   });
   it('is a yield with anything else in them', async () => {
     for (const t of ['85%', '85% (3a)', '85% (S)', '92% (95:5)', '98% (ee)', '85% (2 steps)', '85% (NMR)', '85% (1.2 g)', '92% (THF)', '85% yield (EtOH)', '85% (aq. workup)', '85% (97% ee)', '85% (MeOH)', '85% (EtOH)', '92% (H2O)', '85% (K2CO3)', '85% (CDCl3)', '95% (EtOH) yield', '<5% (H2SO4)', '95% (3a) (EtOH)', '85% (crude, aq.)']) expect(await rows(t), t).toEqual([['Conditions', t]]);

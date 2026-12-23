@@ -99,8 +99,8 @@ function atomWord(a: Atom): string {
 const HEAVY_GROUP_14 = new Set([14, 32]);
 /** A saline hydride written as one label. */
 const METAL_HYDRIDE = /^(?:(?:Li|Na|K|Rb|Cs)H|(?:Mg|Ca|Sr|Ba)H2)$/;
-/** O2 or O3 with one minus, however it is typed: superoxide and ozonide, radical ions. */
-const SUPEROXIDE = /^O([23])\s{0,3}[-−–⁻]$/;
+/** Superoxide and ozonide, radical ions: O₂⁻ with its 2 lowered or a space or a raised minus after it, and O3−. O2− typed plainly is oxide, as everywhere (species.ts, #1753). */
+const SUPEROXIDE = /^O(?:[2₂3₃]\s{1,3}[-−–⁻]|[₂3₃][-−–⁻]|2⁻)$/;
 /** Halide ions of several atoms, I3− or ICl2−: without the charge the label is read as one halogen with the rest let go. */
 const POLYHALIDE = /^(?:(?:Cl|Br|I)\d?){1,3}$/;
 /** An ion typed with a space before its charge, "O2 2-", "Hg2 2+": [1] the ion, [2] the charge's number, [3] its signs. */
@@ -169,7 +169,7 @@ function hydrideInLabel(doc: Doc, id: number): { bond: string; expands: boolean 
   const g = atomLabelGraph(a, 0);
   // (a borane adduct, NH3BH3, pinacolborane written pinBH, or a silane, germane or stannane, Et3SiH: the H is on an atom further on in the
   // label; not where an oxygen or nitrogen has a pair to give: HOSiH3, MeOSiH3, Me2NSiH3)
-  const later = (shellOf(doc, id)?.nb ?? 0) >= 2 || /^(?:Me|Et|Ph|CH3)OSiH3|N(?!H3)/.test(t) ? undefined : g?.atoms.find((x, i) => ((i > 0 && x.z === 5) || x.z === 14 || x.z === 32 || x.z === 50) && !!x.hCount && x.charge <= 0);
+  const later = (shellOf(doc, id)?.nb ?? 0) >= 2 || /^(?:Me|Et|Ph|CH3)OSiH3|^(?!H3N)[^\s]*?N(?!H3)/.test(t) ? undefined : g?.atoms.find((x, i) => ((i > 0 && x.z === 5) || x.z === 14 || x.z === 32 || x.z === 50) && !!x.hCount && x.charge <= 0);
   if (later && !a.charge && !labelCharge(t)) return { bond: `${later.z === 5 || later.z === 32 ? 'a' : 'an'} ${SYMBOLS[later.z]}–H`, expands: !labelOverValent(t, 0, 0).length && (later.z !== 5 || /\[BH3\]/.test(oneBondSmiles(doc, a) ?? '')) };
   // (BHT is no borane: its T would be tritium)
   // (a deuterium is an atom of its own in the label's graph: iBu2AlD)
@@ -223,9 +223,9 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
       say('error', `“${doc.atoms.get(from.id)!.label}” gives the pair of its hydride. Draw the hydride as H⁻, then start the arrow at it.`, { arrows: [r.id], atoms: src });
       continue;
     }
-    const radicalIon = from.kind === 'atom' ? SUPEROXIDE.exec(doc.atoms.get(from.id)!.label?.trim() ?? '') : null;
+    const radicalIon = from.kind === 'atom' && !doc.degree(from.id) ? SUPEROXIDE.exec(doc.atoms.get(from.id)!.label?.trim() ?? '') : null;
     if (radicalIon) {
-      say('error', `“${radicalIon[0]}” is read as ${radicalIon[1] === '2' ? 'superoxide' : 'ozonide'}, and its label can't show the unpaired electron it keeps. Use Expand Label on it, then start the arrow at its O⁻.`, { arrows: [r.id], atoms: src });
+      say('error', `“${radicalIon[0]}” is read as ${/[2₂]/.test(radicalIon[0]) ? 'superoxide' : 'ozonide'}, and its label can't show the unpaired electron it keeps. Use Expand Label on it, then start the arrow at its O⁻.`, { arrows: [r.id], atoms: src });
       continue;
     }
     // (an ion of several atoms whose charge is on another than the label's first, or on none alone: the label can't show what is left)

@@ -172,7 +172,7 @@ export function isCondition(text: string): boolean {
 }
 
 /** What a solution's strength says in brackets with no compound named: "30% (aq.)", "37% (w/w)", "35% (in water)", "30% (w/w, aq.)"; not "(aq. workup)". */
-const STRENGTH_WORDS = /^(?:(?:aq\.?|aqueous|(?:w|wt|v|vol|m)\/(?:w|wt|v|vol|m)|wt\.?%?|by (?:weight|mass|volume)|in (?:water|H2O)|solution|soln\.?)(?:[,;] ?| |$)){1,4}$/i;
+const STRENGTH_WORDS = /^(?:(?:aq\.?|aqueous|(?:w|wt|v|vol|m)\.?\/(?:w|wt|v|vol|m)\.?|wt\.?%?|by (?:weight|mass|volume)|in (?:water|H2O)|solution|soln\.?)(?:[,;] ?| |$)){1,4}$/i;
 /** Compounds used as solutions of a strength, or that one with "aq." or "conc." before or after it; any other in brackets is what a yield was got with. */
 const SOLD_AS_STRENGTH = /^(?:(?:aq\.?|aqueous|conc\.?|concentrated|dilute|fuming) ?)?(?:HCl|HBr|HI|HF|H2SO4|HNO3|H3PO4|HClO4|HBF4|H2O2|NH3|NH4OH|NaOH|KOH|NaOCl|NaClO|HCHO|CH2O|N2H4|TBHP|(?:t-?|tert-)BuOOH|oleum|(?:sulfuric|hydrochloric|hydrobromic|nitric|phosphoric|perchloric|hydrofluoric) acid|hydrogen peroxide|ammonia|formaldehyde|formalin|bleach|sodium hydroxide|sodium hypochlorite)(?: \(?aq\.?)?$/i;
 
@@ -182,7 +182,8 @@ const SOLD_AS_STRENGTH = /^(?:(?:aq\.?|aqueous|conc\.?|concentrated|dilute|fumin
  * at another percentage it is the solvent of a yield, as are methanol and the rest.
  */
 export function strength(text: string): 'named' | 'bare' | null {
-  const m = /^(\d+(?:[.,]\d+)?) ?%((?: ?\([^()]*\)){1,3})$/.exec(oneSpace(text).trim());
+  // (a formula's digits lowered, as a caption over an arrow gives them: 98% (H₂SO₄))
+  const m = /^(\d+(?:[.,]\d+)?) ?%((?: ?\([^()]*\)){1,3})$/.exec(oneSpace(text).trim().replace(/[₀-₉]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x2050)));
   if (!m) return null;
   const inside = [...m[2].matchAll(/\(([^()]*)\)/g)].map((x) => x[1].trim());
   const named = (x: string): boolean => SOLD_AS_STRENGTH.test(x) || (/^(?:EtOH|ethanol)$/i.test(x) && /^(?:9[56]|70)$/.test(m[1]));
