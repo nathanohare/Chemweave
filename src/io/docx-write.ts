@@ -2503,14 +2503,16 @@ class DocxWriter {
         if (walked.has(id)) continue;
         walked.add(id);
         const o = this.t.objects[id];
-        if (o?.kind === 'form') { const n = formName(o); if (n && !this.formNames.has(n.toLowerCase())) forms.add(n); }
+        if (o?.kind === 'form') { const n = formName(o); if (n && !this.formNames.has(n.toLowerCase())) forms.add(n.toLowerCase()); }
         else for (const inner of innerObjects(o)) todo.push(inner);
       }
     }
     const seen = new Set<string>();
     for (const name of ps?.marks ?? []) {
-      if (!name || forms.has(name) || seen.has(name)) continue;
-      seen.add(name);
+      // (Word takes names that differ only in capitals as one)
+      const key = name.toLowerCase();
+      if (!name || forms.has(key) || seen.has(key)) continue;
+      seen.add(key);
       const id = this.bookmarkId++;
       out += `<w:bookmarkStart w:id="${id}" w:name="${xml(this.wordMark(name))}"/><w:bookmarkEnd w:id="${id}"/>`;
     }

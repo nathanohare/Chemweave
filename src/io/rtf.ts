@@ -16,11 +16,12 @@ import { asLinked, hasFirst, hasTitlePg, linkedHf, linkedInFile, ownFirstPage, s
 import { COMPOUND, emptyContents, fieldTexts, savedFieldTexts, pruneObjects, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
 import { isInkObject } from '../document/ink-objects';
 import { fitParas, laidParas, lineGroups, paraCount, splitParagraphs } from '../text/paragraphs';
-import { CaptionRefs, DocBuilder, LONG_MARK_NOTE, MAX_NOTE_MARK, cutRunsEnd, fromCp1252, headingId, shortMark, styleIdOf, symbolSign, toCp1252 } from './doc-build';
+import { CaptionRefs, DocBuilder, LONG_MARK_NOTE, MAX_NOTE_MARK, SIGN_FONT, cutRunsEnd, fromCp1252, headingId, shortMark, styleIdOf, symbolSign, toCp1252 } from './doc-build';
 import type { Contents } from '../model';
 import type { DocStyle } from '../style';
 import { maxOf } from './min-max';
 import { defaultTabTwips } from './docx-settings';
+import { canonicalPicture } from './picture-parts';
 import { BORDER_SPACE } from '../document/para-borders';
 import { coveringCell, isCovered, rowSpanOf, spanOf, tableColumnLimit, wideTableNote, CellRoom, TableFit, NOTE_SCALE } from '../table';
 import { dataUrl, fromDataUrl, imageSize, pictureMime, turnedSize } from '../render/images';
@@ -40,7 +41,7 @@ import { INDEX_INDENT, authorities, indexInstr, indexItems, indexMark, listsPart
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { pageOfPlace, type InnerPages, type PageOf } from '../document/inner-objects';
 import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, onlyWithoutNumber, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
-import { MIN_PAPER, MOST_PAPER, MOST_SIZE, columnsOf as pageColumns, defaultHeaderFooter, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
+import { MIN_PAPER, MOST_PAPER, MOST_SIZE, columnsOf as pageColumns, defaultHeaderFooter, roomyPage, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { ACS_LINE, GRID_LINE, line as ruleLine, resolveTable, type CellText, type StyleEdge } from '../document/table-styles';
 import { keepDirectBorders } from './docx-table-styles';
@@ -683,7 +684,7 @@ class RtfReader {
     this.flushTable();
     // (the document's paper, \\paperw and the like, that \\sectd puts back; the first section's own on it)
     const paper = { ...this.b.doc.page, ...this.page };
-    const page = { ...paper, ...this.first.page };
+    const page = roomyPage({ ...paper, ...this.first.page });
     const hf = this.headerFooter(this.first);
     const numFormat = this.first.pgnFormat ?? this.first.pageSwitch;
     const doc = this.b.finish({ page, hf, ...(numFormat && numFormat !== 'decimal' ? { numFormat } : {}), ...(this.defaultTab !== undefined ? { defaultTab: this.defaultTab } : {}) });
@@ -732,7 +733,7 @@ class RtfReader {
       if (!as) owner = hf;
       // (its paper and margins: the document's with its own on them; kept on the section only where
       // they differ from the section before's, which a section without its own takes)
-      const pg: PageSetup = { ...page, ...s.page };
+      const pg = roomyPage({ ...page, ...s.page });
       const differs = (Object.keys(pg) as (keyof PageSetup)[]).some((k) => pg[k] !== was[k]);
       was = pg;
       const format = s.pgnFormat ?? s.pageSwitch;
@@ -885,8 +886,9 @@ class RtfReader {
     }
     if (this.shape && this.stack.length === this.shape.depth) {
       // (a picture only its properties hold, {\\sp{\\sn pib}{\\sv ...}}: with no result to show it, \\shprslt, and not one of a group's, whose own result shows them all)
-      const sh = this.shape, pib = sh.pib;
-      if (pib && !sh.shown && !sh.hadText && !sh.hidden && this.shapes.length === 1 && !this.st.grouped) { sh.pib = null; this.pict = pib; this.endPicture(true); }
+      // (nor of one that stands in another shape, but for one in that shape's own text, or in a note in it)
+      const sh = this.shape, pib = sh.pib, outer = this.shapes[this.shapes.length - 2];
+      if (pib && !sh.shown && !sh.hadText && !sh.hidden && (!outer || (this.note?.depth ?? -1) >= outer.depth) && !this.st.grouped) { sh.pib = null; this.pict = pib; this.endPicture(true); }
       this.shapes.pop();
     }
     const ob = this.objects[this.objects.length - 1];
@@ -2901,7 +2903,7 @@ export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Arr
   // headers and footers as in the body; a changed paragraph mark or object, and formatting changes, which
   // aren't written, are accepted, and said so
   const marked = (r: TextRun, ch: string) => r.obj === undefined && ch !== '\n';
-  const settled = acceptUnkept(t, marked);
+  const listed = t, settled = acceptUnkept(t, marked);
   // (the pages were found with the deleted text there: each paragraph left is on the page it was on)
   const pages = pagesApart(deps.pages, parasAfterCuts(t.runs, marked));
   // (only the objects the text still uses, and a compound number whose own mention was deleted made real in the first one left, as docx-write does: a
@@ -2913,7 +2915,7 @@ export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Arr
   // (a table sharing its paragraph with text is split from it: RTF has tables only between paragraphs)
   const apart = tablesApart(t, false);
   t = apart.t;
-  const w = new RtfWriter(t, { ...deps, pages: pagesApart(pages, apart.from) });
+  const w = new RtfWriter(t, { ...deps, pages: pagesApart(pages, apart.from) }, listed);
   const body = await w.body();
   const hf = await w.headersFooters();
   const s = `{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n${w.fontTable()}\n${w.colorTable()}\n${w.styleSheet()}\n${w.listTable()}${w.revTable()}{\\*\\generator Chemweave;}\n` +
@@ -3019,7 +3021,8 @@ class RtfWriter {
     return pages ? pageOfPlace(pages, this.deps.innerPages) : undefined;
   }
 
-  constructor(private t: DocText, private deps: RtfDeps) {
+  /** `listed`: the document before its changed paragraph marks are accepted, whose index and citation entries are listed (a deleted paragraph hidden in the view has none). */
+  constructor(private t: DocText, private deps: RtfDeps, private listed: DocText = t) {
     this.pageTotal = pageTotalOf(deps.pages, deps.pageCount) ?? 1;
     this.fields = savedFieldTexts(t, this.pageOf, this.pageTotal, deps.gone, this.seqCounts);
     for (const o of Object.values(t.objects)) if (o.kind === 'ref' && t.objects[o.target]?.kind === 'seq') this.refTargets.add(o.target);
@@ -3087,7 +3090,7 @@ class RtfWriter {
 
   fontTable(): string {
     const kind = (f: string) => (/mono|courier/i.test(f) ? 'fmodern' : /serif|times|georgia|garamond|baskerville|merriweather|cambria|palatino/i.test(f) && !/sans/i.test(f) ? 'froman' : /symbol/i.test(f) ? 'ftech' : 'fswiss');
-    return `{\\fonttbl${this.fonts.map((f, i) => `{\\f${i}\\${kind(f)}\\fcharset${/^symbol(?: ?mt)?$/i.test(f) ? 2 : 0} ${rtfText(f)};}`).join('')}}`;
+    return `{\\fonttbl${this.fonts.map((f, i) => `{\\f${i}\\${kind(f)}\\fcharset${/^symbol(?: ?mt)?$/i.test(f) || SIGN_FONT.test(f) ? 2 : 0} ${rtfText(f)};}`).join('')}}`;
   }
 
   /** An author's place in the revision table (\revtbl, RTF 1.9.1), from 1: the first, 0, is "Unknown", as Word writes it; 0 for no author. */
@@ -3401,10 +3404,10 @@ class RtfWriter {
       }
       return { indent: it.level > 1 ? INDEX_INDENT * (it.level - 1) : 0, right: right && it.level > 0, body };
     };
-    if (o.kind === 'index') return fieldAt(indexInstr(o), lines(indexItems(t, () => '', o.letters, this.deps.gone).map((it) => item(it, !!o.right))));
-    const cats = o.cat ? [o.cat] : [...new Set(authorities(t, this.deps.gone).map((a) => a.cat))].sort((a, b) => a - b);
+    if (o.kind === 'index') return fieldAt(indexInstr(o), lines(indexItems(this.listed, () => '', o.letters, this.deps.gone).map((it) => item(it, !!o.right))));
+    const cats = o.cat ? [o.cat] : [...new Set(authorities(this.listed, this.deps.gone).map((a) => a.cat))].sort((a, b) => a - b);
     if (!cats.length) cats.push(1);
-    return cats.map((c, k) => (k ? '\\par ' : '') + fieldAt(toaInstr(c, o.passim), lines(toaItems(t, c, () => '', o.passim, this.deps.gone).map((it) => item(it, true))))).join('');
+    return cats.map((c, k) => (k ? '\\par ' : '') + fieldAt(toaInstr(c, o.passim), lines(toaItems(this.listed, c, () => '', o.passim, this.deps.gone).map((it) => item(it, true))))).join('');
   }
 
   private async object(r: TextRun): Promise<string> {
@@ -3520,7 +3523,8 @@ class RtfWriter {
   private async picture(src: string, w: number, h: number, px?: { w: number; h: number }, crop?: { l: number; t: number; r: number; b: number }, turn?: { rot: number; flipH: boolean; flipV: boolean } | null): Promise<string> {
     let got: { mime: string; bytes: Uint8Array };
     try { got = fromDataUrl(src); } catch { this.deps.warn?.(RTF_PICTURE_NOTE); return ''; }
-    const mime = got.mime.toLowerCase();
+    // (by its usual name: image/pjpeg is a JPEG)
+    const mime = canonicalPicture(got.mime);
     // turned or flipped (Arrange > Rotate): the picture as it is seen, in its turned bounding box (RTF's \pict has no turn of its own)
     if (turn) {
       const part = await croppedPart(got.bytes, mime, crop ?? NO_CROP, w, h, this.deps, turn);

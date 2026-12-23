@@ -18,7 +18,7 @@ export function shortMark(mark: string): string {
 export const LONG_MARK_NOTE = `Note marks longer than ${MAX_NOTE_MARK} characters were shortened.`;
 
 /** The fonts of signs rather than letters: a character of one is kept at U+F020 to U+F0FF, as Word keeps it. */
-const SIGN_FONT = /^(wingdings|webdings|marlett|zapf ?dingbats|monotype sorts)/i;
+export const SIGN_FONT = /^(wingdings|webdings|marlett|zapf ?dingbats|monotype sorts)/i;
 /** The largest size Word gives text, in points. */
 const MOST_SIZE = 1638;
 /**

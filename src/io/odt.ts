@@ -22,11 +22,12 @@ import type { BorderLine, Contents, Justify, ParaBorders, ParaStyle, PictureFx, 
 import type { DocStyle } from '../style';
 import { PAGE_SWITCHES, fieldText, pageSwitchFormat } from '../document/fields';
 import { bibliography } from '../document/references';
-import { BOX_PAD, MIN_PAPER, MOST_PAPER, MOST_SIZE, COMPOUND, SHADOWS, emptyContents, promoteCompoundMentions, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NamedStyle, type NumberPlace, type PageNumFormat, type Float, FLOAT_GAP, floatGaps, withFloat } from '../document/document';
+import { BOX_PAD, columnsOf, roomyPage, MIN_PAPER, MOST_PAPER, MOST_SIZE, COMPOUND, SHADOWS, emptyContents, promoteCompoundMentions, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NamedStyle, type NumberPlace, type PageSetup, type PageNumFormat, type Float, FLOAT_GAP, floatGaps, withFloat } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { pageOfPlace, type InnerPages, type PageOf } from '../document/inner-objects';
 import { sameHf, sectionsOf } from '../document/sections';
+import { canonicalPicture } from './picture-parts';
 import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { BORDER_SPACE, cleanBorders, joinsBox } from '../document/para-borders';
 import { autoNumLabel, bulletIn, defaultBullet, fitParas, formatNumber, laidParas, lineGroups, LIST_SCHEMES, ListCounter, listInfo, ownSchemeId, paraCount, schemeOf, splitParagraphs, type ListInfo, type NumFormat, type SchemeLevel } from '../text/paragraphs';
@@ -453,7 +454,7 @@ class OdtReader {
       if (runs.length) this.b.endPara({});
     }
     this.stack();
-    const page = { ...this.b.doc.page, ...this.page };
+    const page = roomyPage({ ...this.b.doc.page, ...this.page });
     const hf = this.masterHf(stylesDoc, content, body);
     if (this.firstPage !== 1) hf.start = this.firstPage;
     // the document's title (dc:title in meta.xml, ODF 1.3 Part 3, 4.3.1; saved the same way)
@@ -724,8 +725,11 @@ class OdtReader {
     const fo = (n: string) => points(attr(pl, 'fo', n));
     const w = fo('page-width'), h = fo('page-height');
     // (a page smaller than the least paper can't be laid out, as docx-read.ts has it; a damaged file can give any size)
-    if (w && w >= MIN_PAPER) this.page.w = Math.min(MOST_PAPER, w);
-    if (h && h >= MIN_PAPER) this.page.h = Math.min(MOST_PAPER, h);
+    // (nor is its other side taken then: the usual paper as a whole)
+    if ((w === null || w >= MIN_PAPER) && (h === null || h >= MIN_PAPER)) {
+      if (w !== null) this.page.w = Math.min(MOST_PAPER, w);
+      if (h !== null) this.page.h = Math.min(MOST_PAPER, h);
+    }
     const side = (n: string) => { const v = fo(n); return v === null ? null : Math.max(0, Math.min(MOST_PAPER, v)); };
     const ml = side('margin-left'), mr = side('margin-right'), mt = side('margin-top'), mb = side('margin-bottom');
     if (ml !== null) this.page.left = ml;
@@ -2151,7 +2155,7 @@ class OdtWriter {
   private tocDepth = 0;
 
   /** A document's contents as OpenDocument's own index, which LibreOffice updates: its settings, and its lines as they are here now. */
-  private contentsXml(o: Extract<DocObject, { kind: 'toc' }>, entries: ReturnType<typeof tocEntries>, ps: ParaStyle): string {
+  private contentsXml(o: Extract<DocObject, { kind: 'toc' }>, entries: ReturnType<typeof tocEntries>, ps: ParaStyle, page: PageSetup): string {
     const levels = Math.max(1, Math.min(3, Math.round(o.levels)));
     this.tocDepth = Math.max(this.tocDepth, levels);
     let source = `<text:table-of-content-source text:outline-level="${levels}" text:use-index-marks="false">`;
@@ -2159,9 +2163,13 @@ class OdtWriter {
     const start = this.bookmarksXml(ps);
     // (a page begun by the contents is begun by its first line)
     const brk = ps.pageBreak || (ps.section && ps.section.kind !== 'continuous');
+    // (page numbers at the right of the text where the contents stands, its section's page and column; the styles have the document's)
+    const room = (g: PageSetup) => Math.max(36, g.w - g.left - g.right), width = columnsOf(page, room(page)).w;
+    const tabs: TabStop[] | undefined = Math.abs(width - room(this.t.page)) > 0.5 ? [{ pos: width, kind: 'right', leader: 'dot' }] : undefined;
     const styleAt = (e: { level: number }, i: number) => {
       const level = Math.min(levels, e.level), name = `Contents_20_${level}`;
-      return !i && brk ? this.paraStyle({ pageBreak: ps.pageBreak, section: ps.section, indent: (level - 1) * TOC_INDENT }, name) : name;
+      const own: ParaStyle = { ...(!i && brk ? { pageBreak: ps.pageBreak, section: ps.section } : {}), ...(tabs ? { tabs } : {}) };
+      return Object.keys(own).length ? this.paraStyle({ ...own, indent: (level - 1) * TOC_INDENT }, name) : name;
     };
     const lines = entries.map((e, i) => `<text:p text:style-name="${styleAt(e, i)}">${i ? '' : start}${odText(e.num ? `${e.num} ` : '')}${(e.runs ?? [{ text: e.text }]).map((r) => this.span(r)).join('')}<text:tab/>${odText(this.pageOf?.(e.para) ?? '')}</text:p>`);
     return `<text:table-of-content text:name="Contents${++this.contents}">${source}</text:table-of-content-source><text:index-body>${lines.join('')}</text:index-body></text:table-of-content>`;
@@ -2416,8 +2424,8 @@ class OdtWriter {
       if (shown === null) return '';
       const crop = now.crop;
       try { got = fromDataUrl(shown.src); } catch { this.deps.warn?.(ODT_PICTURE_NOTE); return ''; }
-      // (BMP has other names too: image/x-ms-bmp, image/x-bmp)
-      const mime = got.mime === 'image/x-ms-bmp' || got.mime === 'image/x-bmp' ? 'image/bmp' : got.mime;
+      // (by its usual name: image/pjpeg is a JPEG, image/x-ms-bmp a BMP)
+      const mime = canonicalPicture(got.mime);
       const m = /^image\/(png|jpeg|jpg|gif|svg\+xml|bmp|webp)$/i.exec(mime);
       if (!m) { this.deps.warn?.(ODT_PICTURE_NOTE); return ''; }
       let bytes = got.bytes, ext = m[1].toLowerCase().replace('jpeg', 'jpg').replace('svg+xml', 'svg');
@@ -2720,6 +2728,8 @@ class OdtWriter {
     // (page numbers that don't start at 1: on the first paragraph, or the table there)
     if (Number.isFinite(t.hf.start) && t.hf.start !== 1 && paras.length) paras[0] = { ...paras[0], section: { kind: 'nextPage', restart: t.hf.start } };
     const contents = new Map<number, ReturnType<typeof tocEntries>>();
+    const secs = sectionsOf(t);
+    const pageAt = (p: number): PageSetup => secs.find((s) => p >= s.first && p < s.end)?.page ?? t.page;
     const blockAt = (p: number) => {
       const only = (runsOf[p] ?? []).filter((r) => r.text);
       const o = only.length === 1 && only[0].obj !== undefined ? t.objects[only[0].obj] : undefined;
@@ -2733,7 +2743,7 @@ class OdtWriter {
       const only = rs.filter((r) => r.text);
       const tb = blockAt(p);
       if (tb?.kind === 'table') { out += lists.close(); out += await this.table(tb.table, ++tables, paras[p].marks, paras[p]); continue; }
-      if (tb?.kind === 'toc') { out += lists.close(); out += this.contentsXml(tb, contents.get(p)!, paras[p]); continue; }
+      if (tb?.kind === 'toc') { out += lists.close(); out += this.contentsXml(tb, contents.get(p)!, paras[p], pageAt(p)); continue; }
       // (a paragraph with lines after line breaks keeps the space below its last one)
       const ps = g.length > 1 ? { ...paras[p], spaceAfter: paras[g[g.length - 1]].spaceAfter } : paras[p];
       out += lists.enter(ps, p);
