@@ -63,7 +63,7 @@ import { Ruler, docRulerPrefs, rulerGeometryOf, type RulerGeometry } from './rul
 import { StylesPane } from './styles-pane';
 import { TOF_NAMES, tocEntries, tofEntries } from '../document/toc';
 import { cellsText, countText, documentText, rangeText, rangesText } from '../document/word-count';
-import { changeName, changesIn, countChanges, decide, decideEverywhere, goneInView, keepDeleted, noteCopied, ownHeads, parseRev, proofedPlace, shownOnly, proofedRuns, readsAs, reviewAuthor, reviewers, setTrackFormatting, trackFormattingIn, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
+import { changeName, changesIn, countChanges, decide, decideEverywhere, goneInView, keepDeleted, noteCopied, noteCut, ownHeads, parseRev, proofedPlace, shownOnly, proofedRuns, readsAs, reviewAuthor, reviewers, setTrackFormatting, trackFormattingIn, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
 import { highlightUnder } from '../document/ink-highlight';
 import { PageInk, type InkPens } from './page-ink';
 import { drawThings, type InkThing } from '../ai/ink-draw';
@@ -1193,7 +1193,7 @@ export class DocumentMode {
     return true;
   }
 
-  /** Delete the text of every cell dragged across, in one step of Undo (the cells stay, and stay chosen). `cut`: their index entries, citations and bookmarks go with it, as the copy has them (not where Track Changes keeps the text). */
+  /** Delete the text of every cell dragged across, in one step of Undo (the cells stay, and stay chosen). `cut`: their index entries, citations and bookmarks go with it, as the copy has them (once that is accepted, where Track Changes keeps the text). */
   private clearBlock(cut = false): boolean {
     const f = this.file, b = f?.box?.cell ? this.rangeNow() : null;
     const o = b ? f!.t.objects[this.cellRange!.id] : undefined;
@@ -1202,7 +1202,8 @@ export class DocumentMode {
       const ed = f.apart(x);
       ed.selectAll();
       ed.replaceSelection([], undefined, 'delete');
-      return cut && !ed.text ? { ...ed.t, paras: ed.t.paras.map(bareMarks) } : ed.t;
+      // (with Track Changes the text is only marked deleted, and they go when that is accepted)
+      return cut ? { ...ed.t, paras: ed.text ? noteCut(ed.t.paras) : ed.t.paras.map(bareMarks) } : ed.t;
     });
     return true;
   }

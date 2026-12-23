@@ -198,7 +198,7 @@ export function paraAfterDeleted(first: ParaStyle, left: ParaStyle): ParaStyle {
 export function withMarksOf(p: ParaStyle, ...others: (ParaStyle | null | undefined)[]): ParaStyle {
   const from = others.filter((o): o is ParaStyle => !!(o?.marks || o?.xe || o?.ta));
   if (!from.length) return p;
-  return cleanPara({ ...p, marks: [...new Set([...(p.marks ?? []), ...from.flatMap((o) => o.marks ?? [])])], xe: [...new Set([...(p.xe ?? []), ...from.flatMap((o) => o.xe ?? [])])], ta: [...new Set([...(p.ta ?? []), ...from.flatMap((o) => o.ta ?? [])])] });
+  return cleanPara({ ...p, marks: [...new Set([...(p.marks ?? []), ...from.flatMap((o) => o.marks ?? [])])], xe: onceEach(p.xe, from.flatMap((o) => o.xe ?? [])), ta: onceEach(p.ta, from.flatMap((o) => o.ta ?? [])) });
 }
 
 /** What an index entry or marked citation says, to tell two that say the same, in whatever order each was written. */

@@ -49,7 +49,8 @@ const charBefore = (text: string, i: number): string | undefined => {
 };
 const charAt = (text: string, i: number): string | undefined => (i < text.length ? String.fromCodePoint(text.codePointAt(i)!) : undefined);
 
-const wordChar = (c: string | undefined) => !!c && /[\p{L}\p{N}_]/u.test(c);
+// (an accent typed as a character of its own is part of its letter)
+const wordChar = (c: string | undefined) => !!c && /[\p{L}\p{N}\p{M}_]/u.test(c);
 
 /** Every place the words are found, in order (never across a paragraph's end, a figure or a field). */
 export function findAll(text: string, query: string, opts: FindOptions = {}): [number, number][] {

@@ -139,8 +139,7 @@ export function boxSeriesNames(b: ChartBox, seen?: NameCount): string[] {
   }
   const cells = Array.from(typed, (row) => Array.from(row ?? [], (t) => t ?? ''));
   const { wb, sheet } = boxBook({ ...b, cells });
-  // (a cell with nothing to say in a name over several leaves no space at its end)
-  return seriesNames(wb, sheet, b.chart, seen).map((name, i) => (nameIsRef(b.chart.series[i]) ? name.trim() : name));
+  return seriesNames(wb, sheet, b.chart, seen);
 }
 
 /** What is typed in each cell of a sheet, as a box keeps it (trailing empty rows and cells left off). */

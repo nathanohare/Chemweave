@@ -72,8 +72,8 @@ const ITALIC_FONT = /(italic|oblique|-it\b|,italic|-bdit\b|-boldit)/i;
 const suffix = (name: string): string => { const m = /\.[^./\\]*$/.exec(name); return m ? m[0].toLowerCase() : ''; };
 export const errName = (e: unknown): string => (e instanceof Error ? (e.name && e.name !== 'Error' ? e.name : e.constructor?.name || 'Error') : 'Error');
 
-/** Whether a file is a Word document of today's kind whatever its name: some programs save one as .doc. */
-export const isWordPackage = (bytes: Uint8Array): boolean => zipHas(bytes, 'word/document.xml');
+/** Whether a file is read as a Word document of today's kind whatever its name, as some programs save one as .doc: one with a password too, so that the password is what is said. */
+export const isWordPackage = (bytes: Uint8Array): boolean => zipHas(bytes, 'word/document.xml') || passwordKind(bytes) !== null;
 
 /** Read one file of the manuscript folder (by its extension; a .doc by what it holds). `bytes` null: it could not be opened just now. */
 export async function readFile(name: string, bytes: Uint8Array | null, opts: ReadOptions = {}): Promise<Source> {
