@@ -175,8 +175,9 @@ describe('an ion on its own typed with an en dash, a space at its end or in brac
       expect(read(t + dash).warnings.join(), t + dash).toMatch(/can't be read as chemistry/);
       expect(readSpecies(t + dash), t + dash).toBeNull();
     }
-    // (nor a salt of sulfate with a charge it doesn't have)
-    for (const t of ['Fe2(SO4)32-', 'Al2(SO4)32+']) expect(readSpecies(t), t).toBeNull();
+    // (nor a salt of sulfate with a charge it doesn't have: the aluminum would be 4+. With two iron(II), Fe2(SO4)3 is 2−)
+    expect(readSpecies('Al2(SO4)32+')).toBeNull();
+    expect(readSpecies('Fe2(SO4)32-')!.charge).toBe(-2);
   });
 });
 

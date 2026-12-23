@@ -32,7 +32,7 @@ import { asDrawn, hybridAtomTag, hybridBondTag, hybridFileCharge } from '../chem
 import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachTag } from '../editor/attached';
 import { captionSpecies, loneIon, readSpecies } from '../chem/species';
-import { atomStereoText, bareLabel, bondStereoText, fileStereoText, StereoPlacer, PlacedLabel } from '../chem/stereo';
+import { onContactsOnly, atomStereoText, bareLabel, bondStereoText, fileStereoText, StereoPlacer, PlacedLabel } from '../chem/stereo';
 import { flagOwners } from '../chem/chiral-flag';
 import { dataUrl, fromDataUrl, rasterPng } from '../render/images';
 import { itemsToEmf } from '../render/emf';
@@ -1614,7 +1614,7 @@ class CdxmlWriter {
     const bridge = labelBridge(this.doc, a);
     if (bridge) { joins.clear(); joins.set(bridge.second, { k: bridge.at, dative: false }); if (bridge.gives !== undefined) joins.set(bridge.gives, { k: 0, dative: true }); }
     // (a charged N2 or O2 ligand with its charge, as the molfile writer has it)
-    const ion = !a.group && !(this.doc.adj.get(a.id) ?? []).length ? loneIon(label, a.charge) : null;
+    const ion = !a.group && onContactsOnly(this.doc, a.id) ? loneIon(label, a.charge) : null;
     if (ion) {
       n.removeAttribute('Element');
       n.setAttribute('NodeType', 'Fragment');
@@ -1671,9 +1671,9 @@ class CdxmlWriter {
 
   /** A lone label that is an ion of several atoms with its charge typed on it (O3-, N2-, O₂⁻), written with every atom of the ion; false for any other. */
   private typedChain(n: Element, a: Atom, label: string, donations: Parameters<CdxmlWriter['innerFragment']>[2]): boolean {
-    if (a.group || a.charge || (this.doc.adj.get(a.id) ?? []).length) return false;
+    if (a.group || a.charge || !onContactsOnly(this.doc, a.id)) return false;
     const chain = readSpecies(label, { fragments: true });
-    if (!chain?.charge || chain.graph.atoms.length < 2) return false;
+    if (!chain?.charge || chain.expected !== undefined || chain.graph.atoms.length < 2) return false;
     n.removeAttribute('Element');
     n.setAttribute('NodeType', 'Fragment');
     n.insertBefore(this.innerFragment(a, chain.graph, donations), n.firstChild);
