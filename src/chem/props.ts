@@ -85,7 +85,8 @@ export function molProps(RDKit: any, input: string): MolProps | { error: string 
  * (Hg, Hf, Ho, He) are kept as they are.
  */
 export function querySmarts(smiles: string): string {
-  return smiles.replace(/\[(\d*)([A-Z][a-z]?|[a-z]{1,2}|\*)(@*)H\d*((?:[^\]\d][^\]]*)?)\]/g, (all, iso: string, sym: string, chir: string, rest: string) =>
+  // (no bracket atom holds another "[": brackets never closed are each read only as far as the next)
+  return smiles.replace(/\[(\d*)([A-Z][a-z]?|[a-z]{1,2}|\*)(@*)H\d*((?:[^\][\d][^\][]*)?)\]/g, (all, iso: string, sym: string, chir: string, rest: string) =>
     sym === 'H' ? all : `[${iso}${sym}${chir}${rest}]`);
 }
 

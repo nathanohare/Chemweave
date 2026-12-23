@@ -10,6 +10,7 @@ import { Doc, Bond, Atom, StereoInfo, PARTIAL, isOxideBond, isWedge, joinValence
 import { hasImplicitH, implicitHydrogens } from './elements';
 import { drawnAsSingle } from './aromatic';
 import { axialTags } from './axial';
+import { haworthEdges } from './haworth';
 import { drawnAxes } from './axis-keep';
 import { v2000Counts, v2000Lines } from './engine-guard';
 import { v30Continued, v30Indent } from './reaction-io';
@@ -453,9 +454,12 @@ export function mirrorRule(doc: Doc): (b: Bond) => BondDisplay {
     }
     return got.has(b.id);
   };
+  // the heavy edge of each Haworth ring is turned over whole: in front of the page, it goes behind it
+  let sugars: Set<number> | null = null;
   return (b) => {
     const at = stereoAnchor(doc, b);
     if (at === null) return b.display;
+    if ((sugars ??= haworthEdges(doc, new Set(doc.atoms.keys()))).has(b.id)) return turnedDisplay(b.display);
     if (isWedge(b.display)) return turnedDisplay(b.display);
     // (a ring closed only by a hydrogen or ionic bond is no ring; one closed by a partial bond, as a
     // transition state's chair, is: see contactBond)

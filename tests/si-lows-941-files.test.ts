@@ -264,7 +264,8 @@ describe('the right edge of a centered table dragged in the Live Preview', () =>
       pv.startColDrag({ obj: 5, k: 2, xs, left, page: 0 }, { clientX: at, clientY: 0, pointerId: 1 });
       pv.moveColDrag({ clientX: at + 20, clientY: 0 });
       expect(pv.colDrag.x).toBe(at + 20);
-      expect(pv.colDrag.tip.textContent).toBe(`${((100 + change) / tableFormat.PT_PER_CM).toFixed(2)} cm`);
+      // (in the unit Settings ▸ Units names, inches unless changed)
+      expect(pv.colDrag.tip.textContent).toBe(`${((100 + change) / 72).toFixed(2)} in`);
       pv.endColDrag(true);
       expect(sent).toEqual([{ widths: [100, 100 + change], shift: { col: 1, by: change } }]);
       // (the new table drawn as its paragraph is aligned: its right edge is at the pointer)

@@ -106,7 +106,11 @@ describe('a metal carbonate, phosphate or sulfate typed as a formula', () => {
     expect((await label('Cu2SO4', true)).smiles).not.toContain('S');
   });
   it('and after other ligands it is the anion it is in brackets', async () => {
-    await same({ FeOHSO4: 'Fe(OH)(SO4)', PdClSO4: 'PdCl(SO4)', CuOHCO3: 'Cu(OH)(CO3)' }, false);
+    await same({ FeOHSO4: 'Fe(OH)(SO4)', PdClSO4: 'PdCl(SO4)', CuOHCO3: 'Cu(OH)(CO3)', FeOHSO3: 'Fe(OH)(SO3)', CuOHSO3: 'Cu(OH)(SO3)', PdClSO3: 'PdCl(SO3)' }, false);
+    // no source needed: the formulas typed, with the one hydrogen of the OH
+    for (const [text, f] of [['FeOHSO3', 'FeHO4S'], ['CuOHSO3', 'CuHO4S']]) expect((await label(text)).formula, text).toBe(f);
+    // (a methanesulfonate or triflate is no sulfite beside a methyl)
+    for (const text of ['CuMeSO3', 'CuCF3SO3']) expect((await label(text)).smiles, text).not.toMatch(/O\]?S(?:\(=O\)|\d)/);
     // no source needed: the formulas typed, vanadyl and titanyl sulfate
     for (const [text, f] of [['VOSO4', 'O5SV'], ['TiOSO4', 'O5STi']]) expect((await label(text)).formula, text).toBe(f);
   });

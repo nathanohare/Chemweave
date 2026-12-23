@@ -385,7 +385,7 @@ export class JournalFolder implements SiFolder {
   readText(rel: string): Promise<string | null> { return this.inner.readText(rel); }
   readBytes(rel: string): Promise<Uint8Array | null> { return this.inner.readBytes(rel); }
   exists(rel: string): Promise<boolean> { return this.inner.exists(rel); }
-  list(rel: string, extensions: readonly string[]): Promise<string[]> { return this.inner.list(rel, extensions); }
+  list(rel: string, extensions: readonly string[], leftOut?: (why: readonly string[]) => void): Promise<string[]> { return this.inner.list(rel, extensions, leftOut); }
   entries(rel: string, opts?: { hidden?: boolean }): Promise<FolderEntry[]> { return this.inner.entries(rel, opts); }
   keepHiddenCopy(from: string, to: string): Promise<void> { return this.inner.keepHiddenCopy?.(from, to) ?? Promise.resolve(); }
   /**

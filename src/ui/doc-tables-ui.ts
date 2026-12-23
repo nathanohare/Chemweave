@@ -18,6 +18,7 @@ import { MAX_COLUMNS, SEPARATOR_NAMES, guessSeparator, splitTable, tableToText, 
 import { ask } from './ask';
 import { popupMenu } from './sheet-view';
 import { parseLength, showLength } from './doc-panel';
+import { lengthUnit } from './length-unit';
 import { popupHost } from './popup-host';
 import { keyForWindowOver } from './window-drop';
 
@@ -173,8 +174,9 @@ export class DocTablesUI {
 
   // ---------------------------------------------------------------- cell margins
 
-  /** Cell Margins: every cell's (the table's default), and the cell typed into's own, shown in `unit` (any unit can be typed). */
-  async cellMarginsDialog(unit: 'in' | 'cm' = 'in'): Promise<void> {
+  /** Cell Margins: every cell's (the table's default), and the cell typed into's own (any unit can be typed). */
+  async cellMarginsDialog(): Promise<void> {
+    const unit = lengthUnit();
     const tg = this.host.target();
     if (!tg) { this.host.flash('Click in a table first.'); return; }
     const f = this.host.file();

@@ -323,18 +323,56 @@ export function clearPatch(s: RunStyle): Partial<RunStyle> {
   return { ...Object.fromEntries(CLEARED.map((k) => [k, undefined])), ...keptNotLook(s) };
 }
 
+/** JSON kept with a run, as an object ({} when there is none or it can't be read). */
+function readKept(json: string | undefined): Record<string, unknown> {
+  if (!json) return {};
+  try {
+    const v: unknown = JSON.parse(json);
+    return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {};
+  } catch { return {}; }
+}
+
+const pickKept = (o: Record<string, unknown>, keys: string[]) => Object.fromEntries(keys.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
+
+/** The part of a run's look kept as Word and PowerPoint wrote it: its effects, borders and fills, without what keptNotLook says is not look. */
+export function keptLook(s: RunStyle): Pick<RunStyle, 'wfx' | 'wrx' | 'pfx'> {
+  const out: Pick<RunStyle, 'wfx' | 'wrx' | 'pfx'> = {};
+  if (s.wfx) out.wfx = s.wfx;
+  const p = readKept(s.pfx), w = readKept(s.wrx);
+  for (const k of ['a', 'end']) delete p[k];
+  if (['kern', 'bl', 'fill', 'fx', 'ul', 'lat', 'cs', 'ea', 'sym', 'pl'].some((k) => p[k] !== undefined)) out.pfx = JSON.stringify(p);
+  // (c, b and f: hidden on the web, the page's grid, and a width this text alone is fitted to)
+  for (const k of ['b', 'c', 'f']) delete w[k];
+  if (typeof w.g === 'string') w.g = (w.g.match(/<w:em\b[^>]*>/g) ?? []).join('');
+  if (typeof w.h === 'string') w.h = (w.h.match(/<w:eastAsianLayout\b[^>]*>/g) ?? []).join('');
+  const word = Object.fromEntries(Object.entries(w).filter(([, v]) => v));
+  if (Object.keys(word).length) out.wrx = JSON.stringify(word);
+  return out;
+}
+
+/** A run's kept properties with their look taken from `look` (keptLook of other text), and what is not look its own. */
+export function relookKept(s: RunStyle, look: Pick<RunStyle, 'wfx' | 'wrx' | 'pfx'>): Pick<RunStyle, 'wfx' | 'wrx' | 'pfx'> {
+  const own = keptNotLook(s), out: Pick<RunStyle, 'wfx' | 'wrx' | 'pfx'> = look.wfx ? { wfx: look.wfx } : {};
+  const pfx = { ...readKept(look.pfx), ...readKept(own.pfx) };
+  if (Object.keys(pfx).length) out.pfx = JSON.stringify(pfx);
+  // (by their place in w:rPr, in its order; in place g the direction comes before the emphasis mark, in h the layout before the separator)
+  const a = readKept(look.wrx), b = { ...readKept(own.wrx), ...pickKept(readKept(s.wrx), ['b', 'f']) };
+  const text = (v: unknown) => (typeof v === 'string' ? v : '');
+  // (the look's other keys are its theme color, theme font and shading pattern, which go as they are)
+  const wrx = { ...a, ...Object.fromEntries([...'abcdefgh'].map((k) => [k, k === 'g' ? text(b[k]) + text(a[k]) : text(a[k]) + text(b[k])])) };
+  for (const k of Object.keys(wrx)) if (!wrx[k]) delete wrx[k];
+  if (Object.keys(wrx).length) out.wrx = JSON.stringify(wrx);
+  return out;
+}
+
 /**
  * What of a run's properties kept from Word (wrx, by place: io/docx-read.ts KEPT_RPR) and PowerPoint
  * (pfx, io/pptx-keep.ts RunKept) is not its look: its other language, no proofing, its direction
  * (right to left, complex script) and what hides it (on the web, or as a style separator). Clear Formatting keeps these.
  */
 export function keptNotLook(s: RunStyle): Partial<RunStyle> {
-  const read = (json: string | undefined): Record<string, unknown> => {
-    if (!json) return {};
-    try { return (JSON.parse(json) ?? {}) as Record<string, unknown>; } catch { return {}; }
-  };
   const out: Partial<RunStyle> = {};
-  const p = read(s.pfx), w = read(s.wrx);
+  const p = readKept(s.pfx), w = readKept(s.wrx);
   const pptx = Object.fromEntries((['a', 'end'] as const).filter((k) => typeof p[k] === 'string').map((k) => [k, p[k]]));
   if (Object.keys(pptx).length) out.pfx = JSON.stringify(pptx);
   // (its place g also holds the emphasis mark, a look, and h two lines set in one)

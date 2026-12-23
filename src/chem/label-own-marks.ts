@@ -70,7 +70,9 @@ export function placeLabelCharge(label: string, atoms: { z: number; charge: numb
   if (at < 0) return -1;
   const m = atoms[at];
   // (a borate keeps its hydrogens, the BH3 of CH2BH3 −)
-  if (at !== 0 && m.hCount && m.z !== 5 && m.z !== 13) m.hCount -= 1;
+  // (on the first atom, an N or O joined to the rest with no room for them all, the NHMe of N-methylacetamide's anion)
+  const full = at === 0 && charge === -1 && (m.z === 7 || m.z === 8) && used[0] + (m.hCount ?? 0) > (m.z === 7 ? 2 : 1);
+  if ((at !== 0 || full) && m.hCount && m.z !== 5 && m.z !== 13) m.hCount -= 1;
   m.charge += charge;
   return at;
 }

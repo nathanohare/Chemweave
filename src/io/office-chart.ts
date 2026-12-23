@@ -4,7 +4,7 @@
 // puts the numbers it cached back into cells.
 
 import { Package, PackageReader, partKey, kids, rAttr, NS, REL, bareFormula } from './ooxml';
-import { applyColorMods, systemColorHex, themeColorHex } from './dml-color';
+import { applyColorMods, themeColorHex, themeSlotHex } from './dml-color';
 import { chartXml, readChartXml, levelBlock, exLevels, seriesAcross, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle } from './xlsx-chart';
 import { writeXlsx, textInput, type XlsxPictures } from './xlsx';
 import { ChartBox, boxBook, boxBookKey, chartRefs, boxData, boxFromCaches, PX_PER_PT, sizedBox, noteShared, sharedLook, type SharedChart, type SharedLook } from '../sheet/chart-box';
@@ -470,8 +470,7 @@ export function themeColorsOf(pkg: PackageReader, from: string): Record<string, 
   for (const c of kids(scheme)) {
     const v = kids(c)[0];
     if (!v) continue;
-    // (a system color without the color it last was: the window's is white, the rest black, as PowerPoint's reader has it)
-    const hex = v.localName === 'sysClr' ? systemColorHex(v) : v.localName === 'srgbClr' ? v.getAttribute('val') : null;
+    const hex = themeSlotHex(v);
     if (hex && /^[0-9a-f]{6}$/i.test(hex)) out[c.localName] = hex;
   }
   return out;
