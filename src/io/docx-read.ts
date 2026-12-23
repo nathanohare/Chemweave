@@ -6301,9 +6301,9 @@ function usedControls(runs: TextRun[], paras: ParaStyle[], all: Record<string, C
 function soundFloats(floats: unknown): DocxModel['floats'] {
   if (!floats || typeof floats !== 'object') return undefined;
   const text = (v: unknown) => (typeof v === 'string' ? v : undefined);
-  return Object.fromEntries(Object.entries(floats as Record<string, { group?: unknown; name?: unknown; was?: unknown } | null>).map(([id, f]) => {
+  return Object.fromEntries(Object.entries(floats as Record<string, { group?: unknown; name?: unknown; was?: unknown; past?: unknown } | null>).map(([id, f]) => {
     const name = text(f?.name), was = text(f?.was);
-    return [id, { ...(Number.isSafeInteger(f?.group) ? { group: f!.group as number } : {}), ...(name !== undefined ? { name: keptName(name) } : {}), ...(was !== undefined && was.length <= MAX_KEPT_NAME ? { was } : {}) }];
+    return [id, { ...(Number.isSafeInteger(f?.group) ? { group: f!.group as number } : {}), ...(name !== undefined ? { name: keptName(name) } : {}), ...(was !== undefined && was.length <= MAX_KEPT_NAME ? { was } : {}), ...(f?.past === true ? { past: true as const } : {}) }];
   }));
 }
 
