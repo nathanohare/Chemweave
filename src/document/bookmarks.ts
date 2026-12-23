@@ -183,7 +183,7 @@ function innerParas(objects: DocText['objects'], f: (p: ParaStyle) => ParaStyle,
   return out;
 }
 
-const bareMarks = (p: ParaStyle): ParaStyle => (p && (p.marks || p.xe || p.ta) ? cleanPara({ ...p, marks: undefined, xe: undefined, ta: undefined }) : p);
+export const bareMarks = (p: ParaStyle): ParaStyle => (p && (p.marks || p.xe || p.ta) ? cleanPara({ ...p, marks: undefined, xe: undefined, ta: undefined }) : p);
 
 /**
  * The paragraph styles of a selection as they are kept for pasting: a bookmark, index entry or marked citation is at its paragraph's start,
