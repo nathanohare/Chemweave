@@ -8,6 +8,7 @@ import type { Piece } from '../sheet/cell-text';
 import { histogram, boxGroups } from '../sheet/chart-stats';
 import { bandAt, drawDecomp, drawSankey, drawTreemap, type Pen } from './level-charts';
 import { fitPoints, fitAt, fitEquation, fitResults, r2Text, Fit, FitKind } from '../sheet/fit';
+import { fitEnergyUnit } from '../energy-unit';
 import { cssFamily } from '../text/layout';
 import { formatValue, generalNumber } from '../sheet/numfmt';
 import { VectorContext, Item, Seg } from './vector';
@@ -1146,7 +1147,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     ctx.setLineDash([]);
     // a chemistry fit's equation comes with what it works out (k, Ea, ΔH‡…)
     // (the equation's powers are raised whole, e^{0.5x}; what it works out and R² are plain text)
-    const lines = [...(s.fit.showEq ? [fitMarkup(fitEquation(f)), ...fitResults(f)] : []), s.fit.showR2 ? r2Text(f) : ''].filter(Boolean);
+    const lines = [...(s.fit.showEq ? [fitMarkup(fitEquation(f)), ...fitResults(f, undefined, fitEnergyUnit(s.fit.energy))] : []), s.fit.showR2 ? r2Text(f) : ''].filter(Boolean);
     if (!lines.length) return;
     const lfs = fs * 0.95;
     const lineOpt = (k: number, more: Partial<TextOpts> = {}) => opt(lfs, { ...more, plain: !(s.fit!.showEq && k === 0) });

@@ -85,10 +85,16 @@ export function goToOffset(kind: GoToKind, input: string, t: DocText, lay: DocLa
 }
 
 /** The look of text compared by Select Text with Similar Formatting. */
-const LOOK = ['font', 'size', 'bold', 'italic', 'underline', 'color', 'highlight', 'strike', 'sub', 'sup', 'smallCaps', 'allCaps', 'cstyle', 'formula'] as const;
+// duplicate-ok: the looks people see and pick by; richtext.ts RUN_LOOK_KEYS also has kerning, spacing and text effects, which would part text that looks alike
+const LOOK = ['font', 'size', 'bold', 'italic', 'underline', 'color', 'highlight', 'strike', 'sub', 'sup', 'smallCaps', 'allCaps', 'cstyle', 'formula', 'ukind', 'ucolor', 'dstrike', 'raise'] as const;
+/** A line's kind and color say nothing where the line itself is off (they are kept for when it comes back on). */
+const OF_LINE: Partial<Record<(typeof LOOK)[number], 'underline' | 'strike'>> = { ukind: 'underline', ucolor: 'underline', dstrike: 'strike' };
 
 function lookKey(r: Partial<TextRun>, base: { font?: string; size?: number }): string {
   return LOOK.map((k) => {
+    const line = OF_LINE[k];
+    if (line && !r[line]) return '';
+    if (k === 'ukind' && r.ukind === 'single') return '';
     const v = r[k] ?? (k === 'font' ? base.font : k === 'size' ? base.size : undefined);
     return v === undefined || v === false ? '' : String(v);
   }).join('|');

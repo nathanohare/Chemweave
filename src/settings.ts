@@ -7,6 +7,8 @@ import { defaultInkLooks, parseInkLooks, type InkLooks } from './design/ink';
 import { DEFAULT_FOCAL_PREFS, parseFocalPrefs, type FocalPrefs } from './chem/focal';
 import { parseKbLayouts, type KbLayout } from './kb/tables';
 import { type OrientPrefs, DEFAULT_ORIENT, parseOrient } from './orientation-prefs';
+import { DEFAULT_NUDGE, parseNudge, type NudgePrefs, type WheelDoes } from './editor/input-prefs';
+import { STEREO_SIZE_MAX, STEREO_SIZE_MIN } from './chem/stereo-look';
 import { type PageLook, DEFAULT_PAGE_LOOK, parsePageLook, readPageTag } from './page-grid';
 import type { PageSetup } from './model';
 import { parseQuickParts, type QuickPart } from './document/quick-parts';
@@ -15,6 +17,7 @@ import type { UpdateChannel } from './updates';
 import { parseLooks, type HighlightLookPreset } from './ui/highlight-looks';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { KeyOverrides } from './editor/keymap';
+import { isCsvSeparator, isEnterMove, type CsvSeparator, type EnterMove } from './sheet/sheet-prefs';
 import { DEFAULT_TYPING } from './text/typing';
 import { DEFAULT_AUTO_CHEM_RULES, DEFAULT_CHEM_CHECK_RULES, ISSUE_KINDS, type AutoChemRules, type ChemCheckRules } from './text/chemtext';
 import { ModeColours, DEFAULT_MODE_COLOURS, parseModeColours } from './ui/mode-colours';
@@ -171,6 +174,10 @@ export interface Settings {
   sheetTemplateUnits: 'header' | 'cell' | 'both';
   /** Settings ▸ Preferences ▸ Spreadsheets: SMILES typed or pasted into a cell is drawn there as the structure. */
   sheetSmilesStructures: boolean;
+  /** Settings ▸ Documents, Sheets and Export: what separates the fields of a CSV file as it is saved. */
+  csvSeparator: CsvSeparator;
+  /** Settings ▸ Documents, Sheets and Export: which way Enter moves in a spreadsheet (Shift+Enter the other way). */
+  sheetEnter: EnterMove;
   /** Resting the mouse on an abbreviation shows the group written out (View > Group Tooltips). */
   groupTips: boolean;
   /** Tooltips that show what a tool does and its keys (off: the plain one-line tip). */
@@ -195,6 +202,9 @@ export interface Settings {
   slideThemes: SlideTemplate[];
   /** Axial chirality written as Ra/Sa or as helicity P/M (Edit ▸ Settings). */
   axialStyle: 'RaSa' | 'PM';
+  /** Automatic stereo labels in parentheses, (R), or bare, R; and their size in percent of the atom labels' (Settings ▸ Structure Drawing). */
+  stereoParens: boolean;
+  stereoSize: number;
   /** The + and − keys put charges in circles (⊕, ⊖) rather than plain signs. */
   circledCharges: boolean;
   /** Settings ▸ Structure Drawing: a label's charge moves out of a bond's way, and one on a ring goes outside it (chargePrefs). */
@@ -267,6 +277,10 @@ export interface Settings {
   guides: { slides: boolean; design: boolean };
   /** Finding your way around drawings: the Document Map, edge arrows, dot grid, outside tint, Fit and Go to Selection buttons (Settings ▸ Navigation). */
   orient: OrientPrefs;
+  /** How far the arrow keys, and Shift with them, move what is selected, in points (Settings ▸ Canvas Page and Navigation). */
+  nudge: NudgePrefs;
+  /** The mouse wheel scrolls a drawing and Ctrl+wheel zooms it, or the other way round (Settings ▸ Canvas Page and Navigation). */
+  wheel: WheelDoes;
   /** How the drawing's page grid looks, and what a paste past a fixed edge does (Settings ▸ Page Grid). */
   pageLook: PageLook;
   /** Document settings boxes pinned in the panel on the right ('para', 'style', 'page', 'hf'). */
@@ -280,7 +294,7 @@ export interface Settings {
   siPreview: SiPreviewLook;
   /** Sheet mode's formula bar shown (View > Formula Bar). */
   sheetFormulaBar: boolean;
-  /** Slides' View > Ruler and Gridlines, and how the rulers measure. */
+  /** Slides' View > Ruler and Gridlines; the unit of the rulers and every length box (Settings ▸ Canvas Page and Navigation ▸ Units), and where slide rulers count from. */
   slideRuler: boolean;
   /** Presentation and Design: the side panel's Warnings and Analysis shown (hidden at first). */
   slidePanes: { warnings: boolean; analysis: boolean };
@@ -375,11 +389,13 @@ function webDefaults(): boolean {
 export const DEFAULT_SETTINGS: Settings = {
   hotkeys: {}, keepHotspotOnBond: true, stickyHotspot: false, fixedLength: true, fixedAngles: true, snapAngleStep: 15, devTools: false, showRoles: true, showAllRoles: false,
   chemTyping: true, autoChemRules: { ...DEFAULT_AUTO_CHEM_RULES }, stereoItalic: true, boldNumbers: false, autoLinks: true, linkCtrlClick: true, spellCheck: true, chemCheck: true, chemCheckRules: { ...DEFAULT_CHEM_CHECK_RULES }, replacements: DEFAULT_TYPING.replacements, dictionary: [],
-  modeColours: DEFAULT_MODE_COLOURS, nicknames: {}, templates: [], splitWidth: 0.5, slidePaneWidth: 160, notesHeight: 32, slideNotes: true, scrollBars: true, ribbonCollapsed: false, ribbonAutoFold: false, tabsInMenu: true, menusInFile: webDefaults(), uiScale: 1, titleBar: typeof navigator !== 'undefined' && /Mac/.test(navigator.platform || navigator.userAgent) ? 'system' : 'app', page: { name: 'letter', w: 540, h: 720, grow: true }, welcomed: false, welcomeOff: false, textBar: 'docked', appTheme: 'darkgray', density: 'cozy', shadows: 'light', iconLook: 'mode', iconSet: 'new', shapeInk: 'neutral', oneColumnTools: false, toolCells: 'off', canvasRibbon: webDefaults() ? 'simple' : 'classic', startView: true, enterFinishesText: false, offerFigures: true, templatesOnNew: { document: true, sheet: true, slides: true }, sheetTemplateUnits: 'both', sheetSmilesStructures: true, groupTips: true, toolTips: true, touchMode: 'auto', penInk: false, inkLooks: defaultInkLooks(), inkSnap: false,
-  citeStyle: DEFAULT_STYLE, citeOptions: {}, methylStyle: 'Me', axialStyle: 'RaSa', circledCharges: false, chargesClear: false, chargesOutside: false, ionCharges: false, unflaggedWedges: 'racemic', saltGroups: false, groupClick: 'group', groupOutline: true, rerouteArrows: true, arrowProducts: true, arrowFromMinus: false, resonanceTips: false, arrowStartGap: null, arrowEndGap: null, superscriptR: true, superscriptRText: false, alkylLook: 'typed', warnLook: 'box', bondEnds: DEFAULT_BOND_ENDS, mapLook: 'grey', mapBox: { ...DEFAULT_MAP_BOX }, depthShade: { ...DEFAULT_DEPTH_SHADE }, linkLook: 'style', slideTemplate: null, slideThemes: [], askWholeDrawing: true, palettes: [], toolboxes: defaultToolboxes(), ribbons: {}, quickBar: null,
+  modeColours: DEFAULT_MODE_COLOURS, nicknames: {}, templates: [], splitWidth: 0.5, slidePaneWidth: 160, notesHeight: 32, slideNotes: true, scrollBars: true, ribbonCollapsed: false, ribbonAutoFold: false, tabsInMenu: true, menusInFile: webDefaults(), uiScale: 1, titleBar: typeof navigator !== 'undefined' && /Mac/.test(navigator.platform || navigator.userAgent) ? 'system' : 'app', page: { name: 'letter', w: 540, h: 720, grow: true }, welcomed: false, welcomeOff: false, textBar: 'docked', appTheme: 'darkgray', density: 'cozy', shadows: 'light', iconLook: 'mode', iconSet: 'new', shapeInk: 'neutral', oneColumnTools: false, toolCells: 'off', canvasRibbon: webDefaults() ? 'simple' : 'classic', startView: true, enterFinishesText: false, offerFigures: true, templatesOnNew: { document: true, sheet: true, slides: true }, sheetTemplateUnits: 'both', sheetSmilesStructures: true, csvSeparator: 'comma', sheetEnter: 'down', groupTips: true, toolTips: true, touchMode: 'auto', penInk: false, inkLooks: defaultInkLooks(), inkSnap: false,
+  citeStyle: DEFAULT_STYLE, citeOptions: {}, methylStyle: 'Me', axialStyle: 'RaSa', stereoParens: true, stereoSize: 75, circledCharges: false, chargesClear: false, chargesOutside: false, ionCharges: false, unflaggedWedges: 'racemic', saltGroups: false, groupClick: 'group', groupOutline: true, rerouteArrows: true, arrowProducts: true, arrowFromMinus: false, resonanceTips: false, arrowStartGap: null, arrowEndGap: null, superscriptR: true, superscriptRText: false, alkylLook: 'typed', warnLook: 'box', bondEnds: DEFAULT_BOND_ENDS, mapLook: 'grey', mapBox: { ...DEFAULT_MAP_BOX }, depthShade: { ...DEFAULT_DEPTH_SHADE }, linkLook: 'style', slideTemplate: null, slideThemes: [], askWholeDrawing: true, palettes: [], toolboxes: defaultToolboxes(), ribbons: {}, quickBar: null,
   myStyles: [], modeStyles: {}, darkPage: false, darkPalette: 'Graphite', darkPalettes: [],
   guides: { slides: true, design: true },
   orient: { ...DEFAULT_ORIENT },
+  nudge: { ...DEFAULT_NUDGE },
+  wheel: 'scroll',
   pageLook: { ...DEFAULT_PAGE_LOOK },
   docPins: [],
   docRuler: false,
@@ -453,6 +469,8 @@ export function parseSettings(text: string | null | undefined): Settings {
   s.inkLooks = parseInkLooks(r.inkLooks);
   if (r.touchMode === 'auto' || r.touchMode === 'on' || r.touchMode === 'off') s.touchMode = r.touchMode;
   s.orient = parseOrient(r.orient);
+  s.nudge = parseNudge(r.nudge);
+  if (r.wheel === 'scroll' || r.wheel === 'zoom') s.wheel = r.wheel;
   s.pageLook = parsePageLook(r.pageLook);
   if (r.page === null) s.page = null;
   else if (r.page && typeof r.page === 'object') {
@@ -494,6 +512,8 @@ export function parseSettings(text: string | null | undefined): Settings {
   }
   if (r.sheetTemplateUnits === 'header' || r.sheetTemplateUnits === 'cell' || r.sheetTemplateUnits === 'both') s.sheetTemplateUnits = r.sheetTemplateUnits;
   if (typeof r.sheetSmilesStructures === 'boolean') s.sheetSmilesStructures = r.sheetSmilesStructures;
+  if (isCsvSeparator(r.csvSeparator)) s.csvSeparator = r.csvSeparator;
+  if (isEnterMove(r.sheetEnter)) s.sheetEnter = r.sheetEnter;
   if (r.linkLook === 'style' || r.linkLook === 'keep') s.linkLook = r.linkLook;
   if (Array.isArray(r.replacements)) {
     s.replacements = r.replacements.filter((x): x is [string, string] => Array.isArray(x) && typeof x[0] === 'string' && typeof x[1] === 'string' && x[0] !== '').map(([a, b]) => [a, b]);
@@ -544,6 +564,8 @@ export function parseSettings(text: string | null | undefined): Settings {
   if (['box', 'soft', 'circle', 'dashed', 'corners'].includes(r.warnLook as string)) s.warnLook = r.warnLook as Settings['warnLook'];
   if (r.groupClick === 'group' || r.groupClick === 'item') s.groupClick = r.groupClick;
   if (r.axialStyle === 'RaSa' || r.axialStyle === 'PM') s.axialStyle = r.axialStyle;
+  if (typeof r.stereoParens === 'boolean') s.stereoParens = r.stereoParens;
+  if (typeof r.stereoSize === 'number' && isFinite(r.stereoSize)) s.stereoSize = Math.min(STEREO_SIZE_MAX, Math.max(STEREO_SIZE_MIN, r.stereoSize));
   if (r.unflaggedWedges === 'racemic' || r.unflaggedWedges === 'absolute') s.unflaggedWedges = r.unflaggedWedges;
   if (typeof r.slideTemplate === 'string' || r.slideTemplate === null) s.slideTemplate = r.slideTemplate as string | null;
   s.slideThemes = parseThemes(r.slideThemes);

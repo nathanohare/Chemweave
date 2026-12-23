@@ -640,10 +640,11 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
       for (const col of columnsOf(t)) {
         const n = Math.min(repeats(tAttr(col, 'number-columns-repeated')), MAX_COLS - c);
         const w = styles.colWidths.get(tAttr(col, 'style-name') ?? '');
-        const hidden = tAttr(col, 'visibility') === 'collapse';
+        // ('filter' too, and a column dragged shut, of no width: hidden, of the usual width once shown again)
+        const vis = tAttr(col, 'visibility'), hidden = vis === 'collapse' || vis === 'filter' || w === 0;
         if (n <= 1024) {
           for (let k = 0; k < n; k++) {
-            if (w !== undefined) s.setColWidth(c + k, w);
+            if (w) s.setColWidth(c + k, w);
             if (hidden) s.setColHidden(c + k, true);
             colStyle[c + k] = tAttr(col, 'default-cell-style-name');
           }
@@ -725,7 +726,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         });
         const h = styles.rowHeights.get(tAttr(row, 'style-name') ?? '');
         // ('filter': hidden by the sheet's filter, which isn't read: said below)
-        const vis = tAttr(row, 'visibility'), hidden = vis === 'collapse' || vis === 'filter';
+        const vis = tAttr(row, 'visibility'), hidden = vis === 'collapse' || vis === 'filter' || h === 0;
         // values and formulas go in every copy, each copy holding the same cells, while the file's
         // repeated rows come to no more than REPEATED_CELLS cells in all (the rest of a run is left
         // out, and said); a look on cells that hold nothing in the first 1000
@@ -777,7 +778,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
           // run of them in a small file would each set a million rows)
           let n = holds ? copies : tail ? Math.min(rn, 1000) : rn;
           // (a hidden tail with no height is the sheet's own setting above: nothing set row by row)
-          if (tail && hidden && h === undefined) n = 0;
+          if (tail && hidden && !h) n = 0;
           if (!holds && n > 1) {
             const want = n;
             n = Math.min(n, Math.max(1, lookBudget));
@@ -785,7 +786,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
             cutLooks += want - n;
           }
           for (let k = 0; k < n; k++) {
-            if (h !== undefined) s.setRowHeight(r + k, h);
+            if (h) s.setRowHeight(r + k, h);
             if (hidden && !tail) { s.setRowHidden(r + k, true); if (vis === 'filter') { const on = filtered.get(s); if (on) on.add(r + k); else filtered.set(s, new Set([r + k])); } }
           }
         }
@@ -842,7 +843,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
           if (note) s.setNote(r, at, readAnnotation(note));
           // (whole numbers of at least 1, kept inside the sheet: a damaged span can't reach past its edge; review of PR #1085)
           const cs = Math.min(repeats(tAttr(cell, 'number-columns-spanned')), MAX_COLS - at), rs = Math.min(repeats(tAttr(cell, 'number-rows-spanned')), MAX_ROWS - r);
-          if (cell.localName !== 'table-cell' || (cs <= 1 && rs <= 1)) continue;
+          if (cell.localName !== 'table-cell' || (cs <= 1 && rs <= 1) || cs < 1 || rs < 1) continue;
           // (a merge across the columns of a repeated row is in each copy of the row, as many as are read
           // and the merge budget allows, the first always; one down the rows only in the first, as the
           // rows below it are covered)
@@ -860,7 +861,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
       // a hidden run is hidden all along (at most MAX_COLS columns), as in LibreOffice's "hide all columns after C"
       for (const x of longRuns) {
         for (let k = x.c; k < x.c + x.n; k++) {
-          if (x.w !== undefined && x.w !== DEFAULT_COL_W && k <= lastUsed + 1) s.setColWidth(k, x.w);
+          if (x.w && x.w !== DEFAULT_COL_W && k <= lastUsed + 1) s.setColWidth(k, x.w);
           if (x.hidden) s.setColHidden(k, true);
         }
       }
@@ -884,9 +885,9 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   leftOut(lostNames.unread, (many) => `as what ${many ? 'they stand' : 'it stands'} for can't be kept (cells counted from the cell using the name, cells of another file, or a formula that can't be read)`);
   if (lostLinks) warnings.push(`${lostLinks} link${lostLinks > 1 ? 's were' : ' was'} left out: a cell holds one link, to a web page, an email address, a file or a cell.`);
   if (pictures) warnings.push(`${pictures} picture${pictures > 1 ? 's' : ''}, chart${pictures > 1 ? 's' : ''} or shape${pictures > 1 ? 's were' : ' was'} left out.`);
-  if (cutRows) warnings.push(`${cutRows.toLocaleString('en-US')} repeated row${cutRows > 1 ? 's' : ''} of values (${cutCells.toLocaleString('en-US')} cells) ${cutRows > 1 ? 'were' : 'was'} left out: ${VALUES}`);
+  if (cutRows) warnings.push(`${cutRows.toLocaleString('en-US')} repeated row${cutRows > 1 ? 's' : ''} of values (${cutCells.toLocaleString('en-US')} cell${cutCells > 1 ? 's' : ''}) ${cutRows > 1 ? 'were' : 'was'} left out: ${VALUES}`);
   // (rows of formatting alone said apart from rows of values; review of PR #1085)
-  if (cutLookRows) warnings.push(`${cutLookRows.toLocaleString('en-US')} repeated row${cutLookRows > 1 ? 's' : ''} with formatting only (${cutLookRowCells.toLocaleString('en-US')} cells) ${cutLookRows > 1 ? 'were' : 'was'} left out: ${LOOKS}`);
+  if (cutLookRows) warnings.push(`${cutLookRows.toLocaleString('en-US')} repeated row${cutLookRows > 1 ? 's' : ''} with formatting only (${cutLookRowCells.toLocaleString('en-US')} cell${cutLookRowCells > 1 ? 's' : ''}) ${cutLookRows > 1 ? 'were' : 'was'} left out: ${LOOKS}`);
   if (cutLooks) warnings.push(`Heights or hiding on ${cutLooks.toLocaleString('en-US')} empty row${cutLooks > 1 ? 's' : ''} ${cutLooks > 1 ? 'were' : 'was'} left out: ${LOOKS}`);
   if (cutMerges) warnings.push(`${cutMerges.toLocaleString('en-US')} merge${cutMerges > 1 ? 's' : ''} in repeated rows ${cutMerges > 1 ? 'were' : 'was'} left out: merges the file repeats are read up to ${REPEATED_MERGES.toLocaleString('en-US')} in all, besides each row's first.`);
   if (cutCols) warnings.push(`${cutCols.toLocaleString('en-US')} repeated cell${cutCols > 1 ? 's' : ''} of values ${cutCols > 1 ? 'were' : 'was'} left out: ${VALUES}`);
@@ -931,7 +932,7 @@ function cellInput(cell: Element, renamed?: ReadonlyMap<string, string>): { text
   switch (type) {
     case 'float': case 'currency': {
       const v = oAttr(cell, 'value');
-      return v !== null ? { text: String(Number(v)), ...(type === 'currency' ? { numFmt: '#,##0.00' } : {}) } : undefined;
+      return v !== null ? { text: Number.isFinite(Number(v)) ? String(Number(v)) : textInput(v.trim()), ...(type === 'currency' ? { numFmt: '#,##0.00' } : {}) } : undefined;
     }
     case 'percentage': {
       const raw = oAttr(cell, 'value');
@@ -944,7 +945,7 @@ function cellInput(cell: Element, renamed?: ReadonlyMap<string, string>): { text
         return typed && typeof typed.value === 'number' ? { text: String(typed.value), numFmt: typed.format ?? '0%' } : { text: textInput(shown) };
       }
       const v = Number(raw);
-      return { text: String(v), numFmt: percentFormat(v) };
+      return Number.isFinite(v) ? { text: String(v), numFmt: percentFormat(v) } : { text: textInput(raw.trim()) };
     }
     case 'date': {
       const raw = oAttr(cell, 'date-value') ?? '';

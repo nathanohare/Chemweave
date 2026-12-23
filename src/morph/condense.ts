@@ -159,11 +159,11 @@ export function acetal(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | null {
     return A.z(c) === '6' && o.length === 1 && A.z(o[0]) === '8' && A.order(c, o[0]) === 2 && A.nbr(o[0]).length === 1 ? [{ c, o: o[0], frag }] : [];
   }));
   if (!carbonyls.length) return null;
-  const before = new Set([...A.frags.values()].map((f) => kinds(A, f)));
   let best: [cost: number, m: NodeMap] | null = null;
   for (const product of B.frags.values()) {
     const made = kinds(B, product);
-    if (before.has(made)) continue;
+    // (there from the start: dioxane beside the acetal made, which has its formula, is not)
+    if ([...A.frags.values()].some((f) => kinds(A, f) === made && isomorphisms(A, B, f, product, [], [], spend).length)) continue;
     for (const c of product) {
       const on = B.z(c) === '6' ? single(B, c) : [];
       if (on.length !== 2 || !on.every((x) => fromAlcohol(c, x))) continue;

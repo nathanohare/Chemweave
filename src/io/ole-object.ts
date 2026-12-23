@@ -66,13 +66,22 @@ export function embedFile(name: string, bytes: Uint8Array, icon = false): Embedd
   return icon ? { ...base, icon: true } : base;
 }
 
-/** An object as found in a Word file: its part's bytes, extension and relationship type. */
-export function readEmbedded(prog: string, bytes: Uint8Array, path: string, relType: string, icon: boolean): Embedded {
+/**
+ * An object as found in a Word or PowerPoint file: its part's bytes, extension and relationship type. `read` keeps what
+ * each part of the file holds, so an object shown in many places is one piece of data and not one each.
+ */
+export function readEmbedded(prog: string, bytes: Uint8Array, path: string, relType: string, icon: boolean, read?: Map<string, Embedded>): Embedded {
   const ext = extOf(path) || 'bin';
-  const pkg = /\/package$/.test(relType);
-  const e: Embedded = { prog: prog || (pkg ? OFFICE[ext]?.prog ?? '' : progIdOf(bytes) ?? ''), part: pkg ? 'package' : 'ole', ext, data: dataUrl(bytes, pkg ? OFFICE[ext]?.type ?? OCTET : OCTET) };
-  const inside = pkg ? null : fileInside(e);
-  if (inside && e.prog === 'Package') e.name = inside.name;
+  const pkg = /\/package$/.test(relType), key = `${pkg}|${path}`;
+  let held = read?.get(key);
+  if (!held) {
+    held = { prog: (pkg ? OFFICE[ext]?.prog : progIdOf(bytes)) ?? '', part: pkg ? 'package' : 'ole', ext, data: dataUrl(bytes, pkg ? OFFICE[ext]?.type ?? OCTET : OCTET) };
+    const inside = pkg ? null : fileInside({ ...held, prog: 'Package' });
+    if (inside) held.name = inside.name;
+    read?.set(key, held);
+  }
+  const { name, ...rest } = held, e: Embedded = { ...rest, prog: prog || held.prog };
+  if (name !== undefined && e.prog === 'Package') e.name = name;
   return icon ? { ...e, icon: true } : e;
 }
 
@@ -104,6 +113,30 @@ export function embeddedPart(e: Embedded): { bytes: Uint8Array; ext: string; rel
     return { bytes, ext: ext || 'bin', rel: PACKAGE_REL, type: office?.type ?? OCTET, base: office?.part ?? 'Package' };
   }
   return { bytes, ext: ext || 'bin', rel: OLE_REL, type: OLE_TYPE, base: 'oleObject' };
+}
+
+/** The most bytes of a saved file that may be copies of objects it has already. */
+const MOST_COPIED = 50_000_000;
+
+/**
+ * The parts one save has written for embedded objects. Each place an object is shown gets a part of its own, as Office
+ * gives it, so opening one there changes no other; once the copies come to MOST_COPIED, the places after share a part.
+ */
+export class WrittenObjects {
+  private made = new Map<string, Map<string, { part: ReturnType<typeof embeddedPart>; path?: string }>>();
+  private copied = 0;
+
+  /** An object's part, its bytes read once, and the path of one already written that this place is to share (else null: `wrote` is told where it went). */
+  of(e: Embedded): { part: ReturnType<typeof embeddedPart>; share: string | null; wrote: (path: string) => void } {
+    let same = this.made.get(e.data);
+    if (!same) this.made.set(e.data, (same = new Map()));
+    const kind = `${e.part}|${e.ext}`;
+    let had = same.get(kind);
+    if (!had) same.set(kind, (had = { part: embeddedPart(e) }));
+    const it = had;
+    if (it.path !== undefined && this.copied + it.part.bytes.length > MOST_COPIED) return { part: it.part, share: it.path, wrote: () => undefined };
+    return { part: it.part, share: null, wrote: (path) => { if (it.path === undefined) it.path = path; else this.copied += it.part.bytes.length; } };
+  }
 }
 
 /** An embedded object's extension when it is a short plain one (letters and digits), else ''. */

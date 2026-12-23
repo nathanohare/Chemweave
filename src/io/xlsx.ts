@@ -559,7 +559,8 @@ function putBack<T>(rules: T[], back: { at: number; rules: T[] }[]): T[] {
   for (const b of [...back].sort((x, y) => x.at - y.at)) {
     while (next < rules.length && out.length < b.at + added) out.push(rules[next++]);
     pushAll(out, b.rules);
-    added += Math.max(0, b.rules.length - 1);
+    // (one whose cells are gone takes no place)
+    added += b.rules.length - 1;
   }
   while (next < rules.length) out.push(rules[next++]);
   return out;
@@ -631,7 +632,8 @@ export function movedCondFormats(cf: CondFormat, sheet: string, m: Mover): CondF
   const parts = movedParts(cf.ranges, condFormatHome, [eq ? rule.formula : '=' + rule.formula], sheet, m);
   if (parts) return parts.map((p, i) => ({ ...cf, ...(i ? { id: newCondFormatId() } : {}), ranges: p.ranges, rule: { ...rule, formula: eq ? p.texts[0] : p.texts[0].replace(/^=/, '') } }));
   // (a formula whose places are not all known, such as a row of another sheet the grid doesn't list, stays as it was, never dropped)
-  const formula = movedHomeFormula(rule.formula, sheet, cf.ranges[0], ranges[0], m) ?? rule.formula;
+  const corner = (list: Range[]): Range => { const { row, col } = condFormatHome(list); return { r1: row, c1: col, r2: row, c2: col }; };
+  const formula = movedHomeFormula(rule.formula, sheet, corner(cf.ranges), corner(ranges), m) ?? rule.formula;
   return [{ ...cf, ranges, rule: { ...rule, formula } }];
 }
 
@@ -822,7 +824,7 @@ class Styles {
     this.minor = themeOf(theme).minor;
     this.ownCodes = new Set(kept.numFmts);
     this.normalName = kept.normalName ?? 'Normal';
-    this.fonts = [Object.keys(normal).length && kept.normalFont ? kept.normalFont : `<font><sz val="11"/><color theme="1"/><name val="${xml(this.minor)}"/><family val="2"/><scheme val="minor"/></font>`];
+    this.fonts = [Object.keys(normal).length && kept.normalFont ? (themeLinks ? kept.normalFont : unthemed(kept.normalFont, normal.color, normal.font)) : `<font><sz val="11"/><color theme="1"/><name val="${xml(this.minor)}"/><family val="2"/><scheme val="minor"/></font>`];
     if (Object.keys(normal).length) {
       // style 0 (and the Normal style's base format) in that look: the plain look is a style of its own
       this.byKey.clear();
@@ -1430,17 +1432,13 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         } else if (v === null || v === '') {
           body = f ? `<c r="${ref}"${sAttr}>${f}</c>` : sAttr ? `<c r="${ref}"${sAttr}/>` : '';
         } else if (typeof v === 'number') {
-          // a workbook counting from 1904 holds its dates 1462 lower than they are held here
-          wrote = book.date1904 && holdsDate(style?.numFmt, v) ? v - DAYS_1900_TO_1904 : v;
-          body = `<c r="${ref}"${sAttr}>${f}<v>${Number.isFinite(wrote) ? String(wrote) : 0}</v></c>`;
+          wrote = filedValue(v, book.date1904 ? style?.numFmt : undefined, !!book.date1904);
+          body = `<c r="${ref}"${sAttr}>${f}<v>${Number.isFinite(wrote as number) ? String(wrote) : 0}</v></c>`;
         } else if (typeof v === 'boolean') {
           wrote = v;
           body = `<c r="${ref}"${sAttr} t="b">${f}<v>${v ? 1 : 0}</v></c>`;
         } else if (isError(v)) {
-          // (an error the file format has no code for, such as #SPILL! or #FIELD!, is saved as #VALUE!,
-          // and recorded as what was saved, so the cell is known again when the file is opened)
-          const code = (v as CellError).code;
-          wrote = FILE_ERRORS.includes(code) ? code : '#VALUE!';
+          wrote = filedValue(v);
           body = `<c r="${ref}"${sAttr} t="e">${f}<v>${wrote}</v></c>`;
         } else {
           wrote = excelCellText(v as string);
@@ -1576,7 +1574,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     }
     for (const { entry, hashes } of bigSpills) entry.spillHashes = spillHashText(hashes);
     // (what each chemistry formula reads, and what else is in its row, as saved)
-    const valueNow = (k: number): Wrote => wroteOf(headerName.get(k) ?? saved(s, k) ?? s.values.get(k) ?? null);
+    // (as the file has it, which is what the reader compares with)
+    const valueNow = (k: number): Wrote => filedValue(headerName.get(k) ?? saved(s, k) ?? s.values.get(k) ?? null, book.date1904 ? s.styleAt(rowOf(k), colOf(k))?.numFmt : undefined, !!book.date1904);
     // (each cell's number made once, however many formulas read it)
     const hashes = new Map<number, number>();
     const hashNow = (r: number, c: number): number => {
@@ -2684,7 +2683,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
     }
     const ids = () => take((si) => byId.get(Number(sheetEls[si].getAttribute('sheetId') ?? NaN)));
     const names = () => take((si) => byName.get(book.sheets[si].name));
-    if (/^LibreOffice/i.test(kid(pkg.xml('docProps/app.xml')?.documentElement ?? null, 'Application')?.textContent?.trim() ?? '')) { names(); ids(); } else { ids(); names(); }
+    let app: Element | null = null;
+    try { app = pkg.xml('docProps/app.xml')?.documentElement ?? null; } catch { /* damaged: its note is readKeptParts' */ }
+    if (/^LibreOffice/i.test(kid(app, 'Application')?.textContent?.trim() ?? '')) { names(); ids(); } else { ids(); names(); }
     if (!byId.size && model.sheets.length === book.sheets.length) take((si) => model.sheets[si]);
   }
   const savedSheetOf = (_el: Element, si: number): ModelSheet | undefined => savedSheets[si];
@@ -2845,7 +2846,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       // (Excel's ranges don't overlap: a damaged file's are read only so far)
       let colBudget = 4 * MAX_COLS;
       for (const col of kids(kid(ws, 'cols'), 'col')) {
-        const min = Number(col.getAttribute('min')) - 1, max = Math.min(Number(col.getAttribute('max')) - 1, MAX_COLS - 1);
+        // (columns count from 1: a damaged range that begins before that begins at the first)
+        const min = Math.max(1, Math.trunc(Number(col.getAttribute('min')))) - 1, max = Math.min(Math.trunc(Number(col.getAttribute('max'))) - 1, MAX_COLS - 1);
         const w = col.getAttribute('width');
         const hidden = isOn(col.getAttribute('hidden'));
         const st = col.getAttribute('style') ? xfs[Number(col.getAttribute('style'))] : undefined;
@@ -2918,6 +2920,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         let colNo = -1;
         for (const c of kids(row, 'c')) {
           const at = c.getAttribute('r') ? parseRange(c.getAttribute('r')!) : null;
+          // (a name that is no cell of the sheet, XFE1 say, is a damaged cell: not one of the next column)
+          if (!at && c.getAttribute('r')) { notKept.add('cells with a damaged name'); continue; }
           colNo = at ? at.c1 : colNo + 1;
           const col = colNo;
           maxCol = Math.max(maxCol, col);
@@ -3016,7 +3020,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           if (input === undefined) {
             if (typeof value === 'number') {
               const n = date1904 && t !== 'd' && holdsDate(style?.numFmt, value + DAYS_1900_TO_1904) ? value + DAYS_1900_TO_1904 : value;
-              input = Number.isFinite(n) ? String(n) : undefined;
+              // (one too large to hold stays as the file wrote it, as typing it does)
+              input = Number.isFinite(n) ? String(n) : textInput(v?.trim() ?? '');
             }
             else if (typeof value === 'boolean') input = value ? 'TRUE' : 'FALSE';
             else if (typeof value === 'string') input = t === 'e' ? value : textInput(value);
@@ -3400,7 +3405,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           if (!got) { foreignPictures++; continue; }
           // our copy, reading the cells where Excel moved them (or as it was, where that is what Excel's reads)
           const now = was && movedRef ? mapChartRefs(was, movedRef) : was;
-          const mine = now && sameChartData(now, got.chart, excelFitKind) ? now : was;
+          const mine = now && sameChartData(now, got.chart, excelFitKind, !ms?.boxLevels?.includes(now.id)) ? now : was;
           // its alt text, as set here or in Excel
           const descr = kid(gf, 'nvGraphicFramePr', 'cNvPr')?.getAttribute('descr')?.trim();
           const alt = descr ? { alt: descr } : {};
@@ -3733,7 +3738,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   if (richCells && richValues) {
     warnings.push(`${richCells} cell${richCells > 1 ? 's hold' : ' holds'} ${what(richCells > 1)} placed in ${richCells > 1 ? 'them' : 'it'} in Excel: ` +
       `shown as #VALUE! here, and kept for Excel unless ${richCells > 1 ? 'the cells are' : 'the cell is'} changed.`);
-  } else if (richCells) notKept.add(`${richCells} ${what(richCells > 1).replace(/^a /, '')} placed in cells`);
+  } else if (richCells) notKept.add(`${richCells} ${what(richCells > 1).replace(/^a /, '')} placed in ${richCells > 1 ? 'cells' : 'a cell'}`);
   for (const item of leftOut.items()) notKept.add(item);
   if (reshapedPictures) notKept.add(`the Crop to Shape of ${reshapedPictures} picture${reshapedPictures > 1 ? 's' : ''} (shown as ${reshapedPictures > 1 ? 'rectangles' : 'a rectangle'})`);
   if (foreignPictures) notKept.add(`${foreignPictures} picture${foreignPictures > 1 ? 's' : ''} or chart${foreignPictures > 1 ? 's' : ''}`);
@@ -3753,9 +3758,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   if (oleSaid) warnings.push(oleSaid);
   // (said apart: one the cell's own edit kept over it, and one that can't be read here)
   const typedOver = keptOverTyped.size;
-  if (typedOver) warnings.push(`${typedOver} structure${typedOver > 1 ? 's were' : ' was'} changed in ChemDraw from Excel in ${typedOver > 1 ? 'cells' : 'a cell'} also edited in Excel: ${typedOver > 1 ? 'they are' : 'it is'} kept as ChemDraw object${typedOver > 1 ? 's' : ''} for Excel, over ${typedOver > 1 ? 'their cells' : 'its cell'}, with what was typed there, and ${typedOver > 1 ? "the cells' own pictures aren't saved under them" : "the cell's own picture isn't saved under it"}.`);
+  if (typedOver) warnings.push(`${typedOver} structure${typedOver > 1 ? 's were' : ' was'} changed in ChemDraw from Excel in ${typedOver > 1 ? 'cells' : 'a cell'} also edited in Excel: ${typedOver > 1 ? 'they are' : 'it is'} kept as ${typedOver > 1 ? 'ChemDraw objects' : 'a ChemDraw object'} for Excel, over ${typedOver > 1 ? 'their cells' : 'its cell'}, with what was typed there, and ${typedOver > 1 ? "the cells' own pictures aren't saved under them" : "the cell's own picture isn't saved under it"}.`);
   const keptOverStructures = keptOver.size - typedOver;
-  if (keptOverStructures) warnings.push(`${keptOverStructures} structure${keptOverStructures > 1 ? 's were' : ' was'} changed in ChemDraw from Excel in a way that can't be read here: ${keptOverStructures > 1 ? 'they are' : 'it is'} kept as ChemDraw object${keptOverStructures > 1 ? 's' : ''} for Excel, over ${keptOverStructures > 1 ? 'their cells' : 'its cell'}, and ${keptOverStructures > 1 ? "the cells' own pictures aren't saved under them" : "the cell's own picture isn't saved under it"}.`);
+  if (keptOverStructures) warnings.push(`${keptOverStructures} structure${keptOverStructures > 1 ? 's were' : ' was'} changed in ChemDraw from Excel in a way that can't be read here: ${keptOverStructures > 1 ? 'they are' : 'it is'} kept as ${keptOverStructures > 1 ? 'ChemDraw objects' : 'a ChemDraw object'} for Excel, over ${keptOverStructures > 1 ? 'their cells' : 'its cell'}, and ${keptOverStructures > 1 ? "the cells' own pictures aren't saved under them" : "the cell's own picture isn't saved under it"}.`);
   if (ownCopies) notKept.add(`${ownCopies} cop${ownCopies > 1 ? 'ies' : 'y'} made in Excel of structures' ChemDraw objects (each structure is saved once, at its cell)`);
   if (lostOle.length) notKept.add(`${lostOle.length} embedded object${lostOle.length > 1 ? 's' : ''} whose data isn't in the file (linked objects)`);
   if (notKept.size) warnings.push(`Not shown here, and left out if you save over this file: ${[...notKept].join(', ')}.`);
@@ -3811,7 +3816,7 @@ function addedToStandIn(ms: ModelSheet, charts: Chart[], names: Map<Chart, strin
   const kept: Chart[] = Array.isArray(ms.tileCharts) ? ms.tileCharts.slice(0, tiles.length) : [];
   // each tile's chart by its frame's name, with the stand-in chart it was given (null: not known)
   const left = new Map<string, Chart | null>(tiles.map((t) => [`Chart ${t.id}`, standInChart(kept.find((k) => k?.id === t.id), t, refNow)]));
-  const same = (k: Chart, c: Chart) => sameChartData(k, c, excelFitKind) && k.series.every((x, i) => errorsKey(x.errors) === errorsKey(c.series[i].errors));
+  const same = (k: Chart, c: Chart) => sameChartData(k, c, excelFitKind, !ms.boxLevels?.includes(k.id)) && k.series.every((x, i) => errorsKey(x.errors) === errorsKey(c.series[i].errors));
   const ours = new Set<Chart>();
   for (const c of charts) {
     const name = names.get(c) ?? '', k = left.get(name);
@@ -3924,10 +3929,11 @@ function structureAnchors(dr: Document): { anchor: Element; name: string; embed:
 /** The cell each structure's picture (named "Structure A2" by the cell it was saved over) is over now. */
 export function structurePictures(dr: Document, colPx: (c: number) => number, rowPx: (r: number) => number, over?: Map<number, OverCell>): Map<string, { r: number; c: number }> {
   const out = new Map<string, { r: number; c: number }>();
+  const cells = cellFinder(colPx, rowPx);
   for (const { anchor, name, embed } of structureAnchors(dr)) {
     // (a picture Excel gave a fixed place, an absoluteAnchor, is over the cell at that place)
     const from = kid(anchor, 'from');
-    const a = from ? anchorPos(from) : anchor.localName === 'absoluteAnchor' ? anchorPlace(anchor, colPx, rowPx)?.from : undefined;
+    const a = from ? anchorPos(from) : anchor.localName === 'absoluteAnchor' ? anchorPlace(anchor, colPx, rowPx, cells)?.from : undefined;
     if (!a) continue;
     out.set(name, { r: a.row, c: a.col });
     const k = keyOf(a.row, a.col);
@@ -3966,13 +3972,9 @@ function anchorPlace(anchor: Element, colPx: (c: number) => number, rowPx: (r: n
     const p = kid(anchor, 'pos');
     if (!p || !extSize) return null;
     // a place on the sheet in pixels, as a cell and an offset into it
-    const find = (px: number, size: (i: number) => number) => {
-      let i = 0, at = 0;
-      while (i < 20000 && at + size(i) <= px) { at += size(i); i++; }
-      return { i, off: px - at };
-    };
-    const c = find(emuPx(p.getAttribute('x')), colPx), r = find(emuPx(p.getAttribute('y')), rowPx);
-    return { from: { col: c.i, colOff: c.off, row: r.i, rowOff: r.off }, ...extSize, placement: 'absolute' };
+    // (inside the sheet, wherever a damaged file says it is)
+    const at = cells.cell(emuPx(p.getAttribute('x')), emuPx(p.getAttribute('y')));
+    return { from: { col: at.col, colOff: at.dx, row: at.row, rowOff: at.dy }, ...extSize, placement: 'absolute' };
   }
   const from = kid(anchor, 'from');
   if (!from) return null;
@@ -4174,6 +4176,19 @@ function readFilterColumn(fc: Element): Condition | null {
     return { kind: 'compare', op: a.op, value: a.value, join: isOn(custom.getAttribute('and')) ? 'and' : 'or', op2: b.op, value2: b.value };
   }
   return null;
+}
+
+/**
+ * A cell's value as its cell in the file holds it: a date (by its number format) counted from 1904 in a workbook
+ * counting from there, which holds them 1462 lower than they are held here; an error the file format has no code
+ * for, such as #SPILL! or #FIELD!, as #VALUE!; text no longer than a cell takes. The marks that find a cell again
+ * when the file is opened (readsKey, rowKey, heldCells) are made from it, as they are compared with the file's values.
+ */
+export function filedValue(v: Value, numFmt?: string, date1904 = false): Wrote {
+  if (typeof v === 'number') return date1904 && holdsDate(numFmt, v) ? v - DAYS_1900_TO_1904 : v;
+  if (typeof v === 'string') return excelCellText(v);
+  const code = wroteOf(v);
+  return isError(v) && !FILE_ERRORS.includes(code as string) ? '#VALUE!' : code;
 }
 
 /** For tests and the cell panel: the value a cell was saved with. */

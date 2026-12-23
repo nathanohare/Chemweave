@@ -192,7 +192,7 @@ export async function gridAndGuides(view: SlideView, shown: { grid: boolean; sma
     { name: 'addX', label: 'Add a vertical guide at', value: '', type: 'number', unit: prefs.units === 'in' ? 'in' : 'cm', help: `Measured as the rulers are, ${prefs.from === 'centre' ? 'from the center of the slide (left is less than 0)' : 'from the slide\'s left edge'}.` },
     { name: 'addY', label: 'Add a horizontal guide at', value: '', type: 'number', unit: prefs.units === 'in' ? 'in' : 'cm', help: prefs.from === 'centre' ? 'From the center (above is less than 0).' : 'From the top edge.' },
     { name: 'clear', label: 'Clear All Guides', value: 'false', type: 'checkbox' },
-    { name: 'units', label: 'Ruler units', value: prefs.units, options: [{ value: 'in', label: 'Inches' }, { value: 'cm', label: 'Centimeters' }] },
+    { name: 'units', label: 'Units', value: prefs.units, options: [{ value: 'in', label: 'Inches' }, { value: 'cm', label: 'Centimeters' }] },
     { name: 'from', label: 'Ruler origin', value: prefs.from, options: [{ value: 'centre', label: 'The center of the slide (as in PowerPoint)' }, { value: 'corner', label: 'The top left corner' }] },
   ], { ok: 'Apply', note: 'Hold Alt while dragging to move freely. Drag a guide off the slide to remove it; Ctrl+drag to copy it.' });
   if (!v) return null;

@@ -284,7 +284,7 @@ import { restyleAlkyl } from './text/alkyl-restyle';
 import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
 import { partAromatic, StructureChecks } from './chem/warnings';
-import { labelClashes, newIds, parseIdStart, startText, pastedLabelClashes, structureKeys as structureKeysOf, wholeKey, type IdStyle } from './chem/compound-numbers';
+import { labelClashes, newIds, parseIdStart, partsKey, saltParts, startText, pastedLabelClashes, structureKeys as structureKeysOf, wholeKey, type IdStyle } from './chem/compound-numbers';
 import { arrowKind, schemeItems, isStepArrow, reactionSteps, plainMeasure, type Item as SchemeItem, type Role } from './chem/reaction';
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
 import { stoichiometryBook, type StoichRole } from './chem/stoichiometry';
@@ -304,11 +304,14 @@ import { plainText, unsavableNote } from './richtext';
 import { buildTextToolbox, type TextToolboxHooks } from './ui/text-toolbox';
 import { buildTextBar, type TextBar } from './ui/text-bar';
 import { buildGuidesToolbox, editorGuidesHooks, GUIDES_INFO, type GuidesToolboxHooks } from './ui/guides-toolbox';
+import { parasToPaste } from './text/paragraphs';
 import { htmlToRich, leftOutNote } from './text/html';
 import { LiveStereo } from './chem/live-stereo';
 import { STEREO_LEFT_OUT, askStereo, onStereoWorkedOut, retryStereo, setStereoEngine, stereoReady, tellStereo } from './chem/off-screen-stereo';
 import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle } from './chem/stereo';
-import { keymap, COMMAND_NAMES, registerToolNames, displayChord, actionName, chordOf, watchLayout, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
+import { stereoLook, STEREO_SIZE_MAX, STEREO_SIZE_MIN } from './chem/stereo-look';
+import { DEFAULT_NUDGE, NUDGE_MAX, NUDGE_MIN, nudgeStep, type NudgePrefs, type WheelDoes } from './editor/input-prefs';
+import { keymap, COMMAND_NAMES, nameNudges, registerToolNames, displayChord, actionName, chordOf, watchLayout, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
 import { fieldKeepsUndo, fieldKeyHandler, fieldsSaved, fileKeyAction, historyKeyHandler, historyKeys, isTypingField, leaveTypedBox, watchFieldTyping, type FieldKeyMode } from './editor/field-keys';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, flushSettings, settingsLocation, exportText, importSettings, Settings, SLIDE_PANE_MIN, SLIDE_PANE_MAX, NOTES_MIN, NOTES_MAX, structuresAsOptions, toolboxScaleOf, TOOLBOX_SCALE_MIN, TOOLBOX_SCALE_MAX, WEB_LOOK } from './settings';
 import { arrowGaps, autoArrowGap, ARROW_GAP_MAX, arrowRules } from './chem/mechanism';
@@ -427,6 +430,9 @@ import { SlideComparePane } from './ui/slide-compare';
 import { BLANK_CARD, documentCategories, sheetCategories, slideCategories, templateChem } from './ui/file-templates';
 import { unitPrefs } from './sheet/template-units';
 import { smilesPrefs } from './sheet/smiles-cells';
+import { isCsvSeparator, isEnterMove, sheetPrefs } from './sheet/sheet-prefs';
+import { fitEnergyUnit } from './energy-unit';
+import { lengthUnit, onLengthUnit, setLengthUnit } from './ui/length-unit';
 import { showTemplateWindow, closeTemplateWindow } from './ui/template-window';
 import { rowsLeftOutNote, copiedCellsHtml, copyMarkIn, type PastedRows } from './io/table-clip';
 import { tableWithStructures } from './ui/pasted-cell-drawings';
@@ -612,6 +618,14 @@ const modeStyleFor = (mode: StyleMode): string | undefined => modeStyles[mode] ?
 const dark = { on: false, palette: 'Graphite', own: [] as DarkPalette[] };
 /** Finding your way round drawings (Settings ▸ Navigation): navigator, edge arrows, dot grid, outside tint, Fit and Go to Selection buttons. */
 let orientPrefs: OrientPrefs = { ...DEFAULT_ORIENT };
+/** How far the arrow keys move what is selected (Settings ▸ Canvas Page and Navigation). */
+let nudgePrefs: NudgePrefs = { ...DEFAULT_NUDGE };
+function setNudge(next: NudgePrefs): void {
+  nudgePrefs = { ...next };
+  nameNudges(next.small, next.large);
+}
+/** What the mouse wheel does on a drawing with no key held (Settings ▸ Canvas Page and Navigation). */
+let wheelPref: WheelDoes = 'scroll';
 /** How the drawing's page grid looks, and what a paste past a fixed edge does (Settings ▸ Page Grid). */
 let pageLook: PageLook = { ...DEFAULT_PAGE_LOOK };
 /** Split screen of a canvas beside a document or sheet: the canvas has the keys and menus (it was clicked last). */
@@ -1045,7 +1059,7 @@ const focalPrefs: FocalPrefs = { ...DEFAULT_FOCAL_PREFS };
 /** Paste ▾ on the Canvas, Presentation and Design Home tabs: the paste options a drawing has. */
 /** Paste ▾ on the Canvas, Presentation and Design Home tabs: that kind of tab's paste options. */
 function pasteOptions(r: DOMRect, mode: 'drawing' | 'slides' | 'design' = 'drawing'): void {
-  popupMenu(r.left, r.bottom + 2, pasteChoices(mode, !!slideClip).map((c) => (c ? [c.label, () => (c.cmd === 'paste-text-only' ? void pasteTextOnly() : command(c.cmd)), c.enabled] : null)));
+  popupMenu(r.left, r.bottom + 2, pasteChoices(mode, !!slideClip).map((c) => (c ? [c.label, () => (c.cmd === 'paste-text-only' ? void pasteTextOnly() : c.cmd === 'paste-keep' ? paste(true) : command(c.cmd)), c.enabled] : null)));
 }
 /** Keep Text Only: the clipboard's words as a text box, never a structure or picture (PowerPoint's and Word's paste option). */
 async function pasteTextOnly(): Promise<void> {
@@ -1178,7 +1192,9 @@ function showChemPanes(): void {
   for (const b of document.querySelectorAll<HTMLInputElement>('[data-cmd="view-warnings-pane"]')) b.checked = chemPanes.warnings;
   for (const b of document.querySelectorAll<HTMLInputElement>('[data-cmd="view-analysis-pane"]')) b.checked = chemPanes.analysis;
 }
-const rulerPrefs: RulerPrefs = { units: 'in', from: 'centre' };
+const rulerPrefs: RulerPrefs = { get units() { return lengthUnit(); }, set units(u) { setLengthUnit(u); }, from: 'centre' };
+// (what shows a length shows it again in the new unit)
+onLengthUnit(() => { docMode?.unitsChanged(); });
 /** A guide being dragged: which, and the guides as they are while it moves. */
 let guideDrag: { which: { axis: 'x' | 'y'; i: number }; view: SlideView } | null = null;
 /**
@@ -1784,11 +1800,13 @@ async function cut(): Promise<void> {
   const now = editor.sel, picked = { atoms: new Set(now.atoms), bonds: new Set(now.bonds), captions: new Set(now.captions), arrows: new Set(now.arrows), shapes: new Set(now.shapes) };
   // (species Lock Structures holds stay, so nothing is copied as cut)
   if (editor.speciesHeld()) { editor.onSmartLocked(); return; }
-  const { took: s, smart } = editor.cutTargets();
+  const { took: s, smart, hydrogens } = editor.cutTargets();
   // (Smart Scheme species none of which can go: Delete says why)
   if (smart && !s.atoms.size && !s.captions.size && !s.shapes.size && !s.arrows.size) { editor.deleteSelection(); return; }
   // (and what Shift+clicks said about it: a bond taken out stays when its atoms are deleted; #1133)
   const notes = editor.selectionNotes();
+  // (a hydrogen that goes with its stereocentre goes even with its bond Shift+clicked out: it was copied)
+  for (const h of hydrogens ?? []) notes?.own.add(h);
   // (a bond Shift+clicked out, which the delete leaves, is left off the clipboard too)
   const out = editor.leftOutOf(s);
   const took: Selection = { atoms: new Set(s.atoms), bonds: new Set(s.bonds), captions: new Set(s.captions), arrows: new Set(s.arrows), shapes: new Set(s.shapes), ...(out.size ? { leftOut: out } : {}) };
@@ -1828,8 +1846,9 @@ async function cut(): Promise<void> {
   flash(msg.replace(/^Copied/, 'Cut') + kept);
 }
 
-function paste(): void {
-  void pasteFrom(nativeClipboard ? readNativeClipboard : readWebClipboard);
+/** Paste the clipboard; `keep` (Keep Source Formatting): text keeps the fonts and sizes it was copied with. */
+function paste(keep = false): void {
+  void pasteFrom(nativeClipboard ? readNativeClipboard : readWebClipboard, null, keep);
 }
 
 stopRefusedPaste(copyWasRefused, (text) => { if (topModalWindow()) sayInTopWindow(text); else flash(text); });
@@ -1902,7 +1921,7 @@ function putCaret(box: HTMLElement, caret: [number, number, string] | Range | nu
  * question) or another tab came to the front, 'handled' when a Smart Scheme species box was filled with it, so a
  * caller with a fallback (placeDrawingInside) doesn't place the picture as well.
  */
-async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number; y: number } | null): Promise<'cancelled' | 'handled' | void> {
+async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number; y: number } | null, keep = false): Promise<'cancelled' | 'handled' | void> {
   const here = sameDrawing('The paste');
   let got: Pasted;
   try {
@@ -1954,7 +1973,7 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     if (got.picture && !here.left()) offerInsertAsPicture(got.picture, point, before, said);
     // (the drawing is in: a picture's caller places no picture, also when another tab came to the front meanwhile)
     return 'handled';
-  } else if (got.kind === 'text') await pasteText(got.text, got.html);
+  } else if (got.kind === 'text') await pasteText(got.text, got.html, false, keep);
   else if (got.kind === 'picture') await placePicture(got.bytes, got.mime, null, got.size);
   else if (got.kind === 'table') await pasteTable(got.rows);
   else flash('There is nothing to paste.');
@@ -2220,9 +2239,10 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
 /**
  * Pasted text on a drawing, slide or design: a SMILES string or a molfile becomes a structure;
  * other text (a Document's, Word's, a web page's) a text box in the middle, with its bold,
- * italics, sub- and superscripts and colours from the HTML that came with it. `plain` (Keep Text Only): always a text box.
+ * italics, sub- and superscripts and colours from the HTML that came with it. `plain` (Keep Text Only): always a text box. The text takes the drawing's caption font and size, or with `keep`
+ * (Keep Source Formatting) keeps those it was copied with.
  */
-async function pasteText(text: string, html?: string, plain = false): Promise<void> {
+async function pasteText(text: string, html?: string, plain = false, keep = false): Promise<void> {
   const here = sameDrawing('The pasted text');
   let note = '';
   if (!plain && looksLikeChemistry(text)) {
@@ -2238,13 +2258,13 @@ async function pasteText(text: string, html?: string, plain = false): Promise<vo
     else flash(note = `Pasted as text. ${engineDownText(' paste again in a moment to get a structure')}`, 6000);
   }
   if (here.left()) return;
-  const rich = html ? htmlToRich(html) : null;
-  // (the drawing's caption font and size, as typed text gets)
-  const runs = (rich?.runs ?? [{ text } as TextRun]).map(({ size: _s, font: _f, obj: _o, ...r }: TextRun) => r).filter((r) => r.text);
+  const rich = html ? htmlToRich(html, { keepFonts: keep }) : null;
+  // (the drawing's caption font and size, as typed text gets, unless its own are kept)
+  const runs = (rich?.runs ?? [{ text } as TextRun]).map(({ size, font, obj: _o, ...r }: TextRun): TextRun => (keep ? { ...r, ...(size !== undefined ? { size } : {}), ...(font !== undefined ? { font } : {}) } : r)).filter((r) => r.text);
   // (a structure or equation in text copied from a document isn't pasted with it: said, never dropped silently)
   const left = plain ? '' : leftOutNote(html);
   if (!runs.length) { flash(left || 'There is nothing to paste.', left ? 8000 : undefined); return; }
-  const paras = rich && (rich.paras.length > 1 || rich.paras[0]?.list) ? rich.paras : undefined;
+  const paras = rich ? parasToPaste(rich.paras) : undefined;
   finishTyping();
   renderer.useStyle(doc);
   const c = pastePoint(), under = !!editor.mouseOnPage;
@@ -5743,14 +5763,16 @@ async function checkLabels(): Promise<void> {
   if (labels.size > 1) {
     // (no structure can be told from another before the engine is ready: looked at again then, not taken as all clear)
     if (!chem.ready) return;
-    // (the structures that have a label to compare, not every fragment of the drawing)
-    const keys = await structureKeys([...labels].filter(([, caps]) => caps.some((c) => c.caption !== undefined)).map(([it]) => it.atoms[0]));
+    // (the structures that have a label to compare, not every fragment of the drawing; a salt's grouped ions as
+    // one, as Number Compounds numbers them, so the same salt drawn with its ions the other way round is no clash)
+    const parts = saltParts(doc, items);
+    const keys = await structureKeys([...labels].filter(([, caps]) => caps.some((c) => c.caption !== undefined)).flatMap(([it]) => (parts.get(it) ?? []).map((p) => p[0])));
     if (doc.version !== version) { scheduleLabelCheck(); return; }
     const list: { caption: number; text: string; key?: string }[] = [];
     for (const [it, caps] of labels) {
       for (const c of caps) {
         const cap = doc.captions.get(c.caption!);
-        if (cap && !cap.ignoreWarnings) list.push({ caption: cap.id, text: plainText(cap.runs), key: keys.get(it.atoms[0]) });
+        if (cap && !cap.ignoreWarnings) list.push({ caption: cap.id, text: plainText(cap.runs), key: partsKey(keys, parts.get(it)) });
       }
     }
     found = labelClashes(list);
@@ -6935,7 +6957,7 @@ const ws: Workspace = new Workspace(doc, {
     void keeper.copyNow().catch(() => {});
     for (const t of tabs) if (t.si) void copySiWeb(t);
   },
-  replaced: (name) => askChoice('File Replaced', `${name} is open in a tab, and was just replaced by what you saved. What the tab holds is in no file now: save it under another name, or discard it.`, [
+  replaced: (name) => askChoice('File Replaced', `${name} is open in a tab, and the Save window has just cleared or replaced it. What the tab holds is in no file now: save it under another name, or discard it.`, [
     { value: 'discard' as const, label: 'Discard', careful: true }, { value: 'save' as const, label: 'Save As…', primary: true },
   ], '', 'The browser replaces a file as soon as it is chosen in its Save window. Discard closes the tab without saving it.'),
   excelLimit: async (name) => (await askChoice('Shorten Long Text?', `Some text in this sheet is longer than an Excel cell can hold, so saving ${name} shortens it.`, [
@@ -9961,7 +9983,7 @@ const refsBox = new RefsBox({
   libraryProblem: () => library.problem,
   tick: (ref, on) => { const d = deckNow(); if (d?.current) d.tickRef(d.index, ref, on); },
   cite: (ref) => citeHere(ref),
-  setStyle: (style) => { const d = deckNow(); if (d) { const cur = d.settings.refs ?? { list: [] }; const { options: _o, ...rest } = cur; void _o; d.setRefs({ ...rest, style }, 'Citation Style'); } },
+  setStyle: (style) => { const d = deckNow(); d?.setCiteStyle(style); },
   addFromLibrary: () => void referencesWindow.open(),
   addWithZotero: () => void zoteroSlides('addEditCitation'),
   look: () => void slideReferences(),
@@ -10985,7 +11007,7 @@ function present(fromHere: boolean, notes = false, how: { custom?: number; windo
   const kiosk = setup.type === 'kiosk' && !how.rehearse && !how.windowed;
   if (kiosk && !d.slides.some((s) => s.transition?.advanceAfter !== undefined)) flash('In kiosk mode, slides advance only by their timings. Set them with Rehearse Timings (or Design & Transitions ▸ After). Esc ends the show.', 9000);
   const opts: ShowOptions = {
-    order, noAnimation: setup.noAnimation, noNarration: setup.noNarration, manual: setup.manual, loop: setup.loop, kiosk,
+    order, noAnimation: setup.noAnimation, noNarration: setup.noNarration, manual: setup.manual, loop: setup.loop, noEndScreen: setup.noEndScreen, kiosk,
     windowed: how.windowed || (setup.type === 'window' && !notes && !how.rehearse), rehearse: how.rehearse, record: how.record,
   };
   editor.paused = true;
@@ -15403,14 +15425,14 @@ const COMMANDS: Record<string, () => unknown> = {
   'next-structure': () => editor.selectNextStructure(1),
   'prev-structure': () => editor.selectNextStructure(-1),
   // arrow keys move the selection; with nothing selected they do nothing here
-  'nudge-left': () => editor.nudge(-1, 0),
-  'nudge-right': () => editor.nudge(1, 0),
-  'nudge-up': () => editor.nudge(0, -1),
-  'nudge-down': () => editor.nudge(0, 1),
-  'nudge-far-left': () => editor.nudge(-10, 0),
-  'nudge-far-right': () => editor.nudge(10, 0),
-  'nudge-far-up': () => editor.nudge(0, -10),
-  'nudge-far-down': () => editor.nudge(0, 10),
+  'nudge-left': () => editor.nudge(-nudgePrefs.small, 0),
+  'nudge-right': () => editor.nudge(nudgePrefs.small, 0),
+  'nudge-up': () => editor.nudge(0, -nudgePrefs.small),
+  'nudge-down': () => editor.nudge(0, nudgePrefs.small),
+  'nudge-far-left': () => editor.nudge(-nudgePrefs.large, 0),
+  'nudge-far-right': () => editor.nudge(nudgePrefs.large, 0),
+  'nudge-far-up': () => editor.nudge(0, -nudgePrefs.large),
+  'nudge-far-down': () => editor.nudge(0, nudgePrefs.large),
   'align-left': () => align('left'),
   'align-hcenter': () => align('hcenter'),
   'align-right': () => align('right'),
@@ -17147,6 +17169,16 @@ function showHelicity(on: boolean): void {
   editor.requestScene();
 }
 
+/** Automatic stereo labels with or without parentheses, and their size: every one without a size of its own changes. */
+function showStereoLook(parens: boolean, size: number): void {
+  if (stereoLook.parens === parens && stereoLook.size === size) return;
+  stereoLook.parens = parens;
+  stereoLook.size = size;
+  doc.allDirty = true;
+  stylePanel.refresh();
+  editor.requestScene();
+}
+
 // File > Recent (desktop app): files and workspaces opened or saved lately
 let recentFiles: string[] = [];
 /** Characters typed from Insert > Symbol lately, newest first (saved in the settings). */
@@ -17692,6 +17724,10 @@ async function drawingPreferences(): Promise<void> {
     { name: 'axial', label: 'Axial chirality written as', value: axialStyle.helicity ? 'PM' : 'RaSa', short: true,
       options: [{ value: 'RaSa', label: 'Ra / Sa' }, { value: 'PM', label: 'P / M (helicity)' }],
       help: 'Labels on biaryls and allenes update immediately. Ra corresponds to M, and Sa to P.' },
+    { name: 'stereoParens', label: 'Stereo labels in parentheses', type: 'checkbox', value: String(stereoLook.parens),
+      help: 'On: (R), (S), (E), (Z). Off: R, S, E, Z. Applies to all automatic labels and those read from files, and drawings are saved that way. Labels typed by hand stay as typed.' },
+    { name: 'stereoSize', label: 'Stereo label size', value: String(stereoLook.size), type: 'number', unit: '% of atom labels', min: STEREO_SIZE_MIN, max: STEREO_SIZE_MAX, step: 5,
+      help: 'For stereo labels (and &1, or1 and abs marks) without a size of their own. Labels read from a file keep theirs: select them and change Label size in the Style panel.' },
     { name: 'unflagged', label: 'Wedges without a chiral flag mean', value: chiralPrefs.unflagged, short: true,
       options: [{ value: 'racemic', label: 'Racemic' }, { value: 'absolute', label: 'One enantiomer' }],
       help: 'Controls how unflagged wedges are saved and read in MOL, SDF and RXN files. A chiral flag drawn beside a structure (Chemistry ▸ Stereo ▸ Chiral Flag) always takes precedence.' },
@@ -17758,6 +17794,7 @@ async function drawingPreferences(): Promise<void> {
   }
   if ((r.haptoDeloc === 'true') !== haptoLook.delocalized) { haptoLook.delocalized = r.haptoDeloc === 'true'; doc.allDirty = true; renderer.invalidate(doc); editor.requestScene(); }
   showHelicity(r.axial === 'PM');
+  showStereoLook(r.stereoParens === 'true', Number(r.stereoSize) > 0 ? Math.min(STEREO_SIZE_MAX, Math.max(STEREO_SIZE_MIN, Number(r.stereoSize))) : stereoLook.size);
   chiralPrefs.unflagged = r.unflagged === 'absolute' ? 'absolute' : 'racemic';
   setWarnLook(r.warnLook as Settings['warnLook']);
   showGroupTips(r.groupTips === 'true');
@@ -17934,6 +17971,12 @@ async function officeExportPreferences(): Promise<void> {
       help: 'Applies to new spreadsheets from templates and Insert ▸ Reagent Table; cells still store pure numbers for sorting and formulas.' },
     { name: 'smilesCells', label: 'Draw SMILES typed or pasted into a spreadsheet cell as a structure', type: 'checkbox', value: String(smilesPrefs.draw),
       help: 'Automatically renders valid SMILES strings entered into spreadsheet cells as chemical structures (Undo restores plain text).' },
+    { name: 'sheetEnter', label: 'After pressing Enter in a spreadsheet, move selection', value: sheetPrefs.enter, short: true, options: [
+      { value: 'down', label: 'Down' }, { value: 'right', label: 'Right' }, { value: 'up', label: 'Up' }, { value: 'left', label: 'Left' }, { value: 'none', label: 'Don\'t move' }],
+      help: 'Shift+Enter moves the other way.' },
+    { name: 'csvSep', label: 'CSV separator', value: sheetPrefs.csv, short: true, options: [
+      { value: 'comma', label: 'Comma (,)' }, { value: 'semicolon', label: 'Semicolon (;)' }, { value: 'tab', label: 'Tab' }],
+      help: 'What separates the fields when a spreadsheet is saved as .csv. Excel splits a file at semicolons where the decimal sign is a comma; numbers are saved with a decimal point either way. When you open a .csv file, its separator is detected automatically.' },
 
     { name: 'hSi', label: 'SI Live Preview', type: 'heading', value: '', sec: 'si-preview',
       help: 'Controls how the compiled Supporting Information looks in the Live Preview pane beside an SI Project\'s pages.' },
@@ -17970,6 +18013,8 @@ async function officeExportPreferences(): Promise<void> {
   docMode?.applyPagePrefs();
   unitPrefs.place = r.tplUnits === 'header' || r.tplUnits === 'cell' ? r.tplUnits : 'both';
   smilesPrefs.draw = r.smilesCells === 'true';
+  if (isCsvSeparator(r.csvSep)) sheetPrefs.csv = r.csvSep;
+  if (isEnterMove(r.sheetEnter)) sheetPrefs.enter = r.sheetEnter;
   siPreviewPrefs.dim = r.siDim === 'true';
   siPreviewPrefs.link = r.siLink === 'bracket' ? 'bracket' : 'tint';
   siPreviewPrefs.custom = r.siCustom === 'fill' ? 'fill' : 'underline';
@@ -18329,6 +18374,8 @@ function currentSettings(): Settings {
     templatesOnNew: { ...templatesOnNew },
     sheetTemplateUnits: unitPrefs.place,
     sheetSmilesStructures: smilesPrefs.draw,
+    csvSeparator: sheetPrefs.csv,
+    sheetEnter: sheetPrefs.enter,
     page: defaultPage,
     welcomed,
     welcomeOff,
@@ -18360,6 +18407,8 @@ function currentSettings(): Settings {
     citeOptions: preferredStyle().options,
     methylStyle: editor.options.methylStyle,
     axialStyle: axialStyle.helicity ? 'PM' : 'RaSa',
+    stereoParens: stereoLook.parens,
+    stereoSize: stereoLook.size,
     circledCharges: editor.options.circledCharges,
     chargesClear: chargePrefs.clear,
     chargesOutside: chargePrefs.outside,
@@ -18403,6 +18452,8 @@ function currentSettings(): Settings {
     darkPalettes: dark.own,
     guides: { ...guidesOn },
     orient: { ...orientPrefs },
+    nudge: { ...nudgePrefs },
+    wheel: wheelPref,
     pageLook: { ...pageLook },
     docPins: [...docBoxPrefs.pinned],
     docRuler: docRulerPrefs.shown,
@@ -18604,6 +18655,8 @@ function applySettings(s: Settings): void {
   showDevTools(s.devTools);
   showScrollBars(s.scrollBars);
   setOrient(s.orient, false);
+  setNudge(s.nudge);
+  wheelPref = s.wheel;
   setPageLook(s.pageLook, false);
   void placeTitleBar(s.titleBar);
   ribbonChosen = s.ribbonCollapsed;
@@ -18632,6 +18685,8 @@ function applySettings(s: Settings): void {
   templatesOnNew = { ...s.templatesOnNew };
   unitPrefs.place = s.sheetTemplateUnits;
   smilesPrefs.draw = s.sheetSmilesStructures;
+  sheetPrefs.csv = s.csvSeparator;
+  sheetPrefs.enter = s.sheetEnter;
   enterFinishesText = s.enterFinishesText;
   offerFigures = s.offerFigures;
   showGroupTips(s.groupTips);
@@ -18671,6 +18726,7 @@ function applySettings(s: Settings): void {
   setPreferredStyle(s.citeStyle, s.citeOptions);
   editor.options.methylStyle = s.methylStyle;
   showHelicity(s.axialStyle === 'PM');
+  showStereoLook(s.stereoParens, s.stereoSize);
   editor.options.circledCharges = s.circledCharges;
   chargePrefs.clear = s.chargesClear;
   chargePrefs.outside = s.chargesOutside;
@@ -19102,6 +19158,15 @@ function changeAnalysisPrefs(edit: (p: AnalysisPrefs) => void): void {
 }
 // whatever changes them, the panel and the ribbon box show them
 onAnalysisPrefs(() => { labCalcPane?.setLook(analysisPrefs().labCalcLook); scheduleAnalysis(true); });
+// (and charts, whose Arrhenius and Eyring fits give energies in the unit set there)
+let chartEnergy = fitEnergyUnit();
+onAnalysisPrefs(() => {
+  if (chartEnergy === fitEnergyUnit()) return;
+  chartEnergy = fitEnergyUnit();
+  sheetMode?.unitsChanged();
+  docMode?.view.redraw();
+  editor.requestScene();
+});
 
 $('#analysis-gear').addEventListener('click', () => setAnalysisCustomize(!analysisCustomize));
 $('#analysis-body').addEventListener('change', (e) => {
@@ -19716,7 +19781,7 @@ async function runAnalysis(force: boolean): Promise<void> {
       textBox: !ids.size,
       prefs, bench: benchOf(r), customize: analysisCustomize, ions: COMMON_ADDUCTS,
       stereo: r.error ? '' : stereoSummary(ids), unknown: ex.unknownLabels, rGroups: ex.names,
-      electrons: ids.size ? electronsHtml(countSaltElectrons(doc, ids), genericMetalNotes(doc, ids)) : '',
+      electrons: ids.size ? electronsHtml(countSaltElectrons(doc, ids, (extras[i] ?? []).filter((c) => (captionSpecies(doc, c, editor.measure())?.charge ?? 0) < 0).length), genericMetalNotes(doc, ids)) : '',
       name: lookup ? nameHtml(nameStates.get(r.smiles) ?? { kind: 'idle' }) : '',
       pubchem: lookup ? pubchemHtml(pubchemStates.get(r.smiles) ?? { kind: 'idle' }, i) : '',
       cas: lookup ? casHtml(casStateOf(r.smiles), i) : undefined,
@@ -22474,17 +22539,17 @@ const SETTINGS_PAGES: SettingsPage[] = [
   },
   {
     id: 'canvas-view', group: 'Appearance and Workspace', title: 'Canvas Page and Navigation',
-    words: 'default canvas page size letter a4 endless ruler units inches centimeters page grid boundaries dashed dotted lines paper fixed edges hatched wall empty gray paste wrap document map navigator minimap edge arrows off screen dot grid dots opacity tint go to selection slide scroll',
+    words: 'default canvas page size letter a4 endless ruler units inches centimeters lengths margins page grid boundaries dashed dotted lines paper fixed edges hatched wall empty gray paste wrap document map navigator minimap edge arrows off screen dot grid dots opacity tint go to selection slide scroll mouse wheel zoom ctrl arrow keys nudge distance step',
     open: canvasViewSettings,
-    reset: () => resetSettingsKeys(['page', 'rulerUnits', 'pageLook', 'orient']),
+    reset: () => resetSettingsKeys(['page', 'rulerUnits', 'pageLook', 'orient', 'nudge', 'wheel']),
   },
 
   // Group 3: Chemistry and Drawing
   {
     id: 'drawing', group: 'Chemistry and Drawing', title: 'Structure Drawing',
-    words: 'fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled out of the way of bonds outside rings pyridinium counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity stereochemistry wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading mechanism arrows curved reroute gap tail head minus charge lone pair intermediate check arrows resonance structures hover',
+    words: 'fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled out of the way of bonds outside rings pyridinium counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity stereochemistry stereo labels parentheses brackets label size wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading mechanism arrows curved reroute gap tail head minus charge lone pair intermediate check arrows resonance structures hover',
     open: drawingPreferences,
-    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'chargesClear', 'chargesOutside', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'unflaggedWedges', 'warnLook', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowFromMinus', 'resonanceTips', 'arrowStartGap', 'arrowEndGap'],
+    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'chargesClear', 'chargesOutside', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'stereoParens', 'stereoSize', 'unflaggedWedges', 'warnLook', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowFromMinus', 'resonanceTips', 'arrowStartGap', 'arrowEndGap'],
       // (the page shows only these: the depth shading colors are set in their own dialog, and the Distribute choice on its button)
       { focal: ['look', 'dflt'], depthShade: ['on'] }),
   },
@@ -22507,7 +22572,7 @@ const SETTINGS_PAGES: SettingsPage[] = [
   },
   {
     id: 'analysis', group: 'Chemistry and Drawing', title: 'Analysis',
-    words: 'analysis panel rows reorder hide show bench properties density boiling melting point vapor pressure flash refractive index electron counting neutral ligand donor pair ionic lab calculator calculation layout guided two-column mmol mass volume solution molarity dilution ribbon box attached descriptors decimal places units celsius fahrenheit kelvin pubchem name hrms elemental',
+    words: 'analysis panel rows reorder hide show bench properties density boiling melting point vapor pressure flash refractive index electron counting neutral ligand donor pair ionic energy unit kcal kj arrhenius eyring conformers lab calculator calculation layout guided two-column mmol mass volume solution molarity dilution ribbon box attached descriptors decimal places units celsius fahrenheit kelvin pubchem name hrms elemental',
     open: () => analysisSettingsPage(analysisHost),
     reset: () => resetSettingsKeys(['analysis', 'electronMethod']),
   },
@@ -22520,9 +22585,9 @@ const SETTINGS_PAGES: SettingsPage[] = [
   // Group 4: Documents, Export and AI
   {
     id: 'office', group: 'Documents, Export and AI', title: 'Documents, Sheets and Export',
-    words: 'export picture png tiff svg emf pdf resolution dpi 150 300 600 background transparent white embed editable word powerpoint excel docx pptx xlsx other programs chemdraw objects redraw figures citation reference style acs rsc wiley nature crop marks white space spreadsheet units smiles cells si live preview dim unlinked',
+    words: 'export picture png tiff svg emf pdf resolution dpi 150 300 600 background transparent white embed editable word powerpoint excel docx pptx xlsx other programs chemdraw objects redraw figures citation reference style acs rsc wiley nature crop marks white space spreadsheet units smiles cells enter direction move selection csv separator comma semicolon tab delimiter si live preview dim unlinked',
     open: officeExportPreferences,
-    reset: () => resetSettingsKeys(['exportDpi', 'exportBackground', 'pictureDrawing', 'officeStructures', 'convertChemDraw', 'offerFigures', 'citeStyle', 'citeOptions', 'docCropMarks', 'docWhiteSpace', 'sheetTemplateUnits', 'sheetSmilesStructures'],
+    reset: () => resetSettingsKeys(['exportDpi', 'exportBackground', 'pictureDrawing', 'officeStructures', 'convertChemDraw', 'offerFigures', 'citeStyle', 'citeOptions', 'docCropMarks', 'docWhiteSpace', 'sheetTemplateUnits', 'sheetSmilesStructures', 'csvSeparator', 'sheetEnter'],
       // (SI Live Preview's ruler is switched from View ▸ Ruler, not on this page)
       { siPreview: ['dim', 'link', 'custom', 'whiteSpace'] }),
   },
@@ -22617,6 +22682,8 @@ const scrollbars = new Scrollbars(host, renderer, scrollArea, () => editor.reque
 installScrollbarFade();
 // the wheel stops where the bars end, at the edge of the drawing, rather than going on for ever
 editor.scrollArea = scrollArea;
+// (a slide keeps the scrolling wheel, as PowerPoint; a canvas slide is a drawing)
+editor.wheelDoes = () => (ws.active.mode === 'slides' && !ws.active.deck?.current?.canvas ? 'scroll' : wheelPref);
 
 // ---------------------------------------------------------------- finding your way round (Settings ▸ Navigation)
 
@@ -22809,7 +22876,7 @@ async function keepPasteInsideTold(quiet = false, inPlace = false): Promise<stri
   return crossesWalls(editor.movingBox([]) ?? box, walls) ? 'What was pasted is larger than the room between the fixed edges. Free an edge (right-click ▸ Page Edges) or choose a larger page.' : null;
 }
 
-/** Settings ▸ Canvas Page and Navigation: default new-canvas page, ruler units, page grid, Document Map, edge arrows and dot grid. */
+/** Settings ▸ Canvas Page and Navigation: default new-canvas page, units, page grid, Document Map, edge arrows and dot grid. */
 async function canvasViewSettings(): Promise<void> {
   const pl = pageLook;
   const or = orientPrefs;
@@ -22877,12 +22944,13 @@ async function canvasViewSettings(): Promise<void> {
   };
 
   const r = await ask('Canvas Page and Navigation', [
-    { name: 'hPage', label: 'Default canvas page and rulers', type: 'heading', value: '', sec: 'canvas-page' },
+    { name: 'hPage', label: 'Default canvas page and units', type: 'heading', value: '', sec: 'canvas-page' },
     { name: 'defaultPaper', label: 'Default page for new canvases', value: curPaper, options: paperOpts,
       help: 'Paper size new canvases start with (File ▸ Page Setup changes the active canvas or sets a custom page size).' },
-    { name: 'rulerUnits', label: 'Ruler units', value: rulerPrefs.units, short: true, options: [
+    { name: 'rulerUnits', label: 'Units', value: rulerPrefs.units, short: true, options: [
       { value: 'in', label: 'Inches (in)' },
-      { value: 'cm', label: 'Centimeters (cm)' }] },
+      { value: 'cm', label: 'Centimeters (cm)' }],
+      help: 'For the rulers and everywhere a length is shown: margins, indents, page and table sizes in documents, spreadsheets, SI Projects and printing. Any unit can still be typed in a document’s boxes (1 in, 2.5 cm, 12 pt).' },
 
     { name: 'hGrid', label: 'Page grid and fixed edges', type: 'heading', value: '', sec: 'page-grid' },
     { name: 'grid', label: 'Show page boundaries (pages are added as the drawing grows)', type: 'checkbox', value: String(pl.grid),
@@ -22923,6 +22991,12 @@ async function canvasViewSettings(): Promise<void> {
     { name: 'tintStrength', label: 'Tint opacity', value: or.tintStrength, options: strength },
     { name: 'goButtons', label: 'Show Go to Selection button in the status bar', type: 'checkbox', value: String(or.goButtons),
       help: 'F6 fits the drawing and Shift+F6 jumps to the selection regardless of whether the button is shown.' },
+    { name: 'hInput', label: 'Mouse wheel and arrow keys', type: 'heading', value: '', sec: 'input' },
+    { name: 'wheel', label: 'Mouse wheel', value: wheelPref, options: [
+      { value: 'scroll', label: macKeys('Scrolls (Ctrl+wheel zooms)') }, { value: 'zoom', label: macKeys('Zooms (Ctrl+wheel scrolls)') }],
+      help: 'On the Canvas, designs and canvas slides; other slides always scroll. With Zooms, scrolling up or down with two fingers on a trackpad zooms too. Shift+wheel scrolls sideways and a trackpad pinch zooms either way.' },
+    { name: 'nudgeSmall', label: 'Nudge distance (arrow keys)', value: String(nudgePrefs.small), type: 'number', unit: 'pt', min: NUDGE_MIN, max: NUDGE_MAX, step: 0.1 },
+    { name: 'nudgeLarge', label: 'Nudge distance with Shift', value: String(nudgePrefs.large), type: 'number', unit: 'pt', min: 1, max: NUDGE_MAX, step: 1 },
     { name: 'slideScroll', label: 'Scroll wheel moves between slides at slide edges', type: 'checkbox', value: String(or.slideScroll),
       help: 'In Presentation mode, scrolling past the bottom or top of a slide advances to the next or previous slide.' },
   ], { ok: 'Save', preview: { title: 'Preview', draw: drawPreview } });
@@ -22959,6 +23033,8 @@ async function canvasViewSettings(): Promise<void> {
     goButtons: r.goButtons === 'true',
     slideScroll: r.slideScroll === 'true',
   }, false);
+  wheelPref = r.wheel === 'zoom' ? 'zoom' : 'scroll';
+  setNudge({ small: nudgeStep(r.nudgeSmall, nudgePrefs.small), large: nudgeStep(r.nudgeLarge, nudgePrefs.large) });
   storeSettings();
 }
 

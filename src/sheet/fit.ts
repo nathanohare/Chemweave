@@ -10,6 +10,8 @@
 // - Eyring:       ln(k/T) = ln(kB/h) + ΔS‡/R − ΔH‡/(R·T)
 // - Hammett:      log(kX/kH) = ρ·σ (+ c)          (against the substituent constant σ)
 
+import { J_PER_CAL, type EnergyUnit } from '../energy-unit';
+
 export type FitKind = 'linear' | PolyKind | 'exp' | 'log' | 'power' | ChemFitKind;
 /** Polynomials of order 2 to 6 (Excel's range for a polynomial trendline). */
 export type PolyKind = 'poly2' | 'poly3' | 'poly4' | 'poly5' | 'poly6';
@@ -264,9 +266,23 @@ export function fitNumber(v: number, digits = 4): string {
   return String(Number(v.toPrecision(digits))).replace('-', '−');
 }
 
+/** e to the power `ln` as fitNumber writes a number, also where it is too large or too small for one to hold (a line far from x = 0). */
+function expNumber(ln: number, digits: number): string {
+  const v = Math.exp(ln);
+  if ((Number.isFinite(v) && v >= 1e-300) || !Number.isFinite(ln)) return fitNumber(v, digits);
+  const power = ln / Math.LN10;
+  let e = Math.floor(power), m = Number((10 ** (power - e)).toPrecision(digits));
+  if (m >= 10) { m /= 10; e++; }
+  return `${m}E${e < 0 ? '−' : '+'}${String(Math.abs(e)).padStart(2, '0')}`;
+}
+
+/** The first coefficient of a fit through logarithms (a of a·e^(b·x) or a·x^b, y₀, A), written from its logarithm: that line's value at 0. */
+const leadNumber = (f: Fit, digits: number): string => (f.centred ? expNumber(centredAt(f.centred, 0), digits) : fitNumber(f.coef[0], digits));
+
 /** The equation of a fit as Excel writes it: "y = 0.0123x + 1.234". */
 export function fitEquation(f: Fit, digits = 4): string {
   const n = (v: number) => fitNumber(v, digits);
+  const lead = () => leadNumber(f, digits);
   const signed = (v: number) => (v < 0 ? ` − ${n(-v)}` : ` + ${n(v)}`);
   switch (f.kind) {
     case 'linear': case 'poly2': case 'poly3': case 'poly4': case 'poly5': case 'poly6': {
@@ -281,32 +297,33 @@ export function fitEquation(f: Fit, digits = 4): string {
       }
       return `y = ${parts.join('')}`;
     }
-    case 'exp': return `y = ${n(f.coef[0])}e^${n(f.coef[1])}x`;
+    case 'exp': return `y = ${lead()}e^${n(f.coef[1])}x`;
     // (k is above 0 for a decay; for a rise it is below, and the exponent's own sign shows: e^(0.5x), not e^(−−0.5x))
-    case 'order1': return f.coef[1] < 0 ? `y = ${n(f.coef[0])}e^(${n(-f.coef[1])}x)` : `y = ${n(f.coef[0])}e^(−${n(f.coef[1])}x)`;
+    case 'order1': return f.coef[1] < 0 ? `y = ${lead()}e^(${n(-f.coef[1])}x)` : `y = ${lead()}e^(−${n(f.coef[1])}x)`;
     case 'order2': return `1/y = ${n(1 / f.coef[0])}${signed(f.coef[1])}x`;
-    case 'arrhenius': return `k = ${n(f.coef[0])}·e^(−Ea/RT)`;
+    case 'arrhenius': return `k = ${lead()}·e^(−Ea/RT)`;
     case 'eyring': return `k = (kB·T/h)·e^(ΔS‡/R)·e^(−ΔH‡/RT)`;
     case 'hammett': return f.coef[0] === 0 ? `log(kX/kH) = ${n(f.coef[1])}σ` : `log(kX/kH) = ${n(f.coef[1])}σ${signed(f.coef[0])}`;
     case 'log': return `y = ${n(f.coef[0])}ln(x)${signed(f.coef[1])}`;
-    case 'power': return `y = ${n(f.coef[0])}x^${n(f.coef[1])}`;
+    case 'power': return `y = ${lead()}x^${n(f.coef[1])}`;
   }
 }
 
 /**
  * What a chemistry fit works out, one line each: the rate constant and half-life, the activation
  * energy, ΔH‡, ΔS‡ and ΔG‡ at 298.15 K, or ρ. Units follow the data's own (time, concentration)
- * except energies, in kJ/mol and J/(mol·K). Empty for the other fits.
+ * except energies, in `energy` (kJ/mol with entropies in J/(mol·K), or kcal/mol with cal/(mol·K)). Empty for the other fits.
  */
-export function fitResults(f: Fit, digits = 4): string[] {
+export function fitResults(f: Fit, digits = 4, energy: EnergyUnit = 'kJ/mol'): string[] {
   const n = (v: number) => fitNumber(v, digits);
+  const kcal = energy === 'kcal/mol', e = (joules: number) => n(kcal ? joules / J_PER_CAL : joules);
   switch (f.kind) {
     case 'order1': return [`k = ${n(f.coef[1])}`, `t½ = ${f.coef[1] > 0 ? n(Math.LN2 / f.coef[1]) : '—'}`];
     case 'order2': return [`k = ${n(f.coef[1])}`, `y₀ = ${n(f.coef[0])}`, `t½ = ${f.coef[1] > 0 && f.coef[0] > 0 ? n(1 / (f.coef[1] * f.coef[0])) : '—'}`];
-    case 'arrhenius': return [`Ea = ${n(f.coef[1] / 1000)} kJ/mol`, `A = ${n(f.coef[0])}`];
+    case 'arrhenius': return [`Ea = ${e(f.coef[1] / 1000)} ${energy}`, `A = ${leadNumber(f, digits)}`];
     case 'eyring': {
       const g = f.coef[0] - 298.15 * f.coef[1];
-      return [`ΔH‡ = ${n(f.coef[0] / 1000)} kJ/mol`, `ΔS‡ = ${n(f.coef[1])} J/(mol·K)`, `ΔG‡(298 K) = ${n(g / 1000)} kJ/mol`];
+      return [`ΔH‡ = ${e(f.coef[0] / 1000)} ${energy}`, `ΔS‡ = ${e(f.coef[1])} ${kcal ? 'cal' : 'J'}/(mol·K)`, `ΔG‡(298 K) = ${e(g / 1000)} ${energy}`];
     }
     case 'hammett': return [`ρ = ${n(f.coef[1])}`];
     default: return [];
