@@ -1,4 +1,4 @@
-Fixed: RTF: triple, wavy, dash-dot, embossed and thick-and-thin lines round paragraphs and table cells keep their kind when the file is saved as Word or RTF.
+Fixed: RTF: triple, wavy, dash-dot, embossed and thick-and-thin lines round paragraphs and table cells keep their kind when the file is saved as Word, or as RTF for lines up to 3.75 pt.
 Fixed: RTF: line settings inside a group of text no longer change the line of the paragraph around it.
 Fixed: Double strikethrough is kept in RTF and OpenDocument files, and read from old .doc files.
 Fixed: Old .doc files open with their kinds of underline (double, wavy, dotted), and OpenDocument spreadsheets with double underlines.

@@ -136,7 +136,7 @@ describe('a contents field with a switch\'s letters in its quotes', () => {
     expect(['TOC \\t "Heading \\o 2-3" \\o "1-3"', 'TOC \\o "1-3" \\h \\t "Note \\b x,2"', 'TOC \\o "1-3" \\t "My \\a,2"'].map(tocIsPart)).toEqual([false, false, false]);
     expect(parseToc('TOC \\t "My \\c x \\o 1-2,2" \\o "1-3" \\h')).toEqual({ kind: 'toc', levels: 3 });
     expect(parseToc('TOC \\h \\z \\t "Caption,1" \\c "Figure"')).toEqual({ kind: 'tof', name: 'Figure' });
-    expect(['TOC \\o "1-3" \\b place', 'TOC \\o "2-3"', 'TOC \\t "Mine,1"', 'TOC \\o "1-3" \\n'].map(tocIsPart)).toEqual([true, true, true, true]);
+    expect(['TOC \\o "1-3" \\b place', 'TOC \\o "2-3"', 'TOC \\p "x\\t" \\o "2-3"', 'TOC \\t "Mine,1"', 'TOC \\o "1-3" \\n'].map(tocIsPart)).toEqual([true, true, true, true, true]);
     expect(parseToc('TOC \\o "1-3" \\t "My \\h,2"')).toMatchObject({ noLinks: true });
   });
   it('stays a live contents when an .rtf is opened', () => {

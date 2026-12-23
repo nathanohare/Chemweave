@@ -5061,7 +5061,7 @@ class DocxReader {
     const def = readTableStyle(id, name, chain, this.a.bind(this), this.on.bind(this), (shd) => this.shadeFill(shd));
     if (!styleIsRich(def) && !Object.values(def.parts.whole?.borders ?? {}).some((b) => b && b.style !== 'none')) return null;
     // (the file's default table style, whose id Word in other languages writes its own way: TableNormal here, so it is saved as the one default style)
-    if (id === this.defaultTable && id !== 'TableNormal' && !this.wstyles.has('table:TableNormal')) { this.tableStyles.TableNormal = { ...def, id: 'TableNormal' }; return 'TableNormal'; }
+    if (id === this.defaultTable && id !== 'TableNormal' && name.toLowerCase() === 'normal table' && !this.wstyles.has('table:TableNormal')) { this.tableStyles.TableNormal = { ...def, id: 'TableNormal' }; return 'TableNormal'; }
     if (!(ours && sameStyle(ours, def))) this.tableStyles[id] = def;
     return id;
   }
@@ -6563,7 +6563,7 @@ function runsText(el: Element | null, breaks = false): string {
 const STRUCTURES = new Set(MATH_STRUCTURES);
 
 /** A letter or digit of writing that puts spaces between its words. */
-const WORD_END = /[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{N}]/u;
+const WORD_END = /[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Devanagari}\p{N}]/u;
 
 /** The elements inside one, in document order (a walk: jsdom's lists of every element are slow to read whole). */
 function elementsIn(root: Element): Element[] {
