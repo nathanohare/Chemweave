@@ -11,6 +11,7 @@ import type { Measure } from '../editor/arrange';
 import { ROLE_LISTS } from './gone-atoms';
 import { atomsShiftedBy, moveItemShape, arrowFrame, inFrame, interpretArrow, isStep, rolesOf, itemFinder, schemeItems, type Item, isShownStep } from './reaction';
 import { arrowTextRefs, isLockedItem, labelsOf, spacing, fittedLength, prefsOf, withSchemePrefs, type SchemePrefs } from './scheme-layout';
+import { moveShapesRound, shapesRound } from './scheme-shapes';
 import { focalPoint } from './focal';
 import { figureHeld } from '../editor/frames';
 import { arrowMid, arrowPoints, sweepThrough } from '../objects';
@@ -992,12 +993,13 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
   doc.edit(label, () => {
     const items = schemeItems(doc, m);
     const find = itemFinder(items);
-    // (each structure with its repeat brackets)
-    const move = structureMover(doc);
+    // (each structure with its repeat brackets, and with the brackets or box drawn round it)
+    const move = structureMover(doc), round = shapesRound(doc, items);
     for (const [ref, d] of plan.shifts) {
       if (Math.hypot(d.x, d.y) < 1e-9) continue;
       const it = find(ref);
       if (!it) continue;
+      moveShapesRound(doc, round, it, d);
       if (it.atoms.length) move(it.atoms, d, () => atomsShiftedBy(find, plan.shifts, d));
       else if (it.caption !== undefined) { const c = doc.captions.get(it.caption)!; doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y }); }
       else if (it.shape !== undefined) moveItemShape(doc, it.shape, d, atomsShiftedBy(find, plan.shifts, d));

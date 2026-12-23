@@ -5,7 +5,7 @@
 import type { SectionBreak, Embedded } from './document/document';
 import { Vec, Rect, boundSweep, turnedCorners } from './geom';
 import { DocStyle, ACS_1996 } from './style';
-import { arrowPoints, boxOf, gluePoint, paintedBox } from './objects';
+import { arrowPoints, boxOf, gluePoint, paintedBox, ELBOW_STUB, turnsIn } from './objects';
 import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
 import { forgetGoneAtoms } from './chem/gone-atoms';
 import { SYMBOLS } from './chem/elements';
@@ -2746,7 +2746,8 @@ export class Doc {
     } else if (kind === 'c') this.dirtyCaptions.push(e as Caption);
     else if (kind === 'r') {
       const r = e as Arrow;
-      const pad = r.sweep || r.bez ? Math.hypot(r.head.x - r.tail.x, r.head.y - r.tail.y) * (r.bez ? 1.5 : 1) : r.headWidth + 2;
+      // (an elbow leaves each end by its stub before it bends, whichever way its shape is turned)
+      const pad = r.sweep || r.bez ? Math.hypot(r.head.x - r.tail.x, r.head.y - r.tail.y) * (r.bez ? 1.5 : 1) : r.headWidth + 2 + (r.elbow ? ELBOW_STUB : 0);
       this.dirtyRects.push({ x1: Math.min(r.tail.x, r.head.x) - pad, y1: Math.min(r.tail.y, r.head.y) - pad, x2: Math.max(r.tail.x, r.head.x) + pad, y2: Math.max(r.tail.y, r.head.y) + pad });
       // an arc bent far round (past about 250°) reaches further from its chord than that: its own points too
       if (r.sweep || r.bez) {
@@ -3703,7 +3704,7 @@ export class Doc {
     const grow = (x: number, y: number) => { if (x < x1) x1 = x; if (y < y1) y1 = y; if (x > x2) x2 = x; if (y > y2) y2 = y; };
     for (const a of this.atoms.values()) grow(a.x, a.y);
     for (const c of this.captions.values()) { const b = this.captionExtent(c); grow(b.x1, b.y1); grow(b.x2, b.y2); }
-    for (const r of this.arrows.values()) for (const p of arrowPoints(r, 12)) grow(p.x, p.y);
+    for (const r of this.arrows.values()) for (const p of arrowPoints(r, 12, turnsIn(this.shapes))) grow(p.x, p.y);
     // (a shape as painted: turned, a bracket's other half, a shadow; #797, from #753)
     for (const s of this.shapes.values()) { const b = paintedBox(s, this.style.lineWidth); grow(b.x1, b.y1); grow(b.x2, b.y2); }
     if (x1 === Infinity) return null;

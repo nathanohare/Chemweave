@@ -24,7 +24,7 @@ import { isGenericLabel } from '../chem/labels';
 import { carbonCharge } from './carbon-charge';
 export { carbonCharge };
 import { besidePath, pathPoints } from '../arrow-path';
-import { bracketPath, drawnLines, isCurved, shaftOffset, shapeOrder, elbowRoute, isElbow, boxOf, boxShadow, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, type PathStep } from '../objects';
+import { bracketPath, drawnLines, isCurved, shaftOffset, shapeOrder, elbowRoute, isElbow, boxOf, boxShadow, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, turnsIn, type PathStep } from '../objects';
 import { atomStereoText, bondStereoText, shownDescriptor, axialStyle, StereoPlacer, PlacedLabel } from '../chem/stereo';
 import { arialWidth } from '../text-metrics';
 import { inkCut, labelInk, ownInk, placeInk, roundInk, type Ink } from '../chem/label-ink';
@@ -1327,7 +1327,7 @@ export class Renderer {
         const pad = r.sweep ? Math.hypot(hi - lo, bot - top) : isElbow(r) ? 12 + r.headLength : 10;
         if (hi + pad < vis.x1 || lo - pad > vis.x2 || bot + pad < vis.y1 || top - pad > vis.y2) continue;
       }
-      this.drawArrow(ctx, r, r.lineWidth ?? st.lineWidth);
+      this.drawArrow(ctx, r, r.lineWidth ?? st.lineWidth, doc);
     }
     markInk(ctx, false);
   }
@@ -2376,7 +2376,7 @@ export class Renderer {
     edge();
   }
 
-  drawArrow(ctx: CanvasRenderingContext2D, r: Arrow, lw: number): void {
+  drawArrow(ctx: CanvasRenderingContext2D, r: Arrow, lw: number, doc?: Doc): void {
     ctx.strokeStyle = ctx.fillStyle = r.color ?? '#000';
     ctx.lineWidth = r.line === 'bold' ? r.boldWidth ?? lw * 2.5 : lw;
     ctx.lineCap = 'butt';
@@ -2408,7 +2408,7 @@ export class Renderer {
       this.arrowHead(ctx, tail, mul(dir, -1), tailStyle, r, hl);
     };
     if (isElbow(r)) {
-      this.elbowArrow(ctx, r, lw);
+      this.elbowArrow(ctx, r, lw, doc);
     } else if ((r.equilibrium || r.shaftSpacing) && isCurved(r)) {
       // bent: the two shafts run side by side along the curve
       if (len(sub(r.head, r.tail)) >= 0.1) {
@@ -2436,7 +2436,7 @@ export class Renderer {
     const marks = r.noGo || r.dipole;
     const elbowed = isElbow(r);
     const bz = marks && !elbowed && r.bez?.length ? bezPoints(r) : null;
-    const route = !marks ? null : elbowed ? elbowRoute(r) : bz ? sampleBez(bz) : null;
+    const route = !marks ? null : elbowed ? elbowRoute(r, doc && turnsIn(doc.shapes)) : bz ? sampleBez(bz) : null;
     const L = route ? polylineLength(route) : len(d);
     if (marks && L > 0.1) {
       // a point part way along (on the arc of a curved arrow) and the way the arrow runs there
@@ -2480,8 +2480,8 @@ export class Renderer {
   }
 
   /** An elbow connector: square bends, with its heads along its first and last legs. */
-  private elbowArrow(ctx: CanvasRenderingContext2D, r: Arrow, lw: number): void {
-    const pts = elbowRoute(r);
+  private elbowArrow(ctx: CanvasRenderingContext2D, r: Arrow, lw: number, doc?: Doc): void {
+    const pts = elbowRoute(r, doc && turnsIn(doc.shapes));
     if (pts.length < 2) return;
     const n = pts.length;
     const dirEnd = norm(sub(pts[n - 1], pts[n - 2])), dirStart = norm(sub(pts[0], pts[1]));

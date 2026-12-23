@@ -14,6 +14,7 @@ import { plainText } from '../richtext';
 import * as rt from '../richtext';
 import { formulaDigits } from '../text/chemtext';
 import { atomsOf, arrowFrame, inFrame, isReactionArrow, isStepArrow, itemFinder, rolesOf, schemeItems, type Frame, type Item } from './reaction';
+import { moveShapesRound, shapesRound } from './scheme-shapes';
 import { isNumberedList, STEP_MARK } from './step-list';
 import { moveItem, structureMover } from './move-structure';
 
@@ -301,12 +302,14 @@ export function fitArrowToText(doc: Doc, m: Measure, r0: Arrow): void {
     const used = new Set<Item>();
     for (const k of ['reactants', 'products', 'above', 'below'] as const) for (const ref of roles[k]) { const it = find(ref); if (it) used.add(it); }
     const labels = labelsOf(items, used, doc, bond);
+    // (and so are the boxes and brackets round them: the longer arrow could reach into one)
+    const round = shapesRound(doc, items);
     doc.updateArrow(r.id, fwd ? { head: add(r.head, d) } : { tail: add(r.tail, d) });
     const moving = new Set<Item>();
     for (const it of products) { moving.add(it); for (const l of labels.get(it) ?? []) moving.add(l); }
     const together = atomsOf(moving);
     const move = structureMover(doc);
-    for (const it of moving) moveItem(doc, it, d, together, move);
+    for (const it of moving) { moveShapesRound(doc, round, it, d); moveItem(doc, it, d, together, move); }
   }
   lineUpText(doc, m, doc.arrows.get(r.id)!, t);
 }
