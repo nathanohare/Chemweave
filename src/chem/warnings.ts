@@ -8,6 +8,7 @@
 import { isMetalAtom, isOxideBond, joinValence, LONG_BOND, otherIsMetal, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type AtomWatch, type Bond, type Doc } from '../model';
 import { metalCarbonyl } from './hapto';
 import { aromaticAsSingle, aromaticBondInRing, drawnAsSingle } from './aromatic';
+import { lineLigands } from './hapto-kekule';
 import { stereoDisagrees } from './stereo';
 import { LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, statedH, valenceOfBonds } from './elements';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
@@ -146,7 +147,7 @@ function laterJoins(doc: Doc, a: Atom, ext: number, donated: boolean): { taken: 
   for (const bid of doc.adj.get(a.id) ?? []) {
     const b = doc.bonds.get(bid)!;
     const end = ends.get(bid);
-    if (end) { if (end.gives && !donated) taken += joinValence(b); continue; }
+    if (end) { if (end.gives && !donated && !outsideValence(b)) taken += joinValence(b); continue; }
     const ch = b.a1 === a.id ? b.beginAttach : b.a2 === a.id ? b.endAttach : undefined;
     if (!ch) continue;
     const toMetal = otherIsMetal(doc, b, a.id);
@@ -354,12 +355,17 @@ export function partAromatic(doc: Doc, bonds: Iterable<Bond>): Map<number, strin
   // the bonds within an odd ring or chain with a metal on its middle, of the ring systems these bonds are in: the
   // engine's file has them written out already (molfile.ts), and takes the rings fused to them on their own
   const written = new Map<number, number>();
-  if (doc.centresOf.size) {
+  const onLines = new Set<number>(), asMiddle = new Set<number>();
+  {
     const seen = new Set(drawn.map((b) => b.id));
     for (const id of seen) {
       const b = doc.bonds.get(id)!;
       for (const a of [b.a1, b.a2]) {
-        for (const n of doc.adj.get(a) ?? []) if (doc.bonds.get(n)!.order === 1.5) seen.add(n);
+        for (const n of doc.adj.get(a) ?? []) {
+          const x = doc.bonds.get(n)!;
+          if (x.order === 1.5) seen.add(n);
+          else if (isMetalAtom(doc.atoms.get(x.a1 === a ? x.a2 : x.a1))) onLines.add(x.a1 === a ? x.a2 : x.a1);
+        }
         for (const c of doc.centresOf.get(a) ?? []) {
           const p = doc.atoms.get(c);
           if (!p?.multi || p.variable || p.multi.length % 2 === 0 || !doc.degree(c)) continue;
@@ -368,6 +374,15 @@ export function partAromatic(doc: Doc, bonds: Iterable<Bond>): Map<number, strin
         }
       }
     }
+    // (or with a line from the metal to each of its atoms, lineLigands, an even one too)
+    for (const l of lineLigands(doc, onLines, { has: (id) => !doc.atoms.get(id)?.multi })) {
+      const spokes = doc.haptoWritten(l.atoms[0])?.spokes;
+      if (![...l.lines.values()].every((b) => spokes?.has(b.id))) continue;
+      const at = new Set(l.atoms);
+      // (what is wrong there is not that the metal is on lines: its middle would give the same)
+      for (const b of l.lines.values()) asMiddle.add(b.id);
+      for (const a of at) for (const n of doc.adj.get(a) ?? []) { const x = doc.bonds.get(n)!; if (x.order === 1.5 && at.has(x.a1) && at.has(x.a2)) written.set(n, 1); }
+    }
   }
   // (with the 1½ bonds next to each: whether one out of a ring can only be single depends on the ring, which an edit
   // near its far end alone doesn't bring in)
@@ -375,7 +390,7 @@ export function partAromatic(doc: Doc, bonds: Iterable<Bond>): Map<number, strin
   const single = aromaticAsSingle(doc, new Set([...drawn.map((b) => b.id), ...near].filter((id) => !written.has(id))), written);
   // A ring or allyl drawn with a bond from the metal to each of its carbons: single bonds give a carbon its hydrogens where
   // it has two other bonds at most (CH of C5H5), but one too many where it has a third, to a substituent or a fused ring.
-  const metals = (id: number) => doc.neighbors(id).filter((n) => isMetalAtom(n));
+  const metals = (id: number) => doc.neighbors(id).filter((n) => isMetalAtom(n) && !asMiddle.has(doc.bondBetween(id, n.id)!.id));
   const onMetal = (b: Bond) => { const m = metals(b.a1); return m.length > 0 && metals(b.a2).some((x) => m.includes(x)); };
   const rightOnMetal = (id: number) => {
     const a = doc.atoms.get(id)!;

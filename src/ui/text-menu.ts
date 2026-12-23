@@ -3,6 +3,8 @@
 // with the arrow keys moving through its items (laptop bench: in a short window the menu was cut
 // off at the bottom of the document area, out of reach).
 
+import { keyForWindowOver } from './window-drop';
+
 /**
  * Show `menu` at (x, y) in its window; Escape calls `close`. Returns what to call when the menu
  * closes.
@@ -19,6 +21,7 @@ export function placeTextMenu(menu: HTMLElement, x: number, y: number, doc: Docu
   };
   place();
   const keys = (e: KeyboardEvent) => {
+    if (keyForWindowOver(e, menu, doc)) return;
     if (e.key === 'Escape' && close) {
       e.preventDefault();
       e.stopPropagation();

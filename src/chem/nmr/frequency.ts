@@ -552,7 +552,7 @@ const BRACKET = /\(((?:[^()]|\([^()]{0,40}\)){1,160})\)/g;
 function ownHeaders(text: string): [number, number][] {
   const out: [number, number][] = [];
   for (const m of text.matchAll(BRACKET)) {
-    if (!/\d\s{0,3}MHz/i.test(m[1]) || !/,\s{0,3}[A-Za-z([]|[A-Za-z\d)]\s{0,3},/.test(m[1])) continue;
+    if (!/\d\s{0,3}MHz/i.test(m[1]) || !/[,;]\s{0,3}[A-Za-z([]|[A-Za-z\d)]\s{0,3}[,;]/.test(m[1])) continue;
     const before = text.slice(Math.max(0, m.index - 32), m.index);
     if (!REPORTED_BEFORE.test(before) && !QUALIFIED.test(before) && !NOT_HEADER.test(m[1])) out.push([m.index, m.index + m[0].length]);
   }

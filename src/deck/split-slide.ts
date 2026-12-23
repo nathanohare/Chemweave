@@ -2,7 +2,7 @@
 // pictures, shapes and tables, and which structures and schemes become one picture each.
 // Kept apart from the PowerPoint writer so animations can use it without loading the writer.
 
-import { takesAction, type Doc, type Caption, type Shape, type Arrow, type OleMark } from '../model';
+import { applyBase, takesAction, type Doc, type Caption, type Shape, type Arrow, type OleMark } from '../model';
 import type { Rect } from '../geom';
 import { layoutText, PPT_SINGLE, type Measure } from '../text/layout';
 import { arialWidth } from '../text-metrics';
@@ -209,7 +209,9 @@ export function roughBox(doc: Doc, it: StackItem): Rect | null {
     case 'caption': {
       const c = doc.captions.get(it.ids[0]);
       if (!c) return null;
-      const lay = layoutText({ ...c, single: PPT_SINGLE }, doc.style.captionSize, arialMeasure);
+      // (a title or text with no size of its own is as big as its master has it)
+      const base = c.ph ? doc.textStyles?.[c.ph] : undefined;
+      const lay = layoutText({ ...c, runs: applyBase(c.runs, base), single: PPT_SINGLE }, base?.size ?? doc.style.captionSize, arialMeasure);
       return { x1: c.x + lay.box.x1, y1: c.y + lay.box.y1, x2: c.x + lay.box.x2, y2: c.y + lay.box.y2 };
     }
     case 'structure': {

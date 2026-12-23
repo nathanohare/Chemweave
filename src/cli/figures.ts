@@ -45,6 +45,7 @@ import { elementNumber, hasImplicitH, implicitHydrogens } from '../chem/elements
 import { figureKind, inFileOrder, structureSets } from './figure-kind';
 export { figureKind };
 import { ask, installDom } from './engine';
+import { withBooleans } from './tool-args';
 import { svgPng, checkColor } from './png';
 import { colorChannels } from '../render/css-color';
 import { mathProblems } from '../document/math';
@@ -121,7 +122,11 @@ const num = (v: unknown, what: string, lo = -Infinity, hi = Infinity): number =>
 };
 const optNum = (v: unknown, what: string, d: number, lo = -Infinity, hi = Infinity): number => (v === undefined || v === null || v === '' ? d : num(v, what, lo, hi));
 const text = (v: unknown, d = ''): string => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : d);
-const flag = (v: unknown, d: boolean): boolean => (typeof v === 'boolean' ? v : d);
+/** A true-or-false setting, given as text ("false") too; anything else is refused, as for a tool's own arguments (withBooleans). */
+const flag = (p: Args, key: string, d: boolean): boolean => {
+  const v = withBooleans(p, { [key]: { type: 'boolean' } })[key];
+  return typeof v === 'boolean' ? v : d;
+};
 const list = (v: unknown, what: string): unknown[] => {
   if (!Array.isArray(v)) throw new Error(`"${what}" must be a list.`);
   return v;
@@ -173,7 +178,7 @@ function marksText(lane: Args, key: 'spots' | 'bands'): string {
     if (strength !== 'normal') words.push(strength);
     const sz = choice(s.spot_size ?? s.width, `${key}[${i}].spot_size`, ['normal', 'small', 'large'], 'normal');
     if (sz !== 'normal') words.push(sz);
-    if (s.streak === true) words.push('streak');
+    if (flag(s, 'streak', false)) words.push('streak');
     if (typeof s.color === 'string' && s.color.trim()) {
       const c = s.color.trim().toLowerCase();
       if (!spotColorHex(c) && !/^#[0-9a-f]{6}$/.test(c)) throw new Error(`"${s.color}" is not a spot color: give a word (red, blue, purple…) or #rrggbb.`);
@@ -194,11 +199,13 @@ function plateOf(kind: 'tlc' | 'gel', p: Args, L: number): { data: PlateData; no
     d.lanes = lanes.map((l, i): PlateLane => {
       if (!obj(l)) throw new Error(`Lane ${i + 1} must be {"label": ..., "${kind === 'tlc' ? 'spots' : 'bands'}": [...]}.`);
       const lane: PlateLane = { label: text(l.label, String(i + 1)), marks: marksText(l, kind === 'tlc' ? 'spots' : 'bands') };
-      if (kind === 'gel' && l.ladder !== undefined && l.ladder !== false) {
+      // (true or false given as text is no marker's name)
+      const ladder = typeof l.ladder === 'string' && ['', 'true', 'false'].includes(l.ladder.trim().toLowerCase()) ? flag(l, 'ladder', false) : l.ladder;
+      if (kind === 'gel' && ladder !== undefined && ladder !== null && ladder !== false) {
         lane.ladder = true;
         // a marker named by its id starts from its sizes
-        const named = typeof l.ladder === 'string' ? LADDERS.find((x) => x.id === l.ladder) : undefined;
-        if (typeof l.ladder === 'string' && !named) throw new Error(`"${l.ladder}" is not a marker here: ${LADDERS.map((x) => x.id).join(', ')}.`);
+        const named = typeof ladder === 'string' ? LADDERS.find((x) => x.id === ladder) : undefined;
+        if (typeof ladder === 'string' && !named) throw new Error(`"${ladder}" is not a marker here: ${LADDERS.map((x) => x.id).join(', ')}.`);
         if (named && !lane.marks) {
           gelUnit ??= named.unit;
           const scale = gelSizeScale(named.unit, gelUnit);
@@ -213,8 +220,8 @@ function plateOf(kind: 'tlc' | 'gel', p: Args, L: number): { data: PlateData; no
   d.look = choice(p.stain ?? p.dye ?? p.look, kind === 'tlc' ? 'stain' : 'dye', looks.map((x) => x.id), d.look);
   if (kind === 'tlc') {
     d.note = text(p.solvent ?? p.eluent ?? p.note, d.note);
-    d.rf = flag(p.show_rf, d.rf);
-    d.lines = flag(p.lines, d.lines);
+    d.rf = flag(p, 'show_rf', d.rf);
+    d.lines = flag(p, 'lines', d.lines);
   } else {
     d.note = text(p.note, d.note);
     if (gelUnit !== undefined) {
@@ -225,9 +232,9 @@ function plateOf(kind: 'tlc' | 'gel', p: Args, L: number): { data: PlateData; no
       }
       d.unit = gelUnit;
     }
-    d.sizes = flag(p.show_sizes, d.sizes);
+    d.sizes = flag(p, 'show_sizes', d.sizes);
   }
-  d.labels = flag(p.show_labels, d.labels);
+  d.labels = flag(p, 'show_labels', d.labels);
   d.w = size(p.width, 'width', d.w);
   d.h = size(p.height, 'height', d.h);
   if (kind === 'tlc') {
@@ -267,19 +274,19 @@ function moOf(p: Args, L: number): { data: PlateData; notes: string[] } {
     if (!levels.length) throw new Error('"levels" needs at least one level.');
     const titles = Array.isArray(p.titles) ? p.titles.map((t) => text(t)) : ['', '', ''];
     // (energies given in any units, such as eV: made 0 to 1 as the window keeps them)
-    const relative = levels.every((l) => l.e >= 0 && l.e <= 1) && p.relative !== false;
-    spec = { levels, titles: [titles[0] ?? '', titles[1] ?? '', titles[2] ?? ''], axis: flag(p.axis, true), rich: true, ...(relative ? { relative: true } : {}) };
+    const asked = flag(p, 'relative', true), relative = asked && levels.every((l) => l.e >= 0 && l.e <= 1);
+    spec = { levels, titles: [titles[0] ?? '', titles[1] ?? '', titles[2] ?? ''], axis: flag(p, 'axis', true), rich: true, ...(relative ? { relative: true } : {}) };
     if (!relative) spec = toRelative(spec);
   } else {
     const atoms = Array.isArray(p.atoms) ? p.atoms as string[] : ['H', 'H'];
     if (atoms.length !== 2) throw new Error('"atoms" names two atoms, such as ["N", "N"] or ["C", "O"].');
-    spec = fromAtoms(String(atoms[0]), String(atoms[1]), electrons, typeof p.mixing === 'boolean' ? p.mixing : undefined);
+    spec = fromAtoms(String(atoms[0]), String(atoms[1]), electrons, p.mixing === undefined || p.mixing === null ? undefined : flag(p, 'mixing', true));
     if (!spec) throw new Error(`"atoms" must each be one of ${MO_ATOMS.map((a) => a.id).join(', ')}.`);
   }
   // (more electrons than the diagram's orbitals hold would be dropped without a word)
   const placed = spec.levels.filter((l) => l.column === 'middle').reduce((t, l) => t + l.electrons, 0);
   if (electrons !== undefined && placed < electrons) throw new Error(`"electrons" is ${electrons}, but this diagram's molecular orbitals hold ${placed}.`);
-  d.mo = { ...spec, labelBack: 'white', ...(typeof p.axis === 'boolean' ? { axis: p.axis } : {}) };
+  d.mo = { ...spec, labelBack: 'white', ...(p.axis === undefined || p.axis === null ? {} : { axis: flag(p, 'axis', true) }) };
   d.w = size(p.width, 'width', d.w);
   // (a ready-made molecule at the height its names need, as the window has it)
   d.h = size(p.height, 'height', spec.molecule ? moleculeHeight(L) : d.h);
@@ -323,11 +330,11 @@ function energyOf(p: Args, L: number): EnergyData {
     quantity: text(p.quantity, 'ΔG'),
     unit: text(p.unit, 'kcal/mol'),
     style: choice(p.style, 'style', ['levels', 'curve'], ENERGY_DEFAULTS.style),
-    values: flag(p.show_values, ENERGY_DEFAULTS.values),
+    values: flag(p, 'show_values', ENERGY_DEFAULTS.values),
     digits: Math.round(optNum(p.digits, 'digits', ENERGY_DEFAULTS.digits, 0, 4)),
-    axis: flag(p.axis, ENERGY_DEFAULTS.axis),
-    barrier: flag(p.barrier, ENERGY_DEFAULTS.barrier),
-    ...(typeof p.overall === 'boolean' ? { overall: p.overall } : {}),
+    axis: flag(p, 'axis', ENERGY_DEFAULTS.axis),
+    barrier: flag(p, 'barrier', ENERGY_DEFAULTS.barrier),
+    ...(p.overall === undefined || p.overall === null ? {} : { overall: flag(p, 'overall', true) }),
     ...(typeof p.theory === 'string' && p.theory.trim() ? { theory: p.theory.trim() } : {}),
     w: size(p.width, 'width', Math.round(18 * L)),
     h: size(p.height, 'height', Math.round(12 * L)),
@@ -556,9 +563,9 @@ async function torsionOf(doc: Doc, p: Args, at: { x: number; y: number }): Promi
     unit,
     insets: choice(p.insets, 'insets', ['all', 'minima', 'none'], TORSION_DEFAULTS.insets),
     names: choice(p.names, 'names', ['textbook', 'klyne', 'none'], TORSION_DEFAULTS.names),
-    barriers: flag(p.barriers, TORSION_DEFAULTS.barriers),
+    barriers: flag(p, 'barriers', TORSION_DEFAULTS.barriers),
     w: size(p.width, 'width', 26 * L), h: size(p.height, 'height', 8 * L),
-    method, look: structuredClone(NEWMAN_LOOK), sawhorse: flag(p.sawhorse, false), points, ...(centres ? { centres } : {}), layout: choice(p.layout, 'layout', ['rows', 'follow'] as const, 'rows'),
+    method, look: structuredClone(NEWMAN_LOOK), sawhorse: flag(p, 'sawhorse', false), points, ...(centres ? { centres } : {}), layout: choice(p.layout, 'layout', ['rows', 'follow'] as const, 'rows'),
   };
   return { data, corner, notes };
 }
@@ -586,8 +593,8 @@ function crystalOf(p: Args, L: number, read: string[]): PlateData {
   }
   if (!spec.atoms.length) throw new Error('The CIF has no atoms.');
   if (p.style !== undefined) spec.view.style = choice(p.style, 'style', ['ortep', 'ball', 'stick', 'fill', 'wire'] as const, 'ortep');
-  if (typeof p.hydrogens === 'boolean') spec.view.hydrogens = p.hydrogens;
-  if (typeof p.labels === 'boolean') spec.view.labels = p.labels;
+  spec.view.hydrogens = flag(p, 'hydrogens', spec.view.hydrogens);
+  spec.view.labels = flag(p, 'labels', spec.view.labels);
   const d = newPlate('crystal', L);
   return { ...d, crystal: spec, w: size(p.width, 'width', d.w), h: size(p.height, 'height', d.h) };
 }

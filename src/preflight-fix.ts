@@ -4,7 +4,8 @@
 // line found there), so each fix works out which captions, atom labels, arrows and shapes those
 // places belong to. Each is one undo step. (Make It Fit scales the drawing in the editor.)
 
-import type { Doc, TextRun } from './model';
+import type { Doc, Shape, TableData, TextRun } from './model';
+import { layoutTable, NOTE_SCALE, tableSize, type PlacedText, type TableLayout } from './table';
 import type { Rect } from './geom';
 import { plainMeasure } from './chem/reaction';
 import { setLabelFont } from './editor/label-font';
@@ -20,6 +21,8 @@ export interface FixContext {
   shapeBox(id: number): Rect;
   /** Where an atom's label is drawn, piece by piece (its subscripts too). Worked out from Arial's widths when left out. */
   atomBoxes?(id: number): Rect[];
+  /** How a table is laid out. Worked out from Arial's widths when left out. */
+  tableLayout?(t: TableData): TableLayout;
 }
 
 const overlaps = (a: Rect, b: Rect) => a.x1 <= b.x2 && a.x2 >= b.x1 && a.y1 <= b.y2 && a.y2 >= b.y1;
@@ -49,6 +52,34 @@ function labelNeed(where: Rect[], sizes: number[], want: number, labels: Rect[],
 /** Runs made bigger by `f` (runs with no size take `base`, the size they are drawn at, first). */
 const bigger = (runs: TextRun[], f: number, base: number): TextRun[] => runs.map((r) => ({ ...r, size: round2((r.size ?? base) * f) }));
 
+/** A table whose text in the places `where` is made just big enough, cell by cell, with the box it then takes; null when none of them is in it. */
+function enlargeTable(s: Shape, t: TableData, base: number, where: Rect[], sizes: number[], want: number, layout: (t: TableData) => TableLayout, used: Set<number>): Partial<Shape> | null {
+  const lay = layout(t), size = tableSize(t, base);
+  let changed = false;
+  const made = (runs: TextRun[], at: Rect, own: number): TextRun[] => {
+    const box = { x1: s.x1 + at.x1, y1: s.y1 + at.y1, x2: s.x1 + at.x2, y2: s.y1 + at.y2 };
+    // (a place is in one text: not one only touching its edge, nor one of a caption over the table. A structure
+    // in a cell is above the cell's text: its small labels are the atom labels', below)
+    const inside = where.map((_, i) => i).filter((i) => { if (used.has(i)) return false; const x = (where[i].x1 + where[i].x2) / 2, y = (where[i].y1 + where[i].y2) / 2; return x >= box.x1 && x <= box.x2 && y >= box.y1 && y <= box.y2; });
+    const f = Math.max(1, ...inside.map((i) => (sizes[i] > 0 ? want / sizes[i] : 1)));
+    if (f <= 1.0001) return runs;
+    for (const i of inside) used.add(i);
+    changed = true;
+    return bigger(runs, f, own);
+  };
+  const placed = (p: PlacedText): Rect => grow({ x1: p.x + p.lay.box.x1, y1: p.y + p.lay.box.y1, x2: p.x + p.lay.box.x2, y2: p.y + p.lay.box.y2 }, 1);
+  const rows = t.rows.map((row, r) => row.map((cell, c) => {
+    const at = lay.cells[r]?.[c];
+    if (!at || !cell.runs.length) return cell;
+    const runs = made(cell.runs, placed(at), size);
+    return runs === cell.runs ? cell : { ...cell, runs };
+  }));
+  const title = t.title && lay.title ? made(t.title, placed(lay.title), size) : t.title, notes = t.notes && lay.notes ? made(t.notes, placed(lay.notes), size * NOTE_SCALE) : t.notes;
+  if (!changed) return null;
+  const table = { ...t, rows, ...(title ? { title } : {}), ...(notes ? { notes } : {}) }, now = layout(table);
+  return { table, x2: s.x1 + now.width, y2: s.y1 + now.height };
+}
+
 /** Enlarge the text a finding found too small. True when anything changed. */
 export function enlargeText(doc: Doc, issue: PreflightIssue, ctx: FixContext): boolean {
   const where = issue.where ?? [], sizes = issue.sizes ?? [], want = issue.want ?? 0;
@@ -72,6 +103,12 @@ export function enlargeText(doc: Doc, issue: PreflightIssue, ctx: FixContext): b
         const size = s.repeatLook?.size || 0.75 * doc.style.labelSize, w = arialWidth(s.repeat, size), p = repeatLabelPlace(s, size, w);
         const f = labelNeed(where, sizes, want, [{ x1: p.x, y1: p.y - 0.8 * size, x2: p.x + w, y2: p.y + 0.25 * size }], used, size);
         if (f > 1.0001) { doc.updateShape(s.id, { repeatLook: { ...s.repeatLook, size: round2(size * f) } }); changed = true; }
+      }
+      if (s.table) {
+        const base = doc.style.captionSize;
+        const patch = enlargeTable(s, s.table, base, where, sizes, want, ctx.tableLayout ?? ((t) => layoutTable(t, base, (x, sz, _f, st) => arialWidth(x, sz, st.includes('bold')))), used);
+        if (patch) { doc.updateShape(s.id, patch); changed = true; }
+        continue;
       }
       if (!s.text?.runs.length) continue;
       const box = ctx.shapeBox(s.id);
@@ -159,8 +196,8 @@ export function thickenLines(doc: Doc, issue: PreflightIssue, ctx: FixContext): 
   return changed;
 }
 
-/** Change text in the fonts named to Arial (captions, shapes' text, atom labels with a font of their own, and the drawing's label and caption fonts). */
-export function useArial(doc: Doc, fonts: string[]): boolean {
+/** Change text in the fonts named to Arial (captions, shapes' and tables' text, atom labels with a font of their own, and the drawing's label and caption fonts). */
+export function useArial(doc: Doc, fonts: string[], ctx?: Pick<FixContext, 'tableLayout'>): boolean {
   const off = new Set(fonts.map((f) => f.trim().toLowerCase()));
   const bad = (f: string | undefined) => !!f && off.has(f.trim().toLowerCase());
   let changed = false;
@@ -174,6 +211,16 @@ export function useArial(doc: Doc, fonts: string[]): boolean {
     for (const s of [...doc.shapes.values()]) {
       const runs = s.text ? fixRuns(s.text.runs) : null;
       if (runs) { doc.updateShape(s.id, { text: { ...s.text!, runs } }); changed = true; }
+      if (!s.table) continue;
+      const was = s.table;
+      const rows = was.rows.map((row) => row.map((cell) => { const now = fixRuns(cell.runs); return now ? { ...cell, runs: now } : cell; }));
+      const title = was.title && fixRuns(was.title), notes = was.notes && fixRuns(was.notes);
+      if (!title && !notes && rows.every((row, r) => row.every((cell, c) => cell === was.rows[r][c]))) continue;
+      const table = { ...was, rows, ...(title ? { title } : {}), ...(notes ? { notes } : {}) };
+      // (lines can break elsewhere in the new font)
+      const lay = ctx?.tableLayout?.(table);
+      doc.updateShape(s.id, { table, ...(lay ? { x2: s.x1 + lay.width, y2: s.y1 + lay.height } : {}) });
+      changed = true;
     }
     const st = doc.style;
     if (bad(st.labelFont) || bad(st.captionFont)) {

@@ -58,14 +58,65 @@ export function lipDirection(s: Shape): Vec {
   return { x: -d.y, y: d.x };
 }
 
-/** The bracket facing this one: the nearest bracket on its lips' side whose lips face back. */
-function partner(doc: Doc, s: Shape): { other: Shape; spine: [Vec, Vec] } | null {
+/** Whether two brackets face each other: each on the side the other's lips point to, and side by side for some of their height. */
+function faceEachOther(a: Shape, b: Shape): boolean {
+  const la = lipDirection(a), lb = lipDirection(b);
+  const x = (b.x1 + b.x2 - a.x1 - a.x2) / 2, y = (b.y1 + b.y2 - a.y1 - a.y2) / 2;
+  const reach = (Math.hypot(a.x2 - a.x1, a.y2 - a.y1) + Math.hypot(b.x2 - b.x1, b.y2 - b.y1)) / 2;
+  return la.x * lb.x + la.y * lb.y <= -0.7 && x * la.x + y * la.y > 0 && x * lb.x + y * lb.y < 0 && Math.abs(x * la.y - y * la.x) < reach;
+}
+
+/**
+ * The brackets drawn as a pair (Shape.bracketPair), each with its other half, where both halves are there, once each, and still face each other.
+ * A pair split by brackets added one at a time between its halves, a closing one and then an opening one, is two groups now: its halves pair by where they are.
+ */
+function drawnPairs(doc: Doc): Map<number, Shape> {
+  const byNumber = new Map<number, Shape[]>();
+  for (const s of doc.shapes.values()) {
+    if (s.kind !== 'bracket' || s.pair || s.bracketPair === undefined) continue;
+    const at = byNumber.get(s.bracketPair);
+    if (at) at.push(s); else byNumber.set(s.bracketPair, [s]);
+  }
+  const pairs = [...byNumber.values()].filter(([a, b, more]) => b && !more && faceEachOther(a, b)).map(([a, b]) => ({ a, b, wide: Math.hypot(a.x1 + a.x2 - b.x1 - b.x2, a.y1 + a.y2 - b.y1 - b.y2) }));
+  const paired = new Set(pairs.flatMap((p) => [p.a.id, p.b.id]));
+  const loose = [...doc.shapes.values()].filter((s) => s.kind === 'bracket' && !s.pair && !paired.has(s.id));
+  const out = new Map<number, Shape>();
+  // (the innermost first: one round a pair that was split has two whole groups in it)
+  for (const { a, b } of pairs.sort((p, q) => p.wide - q.wide)) {
+    if (loose.length > 1 && splitBetween(a, b, loose)) { loose.push(a, b); continue; }
+    out.set(a.id, b);
+    out.set(b.id, a);
+  }
+  return out;
+}
+
+/** Do these brackets, those in line between a pair's halves, close a group that opens at the one half and open one that closes at the other: as many of each, a closing one with none open before it? */
+function splitBetween(a: Shape, b: Shape, loose: readonly Shape[]): boolean {
+  const lip = lipDirection(a), mid = { x: (a.x1 + a.x2) / 2, y: (a.y1 + a.y2) / 2 }, span = Math.hypot(a.x2 - a.x1, a.y2 - a.y1) / 2;
+  const along = (s: Shape) => ((s.x1 + s.x2) / 2 - mid.x) * lip.x + ((s.y1 + s.y2) / 2 - mid.y) * lip.y, end = along(b);
+  const between: { at: number; turn: number }[] = [];
+  for (const s of loose) {
+    const at = along(s), back = lipDirection(s), turn = back.x * lip.x + back.y * lip.y;
+    if (at > 0 && at < end && Math.abs(turn) >= 0.7 && Math.abs(((s.x1 + s.x2) / 2 - mid.x) * lip.y - ((s.y1 + s.y2) / 2 - mid.y) * lip.x) <= span) between.push({ at, turn });
+  }
+  let open = 0, least = 0;
+  for (const x of between.sort((p, q) => p.at - q.at)) { open += x.turn > 0 ? 1 : -1; least = Math.min(least, open); }
+  return open === 0 && least < 0;
+}
+
+/**
+ * The bracket that pairs with this one: the other half it was drawn with, while the two still face
+ * each other; for one with no other half, the nearest bracket on its lips' side whose lips face back.
+ */
+function partner(doc: Doc, s: Shape, /** drawnPairs, where many are asked for. */ drawn = drawnPairs(doc)): { other: Shape; spine: [Vec, Vec] } | null {
   const [p, q] = spineOf(s);
   if (s.pair) {
     const l = Math.hypot(q.x - p.x, q.y - p.y);
     const n = perp(norm(sub(q, p)));
     return { other: s, spine: [add(q, mul(n, l * 0.6)), add(p, mul(n, l * 0.6))] };
   }
+  const half = drawn.get(s.id);
+  if (half) return { other: half, spine: spineOf(half) };
   const mid = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
   const lip = lipDirection(s);
   // Brackets facing each other along this one's line, as candidates, and the others in that line
@@ -77,7 +128,8 @@ function partner(doc: Doc, s: Shape): { other: Shape; spine: [Vec, Vec] } | null
   const inLine: { o: Shape; at: number; opens: boolean }[] = [];
   const facing: { o: Shape; at: number }[] = [];
   for (const o of doc.shapes.values()) {
-    if (o.kind !== 'bracket' || o.id === s.id) continue;
+    // (a bracket with its own other half is neither this one's partner nor one to count between)
+    if (o.kind !== 'bracket' || o.id === s.id || drawn.has(o.id)) continue;
     const om = { x: (o.x1 + o.x2) / 2, y: (o.y1 + o.y2) / 2 };
     const back = lipDirection(o);
     const turn = back.x * lip.x + back.y * lip.y;
@@ -120,11 +172,11 @@ function partner(doc: Doc, s: Shape): { other: Shape; spine: [Vec, Vec] } | null
  */
 export function pairsOf(doc: Doc, brackets: Iterable<Shape>): Shape[][] {
   const out: Shape[][] = [];
-  const seen = new Set<number>();
+  const seen = new Set<number>(), drawn = drawnPairs(doc);
   for (const s of brackets) {
     if (s.kind !== 'bracket' || seen.has(s.id)) continue;
-    const o = partner(doc, s)?.other;
-    const pair = o && o.id !== s.id && !seen.has(o.id) && partner(doc, o)?.other.id === s.id ? [s, o] : [s];
+    const o = partner(doc, s, drawn)?.other;
+    const pair = o && o.id !== s.id && !seen.has(o.id) && partner(doc, o, drawn)?.other.id === s.id ? [s, o] : [s];
     for (const b of pair) seen.add(b.id);
     // (brackets facing up and down: the one labeled already keeps it)
     if (pair.length > 1 && (lipDirection(s).x < -0.5 || (lipDirection(pair[1]).x >= -0.5 && s.repeat && !pair[1].repeat))) pair.reverse();
@@ -149,17 +201,19 @@ export function labelBrackets(doc: Doc, ids: Iterable<number>, text: string): nu
 /** Every labeled repeat group in the drawing. */
 export function repeatGroups(doc: Doc): RepeatGroup[] {
   const out: RepeatGroup[] = [];
+  let drawn: Map<number, Shape> | undefined;
   for (const s of doc.shapes.values()) {
-    const g = repeatGroupOf(doc, s);
+    if (s.kind !== 'bracket' || !s.repeat) continue;
+    const g = repeatGroupOf(doc, s, drawn ??= drawnPairs(doc));
     if (g) out.push(g);
   }
   return out;
 }
 
 /** The repeat group a labeled bracket and the one facing it make (null for any other shape, or with none facing it). */
-export function repeatGroupOf(doc: Doc, s: Shape): RepeatGroup | null {
+export function repeatGroupOf(doc: Doc, s: Shape, /** The brackets drawn as pairs, where they are known. */ drawn?: Map<number, Shape>): RepeatGroup | null {
   if (s.kind !== 'bracket' || !s.repeat) return null;
-  const pr = partner(doc, s);
+  const pr = partner(doc, s, drawn);
   if (!pr) return null;
   const a = spineOf(s), b = pr.spine;
   // the four ends in order round the region (the spines run opposite ways when facing)

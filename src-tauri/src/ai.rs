@@ -300,11 +300,12 @@ pub async fn ai_request(
     if let Some(b) = body {
         req = req.header("content-type", "application/json").body(b);
     }
-    let res = req.send().await.map_err(|e| format!("Could not reach the AI service: {e}"))?;
+    // (reqwest's own message names the whole address, which can hold a password: it is left out)
+    let res = req.send().await.map_err(|e| format!("Could not reach the AI service at {}: {}", crate::address::shown_url(&base), e.without_url()))?;
     let status = res.status().as_u16();
     let bytes = crate::web::read_capped(res, MAX_BYTES)
         .await
-        .map_err(|e| format!("Could not read the AI service's answer: {e}"))?
+        .map_err(|e| format!("Could not read the AI service's answer: {}", e.without_url()))?
         .ok_or("The AI service's answer is too large.")?;
     Ok(AiReply { status, body: String::from_utf8_lossy(&bytes).into_owned() })
 }

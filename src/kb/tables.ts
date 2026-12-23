@@ -167,12 +167,13 @@ export function cellNumbers(c: Cell): number[] {
   // (a typographic minus, as the tables show negative values, counts as a minus; a power of ten is one number:
   // 9.8 × 10⁻¹¹, 1.5 x 10⁻⁵, 1.5 × 10^-5, 1.5 × 10−5 or 10-5 (its raised digits lost in a paste) and 9.8E-11 or 1e-5, as
   // the table's own Copy writes it)
-  return [...c.matchAll(NUMBERS)]
-    .map((m) => {
-      const mantissa = m[1].replace('−', '-');
-      const pow = m[2] ? plainRaised(m[2]) : (m[3] ?? m[4] ?? m[5] ?? m[6])?.replace('−', '-');
-      return Number(pow !== undefined ? `${mantissa}e${pow}` : mantissa);
-    });
+  return [...c.matchAll(NUMBERS)].map((m) => Number(plainNumber(m)));
+}
+
+/** A number as NUMBERS or WHOLE_NUMBER matched it, written as a sheet reads one: -6.4, 9.8E-11. */
+function plainNumber(m: RegExpMatchArray): string {
+  const pow = m[2] ? plainRaised(m[2]) : (m[3] ?? m[4] ?? m[5] ?? m[6])?.replace('−', '-');
+  return m[1].replace('−', '-') + (pow !== undefined ? `E${pow}` : '');
 }
 
 /** Raised digits and signs (⁻¹¹) as plain ones (-11). */
@@ -376,8 +377,9 @@ export function sortRows(rows: RowMatch[], col: KbColumn, down: boolean): RowMat
 /** The rows as tab-separated text with a header line: to paste into a sheet, a Word table or Excel. */
 export function tableTsv(t: KbTable, rows: RowMatch[], order?: (columns: KbColumn[], part?: string) => KbColumn[]): string {
   const clean = (v: Cell) => (v === null || v === undefined ? '' : String(v).replace(/[\t\n]+/g, ' '));
-  // a number with a typographic minus pastes as text: in a numeric column it goes as a plain one
-  // and 9.8 × 10⁻¹¹ as 9.8E-11, which a sheet reads as a number (a limit's as <4E-8)
+  // a number with a typographic minus or a power of ten pastes as text: in a numeric column it goes
+  // as a plain one (−6.4 as -6.4, 9.8 × 10⁻¹¹ or 9.8 x 10^-11 as 9.8E-11), which a sheet reads as a
+  // number (a limit's as <4E-8)
   // A number in brackets (a Hammett constant the paper marks as less certain) goes without them, since a
   // sheet reads (0.53) as −0.53; an Uncertain column at the end then names the columns it was in.
   const bracketed = (c: KbColumn, v: Cell) => (c.numeric && typeof v === 'string' ? /^\(([-−]?\d+(?:\.\d+)?)\)$/.exec(v.trim())?.[1] ?? null : null);
@@ -386,9 +388,9 @@ export function tableTsv(t: KbTable, rows: RowMatch[], order?: (columns: KbColum
     if (inner !== null) return inner.replace('−', '-');
     if (!c.numeric || typeof v !== 'string') return clean(v);
     const t = v.trim();
-    if (/^−\d+(?:\.\d+)?$/.test(t)) return t.replace('−', '-');
-    const e = /^([<>~]?−?\d+(?:\.\d+)?) × 10([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)$/.exec(t);
-    return e ? `${e[1].replace('−', '-')}E${plainRaised(e[2])}` : clean(v);
+    const limit = /^[<>~]/.exec(t)?.[0] ?? '';
+    const m = WHOLE_NUMBER.exec(t.slice(limit.length));
+    return m ? limit + plainNumber(m) : clean(v);
   };
   // (`order`: the columns in the order the window shows them, by table part; a heading is cleaned
   // as a cell is, since an imported CSV heading can hold a line break; outside review of #1302)
@@ -407,14 +409,17 @@ export function tableTsv(t: KbTable, rows: RowMatch[], order?: (columns: KbColum
 /**
  * Whose shifts an imported column holds, by its heading, or null when it holds none. The nucleus is
  * looked for first, anywhere in a heading that names a shift ("δ 13C (ppm)", "¹³C (ppm)"); δC and δH
- * count only with no letter or digit after them, so "δ CDCl3" is a proton column in CDCl₃, not carbon.
+ * count only with no letter after them (a number may: "δC1"), so "δ CDCl3" is a proton column in CDCl₃, not carbon.
  * ppm beside another word is not a shift, "TLV (ppm)" being a concentration; a column named just ppm is.
  */
 function headingShift(heading: string): '1H' | '13C' | null {
-  const h = heading.normalize('NFKC').trim(); // (¹³C as 13C)
+  // (¹³C as 13C; what was decoupled, the {1H} of 31P{1H}, is not whose shifts they are)
+  const h = heading.normalize('NFKC').replace(/\{[^{}]{0,20}\}/g, '').trim();
   const named = /shift|ppm|δ/i.test(h);
-  const lead = /^(1h|13c)/i.exec(h) ?? (named ? /(?:^|[^\d.])(1H|13C)(?![A-Za-z0-9])/.exec(h) : null) ?? /δ[ _]?\(?([ch])(?![a-z0-9])/i.exec(h) ?? /^([ch]) shift/i.exec(h) ?? /^([ch])\s*\(ppm\)/i.exec(h);
+  const lead = /^(1h|13c)/i.exec(h) ?? (named ? /(?:^|[^\d.])(1H|13C)(?![A-Za-z0-9])/.exec(h) : null) ?? /δ[ _]?\(?([ch])\d{0,3}(?![a-z0-9])/i.exec(h) ?? /^([ch]) shift/i.exec(h) ?? /^([ch])\s*\(ppm\)/i.exec(h);
   if (lead) return /c$/i.test(lead[1]) ? '13C' : '1H';
+  // (another nucleus's: "19F shift", "δ 31P", "δF", "Fluorine shift"; but "δ N-H" is a proton's, and the P of "δ P" can be a product's letter)
+  if (named && !/\bproton\b/i.test(h) && (/(?:^|[^\d.])(?:6Li|7Li|10B|11B|1[457]N|15N|17O|19F|27Al|29Si|31P|51V|77Se|89Y|103Rh|11[79]Sn|125Te|129Xe|195Pt|199Hg|207Pb)(?![A-Za-z0-9])/.test(h) || /δ_?\(?(?:F|P|N|B|Si|Se|Sn|Li|Pt)\d{0,3}(?![A-Za-z0-9]|[-–])/.test(h) || /^(?:fluorine|phosphorus|nitrogen|boron|silicon|selenium|tin|lithium|platinum)\b/i.test(h))) return null;
   // (not carbon monoxide's ppm, a concentration)
   if (named && /\bcarbon\b(?!\s+(?:mon|di|tetra|black))/i.test(h)) return '13C';
   // (ppm beside a deuterated solvent's name, "CDCl3 (ppm)", "(CD3)2SO", "d6-DMSO", "TFA-d", or plain DMSO's, heads a column of an impurity table)

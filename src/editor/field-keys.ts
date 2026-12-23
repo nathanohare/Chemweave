@@ -106,12 +106,12 @@ export function watchFieldTyping(root: Document = document): void {
     if (s) { s.typed = true; s.undone = (e as InputEvent).inputType === 'historyUndo' && heldBy(e.target) === s.was; }
   }, true);
   // (a box's value taken with the keys still in it: Enter; in a Find box that only looks for it)
-  root.addEventListener('change', (e) => { if (isTypingField(e.target) && !e.target.closest('.doc-find')) settleField(e.target); }, true);
+  root.addEventListener('change', (e) => { if (isTypingField(e.target) && !e.target.closest('.doc-find, .sd-find')) settleField(e.target); }, true);
 }
 
 /** What the Undo and Redo keys' handler needs from the app. */
 export interface HistoryKeyHooks {
-  /** Is something in front whose own keys don't undo (an SI project, Slide Sorter, a Notes Page view)? */
+  /** Is something in front whose own keys don't undo (an SI project, Slide Sorter, a Notes Page view), and the key for it, not for a window over it? */
   active(e: KeyboardEvent): boolean;
   /** Does the text box the keys are in answer the key itself? (Not given: always.) */
   fieldKeeps?(el: HTMLElement, redo: boolean): boolean;
