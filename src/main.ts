@@ -2968,7 +2968,7 @@ async function insertActionButton(): Promise<void> {
   if (!d) { flash('Action buttons work in the slide show: use them in a presentation.'); return; }
   finishTyping();
   const i = d.index;
-  const slides = d.slides.map((s, k) => ({ link: `#slide=${s.id}`, label: `Slide ${k + 1}${slideTitle(d, k) ? `: ${slideTitle(d, k)}` : ''}` }));
+  const slides = d.slides.map((s, k) => ({ link: `#slide=${s.id}`, label: `Slide ${k + firstSlideNumber(d.settings)}${slideTitle(d, k) ? `: ${slideTitle(d, k)}` : ''}` }));
   const regions = (d.slides[i].canvas?.keys ?? []).map((k, n) => ({ link: `#key=${k.id}`, label: k.title?.trim() || `View ${n + 1}` }));
   const { actionLook, actionSet, askActionButton } = await import('./ui/action-button-dialog');
   const got = await askActionButton(slides, regions);
@@ -2999,7 +2999,7 @@ async function actionSettings(): Promise<void> {
   const shapes = [...editor.sel.shapes].map((id) => doc.shapes.get(id)).filter((s): s is Shape => !!s && takesAction(s));
   if (!d || !shapes.length) { flash('Select an action button, a shape or a box on a slide first (Insert ▸ Shapes ▸ Action buttons).'); return; }
   const cur = shapes[0].link ?? '';
-  const slides = d.slides.map((s, i) => ({ value: `#slide=${s.id}`, label: `Slide ${i + 1}${slideTitle(d, i) ? `: ${slideTitle(d, i)}` : ''}` }));
+  const slides = d.slides.map((s, i) => ({ value: `#slide=${s.id}`, label: `Slide ${i + firstSlideNumber(d.settings)}${slideTitle(d, i) ? `: ${slideTitle(d, i)}` : ''}` }));
   const jumps = [...Object.entries(SHOW_JUMPS), ...Object.entries(SHOW_TOOLS)].map(([value, label]) => ({ value, label }));
   const regions = (d.slides[d.index].canvas?.keys ?? []).map((k, n) => ({ value: `#key=${k.id}`, label: `Zoom to ${k.title?.trim() || `view ${n + 1}`}` }));
   const kind = !cur ? 'none' : cur in SHOW_JUMPS || cur in SHOW_TOOLS || keyOfLink(cur) !== null || slideOfLink(cur) !== null ? 'place' : 'url';
@@ -3033,7 +3033,8 @@ function slideTitle(d: Deck, i: number): string {
 function slidePlaces(): { places: LinkPlace[]; title: string } | null {
   const d = deckNow();
   if (!d || ws.active.mode === 'design') return null;
-  const places: LinkPlace[] = d.slides.map((s, i) => ({ link: `#slide=${s.id}`, label: `${i + 1}. ${slideTitle(d, i) || `Slide ${i + 1}`}` }));
+  const first = firstSlideNumber(d.settings);
+  const places: LinkPlace[] = d.slides.map((s, i) => ({ link: `#slide=${s.id}`, label: `${i + first}. ${slideTitle(d, i) || `Slide ${i + first}`}` }));
   places.push({ link: '', label: 'In the slide show' }, ...Object.entries(SHOW_JUMPS).map(([link, label]) => ({ link, label, depth: 1 })));
   return { places, title: 'Slide in this deck' };
 }
@@ -3120,7 +3121,7 @@ setLinkHost({
     const id = slideOfLink(place);
     if (d && id !== null) {
       const i = d.slides.findIndex((s) => s.id === id);
-      return i < 0 ? null : `Slide ${i + 1}${slideTitle(d, i) ? `: ${slideTitle(d, i)}` : ''}`;
+      return i < 0 ? null : `Slide ${i + firstSlideNumber(d.settings)}${slideTitle(d, i) ? `: ${slideTitle(d, i)}` : ''}`;
     }
     if (place in SHOW_JUMPS) return SHOW_JUMPS[place];
     const cell = cellOfLink(place);
@@ -6581,7 +6582,7 @@ async function roundTrip(tab: Tab): Promise<RoundTripResult | string> {
       deck.slides.forEach((s, i) => {
         const r = back.slides[i];
         if (!r) return;
-        const where = `Slide ${i + 1}`;
+        const where = `Slide ${i + firstSlideNumber(deck.settings)}`;
         diffs.push(...rt.compareDrawings(deck.docOf(i), r.contents, where));
         diffs.push(...rt.compareTrees(rest(s), rest(r), where));
       });
@@ -11293,7 +11294,8 @@ async function customShowsCmd(): Promise<void> {
   const names = d.slides.map((s, i) => {
     const t = [...d.docOf(i).captions.values()].find((c) => c.ph === 'title');
     const words = t ? t.runs.map((r) => r.text).join('').replace(/\s+/g, ' ').trim() : '';
-    return { id: s.id, name: `${i + 1}. ${words || 'Slide ' + (i + 1)}${s.hidden ? ' (hidden)' : ''}` };
+    const no = i + firstSlideNumber(d.settings);
+    return { id: s.id, name: `${no}. ${words || 'Slide ' + no}${s.hidden ? ' (hidden)' : ''}` };
   });
   const got = await editCustomShows(d.settings.customShows ?? [], names);
   if (!got || deckNow() !== d) return;
@@ -20503,7 +20505,7 @@ function placedDrawings(tab: Tab): PlacedDrawing[] {
     if (!d) checkedDocs.set(c, (d = structureDoc(c, style)));
     return d;
   };
-  if (t.deck) t.deck.slides.forEach((_, i) => out.push({ where: t.mode === 'design' ? 'Design' : `Slide ${i + 1}`, doc: t.deck!.docOf(i) }));
+  if (t.deck) t.deck.slides.forEach((_, i) => out.push({ where: t.mode === 'design' ? 'Design' : `Slide ${i + firstSlideNumber(t.deck!.settings)}`, doc: t.deck!.docOf(i) }));
   else if (t.document) {
     let n = 0;
     for (const id of usedObjects(t.document.t)) {

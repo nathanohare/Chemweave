@@ -361,6 +361,8 @@ if (typeof window !== 'undefined') {
  * gives: each write the browser takes from then on ends the refusal. Set up at the first refusal or wait.
  */
 let watchedClipboard: object | null = null;
+/** Copies by other commands that the browser refused, counted while a later one still waited for its answer: taken back once that is refused too. */
+const refusedTurns = new Set<number>();
 /** copyDrawing is asking the clipboard to take the drawing itself (not a write by another command, while that one waits). */
 let ownWriting = false;
 /** Asks a browser's clipboard to take a drawing copied here. */
@@ -399,9 +401,15 @@ function watchLaterWrites(): void {
       const own = ownWriting;
       // (a drawing still waiting for its pictures isn't put over it)
       if (!own) copyTurn++;
+      const mine = copyTurn;
       // (called at once, as the browser wants it while the key press still counts; a throw or a plain value is taken as a promise's)
       return new Promise<unknown>((ok) => ok((f as (...b: unknown[]) => unknown).apply(c, a)))
-        .then((r) => { if (!own) { writeRefused = false; lastText = null; lastTableText = null; } return r; });
+        .then((r) => { if (!own) { writeRefused = false; lastText = null; lastTableText = null; } return r; }, (e) => {
+          // (refused, so the clipboard is as it was: a drawing still being made hasn't been copied over)
+          if (!own) refusedTurns.add(mine);
+          while (refusedTurns.delete(copyTurn)) copyTurn--;
+          throw e;
+        });
     };
     try { Object.defineProperty(c, k, { configurable: true, writable: true, value: later }); } catch { /* left as it is */ }
   }
