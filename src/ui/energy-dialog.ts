@@ -228,8 +228,10 @@ function setsEnd(pieces: string[], end: number): number {
 function rejoinExponents(cells: string[]): string[] {
   const pair = (i: number): boolean => cells[i + 1] !== undefined && /^[+\-−–]?[1-9]$/.test(cells[i]) && /^\d+[eE][+\-−–]?\d/.test(cells[i + 1]) && commaValue(`${cells[i]},${cells[i + 1]}`);
   const bare = (i: number): boolean => /^\d+[eE][+\-−–]?\d+$/.test(cells[i + 1]);
-  let all = energyNumber(cells[0]) === null;
-  for (let i = 0; all && i < cells.length; i++) if (pair(i)) i++; else if (energyNumber(cells[i]) !== null) all = false;
+  // (a line that starts with a number is energies alone, "1,5e-3,2,5e-3", or its first is a name, "1,5e-3,")
+  let all = true;
+  const named = energyNumber(cells[0]) === null;
+  for (let i = 0; all && i < cells.length; i++) if (pair(i)) i++; else if (!named || energyNumber(cells[i]) !== null) all = false;
   const out: string[] = [];
   for (let i = 0; i < cells.length; i++) {
     if (pair(i) && (all || !bare(i))) { out.push(`${cells[i]},${cells[i + 1]}`); i++; } else out.push(cells[i]);
@@ -357,7 +359,7 @@ export function splitPasteLine(ln: string): string[] {
   if (parts.length >= 2 && (joined.merged || parts.some((p) => energyNumber(p) !== null || noValueMark(p)))) {
     // (a name put back, then a decimal-comma energy with no space before it: "1,2-diol,1,5e-3 a.u.")
     const n = parts.length;
-    if (joined.merged && n >= 3 && commaValue(parts[n - 2] + ',' + parts[n - 1])) return [...parts.slice(0, n - 2), parts[n - 2] + ',' + parts[n - 1]];
+    if (joined.merged && n >= 3 && commaValue(parts[n - 2] + ',' + parts[n - 1])) return [...rejoinExponents(parts.slice(0, n - 2)), parts[n - 2] + ',' + parts[n - 1]];
     return rejoinExponents(parts);
   }
   return [clean];
