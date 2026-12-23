@@ -112,13 +112,10 @@ export function mergeTables(base: Json, mine: Json, theirs: Json): Merged {
   if (!own || !its) {
     // (the same was done here and there)
     if (isSame(saidIn(mine), saidIn(theirs))) return { table: t, replaced: isSame(M.map((r) => r.map(partsOf)), T.map((r) => r.map(partsOf))) ? [] : ['formatting'], isBoth: false };
-    const asIs = (x: Json): unknown => [saidIn(x), rowsOf(x).map((r) => r.map(partsOf)), x.columns, x.widths];
-    if (!isSame(asIs(mine), asIs(base))) return bothOf(mine, theirs);
-    // (only how many rows are headings was changed here)
-    for (const k of GRID_KEYS) if (k !== 'header_rows') { delete t[k]; if (Object.hasOwn(theirs, k)) t[k] = cloneJson(theirs[k] as Json); }
-    copyFloats(theirs, t);
-    if (!isSame(mine.header_rows, base.header_rows)) { if (Object.hasOwn(mine, 'header_rows')) t.header_rows = mine.header_rows; else delete t.header_rows; }
-    else if (Object.hasOwn(theirs, 'header_rows')) t.header_rows = theirs.header_rows; else delete t.header_rows;
+    const cells = (x: Json): unknown => [saidIn(x), rowsOf(x).map((r) => r.map(partsOf))], isMade = (k: string): boolean => !isSame(mine[k], base[k]);
+    if (!isSame(cells(mine), cells(base)) || (colCount(theirs) !== colCount(base) && (isMade('columns') || isMade('widths')))) return bothOf(mine, theirs);
+    // (no cell was touched here, only how its columns look or how many rows are headings)
+    for (const k of GRID_KEYS) if (k === IDS_KEY || !isMade(k)) { delete t[k]; if (Object.hasOwn(theirs, k)) t[k] = cloneJson(theirs[k] as Json); if (isFloat(theirs, k)) markFloat(t, k); }
     if (!tableIds(t)) { delete t[IDS_KEY]; tableIds(t); }
     return { table: t, replaced, isBoth: false };
   }
