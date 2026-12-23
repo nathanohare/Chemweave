@@ -1223,7 +1223,8 @@ export function needsHydrogen(doc: Doc, c: number, h: number): boolean {
  * of the centre's groups isn't among them, or its bond is in `leftOut`.
  */
 export function hydrogensReadBy(doc: Doc, atoms: ReadonlySet<number>, leftOut?: ReadonlySet<number>): number[] {
-  const out: number[] = [];
+  // (once each: a hydride between two metals is on both)
+  const out = new Set<number>();
   for (const c of atoms) {
     const adj = doc.adj.get(c) ?? [];
     let hs: number[] | null = [];
@@ -1238,9 +1239,9 @@ export function hydrogensReadBy(doc: Doc, atoms: ReadonlySet<number>, leftOut?: 
     if (!hs?.length) continue;
     // (an H and a D are two of its groups: with neither copied, both say what it is)
     const needed = hs.length === 1 ? needsHydrogen(doc, c, hs[0]) : centreRank(doc, c) === 2 && adj.some((bid) => wedgeFrom(doc, doc.bonds.get(bid)!, c) !== 0);
-    if (needed) for (const h of hs) out.push(h);
+    if (needed) for (const h of hs) out.add(h);
   }
-  return out;
+  return [...out];
 }
 
 /** A copy of the structures these atoms are in, with a layout applied. */

@@ -2239,7 +2239,8 @@ function metalAnions(items: Item[], ext: number): Item[] | null {
     if (acid || sulfonate) { out.push({ group: (acid ?? sulfonate)!, count: 1, charge: '' }); i += run.length - 1; continue; }
     const name = run.map(itemText).join('');
     // (not HSO4, whose H is the anion's, but the OH of FeOHSO4; an SO3 not after an organic group, whose sulfonate it is)
-    if (run.length === 2 && run.every((x) => plainItem(x)) && OXYANION_BONDS[name] && OXYANION_LIGANDS[name]
+    // (nor one at the end of a chain on the metal, the CH2 of Cu(CH2)3SO3: a sulfonic acid)
+    if (run.length === 2 && run.every((x) => plainItem(x)) && OXYANION_BONDS[name] && OXYANION_LIGANDS[name] && !isLinker(before)
       && (i === 1 || !isH(before) || isHydroxide(items[i - 2], before))
       && (name !== 'SO3' || i === 1 || isH(before) || (!isBond(before) && 'group' in before) || /^(?:O|F|Cl|Br|I)\d?$/.test(itemText(before)) && items.slice(1, i).every((x) => itemText(x) !== 'C'))) {
       out.push({ group: run, count: 1, charge: '' });
@@ -2293,6 +2294,13 @@ function sulfonateAnion(items: Item[]): Item[] | null {
     return on && made(z, y, on);
   }
   return null;
+}
+
+/** Whether an item is a group in brackets with a bond free at each end, a link of a chain: (CH2)3, (C6H4), (OCH2CH2), not a ligand's (PPh3), (OH). */
+function isLinker(it: Item | undefined): boolean {
+  if (!it || isBond(it) || !('group' in it) || it.charge) return false;
+  const text = it.group.map(itemText).join('');
+  return /^(?:C[HF]2|CMe2|CHMe|CHPh|C6[HF]4)$/.test(text) || linkRead(text) !== null;
 }
 
 /** Whether two items in a row are the OH of a hydroxide. */

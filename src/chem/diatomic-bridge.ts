@@ -50,18 +50,20 @@ export const DIAZOALKANE: MiniGraph = { atoms: [{ z: 7, charge: -1, aromatic: fa
 /**
  * N2 with a single (or dative) bond to a metal and a double bond to a carbon, M–N2=CH2: a diazoalkane
  * bonded by its end N, read as the neutral ligand CH2=N⁺=N⁻ giving the metal a lone pair. Every
- * charge form of it has the same formula (diazomethane is CH2N2), with no hydrogen on a nitrogen.
+ * charge form of it has the same formula (diazomethane is CH2N2), with no hydrogen on a nitrogen. So with a double bond to
+ * an O or N: dinitrogen monoxide, O=N⁺=N⁻, and an azide R–N=N⁺=N⁻. A dative bond drawn from the metal, or an ionic one, says the same.
  */
 function diazoalkane(doc: Doc, a: Atom | undefined): DiatomicBridge | null {
   if (!a?.label || a.group || a.charge || a.radical || a.label.trim() !== 'N2' || NICKNAMES.N2) return null;
   const bonds = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!);
   if (bonds.length !== 2) return null;
-  const metal = bonds.find((b) => b.order === 1 && otherIsMetal(doc, b, a.id) && (!outsideValence(b) || (b.display === 'dative' && b.a1 === a.id)));
+  const metal = bonds.find((b) => b.order === 1 && otherIsMetal(doc, b, a.id) && (!outsideValence(b) || b.display === 'dative' || b.display === 'ionic'));
   const carbon = bonds.find((b) => b.order === 2 && !outsideValence(b) && !otherIsMetal(doc, b, a.id));
   if (!metal || !carbon) return null;
   const c = doc.atoms.get(carbon.a1 === a.id ? carbon.a2 : carbon.a1)!;
   // (a label by what it reads as, not by the element kept with it, which a file may give as carbon: PPh3)
-  if (c.multi || (c.label ? atomLabelGraph(c, 2)?.atoms[0]?.z : c.z) !== 6) return null;
+  const z = c.label ? atomLabelGraph(c, 2)?.atoms[0]?.z : c.z;
+  if (c.multi || (z !== 6 && z !== 7 && z !== 8)) return null;
   return { graph: { atoms: DIAZOALKANE.atoms.map((x) => ({ ...x })), bonds: DIAZOALKANE.bonds.map((b) => ({ ...b })) }, second: carbon.id, gives: metal.id };
 }
 

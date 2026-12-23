@@ -495,6 +495,25 @@ export function acidSite(atoms: readonly { z: number; charge?: number }[], bonds
 }
 
 /**
+ * The atoms of a ligand that take a negative charge of `n` (two or more), one each, or null when there are too few: those
+ * a hydrogen, or a bond to the metal in its place, can leave by their bonds in the ligand alone (`bonds`), the most acidic
+ * O, S or Se first (acidSite), then N: salen's, BINOL's and oxalate's O, a porphyrin's N. `free`: whether the atom may take one.
+ * Shared by the molfile writer and Expand Label.
+ */
+export function negativeChargeSites(atoms: readonly { z: number; charge?: number }[], bonds: readonly GroupBond[], n: number, free: (i: number) => boolean = () => true): number[] | null {
+  const out: number[] = [], now = atoms.map((x) => ({ z: x.z, charge: x.charge }));
+  const open = atoms.flatMap((x, i) => (!x.charge && free(i) && (lowestValence(x.z) ?? 0) - Math.ceil(bonds.reduce((t, b) => t + (b.a === i || b.b === i ? b.order : 0), 0) - 1e-6) >= 1 ? [i] : []));
+  while (out.length < n) {
+    const left = open.filter((i) => !out.includes(i)), acids = left.filter((i) => [8, 16, 34].includes(atoms[i].z));
+    const k = acidSite(now, bonds, acids.length ? acids : left.filter((i) => atoms[i].z === 7));
+    if (k < 0) return null;
+    now[k].charge = -1;
+    out.push(k);
+  }
+  return out;
+}
+
+/**
  * The boron or aluminum of a group that has four bonds with no charge (BF3 or CH2BH3 on a carbon), so
  * takes the group's −, or -1. `used` is each atom's bond total without its written hydrogens (`hCount`).
  */

@@ -12,6 +12,7 @@ import { plainText } from '../richtext';
 import { drawnOutMolfile } from './molfile';
 import { repeatGroups } from './polymer';
 import { flagOwners } from './chiral-flag';
+import { SMALL_FORMULAS } from './small-formulas';
 import { ionCharge } from './species';
 
 /** How compound IDs count: 1, 2, 3; 1a, 1b, 1c; a, b, c; A, B, C; i, ii, iii; I, II, III. */
@@ -519,9 +520,9 @@ export function wholeKey(doc: Doc, keys: ReadonlyMap<number, string>, atoms: Ite
   return parts.length ? joinKeys(parts) : undefined;
 }
 
-/** The number in a compound label (2 in "2", "2a" or "(±)-2"), if it has one. */
+/** The number in a compound label (2 in "2", "2a" or "(±)-2"), if it has one; a formula under a structure, CF4 or CO2, has none. */
 export function labelNumber(text: string): number | null {
-  const m = /(\d+)[a-z]?\s*$/.exec(text.trim());
+  const m = SMALL_FORMULAS.has(text.trim()) ? null : /(\d+)[a-z]?\s*$/.exec(text.trim());
   // (a number past ID_START_MOST is no compound number: counting on from 10⁴⁰ or 310 digits
   // (Infinity) can't give a new ID, and Number Compounds and Add ID Label would never stop looking)
   const n = m ? Number(m[1]) : NaN;

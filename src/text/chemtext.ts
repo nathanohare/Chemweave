@@ -6,6 +6,7 @@ import { trimEndWhere } from './space-runs';
 import { ALKYL_MARKS, MARKS, PIN_MARK, markFormulaLetters } from './formula-marks';
 import { guardedAt, notAfter, guarded } from '../regex-behind';
 import { AFTER_NUCLEUS, NUCLEUS } from './nucleus';
+import { dimerUnit } from '../chem/dimer-unit';
 import { formulaUnits } from '../chem/r-numbers';
 import { chargeDigitEdits, chargeNote } from './charge-digits';
 import { descriptorLetters } from '../chem/stereo-descriptors';
@@ -205,6 +206,8 @@ function chargeAfter(text: string, m: Found, look: (i: number) => CharLook): Set
     if (raised.size) raised.add(m.end);
     return raised;
   }
+  // (the 2 of a metal dimer before a dash, [Rh(cod)Cl]2- (R)-BINAP, is a count: as over an arrow, arrow-text.ts)
+  if (sign !== '+' && /\]\d{1,2}$/.test(m.text) && own(m.end) !== 'sup' && dimerUnit(m.text.slice(m.text.lastIndexOf('[')))) return new Set();
   return new Set(edits.map((e) => e.start + m.start));
 }
 

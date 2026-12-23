@@ -8,7 +8,7 @@ import { attachCode } from './attach-codes';
 import { Doc, isOxideBond, oxideStart, isMetalAtom, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, PARTIAL, radicalElectrons, usedStereoGroups, type Atom, type Bond, type EnhancedStereo, type Shape } from '../model';
 import { metalCarbonyl } from './hapto';
 import { haptoKekule, lineLigands } from './hapto-kekule';
-import { GROUP_13, SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, statedH, isMetal, maxValence, negativeChargeSite, tablePosition, valenceOfBonds } from './elements';
+import { GROUP_13, SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, statedH, isMetal, maxValence, negativeChargeSite, negativeChargeSites, tablePosition, valenceOfBonds } from './elements';
 import { laterJoinValence, chargedMetal, metalEnds } from './later-joins';
 import { drawnCisRing } from './stereo-ring';
 import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, chargedDiatomic, isCarbonylLabel, isGenericLabel, kekulize, readingBonds, unreadIon, labelGraph, labelJoinAt, laterAtom, readAsWritten, MiniGraph } from './labels';
@@ -698,10 +698,17 @@ export function repeatsToWrite(doc: Doc, ids: Iterable<number>, x: RepeatExpansi
   return out;
 }
 
-/** These atoms, with the hydrogens their stereocentres are read by where those were left out (hydrogensReadBy). */
-function withHydrogensReadBy(doc: Doc, atomIds: Iterable<number>): number[] {
-  const ids = [...atomIds];
-  return [...ids, ...hydrogensReadBy(doc, new Set(ids))];
+/**
+ * These atoms, with the hydrogens their stereocentres are read by where those were left out (hydrogensReadBy), and those left
+ * out of a repeat group whose other atoms are all there: the H of CH3-[CHF]3-CH3, without which the group would go unwritten.
+ */
+function withHydrogensLeftOut(doc: Doc, atomIds: Iterable<number>, groups: readonly RepeatGroup[]): number[] {
+  const ids = [...atomIds], out = new Set([...ids, ...hydrogensReadBy(doc, new Set(ids))]), given = new Set(ids);
+  for (const g of groups) {
+    const left = g.inner.filter((id) => !out.has(id));
+    if (left.length && left.every((id) => { const a = doc.atoms.get(id)!; return a.z === 1 && !a.label && !a.isotope && !a.charge && !a.multi && doc.degree(id) === 1 && doc.neighbors(id).every((n) => given.has(n.id)); })) for (const id of left) out.add(id);
+  }
+  return [...out];
 }
 
 /**
@@ -717,7 +724,7 @@ function withHydrogensReadBy(doc: Doc, atomIds: Iterable<number>): number[] {
 export function savedMolfile(doc: Doc, ids: number[], name: string, o: Pick<MolfileOptions, 'species' | 'maps' | 'v3000' | 'keepOrder' | 'groupsAcross'> = {}): MolExport {
   const groups = ids.length ? repeatGroups(doc) : [];
   // (before its repeat groups are looked at: one with a hydrogen left out isn't whole)
-  if (groups.length) ids = withHydrogensReadBy(doc, ids);
+  if (groups.length) ids = withHydrogensLeftOut(doc, ids, groups);
   const x = groups.length ? expandNumbered(doc, ids, groups, undefined, o.species) : null;
   const dropped: RepeatGroup[] = [];
   const reps = groups.length ? repeatsToWrite(doc, ids, x, dropped, groups) : [];
@@ -755,7 +762,7 @@ export function smilesMolfile(doc: Doc, atomIds: Iterable<number>, species?: Mol
  */
 export function drawnOutMolfile(doc: Doc, atomIds: Iterable<number>, opts: MolfileOptions = {}, groups: readonly RepeatGroup[] = repeatGroups(doc)): MolExport {
   if (!groups.length) return toMolfile(doc, atomIds, '', opts);
-  const ids = withHydrogensReadBy(doc, atomIds);
+  const ids = withHydrogensLeftOut(doc, atomIds, groups);
   const x = expandNumbered(doc, ids, groups, undefined, opts.species);
   const mine = new Set(ids);
   const left = (x ? x.left : groups.filter((g) => g.inner.some((id) => mine.has(id)))).some((g) => g.count !== null && g.count !== 1);
@@ -1438,6 +1445,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // SO3 − the sulfonate's; review F1d-R02)
     const q = inGraph ? 0 : a.charge + (charged.get(id) ?? 0);
     let qAt = 0;
+    // (a ligand's charge of two or more, salen's 2−: one on each of the atoms Expand Label puts it on)
+    let shared: number[] | null = null;
     // (a label written ligand first and bonded by a later atom, ClPtCH2: the metal's charge, not the Cl's)
     const metalAt = q && labelAt.has(id) ? chargedMetal(a.label!, g, new Set((doc.adj.get(id) ?? []).map((bid) => endOf(id, doc.bonds.get(bid)!) - base))) : undefined;
     if (metalAt !== undefined) qAt = metalAt;
@@ -1455,7 +1464,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       for (const [k, orders] of met) used[k] += valenceOfBonds(orders);
       // (B of B(OH)3 − takes it with its four bonds, as a borate is drawn; review F1e-R02)
       qAt = labelChargeOnRing(doc, a) ? 0 : negativeChargeSite(g.atoms, used, 0, q, undefined, g.bonds);
+      if (q < -1 && qAt >= 0 && NICKNAMES[a.label!] && !g.atoms.some((x) => isMetal(x.z))) shared = negativeChargeSites(g.atoms, g.bonds, -q, (k) => !g.atoms[k].dummy);
     }
+    const given = (k: number): number => (shared ? (shared.includes(k) ? -1 : 0) : k === qAt ? q : 0);
     // A bonded label that is its element with the hydrogens it shows (N, NH on a methyl) means that
     // atom with those hydrogens, whatever the valence rule gives (maintainer, 2026-11-23): its valence is
     // written (V2000 vvv, V3000 VAL=; BIOVIA CTfile Formats), so the engine and every reader take
@@ -1513,13 +1524,13 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
         if (ga.hCount === undefined || ga.dummy) return;
         if (!hasImplicitH(ga.z) || ga.z === 50) {
           // (hydrogens written on an element the engine counts otherwise, the SnH2 or PbH2 of a label: kept by its valence)
-          const v = statedValence(ga, used[k] - coordAt[k], ga.charge + (k === qAt ? q : 0));
+          const v = statedValence(ga, used[k] - coordAt[k], ga.charge + given(k));
           if (v !== undefined) { fixed.set(k, { val: v, rad: 0 }); return; }
           if (!hasImplicitH(ga.z)) return;
         }
         // (and the Ge of GeCl2, the C of a carbene written in a metal's label, Pd(IMes)Cl2, its pair given to the metal)
         if (!abbreviation && !(DIVALENT.has(ga.z) && ga.hCount === 0 && !ga.charge && used[k] - coordAt[k] === 2)) return;
-        const v = used[k] - coordAt[k], missing = implicitHydrogens(ga.z, v, ga.charge + (k === qAt ? q : 0)) - ga.hCount;
+        const v = used[k] - coordAt[k], missing = implicitHydrogens(ga.z, v, ga.charge + given(k)) - ga.hCount;
         if (missing > 0) fixed.set(k, { val: Math.round(v) + ga.hCount, rad: files ? 0 : missing === 1 ? 2 : missing === 2 ? 1 : 0 });
       });
     }
@@ -1539,7 +1550,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const sym = ga.dummy ? generic : SYMBOLS[ga.z] || generic;
       // (named by the group it stands for, R1 of OR1 or R1, so the same group matches in any label)
       if (sym === generic) genericAt.push([atoms.length, ga.generic ?? (g.atoms.length === 1 ? a.label!.trim() : `${a.label}/${k}`)]);
-      atoms.push({ sym, x: laid ? laid[k].x : x + r * Math.cos(ang), y: laid ? laid[k].y : y + r * Math.sin(ang), charge: ga.charge + (k === qAt ? q : 0) + (laterPlus.get(k) ?? 0), iso: k === isoAt && ownIso ? ownIso : ga.iso ?? 0, ...(k === 0 && ownRad ? { rad: ownRad } : ga.rad ? { rad: ga.rad } : {}), ...(k === 0 && opts.maps && a.mapNo ? { map: a.mapNo } : {}), ...(k === 0 && val !== undefined ? { val } : {}), ...(k === 0 && (files || opts.enhanced) && a.enhStereo ? { enh: a.enhStereo } : {}), ...(k > 0 ? { on: id, ...(marked ? { own: id } : {}) } : {}) });
+      atoms.push({ sym, x: laid ? laid[k].x : x + r * Math.cos(ang), y: laid ? laid[k].y : y + r * Math.sin(ang), charge: ga.charge + given(k) + (laterPlus.get(k) ?? 0), iso: k === isoAt && ownIso ? ownIso : ga.iso ?? 0, ...(k === 0 && ownRad ? { rad: ownRad } : ga.rad ? { rad: ga.rad } : {}), ...(k === 0 && opts.maps && a.mapNo ? { map: a.mapNo } : {}), ...(k === 0 && val !== undefined ? { val } : {}), ...(k === 0 && (files || opts.enhanced) && a.enhStereo ? { enh: a.enhStereo } : {}), ...(k > 0 ? { on: id, ...(marked ? { own: id } : {}) } : {}) });
       const fx = fixed.get(k);
       if (fx && atoms[atoms.length - 1].val === undefined) atoms[atoms.length - 1] = { ...atoms[atoms.length - 1], val: fx.val, ...(fx.rad && !atoms[atoms.length - 1].rad ? { rad: fx.rad } : {}) };
       map.push(k === 0 ? id : -1);
