@@ -64,7 +64,7 @@ import { dataUrlBytes, bytesDataUrl, seenObjectId, type SheetObject } from '../s
 import type { CellNote } from '../sheet/notes';
 import { keepPivot, needsFile, keepFile, writeKeptPivot, reportCut, pivotLostNote, type PivotFormats } from './xlsx-pivot-kept';
 import { linkedName, dataTableXml, readDataTable, pivotParts, readPivot, samePivot, pivotCacheItems, PIVOT_CT, PIVOT_REL } from './xlsx-pivot';
-import { type DataTable, seenDataTableId, newDataTableId } from '../sheet/what-if';
+import { type DataTable, MAX_DATA_TABLE_CELLS, dataTableTooBig, seenDataTableId, newDataTableId } from '../sheet/what-if';
 import { nameTarget } from '../sheet/names';
 import { sourceRange } from '../sheet/pivot-sheet';
 import { type PivotTable, type KeptPivot, type KeptPivotCache, filePivot, seenPivotId, newPivotId } from '../sheet/pivot';
@@ -1231,7 +1231,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const standWrote: [number, Wrote][] | null = standIn ? [] : null;
     if (standWrote) ms.standIn = standWrote;
     if (standIn?.sheet.charts.length) ms.tileCharts = standIn.sheet.charts.map(({ file: _file, ...c }) => c);
-    if (s.dataTables.length) ms.dataTables = s.dataTables;
+    // (the results kept of one too big to work out are in its cells)
+    if (s.dataTables.length) ms.dataTables = s.dataTables.map(({ kept: _kept, ...t }) => t);
     // (and a PivotTable's own parts)
     if (s.pivots.length && !own.dashboard) ms.pivots = s.pivots.map(({ file: _file, ...p }) => p);
     // a data table's TABLE() formula sits on its first result cell
@@ -1299,7 +1300,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     };
 
     // every cell in use: typed, formatted, or worked out by a property column
-    const keys = new Set<number>([...s.cells.keys(), ...s.values.keys(), ...headerName.keys()]);
+    // (a data table's first cell always: its formula is written there, also where it shows nothing)
+    const keys = new Set<number>([...s.cells.keys(), ...s.values.keys(), ...headerName.keys(), ...dataTableAt.keys()]);
     // (and the other cells of an array formula's block that holds no array here, with the
     // file's values kept for them)
     for (const k of s.cells.keys()) {
@@ -2914,6 +2916,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         }
       };
       const dataTables: DataTable[] = [];
+      const bigTables: { R: Range; values: Map<number, Value> }[] = [];
       const blanks = new BlankBlocks();
       let rowNo = -1;
       let maxCol = -1;
@@ -3004,8 +3007,15 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
             if (!list) pointers.set(s, (list = new Map()));
             if (richValues && Number(vm) >= 1 && Number(vm) <= richValues.metadata.blocks.length) list.set(keyOf(r, col), Number(vm));
           }
-          // a data table: its results are worked out again here (its formula is on the first of them)
+          // a data table: its results are worked out again here (its formula is on the first of them), unless there are too
+          // many, which are kept as the file has them
           const dt = f ? readDataTable(f) : null;
+          if (dt && dataTableTooBig(dt)) {
+            const values = new Map<number, Value>();
+            dt.kept = { h: dt.ref.r2 - dt.ref.r1 + 1, w: dt.ref.c2 - dt.ref.c1 + 1, values };
+            bigTables.push({ R: dt.ref, values });
+          }
+          for (const { R, values } of bigTables) if (inRange(R, r, col) && value !== null) values.set(keyOf(r - R.r1, col - R.c1), t === 'e' ? new CellError(String(value)) : cachedValue());
           if (dt) {
             dataTables.push(dt);
             addArray({ R: dt.ref, r: -1, c: -1 });
@@ -3311,6 +3321,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         if (free.length < s.merges.length) { s.setMerges(free); notKept.add('merged cells in tables (Excel allows none there)'); }
       }
       // data tables and PivotTables: our own copy where it says the same as Excel's
+      for (const { R, values } of bigTables) warnings.push(`The data table in ${s.name}!${rangeName(R)} has more than ${MAX_DATA_TABLE_CELLS.toLocaleString('en-US')} results, too many to calculate here: ${values.size ? 'it keeps the results saved in the file, which don\'t change with its input cells until Excel calculates them.' : 'its cells are empty until Excel calculates them, because the file has no results for them.'}`);
       if (dataTables.length) {
         const saved = new Map<string, DataTable>();
         for (const t of ms?.dataTables ?? []) {

@@ -92,8 +92,11 @@ const plainMeasure: Measure = documentMeasure((text, size, family, style) => ari
 /** The cells in use on a workbook's active sheet (up to 40 rows and 15 columns), drawn as Excel shows them, with the gridlines unless they are turned off. */
 export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): ObjectPicture | null {
   const s = book.sheets[book.active] ?? book.sheets[0];
-  const used = s?.usedRange();
-  if (!s || !used) return null;
+  if (!s) return null;
+  // (as far as the cells in use, and the sparklines, which can stand in empty cells beside or below them)
+  const used = { ...(s.usedRange() ?? { r2: -1, c2: -1 }) };
+  for (const g of s.sparklines) for (const it of g.items) if (it.row < MAX_ROWS && it.col < MAX_COLS) { used.r2 = Math.max(used.r2, it.row); used.c2 = Math.max(used.c2, it.col); }
+  if (used.r2 < 0 || used.c2 < 0) return null;
   const rows = Math.min(used.r2, MAX_ROWS - 1) + 1, cols = Math.min(used.c2, MAX_COLS - 1) + 1;
   const xs = [0], ys = [0];
   for (let c = 0; c < cols; c++) xs.push(xs[c] + (s.hiddenCols.has(c) ? 0 : s.colWidths.get(c) ?? COL_PX));

@@ -151,3 +151,14 @@ describe('Defined names left out of an .xls file', () => {
     expect(warnings.join(' ')).toContain('2 formulas could not be read');
   });
 });
+
+it('SUMIF takes the range to add up from the cell an @ picks', () => {
+  // (row 1 picks B1; B1:B3 holds 10, 20 and 30)
+  expect(answers(['=SUMIF(A1:A3,">0",@B1:B1)'])).toEqual([60]);
+  expect(answers(['=SUMIF(A1:A3,">0",@B1:B3)'])).toEqual([60]);
+  expect(answers(['=AVERAGEIF(A1:A3,">1",@B1:B1)'])).toEqual([25]);
+});
+
+it('a part with a wrong number of arguments gives its error through LET', () => {
+  expect(answers(['=ROWS(LET(x,INDEX(B1,1,1,2),x))', '=COUNTBLANK(LET(x,INDEX(B1,1,1,2),x))', '=COLUMNS(LET(x,INDEX(B1,1,1,2),x))'])).toEqual(['#VALUE!', '#VALUE!', '#VALUE!']);
+});

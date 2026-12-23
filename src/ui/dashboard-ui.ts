@@ -4,7 +4,7 @@
 import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import type { SheetCharts } from './sheet-chart-ui';
-import { cardWidth, shownSize, textSize, tileGap } from '../sheet/tile-sizes';
+import { cardWidth, shownSize, textSize, tileGap, tileRow } from '../sheet/tile-sizes';
 import { ask, Field } from './ask';
 import { addInfo, withInfo } from './info-tip';
 import { refText, readRef, nameIsRef, CHART_NAMES, ChartKind, hasLevels, isXY, mapChartRefs, type Chart } from '../sheet/chart';
@@ -380,7 +380,7 @@ export class DashboardUi {
         const n = Math.max(2, Math.min(24, Math.round(v)));
         this.set({ ...d, cols: n, tiles: d.tiles.map((x) => ({ ...x, w: Math.min(x.w, n), x: Math.min(x.x, Math.max(0, n - x.w)) })) }, 'Dashboard Columns');
       })));
-      out.push(row('Row height', numberBox(d.rowH, (v) => v && this.set({ ...d, rowH: Math.max(20, v) }, 'Dashboard Row Height'), '', 'px')));
+      out.push(row('Row height', numberBox(tileRow(d.rowH), (v) => v && this.set({ ...d, rowH: Math.max(20, tileRow(v)) }, 'Dashboard Row Height'), '', 'px')));
       out.push(row('Gap', numberBox(tileGap(d.gap), (v) => v !== undefined && this.set({ ...d, gap: tileGap(v) }, 'Dashboard Gap'), '', 'px')));
       out.push(row('Background', colour(d.background ?? '#f3f4f6', (v) => this.set({ ...d, background: v }, 'Dashboard Background')), d.background ? button('Default', () => this.set({ ...d, background: undefined }, 'Dashboard Background')) : null));
       out.push(head('Add a tile'));

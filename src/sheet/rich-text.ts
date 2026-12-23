@@ -177,13 +177,17 @@ export function spliceLooks(before: string, after: string, looks: RunLook[], typ
  */
 export function toggleLooks(looks: RunLook[], start: number, end: number, key: ToggleLook, base = false): RunLook[] {
   const on = !looks.slice(start, end).every((l) => l[key] ?? base);
-  return looks.map((l, i) => (i >= start && i < end ? cleanLook({ ...l, [key]: on === base ? undefined : on }) : l));
+  return looks.map((l, i) => (i >= start && i < end ? lookToggled(l, key, on, base) : l));
 }
+
+/** A look with one of them on or off (`base`: the cell's own); an underline taken off takes its kind (double) with it. */
+const lookToggled = (l: RunLook, key: ToggleLook, on: boolean, base: boolean): RunLook =>
+  cleanLook({ ...l, [key]: on === base ? undefined : on, ...(key === 'underline' && !on ? { ukind: undefined } : {}) });
 
 /** The look Bold, Italic… give what is typed next, when pressed with nothing selected. */
 export function toggledLook(look: RunLook, key: ToggleLook, base = false): RunLook {
   const on = !(look[key] ?? base);
-  return cleanLook({ ...look, [key]: on === base ? undefined : on });
+  return lookToggled(look, key, on, base);
 }
 
 /** The runs written over a cell's typed text (without its leading apostrophe), from the typing box's looks. */
