@@ -951,8 +951,10 @@ class DocxReader {
     if (!path) return null;
     // (one whose text or looks the document needs, named but not in the file, is as lost as a damaged one)
     if (NEEDED.includes(note) && !this.pkg.has(path)) this.warn(note);
-    try { return this.pkg.xml(path); } catch { this.pkg.drop(path); this.warn(note); return null; }
+    try { return this.pkg.xml(path); } catch { this.pkg.drop(path); this.damaged.add(path); this.warn(note); return null; }
   }
+  /** The parts found damaged, which the package has no more. */
+  private readonly damaged = new Set<string>();
 
   private readTheme(): void {
     const th = this.optionalXml(this.pkg.relOfType(this.main, DOCX_REL.theme), 'damagedTheme');
@@ -5536,7 +5538,7 @@ class DocxReader {
       const key = `${kind} ${type}`;
       if (refEl(kind, type)) {
         const path = this.relTarget(rAttr(refEl(kind, type), 'id'));
-        if (!path || !this.pkg.has(path)) this.warn('missingHeaders');
+        if (!path || (!this.pkg.has(path) && !this.damaged.has(path))) this.warn('missingHeaders');
         if (path) this.hfFrom.set(key, { path, part: this.hfPart(path) });
         else this.hfFrom.delete(key);
       }

@@ -169,8 +169,8 @@ export function askEquation(opts: { tex: string; display?: boolean; font: string
     });
     ta.addEventListener('input', draw);
     // Enter puts it in (Shift+Enter for a new line in the box)
-    // (not an Enter that accepts an input method's word)
-    ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !inputMethodKey(e)) { e.preventDefault(); form.requestSubmit(); } });
+    // (not an Enter that accepts an input method's word, and an empty box has nothing to put in: the window stays open)
+    ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !inputMethodKey(e)) { e.preventDefault(); if (ta.value.trim()) form.requestSubmit(); } });
 
     let finished = false;
     const done = (v: EquationChoice | null) => {

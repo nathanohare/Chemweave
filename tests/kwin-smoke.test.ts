@@ -110,12 +110,12 @@ describe.skipIf(process.platform === 'win32')('when CI runs it (.github/workflow
   const wf = readFileSync('.github/workflows/linux-desktop.yml', 'utf8');
   // the step's own script, run by bash as on the runner, with a git that names the changed file
   const step = /name: See whether this pull request needs the Linux app[^]*?run: \|\n([^]*?)\n {6}- /.exec(wf)![1].replace(/^ {10}/gm, '');
-  const runs = (event: string, base: string, file: string) => {
+  const runs = (event: string, base: string, file: string, batch = '') => {
     const dir = mkdtempSync(join(tmpdir(), 'kwin-plan-'));
     try {
       const out = join(dir, 'out');
       writeFileSync(out, '');
-      const r = spawnSync('bash', ['-e', '-c', `git() { echo "$CHANGED"; }\n${step}`], { cwd: dir, encoding: 'utf8', env: { ...process.env, CHANGED: file, GITHUB_EVENT_NAME: event, BASE: base, GITHUB_OUTPUT: out } });
+      const r = spawnSync('bash', ['-e', '-c', `git() { echo "$CHANGED"; }\n${step}`], { cwd: dir, encoding: 'utf8', env: { ...process.env, CHANGED: file, GITHUB_EVENT_NAME: event, BASE: base, BATCH: batch, GITHUB_OUTPUT: out } });
       expect(r.status, r.stderr).toBe(0);
       return readFileSync(out, 'utf8').includes('run=true');
     } finally {
@@ -131,9 +131,11 @@ describe.skipIf(process.platform === 'win32')('when CI runs it (.github/workflow
   it('runs on every pull request into main, after a merge into staging that changes the Linux window code, and on a pull request into staging only when it changes the check', () => {
     expect(wf).toMatch(/pull_request:\s*\n\s*branches: \[main, staging\]/);
     expect(wf).toMatch(/push:\s*\n\s*branches: \[staging\]/);
-    expect(wf).toContain("save-if: ${{ github.event_name == 'push' }}");
+    expect(wf).toContain("save-if: ${{ github.event_name == 'push' && !inputs.ref }}");
     expect(runs('pull_request', 'main', 'src/main.ts')).toBe(true);
     expect(runs('workflow_dispatch', '', 'src/main.ts')).toBe(true);
+    // a batch of merges into staging (staging-checks.yml)
+    expect(runs('push', '', 'src/main.ts', 'abc')).toBe(true);
     for (const f of WINDOW_CODE) {
       expect(runs('push', '', f), `push ${f}`).toBe(true);
       expect(runs('pull_request', 'staging', f), `pull request ${f}`).toBe(false);
@@ -149,7 +151,7 @@ describe.skipIf(process.platform === 'win32')('when CI runs it (.github/workflow
   });
 
   it('a merge into staging is checked even when the next one follows at once', () => {
-    expect(wf).toContain('group: linux-desktop-${{ github.event.pull_request.number || github.sha }}');
+    expect(wf).toContain('group: linux-desktop-${{ inputs.ref && \'batch-\' }}${{ github.event.pull_request.number || github.sha }}');
   });
 
   it('installs KWin with a window decoration, and checks the app it built', () => {

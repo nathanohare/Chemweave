@@ -1,5 +1,5 @@
 // Small SI fixes (bug sweep, batch 4): text read from Word figures, and others below.
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 let svg = '';
 vi.mock('../src/render/emf-read', () => ({ emfToSvg: () => ({ svg }) }));
@@ -85,6 +85,8 @@ describe('Undo of a file that cannot be read as it is put back', () => {
 });
 
 describe('an extreme crop of a small bitmap', () => {
+  // (loaded before the test: on a busy computer that alone can take the test's 5 seconds)
+  beforeAll(() => import('../src/ui/si-crop'), 30000);
   it('keeps at least the last pixel, not a blank one beyond it', async () => {
     const { pixelBox } = await import('../src/ui/si-crop');
     // (a crop that starts 0.4 pixel from the right edge of a 10 pixel picture rounds to pixel 10: the picture has pixels 0 to 9)

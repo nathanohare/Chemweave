@@ -18,6 +18,9 @@ export interface Histogram {
 
 const short = (v: number) => String(Number(v.toPrecision(6)));
 
+/** `i` steps on from a number (in halves where the steps alone come to more than a number holds: from -1E308 to 1E308). */
+export const stepped = (from: number, i: number, step: number): number => (Number.isFinite(i * step) ? from + i * step : (from / 2 + i * (step / 2)) * 2);
+
 /** Put the numbers into bins. */
 export function histogram(values: number[], bins: Bins = {}): Histogram {
   const xs = values.filter(Number.isFinite);
@@ -29,37 +32,42 @@ export function histogram(values: number[], bins: Bins = {}): Histogram {
   const past = bins.overflow !== undefined && under !== undefined && bins.overflow - under <= 1e-9 * Math.max(Math.abs(under), Math.abs(bins.overflow)) ? under : bins.overflow;
   const over = past !== undefined && past < max ? past : undefined;
   const lo = under ?? min, hi = over ?? max;
+  /** The span from lo to hi over a number (each end divided first: from -1E308 to 1E308 is more than a number holds). */
+  const spanOver = (d: number) => (Number.isFinite(hi - lo) ? (hi - lo) / d : hi / d - lo / d);
   let width = bins.width && bins.width > 0 ? bins.width : 0;
   // (Excel's number of bins counts the overflow and underflow bins too: Microsoft Support, "Create a histogram", Number of bins)
   const ends = (under !== undefined ? 1 : 0) + (over !== undefined ? 1 : 0);
-  if (!width && bins.count && bins.count > 0) width = (hi - lo) / Math.max(1, Math.round(bins.count) - ends);
+  if (!width && bins.count && bins.count > 0) width = spanOver(Math.max(1, Math.round(bins.count) - ends));
   if (!width) {
-    const mean = xs.reduce((a, b) => a + b, 0) / xs.length;
-    const sd = xs.length > 1 ? Math.sqrt(xs.reduce((a, b) => a + (b - mean) ** 2, 0) / (xs.length - 1)) : 0;
-    width = (3.5 * sd) / Math.cbrt(xs.length);
+    // (very large numbers are made smaller first, as their squares are more than a number holds)
+    const most = Math.max(Math.abs(min), Math.abs(max)), unit = most > 1e150 ? most : 1;
+    const mean = xs.reduce((a, b) => a + b / unit, 0) / xs.length;
+    const sd = xs.length > 1 ? Math.sqrt(xs.reduce((a, b) => a + (b / unit - mean) ** 2, 0) / (xs.length - 1)) : 0;
+    width = ((3.5 * sd) / Math.cbrt(xs.length)) * unit;
   }
   if (!(width > 0)) width = hi > lo ? hi - lo : 1;
+  width = Math.min(width, Number.MAX_VALUE);
   // at most 1000 bins: a width that would need more (a far outlier stretching the range) is
   // widened so 1000 cover it all, rather than piling everything past the 1000th into the last;
   // the width used is returned, so the chart's Format pane shows it
   const MAX_BINS = 1000;
-  const widened = (hi - lo) / width - 1e-9 > MAX_BINS;
-  if (widened) width = (hi - lo) / MAX_BINS;
+  const widened = spanOver(width) - 1e-9 > MAX_BINS;
+  if (widened) width = spanOver(MAX_BINS);
   // (no bin between an underflow and an overflow value that leave nothing between them, or past an
   // underflow or overflow value that takes in every number)
-  const n = hi < lo || (hi === lo && under !== undefined) ? 0 : Math.min(MAX_BINS, Math.max(1, Math.ceil((hi - lo) / width - 1e-9)));
+  const n = hi < lo || (hi === lo && under !== undefined) ? 0 : Math.min(MAX_BINS, Math.max(1, Math.ceil(spanOver(width) - 1e-9)));
   const counts = new Array<number>(n).fill(0);
   let below = 0, above = 0;
   for (const v of xs) {
     if (under !== undefined && v <= under) { below++; continue; }
     if (over !== undefined && v > over) { above++; continue; }
-    const k = Math.min(n - 1, Math.max(0, Math.ceil((v - lo) / width - 1e-9) - 1));
+    const k = Math.min(n - 1, Math.max(0, Math.ceil((Number.isFinite(v - lo) ? (v - lo) / width : v / width - lo / width) - 1e-9) - 1));
     counts[k]++;
   }
   // (the last bin before an overflow bin ends at the overflow value: what is past it is in that bin)
   const labels = counts.map((_, k) => {
-    const end = over !== undefined && k === n - 1 ? over : lo + (k + 1) * width;
-    return `${k === 0 && under === undefined ? '[' : '('}${short(lo + k * width)}, ${short(end)}]`;
+    const end = over !== undefined && k === n - 1 ? over : Math.min(Number.MAX_VALUE, stepped(lo, k + 1, width));
+    return `${k === 0 && under === undefined ? '[' : '('}${short(stepped(lo, k, width))}, ${short(end)}]`;
   });
   if (under !== undefined) { labels.unshift(`≤ ${short(under)}`); counts.unshift(below); }
   if (over !== undefined) { labels.push(`> ${short(over)}`); counts.push(above); }

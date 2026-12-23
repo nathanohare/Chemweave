@@ -6,7 +6,7 @@
 import type { Master, NotesHF, SlideSize } from './deck';
 import { xmlChars } from '../io/xml';
 import { dateText, notesFooterShown, notesHeaderShown, safeDateFormat } from './deck';
-import { widePieces } from '../text/layout';
+import { cssFamily, widePieces } from '../text/layout';
 import { NOTE_BULLET, notesCharLooks, type NotesLook } from './notes-look';
 import type { RunLook } from '../sheet/rich-text';
 
@@ -112,7 +112,7 @@ const esc = (s: string) => xmlChars(s).replace(/&/g, '&amp;').replace(/</g, '&lt
 
 /** The header, date, footer and number as SVG text in a page's frame. */
 export function frameSvg(f: PageFrame, t: ReturnType<typeof pageTexts>, font = 'Arial'): string {
-  const text = (s: string, b: Box, end: boolean) => s ? `<text x="${end ? b.x + b.w : b.x}" y="${b.y + b.h / 2 + 4}" font-family="${esc(font)}" font-size="11" fill="#444"${end ? ' text-anchor="end"' : ''}>${esc(s)}</text>` : '';
+  const text = (s: string, b: Box, end: boolean) => s ? `<text x="${end ? b.x + b.w : b.x}" y="${b.y + b.h / 2 + 4}" font-family="${esc(cssFamily(font))}" font-size="11" fill="#444"${end ? ' text-anchor="end"' : ''}>${esc(s)}</text>` : '';
   return text(t.header, f.header, false) + text(t.date, f.date, true) + text(t.footer, f.footer, false) + text(t.number, f.number, true);
 }
 
@@ -235,8 +235,8 @@ function styledLines(text: string, looks: readonly LineStyle[] | null, width: nu
 /** The smallest type long notes are scaled down to, in points (or the Notes Master's own, when that is smaller). */
 const SMALLEST_NOTES = 6;
 const LINE = 1.25;
-/** How many lines of a size a box takes (one at least). */
-const linesIn = (b: Box, size: number) => Math.max(1, Math.floor((b.h - size) / (size * LINE) + 1e-6) + 1);
+/** How many lines of a size a box takes (none, in one lower than a line). */
+const linesIn = (b: Box, size: number) => Math.max(0, Math.floor((b.h - size) / (size * LINE) + 1e-6) + 1);
 
 /**
  * A slide's notes page as SVG, and the pages its notes go on to when they are longer than it: the slide's picture
@@ -252,7 +252,7 @@ export function notesPagesSvg(m: Master, slide: SlideSize, slideSvg: string, not
   const laid = (at: number, most: number) => styledLines(text, looks, L.notes.w, at, measure, most);
   if (how.long === 'shrink') {
     // (each size asks only whether one line more than fits is needed)
-    const fits = (at: number) => { const n = linesIn(L.notes, at); return laid(at, n + 1).length <= n; };
+    const fits = (at: number) => { const n = linesIn(L.notes, at); return n > 0 && laid(at, n + 1).length <= n; };
     // bounded: down in half points from 96 at most to SMALLEST_NOTES
     while (size > SMALLEST_NOTES && !fits(size)) size = Math.max(SMALLEST_NOTES, size - 0.5);
   }
@@ -261,9 +261,9 @@ export function notesPagesSvg(m: Master, slide: SlideSize, slideSvg: string, not
   // the pages after the first: the notes from the top margin down, under whose they are
   const title = `Slide ${page} Notes (continued)`, wide = measure(title, 16.8, 'bold');
   const head = Math.min(size * 1.4, 16.8, wide > L.notes.w ? 16.8 * L.notes.w / wide : 16.8);
-  const rest: Box = { x: L.notes.x, y: 72 + head * 1.5, w: L.notes.w, h: L.page.h - 144 - head * 1.5 }, more = linesIn(rest, size);
+  const rest: Box = { x: L.notes.x, y: 72 + head * 1.5, w: L.notes.w, h: L.page.h - 144 - head * 1.5 }, more = Math.max(1, linesIn(rest, size));
   const line = (l: NotesLine, x: number, y: number) => {
-    const at = (tx: number, inner: string) => `<text x="${tx}" y="${y}" font-family="${esc(font)}" font-size="${size}" fill="#000" xml:space="preserve">${inner}</text>`;
+    const at = (tx: number, inner: string) => `<text x="${tx}" y="${y}" font-family="${esc(cssFamily(font))}" font-size="${size}" fill="#000" xml:space="preserve">${inner}</text>`;
     const runs = l.runs.map((r) => {
       const deco = [r.underline ? 'underline' : '', r.strike ? 'line-through' : ''].filter(Boolean).join(' ');
       const style = (r.bold ? ' font-weight="bold"' : '') + (r.italic ? ' font-style="italic"' : '') + (deco ? ` text-decoration="${deco}"` : '');
@@ -275,11 +275,11 @@ export function notesPagesSvg(m: Master, slide: SlideSize, slideSvg: string, not
     inner + frameSvg(L, pageTexts(m.notesHF, page), font) + '</svg>';
   const block = (part: NotesLine[], b: Box) => part.map((l, i) => line(l, b.x, b.y + size + i * size * LINE)).join('');
   const out = [sheet(place(slideSvg, L.slide) + `<rect x="${L.slide.x}" y="${L.slide.y}" width="${L.slide.w}" height="${L.slide.h}" fill="none" stroke="#000" stroke-width="0.75"/>` + block(lines.slice(0, first), L.notes))];
-  // bounded: `more` is at least 1 (linesIn)
+  // bounded: `more` is at least 1
   for (let i = first; i < lines.length; i += more) {
     // (blank lines where a page would start are left out)
     while (i < lines.length && !lines[i].runs.length && !lines[i].bullet) i++;
-    out.push(sheet(`<text x="${rest.x}" y="${72 + head}" font-family="${esc(font)}" font-size="${head}" font-weight="bold" fill="#000">${title}</text>` + block(lines.slice(i, i + more), rest)));
+    out.push(sheet(`<text x="${rest.x}" y="${72 + head}" font-family="${esc(cssFamily(font))}" font-size="${head}" font-weight="bold" fill="#000">${i || first ? title : `Slide ${page} Notes`}</text>` + block(lines.slice(i, i + more), rest)));
   }
   return out;
 }
@@ -394,8 +394,8 @@ function textPages(page: { w: number; h: number }, title: string, lines: Printed
   const out: string[] = [];
   // bounded: per is at least 1 (above)
   for (let i = 0; i < Math.max(1, lines.length); i += per) {
-    const t = title ? `<text x="${margin}" y="${margin + head}" font-family="${esc(font)}" font-size="${head}" font-weight="bold" fill="#000">${esc(title + (i ? ' (continued)' : ''))}</text>` : '';
-    const body = lines.slice(i, i + per).map((l, j) => l.text ? `<text x="${l.x}" y="${top + j * lead}" font-family="${esc(font)}" font-size="${size}"${l.bold ? ' font-weight="bold"' : ''} fill="#000">${esc(l.text)}</text>` : '').join('');
+    const t = title ? `<text x="${margin}" y="${margin + head}" font-family="${esc(cssFamily(font))}" font-size="${head}" font-weight="bold" fill="#000">${esc(title + (i ? ' (continued)' : ''))}</text>` : '';
+    const body = lines.slice(i, i + per).map((l, j) => l.text ? `<text x="${l.x}" y="${top + j * lead}" font-family="${esc(cssFamily(font))}" font-size="${size}"${l.bold ? ' font-weight="bold"' : ''} fill="#000">${esc(l.text)}</text>` : '').join('');
     out.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${page.w}pt" height="${page.h}pt" viewBox="0 0 ${page.w} ${page.h}"><rect width="${page.w}" height="${page.h}" fill="#fff"/>${t}${body}</svg>`);
   }
   return out;

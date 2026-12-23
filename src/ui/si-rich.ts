@@ -7,7 +7,7 @@
 
 import { savingField } from '../editor/field-keys';
 import { startsAsCdxml } from '../io/cdxml-sniff';
-import { NO_TEXT_IN_DRAWING, copyWasRefused, nativeText, pasteLacksText } from '../io/clipboard';
+import { NO_TEXT_IN_DRAWING, copyWasRefused, countCopy, nativeText, pasteLacksText } from '../io/clipboard';
 import { popTop, popupHost } from './popup-host';
 import { cleanPastedHtml, hasFormatting } from './si-paste-html';
 import { checkSpelling, formatTyped, spellingMenu } from './si-spell';
@@ -501,6 +501,7 @@ export class SiRichBox {
       e.stopImmediatePropagation();
       e.clipboardData.setData('text/plain', text);
       e.clipboardData.setData('text/html', div.innerHTML);
+      countCopy();
       done = true;
     };
     document.addEventListener('copy', put, true);

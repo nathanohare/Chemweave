@@ -255,6 +255,7 @@ const sideRefusal = (e: unknown): boolean => refusal(e) && !(e instanceof PartRe
 /** What is said of parts beside the slides that are damaged, or not in the file at all. */
 const TAGS_WARNING = 'Some of the data Chemweave and other programs keep beside the slides was damaged and was left out; what it belongs to came in as PowerPoint shows it.';
 const NOTES_WARNING = 'The speaker notes of some slides were damaged or missing from this file, and were left out.';
+const NOTES_ART_WARNING = 'Some notes pages were damaged in this file: their text was read, but the pictures and links on them were left out.';
 const SHOW_WARNING = 'The Set Up Show and print settings of this file were damaged, so the usual ones are used.';
 const VIEW_WARNING = 'The view settings of this file (its guides and grid) were damaged, so the usual ones are used.';
 const LAYOUT_WARNING = 'A slide layout could not be read and was left out; its slides use the nearest usual layout.';
@@ -2135,7 +2136,8 @@ class Reader {
     // the notes page's other things: pictures, text boxes and shapes added in Notes Page view, kept
     // as they are (not its placeholders: the slide's picture, the notes, and the notes master's
     // header, footer, date and number, which it makes again) (coordinators #712)
-    const shapes = this.notesArtwork(n);
+    // (a notes page whose relationships are damaged keeps its text)
+    const shapes = this.orElse(NOTES_ART_WARNING, () => this.notesArtwork(n), () => [], sideRefusal);
     const more = shapes.length ? { shapes } : {};
     // (a notes page with no notes on it, as PowerPoint makes when its notes pane is clicked, is saved again)
     if (!notes || !tx) return { notes, notesKept: { text: '', xml: '', rels: [], ...more } };
@@ -2144,7 +2146,7 @@ class Reader {
     // (worth keeping when there is more to it than plain paragraphs)
     const plainOnly = kids(tx, 'p').every((p) => kids(p).every((k) => (k.localName === 'r' && kids(kid(k, 'rPr')).length === 0 && ![...(kid(k, 'rPr')?.attributes ?? [])].some((a) => !['lang', 'dirty', 'altLang', 'smtClean'].includes(a.localName))) || k.localName === 'endParaRPr'));
     const rels: KeptRel[] = [];
-    const xml = plainOnly ? null : this.keepXml(np, tx, rels);
+    const xml = plainOnly ? null : this.orElse(NOTES_ART_WARNING, () => this.keepXml(np, tx, rels), () => null, sideRefusal);
     if (xml === null) return { notes, ...withLook, ...(shapes.length ? { notesKept: { text: notes, xml: '', rels: [], ...more } } : {}) };
     return { notes, notesKept: { text: notes, xml, rels, look: notesLookKey(notes, look), ...more }, ...withLook };
   }

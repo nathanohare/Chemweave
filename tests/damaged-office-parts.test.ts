@@ -52,6 +52,14 @@ describe('PowerPoint: parts beside the slides', () => {
     expect(got.slides.map((s) => s.notes)).toEqual(notes ?? ['Note 1', 'Note 2', 'Note 3']);
     expect(got.warnings).toEqual([said]);
   });
+  it('damaged relationships of a notes page cost its pictures and links, not its text', async () => {
+    const f = await deck();
+    f['ppt/notesSlides/notesSlide2.xml'] = strToU8(strFromU8(f['ppt/notesSlides/notesSlide2.xml']).replace('</p:spTree>', '<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="9" name="Line"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr/></p:cxnSp></p:spTree>'));
+    expect(open(f).warnings).toEqual([]);
+    const got = open(hurt(f, /^ppt\/notesSlides\/_rels\/notesSlide2\.xml\.rels$/));
+    expect(got.slides.map((s) => s.notes)).toEqual(['Note 1', 'Note 2', 'Note 3']);
+    expect(got.warnings).toEqual(['Some notes pages were damaged in this file: their text was read, but the pictures and links on them were left out.']);
+  });
   it('slides and notes missing from the file are said', async () => {
     const one = open(hurt(await deck(), /^ppt\/slides\/slide2\.xml$/, true));
     expect(one.slides.map((s) => s.notes)).toEqual(['Note 1', 'Note 3']);
@@ -94,12 +102,27 @@ describe('Excel: links to other workbooks, rich values and sheets', () => {
     ['damaged', /externalLink1\.xml$/, false, 'Stock.xlsx'],
     ['missing', /externalLinks\/externalLink1\.xml$/, true, 'Stock.xlsx'],
     ['with damaged relationships', /externalLink1\.xml\.rels$/, false, 'Missing workbook.xlsx'],
+    ['without its relationships', /externalLink1\.xml\.rels$/, true, 'Missing workbook.xlsx'],
   ] as const)('%s: a link keeps its place, so formulas still read the right workbook', async (_, which, gone, first) => {
     const got = await readXlsx(zip(hurt(linked(), which, gone)));
     expect(got.warnings).toContain(LINK);
     const saved = await writeXlsx(got.book, pictures);
     expect(linksOf(saved)).toEqual([first, 'Prices.xlsx']);
     expect(strFromU8(unzipSync(saved)['xl/worksheets/sheet1.xml'])).toContain('[2]Sheet1!A1');
+  });
+  it('damaged content types leave sound links as they are', async () => {
+    const got = await readXlsx(zip(hurt(linked(), /^\[Content_Types\]\.xml$/)));
+    expect(got.warnings).not.toContain(LINK);
+    const saved = unzipSync(await writeXlsx(got.book, pictures));
+    expect(linksOf(zipSync(saved))).toEqual(['Stock.xlsx', 'Prices.xlsx']);
+    expect(strFromU8(saved['[Content_Types].xml']).split('externalLink+xml')).toHaveLength(3);
+  });
+  it('a great many links that name no part are cut, and said', async () => {
+    const f = linked();
+    f['xl/workbook.xml'] = strToU8(strFromU8(f['xl/workbook.xml']).replace('</externalReferences>', `${'<externalReference/>'.repeat(20_000)}</externalReferences>`));
+    const got = await readXlsx(zip(f));
+    expect(got.book.externalLinks).toHaveLength(1002);
+    expect(got.warnings.some((w) => w.includes('the repeats were left out'))).toBe(true);
   });
   it('a sheet missing from the file is said', async () => {
     const got = await readXlsx(zip(hurt(linked(), /sheet2\.xml$/, true)));
@@ -141,6 +164,9 @@ describe('Word: parts missing from the file', () => {
     const footer = await readDocx(word([['f', 'footer', 'footer1.xml']], footed));
     expect(footer.warnings).toEqual([FOOTER]);
     expect((await readDocx(word([['f', 'footer', 'footer1.xml']], footed, { 'word/footer1.xml': `<w:ftr xmlns:w="${W}">${text}</w:ftr>` }))).warnings).toEqual([]);
+    // (a damaged one two sections name is damaged both times, not missing)
+    const twice = `<w:p><w:pPr><w:sectPr><w:footerReference w:type="default" r:id="f"/></w:sectPr></w:pPr></w:p>${footed}`;
+    expect((await readDocx(word([['f', 'footer', 'footer1.xml']], twice, { 'word/footer1.xml': '<broken>' }))).warnings).toEqual(['A header or footer of this file was damaged and was left out; the text was read.']);
     const noted = await readDocx(word([['n', 'footnotes', 'footnotes.xml']], '<w:p><w:r><w:t>Text</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r></w:p>'));
     expect(noted.warnings).toContain('The footnotes or endnotes of this file were damaged and were left out; the text was read.');
   });

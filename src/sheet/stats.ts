@@ -267,6 +267,15 @@ export interface Fit {
   ssresid: number;
 }
 
+/** The mean of n values, taken from the first value on: a sum of values near 1E15 is not exact, their differences are. */
+export function centerOf(n: number, at: (i: number) => number): number {
+  if (!n) return 0;
+  const first = at(0);
+  let d = 0;
+  for (let i = 1; i < n; i++) d += at(i) - first;
+  return first + d / n;
+}
+
 /**
  * Least squares of y on the columns of xs (xs[i] holds the x values of observation i). With
  * `constant` false the line goes through the origin. A column that is a combination of the
@@ -276,19 +285,9 @@ export interface Fit {
 export function leastSquares(y: number[], xs: number[][], constant: boolean): Fit | null {
   const n = y.length, k = xs[0]?.length ?? 0;
   const p = k + (constant ? 1 : 0);
-  // design matrix columns: the x's, then a column of ones
-  const col = (j: number, i: number): number => (j < k ? xs[i][j] : 1);
-  // centred data when there is a constant keeps the sums well conditioned; the means are taken
-  // from the first value on (a sum of values near 1E15 is not exact, their differences are)
-  const meanOf = (at: (i: number) => number): number => {
-    if (!n) return 0;
-    const first = at(0);
-    let d = 0;
-    for (let i = 1; i < n; i++) d += at(i) - first;
-    return first + d / n;
-  };
-  const my = constant ? meanOf((i) => y[i]) : 0;
-  const mx = Array.from({ length: k }, (_, j) => (constant ? meanOf((i) => xs[i][j]) : 0));
+  // centred data when there is a constant keeps the sums well conditioned
+  const my = constant ? centerOf(n, (i) => y[i]) : 0;
+  const mx = Array.from({ length: k }, (_, j) => (constant ? centerOf(n, (i) => xs[i][j]) : 0));
   const X = (j: number, i: number) => xs[i][j] - mx[j];
   // normal equations of the centred x's (the intercept follows from the means)
   const A: number[][] = Array.from({ length: k }, (_, a) => Array.from({ length: k }, (_, b) => { let s = 0; for (let i = 0; i < n; i++) s += X(a, i) * X(b, i); return s; }));
@@ -332,9 +331,10 @@ export function leastSquares(y: number[], xs: number[][], constant: boolean): Fi
   if (df < 0 || n === 0) return null;
   let ssresid = 0, sstot = 0;
   for (let i = 0; i < n; i++) {
-    let fit = intercept;
-    for (let j = 0; j < k; j++) fit += coef[j] * col(j, i);
-    ssresid += (y[i] - fit) ** 2;
+    // (from the means, as the fit was made: far from zero, x near 1E15 say, the intercept and slope · x cancel and leave their rounding)
+    let left = y[i] - my;
+    for (let j = 0; j < k; j++) left -= coef[j] * X(j, i);
+    ssresid += left ** 2;
     sstot += constant ? (y[i] - my) ** 2 : y[i] ** 2;
   }
   const ssreg = sstot - ssresid;

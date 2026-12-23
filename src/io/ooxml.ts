@@ -613,7 +613,8 @@ export class PackageReader {
   contentType(path: string): string | null {
     if (!this.types) {
       this.types = { overrides: new Map(), defaults: new Map() };
-      const doc = this.xml('[Content_Types].xml');
+      let doc: Document | null = null;
+      try { doc = this.xml('[Content_Types].xml'); } catch { /* damaged: no part's type is known */ }
       for (const el of Array.from(doc?.documentElement.children ?? [])) {
         const type = el.getAttribute('ContentType') ?? '';
         if (el.localName === 'Override') this.types.overrides.set(partKey((el.getAttribute('PartName') ?? '').replace(/^\//, '')), type);

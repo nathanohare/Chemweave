@@ -65,7 +65,7 @@ export function applyFormat(ed: TextEditing, f: TextFormat): void {
       const a = Math.min(ed.anchor, ed.focus), b = Math.max(ed.anchor, ed.focus);
       if (a === b) { chargeNote.text = 'Select the ions whose charges to raise first.'; break; }
       const looks = ed.looks();
-      ed.fix(chargeDigitEdits(ed.text, (i) => looks[i]?.pos === 'sup', a, b));
+      ed.fix(chargeDigitEdits(ed.text, (i) => looks[i]?.pos === 'sup', a, b, (i) => looks[i]?.pos === 'sub' && !looks[i].derived));
       break;
     }
   }

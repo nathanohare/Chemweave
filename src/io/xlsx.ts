@@ -59,6 +59,7 @@ import { TableDef, tableColumnNames, seenTableId, newTableId } from '../sheet/ta
 import { pageSetupXml, printNames, readPageSetup, objectAnchorXml, quarterTurned, readObjects, ReadAnchor, sheetKeptInks, inkAnchorXml, cellFinder } from './xlsx-print';
 import { RepeatRoom, xmlCost } from './repeat-room';
 import { addInkPart, contentPartInk, inkChoice } from './inkml';
+import { paperFromFile } from '../sheet/page-setup';
 import { dataUrlBytes, bytesDataUrl, seenObjectId, type SheetObject } from '../sheet/sheet-objects';
 import type { CellNote } from '../sheet/notes';
 import { keepPivot, needsFile, keepFile, writeKeptPivot, reportCut, pivotLostNote, type PivotFormats } from './xlsx-pivot-kept';
@@ -271,13 +272,23 @@ function readsOtherWorkbook(text: string): boolean {
 /** What is said of a link to another workbook that can't be read. */
 const DAMAGED_LINK = 'A link to another workbook was damaged in this file or missing from it. The link was kept, without the values Excel saved with it.';
 
+const LINK_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.externalLink+xml';
+/** Links whose part the file doesn't name, kept in their place, at most: a file of nothing but those would take minutes to save. */
+const MOST_LOST_LINKS = 1000;
+
+/** Is a relationship of this type the one from a link to its workbook (Excel has a few kinds: a path, a missing one, one in its start folder)? */
+const toWorkbook = (type: string): boolean => type.endsWith('/externalLinkPath') || type.includes('/xlExternalLinkPath/');
+
 /** A link to another workbook with nothing but the workbook it is to, as its relationships say (ECMA-376 part 1, 18.14.7), or a name for one they don't. */
 function bareLink(pkg: PackageReader, path: string): Pick<KeptTree, 'parts' | 'rels'> {
   let to: { type: string; target: string } | undefined;
-  try { to = [...pkg.rels(path).values()].find((r) => r.external); } catch { /* damaged too */ }
+  try {
+    const out = [...pkg.rels(path).values()].filter((r) => r.external);
+    to = out.find((r) => toWorkbook(r.type)) ?? out[0];
+  } catch { /* damaged too */ }
   return {
-    parts: [{ path, xml: `${HEAD}<externalLink xmlns="${MAIN}"><externalBook xmlns:r="${RNS}" r:id="rId1"/></externalLink>`, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.externalLink+xml' }],
-    rels: [{ from: path, type: to?.type ?? `${RNS}/externalLinkPath`, target: to?.target ?? 'Missing workbook.xlsx', external: true, id: 'rId1' }],
+    parts: [{ path, xml: `${HEAD}<externalLink xmlns="${MAIN}"><externalBook xmlns:r="${RNS}" r:id="rId1"/></externalLink>`, type: LINK_TYPE }],
+    rels: [{ from: path, type: to && toWorkbook(to.type) ? to.type : `${RNS}/externalLinkPath`, target: to?.target ?? 'Missing workbook.xlsx', external: true, id: 'rId1' }],
   };
 }
 
@@ -1893,7 +1904,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   const cross = crossRefs(gridSheets);
   heldCells(gridSheets);
   for (const { ms, name, si } of gridSheets) {
-    const grid = gridOf(ms, name, cross.get(name.toLowerCase()));
+    // (a dashboard's stand-in always has one, which says whose sheet it is when Excel gives the id of a deleted sheet to a new one)
+    const grid = gridOf(ms, name, cross.get(name.toLowerCase())) ?? (ms.dashboard ? { cols: [0], rows: [0] } : null);
     if (grid) { ms.grid = grid; gridNames.push(gridNameXml(grid, name, si)); }
   }
   if (lists.length) {
@@ -2560,9 +2572,9 @@ const MOST_LINKS = 250_000, MOST_BOOK_LINKS = 1_000_000;
 /** The most rows of a workbook hidden because their sheets hide every row they don't list: those of two whole sheets. */
 const MOST_UNLISTED = 2 * MAX_ROWS;
 
-/** What is said when text cells point to text the file doesn't have. */
 /** What is said when a sheet the workbook lists isn't in the file. */
 const SHEET_MISSING = 'Some sheets are missing from this file; they were left empty.';
+/** What is said when text cells point to text the file doesn't have. */
 const TEXT_MISSING = 'The text of some cells is missing from this file; those cells were left empty.';
 
 /** `f`, worked out once for each thing asked. */
@@ -2806,15 +2818,19 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     let damaged = false;
     try {
       const tree = readTree(pkg, path, false, () => { damaged = true; });
-      if (tree && !damaged) return tree;
+      // (its XML names the workbook by a relationship, which may be the part that is missing)
+      const id = rAttr(kid(pkg.xml(path)?.documentElement ?? null, 'externalBook'), 'id');
+      if (tree && !damaged && (!id || pkg.rels(path).has(id))) return { ...tree, parts: tree.parts.map((p) => (p.type || p.path !== path ? p : { ...p, type: LINK_TYPE })) };
     } catch { /* its relationships are damaged */ }
     // (formulas name each link by its place in the list, so a damaged one is kept as a link to the same workbook without its saved values)
     if (!warnings.includes(DAMAGED_LINK)) warnings.push(DAMAGED_LINK);
     return bareLink(pkg, path);
   });
+  let lost = 0;
   for (const [n, ref] of kids(kid(root, 'externalReferences'), 'externalReference').entries()) {
-    const r = rels.get(rAttr(ref, 'id') ?? '');
-    const path = r && !r.external ? r.target : `xl/externalLinks/lost${n + 1}.xml`, tree = linkTree(path);
+    const named = rels.get(rAttr(ref, 'id') ?? ''), r = named?.external ? undefined : named;
+    if (!(r && pkg.has(r.target)) && ++lost > MOST_LOST_LINKS) { repeatsCut = true; break; }
+    const path = r?.target ?? `xl/externalLinks/lost${n + 1}.xml`, tree = linkTree(path);
     if (!treeFits(again, tree)) { repeatsCut = true; break; }
     book.externalLinks.push({ from: 'main', type: r?.type ?? `${RNS}/externalLink`, path, ...tree });
   }
@@ -2911,12 +2927,18 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       if (x.id !== undefined && !byId.has(x.id)) byId.set(x.id, x);
       if (!byName.has(x.name)) byName.set(x.name, x);
     }
-    const ids = () => take((si) => byId.get(Number(sheetEls[si].getAttribute('sheetId') ?? NaN)));
-    const names = () => take((si) => byName.get(book.sheets[si].name));
+    // (Excel gives a new sheet the id of a deleted last sheet. The hidden name of the sheet's columns and rows goes with a deleted
+    // sheet and stays with a renamed one: a sheet of another name without it is new, in a file whose program keeps such names)
+    const gridded = new Set(definedNames.filter((d) => d.getAttribute('name') === GRID_NAME).map((d) => Number(d.getAttribute('localSheetId'))));
     let app: Element | null = null;
     // (its note is readKeptParts', or is given here for one no relationship names)
     try { app = pkg.xml('docProps/app.xml')?.documentElement ?? null; } catch { if (!warnings.includes(DAMAGED_KEPT)) warnings.push(DAMAGED_KEPT); }
-    if (/^LibreOffice/i.test(kid(app, 'Application')?.textContent?.trim() ?? '')) { names(); ids(); } else { ids(); names(); }
+    const application = kid(app, 'Application')?.textContent?.trim() ?? '';
+    const keepsNames = gridded.size > 0 || /^Microsoft/i.test(application);
+    const isNew = (x: ModelSheet, si: number) => keepsNames && !!x.grid && x.name !== book.sheets[si].name && !gridded.has(allSheetEls.indexOf(sheetEls[si]));
+    const ids = () => take((si) => { const x = byId.get(Number(sheetEls[si].getAttribute('sheetId') ?? NaN)); return x && !isNew(x, si) ? x : undefined; });
+    const names = () => take((si) => byName.get(book.sheets[si].name));
+    if (/^LibreOffice/i.test(application)) { names(); ids(); } else { ids(); names(); }
     if (!byId.size && model.sheets.length === book.sheets.length) take((si) => model.sheets[si]);
   }
   const savedSheetOf = (_el: Element, si: number): ModelSheet | undefined => savedSheets[si];
@@ -3805,7 +3827,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       if (sparks.length) { for (const g of sparks) seenSparkId(g.id); s.setSparklines(sparks); }
       const ps = readPageSetup(ws, definedNames, s.name, allSheetEls.indexOf(el));
       if (ps) s.setPageSetup(ps);
-      if (ps?.paperCode) keptUnshown.add('paper sizes not in the list here');
+      if (paperFromFile(ps)) keptUnshown.add('paper sizes not in the list here');
       if (ps?.even) keptUnshown.add('headers and footers for even pages');
       // links: Excel's own (a cell range takes its link on each of its cells)
       const linkRels = pkg.rels(path!);
