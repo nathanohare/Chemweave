@@ -61,13 +61,14 @@ describe('Outline commands on a filtered list', () => {
     }
   });
 
-  it('Auto Outline leaves a filtered row that comes out of its group hidden', () => {
+  it('Auto Outline too, for the rows that come out of a group', () => {
     const l = list();
-    l.wb.edit('Sum', () => l.s.setInput(4, 1, '=SUM(A4:A4)'));
+    l.wb.edit('Sum', () => l.s.setInput(7, 0, '=SUM(A6:A7)'));
     l.fold();
-    // (nothing to group by: the rows keep the outline they have)
-    l.wb.edit('Auto Outline', () => { autoOutline(l.s, R(0, 0, 6, 1)); });
-    expect(l.hidden()).toContain(2);
+    // (only rows 5 and 6 are added up, so rows 2 to 4 are in no group any more)
+    l.wb.edit('Auto Outline', () => { autoOutline(l.s, R(0, 0, 7, 0)); });
+    expect([...l.s.rowLevels.keys()].sort()).toEqual([5, 6]);
+    expect(l.hidden()).toEqual([1, 2]);
   });
 });
 
