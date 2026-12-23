@@ -4710,13 +4710,15 @@ class DocxReader {
     if (!drawings) return false;
     const inside = this.chemdrawIn(this.relTarget(rAttr(ole, 'id')));
     if (!inside) return false;
-    const m = Object.values(drawings).find((d) => d?.cdx === inside.print && d.contents);
+    // (the same structure saved twice has one CDX: the one whose alt text this has, where one does)
+    const descr = shape?.getAttribute('alt')?.trim() ?? '', same = Object.values(drawings).filter((d) => d?.cdx === inside.print && d.contents);
+    const m = same.find((d) => d.alt !== undefined && plainAlt(d.alt) === plainAlt(descr)) ?? same[0];
     if (!m) return false;
     if (!this.mayUseDrawing(m)) { this.warn('drawingTooLarge'); return false; }
     const natural = shownSize({ w: m.w, h: m.h }, 1, this.textW);
     const scale = Math.abs(natural.w - shown.w) < 0.75 || m.w <= 0 ? undefined : round(shown.w / m.w, 1e4);
     const contents = structuredClone(m.contents);
-    const alt = altOf(contents, m.alt, shape?.getAttribute('alt')?.trim() ?? '');
+    const alt = altOf(contents, m.alt, descr);
     return this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(m.ole ? { ole: m.ole } : {}), ...this.originalOf(m), ...alt, ...turn }, r) !== null || ctx.cell;
   }
 
@@ -6219,6 +6221,8 @@ export function turnInGroup(inner: Turn, outer: Turn): Turn {
 }
 
 /** The alt text written for a structure with none of its own (structureAltText). */
+/** Alt text as it is compared: its spaces one space each, without the characters no XML file can hold. */
+const plainAlt = (t: string): string => t.replace(/\s+/g, ' ').replace(/\p{Cc}/gu, '').trim();
 const MADE_ALT = /^Chemical structure( \(SMILES\): | or scheme$)/;
 /**
  * The alt text one of our drawings has now, given what Word has for it (`descr`) and what was written (`written`, not in older
@@ -6226,10 +6230,9 @@ const MADE_ALT = /^Chemical structure( \(SMILES\): | or scheme$)/;
  * theirs is taken off `contents`. The description by SMILES written for a structure with none is none.
  */
 function altOf(contents: Contents, written: string | undefined, descr: string): { alt?: string } {
-  const plain = (t: string) => t.replace(/\s+/g, ' ').trim();
   const own = contentsAlt(contents), now = descr && !MADE_ALT.test(descr) ? { alt: descr } : {};
   if (!own) return now;
-  if (written === undefined || plain(written) === plain(descr)) return plain(descr) === plain(own) || written === undefined ? {} : now;
+  if (written === undefined || plainAlt(written) === plainAlt(descr)) return plainAlt(descr) === plainAlt(own) || written === undefined ? {} : now;
   for (const a of contents.atoms) delete a.alt;
   return now;
 }

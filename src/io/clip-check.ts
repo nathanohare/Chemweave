@@ -366,6 +366,14 @@ export function soundStyle(style: Obj, fresh: Obj): Obj {
   return out;
 }
 
+/** A plate whose crystal's fading and label size are kept to what its window takes (a fade of 100 would write colors that are none). */
+export function soundCrystalLook<T extends object>(plate: T): T {
+  const c = (plate as Obj).crystal;
+  if (!obj(c) || !obj(c.view)) return plate;
+  const v = c.view, within = (k: string, lo: number, hi: number) => (typeof v[k] === 'number' ? { [k]: Math.min(hi, Math.max(lo, v[k])) } : {});
+  return { ...plate, crystal: { ...c, view: { ...v, ...within('fade', 0, 1), ...within('labelSize', 4, 30) } } };
+}
+
 /** A shape whose fields fit, with the settings that are put right rather than refused. */
 function madeSound(shape: Obj): Obj {
   let s = shape;
@@ -376,11 +384,7 @@ function madeSound(shape: Obj): Obj {
   }
   // a d-orbital splitting diagram's choices (a label that isn't text would stop it drawing)
   if (obj(s.plate)) s = { ...s, plate: soundPlateDSplit(s.plate) };
-  // a crystal's fading and label size, kept to what its window takes (a fade of 100 would write colors that are none)
-  if (obj(s.plate) && obj(s.plate.crystal) && obj(s.plate.crystal.view)) {
-    const c = s.plate.crystal, v = c.view as Obj, within = (n: unknown, lo: number, hi: number) => (typeof n === 'number' ? Math.min(hi, Math.max(lo, n)) : n);
-    s = { ...s, plate: { ...s.plate, crystal: { ...c, view: { ...v, ...(v.fade !== undefined ? { fade: within(v.fade, 0, 1) } : {}), ...(v.labelSize !== undefined ? { labelSize: within(v.labelSize, 4, 30) } : {}) } } } };
-  }
+  if (obj(s.plate)) s = { ...s, plate: soundCrystalLook(s.plate) };
   // an energy diagram's barrier and overall spans kept near the diagram (a span a million widths away would draw a curve of millions of points)
   if (obj(s.energy) && (s.energy.barrierX !== undefined || s.energy.overallX !== undefined)) {
     const e = s.energy, clampSpan = (v: unknown) => (typeof v === 'number' ? Math.max(-1, Math.min(2, v)) : v);

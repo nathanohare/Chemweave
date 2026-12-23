@@ -21,6 +21,8 @@ import { newPlate, putPlate } from '../src/design/plates';
 import { defaultView, type CrystalSpec } from '../src/design/xray';
 import { POINTS } from '../src/editor/arrange';
 import { soundContents, soundStyle, soundTable } from '../src/io/clip-check';
+import { readCdxml } from '../src/io/cdxml';
+import { writeCdxml } from '../src/io/cdxml-write';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
 import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
 import { densityCell, tempCell } from '../src/kb/compounds';
@@ -160,6 +162,13 @@ describe('damaged settings stored in a file', () => {
     };
     expect(back({ fade: 100, labelSize: 5000 })).toMatchObject({ fade: 1, labelSize: 30 });
     expect(back({ fade: -2, labelSize: 0 })).toMatchObject({ fade: 0, labelSize: 4 });
+    // (and from a ChemDraw XML file)
+    const d = new Doc();
+    d.edit('Draw', () => { putPlate(d, POINTS, { ...newPlate('crystal', 14.4), crystal: spec({ fade: 100, labelSize: 5000 }) }, { x: 100, y: 100 }); });
+    d.style = { ...d.style, arrowWidth: 1e-9 };
+    const read = readCdxml(writeCdxml(d)).doc;
+    expect([...read.shapes.values()][0].plate?.crystal?.view).toMatchObject({ fade: 1, labelSize: 30 });
+    expect(read.style.arrowWidth).toBe(0.1);
     expect(back({ fade: 0.4, labelSize: 9 })).toMatchObject({ fade: 0.4, labelSize: 9 });
     const table = (style: string): unknown => { const t = JSON.parse(JSON.stringify(emptyTable(2, 2, 10))); t.rows[0][0].borders = { top: { style, w: 1, color: '#000000' } }; return t; };
     expect(['none', 'single', 'double', 'dotted', 'dashed', 'wiggly', 'constructor'].map((s) => soundTable(table(s)))).toEqual([true, true, true, true, true, false, false]);
@@ -192,7 +201,9 @@ describe('Physical Constants', () => {
     expect(mp('100 °C (sublimes)')).toBe(100);
     expect(mp('100 °C, melts at 200 °C')).toBe(100);
     expect(readMeltingPoint(['100 °C (Dec. 1992)'])).toEqual({ c: 100 });
-    expect(readMeltingPoint(['100 °C (dec.)'])).toEqual({ c: 100, how: 'decomposes' });
+    expect(mp('100 °C (subl.); 200 °C')).toBe(200);
+    for (const t of ['Dec 1992', 'Dec., 1992', 'Dec.1992']) expect(readMeltingPoint([`100 °C (${t})`]), t).toEqual({ c: 100 });
+    for (const t of ['100 °C (dec.)', 'dec. 1200 °C']) expect(readMeltingPoint([t])?.how, t).toBe('decomposes');
   });
   it('reads a density past the water it is compared with', () => {
     expect(densityCell('(H₂O at 4 °C = 1): 1.2')?.value).toBe(1.2);
@@ -201,11 +212,11 @@ describe('Physical Constants', () => {
   it('estimates a boiling point unless the compound is said to decompose, explode or sublime', () => {
     const est = bp('100 °C at 10 mm Hg');
     expect(est).toBeTruthy();
-    for (const t of ['no sublimation', 'does not decompose', 'without noticeable decomposition']) {
+    for (const t of ['no sublimation', 'does not decompose', 'without noticeable decomposition', 'does not  decompose']) {
       expect([t, bp(`100 °C at 10 mm Hg, ${t}`)]).toEqual([t, est]);
       expect(readBoilingPoint([`100 °C at 10 mm Hg, ${t}`])?.c, t).toBeGreaterThan(150);
     }
-    for (const t of ['decomposes', 'no odor, decomposes', 'does not explode but decomposes', 'sublimes']) expect([t, bp(`100 °C at 10 mm Hg, ${t}`)]).toEqual([t, null]);
+    for (const t of ['decomposes', 'no odor, decomposes', 'does not explode but decomposes', 'sublimes', 'cannot be distilled without decomposition', 'not distillable without decomposition', 'does not boil without decomposition', 'does not boil before decomposing', 'if not cooled it decomposes', 'no data on decomposition', 'does not boil without subliming']) expect([t, bp(`100 °C at 10 mm Hg, ${t}`)]).toEqual([t, null]);
     expect(bp('243.5 °C, decomp. (760 mm Hg); 173.5 °C at 100 mm Hg')).toBe(243.5);
   });
 });
