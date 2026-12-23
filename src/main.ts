@@ -151,7 +151,7 @@ import { sameStamp, holderText, savedOverCheck } from './keep/shared';
 import { PerDrawing, replaceTargetKey, newmanMethodOf, webSavedOverCheck, readWebStamp, newmanBasis, newmanAfterWait, continueAfter, takenBefore, analysisCurrent, analysisRunKey, oneBySalt, OpenedWindows, PerBookWalk } from './ui/shell-guards';
 import type { FileStamp } from './keep/recovery';
 import { NEW_ITEMS } from './ui/new-items';
-import { Deck, shownSlides, LayoutId, WIDE, STANDARD, Image as SlideImage, sizeName, SlideSize, slideBackground, slideColours, type SlideSource, contentArea, deckLayouts, type SizeFit, isBuiltinLayout, hasItems, refsBoxRect, placeholderRect, textStyles, frameFields, isEmptyText, pageFills } from './deck/deck';
+import { Deck, shownSlides, LayoutId, WIDE, STANDARD, Image as SlideImage, sizeName, SlideSize, slideBackground, slideColours, type SlideSource, contentArea, deckLayouts, type SizeFit, isBuiltinLayout, hasItems, refsBoxRect, placeholderRect, textStyles, frameFields, isEmptyText, pageFills, screenFills } from './deck/deck';
 import { bulletEdits, enterOnBullet, notesCharLooks, notesLookOf, type NotesLook } from './deck/notes-look';
 import { otherVersionOfDeck, otherVersionOfFile } from './deck/other-version';
 import { RichInput } from './ui/rich-input';
@@ -7435,7 +7435,7 @@ function showCanvasState(): void {
 let listKey = '';
 let masterSeen: unknown = null;
 let indexSeen = -1;
-const slideListKey = (d: Deck) => `${d.slides.map((s, i) => s.id + (s.notes.trim() ? 'n' : '') + (s.hidden ? 'h' : '') + (s.section !== undefined ? `s${s.section}` : '') + (s.canvas ? `k${s.canvas.keys.map((k) => k.id).join('.')}` : '') + (s.transition?.advanceAfter !== undefined ? `t${s.transition.advanceAfter}` : '') + (d.narrated(i) ? 'v' : '')).join(',')}|${d.sections.map((x) => `${x.id}:${x.name}`).join('/')}|${d.size.w}x${d.size.h}|${d.looks}`;
+const slideListKey = (d: Deck) => `${d.slides.map((s, i) => s.id + (s.hidden ? 'h' : '') + (s.section !== undefined ? `s${s.section}` : '') + (s.canvas ? `k${s.canvas.keys.map((k) => k.id).join('.')}` : '') + (d.narrated(i) ? 'v' : '')).join(',')}|${d.sections.map((x) => `${x.id}:${x.name}`).join('/')}|${d.size.w}x${d.size.h}|${d.looks}`;
 
 /** Told of every change to a deck (the Compare pane, which follows Undo). */
 const deckWatchers: ((deck: Deck) => void)[] = [];
@@ -7911,7 +7911,7 @@ function drawGrid(ctx: CanvasRenderingContext2D, size: SlideSize, step: number, 
 
 async function newDesign(): Promise<void> {
   finishTyping();
-  const t = await pickTemplate();
+  const t = await pickTemplate(focusWork);
   if (t === 'blank') {
     const size = await pickDesignSize('New Design: Page Size');
     if (size) ws.newDesign(size);
@@ -7921,6 +7921,8 @@ async function newDesign(): Promise<void> {
     ws.newDesign(templateSize(t), (d) => fillTemplate(d, t));
     editor.fit();
   }
+  // (the first key typed is the design's: the button or menu the window was opened from may have the keyboard again)
+  if (t && ws.active.mode === 'design') focusWork();
 }
 
 async function designSize(): Promise<void> {
@@ -8264,10 +8266,11 @@ function hideSlides(): void {
 /**
  * Before another slide shows: what is typed in a ribbon or panel box (a transition's time, a comment)
  * goes onto the slide it was typed for. (Scrolling to the next slide leaves the focus in the box.) The
- * speaker notes and Outline View keep the focus: they know which slide each word is for.
+ * speaker notes and Outline View keep the focus: they know which slide each word is for. So do the
+ * Assistant's box and the search boxes, which have nothing of the slide's in them.
  */
 function leaveSlideBox(): void {
-  if (!document.activeElement?.closest('#notes-pane, #slide-outline')) leaveTypedBox();
+  if (!document.activeElement?.closest('#notes-pane, #slide-outline, .ai-bar, input[type="search"]')) leaveTypedBox();
 }
 
 function goSlide(i: number): void {
@@ -14438,7 +14441,7 @@ function accessibilityIssues(): Issue[] {
     const titles: (string | null)[] = [];
     deck.slides.forEach((_, i) => {
       const d = deck.docOf(i);
-      out.push(...checkDrawing(d, { slide: i, slideTitle: true, behind: pageFills(deck.page(i)), ...(d === doc ? { captionBox: (c: Caption) => renderer.captionBox(c) } : i === deck.index ? { captionBox: captionBoxesOn(d) } : {}) }));
+      out.push(...checkDrawing(d, { slide: i, slideTitle: true, behind: pageFills(deck.page(i)), screens: (deck.slides[i].canvas?.keys ?? []).flatMap((_k, key) => screenFills(deck.page(i, key)) ?? []), ...(d === doc ? { captionBox: (c: Caption) => renderer.captionBox(c) } : i === deck.index ? { captionBox: captionBoxesOn(d) } : {}) }));
       const t = [...d.captions.values()].find((c) => c.ph === 'title');
       titles.push(t ? t.runs.map((r) => r.text).join('') : null);
     });
@@ -14559,7 +14562,7 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
     fix: (issue, r) => {
       finishTyping();
       // measured afresh for each step (text made bigger has a bigger box)
-      const fixCtx = () => { const m = editor.measure(); return { captionBox: (id: number) => m.captionBox(doc.captions.get(id)!), shapeBox: (id: number) => shapeBox(doc.shapes.get(id)!), atomBoxes: (id: number) => m.atomBoxes(doc.atoms.get(id)!) }; };
+      const fixCtx = () => { const m = editor.measure(); return { captionBox: (id: number) => m.captionBox(doc.captions.get(id)!), shapeBox: (id: number) => shapeBox(doc.shapes.get(id)!), atomBoxes: (id: number) => m.atomBoxes(doc.atoms.get(id)!), tableLayout: (t: NonNullable<Shape['table']>) => renderer.tableLayout(t) }; };
       let scaled = 1;
       const apply = (i: typeof issue): boolean => {
         if (i.fix === 'fit' && i.want) {
@@ -14570,7 +14573,7 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
         }
         if (i.fix === 'text') return enlargeText(doc, i, fixCtx());
         if (i.fix === 'lines') return thickenLines(doc, i, fixCtx());
-        if (i.fix === 'fonts') return useArial(doc, i.fonts ?? []);
+        if (i.fix === 'fonts') return useArial(doc, i.fonts ?? [], fixCtx());
         return false;
       };
       // checked again after each step: one fix can undo another's work by a hair

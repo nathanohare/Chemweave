@@ -38,6 +38,7 @@ import { chargedParts } from '../chem/counterion';
 import { arrowHidden, plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
 import { cxLeftOutNote, RD_RECORD, rxnV2000Counts, v30Continued, v30Indent, v30Line, v30Words } from '../chem/reaction-io';
 import { allSpecies, captionReading, captionSpecies, loneIon, placeSpecies, readSpecies, signedCharge, type PlacedSpecies, netCharge } from '../chem/species';
+import { newBracketPair } from '../editor/groups';
 import type { Measure } from '../editor/arrange';
 import { givenPairs } from '../chem/given-pairs';
 import { expandNumbered, numberedLeft, repeatCount, repeatGroups, REPEAT_FILE_CAP, type RepeatGroup } from '../chem/polymer';
@@ -2837,11 +2838,14 @@ export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, o
 /** A molecule's numbered repeat groups (FMol.repeats) drawn as their brackets, the labelled one last, `at` placing a file's point. */
 function addRepeatBrackets(doc: Doc, m: FMol, at: (x: number, y: number) => { x: number; y: number }): number[] {
   const ids: number[] = [];
-  for (const r of m.repeats ?? []) {
+  if (!m.repeats?.length) return ids;
+  let pair = newBracketPair(doc);
+  for (const r of m.repeats) {
+    const half = r.brackets.length === 2 ? { bracketPair: pair++ } : {};
     r.brackets.forEach(([x1, y1, x2, y2], k) => {
       const p = at(x1, y1), q = at(x2, y2);
       const last = k === r.brackets.length - 1;
-      ids.push(doc.addShape({ kind: 'bracket', bracket: r.round ? 'round' : 'square', x1: p.x, y1: p.y, x2: q.x, y2: q.y, ...(r.brackets.length === 1 ? { pair: true } : {}), ...(last ? { repeat: r.label } : {}) }).id);
+      ids.push(doc.addShape({ kind: 'bracket', bracket: r.round ? 'round' : 'square', x1: p.x, y1: p.y, x2: q.x, y2: q.y, ...half, ...(r.brackets.length === 1 ? { pair: true } : {}), ...(last ? { repeat: r.label } : {}) }).id);
     });
   }
   return ids;

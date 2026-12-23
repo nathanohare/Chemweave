@@ -26,7 +26,7 @@ import * as rt from '../richtext';
 import { plainLook } from '../links';
 import type { SiFolder } from './folder';
 import { parseMarkup, writeMarkup, type Run as MarkupRun } from './markup';
-import { hiddenObjects, lineUp, printedOf } from './preview-edit';
+import { hiddenObjects, lineUp, printedOf, type KeptCaptions } from './preview-edit';
 import type { SourceBlock, SourceSpan } from './source-map';
 
 export const PREVIEW_FORMAT_FILE = 'chemweave-preview-format.json';
@@ -501,15 +501,15 @@ export const markupOnly = (look: FormatLook): look is MarkupLook =>
  * [a, b) (`printed`, lined up with the stored text as typing is, preview-edit.ts), or, with
  * `clear`, those looks taken off. `missed`: the printed stretches the stored text doesn't hold
  * (words the program adds), for the formatting file instead. `raw` is null when nothing stored
- * was in [a, b).
+ * was in [a, b). `kept`: see hiddenObjects (preview-edit.ts).
  */
-export function markupFormat(raw: string, printed: string, a: number, b: number, look: MarkupLook | 'clear'): { raw: string | null; missed: [number, number][] } {
+export function markupFormat(raw: string, printed: string, a: number, b: number, look: MarkupLook | 'clear', kept?: KeptCaptions): { raw: string | null; missed: [number, number][] } {
   const paras = parseMarkup(raw);
   // the stored text's characters, each with where it is (a link counts as one character that lines up with nothing)
   const where: { p: number; r: number; o: number }[] = [];
   let plain = '';
   // (a figure's or table's line of which nothing is printed here: its words are not the ones formatted)
-  const hidden = new Set(hiddenObjects(raw, printed).map((l) => l.line));
+  const hidden = new Set(hiddenObjects(raw, printed, kept).map((l) => l.line));
   paras.forEach((para, pi) => {
     if (hidden.has(pi)) return;
     if (pi) { plain += '\n'; where.push({ p: -1, r: -1, o: -1 }); }
