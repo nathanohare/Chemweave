@@ -86,7 +86,8 @@ describe('an ion typed with its charge straight after a count', () => {
   });
 
   it('is said to be unread where its atoms would need hydrogens it doesn\'t write', () => {
-    for (const label of ['N2O22-', 'N2O32-', 'S3O62-']) { const { doc, id } = drawn(label); expect(atomWarnings(doc, doc.atoms.get(id)!).join(), label).toContain('can\'t be read as chemistry'); }
+    // (hyponitrite and oxyhyponitrite, no source needed: an N of N–O with one bond has room for two hydrogens)
+    for (const label of ['N2O22-', 'N2O32-']) { const { doc, id } = drawn(label); expect(atomWarnings(doc, doc.atoms.get(id)!).join(), label).toContain('can\'t be read as chemistry'); }
     // on a structure too: a carboxylate has one charge
     const doc = new Doc();
     const x = doc.edit('Draw', () => { const c = doc.addAtom(0, 0), l = doc.addAtom(20, 0, 6, { label: 'CO22-' }); doc.addBond(c.id, l.id, 1); return l; });

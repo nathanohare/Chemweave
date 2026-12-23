@@ -30,8 +30,9 @@ export function chargeDigitAt(formula: string): number | undefined {
   // (a metal's symbol, not the start of a group's name: the Ac of AcO, the Pr of iPr, the Fm of Fmoc, the P with
   // a tBu of PtBu, the N with an iPr of NiPr, as startsAsGroup has them)
   const metal = (head.replace(/Pt-?Bu|N(?:iPr|iBu)/g, '').match(/[A-Z][a-z]?(?![a-z])/g) ?? []).some((s) => !GROUP_LIKE.has(s) && isMetal(elementNumber(s) ?? 0));
-  // (a gold or other cluster's ligands, Au38(SR)24−: a number no larger than its metal atoms counts them)
-  if (z === undefined && metal && Number(digits) <= Number(/^[A-Z][a-z]?(\d+)/.exec(head)?.[1] ?? 0)) return undefined;
+  // (a cluster's ligands or oxygens, Au38(SR)24− or Mo7O24 6−: a number of no more than four for each metal atom counts them)
+  const metals = metal ? Math.max(0, ...[...head.matchAll(/([A-Z][a-z]?)(\d+)/g)].filter((s) => isMetal(elementNumber(s[1]) ?? 0)).map((s) => Number(s[2]))) : 0;
+  if (metals > 1 && Number(digits) <= 4 * metals) return undefined;
   // a count of ligands: Fe(CN)63−, Co(NH3)63+, PtMe62−; without a metal only round a central atom
   // that isn't an organic one (Si(OH)62−), and never of a chain's links, (CH2)22 or (CH2CH2O)22
   if (z === undefined && /\(CH2(?!=)[^()]*\)$/.test(head)) return undefined;

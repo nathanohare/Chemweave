@@ -3663,7 +3663,7 @@ const HIGHEST_STATE: Record<string, number> = {
   Al: 3, Ga: 3, In: 3, Tl: 3, Sn: 4, Pb: 4, Bi: 5,
   Sc: 3, Ti: 4, V: 5, Cr: 6, Mn: 7, Fe: 6, Co: 5, Ni: 4, Cu: 4, Zn: 2,
   Y: 3, Zr: 4, Nb: 5, Mo: 6, Tc: 7, Ru: 8, Rh: 6, Pd: 4, Ag: 3, Cd: 2,
-  La: 3, Hf: 4, Ta: 5, W: 6, Re: 7, Os: 8, Ir: 9, Pt: 6, Au: 5, Hg: 2, Ce: 4, Th: 4, Pa: 5, U: 6, Np: 7, Pu: 7, Am: 6,
+  La: 3, Hf: 4, Ta: 5, W: 6, Re: 7, Os: 8, Ir: 9, Pt: 6, Au: 5, Hg: 2, Ce: 4, Th: 4, Pa: 5, U: 6, Pu: 7,
 };
 
 /** The most oxygens in the oxoanions of B, Si, Ge, P, As, Sb, Se and Te by oxidation state (Greenwood and Earnshaw, as HIGHEST_STATE), and in the halogens', whose own ions are read elsewhere. */
@@ -3763,8 +3763,8 @@ const CHAIN_IONS = /^(?:(S|Se|Te)([2-9]|1\d)|(O)(3))$/;
 export function chargedDiatomic(label: string, ext: number, charge: number): MiniGraph | undefined {
   // (N2+ and O2+ with the + typed: the same ions)
   const name = label.trim();
-  const typed = ext === 0 && !charge ? /^(N2|O2)\+$/.exec(name) : null;
-  if (typed) return chargedDiatomic(typed[1], ext, 1);
+  const typed = ext === 0 && !charge && !NICKNAMES[name] ? typedCharge(name) : null;
+  if (typed && (typed.digit || /^[NO]2$/.test(typed.body) && typed.charge === 1 || oxoMetalate(typed.body, typed.charge))) return chargedDiatomic(typed.body, ext, typed.charge);
   if (ext !== 0 || !charge) return undefined;
   const at = (z: number, q: number, rad = 0): MiniAtom => ({ z, charge: q, aromatic: false, dummy: false, hCount: 0, ...(rad ? { rad } : {}) });
   // (an abbreviation someone defined, or a file brought, under one of these names is that group)
@@ -3786,6 +3786,14 @@ export function chargedDiatomic(label: string, ext: number, charge: number): Min
   // (the atom that gives the metal its pair is the first: the + is on the other)
   const atoms = charge === 1 ? [at(z, 0), at(z, 1, 2)] : charge === -1 ? [at(z, -1), at(z, 0, 2)] : [at(z, -1), at(z, -1)];
   return { atoms, bonds: [{ a: 0, b: 1, order: charge < 0 ? order - 1 : order }] };
+}
+
+/** A label's text and the charge typed at its end: the digit and sign after a count (SO42−; `digit`), or the signs alone, of one kind; null for none. */
+function typedCharge(text: string): { body: string; charge: number; digit: boolean } | null {
+  const plus = text.endsWith('+'), at = chargeDigitAt(text), sign = plus ? 1 : -1;
+  if (at !== undefined) return { body: text.slice(0, at), charge: sign * Number(text[at]), digit: true };
+  const body = trimEndChars(text, plus ? '+' : '-−');
+  return body === text ? null : { body, charge: sign * (text.length - body.length), digit: false };
 }
 
 /** The ion chargedDiatomic reads a label of one element with its charge typed on the line as (Se22−, Hg22+), or undefined. */
@@ -3811,7 +3819,7 @@ function typedIonShort(label: string, ext: number): boolean {
 
 /**
  * Whether a metal's oxo ion with its charge, bonded to the structure, would have the metal past its highest oxidation state
- * (UO2 2+, CrO4 2− or MnO4 − on a carbon), or is dimercury(2+), whose atoms have no bond to spare: the ion on its own, not
+ * (UO22+ or CrO42−, typed, on a carbon), or is dimercury(2+), whose atoms have no bond to spare: the ion on its own, not
  * a group, which read as one takes hydrogens nobody wrote.
  */
 function overOxidized(name: string, ext: number, charge: number): boolean {
@@ -3838,13 +3846,14 @@ export const unreadIon = (label: string, ext: number, charge: number): boolean =
   const m = ext === 0 ? /^((?:F|Cl|Br|I)2)([-−+]?)$/.exec(label.trim()) : null;
   if (m) return !NICKNAMES[m[1]] && (!!charge || !!m[2]);
   // (the signs typed at its end, of one kind, or the digit and sign after a count, SO42−)
-  const text = label.trim(), plus = text.endsWith('+'), at = charge ? undefined : chargeDigitAt(text);
-  const body = charge ? text : at !== undefined ? text.slice(0, at) : trimEndChars(text, plus ? '+' : '-−');
-  const q = body === text ? charge : (plus ? 1 : -1) * (at !== undefined ? Number(text[at]) : text.length - body.length);
-  if (ext !== 0) return overOxidized(body, ext, q);
+  const text = label.trim(), typed = charge ? null : typedCharge(text), body = typed?.body ?? text, q = typed?.charge ?? charge;
+  if (ext !== 0) return !!typed?.digit && overOxidized(body, ext, q);
   // (fluorides with one charge only, PF6 −: PF62− is no ion)
   if (q < -1 && /^(?:BF4|PF6|AsF6|SbF6)$/.test(body)) return true;
-  return oxoMetalate(body, q) === null;
+  const ion = oxoMetalate(body, q);
+  // (a metal's halide whose charge gives it a state it doesn't have, InCl62−)
+  const halide = typed?.digit && ion === undefined ? /^([A-Z][a-z]?)(?:(?:F|Cl|Br|I)\d*)+$/.exec(body) : null;
+  return ion === null || (!!halide && Object.prototype.hasOwnProperty.call(HIGHEST_STATE, halide[1]));
 };
 
 /** Group 13 metals, which take a fourth bond as an acceptor (an ate complex). */

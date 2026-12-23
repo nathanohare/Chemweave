@@ -211,8 +211,8 @@ function scriptsOf(text: string): { sub: Set<number>; sup: Set<number> } {
   const sub = new Set(formulaDigits(text)), sup = new Set<number>();
   for (const m of formulaMatches(text)) {
     // (an ion's typed straight after its count, CrO42−, by the rule labels are read with)
-    const sign = text[m.end] === '−' ? '-' : text[m.end];
-    if (!m.text.includes('[') && (sign === '+' || sign === '-') && !/^[A-Za-z0-9[(]/.test(text.slice(m.end + 1)) && chargeDigitAt(m.text + sign) !== undefined) {
+    const sign = /[−–]/.test(text[m.end] ?? '') ? '-' : text[m.end];
+    if (!m.text.includes('[') && (sign === '+' || sign === '-') && !/^(?:[A-Za-z0-9[]|\((?!(?:aq|s|l|g)\)))/.test(text.slice(m.end + 1, m.end + 6)) && chargeDigitAt(m.text + sign) !== undefined) {
       sub.delete(m.end - 1);
       sup.add(m.end - 1).add(m.end);
       continue;
