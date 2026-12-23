@@ -52,6 +52,29 @@ describe('a structure named in the Selection Pane', () => {
     expect(o.kind === 'drawing' && o.float?.name).toBe('Benzene');
   });
 
+  it('is given a kept name of a sensible length, and a group that is a number, by a damaged file', async () => {
+    const files = unzipSync(await writeDocx(docWith({ wrap: 'square', x: 10, y: 10, name: 'Benzene', group: 3 }), deps));
+    const part = Object.keys(files).find((k) => /^customXml\/item\d+\.xml$/.test(k) && strFromU8(files[k]).includes('floats'))!;
+    const was = strFromU8(files[part]).replace(/&quot;/g, '"');
+    const kept = /"floats":\{"(\d+)":\{[^}]*\}\}/.exec(was)!;
+    const read = async (floats: string) => {
+      const { doc } = await readDocx(rezip({ ...files, [part]: strToU8(was.replace(kept[0], () => `"floats":{"${kept[1]}":${floats}}`)) }));
+      const o = Object.values(doc.objects)[0];
+      return o.kind === 'drawing' ? o.float : undefined;
+    };
+    expect(was).toContain('"group":3');
+    expect((await read(`{"group":3,"name":"${'x'.repeat(50_000)}"}`))!.name).toHaveLength(1000);
+    const odd = await read(`{"group":["${'x'.repeat(50_000)}"],"name":["Benzene"]}`);
+    expect(odd!.group).toBeUndefined();
+    expect(odd!.name).toBe('Benzene');
+    expect((await read('null'))!.name).toBe('Benzene');
+    // (a long name of the figure's own is kept whole)
+    const long = 'Benzene '.repeat(300).trim();
+    const again = await readDocx(await writeDocx(docWith({ wrap: 'square', x: 10, y: 10, name: long }), deps));
+    const o = Object.values(again.doc.objects)[0];
+    expect(o.kind === 'drawing' && o.float?.name).toBe(long);
+  });
+
   it('stays a structure when it was renamed in Word itself', async () => {
     const files = unzipSync(await writeDocx(docWith(), deps));
     const { doc } = await readDocx(withDoc(files, (x) => x.replace(/(<wp:docPr id="\d+" name=")Chem Illustrator drawing 1"/, '$1Benzene"')));

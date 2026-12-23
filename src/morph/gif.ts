@@ -106,10 +106,10 @@ function lzw(out: Bytes, px: Uint8Array, minSize: number): void {
 
 /**
  * An animated GIF of `n` frames all the same size, each shown for `delayMs` (stored in hundredths
- * of a second), looping for ever (`loop` 0) or that many times. Frames are asked for twice (once
+ * of a second), looping for ever (`loop` 0), that many times, or played once and left on its last frame (`loop` null). Frames are asked for twice (once
  * to choose the colours, once to write them), so a long clip never has to sit in memory whole.
  */
-export async function encodeGif(n: number, frameAt: (i: number) => RgbaFrame | Promise<RgbaFrame>, delayMs: number, loop = 0): Promise<Uint8Array> {
+export async function encodeGif(n: number, frameAt: (i: number) => RgbaFrame | Promise<RgbaFrame>, delayMs: number, loop: number | null = 0): Promise<Uint8Array> {
   if (!n) throw new Error('No frames to save.');
   const counts = new Map<number, number>();
   let w = 0, h = 0;
@@ -136,7 +136,8 @@ export async function encodeGif(n: number, frameAt: (i: number) => RgbaFrame | P
   out.byte(0x80 | ((bitsPer - 1) << 4) | (bitsPer - 1));
   out.byte(0); out.byte(0);
   for (let i = 0; i < 1 << bitsPer; i++) { const c = pal[i] ?? 0; out.byte(c >> 16); out.byte((c >> 8) & 255); out.byte(c & 255); }
-  out.byte(0x21); out.byte(0xff); out.byte(11); out.str('NETSCAPE2.0'); out.byte(3); out.byte(1); out.word(loop); out.byte(0);
+  // (a GIF without this block plays once)
+  if (loop !== null) { out.byte(0x21); out.byte(0xff); out.byte(11); out.str('NETSCAPE2.0'); out.byte(3); out.byte(1); out.word(loop); out.byte(0); }
 
   const cs = Math.max(1, Math.round(delayMs / 10));
   // each run of identical frames (the holds) becomes one longer frame
