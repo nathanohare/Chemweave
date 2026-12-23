@@ -95,7 +95,7 @@ import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type A
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, placeUnderText, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
-import { repeatGroups, expandNumbered, speciesDrawnOut, hasNumbered, movedCuts, labelBrackets, pairsOf, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, REPEAT_LEFT_SMILES, type RepeatGroup } from './chem/polymer';
+import { repeatGroups, expandNumbered, speciesDrawnOut, hasNumbered, movedCuts, labelBrackets, pairsOf, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup } from './chem/polymer';
 import { rGroupsOf, rowMolfiles, rowNumbers, rGroupCells, rowsForLabels, rowMasses, type RowMass } from './chem/rgroup';
 import { genericSites, genericNamesOf, combinations, buildVariant, variantMolfile, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
 import { rGroupGrid, type RGroupRow } from './ui/rgroup-grid';
@@ -222,7 +222,7 @@ import { Backstage, addFileTabs } from './ui/backstage';
 import { fileViewSections, MNEMONIC_SECTIONS, renderFileSection, sectionShows, type FileSectionSpec } from './ui/file-view-pages';
 import { SmartPane } from './ui/smart-pane';
 import { commandDef } from './commands/registry';
-import { commentPagesSvg, handoutLayout, handoutSetup, handoutPageSvg, notesPageSize, notesPageSvg, outlinePagesSvg, type HandoutSetup } from './deck/notes-pages';
+import { commentPagesSvg, handoutLayout, handoutSetup, handoutPageSvg, notesPageSize, notesPagesSvg, outlinePagesSvg, type HandoutSetup } from './deck/notes-pages';
 import { OutlineView } from './ui/outline-view';
 import { pasteChoices } from './ui/paste-options';
 import { NotesPageView, editHandoutMaster, editNotesMaster } from './ui/notes-page-view';
@@ -11542,7 +11542,7 @@ function printSource(tab: Tab): PrintSource | null {
       };
     }
     const m = deck.master;
-    const measure = (t: string, k: number) => measureText(t, k, m.notesPage?.font || m.bodyFont || 'Arial');
+    const measure = (t: string, k: number, style = '') => measureText(t, k, m.notesPage?.font || m.bodyFont || 'Arial', style);
     // (comments and the outline are in the body font, whatever the notes are in)
     const bodyFont = m.bodyFont || 'Arial', measureBody = (t: string, k: number) => measureText(t, k, bodyFont);
     const handout = handoutSetup(m.handout);
@@ -11558,7 +11558,7 @@ function printSource(tab: Tab): PrintSource | null {
         // (nothing saved, and nothing changed from PowerPoint's own: the presentation isn't marked changed for it)
         if (deck.settings.print || JSON.stringify(print) !== JSON.stringify(deckPrintOf(defaultOptions('slides'), 6))) deck.setSettings({ ...deck.settings, print }, 'Print Settings');
       },
-      makeKey: (o) => `${o.slideLayout}|${o.frame}|${o.hiddenSlides}|${o.markup}|${o.paper}|${o.which}|${printedWay(o)}`,
+      makeKey: (o) => `${o.slideLayout}|${o.frame}|${o.hiddenSlides}|${o.markup}|${o.longNotes}|${o.notesFormatting}|${o.paper}|${o.which}|${printedWay(o)}`,
       make: async (o, picked = []) => {
         // hidden slides only when asked for (or the current slide, printed by itself)
         const list = o.which === 'current' || o.hiddenSlides ? picked : picked.filter((i) => !deck.slides[i]?.hidden);
@@ -11588,7 +11588,8 @@ function printSource(tab: Tab): PrintSource | null {
           const size = notesPageSize(m.notesPage);
           const pages: { html: string; w: number; h: number }[] = [];
           list.forEach((i, j) => {
-            pages.push({ html: notesPageSvg(m, deck.size, firsts[j], deck.slides[i].notes, i + firstSlideNumber(deck.settings), measure, placeSvg), w: size.w, h: size.h });
+            const s = deck.slides[i];
+            for (const html of notesPagesSvg(m, deck.size, firsts[j], { text: s.notes, look: s.notesLook }, i + firstSlideNumber(deck.settings), measure, placeSvg, { long: o.longNotes, formatted: o.notesFormatting })) pages.push({ html, w: size.w, h: size.h });
             if (withComments && commentsOf(i).length) for (const html of commentPagesSvg(size, i + firstSlideNumber(deck.settings), commentsOf(i), measureBody, bodyFont)) pages.push({ html, w: size.w, h: size.h });
           });
           return { pages, note: missedNote(got.missed, got.unmade) };
@@ -19365,7 +19366,7 @@ function analysisExport(f: Set<number>, ions: Caption[], groups: RepeatGroup[]):
   const x = expandNumbered(doc, f, groups, undefined, species.species);
   // (with what holds each hapto complex together, from the drawing the molfile was written from, so
   // a metal copied by a drawn-out unit is joined to its own rings: molfile.ts haptoJoins)
-  if (!x) { const e0 = toMolfile(doc, f, '', species); return { ...e0, left: groups.filter((g) => g.inner.some((id) => f.has(id))), names, groups, joins: haptoJoins(doc, e0) }; }
+  if (!x) { const e0 = toMolfile(doc, f, '', species); return { ...e0, left: groups.filter((g) => unitOf(g, f)), names, groups, joins: haptoJoins(doc, e0) }; }
   const ex = toMolfile(x.doc, x.ids, '', { species: speciesDrawnOut(species.species, x) });
   // a crossing bond the drawing-out moved (a chain's far end, now from its last unit), by the
   // molfile's atom indices, so a bracket beside it is cut where the bond now is
