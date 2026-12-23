@@ -17,10 +17,10 @@
 
 import { MAX_CELL_TEXT } from './sheet-sniff';
 import { Package, PackageReader, xml, xmlAttr, hex6, REL, kids, kid, rAttr, PackageError, bytesHash, partKey, bareFormula, onOff, emuPx } from './ooxml';
-import { DAMAGED_KEPT, appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, writeTree, relativeTarget, type KeptTree } from './kept-parts';
+import { DAMAGED_KEPT, appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, treeFits, writeTree, relativeTarget, type KeptTree } from './kept-parts';
 import { printOf } from './native-print';
 import { dataUrl, fromDataUrl } from '../render/images';
-import { placedSrc, srcTurn, uprightPicture } from '../render/upright';
+import { placedSrc, srcTurn, turnedBy, turnsBy, uprightPicture } from '../render/upright';
 import { isoSerial } from '../sheet/dates';
 import { GRID_NAME, gridOf, gridNameXml, crossRefs, cutAway, heldCells, readGridName, readsKey, restoreCopies, restoreSheet, tidy, rowKey, spillHash, spillHashText, moveFilter, moveFormula, STILL, type Drawn, type Grid, type Mover, type PutBack } from './xlsx-relocate';
 import { officeLink, linkFromTarget } from '../links';
@@ -2541,8 +2541,12 @@ function added(all: ObjectNotes | null, more: ObjectNotes | null): ObjectNotes |
 
 /** The most things (cells, shapes, notes...) made from sheets, drawings, tables and notes used in more than one place, all those after each one's first together. */
 const MOST_AGAIN = 100_000;
-/** And from the records of PivotTables: several of them may well share one large block of records, which Excel keeps once. */
-const MOST_PIVOTS_AGAIN = 10_000_000;
+/** And from what PivotTables say of their records (their caches): many of them may well share a large one, which Excel keeps once. */
+const MOST_PIVOTS_AGAIN = 3_000_000;
+/** The most linked cells read from a sheet, and from all the sheets of a workbook together. */
+const MOST_LINKS = 250_000, MOST_BOOK_LINKS = 1_000_000;
+/** The most rows of a workbook hidden because their sheets hide every row they don't list: those of two whole sheets. */
+const MOST_UNLISTED = 2 * MAX_ROWS;
 
 /** What is said when text cells point to text the file doesn't have. */
 const TEXT_MISSING = 'The text of some cells is missing from this file; those cells were left empty.';
@@ -2590,26 +2594,48 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   const again = new RepeatRoom(MOST_AGAIN), pivotsAgain = new RepeatRoom(MOST_PIVOTS_AGAIN), places = new Map<string, boolean>();
   let repeatsCut = false;
   /** Whether a part may be read for a place of the file (a sheet, a table of it): for its first place always, for others while there is room. A place that asks again gets the same answer. */
-  const mayRead = (path: string, place: string | number, room = again): boolean => {
+  const mayRead = (path: string, place: string | number, room = again, cost = () => xmlCost(pkg.bytes(path))): boolean => {
     const key = `${place} ${path}`;
     let may = places.get(key);
     if (may === undefined) {
-      places.set(key, (may = room.may(path, () => xmlCost(pkg.bytes(path)))));
+      places.set(key, (may = room.may(path, cost)));
       if (!may) repeatsCut = true;
     }
     return may;
   };
   /** A picture of the file as the sheets show it, made once however many places show it. */
   const pictureOf = once((path: string) => { const bytes = pkg.bytes(path); return bytes ? bytesDataUrl(bytes, path, pkg.contentType(path)) : null; });
-  const turnedPictures = new Map<number, (src: string) => string>();
+  // (a photo is turned by one angle only, so there is one turned copy of it, however its places say that angle: 90 or 450 degrees)
+  const turnedPictures = new Map<string, string>();
   const placedOf = (src: string, rot = 0): string => {
-    let of = turnedPictures.get(rot);
-    if (!of) turnedPictures.set(rot, (of = once((x: string) => placedSrc(x, rot) ?? x)));
-    return of(src);
+    const by = turnedBy(src);
+    if (!by || !turnsBy(rot, by)) return src;
+    let turned = turnedPictures.get(src);
+    if (turned === undefined) turnedPictures.set(src, (turned = placedSrc(src, by) ?? src));
+    return turned;
   };
   const xmlAt = (path: string | null | undefined, place: string | number, room = again): Document | null => (path && mayRead(path, place, room) ? pkg.xml(path) : null);
+  /** The room for the shapes of a sheet's embedded objects. */
+  const shapeRoom = (si: number) => (shape: string, place: number, size: () => number): boolean => mayRead(shape, `${si} ${place}`, again, () => size() / 50);
+  /** What PivotTables say of their records, read once for all that share it. */
+  const pivotCacheOf = once((path: string) => pkg.xml(path));
+  /** The text of a query table's part. */
+  const queryText = once((path: string) => pkg.text(path));
+  /** The linked cells and the unlisted hidden rows there is room for yet in the workbook. */
+  let linksInBook = MOST_BOOK_LINKS, unlistedInBook = MOST_UNLISTED;
   /** The ChemDraw data of an embedded object and the cell it was saved for, found once for each part however many objects show it. */
   const cdxOf = once((bin: Uint8Array) => { const cdx = chemdrawCdx(bin); return cdx && { cdx, print: bytesHash(cdx) }; }), cellTagOf = once(oleCellTag);
+  /** The structure in ChemDraw data and what reading it had to say, by the data's print: read once however many cells hold it (a structure is replaced when changed, never changed in place). */
+  const chemdrawRead = new Map<string, { contents: Contents | null; said: ObjectNotes | null }>();
+  const structureIn = (cdx: Uint8Array, print: string) => {
+    let got = chemdrawRead.get(print);
+    if (!got) {
+      let said: ObjectNotes | null = null, contents: Contents | null = null;
+      try { contents = _deps?.readChemdraw?.(cdx, book.drawingStyle, (n) => { said = n; }) ?? null; } catch { /* not readable here */ }
+      chemdrawRead.set(print, (got = { contents, said }));
+    }
+    return got;
+  };
 
   const relTarget = (type: string) => [...rels.values()].find((r) => r.type === type)?.target ?? null;
   // (an optional part that is damaged, an unclosed element, an entity or nested too deep, costs what it holds, said with `note`, not the
@@ -2744,9 +2770,11 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   book.kept = readKeptParts(pkg, { main: wbPath, damaged: (note) => { if (!warnings.includes(note)) warnings.push(note); }, ours: (r) => r.namespaceURI === MODEL_NS, theme: true, ...(keepConnections ? { trees: [KEPT_FEATURE_REL.connections] } : {}) });
   if (book.kept?.theme) book.kept.theme.look = JSON.stringify(workbookTheme);
   // links to other workbooks (formulas reading [1]Sheet1!A1), kept as they are to save back in the same order
+  const linkTree = once((path: string) => readTree(pkg, path));
   for (const ref of kids(kid(root, 'externalReferences'), 'externalReference')) {
     const r = rels.get(rAttr(ref, 'id') ?? '');
-    const tree = r && !r.external ? readTree(pkg, r.target) : null;
+    const tree = r && !r.external ? linkTree(r.target) : null;
+    if (r && tree && !treeFits(again, tree)) { repeatsCut = true; break; }
     if (r && tree) book.externalLinks.push({ from: 'main', type: r.type, path: r.target, ...tree });
   }
   // another program's text is shown as it wrote it (Q1 stays Q1); ours as it was made here
@@ -3030,6 +3058,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           if (isOn(col.getAttribute('collapsed'))) s.setColFolded(c, FOLDED_ANY);
         }
       }
+      // (a few letters can say all the columns of a sheet: another sheet of this part costs what they made, and the sheet itself)
+      again.made(path!, 100 + xmlCost(pkg.bytes(path!)) + 4 * MAX_COLS - colBudget);
 
       // cells
       const sharedF = new Map<string, { r: number; c: number; text: string }>();
@@ -3208,7 +3238,11 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         let last = -1;
         for (const r of listed) if (r > last) last = r;
         // budget: a row past Excel's last one isn't listed (above)
-        for (let r = 0; r <= last; r++) if (!listed.has(r)) s.setRowHidden(r, true);
+        // budget: two whole sheets of rows in a workbook (unlistedInBook)
+        for (let r = 0; r <= last; r++) if (!listed.has(r)) {
+          if (unlistedInBook-- <= 0) { notKept.add('hidden rows of some sheets (shown here)'); break; }
+          s.setRowHidden(r, true);
+        }
       }
 
       // which groups of the outline are folded
@@ -3282,7 +3316,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       const objects = new Map<number, string>();
       if (savedCdx.size && [...savedStructures.values()].includes(null)) {
         const vmlAt = [...pkg.rels(path!).values()].find((r) => r.type === NOTES_REL.vml)?.target, vml = vmlAt && mayRead(vmlAt, si) ? vmlAt : null;
-        for (const o of readSheetOle(pkg, path!, ws, vml, dr)) {
+        for (const o of readSheetOle(pkg, path!, ws, vml, dr, undefined, shapeRoom(si))) {
           const bin = o.parts.find((p) => p.rel.endsWith('/oleObject') || p.rel.endsWith('/package')), cdx = o.at && bin ? cdxOf(bin.bytes) : null;
           if (!cdx) continue;
           const m = s.mergeAt(o.at![1], o.at![0]);
@@ -3298,7 +3332,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         const shown = (print: string) => { const x = savedAs.get(`${print} ${wrote}`); return x && ([home ? own : undefined, here].find((y) => y && (y.cdx === print || y.pic === print)) ?? x); };
         const image = p && pkg.rels(drawingPath!).get(p.embed)?.target;
         let told = object ? shown(object) : undefined;
-        if (!told && image) { const bytes = pkg.bytes(image); told = bytes ? shown(bytesHash(bytes)) : undefined; }
+        if (!told && image) { const print = pkg.hash(image); told = print ? shown(print) : undefined; }
         if (told) return told;
         // (an object changed in ChemDraw from Excel is read into its cell below)
         if (!p) return own && !savedCdx.has(object!) ? own : null;
@@ -3369,7 +3403,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         if (r.type !== RELS.table) continue;
         const td = xmlAt(r.target, `${si} ${rid}`);
         const queryPath = keepConnections ? queryTableOf(pkg, r.target) : null;
-        const got = td ? readTable(td, tables.length + 1, queryPath ? pkg.text(queryPath) : null, dxfEls) : null;
+        const got = td ? readTable(td, tables.length + 1, queryPath && mayRead(queryPath, `${si} ${rid}`) ? queryText(queryPath) : null, dxfEls) : null;
         if (!got) continue;
         // (a query table's link holds while the header cells name its columns as its part does, as they do in Excel's files)
         if (got.table.query) {
@@ -3454,7 +3488,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         if (r.type !== PIVOT_REL.table) continue;
         const td = xmlAt(r.target, `${si} ${rid}`);
         const cacheTarget = [...pkg.rels(r.target).values()].find((x) => x.type === PIVOT_REL.cache)?.target;
-        const cacheDoc = xmlAt(cacheTarget, `${si} ${rid}`, pivotsAgain);
+        const cacheDoc = td && cacheTarget && mayRead(cacheTarget, `${si} ${rid}`, pivotsAgain, () => (pkg.bytes(cacheTarget)?.length ?? 0) / 500) ? pivotCacheOf(cacheTarget) : null;
         const got = td ? readPivot(td, cacheDoc, s.name, cacheTarget ? pkg.rels(cacheTarget) : undefined) : null;
         if (!got) { notKept.add('some PivotTables (their cells are kept)'); continue; }
         const file = keepPivot(pkg, td!, cacheDoc!, cacheTarget!, got, pivotFormats, keptPivotCaches);
@@ -3641,7 +3675,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       leftOut.sheet(pkg, path!, ws, vmlPath ? pkg.text(vmlPath) : null, (t) => keptQueries.has(t));
       // embedded objects (a ChemDraw structure pasted into Excel, an embedded Word file): kept to save back
       const ownSeen = new Set<string>();
-      const ole = readSheetOle(pkg, path!, ws, vmlPath ?? null, dr, lostOle).filter((o) => {
+      const ole = readSheetOle(pkg, path!, ws, vmlPath ?? null, dr, lostOle, shapeRoom(si)).filter((o) => {
         // a structure saved here as a ChemDraw object: known by the cell named in its own data (which
         // Excel keeps), else by its VML shape's name, else by its ChemDraw data being one saved here,
         // else (a ChemDraw object over a structure cell, in a workbook with structures saved as objects) by where it is
@@ -3681,8 +3715,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           return false;
         }
         // changed in ChemDraw from Excel: the cell's structure as ChemDraw saved it, where it can be read
-        let said: ObjectNotes | null = null;
-        const contents = cdx && home && again.may(`cdx ${print}`, () => cdx.length / 20) ? (() => { try { return _deps?.readChemdraw?.(cdx, book.drawingStyle, (n) => { said = n; }) ?? null; } catch { return null; } })() : null;
+        const { contents, said } = cdx && home ? structureIn(cdx, print!) : { contents: null, said: null };
         if (!contents || !home || !contents.atoms.length) { keptOver.add(o); o.over = true; return true; }
         const [c, r] = home;
         // text typed in the cell in Excel, apart from the object, is kept: the object stays over it, as it was kept
@@ -3731,8 +3764,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       // links: Excel's own (a cell range takes its link on each of its cells)
       const linkRels = pkg.rels(path!);
       // (no more than 250,000 linked cells in a sheet, all its links together: one cell in use near
-      // XFD1048576 makes the "last cell in use" the whole sheet, and a whole-sheet link 17 billion cells)
-      let linksLeft = 250000;
+      // XFD1048576 makes the "last cell in use" the whole sheet, and a whole-sheet link 17 billion cells;
+      // and no more than a million in the workbook)
+      let linksLeft = Math.min(MOST_LINKS, linksInBook);
       for (const h of kids(kid(ws, 'hyperlinks'), 'hyperlink')) {
         const R = parseRange(h.getAttribute('ref') ?? '');
         const rel = linkRels.get(rAttr(h, 'id') ?? '');
@@ -3745,11 +3779,12 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         if (r2 < R.r2 || c2 < R.c2) notKept.add('links on cells past the last one in use');
         const width = Math.min(c2 - R.c1 + 1, linksLeft);
         const rows = Math.min(r2 - R.r1 + 1, width > 0 ? Math.floor(linksLeft / width) : 0);
-        if (rows < r2 - R.r1 + 1 || width < c2 - R.c1 + 1) notKept.add('links past the first 250,000 linked cells of a sheet');
+        if (rows < r2 - R.r1 + 1 || width < c2 - R.c1 + 1) notKept.add(linksInBook < MOST_LINKS ? 'links past the first million linked cells of the workbook' : 'links past the first 250,000 linked cells of a sheet');
         if (rows <= 0) continue;
         r2 = R.r1 + rows - 1;
         c2 = R.c1 + width - 1;
         linksLeft -= rows * width;
+        linksInBook -= rows * width;
         // budget: 250,000 linked cells at most (linksLeft, above)
         for (let r = R.r1; r <= r2; r++) for (let c = R.c1; c <= c2; c++) s.setLink(r, c, link);
       }
@@ -3896,7 +3931,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       `shown as #VALUE! here, and kept for Excel unless ${richCells > 1 ? 'the cells are' : 'the cell is'} changed.`);
   } else if (richCells) notKept.add(`${richCells} ${what(richCells > 1).replace(/^a /, '')} placed in ${richCells > 1 ? 'cells' : 'a cell'}`);
   for (const item of leftOut.items()) notKept.add(item);
-  if (repeatsCut) warnings.push('This workbook uses the same sheet, drawing, table or notes in a great many places. Past a limit, the repeats were left out.');
+  if (repeatsCut) warnings.push('This workbook uses the same part (a sheet, drawing, table, PivotTable or list of notes, say) in a great many places. Past a limit, the repeats were left out.');
   if (reshapedPictures) notKept.add(`the Crop to Shape of ${reshapedPictures} picture${reshapedPictures > 1 ? 's' : ''} (shown as ${reshapedPictures > 1 ? 'rectangles' : 'a rectangle'})`);
   if (foreignPictures) notKept.add(`${foreignPictures} picture${foreignPictures > 1 ? 's' : ''} or chart${foreignPictures > 1 ? 's' : ''}`);
   if (unknownFormulas) warnings.push(`${unknownFormulas} formula${unknownFormulas > 1 ? 's use' : ' uses'} Excel functions Chemweave can't calculate yet.`);

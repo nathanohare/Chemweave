@@ -103,9 +103,10 @@ function declareRequired(copy: Element, from: Element): void {
 
 /**
  * The embedded objects of a worksheet (`ws`, at `path`), with their VML shapes (`vmlPath`) and
- * Excel 2010's twin shapes in the DrawingML drawing (`drawing`).
+ * Excel 2010's twin shapes in the DrawingML drawing (`drawing`). Excel gives each object a shape of
+ * its own; `mayUse` says whether one that several name may be used by one more (the shape, the object's place, its size).
  */
-export function readSheetOle(pkg: PackageReader, path: string, ws: Element, vmlPath: string | null, drawing: Document | null, lost: string[] = []): KeptSheetOle[] {
+export function readSheetOle(pkg: PackageReader, path: string, ws: Element, vmlPath: string | null, drawing: Document | null, lost: string[] = [], mayUse: (part: string, place: number, size: () => number) => boolean = () => true): KeptSheetOle[] {
   const list = kid(ws, 'oleObjects');
   if (!list) return [];
   const rels = pkg.rels(path);
@@ -135,7 +136,7 @@ export function readSheetOle(pkg: PackageReader, path: string, ws: Element, vmlP
       }
     }
   }
-  for (const item of kids(list)) {
+  for (const [place, item] of kids(list).entries()) {
     const ole = item.localName === 'oleObject' ? item : item.localName === 'AlternateContent' ? Array.from(item.getElementsByTagName('*')).find((x) => x.localName === 'oleObject') : undefined;
     if (!ole) { lost.push(''); continue; }
     const shapeId = ole.getAttribute('shapeId') ?? '';
@@ -166,7 +167,7 @@ export function readSheetOle(pkg: PackageReader, path: string, ws: Element, vmlP
     // its VML shape, found by its shape id
     const spid = `_x0000_s${shapeId}`;
     const shape = shapeId && vmlText ? vmlShapes.get(spid) : undefined;
-    if (shape && vmlRels) {
+    if (shape && vmlRels && mayUse(`${vmlPath} ${spid}`, place, () => shape.length)) {
       const vparts: KeptOlePart[] = [];
       const vseen = new Map<string, number>();
       const text = shape.split(spid).join('_x0000_s@@spid@@').replace(/(o:relid|r:id)="([^"]*)"/g, (all, attr: string, id: string) => {
@@ -185,7 +186,8 @@ export function readSheetOle(pkg: PackageReader, path: string, ws: Element, vmlP
       kept.vml = { shape: text, shapeType, parts: vparts };
     }
     // Excel 2010's twin in the drawing: an AlternateContent whose compatExt names the shape
-    const ac = shapeId ? twins.get(spid) : undefined;
+    const twinOf = shapeId ? twins.get(spid) : undefined;
+    const ac = twinOf && mayUse(`${path} twin ${spid}`, place, () => twinOf.textContent!.length + 50 * twinOf.getElementsByTagName('*').length) ? twinOf : undefined;
     // (it must lead to no parts of its own to be kept as text)
     if (ac && !Array.from(ac.getElementsByTagName('*')).some((x) => Array.from(x.attributes).some((a) => a.namespaceURI === REL_NS))) {
       const twin = ac.cloneNode(true) as Element;

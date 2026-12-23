@@ -20,6 +20,7 @@
 // changes them, as Office does.
 
 import { strToU8 } from 'fflate';
+import { RepeatRoom } from './repeat-room';
 import { NS, REL, partKey, partText, kids, xml, type Package, type PackageReader } from './ooxml';
 import { PartTooDeep, declaresEntities } from './xml';
 import { dataUrl, fromDataUrl } from '../render/images';
@@ -158,6 +159,15 @@ export interface KeptReadOptions {
 /** What is said when a damaged part kept for other programs was left out. */
 export const DAMAGED_KEPT = 'Something in this file that Chemweave only keeps for other programs, such as an add-in\'s settings, was damaged and was left out.';
 
+/** How much of the parts of add-ins may be kept again, for relationships that share them. */
+const MOST_KEPT_AGAIN = 100_000;
+
+/** Whether there is room to keep a tree too, its parts perhaps kept with others already. */
+export function treeFits(room: RepeatRoom, tree: Pick<KeptTree, 'parts'>): boolean {
+  const sizes = new Map(tree.parts.map((p) => [partKey(p.path), (p.xml ?? p.data ?? '').length / 50]));
+  return room.mayAll([...sizes.keys()], (k) => sizes.get(k)!);
+}
+
 /** Everything another program left in the file that this app doesn't read; undefined when there is none. */
 export function readKeptParts(pkg: PackageReader, opts: KeptReadOptions): KeptParts | undefined {
   const out: KeptParts = {};
@@ -193,11 +203,19 @@ export function readKeptParts(pkg: PackageReader, opts: KeptReadOptions): KeptPa
   if (props.length) out.props = props;
   // add-ins' task panes and settings, from the package and from the main part
   const trees: KeptTree[] = [];
+  // (each such part has one relationship to it; the parts it leads to may be shared, but a file that names one part a great many times is a damaged one)
+  const again = new RepeatRoom(MOST_KEPT_AGAIN), had = new Set<string>();
   for (const [from, part] of [['', ''], ['main', opts.main]] as const) {
     for (const r of pkg.rels(part).values()) {
       if (r.external || (r.type !== KEPT_REL.addinPanes && r.type !== KEPT_REL.addin && !(from === 'main' && opts.trees?.includes(r.type)))) continue;
+      const key = `${from} ${r.type} ${partKey(r.target)}`;
+      if (had.has(key)) continue;
+      had.add(key);
       const tree = readTree(pkg, r.target, false, damaged);
-      if (tree) trees.push({ from, type: r.type, path: r.target, ...tree });
+      if (!tree) continue;
+      if (treeFits(again, tree)) trees.push({ from, type: r.type, path: r.target, ...tree });
+      // (past the limit nothing more is read)
+      else { damaged(); break; }
     }
   }
   if (trees.length) out.trees = trees;
