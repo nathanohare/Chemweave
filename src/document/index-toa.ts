@@ -128,6 +128,24 @@ const collate = new Intl.Collator(undefined, { sensitivity: 'base', numeric: tru
 /** Where a mark is, and how its page is printed. */
 interface Mark extends MarkedAt { bold?: boolean; italic?: boolean }
 
+/**
+ * Where a mark comes among the pages: its paragraph, or for one in a table or a text box laid out on a later page, just before the
+ * first paragraph on that page or one after it (up to the last paragraph `last` with a mark, after which the order is the same).
+ */
+function placeOf(m: Mark, pageOf: PageOf, last: number, known: Map<string, number>): number {
+  if (!m.at) return m.para;
+  const page = pageOf(m.para, undefined, m.at);
+  if (!page || page === pageOf(m.para)) return m.para;
+  const k = `${m.para} ${page}`;
+  let got = known.get(k);
+  if (got === undefined) {
+    let q = m.para + 1;
+    while (q <= last) { const p = pageOf(q); if (p === page || Number(p) > Number(page)) break; q++; }
+    known.set(k, (got = q - 0.5));
+  }
+  return got;
+}
+
 /** Pages in the order of the text, each once (a bold or italic mark makes its page so); endnotes, set after the text, last. */
 function pagesFor(marks: Mark[], pageOf: PageOf): PageRef[] {
   const out = new Map<string, PageRef>();
@@ -135,7 +153,8 @@ function pagesFor(marks: Mark[], pageOf: PageOf): PageRef[] {
   const objects = new Map<number, number>();
   for (const { at } of marks) if (at && !objects.has(at.id)) objects.set(at.id, objects.size);
   const object = ({ at }: Mark) => (at ? objects.get(at.id)! : -1), row = ({ at }: Mark) => at?.cell?.r ?? 0;
-  for (const m of [...marks].sort((a, b) => Number(a.end !== undefined) - Number(b.end !== undefined) || a.para - b.para || object(a) - object(b) || row(a) - row(b))) {
+  const last = marks.reduce((n, m) => Math.max(n, m.para), 0), known = new Map<string, number>(), places = new Map(marks.map((m) => [m, m.end === undefined ? placeOf(m, pageOf, last, known) : m.para]));
+  for (const m of [...marks].sort((a, b) => Number(a.end !== undefined) - Number(b.end !== undefined) || places.get(a)! - places.get(b)! || a.para - b.para || object(a) - object(b) || row(a) - row(b))) {
     const label = pageOf(m.para, m.end, m.at);
     if (!label) continue;
     const got = out.get(label) ?? { label };

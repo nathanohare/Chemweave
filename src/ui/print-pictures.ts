@@ -65,9 +65,9 @@ const unescapeCss = (s: string): string => (s.includes('\\') ? s.replace(/\\(?:(
   const n = parseInt(hex, 16);
   return n && n <= 0x10ffff ? String.fromCodePoint(n) : '\ufffd';
 }) : s);
-/** A picture in a style: where it starts and ends, its quote ('' for none), its address, and whether it is in url(...), not a text of image-set("..."). */
+/** A picture in a style: where it starts and ends, its quote ('' for none), its address, and whether it is in url(...), not a text of image("...") or image-set("..."). */
 interface StylePicture { at: number; end: number; quote: string; url: string; inUrl: boolean }
-/** The pictures inside an SVG given in a style, url(data:…) or image-set("data:…" 1x). */
+/** The pictures inside an SVG given in a style, url(data:…), image("data:…") or image-set("data:…" 1x). */
 function picturesInStyles(svg: string): StylePicture[] {
   const out: StylePicture[] = [];
   const pastSpace = (i: number) => { while (i < svg.length && /\s/.test(svg[i])) i++; return i; };
@@ -99,10 +99,14 @@ function picturesInStyles(svg: string): StylePicture[] {
     return end + 1;
   };
   let past = 0;
-  for (const m of svg.matchAll(/(url|image-set)\(/gi)) {
-    if (m.index < past) continue;
-    let i = m.index + m[0].length;
-    if (m[1].toLowerCase() === 'url') { past = readUrl(m.index, i); continue; }
+  for (let open = svg.indexOf('('); open >= 0; open = svg.indexOf('(', open + 1)) {
+    // (the name before the bracket, which can be in CSS escapes too: u\72l is url)
+    const before = svg.slice(Math.max(0, open - 80), open), name = /(url|image-set|image)$/i.exec(before)?.[0] ?? (before.includes('\\') ? /(?:\\[\da-f]{1,6}\s?|[\w-]){3,}$/i.exec(before)?.[0] : undefined);
+    if (!name || open < past) continue;
+    const kind = /(?:url|image-set|image)$/i.exec(unescapeCss(name))?.[0].toLowerCase();
+    if (!kind) continue;
+    let i = open + 1;
+    if (kind === 'url') { past = readUrl(open - name.length, i); continue; }
     // (its pictures, each a text or a url(...), up to its last bracket or the end of the style)
     for (let depth = 0; depth >= 0 && i < svg.length && !/[;<>]/.test(svg[i]);) {
       const quote = quoteAt(i);
