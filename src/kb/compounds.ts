@@ -4,9 +4,9 @@
 
 import data from './compounds-data.json';
 import type { Cell, KbSource, KbTable } from './tables';
-import { GAS_TAG, gasAfterTemperature, unitAfterNumber } from '../chem/bench';
+import { GAS_BEFORE, GAS_TAG, unitAfterNumber } from '../chem/bench';
 import { ESTIMATE_NOTE, boilingAtOneAtm, nearNormal } from '../chem/boiling-point';
-import { SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherSubstance, closedCup, isBulk, num, ownFlash, ownPart, ownPressure, qualifier, readVaporPressure, toCelsius, waterBoils, solutionNamed, waterVapor, withoutSolutions } from '../chem/source-values';
+import { SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherSubstance, closedCup, densityText, gasDensityAside, gasFollows, isBulk, num, ownFlash, ownPart, ownPressure, qualifier, readVaporPressure, toCelsius, waterBoils, solutionNamed, waterVapor, withoutSolutions } from '../chem/source-values';
 import { oneSpace } from '../text/space-runs';
 
 export { BP_ENTROPY_SLOPE, ESTIMATE_NOTE, boilingAtOneAtm } from '../chem/boiling-point';
@@ -258,8 +258,11 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
  */
 export function densityCell(text: string | undefined, name = ''): ValueNote | null {
   if (!text) return null;
-  const t = text.replace(/\s+/g, ' ').trim();
-  if (!t) return null;
+  const said = text.replace(/\s+/g, ' ').trim();
+  if (!said) return null;
+  // (a number of over 40 digits is no measurement, and the readings below would go through it once from each digit)
+  if (/\d{41}/.test(said)) return { value: null, note: noteText(said) };
+  const t = densityText(said);
   // (the text before each match is read only back to the start of its part, so a long text stays quick)
   for (const m of t.matchAll(DENSITY)) {
     const at = m.index ?? 0, end = at + m[0].length;
@@ -278,7 +281,7 @@ export function densityCell(text: string | undefined, name = ''): ValueNote | nu
     const start = Math.max(t.lastIndexOf(';', at), t.lastIndexOf('.', at - 2) > 0 && /\.\s[A-Z]/.test(t.slice(t.lastIndexOf('.', at - 2), t.lastIndexOf('.', at - 2) + 3)) ? t.lastIndexOf('.', at - 2) : -1) + 1;
     const segEnd = t.indexOf(';', end) < 0 ? t.length : t.indexOf(';', end);
     // (a vapor's density with its own number, after a comma, is another value: "1.05 g/mL, 20 °C, vapor density: 3.2")
-    const behind = t.slice(end, segEnd), vapor = behind.search(/,\s{0,4}(?:gas|vapou?r) density[\s:]{0,8}\d/i);
+    const behind = t.slice(end, segEnd), vapor = gasDensityAside(behind);
     const own = t.slice(start, end) + (vapor < 0 ? behind : behind.slice(0, vapor));
     const before = t.slice(Math.max(start, at - 60), at).toLowerCase(), seg = own.toLowerCase();
     // "(water = 1)", a degree ("deg 15 C"), a temperature ("at 20/4"), a critical density, or a gas's or vapor's density: not this value
@@ -286,7 +289,8 @@ export function densityCell(text: string | undefined, name = ''): ValueNote | nu
     // a number with no unit counts only at the start of a part, after a density's label, a colon or
     // an equals sign ("5,6-double bond" is not one)
     if (!m[3] && !/^[\s(]*(?:(?:density|specific gravity|sp\.? ?gr\.?|relative density|liquid|solid)[^0-9]{0,24})?(?:[<>~≈≤≥]|approx\w*\.?|about|greater than|less than)?\s*$/i.test(t.slice(start, at)) && !/(?:^\s*\([^)]*\)|[:=])\s*$/.test(t.slice(start, at))) continue;
-    if (/air\s*=|relative gas density|vapou?r density|\(gas\b|\bgas:|\bgas\)|\/\s*(?:gas|vapou?r)\b/.test(seg) || GAS_TAG.test(seg) || gasAfterTemperature(behind)) continue;
+    const label = before.slice(Math.max(before.lastIndexOf(','), 0));
+    if (/air\s*=|relative gas density|vapou?r density|\(gas\b|\bgas:|\bgas\)|\/\s*(?:gas|vapou?r)\b/.test(seg) || GAS_TAG.test(seg) || GAS_BEFORE.test(label) && !/liquid|liquefied|solid/.test(label) || gasFollows(behind)) continue;
     // (up to the end of its sentence: a bulk density in the next one is another value)
     const about = t.slice(end, segEnd).split(/\.\s+(?=[A-Z])/)[0];
     if (isBulk(t.slice(start, at), about)) continue;
@@ -299,17 +303,17 @@ export function densityCell(text: string | undefined, name = ''): ValueNote | nu
     const unit = (m[3] ?? '').toLowerCase().replace(/\s+/g, '');
     // g/L is a gas's unit, but sources also write it for a liquid's g/mL ("1.368 g/L at 242 °C"):
     // which one can't be told, so the value is left to the note
-    if (/^(?:mg|lb|g\/l$)/.test(unit)) return { value: null, note: noteText(t) };
+    if (/^(?:mg|lb|g\/l$)/.test(unit)) return { value: null, note: noteText(said) };
     const f = /^kg\/(?:cum|m3|m³)$/.test(unit) || after3 === 'kg/m3' ? 1 / 1000 : 1;
     const conv = (s: string) => (f === 1 ? num(s) : Number((num(s) * f).toPrecision(Math.max(2, s.replace(/[-−.\s]/g, '').replace(/^0+/, '').length))));
     const a = conv(m[1]), b = m[2] === undefined ? null : conv(m[2]);
     // nothing is denser than about 23 g/mL (osmium); a number this far out is something else
     if (!(a >= 0.05 && a <= 25)) continue;
     const value = shown(qualifier(t.slice(Math.max(0, at - 24), at)), a, b !== null && b > a ? b : null);
-    const said = f !== 1 || saysMore(t, at, end, { density: true });
-    return { value, note: said ? noteText(t) : null };
+    const more = f !== 1 || saysMore(t, at, end, { density: true });
+    return { value, note: more ? noteText(said) : null };
   }
-  return { value: null, note: noteText(t) };
+  return { value: null, note: noteText(said) };
 }
 
 const bareName = (name: string): string => name.replace(/ \([^()]*\)$/, '');

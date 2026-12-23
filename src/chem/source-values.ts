@@ -179,6 +179,64 @@ export function isBulk(before: string, after: string): boolean {
   if (!m) return false;
   return !/^[^\d;@]{0,30}\d+(?:\.\d+)?(?! ?(?:°|deg|[CFK]\b))/i.test(after.slice(m.index).replace(/\bat ?(?=\d)/gi, '@'));
 }
+/** What a density was measured at, at the start of the text after it: a temperature ("at 20 °C", "20 C", "293 K", "20 °C/4 °C", "25/4 °C") or a pressure ("101.3 kPa", "760 mm Hg", "1 atm"). */
+const CONDITION = /^(?:(?:at|@|and) ?)?(?:(?:about|ca\.?|[~≈]) ?)?(?:\d{1,3} ?\/ ?)?[-−]? ?\d{1,7}(?:\.\d{1,6})? ?(?:(?:°|deg(?:rees?)?\.?) ?(?:C(?:elsius)?|F(?:ahrenheit)?|K(?:elvins?)?)?|C(?:elsius)?|F(?:ahrenheit)?|K(?:elvins?)?|mm ?Hg|torr|[kMh]?Pa|atm(?:ospheres?)?|m?bars?|psia?)(?![a-z\d])(?: ?\/ ?[-−]?\d{1,3}(?:\.\d{1,3})?(?: ?(?:°|deg\.?)? ?[CFK])?(?![a-z\d]))?/i;
+/** The same with no number: "at STP", "room temperature". */
+const NAMED_CONDITION = /^(?:at |@ ?)?(?:STP|NTP|RT|room temp(?:erature|\.)?)(?![a-z\d])/i;
+/** A density's own unit in brackets ("(kg/m³)"), at the start of the text after it. */
+const UNIT_IN_BRACKETS = /^\( ?k?g ?\/ ?(?:cu\.? ?c?m|c?m ?\^? ?[3³]|dm ?\^? ?[3³]|cc|m?L) ?\)/i;
+/** A text without the conditions and the punctuation it starts with. */
+function pastConditions(text: string): string {
+  let s = text;
+  for (let was = ''; was !== s;) {
+    was = s;
+    s = s.replace(/^[ ,()[\]]+/, '').replace(CONDITION, '').replace(NAMED_CONDITION, '');
+  }
+  return s;
+}
+/** The word gas or vapor as the state a density is of, not the start of another word ("gas-free", "vapor-tight"). */
+const STATE = /^(?:(?:as|in|for|of|the|an?|cold|relative|saturated) ){0,3}(?:gas(?:eous)?|vapou?r)(?:[ -]phase| state)?( density| specific gravity)?(?![-\w])/i;
+/** What a gas's density is compared with. */
+const AGAINST_AIR = /^(?:(?:vs\.?|versus|relative to|compared (?:to|with)) ?(?:dry )?air\b|air ?= ?1)/i;
+/** The rest of a text that starts with a number of its own, after a colon, an equals sign or a limit ("(air = 1): 3.2", ": >1"). */
+const OWN_NUMBER = /^ ?(?:\([^()]{0,40}\))?(?: is| of| about)?[ :=<>~≈≤≥]{0,8}\d/i;
+/**
+ * Whether what follows a density says it is a gas's or a vapor's: the word itself as its state, or
+ * what a gas is compared with, straight after the number or after the temperature and pressure it
+ * was measured at ("0.637, 20 C, GAS", "1.25 (20 °C) (gas)", "1.59, 20 °C, vs. air", "gas 20 °C",
+ * "gas-phase"). Not a vapor density with a number of its own ("vapor density: 3.2"), nor other
+ * words that start so ("vapor pressure 6 kPa", "gas evolution", "(Gas Chromatography grade)").
+ */
+export function gasFollows(after: string): boolean {
+  // (what counts stands close to the number: a long text is not gone through)
+  const s = pastConditions(oneSpace(after.slice(0, 400)).replace(/^ /, '').replace(UNIT_IN_BRACKETS, ''));
+  if (AGAINST_AIR.test(s)) return true;
+  const m = STATE.exec(s);
+  if (!m) return false;
+  const rest = s.slice(m[0].length);
+  if (m[1]) return !OWN_NUMBER.test(rest);
+  if (/^ ?[:=]? ?$|^ ?[,.;()[\]/]/.test(rest)) return true;
+  // ("vapor 25 °C", "GAS 760 mm Hg": its own conditions, with no other number after them, "vapor at 25 °C: 3.2")
+  const own = pastConditions(rest);
+  return AGAINST_AIR.test(own) || (own !== rest.replace(/^ /, '') && !/^ ?[:=]? ?\d/.test(own));
+}
+
+/**
+ * Where a gas's or vapor's density with a number of its own starts in the text after another density
+ * (", vapor density: 3.2", "(relative vapor density (air = 1): 3.2)"): that is another value; -1 where none is.
+ */
+export function gasDensityAside(after: string): number {
+  return after.search(/[,(] ?(?:relative )?(?:gas|vapou?r) (?:density|specific gravity) ?(?:\([^()]{0,40}\))?[ :=<>~≈≤≥]{0,8}\d/i);
+}
+
+/**
+ * A density's text as both readers split it: "deg. C" without the point that would end a sentence
+ * there, and a part that only names the state joined to the value before it ("0.637, 20 °C; gas").
+ */
+export const densityText = (text: string): string => text
+  .replace(/(^|[^a-z])(deg(?:rees?)?)\.\s{0,9}(?=(?:C(?:elsius)?|F(?:ahrenheit)?|K(?:elvins?)?)(?![a-z]))/gi, '$1$2 ')
+  .replace(/;\s{0,9}(?=(?:gas(?:eous)?|vapou?r)(?:[ -]phase)?\s{0,9}(?:[;.]|$))/gi, ', ');
+
 /**
  * A remark between slashes after a density ("1.77 /Sodium hypophosphite monohydrate/"), as HSDB writes
  * them: a word or name ("1-Octene") that starts no unit of volume, closed by a slash that ends a word ("/cu cm at 20/4 °C" is none).

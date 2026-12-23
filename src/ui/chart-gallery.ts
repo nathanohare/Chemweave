@@ -10,7 +10,7 @@ import type { Sheet } from '../sheet/workbook';
 import { CHART_NAMES, chartData, chartFromRange, type ChartKind } from '../sheet/chart';
 import { newChartBox, boxData, CHART_PRESETS, type ChartPreset } from '../sheet/chart-box';
 import { chartCanvas } from '../render/chart-draw';
-import type { Range } from '../sheet/refs';
+import { colOf, inRange, rowOf, type Range } from '../sheet/refs';
 import { pickedCells } from './picked-cells';
 
 /** The kinds in groups, as Excel's Insert Chart window has them. */
@@ -58,8 +58,16 @@ const bookId = (wb: object | null | undefined): number => {
   return bookIds.get(wb)!;
 };
 
-/** Does a block of cells hold a number? */
-function numberIn(s: Sheet, R: Range): boolean {
+/**
+ * Does a block of cells hold a number? Goes through the cells with a value where they are fewer than
+ * the block's: two cells far apart (A1 and Z1000000) span millions of empty ones, and this is asked
+ * at each change of the selection.
+ */
+export function numberIn(s: Sheet, R: Range): boolean {
+  if ((R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1) > s.values.size) {
+    for (const [k, v] of s.values) if (typeof v === 'number' && inRange(R, rowOf(k), colOf(k))) return true;
+    return false;
+  }
   for (let c = R.c1; c <= R.c2; c++) for (let r = R.r1; r <= R.r2; r++) if (typeof s.value(r, c) === 'number') return true;
   return false;
 }
@@ -102,8 +110,8 @@ export class ChartGallery {
       // (an empty cell beside numbers charts those, as Insert does)
       const t = s.tableAt(R.r1, R.c1);
       R = t ? t.range : s.currentRegion(R.r1, R.c1);
-      // (a column of nothing but text: nothing to chart, example numbers)
-      if (R.c1 === R.c2 && !numberIn(s, R)) return null;
+      // (a table of nothing but text, of one column or several: nothing to chart, example numbers)
+      if (!numberIn(s, R)) return null;
     } else {
       // (nothing in the selection, a blank sheet with everything selected say: example numbers,
       // never a chart of every row and column)
