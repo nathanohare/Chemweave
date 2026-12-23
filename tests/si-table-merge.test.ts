@@ -1,6 +1,6 @@
 // Two versions of one table put together (src/si/table-merge.ts), without an editor or a file.
 import { describe, expect, it } from 'vitest';
-import { mergeTables, type Merged } from '../src/si/table-merge';
+import { mergeTables, mergeWhole, type Merged } from '../src/si/table-merge';
 import type { Json } from '../src/si/project';
 import { IDS_KEY, idsIn } from '../src/si/ids';
 import { withOwnIds, markIds } from '../src/si/table-ids';
@@ -138,6 +138,19 @@ describe('a table that another program saved', () => {
     expect([texts(look.table)[1], look.table.rows[1][1].chemweave_format, look.table.widths, look.table.rows.length, look.isBoth]).toEqual([['Ethanol', '51', 'typed'], { fill: '#00ff00' }, [3, 4, 9], 4, false]);
     const heads = both(table(rows), (x) => { x.header_rows = 2; }, (x) => deleteColumn(x, 1), true);
     expect([texts(heads.table), heads.table.header_rows, heads.isBoth]).toEqual([rows.map((r) => [r[0], r[2]]), 2, false]);
+    // (both changed how many rows are headings, or how a column looks: the editor's, and said)
+    const units = both(table(rows), (x) => { x.header_rows = 0; }, (x) => { insertRow(x, 1); say(x, 1, '', '(%)', ''); x.header_rows = 2; }, true);
+    expect([units.table.rows.length, units.table.header_rows, units.replaced, units.isBoth]).toEqual([5, 0, ['another number of header rows'], false]);
+    const wide = both(table(rows, { widths: [1, 1, 1] }), (x) => { x.widths = [2, 1, 1]; }, (x) => { deleteRow(x, 1); x.widths = [3, 1, 1]; }, true);
+    expect([wide.table.rows.length, wide.table.widths, wide.replaced]).toEqual([3, [2, 1, 1], ['formatting']]);
+    const alike = both(table(rows), type(1, 2), (x) => { type(1, 2)(x); x.header_rows = 2; x.columns[1] = 'right'; }, true);
+    expect([alike.table.rows.length, alike.table.header_rows, alike.table.columns, alike.replaced, alike.isBoth]).toEqual([4, 2, ['center', 'right', 'center'], [], false]);
+    // (both tables: one look of the columns for the two)
+    const two = (mine: (x: Table) => void, theirs: (x: Table) => void) => both(table(rows, { widths: [1, 1, 1] }), (x) => { type(1, 2)(x); mine(x); }, (x) => { type(2, 1)(x); theirs(x); }, true);
+    const w = two(() => {}, (x) => { x.widths = [3, 1, 1]; x.header_rows = 2; });
+    expect([w.isBoth, w.table.widths, w.table.header_rows, w.replaced]).toEqual([true, [3, 1, 1], 1, ['another number of header rows']]);
+    expect(two((x) => { x.widths = [2, 1, 1]; }, (x) => { x.widths = [3, 1, 1]; })).toMatchObject({ isBoth: true, replaced: ['formatting'], table: { widths: [2, 1, 1] } });
+    expect(two((x) => insertColumn(x, 3), (x) => { x.widths = [3, 1, 1]; })).toMatchObject({ isBoth: true, replaced: ['formatting'] });
     // (the same typed on both sides)
     const same = both(table(rows), type(1, 2), type(1, 2), true);
     expect([texts(same.table), same.replaced, same.isBoth]).toEqual([[rows[0], ['Ethanol', '51', 'typed'], rows[2], rows[3]], [], false]);
@@ -172,6 +185,13 @@ describe('a table that another program saved', () => {
     }
     expect(whole).toBeGreaterThan(RUNS / 4);
   }, 120_000);
+  it('says so when footnotes, a label or the number of header rows was changed to one thing here and another there', () => {
+    const notes = (label: string, foot: string) => (x: Table): Table => ({ ...copy(x), label, footnotes: [foot] }), base = notes('S1', 'a) One')(table(rows));
+    const got = mergeWhole(base, notes('S2', 'a) Two')(base), notes('S3', 'a) Three')(base));
+    expect([got.table.label, got.table.footnotes, got.replaced.sort()]).toEqual(['S2', ['a) Two'], ['another label', 'other footnotes']]);
+    expect(mergeWhole(base, base, notes('S3', 'a) Three')(base)).table.label).toBe('S3');
+    for (const isOther of [false, true]) expect(both(table(rows), (x) => { x.header_rows = 0; }, (x) => { x.header_rows = 2; }, isOther).replaced).toEqual(['another number of header rows']);
+  });
   it('takes nothing out when it says nothing at all', () => {
     for (const rows of [[], {}, 'oops', undefined, [[]], [['', null], ['']]]) {
       const base = table(), mine = copy(base); mine.rows[1][1].text = '88';

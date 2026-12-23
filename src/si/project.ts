@@ -27,7 +27,7 @@ import { IDS_KEY, newFilename, newId, safeFilename, slugify } from './ids';
 import { parseMarkup, writeMarkup } from './markup';
 import { withOwnIds, markIds } from './table-ids';
 import { squareUp, tableFile } from './tables';
-import { GRID_KEYS, mergeWhole, type Told } from './table-merge';
+import { GRID_KEYS, isOneOfTwo, mergeWhole, type Told } from './table-merge';
 import { CAPTION_KEY, captionFromLine, isCaptionTableId, leadMarkerKept, liftCaptions, storedCaption } from './object-captions';
 import { PREVIEW_FORMAT_FILE, parsePreviewFormats, previewFormatVersion, previewFormatsJson } from './preview-format';
 import { DEFAULT_NMR_NUCLEI, DEFAULT_SECTION_FIELDS, emptyValue, fieldDef, isFilled, markAdductTyped, partText, type FieldDef, type FieldEntry } from './fields';
@@ -1414,7 +1414,7 @@ export class SiProject {
         // (squared up as the editor squares what it reads, so a file with short rows doesn't take back the editor's filled-in cells)
         const disk = cloneJson(current);
         squareUp(disk);
-        const isNew = GRID_KEYS.some((k) => k !== IDS_KEY && !same(disk[k], base[k])) && GRID_KEYS.some((k) => k !== IDS_KEY && !same(disk[k], table[k]));
+        const isNew = GRID_KEYS.some((k) => k !== IDS_KEY && !same(disk[k], base[k])) && GRID_KEYS.some((k) => k !== IDS_KEY && !same(disk[k], table[k])) || Object.keys(disk).some((k) => isOneOfTwo(base, table, disk, k));
         if (isNew) on.before?.();
         const got = mergeWhole(base, table, disk);
         checkSize(got.table);

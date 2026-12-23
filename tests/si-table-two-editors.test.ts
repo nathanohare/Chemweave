@@ -188,6 +188,15 @@ describe('the editor itself', () => {
     expect(e.el.querySelector('.si-tnotes .si-rich')!.textContent).toBe('a) Theirs');
   });
 
+  it('says so when footnotes typed there were replaced by the ones typed here', async () => {
+    const { e, other, raw, flashes } = await shown();
+    await other('in Chemweave', (t) => { t.footnotes = ['a) Theirs']; });
+    const b = e.el.querySelector<HTMLElement>('.si-tnotes .si-rich')!;
+    b.dispatchEvent(new Event('focus')); b.textContent = 'a) Mine'; b.dispatchEvent(new Event('input', { bubbles: true })); await e.commit(); await e.settled();
+    expect(raw().footnotes).toEqual(['a) Mine']);
+    expect(flashes.at(-1)).toContain('in place of other footnotes');
+  });
+
   /** The caret in a cell, after `n` characters. */
   const caret = (b: HTMLElement, n: number): void => { b.focus(); const t = document.createTreeWalker(b, NodeFilter.SHOW_TEXT).nextNode()!; getSelection()!.setPosition(t, n); };
   const typedIn = (e: SiTableEditor): number[] | null => { const td = document.activeElement?.closest('td'); return td && e.el.contains(td) ? [Number(td.dataset.r), Number(td.dataset.c)] : null; };

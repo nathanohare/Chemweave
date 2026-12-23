@@ -67,8 +67,8 @@ function contentOf(v: unknown): string {
 }
 /** All a table says, and which of its cells are merged. */
 const saidIn = (t: Json): unknown => [rowsOf(t).map((r) => r.map(contentOf)), spans(t).filter(isJoined).map((s) => [s.r, s.c, s.rows, s.cols])];
-/** The editor's table with the file's below it, whole, its headings too: nothing in either is another's. */
-function bothOf(mine: Json, theirs: Json): Merged {
+/** The editor's table with the file's below it, whole, its headings too: nothing in either is another's. (There is one look of the columns for both.) */
+function bothOf(base: Json, mine: Json, theirs: Json): Merged {
   const t: Json = {};
   for (const k of GRID_KEYS) if (Object.hasOwn(mine, k)) t[k] = cloneJson(mine[k] as Json);
   copyFloats(mine, t);
@@ -81,7 +81,23 @@ function bothOf(mine: Json, theirs: Json): Merged {
   const at = rowsOf(t).length;
   insertRows(t, more.map(() => at));
   more.forEach((r, i) => { rowsOf(t)[at + i] = r; });
-  return { table: t, replaced: [], isBoth: true };
+  const replaced: string[] = [];
+  if (n === colCount(mine) && n === colCount(base)) takeLooks(t, base, mine, theirs, replaced, ['columns', 'widths']);
+  else if (['columns', 'widths'].some((k) => !isSame(looksOf(theirs, k, n), looksOf(t, k, n)))) replaced.push('formatting');
+  if (heads(theirs) !== heads(base) && heads(theirs) !== heads(mine)) replaced.push(HEADS);
+  return { table: t, replaced, isBoth: true };
+}
+
+const putKey = (t: Json, from: Json, k: string): void => { if (Object.hasOwn(from, k)) { t[k] = cloneJson(from[k] as Json); if (isFloat(from, k)) markFloat(t, k); } else delete t[k]; };
+/** How the first `n` columns look, by one key: null where nothing is said. */
+const looksOf = (t: Json, k: string, n: number): unknown[] => Array.from({ length: n }, (_, c) => (Array.isArray(t[k]) ? (t[k] as unknown[])[c] : null) ?? null);
+const HEADS = 'another number of header rows';
+/** How the columns look and how many rows are headings, into `t` (the editor's): the file's where only that changed it. */
+function takeLooks(t: Json, base: Json, mine: Json, theirs: Json, replaced: string[], keys = ['columns', 'widths', 'header_rows']): void {
+  for (const k of keys) {
+    if (isSame(mine[k], base[k])) putKey(t, theirs, k);
+    else if (!isSame(theirs[k], base[k]) && !isSame(theirs[k], mine[k])) replaced.push(k === 'header_rows' ? HEADS : 'formatting');
+  }
 }
 
 /**
@@ -102,20 +118,21 @@ export function mergeTables(base: Json, mine: Json, theirs: Json): Merged {
   const own = linesOf(base, mine), its = own && linesOf(base, theirs);
   // (nothing in the file's cells was touched: what was typed here has its place, however the columns look there)
   if (!own && isSame(theirs.rows, base.rows) && colCount(mine) === colCount(base)) {
-    for (const k of ['columns', 'widths'] as const) {
-      if (isSame(mine[k], base[k])) { delete t[k]; if (Object.hasOwn(theirs, k)) t[k] = cloneJson(theirs[k] as Json); }
-      else if (!isSame(theirs[k], base[k]) && !isSame(theirs[k], mine[k])) replaced.push('formatting');
-    }
-    if (isSame(mine.header_rows, base.header_rows)) { delete t.header_rows; if (Object.hasOwn(theirs, 'header_rows')) t.header_rows = theirs.header_rows; }
+    takeLooks(t, base, mine, theirs, replaced);
     return { table: t, replaced, isBoth: false };
   }
   if (!own || !its) {
     // (the same was done here and there)
-    if (isSame(saidIn(mine), saidIn(theirs))) return { table: t, replaced: isSame(M.map((r) => r.map(partsOf)), T.map((r) => r.map(partsOf))) ? [] : ['formatting'], isBoth: false };
+    if (isSame(saidIn(mine), saidIn(theirs))) {
+      if (!isSame(M.map((r) => r.map(partsOf)), T.map((r) => r.map(partsOf)))) replaced.push('formatting');
+      takeLooks(t, base, mine, theirs, replaced);
+      return { table: t, replaced, isBoth: false };
+    }
     const cells = (x: Json): unknown => [saidIn(x), rowsOf(x).map((r) => r.map(partsOf))], isMade = (k: string): boolean => !isSame(mine[k], base[k]);
-    if (!isSame(cells(mine), cells(base)) || (colCount(theirs) !== colCount(base) && (isMade('columns') || isMade('widths')))) return bothOf(mine, theirs);
+    if (!isSame(cells(mine), cells(base)) || (colCount(theirs) !== colCount(base) && (isMade('columns') || isMade('widths')))) return bothOf(base, mine, theirs);
     // (no cell was touched here, only how its columns look or how many rows are headings)
-    for (const k of GRID_KEYS) if (k === IDS_KEY || !isMade(k)) { delete t[k]; if (Object.hasOwn(theirs, k)) t[k] = cloneJson(theirs[k] as Json); if (isFloat(theirs, k)) markFloat(t, k); }
+    for (const k of ['rows', IDS_KEY]) putKey(t, theirs, k);
+    takeLooks(t, base, mine, theirs, replaced);
     if (!tableIds(t)) { delete t[IDS_KEY]; tableIds(t); }
     return { table: t, replaced, isBoth: false };
   }
@@ -296,18 +313,20 @@ export function mergeTables(base: Json, mine: Json, theirs: Json): Merged {
   if (n < 0) n = rows.length;
   if (Object.hasOwn(mine, 'header_rows')) t.header_rows = mine.header_rows; else delete t.header_rows;
   if (heads(t) !== n) t.header_rows = n;
+  // (headings are the first rows: one after a row that is none here can't be one)
+  if (rows.slice(n).some(isHead)) replaced.push(HEADS);
   return { table: t, replaced, isBoth: false };
 }
 
 /**
  * The same for all there is in a table: what goes with its rows and columns is put together only
  * when both changed it, and each other thing (its label, footnotes, look) is the file's unless it
- * was changed in `mine`. The caption is left as `mine` has it.
+ * was changed in `mine` (`replaced` says so when both changed it). The caption is left as `mine` has it.
  */
 export function mergeWhole(base: Json, mine: Json, theirs: Json): Merged {
   const changed = (a: Json, b: Json, k: string): boolean => JSON.stringify(a[k]) !== JSON.stringify(b[k]);
   const inGrid = (a: Json, b: Json): boolean => GRID_KEYS.some((k) => k !== IDS_KEY && changed(a, b, k));
-  const table = cloneJson(mine), take = (from: Json, k: string): void => { if (Object.hasOwn(from, k)) { table[k] = cloneJson(from[k] as Json); if (isFloat(from, k)) markFloat(table, k); } else delete table[k]; };
+  const table = cloneJson(mine), take = (from: Json, k: string): void => putKey(table, from, k);
   let told: Told = { replaced: [], isBoth: false };
   if (inGrid(mine, base) && inGrid(theirs, base) && inGrid(theirs, mine)) {
     const got = mergeTables(base, mine, theirs);
@@ -319,9 +338,14 @@ export function mergeWhole(base: Json, mine: Json, theirs: Json): Merged {
     // (none in the file, of other rows than there were: numbered as they are there)
     if (!Object.hasOwn(theirs, IDS_KEY) && !isSameRows) tableIds(table);
   }
-  for (const k of new Set([...Object.keys(theirs), ...Object.keys(mine)])) if (!isGridKey(k) && k !== 'id' && k !== CAPTION_KEY && !changed(mine, base, k)) take(theirs, k);
+  for (const k of new Set([...Object.keys(theirs), ...Object.keys(mine)])) if (!isGridKey(k) && k !== 'id' && k !== CAPTION_KEY) {
+    if (!changed(mine, base, k)) take(theirs, k);
+    else if (isOneOfTwo(base, mine, theirs, k)) told.replaced.push(k === 'footnotes' ? 'other footnotes' : k === 'label' ? 'another label' : 'formatting');
+  }
   return { ...told, table };
 }
+/** Whether both changed one thing of a table's that isn't in its rows and columns, each to another. */
+export const isOneOfTwo = (base: Json, mine: Json, theirs: Json, k: string): boolean => !isGridKey(k) && k !== 'id' && k !== CAPTION_KEY && !isSame(mine[k], base[k]) && !isSame(theirs[k], base[k]) && !isSame(mine[k], theirs[k]);
 const isGridKey = (k: string): boolean => (GRID_KEYS as readonly string[]).includes(k);
 
 /** The parts of one cell that both changed, into `out` (the editor's): each that only the file has another of is the file's. */
