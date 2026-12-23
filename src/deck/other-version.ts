@@ -20,8 +20,8 @@ export function otherVersionOfFile(got: DeckRead): Deck {
 export function otherVersionOfDeck(d: Deck): Deck {
   const { src, sections } = d.asSaved(() => ({ src: d.copySlides(d.slides.map((_, i) => i)), sections: d.sectionCounts() }));
   const theirs = new Deck(new Doc());
-  // (only the references: its custom shows name its slides by their ids, which load would read as places)
-  const settings: DeckSettings = d.settings.refs ? { refs: structuredClone(d.settings.refs) } : {};
+  // (only the references and the first number: its custom shows name its slides by their ids, which load would read as places)
+  const settings: DeckSettings = { ...(d.settings.refs ? { refs: structuredClone(d.settings.refs) } : {}), ...(d.settings.firstNumber !== undefined ? { firstNumber: d.settings.firstNumber } : {}) };
   // (each slide keeps its number: links to slides (#slide=id) in them name the slides by it, and Accept All sets
   // numbers aside here by it; numbered from 1 again, a link would name another slide)
   const slides = src.slides.map((s) => {
