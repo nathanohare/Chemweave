@@ -51,11 +51,11 @@ function insideBrackets(t: string): Uint8Array {
 
 /**
  * What ends a peak list: another nucleus's NMR list, or the data an SI paragraph goes on with
- * (HRMS, MS, an m/z or exact mass, an ion with its mass, "[M+H]+ 123.0441" or "123.0441 [M+H]+", IR, a melting point, an optical rotation, Rf, an elemental analysis).
+ * (HRMS, MS, an m/z or exact mass, an ion with its mass of four decimals, "[M+H]+ 123.0441" or "123.0441 [M+H]+", never one that names a peak, "54.0 [C4H9N]+, 21.0", IR, a melting point, an optical rotation, Rf, an elemental analysis).
  */
 // (Anal. and Rƒ end in a character that is no word character, so no \b after them: "Anal. Calcd";
 // an elemental analysis also starts "anal. calcd", "Elemental analysis", "EA calcd" or a bare "Calcd for")
-export const LIST_END = /\b(\d{1,3}[A-Z][a-z]?)(?:\s{0,8}\{[^{}]{0,40}\})?\s{0,8}(?:[-‐-―]\s{0,3})?NMR\b|\b(?:HRMS|HR-?MS|LRMS|ESI-?MS|MS|FT-?IR|IR|UV|Rf|R_f)\b|\b(?:[Aa]nal\.|Rƒ)|\b[Ee]lemental\s+[Aa]nalysis\b|\bEA\s+[Cc]alc|\b[Cc]alcd\.?\s+for\b|\b[Ff]ound\s{0,3}(?:[:=]\s{0,3}C\b|(?:[:=]\s{0,3})?\d{2,4}[.,]\d{4})|\b[Mm]\.?[Pp]\.?\s{0,8}(?:[:=]\s{0,8})?-?\d|\[[αa]\](?=\s?[_^]?\s?(?:[D\d]|[⁰¹²³⁴-⁹]))|\bm\/z\b|\b[Ee]xact\s{1,3}[Mm]ass\b|α\s?(?:_?\d\d|[⁰¹²³⁴-⁹]{2})?[\s_]?D(?=\s?(?:[\d=:+]|[-−–]\s?\d|[⁰¹²³⁴-⁹]))|α\s?_?(?:\d\d|[⁰¹²³⁴-⁹]{2})\s?_?(?:589|578|546|436|365|₅₈₉|₅₇₈|₅₄₆|₄₃₆|₃₆₅)(?!\d)|\[(?:\d?M(?:H?\](?=\s?[+\-−•·⁺⁻])|\s?[+\-−][^[\]]{0,14}\])|C\d{1,3}H\d{1,3}[A-Za-z\d]{0,30}\](?=\s?[+\-−⁺⁻]))|\b\d{2,4}\.\d{1,5}(?=\s{0,3}(?:\(\s{0,3})?\[(?:\d?M(?:H?\](?=\s?[+\-−•·⁺⁻])|\s?[+\-−][^[\]]{0,14}\])|C\d{1,3}H\d{1,3}[A-Za-z\d]{0,30}\](?=\s?[+\-−⁺⁻])))/g;
+export const LIST_END = /\b(\d{1,3}[A-Z][a-z]?)(?:\s{0,8}\{[^{}]{0,40}\})?\s{0,8}(?:[-‐-―]\s{0,3})?NMR\b|\b(?:HRMS|HR-?MS|LRMS|ESI-?MS|MS|FT-?IR|IR|UV|Rf|R_f)\b|\b(?:[Aa]nal\.|Rƒ)|\b[Ee]lemental\s+[Aa]nalysis\b|\bEA\s+[Cc]alc|\b[Cc]alcd\.?\s+for\b|\b[Ff]ound\s{0,3}(?:[:=]\s{0,3}C\b|(?:[:=]\s{0,3})?\d{2,4}[.,]\d{4})|\b[Mm]\.?[Pp]\.?\s{0,8}(?:[:=]\s{0,8})?-?\d|\[[αa]\](?=\s?[_^]?\s?(?:[D\d]|[⁰¹²³⁴-⁹]))|\bm\/z\b|\b[Ee]xact\s{1,3}[Mm]ass\b|α\s?(?:_?\d\d|[⁰¹²³⁴-⁹]{2})?[\s_]?D(?=\s?(?:[\d=:+]|[-−–]\s?\d|[⁰¹²³⁴-⁹]))|α\s?_?(?:\d\d|[⁰¹²³⁴-⁹]{2})\s?_?(?:589|578|546|436|365|₅₈₉|₅₇₈|₅₄₆|₄₃₆|₃₆₅)(?!\d|\s?nm)|\[(?:\d?M(?:H?\](?=\s?[+\-−•·⁺⁻])|\s?[+\-−][^[\]]{0,14}\])|C\d{1,3}H\d{1,3}[A-Za-z\d]{0,30}\](?=\s?[+\-−⁺⁻]))(?=[^\n;]{0,40}?[^\d.]\d{2,4}\.\d{4}(?!\d))|\b(?:\d{2,4}\.\d{4,5}|(?:2[6-9]\d|[3-9]\d\d|\d{4})\.\d{1,3})(?=\s{0,3}(?:\(\s{0,3})?\[(?:\d?M(?:H?\](?=\s?[+\-−•·⁺⁻])|\s?[+\-−][^[\]]{0,14}\])|C\d{1,3}H\d{1,3}[A-Za-z\d]{0,30}\](?=\s?[+\-−⁺⁻])))/g;
 
 /**
  * A report with the decimal commas of its shifts as points (and an italic δ as a plain one), each of its lists on its own: what comes before or after a

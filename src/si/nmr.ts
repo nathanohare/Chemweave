@@ -337,7 +337,7 @@ export function dataPart(text: string): string {
   text = text.replace(/(^|[^\w.])([-−]?\d{1,3}(?:\.\d{1,2})?)(?=\s{0,3}\[)/g, (all, before: string, n: string, at: number) => (temperatureTwice(text, at + before.length, at + all.length) ? before + ' '.repeat(n.length) : all));
   // (and a mass spectrum's ion, "298.2 [M+H]+", as "[M+]": largeShift ends the list there)
   // (but an optical rotation's [α] or [a]D stays, never a footnote's [a], so that its number ends the list: withoutOtherData)
-  text = text.replace(/\[[^\]]*\]/g, (g, at: number) => (/^\[\s?(?:\d?M(?:H|(?:\s?[+\-−]\s?\d?[A-Z][A-Za-z\d]{0,8}){1,3})?|C\d{1,3}H\d{1,3}[A-Za-z\d]{0,30})[+•·⁺]{0,2}\]$/.test(g) ? '[M+]' : g === '[α]' || (g === '[a]' && /^\s?[_^]?\s?(?:(?:\d\d|[⁰¹²³⁴-⁹]{2})\s?_?)?D/.test(text.slice(at + 3, at + 12))) ? g : ' '));
+  text = text.replace(/\[[^\]]*\]/g, (g, at: number) => (/^\[\s?(?:\d?M(?:H|(?:\s?[+\-−]\s?\d?[A-Z][A-Za-z\d]{0,8}){1,3})?)[+•·⁺]{0,2}\]$/.test(g) ? '[M+]' : /^\[C\d{1,3}H\d{1,3}[A-Za-z\d]{0,30}\]$/.test(g) && /^\s?[+\-−⁺⁻]/.test(text.slice(at + g.length, at + g.length + 2)) ? g : g === '[α]' || (g === '[a]' && /^\s?[_^]?\s?(?:(?:\d\d|[⁰¹²³⁴-⁹]{2})\s?_?)?D/.test(text.slice(at + 3, at + 12))) ? g : ' '));
   // (decimal commas, "170,5, 128,4", as points, and a solvent ratio's decimals, "CDCl3/CD3OD 9.5/0.5", taken out, as in Check NMR Data)
   // (and once more without the literature's, "lit. δ 5,32, 2,12", now that its decimals are read)
   text = withoutLiteratureShifts(withoutRatios(withoutDecimalRatios(decimalCommas(withJoinedLabels(text)))));
@@ -621,7 +621,7 @@ export interface Coupling {
 /** Whether a J stands where a peak's coupling does, by the text before it: in an open bracket, "(d, ", or after a comma or semicolon of
  *  details written without one, "-4500, t, "; never after a closed bracket, "(d, 1H); J 2019", or a word that points to a paper, "see J 2019". */
 function inDetails(before: string): boolean {
-  if (/(?:^|[^A-Za-z])(?:see|cf|lit|ref)\.?\s{0,3}(?:\d{1,3}[a-z]?\s{0,3}[,;]\s{0,3})?$/i.test(before)) return false;
+  if (/(?:^|[^A-Za-z])(?:see|cf|lit|refs?|references?)\.?\s{0,3}(?:\[?\d{1,3}[a-z]?\]?\s{0,3}[,;]\s{0,3}){0,3}$/i.test(before)) return false;
   let depth = 0;
   for (let i = before.length - 1; i >= 0; i--) {
     if (before[i] === ')') depth++;
@@ -659,7 +659,7 @@ export function couplings(text: string): Coupling[] {
     // (but "(s, 1JPtP 2012 Hz)" and "(d, J 2012, 35 Hz)" are: a value with its Hz, or one in a peak's bracket or after a comma)
     if (m[1] !== undefined && /^(?:19|20)\d\d(?![\d.])(?!\s{0,3}Hz)/i.test(m[4]) && !m[1].trim() && !inDetails(text.slice(Math.max(0, m.index - 200), m.index))) continue;
     // (a number with no Hz after ones that have it is a shift after a bracket never closed, "J = 245.3, 8.1 Hz, 128.9", as in Check NMR Data)
-    const lastHz = m[4].search(/hz(?![^]*hz)/i);
+    const lastHz = /^[^()]{0,200}\)/.test(text.slice(m.index + m[0].length, m.index + m[0].length + 201)) ? -1 : m[4].search(/hz(?![^]*hz)/i);
     for (const v of m[4].matchAll(J_VALUE)) if (lastHz < 0 || v.index < lastHz) out.push({ value: Number(v[0].replace(',', '.')), written: v[0], which });
   }
   return out;

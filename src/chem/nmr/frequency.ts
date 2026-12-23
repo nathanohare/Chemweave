@@ -202,8 +202,8 @@ function literatureListEnd(text: string, at: number): number {
 }
 /** A literature's word with its first shift after it, "lit. δH 7.30", "lit δ = 7.30", "Lit: 7.30", "cf. lit. in CDCl3: δ 7.30",
  *  "lit. (CDCl3) 7.30", "literature 13C data (101 MHz, CDCl3) δ 170.6", "reported δ 7.30", or "lit. 7.30" with a decimal only, or a list of whole
- *  numbers, "lit. 171, 129", which may be references: [1] what is before it. */
-const LITERATURE_FIRST = /(^|[^A-Za-z\d-])(?:(?:[Cc]f\.?\s{0,3})?(?:(?:[Ll]it|LIT)(?:\.:?|:|(?=\s))|(?:[Ll]iterature|LITERATURE)(?![A-Za-z.]):?)|[Rr]eported:?(?=\s{1,3}(?:values?:?\s{1,3}|shifts?:?\s{1,3})?(?:δ|𝛿)))\s{0,3}(?:(?:(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})\s?[A-Z][a-z]?\s{1,3})?(?:values?|data|shifts?)(?::?\s{1,3}|\s{0,3}\([^()]{1,60}\)\s{0,3}[:,]?\s{0,3}))?(?:in\s{1,3}[^\s,;:δ𝛿()]{1,20}\s{0,3}[:,]?\s{0,3}|\((?![^()]{0,20}\d\s{0,3}[Mm][Hh][Zz])[^()]{1,20}\)\s{0,3}[:,]?\s{0,3})?(?:[:,]\s{0,3})?(?:(?:δ|𝛿)\s{0,3}(?:[HC](?=[\s:=]|\d{1,3}\.\d))?\s{0,3}[:=]?\s{0,3}(?=[-−]?\d{1,3}(?!\d|\.?\d{0,3}\s{0,3}[Mm][Hh][Zz]))|(?=[-−]?\d{1,3}\.\d{1,4}(?!\d|\s{0,3}(?:[Mm][Hh][Zz]|°|%|K\b|m?g\b)))|(?=\d{1,3}(?:,\s{0,3}\d{1,3}){0,20}\s{0,3}(?:[;)\n]|\.(?!\d)|$)))/gu;
+ *  numbers, "lit. 171, 129", which may be references, or labels with their shifts in brackets, "lit. C1 (170.6)": [1] what is before it. */
+const LITERATURE_FIRST = /(^|[^A-Za-z\d-])(?:(?:[Cc]f\.?\s{0,3})?(?:(?:[Ll]it|LIT)(?:\.:?|:|(?=\s))|(?:[Ll]iterature|LITERATURE)(?![A-Za-z.]):?)|[Rr]eported:?(?=\s{1,3}(?:values?:?\s{1,3}|shifts?:?\s{1,3})?(?:δ|𝛿)))\s{0,3}(?:(?:(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})\s?[A-Z][a-z]?\s{1,3})?(?:values?|data|shifts?)(?::?\s{1,3}|\s{0,3}\([^()]{1,60}\)\s{0,3}[:,]?\s{0,3}))?(?:in\s{1,3}[^\s,;:δ𝛿()]{1,20}\s{0,3}[:,]?\s{0,3}|\((?![^()]{0,20}\d\s{0,3}[Mm][Hh][Zz])[^()]{1,20}\)\s{0,3}[:,]?\s{0,3})?(?:[:,]\s{0,3})?(?:(?:δ|𝛿)\s{0,3}(?:[HC](?=[\s:=]|\d{1,3}\.\d))?\s{0,3}[:=]?\s{0,3}(?=[-−]?\d{1,3}(?!\d|\.?\d{0,3}\s{0,3}[Mm][Hh][Zz]))|(?=[-−]?\d{1,3}\.\d{1,4}(?!\d|\s{0,3}(?:[Mm][Hh][Zz]|°|%|K\b|m?g\b)))|(?=\d{1,3}(?:,\s{0,3}\d{1,3}){0,20}\s{0,3}(?:[;)\n]|\.(?!\d)|$))|(?=[A-Z][A-Za-z\d₂₃=-]{0,8}['′″]{0,2}\s{0,3}[([]\s{0,3}\d{1,3}\.\d{1,3}(?![\d.])))/gu;
 /** A literature's shifts in square brackets or braces, "171.4 [lit. δ 171.5]", "[reported δ 7.30 (d, J = 8.1 Hz)]", "{lit. δ 171.5}". */
 export const LITERATURE_SQUARE = /\[\s{0,3}(?:[Cc]f\.?\s{0,3}(?:[Ll]it|δ)|[Ll]it(?:erature)?(?![A-Za-z])|[Rr]eported\s{0,3}δ)(?:[^[\]]|\[[^[\]]{0,20}\]){0,400}\]|\{\s{0,3}(?:[Cc]f\.?\s{0,3}(?:[Ll]it|δ)|[Ll]it(?:erature)?(?![A-Za-z])|[Rr]eported\s{0,3}δ)[^{}]{0,400}\}/g;
 /** The first, the last, the lowest and the highest shift of a stretch of a list, its brackets read past but for a label's own shift, "C1 (170.5)", or null: a decimal, or a number after a δ. */
@@ -237,16 +237,19 @@ export function withoutLiteratureShifts(text: string): string {
     if (!opening) continue;
     const before = text.slice(Math.max(at, start - 60), start), closing = shiftsAround(text.slice(Math.max(at, from, start - 200), start)) ?? opening;
     const first = opening.first, last = closing.last, low = Math.min(opening.low, closing.low), high = Math.max(opening.high, closing.high);
-    const end = m.index + m[0].length, value = Number(/[-−]?\d{1,3}(?:\.\d{1,4})?/.exec(text.slice(end, end + 12))![0].replace('−', '-'));
+    // ("reported δ" is the literature's only after a shift the report has given after a δ of its own, and after a comma or stop: not "referenced to 77.16
+    // ppm and reported δ 170.5", nor another isomer's, "minor rotamer, reported δ 7.60")
+    if (/^[Rr]eported/.test(text.slice(start, start + 8)) && (!/[,;.\n]\s{0,3}$/.test(before) || /(?:^|[^A-Za-z])(?:major|minor|(?:[a-z]{0,12}(?:isom|rotam|om))ers?)(?![A-Za-z])[^\d]{0,40}$/i.test(before) || !/[δ𝛿][^]*\d/u.test(text.slice(at, start)))) continue;
+    const end = m.index + m[0].length, labeled = /^[A-Z]/.test(text.slice(end, end + 1)) ? /[([]\s{0,3}(\d{1,3}\.\d{1,3})/.exec(text.slice(end, end + 24)) : null, value = labeled ? Number(labeled[1]) : Number(/[-−]?\d{1,3}(?:\.\d{1,4})?/.exec(text.slice(end, end + 12))![0].replace('−', '-'));
     // (it starts there again only when its next shift is still one of the list's, not one below its last: "7.30, 7.26, lit. δH 7.29, 3.70, 2.10")
     const next = /^[-−]?\d{1,3}(?:\.\d{1,4})?\s{0,3}(?:\([^()]{0,80}\)\s{0,3})?(?:,|and\s)\s{0,3}(\d{1,3}(?:\.\d{1,4})?)(?!\d|\s?[A-Z])/.exec(text.slice(end, end + 110));
     const near = Math.max(Math.max(first, last) > 15 ? 0.5 : 0.1, Math.abs(last) * 0.02), inside = !!next && Number(next[1]) >= low - near && Number(next[1]) <= high + near;
-    const again = first !== last && inside && Math.abs(value - first) < Math.abs(value - last);
-    // (whole numbers with no δ are the literature's only when they start again at a carbon's first shift, not references, "lit. 12, 13")
-    // (beside measured decimals they are references or the literature's shifts, and no shift of this list either way)
-    const bare = !/[δ𝛿]/u.test(m[0]) && !/^\d{1,3}\.\d/.test(text.slice(end, end + 5)), decimals = first % 1 !== 0 || last % 1 !== 0;
-    if (bare && !decimals && (value < 30 || !next || Math.abs(value - first) > Math.max(1, first * 0.02))) continue;
-    const whole = /[;.\n]\s{0,3}$/.test(before) || again || bare;
+    const again = first !== last && (inside || !!labeled) && Math.abs(value - first) < Math.abs(value - last);
+    // (whole numbers with no δ up to the end of the sentence, "lit. 171, 129, 22" or references, "lit. 12, 13", are none of this list's, unless
+    // the first compares the shift just before, "170, lit. 171, 128")
+    const bare = !labeled && !/[δ𝛿]/u.test(m[0]) && !/^[-−]?\d{1,3}\.\d/.test(text.slice(end, end + 6));
+    const whole = /[;.\n]\s{0,3}$/.test(before) || again || (bare && (first % 1 !== 0 || last % 1 !== 0 || Math.abs(value - last) > Math.max(1, last * 0.02)));
+    if (labeled && !whole) continue;
     // (one with a decimal comma waits for withoutLaterLiterature, after the commas are read)
     if (!whole && /^[-−]?\d{1,3},\d/.test(text.slice(end, end + 6))) continue;
     out += `${text.slice(from, start)} `;
