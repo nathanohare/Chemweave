@@ -41,6 +41,9 @@ export function boilingAtOneAtm(c: number, mmHg: number): number {
 /** Near enough to normal pressure (700 to 800 mmHg) to list as the boiling point. */
 export const nearNormal = (mmHg: number): boolean => mmHg >= 700 && mmHg <= 800;
 
+/** Whether a boiling point measured at this pressure can be carried to 1 atm: from 1 mmHg up to about normal pressure. The estimate is fitted below 1 atm; from 50 atm it would give a number far off. */
+export const carriedToOneAtm = (mmHg: number): boolean => mmHg >= 1 && mmHg <= 800;
+
 /** A boiling point as read: °C at about 1 atm, or worked out at 1 atm (`estimate`) from the measurement in `from`; `how`: what else the compound does at that temperature, or does there instead of boiling. */
 export interface BoilingPoint { c: number; estimate: boolean; how?: Change; from?: { c: number; pressure: string } }
 
@@ -48,11 +51,31 @@ export interface BoilingPoint { c: number; estimate: boolean; how?: Change; from
 /** A temperature or a range of them with its unit, on text tidied by `tidy`: "118 °C", "-42 to -41 °C", "388 K". */
 const TEMPERATURE = /([-−]?(?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,8})?)(?: ?(?:to|[-–−]) ?[-−]?((?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,8})?))?(?: ?°| ?deg(?:rees?)?\.?)? ?([CFK])(?![A-Za-z])/g;
 /** A pressure or a range of them: "10 mm Hg", "10-12 Torr", "1.5e-3 mbar". */
-const PRESSURES = /((?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,8})?(?:e[-+]?\d{1,3})?)(?: ?(?:to|[-–−]) ?((?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,8})?))? ?\[?(mm of mercury|mm mercury|mm(?: ?| of )Hg|cm ?Hg|in\.? ?Hg|[uµμ]m ?Hg|microns?(?: ?Hg)?|m?torr|mbar|hPa|kPa|MPa|Pa|atmospheres?|atm|bar|psia?|mm(?! ?[a-z]))(?![A-Za-z])/gi;
+const PRESSURES = /((?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,8})?(?:e[-+]?\d{1,3})?)(?: ?(?:to|[-–−]) ?((?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,8})?))? ?\[?(mm of mercury|mm mercury|mm(?: ?| of )Hg|cm ?Hg|in\.? ?Hg|(?:[uµμ]m|micromet(?:er|re)s?(?: of)?) ?(?:Hg|mercury)|microns?(?: ?Hg)?|m?torr|mbar|hPa|kPa|MPa|Pa|atmospheres?|atm|bar|psia?|mm(?! ?[a-z]))(?![A-Za-z])/gi;
 /** The first pressure in a text, or null. */
 const pressureIn = (text: string): RegExpExecArray | null => text.matchAll(PRESSURES).next().value ?? null;
 /** A pressure in mmHg written against "bp" as its subscript, "bp10 118 °C", "b.p.12: 98 °C", at the end of the text before the temperature. */
 const BP_SUBSCRIPT = /\bb\.?p\.?(\d{1,3}(?:\.\d{1,3})?) ?[:=,]? ?$/i;
+/** The pressure a text starts with, in mmHg (NaN: a gauge pressure, or a power of ten that lost its raised digits), and how long it is; or null. */
+export function pressureAtStart(text: string): { mmHg: number; length: number } | null {
+  const m = pressureIn(text.slice(0, 80));
+  if (!m || m.index !== 0) return null;
+  const lo = toNum(m[1]), hi = m[2] === undefined ? lo : toNum(m[2]);
+  const gauge = /^ ?\(?(?:g\b|gauge|gage)/i.test(text.slice(m[0].length));
+  return { mmHg: hi < lo || gauge ? NaN : lo * mmHgPer(m[3]), length: m[0].length };
+}
+/**
+ * The pressure in mmHg written right before a temperature, at the end of the text before it: "bp10 ", "at 10 mm Hg: ". After
+ * another temperature (`later`) only with a colon, as "100 °C at 10 mm Hg, 250 °C" has the first one's there. Null when none.
+ */
+export function pressureBefore(before: string, later: boolean): number | null {
+  const t = before.slice(-80).replace(/[₀-₉]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x2050)), sub = BP_SUBSCRIPT.exec(t);
+  if (sub) return toNum(sub[1]);
+  if (/vapou?r/i.test(t)) return null;
+  const all = [...t.matchAll(PRESSURES)], m = all[all.length - 1];
+  if (!m || !(later ? /^ ?\]? ?\)? ?: ?$/ : /^ ?\]? ?\)? ?[:,=]? ?$/).test(t.slice(m.index + m[0].length)) || /[\d.,+^*×⁻−-]$/.test(t.slice(0, m.index))) return null;
+  return pressureAtStart(t.slice(m.index))?.mmHg ?? null;
+}
 /** Said to be under vacuum, or a pressure in a form not read here: the value beside it isn't an ordinary boiling point. */
 const REDUCED = /vacuum|vacuo|reduced pressure|\d ?(?:mm\b|m?torr|[mµμu]?bar\b|k?pa\b|psi)|10 ?[⁻⁰¹²³⁴⁵⁶⁷⁸⁹]/i;
 
@@ -61,7 +84,7 @@ function mmHgPer(unit: string): number {
   // (millipascals told from megapascals by their case)
   if (unit === 'mPa') return 7.50062e-6;
   const u = unit.toLowerCase().replace(/[ .]/g, '').replace(/^atmospheres?$/, 'atm');
-  if (/^(?:[uµμ]mhg|microns?(?:hg)?|mtorr)$/.test(u)) return 0.001;
+  if (/^(?:[uµμ]mhg|micromet.*|microns?(?:hg)?|mtorr)$/.test(u)) return 0.001;
   const by: Record<string, number> = { mbar: 0.750062, hpa: 0.750062, kpa: 7.50062, mpa: 7500.62, pa: 0.00750062, atm: 760, bar: 750.062, psi: 51.7149, psia: 51.7149, cmhg: 10, inhg: 25.4 };
   return by[u] ?? 1;
 }
@@ -142,9 +165,9 @@ function readings(text: string): Reading[] {
 
 /**
  * The boiling point from the texts PubChem's sources give: one said to be at about 1 atm first, then
- * one with no pressure given, then the estimate at 1 atm from the one at the highest pressure. Null
+ * one with no pressure given, then the estimate at 1 atm from the one at the highest pressure up to it. Null
  * when there is none, or only one that can't be carried to 1 atm: from below 1 mmHg (the
- * extrapolation runs hundreds of degrees), at a pressure that couldn't be read, or of a compound
+ * extrapolation runs hundreds of degrees) or above normal pressure, at a pressure that couldn't be read, or of a compound
  * that decomposes. The temperature a compound decomposes, sublimes or explodes at is taken only when
  * no text gives one it boils at, under vacuum included, or when it is said to be at 1 atm and the
  * others can't be carried there or are estimated above it; `how` says what happens there.
@@ -157,7 +180,7 @@ export function readBoilingPoint(texts: string[]): BoilingPoint | null {
   const plain = from.find((r) => r.mmHg !== null && nearNormal(r.mmHg)) ?? from.find((r) => r.mmHg === null);
   if (plain) return as(plain);
   // (nor is a sublimation temperature carried to 1 atm: Trouton's rule is for a liquid boiling)
-  const low = from.filter((r) => r.mmHg !== null && r.mmHg >= 1 && !r.breaks && r.how !== 'sublimes');
+  const low = from.filter((r) => r.mmHg !== null && carriedToOneAtm(r.mmHg) && !r.breaks && r.how !== 'sublimes');
   // (one it boils or decomposes at with 1 atm said, "243.5 °C, decomp (760 mm Hg); 173.5 °C at 100 mm Hg")
   const broken = all.find((r) => r.breaksAt && r.mmHg !== null && nearNormal(r.mmHg)), instead = broken ? as(broken) : null;
   if (!low.length) return instead;
@@ -165,4 +188,10 @@ export function readBoilingPoint(texts: string[]): BoilingPoint | null {
   const c = boilingAtOneAtm(best.c, best.mmHg!);
   if (all.some((r) => r.breaksAt && r.how !== 'sublimes' && r.c < c)) return instead;
   return { c, estimate: true, from: { c: best.c, pressure: best.pressure } };
+}
+
+/** Of the boiling points PubChem's sources write, the first that is at about 1 atm, or else that says no pressure; when there is none, the first as it is, with its pressure. */
+export function normalBoilingText(texts: string[]): string | undefined {
+  const all = texts.map((t) => ({ t, at: readings(t).filter((r) => !r.breaksAt) }));
+  return (all.find(({ at }) => at.some((r) => r.mmHg !== null && nearNormal(r.mmHg))) ?? all.find(({ at }) => at.some((r) => r.mmHg === null)))?.t ?? texts[0];
 }

@@ -23,7 +23,7 @@ import { finditer, fullmatch, isAlnum, isLower, isUpper, lstrip, match, matching
 import { charBefore } from '../regex-behind';
 import { oneSpace, trimEndChars, trimEndWhere } from '../text/space-runs';
 import { pushAll } from '../io/min-max';
-import { drBeforeLabel, drPattern, ratioAfterIsOwn, ratioNext, ratioPoints, unclearRatios } from './dr';
+import { drBeforeLabel, drPattern, plainRatios, ratioAfterIsOwn, ratioNext, ratioPoints, unclearRatios } from './dr';
 import { goesOnAsSentence } from './caption-sentence';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -231,7 +231,7 @@ const drStarts = (m: RegExpExecArray, t: string): boolean => {
 /** How a ratio was measured, in brackets after its label ("10:1 dr (NMR)"). */
 const METHOD = '\\([^()]{0,60}\\)\\s?';
 /** An er or ee that goes on from a dr: ", 97:3 er", " (NMR), 97:3 e.r.", ", er 97:3", ", 94% ee". */
-const ER_NEXT = `(?:${METHOD})?,?\\s?(?:(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?\\s?(?::\\s?\\d{1,3}(?:\\.\\d{1,3})?\\s?(?:[er]r\\b|[er]\\.\\s?r\\.)|%\\s?ee\\b)|(?:er|e\\.\\s?r\\.|ee)\\s?[=:]?\\s?[<≤>≥]?\\s?\\d)`;
+const ER_NEXT = `(?:${METHOD})?(?:,|(?:and|&)\\s)?\\s?(?:(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?\\s?(?::\\s?\\d{1,3}(?:\\.\\d{1,3})?\\s?(?:[er]r\\b|[er]\\.\\s?r\\.)|%\\s?ee\\b)|(?:er|e\\.\\s?r\\.|ee)\\s?[=:]?\\s?[<≤>≥]?\\s?\\d)`;
 export const KEYS: [string, RegExp][] = [
   ['nmr', NMR_HEAD],
   ['hrms', rx('\\b(?:HRMS|HR-?MS|HR\\s?-?(?:ESI|EI|APCI|CI|FAB|MALDI)\\s?-?(?:TOF\\s?-?)?MS|(?:ESI|EI|APCI)-?HRMS)\\b')],
@@ -247,7 +247,7 @@ export const KEYS: [string, RegExp][] = [
   ['yield', rx('\\b(?:[Ii]solated\\s+)?[Yy]ield\\s*:')],
   // (the ratio first only as a sentence of its own, "10:1 dr.", or after an er, "97:3 er, 10:1 dr": in running text, "the 10:1 dr mixture", it would cut that text in two)
   ['dr', rx(`(?:d\\.\\s?r\\.|dr)(?=\\s*[=:>]|\\s+\\d|\\s*\\()|(?P<v>(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?(?:\\s?:\\s?\\d{1,3}(?:\\.\\d{1,3})?){1,6})\\s?(?:dr\\b\\s?(?=[.;]|$|${METHOD}(?:[.;]|$)|${ER_NEXT})|d\\.\\s?r\\.\\s?(?=[.;]|$|[A-Z\\d<>≥≤]|${METHOD}(?:[.;]|$)|${ER_NEXT}))`, '',
-    (m, t) => (/^\D*r/.test(m[0]) ? drStarts(m, t) : /(?:^|[.;]\s?|\d\s?e\.?\s?r\.?,?\s?)$/.test(t.slice(Math.max(0, m.index - 9), m.index)) && ownDr(m, t)), false)],
+    (m, t) => (/^\D*r/.test(m[0]) ? drStarts(m, t) : /(?:^|[.;]\s?|\d\s?e\.?\s?r\.?,?\s?(?:(?:and|&)\s)?)$/.test(t.slice(Math.max(0, m.index - 13), m.index)) && ownDr(m, t)), false)],
   ['xray', rx('\\bCCDC\\b')],
   ['references', rx('(?:[Ss]pectr(?:al|oscopic)\\s+data|[Tt]he\\s+(?:NMR\\s+)?data|[Aa]nalytical\\s+data|[Dd]ata)\\s+(?:\\w+\\s+){0,4}?(?:matched|match|were\\s+(?:consistent|in\\s+(?:good\\s+)?agreement)|(?:are|is)\\s+(?:consistent|in\\s+agreement)|agree|corresponded|correspond)')],
 ];
@@ -804,7 +804,7 @@ function readDr(textIn: string): { value: Values; left: string } {
   let after = lstrip(text.slice(m.end), ' ,');
   const [inside, end] = paren(after, 0);
   if (inside && !/\d+\s*:\s*\d+/.test(inside)) { value.method = strip(inside); after = after.slice(end); }
-  const left = [text.slice(0, m.index), after].map((t) => strip(t, ' ,;')).filter((t) => /[\p{L}\p{N}]/u.test(t)).map((t) => lstrip(t, ' .,;')).join(' ');
+  const left = [text.slice(0, m.index), after].map((t) => strip(t, ' ,;')).map((t) => t.replace(/^(?:and|&)(?:\s|$)|(?:^|\s)(?:and|&)$/g, '')).filter((t) => /[\p{L}\p{N}]/u.test(t)).map((t) => lstrip(t, ' .,;')).join(' ');
   return { value, left };
 }
 
@@ -888,6 +888,21 @@ function drSpans(text: string, dr: string): { value: [number, number][]; method:
 
 /** Brackets that say what a compound was made from: a dr or er in them is not its own, "94% ee (from 10:1 dr starting material)". */
 const OF_ANOTHER = /\((?:(?:made|prepared|obtained|derived|starting)\s)?(?:from|using)\s[^()]{0,200}\)/gi;
+/** The same in a sentence, up to a comma or its end: "prepared from 2a (10:1 dr)", "using 2a of 10:1 dr", "the starting material had 10:1 dr". Not what a ratio was measured from. */
+const OF_ANOTHER_CLAUSE = /\b(?:from|using|starting\smaterial|precursor)\s(?!(?:the\s|a\s|its\s)?(?:crude|chiral|integrat|(?:[\d¹³¹⁹]{1,3}[A-Z]\s)?NMR|HPLC|SFC|GC))(?:[ed]\.\s?[er]\.|\d[.,]\d|\([^()]{0,120}\)|[^.,;()]){1,120}/gi;
+/** A ratio or ee of another time: "10:1 dr before recrystallization". */
+const BEFORE_NOW = /\(?(?:(?:[<≤>≥]\s?)?\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?){1,6}\s?(?:[ed]r|[ed]\.\s?r\.)|(?:[ed]r|[ed]\.\s?r\.)\s?[=:]?\s?\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?){1,6}|\d{1,3}(?:\.\d{1,3})?\s?%\s?ee)\s\(?(?:before|prior\sto)(?![A-Za-z])[^(),;.]{0,80}\)?/gi;
+/** Whether a part of a text gives a ratio or an ee with its label. */
+const GIVES_SELECTIVITY = /(?:\d\s?:\s?\d|%).*?(?:[^A-Za-z.](?:[ed]r|ee|de)(?![A-Za-z])|[ed]\.\s?[er]\.)|(?:[^A-Za-z.](?:[ed]r|ee|de)|[ed]\.\s?[er]\.)\s?[=:]?\s?[<≤>≥]?\s?\d/;
+/** A text with what it says of another material's ee, er or dr blanked out, and those parts. */
+function withoutAnother(text: string): { text: string; parts: string[] } {
+  const parts: string[] = [];
+  const blank = (p: string): string => { parts.push(p.trim()); return ' '.repeat(p.length); };
+  const out = text.replace(OF_ANOTHER, (p) => (/\d\s?:\s?\d|%/.test(p) ? blank(p) : ' '.repeat(p.length)))
+    .replace(BEFORE_NOW, blank)
+    .replace(OF_ANOTHER_CLAUSE, (p) => (GIVES_SELECTIVITY.test(p) ? blank(p) : p));
+  return { text: out, parts };
+}
 
 /**
  * The parts of a text about a compound's selectivity that no box took: a second dr, "99% de", "5:1 rr", "er not
@@ -897,7 +912,7 @@ const OF_ANOTHER = /\((?:(?:made|prepared|obtained|derived|starting)\s)?(?:from|
 function unreadSelectivity(textIn: string, values: Values, inYield: boolean): string[] {
   // (what `selectivity` lists itself is left out: of another compound, and two ratios with one label)
   const listed = inYield ? unclearRatios(textIn) : '';
-  const text = ratioPoints(noLongDigits(textIn.replace(OF_ANOTHER, (p) => ' '.repeat(p.length)))), dr = drSpans(text, String(values.dr?.value ?? ''));
+  const text = ratioPoints(noLongDigits(withoutAnother(textIn).text)), dr = drSpans(text, String(values.dr?.value ?? ''));
   const read = blanked(text, [...eeSpans(text), ...dr.value, ...dr.method]);
   const out: string[] = [];
   // (split at commas and semicolons, but not in a number, "5,5:1", or in brackets that hold none, "20:1 dr (isolated)", and at the ends of sentences)
@@ -1060,7 +1075,7 @@ export function parseData(textIn: string, into: ImportedCompound): void {
   const values = into.values;
   // (spaces a PDF puts inside parentheses: "7.47 ( d, J = 8.5 Hz, 2H )")
   const raw = sub(rx('\\(\\s+'), '(', sub(rx('\\s+\\)'), ')', cleanSpace(textIn)));
-  const text = ratioPoints(raw), kept = into.unrecognised.length;
+  const text = ratioPoints(plainRatios(raw)), kept = into.unrecognised.length;
   const spans = itemSpans(text);
   const prefix = spans.length ? text.slice(0, spans[0][1]) : text;
   let labelNext = '';
@@ -1091,7 +1106,7 @@ export function parseData(textIn: string, into: ImportedCompound): void {
       if (lm && spans.length) { labelNext = lm.group('label')!; rest = strip(rest.slice(0, lm.index)); }
     }
     // ("10:1 dr (NMR), 97:3 er.": a dr alone before the first value)
-    const dr = 'dr' in values ? null : readDr(rstrip(rest, ' ;,'));
+    const dr = 'dr' in values || withoutAnother(rest).parts.length ? null : readDr(rstrip(rest, ' ;,'));
     if (dr?.value.value && !dr.left) values.dr = dr.value;
     else if (strip(rest, ' .;,')) into.unrecognised.push(strip(rest));
   }
@@ -1136,7 +1151,8 @@ function setState(into: ImportedCompound, state: string, inside: string): void {
 /** The ee or er and the dr printed with a yield ("45 mg (90%, 97:3 er, 10:1 dr)"), where there is none yet; gives the ee. */
 function selectivity(into: ImportedCompound, textIn: string): string {
   // (a dr or er of what it was made from is not its own: "94% ee (from 10:1 dr starting material)")
-  const text = textIn.replace(OF_ANOTHER, (p) => { if (/\d\s?:\s?\d|%/.test(p)) into.unrecognised.push(p); return ''; });
+  const { text, parts } = withoutAnother(textIn);
+  pushAll(into.unrecognised, parts);
   const values = into.values, unclear = unclearRatios(text);
   if (unclear) into.unrecognised.push(unclear);
   const ee = parseEe(text).value;
@@ -1177,9 +1193,13 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     }
     if (state && !('physical_state' in values)) values.physical_state = { text: cleanState(state) };
     // (the ee or er printed with it: "Yield: 45 mg (90%, 97:3 er)")
-    const ee = selectivity(into, piece);
+    const had = into.unrecognised.length, ee = selectivity(into, piece);
     // (the words of a dr's method, "10:1 dr (NMR)", are read)
-    if ((more && parseYield(blanked(piece, drSpans(piece, String(values.dr?.value ?? '')).method))[2]) || (ee && eeDiffer(piece))) into.unrecognised.push(piece.endsWith('.') ? piece : piece + '.');   // (kept, to print by hand)
+    if ((more && parseYield(blanked(piece, drSpans(piece, String(values.dr?.value ?? '')).method))[2]) || (ee && eeDiffer(piece))) {
+      // (kept, to print by hand; a part of it listed already is in it)
+      for (let k = into.unrecognised.length - 1; k >= had; k--) if (piece.includes(into.unrecognised[k])) into.unrecognised.splice(k, 1);
+      into.unrecognised.push(piece.endsWith('.') ? piece : piece + '.');
+    }
     else pushAll(into.unrecognised, unreadSelectivity(piece, values, true));
     return true;
   }
@@ -1287,7 +1307,7 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
   }
   if (kind === 'ee') {
     // (what follows the ee in its piece, up to the next value: a dr, and sentences of their own)
-    const value = eeOf(piece), had = values.dr, dr = drBeside(sentencesOf(piece)[0].replace(OF_ANOTHER, ''));
+    const value = eeOf(piece), had = values.dr, dr = drBeside(withoutAnother(sentencesOf(piece)[0]).text);
     if (!eeItem(piece, value, into)) return false;
     if (dr && !had) values.dr = dr;
     if (!eeDiffer(piece)) pushAll(into.unrecognised, unreadSelectivity(sentencesOf(piece)[0], values, false));
@@ -1308,6 +1328,8 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     }
     if (!Object.keys(value).length) return false;
     if (kind in values) return false;
+    // ("10:1 dr before recrystallization" is not what the compound has)
+    if (kind === 'dr' && !parseDr(withoutAnother(piece).text).value) return false;
     values[kind] = value;
     // (what was read of it is kept; what no box holds is shown with the unrecognized text)
     if (kind === 'dr') { const { left } = readDr(piece); if (left) into.unrecognised.push(left); }

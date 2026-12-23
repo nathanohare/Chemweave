@@ -930,11 +930,42 @@ const INTENSITY_HEADER = /intens|abund|\bint\b|\bint\.|counts|height|area|\by\b|
 // INTENSITY_HEADER's words plus score and signal; keep the two in step.
 const VALUE_WORDS = /intens|abund|\bint\b|\bint\.|counts|height|area|\by\b|relative|\brel\b|%|\bscore|\bsignal/gi;
 
+/** Columns of a header set apart by single spaces that all have m/z before their word: "m/z calcd m/z exp." */
+const WORD_LAST = guarded(new RegExp(`((?:m/z|mass|m\\.z\\.) (?:${CALC_WORDS}|${FOUND_WORDS})),? (?:m/z|mass|m\\.z\\.) (?:${CALC_WORDS}|${FOUND_WORDS})(?! ?(?:ion )?(?:m/z|mass))`, 'gi'), (m, s) => m.index === 0 || !/[\w/]/.test(s[m.index - 1]));
+
+/** The mass column names of one header cell: "m/z exp." is one column, as "m/z (exp.)" is, of the kind its second word says. */
+function cellNames(cell: string): [number, number, string][] {
+  const names = rawNames(cell);
+  if (names.length !== 2 || names[0][2] !== 'plain' || names[1][2] === 'plain' || !/^[\s,:_-]*$/.test(cell.slice(names[0][1], names[1][0]))) return names;
+  return [[names[0][0], names[1][1], names[1][2] === 'exp' ? 'meas' : names[1][2]]];
+}
+
+/** The mass column names in a header line or a header cell (rawNames): each cell on its own where tabs or wide spaces set them apart, or where every m/z has its word after it. */
+function massNames(text: string): [number, number, string][] {
+  const out: [number, number, string][] = [];
+  const add = (from: number, to: number, names: typeof cellNames) => { for (const [a, b, kind] of names(text.slice(from, to))) out.push([from + a, from + b, kind]); };
+  const gaps = [...text.matchAll(/\t\s*|\s{2,}/g)].filter((m) => m.index > 0 && m.index + m[0].length < text.length);
+  if (gaps.length) {
+    let from = 0;
+    for (const m of gaps) { add(from, m.index, cellNames); from = m.index + m[0].length; }
+    add(from, text.length, cellNames);
+    return out;
+  }
+  const two = text.matchAll(WORD_LAST).next().value;
+  if (!two) return rawNames(text);
+  const second = two.index + two[1].length, end = two.index + two[0].length;
+  add(0, two.index, rawNames);
+  add(two.index, second, cellNames);
+  add(second, end, cellNames);
+  add(end, text.length, rawNames);
+  return out;
+}
+
 /**
- * The mass column names in a header or a header cell, in order: [start, end, "calc" | "meas" | "plain" | "exp"].
+ * The mass column names in a text, in order: [start, end, "calc" | "meas" | "plain" | "exp"].
  * "m/z (found)" or "Mass [calc.]" is one column, of the kind its word in brackets says.
  */
-function massNames(text: string): [number, number, string][] {
+function rawNames(text: string): [number, number, string][] {
   const ms = [...text.matchAll(HEADER_MASS)];
   const out: [number, number, string][] = [];
   for (let i = 0; i < ms.length; i++) {
@@ -968,6 +999,8 @@ export function headerColumns(line: string): string[] | null {
   MZ_TEXT.lastIndex = 0;
   if (MZ_TEXT.test(line)) { MZ_TEXT.lastIndex = 0; return null; }
   MZ_TEXT.lastIndex = 0;
+  // ("m/z calculated" alone is a heading over the values under it)
+  if (loneHeading(line)) return null;
   const found = headerNames(line).map(([, , k]) => k);
   if (!found.length) return null;
   const rest = line.replace(HEADER_MASS, ' ');
@@ -986,7 +1019,7 @@ export function headerColumns(line: string): string[] | null {
 function headerKinds(line: string, mass: string[]): (string | null)[] | null {
   const cells = line.trim().split(/\t|\s{2,}/);
   if (cells.length >= 2) {
-    const found = expColumns(cells.map((c) => { const n = massNames(c); return n.length > 1 ? 'many' : n[0]?.[2] ?? null; })).map((k) => (k === 'many' ? 2 : k ? 1 : 0));
+    const found = expColumns(cells.map((c) => { const n = cellNames(c); return n.length > 1 ? 'many' : n[0]?.[2] ?? null; })).map((k) => (k === 'many' ? 2 : k ? 1 : 0));
     if (found.some((n) => n > 1) || found.filter((n) => n === 1).length !== mass.length) return null;
     let k = 0;
     return found.map((n) => (n ? mass[k++] : null));
@@ -1036,7 +1069,7 @@ function loneHeading(line: string): 'calc' | 'meas' | null {
   t = t.replace(/\s*[([]\s*(?:Da|amu|u|Th|m\/z)\s*[)\]]$/i, '');
   t = t.replace(/\s+for\s+(?:\[[^\]]*\][+\-−⁺⁻]?•?\s*)?(?:[A-Z][a-z]?\d*)+(?:[+\-−⁺⁻]•?|•[+\-−⁺⁻]?)?(?:\s*\([^)\d]*\))?$/, '').replace(/\s*:$/, '');
   if (!t) return null;
-  const ms = massNames(t);
+  const ms = cellNames(t);
   if (ms.length !== 1 || ms[0][0] !== 0 || ms[0][1] !== t.length) return null;
   return ms[0][2] === 'calc' || ms[0][2] === 'meas' ? ms[0][2] : null;
 }
@@ -1172,9 +1205,7 @@ const NO_MASS_CELL = /\b(?:rt|retention|time|yield|intensity|abundance|height|ar
 function cellKinds(row: string[], comma: boolean): (string | null)[] {
   return row.map((cell) => {
     if (cellNumber(cell, comma) !== null) return null;
-    let names = massNames(String(cell));
-    // (a cell of its own: "m/z exp." is one column, as "m/z (exp.)" is, of the kind its second word says)
-    if (names.length === 2 && names[0][2] === 'plain' && names[1][2] !== 'plain' && /^[\s,:_-]*$/.test(String(cell).slice(names[0][1], names[1][0]))) names = [[names[0][0], names[1][1], names[1][2] === 'exp' ? 'meas' : names[1][2]]];
+    const names = cellNames(String(cell));
     return names.length === 1 && !NO_MASS_CELL.test(String(cell).slice(names[0][1])) ? names[0][2] : null;
   });
 }

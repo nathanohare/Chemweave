@@ -9,6 +9,7 @@ const PUG = 'https://pubchem.ncbi.nlm.nih.gov/rest/pug';
 const VIEW = 'https://pubchem.ncbi.nlm.nih.gov/rest/pug_view/data/compound';
 export const PUBCHEM_HOST = 'pubchem.ncbi.nlm.nih.gov';
 
+import { normalBoilingText } from './boiling-point';
 import type { CompoundCard } from '../sheet/compound';
 
 export type Fetch = typeof fetch;
@@ -269,7 +270,7 @@ export async function pubchemCard(q: { name: string } | { smiles: string } | { c
   if (measured) {
     const view = (heading: string) => get(`${VIEW}/${cid}/JSON?heading=${encodeURIComponent(heading)}`, fetchFn);
     put('Melting point', readValues(await view('Melting Point'), 1)[0]);
-    put('Boiling point', readValues(await view('Boiling Point'), 1)[0]);
+    put('Boiling point', normalBoilingText(readValues(await view('Boiling Point'))));
     put('Density', readValues(await view('Density'), 1)[0]);
     const hz = readHazards(await view('GHS Classification'));
     put('GHS signal', hz.signal ?? undefined);
