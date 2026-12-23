@@ -19,7 +19,7 @@ import type { SheetView } from './sheet-view';
 export interface NotesHost {
   readonly view: SheetView;
   /** One undoable change to the sheet showing. */
-  edit(label: string, fn: (s: Sheet) => void): void;
+  edit(label: string, fn: (s: Sheet) => void): boolean | void;
   /** One undoable change to a sheet that may not be the one showing. */
   editSheet?(s: Sheet, label: string, fn: (s: Sheet) => void, at: Range): void;
   flash(msg: string, ms?: number): void;
@@ -341,9 +341,9 @@ export class SheetNotes {
     const notes = s ? [...s.notes].filter(([, n]) => n.kind === 'note') : [];
     if (!notes.length) { this.host.flash('There are no notes on this sheet to convert.'); return; }
     this.close();
-    this.host.edit('Convert Notes to Comments', (sh) => {
+    if (this.host.edit('Convert Notes to Comments', (sh) => {
       for (const [k, n] of notes) sh.setNote(rowOf(k), colOf(k), { kind: 'comment', author: n.author, date: n.date || revisionDate(), text: n.text });
-    });
+    }) === false) return;
     this.host.flash(`${notes.length} note${notes.length > 1 ? 's' : ''} became comment${notes.length > 1 ? 's' : ''}.`);
   }
 

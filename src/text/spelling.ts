@@ -131,8 +131,10 @@ function worthChecking(word: string): boolean {
 const MARK = /^(?![-–⁻])[\d,*†‡§¶⁰¹²³⁴-⁹⁻–\-[\]() ]+$/;
 const RAISED_SIGN = /[⁰¹²³⁴-⁹⁻]/;
 
+/** Three-letter symbols that take a power: dsp3, and the squares of statistics (rms², obs²). */
+const POWERED: ReadonlySet<string> = new Set(['dsp', 'rms', 'obs']);
 /** Is a word long enough to be checked with figures against it? A shorter one is a unit, a hybridization or a symbol with its power (cm3, Csp3, dsp3). */
-const markedWord = (w: string) => w.length > 3 || (w.length === 3 && w === w.toLowerCase() && w !== 'dsp');
+const markedWord = (w: string) => w.length > 3 || (w.length === 3 && w === w.toLowerCase() && !POWERED.has(w));
 
 /** The text with a reference mark against the end of a word or its punctuation (superscript figures) as spaces, so the word before it is checked as if it stood alone. */
 function withoutMarks(text: string, raised?: (i: number) => boolean): string {

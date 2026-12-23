@@ -465,8 +465,14 @@ export function shaftOffset(r: Pick<Arrow, 'equilibrium' | 'shaftSpacing'>): num
   return r.equilibrium ? 1.5 : r.shaftSpacing ? r.shaftSpacing / 2 : 0;
 }
 
+/** How high the waves of an equilibrium arrow's two shafts may be, so that they stay a line's width apart, or with a thick line half as far as two straight ones; any height for another arrow. */
+export const waveRoom = (r: Pick<Arrow, 'equilibrium' | 'shaftSpacing'>, lw: number): number => (r.equilibrium ? Math.max(0, shaftOffset(r) - lw, (shaftOffset(r) - lw / 2) / 2) : Infinity);
+
 /** How far a wavy arrow's crests reach from its line (traceWave), its own width or else the drawing's (`lineWidth`); 0 for any other. */
-const waveReach = (r: Pick<Arrow, 'line' | 'lineWidth'>, lineWidth: number): number => (r.line === 'wavy' ? 2 * (r.lineWidth ?? lineWidth) : 0);
+const waveReach = (r: Pick<Arrow, 'line' | 'lineWidth' | 'equilibrium' | 'shaftSpacing'>, lineWidth: number): number => {
+  const lw = r.lineWidth ?? lineWidth;
+  return r.line === 'wavy' ? Math.min(2 * lw, waveRoom(r, lw)) : 0;
+};
 
 /** `lineWidth`: the drawing's own, for an arrow with none. */
 export function arrowBox(r: Arrow, turnOf?: TurnOf, lineWidth = 2): Rect {

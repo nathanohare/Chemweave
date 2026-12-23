@@ -550,6 +550,8 @@ export class DocumentMode {
   private speller: Speller | null = null;
   private spellerAsked = false;
   private dictSeen: string[] | null = null;
+  /** The speller's personal words as given then: another editor may have given it others since (it is one for all). */
+  private dictGiven: ReadonlySet<string> | undefined;
   private prefsSig = '';
   private checkCache = new Map<string, { spell: [number, number][]; issues: Issue[] }>();
   private checked: { t: DocText; spell: [number, number][]; issues: Issue[] } | null = null;
@@ -2156,10 +2158,11 @@ export class DocumentMode {
         this.checked = null; this.redraw();
       });
     }
-    if (sp && this.dictSeen !== typingPrefs.dictionary) {
+    if (sp && (this.dictSeen !== typingPrefs.dictionary || this.dictGiven !== sp.personal)) {
       sp.setPersonal(typingPrefs.dictionary);
       for (const w of ignored) sp.ignore(w);
       this.dictSeen = typingPrefs.dictionary;
+      this.dictGiven = sp.personal;
       this.checkCache.clear();
       this.checked = null;
     }
