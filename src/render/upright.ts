@@ -26,7 +26,10 @@ const round = (v: number) => String(Math.round(v * 1000) / 1000);
 export function turnedSvgImage(src: string, x: number, y: number, w: number, h: number, attrs = ''): string | null {
   const m = TURNED[srcTurn(src)];
   if (!m) return null;
-  const { mime, bytes } = fromDataUrl(src);
+  let got: ReturnType<typeof fromDataUrl>;
+  // (one whose data is damaged past its start is shown as any other picture that can't be read)
+  try { got = fromDataUrl(src); } catch { return null; }
+  const { mime, bytes } = got;
   // (the image one unit across and down, then turned within that square and stretched to the box)
   const at = [m[0] * w, m[1] * h, m[2] * w, m[3] * h, m[4] * w + x, m[5] * h + y].map(round).join(' ');
   return `<g${attrs}><image width="1" height="1" preserveAspectRatio="none" transform="matrix(${at})" href="${dataUrl(withoutTurn(bytes), mime)}"/></g>`;
@@ -88,6 +91,8 @@ export async function uprightPicture<P extends { mime: string; bytes: Uint8Array
 export function placedSrc(src: string, rot: number | undefined): string | null {
   const by = { 3: 180, 6: 90, 8: 270 }[srcTurn(src)];
   if (by === undefined || !rot || Math.abs(((rot % 360) + 360) % 360 - by) > 0.01) return null;
-  const { mime, bytes } = fromDataUrl(src);
-  return dataUrl(withoutTurn(bytes), mime);
+  try {
+    const { mime, bytes } = fromDataUrl(src);
+    return dataUrl(withoutTurn(bytes), mime);
+  } catch { return null; }
 }

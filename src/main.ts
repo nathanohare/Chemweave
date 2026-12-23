@@ -299,7 +299,7 @@ import { zipSync } from 'fflate';
 import { moveBelow, placeNumber } from './editor/number-place';
 import { clampSchemeDistance, compoundLabels, SCHEME_LIMITS, schemePrefs, setSchemePrefs, SPACING, textsUnder, type SchemeDistance, type SchemePrefs } from './chem/scheme-layout';
 import { SINGLE } from './text/layout';
-import { plainText, savableChar } from './richtext';
+import { plainText, unsavableNote } from './richtext';
 import { buildTextToolbox, type TextToolboxHooks } from './ui/text-toolbox';
 import { buildTextBar, type TextBar } from './ui/text-bar';
 import { buildGuidesToolbox, editorGuidesHooks, GUIDES_INFO, type GuidesToolboxHooks } from './ui/guides-toolbox';
@@ -21345,7 +21345,7 @@ const symbolWindow = new SymbolWindow({
   insert: insertSymbol,
   recent: () => recentSymbols,
   used: (ch) => { recentSymbols = addRecentSymbol(recentSymbols, ch); storeSettings(); },
-  warn: (ch) => (keysOnCanvas() && !savableChar(ch) ? 'ChemDraw may not show this character in a ChemDraw file (it isn\'t in its usual fonts or the Symbol font).' : ''),
+  warn: (ch) => (keysOnCanvas() ? unsavableNote(ch) : ''),
 });
 
 stylePanel.highlightLooks = { list: allLooks, apply: (l) => applyHighlightLook(l), save: () => void saveHighlightLook() };
