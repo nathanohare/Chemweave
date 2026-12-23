@@ -16,7 +16,8 @@ import { pyFloat } from './pyjson';
 import { after, guarded, guardedAt, notAfter } from '../regex-behind';
 import { oneSpace, trimChars, trimEndChars } from '../text/space-runs';
 import { pushAll } from '../io/min-max';
-import { CELL_NOTE, drBeforeLabel, drPattern } from './dr';
+import { goesOnAsSentence } from './caption-sentence';
+import { CELL_NOTE, drBeforeLabel, drPattern, ratioAfterIsOwn, ratioPoints, slashErs } from './dr';
 
 const NORM: Record<string, string> = {
   '−': '-', '–': '-', '—': '-', '‐': '-', '‑': '-', '：': ':', '∶': ':',
@@ -45,9 +46,9 @@ const PATTERNS: [string, string, true?][] = [
   ['ee', String.raw`enantiomeric\s+excess(?:\s+of)?\s*(?<v>[<>≥≤]?\s*${NUM})\s*%`],
   ['de', String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%\s*de\b`],
   ['er', String.raw`(?<v>${RATIO})\s*(?:e\.?r\.?|er)\b`],
-  ['er', String.raw`\b(?:e\.?r\.?|er)\s*[=:]?\s*(?<v>${RATIO})`],
+  ['er', String.raw`\b(?:e\.?r\.?|er)\s*[=:]?\s*\(?(?<v>${RATIO})`],
   ['dr', String.raw`(?<v>${DR})\s*(?:d\.?r\.?|dr)\b`],
-  ['dr', String.raw`\b(?:d\.?r\.?|dr)\s*[=:]?\s*(?<v>${DR})`],
+  ['dr', String.raw`\b(?:d\.?r\.?|dr)\s*[=:]?\s*\(?(?<v>${DR})`],
   ['rr', String.raw`(?<v>${RATIO})\s*(?:r\.?r\.?|rr)\b`],
   ['rr', String.raw`\b(?:r\.?r\.?|rr)\s*[=:]?\s*(?<v>${RATIO})`],
   ['ez', String.raw`(?<v>${RATIO})\s*(?:E\s*/\s*Z|Z\s*/\s*E)\b`],
@@ -76,6 +77,11 @@ const CASE_SENSITIVE = new Set(['ez', 'time', 'scale', 'temperature']);
 const compile = ([k, p, own]: (typeof PATTERNS)[number]): [string, RegExp] => {
   const re = new RegExp(p, CASE_SENSITIVE.has(k) ? 'g' : 'gi');
   if (k === 'dr' && p.startsWith('(?<v>')) return [k, guarded(re, (m, s) => drBeforeLabel(s, m.index, m.index + m[0].length, m.groups!.v))];
+  // (a ratio between two labels is one's only: "10:1 dr 97:3 er", "d.r. 10:1 e.r. 97:3")
+  if (['er', 'dr', 'rr', 'ez'].includes(k)) {
+    return [k, guarded(re, (m, s) => (p.startsWith('(?<v>') ? !ratioAfterIsOwn(s, m.index + m[0].length)
+      : /[=:]\s*\(?$/.test(m[0].slice(0, -m.groups!.v.length)) || ratioAfterIsOwn(s, m.index + m[0].length - m.groups!.v.length)))];
+  }
   return [k, own ? notAfter(re, /[\w.-]/) : re];
 };
 const COMPILED = PATTERNS.map(compile);
@@ -193,7 +199,7 @@ export const parseValues = (text: string): Values => valuesWithPlaces(text).foun
 /** parseValues, with the text it read (normalized) and the places in it that its values take up. */
 function valuesWithPlaces(text: string): { found: Values; t: string; spans: [number, number][] } {
   // (runs of spaces read as one: the patterns below would retry from each space of a long run)
-  const t = oneSpace(normalize(text));
+  const t = ratioPoints(slashErs(oneSpace(normalize(text))));
   const found: Values = {};
   const spans: [number, number][] = [];
   const taken = (a: number, b: number): boolean => spans.some(([x, y]) => a < y && b > x);
@@ -432,14 +438,14 @@ export function groupLines(spansIn: Span[], ygap = 2.5): Line[] {
 
 // ---------------------------------------------------------------- tables
 
-const HEADER_KW = /^(entry|run|%\s*(?:yield|conv|ee|de)\b|%\s*ee[a-h]\b|yield|ee|er|dr|d\.r\.|e\.r\.|conv|time|t\s*\(|temp|solvent|catalyst|cat\.|ligand|base|additive|substrate|product|selectivity|ratio|aryl|alkyne|alkene|amine|ketone|aldehyde|.*\(%\)|.*mol\s*%|[A-Z]?\d?\s*\/\s*\d)/i;
+const HEADER_KW = /^(entry|run|%\s*(?:yield|conv|ee|de|er|dr)\b|%\s*(?:ee|er|dr)[a-h]\b|yield|ee|er|dr|d\.r\.|e\.r\.|conv|time|t\s*\(|temp|solvent|catalyst|cat\.|ligand|base|additive|substrate|product|selectivity|ratio|aryl|alkyne|alkene|amine|ketone|aldehyde|.*\(%\)|.*mol\s*%|[A-Z]?\d?\s*\/\s*\d)/i;
 const FIELD: [string, RegExp][] = [
   ['entry', /^(entry|run)/i], ['product_id', /^product/i],
   ['substrate_id', /^(aryl|substrate|starting|alkyne|alkene|amine|ketone|aldehyde|reactant|sm\b)/i],
   // (which yield, isolated or by NMR, GC or HPLC: yieldKinds)
   ['yield', /yield/i], ['ee', /^(?:\(?%\)?\s*)?ee[a-h]?\b|\bee[a-h]?\s*\(|e\.e\./i],
-  ['er', /^er[a-h]?\b|\ber[a-h]?\s*\(|e\.r\./i],
-  ['dr', /^dr[a-h]?\b|\bdr[a-h]?\s*\(|d\.r\./i],
+  ['er', /^(?:\(?%\)?\s*)?er[a-h]?\b|\ber[a-h]?\s*\(|e\.r\./i],
+  ['dr', /^(?:\(?%\)?\s*)?dr[a-h]?\b|\bdr[a-h]?\s*\(|d\.r\./i],
   ['conversion', /conv/i], ['time', /^time|^t\s*\((h|min)/i],
   ['temperature', /^temp|^T\s*\(°/i], ['loading', /mol\s*%/i],
 ];
@@ -660,6 +666,8 @@ export function rowFields(cells: Record<string, string>): Values {
     const f = headerField(k);
     const [clean, notes] = splitFootnotes(normalize(v));
     let vv = clean.trim();
+    // (decimal commas, "97,5:2,5", and an er with a slash, "97/3")
+    if (['ee', 'er', 'dr'].includes(f)) vv = ratioPoints(f === 'dr' ? vv : slashErs(vv, true), true);
     const ratio = ['ee', 'er', 'dr'].includes(f) ? new RegExp(f === 'dr' ? CELL_DR : RATIO).exec(vv) : null;
     // (an er under an "ee / er" column, 97:3, is the er: its first number alone isn't the ee. Only a
     // ratio that is the whole cell or is labelled er is; a dr beside an ee, "92 (dr 10:1)", is not,
@@ -747,12 +755,14 @@ export function tableRecords(table: Table): Rec[] {
 type Box = readonly number[];
 const overlapX = (a: Box, b: Box): number => Math.min(a[2], b[2]) - Math.max(a[0], b[0]);
 const centreInside = (inner: Box, outer: Box, slack = 0): boolean => { const cx = (inner[0] + inner[2]) / 2; return outer[0] - slack <= cx && cx <= outer[2] + slack; };
-const CAPTION_START = /^(scheme|table|figure|fig\.|chart)\s*S?\d/i;
+const CAPTION_START = /^(?:scheme|table|figure|fig\.|chart)\s*S?\d+/i;
+/** Whether a line is a caption, not a sentence about the figure (as ms-read.ts tells them apart). */
+const startsCaption = (text: string): boolean => { const m = CAPTION_START.exec(text); return !!m && !goesOnAsSentence(text.slice(m[0].length)); };
 
 /** Mark the lines of body-text paragraphs (body) so that they are not taken for figure labels. */
 export function markBody(lines: Line[]): void {
   const cy = (L: Line): number => (L.bbox[1] + L.bbox[3]) / 2;
-  const skip = (L: Line): boolean => !!L.footnote || !!L.in_table || CAPTION_START.test(L.text);
+  const skip = (L: Line): boolean => !!L.footnote || !!L.in_table || startsCaption(L.text);
   const nextRow = (L: Line, B: Line): boolean => { const size = Math.max(B.size ?? 10, 1); const d = Math.abs(cy(L) - cy(B)); return 0.5 * size <= d && d <= 2.0 * size && overlapX(L.bbox, B.bbox) > 0; };
   const sameRow = (L: Line, B: Line): boolean => { const size = Math.max(B.size ?? 10, 1); return Math.abs(cy(L) - cy(B)) < 0.5 * size && Math.min(Math.abs(L.bbox[0] - B.bbox[2]), Math.abs(B.bbox[0] - L.bbox[2])) < 2 * size; };
   const free = lines.filter((L) => !skip(L));
@@ -968,7 +978,7 @@ function underFigure(L: Line, above: Line[]): boolean {
   const near = above.filter((o) => o !== L && overlapX(o.bbox, L.bbox) > 0 && -0.3 * size <= L.bbox[1] - o.bbox[3] && L.bbox[1] - o.bbox[3] <= 3 * size);
   if (!near.length) return false;
   const o = near.reduce((m, x) => (x.bbox[3] > m.bbox[3] ? x : m));
-  if (o.footnote || o.in_table || CAPTION_START.test(o.text)) return true;
+  if (o.footnote || o.in_table || startsCaption(o.text)) return true;
   if (words(o.text).length > 10) return false;
   const a = annotateText(o.text);
   return !!(a.ids.length || hasValues(a));

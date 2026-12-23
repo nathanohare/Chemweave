@@ -10,6 +10,7 @@ import { Doc, Bond, Atom, StereoInfo, PARTIAL, isOxideBond, isWedge, joinValence
 import { hasImplicitH, implicitHydrogens } from './elements';
 import { drawnAsSingle } from './aromatic';
 import { axialTags } from './axial';
+import { haworthEdges } from './haworth';
 import { drawnAxes } from './axis-keep';
 import { v2000Counts, v2000Lines } from './engine-guard';
 import { v30Continued, v30Indent } from './reaction-io';
@@ -19,6 +20,7 @@ import { atomLabelGraph, kekulize as labelKekule, labelBonds, labelGraph, labelJ
 import { labelMarksGoTo, placeLabelCharge } from './label-own-marks';
 import { labelCharge } from '../label-charge';
 import { doubleBondGap, wedgeWidth } from '../style';
+import { stereoLook } from './stereo-look';
 import { NumberPlace, numberSlots, numberBox, numberSize, isMapNumber, mapBox, mapPad } from '../render/atom-marks';
 
 export type StereoSense = 'up' | 'down' | 'either';
@@ -449,9 +451,12 @@ export function mirrorRule(doc: Doc): (b: Bond) => BondDisplay {
     }
     return got.has(b.id);
   };
+  // the heavy edge of each Haworth ring is turned over whole: in front of the page, it goes behind it
+  let sugars: Set<number> | null = null;
   return (b) => {
     const at = stereoAnchor(doc, b);
     if (at === null) return b.display;
+    if ((sugars ??= haworthEdges(doc, new Set(doc.atoms.keys()))).has(b.id)) return turnedDisplay(b.display);
     if (isWedge(b.display)) return turnedDisplay(b.display);
     // (a ring closed only by a hydrogen or ionic bond is no ring; one closed by a partial bond, as a
     // transition state's chair, is: see contactBond)
@@ -894,6 +899,36 @@ export function shownDescriptor(d: string): string {
   return axialStyle.helicity ? asHelicity(d) : d;
 }
 
+/** A worked-out descriptor as its label says it: (R), or R with the parentheses off. */
+export function stereoText(d: string): string {
+  const t = shownDescriptor(d);
+  return stereoLook.parens ? `(${t})` : t;
+}
+
+/** The size a stereo label with none of its own is drawn at, for an atom label of `labelSize`. */
+export const stereoSize = (labelSize: number): number => (stereoLook.size / 100) * labelSize;
+
+/** The descriptor a label's text gives and nothing more, (R) or R; null for a text that says more, (R*) or rel-(S). */
+const plainDescriptor = (t: string): string | null => /^(?:[RSrsEZMP]|[RS]a)$/.exec(inParens(t) ? t.trim().slice(1, -1) : t.trim())?.[0] ?? null;
+
+const inParens = (t: string): boolean => /^\(.*\)$/.test(t.trim());
+
+/** A label's text without parentheses round a plain descriptor: (R) and R are one label. */
+export const bareLabel = (t: string): string => plainDescriptor(t) ?? t;
+
+/** The text a label came with from its file, as drawn: a plain descriptor with or without parentheses, as Settings says. */
+export function fileStereoText(l: StereoLabel): string {
+  const d = plainDescriptor(l.text);
+  return d === null || inParens(l.text) === stereoLook.parens ? l.text : stereoLook.parens ? `(${d})` : d;
+}
+
+/** How far right a label with a place of its own starts for `text`: one drawn with parentheses it was placed without, or the other way round, keeps its middle. A label with no text of its own has the place of its descriptor in parentheses. */
+function placedShift(l: StereoLabel, text: string, measure: Measure): number {
+  const d = plainDescriptor(text), placed = l.text || `(${d})`;
+  if (l.manual || d === null || plainDescriptor(placed) === null || inParens(placed) === inParens(text)) return 0;
+  return (measure(placed, l.size) - measure(text, l.size)) / 2;
+}
+
 /** Ra and Sa as helicity, M and P; any other descriptor as it is. */
 const asHelicity = (d: string): string => (d === 'Ra' ? 'M' : d === 'Sa' ? 'P' : d);
 
@@ -912,28 +947,28 @@ export function stereoDisagrees(kind: 'a' | 'b', x: Atom | Bond, info: StereoInf
   const d = kind === 'a' ? info.atom(x.id) : info.bond(x.id);
   if (!d) return null;
   // (either way of writing a chiral axis agrees, whichever Settings shows: (Ra) and (M) are one)
-  const file = l.text.trim();
-  return file === `(${d})` || file === `(${asHelicity(d)})` ? null : { file, rules: `(${shownDescriptor(d)})` };
+  const file = l.text.trim(), bare = bareLabel(file);
+  return bare === d || bare === asHelicity(d) ? null : { file, rules: stereoText(d) };
 }
 
 export function atomStereoText(a: Atom, info: StereoInfo | null): string | null {
   const l = a.stereoLabel;
   if (l?.manual) return l.text || null;
-  if (l?.fromFile && info?.asFirst?.('a', a.id)) return l.text || null;
+  if (l?.fromFile && info?.asFirst?.('a', a.id)) return fileStereoText(l) || null;
   if (!a.showStereo && !l) return null;
   const d = info?.atom(a.id);
-  if (d === undefined) return l?.text || null;
-  return d ? `(${shownDescriptor(d)})` : null;
+  if (d === undefined) return l ? fileStereoText(l) || null : null;
+  return d ? stereoText(d) : null;
 }
 
 export function bondStereoText(b: Bond, info: StereoInfo | null): string | null {
   const l = b.stereoLabel;
   if (l?.manual) return l.text || null;
-  if (l?.fromFile && info?.asFirst?.('b', b.id)) return l.text || null;
+  if (l?.fromFile && info?.asFirst?.('b', b.id)) return fileStereoText(l) || null;
   if (!b.showStereo && !l) return null;
   const d = info?.bond(b.id);
-  if (d === undefined) return l?.text || null;
-  return d ? `(${shownDescriptor(d)})` : null;
+  if (d === undefined) return l ? fileStereoText(l) || null : null;
+  return d ? stereoText(d) : null;
 }
 
 // ------------------------------------------------------------------ where a label goes
@@ -1064,7 +1099,7 @@ export class StereoPlacer {
   /** Where an atom's R/S label goes: its saved spot, or one worked out. */
   atom(a: Atom, text: string): PlacedLabel {
     const l = a.stereoLabel;
-    if (l) return { x: a.x + l.dx, y: a.y + l.dy, size: l.size, italic: !!l.italic };
+    if (l) return { x: a.x + l.dx + placedShift(l, text, this.measure), y: a.y + l.dy, size: l.size, italic: !!l.italic };
     const key = `a${a.id}|${text}`;
     let p = this.done.get(key);
     if (!p) this.done.set(key, p = this.spotAtom(a, text, true));
@@ -1091,7 +1126,7 @@ export class StereoPlacer {
   bond(b: Bond, text: string): PlacedLabel {
     const p = this.doc.atoms.get(b.a1)!, q = this.doc.atoms.get(b.a2)!;
     const l = b.stereoLabel;
-    if (l) return { x: (p.x + q.x) / 2 + l.dx, y: (p.y + q.y) / 2 + l.dy, size: l.size, italic: !!l.italic };
+    if (l) return { x: (p.x + q.x) / 2 + l.dx + placedShift(l, text, this.measure), y: (p.y + q.y) / 2 + l.dy, size: l.size, italic: !!l.italic };
     const key = `b${b.id}|${text}`;
     let pl = this.done.get(key);
     if (!pl) this.done.set(key, pl = this.spotBond(b, text, true));
@@ -1153,7 +1188,7 @@ export class StereoPlacer {
   private spotAtom(a: Atom, text: string, others: boolean): PlacedLabel {
     const doc = this.doc;
     const k = a.s ?? 1;
-    const size = 0.75 * doc.style.labelSize * k;
+    const size = stereoSize(doc.style.labelSize) * k;
     const L = doc.style.bondLength * k;
     const w = this.measure(text, size);
     const obs = this.obstacles([a.id], { kind: 1, id: a.id, preview: !atomStereoText(a, doc.stereo) }, others);
@@ -1184,7 +1219,7 @@ export class StereoPlacer {
     const doc = this.doc;
     const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
     const k = b.s ?? 1;
-    const size = 0.75 * doc.style.labelSize * k;
+    const size = stereoSize(doc.style.labelSize) * k;
     const L = len(sub(q, p)) || doc.style.bondLength * k;
     const w = this.measure(text, size);
     const mid = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
@@ -1352,14 +1387,14 @@ export class StereoPlacer {
     if (!text && preview && this.preview && !x.showStereo && !x.stereoLabel) {
       const d = kind === 1 ? info?.atom(x.id) : info?.bond(x.id);
       // (as the renderer draws the preview: (M) for (Ra) when Settings writes axes as helicity)
-      if (d) text = `(${shownDescriptor(d)})`;
+      if (d) text = stereoText(d);
     }
     if (!text) return null;
     const saved = x.stereoLabel;
     if (!saved && !auto) return null;
     const cache = kind === 1 ? this.firstAtom : this.firstBond;
     if (!saved && cache.has(x.id)) return cache.get(x.id)!;
-    const size = saved?.size ?? 0.75 * this.doc.style.labelSize * (x.s ?? 1);
+    const size = saved?.size ?? stereoSize(this.doc.style.labelSize) * (x.s ?? 1);
     const p = saved || this.depth < MAX_DEPTH
       ? this.nested(() => (kind === 1 ? this.atom(x as Atom, text) : this.bond(x as Bond, text)))
       : (kind === 1 ? this.spotAtom(x as Atom, text, false) : this.spotBond(x as Bond, text, false));
@@ -1431,6 +1466,39 @@ export function setStereoText(doc: Doc, kind: 'a' | 'b', id: number, text: strin
     const m = doc.atoms.get(b.a1)!, n = doc.atoms.get(b.a2)!;
     doc.updateBond(id, { showStereo: true, stereoLabel: { text: t, dx: p.x - (m.x + n.x) / 2, dy: p.y - (m.y + n.y) / 2, size: p.size, italic: p.italic || undefined, manual: true, ...typedOverOf(b.stereoLabel) } });
   }
+}
+
+/**
+ * Give stereo labels shown on the drawing a size of their own, in points (call inside an edit): each grows or shrinks about
+ * its middle and stays there from then on. A worked-out label is still worked out: the text drawn now is not kept as its
+ * own, or it would stand when an edit leaves the rules undecided. Ones with nothing to show are left.
+ */
+export function setStereoSize(doc: Doc, atoms: Iterable<number>, bonds: Iterable<number>, size: number, measure: Measure): void {
+  const placer = new StereoPlacer(doc, measure);
+  const sized = (l: StereoLabel | undefined, text: string, p: PlacedLabel, at: Vec): StereoLabel => {
+    const c = { x: p.x + measure(text, p.size) / 2, y: p.y - 0.358 * p.size };
+    const q = centred(c, measure(text, size), size);
+    const next: StereoLabel = { ...(l ?? {}), text: l?.text ?? '', dx: q.x - at.x, dy: q.y - at.y, size, italic: p.italic || undefined };
+    // (its place is that of the text it keeps)
+    next.dx -= placedShift(next, text, measure);
+    return next;
+  };
+  // (every label's place is worked out before any is changed: they make room for each other)
+  const next: (() => void)[] = [];
+  for (const id of atoms) {
+    const a = doc.atoms.get(id), text = a && atomStereoText(a, doc.stereo);
+    if (!a || !text) continue;
+    const stereoLabel = sized(a.stereoLabel, text, placer.atom(a, text), a);
+    next.push(() => doc.updateAtom(id, { stereoLabel }));
+  }
+  for (const id of bonds) {
+    const b = doc.bonds.get(id), text = b && bondStereoText(b, doc.stereo);
+    if (!b || !text) continue;
+    const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
+    const stereoLabel = sized(b.stereoLabel, text, placer.bond(b, text), { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 });
+    next.push(() => doc.updateBond(id, { stereoLabel }));
+  }
+  for (const run of next) run();
 }
 
 /** What a label typed over this one keeps of it: its text (and whether that came from a file), once. */
