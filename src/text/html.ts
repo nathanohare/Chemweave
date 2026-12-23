@@ -289,11 +289,17 @@ export function styleDecl(el: Element, prop: string): string | null {
 /** How many tags deep htmlToRich follows a page's tags. */
 const MAX_DEPTH = 200;
 
+/** Preformatted text's space, tab and new line as plainTextOf gives them: characters Unicode keeps out of texts (noncharacters, U+FDD0 on). */
+const KEPT = { ' ': '\ufdd0', '\t': '\ufdd1', '\n': '\ufdd2' } as const;
+const kept = (s: string): string => s.replace(/[\ufdd0-\ufdd2]/g, '').replace(/\r\n?/g, '\n').replace(/[ \t\n]/g, (ch) => KEPT[ch as keyof typeof KEPT]);
+const unkept = (s: string): string => s.replace(/\ufdd0/g, ' ').replace(/\ufdd1/g, '\t');
+
 /**
  * The text under a node, by a walk of its own (no recursion): style and script text, and Word's list markers (the text
  * between [if !supportLists] and [endif] comments, and "mso-list: ignore" spans), are left out. A line break (BR) and the
  * start and end of each block are a "\n"; the spaces in the text itself are as they were read (a new line in
- * the source of a text is one space, unless `pre`).
+ * the source of a text is one space). Preformatted text's own spaces, tabs and new lines are put out as KEPT's, to be
+ * told from those that are run together.
  */
 function plainTextOf(root: Node, pre = false): string {
   let out = '';
@@ -312,7 +318,7 @@ function plainTextOf(root: Node, pre = false): string {
       continue;
     }
     // (a new line in the source of a text is a space, as in the tags' own reading, unless it is preformatted; only a BR and a block's edges break)
-    if (n.nodeType === 3) { if (!skipping) out += pre ? (n as Text).data : (n as Text).data.replace(/[\r\n]+/g, ' '); continue; }
+    if (n.nodeType === 3) { if (!skipping) out += pre ? kept((n as Text).data) : (n as Text).data.replace(/[\r\n\ufdd0-\ufdd2]+/g, ' '); continue; }
     if (n.nodeType !== 1 && n !== root) continue;
     if (n.nodeType === 1 && n !== root) {
       const el = n as Element;
@@ -538,18 +544,23 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
       // (each line, from a break or a block's start or end, as a line of its own)
       if (skipping) return;
       let first = true, pending = false, emitted = false;
-      for (const line of plainTextOf(node, c.pre).split('\n')) {
-        const t = line.replace(/[\r\t ]+/g, ' ').replace(/\u00a0/g, ' ');
+      // (preformatted text's new lines are lines, blank ones too)
+      const add = (t: string) => t.split(KEPT['\n']).forEach((x, i) => { if (i > 0) lineBreak(); if (x) addText(unkept(x), c); });
+      const lines = plainTextOf(node, c.pre).split('\n');
+      for (const [i, line] of lines.entries()) {
+        // (preformatted text's last new line ends its line, and starts none where a block ends or nothing follows)
+        const own = line.endsWith(KEPT['\n']) && (i < lines.length - 1 || !textAfter(node)) ? line.slice(0, -1) : line;
+        const t = own.replace(/[\r\t ]+/g, ' ').replace(/\u00a0/g, ' ');
         if (!first) pending = true;
         first = false;
         if (!t.trim()) continue;
         // (a break at the start, or between empty lines, still breaks the line: "One<span><br>Two</span>" is two lines)
-        if (pending) { if (started && !breakWanted) lineBreak(); addText(t.trim(), c); } else addText(started && !breakWanted ? t : t.replace(/^ +/, ''), c);
+        if (pending) { if (started && !breakWanted) lineBreak(); add(t.replace(/^ +/, '')); } else add(started && !breakWanted ? t : t.replace(/^ +/, ''));
         pending = false;
         emitted = true;
       }
-      // (a break or the end of a block after the last line: the next text starts a line of its own)
-      if (pending && emitted) breakWanted = true;
+      // (a break or the end of a block after the last line, or a tag with nothing but one: the next text starts a line of its own, in the same list item)
+      if (pending && started && !breakWanted && (emitted || !cellTab) && textAfter(node)) lineBreak();
       return;
     }
     depth++;

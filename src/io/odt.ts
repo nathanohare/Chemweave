@@ -22,7 +22,7 @@ import type { BorderLine, Contents, Justify, ParaBorders, ParaStyle, PictureFx, 
 import type { DocStyle } from '../style';
 import { PAGE_SWITCHES, fieldText, pageSwitchFormat } from '../document/fields';
 import { bibliography } from '../document/references';
-import { BOX_PAD, COMPOUND, SHADOWS, emptyContents, promoteCompoundMentions, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NamedStyle, type NumberPlace, type PageNumFormat, type Float, FLOAT_GAP, floatGaps, withFloat } from '../document/document';
+import { BOX_PAD, MIN_PAPER, COMPOUND, SHADOWS, emptyContents, promoteCompoundMentions, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NamedStyle, type NumberPlace, type PageNumFormat, type Float, FLOAT_GAP, floatGaps, withFloat } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { sameHf, sectionsOf } from '../document/sections';
@@ -94,6 +94,13 @@ export function points(v: string | null | undefined): number | null {
   const n = Math.round(Number(m[1]) * per * 100) / 100;
   return Number.isFinite(n) ? n : null;
 }
+
+/** The largest page side taken, in points: 3 m, more than any paper; a damaged file can give any. */
+const MOST_PAPER = 8504;
+/** The largest font size taken, in points: Word's own largest. */
+const MOST_SIZE = 1638;
+/** How many spaces a text:s is (text:c, ODF 1.3 Part 3, 19.763: 1 when not given; 0 is none). */
+const spaceCount = (v: string | null): number => (v !== null && /^\d+$/.test(v) ? Number(v) : 1);
 
 /** A length no longer than a page's size, either way; null when it isn't one. */
 const within = (v: number | null): number | null => (v === null ? null : boxLen(v, -BOX_MAX, 0));
@@ -176,16 +183,17 @@ function textProps(el: Element | null, fonts: Map<string, string>): TextProps {
     out.sub = first === 'sub' || (parseFloat(first) < 0);
   }
   const size = points(fo('font-size'));
-  if (size) out.size = size;
+  if (size && size > 0) out.size = Math.min(MOST_SIZE, size);
   const name = st('font-name');
-  const fam = (name && fonts.get(name)) ?? name ?? fo('font-family');
+  const fam = (name && fonts.get(name)) || name || fo('font-family');
   if (fam) out.font = fam.replace(/^['"]|['"]$/g, '');
   const c = fo('color');
   if (c && /^#[0-9a-f]{6}$/i.test(c)) out.color = c.toLowerCase();
   // (automatic color, over a color given with it or by the paragraph's style: ODF 1.3 Part 3, style:use-window-font-color)
   if (st('use-window-font-color') === 'true') out.color = undefined;
   const bg = fo('background-color');
-  if (bg && /^#[0-9a-f]{6}$/i.test(bg)) out.highlight = bg.toLowerCase();
+  // (transparent: none, over one of the style it is based on)
+  if (bg) out.highlight = /^#[0-9a-f]{6}$/i.test(bg) ? bg.toLowerCase() : undefined;
   const v = fo('font-variant');
   if (v) out.smallCaps = v === 'small-caps';
   const tt = fo('text-transform');
@@ -682,9 +690,11 @@ class OdtReader {
     if (!pl) return;
     const fo = (n: string) => points(attr(pl, 'fo', n));
     const w = fo('page-width'), h = fo('page-height');
-    if (w) this.page.w = w;
-    if (h) this.page.h = h;
-    const ml = fo('margin-left'), mr = fo('margin-right'), mt = fo('margin-top'), mb = fo('margin-bottom');
+    // (a page smaller than the least paper can't be laid out, as docx-read.ts has it; a damaged file can give any size)
+    if (w && w >= MIN_PAPER) this.page.w = Math.min(MOST_PAPER, w);
+    if (h && h >= MIN_PAPER) this.page.h = Math.min(MOST_PAPER, h);
+    const side = (n: string) => { const v = fo(n); return v === null ? null : Math.max(0, Math.min(MOST_PAPER, v)); };
+    const ml = side('margin-left'), mr = side('margin-right'), mt = side('margin-top'), mb = side('margin-bottom');
     if (ml !== null) this.page.left = ml;
     if (mr !== null) this.page.right = mr;
     if (mt !== null) this.page.top = mt;
@@ -1247,7 +1257,7 @@ class OdtReader {
         case 'span': this.inline(c, { ...look, ...cleanText(this.resolved(attr(c, 'text', 'style-name'), 'text').text) }, out, link, cell); break;
         case 'a': this.inline(c, look, out, attr(c, 'xlink', 'href') ?? undefined, cell); break;
         // (a damaged file can ask for any number of spaces: a thousand is more than any page holds)
-        case 's': out.push({ ...look, ...(link ? { link } : {}), text: ' '.repeat(Math.min(1000, Math.max(1, Number(attr(c, 'text', 'c') ?? '1')))) }); break;
+        case 's': out.push({ ...look, ...(link ? { link } : {}), text: ' '.repeat(Math.min(1000, spaceCount(attr(c, 'text', 'c')))) }); break;
         case 'tab': out.push({ ...look, ...(link ? { link } : {}), text: '\t' }); break;
         case 'line-break': out.push({ ...look, text: '\n' }); break;
         case 'note': {
