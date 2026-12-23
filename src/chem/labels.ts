@@ -3665,8 +3665,8 @@ const DONOR_ATOMS = new Set(['N', 'O', 'P', 'S', 'As', 'Se']);
  * NCO) or a ring (C6H5). Inside a longer label (CH2CN, OC6H5, CH2NO2) they are read as the group.
  */
 const FORMULA_GROUPS = ['C6H11', 'C6H5', 'C6F5', 'C10H7', 'C6H4', 'C5H5', 'C5Me5', 'C2H3', 'C3H5', 'NCO', 'NCS', 'NO2', 'N2+', 'N3', 'CN'];
-/** The rings among them, which more of the label can follow (C6H5CH2, C6H4OMe). */
-const FORMULA_RINGS = /^C(?:6|10)/;
+/** The rings among them, which more of the label can follow (C6H5CH2, C6H4OMe, C5Me5RhCl2). */
+const FORMULA_RINGS = /^C(?:6|10|5Me5)/;
 
 /** Atoms whose bracketed, counted O are the O of the same formula without the brackets (plainOxo). */
 // duplicate-ok: elements that hold an oxo in a condensed label, not the ones an NMR shift rule knows
@@ -3714,7 +3714,8 @@ export function formulaGroups(written: Token[]): Token[] {
         // (a charge only on its last atom)
         if (t.charge && text !== name) { text = ''; break; }
       }
-      if (text !== name) continue;
+      // (NC5Me5 is a pyridine, not an amine)
+      if (text !== name || (name === 'C5Me5' && out.length === 1 && out[0].text === 'N')) continue;
       const next = toks[j], prev = out[out.length - 1];
       // (a chain group only at the end of the label or its brackets: the CN of CNtBu, an isocyanide, is C then N)
       if (!FORMULA_RINGS.test(name) && next && !(next.kind === 'other' && next.text === ')')) continue;

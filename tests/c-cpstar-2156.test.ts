@@ -18,18 +18,34 @@ describe('a cyclopentadienyl ring written as a formula', () => {
     // Decamethylferrocene has 18 electrons and its cation 17: Robbins, Edelstein, Spencer and Smart, J. Am. Chem. Soc. 1982, 104, 1882
     expect(count('Fe(C5Me5)2')).toEqual([[2, 6, 18]]);
     expect(count('[Fe(C5Me5)2]PF6')).toEqual([[3, 5, 17]]);
-    // no source needed: each ring is L₂X as Cp is (Green, J. Organomet. Chem. 1995, 500, 127), so each label counts as it does with Cp
-    for (const [text, cp] of [['Fe(C5H4Me)2', 'Fe(Cp)2'], ['Fe(C5(CH3)5)2', 'Fe(Cp)2'], ['Fe(C5H4PPh2)2', 'Fe(Cp)2'], ['Fe(C5H3(SiMe3)2)2', 'Fe(Cp)2'], ['Zr(C5H4tBu)2Cl2', 'Zr(Cp)2Cl2'],
-      ['Ti(C5HMe4)2Cl2', 'Ti(Cp)2Cl2'], ['Ti(C5Me4H)2Cl2', 'Ti(Cp)2Cl2'], ['Ti(C9H7)2Cl2', 'Ti(Cp)2Cl2'], ['Rh(C5Me5)Cl2', 'Rh(Cp)Cl2'], ['FeC5Me5(CO)2Cl', 'FeCp(CO)2Cl']] as const) expect(count(text), text).toEqual(count(cp));
+    // no source needed: each ring is L₂X and gives 5 electrons, as Cp does (Green, J. Organomet. Chem. 1995, 500, 127):
+    // iron(II) d⁶ with two, 6 + 12; zirconium(IV) and titanium(IV) d⁰ with two and two chlorides, 12 + 4; rhodium(III) 6 + 6 + 4
+    for (const text of ['Fe(C5H4Me)2', 'Fe(C5(CH3)5)2', 'Fe(C5H4PPh2)2', 'Fe(C5H3(SiMe3)2)2', 'Fe(C5H3tBu2)2', 'Fe(C5Me4Et)2', 'Fe(C5H4NMe2)2', 'Fe(MeC5H4)2', 'FeC5Me5(CO)2Cl']) expect(count(text), text).toEqual([[2, 6, 18]]);
+    for (const text of ['Zr(C5H4tBu)2Cl2', 'Ti(C5HMe4)2Cl2', 'Ti(C5Me4H)2Cl2', 'Ti(C9H7)2Cl2']) expect(count(text), text).toEqual([[4, 0, 16]]);
+    // (NiC5H5NO stays unread, with no ligand counted, as NiCpNO is: nickel(0) d¹⁰; not a pyridine and an oxygen)
+    expect(count('NiC5H5NO')).toEqual([[0, 10, 10]]);
+    expect(count('Rh(C5Me5)Cl2')).toEqual([[3, 6, 16]]);
+    // (cymantrene's methyl derivative, manganese(I), 18 electrons)
+    for (const text of ['Mn(C5H4Me)(CO)3', 'MnC5H4Me(CO)3']) expect(count(text), text).toEqual([[1, 6, 18]]);
+  });
+  it('on a drawn metal too', () => {
+    for (const text of ['C5H4Me', 'C5Me5', 'C5Me4H']) {
+      const d = new Doc(); let id = 0;
+      d.edit('p', () => { id = d.addAtom(0, 0, 26).id; for (const y of [-14, 14]) d.addBond(id, d.addAtom(0, y, 6, { label: text }).id); });
+      // no source needed: a ferrocene, 18 electrons, as above
+      expect(countElectrons(d, id).map((c) => [c.oxidation, c.electrons]), text).toEqual([[2, 18]]);
+    }
   });
   it('but not a pyridyl', () => {
-    expect(count('Ni(C5H4N)Cl')).toEqual(count('Ni(Ph)Cl'));
+    // no source needed: nickel(II) d⁸ with two X ligands, 8 + 4, and palladium(II) with a bromide and two phosphines, 8 + 8
+    expect(count('Ni(C5H4N)Cl')).toEqual([[2, 8, 12]]);
+    expect(count('Pd(C5H3BrN)Br(PPh3)2')).toEqual([[2, 8, 16]]);
   });
 });
 
 describe('C5Me5 in a label', () => {
   it('is read as Cp* is', async () => {
-    for (const [text, star] of [['Fe(C5Me5)2', 'Fe(Cp*)2'], ['Rh(C5Me5)Cl2', 'Rh(Cp*)Cl2'], ['(C5Me5)2ZrCl2', '(Cp*)2ZrCl2'], ['C5Me5', 'Cp*']] as const) {
+    for (const [text, star] of [['Fe(C5Me5)2', 'Fe(Cp*)2'], ['Rh(C5Me5)Cl2', 'Rh(Cp*)Cl2'], ['(C5Me5)2ZrCl2', '(Cp*)2ZrCl2'], ['C5Me5', 'Cp*'], ['C5Me5RhCl2', 'Cp*RhCl2'], ['FeC5Me5(CO)2Cl', 'FeCp*(CO)2Cl']] as const) {
       const want = await smiles(star);
       expect(want, star).toBeTruthy();
       expect(await smiles(text), text).toBe(want);
@@ -39,8 +55,13 @@ describe('C5Me5 in a label', () => {
 
 describe('a pyridine written as a formula', () => {
   it('is counted as a neutral ligand', () => {
-    // no source needed: the same complexes with py
-    for (const text of ['Pd(NC5H5)2Cl2', 'Pd(C5H5N)2Cl2', 'Pd(NC5H4Me)2Cl2']) expect(count(text), text).toEqual(count('Pd(py)2Cl2'));
-    expect(count('[Ru(NC5H5)6]2+')).toEqual(count('[Ru(py)6]2+'));
+    // no source needed: each gives 2 electrons and no charge: palladium(II) d⁸ 8 + 8, ruthenium(II) d⁶ 6 + 12, tungsten(0) d⁶ 6 + 12
+    for (const text of ['Pd(NC5H5)2Cl2', 'Pd(C5H5N)2Cl2', 'Pd(NC5H4Me)2Cl2', 'Pd(NC5H4-4-Me)2Cl2', 'Pd(4-MeC5H4N)2Cl2', 'Pd(NC5H4(tBu))2Cl2']) expect(count(text), text).toEqual([[2, 8, 16]]);
+    expect(count('[Ru(NC5H5)6]2+')).toEqual([[2, 6, 18]]);
+    for (const text of ['W(CO)5(NC5H5)', 'W(CO)5C5H5N']) expect(count(text), text).toEqual([[0, 6, 18]]);
+  });
+  it('but not one with a − or another donor on it', () => {
+    // no source needed: two picolinates, or three 2-phenylpyridines, each with one − make copper(II), zinc(II) and iridium(III)
+    for (const [text, n] of [['Cu(NC5H4CO2)2', 2], ['Zn(NC5H4CO2)2', 2], ['Pd(NC5H4S)2', 2], ['Ir(NC5H4C6H4)3', 3]] as const) expect(count(text)[0][0], text).toBe(n);
   });
 });
