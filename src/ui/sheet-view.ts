@@ -3779,8 +3779,12 @@ export class SheetView {
       const r = Math.max(0, s.lastRow), c = Math.max(0, s.lastCol);
       if (e.shiftKey) this.extendTo(r, c);
       // (the last cell shown, before hidden rows and columns; a merged one with a part shown is itself)
-      else if (s.mergeAt(r, c)) this.selectCell(r, c);
-      else this.selectCell(shownUpTo(MAX_ROWS, r, (x) => rowShut(s, x)), shownUpTo(MAX_COLS, c, (x) => colShut(s, x)));
+      else {
+        const m = s.mergeAt(r, c), row = (x: number) => rowShut(s, x), col = (x: number) => colShut(s, x);
+        const part = !!m && !row(shownFrom(m.r2 + 1, m.r1, row)) && !col(shownFrom(m.c2 + 1, m.c1, col));
+        if (part) this.selectCell(r, c);
+        else this.selectCell(shownUpTo(MAX_ROWS, r, row), shownUpTo(MAX_COLS, c, col));
+      }
       return;
     }
     if ((k === 'PageDown' || k === 'PageUp') && !e.altKey) {

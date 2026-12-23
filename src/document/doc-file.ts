@@ -16,7 +16,7 @@ import { bodyAsZones, hfKeyFor, plainLook, zonesAsBody } from './hf-bodies';
 import { bibliography } from './references';
 import { changeSection, sectionsOf } from './sections';
 import { allowedEdit } from './protect';
-import { pageOfPlace, placeInside, type InnerPages, type PageOf } from './inner-objects';
+import { pageOfPlace, placeInside, withParas, type InnerPages, type PageOf } from './inner-objects';
 import { needsPages } from './fields';
 import type { ParaStyle, TextRun } from '../model';
 import { fitParas, paraCount, storedParas } from '../text/paragraphs';
@@ -579,7 +579,8 @@ export class DocFile {
     const a = rt.plainText(was.runs), b = rt.plainText(t.runs);
     let i = 0, p = 0;
     for (; i < a.length && a[i] === b[i]; i++) if (a[i] === '\n') p++;
-    return { numbers: more > 0 ? [...numbers.slice(0, p), ...Array.from({ length: more }, () => numbers[p] ?? ''), ...numbers.slice(p)] : [...numbers.slice(0, p), ...numbers.slice(p - more)], count, ends, inner };
+    const moved = <T>(xs: readonly T[], none: T): T[] => (more > 0 ? [...xs.slice(0, p), ...Array.from({ length: more }, () => xs[p] ?? none), ...xs.slice(p)] : [...xs.slice(0, p), ...xs.slice(p - more)]);
+    return { numbers: moved(numbers, ''), count, ends, inner: withParas(inner, (paras) => moved(paras, paras.at(-1) ?? 0)) };
   }
 
   /** The view shows page numbers from before the last changes to the text (freshNumbers brings them up to date). */

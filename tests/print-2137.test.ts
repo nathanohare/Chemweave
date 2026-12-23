@@ -18,6 +18,7 @@ import { DocFile } from '../src/document/doc-file';
 import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
 import { documentMeasure } from '../src/text/font-measure';
 import { emptyTable } from '../src/table';
+import { revText } from '../src/document/revisions';
 import { breakLines, paginate, pagesWithin } from '../src/sheet/page-setup';
 import { graySvgUrl } from '../src/ui/print-pictures';
 import { openPrintScreen, type PrintSource } from '../src/ui/print-screen';
@@ -88,6 +89,15 @@ describe('a part of a document printed by itself', () => {
     const whole = header(f.printLayout({ mode: 'none' }));
     expect(whole).toMatch(/See Results on [2-9]/);
     expect(header(f.layoutApart({ ...f.t, runs: [{ ...n, text: 'line\nline' }], paras: [P, P], track: undefined }, { mode: 'none' }))).toBe(whole);
+  });
+  it("leaves a header's bookmark without the deleted words of the whole document, though the part has no changes", () => {
+    const d = newDocument(), n = runStyleOf(d.styles.Normal), P = paraFromStyle(d.styles.Normal, {});
+    const f = new DocFile({ ...d, runs: [{ ...n, text: 'line\nKetone' }, { ...n, text: ' acid', rev: revText({ kind: 'del', author: 'Researcher', date: '2026-01-01T00:00:00Z' }) }], paras: [P, { ...P, marks: ['Last'] }],
+      hf: { ...d.hf, bodies: { header: { runs: [{ ...n, text: 'See ' }, objectRun(1, n)] } } }, objects: { 1: { kind: 'field', code: 'ref', target: 'Last' } } } as never, measure);
+    const part = f.layoutApart({ ...f.t, runs: [{ ...n, text: 'line' }], paras: [P], track: undefined }, { mode: 'none' });
+    const shown = JSON.stringify(part.hfs, (k, v) => (k === 'pieces' ? (v as { text: string; shown?: string }[]).map((p) => p.shown ?? p.text).join('') : v));
+    expect(shown).toContain('See Ketone');
+    expect(shown).not.toContain('acid');
   });
   it('prints as the current page the one with the row the cursor is in, in Draft view', () => {
     const d = newDocument(), n = runStyleOf(d.styles.Normal), P = paraFromStyle(d.styles.Normal, {});
@@ -171,6 +181,8 @@ describe('orbitals in Pure Black and White', () => {
   it('outline a light lobe that has no outline of its own', () => {
     expect(recolorMarkup(lobe({ fillColor: '#ffcc66', color: '#ffcc66', lineWidth: 0 }), 'bw')).toMatch(/stroke="#000000" stroke-width="0.75"[^>]* fill="#ffffff"/);
     expect(recolorMarkup(lobe({ fillColor: '#ffffcc', color: '#ffffcc', lineWidth: 0 }), 'bw')).toMatch(/stroke="#000000"[^>]* fill="#ffffff"/);
+    // (its shadow, bevel and glow are not outlined: one line)
+    for (const more of [{ shadow: true }, { glow: { size: 4, color: '#ffcc66' } }, { bevel: { size: 3 } }]) expect(recolorMarkup(lobe({ fillColor: '#ffcc66', color: '#ffcc66', lineWidth: 0, ...more }), 'bw').match(/stroke="#000000"/g)).toHaveLength(1);
     // (a dark one is black, one with an outline keeps that, and a background stays white)
     expect(recolorMarkup(lobe({ fillColor: '#303030', color: '#303030', lineWidth: 0 }), 'bw')).not.toContain('stroke');
     expect(recolorMarkup(lobe({ fillColor: '#ffcc66', color: '#ffcc66' }), 'bw').match(/stroke="/g)).toHaveLength(1);

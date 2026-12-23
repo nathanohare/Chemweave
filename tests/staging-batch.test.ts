@@ -99,7 +99,7 @@ describe('the workflow', () => {
   it('compares the last commit of the batch with the commit before its first', () => {
     for (const id of ['speed', 'speed-startup']) {
       const j = job('staging-checks.yml', id).join('\n');
-      expect(j).toContain('path: head\n          ref: ${{ needs.batch.outputs.head }}');
+      expect(j).toContain('path: head\n          ref: ${{ needs.batch.outputs.tip }}');
       expect(j).toContain('path: base\n          ref: ${{ needs.batch.outputs.base }}');
     }
   });
@@ -112,13 +112,36 @@ describe('the workflow', () => {
     expect(j.match(/if: contains\(needs\.\*\.result, 'failure'\) \|\| contains\(needs\.\*\.result, 'cancelled'\)/g)).toHaveLength(2);
     // recorded only once a failure has its issue
     expect(j.indexOf('name: staging-checked')).toBeGreaterThan(j.indexOf('staging-batch.mjs report'));
-    // staging itself, also when run by hand or at night (both from main)
+    // staging itself, whose newest commit may be past the one the run started from
     expect(text('staging-checks.yml')).toContain("ref: ${{ github.event_name == 'pull_request' && github.sha || 'staging' }}");
+  });
+
+  it('never runs staging\'s code in a run on main, whose cache every branch reads', () => {
+    // every other job waits for batch, and runs only when batch ran and said so (or not at all)
+    const batch = job('staging-checks.yml', 'batch').join('\n');
+    expect(batch).toContain("&& (github.event_name == 'pull_request' || github.ref == 'refs/heads/staging') }}");
+    for (const id of ['speed', 'speed-startup', 'essentials', 'kwin', 'finish']) {
+      const j = job('staging-checks.yml', id).join('\n');
+      expect(j, id).toMatch(/\n? {4}needs: (batch|\[batch, .*\])\n/);
+      expect(j, id).toMatch(/ {4}if: .*needs\.batch\.outputs\.run == 'true'\n/);
+    }
+    // the night's run, and one by hand on main, only start one on staging, and check nothing out
+    const nightly = job('staging-checks.yml', 'nightly').join('\n');
+    expect(nightly).toContain("if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')");
+    expect(nightly).toMatch(/dispatches" -f ref=staging$/m);
+    expect(nightly).not.toContain('uses:');
+    const ids = [...text('staging-checks.yml').split('\njobs:\n')[1].matchAll(/^ {2}([a-z][\w-]*):$/gm)].map((m) => m[1]);
+    expect(ids).toEqual(['nightly', 'batch', 'speed', 'speed-startup', 'essentials', 'kwin', 'finish']);
+  });
+
+  it('prints the last commit under the name the jobs read', () => {
+    expect(readFileSync('scripts/staging-batch.mjs', 'utf8')).toContain('console.log(`base=${p.base}\\ntip=${p.head}\\nrun=${p.run}`)');
+    expect(text('staging-checks.yml')).toContain('tip: ${{ steps.plan.outputs.tip }}');
   });
 
   it('gives no job the name of a check a pull request into main has', () => {
     const names = (f: string) => [...text(f).matchAll(/^ {4}name: (.*)$/gm)].map((m) => m[1]);
     for (const n of names('staging-checks.yml')) expect(n).toMatch(/\bbatch\b/);
-    expect(names('linux-desktop.yml')[0]).toContain("inputs.ref && 'KWin window check (staging batch)'");
+    expect(names('linux-desktop.yml')[0]).toContain("inputs.tip && 'KWin window check (staging batch)'");
   });
 });
