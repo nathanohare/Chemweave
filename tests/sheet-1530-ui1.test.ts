@@ -7,13 +7,15 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Field } from '../src/ui/ask';
 
 /** What each question of a window is answered with, over what its boxes hold (null: Cancel). */
-const asked = vi.hoisted(() => ({ answers: [] as (Record<string, string> | null)[], seen: [] as { title: string; fields: { name: string; label: string; value: string }[] }[] }));
+const asked = vi.hoisted(() => ({ answers: [] as (Record<string, string> | null)[], seen: [] as { title: string; fields: { name: string; label: string; value: string }[] }[], refused: '' }));
 vi.mock('../src/ui/ask', async (orig) => ({
   ...(await orig<typeof import('../src/ui/ask')>()),
-  ask: async (title: string, fields: Field[]) => {
+  ask: async (title: string, fields: Field[], o?: { check?: (values: Record<string, string>) => string | null }) => {
     asked.seen.push({ title, fields });
-    const a = asked.answers.shift();
-    return a ? { ...Object.fromEntries(fields.map((f) => [f.name, f.value])), ...a } : null;
+    const a = asked.answers.shift(), got = a ? { ...Object.fromEntries(fields.map((f) => [f.name, f.value])), ...a } : null;
+    // (an entry the window refuses keeps it open: said there, and then canceled here)
+    asked.refused = (got && o?.check?.(got)) || '';
+    return asked.refused ? null : got;
   },
 }));
 const pubchem = vi.hoisted(() => ({ card: async (_q: unknown): Promise<unknown> => null }));
@@ -345,7 +347,7 @@ describe('conditional formatting rules', () => {
       asked.answers = [{ a, look: '0' }];
       await fmt.highlight('gt');
       expect(t.s.condFormats).toHaveLength(1);
-      expect(t.flashes.at(-1)).toContain('can\'t be read');
+      expect(asked.refused).toContain('can\'t be read');
     }
   });
 

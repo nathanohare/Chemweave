@@ -257,7 +257,7 @@ function schemeOfLevels(levels: ListLevel[], at: number): { scheme?: string } {
   const whole = fits.find((sc) => levels.every((l, i) => !fmtOf(l) || i > 8 || same(l, i, sc)));
   let id: string | null | undefined = whole?.id;
   if (id === undefined && levels[at] && fmtOf(levels[at])) {
-    id = ownSchemeId(LIST_SCHEMES[0].levels.map((d, i) => { const l = levels[i], f = l && fmtOf(l); return l && f && l.text.includes('%') ? { fmt: f, text: l.text } : d; }));
+    id = ownSchemeId(LIST_SCHEMES[0].levels.map((d, i) => { const l = levels[i], f = l && fmtOf(l); return l && f ? { fmt: f, text: l.text.includes('%') ? l.text : d.text } : undefined; }));
   }
   id ??= fits[0]?.id;
   return id ? { scheme: id } : {};

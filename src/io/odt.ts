@@ -343,7 +343,7 @@ function schemeOfStyle(levels: Map<number, OdLevel>): string | undefined {
   // (a level with no number of its own says nothing of the scheme of numbers that show the levels above them, as in rtf's schemeOf)
   const showsAbove = all.some((l, i) => i > 0 && !!levels.get(i + 1)?.number && Array.from({ length: i }, (_, k) => `%${k + 1}`).some((t) => l.text.includes(t)));
   const whole = LIST_SCHEMES.find((sc) => all.every((l, i) => (showsAbove && !levels.get(i + 1)?.number) || (l.fmt === sc.levels[i].fmt && l.text === sc.levels[i].text)));
-  return (whole ? whole.id : ownSchemeId(all)) || undefined;
+  return (whole ? whole.id : ownSchemeId(all.map((_l, i) => levels.get(i + 1)?.number))) || undefined;
 }
 
 /** A style's look with what it inherits. `own` is its text's look without the paragraphs' default style. */
