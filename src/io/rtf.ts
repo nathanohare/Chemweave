@@ -25,11 +25,11 @@ import { coveringCell, isCovered, rowSpanOf, spanOf, tableColumnLimit, wideTable
 import { dataUrl, fromDataUrl, imageSize, pictureMime, turnedSize } from '../render/images';
 import { dibInWmf, emfInWmf } from '../render/wmf-read';
 import { uprightPicture } from '../render/upright';
-import { hidesPart, knownShape, tidyFx } from '../render/picture-fx';
+import { hasFx, hidesPart, knownShape, tidyFx } from '../render/picture-fx';
 import type { PictureFx } from '../model';
 import { turnOf } from '../document/arrange';
 import { cropFraction, cropKeeps } from '../render/crop';
-import { chartPictureNow, pngDataUrlPixels } from '../render/chart-box-paint';
+import { chartPictureAs } from '../render/chart-box-paint';
 import { linkFromTarget, officeLink } from '../links';
 import { hyperlinkParts } from './field-link';
 import { bibliography } from '../document/references';
@@ -1523,7 +1523,7 @@ class RtfReader {
         // one that starts again (\r, \s), repeats the last (\c), is not in arabic numbers or has a numeric
         // picture (\#) is kept as Word had it, showing that text and still counting in its sequence;
         // a hidden one (\h, or in hidden text) still counts, shown as nothing; one in a header or footer (not part of the text's sequence) keeps its text
-        const sq = this.field && !this.note?.hf ? /^\s*SEQ\s+(?:"([^"]+)"|([^\s\\]+))(.*)$/i.exec(this.field.inst) : null;
+        const sq = this.field && !this.note?.hf ? /^\s*SEQ\s+(?:"([^"]+)"|([^\s\\]+))([^]*)/i.exec(this.field.inst) : null;
         if (sq) {
           const name = sq[1] ?? sq[2];
           const hid = /\\h\b/i.test(sq[3]);
@@ -2657,19 +2657,20 @@ export const EFFECTS_PICTURE_NOTE = 'Some pictures with a shape or background cu
 export const EFFECTS_LOST_NOTE = 'Some pictures were saved without their Picture Format changes.';
 
 /**
- * A Document picture's data as it is shown: with its Picture Format effects worked in (as PNG),
+ * A Document picture's data as it is shown: with its Picture Format effects worked in (as PNG, or JPEG for a photo),
  * so a part cut away by Crop to Shape or Remove Background isn't in the file. Null (and said) when
  * such a cut can't be made; a picture whose effects only change its colors goes in as it is then.
  */
 export async function shownSrc(o: { src: string; fx?: PictureFx; crop?: { l: number; t: number; r: number; b: number }; px?: { w: number; h: number } }, deps: { effectsPicture?: RtfDeps['effectsPicture']; warn?(note: string): void }): Promise<{ src: string; worked: boolean } | null> {
-  if (!tidyFx(o.fx)) return { src: o.src, worked: false };
+  if (!hasFx(o.fx)) return { src: o.src, worked: false };
   // a shape the library can't cut would come back whole, cut-away part and all: left out like an unmade picture
   const shape = tidyFx(o.fx)?.shape;
   if (shape && !knownShape(shape)) { deps.warn?.(EFFECTS_PICTURE_NOTE); return null; }
   let png: Uint8Array | null = null;
   // (the crop too: a shape is cut to the part of the picture shown, as on the page; the crop itself is made afterwards)
   try { png = deps.effectsPicture ? await deps.effectsPicture({ src: o.src, fx: o.fx, crop: o.crop, px: o.px }) : null; } catch { png = null; }
-  if (png) return { src: dataUrl(png, 'image/png'), worked: true };
+  // (a photo comes back a JPEG: fxPng)
+  if (png) return { src: dataUrl(png, png[0] === 0xff && png[1] === 0xd8 ? 'image/jpeg' : 'image/png'), worked: true };
   if (hidesPart(o.fx)) { deps.warn?.(EFFECTS_PICTURE_NOTE); return null; }
   deps.warn?.(EFFECTS_LOST_NOTE);
   return { src: o.src, worked: false };
@@ -3329,11 +3330,10 @@ class RtfWriter {
       // (a chart's picture drawn from its data now: the one kept with it is old once the chart was changed another way)
       // (drawn at the size it is placed at, so its text is the size it is shown; its pixel size is its own)
       const pw = o.w * pictureScale(o.scale), ph = o.h * pictureScale(o.scale);
-      const fresh = o.chart ? chartPictureNow(o.chart, pw, ph, o.src) : null;
-      const got = await shownSrc(fresh !== null ? { ...o, src: fresh } : o, this.deps);
-      let px = got?.worked ? undefined : o.px;
-      if (fresh !== null && fresh !== o.src) { px = pngDataUrlPixels(fresh) ?? undefined; }
-      return got === null ? '' : await this.picture(got.src, pw, ph, px, o.crop, turnOf(o));
+      // (and drawn whole into its box, as on the page: a crop or settings left on it are not worked into the new picture)
+      const shown = o.chart ? { ...o, ...chartPictureAs(o.chart, pw, ph, o.src) } : o;
+      const got = await shownSrc(shown, this.deps);
+      return got === null ? '' : await this.picture(got.src, pw, ph, got.worked ? undefined : shown.px, shown.crop, turnOf(o));
     }
     // (a turned or flipped drawing goes upright: said so)
     if (o.kind === 'drawing' && turnOf(o) && !emptyContents(o.contents)) this.deps.warn?.(TURN_PICTURE_NOTE);

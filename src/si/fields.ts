@@ -271,10 +271,10 @@ const EI_SPELLED = /\belectron[\s-]+(?:ioni[sz]ation|impact)\b/i;
 /** Whether an HRMS ionization is electron ionization (EI). */
 export const eiIonization = (ion: string): boolean => EI_WORD.test(ion) || EI_SMALL.test(ion) || EI_SPELLED.test(ion);
 // (a sign right after EI, EIMS or HREIMS that ends the words or is put in brackets: "EI−", "EI-, 70 eV",
-// "HREIMS-", "EI (−)"; a dash between words is no sign: "EI-70 eV", "EI - 70 eV", "EI – TOF")
-const EI_MINUS = /(?:^|[^a-z]|hr)ei(?:ms)?\s*(?:,?\s*\(\s*[-−–⁻]\s*\)|,?\s*[-−–](?=\s*(?:$|[),;/]))|⁻(?![a-z\d]))/i;
+// "HREIMS-", "EI (−)"; a dash between words is no sign: "EI-70 eV", "EI - 70 eV", "EI – TOF"; read with each run of spaces as one)
+const EI_MINUS = /(?:^|[^a-z]|hr)ei(?:ms)? ?(?:,? ?\( ?[-−–⁻] ?\)|,? ?[-−–](?= ?(?:$|[),;/]))|⁻(?![a-z\d]))/i;
 /** Whether an electron ionization says its ion is negative: "EI−", "HREIMS-", "EI (−)", "negative", "NI" (for ESI: negativeEsi). */
-export const negativeIonization = (ion: string): boolean => EI_MINUS.test(ion) || /\b(?:negative|neg\.?)(?![A-Za-z])/i.test(ion.replace(/\bnon[-‐‑\s]?negative\b/gi, '')) || /(?:^|[^A-Za-z])NI(?![A-Za-z])/.test(ion);
+export const negativeIonization = (ion: string): boolean => EI_MINUS.test(ion.replace(/\s+/g, ' ')) || /\b(?:negative|neg\.?)(?![A-Za-z])/i.test(ion.replace(/\bnon[-‐‑\s]?negative\b/gi, '')) || /(?:^|[^A-Za-z])NI(?![A-Za-z])/.test(ion);
 
 /** The wavelengths a rotation is measured at, in nm. */
 export const ROTATION_NM: readonly [number, number] = [200, 1100];

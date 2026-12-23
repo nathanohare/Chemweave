@@ -493,14 +493,16 @@ function bareCelsius(text: string, start: number, end: number): boolean {
   if (decimal || /[.,]/.test(next[1])) return UNIT_AFTER.test(tail) || MHZ_AFTER.test(tail);
   return !CARBON_LABEL.test(tail);
 }
-/** Whether the whole number from `start` to `end` is a temperature with the same one in its bracket, at the end of a heading,
- *  "(δ 25 (298 K)): 171.4", "δ 298 [25 °C]: 171.4": never a shift with the temperature it was measured at, "25.4 (298 K), 14.1",
+/** Whether the number from `start` to `end` is a temperature with the same one in its bracket, at the end of a heading,
+ *  "(δ 25 (298 K)): 171.4", "(δ 20.0 (293.15 K)): 7.26", "δ 298 [25 °C]: 171.4": never a shift with the temperature it was measured at, "25.4 (298 K), 14.1",
  *  "7 (280 K)". `closed`: the heading ends where the text does. */
 export function temperatureTwice(text: string, start: number, end: number, closed = false): boolean {
   const m = /^\s{0,3}[([]\s{0,3}([-−]?\d{1,3}(?:\.\d{1,2})?)\s{0,3}(K|[°º˚]\s{0,2}C|℃)\s{0,3}[)\]]\s{0,3}([):]|$)/.exec(text.slice(end, end + 32));
-  if (!m || (!m[3] && !closed) || !/^[-−]?\d{1,3}$/.test(text.slice(start, end))) return false;
+  if (!m || (!m[3] && !closed) || !/^[-−]?\d{1,3}(?:\.\d{1,2})?$/.test(text.slice(start, end))) return false;
+  // (one with decimals is as near as rounding the other to whole degrees leaves it, 20.0 °C and 293 K: 25.4 is not 298 K)
+  const decimal = text.slice(start, end).includes('.');
   const own = Number(text.slice(start, end).replace('−', '-')), other = Number(m[1].replace('−', '-'));
-  return Math.abs((m[2] === 'K' ? other - own : own - other) - 273.15) <= 1;
+  return Math.abs((m[2] === 'K' ? other - own : own - other) - 273.15) <= (decimal ? 0.2 : 1);
 }
 /** Whether the number that ends at `end` (and starts at `start`) is a condition, not a shift: a unit after it (UNIT_AFTER),
  *  a year ("2019"), or a number with a bare C that is a temperature (bareCelsius). */
@@ -552,7 +554,7 @@ const BRACKET = /\(((?:[^()]|\([^()]{0,40}\)){1,160})\)/g;
 function ownHeaders(text: string): [number, number][] {
   const out: [number, number][] = [];
   for (const m of text.matchAll(BRACKET)) {
-    if (!/\d\s{0,3}MHz/i.test(m[1]) || !/,\s{0,3}[A-Za-z([]|[A-Za-z\d)]\s{0,3},/.test(m[1])) continue;
+    if (!/\d\s{0,3}MHz/i.test(m[1]) || !/[,;]\s{0,3}[A-Za-z([]|[A-Za-z\d)]\s{0,3}[,;]/.test(m[1])) continue;
     const before = text.slice(Math.max(0, m.index - 32), m.index);
     if (!REPORTED_BEFORE.test(before) && !QUALIFIED.test(before) && !NOT_HEADER.test(m[1])) out.push([m.index, m.index + m[0].length]);
   }

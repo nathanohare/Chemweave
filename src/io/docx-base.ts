@@ -85,6 +85,7 @@ export const W14_FX = ['glow', 'shadow', 'reflection', 'textOutline', 'textFill'
 /** A run's text effects as Word wrote them (its w14 elements one after another), each by its name. */
 export function w14Parts(xml: string): Map<string, string> {
   const out = new Map<string, string>();
+  // redos-ok: the \b lets the name end only where its letters do, so there is one way to split it from what follows
   for (const m of xml.matchAll(/<w14:(\w+)\b[^>]*?(?:\/>|>[^]*?<\/w14:\1>)/g)) out.set(m[1], m[0]);
   return out;
 }

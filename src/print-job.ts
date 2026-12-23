@@ -153,8 +153,8 @@ export function pickPages(count: number, o: Pick<PrintOptions, 'which' | 'range'
   return { pages };
 }
 
-/** A page as a mode makes it: SVG or HTML, w × h points. */
-export interface LogicalPage { html: string; w: number; h: number }
+/** A page as a mode makes it: SVG or HTML, w × h points (a sheet's `html` is made when it is first read, so pages not printed cost nothing). */
+export interface LogicalPage { readonly html: string; w: number; h: number; /** How many cells it draws (a sheet's page), for refusing more than can be made. */ readonly cells?: number }
 
 export interface SheetLayout {
   /** The paper, upright or turned; null: each page's own size (the first page's for them all). */
@@ -214,7 +214,8 @@ export function placeOnSheet(page: { w: number; h: number }, L: SheetLayout): { 
   const cw = area.w / cols, ch = area.h / rows;
   const fit = Math.min(cw / page.w, ch / page.h);
   const whole = !!L.ownMargins && L.perSheet === 1 && page.w <= sheet.w + 0.5 && page.h <= sheet.h + 0.5;
-  const scale = L.scaling === 'fit' ? fit : L.scaling === 'actual' ? (whole ? 1 : Math.min(1, fit)) : L.scale;
+  // (with several pages to a sheet, never larger than a page's share of it: they would overlap)
+  const scale = L.scaling === 'fit' ? fit : L.scaling === 'actual' ? (whole ? 1 : Math.min(1, fit)) : L.perSheet > 1 ? Math.min(L.scale, fit) : L.scale;
   const w = page.w * scale, h = page.h * scale;
   const cells: Rect[] = [];
   for (let r = 0; r < rows; r++) {

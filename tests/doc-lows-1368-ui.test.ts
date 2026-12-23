@@ -92,11 +92,17 @@ describe('Print Selection with a caption deleted while changes are tracked', () 
       paras: [{}, {}], objects: { 1: seq, 2: seq },
     } as never);
     f.ed.selectAll();
-    const said = (review?: ReviewView) => dm.selectionAsDoc(review)!.runs.filter((r) => !r.rev).map((r) => r.text).join('');
+    // (the words as they are laid out to print, its numbers with them)
+    const said = (review: ReviewView) => {
+      const part = dm.selectionAsDoc()!, { fields } = f.layoutApart(part, review);
+      return part.runs.filter((r) => !r.rev).map((r) => (r.obj !== undefined ? fields.get(r.obj) : r.text)).join('');
+    };
     expect(said({ mode: 'none' })).toBe('Figure 1');
     expect(said({ mode: 'all' })).toBe('Figure 2');
+    // (whatever markup the screen shows)
     f.review = { mode: 'none' };
-    expect(said()).toBe('Figure 1');
+    expect(said({ mode: 'all' })).toBe('Figure 2');
+    expect(said({ mode: 'none' })).toBe('Figure 1');
   }, 60000);
 });
 

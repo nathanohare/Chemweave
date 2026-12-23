@@ -98,8 +98,13 @@ export class SheetPage {
   }
 
   sizeMenu(x: number, y: number): void {
-    const cur = this.setup?.paper ?? defaultPaper(navigator.language);
-    popupMenu(x, y, PAPER_KEYS.map((k) => [`${k === cur ? '✓ ' : ''}${SHEET_PAPERS[k].name}`, () => this.set('Paper Size', { paper: k })]));
+    // (one from an Excel file that isn't in the list: ticked by itself, and gone from the list once another is picked)
+    const file = !this.setup?.paper && !!this.setup?.paperCode;
+    const cur = file ? null : this.setup?.paper ?? defaultPaper(navigator.language);
+    popupMenu(x, y, [
+      ...(file ? [['✓ From the Excel file', () => {}] as [string, () => void]] : []),
+      ...PAPER_KEYS.map((k): [string, () => void] => [`${k === cur ? '✓ ' : ''}${SHEET_PAPERS[k].name}`, () => this.set('Paper Size', { paper: k })]),
+    ]);
   }
 
   printAreaMenu(x: number, y: number): void {
@@ -208,13 +213,14 @@ export class SheetPage {
     const ps = this.setup ?? {};
     const m = ps.margins ?? DEFAULT_MARGINS;
     const fields: Field[] = [
-      { name: 'paper', label: 'Paper size', value: ps.paper ?? defaultPaper(navigator.language), options: PAPER_KEYS.map((k) => ({ value: k, label: SHEET_PAPERS[k].name })) },
+      { name: 'paper', label: 'Paper size', value: ps.paper ?? (ps.paperCode ? 'file' : defaultPaper(navigator.language)),
+        options: [...(ps.paperCode ? [{ value: 'file', label: 'From the Excel file' }] : []), ...PAPER_KEYS.map((k) => ({ value: k as string, label: SHEET_PAPERS[k].name }))] },
       { name: 'orientation', label: 'Orientation', value: ps.orientation ?? 'portrait', options: [{ value: 'portrait', label: 'Portrait' }, { value: 'landscape', label: 'Landscape' }] },
       { name: 'scaling', label: 'Scaling', value: ps.fit ? 'fit' : 'scale', options: [{ value: 'scale', label: 'Adjust to a percentage' }, { value: 'fit', label: 'Fit to pages' }] },
       { name: 'scale', label: 'Adjust to', value: String(ps.scale ?? 100), type: 'number', unit: '% of normal size' },
       { name: 'wide', label: 'Fit to: pages wide', value: String(ps.fit?.wide ?? 1), type: 'number', help: '0 uses as many pages as needed.' },
       { name: 'tall', label: 'Fit to: pages tall', value: String(ps.fit?.tall ?? 0), type: 'number' },
-      { name: 'firstPage', label: 'First page number', value: ps.firstPage ? String(ps.firstPage) : '', type: 'number', placeholder: 'Auto (1)' },
+      { name: 'firstPage', label: 'First page number', value: ps.firstPage ? String(ps.firstPage) : '', type: 'number', placeholder: 'Auto' },
       { name: 'top', label: 'Top margin', value: String(m.top), type: 'number', unit: 'in' },
       { name: 'bottom', label: 'Bottom margin', value: String(m.bottom), type: 'number', unit: 'in' },
       { name: 'left', label: 'Left margin', value: String(m.left), type: 'number', unit: 'in' },
@@ -250,11 +256,12 @@ export class SheetPage {
     const scale = Math.round(num('scale', 100, 10, 400));
     const first = got.firstPage.trim() ? Math.round(num('firstPage', 1, 1, 10000)) : undefined;
     this.set('Page Setup', {
-      paper: got.paper === defaultPaper(navigator.language) && !ps.paper ? undefined : (got.paper as PaperName),
+      paper: got.paper === 'file' || (got.paper === defaultPaper(navigator.language) && !ps.paper && !ps.paperCode) ? undefined : (got.paper as PaperName),
       orientation: got.orientation === 'landscape' ? 'landscape' : undefined,
       fit: fit && (fit.wide || fit.tall) ? fit : undefined,
       scale: fit || scale === 100 ? undefined : scale,
-      firstPage: first && first !== 1 ? first : undefined,
+      // (1 is a choice too: this sheet starts at 1 again, in place of going on from the one before)
+      firstPage: first,
       margins: sameMargins ? undefined : margins,
       centerH: got.centerH === 'true' || undefined, centerV: got.centerV === 'true' || undefined,
       printArea: area.length ? area : undefined,

@@ -22,6 +22,9 @@ export { isDoc } from './doc-sniff';
 /** Word's 16 standard colours (ico), by index. */
 const ICO = [undefined, '#000000', '#0000ff', '#00ffff', '#00ff00', '#ff00ff', '#ff0000', '#ffff00', '#ffffff', '#000080', '#008080', '#008000', '#800080', '#800000', '#808000', '#808080', '#c0c0c0'];
 
+/** Automatic text color ([MS-DOC] Ico 0, and cvAuto of COLORREF). */
+const AUTO_COLOR = '#000000';
+
 /** The toggles a run or style can set to the opposite of its style's ([MS-DOC] ToggleOperand 0x81). */
 type Toggle = 'bold' | 'italic' | 'strike' | 'smallCaps' | 'allCaps' | 'hidden';
 interface Chp { flip?: Toggle[]; bold?: boolean; italic?: boolean; strike?: boolean; underline?: boolean; smallCaps?: boolean; allCaps?: boolean; hidden?: boolean; size?: number; sub?: boolean; sup?: boolean; color?: string; font?: number; highlight?: string; deleted?: boolean; special?: boolean; istd?: number; /** A symbol put in with Insert > Symbol: its font and its character there. */ symbol?: { font: number; ch: number }; /** The paragraph style's font (chpAt sets it): what a Symbol character is shown in. */ plain?: number }
@@ -98,10 +101,12 @@ function readChp(b: Uint8Array, from: number, to: number): Chp {
       case 0x2a3e: c.underline = b[at] !== 0; break;
       case 0x4a43: c.size = (b[at] | (b[at + 1] << 8)) / 2; break;
       case 0x2a48: c.sup = b[at] === 1; c.sub = b[at] === 2; break;
-      case 0x2a42: c.color = ICO[b[at]]; break;
-      case 0x6870: c.color = b[at + 3] === 0xff ? undefined : `#${[b[at], b[at + 1], b[at + 2]].map((v) => v.toString(16).padStart(2, '0')).join('')}`; break;
+      // (Automatic is a color of its own, black here, so it takes the place of a style's; lookOf leaves it out)
+      case 0x2a42: c.color = b[at] ? ICO[b[at]] : AUTO_COLOR; break;
+      case 0x6870: c.color = b[at + 3] === 0xff ? AUTO_COLOR : `#${[b[at], b[at + 1], b[at + 2]].map((v) => v.toString(16).padStart(2, '0')).join('')}`; break;
       case 0x4a4f: c.font = i16(at); break;
-      case 0x2a0c: c.highlight = ICO[b[at]]; break;
+      // (0 is no highlight, over a style's too)
+      case 0x2a0c: c.highlight = b[at] ? ICO[b[at]] : ''; break;
       // (sprmCSymbol, [MS-DOC] 2.9.47 CSymbolOperand: the font's index, then the character)
       case 0x6a09: c.symbol = { font: b[at] | (b[at + 1] << 8), ch: b[at + 2] | (b[at + 3] << 8) }; break;
       case 0x4a30: c.istd = b[at] | (b[at + 1] << 8); break;
@@ -110,14 +115,36 @@ function readChp(b: Uint8Array, from: number, to: number): Chp {
   return c;
 }
 
-function readPap(b: Uint8Array, from: number, to: number): Pap {
-  const p: Pap = {};
+/** Reads the properties kept in the Data stream at an offset, over the table row given before them; null when there are none there. */
+type DataPap = (at: number, row?: Pap['row']) => Pap | null;
+
+/** A paragraph's properties: its style's index, then its sprms (`data`: reads those kept in the Data stream). */
+function readPap(b: Uint8Array, from: number, to: number, data?: DataPap): Pap {
+  const p = to - from >= 2 ? { istd: b[from] | (b[from + 1] << 8) } : {};
+  return readPapSprms(b, from + 2, to, p, data);
+}
+
+/** The paragraph and table sprms in [from, to), read over `p`. */
+function readPapSprms(b: Uint8Array, from: number, to: number, p: Pap, data?: DataPap): Pap {
   const u16 = (at: number) => b[at] | (b[at + 1] << 8);
   const i16 = (at: number) => (u16(at) << 16) >> 16;
   const tw = (v: number) => v / 20;
-  if (to - from >= 2) p.istd = u16(from);
-  for (const [s, at] of sprms(b, from + 2, to)) {
+  let first = true;
+  for (const [s, at] of sprms(b, from, to)) {
+    // sprmPHugePapx (only as the first) and sprmPTableProps ([MS-DOC] 2.6.2): the rest of the properties are in the Data
+    // stream, as those of a table row with many columns are, and nothing after this one counts
+    if (s === 0x646b || (s === 0x6646 && first)) {
+      const got = data?.((u16(at) | (u16(at + 2) << 16)) >>> 0, p.row);
+      if (got) {
+        Object.assign(p, got);
+        if (got.list === false) delete p.ilfo;
+        return p;
+      }
+    }
+    first = false;
     switch (s) {
+      // (sprmPIstd: the paragraph's style, which properties in the Data stream give there, their own index being 0)
+      case 0x4600: p.istd = u16(at); break;
       case 0x2403: case 0x2461: p.align = (['left', 'center', 'right', 'justify'] as (Justify | undefined)[])[b[at]] ?? undefined; break;
       case 0xa413: p.spaceBefore = tw(u16(at)); break;
       case 0xa414: p.spaceAfter = tw(u16(at)); break;
@@ -444,6 +471,9 @@ function rowsOnGrid(rows: { cells: TableCell[]; def?: RowDef }[], most: number, 
 class DocReader {
   private wd: Uint8Array;
   private tbl: Uint8Array;
+  /** The Data stream, where properties too big for a formatting page are ([MS-DOC] Data Stream); not every file has one. */
+  private data: Uint8Array | undefined;
+  private dataDepth = 0;
   private warnings = new Set<string>();
   private b = new DocBuilder();
   private fonts: string[] = [];
@@ -479,6 +509,32 @@ class DocReader {
     const tbl = streams.get(flags & 0x0200 ? '1Table' : '0Table');
     if (!tbl) throw new Error('This Word document is damaged (it has no table stream).');
     this.tbl = tbl;
+    this.data = streams.get('Data');
+  }
+
+  /** Paragraph properties kept in the Data stream, by their offset there (rows alike can share them); null while being read, so a chain that comes back to itself ends. */
+  private dataPaps = new Map<number, Pap | null>();
+  /** How many bytes of them are still read: all the stream's once, and more for those read again over a row; a damaged file can put many over the same bytes. */
+  private dataBudget = -1;
+
+  /** The paragraph properties at an offset of the Data stream: a PrcData ([MS-DOC]: the size of its sprms, at most 0x3FA2, then the sprms). `row`: the table row given before them, which they can change (cells merged). */
+  private dataPap(at: number, row?: Pap['row']): Pap | null {
+    const kept = row ? undefined : this.dataPaps.get(at);
+    if (kept !== undefined) return kept;
+    const d = this.data;
+    // (each is read inside the one that names it: only so deep)
+    if (!d || at + 2 > d.length || this.dataDepth >= 8) return null;
+    if (this.dataBudget < 0) this.dataBudget = d.length + 20_000_000;
+    const n = this.u16(d, at);
+    if (!n || n > 0x3fa2 || at + 2 + n > d.length || n > this.dataBudget) return null;
+    this.dataBudget -= n;
+    if (!row) this.dataPaps.set(at, null);
+    this.dataDepth++;
+    try {
+      const got = readPapSprms(d, at + 2, at + 2 + n, row ? { row: { edges: row.edges, across: [...row.across], down: [...row.down] } } : {}, (next, r) => this.dataPap(next, r));
+      if (!row) this.dataPaps.set(at, got);
+      return got;
+    } finally { this.dataDepth--; }
   }
 
   private u16(b: Uint8Array, at: number): number { return at + 2 <= b.length ? b[at] | (b[at + 1] << 8) : 0; }
@@ -508,7 +564,7 @@ class DocReader {
     const chars = this.pieces(fcLcb(33), ccpText + ccpFtn + ccpHdd);
     if (this.hasHeaders(fcLcb(11), chars, ccpText + ccpFtn, ccpHdd)) this.warnings.add('Headers and footers were left out: open the file in Word and save it as .docx to keep them.');
     const chp = this.bins(fcLcb(12), (b, from, to) => readChp(b, from, to), 'chp');
-    const pap = this.bins(fcLcb(13), (b, from, to) => readPap(b, from, to), 'pap');
+    const pap = this.bins(fcLcb(13), (b, from, to) => readPap(b, from, to, (at, row) => this.dataPap(at, row)), 'pap');
     // (SttbfBkmk, PlcfBkf: FibRgFcLcb97 entries 21 and 22, [MS-DOC] 2.5.6, as the example of a bookmark there shows them at 0x142 and 0x14A)
     // (the footnotes' characters follow the text's, 2.4.1: a bookmark in a footnote starts there)
     const marks = this.bookmarks(fcLcb(21), fcLcb(22), ccpText + ccpFtn);
@@ -722,6 +778,7 @@ class DocReader {
     at += 2;
     if (count === 0xffff) { count = this.u16(t, at); at += 2; }
     at += 2; // cbExtra
+    // budget: a 16-bit number, and each name takes a byte or more of the font table
     for (let i = 0; i < count && at < fc + lcb; i++) {
       const cb = t[at];
       const start = at + 1 + 39;
@@ -748,6 +805,7 @@ class DocReader {
     // the default fonts (rgftcStandardChpStsh): the first, for Latin text
     if (cbStshi >= 14) this.defaultFont = this.u16(t, fc + 2 + 12);
     let at = fc + 2 + cbStshi;
+    // budget: a 16-bit number, and each style takes 2 bytes or more of the style sheet
     for (let i = 0; i < cstd && at < fc + lcb; i++) {
       const cb = this.u16(t, at);
       at += 2;
@@ -771,6 +829,7 @@ class DocReader {
     const chpx = stk === 1 ? 1 : stk === 2 ? 0 : -1;
     let list: { ilfo?: number; level?: number; off?: boolean } | undefined;
     let own: Pap | undefined;
+    // budget: four bits, 15 at most
     for (let k = 0; k < cupx && p + 2 <= end; k++) {
       const n = this.u16(t, p);
       // a paragraph style's list ([MS-DOC] 2.9.325 UpxPapx: its istd, then its sprms; sprmPIlfo and sprmPIlvl):
@@ -863,6 +922,7 @@ class DocReader {
       const raw = this.u32(t, at + 4 * (count + 1) + 8 * i + 2);
       const packed = (raw & 0x40000000) !== 0;
       const start = packed ? (raw & ~0x40000000) / 2 : raw;
+      // budget: each pass adds a character, up to n (no more than the stream's bytes)
       for (let k = 0; k < cp1 - cp0 && out.length < n; k++) {
         const f = packed ? start + k : start + 2 * k;
         // a piece that runs past the end of the stream stops there
@@ -1016,7 +1076,7 @@ class DocReader {
   private lookOf(c: Chp): rt.RunStyle {
     return rt.cleanStyle({
       bold: c.bold || undefined, italic: c.italic || undefined, underline: c.underline || undefined, strike: c.strike || undefined, smallCaps: c.smallCaps || undefined, allCaps: c.allCaps || undefined,
-      sub: c.sub || undefined, sup: c.sup || undefined, size: c.size ?? 10, font: (c.font !== undefined ? this.fonts[c.font] : undefined) || (this.defaultFont !== undefined ? this.fonts[this.defaultFont] : undefined) || this.fonts[0] || 'Times New Roman', color: c.color && c.color !== '#000000' ? c.color : undefined, highlight: c.highlight,
+      sub: c.sub || undefined, sup: c.sup || undefined, size: c.size ?? 10, font: (c.font !== undefined ? this.fonts[c.font] : undefined) || (this.defaultFont !== undefined ? this.fonts[this.defaultFont] : undefined) || this.fonts[0] || 'Times New Roman', color: c.color && c.color !== AUTO_COLOR ? c.color : undefined, highlight: c.highlight || undefined,
     });
   }
 

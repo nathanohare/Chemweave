@@ -76,7 +76,7 @@ import { applyColorMods, dmlFraction, systemColorHex, themeColorHex, wordTintSha
 import { freshBox, sameBoxData, sizedBox } from '../sheet/chart-box';
 import { chartBoxPng } from '../render/chart-box-paint';
 import { contentsAlt } from '../accessibility';
-import { elementXml, readKeptParts, readTree, type ContentControl, type KeptParts } from './kept-parts';
+import { DAMAGED_KEPT, elementXml, readKeptParts, readTree, type ContentControl, type KeptParts } from './kept-parts';
 import { cmlGuid, contentsSig } from './cml';
 import { GEOS, GEO_BY_ID, compoundPathId, freeformId } from '../design/geo';
 import { wordOutlines, wordShapePaths } from './word-shape-path';
@@ -178,6 +178,7 @@ const WARN = {
   damagedComments: 'The comments of this file (or their replies and Resolved marks) were damaged and were left out; the text was read.',
   damagedCommentTimes: 'The exact (UTC) times and lasting IDs of this file\'s comments were damaged and were left out; the comments, their replies and Resolved marks were read.',
   damagedHeaders: 'A header or footer of this file was damaged and was left out; the text was read.',
+  damagedKept: DAMAGED_KEPT,
   damagedFonts: 'The font list of this file was damaged and was left out (the fonts it names are used as the system has them); the text was read.',
   notes: 'Footnotes and endnotes inside table cells were left out.',
   cmtWhole: 'Comments on text in a table or a footnote were kept on the whole table or on the note\'s number.',
@@ -1472,7 +1473,7 @@ class DocxReader {
     // (first, so a damaged font table, dropped as it is read, is not kept and written back)
     this.readFontTable();
     // (with Word's building blocks stored in the file, and its list of the people who commented)
-    this.kept = readKeptParts(this.pkg, { main: this.main, ours: (root) => root.namespaceURI === MODEL_NS, ownProp: (name) => /^ZOTERO_PREF_\d+$/.test(name), theme: true, trees: [GLOSSARY_REL, PEOPLE_REL, DOCX_REL.fontTable] });
+    this.kept = readKeptParts(this.pkg, { main: this.main, ours: (root) => root.namespaceURI === MODEL_NS, ownProp: (name) => /^ZOTERO_PREF_\d+$/.test(name), theme: true, trees: [GLOSSARY_REL, PEOPLE_REL, DOCX_REL.fontTable], damaged: () => this.warn('damagedKept') });
     for (const x of this.kept?.xml ?? []) {
       const guid = cmlGuid(x.xml);
       if (guid) this.cml.set(guid, x.xml);
@@ -2315,6 +2316,7 @@ class DocxReader {
     if (!!r.italic !== !!para.italic) own.italic = !!r.italic;
     if (!Object.keys(own).length) return;
     const look = [...(o.look ?? [])];
+    // budget: level is one digit, 1 to 9
     while (look.length < level - 1) look.push(null);
     look[level - 1] = own;
     this.objects[f!.tocId!] = { ...o, look };
@@ -3439,7 +3441,7 @@ class DocxReader {
     f.done = true;
     if (this.swallowing(true)) return;
     const ins = f.instr.trim();
-    const seq = /^SEQ\s+(?:"([^"]+)"|(\S+))(.*)$/i.exec(ins);
+    const seq = /^SEQ\s+(?:"([^"]+)"|(\S+))([^]*)/i.exec(ins);
     // (one starting again (\r, \s), repeating the last number (\c), not in arabic numbers or with a numeric picture is kept
     // as Word had it, showing that text and still counting, as rtf.ts does; one hidden (\h, or whose result is hidden text) is
     // counted and shown as nothing, keeping the number Word cached for it)
@@ -5653,7 +5655,7 @@ class DocxReader {
     const text = tp?.getAttribute('string');
     if (shape && tp && text) {
       const style = shape.getAttribute('style') ?? '';
-      const font = /font-family:\s*"?([^";]+)"?/.exec(tp.getAttribute('style') ?? '')?.[1]?.trim();
+      const font = /font-family:\s*(?:"\s*)?([^";\s][^";]*)/.exec(tp.getAttribute('style') ?? '')?.[1]?.trim();
       const fill = (shape.getAttribute('fillcolor') ?? 'silver').trim().toLowerCase();
       const color = colourOf(fill.replace(/^#/, '')) ?? VML_COLOURS[fill.split(/\s/)[0]] ?? '#c0c0c0';
       const op = Array.from(shape.getElementsByTagNameNS('*', 'fill'))[0]?.getAttribute('opacity');

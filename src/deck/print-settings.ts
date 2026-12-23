@@ -32,7 +32,7 @@ export function readPrintPr(root: Element | null): DeckPrint | undefined {
 
 /** The Print screen's choices a presentation keeps (`perPage`: the Handout Master's slides per page; handouts of that many follow it). */
 export function printOptionsOf(p: DeckPrint, perPage?: number): Partial<PrintOptions> {
-  const n = p.what === 'slides' || p.what === 'handouts1' ? '1' : p.what === 'notes' || p.what === 'outline' ? p.what : p.what === `handouts${perPage}` ? 'master' : p.what.slice(8);
+  const n = p.what === `handouts${perPage}` ? 'master' : p.what === 'slides' || p.what === 'handouts1' ? '1' : p.what === 'notes' || p.what === 'outline' ? p.what : p.what.slice(8);
   return { slideLayout: n as PrintOptions['slideLayout'], color: p.color === 'clr' ? 'color' : p.color, hiddenSlides: p.hidden, frame: p.frame, scaling: p.fit ? 'fit' : 'actual' };
 }
 

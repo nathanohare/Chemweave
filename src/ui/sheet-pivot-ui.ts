@@ -4,6 +4,7 @@
 // right-click menu on a report refresh it, change how its numbers are summed or shown, show the
 // records behind a number, chart it, and take it away.
 
+import { afterPress } from './after-press';
 import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
 import { ToolWindow, absText } from './tool-window';
@@ -92,8 +93,7 @@ export class SheetPivots {
   // ---------------------------------------------------------------- changing a PivotTable
 
   /** The PivotTable as kept now (undo may have changed it). */
-  private current(): { sheet: Sheet; pt: PivotTable } | null {
-    const f = this.fieldsOf;
+  private current(f = this.fieldsOf): { sheet: Sheet; pt: PivotTable } | null {
     if (!f) return null;
     const pt = f.sheet.pivots.find((p) => p.id === f.id);
     return pt && this.wb.sheets.includes(f.sheet) ? { sheet: f.sheet, pt } : null;
@@ -126,13 +126,19 @@ export class SheetPivots {
     return true;
   }
 
-  private change(label: string, fn: (pt: PivotTable) => PivotTable): void {
+  private change(label: string, fn: (pt: PivotTable) => PivotTable, of = this.fieldsOf): void {
     const away = this.fieldsWin?.guard?.();
     // (the window is made again from the PivotTable the next time its workbook shows)
     if (away) { this.fieldsWin!.error(away); this.shown = null; return; }
-    const c = this.current();
+    const c = this.current(of);
     // (a change that is refused or answered Cancel leaves the PivotTable as it was, so the window shows it so)
     if (c) void this.apply(c.sheet, fn(c.pt), label).then((ok) => { if (!ok && this.fieldsWin && ToolWindow.open === this.fieldsWin) this.renderFields(); });
+  }
+
+  /** The same once a press that left a box has had its click, on the PivotTable the box was for: the press may show another's fields. */
+  private changeAfterPress(label: string, fn: (pt: PivotTable) => PivotTable): void {
+    const of = this.fieldsOf;
+    afterPress(() => this.change(label, fn, of));
   }
 
   // ---------------------------------------------------------------- Insert PivotTable
@@ -405,21 +411,22 @@ export class SheetPivots {
       vr.addEventListener('change', () => this.change('Σ Values', (p) => ({ ...p, valuesOnRows: vr.checked || undefined })));
     }
     const empty = w.text('For empty cells show', pt.emptyText ?? '', g);
-    empty.addEventListener('change', () => this.change('Empty Cells', (p) => ({ ...p, emptyText: empty.value === '' ? undefined : empty.value })));
+    // (after a press that left the box has had its click: the change draws this window again)
+    empty.addEventListener('change', () => this.changeAfterPress('Empty Cells', (p) => ({ ...p, emptyText: empty.value === '' ? undefined : empty.value })));
     const name = w.text('PivotTable name', pt.name, g);
     name.addEventListener('change', () => {
       const v = name.value.trim();
       if (!v) { name.value = pt.name; return; }
       if (this.wb.sheets.some((x) => x.pivots.some((p) => p.id !== pt.id && p.name.toLowerCase() === v.toLowerCase()))) { this.host.flash('A PivotTable with this name already exists.'); name.value = pt.name; return; }
-      const c = this.current();
-      // (one kept as Excel's file has it takes a name without being laid out again)
-      if (c && filePivot(c.pt)) {
+      const of = this.fieldsOf;
+      afterPress(() => {
+        const c = this.current(of);
+        if (!c || !filePivot(c.pt)) { this.change('PivotTable Name', (p) => ({ ...p, name: v }), of); return; }
+        // (one kept as Excel's file has it takes a name without being laid out again)
         this.view.commitEdit();
         this.wb.edit('PivotTable Name', () => c.sheet.setPivots(c.sheet.pivots.map((p) => (p.id === c.pt.id ? { ...p, name: v } : p))), this.view.place());
         this.view.refresh();
-        return;
-      }
-      this.change('PivotTable Name', (p) => ({ ...p, name: v }));
+      });
     });
   }
 
@@ -640,12 +647,13 @@ export class SheetPivots {
   /**
    * Has the source changed since the report was written, so that body line `i` and column `j` are now
    * for other items than the sheet shows (-1: no line, or no column, to compare)? (The headings down to that line and across to that column
-   * are compared, with those of the report as it would be written now.)
+   * are compared, and with `filters` what its filters say they show, with those of the report as it would be written now.)
    */
-  private behind(s: Sheet, pt: PivotTable, rep: PivotReport, i: number, j: number): boolean {
+  private behind(s: Sheet, pt: PivotTable, rep: PivotReport, i: number, j: number, filters = false): boolean {
     const text = (v: unknown) => (v === null || v === undefined ? '' : String(v));
     const same = (r: number, c: number) => text(s.value(pt.at.row + r, pt.at.col + c)) === text(rep.cells[r]?.[c]);
     const { row, col } = rep.body;
+    if (filters) for (let r = 0; r < rep.filterRows; r++) for (let c = 0; c < 2; c++) if (!same(r, c)) return true;
     for (let r = row; r <= row + i; r++) for (let c = 0; c < col; c++) if (!same(r, c)) return true;
     for (let c = col; c <= col + j; c++) for (let r = rep.filterRows; r < row; r++) if (!same(r, c)) return true;
     return false;
@@ -688,7 +696,7 @@ export class SheetPivots {
     // (the records add up to the number clicked: more or fewer for the same items change it)
     const { r, c } = this.view.sel.active, was = b.sheet.value(r, c), now = rep.cells[rep.body.row + b.i]?.[rep.body.col + b.j] ?? null;
     const differs = typeof was === 'number' && typeof now === 'number' ? Math.abs(was - now) > 1e-9 * Math.max(Math.abs(was), Math.abs(now)) : typeof was === 'number' || typeof now === 'number';
-    if (differs || this.behind(b.sheet, b.pt, rep, b.i, b.j)) { this.refreshFirst(); return; }
+    if (differs || this.behind(b.sheet, b.pt, rep, b.i, b.j, true)) { this.refreshFirst(); return; }
     const rows = detailRecords(b.pt, src, rep, b.i, b.j);
     if (!rows) return;
     if (rows.length > MAX_ROWS || (rows[0]?.length ?? 0) > MAX_COLS) { this.host.flash('The detail records do not fit on a sheet.', 6000); return; }

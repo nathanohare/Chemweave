@@ -85,6 +85,12 @@ export function stackOrder(t: Pick<DocText, 'runs' | 'objects'>): number[] {
   return ids.map((id, i) => ({ id, z: z(id, i), i })).sort((a, b) => a.z - b.z || a.i - b.i).map((x) => x.id);
 }
 
+/** `t` with its floating figures drawn over one another as they are in `was`, where moving them in the text changed that (they are numbered then, as Bring Forward does). */
+export function sameStack(was: Pick<DocText, 'runs' | 'objects'>, t: DocText): DocText {
+  const order = stackOrder(was), now = stackOrder(t);
+  return order.length !== now.length || order.every((id, i) => id === now[i]) ? t : withFloats(t, order.map((id, z) => [id, { z }]));
+}
+
 export type Restack = 'front' | 'back' | 'forward' | 'backward';
 
 /** Bring to Front, Send to Back, Bring Forward or Send Backward: every floating figure numbered again from the back. */
