@@ -20,6 +20,7 @@ import { labelBridge } from './diatomic-bridge';
 import { laterJoinValence, metalEnds } from './later-joins';
 import { joinGroupOf, nameInPlaceOf } from './take-place';
 import { shownValence } from './molfile';
+import { onContactsOnly } from './stereo';
 import { aloneGraph } from './species';
 import { labelWithoutCharge } from './hydrogen-count';
 import { joinV3000, v2000Lines } from './engine-guard';
@@ -139,7 +140,7 @@ export function labelSmiles(a: Atom, ext: number, bonds?: number): string | null
 /** The atoms Expand Label draws a label with no bond, or one that takes none of its valence, as: aloneGraph, its charge in it. */
 const aloneOf = (doc: Doc, a: Atom): MiniGraph | null => {
   const bonds = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!);
-  return bonds.length < 2 && bonds.every(outsideValence) ? aloneGraph(a, bonds.length) : null;
+  return bonds.length < 2 && bonds.every(outsideValence) ? aloneGraph(a, onContactsOnly(doc, a.id) ? 0 : bonds.length) : null;
 };
 
 /**

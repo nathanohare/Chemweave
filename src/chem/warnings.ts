@@ -9,7 +9,7 @@ import { isMetalAtom, isOxideBond, joinValence, LONG_BOND, otherIsMetal, outside
 import { metalCarbonyl } from './hapto';
 import { aromaticAsSingle, aromaticBondInRing, drawnAsSingle } from './aromatic';
 import { lineLigands } from './hapto-kekule';
-import { stereoDisagrees } from './stereo';
+import { onContactsOnly, stereoDisagrees } from './stereo';
 import { LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, statedH, valenceOfBonds } from './elements';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { electronsOf } from './atom-electrons';
@@ -239,7 +239,7 @@ export function atomWarnings(doc: Doc, a: Atom, /** How many lone pairs are draw
   if (a.label) {
     if (!a.group && bracketsUnbalanced(a.label)) out.push(`The brackets in “${a.label}” don't pair up.`);
     // (an ion on its own, SO4 with a 2−, HSO4 with a − or typed so, is written as that ion, molfile.ts)
-    else if (!a.group && !a.isotope && !a.radical && !doc.adj.get(a.id)?.length && loneIon(a.label, a.charge)) { /* nothing to say */ }
+    else if (!a.group && !a.isotope && !a.radical && onContactsOnly(doc, a.id) && loneIon(a.label, a.charge)) { /* nothing to say */ }
     // (one the reading of labels can't take in, written as a text box reads it, molfile.ts: [Fe(CN)6]3−, SO42– with an en dash)
     else if (!a.group && !a.charge && !a.isotope && !a.radical && !doc.adj.get(a.id)?.length && !isGenericLabel(a.label) && (!atomLabelGraph(a, 0) || unreadIon(a.label, 0, 0)) && readAsText(a.label)) { /* nothing to say */ }
     // (nor on an ionic or a dative bond, which takes none of its valence)
