@@ -1,5 +1,5 @@
-Fixed: Spreadsheet: workbooks with long formulas open and recalculate faster.
-Fixed: Spreadsheet: workbooks with thousands of sheets open faster.
+Changed: Spreadsheet: workbooks with long formulas open and recalculate faster.
+Changed: Spreadsheet: workbooks with thousands of sheets open faster.
 Fixed: Old Excel files (.xls): a damaged list of sheets no longer cuts a good sheet short.
 Fixed: Old Excel files (.xls): a damaged file with overlapping column records opens quickly.
 Fixed: Excel files: a column width or row height that isn't a number, or is far too large, no longer damages the sheet.
