@@ -19,9 +19,9 @@ import { SYMBOLS } from '../chem/elements';
 import { after, notAfter } from '../regex-behind';
 import { decimalCommas } from '../chem/nmr/decimal-comma';
 import { bracketCloses, bracketStop, peakCount, peakMultiplicity, plainDelta, plainDigits, plainJSpaces, plainMinus } from '../chem/nmr/peak-details';
-import { J_LABEL, J_SPACE, J_VALUE } from '../chem/nmr/j-label';
-import { NAMES_COMPOUND, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, temperatureTwice, withoutDecimalRatios } from '../chem/nmr/frequency';
-import { LOCK_BRACKET, nmrSolventOf, reportSolvent, sampleOf } from '../chem/nmr/known-peaks';
+import { J_LABEL, J_SPACE, J_VALUE, withoutUncertainties } from '../chem/nmr/j-label';
+import { NAMES_COMPOUND, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, temperatureTwice, withoutDecimalRatios, withoutListLabels, withoutRatios } from '../chem/nmr/frequency';
+import { LOCK_BRACKET, nmrSolventOf, reportSolvent, sampleOf, withoutExchange } from '../chem/nmr/known-peaks';
 import { ALIASES, SOLVENT_NAMES, plainChars, findSolvent, plainSolvent, preferredSolvent } from '../chem/nmr/solvents';
 
 export { SOLVENT_NAMES, findSolvent, plainSolvent };
@@ -70,13 +70,8 @@ export function frequency(text: string): number | null {
  *  Check NMR Data reads it, plain names too) first, else the one `namedSolvent` finds. */
 export const solventOf = (text: string, header = headerSolvent(text)): string => header?.name ?? namedSolvent(text)?.name ?? '';
 
-/** The D2O a sample was shaken with to exchange its OH and NH, no solvent of the spectrum: "exchanges in D2O", "exchange
- *  checked with D2O", "D2O exchangeable", "D2O shake". */
-const EXCHANGE = /exchang[a-z]{0,8}\s{1,3}(?:(?!and\s)[a-z]{1,12}\s{1,3}){0,2}(?:in|with|by|on|upon)\s{1,3}(?:[a-z]{1,12}\s{1,3}){0,2}D2O(?![A-Za-z\d])|(in\s{1,3})?D2O[\s-]{1,3}(?:exchang|shak)[a-z]{0,8}/gi;
-/** A text without its exchanges (EXCHANGE); "in D2O exchangeable protons are not seen" names the solvent. */
-const withoutExchange = (t: string): string => t.replace(EXCHANGE, (w: string, solvent?: string) => (solvent ? w : ' '));
 /** A solvent of the preamble that belongs to a literature comparison, up to its comma: "cf. lit. CD3OD,". */
-const LITERATURE_PART = /\b(?:cf\.?(?:\s{0,3}lit\.?)?|compare)\s{1,3}(?:in\s{1,3})?[^\s,;:.()δ]{1,30}(?=\s{0,3}[,;])/gi;
+const LITERATURE_PART = /\b(?:cf\.?(?:\s{0,3}lit\.?)?|compare)\s{1,3}(?:in\s{1,3})?[^\s,;:.()δ]{1,30}(?=\s{0,3}(?:[,;:]|$))/gi;
 
 /** The solvent a report names when its header names none: one named in the header's text and the preamble before the first shift,
  *  "1H NMR (400 MHz) 10% CD3OD in CDCl3 δ 7.26" or "10% [D4]-methanol in CDCl3" (the one after "in"); else the first deuterated one, or the first named, in the
@@ -335,7 +330,7 @@ export function dataPart(text: string): string {
   text = text.replace(/(^|[^\w.])([-−]?\d{1,3})(?=\s{0,3}\[)/g, (all, before: string, n: string, at: number) => (temperatureTwice(text, at + before.length, at + all.length) ? before + ' '.repeat(n.length) : all));
   text = text.replace(/\[[^\]]*\]/g, ' ');
   // (decimal commas, "170,5, 128,4", as points, and a solvent ratio's decimals, "CDCl3/CD3OD 9.5/0.5", taken out, as in Check NMR Data)
-  text = withoutDecimalRatios(decimalCommas(text));
+  text = withoutRatios(withoutDecimalRatios(decimalCommas(text)));
   // (nor a literature comparison's before the list, "cf. lit. (δ 171.36, 60.49); δ 171.4, 60.5", as in Check NMR Data)
   text = withoutLiteratureList(text);
   // (the header is no peak list, also with a δ in it: "13C NMR (δ, ppm, 101 MHz, DMSO, 25 °C): 170.5")
@@ -492,15 +487,20 @@ function unlabelled(data: string, afterDelta: boolean): string {
   // (another nucleus glued to its shift, "δF-62.1", "δ31P5.3", or "ppm", "δ ppm-62.1", so the shift is read with its sign)
   if (afterDelta) data = data.replace(/^\s*ppm(?=[−-]?\d)/, '').replace(OTHER_NUCLEUS, '');
   data = data.replace(LATER_NUCLEUS, ' ');
-  if (afterDelta) data = data.replace(/^\s*[HC](?=[−-]?\d)(?![−-]?\d{1,3}[a-z']*\s*\(\s*[−-]?\d+\.\d)(?![−-]\d+[a-z']*(?:\s|:))(?!\d{1,3}[a-z'′]*\s{0,3}(?:[:=]|\/\s{0,3}(?:[CH]\d|\d{1,3}[a-z'′]{0,2}\s{0,3}[:=]))|\d{1,2}[a-z'′]*\s{1,3}\d{1,3}(?:\.\d|\s{0,3}(?:[,;(]|$))|\d{1,3}[a-z'′]{0,2}\s{0,3},\s{0,3}[CH]?\d{1,3}[a-z'′]{0,2}\s{0,3}[:=])/, '');
+  // (a carbon's label with a dash between it and its shift, "C1 – 171.36", is no range; "δH7 – 6.8" is one)
+  if (afterDelta) data = data.replace(/^\s*C-?\d{1,2}[a-z'′″]{0,2}\s{1,3}[–—-]\s{1,3}(?=\d{1,3}\.\d)/, ' ');
+  if (afterDelta) data = data.replace(/^\s*[HC](?=[−-]?\d)(?![−-]?\d{1,3}[a-z']*\s*\(\s*[−-]?\d+\.\d)(?![−-]\d+[a-z'′″]*(?:\s|:))(?!\d{1,2}(?:[–—-]|\s{1,3}(?:and|[–—])\s{1,3})[CH]?\d{1,2}\s{0,3}:|\d{1,3}[a-z'′″]*\s{0,3}(?:[:=]|\/\s{0,3}(?:[CH]\d|\d{1,3}[a-z'′]{0,2}\s{0,3}[:=]))|\d{1,2}[a-z'′]*\s{1,3}\d{1,3}(?:\.\d|\s{0,3}(?:[,;(]|$))|\d{1,2}[a-z'′]{0,2}\s{0,3},\s{0,3}[CH]?\d{1,3}[a-z'′]{0,2}\s{0,3}[:=])/, '');
   // (δF and δP too, whose shifts are often negative: "δF-63 (s, 3F)", "δP–12"; not a label's number, "δF-1 -63.2", "δF-1 (-63.2)")
   if (afterDelta) data = data.replace(/^\s*[FP][−–-](?=\d+(?:\.\d+)?\s{0,3}(?:$|[,;]|ppm|\((?!\s{0,3}[−-]?\d+\.\d)))/, '-');
+  data = withoutListLabels(data);
   return data
     // (an atom's label with a space before its number and none of ":" or "=" after it, "C 1 171.36")
     .replace(/(^\s*|[,;]\s*)[CH]\s{1,3}\d{1,2}[a-z'′]{0,2}\s{1,3}(?=\d{1,3}\.\d)/g, (w, pre: string, at: number, all: string) => (outside(all, at) ? pre : w))
     // (an atom's label with a space before its number, or several with a slash or comma, with a ":" or "=" after it: "C 1: 171.36",
     // "C1/3: 171.36", "C2, 6 = 128.4")
-    .replace(/(^\s*|[,;]\s*)[CH](?:\s{1,3}\d{1,3}|-?\d{1,3})[a-z'′]{0,2}(?:\s{0,2}[/,]\s{0,2}[CH]?-?\d{1,3}[a-z'′]{0,2}){0,4}\s{0,3}[:=]\s{0,3}(?=[−-]?\d)/g, (w, pre: string, at: number, all: string) => (outside(all, at) ? pre : w))
+    .replace(/(^\s*|[,;]\s*)(?:C(?:q|H[23]?)?|H)(?:\s{1,3}\d{1,3}|-?\d{1,3})[a-z'′″]{0,2}(?:\s{0,2}(?:[/,–—-]|and|&)\s{0,2}[CH]?-?\d{1,3}[a-z'′″]{0,2}){0,4}\s{0,3}[:=]\s{0,3}(?=[−-]?\d)/g, (w, pre: string, at: number, all: string) => (outside(all, at) ? pre : w))
+    // (and with a dash between it and its shift, "C1 – 171.36": no range)
+    .replace(/([,;]\s*)C-?\d{1,2}[a-z'′″]{0,2}\s{1,3}[–—-]\s{1,3}(?=\d{1,3}\.\d)/g, (w, pre: string, at: number, all: string) => (outside(all, at) ? pre : w))
     // (a whole-number shift with its count, "δC128 (2C)", "δH0 (s, 9H)", too: only a label has a
     // decimal shift in its brackets, "δC1 (170.5)")
     .replace(/δ\s*[HC]?(?=\s*[−-]?\d+\.\d|\s*[−-]?\d+\s*\((?!\s*[−-]?\d+\.\d))/g, ' ')
@@ -529,6 +529,8 @@ export function peaks(text: string): Peak[] {
   // (`depth`: how many more "(" than ")" stand between `base` and `counted`, kept as the list is read, so a long one is
   // read in one pass)
   const closes = bracketCloses(data);
+  // (a number no carbon's shift can be, "1234", is none in a 13C report; a carbene's or a metal carbonyl's, up to about 400, is one)
+  const carbon = /^[^δ𝛿]*?\b13C(?:\s*\{[^{}]{0,40}\})?[\s\-‐-―−]{0,3}(?:APT[\s-]{0,3})?NMR/u.test(plainDigits(text));
   let pos = 0, base = 0, counted = 0, depth = 0;
   for (;;) {
     pattern.lastIndex = pos;
@@ -563,7 +565,7 @@ export function peaks(text: string): Peak[] {
       else if (close >= 0) { details = data.slice(mEnd + 1, close).trim(); pos = close + 1; }
       else { details = data.slice(mEnd + 1).trim(); pos = data.length; base = pos; }
     }
-    if (!overlong) out.push({ shift: num(m[1]), end: m[2] ? num(m[2]) : null, details });
+    if (!overlong && !(carbon && (num(m[1]) > 400 || num(m[1]) < -400))) out.push({ shift: num(m[1]), end: m[2] ? num(m[2]) : null, details });
   }
   return out;
 }
@@ -593,6 +595,7 @@ export interface Coupling {
 
 /** Every coupling constant in a report, in order. */
 export function couplings(text: string): Coupling[] {
+  text = withoutUncertainties(text);
   const out: Coupling[] = [];
   // (read as Check NMR Data reads it: thin and narrow no-break spaces are spaces, and every hyphen and minus a "-")
   // (the label is given as typed: the plain text has the same length, so its place is the text's)

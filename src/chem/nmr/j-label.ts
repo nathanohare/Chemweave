@@ -24,6 +24,9 @@ export const J_LABEL = /(?:[₀-₉]{1,3}(?:,[₀-₉]{1,3})*|_?\{?\d{1,2}(?:,\d
  */
 export const J_VALUE = /\d+(?:[.,]\d+(?!\d)|(?![.,]?\d))(?![ \t\u00a0]{0,3}H(?![a-zA-Z]))/g;
 
+/** A text without the uncertainties of its couplings, "J = 8.0(2) Hz", "J = 8.0(2), 3.1(1) Hz": the value alone. */
+export const withoutUncertainties = (t: string): string => t.replace(/(\d\.\d{1,3})\(\d{1,2}\)(?=\s{0,3}(?:[Hh][Zz]|(?:,|and|&)\s{0,3}\d{1,4}(?:\.\d{1,3})?(?:\(\d{1,2}\))?\s{0,3}(?:,|and|&|[Hh][Zz])))/g, '$1');
+
 /**
  * A coupling in a peak's details, [1] its values: "J = 15.9, 7.1 Hz", "JC–F: 245 Hz",
  * "J1,2 3.6 Hz": a J after no letter, J_LABEL, an optional =, :, ≈ or ~, J_VALUE values joined by
