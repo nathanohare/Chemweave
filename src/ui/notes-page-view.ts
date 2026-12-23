@@ -4,7 +4,7 @@
 // go back to Normal view on it. Notes Master and Handout Master are small windows of settings.
 
 import type { Deck, Master, NotesHF } from '../deck/deck';
-import { defaultNotesHF, DATE_FORMATS } from '../deck/deck';
+import { firstSlideNumber, defaultNotesHF, DATE_FORMATS } from '../deck/deck';
 import { HANDOUT_COUNTS, handoutSetup, notesLayout, pageTexts, type Box, type HandoutSetup, type NotesPageSetup } from '../deck/notes-pages';
 import { paintSlide } from '../deck/slide-view';
 import { paintFewAtATime, repaintWhenPictures } from '../render/images';
@@ -74,7 +74,7 @@ export class NotesPageView {
       page.style.width = `${W}px`;
       page.style.height = `${L.page.h * k}px`;
       if (i === d.index) page.classList.add('np-current');
-      const t = pageTexts(m.notesHF, i + 1);
+      const t = pageTexts(m.notesHF, i + firstSlideNumber(d.settings));
       for (const [key, align] of [['header', 'left'], ['date', 'right'], ['footer', 'left'], ['number', 'right']] as const) {
         if (!t[key]) continue;
         const span = document.createElement('div');

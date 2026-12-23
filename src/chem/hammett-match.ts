@@ -13,7 +13,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { HAMMETT } from '../kb/hammett';
-import { attachCodesFor, attachName } from './attach-codes';
+import { attachCodesFor, attachName, pickedPoints } from './attach-codes';
 import { joinV3000 } from './engine-guard';
 
 export type RingPlace = 'ipso' | 'ortho' | 'meta' | 'para';
@@ -137,7 +137,7 @@ export const H_ROW = HAMMETT.findIndex((h) => h.group === 'H');
 
 /**
  * The groups on the ring of a molecule (SMILES or molfile), counted from the reference: an
- * attachment point ("wavy", "star", "2", "numbered") or a core in SMILES. A core's reference is
+ * attachment point ("wavy", "star", "bead", "2", "numbered") or a core in SMILES. A core's reference is
  * its atom mapped :1, or else the one ring atom of the marked ring carrying something other than a [*].
  */
 export function hammettSites(RDKit: any, input: string, ref: string): HammettResult {
@@ -295,11 +295,10 @@ function fromAttachment(RDKit: any, input: string, ref: string): HammettResult {
   try {
     const g = graphOf(mol);
     const iso = isotopes(g);
-    const wanted = attachCodesFor(ref)!;
     const dummies = g.atoms.map((_, i) => i).filter((i) => zOf(g, i) === 0);
     // SMILES typed in a cell: a plain * (or [2*] for diamond 2) is the attachment point
     const typed = !input.includes('M  END');
-    let refs = dummies.filter((i) => wanted(iso[i]));
+    let refs = pickedPoints(dummies.map((i) => iso[i]), ref).map((k) => dummies[k]);
     if (!refs.length && typed) refs = dummies.filter((i) => iso[i] === 0);
     const name = attachName(ref);
     if (!refs.length) return { error: `There's no ${name} attachment point in this structure to count from` };
