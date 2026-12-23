@@ -637,6 +637,21 @@ export class TextEditing {
     return linkAt(this.t.runs, this.start, this.end);
   }
 
+  /** A link right-clicked at `place`: the caret goes into it, unless the click was in the selection, which stays for Cut, Copy and the rest. */
+  linkClicked(span: LinkSpan, place: Place): void {
+    if (this.collapsed || place.offset < this.start || place.offset > this.end) this.goIntoLink(span, place);
+  }
+
+  /**
+   * The caret into the link right-clicked at `place`, as its Edit Link or Remove Link is run, so they act
+   * on that one and not on others selected with it or elsewhere. A selection all inside it stays.
+   */
+  goIntoLink(span: LinkSpan, place: Place): void {
+    if (!this.collapsed && this.start >= span.start && this.end <= span.end) return;
+    const at = place.offset;
+    this.setCaret(at > span.start && at <= span.end ? place : Math.max(span.start + 1, Math.min(at, span.end)));
+  }
+
   /**
    * Insert > Link: the selection (or the link the caret is in, when nothing is selected) links
    * to `link`, its text replaced by `text` when that is given and different. With nothing
