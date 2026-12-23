@@ -52,6 +52,7 @@ import { layoutTable, cellAlign, isCovered, spanOf, partAt, NOTE_SCALE } from '.
 import { MORE_TAG, atomMore, bondMore, captionMore, arrowMore, shapeMore, labelSeen, captionAt, textSeen, fragMore, fragPrint, fragParts, type BondZ, zPrint, type RefKind, type RefOut } from './cdxml-more';
 import { TABLE_TAG, TABLE_PART_TAG, cellLabelText, cellPageBox, gridOf, isTableGroup, savedBorders, tableMarks, type ReadCell, type TableTag } from './cdxml-table';
 import { bondLayer, crossingBondsCached, listedNearMisses } from '../chem/crossing';
+import { chargeShown } from '../chem/pins';
 import { repeatGroups, repeatCount, repeatLabelPlace } from '../chem/polymer';
 import { circleIn, circledRingsThroughBond, ellipseAxes, ringBonds, ringCircle } from '../chem/aromatic';
 import { newmanForFile } from '../design/newman';
@@ -3167,7 +3168,6 @@ class CdxmlWriter {
     return group;
   }
 
-  /** The atom whose charge a circled ⊕/⊖ shows: the nearest atom with a hidden charge of that sign. */
   /** The radical atom a radical's dot sits beside, if any. */
   private radicalOwner(s: Shape): Atom | null {
     const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
@@ -3179,13 +3179,17 @@ class CdxmlWriter {
     return best;
   }
 
+  /** The atom whose charge a circled ⊕/⊖ or a + or − moved off a label shows: the one it is stuck to, else the nearest with a hidden charge of that sign that no signs of its own show. */
   private chargeOwner(s: Shape): Atom | null {
     const sign = s.symbol === 'CirclePlus' || s.symbol === 'Plus' ? 1 : s.symbol === 'CircleMinus' || s.symbol === 'Minus' ? -1 : 0;
     if (!sign) return null;
+    // (one stuck to its atom is that atom's, however far it was moved)
+    const own = s.pin?.on === 'atom' ? this.doc.atoms.get(s.pin.ref[0]) : undefined;
+    if (own && Math.sign(own.charge) === sign) return own.hideCharge ? own : null;
     const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
     let best: Atom | null = null, bestD = Infinity;
     for (const a of this.doc.atomsNear(c, this.doc.style.bondLength * 1.5)) {
-      if (!a.hideCharge || Math.sign(a.charge) !== sign) continue;
+      if (!a.hideCharge || Math.sign(a.charge) !== sign || chargeShown(this.doc, a, s)) continue;
       const d = Math.hypot(a.x - c.x, a.y - c.y);
       if (d < bestD) { best = a; bestD = d; }
     }
