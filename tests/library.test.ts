@@ -22,7 +22,8 @@ describe('the library file', () => {
     expect(back.compounds[0]).toMatchObject({ id: 'c-1', smiles: 'CCO', label: '4a', name: 'ethanol', files: [{ path: '/a.cdxml', label: '4a' }] });
     expect(back.collections).toHaveLength(1);
     expect(parseLibrary('{not json')).toEqual(emptyLibrary());
-    expect(parseLibrary(JSON.stringify({ compounds: [{ id: 'x' }, null], references: 'nope' }))).toEqual(emptyLibrary());
+    // (what can't be read as a compound is kept apart, to be written back as it was)
+    expect(parseLibrary(JSON.stringify({ compounds: [{ id: 'x' }, null], references: 'nope' }))).toEqual({ ...emptyLibrary(), unread: { compounds: [{ id: 'x' }, null] } });
   });
 
   it('keeps one item for each id', () => {
