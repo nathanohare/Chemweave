@@ -9,7 +9,7 @@ import { bracketCloses, bracketStop, multParts, plainDelta, plainDigits, plainMi
 import { J_ASSIGNED, J_READ, J_VALUE, withoutUncertainties } from './j-label';
 import { reportSolvent, sampleOf } from './known-peaks';
 import { preferredSolvent } from './solvents';
-import { ATOM_LABEL, NAMES_COMPOUND, PEAK_DETAILS_START, SHIFT_DECIMAL, isCondition, temperatureTwice, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutDecimalRatios, withoutFrequencyBrackets, withoutHeadingNote, withoutLiteratureList, headerParts, MULTIPLET_LETTER, carbonCountAt, withoutListLabels, withoutRatios } from './frequency';
+import { ATOM_LABEL, NAMES_COMPOUND, PEAK_DETAILS_START, SHIFT_DECIMAL, isCondition, temperatureTwice, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutDecimalRatios, withoutFrequencyBrackets, withoutHeadingNote, withoutLiteratureList, headerParts, MULTIPLET_LETTER, conditionsToColon, carbonCountAt, withoutListLabels, withoutRatios } from './frequency';
 import { withoutShiftLabels } from './shift-labels';
 
 /** Whether the text has a whole number with a peak's details in brackets after it, "7 (s, 1H)", "128 (2C)", "7 (d, J = 8 Hz)", "170 (C=O)"; not a
@@ -193,7 +193,7 @@ export function parsePeakLists(text: string): MeasuredList[] {
   if (!marks.length && !leadEnd?.[1]) {
     const from = leadEnd ? lead + leadEnd[0].length : 0;
     // (guessed from the list's own numbers, not an HRMS m/z after it)
-    const text = decimalCommas(t.slice(from, stops.find((x) => x > 0 && x >= from) ?? t.length));
+    const text = withoutDecimalRatios(decimalCommas(t.slice(from, stops.find((x) => x > 0 && x >= from) ?? t.length)));
     blocks.push({ nuc: guessNucleus(text), text });
   }
   marks.forEach((m, k) => {
@@ -207,7 +207,7 @@ export function parsePeakLists(text: string): MeasuredList[] {
     const more = m.head && /,\s*$/.test(last?.text ?? '') && /^δ\s*[HC]\s*[-−]?\d/.test(t.slice(m.at))
       && !stops.some((x) => k > 0 && x > marks[k - 1].at && x < m.at);
     // (decimal commas, "7,05 (s, 1H)", as points, a list at a time)
-    const part = decimalCommas(t.slice(m.at, end));
+    const part = withoutDecimalRatios(decimalCommas(t.slice(m.at, end)));
     // (a number with its details in brackets, "7 (s, 1H)", counts too, but only after the heading: a heading of its
     // own, "1H NMR (400 MHz, CDCl3, 298 K) of 3 (major isomer):", has a number and a bracket with no shift in it)
     const dec = (x: string) => {
@@ -354,7 +354,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       // or the first shift), one with a full stop or closing bracket and more numbers after it, "of compound 1.2. 170.5",
       // "(entry 3.1) 170.5". In the list it is one, also at its end: "minor isomer 170.9, 60.1", "…; minor isomer 21.04.")
       if (!m[2] && NAMES_COMPOUND.test(body.slice(Math.max(0, m.index - 12), m.index)) && (/^\s{0,3}:/.test(body.slice(m.index + m[1].length, m.index + m[1].length + 4))
-        || (delta < 0 && !out.peaks.length && conditionsToColon(body, m.index + m[1].length))
+        || (delta < 0 && !out.peaks.length && conditionsToColon(body, m.index, m.index + m[1].length))
         || (delta < 0 && !out.peaks.length && /^\s{0,3}(?:\.(?!\d)|\))[^\d]*\d/.test(body.slice(m.index + m[1].length))))) continue;
       if (run && !RUN_GAP.test(body.slice(runEnd, m.index))) run = false;
       // (a count of carbons, "2C" or "2xC" (carbonCountAt), is no shift, as in the SI Project: it is the count of the shift
@@ -399,15 +399,6 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
     }
   }
   return out;
-}
-/** Whether only conditions stand between a heading's number and its colon, at most 60 characters on: "entry 3, 25 °C: 170.5". */
-function conditionsToColon(body: string, from: number): boolean {
-  const colon = body.slice(from, from + 60).search(/:(?!\d)/);
-  if (colon < 0) return false;
-  for (const n of body.slice(from, from + colon).matchAll(/[-−]?\d{1,5}(?:\.\d{1,6})?/g)) {
-    if (!isCondition(body, from + n.index, from + n.index + n[0].length)) return false;
-  }
-  return true;
 }
 /** What may stand between a count of carbons with no bracket, "2C" (carbonCountAt), and the shift before it: a carbon's label and a comma. */
 const COUNT_GAP = /^(?:\s{1,3}C(?:q|[HD][23₂₃]?)?)?\s{0,3},?\s{0,3}$/;

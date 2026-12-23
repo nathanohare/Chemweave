@@ -189,7 +189,7 @@ export function headerSolventOf(before: string, after: string, bracketed = false
       if (pass === 'mixture') {
         // (CHCl3 in a mixture, "CHCl3 + D2O", is CDCl3, with the note, as on its own; but beside another deuterated
         // solvent, "CD3OD + CHCl3", that one is the solvent read, and the mixture is written as it is)
-        if (!protiated && holdsChcl3(part)) return { solvent: 'CDCl3', written, plain: true, note: holdsWord(part, 'CHCl3-d') || /(?:^|[^A-Za-z\d])d-CHCl3/i.test(part) ? CHCL3_D_NOTE : CHCL3_NOTE };
+        if (!protiated && holdsChcl3(part)) return { solvent: 'CDCl3', written, plain: true, note: holdsWord(part, 'CHCl3-d') || D_CHCL3.test(part) ? CHCL3_D_NOTE : CHCL3_NOTE };
         if (solventKey(part.trim(), true, true)) continue;
         const mixed = preferredSolvent(written);
         if (mixed && looksDeuterated(mixed.written)) return { solvent: mixed.name, written: onlySolvents(written) ? written : mixed.written, plain: false, note: null };
@@ -207,16 +207,20 @@ export function headerSolventOf(before: string, after: string, bracketed = false
   }
   return null;
 }
+/** CHCl3 written with its d before it, "d-CHCl3". */
+const D_CHCL3 = /(?:^|[^A-Za-z\d])d-CHCl3/i;
 /** Whether a part of a header holds CHCl3 among other solvents or words ("CHCl3 + D2O"), as a word of its own, and
  *  no deuterated solvent but D2O (the maintainer's decision, 2026-12-16: CHCl3 with D2O is CDCl3; "CD3OD + CHCl3" is
  *  read as CD3OD). */
 function holdsChcl3(part: string): boolean {
   if (!(/[+/:&]|\band\b/i.test(part) && holdsWord(part, 'CHCl3') && !holdsWord(part, 'CDCl3'))) return false;
-  const rest = part.replace(/CHCl3(?:-d)?/gi, ' '), other = preferredSolvent(rest, false);
+  // (CHCl3-d is deuterated itself)
+  if (holdsWord(part, 'CHCl3-d') || D_CHCL3.test(part)) return true;
+  const rest = part.replace(/CHCl3/gi, ' '), other = preferredSolvent(rest, false);
   if (other?.name !== 'D2O') return !other || !looksDeuterated(other.written);
   // (with D2O and another deuterated solvent, "D2O + CD3OD + CHCl3", it is none either)
   const third = preferredSolvent(`${rest.slice(0, other.start)} ${rest.slice(other.end)}`, false);
-  return !third || !looksDeuterated(third.written);
+  return !third || third.name === 'D2O' || !looksDeuterated(third.written);
 }
 /** Whether a part of a header is nothing but solvents, their ratios and the signs between them ("CDCl3 + D2O", "CDCl3/CD3OD 9:1", "CD3OD in CDCl3 (1:1)"). */
 function onlySolvents(part: string): boolean {

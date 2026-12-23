@@ -7,6 +7,7 @@
 // token in their own literals, since a pattern is never built from text (docs/developers.md).
 
 import { trimEndChars } from '../../text/space-runs';
+import { LIST_END } from './decimal-comma';
 import { endsInDeuterated, findSolvent } from './solvents';
 
 /** A frequency with its unit, after no digit or point: "400 MHz", "125.75 MHz", "125,75 MHZ", "(CDCl3,400 MHz)". [1] before it, [2] the number as written. */
@@ -91,8 +92,8 @@ export function withoutDecimalRatios(text: string): string {
   return text.replace(DECIMAL_RATIO, (all: string, a: string, b: string, c: string | undefined, at: number) => {
     const pair = Number(a) + Number(b), sum = pair + Number(c ?? 0);
     const near = (x: number, y: number): boolean => Math.abs(x - y) <= 0.005;
-    // (a third number larger than a pair that makes whole parts by itself, "9.5:0.5:77.0", is the first shift, unless the three make 100)
-    const shift = c !== undefined && near(pair, Math.round(pair)) && Number(c) > pair && !near(sum, 100);
+    // (a third number larger than a pair that makes whole parts by itself, "9.5:0.5:77.0", or after one that makes 100 is the first shift, unless the three make 1, 10 or 100)
+    const shift = c !== undefined && near(pair, Math.round(pair)) && (Number(c) > pair || near(pair, 100)) && ![1, 10, 100].some((n) => near(sum, n));
     const w = shift ? all.slice(0, all.length - c!.length - 1) : all;
     // (three parts need no whole sum, "9.5:0.5:0.1"; the third has no space before it: "9.5:0.5: 77.0" is a ratio and a shift. With
     // slashes, "9.5/0.5/0.1", the first two or all three make 1, 10 or 100, as slashes stand between shifts too)
@@ -106,7 +107,7 @@ export function withoutDecimalRatios(text: string): string {
 const subscriptsPlain = (t: string): string => t.replace(/[₀-₉]/g, (c) => String(c.charCodeAt(0) - 0x2080));
 
 /** The numbers of a ratio of isomers with its name before it, "dr 3:1", "d.r. = 95:5", "E/Z = 9:1", "er 98.5:1.5". */
-const ISOMER_RATIO = /((?:^|[^A-Za-z./])(?:[der]\.?r\.?|[EZ]\/[EZ]|ratio(?:\s{1,3}of(?:\s[a-z]{1,16})?)?)\s{0,3}(?:[=:≈~>]|ca\.)?\s{0,3}[>~]?\s{0,2})(\d{1,3}(?:\.\d{1,2})?(?:\s{0,2}:\s{0,2}\d{1,3}(?:\.\d{1,2})?){1,3}|\d{1,2}\/\d{1,2})(?!\d|\.\d|\/)/g;
+const ISOMER_RATIO = /((?:^|[^A-Za-z./])(?:[der]\.?r\.?|[EZ]\/[EZ]|ratio(?:\s{1,3}of(?:\s[a-z]{1,16})?)?)\s{0,3}(?:[=:≈~>]|ca\.)?\s{0,3}[>~]?\s{0,2})(\d{1,3}(?:\.\d{1,2})?(?:(?::\d{1,3}(?:\.\d{1,2})?){1,3}|(?:\s{1,2}:\s{1,2}\d{1,3}(?:\.\d{1,2})?){1,3}|\s{0,2}:\s{0,2}\d{1,3}(?:\.\d{1,2})?)|\d{1,2}\/\d{1,2})(?!\d|\.\d|\/)/g;
 /** The two whole numbers of a solvent ratio with a colon and the mixture after it, "9:1 CDCl3/CD3OD", "100:1 CDCl3/CD3OD". */
 const RATIO_BEFORE_MIXTURE = /(^|[^\w.:/])((?:100|\d{1,2}):(?:100|\d{1,2}))(?=\s{1,3}[A-Za-z([])/g;
 /** The text with its ratios, of isomers ("dr 3:1") and of a solvent mixture named after them ("9:1 CDCl3/CD3OD"), blanked, its length
@@ -516,6 +517,16 @@ export function preambleParts(text: string): string[] {
   out.push(text.slice(from));
   return out;
 }
+/** Whether only conditions stand between a compound's whole number, from `at` to `end`, and its colon, at most 60 characters on: "entry 3, 25 °C: 170.5"; never
+ *  a shift's, "isomer 170.5, 50 °C: 60.1". */
+export function conditionsToColon(text: string, at: number, end: number): boolean {
+  const colon = text.slice(end, end + 60).search(/:(?!\d)/);
+  if (colon < 0 || !/^\d{1,3}$/.test(text.slice(at, end))) return false;
+  for (const n of text.slice(end, end + colon).matchAll(/[-−]?\d{1,5}(?:\.\d{1,6})?/g)) {
+    if (!isCondition(text, end + n.index, end + n.index + n[0].length)) return false;
+  }
+  return true;
+}
 /** A word before a number that makes it a compound's number, not a shift: "compound 1.2", "entry 3.1". */
 export const NAMES_COMPOUND = /(?:^|[^A-Za-z])(?:compound|cmpd|product|entry|sample|isomer|no\.?)\s{1,3}$/i;
 /** A unit after a number that makes it no shift: a temperature, concentration, amount, time, percentage, pressure,
@@ -919,13 +930,19 @@ export function reportHeaders(text: string): ReportHeader[] {
   return out;
 }
 
-/** Where the peak list starts in a header that holds it, "(101 MHz, CDCl3, δ 170.5 (C=O), 128.4)", from `after` its frequency: the place of its
- *  δ; -1 for none. Only where no shift follows the bracket (`rest`), and never a reference's or the solvent's own, "(101 MHz, CDCl3, δ 77.16 as reference)". */
+/** Where the peak list starts in a header that holds it, "(101 MHz, CDCl3, δ 170.5, 128.4)", "(101 MHz, CDCl3, δ 170.5 (C=O))", from `after` its
+ *  frequency: the place of its δ; -1 for none. Two shifts, or one with a count of H, C or its atom's label after it: one alone,
+ *  "(101 MHz, CDCl3, δ 77.16)", "δ 7.26 (CHCl3)", "δ 2.50 (quint)", is the reference's. Only where no list follows the bracket (`rest`), and
+ *  where all of it is written with points: a decimal comma in a header is not told from a list's. */
 function listInHeader(after: string, rest: string): number {
-  const m = /[,;]\s{0,3}(?:δ|𝛿)\s{0,3}[HC]?\s{0,3}[-−]?\d{1,3}(?:\.\d|\s{0,3}[,;(])/u.exec(after);
-  if (!m || /[δ𝛿]|\d\.\d|\d\s{0,3}\(/u.test(rest)) return -1;
-  const at = m.index + m[0].search(/[δ𝛿]/u), list = after.slice(at);
-  return holdsReferenceWord(list) || findSolvent(list) || /\b(?:residual|solvent)\b/i.test(list) ? -1 : at;
+  const m = /[,;]\s{0,3}(?:δ|𝛿)\s{0,3}[HC]?\s{0,3}[:=]?\s{0,3}(?=[-−]?\d{1,3}\.\d)/u.exec(after);
+  if (!m) return -1;
+  const at = m.index + m[0].search(/[δ𝛿]/u), list = after.slice(at), end = rest.search(LIST_END);
+  if (/\d,\d/.test(list) || list.search(LIST_END) >= 0 || /[δ𝛿]|\d\.\d|\d\s{0,3}[(,;]/u.test(end < 0 ? rest : rest.slice(0, end))) return -1;
+  const first = after.slice(m.index + m[0].length), one = /^[-−]?\d{1,3}\.\d{1,4}(?:\s{0,3}[-‒–—−]\s{0,3}\d{1,3}\.\d{1,4})?\s{0,3}(?=\(|([,;])\s{0,3}[-−]?\d{1,3}\.\d)/.exec(first);
+  if (!one || holdsReferenceWord(list) || findSolvent(list) || /\b(?:residual|solvent)\b/i.test(list)) return -1;
+  const details = first.slice(one[0].length + 1);
+  return one[1] || ATOM_LABEL.test(details) || /^[^()]{0,60}(?:^|[\s,;(])\d{1,3}\s{0,3}[HC]\s{0,3}[),;]/.test(details) ? at : -1;
 }
 
 /** The header of a report, "(400 MHz, CDCl3)": the first bracket with a frequency that no shift stands before
