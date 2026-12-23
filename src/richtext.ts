@@ -523,6 +523,10 @@ export const chemDrawSafeText = (text: string): string => (/[\u2103\u2109]/.test
 /** Can this character be saved for ChemDraw (directly, through its plain-font equivalent, or through the Symbol font)? */
 export const savableChar = (ch: string): boolean => plainFontChar(ch) || TO_SYMBOL.has(ch) || ch in PLAIN_EQUIV;
 
+/** What to say about text ChemDraw may not show where a drawing is saved for it ('' for text it can). */
+export const unsavableNote = (text: string): string =>
+  [...text].every(savableChar) ? '' : 'ChemDraw may not show this character in a ChemDraw file (it isn\'t in its usual fonts or the Symbol font).';
+
 /**
  * Split text for saving: characters an ordinary font can't hold but the Symbol font can
  * (Greek letters, arrows, ≤ and so on) come out as Symbol-font pieces.
