@@ -84,7 +84,9 @@ function matchingText(runs: Run[]): string {
       && /[A-Za-z0-9)\]]$/.test(runs[i - 1].text) && /^[A-Z]/.test(runs[i + 1].text);
     // (its sign may be a run of its own, as when it alone is bold, and a space after it raised too)
     const next = runs[i + 1], sign = next?.valign === 'super' ? next.text : '';
-    const charge = r.valign === 'super' && (/^[2-9][+\-−–⁺⁻][•·]?\s*$/.test(t) || (/^[2-9]$/.test(t) && /^[+\-−–⁺⁻][•·]?\s*$/.test(sign))) && i > 0 && r.valign !== runs[i - 1].valign && /[A-Za-z0-9)\]]$/.test(runs[i - 1].text);
+    // (a range of citations, 2–3 raised, is no charge; a plus makes none: 2+ and then citation 3)
+    const range = (k: number, dash: string): boolean => /[\-−–⁻]$/.test(dash) && runs[k]?.valign === 'super' && /^\s*\d/.test(runs[k].text);
+    const charge = r.valign === 'super' && ((/^[2-9][•·]?[+\-−–⁺⁻][•·]?\s*$/.test(t) && !range(i + 1, t)) || (/^[2-9]$/.test(t) && /^[•·]?[+\-−–⁺⁻][•·]?\s*$/.test(sign) && !range(i + 2, sign))) && i > 0 && r.valign !== runs[i - 1].valign && /[A-Za-z0-9)\]]$/.test(runs[i - 1].text);
     out += mass || charge ? t.replace(/\d/g, (d) => SUPER_DIGITS[Number(d)]) : t;
   }
   return out;

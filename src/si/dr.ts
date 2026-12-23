@@ -13,13 +13,25 @@ const END = String.raw`(?!\.?\d|(?!d\.?r)[A-Za-zα-ωµ]|-[A-Za-z(]|${UNIT})`;
 /** A footnote's letter, or letters, right after a number in a cell ("90:5:5a", "90:5:5b,c"). */
 export const CELL_NOTE = String.raw`(?!d\.?r)[a-z](?:,[a-z])*(?![\w-])`;
 
+/** A footnote's letter set off by a space, at the end of the cell ("90:5:5 d"). */
+const SPACED_NOTE = String.raw`\s[a-z](?:,[a-z])*\s*$`;
+
+/** A word that makes the number before it a count, "23 examples", not a part of a ratio ("5 by HPLC", "5 major"). */
+const COUNTED = String.raw`\s+(?:examples?|entr(?:y|ies)|runs?|steps?|cases?|trials?|batch(?:es)?|compounds?|products?|substrates?|reactions?|experiments?|samples?|isomers?|times|cycles?)\b`;
+
 /** Three parts or more, every colon spaced the same way, or the first set apart ("90 : 5:5"; not the last, "dr 10:1 : 5 examples"), or, in a cell, which holds the ratio alone, any way; `num` is the pattern of one part. */
 const partsOf = (num: string, cell: boolean): string => {
   // (in a cell, not before another part, "90:5:5 : 23"; what has a unit or a word after it, ": 23 mg", ": 1H NMR", is no part)
-  const last = `(?:(?!${UNIT})(?=${CELL_NOTE})|${END})`;
-  const end = cell ? `(?:(?=${CELL_NOTE})|${END})(?!\\s*:\\s*\\d+(?:\\.\\d+)?${last})` : END;
+  // (nor is a year or a count, "90:5:5 : 2024", "90:5:5 : 23 examples"; and a footnote's letter may have a space before it, at the
+  // cell's end, "90:5:5 d")
+  const word = `(?!${COUNTED})`;
+  const last = `(?:(?!${UNIT})(?=${CELL_NOTE})|(?!${UNIT})(?=${SPACED_NOTE})|${END}${word})`;
+  const endAfter = (note: string): string => cell ? `(?:(?=${CELL_NOTE})|${note}|${END})(?!\\s*:\\s*(?!\\d{4})\\d+(?:\\.\\d+)?${last})` : END;
+  // (after a part set apart, a unit's letter is that: "90:5:5 : 2 h")
+  const end = endAfter(`(?=${SPACED_NOTE})`), endLoose = endAfter(`(?!${UNIT})(?=${SPACED_NOTE})`);
+  const loose = String.raw`(?:\s*:\s*(?!\d{4})${num}${word}){2,6}`;
   const more = (colon: string): string => String.raw`${num}(?:${colon}${num}){2,6}${end}`;
-  return `(?:${more(':')}|${more(String.raw`\s+:\s+`)}|${more(String.raw`:\s+`)}|${num}\\s+:\\s+${num}(?::${num}){1,5}${end}|${more(cell ? String.raw`\s*:\s*` : String.raw`\s+:`)})`;
+  return `(?:${more(':')}|${more(String.raw`\s+:\s+`)}|${more(String.raw`:\s+`)}|${num}\\s+:\\s+${num}(?::${num}){1,5}${end}|${cell ? `${num}${loose}${endLoose}` : more(String.raw`\s+:`)})`;
 };
 
 /** The pattern of a dr: all its parts, else its two. `cell`: in a table's cell or a value of its own, where a letter after it is a footnote's, not a unit. */
@@ -62,7 +74,9 @@ const LABEL_LAST = /(?:^|[^A-Za-z])(?:[der]\.?\s?r\.?|[EZ]\s?\/\s?[EZ])\s?[=:]?\
  * a label beside it (`cell`: or of any, in a table's cell). Two ratios with only a comma between them, "10:1,97:3", are
  * told from one of three parts by its sum, 100, or by a comma in its first part.
  */
-export function ratioPoints(text: string, cell = false): string {
+export function ratioPoints(textIn: string, cell = false): string {
+  // (a ratio's colon as some fonts and keyboards write it, U+2236 or U+FF1A)
+  const text = textIn.replace(/(\d\s?)[∶：](?=\s?\d)/g, '$1:');
   if (!text.includes(',') || !text.includes(':')) return text;
   return text.replace(COMMA_RATIO, (r: string, at: number) => {
     if (!r.includes(',')) return r;
@@ -76,9 +90,12 @@ export function ratioPoints(text: string, cell = false): string {
     const rest = parts.slice(1).reduce((t, p) => t + p, 0);
     // (nor a ratio of three after another number and a comma, "94,90:5:5"; "10,5:1:1" is 10.5:1:1, as no ratio ends in its first part)
     if (parts.length > 2 && Math.abs(parts[0] + rest - 100) > 1 && !(/^\d+,/.test(r) && Math.abs(parseFloat(/^\d+,(\d+)/.exec(r)![1]) + rest - 100) > 1)) return r;
-    // (an ee and an er with only a comma between them: "94,97:3")
+    // (two ratios with only a comma between them, the second one of 100: "90:7,97:3")
+    const two = /^\d+\s?:\s?\d+,(\d+)\s?:\s?(\d+)$/.exec(r);
+    if (two && Number(two[1]) + Number(two[2]) === 100) return r;
+    // (an ee and an er with only a comma between them: "94,97:3", "90,90:10")
     const off = (first: number): number => Math.abs(first + parts[1] - 100);
-    if (parts.length === 2 && off(parts[0]) > 1 && off(parseFloat(/,(\d+)\s?:/.exec(r)?.[1] ?? '')) <= 1) return r;
+    if (parts.length === 2 && off(parts[0]) > 0.11 && off(parseFloat(/,(\d+)\s?:/.exec(r)?.[1] ?? '')) <= 1) return r;
     return r.replace(/,/g, '.');
   });
 }

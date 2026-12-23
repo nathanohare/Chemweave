@@ -10,7 +10,7 @@ import type { Sheet, Workbook, Cell } from '../sheet/workbook';
 import { CellError, isError, type Value } from '../sheet/values';
 import { tokenize, type RefToken } from '../sheet/formula';
 import { keyOf, rowOf, colOf, MAX_ROWS, MAX_COLS, inRange, rangesOverlap, type Range } from '../sheet/refs';
-import type { DefinedName } from '../sheet/names';
+import { isRelativeName, type DefinedName } from '../sheet/names';
 
 /** A formula cell's value as the file had it (an error by its code). */
 export interface FileValue {
@@ -276,7 +276,7 @@ class NameReader {
     if (r === undefined) {
       this.readings++;
       let words = this.words.get(n);
-      if (words === undefined) this.words.set(n, (words = wordsOf(n.formula)));
+      if (words === undefined) this.words.set(n, (words = isRelativeName(n) ? null : wordsOf(n.formula)));
       list[depth] = r = words && this.reads(home, words, depth);
     }
     return r;
