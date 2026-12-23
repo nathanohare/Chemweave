@@ -143,7 +143,7 @@ const LABEL_CLASS: Record<string, { l: number; x: number; hapto?: number }> = Ob
   COD: { l: 2, x: 0 }, cod: { l: 2, x: 0 }, NBD: { l: 2, x: 0 }, nbd: { l: 2, x: 0 },
   C6H6: { l: 3, x: 0, hapto: 6 }, 'p-cymene': { l: 3, x: 0, hapto: 6 }, C6Me6: { l: 3, x: 0, hapto: 6 },
   dppm: { l: 2, x: 0 }, dppe: { l: 2, x: 0 }, dppp: { l: 2, x: 0 }, dppb: { l: 2, x: 0 }, dppf: { l: 2, x: 0 },
-  BINAP: { l: 2, x: 0 }, Xantphos: { l: 2, x: 0 }, bpy: { l: 2, x: 0 }, bipy: { l: 2, x: 0 }, phen: { l: 2, x: 0 },
+  BINAP: { l: 2, x: 0 }, binap: { l: 2, x: 0 }, Xantphos: { l: 2, x: 0 }, bpy: { l: 2, x: 0 }, bipy: { l: 2, x: 0 }, phen: { l: 2, x: 0 },
   tmeda: { l: 2, x: 0 }, TMEDA: { l: 2, x: 0 }, en: { l: 2, x: 0 }, DME: { l: 2, x: 0 }, dme: { l: 2, x: 0 },
   acac: { l: 1, x: 1 }, hfac: { l: 1, x: 1 },
   // ethylenediamine written out: both its nitrogens, as en
@@ -260,14 +260,22 @@ function metalLabelParts(label: string, charged = false): LabelParts | null {
     const salt = alkaliSaltParts(label);
     if (salt) return salt;
   }
+  // (a charge set apart by a space, MoO2(O2)2 2-)
+  const apart = boxed ? null : /\s{1,3}([2-8]?)([+\-−])$/.exec(label);
   if (boxed) label = boxed.ion;
-  else if (raised || /[+\-−]$/.test(label = plainSigns(label))) {
+  else if (apart) {
+    label = label.slice(0, apart.index);
+    charged = true;
+  } else if (raised || /[+\-−]$/.test(label = plainSigns(label))) {
     // (Pd(PPh3)22+ is two phosphines and 2+; of two digits that can't be told apart, Fe(CO)12−, neither is read)
     if (!raised && /\D\d{2,}[+\-−]$/.test(label) && chargeDigitAt(label) === undefined) return null;
     label = label.slice(0, raised?.at ?? tokenize(label).at(-1)?.chargeAt);
     charged = true;
   }
   if (!NICKNAMES[label]) label = metalFormula(wholeComplex(label) ?? label);
+  // (a halide before the metal, ClFe(TPP): after it, as the same complex is written Fe(TPP)Cl)
+  const halide = /^(Cl|Br|I|F)([A-Z][a-z]?\(.+)$/.exec(label);
+  if (halide && leadingMetal(halide[2]) !== null) label = halide[2] + halide[1];
   label = organicAnions(label);
   // L and Ln written before the metal ("LnPd", "L2Pd", "(L)nPd") aren't counted
   const m = /^([A-Z][a-z]?)(.*)$/.exec(label.trim().replace(/^(?:\(L\)|L)[nₙ\d₀-₉_]*\s*(?=[A-Z])/, ''));
@@ -281,6 +289,9 @@ function metalLabelParts(label: string, charged = false): LabelParts | null {
   let rest = m[2];
   while (rest.length) {
     re.lastIndex = 0;
+    // (a ligand named in small letters after one in brackets, the py of Pd(OMe)2py)
+    const small = ligands.length && /^[a-z]/.test(rest) ? knownGroupAt(rest) : null;
+    if (small) rest = `(${small})${rest.slice(small.length)}`;
     const t = re.exec(rest);
     if (!t) return null;
     let name = t[1] ?? t[3];
@@ -331,6 +342,7 @@ function metalLabelParts(label: string, charged = false): LabelParts | null {
   return {
     z, ligands: ligands.filter((_l, k) => inner[k]), orders: orders.filter((_o, k) => inner[k]),
     counter: ligands.filter((_l, k) => !inner[k]).map((name) => ({ name, minus: SALT_ANIONS.get(name) ?? 1 })), beside: [], sealed: full,
+    ...(apart ? { charge: (apart[2] === '+' ? 1 : -1) * Number(apart[1] || 1) } : {}),
   };
 }
 
@@ -1050,6 +1062,8 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         const c = (oxo || (trisulfide && !k)) && lz !== undefined && BARE_ION[lz] ? { l: 0, x: lowestValence(lz)!, hapto: undefined }
           // (an O2 beside an oxide is a peroxide, X₂: CrO(O2)2 is Cr(VI) (Greenwood & Earnshaw, 2nd ed., 1997, ch. 23))
           // (and so is one in a neutral complex, Ti(O2) or Pt(O2)(PPh3)2, as the label is drawn)
+          // (NCN alone on a metal is cyanamide, NCN²⁻, as its formula is read, not a pincer ligand: Zn(NCN))
+          : lig === 'NCN' && parts!.ligands.length === 1 && !chargeAt(m) && !(doc.adj.get(m) ?? []).length ? { l: 0, x: 2, hapto: undefined }
           : lig === 'O2' && (peroxo || !chargeAt(m)) ? { l: 0, x: 2, hapto: undefined } : labelClass(lig, parts!.orders[k], 0);
         add(m, { name: lig, l: c.l, x: c.x, z: 0, hapto: c.hapto });
         xSoFar.set(m, xSoFar.get(m)! + c.x);

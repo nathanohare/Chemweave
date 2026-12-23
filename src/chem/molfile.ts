@@ -64,6 +64,8 @@ export interface MolExport {
   /** Ionic and partial bonds left out, by kind: a molfile has no bond type for them. */
   ionicLeft?: number;
   partialLeft?: number;
+  /** Those partial bonds, by their atoms in the molfile (0-based), for a format that has them (CML's partial01). */
+  partials?: [number, number][];
   /** A metal's partial bonds to atoms bonded to one another, written as one hapto bond from them (partialContacts). */
   partialAsHapto?: number;
   /**
@@ -1577,6 +1579,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // one structure in the file. The chemistry engine leaves them out, as before.
   const star = new Map<number, number>();
   let multicentreLeft = 0, quadruple = 0, ionicLeft = 0, partialLeft = 0, partialAsHapto = 0;
+  const partials: [number, number][] = [];
   if (files) for (const cid of [...centres].sort((p, r) => p - r)) {
     const c = doc.atoms.get(cid);
     if (!c?.multi || c.multi.length < 2 || !c.multi.every((m) => attach.has(m))) continue;
@@ -1654,7 +1657,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
         // (an ionic or partial bond has no molfile bond type: left out, and counted so a save can say
         // so, the engine's molfile too, which NMR ▸ Save to Library keeps)
         else if (b.display === 'ionic') ionicLeft++;
-        else if (b.display !== 'dative' && b.display !== 'hydrogen') partialLeft++;
+        else if (b.display !== 'dative' && b.display !== 'hydrogen') { partialLeft++; partials.push([endOf(b.a1, b), endOf(b.a2, b)]); }
         continue;
       }
       if (spokeLeft) continue;
@@ -1893,7 +1896,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const chiral = hasAbs && (v3 || !racRel) && !(v3 && mixedAbs);
   const repeats = files && opts.repeats?.length ? multipleGroups(opts.repeats, map, sgroups, atoms.length, L, first, typed, contacts) : [];
   const extra = files ? { sgroups, chiral, ...(repeats.length ? { repeats } : {}) } : {};
-  const out = { map, owners: map.map((id, k) => (id >= 0 ? id : atoms[k].on ?? -1)), bondAt, ...(typed.length ? { typed } : {}), unknownLabels: unknown, inLabel, generic: genericAt, sgroups, ...(because ? { v3000Because: because } : {}), ...(multicentreLeft ? { multicentreLeft } : {}), ...(quadruple ? { quadrupleAsSingle: quadruple } : {}), ...(ionicLeft ? { ionicLeft } : {}), ...(partialLeft ? { partialLeft } : {}), ...(partialAsHapto ? { partialAsHapto } : {}) };
+  const out = { map, owners: map.map((id, k) => (id >= 0 ? id : atoms[k].on ?? -1)), bondAt, ...(typed.length ? { typed } : {}), unknownLabels: unknown, inLabel, generic: genericAt, sgroups, ...(because ? { v3000Because: because } : {}), ...(multicentreLeft ? { multicentreLeft } : {}), ...(quadruple ? { quadrupleAsSingle: quadruple } : {}), ...(ionicLeft ? { ionicLeft } : {}), ...(partialLeft ? { partialLeft, partials } : {}), ...(partialAsHapto ? { partialAsHapto } : {}) };
   if (opts.v3000 || because) return { molblock: v3000Molfile(head, atoms, bonds, extra), ...out };
   return { molblock: v2000Molfile(head, atoms, bonds, extra), ...out };
 }

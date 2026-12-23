@@ -50,6 +50,7 @@ export const NICKNAMES: Record<string, string> = Object.assign(Object.create(nul
   dppm: 'P(c1ccccc1)(c1ccccc1)CP(c1ccccc1)c1ccccc1', dppe: 'P(c1ccccc1)(c1ccccc1)CCP(c1ccccc1)c1ccccc1',
   dppp: 'P(c1ccccc1)(c1ccccc1)CCCP(c1ccccc1)c1ccccc1', dppb: 'P(c1ccccc1)(c1ccccc1)CCCCP(c1ccccc1)c1ccccc1',
   BINAP: 'P(c1ccccc1)(c1ccccc1)c1ccc2ccccc2c1-c1c(P(c3ccccc3)c3ccccc3)ccc2ccccc12',
+  binap: 'P(c1ccccc1)(c1ccccc1)c1ccc2ccccc2c1-c1c(P(c3ccccc3)c3ccccc3)ccc2ccccc12',
   Xantphos: 'P(c1ccccc1)(c1ccccc1)c1cccc2c1Oc1c(P(c3ccccc3)c3ccccc3)cccc1C2(C)C',
   XPhos: 'P(C1CCCCC1)(C1CCCCC1)c1ccccc1-c1c(C(C)C)cc(C(C)C)cc1C(C)C', SPhos: 'P(C1CCCCC1)(C1CCCCC1)c1ccccc1-c1c(OC)cccc1OC',
   RuPhos: 'P(C1CCCCC1)(C1CCCCC1)c1ccccc1-c1c(OC(C)C)cccc1OC(C)C', JohnPhos: 'P(C(C)(C)C)(C(C)(C)C)c1ccccc1-c1ccccc1',
@@ -78,7 +79,7 @@ export const NICKNAMES: Record<string, string> = Object.assign(Object.create(nul
  * hydrogen off them, so PPh₃, COD and THF keep every hydrogen they have as free molecules.
  */
 const L_LIGANDS: Set<string> = new Set(['CO', 'OC', 'THF', 'DMF', 'DMSO', 'Et2O', 'DME', 'MeCN', 'NCMe', 'NCEt', 'NCiPr', 'NCtBu', 'NCCD3', 'HMPA', 'PhCN', 'PPh3', 'PCy3', 'PMe3', 'PEt3', 'PtBu3', 'PnBu3',
-  'dppm', 'dppe', 'dppp', 'dppb', 'BINAP', 'Xantphos', 'XPhos', 'SPhos', 'RuPhos', 'JohnPhos', 'DavePhos', 'py', 'bpy', 'bipy',
+  'dppm', 'dppe', 'dppp', 'dppb', 'BINAP', 'binap', 'Xantphos', 'XPhos', 'SPhos', 'RuPhos', 'JohnPhos', 'DavePhos', 'py', 'bpy', 'bipy',
   'phen', 'tmeda', 'TMEDA', 'en', 'IMes', 'SIMes', 'IPr', 'SIPr', 'COD', 'NBD', 'dba', 'p-cymene', 'C6Me6']);
 // and the Ligand Library's neutral ligands (dppf, dtbbpy, IPr*, 18-crown-6)
 for (const lig of LIGANDS) if (!lig.x) for (const a of lig.abbr) L_LIGANDS.add(a);
@@ -605,7 +606,8 @@ export function tokenize(label: string): Token[] {
     // (a name alone in brackets that is one abbreviation as a whole label, Ti(BINOL)2, is one there too)
     const alone = /^[([]$/.test(out[out.length - 1]?.text ?? '') ? /^(?:H2)?[A-Za-z]+(?=[)\]])/.exec(rest)?.[0] : undefined;
     const whole = alone && WHOLE_ONLY.has(alone) ? tokenize(alone) : [];
-    if (alone && whole.length && (whole.length > 1 || whole[0].kind !== 'nick') && LIGAND_NAMES.has(alone) && alone !== 'NCN' && isMetal(elementNumber(/^\[?([A-Z][a-z]?)/.exec(label)?.[1] ?? '') ?? 0)) {
+    if (alone && whole.length && (whole.length > 1 || whole[0].kind !== 'nick') && LIGAND_NAMES.has(alone) && alone !== 'NCN' && isMetal(elementNumber(/^\[?(?:(?:Cl|Br|I|F)\d?)?([A-Z][a-z]?)/.exec(label)?.[1] ?? '') ?? 0)) {
+      // (a halide may be before the metal, ClFe(TPP))
       // (nor is one that spells elements, Pd(PNP)Cl2 or Fe(TPP), those elements on a metal; NCN is cyanamide as often as the pincer)
       tok = { kind: 'nick', text: alone, count: 1, charge: '' };
       i += alone.length;

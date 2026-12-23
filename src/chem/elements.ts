@@ -328,8 +328,9 @@ function metalLigand(g: string): string {
   const first = last ? null : DONOR_FIRST.exec(g);
   const donor = last?.[2] ?? last?.[4] ?? first?.[1] ?? first?.[3], group = (last?.[1] ?? last?.[3] ?? first?.[2] ?? first?.[4])?.replace('-', '');
   if (donor && group) return `(${donor}${/^[SN]$/.test(donor) && /^[in]/.test(group) ? `(${group})` : group}${last?.[3] || first?.[3] ? 3 : ''})`;
-  // (an acetate written out carbon last, whose O2 would read as a chain O–O)
+  // (an acetate or trifluoroacetate written out carbon last, whose O2 would read as a chain O–O)
   if (/^\((?:O2C|OOC|OCO)(?:Me|CH3)\)$/.test(g)) return '(OAc)';
+  if (/^\((?:O2C|OOC|OCO)CF3\)$/.test(g)) return '(TFA)';
   if (g === '(OPPh3)' || g === '(Ph3PO)') return '(TPPO)';
   const cn = ISOCYANIDE_N_LAST.exec(g);
   return cn ? `(${cn[1].replace('-', '')}NC)` : g;

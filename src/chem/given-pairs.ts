@@ -197,7 +197,8 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
     if (a.hCount !== undefined) {
       // (only an atom with a lone pair to give: not the C of CH3Pt, CH4 or SiH4, nor B of BH3)
       // (and a carbene's C, IMes or a CAAC, whose pair it is)
-      if ((a.hCount === 0 && isCarbene(a, own)) || (a.hCount > 0 && LONE_PAIR.has(a.z) && own + a.hCount === lowestValence(a.z, a.charge))) { given.add(i); changed = true; }
+      // (and an isocyanide's C, written C⁻≡N⁺)
+      if ((a.hCount === 0 && (isCarbene(a, own) || (a.z === 6 && a.charge === -1 && own === 3))) || (a.hCount > 0 && LONE_PAIR.has(a.z) && own + a.hCount === lowestValence(a.z, a.charge))) { given.add(i); changed = true; }
       return;
     }
     // (or which the bond would take past the most it can have: the N of NMe3, whose fourth bond it would be)

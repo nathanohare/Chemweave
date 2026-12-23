@@ -17,7 +17,7 @@ import { elementNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, 
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
-import { atomLabelGraph, chargedDiatomic, digitsCountAtoms, isGenericLabel, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, type MiniGraph } from './labels';
+import { atomLabelGraph, chargedDiatomic, digitsCountAtoms, isGenericLabel, isocyanideLabel, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, type MiniGraph } from './labels';
 import { labelCharge } from '../label-charge';
 import { FIXED_CATIONS, SALT_CHARGES, metalSaltCharges, metalSaltParts } from './metal-charges';
 import { metalCompound } from './metal-oxides';
@@ -233,6 +233,50 @@ function readMetalSalt(body: string, written = 0): Species | null {
   return { body, written, charge: written, graph: joined([...metals, ...Array(salt.anions).fill(ga)]), kind: 'reagent' };
 }
 
+/** An ion after a complex in square brackets, or after a cation in them: BF4, (PF6)2, Cl3, [BArF24]; with how many and its charge. */
+function counterAnion(text: string): { graph: MiniGraph; count: number; charge: number } | null {
+  const m = /^(?:\(([A-Za-z\d]+)\)([2-4]?)|\[([A-Za-z\d]+)\]([2-4]?)|(F|Cl|Br|I)([2-4]?)|([A-Za-z\d]+))$/.exec(text);
+  if (!m) return null;
+  const name = m[1] ?? m[3] ?? m[5] ?? m[7], count = Number(m[2] || m[4] || m[6] || 1);
+  const entry = HALIDES.has(name) ? null : lookUp(name, -1);
+  const graph = HALIDES.has(name) ? parseSmiles(`[${name}-]`) : entry?.kind === 'anion' ? entryGraph(entry) : null;
+  return graph && { graph, count, charge: netCharge(graph) };
+}
+
+/**
+ * A complex in square brackets with the ions beside it, [Cu(MeCN)4]BF4, [Co(NH3)6]Cl3 or K2[PtCl4]: the complex has the charge
+ * that balances them (IUPAC Red Book 2005, IR-9.2.3: the brackets enclose the ion). Also an organic cation and its anion each in
+ * brackets, [NBu4][PF6]. Null for any other formula.
+ */
+function readComplexSalt(body: string): Species | null {
+  const pair = /^\[([^[\]]+)\]\[([^[\]]+)\]$/.exec(body);
+  if (pair && CATION_ENTRIES.includes(pair[1])) return readSalt(pair[1] + pair[2]);
+  const m = /^([A-Za-z\d()]*)\[([^[\]]+)\]([2-4]?)([A-Za-z\d()[\]]*)$/.exec(body);
+  if (!m || !m[1] === !m[4]) return null;
+  // (no metal's: [NH4]Cl, Na[BH4], K[PF6])
+  if (!m[3] && (m[4] ? CATION_ENTRIES.includes(m[2]) : lookUp(m[2], -1)?.kind === 'anion')) return readSalt(m[1] + m[2] + m[4]);
+  const n = Number(m[3] || 1);
+  let beside: MiniGraph[] = [], q = 0;
+  if (m[4]) {
+    const anion = counterAnion(m[4]);
+    if (!anion) return null;
+    beside = Array<MiniGraph>(anion.count).fill(anion.graph);
+    q = -anion.count * anion.charge;
+  } else {
+    const c = /^(?:\(([A-Za-z\d]+)\)([2-4]?)|(Li|Na|K|Rb|Cs|Ag|Mg|Ca|Ba)([2-4]?)|([A-Za-z\d]+))$/.exec(m[1]), name = c?.[1] ?? c?.[3] ?? c?.[5] ?? '';
+    const listed = CATION_ENTRIES.includes(name) ? lookUp(name, 1) : null, plus = FIXED_CATIONS[name] as number | undefined;
+    if (!c || (!listed && !plus)) return null;
+    const cation: MiniGraph = listed ? entryGraph(listed) : { atoms: [{ z: elementNumber(name)!, charge: plus!, aromatic: false, dummy: false, hCount: 0 }], bonds: [] };
+    beside = Array<MiniGraph>(Number(c[2] || c[4] || 1)).fill(cation);
+    q = -beside.length * netCharge(cation);
+  }
+  if (!q || q % n || Math.abs(q / n) > MAX_CHARGE) return null;
+  const complex = readFormula(m[2], q / n, true);
+  if (!complex || complex.charge !== q / n) return null;
+  const all = (g: MiniGraph) => joined(m[4] ? [...Array<MiniGraph>(n).fill(g), ...beside] : [...beside, ...Array<MiniGraph>(n).fill(g)]);
+  return { body, written: 0, charge: 0, graph: all(complex.graph), kind: 'reagent', ...(complex.drawn ? { drawn: all(complex.drawn) } : {}) };
+}
+
 const ELEMENT_NAMES: Record<string, string> = {
   He: 'helium', Ne: 'neon', Ar: 'argon', Kr: 'krypton', Xe: 'xenon', H: 'hydrogen', B: 'boron', C: 'carbon', N: 'nitrogen', O: 'oxygen', F: 'fluorine', Si: 'silicon', P: 'phosphorus', S: 'sulfur', Cl: 'chlorine', Br: 'bromine', I: 'iodine',
   Li: 'lithium', Na: 'sodium', K: 'potassium', Rb: 'rubidium', Cs: 'cesium', Ag: 'silver', Tl: 'thallium', Be: 'beryllium', Mg: 'magnesium', Ca: 'calcium', Sr: 'strontium', Ba: 'barium', Zn: 'zinc' };
@@ -242,12 +286,20 @@ const NOBLE_GASES = new Set(['He', 'Ne', 'Ar', 'Kr', 'Xe']);
 // Words written like formulas that are not ones: mechanisms, transition states, assay and cell names.
 const NOT_FORMULAS = /^(?:S[NE][12]'?|E[12]|TS\d*|IC\d+|EC\d+|LD\d+|ED\d+|CC\d+|PS[12]|OD\d+|SI\d*|NMR|HPLC|HRMS|ESI|MS|IR|UV|CD|NOE|COSY|HSQC|HMBC|NOESY|DFT|TLC|GC|LC|LCMS|EE|ER|DR|RT)$/i;
 
+/** Whether a carbon with no hydrogens has two single bonds off any metal, one of them or both to nitrogen: an N-heterocyclic carbene's or a CAAC's. */
+function isCarbeneAt(g: MiniGraph, on: readonly { a: number; b: number; order: number }[], i: number): boolean {
+  const others = on.map((b) => ({ z: g.atoms[b.a === i ? b.b : b.a].z, order: b.order })).filter((o) => !isMetal(o.z));
+  return others.length === 2 && others.every((o) => o.order === 1) && others.some((o) => o.z === 7);
+}
+
 /** An atom with its hydrogens written that still has a bond free (the N of NHBoc on its own). */
 function openValence(g: MiniGraph): boolean {
   const bonds = kekulize(g);
   return g.atoms.some((a, i) => {
     if (a.dummy || a.hCount === undefined || !hasImplicitH(a.z)) return false;
     const on = bonds.filter((b) => b.a === i || b.b === i);
+    // (a carbene's carbon, IMes or a CAAC, keeps its pair or gives it to a metal)
+    if (a.z === 6 && !a.charge && a.hCount === 0 && isCarbeneAt(g, on, i)) return false;
     const free = implicitHydrogens(a.z, on.reduce((s, b) => s + b.order, 0), a.charge) - a.hCount;
     // (nor a metal's, HSnOH is tin(II), but for one bonded to another, H2SnSnH2, and one with hydrides alone and an odd number free, SnH3)
     if (isMetal(a.z) && (on.length ? !on.some((b) => isMetal(g.atoms[b.a === i ? b.b : b.a].z)) : !a.hCount || free % 2 === 0)) return false;
@@ -291,10 +343,13 @@ function writtenH(body: string, freeL = false): number | null {
 /**
  * A condensed formula read on its own (CH2Cl2, MeOH, Pd(OAc)2, NaH, HNEt3+): every part an
  * element or an abbreviation, nothing left open (OMe and NHBoc are groups, not molecules), at
- * least two parts or a count, and no atom with too many bonds.
+ * least two parts or a count, and no atom with too many bonds. `complex`: the ion in a complex salt's square
+ * brackets, whose charge is on its metal whatever it is and wherever the metal is written.
  */
-function readFormula(body: string, written: number): Species | null {
+function readFormula(body: string, written: number, complex = false): Species | null {
   const original = body;
+  // (a free ligand with its two acid hydrogens written, H2salen, and an isocyanide, tBuNC: whole molecules)
+  if (!written && NICKNAMES[body] && L_LIGAND_NAMES.has(body) && (/^H2/.test(body) || isocyanideLabel(body))) return { body, written: 0, charge: 0, graph: parseSmiles(NICKNAMES[body]), kind: 'formula' };
   if (!NICKNAMES[body]) body = metalFormula(body);
   // (4-MeC6H4SO3H, its parts counted without the ring position written in it)
   const plain = withoutRingPlace(body);
@@ -321,13 +376,14 @@ function readFormula(body: string, written: number): Species | null {
   }
   // (more than one charge only on a metal with its ligands in brackets, Fe(CN)6 3−: on the metal, as a label's is; not on a
   // salt that has none, Ca(OTf)2)
-  const ion = Math.abs(written) > 1 ? written : 0;
-  if (ion && (leadingMetal(body) === null || !body.includes('(') || Math.abs(ion) > MAX_CHARGE || readSalt(body) || readMetalSalt(body))) return null;
+  const ion = complex || Math.abs(written) > 1 ? written : 0;
+  if (ion && !complex && (leadingMetal(body) === null || !body.includes('(') || Math.abs(ion) > MAX_CHARGE || readSalt(body) || readMetalSalt(body))) return null;
   const label = body + (ion ? '' : written > 0 ? '+' : written < 0 ? '-' : '');
   let g = labelGraph(label, 0);
   if (!g || g.atoms.some((a) => a.dummy)) return null;
   // (a complex ion's metal has the bonds its charge gives it, Zn(OH)4 2−)
-  const over = labelOverValent(label, 0).filter((o) => !ion || o.atom !== 0);
+  const center = complex ? Math.max(0, g.atoms.findIndex((a) => isMetal(a.z))) : 0;
+  const over = labelOverValent(label, 0).filter((o) => !ion || o.atom !== center);
   let dative: MiniGraph | null = null;
   let drawn: MiniGraph | undefined;
   if (over.length) {
@@ -357,22 +413,22 @@ function readFormula(body: string, written: number): Species | null {
   const h = writtenH(plain, !!dative);
   if (h === null || h !== hydrogens(groupFormula(g, 0))) return null;
   if (ion) {
-    const charged = (m: MiniGraph) => ({ ...m, atoms: m.atoms.map((a, i) => (i ? a : { ...a, charge: a.charge + ion })) });
-    if (!isMetal(g.atoms[0].z) || netCharge(g)) return null;
+    const charged = (m: MiniGraph) => ({ ...m, atoms: m.atoms.map((a, i) => (i !== center ? a : { ...a, charge: a.charge + ion })) });
+    if (!isMetal(g.atoms[center].z) || netCharge(g)) return null;
     g = charged(g);
     // (aluminum's six waters as coordination bonds are refused by the engine: beside it instead)
-    drawn = drawn && g.atoms[0].z !== 13 ? charged(drawn) : undefined;
+    drawn = drawn && g.atoms[center].z !== 13 ? charged(drawn) : undefined;
   }
   return { body: original, written, charge: netCharge(g), graph: g, kind: 'formula', ...(drawn ? { drawn } : {}) };
 }
 
-/** Whether a neutral ligand's name is written in the formula outside any brackets (PdCl2MeCN, not PdCl2(MeCN)2). */
+/** Whether a neutral ligand's name is written in the formula outside any brackets (PdCl2MeCN, not PdCl2(MeCN)2, nor one in small letters, Pd(OMe)2py). */
 function bareDonor(body: string): boolean {
   let depth = 0;
   for (const t of tokenize(body)) {
     if (t.kind === 'other' && t.text === '(') depth++;
     else if (t.kind === 'other' && t.text === ')') depth = Math.max(0, depth - 1);
-    else if (depth === 0 && t.kind === 'nick' && L_LIGAND_NAMES.has(t.text)) return true;
+    else if (depth === 0 && t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) && !/^[a-z]/.test(t.text)) return true;
   }
   return false;
 }
@@ -565,7 +621,7 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
     }
     const salt = readSalt(body) ?? readOxyanionSalt(body);
     if (salt) return salt;
-    const metals = readMetalSalt(body);
+    const metals = readMetalSalt(body) ?? readComplexSalt(body);
     if (metals) return metals;
     // (Mn2O7, Fe3O4, CrO2Cl2; not an abbreviation someone defined under that name)
     const oxide = NICKNAMES[body] ? undefined : metalCompound(body);
