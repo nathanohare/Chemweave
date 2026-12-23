@@ -72,23 +72,17 @@ describe('Outline commands on a filtered list', () => {
   });
 });
 
-describe('Rows hidden by hand in an open group', () => {
-  const byHand = () => { const l = list(false); l.wb.edit('Hide Rows', () => { for (const r of [2, 3, 4]) l.s.setRowHidden(r, true); }); return l; };
-
-  it('stay hidden with Remove All when they are the whole group', () => {
-    const l = byHand();
-    l.wb.edit('Remove All', () => { removeSubtotals(l.s, R(0, 0, 6, 0)); });
-    expect(l.hidden()).toEqual([2, 3, 4]);
-  });
-
-  it('stay hidden with Clear Outline and Ungroup', () => {
-    for (const way of [(s: Sheet) => clearOutline(s, 'row'), (s: Sheet) => ungroup(s, 'row', 2, 4)]) {
-      const l = byHand();
-      l.wb.edit('out', () => { way(l.s); });
-      expect(l.hidden()).toEqual([2, 3, 4]);
-      expect(l.s.rowLevels.size).toBe(0);
-    }
-  });
+it('Clear Outline, Ungroup and Remove All show folded rows also when the row their button was on has moved or gone', () => {
+  const moves: Record<string, (s: Sheet) => void> = {
+    inserted: (s) => s.insertRows(5, 1), deleted: (s) => s.deleteRows(5, 1),
+  };
+  for (const [name, move] of Object.entries(moves)) for (const out of [(s: Sheet) => clearOutline(s, 'row'), (s: Sheet) => ungroup(s, 'row', 2, 4), (s: Sheet) => removeSubtotals(s, R(0, 0, 6, 0))]) {
+    const l = list(false);
+    l.fold();
+    l.wb.edit(name, () => move(l.s));
+    l.wb.edit('out', () => { out(l.s); });
+    expect(l.hidden(), name).toEqual([]);
+  }
 });
 
 describe('Below the last row a property column works out', () => {
@@ -113,6 +107,22 @@ describe('Below the last row a property column works out', () => {
     r.wb.edit('Paste', () => { for (let row = 2; row <= 5; row++) r.s.setInput(row, 1, 'c1ccccc1'); });
     await r.priv.pastedSmiles(r.s, R(2, 1, 5, 1));
     expect([2, 3, 4, 5].map((row) => !!r.s.cell(row, 1)?.structure)).toEqual([false, true, true, true]);
+  });
+
+  it('SMILES pasted there into two property columns side by side is drawn in both', async () => {
+    const r = table();
+    r.wb.edit('second', () => r.s.setColDef(2, { formula: '=LEN(A2)*2', firstRow: 1 } as never));
+    r.wb.edit('Paste', () => { for (const row of [5, 6]) for (const c of [1, 2]) r.s.setInput(row, c, 'c1ccccc1'); });
+    await r.priv.pastedSmiles(r.s, R(5, 1, 6, 2));
+    expect([5, 6].flatMap((row) => [1, 2].map((c) => !!r.s.cell(row, c)?.structure))).toEqual([true, true, true, true]);
+  });
+
+  it('Paste SMILES replaces text typed there', async () => {
+    const r = table();
+    r.wb.edit('type', () => r.s.setInput(6, 1, 'note'));
+    r.priv.view.selectCell(6, 1);
+    await r.priv.structureFromText('CC');
+    expect(r.s.cell(6, 1)?.structure).toBeTruthy();
   });
 
   it('Draw Structure on text there says that Delete makes room', () => {
@@ -142,4 +152,13 @@ it('a drawing says so when it replaces what was typed in its cell while the draw
   r.mode.drawStructure(4, 0);
   ok(drawing());
   expect(r.flashes.join(' ')).not.toMatch(/replaced/);
+});
+
+it('an empty drawing leaves what was typed in its cell while the drawing window was open', () => {
+  let ok: (c: unknown) => void = () => {};
+  const r = rig(['Sheet1'], { editStructure: (_c: unknown, _t: string, done: (c: unknown) => void) => { ok = done; } } as never), s = r.wb.sheet;
+  r.mode.drawStructure(1, 0);
+  r.wb.edit('type', () => s.setInput(1, 0, '42'));
+  ok(new Doc().contents());
+  expect(s.value(1, 0)).toBe(42);
 });

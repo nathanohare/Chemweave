@@ -2209,7 +2209,7 @@ export class SheetMode {
     if (this.refusesInSpill(s, r, c)) return null;
     if (!cell?.structure && (cell?.input || calculated)) {
       // (Delete does nothing to a value its column works out, and brings one back where something is typed over it)
-      this.host.flash(calculated || inPropertyRows(s, r, c, r, r) ? `${cellName(r, c)} holds ${calculated ? 'a calculated value' : 'text or a number'}, and its column calculates a property: put structures in the column of structures.`
+      this.host.flash(calculated || inPropertyRows(s, r, c) ? `${cellName(r, c)} holds ${calculated ? 'a calculated value' : 'text or a number'}, and its column calculates a property: put structures in the column of structures.`
         : `${cellName(r, c)} holds text or a number: press Delete first to draw a structure there.`, 6000);
       return null;
     }
@@ -2232,6 +2232,8 @@ export class SheetMode {
       // (OK with the drawing unchanged changes nothing: a structure read from a file keeps the
       // record it was read from, one that couldn't be drawn included)
       const was = s.cell(r, c)?.structure;
+      // (nor does an empty drawing where there is no structure to take away: what was typed there meanwhile stays)
+      if (!was && isBlankDrawing(contents)) { v.selectCell(r, c); v.focus(); return; }
       if (!(was && was === cell?.structure && structurePrint(contents) === structurePrint(was.contents))) {
         // (an array can have spilled into the cell while the drawing window was open: the drawing is kept, and what it stops is said)
         // (or something typed into the cell from another window or by an answer that came in: said, as Undo brings it back)
@@ -2354,7 +2356,7 @@ export class SheetMode {
     const head = s.values.get(keyOf(0, c));
     const inColumn = r > 0 && typeof head === 'string' && /^structures?$/i.test(head.trim()) && !(/\s/.test(text) && !/[a-z]{3}/i.test(text));
     if (!inColumn && !smilesCandidate(text)) return;
-    if (inPropertyRows(s, r, c, r, r)) return;
+    if (inPropertyRows(s, r, c)) return;
     const res = await this.host.toStructure(text, wb.drawingStyle, !inColumn);
     // still the same text in the same cell (nothing typed over it meanwhile)
     if ('error' in res || (() => { const v = s.values.get(keyOf(r, c)); return typeof v !== 'string' || clipboardChemistryText(v) !== text; })() || s.cell(r, c)?.structure) return;
@@ -2370,14 +2372,11 @@ export class SheetMode {
     if (!wb || !smilesPrefs.draw) return;
     const texts: { r: number; c: number; text: string }[] = [];
     let more = false;
-    // (each property column once: how far its rows go without the text just pasted in it)
-    const lastRows = new Map<number, number>();
+    let last: number | undefined;
+    // (how far the rows of the property columns go without the text just pasted in them)
     const calculated = (r: number, c: number) => {
       const d = s.colDefs.get(c);
-      if (!d || r < d.firstRow) return false;
-      let last = lastRows.get(c);
-      if (last === undefined) lastRows.set(c, (last = lastRowBesides(s, c, R.r1, R.r2)));
-      return r <= last;
+      return !!d && r >= d.firstRow && r <= (last ??= lastRowBesides(s, R));
     };
     scan: for (let r = R.r1; r <= Math.min(R.r2, s.lastRow); r++) {
       // (nothing was pasted in the rows a filter hides)
@@ -3950,20 +3949,21 @@ export class SheetMode {
 
 /**
  * Is a cell in the rows a property column works out (from its first to the last row of data, as Draw Structure has it)?
- * `from` and `to`: rows of the column whose own text doesn't count, as text just typed below the table would make the table reach down to it.
+ * The cell's own text doesn't count: text just typed below the table would make the table reach down to it.
  */
-function inPropertyRows(s: Sheet, r: number, c: number, from?: number, to = from): boolean {
+function inPropertyRows(s: Sheet, r: number, c: number): boolean {
   const d = s.colDefs.get(c);
-  return !!d && r >= d.firstRow && r <= (from === undefined ? s.lastDataRow : lastRowBesides(s, c, from, to!));
+  return !!d && r >= d.firstRow && r <= lastRowBesides(s, { r1: r, c1: c, r2: r, c2: c });
 }
 
-/** The last row of data (Sheet.lastDataRow) without what is typed in column c, rows r1 to r2. */
-function lastRowBesides(s: Sheet, c: number, r1: number, r2: number): number {
+/** The last row of data (Sheet.lastDataRow) without what the cells of R in property columns hold. */
+function lastRowBesides(s: Sheet, R: Range): number {
   let last = -1;
   for (const [k, x] of s.cells) {
     const row = rowOf(k), col = colOf(k);
-    if (row <= last || (col === c && row >= r1 && row <= r2) || !(x.structure || x.input)) continue;
+    if (row <= last || !(x.structure || x.input)) continue;
     const d = s.colDefs.get(col);
+    if (d && row >= R.r1 && row <= R.r2 && col >= R.c1 && col <= R.c2) continue;
     if (x.structure || !d || row < d.firstRow || s.isOverride(row, col)) last = row;
   }
   return last;

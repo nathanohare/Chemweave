@@ -13,7 +13,7 @@ import { findPattern, replaceIn, replaceCell, goToSpecial, pasteSpecial, splitTe
 import { newValidation } from '../src/sheet/validation';
 import { layoutPivot, sourceOf, newPivotId, pivotChartSeries, type PivotTable } from '../src/sheet/pivot';
 import { refValues } from '../src/sheet/chart';
-import { outlineGroups, removeSubtotals, setCollapsed } from '../src/sheet/outline';
+import { removeSubtotals } from '../src/sheet/outline';
 import { writeResult } from '../src/sheet/query-sheet';
 import type { Query, QTable } from '../src/sheet/query';
 import type { CellNote } from '../src/sheet/notes';
@@ -183,7 +183,7 @@ describe('Subtotal', () => {
     wb.edit('Remove All', () => removeSubtotals(s, R('A1:B4')));
     expect(s.hiddenRows.has(2)).toBe(true);
     // a row the outline folded away is shown again
-    wb.edit('Group', () => { s.setRowLevel(1, 1); setCollapsed(s, 'row', outlineGroups(s, 'row')[0], true); });
+    wb.edit('Group', () => { s.setRowLevel(1, 1); s.setRowHidden(1, true); });
     wb.edit('Remove All', () => removeSubtotals(s, R('A1:B4')));
     expect(s.hiddenRows.has(1)).toBe(false);
     expect(s.hiddenRows.has(2)).toBe(true);
