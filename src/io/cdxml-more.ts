@@ -14,6 +14,7 @@ import type { Arrow, Atom, Bond, Caption, Frame, MadeLabel, Pin, Shape, StereoLa
 import { takesAction } from '../model';
 import { chemDrawSafeText } from '../richtext';
 import { colorChannels } from '../render/css-color';
+import { minOf } from './min-max';
 
 /** The tag's name. */
 export const MORE_TAG = 'Chem Illustrator settings';
@@ -191,17 +192,18 @@ function endsOf(bs: Element[]): Map<string, string[]> {
 }
 
 /**
- * How a structure's bonds and atoms are drawn: each bond's look and ends, and where each atom is from
- * the first one, in the hundredths of a point a file has. A wedge changed, or the structure turned or
- * redrawn, in another program no longer matches.
+ * How a structure is drawn: where each atom is from its left and top, in the hundredths of a point a
+ * file has, and each bond's look between them, whatever order and ids another program gives them. A
+ * wedge changed, or the structure turned or redrawn, in another program no longer matches. (An element
+ * or charge changed there still does: it says nothing of the wedges and which way round the ring is.)
  */
 export function drawnPrint(f: Element): string {
   const { ns, bs } = fragParts(f);
-  const at = new Map(ns.map((n, i) => [n.getAttribute('id') ?? '', i]));
   const places = ns.map((n) => (n.getAttribute('p') ?? '').trim().split(/\s+/).map((v) => Math.round(Number(v) * 100)));
-  const [x0, y0] = places[0] ?? [0, 0];
-  return hash(places.map(([x, y]) => `${x - x0},${y - y0}`).join(';') + '|'
-    + bs.map((b) => `${at.get(b.getAttribute('B') ?? '') ?? '?'}-${at.get(b.getAttribute('E') ?? '') ?? '?'}:${b.getAttribute('Display') ?? ''}`).join(';'));
+  const left = minOf(places.map(([x]) => x)), top = minOf(places.map(([, y]) => y));
+  const at = new Map(ns.map((n, i) => [n.getAttribute('id') ?? '', `${places[i][0] - left},${places[i][1] - top}`]));
+  const end = (b: Element, k: string) => at.get(b.getAttribute(k) ?? '') ?? '?';
+  return hash([...at.values()].sort().join(';') + '|' + bs.map((b) => `${end(b, 'B')}-${end(b, 'E')}:${b.getAttribute('Display') ?? ''}`).sort().join(';'));
 }
 
 /** A bond's own place among crossing bonds to keep, and its print (zPrint), or null. */

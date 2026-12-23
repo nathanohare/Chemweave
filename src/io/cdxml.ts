@@ -2175,7 +2175,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       if (typeof v.gn === 'string' && v.gn) { const x = (kind === 'a' ? doc.atoms : kind === 'c' ? doc.captions : kind === 'r' ? doc.arrows : kind === 's' ? doc.shapes : null)?.get(id) as { grpName?: string } | undefined; if (x) x.grpName = keptName(v.gn); }
     }
     // a structure's depths and bond places, in one tag on its <fragment> (cdxml-more.ts fragMore)
-    // (and an atom of each with a wedge drawn by hand on a ring in perspective, drawn as it was saved here)
+    // (and the atoms of each with a wedge drawn by hand on a ring in perspective, drawn as it was saved here)
     const asDrawn = new Set<number>();
     for (const f of all) {
       if (f.nodeName !== 'fragment') continue;
@@ -2188,8 +2188,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       const bondOf = (el: Element) => { const r = byFileId.get(el.getAttribute('id') ?? ''); return r?.kind === 'b' ? doc.bonds.get(r.id) : undefined; };
       fragMoreIn(v, f, atomOf, bondOf, zNow);
       if (typeof v.asDrawn === 'string' && v.asDrawn === drawnPrint(f)) {
-        const first = kids(f).find((k) => k.nodeName === 'n'), a = first && atomOf(first);
-        if (a) asDrawn.add(a.id);
+        // (every atom: one fragment may hold pieces that aren't joined, a salt's ion beside the ring)
+        for (const n of kids(f)) { const a = n.nodeName === 'n' ? atomOf(n) : undefined; if (a) asDrawn.add(a.id); }
       }
     }
     // a wedge written for other programs is drawn plain only where the drawing, as read (its
@@ -2214,7 +2214,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         if (f.size < 6 || !shapedRingIn(doc, f)) continue;
         // (saved here with its wedge drawn by hand, and not changed since: both are kept, so it reads
         // as it did before it was saved; the maintainer's choice, coordinators #1629)
-        const kept = [...asDrawn].some((id) => f.has(id));
+        const kept = [...f].some((id) => asDrawn.has(id));
         const wedges = new Map<number, { display: BondDisplay; up: boolean; at: number }>();
         for (const id of f) for (const bid of doc.adj.get(id) ?? []) {
           const x = doc.bonds.get(bid)!, st = wedges.has(bid) ? null : wedgeEnd(doc, x);

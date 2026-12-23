@@ -4276,14 +4276,16 @@ class CdxmlWriter {
     }
     // (the reader takes the wedges on a ring drawn in perspective for what another program says of the
     // whole ring, and turns the ring to suit: not one drawn here by hand on it)
-    const wedgedShape = new Set<Element>(), looked = new Set<number>();
+    const wedgedShape = new Set<Element>(), shaped = new Map<number, boolean>();
     for (const b of doc.bonds.values()) {
-      if (looked.has(b.a1) || !wedgeEnd(doc, b)) continue;
-      const atoms = doc.fragmentOf(b.a1);
-      for (const id of atoms) looked.add(id);
-      if (atoms.size < 6 || !shapedRingIn(doc, atoms)) continue;
+      if (shaped.get(b.a1) === false || !wedgeEnd(doc, b)) continue;
       const e = elOf('b', b.id), f = e && fragOf(e);
-      if (f) { wedgedShape.add(f); frags.add(f); }
+      if (!f || wedgedShape.has(f)) continue;
+      if (!shaped.has(b.a1)) {
+        const atoms = doc.fragmentOf(b.a1), is = atoms.size >= 6 && !!shapedRingIn(doc, atoms);
+        for (const id of atoms) shaped.set(id, is);
+      }
+      if (shaped.get(b.a1)) { wedgedShape.add(f); frags.add(f); }
     }
     for (const f of frags) {
       const depths: (number | null)[] = [], zs: BondZ[] = [];

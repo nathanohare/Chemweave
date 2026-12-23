@@ -84,6 +84,26 @@ describe('one wedge drawn by hand on a chair, saved and opened again', () => {
     expect(smilesOf(back)).toBe(smilesOf(doc));
   });
 
+  it('keeps it beside an ion that another program put first in the same fragment, whatever order it saves them in', () => {
+    // (a sodium ion in the fragment of the ring, as a salt drawn elsewhere has it)
+    const salt = writeCdxml(chair('b-glc-chair', false)).replace(/<n /, '<n id="9001" p="60 60" Element="11" Charge="1" NumHydrogens="0"/><n ');
+    const was = smilesOf(readCdxml(salt).doc);
+    expect(was).toContain('[Na+]');
+    for (let k = 0; ; k++) {
+      const { doc } = readCdxml(salt), b = [...doc.bonds.values()][k];
+      if (!b) break;
+      const at = [b.a1, b.a2].find((a) => doc.degree(a) >= 3);
+      if (at === undefined) continue;
+      doc.edit('Hash', () => doc.updateBond(b.id, { display: k % 2 ? 'wedge' : 'hashWedge', a1: at, a2: b.a1 === at ? b.a2 : b.a1 }));
+      const xml = writeCdxml(doc);
+      expect(smilesOf(readCdxml(xml).doc), `bond ${k}`).toBe(was);
+      // (its bonds saved in the other order, after its atoms)
+      const root = new DOMParser().parseFromString(xml, 'text/xml'), f = [...root.getElementsByTagName('fragment')].find((x) => x.getElementsByTagName('b').length)!;
+      for (const e of [...f.children].filter((x) => x.nodeName === 'b').reverse()) f.appendChild(e);
+      expect(smilesOf(readCdxml(new XMLSerializer().serializeToString(root)).doc), `bond ${k}, turned round`).toBe(was);
+    }
+  });
+
   it('writes nothing more for a structure without a wedge on a chair', () => {
     expect(writeCdxml(chair('b-glc-chair', false))).not.toContain('asDrawn');
     const [first] = wedged('b-glc-chair', false);
