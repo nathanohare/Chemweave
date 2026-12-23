@@ -317,7 +317,7 @@ function isText(b: Uint8Array): boolean {
 
 /** Whether a part can be read as XML (one only nested too deep for this app is whole, and is kept). */
 function readableXml(pkg: PackageReader, path: string): boolean {
-  try { return !!pkg.xml(path); } catch (e) { return e instanceof PartRefused && !/not readable XML/.test(e.message); }
+  try { return !!pkg.xml(path); } catch (e) { return e instanceof PartRefused && /nested more than/.test(e.message); }
 }
 
 /** A part and the XML parts it leads to, with their relationships; null when the part isn't there. `raw`: every part

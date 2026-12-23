@@ -187,7 +187,7 @@ export class SlideTextRibbon {
     this.valign?.addEventListener('change', () => boxRun({ kind: 'align', at: this.valign!.value as 'top' | 'middle' | 'bottom' }));
     this.cols.addEventListener('change', async () => {
       if (this.cols.value !== 'more') { boxRun({ kind: 'cols', cols: Number(this.cols.value) || 1 }); return; }
-      const here = hooks.sameDrawing?.('The columns', 'applied');
+      const here = hooks.sameDrawing?.('The change to the columns', 'made');
       const got = await ask('Columns', [
         { name: 'n', label: 'Number', value: String(hooks.boxLook()?.cols ?? 2), type: 'number' },
         { name: 'gap', label: 'Spacing', value: String(hooks.boxLook()?.gap ?? 18), type: 'number', unit: 'pt' },

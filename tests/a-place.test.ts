@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { docMode } from './doc-mode-harness';
 import { objectRun, type DocText, type Float } from '../src/document/document';
+import { stackOrder } from '../src/document/arrange';
 import type { DocFile } from '../src/document/doc-file';
 
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
@@ -160,6 +161,19 @@ describe('Dragging a floating figure to another page', () => {
     expect(at(f, 5).page).toBe(0);
     expect(at(f, 5).y).toBeCloseTo(300, 0);
     expect(Math.round(at(f, 6).y - at(f, 5).y)).toBe(30);
+  }, 60000);
+  it('keeps which is drawn over which: the figures of a group, and one moved past another', async () => {
+    for (const group of [1, undefined]) for (const id of [5, 6]) {
+      const { dm, f } = await start([objectRun(5, {}), objectRun(6, {}), { text: lines(60) + '\n' }, objectRun(7, {}), { text: lines(30) }], { 5: pic({ wrap: 'front', group }), 6: pic({ wrap: 'front', x: 20, y: 20, group }), 7: pic({ wrap: 'front', x: 300 }) }, 90);
+      expect(stackOrder(f.t)).toEqual([5, 6, 7]);
+      const o = at(f, id), top = f.layout().pages[1].top, from = id === 5 ? { x: o.x + 5, y: o.y + 5 } : { x: o.x + 95, y: o.y + 75 };
+      drag(dm, from, { x: from.x, y: top + 505 });
+      expect(at(f, id).page).toBe(1);
+      expect(stackOrder(f.t), `${id}, ${group ? 'grouped' : 'on its own'}`).toEqual([5, 6, 7]);
+      expect(dm.pickedObject()).toBe(id);
+      f.ed.undo();
+      expect(at(f, id).page).toBe(0);
+    }
   }, 60000);
   it('says so where no paragraph starts on the page, and keeps it whole on its own', async () => {
     const flash = vi.fn();

@@ -359,6 +359,8 @@ describe('damaged parts of Office files', () => {
     expect(await open('<a>kept-data</a>', good)).toEqual([true, false, 0]);
     expect(await open('<a>kept-data</a>', '<ds:datastoreItem><broken')).toEqual([true, false, 1]);
     expect(await open('<a>kept-data<broken', good)).toEqual([false, false, 1]);
+    // (properties whose DOCTYPE never closes can't be read either)
+    expect(await open('<a>kept-data</a>', '<!DOCTYPE d [<!ENTITY e "x"> <broken')).toEqual([true, false, 1]);
   });
 
   const GLOSSARY = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/glossaryDocument';

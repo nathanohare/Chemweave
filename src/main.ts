@@ -151,7 +151,7 @@ import { sameStamp, holderText, savedOverCheck } from './keep/shared';
 import { PerDrawing, replaceTargetKey, newmanMethodOf, webSavedOverCheck, readWebStamp, newmanBasis, newmanAfterWait, continueAfter, takenBefore, analysisCurrent, analysisRunKey, oneBySalt, OpenedWindows, PerBookWalk } from './ui/shell-guards';
 import type { FileStamp } from './keep/recovery';
 import { NEW_ITEMS } from './ui/new-items';
-import { Deck, shownSlides, LayoutId, WIDE, STANDARD, Image as SlideImage, sizeName, SlideSize, slideBackground, slideColours, type SlideSource, contentArea, deckLayouts, type SizeFit, isBuiltinLayout, hasItems, refsBoxRect, placeholderRect, textStyles, frameFields, isEmptyText, pageFills } from './deck/deck';
+import { Deck, shownSlides, LayoutId, WIDE, STANDARD, Image as SlideImage, sizeName, SlideSize, slideBackground, slideColours, type SlideSource, contentArea, deckLayouts, type SizeFit, isBuiltinLayout, hasItems, refsBoxRect, placeholderRect, textStyles, frameFields, isEmptyText, pageFills, screenFills } from './deck/deck';
 import { bulletEdits, enterOnBullet, notesCharLooks, notesLookOf, type NotesLook } from './deck/notes-look';
 import { otherVersionOfDeck, otherVersionOfFile } from './deck/other-version';
 import { RichInput } from './ui/rich-input';
@@ -222,7 +222,7 @@ import { Backstage, addFileTabs } from './ui/backstage';
 import { fileViewSections, MNEMONIC_SECTIONS, renderFileSection, sectionShows, type FileSectionSpec } from './ui/file-view-pages';
 import { SmartPane } from './ui/smart-pane';
 import { commandDef } from './commands/registry';
-import { commentPagesSvg, defaultHandout, handoutLayout, handoutPageSvg, notesPageSize, notesPageSvg, outlinePagesSvg, type HandoutSetup } from './deck/notes-pages';
+import { commentPagesSvg, handoutLayout, handoutSetup, handoutPageSvg, notesPageSize, notesPageSvg, outlinePagesSvg, type HandoutSetup } from './deck/notes-pages';
 import { OutlineView } from './ui/outline-view';
 import { pasteChoices } from './ui/paste-options';
 import { NotesPageView, editHandoutMaster, editNotesMaster } from './ui/notes-page-view';
@@ -252,10 +252,11 @@ import { itemsToEmfWithPictures, type EmfBox } from './render/emf';
 import type { Item } from './render/vector';
 import { PAPERS, defaultPaper, placeSvg } from './print-layout';
 import { printPages } from './ui/print';
+import { workbookNumbers } from './ui/sheet-print';
 import { openPrintScreen, type PrintSource } from './ui/print-screen';
-import { defaultOptions } from './print-job';
+import { defaultOptions, type LogicalPage, type PrintOptions } from './print-job';
 import { deckPrintOf, printOptionsOf } from './deck/print-settings';
-import { slideOutline } from './deck/outline';
+import { printedOutline } from './deck/outline';
 import { SHEETS } from './io/cdxml-print';
 import { bitmapToPng, cropToPng, dataUrl, fromDataUrl, imageSize, imagePixels, loadImage, onImageReady, placedSize, pictureMime, showableSrc, webpToPng } from './render/images';
 import { freeRing, matchStructure, straightenLinear, fusedRing, placeRing, sprout, ringOnAtom, ringDir, straightenAt } from './chem/chemgeom';
@@ -444,7 +445,7 @@ import type { FavoriteLook } from './favorites';
 import { SymbolWindow } from './ui/symbol-window';
 import { Navigator, EdgeArrows, paintGrid, paintTint, type Target } from './ui/orientation';
 import { type OrientPrefs, DEFAULT_ORIENT } from './orientation-prefs';
-import { type PageLook, type Side, DEFAULT_PAGE_LOOK, SIDES, SIDE_NAMES, pageExtent, extentRect, pageCount, pageKey, scrollBox, wallRect, wallsOf, setWall, usedPages, printedPages, fixedCount, crossesWalls, clampMove, insetWalls, ontoOnePage, PASTE_MARGIN, wrapPieces } from './page-grid';
+import { type PageLook, type Side, DEFAULT_PAGE_LOOK, SIDES, SIDE_NAMES, pageExtent, extentRect, pageCount, pageKey, scrollBox, wallRect, wallsOf, setWall, usedPages, pagesToPrint, printedPages, fixedCount, crossesWalls, clampMove, insetWalls, ontoOnePage, PASTE_MARGIN, wrapPieces } from './page-grid';
 import { paintPages, GRAY_ROOM_EXTRA } from './ui/page-grid-view';
 import { addRecent as addRecentSymbol } from './text/symbols';
 import type { CellBlock } from './sheet/workbook';
@@ -2670,7 +2671,7 @@ async function editOrbital(): Promise<void> {
   const atomId = orbitalAtom(doc, list[0]);
   const atom = atomId !== undefined ? doc.atoms.get(atomId) : undefined;
   const was: Record<string, string> = { kind: first.spec.kind, look: first.spec.look, angle: String(Math.round(first.spec.angle * 10) / 10), size: String(Math.round((first.spec.size / doc.style.bondLength) * 100) / 100), flip: String(!!first.spec.flip), c0: boxHex(first.spec.colours?.[0], PHASE_COLOURS[0]), c1: boxHex(first.spec.colours?.[1], PHASE_COLOURS[1]) };
-  const here = sameDrawing(list.length > 1 ? 'The orbitals' : 'The orbital', 'redrawn');
+  const here = sameDrawing(list.length > 1 ? 'The change to the orbitals' : 'The change to the orbital', 'made');
   const got = await ask(list.length > 1 ? `Edit ${list.length} Orbitals` : 'Edit Orbital', orbitalFields(was), {
     ok: 'Apply',
     preview: { title: 'Preview', draw: (vals) => orbitalPreview({ ...orbitalSpec(vals, atom), ...(vals.size === was.size ? { size: first.spec.size } : {}) }, atom, first.at) },
@@ -7366,7 +7367,7 @@ const keyframeCommands = {
     const k = canvasNow();
     if (!k) return;
     const show = k.c.show ?? {};
-    const here = sameDrawing('The show options', 'applied');
+    const here = sameDrawing('The change to the show options', 'made');
     const got = await ask('Canvas Show Options', [
       { name: 'dim', label: 'Dim what is outside the keyframe', value: String(!!show.dim), type: 'checkbox', help: 'As the show moves, what is off the route fades back, so the eye follows the move. A keyframe\'s own spotlight (Spotlight Selection) dims even with this off.' },
       { name: 'minimap', label: 'Mini-map', value: show.minimap ?? '', options: [{ value: '', label: 'None' }, { value: 'show', label: 'In the show\'s corner' }, { value: 'presenter', label: 'In Presenter View only' }], help: 'A small map of the whole canvas with where the show is. A click on a keyframe in it flies the show there.' },
@@ -7445,7 +7446,7 @@ function showCanvasState(): void {
 let listKey = '';
 let masterSeen: unknown = null;
 let indexSeen = -1;
-const slideListKey = (d: Deck) => `${d.slides.map((s, i) => s.id + (s.notes.trim() ? 'n' : '') + (s.hidden ? 'h' : '') + (s.section !== undefined ? `s${s.section}` : '') + (s.canvas ? `k${s.canvas.keys.map((k) => k.id).join('.')}` : '') + (s.transition?.advanceAfter !== undefined ? `t${s.transition.advanceAfter}` : '') + (d.narrated(i) ? 'v' : '')).join(',')}|${d.sections.map((x) => `${x.id}:${x.name}`).join('/')}|${d.size.w}x${d.size.h}|${d.looks}`;
+const slideListKey = (d: Deck) => `${d.slides.map((s, i) => s.id + (s.hidden ? 'h' : '') + (s.section !== undefined ? `s${s.section}` : '') + (s.canvas ? `k${s.canvas.keys.map((k) => k.id).join('.')}` : '') + (d.narrated(i) ? 'v' : '')).join(',')}|${d.sections.map((x) => `${x.id}:${x.name}`).join('/')}|${d.size.w}x${d.size.h}|${d.looks}`;
 
 /** Told of every change to a deck (the Compare pane, which follows Undo). */
 const deckWatchers: ((deck: Deck) => void)[] = [];
@@ -7921,7 +7922,7 @@ function drawGrid(ctx: CanvasRenderingContext2D, size: SlideSize, step: number, 
 
 async function newDesign(): Promise<void> {
   finishTyping();
-  const t = await pickTemplate();
+  const t = await pickTemplate(focusWork);
   if (t === 'blank') {
     const size = await pickDesignSize('New Design: Page Size');
     if (size) ws.newDesign(size);
@@ -7931,6 +7932,8 @@ async function newDesign(): Promise<void> {
     ws.newDesign(templateSize(t), (d) => fillTemplate(d, t));
     editor.fit();
   }
+  // (the first key typed is the design's: the button or menu the window was opened from may have the keyboard again)
+  if (t && ws.active.mode === 'design') focusWork();
 }
 
 async function designSize(): Promise<void> {
@@ -8274,10 +8277,11 @@ function hideSlides(): void {
 /**
  * Before another slide shows: what is typed in a ribbon or panel box (a transition's time, a comment)
  * goes onto the slide it was typed for. (Scrolling to the next slide leaves the focus in the box.) The
- * speaker notes and Outline View keep the focus: they know which slide each word is for.
+ * speaker notes and Outline View keep the focus: they know which slide each word is for. So do the
+ * Assistant's box and the search boxes, which have nothing of the slide's in them.
  */
 function leaveSlideBox(): void {
-  if (!document.activeElement?.closest('#notes-pane, #slide-outline')) leaveTypedBox();
+  if (!document.activeElement?.closest('#notes-pane, #slide-outline, .ai-bar, input[type="search"]')) leaveTypedBox();
 }
 
 function goSlide(i: number): void {
@@ -9790,6 +9794,7 @@ const findHost = {
     found: (bytes, path, query) => foundInFile(bytes, path, folderReaders, query),
     smiles: (mbs) => engineSmiles(mbs, (mols) => chem.analyze(mols)),
     contains: async (q, smiles) => (await chem.substructure(q, smiles)).results,
+    since: performance.timeOrigin,
   },
   index: {
     read: async () => { const b = await getChecked(keepStore(), INDEX_KEY); return parseIndex(b && new TextDecoder().decode(b)); },
@@ -11392,6 +11397,13 @@ async function printNow(): Promise<void> {
   });
 }
 
+/** A printed sheet's pages, each made when it is first read (only those picked are). */
+const sheetPages = (got: { count: number; page(i: number): string; cells(i: number): number; w: number; h: number }): LogicalPage[] =>
+  Array.from({ length: got.count }, (_, i) => ({ get html() { return got.page(i); }, get cells() { return got.cells(i); }, w: got.w, h: got.h }));
+
+/** The way up the outline and handouts are laid out: as chosen, when each has a sheet to itself (several to a sheet: the choice is the sheet's). */
+const printedWay = (o: PrintOptions) => (o.perSheet === 1 ? o.orientation : 'auto');
+
 /** How the pages of a tab are made for the Print screen, by its mode. */
 function printSource(tab: Tab): PrintSource | null {
   const deck = tab.deck;
@@ -11404,7 +11416,6 @@ function printSource(tab: Tab): PrintSource | null {
   };
   if (sheetActive()) {
     const page = sheetMode.page;
-    const hasArea = !!sheetMode.view.sheet?.pageSetup?.printArea?.length;
     return {
       mode: 'sheet', title: tab.name,
       sheet: {
@@ -11417,7 +11428,8 @@ function printSource(tab: Tab): PrintSource | null {
         scaling: (how) => page.scaling(how),
         customScaling: () => page.scaleWindow(),
         titles: () => page.printTitles(),
-        hasArea,
+        // (Page Setup can set or clear it while the screen is open)
+        get hasArea() { return !!sheetMode.view.sheet?.pageSetup?.printArea?.length; },
         sheets: sheetMode.view.wb?.sheets.length ?? 1,
       },
       pageSetup: () => page.pageSetupWindow(),
@@ -11425,19 +11437,18 @@ function printSource(tab: Tab): PrintSource | null {
       make: async (o) => {
         if (o.sheetWhat === 'workbook') {
           // every sheet with something on it, each as its own page setup has it
-          const wb = sheetMode.view.wb, pages: { html: string; w: number; h: number }[] = [];
+          const wb = sheetMode.view.wb, pages: LogicalPage[] = [];
           let missed = 0;
-          // (page numbers go on from sheet to sheet, as Excel prints a workbook)
-          const total = wb ? wb.sheets.reduce((n, _s, i) => n + sheetMode.printedCount(i), 0) : 0;
+          const numbers = workbookNumbers((wb?.sheets ?? []).map((s, i) => ({ count: sheetMode.printedCount(i), first: s.pageSetup?.firstPage })));
           for (let i = 0; wb && i < wb.sheets.length; i++) {
             const one = { sheet: i, selection: false, ignoreArea: false };
             const objects = await sheetMode.printedObjects(one, imagePixels, printCutProgress).finally(endPrintCutProgress);
             // (the workbook changed meanwhile: a sheet's cells are never printed with another's pictures)
             if (sheetMode.view.wb !== wb || wb.sheets[i] !== objects.sheet) return { error: 'The workbook changed while its pictures were made ready.' };
-            const got = sheetMode.printedSheet({ ...one, file: tab.name, cut: objects, numbers: { from: pages.length + 1, total } });
+            const got = sheetMode.printedSheet({ ...one, file: tab.name, cut: objects, numbers: numbers[i] });
             if (!got) continue;
             missed += objects.missed;
-            pages.push(...got.pages.map((html) => ({ html, w: got.w, h: got.h })));
+            for (const p of sheetPages(got)) pages.push(p);
           }
           return pages.length ? { pages, note: missedNote(missed) } : { error: 'There is nothing in this workbook to print.' };
         }
@@ -11447,7 +11458,7 @@ function printSource(tab: Tab): PrintSource | null {
         if (sheetMode.view.sheet !== objects.sheet) return { error: 'The sheet changed while its pictures were made ready.' };
         const got = sheetMode.printedSheet({ ...how, file: tab.name, cut: objects });
         if (!got) return { error: how.selection ? 'There are no cells selected to print.' : 'There is nothing in this sheet to print.' };
-        return { pages: got.pages.map((html) => ({ html, w: got.w, h: got.h })), note: missedNote(objects.missed) };
+        return { pages: sheetPages(got), note: missedNote(objects.missed) };
       },
     };
   }
@@ -11457,25 +11468,25 @@ function printSource(tab: Tab): PrintSource | null {
     // every change marked, whatever Review shows on screen (its Show Markup choices kept), or as
     // they'd be with every change accepted (Print Markup off)
     const reviewOf = (markup: boolean): ReviewView => (markup ? { ...docFile.review, mode: 'all' } : { mode: 'none' });
-    // (the selection's numbers are those of the markup it prints in)
-    const pick = (markup: boolean) => (docMode?.file === docFile ? docMode.selectionAsDoc(reviewOf(markup)) : null);
-    const picked = { marked: pick(true), plain: pick(false) };
+    const picked = docMode?.file === docFile ? docMode.selectionAsDoc() : null;
     return {
       mode: 'document', title: tab.name,
       hasChanges: hasChangesAnywhere(docFile.t),
       // (Page Setup is a panel beside the document, so the Print screen closes for it)
       pageSetup: () => { docMode.run('box-page'); }, pageSetupLeaves: true,
-      hasSelection: !!picked.marked,
+      hasSelection: !!picked,
       makeKey: (o) => `${o.markup}|${o.which === 'selection'}`,
       make: async (o) => {
         const review = reviewOf(o.markup);
-        const only = o.which === 'selection' ? (o.markup ? picked.marked : picked.plain) : null;
+        const only = o.which === 'selection' ? picked : null;
+        const lay = only ? docFile.layoutApart(only, review) : docFile.printLayout(review);
         let unmade = 0;
-        const pages = recordPages(only ?? docFile.t, only ? docFile.layoutApart(only, review) : docFile.printLayout(review), (c, style) => figures.record(c, style).pic, (n) => { unmade += n; });
+        const pages = recordPages(only ?? docFile.t, lay, (c, style) => figures.record(c, style).pic, (n) => { unmade += n; });
         if (!pages.length) return { error: 'There is nothing in this document to print.' };
         const missed = await cropPagesForSvg(pages, imagePixels, printCutProgress).finally(endPrintCutProgress);
         let current = 0;
-        try { current = docMode?.view.currentPage() ?? 0; } catch { /* the first page */ }
+        // (Draft, Web Layout and Outline are one long page: there, the page the cursor is on)
+        try { current = (only ? 0 : docFile.caretPage(lay)) ?? docMode?.view.currentPage() ?? 0; } catch { /* the first page */ }
         return { pages: pages.map((p) => ({ html: pageSvgOf(p), w: p.w, h: p.h })), current, note: missedNote(missed, unmade) };
       },
     };
@@ -11506,19 +11517,22 @@ function printSource(tab: Tab): PrintSource | null {
     }
     const m = deck.master;
     const measure = (t: string, k: number) => measureText(t, k, m.notesPage?.font || m.bodyFont || 'Arial');
+    // (comments and the outline are in the body font, whatever the notes are in)
+    const bodyFont = m.bodyFont || 'Arial', measureBody = (t: string, k: number) => measureText(t, k, bodyFont);
+    const handout = handoutSetup(m.handout);
     const commentsOf = (i: number) => deck.slides[i].comments ?? [];
     const chosen = deck === ws.active.deck ? [...new Set(pickedSlides())].filter((i) => i >= 0 && i < deck.slides.length).sort((a, b) => a - b) : [];
     return {
       mode: 'slides', title: tab.name,
       slides: { count: deck.slides.length, current: deck.index, hidden: deck.slides.filter((x) => x.hidden).length, comments: deck.slides.reduce((n, x) => n + (x.comments?.length ?? 0), 0), selected: chosen },
       // the settings saved with the presentation, as PowerPoint keeps them
-      fileOptions: deck.settings.print ? printOptionsOf(deck.settings.print, (m.handout ?? defaultHandout()).perPage) : undefined,
+      fileOptions: deck.settings.print ? printOptionsOf(deck.settings.print, handout.perPage) : undefined,
       keep: (o) => {
-        const print = deckPrintOf(o, (m.handout ?? defaultHandout()).perPage);
+        const print = deckPrintOf(o, handout.perPage);
         // (nothing saved, and nothing changed from PowerPoint's own: the presentation isn't marked changed for it)
         if (deck.settings.print || JSON.stringify(print) !== JSON.stringify(deckPrintOf(defaultOptions('slides'), 6))) deck.setSettings({ ...deck.settings, print }, 'Print Settings');
       },
-      makeKey: (o) => `${o.slideLayout}|${o.frame}|${o.hiddenSlides}|${o.markup}|${o.paper}|${o.which}`,
+      makeKey: (o) => `${o.slideLayout}|${o.frame}|${o.hiddenSlides}|${o.markup}|${o.paper}|${o.which}|${printedWay(o)}`,
       make: async (o, picked = []) => {
         // hidden slides only when asked for (or the current slide, printed by itself)
         const list = o.which === 'current' || o.hiddenSlides ? picked : picked.filter((i) => !deck.slides[i]?.hidden);
@@ -11531,15 +11545,15 @@ function printSource(tab: Tab): PrintSource | null {
           keyed.forEach(([i, k], j) => {
             pages.push({ html: o.frame ? got.svgs[j].replace(/<\/svg>$/, `<rect x="0.5" y="0.5" width="${W - 1}" height="${H - 1}" fill="none" stroke="#000000" stroke-width="1"/></svg>`) : got.svgs[j], w: W, h: H });
             // a slide's comments after its last keyframe
-            if (withComments && k === pagesOf(i).length - 1 && commentsOf(i).length) for (const html of commentPagesSvg({ w: W, h: H }, i + 1, commentsOf(i), measure, m.bodyFont || 'Arial')) pages.push({ html, w: W, h: H });
+            if (withComments && k === pagesOf(i).length - 1 && commentsOf(i).length) for (const html of commentPagesSvg({ w: W, h: H }, i + 1, commentsOf(i), measureBody, bodyFont)) pages.push({ html, w: W, h: H });
           });
           return { pages, note: missedNote(got.missed, got.unmade) };
         }
         // the outline and handouts are laid out on the paper chosen (the usual paper here when none is)
-        const paper = PAPERS[o.paper === 'setup' ? defaultPaper(navigator.language) : o.paper] ?? PAPERS.letter;
+        const upright = PAPERS[o.paper === 'setup' ? defaultPaper(navigator.language) : o.paper] ?? PAPERS.letter;
+        const way = printedWay(o), paper = way === 'landscape' ? { ...upright, w: upright.h, h: upright.w } : upright;
         if (o.slideLayout === 'outline') {
-          const font = m.bodyFont || 'Arial';
-          const pages = outlinePagesSvg(paper, list.map((i) => ({ no: i + 1, ...slideOutline(deck.docOf(i)) })), (t, k) => measureText(t, k, font), font);
+          const pages = outlinePagesSvg(paper, list.map((i) => ({ no: i + 1, ...printedOutline(deck.docOf(i)) })), measureBody, bodyFont);
           return { pages: pages.map((html) => ({ html, w: paper.w, h: paper.h })) };
         }
         const got = await slides(list.map((i): [number, number] => [i, 0]));
@@ -11549,12 +11563,14 @@ function printSource(tab: Tab): PrintSource | null {
           const pages: { html: string; w: number; h: number }[] = [];
           list.forEach((i, j) => {
             pages.push({ html: notesPageSvg(m, deck.size, firsts[j], deck.slides[i].notes, i + 1, measure, placeSvg), w: size.w, h: size.h });
-            if (withComments && commentsOf(i).length) for (const html of commentPagesSvg(size, i + 1, commentsOf(i), measure, m.bodyFont || 'Arial')) pages.push({ html, w: size.w, h: size.h });
+            if (withComments && commentsOf(i).length) for (const html of commentPagesSvg(size, i + 1, commentsOf(i), measureBody, bodyFont)) pages.push({ html, w: size.w, h: size.h });
           });
           return { pages, note: missedNote(got.missed, got.unmade) };
         }
-        const setup: HandoutSetup = o.slideLayout === 'master' ? { ...(m.handout ?? defaultHandout()) } : { ...(m.handout ?? defaultHandout()), perPage: Number(o.slideLayout) as HandoutSetup['perPage'] };
+        const setup: HandoutSetup = o.slideLayout === 'master' ? { ...handout } : { ...handout, perPage: Number(o.slideLayout) as HandoutSetup['perPage'] };
         setup.frame = o.frame;
+        // (the Print screen's Orientation, when set, over the Handout Master's)
+        if (way !== 'auto') setup.landscape = way === 'landscape';
         const L = handoutLayout(deck.size, setup, paper);
         const pages: { html: string; w: number; h: number }[] = [];
         for (let first = 0, page = 1; first < firsts.length; first += setup.perPage, page++) {
@@ -11574,7 +11590,7 @@ function printSource(tab: Tab): PrintSource | null {
     get pageGrid() { return !!canvasDoc.page; },
     hasSelection: !!chosen && !!recordPicture(chosen, 4),
     pageSetup: () => pageSetup(),
-    makeKey: (o) => `${o.which === 'selection'}|${o.canvasLayout}|${o.skipBlank}|${JSON.stringify(canvasDoc.page ?? null)}`,
+    makeKey: (o) => `${o.which === 'selection'}|${o.canvasLayout}|${o.skipBlank}|${o.which === 'current'}|${JSON.stringify(canvasDoc.page ?? null)}`,
     make: async (o) => {
       const only = o.which === 'selection' ? chosen : null;
       const pic = recordPicture(only ?? canvasDoc, 4);
@@ -11583,14 +11599,17 @@ function printSource(tab: Tab): PrintSource | null {
       const pg = canvasDoc.page;
       if (pg && !only && o.canvasLayout === 'pages') {
         const e = pageExtent(pg, canvasDoc.bounds());
-        const { list, note: limit } = printedPages(e, pagesInUse(pg), o.skipBlank);
-        if (!list.length) return { error: 'There is nothing on the pages to print.' };
         // the paper: the page's named paper at its true size, else the page with half-inch margins
         const sheet = pg.name ? SHEETS[pg.name] : undefined;
         const setupPaper = sheet ? (pg.w > pg.h ? { w: sheet.h, h: sheet.w } : { w: sheet.w, h: sheet.h }) : { w: pg.w + 72, h: pg.h + 72 };
         // the page in the middle of the window (Print Current Page)
         const v = renderer.visibleRect(0), at = pageKey(Math.floor((v.x1 + v.x2) / 2 / pg.w), Math.floor((v.y1 + v.y2) / 2 / pg.h));
-        const current = Math.max(0, list.findIndex(({ c, r }) => pageKey(c, r) === at));
+        const isAt = ({ c, r }: { c: number; r: number }) => pageKey(c, r) === at;
+        const { list, note: limit } = printedPages(e, pagesInUse(pg), o.skipBlank);
+        // (Print Current Page prints the page in view even when it is one Skip Blank Pages leaves out)
+        if (o.which === 'current' && !list.some(isAt)) list.splice(0, list.length, ...pagesToPrint(e, pagesInUse(pg), false).filter(isAt));
+        if (!list.length) return { error: o.which === 'current' ? 'The page in view is not one of the drawing’s pages: scroll to the page to print.' : 'There is nothing on the pages to print.' };
+        const current = Math.max(0, list.findIndex(isAt));
         return { current, ownMargins: true, pages: list.map(({ c, r }) => ({ html: itemsToSvg(items, { x1: c * pg.w, y1: r * pg.h, x2: (c + 1) * pg.w, y2: (r + 1) * pg.h }, true), w: pg.w, h: pg.h })), setupPaper, note: [limit, missedNote(missed, pic.missed)].filter(Boolean).join('; ') };
       }
       const b = pic.box;
@@ -14436,7 +14455,7 @@ function accessibilityIssues(): Issue[] {
     const titles: (string | null)[] = [];
     deck.slides.forEach((_, i) => {
       const d = deck.docOf(i);
-      out.push(...checkDrawing(d, { slide: i, slideTitle: true, behind: pageFills(deck.page(i)), ...(d === doc ? { captionBox: (c: Caption) => renderer.captionBox(c) } : i === deck.index ? { captionBox: captionBoxesOn(d) } : {}) }));
+      out.push(...checkDrawing(d, { slide: i, slideTitle: true, behind: pageFills(deck.page(i)), screens: (deck.slides[i].canvas?.keys ?? []).flatMap((_k, key) => screenFills(deck.page(i, key)) ?? []), ...(d === doc ? { captionBox: (c: Caption) => renderer.captionBox(c) } : i === deck.index ? { captionBox: captionBoxesOn(d) } : {}) }));
       const t = [...d.captions.values()].find((c) => c.ph === 'title');
       titles.push(t ? t.runs.map((r) => r.text).join('') : null);
     });
@@ -14557,7 +14576,7 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
     fix: (issue, r) => {
       finishTyping();
       // measured afresh for each step (text made bigger has a bigger box)
-      const fixCtx = () => { const m = editor.measure(); return { captionBox: (id: number) => m.captionBox(doc.captions.get(id)!), shapeBox: (id: number) => shapeBox(doc.shapes.get(id)!), atomBoxes: (id: number) => m.atomBoxes(doc.atoms.get(id)!) }; };
+      const fixCtx = () => { const m = editor.measure(); return { captionBox: (id: number) => m.captionBox(doc.captions.get(id)!), shapeBox: (id: number) => shapeBox(doc.shapes.get(id)!), atomBoxes: (id: number) => m.atomBoxes(doc.atoms.get(id)!), tableLayout: (t: NonNullable<Shape['table']>) => renderer.tableLayout(t) }; };
       let scaled = 1;
       const apply = (i: typeof issue): boolean => {
         if (i.fix === 'fit' && i.want) {
@@ -14568,7 +14587,7 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
         }
         if (i.fix === 'text') return enlargeText(doc, i, fixCtx());
         if (i.fix === 'lines') return thickenLines(doc, i, fixCtx());
-        if (i.fix === 'fonts') return useArial(doc, i.fonts ?? []);
+        if (i.fix === 'fonts') return useArial(doc, i.fonts ?? [], fixCtx());
         return false;
       };
       // checked again after each step: one fix can undo another's work by a hair

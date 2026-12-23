@@ -198,6 +198,18 @@ export class RichInput {
     this.lastAt = 0;
   }
 
+  /** Each character's look put right to what was made of the last change, as part of that change: the box's Undo, caret and the look for what is typed next stay. */
+  correctLooks(looks: RunLook[]): void {
+    if (looks.length !== this.text.length) return;
+    this.keepSelection();
+    const typing = this.typing;
+    this.looks = looks.map(cleanLook);
+    this.render();
+    if (this.el.isConnected && document.activeElement === this.el) this.place(this.sel.start, this.sel.end);
+    this.typing = typing;
+    this.last = this.snap();
+  }
+
   /** The look of each character. */
   get charLooks(): RunLook[] { return this.looks; }
 
