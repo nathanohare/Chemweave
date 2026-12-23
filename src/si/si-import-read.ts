@@ -164,7 +164,7 @@ export async function readSiFile(name: string, bytes: Uint8Array, progress: Prog
   if (suffix === '.docx' || (suffix === '.doc' && isWordPackage(bytes))) return readSiDocxSteps(name, bytes, progress);
   if (suffix === '.pdf') return readSiPdf(name, bytes, progress);
   const res = newResult(name, suffix.replace(/^\./, ''));
-  res.error = suffix === '.doc' && passwordKind(bytes) ? lockedDoc(name) : `“${name}” is not a Word (.docx) or PDF file. Older Word files (.doc) can be saved as .docx from Word (File ▸ Save As).`;
+  res.error = (suffix === '.doc' || suffix === '.dot') && passwordKind(bytes) ? lockedDoc(name) : `“${name}” is not a Word (.docx) or PDF file. Older Word files (.doc) can be saved as .docx from Word (File ▸ Save As).`;
   return res;
 }
 

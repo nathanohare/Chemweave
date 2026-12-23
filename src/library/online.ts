@@ -73,6 +73,9 @@ export function parsePmids(text: string): string[] {
   const alone = parts.map((p) => trimEndChars(p, '.:')).filter((p) => /^\d{1,9}$/.test(p));
   // (a list's own numbers, "1. 31234567 and 2. 31234568", are no ids: short, with a full stop, each before a longer number, from the first on)
   const marks = new Set(parts.flatMap((p, i) => (/^\d{1,4}[.:]$/.test(p) && /^\d{5,9}[.:]*$/.test(parts[i + 1] ?? '') ? [i] : [])));
+  // (and one at the very end, whose record was not copied: "1. 31234567 2.")
+  const last = parts.length - 1;
+  if (marks.has(0) && parts[last] === `${marks.size + 1}.`) marks.add(last);
   if (alone.length === parts.length) alone.forEach((p, i) => { if (!marks.has(0) || !marks.has(i)) add(p); });
   else for (const p of parts) { const bare = trimEndChars(p.replace(/^[([]+/, ''), ')].:'); if (/^\d{7,9}$/.test(bare)) add(bare); }
   return [...out];

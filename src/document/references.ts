@@ -177,8 +177,8 @@ export function namedAuthors(authors: string[]): { named: string[]; more: boolea
 /** Words only a group's name has, not a person's ("Example Chemical Society"). */
 const GROUP_WORD = /(?:^|\s)(?:Society|Collaboration|Consortium|Working Group|Committee|Commission|Council|Association|Institutes?|University|Agency|Department|Organi[sz]ation|Foundation|Administration|Ministry|Laborator(?:y|ies)|Company|Corporation|Academy|Federation|Union|Inc|Ltd|LLC|GmbH)\.?(?=\s|$)/;
 
-/** Whether a name reads as a group's: with a word only a group's name has, or an acronym (IUPAC). */
-export const groupLike = (name: string): boolean => GROUP_WORD.test(name) || /^[A-Z][A-Z&]+$/.test(name.trim());
+/** Whether a name reads as a group's: with a word only a group's name has, or an acronym (IUPAC, NIOSH-CDC, U.S. EPA). */
+export const groupLike = (name: string): boolean => GROUP_WORD.test(name) || /^(?:[A-Z][A-Z&]+(?:-[A-Z][A-Z&]+)*|(?:[A-Z]\.){2,}(?: [A-Z][A-Z&]+)*)$/.test(name.trim());
 
 /** A person's family name ("Fulmer" from "Fulmer, Gregory R."), or a group's whole name (one in braces, or with a word that says it is a group). */
 export function surname(author: string): string {
@@ -618,7 +618,7 @@ function closingBraces(t: string): Map<number, number> {
   return out;
 }
 
-/** mhchem's formulas in a text (\ce{SO4^2-}) as plain text, however deep their braces go: a superscript goes on through its number (or n) and its sign, but not into the element after a mass number (^13C-NMR), and a subscript is on the line. */
+/** mhchem's formulas in a text (\ce{SO4^2-}) as plain text, however deep their braces go: a superscript goes on through its number (or n), its radical's dot and its sign, but not into the element after a mass number (^13C-NMR), and a subscript is on the line. */
 function ceAsText(t: string): string {
   if (!t.includes('\\ce')) return t;
   const close = closingBraces(t);
@@ -628,11 +628,11 @@ function ceAsText(t: string): string {
     if (m.index < from || end === undefined) continue;
     out += t.slice(from, m.index);
     let at = start;
-    for (const s of t.slice(start, end).matchAll(/\^\s*(?:(\{)|(\d*[-+]|\d*[mnxyz][-+](?![A-Za-z])|[IVX]+(?![A-Za-z])|\d+))/g)) {
+    for (const s of t.slice(start, end).matchAll(/\^\s*(?:((?:\\(?:mathrm|text|textrm|mathsf|mathbf|rm)\s*)?\{)|(\\[A-Za-z]+(?:\s*[-+](?![A-Za-z]))?|\d*\.\d*[-+]|\d*[-+]|\d*[mnxyz][-+](?![A-Za-z])|[IVX]+(?![A-Za-z])|\d+))/g)) {
       const i = start + s.index, brace = i + s[0].length - 1;
       if (i < at) continue;
       const to = s[1] ? close.get(brace)! : i + s[0].length;
-      out += t.slice(at, i).replace(/_(?=[\d{])/g, '') + raisedText(s[1] ? t.slice(brace + 1, to) : s[2]);
+      out += t.slice(at, i).replace(/_(?=[\d{])/g, '') + raisedText((s[1] ? t.slice(brace + 1, to) : s[2]).replace(/^(\d*)\.(?=\d*[-+])/, '$1•'));
       at = s[1] ? to + 1 : to;
     }
     out += t.slice(at, end).replace(/_(?=[\d{])/g, '');
