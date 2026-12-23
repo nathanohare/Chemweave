@@ -74,6 +74,23 @@ describe('SI table commands and Undo', () => {
     expect((await read(o))[1][0].text).toBe(before);
   });
 
+  it('says in the table which row is which as soon as something is typed, and keeps to it', async () => {
+    const o = await open(), ids = async (): Promise<string[]> => ((await o.p.readTable(o.s, TABLE)) as { chemweave_ids?: { rows: string[] } }).chemweave_ids?.rows ?? [];
+    const { e } = await editor(o), n = (await read(o)).length;
+    const box = e.el.querySelector<HTMLElement>('td[data-r="1"][data-c="0"] .si-rich')!;
+    box.textContent = 'typed';
+    box.dispatchEvent(new Event('input'));
+    box.dispatchEvent(new Event('blur'));
+    for (let i = 0; i < 60 && !(await ids()).length; i++) await tick(20);
+    const was = Array.from({ length: n }, (_, i) => String(i));
+    expect(await ids()).toEqual(was);
+    await e.command('row-above');
+    expect([(await ids()).length, (await ids()).filter((x) => was.includes(x))]).toEqual([n + 1, was]);
+    // (a row put in and taken back)
+    await o.j.undo();
+    expect(await ids()).toEqual(was);
+  });
+
   it('keeps each command one step', async () => {
     const o = await open();
     const { e } = await editor(o);
