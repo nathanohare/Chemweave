@@ -540,18 +540,33 @@ export function moveNameRef(r: RefToken, axis: 'row' | 'col', move: (r: RefToken
   const fixed = (c: CellRef) => (axis === 'row' ? c.absRow : c.absCol);
   if (!isRelativeRef(r) || (r.kind === 'cols' && axis === 'row')) return move(r);
   if (fixed(r.a) && (!r.b || fixed(r.b))) return move(r);
+  if (!r.b) return r;
   // (one end of a block: $A$1:A1, the cells from A1 down to the one using the name)
   const size = axis === 'row' ? MAX_ROWS : MAX_COLS;
-  const end = (c: CellRef): CellRef => {
+  const end = (c: CellRef, step: 1 | -1): CellRef | null => {
     if (!fixed(c)) return c;
-    // (its row taken out: the first one left below it takes its place)
-    for (let at = c[axis]; at < size; at++) {
+    // (its row taken out: the block shrinks, to the first one left inside it)
+    for (let at = c[axis]; at >= 0 && at < size; at += step) {
       const to = move({ ...r, kind: 'cell', a: { ...c, [axis]: at }, b: undefined });
       if (!to.broken) return { ...c, [axis]: to.a[axis] };
     }
-    return c;
+    return null;
   };
-  return r.b ? { ...r, a: end(r.a), b: end(r.b) } : r;
+  const a = end(r.a, 1), b = end(r.b, -1);
+  return a && b ? { ...r, a, b } : { ...r, broken: true };
+}
+
+/**
+ * A defined name's reference after a block was cut and pasted (`move`: what becomes of an ordinary reference). A fixed one follows
+ * the block; one with a part that counts from the cell using the name does only where the block holds it for every cell: $B1
+ * when the whole of column B moved.
+ */
+export function moveNameRefWith(r: RefToken, block: { r1: number; c1: number; r2: number; c2: number }, move: (r: RefToken) => RefToken): RefToken {
+  if (!isRelativeRef(r)) return move(r);
+  const ends = r.b ? [r.a, r.b] : [r.a];
+  const cols = ends.every((c) => c.absCol), rows = r.kind !== 'cols' && ends.every((c) => c.absRow);
+  const whole = cols ? block.r1 === 0 && block.r2 >= MAX_ROWS - 1 : rows && block.c1 === 0 && block.c2 >= MAX_COLS - 1;
+  return whole ? move(r) : r;
 }
 
 /**

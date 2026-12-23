@@ -18,7 +18,7 @@ import type { DocStyle } from '../style';
 import { ACS_1996 } from '../style';
 import { Chart, mapChartRefs } from './chart';
 import { Dashboard, mapDashboardRefs, renameTableInDashboard } from './dashboard';
-import { type RefToken, Node, parseFormula, shiftFormula, shiftTree, adjustFormula, adjustRef, isRelativeRef, mapRefs, moveNameRef, nameRefAt, nameTreeAt, refText, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, tokenize, type Token } from './formula';
+import { type RefToken, Node, parseFormula, shiftFormula, shiftTree, adjustFormula, adjustRef, mapRefs, moveNameRef, moveNameRefWith, nameRefAt, nameTreeAt, refText, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, tokenize, type Token } from './formula';
 import { SeveralSheets, evaluate, evaluateArg, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
 import { Arg, isBlock, isMulti, rowsOf } from './args';
 import { BlockCache } from './block-cache';
@@ -2277,7 +2277,7 @@ export class Sheet {
     this.wb.rewriteAllFormulas(follow, {
       colDefs: () => true, rules: true,
       // (what a name counts from the cell using it stays as far from that cell)
-      relativeName: (f, home) => mapRefs(f, (r) => (isRelativeRef(r) ? r : formulaRefs(follow('=' + refText(r), home))[0] ?? r)),
+      relativeName: (f, home) => mapRefs(f, (r) => moveNameRefWith(r, from, (x) => formulaRefs(follow('=' + refText(x), home))[0] ?? x)),
     });
     this.wb.moveTemplates(mv, this, whole ? { sheet: dest, onto: { r1: from.r1 + dr, c1: from.c1 + dc, r2: from.r2 + dr, c2: from.c2 + dc } } : null);
     if (whole) this.moveMerges(from, dest, dr, dc);
@@ -4045,16 +4045,40 @@ export class Workbook {
     return refs;
   }
 
+  /** The names (in lower case) that stand for other cells in each formula, themselves or through a name they use, and the list they were found in. */
+  private relative: { names: DefinedName[]; set: ReadonlySet<string> | null } | null = null;
+  private relativeNames(): ReadonlySet<string> | null {
+    if (this.relative?.names === this.names) return this.relative.set;
+    let set: Set<string> | null = null;
+    if (this.names.some(isRelativeName)) {
+      const users = new Map<string, string[]>(), todo: string[] = [];
+      for (const n of this.names) {
+        const low = n.name.toLowerCase();
+        if (isRelativeName(n)) todo.push(low);
+        for (const u of this.partsOf(n).used) { const l = users.get(u); if (l) l.push(low); else users.set(u, [low]); }
+      }
+      set = new Set();
+      while (todo.length) {
+        const low = todo.pop()!;
+        if (set.has(low)) continue;
+        set.add(low);
+        for (const user of users.get(low) ?? []) if (!set.has(user)) todo.push(user);
+      }
+    }
+    this.relative = { names: this.names, set };
+    return set;
+  }
+
   /** The references of a formula in a cell, those of the names it uses as that cell reads them. */
   private refsAt(text: string, home: Sheet, row: number, col: number): RefToken[] {
-    if (!this.names.some(isRelativeName)) return this.refsIn(text, home);
+    const names = this.relativeNames();
+    if (!names || !usesName(text, names)) return this.refsIn(text, home);
     const used: DefinedName[] = [], seen = new Set<DefinedName>();
     const add = (words: Iterable<string>) => {
       for (const w of words) { const n = this.nameFor(w, home); if (n && !seen.has(n)) { seen.add(n); used.push(n); } }
     };
     add(namesUsed(text));
     for (let i = 0; i < used.length; i++) add(this.partsOf(used[i]).used);
-    if (!used.some(isRelativeName)) return this.refsIn(text, home);
     const out = formulaRefs(text);
     const sums = (tree: Node | CellError) => { if (!isError(tree)) out.push(...sumRangesIn(tree, (name) => this.nameReference(name, home, { row, col }))); };
     if (SUMS_IF.test(text)) sums(this.parse(text));

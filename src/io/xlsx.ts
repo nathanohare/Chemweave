@@ -1146,7 +1146,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   const themeLinks = book.kept?.theme ? book.kept.theme.look === JSON.stringify(book.theme) : !book.theme;
   const styles = new Styles(book.theme, book.normalStyle, book.excelStyles, themeLinks);
   const strings = new Strings(themeOf(book.theme).minor, themeLinks);
-  const model: Model = { app: 'Chem Illustrator', version: 1, drawingStyle: book.drawingStyle, sheets: [], autoChem: book.autoChem, ...(book.customViews.length ? { customViews: book.customViews } : {}), ...(book.queries.length ? { queries: book.queries } : {}), ...(book.names.some(isRelativeName) ? { relativeNames: true } : {}) };
+  const model: Model = { app: 'Chem Illustrator', version: 1, drawingStyle: book.drawingStyle, sheets: [], autoChem: book.autoChem, ...(book.customViews.length ? { customViews: book.customViews } : {}), ...(book.queries.length ? { queries: book.queries } : {}), relativeNames: true };
   const sheetEntries: string[] = [];
   const filterNames: string[] = [];
   const printTitleNames: string[] = [];

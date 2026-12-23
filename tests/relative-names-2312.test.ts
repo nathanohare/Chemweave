@@ -8,6 +8,8 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { Workbook, type Sheet } from '../src/sheet/workbook';
 import { isError } from '../src/sheet/values';
 import { listItems, newValidation } from '../src/sheet/validation';
+import { MAX_ROWS } from '../src/sheet/refs';
+import { sourceRange } from '../src/sheet/pivot-sheet';
 import { readXlsx, writeXlsx } from '../src/io/xlsx';
 import { rig, stubBrowser, settleFrames } from './review-batch12-harness';
 
@@ -77,6 +79,12 @@ describe('Names with relative references ▸ when cells move', () => {
     wb.edit('t', () => wb.sheet.deleteRows(1, 3));
     expect(formulas(wb)).toEqual({ Row: '=Sheet1!$A3', Col: '=Sheet1!#REF!', Both: '=Sheet1!#REF!', SoFar: '=Sheet1!$A$2:$A3' });
     wb.undo();
+    // (a block's fixed last row taken out: the block ends above it, and the next row isn't added)
+    wb.edit('t', () => { wb.setNames([{ name: 'Down', formula: '=Sheet1!$A1:$A$5' }]); wb.sheet.setInput(0, 4, '=SUM(Down)'); });
+    wb.edit('t', () => wb.sheet.deleteRows(4, 1));
+    expect([formulas(wb).Down, shows(wb.sheet, 0, 4)]).toEqual(['=Sheet1!$A1:$A$4', 10]);
+    wb.undo();
+    wb.undo();
     wb.edit('t', () => wb.sheet.insertCols(0, 1));
     expect(formulas(wb)).toEqual({ Row: '=Sheet1!$B3', Col: '=Sheet1!C$3', Both: '=Sheet1!$D$3', SoFar: '=Sheet1!$B$3:$B3' });
   });
@@ -85,12 +93,31 @@ describe('Names with relative references ▸ when cells move', () => {
     const wb = book({ Row: '=Sheet1!$A3', Both: '=Sheet1!$A$3' });
     wb.edit('t', () => wb.sheet.move({ r1: 2, c1: 0, r2: 2, c2: 0 }, { row: 8, col: 4 }));
     expect(formulas(wb)).toEqual({ Row: '=Sheet1!$A3', Both: '=Sheet1!$E$9' });
+    // (a whole column takes along the names that mean it in every row)
+    wb.undo();
+    wb.edit('t', () => wb.sheet.move({ r1: 0, c1: 0, r2: MAX_ROWS - 1, c2: 0 }, { row: 0, col: 6 }));
+    expect(formulas(wb)).toEqual({ Row: '=Sheet1!$G3', Both: '=Sheet1!$G$3' });
+  });
+
+  it('a PivotTable refuses one as its source and says why; a fixed one is read as before', () => {
+    const wb = book({ Runs: '=Sheet1!A1:B4', Fixed: '=Sheet1!$A$1:$B$4' });
+    expect(sourceRange(wb, 'Runs', wb.sheet)).toBe('The name Runs has references without $, so it isn\'t one block of cells. Add the $ in Name Manager.');
+    expect(sourceRange(wb, 'Fixed', wb.sheet)).toMatchObject({ range: { r1: 0, c1: 0, r2: 3, c2: 1 } });
+  });
+
+  it('a running total by name reads its column once, not once for each row', () => {
+    const wb = book({ SoFar: '=Sheet1!$A$1:$A1' });
+    wb.edit('t', () => { for (let r = 0; r < 300; r++) { wb.sheet.setInput(r, 0, '1'); wb.sheet.setInput(r, 2, '=SUM(SoFar)'); } });
+    const read = vi.spyOn(wb as never as { formulaValue(): unknown }, 'formulaValue');
+    wb.edit('t', () => wb.sheet.setInput(0, 0, '2'));
+    expect(shows(wb.sheet, 299, 2)).toBe(301);
+    expect(read.mock.calls.length).toBeLessThan(3000);
   });
 
   it('Solver\'s own names follow their cells whether or not they were typed with $', () => {
-    const wb = book({ solver_adj: '=Sheet1!A3:A4' });
+    const wb = book({ solver_adj: '=Sheet1!A3:A4', solver_rate: '=Sheet1!A3' });
     wb.edit('t', () => wb.sheet.insertRows(0, 1));
-    expect(formulas(wb)).toEqual({ solver_adj: '=Sheet1!A4:A5' });
+    expect(formulas(wb)).toEqual({ solver_adj: '=Sheet1!A4:A5', solver_rate: '=Sheet1!A3' });
   });
 });
 

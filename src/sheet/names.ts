@@ -47,7 +47,7 @@ const RELATIVE = new WeakMap<DefinedName, boolean>();
 /** Does a name stand for other cells in each formula using it (=Sheet1!A1, not =Sheet1!$A$1)? Solver's own names never do: they keep what was typed in its window. */
 export function isRelativeName(n: DefinedName): boolean {
   let is = RELATIVE.get(n);
-  if (is === undefined) RELATIVE.set(n, (is = !/^solver_/i.test(n.name) && formulaRefs(n.formula).some(isRelativeRef)));
+  if (is === undefined) RELATIVE.set(n, (is = !/^solver_(adj|opt|lhs\d+|rhs\d+)$/i.test(n.name) && formulaRefs(n.formula).some(isRelativeRef)));
   return is;
 }
 
