@@ -24,7 +24,7 @@ const R = {
   LABELSST: 0x00fd, LABEL: 0x0204, RSTRING: 0x00d6, NUMBER: 0x0203, RK: 0x027e, MULRK: 0x00bd, BOOLERR: 0x0205,
   BLANK: 0x0201, MULBLANK: 0x00be,
   FORMULA: 0x0006, STRING: 0x0207, SHRFMLA: 0x04bc, ARRAY: 0x0221, MERGECELLS: 0x00e5, COLINFO: 0x007d, ROW: 0x0208,
-  NOTE: 0x001c, FILTERMODE: 0x009b,
+  NOTE: 0x001c, FILTERMODE: 0x009b, AUTOFILTERINFO: 0x009d,
 } as const;
 
 /**
@@ -492,7 +492,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   let blanksLeft = 0;
   /** Comments, which aren't read, and the sheets whose filter (not read either) hides rows. */
   let comments = 0;
-  const filteredSheets: string[] = [];
+  const filteredSheets: string[] = [], filterOnly: string[] = [];
   let formulaRoom = MAX_FORMULA_TEXT + FORMULA_TEXT_PER_BYTE * stream.length, longLeft = 0, longCells = 0;
   /** A formula's text, while there is room for it. */
   const formulaOf = (d: Uint8Array, at: number, end: number, r: number, c: number, breaks: number[]): string => {
@@ -649,8 +649,8 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
             break;
           }
           // (in Excel 5 and 95 a long comment goes on in records of no cell)
-          case R.NOTE: if (d.length >= 4 && r !== 0xffff) comments++; break;
-          case R.FILTERMODE: filtering = true; break;
+          case R.NOTE: if (d.length >= 4 && (biff8 || r !== 0xffff)) comments++; break;
+          case R.FILTERMODE: case R.AUTOFILTERINFO: filtering = true; break;
           case R.ROW: {
             // (Excel 5 and 95 have the same flags there; a hidden row keeps the height it has once shown again)
             const h = u16(d, 6) & 0x7fff, flags = d.length >= 14 ? u16(d, 12) : 0;
@@ -682,7 +682,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         put(p.r, p.c, p.xf, input ?? p.cached);
       }
       if (merges.length) s.setMerges(merges);
-      if (filtering && s.hiddenRows.size) filteredSheets.push(`"${names[si]}"`);
+      if (filtering) (s.hiddenRows.size ? filteredSheets : filterOnly).push(`"${names[si]}"`);
       if (sh.hidden) warnings.push(`The sheet "${names[si]}" was hidden; it shows here.`);
     });
     longCells = longLeft;
@@ -709,6 +709,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   if (sheetsCut) warnings.push(`This workbook is damaged: several sheets share the same part of the file. ${sheetsCut} of them ${sheetsCut > 1 ? 'are' : 'is'} empty or cut short here.`);
   if (comments) warnings.push(`${comments.toLocaleString('en-US')} comment${comments > 1 ? 's were' : ' was'} left out.`);
   if (filteredSheets.length) warnings.push(`Rows hidden by a filter on ${filteredSheets.join(', ')} stay hidden, but the filter was left out: show them with Show Hidden Rows.`);
+  if (filterOnly.length) warnings.push(`The filter on ${filterOnly.join(', ')} was left out.`);
   if (otherSheets) warnings.push(`${otherSheets} chart or macro sheet${otherSheets > 1 ? 's were' : ' was'} left out.`);
   warnings.push('Old .xls files open here but save as .xlsx (charts, pictures and macros in the .xls are not kept).');
   return { book, warnings };

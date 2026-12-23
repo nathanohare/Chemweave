@@ -3146,9 +3146,17 @@ export class SheetView {
       if (dr < 0) r = m.r1;
       if (dc < 0) c = m.c1;
     }
-    do { r += dr; c += dc; } while ((dr && rowShut(s, r)) || (dc && colShut(s, c)));
+    const shut = () => (dr ? rowShut(s, r) : colShut(s, c)), off = () => r < 0 || c < 0 || r >= MAX_ROWS || c >= MAX_COLS;
+    const ur = Math.sign(dr), uc = Math.sign(dc);
+    r += dr; c += dc;
+    while (!off() && shut()) { r += ur; c += uc; }
+    // (a page on, with only hidden rows past it: the last one shown before those)
+    if (off() && Math.abs(dr + dc) > 1) {
+      r = Math.min(MAX_ROWS - 1, Math.max(0, from.r + dr)); c = Math.min(MAX_COLS - 1, Math.max(0, from.c + dc));
+      while (shut() && (r !== from.r || c !== from.c)) { r -= ur; c -= uc; }
+    }
     // nothing but hidden rows (columns) that way, or the sheet's edge: stay, rather than land on a hidden one
-    if (r < 0 || c < 0 || r >= MAX_ROWS || c >= MAX_COLS) return { r: from.r, c: from.c };
+    if (off()) return { r: from.r, c: from.c };
     return { r, c };
   }
 

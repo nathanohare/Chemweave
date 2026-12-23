@@ -2959,7 +2959,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       let colBudget = 4 * MAX_COLS;
       for (const col of kids(kid(ws, 'cols'), 'col')) {
         // (columns count from 1: a damaged range that begins before that begins at the first)
-        const from = Number(col.getAttribute('min')), min = Math.max(1, from) - 1, max = Math.min(Number(col.getAttribute('max')) - 1, MAX_COLS - 1);
+        const min = Math.max(1, Math.trunc(Number(col.getAttribute('min')))) - 1, max = Math.min(Math.trunc(Number(col.getAttribute('max'))) - 1, MAX_COLS - 1);
         const w = col.getAttribute('width');
         const hidden = isOn(col.getAttribute('hidden'));
         const st = col.getAttribute('style') ? xfs[Number(col.getAttribute('style'))] : undefined;
@@ -3927,7 +3927,7 @@ function addedToStandIn(ms: ModelSheet, charts: Chart[], names: Map<Chart, strin
   const kept: Chart[] = Array.isArray(ms.tileCharts) ? ms.tileCharts.slice(0, tiles.length) : [];
   // each tile's chart by its frame's name, with the stand-in chart it was given (null: not known)
   const left = new Map<string, Chart | null>(tiles.map((t) => [`Chart ${t.id}`, standInChart(kept.find((k) => k?.id === t.id), t, refNow)]));
-  const same = (k: Chart, c: Chart) => sameChartData(k, c, excelFitKind) && k.series.every((x, i) => errorsKey(x.errors) === errorsKey(c.series[i].errors));
+  const same = (k: Chart, c: Chart) => sameChartData(k, c, excelFitKind, !ms.boxLevels?.includes(k.id)) && k.series.every((x, i) => errorsKey(x.errors) === errorsKey(c.series[i].errors));
   const ours = new Set<Chart>();
   for (const c of charts) {
     const name = names.get(c) ?? '', k = left.get(name);
@@ -4040,10 +4040,11 @@ function structureAnchors(dr: Document): { anchor: Element; name: string; embed:
 /** The cell each structure's picture (named "Structure A2" by the cell it was saved over) is over now. */
 export function structurePictures(dr: Document, colPx: (c: number) => number, rowPx: (r: number) => number, over?: Map<number, OverCell>): Map<string, { r: number; c: number }> {
   const out = new Map<string, { r: number; c: number }>();
+  const cells = cellFinder(colPx, rowPx);
   for (const { anchor, name, embed } of structureAnchors(dr)) {
     // (a picture Excel gave a fixed place, an absoluteAnchor, is over the cell at that place)
     const from = kid(anchor, 'from');
-    const a = from ? anchorPos(from) : anchor.localName === 'absoluteAnchor' ? anchorPlace(anchor, colPx, rowPx)?.from : undefined;
+    const a = from ? anchorPos(from) : anchor.localName === 'absoluteAnchor' ? anchorPlace(anchor, colPx, rowPx, cells)?.from : undefined;
     if (!a) continue;
     out.set(name, { r: a.row, c: a.col });
     const k = keyOf(a.row, a.col);

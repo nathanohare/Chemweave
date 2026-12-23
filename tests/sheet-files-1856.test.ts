@@ -43,6 +43,15 @@ describe('Spreadsheet windows', () => {
     mode.view.select(R(0, 0), { r: 0, c: 0 });
     expect(await mode.copySmiles()).toBe('C');
   });
+  it('Copy as SMILES copies the structure asked for when a row is inserted above it meanwhile', async () => {
+    const { mode, wb, priv } = rig();
+    wb.edit('Draw', () => { wb.sheet.setStructure(0, 0, drawing('C').contents); wb.sheet.setStructure(1, 0, drawing('N').contents); });
+    let ready = false;
+    vi.spyOn(priv.chem, 'structure').mockImplementation((st: unknown) => (ready ? { smiles: (st as { contents: { atoms: { element: string }[] } }).contents.atoms[0].element } : new CellError('#BUSY!', '')));
+    vi.spyOn(priv.chem, 'settled').mockImplementation(async () => { ready = true; wb.edit('Insert', () => wb.sheet.insertRows(0, 1)); });
+    mode.view.select(R(1, 0), { r: 1, c: 0 });
+    expect(await mode.copySmiles()).toBe('N');
+  });
   it('a right-click on a row or column header leaves the window where it is', () => {
     const { mode, wb } = rig();
     const v = mode.view as unknown as { scroller: HTMLElement; hit(x: number, y: number): unknown; onContext(e: MouseEvent): void; firstVisibleRow(): number; firstVisibleCol(): number; reveal?: unknown };
@@ -69,6 +78,21 @@ describe('Spreadsheet windows', () => {
     mode.view.move(0, -1);
     expect(mode.view.sel.active).toEqual({ r: 0, c: 1 });
   });
+  it('a page on stops at the last row shown when the rest are hidden, and goes past a hidden block', () => {
+    const { mode, wb } = rig();
+    wb.edit('Hide', () => { for (let r = 20; r < 2000; r++) wb.sheet.setRowHidden(r, true); });
+    mode.view.selectCell(5, 0);
+    mode.view.move(100, 0);
+    expect(mode.view.sel.active).toEqual({ r: 2000, c: 0 });
+    mode.view.move(-100, 0);
+    expect(mode.view.sel.active).toEqual({ r: 19, c: 0 });
+    vi.spyOn(wb.sheet.hiddenRows, 'has').mockImplementation((r) => r >= 20);
+    mode.view.move(-14, 0);
+    mode.view.move(100, 0);
+    expect(mode.view.sel.active).toEqual({ r: 19, c: 0 });
+    mode.view.move(100, 0);
+    expect(mode.view.sel.active).toEqual({ r: 19, c: 0 });
+  });
 
   /** A window's host for a workbook of one column of numbers. */
   function setup(range = R(0, 0, 3, 0)) {
@@ -85,7 +109,7 @@ describe('Spreadsheet windows', () => {
     const small = [...d.querySelectorAll('label')].find((l) => l.textContent!.includes('Kth Smallest'))!.querySelector('input')!;
     small.checked = true;
     const ks = [...d.querySelectorAll<HTMLInputElement>('input')].filter((i) => i.type !== 'checkbox' && i.type !== 'radio').pop()!;
-    for (const [value, sheets] of [['', 1], ['0', 1], ['2', 2]] as const) {
+    for (const [value, sheets] of [['', 1], ['0', 1], ['1.5', 1], ['2', 2]] as const) {
       ks.value = value;
       d.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
       await new Promise((r) => setTimeout(r));
@@ -172,6 +196,12 @@ describe('Spreadsheet .xls files', () => {
     expect(got).toContain('2 comments were left out.');
     expect(got).toContain('Rows hidden by a filter on "Data" stay hidden');
     expect(readXls(xls(ROW(1, 300, 0x20))).warnings.join(' ')).not.toMatch(/comment|filter/);
+    // filter arrows that hide nothing, and a comment on the last row
+    const last = readXls(xls([...note(0xffff), ...rec(0x009d, u16(1))])).warnings.join(' ');
+    expect(last).toContain('1 comment was left out.');
+    expect(last).toContain('The filter on "Data" was left out.');
+    // (in Excel 5 a long comment goes on in records of row 65535)
+    expect(readXls(xls([...note(0), ...note(0xffff)], 0x0500)).warnings.join(' ')).toContain('1 comment was left out.');
   });
 });
 
@@ -226,6 +256,8 @@ describe('Spreadsheet .xlsx files', () => {
     const s = (await reopen(f)).book.sheet;
     expect([...s.hiddenCols.keys()]).toEqual([0, 1]);
     expect([...s.colWidths.keys()].every((c) => c >= 0)).toBe(true);
+    edit(f, S1, (t) => t.replace('min="0" max="2"', 'min="1.5" max="3.5"'));
+    expect([...(await reopen(f)).book.sheet.hiddenCols.keys()]).toEqual([0, 1, 2]);
   });
   it('rules left out of the file go back to their places when the cells of one of them are gone', async () => {
     const wb = new Workbook(['Data']);
@@ -273,6 +305,11 @@ describe('Spreadsheet .xlsx files', () => {
     expect(at(-50, -50)).toEqual({ r: 0, c: 0 });
     expect(at(0, 30000 * 20 + 1)).toEqual({ r: 30000, c: 0 });
     expect(at(20000 * 64, 0)).toEqual({ r: 0, c: MAX_COLS - 1 });
+    // (the sheet's rows are measured once for all of a drawing's pictures, not once for each)
+    let asked = 0;
+    const many = '<xdr:absoluteAnchor><xdr:pos x="0" y="99999999999999"/><xdr:ext cx="95250" cy="95250"/><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="2" name="Structure B2"/></xdr:nvPicPr></xdr:pic></xdr:absoluteAnchor>'.repeat(20);
+    structurePictures(new DOMParser().parseFromString(`<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing">${many}</xdr:wsDr>`, 'application/xml'), () => 64, () => { asked++; return 20; });
+    expect(asked).toBeLessThan(2 * MAX_ROWS);
   });
   it('pictures in cells whose parts are named in another case are kept when another one goes', () => {
     const RD = 'http://schemas.microsoft.com/office/spreadsheetml/2017/richdata', REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', TYPE = 'http://schemas.microsoft.com/office/2017/06/relationships';
@@ -292,5 +329,7 @@ describe('Spreadsheet .xlsx files', () => {
     const out = pruneRichValues(rich, new Set([2]))!;
     expect(out.rich.trees[2].parts.map((p) => p.path)).toEqual([rel, media(2)]);
     expect(out.rich.trees[2].rels.map((r) => r.id)).toEqual(['rId2']);
+    for (const r of rich.trees[2].rels) r.from = rel.replace('xl/', 'XL/');
+    expect(pruneRichValues(rich, new Set([2]))!.rich.trees[2].rels.map((r) => r.id)).toEqual(['rId2']);
   });
 });

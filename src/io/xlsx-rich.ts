@@ -265,7 +265,7 @@ export function pruneRichValues(rich: RichValues, used: Set<number>): { rich: Ri
       return p;
     });
     // a picture whose place is gone leaves with its relationship
-    const rels = tree.rels.filter((r) => !(tree === relTree && relDoc && r.from === tree.path && r.id && !keptIds.has(r.id)));
+    const rels = tree.rels.filter((r) => !(tree === relTree && relDoc && partKey(r.from) === partKey(tree.path) && r.id && !keptIds.has(r.id)));
     // (a part's name is the same in any case, as the parts were found)
     const reach = new Set<string>([partKey(tree.path)]);
     for (let grew = true; grew;) {
