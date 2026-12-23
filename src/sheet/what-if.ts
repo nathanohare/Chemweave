@@ -92,6 +92,9 @@ function seekTolerance(target: number, scale: number, most: number, part: number
   return Math.max(size > 0 ? Math.min(most, size * part) : most, Math.abs(target) * 1e-15);
 }
 
+/** Where Goal Seek tries next between the two ends of a bracket, one after another, while the formula gives no number there. */
+const BRACKET_TRIES = [0.25, 0.75, 0.125, 0.875, 0.375, 0.625, 0.0625, 0.9375, 0.01, 0.99];
+
 /**
  * Find x where f(x) = target, starting from x0, as Goal Seek does: steps along the slope (a
  * secant), and when a sign change brackets the answer, a safe mix of secant and bisection within
@@ -114,6 +117,8 @@ export function goalSeek(f: (x: number) => number, target: number, x0: number, m
   if (steps === 1) { gb = g(b); steps++; }
   better(b, gb + target);
   let lo: number | null = null, hi: number | null = null, glo = 0;
+  // (tries in a row inside a bracket where the formula gave no number)
+  let failed = 0;
   const bracket = (x1: number, g1: number, x2: number, g2: number) => {
     if (Number.isFinite(g1) && Number.isFinite(g2) && Math.sign(g1) !== Math.sign(g2)) { lo = x1; glo = g1; hi = x2; }
   };
@@ -125,7 +130,8 @@ export function goalSeek(f: (x: number) => number, target: number, x0: number, m
       // inside a bracket: the secant step if it lands inside, else halve it
       const s = Number.isFinite(ga) && gb !== ga ? b - (gb * (b - a)) / (gb - ga) : NaN;
       const L = Math.min(lo, hi), H = Math.max(lo, hi);
-      next = s > L && s < H ? s : (lo + hi) / 2;
+      // (where the last try gave no number, another place between the two ends: neither end is given up for it)
+      next = failed ? lo + (hi - lo) * BRACKET_TRIES[failed - 1] : s > L && s < H ? s : (lo + hi) / 2;
     } else if (Number.isFinite(ga) && Number.isFinite(gb) && gb !== ga) {
       next = b - (gb * (b - a)) / (gb - ga);
       // don't leap too far at once
@@ -140,7 +146,9 @@ export function goalSeek(f: (x: number) => number, target: number, x0: number, m
     steps++;
     better(next, gn + target);
     if (lo !== null && hi !== null) {
-      if (Number.isFinite(gn) && Math.sign(gn) === Math.sign(glo)) { lo = next; glo = gn; } else hi = next;
+      if (Number.isFinite(gn)) { failed = 0; if (Math.sign(gn) === Math.sign(glo)) { lo = next; glo = gn; } else hi = next; }
+      // (no number anywhere tried: the gap reaches far, and the answer is nearer the other end)
+      else if (++failed > BRACKET_TRIES.length) { hi = lo + (hi - lo) * BRACKET_TRIES[0]; failed = 0; }
     } else bracket(b, gb, next, gn);
     a = b; ga = gb; b = next; gb = gn;
     if (lo !== null && hi !== null && Math.abs(hi - lo) <= 1e-15 * Math.max(1, Math.abs(hi))) break;

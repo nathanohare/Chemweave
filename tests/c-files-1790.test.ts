@@ -65,8 +65,8 @@ describe('labels in a CDXML file', () => {
     expect([...back.atoms.values()].map((a) => a.label)).toEqual([null, null, null]);
   });
 
-  // (superoxide and ozonide: IUPAC Red Book 2005, table IX, O2 with charge 1−, dioxide(1−), and O3 with charge 1−, trioxide(1−))
-  it.each([['O2-', 8, 2, '[O][O-]'], ['O3-', 8, 3, '[O]O[O-]'], ['N2-', 7, 2, '[N]=[N-]']] as const)('typed %s (element %i) is written as its %i atoms, one with the charge', (label, z, n, want) => {
+  // (superoxide, typed with its 2 lowered as O2- is oxide (the maintainer, 2026-12-23), and ozonide: IUPAC Red Book 2005, table IX, O2 with charge 1−, dioxide(1−), and O3 with charge 1−, trioxide(1−))
+  it.each([['O₂-', 8, 2, '[O][O-]'], ['O3-', 8, 3, '[O]O[O-]'], ['N2-', 7, 2, '[N]=[N-]']] as const)('typed %s (element %i) is written as its %i atoms, one with the charge', (label, z, n, want) => {
     const xml = writeCdxml(chain([[z, { label }]]));
     const inner = [...xml.matchAll(/<n [^>]*>/g)].map((m) => m[0]).filter((t) => t.includes(` Element="${z}"`));
     expect(inner.length).toBe(n);

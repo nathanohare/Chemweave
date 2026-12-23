@@ -5,6 +5,7 @@
 // file showing, or an SD file; find one by number, name, formula or tag, or by a drawn
 // substructure; insert it into the drawing, slide, document or cell showing, as it was drawn.
 
+import { repeatCount } from '../chem/polymer';
 import { withInfo } from './info-tip';
 import { formulaHtml } from './analysis-panel';
 import { formulaCharacters } from '../chem/formula';
@@ -44,6 +45,10 @@ const button = (label: string, title: string, on: () => void, primary = false): 
 export interface StructureIn {
   molfile: string;
   smiles: string;
+  /** A polymer's repeat unit, *CC*: `smiles` is then its CXSMILES, and it has no formula or weight. */
+  unit?: string;
+  /** That unit and the end groups, each on its own, for a search. */
+  parts?: string;
   formula: string;
   mw: number;
   drawing?: Contents;
@@ -103,7 +108,7 @@ export function compareLabels(a: string, b: string): number {
 /** A compound new to the library, from a structure. */
 export function newCompound(s: StructureIn, taken: Iterable<string>, now = Date.now()): LibCompound {
   return {
-    id: newId('c', taken), label: s.label ?? '', name: s.name ?? '', synonyms: [], smiles: s.smiles, molfile: s.molfile,
+    id: newId('c', taken), label: s.label ?? '', name: s.name ?? '', synonyms: [], smiles: s.smiles, molfile: s.molfile, ...(s.unit ? { unit: s.unit, parts: s.parts } : {}),
     ...(s.drawing ? { drawing: s.drawing } : {}),
     formula: s.formula, mw: s.mw, cas: s.cas ?? '', notes: '', tags: [], collections: [], files: [], added: now, modified: now,
   };
@@ -145,6 +150,14 @@ export function addStructures(lib: LibraryData, list: StructureIn[], from: strin
   }
   return { lib: added.length || filled ? { ...lib, compounds } : lib, added, known, addedFrom };
 }
+
+/** The compounds an earlier version kept as one unit of a polymer (CH3–[CH2CH2]n–CH3 as butane): those drawn with brackets that aren't labeled with a count, or imported from a file with a repeat unit (holdsRepeatUnit), and not marked as polymers. */
+export function polymersToMark(lib: LibraryData): LibCompound[] {
+  return lib.compounds.filter((c) => !c.unit && (holdsRepeatUnit(c.molfile) || c.drawing?.shapes?.some((s) => s.kind === 'bracket' && !!s.repeat && repeatCount(s.repeat) === null)));
+}
+
+/** Whether a molfile has a repeat unit (an SRU S-group), which an earlier version may have left out of the drawing it kept. */
+export const holdsRepeatUnit = (molfile: string): boolean => /^M {2}(?:STY[ \dA-Z]{0,80}|V30 \d{1,6} )SRU\b/m.test(molfile);
 
 /** One SD file record for a compound: its structure, with its number, names and notes as data items. */
 export function compoundSdf(c: LibCompound): string {
@@ -426,7 +439,7 @@ export class CompoundLibraryWindow {
     const live2 = new Set(data.compounds.map((c) => c.id));
     for (const id of this.rowCache.keys()) if (!live2.has(id)) this.rowCache.delete(id);
     const rows = list.map((c) => {
-      const sig = [c.id, c.modified, c.label, c.name, c.synonyms[0] ?? '', c.tags.join(','), c.formula, c.mw, c.files.map((f) => `${f.path}|${f.label ?? ''}`).join(';'), c.notes, c.spectra?.length ?? 0, c.smiles].join('\u0001');
+      const sig = [c.id, c.modified, c.label, c.name, c.synonyms[0] ?? '', c.tags.join(','), c.formula, c.mw, c.files.map((f) => `${f.path}|${f.label ?? ''}`).join(';'), c.notes, c.spectra?.length ?? 0, c.smiles, c.unit ?? ''].join('\u0001');
       const had = this.rowCache.get(c.id);
       if (had?.sig === sig) {
         const pic = had.tr.firstElementChild as HTMLElement;
@@ -441,11 +454,11 @@ export class CompoundLibraryWindow {
         pic,
         el('td', { textContent: c.label }),
         el('td', { textContent: [c.name || c.synonyms[0] || '', c.tags.length ? `#${c.tags.join(' #')}` : ''].filter(Boolean).join('  ') }),
-        el('td', { innerHTML: formulaHtml(c.formula) }),
+        c.unit ? el('td', { className: 'muted', textContent: 'Polymer' }) : el('td', { innerHTML: formulaHtml(c.formula) }),
         el('td', { textContent: c.mw ? c.mw.toFixed(2) : '' }),
         el('td', { textContent: files }));
       tr.dataset.id = c.id;
-      tr.title = [compoundTitle(c), c.smiles, c.notes, c.spectra?.length ? `${c.spectra.length} NMR spectr${c.spectra.length === 1 ? 'um' : 'a'} saved` : '', ...c.files.slice(0, 8).map((f) => `• ${fileOf(f.path)}${f.label ? ` (as ${f.label})` : ''}`)].filter(Boolean).join('\n');
+      tr.title = [compoundTitle(c), c.unit ? `Polymer: repeat unit ${c.unit}` : '', c.smiles, c.notes, c.spectra?.length ? `${c.spectra.length} NMR spectr${c.spectra.length === 1 ? 'um' : 'a'} saved` : '', ...c.files.slice(0, 8).map((f) => `• ${fileOf(f.path)}${f.label ? ` (as ${f.label})` : ''}`)].filter(Boolean).join('\n');
       if (this.selected.has(c.id)) tr.classList.add('picked');
       this.rowCache.set(c.id, { sig, tr });
       return tr;
@@ -549,7 +562,10 @@ export class CompoundLibraryWindow {
     if (typeof got === 'string' || !got.length) { this.host.flash(typeof got === 'string' ? got : 'Select a structure in the drawing to search for.', 7000); return; }
     const q = got[0].smiles;
     const all = this.lib.now.compounds;
-    const res = await this.host.contains(q, all.map((c) => c.smiles));
+    // (a polymer is searched by its repeat unit and its end groups, each on its own, never by one unit with its ends: butane isn't in
+    // CH3–[CH2CH2]n–CH3; and a polymer searched for finds those with the same unit)
+    const unit = got[0].unit;
+    const res = unit ? all.map((c) => c.unit === unit) : await this.host.contains(q, all.map((c) => c.parts ?? c.smiles));
     this.query = { smiles: q, ids: new Set(all.filter((_, i) => res[i]).map((c) => c.id)) };
     this.fill();
   }
@@ -755,7 +771,7 @@ export class CompoundLibraryWindow {
       const src = this.picture(c);
       form.append(el('h2', { textContent: 'Edit Compound' }));
       if (src) form.append(el('p', {}, el('img', { src, alt: c.smiles, className: 'compound-pic large' })));
-      form.append(el('p', { className: 'muted small' }, el('span', { innerHTML: formulaHtml(c.formula) }), `${c.mw ? `, ${c.mw.toFixed(2)} g/mol` : ''} · ${c.smiles}`));
+      form.append(el('p', { className: 'muted small' }, c.unit ? `Polymer, repeat unit ${c.unit}` : el('span', { innerHTML: formulaHtml(c.formula) }), `${c.mw ? `, ${c.mw.toFixed(2)} g/mol` : ''} · ${c.smiles}`));
       const row = (label: string, input: HTMLElement) => form.append(el('label', { className: 'ask-row ref-row' }, el('span', { textContent: label }), input));
       const text = (label: string, value: string, placeholder = '') => { const i = el('input', { type: 'text', value, placeholder }); row(label, i); return i; };
       const label = text('Number', c.label, '12a, S3');

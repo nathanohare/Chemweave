@@ -141,7 +141,8 @@ export function screenText(t: DocText, v: ScreenView): DocText {
   const left = v.kind === 'outline' ? OUTLINE_LEFT : m;
   const w = v.kind === 'draft' ? textW + 2 * m : Math.max(NARROWEST, v.width ?? textW + 2 * m);
   const page = { ...t.page, w: Math.max(w, left + m + 36), h: ENDLESS, top: m, bottom: m, left, right: m, cols: 1 };
-  const hf = { ...t.hf, header: ['', '', ''] as [string, string, string], footer: ['', '', ''] as [string, string, string], numbers: 'none' as const };
+  // (no headers or footers: none of theirs are laid out, nor bars drawn beside their changes)
+  const hf = { ...t.hf, bodies: undefined, header: ['', '', ''] as [string, string, string], footer: ['', '', ''] as [string, string, string], numbers: 'none' as const };
   let paras = allParas(t).map((ps) => {
     const { pageBreak: _p, colBreak: _c, keepNext: _k, section: _s, ...rest } = ps;
     return rest as ParaStyle;

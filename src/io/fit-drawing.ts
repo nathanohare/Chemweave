@@ -6,6 +6,7 @@ import { bondWidths, scaleOwnLabels, scaleOwnWidths, type DocStyle } from '../st
 import { TINY_BOND, typicalLength, type Vec } from '../geom';
 import { NOTE_SCALE } from '../table';
 import { scaleShapeData } from '../deck/deck';
+import { soundLengths } from './far-places';
 
 /** The usual bond length in a drawing (the median), or null when it has no bonds of any length. */
 export function typicalBondLength(doc: Doc): number | null {
@@ -15,7 +16,7 @@ export function typicalBondLength(doc: Doc): number | null {
     if (p && q) ls.push(Math.hypot(p.x - q.x, p.y - q.y));
   }
   // (a bond between atoms drawn on top of each other, or all but, has no length to go by)
-  return typicalLength(ls, TINY_BOND * doc.style.bondLength);
+  return typicalLength(soundLengths(ls), TINY_BOND * doc.style.bondLength);
 }
 
 /** A paragraph's room above, below and at the sides, its tab stops and any line spacing in points, `k` times as big. */

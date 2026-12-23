@@ -59,6 +59,7 @@ import type { Validation } from '../sheet/validation';
 import { TableDef, tableColumnNames, seenTableId, newTableId } from '../sheet/table-styles';
 import { pageSetupXml, printNames, readPageSetup, objectAnchorXml, quarterTurned, readObjects, ReadAnchor, sheetKeptInks, inkAnchorXml, cellFinder } from './xlsx-print';
 import { addInkPart, contentPartInk, inkChoice } from './inkml';
+import { paperFromFile } from '../sheet/page-setup';
 import { dataUrlBytes, bytesDataUrl, seenObjectId, type SheetObject } from '../sheet/sheet-objects';
 import type { CellNote } from '../sheet/notes';
 import { keepPivot, needsFile, keepFile, writeKeptPivot, reportCut, pivotLostNote, type PivotFormats } from './xlsx-pivot-kept';
@@ -89,6 +90,7 @@ import { maxOf, minOf, pushAll } from './min-max';
 import { splitDigits } from '../text/digits';
 import { notAfter } from '../regex-behind';
 import { settleFolded, FOLDED_ANY } from '../sheet/outline';
+import { soundDashboard, soundSheetChart, soundStyle, storedContents } from './clip-check';
 export { applyTint };
 
 /** Pictures of structures for Excel (the app draws them; tests use stand-ins). */
@@ -1871,7 +1873,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   const cross = crossRefs(gridSheets);
   heldCells(gridSheets);
   for (const { ms, name, si } of gridSheets) {
-    const grid = gridOf(ms, name, cross.get(name.toLowerCase()));
+    // (a dashboard's stand-in always has one, which says whose sheet it is when Excel gives the id of a deleted sheet to a new one)
+    const grid = gridOf(ms, name, cross.get(name.toLowerCase())) ?? (ms.dashboard ? { cols: [0], rows: [0] } : null);
     if (grid) { ms.grid = grid; gridNames.push(gridNameXml(grid, name, si)); }
   }
   if (lists.length) {
@@ -2419,7 +2422,21 @@ function added(all: ObjectNotes | null, more: ObjectNotes | null): ObjectNotes |
 const TEXT_MISSING = 'The text of some cells is missing from this file; those cells were left empty.';
 
 /** Open an Excel file. */
-export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>): Promise<{ book: Workbook; warnings: string[] }> {
+export async function readXlsx(bytes: Uint8Array, deps?: Partial<XlsxPictures>): Promise<{ book: Workbook; warnings: string[] }> {
+  const own = { read: true, had: false };
+  try {
+    return await readBook(bytes, own, deps);
+  } catch (e) {
+    // something in our own part that no check knew was damaged: the workbook is read as Excel shows it, rather than not at all
+    if (!own.had || !(e instanceof TypeError || e instanceof RangeError)) throw e;
+    let got: { book: Workbook; warnings: string[] };
+    try { got = await readBook(bytes, { read: false, had: false }, deps); } catch { throw e; }
+    return { book: got.book, warnings: ['What Chemweave saved in this workbook for itself is damaged, so everything came in as Excel shows it.', ...got.warnings] };
+  }
+}
+
+/** The workbook, with what our own part says of it (`own.read`), when it has one (`own.had`). */
+async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean }, _deps?: Partial<XlsxPictures>): Promise<{ book: Workbook; warnings: string[] }> {
   let pkg: PackageReader;
   try {
     pkg = new PackageReader(bytes);
@@ -2487,14 +2504,18 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   const shared = sharedDoc ? kids(sharedDoc.documentElement, 'si').map((si) => stringItem(si, theme)) : [];
 
   // our own part, if this file was saved here (found by name: programs that keep it don't all keep its link)
-  let model: Model | null = null;
+  let model: Model | null = null, damagedKept = { structures: 0, charts: 0, dashboards: 0 };
   const custom = pkg.names().filter((n) => /^customXml\/item\d*\.xml$/i.test(n)).map((n) => {
     try { return pkg.xml(n); } catch { return null; }
   }).find((d) => d?.documentElement.namespaceURI === MODEL_NS);
-  if (custom) {
+  if (custom && own.read) {
+    own.had = true;
     try {
       const m = JSON.parse(custom.documentElement.textContent ?? '');
-      if (m?.app === 'Chem Illustrator' && m.version === 1) model = m as Model;
+      if (m?.app === 'Chem Illustrator' && m.version === 1) {
+        model = m as Model;
+        damagedKept = soundModel(model);
+      }
     } catch {
       model = null;
     }
@@ -2578,7 +2599,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   const nameSet = new Set(definedNames.map((d) => (d.getAttribute('name') ?? '').toUpperCase()));
   const nameCase = new Map(definedNames.map((d) => [(d.getAttribute('name') ?? '').toUpperCase(), d.getAttribute('name') ?? '']));
 
-  if (model?.drawingStyle) book.drawingStyle = { ...book.drawingStyle, ...model.drawingStyle };
+  if (model?.drawingStyle && typeof model.drawingStyle === 'object') book.drawingStyle = { ...book.drawingStyle, ...soundStyle({ ...model.drawingStyle }, { ...book.drawingStyle }) };
   // other programs' data (custom XML, custom properties, add-ins' settings), to save back
   book.kept = readKeptParts(pkg, { main: wbPath, damaged: (note) => { if (!warnings.includes(note)) warnings.push(note); }, ours: (r) => r.namespaceURI === MODEL_NS, theme: true, ...(keepConnections ? { trees: [KEPT_FEATURE_REL.connections] } : {}) });
   if (book.kept?.theme) book.kept.theme.look = JSON.stringify(workbookTheme);
@@ -2681,11 +2702,17 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       if (x.id !== undefined && !byId.has(x.id)) byId.set(x.id, x);
       if (!byName.has(x.name)) byName.set(x.name, x);
     }
-    const ids = () => take((si) => byId.get(Number(sheetEls[si].getAttribute('sheetId') ?? NaN)));
-    const names = () => take((si) => byName.get(book.sheets[si].name));
+    // (Excel gives a new sheet the id of a deleted last sheet. The hidden name of the sheet's columns and rows goes with a deleted
+    // sheet and stays with a renamed one: a sheet of another name without it is new, in a file whose program keeps such names)
+    const gridded = new Set(definedNames.filter((d) => d.getAttribute('name') === GRID_NAME).map((d) => Number(d.getAttribute('localSheetId'))));
     let app: Element | null = null;
     try { app = pkg.xml('docProps/app.xml')?.documentElement ?? null; } catch { /* damaged: its note is readKeptParts' */ }
-    if (/^LibreOffice/i.test(kid(app, 'Application')?.textContent?.trim() ?? '')) { names(); ids(); } else { ids(); names(); }
+    const application = kid(app, 'Application')?.textContent?.trim() ?? '';
+    const keepsNames = gridded.size > 0 || /^Microsoft/i.test(application);
+    const isNew = (x: ModelSheet, si: number) => keepsNames && !!x.grid && x.name !== book.sheets[si].name && !gridded.has(allSheetEls.indexOf(sheetEls[si]));
+    const ids = () => take((si) => { const x = byId.get(Number(sheetEls[si].getAttribute('sheetId') ?? NaN)); return x && !isNew(x, si) ? x : undefined; });
+    const names = () => take((si) => byName.get(book.sheets[si].name));
+    if (/^LibreOffice/i.test(application)) { names(); ids(); } else { ids(); names(); }
     if (!byId.size && model.sheets.length === book.sheets.length) take((si) => model.sheets[si]);
   }
   const savedSheetOf = (_el: Element, si: number): ModelSheet | undefined => savedSheets[si];
@@ -3570,7 +3597,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       if (sparks.length) { for (const g of sparks) seenSparkId(g.id); s.setSparklines(sparks); }
       const ps = readPageSetup(ws, definedNames, s.name, allSheetEls.indexOf(el));
       if (ps) s.setPageSetup(ps);
-      if (ps?.paperCode) keptUnshown.add('paper sizes not in the list here');
+      if (paperFromFile(ps)) keptUnshown.add('paper sizes not in the list here');
       if (ps?.even) keptUnshown.add('headers and footers for even pages');
       // links: Excel's own (a cell range takes its link on each of its cells)
       const linkRels = pkg.rels(path!);
@@ -3748,6 +3775,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
     warnings.push(`${linkedFormulas} formula${linkedFormulas > 1 ? 's read' : ' reads'} values from other workbooks${files.length ? ` (${files.join(', ')})` : ''}. ` +
       `${linkedFormulas > 1 ? 'They are' : 'It is'} kept for Excel, which updates ${linkedFormulas > 1 ? 'them' : 'it'} from those files, but can't be calculated here.`);
   }
+  if (damagedKept.structures) warnings.push(`${damagedKept.structures} structure${damagedKept.structures > 1 ? 's' : ''} saved in this workbook ${damagedKept.structures > 1 ? 'are' : 'is'} damaged: ${damagedKept.structures > 1 ? 'their cells' : 'its cell'} came in as Excel has ${damagedKept.structures > 1 ? 'them' : 'it'}.`);
+  if (damagedKept.charts) warnings.push(`${damagedKept.charts} chart${damagedKept.charts > 1 ? 's' : ''} saved in this workbook ${damagedKept.charts > 1 ? 'are' : 'is'} damaged here and came in as Excel has ${damagedKept.charts > 1 ? 'them' : 'it'}.`);
+  if (damagedKept.dashboards) warnings.push(`${damagedKept.dashboards} dashboard${damagedKept.dashboards > 1 ? 's' : ''} saved in this workbook ${damagedKept.dashboards > 1 ? 'are' : 'is'} damaged and came in as the charts and cells Excel shows.`);
   if (restored.changed) warnings.push(`${restored.changed} structure or calculated cell${restored.changed > 1 ? 's were' : ' was'} changed in another program: ${restored.changed > 1 ? 'they show' : 'it shows'} what that program saved.`);
   if (unsureCells.length) {
     const many = unsureCells.length > 1, first = unsureCells.slice(0, 5).join(', '), rest = unsureCells.length - 5;
@@ -3801,6 +3831,51 @@ function standInChart(k: Chart | undefined, tile: Chart, refNow: (f: string) => 
   if (!k.series.every(fine)) return null;
   const read = asExcelReads(k);
   return read && mapChartRefs(read, refNow);
+}
+
+/**
+ * Our own part with only what is sound of its sheets' structures and charts, each checked field by field as a pasted
+ * one is (clip-check.ts): a cell whose structure isn't is read as Excel has it, a chart from its own part, and a dashboard as the sheet of charts and cells Excel shows. How many were left out.
+ */
+function soundModel(model: Model): { structures: number; charts: number; dashboards: number } {
+  let structures = 0, charts = 0, dashboards = 0;
+  const whole = (v: unknown) => Number.isInteger(v) && (v as number) >= 0;
+  const list = (ok: (x: unknown) => boolean) => (v: unknown) => Array.isArray(v) && v.every(ok);
+  const pairs = list((x) => Array.isArray(x) && whole(x[0]) && x.length === 2);
+  const thing = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+  // what else of a sheet is read with no check of its own: one that isn't of its kind is left out, as in a file saved without it
+  const ofSheet: { [K in keyof ModelSheet]?: (v: unknown) => boolean } = {
+    grid: (v) => thing(v) && list(whole)(v.cols) && list(whole)(v.rows) && (v.cross === undefined || list(whole)(v.cross)),
+    held: list((x) => Array.isArray(x) && x.length === 4 && x.every((n) => typeof n === 'number')),
+    chemOffCols: list(whole), chemOffRows: list(whole), autoRows: pairs, fitRows: pairs, standIn: pairs,
+    cfLeftOut: Array.isArray, boxLevels: Array.isArray, validationsLeftOut: list(thing), validationsLeftOutAt: Array.isArray, pivotEnds: thing,
+    condFormats: list(thing), tables: list(thing), dataTables: list(thing), pivots: list(thing),
+  };
+  // (a sheet that is no sheet keeps its place, as sheets may be told by their order)
+  model.sheets = (Array.isArray(model.sheets) ? model.sheets : []).map((ms) => (ms && typeof ms === 'object' ? ms : { name: '', cells: [], defs: [], chemCols: [], filter: null }));
+  for (const ms of model.sheets) {
+    ms.cells = (Array.isArray(ms.cells) ? ms.cells : []).filter((c) => c && Number.isInteger(c.r) && Number.isInteger(c.c) && c.r >= 0 && c.c >= 0);
+    if (typeof ms.name !== 'string') ms.name = '';
+    ms.defs = (Array.isArray(ms.defs) ? ms.defs : []).filter((d) => thing(d) && whole(d.col) && thing(d.def) && typeof d.def.formula === 'string' && whole(d.def.firstRow));
+    ms.chemCols = (Array.isArray(ms.chemCols) ? ms.chemCols : []).filter(whole);
+    if (!thing(ms.filter) || !thing(ms.filter.range) || !thing(ms.filter.conditions)) ms.filter = null;
+    for (const k of Object.keys(ofSheet) as (keyof ModelSheet)[]) if (ms[k] !== undefined && !ofSheet[k]!(ms[k])) delete ms[k];
+    if (ms.dashboard !== undefined && !soundDashboard(ms.dashboard)) { delete ms.dashboard; dashboards++; }
+    if (ms.tileCharts !== undefined) ms.tileCharts = Array.isArray(ms.tileCharts) ? ms.tileCharts.filter(soundSheetChart) : [];
+    for (const c of ms.cells) {
+      if (c.fix !== undefined && !thing(c.fix)) delete c.fix;
+      if (!c.structure) continue;
+      const sound = storedContents(c.structure);
+      if (sound) c.structure = sound; else { delete c.structure; structures++; }
+    }
+    if (ms.charts !== undefined && !Array.isArray(ms.charts)) delete ms.charts;
+    if (ms.charts) {
+      const sound = ms.charts.filter(soundSheetChart);
+      charts += ms.charts.length - sound.length;
+      ms.charts = sound;
+    }
+  }
+  return { structures, charts, dashboards };
 }
 
 /**

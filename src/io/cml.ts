@@ -26,7 +26,7 @@
 // again, as Chem4Word writes only the attributes it knows.
 
 import type { Atom, Bond, Contents } from '../model';
-import { drawnHaptoKekule, type HaptoKekule } from '../chem/hapto-kekule';
+import { drawnHaptoKekule, lineLigands, type HaptoKekule } from '../chem/hapto-kekule';
 import { Doc, isMetalAtom, outsideValence, oxideBond, PARTIAL } from '../model';
 import { toMolfile } from '../chem/molfile';
 import { drawnDepthWedges, drawnHand, keepShapeWedges } from '../chem/ring-views';
@@ -35,7 +35,7 @@ import { labelHydrogens, labelWithoutCharge, radicalElectrons, ruleHydrogens, st
 import { bytesHash, xml } from './ooxml';
 import { descendants, parseNoDoctype } from './xml';
 import { cutTo } from '../text/space-runs';
-import { bringNear, MAX_PLACE, soundNumbers, type PlaceIn } from './far-places';
+import { bringNear, MAX_PLACE, soundLengths, soundNumbers, type PlaceIn } from './far-places';
 
 export const CML_NS = 'http://www.xml-cml.org/schema';
 export const C4W_NS = 'http://www.chem4word.com/cml';
@@ -276,7 +276,7 @@ function readRoot(root: Element, notes: ReadNotes = { ids: new Map(), wedges: ne
   // structure is then sized to the drawing it is pasted in, at up to 30 points a bond)
   const at = atoms.map((a): PlaceIn => [a, 'x', 'y']);
   soundNumbers(at);
-  const long = bonds.map((b) => { const p = byId.get(b.a1)!, q = byId.get(b.a2)!; return Math.hypot(p.x - q.x, p.y - q.y); }).filter((l) => l > 1e-6).sort((p, q) => p - q);
+  const long = soundLengths(bonds.map((b) => { const p = byId.get(b.a1)!, q = byId.get(b.a2)!; return Math.hypot(p.x - q.x, p.y - q.y); }).filter((l) => l > 1e-6));
   bringNear(at, (MAX_PLACE * (long.length ? long[long.length >> 1] : 30)) / 60);
   const c: Contents = { atoms, bonds, captions: [], arrows: [], shapes: [] };
   if (wedges.size) shapeWedgesRead(c, wedges, places);
@@ -291,7 +291,7 @@ function readRoot(root: Element, notes: ReadNotes = { ids: new Map(), wedges: ne
 function shapeDoc(c: Contents): Doc {
   const d = new Doc();
   d.restoreContents(c);
-  const ls = c.bonds.map((b) => { const p = d.atoms.get(b.a1), q = d.atoms.get(b.a2); return p && q ? Math.hypot(p.x - q.x, p.y - q.y) / (p.s ?? 1) : 0; }).filter((l) => l > 0).sort((x, y) => x - y);
+  const ls = soundLengths(c.bonds.map((b) => { const p = d.atoms.get(b.a1), q = d.atoms.get(b.a2); return p && q ? Math.hypot(p.x - q.x, p.y - q.y) / (p.s ?? 1) : 0; }).filter((l) => l > 0));
   if (ls.length) d.style = { ...d.style, bondLength: ls[ls.length >> 1] };
   return d;
 }
@@ -1017,7 +1017,11 @@ function ionicHapto(c: Contents): Contents {
   d.restoreContents(c);
   const ex = toMolfile(d, c.atoms.map((a) => a.id), '', { files: true, v3000: true, multicentres: false });
   // the atoms of each ring or chain, and the 1½ bonds joined to them (a fused benzo ring), whose bonds are written as the molfile has them
-  const system = new Set<number>(hapto.flatMap((a) => a.multi!));
+  // (and those of an odd ligand on the same metal with a line to each of its atoms, the other ring of a ferrocene after
+  // Split Hapto Bond, whose charge the metal's counts too)
+  const metals = new Set(hapto.flatMap((h) => c.bonds.filter((b) => b.a1 === h.id || b.a2 === h.id).map((b) => (b.a1 === h.id ? b.a2 : b.a1))));
+  const onLines = lineLigands(d, metals, { has: (id) => !byId.get(id)?.multi }).filter((l) => l.atoms.length % 2 === 1);
+  const system = new Set<number>([...hapto.flatMap((a) => a.multi!), ...onLines.flatMap((l) => l.atoms)]);
   const adj = new Map<number, Bond[]>();
   for (const b of c.bonds) for (const k of [b.a1, b.a2]) { const l = adj.get(k); if (l) l.push(b); else adj.set(k, [b]); }
   const stack = [...system];
@@ -1046,7 +1050,6 @@ function ionicHapto(c: Contents): Contents {
       if (p !== undefined && q !== undefined && p >= 0 && q >= 0 && +f[1] >= 1 && +f[1] <= 3) order.set(key(p, q), +f[1]);
     }
   }
-  const metals = new Set(hapto.flatMap((h) => c.bonds.filter((b) => b.a1 === h.id || b.a2 === h.id).map((b) => (b.a1 === h.id ? b.a2 : b.a1))));
   return {
     ...c,
     // (a ring atom labelled with its bare symbol, C, is written as the molfile writer took it: as unlabelled, with its hydrogens)

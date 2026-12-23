@@ -13,6 +13,7 @@
 import type { Atom, Doc } from '../model';
 import { Doc as Drawing, isMetalAtom, outsideValence } from '../model';
 import { kekuleDoubles } from './aromatic';
+import { isChiralFlag } from './chiral-flag';
 import { electronsOf, valenceElectrons } from './atom-electrons';
 import { hasImplicitH, implicitHydrogens, isMetal, SYMBOLS } from './elements';
 import { hybridsPlain } from './hybrid';
@@ -99,7 +100,7 @@ const piAt = (f: Frame, s: Lewis, i: number): number => f.sites[i].nbrs.reduce((
 const shellOf = (f: Frame, s: Lewis, i: number): number => f.sites[i].sigma + s.nb[i] + 2 * piAt(f, s, i);
 /** Six electrons or fewer (seven is a radical's, counted apart). */
 const deficient = (f: Frame, s: Lewis, i: number): boolean => f.sites[i].z !== 1 && shellOf(f, s, i) <= 6;
-const keyOf = (s: Lewis): string => s.nb.join(',') + '|' + s.pi.join('');
+export const keyOf = (s: Lewis): string => s.nb.join(',') + '|' + s.pi.join('');
 
 /** Why a structure has no resonance structures to show. */
 export type NoResonance = 'none' | 'aromatic' | 'metal' | 'valence' | 'folded';
@@ -127,6 +128,9 @@ export function structureCopy(doc: Doc, atoms: ReadonlySet<number>): Doc {
   return out;
 }
 
+/** Is this a neutral atom in one double bond, to something other than carbon, and no other? */
+const lonelyDouble = (doc: Doc, a: Atom): boolean => { const on = doc.adj.get(a.id) ?? []; return !a.charge && on.length === 1 && doc.bonds.get(on[0])!.order === 2 && doc.neighbors(a.id)[0].z !== 6; };
+
 /** An atom's electrons where a label can be read: OMe, NMe2 and NH2 as their O or N, CH2 as its C. */
 function labelElectrons(doc: Doc, a: Atom): { z: number; nb: number; sigma: number; room: number } | null {
   const g = atomLabelGraph(a, Math.max(1, Math.round(doc.bondOrderSum(a.id))));
@@ -140,7 +144,9 @@ function labelElectrons(doc: Doc, a: Atom): { z: number; nb: number; sigma: numb
   const outer = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!);
   if (outer.some((b) => outsideValence(b) || isMetalAtom(doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)))) return null;
   const order = outer.reduce((t, b) => t + b.order, 0);
-  const h = head.hCount ?? (hasImplicitH(head.z) ? implicitHydrogens(head.z, order + inner.length, a.charge) : 0);
+  // (written C, a neutral carbon double-bonded to an N or O and to nothing else has no hydrogens, as in a file: the C=O form of carbon monoxide)
+  const bare = head.z === 6 && g.atoms.length === 1 && !(a.fileLabel && a.hByRule) && lonelyDouble(doc, a);
+  const h = head.hCount ?? (hasImplicitH(head.z) && !bare ? implicitHydrogens(head.z, order + inner.length, a.charge) : 0);
   const sigma = outer.length + inner.length + h;
   return { z: head.z, nb: v - a.charge - order - inner.length - h, sigma: 2 * sigma, room: v - sigma };
 }
@@ -187,6 +193,12 @@ function buildFrame(doc: Doc, /** Take atoms past an octet too (a student's draw
     pi.push(b.order - 1);
     sites[i].nbrs.push({ b: k, to: j });
     sites[j].nbrs.push({ b: k, to: i });
+  }
+  // (what an atom has on it that takes no part tells it apart too: urea's ND from its NH2)
+  // (a drawn H that a file gave the label H is one of its hydrogens)
+  for (const x of sites) {
+    const off = doc.neighbors(x.id).filter((n) => !at.has(n.id) && (n.z !== 1 || n.isotope || (n.label && n.label !== 'H'))).map((n) => `${n.z}/${n.label ?? ''}/${n.isotope}`).sort();
+    if (off.length) x.kind += `/${off.join('/')}`;
   }
   const frame: Frame = { whole: { sites: [...sites.keys()], links: [...links.keys()] }, sites, links, at, rings: ringsOf(sites, links), drawn: { nb, pi }, charge: 0, part: [] };
   sites.forEach((x, i) => {
@@ -277,9 +289,10 @@ function azideEnd(f: Frame, s: Lewis, i: number): boolean {
   return x.z === 7 && x.nbrs.length === 1 && x.sigma === 2 && f.sites[n.to].z === 7 && s.pi[n.b] === 0 && piAt(f, s, n.to) === 2 && chargeOf(f, s, n.to) === 1;
 }
 
-/** Phosphorus or sulfur drawn with a double bond more than its octet has room for, no longer charged (Ph3P=CH2, Me2S=O). */
+/** Phosphorus or sulfur drawn with a plus charge and only single bonds, some of that charge now gone into double bonds (Ph3P=CH2, Me2S=O; a sulfonate drawn S²⁺ takes two). */
 function expands(f: Frame, s: Lewis, i: number): boolean {
-  return (f.sites[i].z === 15 || f.sites[i].z === 16) && chargeOf(f, f.drawn, i) > 0 && chargeOf(f, s, i) === 0 && piAt(f, f.drawn, i) === 0;
+  const q = chargeOf(f, s, i);
+  return (f.sites[i].z === 15 || f.sites[i].z === 16) && q >= 0 && q < chargeOf(f, f.drawn, i) && piAt(f, f.drawn, i) === 0;
 }
 
 /** How many atoms are short of an octet (boron, content with six, aside). */
@@ -319,11 +332,11 @@ function moves(f: Frame, s: Lewis, part: Part): Lewis[] {
       // bonds, as pyridine's: it can only make its own double bond a triple one)
       const free = pi === 0 || s.pi[n.b] > 0;
       if (s.nb[i] >= 2 && free) {
-        if (shellOf(f, s, y) <= 6 || (Y.z === 15 || Y.z === 16) && chargeOf(f, s, i) < 0 && chargeOf(f, s, y) > 0 && piAt(f, s, y) === 0) next([[i, -2]], [[n.b, 1]]);
+        if (shellOf(f, s, y) <= 6 || (Y.z === 15 || Y.z === 16) && chargeOf(f, s, i) < 0 && chargeOf(f, s, y) > 0 && piAt(f, f.drawn, y) === 0) next([[i, -2]], [[n.b, 1]]);
         for (const m of Y.nbrs) {
           if (m.to === i || !s.pi[m.b]) continue;
           // (a sulfonamide's N doesn't make S=N: only a minus charge is spread over S=O and P=O)
-          if ((Y.z === 15 || Y.z === 16) && chargeOf(f, s, i) >= 0 && f.sites[y].limit > 8) continue;
+          if ((Y.z === 15 || Y.z === 16) && chargeOf(f, s, i) >= 0 && (Y.limit > 8 || shellOf(f, s, y) > 8)) continue;
           next([[i, -2], [m.to, 2]], [[n.b, 1], [m.b, -1]]);
         }
       }
@@ -390,8 +403,8 @@ function alternating(f: Frame, s: Lewis, part: Part): number[][] {
 //     large, carry a minus as well as oxygen does.
 //  4. Double bonds between second-row atoms rather than to a larger one: C=O before C=S. (With rule 3 this puts a
 //     thiocarboxylate's minus on its sulfur.)
-//  5. The most six-membered rings with three double bonds (Clar's sextets), aromatic rings being the more stable; then
-//     an unpaired electron on the less electronegative atom.
+//  5. The most six-membered rings with three double bonds, aromatic rings being the more stable (the Fries rule, which
+//     counts a double bond two rings share in both; not Clar's, whose sextets share no atoms); then an unpaired electron on the less electronegative atom.
 //  6. Like charges far apart, then opposite charges close together.
 //  7. A plus or an unpaired electron on a carbon that is not itself in a double bond, then on the more substituted
 //     carbon; a minus on the less substituted one.
@@ -482,7 +495,7 @@ function shapeOf(f: Frame, s: Lewis, doc: Doc): string {
   return [...mark.values()].sort().join(' ');
 }
 /** A short stand-in for a long description. */
-function hash(t: string): string {
+export function hash(t: string): string {
   let a = 0x811c9dc5, b = 0x9e3779b9;
   for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193); b = Math.imul(b + c, 0x85ebca6b) ^ (b >>> 13); }
   return (a >>> 0).toString(36) + (b >>> 0).toString(36);
@@ -596,6 +609,19 @@ function within(f: Frame, s: Lewis, sys: Set<number>): boolean {
 
 const bondsMoved = (a: Lewis, b: Lewis): number => a.pi.reduce((t, n, k) => t + Math.abs(n - b.pi[k]), 0);
 
+/** Write a drawing's 1½ bonds as alternating single and double ones; false, with nothing changed, where they can't be. */
+function writeAlternating(d: Doc): boolean {
+  const half = new Set([...d.bonds.values()].filter((b) => b.order === 1.5).map((b) => b.id));
+  if (!half.size) return true;
+  // (a ring's 1½ bond with none beside it is no part of one that alternates: which it stands for can't be told)
+  const alone = [...half].some((id) => { const b = d.bonds.get(id)!; return !!d.ringThroughBond(id) && ![b.a1, b.a2].some((a) => d.adj.get(a)!.some((x) => x !== id && half.has(x))); });
+  const doubles = alone ? null : kekuleDoubles(d, half, true);
+  if (!doubles) return false;
+  // (an NH the circle hid is written by the ring's own valence rule once its bonds are single)
+  d.bulk(() => { for (const id of half) d.updateBond(id, { order: doubles.has(id) ? 2 : 1, circle: undefined, plain: undefined }); });
+  return true;
+}
+
 /** The structure `atoms` are in, ready to look for its resonance structures: a copy, its rings written with alternating bonds. */
 export function resonanceFrame(doc: Doc, atoms: Iterable<number>): { base: Doc; frame: Frame } | NoResonance {
   const all = new Set<number>();
@@ -603,13 +629,7 @@ export function resonanceFrame(doc: Doc, atoms: Iterable<number>): { base: Doc; 
   if (!all.size) return 'none';
   const base = structureCopy(doc, all);
   base.bulk(() => hybridsPlain(base));
-  const half = new Set([...base.bonds.values()].filter((b) => b.order === 1.5).map((b) => b.id));
-  if (half.size) {
-    const doubles = kekuleDoubles(base, half, true);
-    if (!doubles) return 'aromatic';
-    // (an NH the circle hid is written by the ring's own valence rule once its bonds are single)
-    base.bulk(() => { for (const id of half) base.updateBond(id, { order: doubles.has(id) ? 2 : 1, circle: undefined, plain: undefined }); });
-  }
+  if (!writeAlternating(base)) return 'aromatic';
   const frame = buildFrame(base);
   return typeof frame === 'string' ? frame : { base, frame };
 }
@@ -688,24 +708,28 @@ function choose(f: Frame, found: Lewis[], full: boolean, notes: string[]): Lewis
   const groups = new Map<string, Lewis[]>();
   for (const s of found) { const k = s.nb.join(',') + f.sites.map((_x, i) => piAt(f, s, i)).join(''); groups.set(k, [...groups.get(k) ?? [], s]); }
   const out: Lewis[] = [];
+  const own = twinKey(f, f.drawn);
+  // (the drawn one with a nitro group's or carboxylate's ends exchanged has its rings' alternations shown as well, where that makes four in all,
+  // nitrobenzene's: with more of them they would crowd out the structures with their charges elsewhere)
+  const ways = [...groups.values()].filter((g) => twinKey(f, g[0]) === own), few = ways.reduce((t, g) => t + g.length, 0) <= 4;
   for (const g of groups.values()) {
-    const own = g.includes(f.drawn);
-    if (own) {
+    if (g.includes(f.drawn) || few && ways.includes(g)) {
       // the nearest first, and of those the ones with the most whole benzene rings
       const near = [...g].sort((a, b) => bondsMoved(a, f.drawn) - bondsMoved(b, f.drawn) || compare(scoreOf(f, a), scoreOf(f, b)));
       pushAll(out, near.slice(0, MAX_KEKULE));
-      if (g.length > MAX_KEKULE) notes.push(`The rings’ double bonds can alternate in ${full ? 'many' : g.length} ways; ${MAX_KEKULE} are shown.`);
+      if (g.length > MAX_KEKULE && g.includes(f.drawn)) notes.push(`The rings’ double bonds can alternate in ${full ? 'many' : g.length} ways; ${MAX_KEKULE} are shown.`);
       continue;
     }
     // (the one that moves the fewest bonds; where they tie, the one with the most whole benzene rings)
     out.push(g.reduce((a, b) => (bondsMoved(b, f.drawn) - bondsMoved(a, f.drawn) || compare(scoreOf(f, b), scoreOf(f, a))) < 0 ? b : a));
   }
   // a nitro group's or carboxylate's two forms are shown once, not again with every other structure
+  // (but for the best where the drawn one is not among them: a carbonate drawn C⁺ has all three)
   const twins = new Map<string, Lewis>();
-  const own = twinKey(f, f.drawn);
+  const top = out.map((s) => scoreOf(f, s)).reduce((a, b) => compare(b, a) < 0 ? b : a), poor = compare(scoreOf(f, f.drawn), top) > 0;
   for (const s of [...out]) {
     const k = twinKey(f, s), t = twins.get(k);
-    if (k === own || !t) { twins.set(k, s); continue; }
+    if (k === own || !t || poor && !compare(scoreOf(f, s), top)) { twins.set(k, s); continue; }
     const worse = bondsMoved(s, f.drawn) < bondsMoved(t, f.drawn) ? t : s;
     out.splice(out.indexOf(worse), 1);
     if (worse === t) twins.set(k, s);
@@ -731,6 +755,13 @@ function twinKey(f: Frame, s: Lewis): string {
   return parts.join(' ');
 }
 
+const SPLIT = 'It has S⁺–O⁻ or P⁺–O⁻ where the other has a double bond. Which is the better drawing is still argued about.';
+/** Does `s` differ from `best` only by S⁺–O⁻ or P⁺–O⁻ for a double bond to the S or P, the minus on atoms as good for it as oxygen? */
+function splitOnly(f: Frame, s: Lewis, best: Lewis): boolean {
+  const split = f.sites.reduce((t, x, i) => t + (x.z === 15 || x.z === 16 ? chargeOf(f, s, i) - chargeOf(f, best, i) : 0), 0);
+  return split > 0 && scoreOf(f, s)[0] === scoreOf(f, best)[0] && apart(f, s) === apart(f, best) + 2 * split && f.sites.every((x, i) => chargeOf(f, s, i) >= 0 || holds(x.z) >= holds(8));
+}
+
 function gradeAll(f: Frame, base: Doc, found: Lewis[]): Contributor[] {
   if (found.length < 2) return [];
   // S⁺–O⁻ against S=O: which is the better drawing is still argued about, so neither is called minor
@@ -745,8 +776,7 @@ function gradeAll(f: Frame, base: Doc, found: Lewis[]): Contributor[] {
   const graded = scored.map(({ s }): Contributor => {
     if (plain.length && scored.length === 1) return { ...s, grade: 'either', why: 'Phosphorus or sulfur is drawn with more than an octet, as many books do.' };
     // (S⁺–O⁻ for one of several S=O, a sulfonate's: that pair of charges is all it differs by)
-    const split = f.sites.reduce((t, x, i) => t + (x.z === 15 || x.z === 16 ? chargeOf(f, s, i) - chargeOf(f, best[0], i) : 0), 0);
-    if (split > 0 && scoreOf(f, s)[0] === scoreOf(f, best[0])[0] && apart(f, s) === apart(f, best[0]) + 2 * split && f.sites.every((x, i) => chargeOf(f, s, i) >= 0 || holds(x.z) >= holds(8))) return { ...s, grade: 'either', why: 'It has S⁺–O⁻ or P⁺–O⁻ where the other has a double bond. Which is the better drawing is still argued about.' };
+    if (splitOnly(f, s, best[0])) return { ...s, grade: 'either', why: SPLIT };
     if (!best.includes(s)) return { ...s, grade: 'minor', why: whyMinor(f, s, best[0]) + (aromaticRings(f, s) > aromaticRings(f, best[0]) ? ' It makes a ring aromatic, so it matters more than most minor structures.' : '') };
     return { ...s, grade: alike && !others.length ? 'equivalent' : 'major', why: alike ? `It is one of ${best.length} equivalent${others.length ? ' major' : ''} structures, which contribute equally.` : others.length ? whyMajor(f, s, others) : `It is about as good as the other major structure${best.length > 2 ? 's' : ''}.` };
   });
@@ -857,7 +887,7 @@ export function drawLewis(r: Pick<Resonance, 'base' | 'frame'>, s: Lewis): Doc {
   }
   const d = productDrawing(base, reading);
   if (!d) return structureCopy(base, new Set(base.atoms.keys()));
-  d.bulk(() => { for (const x of base.shapes.values()) if (x.kind === 'bracket' && !d.shapes.has(x.id)) d.addShape(structuredClone(x)); });
+  d.bulk(() => { for (const x of base.shapes.values()) if ((x.kind === 'bracket' || isChiralFlag(x)) && !d.shapes.has(x.id)) d.addShape(structuredClone(x)); });
   return d;
 }
 
@@ -874,12 +904,9 @@ export function readLewis(r: Pick<Resonance, 'base' | 'frame'>, attempt: Doc, ma
   const f = r.frame;
   const part = structureCopy(attempt, new Set(map.values()));
   part.bulk(() => hybridsPlain(part));
-  if ([...part.bonds.values()].some((b) => b.order === 1.5)) {
-    const half = new Set([...part.bonds.values()].filter((b) => b.order === 1.5).map((b) => b.id));
-    const doubles = kekuleDoubles(part, half, true);
-    if (!doubles) return null;
-    part.bulk(() => { for (const id of half) part.updateBond(id, { order: doubles.has(id) ? 2 : 1, circle: undefined, plain: undefined }); });
-  }
+  if (!writeAlternating(part)) return null;
+  // (a carbon that had no hydrogens has none in its answer either: carbon monoxide's C=O, which would read as CH2 on the page)
+  part.bulk(() => { for (const x of f.sites) { const a = part.atoms.get(map.get(x.id)!); if (a && x.z === 6 && x.hydrogens === 0 && !a.label && lonelyDouble(part, a)) part.updateAtom(a.id, { label: 'C' }); } });
   const g = buildFrame(part, true);
   if (typeof g === 'string') return null;
   const nb: number[] = [], charges: number[] = [], unread: number[] = [], shell: number[] = [];
@@ -898,7 +925,7 @@ export function readLewis(r: Pick<Resonance, 'base' | 'frame'>, attempt: Doc, ma
 }
 
 /** What a structure with the right atoms, charge and electrons is: the drawn one, one of the list, one the arrows reach, or one that breaks a rule. */
-export function gradeOne(r: Resonance, s: Lewis): { fault: Fault } | { same?: true; match?: number; /** As good as the best of the list, though not in it. */ good?: boolean; reached: boolean } {
+export function gradeOne(r: Resonance, s: Lewis): { fault: Fault } | { same?: true; match?: number; /** As good as the best of the list, though not in it. */ good?: boolean; /** Why it is neither better nor worse than those of the list. */ either?: string; reached: boolean } {
   const f = r.frame, key = keyOf({ nb: s.nb, pi: s.pi });
   const fault = faultOf(f, s);
   if (fault) return { fault };
@@ -909,7 +936,8 @@ export function gradeOne(r: Resonance, s: Lewis): { fault: Fault } | { same?: tr
   const shape = shapeOf(f, s, r.base), like = r.list.findIndex((c) => shapeOf(f, c, r.base) === shape);
   if (like > 0) return { match: like, reached: true };
   const good = like === 0 || r.list.some((c) => c.grade !== 'minor' && !compare(scoreOf(f, c), scoreOf(f, s)));
-  return { good, reached: systems(f).some((sys) => reach(f, sys).found.some((t) => keyOf(t) === key)) || arrowsBetween(f, f.drawn, s) !== null && f.sites.every((_x, i) => s.nb[i] >= f.drawn.nb[i] || piAt(f, f.drawn, i) === 0) };
+  const either = !good && r.list.some((c) => c.grade !== 'minor' && splitOnly(f, s, c)) ? { either: SPLIT } : {};
+  return { good, ...either, reached: systems(f).some((sys) => reach(f, sys).found.some((t) => keyOf(t) === key)) || arrowsBetween(f, f.drawn, s) !== null && f.sites.every((_x, i) => s.nb[i] >= f.drawn.nb[i] || piAt(f, f.drawn, i) === 0) };
 }
 
 /** A structure's grade and why, in a sentence or two. */
