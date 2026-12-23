@@ -67,5 +67,8 @@ it('Import SI keeps a raised charge apart from the last count when its sign is a
   expect(read(run('C10H16N'), run('2', 'sub'), run('2+ ', 'super'), run('82.0651'))).toBe('C10H16N2²+ 82.0651');
   // (a citation's number is none, nor a range of them)
   expect(read(run('in C10H16N'), run('2', 'sub'), run('2', 'super'), run('−', 'super', true), run('3', 'super'))).toBe('in C10H16N22−3');
+  expect(read(run('in C10H16N'), run('2', 'sub'), run('2–', 'super'), run('4', 'super', true))).toBe('in C10H16N22–4');
+  // (a charge and then a citation is one)
+  expect(read(run('C10H16N'), run('2', 'sub'), run('2', 'super'), run('+', 'super', true), run('12', 'super'))).toBe('C10H16N2²+12');
   expect(read(run('in CHCl3'), run('2', 'super'), run(' + heat'))).toBe('in CHCl32 + heat');
 });

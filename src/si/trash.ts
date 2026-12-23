@@ -81,7 +81,7 @@ export const RESTORABLE = new Set(['section', 'compound', 'scheme', 'gp', 'figur
 
 /** Everything in the Trash, newest first. */
 export async function listTrash(p: SiProject): Promise<TrashEntry[]> {
-  const out: TrashEntry[] = [];
+  const out: TrashEntry[] = [], loose: TrashEntry[] = [];
   // (a trash folder that is itself a link, to a folder elsewhere, holds no entry of the project's; coordinators #808)
   // (by name in any case: on a disk that doesn't tell case apart, a link named Trash is the trash
   // folder; unless the trash folder is there by its own name, not a link, as on a disk that does)
@@ -91,9 +91,9 @@ export async function listTrash(p: SiProject): Promise<TrashEntry[]> {
   for (const e of (await p.folder.entries(TRASH_DIR)).reverse()) {
     // (a link in the trash, to a folder elsewhere, is no entry of the project's: not read or listed; coordinators #808)
     if (e.link) continue;
-    // (a file put there by hand: listed, so that it can be deleted)
+    // (a file put there by hand: listed after the rest, so that it can be deleted)
     if (!e.folder) {
-      if (!isAppFile(e.name)) out.push({ id: e.name, kind: 'loose', name: e.name, deletedAt: '', deletedBy: '', pending: false, info: { item: '' } });
+      if (!trashIgnored(e.name)) loose.push({ id: e.name, kind: 'loose', name: e.name, deletedAt: '', deletedBy: '', pending: false, info: { item: '' } });
       continue;
     }
     let info: unknown = null;
@@ -108,7 +108,7 @@ export async function listTrash(p: SiProject): Promise<TrashEntry[]> {
       if (inside.length) out.push({ id: e.name, kind: 'incomplete', name: `Unfinished deletion: ${inside.join(', ')}`, deletedAt: '', deletedBy: '', pending: false, info: { item: '' } });
     }
   }
-  return out;
+  return [...out, ...loose.reverse()];
 }
 
 /** Delete everything in the Trash (it can't be undone). */

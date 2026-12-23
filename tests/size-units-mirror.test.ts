@@ -114,6 +114,12 @@ describe('physical size units (in / mm / pt)', () => {
     fire(wIn, 'input');
     fire(wIn, 'change');
     expect([wIn.value, box.getPt().w]).toEqual(['0.83', 60]);
+    for (const typed of ['0', '-5', '']) {
+      wIn.value = typed;
+      fire(wIn, 'input');
+      fire(wIn, 'change');
+      expect([wIn.value, box.getPt().w]).toEqual(['0.83', 60]);
+    }
   });
 
   it('converts CSS pixels (96 DPI: 1 px = 0.75 pt) and exposes px only when opted in', () => {

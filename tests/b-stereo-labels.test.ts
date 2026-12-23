@@ -36,6 +36,7 @@ describe('accents typed as characters of their own', () => {
       return runs[0] ?? said[0];
     };
     for (const at of [4, 6, 7, 12]) expect(given(text, at)).toBe('re\u0301sume\u0301');
+    expect([given("'hello'", 3), given('well-known', 2)]).toEqual(['hello', 'well']);
     // (no word there: a space, and a warning sign with its variation selector)
     for (const [t, at] of [['a  b', 2], ['a \u26a0\ufe0f b', 4]] as const) expect(given(t, at)).toMatch(/^Select the text/);
   });

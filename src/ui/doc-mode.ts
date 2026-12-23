@@ -7904,9 +7904,11 @@ export class DocumentMode {
     const ed = this.ed;
     let a = ed.start, b = ed.end;
     if (a === b) {
-      // (whole characters, as a double-click takes the word: a letter with its accents)
-      const word = wordAt(ed.text, a);
-      if (/[\p{L}\p{N}]/u.test(ed.text.slice(...word))) [a, b] = word;
+      // (with accents typed after a letter; one after anything else is no word)
+      const w = /[\p{L}\p{N}\p{M}]/u, mark = /\p{M}/u;
+      while (a > 0 && w.test(ed.text[a - 1])) a--;
+      while (b < ed.text.length && w.test(ed.text[b])) b++;
+      while (a < b && mark.test(ed.text[a])) a++;
     }
     if (a === b) { this.host.flash('Select the text to apply the character style to first.'); return; }
     ed.update(id ? applyCharStyle(f.t, a, b, id) : clearCharStyle(f.t, a, b), id ? 'Character Style' : 'Clear Character Style');
