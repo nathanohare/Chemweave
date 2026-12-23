@@ -142,7 +142,12 @@ export const oneOfArray = (a: Arg): boolean => given === 'array' || (isBlock(a) 
 function valueFrom<T extends Arg>(a: T, ofArray: boolean): T { given = ofArray && !isMulti(a) ? 'array' : undefined; return a; }
 
 /** The answer IF, IFS, SWITCH or CHOOSE picked: one of an array when what it was picked by was. */
-const picked = (a: Arg, ofArray: boolean): Arg => (ofArray && !isMulti(a) ? valueFrom(scalar(a), true) : a);
+function picked(a: Arg, ofArray: boolean): Arg {
+  if (!ofArray || isMulti(a)) return a;
+  // (a cell stays one, for ROW and SUMIF)
+  if (oneCell(given)) return { block: [[scalar(a)]], h: 1, w: 1, spilled: true } as Block;
+  return valueFrom(scalar(a), true);
+}
 
 /** What IFERROR and IFNA give. */
 function asValue<T extends Arg>(a: T): T {

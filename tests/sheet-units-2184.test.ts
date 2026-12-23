@@ -7,7 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readXls } from '../src/io/xls';
 import { writeCfb } from '../src/io/cfb';
-import { cellNumbers, parseUserTable, sortRows } from '../src/kb/tables';
+import { cellNumbers, parseUserTable, searchedShift, sortRows } from '../src/kb/tables';
 import type { Range } from '../src/sheet/refs';
 import { isError } from '../src/sheet/values';
 import { newTable } from '../src/sheet/table-styles';
@@ -31,6 +31,12 @@ describe('Knowledge Base numbers', () => {
   it('reads a dash after a unit as a range, and as a minus where a number starts', () => {
     expect(['7.2 ppm–7.3', '7.2 ppm – 7.3 ppm', '10 °C–20 °C', 'Table–1', 'Auto–5'].map(cellNumbers)).toEqual([[7.2, 7.3], [7.2, 7.3], [10, 20], [1], [5]]);
     expect(['–78 to –70', 'δ: –0.5', '–1.2 – –0.5', 'ca. –5', '(–3, –4)', '–1 and –2'].map(cellNumbers)).toEqual([[-78, -70], [-0.5], [-1.2, -0.5], [-5], [-3, -4], [-1, -2]]);
+  });
+
+  it('keeps the minus of a dash after a word that is no unit', () => {
+    expect(['mp –5', 'δ–0.5', 'ΔH –50 kJ', 'from –78 to –70', '7.2 at –78 °C', 'ca.–5', '1H –0.5', '1.2 (t), Me –0.2'].map((t) => cellNumbers(t).filter((n) => n < 0))).toEqual([[-5], [-0.5], [-50], [-78, -70], [-78], [-5], [-0.5], [-0.2]]);
+    expect(searchedShift('δ –0.5')).toBe(-0.5);
+    expect(['5 °C –10 °C', '1.2 kJ/mol–1.5'].map(cellNumbers)).toEqual([[5, 10], [1.2, 1.5]]);
   });
 
   it('takes a column of numbers and limits in a table of one\'s own for numbers', () => {
@@ -59,6 +65,15 @@ describe('A chart that the list of sheets of an old Excel file names', () => {
     expect(cells([...chart, ...NUMBER(2, 0, 3), ...EOF])[0]).toBe(3);
     // (nor when there are two in the sheet)
     expect(cells([...chart, ...chart, ...NUMBER(2, 0, 3), ...EOF])[0]).toBe(3);
+  });
+  it('is not looked past from every sheet of a damaged file', () => {
+    // (each "sheet" begins at a number just before a listed chart with no end, so each would go through the rest of the file)
+    const n = 1500, step = NUMBER(0, 0, 1).length + BOF(0x20).length, filler = Array.from({ length: 40_000 }, () => rec(0x0203, [])).flat();
+    const globals = (at: number) => [...BOF(5), ...Array.from({ length: n }, (_, i) => [...LISTED(at + i * step, `S${i}`, 0), ...LISTED(at + i * step + NUMBER(0, 0, 1).length, `C${i}`, 2)]).flat(), ...EOF];
+    const file = writeCfb([['Workbook', Uint8Array.from([...globals(globals(0).length), ...Array.from({ length: n }, () => [...NUMBER(0, 0, 1), ...BOF(0x20)]).flat(), ...filler])]]);
+    const t = performance.now();
+    readXls(file);
+    expect(performance.now() - t).toBeLessThan(1500);
   });
   it('ends a sheet that lacks its end when it is a sheet of its own', () => {
     expect(cells(chart)[0]).toBe(2);
@@ -147,6 +162,10 @@ describe('An array of one value', () => {
     for (const f of ['=IF(TRUE,"a","b")', '=IFS(TRUE,"a")', '=SWITCH(1,1,"a")', '=CHOOSE(1,"a")']) expect(both(f), f).toEqual(['a', '#REF!']);
     // (the cells themselves, where the test is no array)
     expect(both('=SUM(IF(TRUE,A6:A7))')[0]).toBe(7);
+  });
+  it('as a test leaves a cell that is picked a cell', () => {
+    for (const f of ['=ROW(IF(SEQUENCE(1)=1,A6))', '=ROW(CHOOSE(SEQUENCE(1),A6))', '=ROW(IFS(SEQUENCE(1)=1,A6))', '=ROW(SWITCH(SEQUENCE(1),1,A6))', '=ROW(OFFSET(IF(A1#,A6),0,0))']) expect(both(f)[0], f).toBe(6);
+    expect([both('=COUNTIF(IF(SEQUENCE(1)=1,A6),">3")')[0], both('=IF(SEQUENCE(1)=1,A6)')]).toEqual([1, [7, 1]]);
   });
   it('that is text counts for nothing in SUM, as text in any array does', () => {
     // (SUM: "If an argument is an array or reference, only numbers in that array or reference are counted.")

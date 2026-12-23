@@ -162,16 +162,33 @@ const NUMBERS = /([-−]?\d+(?:\.\d+)?)(?:\s*[×xX]\s*10(?:([⁻⁺]?[⁰¹²³�
 // (the same pattern, kept in step with NUMBERS)
 const WHOLE_NUMBER = /^([-−]?\d+(?:\.\d+)?)(?:\s*[×xX]\s*10(?:([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)|\s*\^\s*([-−+]?\d+)|([-−]\d+))|[eE]([-−+]?\d+)|\s+[eE]([-−+]\d+))?$/;
 
+/** Words a number follows in its own right, whatever is before them. */
+const LEAD_WORDS = new Set(['to', 'and', 'or', 'at', 'from', 'between', 'below', 'above', 'under', 'over', 'than', 'vs', 'versus', 'about', 'approx', 'ca', 'circa', 'lit']);
+
+/**
+ * Whether an en dash after the word that ends `before` is a minus: "mp –5", "δ–0.5" and "–78 to –70" have one, "7.2 ppm–7.3"
+ * (a unit after a number) and "Table–1" (joined to a word) don't. A nucleus is no unit: "1H –0.5".
+ */
+function minusAfterWord(before: string, spaced: boolean): boolean {
+  const [, digit, gap, word] = /(\d?)(\s*)([^\s\d(\[,;:<>~≤≥≈±=–]+)$/u.exec(before) ?? [];
+  if (word === undefined) return true;
+  const bare = word.replace(/\.$/, '');
+  if (LEAD_WORDS.has(bare.toLowerCase())) return true;
+  if (digit) return spaced && !gap && /^(?:H|C|F|N|P|B|Si)$/.test(bare);
+  return spaced || [...bare].length === 1;
+}
+
 /**
  * A cell's text with its numbers written in full: ".5" as "0.5" (a point after a digit, a letter or another point is not
  * a number's first), and an en dash typed as a minus as one: at the start of the cell, or after a sign, a bracket, a comma,
- * a colon, "to" and the like, or a range's own dash ("–78 to –70", "–1.2 – –0.5"). One after a number or its unit is a
- * range's ("7.2 ppm–7.3"). The hyphens that don't break a line, or are as wide as a digit, count as a plain one.
+ * a colon, a word (see minusAfterWord) or a range's own dash ("–78 to –70", "–1.2 – –0.5"). One after a number or its unit is
+ * a range's. The hyphens that don't break a line, or are as wide as a digit, count as a plain one.
  */
 const inFull = (t: string): string => t
   .replace(/[‐‑‒]/g, '-')
   .replace(/(^|[^\d.\p{L}])\.(?=\d)/gu, (_, before: string) => `${before}0.`)
-  .replace(/(^|[(\[,;:<>~≤≥≈±=–]|(?:^|[^\p{L}])(?:to|and|or|ca\.?|about|approx\.?|circa)(?=\s))(\s*)–(?=\d)/giu, '$1$2−');
+  .replace(/(^|[(\[,;:<>~≤≥≈±=–]|\p{L}\.?)(\s*)–(?=\d)/gu, (all, before: string, gap: string, at: number, whole: string) =>
+    (/^\p{L}/u.test(before) && !minusAfterWord(whole.slice(Math.max(0, at - 24), at + before.length), gap !== '') ? all : `${before}${gap}−`));
 
 /** What makes a number a limit, or about right: < 7.09, ≤ −0.5, ~3. */
 const LIMIT = /^[<>~≤≥≈]\s*/;

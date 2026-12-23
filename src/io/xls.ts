@@ -40,6 +40,8 @@ interface SharedParts {
   starts: Map<number, boolean>;
   /** What goesOnAfter found, by where the chart begins. */
   goesOn: Map<number, boolean>;
+  /** How many more bytes it may go through, for all the sheets together. */
+  ahead: number;
 }
 
 /**
@@ -50,8 +52,9 @@ interface SharedParts {
 function goesOnAfter(b: Uint8Array, at: number, parts: SharedParts): boolean {
   const passed: number[] = [];
   let depth = 0, on = false;
-  // bounded: each step passes a record's 4-byte head or more
-  for (; at + 4 <= b.length; at += 4 + u16(b, at + 2)) {
+  // bounded: each step passes a record's 4-byte head or more, and takes it from `ahead`
+  for (; at + 4 <= b.length && parts.ahead > 0; at += 4 + u16(b, at + 2)) {
+    parts.ahead -= 4 + u16(b, at + 2);
     const id = u16(b, at);
     if (id === R.BOF) {
       if (at + 8 <= b.length && u16(b, at + 6) === WORKSHEET && (depth === 0 || parts.starts.get(at))) break;
@@ -648,7 +651,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       formulaRoom -= Math.max(0, (end - at) / 4 + length - FORMULA_FREE);
     }
   };
-  const parts: SharedParts = { read: new Uint8Array(stream.length), sheets: MAX_SHARED_SHEETS, bytes: 4 * stream.length, cut: 0, starts, goesOn: new Map() };
+  const parts: SharedParts = { read: new Uint8Array(stream.length), sheets: MAX_SHARED_SHEETS, bytes: 4 * stream.length, cut: 0, starts, goesOn: new Map(), ahead: 4 * stream.length };
   /** The shared strings as cells take them, each made once, however many cells have it. */
   const sstInput: (string | undefined)[] = [];
   const fileVals = new Map<Sheet, Map<number, FileValue>>();

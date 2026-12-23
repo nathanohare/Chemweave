@@ -197,7 +197,8 @@ export class DocView {
         e.preventDefault();
         const [x, y] = wheelBy(e, this.scroller);
         this.wheelSum += Math.abs(y) > Math.abs(x) ? y : x;
-        if (Math.abs(this.wheelSum) >= 60) { this.turnPages(this.wheelSum > 0 ? 1 : -1); this.wheelSum = 0; }
+        // (48: a notch of three lines)
+        if (Math.abs(this.wheelSum) >= 48) { this.turnPages(this.wheelSum > 0 ? 1 : -1); this.wheelSum = 0; }
         return;
       }
       const does = pageWheel(e, this.wheelBySettings && !this.turnPages);
