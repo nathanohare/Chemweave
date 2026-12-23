@@ -40,8 +40,8 @@ function drawingOf(c: LibCompound): Doc | null {
   } catch { return null; }
 }
 
-/** A name that says which enantiomer: (S)-, (2R,3S)-, (+)-, L-. */
-const ONE_FORM = /\((?:\d*'?[RS][,)]|[+−–-]\))|(?:^|[\s,(-])[DL]-/;
+/** A name that says which enantiomer: (S)-, (2R,3S)-, (3aR,7aS)-, (2′R)-, (+)-, L-, d-, S-. */
+const ONE_FORM = /\((?:\d{0,3}[a-z]{0,2}['’′]{0,3}[RS][,)]|[+−–-]\))|(?:^|[\s,(-])[DLdlRS]-/;
 
 type Place = { x: number; y: number; z: number };
 /** Atoms' places about their center, sized alike whatever scale they were drawn at. */
@@ -141,8 +141,9 @@ export async function checkCompounds(compounds: readonly LibCompound[], deps: Ch
     const doubt = !same.length ? 'it is drawn otherwise in the file, so it may be another compound seen there'
       : itself.has(id) ? 'the compound it is saved as is in one of its files too'
       : partly.has(id) ? 'not all of its files could be read'
-      : c.cas || (kind === 'repeat' ? c.name : [c.name, ...c.synonyms].some((n) => ONE_FORM.test(n))) ? `its ${c.cas ? 'CAS number' : 'name'} may be the compound's it is saved as`
-      : c.drawing?.shapes.some((x) => isChiralFlag(x)) ? 'it has a chiral flag of its own' : undefined;
+      : c.cas || [c.name, ...c.synonyms].some((n) => (kind === 'repeat' ? n : ONE_FORM.test(n))) ? `its ${c.cas ? 'CAS number' : 'name'} may be the compound's it is saved as`
+      : c.drawing?.shapes.some((x) => isChiralFlag(x)) ? 'it has a chiral flag of its own'
+      : c.drawing?.atoms.some((a) => a.enhStereo?.type === 'abs') ? 'atoms of it are marked absolute' : undefined;
     const k = marked.has(id) ? problems.findIndex((p) => p.id === id) : -1;
     if (k >= 0) problems.splice(k, 1);
     problems.push({ id, kind, now: s, file: path, ...(doubt ? { doubt } : {}) });

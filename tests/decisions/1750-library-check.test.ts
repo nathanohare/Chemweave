@@ -115,10 +115,13 @@ describe('decision: Check Library finds the compounds older versions saved as an
   it('leaves a racemate unchecked where the entry says it is one enantiomer', async () => {
     const f = { [FILE]: butanol('Racemic') }, old = entry('a', butanol('Racemic'), true, seenIn());
     const doubt = async (more: Partial<LibCompound>) => (await checkCompounds([{ ...old, ...more }], deps(f)))!.problems.map((p) => p.doubt);
-    for (const name of ['(S)-butan-2-ol', '(+)-2-butanol', '(2S)-butan-2-ol']) expect(await doubt({ name }), name).toEqual(["its name may be the compound's it is saved as"]);
+    for (const name of ['(S)-butan-2-ol', '(+)-2-butanol', '(2S)-butan-2-ol', 'S-2-butanol', 'l-2-butanol', '(2′S)-x', '(3aR,7aS)-x']) expect(await doubt({ name }), name).toEqual(["its name may be the compound's it is saved as"]);
     expect(await doubt({ cas: '4221-99-2' })).toEqual(["its CAS number may be the compound's it is saved as"]);
     expect(await doubt({ drawing: butanol('Absolute').contents() })).toEqual(['it has a chiral flag of its own']);
-    expect(await doubt({ name: 'sec-butanol' })).toEqual([undefined]);
+    const abs = butanol();
+    abs.edit('Mark', () => abs.updateAtom([...abs.atoms.keys()][0], { enhStereo: { type: 'abs' } }));
+    expect(await doubt({ drawing: abs.contents() })).toEqual(['atoms of it are marked absolute']);
+    for (const name of ['sec-butanol', '(RS)-butan-2-ol', '(±)-2-butanol', 'tert-butyl alcohol']) expect(await doubt({ name }), name).toEqual([undefined]);
   });
 
   it('gives a repeat group in the file before the marks on its atoms', async () => {
@@ -155,6 +158,12 @@ describe('decision: Check Library finds the compounds older versions saved as an
     expect(await doubt(entry('a', shape, false, seenIn()))).toEqual([expect.stringContaining('drawn otherwise')]);
     expect(await doubt(entry('a', chains('4'), true, { ...seenIn(), name: 'propane' }))).toEqual([expect.stringContaining('its name may be')]);
     expect(await doubt(entry('a', chains('4'), true, { files: [...seenIn().files, ...seenIn('D:\\gone.cdxml').files] }))).toEqual([expect.stringContaining('not all of its files')]);
+  });
+
+  it('leaves a lost repeat count unchecked where another name of the entry may be right', async () => {
+    const old = { ...entry('a', chains('4'), true, seenIn()), synonyms: ['propane'] };
+    const got = (await checkCompounds([old], deps({ [FILE]: chains('4') })))!;
+    expect(got.problems.map((p) => [p.kind, p.doubt])).toEqual([['repeat', "its name may be the compound's it is saved as"]]);
   });
 
   it('leaves alone a compound that is in the file as itself, one in no file, and says which files it could not read', async () => {
@@ -222,7 +231,8 @@ describe('decision: Check Library repairs only the compounds chosen', () => {
 
   it('asks in a window, repairs what is left checked, and keeps Undo Repair in the library\'s window', async () => {
     const lib = { now: library(entry('rac', butanol('Racemic'), true, { name: 'Racemate', ...seenIn(RAC) }), entry('rel', butanol('Relative'), true, { name: 'Relative one', ...seenIn(REL) })) };
-    const store = { load: async () => {}, reload: async () => {}, get now() { return lib.now; }, change: (f: (l: LibraryData) => LibraryData) => { lib.now = f(lib.now); }, onChange: () => () => {} } as unknown as Library;
+    let reloads = 0, unread = '', meanwhile: (() => void) | null = null;
+    const store = { load: async () => {}, reload: async () => { reloads++; meanwhile?.(); meanwhile = null; }, get unreadWhy() { return unread; }, get now() { return lib.now; }, change: (f: (l: LibraryData) => LibraryData) => { lib.now = f(lib.now); }, onChange: () => () => {} } as unknown as Library;
     const w = new CompoundLibraryWindow(store, { flash: () => {}, check: (c: readonly LibCompound[]) => checkCompounds(c, deps(files())), picture: async () => null, insertsInto: () => null } as unknown as CompoundLibraryHost);
     await w.open();
     const undo = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Undo Repair')!, said = () => document.querySelector('.compound-library .window-note, dialog .window-note')?.textContent;
@@ -240,9 +250,28 @@ describe('decision: Check Library repairs only the compounds chosen', () => {
     expect(lib.now.compounds[1]).toBe(before.compounds[1]);
     expect(said()).toBe('Repaired 1 compound.');
     expect(undo.hidden).toBe(false);
+    // (a library that can't be read is left alone, and the repair can be undone later)
+    const repaired = lib.now;
+    unread = 'Your library could not be read: the file is locked';
     undo.click();
+    await vi.waitFor(() => expect(said()).toBe('Your library could not be read: the file is locked. Nothing was changed.'));
+    await w.check();
+    expect([lib.now, undo.hidden]).toEqual([repaired, false]);
+    unread = '';
+    undo.click();
+    await vi.waitFor(() => expect([said(), undo.hidden]).toEqual(['The repair was undone.', true]));
     expect(lib.now.compounds[0].smiles).toBe(before.compounds[0].smiles);
-    expect([said(), undo.hidden]).toEqual(['The repair was undone.', true]);
+    expect(reloads).toBe(5);
+    // (repaired again, then changed on another computer: read first, so its change stays)
+    const twice = w.check();
+    await vi.waitFor(() => expect(boxes()).toHaveLength(2), 10000);
+    boxes()[1].click();
+    [...document.querySelectorAll('button')].find((b) => b.textContent === 'Repair')!.click();
+    await twice;
+    meanwhile = () => { lib.now = { ...lib.now, compounds: lib.now.compounds.map((c, i) => (i ? c : { ...c, name: 'Renamed there', modified: c.modified + 5 })) }; };
+    undo.click();
+    await vi.waitFor(() => expect(said()).toBe("The repair can't be undone: the compounds changed since."));
+    expect(lib.now.compounds[0].name).toBe('Renamed there');
     // (a library with nothing to repair says so)
     lib.now = library(entry('new', butanol('Racemic'), false));
     const again = w.check();

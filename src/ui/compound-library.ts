@@ -292,7 +292,7 @@ export class CompoundLibraryWindow {
       ? button('Find in Files…', 'Search a folder for files containing the selected compound', () => { const c = this.current(); if (c) this.host.findInFiles!(c); })
       : null;
     const remove = button('Delete…', 'Delete the compounds selected from your library (the files they are in are not changed)', () => void this.remove());
-    this.undoRepairBtn = button('Undo Repair', 'Save the compounds Check Library repaired as they were before', () => this.undoRepair());
+    this.undoRepairBtn = button('Undo Repair', 'Save the compounds Check Library repaired as they were before', () => void this.undoRepair());
     this.undoRepairBtn.hidden = !this.repaired;
     this.selectionButtons = [edit, ...(find ? [find] : []), remove];
     d.append(
@@ -656,14 +656,21 @@ export class CompoundLibraryWindow {
     if (this.d) sayInWindow(this.d, text, 8000); else this.host.flash(text, 8000);
   }
 
+  /** Reads the library as it is in its place now, as another computer may have changed it. False (and said why) when it can't be read: a change made then could replace one made there. */
+  private async reread(): Promise<boolean> {
+    await this.lib.reload();
+    if (!this.lib.unreadWhy) return true;
+    this.say(`${this.lib.unreadWhy.replace(/\.$/, '')}. Nothing was changed.`);
+    return false;
+  }
+
   /** Check Library: lists the entries that older versions may have saved as another compound, and repairs those left checked. */
   async check(): Promise<void> {
     if (this.checking || !this.host.check) return;
     this.checking = true;
     let busy: ImportProgress | null = null, timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      // (as it is in its place now: another computer may have changed it)
-      await this.lib.reload();
+      if (!(await this.reread())) return;
       const before = new Map(this.lib.now.compounds.map((c) => [c.id, c]));
       if (!before.size) { this.say('There are no compounds to check.'); return; }
       const { importProgress } = await import('./si-import-dialog');
@@ -696,8 +703,7 @@ export class CompoundLibraryWindow {
       });
       if (!v) return;
       const chosen = new Set(got.problems.filter((p) => v[p.id] === 'true').map((p) => p.id));
-      if (!chosen.size) return;
-      await this.lib.reload();
+      if (!chosen.size || !(await this.reread())) return;
       let done: Repaired[] = [];
       this.lib.change((l) => { const r = repairCompounds(l, got.problems, chosen, before); done = r.done; return r.lib; });
       if (!done.length) { this.say('Nothing was repaired: the library changed meanwhile.'); return; }
@@ -722,9 +728,11 @@ export class CompoundLibraryWindow {
   }
 
   /** Undo Repair: the entries Check Library repaired, as they were. */
-  private undoRepair(): void {
+  private async undoRepair(): Promise<void> {
+    if (this.checking || !this.repaired) return;
+    this.checking = true;
+    try { if (!(await this.reread())) return; } finally { this.checking = false; }
     const done = this.repaired;
-    if (!done) return;
     let left = 0;
     this.lib.change((l) => { const back = undoRepair(l, done); left = back.left; return back.lib; });
     this.repaired = null;
