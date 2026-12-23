@@ -253,6 +253,7 @@ describe('Whole-drawing commands ▸ locked figures and Lock Structures', () => 
     let asked = 0;
     const toggleTerminalMethyls = runnable<() => Promise<void>>(mainBody('async function toggleTerminalMethyls('), 'toggleTerminalMethyls', {
       editor: ed, askWholeDrawing: true, ask: async () => { asked++; return { again: 'false' }; }, storeSettings: () => undefined, flash: (m: string) => flashes.push(m),
+      sameDrawing: () => ({ left: () => false }),
     });
     flashes.length = 0;
     await toggleTerminalMethyls();
