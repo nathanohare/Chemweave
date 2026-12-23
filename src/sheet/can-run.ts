@@ -6,7 +6,7 @@
 
 import type { Sheet } from './workbook';
 import { keyOf, inRange, colName, MAX_ROWS, MAX_COLS, type Range } from './refs';
-import { dataTableRef } from './what-if';
+import { dataTableOn, dataTableRef } from './what-if';
 
 export interface SheetSelection { active: { r: number; c: number }; range: Range }
 
@@ -122,7 +122,7 @@ export class SheetCanRun {
       case 'text-to-columns': { const R = s.clip(sel.range) ?? sel.range; return R.c1 === R.c2 ? null : SHEET_REASONS['text-to-columns']; }
       // the sheet's own answer: off on a sheet with no objects kept from Excel (review F2b-R04)
       case 'remove-embedded-objects': return s.removeOleBlocked;
-      case 'data-table': { const ref = dataTableRef(sel.range); return typeof ref === 'string' ? ref : null; }
+      case 'data-table': { const ref = lazy ? dataTableRef(sel.range) : dataTableOn(s, sel.range); return typeof ref === 'string' ? ref : null; }
       case 'property-column': {
         const key = `${edits}:${sel.active.r}:${sel.active.c}`;
         const had = this.kept.get(s);

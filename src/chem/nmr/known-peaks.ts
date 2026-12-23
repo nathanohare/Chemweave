@@ -160,7 +160,7 @@ function tidy(part: string): string {
 export const LOCK_BRACKET = /^(.*?)\s{0,3}[([]\s{0,3}[^\s,;()[\]]{1,20}(?:\s{0,3},\s{0,3}|\s{1,3})(?:[a-z]{1,12}\s{1,3})?lock(?:\s{0,3}[,;][^()[\]]{0,40})?[)\]](?:\s[^()[\]]{0,60})?$/i;
 /** The D2O a sample was shaken with to exchange its OH and NH, no solvent of the spectrum: "exchanges in D2O", "exchange
  *  checked with D2O", "exch. with D2O", "disappears on addition of D2O", "shaken with D2O", "D2O exchangeable", "D2O shake", "on D2O addition". */
-const EXCHANGE = /(?:exch(?:ang[a-z]{0,8})?\.?|shak(?:en|ing)|(?:disappear|vanish)[a-z]{0,4})\s{1,3}(?:(?!and\s)[a-z]{1,12}\s{1,3}){0,2}(?:in|with|by|on|upon|of|after)\s{1,3}(?:[a-z]{1,12}\s{1,3}){0,2}D2O(?![A-Za-z\d])|addition\s{1,3}(?:of\s{1,3})?(?:(?:a|one|few|some)\s{1,3}|drops?\s{1,3}(?:of\s{1,3})?){0,3}D2O(?![A-Za-z\d])|(in\s{1,3})?D2O[\s-]{1,3}(?:exch|shak|addition)[a-z]{0,8}/gi;
+const EXCHANGE = /(?:exch(?:ang[a-z]{0,8})?\.?|shak(?:en|ing)|(?:disappear|vanish)[a-z]{0,4})\s{1,3}(?:(?!and\s)[a-z]{1,12}\s{1,3}){0,2}(?:in|with|by|on|upon|of|after)\s{1,3}(?:[a-z]{1,12}\s{1,3}){0,2}D2O(?![A-Za-z\d])|addition\s{1,3}(?:of\s{1,3})?(?:(?:a|one|few|some|\d{1,2})\s{1,3}|drops?\s{1,3}(?:of\s{1,3})?){0,3}D2O(?![A-Za-z\d])|(in\s{1,3})?D2O[\s-]{1,3}(?:exch|shak|addition)[a-z]{0,8}/gi;
 /** A text without its exchanges (EXCHANGE); "in D2O exchangeable protons are not seen" names the solvent. */
 export const withoutExchange = (t: string): string => t.replace(EXCHANGE, (w: string, solvent?: string) => (solvent ? w : ' '));
 /** A header's part up to where it turns to a reference (withoutReference), and with no lock's solvent after the sample's
@@ -189,7 +189,7 @@ export function headerSolventOf(before: string, after: string, bracketed = false
       if (pass === 'mixture') {
         // (CHCl3 in a mixture, "CHCl3 + D2O", is CDCl3, with the note, as on its own; but beside another deuterated
         // solvent, "CD3OD + CHCl3", that one is the solvent read, and the mixture is written as it is)
-        if (!protiated && holdsChcl3(part)) return { solvent: 'CDCl3', written, plain: true, note: holdsWord(part, 'CHCl3-d') ? CHCL3_D_NOTE : CHCL3_NOTE };
+        if (!protiated && holdsChcl3(part)) return { solvent: 'CDCl3', written, plain: true, note: holdsWord(part, 'CHCl3-d') || D_CHCL3.test(part) ? CHCL3_D_NOTE : CHCL3_NOTE };
         if (solventKey(part.trim(), true, true)) continue;
         const mixed = preferredSolvent(written);
         if (mixed && looksDeuterated(mixed.written)) return { solvent: mixed.name, written: onlySolvents(written) ? written : mixed.written, plain: false, note: null };
@@ -207,13 +207,20 @@ export function headerSolventOf(before: string, after: string, bracketed = false
   }
   return null;
 }
+/** CHCl3 written with its d before it, "d-CHCl3". */
+const D_CHCL3 = /(?:^|[^A-Za-z\d])d-CHCl3/i;
 /** Whether a part of a header holds CHCl3 among other solvents or words ("CHCl3 + D2O"), as a word of its own, and
  *  no deuterated solvent but D2O (the maintainer's decision, 2026-12-16: CHCl3 with D2O is CDCl3; "CD3OD + CHCl3" is
  *  read as CD3OD). */
 function holdsChcl3(part: string): boolean {
   if (!(/[+/:&]|\band\b/i.test(part) && holdsWord(part, 'CHCl3') && !holdsWord(part, 'CDCl3'))) return false;
-  const other = preferredSolvent(part.replace(/CHCl3(?:-d)?/gi, ' '), false);
-  return !other || other.name === 'D2O' || !looksDeuterated(other.written);
+  // (CHCl3-d is deuterated itself)
+  if (holdsWord(part, 'CHCl3-d') || D_CHCL3.test(part)) return true;
+  const rest = part.replace(/CHCl3/gi, ' '), other = preferredSolvent(rest, false);
+  if (other?.name !== 'D2O') return !other || !looksDeuterated(other.written);
+  // (with D2O and another deuterated solvent, "D2O + CD3OD + CHCl3", it is none either)
+  const third = preferredSolvent(`${rest.slice(0, other.start)} ${rest.slice(other.end)}`, false);
+  return !third || third.name === 'D2O' || !looksDeuterated(third.written);
 }
 /** Whether a part of a header is nothing but solvents, their ratios and the signs between them ("CDCl3 + D2O", "CDCl3/CD3OD 9:1", "CD3OD in CDCl3 (1:1)"). */
 function onlySolvents(part: string): boolean {

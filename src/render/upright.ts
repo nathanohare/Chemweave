@@ -83,14 +83,19 @@ export async function uprightPicture<P extends { mime: string; bytes: Uint8Array
   } catch { return p; }
 }
 
+/** The clockwise degrees a photo's Exif orientation turns it by (0 for none, and for a mirrored one). */
+export const turnedBy = (src: string): number => ({ 3: 180, 6: 90, 8: 270 })[srcTurn(src)] ?? 0;
+/** Whether a turn of `rot` degrees is one of `by` (90 and 450 degrees are the same turn). */
+export const turnsBy = (rot: number, by: number): boolean => Math.abs(((rot % 360) + 360) % 360 - by) <= 0.01;
+
 /**
  * A photo read from an Office file that is itself turned there (`rot`, clockwise degrees) just as its
  * Exif orientation says: the file's turn is the one, as Office shows the stored pixels, so the
  * tag is set to none and the photo isn't turned twice. Null for any other picture, left as it is.
  */
 export function placedSrc(src: string, rot: number | undefined): string | null {
-  const by = { 3: 180, 6: 90, 8: 270 }[srcTurn(src)];
-  if (by === undefined || !rot || Math.abs(((rot % 360) + 360) % 360 - by) > 0.01) return null;
+  const by = turnedBy(src);
+  if (!by || !rot || !turnsBy(rot, by)) return null;
   try {
     const { mime, bytes } = fromDataUrl(src);
     return dataUrl(withoutTurn(bytes), mime);

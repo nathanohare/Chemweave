@@ -7,7 +7,7 @@ import { implicitHydrogens } from './elements';
 import { bondLength, lookFrom, MERGE_FRACTION, sproutDir } from './chemgeom';
 import { det3, type V3 } from './perspective';
 import { haworthFaces } from './haworth';
-import { drawnHand, handWithHydrogen, readByHydrogen, sheetOf } from './ring-views';
+import { drawnHand, handWithHydrogen, needsHydrogen, sheetOf } from './ring-views';
 import { stereoAnchor, stereoSense } from './stereo';
 
 /** The atoms to work on: the ones given, or every atom when none are. */
@@ -177,8 +177,8 @@ export function removableHydrogens(doc: Doc, ids: Iterable<number>): number[] {
       if (b.order !== 1 || b.display !== 'solid') continue;
       const c = doc.atoms.get(b.a1 === h ? b.a2 : b.a1)!;
       if (c.z !== 6 || c.label) continue;
-      // (nor the one a stereocentre turned nearly edge-on is read by)
-      if (readByHydrogen(doc, c.id, h)) continue;
+      // (nor the one a stereocentre is read by: turned nearly edge-on, or with a wedge that means the mirror image without it)
+      if (needsHydrogen(doc, c.id, h)) continue;
       out.add(h);
     }
   }
