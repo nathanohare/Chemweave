@@ -116,16 +116,17 @@ export function shownFragments(d: Doc): Set<number>[] {
 /**
  * The problems the Warnings panel lists and Check Structure steps through, without those on what
  * isn't drawn: an atom or bond of a ChemDraw object hidden in the Selection Pane, or of a structure
- * drawn by a hidden figure, and a text box hidden in the Selection Pane or the Layers panel or
- * belonging to a hidden figure. The person can't see them, so they aren't counted, and Check
+ * drawn by a hidden figure, a text box hidden in the Selection Pane or the Layers panel or belonging to a
+ * hidden figure, and a bracket hidden there. The person can't see them, so they aren't counted, and Check
  * Structure doesn't select one and zoom to a place where nothing shows.
  */
-export function shownProblems<T extends { kind: 'atom' | 'bond' | 'caption'; id: number }>(d: Doc, list: T[]): T[] {
+export function shownProblems<T extends { kind: 'atom' | 'bond' | 'caption' | 'shape'; id: number }>(d: Doc, list: T[]): T[] {
   const held = figureHeld(d).hidden;
   const atomHidden = (id: number): boolean => { const a = d.atoms.get(id); return !a || isHidden(a) || held.atoms.has(id); };
   return list.filter((w) => {
     if (w.kind === 'atom') return !atomHidden(w.id);
     if (w.kind === 'bond') { const b = d.bonds.get(w.id); return !!b && !atomHidden(b.a1) && !atomHidden(b.a2); }
+    if (w.kind === 'shape') { const s = d.shapes.get(w.id); return !!s && !isHidden(s); }
     const c = d.captions.get(w.id);
     return !!c && !isHidden(c) && !held.captions.has(w.id);
   });
