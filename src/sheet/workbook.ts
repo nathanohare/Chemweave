@@ -3093,9 +3093,13 @@ function namesUsed(text: string): Set<string> {
   return new Set(toks.flatMap((t) => (t.t === 'name' || t.t === 'fn' ? [t.v.toLowerCase()] : [])));
 }
 
+/** The runs of letters, digits, _ and . in a formula: every name in it is one of them. */
+const WORDS = /[\p{L}\p{M}\p{Nd}_.]+/gu;
+
 /** Does a formula use one of these names (in lower case)? */
 function usesName(text: string, names: ReadonlySet<string>): boolean {
-  if (!names.size) return false;
+  // (looked for as words first: reading a formula into its parts takes far longer, and most use none)
+  if (!names.size || !(text.toLowerCase().match(WORDS) ?? []).some((w) => names.has(w))) return false;
   for (const n of namesUsed(text)) if (names.has(n)) return true;
   return false;
 }
@@ -4283,10 +4287,10 @@ export class Workbook {
    * formulas that read them, and those that read those, are worked out again; anything else
    * works out the whole workbook, as recalc does.
    */
-  /** Does any formula use SUBTOTAL or AGGREGATE (which leave out hidden rows)? */
+  /** Does any formula, or a defined name, use SUBTOTAL or AGGREGATE (which leave out hidden rows)? */
   private usesSubtotal(): boolean {
     for (const s of this.sheets) for (const f of s.formulas.values()) if (/\b(SUBTOTAL|AGGREGATE)\s*\(/i.test(f)) return true;
-    return false;
+    return this.names.some((n) => /\b(SUBTOTAL|AGGREGATE)\s*\(/i.test(n.formula));
   }
 
   private recalcAfter(changes: Change[], now: 'before' | 'after' = 'after'): void {

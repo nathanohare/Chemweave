@@ -87,6 +87,15 @@ it('ROWS and COLUMNS give an error they are given, and 1 for a cell that holds o
   expect(['B5', 'B6', 'B7', 'B8', 'B9', 'C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7'].map((r) => val(wb, r))).toEqual([1, 1, 4, 3, 3, 1, 1, '#REF!', 1, '#VALUE!', 9, 1048576]);
 });
 
+it('a reference handed back by INDEX, IF, CHOOSE or XLOOKUP to a cell with an error is one row, and their own errors are errors', () => {
+  const wb = book({
+    A1: '=1/0', A2: '5', B1: '=ROWS(INDEX(A1:A2,1))', B2: '=ROWS(IF(TRUE,A1))', B3: '=COLUMNS(CHOOSE(1,A1,A2))', B4: '=ROWS(XLOOKUP(5,A2,A1))', B5: '=ROWS(IF(TRUE,INDEX(A1:A2,1)))',
+    C1: '=ROWS(INDEX(A1:A2,9))', C2: '=ROWS(IF(NA(),A1))', C3: '=COLUMNS(CHOOSE(3,A1,A2))', C4: '=ROWS(XLOOKUP(7,A2,A1))', C5: '=ROWS(A1+0)', C6: '=ROWS(IF(TRUE,NA(),A1))',
+  });
+  expect(['B1', 'B2', 'B3', 'B4', 'B5'].map((x) => val(wb, x))).toEqual([1, 1, 1, 1, 1]);
+  expect(['C1', 'C2', 'C3', 'C4', 'C5', 'C6'].map((x) => val(wb, x))).toEqual(['#REF!', '#N/A', '#VALUE!', '#N/A', '#DIV/0!', '#N/A']);
+});
+
 it('a blank looked up in a range finds the empty cells past the ones in use', () => {
   const wb = book({ A1: 'a', A2: 'b', A3: 'c', D1: '=XMATCH(F1,A1:A10)', D2: '=XLOOKUP(F1,A1:A10,B1:B10,"none")', D3: '=XMATCH(F1,A1:A10,0,-1)', D4: '=XMATCH(F1,A1:A3)', D5: '=XMATCH("z",A1:A10)' });
   const seen = () => ['D1', 'D2', 'D3', 'D4', 'D5'].map((r) => val(wb, r));
@@ -262,6 +271,26 @@ describe('Subtotal and filters', () => {
       wb.edit('Remove All', () => { removeSubtotals(s, R); });
       expect(s.hiddenRows.size, `filter: ${filter}`).toBe(0);
     }
+  });
+
+  it('Remove All shows the collapsed rows that the filter\'s conditions let through', () => {
+    const wb = list(), s = wb.sheet;
+    let R = { r1: 0, c1: 0, r2: 3, c2: 1 };
+    wb.edit('Subtotal', () => { R = addSubtotals(s, R, { by: 0, fn: 9, cols: [1], replace: true }) as typeof R; s.setFilter({ range: R, conditions: { 1: { kind: 'compare', op: '<>', value: 999 } } }); });
+    wb.edit('Collapse', () => setCollapsed(s, 'row', outlineGroups(s, 'row').sort((a, b) => b.level - a.level)[0], true));
+    expect(s.hiddenRows.size).toBeGreaterThan(0);
+    wb.edit('Remove All', () => { removeSubtotals(s, R); });
+    expect(s.hiddenRows.size).toBe(0);
+  });
+
+  it('a SUBTOTAL in a name follows the filter too', () => {
+    // (1 + 2 + 4 = 7; without the 2, 5)
+    const wb = book({ B1: 'n', B2: '1', B3: '2', B4: '4', D1: '=Tot' }), s = wb.sheet;
+    wb.setNames([{ name: 'Tot', formula: `=SUBTOTAL(9,${s.name}!$B$2:$B$4)` }]);
+    wb.recalc();
+    expect(val(wb, 'D1')).toBe(7);
+    wb.edit('Filter', () => { s.setFilter({ range: { r1: 0, c1: 1, r2: 3, c2: 1 }, conditions: { 1: { kind: 'compare', op: '<>', value: 2 } } }); s.applyFilter(); });
+    expect(val(wb, 'D1')).toBe(5);
   });
 
   it('SUBTOTAL is worked out again when a filter comes to cover a row hidden by hand', () => {

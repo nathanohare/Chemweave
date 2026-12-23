@@ -69,6 +69,23 @@ describe('Data Table', () => {
     expect([g.wb.sheet.value(1, 1), g.wb.sheet.value(2, 1)]).toEqual([2, 4]);
   });
 
+  it('takes whole columns no further when another column goes on', async () => {
+    const g = windowOn(R(0, 0, MAX_ROWS - 1, 1));
+    fill(g.wb, [['far']], 4999, 7);
+    await g.enter(g.open());
+    expect(g.wb.sheet.dataTables.map((t) => t.ref)).toEqual([R(1, 1, 2, 1)]);
+  });
+
+  it('is refused over the cells of an array spilled from outside its results', async () => {
+    const g = windowOn(R(0, 0, 2, 1));
+    fill(g.wb, [['=SEQUENCE(3)']], 0, 1);
+    g.wb.settle();
+    const w = g.open();
+    await g.enter(w);
+    expect(errorIn(w.d)).toContain('spilled array');
+    expect(g.wb.sheet.value(2, 1)).toBe(3);
+  });
+
   it('is refused for more cells than a data table holds', () => {
     const g = windowOn(R(0, 0, MAX_ROWS - 2, 1));
     ToolWindow.open?.close();
@@ -189,6 +206,17 @@ describe('Isotope Pattern', () => {
     g.mode.view.selectCell(0, 0);
     await insert(g);
     expect(s.cell(0, 6)?.input).toBe('Compound');
+  });
+});
+
+describe('A number too large to hold in a file', () => {
+  it('is kept as text in an .xlsx file, not dropped', async () => {
+    const wb = new Workbook(['Data']);
+    wb.build(() => wb.sheet.setInput(0, 0, '12345'));
+    const f = unzipSync(await writeXlsx(wb, { async picture() { return null; } }));
+    const at = 'xl/worksheets/sheet1.xml';
+    f[at] = strToU8(strFromU8(f[at]).replace('<v>12345</v>', '<v>1E500</v>'));
+    expect((await readXlsx(zipSync(f))).book.sheet.value(0, 0)).toBe('1E500');
   });
 });
 

@@ -395,13 +395,13 @@ export function removeSubtotals(s: Sheet, R: Range): Range {
     for (const x of moved) folded.add(x);
   }
   const out = { ...R, r2: R.r2 - gone.length };
-  // (a filter with no conditions set hides nothing: its buttons are only there)
-  const filtering = Object.keys(s.filter?.conditions ?? {}).length > 0;
   for (let r = out.r1; r <= out.r2 + 1; r++) {
     if (!s.rowLevels.has(r)) continue;
     s.setRowLevel(r, 0);
-    if (folded.has(r) && s.hiddenRows.has(r) && !filtering) s.setRowHidden(r, false);
+    if (folded.has(r) && s.hiddenRows.has(r)) s.setRowHidden(r, false);
   }
+  // (the rows that a filter's conditions leave out are hidden again: with the outline gone, only those have a way back)
+  if (folded.size) s.applyFilter();
   tidyFolded(s, 'row');
   return out;
 }

@@ -11,7 +11,7 @@ import type { Sheet, Workbook, CellStyle } from '../sheet/workbook';
 import { mergeStyle, valueInput } from '../sheet/workbook';
 import { calculatedIn, cellHoldsContent } from '../sheet/cell-holds';
 import type { DefinedName } from '../sheet/names';
-import { Range, fitsOnSheet, keyOf, rowOf, colOf, cellName, quoteSheet, rangeName, rangesOverlap, sheetNameProblem } from '../sheet/refs';
+import { Range, fitsOnSheet, inRange, keyOf, rowOf, colOf, cellName, quoteSheet, rangeName, rangesOverlap, sheetNameProblem } from '../sheet/refs';
 import { readRef, refText, newChartId, type Chart } from '../sheet/chart';
 import { isError, type Value, maxOf } from '../sheet/values';
 import { formatValue } from '../sheet/numfmt';
@@ -20,8 +20,7 @@ import {
   tTest, fTest, zTest, matrix, movingAverage, expSmoothing, rankPercentile, sample, randomNumbers, seededRandom, fourier,
 } from '../sheet/analysis-tools';
 import { inTheWay, inTheWayText } from '../sheet/placement';
-import { usedPart } from './sheet-lines';
-import { goalSeek, dataTableRef, newDataTableId, MAX_DATA_TABLE_CELLS } from '../sheet/what-if';
+import { goalSeek, dataTableOn, newDataTableId } from '../sheet/what-if';
 import { type SolverModel, type SolverRel, type SolverEngine, defaultModel, modelNames, modelFromNames, isSolverName } from '../sheet/solver';
 import { runSolver, keepAnswer, answerReport, constraintText } from '../sheet/solver-sheet';
 
@@ -667,7 +666,8 @@ export class SheetAnalysis {
   /** Data > What-If Analysis menu. */
   whatIfMenu(x: number, y: number): void {
     // Data Table is greyed, with the reason as its tooltip, until a table is selected (S15, S85)
-    const ref = this.dataTableRef();
+    const s = this.view.sheet;
+    const ref = s ? dataTableOn(s, this.view.sel.range) : '';
     const m = popupMenu(x, y, [
       ['Goal Seek…', () => this.goalSeekWindow()],
       ['Data Table…', () => this.dataTableWindow(), typeof ref !== 'string'],
@@ -729,20 +729,11 @@ export class SheetAnalysis {
     w.show();
   }
 
-  /** The result cells of the data table the selection makes, or why it makes none. Whole columns or rows go as far as the cells in use. */
-  private dataTableRef(): Range | string {
-    const s = this.view.sheet;
-    const sel = this.view.sel.range;
-    const ref = dataTableRef(s ? usedPart(sel, Math.max(s.lastRow, s.lastDataRow), s.lastCol) : sel);
-    if (typeof ref !== 'string' && (ref.r2 - ref.r1 + 1) * (ref.c2 - ref.c1 + 1) > MAX_DATA_TABLE_CELLS) return `A data table can have up to ${MAX_DATA_TABLE_CELLS.toLocaleString('en-US')} result cells. Select fewer cells.`;
-    return ref;
-  }
-
   /** Data Table: select the table (values, formulas and the result cells), then give its input cell(s). */
   dataTableWindow(): void {
     const s = this.view.sheet;
     if (!s || s.dashboard) return;
-    const ref = this.dataTableRef();
+    const ref = dataTableOn(s, this.view.sel.range);
     if (typeof ref === 'string') { this.host.flash(ref, 7000); return; }
     // (the block with its values and formulas: whole columns are taken as far as their cells go)
     const sel: Range = { r1: ref.r1 - 1, c1: ref.c1 - 1, r2: ref.r2, c2: ref.c2 };
@@ -777,7 +768,10 @@ export class SheetAnalysis {
         if (away) return away;
         if (!this.wb.sheets.includes(s)) return 'The sheet this window was opened on is gone.';
         const way = inTheWay(s, ref);
-        return way && inTheWayText(way, 'The results');
+        if (way) return inTheWayText(way, 'The results');
+        // (an array spilled there from a cell outside, or blocked from it, would only show #SPILL! over the results)
+        const arrays = [...s.spills, ...s.spillWanted].some(([k, r]) => rangesOverlap(r, ref) && !inRange(ref, rowOf(k), colOf(k)));
+        return arrays ? 'The results would overlap the cells of a spilled array. Choose an empty location.' : null;
       };
       // on the sheet the window was opened on, whichever sheet is showing now
       const go = () => {

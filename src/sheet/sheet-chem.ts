@@ -244,8 +244,9 @@ export class SheetChem implements ChemHost {
   }
 
   /** Note whether an answer kept under `id` in a map is the engine's failure, from the engine that came up `asked`th. */
-  private noteFailure<K, V>(failed: boolean, id: string, asked: number, map: Map<K, Kept<V>>, key: K): void {
-    if (failed) this.failures.set(id, { asked, forget: () => map.delete(key) });
+  private noteFailure<K, V>(failed: boolean, id: string, asked: number, map: Map<K, Kept<V>>, key: K, query?: number): void {
+    // (and why a query couldn't tell, which is said for as long as it is kept)
+    if (failed) this.failures.set(id, { asked, forget: () => { map.delete(key); if (query !== undefined) this.matchErrors.delete(query); } });
     else { this.failures.delete(id); this.retried.delete(id); }
   }
 
@@ -375,12 +376,12 @@ export class SheetChem implements ChemHost {
           (res) => {
             asked.forEach((k, i) => {
               const r = res.results[i];
-              this.noteFailure(typeof r !== 'boolean', `m${k}`, engine, this.matches, k);
+              this.noteFailure(typeof r !== 'boolean', `m${k}`, engine, this.matches, k, q.qid);
               if (typeof r === 'boolean') this.keep(this.matches, k, r);
               else { this.keep(this.matches, k, null); failed(res.error ?? 'The chemistry engine could not check this structure'); }
             });
           },
-          (e) => { asked.forEach((k) => { this.keep(this.matches, k, null); this.noteFailure(true, `m${k}`, engine, this.matches, k); }); failed(`The chemistry engine stopped${e instanceof Error && e.message ? `: ${e.message}` : ''}.`); },
+          (e) => { asked.forEach((k) => { this.keep(this.matches, k, null); this.noteFailure(true, `m${k}`, engine, this.matches, k, q.qid); }); failed(`The chemistry engine stopped${e instanceof Error && e.message ? `: ${e.message}` : ''}.`); },
         ));
       }
       for (const [ref, want] of hammetts) {

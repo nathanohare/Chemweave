@@ -888,9 +888,36 @@ function sizeOf(argNodes: Node[], host: EvalHost, rows: boolean): Value {
   const a = evalNode(argNodes[0], host);
   if (isBlock(a)) return rows ? a.h : a.w;
   if (!isError(a)) return 1;
-  const r = pointsAtCell(argNodes[0], host) ? refOf(argNodes[0], host) : a;
-  // (the cell's own error, unless there is no such cell)
-  return isError(r) || r.broken || r.spill || (r.sheet !== undefined && !host.hasSheet(r.sheet)) ? a : 1;
+  return errorOfCell(argNodes[0], a, host) ? 1 : a;
+}
+
+/**
+ * Is `err`, the answer of `n`, what one cell that `n` refers to holds, and not an error of `n` itself: A1, OFFSET(…), and
+ * the functions that hand back a reference they are given (INDEX(A1:A3,2), IF(TRUE,A1)…)? A cell's error comes through those as
+ * the very same object, and one they make is a new one.
+ */
+function errorOfCell(n: Node, err: CellError, host: EvalHost, inner = false): boolean {
+  if (pointsAtCell(n, host)) {
+    const r = refOf(n, host);
+    // (there may be no such cell)
+    return !isError(r) && !r.broken && !r.spill && (r.sheet === undefined || host.hasSheet(r.sheet)) && (!inner || evalNode(n, host) === err);
+  }
+  if (n.t === 'at') return holdsError(n.x, err, host) || errorOfCell(n.x, err, host, true);
+  if (n.t !== 'fn') return false;
+  const gives = (x: Node) => evalNode(x, host) === err;
+  switch (n.name) {
+    case 'INDEX': return !n.args.slice(1).some(gives) && (holdsError(n.args[0], err, host) || errorOfCell(n.args[0], err, host, true));
+    case 'XLOOKUP': return n.args.length > 2 && !gives(n.args[0]) && (holdsError(n.args[2], err, host) || errorOfCell(n.args[2], err, host, true));
+    // (the first argument decides: its error is the function's own)
+    case 'IF': case 'IFS': case 'CHOOSE': case 'SWITCH': return !gives(n.args[0]) && n.args.slice(1).some((x) => errorOfCell(x, err, host, true));
+    default: return false;
+  }
+}
+
+/** Is `err` in a block of cells that `n` refers to? */
+function holdsError(n: Node, err: CellError, host: EvalHost): boolean {
+  const b = n.t === 'ref' || n.t === 'name' ? evalNode(n, host) : null;
+  return b !== null && isBlock(b) && !!b.at && b.block.some((row) => row.includes(err));
 }
 
 /** Functions whose cells can't be known from the formula's text, or whose answers change by themselves, so they are worked out again after the others and after every change. */
