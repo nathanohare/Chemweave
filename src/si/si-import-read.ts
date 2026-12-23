@@ -13,9 +13,10 @@
 // says what went wrong in plain words.
 
 import { writeMarkup, type Run, type VAlign } from './markup';
-import { docxProblem, errName, isWordPackage, parseXml, pdfSpans, readingPdf, shownPage, unzipDocx } from './ms-read';
+import { docxProblem, errName, isWordPackage, lockedDoc, parseXml, pdfSpans, readingPdf, shownPage, unzipDocx } from './ms-read';
 import type { Span } from './ms-parse';
 import { cfbStreams } from '../io/cfb';
+import { passwordKind } from '../io/ooxml';
 import { WORD_MAX_COLS } from '../table';
 import { isAlnum, isLower, median, rx, search, match, strip, rstrip, lstrip, sub } from './py';
 import { pushAll } from '../io/min-max';
@@ -161,7 +162,7 @@ export async function readSiFile(name: string, bytes: Uint8Array, progress: Prog
   if (suffix === '.docx' || (suffix === '.doc' && isWordPackage(bytes))) return readSiDocxSteps(name, bytes, progress);
   if (suffix === '.pdf') return readSiPdf(name, bytes, progress);
   const res = newResult(name, suffix.replace(/^\./, ''));
-  res.error = `“${name}” is not a Word (.docx) or PDF file. Older Word files (.doc) can be saved as .docx from Word (File ▸ Save As).`;
+  res.error = suffix === '.doc' && passwordKind(bytes) ? lockedDoc(name) : `“${name}” is not a Word (.docx) or PDF file. Older Word files (.doc) can be saved as .docx from Word (File ▸ Save As).`;
   return res;
 }
 

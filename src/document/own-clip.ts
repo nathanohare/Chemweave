@@ -9,11 +9,12 @@
 // left out.
 
 import type { ParaStyle, TextRun } from '../model';
-import type { DocObject } from './document';
+import type { DocObject, FromPicture } from './document';
 import { cleanRef, type Reference } from './references';
 import { ownCopy } from '../text/own-copy';
-import { soundChart, soundContents } from '../io/clip-check';
+import { finiteNumbers, soundChart, soundContents } from '../io/clip-check';
 import { withoutBook, type ChartBox } from '../sheet/chart-box';
+import { MAX_TABLE_CELLS, OWN_MAX_COLS } from '../table';
 
 /** Our own copy of document text: its runs, paragraphs, figures and fields, and the references its citations cite. */
 export interface OwnCopy { runs: TextRun[]; paras: ParaStyle[]; objects: Record<number, DocObject>; references?: Reference[]; /** Which open document it was copied from (so a compound number pasted back into it stays the same compound). */ from?: string;
@@ -55,7 +56,7 @@ const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !
 type Spec =
   | { num: [number, number] } | { int: [number, number] } | 'str' | 'data' | 'bool'
   | { oneOf: readonly string[] } | { list: Spec; max?: number } | { obj: Record<string, Spec>; need?: string[] }
-  | { orNull: Spec } | { make: (v: unknown) => unknown };
+  | { orNull: Spec } | { make: (v: unknown, stored?: boolean) => unknown };
 
 const num = (lo = -FAR, hi = FAR): Spec => ({ num: [lo, hi] });
 const int = (lo: number, hi: number): Spec => ({ int: [lo, hi] });
@@ -66,31 +67,33 @@ const obj = (o: Record<string, Spec>, ...need: string[]): Spec => ({ obj: o, nee
 const geoId: Spec = { make: (v) => (typeof v === 'string' && (v.length <= MAX_STR || (v.length <= MAX_INK && /^ink:[\d.]+:[\d,]*$/.test(v))) ? v : undefined) };
 const clamp = (v: number, [lo, hi]: [number, number]) => Math.min(hi, Math.max(lo, v));
 
-/** `v` rebuilt by `s`: undefined when it isn't of its kind. */
-function rebuild(v: unknown, s: Spec, depth = 0): unknown {
+/** `v` rebuilt by `s`: undefined when it isn't of its kind. `stored`: from a file saved here rather than a copy, whose other settings stay. */
+function rebuild(v: unknown, s: Spec, depth = 0, stored = false): unknown {
   if (depth > 20) return undefined;
-  if (s === 'str') return typeof v === 'string' && v.length <= MAX_STR ? v : undefined;
-  if (s === 'data') return typeof v === 'string' && v.length <= MAX_DATA ? v : undefined;
+  if (s === 'str') return typeof v === 'string' && (stored || v.length <= MAX_STR) ? v : undefined;
+  if (s === 'data') return typeof v === 'string' && (stored || v.length <= MAX_DATA) ? v : undefined;
   if (s === 'bool') return typeof v === 'boolean' ? v : undefined;
   if ('num' in s) return typeof v === 'number' && !Number.isNaN(v) ? clamp(v, s.num) : undefined;
   if ('int' in s) return typeof v === 'number' && !Number.isNaN(v) ? clamp(Math.round(v), s.int) : undefined;
   if ('oneOf' in s) return typeof v === 'string' && s.oneOf.includes(v) ? v : undefined;
-  if ('orNull' in s) return v === null ? null : rebuild(v, s.orNull, depth + 1);
-  if ('make' in s) return s.make(v) ?? undefined;
+  if ('orNull' in s) return v === null ? null : rebuild(v, s.orNull, depth + 1, stored);
+  if ('make' in s) return s.make(v, stored) ?? undefined;
   if ('list' in s) {
     if (!Array.isArray(v) || v.length > (s.max ?? 10_000)) return undefined;
     const out: unknown[] = [];
-    for (const x of v) { const y = rebuild(x, s.list, depth + 1); if (y === undefined) return undefined; out.push(y); }
+    for (const x of v) { const y = rebuild(x, s.list, depth + 1, stored); if (y === undefined) return undefined; out.push(y); }
     return out;
   }
   if (!isObj(v)) return undefined;
   const out: Obj = {};
   for (const [k, ks] of Object.entries(s.obj)) {
     if (v[k] === undefined) continue;
-    const y = rebuild(v[k], ks, depth + 1);
+    const y = rebuild(v[k], ks, depth + 1, stored);
     // (a setting of the wrong kind is left out; one the object must have leaves it out)
     if (y !== undefined) out[k] = y;
   }
+  // (what a file saved here has besides: settings a copy doesn't carry)
+  if (stored) for (const [k, x] of Object.entries(v)) if (k !== '__proto__' && !Object.hasOwn(s.obj, k) && finiteNumbers(x)) out[k] = x;
   return (s.need ?? []).every((k) => out[k] !== undefined) ? out : undefined;
 }
 
@@ -115,7 +118,7 @@ const point = list(num(), 2);
 /** A picture's corrections and colors (PictureFx). */
 const fx = obj({
   bright: num(-1, 1), contrast: num(-1, 1), sharpen: num(-1, 1), alpha: num(0, 1), clear: 'str', shape: 'str',
-  recolor: { make: (v) => rebuild(v, isObj(v) && v.kind === 'bw' ? obj({ kind: oneOf('bw'), level: num(0, 1) }, 'kind') : isObj(v) && v.kind === 'tint' ? obj({ kind: oneOf('tint'), dark: 'str', light: 'str' }, 'kind', 'dark', 'light') : obj({ kind: oneOf('grey', 'sepia', 'washout') }, 'kind')) },
+  recolor: { make: (v, stored) => rebuild(v, isObj(v) && v.kind === 'bw' ? obj({ kind: oneOf('bw'), level: num(0, 1) }, 'kind') : isObj(v) && v.kind === 'tint' ? obj({ kind: oneOf('tint'), dark: 'str', light: 'str' }, 'kind', 'dark', 'light') : obj({ kind: oneOf('grey', 'sepia', 'washout') }, 'kind'), 0, stored) },
   bg: obj({ tol: num(0, 255), keep: list(point), drop: list(point) }),
 });
 /** A file embedded in a Word document (Embedded): its extension names its part, so letters and digits only. */
@@ -123,22 +126,25 @@ const embed = obj({
   prog: 'str', part: oneOf('ole', 'package'), ext: { make: (v) => (typeof v === 'string' && /^[A-Za-z0-9]{0,10}$/.test(v) ? v : undefined) },
   data: 'data', name: 'str', icon: 'bool',
 }, 'prog', 'part', 'ext', 'data');
-const pictureSrc: Spec = { make: (v) => (typeof v === 'string' && v.length <= MAX_DATA && /^data:image\//i.test(v) ? v : undefined) };
+// (a file's own picture may be of any length: what the file may hold is bounded as it is unpacked)
+const pictureSrc: Spec = { make: (v, stored) => (typeof v === 'string' && (stored || v.length <= MAX_DATA) && /^data:image\//i.test(v) ? v : undefined) };
 const picture = obj({
   kind: oneOf('picture'), src: pictureSrc, w: num(1), h: num(1), px: size, scale: num(0.01, 100), look: figureLook, float,
-  chart: { make: (v) => (soundChart(v) ? withoutBook(v as ChartBox) : undefined) }, crop, fx, embed, alt: 'str', rot: num(-360, 360), flipH: 'bool', flipV: 'bool',
+  chart: { make: (v, stored) => (soundChart(v) ? (stored ? v : withoutBook(v as ChartBox)) : undefined) }, crop, fx, embed, alt: 'str', rot: num(-360, 360), flipH: 'bool', flipV: 'bool',
 }, 'kind', 'src', 'w', 'h');
 /** What a structure made from a picture (Make Editable) keeps of it (FromPicture). */
 const fromPicture = obj({
   picture, at: box, style: oneOf('match', 'default'),
   look: obj({ bondLength: num(0), lineWidth: { orNull: num(0) }, labelSize: { orNull: num(0) }, preset: 'str' }, 'bondLength'),
-  parts: list({ make: (v) => rebuild(v, isObj(v) && typeof v.molblock === 'string'
+  parts: list({ make: (v, stored) => rebuild(v, isObj(v) && typeof v.molblock === 'string'
     ? obj({ box, molblock: 'str' }, 'molblock')
-    : obj({ box, frame: box, graph: obj({ symbols: list('str'), coords: list(point), edges: list(list(num())), confidence: num(0, 1) }, 'symbols', 'coords', 'edges', 'confidence') }, 'graph', 'frame')) }),
+    : obj({ box, frame: box, graph: obj({ symbols: list('str'), coords: list(point), edges: list(list(num())), confidence: num(0, 1) }, 'symbols', 'coords', 'edges', 'confidence') }, 'graph', 'frame'), 0, stored) }),
   px: size,
   texts: list(obj({ words: list(obj({ t: 'str', box: list(num(), 4), c: num() }, 't', 'box', 'c')), base: num() }, 'words', 'base')),
   trace: obj({ on: 'bool', opacity: num(0, 1), tint: oneOf('original', 'gray', 'blue', 'red') }, 'on', 'opacity', 'tint'),
 }, 'picture', 'at', 'style');
+/** What a structure keeps of the picture it was made from, stored in a file saved here, without the settings that aren't sound: a copy of it, or null when it is no picture. */
+export const storedFromPicture = (v: unknown): FromPicture | null => structuredClone((rebuild(v, fromPicture, 0, true) as FromPicture | undefined) ?? null);
 const drawing = obj({
   kind: oneOf('drawing'), contents: { make: (v) => soundContents(v) }, scale: num(0.01, 100), look: figureLook, float, alt: 'str',
   frame: box, rot: num(-360, 360), flipH: 'bool', flipV: 'bool', fromPicture,
@@ -154,16 +160,16 @@ const line = obj({ style: oneOf('none', 'single', 'double', 'dotted', 'dashed'),
 const margins = obj({ top: num(0), bottom: num(0), left: num(0), right: num(0) }, 'top', 'bottom', 'left', 'right');
 const justify = oneOf('left', 'center', 'right', 'justify');
 const cell = obj({
-  runs, paras, align: justify, span: int(1, 1000), rowSpan: int(1, 10_000), fill: 'str', noFill: 'bool', valign: oneOf('center', 'bottom'), textDir: oneOf('tbRl', 'btLr', 'lrTbV', 'tbRlV', 'tbLrV'),
+  runs, paras, align: justify, span: int(1, OWN_MAX_COLS), rowSpan: int(1, MAX_TABLE_CELLS), fill: 'str', noFill: 'bool', valign: oneOf('center', 'bottom'), textDir: oneOf('tbRl', 'btLr', 'lrTbV', 'tbRlV', 'tbLrV'),
   fig: size, borders: obj({ top: line, bottom: line, left: line, right: line }),
   pad: obj({ top: num(0), bottom: num(0), left: num(0), right: num(0) }),
 }, 'runs');
 const tableData = obj({
-  cols: list(num(0), 1000), rows: list(list(cell, 1000)), head: int(0, 10_000), lines: oneOf('acs', 'grid', 'none'), lineW: num(0, 100),
-  edges: list(list(obj({ left: num(), top: num(), bottom: num(), right: num() }, 'left', 'top', 'bottom', 'right'), 1000)), edgesKey: 'str',
-  align: list(justify, 1000), size: num(0.5, 4000), title: runs, notes: runs, style: 'str', styleColor: 'str',
+  cols: list(num(0), OWN_MAX_COLS), rows: list(list(cell, OWN_MAX_COLS), MAX_TABLE_CELLS), head: int(0, MAX_TABLE_CELLS), lines: oneOf('acs', 'grid', 'none'), lineW: num(0, 100),
+  edges: list(list(obj({ left: num(), top: num(), bottom: num(), right: num() }, 'left', 'top', 'bottom', 'right'), OWN_MAX_COLS), MAX_TABLE_CELLS), edgesKey: 'str',
+  align: list(justify, OWN_MAX_COLS), size: num(0.5, 4000), title: runs, notes: runs, style: 'str', styleColor: 'str',
   look: obj({ header: 'bool', total: 'bool', bandRows: 'bool', firstCol: 'bool', lastCol: 'bool', bandCols: 'bool' }),
-  pad: margins, rowH: list({ orNull: obj({ h: num(0), exact: 'bool' }, 'h') }), noRepeat: 'bool',
+  pad: margins, rowH: list({ orNull: obj({ h: num(0), exact: 'bool' }, 'h') }, MAX_TABLE_CELLS), noRepeat: 'bool',
   width: { make: (v) => (v === 'auto' ? v : rebuild(v, obj({ pct: num(0, 1000) }, 'pct'))) }, indent: num(), autofit: 'bool',
   float: obj({ hFrom: oneOf('text', 'margin', 'page'), vFrom: oneOf('text', 'margin', 'page'), x: num(), y: num(),
     xAlign: oneOf('left', 'center', 'right', 'inside', 'outside'), yAlign: oneOf('top', 'center', 'bottom', 'inside', 'outside', 'inline'),
@@ -280,6 +286,20 @@ function hasCycleOrDeepNest(objects: Record<number, DocObject>): boolean {
   return false;
 }
 
+/** Whether a copy's tables hold more cells in all than one opened table may (counted before any of them is checked, each taking as long as it is large). */
+function tooManyCells(objects: Obj): boolean {
+  let n = 0;
+  for (const o of Object.values(objects)) {
+    const t = isObj(o) && o.kind === 'table' && isObj(o.table) ? o.table : null;
+    if (!t) continue;
+    // (its lines and row heights are lists as long as its rows)
+    const rows = [t.rows, t.edges].map((x) => (Array.isArray(x) ? x.reduce((k: number, r: unknown) => k + (Array.isArray(r) ? Math.max(1, r.length) : 1), 0) : 0));
+    n += Math.max(...rows, Array.isArray(t.rowH) ? t.rowH.length : 0);
+    if (n > MAX_TABLE_CELLS) return true;
+  }
+  return false;
+}
+
 /** How many bibliographies, and how many lists of any kind (contents, figures, authorities, an index too), a copy may bring: each is laid out from the whole document. */
 const MAX_BIBS = 10, MAX_LISTS = 100;
 const LISTS: ReadonlySet<DocObject['kind']> = new Set(['bib', 'toc', 'tof', 'index', 'toa'] as const);
@@ -337,7 +357,8 @@ function eachItsOwn(runs: TextRun[], objects: Record<number, DocObject>, copies:
  * file); null when its text doesn't read as a copy's, so the clipboard's HTML or text is pasted.
  */
 export function checkedOwn(v: unknown): OwnCopy | null {
-  if (!isObj(v) || !isObj(v.objects)) return null;
+  // (with more cells than a table opens with, the clipboard's HTML is pasted, which says which rows it leaves out)
+  if (!isObj(v) || !isObj(v.objects) || tooManyCells(v.objects)) return null;
   const text = ownCopy(v, 'own');
   if (!text) return null;
   const objects: Record<number, DocObject> = {};
