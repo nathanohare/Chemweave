@@ -132,7 +132,7 @@ describe('a label with two atoms that could give the metal a pair', () => {
         const mol = molfileToSave(d, [...d.atoms.keys()]).molblock;
         // (the donor: the atom the V3000 coordination bond, type 9, starts from)
         const donor = /^M {2}V30 \d+ 9 (\d+) /m.exec(mol)![1];
-        expect(new RegExp(String.raw`^M {2}V30 ${Number(donor)} ([A-Z][a-z]?) `, 'm').exec(mol)![1], `${label}, save ${save}`).toBe(el);
+        expect(mol.split('\n').map((l) => /^M {2}V30 (\d+) ([A-Z][a-z]?) /.exec(l)).find((m) => m?.[1] === donor)![2], `${label}, save ${save}`).toBe(el);
         d = opened(mol);
       }
     }
