@@ -3990,13 +3990,17 @@ export class SiMode {
         const go = await askChoice('Apply Defaults to All Spectra', `${own} spectrum file${own === 1 ? ' has' : 's have'} settings of ${own === 1 ? 'its' : 'their'} own (and perhaps a structure box dragged to a place of ${own === 1 ? 'its' : 'their'} own). They will all follow the settings above.`, [{ value: 'go', label: 'Apply Defaults', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
         if (go !== 'go') return;
         await this.act(async () => {
+          // (one that can't be saved keeps its settings, and is named at the end; the others go on)
+          const failed: string[] = [];
+          let why = '';
           for (const c of p.compounds) {
             let touched = false;
             const was = cloneJson(c.data);
             for (const [, i] of spectrumItems(c)) if (i.layout || i.pages) { delete i.layout; delete i.pages; touched = true; }
             // (put back when it can't be saved)
-            if (touched) try { await p.saveCompound(c); } catch (e) { putBack(c.data, was); throw e; }
+            if (touched) try { await p.saveCompound(c); } catch (e) { putBack(c.data, was); failed.push(this.idOf(c)); why ||= e instanceof Error ? e.message : String(e); }
           }
+          if (failed.length) this.host.flash(`Could not apply the defaults to the spectra of ${failed.length > 5 ? `${failed.slice(0, 5).join(', ')} and ${failed.length - 5} more` : failed.join(', ')}: ${why}`, 8000);
         });
       })());
       card.append(reset);
@@ -5772,11 +5776,17 @@ export class SiMode {
     };
   }
 
+  /** Change `o` and save it; a save that fails leaves it as it was, so the page shows what is saved and the next save doesn't write this. */
+  private async savedOr(o: Json, change: () => void, save: () => Promise<void>): Promise<void> {
+    const was = cloneJson(o);
+    try { change(); await save(); } catch (e) { putBack(o, was); throw e; }
+  }
+
   /** A change to the view of the dashboard shown (saved as one step of Undo); `redraw`: its grid is drawn again. */
   private async dashChange(f: (t: NonNullable<ReturnType<SiMode['dashTarget']>>) => void, redraw = true): Promise<void> {
     const t = this.dashTarget();
     if (!t || this.project?.readOnly) return;
-    await this.act(async () => { f(t); await t.save(); }, false);
+    await this.act(() => this.savedOr(t.holder, () => f(t), t.save), false);
     if (redraw) this.dashRedraw?.();
     this.dashShown();
   }
@@ -6026,7 +6036,7 @@ export class SiMode {
     if (cmd === 'refresh') { this.forgetStructure(); this.warnings.clear(); this.shownKey = ''; this.refresh(); return; }
     if (p.readOnly) { this.host.flash('This SI project is open read-only: the dashboard’s choices can’t be saved.'); this.dashShown(); return; }
     const change = async (f: () => void): Promise<void> => {
-      await this.act(async () => { f(); await t.save(); }, false);
+      await this.act(() => this.savedOr(t.holder, f, t.save), false);
       this.dashRedraw?.();
       this.dashShown();
     };
@@ -6061,7 +6071,7 @@ export class SiMode {
       const got = await ask('Status Colors', [], { ok: 'Use Colors', note: 'The color of each kind of dashboard cell, for this project. Cells are tinted lightly so their text stays readable.', body: body.el });
       if (!got) return;
       const colors = body.read();
-      await this.act(async () => { storeStatusColors(p.settings, colors); await p.saveSettings(); }, false);
+      await this.act(() => this.savedOr(p.settings, () => storeStatusColors(p.settings, colors), () => p.saveSettings()), false);
       this.dashRedraw?.();
     }
   }
@@ -7913,8 +7923,9 @@ export class SiMode {
     import('./si-settings').then(({ siSettingsWindow }) => siSettingsWindow(p, {
       save: (change) => this.act(async () => {
         if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
-        await change();
-        await p.saveSettings();
+        // (a save that fails leaves the settings as they were)
+        const was = cloneJson(p.settings);
+        try { await change(); await p.saveSettings(); } catch (e) { putBack(p.settings, was); throw e; }
         // (structures and schemes are drawn again in the style chosen)
         this.forgetStructure();
         this.host.changed();
