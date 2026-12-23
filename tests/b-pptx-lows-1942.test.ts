@@ -256,3 +256,13 @@ describe('lengths with a unit in an Excel drawing', () => {
     expect([o.at.dx, o.lineW]).toEqual([12, 2]);
   });
 });
+
+describe('ink that can\'t be read', () => {
+  it('is said to be left out', async () => {
+    const b = await saved((d) => { d.addShape(rect()); });
+    expect(readPptx(b).warnings.join()).not.toMatch(/\bink\b/);
+    // (with no picture beside it, and naming a part that isn't there)
+    const got = readPptx(edited(b, (x) => x.replace('</p:spTree>', '<p14:contentPart xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" r:id="rId99"><p14:nvContentPartPr><p14:cNvPr id="90" name="Ink 1"/><p14:cNvContentPartPr/><p14:nvPr/></p14:nvContentPartPr><p14:xfrm><a:off x="0" y="0"/><a:ext cx="127000" cy="127000"/></p14:xfrm></p14:contentPart></p:spTree>')));
+    expect(got.warnings.join()).toMatch(/ink could not be read/);
+  });
+});
