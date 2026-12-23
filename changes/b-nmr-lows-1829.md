@@ -1,4 +1,4 @@
-Fixed: SI Project: a 13C list of whole numbers that starts with an atom's label in brackets, such as 170 (C=O), 128 (2C), is read from its first shift.
+Fixed: Check NMR Data and SI Project: a 13C list of whole numbers that starts with an atom's label in brackets, such as 170 (C=O), 128 (2C), is read from its first shift.
 Fixed: Check NMR Data and SI Project: the numbers of a ratio, such as dr 3:1, 9:1 CDCl3/CD3OD or 9.5:0.5:0.1, are not read as shifts.
 Fixed: Check NMR Data and SI Project: in a 13C list, a number too large for a shift, such as 1234, is passed over, and the shifts after it are read.
 Fixed: Check NMR Data: a list of a mass spectrum's fragments after the 13C shifts, such as 310, 105, 77, is not read as shifts.

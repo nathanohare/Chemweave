@@ -160,13 +160,12 @@ function tidy(part: string): string {
 export const LOCK_BRACKET = /^(.*?)\s{0,3}[([]\s{0,3}[^\s,;()[\]]{1,20}(?:\s{0,3},\s{0,3}|\s{1,3})(?:[a-z]{1,12}\s{1,3})?lock(?:\s{0,3}[,;][^()[\]]{0,40})?[)\]](?:\s[^()[\]]{0,60})?$/i;
 /** The D2O a sample was shaken with to exchange its OH and NH, no solvent of the spectrum: "exchanges in D2O", "exchange
  *  checked with D2O", "exch. with D2O", "disappears on addition of D2O", "shaken with D2O", "D2O exchangeable", "D2O shake", "on D2O addition". */
-const EXCHANGE = /(?:exch(?:ang[a-z]{0,8})?\.?|shak(?:en|ing)|(?:disappear|vanish)[a-z]{0,4}|addition)\s{1,3}(?:(?!and\s)[a-z]{1,12}\s{1,3}){0,2}(?:in|with|by|on|upon|of|after)\s{1,3}(?:[a-z]{1,12}\s{1,3}){0,2}D2O(?![A-Za-z\d])|(in\s{1,3})?D2O[\s-]{1,3}(?:exch|shak|addition|added|wash)[a-z]{0,8}/gi;
+const EXCHANGE = /(?:exch(?:ang[a-z]{0,8})?\.?|shak(?:en|ing)|(?:disappear|vanish)[a-z]{0,4})\s{1,3}(?:(?!and\s)[a-z]{1,12}\s{1,3}){0,2}(?:in|with|by|on|upon|of|after)\s{1,3}(?:[a-z]{1,12}\s{1,3}){0,2}D2O(?![A-Za-z\d])|addition\s{1,3}(?:of\s{1,3})?(?:(?:a|one|few|some)\s{1,3}|drops?\s{1,3}(?:of\s{1,3})?){0,3}D2O(?![A-Za-z\d])|(in\s{1,3})?D2O[\s-]{1,3}(?:exch|shak|addition)[a-z]{0,8}/gi;
 /** A text without its exchanges (EXCHANGE); "in D2O exchangeable protons are not seen" names the solvent. */
 export const withoutExchange = (t: string): string => t.replace(EXCHANGE, (w: string, solvent?: string) => (solvent ? w : ' '));
-/** A header's part up to where it turns to a reference (withoutReference), without a D2O exchange (withoutExchange), and with no lock's solvent after the sample's
+/** A header's part up to where it turns to a reference (withoutReference), and with no lock's solvent after the sample's
  *  own: "acetone (CDCl3 lock)" is "acetone". "sample (CDCl3 lock)", which names no other, keeps its bracket. */
-export function sampleOf(whole: string): string {
-  const part = withoutExchange(whole);
+export function sampleOf(part: string): string {
   const own = LOCK_BRACKET.exec(part.trim())?.[1].trim();
   return withoutReference(own && (solventKey(own, true, true) || assumedDeuteration(own, true) || preferredSolvent(own)) ? own : part);
 }
@@ -227,6 +226,11 @@ function onlySolvents(part: string): boolean {
  *  ("1H NMR, 400 MHz, acetone, δ …", "1H NMR (methanol-d) (400 MHz) δ …"); else a header after the shifts. null
  *  when it names none. */
 export function reportSolvent(text: string): HeaderSolvent | null {
+  // (the D2O a sample was shaken with, "(400 MHz, DMSO, D2O exchange)", is the solvent only where nothing else is named)
+  const own = withoutExchange(text);
+  return (own === text ? null : solventRead(own)) ?? solventRead(text);
+}
+function solventRead(text: string): HeaderSolvent | null {
   const heads = reportHeaders(text);
   const early = heads.find((h) => !h.late);
   // (a report of 2H, run in a protiated solvent: its CHCl3 is no CDCl3)

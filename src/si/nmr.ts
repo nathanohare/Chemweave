@@ -71,7 +71,7 @@ export function frequency(text: string): number | null {
 export const solventOf = (text: string, header = headerSolvent(text)): string => header?.name ?? namedSolvent(text)?.name ?? '';
 
 /** A solvent of the preamble that belongs to a literature comparison, up to its comma: "cf. lit. CD3OD,". */
-const LITERATURE_PART = /\b(?:cf\.?(?:\s{0,3}lit\.?)?|compare)\s{1,3}(?:in\s{1,3})?[^\s,;:.()δ]{1,30}(?=\s{0,3}(?:[,;:]|$))/gi;
+const LITERATURE_PART = /\b(?:cf\.?(?:\s{0,3}lit\.?)?|compare)\s{1,3}(?:in\s{1,3})?[^\s,;:.()δ]{1,30}(?=\s{0,3}[,;])|\bcf\.?\s{0,3}lit\.?\s{1,3}(?:in\s{1,3})?[^\s,;:.()δ]{1,30}(?=\s{0,3}$)/gi;
 
 /** The solvent a report names when its header names none: one named in the header's text and the preamble before the first shift,
  *  "1H NMR (400 MHz) 10% CD3OD in CDCl3 δ 7.26" or "10% [D4]-methanol in CDCl3" (the one after "in"); else the first deuterated one, or the first named, in the
@@ -488,8 +488,8 @@ function unlabelled(data: string, afterDelta: boolean): string {
   if (afterDelta) data = data.replace(/^\s*ppm(?=[−-]?\d)/, '').replace(OTHER_NUCLEUS, '');
   data = data.replace(LATER_NUCLEUS, ' ');
   // (a carbon's label with a dash between it and its shift, "C1 – 171.36", is no range; "δH7 – 6.8" is one)
-  if (afterDelta) data = data.replace(/^\s*C-?\d{1,2}[a-z'′″]{0,2}\s{1,3}[–—-]\s{1,3}(?=\d{1,3}\.\d)/, ' ');
-  if (afterDelta) data = data.replace(/^\s*[HC](?=[−-]?\d)(?![−-]?\d{1,3}[a-z']*\s*\(\s*[−-]?\d+\.\d)(?![−-]\d+[a-z'′″]*(?:\s|:))(?!\d{1,2}(?:[–—-]|\s{1,3}(?:and|[–—])\s{1,3})[CH]?\d{1,2}\s{0,3}:|\d{1,3}[a-z'′″]*\s{0,3}(?:[:=]|\/\s{0,3}(?:[CH]\d|\d{1,3}[a-z'′]{0,2}\s{0,3}[:=]))|\d{1,2}[a-z'′]*\s{1,3}\d{1,3}(?:\.\d|\s{0,3}(?:[,;(]|$))|\d{1,2}[a-z'′]{0,2}\s{0,3},\s{0,3}[CH]?\d{1,3}[a-z'′]{0,2}\s{0,3}[:=])/, '');
+  if (afterDelta) data = data.replace(/^\s*C-?(\d{1,2})[a-z'′″]{0,2}\s{1,3}[–—-]\s{1,3}(?=(\d{1,3})\.\d)/, (w: string, n: string, v: string) => (Number(v) > Number(n) ? ' ' : w));
+  if (afterDelta) data = data.replace(/^\s*[HC](?=[−-]?\d)(?![−-]?\d{1,3}[a-z']*\s*\(\s*[−-]?\d+\.\d)(?![−-]\d+[a-z'′″]*(?:\s|:))(?!\d{1,2}(?:[–—-]|\s{1,3}(?:and|[–—])\s{1,3})[CH]?\d{1,2}\s{0,3}:|\d{1,3}[a-z'′″]*\s{0,3}(?:[:=]|\/\s{0,3}(?:[CH]\d|\d{1,3}[a-z'′]{0,2}\s{0,3}[:=]))|\d{1,2}[a-z'′]*\s{1,3}\d{1,3}(?:\.\d|\s{0,3}(?:[,;(]|$))|(?:[12]?\d|30)[a-z'′]{0,2}\s{0,3},\s{0,3}[CH]?\d{1,3}[a-z'′]{0,2}\s{0,3}[:=])/, '');
   // (δF and δP too, whose shifts are often negative: "δF-63 (s, 3F)", "δP–12"; not a label's number, "δF-1 -63.2", "δF-1 (-63.2)")
   if (afterDelta) data = data.replace(/^\s*[FP][−–-](?=\d+(?:\.\d+)?\s{0,3}(?:$|[,;]|ppm|\((?!\s{0,3}[−-]?\d+\.\d)))/, '-');
   data = withoutListLabels(data);
@@ -529,8 +529,8 @@ export function peaks(text: string): Peak[] {
   // (`depth`: how many more "(" than ")" stand between `base` and `counted`, kept as the list is read, so a long one is
   // read in one pass)
   const closes = bracketCloses(data);
-  // (a number no carbon's shift can be, "1234", is none in a 13C report; a carbene's or a metal carbonyl's, up to about 400, is one)
-  const carbon = /^[^δ𝛿]*?\b13C(?:\s*\{[^{}]{0,40}\})?[\s\-‐-―−]{0,3}(?:APT[\s-]{0,3})?NMR/u.test(plainDigits(text));
+  // (a number no carbon's shift can be, "1234", is none in a 13C report (on its own: another nucleus's may follow in the text); a carbene's or a metal carbonyl's, up to about 400, is one)
+  const carbon = /^[^δ𝛿]*?\b13C(?:\s*\{[^{}]{0,40}\})?[\s\-‐-―−]{0,3}(?:APT[\s-]{0,3})?NMR/u.test(plainDigits(text)) && !/NMR[^]{1,4000}NMR/.test(text);
   let pos = 0, base = 0, counted = 0, depth = 0;
   for (;;) {
     pattern.lastIndex = pos;

@@ -228,12 +228,14 @@ export const NEXT_PEAK = /(?:[,;]\s{0,3}|\.\s{1,3}|\s{1,3})-?\d+(?:\.\d+)?(?:\s{
 
 /** Where a bracket never closed ends before a bare decimal, ", 128.5" (sticky, at the comma or semicolon): not a J value of its own,
  *  whose Hz may come only after the values that follow it ("J = 245.0 Hz, 21.0, 8.5 Hz"), nor a count ("0.5 H") or a number with
- *  the peak's count after it, or after more of them ("J = 8.0 Hz, 2.0, 2H", "J = 8.0 Hz, 2.0, 2.0, 1H"), or its uncertainty and Hz ("2.0(1) Hz"). */
-export const NEXT_BARE_SHIFT = /[,;]\s{0,3}-?\d+\.\d+(?!\d|\(\d{1,2}\)\s{0,3}[Hh][Zz])(?!(?:\s{0,3}(?:,|and|&)\s{0,3}\d{1,4}(?:\.\d{1,4})?(?![\d.])){0,6}\s{0,3}[Hh][Zz])(?!\s{0,3}H(?![a-z])|(?:\s{0,3},\s{0,3}\d{1,2}\.\d{1,3}){0,4}\s{0,3},\s{0,3}\d{1,3}\s{0,3}H\b)/y;
+ *  the peak's count after it ("J = 8.0 Hz, 2.0, 2H"), or its uncertainty and Hz ("2.0(1) Hz"). */
+export const NEXT_BARE_SHIFT = /[,;]\s{0,3}-?\d+\.\d+(?!\d|\(\d{1,2}\)\s{0,3}[Hh][Zz])(?!(?:\s{0,3}(?:,|and|&)\s{0,3}\d{1,4}(?:\.\d{1,4})?(?![\d.])){0,6}\s{0,3}[Hh][Zz])(?!\s{0,3}H(?![a-z])|\s{0,3},\s{0,3}\d{1,3}\s{0,3}H\b)/y;
+/** After a coupling's Hz, more couplings with no Hz of their own and then the count, ", 2.0, 2.0, 1H" (sticky, at the comma): no shifts. */
+const MORE_COUPLINGS = /(?:,\s{0,3}\d{1,2}\.\d{1,3}\s{0,3}){2,5},\s{0,3}\d{1,3}\s{0,3}H\b/y;
 
 /** A value's uncertainty in its last digit, "8.0(2)", from the "(" on (sticky): no peak's details. */
 const UNCERTAINTY = /\(\d{1,2}\)/y;
-/** A multiplicity whose couplings may follow it with no J, "dd, 8.0, 2.0", at the start of a peak's details or after its count, "1H, dd, 8.0". */
+/** A multiplicity (no name's letter, "t-Bu") whose couplings may follow it with no J, "dd, 8.0, 2.0", at the start of a peak's details or after its count, "1H, dd, 8.0". */
 const COUPLED = /^\s{0,3}(?:\d{1,3}\s{0,3}H\s{0,3}[,;]\s{0,3})?(?:(?:br|app)\.?\s{0,3})?[dtqph](?![-‐‑‒–—])/;
 /** Whether what follows a number's "(" inside a closed bracket shows that the number is a peak of its own: a peak's details, or for a
  *  decimal its atom's label, also before a count of H (LABEL_FIRST). */
@@ -278,7 +280,8 @@ export function bracketStop(text: string, from: number, to: number, unclosed: bo
       }
     }
     if (unclosed && comma && (hz || !coupling)) {
-      NEXT_BARE_SHIFT.lastIndex = i;
+      NEXT_BARE_SHIFT.lastIndex = MORE_COUPLINGS.lastIndex = i;
+      if (hz && MORE_COUPLINGS.test(text)) { i = MORE_COUPLINGS.lastIndex - 1; continue; }
       if (NEXT_BARE_SHIFT.test(text)) return i;
     }
   }

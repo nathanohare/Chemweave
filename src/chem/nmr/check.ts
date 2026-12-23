@@ -182,7 +182,7 @@ export function parsePeakLists(text: string): MeasuredList[] {
   const stops = ends.map((m) => m.index!).filter((x) => !inside(x));
   // merge marks that follow each other closely ("1H NMR ... δH" is one list)
   // (dec: whether the list holds a decimal number outside a frequency, kept as the list grows)
-  const blocks: { nuc: CheckNucleus; text: string; dec?: boolean }[] = [];
+  const blocks: { nuc: CheckNucleus; text: string; dec?: boolean; bare?: boolean }[] = [];
   // (with no 1H or 13C mark, a list is guessed from the numbers up to the next stop. Text that
   // starts with another nucleus's list, "31P NMR (162 MHz) δ 25.3", has none to guess from; text
   // that starts with other data, "Rf 0.35 (hexanes/EtOAc 4:1); δ 7.26 (s, 1H)" or "mp 120 °C. δ …",
@@ -218,15 +218,17 @@ export function parsePeakLists(text: string): MeasuredList[] {
       // all there is, so only a bracket that looks like a peak's details counts: "7 (s, 1H)", not "of 3 (R = 4-MeOC6H4)",
       // "3 (major isomer, 60%)" or "5 (crude)"; outside review of PR #1269)
       const from = d >= 0 ? d : colon >= 0 ? colon + 1 : -1;
-      // (a list of bare whole numbers after the δ, "δC 170, 128, 21")
-      if (d >= 0 && listStartsAt(t.slice(d + 1, d + 81).replace(/^\s{0,3}[HC](?=[\s\d-])/, ''), 0)) return true;
       return SHIFT_DECIMAL.test(t) || (from >= 0 ? /(?:^|[^A-Za-z\d.]|δ\s?[HC])\d+\s*\(/.test(t.slice(from)) : wholeNumberPeak(t));
     };
-    if (last) last.dec ??= dec(last.text);
+    // (a list of bare whole numbers after the δ, "δC 170, 128, 21", counts too where a new heading follows; not where a δC is written again
+    // in the same report)
+    const bareList = (x: string): boolean => { const d = x.indexOf('δ'); return d >= 0 && listStartsAt(x.slice(d + 1, d + 81).replace(/^\s{0,3}[HC](?=[\s\d-])/, ''), 0); };
+    if (last) { last.dec ??= dec(last.text); last.bare ??= bareList(last.text); }
     // (a heading with a header of its own after one with none of its peaks is another report's: "1H NMR (400 MHz, CDCl3), compound 3. 1H NMR
-    // (500 MHz, DMSO-d6) δ …")
-    const another = !m.head && !!last && !!reportHeader(last.text) && !!reportHeader(part);
-    if (last && last.nuc === m.nuc && (more || !last.dec) && !another) { last.text += part; last.dec = last.dec || dec(part); }
+    // (500 MHz, DMSO-d6) δ …"; only after the end of a sentence or line, so never one it cites, "in accordance with the reported 1H NMR (500 MHz, …)")
+    const tail = last?.text.slice(-60) ?? '';
+    const another = !m.head && !!last && (/\n\s*$/.test(tail) || (/[.;]\s*$/.test(tail) && !/(?:^|[^A-Za-z])(?:lit|cf|ref)\.\s*$/i.test(tail))) && !!reportHeader(part) && !!reportHeader(last.text);
+    if (last && last.nuc === m.nuc && (more || !(last.dec || (last.bare && !m.head))) && !another) { last.text += part; last.dec = last.dec || dec(part); last.bare = last.bare || bareList(part); }
     else blocks.push({ nuc: m.nuc, text: part });
   });
   return blocks.map((b) => parseBlock(b.text, b.nuc)).filter((l) => l.peaks.length);
@@ -316,10 +318,10 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   body = withoutListLabels(body).replace(/^\s*[HC](?=\s|[:=()]|$)/, '').replace(/^(?:[\s:=()]|ppm)+/, '');
   // (labels before the shifts of a list, "C 1 171, C 2 60", "C2: 128.4", as the SI Project reads past them)
   // (the first of several labels of one shift, its C taken off above, "δC1, C2: 128.4")
-  if (nuc === '13C' && delta >= 0) body = body.replace(/^\d{1,2}[a-z'′]{0,2}\s{0,3},\s{0,3}(?=C-?\d{1,2}[a-z'′]{0,2}\s{0,3}[:=])/, '');
+  if (nuc === '13C' && delta >= 0) body = body.replace(/^(?:[12]?\d|30)[a-z'′]{0,2}\s{0,3},\s{0,3}(?=C-?\d{1,2}[a-z'′]{0,2}\s{0,3}[:=])/, '');
   body = withoutListLabels(body).replace(/([,;]\s{0,3})[CH]-?\d{1,2}[a-z'′]{0,2}\s{0,3}[:=]\s{0,3}(?=\d)/g, '$1');
   // (two signals of one carbon in rotamers, "δC 170/169")
-  if (nuc === '13C' && delta >= 0) body = body.replace(/^(\d{2,3})\/(\d{2,3})(?=\s{0,3}(?:ppm|[,;(]|$))/, (w: string, a: string, b: string) => (Number(a) + Number(b) === 100 ? w : `${a}, ${b}`)).replace(/^(\d{2,3}, \d{2,3})\s{0,3}ppm/, '$1');
+  if (nuc === '13C' && delta >= 0) body = (/^\d{2,3}\/\d/.test(body) ? body.replace(/(^|[,;]\s{0,3})(\d{2,3})\/(\d{2,3})(?=\s{0,3}(?:ppm|[,;(]|$))/g, (w: string, pre: string, a: string, b: string) => (Number(a) + Number(b) === 100 ? w : `${pre}${a}, ${b}`)) : body).replace(/^(\d{2,3}, \d{2,3})\s{0,3}ppm/, '$1');
   const closes = bracketCloses(body);
   if (nuc === '1H') {
     const re = new RegExp(`(${NUM})(?:${DASH}(${NUM}))?\\s*(\\()`, 'g');
@@ -385,7 +387,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       if (a < -50 || a > 260) { if (whole) re.lastIndex = whole.end; if (run && !whole && (/^\s{0,3},\s{0,3}$/.test(gap) || (!out.peaks.length && !gap.trim()))) {
         // (and not where the numbers after it go up again: "171, 128, 21, 310, 105, 77" ends in a mass spectrum's fragments)
         const last = out.peaks[out.peaks.length - 1], next = /^\s{0,3},\s{0,3}(\d{1,3})(?!\d)/.exec(body.slice(re.lastIndex, re.lastIndex + 12));
-        if (last && next && a < 1000 && Number(next[1]) > last.value + 20) run = false;
+        if (last && next && a < 1000 && last.value < out.peaks[0].value && Number(next[1]) > last.value + 20) run = false;
         else runEnd = re.lastIndex;
       } continue; }
       const p: MeasuredPeak = { value: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b), text: whole ? body.slice(m.index, whole.end) : m[0], ...(whole ? readParen(whole.details, nuc) : {}) };
