@@ -4,6 +4,7 @@
 // spelling check knows chemistry words. The panel on the right shows the paragraph's formatting,
 // its style, the page and the figure picked, every value of which can be typed in.
 
+import { charBefore } from '../regex-behind';
 import { SCALE_MOST, pictureScale } from '../document/picture-scale';
 import { sameThumb } from '../io/picture-thumb';
 import { samePath } from '../io/same-path';
@@ -7923,9 +7924,11 @@ export class DocumentMode {
     if (a === b) {
       // (with accents typed after a letter; one after anything else is no word)
       const w = /[\p{L}\p{N}\p{M}]/u, mark = /\p{M}/u;
-      while (a > 0 && w.test(ed.text[a - 1])) a--;
-      while (b < ed.text.length && w.test(ed.text[b])) b++;
-      while (a < b && mark.test(ed.text[a])) a++;
+      // (by whole characters: 𝑥 is two code units)
+      const next = (k: number): string => String.fromCodePoint(ed.text.codePointAt(k) ?? 32);
+      for (let c = charBefore(ed.text, a); w.test(c); c = charBefore(ed.text, a)) a -= c.length;
+      while (b < ed.text.length && w.test(next(b))) b += next(b).length;
+      while (a < b && mark.test(next(a))) a += next(a).length;
     }
     if (a === b) { this.host.flash('Select the text to apply the character style to first.'); return; }
     ed.update(id ? applyCharStyle(f.t, a, b, id) : clearCharStyle(f.t, a, b), id ? 'Character Style' : 'Clear Character Style');
