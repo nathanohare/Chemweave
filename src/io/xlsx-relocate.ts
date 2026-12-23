@@ -836,29 +836,50 @@ export function cutAway(sheets: { s: Sheet; ms: ModelSheet; m: Mover; raw: Map<n
     if (cut.length) cols.set(c, cut); else cols.delete(c);
   }
   // (by sheet and value, where the values that left their cells are now, and where all of the saved cells holding them were)
-  type Places = Map<string, Map<number, [number, number][]>>;
-  const note = (into: Places, sheet: string, h: number, r: number, c: number) => {
+  // (a saved cell's: as saved, then where that place is now)
+  type Place = { r: number; c: number; r2: number | null; c2: number | null };
+  type Places = Map<string, Map<number, Place[]>>;
+  const note = (into: Places, sheet: string, h: number, at: Place) => {
     let of = into.get(sheet);
     if (!of) into.set(sheet, (of = new Map()));
     const l = of.get(h);
-    if (l) l.push([r, c]); else of.set(h, [[r, c]]);
+    if (l) l.push(at); else of.set(h, [at]);
   };
   const wasAt: Places = new Map(), nowAt: Places = new Map();
   /** The rows of a sheet that a sort moved a chemistry formula from or to, with what it reads. */
   const sorted = new Map<string, Set<number>>();
   for (const { s, ms, m, raw, put } of sheets) {
     const key = s.name.toLowerCase();
-    if (Array.isArray(ms.held)) for (const [row, col, h] of ms.held) if (gone.has(h)) note(wasAt, key, h, row, col);
-    for (const [k, v] of raw) { const h = spillHash(v); if (h && gone.has(h)) note(nowAt, key, h, rowOf(k), colOf(k)); }
+    if (Array.isArray(ms.held)) for (const [row, col, h] of ms.held) if (gone.has(h)) note(wasAt, key, h, { r: row, c: col, r2: m.row(row), c2: m.col(col) });
+    for (const [k, v] of raw) { const h = spillHash(v); if (h && gone.has(h)) { const r = rowOf(k), c = colOf(k); note(nowAt, key, h, { r, c, r2: r, c2: c }); } }
     const rows = new Set<number>();
     for (const f of put) { const own = m.row(f.x.r); if (own !== null && own !== f.r && asSaved(f, s.name, raw)) rows.add(own).add(f.r); }
     sorted.set(key, rows);
   }
-  /** How many of the places are in a block (−1 once too many were looked through: not known). */
+  /** How many places a value has that pass `test`, each `key` counted once (−1 once too many were looked through: not known). */
   let looks = MAX_PLACES;
-  const inBlock = (l: [number, number][] | undefined, r1: number, c1: number, r2: number, c2: number): number => {
-    if ((looks -= l?.length ?? 0) < 0) return -1;
-    return (l ?? []).filter(([r, c]) => r >= r1 && r <= r2 && c >= c1 && c <= c2).length;
+  const counted = new Map<string, number>();
+  const count = (key: string, l: Place[] | undefined, test: (p: Place) => boolean): number => {
+    const had = counted.get(key);
+    if (had !== undefined) return had;
+    const n = (looks -= l?.length ?? 0) < 0 ? -1 : (l ?? []).filter(test).length;
+    counted.set(key, n);
+    return n;
+  };
+  /** Whether as many cells of a block (as saved, and now) hold a value as did. */
+  const stillIn = (h: number, was: string, now: string, a: Range, b: Range): boolean => {
+    const inside = (R: Range) => (p: Place) => p.r >= R.r1 && p.r <= R.r2 && p.c >= R.c1 && p.c <= R.c2;
+    const key = (t: string, sheet: string, R: Range) => `${t} ${h} ${R.r1} ${R.c1} ${R.r2} ${R.c2} ${sheet}`;
+    const before = count(key('was', was, a), wasAt.get(was)?.get(h), inside(a)), after = count(key('now', now, b), nowAt.get(now)?.get(h), inside(b));
+    return before >= 0 && after >= before;
+  };
+  /** Whether a value that left a cell of a sorted row (as they are now) is still in the sorted rows of its column: the sort took it. */
+  const sortedAway = (h: number, sheet: string, row: number, col: number): boolean => {
+    const rows = sorted.get(sheet);
+    if (!rows?.has(row)) return false;
+    const inside = (p: Place) => p.c2 === col && p.r2 !== null && rows.has(p.r2);
+    const before = count(`sorted was ${h} ${col} ${sheet}`, wasAt.get(sheet)?.get(h), inside), after = count(`sorted now ${h} ${col} ${sheet}`, nowAt.get(sheet)?.get(h), inside);
+    return before >= 0 && after >= before;
   };
   const rawOf = new Map(sheets.map((x) => [x.s.name.toLowerCase(), x.raw]));
   let kept = 0;
@@ -881,13 +902,10 @@ export function cutAway(sheets: { s: Sheet; ms: ModelSheet; m: Mover; raw: Map<n
           const row = l[lo].row - r1 + to1, h = l[lo].h;
           if (!empty(there?.get(keyOf(row, c - c1 + at1)))) continue;
           // (a value that only went to another cell of the same block, as in a sort of rows with an empty cell in it, is still read)
-          if (r.b) {
-            const before = inBlock(wasAt.get((r.sheet ?? s.name).toLowerCase())?.get(h), r1, c1, r2, c2);
-            const after = inBlock(nowAt.get((t.sheet ?? s.name).toLowerCase())?.get(h), to1, at1, to1 + r2 - r1, at1 + c2 - c1);
-            if (before >= 0 && after >= before) continue;
-          }
+          const wasOn = (r.sheet ?? s.name).toLowerCase(), nowOn = (t.sheet ?? s.name).toLowerCase();
+          if (r.b && stillIn(h, wasOn, nowOn, { r1, c1, r2, c2 }, { r1: to1, c1: at1, r2: to1 + r2 - r1, c2: at1 + c2 - c1 })) continue;
           // (a sort brought an empty cell to the place of a fixed reference: Excel's own formula reads that place too)
-          if (sorted.get((t.sheet ?? s.name).toLowerCase())?.has(row) && asSaved(f, s.name, raw)) continue;
+          if (sortedAway(h, nowOn, row, c - c1 + at1) && asSaved(f, s.name, raw)) continue;
           return true;
         }
       }

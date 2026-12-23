@@ -47,7 +47,7 @@ const TABLE_GROUPS = new Map<string, Hammett>(HAMMETT.map((h) => [plainGroup(h.g
  * of as COO, subscripts as plain digits, and a charge typed at the end as the table has it (SO3- is SO3⁻).
  */
 const spelled = (group: string) => group.trim().replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080)).replace(/[−–-]$/, '⁻').replace(/\+$/, '⁺')
-  .replace(/[\s−–-]/g, '')
+  .replace(/[\s−–-]/g, '').replace(/#/g, '≡')
   .replace(/(Me|Et|Ph)(\d?)/g, (_, g: string, n: string) => { const f = g === 'Me' ? 'CH3' : g === 'Et' ? 'C2H5' : 'C6H5'; return n ? `(${f})${n}` : f; })
   .replace(/CH2CH3/g, 'C2H5').replace(/CO2(?=[CH⁻])/g, 'COO').toUpperCase();
 /** The same groups by that spelling (the first of two alike, SOCH3 before S-OMe, which only its hyphen tells apart: S_THEN_O). */

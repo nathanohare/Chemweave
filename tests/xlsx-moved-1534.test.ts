@@ -193,6 +193,15 @@ describe('A chemistry formula moved in Excel', () => {
     const one = await sheetOf({ A2: 'CCO', B2: '=MW(A2)-$D$4', A3: 'O', B3: '=MW(A3)-$D$4', A4: 'CO', B4: '=MW(A4)-$D$4', D4: '2' });
     const g = moved(await saved(one), swapRows(3, 4));
     for (const r of [1, 2, 3]) expect(await opened(g, r, 1)).toEqual({ input: `=MW(A${r + 1})-$D$4`, said: false });
+    // (a constant beside the sorted rows, cut elsewhere as well: the value is kept, as the sort didn't take it)
+    const both = await sheetOf({ A2: 'CCO', B2: '=MW(A2)*C2*$F$3', C2: '3', A3: 'O', B3: '=MW(A3)*C3*$F$3', C3: '4', A4: 'CO', B4: '=MW(A4)*C4*$F$3', C4: '1', F3: '7' });
+    const h = moved(await saved(both), (at) => (at === 'F3' ? 'F10' : swapRows(3, 4)(at)));
+    for (const r of [1, 2, 3]) expect((await opened(h, r, 1)).said).toBe(true);
+    // (many formulas beside the sorted rows reading a long column of equal numbers with empty cells in it)
+    const long: Record<string, string> = { D2: 'CCO' };
+    for (let r = 2; r <= 301; r++) { if (r % 7) long[`C${r}`] = '1'; long[`E${r}`] = '=MW($D$2)*SUM($C$2:$C$301)'; }
+    const l = await saved(await sheetOf(long)), back = await reopen(moved(l, (at) => (at[0] === 'C' ? `C${303 - Number(at.slice(1))}` : at)));
+    for (const r of [1, 150, 300]) expect(back.book.sheet.cell(r, 4)?.input).toBe('=MW($D$2)*SUM($C$2:$C$301)');
     // (cut and pasted within the block it reads: still read; out of it: not)
     const sum = await saved(await sheetOf({ A1: 'CCO', E1: '1', E2: '2', B1: '=MW(A1)*SUM($E$1:$E$3)' }));
     expect((await opened(moved(sum, cut('E2', 'E3')), 0, 1)).said).toBe(false);
