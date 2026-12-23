@@ -46,7 +46,7 @@ import { DataTable, dataTableCell, dataTableTooBig, movedDataTable } from './wha
 import { boundNameTokens } from './array-formulas';
 import { PivotTable } from './pivot';
 import { SparklineGroup, moveSparklines } from './sparklines';
-import type { OutlineSettings } from './outline';
+import { foldedSpans, openShownGroups, putFoldedSpans, type OutlineSettings } from './outline';
 import { type SheetViewOpts, type CustomView, renameInViews } from './views';
 import type { WorkbookTheme } from './themes';
 import { type CompoundCard, fieldValue } from './compound';
@@ -561,7 +561,7 @@ export class Sheet {
   rowStyles = new Map<number, CellStyle>();
   /** Property columns. */
   colDefs = new Map<number, ColumnDef>();
-  hiddenRows = new CountedMap<number, true>();
+  hiddenRows = new CountedMap<number, true | 'filter'>();
   hiddenCols = new Map<number, true>();
   merges: Range[] = [];
   /**
@@ -1788,8 +1788,9 @@ export class Sheet {
     this.put('rowStyles', this.rowStyles, row, style);
   }
 
-  setRowHidden(row: number, hidden: boolean): void {
-    this.put('hiddenRows', this.hiddenRows, row, hidden ? true : undefined);
+  /** `by` 'filter': a filter leaves the row out. It stays so marked when a group around it folds, until the row shows again. */
+  setRowHidden(row: number, hidden: boolean, by?: 'filter'): void {
+    this.put('hiddenRows', this.hiddenRows, row, hidden ? by ?? this.hiddenRows.get(row) ?? true : undefined);
   }
 
   setColHidden(col: number, hidden: boolean): void {
@@ -2630,13 +2631,13 @@ export class Sheet {
     };
     shiftMap('cells', this.cells, place);
     shiftMap('notes', this.notes, place);
-    const row = (r: number) => m.row(r);
+    const row = (r: number) => m.row(r), folds = foldedSpans(this, 'row');
     shiftMap('rowHeights', this.rowHeights, row);
     shiftMap('fittedRows', this.fittedRows, row);
     shiftMap('hiddenRows', this.hiddenRows, row);
     shiftMap('rowStyles', this.rowStyles, row);
     shiftMap('rowLevels', this.rowLevels, row);
-    shiftMap('rowFolded', this.rowFolded, row);
+    putFoldedSpans(this, 'row', folds, row);
     // a list whose items move: the same list back when none did
     const moveList = <T>(list: T[], fn: (x: T) => T | null): T[] => {
       const next = list.map(fn);
@@ -2757,7 +2758,7 @@ export class Sheet {
       }
     }
     // (what is pushed past the last row or column is dropped, never kept at an index the sheet doesn't have)
-    const edge = axis === 'row' ? MAX_ROWS : MAX_COLS;
+    const edge = axis === 'row' ? MAX_ROWS : MAX_COLS, folds = foldedSpans(this, axis);
     const shiftMap = <V>(field: MapField, map: Map<number, V>, onAxis: boolean) => {
       if (!onAxis) return;
       const entries = [...map];
@@ -2781,8 +2782,7 @@ export class Sheet {
     shiftMap('colDefs', this.colDefs, axis === 'col');
     shiftMap('rowLevels', this.rowLevels, axis === 'row');
     shiftMap('colLevels', this.colLevels, axis === 'col');
-    shiftMap('rowFolded', this.rowFolded, axis === 'row');
-    shiftMap('colFolded', this.colFolded, axis === 'col');
+    putFoldedSpans(this, axis, folds, (i) => (i < at ? i : count < 0 && i < at - count ? null : i + count < edge ? i + count : null));
     // blocks: merged cells and the filter
     const moveRange = (r: Range): Range | null => rangeAfter(r, ch);
     this.moveFreeze(ch);
@@ -3135,8 +3135,9 @@ export class Sheet {
     if (!conds.length) return;
     for (let row = rows.r1; row <= rows.r2; row++) {
       const pass = conds.every(([col, cond]) => this.passes(row, col, cond) !== false);
-      this.setRowHidden(row, !pass);
+      this.setRowHidden(row, !pass, 'filter');
     }
+    openShownGroups(this, 'row');
   }
 
   /** Show the hidden rows of the filtered table. */
@@ -3207,6 +3208,28 @@ function allowedSet(cond: { allowed: string[] }): Set<string> {
   let set = allowedSets.get(cond.allowed);
   if (!set) { set = new Set(cond.allowed); allowedSets.set(cond.allowed, set); }
   return set;
+}
+
+/** The references a sum range given through INDEX, IF and the like can start in; null when they aren't all written. */
+function startsIn(n: Node): RefToken[] | null {
+  if (n.t === 'ref') return [n.v];
+  if (n.t === 'num' || n.t === 'str' || n.t === 'bool') return [];
+  if (n.t === 'at') return startsIn(n.x);
+  if (n.t !== 'fn') return null;
+  const picks = n.name === 'INDEX' ? n.args.slice(0, 1) : n.name === 'IF' || n.name === 'CHOOSE' ? n.args.slice(1) : n.name === 'IFERROR' || n.name === 'IFNA' ? n.args : [];
+  const all = picks.map(startsIn);
+  return all.length && all.every((x) => x) ? all.flatMap((x) => x!) : null;
+}
+
+/** The cells a sum range picked by INDEX(B1:B9,2) or IF(A1,B1,C1) can take in, from any it can start at (for sumRangesIn's `other`); null when they aren't all written. */
+export function sumRangesFrom(criteria: RefToken | Node, sum: Node): RefToken[] | null {
+  const from = 't' in criteria ? null : startsIn(sum);
+  if (!from || from.some((x) => x.broken || x.spill)) return null;
+  const R = refRange(criteria as RefToken);
+  return from.map((x) => {
+    const T = refRange(x), b = { ...x.a, row: Math.min(MAX_ROWS - 1, T.r2 + R.r2 - R.r1), col: Math.min(MAX_COLS - 1, T.c2 + R.c2 - R.c1) };
+    return { ...x, kind: 'range', a: { ...x.a, row: T.r1, col: T.c1 }, b };
+  });
 }
 
 /**
@@ -4165,7 +4188,7 @@ export class Workbook {
   }
 
   /** The references of a formula in a cell, those of the names it uses as that cell reads them. */
-  private refsAt(text: string, home: Sheet, row: number, col: number): RefToken[] {
+  refsAt(text: string, home: Sheet, row: number, col: number): RefToken[] {
     const names = this.relativeNames();
     if (!names || !usesName(text, names)) return this.refsIn(text, home);
     const used: DefinedName[] = [], seen = new Set<DefinedName>();

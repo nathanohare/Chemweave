@@ -34,9 +34,15 @@ function setFolded(s: Sheet, axis: Axis, g: { button: number; level: number }, o
   putFolded(s, axis, g.button, on ? was | bit(g.level) : was & ~bit(g.level));
 }
 
-/** The hidden rows the filter's conditions leave out: they stay hidden when the outline shows its rows, as only the filter has a way back for them. (Asked before any row goes: the values shown are worked out again only after the whole edit.) */
+/**
+ * The hidden rows a filter leaves out: they stay hidden when the outline shows its rows, as only the filter has a way back for
+ * them. Rows a filter hid here are marked so; for a file's, which says only that a row is hidden, its conditions are asked.
+ * (Asked before any row goes: the values shown are worked out again only after the whole edit.)
+ */
 function leftOut(s: Sheet, axis: Axis): (i: number) => boolean {
-  const list = axis === 'row' && s.filter && s.filterRows(), conds = Object.entries(s.filter?.conditions ?? {});
+  if (axis === 'col') return () => false;
+  for (const by of s.hiddenRows.values()) if (by === 'filter') return (r) => s.hiddenRows.get(r) === 'filter';
+  const list = s.filter && s.filterRows(), conds = Object.entries(s.filter?.conditions ?? {});
   if (!list || !conds.length) return () => false;
   return (r) => r >= list.r1 && r <= list.r2 && s.hiddenRows.has(r) && conds.some(([c, cond]) => s.passes(r, Number(c), cond) === false);
 }
@@ -57,6 +63,31 @@ function tidyFolded(s: Sheet, axis: Axis): void {
     const keep = bits === FOLDED_ANY ? bits : bits & (levels.get(i) ?? 0);
     if (keep !== bits) putFolded(s, axis, i, keep);
   }
+}
+
+/** The groups marked folded, by the rows (columns) in them: for a change that moves those. */
+export function foldedSpans(s: Sheet, axis: Axis): OutlineGroup[] {
+  return foldedOf(s, axis).size ? outlineGroups(s, axis).filter((g) => isFolded(s, axis, g)) : [];
+}
+
+/** Put the folded marks back on the groups' summaries after their rows (columns) moved to where `to` says (null: gone): a row put in or taken out beside a group can make another its summary. */
+export function putFoldedSpans(s: Sheet, axis: Axis, was: readonly OutlineGroup[], to: (i: number) => number | null): void {
+  for (const i of [...foldedOf(s, axis).keys()]) putFolded(s, axis, i, 0);
+  if (!was.length) return;
+  const now = new Map<string, OutlineGroup>(outlineGroups(s, axis).flatMap((g) => [[`${g.level}:${g.from}`, g], [`${g.level}:to ${g.to}`, g]] as const));
+  for (const g of was) {
+    let from = to(g.from), end = to(g.to);
+    // bounded: from one end of the group to the other
+    for (let i = g.from + 1; from === null && i <= g.to; i++) from = to(i);
+    for (let i = g.to - 1; end === null && i >= g.from; i--) end = to(i);
+    const n = now.get(`${g.level}:${from}`) ?? now.get(`${g.level}:to ${end}`);
+    if (n) setFolded(s, axis, n, true);
+  }
+}
+
+/** Take the folded mark off groups with a row (column) that shows, as a filter or a custom view can leave them. */
+export function openShownGroups(s: Sheet, axis: Axis): void {
+  for (const g of foldedSpans(s, axis)) if (!g.collapsed) setFolded(s, axis, g, false);
 }
 
 /** Outline Settings: summary rows above or below, columns left or right; the folded marks move to the groups' new summaries. */

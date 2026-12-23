@@ -1486,19 +1486,17 @@ export class SheetMode {
     // (as in Excel, where Merge & Center is off in a table: a file with merged cells in one opens there as damaged)
     if (s.tables.some((t) => rangesOverlap(t.range, R))) { this.host.flash('Cells in a table can\'t be merged. Use Table Design ▸ Convert to Range first.'); return; }
     if (R.r2 - R.r1 > 5000 || R.c2 - R.c1 > 500) { this.host.flash('That is too large a block to merge.'); return; }
-    // (a link with no text counts too: it goes unless it is all there is, or in the corner)
-    const filled = s.keysIn(R).filter((k) => { const c = s.cells.get(k); return c?.input || c?.structure || c?.rich || (c?.link && k !== keyOf(R.r1, R.c1)); });
-    // (the corner's link too, where the value or link moved in brings another)
-    const corner = s.cell(R.r1, R.c1);
-    const twoLinks = !!corner?.link && filled.length === 1 && filled[0] !== keyOf(R.r1, R.c1) && !!s.cells.get(filled[0])?.link;
-    const other = twoLinks ? s.cells.get(filled[0]) : undefined, bareLinks = !other?.input && !other?.structure && !other?.rich;
+    // (a lone apostrophe is an empty cell typed as text, as Sheet.merge has it; a link with no text is no value, but only one link stays)
+    const at = s.keysIn(R).sort((a, b) => a - b), corner = keyOf(R.r1, R.c1);
+    const values = at.filter((k) => { const c = s.cells.get(k); return (c?.input && c.input !== "'") || c?.structure || c?.rich; });
+    const twoLinks = at.filter((k) => s.cells.get(k)?.link).length > 1, ofValue = values.length === 1 && values[0] !== corner && !!s.cells.get(values[0])?.link;
     if (!this.edit('Merge and Center', (sh) => {
       // (Sheet.merge keeps the first value when the top-left cell is empty, and clears the rest)
       sh.merge(R);
       sh.patchStyle({ r1: R.r1, c1: R.c1, r2: R.r1, c2: R.c1 }, { align: 'center' });
     })) return;
-    if (filled.length > 1) this.host.flash('Merging keeps only the first value, reading from the upper left (Undo brings the others back).', 6000);
-    else if (twoLinks) this.host.flash(bareLinks ? 'Merging keeps only the upper left link (Undo brings the other back).' : 'Merging keeps only one link, that of the value kept (Undo brings the other back).', 6000);
+    if (values.length > 1) this.host.flash('Merging keeps only the first value, reading from the upper left (Undo brings the others back).', 6000);
+    else if (twoLinks) this.host.flash(ofValue ? 'Merging keeps only one link, that of the value kept (Undo brings the others back).' : 'Merging keeps only the upper left link (Undo brings the others back).', 6000);
   }
 
   private colourMenu(x: number, y: number, which: 'color' | 'fill'): void {
@@ -2227,13 +2225,17 @@ export class SheetMode {
     if (!s || !wb || !this.finishTyping()) return;
     const at = this.cellToDrawIn(s, row, col);
     if (!at) return;
-    const { r, c } = at;
+    let { r, c } = at;
     const cell = s.cell(r, c);
     this.host.editStructure(cell?.structure?.contents ?? null, `Structure in ${cellName(r, c)}${wb.sheets.length > 1 ? ` (${s.name})` : ''}`, (contents) => {
       // (nor on a sheet deleted while the drawing window was open)
       if (!contents || this.book !== wb || !wb.sheets.includes(s)) return;
       // (OK with the drawing unchanged changes nothing: a structure read from a file keeps the
       // record it was read from, one that couldn't be drawn included)
+      // (rows or columns put in or taken out while it was open: the drawing goes back to the structure it came from, wherever that is now)
+      if (cell?.structure && s.cell(r, c)?.structure !== cell.structure) {
+        for (const [k, x] of s.cells) if (x.structure === cell.structure) { r = rowOf(k); c = colOf(k); break; }
+      }
       const was = s.cell(r, c)?.structure;
       // (nor does an empty drawing where there is no structure to take away: what was typed there meanwhile stays)
       if (!was && isBlankDrawing(contents)) { v.selectCell(r, c); v.focus(); return; }
