@@ -18,7 +18,7 @@ import { frameBox, frameMembers } from '../editor/frames';
 import type { Measure, Selection } from '../editor/arrange';
 import { applyArrange, forwardHeads, planArrange, readScheme, schemeNet, schemeTree, type ArrangePlan, type Scope } from './scheme-arrange';
 import { crowdedLinks, type NetJoin } from './cycle-net';
-import { moveShapesRoundAll } from './scheme-shapes';
+import { moveShapesRound, moveShapesRoundAll, shapesRound } from './scheme-shapes';
 import { arrowFrame, atomsOf, moveItemShape, schemeItems, type Item } from './reaction';
 import { arrowTextRefs, labelsOf, prefsOf, spacing } from './scheme-layout';
 import { cleanFormat, formatDefaults, formatPrefs, restyleSmart, SPACING_FORMAT, styledRuns, type SmartFormat } from './smart-format';
@@ -1909,8 +1909,10 @@ function simpleLoop(data: SmartData, read: SmartRead): boolean {
 }
 
 /** Move everything of a species by d (`move`: a structure with its repeat brackets, one mover for all the species moved). */
-function shiftSlot(doc: Doc, slot: Slot, d: Vec, move: ReturnType<typeof structureMover>): void {
+function shiftSlot(doc: Doc, slot: Slot, d: Vec, move: ReturnType<typeof structureMover>, round: ReadonlyMap<string, readonly number[]>): void {
   if (Math.hypot(d.x, d.y) < 1e-9) return;
+  // (a box or brackets drawn round a species go with it)
+  for (const it of slot.items) moveShapesRound(doc, round, it, d);
   const together = atomsOf([...slot.items, ...slot.labels]);
   for (const it of [...slot.items, ...slot.labels]) {
     if (it.atoms.length) move(it.atoms, d, together);
@@ -1933,8 +1935,8 @@ export function cleanUpCycle(doc: Doc, m: Measure, frameId: number): boolean {
   if (!data || !read || !simpleLoop(data, read) || read.slots.length < 3) return false;
   const e = fitEllipse(read.slots.map((sl) => mid(sl.box)));
   if (!e) return false;
-  const move = structureMover(doc);
-  for (const sl of read.slots) { const c = mid(sl.box), p = ontoEllipse(e, c); shiftSlot(doc, sl, { x: p.x - c.x, y: p.y - c.y }, move); }
+  const move = structureMover(doc), round = shapesRound(doc, schemeItems(doc, m));
+  for (const sl of read.slots) { const c = mid(sl.box), p = ontoEllipse(e, c); shiftSlot(doc, sl, { x: p.x - c.x, y: p.y - c.y }, move, round); }
   refitCycle(doc, read, data.fmt?.structGap ?? spacing(doc.style.bondLength, prefsOf(doc)).gap, e, undefined, !!data.reagentArrows);
   return true;
 }

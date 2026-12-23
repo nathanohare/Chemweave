@@ -204,6 +204,8 @@ export class ToolboxEditor {
   }
 
   private takeBack(): void {
+    // (a drag under way holds a cell of the grid as it is now)
+    this.endDrag?.();
     const s = this.undo.pop();
     if (!s) return;
     this.hooks.set(s);
@@ -214,6 +216,7 @@ export class ToolboxEditor {
   }
 
   private newBox(): void {
+    this.endDrag?.();
     const st = this.hooks.get();
     let n = 1;
     const names = new Set(boxIds(st).map((id) => boxTitle(st, id, this.hooks.title(id))));
@@ -230,6 +233,7 @@ export class ToolboxEditor {
   }
 
   private deleteBox(): void {
+    this.endDrag?.();
     const st = this.hooks.get();
     const name = boxTitle(st, this.box, this.hooks.title(this.box));
     if (KEEP.includes(this.box)) return;

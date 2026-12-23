@@ -145,7 +145,7 @@ import { pinnedTo, withCompoundParts } from './compound-parts';
 import { repeatBracketsOf, structureRemover } from '../chem/move-structure';
 import { refitHybridBrackets } from './hybrid-brackets';
 import { relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
-import { copiedIds } from '../io/extract-drawing';
+import { copiedIds, withFrameMembers } from '../io/extract-drawing';
 export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, joinTied, focusOf as focusOfUnit, type Room, clearOffset, roomBox, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, clearOfCopies, rotation, mirrorX, mirrorY, carriesContents } from './arrange';
 import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, statedH, SYMBOLS } from '../chem/elements';
@@ -2241,7 +2241,16 @@ export class Editor {
           // a circled charge sign, lone pair or pinned arrow, and the text tied to those structures,
           // a label or caption, as Cut takes it)
           // (a bond Shift+clicked out of the selection is left behind, as Copy leaves it)
-          const ids = copiedIds(doc, this.withCellStructures(this.copySelection())), pinned = pinnedTo(doc, ids.atoms);
+          const ids = copiedIds(doc, this.withCellStructures(this.copySelection()));
+          // (of structures that go whole: what is stuck to one copied in part stays with it, as Copy leaves it)
+          const whole = new Set<number>(), seen = new Set<number>();
+          for (const id of ids.atoms) {
+            if (seen.has(id) || !doc.atoms.has(id)) continue;
+            const all = [...doc.fragmentOf(id)];
+            for (const x of all) seen.add(x);
+            if (all.every((x) => ids.atoms.has(x))) for (const x of all) whole.add(x);
+          }
+          const pinned = pinnedTo(doc, whole);
           for (const id of pinned.shapes) ids.shapes.add(id);
           for (const id of pinned.arrows) ids.arrows.add(id);
           const part = copiedDrawing(this.doc, { ...withTiedText(doc, { ...ids, leftOut: undefined }), leftOut: ids.leftOut });
@@ -7461,13 +7470,14 @@ export class Editor {
 
   /**
    * `sel` with the structures in the cells of its tables, which go with a table when it is moved or copied, and what is
-   * stuck to them (pinnedTo): a circled charge sign, lone pair or pinned arrow.
+   * stuck to them (pinnedTo): a circled charge sign, lone pair or pinned arrow. The tables in a selected frame count too,
+   * and structures that aren't shown (atomDrawn) don't.
    */
   private withCellStructures(sel: Selection): Selection {
     const doc = this.doc, cells = new Set<number>();
-    for (const id of sel.shapes) {
+    for (const id of withFrameMembers(doc, sel).shapes) {
       const sh = doc.shapes.get(id);
-      if (sh?.kind === 'table') for (const a of tableContents(doc, sh, (t) => this.r.tableLayout(t))) cells.add(a);
+      if (sh?.kind === 'table') for (const a of tableContents(doc, sh, (t) => this.r.tableLayout(t))) if (atomDrawn(doc, a)) cells.add(a);
     }
     if (!cells.size) return sel;
     const pinned = pinnedTo(doc, cells);

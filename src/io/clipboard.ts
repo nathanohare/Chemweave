@@ -56,7 +56,7 @@ export { copiedDrawing, extractDrawing };
 import { croppedPixels, showableSrc, turnTrig, turnedPixels, imageSize, dataUrl, fromDataUrl } from '../render/images';
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { cxSmiles, isReactionSmiles, reactionSmiles } from '../chem/reaction-io';
-import { plainMeasure, reactionSteps, schemeItems } from '../chem/reaction';
+import { arrowKind, plainMeasure, reactionSteps, schemeItems } from '../chem/reaction';
 import { captionSpecies, placeSpecies, stepMembers } from '../chem/species';
 import { smilesMolfile } from '../chem/molfile';
 import { drawingSpecies, molfileToSave, queryNotes, writeMolFile } from './chem-formats';
@@ -233,7 +233,10 @@ export function insertDrawing(doc: Doc, src: Doc, center: Vec, label = 'Paste', 
     }
     for (const r of src.arrows.values()) {
       const to = r.reagentFor === undefined ? undefined : maps.arrows.get(r.reagentFor);
-      if (to !== undefined) doc.updateArrow(maps.arrows.get(r.id)!, { reagentFor: to });
+      const own = maps.arrows.get(r.id)!;
+      if (to !== undefined) doc.updateArrow(own, { reagentFor: to });
+      // (pasted without its main arrow it stays plain, not a reaction step of its own, as when that arrow is deleted)
+      else if (r.reagentFor !== undefined && arrowKind(r) === 'plain' && arrowKind(doc.arrows.get(own)!) !== 'plain') doc.updateArrow(own, { kind: 'plain' });
     }
     remapFrames(doc, maps);
     // a pasted group is a new group, not part of the one it was copied from

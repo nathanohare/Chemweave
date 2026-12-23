@@ -8,7 +8,7 @@ import { inPolygon, rectContains, turnedCorners } from '../geom';
 import { isHidden } from '../live/visible';
 import { arrowMid, boxOf, shapeMid, shapeTurn } from '../objects';
 import { bracketRegions } from './polymer';
-import { moveItemShape, schemeItems, type Item } from './reaction';
+import { moveItemShape, reactionSteps, ROLES, schemeItems, type Item } from './reaction';
 import type { Measure } from '../editor/arrange';
 import { captionSpecies } from './species';
 
@@ -97,6 +97,45 @@ export function moveShapesRound(doc: Doc, round: ReadonlyMap<string, readonly nu
   if (!it.atoms.length || !ids) return;
   const mine = new Set(it.atoms);
   for (const id of ids) moveItemShape(doc, id, d, mine);
+}
+
+/** How far from a bracket's or box's side, in bond lengths, text still belongs to it. */
+const BESIDE_BONDS = 0.75;
+
+/**
+ * The text written beside the brackets or box round each structure (`round`, from shapesRound), by the structure's
+ * ref: a ‡ or a charge at a corner, or a short name, which goes where its bracket goes. Not text a step reads as its
+ * own (a reagent, a species), text tied to a structure, grouped text, or one taller than the box.
+ */
+export function textBeside(doc: Doc, items: readonly Item[], round: ReadonlyMap<string, readonly number[]>): Map<string, number[]> {
+  const out = new Map<string, number[]>();
+  if (!round.size) return out;
+  const texts = items.filter((it) => { const c = it.caption === undefined || it.plus ? undefined : doc.captions.get(it.caption); return !!c && !c.attach && c.grp === undefined && !it.results; });
+  if (!texts.length) return out;
+  const read = new Set(reactionSteps(doc, [...items]).flatMap(({ roles }) => ROLES.flatMap((k) => roles[k])));
+  const near = BESIDE_BONDS * doc.style.bondLength;
+  const boxes = [...round].map(([ref, ids]) => ({ ref, box: boxOf(ids.flatMap((id) => { const s = doc.shapes.get(id)!; return turnedCorners(s, shapeMid(s), shapeTurn(s)); })) }));
+  for (const it of texts) {
+    if (read.has(it.ref)) continue;
+    const t = it.box;
+    let best: string | undefined, least = near;
+    for (const { ref, box: b } of boxes) {
+      if (t.y2 < b.y1 - near || t.y1 > b.y2 + near || t.y2 - t.y1 > b.y2 - b.y1) continue;
+      // (from its side, right or left; text that starts well inside isn't beside it)
+      const gap = Math.min(...[t.x1 - b.x2, b.x1 - t.x2].filter((g) => g > -near / 2).map(Math.abs));
+      if (gap <= least) { least = gap; best = ref; }
+    }
+    if (best !== undefined) { const list = out.get(best); if (list) list.push(it.caption!); else out.set(best, [it.caption!]); }
+  }
+  return out;
+}
+
+/** Move the text beside the brackets or box of structure `it` (textBeside) by `d` with it, but not text the change moves itself (`own`, by ref). Call inside an edit. */
+export function moveTextBeside(doc: Doc, beside: ReadonlyMap<string, readonly number[]>, it: Item, d: Vec, own: (ref: string) => boolean): void {
+  for (const id of beside.get(it.ref) ?? []) {
+    const c = doc.captions.get(id);
+    if (c && !own('c' + id)) doc.updateCaption(id, { x: c.x + d.x, y: c.y + d.y });
+  }
 }
 
 /** Move the shapes drawn round the structures whose atoms all are in `atoms` by `d` (before the atoms move), but not `skip`, which the caller moves itself. Call inside an edit. */

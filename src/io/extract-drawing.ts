@@ -176,7 +176,7 @@ export function copiedIds(doc: Doc, sel: Selection | null): Selection {
  * A selection with what its frames hold: an energy diagram (or any framed group) picked by its
  * frame copies as the diagram, not as its invisible frame alone.
  */
-function withFrameMembers(doc: Doc, sel: Selection): Selection {
+export function withFrameMembers(doc: Doc, sel: Selection): Selection {
   if (![...sel.shapes].some((id) => doc.shapes.get(id)?.frame)) return sel;
   const out: Selection = { atoms: new Set(sel.atoms), bonds: new Set(sel.bonds), captions: new Set(sel.captions), arrows: new Set(sel.arrows), shapes: new Set(sel.shapes) };
   const todo = [...sel.shapes];
