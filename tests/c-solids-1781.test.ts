@@ -33,6 +33,7 @@ describe('solids typed as a label', () => {
     expect(typed(label)).toBe(want);
     expect(speciesFormula(readSpecies(label)!)).toBe(want);
   });
+  // (no source needed: NpO2, NpO3 and PrO2 here are formulas, the atoms the label itself writes, not SMILES)
   it.each([['NpO2', 'NpO2'], ['NpO3', 'NpO3'], ['PrO2', 'O2Pr']])('%s is the oxide, not a naphthyl or propyl compound', (label, want) => {
     expect(typed(label)).toBe(want);
     expect(speciesFormula(readSpecies(label)!)).toBe(want);
