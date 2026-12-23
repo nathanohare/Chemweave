@@ -44,6 +44,7 @@ import type { LeftOutPicture } from './left-out';
 import { layoutTable, drawTable, type TableLayout, type TablePart } from '../table';
 import type { StereoLabel, TableData, TextRun } from '../model';
 import { repeatLabelPlace } from '../chem/polymer';
+import { isOrbitalPart } from '../chem/orbitals';
 import { paintChartBox, chartPictureAs } from './chart-box-paint';
 import { paintShapeMath, shapeMathPicture } from '../deck/equation';
 import { wholeSize } from './crop';
@@ -1203,7 +1204,9 @@ export class Renderer {
       // (lines and brackets are strokes, but white ones on a colored shape are looked after too)
       const ink = s.kind === 'symbol' || s.kind === 'line' || s.kind === 'bracket';
       if (ink) markInk(ctx, true);
+      if ('edge' in ctx) (ctx as { edge: boolean }).edge = isOrbitalPart(s);
       this.drawShape(ctx, s, st.lineWidth, st.labelSize);
+      if ('edge' in ctx) (ctx as { edge: boolean }).edge = false;
       if (ink) markInk(ctx, false);
       if (s.kind === 'bracket' && checks?.forShape(s)) warns.push(b);
     }

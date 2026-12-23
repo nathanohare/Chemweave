@@ -69,12 +69,12 @@ export interface Tone { cols: number; rows: number; cells: ArrayLike<number>; w?
 type Look = 'dark' | 'tint' | 'white';
 interface Ground extends InkBox { el: Element; /** plainBox of it, once asked. */ plain?: boolean; order: number; fill: Look | null; stroke: Look | null; tone?: Tone; mark?: boolean; /** The part of the page it is cut off outside (a slide in a handout). */ view: InkBox | null }
 
-interface Mark { el: SVGGeometryElement; box: InkBox; order: number; white: boolean }
+interface Mark { el: SVGGeometryElement; box: InkBox; order: number; white: boolean; /** The fill this is the outline of: not what it is on, or the half of the line inside would be cut from the half outside. */ own?: Element }
 
 /** Fixes a page laid out in the window (already in black and white); true when something changed. `tones`: how dark each picture on it is, by the element that shows it. */
 export function fixInk(page: HTMLElement, tones: ReadonlyMap<Element, Tone> = new Map()): boolean {
   const fills: InkFill[] = [], fillEls: Element[] = [], texts: InkText[] = [], textEls: (HTMLElement | SVGElement)[] = [];
-  const marks: Mark[] = [], grounds: Ground[] = [];
+  const marks: Mark[] = [], lines: Mark[] = [], grounds: Ground[] = [];
   // how see-through each element is, with those it is in (a parent comes before what is in it)
   const clear = new Map<Element, number>();
   // the part of the page an SVG shows (a slide in a handout: what runs off the slide isn't printed)
@@ -98,7 +98,7 @@ export function fixInk(page: HTMLElement, tones: ReadonlyMap<Element, Tone> = ne
     const cs = getComputedStyle(el);
     const seen = (clear.get(el.parentElement!) ?? 1) * alphaOf(cs.opacity);
     clear.set(el, seen);
-    const mark = svg && el.hasAttribute('data-ink');
+    const mark = svg && el.getAttribute('data-ink') === '1', line = svg && el.getAttribute('data-ink') === 'line';
     const boxed = () => {
       const r = el.getBoundingClientRect();
       return meet({ x1: r.left, y1: r.top, x2: r.right, y2: r.bottom }, viewOf(el));
@@ -123,6 +123,12 @@ export function fixInk(page: HTMLElement, tones: ReadonlyMap<Element, Tone> = ne
     if (mark && el instanceof SVGGeometryElement) {
       const byFill = inkOf(cs.fill), ink = byFill ?? inkOf(cs.stroke);
       if (ink && seen * alphaOf(byFill ? cs.fillOpacity : cs.strokeOpacity) > 0.05) marks.push({ el, box: boxed(), order, white: ink === 'white' });
+    } else if (line && el instanceof SVGGeometryElement) {
+      const ink = inkOf(cs.stroke), before = el.previousElementSibling, own = before && el.getAttribute('d') && before.getAttribute('d') === el.getAttribute('d') ? before : undefined;
+      if (ink && seen * alphaOf(cs.strokeOpacity) > 0.05) {
+        const b = boxed(), m = matrixOf(el), wide = m ? ((parseFloat(cs.strokeWidth) || 0) * Math.sqrt(Math.abs(m.a * m.d - m.b * m.c))) / 2 : 0;
+        lines.push({ el, box: { x1: b.x1 - wide, y1: b.y1 - wide, x2: b.x2 + wide, y2: b.y2 + wide }, order, white: ink === 'white', own });
+      }
     } else if ([...el.childNodes].some((n) => n.nodeType === 3 && /\S/.test(n.nodeValue ?? ''))) {
       const ink = inkOf(svg ? cs.fill : cs.color);
       const r = el.getBoundingClientRect();
@@ -185,7 +191,9 @@ export function fixInk(page: HTMLElement, tones: ReadonlyMap<Element, Tone> = ne
 
   const white = new Set([...whiten].map((i) => fillEls[i]));
   for (const g of grounds) if (white.has(g.el)) g.fill = 'tint';
-  return overlay(marks.filter((m) => !white.has(m.el)), grounds, held) || whiten.size + blacken.size > 0;
+  const again = overlay(marks.filter((m) => !white.has(m.el)), grounds, held);
+  // (after the bonds, with its own share of the work: a page can have thousands of light rules)
+  return overlay(lines, grounds, held) || again || whiten.size + blacken.size > 0;
 }
 
 /** What an element is to the marks over it: its fill, and its outline when that is wide enough to lose a bond on (`wide`, in CSS pixels). */
@@ -269,13 +277,13 @@ function overlay(marks: readonly Mark[], grounds: readonly Ground[], held: Reado
   const add: (() => void)[] = [];
   for (let i = 0, j = 0; i < marks.length; i = j) {
     const run = [marks[i]], { white } = marks[i];
-    for (j = i + 1; j < marks.length && marks[j].white === white && marks[j].el === run[run.length - 1].el.nextElementSibling; j++) run.push(marks[j]);
+    for (j = i + 1; j < marks.length && !marks[i].own && !marks[j].own && marks[j].white === white && marks[j].el === run[run.length - 1].el.nextElementSibling; j++) run.push(marks[j]);
     if ((compared -= grounds.length) < 0) break;
     const parent = run[0].el.parentElement, base = parent && matrixOf(parent);
     if (!base) continue;
     const box = run.reduce<InkBox>((b, m) => unionRect(b, m.box), run[0].box);
     // (a mark counts under a white one, which shows on a black bond)
-    const near = grounds.filter((g) => g.order < run[0].order && (!g.mark || white) && meets(g, box));
+    const near = grounds.filter((g) => g.order < run[0].order && g.el !== run[0].own && (!g.mark || white) && meets(g, box));
     const layers: Layer[] = [];
     for (const g of near) {
       if (g.fill) compared -= put(layers, g, g.fill === (white ? 'tint' : 'dark'), 'fill', box);

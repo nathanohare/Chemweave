@@ -173,10 +173,16 @@ export interface PrintPage {
   index: number;
 }
 
+/** One printed area: a page for each stretch of rows with each of columns, numbered from `first`; `over`: across first, then down. */
+export interface PageBlock { rows: [number, number][]; cols: [number, number][]; first: number; over: boolean }
+
 export interface Pagination {
   /** The factor sheet pixels are drawn at: points = pixels × 0.75 × scale. */
   scale: number;
-  pages: PrintPage[];
+  /** Every page in the order printed, listed when first asked for (a print area can be millions of pages: `blocks` says the same shortly). */
+  readonly pages: PrintPage[];
+  /** The pages of each area printed, as the stretches of rows and of columns they are cut into. */
+  blocks: PageBlock[];
   /** The area inside the margins, in points. */
   paper: { w: number; h: number };
   inner: { x: number; y: number; w: number; h: number };
@@ -259,36 +265,48 @@ export function paginate(ps: PageSetup | null, sizes: SheetSizes, used: Range | 
 
   const count = blocks.reduce((n, b) => n + b.rowStarts.length * b.colStarts.length, 0);
   if (count > most) throw new Error(`the print area is ${count.toLocaleString('en-US')} pages. Set a smaller one.`);
-  const pages: PrintPage[] = [];
-  for (const { R, rowStarts, colStarts } of blocks) {
-    const rowSpans = rowStarts.map((s, i) => [s, (rowStarts[i + 1] ?? R.r2 + 1) - 1] as [number, number]);
-    const colSpans = colStarts.map((s, i) => [s, (colStarts[i + 1] ?? R.c2 + 1) - 1] as [number, number]);
-    if (ps?.order === 'over') {
-      for (const rows of rowSpans) for (const cols of colSpans) pages.push({ rows, cols, index: pages.length + 1 });
-    } else {
-      for (const cols of colSpans) for (const rows of rowSpans) pages.push({ rows, cols, index: pages.length + 1 });
-    }
-  }
-  return { scale, pages, paper, inner };
+  let first = 1;
+  const areasCut = blocks.map(({ R, rowStarts, colStarts }): PageBlock => {
+    const rows = rowStarts.map((s, i) => [s, (rowStarts[i + 1] ?? R.r2 + 1) - 1] as [number, number]);
+    const cols = colStarts.map((s, i) => [s, (colStarts[i + 1] ?? R.c2 + 1) - 1] as [number, number]);
+    const from = first;
+    first += rows.length * cols.length;
+    return { rows, cols, first: from, over: ps?.order === 'over' };
+  });
+  let pages: PrintPage[] | null = null;
+  return { scale, blocks: areasCut, paper, inner, get pages() { return (pages ??= areasCut.flatMap((b) => [...pagesWithin(b)])); } };
+}
+
+/** The pages of an area, in order; with `rows` and `cols`, only those that reach into them. */
+export function* pagesWithin(b: PageBlock, rows?: readonly [number, number], cols?: readonly [number, number]): Generator<PrintPage> {
+  const near = (spans: [number, number][], to?: readonly [number, number]) => {
+    const out: number[] = [];
+    spans.forEach(([x1, x2], i) => { if (!to || (x1 <= to[1] && x2 >= to[0])) out.push(i); });
+    return out;
+  };
+  const rs = near(b.rows, rows), cs = near(b.cols, cols);
+  const page = (r: number, c: number): PrintPage => ({ rows: b.rows[r], cols: b.cols[c], index: b.first + (b.over ? r * b.cols.length + c : c * b.rows.length + r) });
+  if (b.over) { for (const r of rs) for (const c of cs) yield page(r, c); } else for (const c of cs) for (const r of rs) yield page(r, c);
 }
 
 /** Where automatic and manual page breaks fall in the used part of a sheet, for drawing on the grid. */
-export function breakLines(p: Pagination): { rows: Set<number>; cols: Set<number>; innerRows: Set<number>; innerCols: Set<number> } {
+export function breakLines({ blocks }: Pick<Pagination, 'blocks'>): { rows: Set<number>; cols: Set<number>; innerRows: Set<number>; innerCols: Set<number> } {
   const rows = new Set<number>(), cols = new Set<number>();
   const innerRows = new Set<number>(), innerCols = new Set<number>();
-  const bottoms = new Set<string>(), rights = new Set<string>();
-  for (const pg of p.pages) {
-    rows.add(pg.rows[0]); rows.add(pg.rows[1] + 1);
-    cols.add(pg.cols[0]); cols.add(pg.cols[1] + 1);
-    bottoms.add(`${pg.rows[1] + 1},${pg.cols[0]}`);
-    rights.add(`${pg.rows[0]},${pg.cols[1] + 1}`);
+  for (const b of blocks) {
+    for (const [r1, r2] of b.rows) rows.add(r1).add(r2 + 1);
+    for (const [c1, c2] of b.cols) cols.add(c1).add(c2 + 1);
   }
-  // A page can come before or after its neighbor in the print order.
-  for (const pg of p.pages) {
-    const corner = `${pg.rows[0]},${pg.cols[0]}`;
-    if (bottoms.has(corner)) innerRows.add(pg.rows[0]);
-    if (rights.has(corner)) innerCols.add(pg.cols[0]);
-  }
+  // A page's top (or left) edge is a break when another page ends there, in its own area or one beside it: one that starts at the same column (or row).
+  const starts = blocks.map((b) => ({ rows: new Set(b.rows.map(([r]) => r)), cols: new Set(b.cols.map(([c]) => c)) }));
+  const share = (a: Set<number>, b: Set<number>) => { const [few, many] = a.size < b.size ? [a, b] : [b, a]; for (const v of few) if (many.has(v)) return true; return false; };
+  blocks.forEach((a, i) => blocks.forEach((b, j) => {
+    // (areas that don't touch are passed over at once)
+    const [aR, bR, aC, bC] = [a.rows, b.rows, a.cols, b.cols].map((x) => [x[0]?.[0] ?? 0, (x[x.length - 1]?.[1] ?? -1) + 1]);
+    if (bR[1] < aR[0] || bR[0] > aR[1] || bC[1] < aC[0] || bC[0] > aC[1]) return;
+    if (i === j || share(starts[i].cols, starts[j].cols)) for (const [, r2] of b.rows) if (starts[i].rows.has(r2 + 1)) innerRows.add(r2 + 1);
+    if (i === j || share(starts[i].rows, starts[j].rows)) for (const [, c2] of b.cols) if (starts[i].cols.has(c2 + 1)) innerCols.add(c2 + 1);
+  }));
   return { rows, cols, innerRows, innerCols };
 }
 

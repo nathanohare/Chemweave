@@ -691,11 +691,11 @@ export class DocLayouter {
       this.pageCount = only.printed.count;
       return this.layoutOnce(t, only);
     }
-    const hasToc = Object.values(t.objects).some((o) => o.kind === 'toc' || o.kind === 'tof' || o.kind === 'index' || o.kind === 'toa');
+    const hasToc = !this.whole && Object.values(t.objects).some((o) => o.kind === 'toc' || o.kind === 'tof' || o.kind === 'index' || o.kind === 'toa');
     // an index or table of authorities lists the pages of the paragraphs marked for it
     const marked = Object.values(t.objects).some((o) => o.kind === 'index' || o.kind === 'toa') ? markedPlaces(t, this.goneOf(t)) : [];
     // fields that show page numbers (a bookmark's page, the page, the number of pages) settle the same way
-    const paged = Object.values(t.objects).some((o) => o.kind === 'field' && needsPages(o));
+    const paged = !this.whole && Object.values(t.objects).some((o) => o.kind === 'field' && needsPages(o));
     let lay = this.layoutRound(t, only);
     for (let pass = 0; (hasToc || paged) && pass < 3; pass++) {
       const now = lay.paraTops.map((pt) => lay.pages[pt.page]?.number ?? '');
@@ -717,6 +717,15 @@ export class DocLayouter {
 
   /** What the fields, references and note numbers show, in place of working it out from the text (a part of a document laid out by itself: File > Print > Print Selection). */
   fieldsFrom: Map<number, string> | null = null;
+  /** The document this text is a part of and its pages: a table of contents, a table of figures, an index or a table of authorities in the part lists what it does there. */
+  private whole: { t: DocText; lay: DocLayout } | null = null;
+  /** Lays out a part of a document by itself (as fieldsFrom). */
+  partOf(t: DocText, lay: DocLayout): void {
+    this.whole = { t, lay };
+    this.tocPages = lay.paraTops.map((pt) => lay.pages[pt.page]?.number ?? '');
+    this.innerPages = this.innerPagesOf(t, lay);
+    this.notePages = this.endPages(t, lay);
+  }
   /** The bibliography's entries, in place of the references cited in the text laid out (as fieldsFrom). */
   entriesFrom: BibEntry[] | null = null;
 
@@ -869,23 +878,24 @@ export class DocLayouter {
     const hasBib = Object.values(t.objects).some((o) => o.kind === 'bib');
     const entries = hasBib ? this.entriesFrom ?? bibliography(t, this.goneOf(t)) : [];
     // the contents' headings, for each depth asked for, and their page numbers from the last layout
+    const listed = this.whole?.t ?? t;
     const tocs = new Map<number, TocEntry[]>();
-    for (const o of Object.values(t.objects)) if (o.kind === 'toc' && !tocs.has(o.levels)) tocs.set(o.levels, tocWithLeftOut(t, o.levels, fields));
+    for (const o of Object.values(t.objects)) if (o.kind === 'toc' && !tocs.has(o.levels)) tocs.set(o.levels, tocWithLeftOut(listed, o.levels, fields));
     // the tables of figures' captions, for each label asked for
     const tofs = new Map<string, TocEntry[]>();
-    for (const o of Object.values(t.objects)) if (o.kind === 'tof' && !tofs.has(o.name)) tofs.set(o.name, tofEntries(t, o.name, fields));
+    for (const o of Object.values(t.objects)) if (o.kind === 'tof' && !tofs.has(o.name)) tofs.set(o.name, tofEntries(listed, o.name, fields));
     const placed = pageOfPlace(this.tocPages, this.innerPages);
-    const pageOf = (p: number, e?: TocEntry) => (e?.left ? this.leftPages.get(leftKey(e)) ?? '' : placed(p, e?.at));
+    const pageOf = (p: number, e?: TocEntry) => (e?.left ? (this.whole ? leftPage(this.whole.t, this.whole.lay, e) : this.leftPages.get(leftKey(e)) ?? '') : placed(p, e?.at));
     const listKey = (m: Map<unknown, TocEntry[]>) => [...m].map(([k, es]) => [k, es.map((e) => [e.level, e.num, e.runs ?? e.text, pageOf(e.para, e), e.para])]);
     // the indexes' and tables of authorities' lines, each kind asked for worked out once
     // (an entry in an endnote is on the endnote's page, as Word lists it; one in deleted text this view hides is not listed)
     const lists = new Map<string, ListItem[]>();
     const markPage = (p: number, end?: number, at?: InnerPlace) => (end !== undefined ? this.notePages.get(end) : undefined) ?? placed(p, at);
-    const gone = this.goneOf(t);
+    const gone = this.goneOf(listed);
     const listOf = (o: Extract<DocObject, { kind: 'index' | 'toa' }>): ListItem[] => {
       const k = o.kind === 'index' ? `i${o.letters ? 1 : 0}` : `a${o.cat}${o.passim ? 'p' : ''}`;
       let got = lists.get(k);
-      if (!got) { got = o.kind === 'index' ? indexItems(t, markPage, o.letters, gone) : toaItems(t, o.cat, markPage, o.passim, gone); lists.set(k, got); }
+      if (!got) { got = o.kind === 'index' ? indexItems(listed, markPage, o.letters, gone) : toaItems(listed, o.cat, markPage, o.passim, gone); lists.set(k, got); }
       return got;
     };
     for (const o of Object.values(t.objects)) if (o.kind === 'index' || o.kind === 'toa') listOf(o);

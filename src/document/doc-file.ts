@@ -16,7 +16,7 @@ import { bodyAsZones, hfKeyFor, plainLook, zonesAsBody } from './hf-bodies';
 import { bibliography } from './references';
 import { changeSection, sectionsOf } from './sections';
 import { allowedEdit } from './protect';
-import { pageOfPlace, type InnerPages, type PageOf } from './inner-objects';
+import { pageOfPlace, placeInside, type InnerPages, type PageOf } from './inner-objects';
 import { needsPages } from './fields';
 import type { ParaStyle, TextRun } from '../model';
 import { fitParas, paraCount, storedParas } from '../text/paragraphs';
@@ -598,7 +598,7 @@ export class DocFile {
 
   /**
    * A part of this document laid out on pages by itself (File > Print > Print Selection), the document's own pages left as they
-   * are. Its fields, references, note numbers and bibliography read as in the whole document printed the same way.
+   * are. Its fields, references, note numbers, bibliography, contents and indexes read as in the whole document printed the same way.
    */
   layoutApart(t: DocText, review: ReviewView): DocLayout {
     const l = new DocLayouter({ measure: docMeasure, drawingSize: (c, s) => figures.size(c, s) });
@@ -607,6 +607,7 @@ export class DocFile {
     const gone = hasChangesAnywhere(this.t) ? (r: TextRun) => goneInView(r, review) : undefined;
     l.fieldsFrom = fieldTexts(this.t, pageOfPlace(numbers, l.innerPagesOf(this.t, whole)), whole.pages.length, gone);
     l.entriesFrom = bibliography(this.t, gone);
+    l.partOf(this.t, whole);
     return l.layout(t);
   }
 
@@ -619,10 +620,15 @@ export class DocFile {
       const tops = objectOffsets(this.t.runs), holder = new Map<number, number>(), seen = new Set<number>();
       for (const k of Object.keys(this.t.objects).map(Number)) for (const inner of innerObjects(this.t.objects[k])) if (!holder.has(inner)) holder.set(inner, k);
       // bounded: each object once, a damaged file's tables that hold each other too
+      let cell = this.box.cell;
       for (let id: number | undefined = this.box.id; id !== undefined && !seen.has(id); id = holder.get(id)) {
         seen.add(id);
         const note = lay.notes.get(id), top = tops.get(id);
         if (note) return note.page;
+        // (a table runs over pages: the row's; a text box can be on a later page than its paragraph)
+        const own = cell ? lay.tables.get(id)?.rows[cell.r]?.page : lay.objects.find((o) => o.id === id)?.page;
+        if (own !== undefined) return own;
+        cell = placeInside(this.t.objects, id)?.cell;
         if (top !== undefined) { at = top; break; }
       }
     }

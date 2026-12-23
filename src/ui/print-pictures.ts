@@ -56,7 +56,7 @@ function drawnSize(el: Element, page: Element): Drawn {
 }
 
 /** A picture inside an SVG: its attribute's name, the equals sign, the quote and the address. */
-const PICTURE_INSIDE = /((?:xlink:)?href)(\s*=\s*)(["'])\s*(data:image\/[\s\S]*?)\3/gi;
+const PICTURE_INSIDE = /((?:xlink:)?href|\bsrc)(\s*=\s*)(["'])\s*(data:image\/[\s\S]*?)\3/gi;
 /** The quotes an address in a style can be in, also as an attribute writes them. */
 const STYLE_QUOTES = ['"', "'", '&quot;', '&apos;', '&#34;', '&#39;', '&#x22;', '&#x27;'];
 /** Characters of a style's address written as CSS escapes (\3a or \: for a colon; a line broken after a \ goes on). */
