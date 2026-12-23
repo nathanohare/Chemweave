@@ -8,6 +8,7 @@ import type * as rt from '../richtext';
 import type { TextFormat } from '../text/format';
 import type { TextBoxChange } from '../editor/editor';
 import { ask } from './ask';
+import { typedSize } from './font-group';
 import { FontBox } from './font-box';
 import { FIRST_HIGHLIGHT, showHighlightMenu } from './highlight-menu';
 
@@ -129,9 +130,11 @@ export class SlideTextRibbon {
       run({ kind: 'style', patch: { font: v && v !== look?.defaultFont ? v : undefined } });
     });
     field(this.size, () => {
-      const v = parseFloat(this.size.value);
-      if (Number.isFinite(v) && v > 0) run({ kind: 'style', patch: { size: Math.min(400, v) } });
-      else this.refresh();
+      // (the whole of what is typed, as in the other modes: "12,5" isn't 12, nor "1,000" 1)
+      const v = typedSize(this.size.value, 1, 400);
+      if (typeof v === 'number') { run({ kind: 'style', patch: { size: v } }); return; }
+      if (this.size.value.trim()) hooks.say(v);
+      this.showFontSize(false);
     });
     // black is "no color of its own" only where the text is black anyway: on a template whose text is white, it has to be said
     this.colour.addEventListener('change', () => {

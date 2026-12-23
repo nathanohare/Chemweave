@@ -37,6 +37,7 @@ import { bulletIn, defaultBullet, LIST_SCHEMES, ListCounter, formatNumber, listI
 import { TOC_INDENT, captionSwitch, entryRuns, listItems, listsAll, parseToc, tocEntries, tocIsPart, tocMark, tofEntries } from '../document/toc';
 import { INDEX_INDENT, authorities, indexInstr, indexItems, indexMark, parseIndex, parseTa, parseToa, parseXe, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
 import { pagesApart, tablesApart } from '../document/split-tables';
+import { pageOfPlace, type InnerPages, type PageOf } from '../document/inner-objects';
 import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, onlyWithoutNumber, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { defaultHeaderFooter, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
@@ -2718,6 +2719,8 @@ export interface RtfDeps {
   cropPicture?(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }, turn?: { rot: number; flipH: boolean; flipV: boolean } | null, shown?: { w: number; h: number }): Promise<Uint8Array | null>;
   /** How each paragraph's page is labelled, and how many pages the text has, as laid out here (what a NUMPAGES field shows in the saved file; 1 when not laid out). */
   pages?: string[];
+  /** The pages of table rows and text boxes as laid out here, for a page reference to a bookmark in one. */
+  innerPages?: InnerPages;
   pageCount?: number;
   /** Which text the markup view shown leaves out (deleted text in No Markup): it takes no number in the file either. */
   gone?: (r: TextRun) => boolean;
@@ -2905,9 +2908,9 @@ class RtfWriter {
   private pageTotal = 1;
 
   /** The page each paragraph is on as laid out here (what a PAGEREF shows in the saved file); none when not laid out. */
-  private get pageOf(): ((p: number) => string) | undefined {
+  private get pageOf(): PageOf | undefined {
     const pages = this.deps.pages;
-    return pages ? (p) => pages[p] ?? '' : undefined;
+    return pages ? pageOfPlace(pages, this.deps.innerPages) : undefined;
   }
 
   constructor(private t: DocText, private deps: RtfDeps) {

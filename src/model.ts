@@ -1617,6 +1617,8 @@ export interface Shape {
   repeat?: string;
   /** The repeat label's own look in the file it came from (a bold blue 4): colour, ChemDraw face bits and size in points. */
   repeatLook?: { color?: string; face?: number; size?: number };
+  /** Brackets: the warning on this one (a repeat label with no partner facing it) was ignored by the person. */
+  ignoreWarnings?: boolean;
   /** Stands in for a picture in a ChemDraw file, which is kept as it was when saving. */
   picture?: boolean;
   /**
