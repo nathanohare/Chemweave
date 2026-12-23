@@ -85,6 +85,7 @@ import { contentsAlt } from '../accessibility';
 import { DAMAGED_KEPT, elementXml, readKeptParts, readTree, type ContentControl, type KeptParts } from './kept-parts';
 import { cmlGuid, contentsSig } from './cml';
 import { GEOS, GEO_BY_ID, compoundPathId, freeformId } from '../design/geo';
+import { pagePenField } from '../design/ink';
 import { wordOutlines, wordShapePaths } from './word-shape-path';
 import { chordLocal } from '../objects';
 import { maxOf, minOf, pushAll } from './min-max';
@@ -754,8 +755,17 @@ class DocxReader {
     // a .docm's (or macro-enabled template's) macros, which a .docx can't hold
     if ([...pkg.rels(this.main).values()].some((r) => r.type === REL.vbaProject)) this.warn('macros');
     // the sections: each paragraph's section properties end a section, the body's the last
-    // (not those kept in a tracked change's record of what they were)
-    const sects = Array.from(root.getElementsByTagNameNS(this.W, 'sectPr')).filter((e) => e.parentElement?.localName !== 'sectPrChange');
+    // (not those kept in a tracked change's record of what they were, nor one in a table's cell or a text box, where no section can end)
+    const cells = new Map<Element, boolean>();
+    /** Whether it is in a table's cell or a text box (each element round the ones asked about gone through once, however deep a file nests them). */
+    const inCell = (e: Element): boolean => {
+      const up: Element[] = [];
+      let at: Element | null = e, is: boolean | undefined;
+      while (at && (is = cells.get(at)) === undefined) { if (at.localName === 'tc' || at.localName === 'txbxContent') { is = true; break; } up.push(at); at = at.parentElement; }
+      for (const x of up) cells.set(x, !!is);
+      return !!is;
+    };
+    const sects = Array.from(root.getElementsByTagNameNS(this.W, 'sectPr')).filter((e) => e.parentElement?.localName !== 'sectPrChange' && !inCell(e));
     const last = kids(body, 'sectPr')[0] ?? null;
     this.sects = [...sects.filter((e) => e !== last), ...(last ? [last] : [])];
     const first = this.sects[0] ?? null;
@@ -2215,6 +2225,8 @@ class DocxReader {
     Object.assign(fl, this.paneOf(pr, anchor));
     const kept = this.model?.floats?.[Number(pr?.getAttribute('id'))];
     if (kept?.group !== undefined) fl.group = kept.group;
+    // (still on a page further on, unless it was moved in Word: Float.past)
+    if (kept?.past && fl.yFrom === 'page' && (wrap === 'front' || wrap === 'behind') && fl.y >= pg.h) fl.past = true;
     // which is drawn over which: worked out once every figure is read
     const rh = Number(anchor.getAttribute('relativeHeight'));
     if (Number.isFinite(rh)) this.stack.push({ fl, rh, seq: this.stackSeq++, sub: 0 });
@@ -4007,7 +4019,7 @@ class DocxReader {
       ink.pieces.forEach((p, k) => {
         const fl: Float = { ...float, x: round(float.x + p.x), y: round(float.y + p.y) };
         if (own) this.stack.push({ ...own, fl, sub: k });
-        this.emitObject(ctx, { kind: 'textbox', geo: p.geo, runs: [], w: round(p.w), h: round(p.h), float: fl, fill: p.color, ...(p.transparency ? { clear: p.transparency } : {}) }, r);
+        this.emitObject(ctx, { kind: 'textbox', geo: p.geo, runs: [], w: round(p.w), h: round(p.h), float: fl, fill: p.color, ...(p.transparency ? { clear: p.transparency } : {}), ...pagePenField(p.highlighter ? 'highlighter' : 'pen', p.transparency) }, r);
       });
       return;
     }
@@ -4095,7 +4107,7 @@ class DocxReader {
     // ink drawn here: ink again, as Word has it now (one turned in Word, or with text put in it, is read as Word's own shape)
     const ink = content || groupTurn || Number(kid(spPr, 'xfrm')?.getAttribute('rot')) ? null : readInkXml(name, spPr, shown.w, shown.h, (f) => this.colourOf(kids(f)[0]), xfrmTurn(kid(spPr, 'xfrm')));
     if (ink) {
-      this.emitObject(ctx, { kind: 'textbox', geo: ink.geo, runs: [], w: round(shown.w), h: round(shown.h), float: place(null), fill: ink.look.color, ...(ink.look.transparency ? { clear: ink.look.transparency } : {}) }, r);
+      this.emitObject(ctx, { kind: 'textbox', geo: ink.geo, runs: [], w: round(shown.w), h: round(shown.h), float: place(null), fill: ink.look.color, ...(ink.look.transparency ? { clear: ink.look.transparency } : {}), ...(ink.pen ? { pen: ink.pen } : {}) }, r);
       return true;
     }
     // (its own turn and flips, with its group's round them: what a preset shape or its text would have to be turned by)
@@ -5154,7 +5166,7 @@ class DocxReader {
     this.inCell = true;
     try {
       for (const [ri, tr] of rows.entries()) {
-        if (fit.full && this.plainRow(tr)) continue;
+        if (fit.full && this.plainRow(tr, paraLook)) continue;
         if (fit.full) this.tableCells = this.leftOutCells;
         const trPr = kid(tr, 'trPr');
         // (Repeat Header Rows: a row with it off is not a heading row, ECMA-376 Part 1, 17.4.49)
@@ -5402,7 +5414,10 @@ class DocxReader {
    * depends on it and it need not be read: no field, bookmark, comment, note, list item, change or control. Files have hundreds
    * of thousands of such rows.
    */
-  private plainRow(tr: Element): boolean {
+  private plainRow(tr: Element, look: CellLook | null = null): boolean {
+    // (a list that the table's style, the default paragraph style or the document's defaults put its paragraphs in counts them)
+    this.plainDefault ??= !this.docDefaults.p.numId && !this.chain('paragraph', this.defaultPara).p.numId;
+    if (!this.plainDefault || look?.p.numId) return false;
     // (each element in order, without calling itself: a hostile file nests thousands of them)
     for (let el: Element | null = tr.firstElementChild; el;) {
       const known: 'in' | 'whole' | undefined = el.namespaceURI === this.W ? PLAIN_ROW.get(el.localName) : undefined;
@@ -5411,7 +5426,7 @@ class DocxReader {
       for (let up: Element | null = el; !on && up && up !== tr; up = up.parentElement) on = up.nextElementSibling;
       el = on;
     }
-    return this.plainDefault ??= !this.chain('paragraph', this.defaultPara).p.numId;
+    return true;
   }
   private plainDefault: boolean | undefined;
 
@@ -6359,9 +6374,9 @@ function usedControls(runs: TextRun[], paras: ParaStyle[], all: Record<string, C
 function soundFloats(floats: unknown): DocxModel['floats'] {
   if (!floats || typeof floats !== 'object') return undefined;
   const text = (v: unknown) => (typeof v === 'string' ? v : undefined);
-  return Object.fromEntries(Object.entries(floats as Record<string, { group?: unknown; name?: unknown; was?: unknown } | null>).map(([id, f]) => {
+  return Object.fromEntries(Object.entries(floats as Record<string, { group?: unknown; name?: unknown; was?: unknown; past?: unknown } | null>).map(([id, f]) => {
     const name = text(f?.name), was = text(f?.was);
-    return [id, { ...(Number.isSafeInteger(f?.group) ? { group: f!.group as number } : {}), ...(name !== undefined ? { name: keptName(name) } : {}), ...(was !== undefined && was.length <= MAX_KEPT_NAME ? { was } : {}) }];
+    return [id, { ...(Number.isSafeInteger(f?.group) ? { group: f!.group as number } : {}), ...(name !== undefined ? { name: keptName(name) } : {}), ...(was !== undefined && was.length <= MAX_KEPT_NAME ? { was } : {}), ...(f?.past === true ? { past: true as const } : {}) }];
   }));
 }
 

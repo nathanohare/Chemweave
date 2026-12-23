@@ -313,7 +313,8 @@ function wholeBox(sp: Element, from: Element[]): { spPr: Element; style: Element
   const spPr = own.cloneNode(false) as Element;
   const add = (e: Element | null | undefined) => { if (e) spPr.appendChild(e.cloneNode(true)); };
   // (its place, and its shape, whatever the style)
-  for (const names of [['xfrm'], ['prstGeom', 'custGeom']]) add(all.flatMap((e) => kids(kid(e, 'spPr'))).find((k) => names.includes(k.localName)));
+  add(placeFrom(all));
+  add(all.flatMap((e) => kids(kid(e, 'spPr'))).find((k) => k.localName === 'prstGeom' || k.localName === 'custGeom'));
   const fill = shownFill(levels[0], from.slice(0, levels.length - 1));
   if (fill && fill.localName !== 'blipFill') add(fill);
   else if (fill) spPr.appendChild(own.ownerDocument.createElementNS(NS.a, 'a:noFill'));
@@ -630,11 +631,25 @@ function lstXml(sp: Element): string | undefined {
 /** Whether an a:xfrm says where its thing is and how large (one with neither, or half of it, is no place of its own). */
 const placed = (xfrm: Element | null): xfrm is Element => !!kid(xfrm, 'off') && !!kid(xfrm, 'ext');
 
-/** The place a placeholder takes from these (its layout's, then its master's): the first whole one, or else the first there is. */
+/**
+ * The place a placeholder takes from these (its own box, its layout's, then its master's): the first whole one, turned and
+ * flipped as the nearest before it that says so (an a:xfrm can have a turn alone), or else the first there is.
+ */
 const placeFrom = (from: Element[]): Element | null => {
-  const all = from.map((e) => kid(e, 'spPr', 'xfrm'));
-  return all.find(placed) ?? all.find((x) => x) ?? null;
+  const all = from.map((e) => kid(e, 'spPr', 'xfrm')), at = all.findIndex(placed);
+  if (at < 0) return all.find((x) => x) ?? null;
+  const above = all.slice(0, at).filter((x) => x !== null);
+  if (!above.some((x) => TURNS.some((k) => x.hasAttribute(k)))) return all[at];
+  const out = all[at]!.cloneNode(true) as Element;
+  for (const k of TURNS) { const v = above.find((x) => x.hasAttribute(k))?.getAttribute(k); if (v != null) out.setAttribute(k, v); }
+  return out;
 };
+const TURNS = ['rot', 'flipH', 'flipV'];
+/** Where a slide's box is: its own place, or for a placeholder with none, or half of one, its layout's or master's (`from`). `own`: in the space of the group it is in, not the slide's. */
+function placeOn(sp: Element, from: Element[]): { xfrm: Element | null; own: boolean } {
+  const mine = kid(sp, 'spPr', 'xfrm'), xfrm = placeFrom([sp, ...from]);
+  return { xfrm, own: !xfrm || xfrm === mine };
+}
 
 /** Our placeholder kind for PowerPoint's. */
 const phKind = (t: string): Placeholder => (isTitle(t) ? 'title' : t === 'subTitle' ? 'subtitle' : 'body');
@@ -2559,12 +2574,11 @@ class Reader {
     // (every equation in the box: PowerPoint puts one in each paragraph that has one; coordinators #234)
     const all = Array.from(sp.getElementsByTagNameNS(NS_A14, 'm'));
     // (a placeholder with no place of its own has its layout's or master's, as shape() gives it)
-    const own = kid(sp, 'spPr', 'xfrm');
     const ph = phOf(sp);
-    const xfrm = own ?? (ph ? placeFrom(this.inherited(layout, ph)) : null);
+    const { xfrm, own } = placeOn(sp, ph ? this.inherited(layout, ph) : []);
     // (a place or size that cannot be read is a default one, with a note, as for a shape: said once the equation is known to be one)
     let badBox = false;
-    const frame = boxOf(xfrm, own || !xfrm ? t : IDENTITY, () => { badBox = true; });
+    const frame = boxOf(xfrm, own ? t : IDENTITY, () => { badBox = true; });
     if (!frame) return false;
     const eqs = all.map((m) => ({ m, tex: Array.from(m.getElementsByTagNameNS(NS_M, 'oMath')).map((x) => ommlToTex(x)).join(' \\quad ') })).filter((e) => e.tex.trim());
     if (!eqs.length) return false;
@@ -3042,10 +3056,9 @@ class Reader {
 
   /** A layout's picture placeholder's box (no a:xfrm of its own: the master's place for it, as a text placeholder takes); null when neither has one. */
   private layoutPicBox(sp: Element, ph: PhInfo, warn: () => void): ReturnType<typeof boxOf> {
-    const own = kid(sp, 'spPr', 'xfrm');
-    const xf = placed(own) ? own : this.inherited(null, ph).map((e) => kid(e, 'spPr', 'xfrm')).find(placed) ?? null;
+    const xf = placeFrom([sp, ...this.inherited(null, ph)]);
     // (none at all is no place: not the default one a shape is kept in)
-    return xf ? boxOf(xf, IDENTITY, warn) : null;
+    return placed(xf) ? boxOf(xf, IDENTITY, warn) : null;
   }
 
   /** Which of its layout's picture placeholders (in order, as LayoutDef.pics lists them: the same ones customLayout makes) a picture placeholder is. */
@@ -3062,13 +3075,12 @@ class Reader {
   private pictureEl(s: Part, layout: Part | null, el: Element, t: Xf, doc: Doc): void {
     // a picture put in a placeholder (the picture button in a content placeholder) can have no
     // place of its own: it fills its layout's (or master's) placeholder, as a placeholder's text does
-    const own = kid(el, 'spPr', 'xfrm');
-    const ph = own ? null : phOf(el);
-    const xfrm = own ?? (ph ? placeFrom(this.inherited(layout, ph)) : null);
+    const ph = phOf(el);
+    const { xfrm, own } = placeOn(el, ph ? this.inherited(layout, ph) : []);
     // a picture in a picture placeholder: which of its layout's it is in
     const phPic = this.picSlot(layout, phOf(el));
     // (a layout's place is on the slide; none at all is a default place in the group it is in, if it is in one)
-    const box = boxOf(xfrm, own || !xfrm ? t : IDENTITY, () => this.warnings.add(BOX_WARNING));
+    const box = boxOf(xfrm, own ? t : IDENTITY, () => this.warnings.add(BOX_WARNING));
     if (!box) return;
     const tags = this.tagsOf(s.path, kid(el, 'nvPicPr', 'nvPr'));
     if (tags[TAG.highlight]) {
@@ -3533,7 +3545,7 @@ class Reader {
     const math = this.inlineMath;
     this.inlineMath = null;
     const mark = doc.idMark;
-    this.shape(s, null, alone, kid(own, 'xfrm') ? t : IDENTITY, doc);
+    this.shape(s, null, alone, !ph || placeOn(sp, this.inherited(layout, ph)).own ? t : IDENTITY, doc);
     this.inlineMath = math;
     // (noted beside the text for the shape's animations, which are of both: see boxTiming)
     const spid = Number(kid(sp, 'nvSpPr', 'cNvPr')?.getAttribute('id'));
@@ -3594,8 +3606,8 @@ class Reader {
     if (!ph && this.tagsOf(s.path, kid(sp, 'nvSpPr', 'nvPr'))[TAG.refLines]) return;
     const from = ph ? this.inherited(layout, ph) : [];
     const spPr = kid(sp, 'spPr');
-    const xfrm = kid(spPr, 'xfrm') ?? placeFrom(from);
-    const box = boxOf(xfrm, !xfrm || kid(spPr, 'xfrm') ? t : IDENTITY, () => this.warnings.add(BOX_WARNING));
+    const { xfrm, own: here } = placeOn(sp, from);
+    const box = boxOf(xfrm, here ? t : IDENTITY, () => this.warnings.add(BOX_WARNING));
     if (!box) return;
     const prst = kid(spPr, 'prstGeom')?.getAttribute('prst') ?? (kid(spPr, 'custGeom') ? 'cust' : 'rect');
     if (!ph && LINE_PRST.test(prst)) { this.line(sp, spPr, t, doc); return; }
