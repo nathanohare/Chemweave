@@ -22,6 +22,9 @@ export interface DataTable {
   colInput?: string;
 }
 
+/** The most result cells a data table made here has: each is a trial of the workbook, worked out again at every change. */
+export const MAX_DATA_TABLE_CELLS = 100000;
+
 let nextId = 1;
 export const newDataTableId = (): number => nextId++;
 export const seenDataTableId = (id: number): void => { if (id >= nextId) nextId = id + 1; };

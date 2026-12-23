@@ -451,7 +451,7 @@ export class SheetFormatting {
     const ranges = parseRanges(got.range);
     if (!ranges) { this.host.flash(NOT_A_RANGE); return; }
     const rule = build(got, ranges);
-    const bad = kind === 'cells' ? this.problem(rule) : null;
+    const bad = this.problem(rule);
     if (bad) { this.host.flash(bad, 6000); return; }
     const stop = got.stop === 'true';
     this.host.edit(existing ? 'Change Rule' : 'New Rule', (s) => {

@@ -214,11 +214,14 @@ export function bookTable(wb: Workbook, item: string, maxRows?: number, maxCols?
       const t = s.tables.find((x) => x.name.toLowerCase() === name.toLowerCase());
       if (!t) continue;
       const R = t.range;
+      // (a table can have no header row, and be only its totals row)
+      const from = t.header ? R.r1 + 1 : R.r1;
       const endR = t.totals ? R.r2 - 1 : R.r2;
-      const r2 = maxRows !== undefined ? Math.min(endR, R.r1 + maxRows) : endR;
+      const r2 = maxRows !== undefined ? Math.min(endR, from + maxRows - 1) : endR;
       const c2 = maxCols !== undefined ? Math.min(R.c2, R.c1 + maxCols - 1) : R.c2;
-      const rows = values(s, R.r1, R.c1, r2, c2);
-      const heads = rows.shift()!.map((v, i) => (v === null ? `Column${i + 1}` : String(v)));
+      const rows = values(s, from, R.c1, r2, c2);
+      const named = t.header ? values(s, R.r1, R.c1, R.r1, c2)[0] : [];
+      const heads = Array.from({ length: c2 - R.c1 + 1 }, (_, i) => (named[i] ?? null) === null ? t.header ? `Column${i + 1}` : t.columns?.[i]?.name || `Column${i + 1}` : String(named[i]));
       return { table: { cols: heads, types: heads.map(() => 'any'), rows }, headed: true };
     }
     throw new Error(`The workbook has no table called ${name}.`);
