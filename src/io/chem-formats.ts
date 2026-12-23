@@ -51,6 +51,7 @@ import { arialWidth } from '../text-metrics';
 import { addChiralFlag, chiralPrefs, flagOwners, type ChiralFlag } from '../chem/chiral-flag';
 import { hasLabelStereo, laidOutDouble, hasStereoMarks } from '../chem/label-stereo';
 import { maxOf, minOf, pushAll } from './min-max';
+import { FAR_NOTE, MAX_PLACE, nearPlace } from './far-places';
 import { clearOfUnits, KET_MAX_COUNT, MAX_REPEAT_UNITS, placeRepeatUnits, unitsFit, type RepeatUnit } from './repeat-units';
 import { bridgeOrder } from '../chem/diatomic-bridge';
 
@@ -199,6 +200,8 @@ export interface FScene {
   queryGroups?: number;
   /** Aliases on an element's atom that can't be read as chemistry (see queryNotes). */
   queryAliases?: number;
+  /** Places brought closer to the page as the scene was drawn (sceneToDoc; far-places.ts). */
+  farPlaces?: number;
   /**
    * Each molecule is a molfile of its own (an SD file's records, an RXN file's components), whose AND and OR
    * groups are numbered from 1 in each: drawn together, a number one before it used goes to a free one. Not
@@ -2098,7 +2101,7 @@ function withLeftOut(s: FScene | null): FScene | null {
 }
 
 /** How many of a file's atoms and bonds a drawing can't hold as they are (see queryNotes). */
-export type QueryCounts = Pick<FScene, 'queryAtoms' | 'queryNotLists' | 'queryEmptyLists' | 'queryProps' | 'queryBonds' | 'queryRings' | 'queryElementLists' | 'queryRepeats' | 'queryGroups' | 'queryAliases' | 'cutLabels'>;
+export type QueryCounts = Pick<FScene, 'queryAtoms' | 'queryNotLists' | 'queryEmptyLists' | 'queryProps' | 'queryBonds' | 'queryRings' | 'queryElementLists' | 'queryRepeats' | 'queryGroups' | 'queryAliases' | 'cutLabels' | 'farPlaces'>;
 
 /** A molecule's atom lists and query bonds added to `into` (every reader's count goes through this one). */
 export function countQueries(m: FMol, into: QueryCounts): QueryCounts {
@@ -2122,7 +2125,7 @@ export function countQueries(m: FMol, into: QueryCounts): QueryCounts {
 
 /** One set of counts added to another (a batch of files). */
 export function addQueryCounts(into: QueryCounts, from: QueryCounts): QueryCounts {
-  for (const k of ['queryAtoms', 'queryNotLists', 'queryEmptyLists', 'queryProps', 'queryBonds', 'queryRings', 'queryElementLists', 'queryRepeats', 'queryGroups', 'queryAliases', 'cutLabels'] as const) if (from[k]) into[k] = (into[k] ?? 0) + from[k]!;
+  for (const k of ['queryAtoms', 'queryNotLists', 'queryEmptyLists', 'queryProps', 'queryBonds', 'queryRings', 'queryElementLists', 'queryRepeats', 'queryGroups', 'queryAliases', 'cutLabels', 'farPlaces'] as const) if (from[k]) into[k] = (into[k] ?? 0) + from[k]!;
   return into;
 }
 
@@ -2167,6 +2170,7 @@ export function queryNotes(s: QueryCounts): string[] {
     ...(rp > 1 ? [`${rp} repeat groups were read as one unit each, without their brackets and their counts or labels (their atoms could not be bracketed on their own, they are joined to the rest by other than two bonds, or the file lists them wrongly): check the formula`] : []),
     ...(og ? [`${og} copolymer, modification or other bracketed group${og === 1 ? ' was' : 's were'} read as ${og === 1 ? 'its' : 'their'} atoms alone, without ${og === 1 ? 'its' : 'their'} brackets and type (a drawing has no such group)`] : []),
     ...(al ? [`${al} atom${al === 1 ? '' : 's'} with an alias that can't be read as chemistry ${al === 1 ? 'is' : 'are'} shown as that text, so ${al === 1 ? 'it is' : 'they are'} not in the formula`] : []),
+    ...(s.farPlaces ? [`something in the file was ${FAR_NOTE}`] : []),
   ];
 }
 
@@ -2657,6 +2661,22 @@ const isIon = (sp: PlacedSpecies): boolean => netCharge(sp.graph) !== 0;
 /** A molfile's net charge. */
 const molCharge = (mb: string): number => (readMolfile(mb, { keepSup: true })?.atoms ?? []).reduce((q, a) => q + (a.charge || 0), 0);
 
+/** Past this a file's number can't be reckoned with: its bonds' lengths would come out endless. */
+const HUGE = 1e100;
+
+/** Every place of a scene brought no farther from its origin than `most`, in the file's own units; how many were is added to its farPlaces. */
+function bringNear(scene: FScene, most: number): void {
+  const near = <K extends string>(o: { [k in K]: number }, ...keys: K[]) => {
+    for (const k of keys) { const v = nearPlace(o[k], most); if (v !== o[k] && o[k] === o[k]) { o[k] = v; scene.farPlaces = (scene.farPlaces ?? 0) + 1; } }
+  };
+  for (const m of scene.mols) {
+    for (const a of m.atoms) near(a, 'x', 'y');
+    for (const r of m.repeats ?? []) for (const b of r.brackets) near(b as unknown as { [k in '0' | '1' | '2' | '3']: number }, '0', '1', '2', '3');
+  }
+  for (const a of scene.arrows) near(a, 'x1', 'y1', 'x2', 'y2');
+  for (const p of [...scene.pluses, ...scene.texts]) near(p, 'x', 'y');
+}
+
 /** What sceneToDoc says about the file it drew. */
 export interface SceneStats { atoms: number; bonds: number; arrows: number; texts: number }
 
@@ -2668,8 +2688,10 @@ export function sceneToDoc(scene: FScene, style: DocStyle, page: Doc['page'] = n
   const doc = new Doc();
   doc.style = { ...style };
   doc.page = page;
+  bringNear(scene, HUGE);
   const lengths = scene.mols.flatMap((m) => m.bonds.map((b) => Math.hypot(m.atoms[b.a].x - m.atoms[b.b].x, m.atoms[b.a].y - m.atoms[b.b].y))).filter((l) => l > 1e-6);
   const unit = median(lengths) || scene.unit || 1;
+  bringNear(scene, (MAX_PLACE * unit) / style.bondLength);
   if (!scene.arrows.length && scene.mols.some((m) => m.role)
     && !(scene.keepPlaces && usablePlaces(scene) && (arrowBetween(scene, unit) || arrowAcross(scene, unit)))) layOutReaction(scene, unit);
   const k = style.bondLength / unit, sy = scene.yDown ? k : -k;
@@ -2799,6 +2821,7 @@ export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, o
   const read = readMolfile(molblock);
   if (!read) throw new Error('This molfile could not be read.');
   if (opts.query) countQueries(read, opts.query);
+  bringNear({ mols: [read], arrows: [], pluses: [], texts: [] }, HUGE);
   const centres = multicentres(read);
   const { mol: m, circles } = haptoRings(read, centres);
   // average bond length, to scale to the drawing's bond length

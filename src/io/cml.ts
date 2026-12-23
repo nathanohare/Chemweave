@@ -35,6 +35,7 @@ import { labelHydrogens, labelWithoutCharge, radicalElectrons, ruleHydrogens, st
 import { bytesHash, xml } from './ooxml';
 import { descendants, parseNoDoctype } from './xml';
 import { cutTo } from '../text/space-runs';
+import { nearPlace } from './far-places';
 
 export const CML_NS = 'http://www.xml-cml.org/schema';
 export const C4W_NS = 'http://www.chem4word.com/cml';
@@ -195,7 +196,7 @@ function readRoot(root: Element, notes: ReadNotes = { ids: new Map(), wedges: ne
     atoms.push({
       // (an elementType that isn't an element is shown as the atom's label: cut to MAX_CML_LABEL characters, as a damaged
       // or hostile file can make it any length, and a label's layout takes time for each character)
-      id, x, y, z: z ?? 6, label: z === undefined ? cmlLabel(type) : null,
+      id, x: nearPlace(x), y: nearPlace(y), z: z ?? 6, label: z === undefined ? cmlLabel(type) : null,
       charge: Math.round(Number(a.getAttribute('formalCharge') ?? 0)) || 0,
       isotope: Math.round(Number(a.getAttribute('isotopeNumber') ?? 0)) || (type === 'D' ? 2 : type === 'T' ? 3 : 0),
       just: 'auto',

@@ -17,6 +17,7 @@ import { sanitizeEcount } from '../chem/ecount-settings';
 import { soundPlateDSplit } from '../design/dsplit';
 import { soundEnergyZeros } from '../design/energy';
 import { soundShapeField } from './clip-check';
+import { nearPlace } from './far-places';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachFromTag, attachedBy, attachedNode, fillAttachments } from '../editor/attached';
 import { chemText, readSpecies } from '../chem/species';
 import { highlightStyleFromTag } from '../render/highlight';
@@ -111,7 +112,10 @@ const num = (el: Element, name: string, def = 0): number => {
   return Number.isFinite(n) ? n : def;
 };
 
-const pts = (v: string | null): number[] => (v ? v.trim().split(/\s+/).map(Number) : []);
+/** How many of the places read so far were too far from the page (far-places.ts); readCdxml says when it met any. */
+let farPlaces = 0;
+/** The numbers of a place or a list of places, none farther from the page than MAX_PLACE. */
+const pts = (v: string | null): number[] => (v ? v.trim().split(/\s+/).map((s) => { const n = Number(s), near = nearPlace(n); if (near !== n && n === n) farPlaces++; return near; }) : []);
 
 /** What reading a CDXML file throws when it is cut off or otherwise damaged (so a caller can offer to open what can be read). */
 export class DamagedCdxml extends Error {
@@ -227,7 +231,7 @@ export function keptAbbreviationNote(name: string): string {
  * read as one that can't be shown.
  */
 export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: false } = {}): { doc: Doc; stats: ReadStats; fileIds: Map<string, { kind: RefKind; id: number }> } {
-  const t0 = performance.now();
+  const t0 = performance.now(), farBefore = farPlaces;
   let damaged = false;
   /** Bonds drawn plain that a file from an earlier version wedges for other programs (a chair's configuration): the file's wedge, and whether its narrow end is the bond's first atom. */
   const chairWedges = new Map<number, { display: BondDisplay; narrowFirst: boolean }>();
@@ -415,14 +419,14 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       if (v.box !== undefined) doc.style.mapBox = mapBoxStyle(v.box);
     } catch { /* not ours to read */ }
   }
-  const pb = pg?.getAttribute('BoundingBox')?.trim().split(/\s+/).map(Number);
-  const posterW = Number(pg?.getAttribute('Width')), posterH = Number(pg?.getAttribute('Height'));
-  if (pg?.getAttribute('DrawingSpace') === 'poster' && pb && pb.length === 4 && pb.every(isFinite)) {
+  const pb = pts(pg?.getAttribute('BoundingBox') ?? null);
+  const posterW = nearPlace(Number(pg?.getAttribute('Width'))), posterH = nearPlace(Number(pg?.getAttribute('Height')));
+  if (pg?.getAttribute('DrawingSpace') === 'poster' && pb.length === 4 && pb.every(isFinite)) {
     // a poster is one sheet of its own size (Width and Height); WidthPages and HeightPages only say
     // how many sheets of paper it prints on
     const w = posterW > 10 ? posterW : pb[2] - pb[0], h = posterH > 10 ? posterH : pb[3] - pb[1];
     if (w > 10 && h > 10) doc.page = { w, h, grow: false, poster: true };
-  } else if (pb && pb.length === 4 && pb.every(isFinite)) {
+  } else if (pb.length === 4 && pb.every(isFinite)) {
     const wp = Math.max(1, Number(pg!.getAttribute('WidthPages')) || 1), hp = Math.max(1, Number(pg!.getAttribute('HeightPages')) || 1);
     const w = (pb[2] - pb[0]) / wp, h = (pb[3] - pb[1]) / hp;
     if (w > 10 && h > 10) {
@@ -953,8 +957,11 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
   const captionOf = (t: Element): Omit<Caption, 'id'> | null => {
     const runs = runsOf(t, true);
     if (!runs.length || t.getAttribute('Visible') === 'no') return null;
-    const [px, py] = pts(t.getAttribute('p'));
+    let [px, py] = pts(t.getAttribute('p'));
     const bb = pts(t.getAttribute('BoundingBox'));
+    // (a place that isn't a number, in a damaged file: where its box is, or the page's corner)
+    if (!Number.isFinite(px)) px = Number.isFinite(bb[0]) ? bb[0] : 0;
+    if (!Number.isFinite(py)) py = Number.isFinite(bb[3]) ? bb[3] : 0;
     // (ChemDraw 25 leaves a text without its own justification on the left, whatever the document's CaptionJustification)
     const j = t.getAttribute('Justification') ?? t.getAttribute('CaptionJustification');
     const justify = j === 'Center' ? 'center' : j === 'Right' ? 'right' : j === 'Full' ? 'justify' : 'left';
@@ -1206,7 +1213,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
   const readArrow = (a: Element) => {
     const head = pts(a.getAttribute('Head3D'));
     const tail = pts(a.getAttribute('Tail3D'));
-    if (head.length < 2 || tail.length < 2) { skip('arrow without ends'); return; }
+    if (![...head.slice(0, 2), ...tail.slice(0, 2)].every(Number.isFinite) || head.length < 2 || tail.length < 2) { skip('arrow without ends'); return; }
     const lw = num(a, 'LineWidth', st.lineWidth);
     const headStyle = headOf(a.getAttribute('ArrowheadHead'));
     const tailStyle = headOf(a.getAttribute('ArrowheadTail'));
@@ -1446,7 +1453,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
   const readGraphic = (g: Element) => {
     if (g.getAttribute('SupersededBy') !== null) return;
     const type = g.getAttribute('GraphicType');
-    const bb = pts(g.getAttribute('BoundingBox'));
+    // (a box with something in it that isn't a number is no box)
+    let bb = pts(g.getAttribute('BoundingBox'));
+    if (!bb.slice(0, 4).every(Number.isFinite)) bb = [];
     if ((type === 'Line' || type === 'Arc') && bb.length >= 4 && legacyArrow(g, bb)) return;
     const c = color(g);
     const z = num(g, 'Z', 0);
@@ -2096,7 +2105,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       }
     }
     const told: ReadFacts = {
-      movedVariable, overPictures: pictureBudget.over, highOrders, elementLists, unlabelledLists,
+      movedVariable, farPlaces: farPlaces - farBefore, overPictures: pictureBudget.over, highOrders, elementLists, unlabelledLists,
       stereoNicknames: [...stereoNicknames], lostStereoNicknames: [...lostStereoNicknames], keptNicknames: [...keptNicknames],
     };
     const factTexts = factNotes(told);

@@ -2241,6 +2241,8 @@ interface UndoEntry {
 }
 
 const CELL = 12; // spatial grid cell size in points
+/** A search round a point goes through its grid cells one by one up to this many (some 380 points about it). */
+const WIDE_SEARCH = 4096;
 /**
  * Bonds longer than this are found by a list of their own rather than around their atoms
  * (Doc.bondsNear, Doc.longBonds): a search round a point looks only this far for a bond's atoms.
@@ -2921,7 +2923,9 @@ export class Doc {
     const c0x = Math.floor((p.x - r) / CELL), c1x = Math.floor((p.x + r) / CELL);
     const c0y = Math.floor((p.y - r) / CELL), c1y = Math.floor((p.y + r) / CELL);
     const r2 = r * r;
-    if (!cellsCount(c0x, c1x, c0y, c1y)) {
+    // (a wide search, round a very long bond, has far more cells than there are atoms: those are gone through instead)
+    const cells = (c1x - c0x + 1) * (c1y - c0y + 1);
+    if (!cellsCount(c0x, c1x, c0y, c1y) || (cells > WIDE_SEARCH && cells > this.grid.size * 2)) {
       for (const a of this.atoms.values()) if ((a.x - p.x) ** 2 + (a.y - p.y) ** 2 <= r2) out.push(a);
       return out;
     }
