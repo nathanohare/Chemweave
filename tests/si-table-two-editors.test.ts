@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { MemoryFolder } from '../src/si/folder';
 import { SiProject, type Json } from '../src/si/project';
 import { deleteRow, insertColumn, insertRow, MAX_EDITED_CELLS, squareUp, tableIds } from '../src/si/tables';
+import { selectIn, selectionIn } from '../src/ui/si-rich';
 import { SiTableEditor, type SiTableHost } from '../src/ui/si-table';
 import { fixture } from './si-merge-fixture';
 
@@ -65,7 +66,7 @@ describe('a table saved from its editor after its file was changed', () => {
       const said: string[][] = [];
       await o.p.saveTableEdits(o.s, ID, mine, undefined, base, { changed: (r) => said.push(r) });
       expect(textsOf(o.raw())).toEqual([START[0], ['Toluene', '88'], ['Benzene', '70'], START[3]]);
-      expect(said).toEqual([['85']]);
+      expect(said).toEqual([['“85”']]);
     });
   }
 
@@ -101,24 +102,87 @@ describe('a table saved from its editor after its file was changed', () => {
 });
 
 describe('the editor itself', () => {
-  it('shows the rows that came from the file, and types on in the same cell', async () => {
-    const o = await open(), flashes: string[] = [];
-    const host = { project: o.p, section: o.s, flash: (m: string) => { flashes.push(m); }, label: () => '', mentionable: () => [], selectionChanged: () => {}, remove: async () => {}, cellsBeside: () => 0, textWidth: () => 468, painter: () => null, stopPainting: () => {}, step: (_l: string, f: () => Promise<void>) => f() } as unknown as SiTableHost;
-    const e = new SiTableEditor(host, ID, 'Table S1');
+  async function shown(rows = START, host: object = {}) {
+    const o = await open(rows), flashes: string[] = [];
+    const e = new SiTableEditor({ project: o.p, section: o.s, flash: (m: string) => { flashes.push(m); }, label: () => '', mentionable: () => [], selectionChanged: () => {}, remove: async () => {}, cellsBeside: () => 0, textWidth: () => 468, painter: () => null, stopPainting: () => {}, step: (_l: string, f: () => Promise<void>) => f(), ...host } as unknown as SiTableHost, ID, 'Table S1');
     document.body.replaceChildren(e.el);
     await e.load();
     const box = (r: number, c: number): HTMLElement => e.el.querySelector(`td[data-r="${r}"][data-c="${c}"] .si-rich`)!;
-    const typeIn = async (r: number, c: number, text: string): Promise<void> => { const b = box(r, c); b.dispatchEvent(new Event('focus')); b.textContent = text; b.dispatchEvent(new Event('input', { bubbles: true })); await e.commit(); await e.settled(); };
-    await o.other('by another program', (t) => { t.rows.splice(1, 0, row('Furan', '55')); t.rows[2][1].text = '85'; });
+    /** Typed, and not saved yet. */
+    const type = (r: number, c: number, text: string): void => { const b = box(r, c); b.dispatchEvent(new Event('focus')); b.textContent = text; b.dispatchEvent(new Event('input', { bubbles: true })); };
+    const sel = () => (e as unknown as { sel: object }).sel;
+    return { ...o, e, flashes, box, type, sel, typeIn: async (r: number, c: number, text: string) => { type(r, c, text); await e.commit(); await e.settled(); } };
+  }
+  const addFuran = (t: Table): void => { t.rows.splice(1, 0, row('Furan', '55')); };
+
+  it('shows the rows that came from the file, and types on in the same cell', async () => {
+    const { e, other, typeIn, sel, box, flashes, raw } = await shown();
+    await other('by another program', (t) => { addFuran(t); t.rows[2][1].text = '85'; });
     await typeIn(1, 1, '88');
     expect(e.el.querySelectorAll('tr')).toHaveLength(5);
-    // (jsdom focuses no such box: the cell selected)
-    expect((e as unknown as { sel: object }).sel).toMatchObject({ r: 2, c: 1 });
+    expect(sel()).toMatchObject({ r: 2, c: 1 });
     expect(box(2, 1).textContent).toBe('88');
-    expect(flashes).toHaveLength(1);
-    expect(flashes[0]).toContain('85');
+    expect(flashes).toEqual(['This table was also changed in the project’s folder. What you entered was kept in place of “85”.']);
     await typeIn(3, 1, '79');
-    expect(textsOf(o.raw())).toEqual([START[0], ['Furan', '55'], ['Toluene', '88'], ['Benzene', '79'], START[3]]);
+    expect(textsOf(raw())).toEqual([START[0], ['Furan', '55'], ['Toluene', '88'], ['Benzene', '79'], START[3]]);
     expect(flashes).toHaveLength(1);
+  });
+
+  it('does a command to the cells it was given for, wherever they are once what was typed is saved', async () => {
+    for (const cmd of ['del-rows', 'row-below', 'align-right', 'shade']) {
+      const { e, other, type, raw } = await shown();
+      await other('by another program', addFuran);
+      type(2, 1, '75');
+      await (cmd === 'shade' ? e.shade('#00ff00') : e.command(cmd));
+      const names = textsOf(raw()).map((r) => r[0]), benzene = raw().rows.find((r: any[]) => r[0].text === 'Benzene');
+      if (cmd === 'del-rows') expect(names).toEqual(['Substrate', 'Furan', 'Toluene', 'Anisole']);
+      if (cmd === 'row-below') expect(names).toEqual(['Substrate', 'Furan', 'Toluene', 'Benzene', '', 'Anisole']);
+      if (cmd === 'align-right') expect(raw().rows.map((r: any[]) => r[1].align)).toEqual([undefined, undefined, undefined, 'right', undefined]);
+      if (cmd === 'shade') expect(raw().rows.map((r: any[]) => r[1].chemweave_format?.fill)).toEqual([undefined, undefined, undefined, '#00ff00', undefined]);
+      if (cmd !== 'del-rows') expect(benzene[1].text).toBe('75');
+    }
+  });
+
+  it('deletes no other row when the one to delete was deleted there', async () => {
+    const { e, other, box, type, raw } = await shown();
+    await other('by another program', (t) => { t.rows.splice(2, 1); });
+    type(1, 1, '88');
+    box(2, 0).dispatchEvent(new Event('focus'));
+    await e.command('del-rows');
+    expect(textsOf(raw())).toEqual([START[0], ['Toluene', '88'], START[3]]);
+  });
+
+  it('puts what was pasted where it was pasted, when rows came meanwhile', async () => {
+    let give = (_: unknown): void => {};
+    const { e, other, typeIn, box, raw } = await shown(START, { readClipboard: () => new Promise((ok) => { give = ok; }) });
+    box(2, 1).dispatchEvent(new Event('focus'));
+    const paste = e.command('paste-picture');
+    await other('by another program', addFuran);
+    await typeIn(3, 1, '93');
+    give({ kind: 'table', rows: [[{ runs: [{ text: '70' }] }]] });
+    await paste;
+    expect(textsOf(raw())).toEqual([START[0], ['Furan', '55'], START[1], ['Benzene', '70'], ['Anisole', '93']]);
+  });
+
+  it('keeps a label and footnotes that were typed there', async () => {
+    const { e, other, typeIn, raw } = await shown();
+    await other('by another program', (t) => { t.label = 'S9'; t.footnotes = ['a) Theirs']; });
+    await typeIn(1, 1, '88'); await e.commit(); await e.settled();
+    expect([raw().label, raw().footnotes, raw().rows[1][1].text]).toEqual(['S9', ['a) Theirs'], '88']);
+    expect((e.el.querySelector('.si-label-input') as HTMLInputElement).value).toBe('S9');
+    expect(e.el.querySelector('.si-tnotes .si-rich')!.textContent).toBe('a) Theirs');
+  });
+
+  it('puts the selection in a box’s text back where it was, past formatting and mentions', () => {
+    const box = document.createElement('div');
+    const draw = (): void => { box.innerHTML = '<div>H<sub>2</sub>O and <span data-ref="mention:c-1" contenteditable="false">2b</span> dry</div><div>next line</div>'; };
+    document.body.replaceChildren(box);
+    const sel = getSelection()!, part = (x: string): Node => (x === 'dry' ? box.children[0].lastChild! : x === 'next' ? box.children[1].firstChild! : box);
+    for (const [a, i, b, j] of [['dry', 2, 'dry', 2], ['dry', 1, 'next', 4], ['box', 0, 'box', 2]] as const) {
+      draw(); sel.setBaseAndExtent(part(a), i, part(b), j);
+      const text = sel.toString(), had = selectionIn(box)!;
+      draw(); selectIn(box, had);
+      expect([sel.toString(), selectionIn(box)]).toEqual([text, had]);
+    }
   });
 });

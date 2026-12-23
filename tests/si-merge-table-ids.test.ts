@@ -395,7 +395,9 @@ it('what a table’s rows and columns are called is read as it was written, and 
   const mine = (await p.readTable(s, id))! as Table, was = JSON.parse(JSON.stringify(mine)), other = raw(); other.rows.push(...other.rows.splice(1, 1)); folder.files.set(path, new TextEncoder().encode(JSON.stringify(other)));
   expect((await p.readTable(s, id))!.chemweave_ids).toBeUndefined();
   mine.columns = ['right', ...mine.columns.slice(1)]; await p.saveTableEdits(s, id, mine, undefined, was);
-  expect(raw().chemweave_ids.rows).toEqual(raw().rows.map((_: unknown, i: number) => String(i)));
+  // (each row by what it says: the one moved is still the same)
+  const now = [...was.chemweave_ids.rows]; now.push(...now.splice(1, 1));
+  expect(raw().chemweave_ids.rows).toEqual(now);
   expect((await p.readTable(s, id))!.chemweave_ids).toEqual(raw().chemweave_ids);
 });
 
