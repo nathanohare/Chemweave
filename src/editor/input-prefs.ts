@@ -9,7 +9,7 @@ export interface NudgePrefs {
 }
 
 export const DEFAULT_NUDGE: NudgePrefs = { small: 1, large: 10 };
-export const NUDGE_MIN = 0.01, NUDGE_MAX = 500;
+export const NUDGE_MIN = 0.1, NUDGE_MAX = 500;
 
 /** A nudge distance as typed or saved, to a hundredth of a point and within its range; `usual` for anything that is no distance. */
 export function nudgeStep(v: unknown, usual: number): number {

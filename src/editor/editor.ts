@@ -934,7 +934,7 @@ export class Editor {
     window.addEventListener('keyup', (e) => this.freeAngleKey(e));
     window.addEventListener('blur', () => { this.spaceHeld = this.ctrlHeld = false; });
     // (seen before anything can take the key)
-    for (const type of ['keydown', 'keyup'] as const) window.addEventListener(type, (e) => { this.ctrlHeld = e.key === 'Control' ? type === 'keydown' : e.ctrlKey; }, true);
+    for (const type of ['keydown', 'keyup'] as const) window.addEventListener(type, (e) => { this.ctrlHeld = e.ctrlKey || (e.key === 'Control' && type === 'keydown'); }, true);
     // (and one pressed or let go while another window had the keys)
     for (const type of ['pointermove', 'pointerdown'] as const) window.addEventListener(type, (e) => { this.ctrlHeld = e.ctrlKey; }, { capture: true, passive: true });
     // holding Ctrl over the selection shows that a drag will copy it
@@ -3864,7 +3864,7 @@ export class Editor {
     } else if (t.kind === 'chain') {
       doc.edit('Chain', () => {
         const a = startAtom ?? doc.addAtom(start.x, start.y);
-        const pts = chainPoints(a, p, bondLength(doc, a), doc.style.chainAngle, this.chainFirstUp(a, p));
+        const pts = chainPoints(a, p, bondLength(doc, a), doc.style.chainAngle, this.chainFirstUp(a, p, this.chainStep(d)), this.chainStep(d));
         let cur = a;
         // (a chain drawn along a bond leaves it as it is: a double bond stays double)
         for (let i = 1; i < pts.length; i++) cur = bondTo(doc, cur, pts[i], 1, 'solid', 6, true, this.pickableAtom);
@@ -6533,9 +6533,14 @@ export class Editor {
     this.changed();
   }
 
-  private chainFirstUp(a: Vec & { id?: number }, p: Vec): boolean {
+  /** The angle steps (degrees) a chain being drawn points in: the increment in Settings, or 15° while Alt (or Space) is held. */
+  private chainStep(d: Drag): number {
+    return d.alt ? 15 : this.options.snapAngleStep;
+  }
+
+  private chainFirstUp(a: Vec & { id?: number }, p: Vec, step: number): boolean {
     // Lean the first bond towards the side the pointer is on, relative to the snapped axis.
-    const ang = snapAngle(angleOf(sub(p, a)));
+    const ang = snapAngle(angleOf(sub(p, a)), step * DEG);
     const axis = fromAngle(ang);
     const off = (p.x - a.x) * perp(axis).x + (p.y - a.y) * perp(axis).y;
     return off <= 0;
@@ -6697,8 +6702,8 @@ export class Editor {
     this.onChange();
   }
 
-  /** Select one atom or bond and bring it into view (from the list of warnings). */
-  reveal(kind: 'atom' | 'bond' | 'caption', id: number): void {
+  /** Select one atom, bond, text box or bracket and bring it into view (from the list of warnings). */
+  reveal(kind: 'atom' | 'bond' | 'caption' | 'shape', id: number): void {
     const doc = this.doc;
     let p: Vec;
     if (kind === 'caption') {
@@ -6706,6 +6711,10 @@ export class Editor {
       if (!c) return;
       const b = this.r.captionBox(c);
       p = { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 };
+    } else if (kind === 'shape') {
+      const s = doc.shapes.get(id);
+      if (!s) return;
+      p = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
     } else if (kind === 'atom') {
       const a = doc.atoms.get(id);
       if (!a) return;
@@ -9666,13 +9675,13 @@ export class Editor {
   /** Space is down: while drawing a bond or an arrow, it frees the angle as Alt does (for where the system takes Alt + drag, as many Linux desktops do). */
   private spaceHeld = false;
 
-  /** A bond or arrow being drawn, whose angle Alt (or Space) frees from the 15° steps however late it is pressed. */
+  /** A bond or arrow being drawn, whose angle Alt (or Space) frees from its steps however late it is pressed, or a chain, which it draws in 15° steps. */
   private freeAngleTool(d: Drag): boolean {
-    return d.mode === 'draw' && d.button === 0 && (this.tool.kind === 'bond' || this.tool.kind === 'arrow');
+    return d.mode === 'draw' && d.button === 0 && (this.tool.kind === 'bond' || this.tool.kind === 'arrow' || this.tool.kind === 'chain');
   }
 
   /**
-   * Alt or Space pressed or let go while drawing a bond or an arrow: the angle is freed (or snaps
+   * Alt or Space pressed or let go while drawing a bond, an arrow or a chain: the angle is freed (or snaps
    * again) at once, without waiting for the pointer to move. Returns whether the key was used.
    * The Alt key's default is stopped, so Windows doesn't take it for the window menu, and letting
    * it go doesn't send the keys to the menu bar.
@@ -11835,6 +11844,7 @@ export class Editor {
       fixedLength: this.options.fixedLength,
       snapping: this.smartGuides || !!this.moveSnap || this.guidesSnap(),
       asksChain: !!this.askChainLength,
+      chainStep: this.options.snapAngleStep,
       bondEnd: d?.mode === 'move' && !!d.pivot,
       // (a marquee's Shift is read as the button goes down: it adds only to what was selected then)
       selected: d?.mode === 'marquee' ? !!d.hadSel && d.shift : this.hasSelection(),
@@ -12521,7 +12531,7 @@ export class Editor {
       const end = this.snapEnd(start, d.last, L, startAtom?.id, d, t.order);
       bonds([{ a: start, b: end.pt, order: t.display === 'solid' || t.display === 'bold' || t.order === 2 ? t.order : 1 }]);
     } else if (t.kind === 'chain') {
-      const pts = chainPoints(start, d.last, L, doc.style.chainAngle, this.chainFirstUp(start, d.last));
+      const pts = chainPoints(start, d.last, L, doc.style.chainAngle, this.chainFirstUp(start, d.last, this.chainStep(d)), this.chainStep(d));
       poly(pts, false);
       ctx.fillStyle = PREVIEW;
       ctx.font = `${10 / this.r.view.scale}px sans-serif`;

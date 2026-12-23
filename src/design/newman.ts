@@ -607,7 +607,8 @@ function drawSawhorse(doc: Doc, d: NewmanData, c: Vec): NewmanParts {
       doc.updateAtom(atom.id, {
         stereoLabel: {
           text: savedRs ? stereoText(savedRs) : '',
-          dx: best.x - atom.x - w / 2,
+          // (one with no text of its own is placed as if in parentheses: StereoPlacer)
+          dx: best.x - atom.x - (savedRs ? w : 1.75 * size) / 2,
           dy: best.y - atom.y + 0.36 * size,
           size,
           italic: true,
@@ -809,6 +810,7 @@ export function fragmentKey(doc: Doc, atom: number, like?: string): string {
 
 /** Draw a projection's viewing mark at the bond as it is now drawn, with its look's eye (the old one goes). Returns the mark. Call inside an edit. */
 export function putMark(doc: Doc, d: NewmanData, color: string): NewmanData['mark'] {
+  const was = (d.mark?.shapes ?? []).flatMap((x) => doc.shapes.get(x) ?? []);
   if (d.mark) {
     for (const x of d.mark.arrows) doc.removeArrow(x);
     for (const x of d.mark.shapes) doc.removeShape(x);
@@ -817,7 +819,12 @@ export function putMark(doc: Doc, d: NewmanData, color: string): NewmanData['mar
   if (!f || !b) return undefined;
   // (the mark's own eye says only how it was drawn, to find it by on opening a file)
   const eye = d.look.eye ?? 'plain';
-  return { ...drawEyeMark(doc, f, b, color, eye), color, at: [f.x, f.y, b.x, b.y], ...(eye !== 'plain' ? { eye } : {}) };
+  const drawn = drawEyeMark(doc, f, b, color, eye);
+  // (one hidden or locked in the Layers panel stays so when it is drawn again)
+  // line by line, or all of them where another eye has other lines
+  const all = was.length ? { ...was[0], hidden: was.every((s) => s.hidden), locked: was.every((s) => s.locked) } : undefined;
+  drawn.shapes.forEach((x, i) => keepHideLock(doc, was.length === drawn.shapes.length ? was[i] : all, [x]));
+  return { ...drawn, color, at: [f.x, f.y, b.x, b.y], ...(eye !== 'plain' ? { eye } : {}) };
 }
 
 /** A projection given another look: its viewing mark is drawn again where that look has another eye (one moved by hand stays put otherwise). Call inside an edit. */

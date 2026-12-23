@@ -116,6 +116,9 @@ describe('the mouse wheel', () => {
     expect(wheel({ shiftKey: true })).toBe('sideways');
     key('keydown', 'Control', { ctrlKey: true });
     expect(wheel({ ctrlKey: true })).toBe('scroll');
+    // (one of two held Ctrl keys let go)
+    key('keyup', 'Control', { ctrlKey: true });
+    expect(wheel({ ctrlKey: true })).toBe('scroll');
     key('keyup', 'Control');
     expect(wheel({ metaKey: true })).toBe('scroll');
   });
@@ -341,6 +344,24 @@ describe('stereo labels without parentheses, and their size', () => {
     expect(label().stereoLabel!.text).toBe('(S)');
     stereoLook.parens = true;
     expect(atomStereoText(label(), doc.stereo)).toBe('(S)');
+  });
+  it('a resized label keeps its middle when the parentheses are switched', () => {
+    const { doc, a, atom } = own();
+    const mid = () => { const t = atomStereoText(atom(), doc.stereo)!, p = new StereoPlacer(doc, arialWidth).atom(atom(), t); return p.x + arialWidth(t, p.size) / 2; };
+    doc.edit('Stereo Label Size', () => setStereoSize(doc, [a], [], 12, arialWidth));
+    const was = mid();
+    stereoLook.parens = false;
+    expect(mid()).toBeCloseTo(was, 6);
+    doc.edit('Stereo Label Size', () => setStereoSize(doc, [a], [], 20, arialWidth));
+    expect(mid()).toBeCloseTo(was, 6);
+    stereoLook.parens = true;
+    expect(mid()).toBeCloseTo(was, 6);
+  });
+  it('a file\'s axial label saved without its parentheses keeps the file\'s descriptor', () => {
+    const { doc } = readCdxml(file('(Ra)').replace('AS="S"', 'AS="R"'));
+    stereoLook.parens = false;
+    const n = [...new DOMParser().parseFromString(writeCdxml(doc), 'application/xml').querySelectorAll('n')].find((e) => e.getAttribute('id') === '10')!;
+    expect([n.querySelector('s')!.textContent, n.getAttribute('AS')]).toEqual(['Ra', 'R']);
   });
   it('are read from the settings file within their range', () => {
     expect([DEFAULT_SETTINGS.stereoParens, DEFAULT_SETTINGS.stereoSize]).toEqual([true, 75]);

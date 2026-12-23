@@ -9,7 +9,7 @@ import { DEFAULT_NEWMAN_PREFS } from '../src/design/newman-prefs';
 import { STYLE_PRESETS } from '../src/drawing-styles';
 import type { Editor } from '../src/editor/editor';
 import { PAPER, type PageSetup } from '../src/model';
-import { NUDGE_MAX, nudgeStep } from '../src/editor/input-prefs';
+import { NUDGE_MAX, NUDGE_MIN, nudgeStep } from '../src/editor/input-prefs';
 import { DEFAULT_SETTINGS } from '../src/settings';
 import { aiSettingsDialog } from '../src/ui/ai-settings';
 import { ask } from '../src/ui/ask';
@@ -104,7 +104,7 @@ it('tests the AI connection again on Save after a failed test, with nothing chan
 });
 
 /** What the page's wheel and arrow key rows use. */
-const WHEEL_AND_NUDGE = { wheelPref: DEFAULT_SETTINGS.wheel, nudgePrefs: DEFAULT_SETTINGS.nudge, NUDGE_MAX, nudgeStep, setNudge: () => {}, macKeys: (t: string) => t };
+const WHEEL_AND_NUDGE = { wheelPref: DEFAULT_SETTINGS.wheel, nudgePrefs: DEFAULT_SETTINGS.nudge, NUDGE_MAX, NUDGE_MIN, nudgeStep, setNudge: () => {}, macKeys: (t: string) => t };
 
 it('disables fixed edge appearance controls while preserving their values', async () => {
   vi.mocked(ask).mockResolvedValueOnce(null);

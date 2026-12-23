@@ -910,7 +910,7 @@ const plainDescriptor = (t: string): string | null => /^(?:[RSrsEZMP]|[RS]a)$/.e
 const inParens = (t: string): boolean => /^\(.*\)$/.test(t.trim());
 
 /** A label's text without parentheses round a plain descriptor: (R) and R are one label. */
-const bareLabel = (t: string): string => plainDescriptor(t) ?? t;
+export const bareLabel = (t: string): string => plainDescriptor(t) ?? t;
 
 /** The text a label came with from its file, as drawn: a plain descriptor with or without parentheses, as Settings says. */
 export function fileStereoText(l: StereoLabel): string {
@@ -918,10 +918,11 @@ export function fileStereoText(l: StereoLabel): string {
   return d === null || inParens(l.text) === stereoLook.parens ? l.text : stereoLook.parens ? `(${d})` : d;
 }
 
-/** How far right a label with a place of its own starts for `text`: one drawn with parentheses it was placed without, or the other way round, keeps its middle. */
+/** How far right a label with a place of its own starts for `text`: one drawn with parentheses it was placed without, or the other way round, keeps its middle. A label with no text of its own has the place of its descriptor in parentheses. */
 function placedShift(l: StereoLabel, text: string, measure: Measure): number {
-  if (l.manual || plainDescriptor(l.text) === null || plainDescriptor(text) === null || inParens(l.text) === inParens(text)) return 0;
-  return (measure(l.text, l.size) - measure(text, l.size)) / 2;
+  const d = plainDescriptor(text), placed = l.text || `(${d})`;
+  if (l.manual || d === null || plainDescriptor(placed) === null || inParens(placed) === inParens(text)) return 0;
+  return (measure(placed, l.size) - measure(text, l.size)) / 2;
 }
 
 /** Ra and Sa as helicity, M and P; any other descriptor as it is. */
