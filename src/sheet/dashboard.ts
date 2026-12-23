@@ -98,7 +98,7 @@ export const newTileId = (): number => nextTileId++;
 export interface Resolved {
   sheet: Sheet;
   range: Range;
-  /** Column names from the header row (made unique, as a table's are). */
+  /** Column names from the header row (made unique). */
   names: string[];
   /** The rows of data (header and totals rows left out). */
   rows: number[];
@@ -129,16 +129,19 @@ export function resolveSource(wb: Workbook, src: Source | undefined): Resolved |
     }
   }
   if (!sheet || !range) return null;
-  const seen = new Map<string, number>();
-  const names: string[] = [];
-  for (let c = range.c1; c <= range.c2; c++) {
-    let n = (own ? own[c - range.c1]?.trim() : sheet.shownText(range.r1, c).trim()) || `Column${c - range.c1 + 1}`;
+  const heads: string[] = [];
+  for (let c = range.c1; c <= range.c2; c++) heads.push((own ? own[c - range.c1]?.trim() : sheet.shownText(range.r1, c).trim()) || `Column${c - range.c1 + 1}`);
+  // the second Yield is Yield2, or the next number no column has
+  const taken = new Set(heads.map((n) => n.toLowerCase())), seen = new Map<string, number>();
+  const names = heads.map((n) => {
     const k = n.toLowerCase();
-    const count = seen.get(k) ?? 0;
-    seen.set(k, count + 1);
-    if (count) n = `${n}${count + 1}`;
-    names.push(n);
-  }
+    let count = (seen.get(k) ?? 0) + 1;
+    if (count > 1) while (taken.has(`${k}${count}`)) count++;
+    seen.set(k, count);
+    if (count === 1) return n;
+    taken.add(`${k}${count}`);
+    return `${n}${count}`;
+  });
   const rows: number[] = [];
   const first = own ? range.r1 : range.r1 + 1;
   for (let r = first; r <= range.r2 - (totals ? 1 : 0); r++) rows.push(r);

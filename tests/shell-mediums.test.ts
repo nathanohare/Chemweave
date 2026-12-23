@@ -683,7 +683,7 @@ describe('Batch Convert writes nothing when every input failed', () => {
     const batchConvert = runnable<() => Promise<void>>(body('async function batchConvert('), 'batchConvert', {
       openManyBytesDialog: async () => [{ name: 'list.smi', bytes: new Uint8Array([1]) }], showError: async () => {}, isTauri: () => false, iPadApp: false,
       ask: async () => ({ format: 'smi', dpi: '300' }), batchChoices: {}, BATCH_FORMATS: [], BATCH_INPUTS: [], chem: { ready: true }, doc: { style: {} },
-      pickFolder: async () => null, saveFileDialog: async () => ({ ref: { kind: 'none' }, name: 'list.smi' }), withExtension: (n: string) => n,
+      pickFolder: async () => null, saveCopy: async (_n: string, _t: unknown, write: (t: unknown) => unknown) => write({ ref: { kind: 'none' }, name: 'list.smi' }), withExtension: (n: string) => n,
       pathExists: async () => false, joinPath: (a: string, b: string) => `${a}/${b}`, readBatchFile: async () => { throw new Error('unreadable'); },
       smilesLine: async () => null, writeBatchItem: async () => null, keepDrawingInPictures: false, freeBatchName: async () => 'x', writeNewBatchFile: async () => 'x', fileThereAlready: () => false, uniqueName: () => 'x',
       writeFile: async (...a: unknown[]) => { written.push(a); }, zipSync: () => new Uint8Array(), baseName: (p: string) => p, flash: (m: string) => flashes.push(m), queryNotes, addQueryCounts, batchSummary,

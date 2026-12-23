@@ -98,7 +98,7 @@ function madeByHand(s: Sheet, own: TableDef, c: number): boolean {
 
 /** Why a result is too large for a sheet (rows or columns past the edge), or null. */
 export function sizeProblem(R: Range): string | null {
-  if (R.r2 >= MAX_ROWS) return `The results have ${R.r2 - R.r1} rows: more than fit on a sheet.`;
+  if (R.r2 >= MAX_ROWS) { const n = R.r2 - R.r1; return `The results (${n.toLocaleString('en-US')} row${n === 1 ? '' : 's'}) go past the last row of the sheet from here.`; }
   if (R.c2 >= MAX_COLS) return 'The results have more columns than fit on the sheet.';
   return null;
 }

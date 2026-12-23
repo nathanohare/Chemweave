@@ -63,7 +63,7 @@ describe('F1115: XMATCH help describes its match modes as XLOOKUP does', () => {
     expect(args).toContain('0 exact, −1 or next smaller, 1 or next larger, 2 wildcards');
   });
   it('explains the search modes', () => {
-    expect(args).toContain('1 first to last, −1 last to first, 2 or −2 halving through sorted data');
+    expect(args).toContain('1 first to last, −1 last to first, 2 binary search in data sorted ascending, −2 in data sorted descending');
   });
 });
 
