@@ -292,8 +292,7 @@ export class AnimateDialog {
     loopGif.checked = this.timing.loopGif;
     loopGif.addEventListener('change', () => { this.timing.loopGif = loopGif.checked; this.remember(); });
     const loopRow = el('label', 'ask-row ask-check');
-    loopRow.title = 'The GIF plays over and over. Off: it plays once and stops on its last frame';
-    loopRow.append(loopGif, el('span', undefined, 'Loop GIF'));
+    loopRow.append(loopGif, withInfo(el('span', undefined, 'Loop GIF'), 'For Save GIF. Off: the GIF plays once and stops on its last frame. A clip put on a slide always loops.'));
     timing.append(
       num('Moving (s)', 'duration', 0.1, 0.2, 60, 'Seconds of movement, shared between the steps'),
       num('Frames per second', 'fps', 1, 5, 60, 'GIFs store whole hundredths of a second, so 24 plays at 25'),
@@ -911,7 +910,7 @@ export class AnimateDialog {
       this.say('This computer can\'t create videos, so the clip is being made as an animated GIF…');
       const first = f.at(0).canvas;
       const still = await new Promise<Blob | null>((r) => first.toBlob(r, 'image/png')) ?? noFrame();
-      const gif = await encodeGif(f.n, async (i) => { if (i % 8 === 0) await tick(); return f.at(i); }, gifDelayMs(this.timing.fps), this.timing.loopGif ? 0 : null);
+      const gif = await encodeGif(f.n, async (i) => { if (i % 8 === 0) await tick(); return f.at(i); }, gifDelayMs(this.timing.fps));
       const picture = await still.arrayBuffer();
       if (left()) return;
       this.hooks.putOnSlide({ gif, still: new Uint8Array(picture), w: f.w, h: f.h });

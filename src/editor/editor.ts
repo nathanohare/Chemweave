@@ -935,6 +935,8 @@ export class Editor {
     window.addEventListener('blur', () => { this.spaceHeld = this.ctrlHeld = false; });
     // (seen before anything can take the key)
     for (const type of ['keydown', 'keyup'] as const) window.addEventListener(type, (e) => { this.ctrlHeld = e.key === 'Control' ? type === 'keydown' : e.ctrlKey; }, true);
+    // (and one pressed or let go while another window had the keys)
+    for (const type of ['pointermove', 'pointerdown'] as const) window.addEventListener(type, (e) => { this.ctrlHeld = e.ctrlKey; }, { capture: true, passive: true });
     // holding Ctrl over the selection shows that a drag will copy it
     const ctrlKey = (e: KeyboardEvent) => { if (e.key === 'Control' || e.key === 'Meta') this.showPointer(e.type === 'keydown'); };
     window.addEventListener('keydown', ctrlKey);

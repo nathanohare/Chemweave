@@ -325,7 +325,7 @@ Boxes, ovals, frames and pictures have square handles on their corners and sides
 
 - The **mouse wheel** scrolls up and down; **Shift+wheel** scrolls sideways. Scrolling stops a little way past the edge of the drawing.
 - **Ctrl+wheel** zooms.
-- To zoom with the wheel alone and scroll with Ctrl+wheel, set **Mouse wheel** to **Zooms** in **Edit ▸ Settings ▸ Canvas Page and Navigation**. Slides keep the scrolling wheel, and a pinch on a trackpad zooms either way.
+- To zoom with the wheel alone and scroll with Ctrl+wheel, set **Mouse wheel** to **Zooms** in **Edit ▸ Settings ▸ Canvas Page and Navigation**. Slides keep the scrolling wheel, except canvas slides. Two fingers moved up or down on a trackpad count as the wheel, so they zoom too; a pinch zooms either way.
 - **Middle-drag** or **right-drag** pans the drawing.
 
 ## Pen and touch (tablets)

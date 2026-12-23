@@ -2,7 +2,8 @@
 // projector, moving on as the presenter clicks. Keys and clicks here go back to the presenter,
 // so the presenter's window always leads.
 
-import { axialStyle, stereoLook } from './chem/stereo';
+import { axialStyle } from './chem/stereo';
+import { stereoLook } from './chem/stereo-look';
 import './old-webkit';
 import { isTauri } from '@tauri-apps/api/core';
 import { Player } from './deck/playback';

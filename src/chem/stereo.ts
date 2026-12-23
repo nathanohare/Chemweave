@@ -19,6 +19,7 @@ import { atomLabelGraph, kekulize as labelKekule, labelBonds, labelGraph, labelJ
 import { labelMarksGoTo, placeLabelCharge } from './label-own-marks';
 import { labelCharge } from '../label-charge';
 import { doubleBondGap, wedgeWidth } from '../style';
+import { stereoLook } from './stereo-look';
 import { NumberPlace, numberSlots, numberBox, numberSize, isMapNumber, mapBox, mapPad } from '../render/atom-marks';
 
 export type StereoSense = 'up' | 'down' | 'either';
@@ -894,11 +895,6 @@ export function shownDescriptor(d: string): string {
   return axialStyle.helicity ? asHelicity(d) : d;
 }
 
-/** How the automatic stereo labels are drawn: in parentheses or bare, and their size in percent of the atom labels' (Settings ▸ Structure Drawing). */
-export const stereoLook = { parens: true, size: 75 };
-/** What the size of stereo labels may be set to, in percent of the atom labels'. */
-export const STEREO_SIZE_MIN = 40, STEREO_SIZE_MAX = 150;
-
 /** A worked-out descriptor as its label says it: (R), or R with the parentheses off. */
 export function stereoText(d: string): string {
   const t = shownDescriptor(d);
@@ -908,17 +904,23 @@ export function stereoText(d: string): string {
 /** The size a stereo label with none of its own is drawn at, for an atom label of `labelSize`. */
 export const stereoSize = (labelSize: number): number => (stereoLook.size / 100) * labelSize;
 
-/** A label's text without parentheses round a plain descriptor: (R) and R are one label. A text that says more, (R*) or rel-(S), is left. */
-const bareLabel = (t: string): string => /^\((?:[RSrsEZMP]|[RS]a)\)$/.exec(t.trim()) ? t.trim().slice(1, -1) : t;
+/** The descriptor a label's text gives and nothing more, (R) or R; null for a text that says more, (R*) or rel-(S). */
+const plainDescriptor = (t: string): string | null => /^(?:[RSrsEZMP]|[RS]a)$/.exec(inParens(t) ? t.trim().slice(1, -1) : t.trim())?.[0] ?? null;
 
-/** The text a label came with from its file, as drawn: without its parentheses where Settings leaves them out. */
+const inParens = (t: string): boolean => /^\(.*\)$/.test(t.trim());
+
+/** A label's text without parentheses round a plain descriptor: (R) and R are one label. */
+const bareLabel = (t: string): string => plainDescriptor(t) ?? t;
+
+/** The text a label came with from its file, as drawn: a plain descriptor with or without parentheses, as Settings says. */
 export function fileStereoText(l: StereoLabel): string {
-  return stereoLook.parens ? l.text : bareLabel(l.text);
+  const d = plainDescriptor(l.text);
+  return d === null || inParens(l.text) === stereoLook.parens ? l.text : stereoLook.parens ? `(${d})` : d;
 }
 
-/** How far right a label with a place of its own starts for `text`: one drawn without the parentheses it was placed with keeps its middle. */
+/** How far right a label with a place of its own starts for `text`: one drawn with parentheses it was placed without, or the other way round, keeps its middle. */
 function placedShift(l: StereoLabel, text: string, measure: Measure): number {
-  if (l.manual || !l.text || l.text === text || bareLabel(l.text) !== bareLabel(text)) return 0;
+  if (l.manual || plainDescriptor(l.text) === null || plainDescriptor(text) === null || inParens(l.text) === inParens(text)) return 0;
   return (measure(l.text, l.size) - measure(text, l.size)) / 2;
 }
 
@@ -1463,14 +1465,18 @@ export function setStereoText(doc: Doc, kind: 'a' | 'b', id: number, text: strin
 
 /**
  * Give stereo labels shown on the drawing a size of their own, in points (call inside an edit): each grows or shrinks about
- * its middle, says what it said, and stays there from then on. Ones with nothing to show are left.
+ * its middle and stays there from then on. A worked-out label is still worked out: the text drawn now is not kept as its
+ * own, or it would stand when an edit leaves the rules undecided. Ones with nothing to show are left.
  */
 export function setStereoSize(doc: Doc, atoms: Iterable<number>, bonds: Iterable<number>, size: number, measure: Measure): void {
   const placer = new StereoPlacer(doc, measure);
   const sized = (l: StereoLabel | undefined, text: string, p: PlacedLabel, at: Vec): StereoLabel => {
     const c = { x: p.x + measure(text, p.size) / 2, y: p.y - 0.358 * p.size };
     const q = centred(c, measure(text, size), size);
-    return { ...(l ?? {}), text: l?.manual ? l.text : text, dx: q.x - at.x, dy: q.y - at.y, size, italic: p.italic || undefined };
+    const next: StereoLabel = { ...(l ?? {}), text: l?.text ?? '', dx: q.x - at.x, dy: q.y - at.y, size, italic: p.italic || undefined };
+    // (its place is that of the text it keeps)
+    next.dx -= placedShift(next, text, measure);
+    return next;
   };
   // (every label's place is worked out before any is changed: they make room for each other)
   const next: (() => void)[] = [];

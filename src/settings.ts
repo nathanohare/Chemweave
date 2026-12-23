@@ -8,7 +8,7 @@ import { DEFAULT_FOCAL_PREFS, parseFocalPrefs, type FocalPrefs } from './chem/fo
 import { parseKbLayouts, type KbLayout } from './kb/tables';
 import { type OrientPrefs, DEFAULT_ORIENT, parseOrient } from './orientation-prefs';
 import { DEFAULT_NUDGE, parseNudge, type NudgePrefs, type WheelDoes } from './editor/input-prefs';
-import { STEREO_SIZE_MAX, STEREO_SIZE_MIN } from './chem/stereo';
+import { STEREO_SIZE_MAX, STEREO_SIZE_MIN } from './chem/stereo-look';
 import { type PageLook, DEFAULT_PAGE_LOOK, parsePageLook, readPageTag } from './page-grid';
 import type { PageSetup } from './model';
 import { parseQuickParts, type QuickPart } from './document/quick-parts';

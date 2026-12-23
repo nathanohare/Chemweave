@@ -9,7 +9,8 @@ import { Deck, type LayoutId, type Master, type SlideSize, type SlideHF } from '
 import type { Anim, Transition } from './animation';
 import type { Background } from './background';
 import type { CanvasData } from './canvas';
-import { axialStyle, stereoLook } from '../chem/stereo';
+import { axialStyle } from '../chem/stereo';
+import { stereoLook } from '../chem/stereo-look';
 import type { DeckRefs, RefListSpec, RefLook } from './slide-refs';
 
 /** A label worked out for an atom or bond (null: none); true at the end: the label ChemDraw's file came with still stands (StereoInfo.asFirst). */

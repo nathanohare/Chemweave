@@ -306,8 +306,9 @@ import { buildGuidesToolbox, editorGuidesHooks, GUIDES_INFO, type GuidesToolboxH
 import { htmlToRich, leftOutNote } from './text/html';
 import { LiveStereo } from './chem/live-stereo';
 import { STEREO_LEFT_OUT, askStereo, onStereoWorkedOut, retryStereo, setStereoEngine, stereoReady, tellStereo } from './chem/off-screen-stereo';
-import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle, stereoLook, STEREO_SIZE_MAX, STEREO_SIZE_MIN } from './chem/stereo';
-import { DEFAULT_NUDGE, NUDGE_MAX, NUDGE_MIN, nudgeStep, type NudgePrefs, type WheelDoes } from './editor/input-prefs';
+import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle } from './chem/stereo';
+import { stereoLook, STEREO_SIZE_MAX, STEREO_SIZE_MIN } from './chem/stereo-look';
+import { DEFAULT_NUDGE, NUDGE_MAX, nudgeStep, type NudgePrefs, type WheelDoes } from './editor/input-prefs';
 import { keymap, COMMAND_NAMES, nameNudges, registerToolNames, displayChord, actionName, chordOf, watchLayout, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
 import { fieldKeepsUndo, fieldKeyHandler, fieldsSaved, fileKeyAction, historyKeyHandler, historyKeys, isTypingField, leaveTypedBox, watchFieldTyping, type FieldKeyMode } from './editor/field-keys';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, flushSettings, settingsLocation, exportText, importSettings, Settings, SLIDE_PANE_MIN, SLIDE_PANE_MAX, NOTES_MIN, NOTES_MAX, structuresAsOptions, toolboxScaleOf, TOOLBOX_SCALE_MIN, TOOLBOX_SCALE_MAX, WEB_LOOK } from './settings';
@@ -17661,9 +17662,9 @@ async function drawingPreferences(): Promise<void> {
       options: [{ value: 'RaSa', label: 'Ra / Sa' }, { value: 'PM', label: 'P / M (helicity)' }],
       help: 'Labels on biaryls and allenes update immediately. Ra corresponds to M, and Sa to P.' },
     { name: 'stereoParens', label: 'Stereo labels in parentheses', type: 'checkbox', value: String(stereoLook.parens),
-      help: 'On: (R), (S), (E), (Z). Off: R, S, E, Z. Applies to all automatic labels; labels typed by hand stay as typed.' },
+      help: 'On: (R), (S), (E), (Z). Off: R, S, E, Z. Applies to all automatic labels and those read from files, and drawings are saved that way. Labels typed by hand stay as typed.' },
     { name: 'stereoSize', label: 'Stereo label size', value: String(stereoLook.size), type: 'number', unit: '% of atom labels', min: STEREO_SIZE_MIN, max: STEREO_SIZE_MAX, step: 5,
-      help: 'For labels without a size of their own. Labels read from a file keep theirs: select them and change Label size in the Style panel.' },
+      help: 'For stereo labels (and &1, or1 and abs marks) without a size of their own. Labels read from a file keep theirs: select them and change Label size in the Style panel.' },
     { name: 'unflagged', label: 'Wedges without a chiral flag mean', value: chiralPrefs.unflagged, short: true,
       options: [{ value: 'racemic', label: 'Racemic' }, { value: 'absolute', label: 'One enantiomer' }],
       help: 'Controls how unflagged wedges are saved and read in MOL, SDF and RXN files. A chiral flag drawn beside a structure (Chemistry ▸ Stereo ▸ Chiral Flag) always takes precedence.' },
@@ -22897,9 +22898,9 @@ async function canvasViewSettings(): Promise<void> {
     { name: 'hInput', label: 'Mouse wheel and arrow keys', type: 'heading', value: '', sec: 'input' },
     { name: 'wheel', label: 'Mouse wheel', value: wheelPref, options: [
       { value: 'scroll', label: macKeys('Scrolls (Ctrl+wheel zooms)') }, { value: 'zoom', label: macKeys('Zooms (Ctrl+wheel scrolls)') }],
-      help: 'On drawings and designs; on slides the wheel always scrolls. Shift+wheel scrolls sideways and a trackpad pinch zooms either way.' },
-    { name: 'nudgeSmall', label: 'Nudge distance (arrow keys)', value: String(nudgePrefs.small), type: 'number', unit: 'pt', min: NUDGE_MIN, max: NUDGE_MAX, step: 0.5 },
-    { name: 'nudgeLarge', label: 'Nudge distance with Shift', value: String(nudgePrefs.large), type: 'number', unit: 'pt', min: NUDGE_MIN, max: NUDGE_MAX, step: 1 },
+      help: 'On the Canvas, designs and canvas slides; other slides always scroll. With Zooms, scrolling up or down with two fingers on a trackpad zooms too. Shift+wheel scrolls sideways and a trackpad pinch zooms either way.' },
+    { name: 'nudgeSmall', label: 'Nudge distance (arrow keys)', value: String(nudgePrefs.small), type: 'number', unit: 'pt', min: 0, max: NUDGE_MAX, step: 0.5 },
+    { name: 'nudgeLarge', label: 'Nudge distance with Shift', value: String(nudgePrefs.large), type: 'number', unit: 'pt', min: 0, max: NUDGE_MAX, step: 1 },
     { name: 'slideScroll', label: 'Scroll wheel moves between slides at slide edges', type: 'checkbox', value: String(or.slideScroll),
       help: 'In Presentation mode, scrolling past the bottom or top of a slide advances to the next or previous slide.' },
   ], { ok: 'Save', preview: { title: 'Preview', draw: drawPreview } });

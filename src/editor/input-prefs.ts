@@ -27,10 +27,11 @@ export type WheelDoes = 'scroll' | 'zoom';
 
 /**
  * Whether a turn of the wheel zooms. A pinch on a trackpad comes as a wheel with Ctrl that no key is held for: it always
- * zooms. Shift scrolls sideways either way.
+ * zooms. Shift scrolls sideways either way, and so does a turn that is mostly sideways (a tilted wheel, two fingers across
+ * a trackpad): it has no zoom in it.
  */
-export function wheelZooms(does: WheelDoes, e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }, ctrlHeld: boolean): boolean {
+export function wheelZooms(does: WheelDoes, e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; deltaX: number; deltaY: number }, ctrlHeld: boolean): boolean {
   const key = e.metaKey || (e.ctrlKey && ctrlHeld);
   if (does === 'scroll') return e.ctrlKey || e.metaKey;
-  return (e.ctrlKey && !key) || (!key && !e.shiftKey);
+  return (e.ctrlKey && !key) || (!key && !e.shiftKey && Math.abs(e.deltaX) <= Math.abs(e.deltaY));
 }

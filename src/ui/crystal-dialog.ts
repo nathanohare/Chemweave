@@ -197,15 +197,19 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
         if (note) l.append(infoIcon(note));
         box.append(l);
       };
+      let withD = false;
       if (mols.length > 1) for (const m of mols) {
         const notes: string[] = [];
-        const formula = moleculeFormula(s.atoms.filter((a) => a.mol === m), s.sharedSites, notes, deuteriumAsD);
+        const atoms = s.atoms.filter((a) => a.mol === m);
+        const formula = moleculeFormula(atoms, s.sharedSites, notes, deuteriumAsD);
+        // (as counted, whichever way it is written now: a site shared by H and D can give it too)
+        withD ||= /D(?![a-z])/.test(deuteriumAsD ? formula : moleculeFormula(atoms, s.sharedSites));
         row(`Molecule ${m + 1}: `, !s.view.hiddenMolecules.includes(m), (on) => {
           s.view.hiddenMolecules = on ? s.view.hiddenMolecules.filter((x) => x !== m) : [...s.view.hiddenMolecules, m];
         }, notes.join(' ') || undefined, formula);
       }
       // (only where a formula with deuterium in it is listed)
-      if (mols.length > 1 && s.atoms.some((a) => a.el === 'D')) {
+      if (withD) {
         row('Deuterium as D in formulas', deuteriumAsD, (on) => { deuteriumAsD = on; fillParts(); $<HTMLInputElement>('.crystal-deuterium').focus(); }, 'Off: deuterium is counted as H.');
         box.lastElementChild!.querySelector('input')!.classList.add('crystal-deuterium');
       }

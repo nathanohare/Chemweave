@@ -33,12 +33,17 @@ import { PresenterView } from '../src/ui/presenter-view';
 import { setUpShow } from '../src/ui/show-setup-dialog';
 import { StylePanel } from '../src/ui/style-panel';
 import { formulaOf, moleculeFormula } from '../src/ui/crystal-dialog';
-import { atomStereoText, axialStyle, bondStereoText, setStereoSize, setStereoText, stereoDisagrees, stereoLook, StereoPlacer } from '../src/chem/stereo';
+import { atomStereoText, axialStyle, bondStereoText, setStereoSize, setStereoText, stereoDisagrees, StereoPlacer } from '../src/chem/stereo';
+import { stereoLook } from '../src/chem/stereo-look';
+import { writePptx } from '../src/io/pptx-write';
+import { readPptx } from '../src/io/pptx-read';
+import { defaultMaster, WIDE } from '../src/deck/deck';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { arialWidth } from '../src/text-metrics';
 
 const noop = () => undefined;
+const PPTX = { async picture() { return null; }, async svgToPng() { return new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]); } };
 const ctx: unknown = new Proxy({}, {
   get: (_t, k) => (k === 'measureText' ? (s: string) => ({ width: s.length * 5, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 })
     : k === 'getTransform' ? () => new DOMMatrix()
@@ -114,6 +119,19 @@ describe('the mouse wheel', () => {
     key('keyup', 'Control');
     expect(wheel({ metaKey: true })).toBe('scroll');
   });
+  it('a sideways turn, or two fingers across a trackpad, scrolls sideways either way', () => {
+    const { ed, wheel } = setup();
+    for (const does of ['scroll', 'zoom'] as const) { ed.wheelDoes = () => does; expect(wheel({ deltaX: 60, deltaY: 0 })).toBe('sideways'); }
+  });
+  it('a Ctrl pressed before this window had the keys counts as held once the pointer moves', () => {
+    const { ed, wheel } = setup();
+    ed.wheelDoes = () => 'zoom';
+    const move = (ctrlKey: boolean) => window.dispatchEvent(new MouseEvent('pointermove', { ctrlKey }));
+    move(true);
+    expect(wheel({ ctrlKey: true })).toBe('scroll');
+    move(false);
+    expect(wheel({ ctrlKey: true })).toBe('zoom');
+  });
   it('a trackpad\'s pinch (a wheel with Ctrl and no key held) zooms either way', () => {
     const { ed, wheel } = setup();
     for (const does of ['scroll', 'zoom'] as const) { ed.wheelDoes = () => does; expect(wheel({ ctrlKey: true })).toBe('zoom'); }
@@ -121,7 +139,7 @@ describe('the mouse wheel', () => {
     key('keydown', 'Control', { ctrlKey: true });
     window.dispatchEvent(new Event('blur'));
     expect(wheel({ ctrlKey: true })).toBe('zoom');
-    expect(wheelZooms('zoom', { ctrlKey: true, metaKey: false, shiftKey: false }, true)).toBe(false);
+    expect(wheelZooms('zoom', { ctrlKey: true, metaKey: false, shiftKey: false, deltaX: 0, deltaY: 9 }, true)).toBe(false);
   });
   it('is read from the settings file only when it is one of the two', () => {
     expect(parseSettings('{"wheel":"zoom"}').wheel).toBe('zoom');
@@ -152,6 +170,11 @@ describe('End with black slide', () => {
     expect(blank(show)).toBe('end');
     next(show);
     expect(show.running).toBe(false);
+  });
+  it('is still off when the .pptx file is saved and opened again', async () => {
+    const show: ShowSetup = { type: 'speaker', noEndScreen: true };
+    const bytes = await writePptx({ size: { ...WIDE }, master: defaultMaster(), slides: [{ id: 1, layout: 'blank', doc: new Doc(), notes: '' }] as never, settings: { show } as never }, PPTX);
+    expect(readPptx(bytes).settings?.show).toEqual(show);
   });
   it('off in Presenter View too', async () => {
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
@@ -216,11 +239,11 @@ describe('stereo labels without parentheses, and their size', () => {
     doc.edit('t', () => setStereoText(doc, 'a', a, '(R*)', arialWidth));
     expect(atomStereoText(atom(), doc.stereo)).toBe('(R*)');
   });
-  it('off, a file\'s own labels lose their parentheses and keep their middle; on, the file\'s label stands as it is', () => {
+  it('off, a file\'s own labels lose their parentheses, and on, bare ones get them; either way they keep their middle', () => {
     const { doc } = readCdxml(file('(S)'));
     const a = doc.atoms.get(10)!;
     doc.stereo = rules('S', true);
-    const at = (t: string) => { const p = new StereoPlacer(doc, arialWidth).atom(a, t); return p.x + arialWidth(t, p.size) / 2; };
+    const at = (t: string, x = a) => { const p = new StereoPlacer(doc, arialWidth).atom(x, t); return p.x + arialWidth(t, p.size) / 2; };
     const middle = at('(S)');
     stereoLook.parens = false;
     expect(atomStereoText(a, doc.stereo)).toBe('S');
@@ -229,7 +252,22 @@ describe('stereo labels without parentheses, and their size', () => {
     expect(atomStereoText(a, rules(undefined))).toBe('S');
     expect(atomStereoText(readCdxml(file('(R*)')).doc.atoms.get(10)!, rules('S', true))).toBe('(R*)');
     stereoLook.parens = true;
-    expect(atomStereoText(readCdxml(file('S')).doc.atoms.get(10)!, rules('S', true))).toBe('S');
+    const bare = readCdxml(file('S')).doc.atoms.get(10)!;
+    expect(atomStereoText(bare, rules('S', true))).toBe('(S)');
+    expect(at('(S)', bare)).toBeCloseTo(at('S', bare), 6);
+    // (another descriptor after an edit is a label with or without parentheses all the same)
+    expect(at('(R)', bare)).toBeCloseTo(at('S', bare), 6);
+  });
+  it('saved without parentheses, they come back with them when the setting is on again', () => {
+    const { doc } = own();
+    stereoLook.parens = false;
+    const out = writeCdxml(doc);
+    expect(out).toMatch(/<s [^>]*>R<\/s>/);
+    stereoLook.parens = true;
+    const back = readCdxml(out).doc;
+    back.stereo = rules('R', true);
+    expect(atomStereoText([...back.atoms.values()].find((x) => x.stereoLabel)!, back.stereo)).toBe('(R)');
+    expect(writeCdxml(back)).toMatch(/<s [^>]*>\(R\)<\/s>/);
   });
   it('a file\'s label agrees with the rules with or without parentheses, and one that disagrees is still warned of', () => {
     const labeled = (text: string) => readCdxml(file(text)).doc.atoms.get(10)! as Atom;
@@ -282,6 +320,27 @@ describe('stereo labels without parentheses, and their size', () => {
     const out = writeCdxml(doc);
     expect(out).toContain('size="9"');
     expect(readCdxml(out).doc.atoms.get(10)!.stereoLabel!.size).toBe(9);
+  });
+  it('a resized label the rules can no longer decide is not shown with what it said before', () => {
+    const { doc, a, atom } = own();
+    doc.edit('Stereo Label Size', () => setStereoSize(doc, [a], [], 12, arialWidth));
+    expect(atomStereoText(atom(), doc.stereo)).toBe('(R)');
+    expect(atomStereoText(atom(), rules(undefined))).toBeNull();
+    doc.stereo = rules(undefined);
+    expect(writeCdxml(doc)).not.toContain('(R)');
+  });
+  it('resizing a file\'s label with the parentheses off keeps the file\'s text and the label\'s middle', () => {
+    const { doc } = readCdxml(file('(S)'));
+    const label = () => doc.atoms.get(10)!;
+    doc.stereo = rules('S', true);
+    stereoLook.parens = false;
+    const mid = () => { const p = new StereoPlacer(doc, arialWidth).atom(label(), 'S'); return p.x + arialWidth('S', p.size) / 2; };
+    const was = mid();
+    doc.edit('Stereo Label Size', () => setStereoSize(doc, [10], [], 9, arialWidth));
+    expect(mid()).toBeCloseTo(was, 6);
+    expect(label().stereoLabel!.text).toBe('(S)');
+    stereoLook.parens = true;
+    expect(atomStereoText(label(), doc.stereo)).toBe('(S)');
   });
   it('are read from the settings file within their range', () => {
     expect([DEFAULT_SETTINGS.stereoParens, DEFAULT_SETTINGS.stereoSize]).toEqual([true, 75]);

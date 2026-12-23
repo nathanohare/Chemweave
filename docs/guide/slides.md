@@ -449,7 +449,7 @@ When the show ends, a window lists each slide's time (🎙 marks the ones with n
 
 - **Rehearse from This Slide** and **Record from This Slide…** (**View ▸ Slide Show**, or the **Clear** button's menu) start at the slide showing; the slides before it keep what they had.
 - **Clear** takes the timing or the narration off the slides selected, or off every slide. Clearing narration leaves the times.
-- **Set Up Show** can play the show without narration or without timings, without clearing them. With **End with black slide** off, the show stays on its last slide until Esc.
+- **Set Up Show** can play the show without narration or without timings, without clearing them. With **End with black slide** off, the show stays on its last slide until Esc. The option is saved in the .pptx file for Chemweave; PowerPoint uses its own **End with black slide** option, and may drop this one when it saves the file.
 
 ## Printing handouts
 
