@@ -273,7 +273,7 @@ function cssSize(v: string): number | null {
 
 /** Values that CSS takes for any property (CSS Cascade 5 §7.3). */
 const CSS_WIDE = /^(?:inherit|initial|unset|revert|revert-layer)$/i;
-const LENGTH = /^[+-]?(?:\d+\.?\d*|\.\d+)\s*(?:%|[a-z]{1,5})?$|^(?:calc|min|max|clamp|var)\(/i;
+const LENGTH = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:%|[a-z]{1,5})?$|^(?:calc|min|max|clamp|var)\(/i;
 /** The values each property can have, as far as pasted text uses them: a browser passes over any other. */
 const CSS_VALUES: Record<string, RegExp> = {
   'font-weight': /^(?:normal|bold|bolder|lighter|\d{1,4}(?:\.\d+)?)$/i,

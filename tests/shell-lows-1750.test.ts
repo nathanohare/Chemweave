@@ -295,8 +295,7 @@ describe('two of one style on pasted text', () => {
     const run = (style: string) => htmlToRich(`<p><span style="${style}">x</span></p>`)!.runs[0];
     expect(run('font-weight:bold;font-weight:heavy').bold).toBe(true);
     expect(run('text-decoration:underline;text-decoration:wrong').underline).toBe(true);
-    // (a size all the text has is left to the page, so the text beside it has another)
-    const size = (style: string) => htmlToRich(`<p><span style="${style}">x</span><span style="font-size:20pt">y</span></p>`)!.runs[0].size;
+    const size = (style: string) => htmlToRich(`<p><span style="${style}">x</span></p>`, { keepFonts: true })!.runs[0].size;
     expect(size('font-size:12pt;font-size:wrong')).toBe(12);
     // (a size of the text around it is a size all the same, though it is not worked out here)
     expect(size('font-size:12pt;font-size:1.5em')).toBeUndefined();
