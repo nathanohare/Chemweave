@@ -685,7 +685,7 @@ export class SheetQueries {
             const item = () => (q.source.kind === 'workbook' ? q.source.item : undefined);
             try {
               // bounded: once more for each item the person chooses while the file is read
-              for (let read: string | undefined, first = true; first || item() !== read; first = false) book = await readBook(g.bytes, g.name, wb, (read = item()));
+              for (let read: string | undefined, first = true; first || (turn === given && item() !== read); first = false) book = await readBook(g.bytes, g.name, wb, (read = item()));
             } catch (e) { if (turn === given) this.host.flash((e as Error).message, 6000); return; }
             if (turn !== given) return;
           }

@@ -384,7 +384,7 @@ export function tableTsv(t: KbTable, rows: RowMatch[], order?: (columns: KbColum
   // number (a limit's as <4E-8)
   // A number in brackets (a Hammett constant the paper marks as less certain) goes without them, since a
   // sheet reads (0.53) as −0.53; an Uncertain column at the end then names the columns it was in.
-  const bracketed = (c: KbColumn, v: Cell) => ((c.numeric || c.shift) && typeof v === 'string' ? /^\(([-−]?\d+(?:\.\d+)?)\)$/.exec(v.trim())?.[1] ?? null : null);
+  const bracketed = (c: KbColumn, v: Cell) => ((c.numeric || c.shift) && typeof v === 'string' ? /^\(\s*\+?([-−]?\d+(?:\.\d+)?)\s*\)$/.exec(v.trim())?.[1] ?? null : null);
   const cell = (c: KbColumn, v: Cell) => {
     const inner = bracketed(c, v);
     if (inner !== null) return inner.replace('−', '-');
