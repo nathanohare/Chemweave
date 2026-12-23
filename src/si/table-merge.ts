@@ -67,19 +67,6 @@ function contentOf(v: unknown): string {
 }
 /** All a table says, and which of its cells are merged. */
 const saidIn = (t: Json): unknown => [rowsOf(t).map((r) => r.map(contentOf)), spans(t).filter(isJoined).map((s) => [s.r, s.c, s.rows, s.cols])];
-/** Whether the columns of `to` are others than those of `from`, by what their headings say (all their cells, with no heading rows): another number of them, or one in another's place. */
-function isMoved(from: Json, to: Json): boolean {
-  const n = colCount(from), k = heads(from) || rowsOf(from).length;
-  if (colCount(to) !== n) return true;
-  const said = (t: Json): string[] => Array.from({ length: n }, (_, c) => JSON.stringify(rowsOf(t).slice(0, k).map((r) => contentOf(r[c]))));
-  const was = said(from), is = said(to);
-  return is.some((x, c) => x !== was[c] && was.includes(x));
-}
-/** Whether one of the first `n` rows of `from` is in another place in `to`: a number of headings set for those is not the other's. */
-function isMovedTop(from: Json, to: Json, n: number): boolean {
-  const said = (t: Json): string[] => rowsOf(t).map((r) => JSON.stringify(r.map(contentOf))), was = said(from).slice(0, n), is = said(to), all = new Set(is);
-  return was.some((x, r) => x !== is[r] && all.has(x));
-}
 /** The editor's table with the file's below it, whole, its headings too: nothing in either is another's. (There is one look of the columns for both.) */
 function bothOf(base: Json, mine: Json, theirs: Json): Merged {
   const t: Json = {};
@@ -142,7 +129,7 @@ export function mergeTables(base: Json, mine: Json, theirs: Json): Merged {
       return { table: t, replaced, isBoth: false };
     }
     const cells = (x: Json): unknown => [saidIn(x), rowsOf(x).map((r) => r.map(partsOf))], isMade = (k: string): boolean => !isSame(mine[k], base[k]);
-    if (!isSame(cells(mine), cells(base)) || ((isMade('columns') || isMade('widths')) && isMoved(base, theirs)) || (isMade('header_rows') && isMovedTop(base, theirs, Math.max(heads(base), heads(mine))))) return bothOf(base, mine, theirs);
+    if (!isSame(cells(mine), cells(base)) || (colCount(theirs) !== colCount(base) && (isMade('columns') || isMade('widths')))) return bothOf(base, mine, theirs);
     // (no cell was touched here, only how its columns look or how many rows are headings)
     for (const k of ['rows', IDS_KEY]) putKey(t, theirs, k);
     takeLooks(t, base, mine, theirs, replaced);

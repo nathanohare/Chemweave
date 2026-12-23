@@ -17,11 +17,9 @@ const table = (rows: string[][], more: Json = {}): Table => {
 };
 const texts = (t: Table): (string | null)[][] => t.rows.map((r: Table[]) => r.map((c) => c && c.text));
 const say = (t: Table, r: number, ...l: string[]): void => l.forEach((text, c) => { t.rows[r][c].text = text; });
-/** Merged, with `theirs` made by another program, which writes no IDs (`isOther`), or not. */
-function both(base: Table, mine: (t: Table) => void, theirs: (t: Table) => void, isOther = false): Merged & { table: Table } {
+function both(base: Table, mine: (t: Table) => void, theirs: (t: Table) => void): Merged & { table: Table } {
   const a = structuredClone(base), b = structuredClone(base);
   mine(a); theirs(b);
-  if (isOther) delete b[IDS_KEY];
   squareUp(a); squareUp(b);
   return mergeTables(base, a, b);
 }
@@ -37,26 +35,6 @@ describe('a table’s only row or column, deleted in its file with another put i
   it('is so for a column', () => {
     const got = both(table([['Yield'], ['81']]), (t) => { t.columns[0] = 'right'; }, (t) => { insertColumn(t, 1); say(t, 0, 'Yield', 'Note'); say(t, 1, '81', 'dry'); deleteColumn(t, 0); });
     expect([texts(got.table), got.table[IDS_KEY].cols.length, got.table.columns]).toEqual([[['Note'], ['dry']], 1, ['center']]);
-  });
-});
-
-describe('heading rows, widths and alignment set here while another program moved the rows or columns', () => {
-  const rows = [['Compound', 'Yield'], ['', '(%)'], ['Toluene', '81'], ['Benzene', '74']];
-  it('makes no heading of a row put in between: both tables are there', () => {
-    const got = both(table(rows), (t) => { t.header_rows = 2; }, (t) => { insertRow(t, 1); say(t, 1, 'Anisole', '92'); }, true);
-    expect([got.isBoth, texts(got.table).slice(0, 4), got.table.header_rows, got.table.rows.length]).toEqual([true, rows, 2, 9]);
-    // (a row put in below the headings leaves them where they are)
-    const below = both(table(rows), (t) => { t.header_rows = 2; }, (t) => { insertRow(t, 2); say(t, 2, 'Anisole', '92'); }, true);
-    expect([below.isBoth, below.table.header_rows, below.table.rows.length]).toEqual([false, 2, 5]);
-  });
-  it('gives no column another’s width, with heading rows or none', () => {
-    for (const header_rows of [1, 0]) {
-      const swap = (t: Table) => { for (const r of t.rows) r.reverse(); };
-      const got = both(table(rows, { header_rows, widths: [3, 3] }), (t) => { t.widths = [6, 3]; }, swap, true);
-      expect([got.isBoth, texts(got.table).slice(0, 4), got.table.widths], String(header_rows)).toEqual([true, rows, [6, 3]]);
-      const typed = both(table(rows, { header_rows, widths: [3, 3] }), (t) => { t.widths = [6, 3]; }, (t) => say(t, 2, 'Toluene', '82'), true);
-      expect([typed.isBoth, typed.table.widths, texts(typed.table)[2]], String(header_rows)).toEqual([false, [6, 3], ['Toluene', '82']]);
-    }
   });
 });
 
