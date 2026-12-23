@@ -910,6 +910,11 @@ function errorOfCell(n: Node, err: CellError, host: EvalHost, inner = false): bo
     return !isError(r) && !r.broken && !r.spill && (r.sheet === undefined || host.hasSheet(r.sheet)) && (!inner || evalNode(n, host) === err);
   }
   if (n.t === 'at') return holdsError(n.x, err, host) || errorOfCell(n.x, err, host, true);
+  // (what a name for a formula, a LET or LAMBDA name given one, LET, IFERROR, or a LAMBDA hands back can't be told by where it came from: only a missing sheet's error is no cell's)
+  const maybe = () => !missingSheets.has(err);
+  // (a name for several cells: its error is of the reference)
+  if (n.t === 'name') return !refNamed(n, host) && (!!host.vars?.has(n.v.toUpperCase()) || host.name?.(n.v) !== undefined) && maybe();
+  if (n.t === 'call') return maybe();
   if (n.t !== 'fn') return false;
   const gives = (x: Node) => evalNode(x, host) === err;
   switch (n.name) {
@@ -917,7 +922,8 @@ function errorOfCell(n: Node, err: CellError, host: EvalHost, inner = false): bo
     case 'XLOOKUP': return n.args.length > 2 && !gives(n.args[0]) && (holdsError(n.args[2], err, host) || errorOfCell(n.args[2], err, host, true));
     // (the first argument decides: its error is the function's own)
     case 'IF': case 'IFS': case 'CHOOSE': case 'SWITCH': return !gives(n.args[0]) && n.args.slice(1).some((x) => errorOfCell(x, err, host, true));
-    default: return false;
+    case 'LET': case 'IFERROR': case 'IFNA': return maybe();
+    default: return !FUNCTIONS[n.name] && !LAZY[n.name] && maybe();
   }
 }
 
@@ -1056,23 +1062,6 @@ function pointsAtCell(a: Node, host: EvalHost): boolean {
   return (host.vars?.has(key) ? host.varRefs?.get(key) : host.nameRef?.(a.v))?.kind === 'cell';
 }
 
-/** Functions besides INDIRECT and OFFSET whose answer can be a cell itself: whether an error they give is one that cell holds can't be told. */
-const GIVES_CELL = new Set(['IF', 'IFS', 'CHOOSE', 'SWITCH', 'INDEX', 'XLOOKUP', 'IFERROR', 'IFNA', 'LET']);
-
-/** Is the error `e` an argument gave what a cell it points at holds (rather than what became of the reference)? */
-function cellHoldingError(a: Node, e: CellError, host: EvalHost): boolean {
-  const there = (r: RefToken | CellError | undefined) => !!r && !isError(r) && !r.broken && !r.spill && (r.sheet === undefined || host.hasSheet(r.sheet));
-  if (a.t === 'at') return cellHoldingError(a.x, e, host);
-  const named = refNamed(a, host);
-  if (a.t === 'ref' || named) return there(named);
-  // (a name for a formula, or a LET or LAMBDA name given one: it may point at a cell as those functions do)
-  if (a.t === 'name') return (!!host.vars?.has(a.v.toUpperCase()) || host.name?.(a.v) !== undefined) && !missingSheets.has(e);
-  if (a.t === 'call') return !missingSheets.has(e);
-  if (a.t !== 'fn') return false;
-  if (a.name === 'INDIRECT' || a.name === 'OFFSET') return there(refOf(a, host));
-  return (GIVES_CELL.has(a.name) || !FUNCTIONS[a.name]) && !missingSheets.has(e);
-}
-
 /** The cells of `r` INDEX reads with these arguments: the row, column or cell it picks, or all of them when it can't be told. */
 function pickedRef(args: Arg[], r: RefToken): RefToken {
   const b = args[0];
@@ -1140,8 +1129,8 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
     if (a.t === 'fn' && isError(v) && rangeSlot(name, i) && !RANGE_FIRST.has(name)) return { block: [[v]], h: 1, w: 1 } as Block;
     return v;
   });
-  // (each counts cells whatever they hold, so an error in place of a range would pass for one cell)
-  if ((name === 'ROWS' || name === 'COLUMNS' || name === 'COUNTBLANK') && isError(args[0] as Value) && !cellHoldingError(argNodes[0], args[0] as CellError, host)) return args[0];
+  // (it counts cells whatever they hold, so an error in place of a range would pass for one cell)
+  if (name === 'COUNTBLANK' && args.length && !isBlock(args[0]) && isError(args[0]) && !errorOfCell(argNodes[0], args[0], host)) return args[0];
   // empty slots (as in ROUND(A1,)) are left out; a written "" is text
   const slots = new Set<number>();
   argNodes.forEach((a, i) => { if (isEmptySlot(a)) slots.add(i); });
