@@ -440,7 +440,15 @@ export class SheetFormulas {
       wb.setNames(next);
       // only the formulas that mean this name: a workbook name and a sheet's own name of the same
       // spelling are two names, and a formula follows the one it resolves to
-      for (const { from, to, was } of renames) wb.rewriteAllFormulas((f, home) => (resolveName(before, from, wb.sheetNamed(home)) === was ? renameInFormula(f, from, to, /^=?\s*LAMBDA\s*\(/i.test(was.formula)) : f));
+      for (const { from, to, was } of renames) {
+        // (which name a sheet's formulas mean, found once for the sheet)
+        const means = new Map<string, boolean>(), calls = /^=?\s*LAMBDA\s*\(/i.test(was.formula);
+        wb.rewriteAllFormulas((f, home) => {
+          let mine = means.get(home);
+          if (mine === undefined) means.set(home, (mine = resolveName(before, from, wb.sheetNamed(home)) === was));
+          return mine ? renameInFormula(f, from, to, calls) : f;
+        });
+      }
     }, v.place());
     v.refresh();
   }
