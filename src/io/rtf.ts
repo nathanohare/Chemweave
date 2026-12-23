@@ -1446,10 +1446,10 @@ class RtfReader {
     return true;
   }
 
-  /** The section after the one being read, with its paper, margins, page number format and Different First Page until a \\sectd puts the document's back. */
+  /** The section after the one being read, with its properties until a \\sectd puts the document's back (its headers and footers are Link to Previous's). */
   private nextSect(at: number): SectState {
-    const { page, titlePg, pgnFormat } = this.sec;
-    return { ...newSect(at), page: { ...page }, titlePg, ...(pgnFormat ? { pgnFormat } : {}) };
+    const { kind, titlePg, pgnStart, restart, pgnFormat, page } = this.sec;
+    return { ...newSect(at), kind, titlePg, pgnStart, restart, pgnFormat, page: { ...page } };
   }
 
   /** A section of the body begins at the next paragraph, on a new page unless it says otherwise. */
@@ -1779,10 +1779,10 @@ class RtfReader {
           this.newSection();
         }
         return;
-      // the section's properties back to their defaults (RTF 1.9.1, Section Formatting Properties): Different First Page, the first number and its format
+      // the section's properties back to their defaults (RTF 1.9.1, Section Formatting Properties): how it starts, Different First Page, the first number and its format
       case 'sectd':
-        this.sec.titlePg = false; this.sec.pgnStart = undefined; this.sec.pgnFormat = undefined;
-        if (this.laterSect) this.sec.page = {};
+        this.sec.titlePg = false; this.sec.pgnStart = undefined; this.sec.restart = undefined; this.sec.pgnFormat = undefined;
+        if (this.laterSect) { this.sec.page = {}; this.sec.kind = 'nextPage'; }
         return;
       // how a later section starts (RTF 1.9.1: \\sbknone on the same page, \\sbkeven and \\sbkodd on the next even or odd one)
       case 'sbknone': if (this.laterSect) this.sec.kind = 'continuous'; return;
@@ -2055,8 +2055,10 @@ class RtfReader {
       const l = levels[i];
       return l && NFC_FORMAT[l.nfc] ? { fmt: NFC_FORMAT[l.nfc], text: l.text || d.text } : d;
     });
-    // (a level of bullets, or of no number, says nothing of the scheme: 1.1.1 under two of bullets is the legal one's)
-    const known = LIST_SCHEMES.find((sc) => sc.levels.every((d, i) => (levels[i] && !NFC_FORMAT[levels[i].nfc]) || (d.fmt === mine[i].fmt && d.text === mine[i].text)));
+    // (a level of bullets, or one the list leaves out, says nothing of the scheme of numbers that show the levels above them: 1.1.1 under two of bullets is the legal one's)
+    const silent = (i: number) => !levels[i] || levels[i].nfc === 23 || levels[i].nfc === 255;
+    const showsAbove = levels.some((l, i) => !silent(i) && i > 0 && Array.from({ length: Math.min(i, 9) }, (_, k) => `%${k + 1}`).some((t) => l.text.includes(t)));
+    const known = LIST_SCHEMES.find((sc) => sc.levels.every((d, i) => (showsAbove && silent(i)) || (d.fmt === mine[i].fmt && d.text === mine[i].text)));
     const id = known ? known.id || undefined : ownSchemeId(mine) ?? undefined;
     this.schemeCache.set(levels, id);
     return id;
