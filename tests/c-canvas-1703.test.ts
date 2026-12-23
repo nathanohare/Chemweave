@@ -10,6 +10,7 @@ import { ACS_1996, type DocStyle } from '../src/style';
 import { applyStyle } from '../src/drawing-styles';
 import { plainMeasure } from '../src/chem/reaction';
 import { arrowTexts, setSideText } from '../src/chem/arrow-text';
+import { kekulize } from '../src/chem/aromatic';
 import { joinBonds } from '../src/chem/join';
 import { plainText } from '../src/richtext';
 import { parseHtmlTable } from '../src/io/table-clip';
@@ -136,6 +137,18 @@ describe('two aromatic rings joined at a bond, one drawn with a circle', () => {
     expect([...doc.bonds.values()].every((b) => b.order === 1.5)).toBe(true);
     // the circle is drawn only in a ring whose six bonds all have it
     expect([...doc.bonds.values()].filter((b) => b.circle)).toHaveLength(6);
+  });
+  it('and gets the double bonds of both rings back, whichever was selected first', () => {
+    // naphthalene, C10H8: five double bonds, and each carbon in one of them
+    for (const first of [0, 1]) {
+      const doc = new Doc();
+      const rings = doc.edit('a', () => [ring(doc, 0, false), ring(doc, 100, true)]) as number[][];
+      doc.edit('Join', () => { expect(joinBonds(doc, rings[first][first ? 2 : 5], rings[1 - first][first ? 5 : 2])).toBe(true); });
+      doc.edit('Kekule', () => { expect(kekulize(doc, [])).toBe(1); });
+      const double = [...doc.bonds.values()].filter((b) => b.order === 2);
+      expect([double.length, [...doc.bonds.values()].filter((b) => b.order === 1).length]).toEqual([5, 6]);
+      expect(new Set(double.flatMap((b) => [b.a1, b.a2])).size).toBe(10);
+    }
   });
 });
 
