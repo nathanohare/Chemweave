@@ -852,7 +852,7 @@ class DocxWriter {
         const brk = inTable ? '' : breakBefore(ps, p === 0);
         if (brk) out.push(brk);
         else if (lastWasTable && !(lastFloats && only.table.float)) out.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>');
-        out.push(this.cmtCarried(this.cmtRound(runs[0], await this.tableXml(main, runs[0], ps, only.table, ps.align ?? styleOf(t, ps).align, inTable))));
+        out.push(this.cmtCarried(this.cmtRound(runs[0], await this.tableXml(main, runs[0], this.withTocMark(ps, p), only.table, ps.align ?? styleOf(t, ps).align, inTable))));
         lastContent = { at: out.length - 1, table: true };
         lastWasTable = true;
         lastFloats = !!only.table.float;
@@ -1192,7 +1192,7 @@ class DocxWriter {
   private async paragraphXml(main: string, ps: ParaStyle, runs: TextRun[], listNum: number, index = -1, sectXml = '', bodyOnly = false, cmtAt: { at: number; own: boolean } = { at: index, own: true }, note?: { /** The notes' style. */ st: NamedStyle; /** The note's number, before its first paragraph's text. */ lead: string }): Promise<string> {
     const t = this.t;
     // a heading the contents lists: the bookmark its line links to, round it (as Word's _Toc ones)
-    if (index >= 0 && !bodyOnly && this.tocTargets.has(index) && !ps.marks?.includes(tocMark(index))) ps = { ...ps, marks: [...(ps.marks ?? []), tocMark(index)] };
+    if (index >= 0 && !bodyOnly) ps = this.withTocMark(ps, index);
     const st = note?.st ?? styleOf(t, ps);
     const pPr: string[] = [];
     if (st.id !== 'Normal') pPr.push(`<w:pStyle w:val="${xml(st.id)}"/>`);
@@ -2436,6 +2436,12 @@ class DocxWriter {
       entry.cp = scan.cells;
     }
     return `${titlePara}${tbl}${notesPara}`;
+  }
+
+  /** A paragraph's style with the bookmark a line of the contents or of a table of figures goes to, where one lists it (a heading's, a caption's, or that of a table with a caption in a cell). */
+  private withTocMark(ps: ParaStyle, index: number): ParaStyle {
+    const mark = tocMark(index);
+    return this.tocTargets.has(index) && !ps.marks?.includes(mark) ? { ...ps, marks: [...(ps.marks ?? []), mark] } : ps;
   }
 
   /** A table's paragraph's bookmarks (moved onto it as the file was read), written just before the table so links to them still find it; also a note's paragraph's. */
