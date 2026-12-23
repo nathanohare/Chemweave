@@ -359,7 +359,7 @@ describe('Sync with Zotero with a connection that can’t be read', () => {
   it('can be disconnected', async () => {
     const { write } = start();
     await press('Enter Again');
-    const off = await vi.waitFor(() => { const b = document.querySelector<HTMLInputElement>('dialog.ask [data-field=forget]'); expect(b).toBeTruthy(); return b!; });
+    const off = await vi.waitFor(() => { const b = document.querySelector<HTMLInputElement>('dialog.ask [data-field=forget] input, dialog.ask input[data-field=forget]'); expect(b).toBeTruthy(); return b!; });
     off.checked = true;
     off.dispatchEvent(new Event('change', { bubbles: true }));
     await press('Sync');

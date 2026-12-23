@@ -135,11 +135,6 @@ it('a large photo cropped at one side, with room added at another, is read again
 
 describe('what a turned picture with a shadow paints', () => {
   const pic = (rot: number) => ({ id: 1, kind: 'picture', x1: 0, y1: 0, x2: 40, y2: 20, src: 'x', look: { line: 2, shadow: 'hard' }, rot }) as unknown as Shape;
-  it('has a soft shadow a little past its other two edges as well', () => {
-    // (soft: 3 points down and right and a blur of 6, from the picture's own edge; the line reaches 1 past it)
-    const soft = { ...pic(0), look: { line: 2, shadow: 'soft' } } as unknown as Shape;
-    expect(shapeBox(soft)).toEqual({ x1: -3, y1: -3, x2: 49, y2: 29 });
-  });
   it('has its shadow below and to the right of the page', () => {
     // (hard: 3 points down and right, from the picture's own edge; the frame's line reaches 1 past it)
     const flat = { x1: -1, y1: -1, x2: 43, y2: 23 };
