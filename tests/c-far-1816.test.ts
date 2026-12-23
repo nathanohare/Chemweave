@@ -108,6 +108,8 @@ describe('a ChemDraw file with things extremely far from the page', () => {
   it('saves a text moved back to the page where it was moved to', () => {
     const { doc } = readCdxml(cdxml('-1e8'));
     const [c] = [...doc.captions.values()];
+    // (looked at first: saving a drawing with something farther off than this would not end)
+    expect(c.x).toBe(-MOST);
     doc.edit('Move', () => doc.updateCaption(c.id, { x: 300 }));
     const { doc: again, stats } = readCdxml(writeCdxml(doc));
     expect([...again.captions.values()][0].x).toBeCloseTo(300, 1);
