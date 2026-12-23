@@ -493,7 +493,7 @@ const T_TITLES: Record<TTestKind, string> = {
 export function tTest(kind: TTestKind, a: Group, b: Group, hypDiff: number, alpha: number): ToolOutput | string {
   let xa = nums(a), xb = nums(b);
   if (kind === 'paired') {
-    if (a.values.length !== b.values.length) return 'Paired data needs the two ranges the same size.';
+    if (a.values.length !== b.values.length) return 'Paired data needs the two ranges to be the same size.';
     const pairs = a.values.map((v, i) => [v, b.values[i]] as const).filter(([p, q]) => p !== null && q !== null) as [number, number][];
     xa = pairs.map((p) => p[0]); xb = pairs.map((p) => p[1]);
   }

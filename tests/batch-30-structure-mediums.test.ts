@@ -159,7 +159,7 @@ describe('Expand Label leaves a two-bond label whose bonds meet different atoms'
 describe('a group that starts at a label joins the rest at that label\'s first atom only', () => {
   // The bond to the rest meets the second C of CH2CH2 and Cl the first: written from the first C,
   // the group would put the join and Cl on one carbon (1-chloroethyl, not 2-chloroethyl; IUPAC 2013, P-61.3).
-  it('refuses the group rather than joining it at the wrong carbon', async () => {
+  it('writes CH2CH2 between the two from the carbon joined to the rest', async () => {
     const { groupGraph } = await import('../src/chem/group-smiles');
     const doc = new Doc();
     const ids = new Set<number>();
@@ -169,6 +169,24 @@ describe('a group that starts at a label joins the rest at that label\'s first a
       doc.addBond(rest.id, l.id, 1, 'solid', { endAttach: 3 });
       doc.addBond(l.id, cl.id);
       ids.add(l.id); ids.add(cl.id);
+      lab = l.id;
+    });
+    const g = groupGraph(doc, ids, lab)!;
+    expect(g.atoms.map((a) => [a.z, a.hCount ?? 0])).toEqual([[6, 2], [6, 2], [17, 0]]);
+    expect(g.bonds.map((b) => [b.a, b.b].sort((x, y) => x - y).join()).sort()).toEqual(['0,1', '1,2']);
+  });
+
+  // The rest at the CH2 of CHCH2, whose CH has two Cl: 2,2-dichloroethyl, not 1,1-dichloroethyl.
+  it('refuses the group rather than joining it at the wrong carbon', async () => {
+    const { groupGraph } = await import('../src/chem/group-smiles');
+    const doc = new Doc();
+    const ids = new Set<number>();
+    let lab = 0;
+    doc.edit('d', () => {
+      const rest = doc.addAtom(-14, 0, 6), l = doc.addAtom(14, 0, 6, { label: 'CHCH2' });
+      doc.addBond(rest.id, l.id, 1, 'solid', { endAttach: 2 });
+      for (const y of [-14, 14]) { const cl = doc.addAtom(40, y, 17); doc.addBond(l.id, cl.id); ids.add(cl.id); }
+      ids.add(l.id);
       lab = l.id;
     });
     expect(groupGraph(doc, ids, lab)).toBeNull();

@@ -143,7 +143,7 @@ export const TEMPLATE_CALLOUTS: Record<string, { rows: number; head?: number; no
       { col: 2, text: 'From the structure. Type over it to use a different value.' },
       { col: 4, text: 'Type the limiting reagent\'s; the others are equiv × that.' },
       { col: 5, text: '= mmol × MW' },
-      { col: 8, text: '= mass ÷ density, or mmol ÷ conc.' },
+      { col: 8, text: '= mass ÷ density, or 1000 × mmol ÷ conc.' },
     ],
   },
   'substrate-scope': {
