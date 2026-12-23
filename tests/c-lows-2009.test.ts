@@ -309,7 +309,7 @@ describe('Keep with Next beside a floating picture, a footnote or space', () => 
     const heading = `#1${words(14)}`, objects = { 1: picture(92, 76, { float: float({ x: 100, y: 4, wrap: 'topBottom' }) }) };
     const lay = layouter().layout(docOf([...many(14), [heading, { keepNext: true, keepLines: true }], ['word', { spaceBefore: 52 }], ...many(150)], objects, { cols: 2, w: 616 }));
     const at = (para: number) => lay.text.lines.flatMap((l, i) => (l.para === para ? [`${lay.pages.findIndex((p) => i >= p.first && i < p.end)} ${l.band?.[0]}`] : []));
-    expect(new Set([...at(14), ...at(15)]).size).toBe(1);
+    expect(new Set([...at(14), ...at(15)])).toEqual(new Set(['0 326']));
   });
 
   it('leaves a long heading whose last lines are with the text after it as it was', () => {

@@ -1,2 +1,2 @@
-Fixed: Canvas: Chain, Save as Template and Highlight Style no longer act on another drawing that came up while their window was open.
-Fixed: Document: in columns, a heading with Keep with Next goes to the next column with the text after it when a picture beside it takes that text there.
+Fixed: Canvas: Chain, Save as Template, Highlight Style, Insert Picture, Map Number Format, Arrange in a Grid, Clean Up options, Newman projections, and TLC plates, gels and MO diagrams no longer act on another drawing that came up while their window was open.
+Fixed: Document: in columns, a heading with Keep with Next goes to the next column with the text after it when a floating picture takes that text there.

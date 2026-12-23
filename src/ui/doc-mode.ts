@@ -6217,7 +6217,7 @@ export class DocumentMode {
       { name: 'leader', label: 'Leader', value: 'none', options: [{ value: 'none', label: 'None' }, { value: 'dot', label: '.......' }, { value: 'hyphen', label: '-------' }, { value: 'underscore', label: '______' }] },
     ], { ok: 'Insert' });
     this.focus();
-    if (!got || f.box !== b) return;
+    if (!got || this.file !== f || f.box !== b) return;
     const sec = this.section();
     const W = Math.max(36, sec.page.w - sec.page.left - sec.page.right);
     const pos = got.align === 'left' ? 0 : got.align === 'center' ? W / 2 : W;

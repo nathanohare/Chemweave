@@ -41,4 +41,23 @@ describe('a window answered after another drawing came up', () => {
     expect(apply).toHaveBeenCalledTimes(left ? 0 : 1);
     expect(flash).toHaveBeenCalledTimes(left ? 1 : 0);
   });
+
+  it.each([[true], [false]])('a TLC plate being edited is not put in place of a shape of another drawing (left: %s)', async (left) => {
+    const { doc, flash, leave, sameDrawing } = app(), put = vi.fn(), plate = { kind: 'tlc' };
+    const all = Object.assign(doc, { style: { bondLength: 14.4 }, shapes: new Map([[7, { plate }]]) }), window = async () => { if (left) leave(); return plate; };
+    const shared = { doc: all, flash, sameDrawing, finishTyping: () => {}, editor: { putPlateAt: put }, pasteCentre: () => ({ x: 0, y: 0 }), deckNow: () => null, paintPlatePreview: null, askDSplit: window };
+    await run<(k: null, id: number) => Promise<void>>(body('async function plateFigure('), { ...shared, askPlate: window })(null, 7);
+    await run<(id: number) => Promise<void>>(body('async function dSplitDiagram('), shared)(7);
+    expect(put).toHaveBeenCalledTimes(left ? 0 : 2);
+    expect(flash).toHaveBeenCalledTimes(left ? 2 : 0);
+  });
+
+  it.each([[true], [false]])('Map Number Format and Insert Picture work on the drawing they were chosen for (left: %s)', async (left) => {
+    const { doc, flash, leave, sameDrawing } = app(), done = vi.fn();
+    const wait = <T>(v: T) => async () => { if (left) leave(); return v; };
+    const src = body('async function mapFormatCommand(').replace("await import('./ui/map-format')", 'await formats()');
+    await run<() => Promise<void>>(src, { doc, flash, sameDrawing, finishTyping: () => {}, formats: async () => ({ askMapFormat: wait({}) }), docMapLook: () => ({ look: 'plain' }), setMapLook: done })();
+    await run<() => Promise<void>>(body('async function insertPicture('), { flash, sameDrawing, pickPicture: wait({ bytes: null, mime: '' }), placeDrawingInside: async () => false, placePicture: done })();
+    expect(done).toHaveBeenCalledTimes(left ? 0 : 2);
+  });
 });
