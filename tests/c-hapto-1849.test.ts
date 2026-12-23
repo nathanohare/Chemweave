@@ -88,6 +88,48 @@ describe('a contact split into two partial bonds, saved as MOL', () => {
       expect(mol.text).not.toMatch(/ENDPTS/);
     }
   });
+  /** H2 split on a metal typed as `label`. */
+  const h2On = (label: string, z: number) => {
+    const d = new Doc();
+    d.edit('draw', () => {
+      const [m, p, q] = [d.addAtom(0, 0, z, { label }), d.addAtom(-6, 20, 1), d.addAtom(6, 20, 1)].map((a) => a.id);
+      d.addBond(p, q);
+      for (const h of [p, q]) d.addBond(m, h, 0.5);
+    });
+    return d;
+  };
+  it('is on the metal of a label that starts with its ligand', async () => {
+    for (const [label, z, metal] of [['ClPd', 17, 'Pd'], ['MePt', 6, 'Pt'], ['PhPd', 6, 'Pd'], ['CpRu', 6, 'Ru'], ['PdCl', 46, 'Pd']] as const) {
+      const d = h2On(label, z), mol = writeMolFile(d).text;
+      const at = /^M {2}V30 \d+ 9 \d+ (\d+) ENDPTS/m.exec(mol)![1];
+      expect(mol.split('\n').map((l) => /^M {2}V30 (\d+) ([A-Z][a-z]?) /.exec(l)).find((m) => m?.[1] === at)![2], label).toBe(metal);
+      let e = d;
+      for (let save = 1; save <= 3; save++) {
+        e = reopened(e);
+        expect([...e.atoms.values()].map((a) => a.label).filter(Boolean), `${label}, save ${save}`).toEqual([label]);
+        expect(await formulas(e), `${label}, save ${save}`).toEqual(await formulas(d));
+      }
+    }
+  });
+  it('is left out on zinc, magnesium and aluminum however the label is written', () => {
+    for (const [label, z] of [['MeZn', 6], ['ClZn', 17], ['BrMg', 35], ['Me2Al', 6], ['AlMe2', 13]] as const) {
+      const mol = writeMolFile(h2On(label, z));
+      expect(mol.notes?.join(' '), label).toMatch(/partial bonds left out/);
+      expect(mol.text, label).not.toMatch(/ENDPTS/);
+    }
+  });
+  it('is left out for an alkene and a C–H of it together, which one hapto bond would count wrong', () => {
+    const d = new Doc();
+    d.edit('draw', () => {
+      const [m, a, b, h] = ([[0, 0, 26], [-7, 20, 6], [7, 20, 6], [20, 20, 1]] as const).map(([x, y, z]) => d.addAtom(x, y, z).id);
+      d.addBond(a, b, 2);
+      d.addBond(b, h);
+      for (const k of [a, b, h]) d.addBond(m, k, 0.5);
+    });
+    const mol = writeMolFile(d);
+    expect(mol.notes?.join(' ')).toMatch(/partial bonds left out/);
+    expect(electrons(reopened(d))).toEqual(electrons(d));
+  });
   it('names the atom of a label that it meets', () => {
     const d = new Doc();
     d.edit('draw', () => {
@@ -135,6 +177,14 @@ describe('a label with two atoms that could give the metal a pair', () => {
         expect(mol.split('\n').map((l) => /^M {2}V30 (\d+) ([A-Z][a-z]?) /.exec(l)).find((m) => m?.[1] === donor)![2], `${label}, save ${save}`).toBe(el);
         d = opened(mol);
       }
+    }
+  });
+  it('is still bonded by the N of a long one', () => {
+    const label = `HO${'CH2'.repeat(16)}NH2`, d = new Doc();
+    d.edit('draw', () => { d.addBond(d.addAtom(0, 0, 6, { label }).id, d.addAtom(40, 0, 78).id, 1, 'solid', { beginAttach: label.length - 2 }); });
+    for (let e = d, save = 1; save <= 3; save++) {
+      e = reopened(e);
+      expect([...e.bonds.values()].map((b) => label.slice((b.beginAttach || b.endAttach || 1) - 1))[0], `save ${save}`).toMatch(/^(2NH2|NH2)$/);
     }
   });
   it('is still bonded by the N in an SD file too', () => {

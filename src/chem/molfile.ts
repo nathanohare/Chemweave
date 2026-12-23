@@ -883,11 +883,15 @@ export function hapticReading(doc: Doc, id: number): HapticReading | null {
  */
 function takesContacts(a: Atom | undefined): boolean {
   if (!a || !isMetalAtom(a)) return false;
-  const z = a.label ? leadingMetal(a.label) : a.z, at = z === null ? null : tablePosition(z);
+  const at = tablePosition(metalZ(a));
   return !at || at.row > 7 || (at.col >= 3 && at.col <= 11);
 }
 
-/** The atoms joined to one another that a metal has a partial bond to each of, two or more, and those bonds. */
+/**
+ * The atoms joined to one another that a metal has a partial bond to each of, two or more, and those bonds. Of three or
+ * more, none is a hydrogen: an alkene and a C–H beside it are two contacts, and one hapto bond from all three would
+ * count its electrons wrong. Those are left out, as other partial bonds are.
+ */
 function partialContacts(doc: Doc, metal: number, written: { has(id: number): boolean }): { atoms: number[]; lines: number[] }[] {
   const lines = new Map<number, number>();
   for (const bid of doc.adj.get(metal) ?? []) {
@@ -905,7 +909,7 @@ function partialContacts(doc: Doc, metal: number, written: { has(id: number): bo
       seen.add(o);
       held.push(o);
     }
-    if (held.length > 1) out.push({ atoms: held, lines: held.map((id) => lines.get(id)!) });
+    if (held.length === 2 || (held.length > 2 && !held.some((id) => doc.atoms.get(id)!.z === 1))) out.push({ atoms: held, lines: held.map((id) => lines.get(id)!) });
   }
   return out;
 }
@@ -1501,6 +1505,12 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   }
   // A metal's partial bonds to both atoms of a bond (a dihydrogen, an agostic C–H or an alkene on a second metal,
   // split), which a molfile has no type for, are written as the hapto bond they say
+  // (from the metal of a label that starts with its ligand, the Pd of ClPd, not from the label's first atom)
+  const metalAt = (id: number): number => {
+    const from = attach.get(id)!, n = labelAt.get(id)?.n ?? 1;
+    for (let k = from; k < from + n; k++) if (isMetal(elementNumber(atoms[k].sym) ?? 0)) return k;
+    return from;
+  };
   const contacts: { metal: number; atoms: number[]; lines: number[]; star: number }[] = [], inContact = new Set<number>();
   if (files && opts.multicentres !== false) for (const id of ids) {
     if (!attach.has(id) || !takesContacts(doc.atoms.get(id))) continue;
@@ -1530,7 +1540,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const bondAt = new Map<number, [number, number]>();
   const seen = new Set<number>(inContact);
   // (from the atom of a label that its partial bond meets, the Si of CH2SiMe2, not always the first)
-  for (const c of contacts) bonds.push({ a: c.star, b: attach.get(c.metal)!, order: 9, stereo: 0, endpts: c.atoms.map((m, k) => endOf(m, doc.bonds.get(c.lines[k])!)), attach: 'ALL' });
+  for (const c of contacts) bonds.push({ a: c.star, b: metalAt(c.metal), order: 9, stereo: 0, endpts: c.atoms.map((m, k) => endOf(m, doc.bonds.get(c.lines[k])!)), attach: 'ALL' });
   for (const id of ids) {
     for (const bid of doc.adj.get(id) ?? []) {
       if (seen.has(bid)) continue;

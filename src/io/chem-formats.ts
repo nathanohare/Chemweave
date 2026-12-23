@@ -1047,7 +1047,7 @@ function ezAcross(mol: FMol, byAtom: Map<number, number[]>, bond: FBond): boolea
 /** The character of a label that a bond to its atom `k` meets, the first that joins it there, or 0 when none does. */
 function joinCharacter(label: string, k: number, b: FBond, toMetal: boolean): number {
   const takes = b.dative || b.hbond ? 0 : b.order;
-  for (let at = 1; at <= Math.min(label.length, 40); at++) if (labelJoinAt(label, takes, at, takes, toMetal).k === k) return at;
+  for (let at = 1; at <= Math.min(label.length, 200); at++) if (labelJoinAt(label, takes, at, takes, toMetal).k === k) return at;
   return 0;
 }
 
