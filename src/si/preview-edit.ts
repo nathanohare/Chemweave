@@ -948,7 +948,7 @@ export function applyPrintedChange(raw: string, markedBefore: string, markedNow:
 }
 
 /** One edit made to a field since it was last written: its text after it (printedOf's `marked`), and what was taken out when it is a deletion alone. */
-interface EditStep { now: string; took: TakenOut | null }
+interface EditStep { now: string; took: TakenOut | null; /** What was selected when the text typed went in. */ over?: TakenOut }
 /** The edits made to a field since it was last written, in order, from the text `from`. */
 export interface FieldEdits { from: string; steps: EditStep[] }
 
@@ -983,13 +983,13 @@ export class EditLog {
       if (last.typed && !typed && start >= last.start && end <= last.end) {
         step.now = now;
         last.end -= end - start;
-        if (last.end === last.start) { this.last = null; if (now === (e.steps.at(-2)?.now ?? e.from)) e.steps.pop(); }
+        if (last.end === last.start) { this.last = null; if (now === (e.steps.at(-2)?.now ?? e.from)) e.steps.pop(); else if (step.over) step.took = step.over; }
         return;
       }
       const whole = !last.typed && !typed && start <= last.start && last.start <= end && step.took ? takeOut(step.took, took.start, took.end) : null;
       if (whole) { step.now = now; step.took = whole; last.start = last.end = start; return; }
     }
-    e.steps.push({ now, took: typed ? null : took });
+    e.steps.push({ now, took: typed ? null : took, ...(typed && end > start ? { over: took } : {}) });
     this.last = { src, typed: !!typed, start, end: start + typed.length };
   }
 

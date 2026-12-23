@@ -63,6 +63,8 @@ describe('several edits in one save', () => {
     both('a@cite{r-1}\na@{c-1}^{@cite{r-2}} was\n@{c-2}See @cite{r-1} and ', [cut('a'), last(' ')], '@cite{r-1}\na@{c-1}^{@cite{r-2}} was\n@{c-2}See @cite{r-1} and'));
   it('a letter typed and deleted again with what follows it leaves the space after a mention', () =>
     both(', @{c-1} ', [put('Q', ''), cut('Q, ')], '@{c-1} '));
+  it('a space typed over and taken back is that space deleted, not the same one past a mention', () =>
+    both(' @{c-1} @{c-2}', [(t) => [t.lastIndexOf(' '), t.lastIndexOf(' ') + 1, 'x'], cut('x')], ' @{c-1}@{c-2}'));
   it('text typed after a citation goes after it when a mention before was deleted with its words', () =>
     both('x@{c-1}y / z@cite{r-1}w', [cut('y / z'), put('Q', '[1]')], 'x@{c-1}@cite{r-1}Qw'));
 });

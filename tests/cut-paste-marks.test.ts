@@ -379,6 +379,28 @@ describe('marks of text moved more than once, or partly put in, with Track Chang
     expect(inCell(f.t).slice(0, 2)).toEqual([`Aaaa${on('A')}`, `Bbbb${on('B')}`]);
     expect(inCell(decideEverywhere(f.t, false))).toEqual([`Aaaa${on('A')}`, `Bbbb${on('B')}`, 'Tail[||]']);
   }, 60000);
+  it('stay on moved text when text typed before it is deleted again', async () => {
+    const { f, take, paste } = await open(['Alpha', 'Beta', 'End'], [marked('A'), marked('B'), bare], { track: true });
+    take('cut', 0, 6);
+    await paste(8);
+    const at = rt.plainText(f.t.runs).indexOf('Alpha', 6);
+    f.ed.replace(at, at, [{ text: 'Q' }]);
+    f.ed.replace(at, at + 1, []);
+    expect(each(decideEverywhere(f.t, true))).toEqual([['A', 'B'], ['A', 'B'], ['A', 'B']]);
+  }, 60000);
+  it('of a copy\'s second paragraph stay when its first is rejected, or deleted with the start of the second', async () => {
+    const { f, take, paste } = await open(['Alpha', 'Beta', 'End'], [marked('A'), marked('B'), bare], { track: true });
+    take('copy', 0, 11);
+    await paste(11);
+    expect(shown(decide(f.t, false, 11, 17))[2]).toBe('Beta[|B|B]');
+    f.ed.replace(11, 19, []);
+    expect(shown(f.t)[2]).toBe('ta[|A+B|A+B]');
+    expect(shown(decideEverywhere(f.t, false))).toEqual([`Alpha${on('A')}`, `Beta${on('B')}`, 'End[||]']);
+  }, 60000);
+  it('of an empty last paragraph are as they were when two moves of its line break are rejected', async () => {
+    const { was, no } = await edit(['cde', ''], [marked('1'), marked('2')], [['cut', 3, 4, 4], ['cut', 2, 5, 3]]);
+    expect(shown(no)).toEqual(was);
+  }, 60000);
   it('of a copy stay when only text typed inside it is rejected, or part of it is deleted', async () => {
     const { f, take, paste } = await open(['Alpha one', 'Beta two', 'End'], [marked('A'), marked('B'), bare], { track: true });
     take('copy', 0, 19);

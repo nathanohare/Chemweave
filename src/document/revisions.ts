@@ -164,13 +164,15 @@ function cutInserted<T extends Revisable>(t: T, start: number, end: number): T {
   if (!paras[a] || !marksIn(paras[a]).length) return out;
   const elsewhere = marksOf(paras.filter((_p, i) => i !== a)), own = marksOf([t.paras?.[a]]), gave = new Set<string | object>();
   const from = text.lastIndexOf('\n', start - 1) + 1;
-  if (start > from && !rt.sliceRuns(t.runs, from, start).some((r) => parseRev(r.rev)?.kind === 'ins')) {
+  const nl = text.indexOf('\n', end), put = (x: number, y: number): boolean => rt.sliceRuns(t.runs, x, y).some((r) => parseRev(r.rev)?.kind === 'ins');
+  // (not when only text typed before the moved text goes)
+  if (start > from && !put(from, start) && (text.slice(start, end).includes('\n') || !put(end, nl < 0 ? text.length : nl))) {
     const heads = ownHeads(out.runs);
     paras.forEach((p, i) => { if (i !== a && heads[i] === 'del') for (const x of marksIn(p)) gave.add(x); });
   }
   const starts = text[end - 1] !== '\n';
-  // (what is left on both sides is part of the copy: its entries stay)
-  const inCopy = start > from && paraHeads(out.runs)[a] === 'ins' && rt.sliceRuns(t.runs, end, end + 1).some((r) => parseRev(r.rev)?.kind === 'ins');
+  // (what is left after it is part of the copy, and so is what is before it: its entries stay)
+  const inCopy = put(end, end + 1) && (start === from || paraHeads(out.runs)[a] === 'ins');
   const goes = marksIn(paras[a]).filter((x) => gave.has(x) || (starts && (typeof x === 'string' ? elsewhere.names.has(x) && !own.names.has(x) : (elsewhere.entries.has(x) || (!inCopy && copiedEntries.has(x))) && !own.entries.has(x))));
   return goes.length ? { ...out, paras: paras.map((p, i) => (i === a ? withoutMarks(p, heldOf(goes)) : p)) } : out;
 }
@@ -224,8 +226,9 @@ export function ownHeads(runs: TextRun[]): ('ins' | 'del' | null)[] {
       if (k < all.length - 1) { heads.push('ins'); found = false; }
     });
   }
-  // (the last paragraph, empty: there is no break to tell)
-  if (!found && (!runs.length || rt.plainText(runs).endsWith('\n'))) heads[heads.length - 1] = null;
+  // (the last paragraph, empty: it has no break of its own, and goes with the one before it)
+  const end = runs.filter((r) => r.text).at(-1);
+  if (!found && (!end || end.text.endsWith('\n'))) heads[heads.length - 1] = end && parseRev(end.rev)?.kind === 'del' ? 'del' : null;
   return heads;
 }
 
@@ -414,13 +417,19 @@ function joinCutParas(paras: ParaStyle[], text: string, gone: Cut[], heads: Retu
     // (but not from a copy it is in the middle of, which is still there)
     const within = !all && heads[a] === 'ins' && x > 0 && text[x - 1] !== '\n';
     const bare = (p: ParaStyle | null): ParaStyle | null => (put && p && !within ? withoutCopied(p) : p);
-    const base = bare(ps[a])!, last = bare(ps[b] && withoutMarks(ps[b], later));
+    const base = bare(ps[a])!, after = ps[b] && withoutMarks(ps[b], later);
+    // (a paragraph after it, whose own start stays, keeps its entries)
+    const last = text[y - 1] === '\n' ? after : bare(after);
     const whole = last && (x === 0 || text[x - 1] === '\n') && text[y - 1] === '\n';
     const marked = whole && (put || b - a === y - x) ? ps.slice(a, b).map(bare).flatMap((p) => (p && (p.marks || p.xe || p.ta) ? [withoutMarks(p, stay())] : [])) : [];
     ps[a] = whole ? withMarksOf(paraAfterDeleted(base, last), ...marked) : withMarksOf(base, last);
     for (let q = a + 1; q <= b; q++) ps[q] = null;
   }
-  if (all) { marksOnOne(ps, paras, all); return ps.filter((p): p is ParaStyle => p !== null); }
+  if (all) {
+    marksOnOne(ps, paras, all);
+    // (with everything rejected no copy is left)
+    return ps.flatMap((p) => (p ? [all.accept ? p : withoutCopied(p)] : []));
+  }
   // text put in after other text gave that paragraph its first one's marks (editParas), and what is left of the paragraphs
   // a cut goes partway into has the marks of both: they stay there only when they are nowhere else, as they are where a
   // tracked cut that is rejected too left them, or where the text cut was pasted

@@ -17,7 +17,7 @@ import { COMPOUND, objectRun, type DocObject, type DocText } from '../src/docume
 import { bookmarkInner } from '../src/document/bookmarks';
 import { protection } from '../src/document/protect';
 import { goneInView, revText, setReviewAuthor } from '../src/document/revisions';
-import { nextLetter, numberKey, type SiView } from '../src/si/manuscript';
+import { manuscriptIds, nextLetter, numberKey, type SiView } from '../src/si/manuscript';
 import type { DocSiUI } from '../src/ui/doc-si';
 import type { TextRun } from '../src/model';
 import { readDocx } from '../src/io/docx-read';
@@ -56,6 +56,26 @@ describe('a compound number with a tracked prime', () => {
   it('takes no footnote letter or word in another look for its own', () => {
     expect(numberKey(number([{ text: 'b', bold: true }, { text: 'a', sup: true }]), 1)).toEqual({ key: 'c-b', id: '1b' });
     expect(numberKey(number([{ text: 'b', bold: true }, { text: 'c', italic: true }]), 1)).toEqual({ key: 'c-b', id: '1b' });
+  });
+  it('is read the same by Check Against SI in the Original view', () => {
+    const t = number([{ text: 'a', bold: true, rev: del }, { text: 'b', bold: true, rev: ins }, { text: ' was' }], { a: 'c-a', b: 'c-b' });
+    const view = { targets: [{ key: 'c-a', kind: 'compound', label: '1a', caption: '' }, { key: 'c-b', kind: 'compound', label: '1b', caption: '' }], pages: new Map() } as unknown as SiView;
+    const ids = (mode: 'original' | 'none') => [...manuscriptIds(t, view, (r) => goneInView(r, { mode })).entries()].flatMap(([k, v]) => [k, ...v]);
+    expect(ids('original')).toEqual(['c-a', '1a']);
+    expect(ids('none')).toEqual(['c-b', '1b']);
+  });
+  it('is without a raised footnote letter right after it, and with every prime', () => {
+    expect(numberKey(number([{ text: 'a', sup: true }, { text: ' was' }], { a: 'c-a', '': 'c-1' }), 1)).toEqual({ key: 'c-1', id: '1' });
+    expect(numberKey(number([{ text: 'b', bold: true }, { text: '′', rev: ins }, { text: '′', rev: ins }, { text: ' was' }], { 'b′′': 'c-two' }), 1)).toEqual({ key: 'c-two', id: '1b′′' });
+  });
+  it('that is deleted itself is read without a letter put in after that', () => {
+    const t = number([{ text: 'a', rev: del }, { text: 'b', rev: ins }], { a: 'c-a' });
+    t.runs = t.runs.map((r) => (r.obj ? { ...r, rev: del } : r));
+    expect(numberKey(t, 1)).toEqual({ key: 'c-a', id: '1a' });
+  });
+  it('is found in a table cell too', () => {
+    const t = number([{ text: 'b' }]);
+    expect(numberKey({ ...t, runs: [objectRun(5, {})], objects: { ...t.objects, 5: { kind: 'table', table: { cols: [100], head: 0, rows: [[{ runs: t.runs }]] } } as never } }, 1)).toEqual({ key: 'c-b', id: '1b' });
   });
   it('a letter only in deleted text is still used', () => {
     const view = { targets: [], pages: new Map() } as unknown as SiView;

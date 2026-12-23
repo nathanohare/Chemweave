@@ -739,7 +739,7 @@ export class SiPreview {
     this.pendingEdit = { start, end, typed };
     if (k.kind === 'field' && !isCustomSrc(k.src)) {
       // (the field's text before is the one the last edit left, but for the place of what is taken out)
-      const known = typed ? this.edits.now(k.src) : undefined;
+      const known = typed && start === end ? this.edits.now(k.src) : undefined;
       if (known !== undefined) this.pendingFrom = { marked: known, took: { start: 0, end: 0 } };
       else { const { marked, at } = printedOf(before, this.spans, k.src); this.pendingFrom = { marked, took: { start: at(start), end: at(end) } }; }
     }

@@ -103,20 +103,25 @@ const PUT_IN: TextRun = { text: ' ', rev: revText({ kind: 'ins', author: '', dat
 
 /**
  * The letters typed after the compound number field run `i` is, over as many runs as they are in: a prime put in
- * after 1b with Track Changes is a run of its own. A deleted letter isn't one of a number that stays (`all`: it is, in a view that shows the text as it was). Text in
- * another look (a table's footnote letter after 2a, a word in italics) is no part of them, but for a prime.
+ * after 1b with Track Changes is a run of its own. A deleted letter isn't one of a number that stays (`original`: it is,
+ * in the view that shows the text as it was), nor one put in of a number that is deleted. Text raised or lowered beside the
+ * number (a table's footnote letter after 2 or 2a), or in another look than the first letter (a word in italics), is no
+ * part of them, but for primes.
  */
-function lettersAfter(runs: readonly TextRun[], i: number, all = false): string {
-  const live = !all && !deleted(runs[i]);
-  let text = '', first: TextRun | null = null;
+function lettersAfter(runs: readonly TextRun[], i: number, original = false): string {
+  const kind = original ? null : deleted(runs[i]) ? 'ins' : 'del';
+  let text = '', first = runs[i], apart = false;
   // (two letters, two primes and what follows them say it all)
   for (let k = i + 1; k < runs.length && text.length < 5; k++) {
     const r = runs[k];
     if (r.obj !== undefined) break;
-    if (!r.text || (live && deleted(r))) continue;
-    first ??= r;
-    if (!!r.sup !== !!first.sup || !!r.sub !== !!first.sub || !!r.bold !== !!first.bold || !!r.italic !== !!first.italic) { text += /^[′″]*/.exec(r.text)![0]; break; }
-    text += r.text;
+    if (!r.text || (kind && r.rev && parseRev(r.rev)?.kind === kind)) continue;
+    // (the letters may be bold or not beside the number, but as the first of them is)
+    if (first === runs[i]) first = { ...r, sup: first.sup, sub: first.sub };
+    apart ||= !!r.sup !== !!first.sup || !!r.sub !== !!first.sub || !!r.bold !== !!first.bold || !!r.italic !== !!first.italic;
+    const more = apart ? /^[′″]*/.exec(r.text)![0] : r.text;
+    text += more;
+    if (more.length < r.text.length) break;
   }
   return LETTERS.exec(text)?.[0] ?? '';
 }
@@ -138,7 +143,7 @@ function idIndex(view: SiView): Map<string, SiTarget> {
 }
 
 /** What reading mentions needs: the objects, what the numbers show, and the SI's compounds. */
-interface Ctx { objects: Record<number, DocObject>; shown: Map<number, string>; ids: Map<string, SiTarget>; keys: Set<string>; /** The document as the markup view shows it. */ t: DocText }
+interface Ctx { objects: Record<number, DocObject>; shown: Map<number, string>; ids: Map<string, SiTarget>; keys: Set<string>; /** The document as the markup view shows it. */ t: DocText; /** The Original view: with what was deleted, without what was put in. */ original: boolean }
 
 /** What the markup view shown leaves out (deleted text in No Markup): not read here, so the numbers and compounds are the page's. */
 type Gone = ((r: TextRun) => boolean) | undefined;
@@ -146,11 +151,14 @@ type Gone = ((r: TextRun) => boolean) | undefined;
 /** (kept per document and SI as they are now: the panel asks several things of the same pair after each change) */
 const ctxCache = new WeakMap<DocText, { view: SiView; gone: Gone; ctx: Ctx }>();
 
+/** Whether a markup view shows the text as it was before the changes. */
+const isOriginal = (gone: Gone): boolean => !!gone?.(PUT_IN);
+
 function ctxOf(whole: DocText, view: SiView, gone?: Gone): Ctx {
   const had = ctxCache.get(whole);
   if (had && had.view === view && had.gone === gone) return had.ctx;
   const t = gone ? withoutGone(whole, gone) : whole;
-  const ctx: Ctx = { t, objects: t.objects, shown: fieldTexts(whole, undefined, undefined, gone), ids: idIndex(view), keys: new Set(view.targets.filter((x) => x.kind === 'compound').map((x) => x.key)) };
+  const ctx: Ctx = { t, objects: t.objects, shown: fieldTexts(whole, undefined, undefined, gone), ids: idIndex(view), keys: new Set(view.targets.filter((x) => x.kind === 'compound').map((x) => x.key)), original: isOriginal(gone) };
   ctxCache.set(whole, { view, gone, ctx });
   return ctx;
 }
@@ -228,7 +236,7 @@ function mentionsIn(runs: readonly TextRun[], c: Ctx, scope: TypedScope = {}): M
   runs.forEach((r, i) => {
     const seq = numberSeq(r, c.objects);
     if (seq !== null) {
-      const letters = lettersAfter(runs, i);
+      const letters = lettersAfter(runs, i, c.original);
       const id = (c.shown.get(r.obj!) ?? '') + letters;
       const o = c.objects[seq];
       const linked = o?.kind === 'seq' ? o.si?.[letters] : undefined;
@@ -824,13 +832,15 @@ export function siDataOf(p: SiProject): Map<string, SiData> {
 
 /** The SI compound a compound number in the text is (by the letters typed after it), with the ID it shows; null when it isn't linked. */
 export function numberKey(t: DocText, obj: number, gone?: Gone): { key: string; id: string } | null {
-  const runs = gone ? t.runs.filter((r) => !gone(r)) : t.runs;
+  // (in a table's cell, a note or a text box too)
+  const holds = (x: TextRun[]): boolean => x.some((r) => r.obj === obj);
+  const all = holds(t.runs) ? t.runs : allRuns(t).find(holds) ?? Object.values(t.objects).flatMap((o) => (o.kind === 'textbox' ? [o.runs] : [])).find(holds) ?? [];
+  const runs = gone ? all.filter((r) => !gone(r)) : all;
   const i = runs.findIndex((r) => r.obj === obj);
   if (i < 0) return null;
   const seq = numberSeq(runs[i], t.objects);
   if (seq === null) return null;
-  // (the Original view: without what was put in, and with what was deleted)
-  const letters = lettersAfter(runs, i, !!gone?.(PUT_IN));
+  const letters = lettersAfter(runs, i, isOriginal(gone));
   const o = t.objects[seq];
   const key = o?.kind === 'seq' ? o.si?.[letters] : undefined;
   return key ? { key, id: (fieldTexts(t, undefined, undefined, gone).get(obj) ?? '') + letters } : null;
