@@ -417,6 +417,27 @@ describe('Copy and Cut of a whole structure', () => {
     expect(ed.copyTargets({ ...NONE(), atoms: new Set(ids.slice(0, 2)) }).shapes.size).toBe(0);
   });
 
+  it('a ring copied without a bond Shift+clicked out of it leaves its label, flag and charge sign', () => {
+    const { doc, ed, ids, flag } = flagged();
+    const sign = doc.edit('Charge', () => {
+      doc.addBond(ids[2], ids[0], 1);
+      return doc.addShape({ kind: 'symbol', symbol: 'CircleMinus', x1: 96, y1: 86, x2: 104, y2: 94, pin: makePin(doc, 'atom', [ids[0]], { x: 100, y: 90 })! } as never).id;
+    });
+    const out = [...doc.bonds.values()].at(-1)!.id;
+    const ring = { ...NONE(), atoms: new Set(ids), bonds: new Set(doc.bonds.keys()) };
+    ed.selectWithNotes(ring, null);
+    const whole = ed.copyTargets(ed.copySelection());
+    expect([...whole.shapes].sort()).toEqual([flag, sign].sort());
+    expect(whole.captions.size).toBe(1);
+    ring.bonds.delete(out);
+    ed.selectWithNotes(ring, { own: new Set(), out: new Set([out]) });
+    const open = ed.copyTargets(ed.copySelection());
+    expect(open.atoms.size).toBe(3);
+    expect(open.bonds.has(out)).toBe(false);
+    expect(open.captions.size).toBe(0);
+    expect(open.shapes.size).toBe(0);
+  });
+
   it('Cut leaves the flag of a structure that keeps some of its atoms', () => {
     const { ed, ids } = flagged();
     ed.sel = { ...NONE(), atoms: new Set(ids.slice(0, 2)) };

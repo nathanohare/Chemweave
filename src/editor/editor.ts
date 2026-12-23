@@ -137,6 +137,7 @@ import { putTorsion, refitTorsion, torsionFrameOf, type TorsionData } from '../d
 import {
   applyDiagramStructures, diagramContents, diagramFrameOf, heldLane, heldLines, putDiagram, refitDiagramStructures, refitDiagrams, ungroupDiagram, type DiagramData,
 } from '../design/diagrams';
+import { isChiralFlag } from '../chem/chiral-flag';
 import { attachWhereItIs, placeAttached, refitAttached, withTiedText } from './attached';
 import { fullLook, lookCaption, USUAL } from './tied-look';
 import { shownFragments, isHidden } from '../live/visible';
@@ -2235,7 +2236,8 @@ export class Editor {
           // a label or caption, as Cut takes it)
           // (a bond Shift+clicked out of the selection is left behind, as Copy leaves it)
           const ids = copiedIds(doc, this.withCellStructures(this.copySelection())), pinned = pinnedTo(doc, ids.atoms);
-          for (const id of pinned.shapes) ids.shapes.add(id);
+          // (a chiral flag only with its whole structure: withTiedText)
+          for (const id of pinned.shapes) if (!isChiralFlag(doc.shapes.get(id)!)) ids.shapes.add(id);
           for (const id of pinned.arrows) ids.arrows.add(id);
           const part = copiedDrawing(this.doc, withTiedText(doc, ids));
           const pb = part.bounds();

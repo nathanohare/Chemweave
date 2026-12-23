@@ -1039,23 +1039,26 @@ export function fillAttachments(doc: Doc, m: Measure = POINTS, hints?: ReadonlyM
  * them with their structure (refitAttached, followPins), so Copy and Cut copy them too, and Paste
  * brings them back with the structure. Text or a flag tied to a structure that keeps some of its
  * atoms stays, as Delete leaves it: also the atoms `kept`, which Delete keeps though they are
- * selected (a bond Shift+clicked out of the selection).
+ * selected (a bond Shift+clicked out of the selection), and the ends of the bonds a copy leaves out
+ * (the editor's Selection.leftOut): a ring copied open is not the compound its label names.
  */
-export function withTiedText(doc: Doc, sel: Selection, kept?: ReadonlySet<number>): Selection {
+export function withTiedText(doc: Doc, sel: Selection & { leftOut?: ReadonlySet<number> }, kept: ReadonlySet<number> = new Set()): Selection {
   if (!sel.atoms.size) return sel;
+  const cut = new Set(kept);
+  for (const id of sel.leftOut ?? []) { const b = doc.bonds.get(id); if (b) cut.add(b.a1).add(b.a2); }
   let out: Selection | null = null;
   // (with whatever else the selection says, the bonds a copy leaves out: the editor's Selection.leftOut)
   const taking = (): Selection => (out ??= { ...sel, captions: new Set(sel.captions), shapes: new Set(sel.shapes) });
   for (const c of doc.captions.values()) {
     if (!c.attach || sel.captions.has(c.id)) continue;
     const atoms = attachedAtoms(doc, c.attach);
-    if (!atoms.size || ![...atoms].every((id) => sel.atoms.has(id) && !kept?.has(id))) continue;
+    if (!atoms.size || ![...atoms].every((id) => sel.atoms.has(id) && !cut.has(id))) continue;
     taking().captions.add(c.id);
   }
   for (const s of doc.shapes.values()) {
     const at = s.pin?.on === 'atom' ? s.pin.ref[0] : undefined;
     if (at === undefined || sel.shapes.has(s.id) || !sel.atoms.has(at) || !(isChiralFlag(s) || s.kind === 'symbol') || !doc.atoms.has(at)) continue;
-    if ([...doc.fragmentOf(at)].every((id) => sel.atoms.has(id) && !kept?.has(id))) taking().shapes.add(s.id);
+    if ([...doc.fragmentOf(at)].every((id) => sel.atoms.has(id) && !cut.has(id))) taking().shapes.add(s.id);
   }
   return out ?? sel;
 }
