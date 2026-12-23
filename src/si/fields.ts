@@ -87,7 +87,7 @@ export const HRMS_LINE_FORMATS = {
   'ion-first': 'm/z: [M+Na]⁺ calcd for C₈H₁₀NaO 145.0624; found 145.0625.',
   'formula-first': 'm/z: calcd for C₈H₁₀NaO [M+Na]⁺ 145.0624; found 145.0625.',
   'ion-last': 'm/z: calcd for C₈H₁₀NaO 145.0624 [M+Na]⁺; found 145.0625.',
-  'with-error': 'm/z: [M+Na]⁺ calcd for C₈H₁₀NaO 145.0624; found 145.0625 (+0.8 ppm).',
+  'with-error': 'm/z: [M+Na]⁺ calcd for C₈H₁₀NaO 145.0624; found 145.0625 (+0.7 ppm).',
 } as const;
 export type HrmsLineFormat = keyof typeof HRMS_LINE_FORMATS;
 /** The project's HRMS line ("ion-first" unless it says otherwise). */

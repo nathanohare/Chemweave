@@ -424,6 +424,9 @@ const LEFT_OUT_NAMES: Partial<Record<DocObject['kind'], string>> = {
 };
 const BOX_NAMES: Record<OwnBox | 'cell', string> = { hf: 'a header or footer', note: 'a note', textbox: 'a text box', cell: 'a table cell' };
 
+/** What the paragraphs' styles show their text in, for a paste elsewhere that keeps the source's formatting. */
+const looksOf = (t: DocText, paras: ParaStyle[] | undefined): rt.RunStyle[] => (paras?.length ? paras : [{}]).map((p) => runStyleOf(styleOf(t, p)));
+
 /**
  * The target of a reference pasted with `ids` (its id in the copy → here): its pasted caption, or
  * the caption it pointed to here when that was not copied. A compound number pasted as another
@@ -2814,7 +2817,7 @@ export class DocumentMode {
       const flat = { runs: shown.runs.map(asText), paras: shown.paras };
       const plain = richToPlain(flat);
       e.clipboardData.setData('text/plain', plain);
-      const html = markLeftOut(richToHtml(flat, { defaultSize: 11, ownParas: sel.paras }), leftOutOf(f.t.objects, sel.runs));
+      const html = markLeftOut(richToHtml(flat, { defaultSize: 11, ownParas: sel.paras, looks: looksOf(f.t, sel.paras) }), leftOutOf(f.t.objects, sel.runs));
       // a logo, page number, equation or citation in it: this window's own copy too, so Paste here
       // puts it back (a cut header keeps its picture); as the markup view shows it, as the text is
       if (texts) {
@@ -2891,7 +2894,7 @@ export class DocumentMode {
     e.clipboardData.setData('text/plain', plain);
     // tables among the text go to Word as tables
     const htmlRuns = visible.map((r, i) => (tableOf(r.obj) ? r : plainRuns[i]));
-    const copied = table ? tableHtml(table, { document: true }) : richToHtml({ runs: htmlRuns, paras: visParas }, { defaultSize: 11, ownParas, objectHtml: (r) => { const t = tableOf(r.obj); return t ? tableHtml(t, { document: true }) : null; } });
+    const copied = table ? tableHtml(table, { document: true }) : richToHtml({ runs: htmlRuns, paras: visParas }, { defaultSize: 11, ownParas, looks: looksOf(f.t, ownParas), objectHtml: (r) => { const t = tableOf(r.obj); return t ? tableHtml(t, { document: true }) : null; } });
     this.keepOwnCopy(f, sel, plain, e.clipboardData);
     // (with a count of the structures, equations and pictures it can't bring, for a paste on a slide or a canvas to say)
     this.stampCopy(e.clipboardData, lone && !table ? copied : markLeftOut(copied, leftOutOf(f.t.objects, visible)));

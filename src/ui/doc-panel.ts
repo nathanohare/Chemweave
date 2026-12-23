@@ -252,7 +252,7 @@ export class DocPanel {
     this.row(s, '… from', this.select('fig-xfrom', [['margin', 'Margin'], ['page', 'Page']], (v) => this.refrom('x', v)));
     this.row(s, 'Down (in)', this.input('fig-y', (v) => { const n = fieldLength(v, lengthUnit()); if (n !== null) move('y', n); }), 'From the top of its paragraph (it moves with that text), of the margin, or of the page');
     this.row(s, '… from', this.select('fig-yfrom', [['para', 'Paragraph'], ['margin', 'Margin'], ['page', 'Page']], (v) => this.refrom('y', v)));
-    this.row(s, 'Text gap (pt)', this.input('fig-gap', (v) => { const n = fieldLength(v, 'pt'); if (n !== null) fl({ gap: Math.max(0, n), gapTop: undefined, gapBottom: undefined, gapRight: undefined }); }), `Room kept between it and the text around it (Word's is ${FLOAT_GAP} pt, 0.13 in)`);
+    this.row(s, 'Text gap (pt)', this.input('fig-gap', (v) => { const n = fieldLength(v, 'pt'); if (n !== null) fl({ gap: Math.max(0, n), gapTop: undefined, gapBottom: undefined, gapRight: undefined }); }), `Room kept between it and the text around it (Word's is ${FLOAT_GAP} pt)`);
     const look = (patch: Partial<FigureLook>) => { const id = this.host.picked(); if (id !== null) this.host.setLook(id, patch); };
     this.row(s, 'Frame (pt)', this.input('fig-frame', (v) => {
       const n = v.trim() === '' || /^none$/i.test(v.trim()) ? 0 : parseLength(v, 'pt');
@@ -538,8 +538,9 @@ export class DocPanel {
         const n = parseLength(v, lengthUnit());
         const paper = key === 'w' || key === 'h';
         if (n === null || n < 0) return;
-        if (paper && (n < MIN_PAPER || n > MAX_PAPER)) refuse(`A page can be ${inchesText(0.1)} to ${inchesText(22)} wide and high.`);
-        else page({ [key]: n });
+        if (paper && (n < MIN_PAPER - 0.2 || n > MAX_PAPER + 0.01)) refuse(`A page can be ${inchesText(0.1)} to ${inchesText(22)} wide and high.`);
+        // (the smallest and largest as the message rounds them)
+        else page({ [key]: paper ? Math.min(MAX_PAPER, Math.max(MIN_PAPER, n)) : n });
       }), title);
     len('w', 'Width (in)');
     len('h', 'Height (in)');

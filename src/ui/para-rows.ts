@@ -14,9 +14,10 @@ import { lengthUnit, unitLabel } from './length-unit';
  * A bare number is in `unit`. Null when it isn't a length.
  */
 export function parseLength(text: string, unit: 'in' | 'pt' | 'cm'): number | null {
-  const m = /^\s*(-?(?:\d+\.?\d*|\.\d+))\s*(in|inch|inches|"|”|cm|mm|pt|points?)?\s*$/i.exec(text);
+  const m = /^\s*(-?(?:\d+[.,]?\d*|[.,]\d+))\s*(in|inch|inches|"|”|cm|mm|pt|points?)?\s*$/i.exec(text);
   if (!m) return null;
-  const v = Number(m[1]);
+  // (a decimal comma too, "2,5 cm")
+  const v = Number(m[1].replace(',', '.'));
   if (!Number.isFinite(v)) return null;
   const u = (m[2] ?? unit).toLowerCase();
   if (u === 'cm') return v * CM;

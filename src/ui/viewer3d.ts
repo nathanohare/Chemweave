@@ -124,7 +124,12 @@ export class Viewer3d {
     this.box = new FloatBox('3-D Model', () => {}, () => { this.setSpin(false); this.abandon(); this.closeMenu?.(); });
     this.box.el.classList.add('viewer3d');
     // (the energy unit changed in Settings ▸ Analysis)
-    onAnalysisPrefs(() => { if (this.model) { this.fillList(); this.pick(this.conf); } });
+    let unit = conformerEnergyUnit();
+    onAnalysisPrefs(() => {
+      if (unit === conformerEnergyUnit()) return;
+      unit = conformerEnergyUnit();
+      if (this.model) { this.fillList(); this.pick(this.conf); }
+    });
     this.box.el.querySelector<HTMLElement>('.fb-pin')!.hidden = true;
     const b = this.box.body;
     this.canvas = document.createElement('canvas');

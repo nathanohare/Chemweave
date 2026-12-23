@@ -63,7 +63,7 @@ export const inchesShown = (inches: number): string => String(Math.round(inches 
  */
 export function inchesRead(text: string, was: number): number | null {
   if (text.trim() === inchesShown(was)) return was;
-  const v = text.trim() === '' ? NaN : Number(text);
+  const v = text.trim() === '' ? NaN : Number(text.trim().replace(',', '.'));
   // (to a millionth of an inch: 5.08 cm is 2, not 2.0000000000000004)
   return Number.isFinite(v) ? Math.round((v / PER_INCH[unit]) * 1e6) / 1e6 : null;
 }
@@ -73,11 +73,11 @@ export const cmShown = (cm: number): string => inchesShown(cm / 2.54);
 export function cmRead(text: string, was: number): number | null {
   if (text.trim() === cmShown(was)) return was;
   const inches = inchesRead(text, NaN);
-  return inches === null ? null : Math.round(inches * 2.54 * 1e4) / 1e4;
+  return inches === null || !Number.isFinite(inches) ? null : Math.round(inches * 2.54 * 1e4) / 1e4;
 }
 
 /** A length kept in inches moved to the nearest step a drag stops at: 0.05 in, or 0.1 cm. */
-export const inchesStep = (inches: number): number => (unit === 'in' ? Math.round(inches * 20) / 20 : Math.round(inches * 25.4) / 25.4);
+export const inchesStep = (inches: number): number => (unit === 'in' ? Math.round(inches * 20) / 20 : Math.round((Math.round(inches * 25.4) / 25.4) * 1e6) / 1e6);
 
 /** A length kept in inches with its unit, as in a sentence: "0.25 in", "0.64 cm". */
 export const inchesText = (inches: number): string => `${inchesShown(inches)} ${unit}`;

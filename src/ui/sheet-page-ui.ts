@@ -5,7 +5,7 @@
 import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import { ask, Field } from './ask';
-import { inchesRead, inchesShown, lengthUnit } from './length-unit';
+import { inchesRead, inchesShown, inchesText, lengthUnit } from './length-unit';
 import type { Sheet } from '../sheet/workbook';
 import { Range, MAX_ROWS, MAX_COLS, colName, rangeName } from '../sheet/refs';
 import {
@@ -58,7 +58,7 @@ export class SheetPage {
     popupMenu(x, y, [
       ...(Object.keys(MARGIN_PRESETS) as (keyof typeof MARGIN_PRESETS)[]).map((k) => {
         const p = MARGIN_PRESETS[k];
-        return [`${same(p.m) ? '✓ ' : ''}${p.name}: ${p.m.left}″ sides, ${p.m.top}″ top and bottom`, () => this.set('Margins', { margins: k === 'normal' ? undefined : p.m })] as [string, () => void];
+        return [`${same(p.m) ? '✓ ' : ''}${p.name}: ${inchesText(p.m.left)} sides, ${inchesText(p.m.top)} top and bottom`, () => this.set('Margins', { margins: k === 'normal' ? undefined : p.m })] as [string, () => void];
       }),
       null,
       ['Custom Margins…', () => void this.pageSetupWindow('margins')],

@@ -17,6 +17,7 @@ import { MemoryFolder } from '../src/si/folder';
 import { SiProject } from '../src/si/project';
 import { parseHrms } from '../src/si/si-import';
 import { htmlToRich, richToHtml } from '../src/text/html';
+import { parseLength } from '../src/ui/para-rows';
 import { pasteChoices } from '../src/ui/paste-options';
 import { SheetView, type SheetViewHost } from '../src/ui/sheet-view';
 
@@ -63,6 +64,12 @@ describe('Units', () => {
     u.setLengthUnit('in');
     expect(label.textContent).toBe('Left indent (in)');
     expect(button.title).toBe('Narrow: 0.75 in top and bottom, in inches (or type cm, mm or pt)');
+  });
+});
+
+describe('Lengths typed', () => {
+  it('may have a decimal comma', () => {
+    expect([parseLength('2,54 cm', 'in'), parseLength('1,5', 'in'), parseLength(',5 in', 'cm'), parseLength('1,2,3', 'in')]).toEqual([72, 108, 36, null]);
   });
 });
 
@@ -168,6 +175,8 @@ describe('Keep Source Formatting', () => {
     for (const m of ['drawing', 'design'] as const) expect(pasteChoices(m).find((c) => c?.label === 'Keep Source Formatting')).toEqual({ label: 'Keep Source Formatting', cmd: 'paste-keep', enabled: true });
     expect(pasteChoices('slides', false)[1]).toEqual({ label: 'Keep Source Formatting', cmd: 'paste-keep', enabled: true });
     expect(pasteChoices('slides', true)[1]!.cmd).toBe('paste-slides-keep');
+    // (with slides copied, text copied since has its own)
+    expect(pasteChoices('slides', true).find((c) => c?.cmd === 'paste-keep')!.label).toBe('Paste Text (Keep Source Formatting)');
   });
 
   it('is run by the menu, and only it keeps the fonts and sizes', () => {
@@ -178,16 +187,25 @@ describe('Keep Source Formatting', () => {
   });
 
   it('keeps the font and size of text copied in Chemweave, also where the text named none', () => {
-    const copied = richToHtml({ runs: [{ text: 'Plain ' }, { text: 'big', size: 24, font: 'Georgia' }], paras: [{}] }, { defaultSize: 18, font: 'Calibri' });
+    const copied = richToHtml({ runs: [{ text: 'Plain ' }, { text: 'big', size: 24, font: 'Georgia' }], paras: [{}] }, { looks: [{ size: 18, font: 'Calibri' }] });
     expect(htmlToRich(copied, { keepFonts: true })!.runs).toEqual([{ text: 'Plain ', size: 18, font: 'Calibri' }, { text: 'big', size: 24, font: 'Georgia' }]);
     expect(htmlToRich(copied)!.runs[0]).toEqual({ text: 'Plain ' });
   });
 
-  it('leaves out a size and a font that aren’t ones', () => {
-    const copied = richToHtml({ runs: [{ text: 'Plain' }], paras: [{}] }).replace('&quot;size&quot;:10', '&quot;size&quot;:{}').replace('&quot;font&quot;:&quot;Arial&quot;', '&quot;font&quot;:[1]');
-    const runs = htmlToRich(copied, { keepFonts: true })?.runs ?? [];
-    expect(runs.map((r) => r.text)).toEqual(['Plain']);
-    expect(typeof runs[0].size === 'object' || typeof runs[0].font === 'object').toBe(false);
+  it('gives each paragraph of a document the look of its own style', () => {
+    const looks = [{ size: 16, font: 'Georgia', bold: true }, { size: 12, font: 'Times New Roman' }];
+    const copied = richToHtml({ runs: [{ text: 'Title\nText, ' }, { text: 'plain', italic: true }], paras: [{}, {}] }, { looks });
+    expect(htmlToRich(copied, { keepFonts: true })!.runs).toEqual([
+      { text: 'Title\n', ...looks[0] }, { text: 'Text, ', ...looks[1] }, { text: 'plain', ...looks[1], italic: true },
+    ]);
+    expect(htmlToRich(copied)!.runs.map((r) => r.text).join('')).toBe('Title\nText, plain');
+  });
+
+  it('leaves out sizes and fonts that aren’t ones, and brings a size into range', () => {
+    const bad = richToHtml({ runs: [{ text: 'Plain' }], paras: [{}] }, { looks: [{ size: {}, font: [1] } as never] });
+    const run = htmlToRich(bad, { keepFonts: true })!.runs[0];
+    expect([run.text, typeof run.size === 'object', typeof run.font === 'object']).toEqual(['Plain', false, false]);
+    expect(htmlToRich('<p style="font-size:99999pt">x</p>', { keepFonts: true })!.runs[0].size).toBe(4000);
   });
 });
 
@@ -214,7 +232,7 @@ describe('HRMS line', () => {
     [undefined, 'HRMS (ESI) m/z: [M+Na]⁺ calcd for C8H10NaO 145.0624; found 145.0625.'],
     ['formula-first', 'HRMS (ESI) m/z: calcd for C8H10NaO [M+Na]⁺ 145.0624; found 145.0625.'],
     ['ion-last', 'HRMS (ESI) m/z: calcd for C8H10NaO 145.0624 [M+Na]⁺; found 145.0625.'],
-    ['with-error', 'HRMS (ESI) m/z: [M+Na]⁺ calcd for C8H10NaO 145.0624; found 145.0625 (+0.8 ppm).'],
+    ['with-error', 'HRMS (ESI) m/z: [M+Na]⁺ calcd for C8H10NaO 145.0624; found 145.0625 (+0.7 ppm).'],
   ])('prints %s, which Import SI reads back', async (format, want) => {
     const got = await line(format ? { hrms_line_format: format } : {});
     expect(got.replace('[M+Na]+', '[M+Na]⁺')).toBe(want);

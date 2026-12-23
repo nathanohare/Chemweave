@@ -462,7 +462,7 @@ const RIBBON = `
         <button data-si-tbl="remove-picture" title="Remove the picture from the selected cell (the file remains in images/)">Remove Picture</button>
       </div>
       <div class="rb-col">
-        <label class="rb-field" title="The picture's printed width (empty: its own size, never wider than the text)">Custom width <input type="number" class="rb-num" data-si-field="width" min="0" step="0.1" /> <span data-length-unit></span></label>
+        <label class="rb-field" title="The picture's printed width (empty: its own size, never wider than the text)">Custom width <input type="number" class="rb-num" data-si-field="width" min="0" step="0.05" /> <span data-length-unit></span></label>
       </div>
     </div><div class="rb-label">Cell Picture</div></div>
   </div>
@@ -499,7 +499,7 @@ const RIBBON = `
     <div class="rb-group"><div class="rb-row">
       <button class="rb-big" data-si-fig="crop" data-ic="crop" title="Crop: cut the picture's sides (its file is not changed)"><span class="rb-icon"></span>Crop</button>
       <div class="rb-col">
-        <label class="rb-field" title="The figure's printed width (empty: its own size, never wider than the text)">Custom width <input type="number" class="rb-num" data-si-field="fig-width" min="0" step="0.1" /> <span data-length-unit></span></label>
+        <label class="rb-field" title="The figure's printed width (empty: its own size, never wider than the text)">Custom width <input type="number" class="rb-num" data-si-field="fig-width" min="0" step="0.05" /> <span data-length-unit></span></label>
       </div>
     </div><div class="rb-label">Size</div></div>
     <div class="rb-group"><div class="rb-row">

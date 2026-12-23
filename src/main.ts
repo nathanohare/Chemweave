@@ -17896,7 +17896,7 @@ async function officeExportPreferences(): Promise<void> {
       help: 'Shift+Enter moves the other way.' },
     { name: 'csvSep', label: 'CSV separator', value: sheetPrefs.csv, short: true, options: [
       { value: 'comma', label: 'Comma (,)' }, { value: 'semicolon', label: 'Semicolon (;)' }, { value: 'tab', label: 'Tab' }],
-      help: 'What separates the fields when a spreadsheet is saved as .csv. Excel opens semicolons in columns where the decimal sign is a comma. Opening a .csv file finds its separator by itself.' },
+      help: 'What separates the fields when a spreadsheet is saved as .csv. Excel splits a file at semicolons where the decimal sign is a comma; numbers are saved with a decimal point either way. When you open a .csv file, its separator is detected automatically.' },
 
     { name: 'hSi', label: 'SI Live Preview', type: 'heading', value: '', sec: 'si-preview',
       help: 'Controls how the compiled Supporting Information looks in the Live Preview pane beside an SI Project\'s pages.' },

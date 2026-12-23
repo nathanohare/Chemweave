@@ -2,6 +2,7 @@
 // page or slide. The chart is laid out at the box's size, so resizing it reflows the chart (its
 // text stays the same size) as in Word and PowerPoint, rather than stretching a picture.
 
+import { fitEnergyUnit } from '../energy-unit';
 import type { SeriesData } from '../sheet/chart';
 import { ChartBox, boxData, PX_PER_PT } from '../sheet/chart-box';
 import { drawChart, chartCanvas } from './chart-draw';
@@ -75,7 +76,8 @@ function chartPngOrNull(b: ChartBox, w: number, h: number, scale = 3): string | 
  */
 export function chartPictureNow(b: ChartBox, w: number, h: number, stored: string): string {
   // (boxes are never changed in place, so a picture drawn once at a size is kept: a painted page asks again at every repaint)
-  const key = `${Math.round(w * 100)}x${Math.round(h * 100)}`;
+  // (and by the unit its fits' energies are in, a setting)
+  const key = `${Math.round(w * 100)}x${Math.round(h * 100)} ${fitEnergyUnit()}`;
   let per = drawn.get(b);
   const hit = per?.get(key);
   if (hit) return hit;

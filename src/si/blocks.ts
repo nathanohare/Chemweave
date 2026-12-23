@@ -181,8 +181,8 @@ export function hrmsSentence(p: SiProject, c: SiCompound, facts: MolFacts | null
     else if (format === 'ion-last') runs = [...head, R('calcd for '), ...formula, R(` ${mz} `), ...chargeRuns(label)];
     else runs = [...runs, R(' calcd for '), ...formula, R(` ${mz}`)];
     if (found !== null) runs.push(R('; found '), R(found.toFixed(4), { src: at('found') }));
-    // (the error against the m/z printed, as the compound's card gives it)
-    if (found !== null && format === 'with-error') runs.push(R(` (${ppmText(ppmError(found, peak.mz))})`));
+    // (from the two masses as printed, so a reader who works it out gets the same)
+    if (found !== null && format === 'with-error') runs.push(R(` (${ppmText(ppmError(Number(found.toFixed(4)), Number(mz)))})`));
   } else if (found !== null) runs.push(R(' found '), R(found.toFixed(4), { src: at('found') }));
   else return [];
   return tag(endSentence(runs), compoundSrc(c.id, 'hrms'));

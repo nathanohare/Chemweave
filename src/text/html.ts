@@ -143,13 +143,14 @@ interface ParasHtmlOpts { justify?: Justify; defaultSize?: number | null; font?:
 export const hasOwnText = (html: string): boolean => html.includes(`${OWN_ATTR}=`);
 
 /** HTML for a styled text, for Word and other programs (and for pasting back here exactly). */
-export function richToHtml(text: ClipText, opts: { justify?: Justify; defaultSize?: number; font?: string; objectHtml?: (r: TextRun) => string | null; ownParas?: ParaStyle[] } = {}): string {
+export function richToHtml(text: ClipText, opts: { justify?: Justify; defaultSize?: number; font?: string; objectHtml?: (r: TextRun) => string | null; ownParas?: ParaStyle[]; looks?: rt.RunStyle[] } = {}): string {
   const html = parasHtml(text, opts);
   // (an object written as a block is not in our own copy, as before: the document pastes its objects from its own clipboard)
   const ownRuns = opts.objectHtml ? text.runs.map((r) => (r.obj !== undefined && opts.objectHtml!(r) !== null ? { ...r, obj: undefined, text: '' } : r)) : text.runs;
   // (`ownParas`: the paragraphs as Chemweave keeps them, when the numbers written for other programs differ)
-  // (`size` and `font`: what a run that names none is shown in, for a paste that keeps them)
-  const own = esc(JSON.stringify({ runs: ownRuns, paras: fitParas(opts.ownParas ?? text.paras, paraCount(rt.plainText(text.runs))), size: opts.defaultSize ?? 10, font: opts.font ?? 'Arial' }));
+  // (`looks`: what the runs of each paragraph, or of all, are shown in where they name nothing else, for a paste that keeps it)
+  const looks = opts.looks?.every((l) => JSON.stringify(l) === JSON.stringify(opts.looks![0])) ? opts.looks.slice(0, 1) : opts.looks;
+  const own = esc(JSON.stringify({ runs: ownRuns, paras: fitParas(opts.ownParas ?? text.paras, paraCount(rt.plainText(text.runs))), ...(looks?.length ? { looks } : {}) }));
   return `<div ${OWN_ATTR}="${own}">${html}</div>`;
 }
 
@@ -347,10 +348,17 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
       const raw: unknown = JSON.parse(own.getAttribute(OWN_ATTR)!);
       const v = ownCopy(raw, 'html');
       if (v && opts.keepFonts) {
-        // (read as a run's own are, so a size or font that isn't one is left out)
-        const { size, font } = raw as { size?: unknown; font?: unknown };
-        const look = ownCopy({ runs: [{ text: 'x', ...(size !== undefined ? { size } : {}), ...(font !== undefined ? { font } : {}) }] }, 'html')?.runs[0];
-        v.runs = v.runs.map((r) => ({ ...(look?.size !== undefined ? { size: look.size } : {}), ...(look?.font !== undefined ? { font: look.font } : {}), ...r }));
+        // (read as runs are, so a size or font that isn't one is left out)
+        const given = (raw as { looks?: unknown }).looks;
+        const looks = Array.isArray(given) ? ownCopy({ runs: given.map((l: unknown) => ({ ...(l as object), text: 'x' })) }, 'html')?.runs.map(({ text: _t, ...l }) => l) : undefined;
+        if (looks?.length) {
+          let p = 0;
+          v.runs = v.runs.flatMap((r) => (r.text.match(/[^\n]*\n|[^\n]+/g) ?? []).map((text) => {
+            const run = { ...looks[Math.min(p, looks.length - 1)], ...r, text };
+            if (text.endsWith('\n')) p++;
+            return run;
+          }));
+        }
       }
       if (v) return { runs: rt.normalizeRuns(v.runs), paras: fitParas(v.paras, paraCount(rt.plainText(v.runs))) };
     } catch { /* read it as HTML */ }
@@ -413,7 +421,7 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
     if (c.pos === 'sup') r.sup = true;
     if (c.link) r.link = c.link;
     if (opts.keepFonts) {
-      if (c.size) r.size = c.size;
+      if (c.size) r.size = Math.min(4000, Math.max(0.5, c.size));
       if (c.font && !rt.isSymbolFont(c.font)) r.font = c.font;
     }
     runs.push(r);
