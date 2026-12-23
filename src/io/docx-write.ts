@@ -26,7 +26,7 @@ import { DEFAULT_MARGINS, builtInStyle } from '../document/table-styles';
 import { PLAIN_LOOK, borderXml, bordersXml, lookXml as tableLookXml, marginsXml, rowHeightXml, tableFloatXml, tableStyleXml, tableWidthXml } from './docx-table-styles';
 import { BORDER_SPACE, cleanBorders } from '../document/para-borders';
 import { fieldInstr } from '../document/fields';
-import { pageOfPlace, type InnerPages, type InnerPlace } from '../document/inner-objects';
+import { pageOfPlace, withParas, type InnerPages, type InnerPlace } from '../document/inner-objects';
 import type { DocStyle } from '../style';
 import * as rt from '../richtext';
 import { RepeatCache, textKey } from './repeat-cache';
@@ -279,7 +279,8 @@ export async function writeDocx(t: DocText, deps: DocxDeps, title = ''): Promise
   // (both asked about the document as given: what they know it by is not the copy the writer works on)
   // (a table sharing its paragraph with text is split from it: Word has tables only between paragraphs)
   const apart = tablesApart(pruneObjects(t), true);
-  return new DocxWriter(apart.t, deps, pagesApart(deps.pages?.(t), apart.from), deps.pageCount?.(t), deps.endnotePages?.(t), deps.gone?.(t), deps.innerPages?.(t)).write(title);
+  const from = apart.from, inner = deps.innerPages?.(t);
+  return new DocxWriter(apart.t, deps, pagesApart(deps.pages?.(t), from), deps.pageCount?.(t), deps.endnotePages?.(t), deps.gone?.(t), inner && from ? withParas(inner, (paras) => from.map((p) => paras[p])) : inner).write(title);
 }
 
 /**
@@ -1557,7 +1558,8 @@ class DocxWriter {
   }
 
   /** The page of an index entry or citation: its paragraph's, or that of the endnote, table row or text box it is in. */
-  private markPage = (p: number, end?: number, at?: InnerPlace): string => (end !== undefined ? this.endnotePages?.get(end) : undefined) ?? (this.pages ? pageOfPlace(this.pages, this.innerPages)(p, at) : '');
+  private markPage = Object.assign((p: number, end?: number, at?: InnerPlace): string => (end !== undefined ? this.endnotePages?.get(end) : undefined) ?? (this.pages ? pageOfPlace(this.pages, this.innerPages)(p, at) : ''),
+    { sheet: (p: number, at?: InnerPlace): number | undefined => (this.pages ? pageOfPlace(this.pages, this.innerPages).sheet?.(p, at) : undefined) });
 
   /**
    * An index as Word's INDEX field: its lines as worked out here (Index 1 and Index 2 paragraphs,
