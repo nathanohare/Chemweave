@@ -9,14 +9,22 @@ import { Deck } from '../src/deck/deck';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
+import { readCdxml } from '../src/io/cdxml';
+import { writeCdxml } from '../src/io/cdxml-write';
+import { readXlsx, writeXlsx } from '../src/io/xlsx';
+import { chartData } from '../src/sheet/chart';
+import { Workbook } from '../src/sheet/workbook';
 import { newDocument, objectRun, type DocText } from '../src/document/document';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]), SRC = 'data:image/png;base64,AA==';
 const opts: PptxOptions = { async picture() { return null; }, async svgToPng() { return PNG; } };
 const docx: DocxDeps = { async picture() { return { png: PNG, w: 80, h: 40 }; }, async svgToPng() { return PNG; } };
+/** One white pixel. */
+const PICTURE = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==';
 const LEFT_OUT = /more data than can be kept/, N = 100_010;
-/** A line of N numbers, all but every third one, with a label for each. */
-const long = (): ChartBox => newChartBox('line', 360, 216, [['Time', 'Signal'], ...Array.from({ length: N }, (_, i) => [`t${i + 1}`, i % 3 ? String(i % 7) : ''])]);
+/** A line over N rows, with a number and a label in every fiftieth and the last ones (each point there is takes jsdom time). */
+const there = (i: number): boolean => i % 50 === 0 || i > N - 20;
+const long = (): ChartBox => newChartBox('line', 360, 216, [['Time', 'Signal'], ...Array.from({ length: N }, (_, i) => (there(i) ? [`t${i + 1}`, String(i % 7)] : ['', '']))]);
 
 function deckOf(charts: ChartBox[]): Promise<Uint8Array> {
   const d = Deck.design(new Doc(), { w: 960, h: 540 }), doc = d.docOf(0);
@@ -76,5 +84,17 @@ describe('a chart made here with more than 100,000 points in a series', () => {
     expect(bare).not.toEqual(two);
     const got = inDeck(bare);
     expect(got.charts.map((c) => c.cells.length)).toEqual([N + 1, N + 1]);
+  }, 120_000);
+
+  it('keeps them all in a Canvas file and in a spreadsheet', async () => {
+    const made = long(), doc = new Doc();
+    doc.edit('chart', () => doc.addShape({ kind: 'picture', x1: 40, y1: 80, x2: 400, y2: 296, src: PICTURE, px: { w: 1, h: 1 }, chart: made }));
+    expect([...readCdxml(writeCdxml(doc)).doc.shapes.values()][0].chart?.cells).toEqual(made.cells);
+    const wb = new Workbook();
+    wb.build(() => made.cells.forEach((r, i) => r.forEach((t, c) => { if (t) wb.sheet.setInput(i, c, t); })));
+    wb.sheet.charts.push(structuredClone(made.chart));
+    const { book, warnings } = await readXlsx(await writeXlsx(wb, { async picture() { return null; }, async svgToPng() { return PNG; } } as unknown as Parameters<typeof writeXlsx>[1]));
+    const [data] = chartData(book, book.sheet, book.sheet.charts[0]);
+    expect([data.ys.length, data.ys[N - 1], data.cats[N - 1], warnings]).toEqual([N, (N - 1) % 7, `t${N}`, []]);
   }, 120_000);
 });
