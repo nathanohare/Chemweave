@@ -263,6 +263,8 @@ function labelBefore(before: string): string {
 }
 /** A gas or vapor named before a value as what it is of: "Vapor density:", "Gas-phase density:", "Gas: 1.2", "RVD: 2.5"; not "vapor pressure", "gas oil" or "evaporates". */
 const GAS_LABEL = /\b(?:gas(?:eous|es)?|vapou?rs?|vap\.)(?![\w]|-(?!phase)| ?(?:pressure|chromatogra|oil|evolution|constant|pycnomet|cylinder))|\bR?VD ?[:=]/i;
+/** A label for either state: "Liquid/gas density", "Density, vapor or liquid". */
+const BOTH_STATES = /\bliquid ?(?:\/|or|and) ?(?:gas|vapou?r)\b|\b(?:gas|vapou?r) ?(?:\/|or|and) ?liquid\b/i;
 /** Air named before a value as what it is compared with: "Density relative to air:", "Relative density (Air):", "Density, air = 1:"; not "density in air" or "(air-dried)". */
 const AIR_LABEL = /(?:\bto|\bthan|\bvs\.?|\bagainst|\bcompared with) ?air\b(?!-free)|[([] ?air ?[)\]:,]|\bair ?=/i;
 
@@ -272,12 +274,13 @@ const AIR_LABEL = /(?:\bto|\bthan|\bvs\.?|\bagainst|\bcompared with) ?air\b(?!-f
  * pressure it was measured at ("0.637, 20 C, GAS", "1.25 (20 °C) (vapor)", "1.59, 20 °C, vs. air", "gas
  * 20 °C"). Not from another value's words ("1.05 g/mL (vapor density 3.2, air = 1)", "0.98, 1.5 (GAS)"),
  * nor from other words that start so ("vapor pressure 6 kPa", "gas-free", "(Gas Chromatography grade)").
- * One reading for the Lab Calculator and the Knowledge Base.
+ * `unit`: the value has a unit of its own (g/mL, kg/m³). One reading for the Lab Calculator and the Knowledge Base.
  */
-export function isGasDensity(before: string, after: string): boolean {
+export function isGasDensity(before: string, after: string, unit = false): boolean {
   const label = labelBefore(oneSpace(before.slice(-200)));
   // (a label that says liquid or solid settles it: "Density of liquid at -34 °C: 1.56 g/mL, of gas at 0 °C: 3.2 g/L")
-  if (/\bliq(?:uid|uefied)?\b|\bsolid\b/i.test(label)) return false;
+  // (one that names both, "Liquid/gas density", leaves it to what the value is compared with, unless it has a unit of its own)
+  if (/\bliq(?:uid|uefied)?\b|\bsolid\b/i.test(label)) return !unit && BOTH_STATES.test(label) && (AIR_LABEL.test(label) || AGAINST_AIR.test(oneSpace(after.slice(0, 200)).replace(/^[ (,[]{1,4}/, '')));
   if (GAS_LABEL.test(label) || AIR_LABEL.test(label)) return true;
   // (what counts stands close to the number: a long text is not gone through)
   const near = oneSpace(after.slice(0, 400)).replace(REMARK_TAGS, '');
@@ -348,8 +351,12 @@ export function anotherSubstance(after: string, name = ''): boolean {
   return false;
 }
 
+/** A solution in the brackets of a density's label: "Specific gravity (10% solution) at 20 °C:", "Relative density (30% aq.):"; "(100% solution)" is the compound itself. */
+const SOLUTION_LABEL = /\( ?(?!100(?:\.0+)? ?%)\d+(?:\.\d+)?(?: ?[-–] ?\d+(?:\.\d+)?)? ?%[^()]{0,30}\b(?:solutions?|solns?\.?|aq(?:ueous|\.)?) ?\)[^\d();]{0,12}(?:\d+(?:\.\d+)?(?: ?\/ ?\d+)? ?(?:°|deg)[^\d();]{0,12}(?:\d+(?:\.\d+)? ?(?:°|deg)[^\d();]{0,12})?)?$/i;
 /** Whether the text before a value, or a whole text, names a solution as what it is of. */
 export const solutionNamed = (before: string): boolean => OF_SOLUTION.test(before);
+/** The same for a density, whose label may name the solution in brackets. */
+export const solutionDensity = (before: string): boolean => solutionNamed(before) || SOLUTION_LABEL.test(before.slice(-120));
 
 /**
  * A source's text without the parts, between its semicolons, that give a solution's value: "Anhydrous: 35 °C;
