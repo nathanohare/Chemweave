@@ -16,6 +16,7 @@ import { parseNoDoctype } from './xml';
 import { turnAbout } from '../geom';
 import type { BoxText, Caption, ParaStyle, TextRun } from '../model';
 import { inBoxDy } from '../model';
+import { isSymbolFont } from '../richtext';
 
 /** What a run kept (see TextRun.pfx). */
 export interface RunKept {
@@ -89,7 +90,21 @@ const xfrmXml = (x: number, y: number, cx: number, cy: number, rot: number, flip
 const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 /** Whether an element or one inside it names another part by relationship id (r:embed, r:link, r:id). */
 const usesRels = (el: Element): boolean => [el, ...Array.from(el.getElementsByTagName('*'))].some((e) => Array.from(e.attributes).some((a) => a.namespaceURI === NS_R));
-const attrText = (el: Element, skip: Set<string>) => Array.from(el.attributes).filter((x) => !x.prefix && !skip.has(x.name)).map((x) => ` ${x.name}="${x.value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}"`).join('');
+/** DrawingML's attributes that hold a number, a length or a percentage (ECMA-376 Part 1, 20.1 and 21.1). */
+const NUMBER_ATTRS = new Set(['marL', 'marR', 'indent', 'lvl', 'defTabSz', 'sz', 'kern', 'spc', 'baseline', 'w', 'blurRad', 'rad', 'dist', 'dir', 'sx', 'sy', 'kx', 'ky', 'rot', 'pos', 'ang', 'numCol', 'startAt', 'lIns', 'tIns', 'rIns', 'bIns', 'spcCol']);
+/** Whether an attribute of DrawingML's that must be a number isn't one ("wide", "NaN", hundreds of digits), which PowerPoint calls damaged (a light's dir is a word, 20.1.5.9 lightRig). */
+const badNumber = (a: Attr): boolean => !a.prefix && NUMBER_ATTRS.has(a.name) && !(a.name === 'dir' && a.ownerElement?.localName === 'lightRig') && !/^\s*[+-]?\d{1,12}(\.\d{1,12})?(%|mm|cm|in|pt|pc|pi)?\s*$/.test(a.value);
+/** Whether an element of DrawingML's, or one inside it, holds a value it can't have: such a number, a color that is none, a size of a bullet or a space that is none. */
+function badValues(el: Element): boolean {
+  return [el, ...Array.from(el.getElementsByTagName('*'))].some((e) => {
+    if (e.namespaceURI !== NS_DML) return false;
+    if (Array.from(e.attributes).some(badNumber)) return true;
+    const v = e.getAttribute('val');
+    if (e.localName === 'srgbClr') return !/^[0-9a-f]{6}$/i.test(v ?? '');
+    return /^(buSzPts|buSzPct|spcPts|spcPct)$/.test(e.localName) && !/^\s*\d{1,9}(\.\d{1,12})?%?\s*$/.test(v ?? '');
+  });
+}
+const attrText = (el: Element, skip: Set<string>) => Array.from(el.attributes).filter((x) => !x.prefix && !skip.has(x.name) && !badNumber(x)).map((x) => ` ${x.name}="${x.value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}"`).join('');
 
 /** What a run's own a:rPr has that isn't read here (null when nothing). */
 export function readRunKept(rPr: Element | null): RunKept | null {
@@ -110,7 +125,8 @@ export function readRunKept(rPr: Element | null): RunKept | null {
     if (FILLS.has(n)) { k.fill = xmlOf(ch); hasFill = true; } else if (n === 'solidFill' || n === 'noFill') hasFill = true;
     else if (n === 'effectLst' || n === 'effectDag') k.fx = xmlOf(ch);
     else if (n === 'uLnTx' || n === 'uLn' || n === 'uFillTx' || n === 'uFill') k.ul = (k.ul ?? '') + xmlOf(ch);
-    else if (n === 'latin' && (/^\+/.test(ch.getAttribute('typeface') ?? '') || ch.hasAttribute('pitchFamily') || ch.hasAttribute('charset') || ch.hasAttribute('panose'))) k.lat = xmlOf(ch);
+    // (not the Symbol font: its codes come in as the signs they show, pptx-read's runText, which would be others in it)
+    else if (n === 'latin' && !isSymbolFont(ch.getAttribute('typeface') ?? undefined) && (/^\+/.test(ch.getAttribute('typeface') ?? '') || ch.hasAttribute('pitchFamily') || ch.hasAttribute('charset') || ch.hasAttribute('panose'))) k.lat = xmlOf(ch);
     else if (n === 'ea') k.ea = xmlOf(ch);
     else if (n === 'sym') k.sym = xmlOf(ch);
     else if (n === 'cs') k.cs = xmlOf(ch);
@@ -141,8 +157,8 @@ function fits(text: unknown, want: { not: ReadonlySet<string> } | { names: Reado
   if (had !== undefined) return had;
   const root = parseNoDoctype(`<x xmlns:a="${NS_DML}" xmlns:r="${NS_R}"${attrs ? ` ${text}/>` : `>${text}</x>`}`).documentElement;
   const ok = root.localName === 'x' && (attrs
-    ? !root.childNodes.length && Array.from(root.attributes).every((a) => a.name === 'xmlns:a' || a.name === 'xmlns:r' || (!a.prefix && !want.not.has(a.name)))
-    : Array.from(root.childNodes).every((n) => (n.nodeType === 1 ? (n as Element).namespaceURI === NS_DML && want.names.has((n as Element).localName) && !usesRels(n as Element) : !n.textContent?.trim())));
+    ? !root.childNodes.length && Array.from(root.attributes).every((a) => a.name === 'xmlns:a' || a.name === 'xmlns:r' || (!a.prefix && !want.not.has(a.name) && !badNumber(a)))
+    : Array.from(root.childNodes).every((n) => (n.nodeType === 1 ? (n as Element).namespaceURI === NS_DML && want.names.has((n as Element).localName) && !usesRels(n as Element) && !badValues(n as Element) : !n.textContent?.trim())));
   // (long ones, a picture's worth of gradient stops, are checked each time rather than all held on to)
   if (key.length > 4000) return ok;
   if (checked.size > 2000) checked.clear();
@@ -161,6 +177,26 @@ const RUN_XML: Parameters<typeof onlyFitting<RunKept>>[1] = {
   a: { not: RUN_ATTRS }, fill: { names: FILLS }, fx: { names: new Set(['effectLst', 'effectDag']) }, ul: { names: new Set(['uLnTx', 'uLn', 'uFillTx', 'uFill']) },
   lat: { names: new Set(['latin']) }, ea: { names: new Set(['ea']) }, cs: { names: new Set(['cs']) }, sym: { names: new Set(['sym']) }, end: { names: new Set(['rtl', 'extLst']) },
 };
+
+const ALIGNS = new Set(['l', 'ctr', 'r', 'just', 'justLow', 'dist', 'thaiDist']);
+/** What a paragraph's settings hold, in order, one of each group (CT_TextParagraphProperties, 21.1.2.2.7). */
+const PPR_CHILDREN = [['lnSpc'], ['spcBef'], ['spcAft'], ['buClrTx', 'buClr'], ['buSzTx', 'buSzPct', 'buSzPts'], ['buFontTx', 'buFont'], ['buNone', 'buAutoNum', 'buChar', 'buBlip'], ['tabLst'], ['defRPr'], ['extLst']];
+const LEVELS = new Set(Array.from({ length: 9 }, (_, i) => `lvl${i + 1}pPr`));
+
+/** Whether a placeholder's text styles kept in our tag (its a:lstStyle's levels, as XML) can go back into a master or layout. */
+export function soundLevels(lst: unknown): boolean {
+  try {
+    if (!fits(lst, { names: LEVELS })) return false;
+    let last = '';
+    // (each level once, in order, and in it only what a paragraph's settings hold, in order: 21.1.2.4.12 lstStyle, 21.1.2.2.7 pPr)
+    return !lst || kids(parseNoDoctype(`<x xmlns:a="${NS_DML}" xmlns:r="${NS_R}">${String(lst)}</x>`).documentElement).every((lvl) => {
+      if (lvl.localName <= last || !ALIGNS.has(lvl.getAttribute('algn') ?? 'l')) return false;
+      last = lvl.localName;
+      let at = -1;
+      return Array.from(lvl.children).every((c) => { const i = c.namespaceURI === NS_DML ? PPR_CHILDREN.findIndex((g) => g.includes(c.localName)) : -1; const ok = i > at; at = i; return ok; });
+    });
+  } catch { return false; }
+}
 
 const XFRM = new Set(['xfrm']), BODY_PR = new Set(['bodyPr']);
 
@@ -217,9 +253,9 @@ const PPT_U: Record<string, string> = {
 const WORD_U = Object.fromEntries(Object.entries(PPT_U).filter(([w]) => w !== 'doubleAccounting').map(([w, p]) => [p, w]));
 
 /** A run's underline kind by Word's name, from PowerPoint's (undefined: a single line). */
-export const wordUnderline = (u: string): string | undefined => WORD_U[u];
+export const wordUnderline = (u: string): string | undefined => (Object.hasOwn(WORD_U, u) ? WORD_U[u] : undefined);
 /** PowerPoint's u for a run's underline kind. */
-export const pptUnderline = (kind: string | undefined): string => (kind && PPT_U[kind]) || 'sng';
+export const pptUnderline = (kind: string | undefined): string => kind && Object.hasOwn(PPT_U, kind) ? PPT_U[kind] : 'sng';
 
 // ---------------------------------------------------------------- paragraphs
 
@@ -399,6 +435,25 @@ export function keptBox(pbox: string | undefined): { x: number; y: number; w: nu
   return { x, y, w, h, tx: k.x, ty: k.y, wrap: k.wrap, boxH: k.boxH };
 }
 
+/** What a text body's settings that are a word or a number may be (CT_TextBodyProperties, 21.1.2.1.1). */
+const BODY_VALUES: Record<string, RegExp> = {
+  rot: /^[+-]?\d{1,10}$/, numCol: /^\+?0*([1-9]|1[0-6])$/, anchor: /^(t|ctr|b|just|dist)$/, wrap: /^(none|square)$/,
+  vert: /^(horz|vert|vert270|wordArtVert|eaVert|mongolianVert|wordArtVertRtl)$/, vertOverflow: /^(overflow|ellipsis|clip)$/, horzOverflow: /^(overflow|clip)$/,
+};
+/** The largest length a text body's settings hold, in EMU (ST_Coordinate32, 20.1.10.18). */
+const MAX_COORD32 = 2147483647;
+/** A text body's settings as PowerPoint takes them: lengths in whole EMU, and without the values that are none ("wide", "NaN"), which it calls damaged. */
+function soundBody(bp: Element): Element {
+  const sound = bp.cloneNode(true) as Element;
+  for (const a of ['lIns', 'tIns', 'rIns', 'bIns', 'spcCol']) if (bp.hasAttribute(a)) {
+    const v = emuOf(bp.getAttribute(a));
+    if (!Number.isFinite(v) || Math.abs(v) > MAX_COORD32 || (a === 'spcCol' && v < 0)) sound.removeAttribute(a);
+    else sound.setAttribute(a, String(Math.round(v)));
+  }
+  for (const [a, ok] of Object.entries(BODY_VALUES)) if (bp.hasAttribute(a) && !ok.test(bp.getAttribute(a)!)) sound.removeAttribute(a);
+  return sound;
+}
+
 /**
  * A PowerPoint text box's frame, to write back while the box isn't resized here (null without one).
  * A box in a group is kept in slide coordinates (`t`: the groups' scale and offset, in points),
@@ -420,7 +475,7 @@ export function keptFrame(sp: Element, c: Omit<Caption, 'id'>, t?: { sx: number;
   const rot = Math.round(Number(xf.getAttribute('rot') ?? 0)) || 0;
   const on = (a: string) => ['1', 'true'].includes(xf.getAttribute(a) ?? '');
   // (its bodyPr with a: too, so a box that grows with its text, a:spAutoFit, is still found to)
-  const k: FrameKept = { xf: xfrmXml(x, y, cx, cy, rot, on('flipH'), on('flipV')), bp: xmlAsA(bp), ...(c.ph ? { ph: c.ph } : {}), x: c.x, y: c.y, wrap: c.wrap ?? null, boxH: c.boxH ?? null, fit: c.fit ?? null, dir: c.dir ?? null, rot: c.rot ?? null, t: textSig(c), t2: spacingSig(c), cols: c.cols ?? null, colGap: c.colGap ?? null, ...(c.inBox ? { d: c.inBox.dy, in: inBoxSig(c.inBox) } : !c.ph && c.boxH !== undefined ? { d: inBoxDy(c, { l: 0, t: 0, r: 0, b: 0 }, undefined, 18) } : {}) };
+  const k: FrameKept = { xf: xfrmXml(x, y, cx, cy, rot, on('flipH'), on('flipV')), bp: xmlAsA(soundBody(bp)), ...(c.ph ? { ph: c.ph } : {}), x: c.x, y: c.y, wrap: c.wrap ?? null, boxH: c.boxH ?? null, fit: c.fit ?? null, dir: c.dir ?? null, rot: c.rot ?? null, t: textSig(c), t2: spacingSig(c), cols: c.cols ?? null, colGap: c.colGap ?? null, ...(c.inBox ? { d: c.inBox.dy, in: inBoxSig(c.inBox) } : !c.ph && c.boxH !== undefined ? { d: inBoxDy(c, { l: 0, t: 0, r: 0, b: 0 }, undefined, 18) } : {}) };
   return JSON.stringify(k);
 }
 

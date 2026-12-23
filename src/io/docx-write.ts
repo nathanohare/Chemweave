@@ -53,6 +53,7 @@ import { TOC_INDENT, captionSwitch, entryRuns, tocEntries, tocMark, tofEntries, 
 import { INDEX_INDENT, authorities, indexInstr, indexItems, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
 import { ALG_SIDS, type Protection } from '../document/protect';
 import { parseFmt, parseRev, revText } from '../document/revisions';
+import { mirrorCxSmiles } from '../chem/namer';
 import { bookmarkName, officeLink } from '../links';
 import { cleanNoteRuns, cmtIds, initials, noteRuns, placedComments, sliceNoteRuns, type CommentNote, type CommentThread, type NoteRun } from '../document/comments';
 import { MATH_STRUCTURES, toOmml } from '../document/math';
@@ -61,7 +62,7 @@ import { arialWidth } from '../text-metrics';
 import { NOTE_SCALE, PAD_X, PAD_Y, cellAlign, coveringCell, isCovered, rowSpanOf, spanOf } from '../table';
 import { connectorSpPr, flipAttrs, geoGeomXml, geoSpPr, xfrm } from './pptx-write';
 import { geoDef } from '../design/geo';
-import { shapeOrder } from '../objects';
+import { shapeOrder, turnsIn } from '../objects';
 import { applyColorMods } from './dml-color';
 import { addChart, keptCopy, C_NS } from './office-chart';
 import { CX_NS, CX1_NS } from './xlsx-chart';
@@ -851,7 +852,7 @@ class DocxWriter {
         const brk = inTable ? '' : breakBefore(ps, p === 0);
         if (brk) out.push(brk);
         else if (lastWasTable && !(lastFloats && only.table.float)) out.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>');
-        out.push(this.cmtCarried(this.cmtRound(runs[0], await this.tableXml(main, runs[0], ps, only.table, ps.align ?? styleOf(t, ps).align, inTable))));
+        out.push(this.cmtCarried(this.cmtRound(runs[0], await this.tableXml(main, runs[0], this.withTocMark(ps, p), only.table, ps.align ?? styleOf(t, ps).align, inTable))));
         lastContent = { at: out.length - 1, table: true };
         lastWasTable = true;
         lastFloats = !!only.table.float;
@@ -1015,8 +1016,12 @@ class DocxWriter {
 
   // ---------------------------------------------------------------- comments
 
+  /** Writing a text box's or a table's text: comments are on the document's own text (cmtLeft counts only that), so none begins or ends in it. */
+  private inside = false;
+
   /** Where comments begin at a run: Word's comment range starts (the replies' with their comment's). */
   private cmtBefore(r: TextRun): string {
+    if (this.inside) return '';
     let out = '';
     for (const id of cmtIds(r.cmt)) {
       const w = this.cmts.get(id);
@@ -1031,6 +1036,7 @@ class DocxWriter {
 
   /** After a run: the ends of the comments whose last text it was, each with its mark in the text. */
   private cmtAfter(r: TextRun): string {
+    if (this.inside) return '';
     let out = '';
     const n = r.text.replace(/\n/g, '').length;
     for (const id of cmtIds(r.cmt)) {
@@ -1186,7 +1192,7 @@ class DocxWriter {
   private async paragraphXml(main: string, ps: ParaStyle, runs: TextRun[], listNum: number, index = -1, sectXml = '', bodyOnly = false, cmtAt: { at: number; own: boolean } = { at: index, own: true }, note?: { /** The notes' style. */ st: NamedStyle; /** The note's number, before its first paragraph's text. */ lead: string }): Promise<string> {
     const t = this.t;
     // a heading the contents lists: the bookmark its line links to, round it (as Word's _Toc ones)
-    if (index >= 0 && !bodyOnly && this.tocTargets.has(index) && !ps.marks?.includes(tocMark(index))) ps = { ...ps, marks: [...(ps.marks ?? []), tocMark(index)] };
+    if (index >= 0 && !bodyOnly) ps = this.withTocMark(ps, index);
     const st = note?.st ?? styleOf(t, ps);
     const pPr: string[] = [];
     if (st.id !== 'Normal') pPr.push(`<w:pStyle w:val="${xml(st.id)}"/>`);
@@ -1877,6 +1883,12 @@ class DocxWriter {
 
   /** A text box: Word's text box shape, with its paragraphs inside it (Word fits its height to them). */
   private async textBox(main: string, id: number, o: Extract<DocObject, { kind: 'textbox' }>, rPr: string): Promise<string> {
+    const was = this.inside;
+    this.inside = true;
+    try { return await this.textBoxXml(main, id, o, rPr); } finally { this.inside = was; }
+  }
+
+  private async textBoxXml(main: string, id: number, o: Extract<DocObject, { kind: 'textbox' }>, rPr: string): Promise<string> {
     if (isInkObject(o)) {
       const word = this.wordInks.get(id);
       return !word ? this.ink(id, o, rPr) : word.ids[0] === id ? this.wordInk(main, word.ids, word.kept, rPr) : '';
@@ -2084,9 +2096,15 @@ class DocxWriter {
     return placeholderPicture(o.contents, o.frame);
   }
 
-  /** A drawing's SMILES for its alternative text; null when there is none or the converter fails (it throws at once or rejects: never an aborted save). */
-  private async smilesOf(contents: Contents, style: DocStyle): Promise<string | null> {
-    try { return await this.deps.smiles?.(contents, style) ?? null; } catch { return null; }
+  /**
+   * A drawing's SMILES for its alternative text; null when there is none or the converter fails (it throws at once or rejects:
+   * never an aborted save). One flipped one way is shown as its mirror image, so that is what is said; null where that can't be said.
+   */
+  private async smilesOf(o: Extract<DocObject, { kind: 'drawing' }>, style: DocStyle): Promise<string | null> {
+    try {
+      const smiles = await this.deps.smiles?.(o.contents, style) ?? null;
+      return smiles && !!o.flipH !== !!o.flipV ? mirrorCxSmiles(smiles) : smiles;
+    } catch { return null; }
   }
 
   /** An SVG picture as a PNG `size` big at `k` pixels a point; null where it can't be drawn (said so, unless `say` is false: the caller says what it does instead), so that one picture is left out and the file is saved without it. */
@@ -2149,7 +2167,7 @@ class DocxWriter {
     if (!cdx) return null;
     const pic = await this.drawingPicture(o, false);
     if (!pic) return null;
-    const smiles = await this.smilesOf(o.contents, t.drawingStyle);
+    const smiles = await this.smilesOf(o, t.drawingStyle);
     const alt = o.alt?.trim() || contentsAlt(o.contents) || structureAltText(smiles) || '';
     this.model.drawings[id] = { contents: o.contents, w: pic.w, h: pic.h, png: bytesHash(pic.png), cdx: bytesHash(cdx), alt, ...(o.ole ? { ole: o.ole } : {}), ...(o.fromPicture ? { fromPicture: o.fromPicture } : {}) };
     const size = shownSize({ w: pic.w, h: pic.h }, o.scale, this.textW);
@@ -2234,7 +2252,7 @@ class DocxWriter {
         if (crop) size = { w: size.w * (1 - crop.l - crop.r), h: size.h * (1 - crop.t - crop.b) };
       }
       name = `${DRAWING_NAME} ${id}`;
-      smiles = await this.smilesOf(o.contents, t.drawingStyle);
+      smiles = await this.smilesOf(o, t.drawingStyle);
     } else if (o.kind === 'picture') {
       let place: PicturePlace | null, bytes: Uint8Array;
       try {
@@ -2420,6 +2438,12 @@ class DocxWriter {
     return `${titlePara}${tbl}${notesPara}`;
   }
 
+  /** A paragraph's style with the bookmark a line of the contents or of a table of figures goes to, where one lists it (a heading's, a caption's, or that of a table with a caption in a cell). */
+  private withTocMark(ps: ParaStyle, index: number): ParaStyle {
+    const mark = tocMark(index);
+    return this.tocTargets.has(index) && !ps.marks?.includes(mark) ? { ...ps, marks: [...(ps.marks ?? []), mark] } : ps;
+  }
+
   /** A table's paragraph's bookmarks (moved onto it as the file was read), written just before the table so links to them still find it; also a note's paragraph's. */
   private tableMarkXml(ps: ParaStyle | undefined, table?: TableData): string {
     let out = '';
@@ -2468,7 +2492,10 @@ class DocxWriter {
    */
   private async tableXml(part: string, r: TextRun, ps: ParaStyle | undefined, tab: TableData, align: Justify, page = false): Promise<string> {
     const edge = this.moveEdges.get(r);
-    return this.tableMarkXml(ps, tab) + (edge?.before ?? '') + await this.docTable(part, tab, align, { rev: r.rev, page, of: ps }) + (edge?.after ?? '');
+    // (a comment on its text is on the whole table: cmtRound)
+    const was = this.inside;
+    this.inside = true;
+    try { return this.tableMarkXml(ps, tab) + (edge?.before ?? '') + await this.docTable(part, tab, align, { rev: r.rev, page, of: ps }) + (edge?.after ?? ''); } finally { this.inside = was; }
   }
 
   /**
@@ -2736,8 +2763,8 @@ class DocxWriter {
     const hfStyle = t.kept?.styles?.find((k) => k.type === 'paragraph' && new RegExp(`<w:name w:val="${kind}"/>`, 'i').test(k.xml));
     const tabsAt = [twips(fullW / 2), twips(fullW)].map(String);
     const clear = hfStyle ? [...hfStyle.xml.matchAll(/<w:tab w:val="(?!clear)[^"]*" w:pos="(-?\d+)"/g)].map((m) => m[1]).filter((x) => !tabsAt.includes(x)).map((x) => `<w:tab w:val="clear" w:pos="${x}"/>`).join('') : '';
-    const pPr = `<w:pPr>${hfStyle ? `<w:pStyle w:val="${xml(hfStyle.id)}"/>` : ''}<w:tabs>${clear}<w:tab w:val="center" w:pos="${tabsAt[0]}"/><w:tab w:val="right" w:pos="${tabsAt[1]}"/></w:tabs>` +
-      `<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:left="0" w:firstLine="0"/><w:jc w:val="left"/></w:pPr>`;
+    const pPr = `<w:pPr>${hfStyle ? `<w:pStyle w:val="${xml(hfStyle.id)}"/>` : ''}${paraBorderXml({}, normal)}<w:tabs>${clear}<w:tab w:val="center" w:pos="${tabsAt[0]}"/><w:tab w:val="right" w:pos="${tabsAt[1]}"/></w:tabs>` +
+      `<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:left="0" w:right="0" w:firstLine="0"/><w:jc w:val="left"/></w:pPr>`;
     const vml = wm ? ` xmlns:v="${V_NS}" xmlns:o="${O_NS}" xmlns:w10="${W10_NS}"` : '';
     return `${HEAD}<w:${kind === 'header' ? 'hdr' : 'ftr'} ${PART_NS}${vml}><w:p>${pPr}${wm}${parts.join('')}</w:p></w:${kind === 'header' ? 'hdr' : 'ftr'}>`;
   }
@@ -2849,6 +2876,7 @@ class DocxWriter {
     own('index', ['Index1', 'Index2', 'IndexHeading']);
     own('toa', ['TableofAuthorities', 'TOAHeading']);
     // footnotes and endnotes: Word's own styles for their text and their numbers
+    const raised = new Set<string>();
     if (Object.values(t.objects).some((o) => o.kind === 'note')) {
       const ns = noteStyle(t);
       for (const [sid, nm] of [['FootnoteText', 'footnote text'], ['EndnoteText', 'endnote text']]) {
@@ -2856,6 +2884,8 @@ class DocxWriter {
         out.push(styleXml({ ...ns, id: sid, name: nm }, ids, wordBuiltInName, this.themeKept, normal).replace(' w:customStyle="1"', ''));
       }
       for (const [sid, nm] of [['FootnoteReference', 'footnote reference'], ['EndnoteReference', 'endnote reference']]) {
+        // (one of the document's own with that id is written with the others, raised as a note's number is)
+        if (this.charStyles[sid]) { raised.add(sid); continue; }
         out.push(`<w:style w:type="character" w:styleId="${sid}"><w:name w:val="${nm}"/><w:basedOn w:val="DefaultParagraphFont"/><w:uiPriority w:val="99"/><w:semiHidden/><w:unhideWhenUsed/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>`);
       }
     }
@@ -2870,17 +2900,23 @@ class DocxWriter {
     out.push(`<w:style w:type="character" w:default="1" w:styleId="DefaultParagraphFont"><w:name w:val="Default Paragraph Font"/><w:uiPriority w:val="1"/><w:semiHidden/><w:unhideWhenUsed/></w:style>`);
     // the character styles (Emphasis, Strong, Compound Number and the person's own)
     const above = charAncestry(this.charStyles);
-    for (const cs of Object.values(this.charStyles)) out.push(charStyleXml(cs, builtIn, this.themeKept, above));
+    for (const cs of Object.values(this.charStyles)) {
+      const x = charStyleXml(cs, builtIn, this.themeKept, above), up = '<w:vertAlign w:val="superscript"/>';
+      out.push(!raised.has(cs.id) ? x : x.includes('</w:rPr></w:style>') ? x.replace('</w:rPr></w:style>', () => `${up}</w:rPr></w:style>`) : x.replace('</w:style>', () => `<w:rPr>${up}</w:rPr></w:style>`));
+    }
     // formulas look like any other text in Word: the style only marks them, so they stay formulas when opened here
     out.push(`<w:style w:type="character" w:customStyle="1" w:styleId="${FORMULA_STYLE}"><w:name w:val="Chemical Formula"/><w:basedOn w:val="DefaultParagraphFont"/><w:uiPriority w:val="1"/></w:style>`);
     // the table styles the tables use, as Word's own (so Word draws them as they are drawn here)
     const tstyles = new Set<string>();
+    let ownNormal = false;
     for (const o of Object.values(t.objects)) if (o.kind === 'table' && o.table.style) tstyles.add(o.table.style);
     for (const id of tstyles) {
       const def = t.tableStyles?.[id] ?? builtInStyle(id);
-      if (def) out.push(tableStyleXml(def));
+      // (one with the default table style's id is that style: Word reads a second style with an id as damage)
+      if (def) out.push(id === 'TableNormal' ? tableStyleXml(def).replace('<w:style ', () => '<w:style w:default="1" ') : tableStyleXml(def));
+      if (def && id === 'TableNormal') ownNormal = true;
     }
-    out.push(`<w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:uiPriority w:val="99"/><w:semiHidden/><w:unhideWhenUsed/>` +
+    if (!ownNormal) out.push(`<w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:uiPriority w:val="99"/><w:semiHidden/><w:unhideWhenUsed/>` +
       `<w:tblPr><w:tblInd w:w="0" w:type="dxa"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>`);
     out.push(`<w:style w:type="numbering" w:default="1" w:styleId="NoList"><w:name w:val="No List"/><w:uiPriority w:val="99"/><w:semiHidden/><w:unhideWhenUsed/></w:style>`);
     // the file's styles that aren't styles here (a journal template's unused ones, character and
@@ -3119,11 +3155,12 @@ function runProps(r: TextRun, st: NamedStyle, x: { formula?: boolean; pos?: 'bas
   if (size !== st.size) out.push(`<w:sz w:val="${half(size)}"/><w:szCs w:val="${half(size)}"/>`);
   const hl = r.highlight && !(raw.shd && raw.shdFill === r.highlight) ? highlightName(r.highlight) : null;
   if (hl) out.push(`<w:highlight w:val="${hl}"/>`);
-  if (!!r.underline !== !!cs?.underline || (r.underline && (r.ukind || r.ucolor))) out.push(r.underline ? underlineXml(r) : '<w:u w:val="none"/>');
+  if (!!r.underline !== !!cs?.underline || (r.underline && (r.ukind || r.ucolor || cs?.ukind))) out.push(r.underline ? underlineXml(r) : '<w:u w:val="none"/>');
   out.push(raw.e ?? '');
   // any other colour behind the text goes as shading (a patterned one as Word had it, while it
   // is still the colour behind the text)
   if (r.highlight && !hl) out.push(raw.shd && raw.shdFill === r.highlight ? raw.shd : `<w:shd w:val="clear" w:color="auto" w:fill="${hex6(r.highlight)}"/>`);
+  else if (hl && raw.shd && raw.shdUnder === r.highlight) out.push(raw.shd);
   out.push(raw.f ?? '');
   const pos = x.pos ?? (r.sub ? 'sub' : r.sup ? 'sup' : 'base');
   if (pos !== 'base') out.push(`<w:vertAlign w:val="${pos === 'sub' ? 'subscript' : 'superscript'}"/>`);
@@ -3157,7 +3194,7 @@ const legacyShadow = (r: TextRun) => !!r.shadow && /<w:shadow\b(?![^>]*w:val="(0
 
 /** A run's underline: its kind (single when not given) and its own colour (17.3.2.40). */
 function underlineXml(r: TextRun): string {
-  const kind = r.ukind && /^[A-Za-z]+$/.test(r.ukind) ? EXCEL_U[r.ukind] ?? r.ukind : 'single';
+  const kind = r.ukind && /^[A-Za-z]+$/.test(r.ukind) ? (Object.hasOwn(EXCEL_U, r.ukind) ? EXCEL_U[r.ukind] : r.ukind) : 'single';
   return `<w:u w:val="${kind}"${r.ucolor ? ` w:color="${hex6(r.ucolor)}"` : ''}/>`;
 }
 /** Excel's underline kinds Word has no name for (text pasted from a sheet): the plain ones. */
@@ -3185,9 +3222,17 @@ function textEffects(r: TextRun, color: string | undefined): string {
   const same: Partial<Record<(typeof W14_FX)[number], boolean>> = {
     shadow: !!r.shadow === !!was.shadow,
     textOutline: (r.outline ?? '').toLowerCase() === (was.outline ?? '') && r.outlineW === was.outlineW,
-    textFill: !!r.noFill === !!was.noFill && (r.transparency || 0) === (was.transparency || 0),
+    textFill: !!r.noFill === !!was.noFill && (r.transparency || 0) === (was.transparency || 0) && fillStill(r, kept.get('textFill')),
   };
   return W14_FX.map((k) => (kept.has(k) && same[k] !== false ? kept.get(k)! : made[k] ?? '')).join('');
+}
+
+/** Whether a run still has the color it was read with beside its kept text fill (docx-read.ts withFillColor): one given to it since wins over the fill, as Word shows the fill, not w:color. */
+function fillStill(r: TextRun, fill: string | undefined): boolean {
+  // (not known in a document read before that was kept: the fill's own color stands for it, where it gives one)
+  const own = fill && /<w14:solidFill\b/.test(fill) ? /<w14:srgbClr\b[^>]*?\bw14:val="([0-9a-fA-F]{6})"/.exec(fill)?.[1] : undefined;
+  const was = (keptRPr(r) as { fillBy?: string }).fillBy ?? (own && r.color ? `#${own}` : undefined);
+  return was === undefined || (r.color ?? '').toLowerCase() === was.toLowerCase();
 }
 
 /** A picture's or drawing's turn and flips, as DrawingML's a:xfrm has them (rot in 60000ths of a degree). */
@@ -3757,8 +3802,9 @@ export function diagramShapesXml(c: Contents, style: DocStyle, linked?: LinkedTe
     out.push(`<wps:wsp><wps:cNvPr id="${k++}" name="${xml(s.name ?? def.name)}"/><wps:cNvSpPr/><wps:spPr>${xfrm(g.box, flipAttrs(s))}${g.geom}${g.fill}${g.ln}${g.shadow}</wps:spPr>${body}` +
       `<wps:bodyPr rot="0" vert="horz" wrap="square" lIns="${emu(ins)}" tIns="${emu(ins)}" rIns="${emu(ins)}" bIns="${emu(ins)}" anchor="${anchor}" anchorCtr="0"><a:noAutofit/></wps:bodyPr></wps:wsp>`);
   }
+  const turnOf = turnsIn(new Map(c.shapes.map((s) => [s.id, s])));
   for (const r of c.arrows) {
-    const g = connectorSpPr(r, style.lineWidth);
+    const g = connectorSpPr(r, style.lineWidth, undefined, turnOf);
     out.push(`<wps:wsp><wps:cNvPr id="${k++}" name="Connector ${k - 1}"/>${g.curved ? '<wps:cNvSpPr/>' : '<wps:cNvCnPr/>'}<wps:spPr>${g.frame}${g.geom}${g.ln}</wps:spPr><wps:bodyPr/></wps:wsp>`);
   }
   return out.join('');

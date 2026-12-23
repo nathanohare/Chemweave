@@ -25,7 +25,7 @@ export function cdxmlRootAt(text: string): number {
 /**
  * Where the DOCTYPE starting at `at` ends (just after its closing >), or -1 when it doesn't. An
  * internal subset, <!DOCTYPE CDXML [ <!ELEMENT CDXML ANY> ]>, has > of its own, and a quoted
- * literal or a comment in it can hold [, ] or > (XML 1.0, 2.8): each character is looked at once.
+ * literal, a comment or a processing instruction in it can hold [, ] or > (XML 1.0, 2.8): each character is looked at once.
  */
 export function doctypeEnd(text: string, at: number): number {
   let inSubset = false;
@@ -33,6 +33,7 @@ export function doctypeEnd(text: string, at: number): number {
     const c = text[i];
     if (c === '"' || c === "'") { const close = text.indexOf(c, i + 1); if (close < 0) return -1; i = close; }
     else if (inSubset && c === '<' && text.startsWith('<!--', i)) { const close = text.indexOf('-->', i + 4); if (close < 0) return -1; i = close + 2; }
+    else if (inSubset && c === '<' && text[i + 1] === '?') { const close = text.indexOf('?>', i + 2); if (close < 0) return -1; i = close + 1; }
     else if (c === '[' && !inSubset) inSubset = true;
     else if (c === ']' && inSubset) inSubset = false;
     else if (c === '>' && !inSubset) return i + 1;
@@ -56,4 +57,31 @@ export function xmlRootAt(text: string): number {
 export function startsAsSvg(text: string): boolean {
   const at = xmlRootAt(text);
   return at >= 0 && /^<(?:[A-Za-z_][\w.-]*:)?svg[\s>/]/i.test(text.slice(at, at + 80));
+}
+
+/** How many "<svg" with no end are passed over in looking for the root's start tag. */
+const MOST_STARTS = 16;
+
+/**
+ * Where an SVG's root start tag starts and ends (past its ">"), any ">" inside quoted attribute values
+ * skipped, and a "<svg" written before the root (in a comment, a DOCTYPE or a processing instruction)
+ * not taken for it; null when there is none.
+ */
+export function svgStartTag(svg: string): { start: number; end: number } | null {
+  const root = xmlRootAt(svg);
+  if (root < 0) return null;
+  const start = /<svg\b/g;
+  start.lastIndex = root;
+  for (let n = 0; n < MOST_STARTS; n++) {
+    const m = start.exec(svg);
+    if (!m) return null;
+    for (let i = start.lastIndex; i < svg.length; i++) {
+      const c = svg[i];
+      if (c === '>') return { start: m.index, end: i + 1 };
+      if (c !== '"' && c !== "'") continue;
+      i = svg.indexOf(c, i + 1);
+      if (i < 0) break;
+    }
+  }
+  return null;
 }
