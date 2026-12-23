@@ -5,7 +5,7 @@
 // is: only the cells whose reading of it is touched change, and the rest keep reading what they did.
 
 import { pushAll } from '../io/min-max';
-import { adjustRef, formulaRefs, mapRefs, nameRefAt, qualifyRefs, nameFormulaAt, type RefToken, type SheetChange } from './formula';
+import { adjustRef, formulaRefs, mapRefs, nameRefAt, qualifyRefs, nameFormulaAt, shiftFormula, shiftRef, type RefToken, type SheetChange } from './formula';
 import { MAX_COLS, MAX_ROWS, rangeMinus, rangesOverlap, type CellRef, type Range } from './refs';
 import { newCondFormatId, type CondFormat } from './conditional';
 import { newValidationId, type Validation } from './validation';
@@ -54,13 +54,13 @@ export function followParts(refs: RefToken[], on: string, home: Place, ranges: R
   return parts.sort((a, b) => a.follows.size - b.follows.size);
 }
 
-/** A formula with the references numbered in `follows` (the first is `from`) moved with the block, once it is copied `down` rows and `across` columns. */
-export function followIn(text: string, follows: Set<number>, mv: BlockMove, from = 0, down = 0, across = 0): string {
-  if (!follows.size) return nameFormulaAt(text, down, across);
+/** A formula with the references numbered in `follows` (the first is `from`) moved with the block, once it is copied `down` rows and `across` columns (`round`: a rule's, whose references go round the sheet's edges). */
+export function followIn(text: string, follows: Set<number>, mv: BlockMove, from = 0, down = 0, across = 0, round = false): string {
+  if (!follows.size) return (round ? nameFormulaAt : shiftFormula)(text, down, across);
   let i = from;
   const move = (c: CellRef): CellRef => ({ ...c, row: c.row + mv.dr, col: c.col + mv.dc });
   return mapRefs(text, (r0) => {
-    const r = nameRefAt(r0, down, across);
+    const r = (round ? nameRefAt : shiftRef)(r0, down, across);
     return follows.has(i++) && !r.broken ? { ...r, ...(mv.to !== undefined ? { sheet: mv.to } : {}), a: move(r.a), ...(r.b ? { b: move(r.b) } : {}) } : r;
   });
 }
@@ -141,7 +141,7 @@ export function moveRules<T extends { ranges: Range[] }>(kind: Kind<T>, list: T[
       const b = kind.home(p.ranges);
       // (written for its own cells and moved in one go: a reference that runs off the sheet for them is
       // #REF! once written, which would no longer be counted among the references)
-      const next = kind.map(rule, (f) => { const out = followIn(f, p.follows, mv, from, b.row - home.row, b.col - home.col); from += counts[n++]; return out; });
+      const next = kind.map(rule, (f) => { const out = followIn(f, p.follows, mv, from, b.row - home.row, b.col - home.col, true); from += counts[n++]; return out; });
       return { ...next, ranges: p.ranges };
     };
     const leaving = carry?.leaves ? rule.ranges.filter((r) => rangesOverlap(r, mv.from)).map((r) => overlap(r, mv.from)) : [];

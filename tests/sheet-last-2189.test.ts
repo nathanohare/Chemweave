@@ -69,6 +69,15 @@ describe('Rows an Advanced Filter in place hid', () => {
     expect([...(await readXlsx(zipSync(files))).book.sheet.hiddenRows]).toEqual([[2, 'filter'], [5, true]]);
   });
 
+  it('are still so in a list with filter buttons and no condition', async () => {
+    const { wb, s } = filtered();
+    wb.edit('Filter', () => s.restoreFilter({ range: R(0, 0, 6, 0), conditions: {} }));
+    const back = (await readXlsx(await writeXlsx(wb, {}))).book;
+    back.recalc();
+    expect([...back.sheet.hiddenRows]).toEqual([[1, 'filter'], [2, 'filter']]);
+    expect(back.sheet.value(0, 5)).toBe(18);
+  });
+
   it('with a damaged note of them in the file open as hidden rows', async () => {
     const files = unzipSync(await writeXlsx(filtered().wb, {})), part = 'customXml/item1.xml', text = strFromU8(files[part]);
     expect(text).toContain('leftOut&quot;:[[1,2]]');
@@ -132,6 +141,14 @@ describe('A drawing window left open while its cell goes', () => {
     expect([o.at(2, 1), o.at(2, 2)]).toEqual([undefined, 'O']);
     expect(o.said.join()).toContain('so the structure is in C3');
   });
+  it('counts from where the cell was last', () => {
+    const o = open([2, 1]);
+    o.draw();
+    o.wb.edit('Insert', () => o.s.insertRows(0, 3));
+    o.wb.edit('Delete', () => o.s.deleteRows(5));
+    o.done('O');
+    expect([o.at(2, 1), o.at(5, 1)]).toEqual([undefined, 'O']);
+  });
   it('follows an Undo and a Redo of rows put in before it was opened, or taken out since', () => {
     const o = open([2, 1]);
     o.draw();
@@ -187,6 +204,12 @@ describe('Old Excel workbooks', () => {
     expect(s.value(5, 0)).toBeCloseTo(1 - Math.exp(-1), 12);
     expect(book.names.map((n) => [n.name, n.formula])).toEqual([['Spread', expect.stringContaining('STDEV.S(')]]);
     expect(warnings.join(' ')).toContain('4 formulas could not be read');
+  });
+
+  it('show the saved value of a LET, whose names the format cannot hold', () => {
+    const names = [...LBL(2, latin('_xlfn.LET'), 0, ERR), ...LBL(2, latin('_xlpm.x'), 0, ERR)];
+    const { book } = readXls(file(names, FORMULA(0, 0, 3, [...name(1), ...name(2), ...int(3), ...name(2), ...byName(4)])));
+    expect([book.sheet.cell(0, 0)?.input, book.names]).toEqual(['3', []]);
   });
 
   it('and OpenDocument ones have the rows a filter hid marked as a filter\'s', () => {

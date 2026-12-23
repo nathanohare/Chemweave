@@ -2250,8 +2250,9 @@ export class SheetMode {
       const gone = !place.at && !(cell?.structure && holds(keyOf(r, c)));
       if (gone) {
         if (isBlankDrawing(contents)) { v.focus(); return; }
+        ({ row: r, col: c } = place.last);
         const under = s.underMerge({ r1: r, c1: c, r2: r, c2: MAX_COLS - 1 });
-        const taken = (col: number) => cellHoldsContent(s.cell(r, col)) || s.values.has(keyOf(r, col)) || under(r, col);
+        const taken = (col: number) => s.hiddenCols.has(col) || cellHoldsContent(s.cell(r, col)) || s.values.has(keyOf(r, col)) || under(r, col);
         while (c < MAX_COLS - 1 && taken(c)) c++; // bounded: a sheet has MAX_COLS columns
         if (taken(c)) { this.host.flash('The cell for this structure was deleted while the drawing window was open, and its row has no empty cell.', 9000); return; }
       }

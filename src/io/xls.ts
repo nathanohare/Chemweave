@@ -410,10 +410,10 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number 
         break;
       }
       case 0x22: {
-        const n = d[i] & 0x7f, tab = u16(d, i + 1) & 0x7fff;
+        const n = d[i] & 0x7f, code = u16(d, i + 1), tab = code & 0x7fff;
         i += 3;
         // (a function by name: the first of its arguments is the name)
-        if (tab === 255) {
+        if (code === 255) {
           const [fn] = n > 0 && st.length >= n ? st.splice(st.length - n, 1) : [''];
           if (!fn.startsWith(NEWER)) throw new Unreadable('function');
           call(fn.slice(1), n - 1);
@@ -468,7 +468,7 @@ function blankUnreadNames(recs: { name: string; builtin: boolean; itab: number; 
   const gone: { i: number; far: boolean }[] = [];
   recs.forEach((n, i) => {
     // (itab counts every BOUNDSHEET from 1; a name on a chart or macro sheet is left out)
-    if (n.builtin || n.name.startsWith('_xlfn.') || !n.cce || n.at >= n.d.length || (n.itab && tabs[n.itab - 1] === undefined)) { gone.push({ i, far: false }); return; }
+    if (n.builtin || /^_xl(?:fn|pm)\./i.test(n.name) || !n.cce || n.at >= n.d.length || (n.itab && tabs[n.itab - 1] === undefined)) { gone.push({ i, far: false }); return; }
     const used = new Set<number>();
     try { formulaText(n.d, n.at, n.at + n.cce, null, 0, { ...world, used }, n.breaks); } catch (e) {
       gone.push({ i, far: e instanceof RelativeName });
@@ -891,6 +891,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         if (n.d[at] !== 0x3b || at + 11 > n.d.length) continue;
         const r1 = u16(n.d, at + 3), r2 = u16(n.d, at + 5);
         for (const r of [...s.hiddenRows.keys()]) if (r > r1 && r <= r2) s.setRowHidden(r, true, 'filter');
+        break; // (a sheet has one)
       }
       if (filtering) (active && s.hiddenRows.size ? filteredSheets : filterOnly).push(`"${names[si]}"`);
       if (sh.hidden) warnings.push(`The sheet "${names[si]}" was hidden; it shows here.`);

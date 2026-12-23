@@ -482,7 +482,7 @@ interface Entry {
 
 type At = { row: number; col: number } | null;
 /** A cell followed while a window that writes to it is open (Sheet.follow). */
-interface Followed { at: At }
+interface Followed { at: At; /** Where it last was. */ last: { row: number; col: number } }
 /** Rows or columns of a sheet put in or taken out: where a cell's key goes, and where each cell followed at the time was before. */
 interface Shift { s: Sheet; axis: 'row' | 'col'; to: (k: number) => number | null; was: Map<Followed, At> }
 
@@ -2626,9 +2626,9 @@ export class Sheet {
 
   /** Cells followed while rows and columns go in or out (see follow). */
   private followed = new Set<Followed>();
-  /** Follow a cell while a window that writes to it is open: `at` is where it is now (null: deleted). Undo and Redo move it too. */
-  follow(row: number, col: number): { readonly at: { row: number; col: number } | null; stop(): void } {
-    const place = { at: { row, col } as At, stop: () => { this.followed.delete(place); } };
+  /** Follow a cell while a window that writes to it is open: `at` is where it is now (null: deleted, from `last`). Undo and Redo move it too. */
+  follow(row: number, col: number): { readonly at: { row: number; col: number } | null; readonly last: { row: number; col: number }; stop(): void } {
+    const place = { at: { row, col } as At, last: { row, col }, stop: () => { this.followed.delete(place); } };
     this.followed.add(place);
     return place;
   }
@@ -2643,6 +2643,7 @@ export class Sheet {
     for (const p of this.followed) {
       was.set(p, p.at);
       const k = p.at && to(keyOf(p.at.row, p.at.col));
+      if (p.at) p.last = p.at;
       p.at = k === null ? null : { row: rowOf(k), col: colOf(k) };
     }
   }

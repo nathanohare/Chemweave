@@ -1223,7 +1223,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const ms: ModelSheet = { name: s.name, id: si + 1, cells: [], defs: [...s.colDefs].map(([col, def]) => ({ col, def })), chemCols: [], filter: s.filter };
     if (s.filter && hidesRows(s, s.filter)) ms.filterHid = true;
     if (s.filter && Object.values(s.filter.conditions).some((c) => c?.kind === 'substructure')) ms.filterMarked = true;
-    const inFilter = s.filter && s.filterRows();
+    // (those of an AutoFilter with a condition are told by the condition)
+    const inFilter = s.filter && Object.keys(s.filter.conditions).length ? s.filterRows() : null;
     const leftOut = runsIn([...s.hiddenRows].filter(([r, by]) => by === 'filter' && !(inFilter && r >= inFilter.r1 && r <= inFilter.r2)).map(([r]) => r));
     if (leftOut.length) ms.leftOut = leftOut;
     if (s.extracts.length) ms.extracts = s.extracts;
