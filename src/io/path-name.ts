@@ -70,20 +70,11 @@ export function shareHost(path: string): string | null {
   return m && !/^[?.]$/.test(m[1]) ? m[1].toLowerCase() : null;
 }
 
-/** A path with its "." and ".." parts followed ("/Volumes/A/../B/f" is "/Volumes/B/f"), as written: no link on the way is looked up. */
-export function foldDots(path: string): string {
-  const parts: string[] = [];
-  // (a backslash is a separator only in a Windows path; what comes before the first name, a drive or "/", stays)
-  const all = path.split(windowsPath(path) ? /([\\/])/ : /(\/)/);
-  // (names are at the even places, each with the separator before it)
-  for (let i = 0; i < all.length; i += 2) {
-    const part = (all[i - 1] ?? '') + all[i];
-    if (all[i] === '.' && parts.length) continue;
-    if (all[i] !== '..') parts.push(part);
-    else if (parts.length > 1) parts.pop();
-  }
-  return parts.join('');
-}
+/**
+ * Whether a path has a "." or ".." part. Where one leads can't be told from the path alone: a share's root is
+ * never left on Windows, and on Mac and Linux ".." after a link leaves the folder the link leads to.
+ */
+export const hasDots = (path: string): boolean => path.split(/[\\/]/).some((part) => /^\.\.?\s*$/.test(part));
 
 /** The place a path starts from when it is no share's own path: its drive ("z:\"), or the folder in /Volumes a share is mounted on. */
 export function mountOf(path: string): string | null {

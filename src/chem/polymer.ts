@@ -249,13 +249,20 @@ export function unpairedRepeatText(s: Shape): string {
   return `The repeat bracket labeled ${t.length > 12 ? `${t.slice(0, 12)}…` : t} has no partner facing it, so it isn't counted.`;
 }
 
+/** An atom of a bond a bracket is drawn across (null when it crosses none). */
+export function cutBondAtom(doc: Doc, s: Shape): number | null {
+  const [p, q] = spineOf(s);
+  for (const b of doc.bonds.values()) if (crosses(doc.atoms.get(b.a1)!, doc.atoms.get(b.a2)!, p, q)) return b.a1;
+  return null;
+}
+
 /**
  * The atom whose structure a bracket of unpairedRepeats was drawn on: an end of a bond that runs through it,
  * or else the atom nearest its spine, no farther off than the bracket is tall. Null for one that stands by itself.
  */
 export function unpairedRepeatAtom(doc: Doc, s: Shape): number | null {
-  const [p, q] = spineOf(s);
-  for (const b of doc.bonds.values()) if (crosses(doc.atoms.get(b.a1)!, doc.atoms.get(b.a2)!, p, q)) return b.a1;
+  const [p, q] = spineOf(s), cut = cutBondAtom(doc, s);
+  if (cut !== null) return cut;
   let best: number | null = null, far = Math.hypot(q.x - p.x, q.y - p.y);
   for (const a of doc.atoms.values()) {
     const d = distToSegment(a, p, q);

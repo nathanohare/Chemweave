@@ -7,7 +7,7 @@ import { isGenericLabel, rCountedAfter, tokenize } from './labels';
 import { haptoJoins, toMolfile, type MolExport } from './molfile';
 import { hasWildcard } from './formula';
 import { isHidden } from '../live/visible';
-import { bracketRegions, expandNumbered, movedCuts, repeatGroups, unpairedRepeatAtom, unpairedRepeats, type RepeatGroup } from './polymer';
+import { bracketRegions, expandNumbered, movedCuts, repeatGroups, cutBondAtom, unpairedRepeatAtom, unpairedRepeats, type RepeatGroup } from './polymer';
 import { inPolygon } from '../geom';
 import type { TextRun } from '../model';
 
@@ -185,13 +185,13 @@ export type RowExport = MolExport & { left: RepeatGroup[]; groups: RepeatGroup[]
 
 /**
  * Whether brackets that say nothing of how often they repeat are drawn on this structure: a pair with no label
- * that cuts through its bonds, or a labeled half with no partner (not one hidden, or whose warning the person ignores: it is only drawn there). (A pair round a whole ion or transition state repeats nothing.)
+ * that cuts through its bonds, or a labeled half with no partner (not one hidden, nor one beside the structure whose warning the person ignores: it is only drawn there). (A pair round a whole ion or transition state repeats nothing.)
  */
 function unknownRepeat(doc: Doc, ids: ReadonlySet<number>): boolean {
   const inside = (id: number, poly: readonly { x: number; y: number }[]) => inPolygon(doc.atoms.get(id)!, [...poly]);
   const cut = (poly: readonly { x: number; y: number }[]) => [...doc.bonds.values()].some((b) => ids.has(b.a1) && inside(b.a1, poly) !== inside(b.a2, poly));
-  return bracketRegions(doc).some((r) => !r.shapes.some((s) => s.repeat) && cut(r.poly))
-    || unpairedRepeats(doc).some((s) => { if (s.ignoreWarnings || isHidden(s)) return false; const at = unpairedRepeatAtom(doc, s); return at !== null && ids.has(at); });
+  return bracketRegions(doc).some((r) => !r.shapes.some((s) => s.repeat) && !r.shapes.every(isHidden) && cut(r.poly))
+    || unpairedRepeats(doc).some((s) => { if (isHidden(s)) return false; const at = s.ignoreWarnings ? cutBondAtom(doc, s) : unpairedRepeatAtom(doc, s); return at !== null && ids.has(at); });
 }
 
 /**

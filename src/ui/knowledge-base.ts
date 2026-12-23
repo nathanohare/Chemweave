@@ -124,7 +124,8 @@ function solventColumn(t: KbTable): KbColumn | undefined {
   const perSolvent = !firstNamesSolvents && (multiPerNucleus || shiftCols.some((c) => typeof c.label === 'string' && namesSolvent(c.label)));
   const isSolCol = (c: KbColumn) => !c.shift && !c.hidden && !c.picture && c.filter !== 'present' && isSolventHeading(c.label);
   // (the best such column, so a later Medium column never overrides an earlier Solvent one)
-  return bestSolventHeading(t, (c, k) => isSolCol(c) && (k > 0 || !perSolvent))?.col;
+  // (a first column counts only when all it lists are NMR solvents: acetone, ethyl acetate and water (D2O) under "Solvent" are the impurities)
+  return bestSolventHeading(t, (c, k) => isSolCol(c) && (k > 0 || (!perSolvent && firstCells().every(looksDeuterated))))?.col;
 }
 
 export { matchSolvent };
@@ -627,8 +628,12 @@ export class KnowledgeBaseWindow {
     if (!this.current.noSearch && this.absentSolvent(this.current) && this.matches(this.current, false).length) return;
     // (first one with rows to show, then one that has it for another NMR solvent)
     const searched = this.tables.filter((t) => !t.noSearch);
+    // (the filters picked are this table's, not the others')
+    const picked = this.picked;
+    this.picked = {};
     const other = searched.find((t) => this.matches(t).length) ?? searched.find((t) => this.matches(t, false).length);
-    if (other) { this.current = other; this.picked = {}; }
+    if (other) this.current = other;
+    else this.picked = picked;
   }
 
   /** A CAS number typed: ask PubChem which compound it is, to find rows that carry no CAS number. */
@@ -797,8 +802,8 @@ export class KnowledgeBaseWindow {
     const col = solventColumn(t);
     if (!col || this.picked[col.key] !== undefined || !this.nmrSolvent) return this.picked;
     const has = filterValues(t, col.key), here = matchSolvent(has, this.nmrSolvent);
-    // (a column with nothing in it, or one that lists the impurities under "Solvent", acetone and ethyl acetate, says nothing of the solvent a shift was taken in)
-    if (here === null && (!has.length || (col === t.columns[0] && !has.some(looksDeuterated)))) return this.picked;
+    // (a column that names no solvent, blank or all dashes, says nothing of the one a shift was taken in)
+    if (here === null && !has.some((v) => namesSolvent(v) || looksDeuterated(v))) return this.picked;
     // (a table without that solvent shows no rows, as another solvent's shifts could pass for a match: showTable says which it has)
     return { ...this.picked, [col.key]: here ?? this.nmrSolvent };
   }

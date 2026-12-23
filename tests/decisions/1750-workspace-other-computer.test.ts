@@ -37,7 +37,7 @@ import { newDocument } from '../../src/document/document';
 import { Workspace, type WorkspaceHooks } from '../../src/workspace';
 import { writeCdxml } from '../../src/io/cdxml-write';
 import { workspaceText } from '../../src/io/workspace-file';
-import { foldDots, mountOf, shareHost } from '../../src/io/path-name';
+import { hasDots, mountOf, shareHost } from '../../src/io/path-name';
 import { onOtherComputerThan } from '../../src/io/network-place';
 import { isOwnWorkspace, rememberOwnWorkspace } from '../../src/io/own-workspaces';
 
@@ -152,19 +152,23 @@ describe('Which files are on another computer than the workspace', () => {
     for (const p of ['/home/jdoe/a', '\\\\server\\share\\a', 'a']) expect(mountOf(p), p).toBeNull();
   });
 
-  it('follows the .. parts of a path', () => {
-    for (const [p, q] of [['/Volumes/A/../B/./f', '/Volumes/B/f'], ['C:\\a\\..\\b\\f', 'C:\\b\\f'], ['\\\\server\\share\\a\\..\\f', '\\\\server\\share\\f'], ['/../../f', '/f']]) expect(foldDots(p), p).toBe(q);
+  it('asks for a path with a . or .. part, as where it leads can\'t be told from it', () => {
+    for (const p of ['/Volumes/A/../B/f', '/Volumes/./A/f', 'C:\\a\\..', '..\\f']) expect(hasDots(p), p).toBe(true);
+    for (const p of ['/Volumes/A/f..cdxml', 'C:\\a\\.hidden\\...\\f', '']) expect(hasDots(p), p).toBe(false);
+    far.of = (p) => /^\\\\/.test(p);
+    const out = ['\\\\other\\x\\..\\..\\server\\share\\f.cdxml', '//other/x/../../server/share/f.cdxml', '\\\\?\\UNC\\other\\x\\..\\..\\server\\share\\f.cdxml'];
+    return expect(onOtherComputerThan('\\\\server\\share\\P.ciworkspace', ['\\\\server\\share\\a.cdxml', ...out])).resolves.toEqual(out);
   });
 
   it('does not take two links on this computer\'s own drive for one place, nor a way out of the folder for the folder', async () => {
     // C:\LinkA and C:\LinkB lead to shares; the drive itself is this computer's
     far.of = (p) => /^c:\\link/i.test(p);
-    expect(await onOtherComputerThan('C:\\LinkA\\P.ciworkspace', ['C:\\LinkA\\figs\\a.cdxml', 'C:\\LinkB\\b.cdxml', 'C:\\LinkAB\\c.cdxml', 'C:\\LinkA\\..\\LinkB\\d.cdxml']))
-      .toEqual(['C:\\LinkB\\b.cdxml', 'C:\\LinkAB\\c.cdxml', 'C:\\LinkA\\..\\LinkB\\d.cdxml']);
+    expect(await onOtherComputerThan('C:\\LinkA\\P.ciworkspace', ['C:\\LinkA\\figs\\a.cdxml', 'C:\\LinkB\\b.cdxml', 'C:\\LinkAB\\c.cdxml', 'C:\\LinkA\\..\\LinkB\\d.cdxml', 'C:\\LinkA\\\\..\\LinkB\\e.cdxml']))
+      .toEqual(['C:\\LinkB\\b.cdxml', 'C:\\LinkAB\\c.cdxml', 'C:\\LinkA\\..\\LinkB\\d.cdxml', 'C:\\LinkA\\\\..\\LinkB\\e.cdxml']);
     agent('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)');
     far.of = (p) => p.startsWith('/Volumes/');
-    expect(await onOtherComputerThan('/Volumes/Lab/w/P.ciworkspace', ['/Volumes/Lab/a.cdxml', '/Volumes/Other/b.cdxml', '/Users/jdoe/c.cdxml', '/Volumes/Lab/w/../d.cdxml', '/Volumes/Lab/../Other/e.cdxml', '/Volumes/Lab/w/../../Other/f.cdxml']))
-      .toEqual(['/Volumes/Other/b.cdxml', '/Volumes/Lab/../Other/e.cdxml', '/Volumes/Lab/w/../../Other/f.cdxml']);
+    expect(await onOtherComputerThan('/Volumes/Lab/w/P.ciworkspace', ['/Volumes/Lab/a.cdxml', '/Volumes/Other/b.cdxml', '/Users/jdoe/c.cdxml', '/Volumes/Lab/../Other/e.cdxml', '/Volumes/Lab/w//../../Other/f.cdxml']))
+      .toEqual(['/Volumes/Other/b.cdxml', '/Volumes/Lab/../Other/e.cdxml', '/Volumes/Lab/w//../../Other/f.cdxml']);
   });
 
   it('keeps the latest 40 workspaces, and forgets a damaged list', () => {

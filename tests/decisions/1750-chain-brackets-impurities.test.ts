@@ -211,11 +211,18 @@ describe('R-Group Table with repeat brackets', () => {
     // diethylene glycol, HOCH2CH2OCH2CH2OH: C4H10O3, 106.12 g/mol (PubChem CID 8117)
     expect(text([['H', 'H']], await masses(glycol('2').doc, [['H', 'H']]))[0].slice(0, 2)).toEqual(['C4H10O3', '106.12']);
     for (const d of [glycol(undefined), glycol('n', 'right'), glycol('2', 'left')]) expect(await masses(d.doc, [['H', 'H']])).toEqual([null]);
-    // (a labeled bracket drawn elsewhere on the page, or one hidden or whose warning is ignored, says nothing of this structure)
-    for (const [d, change] of [[glycol('2', 'left').doc, { x1: 900, x2: 900 }], [glycol('2', 'left').doc, { hidden: true }], [glycol('2', 'left').doc, { ignoreWarnings: true }]] as [Doc, Partial<Shape>][]) {
+    // (a labeled bracket drawn elsewhere on the page, or one hidden, says nothing of this structure)
+    for (const [d, change] of [[glycol('2', 'left').doc, { x1: 900, x2: 900 }], [glycol('2', 'left').doc, { hidden: true }], [glycol(undefined).doc, { hidden: true }]] as [Doc, Partial<Shape>][]) {
       d.edit('Change', () => { for (const s of d.shapes.values()) d.updateShape(s.id, change); });
       expect((await masses(d, [['H', 'H']]))[0]?.formula, JSON.stringify(change)).toBe('C2H6O2');
     }
+    // (one whose warning is ignored too when it is drawn beside the structure, but not across a bond of it)
+    const ignored = glycol('2', 'left').doc;
+    ignored.edit('Ignore Warning', () => { for (const s of ignored.shapes.values()) ignored.updateShape(s.id, { ignoreWarnings: true }); });
+    expect(await masses(ignored, [['H', 'H']])).toEqual([null]);
+    const left = Math.min(...[...ignored.atoms.values()].map((a) => a.x)) - 4;
+    ignored.edit('Move', () => { for (const s of ignored.shapes.values()) ignored.updateShape(s.id, { x1: left, x2: left }); });
+    expect((await masses(ignored, [['H', 'H']]))[0]?.formula).toBe('C2H6O2');
     // (brackets round the whole structure, an ion's or a transition state's, repeat nothing: ethylene glycol, C2H6O2, 62.07 g/mol, PubChem CID 174)
     const whole = glycol(undefined, 'left').doc;
     whole.edit('Draw', () => {
@@ -264,8 +271,9 @@ describe('Knowledge Base impurity table without the solvent chosen', () => {
     const col = (first: string) => [{ key: 'c', label: first }, { key: 's', label: 'Solvent' }, { key: 'h', label: '1H', shift: '1H' }];
     // shifts in CDCl3 and DMSO-d6 from J. Org. Chem. 1997, 62, 7512-7515, Table 1
     const tables = [
-      { id: 'user-a', title: 'Impurities', columns: [{ key: 's', label: 'Solvent' }, { key: 'h', label: '1H', shift: '1H' }], about: '', sources: [], rows: [{ s: 'Acetone', h: '2.17' }, { s: 'Ethyl acetate', h: '2.05' }] },
+      { id: 'user-a', title: 'Impurities', columns: [{ key: 's', label: 'Solvent' }, { key: 'h', label: '1H', shift: '1H' }], about: '', sources: [], rows: [{ s: 'Acetone', h: '2.17' }, { s: 'Chloroform', h: '7.26' }, { s: 'Water (D2O)', h: '1.56' }] },
       { id: 'user-b', title: 'Blank', columns: col('Compound'), about: '', sources: [], rows: [{ c: 'Acetone', h: '2.17' }] },
+      { id: 'user-e', title: 'Dashes', columns: col('Compound'), about: '', sources: [], rows: [{ c: 'Acetone', s: '—', h: '2.17' }] },
       { id: 'user-c', title: 'In DMSO', columns: col('Compound'), about: '', sources: [], rows: [{ c: 'Examplane', s: 'DMSO-d6', h: '2.09' }] },
       { id: 'user-d', title: 'In Chloroform', columns: col('Compound'), about: '', sources: [], rows: [{ c: 'Examplane', s: 'CDCl3', h: '2.17' }] },
     ];
@@ -279,9 +287,8 @@ describe('Knowledge Base impurity table without the solvent chosen', () => {
     const openTab = (title: string) => [...document.querySelectorAll<HTMLButtonElement>('.kb-tab')].find((b) => b.firstElementChild?.textContent === title)!.click();
     const rows = () => document.querySelectorAll('.kb-table tbody tr').length;
     openTab('Impurities');
-    expect(rows()).toBe(2);
-    openTab('Blank');
-    expect(rows()).toBe(1);
+    expect(rows()).toBe(3);
+    for (const t of ['Blank', 'Dashes']) { openTab(t); expect(rows(), t).toBe(1); }
     const search = document.querySelector<HTMLInputElement>('dialog input[type="search"], .kb-search')!;
     search.value = 'Examplane';
     search.dispatchEvent(new Event('input'));
