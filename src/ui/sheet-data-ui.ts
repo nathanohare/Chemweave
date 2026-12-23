@@ -168,6 +168,7 @@ export class SheetData {
     const s = v.sheet;
     if (!s || s.dashboard) return;
     v.commitEdit();
+    if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
     // (closed, not only taken away, so nothing goes on looking after it)
     this.findWindow?.close();
     this.findWindow?.remove();
@@ -404,6 +405,7 @@ export class SheetData {
     const v = this.view;
     if (!v.sheet || v.sheet.dashboard) return;
     v.commitEdit();
+    if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
     const w = windowOf('Go To', 'sd-goto', 'Go To');
     const ref = el('input');
     ref.placeholder = 'B5 or A1:C9';
@@ -428,6 +430,7 @@ export class SheetData {
     const s = v.sheet;
     if (!s || s.dashboard) return;
     v.commitEdit();
+    if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
     const w = windowOf('Go To Special', 'sd-special', 'Select');
     const kinds: [SpecialKind | 'objects', string][] = [
       ['notes', 'Notes and comments'], ['constants', 'Constants'], ['formulas', 'Formulas'], ['blanks', 'Blanks'],
@@ -490,6 +493,7 @@ export class SheetData {
     const s = v.sheet;
     if (!s || s.dashboard) return;
     v.commitEdit();
+    if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
     const R = v.sel.range;
     const w = windowOf('Series', 'sd-series', 'Fill');
     const tall = R.r2 - R.r1 >= R.c2 - R.c1;
@@ -547,6 +551,7 @@ export class SheetData {
     const v = this.view;
     if (!v.sheet || v.sheet.dashboard) return;
     v.commitEdit();
+    if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
     const w = windowOf('Paste Special', 'sd-paste', 'Paste');
     const what = radios<PasteWhat>('sd-what', 'Paste', [
       ['all', 'All'], ['formulas', 'Formulas'], ['values', 'Values'], ['formats', 'Formats'], ['notes', 'Notes and comments'], ['validation', 'Validation'],
@@ -571,6 +576,7 @@ export class SheetData {
     const s = v.sheet;
     if (!s || s.dashboard) return;
     v.commitEdit();
+    if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
     // (one column at a time, as Excel; a column selected whole as far as its last filled cell, and
     // nothing to split on a blank sheet)
     const sel = v.sel.range;
@@ -698,6 +704,7 @@ export class SheetData {
     const s = v.sheet;
     if (!s || s.dashboard) return;
     v.commitEdit();
+    if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
     const t = this.host.table();
     if (!t) { this.host.flash(SHEET_REASONS['remove-duplicates']); return; }
     const all: Range = { ...t.data, r1: t.header ?? t.data.r1 };
@@ -746,6 +753,7 @@ export class SheetData {
     const s = v.sheet;
     if (!s || s.dashboard) return;
     v.commitEdit();
+    if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
     const { r, c } = v.sel.active;
     // the table beside the column: its rows, and the columns of text in them
     const region = s.currentRegion(r, c);
@@ -798,6 +806,7 @@ export class SheetData {
     const s = v.sheet;
     if (!s || s.dashboard) return;
     v.commitEdit();
+    if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
     const t = this.host.table();
     if (!t) { this.host.flash(SHEET_REASONS['custom-sort']); return; }
     if (t.data.r2 < t.data.r1) { this.host.flash('There are no rows of data to sort.'); return; }
@@ -905,6 +914,7 @@ export class SheetData {
     const s = v.sheet;
     if (!s || s.dashboard) return;
     v.commitEdit();
+    if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
     const t = this.host.table();
     const listRange = t ? { ...t.data, r1: t.header ?? t.data.r1 } : null;
     const w = windowOf('Advanced Filter', 'sd-adv', 'Apply Filter');
@@ -1042,6 +1052,7 @@ export class SheetData {
     const s = v.sheet;
     if (!s || s.dashboard) return;
     v.commitEdit();
+    if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
     if (s.split) { v.splitAt(0, 0); return; }
     let { r, c } = v.sel.active;
     // from the top left cell, Excel splits the window in four through its middle
