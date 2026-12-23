@@ -407,6 +407,9 @@ export function ringBondIds(doc: Doc, skip?: (b: Bond) => boolean): Set<number> 
  */
 export const contactBond = (b: Bond): boolean => b.display === 'hydrogen' || b.display === 'ionic';
 
+/** Whether an atom has no bond but contacts (contactBond), or none at all: a label there is a molecule or an ion of its own, the SO4 2− beside an Fe2+. */
+export const onContactsOnly = (doc: Doc, id: number): boolean => (doc.adj.get(id) ?? []).every((bid) => { const b = doc.bonds.get(bid); return !b || contactBond(b); });
+
 /**
  * A bond the chemistry engine gets no bond for: a contact (contactBond) or a partial bond. None closes a
  * ring across a double bond or is one of its groups for E and Z (Clean Up's covalentIndexes).
