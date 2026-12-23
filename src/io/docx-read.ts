@@ -747,13 +747,13 @@ class DocxReader {
     // a .docm's (or macro-enabled template's) macros, which a .docx can't hold
     if ([...pkg.rels(this.main).values()].some((r) => r.type === REL.vbaProject)) this.warn('macros');
     // the sections: each paragraph's section properties end a section, the body's the last
-    // (not those kept in a tracked change's record of what they were, nor one in a table's cell, where no section can end)
+    // (not those kept in a tracked change's record of what they were, nor one in a table's cell or a text box, where no section can end)
     const cells = new Map<Element, boolean>();
-    /** Whether it is in a table's cell (each element round the ones asked about gone through once, however deep a file nests them). */
+    /** Whether it is in a table's cell or a text box (each element round the ones asked about gone through once, however deep a file nests them). */
     const inCell = (e: Element): boolean => {
       const up: Element[] = [];
       let at: Element | null = e, is: boolean | undefined;
-      while (at && (is = cells.get(at)) === undefined) { if (at.localName === 'tc') { is = true; break; } up.push(at); at = at.parentElement; }
+      while (at && (is = cells.get(at)) === undefined) { if (at.localName === 'tc' || at.localName === 'txbxContent') { is = true; break; } up.push(at); at = at.parentElement; }
       for (const x of up) cells.set(x, !!is);
       return !!is;
     };

@@ -277,8 +277,8 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
   const endsLine = inserted.endsWith('\n'), apart = endsLine && restWhole;
   // (typed over paragraphs selected whole: in the one left, as when they are deleted first)
   const over = atStart && restWhole && !breaks;
-  // (paragraphs put in after other text: what is left of the last one replaced ends the last of them, and has its own marks)
-  const tail = b > a && !apart && !atStart && breaks > 0 && end < text.length && text[end] !== '\n';
+  // (paragraphs put in after other text, or with no style of their own: what is left of the last one replaced ends the last of them, and has its own marks)
+  const tail = b > a && !apart && (!atStart || !insertedParas) && breaks > 0 && end < text.length && text[end] !== '\n';
   let base = over ? kept() : all[a];
   // bookmarks, index entries and citations marked in the paragraph joined on keep their place (those of paragraphs deleted whole go with them)
   // (less those that come back in paragraphs pasted after text before them, as when they are copied and pasted over themselves)
@@ -325,7 +325,7 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
     // (and what follows a last line break has the marks given for it: a line's end cut and put right back)
     if (endsLine && !apart) mid[breaks] = withMarksOf(mid[breaks], insertedParas[breaks]);
   }
-  if (tail) mid[breaks] = withMarksOf(mid[breaks], insertedParas ? withoutSame(all[b], insertedParas) : all[b]);
+  if (tail) mid[breaks] = withMarksOf(mid[breaks], insertedParas && !restWhole ? withoutSame(all[b], insertedParas) : all[b]);
   // (one list item pasted where a paragraph has no other text: that paragraph is an item now, as in Word)
   const item = insertedParas?.[0];
   if (item?.list && !breaks && inserted && !base.list && atStart && (end === text.length || text[end] === '\n')) {

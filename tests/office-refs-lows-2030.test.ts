@@ -22,6 +22,8 @@ import { NS, Package, REL as PREL } from '../src/io/ooxml';
 import { writeCfb } from '../src/io/cfb';
 import { readFile } from '../src/si/ms-read';
 import { readSiFile } from '../src/si/si-import-read';
+import { docMode } from './doc-mode-harness';
+import { typingPrefs } from '../src/text/typing';
 import { checkSpelling, setSiDictionary } from '../src/ui/si-spell';
 
 const speller = vi.hoisted(() => {
@@ -47,7 +49,11 @@ describe('References', () => {
   it('a group from EndNote with no comma stays a group under a new name', () => {
     const r = cite('IUPAC,', 'Doe, Jane');
     expect(authors(endNoteRecord({ ...r, authors: ['IUPAC Commission', 'Doe, Jane'] }))).toEqual(['IUPAC Commission,', 'Doe, Jane']);
+    expect(authors(endNoteRecord({ ...r, authors: ['{IUPAC Commission}', 'Doe, Jane'] }))).toEqual(['IUPAC Commission,', 'Doe, Jane']);
+    expect(authors(endNoteRecord({ ...r, authors: ['Roe, R.', 'IUPAC Red Book Team', 'Doe, Jane'] }))).toEqual(['Roe, R.', 'IUPAC Red Book Team,', 'Doe, Jane']);
+    expect(authors(endNoteRecord({ ...cite('Smith, J.', 'IUPAC,'), authors: ['ACS'] }))).toEqual(['ACS,']);
     // (a person put in its place, or a name put in beside it, is a person)
+    for (const person of ['Jane Roe', 'Plato']) expect(authors(endNoteRecord({ ...r, authors: [person, 'Doe, Jane'] }))).toEqual([person, 'Doe, Jane']);
     expect(authors(endNoteRecord({ ...r, authors: ['Roe, R.', 'Doe, Jane'] }))).toEqual(['Roe, R.', 'Doe, Jane']);
     expect(authors(endNoteRecord({ ...r, authors: ['Roe', 'IUPAC', 'Doe, Jane'] }))).toEqual(['Roe', 'IUPAC,', 'Doe, Jane']);
   });
@@ -63,6 +69,8 @@ describe('References', () => {
     expect(parsePmids('1. 31234567')).toEqual(['31234567']);
     // (short IDs in no list are IDs)
     expect(parsePmids('12 and 13.')).toEqual(['12', '13']);
+    for (const s of ['12. 13', '1234. 5678']) expect(parsePmids(s)).toHaveLength(2);
+    expect(parsePmids('1. 31234567 and 3. 31234568')).toEqual(['31234567', '31234568']);
     expect(parsePmids('12 & 13')).toEqual(['12', '13']);
   });
 
@@ -71,6 +79,9 @@ describe('References', () => {
     expect(delatex('\\ce{Fe^{\\mathrm{3+}}} salts')).toBe('Fe³⁺ salts');
     expect(delatex('\\ce{[Fe(CN)_6]^{\\text{\\textbf{3-}}}}')).toBe('[Fe(CN)6]³⁻');
     expect(parseBibtex('@article{k, title = {Oxidation of \\ce{SO3^{\\mathrm{2-}}} by \\ce{O2}}}')[0].title).toBe('Oxidation of SO3²⁻ by O2');
+    // (a mass number doesn't go on into its element and a hyphen after it)
+    expect(delatex('\\ce{^13C-NMR} and \\ce{^1H-^13C} HSQC with \\ce{^18F-FDG}')).toBe('¹³C-NMR and ¹H-¹³C HSQC with ¹⁸F-FDG');
+    expect(delatex('\\ce{Fe^II} and \\ce{Fe^{II}}')).toBe('FeII and FeII');
     // (braces that don't pair up, and many of them, are passed over)
     expect(delatex('\\ce{SO4^2-')).toContain('SO4');
     expect(delatex('\\ce{^{'.repeat(20000)).length).toBeLessThan(100000);
@@ -96,6 +107,10 @@ describe('Paragraphs pasted across two paragraphs', () => {
     // (typed text too, and with the second paragraph whole)
     expect(mains(editParas([xe('Alpha'), xe('Beta')], 'Alpha\nBeta', 3, 8, 'x\ny'))).toEqual([['Alpha', 'mAlpha'], ['Beta', 'mBeta']]);
     expect(mains(editParas([xe('Alpha'), xe('Beta')], 'Alpha\nBeta', 3, 6, 'x\ny', [{}, {}]))).toEqual([['Alpha', 'mAlpha'], ['Beta', 'mBeta']]);
+    // (from the first one's start too, where nothing says how the text put in is set)
+    expect(mains(editParas([xe('Alpha'), xe('Beta')], 'Alpha\nBeta', 0, 8, 'x\ny'))).toEqual([['Alpha', 'mAlpha'], ['Beta', 'mBeta']]);
+    // (one left whole keeps its entry, also when one that reads the same is pasted before it)
+    expect(mains(editParas([xe('Alpha'), xe('Beta')], 'Alpha\nBeta', 3, 6, 'x\ny\nz', [{}, { xe: [{ main: 'Beta' }] }, {}]))[2][0]).toBe('Beta');
     // (with none of its text left, or one line pasted, they are in the paragraph it joined)
     expect(mains(editParas([xe('Alpha'), xe('Beta')], 'Alpha\nBeta', 3, 10, 'x\ny', [{}, {}]))[0][0]).toBe('Alpha,Beta');
     expect(mains(editParas([xe('Alpha'), xe('Beta')], 'Alpha\nBeta', 3, 8, 'x'))).toEqual([['Alpha,Beta', 'mAlpha,mBeta']]);
@@ -141,6 +156,8 @@ describe('Word files', () => {
     const { doc } = await readDocx(docx(`${cell(sect(400, 500))}${p('one', sect(600, 700))}${p('two')}${sect(612, 792)}`));
     expect([doc.page.w, doc.page.h]).toEqual([600, 700]);
     expect(doc.paras.filter((q) => q.section).map((q) => q.section!.page!.w)).toEqual([612]);
+    const inBox = `<w:p><w:r><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml" style="width:90pt;height:30pt"><v:textbox><w:txbxContent>${p('t', sect(300, 300))}</w:txbxContent></v:textbox></v:shape></w:pict></w:r></w:p>`;
+    expect((await readDocx(docx(`${inBox}${sect(500, 600)}`))).doc.page.w).toBe(500);
     expect((await readDocx(docx(`${cell(`<w:sectPrChange>${sect(1, 1)}</w:sectPrChange>`)}${p('a')}${sect(500, 600)}`))).doc.page.w).toBe(500);
   });
 
@@ -239,6 +256,21 @@ describe('SI Project', () => {
       g.CSS = { highlights: new Map() };
       g.Highlight = class extends Set<Range> {};
     });
+    it('leaves the project\'s words to the project: Document gives the speller My Dictionary again', async () => {
+      const { dm } = await docMode({ ...newDocument(), runs: [{ text: 'zorbix' }] });
+      const check = () => (dm as unknown as { checks(): unknown }).checks();
+      check();
+      await new Promise((r) => setTimeout(r, 10));
+      check();
+      const mine = [...typingPrefs.dictionary];
+      expect(speller.sets.at(-1)).toEqual(mine);
+      speller.one.setPersonal([...mine, 'zorbix']);
+      check();
+      expect(speller.sets.at(-1)).toEqual(mine);
+      const n = speller.sets.length;
+      check();
+      expect(speller.sets.length).toBe(n);
+    }, 60_000);
     it('knows the project\'s dictionary again after another editor gave the speller only My Dictionary', async () => {
       const box = document.createElement('div');
       box.className = 'si-rich'; box.textContent = 'zorbix';
