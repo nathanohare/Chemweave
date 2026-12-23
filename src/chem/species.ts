@@ -471,8 +471,9 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
   if (known && !known.expected) return known;
   // (chromate, dichromate, manganate, uranyl: the metal's oxo ion with the charge written)
   const metal = oxoMetalate(body, written);
-  if (metal !== undefined) return metal && { body, written, charge: written, graph: metal, kind: 'formula' };
-  if (known) return known;
+  if (metal) return { body, written, charge: written, graph: metal, kind: 'formula' };
+  // (PO4 2−: phosphate with another charge than its own)
+  if (known || metal === null) return known;
   // Na+, Fe3+, Cl−: one element with its charge
   const z = elementNumber(body);
   if (z !== undefined && body !== 'D' && body !== 'T') {
