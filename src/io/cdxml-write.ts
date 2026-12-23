@@ -6,6 +6,7 @@
 // deleted ones are removed and new ones are added. A new drawing is written from scratch in
 // the same form ChemDraw uses, so ChemDraw opens both.
 
+import { ruleHydrogens } from '../chem/hydrogen-count';
 import { chartPictureNow } from '../render/chart-box-paint';
 import { cdxmlRootAt } from './cdxml-sniff';
 import { guidesText } from '../editor/guides';
@@ -1628,8 +1629,12 @@ class CdxmlWriter {
       // (the hydrogens the label shows, so ChemDraw reads "N" as N with none, as this program does;
       // left out for a ChemDraw label that gave none, whose hydrogens are the valence rule's)
       if (a.fileLabel && a.hByRule) n.removeAttribute('NumHydrogens');
-      // (H+ and H on its own are the hydrogen itself: none on it; HD has one on its D)
-      else n.setAttribute('NumHydrogens', String(toks.filter((t) => t.text === 'H').reduce((s, t) => s + Math.max(1, t.count), toks.every((t) => t.text === 'H') ? -1 : 0)));
+      else {
+        // (H+ and H on its own are the hydrogen itself: none on it; HD has one on its D)
+        const shown = toks.filter((t) => t.text === 'H').reduce((s, t) => s + Math.max(1, t.count), toks.every((t) => t.text === 'H') ? -1 : 0), { z, charge } = g.atoms[0], q = a.charge || charge;
+        // (an NH2 or OH joined to the rest with a −: one hydrogen fewer, as the molfile writer has it, shownValence)
+        n.setAttribute('NumHydrogens', String(q === -1 && ext > later && (z === 7 || z === 8) ? Math.min(shown, ruleHydrogens(z, ext - later, q)) : shown));
+      }
       // (a charge typed in the label, Cl−, Na+ or OH−, is the node's too, as ChemDraw writes it: it reads the charge there, not in the text)
       // (not an O−, C− or N+ on its own with no hydrogens written: with its charge beside it, it is read as hydroxide, methanide or ammonium)
       const bare = !(this.doc.adj.get(a.id) ?? []).length && !g.atoms[0].hCount && hasImplicitH(g.atoms[0].z) && implicitHydrogens(g.atoms[0].z, 0, g.atoms[0].charge) > 0;

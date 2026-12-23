@@ -23,6 +23,7 @@
 // integration client and the Google Docs plugin's client in Zotero's public repositories), which
 // define the commands, their arguments and the answers they expect.
 
+import * as rt from '../richtext';
 import type { TextRun } from '../model';
 import { nextObjectId, OBJECT_CHAR, type DocObject, type DocText, type HfKey } from './document';
 import { bibliography, citationTexts, citeSuper, fieldOrder, piecesText, withCitesRaised, type Piece, type Reference } from './references';
@@ -324,6 +325,12 @@ export interface ZoteroStore {
   abandon?(): void;
   choose(text: string, labels: string[]): Promise<number>;
   activate(): void;
+}
+
+/** The paragraph break put beside the field `id` so it stands in a paragraph of its own: in its look only, not with the tracked change, comment or link of the text it was put in. */
+export function breakBeside(runs: TextRun[], id: number): TextRun {
+  const own = runs.find((r) => r.obj === id);
+  return { ...(own ? rt.lookOnly(rt.styleOf(own)) : {}), sup: undefined, text: '\n' };
 }
 
 /** Zotero's citation code's items as references: placed in `list` (a copy, changed), linked to Zotero's items; null when the code is not a citation. */

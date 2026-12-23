@@ -6,6 +6,7 @@ import type { TabStop } from '../model';
 import { showDialog } from './dialog-host';
 import { addInfo } from './info-tip';
 import { parseLength, showLength } from './para-rows';
+import { inchesText, lengthUnit } from './length-unit';
 
 type Kind = TabStop['kind'];
 type Leader = NonNullable<TabStop['leader']> | '';
@@ -43,7 +44,7 @@ function tabsWindow(current: readonly TabStop[], defaultTab: number | undefined)
     const h = document.createElement('h2');
     h.textContent = 'Tabs';
     const every = defaultTab ?? 36;
-    addInfo(h, `Type a position (inches unless you add cm, mm or pt), choose its alignment and leader, and click Set. After the last stop, tabs fall every ${showLength(every, 'in')} in${defaultTab !== undefined ? ' (Default tab stops)' : ''}. You can also click the ruler to set a stop.`);
+    addInfo(h, `Type a position (in ${lengthUnit() === 'in' ? 'inches unless you add cm' : 'centimeters unless you add in'}, mm or pt), choose its alignment and leader, and click Set. After the last stop, tabs fall every ${showLength(every, lengthUnit())} ${lengthUnit()}${defaultTab !== undefined ? ' (Default tab stops)' : ''}. You can also click the ruler to set a stop.`);
     const posLabel = document.createElement('label');
     posLabel.className = 'tabs-pos';
     posLabel.textContent = 'Tab stop position';
@@ -86,7 +87,7 @@ function tabsWindow(current: readonly TabStop[], defaultTab: number | undefined)
       deflt.type = 'text';
       deflt.autocomplete = 'off';
       deflt.name = 'defaultTab';
-      deflt.value = `${showLength(defaultTab, 'in')} in`;
+      deflt.value = `${showLength(defaultTab, lengthUnit())} ${lengthUnit()}`;
       dl.append(deflt);
       right.append(dl);
     }
@@ -113,17 +114,17 @@ function tabsWindow(current: readonly TabStop[], defaultTab: number | undefined)
       const t = stops[picked];
       radio('kind', t?.kind ?? 'left').checked = true;
       radio('leader', t?.leader ?? '').checked = true;
-      pos.value = t ? showLength(t.pos, 'in') + ' in' : '';
+      pos.value = t ? `${showLength(t.pos, lengthUnit())} ${lengthUnit()}` : '';
     };
     const fill = () => {
-      list.replaceChildren(...stops.map((t, i) => new Option(`${showLength(t.pos, 'in')} in`, String(i), false, i === picked)));
+      list.replaceChildren(...stops.map((t, i) => new Option(`${showLength(t.pos, lengthUnit())} ${lengthUnit()}`, String(i), false, i === picked)));
       clear.disabled = picked < 0;
       clearAll.disabled = !stops.length;
     };
     const set = (): boolean => {
       if (!pos.value.trim()) return true;
-      const at = parseLength(pos.value, 'in');
-      if (at === null || at <= 0) { status.textContent = 'Type a position above 0, such as 1.5 or 3 cm.'; pos.focus(); return false; }
+      const at = parseLength(pos.value, lengthUnit());
+      if (at === null || at <= 0) { status.textContent = 'Type a position above 0, such as 1.5 in or 3 cm.'; pos.focus(); return false; }
       status.textContent = '';
       const leader = checked('leader') as Leader;
       const kind = (checked('kind') || 'left') as Kind;
@@ -131,7 +132,7 @@ function tabsWindow(current: readonly TabStop[], defaultTab: number | undefined)
       // shows it rounded to 0.01 in, and reading that back would move it (a 1 cm stop is 28.35 pt,
       // shown as 0.39 in = 28.08 pt), so an unchanged OK changed the tabs (review of F5, R02)
       // (the stop picked in the list first, when two are shown with the same text; F5b-R07)
-      const shownAs = (t: TabStop | undefined) => !!t && showLength(t.pos, 'in') === showLength(at, 'in');
+      const shownAs = (t: TabStop | undefined) => !!t && showLength(t.pos, lengthUnit()) === showLength(at, lengthUnit());
       const same = shownAs(stops[picked]) ? stops[picked] : stops.find(shownAs);
       const stop: TabStop = { pos: same ? same.pos : at, kind, ...(leader ? { leader } : {}) };
       stops = stops.filter((t) => t !== same);
@@ -161,8 +162,8 @@ function tabsWindow(current: readonly TabStop[], defaultTab: number | undefined)
     /** The default tab stops typed (the one given when its text wasn't changed: it shows rounded), or null when it can't be read. */
     const defaultTyped = (): number | null => {
       if (!deflt || defaultTab === undefined) return null;
-      if (deflt.value.trim() === `${showLength(defaultTab, 'in')} in` || deflt.value.trim() === showLength(defaultTab, 'in')) return defaultTab;
-      const v = parseLength(deflt.value, 'in');
+      if (deflt.value.trim() === `${showLength(defaultTab, lengthUnit())} ${lengthUnit()}` || deflt.value.trim() === showLength(defaultTab, lengthUnit())) return defaultTab;
+      const v = parseLength(deflt.value, lengthUnit());
       return v !== null && v >= MIN_DEFAULT_TAB - 1e-9 && v <= MAX_DEFAULT_TAB ? v : null;
     };
     // OK sets what is typed in the box first, as Word does
@@ -171,7 +172,7 @@ function tabsWindow(current: readonly TabStop[], defaultTab: number | undefined)
       if (!set()) return;
       if (deflt) {
         const v = defaultTyped();
-        if (v === null) { status.textContent = 'Type a default tab stop from 0.01 in to 22 in, such as 0.5 or 1.25 cm.'; deflt.focus(); return; }
+        if (v === null) { status.textContent = `Type a default tab stop from ${inchesText(0.01)} to ${inchesText(22)}, such as 0.5 in or 1.25 cm.`; deflt.focus(); return; }
         result = { stops, defaultTab: v };
       } else result = { stops };
       d.close();

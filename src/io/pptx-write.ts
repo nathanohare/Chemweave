@@ -55,7 +55,7 @@ import { FADE, SHADE, tint } from '../colours';
 import { transitionXml, readTransition, timingXml, highlightParts, partHolds, expandParas, targetKey, mainAnims, triggerSeqs, type Transition, type Anim, type AnimTarget, type LinesOf, type MediaTiming } from '../deck/animation';
 import { MEDIA_EXT } from '../deck/media';
 import { effectsXml } from './pptx-effects';
-import { applyColorMods, systemColorHex } from './dml-color';
+import { applyColorMods, themeSlotHex } from './dml-color';
 import { viewPropsXml, slideGuidesExt } from '../deck/guides';
 import { handoutMasterXml, notesMasterXml } from '../deck/notes-pages';
 import { showPrXml, custShowsXml } from '../deck/show-setup';
@@ -356,7 +356,7 @@ function paintedRect(doc: Doc, it: StackItem): Rect | null {
     }
     case 'arrow': {
       const x = doc.arrows.get(it.ids[0]);
-      return x ? padRect(arrowBox(x, turnsIn(doc.shapes)), 1 + 5 * (x.lineWidth ?? doc.style.lineWidth)) : null;
+      return x ? padRect(arrowBox(x, turnsIn(doc.shapes), doc.style.lineWidth), 1 + 5 * (x.lineWidth ?? doc.style.lineWidth)) : null;
     }
     case 'caption': {
       const x = doc.captions.get(it.ids[0]), box = roughBox(doc, it);
@@ -977,7 +977,7 @@ class Writer {
       const scheme = doc.getElementsByTagName('parsererror').length ? null : doc.getElementsByTagNameNS(NS.a, 'clrScheme')[0];
       for (const slot of Array.from(scheme?.children ?? [])) {
         const v = slot.firstElementChild;
-        if (v) this.themeSlots[slot.localName] = v.localName === 'sysClr' ? systemColorHex(v) : v.getAttribute('val') ?? '';
+        if (v) this.themeSlots[slot.localName] = themeSlotHex(v) ?? '';
       }
     }
     const slots = this.themeSlots;
@@ -2263,12 +2263,13 @@ class Writer {
     try {
       pic = this.uprightFills.get(f.src) ?? fromDataUrl(f.src);
     } catch {
+      this.pictureLost();
       return null;
     }
     // (any picture PowerPoint shows as a fill: a BMP, TIFF, EMF or WMF too; an SVG as PowerPoint
     // writes one: a PNG of it, with the SVG in the blip's extension list)
     const ext = mediaExt(pic);
-    if (!ext) return null;
+    if (!ext) { this.pictureLost(); return null; }
     let id: string, svg = '';
     if (ext === 'svg') {
       const png = this.svgFills.get(f.src);

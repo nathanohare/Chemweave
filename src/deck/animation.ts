@@ -908,6 +908,10 @@ export function timingXml(anims: Anim[], spidsOf: (a: Anim) => number[], media: 
     const has = new Set(mine.map((a) => a.target.para));
     if (!has.has(undefined) && linesOf?.(id)?.some((l, p) => l.text && !has.has(p))) for (const a of mine) for (const s of spidsOf(a)) partly.add(s);
   }
+  // (Reverse Order: ECMA-376 Part 1, 19.5.13 bldP, rev. It is said for a build, a text box and a group number (grpId): a text box with
+  // animations of its paragraphs both ways has the reversed ones in a second build)
+  const paraSpids = (last: boolean) => new Set(live.filter((a) => a.target.para !== undefined && !!a.lastFirst === last).flatMap((a) => spidsOf(a)));
+  const forward = paraSpids(false), reversed = paraSpids(true);
   let id = 3;
   const ms = (s: number) => Math.max(0, Math.round(s * 1000));
   const steps = buildSteps(mainAnims(live));
@@ -986,7 +990,7 @@ export function timingXml(anims: Anim[], spidsOf: (a: Anim) => number[], media: 
         // more shapes than one: the others move with the first
         const preset = a.effect === 'colour' && a.target.kind === 'caption' ? PRESET_FONT_COLOR : PRESET[a.effect];
         const cls = a.effect === 'path' ? 'path' : isEmphasis(a.effect) ? 'emph' : a.exit ? 'exit' : 'entr';
-        return spidsOf(a).map((spid, k) => `<p:par><p:cTn id="${id++}" presetID="${preset}" presetClass="${cls}" presetSubtype="${sub}" fill="hold"${partly.has(spid) ? '' : ' grpId="0"'} nodeType="${k ? 'withEffect' : first}">` +
+        return spidsOf(a).map((spid, k) => `<p:par><p:cTn id="${id++}" presetID="${preset}" presetClass="${cls}" presetSubtype="${sub}" fill="hold"${partly.has(spid) ? '' : ` grpId="${a.lastFirst && a.target.para !== undefined && forward.has(spid) ? 1 : 0}"`} nodeType="${k ? 'withEffect' : first}">` +
           `<p:stCondLst><p:cond delay="${ms(it.start - g0)}"/></p:stCondLst><p:childTnLst>${behaviours(a, spid)}</p:childTnLst></p:cTn></p:par>`).join('');
       }).join('');
       return `<p:par><p:cTn id="${id++}" fill="hold"><p:stCondLst><p:cond delay="${ms(g0)}"/></p:stCondLst><p:childTnLst>${effects}</p:childTnLst></p:cTn></p:par>`;
@@ -1033,11 +1037,8 @@ export function timingXml(anims: Anim[], spidsOf: (a: Anim) => number[], media: 
   }).join('');
   const spids = [...new Set(live.flatMap((a) => spidsOf(a)))].filter((s) => !partly.has(s));
   const byPara = new Set(live.filter((a) => a.target.para !== undefined).flatMap((a) => spidsOf(a)));
-  // (Reverse Order: ECMA-376 Part 1, 19.5.13 bldP, rev. It is said once for the text box, so only when each of its animations has it)
-  const reversed = new Set(byPara);
-  for (const a of live) if (a.target.para !== undefined && !a.lastFirst) for (const s of spidsOf(a)) reversed.delete(s);
   const xml = `<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst>` +
-    `${mainSeq}${triggered}${clicked}${nodes}</p:childTnLst></p:cTn></p:par></p:tnLst>${spids.length ? `<p:bldLst>${spids.map((s) => `<p:bldP spid="${s}" grpId="0"${byPara.has(s) ? ' build="p"' : ''}${reversed.has(s) ? ' rev="1"' : ''}/>`).join('')}</p:bldLst>` : ''}</p:timing>`;
+    `${mainSeq}${triggered}${clicked}${nodes}</p:childTnLst></p:cTn></p:par></p:tnLst>${spids.length ? `<p:bldLst>${spids.map((s) => `<p:bldP spid="${s}" grpId="0"${byPara.has(s) ? ' build="p"' : ''}${reversed.has(s) && !forward.has(s) ? ' rev="1"' : ''}/>${reversed.has(s) && forward.has(s) ? `<p:bldP spid="${s}" grpId="1" build="p" rev="1"/>` : ''}`).join('')}</p:bldLst>` : ''}</p:timing>`;
   // number the timing nodes in the order they are written, as PowerPoint does
   let n = 0;
   return xml.replace(/<p:cTn id="\d+"/g, () => `<p:cTn id="${++n}"`);
