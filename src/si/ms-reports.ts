@@ -944,12 +944,14 @@ function cellNames(cell: string): [number, number, string][] {
 function massNames(text: string): [number, number, string][] {
   const out: [number, number, string][] = [];
   const add = (from: number, to: number, names: typeof cellNames) => { for (const [a, b, kind] of names(text.slice(from, to))) out.push([from + a, from + b, kind]); };
-  const gaps = [...text.matchAll(/\t\s*|\s{2,}/g)].filter((m) => m.index > 0 && m.index + m[0].length < text.length);
+  const gaps = [...text.matchAll(/\t\s*|\s{2,}(?![\s(])/g)].filter((m) => m.index > 0 && m.index + m[0].length < text.length);
   if (gaps.length) {
     let from = 0;
     for (const m of gaps) { add(from, m.index, cellNames); from = m.index + m[0].length; }
     add(from, text.length, cellNames);
-    return out;
+    // (a wide space inside a name, "Calculated  m/z    Found  m/z", makes more names of it than there are columns)
+    const whole = rawNames(text), both = (names: [number, number, string][]): boolean => names.some(([, , k]) => k === 'calc') && names.some(([, , k]) => k === 'meas');
+    return whole.length < out.length && both(whole) ? whole : out;
   }
   const two = text.matchAll(WORD_LAST).next().value;
   if (!two) return rawNames(text);
@@ -999,8 +1001,6 @@ export function headerColumns(line: string): string[] | null {
   MZ_TEXT.lastIndex = 0;
   if (MZ_TEXT.test(line)) { MZ_TEXT.lastIndex = 0; return null; }
   MZ_TEXT.lastIndex = 0;
-  // ("m/z calculated" alone is a heading over the values under it)
-  if (loneHeading(line)) return null;
   const found = headerNames(line).map(([, , k]) => k);
   if (!found.length) return null;
   const rest = line.replace(HEADER_MASS, ' ');
@@ -1069,7 +1069,7 @@ function loneHeading(line: string): 'calc' | 'meas' | null {
   t = t.replace(/\s*[([]\s*(?:Da|amu|u|Th|m\/z)\s*[)\]]$/i, '');
   t = t.replace(/\s+for\s+(?:\[[^\]]*\][+\-−⁺⁻]?•?\s*)?(?:[A-Z][a-z]?\d*)+(?:[+\-−⁺⁻]•?|•[+\-−⁺⁻]?)?(?:\s*\([^)\d]*\))?$/, '').replace(/\s*:$/, '');
   if (!t) return null;
-  const ms = cellNames(t);
+  const ms = massNames(t);
   if (ms.length !== 1 || ms[0][0] !== 0 || ms[0][1] !== t.length) return null;
   return ms[0][2] === 'calc' || ms[0][2] === 'meas' ? ms[0][2] : null;
 }
@@ -1179,7 +1179,11 @@ function splitCells(line: string, d: string): string[] {
 /** A delimited text with the line breaks inside its cells in quotes ("m/z<break>calcd") as spaces, so that each row is one line. */
 function joinedCells(text: string): string {
   if (!text.includes('"')) return text;
-  return text.replace(/(^|[\t;,\r\n])"((?:[^"]|""){0,2000})"(?=[ ]{0,8}(?:[\t;,\r\n]|$))/g, (m) => (/^[\r\n]/.test(m) ? m[0] + m.slice(1).replace(/\s*[\r\n]\s*/g, ' ') : m.replace(/\s*[\r\n]\s*/g, ' ')));
+  return text.replace(/(^|[\t;,\r\n])"((?:[^"]|""){0,2000})"(?=[ ]{0,8}(?:[\t;,\r\n]|$))/g, (m, before: string, cell: string) => {
+    // (a ditto mark or an inch's in a cell of its own, or one never closed, starts no cell in quotes: the lines after it are rows)
+    if (!/[\r\n]/.test(cell) || /^\s*(?:$|[\t;,\r\n])/.test(cell) || cell.includes('\t') || cell.split(/[\r\n]+/).slice(1).some((l) => /^[^,;]*[,;][^,;]*[,;]/.test(l))) return m;
+    return before + m.slice(before.length).replace(/\s*[\r\n]\s*/g, ' ');
+  });
 }
 
 /** Rows of a delimited text, whether it uses decimal commas, and whether it has a delimiter (tab, semicolon, comma) rather than spaces. */
@@ -1243,7 +1247,7 @@ function massKinds(row: string[], under: string[][], comma: boolean): (string | 
  */
 function twoRowHeader(rows: string[][], r: number, comma: boolean): string[] | null {
   const top = rows[r], low = rows[r + 1];
-  if (!low || [...top, ...low].some((c) => cellNumber(c, comma) !== null) || top.filter((c) => c.trim()).length >= low.filter((c) => c.trim()).length) return null;
+  if (!low || [...top, ...low].some((c) => cellNumber(c, comma) !== null) || top.filter((c) => c.trim()).length > low.filter((c) => c.trim()).length) return null;
   const under = rows.slice(r + 2, r + 202);
   const both = (row: string[]): boolean => { const kinds = massKinds(row, under, comma); return kinds.includes('calc') && kinds.includes('meas') && kinds.every((k, c) => !k || columnNumbers(under, c, comma) === 'exact'); };
   if (both(top)) return null;

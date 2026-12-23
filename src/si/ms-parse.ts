@@ -17,7 +17,7 @@ import { after, guarded, guardedAt, notAfter } from '../regex-behind';
 import { oneSpace, trimChars, trimEndChars } from '../text/space-runs';
 import { pushAll } from '../io/min-max';
 import { goesOnAsSentence } from './caption-sentence';
-import { CELL_NOTE, ER_GAP, drBeforeLabel, drPattern, ratioAfterIsOwn, ratioPoints, slashErs } from './dr';
+import { CELL_NOTE, ER_GAP, aloneInBrackets, drBeforeLabel, drPattern, labelHasOwn, ratioAfterIsOwn, ratioPoints, slashErs } from './dr';
 
 const NORM: Record<string, string> = {
   '−': '-', '–': '-', '—': '-', '‐': '-', '‑': '-', '：': ':', '∶': ':',
@@ -45,7 +45,9 @@ const PATTERNS: [string, string, true?][] = [
   ['ee', String.raw`\bee\s*(?:[=:]|of)?\s*(?<v>[<>≥≤]?\s*${NUM})\s*%`],
   ['ee', String.raw`enantiomeric\s+excess(?:\s+of)?\s*(?<v>[<>≥≤]?\s*${NUM})\s*%`],
   ['de', String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%\s*de\b`],
-  ['er', String.raw`(?<v>${RATIO})\s*[)\]]?\s*(?:e\.?r\.?|er)\b`],
+  ['er', String.raw`(?<v>${RATIO})\s*(?:e\.?r\.?|er)\b`],
+  // ("(97:3) er": all its brackets hold, compile)
+  ['er', String.raw`(?<v>${RATIO})\s?[)\]]\s?(?:e\.?r\.?|er)\b(?!\()`],
   ['er', String.raw`\b(?:e\.?r\.?|er|enantiomeric\s+ratios?)(?![A-Za-z])${ER_GAP}(?<v>${RATIO})`],
   ['dr', String.raw`(?<v>${DR})\s*(?:d\.?r\.?|dr)\b`],
   ['dr', String.raw`\b(?:d\.?r\.?|dr)\s*[=:]?\s*\(?(?<v>${DR})`],
@@ -79,7 +81,7 @@ const compile = ([k, p, own]: (typeof PATTERNS)[number]): [string, RegExp] => {
   if (k === 'dr' && p.startsWith('(?<v>')) return [k, guarded(re, (m, s) => drBeforeLabel(s, m.index, m.index + m[0].length, m.groups!.v))];
   // (a ratio between two labels is one's only: "10:1 dr 97:3 er", "d.r. 10:1 e.r. 97:3")
   if (['er', 'dr', 'rr', 'ez'].includes(k)) {
-    return [k, guarded(re, (m, s) => (p.startsWith('(?<v>') ? !ratioAfterIsOwn(s, m.index + m[0].length)
+    return [k, guarded(re, (m, s) => (p.startsWith('(?<v>') ? !ratioAfterIsOwn(s, m.index + m[0].length) && (!p.includes('[)') || (aloneInBrackets(s, m.index, m.index + m.groups!.v.length) && !labelHasOwn(s, m.index + m.groups!.v.length)))
       : /[=:]\s*[([]?$/.test(m[0].slice(0, -m.groups!.v.length)) || ratioAfterIsOwn(s, m.index + m[0].length - m.groups!.v.length)))];
   }
   return [k, own ? notAfter(re, /[\w.-]/) : re];

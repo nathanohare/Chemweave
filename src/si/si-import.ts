@@ -891,16 +891,18 @@ const OF_ANOTHER = /\((?:(?:made|prepared|obtained|derived|starting)\s)?(?:from|
 /** The same in a sentence, up to a comma or its end: "prepared from 2a (10:1 dr)", "using 2a of 10:1 dr", "the starting material had 10:1 dr". Not what a ratio was measured from. */
 const OF_ANOTHER_CLAUSE = /\b(?:(?:made|prepared|obtained|derived|starting)\s(?:from|using)|from|using|starting\smaterial|precursor)\s(?!(?:the\s|a\s|its\s)?(?:crude|chiral|integrat|(?:[\d¹³¹⁹]{1,3}[A-Z]\s)?NMR|HPLC|SFC|GC))(?:[ed]\.\s?[er]\.|\d[.,]\d|\([^()]{0,120}\)|[^.,;()]){1,120}/gi;
 /** A ratio or ee of another time: "10:1 dr before recrystallization". */
-const BEFORE_NOW = /\(?(?:(?:[<≤>≥]\s?)?\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?){1,6}\s?(?:[ed]r|[ed]\.\s?r\.)|(?:[ed]r|[ed]\.\s?r\.)\s?[=:]?\s?\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?){1,6}|\d{1,3}(?:\.\d{1,3})?\s?%\s?ee)\s\(?(?:before|prior\sto)(?![A-Za-z])[^(),;.]{0,80}\)?/gi;
+const BEFORE_NOW = /\(?(?:(?:[<≤>≥]\s?)?\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?){1,6}\s?(?:[ed]r|[ed]\.\s?r\.)|(?:[ed]r|[ed]\.\s?r\.)\s{0,8}(?:[=:]|of|is|was)?\s?\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?){1,6}|\d{1,3}(?:\.\d{1,3})?\s?%\s?ee|ee\s?(?:[=:]|of|is|was)?\s?\d{1,3}(?:\.\d{1,3})?\s?%)\s\(?(?:before(?!\sand\safter)|prior\sto)(?![A-Za-z])[^(),;.]{0,80}\)?/gi;
 /** Whether a part of a text gives a ratio or an ee with its label. */
 const GIVES_SELECTIVITY = /(?:\d\s?:\s?\d|%).*?(?:[^A-Za-z.](?:[ed]r|ee|de)(?![A-Za-z])|[ed]\.\s?[er]\.)|(?:[^A-Za-z.](?:[ed]r|ee|de)|[ed]\.\s?[er]\.)\s?[=:]?\s?[<≤>≥]?\s?\d/;
+/** A clause that names a procedure, a catalyst, a column or an amount before its brackets, or whose brackets start with the yield: they are the compound's own, "using GP2 (90%, 95% ee)", "from 50 mg of 2a (90%, 97:3 er)". */
+const ITS_OWN_RESULT = /\(\s?(?:[<≤>≥~]\s?)?\d{1,3}(?:\.\d{1,3})?\s?%(?!\s?(?:ee|de)(?![A-Za-z]))|\b(?:GP|general|procedure|method|conditions|cat(?:alyst|\.)|ligand|column|chiralcel|chiralpak|mol\s?%)(?![A-Za-z])/i;
 /** A text with what it says of another material's ee, er or dr blanked out, and those parts. */
 function withoutAnother(text: string): { text: string; parts: string[] } {
   const parts: string[] = [];
   const blank = (p: string): string => { parts.push(p.trim()); return ' '.repeat(p.length); };
   const out = text.replace(OF_ANOTHER, (p) => (/\d\s?:\s?\d|%/.test(p) ? blank(p) : ' '.repeat(p.length)))
     .replace(BEFORE_NOW, blank)
-    .replace(OF_ANOTHER_CLAUSE, (p) => (GIVES_SELECTIVITY.test(p) ? blank(p) : p));
+    .replace(OF_ANOTHER_CLAUSE, (p) => (GIVES_SELECTIVITY.test(p) && !ITS_OWN_RESULT.test(p) ? blank(p) : p));
   return { text: out, parts };
 }
 

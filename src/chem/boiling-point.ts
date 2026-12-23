@@ -41,8 +41,8 @@ export function boilingAtOneAtm(c: number, mmHg: number): number {
 /** Near enough to normal pressure (700 to 800 mmHg) to list as the boiling point. */
 export const nearNormal = (mmHg: number): boolean => mmHg >= 700 && mmHg <= 800;
 
-/** Whether a boiling point measured at this pressure can be carried to 1 atm: from 1 mmHg up to about normal pressure. The estimate is fitted below 1 atm; from 50 atm it would give a number far off. */
-export const carriedToOneAtm = (mmHg: number): boolean => mmHg >= 1 && mmHg <= 800;
+/** Whether a boiling point measured at this pressure can be carried to 1 atm: from 1 mmHg up to 2 atm. The estimate is fitted below 1 atm, so just above it, where it moves a value by a few degrees, it still serves; from 50 atm it would give a number far off. */
+export const carriedToOneAtm = (mmHg: number): boolean => mmHg >= 1 && mmHg <= 1520;
 
 /** A boiling point as read: °C at about 1 atm, or worked out at 1 atm (`estimate`) from the measurement in `from`; `how`: what else the compound does at that temperature, or does there instead of boiling. */
 export interface BoilingPoint { c: number; estimate: boolean; how?: Change; from?: { c: number; pressure: string } }
@@ -55,7 +55,7 @@ const PRESSURES = /((?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,8})?(?:e[-+]?\d{1,3}
 /** The first pressure in a text, or null. */
 const pressureIn = (text: string): RegExpExecArray | null => text.matchAll(PRESSURES).next().value ?? null;
 /** A pressure in mmHg written against "bp" as its subscript, "bp10 118 °C", "b.p.12: 98 °C", at the end of the text before the temperature. */
-const BP_SUBSCRIPT = /\bb\.?p\.?(\d{1,3}(?:\.\d{1,3})?) ?[:=,]? ?$/i;
+const BP_SUBSCRIPT = /\bb\.?p\.?(\d{1,3}(?:\.\d{1,3})?)(?: ?[-–] ?\d{1,3})? ?[:=,]? ?$/i;
 /** The pressure a text starts with, in mmHg (NaN: a gauge pressure, or a power of ten that lost its raised digits), and how long it is; or null. */
 export function pressureAtStart(text: string): { mmHg: number; length: number } | null {
   const m = pressureIn(text.slice(0, 80));
@@ -74,6 +74,8 @@ export function pressureBefore(before: string, later: boolean): number | null {
   if (/vapou?r/i.test(t)) return null;
   const all = [...t.matchAll(PRESSURES)], m = all[all.length - 1];
   if (!m || !(later ? /^ ?\]? ?\)? ?: ?$/ : /^ ?\]? ?\)? ?[:,=]? ?$/).test(t.slice(m.index + m[0].length)) || /[\d.,+^*×⁻−-]$/.test(t.slice(0, m.index))) return null;
+  // ("capillary 3 mm, 100 °C" is a length: a bare mm is a pressure here only with a colon after it)
+  if (/^mm$/i.test(m[3]) && !/:\s?$/.test(t)) return null;
   return pressureAtStart(t.slice(m.index))?.mmHg ?? null;
 }
 /** Said to be under vacuum, or a pressure in a form not read here: the value beside it isn't an ordinary boiling point. */
@@ -193,5 +195,5 @@ export function readBoilingPoint(texts: string[]): BoilingPoint | null {
 /** Of the boiling points PubChem's sources write, the first that is at about 1 atm, or else that says no pressure; when there is none, the first as it is, with its pressure. */
 export function normalBoilingText(texts: string[]): string | undefined {
   const all = texts.map((t) => ({ t, at: readings(t).filter((r) => !r.breaksAt || r.mmHg !== null) }));
-  return (all.find(({ at }) => at.some((r) => r.mmHg !== null && nearNormal(r.mmHg))) ?? all.find(({ at }) => at.some((r) => r.mmHg === null)))?.t ?? texts[0];
+  return (all.find(({ at }) => at.some((r) => !r.breaksAt && r.mmHg !== null && nearNormal(r.mmHg))) ?? all.find(({ at }) => at.some((r) => !r.breaksAt && r.mmHg === null)) ?? all.find(({ at }) => at.some((r) => !r.breaksAt)) ?? all.find(({ at }) => at.length))?.t ?? texts[0];
 }

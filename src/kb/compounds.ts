@@ -245,13 +245,15 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
   let a = toCelsius(h.a, h.unit), b = h.b === undefined ? null : toCelsius(h.b, h.unit);
   // "120 to 110" or "170-2": the first number alone
   let range = b !== null && b > a ? b : null;
-  // a boiling point measured only at a lower pressure: worked out at 1 atm, the measurement in the note
+  // a boiling point measured only at a lower pressure: estimated at 1 atm, the measurement in the note
   if (boiling && h.mmHg !== null && !nearNormal(h.mmHg) && h.mmHg > 0) {
     // below 1 mmHg the extrapolation runs hundreds of degrees, and a compound that decomposes never
     // boils at 1 atm (nor is a sublimation temperature a boiling point): no number then, only the measurement behind the "i"
     // (nor is one above normal pressure carried down to it: the estimate is fitted to reduced pressures)
     if (!carriedToOneAtm(h.mmHg) || saysItBreaksDown(t) || saysItSublimes(p.slice(p.lastIndexOf(';', h.at) + 1).split(';')[0])) return { value: null, note: noteText(t) };
     const est = (c: number) => Math.round(boilingAtOneAtm(c, h.mmHg!));
+    // (nor one estimated above where it is said to decompose: "180 °C (dec); 100 °C at 10 mm Hg")
+    if (hits.some((x) => x.breaks && toCelsius(x.a, x.unit) < est(a))) return { value: null, note: noteText(t) };
     a = est(a);
     if (range !== null) range = est(range);
     const v = shown(q, a, range);

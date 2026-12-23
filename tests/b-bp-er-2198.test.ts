@@ -6,7 +6,7 @@
 // estimate is compared with the reading it comes from, and the ee of an er is |a − b| / (a + b), its definition (IUPAC Gold Book,
 // enantiomer excess).
 import { beforeAll, describe, expect, it } from 'vitest';
-import { boilingAtOneAtm, readBoilingPoint } from '../src/chem/boiling-point';
+import { readBoilingPoint } from '../src/chem/boiling-point';
 import { pubchemCard, pubchemCompound, type Fetch } from '../src/chem/pubchem';
 import { tempCell } from '../src/kb/compounds';
 import { compileSi } from '../src/si/compile-doc';
@@ -23,14 +23,17 @@ beforeAll(modalWindows);
 describe('Physical Constants boiling points at other pressures', () => {
   const at = (text: string): [number | undefined, boolean] => { const c = tempCell(text, 'bp'); return [c?.value ?? undefined, !!c?.estimate]; };
   it('cm Hg, inHg and microns are pressures', () => {
-    // (1 cm Hg is 10 mmHg by definition)
-    expect(at('100 °C at 10 cm Hg')).toEqual([Math.round(boilingAtOneAtm(100, 100)), true]);
+    // CRC Handbook of Chemistry and Physics, Vapor Pressure of Water: it boils at 50 °C under 12.35 kPa (9.26 cm Hg) and at 100 °C under 1 atm
+    const water = at('50 °C at 9.26 cm Hg');
+    expect(Math.abs(water[0]! - 100)).toBeLessThan(10);
+    expect(water[1]).toBe(true);
     expect(at('100 °C at 2 inHg')[1]).toBe(true);
     for (const t of ['50 °C at 100 microns', '100 °C at 100 micrometers Hg']) expect(at(t)[0], t).toBeUndefined();
   });
   it('a pressure written before the temperature is its pressure', () => {
-    const want = [Math.round(boilingAtOneAtm(118, 10)), true];
-    for (const t of ['bp10 118 °C', 'bp₁₀ 118 °C', 'at 10 mm Hg: 118 °C']) expect(at(t), t).toEqual(want);
+    // 120 °C at 10 mmHg by hand from Trouton's rule, as tests/kb-value-notes.test.ts has it: 247.9 °C at 1 atm
+    const want = [248, true];
+    for (const t of ['bp10 120 °C', 'bp₁₀ 120 °C', 'at 10 mm Hg: 120 °C']) expect(at(t), t).toEqual(want);
     expect(at('bp760 100 °C')).toEqual([100, false]);
     expect(at('760 mm Hg: 245 °C, 10 mm Hg: 118 °C')).toEqual([245, false]);
     expect(at('100 °C at 10 mm Hg, 250 °C')).toEqual([250, false]);
@@ -39,6 +42,11 @@ describe('Physical Constants boiling points at other pressures', () => {
     expect(at('200 °C at 50 atm')[0]).toBeUndefined();
     expect(readBoilingPoint(['200 °C at 50 atm'])).toBeNull();
     expect(at('100 °C at 380 mm Hg')[1]).toBe(true);
+  });
+  it('a length is no pressure, and no estimate above where it decomposes', () => {
+    // no source needed: the made-up temperature itself is what is read
+    expect(at('capillary 3 mm, 100 °C')).toEqual([100, false]);
+    expect(at('180 °C (dec); 100 °C at 10 mm Hg')[0]).toBeUndefined();
   });
   it('a temperature the compound only decomposes at is not its boiling point beside one under vacuum', () => {
     expect(at('119 °C at 10 mm Hg; 250 °C (decomposes)')[0]).toBeUndefined();
@@ -65,6 +73,7 @@ describe('the compound card', () => {
 
 describe('HRMS table headers', () => {
   const masses = (text: string): unknown => { const r = readTableText(text); return [[...r.measured], r.calculated]; };
+  // no source needed: made-up masses, only which column each is read from is checked
   const want = [[285.076], [285.0757]];
   it('"m/z exp." beside "m/z calcd" is the found mass, with tabs or spaces', () => {
     for (const gap of ['\t', '   ', ' ']) {
@@ -76,6 +85,12 @@ describe('HRMS table headers', () => {
   it('a line break in a header cell in quotes', () => {
     expect(masses('"m/z\ncalcd","m/z\r\nfound",ppm\n285.0757,285.0760,1.0\n')).toEqual(want);
   });
+  it('two columns named m/z and Calculated, a wide space inside a name, and ditto marks', () => {
+    expect(masses('m/z   Calculated\n285.0760   285.0757')).toEqual(want);
+    expect(masses('Calculated  m/z    Found  m/z\n285.0757    285.0760')).toEqual(want);
+    expect(masses('m/z\tm/z\ncalcd\tfound\n285.0757\t285.0760')).toEqual(want);
+    expect((masses('Compound\tCalcd\tFound\n1a\t285.0757\t285.0760\n"\t285.0757\t285.0761\n"\t285.0757\t285.0762') as number[][])[0]).toHaveLength(3);
+  });
   it('"m/z" on a row of its own over "calcd" and "found"', () => {
     expect(masses(',m/z,,\nCompound,calcd,found,ppm\n1a,285.0757,285.0760,1.0\n')).toEqual(want);
   });
@@ -86,6 +101,11 @@ describe('Manuscript Check: the ee of an er', () => {
     for (const t of ['er [97/3]', 'er of 97/3', 'e.r. of 97/3', 'er 97 to 3', 'er (HPLC) 97/3', 'er (S/R) 97/3', '(97/3) er', 'enantiomeric ratio 97/3', '(97/3)', 'e.r. (S/R = 3/97)']) expect(eeValue(t), t).toEqual(['', 94, true]);
     for (const t of ['er of 97/3', '(97:3) er', 'enantiomeric ratio of 97:3']) expect(parseValues(t).er, t).toBe('97:3');
     expect(eeValue('94% ee')).toEqual(['', 94, false]);
+  });
+  it('an eluent, a range, a catalyst or another label’s ratio is no er', () => {
+    for (const t of ['er (hexanes:iPrOH) 90:10', 'er (hexanes) 90:10', '(hexanes/EtOAc 10:1) er was determined', 'Er(OTf)3 (10:1)', 'er 90 to 95 (3 runs)']) expect(parseValues(t).er, t).toBeUndefined();
+    for (const t of ['97:3 er (90:10, hexanes/iPrOH)', '10:1 dr (NMR) 97:3 er', 'dr (10:1) er (97:3)', 'er 97/3 by HPLC']) expect(parseValues(t).er, t).toBe('97:3');
+    for (const t of ['10:1 dr (NMR) 97:3 er', 'dr (10:1) er (97:3)', '10:1 dr (1:1, CDCl3)']) expect(parseValues(t).dr, t).toBe('10:1');
   });
 });
 
@@ -99,6 +119,12 @@ describe('Manuscript Check: tables in two halves', () => {
     expect(Object.values(row.cells)).toEqual(['1', '90', '95', '80', '70']);
     expect(row.fields).toEqual({ entry: '1' });
   });
+  it('isolated beside NMR or crude, and after beside before, give the product’s own', () => {
+    const fields = (rows: string[][]): unknown => wordTable(rows)!.rows[0].fields;
+    expect(fields([['', 'Isolated', 'NMR'], ['Entry', 'Yield', 'Yield'], ['1', '80%', '90%']])).toEqual({ entry: '1', yield: '80', yield_nmr: '90' });
+    expect(fields([['', 'Crude', '', 'Isolated', ''], ['Entry', 'Yield', 'dr', 'Yield', 'dr'], ['1', '90%', '5:1', '80%', '10:1']])).toEqual({ entry: '1', yield: '80', dr: '10:1' });
+    expect(fields([['', 'Before', 'After'], ['Entry', 'ee', 'ee'], ['1', '80%', '99%']])).toEqual({ entry: '1', ee: '99' });
+  });
 });
 
 describe('Import SI: er and dr', () => {
@@ -110,13 +136,14 @@ describe('Import SI: er and dr', () => {
     }
   });
   it('the dr of the starting material, or before recrystallization, is not the compound’s, and is listed', () => {
-    for (const t of ['Prepared from 2a (10:1 dr).', 'The starting material had 10:1 dr.', 'Yield: 45 mg (90%), starting from 10:1 dr material.', 'Yield: 45 mg (90%) using 2a of 10:1 dr.', '(10:1 dr before recrystallization)']) {
+    for (const t of ['Prepared from 2a (10:1 dr).', 'The starting material had 10:1 dr.', 'Yield: 45 mg (90%), starting from 10:1 dr material.', 'Yield: 45 mg (90%) using 2a of 10:1 dr.', '(10:1 dr before recrystallization)', 'Yield: 45 mg (90%), dr of 10:1 before recrystallization.']) {
       const [, dr, left] = read(t);
       expect(dr, t).toBeNull();
-      expect(left.join(' '), t).toContain('10:1 dr');
+      expect(left.join(' '), t).toMatch(/10:1 dr|dr of 10:1/);
     }
     expect(read('Yield: 45 mg (90%, 20:1 dr) (10:1 dr before recrystallization).')[1]).toBe('20:1');
     expect(read('Yield: 45 mg (90%), 10:1 dr.')).toEqual([null, '10:1', []]);
+    for (const t of ['Yield: 45 mg (90%), 97:3 er (90:10, hexanes/iPrOH).', 'Yield: 45 mg (90%), 97:3 er using a Chiralcel OD-H column.']) expect(read(t)[0], t).toBe('97:3 er');
   });
   it('"10:1 d.r. and 97:3 e.r.", and D.R. and E.R. in capitals', () => {
     for (const t of ['10:1 d.r. and 97:3 e.r.', 'D.R. 10:1, E.R. 97:3']) expect(read(t), t).toEqual(['97:3 er', '10:1', []]);

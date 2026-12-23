@@ -516,8 +516,15 @@ export function wordTable(rows: string[][]): P.Table | null {
       const fields = P.rowFields(cells);
       // (two groups' results that differ: which is the row's isn't known)
       for (const f of RESULTS) {
-        const own = cols.filter((k) => grouped.has(k) && row[k]?.trim() && P.headerField(header[k]) === f);
-        if (new Set(own.map((k) => row[k].trim())).size > 1) { delete fields[f]; if (f === 'er') delete fields.ee_from_er; }
+        let own = cols.filter((k) => grouped.has(k) && row[k]?.trim() && P.headerField(titles[k]) === f);
+        const last = own.filter((k) => !/\b(?:crude|before|initial)\b/i.test(titles[k]));
+        if (new Set(own.map((k) => row[k].trim())).size < 2) continue;
+        // ("Crude" beside "Isolated", "Before" beside "After" recrystallization: the product's own is the other one)
+        if (last.length && last.length < own.length) own = last;
+        if (new Set(own.map((k) => row[k].trim())).size > 1) { delete fields[f]; if (f === 'er') delete fields.ee_from_er; continue; }
+        const one = P.rowFields({ [titles[own[0]]]: row[own[0]] });
+        if (one[f] !== undefined) fields[f] = one[f];
+        if (f === 'er' && one.ee_from_er !== undefined) fields.ee_from_er = one.ee_from_er;
       }
       outRows.push({ cells, fields, bbox: [] as unknown as P.TableRow['bbox'] });
     }
