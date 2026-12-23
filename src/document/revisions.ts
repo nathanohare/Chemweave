@@ -165,11 +165,13 @@ function cutInserted<T extends Revisable>(t: T, start: number, end: number): T {
   const elsewhere = marksOf(paras.filter((_p, i) => i !== a)), own = marksOf([t.paras?.[a]]), gave = new Set<string | object>();
   const from = text.lastIndexOf('\n', start - 1) + 1;
   if (start > from && !rt.sliceRuns(t.runs, from, start).some((r) => parseRev(r.rev)?.kind === 'ins')) {
-    const heads = paraHeads(out.runs);
+    const heads = ownHeads(out.runs);
     paras.forEach((p, i) => { if (i !== a && heads[i] === 'del') for (const x of marksIn(p)) gave.add(x); });
   }
   const starts = text[end - 1] !== '\n';
-  const goes = marksIn(paras[a]).filter((x) => gave.has(x) || (starts && (typeof x === 'string' ? elsewhere.names.has(x) && !own.names.has(x) : (elsewhere.entries.has(x) || copiedEntries.has(x)) && !own.entries.has(x))));
+  // (what is left on both sides is part of the copy: its entries stay)
+  const inCopy = start > from && paraHeads(out.runs)[a] === 'ins' && rt.sliceRuns(t.runs, end, end + 1).some((r) => parseRev(r.rev)?.kind === 'ins');
+  const goes = marksIn(paras[a]).filter((x) => gave.has(x) || (starts && (typeof x === 'string' ? elsewhere.names.has(x) && !own.names.has(x) : (elsewhere.entries.has(x) || (!inCopy && copiedEntries.has(x))) && !own.entries.has(x))));
   return goes.length ? { ...out, paras: paras.map((p, i) => (i === a ? withoutMarks(p, heldOf(goes)) : p)) } : out;
 }
 
@@ -202,13 +204,30 @@ function insertedIn(runs: TextRun[]): Set<number> {
   let para = 0;
   for (const r of runs) {
     const ins = parseRev(r.rev)?.kind === 'ins';
-    r.text.split('\n').forEach((s, k) => { if (k) para++; if (ins && s) put.add(para); });
+    r.text.split('\n').forEach((s, k, all) => { if (k) para++; if (ins && (s || k < all.length - 1)) put.add(para); });
   }
   return put;
 }
 
-/** What a decision on every change goes by to leave each mark once (onceEach): what each paragraph's start is, and which have text put in. */
-type Decided = { heads: ReturnType<typeof paraHeads>; put: ReadonlySet<number>; accept: boolean };
+/** What a decision on every change goes by to leave each mark once (onceEach): what each paragraph's start and the start of its own text are, and which have text put in. */
+type Decided = { heads: ReturnType<typeof paraHeads>; own: ReturnType<typeof ownHeads>; put: ReadonlySet<number>; accept: boolean };
+
+/** What the start of each paragraph's own text is, past any put in before it with Track Changes: 'ins' for a paragraph all put in. */
+export function ownHeads(runs: TextRun[]): ('ins' | 'del' | null)[] {
+  const heads: ('ins' | 'del' | null)[] = ['ins'];
+  let found = false;
+  for (const r of runs) {
+    const kind = parseRev(r.rev)?.kind ?? null;
+    r.text.split('\n').forEach((s, k, all) => {
+      // (its line break is the last of it)
+      if (!found && kind !== 'ins' && (s || k < all.length - 1)) { heads[heads.length - 1] = kind; found = true; }
+      if (k < all.length - 1) { heads.push('ins'); found = false; }
+    });
+  }
+  // (the last paragraph, empty: there is no break to tell)
+  if (!found && (!runs.length || rt.plainText(runs).endsWith('\n'))) heads[heads.length - 1] = null;
+  return heads;
+}
 
 /** The pieces of the text between two places, each with its offset. */
 function pieces(runs: TextRun[], start: number, end: number): { start: number; end: number; rev: Revision | null }[] {
@@ -317,9 +336,9 @@ export function decide<T extends Revisable>(t: T, accept: boolean, start = 0, en
     at += len;
   }
   const decided = !out.some((r) => r.rev);
-  const heads = decided || accept ? paraHeads(runs) : [];
+  const heads = paraHeads(runs);
   if (accept) paras = copiesKept(paras, text, (i, at) => decided || (heads[i] === 'ins' && at >= lo && at < hi));
-  return { ...t, runs: rt.normalizeRuns(out), paras: joinCutParas(paras, text, gone, decided ? { heads, put: insertedIn(runs), accept } : undefined) };
+  return { ...t, runs: rt.normalizeRuns(out), paras: joinCutParas(paras, text, gone, heads, decided ? { heads, own: ownHeads(runs), put: insertedIn(runs), accept } : undefined) };
 }
 
 /** The index entries and marked citations of text copied and pasted with Track Changes on: they go when it is rejected. */
@@ -361,7 +380,7 @@ type Cut = [from: number, to: number, put: boolean];
  * were empty or put in (text typed before a marked paragraph, and Enter, leave its marks on the text typed),
  * but not those a paragraph that stays has too (a marked paragraph cut and pasted, then rejected).
  */
-function joinCutParas(paras: ParaStyle[], text: string, gone: Cut[], all?: Decided): ParaStyle[] {
+function joinCutParas(paras: ParaStyle[], text: string, gone: Cut[], heads: ReturnType<typeof paraHeads>, all?: Decided): ParaStyle[] {
   if (!gone.length) return paras;
   // (runs side by side, a line and its line break in another look, are one cut)
   gone = gone.reduce<Cut[]>((out, [a, b, put]) => {
@@ -392,7 +411,9 @@ function joinCutParas(paras: ParaStyle[], text: string, gone: Cut[], all?: Decid
     for (; from > b; from--) marksOf([ps[from]], later);
     // (what came with a copy put in with Track Changes goes with it)
     const [x, y, put] = gone[i];
-    const bare = (p: ParaStyle | null): ParaStyle | null => (put && p ? withoutCopied(p) : p);
+    // (but not from a copy it is in the middle of, which is still there)
+    const within = !all && heads[a] === 'ins' && x > 0 && text[x - 1] !== '\n';
+    const bare = (p: ParaStyle | null): ParaStyle | null => (put && p && !within ? withoutCopied(p) : p);
     const base = bare(ps[a])!, last = bare(ps[b] && withoutMarks(ps[b], later));
     const whole = last && (x === 0 || text[x - 1] === '\n') && text[y - 1] === '\n';
     const marked = whole && (put || b - a === y - x) ? ps.slice(a, b).map(bare).flatMap((p) => (p && (p.marks || p.xe || p.ta) ? [withoutMarks(p, stay())] : [])) : [];
@@ -426,7 +447,7 @@ const heldOf = (marks: (string | object)[]): HeldMarks => ({ names: new Set(mark
  * where it was pasted: accepted, they stay on the paragraph whose start was put in, and rejected, on the one whose start was deleted
  * (of two such, on the one with text put in, or on the one without).
  */
-function onceEach(ps: (ParaStyle | null)[], was: ParaStyle[], { heads, put, accept }: Decided): void {
+function onceEach(ps: (ParaStyle | null)[], was: ParaStyle[], { heads, own, put, accept }: Decided): void {
   const on = new Map<string | object, number[]>();
   ps.forEach((p, i) => { for (const x of marksIn(p)) { const at = on.get(x); if (!at) on.set(x, [i]); else if (at[at.length - 1] !== i) at.push(i); } });
   const drop = new Map<number, (string | object)[]>();
@@ -434,10 +455,10 @@ function onceEach(ps: (ParaStyle | null)[], was: ParaStyle[], { heads, put, acce
     if (at.length < 2) continue;
     const rank = (i: number): number => {
       let best = 0;
-      for (let q = i; q < was.length && (q === i || !ps[q]); q++) if (marksIn(was[q]).includes(x)) best = Math.max(best, (heads[q] === null ? 2 : (heads[q] === 'ins') === accept ? 4 : 0) + (put.has(q) === accept ? 1 : 0));
+      for (let q = i; q < was.length && (q === i || !ps[q]); q++) if (marksIn(was[q]).includes(x)) best = Math.max(best, (accept ? { ins: 4, del: 0, no: 2 }[heads[q] ?? 'no'] : { ins: 0, del: 4, no: 2 }[own[q] ?? 'no']) + (put.has(q) === accept ? 1 : 0));
       return best;
     };
-    const ranks = at.map(rank), stays = at[ranks.indexOf(Math.max(...ranks))];
+    const ranks = at.map(rank), stays = at[ranks.indexOf(ranks.reduce((a, b) => Math.max(a, b)))];
     for (const i of at) if (i !== stays) drop.set(i, [...(drop.get(i) ?? []), x]);
   }
   for (const [i, marks] of drop) ps[i] = withoutMarks(ps[i]!, heldOf(marks));
@@ -796,5 +817,5 @@ function cutGone<T extends Revisable>(t: T, left: (r: TextRun) => boolean): T {
     at += len;
   }
   if (!gone.length) return t;
-  return { ...t, runs: rt.normalizeRuns(out), paras: joinCutParas(fitParas(t.paras, paraCount(text)), text, gone) };
+  return { ...t, runs: rt.normalizeRuns(out), paras: joinCutParas(fitParas(t.paras, paraCount(text)), text, gone, paraHeads(t.runs)) };
 }

@@ -48,6 +48,11 @@ describe('a compound number with a tracked prime', () => {
     const t = number([{ text: 'a', bold: true, rev: del }, { text: 'b', bold: true, rev: ins }, { text: '′', bold: true }, { text: ' was' }], { 'a′': 'c-a', 'b′': 'c-prime' });
     expect(numberKey(t, 1, hides)).toEqual({ key: 'c-prime', id: '1b′' });
   });
+  it('is the number as it was in the Original view', () => {
+    const t = number([{ text: 'a', bold: true, rev: del }, { text: 'b', bold: true, rev: ins }, { text: '′', bold: true }], { 'a′': 'c-a', 'b′': 'c-prime' });
+    expect(numberKey(t, 1, (r) => goneInView(r, { mode: 'original' }))).toEqual({ key: 'c-a', id: '1a′' });
+    expect(numberKey(t, 1, (r) => goneInView(r, { mode: 'all' }))).toEqual({ key: 'c-prime', id: '1b′' });
+  });
   it('takes no footnote letter or word in another look for its own', () => {
     expect(numberKey(number([{ text: 'b', bold: true }, { text: 'a', sup: true }]), 1)).toEqual({ key: 'c-b', id: '1b' });
     expect(numberKey(number([{ text: 'b', bold: true }, { text: 'c', italic: true }]), 1)).toEqual({ key: 'c-b', id: '1b' });
@@ -55,6 +60,7 @@ describe('a compound number with a tracked prime', () => {
   it('a letter only in deleted text is still used', () => {
     const view = { targets: [], pages: new Map() } as unknown as SiView;
     expect(nextLetter(number([{ text: 'a', bold: true, rev: del }, { text: 'b', bold: true, rev: ins }], {}), 1, view)).toBe('c');
+    expect(nextLetter(number([{ text: 'a', bold: true, rev: del }, { text: 'b', italic: true, rev: del }, { text: 'c', bold: true, rev: ins }], {}), 1, view)).toBe('d');
   });
 });
 
@@ -100,6 +106,8 @@ describe('a page reference to a caption inside an object', () => {
     for (const got of back) {
       const t = ('doc' in got ? got.doc : got) as DocText;
       expect(bookmarkInner(t, '_Cap9')?.cell).toEqual({ r: 119, c: 0 });
+      // (Word's is a field, checked above; the others have the page as text)
+      if (got !== back[0]) expect(rt.plainText(t.runs).split('\n')[0]).toBe(`${shown}See `);
     }
   }, SLOW);
 });

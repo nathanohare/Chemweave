@@ -63,7 +63,7 @@ import { Ruler, docRulerPrefs, rulerGeometryOf, type RulerGeometry } from './rul
 import { StylesPane } from './styles-pane';
 import { TOF_NAMES, tocEntries, tofEntries } from '../document/toc';
 import { cellsText, countText, documentText, rangeText, rangesText } from '../document/word-count';
-import { changeName, changesIn, countChanges, decide, decideEverywhere, goneInView, keepDeleted, noteCopied, paraHeads, parseRev, proofedPlace, shownOnly, proofedRuns, readsAs, reviewAuthor, reviewers, setTrackFormatting, trackFormattingIn, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
+import { changeName, changesIn, countChanges, decide, decideEverywhere, goneInView, keepDeleted, noteCopied, ownHeads, parseRev, proofedPlace, shownOnly, proofedRuns, readsAs, reviewAuthor, reviewers, setTrackFormatting, trackFormattingIn, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
 import { highlightUnder } from '../document/ink-highlight';
 import { PageInk, type InkPens } from './page-ink';
 import { drawThings, type InkThing } from '../ai/ink-draw';
@@ -2944,7 +2944,7 @@ export class DocumentMode {
     const was = ed.t, { text, start, end } = ed;
     const last = start > 0 && text[start - 1] !== '\n' ? ed.selected().paras.at(-1) : undefined;
     // (an entry that a paragraph not cut has too, as when a tracked cut and paste were decided apart, stays that one's; not one deleted with Track Changes, which this text was moved from)
-    const p1 = paraAt(text, start), p2 = paraAt(text, end), heads = paraHeads(was.runs);
+    const p1 = paraAt(text, start), p2 = paraAt(text, end), heads = ownHeads(was.runs);
     const stays = marksOf(was.paras.filter((_p, k) => (k < p1 || k > p2) && heads[k] !== 'del')).entries;
     if (!ed.replaceSelection([], undefined, 'cut')) return;
     // (with Track Changes, text is only marked deleted, but what was put in with it goes)
