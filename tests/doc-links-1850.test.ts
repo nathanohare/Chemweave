@@ -94,7 +94,9 @@ describe('a page reference to a caption inside an object', () => {
     const docx = await writeDocx(f.t, { picture: async () => null as never, svgToPng: async () => new Uint8Array(), pages: () => pages, pageCount: () => 9, innerPages: () => inside } as never);
     const back = [await readDocx(docx, {} as never), await readRtf(await writeRtf(f.t, { pages, pageCount: 9, innerPages: inside } as never)), await readOdt(await writeOdt(f.t, { pages, pageCount: 9, innerPages: inside } as never))];
     const { strFromU8, unzipSync } = await import('fflate');
-    expect(strFromU8(unzipSync(docx)['word/document.xml'])).toMatch(new RegExp(`PAGEREF[\\s\\S]{0,400}?>${Number(shown)}</w:t>`));
+    const xml = strFromU8(unzipSync(docx)['word/document.xml']), field = xml.slice(xml.indexOf('PAGEREF'));
+    expect(Number(shown)).toBeGreaterThan(1);
+    expect(field.slice(0, field.indexOf('</w:p>'))).toContain(`>${shown}</w:t>`);
     for (const got of back) {
       const t = ('doc' in got ? got.doc : got) as DocText;
       expect(bookmarkInner(t, '_Cap9')?.cell).toEqual({ r: 119, c: 0 });
