@@ -6,6 +6,7 @@
 // statutes, rules…) by category, each with its pages. Like the contents, both are worked out
 // again whenever the text changes, with page numbers from laying the document out.
 
+import type { InnerPlace } from './inner-objects';
 import type { AuthorityMark, IndexMark, ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
 import { withStack, layoutText, type Glyphs, type LaidLine, type Measure } from '../text/layout';
@@ -41,11 +42,13 @@ export type MarkedText = Pick<DocText, 'runs' | 'paras'> & { objects?: DocText['
 
 /** Whether a run is left out of what is read (deleted text in a markup view that hides it: revisions.ts goneInView). */
 export type Gone = (r: TextRun) => boolean;
-/** A page's number as printed: that of a paragraph, or, with `end`, of the endnote that object is (its paragraph's where it isn't laid out). */
-export type PageOf = (para: number, end?: number) => string;
+/** A page's number as printed: that of a paragraph, or, with `end`, of the endnote that object is (its paragraph's where it isn't laid out), or, with `at`, of the row or text box in the paragraph. */
+export type PageOf = (para: number, end?: number, at?: InnerPlace) => string;
 
-/** A paragraph with marks: the body's paragraph it is on (itself, or the one holding the table, text box or note it is in), and the endnote it is in, if any. */
-interface MarkPlace { para: number; end?: number; ps: ParaStyle; /** The document with this paragraph's style changed. */ put(ps: ParaStyle): DocText }
+/** Where a mark is: the body's paragraph it is on (itself, or the one holding the table, text box or note it is in), the endnote it is in, if any, and the outermost table's cell or text box. */
+export interface MarkedAt { para: number; end?: number; at?: InnerPlace }
+/** A paragraph with marks. */
+interface MarkPlace extends MarkedAt { ps: ParaStyle; /** The document with this paragraph's style changed. */ put(ps: ParaStyle): DocText }
 
 /**
  * The paragraphs `gone` text takes away whole, with their marks: those strictly inside one deletion. Its first and last are joined into
@@ -81,25 +84,26 @@ function eachMarked(t: MarkedText, gone: Gone | undefined, see: (m: MarkPlace) =
   const objects = t.objects ?? {};
   const has = (ps: ParaStyle | undefined): ps is ParaStyle => !!ps && !!(ps.xe?.length || ps.ta?.length);
   const swap = (paras: ParaStyle[] | undefined, i: number, ps: ParaStyle) => (paras ?? []).map((x, j) => (j === i ? ps : x));
-  const own = (text: { runs: TextRun[]; paras?: ParaStyle[] }, at: { para: number; end?: number }, put: (paras: ParaStyle[]) => DocText): boolean => {
+  const own = (text: { runs: TextRun[]; paras?: ParaStyle[] }, at: MarkedAt, put: (paras: ParaStyle[]) => DocText): boolean => {
     if (!text.paras?.some(has)) return false;
     const out = goneParas(text.runs, gone);
     return text.paras.some((ps, i) => has(ps) && !out.has(i) && !!see({ ...at, ps, put: (next) => put(swap(text.paras, i, next)) }));
   };
   // (each object once, however deep, and no deeper than the objects go: a damaged file's table that holds itself is met once)
   const seen = new Set<number>();
-  const inside = (id: number, at: { para: number; end?: number }): boolean => {
+  const inside = (id: number, at: MarkedAt): boolean => {
     if (seen.has(id)) return false;
     seen.add(id);
     const o = objects[id];
     if (o?.kind !== 'table' && o?.kind !== 'textbox' && o?.kind !== 'note') return false;
     const set = (next: DocText['objects'][number]): DocText => ({ ...doc, objects: { ...doc.objects, [id]: next } });
-    const here = o.kind === 'note' && o.end ? { para: at.para, end: id } : at;
-    const texts: { runs: TextRun[]; paras?: ParaStyle[] }[] = o.kind === 'table' ? o.table.rows.flat() : [o];
+    const here: MarkedAt = o.kind === 'note' ? (o.end ? { para: at.para, end: id } : at) : at.at || at.end !== undefined ? at : { ...at, at: { id, para: 0 } };
+    const cellAt = (r: number, c: number): MarkedAt => (here.at?.id === id ? { ...here, at: { id, cell: { r, c }, para: 0 } } : here);
     if (o.kind === 'table') {
-      if (o.table.rows.some((row, r) => row.some((cell, c) => own(cell, here, (paras) => set({ ...o, table: { ...o.table, rows: o.table.rows.map((x, ri) => (ri === r ? x.map((y, ci) => (ci === c ? { ...y, paras } : y)) : x)) } }))))) return true;
+      if (o.table.rows.some((row, r) => row.some((cell, c) => own(cell, cellAt(r, c), (paras) => set({ ...o, table: { ...o.table, rows: o.table.rows.map((x, ri) => (ri === r ? x.map((y, ci) => (ci === c ? { ...y, paras } : y)) : x)) } }))))) return true;
     } else if (own(o, here, (paras) => set({ ...o, paras }))) return true;
-    return texts.some((x) => x.runs.some((r) => r.obj !== undefined && !gone?.(r) && inside(r.obj, here)));
+    const within = (x: { runs: TextRun[] }, place: MarkedAt): boolean => x.runs.some((r) => r.obj !== undefined && !gone?.(r) && inside(r.obj, place));
+    return o.kind === 'table' ? o.table.rows.some((row, r) => row.some((cell, c) => within(cell, cellAt(r, c)))) : within(o, here);
   };
   const out = goneParas(t.runs, gone);
   const body = (p: number): boolean => { const ps = t.paras[p]; return has(ps) && !out.has(p) && !!see({ para: p, ps, put: (next) => ({ ...doc, paras: swap(t.paras, p, next) }) }); };
@@ -111,24 +115,28 @@ function eachMarked(t: MarkedText, gone: Gone | undefined, see: (m: MarkPlace) =
   }
 }
 
-/** The paragraphs with marks for an index or table of authorities (those holding a table, text box or note with marks included): their pages are the ones listed. */
-export function markedParas(t: MarkedText, gone?: Gone): number[] {
-  const out = new Set<number>();
-  eachMarked(t, gone, (m) => { out.add(m.para); });
-  return [...out];
+/** The places an index or table of authorities lists the pages of. */
+export function markedPlaces(t: MarkedText, gone?: Gone): MarkedAt[] {
+  const out: MarkedAt[] = [];
+  eachMarked(t, gone, ({ para, end, at }) => { out.push({ para, end, at }); });
+  return out;
 }
 
 const key = (s: string) => s.trim().toLocaleLowerCase();
 const collate = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 
 /** Where a mark is, and how its page is printed. */
-interface Mark { para: number; end?: number; bold?: boolean; italic?: boolean }
+interface Mark extends MarkedAt { bold?: boolean; italic?: boolean }
 
 /** Pages in the order of the text, each once (a bold or italic mark makes its page so); endnotes, set after the text, last. */
 function pagesFor(marks: Mark[], pageOf: PageOf): PageRef[] {
   const out = new Map<string, PageRef>();
-  for (const m of [...marks].sort((a, b) => Number(a.end !== undefined) - Number(b.end !== undefined) || a.para - b.para)) {
-    const label = pageOf(m.para, m.end);
+  // (a table's rows in their order: its cells are read before the tables inside them)
+  const objects = new Map<number, number>();
+  for (const { at } of marks) if (at && !objects.has(at.id)) objects.set(at.id, objects.size);
+  const object = ({ at }: Mark) => (at ? objects.get(at.id)! : -1), row = ({ at }: Mark) => at?.cell?.r ?? 0;
+  for (const m of [...marks].sort((a, b) => Number(a.end !== undefined) - Number(b.end !== undefined) || a.para - b.para || object(a) - object(b) || row(a) - row(b))) {
+    const label = pageOf(m.para, m.end, m.at);
     if (!label) continue;
     const got = out.get(label) ?? { label };
     if (m.bold) got.bold = true;
@@ -152,7 +160,7 @@ export function indexLetter(text: string): string {
 export function indexItems(t: MarkedText, pageOf: PageOf, letters = false, gone?: Gone): ListItem[] {
   type Main = { text: string; marks: Mark[]; see?: string; subs: Map<string, Main> };
   const mains = new Map<string, Main>();
-  eachMarked(t, gone, ({ para, end, ps }) => {
+  eachMarked(t, gone, ({ para, end, at, ps }) => {
     for (const m of ps.xe ?? []) {
       if (!m.main.trim()) continue;
       let e = mains.get(key(m.main));
@@ -163,7 +171,7 @@ export function indexItems(t: MarkedText, pageOf: PageOf, letters = false, gone?
         e = s;
       }
       if (m.see?.trim()) e.see ??= m.see.trim();
-      else e.marks.push({ para, end, bold: m.bold, italic: m.italic });
+      else e.marks.push({ para, end, at, bold: m.bold, italic: m.italic });
     }
   });
   const sorted = (m: Map<string, Main>) => [...m.values()].sort((a, b) => collate.compare(a.text, b.text));
@@ -179,11 +187,11 @@ export function indexItems(t: MarkedText, pageOf: PageOf, letters = false, gone?
 }
 
 /** The citations marked for a table of authorities, each once: its long form (from the mark that gives one) and category, and where it is marked. */
-export interface Authority { short: string; long: string; cat: number; paras: number[]; /** For each of `paras`, the endnote it is in, if any. */ ends: (number | undefined)[] }
+export interface Authority { short: string; long: string; cat: number; paras: number[]; /** For each of `paras`, the endnote it is in, if any. */ ends: (number | undefined)[]; /** And the cell or text box. */ places?: (InnerPlace | undefined)[] }
 
 export function authorities(t: MarkedText, gone?: Gone): Authority[] {
   const got = new Map<string, Authority>();
-  eachMarked(t, gone, ({ para, end, ps }) => {
+  eachMarked(t, gone, ({ para, end, at, ps }) => {
     for (const m of ps.ta ?? []) {
       const short = m.short.trim() || m.long?.trim() || '';
       if (!short) continue;
@@ -193,6 +201,8 @@ export function authorities(t: MarkedText, gone?: Gone): Authority[] {
       if (m.cat && !a.cat) a.cat = m.cat;
       a.paras.push(para);
       a.ends.push(end);
+      // (left out when none is in one)
+      if (at) (a.places ??= [])[a.paras.length - 1] = at;
     }
   });
   for (const a of got.values()) { if (!a.long) a.long = a.short; if (!a.cat) a.cat = 1; }
@@ -212,7 +222,7 @@ export function toaItems(t: MarkedText, cat: number, pageOf: PageOf, passim = fa
     if (!mine.length && !cat) continue;
     out.push({ level: 0, text: categoryName(c), pages: [], paras: [] });
     for (const a of mine) {
-      const pages = pagesFor(a.paras.map((para, i) => ({ para, end: a.ends[i] })), pageOf);
+      const pages = pagesFor(a.paras.map((para, i) => ({ para, end: a.ends[i], at: a.places?.[i] })), pageOf);
       out.push({ level: 1, text: a.long, pages: passim && pages.length >= PASSIM ? [{ label: 'passim', italic: true }] : pages, paras: a.paras });
     }
   }
@@ -383,12 +393,13 @@ function clean(m: IndexMark): IndexMark {
   return { main: m.main.trim(), ...(m.sub?.trim() ? { sub: m.sub.trim() } : {}), ...(m.see?.trim() ? { see: m.see.trim() } : {}), ...(m.bold ? { bold: true } : {}), ...(m.italic ? { italic: true } : {}) };
 }
 
-/** The paragraphs whose text has `find` as a whole word or phrase (ignoring case), in order. */
+/** The paragraphs whose text has `find` as a whole word or phrase (ignoring case), in order. An accent typed as its own character is part of its word, as for Find. */
 export function paragraphsWith(t: Pick<DocText, 'runs'>, find: string): number[] {
   const f = find.trim();
   if (!f) return [];
+  const edge = '(?:[\\ufe00-\\ufe0f]|[^\\p{L}\\p{N}\\p{Mn}\\p{Mc}])';
   const esc = f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
-  const re = new RegExp(`(^|[^\\p{L}\\p{N}])${esc}(?=$|[^\\p{L}\\p{N}])`, 'iu');
+  const re = new RegExp(`(^|${edge})${esc}(?=$|${edge})`, 'iu');
   return rt.plainText(t.runs).split('\n').flatMap((p, i) => (re.test(p) ? [i] : []));
 }
 
@@ -499,6 +510,16 @@ export function parseIndex(instr: string): { cols?: number; right?: boolean; let
   const c = switchArg(w, 'c'), e = switchArg(w, 'e'), h = switchArg(w, 'h');
   const cols = typeof c === 'string' ? Math.max(1, Math.min(4, Math.round(Number(c)) || 1)) : 1;
   return { ...(cols > 1 ? { cols } : {}), ...(typeof e === 'string' && e.includes('\t') ? { right: true } : {}), ...(h !== undefined ? { letters: true } : {}) };
+}
+
+/** Whether an INDEX or TOA field lists only some entries or part of the text (INDEX \\b, \\f and \\p, TOA \\b): a switch, not such letters in a quoted argument. */
+export function listsPart(instr: string): boolean {
+  // (an argument can stand right after its switch, \e" ", and the next switch right after that, so the quotes are followed one by one)
+  let outside = '', quoted = false;
+  for (let i = 0; i < instr.length; i++) {
+    if (instr[i] === '"') { quoted = !quoted; outside += ' '; } else if (!quoted) outside += instr[i]; else if (instr[i] === '\\') i++;
+  }
+  return (/^\s*INDEX\b/i.test(instr) ? /\\[bfp]\b/i : /\\b\b/i).test(outside);
 }
 
 /** A TOA field's category and passim switch, or null. */

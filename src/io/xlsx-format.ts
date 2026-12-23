@@ -7,7 +7,7 @@
 import { xml, xmlAttr, hex6, kid, kids, onOff } from './ooxml';
 import { mainXml, keptWithDxfs, withDxfs, X14_NS, XM_NS } from './xlsx-view';
 import type { CondFormat, CfRule, CfLook, CfValue, CfOp, IconSetName } from '../sheet/conditional';
-import { newCondFormat, isTrueFalse } from '../sheet/conditional';
+import { newCondFormat, isTrueFalse, ruleHome } from '../sheet/conditional';
 import type { TableDef } from '../sheet/table-styles';
 import { Range, parseRange, cellName, rangeName } from '../sheet/refs';
 import { tokenize } from '../sheet/formula';
@@ -77,7 +77,8 @@ export function condFormatsXml(rules: CondFormat[], dxf: (l: CfLook) => number, 
     if (!cf.ranges.length) return '';
     priority++;
     const sqref = cf.ranges.map(rangeName).join(' ');
-    const first = cellName(cf.ranges[0].r1, cf.ranges[0].c1);
+    // (Excel works a rule's formula out from the top-left corner of all its ranges, whichever is listed first)
+    const home = ruleHome(cf.ranges), first = cellName(home.row, home.col);
     const stop = cf.stop ? ' stopIfTrue="1"' : '';
     const r = cf.rule;
     const withLook = (attrs: string, body = '') => {
