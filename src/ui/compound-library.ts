@@ -16,7 +16,7 @@ import {
   type LibCompound, type LibraryData, type LibSpectrum,
 } from '../library/library';
 import type { Library } from '../library/library-store';
-import { problemText, repairCompounds, undoRepair, type LibraryCheck, type Repaired } from '../library/check';
+import { problemText, repairCompounds, undoRepair, type LibraryCheck, type Repaired } from '../library/repair';
 import type { ImportProgress } from './si-import-dialog';
 import { sayInWindow } from './window-drop';
 import type { Contents } from '../model';
