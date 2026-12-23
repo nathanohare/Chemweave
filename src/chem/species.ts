@@ -226,8 +226,9 @@ const hydrogens = (f: string) => { const m = /H(?![a-z])(\d*)/.exec(f); return m
  * porphyrin) has both taken off.
  */
 function writtenH(body: string, freeL = false): number | null {
-  const onMetal = isMetal(elementNumber(/^\[?([A-Z][a-z]?)/.exec(body)?.[1] ?? '') ?? 0);
   const toks = tokenize(body);
+  // (wherever the metal is written, ClFe(salen) too)
+  const onMetal = toks.some((t) => t.kind === 'el' && isMetal(elementNumber(t.text) ?? 0));
   const stack: number[] = [0];
   for (const t of toks) {
     if (t.kind === 'other' && t.text === '(') { stack.push(0); continue; }

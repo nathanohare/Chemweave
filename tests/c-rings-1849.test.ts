@@ -123,6 +123,13 @@ describe('a ligand in brackets on a metal', () => {
       'Pd(AcO)2': 'C4H6O4Pd', 'Pd(MeO)2': 'C2H6O2Pd', 'Sc(TfO)3': 'C3F9O9S3Sc', 'Pd(PivO)2': 'C10H18O4Pd', 'Cu(BzO)2': 'C14H10CuO4',
       'Pd(PhS)2': 'C12H10PdS2', 'Pd(Et3N)2Cl2': 'C12H30Cl2N2Pd', 'Pd(CNtBu)2Cl2': 'C10H18Cl2N2Pd', 'Ti(iPrO)4': 'C12H28O4Ti', 'PdCl2(OPPh3)2': 'C36H30Cl2O2P2Pd', 'Pd(CNCy)2Cl2': 'C14H22Cl2N2Pd',
     });
+    // no source needed: sums as above, each thiolate C3H7S or C4H9S and each amine or phosphine as sold
+    await each({
+      'Pd(iPrS)2': 'C6H14PdS2', 'Pd(SiPr)2': 'C6H14PdS2', 'Pd(iBuS)2': 'C8H18PdS2', 'Pd(nPrS)2': 'C6H14PdS2', 'Pd(nBuS)2': 'C8H18PdS2', 'Pd(iPr3N)2Cl2': 'C18H42Cl2N2Pd', 'Pd(iBu3N)2Cl2': 'C24H54Cl2N2Pd',
+      'Pd(iBu3P)2Cl2': 'C24H54Cl2P2Pd', 'Pd(O2CMe)2': 'C4H6O4Pd', 'MoO2(O2CMe)2': 'C4H6MoO6', 'Pd(SiMe3)2': 'C6H18PdSi2', 'Pd(SiPr3)2': 'C18H42PdSi2',
+    });
+    expect(expanded('Pd(iPrS)2')).not.toMatch(/Si|Sn/);
+    expect([typed('Pd(iPrS)2'), typed('Pd(iPr3N)2Cl2')]).toEqual(['C6H14PdS2', 'C18H42Cl2N2Pd']);
     // (two phosphine oxides and two chlorides: palladium(II), d⁸, 16 electrons: Crabtree, chapter 2)
     expect(count('PdCl2(OPPh3)2')).toBe('2 8 16');
   });
@@ -161,8 +168,17 @@ describe('a ligand that bonds a metal by two bonds', () => {
     expect(Object.fromEntries(Object.keys(want).map((t) => [t, typed(t)]))).toEqual(want);
   });
   it('but keeps those written in its name', async () => {
-    // no source needed: H2salen's two hydrogens are in its name; one H more is on it than on salen
-    expect(await formula('Cu(H2salen)Cl2')).not.toBe('C16H14Cl2CuN2O2');
+    // no source needed: H2salen's, H2TPP's and H2OEP's two hydrogens are in their names, and each is the molecule as sold
+    await each({ 'Cu(H2salen)Cl2': 'C16H16Cl2CuN2O2', 'Fe(H2TPP)Cl2': 'C44H30Cl2FeN4', 'Zn(H2OEP)Cl2': 'C36H46Cl2N4Zn' });
+    expect(count('Cu(H2salen)Cl2')).toMatch(/^2 9 /);
+  });
+  it('and one of two alkali metals, one on each', async () => {
+    // no source needed: sodium oxalate, disodium catecholate and dilithium BINOLate, both acid hydrogens replaced
+    await each({ 'Na2(ox)': 'C2Na2O4', 'K2(ox)': 'C2K2O4', 'Na2(cat)': 'C6H4Na2O2', 'Li2(BINOL)': 'C20H12Li2O2', 'Ca(ox)': 'C2CaO4' });
+  });
+  it('and so with the metal written after another ligand, in a text box', () => {
+    // no source needed: the same sums
+    expect([typed('ClFe(salen)'), typed('Cl2Ti(TADDOL)')]).toEqual(['C16H14ClFeN2O2', 'C31H28Cl2O4Ti']);
   });
 });
 
@@ -190,5 +206,19 @@ describe('a metal with two oxo groups and other ligands', () => {
     // Chemistry of the Elements, 2nd ed., 1997, chapters 22 and 23)
     for (const label of ['MoO2(acac)2', 'MoO2Cl2(THF)2', 'MoO2(cat)', 'MoO2(OtBu)2']) expect(count(label), label).toMatch(/^6 0 /);
     expect(count('VO(acac)2')).toMatch(/^4 1 /);
+    // (and a peroxide beside them: chromium(VI), molybdenum(VI) and titanium(IV); ibid., chapters 21 and 23)
+    for (const label of ['CrO(O2)2', 'MoO2(O2)', 'MoO(O2)2']) expect(count(label), label).toMatch(/^6 0 /);
+    expect(count('TiO(O2)')).toMatch(/^4 0 /);
+    // (O2 with no oxide beside it is left as it was read, a neutral ligand to set by hand)
+    expect(count('Pt(PPh3)2(O2)')).toMatch(/^0 10 /);
+  });
+});
+
+describe('the electron count of a label', () => {
+  it('reads a complex in square brackets, and a phosphine with tert-butyl groups as one', () => {
+    // no source needed: the count is compared with the same label without its brackets
+    for (const label of ['Pd(OAc)2', 'PdCl2(PPh3)2', 'Pd(CNtBu)2Cl2', 'Pd(DPPF)Cl2', 'Pd(Et3N)2Cl2']) expect(count(`[${label}]`), label).toBe(count(label));
+    // (palladium(II), d⁸, 16 electrons, with two phosphines and two chlorides: Crabtree, chapter 2)
+    for (const label of ['[PdCl2(PPh3)2]', 'Pd(PtBu2Et)2Cl2', 'Pd(PtBu2H)2Cl2', 'Pd(PtBuPh2)2Cl2', 'Pd(P(tBu)2Et)2Cl2']) expect(count(label), label).toBe('2 8 16');
   });
 });

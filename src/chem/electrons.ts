@@ -20,7 +20,7 @@
 
 import { chargeDigitAt } from './typed-charge';
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
-import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, lowestValence, metalBondRoom, metalFormula, groupNumber, valenceOfBonds } from './elements';
+import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, lowestValence, metalBondRoom, metalFormula, groupNumber, valenceOfBonds } from './elements';
 import { DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
 import { hapticAllene, metalCarbonyl } from './hapto';
@@ -205,6 +205,8 @@ function metalLabelParts(label: string): { z: number; ligands: string[]; orders:
     // (an ion in brackets of its own, [PtCl4]2−; not [Pd]+, a metal whose ligands aren't said)
     label = /^\[([A-Z][a-z]?[^a-z[\]][^[\]]*)\]$/.exec(label)?.[1] ?? label;
   }
+  // (a neutral complex in square brackets, [Pd(OAc)2]; not a phosphine whose letters spell platinum, [PtBu2Me])
+  else if (!startsAsGroup(label) && !/^\[PtBu/.test(label)) label = /^\[([A-Z][a-z]?[^a-z[\]][^[\]]*)\]$/.exec(label)?.[1] ?? label;
   // (a complex ion in its square brackets, [Cu(MeCN)4]BF4, with its counterions after it)
   const salt = saltLabel(label), counter = salt?.counter ?? [];
   if (salt) label = salt.ion;
@@ -217,7 +219,7 @@ function metalLabelParts(label: string): { z: number; ligands: string[]; orders:
   const ligands: string[] = [];
   /** How many bonds to the metal each ligand makes (2 for a methylidene, CH₂; otherwise 1). */
   const orders: number[] = [];
-  const re = /\(([^()]+)\)(\d*)|([A-Z][a-z]?)(\d*)/y;
+  const re = /\(((?:[^()]|\([^()]{1,40}\))+)\)(\d*)|([A-Z][a-z]?)(\d*)/y;
   let rest = m[2];
   while (rest.length) {
     re.lastIndex = 0;
@@ -471,6 +473,8 @@ function labelClass(label: string, order: number, others: number): { l: number; 
   if (SPELLED_ANIONS[label] !== undefined) return { l: 0, x: SPELLED_ANIONS[label] };
   // a ligand from the Ligand Library: its L and X count (dtbbpy L₂, salen L₂X₂, Cp′ η⁵ L₂X)
   const lig = ligandByAbbr(label);
+  // (one written with its two acid hydrogens, H2salen, is the neutral molecule)
+  if (lig && lig.x === 2 && /^H2/.test(label)) return { l: lig.l, x: 0 };
   if (lig) return { l: lig.l, x: lig.x, ...(lig.hapto ? { hapto: lig.hapto } : {}) };
   if (labelDonates(label, others)) return { l: 1, x: 0 };
   return { l: 0, x: order };
@@ -769,9 +773,13 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         notes.get(m)!.push(`${[...new Set(parts.counter.map((c) => c.name))].join(' and ')} is counted as a counterion, not as a ligand.`);
       }
       const oxo = parts ? labelOxo(z, parts.ligands, chargeAt(m)) : false;
+      const beside = (parts?.ligands ?? []).map((l) => (l === 'O2' || elementNumber(l) === 8 ? 2 : labelClass(l, 1, 0).x)).reduce((t, x) => t + x, 0);
+      const peroxo = oxo && !!parts?.ligands.includes('O') && beside + chargeAt(m) <= (groupNumber(z) ?? 0) && (groupNumber(z) ?? 0) <= 7;
       for (const [k, lig] of (parts?.ligands ?? []).entries()) {
         const lz = elementNumber(lig);
-        const c = oxo && lz !== undefined && BARE_ION[lz] ? { l: 0, x: lowestValence(lz)!, hapto: undefined } : labelClass(lig, parts!.orders[k], 0);
+        const c = oxo && lz !== undefined && BARE_ION[lz] ? { l: 0, x: lowestValence(lz)!, hapto: undefined }
+          // (an O2 beside an oxide is a peroxide, X₂: CrO(O2)2 is Cr(VI) (Greenwood & Earnshaw, 2nd ed., 1997, ch. 23))
+          : peroxo && lig === 'O2' ? { l: 0, x: 2, hapto: undefined } : labelClass(lig, parts!.orders[k], 0);
         add(m, { name: lig, l: c.l, x: c.x, z: 0, hapto: c.hapto });
         xSoFar.set(m, xSoFar.get(m)! + c.x);
       }

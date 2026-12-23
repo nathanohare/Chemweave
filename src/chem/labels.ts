@@ -81,6 +81,8 @@ const L_LIGANDS: Set<string> = new Set(['CO', 'OC', 'THF', 'DMF', 'DMSO', 'Et2O'
   'phen', 'tmeda', 'TMEDA', 'en', 'IMes', 'SIMes', 'IPr', 'SIPr', 'COD', 'NBD', 'dba', 'p-cymene', 'C6Me6']);
 // and the Ligand Library's neutral ligands (dppf, dtbbpy, IPr*, 18-crown-6)
 for (const lig of LIGANDS) if (!lig.x) for (const a of lig.abbr) L_LIGANDS.add(a);
+// and those written with the two acid hydrogens they would give up (H2salen, H2TPP)
+for (const lig of LIGANDS) if (lig.x === 2 && !lig.hapto) for (const a of lig.abbr) if (/^H2/.test(a)) L_LIGANDS.add(a);
 /** The L-type ligand labels (whole molecules when written on their own). */
 export const L_LIGAND_NAMES = L_LIGANDS;
 
@@ -99,6 +101,8 @@ export function labelDonates(label: string, others = 0, graph?: MiniGraph | null
   // (an isocyanide however it is written, MeNC, H3CNC, Me3SiNC, CNPh, as tBuNC and CyNC from the
   // Ligand Library: its terminal C gives the metal its lone pair, an L ligand)
   if (!graph && isocyanideLabel(label)) return true;
+  // (a phosphine with one or two tert-butyls, PtBu2Et, whose first letters spell platinum)
+  if (!graph && !others && /^P(?:t-?Bu2(?:Me|Et|Ph|Cy|H)|t-?Bu(?:Me|Et|Ph|Cy|H)2)$/.test(label)) return true;
   const g = graph ?? labelHeadGraph(label, others);
   const head = g?.atoms[0];
   if (!g || !head || head.dummy) return false;
@@ -492,7 +496,7 @@ export function tokenize(label: string): Token[] {
     const nick = NICK_NAMES.find((n) => rest.startsWith(n) && !/[a-z]/.test(rest[n.length] ?? '')
       && (i === 0 || !/^[CNOSB]/.test(n) || !DT_FORMULA(n) || !splitsAsFormula(out, hasMetal, n)));
     // (a name alone in brackets that is one abbreviation as a whole label, Ti(BINOL)2, is one there too)
-    const alone = /^[([]$/.test(out[out.length - 1]?.text ?? '') ? /^[A-Za-z]+(?=[)\]])/.exec(rest)?.[0] : undefined;
+    const alone = /^[([]$/.test(out[out.length - 1]?.text ?? '') ? /^(?:H2)?[A-Za-z]+(?=[)\]])/.exec(rest)?.[0] : undefined;
     const whole = alone && WHOLE_ONLY.has(alone) ? tokenize(alone) : [];
     if (alone && whole.length && (whole.length > 1 || whole[0].kind !== 'nick') && LIGAND_NAMES.has(alone) && alone !== 'NCN' && isMetal(elementNumber(/^\[?([A-Z][a-z]?)/.exec(label)?.[1] ?? '') ?? 0)) {
       // (nor is one that spells elements, Pd(PNP)Cl2 or Fe(TPP), those elements on a metal; NCN is cyanamide as often as the pincer)
@@ -2448,7 +2452,9 @@ class LabelBuilder {
       const a = this.g.atoms[i], own = this.g.bonds.filter((x) => x.a === i || x.b === i);
       if (a.z === z && !a.charge && !a.iso && own.length === (z === 8 ? 1 : 2) && own.every((x) => x.order === 1)) ends.push(i);
     }
-    if (ends.length === 1) this.bond(b, ends[0]);
+    // (of a salt of two alkali metals, Na2(ox) or Li2(BINOL), each has one)
+    const second = metal && ALKALI.has(SYMBOLS[this.g.atoms[b].z]) ? this.g.atoms.findIndex((a, i) => i !== b && i < head && a.z === this.g.atoms[b].z && !this.g.bonds.some((x) => x.a === i || x.b === i)) : -1;
+    if (ends.length === 1) this.bond(second < 0 ? b : second, ends[0]);
   }
 
   /** A counted oxyanion in brackets on a metal (OXYANION_LIGANDS); false for any other group. */
