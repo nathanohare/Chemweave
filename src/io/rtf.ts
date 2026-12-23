@@ -204,7 +204,7 @@ interface NoteState {
   /** How many runs a header or footer had after its last table, and after a small paragraph that only keeps two tables apart. */
   tableEnd?: number; gapEnd?: number;
   /** The body's rows as they were where the note began: a table in a note is the note's, and the body's go on as they were. */
-  body?: { rowDefined: boolean; rowEver: boolean; maybe: RtfReader['maybe']; held: ParaStyle[]; def: RowDef };
+  body?: { rowDefined: boolean; rowEver: boolean; maybe: RtfReader['maybe']; held: ParaStyle[]; def: RowDef; noSect: boolean };
 }
 interface ShapeState {
   depth: number; l: number; t: number; r: number; b: number; xFrom?: 'page' | 'margin'; yFrom?: 'page' | 'margin' | 'para'; wr: number; behind: boolean; hadText: boolean;
@@ -826,7 +826,7 @@ class RtfReader {
     if (d === 'pict' && parent !== 'pict') this.endPicture();
     if (d === 'xe' && parent !== 'xe') this.endEntry();
     if (d === 'sp' && parent !== 'sp') this.endShapeProperty();
-    if (this.note && this.stack.length === this.note.depth) { this.endNote(); this.noSect = false; }
+    if (this.note && this.stack.length === this.note.depth) this.endNote();
     if (this.field && this.stack.length === this.field.depth) {
       this.dropDown(this.field);
       if (this.openRef?.field === this.field) this.openRef = null;
@@ -1278,7 +1278,9 @@ class RtfReader {
 
   /** A note, header or text box begins: the body's rows are kept aside, and put back when it ends. */
   private leaveBody(): NonNullable<NoteState['body']> {
-    const body = { rowDefined: this.rowDefined, rowEver: this.rowEver, maybe: this.maybe, held: this.held, def: this.def };
+    const body = { rowDefined: this.rowDefined, rowEver: this.rowEver, maybe: this.maybe, held: this.held, def: this.def, noSect: this.noSect };
+    // (words after a break in a cell that say nothing of the section: the note's own are read afresh, and the cell's go on after it)
+    this.noSect = false;
     this.maybe = null;
     this.held = [];
     // (a note's or header's row is set out by its own \trowd: the body's cell edges stay as they were for the body's row)
@@ -1294,6 +1296,7 @@ class RtfReader {
     this.maybe = n.body.maybe;
     this.held = n.body.held;
     this.def = n.body.def;
+    this.noSect = n.body.noSect;
     this.edge = null;
   }
 

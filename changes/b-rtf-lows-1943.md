@@ -11,5 +11,5 @@ Fixed: PowerPoint files: of two animations of a text box with one paragraph, the
 Fixed: Spreadsheet: Ctrl+Enter from a percentage or a date and time left as it is gives the other cells its number format, such as 95.0%.
 Fixed: Spreadsheet: replacing only the number of a percentage with 1,200 or 1e-2 gives a percentage, not text.
 Fixed: Document: index entries and citations are there once after a copy that starts partway through a paragraph is pasted over itself, and stay on the paragraph after it.
-Fixed: SI Project: a Word file with a password that is named .doc says that it has a password.
+Fixed: SI Project: a file from Word 2007 or later with a password that is named .doc says that it has a password.
 Under the hood: Word files: long names in stored drawings count toward the limit on copies, and a stored table shown many times is checked once.

@@ -562,7 +562,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const data = stackedLines(chart) ? stackLines(shares) : shares;
   // (a stacked line chart's fitted lines are worked out from each series' own values, or its shares for 100%, as the chart
   // pane does; they are drawn on top of what the series before it add up to)
-  const bases = stackedLines(chart) ? stackBases(shares, (i) => !!chart.series[i]?.fit, (i) => !!chart.series[i]?.smooth, !!chart.y?.log) : null;
+  const bases = stackedLines(chart) ? stackBases(shares, (i) => !!chart.series[i]?.fit, (i) => !!chart.series[i]?.smooth && chart.series[i].line !== false, !!chart.y?.log) : null;
   const lift = (i: number, x: number, y: number) => (bases ? y + baseAt(bases[i], x) : y);
   // (what a stacked line's fit sits on turns at each category, so the fit is worked out there as well as at its even steps)
   const turns = (i: number, a: number, b: number): number[] => (bases?.[i] ? bases[i].pts.map((p) => p[0]).filter((x) => x > a && x < b) : []);

@@ -56,6 +56,11 @@ describe('RTF: a page or section break in a row\'s cell', () => {
 });
 
 describe('RTF: a section break in a footnote', () => {
+  it('and a footnote after one in a table cell leaves the words after it the cell\'s', () => {
+    for (const note of ['', '{\\footnote note}']) {
+      expect(doc(`First\\par\\trowd\\cellx2000\\pard\\intbl a\\sect\\sectd${note}\\pgwsxn9000 b\\cell\\row\\pard After\\par`).page.w, note).toBe(612);
+    }
+  });
   it('takes only the words in the note with it', () => {
     expect(doc('First{\\footnote note\\sect\\sectd\\pgwsxn7000}\\par').page.w).toBe(612);
     expect(doc('First{\\footnote note\\sect}\\pgwsxn9000\\par').page.w).toBe(450);
@@ -152,6 +157,11 @@ describe('Charts: a fitted line on a stacked line chart', () => {
       expect(a.pts.length > 20).toBe(smooth);
       for (const [x, y] of a.pts.slice(1, -1)) expect(Math.abs(at(fit.pts, x) - y), `log ${log}, smooth ${smooth}`).toBeLessThan(0.75);
     }
+  });
+  it('is straight on a smoothed series that draws only its markers', () => {
+    const of = series([1, 9, 2, 7], [0, 0, 0, 0]);
+    const fit = (smooth: boolean) => { const c = chart(of, smooth); c.series[0].line = false; return drawn(c, of)[0].pts; };
+    expect(fit(true)).toEqual(fit(false));
   });
   it('is level on a smoothed line that ends before it, up to its end', () => {
     // (the first line is level at 1; the second is level at 10 on it and ends at the third category)
@@ -263,6 +273,14 @@ describe('Spreadsheet: percent cells', () => {
     }
     // (a percentage in the place of the number is not one hundredth of itself, and a number too large is kept as typed)
     for (const by of ['5%', '5 %', '1e400']) {
+      wb.edit('type', () => { s.setInput(0, 0, '0.95'); s.patchStyle(R('A1'), { numFmt: '0%' }); });
+      wb.edit('Replace', () => replaceCell(s, 0, 0, { text: '95' }, by));
+      expect(s.value(0, 0), by).toBe(`${by}%`);
+    }
+  });
+  it('Replace of the number by an amount with a unit is no percentage', () => {
+    const wb = new Workbook(), s = wb.sheet;
+    for (const by of ['5 equiv', '-78 °C', '5M', '2 h', '10 mg', '$5']) {
       wb.edit('type', () => { s.setInput(0, 0, '0.95'); s.patchStyle(R('A1'), { numFmt: '0%' }); });
       wb.edit('Replace', () => replaceCell(s, 0, 0, { text: '95' }, by));
       expect(s.value(0, 0), by).toBe(`${by}%`);
