@@ -232,7 +232,7 @@ const linest = (log: boolean): FnDef => ({
       rows.push([...[...f.se].reverse().map(num), hasConst ? num(f.seIntercept) : na()]);
       rows.push(fill([num(f.r2), num(f.sey)]));
       rows.push(fill([num(f.F), f.df]));
-      rows.push(fill([f.ssreg, f.ssresid]));
+      rows.push(fill([num(f.ssreg), num(f.ssresid)]));
     }
     return array(rows);
   },

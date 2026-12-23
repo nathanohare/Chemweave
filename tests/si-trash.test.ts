@@ -41,6 +41,17 @@ describe('the Trash', () => {
     expect(snapshot(f)).toEqual(before);
   });
 
+  it('lists a plain file put there by hand, to be deleted or moved back by hand', async () => {
+    const f = exampleFolder();
+    const p = await SiProject.open(f);
+    f.files.set('trash/notes.txt', new Uint8Array([120]));
+    const [entry] = await listTrash(p);
+    expect(entry).toMatchObject({ id: 'notes.txt', kind: 'loose', name: 'notes.txt', pending: false });
+    await expect(restoreFromTrash(p, entry.id)).rejects.toThrow('This file cannot be restored here. It remains in the Trash folder (trash/notes.txt)');
+    await deleteFromTrash(p, entry.id);
+    expect([await listTrash(p), f.files.has('trash/notes.txt')]).toEqual([[], false]);
+  });
+
   it('keeps sub-sections with their section and puts it back inside its parent', async () => {
     const p = await SiProject.open(exampleFolder());
     const a = await p.addSection('text', 'Methods', undefined, TEXT);

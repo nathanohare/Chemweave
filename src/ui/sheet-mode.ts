@@ -16,7 +16,7 @@ import { soundContents } from '../io/clip-check';
 import { Workbook, Sheet, Structure, CellStyle, CellBlock, Cell, Condition, CompareOp, makeStructure, growToMerges, moveFits, filterConditionError, copyRange, valueInput, type SortMade } from '../sheet/workbook';
 import { printedCells } from '../sheet/print-range';
 import { pivotAt } from '../sheet/pivot-sheet';
-import { Range, MAX_ROWS, MAX_COLS, fitsOnSheet, colName, colIndex, cellName, parseRange, parseCellRef, keyOf, rowOf, colOf, inRange, rangesOverlap, SHIFT_OFF_SHEET } from '../sheet/refs';
+import { Range, MAX_ROWS, MAX_COLS, fitsOnSheet, colName, colIndex, cellName, typedRange, parseCellRef, keyOf, rowOf, colOf, inRange, rangesOverlap, SHIFT_OFF_SHEET } from '../sheet/refs';
 import { showsChem } from '../sheet/cell-text';
 import { cellTextHtml } from '../sheet/cell-html';
 import { canHoldRuns, looksOf, runsFrom, runsOf, typedText } from '../sheet/rich-text';
@@ -615,7 +615,7 @@ export class SheetMode {
     let sheetName = m ? (m[1] ?? m[2]).replace(/''/g, "'") : null;
     let ref = m ? m[3] : text;
     if (!m && wb.sheetNamed(text)) { sheetName = text; ref = 'A1'; }
-    if (!m && !parseRange(text.toUpperCase()) && this.formulas.goToName(text)) return;
+    if (!m && !typedRange(text) && this.formulas.goToName(text)) return;
     if (sheetName !== null) {
       const i = wb.sheets.findIndex((s) => s.name.toLowerCase() === sheetName!.toLowerCase());
       if (i < 0) { this.host.flash(`There is no sheet called "${sheetName}".`); return; }
@@ -623,7 +623,7 @@ export class SheetMode {
       // (typing that broke its cell's rule keeps the sheet where it is until its alert is answered)
       if (this.view.sheet !== wb.sheets[i]) return;
     }
-    const r = parseRange(ref.toUpperCase());
+    const r = typedRange(ref);
     if (!r && !m && this.formulas.nameSelection(text)) { this.showActive(); return; }
     if (!r) { this.host.flash(`"${text}" isn't a cell, a block of cells (for example B5 or A1:C9) or a name.`); this.showActive(); return; }
     this.view.select(r, { r: r.r1, c: r.c1 });
@@ -1489,13 +1489,14 @@ export class SheetMode {
     // (the corner's link too, where the value or link moved in brings another)
     const corner = s.cell(R.r1, R.c1);
     const twoLinks = !!corner?.link && filled.length === 1 && filled[0] !== keyOf(R.r1, R.c1) && !!s.cells.get(filled[0])?.link;
+    const other = twoLinks ? s.cells.get(filled[0]) : undefined, bareLinks = !other?.input && !other?.structure && !other?.rich;
     if (!this.edit('Merge and Center', (sh) => {
       // (Sheet.merge keeps the first value when the top-left cell is empty, and clears the rest)
       sh.merge(R);
       sh.patchStyle({ r1: R.r1, c1: R.c1, r2: R.r1, c2: R.c1 }, { align: 'center' });
     })) return;
     if (filled.length > 1) this.host.flash('Merging keeps only the first value, reading from the upper left (Undo brings the others back).', 6000);
-    else if (twoLinks) this.host.flash('Merging keeps only one link, that of the value kept (Undo brings the other back).', 6000);
+    else if (twoLinks) this.host.flash(bareLinks ? 'Merging keeps only the upper left link (Undo brings the other back).' : 'Merging keeps only one link, that of the value kept (Undo brings the other back).', 6000);
   }
 
   private colourMenu(x: number, y: number, which: 'color' | 'fill'): void {
@@ -2548,23 +2549,30 @@ export class SheetMode {
     const found = got.found === 'true';
     const width = 3 + (found ? 3 : 0) + (found && got.chart === 'mirror' ? 1 : 0), height = 4 + peaks.length;
     let col = region.c2 + 2;
-    const fits = (c0: number) => fitsOnSheet({ r1: region.r1, c1: c0, r2: region.r1 + height - 1, c2: c0 + width - 1 });
+    // (from the first row on with none hidden for the height of the table)
+    let top = region.r1;
+    for (let rr = top; rr < Math.min(MAX_ROWS, top + height); rr++) if (rowShut(s, rr)) top = rr + 1;
+    // (but beside the structure all the same where rows are hidden all over, as by a filter: showing them shows the table)
+    const partHidden = top > region.r1 + 100 || top + height > MAX_ROWS;
+    if (partHidden) top = region.r1;
+    const fits = (c0: number) => fitsOnSheet({ r1: top, c1: c0, r2: top + height - 1, c2: c0 + width - 1 });
     // (nothing held there, nothing worked out there by a property column or an array, and no table, merge, PivotTable or data table)
     const free = (c0: number) => {
-      const R = { r1: region.r1, c1: c0, r2: region.r1 + height - 1, c2: c0 + width - 1 };
+      const R = { r1: top, c1: c0, r2: top + height - 1, c2: c0 + width - 1 };
+      for (let cc = R.c1; cc <= R.c2; cc++) if (colShut(s, cc)) return false;
       // (nor the cells an array that is blocked now would fill)
       return !inTheWay(s, R) && !calculatedIn(s, R) && ![...s.spillWanted.values()].some((x) => rangesOverlap(x, R)) && !s.keysIn(R).some((k) => cellHoldsContent(s.cells.get(k)));
     };
     while (fits(col) && !free(col)) col++;
     if (!fits(col)) { this.host.flash('The isotope pattern does not fit to the right of these cells: move the structure further up or to the left.', 8000); return; }
-    const t = isotopeTable({ sheet: s.name, at: { row: region.r1, col }, source, compound, compoundStyle: source ? undefined : { chem: readsAsFormula(text) }, ion, peaks, found, chart: got.chart as IsotopeChartKind });
+    const t = isotopeTable({ sheet: s.name, at: { row: top, col }, source, compound, compoundStyle: source ? undefined : { chem: readsAsFormula(text) }, ion, peaks, found, chart: got.chart as IsotopeChartKind });
     // the sheet it was asked on, even if another is showing now (the chemistry engine may have
     // taken a while): the free cells were found there
     const shown = v.sheet === s;
     // (clear of the charts on that sheet, placed by its own row heights and the column widths the
     // table is about to set, as the chart will stand once it is in)
     const chart = t.chart ? v.clearOfCharts(t.chart, s, t.widths) : null;
-    const range = { r1: region.r1, c1: col, r2: region.r1 + t.rows - 1, c2: col + t.cols - 1 };
+    const range = { r1: top, c1: col, r2: top + t.rows - 1, c2: col + t.cols - 1 };
     if (!fitsOnSheet(range)) { this.host.flash('The isotope pattern does not fit on the sheet.', 8000); return; }
     const fill = (sh: Sheet) => {
       for (const x of t.cells) {
@@ -2576,7 +2584,7 @@ export class SheetMode {
     };
     if (!(shown ? this.edit('Insert Isotope Pattern', fill, () => range) : this.editSheet(s, 'Insert Isotope Pattern', fill, range))) return;
     if (chart && shown) v.pickChart(chart.id);
-    this.host.flash(found ? 'Enter your measured m/z and intensity values in the Found columns; the chart and ppm errors update automatically. The listed peaks remain fixed if the structure changes.' : 'You can edit the ion in its cell; the masses and abundances update automatically. The listed peaks remain fixed if the structure changes.', 8000);
+    this.host.flash((partHidden ? 'Some rows of the table are hidden. ' : '') + (found ? 'Enter your measured m/z and intensity values in the Found columns; the chart and ppm errors update automatically. The listed peaks remain fixed if the structure changes.' : 'You can edit the ion in its cell; the masses and abundances update automatically. The listed peaks remain fixed if the structure changes.'), 8000);
   }
 
   /** Chemistry > Insert Property Column…: pick properties to work out from a column of structures. */

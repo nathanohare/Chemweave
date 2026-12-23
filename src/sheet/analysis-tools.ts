@@ -10,7 +10,7 @@
 import type { CellStyle } from './workbook';
 import { ERR, Value, isError, maxOf, minOf } from './values';
 import { stepped } from './chart-stats';
-import { centerOf, leastSquares, tTail, tInv, normTail, normInv, fTail, fCdf, fInvTail } from './stats';
+import { centered, leastSquares, tTail, tInv, normTail, normInv, fTail, fCdf, fInvTail } from './stats';
 
 /** A cell of a tool's results: a value, or a formula (moving averages and smoothing). */
 export type OutCell = Value | { f: string };
@@ -37,7 +37,8 @@ class Out {
     while (this.cells.length <= r) this.cells.push([]);
     const row = this.cells[r];
     while (row.length < c) row.push(null);
-    row[c] = v;
+    // (sums too large to be held, of values near 1E200 say, are the error a formula gives for them, not the word NaN)
+    row[c] = typeof v === 'number' && !Number.isFinite(v) ? ERR.num() : v;
   }
   row(r: number, c: number, vs: OutCell[]): void {
     vs.forEach((v, i) => this.put(r, c + i, v));
@@ -321,16 +322,18 @@ export function regression(y: (number | null)[], xCols: (number | null)[][], o: 
   let r = 16 + k + 4;
   if (o.residuals || o.standardResiduals) {
     // (from the means where there is a constant: far from zero the intercept and slope · x cancel and leave their rounding)
-    const my = constant ? centerOf(n, (i) => Y[i]) : 0, mx = fit.coef.map((_, j) => (constant ? centerOf(n, (i) => X[i][j]) : 0));
-    const predicted = X.map((xs) => my + xs.reduce((s, x, j) => s + (x - mx[j]) * fit.coef[j], 0));
-    const res = Y.map((v, i) => v - predicted[i]);
+    const y0 = centered(n, (i) => Y[i]), x0 = fit.coef.map((_, j) => centered(n, (i) => X[i][j]));
+    // how far each prediction is from the mean of y
+    const rise = X.map((xs, i) => fit.coef.reduce((s, b, j) => s + (constant ? x0[j].off[i] : xs[j]) * b, 0));
+    const predicted = rise.map((v) => (constant ? y0.mean + v : v));
+    const res = Y.map((v, i) => (constant ? y0.off[i] : v) - rise[i]);
     const mr = mean(res);
     // standard residuals: each residual over the standard deviation of the residuals
     const sdRes = Math.sqrt(res.reduce((s, e) => s + (e - mr) ** 2, 0) / (n - 1));
     out.put(r, 0, 'RESIDUAL OUTPUT');
     const head = ['Observation', `Predicted ${o.yLabel || 'Y'}`, 'Residuals', ...(o.standardResiduals ? ['Standard Residuals'] : [])];
     out.row(r + 2, 0, head);
-    res.forEach((e, i) => out.row(r + 3 + i, 0, [i + 1, predicted[i], e, ...(o.standardResiduals ? [orDiv0(e / sdRes)] : [])]));
+    res.forEach((e, i) => out.row(r + 3 + i, 0, [i + 1, predicted[i], e, ...(o.standardResiduals ? [Number.isFinite(sdRes) ? orDiv0(e / sdRes) : ERR.num()] : [])]));
     out.table(r + 2, r + 2 + n, 0, head.length - 1);
   }
   if (o.normalProbability) {

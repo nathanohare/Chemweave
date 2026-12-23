@@ -10,6 +10,7 @@
 import { describe, it, expect } from 'vitest';
 import { captionRuns, documentPlainText, newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
 import { blankRef } from '../src/document/references';
+import { writeDocx } from '../src/io/docx-write';
 import { readRtf, writeRtf } from '../src/io/rtf';
 import type { ParaStyle, TextRun } from '../src/model';
 
@@ -208,10 +209,11 @@ describe('RTF headers and footers', () => {
   });
 
   it('reads a negative or huge header distance or margin within the page, and a first page number of 0 back as 0', async () => {
-    const d = readRtf(bytes('{\\rtf1\\ansi{\\fonttbl{\\f0 Arial;}}\\margl-1440\\margr99999999\\sectd\\headery-720\\footery99999999\\pard Body.\\par}')).doc;
+    const d = readRtf(bytes('{\\rtf1\\ansi{\\fonttbl{\\f0 Arial;}}\\paperw100000\\margl-1440\\margr99999999\\sectd\\headery-720\\footery99999999\\pard Body.\\par}')).doc;
     expect(d.page.left).toBe(72);
     expect(d.page.header).toBe(36);
     expect(d.page.footer).toBe(1584);
+    // (on paper wide enough for it: where margins leave no room, the usual ones are taken)
     expect(d.page.right).toBe(1584);
     const z = doc();
     z.hf = { ...z.hf, start: 0 };
@@ -416,7 +418,6 @@ describe('RTF contents, figures, index and authorities as fields', () => {
     const t: DocText = { ...d, runs: [objectRun(1, n)], paras: [paraFromStyle(d.styles.Normal, {})], objects: { 1: { kind: 'tof', name: 'Sch"eme\\' } } };
     const out = text(await writeRtf(t));
     expect(out).toContain('TOC \\\\h \\\\z \\\\c "Scheme" }');
-    const { writeDocx } = await import('../src/io/docx-write');
     const { unzipSync, strFromU8 } = await import('fflate');
     const x = strFromU8(unzipSync(await writeDocx(t, {}))['word/document.xml']);
     expect(x).toMatch(/TOC \\h \\z \\c (?:"|&quot;)Scheme(?:"|&quot;) /);
