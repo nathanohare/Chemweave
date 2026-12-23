@@ -9,6 +9,8 @@ import { Deck, type LayoutId, type Master, type SlideSize, type SlideHF } from '
 import type { Anim, Transition } from './animation';
 import type { Background } from './background';
 import type { CanvasData } from './canvas';
+import { axialStyle } from '../chem/stereo';
+import { stereoLook } from '../chem/stereo-look';
 import type { DeckRefs, RefListSpec, RefLook } from './slide-refs';
 
 /** A label worked out for an atom or bond (null: none); true at the end: the label ChemDraw's file came with still stands (StereoInfo.asFirst). */
@@ -67,6 +69,8 @@ export interface DeckData {
   firstNumber?: number;
   /** How the show plays, as the presenter's player does (Set Up Show): its slides in order, without animations, by its timings. */
   play?: { order: number[] | null; noAnimation: boolean; useTimings: boolean; noNarration?: boolean };
+  /** How stereo labels are written (Settings ▸ Structure Drawing), as in the presenter's window. */
+  stereo?: { helicity: boolean; parens: boolean; size: number };
 }
 
 export type ShowMessage =
@@ -99,6 +103,7 @@ export function deckData(deck: Deck, play?: DeckData['play']): DeckData {
     ...(deck.settings.refs ? { refs: structuredClone(deck.settings.refs) } : {}),
     ...(deck.settings.firstNumber !== undefined ? { firstNumber: deck.settings.firstNumber } : {}),
     ...(play ? { play } : {}),
+    stereo: { helicity: axialStyle.helicity, ...stereoLook },
   };
 }
 

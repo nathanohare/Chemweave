@@ -52,15 +52,16 @@ export function outsideValence(b: Pick<Bond, 'display' | 'order'>): boolean {
   return b.display === 'dative' || b.display === 'hydrogen' || b.display === 'ionic' || b.order === PARTIAL;
 }
 
-const N_FAMILY = new Set([7, 15, 33, 51]), S_FAMILY = new Set([16, 34, 52]);
-/** The lone pairs an uncharged atom of group 15 or 16 has to give to an oxygen, by the valence it uses: an amine one, a thioether two, a sulfoxide S=O one. */
+const N_FAMILY = new Set([7, 15, 33, 51]), S_FAMILY = new Set([16, 34, 52]), HALOGENS = new Set([17, 35, 53]);
+/** The lone pairs an uncharged atom of group 15 to 17 has to give to an oxygen, by the valence it uses: an amine one, a thioether two, a sulfoxide S=O one, chlorine, bromine or iodine with one bond three, and one fewer for each two bonds more (none by an even number of bonds, which leaves a halogen an electron alone: O=Cl→O is no molecule). */
 export const pairsToGive = (z: number, used: number): number =>
-  N_FAMILY.has(z) ? (used <= 3 ? 1 : 0) : S_FAMILY.has(z) ? (used <= 2 ? 2 : used <= 4 ? 1 : 0) : 0;
+  N_FAMILY.has(z) ? (used <= 3 ? 1 : 0) : S_FAMILY.has(z) ? (used <= 2 ? 2 : used <= 4 ? 1 : 0) : HALOGENS.has(z) && used % 2 === 1 ? Math.max(0, (7 - used) / 2) : 0;
 
 /**
- * Whether a drawn dative bond is an N-oxide's, a sulfoxide's or a phosphine oxide's or sulfide's, R3N→O:
- * from an atom of group 15 or 16 (or a label's, PPh3's P) with that pair to give, to an uncharged O, S or Se
- * with no ordinary bond, which the pair completes. It is the same bond as R3N⁺–O⁻ (IUPAC Red Book 2005, IR-4.6;
+ * Whether a drawn dative bond is an N-oxide's, a sulfoxide's, a perchlorate's or a phosphine oxide's or sulfide's, R3N→O:
+ * from an atom of group 15 to 17 (or a label's, PPh3's P) with that pair to give, to an uncharged O, S or Se
+ * with no ordinary bond, which the pair completes. It is the same bond as R3N⁺–O⁻, or perchlorate's Cl–O (seven valence
+ * electrons on the halogen, as six on S) (IUPAC Red Book 2005, IR-4.6;
  * P-74.2.1 of the 2013 recommendations), so the oxygen has no hydrogens. The oxygen may give a pair of its own
  * to a metal, or have a hydrogen or ionic bond. `atom` and `bondsAt` look up the drawing's.
  */

@@ -32,7 +32,7 @@ import { asDrawn, hybridAtomTag, hybridBondTag, hybridFileCharge } from '../chem
 import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachTag } from '../editor/attached';
 import { captionSpecies, loneIon, readSpecies } from '../chem/species';
-import { atomStereoText, bondStereoText, StereoPlacer, PlacedLabel } from '../chem/stereo';
+import { atomStereoText, bareLabel, bondStereoText, fileStereoText, StereoPlacer, PlacedLabel } from '../chem/stereo';
 import { flagOwners } from '../chem/chiral-flag';
 import { dataUrl, fromDataUrl, rasterPng } from '../render/images';
 import { itemsToEmf } from '../render/emf';
@@ -1353,7 +1353,7 @@ class CdxmlWriter {
     const text = atomStereoText(a, info);
     const place = text ? this.placer.atom(a, text) : null;
     // (a file's label that stands says its own descriptor)
-    const desc = a.stereoLabel?.fromFile && a.stereoLabel.text === text ? undefined : info?.atom(a.id);
+    const desc = a.stereoLabel?.fromFile && fileStereoText(a.stereoLabel) === text ? undefined : info?.atom(a.id);
     return this.syncStereo(n, 'ShowAtomStereo', 'AS', !!a.showStereo, text, place, desc, patched, a.stereoLabel?.offset ? a : null);
   }
 
@@ -1361,7 +1361,7 @@ class CdxmlWriter {
     const info = this.doc.stereo;
     const text = bondStereoText(b, info);
     const place = text ? this.placer.bond(b, text) : null;
-    const desc = b.stereoLabel?.fromFile && b.stereoLabel.text === text ? undefined : info?.bond(b.id);
+    const desc = b.stereoLabel?.fromFile && fileStereoText(b.stereoLabel) === text ? undefined : info?.bond(b.id);
     const ends = this.doc.atoms.get(b.a1), ende = this.doc.atoms.get(b.a2);
     const from = b.stereoLabel?.offset && ends && ende ? { x: (ends.x + ende.x) / 2, y: (ends.y + ende.y) / 2 } : null;
     return this.syncStereo(e, 'ShowBondStereo', 'BS', !!b.showStereo, text, place, desc, patched, from);
@@ -1378,14 +1378,19 @@ class CdxmlWriter {
     if (old && text && place) {
       const t = this.child(old, 't');
       const [x, y] = nums(t?.getAttribute('p') ?? null);
-      same = (t?.textContent ?? '') === text && Math.abs(x - place.x) < 0.01 && Math.abs(y - place.y) < 0.01;
+      // (its size too: one given another size about its middle can keep its place to the hundredth)
+      const size = Number(t ? this.child(t, 's')?.getAttribute('size') ?? NaN : NaN);
+      same = (t?.textContent ?? '') === text && Math.abs(x - place.x) < 0.01 && Math.abs(y - place.y) < 0.01 && !(Math.abs(size - place.size) >= 0.01);
     }
     // ChemDraw shows a label only on atoms and bonds marked to show one
     show = show || !!text;
     const showNow = e.getAttribute(showAttr) === 'yes';
     if (same && !patched && showNow === show) return false;
-    // not worked out (no chemistry engine): the descriptor the label states
-    if (desc === undefined && text) desc = /^\(?([RSrsEZ])\)?$/.exec(text.trim())?.[1];
+    // not worked out (no chemistry engine): the descriptor the label states, or the file's own while its label says the same
+    if (desc === undefined && text) {
+      const was = old ? this.child(old, 't')?.textContent ?? '' : '';
+      desc = /^\(?([RSrsEZ])\)?$/.exec(text.trim())?.[1] ?? (bareLabel(was) === bareLabel(text) ? e.getAttribute(descAttr) : undefined);
+    }
     if (!same) {
       if (old) e.removeChild(old);
       if (text && place) {

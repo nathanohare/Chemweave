@@ -227,9 +227,10 @@ describe('rich headers (F494)', () => {
     };
     const L = new DocLayouter({ measure: documentMeasure((s: string, size: number) => s.length * size * 0.5), drawingSize: () => ({ w: 1, h: 1 }) });
     const first = L.layout(t);
-    expect(first.hfs).toHaveLength(6);
+    // (each is laid out when it is asked for)
+    expect(first.hfs.map((h) => h.texts.length)).toEqual([1, 1, 1, 1, 1, 1]);
     reset();
-    L.layout({ ...t });
+    expect(L.layout({ ...t }).hfs.map((h) => h.texts.length)).toEqual([1, 1, 1, 1, 1, 1]);
     expect(count.layoutText).toBe(0);
   });
 });
@@ -305,6 +306,8 @@ describe('fields in headers (F502)', () => {
     fieldCaches.length = 0;
     const lay = new DocLayouter({ measure: documentMeasure((x: string, size: number) => x.length * size * 0.5), drawingSize: () => ({ w: 1, h: 1 }) }).layout(t);
     expect(lay.hfs).toHaveLength(5);
+    // (each is laid out when it is asked for)
+    for (const h of lay.hfs) expect(h.texts).toHaveLength(1);
     // the header's fields (the body's own fields are worked out apart): one cache shared by the pages
     const mine = fieldCaches.filter((c) => c !== undefined);
     expect(mine.length).toBeGreaterThanOrEqual(5);
