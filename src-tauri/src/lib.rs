@@ -1271,6 +1271,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             mac_quit::install(app.handle());
             portable::tidy();
+            std::thread::spawn(ole::tidy_objects);
             // the files the app was opened with (double-clicked, or "Open with")
             // (a name given relative to the folder it was started in is made whole, as for a second start)
             file_types::open_files(app.handle(), file_types::files_in(file_types::readable_args(std::env::args_os()), std::env::current_dir().ok().as_deref()));

@@ -9,14 +9,14 @@ import { PICTURE_STANDIN_FLAT_NOTE } from './picture-note';
 import { pictureScale, placeholderPicture } from './picture-placeholder';
 import type { PictureWant } from './docx-write';
 import * as rt from '../richtext';
-import { acceptUnkept, parseRev, revText } from '../document/revisions';
+import { acceptUnkept, parasAfterCuts, parseRev, revText } from '../document/revisions';
 import type { AuthorityMark, BorderLine, BorderSide, CellBorders, IndexMark, Justify, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../document/document';
 import { asLinked, hasFirst, hasTitlePg, linkedHf, linkedInFile, ownFirstPage, sectionsOf, withKeptFirst, type Section } from '../document/sections';
 import { COMPOUND, emptyContents, fieldTexts, savedFieldTexts, pruneObjects, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
 import { isInkObject } from '../document/ink-objects';
 import { fitParas, laidParas, lineGroups, paraCount, splitParagraphs } from '../text/paragraphs';
-import { CaptionRefs, DocBuilder, MAX_NOTE_MARK, cutRunsEnd, fromCp1252, headingId, styleIdOf, toCp1252 } from './doc-build';
+import { CaptionRefs, DocBuilder, LONG_MARK_NOTE, MAX_NOTE_MARK, cutRunsEnd, fromCp1252, headingId, shortMark, styleIdOf, symbolSign, toCp1252 } from './doc-build';
 import type { Contents } from '../model';
 import type { DocStyle } from '../style';
 import { maxOf } from './min-max';
@@ -37,6 +37,7 @@ import { bulletIn, defaultBullet, LIST_SCHEMES, ListCounter, formatNumber, listI
 import { TOC_INDENT, captionSwitch, entryRuns, listItems, listsAll, parseToc, tocEntries, tocIsPart, tocMark, tofEntries } from '../document/toc';
 import { INDEX_INDENT, authorities, indexInstr, indexItems, indexMark, parseIndex, parseTa, parseToa, parseXe, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
 import { pagesApart, tablesApart } from '../document/split-tables';
+import { pageOfPlace, type InnerPages, type PageOf } from '../document/inner-objects';
 import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, onlyWithoutNumber, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { defaultHeaderFooter, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
@@ -45,6 +46,7 @@ import { keepDirectBorders } from './docx-table-styles';
 import { PAGE_SWITCHES, pageNumberAs, pageSwitchFormat, seqShowsOther, type FieldObj } from '../document/fields';
 import { lookBudget, rowAheadIn } from './rtf-look';
 import { linePoints } from '../text/line-spacing';
+import { chunkLostNote, TURNED_CELLS_NOTE, chunkKey } from './docx-base';
 
 const TWIP = 20;
 const twip = (pt: number) => Math.round(pt * TWIP);
@@ -181,7 +183,11 @@ function withListed(paras: ParaStyle[], listed: NoteState['listed'], cut = 0): P
   return out;
 }
 
+/** Lists being counted: as they are shown here, and as Word counts each (by its key, the number each level has reached). */
+interface ListCount { shown: ListCounter; words: Map<string, (number | undefined)[]> }
 interface NoteState {
+  /** The lists its paragraphs are counted in (countIn). */
+  count?: ListCount;
   runs: TextRun[]; depth: number; end: boolean; ps: ParaState; soft: boolean;
   /** A footnote with Word's number in it (\chftn), so not a mark of its own. */
   numbered?: boolean;
@@ -198,7 +204,7 @@ interface NoteState {
   /** How many runs a header or footer had after its last table, and after a small paragraph that only keeps two tables apart. */
   tableEnd?: number; gapEnd?: number;
   /** The body's rows as they were where the note began: a table in a note is the note's, and the body's go on as they were. */
-  body?: { rowDefined: boolean; rowEver: boolean; maybe: RtfReader['maybe']; held: ParaStyle[]; def: RowDef };
+  body?: { rowDefined: boolean; rowEver: boolean; maybe: RtfReader['maybe']; held: ParaStyle[]; def: RowDef; noSect: boolean };
 }
 interface ShapeState {
   depth: number; l: number; t: number; r: number; b: number; xFrom?: 'page' | 'margin'; yFrom?: 'page' | 'margin' | 'para'; wr: number; behind: boolean; hadText: boolean;
@@ -208,7 +214,7 @@ interface ShapeState {
 
 /** A cell of a row's definition (RTF 1.9.1, Table Definitions): its merges, lines, shading and where its text sits. */
 interface CellDef {
-  across?: 'first' | 'more'; down?: 'first' | 'more'; valign?: 'center' | 'bottom'; borders?: CellBorders;
+  across?: 'first' | 'more'; down?: 'first' | 'more'; valign?: 'center' | 'bottom'; textDir?: TableCell['textDir']; borders?: CellBorders;
   /** Its shading: the background (\\clcbpatN) and pattern (\\clcfpatN) colors by number, and the pattern's hundredths of a percent (\\clshdngN). */
   back?: number; fore?: number; shade?: number;
 }
@@ -216,6 +222,10 @@ interface CellDef {
 interface RowDef { left: number; cellx: number[]; cells: CellDef[]; next: CellDef; borders: Partial<Record<StyleEdge, BorderLine>>; head: boolean }
 const newRowDef = (): RowDef => ({ left: 0, cellx: [], cells: [], next: {}, borders: {}, head: false });
 
+/** The way a cell's text runs (RTF 1.9.1, <cellflow>), by its word; \\cltxlrtb is across, as with none. */
+const CELL_FLOWS: Record<string, TableCell['textDir']> = { cltxtbrl: 'tbRl', cltxbtlr: 'btLr', cltxlrtbv: 'lrTbV', cltxtbrlv: 'tbRlV' };
+/** The word for each way (Word's tbLrV has none of its own in RTF 1.9.1: the nearest, text from top to bottom). */
+const FLOW_WORDS: Record<NonNullable<TableCell['textDir']>, string> = { tbRl: '\\cltxtbrl', btLr: '\\cltxbtlr', lrTbV: '\\cltxlrtbv', tbRlV: '\\cltxtbrlv', tbLrV: '\\cltxtbrl' };
 /** Which side of a cell (\\clbrdrt...) or a row (\\trbrdrt..., \\trbrdrh and \\trbrdrv between its cells) a border word starts. */
 const CELL_SIDES: Record<string, BorderSide> = { clbrdrt: 'top', clbrdrl: 'left', clbrdrb: 'bottom', clbrdrr: 'right' };
 const ROW_SIDES: Record<string, StyleEdge> = { trbrdrt: 'top', trbrdrl: 'left', trbrdrb: 'bottom', trbrdrr: 'right', trbrdrh: 'insideH', trbrdrv: 'insideV' };
@@ -230,11 +240,9 @@ const borderKind = (w: string): BorderLine['style'] | undefined => (Object.hasOw
 const EDGE_NEAR = 6;
 /** The width a cell is given where the file gives it none (its edge is not past the one before). */
 const NO_WIDTH = 12;
-/** The largest \\s of a SYMBOL field taken, in points: Word's own largest font size. */
-const MOST_SIZE = 1638;
-/** Fonts of signs, not letters: a character's code in one is its place in the font (kept from U+F000, as docx-read keeps Word's w:sym). */
-const SIGN_FONT = /^(wingdings|webdings|marlett|zapf ?dingbats|monotype sorts)/i;
 
+/** The longest raised text before a note and at its start that is taken as its mark (cut to MAX_NOTE_MARK): longer is text. */
+const MOST_MARK = 60;
 /** An index entry's or a marked citation's instruction (Word's XE and TA fields). */
 const MARK_FIELD = /^\s*(XE|TA)\b/i;
 interface ListLines { at: number; o: Extract<DocObject, { kind: 'toc' | 'tof' | 'index' | 'toa' }>; /** Its paragraphs: the first, and the one after the last. */ from: number; to: number }
@@ -418,6 +426,10 @@ export function hyperlinkOf(inst: string): string | undefined {
 
 /** A section as read (see RtfReader.first): where it starts (its first paragraph), how, and its own settings. */
 interface SectState { at: number; kind: BreakKind; hfs: Map<HfKey, HfBody>; titlePg: boolean; pgnStart?: number; restart?: boolean; pgnFormat?: PageNumFormat; pageSwitch?: PageNumFormat; page: Partial<PageSetup> }
+/** A section's properties (RTF 1.9.1, Section Formatting Properties) that are read here. */
+const SECT_WORDS = new Set(['sectd', 'sbknone', 'sbkcol', 'sbkpage', 'sbkeven', 'sbkodd', 'titlepg', 'pgnstarts', 'pgnrestart', 'pgncont', ...Object.values(PGN_WORDS), 'pgwsxn', 'pghsxn', 'marglsxn', 'margrsxn', 'margtsxn', 'margbsxn', 'headery', 'footery']);
+/** What says that the properties of a section are over: a paragraph's or a row's own. */
+const SECT_ENDS = new Set(['pard', 'par', 'cell', 'row', 'trowd', 'sect']);
 const newSect = (at: number): SectState => ({ at, kind: 'nextPage', hfs: new Map(), titlePg: false, page: {} });
 
 /**
@@ -499,8 +511,9 @@ class RtfReader {
   private listText = '';
   private pendingText = '';
   /** What the list counter here would number the body's paragraphs, and what Word would, level by level, in each list. */
-  private counter = new ListCounter();
-  private wordCount = new Map<string, (number | undefined)[]>();
+  private body: ListCount = { shown: new ListCounter(), words: new Map() };
+  private footWords: ListCount['words'] = new Map();
+  private endWords: ListCount['words'] = new Map();
   /** A field being read (a HYPERLINK field's result is the link's text), and the field it is in. */
   private field: Field | null = null;
   // the list table: each list's levels by its id, and which list each \lsN is
@@ -527,6 +540,8 @@ class RtfReader {
   private gapEnd = -1;
   /** The font of a SYMBOL field's character, over the text's. */
   private signFont: string | undefined;
+  /** A \\sect was read in a note or a row's cell, where no section begins: its properties right after it (SECT_WORDS) are not read either. */
+  private noSect = false;
   /** A row has been set out (\\trowd) somewhere in the file: \\intbl means a table cell only after one. */
   private rowDefined = false;
   /** A \\trowd has been read in the body (a header's or note's own are not counted): a \\intbl after a table is closed may be a row's cell with no \\trowd of its own. */
@@ -662,8 +677,16 @@ class RtfReader {
    */
   private sections(doc: DocText, page: PageSetup, firstPage: PageSetup): void {
     let hfs = this.first.hfs, was = firstPage, owner = doc.hf, last = doc.hf, shownFirst = false;
-    for (const s of this.later) {
+    for (const [k, s] of this.later.entries()) {
       if (s.at <= 0 || s.at >= doc.paras.length) continue;
+      // (one with no text before the next section begins is the next one's: how it starts, unless it starts on the same page; its headers and numbers, where that gives none)
+      const after = this.later[k + 1];
+      if (after?.at === s.at) {
+        after.hfs = new Map([...s.hfs, ...after.hfs]);
+        if (after.kind === 'continuous') after.kind = s.kind;
+        if (!after.restart && s.restart) { after.restart = true; after.pgnStart ??= s.pgnStart; }
+        continue;
+      }
       const own = s.hfs.size > 0;
       // (one with only a first page header and footer of its own, which a linked section's own Different First
       // Page or Number the First Page can say, is linked, as docx-read reads Word's)
@@ -732,7 +755,7 @@ class RtfReader {
     const ps = this.listPara;
     if (!ps) return;
     this.listPara = null;
-    this.counter.step(ps);
+    this.body.shown.step(ps);
     this.b.endPara(ps);
     this.soft = false;
   }
@@ -853,16 +876,11 @@ class RtfReader {
    */
   private symbolField(inst: string): void {
     const within = this.st.dest === 'fldinst' && this.field?.outer && MARK_FIELD.test(this.field.outer.inst) ? this.field.outer : null;
-    const m = this.st.dest === 'text' || within ? /^\s*SYMBOL\s+(0x[0-9a-f]+|\d+)(?![0-9a-z])/i.exec(inst) : null;
-    if (!m) return;
-    const code = Number(m[1]);
-    if (code < 0x20 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return;
-    const f = /\\f\s*(?:"([^"]*)"|([^\s"\\]+))/i.exec(inst), size = Number(/\\s\s*(\d{1,4})/i.exec(inst)?.[1]);
-    this.signFont = (f?.[1] ?? f?.[2])?.trim() || undefined;
-    if (size > 0 && !within) this.st.size = Math.min(MOST_SIZE, size);
-    const sign = SIGN_FONT.test(this.fontName()) && code <= 0xff;
-    const own = code > 0xff || rt.isSymbolFont(this.fontName()) || /\\u\b/i.test(inst);
-    const ch = sign ? String.fromCharCode(0xf000 + code) : own ? String.fromCodePoint(code) : fromCp1252(code);
+    const got = this.st.dest === 'text' || within ? symbolSign(inst, this.fontName()) : null;
+    if (!got) return;
+    this.signFont = got.font;
+    if (got.size && !within) this.st.size = got.size;
+    const { ch, sign } = got;
     // (a sign of a font such as Wingdings has no letter an entry, which has no font, could show)
     if (!within) this.chars(ch);
     else if (!sign) within.inst += this.unSymbol(ch).replace(/["\\]/g, '\\$&');
@@ -1007,6 +1025,7 @@ class RtfReader {
   private chars(t: string, mapped = false): void {
     const d = this.st.dest;
     if (d === 'skip' || d === 'nestprops' || d === 'listtbl' || d === 'shpbody' || d === 'object' || d === 'formfield') return;
+    if (this.noSect && d === 'text' && t.trim()) this.noSect = false;
     if (d === 'ffname' || d === 'ffl') {
       const drop = this.field?.drop;
       if (drop && d === 'ffname') drop.name += t;
@@ -1038,6 +1057,8 @@ class RtfReader {
     if (!mapped) t = this.unSymbol(t);
     if (t) this.nestEnded = false;
     if (t.trim()) this.numberMet = false;
+    // (a SYMBOL field whose result is only spaces, as some programs write it, shows its instruction's character: symbolField)
+    if (!t.trim() && this.field && !this.field.shown && symbolSign(this.field.inst, '')) return;
     if (t.trim() || (t && this.field)) this.showed();
     // (a drop-down's choice is its own, from its entries, not the text it showed)
     if (this.field?.drop && this.isDropDown(this.field)) return;
@@ -1129,7 +1150,8 @@ class RtfReader {
     return ps;
   }
 
-  private paraStyle(body = false): ParaStyle {
+  /** The paragraph's look; `count`: the lists it is counted in (the body's, or its note's), none for one not counted. */
+  private paraStyle(count: ListCount | null = null): ParaStyle {
     const p = this.ps;
     const named = p.style !== undefined ? styleIdOf(this.styles.get(p.style)) : undefined;
     const style = named ?? (p.outline !== undefined && p.outline < 9 ? headingId(p.outline + 1) : undefined);
@@ -1154,35 +1176,40 @@ class RtfReader {
       // a soft line (after \\line) goes on the paragraph's page and, in a list, in its item (no number of its own)
       ...(this.soft ? { soft: true, ...(list ? { cont: true } : {}) } : p.pageBreak ? { pageBreak: true } : {}),
     };
-    if (body) this.numbered(out, lv, p.ls);
+    if (count) this.numbered(out, lv, p.ls, count);
     else if (this.maybe && lv) this.listOf.set(out, { lv, ls: p.ls });
     return out;
   }
 
   /**
-   * A body paragraph's list number as Word counts it (a list goes on past plain paragraphs, and a
+   * A paragraph's list number as Word counts it (a list goes on past plain paragraphs, and a
    * list override may start it again), as a start number where counting here would give another;
    * then counted here, so the next paragraph is compared with this one.
    */
-  private numbered(out: ParaStyle, lv: ReturnType<RtfReader['listLevelOf']>, ls: number | undefined): void {
+  private numbered(out: ParaStyle, lv: ReturnType<RtfReader['listLevelOf']>, ls: number | undefined, count: ListCount): void {
     if (lv && out.list === 'number' && !out.cont) {
       const key = lv.restart ? `ls${ls}` : `list${lv.listId}`;
       const level = out.level ?? 0;
-      const seen = this.wordCount.get(key) ?? [];
+      const seen = count.words.get(key) ?? [];
       const began = seen[level] === undefined;
       const want = began ? lv.start : seen[level]! + 1;
       seen[level] = want;
       seen.length = level + 1;
-      this.wordCount.set(key, seen);
+      count.words.set(key, seen);
       // (an item that begins a list or a level begins the count again, even where it has the start the item before had: Restart Numbering)
-      if (this.counter.clone().step(out).n !== want) { out.startAt = want; if (began) out.restart = true; }
+      if (count.shown.clone().step(out).n !== want) { out.startAt = want; if (began) out.restart = true; }
     } else if (lv && out.list === 'bullet' && !out.cont) {
       // (a bulleted item of the list starts its deeper levels' counts again, as a numbered one does: Word restarts a level after any item
       // above it, ECMA-376 Part 1, 17.9.10 lvlRestart, whatever that item shows)
-      const seen = this.wordCount.get(lv.restart ? `ls${ls}` : `list${lv.listId}`);
+      const seen = count.words.get(lv.restart ? `ls${ls}` : `list${lv.listId}`);
       if (seen) seen.length = Math.min(seen.length, (out.level ?? 0) + 1);
     }
-    this.counter.step(out);
+    count.shown.step(out);
+  }
+
+  /** The lists a note's, a text box's or a header's paragraphs are counted in: the footnotes are one text to Word, whose lists go on from note to note, and so are the endnotes; what is shown is counted in each alone. */
+  private countIn(n: NoteState): ListCount {
+    return (n.count ??= { shown: new ListCounter(), words: n.box || n.hf ? new Map() : n.end ? this.endWords : this.footWords });
   }
 
   /** End the paragraph (\par); `soft` when it ends at a line break (\line), so the next one is its next line. */
@@ -1195,7 +1222,7 @@ class RtfReader {
     this.pardRowSeen = false;
     if (this.note && !this.hfCell()) {
       this.flushHfTable(true);
-      const ps = this.paraStyle(), gap = !!this.note.hf && !soft && this.note.tableEnd === this.note.runs.length && this.isGap(ps);
+      const ps = this.paraStyle(this.countIn(this.note)), gap = !!this.note.hf && !soft && this.note.tableEnd === this.note.runs.length && this.isGap(ps);
       this.note.runs.push({ ...this.look(), text: '\n' });
       this.note.breaks = (this.note.breaks ?? 0) + 1;
       // (a line break is its next line, as in the body)
@@ -1208,7 +1235,7 @@ class RtfReader {
     this.settleMaybe();
     // (an empty paragraph between a row's cells, as in {\\par} in a group of its own, does not end the row: it is put after the table)
     if (this.row.length) {
-      const held = this.paraStyle(true);
+      const held = this.paraStyle(this.body);
       if (this.marks.length) { held.marks = this.marks; this.marks = []; }
       if (this.xe.length) { held.xe = this.xe; this.xe = []; }
       if (this.ta.length) { held.ta = this.ta; this.ta = []; }
@@ -1217,8 +1244,8 @@ class RtfReader {
       return;
     }
     this.flushTable();
-    const ps = this.listPara ?? this.paraStyle(true);
-    if (this.listPara) this.counter.step(ps);
+    const ps = this.listPara ?? this.paraStyle(this.body);
+    if (this.listPara) this.body.shown.step(ps);
     this.listPara = null;
     if (this.marks.length) { ps.marks = [...(ps.marks ?? []), ...this.marks]; this.marks = []; }
     if (this.xe.length) { ps.xe = [...(ps.xe ?? []), ...this.xe]; this.xe = []; }
@@ -1236,9 +1263,9 @@ class RtfReader {
   }
 
   /** Whether the paragraph being read, in the body, a note, a text box or a table cell, has text yet (an empty one is not split by \\page; one that stands after a \\line has its line). */
-  private paraHasText(): boolean {
+  private paraHasText(inCell = !!this.ps.intbl): boolean {
     const inNote = !!this.note && !this.hfCell();
-    const runs = inNote ? this.note!.runs : this.ps.intbl ? this.cell.runs : null;
+    const runs = inNote ? this.note!.runs : inCell ? this.cell.runs : null;
     if (!runs) return this.b.hasText || this.soft;
     // (an empty run, an optional hyphen, is no text: the last run with text is the one that counts)
     let last: (typeof runs)[number] | undefined;
@@ -1251,7 +1278,9 @@ class RtfReader {
 
   /** A note, header or text box begins: the body's rows are kept aside, and put back when it ends. */
   private leaveBody(): NonNullable<NoteState['body']> {
-    const body = { rowDefined: this.rowDefined, rowEver: this.rowEver, maybe: this.maybe, held: this.held, def: this.def };
+    const body = { rowDefined: this.rowDefined, rowEver: this.rowEver, maybe: this.maybe, held: this.held, def: this.def, noSect: this.noSect };
+    // (words after a break in a cell that say nothing of the section: the note's own are read afresh, and the cell's go on after it)
+    this.noSect = false;
     this.maybe = null;
     this.held = [];
     // (a note's or header's row is set out by its own \trowd: the body's cell edges stay as they were for the body's row)
@@ -1267,6 +1296,7 @@ class RtfReader {
     this.maybe = n.body.maybe;
     this.held = n.body.held;
     this.def = n.body.def;
+    this.noSect = n.body.noSect;
     this.edge = null;
   }
 
@@ -1335,7 +1365,7 @@ class RtfReader {
   /** A paragraph read as a cell's that is an ordinary one after all: its list number counted as the body's are. */
   private counted(ps: ParaStyle): ParaStyle {
     const at = this.listOf.get(ps);
-    this.numbered(ps, at?.lv ?? null, at?.ls);
+    this.numbered(ps, at?.lv ?? null, at?.ls, this.body);
     return ps;
   }
 
@@ -1352,6 +1382,19 @@ class RtfReader {
   private deferBreak(kind: 'sect' | 'page'): boolean {
     const m = this.maybe;
     if (!m || this.note || !this.ps.intbl) return false;
+    if (this.b.hasText && !m.raw.length && !this.cell.runs.length && !this.cell.paras.length && !m.breaks) {
+      // (its \\intbl came after text of its own in the body, so the break ends a paragraph of the body, and is one there; what comes after it may still be a row's cells)
+      const saved = [...this.intblAt];
+      this.maybe = null;
+      this.ps.intbl = undefined;
+      this.par();
+      if (kind === 'sect') this.newSection();
+      else this.b.pendingBreak = true;
+      this.ps.intbl = true;
+      this.intblAt = saved;
+      this.maybe = { raw: [], cells: 0 };
+      return true;
+    }
     if (this.paraHasText()) this.par();
     let sec: SectState | undefined;
     if (kind === 'sect') {
@@ -1364,6 +1407,16 @@ class RtfReader {
     }
     (m.breaks ??= []).push({ kind, cell: m.raw.length, paras: this.cell.paras.length, ...(sec ? { sec } : {}) });
     return true;
+  }
+
+  /** A section of the body begins at the next paragraph, on a new page unless it says otherwise. */
+  private newSection(): void {
+    this.laterSect = true;
+    // (its paper and margins as the section before's until \\sectd puts the document's back)
+    const was = this.sec.page;
+    this.sec = newSect(this.b.paraCount);
+    this.sec.page = { ...was };
+    this.later.push(this.sec);
   }
 
   /** The cell being read has something in it: an object, or text that is not only spaces and breaks. */
@@ -1482,6 +1535,10 @@ class RtfReader {
       else if (w === 'uc') st.uc = n ?? 1;
       else if (w === 'u') this.skipFallback(st.uc);
       return;
+    }
+    if (this.noSect && st.dest === 'text') {
+      if (SECT_WORDS.has(w)) return;
+      if (SECT_ENDS.has(w)) this.noSect = false;
     }
     switch (w) {
       case 'object': if (st.dest === 'text') { this.objects.push({ depth: this.stack.length, shown: false, picture: false }); st.dest = 'object'; } else st.dest = 'skip'; return;
@@ -1663,20 +1720,15 @@ class RtfReader {
         // (in a note or a table cell it ends the paragraph and starts no section, as \page starts no page there)
         // (a stray \\intbl with no cell is settled first: it is not a row's cell, so the break goes through; cells that ended may be a row's, whose \\trowd can follow)
         if (st.dest === 'text') { if (this.deferBreak('sect')) return; this.settleStray(); }
-        if (st.dest === 'text' && (this.note || this.ps.intbl)) { if (this.paraHasText()) this.par(); return; }
+        // (nor do its properties, which come right after it, say anything of the section round it)
+        if (st.dest === 'text' && (this.note || this.ps.intbl)) { if (this.paraHasText()) this.par(); this.noSect = true; return; }
         if (st.dest === 'text' && !this.note && !this.ps.intbl) {
           // (a file saved here ends an empty paragraph before a section break with \\sect alone, as it ends the others: that paragraph is kept; another program's \\sect after text only ends its paragraph)
           if (this.b.hasText || (this.own && (this.pardBegun || (this.pardRowSeen && Object.keys(this.ps).some((k) => k !== 'intbl'))))) this.par();
           // (a line break just before it ends nothing more: the section's first paragraph is not a continuation of the line)
           else this.soft = false;
           this.flushTable();
-          // (the next paragraph starts the new section, on a new page unless it says otherwise)
-          this.laterSect = true;
-          // (its paper and margins as the section before's until \\sectd puts the document's back)
-          const was = this.sec.page;
-          this.sec = newSect(this.b.paraCount);
-          this.sec.page = { ...was };
-          this.later.push(this.sec);
+          this.newSection();
         }
         return;
       // the section's properties back to their defaults (RTF 1.9.1, Section Formatting Properties): Different First Page, the first number and its format
@@ -1725,10 +1777,12 @@ class RtfReader {
         // (paragraphs read before it with no cell ended are not this row's, nor is a break in an empty one)
         if (this.maybe && !this.maybe.cells && !this.note && (this.cell.runs.length || this.maybe.breaks)) {
           // (the paragraph being read, with no text yet, is still the row's, in the groups round it too: a \\trowd is often in a group of its own)
-          const inRow = this.ps.intbl && !this.paraHasText(), saved = inRow ? [...this.intblAt] : [];
+          // (so is it where that group's \\pard put off the \\intbl, {\\pard\\trowd ...}: the paragraph round the group is still in the cell)
+          const here = !!this.ps.intbl, round = this.intblAt.length > 0 && this.intblAt[this.intblAt.length - 1] === this.psStack.length - 1;
+          const inRow = (here || round) && !this.paraHasText(true), saved = inRow ? [...this.intblAt] : [];
           this.settleMaybe();
           if (inRow) {
-            this.ps.intbl = true;
+            this.ps.intbl = here || undefined;
             for (const k of saved) { const p = this.psStack[k]; if (p) p.intbl = true; }
             this.intblAt = saved;
           }
@@ -1751,6 +1805,8 @@ class RtfReader {
       case 'clvertalc': this.def.next.valign = 'center'; return;
       case 'clvertalb': this.def.next.valign = 'bottom'; return;
       case 'clvertalt': this.def.next.valign = undefined; return;
+      // the way its text runs (RTF 1.9.1, <cellflow>), kept as docx-read keeps it
+      case 'cltxlrtb': case 'cltxtbrl': case 'cltxbtlr': case 'cltxlrtbv': case 'cltxtbrlv': this.def.next.textDir = CELL_FLOWS[w]; return;
       case 'clcbpat': this.def.next.back = n ?? 0; return;
       case 'clcfpat': this.def.next.fore = n ?? 0; return;
       case 'clshdng': this.def.next.shade = n ?? 0; return;
@@ -1779,7 +1835,7 @@ class RtfReader {
         if (this.note && !(this.note.hf && (this.ps.intbl || this.row.length || this.cell.runs.length))) {
           this.note.runs.push({ ...this.look(), text: '\n' });
           this.note.breaks = (this.note.breaks ?? 0) + 1;
-          this.note.paras.push(this.paraStyle());
+          this.note.paras.push(this.paraStyle(this.countIn(this.note)));
           this.ps.intbl = undefined;
           return;
         }
@@ -2068,7 +2124,7 @@ class RtfReader {
     const paras = [...n.paras];
     // (text after the last \par is a paragraph too)
     if (text.endsWith('\n')) runs = rt.sliceRuns(runs, 0, text.length - 1);
-    else paras.push(this.paraStyle());
+    else paras.push(this.paraStyle(this.countIn(n)));
     text = rt.plainText(runs);
     this.ps = n.ps;
     this.soft = n.soft;
@@ -2110,7 +2166,7 @@ class RtfReader {
     const paras = [...n.paras];
     // (text after the last \par is a paragraph too)
     if (text.endsWith('\n')) runs = rt.sliceRuns(runs, 0, text.length - 1);
-    else paras.push(this.paraStyle());
+    else paras.push(this.paraStyle(this.countIn(n)));
     this.ps = n.ps;
     this.soft = n.soft;
     this.marks = n.marks ?? [];
@@ -2268,7 +2324,7 @@ class RtfReader {
       own += r.text;
     }
     own = own.trim();
-    if (!own || own.length > MAX_NOTE_MARK || own.includes('\n')) return '';
+    if (!own || own.length > MOST_MARK || own.includes('\n')) return '';
     const outer = this.hfCell() ? null : this.note;
     const into = outer ? outer.runs : intbl ? this.cell.runs : null;
     const before = into ?? this.b.lastRuns;
@@ -2281,7 +2337,9 @@ class RtfReader {
     if (!text.trimEnd().endsWith(own)) return '';
     const cut = own.length + text.length - text.trimEnd().length;
     if (into) cutRunsEnd(into, cut); else this.b.cutEnd(cut);
-    return own;
+    if (own.length <= MAX_NOTE_MARK) return own;
+    this.warnings.add(LONG_MARK_NOTE);
+    return shortMark(own);
   }
 
   /** What a header or footer holds, its objects by what they are and not their numbers, to tell two apart. */
@@ -2300,7 +2358,7 @@ class RtfReader {
     if (mark) runs = rt.sliceRuns(runs, rt.plainText(runs).indexOf(mark) + mark.length, rt.plainText(runs).length);
     let text = rt.plainText(runs);
     // (text after the last \par is a paragraph too)
-    const all = text.endsWith('\n') ? n.paras : [...n.paras, this.paraStyle()];
+    const all = text.endsWith('\n') ? n.paras : [...n.paras, this.paraStyle(this.countIn(n))];
     // the text's paragraph goes on as it was before the note
     this.ps = n.ps;
     this.soft = n.soft;
@@ -2417,7 +2475,7 @@ class RtfReader {
   /** The table read so far, ended. */
   private takeTable(): TableData {
     // (a table ends a list, as a paragraph that isn't an item does)
-    this.counter.step({});
+    this.body.shown.step({});
     const got = this.rows;
     this.rows = [];
     // (no wider than Word's 63 columns: every row is filled out to the widest, so one damaged row can't
@@ -2458,7 +2516,8 @@ class RtfReader {
       const d = spans[r][c] ? defs[r][c] : undefined;
       if (!d || isCovered(table, r, c)) return;
       const fill = this.shading(d);
-      if (fill || d.valign) row[c] = { ...cell, ...(fill ? { fill } : {}), ...(d.valign ? { valign: d.valign } : {}) };
+      if (d.textDir && d.textDir !== 'lrTbV' && cell.runs.some((x) => x.text)) this.warnings.add(TURNED_CELLS_NOTE);
+      if (fill || d.valign || d.textDir) row[c] = { ...cell, ...(fill ? { fill } : {}), ...(d.valign ? { valign: d.valign } : {}), ...(d.textDir ? { textDir: d.textDir } : {}) };
     }));
     // (a new list of rows: the merges worked out for the one above are kept by it)
     table = { ...table, rows: [...rows] };
@@ -2702,6 +2761,8 @@ export interface RtfDeps {
   cropPicture?(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }, turn?: { rot: number; flipH: boolean; flipV: boolean } | null, shown?: { w: number; h: number }): Promise<Uint8Array | null>;
   /** How each paragraph's page is labelled, and how many pages the text has, as laid out here (what a NUMPAGES field shows in the saved file; 1 when not laid out). */
   pages?: string[];
+  /** The pages of table rows and text boxes as laid out here, for a page reference to a bookmark in one. */
+  innerPages?: InnerPages;
   pageCount?: number;
   /** Which text the markup view shown leaves out (deleted text in No Markup): it takes no number in the file either. */
   gone?: (r: TextRun) => boolean;
@@ -2775,7 +2836,10 @@ export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Arr
   // tracked insertions and deletions of text are written as RTF's revision marks (\revised, \deleted), in
   // headers and footers as in the body; a changed paragraph mark or object, and formatting changes, which
   // aren't written, are accepted, and said so
-  const settled = acceptUnkept(t, (r, ch) => r.obj === undefined && ch !== '\n');
+  const marked = (r: TextRun, ch: string) => r.obj === undefined && ch !== '\n';
+  const settled = acceptUnkept(t, marked);
+  // (the pages were found with the deleted text there: each paragraph left is on the page it was on)
+  const pages = pagesApart(deps.pages, parasAfterCuts(t.runs, marked));
   // (only the objects the text still uses, and a compound number whose own mention was deleted made real in the first one left, as docx-write does: a
   // reference to a number no longer in the text is not a REF to a bookmark that is never written)
   t = pruneObjects(settled.t);
@@ -2785,7 +2849,7 @@ export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Arr
   // (a table sharing its paragraph with text is split from it: RTF has tables only between paragraphs)
   const apart = tablesApart(t, false);
   t = apart.t;
-  const w = new RtfWriter(t, { ...deps, pages: pagesApart(deps.pages, apart.from) });
+  const w = new RtfWriter(t, { ...deps, pages: pagesApart(pages, apart.from) });
   const body = await w.body();
   const hf = await w.headersFooters();
   const s = `{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n${w.fontTable()}\n${w.colorTable()}\n${w.styleSheet()}\n${w.listTable()}${w.revTable()}{\\*\\generator Chemweave;}\n` +
@@ -2796,10 +2860,10 @@ export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Arr
 }
 
 /** The lists made from one another by splitting at a deeper level, in the order they were made; `seq` counts the items written, and `low[l]` is the count at the last item above level l. */
-interface ListFamily { lists: ListInst[]; seq: number; low: number[] }
+interface ListFamily { lists: ListInst[]; seq: number; low: number[]; /** The list of the last item at each level. */ at: (ListInst | undefined)[] }
 
 /** A list being written: each separate list (numbering that goes on past nothing) has its own number in the list table. */
-interface ListInst { no: number; /** Its family (this list included): an item carries on the nearest list of it that holds its level, whichever it is after. */ family: ListFamily; /** The count of its family's items at the last item it has at each level. */ seen: Map<number, number>; /** The level a list was split off at (an item above it is in an earlier list of its family). */ splitLevel?: number; kind: 'bullet' | 'number'; scheme?: string; levels: Map<number, { kind: 'bullet' | 'number'; bullet?: string; start: number }> }
+interface ListInst { no: number; /** Its family (this list included): an item carries on the nearest list of it that holds its level, whichever it is after. */ family: ListFamily; /** The count of its family's items at the last item it has at each level. */ seen: Map<number, number>; /** The level a list was split off at (an item above it is in an earlier list of its family). */ splitLevel?: number; /** The numbers of the items above the level it was split off at, which its own numbers can show. */ above?: (number | undefined)[]; kind: 'bullet' | 'number'; scheme?: string; levels: Map<number, { kind: 'bullet' | 'number'; bullet?: string; start: number }> }
 
 /**
  * What keeps two tables with nothing between them apart, as rows one after another are one table in RTF (RTF 1.9.1, Table
@@ -2886,9 +2950,9 @@ class RtfWriter {
   private pageTotal = 1;
 
   /** The page each paragraph is on as laid out here (what a PAGEREF shows in the saved file); none when not laid out. */
-  private get pageOf(): ((p: number) => string) | undefined {
+  private get pageOf(): PageOf | undefined {
     const pages = this.deps.pages;
-    return pages ? (p) => pages[p] ?? '' : undefined;
+    return pages ? pageOfPlace(pages, this.deps.innerPages) : undefined;
   }
 
   constructor(private t: DocText, private deps: RtfDeps) {
@@ -3008,10 +3072,10 @@ class RtfWriter {
     const info = listInfo(paras);
     let cur: ListInst | null = null;
     // (the kind and Start At of the last item at each level, as listInfo keeps them)
-    const kinds: (string | undefined)[] = [], ats: (number | undefined)[] = [];
+    const kinds: (string | undefined)[] = [], ats: (number | undefined)[] = [], nums: (number | undefined)[] = [];
     return (p) => {
       const ps = paras[p], m = info[p];
-      if (!ps.list) { cur = null; kinds.length = 0; ats.length = 0; return { no: 0, marker: null }; }
+      if (!ps.list) { cur = null; kinds.length = 0; ats.length = 0; nums.length = 0; return { no: 0, marker: null }; }
       // (a line carried on in an item has no marker and no number of its own)
       if (m.marker === null) return { no: 0, marker: null };
       const level = Math.max(0, Math.min(8, ps.level ?? 0));
@@ -3028,8 +3092,11 @@ class RtfWriter {
       const restarts = level > 0 && ps.list === 'number' && kinds[level] !== undefined && (kinds[level] !== kind || !!ps.restart || (at !== undefined && at !== ats[level]));
       // (the first item at its level after one above it begins at its own start, 1 where it has none, not at that of the items before: 1, c, 2, a)
       const holds = (o: ListInst) => level >= (o.splitLevel ?? 0);
+      // (a list has one numbering scheme, which its first numbered item gives it)
+      const schemed = (o: ListInst) => ps.list !== 'number' || scheme === (o.scheme ?? '') || ![...o.levels.values()].some((l) => l.kind === 'number');
       const fitsIn = (o: ListInst) => {
         const had = o.levels.get(level);
+        if (level > 0 && !schemed(o)) return false;
         return level === 0 ? o.kind === ps.list && !(ps.list === 'number' && (m.start || scheme !== (o.scheme ?? ''))) && !(ps.list === 'bullet' && had && had.bullet !== m.marker)
           : !had || (had.kind === ps.list && (ps.list !== 'bullet' || had.bullet === m.marker) && !restarts && !(ps.list === 'number' && (ps.startAt !== undefined || kinds[level] === undefined) && had.start !== want));
       };
@@ -3039,11 +3106,12 @@ class RtfWriter {
       let found: ListInst | undefined = cur && holds(cur) && fitsIn(cur) ? cur : undefined;
       if (cur && !found) {
         const fam = cur.family.lists;
-        // (the last 64 lists of a family and its first are looked at, so a document of many splits costs no more for each item)
+        // (the last 64 lists of a family, the one of its last item at this level and its first are looked at, so a document of many splits costs no more for each item)
         const near = (ok: (o: ListInst) => boolean): ListInst | undefined => {
           // bounded: at most 64 lists
           for (let k = fam.length - 1; k >= Math.max(0, fam.length - 64); k--) if (ok(fam[k])) return fam[k];
-          return fam.length > 64 && ok(fam[0]) ? fam[0] : undefined;
+          const last = cur!.family.at[level];
+          return fam.length > 64 ? [last, fam[0]].find((o) => o && ok(o)) : undefined;
         };
         const low = cur.family.low[level] ?? -1;
         found = near((o) => holds(o) && (level === 0 || (o.levels.has(level) && (o.seen.get(level) ?? -1) > low)) && fitsIn(o));
@@ -3052,18 +3120,20 @@ class RtfWriter {
       if (found) cur = found;
       else {
         const from = level > 0 && cur ? cur : undefined;
-        const made: ListInst = { no: this.lists.length + 1, kind: ps.list, scheme: scheme || undefined, levels: new Map(), family: from ? from.family : { lists: [], seq: 0, low: [] }, seen: new Map(), splitLevel: from ? level : undefined };
+        const made: ListInst = { no: this.lists.length + 1, kind: ps.list, scheme: scheme || undefined, levels: new Map(), family: from ? from.family : { lists: [], seq: 0, low: [], at: [] }, seen: new Map(), splitLevel: from ? level : undefined, above: from ? nums.slice(0, level) : undefined };
         made.family.lists.push(made);
         cur = made;
         this.lists.push(cur);
       }
+      if (ps.list === 'number' && ![...cur.levels.values()].some((l) => l.kind === 'number')) cur.scheme = scheme || undefined;
       if (!cur.levels.has(level)) cur.levels.set(level, { kind: ps.list, bullet: ps.list === 'bullet' ? m.marker : undefined, start: want });
       // (what the family has had since: this item is above every deeper level, and is the last at its own in this list)
       const fam = cur.family;
       fam.seq++;
       for (let l = level + 1; l <= 8; l++) fam.low[l] = fam.seq;
       cur.seen.set(level, fam.seq);
-      kinds[level] = kind; ats[level] = ps.startAt; kinds.length = level + 1; ats.length = level + 1;
+      fam.at[level] = cur;
+      kinds[level] = kind; ats[level] = ps.startAt; nums[level] = m.n; kinds.length = level + 1; ats.length = level + 1; nums.length = level + 1;
       return { no: cur.no, marker: m.marker };
     };
   }
@@ -3107,7 +3177,8 @@ class RtfWriter {
         });
         text = `\\'${hex2(len)}${body}`;
       }
-      const start = kind === 'number' && seen ? seen.start : 1;
+      // (a level above the one the list was split off at has no item in it: it starts at the number it has reached, which a number like 2.1 shows)
+      const start = kind === 'number' && seen ? seen.start : kind === 'number' ? Math.min(l.above?.[i] ?? 1, 32767) : 1;
       return `{\\listlevel\\levelnfc${nfc}\\levelnfcn${nfc}\\leveljc0\\leveljcn0\\levelfollow0\\levelstartat${start}\\levelspace0\\levelindent0{\\leveltext${text};}{\\levelnumbers${nums};}\\fi-360\\li${360 * (i + 1)}}`;
     };
     const lists = this.lists.map((l) => `{\\list\\listtemplateid${l.no}${Array.from({ length: 9 }, (_, i) => level(l, i)).join('')}\\listid${l.no}}`).join('');
@@ -3304,6 +3375,8 @@ class RtfWriter {
         return `{\\field{\\*\\fldinst{FORMDROPDOWN }{\\*\\formfield{${settings}}}}{\\fldrslt{${this.run({ ...r, obj: undefined, text: shown ?? '' })}}}}`;
       }
     }
+    // (the words that stand for an embedded part not shown here, which only a Word file can hold)
+    if (chunkKey(o)) this.deps.warn?.(chunkLostNote(this.t, o));
     if (shown !== undefined && o.kind !== 'note') return this.run({ ...r, obj: undefined, text: shown });
     // (another field in a header or footer: what it shows on the first page)
     if (o.kind === 'field') return this.run({ ...r, obj: undefined, text: hfFieldText(o, this.t, '1', this.pageTotal, this.pageOf, this.fieldCache, 0, this.fields) });
@@ -3484,9 +3557,9 @@ class RtfWriter {
     return open;
   }
 
-  /** A table's paragraph's bookmarks (moved onto it as a file was read), written just before the table, empty, so links to them still find it. */
-  private tableMarks(ps: ParaStyle): string {
-    return this.namedMarks(ps).map((m) => `{\\*\\bkmkstart ${rtfText(m)}}{\\*\\bkmkend ${rtfText(m)}}`).join('');
+  /** A table's paragraph's bookmarks (moved onto it as a file was read), written just before the table, empty, so links to them still find it. `own`: the one a table of figures' line for a caption in the table goes to. */
+  private tableMarks(ps: ParaStyle, own?: string): string {
+    return this.namedMarks(own ? { ...ps, marks: [...new Set([...(ps.marks ?? []), own])] } : ps, own).map((m) => `{\\*\\bkmkstart ${rtfText(m)}}{\\*\\bkmkend ${rtfText(m)}}`).join('');
   }
 
   /** A paragraph's (or a line's) index entries and marked citations: Word's XE and TA fields, with no result, as docx-write writes them (so Update Field finds them for an INDEX or a TOA). */
@@ -3575,10 +3648,10 @@ class RtfWriter {
           if (o.r < r) merge += '\\clvmrg';
         }
         // (in the order of RTF 1.9.1's <celldef>: merges, alignment, lines, shading)
-        const va = tb.rows[o.r]?.[o.c]?.valign, shade = res.fill[o.r]?.[o.c], fill = shade ? this.color(shade) : 0;
+        const va = tb.rows[o.r]?.[o.c]?.valign, dir = tb.rows[o.r]?.[o.c]?.textDir, shade = res.fill[o.r]?.[o.c], fill = shade ? this.color(shade) : 0;
         out += merge + (va === 'center' ? '\\clvertalc' : va === 'bottom' ? '\\clvertalb' : '') +
           this.cellLine('clbrdrt', res.h[r][c]) + this.cellLine('clbrdrl', res.v[r][c]) + this.cellLine('clbrdrb', res.h[r + 1][c]) + this.cellLine('clbrdrr', res.v[r][c + 1]) +
-          `${fill ? `\\clcbpat${fill}` : ''}\\cellx${twip(x)}`;
+          `${fill ? `\\clcbpat${fill}` : ''}${dir && Object.hasOwn(FLOW_WORDS, dir) ? FLOW_WORDS[dir] : ''}\\cellx${twip(x)}`;
       });
       out += '\n';
       for (let c = 0; c < tb.cols.length; c++) {
@@ -3767,7 +3840,7 @@ class RtfWriter {
       const li = at(p);
       // a table is a paragraph of its own
       const tb = tableAt(p);
-      if (tb) { out += (after ? tableGap(after, tb.table) : '') + this.tableMarks(paras[p]) + await this.table(tb.table, !!paras[p].pageBreak && p > 0, paras[p]); after = tb.table; continue; }
+      if (tb) { out += (after ? tableGap(after, tb.table) : '') + this.tableMarks(paras[p], ownOf(p)) + await this.table(tb.table, !!paras[p].pageBreak && p > 0, paras[p]); after = tb.table; continue; }
       after = null;
       out += `${await this.lines(g, runsOf, paras, li, at, false, ownOf)}\\par\n`;
     }
