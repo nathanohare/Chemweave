@@ -3254,11 +3254,12 @@ function pictureOf(el: Element, budget: UnpackBudget): { src: string; px: { w: n
     if (bytes) return picture(bytes, mime);
   }
   if (emf && drawn) return picture(emf, 'image/x-emf');
-  // (a Windows metafile that holds a bitmap alone, as RTF's are read; one worked out from several counts as unpacked: three bytes a pixel)
-  const dib = wmf && !emf ? dibInWmf(wmf, Math.min(50e6, budget.left / 3)) : null, bmp = dib && bmpOfDib(dib);
-  if (!bmp) return null;
-  if (dib!.buffer !== wmf!.buffer) budget.left -= bmp.bytes.length;
-  return picture(bmp.bytes, bmp.type);
+  // (a Windows metafile that holds a bitmap alone, as RTF's are read, also beside an enhanced one that can't be read, but
+  // not unpacked for that;
+  // those worked out from several count as unpacked, three bytes a pixel read, whether or not they come to a picture)
+  wmf ??= hexBytes('WindowsMetafile');
+  const dib = wmf && dibInWmf(wmf, Math.min(50e6, budget.left / 3), (pixels) => { budget.left -= pixels * 3; }), bmp = dib && bmpOfDib(dib);
+  return bmp && picture(bmp.bytes, bmp.type);
 }
 
 /**

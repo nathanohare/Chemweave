@@ -136,13 +136,24 @@ describe('a Windows metafile of bitmaps on one place', () => {
     }
   });
   it('in a CDXML file is shown, one worked out from steps as far as the file’s budget goes', () => {
-    const shown = (file: Uint8Array) => [...readCdxml(`<?xml version="1.0" encoding="UTF-8" ?><CDXML><page id="1"><embeddedobject id="9" BoundingBox="10 10 110 60" WindowsMetafile="${[...file].map((b) => b.toString(16).padStart(2, '0')).join('')}"/></page></CDXML>`).doc.shapes.values()][0];
+    const shown = (file: Uint8Array, beside = '') => [...readCdxml(`<?xml version="1.0" encoding="UTF-8" ?><CDXML><page id="1"><embeddedobject id="9" BoundingBox="10 10 110 60" WindowsMetafile="${[...file].map((b) => b.toString(16).padStart(2, '0')).join('')}"${beside}/></page></CDXML>`).doc.shapes.values()][0];
     const picture = bitmap(RED, GREEN, BLUE, WHITE), one = shown(wmf(stretch(SRCCOPY, picture)));
     expect([one.kind, one.src?.slice(0, 15), one.px]).toEqual(['picture', 'data:image/bmp;', { w: 2, h: 2 }]);
     const steps = wmf(stretch(SRCAND, bitmap(BLACK, BLACK, WHITE, WHITE)), stretch(SRCPAINT, picture));
     expect(shown(steps).src?.startsWith('data:image/bmp;')).toBe(true);
     expect(dibInWmf(steps, 7)).toBeNull();
     expect(dibInWmf(steps, 8)).not.toBeNull();
+    expect(dibInWmf(wmf(stretch(SRCCOPY, picture)), 3)).toBeNull();
+    // (beside an enhanced metafile that can't be read)
+    expect(shown(steps, ` EnhancedMetafile="${'00'.repeat(60)}"`).src?.startsWith('data:image/bmp;')).toBe(true);
+  });
+  it('of two sizes is refused before either is read, and what is read counts even when no picture comes of it', () => {
+    let read = 0;
+    const count = (n: number) => { read += n; }, four = bitmap(RED, GREEN, BLUE, WHITE), eight = bitmap(RED, GREEN, BLUE, WHITE, RED, GREEN, BLUE, WHITE);
+    expect(dibInWmf(wmf(stretch(SRCAND, four), stretch(SRCPAINT, eight)), 50e6, count)).toBeNull();
+    expect(read).toBe(0);
+    expect(dibInWmf(wmf(stretch(SRCAND, four), stretch(SRCPAINT, four)), 50e6, count)).not.toBeNull();
+    expect(read).toBe(8);
   });
   it('is read without its last record too', () => {
     const whole = wmf(stretch(SRCCOPY, bitmap(RED, GREEN, BLUE, WHITE)));

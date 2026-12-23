@@ -148,6 +148,26 @@ describe('Ctrl+drag of part of a structure', () => {
     expect(doc.captions.size).toBe(2);
   });
 
+  it('and Reaction Step takes lone pairs and the chiral flag, clear of the arrow', () => {
+    for (const [dir, sign] of [['down', 1], ['up', -1]] as const) {
+      const doc = new Doc(), { ed } = makeEditor(doc);
+      let ids: number[] = [];
+      doc.edit('Draw', () => {
+        ids = [100, 114, 128].map((x) => doc.addAtom(x, 100, 6).id);
+        doc.addBond(ids[0], ids[1], 1);
+        doc.addBond(ids[1], ids[2], 1);
+        doc.addShape({ kind: 'symbol', symbol: 'LonePair', x1: 96, y1: 86, x2: 104, y2: 94, pin: makePin(doc, 'atom', [ids[0]], { x: 100, y: 90 })! } as never);
+        doc.addShape({ kind: 'symbol', symbol: 'ChiralAbs', x1: 104, y1: 70, x2: 124, y2: 80, pin: makePin(doc, 'atom', [ids[1]], { x: 114, y: 75 })! } as never);
+      });
+      ed.sel = { ...NONE(), atoms: new Set(ids), bonds: new Set(doc.bonds.keys()) };
+      ed.reactionStep(dir);
+      expect(doc.shapes.size).toBe(4);
+      const [arrow] = [...doc.arrows.values()], ends = [arrow.tail.y, arrow.head.y].sort((a, b) => a - b);
+      for (const s of doc.shapes.values()) expect(s.y2 < ends[0] || s.y1 > ends[1], `${dir} ${s.symbol}`).toBe(true);
+      expect(Math.sign(arrow.head.y - arrow.tail.y)).toBe(sign);
+    }
+  });
+
   it('still takes it with the whole structure', () => {
     const { doc, ed, ids } = charged();
     ed.sel = { ...NONE(), atoms: new Set(ids), bonds: new Set(doc.bonds.keys()) };
