@@ -17,7 +17,7 @@ import { sanitizeEcount } from '../chem/ecount-settings';
 import { soundPlateDSplit } from '../design/dsplit';
 import { soundEnergyZeros } from '../design/energy';
 import { soundShapeField } from './clip-check';
-import { nearPlace } from './far-places';
+import { farPlacesRead, placesOf } from './far-places';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachFromTag, attachedBy, attachedNode, fillAttachments } from '../editor/attached';
 import { chemText, readSpecies } from '../chem/species';
 import { highlightStyleFromTag } from '../render/highlight';
@@ -112,10 +112,7 @@ const num = (el: Element, name: string, def = 0): number => {
   return Number.isFinite(n) ? n : def;
 };
 
-/** How many of the places read so far were too far from the page (far-places.ts); readCdxml says when it met any. */
-let farPlaces = 0;
-/** The numbers of a place or a list of places, none farther from the page than MAX_PLACE. */
-const pts = (v: string | null): number[] => (v ? v.trim().split(/\s+/).map((s) => { const n = Number(s), near = nearPlace(n); if (near !== n && n === n) farPlaces++; return near; }) : []);
+const pts = placesOf;
 
 /** What reading a CDXML file throws when it is cut off or otherwise damaged (so a caller can offer to open what can be read). */
 export class DamagedCdxml extends Error {
@@ -231,7 +228,7 @@ export function keptAbbreviationNote(name: string): string {
  * read as one that can't be shown.
  */
 export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: false } = {}): { doc: Doc; stats: ReadStats; fileIds: Map<string, { kind: RefKind; id: number }> } {
-  const t0 = performance.now(), farBefore = farPlaces;
+  const t0 = performance.now(), farBefore = farPlacesRead();
   let damaged = false;
   /** Bonds drawn plain that a file from an earlier version wedges for other programs (a chair's configuration): the file's wedge, and whether its narrow end is the bond's first atom. */
   const chairWedges = new Map<number, { display: BondDisplay; narrowFirst: boolean }>();
@@ -420,7 +417,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     } catch { /* not ours to read */ }
   }
   const pb = pts(pg?.getAttribute('BoundingBox') ?? null);
-  const posterW = nearPlace(Number(pg?.getAttribute('Width'))), posterH = nearPlace(Number(pg?.getAttribute('Height')));
+  const posterW = pts(pg?.getAttribute('Width') ?? null)[0], posterH = pts(pg?.getAttribute('Height') ?? null)[0];
   if (pg?.getAttribute('DrawingSpace') === 'poster' && pb.length === 4 && pb.every(isFinite)) {
     // a poster is one sheet of its own size (Width and Height); WidthPages and HeightPages only say
     // how many sheets of paper it prints on
@@ -960,8 +957,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     let [px, py] = pts(t.getAttribute('p'));
     const bb = pts(t.getAttribute('BoundingBox'));
     // (a place that isn't a number, in a damaged file: where its box is, or the page's corner)
-    if (!Number.isFinite(px)) px = Number.isFinite(bb[0]) ? bb[0] : 0;
-    if (!Number.isFinite(py)) py = Number.isFinite(bb[3]) ? bb[3] : 0;
+    px ??= bb[0] ?? 0;
+    py ??= bb[3] ?? 0;
     // (ChemDraw 25 leaves a text without its own justification on the left, whatever the document's CaptionJustification)
     const j = t.getAttribute('Justification') ?? t.getAttribute('CaptionJustification');
     const justify = j === 'Center' ? 'center' : j === 'Right' ? 'right' : j === 'Full' ? 'justify' : 'left';
@@ -1211,9 +1208,14 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
   };
 
   const readArrow = (a: Element) => {
-    const head = pts(a.getAttribute('Head3D'));
-    const tail = pts(a.getAttribute('Tail3D'));
-    if (![...head.slice(0, 2), ...tail.slice(0, 2)].every(Number.isFinite) || head.length < 2 || tail.length < 2) { skip('arrow without ends'); return; }
+    let head = pts(a.getAttribute('Head3D')), tail = pts(a.getAttribute('Tail3D'));
+    if (head.length < 2 || tail.length < 2) {
+      // (an end in a damaged file with a number that isn't one: that one is the other end's)
+      const [h, t] = ['Head3D', 'Tail3D'].map((name) => (a.getAttribute(name) ?? '').trim().split(/\s+/).map((s) => pts(s)[0] as number | undefined));
+      const ends = (p: typeof h, q: typeof h) => [p[0] ?? q[0], p[1] ?? q[1]].filter((v) => v !== undefined);
+      head = ends(h, t); tail = ends(t, h);
+    }
+    if (head.length < 2 || tail.length < 2) { skip('arrow without ends'); return; }
     const lw = num(a, 'LineWidth', st.lineWidth);
     const headStyle = headOf(a.getAttribute('ArrowheadHead'));
     const tailStyle = headOf(a.getAttribute('ArrowheadTail'));
@@ -1453,9 +1455,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
   const readGraphic = (g: Element) => {
     if (g.getAttribute('SupersededBy') !== null) return;
     const type = g.getAttribute('GraphicType');
-    // (a box with something in it that isn't a number is no box)
-    let bb = pts(g.getAttribute('BoundingBox'));
-    if (!bb.slice(0, 4).every(Number.isFinite)) bb = [];
+    const bb = pts(g.getAttribute('BoundingBox'));
+    // (a box with something in it that isn't a number is none)
+    if (!bb.length && g.getAttribute('BoundingBox')?.trim()) { skip('graphic'); return; }
     if ((type === 'Line' || type === 'Arc') && bb.length >= 4 && legacyArrow(g, bb)) return;
     const c = color(g);
     const z = num(g, 'Z', 0);
@@ -1543,7 +1545,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       case 'Oval':
       case 'Orbital': {
         const cen = pts(g.getAttribute('Center3D')), maj = pts(g.getAttribute('MajorAxisEnd3D')), min = pts(g.getAttribute('MinorAxisEnd3D'));
-        if (cen.length < 2 || maj.length < 2) return;
+        if (cen.length < 2 || maj.length < 2) { if (g.hasAttribute('Center3D')) skip('graphic'); return; }
         let rx = Math.hypot(maj[0] - cen[0], maj[1] - cen[1]);
         let ry = min.length >= 2 ? Math.hypot(min[0] - cen[0], min[1] - cen[1]) : rx;
         // an oval whose axes are turned: upright when they lie along the page, else turned
@@ -1920,7 +1922,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
             from('s', sh.id, ch);
             stats.shapes++;
             if (!pic) skip('picture');
-          }
+          } else if (ch.hasAttribute('BoundingBox')) skip('picture');
           break;
         }
         case 'tlcplate': case 'spectrum': {
@@ -2105,7 +2107,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       }
     }
     const told: ReadFacts = {
-      movedVariable, farPlaces: farPlaces - farBefore, overPictures: pictureBudget.over, highOrders, elementLists, unlabelledLists,
+      movedVariable, farPlaces: farPlacesRead() - farBefore, overPictures: pictureBudget.over, highOrders, elementLists, unlabelledLists,
       stereoNicknames: [...stereoNicknames], lostStereoNicknames: [...lostStereoNicknames], keptNicknames: [...keptNicknames],
     };
     const factTexts = factNotes(told);

@@ -51,7 +51,7 @@ import { arialWidth } from '../text-metrics';
 import { addChiralFlag, chiralPrefs, flagOwners, type ChiralFlag } from '../chem/chiral-flag';
 import { hasLabelStereo, laidOutDouble, hasStereoMarks } from '../chem/label-stereo';
 import { maxOf, minOf, pushAll } from './min-max';
-import { FAR_NOTE, MAX_PLACE, nearPlace } from './far-places';
+import { bringNear, FAR_NOTE, MAX_PLACE, soundNumbers, type PlaceIn } from './far-places';
 import { clearOfUnits, KET_MAX_COUNT, MAX_REPEAT_UNITS, placeRepeatUnits, unitsFit, type RepeatUnit } from './repeat-units';
 import { bridgeOrder } from '../chem/diatomic-bridge';
 
@@ -2661,21 +2661,12 @@ const isIon = (sp: PlacedSpecies): boolean => netCharge(sp.graph) !== 0;
 /** A molfile's net charge. */
 const molCharge = (mb: string): number => (readMolfile(mb, { keepSup: true })?.atoms ?? []).reduce((q, a) => q + (a.charge || 0), 0);
 
-/** Past this a file's number can't be reckoned with: its bonds' lengths would come out endless. */
-const HUGE = 1e100;
-
-/** Every place of a scene brought no farther from its origin than `most`, in the file's own units; how many were is added to its farPlaces. */
-function bringNear(scene: FScene, most: number): void {
-  const near = <K extends string>(o: { [k in K]: number }, ...keys: K[]) => {
-    for (const k of keys) { const v = nearPlace(o[k], most); if (v !== o[k] && o[k] === o[k]) { o[k] = v; scene.farPlaces = (scene.farPlaces ?? 0) + 1; } }
-  };
-  for (const m of scene.mols) {
-    for (const a of m.atoms) near(a, 'x', 'y');
-    for (const r of m.repeats ?? []) for (const b of r.brackets) near(b as unknown as { [k in '0' | '1' | '2' | '3']: number }, '0', '1', '2', '3');
-  }
-  for (const a of scene.arrows) near(a, 'x1', 'y1', 'x2', 'y2');
-  for (const p of [...scene.pluses, ...scene.texts]) near(p, 'x', 'y');
-}
+/** Every place in a scene (far-places.ts). */
+const scenePlaces = (s: Pick<FScene, 'mols'> & Partial<FScene>): PlaceIn[] => [
+  ...s.mols.flatMap((m): PlaceIn[] => [...m.atoms.map((a): PlaceIn => [a, 'x', 'y']), ...(m.repeats ?? []).flatMap((r) => r.brackets.flatMap((b): PlaceIn[] => [[b, 0, 1], [b, 2, 3]]))]),
+  ...(s.arrows ?? []).flatMap((a): PlaceIn[] => [[a, 'x1', 'y1'], [a, 'x2', 'y2']]),
+  ...[...(s.pluses ?? []), ...(s.texts ?? [])].map((p): PlaceIn => [p, 'x', 'y']),
+];
 
 /** What sceneToDoc says about the file it drew. */
 export interface SceneStats { atoms: number; bonds: number; arrows: number; texts: number }
@@ -2688,10 +2679,13 @@ export function sceneToDoc(scene: FScene, style: DocStyle, page: Doc['page'] = n
   const doc = new Doc();
   doc.style = { ...style };
   doc.page = page;
-  bringNear(scene, HUGE);
+  const at = scenePlaces(scene);
+  soundNumbers(at);
   const lengths = scene.mols.flatMap((m) => m.bonds.map((b) => Math.hypot(m.atoms[b.a].x - m.atoms[b.b].x, m.atoms[b.a].y - m.atoms[b.b].y))).filter((l) => l > 1e-6);
   const unit = median(lengths) || scene.unit || 1;
-  bringNear(scene, (MAX_PLACE * unit) / style.bondLength);
+  // (half as far as may be: moved to the page below, none is past it)
+  const middle = bringNear(at, (MAX_PLACE * unit) / style.bondLength / 2);
+  if (middle.far) scene.farPlaces = middle.far;
   if (!scene.arrows.length && scene.mols.some((m) => m.role)
     && !(scene.keepPlaces && usablePlaces(scene) && (arrowBetween(scene, unit) || arrowAcross(scene, unit)))) layOutReaction(scene, unit);
   const k = style.bondLength / unit, sy = scene.yDown ? k : -k;
@@ -2783,9 +2777,12 @@ export function sceneToDoc(scene: FScene, style: DocStyle, page: Doc['page'] = n
       }
       if (step.reactants.length && step.products.length) doc.updateArrow(arrowIds[0], { step });
     }
-    // to the page's top left, a little in
+    // to the page's top left, a little in (with something far off, the middle of the rest to the page's)
     const b = doc.bounds();
-    if (b) {
+    if (middle.far) {
+      const c = P(middle.x, middle.y);
+      shiftDrawing(doc, (page ? page.w / 2 : 0) - c.x, (page ? page.h / 2 : 0) - c.y);
+    } else if (b) {
       const margin = page ? Math.min(36, page.w / 10) : 0;
       shiftDrawing(doc, (page ? margin : -(b.x1 + b.x2) / 2) - (page ? b.x1 : 0), (page ? margin : -(b.y1 + b.y2) / 2) - (page ? b.y1 : 0));
     }
@@ -2821,14 +2818,18 @@ export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, o
   const read = readMolfile(molblock);
   if (!read) throw new Error('This molfile could not be read.');
   if (opts.query) countQueries(read, opts.query);
-  bringNear({ mols: [read], arrows: [], pluses: [], texts: [] }, HUGE);
+  soundNumbers(scenePlaces({ mols: [read] }));
   const centres = multicentres(read);
   const { mol: m, circles } = haptoRings(read, centres);
   // average bond length, to scale to the drawing's bond length
   const lengths = m.bonds.map((b) => Math.hypot(m.atoms[b.a].x - m.atoms[b.b].x, m.atoms[b.a].y - m.atoms[b.b].y)).filter((l) => l > 1e-6);
-  const k = lengths.length ? doc.style.bondLength / (lengths.reduce((t, l) => t + l, 0) / lengths.length) : doc.style.bondLength;
+  // (a bond to an atom extremely far off says nothing of the others)
+  const usual = 1000 * median(lengths), used = lengths.filter((l) => l <= usual);
+  const k = used.length ? doc.style.bondLength / (used.reduce((t, l) => t + l, 0) / used.length) : doc.style.bondLength;
+  const middle = bringNear(scenePlaces({ mols: [m] }), MAX_PLACE / k / 2);
+  if (middle.far && opts.query) opts.query.farPlaces = (opts.query.farPlaces ?? 0) + middle.far;
   const n = Math.max(1, m.atoms.length);
-  const mx = m.atoms.reduce((t, a) => t + a.x, 0) / n, my = m.atoms.reduce((t, a) => t + a.y, 0) / n;
+  const mx = middle.far ? middle.x : m.atoms.reduce((t, a) => t + a.x, 0) / n, my = middle.far ? middle.y : m.atoms.reduce((t, a) => t + a.y, 0) / n;
   const ids: number[] = [];
   // an and or or group numbered as one the drawing has already goes to a free number: each
   // pasted species (a reaction's, numbered from 1 each) is a group of its own, not joined to one there

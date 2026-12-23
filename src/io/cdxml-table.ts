@@ -12,7 +12,7 @@ import type { Justify, TableCell, TableData, TextRun } from '../model';
 import { lastStart } from '../text/paragraphs';
 import { coveringCell, rowSpanOf } from '../table';
 import { runMarks, textPrint, withMarks } from './cdxml-more';
-import { nearPlace } from './far-places';
+import { placesOf } from './far-places';
 import { kids } from './xml';
 import { safeColor } from '../render/css-string';
 
@@ -339,8 +339,8 @@ export function parseTableTag(value: string | null): TableTag | null {
  */
 export function cellPageBox(pg: Element): [number, number, number, number] | null {
   const box = (name: string) => {
-    const b = (pg.getAttribute(name) ?? '').trim().split(/\s+/).map((s) => nearPlace(Number(s)));
-    return b.length >= 4 && b.slice(0, 4).every(Number.isFinite) ? b : null;
+    const b = placesOf(pg.getAttribute(name));
+    return b.length >= 4 ? b : null;
   };
   const bb = box('BoundingBox') ?? box('BoundsInParent');
   return bb ? [Math.min(bb[0], bb[2]), Math.min(bb[1], bb[3]), Math.max(bb[0], bb[2]), Math.max(bb[1], bb[3])] : null;

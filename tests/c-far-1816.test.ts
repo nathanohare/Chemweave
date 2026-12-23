@@ -6,7 +6,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readCdxml, chemDrawNotes } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
-import { addMolfile, queryNotes, readScene, sceneToDoc, type ChemFormat } from '../src/io/chem-formats';
+import { addMolfile, queryNotes, readScene, sceneToDoc, type ChemFormat, type QueryCounts } from '../src/io/chem-formats';
 import { readCml } from '../src/io/cml';
 import { crossingBonds } from '../src/chem/crossing';
 import { ACS_1996 } from '../src/style';
@@ -104,13 +104,36 @@ describe('a ChemDraw file with things extremely far from the page', () => {
     for (const kept of ['p="1e20 50"', 'Head3D="1e20 20 0"', 'BoundingBox="10 10 1e20 40"']) expect(saved).toContain(kept);
     expect(saved).toMatch(/p="120(\.0+)? 100/);
   });
+
+  it('saves a text moved back to the page where it was moved to', () => {
+    const { doc } = readCdxml(cdxml('-1e8'));
+    const [c] = [...doc.captions.values()];
+    doc.edit('Move', () => doc.updateCaption(c.id, { x: 300 }));
+    const { doc: again, stats } = readCdxml(writeCdxml(doc));
+    expect([...again.captions.values()][0].x).toBeCloseTo(300, 1);
+    expect(stats.notes?.length ? chemDrawNotes(stats).join(' ') : 'extremely far').toMatch(/extremely far/);
+  });
+
+  it('draws a TLC plate and a spectrum no farther than that', () => {
+    for (const x of FAR.filter((v) => !v.startsWith('-'))) {
+      const { doc, stats } = readCdxml(`<?xml version="1.0"?><CDXML BondLength="14.4"><page id="1" BoundingBox="0 0 540 720"><tlcplate id="2" TopLeft="100 100" TopRight="${x} 100" BottomRight="${x} 300" BottomLeft="100 300" OriginFraction="0.1" SolventFrontFraction="0.1"/><spectrum id="3" BoundingBox="100 400 ${x} 500" XLow="0" XSpacing="1">1 2 3 2 1</spectrum></page></CDXML>`);
+      expect(doc.shapes.size, x).toBe(2);
+      // (a picture has a point of room, and half its line, round what it draws)
+      expect(Math.max(...places(doc).map(Math.abs)), x).toBeLessThanOrEqual(MOST + 2);
+      expect(chemDrawNotes(stats).join(' '), x).toMatch(/extremely far from the page/);
+    }
+  });
 });
 
 describe('a ChemDraw file with places that are not numbers', () => {
   it('puts nothing at a place that is none', () => {
-    const { doc } = readCdxml(cdxml('NaN'));
+    const { doc, stats } = readCdxml(cdxml('NaN'));
     expect(doc.captions.size).toBe(1);
     expect(places(doc).every(Number.isFinite)).toBe(true);
+    // (an arrow whose end lacks one number takes the other end's; a box or curve without its place isn't drawn, and that is said)
+    expect([...doc.arrows.values()].map((r) => [r.tail, r.head])).toEqual([[{ x: 10, y: 20 }, { x: 10, y: 20 }]]);
+    expect(doc.shapes.size).toBe(0);
+    expect(stats.skipped).toMatchObject({ graphic: 1 });
   });
 });
 
@@ -129,13 +152,41 @@ describe('another chemistry file with an atom extremely far away', () => {
     expect(queryNotes(near)).toEqual([]);
   });
 
+  /** The four carbons' places from the first's, on a scale of the first two's distance. */
+  const shape = (atoms: { x: number; y: number }[]) => {
+    const [o, a] = atoms, l = Math.hypot(a.x - o.x, a.y - o.y);
+    return [0, 1, 3, 4].flatMap((i) => [Math.abs(atoms[i].x - o.x) / l, Math.abs(atoms[i].y - o.y) / l]).map((v) => +v.toFixed(3));
+  };
+  const SQUARE = [0, 0, 1, 0, 1, 1, 0, 1];
+
+  it('keeps the shape of the rest, on the page, wherever the file has it', () => {
+    // (the whole structure far from the file's own origin, as well as one atom far from it)
+    const cml = FILES.find(([f]) => f === 'cml')![1]('1e20').replace(/([xy]2)="(0|1\.5)"/g, (_, k: string, v: string) => `${k}="${200000 + Number(v)}"`);
+    const { doc } = sceneToDoc(readScene('cml', cml)!, ACS_1996, { w: 540, h: 720 }, { fromFile: true });
+    const atoms = [...doc.atoms.values()];
+    expect(shape(atoms)).toEqual(SQUARE);
+    for (const i of [0, 1, 3, 4]) expect(atoms[i].x > 0 && atoms[i].x < 540 && atoms[i].y > 0 && atoms[i].y < 720).toBe(true);
+    expect(Math.max(...places(doc).map(Math.abs))).toBeLessThanOrEqual(MOST);
+    expect(shape(readCml(cml)!.atoms)).toEqual(SQUARE);
+  });
+
   it('is brought closer in a Chem4Word structure and a pasted molfile too', () => {
     for (const x of ['1e20', '1e300']) {
       const c = readCml(FILES.find(([f]) => f === 'cml')![1](x))!;
-      expect(Math.max(...c.atoms.map((a) => Math.abs(a.x))), x).toBe(MOST);
+      // (sized to a drawing's bonds when it is pasted: ten times as large here)
+      expect(Math.max(...c.atoms.map((a) => Math.abs(a.x))) * (ACS_1996.bondLength / 1.5), x).toBeLessThanOrEqual(MOST);
+      expect(shape(c.atoms), x).toEqual(SQUARE);
       const doc = new Doc();
-      doc.bulk(() => { addMolfile(doc, V3(x), 100, 100); });
+      const query: QueryCounts = {};
+      doc.bulk(() => { addMolfile(doc, V3(x), 100, 100, { query }); });
       expect(places(doc).every((v) => Math.abs(v) <= MOST), x).toBe(true);
+      expect(shape([...doc.atoms.values()]), x).toEqual(SQUARE);
+      expect(queryNotes(query).join(' '), x).toMatch(/extremely far from the page/);
+      // (one with no bond to the rest says nothing of its size either)
+      const apart = new Doc();
+      apart.bulk(() => { addMolfile(apart, V3(x).replace('COUNTS 5 4', 'COUNTS 5 3').replace('M  V30 2 1 2 3\n', ''), 100, 100); });
+      expect(places(apart).every((v) => Math.abs(v) <= MOST), x).toBe(true);
+      expect(shape([...apart.atoms.values()]), x).toEqual(SQUARE);
     }
   });
 });
