@@ -22,7 +22,7 @@ import { bracketCloses, bracketStop, peakCount, peakMultiplicity, plainDelta, pl
 import { J_LABEL, J_SPACE, J_VALUE, withoutUncertainties } from '../chem/nmr/j-label';
 import { NAMES_COMPOUND, conditionsToColon, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, temperatureTwice, withoutDecimalRatios, withoutRatios } from '../chem/nmr/frequency';
 import { outsideBrackets, withoutShiftLabels } from '../chem/nmr/shift-labels';
-import { LOCK_BRACKET, nmrSolventOf, reportSolvent, sampleOf, withoutExchange } from '../chem/nmr/known-peaks';
+import { namesProtiated, nmrSolventOf, reportSolvent, samplesOf, withoutExchange, withoutLock, withoutLockParts, withoutLocks } from '../chem/nmr/known-peaks';
 import { ALIASES, SOLVENT_NAMES, plainChars, findSolvent, plainSolvent, preferredSolvent } from '../chem/nmr/solvents';
 
 export { SOLVENT_NAMES, findSolvent, plainSolvent };
@@ -85,7 +85,11 @@ export function namedSolvent(text: string): { name: string; written: string } | 
   // (each part of the header and the preamble read only up to where it turns to a reference, as the header's own reader
   // reads it: "2H NMR (61 MHz, CDCl3 capillary)" names no solvent of the sample; outside review of PR #1282)
   // (never a literature comparison's bracket in the preamble, "cf. lit. (300 MHz, acetone)", as Check NMR Data reads it)
-  const where = headerParts(withoutExchange(`${head ? `${head.before}, ${head.after}, ` : ''}${withoutLiteratureBrackets(t.slice(0, end + (t[end] === ':' ? 1 : 0))).replace(LITERATURE_PART, ' ')}`)).map(sampleOf).join(', ');
+  // (a lock's solvent in the header, "CH2Cl2 (C6D6 lock)", was looked at with the header's own parts)
+  const lead = withoutLiteratureBrackets(t.slice(0, end + (t[end] === ':' ? 1 : 0))).replace(LITERATURE_PART, ' ');
+  // (one in the text before it is the sample's only where no other solvent is named, "CDCl3 lock. 1H NMR (400 MHz)")
+  const named = (text: string) => samplesOf(headerParts(withoutExchange(`${head ? `${head.before}, ${head.after}, ` : ''}${text}`))).join(', ');
+  const where = named(withoutLocks(lead));
   const lit = t.search(/(?:^|[^A-Za-z])(?:lit|cf|compare|literature)\b/i);
   // (the rest only up to a reference kept outside the sample, "external reference (TMS, CDCl3)", "CDCl3 capillary": after
   // "TMS as internal standard in CDCl3" or "referenced to TMS in CDCl3" the solvent named is the sample's; cut before a
@@ -96,9 +100,9 @@ export function namedSolvent(text: string): { name: string; written: string } | 
   // it may be, "TMS as internal standard in CDCl3"; outside review of PR #1315)
   // (nor one named as the external one, "CDCl3 as the external reference", "C6D6 (0.5 mL) used as external lock": its name goes
   // with the reference)
-  const rest = withoutExchange(withoutOutsideReferences((lit < 0 ? t : t.slice(0, lit)).replace(/[^\s,;()[\]]{1,40}\s{1,3}(?:\([^()]{0,40}\)\s{1,3})?(?:(?:used|added|sealed|solution|employed|signal|peak)\s{1,3}){0,2}as\s{1,3}(?:(?:an?|the)\s{1,3})?(?=external\s)/gi, ' '))).replace(/(\d)\s{0,3}(?:ppm\s{0,3})?\((?:[^()]|\([^()]*\))*\)/g, '$1 ')
+  const rest = withoutExchange(withoutOutsideReferences(withoutLocks(lit < 0 ? t : t.slice(0, lit)).replace(/[^\s,;()[\]]{1,40}\s{1,3}(?:\([^()]{0,40}\)\s{1,3})?(?:(?:used|added|sealed|solution|employed|signal|peak)\s{1,3}){0,2}as\s{1,3}(?:(?:an?|the)\s{1,3})?(?=external\s)/gi, ' '))).replace(/(\d)\s{0,3}(?:ppm\s{0,3})?\((?:[^()]|\([^()]*\))*\)/g, '$1 ')
     .replace(/[^\s,;()[\]]{1,40}\s{1,3}(?:(?:used|added|employed|signal|peak)\s{1,3}){0,2}as\s{1,3}(?:(?:an?|the)\s{1,3})?internal\s{1,3}(?:standard|reference)/gi, ' ');
-  return preferredSolvent(where) ?? preferredSolvent(rest, false);
+  return preferredSolvent(where) ?? (namesProtiated(withoutLocks(where)) ? null : preferredSolvent(named(lead))) ?? preferredSolvent(rest, false);
 }
 
 /** The solvent the report's header names, "(400 MHz, CDCl3)" or "(acetone, 400MHz)", read as Check NMR Data
@@ -125,7 +129,7 @@ export function headerWritten(text: string): string {
   // (each part read up to where it turns to a reference, "CHCl3 ref. TMS" (withoutReference), with no amount in brackets
   // after it, "CH3OH (0.5 mL)", and as the solvent in its brackets when what is before them names none, "sample (CHCl3)")
   // (split at commas outside brackets only, so a reference's bracket stays with its word: "external reference (TMS, CDCl3)")
-  const partsOf = (inside: string) => headerParts(inside.replace(/(\d),(?=\d)/g, '$1\u0001')).map((x) => x.replace(/\u0001/g, ',')).map((x) => cleanPart(x))
+  const partsOf = (inside: string) => withoutLockParts(headerParts(inside.replace(/(\d),(?=\d)/g, '$1\u0001')).map((x) => x.replace(/\u0001/g, ','))).map((x) => cleanPart(x))
     // (what the TMS is in, "0.03% TMS in CHCl3", "0.03% TMS (v/v) in CHCl3", "1% TMS/CHCl3")
     .map((x) => x.replace(/^(?:(?:δ|𝛿)\s{0,3})?(?:[\d.,]{1,8}\s{0,3}(?:vol|wt)?\.?\s{0,3}%\s{0,3}(?:\(?[vw]\/[vw]\)?\s{0,3})?)?TMS\s{0,3}(?:\(?[vw]\/[vw]\)?\s{0,3})?(?:\/\s{0,3}|in\s{1,3})(?=\S)/i, ''))
     // (a condition written after a δ, "δ 25 °C", is no solvent either)
@@ -241,8 +245,7 @@ function cleanPart(part: string): string {
     x = y;
   }
   // (a solvent with another one's lock in its bracket, "CHCl3 (CDCl3 lock)" or "CHCl3 (D2O, lock)", is the first alone)
-  const lock = LOCK_BRACKET.exec(x);
-  if (lock && solventLike(lock[1].trim())) x = lock[1];
+  x = withoutLock(x, (y) => !!solventLike(y)) ?? x;
   // (a reference after an amount in the trailing bracket, "CHCl3 (0.5 mL, ref. TMS)", is taken out of the bracket only, so
   // it stays closed; a bracket that is all reference, "CDCl3 (capillary)", is the reference of what is before it; outside
   // review of PR #1290)

@@ -616,12 +616,15 @@ function bareCelsius(text: string, start: number, end: number): boolean {
 }
 /** A shift of the list just before, with its details or none, and the separator after it: "60.5, ", "21.0 (CH3); "; not a solvent's digit, "CDCl3, ". */
 const SHIFT_BEFORE = /(?:^|[^\w.,])[-−]?\d{1,5}(?:[.,]\d{1,6})?\s{0,3}(?:\([^()]{0,40}\)\s{0,3})?[,;]\s{0,3}$/;
+/** A shift straight after a heading's temperature, " 171.4, 60.5", with no temperature of its own ("253 (−20 °C) 148 (25 °C)" are two shifts). */
+const FIRST_SHIFT = /^\s{1,3}[-−]?\d{1,4}(?:\.\d{1,4})?(?![\d.]|\s{0,3}[([]\s{0,3}[-−]?\d{1,3}\s{0,3}(?:K|[°º˚℃]))/;
 /** Whether the number from `start` to `end` is a temperature with the same one in its bracket, at the end of a heading,
  *  "(δ 25 (298 K)): 171.4", "(δ 20.0 (293.15 K)): 7.26", "δ 298 [25 °C]: 171.4": never a shift with the temperature it was measured at, "25.4 (298 K), 14.1",
  *  "7 (280 K)". `closed`: the heading ends where the text does. */
 export function temperatureTwice(text: string, start: number, end: number, closed = false): boolean {
-  const m = /^\s{0,3}[([]\s{0,3}([-−]?\d{1,3}(?:\.\d{1,2})?)\s{0,3}(K|[°º˚]\s{0,2}C|℃)\s{0,3}[)\]]\s{0,3}(?:,?\s{0,3}ppm\s{0,3})?([):]|$)/.exec(text.slice(end, end + 32));
-  if (!m || (!m[3] && !closed) || !/^[-−]?\d{1,3}(?:\.\d{1,2})?$/.test(text.slice(start, end))) return false;
+  const m = /^\s{0,3}[([]\s{0,3}([-−]?\d{1,3}(?:\.\d{1,2})?)\s{0,3}(K|[°º˚]\s{0,2}C|℃)\s{0,3}[)\]](?:\s{0,3}(?:,?\s{0,3}ppm\s{0,3})?([):]|$))?/.exec(text.slice(end, end + 32));
+  // (kelvin with the same in °C after it is a temperature with the first shift straight after it too, "δ 298 [25 °C] 171.4")
+  if (!m || (!m[3] && !closed && (m[2] === 'K' || !FIRST_SHIFT.test(text.slice(end + m[0].length, end + m[0].length + 24)))) || !/^[-−]?\d{1,3}(?:\.\d{1,2})?$/.test(text.slice(start, end))) return false;
   // (after a shift of the same list it is the last shift, with the temperature it was measured at: "(δ 171.4, 60.5, 14 (287 K))")
   // (never where the list comes after the bracket: "(CDCl3, 101; 25 (298 K)): 171.4")
   if (m[3] === ')' && SHIFT_BEFORE.test(text.slice(Math.max(0, start - 60), start)) && !/^\s{0,3}:?\s{0,3}[-−]?\d/.test(text.slice(end + m[0].length, end + m[0].length + 12))) return false;
