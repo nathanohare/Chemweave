@@ -464,6 +464,8 @@ export class SheetQueries {
     const wb = this.wb;
     let q: Query = { ...query, steps: query.steps.slice() };
     let fetched = got;
+    /** How many files Change Source was given: only the last one is shown, however long an earlier one takes to read. */
+    let given = 0;
     // browser session bytes are staged and committed only when Close & Load succeeds, so Cancel leaves the previous source untouched
     let stagedFile: { name: string; bytes: Uint8Array } | null = fresh && 'file' in q.source && q.source.file && got?.bytes && !isUrl(q.source.file)
       ? { name: baseName(q.source.file), bytes: got.bytes } : null;
@@ -678,10 +680,17 @@ export class SheetQueries {
           const g = await openBytesDialog('Data files', types);
           if (!g) return;
           const file = g.ref.kind === 'path' ? g.ref.path : g.name;
+          const turn = ++given;
           // a workbook is read before anything is changed: one that can't be read leaves the editor as it was
           let book: Workbook | undefined;
           if (src.kind === 'workbook') {
-            try { book = await readBook(g.bytes, g.name, wb, q.source.kind === 'workbook' ? q.source.item : undefined); } catch (e) { this.host.flash((e as Error).message, 6000); return; }
+            // (read again when another item was chosen meanwhile: only the sheets the item needs are kept)
+            const item = () => (q.source.kind === 'workbook' ? q.source.item : undefined);
+            try {
+              // bounded: once more for each item the person chooses while the file is read
+              for (let read: string | undefined, first = true; first || (turn === given && item() !== read); first = false) book = await readBook(g.bytes, g.name, wb, (read = item()));
+            } catch (e) { if (turn === given) this.host.flash((e as Error).message, 6000); return; }
+            if (turn !== given) return;
           }
           stagedFile = { name: baseName(file), bytes: g.bytes };
           fetched = book ? { bytes: g.bytes, book } : { bytes: g.bytes };

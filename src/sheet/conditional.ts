@@ -314,8 +314,13 @@ export function workOutLooks(rules: CondFormat[], host: CfHost, lastRow: number,
           const x = nums[i];
           if (x === null) return null;
           const at = Math.max(0, Math.min(1, (x - lo) / span));
-          const from = Math.min(zero, at), to = Math.max(zero, at);
-          return { bar: { from, to: Math.max(to, from + 0.02), color: rule.color, gradient: rule.gradient !== false, negative: x < 0 }, hideValue: rule.barOnly };
+          // (at least a sliver, inside the cell, on its own side of the axis)
+          let from = Math.min(zero, at), to = Math.max(zero, at);
+          if (to - from < 0.02) {
+            if (x < 0) { to = Math.max(to, 0.02); from = to - 0.02; }
+            else { from = Math.min(from, 0.98); to = from + 0.02; }
+          }
+          return { bar: { from, to, color: rule.color, gradient: rule.gradient !== false, negative: x < 0 }, hideValue: rule.barOnly };
         };
         break;
       }
@@ -359,7 +364,7 @@ export function workOutLooks(rules: CondFormat[], host: CfHost, lastRow: number,
       }
       case 'duplicates': {
         const counts = new Map<string, number>();
-        const keyOfValue = (v: Value) => (v === null || v === '' || isError(v) ? null : typeof v === 'string' ? 's' + v.toLowerCase() : typeof v + String(v));
+        const keyOfValue = (v: Value) => (v === null || v === '' || isError(v) ? null : typeof v === 'string' ? 's' + v.toLowerCase() : typeof v + String(typeof v === 'number' ? sigFigs15(v) : v));
         for (const v of values) { const k = keyOfValue(v); if (k !== null) counts.set(k, (counts.get(k) ?? 0) + 1); }
         lookFor = (i) => {
           const k = keyOfValue(values[i]);
@@ -451,7 +456,7 @@ export function describeRule(rule: CfRule): string {
   switch (rule.kind) {
     case 'scale': return `Color scale (${rule.stops.length} colors)`;
     case 'bar': return 'Data bar';
-    case 'icons': return `Icons: ${rule.set}`;
+    case 'icons': return `Icons: ${ICON_SETS[rule.set]}`;
     case 'cells': return `Value ${OPS[rule.op]} ${rule.value}${rule.value2 !== undefined && (rule.op === 'between' || rule.op === 'notBetween') ? ` and ${rule.value2}` : ''}`;
     case 'text': return `Text ${rule.op === 'contains' ? 'contains' : rule.op === 'notContains' ? 'does not contain' : rule.op === 'begins' ? 'begins with' : 'ends with'} "${rule.text}"`;
     case 'top': return `${rule.bottom ? 'Bottom' : 'Top'} ${rule.n}${rule.percent ? '%' : ''}`;

@@ -139,7 +139,8 @@ const tableLookup = (byRow: boolean): FnDef => ({
     if (isError(approx)) return approx;
     const n = whole(k);
     if (n < 1) return ERR.value(`The ${byRow ? 'row' : 'column'} number must be 1 or more`);
-    if (n > (byRow ? t.h : t.w)) return ERR.ref(`The table has only ${byRow ? t.h : t.w} ${byRow ? 'rows' : 'columns'}`);
+    const most = byRow ? t.h : t.w;
+    if (n > most) return ERR.ref(`The table has only ${most} ${byRow ? 'row' : 'column'}${most === 1 ? '' : 's'}`);
     const first = lineOf(t, 0, byRow);
     const i = approx ? sortedIndex(first, x, false) : exactIndex(first, x, true);
     if (i < 0) return ERR.na(`${typeof x === 'string' ? `"${x}"` : String(x)} was not found`);

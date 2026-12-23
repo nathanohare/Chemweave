@@ -221,14 +221,17 @@ fn unescaped(text: &[u8]) -> Vec<u8> {
 /// What macOS's mount says: "//jdoe@server/share on /Volumes/share (smbfs, nodev, nosuid)".
 #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 fn mount_lines(text: &str) -> Mounts {
-    text.lines()
-        .filter_map(|line| {
-            let (rest, kind) = line.rsplit_once(" (")?;
-            let (_, folder) = rest.split_once(" on /")?;
-            let kind = kind.split([',', ')']).next()?.trim();
-            Some((PathBuf::from(format!("/{folder}")), far_kind(kind)))
-        })
-        .collect()
+    let mut out = Mounts::new();
+    for line in text.lines() {
+        let Some((rest, kind)) = line.rsplit_once(" (") else { continue };
+        let far = far_kind(kind.split([',', ')']).next().unwrap_or_default().trim());
+        // (a share's own name can hold " on /" too, "//server/Data on /old on /Volumes/Data": each place
+        // the folder may start is taken for it, as asking once too often is the safe side)
+        for (at, _) in rest.match_indices(" on /").take(if far { usize::MAX } else { 1 }) {
+            out.push((PathBuf::from(&rest[at + 4..]), far));
+        }
+    }
+    out
 }
 
 /// A path as macOS compares names: capitals don't matter, nor whether an accent is one character with its
@@ -413,6 +416,13 @@ mod tests {
         for (p, far) in [("/Volumes/Lab (old)/a.cdxml", true), ("/volumes/LAB (OLD)/a.cdxml", true), ("/Volumes/Stick/a.cdxml", false), ("/net/server/a.cdxml", true), ("/Users/jdoe/a.cdxml", false), ("/Volumes/Cafe\u{301}/a.cdxml", true), ("/Volumes/Cafe/a.cdxml", false), ("/Volumes/remote/a.cdxml", true), ("/System/Volumes/Data/Volumes/Lab (old)/a.cdxml", true), ("/System/Volumes/Data/Users/jdoe/a.cdxml", false)] {
             assert_eq!(on_share(Path::new(p), &m, true), far, "{p}");
         }
+    }
+
+    #[test]
+    fn a_share_whose_name_holds_on_and_a_slash_is_known_on_macos() {
+        let m = mount_lines("//jdoe@server/Data on /old on /Volumes/Data (smbfs, nodev, nosuid)\n/dev/disk3s1 on / (apfs, local, journaled)");
+        assert!(on_share(Path::new("/Volumes/Data/a.cdxml"), &m, true));
+        assert!(!on_share(Path::new("/Users/jdoe/a.cdxml"), &m, true));
     }
 
     #[test]
