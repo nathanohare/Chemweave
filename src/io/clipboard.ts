@@ -335,8 +335,22 @@ let lastCopy: string | null = null;
  * something else may be copied.
  */
 let writeRefused = false;
+/** Whether text is selected where a copy or cut happens: in a text box, or on the page. */
+function textSelected(at: EventTarget | null): boolean {
+  if (at instanceof HTMLTextAreaElement || at instanceof HTMLInputElement) {
+    // (a number or date box doesn't say what is selected in it: the page's own selection may)
+    if (at.selectionStart !== null) return at.selectionStart !== at.selectionEnd;
+  }
+  return !!window.getSelection()?.toString();
+}
 if (typeof window !== 'undefined') {
-  for (const ev of ['copy', 'cut']) window.addEventListener(ev, () => { writeRefused = false; }, true);
+  // (text copied or cut with the keyboard, or by the browser's own menu, is a newer copy than a drawing still waiting for its picture)
+  for (const ev of ['copy', 'cut']) window.addEventListener(ev, (e) => {
+    writeRefused = false;
+    if (textSelected(e.target)) copyTurn++;
+  }, true);
+  // (text the app itself shows as selected, in a caption or a document: its own listener has put it on the clipboard by now. A copy with nothing selected puts nothing there)
+  for (const ev of ['copy', 'cut'] as const) window.addEventListener(ev, (e) => { if (e.defaultPrevented && e.clipboardData?.types?.length) copyTurn++; });
   // (the window itself losing focus: a blur is also seen, in the capture phase, as the focus moves between
   // things inside the page, as a text box or atom label opens for Paste, which is no leaving of the window)
   window.addEventListener('blur', (e) => { if (e.target === e.currentTarget) writeRefused = false; }, true);
@@ -353,6 +367,24 @@ let ownWriting = false;
 function writeOwn(formats: Record<string, Blob | Promise<Blob>>): Promise<void> {
   ownWriting = true;
   try { return navigator.clipboard.write([new ClipboardItem(formats)]); } finally { ownWriting = false; }
+}
+/**
+ * Asks a browser's clipboard to take a picture that is still being made. When something else is copied before it is, the
+ * picture is let go (it would be put over that), and what to say of it is given back; null once the clipboard has it.
+ */
+export async function writePicture(png: Promise<Blob>): Promise<string | null> {
+  watchLaterWrites();
+  const turn = ++copyTurn;
+  const newest = png.then((b) => { if (turn !== copyTurn) throw new Error(COPIED_SINCE); return b; });
+  newest.catch(() => { /* said below, also when the clipboard is refused before the picture is made */ });
+  try {
+    await writeOwn({ 'image/png': newest });
+  } catch (e) {
+    if (turn !== copyTurn) return COPIED_SINCE;
+    throw e;
+  }
+  if (turn === copyTurn) { writeRefused = false; lastText = null; lastTableText = null; }
+  return null;
 }
 function watchLaterWrites(): void {
   if (typeof navigator === 'undefined') return;
@@ -894,7 +926,8 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
     const { canvas } = pictureCanvas(part, p, WEB_COPY_DPI);
     rememberCopiedPicture(canvas);
     // (on white, as the desktop app's bitmap is: ChemDraw shows a PNG's see-through parts as black)
-    return canvasPng(canvas, '#ffffff');
+    // (a large picture takes a moment: something copied meanwhile is not covered by it)
+    return canvasPng(canvas, '#ffffff').then((b) => { stale(); return b; });
   };
   // (a picture still loading would go out as a gray box or be left out: the clipboard is asked now and waits
   // for it)
@@ -906,8 +939,8 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
     if (!p) throw new Error(NOTHING_TO_COPY);
     return paint(p);
   });
-  if (later) png.catch(() => { /* said below, when the clipboard gives up on it */ });
-  if (later) watchLaterWrites();
+  png.catch(() => { /* said below, when the clipboard gives up on it */ });
+  watchLaterWrites();
   try {
     const formats: Record<string, Blob | Promise<Blob>> = { 'image/png': png };
     if (table) {
@@ -961,7 +994,8 @@ export async function copyPictureItems(items: Item[], box: EmfBox, canvas: HTMLC
     return 'Copied as a picture. Paste into Word, PowerPoint or a slide here.';
   }
   try {
-    await navigator.clipboard.write([new ClipboardItem({ 'image/png': canvasPng(canvas, '#ffffff') })]);
+    const since = await writePicture(canvasPng(canvas, '#ffffff'));
+    if (since) return since;
   } catch {
     return `This browser would not take the picture.${saveCommand ? ` Use ${saveCommand} instead.` : ''}`;
   }
@@ -1195,14 +1229,17 @@ export async function copyImage(src: string, crop?: { l: number; t: number; r: n
     img.src = showableSrc(src) ?? src;
   });
   if (nativeClipboard) {
+    const mine = copyTurn;
     const c = await canvas;
     const png = new Uint8Array(await (await canvasPng(c)).arrayBuffer());
+    if (mine !== copyTurn) return COPIED_SINCE;
     await invoke('clipboard_write', packFormats([['PNG', png], ['CF_DIB', canvasDib(c, 96)]]));
     return 'Copied the picture.';
   }
   try {
     // (the PNG goes in as a promise, so the clipboard is asked while the key press still counts)
-    await navigator.clipboard.write([new ClipboardItem({ 'image/png': canvas.then(canvasPng) })]);
+    const since = await writePicture(canvas.then((c) => canvasPng(c)));
+    if (since) return since;
   } catch {
     return 'This browser would not take the picture.';
   }
