@@ -1658,7 +1658,7 @@ class CdxmlWriter {
 
   /** A lone label that is an ion of several atoms with its charge typed on it (O3-, N2-, O₂⁻), written with every atom of the ion; false for any other. */
   private typedChain(n: Element, a: Atom, label: string, donations: Parameters<CdxmlWriter['innerFragment']>[2]): boolean {
-    if (a.group || a.charge || (this.doc.adj.get(a.id) ?? []).length) return false;
+    if (a.group || a.charge || !onContactsOnly(this.doc, a.id)) return false;
     const chain = readSpecies(label, { fragments: true });
     if (!chain?.charge || chain.graph.atoms.length < 2) return false;
     n.removeAttribute('Element');

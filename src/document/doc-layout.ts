@@ -739,11 +739,20 @@ export class DocLayouter {
     let lay = this.layoutOnce(t, only);
     // (how far lines go round a figure is known only once they are set: headings it takes off the page of the text after
     // them are set again from the top of a page, unless they can't be with it there either)
+    // (one after the other, as moving one moves all below it. Not with a figure over lines set before it: those are set again below)
     const starts = new Set<number>(), tried = new Set<number>();
-    for (let pass = 0; pass < AHEAD_PASSES && this.parted.length; pass++) {
-      for (const p of this.parted) { if (starts.delete(p)) continue; if (!tried.has(p)) starts.add(p); tried.add(p); }
-      lay = this.layoutOnce(t, only, [], starts);
+    let left = this.parted, last = true;
+    for (let pass = 0; pass < AHEAD_PASSES && !this.ahead.length; pass++) {
+      const p = left.find((q) => !tried.has(q));
+      if (p === undefined) break;
+      tried.add(p);
+      starts.add(p);
+      const moved = this.layoutOnce(t, only, [], starts);
+      last = this.parted.length < left.length && !this.ahead.length;
+      if (last) { lay = moved; left = this.parted; } else { starts.delete(p); this.ahead = []; }
     }
+    // (the last one tried was no better: as before it)
+    if (!last) lay = this.layoutOnce(t, only, [], starts);
     const known: AheadFloat[] = [];
     // (the tops the figures placed by an earlier layout were measured from; any other figure, also one in the same paragraph, is measured from the last one's)
     const placed: DocLayout['aheadTops'] = new Map();
@@ -1304,8 +1313,8 @@ export class DocLayouter {
     // room for paragraph borders above and below the text
     const bRoom = paras.some((q) => q.border) ? borderRoom(paras) : null;
     let paraStart = 0;
-    /** The page and column each paragraph's first line is in, and the paragraphs that start one. */
-    const setIn: string[] = [], atTop = new Set<number>();
+    /** The page and column each paragraph's first line is in, and its last, and the paragraphs that start one. */
+    const setIn: string[] = [], endIn: string[] = [], atTop = new Set<number>();
     /** The frame being set (its top, and its left edge from the column's, and width), while its paragraphs are. */
     let frameAt: { top: number; x: number; w: number } | null = null;
     /** A paragraph is in the frame of the one above it (Word: the same frame properties, and no clearing break between them). */
@@ -1435,8 +1444,10 @@ export class DocLayouter {
         const kept = (last: number): { need: number; ids: number[] } | null => {
           let need = before() + sum(hs) + (ps.spaceAfter ?? 0) + (bRoom?.below[p] ?? 0);
           const ids = pl.flatMap(lineFeet);
-          // (how far down a figure floating from one of them reaches: the text after it goes beside it)
-          let reach = before() + floatsBelow(p);
+          // (how far down a figure floating from one of them reaches: the text after it goes beside it. In columns a figure is
+          // often wider than its column, and the text below it is counted as under it)
+          const beside = cs.n === 1;
+          let reach = first && beside ? before() + floatsBelow(p) : 0;
           for (let q = p + 1; q < n; q++) {
             const next = laid[q].lines;
             const more = q < last && !!paras[q].keepNext && q + 1 < n && !startsAnew(q + 1);
@@ -1444,7 +1455,7 @@ export class DocLayouter {
             const part = more || keptWhole(q) ? next : next.slice(0, startLines(paras[q], next));
             need += (paras[q].spaceBefore ?? 0) + (bRoom?.above[q] ?? 0);
             reach = Math.max(reach, need + floatsBelow(q));
-            need += Math.max(sum(part.map(heightOf)), more ? 0 : keptRows(next, heightOf)) + (more ? (paras[q].spaceAfter ?? 0) + (bRoom?.below[q] ?? 0) : 0);
+            need += Math.max(sum(part.map(heightOf)), more ? 0 : keptRows(next, heightOf), beside ? 0 : floatsBelow(q)) + (more ? (paras[q].spaceAfter ?? 0) + (bRoom?.below[q] ?? 0) : 0);
             pushAll(ids, part.flatMap(lineFeet));
             if (Math.max(need, reach) - goes() + noteArea(ids) > textH) return null;
             if (!more) return { need: Math.max(need, reach), ids };
@@ -1618,6 +1629,7 @@ export class DocLayouter {
           if (!canMove()) atTop.add(p);
           setIn[p] = `${pageIdx} ${col}`;
         }
+        endIn[p] = `${pageIdx} ${col}`;
         const l = pl[i];
         const above = l.above ?? l.ascent;
         const top = pageTop(pageIdx) + page.top + cursor;
@@ -1690,7 +1702,17 @@ export class DocLayouter {
       if (!paras[p].keepNext) continue;
       const first = p;
       while (p + 1 < n && paras[p].keepNext && !startsAnew(p + 1)) p++;
-      if (p > first && Array.from({ length: p - first + 1 }, (_, i) => first + i).some((q) => floatsBelow(q)) && (starts.has(first) || !atTop.has(first)) && setIn[first] !== undefined && setIn[p] !== undefined && setIn[first] !== setIn[p]) this.parted.push(first);
+      if (p === first || starts.has(first) || atTop.has(first) || cs.n > 1) continue;
+      const chain = Array.from({ length: p - first + 1 }, (_, i) => first + i), reach = chain.map(floatsBelow);
+      if (!reach.some(Boolean) || !chain.slice(1).some((q) => endIn[q - 1] !== undefined && setIn[q] !== undefined && endIn[q - 1] !== setIn[q])) continue;
+      // (not those no page can hold: the headings, and the start of the text or the figures beside them)
+      let at = 0, low = 0;
+      chain.forEach((q, i) => {
+        if (i) at += paras[q].spaceBefore ?? 0;
+        low = Math.max(low, at + reach[i]);
+        at += sum(q < p ? laid[q].lines.map(heightOf) : laid[q].lines.slice(0, 1).map(heightOf)) + (q < p ? paras[q].spaceAfter ?? 0 : 0);
+      });
+      if (Math.max(low, at) <= textH) this.parted.push(first);
     }
 
     // where each table's rows went, and the structures and pictures (and tables) in its cells

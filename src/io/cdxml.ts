@@ -3239,12 +3239,16 @@ function pictureOf(el: Element, budget: UnpackBudget): { src: string; px: { w: n
 
 /**
  * Where a label's text is without its atom's own charge, written at its end or in front ("N+", "O2−",
- * "Fe+2", "Ca++", "+H3N"): the characters from `from` up to `to`. The whole text when it shows no such charge.
+ * "Fe+2", "Ca++", "+H3N", or typed raised, "SO4²⁻"): the characters from `from` up to `to`. The whole text when it shows no such charge.
  */
 export function chargelessSpan(text: string, charge: number | undefined): { from: number; to: number } {
   const all = { from: 0, to: text.length };
   if (!charge || !Number.isInteger(charge)) return all;
-  const n = Math.abs(charge), signs = charge > 0 ? '+' : '-−';
+  if (/[⁺⁻]$/.test(text)) {
+    const typed = /[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[⁺⁻]$/.exec(text)![0], q = (Number(typed.slice(0, -1).normalize('NFKC')) || 1) * (typed.endsWith('⁺') ? 1 : -1);
+    return q === charge ? { from: 0, to: text.length - typed.length } : all;
+  }
+  const n = Math.abs(charge), signs = charge > 0 ? '+' : '-−–';
   const signAt = (i: number) => i >= 0 && i < text.length && signs.includes(text[i]);
   const num = String(n);
   // the sign as many times as the charge (++), as far as the text goes

@@ -896,6 +896,8 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
     // (a tab is as wide as where it starts on its line makes it: from each new line's start on, they are fitted again)
     let fitted = 0;
     const tabOf = (w: Word): boolean => hasTabs && pText.slice(w.start, w.end).includes('\t');
+    // (the end of the word cut last)
+    let cutEnd = -1;
     let k = 0, w = words[0];
     const again = () => { k = begun!.k; w = begun!.w; fitted = -1; };
     // bounded: each turn takes a word or part of one, or ends a line; a line is begun again only for a greater height of its own
@@ -920,6 +922,7 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
         // (after nothing but the place of a floating figure, a word too long for a line starts on this one)
         const at = f.boxes && !hb && !cur.full && !tabOf(w) ? cutWord(w, lineRoom) : undefined;
         if (at !== undefined) {
+          cutEnd = w.end;
           cur.end = at;
           cur.width = cur.full = widthOf(w.start, at);
           if (emit()) w = restOf(w, at); else again();
@@ -938,15 +941,17 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
         // a word wider than the whole line (the rest of a broken word, the first word of the
         // paragraph, or a word moved whole to a new line): broken at the last soft hyphen or
         // hyphenation point that fits there, so it doesn't run past the edge
-        const hb = hyphenBreak(w, lineRoom);
+        // (the rest of a word cut before has no hyphenation points of its own, only its writer's hyphens)
+        const at = f.boxes ? cutWord(w, lineRoom) : undefined;
+        const hb = w.end !== cutEnd || at === undefined ? hyphenBreak(w, lineRoom) : pText.slice(w.start, at).includes(SHY) ? softBreak({ ...w, end: at }, lineRoom) ?? null : null;
         if (hb) {
           cur = { start: w.start, end: hb.at, width: hb.width, full: hb.width, spc: 0 };
           begun = { k, w };
           if (emit(hb.hyphen)) w = restOf(w, hb.at); else again();
           continue;
         }
-        const at = f.boxes ? cutWord(w, lineRoom) : undefined;
         if (at !== undefined) {
+          cutEnd = w.end;
           const width = widthOf(w.start, at);
           cur = { start: w.start, end: at, width, full: width, spc: 0 };
           begun = { k, w };

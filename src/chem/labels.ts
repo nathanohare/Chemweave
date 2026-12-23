@@ -4020,9 +4020,10 @@ export const unreadIon = (label: string, ext: number, charge: number): boolean =
   label = label.replace(/–/g, '−');
   if (/^B\d+H\d+2[-−]$/.test(label.trim()) && chargeDigitAt(label.trim()) !== undefined) return true;
   if (typedIonShort(label.trim(), ext)) return true;
-  // (however its sign is set: ReH92⁻, ReH92^− or, as no metal has 92 hydrogens, ReH92 −)
-  const set = /^([A-Z][a-z]?)\d?H?\d\d+(?:[⁻⁺]| ?\^?[-−+])$/.exec(label.trim());
-  if (set && isMetal(elementNumber(set[1]) ?? 0) && !/\d[-−+]$/.test(label.trim())) return true;
+  // (however its sign is set: ReH92⁻, ReH92^− or, as no metal has 92 hydrogens, ReH92 −. Of a metal's atoms alone only the
+  // clusters named so, Sn9 4−, Pb9 4− and Bi5 3+: Al13⁻ and Au25 − have that many atoms)
+  const set = /^(?:([A-Z][a-z]?)\d?H\d\d+|(?:Sn|Pb|Bi)\d[2-4])(?:[⁻⁺]| ?\^[-−+]| [-−+])$/.exec(label.trim());
+  if (set && (!set[1] || isMetal(elementNumber(set[1]) ?? 0))) return true;
   const count = /^([A-Z][a-z]?)(\d?H)?\d\d+[-−+]$/.exec(label.trim());
   if (count && elementNumber(count[1]) !== undefined && (!count[2] || isMetal(elementNumber(count[1])!)) && chargeDigitAt(label.trim()) === undefined) return true;
   const m = ext === 0 ? /^((?:F|Cl|Br|I)2)([-−+]?)$/.exec(label.trim()) : null;

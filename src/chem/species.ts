@@ -955,6 +955,14 @@ export function loneIon(label: string, charge: number): MiniGraph | null {
   return ion && !ion.expected && ion.charge === q && ion.graph.atoms.length > 1 && !ion.graph.atoms.some((m) => m.dummy) ? ion.graph : null;
 }
 
+/** Whether a label is an ion with its charge typed or beside it, SO4 with a 2−, O2− or Fe2(C2O4)3 2−, read the same on an ionic or hydrogen bond as on its own. */
+export function ionAsLabel(a: Pick<Atom, 'label' | 'charge'>): boolean {
+  if (!a.label) return false;
+  if (loneIon(a.label, a.charge)) return true;
+  const sp = a.charge ? null : readSpecies(a.label, { fragments: true });
+  return !!sp?.written && sp.expected === undefined;
+}
+
 /**
  * A label's atoms with their charges, hydrogens and unpaired electrons where it stands on its own (no bond that counts
  * in its valence) and is read as an inorganic molecule or ion: O2 with a −, KO2, Na2O2, ozone, SO4 with a 2−. Expand

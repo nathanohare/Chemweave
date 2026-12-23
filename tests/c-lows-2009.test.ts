@@ -4,7 +4,7 @@
 // text beside a box in a scheme, and headings, long words and long headers in Document mode.
 // Structures are compared by the chemistry engine (RDKit) with a SMILES written out by hand from the formula; the page
 // layouts are worked out from the page's own size and the letters' fixed width (no source needed).
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc, type BondDisplay, type ParaStyle, type TextRun } from '../src/model';
 import { toMolfile } from '../src/chem/molfile';
@@ -18,6 +18,7 @@ import { readCdxml } from '../src/io/cdxml';
 import { plainMeasure, schemeItems } from '../src/chem/reaction';
 import { shapesRound, textBeside } from '../src/chem/scheme-shapes';
 import { newDocument, paraFromStyle, runStyleOf, OBJECT_CHAR, type DocObject, type DocText, type Float, type HeaderFooter } from '../src/document/document';
+import { layoutText } from '../src/text/layout';
 import { DocLayouter, type DocLayout } from '../src/document/doc-layout';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -53,7 +54,9 @@ describe('a cluster or hydride typed with another sign', () => {
   it('still reads a metal or complex with one digit or a charge set apart', () => {
     expect(readSpecies('Fe3+')!.charge).toBe(3);
     expect(readSpecies('Fe(CN)6 3−')!.charge).toBe(-3);
-    expect(unread('Hg22+')).toBe(false);
+    // (dimercury(2+), and the clusters Al13⁻ and Au25⁻, that many atoms with one charge)
+    expect(readSpecies('Hg22⁺')!.charge).toBe(2);
+    for (const [text, q] of [['Al13⁻', -1], ['Au25 −', -1]] as const) expect([readSpecies(text)?.charge, unread(text)], text).toEqual([q, false]);
   });
 });
 
@@ -111,9 +114,23 @@ describe('an ion beside a metal ion, on an ionic or hydrogen bond', () => {
     }
   });
 
+  it('reads one with its charge typed so too, with any minus sign, in files as in the drawing', () => {
+    for (const text of ['SO42-', 'SO42–', 'SO4 2−', 'SO4²⁻']) for (const bond of ['ionic', 'hydrogen'] as const) {
+      const { doc, atom } = label(text, 0, bond), sulfate = canon('[Fe+2].[O-]S(=O)(=O)[O-]'); // (textbook)
+      expect([engine(doc), engine(readCdxml(writeCdxml(doc)).doc)], text).toEqual([sulfate, sulfate]);
+      expect(atomWarnings(doc, atom), text).toEqual([]);
+    }
+    // (superoxide, table IX of the IUPAC Red Book 2005; and a neutral NO there takes the hydrogen it did)
+    // (O2- itself is an oxide: the maintainer's decision, #1753)
+    const { doc, atom } = label('O2⁻', 0, 'ionic');
+    expect(engine(doc)).toBe(canon('[Fe+2].[O][O-]'));
+    expect(canon(oneBondSmiles(doc, atom)!)).toBe(canon('[O][O-]'));
+  });
+
   it('keeps it in a ChemDraw XML file', () => {
     const { doc } = label('SO4', -2, 'ionic');
     const back = readCdxml(writeCdxml(doc)).doc;
+    // (no source needed: the sulfate drawn above, read back)
     expect(engine(back)).toBe(canon('[Fe+2].[O-]S(=O)(=O)[O-]'));
   });
 });
@@ -241,6 +258,25 @@ describe('Keep with Next beside a floating picture, a footnote or space', () => 
     });
     expect(checked).toBeGreaterThan(700);
   }, 30000);
+
+  it('leaves a long heading whose last lines are with the text after it as it was', () => {
+    const lay = layouter().layout(docOf([[`${words(23)}#1`], [`#2${words(29)}`, { keepNext: true }], [words(23)], [words(28)]], { 1: note(words(22)), 2: picture(180, 160, { float: float({ x: 0, y: 1, wrap: 'topBottom' }) }) }));
+    expect(lay.pages).toHaveLength(2);
+    const heading = pagesOf(lay, 1);
+    expect(heading[heading.length - 1]).toBe(pagesOf(lay, 2)[0]);
+  });
+
+  it('keeps a heading with the subheading below it that a picture floats from', () => {
+    const lay = layouter().layout(docOf([[words(15), { keepNext: true }], [`#1${words(15)}#2`, { keepNext: true, spaceBefore: 37 }], [`${words(2)}#3`]], { 1: picture(127, 127, { float: float({ x: 0, y: 33 }) }), 2: note(words(18)), 3: note(words(29)) }));
+    expect(new Set([0, 1, 2].flatMap((p) => pagesOf(lay, p)))).toEqual(new Set([0]));
+  });
+
+  it('lays a page out no more than once where nothing can bring a heading to its text', () => {
+    const l = layouter(), once = vi.spyOn(l as unknown as { layoutOnce: () => DocLayout }, 'layoutOnce');
+    // (a picture almost as tall as the page floats from the text: no room for the heading above it)
+    l.layout(docOf([...many(40), ['Heading', { keepNext: true, spaceBefore: 12 }], [`#1${words(5)}`], ...many(40)], { 1: picture(100, 290, { float: float({}) }) }));
+    expect(once).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('a word longer than the line', () => {
@@ -264,6 +300,14 @@ describe('a word longer than the line', () => {
     const accents = layouter().layout(docOf([['e\u0301'.repeat(60)]])).text;
     expect(accents.lines.length).toBeGreaterThan(1);
     for (const l of accents.lines) expect(l.start % 2).toBe(0);
+  });
+
+  it('hyphenates one once, not again for each line it is cut to', () => {
+    let asked = 0;
+    const points = () => { asked++; return []; };
+    const lay = layoutText({ runs: [{ text: 'K'.repeat(2000) }], justify: 'left', wrap: 240, boxes: true, hyphenate: { points, zone: 0, limit: 0, caps: true } }, 10, measure);
+    expect(lay.lines.length).toBeGreaterThan(30);
+    expect(asked).toBeLessThan(3);
   });
 
   it('is quick for a very long one', () => {
