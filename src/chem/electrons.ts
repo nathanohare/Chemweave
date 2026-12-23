@@ -138,7 +138,8 @@ export function expectedCount(c: { group: number; dn: number; l: number; x: numb
 /** Ligand labels whose class is not simply one L or one X: π ligands and chelates written as labels. */
 // (no prototype: a label such as "constructor" or "toString" isn't one of these)
 const LABEL_CLASS: Record<string, { l: number; x: number; hapto?: number }> = Object.assign(Object.create(null) as Record<string, { l: number; x: number; hapto?: number }>, {
-  Cp: { l: 2, x: 1, hapto: 5 }, C5H5: { l: 2, x: 1, hapto: 5 }, 'Cp*': { l: 2, x: 1, hapto: 5 }, Ind: { l: 2, x: 1, hapto: 5 },
+  Cp: { l: 2, x: 1, hapto: 5 }, C5H5: { l: 2, x: 1, hapto: 5 }, 'Cp*': { l: 2, x: 1, hapto: 5 }, C5Me5: { l: 2, x: 1, hapto: 5 },
+  Ind: { l: 2, x: 1, hapto: 5 }, C9H7: { l: 2, x: 1, hapto: 5 },
   COD: { l: 2, x: 0 }, cod: { l: 2, x: 0 }, NBD: { l: 2, x: 0 }, nbd: { l: 2, x: 0 },
   C6H6: { l: 3, x: 0, hapto: 6 }, 'p-cymene': { l: 3, x: 0, hapto: 6 }, C6Me6: { l: 3, x: 0, hapto: 6 },
   dppm: { l: 2, x: 0 }, dppe: { l: 2, x: 0 }, dppp: { l: 2, x: 0 }, dppb: { l: 2, x: 0 }, dppf: { l: 2, x: 0 },
@@ -153,6 +154,14 @@ const LABEL_CLASS: Record<string, { l: number; x: number; hapto?: number }> = Ob
   // acetonitrile written from its N, an L ligand as NCMe and MeCN are (ibid.)
   NCCH3: { l: 1, x: 0 },
 });
+
+/**
+ * A cyclopentadienyl with its groups spelled out, C5Me4H, C5(CH3)5, C5H4Me or C5H3(SiMe3)2: an η⁵ ring, L₂X, as Cp is
+ * (Green, J. Organomet. Chem. 1995, 500, 127). Not the pyridyls and pyridines, C5H4N and C5H3N.
+ */
+const RING_OF_FIVE = /^C5(?:Ph5|\((?:CH3|Me|Ph)\)5|HMe4|Me4H|H[234]-?(?:[nist]-?)?\(?(?!N)[A-Z])/;
+/** Pyridine and its derivatives written as formulas from the N, or as C5H5N: one L, as py is (ibid.). */
+const PYRIDINE = /^(?:C5H5N$|NC5(?:H5$|H[34]-?(?:[nist]-?)?\(?[A-Z]))/;
 
 /** The atoms bonded to `id` (through ordinary bonds and through a ring's middle). */
 function neighbours(doc: Doc, id: number): number[] {
@@ -635,6 +644,8 @@ function variableRingKind(doc: Doc, ring: number[]): 'aryl' | 'alkenyl' | 'alkyl
 function labelClass(label: string, order: number, others: number): { l: number; x: number; hapto?: number } {
   const known = LABEL_CLASS[label];
   if (known) return known;
+  if (RING_OF_FIVE.test(label)) return { l: 2, x: 1, hapto: 5 };
+  if (PYRIDINE.test(label)) return { l: 1, x: 0 };
   if (SPELLED_ANIONS[label] !== undefined) return { l: 0, x: SPELLED_ANIONS[label] };
   // a ligand from the Ligand Library: its L and X count (dtbbpy L₂, salen L₂X₂, Cp′ η⁵ L₂X)
   const lig = ligandByAbbr(label);
