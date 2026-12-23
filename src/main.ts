@@ -129,7 +129,7 @@ import { copyForCut, CUT_KEPT_TEXT } from './editor/cut-guard';
 import { cdxmlToCdx } from './io/cdx';
 import { ObjectNotes, readChemdrawObject } from './io/chemdraw-object';
 import { writeCdxml } from './io/cdxml-write';
-import { WORKSPACE, folderOf, isWorkspaceFile } from './io/workspace-file';
+import { WORKSPACE, folderOf, freeName, isWorkspaceFile } from './io/workspace-file';
 import { dirName, joinPath, trimEndSep } from './io/path-name';
 import { askLink, followLink, setLinkHost, type LinkPlace } from './ui/links-ui';
 import type { LigandLibraryWindow } from './ui/ligand-library';
@@ -6812,7 +6812,7 @@ const ws: Workspace = new Workspace(doc, {
     dirty: (t) => { const st = t.si ? siFileStates.get(t.si) ?? siWebStates.get(t.si) : undefined; return !!st && st.counter.dirty && !(siWebStates.has(t.si!) && t.si!.readOnly && !t.si!.stoppedSaving); },
     changes: (t) => { const st = t.si ? siFileStates.get(t.si) ?? siWebStates.get(t.si) : undefined; return st ? st.counter.changes : 0; },
     save: (t, how) => saveSiFile(t, how),
-    saveAs: (t) => saveSiFileAs(t),
+    saveAs: (t, another) => saveSiFileAs(t, another),
     open: async (path, o) => { await openSiProject(false, path, o); },
     // (the web version: a file opened or dropped is unpacked into memory, and saved back through its handle or as a download)
     ...(isTauri() ? {} : {
@@ -6826,6 +6826,17 @@ const ws: Workspace = new Workspace(doc, {
       // (an AutoSave packing now is stopped before it replaces the file)
       const file = t.si ? siFileStates.get(t.si) : undefined;
       if (file) stopSiAutoSave(file);
+    },
+    saving: (t) => (t.si ? siWebStates.get(t.si)?.saving : null) ?? null,
+    released: (t) => {
+      const st = t.si ? siWebStates.get(t.si) : undefined;
+      if (!st) return;
+      st.ref = { kind: 'none' };
+      st.stamp = null;
+      st.counter.saved = st.counter.changes - 1;
+      st.copied = -1;
+      // (one open read-only has something to save now: what it holds is in no file)
+      if (t.si!.readOnly) t.si!.stoppedSaving = true;
     },
     stopAutoSave: (t) => { const st = t.si ? siFileStates.get(t.si) : undefined; if (st) stopSiAutoSave(st); },
     flush: async (t) => { if (t.si && siMode) await siMode.saved(t.si).catch(() => {}); },
@@ -6915,6 +6926,14 @@ const ws: Workspace = new Workspace(doc, {
     `Some features in your workbook might be lost if you save ${name} as ${kind === 'csv' ? 'CSV' : 'an SD file'}: ${lost} would be left out.`, [
     { value: 'cancel' as const, label: 'Cancel' }, { value: 'keep' as const, label: 'Keep Current Format' }, { value: 'save-as' as const, label: 'Save As…', primary: true },
   ], 'cancel', `${kind === 'csv' ? 'A CSV file keeps only the values' : 'An SD file keeps only the structures and values'} of the sheet showing. Save As saves an Excel workbook (.xlsx), which keeps everything.`),
+  secure: (tabs) => {
+    if (keepPrefs.recoveryMinutes <= 0) return;
+    void keeper.copyNow().catch(() => {});
+    for (const t of tabs) if (t.si) void copySiWeb(t);
+  },
+  replaced: (name) => askChoice('File Replaced', `${name}, the file open in this tab, was just replaced by a Save As. What this tab holds is in no file now: save it under another name, or discard it.`, [
+    { value: 'discard' as const, label: 'Discard', careful: true }, { value: 'save' as const, label: 'Save As…', primary: true },
+  ], '', 'The browser replaces a file as soon as it is chosen in its Save window. Discard closes this tab without saving it.'),
   excelLimit: async (name) => (await askChoice('Shorten Long Text?', `Some text in this sheet is longer than an Excel cell can hold, so saving ${name} shortens it.`, [
     { value: 'cancel' as const, label: 'Cancel', focus: true }, { value: 'save' as const, label: 'Save Anyway', primary: true },
   ], 'cancel', 'An Excel workbook holds at most 32,767 characters in a cell.')) === 'save',
@@ -13372,9 +13391,9 @@ function keepAutoSave(p: SiProjectT | null, autoSave: Tab['autoSave']): void {
 }
 
 /** File ▸ Save As for an SI project: another file, which the project then saves to. */
-async function saveSiFileAs(tab: Tab): Promise<boolean> {
+async function saveSiFileAs(tab: Tab, another = false): Promise<boolean> {
   const p = tab.si;
-  if (p && siWebStates.has(p)) return saveSiWeb(tab, 'saved', true);
+  if (p && siWebStates.has(p)) return saveSiWeb(tab, 'saved', true, another);
   const st = p ? siFileStates.get(p) : undefined;
   if (!p || !st) { flash(siNoSaveWhy(), 6000); return false; }
   const packed = await import('./si/packed');
@@ -13614,6 +13633,8 @@ async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, c
   holdRecovery(st.recoveryId);
   // (what opening changed, the Spectra section added, is part of what the file holds; a new project or a zip isn't saved yet)
   counter.saved = projectFile && !unsaved ? counter.changes : -1;
+  // (one open read-only, recovered, is in no file: it counts as unsaved, and closing it asks)
+  if (unsaved && project.readOnly) project.stoppedSaving = true;
   siWebStates.set(project, st);
   project.fileName = projectFile ? name : null;
   counter.onChange = () => { const t = siTabOf(project); if (t) ws.noteChange(t); };
@@ -13659,8 +13680,8 @@ function siWebSaveName(tab: Tab, st: SiWebState): string {
   return stem ? `${stem}.${CHEMSI.extension}` : st.name;
 }
 
-/** Save an SI project the web version holds (`as`: File ▸ Save As, asking where first). */
-async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> {
+/** Save an SI project the web version holds (`as`: File ▸ Save As, asking where first, `another`: offering another name than its own). */
+async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): Promise<boolean> {
   const p = tab.si!;
   const st = siWebStates.get(p)!;
   if (p.readOnly && !as) { if (how === 'saved') flash('This SI project is open read-only: File ▸ Save As saves a copy.', 6000); return false; }
@@ -13669,12 +13690,13 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
   let ref = st.ref;
   let name = siWebSaveName(tab, st);
   let asked = false;
+  let replaced: Tab[] = [];
   // (in Chrome and Edge, a file that came without a handle, dropped on the window say, is saved where the person picks, and then back to it)
   if (as || (ref.kind === 'none' && canSaveBack())) {
-    const target = await saveFileDialog(name.replace(/\.[^.]*$/, '') + '.' + CHEMSI.extension, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
+    const target = await saveFileDialog((another ? freeName(name, [name, ...ws.namesOpen]) : name).replace(/\.[^.]*$/, '') + '.' + CHEMSI.extension, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
     if (!target) return false;
-    // (a read-only project's copy can't go over its own file either: that is the file it was opened from)
-    if (target.ref.kind === 'handle' && await siWebTabOf(target.ref.handle, p.readOnly ? undefined : tab)) { await showError(`${target.name} is open in a tab: close it first, or choose another name.`); return false; }
+    // (a file open in another tab: that one keeps its contents, and is asked about after this save. A read-only project saved as a copy over its own file too: the tab doesn't become the copy, so its file is gone)
+    if (target.ref.kind === 'handle') replaced = await ws.releaseHandle(target.ref.handle, p.readOnly ? undefined : tab);
     asked = true;
     ref = target.ref;
     name = /\.chemsi$/i.test(target.name) ? target.name : `${target.name}.${CHEMSI.extension}`;
@@ -13691,6 +13713,8 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
   if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
   // (a save waited for may have been a Save As: a plain save goes where the project saves to now)
   if (!asked) { ref = st.ref; name = siWebSaveName(tab, st); }
+  // (its file was replaced by another tab's Save As meanwhile: that asks what to do with this one)
+  if (!asked && ref.kind === 'none' && canSaveBack()) return false;
   const fresh = asked;
   const run = (async (): Promise<boolean | 'save-as'> => {
     // what is being typed is written to the project first
@@ -13765,7 +13789,10 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
   const plain = run.then((r) => r === true);
   st.saving = plain;
   let got: boolean | 'save-as';
-  try { got = await run; } finally { if (st.saving === plain) st.saving = null; }
+  try { got = await run; } finally {
+    if (st.saving === plain) st.saving = null;
+    if (replaced.length) await ws.askReplaced(replaced);
+  }
   return got === 'save-as' ? saveSiWeb(tab, 'saved', true) : got;
 }
 
