@@ -560,7 +560,7 @@ function labelOxo(z: number, ligands: string[], charge = 0): boolean {
 }
 
 /**
- * Whether a label is a group 4 or 5 metal's trisulfide, triselenide or tritelluride (TiS3, ZrS3, NbSe3): M(IV) with
+ * Whether a label is a group 4 or 5 metal's trisulfide, triselenide or tritelluride (TiS3, ZrS3, NbSe3): counted as M(IV) with
  * one S²⁻ (X₂) and one S₂²⁻ (an X from each S), as metalOxide draws it (S. Furuseth et al., Acta Chem. Scand. 1975, A29, 623).
  */
 function disulfideBeside(z: number, ligands: string[]): boolean {
@@ -783,7 +783,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       const oxo = parts ? labelOxo(z, parts.ligands, chargeAt(m)) : false;
       const beside = (parts?.ligands ?? []).map((l) => (l === 'O2' || elementNumber(l) === 8 ? 2 : labelClass(l, 1, 0).x)).reduce((t, x) => t + x, 0);
       const peroxo = oxo && !!parts?.ligands.includes('O') && beside + chargeAt(m) <= (groupNumber(z) ?? 0) && (groupNumber(z) ?? 0) <= 7;
-      const trisulfide = !!parts && disulfideBeside(z, parts.ligands);
+      const trisulfide = !!parts && !chargeAt(m) && disulfideBeside(z, parts.ligands);
       for (const [k, lig] of (parts?.ligands ?? []).entries()) {
         const lz = elementNumber(lig);
         const c = (oxo || (trisulfide && !k)) && lz !== undefined && BARE_ION[lz] ? { l: 0, x: lowestValence(lz)!, hapto: undefined }

@@ -270,7 +270,8 @@ export function anyGroupNames(a: { label: string | null; group?: string }): stri
  * Ligand Library abbreviations read only as a whole label, never as part of a longer one: those
  * that read as a formula too (PNP, IMe: P–N–P, I–Me), so labels such as PNPh keep their meaning.
  */
-const WHOLE_ONLY = new Set<string>();
+// (and nitriles written from their N, whose first letters would take the NCiPr of NCiPr2)
+const WHOLE_ONLY = new Set<string>(['NCEt', 'NCiPr', 'NCtBu']);
 /** The Ligand Library's abbreviations. */
 const LIGAND_NAMES: ReadonlySet<string> = new Set(LIGANDS.flatMap((l) => l.abbr));
 
@@ -2053,6 +2054,10 @@ class LabelBuilder {
   private body = new Set<number>();
   /** First atom of each abbreviation or R group (they bond once to the rest). */
   private heads = new Set<number>();
+  /** The far atom of each phenylene, by its first: a bond between the two (ortho) is the ring's own. */
+  private far = new Map<number, number>();
+  /** Whether a bond from the first atom of an abbreviation goes out of it. */
+  private leaves(i: number, o: number): boolean { return o >= 0 && !this.body.has(o) && this.far.get(i) !== o; }
   /**
    * The atom each element token of the text made (by where the token starts in the label, Token.at),
    * hydrogens included: the atom they went on. −1 for a token that made more than one (CF3's F3, a
@@ -2146,7 +2151,7 @@ class LabelBuilder {
       let extra = i === 0 ? this.ext : 0;
       for (const b of this.g.bonds) {
         const o = b.a === i ? b.b : b.b === i ? b.a : -1;
-        if (o >= 0 && !this.body.has(o)) extra++;
+        if (this.leaves(i, o)) extra++;
       }
       return Math.max(0, 1 - extra);
     }
@@ -2166,7 +2171,7 @@ class LabelBuilder {
       if (a.dummy || this.body.has(i)) return;
       // (an abbreviation has one bond: the last Me of PhNHMe or PhCOMe, a whole molecule with no bond
       // to give, joined to the structure by it too, would be a CH2; #1503)
-      if (i === 0 && this.ext > 0 && this.heads.has(0) && this.g.bonds.some((b) => (b.a === 0 && !this.body.has(b.b)) || (b.b === 0 && !this.body.has(b.a)))) {
+      if (i === 0 && this.ext > 0 && this.heads.has(0) && this.g.bonds.some((b) => (b.a === 0 && this.leaves(0, b.b)) || (b.b === 0 && this.leaves(0, b.a)))) {
         out.push({ atom: 0, z: a.z, used: this.ext + 1, max: 1, h: 0 });
         return;
       }
@@ -2194,7 +2199,7 @@ class LabelBuilder {
       if (this.body.has(i) || (a.dummy && !this.heads.has(i))) return true;
       if (this.heads.has(i)) {
         let joins = i === 0 ? this.ext : 0;
-        for (const b of this.g.bonds) { const o = b.a === i ? b.b : b.b === i ? b.a : -1; if (o >= 0 && !this.body.has(o)) joins++; }
+        for (const b of this.g.bonds) { const o = b.a === i ? b.b : b.b === i ? b.a : -1; if (this.leaves(i, o)) joins++; }
         return joins <= 1;
       }
       const low = a.hCount === undefined ? undefined : lowestValence(a.z, a.charge);
@@ -2239,7 +2244,7 @@ class LabelBuilder {
   }
 
   seq(items: Item[]): void {
-    let run: number[] = [];
+    let run: number[] = [], hydroxideOn = -1;
     items.forEach((it, k) => {
       const more = k < items.length - 1;
       if (isBond(it)) { this.nextOrder = it.bond; return; }
@@ -2277,6 +2282,9 @@ class LabelBuilder {
         }
         this.setCharge(this.backbone, t.charge);
         run = [];
+        // (what follows a metal's OH is on the metal: the Cl of CuOHCl)
+        if (hydroxideOn >= 0 && more) this.backbone = hydroxideOn;
+        hydroxideOn = -1;
         return;
       }
       const chain = run;
@@ -2311,6 +2319,7 @@ class LabelBuilder {
           // nothing there its one H too few shows (shortOfHydrogens)
           this.backbone = head + (t.far ?? PHENYLENE_FAR);
           this.body.delete(this.backbone);
+          this.far.set(head, this.backbone);
           this.counted.push(head, this.backbone);
           this.setCharge(this.backbone, t.charge);
           return;
@@ -2340,7 +2349,12 @@ class LabelBuilder {
         : null;
       // (not S=S for SSMe, a disulfide)
       // (nor M=O before an H, the OH of HSnOH and HPbOH: a hydroxide's)
-      const hydroxide = z === 8 && n === 1 && !!next && isH(next) && b >= 0 && isMetal(this.g.atoms[b].z);
+      const hydroxide = z === 8 && n === 1 && order === 1 && !!next && isH(next) && 'tok' in next && next.tok.count <= 1 && !this.heads.has(b) && b >= 0 && !this.g.atoms[b].dummy && isMetal(this.g.atoms[b].z);
+      if (hydroxide) {
+        hydroxideOn = b;
+        // (on its own it takes no hydrogen the text doesn't write: AlOH, SnOH)
+        if (!this.ext) this.g.atoms[b].hCount ??= 0;
+      }
       if (order === 1 && (z === 8 || z === 16) && !hydroxide && b >= 0 && !this.heads.has(b) && !this.g.atoms[b].dummy && this.g.atoms[b].z !== 1 && !(z === 16 && this.g.atoms[b].z === 16)) {
         // C=O and S(=O)2 written as CO, SO2: as many double-bonded O as the atom has room for,
         // keeping one bond free when more of the label follows (CONH2, SO3H, CO2Me)
@@ -2417,7 +2431,7 @@ class LabelBuilder {
     if (items.length !== 3 || !mt || !st || !ot || ot.text !== 'O' || !orders || !isMetal(elementNumber(mt.text) ?? 0)) return false;
     const ends = orders.filter((order) => order === 1).length, count = Math.max(1, mt.count);
     if (ALKALI.has(mt.text) ? count !== ends || this.ext : count > ends || (count > 1 && this.ext)) return false;
-    const metals = Array.from({ length: count }, () => this.add(elementNumber(mt.text)!, hasImplicitH(elementNumber(mt.text)!) ? { hCount: 0 } : {}));
+    const metals = Array.from({ length: count }, () => this.add(elementNumber(mt.text)!, { hCount: 0 }));
     const center = this.add(elementNumber(st.text)!);
     const oxygens = orders.map((order) => { const at = this.add(8); this.bond(center, at, order); return at; });
     // (an alkali metal's is a salt, not bonded, as NaBH4 is read)
@@ -2528,6 +2542,7 @@ class LabelBuilder {
       sub.body = new Set([...sub.body].map(p));
       sub.heads = new Set([...sub.heads].map(p));
       sub.counted = sub.counted.map(p);
+      sub.far = new Map([...sub.far].map(([i, o]) => [p(i), p(o)]));
       for (const [at, i] of sub.pos) if (i >= 0) sub.pos.set(at, p(i));
       [join, end] = [0, p(head)];
     }
@@ -2560,6 +2575,7 @@ class LabelBuilder {
       this.g.bonds.push(...sub.g.bonds.map((b) => ({ a: b.a + off, b: b.b + off, order: b.order })));
       for (const i of sub.body) this.body.add(i + off);
       for (const i of sub.heads) this.heads.add(i + off);
+      for (const [i, o] of sub.far) this.far.set(i + off, o + off);
       for (const i of sub.ligands) this.ligands.add(i + off);
       // (each copy of a repeated group, (CH2)3, makes its tokens stand for no one atom)
       for (const [at, i] of sub.pos) this.mark(at, i < 0 ? -1 : i + off);
@@ -2815,8 +2831,8 @@ function oxygensFirst(items: Item[], ext: number): Item[] | null {
   if (ext > 1 || items.length < 3) return null;
   const [a, b, c] = items, n = items.length;
   // (a whole sulfonic acid or ester, PhSO3H or PhSO3Me, has no bond for a structure: read as written, so it is
-  // shown with one too many, not backwards as a chain S–O–O–O)
-  if (ext && n > 3 && plain(items[n - 3], 'S', 1) && plain(items[n - 2], 'O', 3) && !items.some(isBond) && (plain(items[n - 1], 'H', 1) || terminal(items[n - 1]))) return items;
+  // shown with one too many, not backwards as a chain S–O–O–O; PhCHSO3H is joined by its CH)
+  if (ext && n > 3 && plain(items[n - 3], 'S', 1) && plain(items[n - 2], 'O', 3) && !items.some(isBond) && (plain(items[n - 1], 'H', 1) || terminal(items[n - 1]))) return joinedInside(items, ext, readBackwards(items, ext)) ?? items;
   const oxygens = (it: { tok: Token }): [Item, Item] => [{ tok: { ...it.tok, count: 1, explicit: false } }, { tok: { ...it.tok, count: 2 } }];
   if (plain(a, 'O', 3) && plain(b, 'S', 1)) {
     const [one, two] = oxygens(a), out = [one, b, two, ...items.slice(2)];
@@ -2849,7 +2865,7 @@ function perhaloFirst(items: Item[], ext: number): Item[] | null {
   const out: Item[] = [...on, { group: [c, x], count: 1, charge: '', hang: true }];
   const b = new LabelBuilder(ext);
   b.seq(out);
-  return b.finish() && b.whole() ? out : null;
+  return b.finish() && b.whole() && !b.joinsLike() ? out : null;
 }
 
 /**

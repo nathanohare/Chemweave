@@ -34,8 +34,8 @@ export function labelGivesPair(doc: Doc, a: Atom, b: Bond, opts: { files?: boole
   return labelDonates(a.label, others, a.group ? atomLabelGraph(a, 0) : undefined);
 }
 
-/** Phosphorus, sulfur, arsenic and selenium, which have a higher valence the engine would fill with hydrogens. */
-const HIGHER_VALENCE: ReadonlySet<number> = new Set([15, 16, 33, 34]);
+/** Phosphorus, sulfur, arsenic, selenium and tellurium, which have a higher valence the engine would fill with hydrogens. */
+const HIGHER_VALENCE: ReadonlySet<number> = new Set([15, 16, 33, 34, 52]);
 const HALOGENS: ReadonlySet<number> = new Set([9, 17, 35, 53]);
 
 /**
@@ -61,7 +61,8 @@ export function bridgingPairs(doc: Doc, a: Atom, lines: readonly Bond[], look: (
   if (!g || !head || head.dummy || head.charge || head.aromatic || !((head.z === 7 || head.z === 8) && (head.hCount || toAluminum) || (toAluminum && HALOGENS.has(head.z)) || HIGHER_VALENCE.has(head.z))) return [];
   const used = g.bonds.reduce((s, b) => s + (b.a === 0 || b.b === 0 ? b.order : 0), drawn + (head.hCount ?? 0));
   const room = (lowestValence(head.z) ?? 0) - used;
-  if (room < 1) return [];
+  // (a drawn Me2S or PMe3 bridging two gives a pair to each, as the engine has it)
+  if (room < 1) return !a.label && room === 0 ? [...lines] : [];
   const ordinary = (b: Bond) => Number(!!stereoSense(look(b))) * 2 + Number(group13(b));
   const given = (b: Bond) => took?.get(metal(b).id) ?? 0;
   return [...lines].sort((x, y) => ordinary(y) - ordinary(x) || given(y) - given(x)).slice(room);

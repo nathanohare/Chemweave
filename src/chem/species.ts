@@ -19,7 +19,7 @@ import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
 import { atomLabelGraph, chargedDiatomic, digitsCountAtoms, isGenericLabel, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, withoutRingPlace, type MiniGraph } from './labels';
 import { labelCharge } from '../label-charge';
-import { HIGHEST_STATE, metalOxide } from './metal-oxides';
+import { metalOxide } from './metal-oxides';
 import { SPECIES_BY_NAME, type SpeciesEntry, type SpeciesKind } from './species-list';
 import { arrowTexts } from './arrow-text';
 import { reagentPieces } from './stoichiometry';
@@ -197,21 +197,27 @@ function readSalt(body: string): Species | null {
   return null;
 }
 
+/** The cations metals have in their simple salts (Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., 1997, each metal's chapter). */
+const USUAL_CATIONS: Record<string, number[]> = {
+  Al: [3], Ga: [3], In: [3], Sn: [2, 4], Pb: [2, 4], Bi: [3], Sc: [3], Ti: [3, 4], V: [2, 3], Cr: [2, 3], Mn: [2, 3], Fe: [2, 3], Co: [2, 3], Ni: [2], Cu: [1, 2],
+  Y: [3], Zr: [4], Rh: [3], Pd: [2], Cd: [2], La: [3], Ce: [3, 4], Hf: [4], Ir: [3], Pt: [2, 4], Hg: [2], Th: [4],
+};
+
 /**
  * A sulfate, sulfite, carbonate or phosphate of a metal that has more than one cation (NiCO3, FePO4, Fe2(SO4)3,
- * Al2(CO3)3), as its ions: the metal's charge is the one that balances the anions, 1 to 4 and no more than the
- * metal has. Without brackets it is the oxyanion, never carbonyls, Ni(CO)3 (IUPAC Red Book 2005, IR-4.2.3 and
+ * Al2(CO3)3), as its ions: the metal's charge is the one that balances the anions, where it is one of the
+ * metal's usual ones (USUAL_CATIONS). Without brackets it is the oxyanion, never carbonyls, Ni(CO)3 (IUPAC Red Book 2005, IR-4.2.3 and
  * IR-9.2.3.2, puts those in parentheses). Null for any other formula, and for one sulfate on one metal (PdSO4),
  * which is read with the sulfate on the metal.
  */
 function readOxyanionSalt(body: string): Species | null {
   const m = /^([A-Z][a-z]?)([23]?)(?:(CO3|SO[34]|PO4)|\((CO3|SO[34]|PO4)\)([2-4]))$/.exec(body);
-  const top = m && Object.prototype.hasOwnProperty.call(HIGHEST_STATE, m[1]) ? HIGHEST_STATE[m[1]] : 0;
-  if (!m || !top || (m[3] === 'SO4' && !m[2])) return null;
+  const states = m && Object.prototype.hasOwnProperty.call(USUAL_CATIONS, m[1]) ? USUAL_CATIONS[m[1]] : null;
+  if (!m || !states || (m[3] === 'SO4' && !m[2])) return null;
   const metals = Number(m[2] || 1), anions = Number(m[5] || 1), anion = lookUp(m[3] ?? m[4], -1);
   const ga = anion?.kind === 'anion' ? entryGraph(anion) : null;
   const charge = ga ? (-netCharge(ga) * anions) / metals : 0;
-  if (!ga || !Number.isInteger(charge) || charge < 1 || charge > Math.min(top, 4)) return null;
+  if (!ga || !states.includes(charge)) return null;
   const metal: MiniGraph = { atoms: [{ z: elementNumber(m[1])!, charge, aromatic: false, dummy: false, hCount: 0 }], bonds: [] };
   return { body, written: 0, charge: 0, graph: joined([...Array<MiniGraph>(metals).fill(metal), ...Array<MiniGraph>(anions).fill(ga)]), kind: 'formula' };
 }
@@ -229,7 +235,8 @@ const NOT_FORMULAS = /^(?:S[NE][12]'?|E[12]|TS\d*|IC\d+|EC\d+|LD\d+|ED\d+|CC\d+|
 function openValence(g: MiniGraph): boolean {
   const bonds = kekulize(g);
   return g.atoms.some((a, i) => {
-    if (a.dummy || a.hCount === undefined || !hasImplicitH(a.z)) return false;
+    // (nor a metal's: HSnOH is tin(II))
+    if (a.dummy || a.hCount === undefined || !hasImplicitH(a.z) || isMetal(a.z)) return false;
     const used = bonds.reduce((s, b) => s + (b.a === i || b.b === i ? b.order : 0), 0);
     return implicitHydrogens(a.z, used, a.charge) > a.hCount;
   });

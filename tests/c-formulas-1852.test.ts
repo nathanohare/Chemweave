@@ -42,11 +42,16 @@ describe('a sulfonate or sulfonic acid written from its other end', () => {
       expect(labelOverValent(text, 0), text).toEqual([]);
     }
   });
+  it('an acid on an inner atom is joined by that atom', async () => {
+    await same({ PhCHSO3H: 'CH(Ph)SO3H', MeNSO3H: 'N(Me)SO3H' });
+  });
 });
 
 describe('a fluorinated or chlorinated group written first', () => {
   it('is joined by the end after it', async () => {
     await same({ C2F5CH2: 'CH2C2F5', C3F7CH2: 'CH2C3F7', CF3CH2: 'CH2CF3', CF3CF2: 'CF2CF3', CF3CH2O: 'OCH2CF3', CCl3CH2: 'CH2CCl3', CF3C6H4: 'C6H4CF3', C2F5CO: 'COC2F5' });
+    // (an ester's end is still read as one, not as a peroxide)
+    await same({ CF3CH2CO2: 'OCOCH2CF3', CF3C6H4CO2: 'OCOC6H4CF3' });
   });
 });
 
@@ -64,6 +69,8 @@ describe('a benzene ring with its position written', () => {
     await same({ 'P(4-MeC6H4)3': 'P(C6H4Me)3', 'P(MeC6H4)3': 'P(C6H4Me)3' }, false);
     // no source needed: p-toluenesulfonic acid, CH3 + C6H4 + SO3H, added up by hand
     expect(typed('4-MeC6H4SO3H')).toBe('C7H8O3S');
+    // (none has a bond too many, the ortho ones too)
+    for (const text of ['4-MeC6H4', '3-MeC6H4', '2-MeC6H4', 'C6H4-2-OMe', 'C6H4(o-Me)', '2-CF3C6H4']) expect(labelOverValent(text, 1), text).toEqual([]);
   });
   it('any other number is left unread', async () => {
     expect((await label('5-MeC6H4', true)).smiles).not.toContain('c1');
@@ -91,8 +98,8 @@ describe('ligands and hydrides in a metal label', () => {
     await same({ 'Rh(H)Cl2(PiPr3)2': 'RhHCl2(PiPr3)2', 'Pt(H)2(PPh3)2': 'PtH2(PPh3)2', 'Rh(H)(CO)(PPh3)3': 'RhH(CO)(PPh3)3' }, false);
   });
   it('nitriles written from their N give the metal a pair', async () => {
-    // no source needed: PdCl2 and two of C3H5N, C5H9N, C2D3N, added up by hand
-    for (const [text, f] of [['PdCl2(NCEt)2', 'C6H10Cl2N2Pd'], ['Pd(NCtBu)2Cl2', 'C10H18Cl2N2Pd'], ['(NCEt)2PdCl2', 'C6H10Cl2N2Pd'], ['PdCl2(NCCD3)2', 'C4Cl2D6N2Pd']]) {
+    // no source needed: PdCl2 and two of C3H5N, C5H9N, C2D3N, added up by hand; two chlorides make it Pd(II)
+    for (const [text, f] of [['PdCl2(EtCN)2', 'C6H10Cl2N2Pd'], ['PdCl2(NCi-Pr)2', 'C8H14Cl2N2Pd'], ['PdCl2(NCEt)2', 'C6H10Cl2N2Pd'], ['Pd(NCtBu)2Cl2', 'C10H18Cl2N2Pd'], ['(NCEt)2PdCl2', 'C6H10Cl2N2Pd'], ['PdCl2(NCCD3)2', 'C4Cl2D6N2Pd']]) {
       expect(typed(text), text).toBe(f);
       expect(count(text), text).toEqual([2]);
       expect(labelOverValent(text, 0).length, text).toBe(0);
@@ -107,12 +114,14 @@ describe('metal oxides, sulfides and hydroxides', () => {
   it('TiS3, ZrS3 and NbSe3 are M(IV), and Ag2O2 has one oxo silver and one plain one', async () => {
     // (Ti4+, S2− and S2 2−: S. Furuseth et al., Acta Chem. Scand. 1975, A29, 623)
     for (const text of ['TiS3', 'ZrS3', 'NbSe3']) expect(count(text), text).toEqual([4]);
-    // (silver(I,III) oxide: Greenwood and Earnshaw, 2nd ed., ch. 28)
+    // (silver(I,III) oxide: the textbook of Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., 1997, ch. 28)
     expect((await label('Ag2O2')).smiles).toBe('[O]=[Ag][O][Ag]');
   });
   it('NiO3 is left unread, with no hydrogen added, and HSnOH is a hydroxide', async () => {
     expect((await label('NiO3')).formula).not.toContain('H');
     for (const text of ['HSnOH', 'HPbOH']) expect((await label(text)).smiles, text).toMatch(/\[OH\]\[/);
+    // (what follows a metal's OH is on the metal)
+    await same({ CuOHCl: 'Cu(OH)Cl', PdOHPPh3: 'Pd(OH)PPh3' });
   });
 });
 

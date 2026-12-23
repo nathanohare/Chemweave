@@ -27,17 +27,18 @@ export const HIGHEST_STATE: Record<string, number> = {
   La: 3, Hf: 4, Ta: 5, W: 6, Re: 7, Os: 8, Ir: 9, Pt: 6, Au: 5, Hg: 2, Ce: 4, Th: 4, U: 6,
 };
 
+/** Late metals whose highest simple oxide is below their highest known state: Fe2O3 (FeO4 is a ferrate without its charge), IrO2, PtO2, Au2O3. */
+const HIGHEST_OXIDE: Record<string, number> = { Fe: 3, Co: 4, Rh: 4, Ir: 4, Pt: 4, Cu: 3, Au: 3 };
+
 /**
- * The highest oxidation state an element's neutral oxide is read with: HIGHEST_STATE's, but iron's is 3, as a neutral
- * FeO4 is a ferrate without its charge, not an oxide; for the rest the group number (MgO), that less 10 in the
+ * The highest oxidation state an element's neutral oxide is read with: HIGHEST_OXIDE's, else HIGHEST_STATE's; for the rest the group number (MgO), that less 10 in the
  * p-block (As2O5), 4 for a lanthanide (PrO2) and 6 for the later actinides (N. N. Greenwood and A. Earnshaw,
  * Chemistry of the Elements, 2nd ed., 1997, each group's section on its oxides).
  */
 function highestState(z: number): number {
   const p = tablePosition(z);
   if (!p) return 0;
-  if (z === 26) return 3;
-  const known = HIGHEST_STATE[SYMBOLS[z]];
+  const known = HIGHEST_OXIDE[SYMBOLS[z]] ?? HIGHEST_STATE[SYMBOLS[z]];
   if (known) return known;
   if (p.row > 7) return z <= 71 ? 4 : 6;
   return p.col < 13 ? p.col : p.col - 10;
@@ -127,7 +128,7 @@ export function metalOxide(label: string): MiniGraph | null | undefined {
     return { atoms, bonds };
   }
   // (NiO3 and CoO3: no oxide, and no oxo ion has that formula either; left unread, not given a hydrogen)
-  if (metals === 1 && other === 8 && !halogen && oxygens === 3 && group >= 9 && group < 13 && state[0] > highestState(z)) return null;
+  if (metals === 1 && other === 8 && !halogen && oxygens === 3 && group >= 9 && group < 13 && state[0] > HIGHEST_STATE[SYMBOLS[z]]) return null;
   // (MnO3 is manganate with its charge missing)
   if (!state.every((s) => s <= highestState(z)) || (z === 25 && metals === 1 && other === 8 && !halogen)) return undefined;
   // (a p-block element's states go by twos: tin is 2 or 4, bismuth 3 or 5; one drawn between would take a hydrogen)
