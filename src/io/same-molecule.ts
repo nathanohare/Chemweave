@@ -184,7 +184,7 @@ function toldBy(c: Contents, smiles: string): Told {
     branches ??= refined(atoms.map((_, k) => `${kindOf(k)}/${Math.floor(orders[k])}`));
     return new Set(next[i].map((j) => branches![j])).size === next[i].length;
   };
-  const shown = new Set<string>(), hidden = new Set<number>(atoms.flatMap((a, i) => (a.hDot ? [i] : [])));
+  const asCenters = new Set<number>(), shown = new Set<string>(), hidden = new Set<number>(atoms.flatMap((a, i) => (a.hDot ? [i] : [])));
   bonds.forEach(({ i, j }, n) => {
     const code = codes[n];
     if (!BEHIND[code]) return;
@@ -194,6 +194,7 @@ function toldBy(c: Contents, smiles: string): Told {
       return;
     }
     if ((plain(i) && next[j].length === 1) || (plain(j) && next[i].length === 1)) return;
+    if ((code === 'u' || code === 'd') && unlike(i)) asCenters.add(i);
     const wedge = code === 'u' || code === 'd', sulfur = [15, 16].includes(atoms[i].z);
     if (wedge ? doubled.has(i) && !sulfur : starred) draw = true;
     // (nor is it a stereocenter's, but a biaryl's or an allene's, where the end it is narrow at isn't one, whatever other
@@ -203,13 +204,26 @@ function toldBy(c: Contents, smiles: string): Told {
     if (!wedge && central(j)) hidden.delete(j);
     shown.add(wedge ? `${i}` : `${i}-${j}`);
   });
-  if (!starred && shown.size + hidden.size > (smiles.match(/@+/g)?.length ?? 0)) draw = true;
+  const signs = smiles.match(/@+/g)?.length ?? 0;
+  if (!starred && shown.size + hidden.size > signs) draw = true;
+  // (more of them than the SMILES has an @ for, those of a shortened label's own atoms apart: a SMILES may see two branches as one
+  // that are drawn unlike, such as two nitro groups)
+  const labels = atoms.reduce((n, a) => n + (a.group?.match(/@+/g)?.length ?? 0), 0);
+  if (asCenters.size > Math.max(0, signs - labels)) draw = true;
 
   const detailed = starred || draw || extra.some((x) => x.length > 0);
   let marks = atoms.map((a, i) => `${a.label ?? ''}/${a.z}${detailed ? `/${Math.floor(orders[i])}/${charges[i]}/${a.isotope || 0}/${a.radical ?? ''}/${a.enhStereo?.type ?? ''}/${a.multi ? (a.variable ? 'any' : 'all') : ''}/${extra[i].sort().join()}` : ''}`);
   const spread = () => { marks = refined(marks); };
+  // a T-shaped metal: three ligands, two of them opposite each other and the third at right angles (as trans- and cis-[PdArX(PR3)])
+  const tees = atoms.flatMap((a, i): [number, number[]][] => {
+    if (!isMetalAtom(a) || next[i].length !== 3) return [];
+    const turn = next[i].map((j) => Math.atan2(atoms[j].y - a.y, atoms[j].x - a.x));
+    const angle = (p: number, q: number) => { const d = (Math.abs(turn[p] - turn[q]) * 180) / Math.PI; return d > 180 ? 360 - d : d; };
+    const lone = [0, 1, 2].find((k) => { const [p, q] = [0, 1, 2].filter((x) => x !== k); return angle(p, q) >= 165 && [p, q].every((x) => Math.abs(angle(k, x) - 90) <= 20); });
+    return lone === undefined ? [] : [[i, next[i].filter((_, k) => k !== lone)]];
+  });
   // (only a structure with something the SMILES may leave out needs telling apart)
-  if (detailed || centers.length || units.length || atoms.some((a) => a.label || a.multi)) spread();
+  if (detailed || tees.length || centers.length || units.length || atoms.some((a) => a.label || a.multi)) spread();
   /** What the drawing says of each atom, told by its neighbors' marks, so the same however it is turned or sized; '?' where the drawing doesn't say. */
   const more = atoms.map((): string[] => []);
   const order = (x: number, y: number) => (marks[x] < marks[y] ? -1 : marks[x] > marks[y] ? 1 : 0);
@@ -223,6 +237,7 @@ function toldBy(c: Contents, smiles: string): Told {
     const front = round.map((l) => `${marks[l.j]}${l.code}${from(l)}`), back = round.map((l) => `${marks[l.j]}${behind(l.code)}${from(l)}`).reverse();
     more[i].push([front, back].flatMap((l) => l.map((_, n) => [...l.slice(n), ...l.slice(0, n)].join())).sort()[0]);
   }
+  for (const [i, l] of tees) more[i].push(`T ${l.map((j) => marks[j]).sort().join()}`);
   // the atoms in the same brackets, and those a bond to several goes to, by their marks: which they are, not only how many
   for (const { inside, text } of units) { const all = short(`${text} ${inside.map((i) => marks[i]).sort().join()}`); for (const i of inside) more[i].push(`with ${all}`); }
   const alike = new Map<string, number>();

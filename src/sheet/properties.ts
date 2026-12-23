@@ -33,6 +33,8 @@ export interface MolProps {
   smiles: string;
   /** Standard InChIKey, which says nothing of and/or groups: a racemate's is its drawn enantiomer's. */
   inchikey: string;
+  /** What its drawing says of its isomer that neither of those does (chem/left-out-stereo.ts): cis or trans at a metal, which way round an allene or a biaryl is. */
+  isomer?: string;
   /** Null for a salt or mixture (more than one molecule or ion). */
   clogp: number | null;
   tpsa: number;
@@ -51,10 +53,18 @@ export interface MolProps {
  * What makes two molecules the same compound for DUPLICATE: the InChIKey (the same however it was
  * drawn), or, for a racemate or a relative configuration, its CXSMILES with its and/or groups, as
  * a standard InChIKey gives a racemate its enantiomer's key (IUPAC InChI Technical Manual: standard
- * InChI has absolute stereo only).
+ * InChI has absolute stereo only); and after it, on a line of its own, the isomer its drawing says that
+ * the key leaves out (cisplatin's and transplatin's keys are one), to compare with differentIsomers.
  */
-export function molIdentity(m: Pick<MolProps, 'smiles' | 'inchikey'>): string {
-  return /\|[^|]*[&o]\d+:/.test(m.smiles) ? m.smiles : m.inchikey || m.smiles;
+export function molIdentity(m: Pick<MolProps, 'smiles' | 'inchikey' | 'isomer'>): string {
+  const id = /\|[^|]*[&o]\d+:/.test(m.smiles) ? m.smiles : m.inchikey || m.smiles;
+  return m.isomer ? `${id}\n${m.isomer}` : id;
+}
+
+/** An identity from molIdentity as its two parts: what the compound is told by, and its isomer where the drawing says one. */
+export function identityParts(id: string): { id: string; isomer: string } {
+  const i = id.indexOf('\n');
+  return i < 0 ? { id, isomer: '' } : { id: id.slice(0, i), isomer: id.slice(i + 1) };
 }
 
 export interface PropertyDef {

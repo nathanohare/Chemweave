@@ -81,20 +81,22 @@ export class SheetChem implements ChemHost {
    * @param molfile a structure's drawing as a molfile, or null (with the reason) when it has no structure in it;
    * `style` is the drawing style of its workbook, when known
    */
-  constructor(private engine: ChemEngine, private molfile: (c: Contents, opts?: { attachKinds?: boolean }, style?: DocStyle) => { molblock: string | null; problem?: string; empty?: boolean }) {}
+  constructor(private engine: ChemEngine, private molfile: (c: Contents, opts?: { attachKinds?: boolean }, style?: DocStyle) => { molblock: string | null; problem?: string; empty?: boolean; isomer?: string }) {}
 
   structure(s: Structure, style?: DocStyle): Answer {
     const got = this.got(this.byStructure, s.id);
     if (got) return got;
     const key = `s${s.id}`;
     if (!this.wantProps.has(key)) {
+      let isomer: string | undefined;
       this.wantProps.set(key, {
         input: () => {
           const m = this.molfile(s.contents, undefined, style);
+          isomer = m.isomer;
           if (!m.molblock) { this.keep(this.byStructure, s.id, ERR.value(m.problem ?? 'There is no structure in this cell')); return null; }
           return m.molblock;
         },
-        store: (a, asked) => { this.keep(this.byStructure, s.id, a); this.noteFailure(a instanceof ChemistryEngineError, key, asked, this.byStructure, s.id); },
+        store: (a, asked) => { this.keep(this.byStructure, s.id, isomer && !(a instanceof CellError) ? { ...a, isomer } : a); this.noteFailure(a instanceof ChemistryEngineError, key, asked, this.byStructure, s.id); },
       });
       this.schedule();
     }
