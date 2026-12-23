@@ -224,11 +224,11 @@ describe('the SI checks in No Markup, with a compound deleted while changes are 
     expect(numberKey(t, 2, hides)).toEqual({ key: 'b', id: '1' });
   });
   it('typed numbers in deleted text are not made compound numbers, and the others keep their places', () => {
-    const t = doc([{ text: 'Old 1\n', rev: del, bold: true }, { text: 'Then ' }, { text: '1', bold: true }, { text: '9', bold: true, rev: del }, { text: ' and ' }, { text: '2b', bold: true }]);
+    const t = doc([{ text: 'Old 1\n', rev: del, bold: true }, { text: 'Then ' }, { text: '1', bold: true }, { text: ' 9', bold: true, rev: del }, { text: ' and ' }, { text: '2b', bold: true }]);
     const got = linkTypedIds(t, view, hides);
     expect(got.typed).toEqual(['1', '2b']);
     expect(got.changed).toEqual([]);
-    expect(rt.plainText(got.t.runs)).toBe('Old 1\nThen \uFFFC9 and \uFFFCb');
+    expect(rt.plainText(got.t.runs)).toBe('Old 1\nThen \uFFFC 9 and \uFFFCb');
   });
   it('a new number is counted without the deleted ones', () => {
     const t = make();

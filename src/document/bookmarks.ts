@@ -240,7 +240,7 @@ export function withoutTaken(t: DocText, taken: ParaStyle[]): DocText {
 export function pastedMarks(paras: ParaStyle[], t: DocText, into: { runs: TextRun[]; paras?: ParaStyle[] }, start: number, end: number): ParaStyle[] {
   if (!paras.some((p) => p?.marks || p?.xe || p?.ta)) return paras;
   const have = new Set<string>();
-  if (into.paras !== t.paras) for (const p of t.paras) for (const m of p?.marks ?? []) have.add(m.toLowerCase());
+  if (into.paras !== t.paras) { const live = liveParas(t.runs); t.paras.forEach((p, i) => { if (live.has(i)) for (const m of p?.marks ?? []) have.add(m.toLowerCase()); }); }
   const own = new Set((into.paras ?? []).flatMap((p) => p?.marks ?? []).map((m) => m.toLowerCase()));
   for (const b of [...cellBookmarks({ ...t, objects: withoutCut(t.objects) }), ...hfBookmarks(t)]) if (into.paras === t.paras || !own.has(b.name.toLowerCase())) have.add(b.name.toLowerCase());
   const live = liveParas(into.runs);

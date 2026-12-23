@@ -390,8 +390,8 @@ const enough = (s: string): boolean => s.trim().length >= 12 && /\s/.test(s.trim
  * leaves it once) or came with a copy of text that is still there (it goes when the copy is rejected). They are told by the text:
  * a paragraph put in whole and one deleted whole with the same words, or enough of them, and an entry that says the same. Anything less
  * sure is left as it is in the file, since an entry there twice is better than one lost (Mark All gives many paragraphs the same entry). Table cells whose text was cut, and is in a table put in,
- * are known as cut too (noteCut). `ends`: whether the file says that a paragraph's end was deleted (an RTF file doesn't: a paragraph
- * deleted whole is then the start of the next one).
+ * are known as cut too (noteCut). `ends`: whether the file says that a paragraph's end was deleted (one saved as RTF by an older version
+ * doesn't: a paragraph deleted whole is then the start of the next one).
  */
 export function relinkMoved<T extends WithObjects>(t: T, ends = true): T {
   if (!hasChangesAnywhere(t)) return t;
@@ -423,9 +423,11 @@ export function relinkMoved<T extends WithObjects>(t: T, ends = true): T {
   const left = put.filter((d) => { const got = byWords.get(`${d.says}\n${d.ins}`); while (got?.length && got[0].used) got.shift(); return !moved(d, got?.find((p) => p.at !== d.at)); });
   // then a part of them (some deleted before, or typed since), and whole paragraphs copied
   const alike = (a: string, b: string) => enough(a) && enough(b) && (a.includes(b) || b.includes(a));
+  // (a bookmark that is on both too says that it is the same text, whatever was typed in it since: a copy has none)
+  const named = (a: ParaStyle, b: ParaStyle) => !!a.marks?.some((m) => b.marks?.some((n) => n.toLowerCase() === m.toLowerCase()));
   for (const d of left) {
     const places = (from.get(d.says) ?? []).slice(0, MOST_ALIKE).filter((p) => p.at !== d.at);
-    if (!moved(d, places.find((p) => !p.used && !p.stays.trim() && alike(p.del, d.ins))) && places.some((p) => p.stays + p.del === d.ins)) copiedEntries.add(d.x);
+    if (!moved(d, places.find((p) => !p.used && !p.stays.trim() && (named(p.at, d.at) || alike(p.del, d.ins)))) && places.some((p) => p.stays + p.del === d.ins)) copiedEntries.add(d.x);
   }
   // the cells cut: the same text and marks are in a table put in
   const marked = (p: ParaStyle | undefined) => !!(p?.marks || p?.xe || p?.ta);
@@ -434,10 +436,18 @@ export function relinkMoved<T extends WithObjects>(t: T, ends = true): T {
   const cameIn = (c: InnerText): boolean => c.runs.some((r) => r.text) && c.runs.every((r) => !r.text || parseRev(r.rev)?.kind === 'ins');
   // (a table put in, or cells put into one that was there)
   for (const [id, o] of Object.entries(t.objects)) for (const row of o?.table?.rows ?? []) for (const c of row) if (c.paras?.some(marked) && (tablesPut.has(Number(id)) || cameIn(c))) cellsPut.add(says(c));
-  if (!same.size && !cellsPut.size) return t;
+  // (or pasted as paragraphs: each marked one of the cell is a paragraph put in, with the same words and marks)
+  const linesPut = new Set<string>(), lineSays = (words: string, p: ParaStyle | undefined) => JSON.stringify([words, marksIn(p).map((x) => (typeof x === 'string' ? x : saysOf(x)))]);
+  for (const { runs, paras } of allTexts(t)) {
+    if (!paras?.some(marked)) continue;
+    const lines = changedLines(runs);
+    paras.forEach((p, i) => { const l = lines[i]; if (l?.ins.trim() && !l.del && !l.stays && marked(p)) linesPut.add(lineSays(l.ins, p)); });
+  }
+  const linesCut = (c: InnerText): boolean => { const words = rt.plainText(c.runs).split('\n'); return linesPut.size > 0 && (c.paras ?? []).every((p, i) => !marked(p) || linesPut.has(lineSays(words[i] ?? '', p))); };
+  if (!same.size && !cellsPut.size && !linesPut.size) return t;
   const own = <X extends object>(x: X): X => (same.get(x) as X | undefined) ?? x;
   const relink = (p: ParaStyle): ParaStyle => (p?.xe?.some((x) => same.has(x)) || p?.ta?.some((x) => same.has(x)) ? markLists(p, (l) => l.map((x) => (typeof x === 'object' ? own(x as object) : x) as typeof x)) : p);
-  const cut = (c: InnerText): boolean => cellsPut.size > 0 && !!c.paras?.some(marked) && c.runs.some((r) => r.text) && c.runs.every((r) => !r.text || parseRev(r.rev)?.kind === 'del') && cellsPut.has(says(c));
+  const cut = (c: InnerText): boolean => (cellsPut.size > 0 || linesPut.size > 0) && !!c.paras?.some(marked) && c.runs.some((r) => r.text) && c.runs.every((r) => !r.text || parseRev(r.rev)?.kind === 'del') && (cellsPut.has(says(c)) || linesCut(c));
   const out = innerMapped(t, (x, cell) => {
     if (!x.paras?.some(marked)) return x;
     const paras = x.paras.map(relink);
@@ -445,6 +455,20 @@ export function relinkMoved<T extends WithObjects>(t: T, ends = true): T {
   });
   return { ...out, paras: out.paras?.map(relink) };
 }
+
+/** The bookmarks (in lower case) of text moved with Track Changes on from one text of the document to another, as into a table cell: on words put in or deleted, and somewhere else too. */
+export function movedBetween(t: WithObjects): Set<string> {
+  const count = new Map<string, number>(), changed = new Set<string>();
+  for (const { runs, paras } of allTexts(t)) {
+    if (!paras?.some((p) => p?.marks)) continue;
+    const heads = paraHeads(runs);
+    paras.forEach((p, i) => { for (const m of p?.marks ?? []) { const k = m.toLowerCase(); count.set(k, (count.get(k) ?? 0) + 1); if (heads[i]) changed.add(k); } });
+  }
+  return new Set([...changed].filter((k) => count.get(k)! > 1));
+}
+
+/** Whether a deleted paragraph end is marked anywhere in a document. */
+export const saysEndsDeleted = (t: WithObjects): boolean => allTexts(t).some((x) => x.runs.some((r) => r.rev && r.text.includes('\n') && parseRev(r.rev)?.kind === 'del'));
 
 const mapPush = <K, V>(m: Map<K, V[]>, k: K, v: V): void => { const got = m.get(k); if (got) got.push(v); else m.set(k, [v]); };
 
@@ -489,7 +513,8 @@ type Cut = [from: number, to: number, put: boolean];
  * but not those a paragraph that stays has too (a marked paragraph cut and pasted, then rejected).
  */
 function joinCutParas(paras: ParaStyle[], text: string, gone: Cut[], heads: ReturnType<typeof paraHeads>, all?: Decided): ParaStyle[] {
-  if (!gone.length) return paras;
+  // (text accepted where it was put in, after its cut was rejected: it is at both places, its bookmark at one)
+  if (!gone.length) return all ? namesOnce(paras, all) : paras;
   // (runs side by side, a line and its line break in another look, are one cut)
   gone = gone.reduce<Cut[]>((out, [a, b, put]) => {
     const last = out[out.length - 1];
@@ -516,7 +541,8 @@ function joinCutParas(paras: ParaStyle[], text: string, gone: Cut[], heads: Retu
   for (let i = ends.length - 1; i >= 0; i--) {
     const [a, b] = ends[i];
     if (b <= a) continue;
-    for (; from > b; from--) marksOf([ps[from]], later);
+    // (one still marked deleted, below text pasted above it, may go: its marks count nowhere yet)
+    for (; from > b; from--) if (all || heads[from] !== 'del') marksOf([ps[from]], later);
     // (what came with a copy put in with Track Changes goes with it)
     const [x, y, put] = gone[i];
     // (but not from a copy it is in the middle of, which is still there)
@@ -563,12 +589,12 @@ const heldOf = (marks: (string | object)[]): HeldMarks => ({ names: new Set(mark
  * where it was pasted: accepted, they stay on the paragraph whose start was put in, and rejected, on the one whose start was deleted
  * (of two such, on the one with text put in, or on the one without).
  */
-function marksOnOne(ps: (ParaStyle | null)[], was: ParaStyle[], { heads, own, put, accept }: Decided): void {
+function marksOnOne(ps: (ParaStyle | null)[], was: ParaStyle[], { heads, own, put, accept }: Decided, only: (x: string | object) => boolean = () => true): void {
   const on = new Map<string | object, number[]>();
   ps.forEach((p, i) => { for (const x of marksIn(p)) { const at = on.get(x); if (!at) on.set(x, [i]); else if (at[at.length - 1] !== i) at.push(i); } });
   const drop = new Map<number, (string | object)[]>();
   for (const [x, at] of on) {
-    if (at.length < 2) continue;
+    if (at.length < 2 || !only(x)) continue;
     const rank = (i: number): number => {
       let best = 0;
       for (let q = i; q < was.length && (q === i || !ps[q]); q++) if (marksIn(was[q]).includes(x)) best = Math.max(best, (accept ? { ins: 4, del: 0, no: 2 }[heads[q] ?? 'no'] : { ins: 0, del: 4, no: 2 }[own[q] ?? 'no']) + (put.has(q) === accept ? 1 : 0));
@@ -578,6 +604,15 @@ function marksOnOne(ps: (ParaStyle | null)[], was: ParaStyle[], { heads, own, pu
     for (const i of at) if (i !== stays) drop.set(i, [...(drop.get(i) ?? []), x]);
   }
   for (const [i, marks] of drop) ps[i] = withoutMarks(ps[i]!, heldOf(marks));
+}
+
+/** The paragraphs with every change decided and no text taken away, each bookmark on one of them (index entries and citations stay with each copy of their text). */
+function namesOnce(paras: ParaStyle[], all: Decided): ParaStyle[] {
+  const names = paras.flatMap((p) => p?.marks ?? []);
+  if (new Set(names.map((m) => m.toLowerCase())).size === names.length) return paras;
+  const ps: (ParaStyle | null)[] = [...paras];
+  marksOnOne(ps, paras, all, (x) => typeof x === 'string');
+  return ps as ParaStyle[];
 }
 
 /** Text inside a document's objects: text boxes and table cells. */
@@ -640,12 +675,14 @@ function movedApart<T extends WithObjects>(t: T, out: T, accept: boolean): T {
   const after = allTexts(out).map((x) => marksOf(x.paras ?? []));
   const has = (k: number, x: string | object) => (typeof x === 'string' ? after[k]?.names.has(x) : after[k]?.entries.has(x));
   const drop = new Map<InnerText, (string | object)[]>(), now = allTexts(out);
-  const known = now.length === texts.length ? texts.length : texts.length - hfTexts(t).length;
+  const headers = hfTexts(t).length, known = now.length === texts.length ? texts.length : texts.length - headers;
   for (const [x, at] of on) {
     // (a section break decided away takes its headers along, and those after it have another place then)
     if ([...at.keys()].some((k) => k >= known)) continue;
     if (at.size < 2 || ![...at].some(([k, kind]) => kind === stays && has(k, x))) continue;
-    for (const [k, kind] of at) if (kind === goes && has(k, x)) mapPush(drop, now[k], x);
+    // (text pasted in a header or footer is not marked as put in: it stays there when its cut is rejected, without the bookmark)
+    const inHf = (k: number) => k >= texts.length - headers;
+    for (const [k, kind] of at) if ((kind === goes || (!accept && kind === 3 && typeof x === 'string' && inHf(k))) && has(k, x)) mapPush(drop, now[k], x);
   }
   if (!drop.size) return out;
   const bared = <X extends InnerText>(x: X): X => { const marks = drop.get(x), held = marks && heldOf(marks); return held ? { ...x, paras: x.paras!.map((p) => withoutMarks(p, held)) } : x; };
@@ -655,11 +692,11 @@ function movedApart<T extends WithObjects>(t: T, out: T, accept: boolean): T {
 
 /**
  * Accept the changes a file can't mark, everywhere (as decideEverywhere), and keep the rest as they
- * are: every formatting change, and each inserted or deleted character that `kept(run, character)`
- * says can't be written (RTF marks text as inserted or deleted, but not a paragraph mark or an object).
+ * are: every formatting change, and each inserted or deleted character that `kept(run, character, its
+ * place, its text)` says can't be written (an object in RTF, or a paragraph mark beside a table).
  * `accepted` says whether any was.
  */
-export function acceptUnkept<T extends WithObjects>(t: T, kept: (r: TextRun, ch: string) => boolean): { t: T; accepted: boolean } {
+export function acceptUnkept<T extends WithObjects>(t: T, kept: (r: TextRun, ch: string, at: number, x: Revisable) => boolean): { t: T; accepted: boolean } {
   let accepted = false;
   const out = everywhere(t, (x) => {
     let y = x;
@@ -670,7 +707,7 @@ export function acceptUnkept<T extends WithObjects>(t: T, kept: (r: TextRun, ch:
     for (const r of y.runs) {
       if (r.rev) {
         for (let k = 0; k < r.text.length; k++) {
-          if (kept(r, r.text[k])) continue;
+          if (kept(r, r.text[k], at + k, y)) continue;
           const last = ranges[ranges.length - 1];
           if (last && last[1] === at + k) last[1]++;
           else ranges.push([at + k, at + k + 1]);
@@ -690,13 +727,14 @@ export function acceptUnkept<T extends WithObjects>(t: T, kept: (r: TextRun, ch:
  * before: the one its first character left was in, so what is known by the old paragraphs (the page each starts on) can still be
  * found. Undefined when no paragraph goes.
  */
-export function parasAfterCuts(runs: readonly TextRun[], kept: (r: TextRun, ch: string) => boolean = () => false): number[] | undefined {
+export function parasAfterCuts(runs: readonly TextRun[], kept: (r: TextRun, ch: string, at: number) => boolean = () => false): number[] | undefined {
   const from: number[] = [];
-  let p = 0, start = -1, cut = false;
+  let p = 0, start = -1, cut = false, at = 0;
   for (const r of runs) {
     const del = !!r.rev && parseRev(r.rev)?.kind === 'del';
     for (const ch of r.text) {
-      const goes = del && !kept(r, ch);
+      const goes = del && !kept(r, ch, at);
+      at += ch.length;
       if (!goes && start < 0) start = p;
       if (ch !== '\n') continue;
       if (goes) cut = true;
