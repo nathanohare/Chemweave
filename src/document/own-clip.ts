@@ -195,7 +195,7 @@ const KINDS: Record<string, Spec> = {
   tof: obj({ kind: oneOf('tof'), name: 'str' }, 'kind', 'name'),
   math: obj({ kind: oneOf('math'), tex: 'str', revs: { list: 'str', max: 100_000 } }, 'kind', 'tex'),
   field: obj({ kind: oneOf('field'), code: oneOf('date', 'time', 'createdate', 'savedate', 'printdate', 'author', 'title', 'subject', 'keywords', 'company', 'filename', 'page', 'numpages', 'ref', 'pageref', 'abovebelow', 'word', 'hidden'), format: 'str', target: 'str', instr: 'str', text: 'str' }, 'kind', 'code'),
-  index: obj({ kind: oneOf('index'), cols: int(1, 4), right: 'bool', letters: 'bool' }, 'kind'),
+  index: obj({ kind: oneOf('index'), cols: int(1, 4), right: 'bool', letters: 'bool', sep: 'str' }, 'kind'),
   toa: obj({ kind: oneOf('toa'), cat: int(0, 1000), passim: 'bool' }, 'kind', 'cat'),
   form: obj({ kind: oneOf('form'), type: oneOf('text', 'check', 'drop'), name: 'str', value: 'str', checked: 'bool', items: list('str', 1000), help: 'str' }, 'kind', 'type'),
   si: obj({ kind: oneOf('si'), what: oneOf('id', 'label', 'page'), key: 'str', text: 'str' }, 'kind', 'what', 'key', 'text'),
