@@ -17,7 +17,7 @@ an automatic check covers it.
 ## What runs by itself
 
 - **KDE Plasma under Wayland, window geometry** (`.github/workflows/linux-desktop.yml`, on the pull
-  request into `main`, and after a merge into `staging` that changes the Linux window code): the Linux app starts in a headless KWin 5.27, and the check fails when KWin
+  request into `main`, after a merge into `staging` that changes the Linux window code, and on each batch of 15 merges into `staging` and every night): the Linux app starts in a headless KWin 5.27, and the check fails when KWin
   draws a second title bar with the title bar in the menu bar, draws none with the system's title
   bar, or a maximized window doesn't fill the screen, at 100%, 150% and 200%
   (`scripts/kwin-smoke.mjs`; #871).
