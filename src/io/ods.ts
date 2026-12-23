@@ -936,7 +936,7 @@ function cellInput(cell: Element, renamed?: ReadonlyMap<string, string>): { text
   switch (type) {
     case 'float': case 'currency': {
       const v = oAttr(cell, 'value');
-      return v !== null ? { text: String(Number(v)), ...(type === 'currency' ? { numFmt: '#,##0.00' } : {}) } : undefined;
+      return v !== null ? { text: Number.isFinite(Number(v)) ? String(Number(v)) : textInput(v.trim()), ...(type === 'currency' ? { numFmt: '#,##0.00' } : {}) } : undefined;
     }
     case 'percentage': {
       const raw = oAttr(cell, 'value');
@@ -949,7 +949,7 @@ function cellInput(cell: Element, renamed?: ReadonlyMap<string, string>): { text
         return typed && typeof typed.value === 'number' ? { text: String(typed.value), numFmt: typed.format ?? '0%' } : { text: textInput(shown) };
       }
       const v = Number(raw);
-      return { text: String(v), numFmt: percentFormat(v) };
+      return Number.isFinite(v) ? { text: String(v), numFmt: percentFormat(v) } : { text: textInput(raw.trim()) };
     }
     case 'date': {
       const raw = oAttr(cell, 'date-value') ?? '';
