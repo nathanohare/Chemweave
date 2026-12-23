@@ -43,6 +43,7 @@ import {
   type DocViewKind, type OutlineOp, type OutlineState, type ScreenView,
 } from '../document/doc-views';
 import { DocPanel, parseLength, showLength, type DocBoxKey } from './doc-panel';
+import { inchesShown, inchesText, lengthUnit } from './length-unit';
 import { fieldLength } from './para-rows';
 import { editTabs } from './tabs-dialog';
 import { FontBox } from './font-box';
@@ -425,6 +426,9 @@ const LEFT_OUT_NAMES: Partial<Record<DocObject['kind'], string>> = {
   bib: 'bibliography', toc: 'table of contents', tof: 'table of figures', index: 'index', toa: 'table of authorities',
 };
 const BOX_NAMES: Record<OwnBox | 'cell', string> = { hf: 'a header or footer', note: 'a note', textbox: 'a text box', cell: 'a table cell' };
+
+/** What the paragraphs' styles show their text in, for a paste elsewhere that keeps the source's formatting. */
+const looksOf = (t: DocText, paras: ParaStyle[] | undefined): rt.RunStyle[] => (paras?.length ? paras : [{}]).map((p) => runStyleOf(styleOf(t, p)));
 
 /**
  * The target of a reference pasted with `ids` (its id in the copy → here): its pasted caption, or
@@ -2817,7 +2821,7 @@ export class DocumentMode {
       const flat = { runs: shown.runs.map(asText), paras: shown.paras };
       const plain = richToPlain(flat);
       e.clipboardData.setData('text/plain', plain);
-      const html = markLeftOut(richToHtml(flat, { defaultSize: 11, ownParas: sel.paras }), leftOutOf(f.t.objects, sel.runs));
+      const html = markLeftOut(richToHtml(flat, { defaultSize: 11, ownParas: sel.paras, looks: looksOf(f.t, sel.paras) }), leftOutOf(f.t.objects, sel.runs));
       // a logo, page number, equation or citation in it: this window's own copy too, so Paste here
       // puts it back (a cut header keeps its picture); as the markup view shows it, as the text is
       if (texts) {
@@ -2894,7 +2898,7 @@ export class DocumentMode {
     e.clipboardData.setData('text/plain', plain);
     // tables among the text go to Word as tables
     const htmlRuns = visible.map((r, i) => (tableOf(r.obj) ? r : plainRuns[i]));
-    const copied = table ? tableHtml(table, { document: true }) : richToHtml({ runs: htmlRuns, paras: visParas }, { defaultSize: 11, ownParas, objectHtml: (r) => { const t = tableOf(r.obj); return t ? tableHtml(t, { document: true }) : null; } });
+    const copied = table ? tableHtml(table, { document: true }) : richToHtml({ runs: htmlRuns, paras: visParas }, { defaultSize: 11, ownParas, looks: looksOf(f.t, ownParas), objectHtml: (r) => { const t = tableOf(r.obj); return t ? tableHtml(t, { document: true }) : null; } });
     this.keepOwnCopy(f, sel, plain, e.clipboardData);
     // (with a count of the structures, equations and pictures it can't bring, for a paste on a slide or a canvas to say)
     this.stampCopy(e.clipboardData, lone && !table ? copied : markLeftOut(copied, leftOutOf(f.t.objects, visible)));
@@ -6230,14 +6234,14 @@ export class DocumentMode {
       { name: 'where', label: 'Put it in the', value: 'header', options: [{ value: 'header', label: 'Header' }, { value: 'footer', label: 'Footer' }] },
       { name: 'which', label: 'On', value: '', options: [{ value: '', label: hf.oddEven ? 'Odd pages' : 'Every page' }, ...(hf.firstPage ? [{ value: 'first', label: 'The first page' }] : []), ...(hf.oddEven ? [{ value: 'even', label: 'Even pages' }] : [])] },
       { name: 'zone', label: 'At the', value: '0', options: [{ value: '0', label: 'Left' }, { value: '1', label: 'Center' }, { value: '2', label: 'Right' }] },
-      { name: 'height', label: 'Height', value: '0.5', unit: 'in' },
+      { name: 'height', label: 'Height', value: inchesShown(0.5), unit: lengthUnit() },
     ], { ok: 'Choose Picture…', note: 'For this section. Saved as a picture in Word\'s header or footer. Plain Text (in the Header and Footer settings) removes it again.' });
     this.focus();
     if (!got || this.file !== f) return;
     const pic = await this.host.pickPicture();
     if (!pic || this.file !== f) return;
     const px = imageSize(pic.bytes, pic.mime) ?? { w: 400, h: 300 };
-    const h = Math.max(6, parseLength(got.height, 'in') ?? 36);
+    const h = Math.max(6, parseLength(got.height, lengthUnit()) ?? 36);
     const w = (h * px.w) / Math.max(1, px.h);
     const kind = got.where === 'footer' ? 'footer' : 'header';
     const key = (got.which ? `${got.which}${kind === 'header' ? 'Header' : 'Footer'}` : kind) as HfKey;
@@ -6285,12 +6289,13 @@ export class DocumentMode {
     const got = await ask('Hyphenation', [
       { name: 'auto', label: 'Automatically hyphenate the document', value: String(!!h.auto), type: 'checkbox' },
       { name: 'caps', label: 'Hyphenate words in CAPS', value: String(h.caps !== false), type: 'checkbox' },
-      { name: 'zone', label: 'Hyphenation zone', value: showLength(h.zone ?? DEFAULT_ZONE, 'in'), unit: 'in', placeholder: '0.25 in' },
+      { name: 'zone', label: 'Hyphenation zone', value: showLength(h.zone ?? DEFAULT_ZONE, lengthUnit()), unit: lengthUnit(), placeholder: inchesText(0.25) },
       { name: 'limit', label: 'Limit consecutive hyphens to', value: h.limit ? String(h.limit) : 'No limit', suggestions: ['No limit', '1', '2', '3', '4'] },
     ], { ok: 'Apply', note: 'Words are hyphenated only at valid US English break points, and only when the gap at line end would exceed the hyphenation zone. Words with digits, formulas and words under 5 letters are never hyphenated. Saved as Word hyphenation settings.' });
     this.focus();
     if (!got || this.file !== f) return;
-    const zone = parseLength(got.zone, 'in');
+    // (left as shown, it keeps its exact length: what is shown is rounded)
+    const zone = got.zone.trim() === showLength(h.zone ?? DEFAULT_ZONE, lengthUnit()) ? h.zone ?? DEFAULT_ZONE : parseLength(got.zone, lengthUnit());
     const limit = Number.parseInt(got.limit, 10);
     f.ed.update({ ...f.t, hyphen: { auto: got.auto === 'true', ...(zone !== null && zone >= 0 ? { zone } : {}), ...(limit > 0 ? { limit } : {}), ...(got.caps === 'true' ? {} : { caps: false }) } } as DocText, 'Hyphenation');
     this.updateRibbon();
@@ -6324,7 +6329,7 @@ export class DocumentMode {
       { name: 'on', label: 'Add line numbering', type: 'checkbox', value: 'true' },
       { name: 'start', label: 'Start at', type: 'number', value: String(L?.start ?? 1) },
       { name: 'countBy', label: 'Count by', type: 'number', value: String(L?.countBy ?? 1), help: 'Show every nth number (5: 5, 10, 15…); every line is still counted' },
-      { name: 'distance', label: 'From text', value: L?.distance !== undefined ? showLength(L.distance, 'in') : '', placeholder: 'Auto (0.25 in)', unit: 'in' },
+      { name: 'distance', label: 'From text', value: L?.distance !== undefined ? showLength(L.distance, lengthUnit()) : '', placeholder: `Auto (${inchesText(0.25)})`, unit: lengthUnit() },
       { name: 'restart', label: 'Numbering', value: L?.restart ?? 'page', options: [
         { value: 'page', label: 'Restart each page' }, { value: 'section', label: 'Restart each section' }, { value: 'continuous', label: 'Continuous' },
       ] },
@@ -6333,7 +6338,7 @@ export class DocumentMode {
     if (!got || this.file !== f) return;
     if (got.on !== 'true') { this.setSection({ lines: undefined }, 'Line Numbers', sec.index); return; }
     const num = (v: string, d: number, min: number) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= min ? n : d; };
-    const dist = got.distance.trim() ? parseLength(got.distance, 'in') : null;
+    const dist = !got.distance.trim() ? null : L?.distance !== undefined && got.distance.trim() === showLength(L.distance, lengthUnit()) ? L.distance : parseLength(got.distance, lengthUnit());
     const lines: LineNumbers = { start: num(got.start, 1, 0), countBy: num(got.countBy, 1, 1), restart: got.restart as LineNumbers['restart'] };
     if (dist !== null && dist >= 0) lines.distance = dist;
     this.setSection({ lines }, 'Line Numbers', sec.index);
@@ -7824,6 +7829,12 @@ export class DocumentMode {
     this.focus();
   }
 
+  /** The Units setting changed: the ruler, the ribbon's boxes and the panel show lengths in it. */
+  unitsChanged(): void {
+    this.showRuler();
+    if (this.file) { this.updateRibbon(); this.panel.update(); }
+  }
+
   /** Show the ruler as the settings say (not in Read Mode, which has no editing). */
   showRuler(): void {
     const on = docRulerPrefs.shown && !!this.file && this.file.view.kind !== 'read';
@@ -8045,7 +8056,7 @@ export class DocumentMode {
       const el = r.querySelector<HTMLInputElement>(id)!;
       go(el, () => {
         if (!this.file) return;
-        const n = parseLength(el.value, 'in');
+        const n = parseLength(el.value, lengthUnit());
         const sec = this.pageSection(), pg = sec.page;
         if (n !== null && n >= 0 && Math.abs(n - pg[key]) >= 0.01) this.setSection({ page: { ...pg, [key]: n } }, key === 'header' ? 'Header from Top' : 'Footer from Bottom', sec.index);
       });
@@ -8057,11 +8068,11 @@ export class DocumentMode {
     shading?.addEventListener('change', () => { this.paragraphs.shade(shading.value); });
     const pageCol = r.querySelector<HTMLInputElement>('#doc-page-colour')!;
     pageCol.addEventListener('change', () => { this.setPageLook({ pageColor: pageCol.value.toLowerCase() === '#ffffff' ? undefined : pageCol.value }, 'Page Color'); this.focus(); });
-    // Layout > Paragraph: indents (inches) and spacing (points); any unit can be typed
+    // Layout > Paragraph: indents (inches or centimeters) and spacing (points); any unit can be typed
     const para = (id: string, unit: 'in' | 'pt', patch: (n: number) => Partial<ParaStyle>) => {
       const el = r.querySelector<HTMLInputElement>(id)!;
       go(el, () => {
-        const n = fieldLength(el.value, unit);
+        const n = fieldLength(el.value, unit === 'in' ? lengthUnit() : unit);
         // (the box goes back to what the paragraph has)
         const back = () => { el.blur(); this.updateRibbon(); };
         if (n === null || !this.file) { back(); return; }
@@ -8091,7 +8102,7 @@ export class DocumentMode {
     const shade = r.querySelector<HTMLInputElement>('#doc-tbl-shade')!;
     shade.addEventListener('change', () => { this.shade(shade.value.toLowerCase() === '#ffffff' ? undefined : shade.value); this.focus(); });
     const width = r.querySelector<HTMLInputElement>('#doc-tbl-width')!;
-    go(width, () => { const n = parseLength(width.value, 'in'); if (n !== null) this.setColumnWidthOf(n); });
+    go(width, () => { const n = parseLength(width.value, lengthUnit()); if (n !== null) this.setColumnWidthOf(n); });
     const lineSel = r.querySelector<HTMLSelectElement>('#doc-line')!;
     lineSel.addEventListener('change', () => {
       if (lineSel.value === 'more') { this.panel.open('para', lineSel, 'p-rule'); this.updateRibbon(); return; }
@@ -8170,7 +8181,7 @@ export class DocumentMode {
     // Layout > Paragraph: indents and spacing
     for (const [id, v] of [['#doc-ind-left', para.indent ?? 0, 'in'], ['#doc-ind-right', para.indentRight ?? 0, 'in'], ['#doc-sp-before', para.spaceBefore ?? 0, 'pt'], ['#doc-sp-after', para.spaceAfter ?? 0, 'pt']] as const) {
       const el = this.ribbon.querySelector<HTMLInputElement>(id);
-      if (el && el !== active) el.value = showLength(v, id.includes('ind') ? 'in' : 'pt');
+      if (el && el !== active) el.value = showLength(v, id.includes('ind') ? lengthUnit() : 'pt');
     }
     const pick = (id: string, v: string) => {
       const el = this.ribbon.querySelector<HTMLSelectElement>(id);
@@ -8244,7 +8255,7 @@ export class DocumentMode {
         for (const b of this.ribbon.querySelectorAll<HTMLButtonElement>('[data-doc="hf-link"]')) b.disabled = own === 0;
         for (const [id, v] of [['#doc-hf-top', pg.header], ['#doc-hf-bottom', pg.footer]] as const) {
           const el = this.ribbon.querySelector<HTMLInputElement>(id);
-          if (el && el !== active) el.value = `${showLength(v, 'in')}"`;
+          if (el && el !== active) el.value = lengthUnit() === 'in' ? `${showLength(v, 'in')}"` : `${showLength(v, 'cm')} cm`;
         }
       }
     }
@@ -8272,7 +8283,7 @@ export class DocumentMode {
       const head = this.ribbon.querySelector<HTMLInputElement>('#doc-tbl-head');
       if (head && head !== active) head.value = String(tg.t.head);
       const w = this.ribbon.querySelector<HTMLInputElement>('#doc-tbl-width');
-      if (w && w !== active) w.value = showLength(f.box?.cell ? tg.t.cols[tg.c] : tg.t.cols[0], 'in');
+      if (w && w !== active) w.value = showLength(f.box?.cell ? tg.t.cols[tg.c] : tg.t.cols[0], lengthUnit());
       const shade = this.ribbon.querySelector<HTMLInputElement>('#doc-tbl-shade');
       if (shade && shade !== active) shade.value = tg.t.rows[tg.r]?.[tg.c]?.fill ?? '#ffffff';
       const al = tg.t.rows[tg.r]?.[tg.c]?.align ?? tg.t.align?.[tg.c] ?? 'left';
