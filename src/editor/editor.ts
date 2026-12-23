@@ -95,7 +95,7 @@ import { sproutGroup, fuseChair, SPROUT_KINDS, SproutKind, nextNumber } from '..
 import { joinAtoms, joinBonds, mergeAtom } from '../chem/join';
 import { NO_TEXT_IN_DRAWING, copiedDrawing, copyWasRefused, insertDrawing, nativeText, pasteLacksText } from '../io/clipboard';
 import { arrowKind, chartArrow, drawnKind, interpretArrow, isReactionArrow, isSequenceArrow, isStepArrow, itemFinder, neighborsOf, reactionSteps, ROLE_LIMITS, rolesOf, ROLES, schemeItems, type Item, type Role, isShownStep } from '../chem/reaction';
-import { applySchemePlan, planCleanUp, type PlanExtra } from '../chem/scheme-layout';
+import { applySchemePlan, cleanUpMovesStructures, planCleanUp, type PlanExtra } from '../chem/scheme-layout';
 import { clearFocal, focalAtoms, focalPoint, focalTarget, setFocal, tidyFocal, type AlignBy } from '../chem/focal';
 import { tidyTurnMorph } from '../morph/turn-pairing';
 import { drawFocalMark, drawLayoutPreview, type FocalLook, type LayoutPreview } from './focal-marks';
@@ -128,7 +128,7 @@ import { applyArrange, planArrange, readScheme, readingOrder, type ArrangeOption
 import { buildCycle, type CycleLook, type CycleSpec } from '../chem/cycles';
 import { cellExtras, putInCells, refitTableFigures, tableCells, tableContents } from './table-figs';
 import { energyFrameOf, energyLevelAt, energyPlotGeometry, energySpanAt, insertEnergySpeciesAt, plotFromBox, putEnergy, refitEnergy, withEnergyPoint, xFracAtX, type EnergyData } from '../design/energy';
-import { SMART_LAYOUTS, layoutFits, addBranch, addLoop, arrangeSmart, branchSpots, fanSteps, removeBranch, resizeSmart, reverseStep, readSmart, smartIsFree, smartLayoutOf, cleanUpCycle, formatSmart, removeLoop, setLoopMiddle, setStepNames, setStepReagentArrows, type LoopJoin, stepToHolder, stepHolderToText, fillHolder, fillHoldersDrawn, holderFrameOf, holderToSlotText, insertSlot, makeSmart, moveSlot, refitSmart, removeSlot, setSlotRuns, setSlotStructure, setSlotText, setStepRuns, setStepStructure, setStepText, smartFrameOf, smartMarks, slotToHolder, ungroupSmart, type SmartData, type StepPart, type TextPart } from '../chem/smart-scheme';
+import { SMART_LAYOUTS, layoutFits, addBranch, addLoop, arrangeSmart, branchSpots, fanSteps, removeBranch, resizeSmart, reverseStep, readSmart, smartIsFree, smartLayoutOf, cleanUpCycle, formatSmart, removeLoop, setLoopMiddle, setStepNames, setStepReagentArrows, type LoopJoin, stepToHolder, stepHolderToText, fillHolder, fillHoldersDrawn, holderFrameOf, holderToSlotText, insertSlot, makeSmart, moveSlot, refitSmart, removeSlot, setSlotRuns, setSlotStructure, setSlotText, setStepRuns, setStepStructure, setStepText, smartFrameOf, smartHoldsStructures, smartMarks, slotToHolder, ungroupSmart, type SmartData, type StepPart, type TextPart } from '../chem/smart-scheme';
 import type { SmartFormat } from '../chem/smart-format';
 import { plateFrameOf, plateFromBox, putPlate, refitPlates, rfAtY, setMarkAt, tlcSpotAt, type PlateData } from '../design/plates';
 import { drawMo, electronsFree, hund, moCaptionRoles, moColumnAt, moColumns, moY, moEnergyAt, moLevelAt, newLevel, nextElectrons, toRelative, withLevel, type MoColumn, type MoSpec } from '../design/mo';
@@ -171,7 +171,7 @@ import { imageFor } from '../render/images';
 import { cropFraction } from '../render/crop';
 import { gridOffsets, inferGrid, sharedAnchors, usualGap, withLabels, type GridHow } from './grid-arrange';
 import { BEND, BRUSH, ROTATE, inkCursor, handleCursor, turnedHandleCursor, arcHandleCursor, pointerFor } from './cursors';
-import { flatten, prepareTurn, stillMeans, structuresOf, type PerspectiveHost, type Prepared } from './perspective';
+import { flatten, flattenSafely, prepareTurn, stillMeans, structuresOf, type PerspectiveHost, type Prepared } from './perspective';
 import { anglesTurn, dragTurn, DEG_PER_PX, IDENT as IDENT_TURN, type M3 } from '../chem/perspective';
 import type { TextEditing } from '../text/editing';
 import { WHY, LOCKED_WHY } from './can-run';
@@ -1247,7 +1247,8 @@ export class Editor {
 
   /** The handwriting selected (not highlighter lines), each line where it is on the page: what Convert Ink with AI reads. */
   handwriting(): InkLine[] {
-    return this.selectedInk().filter(isHandwriting).map((s) => {
+    const parts = this.drawnParts();
+    return this.selectedInk().filter((s) => isHandwriting(s) && !parts.has(s.id)).map((s) => {
       const { width, pts } = inkLine(s)!, turn = shapeTurn(s), mid = shapeMid(s);
       return { id: s.id, width, pts: turn ? pts.map((p) => turnAbout(p, mid, turn)) : pts };
     });
@@ -5742,8 +5743,7 @@ export class Editor {
 
   /** Does Smart Scheme `id` have a structure in it (what Lock Structures holds)? */
   smartHoldsStructures(id: number | null): boolean {
-    const f = id === null ? undefined : this.doc.shapes.get(id)?.frame;
-    return !!f && frameMembers(this.doc, f).atoms.size > 0;
+    return id !== null && smartHoldsStructures(this.doc, this.fullMeasure(), id);
   }
 
   /** Lock Structures is on and Smart Scheme `id` has a structure: typing in it does not lay it out again. */
@@ -6985,13 +6985,30 @@ export class Editor {
     return null;
   }
 
-  /** Flatten: the selected structures become ordinary flat drawings, looking as they do now. False when nothing is selected. */
+  /** The drawing as Flatten left it when it last kept a chair's depth, and which structures it was asked for. */
+  private flattenHeld: { version: number; key: string } | null = null;
+
+  /**
+   * Flatten: the selected structures become ordinary flat drawings, looking as they do now. A chair that
+   * would show another configuration (its mirror image) keeps its depth; chosen again straight away, it is flattened
+   * too. False when nothing is selected.
+   */
   flattenSelection(): boolean {
     const structures = structuresOf(this.doc, this.sel.atoms);
     if (!structures.length) return false;
-    let n = 0;
-    this.doc.edit('Flatten', () => { n = flatten(this.doc, structures.flat()); });
-    if (!n) this.onNotice('The selected structures are already flat drawings.');
+    const key = structures.flat().sort((a, b) => a - b).join(), held = this.flattenHeld;
+    const anyway = held?.version === this.doc.version && held.key === key;
+    let n = 0, kept = 0;
+    this.doc.edit('Flatten', () => {
+      if (anyway) n = flatten(this.doc, structures.flat());
+      else ({ flattened: n, kept } = flattenSafely(this.doc, structures));
+    });
+    this.flattenHeld = kept ? { version: this.doc.version, key } : null;
+    if (kept) {
+      const one = kept === 1;
+      this.onNotice(`${one ? 'A chair keeps its' : `${kept} chairs keep their`} depth, because flat ${one ? 'it' : 'they'} would show another configuration. Rotate ${one ? 'it' : 'them'} back first, or choose Flatten again to flatten ${one ? 'it' : 'them'} anyway.`, 9000);
+    } else if (anyway && n) this.onNotice('Flattened. A chair among the selected structures now shows another configuration. Undo brings its depth back.', 9000);
+    else if (!n) this.onNotice('The selected structures are already flat drawings.');
     this.changed();
     return true;
   }
@@ -7514,7 +7531,9 @@ export class Editor {
    * structure, the text and chiral flag tied to it, as Cut takes them (withTiedText).
    */
   copyTargets(sel: Selection): Selection {
-    return withTiedText(this.doc, { ...sel, ...copiedIds(this.doc, this.withCellStructures(sel)) });
+    const ids = copiedIds(this.doc, this.withCellStructures(sel));
+    // (bonds clicked out of it only while something is still left out: a hydrogen the structure is read by brings its bond back)
+    return withTiedText(this.doc, { ...sel, ...ids, leftOut: ids.leftOut });
   }
 
   /**
@@ -7545,9 +7564,11 @@ export class Editor {
     const all = withCompoundParts(doc, this.sel), kept = this.keptByNotes(this.sel, all);
     // (and the hydrogen a stereocentre that goes is read by, which the copy takes: not left behind on its own)
     const hs = hydrogensReadBy(doc, all.atoms, this.leftOutOf(all)).filter((h) => doc.neighbors(h).some((n) => all.atoms.has(n.id) && !kept.has(n.id)));
-    const took = withTiedText(doc, hs.length ? { ...all, atoms: new Set([...all.atoms, ...hs]) } : all, kept);
+    // (that hydrogen goes with the structure, so what is tied to all of it does too)
+    const stays = new Set([...kept].filter((id) => !hs.includes(id)));
+    const took = withTiedText(doc, hs.length ? { ...all, atoms: new Set([...all.atoms, ...hs]) } : all, stays);
     // (and the repeat brackets of groups that go whole, as Delete takes them)
-    return { took: { ...took, shapes: new Set([...took.shapes, ...this.bracketsGoing(all, kept)]) }, smart: false, ...(hs.length ? { hydrogens: hs } : {}) };
+    return { took: { ...took, shapes: new Set([...took.shapes, ...this.bracketsGoing(all, stays)]) }, smart: false, ...(hs.length ? { hydrogens: hs } : {}) };
   }
 
   private erase(h: NonNullable<Hit>): void {
@@ -8621,11 +8642,7 @@ export class Editor {
 
   /** Does a step Clean Up Reaction would lay out (the selected ones, else all) have a structure in it (what Lock Structures holds)? */
   reactionHoldsStructures(): boolean {
-    const find = this.schemeFinder();
-    return (this.selectedSteps() ?? [...this.doc.arrows.keys()]).some((id) => {
-      const roles = this.reactionRoles(id) ?? this.sequenceRoles(id);
-      return !!roles && ROLES.some((k) => roles[k].some((ref) => (find(ref)?.atoms.length ?? 0) > 0));
-    });
+    return cleanUpMovesStructures(this.doc, this.fullMeasure(), this.selectedSteps());
   }
 
   /** The last Clean Up Reaction left a step as it is because of a locked figure (what it says when nothing else changed). */

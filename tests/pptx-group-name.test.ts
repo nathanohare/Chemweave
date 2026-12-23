@@ -65,7 +65,9 @@ describe("a group's name", () => {
   it("is kept up to 1,000 characters where only a shape's own tag has it", async () => {
     const p = await deck(['Scheme', 'Scheme']);
     for (const k of Object.keys(p)) if (/\/tags\/tag\d+\.xml$/.test(k)) p[k] = new Uint8Array(strToU8(strFromU8(p[k]).replace(/(grpName(?:&quot;|"):(?:&quot;|"))Scheme/, (_m, a: string) => a + 'x'.repeat(20_000))));
-    // (no longer in a group in the file, as PowerPoint leaves shapes ungrouped there)
+    // (no longer in a group in the file, as PowerPoint leaves shapes ungrouped there; in a file saved before the slide said which groups it
+    // had, as with that they are read as ungrouped, with no group and no name)
+    for (const k of Object.keys(p)) if (/\/tags\/tag\d+\.xml$/.test(k)) p[k] = new Uint8Array(strToU8(strFromU8(p[k]).replace(/<p:tag name="[^"]*WHOLE_GROUPS"[^>]*>/, '')));
     p[SLIDE2] = new Uint8Array(strToU8(strFromU8(p[SLIDE2]).replace(/<p:grpSp>.*?<\/p:grpSpPr>/s, '').replace('</p:grpSp>', '')));
     expect(shapesOf(zipSync(p)).map((x) => x.grpName?.length ?? 0).sort()).toEqual([0, 1000, 1000]);
   });

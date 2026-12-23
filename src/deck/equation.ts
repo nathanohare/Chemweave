@@ -50,8 +50,8 @@ export function paintShapeMath(ctx: CanvasRenderingContext2D, m: ShapeMath, x: n
   ctx.restore();
 }
 
-/** The equation as an SVG picture (a data URL), for exports and for programs that can't lay it out. */
-export function shapeMathPicture(m: ShapeMath, measure: Measure): string {
-  const svg = mathSvg(shapeMathBox(m, measure), mathFamily(m), m.color ?? '#000000');
+/** The equation as an SVG picture (a data URL), for exports and for programs that can't lay it out; `fit`: in the middle of a box of that size, as paintShapeMath draws it. */
+export function shapeMathPicture(m: ShapeMath, measure: Measure, fit?: { w: number; h: number }): string {
+  const svg = mathSvg(shapeMathBox(m, measure), mathFamily(m), m.color ?? '#000000', fit);
   return dataUrl(new TextEncoder().encode(svg), 'image/svg+xml');
 }
