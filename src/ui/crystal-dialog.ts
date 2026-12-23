@@ -154,7 +154,8 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
     const atomControls = (off: boolean) => {
       for (const control of form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('.crystal-atom-list input, .crystal-atom-list select, [data-act=atoms-all], [data-act=atoms-none]')) control.disabled = off;
     };
-    const read = () => {
+    /** `whole`: what is typed is done with, so a size too small is brought up to the smallest (while typing, the 3 of 300 is left alone). */
+    const read = (whole = false) => {
       if (!spec) return;
       const v = spec.view;
       // (a stick, fill or wire view, which the window has no button for, stays as it is: none of the two buttons is on)
@@ -170,7 +171,15 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
       v.labelStyle = $<HTMLSelectElement>('select[name=labelStyle]').value as XView['labelStyle'];
       const w = parseFloat(input('w').value), h = parseFloat(input('h').value);
       // (the boxes show whole points: a size left as it was shown stays exactly what it was)
-      if (w > 0 && h > 0) size = { w: w === Math.round(size.w) ? size.w : Math.max(40, w), h: h === Math.round(size.h) ? size.h : Math.max(40, h) };
+      const side = (v: number, was: number) => (v === Math.round(was) || !Number.isFinite(v) || (v < 40 && !whole) ? was : Math.max(40, v));
+      size = { w: side(w, size.w), h: side(h, size.h) };
+      // (and the boxes show what is used)
+      if (whole) {
+        input('w').value = String(Math.round(size.w));
+        input('h').value = String(Math.round(size.h));
+        input('labelSize').value = String(v.labelSize);
+        input('labelGap').value = String(v.labelGap);
+      }
       const ortep = v.style === 'ortep';
       $<HTMLSelectElement>('select[name=probability]').disabled = !ortep;
       input('principal').disabled = !ortep;
@@ -476,7 +485,7 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
         draw();
       }
     });
-    form.addEventListener('change', (e) => { read(); if ((e.target as HTMLElement).matches('input[name=hydrogens], input[name=labels]')) fillAtoms(); draw(); });
+    form.addEventListener('change', (e) => { read(true); if ((e.target as HTMLElement).matches('input[name=hydrogens], input[name=labels]')) fillAtoms(); draw(); });
     form.addEventListener('input', (e) => { if ((e.target as HTMLElement).matches('input[type=number]')) { read(); draw(); } });
     form.addEventListener('submit', (e) => {
       e.preventDefault();

@@ -37,6 +37,10 @@ describe('the library file', () => {
     // (and once saved it is an ordinary item, merged with the file as it was without a third)
     const saved = parseLibrary(libraryText({ ...emptyLibrary(), references: got }));
     expect(mergeLibraries(parseLibrary(text), saved).references).toHaveLength(2);
+    // (one deleted since stays deleted, and two copies of one Zotero item are one, the newer)
+    expect(parseLibrary(JSON.stringify({ references: [ref('r-1', 'A', 5), ref('r-1', 'B', 1)], deleted: { 'r-1': 3 } })).references.map((r) => r.title)).toEqual(['A']);
+    const z = { zotero: { key: 'K', version: 1, library: 'users/1' } };
+    expect(parseLibrary(JSON.stringify({ references: [{ ...ref('r-1', 'A', 1), ...z }, { ...ref('r-1', 'B', 2), ...z }] })).references.map((r) => r.title)).toEqual(['B']);
   });
 
   it('round-trips tags with commas, semicolons and quotes through the editing box', async () => {

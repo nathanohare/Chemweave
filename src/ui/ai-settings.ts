@@ -72,7 +72,7 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void,
       ] },
       { name: 'key', label: 'API key', type: 'password', value: carried?.key ?? '', placeholder: keyHint(had),
         placeholderFor: async (v, changed) => (changed !== 'provider' && changed !== 'base' ? undefined
-          : keyHint(await hasAiKey({ ...cur, provider: v.provider as AiProvider, base: v.base.trim() }))),
+          : keyHint(await hasAiKey({ ...cur, provider: v.provider as AiProvider, base: v.base.trim() }).catch(() => false))),
         help: Object.values(PROVIDERS).map((p) => p.keyHelp).join(' ') },
       { name: 'model', label: 'Model', value: cur.model, placeholder: 'The service\'s suggested model', suggestions: models,
         help: 'Leave empty for: ' + (['anthropic', 'openai', 'gemini'] as const).map((k) => `${PROVIDERS[k].name.split(' ')[0]} ${PROVIDERS[k].model}`).join(', ') + '. A model must read pictures to read structures.' },

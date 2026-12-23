@@ -4,6 +4,7 @@
 // check the manuscript against the SI. The SI itself (compiling it, its pages) comes from the app
 // (SiAccess); the document side is si/manuscript.ts.
 
+import { macKeys } from './mac-keys';
 import { pathKey, samePath } from '../io/same-path';
 import type { DocFile } from '../document/doc-file';
 import type { DocObject, DocText, SiLink } from '../document/document';
@@ -496,10 +497,10 @@ export class DocSiUI {
     const o = f?.t.objects[id];
     if (!f || !o) return '';
     const num = o.kind !== 'si' ? numberKey(f.t, id, f.gone) : null;
-    if (num) return `Compound ${num.id}, linked to the SI. Ctrl+click to open it in the SI.`;
+    if (num) return macKeys(`Compound ${num.id}, linked to the SI. Ctrl+click to open it in the SI.`);
     if (o.kind !== 'si') return '';
     const what = o.what === 'id' ? `Compound ${o.text} in the SI` : o.what === 'page' ? `Page ${o.text} of the SI` : `${o.text} in the SI`;
-    return `${what}. Ctrl+click to open it in the SI.`;
+    return macKeys(`${what}. Ctrl+click to open it in the SI.`);
   }
 }
 

@@ -1,6 +1,7 @@
 // Small windows that ask for a value or two (Rotate…, Scale…). The desktop app can't rely on
 // the browser's own prompt boxes, so these are drawn by the page.
 
+import { macKeys } from './mac-keys';
 import { bindNumericStep, keepInRange, setAutoNumber } from './num-range';
 import { previewSlot, showDialog } from './dialog-host';
 import { addInfo } from './info-tip';
@@ -99,7 +100,7 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
     else if (opts.note) {
       const p = document.createElement('p');
       p.className = 'muted';
-      p.textContent = opts.note;
+      p.textContent = macKeys(opts.note);
       form.append(p);
     }
     if (opts.lines?.length) {

@@ -115,8 +115,11 @@ it('the shortcut chooser: a list drawn under a mouse at rest leaves the row Ente
   expect(active()).toBe(first);
   mouse(rows()[3], 10);
   expect(active()).toBe(first);
+  // (stirred by a hand resting on it)
+  mouse(rows()[3], 12);
+  expect(active()).toBe(first);
   // (moved: now it is the one)
-  mouse(rows()[4], 12);
+  mouse(rows()[4], 20);
   expect(active()).toBe(4);
   expect(rowAction(rows()[4])).toBeTruthy();
 });
@@ -140,7 +143,15 @@ C2 C 0.25 0.1 0.1
 `;
   const done = askCrystal(null, 14.4, { pickFile: async () => null, copy: async () => {}, file: { name: 'example.cif', text: cif } });
   const form = document.querySelector<HTMLFormElement>('dialog.crystal-dialog form')!;
-  change(form.querySelector<HTMLInputElement>('input[name=w]')!, '20');
+  const w = form.querySelector<HTMLInputElement>('input[name=w]')!, h = form.querySelector<HTMLInputElement>('input[name=h]')!;
+  // (a size begun and given up leaves the one there was, and one left out of range shows what is used)
+  const was = h.value;
+  h.value = '3';
+  h.dispatchEvent(new Event('input', { bubbles: true }));
+  change(h, '');
+  expect(h.value).toBe(was);
+  change(w, '20');
+  expect(w.value).toBe('40');
   change(form.querySelector<HTMLInputElement>('input[name=labelSize]')!, '2');
   form.querySelector<HTMLButtonElement>('[data-tab="1"]')!.click();
   // (the browser's own check, which would only show its message on the box that is hidden, is off: jsdom checks as a browser does)
@@ -180,11 +191,33 @@ describe('Customize Toolboxes: a click right after typing a grid size', () => {
     expect(gridItems(st().grids!.custom).filter((k) => k.startsWith('pal:'))).toHaveLength(1);
     expect(gridItems(st().grids!.custom)).not.toContain('cmd:c');
   });
+  it('on the mark of a line between rows sets that line', () => {
+    const st = setUp();
+    const b = board().querySelector<HTMLElement>('.tbe-rule[data-r="1"]')!;
+    b.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 50, clientY: 50 }));
+    change(document.querySelector<HTMLInputElement>('.tbe [data-act=cols]')!, '4');
+    board().dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 50, clientY: 50 }));
+    expect(st().grids!.custom.lines).toEqual([1]);
+  });
   it('does nothing when the mouse is moved away first', () => {
     const st = setUp();
     click('.tbe-x', 4, { clientX: 90 });
     expect(gridItems(st().grids!.custom)).toHaveLength(3);
   });
+});
+
+it('Customize Toolboxes: a button dragged right after typing a grid size is the one taken out', () => {
+  let st = withGrid(defaultToolboxes(), 'custom', { cols: 2, rows: 2, cells: ['cmd:a', 'cmd:b', 'cmd:c', 'cmd:d'] });
+  new ToolboxEditor({
+    get: () => st, set: (s) => { st = s; }, catalogue: () => [], describe: (key) => ({ key, label: key.slice(4).toUpperCase() }),
+    title: () => 'Custom Toolbox', given: () => [], palette: () => ({ title: 'Fly-out' }), flyGrid: () => ({ cols: 1, rows: 1, cells: [null] }), newPlace: () => ({ x: 0, y: 0 }),
+  }).open('custom');
+  const pointer = (type: string, at: number) => Object.assign(new MouseEvent(type, { bubbles: true, clientX: at, clientY: at, button: 0, buttons: 1 }), { pointerId: 1, isPrimary: true, pointerType: 'mouse' });
+  document.querySelector<HTMLElement>('.tbe-board .tbe-cell[data-i="3"]')!.dispatchEvent(pointer('pointerdown', 5));
+  change(document.querySelector<HTMLInputElement>('.tbe [data-act=cols]')!, '3');
+  window.dispatchEvent(pointer('pointermove', 400));
+  window.dispatchEvent(pointer('pointerup', 400));
+  expect(gridItems(st.grids!.custom).sort()).toEqual(['cmd:a', 'cmd:b', 'cmd:c']);
 });
 
 it('Customize the Ribbon keeps the keyboard in its window as it is drawn again', () => {
@@ -246,6 +279,11 @@ it('a link is followed without the invisible characters after it', async () => {
   setLinkHost({ goTo: () => false, flash: () => {}, openHere });
   await followLink('file:///C:/x.cdxml\u200b\u2060 ');
   expect(openHere).toHaveBeenCalledWith('C:/x.cdxml');
+  // (what belongs to the name stays: the selector that makes a sign an emoji, a space alone at a file name's end)
+  await followLink('file:///C:/⚠️​');
+  expect(openHere).toHaveBeenLastCalledWith('C:/⚠️');
+  await followLink('file:///C:/notes ');
+  expect(openHere).toHaveBeenLastCalledWith('C:/notes ');
 });
 
 describe('two of one style on pasted text', () => {
@@ -254,8 +292,23 @@ describe('two of one style on pasted text', () => {
     expect(color('color:#ff0000;color:#0000ff')).toBe('#0000ff');
     expect(color('color:#ff0000 !important;color:#0000ff')).toBe('#ff0000');
     expect(color('color:#ff0000;color:12')).toBe('#ff0000');
+    const run = (style: string) => htmlToRich(`<p><span style="${style}">x</span></p>`)!.runs[0];
+    expect(run('font-weight:bold;font-weight:heavy').bold).toBe(true);
+    expect(run('text-decoration:underline;text-decoration:wrong').underline).toBe(true);
+    // (a size all the text has is left to the page, so the text beside it has another)
+    const size = (style: string) => htmlToRich(`<p><span style="${style}">x</span><span style="font-size:20pt">y</span></p>`)!.runs[0].size;
+    expect(size('font-size:12pt;font-size:wrong')).toBe(12);
+    // (a size of the text around it is a size all the same, though it is not worked out here)
+    expect(size('font-size:12pt;font-size:1.5em')).toBeUndefined();
     expect(htmlToRich('<p><span style="font-weight:bold;font-weight:normal">x</span></p>')!.runs[0].bold).toBeFalsy();
   });
+});
+
+it('a ";" in quotes or brackets in a pasted style is part of the value', () => {
+  const run = htmlToRich(`<p><span style="color:#ff0000;font-family:'a;color:#0000ff;b'">x</span></p>`)!.runs[0];
+  expect(run.color).toBe('#ff0000');
+  const next = htmlToRich(`<p><span style="background:url(data:image/png;base64,AA);color:#ff0000">x</span></p>`)!.runs[0];
+  expect(next.color).toBe('#ff0000');
 });
 
 describe('Sync with Zotero with a connection that can’t be read', () => {
@@ -305,5 +358,9 @@ describe('an SI project with a folder that can’t be listed', () => {
     const list = f.list.bind(f);
     f.list = async (rel: string, ext: readonly string[], leftOut?: (why: readonly string[]) => void) => { leftOut?.(['unreadable']); return list(rel, ext); };
     expect((await SiProject.open(f)).warnings.join(' ')).toMatch(/could not be read just now/);
+    f.list = async (rel: string, ext: readonly string[], leftOut?: (why: readonly string[]) => void) => { leftOut?.(['device']); return list(rel, ext); };
+    const said = (await SiProject.open(f)).warnings;
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(/a name Windows keeps for a device/);
   });
 });

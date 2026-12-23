@@ -11,6 +11,7 @@ import { onAnotherComputer } from '../io/network-place';
 import { SHOW_TOOLS, describeLink, doiOf, filePath, joinPlace, keyOfLink, linkKind, normalizeLink, slideOfLink, splitPlace, type LinkKind, type LinkPlace } from '../links';
 import { askOpen, shownPath } from './confirm';
 import { BLANK_START, INVISIBLE_START, blankEnd } from '../text/invisible';
+import { macKeys } from './mac-keys';
 import { shownUrl, withoutPassword, withoutPasswords } from '../web-error';
 
 const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -52,7 +53,7 @@ export function setLinkHost(h: LinkHost): void {
 /** Text for a link's tooltip: where it goes, and how to follow it. */
 export function linkTip(link: string, ctrl: boolean): string {
   const where = describeLink(link, (p) => host.placeName?.(p) ?? null);
-  return `${where}\n${ctrl ? 'Ctrl+click to follow the link' : 'Click to follow the link'}`;
+  return `${where}\n${ctrl ? macKeys('Ctrl+click to follow the link') : 'Click to follow the link'}`;
 }
 
 /**
@@ -86,8 +87,11 @@ export async function followLink(given: string): Promise<void> {
   // as nothing (invisible.ts BLANK_START, the same set a copied link is judged by, own-copy.ts
   // allowedLink), as the link it is: ' ms-msdt:' is still another program's address, ' https://'
   // still a web page; coordinators #808, from #908)
-  // (and past those after it, as allowedLink does)
-  given = given.slice(0, blankEnd(given));
+  // (and past those after it, as allowedLink does, but for the variation selector that belongs to the
+  // character before it, as in ❤️, and for spaces alone, which can end a file's name)
+  let end = blankEnd(given);
+  if (/^[\ufe00-\ufe0f]/.test(given.slice(end))) end++;
+  if (!/^ +$/.test(given.slice(end)) || linkKind(given.replace(BLANK_START, '')) !== 'file') given = given.slice(0, end);
   const link = given.replace(BLANK_START, '');
   // (a place in this file is written #name, never with a space before it: ' #notes.cdxml' is a file)
   const kind = /^[ \u00a0]+#/.test(given.replace(INVISIBLE_START, '')) ? 'file' : linkKind(link);
@@ -149,7 +153,7 @@ export interface LinkMenuLine { label: string; run: () => void; title?: string }
 export function linkMenuLines(link: string, edit: () => void, remove: () => void): LinkMenuLine[] {
   return [
     { label: 'Edit Link…', run: edit },
-    { label: 'Open Link', run: () => void followLink(link), title: 'Or Ctrl+click the link' },
+    { label: 'Open Link', run: () => void followLink(link), title: macKeys('Or Ctrl+click the link') },
     { label: 'Copy Link', run: () => void navigator.clipboard?.writeText(link).catch(() => {}) },
     { label: 'Remove Link', run: remove },
   ];

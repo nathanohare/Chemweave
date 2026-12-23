@@ -402,10 +402,12 @@ export function keyBoard(o: KeyBoardOptions): HTMLElement {
 
     // the row the mouse moves onto is the one Enter takes; not one the list puts under a mouse at rest,
     // for which a browser sends the same events
-    let mouseAt: string | null = null;
+    // (nor one a hand resting on the mouse stirs it over: a move of a few pixels counts)
+    let mouseAt: { x: number; y: number } | null = null;
     listBox.addEventListener('mousemove', (e) => {
-      const at = `${e.screenX},${e.screenY}`, moved = mouseAt !== null && mouseAt !== at;
-      mouseAt = at;
+      const at = { x: e.screenX, y: e.screenY };
+      const moved = mouseAt !== null && Math.hypot(at.x - mouseAt.x, at.y - mouseAt.y) >= 4;
+      if (!mouseAt || moved) mouseAt = at;
       const row = moved && e.target instanceof Element ? e.target.closest('.kb-remap-item') : null;
       const idx = row ? [...listBox.querySelectorAll('.kb-remap-item')].indexOf(row) : -1;
       if (idx >= 0 && idx !== kbIdx) { kbIdx = idx; syncActiveRow(); }

@@ -253,15 +253,23 @@ export function parseLibrary(text: string | null | undefined): LibraryData {
   // the same item twice; one that differs is an item too, and gets an id of its own made from what it
   // holds, the same each time the file is read)
   const holds = (x: object): string => JSON.stringify({ ...x, added: 0, modified: 0, files: 0 });
-  const byId = <T extends { id: string }>(xs: (T | null)[]): T[] => {
+  // (and two of one Zotero item are that item twice, the newer kept: a sync puts right what differs)
+  const zoteroOf = (x: object): string => { const z = (x as { zotero?: unknown }).zotero as LibReference['zotero'] | undefined; return z && typeof z === 'object' ? `${z.library}\n${z.key}` : ''; };
+  const byId = <T extends { id: string; modified: number }>(xs: (T | null)[]): T[] => {
     const seen = new Map<string, T>();
-    for (const x of xs) if (x && !seen.has(x.id)) seen.set(x.id, x);
+    for (const x of xs) {
+      if (!x) continue;
+      const had = seen.get(x.id);
+      if (!had || (zoteroOf(x) && zoteroOf(x) === zoteroOf(had) && x.modified > had.modified)) seen.set(x.id, x);
+    }
     const out: T[] = [];
     for (const x of xs) {
       if (!x) continue;
       const first = seen.get(x.id)!;
       if (x === first) { out.push(x); continue; }
-      if (holds(x) === holds(first)) continue;
+      if (holds(x) === holds(first) || (zoteroOf(x) && zoteroOf(x) === zoteroOf(first))) continue;
+      // (one deleted since under the id it had stays deleted)
+      if (Object.hasOwn(deleted, x.id) && deleted[x.id] >= x.modified) continue;
       const own = { ...x, id: stableId(x.id.slice(0, 1) || 'x', holds(x)) };
       if (seen.has(own.id)) continue;
       seen.set(own.id, own);
@@ -271,7 +279,7 @@ export function parseLibrary(text: string | null | undefined): LibraryData {
   };
   const unread: UnreadItems = {};
   /** A list's items; what can't be read as one is set apart (unread), never dropped: the next save would take it out of the file. */
-  const items = <T extends { id: string }>(name: keyof UnreadItems, read: (x: unknown) => T | null): T[] => {
+  const items = <T extends { id: string; modified: number }>(name: keyof UnreadItems, read: (x: unknown) => T | null): T[] => {
     const list: unknown[] = Array.isArray(raw[name]) ? raw[name] : [];
     const got = list.map((x) => (x && typeof x === 'object' && !Array.isArray(x) ? read(x) : null));
     const left = list.filter((_, i) => !got[i]);
