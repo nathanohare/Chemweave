@@ -70,6 +70,8 @@ export function ratioPoints(text: string, cell = false): string {
     if (/[\w.,]/.test(text[at - 1] ?? '') && !/%,$|[A-Za-z],$/.test(text.slice(Math.max(0, at - 2), at))) return r;
     if (/^(?:\.?\d|,\d|\s?%)/.test(after)) return r;
     if (!cell && !LABEL_NEXT.test(after) && !LABEL_LAST.test(text.slice(Math.max(0, at - 16), at))) return r;
+    // (compounds' numbers, "Compounds 2,3: 10:1 dr", also where only the first colon is spaced so)
+    if (/^\d+,/.test(r) && (NUMBERED.test(text.slice(Math.max(0, at - 24), at)) || /^[\d,]+\s?:\s\d[\d,]*(?::[\d,]+)+$/.test(r))) return r;
     const parts = r.split(':').map((p) => parseFloat(p.replace(',', '.')));
     const rest = parts.slice(1).reduce((t, p) => t + p, 0);
     // (nor a ratio of three after another number and a comma, "94,90:5:5"; "10,5:1:1" is 10.5:1:1, as no ratio ends in its first part)
@@ -81,10 +83,27 @@ export function ratioPoints(text: string, cell = false): string {
   });
 }
 
+const TWO_RATIOS = /\d{1,3}(?:\.\d{1,3})?\s?:\s?\d{1,3},\d{1,3}(?:\.\d{1,3})?\s?:\s?\d{1,3}(?:\.\d{1,3})?(?![\d:])/g;
+
+/**
+ * Two ratios with only a comma between them and one label ("10:1,5:1 dr", "dr 10:1,5:1"), or "": two values, or one of
+ * three parts with a decimal comma, so what no box holds of them is for the person to see.
+ */
+export function unclearRatios(text: string): string {
+  for (const m of text.matchAll(TWO_RATIOS)) {
+    const end = m.index + m[0].length;
+    const before = LABEL_LAST.exec(text.slice(Math.max(0, m.index - 16), m.index)), after = LABEL_NEXT.exec(text.slice(end, end + 12));
+    if (!before !== !after) return `${before ? before[0].replace(/^[^A-Za-z]/, '') : ''}${m[0]}${after ? after[0] : ''}`;
+  }
+  return '';
+}
+
 /** The text with an er written with a slash, "97/3 er", as "97:3 er" (as many characters). `cell`: of a cell or value of its own, where two numbers of 100 together are one without a label. */
 export function slashErs(text: string, cell = false): string {
   if (!text.includes('/')) return text;
-  const own = text.replace(/(\d{1,3}(?:[.,]\d{1,3})?\s?)\/(\s?\d{1,3}(?:[.,]\d{1,3})?\s?)(?=(?:er|e\.\s?r\.?)(?![A-Za-z]))/gi, (m, a: string, b: string, at: number) => (/[\w./]/.test(text[at - 1] ?? '') ? m : `${a}:${b}`));
+  // (the label first, "er 97/3", "e.r. = 97/3")
+  const first = text.replace(/((?:^|[^A-Za-z])(?:er|e\.\s?r\.?)\s?[=:]?\s?[<>≥≤]?\s?\d{1,3}(?:[.,]\d{1,3})?\s?)\/(?=\s?\d{1,3}(?:[.,]\d{1,3})?(?!\.?\d|\s?\/|[A-Za-z]))/gi, '$1:');
+  const own = first.replace(/(\d{1,3}(?:[.,]\d{1,3})?\s?)\/(\s?\d{1,3}(?:[.,]\d{1,3})?\s?)(?=(?:er|e\.\s?r\.?)(?![A-Za-z]))/gi, (m, a: string, b: string, at: number) => (/[\w./]/.test(first[at - 1] ?? '') ? m : `${a}:${b}`));
   if (!cell || own !== text) return own;
   const m = /^(\s?[<>≥≤]?\s?(\d{1,3}(?:[.,]\d{1,3})?)\s?)\/(\s?(\d{1,3}(?:[.,]\d{1,3})?))(?=\s?$|\s?[(,;])/.exec(text);
   if (!m || Math.abs(parseFloat(m[2].replace(',', '.')) + parseFloat(m[4].replace(',', '.')) - 100) > 1) return text;
@@ -92,6 +111,7 @@ export function slashErs(text: string, cell = false): string {
 }
 /** Words a compound's or an entry's number follows: that number is a label, though a colon comes after it. */
 const LABELLED = /\b(?:compounds?|cmpds?|entry|entries|example|run|no\.?)\s*$/i;
+const NUMBERED = /\b(?:compounds?|cmpds?|entry|entries|examples?|runs?|nos?\.?|products|isomers)\s*$/i;
 const PRODUCT = /\b(?:products?|isomers?|for)\s*$/i;
 
 /**
@@ -103,6 +123,8 @@ export function drBeforeLabel(text: string, at: number, end: number, value: stri
   const before = text.slice(Math.max(0, at - 24), at);
   const parts = value.split(':');
   if (ratioAfterIsOwn(text, end)) return false;
+  // (one of two ratios with only a comma between them, or the end of one of three parts, "10:1,5:1 dr": unclearRatios)
+  if (/\d\s?:\s?\d{1,3},$/.test(before) && unclearRatios(text.slice(Math.max(0, at - 40), end))) return false;
   if (parts.length === 2) return true;
   if (/[\d.]$/.test(before)) return false;
   // (no label has a sign: "compound >20:1:1 dr")

@@ -23,7 +23,7 @@ import { finditer, fullmatch, isAlnum, isLower, isUpper, lstrip, match, matching
 import { charBefore } from '../regex-behind';
 import { oneSpace, trimEndChars, trimEndWhere } from '../text/space-runs';
 import { pushAll } from '../io/min-max';
-import { drBeforeLabel, drPattern, ratioAfterIsOwn, ratioNext, ratioPoints } from './dr';
+import { drBeforeLabel, drPattern, ratioAfterIsOwn, ratioNext, ratioPoints, unclearRatios } from './dr';
 import { goesOnAsSentence } from './caption-sentence';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -422,6 +422,8 @@ export function parseHrms(textIn: string): [Values, string, string] {
   const upTo = left.slice(0, 80).split(/m\s?\/|\bcalc|\bfound|\[\d?M|\b[A-Z][a-z]?\d/i)[0];
   const said = /\bneg(?:ative)?(?![a-z])/i.test(upTo) || /[,(]\s?[-‐‑−⁻]\s?(?:$|[),;\]])/.test(upTo);
   if (eiIonization(ei) && !negativeIonization(ei) && !/[+⁺]|\bpos/i.test(ei) && said) value.ionization = `${ei}, −`;
+  // (a true minus is one also when it stands apart, "HRMS (EI) − m/z"; and any after a slash or in square brackets, "EI/−", "EI [−]")
+  else if (eiIonization(ei) && !negativeIonization(ei) && !/[+⁺]|\bpos/i.test(ei) && /^\s?(?:−|\/\s?[-‐‑−–]|\[\s?[-‐‑−–⁻]\s?\])(?=\s?(?:$|[,;:([]|m\s?\/|calc|found|for\b|[A-Z][a-z]?\d))/i.test(left)) value.ionization = `${ei}, −`;
   else if (eiIonization(ei) && !negativeIonization(ei) && /^(?:[\s,(]{0,3}[-‐‑−–]\s?ve(?![a-z])|[-‐‑−⁻](?=\s?(?:$|[,;:([]|m\s?\/|calc|found)))/i.test(left)) value.ionization = `${ei}, −`;
   const a = search(ADDUCT, text);
   // (M• with no charge written is the ion the ionization says: negative EI gives the radical anion)
@@ -952,7 +954,7 @@ export function parseData(textIn: string, into: ImportedCompound): void {
     const sm = match(STATE, rest);
     const ym = match(YIELD_WORD, rest);
     if (sm) {
-      setState(values, sm.group('state')!, sm.group('inside') ?? '');
+      setState(into, sm.group('state')!, sm.group('inside') ?? '');
       // (an ee or er there that couldn't be read is shown, not lost: "(45 mg, 90%, er not determined)")
       const unread = values.ee ? (eeDiffer(sm.group('inside') ?? '') ? sm.group('inside') : undefined) : (sm.group('inside') ?? '').split(/[,;]/).find((t) => search(rx('\\b(?:ee|er)\\b|\\be\\.\\s?[re]\\.'), t));
       if (unread) into.unrecognised.push(strip(unread));
@@ -964,7 +966,7 @@ export function parseData(textIn: string, into: ImportedCompound): void {
         for (const [k, v] of Object.entries(got)) if (!(k in y)) y[k] = v;
         rest = '';
       }
-      selectivity(values, ym.group('inside')!);
+      selectivity(into, ym.group('inside')!);
       const unread = values.ee && eeDiffer(ym.group('inside')!) ? strip(ym.group('inside')!) : '';
       if (unread) into.unrecognised.push(unread);
     }
@@ -986,18 +988,21 @@ export function parseData(textIn: string, into: ImportedCompound): void {
   }
 }
 
-function setState(values: Values, state: string, inside: string): void {
+function setState(into: ImportedCompound, state: string, inside: string): void {
+  const values = into.values;
   if (!('physical_state' in values)) values.physical_state = { text: cleanState(state) };
   const got = insideValues(inside);
   if (Object.keys(got).length) {
     const y = (values.yield ??= {});
     for (const [k, v] of Object.entries(got)) if (!(k in y)) y[k] = v;
   }
-  selectivity(values, inside);
+  selectivity(into, inside);
 }
 
 /** The ee or er and the dr printed with a yield ("45 mg (90%, 97:3 er, 10:1 dr)"), where there is none yet; gives the ee. */
-function selectivity(values: Values, text: string): string {
+function selectivity(into: ImportedCompound, text: string): string {
+  const values = into.values, unclear = unclearRatios(text);
+  if (unclear) into.unrecognised.push(unclear);
   const ee = parseEe(text).value;
   if (ee && !('ee' in values)) values.ee = { value: ee };
   const dr = parseDr(text);
@@ -1022,7 +1027,7 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     }
     if (state && !('physical_state' in values)) values.physical_state = { text: cleanState(state) };
     // (the ee or er printed with it: "Yield: 45 mg (90%, 97:3 er)")
-    const ee = selectivity(values, piece);
+    const ee = selectivity(into, piece);
     if (more || (ee && eeDiffer(piece))) into.unrecognised.push(piece.endsWith('.') ? piece : piece + '.');   // (kept, to print by hand)
     return true;
   }
@@ -1133,7 +1138,10 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     // (what was read of it is kept; what no box holds is shown with the unrecognized text)
     if (kind === 'dr') { const { left } = readDr(piece); if (left) into.unrecognised.push(left); }
     if (kind === 'mp') { const { left } = readMp(piece); if (left) into.unrecognised.push(left); }
-    if (unread) into.unrecognised.push(piece);
+    // (the dr printed after it, "er 97:3, 10:1 dr")
+    const dr = kind === 'ee' ? parseDr(piece) : {};
+    if (dr.value && !('dr' in values)) values.dr = dr;
+    if (unread || (dr.value && dr.value !== values.dr.value)) into.unrecognised.push(piece);
     if (kind === 'rotation') {
       rotationText.set(value, piece);
       const { left } = readRotation(piece);
@@ -1245,7 +1253,7 @@ export function parseCompound(cid: string, name: string, paras: Para[]): Importe
     const m = search(STATE_IN_TEXT, plain);
     if (m) {
       const before = Object.keys(c.values).length;
-      setState(c.values, m.group('state')!, m.group('inside') ?? '');
+      setState(c, m.group('state')!, m.group('inside') ?? '');
       if (Object.keys(c.values).length !== before) c.warnings.push(WARN_TWICE);
     }
   }

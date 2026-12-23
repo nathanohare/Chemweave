@@ -102,6 +102,10 @@ describe('Import SI', () => {
     const later = ['HRMS EI-MS (−)', 'HRMS EI-TOF-MS (−)', 'HRMS EI-magnetic sector (−)', 'HRMS (EI) negative', 'HRMS (EI, 70 eV) negative', 'HRMS EI, 70 eV, −'];
     expect(later.filter((h) => adduct(`${h} m/z`) !== '[M]−•')).toEqual([]);
     expect(['HRMS EI-MS', 'HRMS EI-TOF-MS', 'HRMS EI-magnetic sector', 'HRMS (EI) positive'].filter((h) => adduct(`${h} m/z`) !== '[M]+•')).toEqual([]);
+    // (a true minus that stands apart, and any after a slash or in square brackets)
+    const apart = ['HRMS EI −', 'HREIMS −', 'HRMS (EI) −', 'HRMS (EI, 70 eV) −', 'HRMS EI/−', 'HRMS EI/-', 'HRMS EI [−]', 'HRMS EI [-]'];
+    expect(apart.flatMap((h) => [`${h} m/z`, h]).filter((h) => adduct(h) !== '[M]−•')).toEqual([]);
+    expect(['HRMS (EI) −70 eV,', 'HRMS EI/TOF', 'HRMS (EI+) −'].filter((h) => adduct(`${h} m/z`) !== '[M]+•')).toEqual([]);
     // (typed in the Ionization box)
     expect(['EI (70 eV, −)', 'EI -ve', '(EI)−', 'EI‑', 'electron impact, −'].map(defaultAdduct)).toEqual(Array(5).fill('[M]−•'));
     expect(['EI- TOF', 'EI- positive', 'EI, 70 eV', 'EI–TOF'].map(defaultAdduct)).toEqual(Array(4).fill('[M]+•'));
@@ -122,6 +126,25 @@ describe('Import SI', () => {
     expect(parseValues('3a, 97,5:2,5 er')).toMatchObject({ er: '97.5:2.5', ee_from_er: 95 });
     expect(rowFields({ Product: '3a', er: '97,5:2,5', dr: '9,5:1' })).toMatchObject({ er: '97.5:2.5', dr: '9.5:1' });
     expect(rowFields({ Product: '3a', 'ee / er': '94,97:3' })).toMatchObject({ ee: '94', er: '97:3' });
+  });
+
+  it('shows two ratios with only a comma between them and one label, and takes no part of them for the dr', () => {
+    for (const two of ['10:1,5:1 dr', '9:1,5:1 dr']) {
+      for (const text of [`Colorless oil (45 mg, 90%, ${two}).`, `Colorless oil (45 mg, 90%). ${two}.`, `Yield: 45 mg (90%). ${two}. Rf = 0.3 (hexanes).`]) {
+        const c = readData(text);
+        expect([text, c.values.dr]).toEqual([text, undefined]);
+        expect(c.unrecognised.join(' '), text).toContain(two);
+      }
+      expect(parseValues(`3a, ${two}`).dr).toBeUndefined();
+    }
+    expect(readData('Colorless oil (45 mg, 90%, dr 10:1,5:1).').unrecognised).toEqual(['dr 10:1,5:1']);
+    // (compounds' numbers before a ratio are no decimal)
+    for (const text of ['Compounds 2,3: 10:1 dr.', 'Compounds 2,3:1 dr was seen.']) expect(readData(`Colorless oil. ${text}`).unrecognised.join(' ')).toContain('2,3:');
+  });
+
+  it('keeps a dr printed after an er or ee that has its label first', () => {
+    for (const both of ['er 97:3, 10:1 dr', 'er = 97:3, 10:1 dr', 'er 97:3 10:1 dr', 'er 97:3 (HPLC), 10:1 dr']) for (const text of [`Colorless oil (45 mg, 90%). ${both}.`, `${both}.`]) expect([text, readData(text).values]).toMatchObject([text, { dr: { value: '10:1' }, ee: { value: '97:3 er' } }]);
+    expect(readData('95% ee, 10:1 dr.').values).toMatchObject({ dr: { value: '10:1' }, ee: { value: '95% ee' } });
   });
 
   it('gives each of two ratios side by side to its own label', () => {
@@ -203,6 +226,12 @@ describe('Manuscript Check, an er with a slash', () => {
     // (no source needed: ee = |major − minor| for parts that add up to 100, so 95/5 is 90% ee)
     expect([eeValue('95/5'), eeValue('97/3 er'), eeValue('97,5/2,5 er')].map((v) => v?.[1])).toEqual([90, 94, 95]);
     expect(eeValue('95% ee')?.[1]).toBe(95);
+    // (the label first)
+    for (const er of ['er 97/3', 'er: 97/3', 'e.r. 97/3', 'er = 97/3', 'er 97/3 (S)']) {
+      expect([er, eeValue(er)?.[1]]).toEqual([er, 94]);
+      expect(parseValues(`3a, ${er}`), er).toMatchObject({ er: '97:3', ee_from_er: 94 });
+      expect(rowFields({ Product: '3a', ee: er }), er).toEqual({ product_id: '3a', er: '97:3' });
+    }
     expect(rowFields({ Product: '3a', '% er': '95/5' })).toMatchObject({ er: '95:5' });
     expect(rowFields({ Product: '3a', 'ee (%)': '95/5' })).toEqual({ product_id: '3a', er: '95:5' });
     expect(parseValues('3a, 97/3 er')).toMatchObject({ er: '97:3', ee_from_er: 94 });
