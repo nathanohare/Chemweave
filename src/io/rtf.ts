@@ -183,10 +183,14 @@ const SYMBOLS: Record<string, string> = {
   emdash: '—', endash: '–', bullet: '•', lquote: '‘', rquote: '’', ldblquote: '“', rdblquote: '”', emspace: '\u2003', enspace: '\u2002', qmspace: '\u2005', '~': '\u00a0', '-': '', _: '‑', zwj: '\u200d', zwnj: '\u200c',
 };
 
-/** Is this only page numbers with commas between them: all with the same letters before them (12, 14-15; S3, S4), or all small Roman ones (a "C" before a 4 is an entry's word, not a page)? */
-const pagesOnly = (s: string): boolean => {
-  const parts = s.split(',').map((x) => x.trim()).filter(Boolean), own = /^[A-Za-z]{0,3}(?=\d)/.exec(parts[0] ?? '')?.[0];
-  return parts.length > 0 && parts.every((p) => (own === undefined ? /^[ivxlcdm]{1,10}(?:[-\u2013][ivxlcdm]{1,10})?$/.test(p) : p.startsWith(own) && /^\d{1,6}(?:[-\u2013][A-Za-z]{0,3}\d{1,6})?$/.test(p.slice(own.length))));
+/**
+ * The kind of page numbers a piece of an index's line has, with commas between them: the letters before each (none for 12, 14-15; "S" for S3, S4), or
+ * "roman" for small Roman ones; null for anything else (a "C" before a 4 is an entry's word, not a page, and so may a small c, d or m be).
+ */
+const pageKind = (piece: string): string | null => {
+  const parts = piece.split(',').map((x) => x.trim()).filter(Boolean), own = /^[A-Za-z]{0,3}(?=\d)/.exec(parts[0] ?? '')?.[0];
+  if (!parts.length) return null;
+  return parts.every((p) => (own === undefined ? /^[ivxl]{1,10}(?:[-\u2013][ivxl]{1,10})?$/.test(p) : p.startsWith(own) && /^\d{1,6}(?:[-\u2013][A-Za-z]{0,3}\d{1,6})?$/.test(p.slice(own.length)))) ? own ?? 'roman' : null;
 };
 
 /** Open an RTF file as a document. */
@@ -818,8 +822,6 @@ class RtfReader {
     const out = new Set<number>();
     if (!this.listFields.length) return out;
     const paras = splitParagraphs(doc.runs), inList = new Set<number>();
-    // (how many separators are looked at, in all the lines together: a damaged file can have any number)
-    let tries = 50000;
     for (const l of this.listFields) for (let p = l.from; p < l.to; p++) inList.add(p);
     const shown = fieldTexts(doc), none = () => '', known = new Map<string, ReadonlySet<string>>();
     const itemsOf = (o: ListLines['o']): string[] => {
@@ -839,8 +841,13 @@ class RtfReader {
         if (!sep) return listsAll([x], have);
         const last = x.lastIndexOf(sep), as = (i: number) => i > 0 && listsAll([`${x.slice(0, i)}, ${x.slice(i + sep.length)}`], have);
         if (as(last)) return true;
-        let first = last;
-        for (let i = last; i > 0 && tries > 0 && pagesOnly(x.slice(i + sep.length)); i = x.lastIndexOf(sep, i - 1)) { first = i; tries--; } // bounded: `tries` for the whole file
+        // (from the end, each piece between two separators read once)
+        let first = last, end = x.length, kind: string | null = null;
+        for (let i = last; i > 0; i = x.lastIndexOf(sep, i - 1)) { // bounded: each step goes back in the line
+          const k = pageKind(x.slice(i + sep.length, end));
+          if (k === null || (kind !== null && k !== kind)) break;
+          kind = k; first = end = i;
+        }
         return as(first) || listsAll([x], have);
       };
       if (paras.slice(from, to).every((rs) => listed(rt.plainText(rs)))) out.add(at);

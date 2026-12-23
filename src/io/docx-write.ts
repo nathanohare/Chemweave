@@ -1209,7 +1209,8 @@ class DocxWriter {
     if (!xmls.size) return this.paragraphXml(main, ps, runs, listNum, index, sectXml, bodyOnly, ...rest);
     const left = runs.filter((r) => !xmls.has(r)), chunks = [...xmls.values()].join('');
     // (in a line joined to the paragraph before it: after that paragraph, where joined() puts them)
-    if (bodyOnly) { this.afterJoined += chunks; return this.paragraphXml(main, ps, left, listNum, index, sectXml, bodyOnly, ...rest); }
+    // (its text first: a text box in it has lines of its own to join)
+    if (bodyOnly) { const line = await this.paragraphXml(main, ps, left, listNum, index, sectXml, bodyOnly, ...rest); this.afterJoined += chunks; return line; }
     if (left.some((r) => r.text)) {
       // (the parts before any of the paragraph's text, as after the line that stands for one is joined to the next paragraph: before it, on the page it begins)
       const from = runs.findIndex((r) => r.text && !xmls.has(r));

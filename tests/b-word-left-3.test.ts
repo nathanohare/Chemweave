@@ -9,6 +9,7 @@ import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
 import { readRtf, writeRtf } from '../src/io/rtf';
 import { readOdt, zipFiles } from '../src/io/odt';
+import { lookPatch } from '../src/document/find';
 import { newDocument, type DocObject, type DocText } from '../src/document/document';
 import { tableToText } from '../src/document/table-convert';
 import { parseToc, tocIsPart } from '../src/document/toc';
@@ -65,8 +66,15 @@ describe('an RTF index whose separator stands in its entries or page numbers too
     const { doc: d } = rtf(`{\\rtf1 \\pard Text{\\v{\\xe aspirin}}\\par{\\field{\\*\\fldinst INDEX \\\\e " "}{\\fldrslt \\pard aspirin ${Array.from({ length: 300 }, (_, i) => i + 1).join(', ')}\\par}}\\pard End\\par}`);
     expect(objs(d, 'index')).toHaveLength(1);
   });
+  it('is read quickly however long a line is', () => {
+    const line = (n: number) => `{\\rtf1 \\pard Text{\\v{\\xe aspirin}}\\par{\\field{\\*\\fldinst INDEX \\\\e " "}{\\fldrslt \\pard menthol ${Array.from({ length: n }, () => '1').join(', ')}\\par}}\\pard End\\par}`;
+    const start = performance.now();
+    expect(objs(rtf(line(30000)).doc, 'index')).toEqual([]);
+    // (read again from the start at each separator, it took minutes)
+    expect(performance.now() - start).toBeLessThan(10000);
+  });
   it('and a line whose entry goes on after a word the text has is kept as text', () => {
-    for (const line of ['vitamin C, 4', 'vitamin c, 4', 'vitamin B12, 4']) {
+    for (const line of ['vitamin C, 4', 'vitamin c, 4', 'vitamin c, v', 'vitamin d, iv', 'vitamin B12, 4']) {
       const { doc: d } = rtf(`{\\rtf1 \\pard Text{\\v{\\xe vitamin}}\\par{\\field{\\*\\fldinst INDEX \\\\e " "}{\\fldrslt \\pard ${line}\\par}}\\pard End\\par}`);
       expect(objs(d, 'index'), line).toEqual([]);
       expect(rt.plainText(d.runs)).toContain(line);
@@ -207,6 +215,9 @@ describe('a double underline taken off', () => {
     const runs = [{ text: 'ab', underline: true, ukind: 'double', ucolor: 'FF0000', strike: true, dstrike: true }];
     expect(rt.toggleStyle(rt.toggleStyle(runs, 0, 2, 'underline'), 0, 2, 'underline')).toEqual([{ text: 'ab', underline: true, strike: true, dstrike: true }]);
     expect(rt.toggleStyle(rt.toggleStyle(runs, 0, 2, 'strike'), 0, 2, 'strike')).toEqual([{ text: 'ab', underline: true, ukind: 'double', ucolor: 'FF0000', strike: true }]);
+  });
+  it('and Find and Replace takes the kind and color off with it', () => {
+    expect(Object.keys(lookPatch({ plain: true } as Parameters<typeof lookPatch>[0])!)).toEqual(expect.arrayContaining(['underline', 'ukind', 'ucolor']));
   });
   it('is kept while the cell\'s other settings change', () => {
     const s = new Workbook().sheets[0], cell = { r1: 0, c1: 0, r2: 0, c2: 0 };
