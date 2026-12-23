@@ -3,8 +3,8 @@
 // differences (which moving-average and smoothing reports use for their standard errors) and
 // percent rank.
 
-import { Arg, FnDef, numArg, numbers, omitted, meanOf, pairs, scalar } from './args';
-import { fCdf, fPdf, fTail, fInvTail } from './stats';
+import { Arg, FnDef, asBlock, numArg, numbers, omitted, meanOf, pairs, scalar } from './args';
+import { chiCdf, chiInv, chiPdf, chiTail, fCdf, fPdf, fTail, fInvTail } from './stats';
 import { kurtOf, modeOf, skewOf } from './analysis-tools';
 import { CellError, ERR, Value, isError, toBool } from './values';
 
@@ -45,6 +45,42 @@ const F_INV_RT: FnDef = {
     if (isError(d)) return d;
     if (n[0] <= 0 || n[0] > 1) return ERR.num('Probability must be greater than 0 and at most 1');
     return n[0] === 1 ? 0 : fInvTail(n[0], d[0], d[1]);
+  },
+};
+
+/** Degrees of freedom of a chi-square, as Excel takes them (CHISQ.DIST: a whole number from 1 to 10^10). */
+const chiDf = (x: number): number | CellError => (Math.trunc(x) < 1 || x > 1e10 ? ERR.num('Degrees of freedom must be from 1 to 10^10') : Math.trunc(x));
+
+/** A chi-square function of a number and degrees of freedom. */
+const chiFn = (work: (x: number, df: number) => number | CellError): FnDef => ({
+  min: 2, max: 2,
+  fn: (args) => {
+    const n = nums(args, 0, 1);
+    if (isError(n)) return n;
+    const df = chiDf(n[1]);
+    return isError(df) ? df : work(n[0], df);
+  },
+});
+
+const CHISQ_DIST_RT = chiFn((x, df) => (x < 0 ? ERR.num('x must be 0 or more') : chiTail(x, df)));
+const CHISQ_INV_RT = chiFn((p, df) => (p <= 0 || p > 1 ? ERR.num('Probability must be greater than 0 and at most 1') : p === 1 ? 0 : chiInv(p, df, true)));
+
+/** CHISQ.TEST: the chance of counts at least as far from the expected ones, if the rows and columns are independent. */
+const CHISQ_TEST: FnDef = {
+  min: 2, max: 2,
+  fn: (args) => {
+    const p = pairs(args[0], args[1]);
+    if (isError(p)) return p;
+    const { h, w } = asBlock(args[0]);
+    if (h * w < 2) return ERR.na('The ranges need more than one cell');
+    if (!p.xs.length) return ERR.div0('No numbers');
+    let sum = 0;
+    for (let i = 0; i < p.xs.length; i++) {
+      if (p.ys[i] === 0) return ERR.div0('An expected value is 0');
+      if (p.ys[i] < 0) return ERR.num('An expected value is below 0');
+      sum += p.ns[i] * ((p.xs[i] - p.ys[i]) ** 2 / p.ys[i]);
+    }
+    return chiTail(sum, h > 1 && w > 1 ? (h - 1) * (w - 1) : h * w - 1);
   },
 };
 
@@ -164,6 +200,27 @@ export const ANALYSIS_FUNCTIONS: Record<string, FnDef> = {
   },
   'F.INV.RT': F_INV_RT,
   FINV: F_INV_RT,
+  'CHISQ.DIST': {
+    min: 3, max: 3,
+    fn: (args) => {
+      const n = nums(args, 0, 1);
+      if (isError(n)) return n;
+      const df = chiDf(n[1]);
+      if (isError(df)) return df;
+      const cum = toBool(scalar(args[2]));
+      if (isError(cum)) return cum;
+      if (n[0] < 0) return ERR.num('x must be 0 or more');
+      const y = cum ? chiCdf(n[0], df) : chiPdf(n[0], df);
+      return Number.isFinite(y) ? y : ERR.num('The density has no limit at 0');
+    },
+  },
+  'CHISQ.DIST.RT': CHISQ_DIST_RT,
+  CHIDIST: CHISQ_DIST_RT,
+  'CHISQ.INV': chiFn((p, df) => (p < 0 || p >= 1 ? ERR.num('Probability must be at least 0 and less than 1') : p === 0 ? 0 : p > 0.5 ? chiInv(1 - p, df, true) : chiInv(p, df))),
+  'CHISQ.INV.RT': CHISQ_INV_RT,
+  CHIINV: CHISQ_INV_RT,
+  'CHISQ.TEST': CHISQ_TEST,
+  CHITEST: CHISQ_TEST,
   'F.TEST': F_TEST,
   FTEST: F_TEST,
   SKEW: ofNumbers(skewOf),

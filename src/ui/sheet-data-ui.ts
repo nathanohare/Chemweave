@@ -313,11 +313,11 @@ export class SheetData {
   }
 
   /** Find Next: the next match after the active cell (on to the next sheet when looking in the workbook). */
-  findNext(status?: HTMLElement): void {
+  findNext(status?: HTMLElement, before = ''): void {
     const v = this.view;
     if (!this.lastFind.text) { this.findReplace(false); return; }
     const hits = this.matches();
-    const say = (t: string) => { if (status) status.textContent = t; else this.host.flash(t); };
+    const say = (t: string) => { if (status) status.textContent = before + t; else this.host.flash(before + t); };
     if (!hits.length) { say(`Nothing found for "${this.lastFind.text}".`); return; }
     const s = v.sheet!, { r, c } = v.sel.active;
     const after = (h: { r: number; c: number }) => (this.lastFind.byColumns ? h.c > c || (h.c === c && h.r > r) : h.r > r || (h.r === r && h.c > c));
@@ -368,14 +368,13 @@ export class SheetData {
   /** Replace: the active cell, if it matches, then on to the next match. */
   private replaceOne(status: HTMLElement): boolean {
     const v = this.view;
-    const s = v.sheet!, { r, c } = v.sel.active;
+    const { r, c } = v.sel.active;
     const o = this.lastFind;
     if (!o.text) return false;
     let done = false;
     this.host.edit('Replace', (sh) => { done = replaceCell(sh, r, c, o, o.replace); });
     if (!done) { this.findNext(status); return false; }
-    status.textContent = `Replaced in ${cellName(r, c)}${s !== v.sheet ? ` on ${s.name}` : ''}.`;
-    this.findNext(status);
+    this.findNext(status, `Replaced in ${cellName(r, c)}. `);
     return true;
   }
 

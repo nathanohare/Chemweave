@@ -3147,9 +3147,9 @@ export class SheetView {
       if (dc < 0) c = m.c1;
     }
     do { r += dr; c += dc; } while ((dr && rowShut(s, r)) || (dc && colShut(s, c)));
-    // nothing but hidden rows (columns) above (to the left): stay, rather than land on a hidden one
-    if (r < 0 || c < 0) return { r: from.r, c: from.c };
-    return { r: clampR(r), c: clampC(c) };
+    // nothing but hidden rows (columns) that way, or the sheet's edge: stay, rather than land on a hidden one
+    if (r < 0 || c < 0 || r >= MAX_ROWS || c >= MAX_COLS) return { r: from.r, c: from.c };
+    return { r, c };
   }
 
   /**
@@ -4377,8 +4377,9 @@ export class SheetView {
       this.select(a, at, { r: a.r1, c: a.c1 }, false, areas.filter((_, j) => j !== i));
     } else if (i === 0 || h.where === 'corner') { /* (on the block worked in: as it is) */ }
     else if (h.where === 'cell') this.selectCell(h.r, h.c);
-    else if (h.where === 'col') this.select({ r1: 0, c1: h.c, r2: MAX_ROWS - 1, c2: h.c }, { r: 0, c: h.c });
-    else this.select({ r1: h.r, c1: 0, r2: h.r, c2: MAX_COLS - 1 }, { r: h.r, c: 0 });
+    // (as a click on the header does: the window stays where it is)
+    else if (h.where === 'col') this.select({ r1: 0, c1: h.c, r2: MAX_ROWS - 1, c2: h.c }, { r: this.firstVisibleRow(), c: h.c }, { r: 0, c: h.c }, false);
+    else this.select({ r1: h.r, c1: 0, r2: h.r, c2: MAX_COLS - 1 }, { r: h.r, c: this.firstVisibleCol() }, { r: h.r, c: 0 }, false);
     this.host.contextMenu(e.clientX, e.clientY, h.where === 'col' ? 'col' : h.where === 'row' ? 'row' : 'cell');
   }
 

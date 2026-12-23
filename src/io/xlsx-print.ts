@@ -316,7 +316,7 @@ export function cellFinder(colPx: (c: number) => number, rowPx: (r: number) => n
     return {
       start(i: number) { while (from.length <= Math.min(i, most)) from.push(from[from.length - 1] + size(from.length - 1)); return from[Math.min(i, most)]; }, // bounded: by the sheet's cells
       find(at: number) {
-        while (from.length < most && from[from.length - 1] <= at) from.push(from[from.length - 1] + size(from.length - 1)); // bounded: by the sheet's cells
+        while (from.length <= most && from[from.length - 1] <= at) from.push(from[from.length - 1] + size(from.length - 1)); // bounded: by the sheet's cells
         const i = lastStart(from, Math.max(0, at));
         return { i, off: hundredth(Math.max(0, at - from[i])) };
       },

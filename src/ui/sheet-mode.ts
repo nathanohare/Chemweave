@@ -3212,14 +3212,15 @@ export class SheetMode {
   /**
    * Copy as SMILES: the structures in the selection, one per line. `leftOut` is told, when some were
    * copied and others refused (an atom with too many bonds), how many were left out and why, for the
-   * message saying what was copied. (`waited`: asked again after the chemistry's answers came, when
-   * typing begun meanwhile goes on.)
+   * message saying what was copied. (`again`: the cells asked for, once the chemistry's answers came:
+   * the same ones, whatever is selected by then, and typing begun meanwhile goes on.)
    */
-  async copySmiles(leftOut?: (note: string) => void, waited = false): Promise<string | null> {
+  async copySmiles(leftOut?: (note: string) => void, again?: { s: Sheet; keys: number[] }): Promise<string | null> {
     const v = this.view;
-    const s = v.sheet;
-    if (!s || (!waited && !this.finishTyping())) return null;
-    if (!v.areas().some((a) => s.clip(a))) return null;
+    const s = again?.s ?? v.sheet;
+    if (!s || (!again && !this.finishTyping())) return null;
+    if (!again && !v.areas().some((a) => s.clip(a))) return null;
+    const keys = again?.keys ?? [...this.keysSelected(s, (a) => s.clip(a))];
     const out: string[] = [];
     let busy = false;
     let failure: ChemistryEngineError | undefined;
@@ -3230,7 +3231,7 @@ export class SheetMode {
     let allHidden = false;
     /** Each reason a structure was refused, once. */
     const why = new Set<string>();
-    for (const k of this.keysSelected(s, (a) => s.clip(a))) {
+    for (const k of keys) {
       if (s.hiddenRows.has(rowOf(k)) || s.hiddenCols.has(colOf(k))) continue;
       const whole = s.cells.get(k)?.structure;
       if (!whole) continue;
@@ -3248,7 +3249,7 @@ export class SheetMode {
     }
     if (busy) {
       await this.chem.settled();
-      return this.copySmiles(leftOut, true);
+      return this.copySmiles(leftOut, { s, keys });
     }
     // (a failed engine could not read the structures: say so, rather than copy some of them)
     if (failure) { this.host.flash(`${failure.detail} No SMILES were copied.`, 10000); return null; }
