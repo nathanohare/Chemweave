@@ -16,3 +16,4 @@ Fixed: Check NMR Data and SI Project: literature values after a list of labels w
 Fixed: Check NMR Data and SI Project: a label numbered over 30 with its shift in brackets, such as C-33 (170.5), is not read as a shift.
 Fixed: Check NMR Data and SI Project: several atoms with one shift in brackets, such as H-2/H-6 (7.26, 2H, d) or H-3,5 (6.85, 2H, d), are read.
 Fixed: SI Project: labels with their shift in brackets after "δ:" or "δ =", and those of groups, such as CH3-7 (21.0) or Me-6 (1.25, 3H, d), are read.
+Fixed: Check NMR Data and SI Project: labels with commas whose shifts are whole numbers and decimals together, such as C1, 14, C2, 21, C3, 28.5, are not read as shifts, nor is the label of a group with decimal commas, such as CH3-7 (2,31, 3H, s).

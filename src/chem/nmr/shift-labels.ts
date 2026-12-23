@@ -16,7 +16,7 @@ export function outsideBrackets(): (text: string, at: number) => boolean {
 /** A carbon's label with a dash between it and its shift, at the start, "C1 – 171.36": [1] the space before it, [2] its number, [3] the shift, whole or not. */
 const DASHED_FIRST = /^(\s*)C(?:-|\s{1,2})?(\d{1,2})[a-z'′″]{0,2}\s{1,3}[–—-]\s{1,3}(?=(\d{1,3}(?:\.\d{1,6})?)(?![\d.])(?!\s{0,3}[:=]))/;
 /** A later carbon's label in the same list, "…, C2 – 60.5", "…; C2: 60": [1] its number. */
-const LATER_LABEL = /[,;]\s{0,3}C-?(\d{1,2})[a-z'′″]{0,2}\s{0,3}(?:[:=,]|[–—-]\s)/;
+const LATER_LABEL = /[,;]\s{0,3}C(?:-|\s{1,2})?(\d{1,2})[a-z'′″]{0,2}\s{0,3}(?:[:=,]|[–—-]\s)/;
 /** The heading "δC" with a space before the first whole-number shifts and a label after them, "δC 170, C2: 128.4", "δC 14, 22, C3: 31": [1] the
  *  numbers, [2] the label's, if a carbon's stands after them. */
 const SPACED_HEADING = /^C(?=(\s{1,3}\d{1,3}(?:\s{0,3}[,;]\s{0,3}\d{1,3}(?![\d.])){0,8})\s{0,3}[,;](?:\s{0,3}C-?(\d{1,2}))?)/;
@@ -47,7 +47,7 @@ function isRange(list: string, w: string, spaced: boolean, n: number, shift: str
  *  reader reads as the shift, and with the first alone of several labels for one shift, "H-2/H-6 (7.26, 2H, d)"; not a whole-number shift with its couplings, "δ C 63 (21.5, 3.0 Hz)". */
 export function withJoinedLabels(text: string): string {
   const outside = outsideBrackets(), inGroup = outsideBrackets();
-  return text.replace(/(^\s*|[,;:=)\]]\s{0,3}|δ[CH]?\s{0,3}|ppm\s{1,3})([CH])\s{1,3}(?=(\d{1,2})[a-z'′″]{0,2}\s{0,3}\(\s{0,3}[−-]?\d{1,3}[.,]\d{1,3}\s{0,3}(?:ppm\s{0,3})?[,)‒–—−-])(?!\d{1,2}[a-z'′″]{0,2}\s{0,3}\([^()J]{0,40}Hz)/g, (w: string, pre: string, x: string, n: string, at: number, all: string) => (outside(all, at + pre.length) && !(pre === 'δ' && Number(n) > 30) ? pre + x : w))
+  return text.replace(/(^\s*|[,;:=)\]]\s{0,3}|δ[CH]?\s{0,3}|ppm\s{1,3})([CH])\s{1,3}(?=(\d{1,2})[a-z'′″]{0,2}\s{0,3}\(\s{0,3}[−-]?\d{1,3}[.,]\d{1,3}\s{0,3}(?:ppm\s{0,3})?[,)‒–—−-])(?!\d{1,2}[a-z'′″]{0,2}\s{0,3}\([^()J]{0,40}Hz)/g, (w: string, pre: string, x: string, n: string, at: number, all: string) => (outside(all, at + pre.length) && !(pre.trim() === 'δ' && Number(n) > 30) ? pre + x : w))
     .replace(/(^\s*|[,;:=)\]]\s{0,3}|δ[CH]?\s{0,3})([CH]-?\d{1,2}[a-z'′″]{0,2})(?:\s?(?:[/&]\s?|and\s|,\s?(?=[CH])|,(?=\d)|[–—-](?=[CH\d]))[CH]?-?\d{1,2}[a-z'′″]{0,2}){1,4}(?=\s{0,3}\(\s{0,3}[−-]?\d{1,3}[.,]\d{1,3}\s{0,3}(?:ppm\s{0,3})?[,)‒–—−-])(?!\d{1,2}[a-z'′″]{0,2}\s{0,3}\([^()J]{0,40}Hz)/g, (w: string, pre: string, first: string, at: number, all: string) => (inGroup(all, at + pre.length) ? pre + first : w));
 }
 
@@ -59,7 +59,7 @@ export function withoutShiftLabels(data: string, afterDelta: boolean): string {
   const drop = (w: string, pre: string, at: number, all: string): string => (outside(all, at) ? pre : w);
   if (afterDelta) {
     // (a colon or "=" after the δ, "δ: C1 (170.5)", "δ (ppm) = C1: 170.5")
-    data = data.replace(/^\s{0,3}(?:[/,]?\s{0,3}\(?ppm\)?\s{0,3})?[:=]\s{0,3}(?=[CH][a-zH\s-]{0,2}\d)/, ' ');
+    data = data.replace(/^\s{0,3}(?:[CH]\s{0,2}(?=[:=]))?(?:[/,]?\s{0,3}\(?ppm\)?\s{0,3})?[:=]\s{0,3}(?=[CH][a-zH\s-]{0,2}\d)/, ' ');
     // (the heading's letter with a label after it, "δC C-1 (170.5)", "δH H 2: 7.26")
     data = data.replace(/^\s*([HC])\s{1,3}(?=\1[a-z]?[-\s]{0,2}\d{1,2}[a-z'′″]{0,2}\s{0,3}[(:=,–—-])/, ' ');
     data = data.replace(SPACED_HEADING, (w: string, numbers: string, label?: string) => (shiftsBefore(numbers, label) ? '' : w));

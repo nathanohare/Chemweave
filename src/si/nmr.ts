@@ -519,7 +519,7 @@ function unlabelled(data: string, afterDelta: boolean, element = ''): string {
     // (what follows the shift in its brackets stays as its details, "C2 (128.4 ppm, CH)", "H-2 (7.26, 2H, d)", "C2 (128.4, 2C)", and so
     // does the other end of a multiplet's range, "H-2 (7.26–7.20, 2H, m)"; and an atom of the list's own nucleus, "Si1
     // (−5.2)" of 29Si, gives its shift too)
-    .replace(/(^\s*|[,;]\s*)(C(?:H[23]?)|NH2?|OH|[A-Z][a-z]?)-?\d+[a-z'′″]*\s*\(\s*([−-]?\d+(?:\.\d{1,3})?(?:\s?[‒–—−-]\s?[−-]?\d+\.\d{1,3})?)\s*(?:ppm\s*)?(?:\)|(,\s*(?:\d{1,2}\s?(?:[x×]\s?)?(?!Hz)[A-Z]|[^()\s\d])(?:[^()]|\([^()]{0,40}\)){0,120})\))/g, (w, pre: string, label: string, v: string, more: string | undefined, at: number, all: string) => (!outside(all, at) ? w : /^(?:[CH][a-z]?|CH[23]?|Ar|Ph)$/.test(label) || label === element || (more && /\d\s?H(?![A-Za-z])/.test(more)) ? pre + v + (more ? ` (${more.slice(1).trim()})` : '') : pre))
+    .replace(/(^\s*|[,;]\s*)(C(?:H[23]?)|NH2?|OH|[A-Z][a-z]?)-?\d+[a-z'′″]*\s*\(\s*([−-]?\d+(?:\.\d{1,3})?(?:\s?[‒–—−-]\s?[−-]?\d+\.\d{1,3})?)\s*(?:ppm\s*)?(?:\)|(,\s*(?:\d{1,2}(?:\.\d{1,2})?\s?(?:[x×]\s?)?(?!Hz)[A-Z]|[^()\s\d])(?:[^()]|\([^()]{0,40}\)){0,120})\))/g, (w, pre: string, label: string, v: string, more: string | undefined, at: number, all: string) => (!outside(all, at) ? w : /^(?:[CH][a-z]?|CH[23]?|Ar|Ph)$/.test(label) || label === element || (more && /\d\s?H(?![A-Za-z])/.test(more)) ? pre + v + (more ? ` (${more.slice(1).trim()})` : '') : pre))
     .replace(/(^\s*|[,;]\s*)[A-Z][a-z]?-\d+[a-z']*(?=\s+[−-]?\d)/g, (w, pre: string, at: number, all: string) => (outside(all, at) ? pre : w))
     .replace(/(\d)\s*ppm\s*(?=\()/g, '$1 ');
 }

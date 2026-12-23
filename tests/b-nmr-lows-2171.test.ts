@@ -158,6 +158,25 @@ describe('Typed NMR reports ▸ literature values after labeled shifts', () => {
   });
 });
 
+describe('Typed NMR reports ▸ labels of groups, half counts and lists of whole numbers', () => {
+  it('a group\'s label with its shift in brackets in decimal commas', () => {
+    both(`${H}δ H-2 (7,26, 2H, d), CH3-7 (2,31, 3H, s)`, [7.26, 2.31]);
+    both(`${C}δ CH2-3 (28,5), CH3-7 (21,0)`, [28.5, 21]);
+  });
+  it('a count with a decimal', () => {
+    both(`${H}δ H-2 (7.26, 1.0H, d), H-3 (6.85, 0.5H, s)`, [7.26, 6.85]);
+  });
+  it('comma labels with whole-number and decimal shifts together', () => {
+    both(`${C}δ C1, 14, C2, 21, C3, 28.5, C4, 35.2`, [14, 21, 28.5, 35.2]);
+    both(`${C}δ C1, 14.5, C2, 21.2, C3, 18, C4, 25`, [14.5, 21.2, 18, 25]);
+  });
+  it('a whole-number shift with its coupling, spaced later labels and a heading\'s letter before the colon', () => {
+    both(`${C}δ C 63 (21.5, J = 3.0 Hz), 128.4`, [63, 128.4]);
+    both(`${C}δC 31 – 170.5, C 32 – 128.4`, [170.5, 128.4]);
+    both(`${C}δC: C1 (170.5), C2 (128.4)`, [170.5, 128.4]);
+  });
+});
+
 describe('Typed NMR reports ▸ long texts', () => {
   it('of repeated labels are read in one pass', () => {
     for (const part of ['C 1 (', 'C-1/C-2,', 'C-1 (170,5, ', 'δ C C1: ', '8.0 Hz, ', 'J = 8.0 Hz, 2.0 Hz; ', 'lit. δ 7.30 (C1 (', '1,2-Dichloroethane-d4 ', 'C1, 14, ']) {
