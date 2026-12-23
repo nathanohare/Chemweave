@@ -133,8 +133,8 @@ Start a sequence from a highlight a key set (as above), not from the mouse resti
 | Tab, Shift+Tab | Select the next or previous structure |
 | Delete or Backspace | Delete the selection |
 | Esc | Clear the selection |
-| Arrow keys | Nudge the selection 1 pt |
-| Shift+arrow keys | Nudge the selection 10 pt |
+| Arrow keys | Nudge the selection 1 pt (or the distance set in **Edit ▸ Settings ▸ Canvas Page and Navigation**) |
+| Shift+arrow keys | Nudge the selection 10 pt (set in the same place) |
 | Alt+← / Alt+→ | Rotate 1° counterclockwise / clockwise |
 | Alt+↑ / Alt+↓ | Rotate 15° counterclockwise / clockwise |
 | Ctrl+R | Rotate by an angle… |
@@ -325,6 +325,7 @@ Boxes, ovals, frames and pictures have square handles on their corners and sides
 
 - The **mouse wheel** scrolls up and down; **Shift+wheel** scrolls sideways. Scrolling stops a little way past the edge of the drawing.
 - **Ctrl+wheel** zooms.
+- To zoom with the wheel alone and scroll with Ctrl+wheel, set **Mouse wheel** to **Zooms** in **Edit ▸ Settings ▸ Canvas Page and Navigation**. Slides keep the scrolling wheel, and a pinch on a trackpad zooms either way.
 - **Middle-drag** or **right-drag** pans the drawing.
 
 ## Pen and touch (tablets)
