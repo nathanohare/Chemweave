@@ -1800,11 +1800,13 @@ async function cut(): Promise<void> {
   const now = editor.sel, picked = { atoms: new Set(now.atoms), bonds: new Set(now.bonds), captions: new Set(now.captions), arrows: new Set(now.arrows), shapes: new Set(now.shapes) };
   // (species Lock Structures holds stay, so nothing is copied as cut)
   if (editor.speciesHeld()) { editor.onSmartLocked(); return; }
-  const { took: s, smart } = editor.cutTargets();
+  const { took: s, smart, hydrogens } = editor.cutTargets();
   // (Smart Scheme species none of which can go: Delete says why)
   if (smart && !s.atoms.size && !s.captions.size && !s.shapes.size && !s.arrows.size) { editor.deleteSelection(); return; }
   // (and what Shift+clicks said about it: a bond taken out stays when its atoms are deleted; #1133)
   const notes = editor.selectionNotes();
+  // (a hydrogen that goes with its stereocentre goes even with its bond Shift+clicked out: it was copied)
+  for (const h of hydrogens ?? []) notes?.own.add(h);
   // (a bond Shift+clicked out, which the delete leaves, is left off the clipboard too)
   const out = editor.leftOutOf(s);
   const took: Selection = { atoms: new Set(s.atoms), bonds: new Set(s.bonds), captions: new Set(s.captions), arrows: new Set(s.arrows), shapes: new Set(s.shapes), ...(out.size ? { leftOut: out } : {}) };
@@ -6955,7 +6957,7 @@ const ws: Workspace = new Workspace(doc, {
     void keeper.copyNow().catch(() => {});
     for (const t of tabs) if (t.si) void copySiWeb(t);
   },
-  replaced: (name) => askChoice('File Replaced', `${name} is open in a tab, and was just replaced by what you saved. What the tab holds is in no file now: save it under another name, or discard it.`, [
+  replaced: (name) => askChoice('File Replaced', `${name} is open in a tab, and the Save window has just cleared or replaced it. What the tab holds is in no file now: save it under another name, or discard it.`, [
     { value: 'discard' as const, label: 'Discard', careful: true }, { value: 'save' as const, label: 'Save As…', primary: true },
   ], '', 'The browser replaces a file as soon as it is chosen in its Save window. Discard closes the tab without saving it.'),
   excelLimit: async (name) => (await askChoice('Shorten Long Text?', `Some text in this sheet is longer than an Excel cell can hold, so saving ${name} shortens it.`, [

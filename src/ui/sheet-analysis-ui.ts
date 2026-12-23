@@ -11,7 +11,7 @@ import type { Sheet, Workbook, CellStyle } from '../sheet/workbook';
 import { mergeStyle, valueInput } from '../sheet/workbook';
 import { calculatedIn, cellHoldsContent } from '../sheet/cell-holds';
 import type { DefinedName } from '../sheet/names';
-import { Range, fitsOnSheet, keyOf, rowOf, colOf, cellName, quoteSheet, rangeName, rangesOverlap, sheetNameProblem } from '../sheet/refs';
+import { Range, fitsOnSheet, inRange, keyOf, rowOf, colOf, cellName, quoteSheet, rangeName, rangesOverlap, sheetNameProblem } from '../sheet/refs';
 import { readRef, refText, newChartId, type Chart } from '../sheet/chart';
 import { isError, type Value, maxOf } from '../sheet/values';
 import { formatValue } from '../sheet/numfmt';
@@ -20,7 +20,7 @@ import {
   tTest, fTest, zTest, matrix, movingAverage, expSmoothing, rankPercentile, sample, randomNumbers, seededRandom, fourier,
 } from '../sheet/analysis-tools';
 import { inTheWay, inTheWayText } from '../sheet/placement';
-import { goalSeek, dataTableRef, newDataTableId } from '../sheet/what-if';
+import { goalSeek, dataTableOn, newDataTableId } from '../sheet/what-if';
 import { type SolverModel, type SolverRel, type SolverEngine, defaultModel, modelNames, modelFromNames, isSolverName } from '../sheet/solver';
 import { runSolver, keepAnswer, answerReport, constraintText } from '../sheet/solver-sheet';
 
@@ -578,19 +578,23 @@ export class SheetAnalysis {
       };
       const no = blocked();
       if (no) return no;
-      const busy = calculatedIn(target.sheet, R) || target.sheet.keysIn(R).some((k) => cellHoldsContent(target.sheet.cells.get(k)));
-      if (busy) {
-        return ask('Overwrite?', [], { ok: 'Overwrite', note: `Output range ${rangeName(R)} will overwrite existing data. Click Overwrite to replace it.` })
-          .then((ok) => {
-            if (!ok) return 'Choose another output range.';
-            const now = blocked();
-            if (!now) go();
-            return now;
-          });
-      }
+      return this.overwrite(target.sheet, R, 'Output range', blocked, go);
     }
     go();
     return null;
+  }
+
+  /** Write results on `R` (`go`), asking first when its cells hold something. `blocked` says what stops them, looked at again after the question. */
+  private overwrite(s: Sheet, R: Range, what: string, blocked: () => string | null, go: () => void): Promise<string | null> | null {
+    const busy = calculatedIn(s, R) || s.keysIn(R).some((k) => cellHoldsContent(s.cells.get(k)));
+    if (!busy) { go(); return null; }
+    return ask('Overwrite?', [], { ok: 'Overwrite', note: `${what} ${rangeName(R)} will overwrite existing data. Click Overwrite to replace it.` })
+      .then((ok) => {
+        if (!ok) return 'Choose another output range.';
+        const now = blocked();
+        if (!now) go();
+        return now;
+      });
   }
 
   private place(r: ToolOutput, target: Target, label: string, chart?: 'histogram' | { kind: 'line'; actual: { sheet: Sheet; range: Range } }): void {
@@ -608,13 +612,17 @@ export class SheetAnalysis {
         sheet = wb.addSheet(target.newSheet, wb.active + 1);
         at = { row: 0, col: 0 };
       } else ({ sheet, at } = target);
-      r.cells.forEach((row, i) => row.forEach((val, j) => {
+      const wide = maxOf(r.cells.map((row) => row.length), 1);
+      r.cells.forEach((row, i) => { for (let j = 0; j < wide; j++) {
+        // (a shorter row's cells past its end are blank in the report too)
+        const val = row[j] ?? null;
         const style = looks.get(keyOf(i, j));
         const input = val === null ? undefined : typeof val === 'object' && 'f' in val ? val.f : valueInput(val as Value);
         const had = sheet.cell(at.row + i, at.col + j);
-        if (input === undefined && !style && !had?.input) return;
+        // (a cell the report leaves blank loses what it held, a structure, link, compound or array too)
+        if (input === undefined && !style && !cellHoldsContent(had)) continue;
         sheet.setCell(at.row + i, at.col + j, { style: mergeStyle(had?.style, style && Object.keys(style).length ? style : undefined), ...(input ? { input } : {}) });
-      }));
+      } });
       // the label column wide enough to read, on a new sheet
       if ('newSheet' in target) {
         const widest = maxOf(r.cells.map((row) => (typeof row[0] === 'string' ? row[0].length : 0)));
@@ -663,7 +671,8 @@ export class SheetAnalysis {
   /** Data > What-If Analysis menu. */
   whatIfMenu(x: number, y: number): void {
     // Data Table is greyed, with the reason as its tooltip, until a table is selected (S15, S85)
-    const ref = dataTableRef(this.view.sel.range);
+    const s = this.view.sheet;
+    const ref = s ? dataTableOn(s, this.view.sel.range) : '';
     const m = popupMenu(x, y, [
       ['Goal Seek…', () => this.goalSeekWindow()],
       ['Data Table…', () => this.dataTableWindow(), typeof ref !== 'string'],
@@ -729,9 +738,10 @@ export class SheetAnalysis {
   dataTableWindow(): void {
     const s = this.view.sheet;
     if (!s || s.dashboard) return;
-    const sel = this.view.sel.range;
-    const ref = dataTableRef(sel);
+    const ref = dataTableOn(s, this.view.sel.range);
     if (typeof ref === 'string') { this.host.flash(ref, 7000); return; }
+    // (the block with its values and formulas: whole columns are taken as far as their cells go)
+    const sel: Range = { r1: ref.r1 - 1, c1: ref.c1 - 1, r2: ref.r2, c2: ref.c2 };
     const w = this.window('Data Table');
     w.note(`The table: ${rangeName(sel)}.`);
     w.info('Put the input values in the top row (row input cell) or left column (column input cell), and the formula in the other, or in the top-left corner for two input cells.');
@@ -757,15 +767,29 @@ export class SheetAnalysis {
       // (the results replace what is in the block, the input cell with it)
       if (inBlock) return `Input cell reference is not valid: ${inBlock} is one of the table's result cells (${rangeName(ref)}).`;
       if (s.dataTables.some((t) => rangesOverlap(t.ref, ref))) return 'This block overlaps another data table.';
-      if (!this.wb.sheets.includes(s)) return 'The sheet this window was opened on is gone.';
+      // (looked at again after the question: the workbook may change while it is open)
+      const blocked = (): string | null => {
+        const away = ToolWindow.open?.guard?.();
+        if (away) return away;
+        if (!this.wb.sheets.includes(s)) return 'The sheet this window was opened on is gone.';
+        const way = inTheWay(s, ref);
+        if (way) return inTheWayText(way, 'The results');
+        // (an array spilled there from a cell outside, or blocked from it, would only show #SPILL! over the results)
+        const arrays = [...s.spills, ...s.spillWanted].some(([k, r]) => rangesOverlap(r, ref) && !inRange(ref, rowOf(k), colOf(k)));
+        return arrays ? 'The results would overlap the cells of a spilled array. Choose an empty location.' : null;
+      };
       // on the sheet the window was opened on, whichever sheet is showing now
+      const go = () => {
+        this.wb.edit('Data Table', () => {
+          s.clear(ref, 'contents');
+          s.setDataTables([...s.dataTables, { id: newDataTableId(), ref, ...(ri ? { rowInput: ri } : {}), ...(ci ? { colInput: ci } : {}) }]);
+        }, { sheet: s, sel: sel });
+        this.view.refresh();
+      };
       this.view.commitEdit();
-      this.wb.edit('Data Table', () => {
-        s.clear(ref, 'contents');
-        s.setDataTables([...s.dataTables, { id: newDataTableId(), ref, ...(ri ? { rowInput: ri } : {}), ...(ci ? { colInput: ci } : {}) }]);
-      }, { sheet: s, sel: sel });
-      this.view.refresh();
-      return null;
+      const no = blocked();
+      if (no) return no;
+      return this.overwrite(s, ref, 'The results', blocked, go);
     });
     w.show();
   }

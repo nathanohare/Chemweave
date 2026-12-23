@@ -172,7 +172,7 @@ export function scalar(a: Arg): Value {
 export interface Vec {
   n: number;
   held: number;
-  /** Past the ones held, for an array worked out from whole columns: the one value they all have. */
+  /** Past the ones held, the one value they all have: empty for a range cut to the cells in use, or what an array of whole columns works out from empty cells. */
   rest?: Value;
   get: (i: number) => Value;
   /** The rows it is read from, and which column (or row) of them it is. */
@@ -183,7 +183,7 @@ export const lineOf = (b: Block, line: number, byRow: boolean): Vec => {
   const n = byRow ? b.w : b.h;
   const held = byRow ? Math.min(b.w, b.block[line]?.length ?? 0) : Math.min(b.h, b.block.length);
   const get = byRow ? (j: number) => at(b, line, j) : (i: number) => at(b, i, line);
-  return { n, held, get, from: { block: b.block, line, byRow }, ...(b.beyond && held < n ? { rest: get(held) } : {}) };
+  return { n, held, get, from: { block: b.block, line, byRow }, ...(held < n ? { rest: get(held) } : {}) };
 };
 export function vector(a: Arg): Vec | null {
   const b = asBlock(a);

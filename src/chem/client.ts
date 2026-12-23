@@ -68,6 +68,8 @@ const isBatch = (m: ChemRequest): m is Batch => m.type in STAND_IN && Array.isAr
 
 export class ChemClient {
   ready = false;
+  /** How many times the engine has come up: one more after each restart. */
+  generation = 0;
   loadMs = 0;
   version = '';
   error = '';
@@ -140,6 +142,7 @@ export class ChemClient {
     if (m.type === 'ready') {
       if (this.loading) { clearTimeout(this.loading); this.loading = null; }
       this.ready = true;
+      this.generation++;
       this.error = '';
       this.loadMs = m.ms;
       this.version = m.version;

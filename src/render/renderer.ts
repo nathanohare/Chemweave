@@ -31,7 +31,7 @@ import { arialWidth } from '../text-metrics';
 import { inkCut, labelInk, ownInk, placeInk, roundInk, type Ink } from '../chem/label-ink';
 import { attachBeadSize, attachDiamondSize, attachStarSize, hasAttachDiamond, hDotOver, isMapNumber, mapBox, traceHDot } from './atom-marks';
 import { paintMapBox } from './map-box';
-import { layoutText, FONT_STACK, withStack, PPT_SINGLE, type TextLayout } from '../text/layout';
+import { layoutText, FONT_STACK, withStack, cssFamily, PPT_SINGLE, type TextLayout } from '../text/layout';
 import { drawLayout } from '../text/draw';
 import { geoDef, moveSteps, shapeOutline, shapeTextArea, traceSteps, type GeoStep } from '../design/geo';
 import { inkLine, inkSteps, plainInk } from '../design/ink';
@@ -132,7 +132,8 @@ const screenMeasure: TextMeasure = (text, size, font, style) => {
   let w = widthCache.get(key);
   if (w === undefined) {
     mctx ??= (typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(8, 8).getContext('2d') : document.createElement('canvas').getContext('2d'))!;
-    mctx.font = `${style} 100px ${font}`;
+    // (quoted: a name such as Source Sans 3 is no CSS without it, and the font set before would be measured)
+    mctx.font = `${style} 100px ${cssFamily(font)}`;
     w = mctx.measureText(text).width / 100;
     // (kept to a size: typing measures every slice of a line, and these build up over a session)
     if (widthCache.size > 50000) widthCache.clear();
