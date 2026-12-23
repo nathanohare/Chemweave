@@ -239,6 +239,77 @@ export function wholeLabel(label: string, ext: 0 | 1): MiniGraph | null {
   return whole ? g : null;
 }
 
+/** A label joined by a bond at each end, read as its text says: its atoms and the one the bond at the end of its text meets. */
+export interface LinkRead { graph: MiniGraph; /** The atom the text's left end is. */ left: number; /** The atom the text's right end is. */ right: number }
+
+/** The elements whose hydrogens the valence rule gives in a saved structure: B, C, N, O, Si, P, S. */
+const LINKED = new Set([5, 6, 7, 8, 14, 15, 16]);
+
+/**
+ * A label with a bond at its left end and one at its right, read as a group with two free valences on
+ * different atoms: ethane-1,2-diyl for CH2CH2, (CH2)2 and C2H4 (IUPAC Blue Book 2013, P-29.3.2.2), –C(=O)–NH–
+ * for CONH, –O–CH2– for OCH2. The free valences are those the written hydrogens leave. Null where they are on one
+ * atom (CH2, CO, CHMe, SO2: both bonds are that atom's), where there is none for the second bond (CH2CH3), or more
+ * than one place for it (CH2CHCH2), for an abbreviation, and for an ion. `a`, `b`: the bonds' orders, left and right.
+ */
+export function linkRead(label: string, a = 1, b = 1): LinkRead | null {
+  if (a < 1 || b < 1) return null;
+  const key = `${a}|${b}|${label}`, known = linkReads.get(key);
+  if (known !== undefined) return known;
+  const read = readLink(label, a, b);
+  if (linkReads.size > 2000) linkReads.clear();
+  linkReads.set(key, read);
+  return read;
+}
+
+const linkReads = new Map<string, LinkRead | null>();
+
+function readLink(label: string, a: number, b: number): LinkRead | null {
+  const text = label.trim();
+  // (CnH2n between two single bonds is the straight chain, as C3H7 on one is n-propyl; CHOH is a carbon with its OH, as in CH2CHOH)
+  const chain = /^C(\d{1,3})H(\d{1,3})$/.exec(text);
+  const read = chain && a === 1 && b === 1 && +chain[1] > 1 && +chain[2] === 2 * +chain[1] ? `(CH2)${chain[1]}` : text.replace(/CHOH(?=.)/g, 'CH(OH)');
+  if (NICKNAMES[read] || isGenericLabel(read)) return null;
+  // (O2SCH2 and (O)CCH2: the oxygens may be the next atom's =O, so the left end can't be told)
+  if (/^(\(O\)|O2S.)/.test(read)) return null;
+  // (read from the atom one of the ends is: with the left end's bond on it, or the right end's)
+  for (const [ext, rest] of a === b ? [[a, b]] : [[a, b], [b, a]]) {
+    const { g, written, pos } = buildLabel(read, ext);
+    if (!g || !written || g.atoms.length < 2 || g.atoms.some((x) => x.dummy || x.charge || x.rad) || g.bonds.some((x) => x.order === 9)) continue;
+    // (read from an atom inside a group its text names, the ring of Ph2P: no place for a bond)
+    if (!written.has(0) || g.atoms[0].aromatic) continue;
+    const bonds = g.bonds.map((x) => ({ ...x }));
+    // (an amine's N, H2N of H2NCH2CH2, has none: only P, S and the elements below them take a higher valence here)
+    const free = g.atoms.map((x, k) => {
+      if (!written.has(k) || x.aromatic || x.z === 1) return 0;
+      const used = valenceOfBonds([...bonds.filter((y) => y.a === k || y.b === k).map((y) => y.order), ...(k ? [] : [ext])], x.z) + (x.hCount ?? 0), low = lowestValence(x.z);
+      return low === undefined ? 0 : used < low ? low - used : x.z < 10 ? Math.min(0, low - used) : metalBondRoom(x.z, used) ?? 0;
+    });
+    if (free.some((f) => f < 0)) continue;
+    // (two neighbors each a bond short, the CH of CHCH and the N of CHN, share a double bond)
+    const short = free.flatMap((f, k) => (f ? [k] : []));
+    if (short.length === 2 && free[short[0]] && free[short[1]]) {
+      const between = bonds.find((x) => (x.a === short[0] && x.b === short[1]) || (x.a === short[1] && x.b === short[0]));
+      if (between?.order === 1 && Math.min(free[short[0]], free[short[1]]) === 1) { between.order = 2; free[short[0]]--; free[short[1]]--; }
+    }
+    const open = free.flatMap((f, k) => (f ? [k] : []));
+    if (open.length !== 1 || !open[0] || free[open[0]] !== rest) continue;
+    const end = open[0];
+    if (!LINKED.has(g.atoms[0].z) || !LINKED.has(g.atoms[end].z)) continue;
+    // (more bonds than its atom can have, the P of PO3: not a structure)
+    if (g.atoms.some((x, k) => !x.aromatic && (maxValence(x.z) ?? 9) < valenceOfBonds([...bonds.filter((y) => y.a === k || y.b === k).map((y) => y.order), ...(k ? k === end ? [rest] : [] : [ext])], x.z) + (x.hCount ?? 0))) continue;
+    // (its ends' hydrogens as written: each has one of the two bonds)
+    const atoms = g.atoms.map((x, k) => (k === 0 || k === end ? { ...x, hCount: x.hCount ?? 0 } : { ...x }));
+    // (an atom of a count has no place told, an O of O2C: it is before the other end where the text starts with its element)
+    const place = (k: number) => Math.min(...[...(pos ?? [])].filter(([, x]) => x === k).map(([at]) => at));
+    const start = tokenize(read).find((t) => t.kind === 'el' && t.text !== 'H')?.text, p = place(0), q = place(end);
+    const turned = Number.isFinite(q) ? Number.isFinite(p) && q < p : p > 0 && Number.isFinite(p) && start === SYMBOLS[g.atoms[end].z];
+    if (a !== b && turned !== (ext === b)) continue;
+    return { graph: { atoms, bonds }, left: turned ? end : 0, right: turned ? 0 : end };
+  }
+  return null;
+}
+
 /** Labels that stand for "any group" and are left out of formula and mass. */
 export const GENERIC = new Set(['R', "R'", "R''", 'R1', 'R2', 'R3', 'R4', 'R5', 'X', 'Z', 'A', 'Q', 'M', 'G', 'E', 'Nu', 'LG', 'PG', 'EWG', 'EDG', 'L', 'Ln']);
 /** Numbered or primed R, Ar and Het groups (R6, R12, Ar1, R1', Ar', Het2) stand for any group too. */
