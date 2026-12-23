@@ -50,6 +50,7 @@ interface SharedParts {
 function goesOnAfter(b: Uint8Array, at: number, parts: SharedParts): boolean {
   const passed: number[] = [];
   let depth = 0, on = false;
+  // bounded: each step passes a record's 4-byte head or more
   for (; at + 4 <= b.length; at += 4 + u16(b, at + 2)) {
     const id = u16(b, at);
     if (id === R.BOF) {
