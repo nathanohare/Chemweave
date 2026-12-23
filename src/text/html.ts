@@ -250,7 +250,7 @@ export function richToPlain(text: ClipText): string {
 
 // ------------------------------------------------------------------ pasting HTML
 
-interface Ctx extends rt.RunStyle { pos?: 'sub' | 'sup'; /** Inside <pre> (or text styled white-space:pre): spaces and line breaks stay. */ pre?: boolean }
+interface Ctx extends rt.RunStyle { pos?: 'sub' | 'sup'; /** Inside <pre> (or text styled white-space:pre): spaces and line breaks stay. */ pre?: boolean; /** The nearest fill behind the text. */ behind?: 'dark' | 'pale' }
 
 const BLOCKS = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'TR', 'BLOCKQUOTE', 'PRE', 'TABLE', 'UL', 'OL', 'DL', 'DT', 'DD', 'SECTION', 'ARTICLE', 'HEADER', 'FOOTER']);
 const SKIP = new Set(['STYLE', 'SCRIPT', 'HEAD', 'TITLE', 'META', 'LINK', 'XML', 'O:P', 'TEMPLATE', 'NOSCRIPT', 'DESC', 'METADATA', 'DEFS']);
@@ -338,6 +338,28 @@ export function styleDecl(el: Element, prop: string): string | null {
     }
   }
   return got;
+}
+
+/** Text pale enough to be lost on white. */
+const pale = ([r, g, b]: readonly number[]): boolean => 0.299 * r + 0.587 * g + 0.114 * b > 200;
+export const paleColor = (c: string): boolean => pale(colorChannels(c) ?? [0, 0, 0]);
+
+/** The fill something has of its own, dark or pale; null for none, a see-through one, or one whose color can't be read (a picture). */
+export function fillOf(e: Element): 'dark' | 'pale' | null {
+  const old = e.getAttribute('bgcolor')?.trim();
+  // (bgcolor's color may be written without its #)
+  // (of background and background-color, the one written last: each sets the color over the other)
+  const last = declarations(e.getAttribute('style') ?? '').map((d) => d.slice(0, Math.max(0, d.indexOf(':'))).trim().toLowerCase()).filter((p) => p === 'background' || p === 'background-color').pop();
+  const color = styleDecl(e, 'background-color'), short = styleDecl(e, 'background');
+  const css = ((last === 'background' ? short ?? color : color ?? short) ?? (old && /^(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(old) ? `#${old}` : old) ?? '')
+    // (a picture written in the style, however long, is no color)
+    .split(/url\(/i).map((part, i) => { const end = part.indexOf(')'); return i ? (end < 0 ? '' : part.slice(end + 1)) : part; }).join(' ').slice(0, 500);
+  for (const [word] of css.matchAll(/[a-z]{1,20}\([^)]*\)|[^\s,/]+/gi)) {
+    const c = colorChannels(word);
+    // (one more see-through than not leaves the page behind it to go by)
+    if (c) return c[3] < 0.5 ? null : pale(c) ? 'pale' : 'dark';
+  }
+  return null;
 }
 
 /** How many tags deep htmlToRich follows a page's tags. */
@@ -474,7 +496,8 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
     if (c.bold) r.bold = true;
     if (c.italic) r.italic = true;
     if (c.underline) r.underline = true;
-    if (c.color) r.color = c.color;
+    // (pale text on a dark fill, a table's heading or a dark box: the fill is not pasted, and the text would not show without it)
+    if (c.color && !(c.behind === 'dark' && paleColor(c.color))) r.color = c.color;
     if (c.pos === 'sub') r.sub = true;
     if (c.pos === 'sup') r.sup = true;
     if (c.link) r.link = c.link;
@@ -501,6 +524,9 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
   const styleOf = (el: Element, c: Ctx): Ctx => {
     const n: Ctx = { ...c };
     const tag = el.tagName.toUpperCase();
+    // (a table with a dark column counts as dark: pale text in its other columns shows on nothing else either)
+    const fill = (tag === 'TABLE' && [...el.children].some((x) => (x.tagName === 'COL' || x.tagName === 'COLGROUP') && [x, ...x.children].some((y) => fillOf(y) === 'dark')) ? 'dark' : fillOf(el));
+    if (fill) n.behind = fill;
     if (tag === 'PRE') n.pre = true;
     const ws = styleDecl(el, 'white-space');
     if (ws) n.pre = /^pre(-wrap)?$/i.test(ws);
@@ -752,7 +778,8 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
       walk(el, cc);
     }
   };
-  walk(dom.body ?? dom.documentElement, {});
+  const page = dom.body ? fillOf(dom.body) ?? fillOf(dom.documentElement) : null;
+  walk(dom.body ?? dom.documentElement, page ? { behind: page } : {});
   // (once every level of a list is met: its items get the scheme that numbers them so)
   let scheme: string | undefined;
   for (const p of paras) {

@@ -144,6 +144,7 @@ import { Workspace, Tab, masterLabelsReady, MODE_NAMES, counted, drawingCounts, 
 import { LiveLink, siTabProblem, tabNamed, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
 import { isHidden, shownFragments, shownProblems, withoutHidden } from './live/visible';
 import { assistantIonsEach, structuresSmiles } from './chem/assistant-smiles';
+import { polymerForm, polymerNote, polymerSmiles, type PolymerForm, type PolymerSmiles } from './chem/polymer-smiles';
 import { edgeTargets, paintedObjects, rightOfEverything } from './live/painted';
 import { drawnAtomIds } from './editor/frames';
 import { counterionPartner, unbalancedIons, unbalancedText } from './chem/counterion';
@@ -400,6 +401,7 @@ import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
 import type { SiAccess } from './ui/doc-si';
 import { addMolfile, addQueryCounts, countQueries, drawnLeftOut, drawingMolfileToKeep, drawingSpecies, engineMolfileOf, keptMolfileDoc, keptNumberedLeft, NUMBERED_LEFT_NOTE, molfileNote, molfileToSave, molNoteSentences, queryNotes, queryNoteText, readMolfile, type MolNoteSource, type QueryCounts } from './io/chem-formats';
 import { askLabelClash, askStereoGroups } from './ui/stereo-group-ask';
+import { askNumberConflicts } from './ui/number-conflicts';
 import { cellName, colOf, rowOf } from './sheet/refs';
 import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
 import { ProblemsPlace } from './ui/problems-place';
@@ -477,6 +479,7 @@ import { measuredReports } from './library/saved-reports';
 import { compoundBySmiles, newId, noteMentions, unreadNote, type LibCompound, type LibSpectrum } from './library/library';
 import { fetchPubmed, parseZoteroLink } from './library/online';
 import { libraryForms, libraryPart, numberedLeft, saltMolfile, slideDrawings, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, SEARCHED_EXTENSIONS, type Found, type LibraryForms, type Spot, type FileReaders } from './library/structures';
+import { shownFigure } from './document/shown-figure';
 import { FileScans } from './library/file-scan';
 import { onAnotherComputer } from './io/network-place';
 import { engineSmiles, parseIndex, indexText } from './library/file-index';
@@ -4529,6 +4532,8 @@ interface StepSpecies {
   tooDeep?: boolean;
   /** Read by the engine, with a wildcard atom (*): no one formula or weight, so none is given. */
   wildcard?: boolean;
+  /** A polymer (brackets labeled n): what its own SMILES is made from, as `smiles` is one unit's with its ends. */
+  polymer?: PolymerForm;
   /** With a numbered repeat group too large to draw out: not read (one unit's SMILES or formula is another compound's). */
   repeatLeft?: boolean;
 }
@@ -4636,7 +4641,7 @@ function whyCannotRun(cmd: string, lazy = false): string | null | undefined {
  * and its products, each read by the chemistry engine; text that isn't a compound (a solvent and
  * temperature, a yield) comes back as the conditions.
  */
-async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps = false, enhanced = false, v3000 = false): Promise<StepSpecies[]> {
+async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps = false, enhanced = false, v3000 = false, polymers = false): Promise<StepSpecies[]> {
   const { step, items, m } = got;
   const rows: StepSpecies[] = [];
   const mols: { molblock: string; map: number[] }[] = [];
@@ -4654,12 +4659,13 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
     // compound's, so it is not read, and said so)
     if (engine.repeatLeft) { rows.push({ role: w.role, name, atoms: w.atoms, repeatLeft: true }); continue; }
     at.push(rows.length);
+    const polymer = polymers ? polymerForm(doc, [...w.atoms], w.species) : null;
     mols.push({ molblock: engine.molblock, map: engine.map });
     // (for an RXN file only (`v3000`): the species' molfile as Save As MOL writes it, why it needs
     // V3000 as that writer says (and/or stereo groups, a Rac or Rel chiral flag, Abs and unflagged
     // structures together, coordination bonds, more than 999 atoms...), and its V3000 molfile,
     // made only if the file is to be V3000)
-    if (!v3000) { rows.push({ role: w.role, name, atoms: w.atoms }); continue; }
+    if (!v3000) { rows.push({ role: w.role, name, atoms: w.atoms, ...(polymer ? { polymer } : {}) }); continue; }
     const ex = sm.file, because = ex.v3000Because;
     const group = new Set(w.atoms), title = name.replace(/\s+/g, ' ').slice(0, 80);
     rows.push({ role: w.role, name, atoms: w.atoms, molblock: ex.molblock, molNotes: ex, ...(because ? { v3000Because: because } : {}) });
@@ -4734,12 +4740,22 @@ async function assistantItems(): Promise<SendItem[] | null> {
   const schemeAt = schemeItems(doc, m);
   const steps = reactionSteps(doc, schemeAt);
   if (steps.length) {
-    const lines: string[] = [];
+    const lines: string[] = [], polymerNotes = new Set<string>();
     for (const [i, step] of steps.entries()) {
       // (with the and/or stereo groups, as Copy Reaction as SMILES writes them: a racemate isn't
       // sent as one enantiomer)
-      const rows = await stepSpecies({ step, items: schemeAt, m }, false, true);
+      const rows = await stepSpecies({ step, items: schemeAt, m }, false, true, false, true);
       if (gone()) return null;
+      // (a polymer goes as its own CXSMILES, and is said to be one below: one unit with its ends would be another compound)
+      const ofPolymer = new Set<string>();
+      for (const r of rows) {
+        if (!r.polymer) continue;
+        const p = await polymerFrom(r.polymer);
+        if (gone()) return null;
+        r.smiles = r.smilesAsDrawn = p?.smiles;
+        r.name ||= 'polymer';
+        if (p) { ofPolymer.add(p.smiles); polymerNotes.add(polymerNote(p)); }
+      }
       const species = rows.filter((r) => r.role !== 'Conditions');
       // (the groups as the drawing names them, unless one species' couldn't be: then species by species)
       const shared = !rows.some((r) => r.asDrawnFailed);
@@ -4749,12 +4765,15 @@ async function assistantItems(): Promise<SendItem[] | null> {
       // every species read: one reaction CXSMILES (its groups' atoms counted across the reaction);
       // otherwise the species as they are, each one's own groups dropped, round the one not read
       const bare = (x: string) => cxSmiles(x)?.smiles ?? x;
-      const text = species.every((r) => r.smiles)
+      // (a reaction SMILES counts its atoms across all its species, which the note's SMILES doesn't: with a polymer, each species is written on its own)
+      const alone = (role: StoichRole) => part(role).join(' + ') || 'none';
+      const text = ofPolymer.size ? `reactants: ${alone('Starting material')}; reagents: ${alone('Reagent')}; products: ${alone('Product')}`
+        : species.every((r) => r.smiles)
         ? reactionSmiles({ reactants: part('Starting material'), agents: part('Reagent'), products: part('Product') }, shared)
         : `${part('Starting material').map(bare).join('.')}>${part('Reagent').map(bare).join('.')}>${part('Product').map(bare).join('.')}`;
       lines.push(`Step ${i + 1}: ${text}${conditions.length ? `  (conditions: ${conditions.join('; ')})` : ''}`);
     }
-    items.push({ id: 'scheme', label: steps.length === 1 ? 'the reaction step as reaction SMILES, with its conditions' : `the scheme's ${steps.length} steps as reaction SMILES, with their conditions`, text: lines.join('\n'), on: !picked.length });
+    items.push({ id: 'scheme', label: steps.length === 1 ? 'the reaction step as reaction SMILES, with its conditions' : `the scheme's ${steps.length} steps as reaction SMILES, with their conditions`, text: [...lines, ...polymerNotes].join('\n'), on: !picked.length });
   }
   if (!picked.length && !steps.length && doc.atoms.size) {
     const seen = new Set<number>();
@@ -5564,7 +5583,12 @@ async function numberCompounds(): Promise<void> {
     if (here.left()) return; // (review F313)
     keyOf = (atoms) => keys.get(atoms[0]);
   }
-  const n = editor.numberCompounds({ above: schemePrefs.numberAbove, start: Math.max(0, start), style, prefix: got.prefix, suffix: got.suffix, bold: got.bold === 'true', align: numbering.align, keep: got.old === 'keep', reagents: got.reagents === 'number', keyOf });
+  const opts = { above: schemePrefs.numberAbove, start: Math.max(0, start), style, prefix: got.prefix, suffix: got.suffix, bold: got.bold === 'true', align: numbering.align, keep: got.old === 'keep', reagents: got.reagents === 'number', keyOf };
+  // (nothing is replaced unasked: a text under a structure that may be a yield, or that nobody linked as its number)
+  const conflicts = editor.numberConflicts(opts);
+  const notNumbers = conflicts.length ? await askNumberConflicts(conflicts, (c) => drawingSvg(doc, { atoms: new Set(c.atoms), bonds: new Set(), captions: new Set([c.caption]), arrows: new Set(), shapes: new Set() })) : new Set<number>();
+  if (!notNumbers || here.left()) return;
+  const n = editor.numberCompounds({ ...opts, notNumbers });
   if (n === 'past-roman') flash(`Roman numerals go up to MMMCMXCIX (3999): starting at “${typed}”, the last structures would go past it. Start lower, or count in numbers.`, 8000);
   else if (!n) flash('No structures to number.');
 }
@@ -9416,6 +9440,15 @@ async function weighMolfiles(mbs: string[]): Promise<(FragmentResult | null)[]> 
   return mbs.map((_, i) => { const r = res?.results[i]; return r && !r.error && r.smiles ? withoutMasses(r) : null; });
 }
 
+/** A polymer's SMILES and repeat unit from the engine (polymer-smiles.ts), or null when it couldn't write them. */
+const polymerFrom = (form: PolymerForm | null | undefined): Promise<PolymerSmiles | null> => (form ? polymerSmiles(form, (mb) => chem.molToSmiles(mb)).catch(() => null) : Promise.resolve(null));
+
+/** The SMILES of each structure found in a file as the library matches it ('' for one that can't be read): a polymer's own, not one unit's. */
+async function foundSmiles(found: Found[]): Promise<string[]> {
+  const [w, polymers] = await Promise.all([weighMolfiles(found.map((f) => f.molblock)), Promise.all(found.map((f) => polymerFrom(f.polymer)))]);
+  return found.map((f, i) => (f.polymer ? polymers[i]?.smiles : w[i]?.smiles) ?? '');
+}
+
 /** Structures of a drawing (each fragment's atoms, with its number) ready for the library. */
 async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[]): Promise<StructureIn[]> {
   // a charged structure's counterions grouped with it, drawn (Br⁻) or typed as text (BF4−), are
@@ -9436,15 +9469,18 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
   // (nor for one with a numbered repeat group that can't be drawn out: its molfile has one unit of it)
   const left = parts.map((p) => numberedLeft(d, p.atoms, groups, p.ions));
   const named = parts.map((p, i) => genericNamesOf(d, p.atoms).length > 0 || left[i]);
+  // (a polymer, brackets labeled n, is kept as one: its SMILES says which atoms repeat, and it has no formula or weight)
+  const forms = parts.map((p, i) => (left[i] ? null : polymerForm(d, p.atoms, placeSpecies(d, p.ions), groups, owners)));
   const w = await weighMolfiles(mbs);
+  const polymers = await Promise.all(forms.map(polymerFrom));
   const out: StructureIn[] = [];
   parts.forEach((p, i) => {
     const r = w[i];
-    if (!r) return;
-    const generic = named[i] || r.smiles.includes('*');
+    if (!r || (forms[i] && !polymers[i])) return;
+    const generic = named[i] || !!forms[i] || r.smiles.includes('*');
     // (and no SMILES for one with a numbered repeat group left: one unit's is another compound, which
     // the library would take it for; such a structure is not added, with REPEAT_LEFT_SMILES said)
-    out.push({ molfile: kept[i].mb, smiles: left[i] ? '' : r.smiles, formula: generic ? '' : r.formula, mw: generic ? 0 : r.mw, drawing: drawn[i], ...(p.label ? { label: p.label } : {}), ...(kept[i].src ? { molSource: kept[i].src } : {}) });
+    out.push({ molfile: kept[i].mb, smiles: left[i] ? '' : r.smiles, ...polymers[i], formula: generic ? '' : r.formula, mw: generic ? 0 : r.mw, drawing: drawn[i], ...(p.label ? { label: p.label } : {}), ...(kept[i].src ? { molSource: kept[i].src } : {}) });
   });
   return out;
 }
@@ -9459,7 +9495,7 @@ function pickedDrawing(): Doc | null {
   if (docActive()) {
     const id = docMode.pickedObject();
     const o = id !== null ? docMode.file?.t.objects[id] : undefined;
-    return o?.kind === 'drawing' ? structureDoc(o.contents, docStyle()) : null;
+    return o?.kind === 'drawing' ? shownFigure(o, docStyle()) : null;
   }
   if (sheetActive()) {
     const c = sheetMode.activeStructure();
@@ -9495,7 +9531,7 @@ async function numberedForLibrary(): Promise<StructureIn[] | string> {
   const out: StructureIn[] = [];
   const docs: Doc[] = [];
   if (t.deck) t.deck.slides.forEach((_, i) => docs.push(t.deck!.docOf(i)));
-  else if (t.document) for (const id of usedObjects(t.document.t)) { const o = t.document.t.objects[id]; if (o?.kind === 'drawing') docs.push(structureDoc(o.contents, t.document.t.drawingStyle)); }
+  else if (t.document) for (const id of usedObjects(t.document.t)) { const o = t.document.t.objects[id]; if (o?.kind === 'drawing') docs.push(shownFigure(o, t.document.t.drawingStyle)); }
   else if (t.book) return 'Add Numbered works on drawings, slides and documents: in a spreadsheet, select a cell and use Add Selected.';
   else docs.push(ws.docOf(t));
   // (every drawing is read before the first wait: the slide showing is the app's own drawing, which
@@ -9603,8 +9639,8 @@ async function noteFileCompounds(tab: Tab): Promise<void> {
   if (t.ref.kind !== 'path' || !samePath(t.ref.path, path)) return;
   const found = foundInTab(t);
   if (!found.length) return;
-  const w = await weighMolfiles(found.map((f) => f.molblock));
-  lib.change((l) => noteMentions(l, path, found.map((f, i) => ({ smiles: w[i]?.smiles ?? '', ...(f.label ? { label: f.label } : {}) }))));
+  const smiles = await foundSmiles(found);
+  lib.change((l) => noteMentions(l, path, found.map((f, i) => ({ smiles: smiles[i], ...(f.label ? { label: f.label } : {}) }))));
 }
 
 // (the window is loaded when first opened)
@@ -9635,16 +9671,21 @@ const compoundHost = {
     const drawn = flat.map((f) => f.molblock);
     // (atom lists and query bonds a drawing can't hold, said with the import's other notes)
     const query: QueryCounts = {};
-    const made = mbs.map((mb, i) => {
+    const forms: (PolymerForm | null)[] = [];
+    const one = mbs.map((mb, i): StructureIn | null => {
       const r = w[i];
       if (!r) return null;
       const d = new Doc();
       // (an SD file's records: a real file's, whose "either" double bonds are drawn crossed)
       try { d.bulk(() => { addMolfile(d, drawn[i], 0, 0, { fromFile: true, query }); }); } catch { return null; }
+      forms[i] = polymerForm(d, [...d.atoms.keys()]);
       // (a record with an R group or other wildcard atom stands for several compounds: no formula or weight)
       const generic = r.smiles.includes('*');
       return { molfile: mb, smiles: r.smiles, formula: generic ? '' : r.formula, mw: generic ? 0 : r.mw, drawing: d.contents() };
     });
+    // (a polymer in the file, a repeat unit labeled n, is kept as one, as Add Selected keeps it)
+    const polymers = await Promise.all(forms.map(polymerFrom));
+    const made = one.map((s, i) => (s && forms[i] ? (polymers[i] ? { ...s, ...polymers[i], formula: '', mw: 0 } : null) : s));
     // (a record that couldn't be read at all is skipped and said so by the caller, not counted here too)
     const note = [flattenNoteFor(flat, (i) => !!made[i]), ...queryNotes(query).map((n) => `${n.charAt(0).toUpperCase()}${n.slice(1)}.`)].filter(Boolean).join(' ');
     if (note) { if (notes) notes.push(note); else flash(note, 8000); }
@@ -9661,11 +9702,10 @@ const compoundHost = {
     const t = ws.mainOf(ws.active);
     if (t.ref.kind !== 'path' || !samePath(t.ref.path, path)) return;
     const found = foundInTab(t);
-    const w = await weighMolfiles(found.map((f) => f.molblock));
-    const i = w.findIndex((r) => r?.smiles === c.smiles);
+    const i = (await foundSmiles(found)).indexOf(c.smiles);
     if (i >= 0) await openAt(path, found[i].spot, found[i].atoms);
   },
-  findInFiles: desktopFolders ? (c) => void openFindWindow({ smiles: c.smiles, label: c.label }) : undefined,
+  findInFiles: desktopFolders ? (c) => void openFindWindow({ smiles: c.smiles, label: c.label, ...(c.unit ? { unit: c.unit } : {}) }) : undefined,
   pickSdf: async () => { const f = await openBytesDialog('SD file', [SDF], ['sd']); return f ? { name: f.name, text: new TextDecoder().decode(f.bytes) } : null; },
   // (a dialog or a write that fails rejects: the Compound Library window says so, with the reason)
   saveSdf: async (name, text, notes = []) => {
@@ -9732,6 +9772,36 @@ async function openCompoundLibrary(select: string[] = []): Promise<void> {
   finishTyping();
   await useLibrary();
   await (await compoundWindow.get()).open(select);
+  void markOldPolymers().catch(() => {});
+}
+
+/** The entries markOldPolymers could give no unit, as they were (their `modified`). */
+const polymersTried = new Map<string, number>();
+
+/** Marks the polymers an earlier version kept in the library as one unit with its ends (polymersToMark), so a search for butane doesn't find CH3–[CH2CH2]n–CH3. */
+async function markOldPolymers(): Promise<void> {
+  const lib = await useLibrary();
+  const { holdsRepeatUnit, polymersToMark } = await import('./ui/compound-library');
+  const old = polymersToMark(lib.now).filter((c) => polymersTried.get(c.id) !== c.modified);
+  if (!old.length) return;
+  // (asked before the engine has loaded, this waits for it; one that can't load rejects)
+  if (!chem.ready) await chem.canonical('C');
+  const marked = new Map<string, StructureIn>(), redrawn = new Set<string>();
+  for (const c of old) {
+    const d = c.drawing && structureDoc(c.drawing, ACS_1996);
+    let s: StructureIn | null | undefined = d && (await structuresFor(d, [{ atoms: [...d.atoms.keys()] }]))[0];
+    // (one from another program's SD file, whose brackets the drawing kept doesn't have: read from the file's record again, drawn with them)
+    if (!s?.unit && holdsRepeatUnit(c.molfile)) {
+      [s] = await compoundHost.fromMolfiles([c.molfile], []);
+      if (s?.unit) redrawn.add(c.id);
+    }
+    // (one with no unit to be had isn't tried again each time the library opens, unless it is changed)
+    if (s?.unit) marked.set(c.id, s); else polymersTried.set(c.id, c.modified);
+  }
+  // (dated just after the entry it marks, so notes written on another computer since aren't taken for older)
+  // (only one still as it was read: not one edited, or marked, meanwhile)
+  const was = new Map(old.map((c) => [c.id, c.smiles]));
+  if (marked.size) lib.change((l) => ({ ...l, compounds: l.compounds.map((c) => { const s = marked.get(c.id); return s && c.smiles === was.get(c.id) ? { ...c, smiles: s.smiles, unit: s.unit, parts: s.parts, ...(redrawn.has(c.id) ? { drawing: s.drawing } : {}), formula: '', mw: 0, modified: c.modified + 1 } : c; }) }));
 }
 
 // ---------------------------------------------------------------- Chemistry > Look Up > Knowledge Base
@@ -9795,7 +9865,8 @@ const knowledgeBaseHost = {
       const got = await structuresFor(d, partsOf(d));
       if (!got.length) return 'The structure couldn\'t be read (check its valences).';
       if (got.some((g) => !g.smiles)) return REPEAT_LEFT_SMILES;
-      const smiles = got.map((g) => g.smiles).join('.');
+      // (a polymer is searched for by the unit drawn with its ends, as the Knowledge Base holds no polymers)
+      const smiles = got.map((g) => (g.unit ? cxSmiles(g.smiles)?.smiles ?? g.smiles : g.smiles)).join('.');
       if (!on || !points) return { smiles };
       // a group: its attachment point joined to the structure it sits on (a benzene ring)
       const joined = joinAttachment(smiles, on);
@@ -9857,7 +9928,7 @@ const findHost = {
   selected: async () => {
     const got = await selectedForLibrary();
     if (typeof got === 'string') return got;
-    return { smiles: got[0].smiles, ...(got[0].label ? { label: got[0].label } : {}) };
+    return { smiles: got[0].smiles, ...(got[0].label ? { label: got[0].label } : {}), ...(got[0].unit ? { unit: got[0].unit } : {}) };
   },
   toSmiles: async (text) => {
     if (!chem.ready) return { error: engineDownText() };
@@ -9877,6 +9948,7 @@ const findHost = {
     read: (path) => readPath(path),
     found: (bytes, path, query) => foundInFile(bytes, path, folderReaders, query),
     smiles: (mbs) => engineSmiles(mbs, (mols) => chem.analyze(mols)),
+    polymer: (form) => polymerSmiles(form, (mb) => chem.molToSmiles(mb)),
     contains: async (q, smiles) => (await chem.substructure(q, smiles)).results,
     since: performance.timeOrigin,
   },
@@ -12690,6 +12762,11 @@ function loadSiMode(): Promise<SiMode> {
       },
       // (none for a numbered repeat group too large to draw out: its engine molfile is one unit of it)
       smiles: async (mol) => (keptNumberedLeft(mol, siStyleNow()) ? null : chem.molToSmiles(engineMolfileOf(mol, siStyleNow()))),
+      polymer: async (mol) => {
+        const d = /\bSRU\b/.test(mol) ? keptMolfileDoc(mol, siStyleNow()) : null;
+        const form = d ? polymerForm(d, [...d.atoms.keys()]) : null;
+        return form ? polymerFrom(form) : undefined;
+      },
       editStructure: (contents, title, done, style) => editCellStructure(contents, title, done, style ?? siStyleNow()),
       chooseDrawingStyle: async (current, note) => {
         const got = await editDrawingStyle({
@@ -14428,12 +14505,12 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
   return p?.kind === 'nothing' && p.html ? { html: p.html } : {};
 }
 
-/** The structure picked in the document, as a drawing (for Copy as SMILES, Molfile and CDXML). */
+/** The structure picked in the document, as a drawing (for Copy as SMILES, Molfile, CDXML and SVG: a flipped one as it is shown). */
 function pickedFigureDoc(): Doc | null {
   const f = ws.active.document;
   const id = docMode?.pickedObject();
   const o = f && id !== null ? f.t.objects[id] : null;
-  return o?.kind === 'drawing' ? structureDoc(o.contents, f!.t.drawingStyle) : null;
+  return o?.kind === 'drawing' ? shownFigure(o, f!.t.drawingStyle) : null;
 }
 
 /**

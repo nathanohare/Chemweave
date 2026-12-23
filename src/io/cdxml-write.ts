@@ -12,7 +12,7 @@ import { cdxmlRootAt } from './cdxml-sniff';
 import { guidesText } from '../editor/guides';
 import { CdxmlSource, PARTIAL, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, isChartFrame, isOxideBond, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, oxideStart, type HighlightStyle, type MorphStep } from '../model';
 import { arrowRoles, interpretArrow, isStepArrow, isStepArrowAmong, isStep, itemsFor, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
-import { SYMBOLS, valenceOfBonds } from '../chem/elements';
+import { hasImplicitH, implicitHydrogens, SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { labelBridge } from '../chem/diatomic-bridge';
 import { givenPairs, headDonations } from '../chem/given-pairs';
 import { labelBonds, atomLabelGraph, chargedDiatomic, unreadIon, readingBonds, labelSpec, layoutLabel, labelDir, hydronium, labelGraph, readAsWritten, labelJoinAt, tokenize, isGenericLabel, fileLabelZ, Measure, MiniGraph, kekulize, labelLook, labelPieces, isCarbonylLabel, CARBONYL_LIGAND } from '../chem/labels';
@@ -1617,6 +1617,8 @@ class CdxmlWriter {
     const diatomic = chargedDiatomic(label, ext - later, a.charge);
     // (read with the charge beside it, as the molfile writer reads it: an SO2 − is S(=O)O−, an N2 + on a bond N≡N)
     const g = a.group ? atomLabelGraph(a, ext, this.doc.degree(a.id)) : unreadIon(label, ext - later, a.charge) ? undefined : bridge?.graph ?? diatomic ?? (bonds !== ext - later ? labelGraph(label, bonds, this.doc.degree(a.id)) : atomLabelGraph(a, bonds, this.doc.degree(a.id)));
+    // (O₂⁻ or O₃⁻ with its count lowered as a character of its own, which no label reading takes: the ion too)
+    if (!g && this.typedChain(n, a, label, donations)) return;
     if (!g) { if (!this.keptInner(n, a, true)) n.setAttribute('NodeType', 'Unspecified'); return; }
     // (an element with its hydrogens that gives a metal its lone pair, NH3, OH2 or PH3 on Pt, is
     // written as a fragment like a longer ligand label, its line to the metal a dative bond inside it:
@@ -1624,13 +1626,9 @@ class CdxmlWriter {
     // (a stored group that is what the name reads as, NH for NH, is that element too)
     const heavy = (!a.group || readAsWritten(diatomic ?? labelGraph(label, bonds), g)) && g.atoms.length === 1 && !g.atoms[0].dummy && toks.every((t) => t.kind === 'el') && !donations.size && ![...joins.values()].some((j) => j.dative);
     // (O2, O3 or N2 typed with its − on it, with no bonds: every atom of the ion, as with the charge beside it)
-    const chain = heavy && !a.charge && !(this.doc.adj.get(a.id) ?? []).length ? readSpecies(label, { fragments: true }) : null;
-    if (chain?.charge && chain.graph.atoms.length > 1) {
-      n.removeAttribute('Element');
-      n.setAttribute('NodeType', 'Fragment');
-      n.insertBefore(this.innerFragment(a, chain.graph, donations), n.firstChild);
-      return;
-    }
+    if (heavy && this.typedChain(n, a, label, donations)) return;
+    // (H2+, H2− and H3+ are more than one atom: not one hydrogen with that charge)
+    if (heavy && /^H\d[+\-−]$/.test(label.trim())) { n.removeAttribute('Element'); n.setAttribute('NodeType', 'Unspecified'); return; }
     if (heavy) {
       // e.g. "NH" typed as a label: an element with its hydrogens
       n.setAttribute('Element', String(g.atoms[0].z));
@@ -1638,10 +1636,15 @@ class CdxmlWriter {
       // left out for a ChemDraw label that gave none, whose hydrogens are the valence rule's)
       if (a.fileLabel && a.hByRule) n.removeAttribute('NumHydrogens');
       else {
-        const shown = toks.filter((t) => t.text === 'H').reduce((s, t) => s + Math.max(1, t.count), 0), { z, charge } = g.atoms[0], q = a.charge || charge;
+        // (H+ and H on its own are the hydrogen itself: none on it; HD has one on its D)
+        const shown = toks.filter((t) => t.text === 'H').reduce((s, t) => s + Math.max(1, t.count), toks.every((t) => t.text === 'H') ? -1 : 0), { z, charge } = g.atoms[0], q = a.charge || charge;
         // (an NH2 or OH joined to the rest with a −: one hydrogen fewer, as the molfile writer has it, shownValence)
         n.setAttribute('NumHydrogens', String(q === -1 && ext > later && (z === 7 || z === 8) ? Math.min(shown, ruleHydrogens(z, ext - later, q)) : shown));
       }
+      // (a charge typed in the label, Cl−, Na+ or OH−, is the node's too, as ChemDraw writes it: it reads the charge there, not in the text)
+      // (not an O−, C− or N+ on its own with no hydrogens written: with its charge beside it, it is read as hydroxide, methanide or ammonium)
+      const bare = !(this.doc.adj.get(a.id) ?? []).length && !g.atoms[0].hCount && hasImplicitH(g.atoms[0].z) && implicitHydrogens(g.atoms[0].z, 0, g.atoms[0].charge) > 0;
+      if (!a.charge && g.atoms[0].charge && !bare) n.setAttribute('Charge', String(g.atoms[0].charge));
       return;
     }
     // (a CO on a metal is carbon monoxide giving its lone pair, C⁻≡O⁺ with no hydrogen, as the molfile
@@ -1658,6 +1661,17 @@ class CdxmlWriter {
     // (the charge beside the label is on one of the group's atoms, as in a molfile: another program reads the inner atoms)
     const inner = a.group || bridge || diatomic ? read : withLabelCharge(read, label, a.charge, ext - later, labelChargeOnRing(this.doc, a) ? 0 : undefined);
     n.insertBefore(this.innerFragment(a, inner, donations, joins, !!bridge), n.firstChild);
+  }
+
+  /** A lone label that is an ion of several atoms with its charge typed on it (O3-, N2-, O₂⁻), written with every atom of the ion; false for any other. */
+  private typedChain(n: Element, a: Atom, label: string, donations: Parameters<CdxmlWriter['innerFragment']>[2]): boolean {
+    if (a.group || a.charge || (this.doc.adj.get(a.id) ?? []).length) return false;
+    const chain = readSpecies(label, { fragments: true });
+    if (!chain?.charge || chain.graph.atoms.length < 2) return false;
+    n.removeAttribute('Element');
+    n.setAttribute('NodeType', 'Fragment');
+    n.insertBefore(this.innerFragment(a, chain.graph, donations), n.firstChild);
+    return true;
   }
 
   /**

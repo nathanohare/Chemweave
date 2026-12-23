@@ -2,7 +2,7 @@
 // structure, for nicknames of the person's own and contracted labels.
 
 import { isMetalAtom, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, ringCarbonCharge, type Atom, type Bond, type Doc } from '../model';
-import { SYMBOLS, implicitHydrogens, maxValence, valenceOfBonds, hasImplicitH } from './elements';
+import { GROUP_13, SYMBOLS, implicitHydrogens, maxValence, valenceOfBonds, hasImplicitH } from './elements';
 import { labelIsotopeAtom, labelMarksGoTo, placeLabelCharge } from './label-own-marks';
 import { atomLabelGraph, freshSids, kekulize, labelAtomAt, labelGraph, labelJoinAt, parseSmiles, readAsWritten, sidOf, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
 import { labelBridge } from './diatomic-bridge';
@@ -12,7 +12,7 @@ import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { inCisRing } from './stereo-ring';
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticBondInRing } from './aromatic';
-import { givenPairs, headDonations } from './given-pairs';
+import { bondsAt, givenPairs, headDonations, metalZ } from './given-pairs';
 import { groupFormula } from './group-formula';
 import { chiralMark, doubleBondMarks } from './smiles-stereo';
 
@@ -316,6 +316,26 @@ function givesMetalPair(doc: Doc, id: number, ids: ReadonlySet<number>): boolean
   return implicitHydrogens(a.z, doc.valenceSum(id), a.charge) !== implicitHydrogens(a.z, used, a.charge);
 }
 
+const HALIDE = /^(?:F|Cl|Br|I)$/;
+
+/**
+ * Whether an atom is a boron, aluminum, gallium, indium or thallium with more bonds in the group than its three and its
+ * charge stand for: one is a lone pair given to it, the chloride's in a ring of two AlMe2 bridged by Cl, and a
+ * SMILES with all of them ordinary bonds is one no program reads. Its bond to the rest of the drawing counts too, and
+ * so does a charge typed in the label. A halide between two of them has a bond too many itself, so a ring with one is
+ * always refused, whatever charge or bonds the metals have (AlMe2−, AlMe).
+ */
+function takesPair(doc: Doc, id: number, ids: ReadonlySet<number>): boolean {
+  const a = doc.atoms.get(id)!;
+  const z = a.label ? atomLabelGraph(a, 1)?.atoms[0]?.z ?? metalZ(a) : a.z;
+  if (!GROUP_13.has(z)) return false;
+  const lines = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b)), far = lines.map((b) => (b.a1 === id ? b.a2 : b.a1));
+  if (!far.some((k) => ids.has(k))) return false;
+  const bridging = far.some((k) => { const x = doc.atoms.get(k)!; return ids.has(k) && !x.charge && HALIDE.test(x.label || SYMBOLS[x.z]) && (doc.adj.get(k) ?? []).filter((bid) => !outsideValence(doc.bonds.get(bid)!)).length > 1; });
+  const charge = a.charge + (a.label ? atomLabelGraph(a, lines.length)?.atoms[0]?.charge ?? 0 : 0);
+  return bridging || lines.length + bondsAt(doc, a) - doc.degree(id) - 3 + Math.min(0, charge) > 0;
+}
+
 /**
  * The selected atoms as a group: the atom joined to the rest of the drawing (by exactly one bond)
  * and the group's SMILES from there; null with the reason when the selection isn't one group.
@@ -356,7 +376,7 @@ export function selectedGroup(doc: Doc, ids: Iterable<number>): { start: number;
   if (reached.size < set.size) return { error: 'Select the atoms of one group: the selection is in more than one piece.' };
   // (a radical isn't written in the group's SMILES: on another of its atoms it would become a hydrogen)
   for (const id of set) if (id !== start && doc.atoms.get(id)!.radical) return { error: 'An atom of the group other than the one where it joins is a radical, which a label can\'t keep. Draw the group without it, or leave it drawn out.' };
-  if ([...set].some((id) => givesMetalPair(doc, id, set))) return { error: 'A ligand in the group gives a metal its lone pair, which a label can\'t keep. Leave the group drawn out.' };
+  if ([...set].some((id) => givesMetalPair(doc, id, set) || takesPair(doc, id, set))) return { error: 'A ligand in the group gives a metal its lone pair, which a label can\'t keep. Leave the group drawn out.' };
   const why: { join?: 'later' | 'gives' } = {};
   let g = groupGraph(doc, set, start, why);
   // (a label refused for where a bond meets it, not for its text: says which)
