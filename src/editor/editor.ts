@@ -23,7 +23,8 @@ import { linkAtPoint } from '../links';
 import { typingPrefs } from '../text/typing';
 import { GEO_BY_ID, ORBITAL_LOBE, geoDef, geoShapeStyle, moveSteps, shapeOutline, traceSteps, turnSteps } from '../design/geo';
 import { distinctChoices } from '../chem/template-choices';
-import { angleOfDir, openDirection, orbitalParts, orbitalShapes, putOrbital, shapeCentre as partCentre, takenDirections, type OrbitalLook } from '../chem/orbitals';
+import { untinted } from '../chem/pi-orbitals';
+import { angleOfDir, labelGap, openDirection, orbitalParts, orbitalShapes, putOrbital, shapeCentre as partCentre, takenDirections, type OrbitalLook, type OrbitalStyle } from '../chem/orbitals';
 import { OLD_TEMPLATE_IDS, TEMPLATES, Template, Placement, templateById, templatePoints, placePoint, fusePlacements, atomPlacements, freePlacement, crowdingOf, placeTemplate, snap15, templateBondEndsLeftOut } from '../chem/templates';
 import { fusions3d } from '../chem/fuse3d';
 import { labelAlignPatch, type LabelAlign } from '../chem/label-align';
@@ -770,7 +771,7 @@ export class Editor {
   /** A double-click on an orbital (its parts selected): the Edit Orbital window. */
   onOrbital: () => void = () => {};
   /** The single-lobe button's phases and length (in bond lengths): those last picked in the Orbital window. */
-  lobeLook: () => { look: OrbitalLook; size: number; flip: boolean; colours?: [string, string] } = () => ({ look: 'shaded', size: 1.1, flip: false });
+  lobeLook: () => { look: OrbitalLook; style?: OrbitalStyle; size: number; flip: boolean; colours?: [string, string] } = () => ({ look: 'shaded', size: 1.1, flip: false });
   /** A double-click on a diagram away from its words: open its text and look (the frame's id). */
   onDiagram: (id: number) => void = () => {};
   /** A chart (on a slide or drawing) was double-clicked: open its data and settings. */
@@ -5244,7 +5245,7 @@ export class Editor {
   /** An orbital's single lobe for the lobe button, with the phases and length last picked in the Orbital window. */
   private lobeSpec(dir: Vec) {
     const k = this.lobeLook();
-    return { kind: 'lobe' as const, look: k.look, size: k.size * this.doc.style.bondLength, angle: angleOfDir(dir), ...(k.flip ? { flip: true } : {}), ...(k.colours ? { colours: k.colours } : {}) };
+    return { kind: 'lobe' as const, look: k.look, ...(k.style ? { style: k.style } : {}), behind: true, size: k.size * this.doc.style.bondLength, angle: angleOfDir(dir), ...(k.flip ? { flip: true } : {}), ...(k.colours ? { colours: k.colours } : {}) };
   }
 
   /**
@@ -12014,12 +12015,13 @@ export class Editor {
       for (const id of s.arrows) { const r = doc.arrows.get(id); if (r) arrowPoints(r, 24, turnsIn(doc.shapes)).forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); }
       ctx.stroke();
       ctx.lineJoin = 'miter';
+      const plain = untinted(doc, s.shapes);
       for (const id of s.shapes) {
         const sh = doc.shapes.get(id);
         // a table being typed into shows only a thin frame, so its text stays easy to read
         if (sh && id === this.r.tableEdit?.id) { const b = this.r.tableBox(sh); ctx.save(); ctx.lineWidth = px; ctx.strokeRect(b.x1, b.y1, b.x2 - b.x1, b.y2 - b.y1); ctx.restore(); }
         else if (sh?.kind === 'table') { const b = this.r.tableBox(sh); ctx.fillRect(b.x1, b.y1, b.x2 - b.x1, b.y2 - b.y1); }
-        else if (sh && !sh.smart) outlineShape(ctx, sh);
+        else if (sh && !sh.smart && !plain.has(id)) outlineShape(ctx, sh);
       }
     }
     this.drawVariableAtoms(ctx, px);
@@ -12511,7 +12513,8 @@ export class Editor {
 
   /** A single lobe as it will be placed: its point at `at`, pointing along `dir`. */
   private drawLobeGhost(ctx: CanvasRenderingContext2D, at: Vec, dir: Vec): void {
-    const sh = orbitalShapes(this.lobeSpec(dir), at)[0];
+    const on = [...this.doc.atoms.values()].find((a) => a.x === at.x && a.y === at.y);
+    const sh = orbitalShapes(this.lobeSpec(dir), at, undefined, on && labelGap(this.doc, on.id))[0];
     const def = GEO_BY_ID.get(ORBITAL_LOBE);
     if (!def) return;
     const steps = turnSteps(moveSteps(def.draw(sh.x2 - sh.x1, sh.y2 - sh.y1).body, sh.x1, sh.y1), partCentre(sh), sh.rot ?? 0);

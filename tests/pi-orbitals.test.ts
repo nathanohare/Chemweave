@@ -179,8 +179,8 @@ describe('the structure under it changes', () => {
     turn(doc, [1, 0, 0], 70);
     const ups = piParts(doc).map((s) => s.orb!.up!);
     for (const u of ups) for (let i = 0; i < 3; i++) expect(u[i]).toBeCloseTo(ups[0][i], 3);
-    // the lowest orbital has one sign everywhere: the gray lobes are all on one side
-    const gray = lobes(doc).filter((s) => s.fillColor === '#9a9a9a');
+    // the lowest orbital has one sign everywhere: the shaded lobes are all on one side
+    const gray = lobes(doc).filter((s) => s.fillColor === '#1c1c1c');
     expect(gray.length).toBe(6);
     expect(new Set(gray.map((s) => s.orb!.part % 2)).size).toBe(1);
     expect(lobes(doc).filter((s) => s.orb!.front).length).toBe(6);

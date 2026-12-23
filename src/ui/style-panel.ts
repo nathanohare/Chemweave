@@ -25,6 +25,7 @@ import { electronLook, fillElectrons, fillProblems, fromChoices, fromOf, fromVal
 import { D_GEOMETRIES, deltaMarkup, dGeometry, dReadout, ionD, lfseMarkup, resetDSplitLevels, setDSplit, spinMatters, splitLevels, type DGeometry, type DSplit } from '../design/dsplit';
 import { ORBITAL_KIND_NAMES, ORBITAL_LOOK_NAMES, orbitalsAmong, readOrbital, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from '../chem/orbitals';
 import { borrowedWords, NO_PI, piAtomName, piSystems, piValuesOf, type PiSettings, type PiSolution } from '../chem/pi-system';
+import { SHEET_EDGES } from '../chem/pi-surface';
 import { isPiPart, piColours, readPi, shows, solutionOf, twistOf, type PiLook, type PiObject } from '../chem/pi-orbitals';
 import { energyText, PARAMETER_SETS, type ParameterSet } from '../chem/huckel';
 import { inPerspective } from '../chem/atom-frame';
@@ -123,6 +124,9 @@ const TABLE_LINES: Opt<TableData['lines']>[] = [['acs', 'ACS style (rules above 
 
 /** How an atom's label lines up on the atom (ChemDraw's label alignment; Above and Below are one Center choice). */
 const LABEL_ALIGNS: Opt<LabelAlign>[] = [['auto', 'Auto (away from the bonds)'], ['left', 'Left (OMe)'], ['center', 'Center (stacked on the atom)'], ['right', 'Right (MeO)']];
+
+/** The looks a style offers: solid black is a line drawing's. */
+const phaseLooks = (solid: boolean): Opt<OrbitalLook>[] => ORBITAL_LOOK_NAMES.filter((k) => !solid || k.value !== 'solid').map((k) => [k.value, k.label]);
 
 type Fill = 'none' | 'solid' | 'faded' | 'shaded' | 'gradient';
 const FILLS: Opt<Fill>[] = [['none', 'None'], ['solid', 'Solid color'], ['faded', 'Faded (light tint)'], ['shaded', 'Shaded (light to dark)'], ['gradient', 'Gradient (two colors)']];
@@ -543,7 +547,8 @@ export class StylePanel {
     this.heading(own.length > 1 ? `${own.length} orbitals` : 'Orbital');
     const set = (patch: Partial<OrbitalSpec>) => { this.key = ''; this.orbital?.restyle(shapes.map((x) => x.id), patch); };
     this.select('Orbital', ORBITAL_KIND_NAMES.map((k): Opt<OrbitalKind> => [k.value, k.label]), spec.kind, (v) => set({ kind: v }));
-    this.select('Phases', ORBITAL_LOOK_NAMES.map((k): Opt<OrbitalLook> => [k.value, k.label]), spec.look, (v) => set({ look: v }));
+    this.select<'2d' | '3d'>('Style', [['2d', '2-D Lobes'], ['3d', '3-D Lobes']], spec.style ?? '2d', (v) => set(v === '3d' ? { style: '3d', ...(spec.look === 'shaded' || spec.look === 'solid' ? { look: 'colour' } : {}) } : { style: undefined, ...(spec.look === 'colour' && !spec.colours ? { look: 'shaded' } : {}) }));
+    this.select('Phases', phaseLooks(!!spec.style), spec.look, (v) => set({ look: v }));
     const tilted = spec.up && own[0].some((x) => x.pin?.on === 'atom' && inPerspective(this.doc, x.pin.ref[0]));
     if (tilted && spec.kind === 'p') {
       this.select<'follow' | 'fixed'>('Direction', [['follow', 'Follow Molecule'], ['fixed', 'Fixed on Atom']], spec.fixed ? 'fixed' : 'follow', (v) => set({ fixed: v === 'fixed' }));
@@ -594,19 +599,27 @@ export class StylePanel {
       this.shapeControls(drawn, null);
       return;
     }
-    this.help('Hückel orbitals: each lobe\'s size follows its coefficient, and its shading follows its sign. The lobes rotate with the molecule and are recalculated when its bonds or atoms change.');
+    this.help('Hückel orbitals: the shading of each lobe follows the sign of its coefficient. The lobes rotate with the molecule and are recalculated when its bonds or atoms change.');
     if (one) this.piLevel(one, look.level, (level) => set({ level }));
     if (one) for (const w of this.piWarnings(one)) this.warning(w);
     this.subheading('Format');
-    this.select('Phases', ORBITAL_LOOK_NAMES.map((k): Opt<OrbitalLook> => [k.value, k.label]), look.look, (v) => set({ look: v }));
+    const blended = look.style === 'mo', style = look.style ?? '2d';
+    this.select<'2d' | '3d' | 'mo'>('Style', [['2d', '2-D Lobes'], ['3d', '3-D Lobes'], ['mo', 'Blended Surface']], style, (v) => set({
+      style: v === '2d' ? undefined : v, near: v === '3d', behind: v !== 'mo', clear: undefined,
+      // (solids are told apart best by color, a line drawing by shading: until colors are chosen)
+      ...(v !== '2d' && style === '2d' && look.look !== 'outline' ? { look: 'colour' } : v === '2d' && look.look === 'colour' && !look.colours ? { look: 'shaded' } : {}),
+    }));
+    this.tipOnLast('2-D Lobes are drawn as in a line drawing. 3-D Lobes are shaded as solids. Blended Surface runs neighboring lobes of the same phase together, with a node where the phase changes: a picture of the Hückel orbital, not a computed one.');
+    this.select('Phases', phaseLooks(!!look.style), look.look, (v) => set({ look: v }));
     if (look.look === 'colour') {
       const c = piColours(first);
       this.color('Phase 1 Color', c[0], (v) => set({ colours: [v ?? '#000000', c[1]] }));
       this.color('Phase 2 Color', c[1], (v) => set({ colours: [c[0], v ?? '#000000'] }));
     }
     if (look.look !== 'outline') this.check('Swap Phases', !!look.flip, (v) => set({ flip: v }));
-    this.number('Lobe Length', round(look.size / L, 100), 0.1, 0.2, 5, (v) => set({ size: v * L }), 'The length of the largest lobe, in bond lengths');
-    this.check('Same Size on Every Atom', !!look.equal, (v) => set({ equal: v }), 'Show only the signs of the coefficients. Atoms at a node still have no lobe.');
+    this.number(blended ? 'Orbital Size' : 'Lobe Length', round(look.size / L, 100), 0.1, 0.2, 5, (v) => set({ size: v * L }), blended ? 'The length of a lobe before they run together, in bond lengths' : 'The length of the largest lobe, in bond lengths');
+    if (!blended) this.check('Size by Coefficient', !look.equal, (v) => set({ equal: !v }), 'Make each lobe as long as its coefficient is large: more of the orbital is on that atom. It does not show distance. Atoms at a node have no lobe either way.');
+    if (look.style === '3d') this.check('Nearer Lobes Larger', !!look.near, (v) => set({ near: v }), 'Draw the lobes nearer to you a little larger than the farther ones');
     const atoms = objects.flatMap((o) => o.atoms.filter((a): a is number => a !== undefined)), flat = !atoms.some((id) => inPerspective(this.doc, id));
     this.select<'molecule' | 'side'>('View', [['molecule', 'Follow Molecule'], ['side', 'Side View']], look.side ? 'side' : 'molecule', (v) => set({ side: v === 'side' }));
     this.tipOnLast('Follow Molecule draws the lobes for the angle the molecule is seen at: circles when it lies flat on the page. Side View stands them up on the page, as if the molecule were seen from its edge.');
@@ -626,6 +639,13 @@ export class StylePanel {
     if (!drawn.length) return;
     // the fills of all of them together are the phases above; of some of them, picked out in the group, their own
     const all = drawn.length === objects.reduce((t, o) => t + o.parts.filter(shows).length, 0);
+    if (all && blended) {
+      // (the light on a surface is parts of it, each with its own: one amount for them all would leave none)
+      this.subheading('Transparency');
+      const base = drawn.find((s) => s.orb!.pi!.sheet! % SHEET_EDGES === 0);
+      this.number('Transparency (%)', Math.round((base?.transparency ?? 0) * 100), 5, 0, 95, (v) => set({ clear: v / 100 }), 'How much of the molecule shows through the surface');
+      return;
+    }
     this.subheading(all ? 'Outline and Transparency' : 'Outline and Fill');
     this.shapeControls(drawn, null, all);
   }
@@ -637,7 +657,7 @@ export class StylePanel {
     // highest first, as in the diagram
     const opts = r.orbitals.map((_, k): Opt<string> => [String(k), levelTitle(r, k)]).reverse();
     this.select('Energy Level', [...opts, ['-1', 'p Orbitals (Not Mixed)']], String(level), (v) => pick(Number(v)));
-    this.tipOnLast('Click a level in the diagram, or choose it here, to draw that orbital on the molecule. Each lobe\'s size follows its coefficient, and its shading follows its sign. The lobes rotate with the molecule and are recalculated when its bonds or atoms change.');
+    this.tipOnLast('Click a level in the diagram, or choose it here, to draw that orbital on the molecule. The shading of each lobe follows the sign of its coefficient. The lobes rotate with the molecule and are recalculated when its bonds or atoms change.');
     const o = r.orbitals[level];
     if (o) {
       this.fact('Energy', energyText(o.x), 'α is the energy of a carbon p orbital and β the interaction of two of them in a π bond. β is negative, so α + β lies below α.');

@@ -23,7 +23,7 @@ import { newDocument, objectRun, paraFromStyle, runStyleOf } from '../src/docume
 import * as rt from '../src/richtext';
 import { Deck } from '../src/deck/deck';
 import { Workbook } from '../src/sheet/workbook';
-import { addPi, build, piParts, turn } from './orbital-kit';
+import { addPi, build, piParts, polyene, turn } from './orbital-kit';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const pptxOpts: PptxOptions = { async picture(d) { const b = d.bounds(); return b ? { png: PNG, svg: '<svg xmlns="http://www.w3.org/2000/svg"/>', box: b } : null; }, async svgToPng() { return PNG; } };
@@ -82,7 +82,20 @@ describe.each(Object.keys(TRIPS))('saved in %s', (format) => {
     turn(back, [1, 0, 0], 20);
     expect(told(back).painted.length).toBe(1);
     back.edit('Phases', () => redrawPi(back, piParts(back), { look: 'shaded' }));
-    expect(new Set(piParts(back).filter(shows).map((s) => s.fillColor!.toLowerCase()))).toEqual(new Set(['#9a9a9a', '#ffffff']));
+    expect(new Set(piParts(back).filter(shows).map((s) => s.fillColor!.toLowerCase()))).toEqual(new Set(['#1c1c1c', '#ffffff']));
+  });
+
+  it.each(['3d', 'mo'] as const)('a π system drawn in the style %s goes on being drawn as it would have', async (style) => {
+    const { doc, atoms } = polyene(4);
+    addPi(doc, atoms, { level: 1, look: 'colour', size: 13, style, ...(style === '3d' ? { near: true } : { clear: 0.4 }) });
+    turn(doc, [0.8, 0.6, 0], 60);
+    const back = await TRIPS[format](doc);
+    for (const d of [doc, back]) turn(d, [1, 0, 0], 15);
+    const paint = (d: Doc) => piParts(d).filter(shows).sort((a, b) => a.orb!.part - b.orb!.part).map((s) => [s.orb!.part, s.fill, s.fillColor?.toLowerCase(), s.color?.toLowerCase(), s.lineWidth, +(s.transparency ?? 0).toFixed(3), +(s.lineTransparency ?? 0).toFixed(3)]);
+    expect(paint(back)).toEqual(paint(doc));
+    const { size: a, ...look } = readPi(piParts(back))!.look, { size: b, ...was } = readPi(piParts(doc))!.look;
+    expect(look).toEqual(was);
+    expect(a).toBeCloseTo(b, 1);
   });
 
   it('hybrid and d orbitals go on turning with their atom as they would have', async () => {

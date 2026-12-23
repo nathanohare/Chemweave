@@ -6,7 +6,7 @@
 import type { Pattern, Shape } from '../model';
 import type { Vec } from '../geom';
 import { FADE, SHADE, tint } from '../colours';
-import { flatten, moveSteps, shapeOutline } from '../design/geo';
+import { flatten, isPathId, moveSteps, ORBITAL_LOBE, shapeOutline } from '../design/geo';
 
 export const PATTERNS: [Pattern, string][] = [
   ['hatch', 'Diagonal lines ////'], ['backhatch', 'Diagonal lines \\\\\\\\'], ['crosshatch', 'Cross-hatch'],
@@ -324,8 +324,10 @@ export function linearSpan(b: GradientBox, angle: number): { x0: number; y0: num
  * A gradient out from a point: from (fx, fy) to the circle of radius `r` about (cx, cy). A shaded oval's
  * light falls on its upper left; any other runs from the middle of the box to its corners.
  */
-export function radialSpan(b: GradientBox, shaded = false): { fx: number; fy: number; cx: number; cy: number; r: number } {
+export function radialSpan(b: GradientBox, shaded = false, light?: Vec): { fx: number; fy: number; cx: number; cy: number; r: number } {
   const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+  // (a lobe's: about where it is widest, dark by the time it narrows to its point)
+  if (light) { const y = b.y + b.h * 0.4, r = 0.36 * b.w + 0.17 * b.h; return { fx: cx + light.x * 0.24 * b.w, fy: y + light.y * 0.24 * b.w, cx, cy: y, r }; }
   return shaded ? { fx: b.x + b.w * 0.35, fy: b.y + b.h * 0.3, cx, cy, r: Math.max(b.w, b.h) * 0.6 } : { fx: cx, fy: cy, cx, cy, r: Math.hypot(b.w, b.h) / 2 };
 }
 
@@ -360,17 +362,55 @@ export function gradientBands(polys: Vec[][], angle: number, from: string, to: s
   return out;
 }
 
+/** A fill that shades from one colour to another. */
+export interface FillShade {
+  shaded: boolean;
+  from: string;
+  to: string;
+  radial: boolean;
+  angle: number;
+  /** A colour on the way, and how far along it is. */
+  via?: { at: number; color: string };
+  /** An orbital's lobe: which way its light comes from in its own box (it is turned about, the light isn't). */
+  light?: Vec;
+}
+
 /**
  * How a shape's fill goes from one colour to another: evenly along `angle`, or out from the middle
  * (`radial`; `shaded`: the light of the Shaded look). Null for a fill of one colour, or none.
  */
-export function fillShade(s: Shape): { shaded: boolean; from: string; to: string; radial: boolean; angle: number } | null {
+export function fillShade(s: Shape): FillShade | null {
   if (!s.filled || (s.fill !== 'shaded' && s.fill !== 'gradient')) return null;
   const c = fillInk(s), shaded = s.fill === 'shaded';
+  if (shaded && (isLobe(s) || (s.kind === 'oval' && !!s.fill2))) return { shaded, radial: true, angle: 0, light: lobeLight(s), ...lobeTones(s, c) };
   return {
     shaded, from: shaded ? tint(c, SHADE) : c, to: shaded ? c : s.fill2 ?? '#ffffff',
     radial: shaded ? s.kind === 'oval' : !!s.gradRadial, angle: shaded ? 45 : s.gradAngle ?? 90,
   };
+}
+
+/** Whether a shape is a lobe of an orbital, whichever way it is seen (chem/lobe-3d.ts). */
+const isLobe = (s: Pick<Shape, 'kind' | 'geo' | 'orb'>): boolean => s.kind === 'geo' && (s.geo === ORBITAL_LOBE || (!!s.orb && isPathId(s.geo)));
+
+/** The upper left of the page, as a lobe turned with `rot` (and mirrored) has it in its own box. */
+function lobeLight(s: Pick<Shape, 'rot' | 'flipH' | 'flipV'>): Vec {
+  const r = (-(s.rot ?? 0) * Math.PI) / 180, x = -0.6, y = -0.8;
+  return { x: (x * Math.cos(r) - y * Math.sin(r)) * (s.flipH ? -1 : 1), y: (x * Math.sin(r) + y * Math.cos(r)) * (s.flipV ? -1 : 1) };
+}
+
+/**
+ * The tones of a shaded lobe, from its light spot to its rim. With a second colour (white, usually) that is
+ * most of the lobe and the rim darkens, as in a line drawing; without, it is a solid of its colour with the light on it.
+ */
+function lobeTones(s: Pick<Shape, 'fill2'>, c: string): Pick<FillShade, 'from' | 'to' | 'via'> {
+  if (s.fill2) return { from: s.fill2, via: { at: 0.45, color: mix(s.fill2, c, 0.14) }, to: c };
+  return { from: tint(c, 0.8), via: { at: 0.5, color: c }, to: mix(c, '#000000', 0.42) };
+}
+
+/** The colour a share of the way along. */
+export function shadeAt({ from, to, via }: Pick<FillShade, 'from' | 'to' | 'via'>, t: number): string {
+  if (!via) return mix(from, to, t);
+  return t < via.at ? mix(from, via.color, t / via.at) : mix(via.color, to, (t - via.at) / (1 - via.at));
 }
 
 /** The colour of a shape's fill that is all one colour (a faded one's light tint). */
@@ -382,13 +422,13 @@ export const flatInk = (s: Shape): string => (s.fill === 'faded' ? tint(fillInk(
  * hair's breadth over each other, which leaves no pale line between them. The colours run across the shape's
  * `box`, whichever part of it this is, as the screen's do; what lies past their ends has the end colours.
  */
-export function shadedPieces(region: Vec[][], box: GradientBox, shade: { shaded: boolean; from: string; to: string; radial: boolean; angle: number }, solid = false, steps = 32): { region: Vec[][]; color: string }[] {
+export function shadedPieces(region: Vec[][], box: GradientBox, shade: FillShade, solid = false, steps = 32): { region: Vec[][]; color: string }[] {
   const out: { region: Vec[][]; color: string }[] = [];
   const lap = solid ? 0.002 : 0;
-  const add = (r: Vec[][], i: number) => { const kept = r.filter((p) => p.length > 2); if (kept.length) out.push({ region: kept, color: mix(shade.from, shade.to, i / (steps - 1)) }); };
+  const add = (r: Vec[][], i: number) => { const kept = r.filter((p) => p.length > 2); if (kept.length) out.push({ region: kept, color: shadeAt(shade, i / (steps - 1)) }); };
   if (shade.radial) {
     // (each ring: what is in its outer circle, and what is in its inner one the other way round, which leaves that empty)
-    const span = radialSpan(box, shade.shaded);
+    const span = radialSpan(box, shade.shaded, shade.light);
     if (!(span.r > 0)) return [{ region, color: shade.from }];
     for (let i = 0; i < steps; i++) {
       const hole = i ? region.map((p) => clipConvex(p, gradientCircle(span, i / steps - lap)).reverse()) : [];
@@ -435,7 +475,7 @@ export function clipConvex(poly: Vec[], convex: Vec[]): Vec[] {
  * `hole` cut where the next smaller one is (a translucent fill drawn the other way shows each band through every band
  * under it, and the middle comes out nearly solid).
  */
-export function radialBands(polys: Vec[][], from: string, to: string, steps = 32, rings = false, span = radialSpan(boxAround(polys))): { poly: Vec[]; color: string; step: number; hole?: Vec[] }[] {
+export function radialBands(polys: Vec[][], from: string, to: string, steps = 32, rings = false, span = radialSpan(boxAround(polys)), via?: FillShade['via']): { poly: Vec[]; color: string; step: number; hole?: Vec[] }[] {
   if (!polys.length) return [];
   if (!(span.r > 0)) return [];
   const out: { poly: Vec[]; color: string; step: number; hole?: Vec[] }[] = [];
@@ -443,7 +483,7 @@ export function radialBands(polys: Vec[][], from: string, to: string, steps = 32
   const area = signedArea;
   for (let i = steps - 1; i >= 0; i--) {
     const outer = i < steps - 1 ? circle((i + 1) / steps) : null, inner = rings && i > 0 ? circle(i / steps) : null;
-    const color = mix(from, to, i / Math.max(1, steps - 1));
+    const color = shadeAt({ from, to, via }, i / Math.max(1, steps - 1));
     for (const p of polys) {
       const piece = outer ? clipConvex(p, outer) : p;
       if (piece.length <= 2) continue;

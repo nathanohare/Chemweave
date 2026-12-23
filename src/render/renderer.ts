@@ -198,11 +198,12 @@ const patternPaths = new WeakMap<Shape, { kind: unknown; sig: string; path: Path
 const geoFx = new WeakMap<Shape, { width: number; fx: ShapeFxPaints }>();
 
 /** A canvas's own gradient for a fill that shades from one colour to another, over the shape's box (`ink`: each colour as it is to be painted). */
-function shadeGradient(ctx: CanvasRenderingContext2D, { shaded, from, to, radial, angle }: NonNullable<ReturnType<typeof fillShade>>, ink: (c: string) => string, box: GradientBox): CanvasGradient {
+function shadeGradient(ctx: CanvasRenderingContext2D, { shaded, from, to, radial, angle, via, light }: NonNullable<ReturnType<typeof fillShade>>, ink: (c: string) => string, box: GradientBox): CanvasGradient {
   let g: CanvasGradient;
-  if (radial) { const r = radialSpan(box, shaded); g = ctx.createRadialGradient(r.fx, r.fy, 0, r.cx, r.cy, r.r); }
+  if (radial) { const r = radialSpan(box, shaded, light); g = ctx.createRadialGradient(r.fx, r.fy, 0, r.cx, r.cy, r.r); }
   else { const l = linearSpan(box, angle); g = ctx.createLinearGradient(l.x0, l.y0, l.x1, l.y1); }
   g.addColorStop(0, ink(from));
+  if (via) g.addColorStop(via.at, ink(via.color));
   g.addColorStop(1, ink(to));
   return g;
 }
@@ -3140,7 +3141,7 @@ export class Renderer {
       const alpha = (col: string) => (clear ? withAlpha(col, 1 - clear) : col);
       const shade = fillShade(s);
       if (shade) {
-        const { shaded, from, to, radial, angle } = shade;
+        const { shaded, from, to, radial, angle, via, light } = shade;
         // (where it runs, the same for the screen's gradient and for the bands that stand in for it)
         const box: GradientBox = { x, y, w, h };
         if (typeof ctx.createLinearGradient === 'function') {
@@ -3149,7 +3150,7 @@ export class Renderer {
         } else {
           // pictures and copies: bands of colour, which every format can hold
           // (a translucent radial fill is drawn as separate rings, so the bands don't pile up at the middle)
-          const bands: { poly: Vec[]; color: string; step: number; hole?: Vec[] }[] = radial ? radialBands(outline(), from, to, 32, clear > 0, radialSpan(box, shaded)) : gradientBands(outline(), angle, from, to, 48, box);
+          const bands: { poly: Vec[]; color: string; step: number; hole?: Vec[] }[] = radial ? radialBands(outline(), from, to, 32, clear > 0, radialSpan(box, shaded, light), via) : gradientBands(outline(), angle, from, to, 48, box);
           // (a band's pieces are filled together: an icon's holes run the other way round and stay clear)
           markBands(ctx, true);
           for (let i = 0; i < bands.length;) {

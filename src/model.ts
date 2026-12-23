@@ -1490,6 +1490,8 @@ export interface StepRoles {
 export interface OrbitalTag {
   kind: string;
   look: string;
+  /** Lobes shaded as solids ('3d'), or a π system's orbital as one blended surface ('mo'); not set for lobes as in a line drawing. */
+  style?: '3d' | 'mo';
   flip?: boolean;
   colours?: [string, string];
   part: number;
@@ -1530,6 +1532,16 @@ export interface PiTag {
   part?: boolean;
   /** Deleted by hand: a part with nothing to see, so the object still knows the atom. */
   off?: boolean;
+  /** 3-D lobes: nearer ones are drawn larger. */
+  near?: boolean;
+  /** 3-D lobes: how near the reader its atom is in the molecule, from −1 (farthest) to 1. */
+  d?: number;
+  /** The blended surface's own see-through amount, 0 to 1. */
+  clear?: number;
+  /** A part of the blended surface, not a lobe: which one (chem/pi-orbitals.ts), the lobe length it was drawn for and how wide it was then. */
+  sheet?: number;
+  size?: number;
+  w?: number;
   /** Set by hand: this atom's π electrons and h, the bonds' k (by the atoms' places), the electrons in all, and the other set of published values. */
   e?: number;
   h?: number;

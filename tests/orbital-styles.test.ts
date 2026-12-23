@@ -1,0 +1,172 @@
+// @vitest-environment jsdom
+//
+// How orbitals are drawn: lobes as in a line drawing, lobes shaded as solids, and a π system's orbital as one
+// blended surface; clear of the labels under them, and the same object whichever way they are drawn.
+
+import { describe, expect, it } from 'vitest';
+import { flatten, insideOutline, moveSteps, shapeOutline } from '../src/design/geo';
+import { labelGap, putOrbital, readOrbital } from '../src/chem/orbitals';
+import { readPi, redrawPi, shows, untinted, type PiLook } from '../src/chem/pi-orbitals';
+import { piSurface, SHEET_EDGES } from '../src/chem/pi-surface';
+import { fillShade, shadeAt } from '../src/render/fills';
+import type { Doc, Shape } from '../src/model';
+import { addPi, build, drawnOrder, piParts, polyene, sixRing, snapshot, turn } from './orbital-kit';
+
+const seen = (doc: Doc) => piParts(doc).filter(shows);
+const redraw = (doc: Doc, look: Partial<PiLook>) => doc.edit('Style', () => redrawPi(doc, piParts(doc), look));
+const outline = (s: Shape) => flatten(moveSteps(shapeOutline(s, s.x2 - s.x1, s.y2 - s.y1).body, s.x1, s.y1));
+/** The silhouettes of a blended surface (not the edges of its light). */
+const silhouettes = (doc: Doc) => seen(doc).filter((s) => s.orb!.pi!.sheet! % SHEET_EDGES === 0);
+const phenoxide = () => build([{}, {}, {}, {}, {}, {}, { z: 8, charge: -1 }], [[0, 1, 2], [1, 2, 1], [2, 3, 2], [3, 4, 1], [4, 5, 2], [5, 0, 1], [0, 6, 1]], 6);
+
+describe('lobes keep off the label of their atom', () => {
+  it('start outside the letters, in every direction, and at the atom where there are none', () => {
+    const { doc, atoms } = phenoxide(), gap = labelGap(doc, atoms[6]), size = doc.style.labelSize;
+    // (a capital letter is 0.716 of the type size tall in Arial, set about its atom)
+    expect(gap({ x: 0, y: -1 })).toBeGreaterThan(0.358 * size);
+    expect(gap({ x: 0, y: -1 })).toBeLessThan(0.7 * size);
+    expect(labelGap(doc, atoms[0])({ x: 0, y: -1 })).toBe(0);
+  });
+
+  it('for a π system and a p orbital, flat and tilted', () => {
+    const { doc, atoms } = phenoxide(), o = doc.atoms.get(atoms[6])!, tall = 0.358 * doc.style.labelSize;
+    addPi(doc, atoms, { level: 3, side: true });
+    const clear = (parts: Shape[]) => { for (const s of parts) for (const p of outline({ ...s })) for (const v of p) if (!s.rot || s.rot === 180) expect(Math.abs(v.y - o.y)).toBeGreaterThan(tall); };
+    clear(seen(doc).filter((s) => s.pin!.ref[0] === o.id));
+    const ids = doc.edit('p', () => putOrbital(doc, { kind: 'p', look: 'shaded', angle: 0, size: 12 }, o, o.id));
+    clear(ids.map((id) => doc.shapes.get(id)!));
+    expect(readOrbital(ids.map((id) => doc.shapes.get(id)!))!.spec.size).toBeCloseTo(12, 6);
+  });
+});
+
+describe('the look of a lobe', () => {
+  it('a line drawing’s is white in the middle and dark at its rim; a solid’s has the light on its own color', () => {
+    const { doc, atoms } = polyene(2);
+    addPi(doc, atoms, { side: true });
+    const dark = fillShade(seen(doc).find((s) => s.fill === 'shaded')!)!;
+    expect(shadeAt(dark, 0)).toBe('#ffffff');
+    expect(shadeAt(dark, 1)).toBe('#1c1c1c');
+    redraw(doc, { style: '3d', look: 'colour' });
+    const solid = fillShade(seen(doc)[0])!;
+    expect(solid.via!.color).toBe(seen(doc)[0].fillColor);
+  });
+
+  it('the light comes from the upper left however a lobe is turned', () => {
+    const { doc, atoms } = polyene(2);
+    addPi(doc, atoms, { side: true, style: '3d', look: 'colour' });
+    for (const s of seen(doc)) {
+      const l = fillShade(s)!.light!, r = ((s.rot ?? 0) * Math.PI) / 180;
+      expect(l.x * Math.cos(r) - l.y * Math.sin(r)).toBeCloseTo(-0.6, 6);
+      expect(l.x * Math.sin(r) + l.y * Math.cos(r)).toBeCloseTo(-0.8, 6);
+    }
+  });
+
+  it('3-D lobes nearer the reader are larger, and only with Nearer Lobes Larger', () => {
+    const { doc, atoms } = sixRing();
+    addPi(doc, atoms, { style: '3d', look: 'colour', equal: true, near: true, size: 12 });
+    turn(doc, [1, 0, 0], 65);
+    const wide = () => { const l = seen(doc).filter((s) => s.orb!.part % 2 === 0).sort((a, b) => doc.atoms.get(a.pin!.ref[0])!.depth! - doc.atoms.get(b.pin!.ref[0])!.depth!); return [l[0].x2 - l[0].x1, l[5].x2 - l[5].x1]; };
+    expect(wide()[1]).toBeGreaterThan(1.2 * wide()[0]);
+    expect(readPi(piParts(doc))!.look.size).toBeCloseTo(12, 1);
+    redraw(doc, { near: undefined });
+    expect(wide()[1]).toBeCloseTo(wide()[0], 6);
+  });
+});
+
+describe('the blended surface', () => {
+  // The Hückel orbitals of butadiene have 0, 1, 2 and 3 nodes across the chain, and each side of the molecule has one lump
+  // between nodes (Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., ch. 7).
+  it.each([0, 1, 2, 3])('of butadiene’s orbital %i has a lump for each run of one phase, on each side', (level) => {
+    const { doc, atoms } = polyene(4);
+    addPi(doc, atoms, { style: 'mo', look: 'colour', level, size: 12 });
+    turn(doc, [1, 0, 0], 70);
+    const lumps = silhouettes(doc).map((s) => ({ end: Math.floor(s.orb!.pi!.sheet! / (2 * SHEET_EDGES)), n: outline(s).length }));
+    for (const end of [0, 1]) expect(lumps.filter((l) => l.end === end).reduce((t, l) => t + l.n, 0)).toBe(level + 1);
+    // the two sides of the molecule, one before it and one behind
+    const order = drawnOrder(doc), at = order.indexOf('structure');
+    expect(new Set(silhouettes(doc).map((s) => order.indexOf(`s${s.id}`) > at)).size).toBe(2);
+  });
+
+  it('covers its atoms from above, on a flat drawing, in one phase', () => {
+    const { doc, atoms } = sixRing();
+    addPi(doc, atoms, { style: 'mo', look: 'colour', level: 0, size: 12 });
+    expect(silhouettes(doc).length).toBe(1);
+    const polys = outline(silhouettes(doc)[0]);
+    for (const id of atoms) expect(insideOutline(polys, doc.atoms.get(id)!)).toBe(true);
+  });
+
+  it('stays one object: another level, back to lobes, and back again', () => {
+    const { doc, atoms } = polyene(4);
+    addPi(doc, atoms, { level: 1, size: 12 });
+    turn(doc, [1, 0, 0], 60);
+    const lobes = snapshot(doc).length, id = piParts(doc)[0].orb!.id;
+    redraw(doc, { style: 'mo', look: 'colour' });
+    expect(readPi(piParts(doc))!.look).toMatchObject({ style: 'mo', level: 1, look: 'colour' });
+    expect(readPi(piParts(doc))!.look.size).toBeCloseTo(12, 2);
+    redraw(doc, { level: 3 });
+    expect(new Set(piParts(doc).map((s) => s.orb!.id))).toEqual(new Set([id]));
+    redraw(doc, { style: undefined, look: 'shaded', level: 1 });
+    expect(piParts(doc).length).toBe(8);
+    expect(seen(doc).length).toBe(8);
+    expect(Math.abs(snapshot(doc).length - lobes)).toBeLessThan(60);
+  });
+
+  it('follows a turn in its own plane, a turn on the page and a move; and nothing changes when nothing moved', () => {
+    for (const side of [undefined, true]) {
+      const { doc, atoms } = polyene(4);
+      addPi(doc, atoms, { style: 'mo', level: 1, size: 12, ...(side ? { side } : {}) });
+      const covered = () => atoms.every((id) => { const a = doc.atoms.get(id)!; return seen(doc).some((s) => a.x > s.x1 - 1 && a.x < s.x2 + 1 && a.y > s.y1 - 12 && a.y < s.y2 + 12); });
+      const was = seen(doc)[0].geo;
+      turn(doc, [0, 0, 1], 50);
+      expect(covered()).toBe(true);
+      expect(seen(doc).some((s) => s.geo === was)).toBe(false);
+      const still = snapshot(doc);
+      doc.edit('Nothing', () => { const a = doc.atoms.get(atoms[0])!; doc.updateAtom(a.id, { x: a.x }); });
+      expect(snapshot(doc)).toBe(still);
+      const geo = seen(doc).map((s) => s.geo).sort(), n = piParts(doc).length;
+      doc.edit('Move', () => { for (const id of atoms) { const a = doc.atoms.get(id)!; doc.updateAtom(id, { x: a.x + 40, y: a.y - 7 }); } });
+      expect(covered()).toBe(true);
+      expect(seen(doc).map((s) => s.geo).sort()).toEqual(geo);
+      expect(piParts(doc).length).toBe(n);
+      doc.undo(); doc.undo();
+      expect(seen(doc)[0].geo).toBe(was);
+    }
+  });
+
+  it('a deleted part stays deleted, a painted one keeps its paint, and one transparency is for all of it', () => {
+    const { doc, atoms } = polyene(4);
+    addPi(doc, atoms, { style: 'mo', level: 0, size: 12, look: 'colour' });
+    const [a, b] = silhouettes(doc).concat(seen(doc).filter((s) => s.orb!.pi!.sheet! % SHEET_EDGES === 2)), sheet = b.orb!.pi!.sheet;
+    doc.edit('Paint', () => doc.updateShape(a.id, { fillColor: '#228833' }));
+    doc.edit('Delete', () => doc.removeShape(b.id));
+    turn(doc, [0, 0, 1], 30);
+    const first = () => seen(doc).find((s) => s.orb!.pi!.sheet === a.orb!.pi!.sheet)!;
+    expect(first().fillColor).toBe('#228833');
+    expect(seen(doc).some((s) => s.orb!.pi!.sheet === sheet)).toBe(false);
+    redraw(doc, { clear: 0.65 });
+    expect(first().transparency).toBe(0.65);
+    doc.edit('All', () => { for (const s of seen(doc)) doc.removeShape(s.id); });
+    expect(piParts(doc)).toEqual([]);
+  });
+
+  it('of a long chain, or of values that are no numbers, is worked out in good time or not at all', () => {
+    const at = (i: number): [number, number, number] => [i * 12.5, i % 2 ? 7 : 0, 0], up: [number, number, number] = [0, 0, 1];
+    const chain = piSurface(Array.from({ length: 60 }, (_, i) => ({ at: at(i), up, c: 0.2 })), 12, [0]);
+    expect(chain[0].edges[0].length).toBe(1);
+    for (const bad of [NaN, Infinity, 1e300]) expect(() => piSurface([{ at: [bad, 0, 0], up, c: 1 }, { at: [0, 0, 0], up, c: 1 }], 12)).not.toThrow();
+    expect(piSurface([{ at: [0, 0, 0], up, c: 1 }], 0)).toEqual([]);
+  });
+});
+
+describe('the tint of a selected orbital', () => {
+  it('marks the silhouettes of a surface, not the light on them or the atoms at a node', () => {
+    const { doc, atoms } = phenoxide();
+    addPi(doc, atoms, { level: 3, side: true });
+    redraw(doc, { style: 'mo' });
+    const ids = new Set(piParts(doc).map((s) => s.id)), plain = untinted(doc, ids);
+    expect([...ids].filter((id) => !plain.has(id)).sort()).toEqual(silhouettes(doc).map((s) => s.id).sort());
+    // (a piece of light selected alone is marked)
+    const light = seen(doc).find((s) => s.orb!.pi!.sheet! % SHEET_EDGES)!;
+    expect(untinted(doc, new Set([light.id])).size).toBe(0);
+  });
+});

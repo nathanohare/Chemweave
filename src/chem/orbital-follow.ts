@@ -9,7 +9,7 @@
 
 import type { Atom, Bond, Doc, Entity, Shape } from '../model';
 import { atomNormal, awayFromBonds, inPerspective, intoFrame, outOfFrame } from './atom-frame';
-import { angleOfDir, orbitalAtom, orbitalDepths, orbitalPartsOf, orbitalShapes, pinIn3d, readOrbital, shapeCentre, turnedOnPage, type OrbitalKind, type OrbitalSpec } from './orbitals';
+import { angleOfDir, labelGap, orbitalAtom, orbitalDepths, orbitalPartsOf, orbitalShapes, pinIn3d, readOrbital, shapeCentre, turnedOnPage, type OrbitalKind, type OrbitalSpec } from './orbitals';
 import { apply, type M3, type V3 } from './perspective';
 import { atomsKey, clearNodes, isPiPart, keepPlace, refitPi, shows } from './pi-orbitals';
 import { pinHeld, shapeAxis } from './pins';
@@ -82,8 +82,9 @@ function keepObjects(doc: Doc, before: Before): void {
     if (mine.length && !still.some(shows)) continue;
     if (!left.some(shows)) { for (const s of left) doc.removeShape(s.id); continue; }
     for (const s of mine) doc.updateShape(s.id, { orb: undefined });
-    const has = new Set(left.map((s) => s.orb!.part));
-    for (const s of gone) if (!has.has(s.orb!.part)) { has.add(s.orb!.part); keepPlace(doc, s, left[0]); }
+    // (a blended surface drawn again, all its parts changed, has as many as it needs now: none was deleted)
+    const has = new Set(left.map((s) => s.orb!.part)), again = left.every((s) => before.has('s' + s.id));
+    for (const s of gone) if (!has.has(s.orb!.part) && !(again && s.orb!.pi!.sheet !== undefined)) { has.add(s.orb!.part); keepPlace(doc, s, left[0]); }
   }
 }
 
@@ -214,7 +215,7 @@ function upNow(doc: Doc, atom: number, pin: NonNullable<Shape['pin']>, spec: Orb
 
 /** Draw the parts again in place, each phase and look as it is: the shape drawn last takes the lobe nearest the reader. */
 function draw(doc: Doc, parts: Shape[], spec: OrbitalSpec, at: { x: number; y: number }): void {
-  const depth = orbitalDepths(spec), all = orbitalShapes(spec, at, parts[0].orb!.id);
+  const depth = orbitalDepths(spec), atom = orbitalAtom(doc, parts), all = orbitalShapes(spec, at, parts[0].orb!.id, atom === undefined ? undefined : labelGap(doc, atom));
   const byPart = new Map(parts.map((p) => [p.orb!.part, p]));
   // (a part deleted by hand stays deleted)
   const order = [...all.keys()].filter((i) => byPart.has(i)).sort((a, b) => depth[a] - depth[b] || a - b);

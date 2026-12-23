@@ -1,6 +1,7 @@
 // Atomic and hybrid orbitals drawn on atoms (Chemistry ▸ Orbitals): s, p, d (cloverleaf and dz²),
 // sp/sp²/sp³ hybrids and single lobes, as balloon-shaped lobes (design/geo.ts ORBITAL_LOBE) and
-// ovals. The two phases are told apart by shading, by colour, or not at all, as the user picks.
+// ovals. The two phases are told apart by shading, by colour, or not at all, as the user picks, and
+// the lobes are drawn as in a line drawing or as solids. They start clear of their atom's label.
 // Each orbital is one group of ordinary shapes, so it can be recoloured, resized or taken apart;
 // on an atom, its lobes are stuck to the atom (chem/pins.ts) and go and turn where it goes. Each
 // part remembers how its orbital was asked for (Shape.orb), so the orbital can be changed later.
@@ -15,9 +16,14 @@ import { atomNormal, awayFromBonds, facingBond, inPerspective, intoFrame } from 
 import { MAX_OBJECT_ID } from '../io/xml';
 import { maxOf } from '../io/min-max';
 import { newGroupNumber } from '../group-numbers';
+import { mix } from '../render/fills';
+import { arialWidth } from '../text-metrics';
+import { labelBonds, labelSpec, layoutLabel } from './labels';
 
 export type OrbitalKind = 's' | 'p' | 'd' | 'dz2' | 'sp' | 'sp2' | 'sp3' | 'lobe';
-export type OrbitalLook = 'shaded' | 'colour' | 'outline';
+export type OrbitalLook = 'shaded' | 'solid' | 'colour' | 'outline';
+/** Lobes as in a line drawing (not set), or shaded as solids. */
+export type OrbitalStyle = '3d';
 
 export const ORBITAL_KINDS: { value: OrbitalKind; label: string }[] = [
   { value: 'p', label: 'p (two lobes)' },
@@ -31,14 +37,21 @@ export const ORBITAL_KINDS: { value: OrbitalKind; label: string }[] = [
 ];
 
 export const ORBITAL_LOOKS: { value: OrbitalLook; label: string }[] = [
-  { value: 'shaded', label: 'One phase shaded gray' },
+  { value: 'shaded', label: 'One phase shaded' },
+  { value: 'solid', label: 'One phase solid black' },
   { value: 'colour', label: 'Phases in two colors' },
   { value: 'outline', label: 'Outlines only (no phases)' },
+];
+
+export const ORBITAL_STYLES: { value: OrbitalStyle | '2d'; label: string }[] = [
+  { value: '2d', label: '2-D lobes' },
+  { value: '3d', label: '3-D lobes' },
 ];
 
 export interface OrbitalSpec {
   kind: OrbitalKind;
   look: OrbitalLook;
+  style?: OrbitalStyle;
   /** Which way the first (shaded) lobe points: degrees clockwise from straight up. */
   angle: number;
   /** A lobe's length, in points. */
@@ -61,23 +74,66 @@ export interface OrbitalSpec {
 
 export const PHASE_COLOURS: [string, string] = ['#3b6fb6', '#d0453b'];
 
-/** How one phase is filled and outlined in a look. */
-export function phase(spec: Pick<OrbitalSpec, 'look' | 'colours' | 'flip'>, which: 0 | 1): Partial<Shape> {
-  const k = (spec.flip ? 1 - which : which) as 0 | 1;
-  if (spec.look === 'outline') return { filled: true, fillColor: '#ffffff', color: '#000000' };
-  if (spec.look === 'colour') {
-    const c = (spec.colours ?? PHASE_COLOURS)[k];
-    return { filled: true, fillColor: c, color: c, transparency: 0.35 };
+/** The two colors chosen for the phases; the usual one for any that is no color (a damaged file). */
+const chosen = (spec: Pick<OrbitalSpec, 'colours'>): [string, string] => PHASE_COLOURS.map((c, i) => (/^#[0-9a-f]{6}$/i.test(spec.colours?.[i] ?? '') ? spec.colours![i] : c)) as [string, string];
+
+/** The two phases' colors as they are drawn, in any look. */
+export function phaseInks(spec: Pick<OrbitalSpec, 'look' | 'colours'>): [string, string] {
+  switch (spec.look) {
+    case 'colour': return chosen(spec);
+    case 'solid': return ['#3c3c3c', '#e4e4e4'];
+    case 'outline': return ['#dcdcdc', '#dcdcdc'];
+    default: return ['#7c7c7c', '#e4e4e4'];
   }
-  return { filled: true, fillColor: k === 0 ? '#9a9a9a' : '#ffffff', color: '#000000' };
 }
 
+/** How one phase is filled and outlined in a look. */
+export function phase(spec: Pick<OrbitalSpec, 'look' | 'colours' | 'flip' | 'style'>, which: 0 | 1): Partial<Shape> {
+  const k = (spec.flip ? 1 - which : which) as 0 | 1;
+  if (spec.style === '3d') {
+    const c = phaseInks(spec)[k];
+    return { filled: true, fill: 'shaded', fillColor: c, color: mix(c, '#000000', 0.45), lineWidth: 0.35, lineTransparency: 0.5 };
+  }
+  if (spec.look === 'colour') {
+    const c = chosen(spec)[k];
+    return { filled: true, fill: 'shaded', fill2: '#ffffff', fillColor: c, color: mix(c, '#000000', 0.25) };
+  }
+  if (spec.look === 'outline' || k === 1) return { filled: true, fillColor: '#ffffff', color: '#000000' };
+  if (spec.look === 'solid') return { filled: true, fillColor: '#1c1c1c', color: '#000000' };
+  return { filled: true, fill: 'shaded', fill2: '#ffffff', fillColor: '#1c1c1c', color: '#000000' };
+}
+
+/**
+ * How far from an atom, along a direction on the page, a lobe starts: clear of its label, if it has one (laid out
+ * with Arial's widths, so a drawing is the same wherever it is made).
+ */
+export function labelGap(doc: Doc, id: number): (dir: Vec) => number {
+  const a = doc.atoms.get(id), spec = !a || a.attach || a.multi ? null : labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(id), doc.degree(id), !a.hideCharge, !!a.showCarbon);
+  if (!a || !spec) return () => 0;
+  const size = doc.style.labelSize * (a.s ?? 1), room = 0.12 * size;
+  const { boxes } = layoutLabel(spec, labelBonds(doc, a), size, (t, s) => arialWidth(t, s), a.just);
+  return ({ x, y }) => {
+    let far = 0;
+    // (the letters it comes to one after another: an H above an N, not one across the page)
+    for (const b of [...boxes].sort((p, q) => Math.hypot(p.x1 + p.x2, p.y1 + p.y2) - Math.hypot(q.x1 + q.x2, q.y1 + q.y2))) {
+      const on = (d: number, lo: number, hi: number): [number, number] => (Math.abs(d) < 1e-6 ? (lo < 0 && hi > 0 ? [-Infinity, Infinity] : [1, 0]) : d > 0 ? [lo / d, hi / d] : [hi / d, lo / d]);
+      const [p0, p1] = on(x, b.x1 - room, b.x2 + room), [q0, q1] = on(y, b.y1 - room, b.y2 + room), from = Math.max(p0, q0), to = Math.min(p1, q1);
+      if (from < to && from <= far + 2 * room && to > far) far = to;
+    }
+    return far;
+  };
+}
+
+/** How far out a lobe starts, by its direction (labelGap). */
+type Gap = (dir: Vec) => number;
+const none: Gap = () => 0;
+
 /** A lobe of length `len` with its point at `at`, pointing `angle` degrees clockwise from up. */
-function lobe(at: Vec, angle: number, len: number, fill: Partial<Shape>): Omit<Shape, 'id'> {
+function lobe(at: Vec, angle: number, len: number, fill: Partial<Shape>, gap: Gap = none): Omit<Shape, 'id'> {
   const w = len * LOBE_WIDTH;
   const r = (angle * Math.PI) / 180;
   // the box's middle is half a lobe out from the point
-  const cx = at.x + Math.sin(r) * (len / 2), cy = at.y - Math.cos(r) * (len / 2);
+  const d = { x: Math.sin(r), y: -Math.cos(r) }, out = len / 2 + gap(d), cx = at.x + d.x * out, cy = at.y + d.y * out;
   const rot = ((angle % 360) + 360) % 360;
   return { kind: 'geo', geo: ORBITAL_LOBE, x1: cx - w / 2, y1: cy - len / 2, x2: cx + w / 2, y2: cy + len / 2, ...(rot ? { rot } : {}), ...fill };
 }
@@ -87,19 +143,19 @@ const BACK: Record<string, number> = { sp3: 0.3, sp2: 0.36, sp: 0.42 };
 
 /** What each part of an orbital remembers. */
 function tagOf(spec: OrbitalSpec, part: number, id?: number): OrbitalTag {
-  return { kind: spec.kind, look: spec.look, ...(spec.flip ? { flip: true } : {}), ...(spec.colours ? { colours: spec.colours } : {}), part, ...(id !== undefined ? { id } : {}), ...(spec.up ? { up: spec.up.map(short) } : {}), ...(spec.right ? { right: spec.right.map(short) } : {}), ...(spec.fixed ? { fixed: true } : {}), ...(spec.behind ? { behind: true } : orbitalDepths(spec)[part] > NEARER ? { front: true } : {}) };
+  return { kind: spec.kind, look: spec.look, ...(spec.style ? { style: spec.style } : {}), ...(spec.flip ? { flip: true } : {}), ...(spec.colours ? { colours: spec.colours } : {}), part, ...(id !== undefined ? { id } : {}), ...(spec.up ? { up: spec.up.map(short) } : {}), ...(spec.right ? { right: spec.right.map(short) } : {}), ...(spec.fixed ? { fixed: true } : {}), ...(spec.behind ? { behind: true } : orbitalDepths(spec)[part] > NEARER ? { front: true } : {}) };
 }
 /** How far out of the page a lobe must point (the sine of the angle) to be drawn over its structure. */
 export const NEARER = 0.03;
 const short = (v: number): number => Math.round(v * 1e6) / 1e6 || 0;
 
 /** The shapes of an orbital centred on `at` (in drawing order: the back lobe first), each tagged with how it was asked for. */
-export function orbitalShapes(spec: OrbitalSpec, at: Vec, id?: number): Omit<Shape, 'id'>[] {
-  return untaggedShapes(spec, at).map((sh, part) => ({ ...sh, orb: tagOf(spec, part, id) }));
+export function orbitalShapes(spec: OrbitalSpec, at: Vec, id?: number, gap: Gap = none): Omit<Shape, 'id'>[] {
+  return untaggedShapes(spec, at, gap).map((sh, part) => ({ ...sh, orb: tagOf(spec, part, id) }));
 }
 
-function untaggedShapes(spec: OrbitalSpec, at: Vec): Omit<Shape, 'id'>[] {
-  if (spec.up && spec.kind !== 's') return lobes3d(spec, spec.up, at);
+function untaggedShapes(spec: OrbitalSpec, at: Vec, gap: Gap): Omit<Shape, 'id'>[] {
+  if (spec.up && spec.kind !== 's') return lobes3d(spec, spec.up, at, gap);
   const a = spec.angle, L = spec.size;
   switch (spec.kind) {
     case 's': {
@@ -107,20 +163,20 @@ function untaggedShapes(spec: OrbitalSpec, at: Vec): Omit<Shape, 'id'>[] {
       return [{ kind: 'oval', x1: at.x - r, y1: at.y - r, x2: at.x + r, y2: at.y + r, ...phase(spec, 0) }];
     }
     case 'p':
-      return [lobe(at, a + 180, L, phase(spec, 1)), lobe(at, a, L, phase(spec, 0))];
+      return [lobe(at, a + 180, L, phase(spec, 1), gap), lobe(at, a, L, phase(spec, 0), gap)];
     case 'lobe':
-      return [lobe(at, a, L, phase(spec, 0))];
+      return [lobe(at, a, L, phase(spec, 0), gap)];
     case 'sp': case 'sp2': case 'sp3': {
       // the small back lobe shrinks with more s character: sp³ ¼, sp² ⅓, sp ½ of the front's length (drawn, not to scale)
       const back = BACK[spec.kind];
-      return [lobe(at, a + 180, L * back, phase(spec, 1)), lobe(at, a, L, phase(spec, 0))];
+      return [lobe(at, a + 180, L * back, phase(spec, 1), gap), lobe(at, a, L, phase(spec, 0), gap)];
     }
     case 'd':
-      return [45, 135, 225, 315].map((t, i) => lobe(at, a + t, L * 0.85, phase(spec, (i % 2) as 0 | 1)));
+      return [45, 135, 225, 315].map((t, i) => lobe(at, a + t, L * 0.85, phase(spec, (i % 2) as 0 | 1), gap));
     case 'dz2': {
       const rw = L * 0.62, rh = L * 0.2;
       const ring: Omit<Shape, 'id'> = { kind: 'oval', x1: at.x - rw, y1: at.y - rh, x2: at.x + rw, y2: at.y + rh, ...(a % 360 ? { rot: ((a % 360) + 360) % 360 } : {}), ...phase(spec, 1) };
-      return [ring, lobe(at, a + 180, L, phase(spec, 0)), lobe(at, a, L, phase(spec, 0))];
+      return [ring, lobe(at, a + 180, L, phase(spec, 0), gap), lobe(at, a, L, phase(spec, 0), gap)];
     }
   }
 }
@@ -148,10 +204,10 @@ export function across(v: V3): V3 {
 }
 
 /** An orbital's shapes seen in perspective, in their usual order (see orbitalDepths for which goes over which). */
-function lobes3d(spec: OrbitalSpec, up: V3, at: Vec): Omit<Shape, 'id'>[] {
+function lobes3d(spec: OrbitalSpec, up: V3, at: Vec, gap: Gap): Omit<Shape, 'id'>[] {
   const L = spec.size;
   return lobeDirs(spec.kind, up, spec.right ?? across(up)).map((l) => {
-    if (l) return { ...lobeAlong(at, l.dir, L * l.k), ...phase(spec, l.phase) };
+    if (l) return { ...lobeAlong(at, l.dir, L * l.k, gap), ...phase(spec, l.phase) };
     // a dz²'s ring lies square to its axis: a circle seen down it, and never thinner than the ring is thick
     const rw = L * 0.62, rh = Math.max(L * 0.2, rw * Math.abs(up[2])), rot = angleOfDir({ x: up[0], y: up[1] });
     return { kind: 'oval' as const, x1: at.x - rw, y1: at.y - rh, x2: at.x + rw, y2: at.y + rh, ...(rot ? { rot } : {}), ...phase(spec, 1) };
@@ -201,7 +257,7 @@ export function readOrbital(parts: Shape[]): { spec: OrbitalSpec; at: Vec } | nu
   const kind = t.kind as OrbitalKind;
   const vec = (v: number[] | undefined): V3 | undefined => (v?.length === 3 ? [v[0], v[1], v[2]] : undefined);
   const up = vec(t.up), right = vec(t.right);
-  const base = { kind, ...(t.fixed ? { fixed: true } : {}), ...(t.behind ? { behind: true } : {}), look: (LOOKS.has(t.look) ? t.look : 'shaded') as OrbitalLook, ...(t.flip ? { flip: true } : {}), ...(t.colours ? { colours: t.colours } : {}) };
+  const base = { kind, ...(t.fixed ? { fixed: true } : {}), ...(t.behind ? { behind: true } : {}), look: (LOOKS.has(t.look) ? t.look : 'shaded') as OrbitalLook, ...(t.style === '3d' ? { style: '3d' as const } : {}), ...(t.flip ? { flip: true } : {}), ...(t.colours ? { colours: t.colours } : {}) };
   // seen in perspective: a lobe's width tells the size, whichever way it is turned, and the angle is the way the orbital leans on the page
   if (up && kind !== 's') {
     const part = tagged.find((s) => s.kind === 'geo' && lobeDirs(kind, up, up)[s.orb!.part]) ?? tagged[0];
@@ -354,7 +410,7 @@ export function putOrbital(doc: Doc, given: OrbitalSpec, at: Vec, atom?: number,
   const spec = atom !== undefined && !given.up && given.kind !== 's' && inPerspective(doc, atom) ? { ...given, ...standing(doc, given, atom) } : given;
   const depth = orbitalDepths(spec);
   // (put in from the back, so the part nearest the reader is drawn last)
-  const shapes = orbitalShapes(spec, at, newOrbitalId(doc)).sort((a, b) => depth[a.orb!.part] - depth[b.orb!.part]);
+  const shapes = orbitalShapes(spec, at, newOrbitalId(doc), atom !== undefined ? labelGap(doc, atom) : none).sort((a, b) => depth[a.orb!.part] - depth[b.orb!.part]);
   const g = grp ?? (shapes.length > 1 ? newGroupNumber(doc) : undefined);
   return shapes.map((sh) => {
     const flat = atom !== undefined ? makePin(doc, 'atom', [atom], shapeCentre(sh), shapeAxis(sh)) ?? undefined : undefined;
@@ -420,7 +476,7 @@ export const ORBITAL_KIND_NAMES: { value: OrbitalKind; label: string }[] = [
 
 /** The phase looks with short names, for the Style panel. */
 export const ORBITAL_LOOK_NAMES: { value: OrbitalLook; label: string }[] = [
-  { value: 'shaded', label: 'One phase shaded' }, { value: 'colour', label: 'Two colors' }, { value: 'outline', label: 'Outlines only' },
+  { value: 'shaded', label: 'One phase shaded' }, { value: 'solid', label: 'One phase solid' }, { value: 'colour', label: 'Two colors' }, { value: 'outline', label: 'Outlines only' },
 ];
 
 /** An angle typed in a Rotation box: degrees clockwise from up, or 'auto' (blank or "Auto"). */
