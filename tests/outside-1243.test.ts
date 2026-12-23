@@ -183,7 +183,7 @@ describe('Find in Files: a numbered group too large to draw out is no hit', () =
     expect(INDEX_VERSION).toBe(10);
     // (an index of an earlier version is dropped, so each file in it is read again)
     expect(Object.keys(parseIndex(JSON.stringify({ version: 6, files: { '/Example Lab/a.cdxml': { size: 10, modified: 1, read: 1, structures: [] } } })).files)).toEqual([]);
-    expect(Object.keys(parseIndex(JSON.stringify({ version: 9, files: { '/Example Lab/a.cdxml': { size: 10, modified: 1, read: 1, structures: [] } } })).files)).toEqual(['/Example Lab/a.cdxml']);
+    expect(Object.keys(parseIndex(JSON.stringify({ version: INDEX_VERSION, files: { '/Example Lab/a.cdxml': { size: 10, modified: 1, read: 1, structures: [] } } })).files)).toEqual(['/Example Lab/a.cdxml']);
   });
 });
 
