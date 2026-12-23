@@ -15,6 +15,7 @@ import { formatValue, numberFitting, numberWrapping, turnedNumber, turnedPlace, 
 import { readTyped, isError, CellError, percentEntry } from '../sheet/values';
 import { chemPieces, showsChem } from '../sheet/cell-text';
 import { type RunLook, type TextRun, type ToggleLook, looksOf, lookPieces, runsOf, runsForInput, looksForInput, sameRuns } from '../sheet/rich-text';
+import { freeForText } from '../sheet/text-run';
 import { RichInput } from './rich-input';
 
 /** Keys that format the selected text while typing in a cell. */
@@ -181,6 +182,9 @@ const PAGE_GAP = 18;
 
 /** A part of the grid on the screen: where it is, the sheet position at its corner, the cells it shows, and the rows and columns that belong in it. */
 type Region = { x: number; y: number; w: number; h: number; ox: number; oy: number; r1: number; r2: number; c1: number; c2: number; rlo: number; rhi: number; clo: number; chi: number };
+
+/** What a cell holds that its row's height is fitted to. */
+type Measured = { structure?: Structure; input?: string; runs?: { size?: number }[] };
 
 type Drag =
   | { kind: 'select'; pointer: number }
@@ -557,10 +561,10 @@ export class SheetView {
    * change: they are worked out once (`base`), and only the dragged column's cells are measured
    * again for each step.
    */
-  private autoDrag: { sheet: Sheet; edits: number; col: number; base: Map<number, number>; keys: number[] } | null = null;
+  private autoDrag: { sheet: Sheet; edits: number; col: number; base: Map<number, number>; cells: [number, Measured][] } | null = null;
 
   /** The height one cell needs (0 when the standard height does). */
-  private cellAutoHeight(s: Sheet, row: number, col: number, c: { structure?: Structure; input?: string; runs?: { size?: number }[] }): number {
+  private cellAutoHeight(s: Sheet, row: number, col: number, c: Measured): number {
     const style = s.styleAt(row, col);
     let h = 0;
     if (c.structure) {
@@ -618,6 +622,27 @@ export class SheetView {
     return n;
   }
 
+  /** Every cell with something to fit its row to: those filled in, and those an array's values spilled into. */
+  private *filledCells(s: Sheet): Iterable<[number, Measured]> {
+    const spilled = s.spillOwner;
+    for (const x of s.cells) yield spilled.has(x[0]) && !x[1].input && !x[1].structure ? [x[0], { input: '=' }] : x;
+    if (!spilled.size) return;
+    // (an array can fill a million cells: only where a column's, row's or block's look could need a taller row)
+    const tall = (st: CellStyle | undefined) => !!st && (!!st.wrap || !!st.rotate || (st.size ?? 0) > CELL_SIZE);
+    const everywhere = tall(s.wb.normalStyle), rows = [...s.rowStyles].filter(([, st]) => tall(st)).map(([r]) => r);
+    const blocks = s.rangeStyles.filter((b) => tall(b.style)).map((b) => b.range);
+    for (const sp of s.spills.values()) {
+      for (let c = sp.c1; c <= sp.c2; c++) {
+        const all = everywhere || tall(s.colStyles.get(c)) || tall(s.colDefs.get(c)?.style);
+        const spans: [number, number][] = all ? [[sp.r1, sp.r2]] : [
+          ...rows.filter((r) => r >= sp.r1 && r <= sp.r2).map((r): [number, number] => [r, r]),
+          ...blocks.filter((b) => c >= b.c1 && c <= b.c2).map((b): [number, number] => [Math.max(b.r1, sp.r1), Math.min(b.r2, sp.r2)]),
+        ];
+        for (const [r1, r2] of spans) for (let r = r1; r <= r2; r++) { const k = keyOf(r, c); if (spilled.has(k) && !s.cells.has(k)) yield [k, { input: '=' }]; }
+      }
+    }
+  }
+
   /** The height a row needs for its structures and wrapped text (null: the standard height). */
   autoHeights(s: Sheet): Map<number, number> {
     const out = new Map<number, number>();
@@ -626,9 +651,9 @@ export class SheetView {
     const d = this.autoDrag;
     if (d && d.sheet === s && d.edits === this.wb!.edits) {
       for (const [r, h] of d.base) out.set(r, h);
-      for (const k of d.keys) { const c = s.cells.get(k); if (c) add(rowOf(k), this.cellAutoHeight(s, rowOf(k), colOf(k), c)); }
+      for (const [k, c] of d.cells) add(rowOf(k), this.cellAutoHeight(s, rowOf(k), colOf(k), c));
     } else {
-      for (const [k, c] of s.cells) add(rowOf(k), this.cellAutoHeight(s, rowOf(k), colOf(k), c));
+      for (const [k, c] of this.filledCells(s)) add(rowOf(k), this.cellAutoHeight(s, rowOf(k), colOf(k), c));
     }
     // rows Excel fitted itself, where nothing here fits them
     for (const [r, px] of s.fittedRows) if (!out.has(r)) out.set(r, px);
@@ -653,13 +678,13 @@ export class SheetView {
   /** A border is being dragged (`col`: the column whose width changes, or -1 for a row, which changes nothing here): remember what the other cells need. */
   private startAutoDrag(s: Sheet, col: number): void {
     const base = new Map<number, number>();
-    const keys: number[] = [];
-    for (const [k, c] of s.cells) {
-      if (colOf(k) === col) { keys.push(k); continue; }
+    const cells: [number, Measured][] = [];
+    for (const [k, c] of this.filledCells(s)) {
+      if (colOf(k) === col) { cells.push([k, c]); continue; }
       const h = this.cellAutoHeight(s, rowOf(k), colOf(k), c);
       if (h > DEFAULT_ROW_H) base.set(rowOf(k), Math.min(MAX_AUTO_ROW, Math.max(base.get(rowOf(k)) ?? 0, Math.ceil(h))));
     }
-    this.autoDrag = { sheet: s, edits: this.wb!.edits, col, base, keys };
+    this.autoDrag = { sheet: s, edits: this.wb!.edits, col, base, cells };
   }
 
   private lineHeight(style: CellStyle | undefined): number {
@@ -1071,7 +1096,7 @@ export class SheetView {
 
   /** The column of the cell whose text shows at `x` in this cell: its own, or for an empty one that of a text to its left too long for its cell (as drawText runs it on). */
   private spilledFrom(row: number, col: number, x: number): number {
-    const s = this.sheet!, empty = (c: number) => { const v = s.values.get(keyOf(row, c)); return (v === undefined || v === null || v === '') && !s.cell(row, c)?.structure && !s.mergeAt(row, c); };
+    const s = this.sheet!, empty = (c: number) => freeForText(s, row, c);
     let c = col;
     // (a hidden column shows none of its text)
     while (c > 0 && col - c < 60 && (empty(c) || (c !== col && s.hiddenCols.has(c)))) c--; // bounded: 60 columns, as far as a text runs on
@@ -2445,8 +2470,7 @@ export class SheetView {
     if (tw > w - 2 * pad && typeof v === 'string' && align === 'left') {
       let cc = c + 1;
       while (cc <= Math.min(g.c2 + 20, c + 60) && clipW < tw + 2 * pad) {
-        const nv = s.values.get(keyOf(r, cc));
-        if ((nv !== undefined && nv !== null && nv !== '') || s.cell(r, cc)?.structure || s.mergeAt(r, cc)) break;
+        if (!freeForText(s, r, cc)) break;
         clipW = X(cc + 1) - x;
         last = cc;
         cc++;
@@ -2664,7 +2688,7 @@ export class SheetView {
     const vw = this.scroller.clientWidth, vh = this.scroller.clientHeight;
     const HW = this.HW, HH = this.HH, OW = this.OW, OH = this.OH;
     if (!HW && !HH) return;
-    const sel = growToMerges(s, this.sel.range);
+    const sels = this.areas().map((a) => growToMerges(s, a));
     const accent = this.accent();
     const css = getComputedStyle(this.el);
     const headBg = css.getPropertyValue('--sh-head').trim() || '#f3f4f6';
@@ -2676,7 +2700,8 @@ export class SheetView {
     const filtered = s.filterRows();
     ctx.font = `${12 * Math.min(1.2, Math.max(0.8, this.zoom))}px ${CELL_FONT}`;
     ctx.textBaseline = 'middle';
-    const allRows = sel.r1 === 0 && sel.r2 >= MAX_ROWS - 1, allCols = sel.c1 === 0 && sel.c2 >= MAX_COLS - 1;
+    const wholeCols = sels.filter((a) => a.r1 === 0 && a.r2 >= MAX_ROWS - 1), wholeRows = sels.filter((a) => a.c1 === 0 && a.c2 >= MAX_COLS - 1);
+    const hasCol = (list: Range[], c: number) => list.some((a) => c >= a.c1 && c <= a.c2), hasRow = (list: Range[], r: number) => list.some((a) => r >= a.r1 && r <= a.r2);
     const heads = s.viewOpts?.headings !== false;
     // column letters (below the outline's buttons)
     const doneCols = new Set<string>();
@@ -2691,14 +2716,14 @@ export class SheetView {
         doneCols.add(id);
         const x = g.x + this.cols.pos(c) - g.ox, w = this.cols.size(c);
         if (!w) continue;
-        const on = c >= sel.c1 && c <= sel.c2;
+        const on = hasCol(sels, c);
         if (on) {
           ctx.fillStyle = soft;
           ctx.fillRect(x, OH, w, HH - OH);
           ctx.fillStyle = accent;
           ctx.fillRect(x, HH - 2, w, 2);
         }
-        ctx.fillStyle = on && allRows ? accent : headText;
+        ctx.fillStyle = hasCol(wholeCols, c) ? accent : headText;
         ctx.textAlign = 'center';
         ctx.fillText(colName(c), x + w / 2, OH + (HH - OH) / 2 + 1);
         ctx.fillStyle = '#d6dae1';
@@ -2719,7 +2744,7 @@ export class SheetView {
         doneRows.add(id);
         const y = g.y + this.rows.pos(r) - g.oy, h = this.rows.size(r);
         if (!h) continue;
-        const on = r >= sel.r1 && r <= sel.r2;
+        const on = hasRow(sels, r);
         if (on) {
           ctx.fillStyle = soft;
           ctx.fillRect(OW, y, HW - OW, h);
@@ -2728,7 +2753,7 @@ export class SheetView {
         }
         // rows of a filtered table show their numbers in the accent colour, as in Excel
         const inFilter = filtered && r >= filtered.r1 && r <= filtered.r2 && Object.keys(s.filter!.conditions).length > 0;
-        ctx.fillStyle = (on && allCols) || inFilter ? accent : headText;
+        ctx.fillStyle = hasRow(wholeRows, r) || inFilter ? accent : headText;
         ctx.textAlign = 'right';
         ctx.fillText(String(r + 1), HW - 6, y + Math.min(h, 20 * this.zoom) / 2 + 1);
         ctx.fillStyle = '#d6dae1';
@@ -3388,7 +3413,7 @@ export class SheetView {
           // (a date left as it was goes in whole, with the part of a second its text leaves out)
           // (and a percentage as the box shows it: the 1.5 a percent cell holds would be 1.5% in another)
           const held = changed ? text : s.effectiveInput(e.r, e.c) ?? '';
-          const raw = text.endsWith('%') ? text : held, fmt = held !== text ? s.styleAt(e.r, e.c)?.numFmt : undefined;
+          const raw = text.endsWith('%') ? text : held, fmt = changed ? undefined : s.styleAt(e.r, e.c)?.numFmt;
           const block = { rows: 1, cols: 1, cells: [[{ input: text }]], origin: { row: e.r, col: e.c } };
           // (records the filter hides are left as they are, as in Excel)
           const out = s.filteredOut();
@@ -3407,9 +3432,11 @@ export class SheetView {
               if (def && text.startsWith('=') && normalizeFormula(shiftFormula(text, r - e.r, c - e.c)) === normalizeFormula(shiftFormula(def.formula, r - def.firstRow, 0))) continue;
               if (text.startsWith('=') && s.styleAt(r, c)?.numFmt !== '@') s.paste({ row: r, col: c }, block, 'values');
               else {
+                const own = s.styleAt(r, c)?.numFmt;
                 s.typeInput(r, c, raw, runs);
+                // (the format of the cell it comes from, not the one the typing alone suggests: 95.0%, not 95%)
                 // (95% goes in as 95 under a heading that says %: no percentage any more)
-                if (fmt && !s.styleAt(r, c)?.numFmt && s.cell(r, c)?.input === raw) s.patchStyle({ r1: r, c1: c, r2: r, c2: c }, { numFmt: fmt });
+                if (fmt && !own && (s.styleAt(r, c)?.numFmt || held !== text && s.cell(r, c)?.input === raw)) s.patchStyle({ r1: r, c1: c, r2: r, c2: c }, { numFmt: fmt });
               }
               wrapsAt(r, c);
             }

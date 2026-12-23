@@ -5,7 +5,7 @@
 // Checks are kept per atom and refreshed for edited atoms, nearby atoms, and affected
 // aromatic ring systems.
 
-import { isMetalAtom, isOxideBond, joinValence, LONG_BOND, otherIsMetal, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type AtomWatch, type Bond, type Doc } from '../model';
+import { isMetalAtom, isOxideBond, joinValence, LONG_BOND, otherIsMetal, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type AtomWatch, type Bond, type Doc, type Shape } from '../model';
 import { metalCarbonyl } from './hapto';
 import { aromaticAsSingle, aromaticBondInRing, drawnAsSingle } from './aromatic';
 import { lineLigands } from './hapto-kekule';
@@ -15,13 +15,14 @@ import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { electronsOf } from './atom-electrons';
 import { pairCount } from './lone-pairs';
 import { isLonePair, pairOwner, symbolShown } from './mechanism';
-import { diatomicBridge } from './diatomic-bridge';
+import { labelBridge } from './diatomic-bridge';
 import { atomLabelGraph, unreadIon, bracketsUnbalanced, isocyanideLabel, labelDonates, labelGraph, labelJoinAt, labelOverValent, tokenize, type OverValent } from './labels';
 import { hapticReading } from './molfile';
 import { labelMarksGoTo } from './label-own-marks';
 import { loneIon } from './species';
 import { givenPairs } from './given-pairs';
 import { metalEnds } from './later-joins';
+import { unpairedRepeats, unpairedRepeatText } from './polymer';
 import { atomDrawn, figureHeld } from '../editor/frames';
 
 /** Atoms closer than this (a fraction of the bond length) look dropped on top of each other. */
@@ -233,8 +234,8 @@ export function atomWarnings(doc: Doc, a: Atom, /** How many lone pairs are draw
     if (!a.group && bracketsUnbalanced(a.label)) out.push(`The brackets in “${a.label}” don't pair up.`);
     // (an ion on its own, SO4 with a 2−, HSO4 with a − or typed so, is written as that ion, molfile.ts)
     else if (!a.group && !a.isotope && !a.radical && !doc.adj.get(a.id)?.length && loneIon(a.label, a.charge)) { /* nothing to say */ }
-    // (N2 or O2 between two atoms, one bond on each of its atoms: within their valences)
-    else if (diatomicBridge(doc, a)) { /* nothing to say */ }
+    // (N2, O2 or a group such as CH2CH2 between two atoms, one bond on each of its atoms: within their valences)
+    else if (labelBridge(doc, a)) { /* nothing to say */ }
     else if (!atomLabelGraph(a, ext) || (!a.group && unreadIon(a.label, ext, a.charge))) out.push(`“${a.label}” can't be read as chemistry, so it's excluded from the formula and mass.`);
     else {
       // (the label's first atom may give the metal a lone pair: THF's O, DMSO's S)
@@ -467,6 +468,12 @@ export class StructureChecks {
   /** The atoms each multicenter point stood for when last looked at. */
   private centres = new Map<number, number[]>();
 
+  /** Warnings by bracket id: a repeat label that counts for nothing (unpairedRepeats). */
+  readonly brackets = new Map<number, string[]>();
+  private bracketsAt = -1;
+  /** The brackets whose warning came or went at the last update. */
+  bracketsChanged: number[] = [];
+
   constructor(private doc: Doc) {
     this.watch = doc.watchAtoms();
   }
@@ -489,6 +496,20 @@ export class StructureChecks {
     this.pairs = now;
   }
 
+  /** Looks for repeat brackets with no partner, in a drawing with a structure to count. */
+  private checkBrackets(): void {
+    const doc = this.doc;
+    this.bracketsChanged = [];
+    if (this.bracketsAt === doc.version) return;
+    this.bracketsAt = doc.version;
+    const now = new Map((doc.atoms.size ? unpairedRepeats(doc) : []).map((s) => [s.id, [unpairedRepeatText(s)]]));
+    for (const id of new Set([...now.keys(), ...this.brackets.keys()])) if (!sameList(now.get(id), this.brackets.get(id))) this.bracketsChanged.push(id);
+    if (!this.bracketsChanged.length) return;
+    this.brackets.clear();
+    for (const [id, text] of now) this.brackets.set(id, text);
+    this.version++;
+  }
+
   /** Look at these atoms again (something a warning depends on has changed, such as a stereo label). */
   recheck(atoms: Iterable<number>): void {
     for (const id of atoms) this.watch.ids.add(id);
@@ -505,6 +526,7 @@ export class StructureChecks {
     for (const [from, other] of [[held, this.held], [this.held, held]]) for (const id of from) if (!other.has(id)) w.ids.add(id);
     this.held = held;
     this.countPairs();
+    this.checkBrackets();
     if (w.all) {
       w.all = false;
       w.ids.clear();
@@ -695,10 +717,14 @@ export class StructureChecks {
     return b.ignoreWarnings ? undefined : this.bonds.get(b.id);
   }
 
+  forShape(s: Shape): string[] | undefined {
+    return s.ignoreWarnings ? undefined : this.brackets.get(s.id);
+  }
+
   /** Every warning not ignored, in drawing order (top to bottom, then left to right). */
-  list(): { kind: 'atom' | 'bond'; id: number; text: string[]; x: number; y: number }[] {
+  list(): { kind: 'atom' | 'bond' | 'shape'; id: number; text: string[]; x: number; y: number }[] {
     const doc = this.doc;
-    const out: { kind: 'atom' | 'bond'; id: number; text: string[]; x: number; y: number }[] = [];
+    const out: { kind: 'atom' | 'bond' | 'shape'; id: number; text: string[]; x: number; y: number }[] = [];
     for (const [id, text] of this.atoms) {
       const a = doc.atoms.get(id);
       if (a && !a.ignoreWarnings) out.push({ kind: 'atom', id, text, x: a.x, y: a.y });
@@ -709,6 +735,10 @@ export class StructureChecks {
       const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
       out.push({ kind: 'bond', id, text, x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 });
     }
+    for (const [id, text] of this.brackets) {
+      const s = doc.shapes.get(id);
+      if (s && !s.ignoreWarnings) out.push({ kind: 'shape', id, text, x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 });
+    }
     const row = doc.style.bondLength * 3;
     return out.sort((u, v) => Math.floor(u.y / row) - Math.floor(v.y / row) || u.x - v.x);
   }
@@ -718,11 +748,12 @@ export class StructureChecks {
     return this.ignored().length;
   }
 
-  /** The atoms and bonds with warnings the person has chosen to ignore. */
-  ignored(): { kind: 'atom' | 'bond'; id: number }[] {
-    const out: { kind: 'atom' | 'bond'; id: number }[] = [];
+  /** The atoms, bonds and brackets with warnings the person has chosen to ignore. */
+  ignored(): { kind: 'atom' | 'bond' | 'shape'; id: number }[] {
+    const out: { kind: 'atom' | 'bond' | 'shape'; id: number }[] = [];
     for (const id of this.atoms.keys()) if (this.doc.atoms.get(id)?.ignoreWarnings) out.push({ kind: 'atom', id });
     for (const id of this.bonds.keys()) if (this.doc.bonds.get(id)?.ignoreWarnings) out.push({ kind: 'bond', id });
+    for (const id of this.brackets.keys()) if (this.doc.shapes.get(id)?.ignoreWarnings) out.push({ kind: 'shape', id });
     return out;
   }
 }

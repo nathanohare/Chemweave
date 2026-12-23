@@ -15,6 +15,7 @@ import { hybridsOnPage } from '../chem/hybrid';
 import type { Atom, Bond, Caption, Arrow, Shape, Contents, TextRun, Pin, Frame, ParaStyle, StepRoles, StereoLabel, HighlightStyle, Attachment, TableCell, TableData, EnhancedStereo, MorphStep, PictureFx, BackgroundRemoval, Media, PictureLook, OrbitalTag, ShapeGlow, ShapeBevel, ShapeReflection, PicFill, ShapeMath, ArrowTextLook } from '../model';
 import { fileOrderShown, soundKept } from '../model';
 import { emptyTable } from '../table';
+import { MAX_PLACE } from './far-places';
 import { MAX_OBJECT_ID } from './xml';
 import { ENERGY_DEFAULTS, ENERGY_PRESETS, soundEnergyValue, soundEnergyZeros } from '../design/energy';
 import { newPlate } from '../design/plates';
@@ -24,8 +25,6 @@ import { sanitizeEcount } from '../chem/ecount-settings';
 import { newDiagram } from '../design/diagrams';
 import { newChartBox } from '../sheet/chart-box';
 
-/** How far from the origin (in points) a pasted drawing's places, and any length, may be: far beyond any page. */
-export const MAX_PLACE = 1e6;
 
 type Obj = Record<string, unknown>;
 type Check = (v: unknown) => boolean;
@@ -200,7 +199,7 @@ const shape = {
   fill2: '', gradAngle: 0, gradRadial: true, pattern: oneOf('hatch', 'backhatch', 'crosshatch', 'horizontal', 'vertical', 'grid', 'dots', 'dense-dots'),
   patternColor: '', patternSize: 0, patternTransparency: 0, patternClear: true, lineTransparency: 0, fillColor: '', fade: 0, rounded: true, radius: 0, shadow: true,
   shadowBetween: true, shadowSize: 0, shadowColor: '', shadowOpacity: 0, shadowAngle: 0, shadowBlur: 0, glow, softEdge: 0, bevel, reflection,
-  picFill, bold: true, symbol: '', bracket: oneOf('square', 'round', 'curly'), pair: true, bracketPair: 0, repeat: '',
+  picFill, bold: true, symbol: '', bracket: oneOf('square', 'round', 'curly'), pair: true, bracketPair: 0, repeat: '', ignoreWarnings: true,
   repeatLook: { color: '', face: 0, size: 0 }, picture: true, src: '', px: { w: 0, h: 0 }, video: media, link: '',
   zoom: { back: true, to: '', summary: true }, crop: { l: 0, t: 0, r: 0, b: 0 }, phPic: 0, look, fx, color: '', z: 0, alt: '', name: '',
   hidden: true, locked: true, table, chart: specimenOf(newChartBox('bar'), newChartBox('line'), newChartBox('pie'), { chart: { hole: 0, series: [{ xLevels: '', pieLabels: '', labelFmt: '', sourceFmt: '' }] }, autoChem: true }), math, frame,

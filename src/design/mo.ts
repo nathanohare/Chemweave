@@ -62,6 +62,8 @@ export interface MoSpec {
   molecule?: string;
   /** The neutral molecule's valence electrons, kept when a ready-made molecule is changed to Custom (its side levels show no electrons to count). */
   neutral?: number;
+  /** The height the diagram had before it grew to hold a ready-made molecule's names, and the one it grew to, in points (see pickMolecule). */
+  grown?: { from: number; to: number };
   /**
    * Names and titles are rich text kept as markup (parseMarkup), drawn exactly as written. Not set
    * in diagrams made before rich text: theirs went through chemical interpretation (chemRuns),
@@ -624,6 +626,23 @@ export function setMolecule(spec0: MoSpec, id: string): MoSpec {
   const was = moMolecule(spec.molecule);
   const filled = fromAtoms(was?.center ?? 'H', was?.outer ?? 'H')!;
   return { ...look, levels: filled.levels, titles: filled.titles, atoms: filled.atoms };
+}
+
+/**
+ * A diagram `h` tall with another molecule picked (setMolecule), and the height it then takes, when that changes: a
+ * ready-made molecule has twice the levels of most two-atom diagrams, so one shorter than its names need grows, and the
+ * height it had (MoSpec.grown) comes back with Two Atoms or Custom, unless it was changed since.
+ */
+export function pickMolecule(spec: MoSpec, h: number, id: string, L: number): { mo: MoSpec; h?: number } {
+  const { grown, ...mo } = setMolecule(spec, id), need = moleculeHeight(L);
+  if (moMolecule(id)) return h < need ? { mo: { ...mo, grown: { from: h, to: need } }, h: need } : { mo: { ...mo, ...(grownHeight(grown, h) !== undefined ? { grown } : {}) } };
+  const from = grownHeight(grown, h);
+  return from === undefined ? { mo } : { mo, h: from };
+}
+
+/** The height a diagram `h` tall had before it grew for a molecule; undefined when it didn't, or was changed since (or a file's is no height). */
+export function grownHeight(grown: MoSpec['grown'], h: number): number | undefined {
+  return grown && grown.to === h && Number.isFinite(grown.from) && grown.from > 0 && grown.from < h ? grown.from : undefined;
 }
 
 /** Whether the orbital pictures are drawn: asked for, and two atoms (a two-atom picture would mislead for a larger molecule). */

@@ -8,7 +8,7 @@
 import type { BackgroundRemoval, PictureFx } from '../model';
 import { SEPIA_LIGHT, WASHOUT, isAdjustGd, knownShape, tidyFx } from '../render/picture-fx';
 import { hex6, kid, kids, NS } from './ooxml';
-import { applyColorMods, dmlFraction, opacityOf, systemColorHex } from './dml-color';
+import { applyColorMods, dmlFraction, opacityOf, partsColorHex, systemColorHex } from './dml-color';
 import { presetColorHex } from '../css-colors';
 
 /** Office 2010's drawing namespace, and the blip extension that holds a picture's layer and effects. */
@@ -102,6 +102,7 @@ function colourIn(el: Element | null): string | null {
     if (/^(dk1|tx1)$/i.test(v)) hex = '000000';
     else if (/^(lt1|bg1)$/i.test(v)) hex = 'ffffff';
   } else if (el.localName === 'sysClr') hex = systemColorHex(el);
+  else hex = partsColorHex(el);
   return hex ? applyColorMods(hex, kids(el)) : null;
 }
 

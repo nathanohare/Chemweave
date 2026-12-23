@@ -12,7 +12,7 @@ import { SparklineGroup, SparkKind, SparkAxisLimit, SPARK_DEFAULTS, newSparkId }
 import { WorkbookTheme, SCHEME_ELEMENTS, readThemeParts, DEFAULT_THEME, sameTheme } from '../sheet/themes';
 import { cellName, quoteSheet, parseRange } from '../sheet/refs';
 import type { RichValues } from './xlsx-rich';
-import { systemColorHex } from './dml-color';
+import { themeSlotHex } from './dml-color';
 
 const DML = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 export const X14_NS = 'http://schemas.microsoft.com/office/spreadsheetml/2009/9/main';
@@ -264,22 +264,13 @@ export function themeXml(t: WorkbookTheme): string {
     `</a:themeElements><a:objectDefaults/><a:extraClrSchemeLst/></a:theme>`;
 }
 
-/**
- * A theme color's rrggbb from its color element: an RGB color's value, a system color's last color, or
- * without one the window's white and black for the rest (as PowerPoint's reader has them), not its name.
- */
-export function themeSlotHex(c: Element): string | undefined {
-  if (c.localName === 'sysClr') return systemColorHex(c);
-  return c.getAttribute('val') ?? undefined;
-}
-
 /** A workbook's theme from its theme part (null when it is Excel's default, or there is none). */
 export function readWorkbookTheme(doc: Document | null): WorkbookTheme | null {
   if (!doc) return null;
   const scheme = doc.getElementsByTagNameNS(DML, 'clrScheme')[0];
   const colours = SCHEME_ELEMENTS.map((n) => {
     const c = scheme ? kid(scheme, n)?.firstElementChild : null;
-    return c ? themeSlotHex(c) : undefined;
+    return c ? themeSlotHex(c) ?? undefined : undefined;
   });
   const font = (which: string) => doc.getElementsByTagNameNS(DML, which)[0]?.getElementsByTagNameNS(DML, 'latin')[0]?.getAttribute('typeface') ?? undefined;
   const t = readThemeParts(colours, font('majorFont'), font('minorFont'), doc.documentElement.getAttribute('name') ?? undefined);

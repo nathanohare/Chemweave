@@ -84,7 +84,7 @@ export function nowSerial(now = new Date()): number {
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
 /** A month's number from its name or its first three letters ("Oct", "october"; "Sept" too). */
-function monthOf(word: string): number | null {
+export function monthOf(word: string): number | null {
   const w = word.toLowerCase().replace(/\.$/, '');
   if (w.length < 3) return null;
   const i = MONTHS.indexOf(w.slice(0, 3));
