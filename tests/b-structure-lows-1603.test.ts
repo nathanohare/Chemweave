@@ -111,7 +111,7 @@ function between(x: number, label: string, order: number, charge = 0, display: B
 
 describe('N2 between a metal and a double-bonded carbon', () => {
   it('is a diazoalkane giving its lone pair, in the drawing and in every file', async () => {
-    // (diazomethane, CH2N2, on nickel: IUPAC Blue Book 2013, P-61.4)
+    // (diazomethane, CH2N2, on nickel: PubChem CID 9550; IUPAC Blue Book 2013, P-61.4)
     for (const display of ['solid', 'dative', 'wedge'] as const) {
       const { d, l } = between(28, 'N2', 2, 0, display);
       expect(await formula(d), display).toBe('CH2N2Ni');
@@ -138,6 +138,7 @@ describe('N2 between a metal and a double-bonded carbon', () => {
     d.edit('m', () => d.addBond(d.addAtom(85.6, 100).id, [...d.atoms.values()].find((a) => a.z === 28)!.id));
     const [ni, c] = [28, 6].map((z) => [...d.atoms.values()].find((a) => a.z === z && a.id !== l && a.x >= 100)!.id);
     expect(selectedGroup(d, [ni, l, c])).toHaveProperty('error');
+    // (diazomethane, C=[N+]=[N-], from its end N: PubChem CID 9550)
     expect(selectedGroup(d, [l, c])).toMatchObject({ smiles: '[N-]=[N+]=C' });
   });
   it('leaves a diazenido, an azine and N2 on a metal alone as they were', async () => {
