@@ -2327,7 +2327,7 @@ class Reader {
    * what else on the slide names it. (A table is made once the slide is read: placeTables notes its, and it takes its group there.)
    */
   private thingBack(s: Part, el: Element, doc: Doc, mark: number, tables: number): void {
-    const nv = kids(el).find((k) => k.localName === 'nvPicPr' || k.localName === 'nvSpPr' || k.localName === 'nvGraphicFramePr');
+    const nv = kids(el).find((k) => ['nvPicPr', 'nvSpPr', 'nvCxnSpPr', 'nvGraphicFramePr'].includes(k.localName));
     if (!nv) return;
     const tags = this.tagsOf(s.path, kid(nv, 'nvPr'));
     const sid = /^\d{1,15}$/.test(tags[TAG.thing] ?? '') ? Number(tags[TAG.thing]) : undefined;
@@ -2341,6 +2341,17 @@ class Reader {
     }
     const was = groupOfTag(tags[TAG.tableGroup]);
     if (sid === undefined && !was) return;
+    // (a shape, line or text of a group PowerPoint has in more than one piece)
+    if (was?.apart && nv.localName !== 'nvPicPr' && nv.localName !== 'nvGraphicFramePr') {
+      const set = { grp: was.g, ...(was.name ? { grpName: was.name } : {}) };
+      for (let id = mark; id < doc.idMark; id++) {
+        if (doc.shapes.has(id)) doc.updateShape(id, set);
+        else if (doc.captions.has(id)) doc.updateCaption(id, set);
+        else if (doc.arrows.has(id)) doc.updateArrow(id, set);
+        else continue;
+        noteApart(doc, id);
+      }
+    }
     for (let id = doc.idMark - 1; id >= mark; id--) {
       if (doc.shapes.get(id)?.kind !== 'picture') continue;
       if (sid !== undefined) this.thingIs(sid, id);
@@ -5401,15 +5412,33 @@ function drawingGroupsBack(doc: Doc, made: MergedIds, tag: string | undefined, n
   type Thing = { id: number; grp?: number; grpPath?: number[]; grpName?: string };
   const maps: Partial<Record<RefKind, Map<number, Thing>>> = { a: doc.atoms, c: doc.captions, r: doc.arrows, s: doc.shapes };
   const kinds: RefKind[] = ['a', 'c', 'r', 's'];
-  const things = kinds.flatMap((k) => [...made[k].values()].map((id) => ({ k, x: maps[k]!.get(id) }))).filter((t): t is { k: RefKind; x: Thing } => t.x?.grp !== undefined);
-  if (!things.length) return;
+  const all = kinds.flatMap((k) => [...made[k].values()].map((id) => ({ k, x: maps[k]!.get(id) }))).filter((t): t is { k: RefKind; x: Thing } => !!t.x);
+  const things = all.filter((t) => t.x.grp !== undefined);
+  if (!things.length && !tag) return;
+  const put = (k: RefKind, id: number, set: { grp: number; grpPath?: number[]; grpName?: string }) => {
+    if (k === 'a') doc.updateAtom(id, set);
+    else if (k === 'c') doc.updateCaption(id, set);
+    else if (k === 'r') doc.updateArrow(id, set);
+    else doc.updateShape(id, set);
+  };
   const to = new Map<number, number>(), named = new Map<number, string>(), apart = new Set<number>();
   let saved: unknown = null;
   try { saved = JSON.parse(tag ?? 'null'); } catch { /* not told */ }
-  for (const e of Array.isArray(saved) ? saved as ({ k?: unknown; id?: unknown; p?: unknown; name?: unknown; apart?: unknown } | null)[] : []) {
+  for (const e of Array.isArray(saved) ? saved as ({ k?: unknown; id?: unknown; p?: unknown; name?: unknown; apart?: unknown; all?: unknown } | null)[] : []) {
     const k = kinds.find((q) => q === e?.k);
     if (!e || !k || typeof e.id !== 'number' || !Array.isArray(e.p) || !e.p.every(savedGroup)) continue;
     const at = now(k, e.id), x = at === undefined ? undefined : maps[k]!.get(at);
+    if (x && x.grp === undefined) {
+      // (a ChemDraw object kept as its file had it, in a group its own data doesn't tell of, which PowerPoint
+      // has in more than one piece; one in a whole group is put in it with the rest, groupNew)
+      const p: number[] = e.p, name = typeof e.name === 'string' ? e.name.trim() : '';
+      if (p.length && e.all === 1 && e.apart === 1) for (const t of all) {
+        if (maps[t.k]!.get(t.x.id)?.grp !== undefined) continue;
+        put(t.k, t.x.id, { grp: p[0], ...(p.length > 1 ? { grpPath: p } : {}), ...(name ? { grpName: name } : {}) });
+        noteApart(doc, t.x.id);
+      }
+      continue;
+    }
     if (x?.grp === undefined) continue;
     const local = x.grpPath ?? [x.grp];
     if (local.length !== e.p.length) continue;
@@ -5430,10 +5459,7 @@ function drawingGroupsBack(doc: Doc, made: MergedIds, tag: string | undefined, n
     const grp = to.get(x.grp!)!, name = named.get(x.grp!);
     const set = { grp, ...(x.grpPath ? { grpPath: x.grpPath.map((g) => to.get(g) ?? g) } : {}), ...(name ? { grpName: name } : {}) };
     if (apart.has(x.grp!)) noteApart(doc, x.id);
-    if (k === 'a') doc.updateAtom(x.id, set);
-    else if (k === 'c') doc.updateCaption(x.id, set);
-    else if (k === 'r') doc.updateArrow(x.id, set);
-    else doc.updateShape(x.id, set);
+    put(k, x.id, set);
   }
 }
 
