@@ -110,7 +110,7 @@ export function loadProblem(s: Sheet, R: Range, own: TableDef | null): string | 
   const way = inTheWay(s, R, { table: own?.id });
   if (!way) return null;
   if (way.what === 'dashboard') return 'Results can\'t go on a dashboard sheet.';
-  const what = way.what === 'pivot' ? 'a PivotTable' : way.what === 'merge' ? 'merged cells' : 'a data table';
+  const what = way.what === 'pivot' ? 'a PivotTable' : way.what === 'merge' ? 'merged cells' : way.what === 'array' ? 'the cells of a spilled array' : 'a data table';
   return `The results (${rangeName(R)}) would overlap ${way.what === 'table' ? `table ${way.name}. Move the table or load the query elsewhere` : what}.`;
 }
 
