@@ -38,7 +38,7 @@ import { cutCorners, fillInk, fillShade, flatInk, lineClear, patternClear, patte
 import { placeholderRect, isEmptyText } from '../deck/deck';
 import { imageFor } from './images';
 import { hasShapeFx, shapeFx, type ShapeFxPaints } from './shape-fx';
-import { fxCanvas, fxSideFor, fxSrcToShare, hidesPart, picFillFx, shapeDef, traceShape } from './picture-fx';
+import { fxCanvas, fxSideFor, fxSrcToShare, hidesPart, picFillFx, shapeDef, traceShape, type FxPicture } from './picture-fx';
 import type { LeftOutPicture } from './left-out';
 import { layoutTable, drawTable, type TableLayout, type TablePart } from '../table';
 import type { TableData, TextRun } from '../model';
@@ -46,7 +46,7 @@ import { repeatLabelPlace } from '../chem/polymer';
 import { paintChartBox, chartPictureAs } from './chart-box-paint';
 import { paintShapeMath } from '../deck/equation';
 import { stackItems, usesStacking } from '../editor/stacking';
-import { figureHeld } from '../editor/frames';
+import { figureHeld, atomDrawn } from '../editor/frames';
 import { pushAll } from '../io/min-max';
 
 /** A run of objects of one kind in the drawing order (see editor/stacking.ts). */
@@ -2979,14 +2979,11 @@ export class Renderer {
   private wholeHighlights(doc: Doc, layer?: ReadonlySet<number>): Map<string, HighlightGroup> {
     const got = layer ? this.layerCache.get(layer) : this.wholeCache.get(doc);
     if (got && got.version === doc.stamp && got.doc === doc) return got.groups;
-    // (not the structures of a hidden figure, which aren't drawn: figureHeld)
-    const held = figureHeld(doc).hidden.atoms;
-    const groups = layer
-      ? this.highlightGroups(doc, [...layer].flatMap((id) => (held.has(id) ? [] : doc.atoms.get(id) ?? [])), [...doc.bonds.values()].filter((b) => layer.has(b.a1) && layer.has(b.a2) && !held.has(b.a1) && !held.has(b.a2)))
-      : (() => {
-        return held.size ? this.highlightGroups(doc, [...doc.atoms.values()].filter((a) => !held.has(a.id)), [...doc.bonds.values()].filter((b) => !held.has(b.a1) && !held.has(b.a2)))
-          : this.highlightGroups(doc, doc.atoms.values(), doc.bonds.values());
-      })();
+    // (not the structures of a hidden figure or of a ChemDraw object hidden in PowerPoint, which aren't drawn)
+    const shown = (id: number) => (!layer || layer.has(id)) && atomDrawn(doc, id);
+    const all = !layer && ![...doc.atoms.keys()].some((id) => !shown(id));
+    const groups = all ? this.highlightGroups(doc, doc.atoms.values(), doc.bonds.values())
+      : this.highlightGroups(doc, [...(layer ?? doc.atoms.keys())].flatMap((id) => (shown(id) ? doc.atoms.get(id)! : [])), [...doc.bonds.values()].filter((b) => shown(b.a1) && shown(b.a2)));
     const e = { doc, version: doc.stamp, groups };
     if (layer) this.layerCache.set(layer, e);
     else this.wholeCache.set(doc, e);
@@ -3249,7 +3246,7 @@ export class Renderer {
     const clear = Math.max(0, Math.min(1, f.transparency ?? 0));
     const vector = 'picture' in ctx;
     const fx = vector ? picFillFx(s.geo, clear) : clear ? { alpha: clear } : undefined;
-    const pic: Shape = { id: s.id, kind: 'picture', src: f.src, px: f.px, x1: x, y1: y, x2: x + w, y2: y + h, ...(fx ? { fx } : {}) };
+    const pic: Shape & FxPicture = { id: s.id, kind: 'picture', src: f.src, px: f.px, x1: x, y1: y, x2: x + w, y2: y + h, ...(fx ? { fx } : {}), ...(fx?.shape && (s.flipH || s.flipV) ? { cutFlip: { h: s.flipH, v: s.flipV } } : {}) };
     ctx.save();
     if (!vector) {
       ctx.beginPath();

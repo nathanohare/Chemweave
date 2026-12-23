@@ -7,7 +7,7 @@ import { guideAt, guideLines, movedGuide, snapToGuides, ticksBetween, type Guide
 import { DEFAULT_CURSOR_AIDS, drawCursorAids, hintLines, modifierHints, readoutText, type CursorAidPrefs, type HintState, type Mods } from './cursor-aids';
 import { installPenAndTouch } from './touch';
 import { labelAtoms, labelLookOf, setLabelFont, setLabelSize, toggleLabelBold } from './label-font';
-import { Doc, isDataFrame, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, otherIsMetal, outsideValence, applyBase, captionBase, isChartFrame, stripBase, type Contents, type StepRoles, type MorphStep, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity, putInBox, type ParaStyle } from '../model';
+import { Doc, isDataFrame, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, otherIsMetal, outsideValence, applyBase, captionBase, isChartFrame, stripBase, type Contents, type StepRoles, type MorphStep, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity, putInBox, type ParaStyle, type Frame } from '../model';
 import type { RichText } from '../text/editing';
 import { doubleBondGap, scaleOwnLabels, scaleOwnWidths } from '../style';
 import { CaptionEditor } from '../ui/caption-editor';
@@ -140,14 +140,14 @@ import {
 import { attachWhereItIs, placeAttached, refitAttached, withTiedText } from './attached';
 import { fullLook, lookCaption, USUAL } from './tied-look';
 import { shownFragments, isHidden } from '../live/visible';
-import { atomDrawn, atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFrames, refitChangedFrames, defaultPad, thingsInside } from './frames';
+import { atomDrawn, atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFrames, refitChangedFrames, defaultPad, holdsNothing, thingsInside } from './frames';
 import { pinnedTo, withCompoundParts } from './compound-parts';
 import { repeatBracketsOf, structureRemover } from '../chem/move-structure';
 import { refitHybridBrackets } from './hybrid-brackets';
 import { relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
 import { copiedIds } from '../io/extract-drawing';
 export { withCompoundParts };
-import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, joinTied, focusOf as focusOfUnit, type Room, clearOffset, roomBox, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, clearOfCopies, rotation, mirrorX, mirrorY } from './arrange';
+import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, joinTied, focusOf as focusOfUnit, type Room, clearOffset, roomBox, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, clearOfCopies, rotation, mirrorX, mirrorY, carriesContents } from './arrange';
 import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, statedH, SYMBOLS } from '../chem/elements';
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
 import { isotopeOk } from '../chem/warnings';
@@ -944,7 +944,7 @@ export class Editor {
       dropStaleHMarks(this.doc, before);
       refitHybridBrackets(this.doc, before);
       let frames = false, rings = false, tied = false, energy = false, tables = false, diagrams = false, plates = false, smart = false, newman = false, torsion = false;
-      for (const s of this.doc.shapes.values()) { if (s.frame?.fit) frames = true; if (s.kind === 'ring') rings = true; if (s.energy) energy = true; if (s.plate) plates = true; if (s.kind === 'table') tables = true; if (s.diagram) diagrams = true; if (s.smart) smart = true; if (s.newman?.link) newman = true; if (s.torsion) torsion = true; }
+      for (const s of this.doc.shapes.values()) { if (carriesContents(s)) frames = true; if (s.kind === 'ring') rings = true; if (s.energy) energy = true; if (s.plate) plates = true; if (s.kind === 'table') tables = true; if (s.diagram) diagrams = true; if (s.smart) smart = true; if (s.newman?.link) newman = true; if (s.torsion) torsion = true; }
       // a linked Newman projection's viewing mark follows its bond; a changed structure is worked out again after
       if (newman) { const stale = refitNewman(this.doc, before); if (stale.length) queueMicrotask(() => this.onNewmanStale(stale)); }
       // a torsion chart's barrier arrow or number dragged to the side: the pair moves together
@@ -964,7 +964,8 @@ export class Editor {
       if (diagrams) refitDiagramStructures(this.doc, before, this.measure());
       // a Smart Scheme's species moved by hand: its arrows and their conditions follow
       if (smart) { fillHoldersDrawn(this.doc, before, this.measure()); refitSmart(this.doc, before, this.measure(), this.structuresLocked); }
-      if (frames) refitFrames(this.doc, before, this.measure());
+      // (with the labels measured however many atoms are selected, or a frame just put round them would be cut back)
+      if (frames) refitFrames(this.doc, before, this.fullMeasure());
       // mechanism arrows the change left running into something find their own way round again
       if (this.options.rerouteArrows) this.rerouteArrows(before);
       // a focal point broken up goes back to the middle; joined structures keep the drawn-from one's
@@ -975,7 +976,7 @@ export class Editor {
       tidyTurnMorph(this.doc, before);
     };
     // what the change let go of changed some frames' contents (a piece of a Smart Scheme's structure kept in it): refitted again
-    doc.afterForget = (changed) => refitChangedFrames(this.doc, changed, this.measure());
+    doc.afterForget = (changed) => refitChangedFrames(this.doc, changed, this.fullMeasure());
   }
 
   // ------------------------------------------------------------------ painting
@@ -7080,7 +7081,7 @@ export class Editor {
   addFrame(): boolean {
     if (!this.hasSelection()) return false;
     const doc = this.doc;
-    const f = frameAround(doc, this.sel, this.measure());
+    const f = frameAround(doc, this.sel, this.fullMeasure());
     if (!f) return false;
     doc.edit('Add Frame', () => this.selectOnly({ kind: 'shape', id: doc.addShape({ ...f, lineWidth: doc.style.lineWidth }).id }));
     this.changed();
@@ -7092,10 +7093,14 @@ export class Editor {
     const doc = this.doc;
     const s = doc.shapes.get(id);
     if (!s) return;
-    const m = this.measure();
+    const m = this.fullMeasure();
     doc.edit('Fit Frame', () => {
       const pad = defaultPad(doc);
-      const frame = s.frame ? { ...s.frame, fit: true } : { ...thingsInside(doc, shapeBox(s), m, id), padX: pad, padY: pad, fit: true };
+      // (a frame emptied by deleting what it held takes what lies in it now, as a box made into a frame does)
+      const refill = !s.frame || holdsNothing(doc, s);
+      const { empty, ...held } = s.frame ?? { padX: pad, padY: pad };
+      const frame: Frame = { ...(refill ? { ...held, ...thingsInside(doc, shapeBox(s), m, id) } : s.frame!), fit: true };
+      if (empty && !(frame.atoms.length + frame.captions.length + frame.arrows.length + frame.shapes.length)) frame.empty = true;
       doc.updateShape(id, { frame });
       const b = frameBox(doc, frame, m);
       if (b) doc.updateShape(id, b);
@@ -7242,9 +7247,8 @@ export class Editor {
       // a diagram brings the structures its items hold (found by position, as they are after opening a file)
       // (but not, given `stay`, structures that were there before a new diagram was put over them)
       if (sh?.diagram) diagramContents(doc, sh).forEach((a) => { if (!stay?.has(a)) sel.atoms.add(a); });
-      const f = doc.shapes.get(id)?.frame;
-      if (!f?.fit) continue;
-      const m = frameMembers(doc, f);
+      if (!sh || !carriesContents(sh)) continue;
+      const m = frameMembers(doc, sh.frame!);
       for (const k of ['atoms', 'captions', 'arrows', 'shapes'] as const) for (const x of m[k]) sel[k].add(x);
     }
     // the structures' repeat brackets go with them, picked or not (in a drag, those round them where it began)
@@ -7553,9 +7557,14 @@ export class Editor {
 
   private selBoxCache: { key: string; box: Rect | null } = { key: '', box: null };
 
-  /** Box round the selection (remembered until the drawing or the selection changes). */
-  selBox(): Rect | null {
+  /**
+   * Box round the selection (remembered until the drawing or the selection changes). `labels`: with the
+   * atom labels measured however many atoms are selected (measure() goes by atom positions past 5000), for
+   * a command that places something beside the selection once, not for a drag.
+   */
+  selBox(labels = false): Rect | null {
     const s = this.sel;
+    if (labels && s.atoms.size > 5000) return selectionBox(this.doc, s, this.fullMeasure());
     // (the ids themselves: two selections of the same size can add up to the same)
     const ids = (x: Set<number>) => [...x].join(',');
     const key = `${this.doc.stamp}|${ids(s.atoms)}|${ids(s.captions)}|${ids(s.arrows)}|${ids(s.shapes)}`;
@@ -9559,7 +9568,7 @@ export class Editor {
    * selection past its head, which becomes the selection (so pressing it again carries on).
    */
   reactionStep(dir: 'right' | 'left' | 'down' | 'up'): boolean {
-    const b = this.selBox();
+    const b = this.selBox(true);
     if (!b || !this.hasSelection()) return false;
     const GAP = 7.6, LENGTH = 90;
     const v = { right: { x: 1, y: 0 }, left: { x: -1, y: 0 }, down: { x: 0, y: 1 }, up: { x: 0, y: -1 } }[dir];

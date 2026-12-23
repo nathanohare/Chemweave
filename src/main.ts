@@ -7251,7 +7251,7 @@ const keyframeCommands = {
   fitToSelection(): void {
     const k = canvasNow();
     if (!k) return;
-    const box = editor.hasSelection() ? editor.selBox() : null;
+    const box = editor.hasSelection() ? editor.selBox(true) : null;
     if (!box) { flash('Select what the keyframe should show, then Fit Keyframe to Selection.'); return; }
     // (only the framing changes: the keyframe keeps its title, zone, spotlight and detour, review F022)
     const key = { ...k.c.keys[k.i], ...keyframeAround(box, k.d.size), id: k.c.keys[k.i].id };
@@ -7337,7 +7337,7 @@ const keyframeCommands = {
     if (!k) return;
     const at = i ?? k.i, key = k.c.keys[at];
     if (!key) return;
-    const box = editor.hasSelection() ? editor.selBox() : null;
+    const box = editor.hasSelection() ? editor.selBox(true) : null;
     if (!box) {
       if (key.spot) keyframeCommands.unspot(at);
       else flash('Select what should stay bright at this keyframe, then Spotlight Selection.');
@@ -7657,7 +7657,7 @@ animUi = new AnimationUI($('#ribbon'), $('#anim-section'), {
 slideCmts = new SlideComments($('#cmt-section'), $('#canvas-host'), {
   deck: () => (ws.active.mode === 'slides' ? deckNow() : null),
   // (beside the selection as drawn: the editor's box, remembered until the drawing or selection changes)
-  anchor: (fit) => commentAnchor(editor.sel, () => editor.selBox(), fit),
+  anchor: (fit) => commentAnchor(editor.sel, () => editor.selBox(true), fit),
   view: () => renderer.view,
   askName: () => askReviewName(() => storeSettings()),
   flash,
@@ -19065,7 +19065,7 @@ $('#analysis-body').addEventListener('click', (e) => {
 async function editLabCalc(id: string | null): Promise<void> {
   const p = analysisPrefs();
   const was = id ? calcOf(p, `calc:${id}`) : undefined;
-  const got = await askLabCalc(was ?? newCalc(nextCalcId(p)), analysisSample(), (r) => benchOf(r), p);
+  const got = await askLabCalc(was ?? newCalc(nextCalcId()), analysisSample(), (r) => benchOf(r), p);
   if (!got) return;
   changeAnalysisPrefs((q) => placeCalc(q, got));
 }

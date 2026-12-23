@@ -128,7 +128,7 @@ export function pieces(doc: Doc, sel: Selection, m: Measure): Unit[] {
   let framed: Unit[] = [];
   for (const id of sel.shapes) {
     const s = doc.shapes.get(id);
-    if (!s?.frame?.fit || carried.shapes.has(id)) continue;
+    if (!s || !carriesContents(s) || carried.shapes.has(id)) continue;
     const mem = heldBy(doc, s);
     let u: Unit = { atoms: [...mem.atoms], captions: [...mem.captions], arrows: [...mem.arrows], shapes: [id, ...mem.shapes], box: shapeBox(s), ...frameFocus(doc, [...mem.atoms], shapeBox(s)) };
     // a frame round some of another's contents (one nested in another by hand) is one object with
@@ -440,6 +440,13 @@ export interface Snapshot {
 }
 
 /**
+ * Whether a frame takes what it holds along when it is moved, turned or lined up: one that follows its
+ * contents, and any diagram, whose boxes and structures are its drawing even in a file that says it does
+ * not follow them.
+ */
+export const carriesContents = (s: Shape): boolean => !!s.frame && (s.frame.fit || !!s.diagram);
+
+/**
  * What a frame holds: its members, and for a diagram the structures sitting in its items too,
  * found by where they are (a frame read from a file may not list them), as Move, Copy, Cut and
  * Delete take them (withCompoundParts).
@@ -463,7 +470,7 @@ export function heldBy(doc: Doc, s: Shape, stay?: ReadonlySet<number>): Selectio
  * frame's contents with it (and the frame fits round them again after, still following them).
  */
 export function withFrameContents(doc: Doc, sel: Selection, stay?: ReadonlySet<number>): Selection {
-  const fits = [...sel.shapes].map((id) => doc.shapes.get(id)).filter((s): s is Shape => !!s?.frame?.fit);
+  const fits = [...sel.shapes].map((id) => doc.shapes.get(id)).filter((s): s is Shape => !!s && carriesContents(s));
   if (!fits.length) return sel;
   const all: Selection = { atoms: new Set(sel.atoms), bonds: new Set(sel.bonds), captions: new Set(sel.captions), arrows: new Set(sel.arrows), shapes: new Set(sel.shapes) };
   for (const f of fits) {
