@@ -82,8 +82,8 @@ import { readPrintPr } from '../deck/print-settings';
 import { NARRATION_NAME } from '../deck/narration';
 import { readTransition, readTiming, readMediaTiming, type Transition, type Anim, type AnimTarget } from '../deck/animation';
 import { mediaMime } from '../deck/media';
-import { chartLostWarning, ownChart, readChart, withFileBook } from './office-chart';
-import { freshBox, sameBoxData, sizedBox, type ChartBox } from '../sheet/chart-box';
+import { chartLostWarning, ownChart, readChart, sameAsPart, withFileBook } from './office-chart';
+import { freshBox, sizedBox, type ChartBox } from '../sheet/chart-box';
 import { cleanLook, type RunLook } from '../sheet/rich-text';
 import { NOTE_BULLET, notesCharLooks, notesLookOf, notesLookKey, type NotesLook } from '../deck/notes-look';
 import { chartBoxPng } from '../render/chart-box-paint';
@@ -2981,13 +2981,12 @@ class Reader {
     const ovr = { ...((layout && this.overrideOf(layout)) ?? {}), ...(this.overrideOf(s) ?? {}) };
     const got = readChart(this.r, path, w, h, this.theme.colors, Object.keys(ovr).length ? ovr : undefined);
     if (!got) { this.warnings.add('Some charts could not be read and were left out.'); return; }
-    // (a chart with points past the most read was edited in PowerPoint, whose own save here never writes them: the points past the cut
-    // were not compared, so it must not read as unchanged and hide the note about the cut)
+    // (one with more points than are read of a chart is compared with our copy whole: sameAsPart)
     // (our copy is read once for all the places that show the same part with it, so they count as one)
-    const tag = got.cut ? undefined : this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'), partKey(path))[TAG.chart];
-    const mine = tag ? ownChart(this.r, path, tag, () => {
+    const tag = this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'), partKey(path))[TAG.chart];
+    const mine = tag || got.cut ? ownChart(this.r, path, tag || null, () => {
       let kept: (ChartBox & { pr?: unknown }) | null;
-      try { kept = JSON.parse(tag) as ChartBox; } catch { return null; }
+      try { kept = JSON.parse(tag!) as ChartBox; } catch { return null; }
       if (!kept) return null;
       const { pr, ...box } = kept;
       // (checked as a pasted chart is: with anything in it that isn't sound, the chart is read as PowerPoint has it)
@@ -2995,7 +2994,7 @@ class Reader {
       return { ...box, ...(pr !== undefined ? { pr } : {}) } as ChartBox;
     }, this.theme.colors, got.clrMap, w, h, (kept: ChartBox & { pr?: unknown }) => {
       const { pr, ...box } = kept;
-      if (!sameBoxData(box, got.box, true) || (typeof pr === 'string' && !chartPrintMatches(pr, got))) return null;
+      if (!sameAsPart(this.r, path, box, got) || (typeof pr === 'string' && !chartPrintMatches(pr, got))) return null;
       // (ours: with the workbook embedded beside it when that was the chart's original, coordinators #736)
       return withFileBook(freshBox(box), box, got);
     }) : null;

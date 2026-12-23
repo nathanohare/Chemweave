@@ -324,9 +324,9 @@ function squeeze(spans: [number, number][], base: number): { at: (n: number, sta
  * the ones before (a column apart), with the chart's references moved to match. Data that would
  * make a grid too big to keep (far to the right, far down, or columns far apart) is closed up to
  * the top left, its columns and rows in order, one empty one between runs. Values that still do
- * not fit are left out and counted in `cut` (so the reader can say so).
+ * not fit are left out and counted in `cut` (so the reader can say so). `most`: the most values kept.
  */
-export function boxFromCaches(chart: Chart, caches: { ref: string; values: string[] }[], cut?: { values: number }): ChartBox {
+export function boxFromCaches(chart: Chart, caches: { ref: string; values: string[] }[], cut?: { values: number }, most = MAX_BOX_SLOTS): ChartBox {
   const col = (t: string) => [...t.toUpperCase()].reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0) - 1;
   // each cache's sheet and block (a block written bottom to top, or right to left, the right way round)
   const blocks: { sheet: string; r1: number; c1: number; r2: number; c2: number; values: string[] }[] = [];
@@ -425,7 +425,7 @@ export function boxFromCaches(chart: Chart, caches: { ref: string; values: strin
     }
     return out;
   };
-  // the cells, at most MAX_BOX_SLOTS values and MAX_BOX_PADDING empty cells and rows besides (a value
+  // the cells, at most `most` values and MAX_BOX_PADDING empty cells and rows besides (a value
   // that would pass either is left out and counted)
   const fill = (moves: Map<string, Moves | null>, padding: number): { cells: string[][]; lost: number } => {
     const cells: string[][] = [];
@@ -440,7 +440,7 @@ export function boxFromCaches(chart: Chart, caches: { ref: string; values: strin
       if (row?.[c]) return;
       // (the empty rows made before this one, and the cells this row grows by)
       const need = Math.max(0, r - cells.length) + Math.max(0, c + 1 - (row?.length ?? 0));
-      if (values + 1 > MAX_BOX_SLOTS || slots + need - values - 1 > padding) { lost++; return; }
+      if (values + 1 > most || slots + need - values - 1 > padding) { lost++; return; }
       slots += need;
       values++;
       while (cells.length <= r) cells.push([]);

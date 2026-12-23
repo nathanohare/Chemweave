@@ -1,0 +1,80 @@
+// @vitest-environment jsdom
+// A chart made here with more points in a series than are read of a file's own chart (100,000) keeps them all when its file
+// is saved and opened again: our own copy beside it has them.
+import { describe, it, expect } from 'vitest';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { boxData, newChartBox, type ChartBox } from '../src/sheet/chart-box';
+import { Doc, type Shape } from '../src/model';
+import { Deck } from '../src/deck/deck';
+import { writePptx, type PptxOptions } from '../src/io/pptx-write';
+import { readPptx } from '../src/io/pptx-read';
+import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
+import { newDocument, objectRun, type DocText } from '../src/document/document';
+
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]), SRC = 'data:image/png;base64,AA==';
+const opts: PptxOptions = { async picture() { return null; }, async svgToPng() { return PNG; } };
+const docx: DocxDeps = { async picture() { return { png: PNG, w: 80, h: 40 }; }, async svgToPng() { return PNG; } };
+const LEFT_OUT = /more data than can be kept/, N = 100_010;
+/** A line of N numbers, all but every third one, with a label for each. */
+const long = (): ChartBox => newChartBox('line', 360, 216, [['Time', 'Signal'], ...Array.from({ length: N }, (_, i) => [`t${i + 1}`, i % 3 ? String(i % 7) : ''])]);
+
+function deckOf(charts: ChartBox[]): Promise<Uint8Array> {
+  const d = Deck.design(new Doc(), { w: 960, h: 540 }), doc = d.docOf(0);
+  doc.edit('chart', () => charts.forEach((chart, i) => doc.addShape({ kind: 'picture', x1: 40 + 20 * i, y1: 80, x2: 400 + 20 * i, y2: 296, src: SRC, chart })));
+  return writePptx({ size: d.size, master: d.master, slides: [{ layout: 'blank', doc, notes: '' }] }, opts);
+}
+const documentOf = (chart: ChartBox): Promise<Uint8Array> => {
+  const t: DocText = { ...newDocument(), runs: [objectRun(1, {})], paras: [{}], objects: { 1: { kind: 'picture', src: SRC, w: 360, h: 216, chart } } };
+  return writeDocx(t, docx);
+};
+/** The file with its parts of this name changed. */
+function changed(bytes: Uint8Array, part: RegExp, change: (x: string) => string): Uint8Array {
+  const f = unzipSync(bytes);
+  for (const k of Object.keys(f)) if (part.test(k)) f[k] = strToU8(change(strFromU8(f[k])));
+  return zipSync(Object.fromEntries(Object.entries(f).map(([k, v]) => [k, new Uint8Array(v)])));
+}
+const CHART = /\/charts\/chart\d+\.xml$/;
+const inDeck = (bytes: Uint8Array) => { const r = readPptx(bytes); return { charts: r.slides[0].contents.shapes.flatMap((s: Shape) => (s.chart ? [s.chart] : [])), cut: r.warnings.some((w) => LEFT_OUT.test(w)) }; };
+const inDocument = async (bytes: Uint8Array) => { const r = await readDocx(bytes); return { charts: Object.values(r.doc.objects).flatMap((o) => ('chart' in o && o.chart ? [o.chart as ChartBox] : [])), cut: r.warnings.some((w) => LEFT_OUT.test(w)) }; };
+/** The last point's number, changed as it would be in Office. */
+const lastChanged = (x: string): string => x.replace(new RegExp(`(<c:pt idx="${N - 1}"><c:v>)\\d+(</c:v></c:pt></c:numCache>)`), '$199$2');
+
+describe('a chart made here with more than 100,000 points in a series', () => {
+  it('keeps them all in a PowerPoint file, saved and opened twice', async () => {
+    const made = long(), first = inDeck(await deckOf([made]));
+    expect(first.cut).toBe(false);
+    expect(first.charts[0].cells).toEqual(made.cells);
+    const again = inDeck(await deckOf(first.charts));
+    expect(again.cut).toBe(false);
+    expect(again.charts[0].cells).toEqual(made.cells);
+  }, 120_000);
+
+  it('keeps them all in a Word file', async () => {
+    const made = long(), got = await inDocument(await documentOf(made));
+    expect(got.cut).toBe(false);
+    expect(got.charts[0].cells).toEqual(made.cells);
+  }, 120_000);
+
+  it('is the file\'s own once a number past them was changed there, and says what was left out', async () => {
+    const file = await deckOf([long()]);
+    const edited = changed(file, CHART, lastChanged);
+      expect(inDeck(edited)).toMatchObject({ cut: true });
+    expect(boxData(inDeck(edited).charts[0])[0].ys).toHaveLength(100_000);
+    expect((await inDocument(changed(await documentOf(long()), CHART, lastChanged))).cut).toBe(true);
+  }, 120_000);
+
+  it('gets no more room than our copy has, whatever number of points the file says', async () => {
+    const small = await deckOf([newChartBox('column')]);
+    const got = inDeck(changed(small, CHART, (x) => x.replace(/<c:ptCount val="\d+"\/>/g, '<c:ptCount val="4000000000"/>')));
+    expect(got.cut).toBe(true);
+  });
+
+  it('keeps them in a place whose own copy was not written', async () => {
+    // (as in a deck with so many copies that no more are written: pptx-write.ts CHART_COPIES)
+    const [chart] = inDeck(await deckOf([long()])).charts, two = await deckOf([chart, { ...chart }]);
+    const bare = changed(two, /slides\/slide1\.xml$/, (x) => { const at = x.lastIndexOf('<p:custDataLst>'); return x.slice(0, at) + x.slice(x.indexOf('</p:custDataLst>', at) + 16); });
+    expect(bare).not.toEqual(two);
+    const got = inDeck(bare);
+    expect(got.charts.map((c) => c.cells.length)).toEqual([N + 1, N + 1]);
+  }, 120_000);
+});

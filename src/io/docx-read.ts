@@ -77,9 +77,9 @@ import { hyperlinkParts } from './field-link';
 import { MATH_STRUCTURES, mathText, ommlToTex, toOmml } from '../document/math';
 import { cleanOptions, knownStyle } from '../document/cite-styles';
 import { diagramShapePrints, groupHasOtherShapes, listIndent, sameShapeLook, wspPrint, ownStyleXml, tableText, usedControlIds } from './docx-write';
-import { chartLostWarning, ownChart, readChart, themeColorsOf, withFileBook } from './office-chart';
+import { chartLostWarning, ownChart, readChart, sameAsPart, themeColorsOf, withFileBook } from './office-chart';
 import { applyColorMods, dmlFraction, partsColorHex, systemColorHex, themeColorHex, wordTintShade } from './dml-color';
-import { freshBox, sameBoxData, sizedBox } from '../sheet/chart-box';
+import { freshBox, sizedBox } from '../sheet/chart-box';
 import { chartBoxPng } from '../render/chart-box-paint';
 import { contentsAlt } from '../accessibility';
 import { DAMAGED_KEPT, elementXml, readKeptParts, readTree, type ContentControl, type KeptParts } from './kept-parts';
@@ -4036,10 +4036,9 @@ class DocxReader {
       if (stored && !kept) this.warn('drawingTooLarge');
       // (and, in files with its print, still the same type with the same look: not changed in Word)
       const print = mine ? this.model?.chartPrints?.[Number(mine[1])] : undefined;
-      // (a chart with points past the most read was edited in Word, which our own save never writes: the points past the cut
-      // were not compared, so a value there changed with the rest the same would read as unchanged and say nothing about the cut)
-      const own = kept && !got.cut ? ownChart(this.pkg, path!, String(Number(mine![1])), () => ({ ...kept, ...(print !== undefined ? { pr: print } : {}) }), this.themeColors(), undefined, shown.w, shown.h, () => {
-        if (!sameBoxData(kept, got.box, true) || (typeof print === 'string' && !chartPrintMatches(print, got))) return null;
+      // (one with more points than are read of a chart is compared with our copy whole: sameAsPart)
+      const own = kept ? ownChart(this.pkg, path!, String(Number(mine![1])), () => ({ ...kept, ...(print !== undefined ? { pr: print } : {}) }), this.themeColors(), undefined, shown.w, shown.h, () => {
+        if (!sameAsPart(this.pkg, path!, kept, got) || (typeof print === 'string' && !chartPrintMatches(print, got))) return null;
         // (ours: with the workbook embedded beside it when that was the chart's original, coordinators #736)
         return withFileBook(freshBox(kept), kept, got);
       }) : null;
