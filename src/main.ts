@@ -9360,7 +9360,7 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
   // (a generic structure, R groups or an element list, stands for several compounds: no formula or
   // weight, coordinators #656; read now, as the drawings are, not from whatever `d` shows after the wait)
   // (nor for one with a numbered repeat group that can't be drawn out: its molfile has one unit of it)
-  const left = parts.map((p) => numberedLeft(d, p.atoms, groups, placeSpecies(d, p.ions)));
+  const left = parts.map((p) => numberedLeft(d, p.atoms, groups, p.ions));
   const named = parts.map((p, i) => genericNamesOf(d, p.atoms).length > 0 || left[i]);
   const w = await weighMolfiles(mbs);
   const out: StructureIn[] = [];

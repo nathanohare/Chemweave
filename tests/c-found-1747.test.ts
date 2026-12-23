@@ -227,7 +227,7 @@ describe('text typed in the Live Preview', () => {
 });
 
 describe('the Live Preview of a project in the browser', () => {
-  it('reads each spectrum once while its file stays the same', async () => {
+  it('counts each spectrum\'s pages once while its file stays the same', async () => {
     const root = join(__dirname, 'fixtures', 'si-example'), f = new MemoryFolder('si-example');
     const walk = (d: string): void => {
       for (const name of readdirSync(d)) {
@@ -249,8 +249,10 @@ describe('the Live Preview of a project in the browser', () => {
     const times = () => reads.mock.calls.filter(([rel]) => rel === spectrum).length;
     const preview = async (): Promise<number> => { const was = times(); await compileSi(p, host, { kind: 'whole' }); return times() - was; };
     const first = await preview();
-    expect(first).toBeGreaterThan(0);
-    expect(await preview()).toBe(0);
+    // (once to count its pages, and once for the page the section's heading is laid out with, made anew each time from
+    // the first four spectra at most)
+    expect(first).toBe(2);
+    expect(await preview()).toBe(1);
     // (changed, even to one of the same size, it is read again)
     f.files.set(spectrum, pdf());
     expect(await preview()).toBe(first);

@@ -10,9 +10,8 @@ import { plainMeasure, schemeItems } from '../chem/reaction';
 import { labelsOf } from '../chem/scheme-layout';
 import { plainText } from '../richtext';
 import { toMolfile } from '../chem/molfile';
-import { expandNumbered, numberedLeft, repeatGroups, speciesDrawnOut, type RepeatGroup } from '../chem/polymer';
+import { expandNumbered, numberedLeft as leftInDrawing, repeatGroups, speciesDrawnOut, type RepeatGroup } from '../chem/polymer';
 import { flagOwners as flagOwnersOf } from '../chem/chiral-flag';
-export { numberedLeft } from '../chem/polymer';
 import { chargedWithRepeats, groupedIonFragments, groupedIons, placeSpecies } from '../chem/species';
 import { readCdxml } from '../io/cdxml';
 import { chemDrawText, isCdx } from '../io/cdx';
@@ -27,6 +26,11 @@ import { colOf, rowOf } from '../sheet/refs';
 import { structureDoc } from '../sheet/structure-doc';
 import { ACS_1996, type DocStyle } from '../style';
 import { isHidden } from '../live/visible';
+
+/** Whether a structure, with the ions typed as text beside it, has a numbered repeat group that can't be drawn out (polymer.ts). */
+export function numberedLeft(doc: Doc, atoms: number[], groups?: readonly RepeatGroup[], ions: Iterable<Caption> = []): boolean {
+  return leftInDrawing(doc, atoms, groups, placeSpecies(doc, ions));
+}
 
 /** Where in a file a structure is. */
 export type Spot =
@@ -180,7 +184,7 @@ export function foundIn(doc: Doc, spot: Spot): Found[] {
   // (not one with a numbered repeat group that can't be drawn out: its molfile is one unit of it,
   // another compound, which would be found for that one)
   const groups = repeatGroups(doc);
-  return withSalts(doc, structuresIn(doc)).filter((s) => !numberedLeft(doc, s.atoms, groups, placeSpecies(doc, s.ions))).map((s) => ({ spot, atoms: s.atoms, ...(s.label ? { label: s.label } : {}), molblock: saltMolfile(doc, s, false, undefined, undefined, groups) }));
+  return withSalts(doc, structuresIn(doc)).filter((s) => !numberedLeft(doc, s.atoms, groups, s.ions)).map((s) => ({ spot, atoms: s.atoms, ...(s.label ? { label: s.label } : {}), molblock: saltMolfile(doc, s, false, undefined, undefined, groups) }));
 }
 
 /** The structures in a drawing's contents (a slide, a figure, a cell). */
