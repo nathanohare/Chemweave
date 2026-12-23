@@ -422,6 +422,8 @@ interface CheckState {
   text: string;
   editing: boolean;
   results: Map<CheckNucleus, CheckEntry>;
+  /** The list the results were made from (`text` holds changes to it while it is edited). */
+  checked?: string;
   /** The solvent the prediction was for when the results were made. */
   solvent?: string;
   /** The molfile the results were made for (an atom moved since: matched again). */
@@ -669,11 +671,11 @@ export class NmrPanel {
       d.querySelector('.nmr-view')!.addEventListener('click', () => { this.report = !this.report; this.restyle(panel); });
       d.querySelector('.nmr-check')!.addEventListener('click', () => {
         const st = this.checkState(i, true)!;
-        st.editing = !st.editing;
-        if (!st.editing && !st.results.size) this.checks.delete(checkKey(item.molblock, item.map));
         if (!d.open) d.open = true;
+        if (st.editing) { this.closeEditor(i, d); return; }
+        st.editing = true;
         this.render(i, d);
-        if (st.editing) d.querySelector<HTMLTextAreaElement>('.ck-box textarea')?.focus();
+        d.querySelector<HTMLTextAreaElement>('.ck-box textarea')?.focus();
       });
       d.querySelector('.nmr-copy')!.addEventListener('click', () => {
         const s = this.shown.get(i);
@@ -729,7 +731,7 @@ export class NmrPanel {
         const t = e.target as HTMLElement;
         if (t.closest('.ck-run')) { void this.runCheck(i, d); return; }
         if (t.closest('.ck-lib')) { void this.fromLibrary(i, d); return; }
-        if (t.closest('.ck-cancel')) { const st = this.checkState(i, false); if (st) { st.editing = false; if (!st.results.size) this.checks.delete(checkKey(item.molblock, item.map)); } this.render(i, d); return; }
+        if (t.closest('.ck-cancel')) { this.closeEditor(i, d); return; }
         if (t.closest('.ck-edit')) { const st = this.checkState(i, false); if (st) st.editing = true; this.render(i, d); return; }
         if (t.closest('.ck-clear')) { this.checks.delete(checkKey(item.molblock, item.map)); this.render(i, d); if (this.win?.visible && this.winItem === i) this.win.refresh(); return; }
         if (!t.closest('.nmr-popout')) return;
@@ -900,14 +902,28 @@ export class NmrPanel {
   /** What the paste box has: the lists read from the text. */
   private readNote(st: CheckState): string { return peakReadNote(st.text); }
 
-  /** Reads the pasted lists and compares each with the prediction. */
-  /** @param again the list was checked before and the prediction changed (the solvent, or a CH2's two protons told apart): the same view stays, no word about an empty list */
+  /** Closes the paste box and lets go of what was changed in it. A comparison made before is shown again, and made again, as the prediction can have changed meanwhile (another solvent). */
+  private closeEditor(i: number, d: HTMLElement): void {
+    const st = this.checkState(i, false), item = this.items[i];
+    if (st) {
+      st.editing = false;
+      st.text = st.checked ?? st.text;
+      if (!st.results.size && item) this.checks.delete(checkKey(item.molblock, item.map));
+    }
+    this.render(i, d);
+    if (st?.results.size) void this.runCheck(i, d, true);
+  }
+
+  /**
+   * Reads the pasted lists and compares each with the prediction.
+   * @param again the list was checked before and the prediction changed (the solvent, or a CH2's two protons told apart): the same view stays, no word about an empty list
+   */
   private async runCheck(i: number, d: HTMLElement, again = false): Promise<void> {
     const st = this.checkState(i, true)!, s = this.shown.get(i);
     const ta = d.querySelector<HTMLTextAreaElement>('.ck-box textarea');
     if (ta) st.text = ta.value;
     if (!s) return;
-    const lists = parsePeakLists(st.text);
+    const text = st.text, lists = parsePeakLists(text);
     if (!lists.length) { if (!again) this.host.flash('No peaks found. Paste a list such as ¹H NMR (400 MHz, CDCl₃) δ 7.26 (s, 1H).'); return; }
     const made = new Map<CheckNucleus, CheckEntry>();
     const imported = await importedForCheck(this.host.importedTables?.bind(this.host));
@@ -926,6 +942,7 @@ export class NmrPanel {
     // (or the paste box was opened: it stays open, with what is typed in it)
     if (again && (this.shown.get(i) !== s || st.editing)) return;
     st.results = made;
+    st.checked = text;
     st.solvent = s.solvent;
     st.mol = s.molblock;
     st.editing = false;

@@ -415,7 +415,7 @@ const gradientCircle = ({ fx, fy, cx, cy, r }: ReturnType<typeof radialSpan>, f:
   Array.from({ length: 48 }, (_, j) => ({ x: fx + (cx - fx) * f + r * f * Math.cos((2 * Math.PI * j) / 48), y: fy + (cy - fy) * f + r * f * Math.sin((2 * Math.PI * j) / 48) }));
 
 /** Cut a polygon to the inside of a convex polygon (each edge in turn). */
-function clipConvex(poly: Vec[], convex: Vec[]): Vec[] {
+export function clipConvex(poly: Vec[], convex: Vec[]): Vec[] {
   // which way round the convex polygon goes decides which side of each edge is inside
   const sgn = signedArea(convex) > 0 ? 1 : -1;
   let out = poly;

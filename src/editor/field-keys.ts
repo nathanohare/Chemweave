@@ -106,7 +106,7 @@ export function watchFieldTyping(root: Document = document): void {
     if (s) { s.typed = true; s.undone = (e as InputEvent).inputType === 'historyUndo' && heldBy(e.target) === s.was; }
   }, true);
   // (a box's value taken with the keys still in it: Enter; in a Find box that only looks for it)
-  root.addEventListener('change', (e) => { if (isTypingField(e.target) && !e.target.closest('.doc-find')) settleField(e.target); }, true);
+  root.addEventListener('change', (e) => { if (isTypingField(e.target) && !e.target.closest('.doc-find, .sd-find')) settleField(e.target); }, true);
 }
 
 /** What the Undo and Redo keys' handler needs from the app. */
