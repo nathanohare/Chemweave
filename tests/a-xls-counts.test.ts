@@ -127,32 +127,38 @@ describe('An .xls file whose records say more than it holds', () => {
     expect(warnings).toContain('This workbook is damaged: several sheets share the same part of the file. 4,991 of them are empty or cut short here.');
   });
 
-  // 30 texts of 250 quotation marks and then a token no program writes, shared by 2,000 cells
-  const unreadable = () => {
-    const bad = [...Array.from({ length: 30 }, () => [0x17, 250, 0, ...Array<number>(250).fill(34)]).flat(), 0x7f];
+  /** 2,000 cells that share one formula. */
+  const shared = (rgce: number[]) => {
     const cell = (r: number) => FORMULA(r, 0, 5, [0x01, ...u16(0), ...u16(0)]);
-    return [...cell(0), ...rec(0x04bc, [...u16(0), ...u16(1999), 0, 0, 0, 0, ...u16(bad.length), ...bad]), ...Array.from({ length: 1999 }, (_, r) => cell(r + 1)).flat()];
+    return [...cell(0), ...rec(0x04bc, [...u16(0), ...u16(1999), 0, 0, 0, 0, ...u16(rgce.length), ...rgce]), ...Array.from({ length: 1999 }, (_, r) => cell(r + 1)).flat()];
   };
+  const NAME = (name: string, rgce: number[], itab = 0) => rec(0x0018, [...u16(0), 0, name.length, ...u16(rgce.length), ...u16(0), ...u16(itab), 0, 0, 0, 0, 0, ...latin(name), ...rgce]);
 
-  it('counts the text made for formulas that turn out unreadable', () => {
-    const { book, warnings } = readXls(one(unreadable()));
-    expect(book.sheet.cell(1999, 0)?.input).toBe('5');
-    expect(warnings.some((w) => w.includes('long formulas show their last calculated values'))).toBe(true);
-  }, 60_000);
+  it('tries a shared formula that can\'t be read once, not for each cell', () => {
+    // (30 texts of 250 characters and then a token no program writes)
+    const bad = [...Array.from({ length: 30 }, () => [0x17, 250, 0, ...Array<number>(250).fill(65)]).flat(), 0x7f];
+    const file = one(shared(bad)), made = vi.spyOn(String, 'fromCharCode');
+    let got: ReturnType<typeof readXls>, texts: number;
+    try { got = readXls(file); texts = made.mock.calls.filter((c) => c.length === 250).length; } finally { made.mockRestore(); }
+    expect(texts).toBe(30);
+    expect([0, 1999].map((r) => got.book.sheet.cell(r, 0)?.input)).toEqual(['5', '5']);
+    expect(got.warnings).toContain('2000 formulas could not be read and show the value Excel last calculated.');
+  });
 
-  it('still reads short formulas and names once there is no room for long ones', () => {
-    // (names are read after the cells)
+  it('still reads short formulas and names once there is no room for long ones, and says how many names are left out', () => {
+    // (a name of 250 letters added up 150 times, longer than is made into text; names are read after the cells)
     const ones = (n: number) => [0x1e, 1, 0, ...Array.from({ length: n }, () => [0x1e, 1, 0, 0x03]).flat()];
-    const NAME = (name: string, rgce: number[]) => rec(0x0018, [...u16(0), 0, name.length, ...u16(rgce.length), ...u16(0), ...u16(0), 0, 0, 0, 0, 0, ...latin(name), ...rgce]);
-    const { book } = readXls(workbook((at) => [...BOF(5), ...BOUNDSHEET(at[0], 'Data'), ...NAME('Long_one', ones(300)), ...NAME('Short_one', ones(20)), ...EOF],
-      [[...BOF(0x10), ...unreadable(), ...FORMULA(0, 1, 5, ones(20)), ...EOF]]));
-    expect(book.names.map((n) => n.name)).toEqual(['Short_one']);
+    const use = [0x43, ...u16(1), 0, 0], long = [...use, ...Array.from({ length: 150 }, () => [...use, 0x03]).flat()];
+    const { book, warnings } = readXls(workbook((at) => [
+      ...BOF(5), ...BOUNDSHEET(at[0], 'Data'), ...NAME('n'.repeat(250), [0x1e, 1, 0]), ...NAME('Long_one', ones(300)), ...NAME('Short_one', ones(20)), ...EOF,
+    ], [[...BOF(0x10), ...shared(long), ...FORMULA(0, 1, 5, ones(20)), ...EOF]]));
+    expect(book.names.map((n) => n.name)).toEqual(['n'.repeat(250), 'Short_one']);
     expect(book.sheet.value(0, 1)).toBe(21);
+    expect(warnings).toContain('1 defined name with a long formula was left out: the workbook has more long formulas than can be read here.');
   }, 60_000);
 
   it('finds the name a formula means without looking through every name for each', () => {
     // (200 sheets, each with its own Rate, and a formula reading it)
-    const NAME = (name: string, rgce: number[], itab: number) => rec(0x0018, [...u16(0), 0, name.length, ...u16(rgce.length), ...u16(0), ...u16(itab), 0, 0, 0, 0, 0, ...latin(name), ...rgce]);
     const looks = vi.spyOn(Workbook.prototype, 'liveNames');
     try {
       const { book } = readXls(workbook((at) => [
@@ -182,6 +188,28 @@ describe('An .xls file whose records say more than it holds', () => {
     }
   });
 
+  it('reads the sheets after many that lack their end', () => {
+    const { book, warnings } = readXls(workbook((at) => [...BOF(5), ...at.flatMap((a, i) => BOUNDSHEET(a, `S${i}`)), ...EOF],
+      Array.from({ length: 40 }, (_, i) => [...BOF(0x10), ...NUMBER(0, 0, i), ...(i < 10 ? [] : EOF)])));
+    expect(book.sheets.map((s) => s.value(0, 0))).toEqual(Array.from({ length: 40 }, (_, i) => i));
+    expect(warnings.some((w) => w.includes('damaged'))).toBe(false);
+  });
+
+  it('keeps the saved values of formulas over very many sheets\' cells while nothing in the workbook changes', () => {
+    // (2,000 sheets, and 600 formulas that each add up another cell of all of them, itself among them for a loop)
+    const n = 2000, rows = 600;
+    const { book } = readXls(workbook((at) => [
+      ...BOF(5), ...at.flatMap((a, i) => BOUNDSHEET(a, `Run${i}x`)), ...SUPBOOK_SELF, ...rec(0x0017, [...u16(1), ...u16(0), ...u16(0), ...u16(n - 1)]), ...EOF,
+    ], Array.from({ length: n }, (_, k) => [...BOF(0x10), ...(k ? NUMBER(0, 0, k) : Array.from({ length: rows }, (_, i) => FORMULA(i, 0, i, [0x5a, ...u16(0), ...u16(i), ...u16(0), 0x42, 1, ...u16(4)])).flat()), ...EOF])));
+    const saved = () => [0, rows - 1].map((r) => fileValues(book)(book.sheets[0], keyOf(r, 0)));
+    expect(saved()).toEqual([0, rows - 1]);
+    // (the last is past the limit, so any cell counts for it)
+    book.edit('Type', () => book.sheets[5].setInput(9, 9, '8'));
+    expect(saved()).toEqual([0, undefined]);
+    book.undo();
+    expect(saved()).toEqual([0, rows - 1]);
+  }, 60_000);
+
   it('reads no more than so many bytes for all the sheets when each starts elsewhere in one part', () => {
     // (each sheet a record of its own that holds the records of those after it, and one long list of merged blocks)
     const list = Array.from({ length: 1000 }, (_, i) => [2 * i, 2 * i + 1, 0, 1].flatMap(u16)).flat(), n = 300;
@@ -193,7 +221,7 @@ describe('An .xls file whose records say more than it holds', () => {
   });
 
   it('keeps a cell when a text record too short for its text follows', () => {
-    const { book } = readXls(one([...NUMBER(0, 0, 7), ...rec(0x0204, []), ...rec(0x0204, [0, 0, 0, 0])]));
+    const { book } = readXls(one([...NUMBER(0, 0, 7), ...rec(0x0204, []), ...rec(0x0204, [0, 0, 0, 0]), ...rec(0x0204, [0, 0, 0, 0, 0, 0, 5, 0]), ...rec(0x0204, [0, 0, 0, 0, 0, 0, 5, 0, 0])]));
     expect(book.sheet.cell(0, 0)?.input).toBe('7');
   });
 

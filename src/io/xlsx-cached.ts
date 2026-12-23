@@ -316,6 +316,12 @@ const FEW_COLUMNS = 8;
 /** The most blocks a Reader keeps what it found in (the rest are added up again each time they are read). */
 const MAX_RANGES = 200_000;
 
+/**
+ * The most sheets' blocks of 3-D references added up when a file is opened, a block that several formulas read counting once. A
+ * formula past them counts as one whose references can't be read here: its value is kept while no cell of the workbook changes.
+ */
+const MAX_SPANNED = 1_000_000;
+
 /** What the cells a formula reads hold now, as one number; and the formula cells with kept values among them. */
 class Reader {
   private ranges = new Map<string, number>();
@@ -325,7 +331,13 @@ class Reader {
   private named = new Map<string, number>();
   /** What each 3-D reference's block holds over all its sheets, by its sheet part and cells. */
   private spans = new Map<string, number>();
-  constructor(private book: Workbook) {}
+  /** How many sheets' blocks `spans` was added up from. */
+  private spanned = 0;
+  /** `most`: how many of them it adds up. */
+  constructor(private book: Workbook, private most = Infinity) {}
+
+  /** Whether it stopped for having added up as many as it may: what it gives from then on says nothing. */
+  get full(): boolean { return this.spanned >= this.most; }
 
   /** What everything a formula reads holds, its names' references counted as many times as they are used. */
   all(s: Sheet, r: Reads): number {
@@ -390,6 +402,10 @@ class Reader {
       let got = span === null ? undefined : this.spans.get(span);
       if (got === undefined) {
         got = 0;
+        if (span !== null) {
+          if (this.full) return 0;
+          this.spanned += sheets.length;
+        }
         for (const sheet of sheets) got = (got + this.one(sheet, r, keptIn)) >>> 0;
         if (span !== null && this.spans.size < MAX_RANGES) this.spans.set(span, got);
       }
@@ -440,7 +456,7 @@ class Reader {
  * file, with those of the other cells legacy array formulas fill.
  */
 export function keepFileValues(book: Workbook, values: Map<Sheet, Map<number, FileValue>>): void {
-  const reader = new Reader(book), names = new NameReader(book);
+  const reader = new Reader(book, MAX_SPANNED), names = new NameReader(book);
   let unreadable = false;
   for (const [s, list] of values) {
     for (const [k, fv] of list) {
@@ -451,9 +467,11 @@ export function keepFileValues(book: Workbook, values: Map<Sheet, Map<number, Fi
       const size = blockSize(s, k, cell);
       const block = size && size.rows * size.cols > 1 ? blockValues(s, k, size, list) : undefined;
       if (!differs(value, now) && !block) continue;
-      const reads = names.read(s, cell.input);
-      if (!reads) unreadable = true;
-      kept.set(cell, { value, sig: reads ? (reader.all(s, reads) + reads.used) >>> 0 : null, ...(block ? { block } : {}) });
+      const reads = reader.full ? null : names.read(s, cell.input);
+      const sum = reads ? (reader.all(s, reads) + reads.used) >>> 0 : 0;
+      const sig = reads && !reader.full ? sum : null;
+      if (sig === null) unreadable = true;
+      kept.set(cell, { value, sig, ...(block ? { block } : {}) });
     }
   }
   if (unreadable) bookSigs.set(book, inputsSig(book));
