@@ -11,6 +11,8 @@ import { shownProblems } from '../live/visible';
 export interface PlacedDrawing {
   where: string;
   doc: Doc;
+  /** A document's drawing: its id among the document's objects. */
+  id?: number;
 }
 
 /** A problem found, with where it is and how many times it comes up there. */

@@ -58,7 +58,7 @@ import { Master, SlideSize, LayoutId, firstSlideNumber, type TemplateArt, type A
 import { templateName } from '../deck/templates';
 import { backgroundColour, isPlain, sameBackground, type Background } from '../deck/background';
 import { holderOf, readFill, readOneFill, slideSettingsPrint, type FillContext } from './pptx-background';
-import { TAG, paraLines, PPT_NAME, PPT_ASCENT, slideEmuOk, arialMeasure, NS_A14, NS_M, swapBox, tableLookKey, savedTableLook, joinTagPieces, tagLooksCut, bentConnector } from './pptx-write';
+import { TAG, paraLines, PPT_NAME, PPT_ASCENT, slideEmuOk, arialMeasure, NS_A14, NS_M, swapBox, tableLookKey, savedTableLook, joinTagPieces, tagLooksCut, bentConnector, connectionSite } from './pptx-write';
 import { mathText, ommlToTex, toOmml } from '../document/math';
 import { shapeMathPicture, shapeMathSize } from '../deck/equation';
 import { GEOS } from '../design/geo';
@@ -2340,22 +2340,8 @@ class Reader {
         // (a hidden group hides each thing in it by itself, as each is saved: nameNew)
         const wasHidden = this.inHidden;
         const hides = wasHidden || isOn(kid(el, 'nvGrpSpPr', 'cNvPr')?.getAttribute('hidden') ?? null);
-        this.inHidden = hides;
-        this.groupDepth++;
-        try {
-          if (this.groupDepth > MAX_GROUP_NESTING) this.deepShapes(s, layout, el, inner, doc);
-          else this.tree(s, layout, el, inner, doc);
-        } finally { this.mirrored = wasMirrored; this.inHidden = wasHidden; this.groupDepth--; }
-        // structures' pictures in a turned or flipped group show them unturned: they are drawn again
-        // on save, not kept (coordinators #713)
-        // (and ChemDraw objects in it are written afresh, not as the file had them, unturned)
-        if (gb && (gb.flipH || gb.flipV || Math.abs(normDegrees(gb.rot)) > 1e-6)) {
-          this.picPending.length = pending;
-          for (const id of [...this.oleKept.keys()]) if (id > oles) this.oleKept.delete(id);
-        }
-        if (diagramTag && off && ext) this.diagramFrame(diagramTag, off, ext, t, doc, hadShapes, hadArrows, hides, diagramGroup);
         // a group stays a group (one level deep, as ours are: groups in it join it), with its name
-        else {
+        const joined = () => {
           // (a group inside it is now part of it)
           this.ownGroups = this.ownGroups.filter((g) => g.from < before);
           const inGroup = this.tables.slice(queued);
@@ -2368,7 +2354,26 @@ class Reader {
           for (const m of [doc.atoms, doc.captions, doc.arrows, doc.shapes] as Map<number, { id: number; grp?: number; grpName?: string }>[]) {
             for (const x of m.values()) if (x.id >= before && x.grp !== undefined) { if (own) x.grpName = own; else delete x.grpName; }
           }
+        };
+        this.inHidden = hides;
+        this.groupDepth++;
+        try {
+          if (this.groupDepth > MAX_GROUP_NESTING) this.deepShapes(s, layout, el, inner, doc);
+          else this.tree(s, layout, el, inner, doc);
+        } catch (e) {
+          // (one that could not be read whole: what was read of it is still its group, not one undone in PowerPoint, ungrouped)
+          if (!diagramTag && !refusal(e)) joined();
+          throw e;
+        } finally { this.mirrored = wasMirrored; this.inHidden = wasHidden; this.groupDepth--; }
+        // structures' pictures in a turned or flipped group show them unturned: they are drawn again
+        // on save, not kept (coordinators #713)
+        // (and ChemDraw objects in it are written afresh, not as the file had them, unturned)
+        if (gb && (gb.flipH || gb.flipV || Math.abs(normDegrees(gb.rot)) > 1e-6)) {
+          this.picPending.length = pending;
+          for (const id of [...this.oleKept.keys()]) if (id > oles) this.oleKept.delete(id);
         }
+        if (diagramTag && off && ext) this.diagramFrame(diagramTag, off, ext, t, doc, hadShapes, hadArrows, hides, diagramGroup);
+        else joined();
         // a flipped or turned group: everything in it flipped, then turned, together about the group's middle
         if (gb && (fromKids.x || fromKids.y)) {
           const ids = <T extends { id: number }>(m: Map<number, T>) => new Set([...m.values()].filter((e) => e.id >= before).map((e) => e.id));
@@ -2584,8 +2589,8 @@ class Reader {
       // (a bracket, symbol or orbital, saved as a picture)
       const own = alt && !isMadeAlt(alt) ? alt : undefined;
       if (shapes[0].alt !== own) doc.updateShape(shapes[0].id, { alt: own });
-    } else if (el.localName === 'pic' && !alt) {
-      // (always written with one, so it was taken off in PowerPoint)
+    } else if (!alt && (el.localName === 'pic' || (el.localName === 'graphicFrame' && !!this.tagsOf(this.curPath, kid(el, 'nvGraphicFramePr', 'nvPr'))[TAG.oleCdx]))) {
+      // (always written with one when its structures have their own, as a ChemDraw object saved here is: it was taken off in PowerPoint)
       for (const a of atoms) if (a.alt) doc.updateAtom(a.id, { alt: undefined });
     } else if ((el.localName === 'pic' || el.localName === 'graphicFrame') && atoms.length && alt && !isMadeAlt(alt)) {
       const own = contentsAlt({ atoms });
@@ -3894,9 +3899,13 @@ class Reader {
     if (typeof (saved as { sid?: unknown }).sid === 'number') this.saveId('r', (saved as { sid: number }).sid, r.id);
     const far = (p: Vec, q: Vec) => Math.hypot(p.x - q.x, p.y - q.y) > 1;
     // (put on their shapes' connection points once the whole slide is read, with every copy PowerPoint made: gluedEnds)
+    // (PowerPoint takes stCxn or endCxn off an end whose shape is deleted, or whose connector is pasted on another slide)
+    const cxn = kid(el, 'nvCxnSpPr', 'cNvCxnSpPr');
+    const joined = (saved as { joined?: unknown }).joined;
+    const loose = (end: number) => el.localName === 'cxnSp' && !kid(cxn, end ? 'endCxn' : 'stCxn') && (Array.isArray(joined) ? joined[end] === true : undefined);
     this.readEnds.set(r.id, {
-      tail: { at: { x: r.tail.x, y: r.tail.y }, moved: far(r.tail, a.tail), glue: a.from },
-      head: { at: { x: r.head.x, y: r.head.y }, moved: far(r.head, a.head), glue: a.to },
+      tail: { at: { x: r.tail.x, y: r.tail.y }, moved: far(r.tail, a.tail), loose: loose(0), glue: a.from },
+      head: { at: { x: r.head.x, y: r.head.y }, moved: far(r.head, a.head), loose: loose(1), glue: a.to },
     });
     return true;
   }
@@ -4035,7 +4044,7 @@ class Reader {
         this.ownClick(sh, kid(sp, 'nvSpPr', 'cNvPr'), !!pr);
       }
       const made = doc.addShape(sh);
-      if (typeof sid === 'number') { this.geoIs(sid, made.id); this.saveId('s', sid, made.id); }
+      if (typeof sid === 'number') this.thingIs(sid, made.id);
       return true;
     }
     const sh = native();
@@ -4049,7 +4058,7 @@ class Reader {
       Object.assign(sh, { ...(stack !== undefined ? { stack } : {}), ...(z !== undefined ? { z } : {}), ...(grp !== undefined ? { grp } : {}), ...(grpName !== undefined ? { grpName } : {}), ...(locked ? { locked } : {}) });
     }
     const made = doc.addShape(sh);
-    if (typeof box0?.sid === 'number') this.saveId('s', box0.sid, made.id);
+    if (typeof box0?.sid === 'number') this.thingIs(box0.sid, made.id);
     return true;
   }
 
@@ -4112,7 +4121,7 @@ class Reader {
     if (sh.link && !takesAction(sh as Shape)) delete sh.link;
     if (sh.kind !== 'line') this.ownClick(sh, kid(nv, 'cNvPr'), typeof saved?.pr === 'string');
     const made = doc.addShape(sh);
-    if (typeof saved?.sid === 'number') this.saveId('s', saved.sid, made.id);
+    if (typeof saved?.sid === 'number') this.thingIs(saved.sid, made.id);
     return true;
   }
 
@@ -6321,8 +6330,8 @@ function restoreLinks(doc: Doc, tag: string, saved: Record<RefKind, Map<number, 
   }
 }
 
-/** The ends of a connector read back: where PowerPoint has each, whether that is not where it was saved, and what it was saved stuck to. */
-interface ReadEnd { at: Vec; moved: boolean; glue: Arrow['from'] }
+/** The ends of a connector read back: where PowerPoint has each, whether that is not where it was saved, whether PowerPoint took it off the shape it joined it to (undefined: joined to nothing, in a file that doesn't say whether it was), and what it was saved stuck to. */
+interface ReadEnd { at: Vec; moved: boolean; loose: boolean | undefined; glue: Arrow['from'] }
 interface ReadEnds { tail: ReadEnd; head: ReadEnd }
 /** A group flipped in PowerPoint: the ids of what it holds (`from` up to, not including, `to`), and which way it is flipped. */
 interface FlippedGroup { from: number; to: number; h: boolean; v: boolean }
@@ -6335,7 +6344,7 @@ function gluedTo(g: Arrow['from'], ids: ReadonlyMap<number, number>): Arrow['fro
 
 /**
  * The connectors read back, each end stuck to a thing put on that thing's connection point, where the thing now is. An end
- * moved in PowerPoint and now away from that point was taken off the thing there: it stays where it was put. An end on the
+ * moved in PowerPoint and now away from that point, or that PowerPoint no longer joins to it, was taken off the thing: it stays where it was put. An end on the
  * same point of a copy PowerPoint made of the thing (`copies`, by the first of them) is stuck to that one, and one moved to
  * another side of it to that side. A shape in a flipped group has its right side on the left, or its top at the bottom, so
  * an end on it is on the side it shows on.
@@ -6345,7 +6354,7 @@ function gluedEnds(doc: Doc, ends: ReadonlyMap<number, ReadEnds>, ids: ReadonlyM
   for (const [id, read] of ends) {
     const r = doc.arrows.get(id);
     if (!r || r.pin) continue;
-    const at = (now: Arrow['from'], { at: p, moved, glue }: ReadEnd): { g: Arrow['from']; p: Vec } | null => {
+    const at = (now: Arrow['from'], { at: p, moved, loose, glue }: ReadEnd): { g: Arrow['from']; p: Vec } | null => {
       const g = gluedTo(glue, ids) ?? now;
       const sh = g && doc.shapes.get(g.shape);
       if (!sh) return null;
@@ -6356,7 +6365,7 @@ function gluedEnds(doc: Doc, ends: ReadonlyMap<number, ReadEnds>, ids: ReadonlyM
       const all = (copies.get(g.shape) ?? [g.shape]).flatMap((k) => { const x = doc.shapes.get(k); return x ? [x] : []; });
       const other = all.find((x) => near(x, sideNow(x.id, g.port)));
       if (other) return on(other, sideNow(other.id, g.port));
-      if (!moved) return own;
+      if (!moved) return loose ?? !!connectionSite(sh, g.port, 1) ? { g: undefined, p } : own;
       for (const x of all) for (const side of [0, 1, 2, 3]) if (near(x, side)) return on(x, side);
       return { g: undefined, p };
     };

@@ -22,11 +22,12 @@ import type { BorderLine, Contents, Justify, ParaBorders, ParaStyle, PictureFx, 
 import type { DocStyle } from '../style';
 import { PAGE_SWITCHES, fieldText, pageSwitchFormat } from '../document/fields';
 import { bibliography } from '../document/references';
-import { BOX_PAD, MIN_PAPER, MOST_PAPER, MOST_SIZE, COMPOUND, SHADOWS, emptyContents, promoteCompoundMentions, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NamedStyle, type NumberPlace, type PageNumFormat, type Float, FLOAT_GAP, floatGaps, withFloat } from '../document/document';
+import { BOX_PAD, roomyPage, MIN_PAPER, MOST_PAPER, MOST_SIZE, COMPOUND, SHADOWS, emptyContents, promoteCompoundMentions, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NamedStyle, type NumberPlace, type PageNumFormat, type Float, FLOAT_GAP, floatGaps, withFloat } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { pageOfPlace, type InnerPages, type PageOf } from '../document/inner-objects';
 import { sameHf, sectionsOf } from '../document/sections';
+import { canonicalPicture, dibAsBmp } from './picture-parts';
 import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { BORDER_SPACE, cleanBorders, joinsBox } from '../document/para-borders';
 import { autoNumLabel, bulletIn, defaultBullet, fitParas, formatNumber, laidParas, lineGroups, LIST_SCHEMES, ListCounter, listInfo, ownSchemeId, paraCount, schemeOf, splitParagraphs, type ListInfo, type NumFormat, type SchemeLevel } from '../text/paragraphs';
@@ -457,7 +458,7 @@ class OdtReader {
       if (runs.length) this.b.endPara({});
     }
     this.stack();
-    const page = { ...this.b.doc.page, ...this.page };
+    const page = roomyPage({ ...this.b.doc.page, ...this.page });
     const hf = this.masterHf(stylesDoc, content, body);
     if (this.firstPage !== 1) hf.start = this.firstPage;
     // the document's title (dc:title in meta.xml, ODF 1.3 Part 3, 4.3.1; saved the same way)
@@ -728,8 +729,11 @@ class OdtReader {
     const fo = (n: string) => points(attr(pl, 'fo', n));
     const w = fo('page-width'), h = fo('page-height');
     // (a page smaller than the least paper can't be laid out, as docx-read.ts has it; a damaged file can give any size)
-    if (w && w >= MIN_PAPER) this.page.w = Math.min(MOST_PAPER, w);
-    if (h && h >= MIN_PAPER) this.page.h = Math.min(MOST_PAPER, h);
+    // (nor is its other side taken then: the usual paper as a whole)
+    if ((w === null || w >= MIN_PAPER) && (h === null || h >= MIN_PAPER)) {
+      if (w !== null) this.page.w = Math.min(MOST_PAPER, w);
+      if (h !== null) this.page.h = Math.min(MOST_PAPER, h);
+    }
     const side = (n: string) => { const v = fo(n); return v === null ? null : Math.max(0, Math.min(MOST_PAPER, v)); };
     const ml = side('margin-left'), mr = side('margin-right'), mt = side('margin-top'), mb = side('margin-bottom');
     if (ml !== null) this.page.left = ml;
@@ -1554,7 +1558,7 @@ class OdtReader {
     const hPos = get('style', 'horizontal-pos'), vPos = get('style', 'vertical-pos');
     const wrapped = get('style', 'wrap');
     const wrap = wrapped === 'none' ? 'topBottom' : wrapped === 'run-through' ? (get('style', 'run-through') === 'background' ? 'behind' : 'front') : 'square';
-    const page = { ...this.b.doc.page, ...this.page };
+    const page = roomyPage({ ...this.b.doc.page, ...this.page });
     const xFrom = hRel === 'page' || hRel === 'page-start-margin' || hRel === 'page-end-margin' || (hRel === null && onPage) ? 'page' : 'margin';
     const yFrom = vRel === 'page' || (vRel === null && onPage) ? 'page' : vRel === 'page-content' ? 'margin' : 'para';
     // (its place within a page's size either way of where it is measured from: a damaged file can give any)
@@ -2438,11 +2442,12 @@ class OdtWriter {
       if (shown === null) return '';
       const crop = now.crop;
       try { got = fromDataUrl(shown.src); } catch { this.deps.warn?.(ODT_PICTURE_NOTE); return ''; }
-      // (BMP has other names too: image/x-ms-bmp, image/x-bmp)
-      const mime = got.mime === 'image/x-ms-bmp' || got.mime === 'image/x-bmp' ? 'image/bmp' : got.mime;
+      // (by its usual name: image/pjpeg is a JPEG, image/x-ms-bmp a BMP)
+      const mime = canonicalPicture(got.mime);
       const m = /^image\/(png|jpeg|jpg|gif|svg\+xml|bmp|webp)$/i.exec(mime);
       if (!m) { this.deps.warn?.(ODT_PICTURE_NOTE); return ''; }
-      let bytes = got.bytes, ext = m[1].toLowerCase().replace('jpeg', 'jpg').replace('svg+xml', 'svg');
+      // (a packed DIB, image/dib, gets the file header a .bmp has)
+      let bytes = mime === 'image/bmp' && !(got.bytes[0] === 0x42 && got.bytes[1] === 0x4d) ? dibAsBmp(got.bytes) ?? got.bytes : got.bytes, ext = m[1].toLowerCase().replace('jpeg', 'jpg').replace('svg+xml', 'svg');
       // turned or flipped (Arrange > Rotate): the picture as it is seen, in its turned bounding box, cropped too (as rtf.ts)
       const turn = turnOf(o);
       if (turn) {
