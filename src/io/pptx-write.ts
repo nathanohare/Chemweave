@@ -79,6 +79,9 @@ import { splitCanvas, slidePrintXml, type CanvasPart } from '../deck/canvas-expo
 import { fragment, textPrint, spPrPrint, slideTablePrint } from './native-print';
 import { minOf, maxOf, pushAll } from './min-max';
 
+/** The most characters of our own copies of charts shown in several places, all their tags together. */
+const CHART_COPIES = 100_000_000;
+
 /** Tag names (PowerPoint keeps tags when it saves). */
 export const TAG = {
   cdxml: 'CHEMILLUSTRATOR_CDXML',
@@ -1947,14 +1950,26 @@ class Writer {
    * keeps it as made here, used when PowerPoint's copy charts the same numbers.
    */
   private charts = 0;
+  /** The characters of our own copies written for charts shown in several places. */
+  private chartCopies = 0;
   private async chart(path: string, box0: ChartBox, box: Rect, id: number, src?: string, alt?: string, own?: string, hidden?: boolean, s?: Shape): Promise<string> {
     const w = box.x2 - box.x1, h = box.y2 - box.y1;
-    const { rid, print, keptBook } = await addChart(this.pkg, path, 'ppt', ++this.charts, box0, w, h, (part) => this.oleParts.has(part.toLowerCase()) || [...(this.deck.oleKept?.values() ?? [])].some((k) => k.part?.toLowerCase() === part.toLowerCase()));
+    const { rid, print, keptBook, copy } = await addChart(this.pkg, path, 'ppt', ++this.charts, box0, w, h, (part) => this.oleParts.has(part.toLowerCase()) || [...(this.deck.oleKept?.values() ?? [])].some((k) => k.part?.toLowerCase() === part.toLowerCase()));
     // with the chart's print, to tell whether it was changed in PowerPoint (native-print.ts)
     // (not the chart's id: a chart read back gets a new one, freshBox, so a second save would write another)
     // (and without its workbook's bytes, which are embedded beside it: only whether they were the chart's original, coordinators #736)
-    const kept = { ...keptCopy(box0, keptBook), chart: { ...box0.chart, id: undefined } };
-    const tags = this.addTags(path, { [TAG.chart]: JSON.stringify(print ? { ...kept, pr: print } : kept), ...this.thingTag(s) });
+    const kept = () => JSON.stringify({ ...keptCopy(box0, keptBook), chart: { ...box0.chart, id: undefined }, ...(print ? { pr: print } : {}) });
+    const thing = this.thingTag(s), alone = !Object.keys(thing).length;
+    let tags: string;
+    // (a chart its file showed in several places has one tag part for all of them without tags of their own)
+    if (copy?.at && alone) tags = this.pkg.relate(path, REL.tags, fromPpt(path, copy.at));
+    else {
+      const text = copy ? (copy.text ??= kept()) : kept();
+      // (and a copy in each one with some, but in a file made to use up memory with them: those are read back from the chart part)
+      if (copy) this.chartCopies += text.length;
+      tags = this.addTags(path, { ...(copy && !alone && this.chartCopies > CHART_COPIES ? {} : { [TAG.chart]: text }), ...thing });
+      if (copy && alone) copy.at = `ppt/tags/tag${this.tags}.xml`;
+    }
     const ex = isChartEx(box0.chart.kind);
     const uri = ex ? CX_NS : C_NS, tag = ex ? 'cx' : 'c';
     // its own name and Selection Pane visibility, as for other shapes (#711)
@@ -1966,7 +1981,7 @@ class Writer {
     if (!ex) return frame;
     // PowerPoint 2016's newer chart, with a picture of it for older programs
     // (drawn only here: PowerPoint 2016's chart is the one that needs it; the stored picture is old once the chart was changed another way)
-    const pic = src ? await this.picture(path, chartPictureNow(box0, w, h, src), box, name, id, null, undefined, hidden ? ({ hidden } as Shape) : undefined, alt) : '';
+    const pic = src ? await this.picture(path, chartPictureNow(box0, w, h, src, true), box, name, id, null, undefined, hidden ? ({ hidden } as Shape) : undefined, alt) : '';
     return `<mc:AlternateContent xmlns:mc="${MC_NS}"><mc:Choice xmlns:cx1="${CX1_NS}" Requires="cx1">${frame}</mc:Choice><mc:Fallback>${pic}</mc:Fallback></mc:AlternateContent>`;
   }
 
