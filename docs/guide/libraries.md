@@ -24,6 +24,7 @@ Each save reads what is in the file first and merges it in, so two computers (or
 
 - **Add Selected** adds the structures selected in the drawing (or right-click a structure ▸ **Add to Compound Library**). The number under a structure comes with it. **Add by Name or SMILES…** adds one by its name, a SMILES string, a CAS RN or a pasted molfile. **Add Numbered from File** adds every numbered structure in the file showing. **Import SD File…** and **Export SD File…** move compounds to and from other programs.
 - A compound already in the library is not added twice; its number or name is filled in if it had none.
+- A polymer (brackets labeled `n`) is kept with its brackets and listed as **Polymer**, with no formula or mass, since the number of units isn't given. **Contains Drawn Structure** and **Find in Files…** search it by its repeat unit, so butane isn't found in CH₃–[CH₂CH₂]ₙ–CH₃. Select a polymer to find the ones with the same repeat unit.
 - **Edit…** (or double-click a compound) changes its number, name, other names, CAS number, tags and notes, and lists the files it is in with an **Open** button for each.
 - **Contains Drawn Structure** shows only the compounds containing the structure selected in the drawing; **Show All** shows them all again. The tag list filters by tag.
 - **Insert** (also **Insert ▸ Compound from Library…**) puts the compound in the file showing: in a drawing with its number under it, in a document as a drawing, in a spreadsheet in the cell selected.

@@ -16,6 +16,7 @@ import { chargedWithRepeats, groupedIonFragments, groupedIons, placeSpecies } fr
 import { readCdxml } from '../io/cdxml';
 import { chemDrawText, isCdx } from '../io/cdx';
 import type { Selection } from '../editor/editor';
+import { polymerForm, type PolymerForm } from '../chem/polymer-smiles';
 import { extensionOf, SHEET_OPEN_ONLY, SLIDES_OPEN_ONLY } from '../io/files';
 import { DOC_OPEN_ONLY } from '../io/doc-sniff';
 import { addQueryCounts, chemFormatOf, FOREIGN_EXTENSIONS, molfileToKeep, molNoteSentences, readScene, repeatsToWrite, sceneToDoc, type MolNoteSource, type QueryCounts } from '../io/chem-formats';
@@ -47,6 +48,8 @@ export interface Found {
   atoms: number[];
   label?: string;
   molblock: string;
+  /** A polymer (brackets labeled n): what its own SMILES is made from, as `molblock` holds one unit only. */
+  polymer?: PolymerForm;
 }
 
 /** A column's letters (0 → A, 27 → AB). */
@@ -184,7 +187,10 @@ export function foundIn(doc: Doc, spot: Spot): Found[] {
   // (not one with a numbered repeat group that can't be drawn out: its molfile is one unit of it,
   // another compound, which would be found for that one)
   const groups = repeatGroups(doc);
-  return withSalts(doc, structuresIn(doc)).filter((s) => !numberedLeft(doc, s.atoms, groups, s.ions)).map((s) => ({ spot, atoms: s.atoms, ...(s.label ? { label: s.label } : {}), molblock: saltMolfile(doc, s, false, undefined, undefined, groups) }));
+  return withSalts(doc, structuresIn(doc)).filter((s) => !numberedLeft(doc, s.atoms, groups, s.ions)).map((s) => {
+    const polymer = polymerForm(doc, s.atoms, placeSpecies(doc, s.ions), groups);
+    return { spot, atoms: s.atoms, ...(s.label ? { label: s.label } : {}), molblock: saltMolfile(doc, s, false, undefined, undefined, groups), ...(polymer ? { polymer } : {}) };
+  });
 }
 
 /** The structures in a drawing's contents (a slide, a figure, a cell). */

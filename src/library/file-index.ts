@@ -5,6 +5,7 @@
 // read again. It is kept on this computer only (in the app's data folder), never in a shared one.
 
 import { PASSWORD_NOTE } from '../io/ooxml';
+import type { PolymerForm, PolymerSmiles } from '../chem/polymer-smiles';
 import type { Found, Spot } from './structures';
 import { ENGINE_BROKE, ENGINE_SKIPPED } from '../chem/client';
 import { addQueryCounts, type QueryCounts } from '../io/chem-formats';
@@ -16,6 +17,8 @@ export interface IndexedStructure {
   label?: string;
   /** Null when the chemistry engine couldn't read it (a valence it doesn't allow). */
   smiles: string | null;
+  /** A polymer's repeat unit, *CC* (polymer-smiles.ts): searched in place of its SMILES, which has one unit with its ends. */
+  unit?: string;
 }
 
 export interface IndexedFile {
@@ -41,9 +44,10 @@ export interface IndexedFile {
  * password is told by the password and no longer indexed as empty (one an earlier build indexed as
  * having no structures is read again), 8 since a structure the chemistry engine gave no answer for
  * is asked again (an earlier build kept it as one that can't be read) and a slide's compound numbers
- * are found at the slide's own scale.
+ * are found at the slide's own scale, 9 since a polymer is kept as one, with its repeat unit (an
+ * earlier build kept CH3-[CH2CH2]n-CH3 as butane).
  */
-export const INDEX_VERSION = 8;
+export const INDEX_VERSION = 9;
 
 /**
  * The files a search couldn't read, for its status line: each name, with "has a password" for a
@@ -101,10 +105,10 @@ export function freshEntry(ix: FileIndex, f: { path: string; size: number; modif
 }
 
 /** What the index keeps for the structures found in a file, given their SMILES. */
-export function indexEntry(f: { size: number; modified: number }, found: Found[], smiles: EngineSmiles[], now = Date.now()): IndexedFile {
+export function indexEntry(f: { size: number; modified: number }, found: Found[], smiles: EngineSmiles[], now = Date.now(), polymers: readonly (PolymerSmiles | null | undefined)[] = []): IndexedFile {
   return {
     size: f.size, modified: f.modified, read: now,
-    structures: found.map((s, i) => ({ spot: s.spot, atoms: s.atoms.slice(0, MAX_ATOMS), ...(s.label ? { label: s.label } : {}), smiles: smiles[i] || null })),
+    structures: found.map((s, i) => ({ spot: s.spot, atoms: s.atoms.slice(0, MAX_ATOMS), ...(s.label ? { label: s.label } : {}), ...(s.polymer ? { smiles: polymers[i]?.smiles ?? null, ...(polymers[i] ? { unit: polymers[i]!.unit } : {}) } : { smiles: smiles[i] || null }) })),
   };
 }
 
@@ -146,6 +150,8 @@ export interface SearchDeps {
   found(bytes: Uint8Array, path: string, query?: QueryCounts): Promise<Found[]>;
   /** RDKit's SMILES for each molfile (engineSmiles). */
   smiles(molblocks: string[]): Promise<EngineSmiles[]>;
+  /** A polymer's SMILES and repeat unit (polymerSmiles); null when the engine couldn't write it. Without it, polymers aren't found. */
+  polymer?(form: PolymerForm): Promise<PolymerSmiles | null>;
   /** Which of these SMILES contain the query (see substructureMatches). */
   contains(query: string, smiles: string[]): Promise<(boolean | null)[]>;
   /** After each file: how many done, of how many, and the file. */
@@ -172,9 +178,10 @@ export interface SearchResult {
 /**
  * Search the files for a structure (`query`: its SMILES, as RDKit writes it). Files that
  * haven't changed since they were last read come from the index; the others are read and
- * put in it.
+ * put in it. `unit`: the repeat unit of a polymer searched for: "contains" then finds the polymers
+ * with the same unit, whatever their ends.
  */
-export async function searchFiles(files: { path: string; size: number; modified: number }[], query: string, mode: SearchMode, ix: FileIndex, deps: SearchDeps): Promise<SearchResult> {
+export async function searchFiles(files: { path: string; size: number; modified: number }[], query: string, mode: SearchMode, ix: FileIndex, deps: SearchDeps, unit?: string): Promise<SearchResult> {
   const out: SearchResult = { hits: [], read: 0, failed: [], stopped: false };
   let done = 0;
   // structures waiting for the 'contains' check: many files' at once, in one call to the engine
@@ -183,7 +190,8 @@ export async function searchFiles(files: { path: string; size: number; modified:
     if (!waiting.length) return;
     const list = waiting;
     waiting = [];
-    const inside = await deps.contains(query, list.map((w) => w.s.smiles!));
+    // (a polymer is searched by its repeat unit: one unit with its ends would be found for butane)
+    const inside = unit ? list.map((w) => w.s.unit === unit) : await deps.contains(query, list.map((w) => w.s.unit ?? w.s.smiles!));
     list.forEach((w, i) => {
       const exact = w.s.smiles === query;
       // (null: the engine gave no answer for it, so it may hold the query: the file is listed as not searched in full)
@@ -206,7 +214,8 @@ export async function searchFiles(files: { path: string; size: number; modified:
         const q: QueryCounts = {};
         const found = await deps.found(await deps.read(f.path), f.path, q);
         const smiles = found.length ? await deps.smiles(found.map((s) => s.molblock)) : [];
-        entry = indexEntry(f, found, smiles);
+        const polymers = await Promise.all(found.map((s) => (s.polymer ? deps.polymer?.(s.polymer) ?? null : null)));
+        entry = indexEntry(f, found, smiles, Date.now(), polymers);
         if (Object.keys(q).length) entry.query = q;
         // (the engine stopped on some of them: the others are searched, and the file is listed as not
         // read in full and read again next time)
