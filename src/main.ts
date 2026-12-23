@@ -284,7 +284,7 @@ import { restyleAlkyl } from './text/alkyl-restyle';
 import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
 import { partAromatic, StructureChecks } from './chem/warnings';
-import { labelClashes, newIds, parseIdStart, startText, pastedLabelClashes, structureKeys as structureKeysOf, wholeKey, type IdStyle } from './chem/compound-numbers';
+import { labelClashes, newIds, parseIdStart, partsKey, saltParts, startText, pastedLabelClashes, structureKeys as structureKeysOf, wholeKey, type IdStyle } from './chem/compound-numbers';
 import { arrowKind, schemeItems, isStepArrow, reactionSteps, plainMeasure, type Item as SchemeItem, type Role } from './chem/reaction';
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
 import { stoichiometryBook, type StoichRole } from './chem/stoichiometry';
@@ -5761,14 +5761,16 @@ async function checkLabels(): Promise<void> {
   if (labels.size > 1) {
     // (no structure can be told from another before the engine is ready: looked at again then, not taken as all clear)
     if (!chem.ready) return;
-    // (the structures that have a label to compare, not every fragment of the drawing)
-    const keys = await structureKeys([...labels].filter(([, caps]) => caps.some((c) => c.caption !== undefined)).map(([it]) => it.atoms[0]));
+    // (the structures that have a label to compare, not every fragment of the drawing; a salt's grouped ions as
+    // one, as Number Compounds numbers them, so the same salt drawn with its ions the other way round is no clash)
+    const parts = saltParts(doc, items);
+    const keys = await structureKeys([...labels].filter(([, caps]) => caps.some((c) => c.caption !== undefined)).flatMap(([it]) => (parts.get(it) ?? []).map((p) => p[0])));
     if (doc.version !== version) { scheduleLabelCheck(); return; }
     const list: { caption: number; text: string; key?: string }[] = [];
     for (const [it, caps] of labels) {
       for (const c of caps) {
         const cap = doc.captions.get(c.caption!);
-        if (cap && !cap.ignoreWarnings) list.push({ caption: cap.id, text: plainText(cap.runs), key: keys.get(it.atoms[0]) });
+        if (cap && !cap.ignoreWarnings) list.push({ caption: cap.id, text: plainText(cap.runs), key: partsKey(keys, parts.get(it)) });
       }
     }
     found = labelClashes(list);

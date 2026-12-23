@@ -46,6 +46,7 @@ import { chemdrawProg, chemdrawObject, OLE_REL, OLE_TYPE, WrittenObjects } from 
 import { BULLETS, continuesLine, fitParas, listInfo, paraCount, schemeOf, splitParagraphs, type ListInfo } from '../text/paragraphs';
 import { BOX_PAD, COL_GAP, emptyContents, COMPOUND, compoundSeqs, END_FORMAT, FOOT_FORMAT, columnsOf, contentsPrint, OBJECT_CHAR, SHADOWS, charStylesOf, watermarkPlace, savedFieldTexts, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, innerObjects, pruneObjects, EMPTY_FORM, styleOf, runStyleOf, type CharStyle, type DocObject, type DocText, type Embedded, type FigureFrame, type FigureLook, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageBorder, type PageSetup, type TocLook, type Watermark, type WordPane } from '../document/document';
 import { ACS_LINE, GRID_LINE, bibHang, docCellAlign, shownSize } from '../document/doc-layout';
+import { symbolSign } from './doc-build';
 import { hasTitlePg, ownFirstPage, sectionsOf, type Section } from '../document/sections';
 import { bibliography, piecesText, type Reference } from '../document/references';
 import { preferredStyle } from '../document/cite-styles';
@@ -366,7 +367,9 @@ class DocxWriter {
   private bookmarkId = 0;
   /** Content controls' ids (Mendeley Cite's citations). */
   private sdtId = 1;
-  /** Form fields' names (each is a bookmark in Word, so each must differ). */
+  /** The parts whose picture shape type is written in an mc:Fallback. */
+  private fallbackTypes = new Set<string>();
+  /** Form fields' names, in small letters (each is a bookmark in Word, so each must differ). */
   private formNames = new Map<string, number>();
   private shown: Map<number, string>;
   /** The headings and captions a contents or table of figures lists: each gets the hidden bookmark its line links to (tocMark). */
@@ -893,7 +896,7 @@ class DocxWriter {
         // the paragraph's index entries and marked citations go with its first part
         let own = ps;
         // (break-only comments: those carried here go at the first part's text, the paragraph's own after its last part's; cmtAt)
-        const partPara = async (last: boolean) => { const x = await this.paragraph(main, own, part, listNum, -1, '', false, { at: p, own: last }); own = { ...ps, xe: undefined, ta: undefined, pageBreak: undefined, colBreak: undefined, ...(ps.list ? { cont: true } : {}) }; return x; };
+        const partPara = async (last: boolean) => { const x = await this.paragraph(main, own, part, listNum, -1, '', false, { at: p, own: last }); own = { ...ps, marks: undefined, xe: undefined, ta: undefined, pageBreak: undefined, colBreak: undefined, ...(ps.list ? { cont: true } : {}) }; return x; };
         for (const r of runs) {
           if (!isBib(r)) { part.push(r); continue; }
           if (part.some((x) => x.text)) out.push(await partPara(false));
@@ -1182,12 +1185,20 @@ class DocxWriter {
 
   /** The embedded parts of a line joined to the paragraph before it, to go after that paragraph. */
   private afterJoined = '';
+  /** The last paragraph with parts after a page or column break written after it (joined). */
+  private brokenBefore = '';
   /** joinTo, with the embedded parts of the line joined after the paragraph. */
   private joined(para: string, body: string, ps?: ParaStyle): string {
     const after = this.afterJoined;
     this.afterJoined = '';
-    // (nothing but the parts in the line: no line break for it)
-    return (after && !body ? para : joinTo(para, body, ps)) + after;
+    // (nothing but the parts in the line: no line break for it, but a page or column break it starts with is written before them, as before a table)
+    if (after && !body) {
+      const brk = ps ? breakBefore(ps, false) : '';
+      return brk ? (this.brokenBefore = para + brk + after) : para + after;
+    }
+    // (text joined after such a break is a paragraph of its own after the parts, not put back before them)
+    if (para === this.brokenBefore) return `${para}${ps ? breakBefore(ps, false) : ''}<w:p>${body}</w:p>${after}`;
+    return joinTo(para, body, ps) + after;
   }
 
   /** A paragraph (paragraphXml), with the embedded parts kept that stand in it: each a w:altChunk of its own, in place of a paragraph with nothing else in it, else before it (where it begins the paragraph) or after it. */
@@ -1214,7 +1225,8 @@ class DocxWriter {
   private async paragraphXml(main: string, ps: ParaStyle, runs: TextRun[], listNum: number, index = -1, sectXml = '', bodyOnly = false, cmtAt: { at: number; own: boolean } = { at: index, own: true }, note?: { /** The notes' style. */ st: NamedStyle; /** The note's number, before its first paragraph's text. */ lead: string }): Promise<string> {
     const t = this.t;
     // a heading the contents lists: the bookmark its line links to, round it (as Word's _Toc ones)
-    if (index >= 0 && !bodyOnly) ps = this.withTocMark(ps, index);
+    // (also one that goes on after a line break, a page or column break in its line)
+    if (index >= 0) ps = this.withTocMark(ps, index);
     const st = note?.st ?? styleOf(t, ps);
     const pPr: string[] = [];
     if (st.id !== 'Normal') pPr.push(`<w:pStyle w:val="${xml(st.id)}"/>`);
@@ -1319,8 +1331,8 @@ class DocxWriter {
     // the paragraph's bookmarks (Insert > Document > Bookmark), round the whole paragraph
     // (not one a legacy form field in it writes round itself, under the same name, as Word has it: that
     // bookmark comes back on the paragraph when the file is read, and is written once, round the field)
-    const formMarks = new Set(runs.flatMap((r) => { const o = r.obj !== undefined ? this.t.objects[r.obj] : undefined; return o?.kind === 'form' ? [formName(o)] : []; }).filter((n) => n && !this.formNames.has(n)));
-    const marks = (ps.marks ?? []).filter((name) => !formMarks.has(name)).map((name) => ({ name, id: this.bookmarkId++ }));
+    const formMarks = new Set(runs.flatMap((r) => { const o = r.obj !== undefined ? this.t.objects[r.obj] : undefined; return o?.kind === 'form' ? [formName(o).toLowerCase()] : []; }).filter((n) => n && !this.formNames.has(n)));
+    const marks = (ps.marks ?? []).filter((name) => !formMarks.has(name.toLowerCase())).map((name) => ({ name, id: this.bookmarkId++ }));
     for (const m of marks) out.push(`<w:bookmarkStart w:id="${m.id}" w:name="${xml(this.wordMark(m.name))}"/>`);
     // index entries and marked citations (Word's XE and TA fields, hidden text with no result)
     for (const m of ps.xe ?? []) out.push(markField(xeInstr(m)));
@@ -1499,7 +1511,8 @@ class DocxWriter {
     const entries = tocEntries(t, levels, this.shown);
     const pages = this.pages;
     const st = styleOf(t, undefined);
-    const textW = Math.max(36, t.page.w - t.page.left - t.page.right);
+    // (as wide as the text is where the list stands: its section's page, and one column of it)
+    const textW = Math.max(36, this.textW);
     const dirty = pages ? '' : ' w:dirty="true"';
     const begin = `<w:r><w:fldChar w:fldCharType="begin"${dirty}/></w:r><w:r><w:instrText xml:space="preserve"> TOC \\o "1-${levels}"${links ? ' \\h' : ''} \\z \\u </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>`;
     const end = '<w:r><w:fldChar w:fldCharType="end"/></w:r>';
@@ -1528,7 +1541,8 @@ class DocxWriter {
     const t = this.t;
     const entries = tofEntries(t, name, this.shown);
     const pages = this.pages;
-    const textW = Math.max(36, t.page.w - t.page.left - t.page.right);
+    // (as wide as the text is where the list stands: its section's page, and one column of it)
+    const textW = Math.max(36, this.textW);
     const dirty = pages ? '' : ' w:dirty="true"';
     const instr = name ? ` TOC \\h \\z \\c "${xml(captionSwitch(name))}" ` : ' TOC \\h \\z \\t "Caption,1" ';
     const begin = `<w:r><w:fldChar w:fldCharType="begin"${dirty}/></w:r><w:r><w:instrText xml:space="preserve">${instr}</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>`;
@@ -1551,21 +1565,21 @@ class DocxWriter {
    * the index's own section's (Insert Index puts it in one).
    */
   private indexField(o: Extract<DocObject, { kind: 'index' }>, ps: ParaStyle): string {
-    const items = indexItems(this.t, this.markPage, o.letters);
+    const items = indexItems(this.t, this.markPage, o.letters, this.gone);
     return this.listField(indexInstr(o), items, ps, !!o.right, (it) => (it.level === 0 ? 'IndexHeading' : it.level === 1 ? 'Index1' : 'Index2'));
   }
 
   /** A table of authorities as Word's TOA fields: one for each category listed (Word's way), each with its heading. */
   private toaField(o: Extract<DocObject, { kind: 'toa' }>, ps: ParaStyle): string {
-    const cats = o.cat ? [o.cat] : [...new Set(authorities(this.t).map((a) => a.cat))].sort((a, b) => a - b);
+    const cats = o.cat ? [o.cat] : [...new Set(authorities(this.t, this.gone).map((a) => a.cat))].sort((a, b) => a - b);
     if (!cats.length) cats.push(1);
-    return cats.map((c) => this.listField(toaInstr(c, o.passim), toaItems(this.t, c, this.markPage, o.passim), ps, true, (it) => (it.level === 0 ? 'TOAHeading' : 'TableofAuthorities'))).join('');
+    return cats.map((c) => this.listField(toaInstr(c, o.passim), toaItems(this.t, c, this.markPage, o.passim, this.gone), ps, true, (it) => (it.level === 0 ? 'TOAHeading' : 'TableofAuthorities'))).join('');
   }
 
   /** A field whose result is lines of paragraphs (an index, a table of authorities), each in its style, the pages after a comma or a tab. */
   private listField(instr: string, items: ListItem[], ps: ParaStyle, right: boolean, style: (it: ListItem) => string): string {
-    const t = this.t;
-    const textW = Math.max(36, t.page.w - t.page.left - t.page.right);
+    // (as wide as the text is where the list stands: its section's page, and one column of it)
+    const textW = Math.max(36, this.textW);
     const dirty = this.pages ? '' : ' w:dirty="true"';
     const begin = `<w:r><w:fldChar w:fldCharType="begin"${dirty}/></w:r><w:r><w:instrText xml:space="preserve">${xml(instr)}</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>`;
     const end = '<w:r><w:fldChar w:fldCharType="end"/></w:r>';
@@ -1703,6 +1717,8 @@ class DocxWriter {
     if (o.kind === 'field' && o.code === 'hidden') return run(this.runProps(r, st, { cs: this.charStyleOf(r), vanish: true }), o.text ?? '');
     // (the stand-in of an embedded part kept, where that part can't be written: its words)
     if (chunkKey(o)) { if (!this.t.kept?.chunks?.[chunkKey(o)!]) this.deps.warn?.(CHUNK_GONE_NOTE); return run(rPr, shown); }
+    // (a SYMBOL field that showed nothing, or only spaces, had a hidden result: with none, Word and the reader show its sign)
+    if (o.kind === 'field' && o.code === 'word' && !shown.trim() && symbolSign(o.instr ?? '', '')) return markField(fieldInstr(o), rPr, this.runProps(r, st, { cs: this.charStyleOf(r), vanish: true }));
     if (o.kind === 'field' && o.code === 'word' && !shown) return markField(fieldInstr(o), rPr);
     if (o.kind === 'field') return field(rPr, xml(fieldInstr(o.target ? { ...o, target: this.wordMark(o.target) } : o)), shown);
     if (o.kind === 'ref') {
@@ -1880,8 +1896,9 @@ class DocxWriter {
     const wrap = fl.wrap === 'square' ? `<w10:wrap type="square"${fl.side ? ` side="${fl.side === 'bothSides' ? 'both' : fl.side}"` : ''}/>` : fl.wrap === 'topBottom' ? '<w10:wrap type="topAndBottom"/>' : '';
     const z = fl.wrap === 'behind' ? -251658240 + n : 251659264 + n;
     // (shape ids from one count, clear of the watermark's 2049 on; the picture shape type once in each part, as Word writes it)
-    const type = this.oleTypes.has(main) ? '' : T75;
-    this.oleTypes.add(main);
+    // (in mc:Fallback, which Word passes over: an object's shape further on needs a type of its own outside it)
+    const type = this.oleTypes.has(main) || this.fallbackTypes.has(main) ? '' : T75;
+    this.fallbackTypes.add(main);
     const shapes = items.map((i) => `<v:shape id="Picture ${i.id}" o:spid="_x0000_s${this.vmlNo++}" type="#_x0000_t75" style="position:absolute;left:${i.x - x0};top:${i.y - y0};width:${i.cx};height:${i.cy}"><v:imagedata r:id="${i.blip}" o:title=""/></v:shape>`).join('');
     const vml = `<w:pict xmlns:v="${V_NS}" xmlns:o="${O_NS}" xmlns:w10="${W10_NS}">${type}<v:group id="Group ${n}" o:spid="_x0000_s${this.vmlNo++}" style="position:absolute;margin-left:${pt(x0)}pt;margin-top:${pt(y0)}pt;width:${pt(W)}pt;height:${pt(H)}pt;z-index:${z};mso-position-horizontal-relative:${hRel};mso-position-vertical-relative:${vRel}" coordsize="${W},${H}">${shapes}${wrap}</v:group></w:pict>`;
     const r = rPr ? `<w:rPr>${rPr}</w:rPr>` : '';
@@ -2486,7 +2503,7 @@ class DocxWriter {
         if (walked.has(id)) continue;
         walked.add(id);
         const o = this.t.objects[id];
-        if (o?.kind === 'form') { const n = formName(o); if (n && !this.formNames.has(n)) forms.add(n); }
+        if (o?.kind === 'form') { const n = formName(o); if (n && !this.formNames.has(n.toLowerCase())) forms.add(n); }
         else for (const inner of innerObjects(o)) todo.push(inner);
       }
     }
@@ -2775,6 +2792,7 @@ class DocxWriter {
     const size = plainSize(normal.size, hf);
     const rPr = `<w:rFonts w:ascii="${xml(normal.font)}" w:hAnsi="${xml(normal.font)}" w:cs="${xml(normal.font)}"/><w:sz w:val="${half(size)}"/><w:szCs w:val="${half(size)}"/>`;
     const parts: string[] = [];
+    let used = 0;
     for (let i = 0; i < 3; i++) {
       if (i > 0) parts.push(`<w:r><w:rPr>${rPr}</w:rPr><w:tab/></w:r>`);
       const text = zones[i] ?? '';
@@ -2784,9 +2802,10 @@ class DocxWriter {
         if (lead) parts.push(run(rPr, lead));
         parts.push(field(rPr, ' PAGE \\* CHARFORMAT ', String(hf.start ?? 1)));
       }
+      if (text || i === at) used = parts.length;
     }
-    // drop the tabs after the last zone with something in it
-    while (parts.length && parts[parts.length - 1].includes('<w:tab/>')) parts.pop();
+    // drop the tabs after the last zone with something in it (not that zone's own text, which may have a tab in it)
+    parts.length = used;
     // in Word's Header or Footer style when the file read had it (its look is written on the paragraph itself as well)
     // (with the style's own tab stops cleared where they aren't these, so the three places stay where they are)
     const hfStyle = t.kept?.styles?.find((k) => k.type === 'paragraph' && new RegExp(`<w:name w:val="${kind}"/>`, 'i').test(k.xml));
@@ -3407,10 +3426,10 @@ export function paraBorderXml(ps: ParaStyle, st?: Pick<NamedStyle, 'border' | 's
   return out;
 }
 
-/** A field with no result (an index entry, a marked citation): Word keeps it as hidden text. */
-function markField(instr: string, rPr = ''): string {
+/** A field with no result (an index entry, a marked citation): Word keeps it as hidden text. `hidden`: the look of a result of one hidden space. */
+function markField(instr: string, rPr = '', hidden?: string): string {
   const pr = rPr ? `<w:rPr>${rPr}</w:rPr>` : '';
-  return `<w:r>${pr}<w:fldChar w:fldCharType="begin"/></w:r><w:r>${pr}<w:instrText xml:space="preserve">${xml(instr)}</w:instrText></w:r><w:r>${pr}<w:fldChar w:fldCharType="end"/></w:r>`;
+  return `<w:r>${pr}<w:fldChar w:fldCharType="begin"/></w:r><w:r>${pr}<w:instrText xml:space="preserve">${xml(instr)}</w:instrText></w:r>${hidden === undefined ? '' : `<w:r>${pr}<w:fldChar w:fldCharType="separate"/></w:r><w:r><w:rPr>${hidden}</w:rPr><w:t xml:space="preserve"> </w:t></w:r>`}<w:r>${pr}<w:fldChar w:fldCharType="end"/></w:r>`;
 }
 
 /**
@@ -3462,7 +3481,8 @@ function ownStyleBare(id: string, normalSize: number): string | null {
 
 /** A form field's name as written (Word's: letters, digits and _, up to 20), before it is told apart from the others'. */
 function formName(o: Extract<DocObject, { kind: 'form' }>): string {
-  return (o.name ?? '').replace(/[^\w]/g, '').slice(0, 20);
+  // (a bookmark's name, which starts with a letter)
+  return (o.name ?? '').replace(/[^\w]/g, '').replace(/^(?=\d)/, 'B_').slice(0, 20);
 }
 
 /**
@@ -3472,8 +3492,9 @@ function formName(o: Extract<DocObject, { kind: 'form' }>): string {
 function formField(o: Extract<DocObject, { kind: 'form' }>, rPr: string, names: Map<string, number>, mark: number): string {
   const base = o.type === 'check' ? 'Check' : o.type === 'drop' ? 'Dropdown' : 'Text';
   let name = formName(o);
-  if (!name || names.has(name)) { let n = names.size + 1; while (names.has(`${base}${n}`)) n++; name = `${base}${n}`; }
-  names.set(name, 1);
+  // (capitals and small letters are one in a bookmark's name)
+  if (!name || names.has(name.toLowerCase())) { let n = names.size + 1; while (names.has(`${base}${n}`.toLowerCase())) n++; name = `${base}${n}`; }
+  names.set(name.toLowerCase(), 1);
   const help = o.help ? `<w:helpText w:type="text" w:val="${xml(o.help.slice(0, 255))}"/><w:statusText w:type="text" w:val="${xml(o.help.slice(0, 138))}"/>` : '';
   let kindXml: string, instr: string, result = '';
   if (o.type === 'check') {

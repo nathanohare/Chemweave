@@ -87,13 +87,10 @@ describe('text moved with Track Changes on, saved and opened again', () => {
     const ins = rev('ins'), del = rev('del'), benzene = (): ParaStyle => ({ xe: [{ main: 'benzene' }] });
     const kept = async (runs: TextRun[], paras: ParaStyle[], accept: boolean) => lines(decideEverywhere(await reopened(doc({ runs, paras }), 'a.docx'), accept));
     // (a word deleted in one, and put in in the other: what Mark All marked)
-    const word = [{ text: 'Benzene is ' }, { text: 'the ', rev: del }, { text: 'solvent
-In benzene ' }, { text: 'the ', rev: ins }, { text: 'rate is low' }];
+    const word = [{ text: 'Benzene is ' }, { text: 'the ', rev: del }, { text: 'solvent\nIn benzene ' }, { text: 'the ', rev: ins }, { text: 'rate is low' }];
     for (const yes of [true, false]) for (const s of await kept(word, [benzene(), benzene()], yes)) expect(s).toContain('[|benzene|]');
     // (a paragraph typed before a marked one has its entry until it is rejected)
-    const typed = [{ text: 'benzene
-', rev: ins }, { text: 'Aldehydes
-more on benzene here' }];
+    const typed = [{ text: 'benzene\n', rev: ins }, { text: 'Aldehydes\nmore on benzene here' }];
     expect(await kept(typed, [benzene(), {}, benzene()], false)).toEqual(['Aldehydes[|benzene|]', 'more on benzene here[|benzene|]']);
   }, SLOW);
   it('cells cut and pasted leave nothing where they were cut', async () => {
