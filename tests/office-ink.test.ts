@@ -194,6 +194,11 @@ describe('ink made in Word', () => {
     expect(inkParts(await writeDocx(again, picture)).length).toBe(1);
   });
 
+  it('gives each of its lines a name of a sensible length', async () => {
+    const { doc } = await readDocx(await file(INK, 'anchor', (x, run) => x.replace('</w:p>', `${run.replace('name="Ink 1"', `name="${'q'.repeat(50_000)}"`)}</w:p>`)));
+    expect(inks(doc).map(({ o }) => o.float.name?.length)).toEqual([1000, 1000]);
+  });
+
   it('moved as a whole is still that ink; recolored or with a line erased, it is saved as lines', async () => {
     const { doc } = await readDocx(await file());
     const moved = { ...doc, objects: Object.fromEntries(Object.entries(doc.objects).map(([id, o]) => [id, isInkObject(o) ? { ...o, float: { ...o.float, x: o.float.x + 30 } } : o])) } as DocText;
