@@ -98,6 +98,10 @@ describe('Import SI', () => {
     expect(minus.filter((h) => adduct(`${h} m/z`) !== '[M]−•')).toEqual([]);
     const plus = ['HRMS EI- TOF', 'HRMS EI- positive', 'HRMS (EI-, positive)', 'HRMS (EI, −70 eV)', 'HRMS (EI – TOF)', 'HRMS (EI) –', 'HRMS (EI) -', 'HRMS (EI+)', 'HRMS (EI-mode)'];
     expect(plus.filter((h) => adduct(`${h} m/z`) !== '[M]+•')).toEqual([]);
+    // (after the instrument, or in words after the brackets)
+    const later = ['HRMS EI-MS (−)', 'HRMS EI-TOF-MS (−)', 'HRMS EI-magnetic sector (−)', 'HRMS (EI) negative', 'HRMS (EI, 70 eV) negative', 'HRMS EI, 70 eV, −'];
+    expect(later.filter((h) => adduct(`${h} m/z`) !== '[M]−•')).toEqual([]);
+    expect(['HRMS EI-MS', 'HRMS EI-TOF-MS', 'HRMS EI-magnetic sector', 'HRMS (EI) positive'].filter((h) => adduct(`${h} m/z`) !== '[M]+•')).toEqual([]);
     // (typed in the Ionization box)
     expect(['EI (70 eV, −)', 'EI -ve', '(EI)−', 'EI‑', 'electron impact, −'].map(defaultAdduct)).toEqual(Array(5).fill('[M]−•'));
     expect(['EI- TOF', 'EI- positive', 'EI, 70 eV', 'EI–TOF'].map(defaultAdduct)).toEqual(Array(4).fill('[M]+•'));
@@ -108,6 +112,9 @@ describe('Import SI', () => {
     expect(readData('Colorless oil (45 mg, 90%). 12,5:1 dr.').values.dr).toEqual({ value: '12.5:1' });
     expect(readData('dr = 9,5:1.').values.dr).toEqual({ value: '9.5:1' });
     expect(readData('Colorless oil (45 mg, 90%, 97,5:2,5 er).').values.ee).toEqual({ value: '97.5:2.5 er' });
+    // (three parts, the first with the comma)
+    expect(readData('Colorless oil (45 mg, 90%, 10,5:1:1 dr).').values.dr).toEqual({ value: '10.5:1:1' });
+    expect(readData('dr = 10,5:1:1.').values.dr).toEqual({ value: '10.5:1:1' });
     // (a comma between two ratios is no decimal one)
     expect(readData('dr 10:1,97:3 er.').values).toMatchObject({ dr: { value: '10:1' }, ee: { value: '97:3 er' } });
     // (Manuscript Check reads them the same way, in text and in a table's cells)

@@ -60,7 +60,7 @@ const LABEL_LAST = /(?:^|[^A-Za-z])(?:[der]\.?\s?r\.?|[EZ]\s?\/\s?[EZ])\s?[=:]?\
  * The text with the decimal commas of its ratios as points ("9,5:1 dr" is 9.5:1, "97,5:2,5 er" 97.5:2.5), so that no
  * reader takes a part of one for the whole. As many characters as before, so places stay the same. Only of a ratio with
  * a label beside it (`cell`: or of any, in a table's cell). Two ratios with only a comma between them, "10:1,97:3", are
- * told from one of three parts by its sum, 100.
+ * told from one of three parts by its sum, 100, or by a comma in its first part.
  */
 export function ratioPoints(text: string, cell = false): string {
   if (!text.includes(',') || !text.includes(':')) return text;
@@ -71,7 +71,9 @@ export function ratioPoints(text: string, cell = false): string {
     if (/^(?:\.?\d|,\d|\s?%)/.test(after)) return r;
     if (!cell && !LABEL_NEXT.test(after) && !LABEL_LAST.test(text.slice(Math.max(0, at - 16), at))) return r;
     const parts = r.split(':').map((p) => parseFloat(p.replace(',', '.')));
-    if (parts.length > 2 && Math.abs(parts.reduce((t, p) => t + p, 0) - 100) > 1) return r;
+    const rest = parts.slice(1).reduce((t, p) => t + p, 0);
+    // (nor a ratio of three after another number and a comma, "94,90:5:5"; "10,5:1:1" is 10.5:1:1, as no ratio ends in its first part)
+    if (parts.length > 2 && Math.abs(parts[0] + rest - 100) > 1 && !(/^\d+,/.test(r) && Math.abs(parseFloat(/^\d+,(\d+)/.exec(r)![1]) + rest - 100) > 1)) return r;
     // (an ee and an er with only a comma between them: "94,97:3")
     const off = (first: number): number => Math.abs(first + parts[1] - 100);
     if (parts.length === 2 && off(parts[0]) > 1 && off(parseFloat(/,(\d+)\s?:/.exec(r)?.[1] ?? '')) <= 1) return r;

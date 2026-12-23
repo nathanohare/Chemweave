@@ -389,7 +389,7 @@ export function parseHrms(textIn: string): [Values, string, string] {
   const rest = head ? text.slice(head.end) : text;
   // (a dash before a voltage is no charge: "HRMS-EI-70 eV")
   // ("HRMS-ESI (m/z)", "HRMS (m/z)", "HRMS (ESI, m/z)": the method after the hyphen, and m/z says none)
-  const after = match(rx('(?:\\s*[-–]\\s*|\\s+)(?P<method>(?:ESI|EI|APCI|CI|FAB|MALDI|DART|APPI)(?:[-/](?:Q-?TOF|TOF|FT|Orbitrap))?(?:[+⁺⁻]|[−-](?!\\s?\\d{1,3}\\s?eV))?)(?![A-Za-z])'), rest);
+  const after = match(rx('(?:\\s*[-–]\\s*|\\s+)(?P<method>(?:EI(?:[-/\\s](?:Q-?TOF|TOF|FT|MS|(?:magnetic[\\s-])?sector)\\b){1,3}|ESI|EI|APCI|CI|FAB|MALDI|DART|APPI)(?:[-/](?:Q-?TOF|TOF|FT|Orbitrap))?(?:[+⁺⁻]|[−-](?!\\s?\\d{1,3}\\s?eV))?)(?![A-Za-z])'), rest);
   // ("HRMS EI negative m/z", "HREIMS, neg., m/z": the ion's sign in words, outside brackets)
   const word = match(rx('[\\s,]{1,3}(?P<w>neg(?:ative\\b|\\.|\\b))(?:[\\s-](?:ion|mode|ionization)\\b){0,2}', 'i'), after ? rest.slice(after.end) : rest);
   // (nor do the adduct and a mass written there, "(m/z, [M+H]+)"; after "(m/z)" alone, the next brackets can: "(m/z) (ESI)")
@@ -417,8 +417,12 @@ export function parseHrms(textIn: string): [Values, string, string] {
   }
   if (word && value.ionization && !/neg/i.test(value.ionization)) value.ionization += ', negative';
   // (the ion's sign after all that: "HRMS EI −ve m/z", "HRMS (EI)− m/z", "HRMS EI‑ m/z"; a long dash, or one that stands apart, is the sentence's)
+  // (and wherever else it stands before the m/z or the formula, "HRMS (EI) negative", "HRMS EI, 70 eV, − m/z")
   const ei = value.ionization ?? '';
-  if (eiIonization(ei) && !negativeIonization(ei) && /^(?:[\s,(]{0,3}[-‐‑−–]\s?ve(?![a-z])|[-‐‑−⁻](?=\s?(?:$|[,;:([]|m\s?\/|calc|found)))/i.test(left)) value.ionization = `${ei}, −`;
+  const upTo = left.slice(0, 80).split(/m\s?\/|\bcalc|\bfound|\[\d?M|\b[A-Z][a-z]?\d/i)[0];
+  const said = /\bneg(?:ative)?(?![a-z])/i.test(upTo) || /[,(]\s?[-‐‑−⁻]\s?(?:$|[),;\]])/.test(upTo);
+  if (eiIonization(ei) && !negativeIonization(ei) && !/[+⁺]|\bpos/i.test(ei) && said) value.ionization = `${ei}, −`;
+  else if (eiIonization(ei) && !negativeIonization(ei) && /^(?:[\s,(]{0,3}[-‐‑−–]\s?ve(?![a-z])|[-‐‑−⁻](?=\s?(?:$|[,;:([]|m\s?\/|calc|found)))/i.test(left)) value.ionization = `${ei}, −`;
   const a = search(ADDUCT, text);
   // (M• with no charge written is the ion the ionization says: negative EI gives the radical anion)
   if (a) value.adduct = /^M\s*[•·]$/.test(a[0]) && eiIonization(value.ionization ?? '') && negativeIonization(value.ionization ?? '') ? '[M]−•' : adductIn(a[0]);
