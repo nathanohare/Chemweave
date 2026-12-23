@@ -84,12 +84,16 @@ export class SeveralSheets extends Error {
  * The error of a reference whose sheet isn't there. One over several sheets that are there stops the formula instead: COUNT,
  * IFERROR or IF would take an error for an answer and give a wrong one, in place of the value Excel worked out.
  */
-const missingSheets = new WeakSet<CellError>();
+const badRefs = new WeakSet<CellError>();
+/** An error of a reference itself (no such sheet, off the sheet, text that is none), told from one a cell holds. */
+function badRef(detail: string): CellError {
+  const e = ERR.ref(detail);
+  badRefs.add(e);
+  return e;
+}
 function noSheet(name: string, host: EvalHost): CellError {
   if (host.spansSheets?.(name)) throw new SeveralSheets(name);
-  const e = ERR.ref(`There is no sheet called "${name}"`);
-  missingSheets.add(e);
-  return e;
+  return badRef(`There is no sheet called "${name}"`);
 }
 
 /** A number as a cell holds it: −0 is 0, infinities and NaN are #NUM!. */
@@ -100,8 +104,8 @@ export function evaluate(n: Node, host: EvalHost): Value {
   return ownError(tidyValue(scalar(evalNode(n, host))));
 }
 
-/** A cell's own answer: its error is not the mark of a missing sheet (missingSheets) for the formulas that read the cell. */
-const ownError = (v: Value): Value => (isError(v) && missingSheets.has(v) ? new CellError(v.code, v.detail) : v);
+/** A cell's own answer: its error is not one of a reference (badRefs) for the formulas that read the cell. */
+const ownError = (v: Value): Value => (isError(v) && badRefs.has(v) ? new CellError(v.code, v.detail) : v);
 
 /** Work out a formula's tree, keeping an array (or block of cells) whole, to spill. */
 export function evaluateArg(n: Node, host: EvalHost): Arg {
@@ -911,8 +915,8 @@ function errorOfCell(n: Node, err: CellError, host: EvalHost, inner = false): bo
     return !isError(r) && !r.broken && !r.spill && (r.sheet === undefined || host.hasSheet(r.sheet)) && (!inner || evalNode(n, host) === err);
   }
   if (n.t === 'at') return holdsError(n.x, err, host) || errorOfCell(n.x, err, host, true);
-  // (what a name for a formula, a LET or LAMBDA name given one, LET, IFERROR, or a LAMBDA hands back can't be told by where it came from: only a missing sheet's error is no cell's)
-  const maybe = () => !missingSheets.has(err);
+  // (what a name for a formula, a LET or LAMBDA name given one, LET, IFERROR, or a LAMBDA hands back can't be told by where it came from: only a reference's own error is no cell's)
+  const maybe = () => !badRefs.has(err);
   // (a name for several cells: its error is of the reference)
   if (n.t === 'name') return !refNamed(n, host) && (!!host.vars?.has(n.v.toUpperCase()) || host.name?.(n.v) !== undefined) && maybe();
   if (n.t === 'call') return maybe();
@@ -968,7 +972,7 @@ function refOf(n: Node, host: EvalHost): RefToken | CellError {
 
 /** A reference to the block r1:c1 to r2:c2 of a sheet; #REF! when it runs off the sheet. */
 function blockRef(sheet: string | undefined, r1: number, c1: number, r2: number, c2: number): RefToken | CellError {
-  if (r1 < 0 || c1 < 0 || r2 >= MAX_ROWS || c2 >= MAX_COLS || r2 < r1 || c2 < c1) return ERR.ref('The reference runs off the sheet');
+  if (r1 < 0 || c1 < 0 || r2 >= MAX_ROWS || c2 >= MAX_COLS || r2 < r1 || c2 < c1) return badRef('The reference runs off the sheet');
   const a = { row: r1, col: c1, absRow: true, absCol: true };
   if (r1 === r2 && c1 === c2) return { sheet, kind: 'cell', a };
   return { sheet, kind: 'range', a, b: { row: r2, col: c2, absRow: true, absCol: true } };
@@ -990,7 +994,7 @@ function offsetRef(argNodes: Node[], host: EvalHost): RefToken | CellError {
   const dr = num(1, 0), dc = num(2, 0), h = num(3, r.r2 - r.r1 + 1), w = num(4, r.c2 - r.c1 + 1);
   for (const x of [dr, dc, h, w]) if (isError(x)) return x;
   const [DR, DC, H, W] = [dr, dc, h, w].map((x) => Math.trunc(x as number));
-  if (H < 1 || W < 1) return ERR.ref('Height and width must be 1 or more');
+  if (H < 1 || W < 1) return badRef('Height and width must be 1 or more');
   return blockRef(base.sheet, r.r1 + DR, r.c1 + DC, r.r1 + DR + H - 1, r.c1 + DC + W - 1);
 }
 
@@ -999,7 +1003,7 @@ function indirectRef(argNodes: Node[], host: EvalHost): RefToken | CellError {
   if (argNodes.length < 1 || argNodes.length > 2) return ERR.value('INDIRECT needs the reference as text, and optionally FALSE for R1C1 style');
   const t = scalar(evalNode(argNodes[0], host));
   if (isError(t)) return t;
-  if (typeof t !== 'string' || !t.trim()) return ERR.ref('INDIRECT needs a reference written as text');
+  if (typeof t !== 'string' || !t.trim()) return badRef('INDIRECT needs a reference written as text');
   let a1: boolean | CellError = true;
   if (argNodes.length > 1) {
     const v = scalar(evalNode(argNodes[1], host));
@@ -1008,7 +1012,7 @@ function indirectRef(argNodes: Node[], host: EvalHost): RefToken | CellError {
     if (isError(a1)) return a1;
   }
   const text = t.trim();
-  const bad = () => ERR.ref(`"${text}" is not a reference`);
+  const bad = () => badRef(`"${text}" is not a reference`);
   if (a1) {
     let toks;
     try { toks = tokenize(text).filter((x) => x.t !== 'ws'); } catch { return bad(); }
@@ -1018,14 +1022,14 @@ function indirectRef(argNodes: Node[], host: EvalHost): RefToken | CellError {
     if (toks.length !== 1 || toks[0].t !== 'ref') return bad();
     const ref = toks[0].v;
     // a single address written with a sheet but checked here, so a missing sheet is #REF!
-    if (ref.sheet !== undefined && !host.hasSheet(ref.sheet)) return ERR.ref(`There is no sheet called "${ref.sheet}"`);
+    if (ref.sheet !== undefined && !host.hasSheet(ref.sheet)) return badRef(`There is no sheet called "${ref.sheet}"`);
     return ref;
   }
   const bang = text.lastIndexOf('!');
   let sheet: string | undefined;
   if (bang >= 0) {
     sheet = text.slice(0, bang).replace(/^'(.*)'$/, '$1').replace(/''/g, "'");
-    if (!host.hasSheet(sheet)) return ERR.ref(`There is no sheet called "${sheet}"`);
+    if (!host.hasSheet(sheet)) return badRef(`There is no sheet called "${sheet}"`);
   }
   const m = /^R(\d+)C(\d+)(?::R(\d+)C(\d+))?$/i.exec(text.slice(bang + 1));
   if (!m) return bad();
@@ -1074,20 +1078,37 @@ function pickedRef(args: Arg[], r: RefToken): RefToken {
   return isError(one) ? r : one;
 }
 
-/** The one cell an argument reads: written, named, or picked by OFFSET, INDIRECT or INDEX (SUMIF starts its sum range there). */
+/** The one cell an argument reads: written, named, or picked by OFFSET, INDIRECT, INDEX, IF or CHOOSE (SUMIF starts its sum range there). */
 function cellPicked(a: Node, host: EvalHost): RefToken | undefined {
+  if (a.t === 'at') return cellNamed(a.x, host);
   if (a.t !== 'fn') return refNamed(a, host);
   // (looked at again only for its place: the cells it reads were told when it was calculated)
   const quiet = Object.create(host, { madeRef: { value: undefined } }) as EvalHost;
   const cell = (r: RefToken | CellError | undefined) => (r && !isError(r) && r.kind === 'cell' ? r : undefined);
   if (a.name === 'OFFSET' || a.name === 'INDIRECT') return cell(refOf(a, quiet));
+  // (the answer IF and CHOOSE give, where one test decides)
+  if ((a.name === 'IF' && a.args.length > 1) || (a.name === 'CHOOSE' && a.args.length > 1)) {
+    const test = evalNode(a.args[0], quiet);
+    if (isMulti(test)) return undefined;
+    const i = a.name === 'CHOOSE' ? chooseIndex(scalar(test), a.args.length - 1) : toBool(scalar(test));
+    const pick = isError(i) ? undefined : a.args[i === true ? 1 : i === false ? 2 : i];
+    return pick && cell(cellPicked(pick, host));
+  }
   if (a.name !== 'INDEX' || a.args.length < 2) return undefined;
-  const from = evalNode(a.args[0], quiet);
-  if (!isBlock(from) || !from.at) return undefined;
+  let from = evalNode(a.args[0], quiet);
+  if (!isBlock(from)) {
+    // (one cell is a block of one: INDEX(B1,1,1))
+    const one = cellNamed(a.args[0], quiet);
+    if (!one) return undefined;
+    from = { block: [[from]], h: 1, w: 1, at: { r: one.a.row, c: one.a.col }, ...(one.sheet !== undefined ? { sheet: one.sheet } : {}) };
+  }
+  if (!from.at) return undefined;
   const whole = blockRef(from.sheet, from.at.r, from.at.c, from.at.r + from.h - 1, from.at.c + from.w - 1);
   if (isError(whole)) return undefined;
   const args = [from, ...a.args.slice(1).map((x) => evalNode(x, quiet))];
   markEmptySlots(args, new Set(a.args.flatMap((x, i) => (isEmptySlot(x) ? [i] : []))));
+  // (a place outside the block is INDEX's own error)
+  if (isError(indexPlace(args))) return undefined;
   return cell(pickedRef(args, whole));
 }
 

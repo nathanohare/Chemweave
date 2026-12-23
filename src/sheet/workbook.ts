@@ -3190,7 +3190,7 @@ function allowedSet(cond: { allowed: string[] }): Set<string> {
 }
 
 /** The sum ranges SUMIF and AVERAGEIF read, sized to the range tested (see sumRangeSized). */
-function sumRangesIn(n: Node, named: (name: string) => RefToken | undefined): RefToken[] {
+export function sumRangesIn(n: Node, named: (name: string) => RefToken | undefined): RefToken[] {
   const out: RefToken[] = [];
   let locals = new Map<string, RefToken | undefined>();
   const ref = (a: Node): RefToken | undefined => {
@@ -4373,6 +4373,8 @@ export class Workbook {
       if (!dynamic.has(i)) g.dynamic.push(i);
     });
     this.plans.delete(g);
+    // (a data table may read such a sum)
+    this.tableOrders.delete(g);
   }
 
   /** The references INDIRECT and OFFSET make while a formula is worked out, when settleVolatile asks for them. */

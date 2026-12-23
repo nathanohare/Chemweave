@@ -6,9 +6,10 @@
 // part 1, 18.3.1.96: a cell's v is its last calculated value), and would otherwise see this
 // program's #NAME? where Excel had a number.
 
-import type { Sheet, Workbook, Cell } from '../sheet/workbook';
+import { pushAll } from './min-max';
+import { sumRangesIn, type Sheet, type Workbook, type Cell } from '../sheet/workbook';
 import { CellError, isError, type Value } from '../sheet/values';
-import { tokenize, type RefToken } from '../sheet/formula';
+import { parseFormula, tokenize, type RefToken } from '../sheet/formula';
 import { keyOf, rowOf, colOf, MAX_ROWS, MAX_COLS, inRange, rangesOverlap, type Range } from '../sheet/refs';
 import type { DefinedName } from '../sheet/names';
 
@@ -230,6 +231,10 @@ function wordsOf(text: string): Words | null {
     if (t.t === 'fn' && (t.v === 'INDIRECT' || t.v === 'OFFSET')) return null;
     const low = t.v.toLowerCase();
     words.set(low, (words.get(low) ?? 0) + 1);
+  }
+  // (SUMIF(A1:A10,">0",B1) adds B1:B10)
+  if (words.has('sumif') || words.has('averageif')) {
+    try { pushAll(refs, sumRangesIn(parseFormula(text.startsWith('=') ? text.slice(1) : text), () => undefined)); } catch { return null; }
   }
   return { refs, words };
 }
