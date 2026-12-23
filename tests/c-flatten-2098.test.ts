@@ -61,6 +61,14 @@ describe('Flatten on a stereocenter seen almost edge-on', () => {
     // no source needed: the same molecule before and after (L-alanine, methyl phenyl sulfoxide, 2-aminobutan-2-ol, menthol, 3,9-dimethylspiro[5.5]undecane)
     for (const smiles of ['C[C@H](N)C(=O)O', 'C[S@](=O)c1ccccc1', 'CC[C@@](C)(N)O', 'CC(C)[C@@H]1CC[C@@H](C)C[C@H]1O', 'C[C@H]1CCC2(CC1)CC[C@H](C)CC2']) expect(changed(smiles), smiles).toEqual([]);
   }, 30000);
+  it('nor that of one drawn with all four bonds, or on boron, tin or silicon', () => {
+    // no source needed: the same molecule before and after (each a central atom with four different groups)
+    for (const smiles of ['F[C@](Cl)(Br)I', 'C[Sn@](CC)(c1ccccc1)Cl', 'C[B@-](F)(c1ccccc1)Cl', 'C[Si@](CC)(c1ccccc1)Cl']) {
+      for (const at of [...EDGE, [86, 0, 0], [80, 85, 0]] as [number, number, number][]) { const { was, now } = flattened(smiles, ...at); expect(was, smiles).toContain('@'); expect(now, `${smiles} ${at}`).toBe(was); }
+    }
+    // (and one with like groups has none to lose)
+    expect(flattened('C[Sn](C)(C)Cl', 90, 0, 0).deep).toBe(false);
+  }, 30000);
   it('says so, and flattens it when it is chosen again', () => {
     const { doc, ed, said, deep } = flattened('C[C@H](N)C(=O)O', 90, 0, 15);
     expect(deep).toBe(true);
@@ -86,6 +94,13 @@ describe('Flatten on a double bond seen almost edge-on', () => {
   it('never takes its E or Z away', () => {
     // no source needed: the same molecule before and after ((E)- and (Z)-but-2-ene, cinnamic acid, acetaldoxime)
     for (const smiles of ['C/C=C/C', 'C/C=C\\C', 'O=C(O)/C=C/c1ccccc1', 'C/C=N/O']) expect(changed(smiles), smiles).toEqual([]);
+  }, 30000);
+  it('nor with a vinyl and an ethynyl group on one end, or in a large ring that is not aromatic', () => {
+    // no source needed: the same molecule before and after (3-ethynylpenta-1,3-diene, [16]annulene and a lactone of seven C=C)
+    for (const smiles of ['C=C/C(C#C)=C/C', 'C1=C/C=C/C=C/C=C/C=C/C=C/C=C/C=C/1', 'O=C1/C=C/C=C/C=C/C=C/C=C/C=C/O1']) for (const at of [[88.5, 0, 0], [80, 85, 0]] as const) {
+      const { was, now } = flattened(smiles, ...at);
+      expect(now, `${smiles} ${at}`).toBe(was);
+    }
   }, 30000);
   it('flattens one with two like groups on an end at once, however they are written', () => {
     const doc = drawn('CC(C)=C(O)F'), [methyl] = doc.atoms.keys();
