@@ -12,7 +12,7 @@ import { guidesText } from '../editor/guides';
 import { CdxmlSource, PARTIAL, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, isChartFrame, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, type HighlightStyle, type MorphStep } from '../model';
 import { arrowRoles, interpretArrow, isStepArrow, isStepArrowAmong, isStep, itemsFor, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
 import { SYMBOLS, valenceOfBonds } from '../chem/elements';
-import { diatomicBridge } from '../chem/diatomic-bridge';
+import { labelBridge } from '../chem/diatomic-bridge';
 import { givenPairs, headDonations } from '../chem/given-pairs';
 import { labelBonds, atomLabelGraph, chargedDiatomic, unreadIon, readingBonds, labelSpec, layoutLabel, labelDir, hydronium, labelGraph, readAsWritten, labelJoinAt, tokenize, isGenericLabel, fileLabelZ, Measure, MiniGraph, kekulize, labelLook, labelPieces, isCarbonylLabel, CARBONYL_LIGAND } from '../chem/labels';
 import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '../geom';
@@ -1598,9 +1598,9 @@ class CdxmlWriter {
     // carbonyl C has no room left for its own =O)
     const laterAt = new Map<number, number>();
     const later = a.group ? 0 : laterJoinValence(this.doc, a.id, label, ext, (b) => !donations.has(b.id) && !joins.get(b.id)?.dative, laterAt);
-    // (N2 or O2 between two atoms: a bond on each of its atoms, as the molfile writer joins it)
-    const bridge = diatomicBridge(this.doc, a);
-    if (bridge) { joins.clear(); joins.set(bridge.second, { k: 1, dative: false }); }
+    // (N2, O2 or a group such as CH2CH2 between two atoms: a bond at each end, as the molfile writer joins it)
+    const bridge = labelBridge(this.doc, a);
+    if (bridge) { joins.clear(); joins.set(bridge.second, { k: bridge.at, dative: false }); }
     // (a charged N2 or O2 ligand with its charge, as the molfile writer has it)
     const ion = !a.group && !(this.doc.adj.get(a.id) ?? []).length ? loneIon(label, a.charge) : null;
     if (ion) {
