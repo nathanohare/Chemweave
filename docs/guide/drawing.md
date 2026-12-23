@@ -68,6 +68,8 @@ With an AI model linked in **Edit ▸ Settings ▸ AI and Online**, handwritten 
 5. To change a result, double-click it or click **Edit**. It opens in the drawing area with your ink beside it, and every drawing tool works on it: fix a bond, an atom, an arrow or its text, then click **Apply** (Ctrl+Enter), or **Cancel** to leave it as it was. A result you changed is checked. Where nothing could be read, **Draw** opens an empty drawing area. (Ink converted inside a structure's own drawing area has no Edit: replace it, then change it there.)
 6. Check the ones you want and click **Replace**. Only their ink is replaced, and one Undo brings it back.
 
+An ion whose digit could be a count or the charge (VO2+, Au25−) is noted, and that digit and its sign stay as you wrote them.
+
 In a canvas, a slide or a design you get structures, arrows and text as if you had drawn them, in the file's drawing style. In a document they are one drawing in front of the text, where the ink was. In a spreadsheet each structure or text goes in the cell under its ink, and a number is read as if you had typed it, in the unit of its column's heading; an arrow stays as ink, since a cell can't hold one. With **Local only** on, only a model on this computer is asked.
 
 ### Bonds and chains

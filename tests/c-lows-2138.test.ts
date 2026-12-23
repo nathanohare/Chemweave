@@ -12,6 +12,7 @@ import { chargeDigitEdits, chargeNote } from '../src/text/charge-digits';
 import { findIssues } from '../src/text/chemtext';
 import { inkShape, isHandwriting, isHighlighterInk, type Stroke } from '../src/design/ink';
 import { energyDrawn } from '../src/design/energy';
+import { slideDifferences } from '../src/deck/compare';
 import { plainMeasure } from '../src/chem/reaction';
 import { shapeMathPicture } from '../src/deck/equation';
 import { fromDataUrl } from '../src/render/images';
@@ -30,15 +31,18 @@ describe('an ion that can\'t be told, in converted ink', () => {
   it('is drawn as it was written, and noted', () => {
     // nitrate typed with a charge of 1, vanadyl or dioxovanadium, and gold and phosphorus clusters (textbook)
     for (const t of ['NO31-', '(NO31-)', 'VO2+', 'Au25-', 'Au144-', 'P25-']) {
-      expect(ink(t), t).toBe(t);
+      expect(ink(t).replace(/[<>]/g, ''), t).toBe(t);
       expect(draw.unsureCharges(text(t).item), t).toContain(`Left ${t.replace(/[()]/g, '')} as typed`);
     }
     expect(draw.unsureCharges(text('VO2+ and Au25-').item)).toContain('Left VO2+, Au25- as typed');
+    // (what is sure of it is still a formula: dihydrogenphosphate and triflate typed with a charge of 1)
+    expect(['H2PO41-', 'CF3SO31-', '2NO31-', 'VO2+(aq)'].map(ink)).toEqual(['<H2PO>41-', '<CF3SO>31-', '2<NO>31-', '<VO>2+(aq)']);
+    expect(draw.unsureCharges(text('Fe(NO31-)').item)).toContain('Left NO31- as typed');
     expect(draw.unsureCharges(text('((SO4)2-)').item)).toContain('Left (SO4)2- as typed');
   });
   it('is not one that can', () => {
     expect(['NH4+', 'SO42-', 'Hg22+', 'C12H25+', '[Fe(CN)6]4-'].map(ink)).toEqual(['<NH4>^+^', '<SO4>^2-^', '<Hg2>^2+^', '<C12H25>^+^', '<[Fe(CN)6]>^4-^']);
-    for (const t of ['NH4+', 'SO42-', 'Hg22+', '[Fe(CN)6]4-', 'K2CO3', 'Au25-(SR)18']) expect(draw.unsureCharges(text(t).item), t).toBe('');
+    for (const t of ['NH4+', 'SO42-', 'Hg22+', '[Fe(CN)6]4-', 'K2CO3', 'Au25-(SR)18', 'C12H25+', 'P123- templated']) expect(draw.unsureCharges(text(t).item), t).toBe('');
   });
   it('and "DMSO (d6)" is a deuterated solvent', () => { expect(ink('DMSO (d6)')).toBe('DMSO (/d/_6_)'); });
 });
@@ -46,13 +50,13 @@ describe('an ion that can\'t be told, in converted ink', () => {
 describe('converted ink that is long or draws nothing', () => {
   const arrow = (above: string): draw.InkThing => ({ item: { kind: 'arrow', arrow: 'forward', above } as InkItem, box, line: { tail: { x: 0, y: 6 }, head: { x: 60, y: 6 }, sweep: 0 } });
   it('goes on several lines after its commas', () => {
-    const t = 'NaOH,H2O,THF,MeOH,K2CO3,Pd(PPh3)4,N,N-dimethylacetamide,1,4-dioxane,toluene,Cs2CO3,Pd2(dba)3,XPhos,KOH,LiCl';
+    const t = 'NaOH,H2O,THF,MeOH,K2CO3,Pd(PPh3)4,N,N-dimethylacetamide,1,4-dioxane,toluene,Cs2CO3,Pd2(dba)3,XPhos,KOH,LiCl,N1,N2-dimethylethane-1,2-diamine,cis,trans-farnesol,CuI,Na+,K+,Fe3+,SO42-,NH4+';
     const doc = drawn(arrow(t)), [c] = doc.captions.values(), [a] = doc.arrows.values(), lines = c.runs.map((r) => r.text).join('').split('\n');
     expect(lines.length).toBeGreaterThan(1);
     expect(lines.join('')).toBe(t);
     // (each line but the last ends at a comma, and no name is cut)
-    for (const l of lines.slice(0, -1)) expect(l).toMatch(/[A-Za-z0-9)]{2},$/);
-    for (const name of ['N,N-dimethylacetamide', '1,4-dioxane']) expect(lines.some((l) => l.includes(name)), name).toBe(true);
+    for (const l of lines.slice(0, -1)) expect(l).toMatch(/[A-Za-z0-9)][A-Za-z0-9)+-],$/);
+    for (const name of ['N,N-dimethylacetamide', '1,4-dioxane', 'N1,N2-dimethylethane-1,2-diamine', 'cis,trans-farnesol']) expect(lines.some((l) => l.includes(name)), name).toBe(true);
     const b = plainMeasure(doc).captionBox(c);
     expect(a.head.x - a.tail.x).toBeLessThan(doc.style.bondLength * 22);
     expect(a.head.x - a.tail.x).toBeGreaterThanOrEqual(b.x2 - b.x1);
@@ -67,7 +71,7 @@ describe('Raise Charge Digits in brackets', () => {
   const raised = (t: string) => { const up = new Set(chargeDigitEdits(t, () => false).map((e) => e.start)); return [...t].map((c, i) => (up.has(i) ? `^${c}` : c)).join(''); };
   it('reads the ion a bracket is round', () => {
     // iron(III), sulfate and mercury(I) (textbook)
-    expect(['(Fe3+)', '(SO42-)', '((Hg22+))', 'Fe3+', '(NH4+)'].map(raised)).toEqual(['(Fe^3^+)', '(SO4^2^-)', '((Hg2^2^+))', 'Fe^3^+', '(NH4+)']);
+    expect(['(Fe3+)', '[Fe3+]', '(SO42-)', '((Hg22+))', 'Fe3+', '(NH4+)'].map(raised)).toEqual(['(Fe^3^+)', '[Fe^3^+]', '(SO4^2^-)', '((Hg2^2^+))', 'Fe^3^+', '(NH4+)']);
     raised('((SO4)2-)');
     expect(chargeNote.text).toContain('Left (SO4)2- as typed');
   });
@@ -118,6 +122,7 @@ describe('ink that was renamed', () => {
       expect(energyDrawn(pen.s)).toBe(false);
       const back = [...readCdxml(writeCdxml(pen.doc)).doc.shapes.values()][0];
       expect([back.name, isHandwriting(back)]).toEqual([name, true]);
+      expect(slideDifferences({ contents: pen.doc.contents(), notes: '' } as never, { contents: made(stroke('pen', 0.4), 'Ink').doc.contents(), notes: '' } as never)).toEqual([]);
       expect(pen.doc.undo() && isHandwriting([...pen.doc.shapes.values()][0])).toBe(true);
     }
   });

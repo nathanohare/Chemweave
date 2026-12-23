@@ -15,6 +15,7 @@ import { cutAt } from '../feedback';
 import { isTauri } from '@tauri-apps/api/core';
 import type { AiQuestion, AiImage } from './link';
 import { afterSmiles, closedSmiles, cxSmiles, cxLeftOutNote } from '../chem/reaction-io';
+import { pushAll } from '../io/min-max';
 import { queryNoteText, type QueryCounts } from '../io/chem-formats';
 
 /** One thing a request would carry, shown in the "Will send" list (the person can switch it off). */
@@ -215,9 +216,9 @@ function actionsIn(list: unknown[], left: string[]): AssistantAction[] {
       else if (r.findings.length) odd++;
     } else if (r.type === 'text' && typeof r.text === 'string' && r.text.trim()) {
       actions.push({ type: 'text', text: cutAt(r.text.trim(), 20000), replace: r.replace === true });
-    } else odd++;
+    } else if (r.type === 'text') odd++; // (of another kind, it is no proposal this app knows)
   }
-  left.push(...structuresLeftOut(structures));
+  pushAll(left, structuresLeftOut(structures));
   if (odd) left.push(odd === 1 ? 'One other proposed change was left out: it was not complete.' : `${odd} other proposed changes were left out: they were not complete.`);
   const more = list.length - MOST_ACTIONS;
   if (more > 0) left.push(`Only the first ${MOST_ACTIONS} proposed changes are shown; ${more === 1 ? 'one more was' : `${more} more were`} left out. Ask for the rest in another question.`);

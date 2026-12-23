@@ -10,7 +10,7 @@ import { plainMeasure } from '../chem/reaction';
 import { structureMover } from '../chem/move-structure';
 import { addMolfile } from '../io/chem-formats';
 import { insertDrawing } from '../io/clipboard';
-import { chargeDigitEdits, chargeNote, dimerUnit, ionsAsTyped, leftNote, sureCharges } from '../text/charge-digits';
+import { dimerUnit, ionsAsTyped, leftNote, sureCharges } from '../text/charge-digits';
 import { drawnFormulas } from '../text/chemtext';
 import type { DocStyle } from '../style';
 import type { InkItem } from './ink-read';
@@ -28,7 +28,7 @@ const APART = /(^|[\s(,·/])\d?([A-Z][A-Za-z0-9()[\]]*) ([1-9][+\-−])(?=$|[),;
 
 /** Why a charge in an item's writing is left as it was written (O2-: a count or a charge?), or ''. */
 export function unsureCharges(item: InkItem): string {
-  return (item.kind === 'text' ? [item.text] : item.kind === 'arrow' ? [item.above, item.below] : []).map((t) => { chargeDigitEdits(t, () => false); return leftNote([...chargeNote.left, ...ionsAsTyped(t).map((i) => i.text)]); }).filter(Boolean).join(' ');
+  return (item.kind === 'text' ? [item.text] : item.kind === 'arrow' ? [item.above, item.below] : []).map((t) => leftNote(ionsAsTyped(t).map((i) => i.text))).filter(Boolean).join(' ');
 }
 
 /** A text's runs as it is written in a drawing: its formulas set as formulas, and nothing else (80-90 °C, 2-3 h and 10/22/2026 have no charges or counts). */
@@ -57,21 +57,24 @@ const runsOf = (text: string, look: Partial<TextRun> = {}): TextRun[] => {
   }
   // (the count before a charge that was told from it: Hg22+, O22-, (SO4)2- has none)
   for (const m of text.matchAll(/[A-Z][a-z]?\d+(?=\d[+\-−])/g)) if (up.has(m.index! + m[0].length) && !up.has(m.index! + m[0].length - 1)) how.fill(formula, m.index!, m.index! + m[0].length);
-  // (one the review says it can't read stays as written, its sign too: NO31-, VO2+)
+  // (the digits and sign of one the review says it can't read stay as written: NO31-, VO2+)
   for (const i of ionsAsTyped(text)) how.fill(undefined, i.start, i.end);
   const out: TextRun[] = [];
   for (let i = 0, from = 0; i < text.length; i++) if (i + 1 === text.length || how[i + 1] !== how[i]) { out.push({ text: text.slice(from, i + 1), ...how[i], ...look }); from = i + 1; }
   return out;
 };
 
+/** A locant or stereo prefix before a comma, and another after it: the comma of N1,N2-dimethyl and cis,trans-farnesol, which no line breaks at. */
+const PREFIX_END = /(?:^|[^A-Za-z0-9])(?:[NOSCP]\d{1,2}|cis|trans|syn|anti|exo|endo|a?[RS]|[a-zαβ]{2})$/, PREFIX_START = /^(?:[NOSCP]\d{1,2}|cis|trans|syn|anti|exo|endo|a?[RS]|[a-z]{2})[-,)]/;
+
 /** Where to break a line of reagents and conditions at most about `most` characters long: at spaces (or, with none, after a comma), after a comma or semicolon where one is far enough along, and never between a number and its unit, or before a % or a charge. */
 function lineBreaks(text: string, most: number): number[] {
   const out: number[] = [], spaces = [...text.matchAll(/ /g)].map((m) => m.index!).filter((i) => text[i + 1] !== '%' && !/^[1-9][+\-−](?![A-Za-z0-9])/.test(text.slice(i + 1, i + 4)) && !(/\d$/.test(text.slice(Math.max(0, i - 1), i)) && /^[A-Za-zµμ°%]/.test(text.slice(i + 1, i + 2))));
-  const commas = [...text.matchAll(/[A-Za-z0-9)\]%][A-Za-z0-9)\]%][,;](?=[A-Za-z([][A-Za-z0-9])/g)].map((m) => m.index! + 2);
+  const commas = [...text.matchAll(/[A-Za-z0-9)\]%][A-Za-z0-9)\]%+\-−][,;](?=[A-Za-z([][A-Za-z0-9+])/g)].map((m) => m.index! + 2).filter((i) => !(PREFIX_END.test(text.slice(Math.max(0, i - 6), i)) && PREFIX_START.test(text.slice(i + 1, i + 7))));
   for (let from = 0, k = 0; text.length - from > most;) {
     let last = -1, mark = -1;
     for (; k < spaces.length && spaces[k] - from <= most; k++) { last = spaces[k]; if (/[,;]/.test(text[last - 1] ?? '') && last - from >= most * 0.4) mark = last; }
-    // (with no space near enough, after a comma between two names, NaOH,H2O,THF, but not in N,N-dimethyl or 1,4-dioxane)
+    // (with no space near enough, after a comma between two names, NaOH,H2O,THF, but not in N,N-dimethyl, N1,N2-dimethyl or 1,4-dioxane)
     let comma = -1;
     if (last < 0) for (const c of commas) if (c > from && (c - from < most || comma < 0) && !(comma >= 0 && c - from >= most)) comma = c;
     const at = mark >= 0 ? mark : last >= 0 ? last : comma >= 0 && comma < (spaces[k] ?? Infinity) ? comma : spaces[k];

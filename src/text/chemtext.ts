@@ -326,7 +326,7 @@ export function findIssues(text: string, look: (i: number) => CharLook, leave: R
   const isLeft = (t: string) => leave.has(t) || (/[-\u2010\u2011\u2013]/.test(t) && ['-', '\u2010', '\u2011', '\u2013'].some((d) => leave.has(t.replace(/[-\u2010\u2011\u2013]/g, d))));
   const add = (kind: IssueKind, start: number, end: number, fixed: string, edits: FixEdit[], message = ISSUE_MESSAGES[kind]) => {
     if (rules && rules[kind] === false) return;
-    if (!edits.length || skip.subarray(start, end).some((x) => x) || isLeft(text.slice(start, end).toLowerCase())) return;
+    if (!edits.length || skip.subarray(start, end).some((x) => x) || (kind === 'solvent' ? isLeft : (t: string) => leave.has(t))(text.slice(start, end).toLowerCase())) return;
     if (taken.subarray(start, end).some((x) => x)) return;
     taken.fill(1, start, end);
     found.push({ kind, start, end, message, fixed, edits });
