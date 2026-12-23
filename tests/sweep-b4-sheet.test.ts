@@ -498,7 +498,7 @@ describe('Isotope labels and the peak list', () => {
   });
 
   it('the peak list starts at the first peak of 0.5 % or more, keeping each peak\'s own number', () => {
-    // Pt: Pt-190 is 0.012 % of platinum and the tallest, Pt-195, 33.78 % (IUPAC 2013, doi:10.1515/pac-2015-0503),
+    // Pt: Pt-190 is 0.012 % of platinum and the tallest, Pt-195, 33.78 % (NIST, "Atomic Weights and Isotopic Compositions"),
     // so M is below 0.5 % of the tallest and the list starts later; benzene's starts at M
     for (const [formula, atM] of [['Pt+', false], ['C6H6+', true]] as const) {
       const list = listedPeaks({ formula }, '[M]+', 0.5), got = ionPeaks({ formula }, '[M]+');
