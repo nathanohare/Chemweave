@@ -122,7 +122,7 @@ import { arrowClash, arrowPath, bendSide, halfHead, isSBez, cleanUpArrow, drawnE
 import { electronsOf } from '../chem/atom-electrons';
 import { arrowFromPair, drawPairs, loosePairs, makeRoomForPair, morePairs, pairCount, pairDirs, pairLook, pairMoves, pairsClearOf, pairsMissing } from '../chem/lone-pairs';
 import { chargesByAtoms, chargeSpot, signSize } from '../chem/charge-signs';
-import { CHARGE_SIGNS, RADICAL_IONS, followPins, hasPins, makePin, mapArrowPins, mapCurve, shapeAxis, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
+import { CHARGE_SIGNS, RADICAL_IONS, chargeShown, chargeShownBy, followPins, hasPins, makePin, mapArrowPins, mapCurve, shapeAxis, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
 import { applyArrange, planArrange, readScheme, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
 import { buildCycle, type CycleLook, type CycleSpec } from '../chem/cycles';
 import { cellExtras, putInCells, refitTableFigures, tableCells, tableContents } from './table-figs';
@@ -7380,7 +7380,10 @@ export class Editor {
         if (a && !a.label && a.z === 6 && (doc.adj.get(id) ?? []).every((x) => s.bonds.has(x))) gone.add(id);
       }
     }
-    return repeatBracketsOf(doc)(gone);
+    const out = repeatBracketsOf(doc)(gone);
+    // (and the signs of charges that go, moved away from their atoms and not picked: the copy of a Cut has them)
+    for (const x of doc.shapes.values()) if (x.pin?.on === 'atom' && gone.has(x.pin.ref[0]) && chargeShownBy(doc, x) !== undefined) out.push(x.id);
+    return out;
   }
 
   /** The atoms Delete keeps of `s` (`picked` with its compound parts): those of a bond Shift+clicked out of the selection, unless picked on their own. */
@@ -12962,7 +12965,8 @@ export function removeShapeAndCharge(doc: Doc, id: number, going?: ReadonlySet<n
   const near = [...doc.atomsNear(c, 0.8 * doc.style.bondLength)].filter((a) => atomPickable(doc, a.id)).sort((p, q) => dist(p, c) - dist(q, c));
   // (a sign stuck to an atom that is gone takes no charge from another atom nearby)
   const owner = s.pin?.on === 'atom' ? (pinned && (showsCharge(pinned) || leftNeutral(pinned)) ? pinned : undefined)
-    : near.find((a) => showsCharge(a) && (!ion || !!a.radical)) ?? near.find(leftNeutral);
+    // (nor an atom whose own signs, stuck to it, show its charge: a spare sign put beside it is none of them)
+    : near.find((a) => showsCharge(a) && !chargeShown(doc, a, s) && (!ion || !!a.radical)) ?? near.find(leftNeutral);
   if (!owner) {
     // (its charge already taken by a sign deleted with it: its radical goes when nothing staying shows one)
     if (going && ion && pinned?.radical && pinned.charge === 0 && ownSymbols(doc, pinned, [...RADICAL_IONS, 'Electron']).every((x) => going.has(x.id))) doc.updateAtom(pinned.id, { radical: undefined });

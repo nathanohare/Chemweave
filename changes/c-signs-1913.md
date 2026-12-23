@@ -1,6 +1,6 @@
 Fixed: Canvas: the charge of a complex ion typed over a reaction arrow, such as [SO4]2- or [Cu(NH3)4]2+, is raised instead of lowered as a count, so the Stoichiometry Table reads the ion.
 Fixed: Canvas: deleting a spare charge sign that was moved beside another charged atom no longer takes that atom's own charge away.
-Fixed: Canvas: a charged atom copied without its sign, moved far from it, brings the sign along, so the copy shows its charge.
+Fixed: Canvas: a charged atom copied without its sign, moved far from it, brings the sign along, so the copy shows its charge, and Cut and Delete leave no sign behind.
 Fixed: Files: a charge sign moved far from its atom is saved in ChemDraw files as that atom's, so ChemDraw does not show the charge twice or on another atom.
 Fixed: Canvas: the numbers of a formula over an arrow are lowered again throughout when the formula is changed, such as O2 to H2O2.
 Fixed: Canvas: a charge sign moved away from its atom stays with it after the drawing is saved as a ChemDraw file and opened again, from the first move of the atom on.

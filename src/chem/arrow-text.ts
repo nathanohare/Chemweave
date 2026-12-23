@@ -12,7 +12,7 @@ import { isElbow } from '../objects';
 import type { Measure } from '../editor/arrange';
 import { plainText } from '../richtext';
 import * as rt from '../richtext';
-import { formulaDigits } from '../text/chemtext';
+import { formulaDigits, formulaMatches } from '../text/chemtext';
 import { atomsOf, arrowFrame, inFrame, isReactionArrow, isStepArrow, itemFinder, rolesOf, schemeItems, type Frame, type Item } from './reaction';
 import { moveShapesRound, shapesRound } from './scheme-shapes';
 import { isNumberedList, STEP_MARK } from './step-list';
@@ -194,34 +194,53 @@ export function newTextLook(doc: Doc, side: ArrowSide = 'above'): Partial<TextRu
   };
 }
 
-/** Plain text as caption runs: formulas' digits as subscripts, in the look of `like` (its first run). */
+/** Which characters of a text are lowered (formulas' digits) and raised (the charge after a complex ion's bracket, the 2− of [SO4]2-). */
+function scriptsOf(text: string): { sub: Set<number>; sup: Set<number> } {
+  const sub = new Set(formulaDigits(text)), sup = new Set<number>();
+  for (const m of formulaMatches(text)) {
+    const n = /\]\d{1,2}$/.exec(m.text)?.[0].length;
+    if (!n || !/^[+\-−](?![A-Za-z0-9[(])/.test(text.slice(m.end, m.end + 2))) continue;
+    for (let i = m.end - n + 1; i < m.end; i++) { sub.delete(i); sup.add(i); }
+    sup.add(m.end);
+  }
+  return { sub, sup };
+}
+
+/** Plain text as caption runs: formulas' digits as subscripts and a complex ion's charge raised, in the look of `like` (its first run). */
 export function textRuns(text: string, like?: Partial<TextRun>[]): TextRun[] {
   const base = like?.length ? rt.styleOf({ text: '', ...like[0] }) : {};
   const { sub: _s, sup: _p, ...look } = base;
-  const subs = new Set(formulaDigits(text));
+  const { sub, sup } = scriptsOf(text);
   const runs: TextRun[] = [];
-  for (let i = 0; i < text.length; i++) runs.push({ ...look, text: text[i], ...(subs.has(i) ? { sub: true } : {}) });
+  for (let i = 0; i < text.length; i++) runs.push({ ...look, text: text[i], ...(sub.has(i) ? { sub: true } : sup.has(i) ? { sup: true } : {}) });
   return rt.normalizeRuns(runs);
 }
+
+/** Runs as one run for each character (each UTF-16 unit, as places in the text count them). */
+const chars = (runs: readonly TextRun[]): TextRun[] => runs.flatMap((r) => r.text.split('').map((text) => ({ ...r, text })));
 
 /**
  * A caption's runs with their text changed to `text`, typed in a plain field: the start and end
  * that stayed keep their formatting (the italic n of n-BuLi), and only what changed between them is
  * new, in the look of the text it replaces (or stands beside), with formulas' digits as subscripts. A number
  * right after what changed goes by the new text too (the 2 of cat. 2 typed over as CH2Cl2), but one raised or lowered by hand stays as it is.
+ * Where nothing was raised or lowered by hand, the whole of the new text is written as its formulas are (O2 typed over as H2O2).
  */
 function retypedRuns(runs: TextRun[], text: string): TextRun[] {
   const { start, end, tail } = rt.changedRange(plainText(runs), text);
   const like = rt.lookOnly(rt.typingStyle(runs, start, end, {}));
   const now = textRuns(text, [like]);
   const out = rt.replaceRange(runs, start, end, rt.sliceRuns(now, start, text.length - tail));
+  const were = scriptsOf(plainText(runs)), marks = scriptsOf(text);
+  if (runs.length && chars(runs).every((r, i) => !!r.sub === were.sub.has(i) && !!r.sup === were.sup.has(i))) {
+    return rt.normalizeRuns(chars(out).map(({ sub: _s, sup: _p, ...r }, i) => ({ ...r, ...(marks.sub.has(i) ? { sub: true } : marks.sup.has(i) ? { sup: true } : {}) })));
+  }
   const from = text.length - tail;
   let to = from;
   while (to < text.length && text[to] >= '0' && text[to] <= '9') to++;
   if (to === from) return out;
   // (as the formula rule had it in the old text, or else its look was set by hand)
-  const auto = new Set(formulaDigits(plainText(runs)));
-  for (let i = 0; i < to - from; i++) { const r = rt.sliceRuns(runs, end + i, end + i + 1)[0]; if (r.sup || !!r.sub !== auto.has(end + i)) return out; }
+  for (let i = 0; i < to - from; i++) { const r = rt.sliceRuns(runs, end + i, end + i + 1)[0]; if (r.sup || !!r.sub !== were.sub.has(end + i)) return out; }
   const digits: TextRun[] = [];
   for (let i = from; i < to; i++) {
     const { sub: _s, ...r } = rt.sliceRuns(out, i, i + 1)[0];

@@ -10,14 +10,16 @@ import { plainMeasure } from '../src/chem/reaction';
 import { arrowTexts, setSideText } from '../src/chem/arrow-text';
 import { chemText, readSpecies } from '../src/chem/species';
 import { makeRoomForPair } from '../src/chem/lone-pairs';
-import { applyCharge, freeCharge, removeShapeAndCharge, type Selection } from '../src/editor/editor';
+import { Editor, applyCharge, freeCharge, removeShapeAndCharge, type Selection } from '../src/editor/editor';
 import { copiedDrawing } from '../src/io/extract-drawing';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { parseHtmlTable } from '../src/io/table-clip';
+import { Renderer } from '../src/render/renderer';
 import { ask } from '../src/ui/ask';
 import { pageSizeFields } from '../src/ui/page-size-fields';
 
+window.requestAnimationFrame = () => 0;
 HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
 HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.removeAttribute('open'); };
 
@@ -78,6 +80,18 @@ describe('a charged atom copied without its sign', () => {
     expect(signs(copiedDrawing(doc, only([c, n]))).map((s) => s.symbol)).toEqual(['Plus']);
     // (not another atom's)
     expect(signs(copiedDrawing(doc, only([c])))).toEqual([]);
+  });
+  it('and takes it along when it is deleted, as Cut does', () => {
+    const { doc, c, n } = ammonium(80);
+    const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
+    host.append(scene, overlay);
+    document.body.append(host);
+    const ed = new Editor(doc, new Renderer(scene, overlay), host);
+    ed.sel = only([c, n]);
+    ed.deleteSelection();
+    expect([doc.atoms.size, doc.shapes.size]).toEqual([0, 0]);
+    doc.undo();
+    expect([doc.atoms.size, doc.shapes.size]).toEqual([2, 1]);
   });
 });
 
