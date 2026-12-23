@@ -440,9 +440,10 @@ function everywhere<T extends WithObjects>(t: T, f: (x: Revisable) => Revisable)
 
 /** Does the document have tracked changes anywhere: its text, text boxes, notes, tables, headers or footers? */
 export function hasChangesAnywhere<T extends WithObjects>(t: T): boolean {
-  let found = false;
-  everywhere(t, (x) => { if (changesIn(x.runs).length) found = true; return x; });
-  return found;
+  // (asked at each layout: it stops at the first one, and makes nothing)
+  if (hasChanges(t.runs) && changesIn(t.runs).length) return true;
+  for (const texts of [innerTexts, hfTexts]) for (const x of texts(t)) if (hasChanges(x.runs) && changesIn(x.runs).length) return true;
+  return false;
 }
 
 /** The text with every change accepted (as it will read). */

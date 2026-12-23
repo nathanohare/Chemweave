@@ -16,7 +16,7 @@
 
 import { lineStartsIn } from '../io/line-starts';
 import { unzipSync } from 'fflate';
-import { PASSWORD_NOTE, odfWithPassword, passwordKind, zipEntryBytes } from '../io/ooxml';
+import { PASSWORD_NOTE, odfWithPassword, passwordKind, zipEntryBytes, zipHas } from '../io/ooxml';
 import { nestedDeeperThan, partNestingLimit, parseNoDoctype, partTooDeep, withoutDoctype } from '../io/xml';
 import { pdfTask } from '../render/pdfjs';
 import * as P from './ms-parse';
@@ -28,7 +28,7 @@ import { pushAll } from '../io/min-max';
 import { WORD_MAX_COLS } from '../table';
 
 /** Raised whenever reading changes, so that what an older version read (manuscript/check.json) is read again. */
-export const READER_VERSION = 9;
+export const READER_VERSION = 10;
 
 /** Called with a message; return false to stop. */
 export type Progress = ((message: string) => boolean | void) | null;
@@ -72,17 +72,20 @@ const ITALIC_FONT = /(italic|oblique|-it\b|,italic|-bdit\b|-boldit)/i;
 const suffix = (name: string): string => { const m = /\.[^./\\]*$/.exec(name); return m ? m[0].toLowerCase() : ''; };
 export const errName = (e: unknown): string => (e instanceof Error ? (e.name && e.name !== 'Error' ? e.name : e.constructor?.name || 'Error') : 'Error');
 
-/** Read one file of the manuscript folder (by its extension). `bytes` null: it could not be opened just now. */
+/** Whether a file is a Word document of today's kind whatever its name: some programs save one as .doc. */
+export const isWordPackage = (bytes: Uint8Array): boolean => zipHas(bytes, 'word/document.xml');
+
+/** Read one file of the manuscript folder (by its extension; a .doc by what it holds). `bytes` null: it could not be opened just now. */
 export async function readFile(name: string, bytes: Uint8Array | null, opts: ReadOptions = {}): Promise<Source> {
   const ext = suffix(name);
   const kind = ext === '.cdx' ? 'cdxml' : ext.slice(1);
-  if (['.pdf', '.docx', '.cdxml', '.cdx'].includes(ext)) {
+  if (['.pdf', '.docx', '.cdxml', '.cdx'].includes(ext) || (ext === '.doc' && (bytes === null || isWordPackage(bytes)))) {
     if (bytes === null) {
       return newSource(name, kind, { transient: true, error: `“${name}” could not be opened just now: it may be an online-only OneDrive file while you are offline, or open in another program. It will be read again at the next check.` });
     }
     try {
       if (ext === '.pdf') return await readPdf(name, bytes, opts.progress ?? null);
-      if (ext === '.docx') return readDocx(name, bytes, opts.progress ?? null);
+      if (ext === '.docx' || ext === '.doc') return readDocx(name, bytes, opts.progress ?? null);
       // (by what the file holds: either kind can have the other's extension)
       const { cdxToCdxml, isCdx } = await import('../io/cdx');
       if (isCdx(bytes) || (ext === '.cdx' && !/^\s*</.test(new TextDecoder().decode(bytes.subarray(0, 64))))) {

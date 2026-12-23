@@ -112,6 +112,9 @@ export async function lookUpWord(word: string, fetcher: typeof fetch = fetch): P
   }
 }
 
+/** A character of a word, as the Thesaurus takes the word at the cursor. */
+const LETTER = /^[\p{L}\p{M}'’-]$/u;
+
 /** A ribbon button to open a box under, if it is showing (else the box opens at the right). */
 const shown = (el: HTMLElement | null | undefined) => (el && el.offsetParent !== null ? el : null);
 
@@ -188,10 +191,8 @@ export class DocProofingUI {
     const c = this.host.checks();
     const speller = this.host.speller();
     if (this.grammar && this.grammarOf?.t !== f.t) {
-      // (without the text tracked as deleted, so a word replaced reads as the new word)
-      const read = proofedRuns(flatText(f.t).runs, f.ed.isAnchor);
-      const plain = flatText(f.t).text;
-      this.grammarOf = { t: f.t, list: grammarProblems(read.at ? rt.plainText(read.runs) : plain).map((g) => { const [start, end] = proofedPlace(read.at, g.start, g.end); return { ...g, start, end }; }) };
+      const read = this.reading(f);
+      this.grammarOf = { t: f.t, list: grammarProblems(read.text).map((g) => { const [start, end] = proofedPlace(read.at, g.start, g.end); return { ...g, start, end }; }) };
     }
     const grammar = this.grammar && this.grammarOf ? this.grammarOf.list : false;
     const k = this.found;
@@ -203,6 +204,17 @@ export class DocProofingUI {
 
   /** The document's words, those in its tables' cells with them. */
   private textOf(f: DocFile): string { return flatText(f.t).text; }
+
+  /** The document's words as they read (readsAs), kept while the text is the same: each problem shown reads some of them. */
+  private readOf: { t: unknown; at: number[] | null; text: string } | null = null;
+  private reading(f: DocFile): { at: number[] | null; text: string } {
+    if (this.readOf?.t !== f.t) {
+      // (without the text tracked as deleted, so a word replaced reads as the new word)
+      const flat = flatText(f.t), read = proofedRuns(flat.runs, f.ed.isAnchor);
+      this.readOf = { t: f.t, at: read.at, text: read.at ? rt.plainText(read.runs) : flat.text };
+    }
+    return this.readOf!;
+  }
 
   private skippedKey(p: ProofProblem, text: string): string { return `${p.kind}:${p.start}:${text.slice(p.start, p.end)}`; }
 
@@ -304,8 +316,7 @@ export class DocProofingUI {
     // the words round it, the problem marked
     const ctx = el('div', 'pp-context');
     // (as they read, without text tracked as deleted, as the word itself is shown)
-    const read = proofedRuns(flatText(f.t).runs, f.ed.isAnchor);
-    const reads = read.at ? rt.plainText(read.runs) : text;
+    const read = this.reading(f), reads = read.text;
     const start = readPlace(read.at, p.start), end = readPlace(read.at, p.end);
     const ps = start ? reads.lastIndexOf('\n', start - 1) + 1 : 0, next = reads.indexOf('\n', end), pe = next < 0 ? reads.length : next;
     const from = Math.max(ps, start - 60), to = Math.min(pe, end + 60);
@@ -472,8 +483,10 @@ export class DocProofingUI {
     const text = read.at ? rt.plainText(read.runs) : ed.text;
     let a = readPlace(read.at, ed.start), b = readPlace(read.at, ed.end);
     if (ed.start === ed.end) {
-      while (a > 0 && /[\p{L}'’-]/u.test(text[a - 1])) a--;
-      while (b < text.length && /[\p{L}'’-]/u.test(text[b])) b++;
+      // (a whole character at a time: some letters are two units long, and an accent can be a character of its own)
+      const back = (i: number) => (i > 1 && /^[\ud800-\udbff][\udc00-\udfff]$/.test(text.slice(i - 2, i)) ? 2 : 1);
+      for (let n; a > 0 && LETTER.test(text.slice(a - (n = back(a)), a)); a -= n);
+      for (let c; b < text.length && LETTER.test(c = String.fromCodePoint(text.codePointAt(b)!)); b += c.length);
     } else {
       // a selection with a space at either end: the word is what is between, and that is what is replaced (the spaces stay)
       while (a < b && /\s/.test(text[a])) a++;

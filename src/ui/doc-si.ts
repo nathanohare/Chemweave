@@ -96,11 +96,11 @@ export function newNumberAt(t: Pick<DocText, 'runs' | 'objects'>, shown: Readonl
   return before + 1;
 }
 
-/** The commands that put a compound number or an SI field in, and what each puts in. */
-const HEADERLESS = new Map([['compound-number', 'A compound number'], ['si-compound', 'A compound number'], ['si-reference', 'An SI reference']]);
+/** The commands that put a compound number, a caption or an SI field in, and what each puts in. */
+const HEADERLESS = new Map([['compound-number', 'A compound number'], ['si-compound', 'A compound number'], ['si-reference', 'An SI reference'], ['insert-caption', 'A caption']]);
 
 /**
- * Why a compound number or an SI field can't go where typing goes now: null when it can, undefined
+ * Why a compound number, a caption or an SI field can't go where typing goes now: null when it can, undefined
  * for another command. They are numbered and brought up to date in the document's text only, so
  * one in a header or footer (or in the cell of a table there) would show nothing.
  */

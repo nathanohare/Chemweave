@@ -56,7 +56,9 @@ function drawnSize(el: Element, page: Element): Drawn {
 }
 
 /** A picture inside an SVG: its attribute's name, the equals sign, the quote and the address. */
-const PICTURE_INSIDE = /((?:xlink:)?href)(\s*=\s*)(["'])(data:image\/[\s\S]*?)\3/gi;
+const PICTURE_INSIDE = /((?:xlink:)?href)(\s*=\s*)(["'])\s*(data:image\/[\s\S]*?)\3/gi;
+/** A picture inside an SVG given in a style, url(data:…): its quote, if any (also as an attribute writes one), and the address. */
+const PICTURE_IN_STYLE = /url\(\s*(?:(["']|&quot;|&apos;|&#34;|&#39;)\s*(data:image\/[\s\S]*?)\1|(data:image\/[^\s"'()<>]*))\s*\)/gi;
 const NAMED: Record<string, string> = { quot: '"', apos: "'", lt: '<', gt: '>', amp: '&' };
 /** An attribute's value as XML reads it (the line breaks of a long address are often written "&#10;"). */
 const unescapeAttr = (s: string) => s.replace(/&(?:(quot|apos|lt|gt|amp)|#(\d{1,7})|#x([\da-f]{1,6}));/gi, (all, name?: string, dec?: string, hex?: string) => {
@@ -77,7 +79,13 @@ export async function graySvgUrl(src: string, raster: (src: string) => Promise<s
     // (a photo or a bitmap inside it, as a Windows metafile's copy often is, has its colors in its pixels)
     const inside = new Map<string, string>();
     for (const [, , , , url] of gray.matchAll(PICTURE_INSIDE)) if (!inside.has(url)) inside.set(url, /^data:image\/svg/i.test(url) ? await graySvgUrl(unescapeAttr(url), raster) : await raster(unescapeAttr(url)));
-    if (inside.size) gray = gray.replace(PICTURE_INSIDE, (_all, name: string, eq: string, _quote: string, url: string) => `${name}${eq}"${escapeAttr(inside.get(url)!)}"`);
+    for (const [, , quoted, plain] of gray.matchAll(PICTURE_IN_STYLE)) {
+      const url = quoted ?? plain;
+      if (!inside.has(url)) inside.set(url, /^data:image\/svg/i.test(url) ? await graySvgUrl(unescapeAttr(url), raster) : await raster(unescapeAttr(url)));
+    }
+    if (inside.size) gray = gray.replace(PICTURE_INSIDE, (_all, name: string, eq: string, _quote: string, url: string) => `${name}${eq}"${escapeAttr(inside.get(url)!)}"`)
+      // (in the quotes it has: the style may be an attribute's, in quotes of its own; a quote or bracket in the address would end it early)
+      .replace(PICTURE_IN_STYLE, (_all, quote: string | undefined, quoted: string | undefined, plain: string | undefined) => `url(${quote ?? ''}${escapeAttr(inside.get(quoted ?? plain!)!.replace(/['()]/g, (c) => `%${c.charCodeAt(0).toString(16)}`))}${quote ?? ''})`);
     return `data:image/svg+xml,${encodeURIComponent(gray)}`;
   } catch { return src; }
 }

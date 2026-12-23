@@ -57,7 +57,7 @@ import { DocSiPanel, DocSiUI, whyNotInHeader, type SiAccess } from './doc-si';
 import { paintCanRun } from './can-run';
 import { bookmarkName, linkAtPoint, shownLinkAt, linkSpans } from '../links';
 import { compareMessage, compareTitle, titlesKeptMessage } from '../document/compare-names';
-import { addBookmark, bookmarkInner, bookmarkPara, bookmarksOf, docPlaces, ownEntries, pastedInnerMarks, pastedMarks, placeLink, placeName, removeBookmark, takenParas, withoutTaken, liveParas } from '../document/bookmarks';
+import { addBookmark, bareMarks, bookmarkInner, bookmarkPara, bookmarksOf, docPlaces, ownEntries, pastedInnerMarks, pastedMarks, placeLink, placeName, removeBookmark, takenParas, withoutTaken, liveParas } from '../document/bookmarks';
 import { DocComments } from './doc-comments';
 import { Ruler, docRulerPrefs, rulerGeometryOf, type RulerGeometry } from './ruler';
 import { StylesPane } from './styles-pane';
@@ -120,7 +120,7 @@ import { DocParagraphUI } from './doc-paragraph-ui';
 import { DocArrangeUI } from './doc-arrange-ui';
 import { defaultTabOf, type DocDesign, type SiLink } from '../document/document';
 import { setParaSpacing, setStyleSet, setTheme, setThemeColors, setThemeFonts, PARA_SPACINGS, STYLE_SETS, THEMES, THEME_COLORS, THEME_FONTS } from '../document/themes';
-import { groupOf, inLine, sameStack, staysInLine, turnOf, unaligned, withFloats } from '../document/arrange';
+import { groupOf, inLine, inTurned, sameStack, staysInLine, turnOf, unaligned, withFloats } from '../document/arrange';
 import { PLACE_MARGIN, type InPlace } from './in-place';
 import { blockCells, blockTable, joinTexts, partTexts } from '../document/cell-block';
 import { FigureOffer } from './doc-figure-offer';
@@ -1189,8 +1189,8 @@ export class DocumentMode {
     return true;
   }
 
-  /** Delete the text of every cell dragged across, in one step of Undo (the cells stay, and stay chosen). */
-  private clearBlock(): boolean {
+  /** Delete the text of every cell dragged across, in one step of Undo (the cells stay, and stay chosen). `cut`: their index entries, citations and bookmarks go with it, as the copy has them (not where Track Changes keeps the text). */
+  private clearBlock(cut = false): boolean {
     const f = this.file, b = f?.box?.cell ? this.rangeNow() : null;
     const o = b ? f!.t.objects[this.cellRange!.id] : undefined;
     if (!f || !b || o?.kind !== 'table') return false;
@@ -1198,7 +1198,7 @@ export class DocumentMode {
       const ed = f.apart(x);
       ed.selectAll();
       ed.replaceSelection([], undefined, 'delete');
-      return ed.t;
+      return cut && !ed.text ? { ...ed.t, paras: ed.t.paras.map(bareMarks) } : ed.t;
     });
     return true;
   }
@@ -2829,7 +2829,7 @@ export class DocumentMode {
     }
     // cells dragged across
     const block = this.rangeNow();
-    if (f.box?.cell && block) { this.copyBlock(f, block, e.clipboardData); if (cut) this.clearBlock(); return; }
+    if (f.box?.cell && block) { this.copyBlock(f, block, e.clipboardData); if (cut) this.clearBlock(true); return; }
     // the document's text, or a table cell's
     const ed = f.textEd;
     if (ed.collapsed) return;
@@ -2955,10 +2955,11 @@ export class DocumentMode {
   /** After Undo or Redo: whether the text cut last is out of the document and not pasted yet, so that the next paste moves it. */
   private stepMoved(): void {
     const m = this.clip?.moved, f = this.file;
-    if (!m) return;
+    // (a step taken in another document changes nothing in the one the text was cut from)
+    if (!m || (f && this.clip!.from !== this.docKey(f))) return;
     const t = f?.ed.t;
-    // (typed in a cell or box, whose steps are its own: a copy from then on)
-    if (!f || f.box || m.ed !== f.ed) m.on = false;
+    // (cut in a cell or box, whose steps are its own: a copy from then on; text cut from the document and pasted in a cell is told by the document's steps, as ever)
+    if (!f || m.ed !== f.ed) m.on = false;
     else if (t === m.was || t === m.pasted?.now) m.on = false;
     else if (t === m.now || t === m.pasted?.was) m.on = true;
   }
@@ -2969,8 +2970,11 @@ export class DocumentMode {
     if (!moved?.on || own.from !== this.docKey(f)) return { own, moved: undefined };
     moved.on = false;
     moved.pasted = { was: f.ed.t };
-    // (once it is in: the text to know Redo of this paste by)
-    queueMicrotask(() => { if (moved.pasted) moved.pasted.now = f.ed.t; });
+    // (once it is in: the text to know Redo of this paste by; a paste the protected document turned away leaves the text still to be moved)
+    const was = f.ed.t, into = ed.t;
+    queueMicrotask(() => {
+      if (f.ed.t === was && ed.t === into) { moved.on = true; moved.pasted = undefined; } else if (moved.pasted) moved.pasted.now = f.ed.t;
+    });
     const there = back && ed.t.runs === back.runs && ed.start === back.at && ed.end === back.at;
     return { own: there ? { ...own, paras: [...own.paras.slice(0, -1), back.last] } : own, moved };
   }
@@ -4166,7 +4170,7 @@ export class DocumentMode {
       if (o.box !== undefined) return false;
       // (nor does a shape a point or two thin have to be hit to the pixel)
       const ink = t.objects[o.id], m = isInkObject(ink) || (ink?.kind === 'textbox' && ink.geo && Math.min(o.w, o.h) < 2 * near) ? near : 0;
-      if (p.x < o.x - m || p.x > o.x + o.w + m || p.y < o.y - m || p.y > o.y + o.h + m) return false;
+      if (!inTurned(o, turnOf(ink)?.rot ?? 0, p, m)) return false;
       if (!isInkObject(ink)) return true;
       const l = inkObjectLine(ink, o);
       return lineNear(l.pts, l.width, p, near);
@@ -4184,7 +4188,7 @@ export class DocumentMode {
     const f = this.file;
     if (!f?.box) return null;
     const p = this.view.toDoc(clientX, clientY), id = f.box.id;
-    return f.layout().objects.find((o) => o.box === id && p.x >= o.x && p.x <= o.x + o.w && p.y >= o.y && p.y <= o.y + o.h)?.id ?? null;
+    return f.layout().objects.find((o) => o.box === id && inTurned(o, turnOf(f.t.objects[o.id])?.rot ?? 0, p))?.id ?? null;
   }
 
   /** Which of a picked structure's corner handles is under a point (only structures have all four). */
@@ -4507,8 +4511,10 @@ export class DocumentMode {
       return;
     }
     if (d.kind === 'resize') {
-      const w = Math.max(12, d.left ? d.x0 - p.x : p.x - d.x0);
       const o = f.t.objects[d.id];
+      // (as far as its scale goes: past that the size stays, and so does the corner across)
+      const drawn = o?.kind === 'drawing' ? (k: number) => Math.min(SCALE_MOST, Math.max(0.05, d.scale0 * k)) / d.scale0 : (k: number) => k;
+      const w = d.w0 * drawn(Math.max(12, d.left ? d.x0 - p.x : p.x - d.x0) / d.w0);
       // from a left or top corner: the corner across from it stays put (a floating one moves)
       if ((d.left || d.top) && o?.kind === 'drawing') {
         const k = w / d.w0;
