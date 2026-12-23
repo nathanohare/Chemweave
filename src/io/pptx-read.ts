@@ -78,7 +78,7 @@ import { readPrintPr } from '../deck/print-settings';
 import { NARRATION_NAME } from '../deck/narration';
 import { readTransition, readTiming, readMediaTiming, type Transition, type Anim, type AnimTarget } from '../deck/animation';
 import { mediaMime } from '../deck/media';
-import { chartLostWarning, readChart, rethemed, withFileBook, MAX_CHART_COPIES } from './office-chart';
+import { chartLostWarning, readChart, rethemed, withFileBook } from './office-chart';
 import { freshBox, sameBoxData, sizedBox, type ChartBox } from '../sheet/chart-box';
 import { cleanLook, type RunLook } from '../sheet/rich-text';
 import { NOTE_BULLET, notesCharLooks, notesLookOf, notesLookKey, type NotesLook } from '../deck/notes-look';
@@ -915,8 +915,6 @@ class Reader {
   private inCell = false;
   /** How many more empty cells the tables' short rows may be filled out with (table()). */
   private fillLeft = MAX_FILLED_CELLS;
-  /** How many more characters of our own copies are read for charts that show a part another one shows too (chart()): each has cells of its own then. */
-  private copyRoom = MAX_CHART_COPIES;
 
   /** While a slide on another master's layout is read (its theme colors aren't the deck theme's). */
   private otherTheme = false;
@@ -2747,7 +2745,7 @@ class Reader {
     try {
       // (not read where it would not be used: below)
       const tag = got.cut ? undefined : this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'))[TAG.chart];
-      kept = tag && (!got.again || (this.copyRoom -= tag.length) >= 0) ? JSON.parse(tag) as ChartBox : null;
+      kept = tag ? JSON.parse(tag) as ChartBox : null;
     } catch { kept = null; }
     const pr = kept?.pr;
     if (kept) delete kept.pr;

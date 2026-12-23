@@ -10,7 +10,6 @@ import { MAX_COLS, MAX_ROWS, keyOf, colName, colIndex, quoteSheet, rangesOverlap
 import { DEFAULT_COL_W, DEFAULT_ROW_H } from './layout';
 import { mapRefs } from './formula';
 import { cellHoldsContent } from './cell-holds';
-import { hashLong } from '../long-hash';
 
 export interface ChartBox {
   chart: Chart;
@@ -31,15 +30,7 @@ export interface ChartBox {
    * (In a file's own kept copy of the chart, `xlsx` is empty: the file has the workbook embedded.)
    */
   /** `part`: which part of which file it was read from, so charts sharing one part share one copy when saved (never told by content). */
-  book?: {
-    xlsx: string; key: string; part?: string;
-    /**
-     * The chart's own parts, as the file had them, where other charts of the file show them too or not all its numbers
-     * are kept here: saved back as they were, once for all of them, while the chart is the one read (`as`, wholeKey).
-     * `id` is the same for the charts read from one part.
-     */
-    whole?: { id: string; as: string; path: string; parts: { path: string; xml?: string; data?: string; type?: string }[]; rels: { from: string; type: string; target: string; external?: boolean; id?: string }[] };
-  };
+  book?: { xlsx: string; key: string; part?: string };
 }
 
 /**
@@ -49,15 +40,6 @@ export interface ChartBox {
  */
 export function boxBookKey(b: ChartBox): string {
   return JSON.stringify([boxSheetName(b), trimmedCells(b.cells), chartRefs(b.chart)]);
-}
-
-const cellsHash = new WeakMap<string[][], string>();
-/** What a box has to still be for its own parts to be saved back as they were (ChartBox.book.whole): the same data and the same look, at any size. */
-export function wholeKey(b: ChartBox): string {
-  const { id: _id, w: _w, h: _h, ...look } = b.chart;
-  let data = cellsHash.get(b.cells);
-  if (data === undefined) cellsHash.set(b.cells, (data = hashLong(JSON.stringify(trimmedCells(b.cells)))));
-  return `${data} ${hashLong(JSON.stringify([boxSheetName(b), look]))}`;
 }
 
 /** A box's cells as a sheet keeps them: the blank cells at the end of each row, and the empty rows at the end, left off. */

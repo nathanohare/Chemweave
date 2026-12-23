@@ -1794,20 +1794,18 @@ class Writer {
   private charts = 0;
   private async chart(path: string, box0: ChartBox, box: Rect, id: number, src?: string, alt?: string, own?: string, hidden?: boolean, s?: Shape): Promise<string> {
     const w = box.x2 - box.x1, h = box.y2 - box.y1;
-    const { rid, print, keptBook, asRead } = await addChart(this.pkg, path, 'ppt', ++this.charts, box0, w, h, (part) => this.oleParts.has(part.toLowerCase()) || [...(this.deck.oleKept?.values() ?? [])].some((k) => k.part?.toLowerCase() === part.toLowerCase()));
+    const { rid, print, keptBook } = await addChart(this.pkg, path, 'ppt', ++this.charts, box0, w, h, (part) => this.oleParts.has(part.toLowerCase()) || [...(this.deck.oleKept?.values() ?? [])].some((k) => k.part?.toLowerCase() === part.toLowerCase()));
     // with the chart's print, to tell whether it was changed in PowerPoint (native-print.ts)
     // (not the chart's id: a chart read back gets a new one, freshBox, so a second save would write another)
     // (and without its workbook's bytes, which are embedded beside it: only whether they were the chart's original, coordinators #736)
     const kept = { ...keptCopy(box0, keptBook), chart: { ...box0.chart, id: undefined } };
-    // (and none of one written as the file had it, whose numbers are not all here)
-    const tagged = { ...(asRead ? {} : { [TAG.chart]: JSON.stringify(print ? { ...kept, pr: print } : kept) }), ...this.thingTag(s) };
-    const tags = Object.keys(tagged).length ? this.addTags(path, tagged) : '';
+    const tags = this.addTags(path, { [TAG.chart]: JSON.stringify(print ? { ...kept, pr: print } : kept), ...this.thingTag(s) });
     const ex = isChartEx(box0.chart.kind);
     const uri = ex ? CX_NS : C_NS, tag = ex ? 'cx' : 'c';
     // its own name and Selection Pane visibility, as for other shapes (#711)
     const name = own?.trim() || `Chart ${id - 1}`;
     const frame = `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}"${nameAttrs(name, hidden)}${alt?.trim() ? ` descr="${xmlAttr(alt.trim())}"` : ''}/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr>` +
-      (tags ? `<p:nvPr><p:custDataLst><p:tags r:id="${tags}"/></p:custDataLst></p:nvPr>` : '<p:nvPr/>') + '</p:nvGraphicFramePr>' +
+      `<p:nvPr><p:custDataLst><p:tags r:id="${tags}"/></p:custDataLst></p:nvPr></p:nvGraphicFramePr>` +
       `<p:xfrm><a:off x="${emu(box.x1)}" y="${emu(box.y1)}"/><a:ext cx="${emu(w)}" cy="${emu(h)}"/></p:xfrm>` +
       `<a:graphic><a:graphicData uri="${uri}"><${tag}:chart xmlns:${tag}="${uri}" r:id="${rid}"/></a:graphicData></a:graphic></p:graphicFrame>`;
     if (!ex) return frame;

@@ -71,7 +71,7 @@ import { hyperlinkParts } from './field-link';
 import { MATH_STRUCTURES, mathText, ommlToTex, toOmml } from '../document/math';
 import { cleanOptions, knownStyle } from '../document/cite-styles';
 import { diagramShapePrints, groupHasOtherShapes, listIndent, sameShapeLook, wspPrint, ownStyleXml, tableText, usedControlIds } from './docx-write';
-import { chartLostWarning, readChart, rethemed, themeColorsOf, withFileBook, MAX_CHART_COPIES } from './office-chart';
+import { chartLostWarning, readChart, rethemed, themeColorsOf, withFileBook } from './office-chart';
 import { applyColorMods, dmlFraction, systemColorHex, themeColorHex, wordTintShade } from './dml-color';
 import { freshBox, sameBoxData, sizedBox } from '../sheet/chart-box';
 import { chartBoxPng } from '../render/chart-box-paint';
@@ -1871,8 +1871,6 @@ class DocxReader {
     for (const e of ends) this.cmtRange(e);
   }
 
-  /** How many more characters of our own copies are read for charts that show a part another one shows too. */
-  private chartCopyRoom = MAX_CHART_COPIES;
   /** Reading a part embedded in another Word file: what is embedded in it in turn is left out. */
   private isChunk = false;
   /** The embedded parts not shown, kept for the save, by the key their stand-ins have; and each part's key. A part embedded in an embedded one is kept with the outer file's. */
@@ -3898,9 +3896,7 @@ class DocxReader {
       const got = path ? readChart(this.pkg, path, shown.w, shown.h, this.themeColors()) : null;
       if (!got) { this.warn('shapes'); return; }
       const mine = new RegExp(`^${CHART_NAME} (\\d+)$`).exec(name);
-      const copy = mine ? this.model?.charts?.[Number(mine[1])] : undefined;
-      // (a chart that shows a part another one shows too has cells of its own from our copy of it: only so many of them)
-      const kept = copy && (!got.again || (this.chartCopyRoom -= JSON.stringify(copy).length) >= 0) ? copy : undefined;
+      const kept = mine ? this.model?.charts?.[Number(mine[1])] : undefined;
       // (and, in files with its print, still the same type with the same look: not changed in Word)
       const print = mine ? this.model?.chartPrints?.[Number(mine[1])] : undefined;
       // (a chart with points past the most read was edited in Word, which our own save never writes: the points past the cut
