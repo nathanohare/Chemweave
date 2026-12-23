@@ -11,6 +11,7 @@ import { CHART_NAMES, chartData, chartFromRange, type ChartKind } from '../sheet
 import { newChartBox, boxData, CHART_PRESETS, type ChartPreset } from '../sheet/chart-box';
 import { chartCanvas } from '../render/chart-draw';
 import type { Range } from '../sheet/refs';
+import { pickedCells } from './picked-cells';
 
 /** The kinds in groups, as Excel's Insert Chart window has them. */
 const GROUPS: [string, ChartKind[]][] = [
@@ -57,6 +58,12 @@ const bookId = (wb: object | null | undefined): number => {
   return bookIds.get(wb)!;
 };
 
+/** Does a block of cells hold a number? */
+function numberIn(s: Sheet, R: Range): boolean {
+  for (let c = R.c1; c <= R.c2; c++) for (let r = R.r1; r <= R.r2; r++) if (typeof s.value(r, c) === 'number') return true;
+  return false;
+}
+
 export class ChartGallery {
   private box: FloatBox;
   private list: HTMLDivElement;
@@ -75,6 +82,9 @@ export class ChartGallery {
 
   get open(): boolean { return this.box.open; }
 
+  /** Closed when another tab shows: its charts are for the sheet's cells. */
+  close(): void { if (this.box.open) this.box.close(); }
+
   toggle(near?: HTMLElement | null): void {
     if (this.box.open) { this.box.close(); return; }
     this.box.show(near);
@@ -87,16 +97,19 @@ export class ChartGallery {
     const v = this.view();
     const s = v.sheet;
     if (!s || s.dashboard) return null;
-    let R = v.sel.range;
+    let R = pickedCells(s, v.sel.range);
     if (R.r1 === R.r2 && R.c1 === R.c2) {
-      if (s.value(R.r1, R.c1) === null) return null;
+      // (an empty cell beside numbers charts those, as Insert does)
       const t = s.tableAt(R.r1, R.c1);
       R = t ? t.range : s.currentRegion(R.r1, R.c1);
+      // (a column of nothing but text: nothing to chart, example numbers)
+      if (R.c1 === R.c2 && !numberIn(s, R)) return null;
     } else {
       // (nothing in the selection, a blank sheet with everything selected say: example numbers,
       // never a chart of every row and column)
       const used = s.chartableIn(R);
-      if (!used) return null;
+      // (nor cells of nothing but text)
+      if (!used || !numberIn(s, used)) return null;
       R = used;
     }
     return R.r1 === R.r2 && R.c1 === R.c2 ? null : { sheet: s, range: R };
@@ -164,6 +177,8 @@ export class ChartGallery {
             }
           } catch { pic = null; }
           if (!pic) {
+            // (one kind that can't be drawn from the cells the others are drawn from)
+            if (src) b.title = `${chartTip(k)} (the picture is of example numbers: the cells selected can't be drawn this way)`;
             const ex = newChartBox(k, W * 0.75, H * 0.75);
             pic = chartCanvas({ ...ex.chart, w: W, h: H }, boxData(ex), 1);
           }

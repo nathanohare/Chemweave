@@ -1,6 +1,6 @@
 // HAMMETT(B2, "sigma", "wavy"): a Hammett constant of the groups on a structure's benzene ring,
 // counted from its reference position: an attachment point drawn on the structure ("wavy",
-// "star", or a numbered diamond's number), or a core in SMILES with * where the group changes
+// "star", "bead", or a numbered diamond's number), or a core in SMILES with * where the group changes
 // (src/chem/hammett-match.ts). Values from "A Survey of Hammett Substituent Constants and Resonance
 // and Field Parameters", Chem. Rev. 1991, 91, 165,
 // Tables I and V (src/kb/hammett.ts). Several groups add up (Σσ, ΣF, ΣR), as Hammett's additivity has it.
