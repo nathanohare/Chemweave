@@ -514,7 +514,8 @@ export class SiProject {
     const files = await this.folder.list(SECTIONS_DIR, ['json', 'txt', 'mol'], (why) => {
       if (why.includes('unreadable')) this.warnings.push(`Something in the ${SECTIONS_DIR} folder could not be read just now, so compounds or texts may be missing here. They are still in the folder: reload the project (Project ▸ Reload Project) before changing it.`);
       if (why.includes('device')) this.warnings.push(`Files or folders in the ${SECTIONS_DIR} folder with a name Windows keeps for a device (such as NUL or AUX) are not shown. They are still in the folder.`);
-      if (why.some((w) => w !== 'unreadable' && w !== 'device')) this.warnings.push(`The ${SECTIONS_DIR} folder holds more than Chemweave lists, so some compounds or texts are not shown. They are still in the folder.`);
+      if (why.includes('link')) this.warnings.push(`Links in the ${SECTIONS_DIR} folder to files or folders elsewhere are not followed, so the compounds or texts they point to are not shown. The links are still in the folder.`);
+      if (why.some((w) => w !== 'unreadable' && w !== 'device' && w !== 'link')) this.warnings.push(`The ${SECTIONS_DIR} folder holds more than Chemweave lists, so some compounds or texts are not shown. They are still in the folder.`);
     });
     for (const f of files) this.present.add(f);
     // the sections', compounds' and scheme pages' files are all asked for at once, then read in order

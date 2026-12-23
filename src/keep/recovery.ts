@@ -71,6 +71,8 @@ export interface Session {
   tabs: CopiedTab[];
   /** The lock files it has beside open files (so a later start can take away those a crash left). */
   locks?: string[];
+  /** Copies it was deleting when this list was written: one still in its folder was saved or discarded, so it isn't offered. */
+  gone?: string[];
   /**
    * It holds a browser lock while it runs (Web Locks): whether it still runs is then told by the
    * lock, which the browser lets go the moment the page closes or reloads, not by its last beat.
@@ -148,7 +150,8 @@ export function parseSession(text: string | null): Session | null {
       stamp: t.stamp && typeof t.stamp.modified === 'number' && typeof t.stamp.size === 'number' ? { modified: t.stamp.modified, size: t.stamp.size } : null,
       file: keyPart(t.file), copied: Number(t.copied) || 0, ...flagsOf(t) }));
   const locks = Array.isArray(o.locks) ? o.locks.filter((l): l is string => typeof l === 'string') : [];
-  return { session: o.session, started: typeof o.started === 'number' ? o.started : o.beat, beat: o.beat, offered: o.offered === true, tabs, ...(locks.length ? { locks } : {}), ...(o.held === true ? { held: true } : {}), ...(o.stopped === true ? { stopped: true } : {}) };
+  const gone = Array.isArray(o.gone) ? o.gone.filter((f): f is string => typeof f === 'string') : [];
+  return { session: o.session, started: typeof o.started === 'number' ? o.started : o.beat, beat: o.beat, offered: o.offered === true, tabs, ...(locks.length ? { locks } : {}), ...(gone.length ? { gone } : {}), ...(o.held === true ? { held: true } : {}), ...(o.stopped === true ? { stopped: true } : {}) };
 }
 
 type Flags = Pick<CopiedTab, 'v3000' | 'ketJson' | 'wordInside' | 'autoSave' | 'paused'>;
@@ -172,6 +175,9 @@ export class Recovery {
   /** The tabs reopened from a copy and not saved since: the copy is all there is of their changes, so it stays with recovery copies switched off too. */
   readonly reopened = new Set<number>();
   private locks: string[] = [];
+  /** Copies being deleted, or that couldn't be yet, by file; and those the list on disk says so of. */
+  private gone = new Set<string>();
+  private goneListed: ReadonlySet<string> = new Set();
   /** The tabs the last round of copies couldn't copy, and why (Keeper tells the person). */
   failed: ReadonlyMap<number, unknown> = new Map();
   readonly started: number;
@@ -238,6 +244,7 @@ export class Recovery {
           const c = await t.copy();
           const ext = /\.([A-Za-z0-9]+)$/.exec(c.name)?.[1] ?? 'bin';
           const file = `tab-${t.id}.${ext.toLowerCase()}`;
+          await this.backAgain(file);
           await this.store.put(this.key(file), c.data);
           if (had && had.file !== file) await this.store.remove(this.key(had.file)).catch(() => {});
           this.tabs.set(t.id, { id: t.id, ...meta, file, copied: this.now() });
@@ -248,12 +255,7 @@ export class Recovery {
         }
       }
       this.failed = new Map([...held, ...failed]);
-      for (const [id, c] of [...this.tabs]) {
-        if (live.has(id)) continue;
-        await this.store.remove(this.key(c.file));
-        this.forgetTab(id);
-      }
-      await this.writeManifest();
+      await this.dropTabs([...this.tabs.keys()].filter((id) => !live.has(id)));
       // (said after the others are copied and the list is written)
       if (failed.size) throw failed.values().next().value;
       return n;
@@ -270,6 +272,7 @@ export class Recovery {
       const ext = /\.([A-Za-z0-9]+)$/.exec(file)?.[1] ?? 'bin';
       const name = `tab-${t.id}.${ext.toLowerCase()}`;
       const had = this.tabs.get(t.id);
+      await this.backAgain(name);
       await this.store.put(this.key(name), data);
       if (had && had.file !== name) await this.store.remove(this.key(had.file)).catch(() => {});
       this.tabs.set(t.id, { id: t.id, name: t.name, mode: t.mode, path: t.path, stamp: t.stamp, file: name, copied: this.now(), ...flagsOf(t) });
@@ -304,6 +307,26 @@ export class Recovery {
     });
   }
 
+  /**
+   * Delete these tabs' copies. The list says so first: should the app stop in between, it names no copy that
+   * isn't there, and a copy still there is not offered as one its list hasn't got yet (leftOver). One that
+   * can't be deleted stays named so, and is tried again the next time. A list that can't be written (a full
+   * disk) stops no copy from going: that makes the room, and it is written then.
+   */
+  private async dropTabs(ids: readonly number[]): Promise<void> {
+    for (const id of ids) { const had = this.tabs.get(id); if (had) this.gone.add(had.file); this.forgetTab(id); }
+    const listed = await this.writeManifest().then(() => true, () => false);
+    let failed: unknown;
+    for (const file of [...this.gone]) try { await this.store.remove(this.key(file)); this.gone.delete(file); } catch (e) { failed ??= e; }
+    if (!listed) await this.writeManifest();
+    if (failed) throw failed;
+  }
+
+  /** A copy is about to be written under this name again: the list stops calling it one being deleted first. */
+  private async backAgain(file: string): Promise<void> {
+    if (this.gone.delete(file) || this.goneListed.has(file)) await this.writeManifest();
+  }
+
   private forgetTab(id: number): void {
     this.tabs.delete(id);
     this.tokens.delete(id);
@@ -313,11 +336,7 @@ export class Recovery {
   /** The tab is closed: its copy goes now, not with the next round of copies, so a crash before that doesn't bring back what was saved or discarded. */
   closed(id: number): Promise<void> {
     return this.serial(async () => {
-      const had = this.tabs.get(id);
-      if (!had) return;
-      await this.store.remove(this.key(had.file));
-      this.forgetTab(id);
-      await this.writeManifest();
+      if (this.tabs.has(id)) await this.dropTabs([id]);
     });
   }
 
@@ -346,15 +365,12 @@ export class Recovery {
         this.tabs.clear();
         this.tokens.clear();
         this.reopened.clear();
+        this.gone.clear();
         await this.store.remove(`${FOLDER}/${keyPart(this.session)}`);
         return;
       }
       if (!gone.length) return;
-      for (const [id, c] of gone) {
-        await this.store.remove(this.key(c.file));
-        this.forgetTab(id);
-      }
-      await this.writeManifest();
+      await this.dropTabs(gone.map(([id]) => id));
     });
   }
 
@@ -375,12 +391,13 @@ export class Recovery {
     return this.serial(() => { this.stopping = true; return this.writeManifest(); });
   }
 
-  private writeManifest(): Promise<void> {
+  private async writeManifest(): Promise<void> {
     const stopped = this.stopping;
     this.stopping = false;
-    const s: Session = { session: this.session, started: this.started, beat: this.now(), tabs: [...this.tabs.values()], ...(this.locks.length ? { locks: this.locks } : {}),
+    const s: Session = { session: this.session, started: this.started, beat: this.now(), tabs: [...this.tabs.values()], ...(this.locks.length ? { locks: this.locks } : {}), ...(this.gone.size ? { gone: [...this.gone] } : {}),
       ...(this.holdsLock ? { held: true } : {}), ...(stopped ? { stopped: true } : {}) };
-    return putText(this.store, this.key(MANIFEST), JSON.stringify(s));
+    await putText(this.store, this.key(MANIFEST), JSON.stringify(s));
+    this.goneListed = new Set(s.gone);
   }
 
   /**
@@ -391,6 +408,7 @@ export class Recovery {
     return this.serial(async () => {
       this.tabs.clear();
       this.tokens.clear();
+      this.gone.clear();
       this.locks = [...new Set(locks)].sort();
       await this.store.remove(`${FOLDER}/${keyPart(this.session)}`);
       if (this.locks.length) await this.writeManifest();
@@ -474,7 +492,7 @@ export class Recovery {
       let last = s?.beat ?? inside.reduce((t, f) => Math.max(t, f.modified), e.modified);
       if (!s && this.alive({ session: e.name, beat: last }, now, held)) continue;
       if (s) {
-        const named = new Set(s.tabs.map((t) => t.file));
+        const named = new Set([...s.tabs.map((t) => t.file), ...(s.gone ?? [])]);
         // (a copy its tab's listed one took the place of, of another kind and written after it, which couldn't
         // be deleted then: it is only an older state of that tab, so it isn't offered beside it)
         const listed = new Map(s.tabs.map((t) => [Number(COPY_FILE.exec(t.file)?.[1] ?? NaN), inside.find((f) => !f.folder && f.name === t.file)?.modified]));

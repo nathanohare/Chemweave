@@ -17,14 +17,14 @@ export const FILE = 'tests/frozen-prints.test.ts';
  * read: a list that is not written out there, or an item that is not a plain string.
  */
 export function readFrozen(text) {
-  const { values, unread } = readLists(text);
-  return { values, unread };
+  const { lists, unread } = readLists(text);
+  return { values: lists.flatMap((l) => l.values), unread };
 }
 
-/** The same, with what each value's list is of: `of`, the `what` beside the list ('' where it has none). */
+/** The same, a list at a time, with what each is of: the `what` beside it ('' where it has none). */
 function readLists(text) {
   const sf = ts.createSourceFile(FILE, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  const values = [], of = [], unread = [];
+  const lists = [], unread = [];
   const cannot = (node) => unread.push(sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1);
   const bare = (e) => (ts.isAsExpression(e) || ts.isSatisfiesExpression(e) || ts.isParenthesizedExpression(e) ? bare(e.expression) : e);
   const nameOf = (list) => {
@@ -35,31 +35,47 @@ function readLists(text) {
     if ((ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) && (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)) && node.name.text === 'frozen') {
       const list = ts.isPropertyAssignment(node) ? bare(node.initializer) : node;
       if (!ts.isArrayLiteralExpression(list)) cannot(node);
-      else for (const e of list.elements) if (ts.isStringLiteralLike(e)) { values.push(e.text); of.push(nameOf(node)); } else cannot(e);
+      else {
+        const values = [];
+        for (const e of list.elements) if (ts.isStringLiteralLike(e)) values.push(e.text); else cannot(e);
+        lists.push({ what: nameOf(node), values });
+      }
     }
     ts.forEachChild(node, visit);
   };
   visit(sf);
-  return { values, of, unread };
+  return { lists, unread };
 }
 
 /**
  * The frozen values in `before` that `after` no longer has in the same list. A value is counted: one that
- * two lists hold is lost when only one of them still has it, also when another list gains it. (Of a list
- * whose `what` is no longer there, a value counts as kept when a list that is new holds it: one given another name.)
+ * two lists hold is lost when only one of them still has it, also when another list gains it. A list whose
+ * `what` is no longer there, or that has none, is the one new or nameless list of `after` that holds the
+ * most of its values (each such list stands for one of them only): one given another name.
  */
 export function lostFrozen(before, after) {
-  const was = readLists(before), now = readLists(after);
-  const old = new Set(was.of), still = new Set(now.of);
-  // (JSON: a list's name and a value can hold any character)
-  const key = (list, v) => JSON.stringify([list, v]);
-  const left = new Map();
-  now.values.forEach((v, i) => { const k = key(old.has(now.of[i]) ? now.of[i] : null, v); left.set(k, (left.get(k) ?? 0) + 1); });
-  return was.values.filter((v, i) => {
-    const k = key(still.has(was.of[i]) ? was.of[i] : null, v), n = left.get(k) ?? 0;
-    left.set(k, n - 1);
-    return n <= 0;
-  });
+  const was = readLists(before).lists, now = readLists(after).lists;
+  const missing = (list, from) => {
+    const left = new Map();
+    for (const v of from?.values ?? []) left.set(v, (left.get(v) ?? 0) + 1);
+    return list.values.filter((v) => { const n = left.get(v) ?? 0; left.set(v, n - 1); return n <= 0; });
+  };
+  // (lists of one name are one: their values together)
+  const named = (lists) => {
+    const m = new Map();
+    for (const l of lists) if (l.what) m.set(l.what, { what: l.what, values: [...(m.get(l.what)?.values ?? []), ...l.values] });
+    return m;
+  };
+  const old = named(was), cur = named(now);
+  const lost = new Map(), moved = [];
+  for (const l of old.values()) { if (cur.has(l.what)) lost.set(l, missing(l, cur.get(l.what))); else moved.push(l); }
+  moved.push(...was.filter((l) => !l.what));
+  const free = [...[...cur.values()].filter((l) => !old.has(l.what)), ...now.filter((l) => !l.what)];
+  // (the pairs that lose least first, so a list is not taken for another that has some of its values too)
+  const pairs = moved.flatMap((l) => free.map((f) => ({ l, f, less: missing(l, f) }))).sort((a, b) => a.less.length - b.less.length || (b.l.values.length - b.less.length) - (a.l.values.length - a.less.length));
+  const taken = new Set();
+  for (const { l, f, less } of pairs) if (!lost.has(l) && !taken.has(f)) { lost.set(l, less); taken.add(f); }
+  return [...old.values(), ...was.filter((l) => !l.what)].flatMap((l) => lost.get(l) ?? l.values);
 }
 
 export function main(argv = process.argv.slice(2)) {
