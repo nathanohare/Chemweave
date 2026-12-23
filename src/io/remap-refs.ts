@@ -115,6 +115,8 @@ const OBJECT_FIELDS = new Set(['c.attach', 'r.step', 'r.pin', 's.pin', 'r.from',
  */
 export function wellFormedField(kind: RefKind, field: string, v: unknown): boolean {
   const key = `${kind}.${field}`;
+  // (an end stuck to a shape names the side, 0 to 3: Glue)
+  if ((key === 'r.from' || key === 'r.to') && ![0, 1, 2, 3].includes((v as { port?: unknown } | null)?.port as number)) return false;
   if (OBJECT_FIELDS.has(key)) return typeof v === 'object' && v !== null && !Array.isArray(v);
   if (key === 'r.reagentFor') return typeof v === 'number';
   return Array.isArray(v);

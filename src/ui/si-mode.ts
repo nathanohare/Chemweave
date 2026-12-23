@@ -7,6 +7,7 @@
 // Structures are drawn with the drawing tools (Edit Structure); compounds go to and come from
 // the Compound Library; references come from My Library.
 
+import { savingField } from '../editor/field-keys';
 import { twoD } from '../si/spectrum-2d';
 import { textBlockName } from '../si/front-layout';
 import { lastPageBeforeSpectra, pagesTo, siPageCount, withPageCount, writesPageCount, type Laid, type LaidDoc } from '../si/spectra-pages';
@@ -1520,6 +1521,7 @@ export class SiMode {
     const tab = this.ribbon.querySelector<HTMLElement>('[data-si-tab="table"]')!;
     const design = this.ribbon.querySelector<HTMLElement>('[data-si-tab="tabledesign"]')!;
     if (t === this.activeTable && !tab.hidden === !!t) { if (t) this.tableState(t); return; }
+    if (t !== this.activeTable) this.leaveField((x) => x !== 'fig-width');
     this.activeTable = t;
     tab.hidden = !t;
     design.hidden = !t;
@@ -1857,9 +1859,16 @@ export class SiMode {
     ], { run: () => {} });
   }
 
+  /** A value typed in a ribbon box for the table or figure picked so far goes to that one before another is picked. */
+  private leaveField(mine: (field: string) => boolean): void {
+    const typing = document.activeElement;
+    if (typing instanceof HTMLInputElement && typing.dataset.siField && mine(typing.dataset.siField)) typing.blur();
+  }
+
   /** A figure picked (or none): the Picture Format tab shows (or goes), with that figure's width. */
   private figureChosen(f: SiFigureEditor | null): void {
     const tab = this.ribbon.querySelector<HTMLElement>('[data-si-tab="figure"]')!;
+    if (f !== this.activeFigure) this.leaveField((x) => x === 'fig-width');
     // (a structure picked in the Live Preview lets go: one Picture Format at a time)
     if (f && this.placedStructure) this.preview?.letGo();
     this.activeFigure = f;
@@ -6735,6 +6744,7 @@ export class SiMode {
       timer = 0;
       if (input.value === last) return;
       last = input.value;
+      savingField(input);
       this.boxSaving = { input, value: input.value };
       try { save(); } finally { this.boxSaving = null; }
     };

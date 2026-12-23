@@ -268,7 +268,7 @@ export function insertText(t: DocText, at: number, text: string, plain = rt.plai
   const para = plain.slice(0, at).split('\n').length - 1;
   const paras = [...t.paras];
   const like = paras[para] ?? {};
-  paras.splice(para + 1, 0, ...Array.from({ length: breaks }, () => ({ ...like, pageBreak: undefined, section: undefined, marks: undefined })));
+  paras.splice(para + 1, 0, ...Array.from({ length: breaks }, () => ({ ...like, pageBreak: undefined, section: undefined, marks: undefined, leftOut: undefined })));
   return { ...t, runs, paras };
 }
 

@@ -1,10 +1,10 @@
 // The reference positions a drawing offers for Hammett columns (its attachment points, named as
-// HAMMETT's third argument: "wavy", "star", "1"…), and where the o, m and p places of the ring
+// HAMMETT's third argument: "wavy", "star", "bead", "1"…), and where the o, m and p places of the ring
 // they sit on are, for the picture in Insert Property Columns. The values themselves come from
 // the chemistry worker (chem/hammett-match.ts); this only reads the drawing.
 
 import type { Atom, Doc } from '../model';
-import { attachCode, attachCodesFor } from '../chem/attach-codes';
+import { attachCode, pickedPoints } from '../chem/attach-codes';
 import { ringsThroughBond } from '../chem/aromatic';
 
 /** The reference an attachment point answers to. */
@@ -12,13 +12,14 @@ export function attachRef(a: Atom): string | null {
   if (!a.attach) return null;
   if (a.attach === 'Wavy') return 'wavy';
   if (a.attach === 'Star') return 'star';
-  return a.attachNum !== undefined ? String(a.attachNum) : 'numbered';
+  return a.attachNum !== undefined ? String(a.attachNum) : a.attach === 'PolymerBead' ? 'bead' : 'numbered';
 }
 
 /** How a reference is shown in the Reference position list. */
 export function refLabel(ref: string): string {
   if (ref === 'wavy') return '〰 Wavy bond';
   if (ref === 'star') return '* Star';
+  if (ref === 'bead') return '● Polymer bead';
   if (ref === 'numbered') return '◆ Numbered';
   return `◆ Numbered ${ref}`;
 }
@@ -35,8 +36,8 @@ export function attachRefs(doc: Doc): Map<string, Atom[]> {
 
 /** The attachment points a reference picks out. */
 export function refAtoms(doc: Doc, ref: string): Atom[] {
-  const wants = attachCodesFor(ref);
-  return wants ? [...doc.atoms.values()].filter((a) => a.attach && wants(attachCode(a.attach, a.attachNum))) : [];
+  const points = [...doc.atoms.values()].filter((a) => a.attach);
+  return pickedPoints(points.map((a) => attachCode(a.attach!, a.attachNum)), ref).map((i) => points[i]);
 }
 
 export interface RefMarks {
