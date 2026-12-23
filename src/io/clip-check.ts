@@ -12,14 +12,16 @@
 // lets through and still fails to paste is undone and the CDXML pasted instead (pasteFallback).
 
 import { hybridsOnPage, withoutHybrid } from '../chem/hybrid';
-import type { Atom, Bond, Caption, Arrow, Shape, Contents, TextRun, Pin, Frame, ParaStyle, StepRoles, StereoLabel, HighlightStyle, Attachment, TableCell, TableData, EnhancedStereo, MorphStep, PictureFx, BackgroundRemoval, Media, PictureLook, OrbitalTag, ShapeGlow, ShapeBevel, ShapeReflection, PicFill, ShapeMath, ArrowTextLook } from '../model';
+import type { BorderLine, BorderSide, CellMargins, Atom, Bond, Caption, Arrow, Shape, Contents, TextRun, Pin, Frame, ParaStyle, StepRoles, StereoLabel, HighlightStyle, Attachment, TableCell, TableData, EnhancedStereo, MorphStep, PictureFx, BackgroundRemoval, Media, PictureLook, OrbitalTag, ShapeGlow, ShapeBevel, ShapeReflection, PicFill, ShapeMath, ArrowTextLook } from '../model';
 import { fileOrderShown, soundKept } from '../model';
-import { STYLE_LIMITS, type StyleNumKey } from '../drawing-styles';
+import { cleanStyle, STYLE_LIMITS, type StyleNumKey } from '../drawing-styles';
+import { ACS_1996, MAP_LOOKS, mapBoxStyle, type DocStyle } from '../style';
 import { emptyTable } from '../table';
 import { MAX_PLACE } from './far-places';
 import { MAX_OBJECT_ID } from './xml';
 import { ENERGY_DEFAULTS, ENERGY_PRESETS, soundEnergyValue, soundEnergyZeros } from '../design/energy';
 import { newPlate } from '../design/plates';
+import type { CrystalSpec, XAtom, XView } from '../design/xray';
 import { soundPlateDSplit } from '../design/dsplit';
 import { cleanSmart } from '../chem/smart-scheme';
 import { sanitizeEcount } from '../chem/ecount-settings';
@@ -135,7 +137,8 @@ const attachment = { atoms: ids, side: oneOf('below', 'above', 'left', 'right'),
 const step = { reactants: [''], products: [''], above: [''], below: [''], plusses: [''], inside: [''], manual: true, reagentArrows: true } satisfies Record<keyof StepRoles, Spec>;
 const morph = { pairs: [[0]], exact: true, shifts: [[0]], slides: [[[0]]] } satisfies Record<keyof MorphStep, Spec>;
 const textLook = { align: { above: '', below: '', results: '' }, guides: true } satisfies Record<keyof ArrowTextLook, Spec>;
-const cell = { runs: [run], paras: [para], align: '', span: 0, rowSpan: 0, fill: '', noFill: true, valign: '', textDir: '', fig: { w: 0, h: 0 }, borders: null, pad: null } satisfies Record<keyof TableCell, Spec>;
+const borderLine = { style: str, w: 0, color: '', word: '' } satisfies Record<keyof BorderLine, Spec>;
+const cell = { runs: [run], paras: [para], align: '', span: 0, rowSpan: 0, fill: '', noFill: true, valign: '', textDir: '', fig: { w: 0, h: 0 }, borders: { top: borderLine, bottom: borderLine, left: borderLine, right: borderLine } satisfies Record<BorderSide, Spec>, pad: { top: 0, bottom: 0, left: 0, right: 0 } satisfies Record<keyof CellMargins, Spec> } satisfies Record<keyof TableCell, Spec>;
 const table = { ...(specimenOf(emptyTable(2, 2, 10)) as { [k: string]: Spec }), rows: [[cell]], title: [run], notes: [run], size: length, lineW: length, styleColor: '', edges: [[{ left: 0, top: 0, bottom: 0, right: 0 }]], edgesKey: '',
   align: [orNull(str)], style: '', look: { header: true, total: true, bandRows: true, firstCol: true, lastCol: true, bandCols: true }, pad: { top: 0, bottom: 0, left: 0, right: 0 }, rowH: [orNull((v) => obj(v) && num(v.h))],
   noRepeat: true, width: (v) => v === 'auto' || (obj(v) && num(v.pct)), indent: 0, autofit: true, float: { hFrom: '', vFrom: '', x: 0, y: 0, xAlign: '', yAlign: '', left: 0, right: 0, top: 0, bottom: 0, noOverlap: true } } satisfies Partial<Record<keyof TableData, Spec>>;
@@ -216,8 +219,10 @@ const chart = {
 } satisfies Record<keyof Chart, Spec>;
 const pick = [{ level: 0, value: '' }] satisfies Record<keyof CategoryPick[number], Spec>[];
 const source = { table: '', range: '' } satisfies Record<keyof Source, Spec>;
-// (a tile's place and size are in grid squares, with no most)
-const tileBase = { id: 0, x: amount, y: amount, w: amount, h: amount, title: '', fill: '' };
+// (a tile's place and size are in grid squares: across, no more than a grid has; down, far more than anyone scrolls)
+const GRID_COLS = 100, GRID_ROWS = 10_000;
+const upTo = (most: number): Check => (v) => amount(v) && (v as number) >= 0 && (v as number) <= most;
+const tileBase = { id: 0, x: upTo(GRID_COLS), y: upTo(GRID_ROWS), w: upTo(GRID_COLS), h: upTo(GRID_ROWS), title: '', fill: '' };
 const tiles = {
   chart: { ...tileBase, kind: str, chart, group: '', pick } satisfies Record<keyof ChartTile, Spec>,
   kpi: { ...tileBase, kind: str, source, column: '', agg: str, formula: '', numFmt: '', target: amount, higherIsBetter: true, suffix: '' } satisfies Record<keyof KpiTile, Spec>,
@@ -228,8 +233,31 @@ const tiles = {
 } satisfies Record<TileKind, Spec>;
 /** What a tile of each kind can't be shown without. */
 const TILE_NEEDS: Record<TileKind, string[]> = { chart: ['chart'], kpi: ['agg'], table: ['source'], slicer: ['source', 'column'], gallery: ['source', 'structure'], text: ['text'] };
-const chartBox = { chart, cells: [['']], sheet: '', autoChem: true, book: { xlsx: '', key: '', part: '' } } satisfies Record<keyof ChartBox, Spec>;
+const chartBox = { chart, cells: [['']], sheet: '', autoChem: true, book: { xlsx: '', key: '', part: '' }, cut: true } satisfies Record<keyof ChartBox, Spec>;
 // (a kind of fill or a pattern this program has none of, a PowerPoint preset carried in a Format Favorite, is filled evenly, and is kept)
+/** A list of exactly `n` numbers: a place in the crystal or its displacement. */
+const numbers = (n: number): Check => (v) => Array.isArray(v) && v.length === n && v.every(num);
+const matrix: Check = (v) => Array.isArray(v) && v.length === 3 && v.every(numbers(3));
+/** An object whose own values each pass a check (a crystal's settings by atom label). */
+const each = (c: Check): Check => (v) => obj(v) && Object.values(v).every(c);
+const labelPlace = oneOf('auto', 'open', 'right', 'left', 'above', 'below', 'center');
+const crystalAtom = { label: str, el: str, xyz: numbers(3), u: numbers(6), aniso: true, part: '', occ: 0, mol: 0, own: true } satisfies Record<keyof XAtom, Spec>;
+const crystalView = {
+  rotation: matrix, zoom: length, style: oneOf('ortep', 'ball', 'stick', 'fill', 'wire'), probability: 0, hydrogens: true, colour: true, principal: true, labels: true, labelSize: 0,
+  labelOffsets: each(numbers(2)), labelPlace, labelGap: 0, leaders: true, labelStyle: oneOf('plain', 'paren'), labelSides: each(labelPlace), labelAtoms: each((v) => typeof v === 'boolean'),
+  hiddenMolecules: [0], hiddenParts: [''], hiddenAtoms: [0], fadedAtoms: [0], fade: 0,
+} satisfies Record<keyof XView, Spec>;
+const crystalSpec = {
+  name: '', atoms: [crystalAtom], bonds: [numbers(2)], view: crystalView, table: [[str]], axes: matrix, partial: true, unitAtoms: 0, noSymmetry: '', unreadOps: 0,
+  sharedSites: [{ label: str, shares: [{ element: str, occupancy: 0 }] }],
+} satisfies Record<keyof CrystalSpec, Spec>;
+/** A crystal structure's data with all that drawing it needs: each atom whole, each bond between two of its atoms, and the view. */
+const crystal: Check = (v) => {
+  if (!fits(v, crystalSpec, 'crystal', 1) || !obj(v) || !Array.isArray(v.atoms) || !Array.isArray(v.bonds) || !obj(v.view)) return false;
+  const atoms = v.atoms as Obj[];
+  return atoms.every((a) => needs(a, ['label', 'el', 'xyz', 'u', 'mol'])) && (v.bonds as number[][]).every((b) => b.every((i) => atoms[i] !== undefined))
+    && needs(v.view, ['rotation', 'zoom', 'style', 'labelOffsets', 'hiddenMolecules', 'hiddenParts']);
+};
 const shape = {
   ...common, ppt: true, kind: oneOf('line', 'rect', 'oval', 'symbol', 'bracket', 'picture', 'table', 'geo', 'ring'), ring: ids, poly: [pt], pin,
   geo: '', adjust: { prst: '', gd: '' }, orbital: '', orb, text: orNull((v) => fits(v, { runs: [run], paras: [para] }, 'text', 1) && obj(v) && Array.isArray(v.runs)),
@@ -246,7 +274,7 @@ const shape = {
   embed: { prog: '', part: oneOf('ole', 'package'), ext: (v) => typeof v === 'string' && /^[A-Za-z0-9]{0,10}$/.test(v), data: '', name: '', icon: true },
   energy: energySpec(),
   newman: null, torsion: null, smart: null,
-  plate: specimenOf(newPlate('tlc', L), newPlate('gel', L), newPlate('mo', L), newPlate('crystal', L)),
+  plate: { ...(specimenOf(newPlate('tlc', L), newPlate('gel', L), newPlate('mo', L), newPlate('crystal', L)) as { [k: string]: Spec }), crystal },
   diagram: specimenOf(newDiagram('org', 'a\n\tb')), holder: { runs: [run] },
 } satisfies Record<keyof Shape, Spec>;
 
@@ -281,11 +309,14 @@ function runsSound(runs: unknown): boolean {
 /** A pin that holds nothing (null, or {}: an arrow whose ends were both let go is left with one): no pin. */
 const noPin = (p: unknown): boolean => p === undefined || p === null || (obj(p) && !Object.keys(p).length);
 
-/** A structure stored in an energy diagram has its lists, and text for each repeat bracket's count, as a drawing's own has (without them the diagram could not be drawn again). */
-function soundRepeats(drawn: unknown): boolean {
+/** A structure stored in an energy diagram has its lists, and each object in them is sound as a drawing's own is (else the diagram could not be drawn again). */
+function soundDrawn(drawn: unknown): boolean {
   if (drawn === undefined || drawn === null) return true;
-  if (!obj(drawn) || ![drawn.atoms, drawn.bonds, drawn.captions, drawn.arrows, drawn.shapes].every((l) => Array.isArray(l) && l.every(obj))) return false;
-  return (drawn.shapes as Obj[]).every((s) => s.repeat === undefined || typeof s.repeat === 'string');
+  return obj(drawn) && Object.entries(KINDS).every(([k, [spec, need]]) => {
+    const list = drawn[k];
+    // (a hybrid's look, where hybrids aren't on the page, is no reason to refuse it: storedContents)
+    return Array.isArray(list) && list.every((o) => obj(o) && needs(o, need) && fits(hybridsOnPage.allowed ? o : withoutHybrid(o), spec, k, 0) && inner(o, k));
+  });
 }
 
 /** The fields the parts inside an object must have: a run its text, a pin its atoms and place, a frame its lists, a table its rows. */
@@ -310,18 +341,24 @@ function inner(o: Obj, kind: string): boolean {
   if (obj(o.step) && !needs(o.step, ['reactants', 'products', 'above', 'below'])) return false;
   if (obj(o.attach) && !needs(o.attach, ['atoms'])) return false;
   // (an energy diagram's pathways each their species: one without them can't be drawn)
-  if (o.energy !== undefined && !(obj(o.energy) && Array.isArray(o.energy.paths) && o.energy.paths.every((p) => obj(p) && Array.isArray(p.points) && p.points.every((q) => obj(q) && typeof q.label === 'string' && soundRepeats(q.drawn))))) return false;
+  if (o.energy !== undefined && !(obj(o.energy) && Array.isArray(o.energy.paths) && o.energy.paths.every((p) => obj(p) && Array.isArray(p.points) && p.points.every((q) => obj(q) && typeof q.label === 'string' && soundDrawn(q.drawn))))) return false;
   return true;
 }
 
 /** The lengths of a drawing style that may be nothing: Margin Width (STYLE_LIMITS). */
 const ZERO_LENGTHS = new Set((Object.keys(STYLE_LIMITS) as StyleNumKey[]).filter((k) => STYLE_LIMITS[k][0] === 0) as string[]);
+/** The settings a style may leave out, each kept as a style read from the settings file has it (cleanStyle) or left out. */
+const STYLE_OPTIONS = new Set(['captionSizeRatio', 'labelFace', 'arrowTextSize', 'arrowTextSizeRatio', 'arrowTextFont', 'resultsTextSize', 'resultsTextFont', 'arrowWidth', 'arrowHeadLength', 'arrowHeadWidth', 'scheme', 'idLook', 'tiedLook'] satisfies (keyof DocStyle)[] as string[]);
 /** Drawing settings with the type and range a fresh drawing's have (lengths and sizes more than 0.01). */
 export function soundStyle(style: Obj, fresh: Obj): Obj {
   const out: Obj = {};
   for (const [k, v] of Object.entries(style)) {
     if (k === '__proto__') continue;
-    if (!own(fresh, k)) { if (finite(v, 0)) out[k] = v; continue; }
+    if (!own(fresh, k)) {
+      const kept = k === 'mapLook' ? (MAP_LOOKS.some((l) => l.value === v) ? v : undefined) : k === 'mapBox' ? (obj(v) ? mapBoxStyle(v) : undefined) : STYLE_OPTIONS.has(k) ? (cleanStyle({ ...ACS_1996, [k]: v }) as Obj | null)?.[k] : v;
+      if (kept !== undefined && finite(kept, 0) && !(STYLE_OPTIONS.has(k) && /Size$/.test(k) && !length(kept))) out[k] = kept;
+      continue;
+    }
     const s = fresh[k];
     if (typeof s === 'number') { if (num(v) && (!/Size$|Spacing$|Length$|Width$/.test(k) || s <= 0 || (v as number) >= 0.01 || (v === 0 && ZERO_LENGTHS.has(k)))) out[k] = v; continue; }
     if (fits(v, specimenOf(s), k, 0)) out[k] = v;
@@ -436,7 +473,7 @@ const wholeChart = (c: unknown): boolean => obj(c) && typeof c.kind === 'string'
 
 /** Whether a dashboard stored in a workbook saved here is sound: its grid, and each tile with what its kind can't be shown without, every value of the kind a new one's is. */
 export function soundDashboard(v: unknown): v is Dashboard {
-  if (!obj(v) || !['cols', 'rowH', 'gap'].every((k) => amount(v[k])) || (v.cols as number) < 1 || (v.rowH as number) <= 0 || (v.background !== undefined && !str(v.background)) || !Array.isArray(v.tiles)) return false;
+  if (!obj(v) || !['cols', 'rowH', 'gap'].every((k) => amount(v[k])) || (v.cols as number) < 1 || (v.cols as number) > GRID_COLS || (v.rowH as number) <= 0 || (v.background !== undefined && !str(v.background)) || !Array.isArray(v.tiles)) return false;
   return v.tiles.every((t) => {
     if (!obj(t) || typeof t.kind !== 'string' || !own(tiles, t.kind)) return false;
     const kind = t.kind as TileKind;
@@ -469,6 +506,8 @@ export function soundShapeField(key: string, v: unknown): boolean {
   if (SHAPE_COLOURS.has(key) && !hexColour(v)) return false;
   if (!fits(v, (shape as Record<string, Spec>)[key], key, 0)) return false;
   if (HOLDS_COLOUR.has(key) && obj(v) && v.color !== undefined && !hexColour(v.color)) return false;
+  // (a pin, a frame, a table and an energy diagram each with what they can't be drawn without)
+  if (v !== undefined && !inner({ [key]: v }, 'shapes')) return false;
   const need = SHAPE_FX_NEEDS[key];
   return !need || (obj(v) && needs(v, need));
 }

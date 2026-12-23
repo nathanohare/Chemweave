@@ -15,12 +15,13 @@ export function plainSigns(text: string): string {
 /**
  * A charge typed in superscript characters at the end of a label or formula, where it starts and in plain
  * characters: the 2− of C8H8²⁻, whose digits are never a count (IUPAC Red Book 2005, IR-4.3), and the − of MnO4⁻,
- * after which the 4 is one. Null where there is none, and for a lone element with a plain digit before a raised
- * sign, Fe3⁺, which is read as Fe3+ is.
+ * after which the 4 is one. Null where there is none, and where only the sign is raised after a charge digit on
+ * the line: a lone element's, Fe3⁺, which is read as Fe3+ is, and the 2 of SO42⁻, read as SO42− is (chargeDigitAt).
  */
 export function raisedCharge(text: string): { at: number; charge: string } | null {
   const m = /[⁺⁻]$/.test(text) ? /[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,2}[⁺⁻]{1,9}$/.exec(text) : null;
   if (!m?.index || /^[A-Z][a-z]?\d$/.test(text.slice(0, m.index)) && /^[⁺⁻]/.test(m[0])) return null;
+  if (/^[⁺⁻]$/.test(m[0]) && chargeDigitAt(plainSigns(text)) !== undefined) return null;
   return { at: m.index, charge: plainSigns(m[0]) };
 }
 

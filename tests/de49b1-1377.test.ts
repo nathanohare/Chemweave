@@ -62,7 +62,7 @@ it('keeps a small-scale LINEST predictor with genuine variation', () => {
 it.each(['SUMIF', 'AVERAGEIF'])('updates %s when a name expands the target range', (fn) => {
   const wb = new Workbook(), s = wb.sheet;
   wb.build(() => {
-    wb.setNames([{ name: 'Flags', formula: '=A1:A3' }, { name: 'Amounts', formula: '=B1' }]);
+    wb.setNames([{ name: 'Flags', formula: '=$A$1:$A$3' }, { name: 'Amounts', formula: '=$B$1' }]);
     for (let i = 0; i < 3; i++) { s.setInput(i, 0, '1'); s.setInput(i, 1, String(i + 1)); }
     s.setInput(0, 2, `=${fn}(Flags,1,B1)`);
     s.setInput(0, 3, `=${fn}(Flags,1,Amounts)`);

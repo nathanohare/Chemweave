@@ -17,14 +17,14 @@ vi.mock('../src/sheet/formula', async (orig) => {
   return { ...real, tokenize: (...a: Parameters<typeof real.tokenize>) => { if (++reads.n > reads.cap) throw new Error('too many formulas read'); return real.tokenize(...a); } };
 });
 
-/** A workbook whose cells B1, B2 … each use a name that uses the next `each` times over, `deep` names deep (the last is =S!A1). */
+/** A workbook whose cells B1, B2 … each use a name that uses the next `each` times over, `deep` names deep (the last is =S!$A$1). */
 function nested(cells: number, each: number, deep: number) {
   // no source needed: spreadsheet formula text, not chemistry. LENB is a function Chemweave does not know,
   // so each cell's own result is an error and the value from the file is kept.
   const wb = new Workbook(['S']), s = wb.sheets[0];
   wb.build(() => { s.setInput(0, 0, '7'); for (let i = 0; i < cells; i++) s.setInput(i, 1, '=LENB(5)*Lvl_1'); });
   for (let d = 1; d < deep; d++) wb.names.push({ name: `Lvl_${d}`, formula: '=' + Array(each).fill(`Lvl_${d + 1}`).join('+') });
-  wb.names.push({ name: `Lvl_${deep}`, formula: '=S!A1' });
+  wb.names.push({ name: `Lvl_${deep}`, formula: '=S!$A$1' });
   return { wb, s, values: new Map([[s, new Map(Array.from({ length: cells }, (_, i) => [keyOf(i, 1), { v: i + 1 }] as const))]]) };
 }
 
@@ -64,9 +64,9 @@ describe('values kept from an Excel file whose names use other names', () => {
   it('still lets a value go when a cell read through the names changes, or a name is given another meaning', () => {
     const change: ((wb: Workbook) => void)[] = [
       (wb) => wb.sheets[0].setInput(0, 0, '8'),
-      (wb) => { wb.names[2].formula = '=S!A2'; },
+      (wb) => { wb.names[2].formula = '=S!$A$2'; },
       // (a sheet's own name wins over the workbook's)
-      (wb) => { wb.names.push({ name: 'Lvl_2', formula: '=S!A1', sheet: wb.sheets[0] }); },
+      (wb) => { wb.names.push({ name: 'Lvl_2', formula: '=S!$A$1', sheet: wb.sheets[0] }); },
     ];
     for (const f of [null, ...change]) {
       const { wb, s, values } = nested(2, 3, 3);
@@ -80,7 +80,7 @@ describe('values kept from an Excel file whose names use other names', () => {
   it('lets a value go when a name reads, through another formula, a kept value that is no longer good', () => {
     const wb = new Workbook(['S']), s = wb.sheets[0];
     wb.build(() => { s.setInput(0, 0, '7'); s.setInput(1, 0, '=LENB(A1)'); s.setInput(2, 0, '=A2+1'); s.setInput(0, 1, '=LENB(5)*Far'); s.setInput(1, 1, '=LENB(6)*Far'); });
-    wb.names.push({ name: 'Far', formula: '=S!A3' });
+    wb.names.push({ name: 'Far', formula: '=S!$A$3' });
     keepFileValues(wb, new Map([[s, new Map([[keyOf(1, 0), { v: 1 }], [keyOf(0, 1), { v: 2 }], [keyOf(1, 1), { v: 3 }]])]]));
     const all = () => { const of = fileValues(wb); return [of(s, keyOf(0, 1)), of(s, keyOf(1, 1))]; };
     expect(all()).toEqual([2, 3]);
@@ -105,7 +105,7 @@ describe('formulas and names looked through again and again when a workbook is s
     const cells = 200, under = 300;
     for (const own of [false, true]) {
       const wb = new Workbook(['S']), s = wb.sheets[0];
-      wb.names.push({ name: 'Many', formula: '=' + Array.from({ length: under }, (_, i) => `S!D${i + 1}`).join('+') });
+      wb.names.push({ name: 'Many', formula: '=' + Array.from({ length: under }, (_, i) => `S!$D$${i + 1}`).join('+') });
       wb.build(() => {
         s.setInput(0, 0, '7');
         s.setInput(0, 4, '=LENB(A1)');
@@ -140,9 +140,9 @@ describe('formulas and names looked through again and again when a workbook is s
   it('reads a name once for all the sheets that have names of their own', () => {
     const sheets = 60;
     const wb = new Workbook(Array.from({ length: sheets }, (_, i) => `S${i}`));
-    wb.names.push({ name: 'Long', formula: '=' + Array(200).fill('SUM(1)').join('+') + '+Rate' }, { name: 'Rate', formula: '=S0!A1' });
+    wb.names.push({ name: 'Long', formula: '=' + Array(200).fill('SUM(1)').join('+') + '+Rate' }, { name: 'Rate', formula: '=S0!$A$1' });
     // (each sheet's own Rate wins there)
-    wb.sheets.forEach((s, i) => wb.names.push({ name: i ? 'Rate' : 'Other', formula: `=S${i}!A2`, sheet: s }));
+    wb.sheets.forEach((s, i) => wb.names.push({ name: i ? 'Rate' : 'Other', formula: `=S${i}!$A$2`, sheet: s }));
     wb.build(() => wb.sheets.forEach((s) => { s.setInput(0, 0, '1'); s.setInput(1, 0, '2'); s.setInput(0, 1, '=LENB(5)*Long'); }));
     const values = new Map(wb.sheets.map((s, i) => [s, new Map([[keyOf(0, 1), { v: i }]])]));
     reads.n = 0;

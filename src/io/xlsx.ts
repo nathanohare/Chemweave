@@ -29,7 +29,7 @@ import { parseCellRef, keyOf, rowOf, colOf, colName, cellName, parseRange, quote
 import { normalizeFormula, shiftFormula, tokenize, renameSheetInFormula, mapRefs, formulaRefs, renamedSheetPart } from '../sheet/formula';
 import { callsName, fileFormula, legacyFormula, needsDynamic, readFileFormula } from '../sheet/array-formulas';
 import { formulaParts, mapPlain } from '../sheet/formula-parts';
-import { DefinedName, isBuiltInName } from '../sheet/names';
+import { type DefinedName, isBuiltInName, isRelativeName } from '../sheet/names';
 import { FUNCTION_NAMES } from '../sheet/evaluate';
 import { readTyped, isError, CellError, Value } from '../sheet/values';
 import { DAYS_1900_TO_1904, holdsDate, formatValue } from '../sheet/numfmt';
@@ -38,7 +38,7 @@ import { ISOTOPE_FUNCTIONS } from '../sheet/isotopes';
 import { CHEM_FUNCTIONS } from '../sheet/fn-chem';
 import { chemPieces, showsChem } from '../sheet/cell-text';
 import { type TextRun, looksOf, lookOver, runsFrom, runsOf } from '../sheet/rich-text';
-import { DEFAULT_COL_W, DEFAULT_ROW_H, MAX_AUTO_ROW, structureHeight } from '../sheet/layout';
+import { DEFAULT_COL_W, DEFAULT_ROW_H, MAX_AUTO_ROW, MAX_LINE_PX, structureHeight } from '../sheet/layout';
 import { structurePrint } from '../sheet/structure-doc';
 import type { Contents } from '../model';
 import { sameMolecule } from './same-molecule';
@@ -64,7 +64,7 @@ import { dataUrlBytes, bytesDataUrl, seenObjectId, type SheetObject } from '../s
 import type { CellNote } from '../sheet/notes';
 import { keepPivot, needsFile, keepFile, writeKeptPivot, reportCut, pivotLostNote, type PivotFormats } from './xlsx-pivot-kept';
 import { linkedName, dataTableXml, readDataTable, pivotParts, readPivot, samePivot, pivotCacheItems, PIVOT_CT, PIVOT_REL } from './xlsx-pivot';
-import { type DataTable, seenDataTableId, newDataTableId } from '../sheet/what-if';
+import { type DataTable, MAX_DATA_TABLE_CELLS, dataTableTooBig, seenDataTableId, newDataTableId } from '../sheet/what-if';
 import { nameTarget } from '../sheet/names';
 import { sourceRange } from '../sheet/pivot-sheet';
 import { type PivotTable, type KeptPivot, type KeptPivotCache, filePivot, seenPivotId, newPivotId } from '../sheet/pivot';
@@ -801,6 +801,8 @@ interface Model {
   queries?: Query[];
   /** Workbook.autoChem: formulas in typed text shown as chemistry (unset in older files: on). */
   autoChem?: boolean;
+  /** Names with references that have no $ stand for other cells in each formula using them, as in Excel (unset in older files, which had them as fixed cells). */
+  relativeNames?: boolean;
 }
 
 // ---------------------------------------------------------------- writing: styles
@@ -1145,7 +1147,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   const themeLinks = book.kept?.theme ? book.kept.theme.look === JSON.stringify(book.theme) : !book.theme;
   const styles = new Styles(book.theme, book.normalStyle, book.excelStyles, themeLinks);
   const strings = new Strings(themeOf(book.theme).minor, themeLinks);
-  const model: Model = { app: 'Chem Illustrator', version: 1, drawingStyle: book.drawingStyle, sheets: [], autoChem: book.autoChem, ...(book.customViews.length ? { customViews: book.customViews } : {}), ...(book.queries.length ? { queries: book.queries } : {}) };
+  const model: Model = { app: 'Chem Illustrator', version: 1, drawingStyle: book.drawingStyle, sheets: [], autoChem: book.autoChem, ...(book.customViews.length ? { customViews: book.customViews } : {}), ...(book.queries.length ? { queries: book.queries } : {}), relativeNames: true };
   const sheetEntries: string[] = [];
   const filterNames: string[] = [];
   const printTitleNames: string[] = [];
@@ -1229,7 +1231,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const standWrote: [number, Wrote][] | null = standIn ? [] : null;
     if (standWrote) ms.standIn = standWrote;
     if (standIn?.sheet.charts.length) ms.tileCharts = standIn.sheet.charts.map(({ file: _file, ...c }) => c);
-    if (s.dataTables.length) ms.dataTables = s.dataTables;
+    // (the results kept of one too big to work out are in its cells)
+    if (s.dataTables.length) ms.dataTables = s.dataTables.map(({ kept: _kept, ...t }) => t);
     // (and a PivotTable's own parts)
     if (s.pivots.length && !own.dashboard) ms.pivots = s.pivots.map(({ file: _file, ...p }) => p);
     // a data table's TABLE() formula sits on its first result cell
@@ -1297,7 +1300,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     };
 
     // every cell in use: typed, formatted, or worked out by a property column
-    const keys = new Set<number>([...s.cells.keys(), ...s.values.keys(), ...headerName.keys()]);
+    // (a data table's first cell always: its formula is written there, also where it shows nothing)
+    const keys = new Set<number>([...s.cells.keys(), ...s.values.keys(), ...headerName.keys(), ...dataTableAt.keys()]);
     // (and the other cells of an array formula's block that holds no array here, with the
     // file's values kept for them)
     for (const k of s.cells.keys()) {
@@ -2703,15 +2707,16 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       if (!byName.has(x.name)) byName.set(x.name, x);
     }
     // (Excel gives a new sheet the id of a deleted last sheet. The hidden name of the sheet's columns and rows goes with a deleted
-    // sheet and stays with a renamed one: a sheet of another name without it is new, in a file whose program keeps such names)
-    const gridded = new Set(definedNames.filter((d) => d.getAttribute('name') === GRID_NAME).map((d) => Number(d.getAttribute('localSheetId'))));
+    // sheet and stays with a renamed one: a sheet of another name without it is new, in a file whose program keeps such names; and
+    // so is one of the same name, where another sheet still has its hidden name, as Excel's Document Inspector takes all of them out)
+    const gridded = new Set(definedNames.filter((d) => d.getAttribute('name') === GRID_NAME && /^\s*\d+\s*$/.test(d.getAttribute('localSheetId') ?? '')).map((d) => Number(d.getAttribute('localSheetId'))));
     let app: Element | null = null;
     try { app = pkg.xml('docProps/app.xml')?.documentElement ?? null; } catch { /* damaged: its note is readKeptParts' */ }
     const application = kid(app, 'Application')?.textContent?.trim() ?? '';
     const keepsNames = gridded.size > 0 || /^Microsoft/i.test(application);
-    const isNew = (x: ModelSheet, si: number) => keepsNames && !!x.grid && x.name !== book.sheets[si].name && !gridded.has(allSheetEls.indexOf(sheetEls[si]));
+    const isNew = (x: ModelSheet, si: number) => (x.name === book.sheets[si].name ? gridded.size > 0 : keepsNames) && !!x.grid && !gridded.has(allSheetEls.indexOf(sheetEls[si]));
     const ids = () => take((si) => { const x = byId.get(Number(sheetEls[si].getAttribute('sheetId') ?? NaN)); return x && !isNew(x, si) ? x : undefined; });
-    const names = () => take((si) => byName.get(book.sheets[si].name));
+    const names = () => take((si) => { const x = byName.get(book.sheets[si].name); return x && !isNew(x, si) ? x : undefined; });
     if (/^LibreOffice/i.test(application)) { names(); ids(); } else { ids(); names(); }
     if (!byId.size && model.sheets.length === book.sheets.length) take((si) => model.sheets[si]);
   }
@@ -2798,7 +2803,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   /** Where Excel moved a sheet's columns and rows, from its hidden grid name. */
   const moverOf = (el: Element, ms: ModelSheet): Mover => {
     const fileIndex = allSheetEls.indexOf(el);
-    const gridName = definedNames.find((d) => d.getAttribute('name') === GRID_NAME && Number(d.getAttribute('localSheetId')) === fileIndex);
+    const gridName = definedNames.find((d) => d.getAttribute('name') === GRID_NAME && Number(d.getAttribute('localSheetId') || NaN) === fileIndex);
     return ms.grid ? readGridName(gridName?.textContent, ms.grid) : STILL;
   };
   // every sheet's, first (by its name now and as saved): a formula on one sheet may point at another
@@ -2869,13 +2874,15 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       // other programs' standard widths, a few pixels either way, are the standard width here
       // (a standard width of 0 would leave columns that can't be shown)
       if (Math.abs(defW - DEFAULT_COL_W) <= 3 || !(defW > 0)) defW = DEFAULT_COL_W;
+      defW = Math.min(defW, MAX_LINE_PX);
       const widthSet = new Set<number>();
       // (Excel's ranges don't overlap: a damaged file's are read only so far)
       let colBudget = 4 * MAX_COLS;
       for (const col of kids(kid(ws, 'cols'), 'col')) {
         // (columns count from 1: a damaged range that begins before that begins at the first)
         const min = Math.max(1, Math.trunc(Number(col.getAttribute('min')))) - 1, max = Math.min(Math.trunc(Number(col.getAttribute('max'))) - 1, MAX_COLS - 1);
-        const w = col.getAttribute('width');
+        // (one that is no number, "wide" or nothing at all, is from a damaged file: the usual width)
+        const said = col.getAttribute('width')?.trim(), w = said && !Number.isNaN(Number(said)) ? Number(said) : null;
         const hidden = isOn(col.getAttribute('hidden'));
         const st = col.getAttribute('style') ? xfs[Number(col.getAttribute('style'))] : undefined;
         // every column of the range, to the end of the sheet too (hidden columns right of a table stay hidden)
@@ -2883,7 +2890,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         if (last >= min) colBudget -= last - min + 1;
         for (let c = min; c <= last; c++) {
           if (w !== null) {
-            const px = pxFromWidth(Number(w));
+            const px = Math.min(pxFromWidth(w), MAX_LINE_PX);
             // (dragged shut in Excel, a width of 0: hidden, of the usual width once shown again)
             if (px <= 0) s.setColHidden(c, true);
             else {
@@ -2911,6 +2918,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         }
       };
       const dataTables: DataTable[] = [];
+      const bigTables: { R: Range; values: Map<number, Value> }[] = [];
       const blanks = new BlankBlocks();
       let rowNo = -1;
       let maxCol = -1;
@@ -2924,10 +2932,11 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         rowNo = at;
         const r = rowNo;
         if (row.hasAttribute('ht')) {
-          const ht = Number(row.getAttribute('ht'));
+          // (a height that is no number, or past any there can be, is from a damaged file)
+          const ht = Math.min(Number(row.getAttribute('ht')?.trim() || NaN), ptFromPx(MAX_LINE_PX));
           // (dragged shut in Excel, a height of 0: hidden, of the usual height once shown again)
           if (Number.isFinite(ht) && pxFromPt(ht) <= 0) s.setRowHidden(r, true);
-          else if (isOn(row.getAttribute('customHeight'))) s.setRowHeight(r, pxFromPt(ht));
+          else if (Number.isFinite(ht) && isOn(row.getAttribute('customHeight'))) s.setRowHeight(r, pxFromPt(ht));
           // a height Excel fitted the row to (wrapped text, a bigger font): shown as Excel shows it
           else if (Number.isFinite(ht) && Math.abs(ht - rowPt) > 0.01) fitted.set(r, pxFromPt(ht));
           // (the height in points as written, to write back)
@@ -3001,8 +3010,15 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
             if (!list) pointers.set(s, (list = new Map()));
             if (richValues && Number(vm) >= 1 && Number(vm) <= richValues.metadata.blocks.length) list.set(keyOf(r, col), Number(vm));
           }
-          // a data table: its results are worked out again here (its formula is on the first of them)
+          // a data table: its results are worked out again here (its formula is on the first of them), unless there are too
+          // many, which are kept as the file has them
           const dt = f ? readDataTable(f) : null;
+          if (dt && dataTableTooBig(dt)) {
+            const values = new Map<number, Value>();
+            dt.kept = { h: dt.ref.r2 - dt.ref.r1 + 1, w: dt.ref.c2 - dt.ref.c1 + 1, values };
+            bigTables.push({ R: dt.ref, values });
+          }
+          for (const { R, values } of bigTables) if (inRange(R, r, col) && value !== null) values.set(keyOf(r - R.r1, col - R.c1), t === 'e' ? new CellError(String(value)) : cachedValue());
           if (dt) {
             dataTables.push(dt);
             addArray({ R: dt.ref, r: -1, c: -1 });
@@ -3308,6 +3324,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         if (free.length < s.merges.length) { s.setMerges(free); notKept.add('merged cells in tables (Excel allows none there)'); }
       }
       // data tables and PivotTables: our own copy where it says the same as Excel's
+      for (const { R, values } of bigTables) warnings.push(`The data table in ${s.name}!${rangeName(R)} has more than ${MAX_DATA_TABLE_CELLS.toLocaleString('en-US')} results, too many to calculate here: ${values.size ? 'it keeps the results saved in the file, which don\'t change with its input cells until Excel calculates them.' : 'its cells are empty until Excel calculates them, because the file has no results for them.'}`);
       if (dataTables.length) {
         const saved = new Map<string, DataTable>();
         for (const t of ms?.dataTables ?? []) {
@@ -3793,6 +3810,10 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   const oleSaid = oleNote(oleObjects.filter((o) => !keptOver.has(o)));
   for (const n of (oleNotes as ObjectNotes | null)?.texts() ?? []) warnings.push(n);
   if (oleSaid) warnings.push(oleSaid);
+  if (model && model.relativeNames !== true) {
+    const now = book.names.filter((n) => !n.hidden && isRelativeName(n)).map((n) => n.name);
+    if (now.length) warnings.push(`${now.slice(0, 3).join(', ')}${now.length > 3 ? ` and ${now.length - 3} more name${now.length > 4 ? 's' : ''}` : ''} ${now.length > 1 ? 'have' : 'has'} references without $, which now depend on the cell using the name, as in Excel. For the same cells in every formula, add the $ in Name Manager.`);
+  }
   // (said apart: one the cell's own edit kept over it, and one that can't be read here)
   const typedOver = keptOverTyped.size;
   if (typedOver) warnings.push(`${typedOver} structure${typedOver > 1 ? 's were' : ' was'} changed in ChemDraw from Excel in ${typedOver > 1 ? 'cells' : 'a cell'} also edited in Excel: ${typedOver > 1 ? 'they are' : 'it is'} kept as ${typedOver > 1 ? 'ChemDraw objects' : 'a ChemDraw object'} for Excel, over ${typedOver > 1 ? 'their cells' : 'its cell'}, with what was typed there, and ${typedOver > 1 ? "the cells' own pictures aren't saved under them" : "the cell's own picture isn't saved under it"}.`);
