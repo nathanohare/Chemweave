@@ -5,7 +5,7 @@
 
 import { Doc, isMetalAtom, type Shape, type Bond } from '../model';
 import type { Vec } from '../geom';
-import { perp, norm, sub, add, mul, crosses, inPolygon } from '../geom';
+import { perp, norm, sub, add, mul, crosses, distToSegment, inPolygon } from '../geom';
 import { labelGraph } from './labels';
 import { ENGINE_SKIPPED } from './client';
 
@@ -230,6 +230,44 @@ export function bracketRegions(doc: Doc): { shapes: Shape[]; poly: Vec[] }[] {
     take(s, pr);
   }
   return out;
+}
+
+/**
+ * The labeled repeat brackets that count for nothing, as no bracket faces them (the other half was
+ * deleted, turned round or moved out of reach). A bracket with no label is only decoration, and is left out.
+ */
+export function unpairedRepeats(doc: Doc): Shape[] {
+  const labeled = [...doc.shapes.values()].filter((s) => s.kind === 'bracket' && !s.pair && !!s.repeat?.trim());
+  if (!labeled.length) return [];
+  const drawn = drawnPairs(doc);
+  return labeled.filter((s) => !partner(doc, s, drawn));
+}
+
+/** What the Warnings panel and the Analysis panel say about a bracket of unpairedRepeats. */
+export function unpairedRepeatText(s: Shape): string {
+  const t = (s.repeat ?? '').trim();
+  return `The repeat bracket labeled ${t.length > 12 ? `${t.slice(0, 12)}…` : t} has no partner facing it, so it isn't counted.`;
+}
+
+/** An atom of each bond a bracket is drawn across: one bracket may cut more than one structure. */
+export function cutBondAtoms(doc: Doc, s: Shape): number[] {
+  const [p, q] = spineOf(s);
+  return [...doc.bonds.values()].filter((b) => crosses(doc.atoms.get(b.a1)!, doc.atoms.get(b.a2)!, p, q)).map((b) => b.a1);
+}
+
+/**
+ * Atoms of the structures a bracket of unpairedRepeats was drawn on: an end of each bond that runs through it,
+ * or else the atom nearest its spine, no farther off than the bracket is tall. None for one that stands by itself.
+ */
+export function unpairedRepeatAtoms(doc: Doc, s: Shape): number[] {
+  const [p, q] = spineOf(s), cut = cutBondAtoms(doc, s);
+  if (cut.length) return cut;
+  let best: number | null = null, far = Math.hypot(q.x - p.x, q.y - p.y);
+  for (const a of doc.atoms.values()) {
+    const d = distToSegment(a, p, q);
+    if (d < far) { far = d; best = a.id; }
+  }
+  return best === null ? [] : [best];
 }
 
 /** Every labeled repeat group in the drawing. */
