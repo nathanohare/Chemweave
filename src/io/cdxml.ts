@@ -17,7 +17,7 @@ import { sanitizeEcount } from '../chem/ecount-settings';
 import { soundPlateDSplit } from '../design/dsplit';
 import { soundEnergyZeros } from '../design/energy';
 import { soundShapeField } from './clip-check';
-import { farPlacesRead, placesOf } from './far-places';
+import { farPlacesRead, MAX_PLACE, placesOf } from './far-places';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachFromTag, attachedBy, attachedNode, fillAttachments } from '../editor/attached';
 import { chemText, readSpecies } from '../chem/species';
 import { highlightStyleFromTag } from '../render/highlight';
@@ -966,8 +966,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     // (ChemDraw 25 leaves a text without its own justification on the left, whatever the document's CaptionJustification)
     const j = t.getAttribute('Justification') ?? t.getAttribute('CaptionJustification');
     const justify = j === 'Center' ? 'center' : j === 'Right' ? 'right' : j === 'Full' ? 'justify' : 'left';
-    const ww = pts(t.getAttribute('WordWrapWidth'))[0] ?? 0;
-    const wrap = ww > 0 ? ww : undefined;
+    // (one wider than anything can be, in a damaged file, wraps nothing: none)
+    const ww = Number(t.getAttribute('WordWrapWidth'));
+    const wrap = ww > 0 && ww < MAX_PLACE ? ww : undefined;
     let x = px, y = py, width: number | undefined, measureTurned = false;
     const turned = ((Number(t.getAttribute('RotationAngle') ?? 0) / 65536) % 360) || 0;
     /**

@@ -88,7 +88,7 @@ function tlcPlate(el: Element, look: CdLook): { body: string; box: Box } | null 
   if (!tl || !tr || !br || !bl) return null;
   const box = new Box();
   const color = look.color(el) ?? '#000000';
-  const lw = Number(el.getAttribute('LineWidth') ?? look.lineWidth) || look.lineWidth;
+  const lw = within(Number(el.getAttribute('LineWidth') ?? look.lineWidth) || look.lineWidth, 0, 100);
   // (a bold spot's outline is twice the line, as ChemDraw 25 draws it: not the drawing's bond bold width)
   const bold = 2 * lw;
   // a point on the plate: u across from the left, v down from the top (0 to 1)
@@ -101,7 +101,7 @@ function tlcPlate(el: Element, look: CdLook): { body: string; box: Box } | null 
   const line = (a: V, b: V, extra = '') => parts.push(`<line x1="${f(a.x)}" y1="${f(a.y)}" x2="${f(b.x)}" y2="${f(b.y)}"${extra}/>`);
   for (const c of [tl, tr, br, bl]) box.add(c.x, c.y, lw / 2);
   if (yes(el, 'ShowBorders')) parts.push(`<polygon points="${[tl, tr, br, bl].map((c) => `${f(c.x)},${f(c.y)}`).join(' ')}" fill="none"/>`);
-  const origin = 1 - num(el, 'OriginFraction', 0.1), front = num(el, 'SolventFrontFraction', 0.1);
+  const origin = 1 - within(num(el, 'OriginFraction', 0.1), -1, 2), front = within(num(el, 'SolventFrontFraction', 0.1), -1, 2);
   const dash = ` stroke-dasharray="${f(2.2)} ${f(1.5)}"`;
   if (yes(el, 'ShowOrigin')) line(at(0, origin), at(1, origin), dash);
   if (yes(el, 'ShowSolventFront')) line(at(0, front), at(1, front), dash);
@@ -118,7 +118,7 @@ function tlcPlate(el: Element, look: CdLook): { body: string; box: Box } | null 
     for (const spot of kids(lane)) {
       if (spot.nodeName !== 'tlcspot' || hidden(spot)) continue;
       // (none far off the plate or larger than it: a damaged file's)
-      const rf = within(num(spot, 'Rf', 0), -1, 2);
+      const said = num(spot, 'Rf', 0), rf = within(said, -1, 2);
       const c = at(u, origin + (front - origin) * rf);
       const rx = Math.max(0.3, within(num(spot, 'Width', 39321) / 65536, -Infinity, most) / 2), ry = Math.max(0.3, within(num(spot, 'Height', 39321) / 65536, -Infinity, most) / 2);
       const tail = Math.max(0, within(num(spot, 'Tail', 0) / 65536, -Infinity, most));
@@ -136,7 +136,9 @@ function tlcPlate(el: Element, look: CdLook): { body: string; box: Box } | null 
       const tag = kids(spot).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === 'rf');
       const t = tag && kids(tag).find((k) => k.nodeName === 't');
       const p = (t && pt(t, 'p')) ?? { x: c.x + rx - 0.87, y: c.y - ry - 0.3 };
-      const runs = t ? kids(t).filter((k) => k.nodeName === 's').map((s) => ({ text: s.textContent ?? '', size: num(s, 'size', 7.5), sub: (num(s, 'face', 0) & 32) !== 0, color: look.color(s) })) : null;
+      const runs = t ? kids(t).filter((k) => k.nodeName === 's').map((s) => ({ text: s.textContent ?? '', size: within(num(s, 'size', 7.5), 0, 1000), sub: (num(s, 'face', 0) & 32) !== 0, color: look.color(s) })) : null;
+      // (nor an Rf the file doesn't have)
+      if (!runs?.length && rf !== said) continue;
       const shown = runs?.length ? runs : [{ text: 'R', size: 7.5, sub: false, color: undefined }, { text: 'f', size: 7.5, sub: true, color: undefined }, { text: ` = ${rf.toFixed(2)}`, size: 7.5, sub: false, color: undefined }];
       texts.push(textEl(p, shown, sc));
       const width = shown.reduce((w, r) => w + arialWidth(r.text, r.sub ? r.size * 0.75 : r.size), 0);

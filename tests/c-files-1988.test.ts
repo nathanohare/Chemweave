@@ -9,6 +9,7 @@ import { readCdxml, chemDrawNotes } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { addMolfile, readScene, sceneToDoc, writeKetFile, writeMrvFile } from '../src/io/chem-formats';
 import { readCml } from '../src/io/cml';
+import { typicalBondLength } from '../src/io/fit-drawing';
 import { bracketsAround } from '../src/objects';
 import { ACS_1996 } from '../src/style';
 import { Doc } from '../src/model';
@@ -34,29 +35,61 @@ describe('a file where most bonds go to an atom extremely far off', () => {
       expect(Math.hypot(c.x - d.x, c.y - d.y), x).toBeCloseTo(pasted.style.bondLength, 3);
     }
   });
-  it('is read so in a Chem4Word structure too', () => {
+  it('and so where half the atoms are far off, each somewhere else', () => {
+    const file = V2([['C', '0', '0'], ['C', '1.5', '0'], ['C', '3', '0'], ['C', '1e20', '0'], ['C', '2e20', '0'], ['C', '3e20', '0']], [[1, 2], [2, 3], [3, 4], [4, 5], [5, 6]]);
+    const { doc } = sceneToDoc(readScene('mol', file)!, ACS_1996, null, { fromFile: true });
+    const pasted = new Doc();
+    pasted.bulk(() => { addMolfile(pasted, file, 0, 0); });
+    for (const d of [doc, pasted]) {
+      const [a, b, c] = [...d.atoms.values()];
+      for (const [p, q] of [[a, b], [b, c]]) expect(Math.hypot(p.x - q.x, p.y - q.y)).toBeCloseTo(d.style.bondLength, 3);
+      expect(Math.max(...[...d.atoms.values()].map((x) => Math.abs(x.x)))).toBeLessThanOrEqual(1e6);
+    }
+  });
+  it('while an undamaged file with two atoms all but on one spot is drawn to its real bonds', () => {
+    for (const x of ['375.012', '375.02']) {
+      const { doc } = sceneToDoc(readScene('mol', V2([['C', '0', '0'], ['C', '150', '0'], ['C', '225', '130'], ['C', '375', '130'], ['H', x, '130']], [[1, 2], [2, 3], [3, 4], [4, 5]]))!, ACS_1996, null, { fromFile: true });
+      const [a, b] = [...doc.atoms.values()];
+      expect(Math.hypot(a.x - b.x, a.y - b.y), x).toBeCloseTo(ACS_1996.bondLength, 0);
+    }
+  });
+  it('is read so in a Chem4Word structure too, also sized to the drawing it is pasted in', () => {
     const c = readCml('<cml xmlns="http://www.xml-cml.org/schema"><molecule id="m1"><atomArray><atom id="a1" elementType="C" x2="0" y2="0"/><atom id="a2" elementType="C" x2="1.5" y2="0"/><atom id="a3" elementType="O" x2="1e20" y2="0"/></atomArray><bondArray><bond id="b1" atomRefs2="a1 a2" order="1"/><bond id="b2" atomRefs2="a2 a3" order="1"/></bondArray></molecule></cml>')!;
     expect(Math.abs(c.atoms[0].x - c.atoms[1].x)).toBeCloseTo(1.5, 3);
     expect(Math.max(...c.atoms.map((a) => Math.abs(a.x)))).toBeLessThanOrEqual(1e6);
+    const pasted = new Doc();
+    pasted.restoreContents(c);
+    expect(typicalBondLength(pasted)).toBeCloseTo(1.5, 3);
   });
 });
 
 describe('a damaged ChemDraw text width or TLC spot', () => {
-  it('puts a centered text no farther off than may be, and says so', () => {
-    const { doc, stats } = readCdxml(page('<t id="2" p="200 100" Justification="Center" WordWrapWidth="1e20"><s>text</s></t>'));
-    expect(Math.abs([...doc.captions.values()][0].x)).toBeLessThanOrEqual(1e6);
-    expect(chemDrawNotes(stats).join(' ')).toMatch(FAR);
+  it('leaves a text where it is, wrapped nowhere, also once it is moved', () => {
+    for (const how of ['Left', 'Center', 'Right']) {
+      const { doc, stats } = readCdxml(page(`<t id="2" p="200 100" Justification="${how}" WordWrapWidth="1e20"><s>text</s></t>`));
+      const [c] = [...doc.captions.values()];
+      expect([c.wrap, Math.abs(c.x - 200) < 40], how).toEqual([undefined, true]);
+      expect(chemDrawNotes(stats), how).toEqual([]);
+      doc.edit('Move', () => doc.updateCaption(c.id, { x: c.x + 100 }));
+      expect([...readCdxml(writeCdxml(doc)).doc.captions.values()][0].x, how).toBeCloseTo(c.x + 100, 0);
+    }
     const plain = readCdxml(page('<t id="2" p="200 100" Justification="Center" WordWrapWidth="120"><s>text</s></t>'));
     expect([...plain.doc.captions.values()][0].x).toBeCloseTo(140, 3);
     expect(chemDrawNotes(plain.stats)).toEqual([]);
   });
   const plate = (spot: string) => page(`<tlcplate id="2" TopLeft="100 100" TopRight="200 100" BottomRight="200 300" BottomLeft="100 300" OriginFraction="0.1" SolventFrontFraction="0.1"><tlclane id="3"><tlcspot id="4" ${spot}/></tlclane></tlcplate>`);
   it('keeps a TLC spot near its plate', () => {
-    for (const spot of ['Rf="1e20"', 'Rf="0.5" Width="1e20"', 'Rf="0.5" Height="1e20"', 'Rf="0.5" Tail="1e20"', 'Rf="-1e20"']) {
+    for (const spot of ['Rf="1e20"', 'Rf="0.5" Width="1e20"', 'Rf="0.5" Height="1e20"', 'Rf="0.5" Tail="1e20"', 'Rf="-1e20"', 'Rf="0.5"/><tlcspot id="5" Rf="1e20" ShowRf="yes"']) {
       const { doc, stats } = readCdxml(plate(spot));
       const [s] = [...doc.shapes.values()];
       expect([s.x1, s.y1, s.x2, s.y2].every((v) => Math.abs(v) < 2000), spot).toBe(true);
       expect(chemDrawNotes(stats).join(' '), spot).toMatch(FAR);
+    }
+    for (const [was, now] of [['OriginFraction="0.1"', 'OriginFraction="1e20"'], ['SolventFrontFraction="0.1"', 'SolventFrontFraction="1e20"'], ['<tlcplate', '<tlcplate LineWidth="1e20"']]) {
+      const { doc, stats } = readCdxml(plate('Rf="0.5"').replace(was, now));
+      const [s] = [...doc.shapes.values()];
+      expect([s.x1, s.y1, s.x2, s.y2].every((v) => Math.abs(v) < 2000), now).toBe(true);
+      expect(chemDrawNotes(stats).join(' '), now).toMatch(FAR);
     }
     expect(chemDrawNotes(readCdxml(plate('Rf="0.5" Width="393210" Height="393210" Tail="65536"')).stats)).toEqual([]);
   });
@@ -120,11 +153,18 @@ describe('a repeat unit inside a group drawn out, in a Marvin or Ketcher file', 
       expect(notes).not.toMatch(/a MOL or CDXML file/);
     }
   });
+  it('a polymer\'s brackets are drawn though the atom after it is extremely far off', () => {
+    const ket = JSON.parse(writeKetFile(chain(3, [[1, 1, 'n']])).text) as Record<string, { atoms?: { location: number[] }[] }>;
+    Object.values(ket).find((m) => m.atoms)!.atoms![2].location[0] = 1e20;
+    const { doc } = sceneToDoc(readScene('ket', JSON.stringify(ket))!, ACS_1996, null, { fromFile: true });
+    expect([...doc.shapes.values()].filter((s) => s.kind === 'bracket').map((s) => s.repeat ?? '').sort()).toEqual(['', 'n']);
+  });
   it('and numbered groups one inside another are said to be drawn out', () => {
     const nested = chain(6, [[1, 4, '2'], [2, 3, '3']]);
     for (const write of [writeMrvFile, writeKetFile]) expect((write(nested).notes ?? []).join(' ')).toMatch(/one inside another, drawn out in full/);
   });
-  it('a label a Ketcher file has no room for is still in a MOL file', () => {
+  it('a label a Ketcher or Marvin file has no room for is still in a MOL file', () => {
+    expect((writeMrvFile(chain(4, [[1, 2, 'n'.repeat(41)]])).notes ?? []).join(' ')).toMatch(/up to 40 characters.*a MOL or CDXML file keeps it/);
     expect((writeKetFile(chain(4, [[1, 2, 'n+1']])).notes ?? []).join(' ')).toMatch(/only one letter for it; a MOL or CDXML file keeps it/);
   });
 });

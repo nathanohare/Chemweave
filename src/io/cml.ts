@@ -291,7 +291,7 @@ function readRoot(root: Element, notes: ReadNotes = { ids: new Map(), wedges: ne
 function shapeDoc(c: Contents): Doc {
   const d = new Doc();
   d.restoreContents(c);
-  const ls = c.bonds.map((b) => { const p = d.atoms.get(b.a1), q = d.atoms.get(b.a2); return p && q ? Math.hypot(p.x - q.x, p.y - q.y) / (p.s ?? 1) : 0; }).filter((l) => l > 0).sort((x, y) => x - y);
+  const ls = soundLengths(c.bonds.map((b) => { const p = d.atoms.get(b.a1), q = d.atoms.get(b.a2); return p && q ? Math.hypot(p.x - q.x, p.y - q.y) / (p.s ?? 1) : 0; }).filter((l) => l > 0));
   if (ls.length) d.style = { ...d.style, bondLength: ls[ls.length >> 1] };
   return d;
 }
