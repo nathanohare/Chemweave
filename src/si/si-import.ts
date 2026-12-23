@@ -389,7 +389,10 @@ export function parseHrms(textIn: string): [Values, string, string] {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
   const read = noLongDigits(oneSpace(subToDigits(textIn)));
   // (a raised charge with an en dash after the ion's formula, C4H4O4²–, as one with a minus)
-  const calc = read.search(/\bcalc/i), from = calc < 0 ? read.length : calc, text = read.slice(0, from) + read.slice(from).replace(/([A-Za-z0-9\])][²³⁴⁵⁶⁷⁸⁹][•·]?)–(?![A-Za-z0-9])/g, '$1−');
+  const calc = read.search(/\bcalc/i), from = calc < 0 ? read.length : calc, text = read.slice(0, from) + read.slice(from).replace(/([A-Za-z0-9\])][²³⁴⁵⁶⁷⁸⁹][•·]?)–(?![A-Za-z0-9])/g, '$1−')
+    // (a charge after an ion's brackets on the line, [C10H16N2]2+, and one of two signs, C10H16N2++, as raised; not an adduct's, [M+2H]2+)
+    .replace(/(\[(?!\d?M(?![a-z]))[A-Z][A-Za-z0-9]{1,60}\])([2-9])([+\-−])(?![A-Za-z0-9])/g, (_m, ion: string, n: string, sign: string) => ion + plainToSuper(n) + sign)
+    .replace(/(\[(?!\d?M(?![a-z]))[A-Z][A-Za-z0-9]{1,60}\]|\b(?=[A-Za-z]{1,8}\d)[A-Z][A-Za-z0-9]{1,60})(?:(\+\+)|−−)(?![+\-−A-Za-z0-9])/g, (_m, ion: string, plus?: string) => `${ion}²${plus ? '+' : '−'}`);
   const value: Values = {};
   const head = search(KEY.get('hrms')!, text);
   const rest = head ? text.slice(head.end) : text;

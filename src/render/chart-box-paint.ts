@@ -3,18 +3,11 @@
 // text stays the same size) as in Word and PowerPoint, rather than stretching a picture.
 
 import { fitEnergyUnit } from '../energy-unit';
-import type { SeriesData } from '../sheet/chart';
-import { BoxCache, ChartBox, boxData, sharedLook, type SharedLook, PX_PER_PT } from '../sheet/chart-box';
+import { ChartBox, boxData, sharedLook, valuesIn, type SharedLook, PX_PER_PT } from '../sheet/chart-box';
 import { drawChart, chartCanvas } from './chart-draw';
 
-/** The most numbers and labels kept of the large charts' series, so that a page of them is not worked out again each time it is drawn. */
-const KEPT_VALUES = 20_000_000;
-/** The numbers and labels held by a chart's series: labels that several of them share count once. */
-export const valuesIn = (d: SeriesData[]): number => d.reduce((n, s) => n + s.ys.length, 0) + [...new Set(d.map((s) => s.cats))].reduce((n, c) => n + c.length, 0);
-const data = new BoxCache<SeriesData[]>(boxData, valuesIn, KEPT_VALUES, (b) => sharedLook(b) ?? b);
-
-/** The box's series. */
-export const chartBoxData = (b: ChartBox): SeriesData[] => data.get(b);
+/** The box's series (boxData), and how many numbers and labels they hold. */
+export { boxData as chartBoxData, valuesIn } from '../sheet/chart-box';
 
 /** Draw the chart into the box x, y, w × h (in the context's units, points). */
 export function paintChartBox(ctx: CanvasRenderingContext2D, b: ChartBox, x: number, y: number, w: number, h: number): void {
@@ -23,10 +16,80 @@ export function paintChartBox(ctx: CanvasRenderingContext2D, b: ChartBox, x: num
   ctx.translate(Math.min(x, x + w), Math.min(y, y + h));
   ctx.scale(1 / PX_PER_PT, 1 / PX_PER_PT);
   try {
-    drawChart(ctx, { ...b.chart, w: cw, h: ch }, chartBoxData(b), cw, ch);
+    if (!paintKept(ctx, b, cw, ch)) drawChart(ctx, { ...b.chart, w: cw, h: ch }, boxData(b), cw, ch);
   } finally {
     ctx.restore();
   }
+}
+
+/** A chart of this many numbers and labels or more is slow enough to draw that what was drawn is kept. */
+const SLOW_VALUES = 5000;
+/** The most pixels kept of the slow charts drawn (4 bytes each), the most of one, and the longest side a canvas can have in every browser. */
+const KEPT_PIXELS = 16_000_000, ONE_PIXELS = 8_000_000, LONGEST = 16_384;
+/** How long a drawing that was just used is kept from giving way to another (ms): the page being painted needs it again. */
+const IN_USE = 1000;
+/** Room round a chart's box for what it draws past it, in its own pixels. */
+const ROUND = 16;
+interface Kept { pic: HTMLCanvasElement; pixels: number; used: number }
+/** The slow charts drawn, by the chart (or what its places share) and then by size and pixels: gone with the chart. */
+let keptCharts = new WeakMap<object, Map<string, Kept>>();
+let keptList: { of: WeakRef<object>; key: string }[] = [];
+/** (a font that came in since they were drawn shows in them too) */
+const forgetKept = (): void => { keptCharts = new WeakMap(); keptList = []; };
+globalThis.document?.fonts?.addEventListener?.('loadingdone', forgetKept);
+
+/** Make room for a drawing of `pixels`, letting go of those not used just now; false when there is none. */
+function roomFor(pixels: number, now: number): boolean {
+  let sum = pixels;
+  const all = keptList.flatMap((k) => {
+    const of = k.of.deref(), sizes = of && keptCharts.get(of), kept = sizes?.get(k.key);
+    if (!kept) return [];
+    sum += kept.pixels;
+    return [{ k, sizes: sizes!, kept }];
+  });
+  keptList = all.sort((a, b) => a.kept.used - b.kept.used).filter(({ k, sizes, kept }) => {
+    if (sum <= KEPT_PIXELS || now - kept.used < IN_USE) return true;
+    sizes.delete(k.key);
+    sum -= kept.pixels;
+    return false;
+  }).map((x) => x.k);
+  return sum <= KEPT_PIXELS;
+}
+
+/**
+ * Paint a chart with a great deal of data from the drawing kept of it, made now if there is none at this size: a page is
+ * painted again at every change, and a file may show one such chart in a great many places. The drawing has the canvas's own
+ * pixels, so it is as sharp as the chart drawn there. False when there is nothing to gain or it can't be kept
+ * (a vector picture, a turned or stretched canvas, a drawing too large, or no room beside those in use): the chart is then drawn.
+ */
+function paintKept(ctx: CanvasRenderingContext2D, b: ChartBox, cw: number, ch: number): boolean {
+  if (typeof CanvasRenderingContext2D === 'undefined' || !(ctx instanceof CanvasRenderingContext2D)) return false;
+  const data = boxData(b);
+  if (valuesIn(data) < SLOW_VALUES) return false;
+  const m = ctx.getTransform(), k = Math.abs(m.a);
+  if (!(k > 0) || Math.abs(m.b) > 1e-9 || Math.abs(m.c) > 1e-9 || Math.abs(Math.abs(m.d) - k) > 1e-3 * k) return false;
+  const round = Math.ceil(ROUND * k), pw = Math.ceil(cw * k) + 2 * round, ph = Math.ceil(ch * k) + 2 * round;
+  if (!(pw * ph <= ONE_PIXELS) || pw > LONGEST || ph > LONGEST) return false;
+  const of = sharedLook(b) ?? b, key = `${cw.toFixed(2)}x${ch.toFixed(2)}x${k.toFixed(4)} ${fitEnergyUnit()}`, now = performance.now();
+  let sizes = keptCharts.get(of), kept = sizes?.get(key);
+  if (!kept) {
+    if (!roomFor(pw * ph, now)) return false;
+    const pic = document.createElement('canvas');
+    pic.width = pw;
+    pic.height = ph;
+    const g = pic.getContext('2d');
+    if (!g) return false;
+    g.setTransform(k, 0, 0, k, round, round);
+    drawChart(g, { ...b.chart, w: cw, h: ch }, data, cw, ch);
+    if (!sizes) keptCharts.set(of, (sizes = new Map()));
+    sizes.set(key, (kept = { pic, pixels: pw * ph, used: now }));
+    keptList.push({ of: new WeakRef(of), key });
+  }
+  kept.used = now;
+  // (on whole pixels, or its text would blur)
+  ctx.setTransform(Math.sign(m.a), 0, 0, Math.sign(m.d), Math.round(m.e), Math.round(m.f));
+  ctx.drawImage(kept.pic, -round, -round);
+  return true;
 }
 
 /** A 1 × 1 picture, where there is no canvas to draw on (tests, and readers run without a page). */
@@ -60,9 +123,9 @@ export function chartBoxPng(b: ChartBox, w: number, h: number, scale = 3): strin
 
 /** The most pictures drawn of a chart shown in several places. */
 const MAX_PICTURES = 20;
-/** The picture drawn of such a chart at this size, or one of another size when it has its most. */
+/** The picture drawn of such a chart at this size, or one of another size when it has its most: always in its own colors, so the first in each colors is drawn. */
 const madeAlready = (shared: SharedLook, key: string): string | undefined =>
-  shared.pictures.get(key) ?? (shared.chart.pictures.length < MAX_PICTURES ? undefined : shared.pictures.values().next().value ?? shared.chart.pictures[0]);
+  shared.pictures.get(key) ?? (shared.chart.pictures.length < MAX_PICTURES ? undefined : shared.pictures.values().next().value);
 const noteMade = (shared: SharedLook, key: string, url: string): void => { shared.chart.pictures.push(url); shared.pictures.set(key, url); };
 
 /** chartBoxPng, or null where the chart could not be drawn (or there is no canvas). */
@@ -72,7 +135,7 @@ function chartPngOrNull(b: ChartBox, w: number, h: number, scale = 3): string | 
   let failure: unknown = null;
   for (const k of scale > 1 ? [scale, 1] : [scale]) {
     try {
-      const url = chartCanvas({ ...b.chart, w: cw, h: ch }, chartBoxData(b), k).toDataURL('image/png');
+      const url = chartCanvas({ ...b.chart, w: cw, h: ch }, boxData(b), k).toDataURL('image/png');
       if (url.startsWith('data:image/png')) return url;
       failure = new Error(`The chart's ${Math.round(cw * k)} × ${Math.round(ch * k)} pixel picture was refused`);
     } catch (e) {
