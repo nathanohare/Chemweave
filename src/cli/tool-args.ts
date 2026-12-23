@@ -2,6 +2,7 @@
 // tool's arguments (files, an index, the output format, PNG settings) with the same messages, and
 // the picture of a drawing shown to the assistant.
 
+import { STEREO_SIZE_MAX, STEREO_SIZE_MIN } from '../chem/stereo-look';
 import { readFile, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { OUT_FORMATS, figureTransformNote, formatOfName, isOutFormat, readDrawings, unreadNote, type OutFormat, type Drawing, type PagedInput } from './ops';
@@ -71,6 +72,12 @@ export async function view(d: Drawing, strict = false): Promise<Content[]> {
     return [{ type: 'text', text: `No picture: ${(e as Error).message}` }];
   }
 }
+
+/** What the automatic R, S, E and Z labels are drawn like, for the tools that write or show a drawing (setStereoLook, before each call). */
+export const STEREO_PROPS = {
+  stereo_labels: { type: 'string', enum: ['parentheses', 'plain'], description: 'Automatic R, S, E and Z labels in parentheses (default) or plain.' },
+  stereo_size: { type: ['number', 'string'], minimum: STEREO_SIZE_MIN, maximum: STEREO_SIZE_MAX, description: 'Their size in percent of the atom labels\' (default 75). Labels a file has a size for keep it. draw_structures shows these labels only when one of these two is given.' },
+};
 
 /** dpi and background for PNG files, from a tool's arguments (a number given as text is taken too). */
 export async function pngArgs(args: Args): Promise<PngOptions> {
