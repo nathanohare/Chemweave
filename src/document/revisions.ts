@@ -394,7 +394,7 @@ export function relinkMoved<T extends WithObjects>(t: T): T {
   type Place = { x: object; at: ParaStyle; del: string; stays: string; used: boolean };
   type Put = { x: object; at: ParaStyle; says: string; ins: string; whole: boolean; came: boolean };
   const from = new Map<string, Place[]>(), put: Put[] = [], tablesPut = new Set<number>();
-  for (const { runs, paras } of [t as InnerText, ...innerTexts(t), ...hfTexts(t)]) {
+  for (const { runs, paras } of allTexts(t)) {
     for (const r of runs) if (r.obj !== undefined && parseRev(r.rev)?.kind === 'ins') tablesPut.add(r.obj);
     if (!paras?.some((p) => p?.xe || p?.ta)) continue;
     const lines = changedLines(runs);
@@ -602,7 +602,41 @@ export function countChanges(t: WithObjects): number {
 
 /** Accept (or reject) every change in the document, in text boxes, notes, table cells, headers and footers too. */
 export function decideEverywhere<T extends WithObjects>(t: T, accept: boolean): T {
-  return everywhere(t, (x) => decide(x, accept));
+  return movedApart(t, everywhere(t, (x) => decide(x, accept)), accept);
+}
+
+/** Every text of a document: its own, those in its objects and its headers and footers. */
+const allTexts = (t: WithObjects): InnerText[] => [t as InnerText, ...innerTexts(t), ...hfTexts(t)];
+
+/**
+ * `out` (`t` with every change decided) with the marks of text moved from one of its texts to another (from a paragraph into a table
+ * cell) in one place, as each text was decided on its own: accepted, where it was put in, and rejected, where it was cut.
+ */
+function movedApart<T extends WithObjects>(t: T, out: T, accept: boolean): T {
+  const texts = allTexts(t);
+  if (texts.filter((x) => x.paras?.some((p) => p?.marks || p?.xe || p?.ta)).length < 2) return out;
+  // each mark's texts: 1 where it is on words put in, 2 where it is on words deleted, 3 where it is on both or neither
+  const on = new Map<string | object, Map<number, number>>();
+  texts.forEach(({ runs, paras }, k) => {
+    if (!paras?.some((p) => p?.marks || p?.xe || p?.ta)) return;
+    const lines = changedLines(runs);
+    paras.forEach((p, i) => {
+      const { ins, del } = lines[i] ?? { ins: '', del: '' }, kind = !!ins === !!del ? 3 : ins ? 1 : 2;
+      for (const x of marksIn(p)) { let at = on.get(x); if (!at) on.set(x, (at = new Map())); at.set(k, (at.get(k) ?? 0) | kind); }
+    });
+  });
+  const stays = accept ? 1 : 2, goes = accept ? 2 : 1;
+  const after = allTexts(out).map((x) => marksOf(x.paras ?? []));
+  const has = (k: number, x: string | object) => (typeof x === 'string' ? after[k]?.names.has(x) : after[k]?.entries.has(x));
+  const drop = new Map<InnerText, (string | object)[]>(), now = allTexts(out);
+  for (const [x, at] of on) {
+    if (at.size < 2 || ![...at].some(([k, kind]) => kind === stays && has(k, x))) continue;
+    for (const [k, kind] of at) if (kind === goes && has(k, x)) mapPush(drop, now[k], x);
+  }
+  if (!drop.size) return out;
+  const bared = <X extends InnerText>(x: X): X => { const marks = drop.get(x), held = marks && heldOf(marks); return held ? { ...x, paras: x.paras!.map((p) => withoutMarks(p, held)) } : x; };
+  const own = drop.get(out as InnerText), next = innerMapped(out, bared);
+  return own ? { ...next, paras: next.paras!.map((p) => withoutMarks(p, heldOf(own))) } : next;
 }
 
 /**
