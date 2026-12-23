@@ -20,7 +20,7 @@
 
 import { chargeDigitAt } from './typed-charge';
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, isOxideBond, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
-import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, lowestValence, metalBondRoom, metalFormula, roundComplex, groupNumber, valenceOfBonds } from './elements';
+import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, lowestValence, metalBondRoom, metalFormula, bracketedComplex, groupNumber, valenceOfBonds } from './elements';
 import { labelBridge } from './diatomic-bridge';
 import { DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
@@ -212,7 +212,7 @@ function metalLabelParts(label: string): { z: number; ligands: string[]; orders:
   // (a complex ion in its square brackets, [Cu(MeCN)4]BF4, with its counterions after it)
   const salt = saltLabel(label), counter = salt?.counter ?? [];
   if (salt) label = salt.ion;
-  if (!NICKNAMES[label]) label = metalFormula(roundComplex(label) ?? label);
+  if (!NICKNAMES[label]) label = metalFormula(bracketedComplex(label) ?? label);
   // (AgMeSO3, CuSO3Ph and CuCF3SO3: one sulfonate each, a −1 ligand as OMs is; labels.ts, metalAnions)
   label = label.replace(/^([A-Z][a-z]?(?:\([A-Za-z\d-]{1,12}\)\d?){0,4}(?:OH|Cl|Br|I|F)?)(?:(?:CF3|CH3|Me|Et|Ph|Tol|C6H4(?:Me|CH3)|C6[HF]5|C4F9|(?:[nit]-?)?(?:Pr|Bu)|Bn|Cy|Mes)SO3|SO3(?:CF3|CH3|Me|Et|Ph|Tol|C6H4(?:Me|CH3)|C6[HF]5|C4F9|(?:[nit]-?)?(?:Pr|Bu)|Bn|Cy|Mes)|O3S(?:CF3|CH3|Me|Et|Ph|Tol|C6H4(?:Me|CH3)|C6[HF]5|C4F9|(?:[nit]-?)?(?:Pr|Bu)|Bn|Cy|Mes))(?=$|[([])/, '$1(OMs)').replace(/^([A-Z][a-z]?)SO3(?=\()/, '$1(SO3)')
     // (and a carboxylate, CuOCOPh, as OAc is)

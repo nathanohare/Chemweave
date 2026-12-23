@@ -5188,7 +5188,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
   // (with the atoms' labels, so HO at the end of one structure doesn't run into the next)
   const boxOf = (ids: number[]) => atomsBox(doc, ids, editor.measure());
   const stepBefore = doc.topStep;
-  let placed = false;
+  let placed = false, held = false;
   // (a reaction CXSMILES names its and/or groups across the reaction, so one group spanning two
   // species stays one group and two groups stay two, numbered once for the whole paste: each
   // species' molfile numbers its groups from 1, so they are matched to the reaction's by atom; an
@@ -5272,12 +5272,13 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
       editor.sel = { atoms: new Set(made), bonds: new Set(), captions: new Set(caps), arrows: new Set(arrows), shapes: new Set(brackets) };
       // tidied and moved clear of what is there, in the same undo step
       editor.cleanUpReaction();
+      held = editor.schemeHeld;
       editor.placeClear(placingPage(), onto);
     });
     placed = true;
     // (what was left out or narrowed and the Lock Structures notice in one message, so neither replaces the other; said before
     // the wait, so it is about this drawing and never covers the notice that another drawing is showing)
-    const note = pastedReactionNote(told, editor.structuresLocked);
+    const note = pastedReactionNote(told, editor.structuresLocked, held);
     if (note) flash(note, told.length ? 8000 : 6000);
     // the whole reaction stays selected, its arrow and + signs too, so keeping it on the page and
     // dragging it move all of it (review F020)

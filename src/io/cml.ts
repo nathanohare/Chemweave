@@ -242,7 +242,8 @@ function readRoot(root: Element, notes: ReadNotes = { ids: new Map(), wedges: ne
     else if (own === 'solid' && (stereo === 'W' || stereo === 'H') && order === 1) { wedges.set(next, { display: display as 'wedge' | 'hashWedge', a1 }); display = 'solid'; }
     ids.set(b, next);
     const unsaid = (b.getAttributeNS(C4W_NS, 'faceGuessed') ?? b.getAttribute('c4w:faceGuessed')) === 'true' && !stereo;
-    bonds.push({ id: next++, a1, a2, order, display, dpos: 'auto', ...(unsaid ? { faceGuessed: true } : {}) });
+    const meets = (['beginAttach', 'endAttach'] as const).flatMap((k) => { const at = Number(b.getAttributeNS(C4W_NS, k) ?? b.getAttribute(`c4w:${k}`)); return Number.isInteger(at) && at > 0 && at < MAX_CML_LABEL ? [[k, at]] : []; });
+    bonds.push({ id: next++, a1, a2, order, display, dpos: 'auto', ...(unsaid ? { faceGuessed: true } : {}), ...Object.fromEntries(meets) });
   }
   // an element with the hydrogens the file states, where the valence rule gives another number, is labelled with them (OH, CH)
   const stats = bondStats(atoms, bonds);
@@ -930,7 +931,10 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
       const guessed = b.faceGuessed && !stereo ? ' c4w:faceGuessed="true"' : '';
       if (order === '4') warn?.(C4W_QUADRUPLE_NOTE);
       const [p, q] = w ? [w.a1, w.a2] : [b.a1, b.a2];
-      return `<cml:bond id="m${m}.b${i + 1}" atomRefs2="${atomId.get(p)} ${atomId.get(q)}" order="${order === '4' ? 'T" c4w:order="4' : order}"${own}${guessed}${stereo ? `><cml:bondStereo>${stereo}</cml:bondStereo></cml:bond>` : '/>'}`;
+      // (the letter of a label the bond meets, the N of OCH2NMe2, which CML has no place for: noted for this program)
+      const [from, to] = p === b.a1 ? [b.beginAttach, b.endAttach] : [b.endAttach, b.beginAttach];
+      const meets = `${from ? ` c4w:beginAttach="${from}"` : ''}${to ? ` c4w:endAttach="${to}"` : ''}`;
+      return `<cml:bond id="m${m}.b${i + 1}" atomRefs2="${atomId.get(p)} ${atomId.get(q)}" order="${order === '4' ? 'T" c4w:order="4' : order}"${own}${guessed}${meets}${stereo ? `><cml:bondStereo>${stereo}</cml:bondStereo></cml:bond>` : '/>'}`;
     });
     // (worked out only when the earlier CML kept names to give back: with the hydrogens as written,
     // and, for a file that left some out, without them)
@@ -1012,15 +1016,17 @@ function chairWedges(c: Contents): Map<number, ShapeWedge> {
 function ionicHapto(c: Contents): Contents {
   const byId = new Map(c.atoms.map((a) => [a.id, a]));
   const hapto = c.atoms.filter((a) => a.multi && !a.variable && a.multi.length % 2 === 1);
-  if (!hapto.length) return c;
+  // (or lines from a metal to each atom of a ring, a ferrocene after Split Hapto Bond on both its rings)
+  if (!hapto.length && !c.atoms.some((a) => isMetalAtom(a) && c.bonds.reduce((n, b) => n + (b.a1 === a.id || b.a2 === a.id ? 1 : 0), 0) > 2)) return c;
   const d = new Doc();
   d.restoreContents(c);
   const ex = toMolfile(d, c.atoms.map((a) => a.id), '', { files: true, v3000: true, multicentres: false });
   // the atoms of each ring or chain, and the 1½ bonds joined to them (a fused benzo ring), whose bonds are written as the molfile has them
   // (and those of an odd ligand on the same metal with a line to each of its atoms, the other ring of a ferrocene after
   // Split Hapto Bond, whose charge the metal's counts too)
-  const metals = new Set(hapto.flatMap((h) => c.bonds.filter((b) => b.a1 === h.id || b.a2 === h.id).map((b) => (b.a1 === h.id ? b.a2 : b.a1))));
+  const metals = new Set(hapto.length ? hapto.flatMap((h) => c.bonds.filter((b) => b.a1 === h.id || b.a2 === h.id).map((b) => (b.a1 === h.id ? b.a2 : b.a1))) : c.atoms.filter((a) => isMetalAtom(a)).map((a) => a.id));
   const onLines = lineLigands(d, metals, { has: (id) => !byId.get(id)?.multi }).filter((l) => l.atoms.length % 2 === 1);
+  if (!hapto.length && !onLines.length) return c;
   const system = new Set<number>([...hapto.flatMap((a) => a.multi!), ...onLines.flatMap((l) => l.atoms)]);
   const adj = new Map<number, Bond[]>();
   for (const b of c.bonds) for (const k of [b.a1, b.a2]) { const l = adj.get(k); if (l) l.push(b); else adj.set(k, [b]); }

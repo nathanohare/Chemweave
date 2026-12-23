@@ -32,6 +32,7 @@ import { readPageTag } from '../page-grid';
 import { DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
 import { elementNumber, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
 import { addFileNicknames, atomLabelGraph, fileLabelZ, smilesHasStereo, hydronium, labelBonds, labelDir, labelLook, labelSpec, layoutLabel, loneHydrogenFirst } from '../chem/labels';
+import { plainSigns } from '../chem/typed-charge';
 import { signIsTheTexts } from '../chem/label-own-marks';
 import { writeMark, type MarkPos } from '../chem/label-marks';
 import { ringBonds, ringsAmong, ringsThroughBond } from '../chem/aromatic';
@@ -3242,6 +3243,7 @@ function pictureOf(el: Element, budget: UnpackBudget): { src: string; px: { w: n
  * "Fe+2", "Ca++", "+H3N"): the characters from `from` up to `to`. The whole text when it shows no such charge.
  */
 export function chargelessSpan(text: string, charge: number | undefined): { from: number; to: number } {
+  text = plainSigns(text);
   const all = { from: 0, to: text.length };
   if (!charge || !Number.isInteger(charge)) return all;
   const n = Math.abs(charge), signs = charge > 0 ? '+' : '-−';

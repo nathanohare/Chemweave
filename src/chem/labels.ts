@@ -2,7 +2,7 @@
 // (OH vs HO, CH3 vs H3C), and turning it into atoms for the chemistry engine.
 
 import { trimEndChars } from '../text/space-runs';
-import { chargeDigitAt } from './typed-charge';
+import { chargeDigitAt, plainSigns } from './typed-charge';
 import { hLabel, labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { boxInk, inkCut, inPolygon, passParam, rectsOverlap, type Rect, type Vec } from '../geom';
 import { arialWidth } from '../text-metrics';
@@ -10,7 +10,7 @@ import { lineOffsets } from './double-bond-side';
 import { ringsThroughBond } from './rings-through-bond';
 import type { Atom, Doc } from '../model';
 import { bondEndHalf, doubleBondGap } from '../style';
-import { BRACKETED_GROUP, SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, roundComplex, valenceOfBonds } from './elements';
+import { BRACKETED_GROUP, SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, bracketedComplex, valenceOfBonds } from './elements';
 import { LIGANDS } from './ligands';
 import { HIGHEST_STATE, metalHalide, metalOxide } from './metal-oxides';
 import { labelMarksGoTo } from './label-own-marks';
@@ -547,6 +547,8 @@ export function digitsCountAtoms(el: string, tail: string): boolean {
 }
 
 export function tokenize(label: string): Token[] {
+  // (a charge typed in superscript characters, MnO4⁻ or CO3²⁻, one character for another, so places in the text stay the same)
+  label = plainSigns(label);
   const out: Token[] = [];
   // (the last token that is not an H, kept as tokens are added: a rescan per token would be quadratic)
   let lastNotH: Token | undefined;
@@ -3860,8 +3862,8 @@ function buildLabel(label: string, ext: number, charge = 0, mass = 0): LabelRead
 function readLabel(label: string, ext: number, charge: number, mass = 0): LabelRead {
   const r: LabelRead = { g: null, over: [] };
   if (!NICKNAMES[label]) label = metalFormula(label);
-  // (a complex in round brackets, (FeOHSO4), by what is in them)
-  const inner = NICKNAMES[label] ? null : roundComplex(label);
+  // (a complex in brackets, (FeOHSO4), or [Cu(NH3)4] with its 2+ beside it, by what is in them)
+  const inner = NICKNAMES[label] ? null : bracketedComplex(label);
   if (inner) {
     const own = readLabel(inner, ext, charge, mass);
     return { ...own, ...(own.pos ? { pos: new Map([...own.pos].map(([at, k]) => [at + 1, k])) } : {}) };
