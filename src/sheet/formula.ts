@@ -447,7 +447,7 @@ export function nameRefAt(r: RefToken, row: number, col: number): RefToken {
   return { ...r, a: move(r.a), ...(r.b ? { b: move(r.b) } : {}) };
 }
 
-/** A defined name's formula as the cell at (row, col) reads it (nameRefAt), as Name Manager shows it. */
+/** A defined name's formula as the cell at (row, col) reads it (nameRefAt), as Name Manager shows it. A rule's formula (data validation, conditional formatting) goes from cell to cell the same way. */
 export const nameFormulaAt = (text: string, row: number, col: number): string => (row || col ? mapRefs(text, (r) => (isRelativeRef(r) ? nameRefAt(r, row, col) : r)) : text);
 
 /**
@@ -455,13 +455,14 @@ export const nameFormulaAt = (text: string, row: number, col: number): string =>
  * relative references turn with the block, so a cell to its left becomes a cell above it.
  * References with $ in them move as an ordinary copy does.
  */
-export function transposeFormula(text: string, from: { row: number; col: number }, to: { row: number; col: number }): string {
+export function transposeFormula(text: string, from: { row: number; col: number }, to: { row: number; col: number }, round = false): string {
   return mapRefs(text, (r) => {
     if (r.broken) return r;
     const turn = (c: CellRef, wholeCol: boolean): CellRef | null => {
       let row: number, col: number;
       if (!c.absRow && !c.absCol && !wholeCol) { row = to.row + (c.col - from.col); col = to.col + (c.row - from.row); }
       else { row = c.absRow || wholeCol ? c.row : c.row + to.row - from.row; col = c.absCol ? c.col : c.col + to.col - from.col; }
+      if (round) { row = (row + MAX_ROWS) % MAX_ROWS; col = (col + MAX_COLS) % MAX_COLS; }
       if (row < 0 || row >= MAX_ROWS || col < 0 || col >= MAX_COLS) return null;
       return { ...c, row, col };
     };
@@ -473,13 +474,7 @@ export function transposeFormula(text: string, from: { row: number; col: number 
   });
 }
 
-/**
- * A formula's tree as if copied dr rows down and dc columns across: the same as shifting its
- * text and reading it again, without the reading (conditional formatting asks this of every cell).
- */
-export const shiftTree = (n: Node, dr: number, dc: number): Node => (dr || dc ? mapTree(n, (r) => shiftRef(r, dr, dc)) : n);
-
-/** A defined name's formula tree as the cell at (row, col) reads it (nameRefAt). */
+/** A defined name's formula tree as the cell at (row, col) reads it (nameRefAt), as nameFormulaAt gives its text. */
 export const nameTreeAt = (n: Node, row: number, col: number): Node => (row || col ? mapTree(n, (r) => nameRefAt(r, row, col)) : n);
 
 /** A formula's tree with every reference passed through `fn`. */

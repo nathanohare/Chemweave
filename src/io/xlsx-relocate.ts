@@ -258,6 +258,9 @@ export function gridOf(ms: ModelSheet, sheet: string, elsewhere?: CrossRefs): Gr
   if (elsewhere?.innerRows) more(grid.rows, elsewhere.innerRows, false, true);
   more(grid.cols, ms.chemOffCols ?? [], true, false);
   more(grid.rows, ms.chemOffRows ?? [], false, false);
+  // (the blocks Advanced Filter copied to, and the first and last rows one hid)
+  more(grid.cols, (ms.extracts ?? []).flatMap((x) => [x.c1, x.c2]), true, false);
+  more(grid.rows, [...(ms.extracts ?? []).flatMap((x) => [x.r1, x.r2]), ...(ms.leftOut?.length ? [ms.leftOut[0][0], ms.leftOut[ms.leftOut.length - 1][1]] : [])], false, false);
   // (the single cells' pairs, from the top: a pair that doesn't fit ends them, as `more` does; then the blocks' in the same way)
   const have = new Set(grid.rows);
   for (const pairs of [single, blocks]) {

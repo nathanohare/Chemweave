@@ -5,7 +5,7 @@
 // is: only the cells whose reading of it is touched change, and the rest keep reading what they did.
 
 import { pushAll } from '../io/min-max';
-import { adjustRef, formulaRefs, mapRefs, qualifyRefs, shiftFormula, shiftRef, type RefToken, type SheetChange } from './formula';
+import { adjustRef, formulaRefs, mapRefs, nameRefAt, qualifyRefs, nameFormulaAt, type RefToken, type SheetChange } from './formula';
 import { MAX_COLS, MAX_ROWS, rangeMinus, rangesOverlap, type CellRef, type Range } from './refs';
 import { newCondFormatId, type CondFormat } from './conditional';
 import { newValidationId, type Validation } from './validation';
@@ -56,11 +56,11 @@ export function followParts(refs: RefToken[], on: string, home: Place, ranges: R
 
 /** A formula with the references numbered in `follows` (the first is `from`) moved with the block, once it is copied `down` rows and `across` columns. */
 export function followIn(text: string, follows: Set<number>, mv: BlockMove, from = 0, down = 0, across = 0): string {
-  if (!follows.size) return shiftFormula(text, down, across);
+  if (!follows.size) return nameFormulaAt(text, down, across);
   let i = from;
   const move = (c: CellRef): CellRef => ({ ...c, row: c.row + mv.dr, col: c.col + mv.dc });
   return mapRefs(text, (r0) => {
-    const r = shiftRef(r0, down, across);
+    const r = nameRefAt(r0, down, across);
     return follows.has(i++) && !r.broken ? { ...r, ...(mv.to !== undefined ? { sheet: mv.to } : {}), a: move(r.a), ...(r.b ? { b: move(r.b) } : {}) } : r;
   });
 }
@@ -113,7 +113,7 @@ const textsOf = <T extends { ranges: Range[] }>(kind: Kind<T>, rule: T): string[
 /** A rule on other cells, its formulas written again for the first of them, so each cell still reads what it did. */
 function onRanges<T extends { ranges: Range[] }>(kind: Kind<T>, rule: T, ranges: Range[]): T {
   const a = kind.home(rule.ranges), b = kind.home(ranges);
-  return { ...kind.map(rule, (f) => shiftFormula(f, b.row - a.row, b.col - a.col)), ranges };
+  return { ...kind.map(rule, (f) => nameFormulaAt(f, b.row - a.row, b.col - a.col)), ranges };
 }
 
 /** A rule taken off a block of cells (null when it was on no others). */

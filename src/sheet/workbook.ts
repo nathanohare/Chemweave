@@ -18,7 +18,7 @@ import type { DocStyle, PasteAnswers } from '../style';
 import { ACS_1996, ANSWERS_STEP, keepAnswers } from '../style';
 import { Chart, mapChartRefs } from './chart';
 import { Dashboard, mapDashboardRefs, renameTableInDashboard } from './dashboard';
-import { type RefToken, Node, parseFormula, shiftFormula, shiftTree, adjustFormula, adjustRef, mapRefs, moveNameRef, moveNameRefWith, nameRefAt, nameTreeAt, refText, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, tokenize, type Token } from './formula';
+import { type RefToken, Node, parseFormula, shiftFormula, adjustFormula, adjustRef, mapRefs, moveNameRef, moveNameRefWith, nameRefAt, nameTreeAt, refText, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, tokenize, type Token } from './formula';
 import { FUNCTION_NAMES, SeveralSheets, evaluate, evaluateArg, giveRef, givenRef, oneOfArray, type Given, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
 import { Arg, isBlock, isMulti, rowsOf } from './args';
 import { BlockCache } from './block-cache';
@@ -476,7 +476,15 @@ interface Entry {
   changes: Change[];
   before?: Place;
   after?: Place;
+  /** The rows or columns it put in or took out, for the cells followed meanwhile (Sheet.follow). */
+  shifts?: Shift[];
 }
+
+type At = { row: number; col: number } | null;
+/** A cell followed while a window that writes to it is open (Sheet.follow). */
+interface Followed { at: At }
+/** Rows or columns of a sheet put in or taken out: where a cell's key goes, and where each cell followed at the time was before. */
+interface Shift { s: Sheet; axis: 'row' | 'col'; to: (k: number) => number | null; was: Map<Followed, At> }
 
 let nextSheetUid = 1;
 
@@ -512,7 +520,7 @@ const FEW_BLOCKS = 32, BAND = 64;
 const span = (from: number, to: number): number[] => Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i);
 
 /** Rows (or columns) as runs side by side: [first, last]. */
-function runsIn(list: number[]): [number, number][] {
+export function runsIn(list: number[]): [number, number][] {
   const out: [number, number][] = [];
   for (const i of [...list].sort((a, b) => a - b)) {
     const last = out[out.length - 1];
@@ -2617,15 +2625,40 @@ export class Sheet {
   }
 
   /** Cells followed while rows and columns go in or out (see follow). */
-  private followed = new Set<{ at: { row: number; col: number } | null }>();
-  /** Follow a cell while a window that writes to it is open: `at` is where it is now (null: deleted). An Undo doesn't move it back. */
+  private followed = new Set<Followed>();
+  /** Follow a cell while a window that writes to it is open: `at` is where it is now (null: deleted). Undo and Redo move it too. */
   follow(row: number, col: number): { readonly at: { row: number; col: number } | null; stop(): void } {
-    const place = { at: { row, col } as { row: number; col: number } | null, stop: () => { this.followed.delete(place); } };
+    const place = { at: { row, col } as At, stop: () => { this.followed.delete(place); } };
     this.followed.add(place);
     return place;
   }
-  private moveFollowed(to: (k: number) => number | null): void {
-    for (const p of this.followed) if (p.at) { const k = to(keyOf(p.at.row, p.at.col)); p.at = k === null ? null : { row: rowOf(k), col: colOf(k) }; }
+  /** Move the cells followed as rows or columns go in or out; noted with the change, so Undo and Redo move them too. */
+  private moveFollowed(axis: 'row' | 'col', to: Shift['to']): void {
+    const shift: Shift = { s: this, axis, to, was: new Map() };
+    this.wb.noteShift(shift);
+    this.followOn(shift);
+  }
+  /** The cells followed go where a shift takes them. */
+  followOn({ to, was }: Shift): void {
+    for (const p of this.followed) {
+      was.set(p, p.at);
+      const k = p.at && to(keyOf(p.at.row, p.at.col));
+      p.at = k === null ? null : { row: rowOf(k), col: colOf(k) };
+    }
+  }
+  /** The cells followed go back to where they were before a shift: one followed only since then, to the cell the shift took there. */
+  followBack({ axis, to, was }: Shift): void {
+    const max = axis === 'row' ? MAX_ROWS : MAX_COLS;
+    const back = ({ row, col }: { row: number; col: number }): At => {
+      const want = keyOf(row, col), here = axis === 'row' ? row : col;
+      for (let d = 0; d < max; d++) for (const i of [here - d, here + d]) {
+        if (i < 0 || i >= max) continue;
+        const from = axis === 'row' ? { row: i, col } : { row, col: i };
+        if (to(keyOf(from.row, from.col)) === want) return from;
+      }
+      return null;
+    };
+    for (const p of this.followed) p.at = was.has(p) ? was.get(p)! : p.at && back(p.at);
   }
 
   insertRows(at: number, count = 1): void { this.shiftAxis('row', at, count); }
@@ -2648,7 +2681,7 @@ export class Sheet {
       for (const [, n, v] of moving) if (n !== null) this.put(field, map, n, v);
     };
     shiftMap('cells', this.cells, place);
-    this.moveFollowed(place);
+    this.moveFollowed('row', place);
     shiftMap('notes', this.notes, place);
     const row = (r: number) => m.row(r), folds = foldedSpans(this, 'row');
     shiftMap('rowHeights', this.rowHeights, row);
@@ -2760,7 +2793,7 @@ export class Sheet {
     }
     const F0 = this.filter?.range;
     const filteredTable = !!F0 && this.tables.some((t) => headless.has(t.id) && t.range.r1 === F0.r1 && rangesOverlap(t.range, F0));
-    this.moveFollowed(moved);
+    this.moveFollowed(axis, moved);
     // the cells: taken out, then put back in their new places (formulas everywhere are fixed below)
     const old = [...this.cells];
     for (const [k] of old) if (moved(k) !== k) this.put('cells', this.cells, k, undefined);
@@ -3138,11 +3171,13 @@ export class Sheet {
   /**
    * Tells whether a row is hidden in the filtered list: commands that work on what is shown pass over it, as Excel's
    * do. (With a filter on, a row of its list hidden by hand is taken for one the filter hides, as a file says only that a
-   * row is hidden: also for a filter from a file that isn't read here, Top 10 say. Rows of no list are not passed over.)
+   * row is hidden: also for a filter from a file that isn't read here, Top 10 say. A row an Advanced Filter in place hid is
+   * passed over too; other rows of no list are not.)
    */
   filteredOut(): (row: number) => boolean {
-    const rows = this.hiddenRows.size && this.filter ? this.filterRows() : null;
-    return rows ? (row) => row >= rows.r1 && row <= rows.r2 && this.hiddenRows.has(row) : () => false;
+    if (!this.hiddenRows.size) return () => false;
+    const rows = this.filter ? this.filterRows() : null;
+    return (row) => this.hiddenRows.get(row) === 'filter' || (!!rows && row >= rows.r1 && row <= rows.r2 && this.hiddenRows.has(row));
   }
 
   /** Hide the rows that fail the filter's conditions and show the rest (as Excel, once, not as cells change). */
@@ -3660,6 +3695,11 @@ export class Workbook {
     }
   }
 
+  /** Rows or columns put in or taken out by the change being made, for the cells followed when it is undone or redone. */
+  noteShift(shift: Shift): void {
+    if (this.tx) (this.tx.entry.shifts ??= []).push(shift);
+  }
+
   canUndo(): boolean { return this.undoList.length > 0; }
   canRedo(): boolean { return this.redoList.length > 0; }
   get undoLabel(): string { return this.undoList[this.undoList.length - 1]?.label ?? ''; }
@@ -3670,6 +3710,7 @@ export class Workbook {
     const e = this.undoList.pop();
     if (!e) return null;
     for (let i = e.changes.length - 1; i >= 0; i--) this.applyChange(e.changes[i], 'before');
+    for (const sh of (e.shifts ?? []).slice().reverse()) sh.s.followBack(sh);
     this.redoList.push(e);
     this.edits++;
     this.recalcAfter(e.changes, 'before');
@@ -3681,6 +3722,7 @@ export class Workbook {
     const e = this.redoList.pop();
     if (!e) return null;
     for (const c of e.changes) this.applyChange(c, 'after');
+    for (const sh of e.shifts ?? []) sh.s.followOn(sh);
     this.undoList.push(e);
     this.edits++;
     this.recalcAfter(e.changes);
@@ -5322,14 +5364,14 @@ export class Workbook {
     for (const i of order) { this.evaluateNode(g.nodes[i]); g.nodes[i].s.valuesGen++; }
   }
 
-  /** A formula written for cell `home`, worked out as if moved to (row, col) of a sheet (conditional formatting's formula rules). */
+  /** A formula written for cell `home`, worked out as the cell at (row, col) of a sheet reads it (conditional formatting's formula rules): references go round the sheet's edges, as in Excel. */
   formulaAt(s: Sheet, formula: string | Node, home: { row: number; col: number }, row: number, col: number): Value {
     // read once, then moved as a tree for each cell
     const tree = typeof formula === 'string' ? this.parse(formula.startsWith('=') ? formula : '=' + formula) : formula;
     try {
       const host = this.hostFor(s);
       host.home = { row, col };
-      return tree instanceof CellError ? tree : this.withNames(() => evaluate(shiftTree(tree, row - home.row, col - home.col), host));
+      return tree instanceof CellError ? tree : this.withNames(() => evaluate(nameTreeAt(tree, row - home.row, col - home.col), host));
     } catch (e) {
       return formulaFailed(e);
     }
@@ -5347,7 +5389,7 @@ export class Workbook {
     try {
       const host = this.hostFor(s);
       host.home = { row, col };
-      return this.withNames(() => evaluateArg(row === home.row && col === home.col ? tree : shiftTree(tree, row - home.row, col - home.col), host));
+      return this.withNames(() => evaluateArg(nameTreeAt(tree, row - home.row, col - home.col), host));
     } catch (e) {
       return formulaFailed(e);
     }
@@ -5692,7 +5734,7 @@ export class Workbook {
         const s = sheetOf(sheet);
         if (!s) return false;
         if (s.hiddenRows.has(row)) {
-          if (hidden) return true;
+          if (hidden || s.hiddenRows.get(row) === 'filter') return true;
           const fr = s.filter && Object.keys(s.filter.conditions).length ? s.filterRows() : null;
           if (fr && row >= fr.r1 && row <= fr.r2) return true;
         }
