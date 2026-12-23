@@ -14,7 +14,7 @@
 
 import { Sheet, Filter, Condition, makeStructure, type Cell, type CellStyle, type Structure } from '../sheet/workbook';
 import { cellName, colName, colOf, keyOf, quoteSheet, rowOf, splitAreas, MAX_COLS, MAX_ROWS, type Range } from '../sheet/refs';
-import { formulaRefs, mapRefs, shiftFormula, type RefToken } from '../sheet/formula';
+import { formulaRefs, isWholeRows, mapRefs, shiftFormula, type RefToken } from '../sheet/formula';
 import type { CellRef } from '../sheet/refs';
 import { mapChartRefs } from '../sheet/chart';
 import { mapDashboardRefs } from '../sheet/dashboard';
@@ -88,10 +88,10 @@ export function crossRefs(parts: { ms: ModelSheet; name: string }[]): Map<string
         if (!got) out.set(key, (got = { cols: new Set(), rows: new Set(), innerCols: new Set(), innerRows: new Set() }));
         for (const c of [r.a, r.b]) {
           if (!c) continue;
-          got.cols.add(c.col);
+          if (!isWholeRows(r)) got.cols.add(c.col);
           if (r.kind !== 'cols') got.rows.add(c.row);
         }
-        for (const i of innerOf(r.a.col, r.b?.col)) got.innerCols!.add(i);
+        if (!isWholeRows(r)) for (const i of innerOf(r.a.col, r.b?.col)) got.innerCols!.add(i);
         if (r.kind !== 'cols') for (const i of innerOf(r.a.row, r.b?.row)) got.innerRows!.add(i);
       }
     }
@@ -104,10 +104,10 @@ export function crossRefs(parts: { ms: ModelSheet; name: string }[]): Map<string
         const at = (got.shown ??= { cols: new Set(), rows: new Set(), innerCols: new Set(), innerRows: new Set() });
         for (const c of [r.a, r.b]) {
           if (!c) continue;
-          at.cols.add(c.col);
+          if (!isWholeRows(r)) at.cols.add(c.col);
           if (r.kind !== 'cols') at.rows.add(c.row);
         }
-        for (const i of innerOf(r.a.col, r.b?.col)) at.innerCols.add(i);
+        if (!isWholeRows(r)) for (const i of innerOf(r.a.col, r.b?.col)) at.innerCols.add(i);
         if (r.kind !== 'cols') for (const i of innerOf(r.a.row, r.b?.row)) at.innerRows.add(i);
       }
     }
@@ -155,10 +155,10 @@ export function gridOf(ms: ModelSheet, sheet: string, elsewhere?: CrossRefs): Gr
       if (cellRow !== undefined && r.b && r.kind !== 'cols') for (const c of [r.a, r.b]) if (!c.absRow) blocks.push([cellRow, c.row]);
       for (const c of [r.a, r.b]) {
         if (!c) continue;
-        cols.add(c.col);
+        if (!isWholeRows(r)) cols.add(c.col);
         if (c.absRow && r.kind !== 'cols') rows.add(c.row);
       }
-      for (const i of innerOf(r.a.col, r.b?.col)) innerCols.add(i);
+      if (!isWholeRows(r)) for (const i of innerOf(r.a.col, r.b?.col)) innerCols.add(i);
       if (r.kind !== 'cols' && r.b) for (const i of innerOf(r.a.row, r.b.row)) innerRows.add(i);
     }
   };
@@ -189,7 +189,7 @@ export function gridOf(ms: ModelSheet, sheet: string, elsewhere?: CrossRefs): Gr
       if (!formulas.length || rangesLeft-- <= 0) return;
       for (const f of formulas) for (const x of formulaRefs(shiftFormula(f, r.r1 - home.row, r.c1 - home.col))) {
         if (!onSheet(x, sheet) || x.broken) continue;
-        for (const c of [x.a, x.b]) if (c) { farCols.add(c.col); if (x.b && x.kind !== 'cols' && !c.absRow) farRows.add(c.row); }
+        for (const c of [x.a, x.b]) if (c) { if (!isWholeRows(x)) farCols.add(c.col); if (x.b && x.kind !== 'cols' && !c.absRow) farRows.add(c.row); }
       }
     }
   };
@@ -466,7 +466,7 @@ export function moveFormula(text: string, sheet: string, from: { row: number; co
     };
     const a = r.a, b = r.b;
     const rows = shrunk(a.row, b?.row, (i, end, listed) => rowNow(end === 'b' && b ? b : a, i, listed));
-    const cols = shrunk(a.col, b?.col, (i, end, listed) => colNow(end === 'b' && b ? b : a, i, listed));
+    const cols: ReturnType<typeof shrunk> = isWholeRows(r) ? [a.col, b!.col] : shrunk(a.col, b?.col, (i, end, listed) => colNow(end === 'b' && b ? b : a, i, listed));
     if (rows === null || cols === null) { lost = true; return r; }
     // (a cell taken out is #REF!, as in Excel; so is a block of which none is left)
     // (not for a property column's formula, which is not kept with a #REF! in it: its column is Excel's values then)
