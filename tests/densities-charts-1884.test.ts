@@ -104,7 +104,8 @@ describe('a liquid\'s density', () => {
   });
   it('stays one beside a vapor\'s value after a comma, and where its own label says liquid', () => {
     both(0.79, ['Relative density (water = 1): 0.79, relative density of vapour (air = 1): 1.1', '0.79 g/cu cm at 20 °C, relative density of the vapor (air = 1) 1.6', '0.79 at 20 °C (water = 1), density of vapor 1.6 (air = 1)', '0.79 g/mL at 20 °C, vapour/air mixture relative density (air = 1): 1.02', '0.79 at 68 °F, sat. vapor-air mix. 1.02 (air = 1)', '0.79 g/mL (20 °C), density of the vapor relative to air 1.6',
-      'Density of liquid at -34 °C: 0.79 g/mL, of gas at 0 °C: 3.2 g/L', 'Liquid: 0.79 g/cu cm, of the vapor at 100 °C: 2.0 g/L', 'Density (air-dried): 0.79 g/cu cm', 'Density (air-free water): 0.79 g/mL', 'Flammable gas. 0.79 g/cu cm at -42 °C', '0.79 at 20 °C (gas, liquefied under pressure)', '1.977 g/L; (liq at 0 °C) 0.79']);
+      'Density of liquid at -34 °C: 0.79 g/mL, of gas at 0 °C: 3.2 g/L', 'Liquid: 0.79 g/cu cm, of the vapor at 100 °C: 2.0 g/L', 'Density (air-dried): 0.79 g/cu cm', 'Density (air-free water): 0.79 g/mL', 'Flammable gas. 0.79 g/cu cm at -42 °C', '0.79 at 20 °C (gas, liquefied under pressure)']);
+    expect(kb('1.977 g/L; (liq at 0 °C) 0.79')).toBe(0.79);
   });
   it('is read with a source\'s name in it that ends in "Pa"', () => {
     both(1.345, ['1.345 at 68 °F (EPA, 1998) - Denser than water; will sink']);

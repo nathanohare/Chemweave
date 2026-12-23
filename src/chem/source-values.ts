@@ -254,7 +254,7 @@ function gasFollows(after: string): boolean {
 }
 /** The words before a value, from its own clause: from the last comma, sentence or value on, or the one before that where only conditions stand between ("Gas density, 20 °C: 1.2"). */
 function labelBefore(before: string): string {
-  const parts = before.slice(-160).split(/[,;]|\.\s+(?=[A-Z])|\b(?:gas|vapou?r|pressure)\.\s+(?=\d|$)/i);
+  const parts = before.slice(-160).split(/[,;]|\.\s+(?=[A-Z])|\b(?:[Gg]as|GAS|[Vv]apou?r|VAPOU?R|[Pp]ressure)\.\s+(?=\d|$)/);
   let label = parts.pop() ?? '';
   while (parts.length && /^[ :=<>~≈≤≥]*$/.test(pastConditions(label)) && label.trim()) label = `${parts.pop()},${label}`;
   return label;
