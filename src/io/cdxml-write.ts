@@ -59,6 +59,7 @@ import { newmanForFile } from '../design/newman';
 import { bondWidths, docMapLook, labelBold, type DocStyle } from '../style';
 import { isMapNumber } from '../render/atom-marks';
 import { minOf, maxOf, pushAll } from './min-max';
+import { nearPlace } from './far-places';
 import { withoutBook } from '../sheet/chart-box';
 import { ROLE_LISTS } from '../chem/gone-atoms';
 import { fragSpans, fragAtomsIn } from './kept-refs';
@@ -4533,7 +4534,8 @@ function shift(e: Element, dx: number, dy: number): void {
   for (const name of [...POSITION_ATTRS, 'CurvePoints']) {
     const v = e.getAttribute(name);
     if (v === null) continue;
-    const n = nums(v);
+    // (from where it was read: one too far from the page was brought closer)
+    const n = nums(v).map((x) => nearPlace(x));
     const is3D = name.endsWith('3D');
     const out = n.map((x, i) => (is3D ? (i % 3 === 0 ? x + dx : i % 3 === 1 ? x + dy : x) : i % 2 === 0 ? x + dx : x + dy));
     e.setAttribute(name, out.map((x, i) => (is3D && i % 3 === 2 ? String(x) : f2(x))).join(' '));

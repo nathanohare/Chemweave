@@ -35,6 +35,7 @@ import { labelHydrogens, labelWithoutCharge, radicalElectrons, ruleHydrogens, st
 import { bytesHash, xml } from './ooxml';
 import { descendants, parseNoDoctype } from './xml';
 import { cutTo } from '../text/space-runs';
+import { bringNear, MAX_PLACE, soundNumbers, type PlaceIn } from './far-places';
 
 export const CML_NS = 'http://www.xml-cml.org/schema';
 export const C4W_NS = 'http://www.chem4word.com/cml';
@@ -271,6 +272,12 @@ function readRoot(root: Element, notes: ReadNotes = { ids: new Map(), wedges: ne
     const label = statedHLabel(a.z, n - drawn, sum, a.charge, a.radical);
     if (label) a.label = label;
   }
+  // (an atom extremely far off is brought closer, as opening the file does: sceneToDoc. Half as far as may be when the
+  // structure is then sized to the drawing it is pasted in, at up to 30 points a bond)
+  const at = atoms.map((a): PlaceIn => [a, 'x', 'y']);
+  soundNumbers(at);
+  const long = bonds.map((b) => { const p = byId.get(b.a1)!, q = byId.get(b.a2)!; return Math.hypot(p.x - q.x, p.y - q.y); }).filter((l) => l > 1e-6).sort((p, q) => p - q);
+  bringNear(at, (MAX_PLACE * (long.length ? long[long.length >> 1] : 30)) / 60);
   const c: Contents = { atoms, bonds, captions: [], arrows: [], shapes: [] };
   if (wedges.size) shapeWedgesRead(c, wedges, places);
   return c;
