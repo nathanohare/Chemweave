@@ -335,11 +335,12 @@ export class CompoundLibraryWindow {
 
   /** The compounds the list shows, in its order. */
   private shown(): LibCompound[] {
-    // (compatibility form: a formula copied from the table, C₈H₁₀N₄O₂, finds C8H10N4O2)
-    const find = (t: string) => t.normalize('NFKC').toLowerCase();
+    // (compatibility form: a formula copied from the table, C₈H₁₀N₄O₂, finds C8H10N4O2; a charge as the table shows it, C₆H₁₆N₂²⁺,
+    // finds C6H16N2 2+)
+    const find = (t: string) => t.normalize('NFKC').toLowerCase().replaceAll('−', '-');
     const q = find(this.search.value.trim());
     return this.lib.now.compounds
-      .filter((c) => (!q || find(compoundText(c)).includes(q)) && (!this.tag || c.tags.includes(this.tag)) && (!this.query || this.query.ids.has(c.id)))
+      .filter((c) => (!q || find(`${compoundText(c)} ${formulaCharacters(c.formula)}`).includes(q)) && (!this.tag || c.tags.includes(this.tag)) && (!this.query || this.query.ids.has(c.id)))
       .sort((a, b) => compareLabels(a.label, b.label) || a.name.localeCompare(b.name));
   }
 

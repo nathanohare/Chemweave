@@ -69,8 +69,8 @@ const VP_LABEL = /\b(?:VP|vapou?r pressures?)\b[^\d;]*$/i;
 const SECOND_PRESSURE = /^ ?(?:\((?:SRC:)? ?[<>~]? ?\d[^();°]{0,30}(?:Hg|torr|Pa|Pascals?|atm|bar|psi) ?\)+|\/(?:SRC:)? ?[<>~]? ?\d[^/;°]{0,30}(?:Hg|torr|Pa|Pascals?|atm|bar|psi) ?\)?\/)/i;
 /** A temperature right after a pressure ("at 25 °C", "(20 °C)", "@ 20 °C"). */
 const AT_AFTER = /^\s*(?:\(\s*)?(?:(?:at|@)\s*)?([−-]?\d+(?:\.\d+)?)\s*(?:°\s*|deg(?:rees?)?\.?\s*)?([CFK])\b/i;
-/** A temperature right before a pressure, with a colon ("At 20 °C: 2.3 kPa"). */
-const AT_BEFORE = /(?:\bat|@) ?([−-]?\d+(?:\.\d+)?) ?(?:°|deg[a-z]*\.?)? ?([CFK]) ?: ?$/i;
+/** A temperature right before a pressure, with a colon ("At 20 °C: 2.3 kPa", "(77 °F): 0.6 mmHg", or one that starts its clause). */
+const AT_BEFORE = /(?:\bat|@|\(|^|;) ?([−-]?\d+(?:\.\d+)?) ?(?:°|deg[a-z]*\.?)? ?([CFK]) ?\)? ?: ?$/i;
 /** A limit's words between that temperature and the pressure. */
 const LIMIT_WORDS = /(?:[<>~≈≤≥]|less than|greater than|about|approximately) ?$/i;
 
@@ -102,7 +102,7 @@ export function readVaporPressure(text: string, ranges = false): VaporPressure |
   const atC = (h: Hit): number | null => {
     const after = t.slice(h.end, h.end + 400).split(';')[0];
     const rest = after.replace(SECOND_PRESSURE, '').replace(/^ ?[)/]+ ?(?=at\b|@)/i, ' ').split(/,|\. /)[0];
-    return saneCelsius(AT_AFTER.exec(rest) ?? AT_BEFORE.exec(t.slice(Math.max(0, h.at - 80), h.at).replace(LIMIT_WORDS, '')));
+    return saneCelsius(AT_AFTER.exec(rest) ?? AT_BEFORE.exec((h.at > 80 ? '…' : '') + t.slice(Math.max(0, h.at - 80), h.at).replace(LIMIT_WORDS, '')));
   };
   let first: Hit | null = null;
   for (const m of t.matchAll(VP_PATTERN)) {
@@ -186,6 +186,8 @@ export function isBulk(before: string, after: string): boolean {
 export const SLASH_REMARK = /\/\s*(?!(?:cu|cubic|c?m|c?m[23³]|dm[3³]?|cc|m?l|lit\w*|gal\w*|ft|mol)\b)(?:\d+(?:,\d+)*-)?[A-Za-z(][^/°]{0,200}\/(?=[\s.,;)]|$)/g;
 /** A remark that starts with a solution's strength: "/30% in water/", "/51% w/v aqueous technical/". */
 const STRENGTH = /\/ ?\d+(?:\.\d+)? ?% [^°]{0,200}\//;
+/** Every one of them in a text. */
+const STRENGTHS = /\/ ?\d+(?:\.\d+)? ?% [^°]{0,200}\//g;
 /**
  * A solution's value said without slashes: "(14% aqueous solution, 20 °C)", "111 °C in solution", "at 20 °C in
  * water solution", "at 760 mm Hg (water)"; "(100% solution)" is the compound itself.
@@ -194,6 +196,8 @@ const IN_SOLUTION = /\(\s*(?!100 ?%)\d+(?:\.\d+)?(?: ?[-–] ?\d+(?:\.\d+)?)? ?%
 /** A solution named before its values: "Solution: 225 °F", "88% solution: 42 °C"; "100% solution:" is the compound itself. */
 const OF_SOLUTION = /(?:^|[^%\d] ?|(?!100 ?%)\b\d+(?:\.\d+)? ?% ?)\b(?:solutions?|solns?)\.? ?:/i;
 const DISSOLVED = /\b(?:aq|aqueous|solns?|solutions?|slurry|emulsions?|mixtures?|in water)\b/i;
+/** Words with a salt's ending that name none: "/estimate/", "/approximate value/". */
+const NO_SALT = /^(?:(?:under|over)?estimate|(?:in)?adequate|approximate|intermediate|immediate|moderate|(?:in)?accurate|separate|appropriate|alternate|ultimate|calculate|evaluate|extrapolate|interpolate|saturate|evaporate|indicate|(?:du|tri)plicate|replicate|certificate|composite|opposite|(?:in)?definite|(?:in)?finite|website|despite|inside|outside|beside|provide|guide)$/;
 /**
  * Whether the remark after a value says it is another substance's: a solution's ("/Aqueous soln/"),
  * or another salt's of the compound called `name` ("/Thiabendazole hypophosphite/" in thiabendazole's
@@ -204,7 +208,7 @@ export function anotherSubstance(after: string, name = ''): boolean {
   if (IN_SOLUTION.test(after) || DISSOLVED.test(STRENGTH.exec(after)?.[0] ?? '')) return true;
   for (const [remark] of after.matchAll(SLASH_REMARK)) {
     if (DISSOLVED.test(remark)) return true;
-    if (own && (remark.toLowerCase().replace(/\([^()]*\)/g, ' ').match(/[a-z]{3,}(?:ate|ite|ide)\b/g) ?? []).some((w) => !w.endsWith('hydrate') && !own.includes(w))) return true;
+    if (own && (remark.toLowerCase().replace(/\([^()]*\)/g, ' ').match(/[a-z]{3,}(?:ate|ite|ide)\b/g) ?? []).some((w) => !w.endsWith('hydrate') && !NO_SALT.test(w) && !own.includes(w))) return true;
   }
   return false;
 }
@@ -218,6 +222,22 @@ export const solutionNamed = (before: string): boolean => OF_SOLUTION.test(befor
  */
 export const withoutSolutions = (text: string): string => text.split(';').filter((part) => !solutionNamed(part) && !anotherSubstance(part)).join(';');
 
+/**
+ * A vapor pressure's text up to its first part, between semicolons, that is a solution's or another salt's ("5 mm Hg
+ * at 25 °C; 3 mm Hg /30% aqueous solution/" keeps the first). Those after it are left out too: a source that starts
+ * with a solution mostly goes on with it ("Vapor pressure of saturated solution: 0.901 kPa at 10 °C; 1.319 kPa at 15 °C").
+ */
+export function ownPressure(text: string, name = ''): string {
+  // (a semicolon inside a remark or brackets ends no part: "5 mm Hg /30% solution; technical grade/")
+  const inside = (m: string) => m.replaceAll(';', ',');
+  const whole = text.replace(STRENGTHS, inside).replace(SLASH_REMARK, inside).replace(/\([^()]{0,200}\)/g, inside).split(';');
+  let end = whole.findIndex((part) => solutionNamed(part) || anotherSubstance(part, name));
+  if (end < 0) return text;
+  // (a part that is only a remark is about the value before it: "23 mm Hg at 20 °C; /30% aqueous solution/")
+  if (end > 0 && !readVaporPressure(whole[end], true)) end--;
+  return whole.slice(0, end).join(';');
+}
+
 /** A commercial product named as what a flash point is of: "COMMERCIAL GRADE IS", "Commercial product may contain", "COMMERCIAL FORMULATIONS OF". */
 const COMMERCIAL = /\b(?:commercial|technical) (?:grades?|products?|materials?|formulations?)\b/i;
 /**
@@ -228,6 +248,12 @@ const COMMERCIAL = /\b(?:commercial|technical) (?:grades?|products?|materials?|f
 const PRODUCT = /\b(?:herbicides?|insecticides?|miticides?|acaricides?|fungicides?|weed killers?|growth regulator|emulsifiable|\d{1,3}(?:\.\d)?[- ]?EC?(?![\w.+-])|tordon|abate|prowl|isobac|mitc-fume|dursban)\b/i;
 /** An ignition temperature written where a flash point should be: "Ignition temperature >300 °C", "Ignites in air at about 752 °F", "Autoignition: 867 °F"; or an explosion's: "explodes in air at 187C". */
 const IGNITION = /(?:\b|auto|self)[- ]?ignit(?:es|ion)\b|\bexplodes\b/i;
+/**
+ * A mixture's flash point: a remark that gives the compound's share of it, "(60% MEKP)", "/Chlorinated camphene 60%/"
+ * (20 to 89%: a grade of 95% is the compound, and a few percent is of something else), or "Combustible solution)". Not a
+ * purity, or a share of water, moisture or what is lost.
+ */
+const SHARE = /[(/] ?(?!anhydrous|purity|loss|lel\b|uel\b|relative|humidity|moisture|water|less than|at least)(?:[a-z][a-z ]{0,40} )?[2-8]\d ?%(?: (?!purity|pure|loss|relative|humidity|moisture|max|water ?[)/])[a-z][a-z ]{0,40})?[)/]|\bcombustible solution\)/i;
 /** One reading in two units, the second in brackets or after a slash: "174 °F/ 345 °C", "106-109 °F /(41.11-42.78 °C)/". */
 const TWO_UNITS = /(?:^|[^\d.,])([-−]?\d{1,5}(?:\.\d{1,4})?) ?(?:°|deg\.?)? ?([CF]) ?(?:[(/=] ?[(/]?|,) ?(?:(?:[<>~]|below|above|over|about) ?)?([-−]?\d{1,5}(?:\.\d{1,4})?)(?: ?(?:to|[-–−]) ?([-−]?\d{1,5}(?:\.\d{1,4})?))? ?(?:°|deg\.?)? ?([CF])\b/gi;
 /** Whether a part gives one reading as two that are over 5 °C apart, so one of them is a misprint and nothing says which. */
@@ -241,7 +267,8 @@ function unitsDisagree(part: string): boolean {
 /**
  * A flash point's text without the parts that are not the compound's own: a solution's (withoutSolutions), a
  * commercial product's ("66 °C (OPEN CUP); COMMERCIAL GRADE IS 8 °C", "82 °F (CLOSED CUP) /DURSBAN 4E/"), an ignition temperature, its impurities', and a
- * reading whose °F and °C disagree. A °F written after the bracketed °C is put with its number ("76 (24 °C) °F"). A zero written for the O of an open cup is no temperature ("252 °F 0C"),
+ * mixture's (SHARE), and a reading whose °F and °C disagree. A product's name goes with the flash point after its comma ("Commercial
+ * grade, flash point 8 °C"), while "may contain impurities" after a comma is only a remark. A °F written after the bracketed °C is put with its number ("76 (24 °C) °F"). A zero written for the O of an open cup is no temperature ("252 °F 0C"),
  * where the reading before it isn't 0 °C itself ("32 °F 0C").
  */
 export const ownFlash = (text: string): string => withoutSolutions(oneSpace(text)
@@ -250,8 +277,11 @@ export const ownFlash = (text: string): string => withoutSolutions(oneSpace(text
     const whole = /[-−]?\d{1,5}(?:\.\d{1,4})?$/.exec(t.slice(Math.max(0, at - 10), at + n.length))?.[0] ?? n;
     return Math.abs(toCelsius(whole, u)) <= 1 ? all : `${all.slice(0, -2)}OC`;
   }))
+  .replace(/(\b(?:commercial|technical) (?:grades?|products?|materials?|formulations?)), ?(?=flash ?point\b)/gi, '$1 ')
+  .replace(/[,.] ?may contain [a-z ]{0,40}\bimpurities\b/gi, '')
+  .replace(/( ?° ?[CF]\)?) and (?=flash ?point\b)/gi, '$1; ')
   .split(/;|[,.] ?(?=(?:(?:pure|commercial|technical|flash ?point)\b|(?:auto|self)?[- ]?ignit(?:es|ion)\b))/i)
-  .filter((part) => ![COMMERCIAL, IGNITION].some((re) => re.test(part.split(/\d/)[0])) && !PRODUCT.test(part) && !/\bimpurities\b/i.test(part) && !unitsDisagree(part)).join(';');
+  .filter((part) => ![COMMERCIAL, IGNITION].some((re) => re.test(part.split(/\d/)[0])) && !PRODUCT.test(part) && !SHARE.test(part) && !/\bimpurities\b/i.test(part) && !unitsDisagree(part)).join(';');
 
 /** A salt of a metal that forms ions only: solid at room temperature, with no vapor and no boiling point near water's. */
 const METAL_SALT = /\[(?:Li|Na|K|Rb|Cs|Mg|Ca|Sr|Ba|Al)\+/;
