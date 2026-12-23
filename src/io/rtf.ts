@@ -25,6 +25,7 @@ import { canonicalPicture } from './picture-parts';
 import { BORDER_SPACE } from '../document/para-borders';
 import { coveringCell, isCovered, rowSpanOf, spanOf, tableColumnLimit, wideTableNote, CellRoom, TableFit, NOTE_SCALE } from '../table';
 import { dataUrl, fromDataUrl, imageSize, pictureMime, turnedSize } from '../render/images';
+import { bytesHash, sameBytes } from './ooxml';
 import { dibInWmf, emfInWmf } from '../render/wmf-read';
 import { uprightPicture } from '../render/upright';
 import { hasFx, hidesPart, knownShape, tidyFx } from '../render/picture-fx';
@@ -2831,6 +2832,17 @@ export function hexBytes(hex: string): Uint8Array {
 
 /** Each byte's two hex digits. */
 const HEX2 = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'));
+/** Bytes as a picture's text: two hex digits a byte, 64 bytes a line, joined once. */
+function hexLines(bytes: Uint8Array): string {
+  const lines: string[] = [];
+  for (let i = 0; i < bytes.length; i += 64) {
+    const end = Math.min(bytes.length, i + 64);
+    let line = '';
+    for (let k = i; k < end; k++) line += HEX2[bytes[k]];
+    lines.push(line);
+  }
+  return lines.join('\n') + (bytes.length % 64 === 0 && bytes.length ? '\n' : '');
+}
 
 function finishCell(c: { runs: TextRun[]; paras: ParaStyle[] }, last: ParaStyle): TableCell {
   let runs = rt.normalizeRuns(c.runs);
@@ -2895,10 +2907,23 @@ export interface RtfDeps {
   gone?: (r: TextRun) => boolean;
   /** Told what was left out of the file (each note once), to say so when it is saved. */
   warn?(note: string): void;
+  /** The most text for pictures shown again and for all of them, when not AGAIN_TEXT and PICTURE_TEXT (a small file made to check them). */
+  room?: { again: number; all: number };
 }
 
 /** Said when a picture can't be put in the RTF file. */
 export const RTF_PICTURE_NOTE = 'Some pictures in a format RTF can\'t hold were left out: save as .docx to keep them.';
+
+/** The most text written for pictures shown again: RTF has no way to keep a picture once, so each place has all of it, two letters a byte. Past this one goes in smaller, where a smaller copy can be made (not of a metafile). */
+const AGAIN_TEXT = 100_000_000;
+/** The most text written for all pictures (a browser's text can't hold much over 500 million letters, and the save would fail). */
+const PICTURE_TEXT = 400_000_000;
+/** The resolution a picture made smaller has at the size it is shown (dots to the inch), which prints well. */
+const SMALLER_DPI = 150;
+/** Said when large pictures shown again were written at a lower resolution. */
+export const RTF_SMALLER_NOTE = 'Some large pictures were saved at a lower resolution, as an RTF file holds a whole copy of a picture for each place it is shown: save as .docx to keep them as they are.';
+/** Said when a picture was left out for the file's size. */
+export const RTF_TOO_LARGE_NOTE = 'Some pictures were left out, as the RTF file would be too large: save as .docx to keep them.';
 
 /** Said when a cropped picture can't be cut down to the part shown (the whole picture isn't saved, so what was cropped away stays out of the file). */
 /**
@@ -3630,16 +3655,50 @@ class RtfWriter {
     return this.pictureBytes(png, 'png', w, h, px);
   }
 
-  private pictureBytes(bytes: Uint8Array, kind: 'png' | 'jpeg' | 'emf' | 'wmf', w: number, h: number, px?: { w: number; h: number }): string {
-    // two hex digits a byte, 64 bytes a line, joined once
-    const lines: string[] = [];
-    for (let i = 0; i < bytes.length; i += 64) {
-      const end = Math.min(bytes.length, i + 64);
-      let line = '';
-      for (let k = i; k < end; k++) line += HEX2[bytes[k]];
-      lines.push(line);
+  /** The large pictures written, by their print, with their text; how much text all pictures take, and those shown again; and the smaller copies made. */
+  private written = new Map<string, { bytes: Uint8Array; hex: string }>();
+  private pictureText = 0;
+  private againText = 0;
+  private smaller = new Map<string, { of: Uint8Array; small: Uint8Array | null }>();
+
+  /** A picture's bytes as text, or those of a smaller copy (`px`) when there is no room for it whole; null when there is none for either. */
+  private async pictureHex(bytes: Uint8Array, kind: 'png' | 'jpeg' | 'emf' | 'wmf', w: number, h: number): Promise<{ hex: string; px?: { w: number; h: number } } | null> {
+    const size = bytes.length * 2 + Math.ceil(bytes.length / 64), print = bytesHash(bytes), was = this.written.get(print);
+    const again = !!was && sameBytes(was.bytes, bytes);
+    const room = this.deps.room ?? { again: AGAIN_TEXT, all: PICTURE_TEXT };
+    const fits = this.pictureText + size <= room.all;
+    if (!fits || (again && this.againText + size > room.again)) {
+      const px = { w: Math.max(1, Math.round((w * SMALLER_DPI) / 72)), h: Math.max(1, Math.round((h * SMALLER_DPI) / 72)) }, key = `${print} ${px.w}x${px.h}`;
+      let made = this.smaller.get(key);
+      if (!made || !sameBytes(made.of, bytes)) this.smaller.set(key, (made = { of: bytes, small: await this.smallerCopy(bytes, kind, px) }));
+      const { small } = made;
+      if (small && small.length < bytes.length && this.pictureText + small.length * 2.1 <= room.all) {
+        this.deps.warn?.(RTF_SMALLER_NOTE);
+        this.pictureText += small.length * 2.1;
+        return { hex: hexLines(small), px };
+      }
+      if (!fits) { this.deps.warn?.(RTF_TOO_LARGE_NOTE); return null; }
     }
-    const hex = lines.join('\n') + (bytes.length % 64 === 0 && bytes.length ? '\n' : '');
+    this.pictureText += size;
+    if (again) { this.againText += size; return { hex: was.hex }; }
+    const hex = hexLines(bytes);
+    if (!was) this.written.set(print, { bytes, hex });
+    return { hex };
+  }
+
+  /** A PNG of a picture at `px` pixels, or null when it can't be made (a metafile, or no page to draw on). */
+  private async smallerCopy(bytes: Uint8Array, kind: 'png' | 'jpeg' | 'emf' | 'wmf', px: { w: number; h: number }): Promise<Uint8Array | null> {
+    if (!this.deps.svgToPng || (kind !== 'png' && kind !== 'jpeg') || px.w * px.h > 12e6 || Math.max(px.w, px.h) > 8000) return null;
+    try {
+      return await this.deps.svgToPng(`<svg xmlns="http://www.w3.org/2000/svg" width="${px.w}" height="${px.h}" viewBox="0 0 ${px.w} ${px.h}"><image width="${px.w}" height="${px.h}" preserveAspectRatio="none" href="${dataUrl(bytes, `image/${kind}`)}"/></svg>`, px.w, px.h);
+    } catch { return null; }
+  }
+
+  private async pictureBytes(bytes: Uint8Array, kind: 'png' | 'jpeg' | 'emf' | 'wmf', w: number, h: number, px?: { w: number; h: number }): Promise<string> {
+    const got = await this.pictureHex(bytes, kind, w, h);
+    if (!got) return '';
+    const { hex } = got;
+    if (got.px) { px = got.px; kind = 'png'; }
     // (a metafile's size is in hundredths of a millimeter; 8 is MM_ANISOTROPIC, stretched to the size given: RTF 1.9.1, Pictures)
     if (kind === 'emf' || kind === 'wmf') return `{\\pict\\${kind === 'emf' ? 'emfblip' : 'wmetafile8'}\\picw${Math.round((w * 2540) / 72)}\\pich${Math.round((h * 2540) / 72)}\\picwgoal${twip(w)}\\pichgoal${twip(h)}\n${hex}}`;
     const pw = px?.w ?? Math.round(w / 0.75), ph = px?.h ?? Math.round(h / 0.75);

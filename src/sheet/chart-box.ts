@@ -32,6 +32,8 @@ export interface ChartBox {
    */
   /** `part`: which part of which file it was read from, so charts sharing one part share one copy when saved (never told by content). */
   book?: { xlsx: string; key: string; part?: string };
+  /** Some of the numbers its file had were too many to keep: said each time it is opened, as the numbers saved here are only the ones kept. */
+  cut?: true;
 }
 
 /**
@@ -102,9 +104,11 @@ export class BoxCache<T extends object> {
   }
 }
 const KEPT_CELLS = 4_000_000;
+/** The same for the workbooks: a cell of one takes about half a kilobyte, and it is seldom asked for again once its series are made. */
+const BOOK_CELLS = 1_000_000;
 
 // (the boxes of a chart its file shows in several places share their cells, and so the workbook made of them)
-const books = new BoxCache<{ wb: Workbook; sheet: Sheet }>(makeBook, ({ sheet }) => sheet.values.size, KEPT_CELLS, (b) => b.cells, (b) => `${b.autoChem}|${boxSheetName(b)}`);
+const books = new BoxCache<{ wb: Workbook; sheet: Sheet }>(makeBook, ({ sheet }) => sheet.values.size, BOOK_CELLS, (b) => b.cells, (b) => `${b.autoChem}|${boxSheetName(b)}`);
 
 /** A chart its file shows in one or more `places` (office-chart.ts reads it once for them all), and the `pictures` drawn of it. */
 export interface SharedChart { places: number; pictures: string[] }
@@ -142,11 +146,14 @@ function makeBook(b: ChartBox): { wb: Workbook; sheet: Sheet } {
   return { wb, sheet };
 }
 
-/** The series made ready to draw. */
-export function boxData(b: ChartBox): SeriesData[] {
-  const { wb, sheet } = boxBook(b);
-  return chartData(wb, sheet, b.chart);
-}
+/** The most numbers and labels kept of the large charts' series, so that a page of them is not worked out again each time it is drawn, compared or saved. */
+const KEPT_VALUES = 20_000_000;
+/** The numbers and labels held by a chart's series: labels that several of them share count once. */
+export const valuesIn = (d: SeriesData[]): number => d.reduce((n, s) => n + s.ys.length, 0) + [...new Set(d.map((s) => s.cats))].reduce((n, c) => n + c.length, 0);
+const seriesMade = new BoxCache<SeriesData[]>((b) => { const { wb, sheet } = boxBook(b); return chartData(wb, sheet, b.chart); }, valuesIn, KEPT_VALUES, (b) => sharedLook(b) ?? b);
+
+/** The series made ready to draw (kept, and shared by all who ask: never changed in place). */
+export const boxData = (b: ChartBox): SeriesData[] => seriesMade.get(b);
 
 /**
  * The names of its series, without reading their data: as typed in its cells. No formula is worked out for one (a
@@ -265,7 +272,8 @@ export function sizedBox(b: ChartBox, w: number, h: number): ChartBox {
 
 /** A copy with a fresh chart id (a chart pasted or read from a file). */
 export function freshBox(b: ChartBox): ChartBox {
-  return { ...structuredClone(b), chart: { ...structuredClone(b.chart), id: newChartId() } };
+  // (its cells are shared: they are never changed in place, and can be a great many)
+  return { ...b, chart: { ...structuredClone(b.chart), id: newChartId() } };
 }
 
 /** The most values a box read from a file's caches keeps (as many as a chart part's caches hold: cachesOf). */
@@ -485,11 +493,36 @@ export function boxFromCaches(chart: Chart, caches: { ref: string; values: strin
 }
 
 /**
+ * Do the cells two boxes chart hold the same plain text and numbers (no formula), by the same references, so that their series
+ * need not be worked out to be compared? The other cells can differ: a file keeps beside a chart only what it charts.
+ */
+function sameAsTyped(a: ChartBox, b: ChartBox): boolean {
+  const refs = chartRefs(a.chart);
+  if (a.chart.kind !== b.chart.kind || boxSheetName(a) !== boxSheetName(b) || JSON.stringify(refs) !== JSON.stringify(chartRefs(b.chart))) return false;
+  if (!refs.every((f) => /^=?[^!]+!\$?[A-Z]+\$?\d+(:\$?[A-Z]+\$?\d+)?$/i.test(f))) return false;
+  const charted = refs.flatMap((f) => formulaRefs(f)).map(refRange);
+  // (few cells differ but aren't charted: with more, the series tell)
+  let others = 100;
+  for (let r = 0; r < Math.max(a.cells.length, b.cells.length); r++) {
+    const p = a.cells[r] ?? [], q = b.cells[r] ?? [];
+    for (let c = 0; c < Math.max(p.length, q.length); c++) {
+      const t = p[c] ?? '', u = q[c] ?? '';
+      if ((t === u || sameNumber(t, u)) && !t.startsWith('=')) continue;
+      if (!others-- || charted.some((x) => r >= x.r1 && r <= x.r2 && c >= x.c1 && c <= x.c2)) return false;
+    }
+  }
+  return true;
+}
+/** Two ways to type one plain number (3.50 and 3.5). */
+const sameNumber = (a: string, b: string): boolean => /^-?\d+(\.\d+)?$/.test(a) && /^-?\d+(\.\d+)?$/.test(b) && Number(a) === Number(b);
+
+/**
  * Do two boxes chart the same numbers (so our own copy can stand in for what Word or PowerPoint saved)? `olderBox`: `b` is
  * from a file whose box and whisker charts may have been saved without their outer category levels, so its having none
  * says nothing (the print kept with a chart says so then: it has the levels' reference where they were saved).
  */
 export function sameBoxData(a: ChartBox, b: ChartBox, olderBox = false): boolean {
+  if (sameAsTyped(a, b)) return true;
   const da = boxData(a), db = boxData(b);
   if (da.length !== db.length) return false;
   const same = (x: number[], y: number[]) => x.length === y.length && x.every((v, i) => (Number.isNaN(v) && Number.isNaN(y[i])) || Math.abs(v - y[i]) <= 1e-9 * Math.max(1, Math.abs(v)));
