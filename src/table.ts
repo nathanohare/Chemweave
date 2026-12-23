@@ -89,6 +89,8 @@ export class CellRoom {
   left = MAX_FILLED_CELLS;
   /** The tables taken so far (takes): the file holds each one's cells once. */
   private taken = new WeakSet<object>();
+  /** What each table asked about holds, looked through once however many places show it. */
+  private sizes = new WeakMap<object, { real: number; cells: number } | null>();
   constructor(readonly warnings: Set<string>) {}
 
   /**
@@ -97,22 +99,32 @@ export class CellRoom {
    * it was used before). It takes that room.
    */
   takes(t: TableData): boolean {
-    const { cols, rows } = t ?? {};
-    if (!Array.isArray(cols) || !Array.isArray(rows) || cols.length > OWN_MAX_COLS || rows.length > MAX_TABLE_CELLS || !rows.every(Array.isArray)) return false;
-    // (its lists for each column, row and cell can be longer than the table, from before some were deleted, but not than any table's)
-    const edges = Array.isArray(t.edges) ? t.edges : [];
-    if ((t.align?.length ?? 0) > OWN_MAX_COLS || (t.rowH?.length ?? 0) > MAX_TABLE_CELLS || edges.length > MAX_TABLE_CELLS || edges.reduce((n, r) => n + (r?.length ?? 0), 0) > MAX_TABLE_CELLS) return false;
-    let real = 0, cells = 0;
-    for (const row of rows) {
-      // (a damaged file's: a cell without text that can be read)
-      if (!row.every((c) => Array.isArray(c?.runs) && c.runs.every((r) => typeof r?.text === 'string'))) return false;
-      real += row.length; cells += Math.max(cols.length, row.length);
-    }
+    if (!t || typeof t !== 'object') return false;
+    let size = this.sizes.get(t);
+    if (size === undefined) this.sizes.set(t, size = this.sizeOf(t));
+    if (!size) return false;
+    const { real, cells } = size;
     const filled = Math.max(0, cells - (this.taken.has(t) ? 0 : FREE_CELLS * real));
     if (cells > MAX_TABLE_CELLS || filled > this.left) return false;
     this.left -= filled;
     this.taken.add(t);
     return true;
+  }
+
+  /** How many cells a table holds, and how many with every row filled out; null for one wider or larger than any table, or damaged. */
+  private sizeOf(t: TableData): { real: number; cells: number } | null {
+    const { cols, rows } = t;
+    if (!Array.isArray(cols) || !Array.isArray(rows) || cols.length > OWN_MAX_COLS || rows.length > MAX_TABLE_CELLS || !rows.every(Array.isArray)) return null;
+    // (its lists for each column, row and cell can be longer than the table, from before some were deleted, but not than any table's)
+    const edges = Array.isArray(t.edges) ? t.edges : [];
+    if ((t.align?.length ?? 0) > OWN_MAX_COLS || (t.rowH?.length ?? 0) > MAX_TABLE_CELLS || edges.length > MAX_TABLE_CELLS || edges.reduce((n, r) => n + (r?.length ?? 0), 0) > MAX_TABLE_CELLS) return null;
+    let real = 0, cells = 0;
+    for (const row of rows) {
+      // (a damaged file's: a cell without text that can be read)
+      if (!row.every((c) => Array.isArray(c?.runs) && c.runs.every((r) => typeof r?.text === 'string'))) return null;
+      real += row.length; cells += Math.max(cols.length, row.length);
+    }
+    return { real, cells };
   }
 }
 
