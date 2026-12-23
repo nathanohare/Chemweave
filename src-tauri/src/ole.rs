@@ -103,6 +103,38 @@ pub fn ole_object_folder_remove(dir: String) -> Result<(), String> {
     std::fs::remove_dir_all(dir).map_err(|e| e.to_string())
 }
 
+/// How long a copy of an embedded object's file that was left behind is kept once nothing has written to it.
+const OLD_OBJECT: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3600);
+
+/// Remove the copies of embedded objects' files that were left when the app was quit with one still open:
+/// they may be private. One written to in the last week stays, as its program may still have it open.
+pub fn tidy_objects() {
+    if !crate::test_copy::on() {
+        remove_old_objects(&std::env::temp_dir(), &objects_name(), std::time::SystemTime::now());
+    }
+}
+
+fn remove_old_objects(temp: &std::path::Path, name: &str, now: std::time::SystemTime) {
+    let real_folder = |p: &std::path::Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_dir());
+    let all = temp.join(name);
+    // (never through a link found under that name)
+    let places = [if real_folder(&all) { std::fs::read_dir(&all).ok() } else { None }, std::fs::read_dir(temp).ok()];
+    for entry in places.into_iter().flatten().flatten().flatten() {
+        let dir = entry.path();
+        if !is_object_folder(temp, name, &dir) || !real_folder(&dir) {
+            continue;
+        }
+        // (the newest of the folder and what is in it; one that can't be looked at stays)
+        let written = |p: &std::path::Path| std::fs::symlink_metadata(p).and_then(|m| m.modified());
+        let Ok(files) = std::fs::read_dir(&dir) else { continue };
+        let times: Result<Vec<_>, _> = files.map(|f| f.and_then(|f| written(&f.path()))).chain([written(&dir)]).collect();
+        let newest = times.ok().and_then(|t| t.into_iter().max());
+        if newest.is_some_and(|t| now.duration_since(t).is_ok_and(|age| age > OLD_OBJECT)) {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}
+
 /// Whether `dir` is a place object_folder_in puts an object in: a folder directly inside `name`, or,
 /// where something else had that name, one in `temp` itself named `name` and 32 random digits.
 fn is_object_folder(temp: &std::path::Path, name: &str, dir: &std::path::Path) -> bool {
@@ -219,6 +251,32 @@ mod private_dir_tests {
         let parent = std::path::Path::new(&d).parent().unwrap();
         assert_eq!(std::fs::metadata(parent).unwrap().permissions().mode() & 0o777, 0o700);
         let _ = std::fs::remove_dir(&d);
+    }
+
+    #[test]
+    fn copies_left_for_over_a_week_are_removed_and_nothing_else_is() {
+        let temp = std::env::temp_dir().join(format!("old objects {:x}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp);
+        let day = std::time::Duration::from_secs(24 * 3600);
+        for d in ["Objects/1a2b", "Objects/not one", &format!("Objects {}", "0f".repeat(16)), "Other/1a2b"] {
+            std::fs::create_dir_all(temp.join(d)).unwrap();
+            std::fs::write(temp.join(d).join("notes.txt"), "x").unwrap();
+        }
+        std::os::unix::fs::symlink(temp.join("Other/1a2b"), temp.join("Objects/3c4d")).unwrap();
+        let left = |p: &str| temp.join(p).join("notes.txt").exists();
+        let now = std::time::SystemTime::now();
+        super::remove_old_objects(&temp, "Objects", now + 6 * day);
+        assert!(left("Objects/1a2b"));
+        super::remove_old_objects(&temp, "Objects", now + 8 * day);
+        assert!(!temp.join("Objects/1a2b").exists());
+        assert!(!temp.join(format!("Objects {}", "0f".repeat(16))).exists());
+        assert!(left("Objects/not one") && left("Other/1a2b"));
+        // (a folder of that name that is a link is not looked in)
+        std::fs::create_dir_all(temp.join("Far/5e6f")).unwrap();
+        std::os::unix::fs::symlink(temp.join("Far"), temp.join("Linked")).unwrap();
+        super::remove_old_objects(&temp, "Linked", now + 8 * day);
+        assert!(temp.join("Far/5e6f").exists());
+        std::fs::remove_dir_all(&temp).unwrap();
     }
 
     #[test]

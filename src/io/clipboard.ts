@@ -335,8 +335,20 @@ let lastCopy: string | null = null;
  * something else may be copied.
  */
 let writeRefused = false;
+/** Whether text is selected where a copy or cut happens: in a text box, or on the page. */
+function textSelected(at: EventTarget | null): boolean {
+  if (at instanceof HTMLTextAreaElement || at instanceof HTMLInputElement) return at.selectionStart !== null && at.selectionStart !== at.selectionEnd;
+  return !!window.getSelection()?.toString();
+}
 if (typeof window !== 'undefined') {
-  for (const ev of ['copy', 'cut']) window.addEventListener(ev, () => { writeRefused = false; }, true);
+  // (text copied or cut with the keyboard, or by the browser's own menu, is a newer copy than a drawing still waiting for its picture)
+  for (const ev of ['copy', 'cut']) window.addEventListener(ev, (e) => {
+    writeRefused = false;
+    if (textSelected(e.target)) { copyTurn++; return; }
+    // (text the app itself shows as selected, in a caption or a document: known once its own listener has put it on the clipboard)
+    const turn = copyTurn;
+    setTimeout(() => { if (e.defaultPrevented && turn === copyTurn) copyTurn++; }, 0);
+  }, true);
   // (the window itself losing focus: a blur is also seen, in the capture phase, as the focus moves between
   // things inside the page, as a text box or atom label opens for Paste, which is no leaving of the window)
   window.addEventListener('blur', (e) => { if (e.target === e.currentTarget) writeRefused = false; }, true);
@@ -894,7 +906,8 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
     const { canvas } = pictureCanvas(part, p, WEB_COPY_DPI);
     rememberCopiedPicture(canvas);
     // (on white, as the desktop app's bitmap is: ChemDraw shows a PNG's see-through parts as black)
-    return canvasPng(canvas, '#ffffff');
+    // (a large picture takes a moment: something copied meanwhile is not covered by it)
+    return canvasPng(canvas, '#ffffff').then((b) => { stale(); return b; });
   };
   // (a picture still loading would go out as a gray box or be left out: the clipboard is asked now and waits
   // for it)
@@ -906,8 +919,8 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
     if (!p) throw new Error(NOTHING_TO_COPY);
     return paint(p);
   });
-  if (later) png.catch(() => { /* said below, when the clipboard gives up on it */ });
-  if (later) watchLaterWrites();
+  png.catch(() => { /* said below, when the clipboard gives up on it */ });
+  watchLaterWrites();
   try {
     const formats: Record<string, Blob | Promise<Blob>> = { 'image/png': png };
     if (table) {
