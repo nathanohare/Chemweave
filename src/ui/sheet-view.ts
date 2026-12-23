@@ -402,7 +402,8 @@ export class SheetView {
     this.scroller.addEventListener('keydown', (e) => this.onKey(e));
     this.input.addEventListener('keydown', (e) => this.onInputKey(e));
     this.input.addEventListener('input', () => { this.pointRef = null; this.fitInput(); this.host.typing(this.input.value); });
-    this.input.addEventListener('pointerdown', (e) => e.stopPropagation());
+    // (a click that moves the caret ends pointing: the next cell clicked goes in there)
+    this.input.addEventListener('pointerdown', (e) => { this.pointRef = null; e.stopPropagation(); });
     new ResizeObserver(() => this.render()).observe(this.scroller);
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const view = this;
