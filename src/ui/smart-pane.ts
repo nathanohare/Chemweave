@@ -37,6 +37,7 @@ import { popupMenu } from './popup-menu';
 import { infoIcon, setInfo } from './info-tip';
 import { askChoice } from './ask';
 import { dragPress } from './drag-press';
+import { unsavableNote } from '../richtext';
 
 export interface SmartPaneHooks {
   doc(): Doc;
@@ -1731,7 +1732,8 @@ export class SmartPane {
     });
     const gap = document.createElement('span');
     gap.className = 'sp-bar-gap';
-    const sym = (c: string, name: string) => btn(c, `Insert ${name}`, 'sp-fmt sp-sym', on((r) => r.insert(c)));
+    // (one a ChemDraw file can't hold says so, as Insert ▸ Symbol does)
+    const sym = (c: string, name: string) => btn(c, [`Insert ${name}`, unsavableNote(c)].filter(Boolean).join('. '), 'sp-fmt sp-sym', on((r) => r.insert(c)));
     const more = btn('Ω ▾', 'Symbol… (Greek letters, arrows, charges and more)', 'sp-fmt sp-more', () => { this.symbols = !this.symbols; this.showState(); });
     bar.append(bold, italic, under, sub, sup, chem, gap, sym('‡', '‡ (transition state)'), sym('′', 'prime'), sym('°', 'degree sign'), sym('•', 'dot (radical)'), more);
     const grid = document.createElement('div');

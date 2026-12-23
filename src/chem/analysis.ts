@@ -470,6 +470,19 @@ export function labeledHill(counts: Map<string, number>, charge = 0): string {
 }
 
 /**
+ * Which peaks of a pattern (each a % of the tallest, by nominal offset) to list: from the first of at least `min` %
+ * to the last such one, at most `most` of them with the tallest among them (a very large formula has more than that
+ * below it). Null with none.
+ */
+export function peakWindow(rel: readonly number[], min: number, most = 12): [number, number] | null {
+  let lo = -1, hi = -1, top = 0;
+  rel.forEach((v, k) => { if (v >= min) { if (lo < 0) lo = k; hi = k; } if (v > rel[top]) top = k; });
+  if (lo < 0) return null;
+  const first = top > lo + most - 1 ? Math.min(top - Math.floor(most / 2) + 1, hi - most + 1) : lo;
+  return [first, Math.min(hi, first + most - 1)];
+}
+
+/**
  * The isotope pattern of an ion with these element counts and charge z, as a mass spectrometer
  * shows it: isotopologues one mass unit apart are summed into one peak (M, M+1, M+2…), at their
  * mean m/z. Peaks below `min` % of the tallest are left out. Null when an element is not in the table.
