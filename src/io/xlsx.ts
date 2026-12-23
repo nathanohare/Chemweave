@@ -268,6 +268,19 @@ function readsOtherWorkbook(text: string): boolean {
   return /(^|[^A-Za-z0-9_.'"])'?\[[1-9]\d*\]/.test(text.replace(/"(?:[^"]|"")*"/g, '""'));
 }
 
+/** What is said of a link to another workbook that can't be read. */
+const DAMAGED_LINK = 'A link to another workbook was damaged in this file or missing from it. The link was kept, without the values Excel saved with it.';
+
+/** A link to another workbook with nothing but the workbook it is to, as its relationships say (ECMA-376 part 1, 18.14.7), or a name for one they don't. */
+function bareLink(pkg: PackageReader, path: string): Pick<KeptTree, 'parts' | 'rels'> {
+  let to: { type: string; target: string } | undefined;
+  try { to = [...pkg.rels(path).values()].find((r) => r.external); } catch { /* damaged too */ }
+  return {
+    parts: [{ path, xml: `${HEAD}<externalLink xmlns="${MAIN}"><externalBook xmlns:r="${RNS}" r:id="rId1"/></externalLink>`, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.externalLink+xml' }],
+    rels: [{ from: path, type: to?.type ?? `${RNS}/externalLinkPath`, target: to?.target ?? 'Missing workbook.xlsx', external: true, id: 'rId1' }],
+  };
+}
+
 /** The file an external link points at, by its name ("Inventory.xlsx"; '' when the link doesn't say). */
 function linkedFile(t: KeptTree): string {
   const target = t.rels.find((r) => r.from === t.path && r.external)?.target ?? '';
@@ -2548,6 +2561,8 @@ const MOST_LINKS = 250_000, MOST_BOOK_LINKS = 1_000_000;
 const MOST_UNLISTED = 2 * MAX_ROWS;
 
 /** What is said when text cells point to text the file doesn't have. */
+/** What is said when a sheet the workbook lists isn't in the file. */
+const SHEET_MISSING = 'Some sheets are missing from this file; they were left empty.';
 const TEXT_MISSING = 'The text of some cells is missing from this file; those cells were left empty.';
 
 /** `f`, worked out once for each thing asked. */
@@ -2787,12 +2802,21 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   book.kept = readKeptParts(pkg, { main: wbPath, damaged: (note) => { if (!warnings.includes(note)) warnings.push(note); }, ours: (r) => r.namespaceURI === MODEL_NS, theme: true, ...(keepConnections ? { trees: [KEPT_FEATURE_REL.connections] } : {}) });
   if (book.kept?.theme) book.kept.theme.look = JSON.stringify(workbookTheme);
   // links to other workbooks (formulas reading [1]Sheet1!A1), kept as they are to save back in the same order
-  const linkTree = once((path: string) => readTree(pkg, path));
-  for (const ref of kids(kid(root, 'externalReferences'), 'externalReference')) {
+  const linkTree = once((path: string) => {
+    let damaged = false;
+    try {
+      const tree = readTree(pkg, path, false, () => { damaged = true; });
+      if (tree && !damaged) return tree;
+    } catch { /* its relationships are damaged */ }
+    // (formulas name each link by its place in the list, so a damaged one is kept as a link to the same workbook without its saved values)
+    if (!warnings.includes(DAMAGED_LINK)) warnings.push(DAMAGED_LINK);
+    return bareLink(pkg, path);
+  });
+  for (const [n, ref] of kids(kid(root, 'externalReferences'), 'externalReference').entries()) {
     const r = rels.get(rAttr(ref, 'id') ?? '');
-    const tree = r && !r.external ? linkTree(r.target) : null;
-    if (r && tree && !treeFits(again, tree)) { repeatsCut = true; break; }
-    if (r && tree) book.externalLinks.push({ from: 'main', type: r.type, path: r.target, ...tree });
+    const path = r && !r.external ? r.target : `xl/externalLinks/lost${n + 1}.xml`, tree = linkTree(path);
+    if (!treeFits(again, tree)) { repeatsCut = true; break; }
+    book.externalLinks.push({ from: 'main', type: r?.type ?? `${RNS}/externalLink`, path, ...tree });
   }
   // another program's text is shown as it wrote it (Q1 stays Q1); ours as it was made here
   book.autoChem = !!model && model.autoChem !== false;
@@ -2890,7 +2914,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     const ids = () => take((si) => byId.get(Number(sheetEls[si].getAttribute('sheetId') ?? NaN)));
     const names = () => take((si) => byName.get(book.sheets[si].name));
     let app: Element | null = null;
-    try { app = pkg.xml('docProps/app.xml')?.documentElement ?? null; } catch { /* damaged: its note is readKeptParts' */ }
+    // (its note is readKeptParts', or is given here for one no relationship names)
+    try { app = pkg.xml('docProps/app.xml')?.documentElement ?? null; } catch { if (!warnings.includes(DAMAGED_KEPT)) warnings.push(DAMAGED_KEPT); }
     if (/^LibreOffice/i.test(kid(app, 'Application')?.textContent?.trim() ?? '')) { names(); ids(); } else { ids(); names(); }
     if (!byId.size && model.sheets.length === book.sheets.length) take((si) => model.sheets[si]);
   }
@@ -3015,6 +3040,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       const s = book.sheets[si];
       const path = rels.get(rAttr(el, 'id') ?? '')?.target;
       const doc = xmlAt(path, si);
+      if ((!path || !pkg.has(path)) && !warnings.includes(SHEET_MISSING)) warnings.push(SHEET_MISSING);
       const fileSheetId = Number(el.getAttribute('sheetId'));
       sheetDocs.push({ name: s.name, ws: doc?.documentElement ?? null, ...(Number.isInteger(fileSheetId) && el.hasAttribute('sheetId') ? { sheetId: fileSheetId } : {}) });
       if (!doc) return;

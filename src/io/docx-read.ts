@@ -184,6 +184,7 @@ const WARN = {
   damagedComments: 'The comments of this file (or their replies and Resolved marks) were damaged and were left out; the text was read.',
   damagedCommentTimes: 'The exact (UTC) times and lasting IDs of this file\'s comments were damaged and were left out; the comments, their replies and Resolved marks were read.',
   damagedHeaders: 'A header or footer of this file was damaged and was left out; the text was read.',
+  missingHeaders: 'A header or footer is missing from this file and was left out; the text was read.',
   damagedKept: DAMAGED_KEPT,
   damagedFonts: 'The font list of this file was damaged and was left out (the fonts it names are used as the system has them); the text was read.',
   notes: 'Footnotes and endnotes inside table cells were left out.',
@@ -247,6 +248,8 @@ const WARN = {
   turnedCells: 'Vertical text in table cells is shown across the cell here. It stays vertical in the Word file when saved.',
   turnedLost: 'Vertical text in the cells of some tables was turned to run across the cell.',
 };
+/** The notes of parts a document can't do without: said too when the file names one it doesn't have. */
+const NEEDED: readonly (keyof typeof WARN)[] = ['damagedStyles', 'damagedNumbering', 'damagedNotes', 'damagedComments'];
 
 type Pos = 'base' | 'sub' | 'sup';
 
@@ -946,6 +949,8 @@ class DocxReader {
    */
   private optionalXml(path: string | null | undefined, note: keyof typeof WARN): Document | null {
     if (!path) return null;
+    // (one whose text or looks the document needs, named but not in the file, is as lost as a damaged one)
+    if (NEEDED.includes(note) && !this.pkg.has(path)) this.warn(note);
     try { return this.pkg.xml(path); } catch { this.pkg.drop(path); this.warn(note); return null; }
   }
 
@@ -5531,6 +5536,7 @@ class DocxReader {
       const key = `${kind} ${type}`;
       if (refEl(kind, type)) {
         const path = this.relTarget(rAttr(refEl(kind, type), 'id'));
+        if (!path || !this.pkg.has(path)) this.warn('missingHeaders');
         if (path) this.hfFrom.set(key, { path, part: this.hfPart(path) });
         else this.hfFrom.delete(key);
       }
