@@ -71,51 +71,73 @@ function contentOf(v: unknown): string {
 }
 /** All a table says, and which of its cells are merged. */
 const saidIn = (t: Json): unknown => [rowsOf(t).map((r) => r.map(contentOf)), spans(t).filter(isJoined).map((s) => [s.r, s.c, s.rows, s.cols])];
-/** Whether a row there has what one of `from` had in other columns: where no heading says so, the columns were put in another order. */
+/** What a table's headings say, one for each column ('': nothing), by its first `count` rows. */
+const headingsOf = (t: Json, count: number): string[] => Array.from({ length: colCount(t) }, (_, c) => { const x = rowsOf(t).slice(0, count).map((r) => contentOf(r[c])); return x.some((v) => v) ? JSON.stringify(x) : ''; });
+/** Whether no heading says which column is which, and rows of `from` are in `to` with their cells in another order, and none as it was. */
 function isTurned(from: Json, to: Json): boolean {
-  const said = rowsOf(from).map((r) => r.map(contentOf)), had = new Set(said.map((r) => JSON.stringify(r))), mixed = new Set(said.map((r) => JSON.stringify([...r].sort())));
-  return colCount(from) === colCount(to) && rowsOf(to).some((r) => { const x = r.map(contentOf); return !had.has(JSON.stringify(x)) && mixed.has(JSON.stringify(x.sort())); });
+  if (colCount(from) !== colCount(to) || headingsOf(to, heads(to)).some((x) => x)) return false;
+  const said = rowsOf(from).map((r) => r.map(contentOf)).filter((r) => new Set(r).size > 1), had = new Set(said.map((r) => JSON.stringify(r))), mixed = new Set(said.map((r) => JSON.stringify([...r].sort())));
+  const now = rowsOf(to).map((r) => r.map(contentOf));
+  return !now.some((r) => had.has(JSON.stringify(r))) && now.some((r) => mixed.has(JSON.stringify([...r].sort())));
 }
-/** Which of the file's rows were changed there: all but those at the top and the bottom that are as they were (from which, to before which). */
-function middleOf(base: Json, theirs: Json): [number, number] {
-  const M = rowsOf(base), T = rowsOf(theirs), n = Math.min(M.length, T.length), text = (l: unknown[][], i: number): string => dumpPyJson(l[i].map((v) => (isJsonObject(v) ? v : partsOf(v))));
-  let a = 0, z = 0;
-  while (a < n && text(M, a) === text(T, a)) a++;
-  while (z < n - a && text(M, M.length - 1 - z) === text(T, T.length - 1 - z)) z++;
-  // (from one row that says all of it itself to another: a name written once goes with the rows under it, and no merged cell is cut)
-  let from = a, to = T.length - z;
-  const isUnder = (i: number): boolean => T[i].some((v) => isEmpty(v));
-  if (from < to) { while (from > 0 && isUnder(from)) from--; while (to < T.length && isUnder(to)) to++; }
-  return [from, to];
+/** Whether the columns are where they were, as far as headings and rows say. */
+const isInPlace = (from: Json, to: Json): boolean => colCount(from) === colCount(to) && isSame(headingsOf(from, heads(from)), headingsOf(to, heads(from))) && !isTurned(from, to);
+
+/**
+ * The file's rows that were not in the table before (all of a cell counts), with its headings, the
+ * rows that are under the same name, written once, and all of each merged cell; in words, what else
+ * was done to its rows.
+ */
+function changedRows(base: Json, theirs: Json, most: number): { rows: number[]; other: string[] } {
+  const T = rowsOf(theirs), n = Math.max(colCount(base), colCount(theirs)), all = (r: unknown[]): string => dumpPyJson(Array.from({ length: n }, (_, c) => (r[c] === null ? null : partsOf(r[c]))));
+  const left = new Map<string, number[]>(), take = new Set<number>(), was: number[] = [];
+  rowsOf(base).forEach((r, i) => { const k = all(r), l = left.get(k); if (l) l.push(i); else left.set(k, [i]); });
+  for (const l of left.values()) l.reverse();
+  T.forEach((r, i) => { const k = left.get(all(r))?.pop(); if (k === undefined) take.add(i); else was.push(k); });
+  const other = [...(was.length < rowsOf(base).length && take.size < rowsOf(base).length - was.length ? ['deleted rows'] : []), ...(was.some((k, i) => i > 0 && k < was[i - 1]) ? ['another order of the rows'] : [])];
+  if (!take.size) return { rows: [], other };
+  // (each with the name above it and the rows that are under the same one, where there is room for them)
+  const named = new Set(take);
+  for (const i of take) {
+    for (let k = i; k > 0 && isEmpty(T[k][0]) && named.size <= most;) named.add(--k);
+    for (let k = i + 1; k < T.length && isEmpty(T[k][0]) && named.size <= most; k++) named.add(k);
+  }
+  if (named.size <= most) for (const i of named) take.add(i);
+  for (let i = heads(theirs) - 1; i >= 0; i--) take.add(i);
+  // (from the top on, and again until none is cut)
+  const joined = spans(theirs).filter((x) => x.rows > 1);
+  for (let size = -1; size !== take.size;) {
+    size = take.size;
+    for (const x of joined) { const l = Array.from({ length: x.rows }, (_, k) => x.r + k); if (l.some((k) => take.has(k))) for (const k of l) take.add(k); }
+  }
+  return { rows: [...take].sort((a, b) => a - b), other };
 }
-/** The editor's table with the file's below it, whole, its headings too: nothing in either is another's. (There is one look of the columns for both.) Where that would be too large to be saved, only the file's rows that were changed there are below, with its headings. */
-function bothOf(base: Json, mine: Json, theirs: Json): Merged {
-  const t: Json = {};
+/** The editor's table with the file's below it, whole, its headings too: nothing in either is another's. (There is one look of the columns for both.) Where that would be more than `room` cells, only the file's rows that were changed there are below, with its headings. */
+function bothOf(base: Json, mine: Json, theirs: Json, room: number): Merged {
+  const t: Json = {}, replaced: string[] = [], below: Told['below'] = [];
   for (const k of GRID_KEYS) if (Object.hasOwn(mine, k)) t[k] = cloneJson(mine[k] as Json);
   copyFloats(mine, t);
   squareUp(t);
   tableIds(t);
-  const n = colCount(theirs);
-  for (let c = colCount(t); c < n; c++) insertColumn(t, c);
-  const below: Told['below'] = [];
+  const n = colCount(theirs), isPlaced = isInPlace(base, theirs);
   let more = cloneJson(theirs.rows as unknown as Json) as unknown as unknown[][];
-  if ((rowsOf(t).length + more.length) * colCount(t) > MAX_EDITED_CELLS) {
-    const [from, to] = middleOf(base, theirs), first = Math.min(heads(theirs), from);
-    // (rows were only taken out there)
-    if (from >= to) return { table: t, replaced: ['deleted rows'], isBoth: false };
-    // (its heading rows are there with the others: they say which column is which)
-    if (to - from + first < more.length && !more[first]?.includes(null)) { more = [...more.slice(0, first), ...more.slice(from, to)]; below.push('part'); }
+  if ((rowsOf(t).length + more.length) * Math.max(n, colCount(t)) > room) {
+    const { rows, other } = changedRows(base, theirs, Math.floor(room / Math.max(1, n, colCount(t))) - rowsOf(t).length - heads(theirs));
+    if (rows.length < more.length) { more = rows.map((i) => more[i]); replaced.push(...other); if (rows.length) below.push('part'); }
   }
-  if (!heads(theirs) && isTurned(base, theirs)) below.push('columns');
-  for (const r of more) while (r.length < colCount(t)) r.push({ text: '' });
-  const at = rowsOf(t).length;
-  insertRows(t, more.map(() => at));
-  more.forEach((r, i) => { rowsOf(t)[at + i] = r; });
-  const replaced: string[] = [];
-  if (n === colCount(mine) && n === colCount(base)) takeLooks(t, base, mine, theirs, replaced, ['columns', 'widths']);
-  else if (['columns', 'widths'].some((k) => !isSame(looksOf(theirs, k, n), looksOf(t, k, n)))) replaced.push('formatting');
+  if (more.length) {
+    for (let c = colCount(t); c < n; c++) insertColumn(t, c);
+    const own = heads(theirs) ? null : linesOf(base, mine);
+    if (isTurned(base, theirs) || (own && own.cols.some((c, i) => c !== i && i < colCount(base)))) below.push('columns');
+    for (const r of more) while (r.length < colCount(t)) r.push({ text: '' });
+    const at = rowsOf(t).length;
+    insertRows(t, more.map(() => at));
+    more.forEach((r, i) => { rowsOf(t)[at + i] = r; });
+  }
+  if (isPlaced && n === colCount(mine)) takeLooks(t, base, mine, theirs, replaced, ['columns', 'widths']);
+  else if (['columns', 'widths'].some((k) => !isSame(looksOf(theirs, k, n), looksOf(t, k, n)) && !isSame(looksOf(theirs, k, n), looksOf(base, k, n)))) replaced.push('formatting');
   if (heads(theirs) !== heads(base) && heads(theirs) !== heads(mine)) replaced.push(HEADS);
-  return { table: t, replaced, isBoth: true, ...(below.length ? { below } : {}) };
+  return { table: t, replaced, isBoth: more.length > 0, ...(below.length ? { below } : {}) };
 }
 
 const putKey = (t: Json, from: Json, k: string): void => { if (Object.hasOwn(from, k)) { t[k] = cloneJson(from[k] as Json); if (isFloat(from, k)) markFloat(t, k); } else delete t[k]; };
@@ -129,16 +151,17 @@ function takeLooks(t: Json, base: Json, mine: Json, theirs: Json, replaced: stri
     else if (!isSame(theirs[k], base[k]) && !isSame(theirs[k], mine[k])) replaced.push(k === 'header_rows' ? HEADS : 'formatting');
   }
 }
-/** The same where the file has other rows or columns than there were, and no IDs, into `t` (the file's): what was changed here goes with a column of the same heading, one only, before and now; and the number of header rows with the same first rows. What has no such place is left out (`kept`). */
+/** The same where the file has other rows or columns than there were, and no IDs, into `t` (the file's): what was changed here goes with its column, where they are as they were, or the one of the same heading, one only, before and now; and the number of header rows with the same first rows. What has no such place is left out (`kept`). */
 function takeLooksBy(t: Json, base: Json, mine: Json, theirs: Json, replaced: string[], kept: string[]): void {
   const n = colCount(base), m = colCount(theirs), hb = heads(base), hm = heads(mine), B = rowsOf(base), T = rowsOf(theirs);
-  const headings = (l: unknown[][], count: number): string[] => Array.from({ length: count }, (_, c) => { const x = l.slice(0, hb).map((r) => contentOf(r[c])); return x.some((v) => v) ? JSON.stringify(x) : ''; });
-  const was = headings(B, n), is = headings(T, m), once = (l: string[]): Map<string, number> => new Map(l.flatMap((x, c) => (x && l.indexOf(x) === l.lastIndexOf(x) ? [[x, c] as const] : []))), at = once(is), from = once(was);
+  const once = (l: string[]): Map<string, number> => { const x = new Map<string, number>(), twice = new Set<string>(); l.forEach((v, c) => { if (x.has(v)) twice.add(v); else x.set(v, c); }); for (const v of ['', ...twice]) x.delete(v); return x; };
+  const from = once(headingsOf(base, hb)), at = once(headingsOf(theirs, hb));
+  const now = new Map(isInPlace(base, theirs) ? Array.from({ length: n }, (_, c) => [c, c] as const) : [...from].flatMap(([x, c]) => { const j = at.get(x); return j === undefined ? [] : [[c, j] as const]; }));
   for (const [k, none] of [['columns', 'center'], ['widths', null]] as const) {
     const [b, my, h] = [looksOf(base, k, n), looksOf(mine, k, n), looksOf(theirs, k, m)].map((l) => l.map((x) => x ?? none));
     for (let c = 0; c < n; c++) if (!isSame(my[c], b[c])) {
-      const j = from.has(was[c]) ? at.get(was[c]) : undefined;
-      if (j === undefined) { if (T.length) kept.push('formatting'); continue; }
+      const j = now.get(c);
+      if (j === undefined || (Object.hasOwn(theirs, k) && !Array.isArray(theirs[k]))) { kept.push('formatting'); continue; }
       if (isSame(my[c], h[j])) continue;
       if (!isSame(h[j], b[c])) replaced.push('formatting');
       if (!Array.isArray(t[k])) t[k] = [];
@@ -150,8 +173,8 @@ function takeLooksBy(t: Json, base: Json, mine: Json, theirs: Json, replaced: st
   }
   if (isSame(mine.header_rows, base.header_rows)) return;
   // (the rows that are headings now or were are the ones there, in the columns that are still there)
-  const pairs = [...from].flatMap(([x, c]) => { const j = at.get(x); return j === undefined ? [] : [[c, j] as const]; }), most = Math.max(hb, hm);
-  if (!pairs.length || T.length < most || !B.slice(0, most).every((r, i) => pairs.every(([c, j]) => contentOf(r[c]) === contentOf(T[i][j])))) { if (heads(theirs) !== hm) kept.push(HEADS); return; }
+  const most = Math.max(hb, hm);
+  if (!now.size || T.length < most || !B.slice(0, most).every((r, i) => [...now].every(([c, j]) => contentOf(r[c]) === contentOf(T[i][j])))) { if (heads(theirs) !== hm) kept.push('number of header rows'); return; }
   if (!isSame(theirs.header_rows, base.header_rows) && !isSame(theirs.header_rows, mine.header_rows)) replaced.push(HEADS);
   putKey(t, mine, 'header_rows');
 }
@@ -161,9 +184,9 @@ function takeLooksBy(t: Json, base: Json, mine: Json, theirs: Json, replaced: st
  * Where both changed one thing `mine` stays, and `replaced` says what `theirs` has there, in words
  * for a message. A file whose table says nothing at all (damaged, or emptied by mistake) takes
  * nothing out: `mine` stays as it is. One without IDs, whose cells say another thing than they did
- * when `mine`'s do too, goes below `mine`, whole (`isBoth`).
+ * when `mine`'s do too, goes below `mine`, whole (`isBoth`), where the two are at most `room` cells.
  */
-export function mergeTables(base: Json, mine: Json, theirs: Json): Merged {
+export function mergeTables(base: Json, mine: Json, theirs: Json, room = MAX_EDITED_CELLS): Merged {
   const t: Json = {};
   for (const k of GRID_KEYS) if (Object.hasOwn(mine, k)) t[k] = cloneJson(mine[k] as Json);
   copyFloats(mine, t);
@@ -185,7 +208,7 @@ export function mergeTables(base: Json, mine: Json, theirs: Json): Merged {
       return { table: t, replaced, isBoth: false };
     }
     const cells = (x: Json): unknown => [saidIn(x), rowsOf(x).map((r) => r.map(partsOf))];
-    if (!isSame(cells(mine), cells(base))) return bothOf(base, mine, theirs);
+    if (!isSame(cells(mine), cells(base))) return bothOf(base, mine, theirs, room);
     // (no cell was touched here, only how its columns look or how many rows are headings)
     const kept: string[] = [];
     for (const k of GRID_KEYS) putKey(t, theirs, k);
@@ -386,13 +409,13 @@ export function mergeTables(base: Json, mine: Json, theirs: Json): Merged {
  * when both changed it, and each other thing (its label, footnotes, look) is the file's unless it
  * was changed in `mine` (`replaced` says so when both changed it). The caption is left as `mine` has it.
  */
-export function mergeWhole(base: Json, mine: Json, theirs: Json): Merged {
+export function mergeWhole(base: Json, mine: Json, theirs: Json, room = MAX_EDITED_CELLS): Merged {
   const changed = (a: Json, b: Json, k: string): boolean => JSON.stringify(a[k]) !== JSON.stringify(b[k]);
   const inGrid = (a: Json, b: Json): boolean => GRID_KEYS.some((k) => k !== IDS_KEY && changed(a, b, k));
   const table = cloneJson(mine), take = (from: Json, k: string): void => putKey(table, from, k);
   let told: Told = { replaced: [], isBoth: false };
   if (inGrid(mine, base) && inGrid(theirs, base) && inGrid(theirs, mine)) {
-    const got = mergeTables(base, mine, theirs);
+    const got = mergeTables(base, mine, theirs, room);
     told = got;
     for (const k of GRID_KEYS) take(got.table, k);
   } else if (!inGrid(mine, base)) {

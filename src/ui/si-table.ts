@@ -551,6 +551,7 @@ export class SiTableEditor {
         const was = this.base;
         // (what this editor didn't change is taken from the file: a change made in the Live Preview meanwhile stays)
         const saved = await this.host.project.saveTableEdits(this.host.section, this.id, this.t!, caption, this.base ?? undefined, {
+          room: MAX_EDITED_CELLS - this.beside(),
           before: () => { for (const b of this.boxes) b.commit(); ids = idsNow(this.t!); typing = this.typingNow(); },
           // (from here on the table is an edit of what the file has now, also when it can't be written)
           changed: (told, file) => { this.base = cloneJson(file); this.merged(ids, told, typing); this.showNotes(was); },
@@ -588,7 +589,7 @@ export class SiTableEditor {
       ...(isBoth ? [`Another program saved it, so its rows can’t be matched to yours: the file’s ${below?.includes('part') ? 'changed rows were' : 'table was'} added below yours. Delete the rows you don’t need.`] : []),
       ...(below?.includes('columns') ? ['Its columns are in another order than yours.'] : []),
       ...(replaced.length ? [`What you entered was kept in place of ${list(replaced)}.`] : []),
-      ...(kept?.length ? [`The file’s version was kept, because its rows or columns are different now: ${list(kept)}.`] : []),
+      ...(kept?.length ? [`Your change to the ${list(kept)} was left out, because the file’s rows or columns are different now.`] : []),
     ];
     if (say.length) this.host.flash(`This table was also changed in the project’s folder. ${say.join(' ')}`);
   }
@@ -705,7 +706,7 @@ export class SiTableEditor {
       this.t = cloneJson(seen.t);
       f();
       squareUp(this.t);
-      const got = mergeWhole(seen.t, this.t, now);
+      const got = mergeWhole(seen.t, this.t, now, MAX_EDITED_CELLS - this.beside());
       if (tableSize(got.table) + this.beside() > MAX_EDITED_CELLS) throw new Error(PAGE_FULL);
       this.t = got.table;
       this.tell(got);
