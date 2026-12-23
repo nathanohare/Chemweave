@@ -9,7 +9,7 @@
 import type { Json } from '../si/project';
 import { cloneJson } from '../si/pyjson';
 import { blockAround, cellAt, colCount, deleteColumn, deleteRow, footnotesOf, insertColumn, insertRow, merge, ownerOf, pasteCells, pastedCells, rowsOf, setPicture, spans, split, squareUp, tableFileName, tableIds, type Align, type Span } from '../si/tables';
-import { mergeWhole } from '../si/table-merge';
+import { mergeWhole, type Told } from '../si/table-merge';
 import { SiRichBox, selectIn, selectionIn, type BoxSelection } from './si-rich';
 import { SiPictures, type SiPictureHost } from './si-picture';
 import { addInfo } from './info-tip';
@@ -553,7 +553,7 @@ export class SiTableEditor {
         const saved = await this.host.project.saveTableEdits(this.host.section, this.id, this.t!, caption, this.base ?? undefined, {
           before: () => { for (const b of this.boxes) b.commit(); ids = idsNow(this.t!); typing = this.typingNow(); },
           // (from here on the table is an edit of what the file has now, also when it can't be written)
-          changed: (replaced, file) => { this.base = cloneJson(file); this.merged(ids, replaced, typing); this.showNotes(was); },
+          changed: (told, file) => { this.base = cloneJson(file); this.merged(ids, told, typing); this.showNotes(was); },
         });
         // (as this table is when it is shown again: a file with short rows, or more columns than here, is no edit of this editor's)
         squareUp(saved);
@@ -582,18 +582,19 @@ export class SiTableEditor {
   private merges = 0;
 
   /** What the person is told where both changed one thing. */
-  private tellReplaced(replaced: string[]): void {
-    const said = [...new Set(replaced)], shown = said.slice(0, 5);
-    if (said.length) this.host.flash(`This table was also changed in the project’s folder. What you entered was kept in place of ${shown.join(', ')}${said.length > shown.length ? ` and ${said.length - shown.length} more` : ''}.`);
+  private tell({ replaced, twice }: Told): void {
+    const list = (l: string[]): string => { const said = [...new Set(l)], shown = said.slice(0, 5); return `${shown.join(', ')}${said.length > shown.length ? ` and ${said.length - shown.length} more` : ''}`; };
+    const say = [...(replaced.length ? [`What you entered was kept in place of ${list(replaced)}.`] : []), ...(twice.length ? [`Changed in both, so kept as you have it and as it is there: ${list(twice)}. Delete the one you don’t need.`] : [])];
+    if (say.length) this.host.flash(`This table was also changed in the project’s folder. ${say.join(' ')}`);
   }
 
   /** The table got something from its file (`ids`: what its own rows and columns were called): shown again, with the cells that were selected still so, and what is selected in the text (`typing`). */
-  private merged(ids: TableIds | null, replaced: string[], typing: Typing | null): void {
+  private merged(ids: TableIds | null, told: Told, typing: Typing | null): void {
     this.merges++;
     this.cache = null;
     // (a line being painted is of the table as it was)
     this.drag = null;
-    this.tellReplaced(replaced);
+    this.tell(told);
     if (this.gone) return;
     this.repaint(ids, typing);
   }
@@ -702,7 +703,7 @@ export class SiTableEditor {
       const got = mergeWhole(seen.t, this.t, now);
       if (tableSize(got.table) + this.beside() > MAX_EDITED_CELLS) throw new Error(PAGE_FULL);
       this.t = got.table;
-      this.tellReplaced(got.replaced);
+      this.tell(got);
       this.merges++;
       this.repaint(ids, null);
     } catch (e) { this.t = now; throw e; }

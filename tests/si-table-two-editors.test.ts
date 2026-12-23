@@ -8,6 +8,7 @@ import { SiProject, type Json } from '../src/si/project';
 import { deleteRow, insertColumn, insertRow, MAX_EDITED_CELLS, squareUp, tableIds } from '../src/si/tables';
 import { selectIn, selectionIn, SiRichBox } from '../src/ui/si-rich';
 import { SiTableEditor, type SiTableHost } from '../src/ui/si-table';
+import type { Told } from '../src/si/table-merge';
 import { fixture } from './si-merge-fixture';
 
 // (jsdom gives focus by the attribute, and doesn't write it when the property is set, as browsers do)
@@ -40,13 +41,13 @@ describe('a table saved from its editor after its file was changed', () => {
       const o = await open(), mine = await o.read(), base = copy(mine);
       await o.other(how, (t) => { if (how === 'in Chemweave') { insertRow(t, 2); insertRow(t, 5); t.rows[2] = row('Furan', '55'); t.rows[5] = row('Thiophene', '60'); } else { t.rows.splice(2, 0, row('Furan', '55')); t.rows.push(row('Thiophene', '60')); } });
       mine.rows[3][1].text = '93';
-      const said: string[][] = [];
-      await o.p.saveTableEdits(o.s, ID, mine, undefined, base, { changed: (r) => said.push(r) });
+      const said: Told[] = [];
+      await o.p.saveTableEdits(o.s, ID, mine, undefined, base, { changed: ({ replaced, twice }) => said.push({ replaced, twice }) });
       const want = [START[0], START[1], ['Furan', '55'], START[2], ['Anisole', '93'], ['Thiophene', '60']];
       expect(textsOf(o.raw())).toEqual(want);
       // (the editor's own table has them too, for its next save)
       expect(textsOf(mine)).toEqual(want);
-      expect(said).toEqual([[]]);
+      expect(said).toEqual([{ replaced: [], twice: [] }]);
       const ids = o.raw().chemweave_ids;
       expect([ids.rows.length, new Set(ids.rows).size, ids.cols.length]).toEqual([6, 6, 2]);
       expect((await o.p.readTable(o.s, ID))!.chemweave_ids).toEqual(ids);
@@ -56,20 +57,23 @@ describe('a table saved from its editor after its file was changed', () => {
       const o = await open(), mine = await o.read(), base = copy(mine);
       await o.other(how, (t) => { if (how === 'in Chemweave') { deleteRow(t, 1); insertColumn(t, 2); } else { t.rows.splice(1, 1); t.columns.push('left'); for (const r of t.rows) r.push({ text: '' }); } t.rows[0][2].text = 'Note'; t.rows[1][2].text = 'dry'; });
       deleteRow(mine, 3); mine.rows[2][1].text = '75';
+      const isOther = how !== 'in Chemweave';
       await o.p.saveTableEdits(o.s, ID, mine, undefined, base);
-      expect(textsOf(o.raw())).toEqual([['Substrate', 'Yield', 'Note'], ['Benzene', '75', 'dry']]);
+      // (without IDs it is not certain that the row noted there is the one whose value was changed here)
+      expect(textsOf(o.raw())).toEqual([['Substrate', 'Yield', 'Note'], ...(isOther ? [['Benzene', '74', 'dry'], ['Benzene', '75', '']] : [['Benzene', '75', 'dry']])]);
       expect(o.raw().chemweave_ids.cols).toHaveLength(3);
       expect(o.raw().columns).toHaveLength(3);
     });
 
-    it(`keeps what was typed here where both changed one cell, and says what was there (${how})`, async () => {
+    it(`keeps what was typed here where both changed one cell, and says so (${how})`, async () => {
       const o = await open(), mine = await o.read(), base = copy(mine);
       await o.other(how, (t) => { t.rows[1][1].text = '85'; t.rows[2][1].text = '70'; });
       mine.rows[1][1].text = '88';
-      const said: string[][] = [];
-      await o.p.saveTableEdits(o.s, ID, mine, undefined, base, { changed: (r) => said.push(r) });
-      expect(textsOf(o.raw())).toEqual([START[0], ['Toluene', '88'], ['Benzene', '70'], START[3]]);
-      expect(said).toEqual([['“85”']]);
+      const said: Told[] = [];
+      await o.p.saveTableEdits(o.s, ID, mine, undefined, base, { changed: ({ replaced, twice }) => said.push({ replaced, twice }) });
+      const isOther = how !== 'in Chemweave';
+      expect(textsOf(o.raw())).toEqual([START[0], ...(isOther ? [['Toluene', '85']] : []), ['Toluene', '88'], ['Benzene', '70'], START[3]]);
+      expect(said).toEqual([isOther ? { replaced: [], twice: ['“Toluene”'] } : { replaced: ['“85”'], twice: [] }]);
     });
   }
 
@@ -122,12 +126,12 @@ describe('the editor itself', () => {
     const { e, other, typeIn, sel, box, flashes, raw } = await shown();
     await other('by another program', (t) => { addFuran(t); t.rows[2][1].text = '85'; });
     await typeIn(1, 1, '88');
-    expect(e.el.querySelectorAll('tr')).toHaveLength(5);
-    expect(sel()).toMatchObject({ r: 2, c: 1 });
-    expect(box(2, 1).textContent).toBe('88');
-    expect(flashes).toEqual(['This table was also changed in the project’s folder. What you entered was kept in place of “85”.']);
-    await typeIn(3, 1, '79');
-    expect(textsOf(raw())).toEqual([START[0], ['Furan', '55'], ['Toluene', '88'], ['Benzene', '79'], START[3]]);
+    expect(e.el.querySelectorAll('tr')).toHaveLength(6);
+    expect(sel()).toMatchObject({ r: 3, c: 1 });
+    expect(box(3, 1).textContent).toBe('88');
+    expect(flashes).toEqual(['This table was also changed in the project’s folder. Changed in both, so kept as you have it and as it is there: “Toluene”. Delete the one you don’t need.']);
+    await typeIn(4, 1, '79');
+    expect(textsOf(raw())).toEqual([START[0], ['Furan', '55'], ['Toluene', '85'], ['Toluene', '88'], ['Benzene', '79'], START[3]]);
     expect(flashes).toHaveLength(1);
   });
 

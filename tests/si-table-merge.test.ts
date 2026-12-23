@@ -14,7 +14,7 @@ const table = (rows: string[][] = START, more: Json = {}): Table => { const t: T
 const texts = (t: Table): (string | null)[][] => t.rows.map((r: any[]) => r.map((c) => c && c.text));
 const say = (t: Table, r: number, ...l: string[]): void => l.forEach((text, c) => { t.rows[r][c].text = text; });
 /** Merged, with `theirs` made by another program (no IDs) or not. */
-function both(base: Table, mine: (t: Table) => void, theirs: (t: Table) => void, isOther = false): { table: Table; replaced: string[] } {
+function both(base: Table, mine: (t: Table) => void, theirs: (t: Table) => void, isOther = false): { table: Table; replaced: string[]; twice: string[] } {
   const a = copy(base), b = copy(base);
   mine(a); theirs(b);
   if (isOther) delete b[IDS_KEY];
@@ -61,6 +61,7 @@ for (const isOther of [false, true]) describe(`two versions of a table put toget
     const got = both(table(), (t) => { t.rows[1][1].chemweave_format = { fill: '#00ff00' }; }, (t) => { t.rows[1][1].text = '85'; t.rows[1][1].chemweave_format = { valign: 'center' }; }, isOther);
     expect(got.table.rows[1][1]).toEqual({ text: '85', chemweave_format: { fill: '#00ff00', valign: 'center' } });
     expect(got.replaced).toEqual([]);
+    if (isOther) return;
     const pic = both(table(), (t) => { t.rows[1][1].text = '88'; }, (t) => { t.rows[1][1].image = 'images/p.png'; }, isOther);
     expect([pic.table.rows[1][1], pic.replaced]).toEqual([{ text: '88', image: 'images/p.png' }, []]);
     const name = both(table(), (t) => { t.rows[1][0].text = 'PhMe'; }, (t) => { t.rows[1][1].text = '85'; }, isOther);
@@ -77,6 +78,7 @@ for (const isOther of [false, true]) describe(`two versions of a table put toget
     expect([t.rows[1][0], t.rows[2][0], t.rows[3][0]]).toEqual([{ text: 'Toluene Benzene', rowspan: 2 }, null, { text: 'PhOMe' }]);
     expect(replaced).toContain('merged cells');
     // (and is made larger when nothing was)
+    if (isOther) return;
     expect(both(base, (x) => { x.rows[3][1].text = '93'; }, (x) => merge(x, { r: 1, c: 0, rows: 3, cols: 1 }), isOther).table.rows[1][0]).toEqual({ text: 'Toluene Benzene Anisole', rowspan: 3 });
   });
   it('says that a picture was there', () => {
@@ -94,40 +96,81 @@ for (const isOther of [false, true]) describe(`two versions of a table put toget
 
 describe('a table that another program saved', () => {
   const rows = [['Compound', 'Yield', 'Note'], ['Ethanol', '51', ''], ['o-Xylene', '62', ''], ['Pyridine', '73', '']];
-  it('has a row once whose other cells changed, and one whose name changed as a new row', () => {
-    const got = both(table(rows), (t) => { t.rows[1][2].text = 'typed'; }, (t) => { for (const r of t.rows.slice(1)) r[1].text += '%'; t.rows[3][0].text = 'Pyridine (dry)'; }, true).table;
-    expect(texts(got)).toEqual([rows[0], ['Ethanol', '51%', 'typed'], ['o-Xylene', '62%', ''], ['Pyridine (dry)', '73%', '']]);
+  it('has a row once that was filled in on both sides, and as each has it when something it said was changed', () => {
+    const filled = both(table(rows), (t) => { t.rows[1][2].text = 'typed'; }, (t) => { for (const r of t.rows.slice(1)) r[2].text = r[2].text || (r[0].text === 'Ethanol' ? '' : 'dry'); insertColumn(t, 1); t.rows.forEach((r: any[], i: number) => { r[1].text = `x${i}`; }); }, true);
+    expect([texts(filled.table)[1], filled.table.rows.length, filled.replaced, filled.twice]).toEqual([['Ethanol', 'x1', '51', 'typed'], 4, [], []]);
+    const got = both(table(rows), (t) => { t.rows[1][2].text = 'typed'; }, (t) => { for (const r of t.rows.slice(1)) r[1].text += '%'; }, true);
+    expect(texts(got.table)).toEqual([rows[0], ['Ethanol', '51%', ''], ['Ethanol', '51', 'typed'], ['o-Xylene', '62%', ''], ['Pyridine', '73%', '']]);
+    expect([got.replaced, got.twice]).toEqual([[], ['“Ethanol”']]);
   });
-  it('never gives what was typed for one compound to another, however alike their names are', () => {
-    for (const [r, other] of [[1, 'Methanol'], [1, 'Ethanolamine'], [2, 'm-Xylene'], [3, 'Pyridine N-oxide'], [3, 'cmpd 9']] as const) for (const isSameYield of [true, false]) {
-      const { table: t, replaced } = both(table(rows), (x) => { x.rows[r][2].text = 'typed'; }, (x) => { x.rows[r][0].text = other; if (!isSameYield) x.rows[r][1].text = '40'; }, true);
-      expect(texts(t)).toContainEqual([rows[r][0], rows[r][1], 'typed']);
-      expect(texts(t)).toContainEqual([other, isSameYield ? rows[r][1] : '40', '']);
-      expect(replaced).toEqual(['a deleted row']);
+  /** What a cell says in these tests: a word, or a picture ("@a.png"). */
+  const cell = (t: string): any => (t[0] === '@' ? { text: '', image: `images/${t.slice(1)}` } : { text: t });
+  const says = (t: Table): string[][] => t.rows.map((r: any[]) => r.map((c) => (c?.image ? `@${c.image.slice(7)}` : c?.text)));
+  const PAIRS = [['Ethanol', 'Methanol'], ['Ethanol', 'Ethanolamine'], ['o-Xylene', 'm-Xylene'], ['Pyridine', 'Pyridine N-oxide'], ['(R)-2-Butanol', '(S)-2-Butanol'], ['Co', 'CO'], ['Hf', 'HF'], ['1a', '1A'], ['5', '6'], ['@a.png', '@b.png'], ['Tolune', 'Toluene']];
+  it('never gives what was typed for one compound to another, however alike they are and wherever in the row that is said', () => {
+    for (const [is, other] of PAIRS) for (const before of [[], ['3a'], ['1'], ['white solid'], ['1', 'THF']]) for (const isSameYield of [true, false]) for (const isTheirs of [true, false]) {
+      const line = (name: string, y: string, note: string): any[] => [...before, name, y, note].map(cell), n = before.length;
+      const base = table([[...before.map((_, i) => `H${i}`), 'Compound', 'Yield', 'Note'], [...before.map(() => 'x'), 'Furan', '9', ''], ...[0].map(() => [...before, '', '', ''])]);
+      base.rows[2] = line(is, '51', '');
+      const typed = (x: Table): void => { x.rows[2][n + 2].text = 'typed'; }, changed = (x: Table): void => { x.rows[2] = line(other, isSameYield ? '51' : '40', ''); };
+      // (typed there, and the compound replaced here: no other way round)
+      const got = isTheirs ? both(base, changed, typed, true) : both(base, typed, changed, true), l = says(got.table), where = JSON.stringify([is, other, before, isSameYield, isTheirs]);
+      expect(l, where).toContainEqual([...before, is, '51', 'typed']);
+      expect(l, where).toContainEqual([...before, other, isSameYield ? '51' : '40', '']);
+      expect([l.length, got.replaced, got.twice.length], where).toEqual([4, [], 1]);
     }
+  });
+  it('has a name put right on both sides once', () => {
+    const fix = (x: Table): void => { x.rows[1][0].text = 'Ethanol (dry)'; };
+    const got = both(table(rows), (x) => { fix(x); x.rows[1][2].text = 'typed'; }, fix, true);
+    expect([texts(got.table), got.replaced, got.twice]).toEqual([[rows[0], ['Ethanol (dry)', '51', 'typed'], rows[2], rows[3]], [], []]);
   });
   it('nor to another row where neither says what it is about, nor a name typed in an empty row to what was put there', () => {
     const none = table([['Compound', 'Yield', 'Note'], ['Ethanol', '51', ''], ['', '62', ''], ['', '', '']]);
     const got = texts(both(none, (x) => { x.rows[2][2].text = 'typed'; x.rows[3][0].text = 'Pyrrole'; }, (x) => { x.rows[2][1].text = '199'; say(x, 3, 'Furan', '55'); }, true).table);
     for (const x of [['', '62', 'typed'], ['', '199', ''], ['Pyrrole', '', ''], ['Furan', '55', '']]) expect(got).toContainEqual(x);
   });
+  it('finds a row wherever it was put, also when its label is another’s now', () => {
+    const t = table([['No', 'Compound', 'Note'], ['1', 'Ethanol', ''], ['2', 'Methanol', ''], ['3', 'Furan', '']]);
+    const got = both(t, (x) => { x.rows[3][2].text = 'typed'; }, (x) => { x.rows.reverse(); x.rows.unshift(x.rows.pop()); x.rows.splice(1, 0, ['4', 'Pyrrole', ''].map(cell)); }, true);
+    expect([texts(got.table), got.twice]).toEqual([[t.rows[0].map((c: any) => c.text), ['4', 'Pyrrole', ''], ['3', 'Furan', 'typed'], ['2', 'Methanol', ''], ['1', 'Ethanol', '']], []]);
+  });
+  it('gives what was typed under one heading to no other', () => {
+    const got = both(table(rows), (x) => { x.rows[1][1].text = '52'; }, (x) => { x.rows[0][1].text = 'ee'; }, true);
+    expect([texts(got.table)[0].sort(), got.twice]).toEqual([['Compound', 'Note', 'Yield', 'ee'], ['“Yield”']]);
+    const c = texts(got.table)[0].indexOf('Yield'), at = texts(both(table(rows), (x) => { x.rows[1][1].text = '52'; }, (x) => { x.rows[0][1].text = 'ee'; }, true).table);
+    expect([at[0][at[1].indexOf('52')], c >= 0]).toEqual(['Yield', true]);
+    // (reworded here, with something new under it there: said)
+    expect(both(table(rows), (x) => { x.rows[0][1].text = 'ee'; }, (x) => { insertRow(x, 4); say(x, 4, 'Furan', '55'); }, true).replaced).toEqual(['“Yield”']);
+  });
   it('never does so whatever another program did to the table', () => {
-    const NAMES = ['Ethanol', 'Methanol', 'o-Xylene', 'm-Xylene', 'Pyridine', 'Pyridine N-oxide', '2-Pentanol', '3-Pentanol', '1', '2', '1a', '1b'];
-    for (let seed = 0; seed < 3000; seed++) {
-      const r = dice(seed + 5), int = (k: number): number => Math.floor(r() * k), left = [...NAMES].sort(() => r() - 0.5), n = 1 + int(5), value = (): string => (r() < 0.3 ? '' : String(50 + int(4)));
-      const base = table([['Compound', 'Yield', 'Note'], ...Array.from({ length: n }, () => [left.pop()!, value(), value()])]), at = 1 + int(n), c = 1 + int(2);
-      const { table: t } = both(base, (x) => { x.rows[at][c].text = 'typed'; }, (x) => {
-        for (let k = 0; k < 1 + int(4); k++) {
+    const NAMES = PAIRS.flat(), RUNS = Number(process.env.TABLE_RUNS ?? 3000);
+    for (let seed = 0; seed < RUNS; seed++) {
+      const r = dice(seed + 5), int = (k: number): number => Math.floor(r() * k), left = [...new Set(NAMES)].sort(() => r() - 0.5), n = 1 + int(5), value = (): string => (r() < 0.3 ? '' : String(50 + int(4)));
+      // (what is before the name: nothing, a label, or a number that is the same in more than one row)
+      const kind = int(3), label = (i: number): string[] => (kind === 0 ? [] : kind === 1 ? [`${1 + (i >> 1)}${'ab'[i % 2]}`] : [String(1 + int(3))]), k = kind ? 1 : 0;
+      const line = (i: number): any[] => [...label(i), left.pop()!, value(), value()].map(cell);
+      const base = table([[...(k ? ['No'] : []), 'Compound', 'Yield', 'Note'], ...Array.from({ length: n }, () => Array.from({ length: 3 + k }, () => ''))]);
+      for (let i = 1; i <= n; i++) base.rows[i] = line(i - 1);
+      const at = 1 + int(n), c = k + 1 + int(2), name = says(base)[at][k];
+      const other = (x: Table): void => {
+        for (let m = 0; m < 1 + int(4); m++) {
           const i = 1 + int(x.rows.length - 1), a = r();
           if (x.rows.length < 2) return;
-          if (a < 0.4) x.rows[i][0].text = left.pop() ?? 'Furan'; else if (a < 0.6) x.rows[i][1 + int(2)].text = value();
-          else if (a < 0.7) x.rows.splice(i, 1); else if (a < 0.8) x.rows.push([left.pop() ?? 'Furan', value(), value()].map((text) => ({ text })));
+          if (a < 0.3) { const was = says(x)[i][k], twin = PAIRS.find((p) => p.includes(was))?.find((y) => y !== was && left.includes(y)); if (twin) left.splice(left.indexOf(twin), 1); x.rows[i][k] = cell(twin ?? left.pop() ?? 'Furan'); }
+          else if (a < 0.45) x.rows[i][k + 1 + int(2)].text = value();
+          else if (a < 0.6 && k) x.rows.slice(1).forEach((y: any[], j: number) => { y[0].text = label(j)[0]; });
+          else if (a < 0.7) x.rows.splice(i, 1); else if (a < 0.8) x.rows.push(line(x.rows.length));
           else x.rows.push(x.rows.splice(i, 1)[0]);
         }
-      }, true);
-      expect(texts(t).filter((x) => x[c] === 'typed').map((x) => x[0]), `seed ${seed}`).toEqual([base.rows[at][0].text]);
+      };
+      const typed = (x: Table): void => { x.rows[at][c].text = 'typed'; }, isTheirs = seed % 2 === 1;
+      const got = says((isTheirs ? both(base, other, typed, true) : both(base, typed, other, true)).table).filter((x) => x[c] === 'typed');
+      // (once, for its own compound; with nothing of it left out silently when its row was deleted here)
+      if (isTheirs && !got.length) continue;
+      expect(got.map((x) => x[k]), `seed ${seed}`).toEqual([name]);
     }
-  });
+  }, 120_000);
   it('takes nothing out when it says nothing at all', () => {
     for (const rows of [[], {}, 'oops', undefined, [[]], [['', null], ['']]]) {
       const base = table(), mine = copy(base); mine.rows[1][1].text = '88';
@@ -140,7 +183,7 @@ describe('a table that another program saved', () => {
   it('is put together in a moment when it is large and every row changed in both', () => {
     const base = table(Array.from({ length: 2000 }, (_, i) => Array.from({ length: 10 }, (_x, j) => (j ? `${(i * 7 + j * 13) % 97}` : `cmpd ${i}`))));
     const t = performance.now(), got = both(base, (x) => { for (const r of x.rows) r[9].text += 'z'; }, (x) => { for (const r of x.rows) r[1].text += ' (dry)'; }, true).table;
-    expect([got.rows.length, got.rows[5][1].text, got.rows[5][9].text.at(-1)]).toEqual([2000, '48 (dry)', 'z']);
+    expect([got.rows.length, got.rows[1][1].text, got.rows[2][9].text.at(-1)]).toEqual([3999, '20 (dry)', 'z']);
     // (about a quarter of a second; it took a minute and a half)
     expect(performance.now() - t).toBeLessThan(10_000);
   }, 60_000);

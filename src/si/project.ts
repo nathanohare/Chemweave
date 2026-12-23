@@ -27,7 +27,7 @@ import { IDS_KEY, newFilename, newId, safeFilename, slugify } from './ids';
 import { parseMarkup, writeMarkup } from './markup';
 import { withOwnIds, markIds } from './table-ids';
 import { squareUp, tableFile } from './tables';
-import { GRID_KEYS, mergeWhole } from './table-merge';
+import { GRID_KEYS, mergeWhole, type Told } from './table-merge';
 import { CAPTION_KEY, captionFromLine, isCaptionTableId, leadMarkerKept, liftCaptions, storedCaption } from './object-captions';
 import { PREVIEW_FORMAT_FILE, parsePreviewFormats, previewFormatVersion, previewFormatsJson } from './preview-format';
 import { DEFAULT_NMR_NUCLEI, DEFAULT_SECTION_FIELDS, emptyValue, fieldDef, isFilled, markAdductTyped, partText, type FieldDef, type FieldEntry } from './fields';
@@ -1396,10 +1396,10 @@ export class SiProject {
    * Preview) is kept, and put in `table` for the editor's next save. Rows or columns changed in
    * both are put together (table-merge.ts). Gives what was saved. `on.before` and `on.changed` are
    * called just before and after `table` gets other rows or columns, with nothing else running between;
-   * `replaced`: what the file has in places that both changed, where the editor's stay, and `file`:
+   * `told`: what the person is to be told where both changed one thing (the editor's stays), and `file`:
    * the table as the file had it, which `table` is now an edit of, whether or not it can be written.
    */
-  saveTableEdits(s: SiSection, id: string, table: Json, caption?: string, base?: Json, on: { before?: () => void; changed?: (replaced: string[], file: Json) => void } = {}): Promise<Json> {
+  saveTableEdits(s: SiSection, id: string, table: Json, caption?: string, base?: Json, on: { before?: () => void; changed?: (told: Told, file: Json) => void } = {}): Promise<Json> {
     return this.exclusive(async () => {
       this.checkWritable();
       const current = await this.readTable(s, id);
@@ -1423,7 +1423,7 @@ export class SiProject {
           Object.assign(to, got.table);
           copyFloats(got.table, to);
         }
-        if (isNew) tell = () => on.changed?.(got.replaced, disk);
+        if (isNew) tell = () => on.changed?.(got, disk);
       }
       if (caption !== undefined) next[CAPTION_KEY] = caption;
       else if (Object.hasOwn(current, CAPTION_KEY)) next[CAPTION_KEY] = current[CAPTION_KEY];
