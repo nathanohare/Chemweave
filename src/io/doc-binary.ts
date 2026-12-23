@@ -360,6 +360,7 @@ const EDGE_FAR = 960;
 const EDGE_STEP = 20;
 
 /** Said when a damaged file merges cells over and over past what is read. */
+const NOTES_CUT_NOTE = 'Some footnotes could not be read completely: check them.';
 const TABLES_CUT_NOTE = 'Some tables could not be read completely: check them.';
 /** Said when text in cells merged into others is left out, as Word doesn't show it. */
 const HIDDEN_CELLS_NOTE = 'Text hidden under merged table cells was left out.';
@@ -855,7 +856,7 @@ class DocReader {
       // a paragraph style's list ([MS-DOC] 2.9.325 UpxPapx: its istd, then its sprms; sprmPIlfo and sprmPIlvl):
       // a List Number or numbered heading style numbers the paragraphs in it that name no list of their own
       if (stk === 1 && k === 0 && n >= 2) {
-        const pap = readPap(t, p + 2, Math.min(end, p + 2 + n));
+        const pap = readPap(t, p + 2, Math.min(end, p + 2 + n), undefined, this.takeCells);
         own = styledPap(pap);
         if (pap.ilfo !== undefined || pap.level !== undefined || pap.list === false) list = { ...(pap.ilfo !== undefined ? { ilfo: pap.ilfo } : {}), ...(pap.level !== undefined ? { level: pap.level } : {}), ...(pap.list === false ? { off: true } : {}) };
       }
@@ -996,8 +997,10 @@ class DocReader {
     const t = this.tbl;
     // (no more notes than both tables hold, whatever a damaged header says)
     const n = Math.min(Math.floor((Math.min(ref.lcb, Math.max(0, t.length - ref.fc)) - 4) / 6), Math.floor((Math.min(txt.lcb, Math.max(0, t.length - txt.fc)) - 4) / 4));
-    // (each note its own part of the footnotes' text: a damaged file can give many the same part, read no more than once in all)
-    let room = storyEnd - ccpText;
+    // (each note its own part of the footnotes' text: a damaged file can give many the same part. What was read before is
+    // read again for as many characters as there are in all, so that one wrong note takes nothing from those after it)
+    const read = new Uint8Array(Math.max(0, storyEnd - ccpText));
+    let again = read.length;
     for (let i = 0; i < n; i++) {
       const at = this.u32(t, ref.fc + 4 * i);
       const a = ccpText + this.u32(t, txt.fc + 4 * i), b = ccpText + this.u32(t, txt.fc + 4 * (i + 1));
@@ -1010,7 +1013,10 @@ class DocReader {
       // fields as in the text: their codes left out, what they show kept (a link's text links)
       const fields = new FieldStack();
       // (no further than the footnote story: the header story follows it in the characters, and a damaged end is not read into it)
-      for (let cp = a; cp < b && cp < storyEnd && room > 0; cp++, room--) {
+      for (let cp = a; cp < b && cp < storyEnd; cp++) {
+        if (!read[cp - ccpText]) read[cp - ccpText] = 1;
+        else if (again > 0) again--;
+        else { this.warnings.add(NOTES_CUT_NOTE); break; }
         for (const name of bookmarks.get(cp) ?? []) marks.push({ name, line });
         const { ch, fc } = chars[cp];
         const code = ch.charCodeAt(0);

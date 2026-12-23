@@ -84,12 +84,23 @@ describe('.doc footnotes', () => {
       [[2, tbl.length, ref.length], [3, tbl.length + ref.length, txt.length]].forEach(([k, at, size]) => { v.setUint32(154 + 8 * k, at, true); v.setUint32(158 + 8 * k, size, true); });
       const file = writeCfb([...s].map(([name, b]) => [name, name === '1Table' ? table : b]) as [string, Uint8Array][]);
       const from = performance.now();
-      const { doc } = readDoc(file);
+      const { doc, warnings } = readDoc(file);
       const ms = performance.now() - from;
       expect(rt.plainText(doc.runs)).toContain('Text');
+      if (n > 100) expect(warnings).toContain('Some footnotes could not be read completely: check them.');
       return ms;
     };
     read(2);
+    // (one note whose end is wrong takes nothing from those after it)
+    const wrong = makeDoc([{ text: `${'\x02'.repeat(4)}Text\r` }], [0, 1, 2, 3].map((at) => ({ at, text: `Yield ${at}2%` })));
+    const s = cfbStreams(wrong), wd = s.get('WordDocument')!, tbl = s.get('1Table')!;
+    const place = new DataView(wd.buffer, wd.byteOffset, wd.byteLength), t = new DataView(tbl.buffer, tbl.byteOffset, tbl.byteLength), at = place.getUint32(154 + 8 * 3, true);
+    const last = t.getUint32(at + 16, true);
+    t.setUint32(at + 4, last, true);
+    const { doc, warnings } = readDoc(writeCfb([...s] as [string, Uint8Array][]));
+    const texts = Object.values(doc.objects).map((o) => (o.kind === 'note' ? rt.plainText(o.runs) : ''));
+    expect(texts.slice(2)).toEqual(['Yield 22%', 'Yield 32%']);
+    expect(warnings).toEqual([]);
     const few = read(2), many = read(150);
     expect(many).toBeLessThan(5 * few + 300);
   });
@@ -103,10 +114,28 @@ describe('a copy made up outside Document, pasted in one', () => {
     expect(bib(70_000)).toBeNull();
   });
 
-  it('refuses many bibliographies that are each a figure of their own', () => {
+  it('leaves out bibliographies past the first ten, each a figure of its own, and keeps the rest of the copy', () => {
     const many = (n: number) => checkedOwn({ runs: Array.from({ length: n }, (_, k) => ({ text: OBJ, obj: k })), paras: [{}], objects: Object.fromEntries(Array.from({ length: n }, (_, k) => [k, { kind: 'bib' }])) });
-    expect(many(2)).not.toBeNull();
-    expect(many(1000)).toBeNull();
+    expect(many(2)!.runs).toHaveLength(2);
+    expect(many(1000)!.runs).toHaveLength(10);
+    // (a real copy of a document with eleven, and a note)
+    const got = checkedOwn({ runs: [{ text: 'Yield' }, { text: OBJ, obj: 20 }, ...Array.from({ length: 11 }, (_, k) => ({ text: OBJ, obj: k }))], paras: [{}], objects: { 20: { kind: 'note', runs: [{ text: 'After drying' }] }, ...Object.fromEntries(Array.from({ length: 11 }, (_, k) => [k, { kind: 'bib' }])) } })!;
+    expect(got.runs).toHaveLength(12);
+    expect(got.objects[20]).toMatchObject({ kind: 'note', runs: [{ text: 'After drying' }] });
+  });
+
+  it('gives each copy of a table its own figures and references, though those inside it are used again too', () => {
+    const table = emptyTable(1, 2, 10);
+    table.rows[0][0] = { runs: [{ text: OBJ, obj: 6 }] };
+    table.rows[0][1] = { runs: [{ text: OBJ, obj: 5 }] };
+    const got = checkedOwn({ runs: [0, 0, 0].map((obj) => ({ text: OBJ, obj })), paras: [{}], objects: { 0: { kind: 'table', table }, 5: { kind: 'seq', name: 'Table' }, 6: { kind: 'ref', target: 5 } }, hidden: [5, 5, 5] })!;
+    const inner = got.runs.map((r) => (got.objects[r.obj!] as Extract<DocObject, { kind: 'table' }>).table.rows[0].map((c) => c.runs[0]?.obj));
+    expect(new Set(inner.flat()).size).toBe(6);
+    for (const [ref, seq] of inner) {
+      expect(got.objects[seq!]).toMatchObject({ kind: 'seq' });
+      expect(got.objects[ref!]).toMatchObject({ kind: 'ref', target: seq });
+    }
+    expect(got.hidden).toEqual(inner.map((x) => x[1]));
   });
 
   it('takes no copy for a figure that is not there, or for a caption a reference points at', () => {

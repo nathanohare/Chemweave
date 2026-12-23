@@ -280,10 +280,15 @@ function hasCycleOrDeepNest(objects: Record<number, DocObject>): boolean {
   return false;
 }
 
+/** How many bibliographies, and how many lists of any kind (contents, figures, authorities, an index too), a copy may bring: each is laid out from the whole document. */
+const MAX_BIBS = 10, MAX_LISTS = 100;
+const LISTS: ReadonlySet<DocObject['kind']> = new Set(['bib', 'toc', 'tof', 'index', 'toa'] as const);
+
 /**
  * The text with a figure or field of its own at each place one is used: Document keeps each in one place, and one table
  * shown twice could not be drawn. One used again is a copy of the first, and so are those in it (repeatsTooMuch has said
- * how many there can be), noted in `copies`. A place whose figure isn't there goes, so that no copy is taken for it.
+ * how many there can be), noted in `copies`. A reference inside one points at the caption copied with it. A place whose
+ * figure isn't there goes, so that no copy is taken for it, and so does a list past MAX_BIBS and MAX_LISTS.
  */
 function eachItsOwn(runs: TextRun[], objects: Record<number, DocObject>, copies: Map<number, number[]>): TextRun[] {
   const seen = new Set<number>();
@@ -293,34 +298,39 @@ function eachItsOwn(runs: TextRun[], objects: Record<number, DocObject>, copies:
   const free = (): number => { while (Object.hasOwn(objects, next) || targets.has(next)) next++; return next++; };
   // (a table's title and notes hold words only: a figure there would keep its old number, another figure's in this document)
   const words = (rs: TextRun[]): TextRun[] => rs.filter((r) => r.obj === undefined);
-  const has = new Set(Object.keys(objects).map(Number));
-  const own = (rs: TextRun[]): TextRun[] => rs.flatMap((r): TextRun[] => {
+  // (each copy is made from the figure as it came: the first place's own holds that place's figures)
+  const came = new Map(Object.entries(objects).map(([k, o]) => [Number(k), o]));
+  let bibs = 0, lists = 0;
+  const oneMore = (o: DocObject): boolean => !LISTS.has(o.kind) || (++lists <= MAX_LISTS && (o.kind !== 'bib' || ++bibs <= MAX_BIBS));
+  /** What the figures in the one being gone through became, and the references in it. */
+  type Within = { now: Map<number, number>; refs: { target: number }[] };
+  const own = (rs: TextRun[], within?: Within): TextRun[] => rs.flatMap((r): TextRun[] => {
     if (r.obj === undefined) return [r];
     const id = r.obj;
-    if (!has.has(id)) return [];
-    return [...r.text].map((ch) => {
+    const o = came.get(id);
+    if (!o) return [];
+    return [...r.text].flatMap((ch) => {
+      if (!oneMore(o)) return [];
       const again = seen.has(id), to = again ? free() : id;
       seen.add(to);
       if (again) { const list = copies.get(id); if (list) list.push(to); else copies.set(id, [to]); }
-      objects[to] = inside(objects[id]);
-      return { ...r, text: ch, obj: to };
+      within?.now.set(id, to);
+      const w: Within = within ?? { now: new Map(), refs: [] };
+      const made = inside(o, w);
+      objects[to] = made;
+      if (made.kind === 'ref') w.refs.push(made);
+      if (!within) for (const ref of w.refs) ref.target = w.now.get(ref.target) ?? ref.target;
+      return [{ ...r, text: ch, obj: to }];
     });
   });
-  const inside = (o: DocObject): DocObject => {
-    if (o.kind === 'note' || o.kind === 'textbox') return { ...o, runs: own(o.runs) };
+  const inside = (o: DocObject, w: Within): DocObject => {
+    if (o.kind === 'note' || o.kind === 'textbox') return { ...o, runs: own(o.runs, w) };
     if (o.kind !== 'table') return { ...o };
     const { title, notes, rows } = o.table;
-    return { ...o, table: { ...o.table, ...(title ? { title: words(title) } : {}), rows: rows.map((row) => row.map((c) => ({ ...c, runs: own(c.runs) }))), ...(notes ? { notes: words(notes) } : {}) } };
+    return { ...o, table: { ...o.table, ...(title ? { title: words(title) } : {}), rows: rows.map((row) => row.map((c) => ({ ...c, runs: own(c.runs, w) }))), ...(notes ? { notes: words(notes) } : {}) } };
   };
   return own(runs);
 }
-
-/** How many bibliographies, and how many lists of any kind (contents, figures, authorities, an index too), a copy may bring: each is laid out from the whole document. */
-const MAX_BIBS = 10, MAX_LISTS = 100;
-const tooManyLists = (objects: Record<number, DocObject>): boolean => {
-  const kinds = Object.values(objects).map((o) => o.kind);
-  return kinds.filter((k) => k === 'bib').length > MAX_BIBS || kinds.filter((k) => k === 'bib' || k === 'toc' || k === 'tof' || k === 'index' || k === 'toa').length > MAX_LISTS;
-};
 
 /**
  * A document's own clipboard type not written by the copy made here, checked (see the top of this
@@ -341,9 +351,8 @@ export function checkedOwn(v: unknown): OwnCopy | null {
   if (hasCycleOrDeepNest(objects) || repeatsTooMuch(text.runs, objects)) return null;
   const copies = new Map<number, number[]>();
   text.runs = eachItsOwn(text.runs, objects, copies);
-  if (tooManyLists(objects)) return null;
   const references = Array.isArray(v.references)
     ? v.references.slice(0, MAX_REFS).filter((r): r is Obj => isObj(r) && typeof r.id === 'string' && r.id !== '').map((r) => cleanRef(r))
     : [];
-  return { ...text, objects, ...(references.length ? { references } : {}), ...(typeof v.from === 'string' ? { from: v.from } : {}), ...(Array.isArray(v.hidden) ? { hidden: v.hidden.slice(0, MAX_OBJECTS).filter((x): x is number => Number.isSafeInteger(x)).flatMap((x) => [x, ...copies.get(x) ?? []]) } : {}), ...(v.box === 'hf' || v.box === 'note' || v.box === 'textbox' ? { box: v.box } : {}) };
+  return { ...text, objects, ...(references.length ? { references } : {}), ...(typeof v.from === 'string' ? { from: v.from } : {}), ...(Array.isArray(v.hidden) ? { hidden: [...new Set(v.hidden.slice(0, MAX_OBJECTS).filter((x): x is number => Number.isSafeInteger(x)))].flatMap((x) => [x, ...copies.get(x) ?? []]) } : {}), ...(v.box === 'hf' || v.box === 'note' || v.box === 'textbox' ? { box: v.box } : {}) };
 }
