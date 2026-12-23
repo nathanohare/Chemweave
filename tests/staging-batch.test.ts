@@ -142,6 +142,6 @@ describe('the workflow', () => {
   it('gives no job the name of a check a pull request into main has', () => {
     const names = (f: string) => [...text(f).matchAll(/^ {4}name: (.*)$/gm)].map((m) => m[1]);
     for (const n of names('staging-checks.yml')) expect(n).toMatch(/\bbatch\b/);
-    expect(names('linux-desktop.yml')[0]).toContain("inputs.ref && 'KWin window check (staging batch)'");
+    expect(names('linux-desktop.yml')[0]).toContain("inputs.tip && 'KWin window check (staging batch)'");
   });
 });

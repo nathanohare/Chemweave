@@ -30,7 +30,7 @@ on:
   # a batch of merges into staging (staging-checks.yml): always run, on the batch's last commit
   workflow_call:
     inputs:
-      ref:
+      tip:
         type: string
         required: true
 
@@ -40,28 +40,28 @@ permissions:
 # (a push by its commit, not its branch: the next merge must not cancel the only run on this one;
 # a batch by its run: the nightly batch can start on the commit a push's batch is still checking)
 concurrency:
-  group: linux-desktop-${{ inputs.ref && format('batch-{0}', github.run_id) || github.event.pull_request.number || github.sha }}
+  group: linux-desktop-${{ inputs.tip && format('batch-{0}', github.run_id) || github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 jobs:
   kwin:
     # (after a merge into staging it has another name: that commit is also the head of the pull request
     # into main, and a run that found nothing to check must not stand in for that pull request's own)
-    name: ${{ github.event.pull_request.draft && 'KWin window check (draft, runs when marked ready)' || inputs.ref && 'KWin window check (staging batch)' || github.event_name == 'push' && 'KWin window check (after a merge)' || 'KWin window check' }}
+    name: ${{ github.event.pull_request.draft && 'KWin window check (draft, runs when marked ready)' || inputs.tip && 'KWin window check (staging batch)' || github.event_name == 'push' && 'KWin window check (after a merge)' || 'KWin window check' }}
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ inputs.tip }}
           # the merge commit (or the pushed one) and the commit before it, to see what changed
           fetch-depth: 2
       - name: See whether this pull request needs the Linux app
         id: plan
         env:
           BASE: ${{ github.base_ref }}
-          BATCH: ${{ inputs.ref }}
+          BATCH: ${{ inputs.tip }}
         run: |
           if [ -n "$BATCH" ] || [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] || [ "$BASE" = "main" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
@@ -92,7 +92,7 @@ jobs:
           key: kwin-debug
           # only the run on staging saves: a pull request's save is of no use to the next one, and
           # each takes space from the other workflows' caches
-          save-if: ${{ github.event_name == 'push' && !inputs.ref }}
+          save-if: ${{ github.event_name == 'push' && !inputs.tip }}
       - if: steps.plan.outputs.run == 'true'
         name: Install what the build and KWin need
         run: |

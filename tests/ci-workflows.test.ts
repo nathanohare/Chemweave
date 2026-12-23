@@ -534,7 +534,7 @@ describe('draft pull requests', () => {
       .replace(/matrix\.([a-z]+)/g, 'c.matrix.$1')
       .replace(/always\(\)/g, 'true')
       .replace(/cancelled\(\)/g, 'false')
-      .replace(/inputs\.ref/g, '""')
+      .replace(/inputs\.tip/g, '""')
       .replace(/needs\.batch\.outputs\.run/g, '""')
       .replace(/needs\.slow-checks\.outputs\.([a-z]+)/g, '(c.slow ?? {}).$1')
       .replace(/format\(/g, 'fmt(')

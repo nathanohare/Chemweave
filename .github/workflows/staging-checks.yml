@@ -176,7 +176,7 @@ jobs:
     if: needs.batch.outputs.run == 'true'
     uses: ./.github/workflows/linux-desktop.yml
     with:
-      ref: ${{ needs.batch.outputs.tip }}
+      tip: ${{ needs.batch.outputs.tip }}
 
   finish:
     name: batch result
