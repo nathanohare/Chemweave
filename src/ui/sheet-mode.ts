@@ -55,7 +55,7 @@ import { pickedCells } from './picked-cells';
 import { DASH_CHART_KINDS } from './dashboard-ui';
 import { SheetNotes } from './sheet-notes-ui';
 import { SheetValidation } from './sheet-validation-ui';
-import { SheetData } from './sheet-data-ui';
+import { rowCount, SheetData, rowsShow } from './sheet-data-ui';
 import { pickBlock } from '../sheet/block-pick';
 import { tableNames } from '../sheet/query-sheet';
 import { nameProblem } from '../sheet/names';
@@ -1486,12 +1486,16 @@ export class SheetMode {
     if (R.r2 - R.r1 > 5000 || R.c2 - R.c1 > 500) { this.host.flash('That is too large a block to merge.'); return; }
     // (a link with no text counts too: it goes unless it is all there is, or in the corner)
     const filled = s.keysIn(R).filter((k) => { const c = s.cells.get(k); return c?.input || c?.structure || c?.rich || (c?.link && k !== keyOf(R.r1, R.c1)); });
+    // (the corner's link too, where the value or link moved in brings another)
+    const corner = s.cell(R.r1, R.c1);
+    const twoLinks = !!corner?.link && filled.length === 1 && filled[0] !== keyOf(R.r1, R.c1) && !!s.cells.get(filled[0])?.link;
     if (!this.edit('Merge and Center', (sh) => {
       // (Sheet.merge keeps the first value when the top-left cell is empty, and clears the rest)
       sh.merge(R);
       sh.patchStyle({ r1: R.r1, c1: R.c1, r2: R.r1, c2: R.c1 }, { align: 'center' });
     })) return;
     if (filled.length > 1) this.host.flash('Merging keeps only the first value, reading from the upper left (Undo brings the others back).', 6000);
+    else if (twoLinks) this.host.flash('Merging keeps only one link, that of the value kept (Undo brings the other back).', 6000);
   }
 
   private colourMenu(x: number, y: number, which: 'color' | 'fill'): void {
@@ -1927,7 +1931,7 @@ export class SheetMode {
     // (the sheet may have changed meanwhile: the sort is of the sheet it was asked on)
     if (!this.editSheet(s, descending ? 'Sort Largest to Smallest' : 'Sort Smallest to Largest', (sh) => sh.sort(t.data, [{ col, descending }]))) return;
     const what = s.cell(t.data.r1, col)?.structure ? ' (structures by molecular weight)' : '';
-    this.host.flash(`Sorted ${t.data.r2 - t.data.r1 + 1} rows by column ${colName(col)}${what}.`);
+    this.host.flash(`Sorted ${rowCount(t.data.r2 - t.data.r1 + 1)} by column ${colName(col)}${what}.`);
   }
 
   private columnHasStructures(s: Sheet, col: number, R: Range): boolean {
@@ -1993,7 +1997,7 @@ export class SheetMode {
       // rows this search could not tell (the engine's reason, if it gave one, as a sentence of its own)
       let untold = 0;
       if (cond.kind === 'substructure') for (let r = rows.r1; r <= rows.r2; r++) if (s.passes(r, col, cond) === null) untold++;
-      const total = `${shown} of ${rows.r2 - rows.r1 + 1} rows show.`;
+      const total = rowsShow(shown, rows.r2 - rows.r1 + 1);
       if (untold) {
         const why = cond.kind === 'substructure' ? this.chem.substructureError(cond.query)?.trim() : undefined;
         const reason = why ? ` ${why}${/[.!?]$/.test(why) ? '' : '.'}` : '';
@@ -3244,11 +3248,13 @@ export class SheetMode {
       // only the look, for the block's edges, so no value sits there unseen)
       const merges = b.rows === 1 && b.cols === 1 && timesR * timesC > 1 ? sh.merges.filter((x) => x.r1 <= target.r2 && x.r2 >= target.r1 && x.c1 <= target.c2 && x.c2 >= target.c1) : [];
       const under = (r: number, c: number) => merges.some((x) => inRange(x, r, c) && (x.r1 !== r || x.c1 !== c));
+      const again: number[] = [];
       for (let i = 0; i < timesR; i++) for (let j = 0; j < timesC; j++) {
         if (out(top + i)) continue;
         const hidden = merges.length > 0 && under(top + i, left + j);
-        if (!hidden || (what !== 'values' && !b.foreign)) sh.paste({ row: top + i * b.rows, col: left + j * b.cols }, b, hidden ? 'formats' : what);
+        if (!hidden || (what !== 'values' && !b.foreign)) sh.paste({ row: top + i * b.rows, col: left + j * b.cols }, b, hidden ? 'formats' : what, again);
       }
+      sh.takeColumns(again);
     }, R, false, () => target)) return;
     // (two workbooks keep their own lists of changes, so this is one step in each: Undo in a workbook takes back its part)
     if (cutClip && !cut && this.editSheet(cutClip.sheet, 'Cut', (sh) => sh.clear(cutClip.range, 'all'))) {

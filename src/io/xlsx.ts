@@ -2951,7 +2951,14 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         for (const c of kids(row, 'c')) {
           const at = c.getAttribute('r') ? parseRange(c.getAttribute('r')!) : null;
           // (a name that is no cell of the sheet, XFE1 say, is a damaged cell: not one of the next column)
-          if (!at && c.getAttribute('r')) { notKept.add('cells with a damaged name'); continue; }
+          if (!at && c.getAttribute('r')) {
+            notKept.add('cells with a damaged name');
+            // (the first cell of a shared formula, whose block is in one column: the cells after it still take the formula)
+            const f = kid(c, 'f'), si = f?.getAttribute('si'), text = f && f.getAttribute('t') === 'shared' && si ? bareFormula(f.textContent) : '';
+            const block = text ? parseRange(f!.getAttribute('ref') ?? '') : null;
+            if (block && block.c1 === block.c2 && r >= block.r1 && r <= block.r2) sharedF.set(si!, { r, c: block.c1, text });
+            continue;
+          }
           colNo = at ? at.c1 : colNo + 1;
           const col = colNo;
           maxCol = Math.max(maxCol, col);
