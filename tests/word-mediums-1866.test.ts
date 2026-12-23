@@ -90,6 +90,10 @@ describe('comments and text boxes', () => {
     const { doc } = await readDocx(word(body, '', { 'comments.xml': comments(1) }));
     expect(marked(doc)).toEqual(new Map([['Note 1', 'Before [box]']]));
   });
+  it('keeps one that begins in the box and ends after it on both', async () => {
+    const body = `<w:p><w:r><w:t>Before </w:t></w:r>${box(`<w:p>${start(1)}<w:r><w:t>Yield</w:t></w:r></w:p>`)}<w:r><w:t> after</w:t></w:r>${end(1)}<w:r><w:t> rest</w:t></w:r></w:p>`;
+    expect(marked((await readDocx(word(body, '', { 'comments.xml': comments(1) }))).doc)).toEqual(new Map([['Note 1', '[box] after']]));
+  });
 });
 
 describe('Word headers and footers', () => {
@@ -117,6 +121,8 @@ describe('Word headers and footers', () => {
     const b = word(p('Text'), sect, { 'header1.xml': ['header', `<w:hdr ${W}>${p('Example Lab')}</w:hdr>`], 'header2.xml': ['header', `<w:hdr ${W}><w:p>${PAGE}</w:p></w:hdr>`], 'footer1.xml': ['footer', `<w:ftr ${W}><w:p>${PAGE}</w:p></w:ftr>`] });
     const got = await again(b);
     expect(got.filter(([kind, x]) => kind === 'header' && / PAGE /.test(x))).toHaveLength(1);
+    // (and not a second one in the first page's footer, which the file has none of)
+    expect(got.filter(([kind, x]) => kind === 'footer' && / PAGE /.test(x))).toHaveLength(1);
   });
 });
 
@@ -163,7 +169,7 @@ describe('OpenDocument texts', () => {
   it('count a list item that starts with a page\'s end or with the number it showed', () => {
     const list = '<text:list-style style:name="L1"><text:list-level-style-number text:level="1" style:num-format="1"/></text:list-style>';
     const item = (text: string, before = '') => `<text:list-item>${before}<text:p>${text}</text:p></text:list-item>`;
-    const { doc } = readOdt(odt(`<text:list text:style-name="L1">${item('a')}${item('b', '<text:soft-page-break/>')}${item('c', '<text:number>3.</text:number>')}${item('d')}</text:list>`, list));
+    const { doc } = readOdt(odt(`<text:list text:style-name="L1">${item('a')}${item('b', '<text:soft-page-break/>')}${item('c', '<text:number>3.</text:number>')}${item('d', '<text:bookmark-start text:name="m"/>')}</text:list>`, list));
     expect(plain(doc)).toBe('a\nb\nc\nd');
     expect(listInfo(doc.paras).map((x) => x?.n)).toEqual([1, 2, 3, 4]);
   });
@@ -201,9 +207,16 @@ describe('Word files, smaller things', () => {
     expect(blue).toMatch(/<w14:srgbClr w14:val="0000FF"><w14:alpha w14:val="40000"\/>/i);
     expect(blue).not.toMatch(/w14:val="FF0000"/);
   });
+  it('leave a text fill as it is where the text was not given a color, whatever color the text has beside it', async () => {
+    const red = '<w14:srgbClr w14:val="FF0000"><w14:alpha w14:val="40000"/></w14:srgbClr>', theme = '<w14:schemeClr w14:val="tx1"/>';
+    for (const [color, fill] of [['', red], ['<w:color w:val="auto"/>', red], ['<w:color w:val="00FF00"/>', red], ['<w:color w:val="000000"/>', theme]]) {
+      expect(await recolored(`${color}<w14:textFill><w14:solidFill>${fill}</w14:solidFill></w14:textFill>`, {}), color + fill).toContain(fill);
+    }
+    expect(await recolored(`<w14:textFill><w14:solidFill>${theme}</w14:solidFill></w14:textFill>`, { color: '#0000ff' })).not.toContain(theme);
+  });
   it('keep a highlight over a patterned shading', async () => {
     const x = await recolored('<w:highlight w:val="yellow"/><w:shd w:val="pct25" w:color="auto" w:fill="DDDDDD"/>', {});
-    expect(x).toContain('<w:highlight w:val="yellow"/>');
+    expect(x).toMatch(/<w:highlight w:val="yellow"\/><w:shd w:val="pct25"[^>]*w:fill="DDDDDD"\/>/);
   });
   it('keep a single underline over a character style with a double one', async () => {
     const styles: [string, string] = ['styles', `<w:styles ${W}><w:style w:type="character" w:customStyle="1" w:styleId="Twice"><w:name w:val="Twice"/><w:rPr><w:u w:val="double"/></w:rPr></w:style></w:styles>`];
@@ -217,6 +230,14 @@ describe('Word files, smaller things', () => {
     const objects = Object.values(doc.objects);
     expect(objects.filter((o) => o.kind === 'field')).toEqual([{ kind: 'field', code: 'pageref', target: 'results' }]);
     expect(objects.filter((o) => o.kind === 'ref')).toHaveLength(1);
+  });
+  it('have no two styles of one id where a paragraph style has the id of another kind\'s', async () => {
+    const ids = ['Strong', 'NoList', 'TableNormal', 'DefaultParagraphFont'];
+    const styles: [string, string] = ['styles', `<w:styles ${W}>${ids.map((id) => `<w:style w:type="paragraph" w:styleId="${id}"><w:name w:val="My ${id}"/></w:style>`).join('')}</w:styles>`];
+    const { doc } = await readDocx(word(ids.map((id) => p(id, `<w:pStyle w:val="${id}"/>`)).join(''), '', { 'styles.xml': styles }));
+    const saved = [...part(await writeDocx(doc, deps), 'word/styles.xml').matchAll(/<w:style [^>]*w:styleId="([^"]+)"/g)].map((m) => m[1]);
+    expect(saved).toHaveLength(new Set(saved).size);
+    expect(doc.paras.map((x) => doc.styles[x!.style!].name)).toEqual(ids.map((id) => `My ${id}`));
   });
   it('have one Normal style, and one style of each id', async () => {
     const style = (id: string, name: string, size: number, more = '') => `<w:style w:type="paragraph" ${more} w:styleId="${id}"><w:name w:val="${name}"/><w:rPr><w:sz w:val="${size}"/></w:rPr></w:style>`;

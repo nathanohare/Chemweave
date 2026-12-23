@@ -574,7 +574,7 @@ class OdtReader {
     if (rt.plainText(b.runs).includes('\n')) return null;
     const ps = b.paras?.[0] ?? {};
     // (a list item keeps its marker, and a paragraph the lines round it, the shading behind it and its indents: only its paragraphs say so)
-    if (ps.list || ps.border || ps.shade || ps.indent || ps.indentRight || ps.firstLine) return null;
+    if (ps.list || ps.border || (ps.shade && ps.shade !== '#ffffff') || ps.indent || ps.indentRight || ps.firstLine) return null;
     let zone = ps.align === 'center' ? 1 : ps.align === 'right' ? 2 : 0;
     const texts: [string, string, string] = ['', '', ''];
     let page: { zone: number; prefix: string } | null = null;
@@ -837,7 +837,7 @@ class OdtReader {
             // with, has no paragraph to number: it is not counted, nor is a header, whose paragraphs have no number)
             const header = item.localName === 'list-header';
             let want: number | undefined;
-            if (kind === 'number' && !none && !header && isPara(kids(item).find((k) => !BEFORE_ITEM.has(k.localName)) ?? el)) {
+            if (kind === 'number' && !none && !header && isPara(kids(item).find((k) => ITEM_TEXT.has(k.localName)) ?? el)) {
               const given = attr(item, 'text', 'start-value'), sv = Math.round(Number(given));
               want = given !== null && Number.isFinite(sv) && sv >= 0 ? Math.min(MAX_START, sv) : run.n[level] === undefined ? first : run.n[level]! + 1;
               run.n[level] = want;
@@ -1777,9 +1777,9 @@ function bordersOf(p: ParaProps): { border?: ParaBorders } {
   return border ? { border } : {};
 }
 
+/** What a list item's text is made of: a page's end (text:soft-page-break), the number it showed (text:number) and marks of bookmarks and changes can stand before it. */
+const ITEM_TEXT = new Set(['p', 'h', 'list', 'numbered-paragraph', 'table', 'section']);
 /** A paragraph or heading. */
-/** What can stand before a list item's first paragraph and is no text of it: a page's end, as LibreOffice marks it, and the number it showed (ODF 1.3 Part 3, 5.3.3, 5.6). */
-const BEFORE_ITEM = new Set(['soft-page-break', 'number']);
 const isPara = (e: Element): boolean => e.localName === 'p' || e.localName === 'h';
 
 /**

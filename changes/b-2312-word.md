@@ -10,4 +10,4 @@ Fixed: see-through text from a Word file takes the new color it is given when it
 Fixed: highlighted text over a patterned shading keeps its highlight in a saved Word file
 Fixed: a single underline over a character style with a double underline stays single in a saved Word file
 Fixed: a Word reference to a bookmark whose name is in quotes, or in other capital letters, stays a live reference
-Fixed: a Word file with a style named Normal that is not its default style keeps the look of both, and a saved file never has two styles with the same id
+Fixed: a Word file with a style named Normal that is not its default style keeps the formatting of both, and no two styles are saved with the same id

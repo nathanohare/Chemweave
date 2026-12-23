@@ -1016,12 +1016,12 @@ class DocxWriter {
 
   // ---------------------------------------------------------------- comments
 
-  /** Writing a text box's text: comments are on the document's own text (cmtLeft counts only that), so none begins or ends in it. */
-  private inBox = false;
+  /** Writing a text box's or a table's text: comments are on the document's own text (cmtLeft counts only that), so none begins or ends in it. */
+  private inside = false;
 
   /** Where comments begin at a run: Word's comment range starts (the replies' with their comment's). */
   private cmtBefore(r: TextRun): string {
-    if (this.inBox) return '';
+    if (this.inside) return '';
     let out = '';
     for (const id of cmtIds(r.cmt)) {
       const w = this.cmts.get(id);
@@ -1036,7 +1036,7 @@ class DocxWriter {
 
   /** After a run: the ends of the comments whose last text it was, each with its mark in the text. */
   private cmtAfter(r: TextRun): string {
-    if (this.inBox) return '';
+    if (this.inside) return '';
     let out = '';
     const n = r.text.replace(/\n/g, '').length;
     for (const id of cmtIds(r.cmt)) {
@@ -1883,9 +1883,9 @@ class DocxWriter {
 
   /** A text box: Word's text box shape, with its paragraphs inside it (Word fits its height to them). */
   private async textBox(main: string, id: number, o: Extract<DocObject, { kind: 'textbox' }>, rPr: string): Promise<string> {
-    const was = this.inBox;
-    this.inBox = true;
-    try { return await this.textBoxXml(main, id, o, rPr); } finally { this.inBox = was; }
+    const was = this.inside;
+    this.inside = true;
+    try { return await this.textBoxXml(main, id, o, rPr); } finally { this.inside = was; }
   }
 
   private async textBoxXml(main: string, id: number, o: Extract<DocObject, { kind: 'textbox' }>, rPr: string): Promise<string> {
@@ -2486,7 +2486,10 @@ class DocxWriter {
    */
   private async tableXml(part: string, r: TextRun, ps: ParaStyle | undefined, tab: TableData, align: Justify, page = false): Promise<string> {
     const edge = this.moveEdges.get(r);
-    return this.tableMarkXml(ps, tab) + (edge?.before ?? '') + await this.docTable(part, tab, align, { rev: r.rev, page, of: ps }) + (edge?.after ?? '');
+    // (a comment on its text is on the whole table: cmtRound)
+    const was = this.inside;
+    this.inside = true;
+    try { return this.tableMarkXml(ps, tab) + (edge?.before ?? '') + await this.docTable(part, tab, align, { rev: r.rev, page, of: ps }) + (edge?.after ?? ''); } finally { this.inside = was; }
   }
 
   /**
@@ -3151,6 +3154,7 @@ function runProps(r: TextRun, st: NamedStyle, x: { formula?: boolean; pos?: 'bas
   // any other colour behind the text goes as shading (a patterned one as Word had it, while it
   // is still the colour behind the text)
   if (r.highlight && !hl) out.push(raw.shd && raw.shdFill === r.highlight ? raw.shd : `<w:shd w:val="clear" w:color="auto" w:fill="${hex6(r.highlight)}"/>`);
+  else if (hl && raw.shd && raw.shdUnder === r.highlight) out.push(raw.shd);
   out.push(raw.f ?? '');
   const pos = x.pos ?? (r.sub ? 'sub' : r.sup ? 'sup' : 'base');
   if (pos !== 'base') out.push(`<w:vertAlign w:val="${pos === 'sub' ? 'subscript' : 'superscript'}"/>`);
@@ -3212,21 +3216,15 @@ function textEffects(r: TextRun, color: string | undefined): string {
   const same: Partial<Record<(typeof W14_FX)[number], boolean>> = {
     shadow: !!r.shadow === !!was.shadow,
     textOutline: (r.outline ?? '').toLowerCase() === (was.outline ?? '') && r.outlineW === was.outlineW,
-    textFill: !!r.noFill === !!was.noFill && (r.transparency || 0) === (was.transparency || 0) && fillStill(kept.get('textFill'), color, r.wrx),
+    textFill: !!r.noFill === !!was.noFill && (r.transparency || 0) === (was.transparency || 0) && fillStill(r),
   };
   return W14_FX.map((k) => (kept.has(k) && same[k] !== false ? kept.get(k)! : made[k] ?? '')).join('');
 }
 
-/**
- * Whether a run's color is still the one a kept text fill of one plain color (w14:textFill) has: a color given to the text since
- * wins over it, as Word shows the fill, not w:color. A theme color says only its name, so it is told by the run's own theme color.
- */
-function fillStill(fill: string | undefined, color: string | undefined, wrx: string | undefined): boolean {
-  if (!fill || !/<w14:solidFill\b/.test(fill)) return true;
-  const own = /<w14:srgbClr\b[^>]*?\bw14:val="([0-9a-fA-F]{6})"/.exec(fill)?.[1];
-  if (own) return hex6(color ?? '#000000').toLowerCase() === own.toLowerCase();
-  const th = themeOf(wrx);
-  return !color || (!!th?.c && th.cv === color);
+/** Whether a run still has the color it was read with beside its kept text fill (docx-read.ts withFillColor): one given to it since wins over the fill, as Word shows the fill, not w:color. */
+function fillStill(r: TextRun): boolean {
+  const was = (keptRPr(r) as { fillBy?: string }).fillBy;
+  return was === undefined || (r.color ?? '').toLowerCase() === was.toLowerCase();
 }
 
 /** A picture's or drawing's turn and flips, as DrawingML's a:xfrm has them (rot in 60000ths of a degree). */

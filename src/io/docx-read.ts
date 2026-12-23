@@ -978,6 +978,10 @@ class DocxReader {
           if (direct && (!['clear', 'nil', 'solid'].includes(pattern) || c.getAttributeNS(this.W, 'themeFill') !== null || c.getAttributeNS(this.W, 'themeColor') !== null) && !highlighted && out.highlight) {
             raw.shd = elementXml(c).replace(/ xmlns:w="[^"]*"/g, '');
             raw.shdFill = out.highlight;
+          } else if (direct && highlighted && pattern !== 'nil') {
+            // (under a highlight, which covers it: kept with it)
+            raw.shd = elementXml(c).replace(/ xmlns:w="[^"]*"/g, '');
+            raw.shdUnder = out.highlight!;
           }
           break;
         }
@@ -1150,10 +1154,13 @@ class DocxReader {
       if (ours && taken.has(ours)) continue;
       if (ours) { this.idMap.set(ws.id, ours); taken.add(ours); }
     }
+    // (an id is one style's, whatever its kind: not one of the file's other styles', nor of those every file saved here has)
+    const otherIds = new Set(['DefaultParagraphFont', 'NoList', 'TableNormal', FORMULA_STYLE, ...WORD_INNER_CHAR, ...Object.keys(defaultCharStyles())]);
+    for (const ws of this.wstyles.values()) if (ws.type !== 'paragraph') otherIds.add(ws.id);
     for (const ws of this.wstyles.values()) {
       if (ws.type !== 'paragraph' || this.idMap.has(ws.id)) continue;
       let id = ws.id || 'Style';
-      while (taken.has(id) || Object.prototype.hasOwnProperty.call(BUILT_IN_IDS, id)) id += '_';
+      while (taken.has(id) || otherIds.has(id) || Object.prototype.hasOwnProperty.call(BUILT_IN_IDS, id)) id += '_';
       this.idMap.set(ws.id, id);
       taken.add(id);
     }
@@ -2594,7 +2601,7 @@ class DocxReader {
       font: r.font ?? WORD_FONT, size: r.size ?? WORD_SIZE, bold: r.bold, italic: r.italic, underline: r.underline,
       ukind: r.underline ? r.ukind : undefined, ucolor: r.underline ? r.ucolor : undefined,
       strike: r.strike, dstrike: r.strike && r.dstrike ? true : undefined, smallCaps: r.smallCaps, allCaps: r.allCaps, cstyle: r.cstyle,
-      spacing: r.spacing, noKern: noKernOf(r), kernAt: r.kern && r.kern > 1 ? r.kern : undefined, noFill: r.noFill, transparency: r.transparency, outline: r.outline, outlineW: r.outlineW, shadow: r.shadow, wfx: r.wfx, wrx: r.wrx,
+      spacing: r.spacing, noKern: noKernOf(r), kernAt: r.kern && r.kern > 1 ? r.kern : undefined, noFill: r.noFill, transparency: r.transparency, outline: r.outline, outlineW: r.outlineW, shadow: r.shadow, wfx: r.wfx, wrx: withFillColor(r),
       lang: r.lang && r.lang.toLowerCase() !== (this.docDefaults.r.lang ?? 'en-US').toLowerCase() ? r.lang : undefined, noProof: r.noProof, raise: r.raise || undefined,
       color: r.color ?? undefined, highlight: r.highlight ?? undefined, formula: formula || undefined,
       // (in formula style too: a run's own subscript or superscript is kept where formula style
@@ -3993,7 +4000,7 @@ class DocxReader {
       this.cmtOpen = new Set();
       this.cmtEnds = new Set();
       const { runs: marked, paras, cmtLeft } = this.boxText(content, true);
-      const ends = this.cmtEnds;
+      const ends = this.cmtEnds, begun = this.cmtOpen;
       this.cmtOpen = open;
       this.cmtEnds = endsWas;
       const runs = marked.some((x) => x.cmt) ? rt.normalizeRuns(marked.map(({ cmt: _c, ...x }) => x)) : marked;
@@ -4028,6 +4035,8 @@ class DocxReader {
       const o: DocObject = { kind: 'textbox', runs, w: round(shown.w), float, ...(geo ? { geo, h: round(shown.h) } : inGroup ? { h: round(shown.h) } : {}), ...(paras.some((q) => Object.keys(q).length) ? { paras } : {}), ...(grad ? { wfill: grad.xml } : {}), ...(fill ? { fill } : {}), ...(look ? { look } : {}) };
       this.emitObject(ctx, o, r);
       for (const id of ends) if (this.cmtOpen.delete(id)) this.cmtSide.delete(id); else this.cmtEnds?.add(id);
+      // (one that begins in it and ends further on goes on over the text up to there)
+      for (const id of begun) this.cmtOpen.add(id);
       // (and one on a point in a text box with no text; in a table's cell all go on the table)
       if (!ctx.cell) this.cmtOnObject(met, this.piece(ctx).runs, cmtLeft);
       return true;
@@ -5345,9 +5354,10 @@ class DocxReader {
       const fp = partOf(kind, 'first');
       if (fp || (titlePg && (prev || own(kind)))) {
         const f = sized(fp?.part ?? this.hfPart(null));
-        if (f.page) numberedFirst = true;
+        if (f.page && !elsewhere(f.page)) numberedFirst = true;
         // (a formatted one the same as the other pages' but for its number: known below whether they have one)
-        if (elsewhere(f.page)) f.rich = true;
+        const moved = !!f.page && (elsewhere(f.page) || f.page.zone !== part.page?.zone || f.page.prefix !== part.page.prefix);
+        if (moved) f.rich = true;
         const alike = titlePg && fp && bodies[kind] && !f.page ? bodyOf(fp) : null;
         if (alike && onlyWithoutNumber(alike, bodies[kind]!, this.objects)) unnumbered.push([`first${Kind}`, alike]);
         else if (fp && f.rich) { bodies[`first${Kind}`] = bodyOf(fp); firstUsed = true; }
@@ -6032,6 +6042,12 @@ function hfField(instr: string): boolean {
   const s = instr.trim();
   // (a page number with a switch of its own, PAGE \* roman, too: a plain header's has the document's format)
   return !!s && (!/^PAGE\b/i.test(s) || !!parseFieldInstr(instr)?.instr);
+}
+
+/** A run's kept properties with the color it has beside Word's text fill (w14:textFill), so the writer can tell a color given to it since from the one it was read with. */
+function withFillColor(r: RProps): string | undefined {
+  if (!r.wfx?.includes('<w14:textFill')) return r.wrx;
+  return JSON.stringify({ ...(r.wrx ? JSON.parse(r.wrx) as Record<string, string> : {}), fillBy: r.color ?? '' });
 }
 
 /** Whether a run's text has effects a header's three places can't show: capitals, a line through it, spacing, a raised position, an outline, a glow, a border, a scale. */
