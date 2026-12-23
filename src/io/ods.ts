@@ -392,7 +392,9 @@ function readStyles(docs: (Document | null)[]): Styles {
       } else if (family === 'table-row') {
         const p = kid(st, 'table-row-properties');
         const h = lengthPx(p?.getAttributeNS(STYLE, 'row-height') ?? null);
-        if (h !== null && p?.getAttributeNS(STYLE, 'use-optimal-row-height') === 'false') out.rowHeights.set(name, h);
+        // (a row of no height is hidden, unless it says its height is fitted to what it holds)
+        const fits = p?.getAttributeNS(STYLE, 'use-optimal-row-height');
+        if (h !== null && (fits === 'false' || (h === 0 && fits !== 'true'))) out.rowHeights.set(name, h);
       } else if (family === 'table-cell') {
         const s: Record<string, unknown> = {};
         const t = kid(st, 'text-properties');

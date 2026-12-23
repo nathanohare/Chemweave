@@ -87,6 +87,9 @@ export function printSheet(wb: Workbook, s: Sheet, deps: SheetPrintDeps, opts: S
 /** The most pages listed for printing (a few are picked from them; the Print screen makes far fewer at once). */
 const MAX_PAGES_LISTED = 200_000;
 
+/** The title rows (or columns) a page starting at `first` repeats: titles print on the pages after the ones they are on. */
+const titlesBefore = (titles: readonly [number, number] | null | undefined, first: number): readonly [number, number] | null => (titles && first > titles[1] ? titles : null);
+
 /** How many cells each page draws, its repeated titles too; hidden rows and columns apart. */
 function cellCounter(pag: Pagination, ps: PageSetup | null, sizes: SheetSizes): (i: number) => number {
   const known = new Map<string, number>();
@@ -102,7 +105,8 @@ function cellCounter(pag: Pagination, ps: PageSetup | null, sizes: SheetSizes): 
   };
   return (i) => {
     const p = pag.pages[i];
-    return (shown('r', p.rows) + (ps?.titleRows ? shown('r', ps.titleRows) : 0)) * (shown('c', p.cols) + (ps?.titleCols ? shown('c', ps.titleCols) : 0));
+    const tr = titlesBefore(ps?.titleRows, p.rows[0]), tc = titlesBefore(ps?.titleCols, p.cols[0]);
+    return (shown('r', p.rows) + (tr ? shown('r', tr) : 0)) * (shown('c', p.cols) + (tc ? shown('c', tc) : 0));
   };
 }
 
@@ -351,10 +355,8 @@ function textRuns(s: Sheet, r: number, blocks: [number[], boolean][], sizes: She
 }
 
 function pageHtml(wb: Workbook, s: Sheet, objects: SheetObject[], ps: PageSetup | null, pag: Pagination, p: PrintPage, sizes: SheetSizes, colPos: Positions, rowPos: Positions, deps: SheetPrintDeps, ctx: HfContext, isFirst: boolean): string {
-  const tr = ps?.titleRows, tc = ps?.titleCols;
-  // titles print on the pages after the ones they are on
-  const titleRows = tr && p.rows[0] > tr[1] ? range(tr[0], tr[1]) : [];
-  const titleCols = tc && p.cols[0] > tc[1] ? range(tc[0], tc[1]) : [];
+  const tr = titlesBefore(ps?.titleRows, p.rows[0]), tc = titlesBefore(ps?.titleCols, p.cols[0]);
+  const titleRows = tr ? range(tr[0], tr[1]) : [], titleCols = tc ? range(tc[0], tc[1]) : [];
   const rows = [...titleRows, ...range(p.rows[0], p.rows[1])].filter((r) => sizes.rowH(r) > 0);
   const cols = [...titleCols, ...range(p.cols[0], p.cols[1])].filter((c) => sizes.colW(c) > 0);
   const headings = !!ps?.headings;

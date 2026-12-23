@@ -268,6 +268,11 @@ function cutPieces(pieces: ReturnType<typeof chemPieces>, from: number, len: num
 /** Is a row (or column) not shown: hidden, or of height 0 in the file it came from? The arrow keys, Enter and Tab pass it over. */
 export const rowShut = (s: Sheet, r: number): boolean => s.hiddenRows.has(r) || s.rowHeights.get(r) === 0;
 export const colShut = (s: Sheet, c: number): boolean => s.hiddenCols.has(c) || s.colWidths.get(c) === 0;
+/** The first row (or column) from `from` that shows; `from` itself when none after it does. */
+const firstOpen = (from: number, end: number, shut: (i: number) => boolean): number => {
+  for (let i = from; i < end; i++) if (!shut(i)) return i;
+  return from;
+};
 
 export class SheetView {
   wb: Workbook | null = null;
@@ -3740,14 +3745,16 @@ export class SheetView {
     if (k === 'Tab' && !ctrl && !e.altKey) { e.preventDefault(); this.moveWithin(0, e.shiftKey ? -1 : 1); return; }
     if (k === 'Home' && !e.altKey) {
       e.preventDefault();
-      const { fr, fc } = this.frozen();
-      if (ctrl) { if (e.shiftKey) this.extendTo(fr, fc); else this.selectCell(fr, fc); }
+      const s = this.sheet!, { fr, fc } = this.frozen();
+      // (to the first cell shown there, as in Excel)
+      const firstCol = firstOpen(fc && ctrl ? fc : 0, MAX_COLS, (c) => colShut(s, c));
+      if (ctrl) { const r = firstOpen(fr, MAX_ROWS, (x) => rowShut(s, x)); if (e.shiftKey) this.extendTo(r, firstCol); else this.selectCell(r, firstCol); }
       else if (e.shiftKey) {
         // (the row of the corner that moves, so the rows selected stay; a whole column stays in view where it is)
         const r = this.movingCorner().r;
-        this.extendTo(r, 0, false);
-        this.reveal(r >= MAX_ROWS - 1 ? this.sel.active.r : r, 0);
-      } else this.selectCell(this.sel.active.r, 0);
+        this.extendTo(r, firstCol, false);
+        this.reveal(r >= MAX_ROWS - 1 ? this.sel.active.r : r, firstCol);
+      } else this.selectCell(this.sel.active.r, firstCol);
       return;
     }
     if (k === 'End' && ctrl) {
