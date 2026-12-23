@@ -9,7 +9,7 @@ import { bracketCloses, bracketStop, multParts, plainDelta, plainDigits, plainMi
 import { J_ASSIGNED, J_READ, J_VALUE, withoutUncertainties } from './j-label';
 import { reportSolvent, sampleOf } from './known-peaks';
 import { preferredSolvent } from './solvents';
-import { ATOM_LABEL, plainHeading, MAX_CARBON, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, PEAK_DETAILS_START, SHIFT_DECIMAL, isCondition, temperatureTwice, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutDecimalRatios, withoutFrequencyBrackets, withoutHeadingNote, withoutLiteratureList, headerParts, MULTIPLET_LETTER, conditionsToColon, carbonCountAt, withoutListLabels, withoutRatios } from './frequency';
+import { ATOM_LABEL, plainHeading, MAX_CARBON, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, PEAK_DETAILS_START, SHIFT_DECIMAL, isCondition, temperatureTwice, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutDecimalRatios, withoutFrequencyBrackets, withoutHeadingNote, withoutLiteratureList, headerParts, MULTIPLET_LETTER, conditionsToColon, carbonCountAt, withoutListLabels, withoutRatios } from './frequency';
 import { outsideBrackets, withoutShiftLabels } from './shift-labels';
 
 /** Whether the text has a whole number with a peak's details in brackets after it, "7 (s, 1H)", "128 (2C)", "7 (d, J = 8 Hz)", "170 (C=O)"; not a
@@ -158,7 +158,8 @@ export function parsePeakLists(text: string): MeasuredList[] {
   // (a range's en dash and figure dash stay: plainJSpaces would make them hyphens)
   // (and an italic 𝛿 from a PDF is a δ)
   // (and a solvent ratio's decimals, "CDCl3/CD3OD 9.5/0.5", are no shifts)
-  const t = withoutRatios(withoutDecimalRatios(plainHeading(plainDigits(plainMinus(plainSpaces(plainDelta(text)))))))
+  // (and a literature's shifts after the measured ones, "; lit. δH 7.30", are left out)
+  const t = withoutLiteratureShifts(withoutRatios(withoutDecimalRatios(plainHeading(plainDigits(plainMinus(plainSpaces(plainDelta(text)))))))
     // (a heading joined by hyphens or dashes, "1H-NMR", "13C–NMR", "13C{1H}-NMR", "13C-{1H} NMR", with a space
     // instead, as Import SI reads it, so every pattern below knows it)
     // (a line may break at the hyphen, "1H-\nNMR", and APT come between, "13C APT-NMR": it shows every carbon,
@@ -171,13 +172,13 @@ export function parsePeakLists(text: string): MeasuredList[] {
     // (and one with a dash before NMR, "1H-NMR", "13C{1H}–NMR", as printing and Import SI read it)
     .replace(/(\d[A-Z][a-z]?(?:\s?\{[^{}]{0,40}\})?)\s{0,3}[-\u2012-\u2014]\s{0,3}(?=NMR\b)/g, '$1 ')
     // (nor are a literature's shifts in square brackets, "171.4 [lit. δ 171.5]", as the SI Project leaves out every square bracket)
-    .replace(/\[\s{0,3}(?:[Cc]f\.?\s{0,3}(?:[Ll]it|δ)|[Ll]it(?:erature)?(?![A-Za-z]))[^[\]]{0,200}\]/g, ' ');
+    .replace(/\[\s{0,3}(?:[Cc]f\.?\s{0,3}(?:[Ll]it|δ)|[Ll]it(?:erature)?(?![A-Za-z])|[Rr]eported\s{0,3}δ)(?:[^[\]]|\[[^[\]]{0,20}\]){0,400}\]/g, ' '));
   const marks: { at: number; nuc: CheckNucleus; head: boolean }[] = [];
   // (a δH or δC glued to its first shift or label, "δH7.26", "δC1 (14.1)", "δH−0.05", is a mark too,
   // though not a solvent, "δ H2O 4.79", nor a δC or δH inside a peak's brackets, "7.26 (s, 1H, δC128.4)")
   const inside = pairedInside(t);
   const re = /\b(1H|13C)(?:\s*\{[^{}]{0,40}\})?\s*NMR|δ\s*([HC])(?![A-Za-z]|\d+[A-Z])/g;
-  for (let m: RegExpExecArray | null; (m = re.exec(t));) if (m[1] || !(inside(m.index) || literatureHead(t, marks[marks.length - 1]?.at ?? -1, m.index))) marks.push({ at: m.index, nuc: m[1] ? (m[1] as CheckNucleus) : m[2] === 'H' ? '1H' : '13C', head: !m[1] });
+  for (let m: RegExpExecArray | null; (m = re.exec(t));) if (m[1] || !inside(m.index)) marks.push({ at: m.index, nuc: m[1] ? (m[1] as CheckNucleus) : m[2] === 'H' ? '1H' : '13C', head: !m[1] });
   // where a list stops short of the next 1H or 13C mark: another nucleus's list (19F, 31P NMR) or
   // the rest of the paragraph (HRMS, IR, mp, [α]D, Rf), whose numbers aren't shifts
   const ends = [...t.matchAll(LIST_END)].filter((m) => !m[1] || (m[1] !== '1H' && m[1] !== '13C'));
@@ -235,14 +236,6 @@ export function parsePeakLists(text: string): MeasuredList[] {
     else blocks.push({ nuc: m.nuc, text: part });
   });
   return blocks.map((b) => parseBlock(b.text, b.nuc)).filter((l) => l.peaks.length);
-}
-
-/** Whether the δH or δC at `at` is a literature's after the shifts of the list that starts at `from`, "…, 2.10 (s, 3H); lit. δH 7.30": no new list
- *  (withoutLaterLiterature takes its shifts out). */
-function literatureHead(t: string, from: number, at: number): boolean {
-  if (from < 0 || !/(?:^|[^A-Za-z\d-])[Ll]it(?:\.:?|:|erature:?)?\s{0,3}(?:values?\s{1,3}|data\s{1,3})?(?:in\s{1,3}[^\s,;:δ()]{1,20}\s{0,3}[:,]?\s{0,3})?$/.test(t.slice(Math.max(from, at - 60), at))) return false;
-  const before = t.slice(from, at);
-  return /δ\s?[HC]?\s?[-−]?\d/.test(before) || SHIFT_DECIMAL.test(withoutFrequencies(withoutFrequencyBrackets(before)));
 }
 
 /** Whether a place in the text lies inside a pair of round brackets (one never closed doesn't count). */

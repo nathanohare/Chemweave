@@ -22,7 +22,19 @@ describe('Typed NMR reports ▸ literature values', () => {
     // (a number too far from the literature's to end one multiplet is the list's own next shift)
     both(`${H}δ 5.30 (s, 1H), lit. δ 5.32 and 2.10 (s, 3H)`, [5.3, 2.1]);
     both(`${H}δ 7.26 (s, 1H), 2.10 (s, 3H), as in the literature. δ 1.25 (s, 9H)`, [7.26, 2.1, 1.25]);
+    both(`${H}δ 5.30 (s, 1H), lit. δ 5.32 – 4.50 (s, 1H)`, [5.3, 4.5]);
+    both(`${H}δ 5.30 (s, 1H), lit. δ 7.80–6.50 (m, 5H), 2.10 (s, 3H)`, [5.3, 2.1]);
+    // (compared with the shift just before it, not with the whole list)
+    both(`${H}δ 7.26 (s, 1H), consistent with lit. δ 7.30, 2.10 (s, 3H), 1.25 (s, 9H)`, [7.26, 2.1, 1.25]);
+    both(`${C}δ 171.4, 60.5, lit. δC 171.0, 60.1, 14.0`, [171.4, 60.5]);
+    // (a second compound's list with a header of its own)
+    expect(check('δC (101 MHz, CDCl3) 128.4. Compound 4: known, lit. δH (400 MHz, CDCl3) 5.30 (s, 1H), 2.10 (s, 3H)')).toEqual([[128.4], [5.3, 2.1]]);
     expect(check('1H NMR (400 MHz, CDCl3) δH 7.26 (s, 1H); lit. δH 7.30 (s, 1H). δC 171.4, 60.5')).toEqual([[7.26], [171.4, 60.5]]);
+  });
+  it('leave a list with no δ of its own as it is', () => {
+    both('1H NMR (400 MHz, CDCl3): 7.26 (s, 1H), 2.10 (s, 3H); lit. δH 7.30, 2.12.', [7.26, 2.1]);
+    both('13C NMR (101 MHz, CDCl3) 171.4, 60.5; lit. δC 171.5, 60.7', [171.4, 60.5]);
+    both('13C NMR (101 MHz, CDCl3): 62.7. Lit. 63.0', [62.7]);
   });
   it('in square brackets are left out', () => {
     both(`${C}δ 171.4 [lit. δ 171.5], 60.5`, [171.4, 60.5]);
@@ -36,6 +48,7 @@ describe('Typed NMR reports ▸ 13C lists', () => {
     both(`${C}δ 220.1, NHC 280.3, 128.4`, [220.1, 280.3, 128.4]);
     both(`${C}δ 170.5, carbene 285.0, 128.4`, [170.5, 285, 128.4]);
     // (another datum still ends the list)
+    both(`${C}δ 170.5, 128.4; ESI 311.2, 333.2, 105.0`, [170.5, 128.4]);
     both(`${C}δ 170.5, 128.4; MW 310.4, 120.1`, [170.5, 128.4]);
     both(`${C}δ 171, 128, 21; 310 (M+), 105, 77`, [171, 128, 21]);
   });
@@ -49,6 +62,9 @@ describe('Typed NMR reports ▸ 13C lists', () => {
     both(`${C}δC1, 171.4, C2, 60`, [171.4, 60]);
     // (the heading's C before a first shift, a label only after it)
     expect(si(`${C}δC14, 22, C3, 31`)).toEqual([14, 22, 31]);
+    expect(si(`${C}δC14, 22, C31, 128`)).toEqual([14, 22, 128]);
+    // (a compound's code is no label)
+    both('13C NMR of compound A1 (25.0, TFA salt) (101 MHz, CDCl3): 170.5, 60.5', [170.5, 60.5]);
   });
   it('end at an optical rotation and at a mass', () => {
     expect(si(`${C}δ 170.5, 128.4, 21.0; α²⁰D +25.3`)).toEqual([170.5, 128.4, 21]);
@@ -56,6 +72,7 @@ describe('Typed NMR reports ▸ 13C lists', () => {
   });
   it('are read past the locants of a name with a capital', () => {
     both(`${C}δ 170, 128, 1,2-Dichloroethane 43, 21`, [170, 128, 43, 21]);
+    expect(si(`${C}δ 170, 128, 43,21-Bis 14`)).toEqual([170, 128, 43, 21, 14]);
   });
   it('before their header are read whole', () => {
     both('13C NMR C1 (170.5, C=O), C2 (60.5, CH2) (101 MHz, CDCl3)', [170.5, 60.5]);
@@ -75,8 +92,12 @@ describe('Typed NMR reports ▸ labels and couplings', () => {
     expect(couplings(t).map((c) => c.value)).toEqual([245, 21, 8]);
     expect(couplings(`${H}δ 7.26 (d, J = 8.0 Hz, 1H); lit. δ 7.30 (d, J = 8.3 Hz, 1H)`).map((c) => c.value)).toEqual([8]);
   });
+  it('couplings stay where a literature word stands before the list', () => {
+    expect(couplings('1H NMR (400 MHz, CDCl3), in agreement with lit.: δ 7.26 (d, J = 8.0 Hz, 2H)').map((c) => c.value)).toEqual([8]);
+    expect(couplings('mp 120 °C; lit. 121.5 °C, 1H NMR (400 MHz, CDCl3) δ 7.26 (d, J = 8.0 Hz, 2H)').map((c) => c.value)).toEqual([8]);
+  });
   it('long texts of these forms are read in one pass', () => {
-    for (const part of ['lit. δ 5.32 to ', 'lit in ', 'C1, 14, ', '1,2-', '[lit. ', 'J = 8; ', 'C1 (170,5, ']) {
+    for (const part of ['lit. δ 5.32 to ', '; lit. δH 5.32 ', 'ligand 285.0, ', 'lit in ', 'C1, 14, ', '1,2-', '[lit. ', 'J = 8; ', 'C1 (170,5, ']) {
       const from = performance.now();
       const t = `${C}δ 170.5, ${part.repeat(4000)}`;
       check(t); si(t); couplings(t);
