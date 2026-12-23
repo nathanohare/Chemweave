@@ -138,6 +138,10 @@ describe('a ligand in brackets on a metal', () => {
     // (another ligand in small letters after it: pyridine C5H5N, acetylacetonate C5H7O2)
     await each({ 'Pd(iPrS)2py': 'C11H19NPdS2', 'Pd(MeO)2acac': 'C7H13O4Pd' });
     expect(await smiles(labeled('Pd(MeO)2acac'))).toMatch(/^C\[O\]\[Pd\]/);
+    // (bipyridine C10H8N2, phenanthroline C12H8N2)
+    await each({ 'Pd(MeO)2bpy': 'C12H14N2O2Pd', 'Pd(iPrS)2bpy': 'C16H22N2PdS2', 'Pd(MeO)2phen': 'C14H14N2O2Pd' });
+    for (const l of ['Pd(MeO)2bpy', 'Pd(iPrS)2bpy', 'Pd(MeO)2phen']) expect(await smiles(labeled(l)), l).toBe(await smiles(labeled(l.replace(/2(bpy|phen)$/, '2($1)'))));
+    for (const l of ['bipy', 'dtbbpy', 'terpy', 'dba']) expect(await smiles(labeled(`Pd(MeO)2${l}`)) ?? '', l).not.toMatch(/\[CH2\]/);
     expect(expanded('Pd(iPrS)2')).not.toMatch(/Si|Sn/);
     expect([typed('Pd(iPrS)2'), typed('Pd(iPr3N)2Cl2')]).toEqual(['C6H14PdS2', 'C18H42Cl2N2Pd']);
     // (two phosphine oxides and two chlorides: palladium(II), d⁸, 16 electrons: Crabtree, chapter 2)
@@ -226,12 +230,14 @@ describe('a metal with two oxo groups and other ligands', () => {
       'MoO2(acac)2': 'C10H14MoO6', 'MoO2(OH)2': 'H2MoO4', MoO2Cl2: 'Cl2MoO2', 'UO2(NO3)2': 'N2O8U',
     });
   });
-  it('is counted with both oxygens as oxides', () => {
+  it('is counted with both oxygens as oxides', async () => {
     // (MoO2(acac)2 and MoO2Cl2(THF)2 are molybdenum(VI), d⁰, and VO(acac)2 is vanadium(IV), d¹: Greenwood and Earnshaw,
     // Chemistry of the Elements, 2nd ed., 1997, chapters 22 and 23)
     for (const label of ['MoO2(acac)2', 'MoO2Cl2(THF)2', 'MoO2(cat)', 'MoO2(OtBu)2']) expect(count(label), label).toMatch(/^6 0 /);
     expect(count('VO(acac)2')).toMatch(/^4 1 /);
     // (and a peroxide beside them: chromium(VI), molybdenum(VI) and titanium(IV); ibid., chapters 21 and 23)
+    // (a halide before the peroxide: on the metal, no chlorate or bromate: no source needed, each O2 a ligand of its own as in MoO2(Cl)(O2))
+    for (const x of ['Cl', 'Br', 'I']) expect(await smiles(labeled(`MoO2${x}(O2)`)), x).toBe(await smiles(labeled(`MoO2(${x})(O2)`)));
     for (const label of ['CrO(O2)2', 'MoO2(O2)', 'MoO(O2)2']) expect(count(label), label).toMatch(/^6 0 /);
     expect(count('TiO(O2)')).toMatch(/^4 0 /);
     // (O2 with no oxide beside it is left as it was read, a neutral ligand to set by hand)
