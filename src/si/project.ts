@@ -1405,7 +1405,7 @@ export class SiProject {
       this.checkWritable();
       const current = await this.readTable(s, id);
       if (!current) throw new SiProjectError('This table is no longer in the project.');
-      const checkSize = (t: Json): void => { if (tableSize(t) > MAX_EDITED_CELLS) throw new SiProjectError('This table was changed in the project’s folder and would now have more than 20,000 cells, so it can’t be saved over.'); };
+      const checkSize = (t: Json): void => { if (tableSize(t) > MAX_EDITED_CELLS) throw new SiProjectError('This table was changed in the project’s folder and would now have more than 20,000 cells, so it can’t be saved over. Copy what you added to a new table, then undo it here to get the version in the folder.'); };
       checkSize(current);
       const next = { ...table };
       copyFloats(table, next);

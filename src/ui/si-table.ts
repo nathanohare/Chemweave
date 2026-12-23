@@ -582,9 +582,14 @@ export class SiTableEditor {
   private merges = 0;
 
   /** What the person is told where both changed one thing. */
-  private tell({ replaced, isBoth }: Told): void {
+  private tell({ replaced, kept, isBoth, below }: Told): void {
     const list = (l: string[]): string => { const said = [...new Set(l)], shown = said.slice(0, 5); return `${shown.join(', ')}${said.length > shown.length ? ` and ${said.length - shown.length} more` : ''}`; };
-    const say = [...(isBoth ? ['Another program saved it, so its rows can’t be matched to yours: the file’s table was added below yours. Delete the rows you don’t need.'] : []), ...(replaced.length ? [`What you entered was kept in place of ${list(replaced)}.`] : [])];
+    const say = [
+      ...(isBoth ? [`Another program saved it, so its rows can’t be matched to yours: the file’s ${below?.includes('part') ? 'changed rows were' : 'table was'} added below yours. Delete the rows you don’t need.`] : []),
+      ...(below?.includes('columns') ? ['Its columns are in another order than yours.'] : []),
+      ...(replaced.length ? [`What you entered was kept in place of ${list(replaced)}.`] : []),
+      ...(kept?.length ? [`The file’s version was kept, because its rows or columns are different now: ${list(kept)}.`] : []),
+    ];
     if (say.length) this.host.flash(`This table was also changed in the project’s folder. ${say.join(' ')}`);
   }
 
