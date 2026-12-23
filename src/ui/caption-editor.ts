@@ -12,7 +12,7 @@ import { TextEditing, type Move, type RichText } from '../text/editing';
 import { drawLayout } from '../text/draw';
 import { layoutText, wavyLines, type Measure } from '../text/layout';
 import { htmlToRich, leftOutNote, richToHtml, richToPlain } from '../text/html';
-import { fitParas, numberedAsShown, paraCount } from '../text/paragraphs';
+import { fitParas, numberedAsShown, paraCount, parasToPaste } from '../text/paragraphs';
 import { afterTyping, finishTyped, leftAsWritten, setTypingPrefs, typingPrefs } from '../text/typing';
 import { findIssues, type Issue } from '../text/chemtext';
 import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
@@ -793,7 +793,7 @@ export class CaptionEditor {
       // pasted text takes the font and size of the text it goes into, unless it brings its own
       const base = this.ed.typingStyle();
       const runs = rich.runs.map((r) => ({ ...r, size: r.size ?? base.size, ...(r.font || !base.font ? {} : { font: base.font }) }));
-      this.ed.replaceSelection(rt.normalizeRuns(runs), rich.paras.length > 1 ? rich.paras : undefined);
+      this.ed.replaceSelection(rt.normalizeRuns(runs), parasToPaste(rich.paras));
       return;
     }
     const text = data.getData('text/plain');

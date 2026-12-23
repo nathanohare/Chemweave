@@ -14,6 +14,7 @@
 // drawing and its mirror image differ, as they should. The flat drawing is read from its
 // wedges; a chair or boat is read back by fitting the template to it.
 
+import { haworthRings } from './haworth';
 import { Doc, outsideValence, type Bond, type BondDisplay } from '../model';
 import type { Vec } from '../geom';
 import { bracketedCopy, followBrackets } from './bracket-refit';
@@ -324,6 +325,29 @@ const FITS = 0.15;
 /** +1 for a substituent on the ring's top face (by the ring's own order), −1 underneath, 0 not shown. */
 export type Face = 1 | -1 | 0;
 
+/**
+ * Which of a shape's two bonds out of ring atom `at` (its axial and equatorial, `stubs`) each group there
+ * (its first atom) is on: the one it lies nearest, two groups one on each. Empty for three or more.
+ */
+function stubsOn(doc: Doc, at: number, firsts: number[], stubs: Shape['stubs'][number], fit: ViewFit): number[] {
+  const a = doc.atoms.get(at)!, c = Math.cos(-fit.turn), s = Math.sin(-fit.turn);
+  const near = firsts.map((first) => {
+    const b = doc.atoms.get(first)!;
+    if (fit.toShape && a.depth !== undefined && b.depth !== undefined) {
+      const v = apply(fit.toShape, [b.x - a.x, b.y - a.y, b.depth - a.depth]);
+      return stubs.map((st) => dot3(v, [st.d.x, st.d.y, st.z]) / (Math.hypot(st.d.x, st.d.y, st.z) || 1));
+    }
+    const d = { x: (b.x - a.x) * c - (b.y - a.y) * s, y: (b.x - a.x) * s + (b.y - a.y) * c };
+    const l = Math.hypot(d.x, d.y) || 1;
+    return stubs.map((st) => (d.x * st.d.x + d.y * st.d.y) / (l * (Math.hypot(st.d.x, st.d.y) || 1)));
+  });
+  if (near.length === 1) return [near[0][0] >= near[0][1] ? 0 : 1];
+  if (near.length !== 2) return [];
+  // the pair that fits best: one on each bond
+  const k = near[0][0] + near[1][1] >= near[0][1] + near[1][0] ? 0 : 1;
+  return [k, 1 - k];
+}
+
 /** Which face of the ring each substituent is on, by its first atom. */
 export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr)): Map<number, Face> {
   const out = new Map<number, Face>();
@@ -338,30 +362,12 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
   if (shape) {
     // read each bond as the axial or equatorial bond it lies nearest, and take that bond's face
     const n = normalOf(fit.pos.map((p) => shape.xyz[p]));
-    const c = Math.cos(-fit.turn), s = Math.sin(-fit.turn);
     const pageFace = Math.sign(normalOf(vr.ring.map((id): V3 => { const a = doc.atoms.get(id)!; return [a.x, a.y, 0]; }))[2]) || 1;
     for (const i of [0, 1, 2, 3, 4, 5]) {
       const here = vr.subs.filter((x) => x.at === vr.ring[i]);
       const stubs = shape.stubs[fit.pos[i]];
-      const a = doc.atoms.get(vr.ring[i])!;
-      const near = here.map((x) => {
-        const b = doc.atoms.get(x.first)!;
-        if (fit.toShape && a.depth !== undefined && b.depth !== undefined) {
-          const v = apply(fit.toShape, [b.x - a.x, b.y - a.y, b.depth - a.depth]);
-          return stubs.map((st) => dot3(v, [st.d.x, st.d.y, st.z]) / (Math.hypot(st.d.x, st.d.y, st.z) || 1));
-        }
-        const d = { x: (b.x - a.x) * c - (b.y - a.y) * s, y: (b.x - a.x) * s + (b.y - a.y) * c };
-        const l = Math.hypot(d.x, d.y) || 1;
-        return stubs.map((st) => (d.x * st.d.x + d.y * st.d.y) / (l * (Math.hypot(st.d.x, st.d.y) || 1)));
-      });
-      const faceOf = (k: number): Face => (Math.sign(dot3(stubs[k].xyz, n)) * shape.hand) as Face;
-      if (here.length === 1) out.set(here[0].first, faceOf(near[0][0] >= near[0][1] ? 0 : 1));
-      else if (here.length === 2) {
-        // the pair that fits best: one on each bond
-        const k = near[0][0] + near[1][1] >= near[0][1] + near[1][0] ? 0 : 1;
-        out.set(here[0].first, faceOf(k));
-        out.set(here[1].first, faceOf(1 - k));
-      }
+      const on = stubsOn(doc, vr.ring[i], here.map((x) => x.first), stubs, fit);
+      here.forEach((x, j) => { if (on[j] !== undefined) out.set(x.first, (Math.sign(dot3(stubs[on[j]].xyz, n)) * shape.hand) as Face); });
       // a wavy bond from the ring atom: either face (the configuration is not given)
       for (const x of here) {
         const b = doc.bonds.get(x.bond)!;
@@ -2053,4 +2059,123 @@ export function puckeredSixRing(doc: Doc, id: number, cache?: Map<number, boolea
   }
   cache?.set(id, got);
   return got;
+}
+
+/** The chairs of one structure read from their shape on the page alone. */
+export interface ShapedChairs {
+  /** The ones turned. */
+  rings: { ring: number[]; depth: number[] }[];
+  /** The depth each atom of the structure has as they are read. */
+  depths: Map<number, number>;
+}
+
+/** The shape a ring is read as now, and its fit (null: not a chair or boat). */
+function shapeRead(doc: Doc, ring: number[]): { sh: Shape; fit: ViewFit; depth: number[] } | null {
+  const fit = fitView(doc, { ring, subs: [] });
+  const sh = fit.view === 'flat' || fit.misfit >= FITS ? null : shapeOf(fit.shape ?? fit.view);
+  return sh && { sh, fit, depth: fit.pos.map((p) => sh.z[p] * fit.scale) };
+}
+
+/**
+ * The chairs among these atoms that show a configuration by their shape alone, by structure: a single ring
+ * with no depths (made with Flatten, or from a file without them) and a stereocentre in it, all of it and the
+ * first atom of each of its groups among them. The structure's other rings with no depths are read too, as they
+ * are given depths with it: with one depth for all its atoms, a chair left where it is would lose its shape at its
+ * own next turn. For keepChairs.
+ */
+export function shapedChairs(doc: Doc, atoms: ReadonlySet<number>): ShapedChairs[] {
+  const out: ShapedChairs[] = [];
+  const seen = new Set<number>();
+  for (const id of atoms) {
+    if (seen.has(id) || !doc.atoms.has(id)) continue;
+    const frag = doc.fragmentOf(id);
+    for (const x of frag) seen.add(x);
+    if (frag.size < 7 || onHexGrid(doc, frag)) continue;
+    let centres: Set<number> | null = null;
+    const found: { vr: ViewRing; got: NonNullable<ReturnType<typeof shapeRead>>; turned: boolean }[] = [];
+    for (const r of perspectiveRings(doc, frag)) {
+      if (r.some((x) => doc.atoms.get(x)!.depth !== undefined)) continue;
+      // (a fused or bridged ring isn't read from its shape alone)
+      const vr = viewRingOf(doc, r, { allowVariableAttachment: true });
+      if (!('ring' in vr)) continue;
+      const got = shapeRead(doc, vr.ring.ring);
+      if (!got) continue;
+      let turned = r.every((x) => atoms.has(x)) && vr.ring.subs.every((s) => atoms.has(s.first));
+      if (turned) {
+        centres ??= new Set(possibleStereocentres(doc, frag));
+        // (with every group on a wavy bond it shows no configuration)
+        const faces = r.some((x) => centres!.has(x)) ? facesOf(doc, vr.ring) : null;
+        turned = !!faces && [...faces.values()].some((f) => f !== 0);
+      }
+      found.push({ vr: vr.ring, got, turned });
+    }
+    if (!found.some((x) => x.turned)) continue;
+    const all = found.map(({ vr, got }) => ({ ring: vr.ring, depth: got.depth }));
+    const rings = all.filter((_, k) => found[k].turned);
+    const depths = new Map<number, number>();
+    if ([...frag].some((x) => doc.atoms.get(x)!.depth !== undefined)) {
+      // (a structure with depths elsewhere keeps those)
+      for (const { ring, depth } of rings) ring.forEach((x, i) => depths.set(x, depth[i]));
+    } else {
+      // each group in front of or behind its ring atom as the shape has it, and what is on it as deep as its first
+      // atom: a turn in 3-D takes the structure as one shape (as layoutRing gives them)
+      const step = new Map<string, number>();
+      const ringOf = new Map<number, (typeof all)[number]>();
+      found.forEach(({ vr, got: { sh, fit } }, k) => vr.ring.forEach((at, i) => {
+        ringOf.set(at, all[k]);
+        const firsts = vr.subs.filter((x) => x.at === at).map((x) => x.first), stubs = sh.stubs[fit.pos[i]];
+        stubsOn(doc, at, firsts, stubs, fit).forEach((s, j) => step.set(`${at},${firsts[j]}`, stubs[s].z * fit.scale));
+      }));
+      const reach = (id: number, depth: number) => {
+        const r = ringOf.get(id), i = r ? r.ring.indexOf(id) : 0;
+        const ats = r ? r.ring.map((x, k): [number, number] => [x, depth + r.depth[k] - r.depth[i]]) : [[id, depth] as [number, number]];
+        for (const [x, d] of ats) if (!depths.has(x)) { depths.set(x, d); queue.push(x); }
+      };
+      const queue: number[] = [];
+      reach(rings[0].ring[0], rings[0].depth[0]);
+      for (let i = 0; i < queue.length; i++) { // bounded: each atom of the structure once
+        const x = queue[i];
+        for (const bid of doc.adj.get(x) ?? []) {
+          const b = doc.bonds.get(bid)!, y = b.a1 === x ? b.a2 : b.a1;
+          if (!depths.has(y)) reach(y, depths.get(x)! + (step.get(`${x},${y}`) ?? -(step.get(`${y},${x}`) ?? 0)));
+        }
+      }
+      // (a Haworth ring is one with no depths (haworthRings): it stays the depth of the page, the rest in front of it or behind)
+      const haworths = haworthRings(doc, frag);
+      if (haworths.length) {
+        const page = depths.get(haworths[0].ring[0])!;
+        for (const [x, d] of depths) depths.set(x, d - page);
+        for (const { ring } of haworths) for (const x of ring) depths.delete(x);
+      }
+    }
+    out.push({ rings, depths });
+  }
+  return out;
+}
+
+/** Those chairs given the depths they are read with, before they are turned or turned over. Call inside an edit. */
+export function giveChairDepths(doc: Doc, chairs: readonly ShapedChairs[]): void {
+  for (const { depths } of chairs) for (const [id, depth] of depths) if (doc.atoms.has(id)) doc.updateAtom(id, { depth });
+}
+
+/**
+ * Those chairs after a turn on the page: a structure whose chairs read the same by their shape alone is without
+ * depths again; one that would read as its mirror image (a chair turned half round looks as its mirror image
+ * does, fitView) keeps them. Call inside the same edit.
+ */
+export function dropChairDepths(doc: Doc, chairs: readonly ShapedChairs[]): void {
+  for (const { rings, depths } of chairs) {
+    const ids = [...depths.keys()].filter((id) => doc.atoms.has(id));
+    for (const id of ids) doc.updateAtom(id, { depth: undefined });
+    const same = rings.every(({ ring, depth }) => !ring.every((x) => doc.atoms.has(x)) || shapeRead(doc, ring)?.depth.every((d, i) => d * depth[i] >= 0));
+    if (!same) for (const id of ids) doc.updateAtom(id, { depth: depths.get(id)! });
+  }
+}
+
+/** Turn atoms on the page (`turn`), their chairs staying the molecules they are read as (coordinators #1763). Call inside an edit. */
+export function keepChairs(doc: Doc, atoms: ReadonlySet<number>, turn: () => void): void {
+  const chairs = shapedChairs(doc, atoms);
+  giveChairDepths(doc, chairs);
+  turn();
+  dropChairDepths(doc, chairs);
 }

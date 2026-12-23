@@ -30,7 +30,7 @@ export interface Reference {
   /** Never changes (citations point to it): "r-1a2b3c". */
   id: string;
   type: RefType;
-  /** One per author, "Last, First" ("Fulmer, Gregory R."). A name without a comma (a group) is printed as it is. */
+  /** One per author, "Last, First" ("Fulmer, Gregory R."). A name without a comma (a group) is printed as it is, and so is one in braces, which may have a comma ("{Example Chemicals, Inc.}": see groupName). */
   authors: string[];
   title: string;
   /** The journal (abbreviated, as printed: Org. Lett.), or for a chapter the book's title. */
@@ -88,7 +88,7 @@ export function cleanRef(r: Partial<Record<keyof Reference, unknown>>): Referenc
   const id = r.id !== undefined && r.id !== null && r.id !== '' && typeof r.id !== 'object' ? String(r.id) : newRefId();
   const out = blankRef(type, id);
   let authors = r.authors;
-  if (typeof authors === 'string') authors = authors.split(/\s*;\s*|\s+and\s+|\n/);
+  if (typeof authors === 'string') authors = splitAuthors(authors);
   out.authors = Array.isArray(authors) ? authors.filter((a) => a !== null && a !== undefined).map((a) => String(a).trim()).filter(Boolean) : [];
   for (const f of TEXT_FIELDS) {
     const v = r[f];
@@ -126,6 +126,45 @@ export function splitDois(text: string): string[] {
   return out;
 }
 
+/** The group an author in braces names, without them ("{Example Chemicals, Inc.}", as BibTeX has it), or null for a name not in braces. */
+export function groupName(author: string): string | null {
+  return /^\{([^{}]+)\}$/.exec(author.trim())?.[1].trim() || null;
+}
+
+/** A group's name as an author: in braces where it has a comma, which would otherwise part a person's family name from the given one. */
+export function groupAuthor(name: string): string {
+  const n = name.replace(/[{}]/g, '').trim();
+  return n.includes(',') ? `{${n}}` : n;
+}
+
+/** An author's name to show: a group's without its braces. */
+export const authorShown = (author: string): string => groupName(author) ?? author;
+
+/** Typed authors, one per entry: parted at semicolons, line breaks and each "and", but not inside braces ({Bell and Howell} is one name). */
+export function splitAuthors(text: string): string[] {
+  const part = /;|\sand(?=\s)/iy;
+  const out: string[] = [];
+  for (const line of text.split('\n')) {
+    let depth = 0, from = 0;
+    // (braces that don't pair up are characters like any other)
+    for (const c of line) if (c === '{') depth++; else if (c === '}' && --depth < 0) break;
+    const paired = depth === 0;
+    depth = 0;
+    for (let i = 0; i < line.length; i++) {
+      if (paired && line[i] === '{') depth++;
+      else if (paired && line[i] === '}') depth--;
+      else if (!depth) {
+        part.lastIndex = i;
+        const m = part.exec(line);
+        if (m) { out.push(line.slice(from, i)); from = i + m[0].length; i = from - 1; }
+      }
+    }
+    out.push(line.slice(from));
+  }
+  // (one after a line break or semicolon may still start with its "and")
+  return out.map((a) => a.trim().replace(/^and\s+/, '')).filter(Boolean);
+}
+
 /** What stands for the authors a list leaves out, as its last author. */
 const ET_AL = 'et al.';
 /** The authors named, and whether the list ends with "et al." for the rest. */
@@ -134,10 +173,15 @@ export function namedAuthors(authors: string[]): { named: string[]; more: boolea
   return { named: more ? authors.slice(0, -1) : authors, more };
 }
 
-/** A person's family name ("Fulmer" from "Fulmer, Gregory R."). */
+/** Words only a group's name has, not a person's ("Example Chemical Society"). */
+const GROUP_WORD = /(?:^|\s)(?:Society|Collaboration|Consortium|Working Group|Committee|Commission|Council|Association|Institutes?|University|Agency|Department|Organi[sz]ation|Foundation|Administration|Ministry|Laborator(?:y|ies)|Company|Corporation|Academy|Federation|Union|Inc|Ltd|LLC|GmbH)\.?(?=\s|$)/;
+
+/** A person's family name ("Fulmer" from "Fulmer, Gregory R."), or a group's whole name (one in braces, or with a word that says it is a group). */
 export function surname(author: string): string {
-  const a = author.trim();
+  const a = author.trim(), group = groupName(a);
+  if (group !== null) return group;
   if (a.includes(',')) return a.split(',')[0].trim();
+  if (GROUP_WORD.test(a)) return a;
   const parts = a.split(/\s+/);
   return parts[parts.length - 1] ?? '';
 }
@@ -180,7 +224,10 @@ const initialsOf = (words: string[]): string => plainName(words.flatMap((w) => (
  * initials). None when it has no author.
  */
 function firstAuthor(r: Pick<Reference, 'authors'>): NameRead[] {
-  const a = (r.authors[0] ?? '').trim();
+  const first = (r.authors[0] ?? '').trim(), group = groupName(first);
+  // (a group's name with a comma may be kept without it, or as a person's, by a file saved before braces kept it)
+  if (group !== null) return [group.replaceAll(',', ' '), ...(group.includes(',') ? [group] : [])].flatMap((x) => firstAuthor({ authors: [x] }));
+  const a = first;
   const wordsOf = (s: string) => s.split(/\s+/).filter(Boolean);
   const read = (family: string[], given: string[]): NameRead[] => (family.length ? [{ last: plainName(family[family.length - 1]), initials: initialsOf(given) }] : []);
   if (a.includes(',')) return read(wordsOf(surname(a)), wordsOf(a.slice(a.indexOf(',') + 1).replaceAll(',', ' ')).filter((w) => !isSuffix(w)));
@@ -449,7 +496,7 @@ export function plainTitle(text: string): string {
   return raiseTags(decoded).replace(TITLE_TAG, (t) => (/^<\/?(?:br|p|div)\b/i.test(t) ? ' ' : '')).replace(/\s+/g, ' ').trim();
 }
 
-/** Text without the HTML tags and entities Crossref titles can carry (<i>, <sub>, &amp;). */
+/** Text without HTML tags, and with its entities as their characters. */
 function stripTags(text: string): string {
   // again until none is left, so a tag cut in two by another (<<i>i>) goes too
   let bare = text;
@@ -462,6 +509,12 @@ function stripTags(text: string): string {
     .replace(/\s+/g, ' ').trim();
 }
 
+/** Any tag, by its form (a name, then attributes with values), and comments: publishers send Crossref titles with tags of their own (<inline-formula>, <named-content content-type="…">). */
+const ANY_TAG = /<[!/]?[a-z-][^<>]*>/gi;
+const isTag = (t: string): boolean => t.startsWith('<!--') || t.includes('="') || t.includes("='") || /^<\/?[a-z][\w:.-]*\s?\/?>$/i.test(t);
+/** A text from Crossref without its tags, whatever they are. What only looks like one ("n < 5 and m > 3") stays. */
+const untagged = (text: string): string => plainTitle(text).replace(ANY_TAG, (t) => (isTag(t) ? '' : t)).replace(/\s+/g, ' ').trim();
+
 /**
  * A reference from Crossref's record of a DOI (the "message" of /works/<doi>). The journal is
  * its abbreviation (short-container-title) when Crossref has one, else its full name; an article
@@ -473,7 +526,7 @@ export function fromCrossref(m: Json): Reference {
   const authors: string[] = [];
   for (const a of arr(m.author) as Json[]) {
     if (a && str(a.family)) authors.push(`${str(a.family)}, ${str(a.given)}`.trim().replace(/,$/, ''));
-    else if (a && str(a.name)) authors.push(str(a.name));
+    else if (a && str(a.name)) authors.push(groupAuthor(str(a.name)));
   }
   const dated = [m['published-print'], m['published-online'], m.issued].find((d) => d && typeof d === 'object' && arr((d as Json)['date-parts']).length) as Json | undefined;
   const first = arr(arr(dated?.['date-parts'])[0])[0];
@@ -481,12 +534,12 @@ export function fromCrossref(m: Json): Reference {
   const full = arr(m['container-title']).map(str).filter(Boolean);
   return cleanRef({
     type, authors,
-    title: stripTags(raiseTags(str(arr(m.title)[0]))),
-    journal: stripTags(short[0] ?? full[0] ?? ''),
+    title: untagged(str(arr(m.title)[0])),
+    journal: untagged(short[0] ?? full[0] ?? ''),
     year: first ? str(first) : '',
     volume: str(m.volume), issue: str(m.issue), pages: str(m.page) || str(m['article-number']),
     doi: str(m.DOI),
-    publisher: type === 'book' || type === 'chapter' ? str(m.publisher) : '',
+    publisher: type === 'book' || type === 'chapter' ? untagged(str(m.publisher)) : '',
   });
 }
 
@@ -552,7 +605,11 @@ const SUPERSCRIPT = /\^\s*(?:\{((?:[^{}]|\{[^{}]*\})*)\}|(\\[A-Za-z]+|[^\s\\{}])
  * on the line ($_2$ → 2) and superscripts raised ($^{13}$C → ¹³C, $10^6$ → 10⁶), other commands, math signs and braces dropped.
  */
 export function delatex(text: string): string {
-  let t = text.replace(/\\textendash\b\s?|--/g, '–').replace(/\\textemdash\b\s?/g, '—');
+  // (~ is a space where a line doesn't break, 100~°C, but not in a web address, nor in \~n and \~{}, a letter's mark and the sign itself)
+  let t = text.replace(/\\url\s*\{[^{}]*\}|(?:https?:\/\/|www\.|\b10\.\d{4,9}\/)[^\s{}]+|\\[^A-Za-z]|~/g, (m) => (m === '~' ? ' ' : m));
+  // (mhchem's formulas: \ce{SO4^2-}, whose superscript goes on through its number and sign)
+  t = t.replace(/\\ce\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g, (_m, f: string) => f.replace(/\^\s*(?:\{([^{}]*)\}|(\d*[-+]|\d+))/g, (_s, group?: string, bare?: string) => superText(group ?? bare ?? '', '\ue007')).replace(/_(?=[\d{])/g, ''));
+  t = t.replace(/\\textendash\b\s?|--/g, '–').replace(/\\textemdash\b\s?/g, '—');
   t = t.replace(/\\~\{\}/g, '~').replace(/\\\\/g, ' ').replace(/\\([%_#$&{}])/g, (_m, c: string) => String.fromCharCode(0xe000 + LATEX_ESCAPED.indexOf(c))).replace(/\\[()]/g, '$');
   const accent = (_m: string, mark: string, a?: string, b?: string) => {
     const letter = (a ?? b ?? '') === '\\i' ? 'i' : (a ?? b ?? '');
@@ -621,12 +678,13 @@ function bibtexFields(body: string): Record<string, string> {
 
 /**
  * The names in a BibTeX author field: parted at each "and" outside braces ({Bell and Howell} is one
- * name), as "Last, First". A name wholly in braces is a group's, kept as it is but for its commas
- * (a comma here parts a person's family name from the given one), and "others" at the end is et al.
+ * name), as "Last, First". A name wholly in braces is a group's, kept as it is (in its braces
+ * where it has a comma: groupAuthor), and "others" at the end is et al.
  */
 function bibtexNames(field: string): string[] {
   const names: string[] = [];
-  const and = /\sand(?=\s)/y;
+  const and = /\sand(?=\s)/iy;
+  const plain = (s: string) => plainTitle(delatex(s));
   // (`shut`: where the brace group the name starts with ends)
   let depth = 0, from = 0, shut = -1;
   const end = (to: number, last = false) => {
@@ -636,9 +694,9 @@ function bibtexNames(field: string): string[] {
     // (a family name of several words is in braces: Johannes {van der Waals})
     const family = /\s(\{[^\\{}][^{}]*\})$/.exec(n);
     if (last && names.length && n === 'others') names.push(ET_AL);
-    else if (whole) names.push(delatex(n).replace(/\s*,\s*/g, ' ').trim());
-    else if (family && !n.includes(',')) names.push(`${delatex(family[1])}, ${delatex(n.slice(0, family.index))}`);
-    else names.push(flipName(delatex(n)));
+    else if (whole) names.push(groupAuthor(plain(n)));
+    else if (family && !n.includes(',')) names.push(`${plain(family[1])}, ${plain(n.slice(0, family.index))}`);
+    else names.push(flipName(plain(n)));
   };
   for (let i = 0; i < field.length; i++) {
     if (field[i] === '{') depth++;
@@ -681,7 +739,7 @@ export function parseBibtex(text: string): Reference[] {
       journal: plainTitle(delatex(e.journal || e.journaltitle || e.booktitle || '')),
       year: delatex(e.year || (e.date ?? '').slice(0, 4)),
       volume: delatex(e.volume ?? ''), issue: delatex(e.number ?? ''), pages: delatex(e.pages || e.eid || e['article-number'] || e.articleno || ''), doi: delatexAddress(e.doi ?? ''), url: delatexAddress(e.url ?? ''),
-      publisher: delatex(e.publisher || e.school || e.institution || ''), note: delatex(e.note ?? ''),
+      publisher: plainTitle(delatex(e.publisher || e.school || e.institution || '')), note: plainTitle(delatex(e.note ?? '')),
     }));
   }
   return refs;
@@ -696,10 +754,10 @@ function risRef({ tags: e, AU }: RisEntry): Reference {
   // (C7 is an article's number, where it has no pages)
   const pages = e.SP && e.EP ? `${e.SP}–${e.EP}` : e.SP || e.EP || (type === 'article' ? e.C7 : '') || '';
   return cleanRef({
-    type, authors: AU, title: plainTitle(e.TI || e.T1 || ''),
+    type, authors: AU.map(plainTitle), title: plainTitle(e.TI || e.T1 || ''),
     journal: plainTitle(e.J2 || e.JO || e.JA || e.T2 || e.JF || ''),
     year: (e.PY || e.Y1 || e.DA || '').slice(0, 4), volume: e.VL ?? '', issue: e.IS ?? '', pages,
-    doi: e.DO ?? '', url: e.UR ?? '', publisher: e.PB ?? '', note: e.N1 ?? '',
+    doi: e.DO ?? '', url: e.UR ?? '', publisher: plainTitle(e.PB ?? ''), note: plainTitle(e.N1 ?? ''),
   });
 }
 
@@ -1045,8 +1103,10 @@ interface Name { family: string; given: string; suffix: string; literal: boolean
 /** What comes after a name, not part of it. */
 const NAME_SUFFIX = /^(?:Jr|Sr|II|III|IV|2nd|3rd|\dth)\.?$/i;
 
-/** "Fulmer, Gregory R." → family Fulmer, given Gregory R.; "Smith, Jr., John" or "Smith, John, Jr." → suffix Jr.; a name without a comma is a group's, printed as it is. */
+/** "Fulmer, Gregory R." → family Fulmer, given Gregory R.; "Smith, Jr., John" or "Smith, John, Jr." → suffix Jr.; a name without a comma, or in braces, is a group's, printed as it is. */
 export function nameParts(a: string): Name {
+  const group = groupName(a);
+  if (group !== null) return { family: group, given: '', suffix: '', literal: true };
   const parts = a.split(',').map((s) => s.trim());
   if (parts.length < 2) return { family: a.trim(), given: '', suffix: '', literal: true };
   // (family, given, suffix: how EndNote, RIS files and Zotero's given names have it)
