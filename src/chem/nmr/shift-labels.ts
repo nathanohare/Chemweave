@@ -1,7 +1,7 @@
 // The headings and atom labels of a peak list, "δC1: 171.36, C2: 60.5" or "C1 – 171, C2 – 60", read past the same way by Check
 // NMR Data and the SI Project checks, so neither takes a label's number for a shift.
 
-import { withoutListLabels } from './frequency';
+import { PEAK_DETAILS_START, withoutListLabels } from './frequency';
 
 /** Tells whether a place in a text is outside brackets, the places asked in order from the start of each text. */
 export function outsideBrackets(): (text: string, at: number) => boolean {
@@ -47,7 +47,7 @@ export function withoutShiftLabels(data: string, afterDelta: boolean): string {
   if (afterDelta) {
     data = data.replace(SPACED_HEADING, (w: string, numbers: string, label?: string) => (shiftsBefore(numbers, label) ? '' : w));
     data = data.replace(DASHED_FIRST, (w: string, space: string, n: string, v: string) => (isRange(data, w, !!space, Number(n), v) ? w : ' '));
-    if (!COMMA_LABELED.test(data)) data = data.replace(HEADING_LETTER, '').replace(SPACED_LETTER, '');
+    if (!COMMA_LABELED.test(data)) data = data.replace(HEADING_LETTER, '').replace(SPACED_LETTER, '').replace(SPACED_COUNTED, (w: string, n: string, details: string) => (PEAK_DETAILS_START.test(details) ? n : w));
   }
   return withoutListLabels(data)
     // (an atom's label with a space before its number and none of ":" or "=" after it, "C 1 171.36")
@@ -60,6 +60,8 @@ export function withoutShiftLabels(data: string, afterDelta: boolean): string {
 }
 /** The H or C of a heading glued to its first shift, "δH7.26", "δC170": never a label's, "δC1 (170.5)", "δC1: 171", "δC1–C3: 60", "δC1, C2: 128.4", "δC1 171.36". */
 const HEADING_LETTER = /^[HC](?=[−-]?\d)(?![−-]?\d{1,3}[a-z']*\s*\(\s*[−-]?\d+\.\d)(?![−-]\d+[a-z'′″]*(?:\s|:))(?!\d{1,2}[a-z'′″]{0,2}(?:[–—-]|\s{1,3}(?:and|[–—])\s{1,3})[CH]?\d{1,2}[a-z'′″]{0,2}\s{0,3}:|\d{1,3}[a-z'′″]*\s{0,3}(?:[:=]|\/\s{0,3}(?:[CH]\d|\d{1,3}[a-z'′]{0,2}\s{0,3}[:=]))|\d{1,2}[a-z'′]*\s{1,3}\d{1,3}(?:\.\d|\s{0,3}(?:[,;(]|$))|(?:[12]?\d|30)[a-z'′]{0,2}\s{0,3},\s{0,3}[CH]?\d{1,3}[a-z'′]{0,2}\s{0,3}[:=])/;
-/** The H or C of a heading with a space before it, "δ H7.26", "δ C170", "δ H7 (s, 1H)": only before a number that is a shift, as "δ C1, 171.36", "δ C7 −5.2"
+/** The H or C of a heading with a space before it, "δ H7.26", "δ C170": only before a number that is a shift, as "δ C1, 171.36", "δ C7 −5.2"
  *  and "δ C2,6 128.4" start with a label. */
-const SPACED_LETTER = /^\s+[HC](?=[−-]?(?:\d{1,3}\.\d|(?:3[1-9]|[4-9]\d|[12]\d\d)(?!\d)|\d{1,3}\s{0,3}\((?!\s{0,3}[−-]?\d{1,3}\.\d)))/;
+const SPACED_LETTER = /^\s+[HC](?=[−-]?(?:\d{1,3}\.\d|(?:3[1-9]|[4-9]\d|[12]\d\d)(?!\d)))/;
+/** The same with a peak's details after a smaller number, "δ H7 (s, 1H)": "δ C1 (C=O)" is a label and its atom's group. */
+const SPACED_COUNTED = /^\s+[HC]([−-]?\d{1,3}\s{0,3}\(([^()]{0,60}))/;
