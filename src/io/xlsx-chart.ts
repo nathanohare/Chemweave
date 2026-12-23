@@ -6,7 +6,7 @@
 import { parseNoDoctype } from './xml';
 import { MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import { dmlFraction } from './dml-color';
-import { xml, xmlAttr, hex6, kid, kids, onOff, type Package, bareFormula } from './ooxml';
+import { xml, xmlAttr, hex6, kid, kids, onOff, emuOf, type Package, bareFormula } from './ooxml';
 import type { Chart, ChartAxis, ChartKind, Series, SeriesData, SeriesFit, ErrorBars, MarkerShape, Bins, BoxOptions } from '../sheet/chart';
 import { MAX_LEVEL_CHARS, MAX_LEVEL_LABELS, nameIsRef, catTexts, seenChartId, isChartEx, hasLevels, doughnutHole, holeSize, comboAs, onSecondAxis, titleMarkup, titleRunsOf, type TitleRun } from '../sheet/chart';
 import type { FitKind } from '../sheet/fit';
@@ -668,7 +668,7 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
     if (kind === 'scatter') { if (ln ? !noLine : scatterStyle !== 'marker') s.line = true; }
     else if (noLine) s.line = false;
     if (lineColour) s.color = lineColour;
-    const w = Number(ln?.getAttribute('w') ?? 0);
+    const w = emuOf(ln?.getAttribute('w'));
     if (w && !noLine && Math.abs(w / 9525 - 2) > 0.3) s.lineWidth = Math.round((w / 9525) * 10) / 10;
     const dash = kid(ln, 'prstDash')?.getAttribute('val');
     if (dash && dash !== 'solid') s.dash = /dot/i.test(dash) && !/dash/i.test(dash) ? 'dot' : 'dash';
@@ -719,7 +719,7 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
       s.sticks = true;
       const ebc = colourIn(kid(eb, 'spPr'));
       if (ebc) s.color = ebc;
-      const w = Number(kid(kid(eb, 'spPr'), 'ln')?.getAttribute('w') ?? 0);
+      const w = emuOf(kid(kid(eb, 'spPr'), 'ln')?.getAttribute('w'));
       if (w && Math.abs(w / 9525 - 1.5) > 0.2) s.lineWidth = Math.round((w / 9525) * 10) / 10;
       if (s.marker === 'none') delete s.marker;
     } else if (t === 'cust') {
