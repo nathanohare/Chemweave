@@ -235,7 +235,8 @@ describe('Excel: structures and charts stored in the file', () => {
 
 describe('Excel: a dashboard stored in the file', () => {
   const at = { x: 0, y: 0, w: 4, h: 3 }, source = { range: '=Data!$A$1:$B$3' };
-  const reopened = async (edit: (sheet: Any) => void = () => {}, book: (xml: string) => string = (x) => x) => {
+  // (written once: many tests damage it)
+  const written = async () => {
     const wb = new Workbook(['Data']), s = wb.sheet;
     wb.build(() => {
       [['Run', 'Yield'], ['1', '72'], ['2', '81']].forEach((row, r) => row.forEach((t, c) => s.setInput(r, c, t)));
@@ -248,7 +249,11 @@ describe('Excel: a dashboard stored in the file', () => {
         { id: 106, kind: 'text', ...at, x: 8, y: 3, text: 'Notes', size: 12, bold: true, align: 'center', color: '#333333' },
       ] as Tile[] });
     });
-    const files = unzipSync(await writeXlsx(wb, xlsxDeps));
+    return writeXlsx(wb, xlsxDeps);
+  };
+  let once: ReturnType<typeof written> | null = null;
+  const reopened = async (edit: (sheet: Any) => void = () => {}, book: (xml: string) => string = (x) => x) => {
+    const files = unzipSync(await (once ??= written()));
     const part = Object.keys(files).find((k) => /^customXml\/item\d*\.xml$/.test(k) && strFromU8(files[k]).includes('Chem Illustrator'))!;
     const xml = new DOMParser().parseFromString(strFromU8(files[part]), 'application/xml');
     const stored = JSON.parse(xml.documentElement.textContent!);

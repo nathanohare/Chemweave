@@ -203,7 +203,7 @@ function energySpec(): Spec {
 const titleRuns = [{ text: str, bold: true, italic: true, underline: true, sub: true, sup: true } satisfies Record<keyof TitleRun, Spec>];
 const amount: Check = (v) => typeof v === 'number' && Number.isFinite(v);
 const axis = { title: '', titleRuns, min: amount, max: amount, step: amount, log: true, grid: true, numFmt: '', reverse: true } satisfies Record<keyof ChartAxis, Spec>;
-const fit = { kind: str, showEq: true, showR2: true, intercept: amount, celsius: true, forward: amount, backward: amount, color: '', legend: true, labelAt: { x: amount, y: amount } } satisfies Record<keyof SeriesFit, Spec>;
+const fit = { kind: str, showEq: true, showR2: true, intercept: amount, celsius: true, forward: amount, backward: amount, color: '', legend: true, energy: '', labelAt: { x: amount, y: amount } } satisfies Record<keyof SeriesFit, Spec>;
 const errors = { kind: str, value: amount, plus: '', minus: '', dir: '' } satisfies Record<keyof ErrorBars, Spec>;
 const series = { name: '', nameText: true, x: '', xLevels: '', y: '', color: '', marker: '', markerSize: 0, line: true, smooth: true, dash: '', lineWidth: 0, fit, errors, labels: true, labelX: true,
   labelFmt: '', sourceFmt: '', pieLabels: '', sticks: true, as: '', secondary: true, size: '', scheme: '', themeColor: '' } satisfies Record<keyof Series, Spec>;
