@@ -320,8 +320,8 @@ export function makeRoomForPair(doc: Doc, id: number, charge: (id: number, to: n
   if (!a || !e || e.dative) return false;
   if (unpairedOn(doc, id) === 1) {
     for (const s of pairsOn(doc, id)) if (s.symbol === 'Electron') doc.removeShape(s.id);
-    // (a •+ or •− shows the unpaired electron too)
-    for (const s of [...doc.shapes.values()]) if (s.symbol && RADICAL_IONS.includes(s.symbol) && symbolOwner(doc, s) === id) doc.removeShape(s.id);
+    // (a •+ or •− shows the unpaired electron too, moved away from its atom or not)
+    for (const s of [...doc.shapes.values()]) if (s.symbol && RADICAL_IONS.includes(s.symbol) && (s.pin?.on === 'atom' ? s.pin.ref[0] : symbolOwner(doc, s)) === id) doc.removeShape(s.id);
     doc.updateAtom(id, { radical: undefined });
     charge(id, a.charge - 1);
     return true;
