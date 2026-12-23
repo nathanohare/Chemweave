@@ -157,7 +157,7 @@ Click **References** in the list. The **References** tab adds a reference by DOI
 
 | Page | What it sets |
 |---|---|
-| **Output** | Journal style (ACS, Wiley or RSC), the HRMS tolerance in ppm, and which NMR reports are added for you |
+| **Output** | Journal style (ACS, Wiley or RSC), the HRMS tolerance in ppm, how the HRMS line and its formula are written, and which NMR reports are added for you |
 | **Headings** | How headings are numbered |
 | **Page** | Header, Footer and Page Numbers |
 | **Labels** | The words and numbering for figures, tables and schemes |

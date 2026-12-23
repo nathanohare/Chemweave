@@ -647,6 +647,13 @@ export class SheetMode {
     this.view.refresh();
   }
 
+  /** The unit fits give their energies in changed (Settings ▸ Analysis): the charts and the panel show it. */
+  unitsChanged(): void {
+    if (!this.view.wb) return;
+    this.view.render();
+    this.schedulePanel();
+  }
+
   private f3(e: KeyboardEvent): void {
     const ctrl = e.ctrlKey || e.metaKey;
     if (ctrl && e.shiftKey) this.formulas.createFromSelection();

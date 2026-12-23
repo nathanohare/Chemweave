@@ -43,6 +43,7 @@ import { SparklineGroup, sparkShape, sparkSource, sparkValues, sparklineAt, grou
 import { headerRuns, paperSize, DEFAULT_MARGINS } from '../sheet/page-setup';
 import { themeOf } from '../sheet/themes';
 import { MAX_CELLS, lastLine, sizeLines } from './sheet-lines';
+import { fitEnergyUnit } from '../energy-unit';
 import { enterStep } from '../sheet/sheet-prefs';
 
 /** The row numbers' width and the column letters' height (when shown). */
@@ -1133,7 +1134,8 @@ export class SheetView {
     const dpr = window.devicePixelRatio || 1;
     const scale = this.zoom * dpr;
     // (the values of every sheet, as worked out: chemistry answers arriving change them without an edit)
-    const key = `${s.uid}|${this.wb!.edits}|${scale}|${this.wb!.sheets.map((x) => `${x.values.size}.${x.valuesGen}`).join(',')}`;
+    // (and the unit fits give their energies in, a setting)
+    const key = `${s.uid}|${this.wb!.edits}|${scale}|${fitEnergyUnit()}|${this.wb!.sheets.map((x) => `${x.values.size}.${x.valuesGen}`).join(',')}`;
     const got = this.chartCache.get(c.id);
     // (moved, by dragging or an arrow key, it is the same picture somewhere else)
     if (got && got.key === key && got.hits && samePicture(got.chart, c)) { got.chart = c; return got; }

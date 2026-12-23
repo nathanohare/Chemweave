@@ -427,6 +427,7 @@ import { BLANK_CARD, documentCategories, sheetCategories, slideCategories, templ
 import { unitPrefs } from './sheet/template-units';
 import { smilesPrefs } from './sheet/smiles-cells';
 import { isCsvSeparator, isEnterMove, sheetPrefs } from './sheet/sheet-prefs';
+import { fitEnergyUnit } from './energy-unit';
 import { lengthUnit, onLengthUnit, setLengthUnit } from './ui/length-unit';
 import { showTemplateWindow, closeTemplateWindow } from './ui/template-window';
 import { rowsLeftOutNote, copiedCellsHtml, copyMarkIn, type PastedRows } from './io/table-clip';
@@ -19069,6 +19070,15 @@ function changeAnalysisPrefs(edit: (p: AnalysisPrefs) => void): void {
 }
 // whatever changes them, the panel and the ribbon box show them
 onAnalysisPrefs(() => { labCalcPane?.setLook(analysisPrefs().labCalcLook); scheduleAnalysis(true); });
+// (and charts, whose Arrhenius and Eyring fits give energies in the unit set there)
+let chartEnergy = fitEnergyUnit();
+onAnalysisPrefs(() => {
+  if (chartEnergy === fitEnergyUnit()) return;
+  chartEnergy = fitEnergyUnit();
+  sheetMode?.unitsChanged();
+  docMode?.view.redraw();
+  editor.requestScene();
+});
 
 $('#analysis-gear').addEventListener('click', () => setAnalysisCustomize(!analysisCustomize));
 $('#analysis-body').addEventListener('change', (e) => {

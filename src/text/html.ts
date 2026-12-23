@@ -148,7 +148,8 @@ export function richToHtml(text: ClipText, opts: { justify?: Justify; defaultSiz
   // (an object written as a block is not in our own copy, as before: the document pastes its objects from its own clipboard)
   const ownRuns = opts.objectHtml ? text.runs.map((r) => (r.obj !== undefined && opts.objectHtml!(r) !== null ? { ...r, obj: undefined, text: '' } : r)) : text.runs;
   // (`ownParas`: the paragraphs as Chemweave keeps them, when the numbers written for other programs differ)
-  const own = esc(JSON.stringify({ runs: ownRuns, paras: fitParas(opts.ownParas ?? text.paras, paraCount(rt.plainText(text.runs))) }));
+  // (`size` and `font`: what a run that names none is shown in, for a paste that keeps them)
+  const own = esc(JSON.stringify({ runs: ownRuns, paras: fitParas(opts.ownParas ?? text.paras, paraCount(rt.plainText(text.runs))), size: opts.defaultSize ?? 10, font: opts.font ?? 'Arial' }));
   return `<div ${OWN_ATTR}="${own}">${html}</div>`;
 }
 
@@ -343,7 +344,14 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
     try {
       // (anything on the clipboard can carry the attribute: an own copy that doesn't read as one is
       // left out, and the HTML is read as any other program's)
-      const v = ownCopy(JSON.parse(own.getAttribute(OWN_ATTR)!), 'html');
+      const raw: unknown = JSON.parse(own.getAttribute(OWN_ATTR)!);
+      const v = ownCopy(raw, 'html');
+      if (v && opts.keepFonts) {
+        // (read as a run's own are, so a size or font that isn't one is left out)
+        const { size, font } = raw as { size?: unknown; font?: unknown };
+        const look = ownCopy({ runs: [{ text: 'x', ...(size !== undefined ? { size } : {}), ...(font !== undefined ? { font } : {}) }] }, 'html')?.runs[0];
+        v.runs = v.runs.map((r) => ({ ...(look?.size !== undefined ? { size: look.size } : {}), ...(look?.font !== undefined ? { font: look.font } : {}), ...r }));
+      }
       if (v) return { runs: rt.normalizeRuns(v.runs), paras: fitParas(v.paras, paraCount(rt.plainText(v.runs))) };
     } catch { /* read it as HTML */ }
   }
