@@ -70,12 +70,15 @@ const GAS_BEFORE = /vapou?r|gas\s*(?:density|specific gravity|:)|relative gas|\b
 export const GAS_TAG = /\(\s*(?:[a-z]+\s+)?(?:gas(?:eous)?|vapou?r)\s*[),]/i;
 const GAS_AFTER = /^[^(]{0,12}\(\s*(?:[a-z]+\s+)?(?:gas(?:eous)?|vapou?r)\s*[),]|\b(?:gas|vapou?r)\b\s*(?:density|phase)(?!\s*:?\s*[\d.])|air\s*=|vs\.?\s*air|relative to air|^\s*(?:gas(?:eous)?|vapou?r)\b/i;
 
+/** The temperatures in a text; a product's number, a small k right after it or a K with a colon ("Grade 22k 46 °C", "Grade 22K: 46 °C"), is no kelvin. */
+const temperatures = (t: string) => [...t.matchAll(TEMPERATURES)].filter((m) => !/\dk$/i.test(m[0]) || (m[2] === 'K' && t[m.index + m[0].length] !== ':'));
+
 /** A temperature in °C from text such as "115.2 °C", "239 °F (NTP, 1992)" or "388 K"; null if none is written. */
 export function readTemperature(texts: string[]): number | null {
   for (const raw of texts) {
     const t = withLeadingZero(raw);
     // (a range "-42 to -41 °C" or "40-42 °C": the first number)
-    const m = t.matchAll(TEMPERATURES).next().value;
+    const m = temperatures(t)[0];
     if (!m) continue;
     const v = toNum(m[1]);
     const u = m[2].toUpperCase();
@@ -166,7 +169,7 @@ export function readFlashPoint(texts: string[]): number | null {
   for (const raw of texts) {
     const t = withLeadingZero(raw);
     let last = 0;
-    for (const m of t.matchAll(TEMPERATURES)) {
+    for (const m of temperatures(t)) {
       const end = m.index + m[0].length, unit = m[2].toUpperCase();
       const own = ownPart(t.slice(end).split(';')[0].replace(SAME_IN_BRACKETS, ' '), unit, toCelsius(m[1], unit));
       if (closedCup(own, t.slice(Math.max(last, t.lastIndexOf(';', m.index) + 1), end - m[0].length + m[0].indexOf(m[1])))) return readTemperature([m[0]]);
