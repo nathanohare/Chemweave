@@ -40,8 +40,8 @@ function drawingOf(c: LibCompound): Doc | null {
   } catch { return null; }
 }
 
-/** A name that says which enantiomer: (S)-, (2R,3S)-, (3aR,7aS)-, (2′R)-, (+)-, L-, d-, S-. */
-const ONE_FORM = /\((?:\d{0,3}[a-z]{0,2}['’′]{0,3}[RS][,)]|[+−–-]\))|(?:^|[\s,(-])[DLdlRS]-/;
+/** A name that says which enantiomer: (S)-, (2E,4S)-, (3′aR,7aS)-, [1S,2R]-, (+)-, L-, d-, S-, levo…, dex…. Said of too many rather than too few: the entry is only left unchecked. */
+const ONE_FORM = /[([](?:[^()[\]]{0,200},)?\s?[\dα-ω]{0,4}[a-z'’′″ʹʺ]{0,4}(?:R{1,2}|S{1,2})[,)\]]|\([+−–‐-]\)|(?:^|[\s,(-])(?:[DLdlRSʟᴅ][-‐]|[Dd]ex|[Ll]evo)/;
 
 type Place = { x: number; y: number; z: number };
 /** Atoms' places about their center, sized alike whatever scale they were drawn at. */

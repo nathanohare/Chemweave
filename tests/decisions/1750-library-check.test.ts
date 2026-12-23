@@ -115,13 +115,13 @@ describe('decision: Check Library finds the compounds older versions saved as an
   it('leaves a racemate unchecked where the entry says it is one enantiomer', async () => {
     const f = { [FILE]: butanol('Racemic') }, old = entry('a', butanol('Racemic'), true, seenIn());
     const doubt = async (more: Partial<LibCompound>) => (await checkCompounds([{ ...old, ...more }], deps(f)))!.problems.map((p) => p.doubt);
-    for (const name of ['(S)-butan-2-ol', '(+)-2-butanol', '(2S)-butan-2-ol', 'S-2-butanol', 'l-2-butanol', '(2′S)-x', '(3aR,7aS)-x']) expect(await doubt({ name }), name).toEqual(["its name may be the compound's it is saved as"]);
+    for (const name of ['(S)-butan-2-ol', '(+)-2-butanol', '(2S)-butan-2-ol', 'S-2-butanol', 'l-2-butanol', '(2′S)-x', '(3aR,7aS)-x', '(3′aR)-x', '(2E,4S)-x', '[1E,2R]-x', '(αS)-x', 'levomenthol']) expect(await doubt({ name }), name).toEqual(["its name may be the compound's it is saved as"]);
     expect(await doubt({ cas: '4221-99-2' })).toEqual(["its CAS number may be the compound's it is saved as"]);
     expect(await doubt({ drawing: butanol('Absolute').contents() })).toEqual(['it has a chiral flag of its own']);
     const abs = butanol();
     abs.edit('Mark', () => abs.updateAtom([...abs.atoms.keys()][0], { enhStereo: { type: 'abs' } }));
     expect(await doubt({ drawing: abs.contents() })).toEqual(['atoms of it are marked absolute']);
-    for (const name of ['sec-butanol', '(RS)-butan-2-ol', '(±)-2-butanol', 'tert-butyl alcohol']) expect(await doubt({ name }), name).toEqual([undefined]);
+    for (const name of ['sec-butanol', '(RS)-butan-2-ol', '(2R*,3R*)-x', '(2E,4E)-x', '(1RS,2SR)-x', '(±)-2-butanol', 'tert-butyl alcohol']) expect(await doubt({ name }), name).toEqual([undefined]);
   });
 
   it('gives a repeat group in the file before the marks on its atoms', async () => {
