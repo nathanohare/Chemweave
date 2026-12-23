@@ -82,7 +82,8 @@ describe('a molecule that stands by while an acetal or ester is made', () => {
   });
   it('keeps its place among several alike', () => {
     expect(goes(['CC=O', 'OCCO', 'CCO', 'CCO'], [PRODUCT, 'O', 'CCO', 'CCO']).slice(2)).toEqual([[2], [3]]);
-    // (two of a solvent, between the reactants and products or beside them, in every order of the drawing after the arrow)
+    // (two of a solvent, between the reactants and products or beside them, in every order of the drawing after the arrow;
+    // no source needed: the solvent is one of the molecules given, looked up in the list by its own text)
     const orders = (l: string[]): string[][] => (l.length < 2 ? [l] : l.flatMap((x, i) => (l.indexOf(x) < i ? [] : orders([...l.slice(0, i), ...l.slice(i + 1)]).map((o) => [x, ...o]))));
     for (const to of orders(['CC(=O)OCc1ccccc1', 'Cl', 'C1CCOC1', 'C1CCOC1'])) for (const from of [['CC(=O)Cl', 'OCc1ccccc1', 'C1CCOC1', 'C1CCOC1'], ['C1CCOC1', 'CC(=O)Cl', 'C1CCOC1', 'OCc1ccccc1']]) {
       const got = goes(from, to), mine = from.flatMap((s, i) => (s === 'C1CCOC1' ? [got[i]] : []));
