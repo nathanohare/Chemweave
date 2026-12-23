@@ -11,7 +11,7 @@ import { MemoryFolder } from '../src/si/folder';
 import { SiProject } from '../src/si/project';
 import { deleteFromTrash, listTrash } from '../src/si/trash';
 import { PanelFields, buildParaRows } from '../src/ui/para-rows';
-import type { ParaStyle } from '../src/document/document';
+import type { ParaStyle } from '../src/model';
 import type { Tab, Workspace } from '../src/workspace';
 
 afterEach(() => { document.body.replaceChildren(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
