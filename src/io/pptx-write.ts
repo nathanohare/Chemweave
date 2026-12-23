@@ -2334,13 +2334,15 @@ class Writer {
     const pr = lineXml ? spPrPrint(lineXml, 'look') : '';
     // (and how far the shapes an elbow is stuck to were turned as it was routed, for reading its frame back)
     const turns = r.elbow ? [r.from, r.to].map((g) => (g && turnOf ? turnOf(g.shape) : 0)) : [];
-    const tag = this.addTags(path, { [TAG.connector]: JSON.stringify({ v: 1, a: ordered(keep), sid: r.id, ...(pr ? { pr } : {}), ...(turns.some((x) => x) ? { turns } : {}) }), ...this.apartTag(r) });
+    const st = site(r.from), end = site(r.to);
+    // (and which ends PowerPoint is told are joined, to tell one it took off from one it has no connection site for)
+    const joined = r.from || r.to ? { joined: [!!st, !!end] } : {};
+    const tag = this.addTags(path, { [TAG.connector]: JSON.stringify({ v: 1, a: ordered(keep), sid: r.id, ...(pr ? { pr } : {}), ...(turns.some((x) => x) ? { turns } : {}), ...joined }), ...this.apartTag(r) });
     const nvPr = `<p:nvPr><p:custDataLst><p:tags r:id="${tag}"/></p:custDataLst></p:nvPr>`;
     // a curved arrow is a shape drawn along the curve (programs route a connector afresh, square),
     // and so is an elbow PowerPoint has no bent connector for: PowerPoint repairs a connector
     // drawn as a path by deleting the slide's contents
     if (curved) return `<p:sp><p:nvSpPr><p:cNvPr id="${id}"${nameAttrs(name, r.hidden)}/><p:cNvSpPr/>${nvPr}</p:nvSpPr><p:spPr>${frame}${geom}${ln}</p:spPr></p:sp>`;
-    const st = site(r.from), end = site(r.to);
     const ends = `${st ? `<a:stCxn id="${st.id}" idx="${st.idx}"/>` : ''}${end ? `<a:endCxn id="${end.id}" idx="${end.idx}"/>` : ''}`;
     return `<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="${id}"${nameAttrs(name, r.hidden)}/>${ends ? `<p:cNvCxnSpPr>${ends}</p:cNvCxnSpPr>` : '<p:cNvCxnSpPr/>'}${nvPr}</p:nvCxnSpPr>` +
       `<p:spPr>${frame}${geom}${ln}</p:spPr></p:cxnSp>`;
