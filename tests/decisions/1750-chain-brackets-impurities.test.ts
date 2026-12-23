@@ -13,7 +13,7 @@ import { modifierHints } from '../../src/editor/cursor-aids';
 import { StructureChecks } from '../../src/chem/warnings';
 import { shownProblems } from '../../src/live/visible';
 import { checkDrawings } from '../../src/ui/mode-problems';
-import { unpairedRepeatAtom, unpairedRepeats } from '../../src/chem/polymer';
+import { unpairedRepeatAtoms, unpairedRepeats } from '../../src/chem/polymer';
 import { analysisHtml, countedRow, withNotes } from '../../src/ui/analysis-panel';
 import { rGroupCells, rowMasses, rowMolfiles, type RowExport, type RowMass } from '../../src/chem/rgroup';
 import { bracketsAround } from '../../src/objects';
@@ -168,9 +168,21 @@ describe('a repeat bracket with no partner', () => {
     let far = 0;
     // (nearer the bracket's lower end than anything of its own structure, but no bond of it runs through the bracket)
     doc.edit('Draw', () => { far = doc.addAtom(90, 20).id; });
-    const at = unpairedRepeatAtom(doc, shapes[0])!;
+    const at = unpairedRepeatAtoms(doc, shapes[0])[0];
     expect(doc.fragmentOf(at).size).toBe(6);
     expect(doc.fragmentOf(at).has(far)).toBe(false);
+    // (one bracket drawn across two structures is on both)
+    const two = glycol('n', 'right').doc;
+    let second: number[] = [];
+    two.edit('Draw', () => {
+      const [a, b] = [two.addAtom(70, 8), two.addAtom(110, 8)];
+      two.addBond(a.id, b.id);
+      second = [a.id, b.id];
+    });
+    const on = unpairedRepeatAtoms(two, [...two.shapes.values()][0]);
+    expect(on.map((id) => two.fragmentOf(id).size).sort()).toEqual([2, 6]);
+    expect(rowMolfiles(two, second, [], [{ values: [] }])).toEqual([null]);
+    expect(rowMolfiles(two, [...two.fragmentOf(1)], ['R1', 'R2'], [{ values: ['H', 'H'] }])).toEqual([null]);
     const html = analysisHtml({ error: 'No answer' } as FragmentResult, 0, '[M+H]+', {});
     const box = document.createElement('div');
     box.innerHTML = withNotes(html, ['The bracket <n>', 'The bracket <n>']);
@@ -223,6 +235,8 @@ describe('R-Group Table with repeat brackets', () => {
     const left = Math.min(...[...ignored.atoms.values()].map((a) => a.x)) - 4;
     ignored.edit('Move', () => { for (const s of ignored.shapes.values()) ignored.updateShape(s.id, { x1: left, x2: left }); });
     expect((await masses(ignored, [['H', 'H']]))[0]?.formula).toBe('C2H6O2');
+    // (a pair labeled with only spaces, as a file may have it, says as little as one with no label)
+    expect(await masses(glycol(' ').doc, [['H', 'H']])).toEqual([null]);
     // (brackets round the whole structure, an ion's or a transition state's, repeat nothing: ethylene glycol, C2H6O2, 62.07 g/mol, PubChem CID 174)
     const whole = glycol(undefined, 'left').doc;
     whole.edit('Draw', () => {

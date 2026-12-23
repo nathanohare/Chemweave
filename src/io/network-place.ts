@@ -34,10 +34,12 @@ export async function onOtherComputerThan(path: string, files: readonly string[]
   const isFar = await Promise.all(files.map((f) => onAnotherComputer(f)));
   const far = files.filter((_, i) => isFar[i]);
   if (!far.length || !path || hasDots(path) || !(await onAnotherComputer(path))) return far;
-  const host = shareHost(path), mount = mountOf(path);
+  // (written with "//", it is a server's only on Windows: on Mac and Linux it is "/", so its first folder names no computer)
+  const host = path.trimStart().startsWith('/') ? null : shareHost(path), mount = mountOf(path);
   // (the drive itself is on another computer: a folder of this one's drive may only link to a share, and another folder to another)
   const mounted = mount !== null && await onAnotherComputer(mount);
-  const folder = pathKey(dirName(path)).replace(/[\\/]$/, '');
+  // (the folder itself, as the workspace alone may be a link to a share)
+  const folder = await onAnotherComputer(dirName(path)) ? pathKey(dirName(path)).replace(/[\\/]$/, '') : '';
   return far.filter((f) => {
     if (hasDots(f)) return true;
     if (host !== null && shareHost(f) === host) return false;

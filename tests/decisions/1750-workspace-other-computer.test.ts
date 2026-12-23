@@ -171,6 +171,15 @@ describe('Which files are on another computer than the workspace', () => {
       .toEqual(['/Volumes/Other/b.cdxml', '/Volumes/Lab/../Other/e.cdxml', '/Volumes/Lab/w//../../Other/f.cdxml']);
   });
 
+  it('does not take a folder of this computer, or one written with "//" on a Mac, for a server', async () => {
+    // only the workspace itself is a link to a share: its folder, with a link to another one, is this computer's
+    far.of = (p) => /^c:\\work\\(?:p\.|link)/i.test(p);
+    expect(await onOtherComputerThan('C:\\Work\\P.ciworkspace', ['C:\\Work\\link\\a.cdxml', 'C:\\Work\\b.cdxml'])).toEqual(['C:\\Work\\link\\a.cdxml']);
+    agent('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)');
+    far.of = (p) => /^\/+Volumes\//.test(p);
+    expect(await onOtherComputerThan('//Volumes/Lab/P.ciworkspace', ['//Volumes/Other/a.cdxml', '//Volumes/Lab/b.cdxml'])).toEqual(['//Volumes/Other/a.cdxml']);
+  });
+
   it('keeps the latest 40 workspaces, and forgets a damaged list', () => {
     for (let i = 0; i < 45; i++) rememberOwnWorkspace(`C:\\W${i}.ciworkspace`, `list ${i}`);
     expect(isOwnWorkspace('c:/w44.ciworkspace', 'list 44')).toBe(true);

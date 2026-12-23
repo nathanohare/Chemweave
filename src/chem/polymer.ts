@@ -249,34 +249,33 @@ export function unpairedRepeatText(s: Shape): string {
   return `The repeat bracket labeled ${t.length > 12 ? `${t.slice(0, 12)}…` : t} has no partner facing it, so it isn't counted.`;
 }
 
-/** An atom of a bond a bracket is drawn across (null when it crosses none). */
-export function cutBondAtom(doc: Doc, s: Shape): number | null {
+/** An atom of each bond a bracket is drawn across: one bracket may cut more than one structure. */
+export function cutBondAtoms(doc: Doc, s: Shape): number[] {
   const [p, q] = spineOf(s);
-  for (const b of doc.bonds.values()) if (crosses(doc.atoms.get(b.a1)!, doc.atoms.get(b.a2)!, p, q)) return b.a1;
-  return null;
+  return [...doc.bonds.values()].filter((b) => crosses(doc.atoms.get(b.a1)!, doc.atoms.get(b.a2)!, p, q)).map((b) => b.a1);
 }
 
 /**
- * The atom whose structure a bracket of unpairedRepeats was drawn on: an end of a bond that runs through it,
- * or else the atom nearest its spine, no farther off than the bracket is tall. Null for one that stands by itself.
+ * Atoms of the structures a bracket of unpairedRepeats was drawn on: an end of each bond that runs through it,
+ * or else the atom nearest its spine, no farther off than the bracket is tall. None for one that stands by itself.
  */
-export function unpairedRepeatAtom(doc: Doc, s: Shape): number | null {
-  const [p, q] = spineOf(s), cut = cutBondAtom(doc, s);
-  if (cut !== null) return cut;
+export function unpairedRepeatAtoms(doc: Doc, s: Shape): number[] {
+  const [p, q] = spineOf(s), cut = cutBondAtoms(doc, s);
+  if (cut.length) return cut;
   let best: number | null = null, far = Math.hypot(q.x - p.x, q.y - p.y);
   for (const a of doc.atoms.values()) {
     const d = distToSegment(a, p, q);
     if (d < far) { far = d; best = a.id; }
   }
-  return best;
+  return best === null ? [] : [best];
 }
 
-/** Every labeled repeat group in the drawing. */
+/** Every labeled repeat group in the drawing (a label of only spaces is none). */
 export function repeatGroups(doc: Doc): RepeatGroup[] {
   const out: RepeatGroup[] = [];
   let drawn: Map<number, Shape> | undefined;
   for (const s of doc.shapes.values()) {
-    if (s.kind !== 'bracket' || !s.repeat) continue;
+    if (s.kind !== 'bracket' || !s.repeat?.trim()) continue;
     const g = repeatGroupOf(doc, s, drawn ??= drawnPairs(doc));
     if (g) out.push(g);
   }
@@ -285,7 +284,7 @@ export function repeatGroups(doc: Doc): RepeatGroup[] {
 
 /** The repeat group a labeled bracket and the one facing it make (null for any other shape, or with none facing it). */
 export function repeatGroupOf(doc: Doc, s: Shape, /** The brackets drawn as pairs, where they are known. */ drawn?: Map<number, Shape>): RepeatGroup | null {
-  if (s.kind !== 'bracket' || !s.repeat) return null;
+  if (s.kind !== 'bracket' || !s.repeat?.trim()) return null;
   const pr = partner(doc, s, drawn);
   if (!pr) return null;
   const a = spineOf(s), b = pr.spine;

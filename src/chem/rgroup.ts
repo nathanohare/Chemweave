@@ -7,7 +7,7 @@ import { isGenericLabel, rCountedAfter, tokenize } from './labels';
 import { haptoJoins, toMolfile, type MolExport } from './molfile';
 import { hasWildcard } from './formula';
 import { isHidden } from '../live/visible';
-import { bracketRegions, expandNumbered, movedCuts, repeatGroups, cutBondAtom, unpairedRepeatAtom, unpairedRepeats, type RepeatGroup } from './polymer';
+import { bracketRegions, expandNumbered, movedCuts, repeatGroups, cutBondAtoms, unpairedRepeatAtoms, unpairedRepeats, type RepeatGroup } from './polymer';
 import { inPolygon } from '../geom';
 import type { TextRun } from '../model';
 
@@ -190,8 +190,8 @@ export type RowExport = MolExport & { left: RepeatGroup[]; groups: RepeatGroup[]
 function unknownRepeat(doc: Doc, ids: ReadonlySet<number>): boolean {
   const inside = (id: number, poly: readonly { x: number; y: number }[]) => inPolygon(doc.atoms.get(id)!, [...poly]);
   const cut = (poly: readonly { x: number; y: number }[]) => [...doc.bonds.values()].some((b) => ids.has(b.a1) && inside(b.a1, poly) !== inside(b.a2, poly));
-  return bracketRegions(doc).some((r) => !r.shapes.some((s) => s.repeat) && !r.shapes.every(isHidden) && cut(r.poly))
-    || unpairedRepeats(doc).some((s) => { if (isHidden(s)) return false; const at = s.ignoreWarnings ? cutBondAtom(doc, s) : unpairedRepeatAtom(doc, s); return at !== null && ids.has(at); });
+  return bracketRegions(doc).some((r) => !r.shapes.some((s) => s.repeat?.trim()) && !r.shapes.every(isHidden) && cut(r.poly))
+    || unpairedRepeats(doc).some((s) => !isHidden(s) && (s.ignoreWarnings ? cutBondAtoms(doc, s) : unpairedRepeatAtoms(doc, s)).some((at) => ids.has(at)));
 }
 
 /**
