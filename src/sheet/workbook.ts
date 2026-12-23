@@ -14,8 +14,8 @@ import type { KeptSheetOle } from '../io/xlsx-ole';
 import { shiftOle } from './ole-anchor';
 import type { RowMoves } from './row-moves';
 import type { Contents } from '../model';
-import type { DocStyle } from '../style';
-import { ACS_1996 } from '../style';
+import type { DocStyle, PasteAnswers } from '../style';
+import { ACS_1996, ANSWERS_STEP, keepAnswers } from '../style';
 import { Chart, mapChartRefs } from './chart';
 import { Dashboard, mapDashboardRefs, renameTableInDashboard } from './dashboard';
 import { type RefToken, Node, parseFormula, shiftFormula, shiftTree, adjustFormula, adjustRef, mapRefs, moveNameRef, moveNameRefWith, nameRefAt, nameTreeAt, refText, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, tokenize, type Token } from './formula';
@@ -3780,8 +3780,17 @@ export class Workbook {
           if (c.structure) sh.setCell(rowOf(k), colOf(k), { ...c, structure: makeStructure(restyle(c.structure.contents, old)) });
         }
       }
-      this.drawingStyle = { ...next };
+      this.drawingStyle = keepAnswers(next, old);
       this.record({ sheet: null, field: 'drawingStyle', key: 0, before: old, after: this.drawingStyle });
+    });
+  }
+
+  /** The workbook's own answers when a structure is inserted (Settings, or "don't ask again" in the window that asks), as one step. */
+  setPasteAnswers(own: PasteAnswers | undefined): void {
+    const before = this.drawingStyle;
+    this.edit(ANSWERS_STEP, () => {
+      this.drawingStyle = keepAnswers(before, { ...before, pasteAnswers: own });
+      this.record({ sheet: null, field: 'drawingStyle', key: 0, before, after: this.drawingStyle });
     });
   }
 

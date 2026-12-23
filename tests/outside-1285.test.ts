@@ -13,7 +13,7 @@ import { addMolfile, readMolfile, countQueries, queryNotes, writeMolFile, molfil
 import { addChiralFlag } from '../src/chem/chiral-flag';
 import { readCdxml } from '../src/io/cdxml';
 import { speciesMolfiles } from '../src/chem/molfile';
-import { rxnBlock, parseRxn, isRxn, rxnWrittenHere, reactionGroupNames, splitReactionSmiles } from '../src/chem/reaction-io';
+import { rxnBlock, parseRxn, reactionFileGroups, isRxn, rxnWrittenHere, reactionGroupNames, splitReactionSmiles } from '../src/chem/reaction-io';
 import { bracketsAround } from '../src/objects';
 import { repeatGroups, expandNumbered } from '../src/chem/polymer';
 import { plainMeasure } from '../src/chem/reaction';
@@ -65,6 +65,7 @@ describe('Paste Reaction keeps a pasted species\' repeat brackets round its atom
     let selected: number[] = [];
     const editor = { measure: () => m, cleanUpReaction: () => false, placeClear: () => {}, structuresLocked: false, sel: null as unknown };
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }, quiet?: boolean) => Promise<boolean>>(mainBody('async function pasteReaction('), 'pasteReaction', {
+      askStereoGroups: async () => 'renumber', reactionFileGroups,
       isRxn, parseRxn, splitReactionSmiles, readMolfile, countQueries, queryNotes, addMolfile, doc, moveStructure, rxnWrittenHere, reactionGroupNames,
       usedStereoGroups, enhancedGroupsFor, enhancedGroupsFrom, atomsBox, pastedReactionNote, isReactionSmiles: () => false,
       chem: { smilesToMol: async () => null }, sameDrawing: () => ({ left: () => false }), flash: () => {},
