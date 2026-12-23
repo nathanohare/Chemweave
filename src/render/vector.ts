@@ -629,7 +629,7 @@ export function itemBounds(items: Item[]): { x1: number; y1: number; x2: number;
 }
 
 /**
- * `box` (what a picture shows) made bigger where a mitered corner's point reaches past it: itemBounds counts a line half
+ * `box` (what a picture shows) made bigger where a mitered corner's point, or the corner of a square line end, reaches past it: itemBounds counts a line half
  * its width around its points, and a sharp corner's point goes up to its limit times as far. The point is
  * (width / 2) / sin(angle / 2) from the corner, or cut off flat when that is past the limit (SVG 1.1, 11.4). The box
  * is given back as it was when every point is inside it already, as it is in an ordinary drawing.
@@ -637,7 +637,8 @@ export function itemBounds(items: Item[]): { x1: number; y1: number; x2: number;
 export function mitersInside<B extends { x1: number; y1: number; x2: number; y2: number }>(items: readonly Item[], box: B): B {
   let { x1, y1, x2, y2 } = box;
   for (const it of items) {
-    if (it.kind !== 'path' || it.stroke?.join !== 'miter') continue;
+    if (it.kind !== 'path' || !it.stroke) continue;
+    if (it.stroke.join !== 'miter') continue;
     const half = it.stroke.width / 2, limit = Math.max(1, it.stroke.miter ?? 10), cut = it.clip;
     /** The corner at (x, y) of a line arriving in direction `a` and leaving in direction `b`. */
     const corner = (x: number, y: number, a: Way | null, b: Way | null) => {

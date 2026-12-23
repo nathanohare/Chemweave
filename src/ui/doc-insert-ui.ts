@@ -10,7 +10,8 @@ import type { DocFile } from '../document/doc-file';
 import { COMPOUND, OBJECT_CHAR, fieldTexts, flatRuns, innerObjects, nextObjectId, objectOffsets, type DocObject, type DocText } from '../document/document';
 import { DATE_FORMATS, FIELD_LIST, defaultPicture, fieldEnv, formatDate, type DocProps, type FieldCode, type FieldObj } from '../document/fields';
 import { COVER_PAGES, coverParas, insertCover, partFromSelection, removeCover, type QuickPart } from '../document/quick-parts';
-import { addBookmark, bookmarksOf, placeLink } from '../document/bookmarks';
+import { addBookmark, addInnerBookmark, bookmarksOf, placeLink } from '../document/bookmarks';
+import { placeInside } from '../document/inner-objects';
 import { tocEntries } from '../document/toc';
 import { ask } from './ask';
 import { popupMenu } from './sheet-view';
@@ -22,6 +23,8 @@ export interface DocInsertHost {
   insertObject(o: DocObject, kind?: string): number;
   /** Leave a text box or table cell, back to the body. */
   stopBox(): void;
+  /** The document was changed while a cell, box or note is typed into: typing goes on there in the text as it is now. */
+  typingAgain?(): void;
   flash(msg: string, ms?: number): void;
   focus(): void;
   /** The person's saved Quick Parts, and saving them. */
@@ -316,7 +319,7 @@ export class DocInsertUI {
     f.ed.together(() => this.putCrossReference(f, got));
   }
 
-  /** The top-level table a caption in a table's cell (or in a table inside one) is in, or the id itself when it is in the text. */
+  /** The table, text box or note in the text that a caption is in (also in one inside another), or the id itself when it is in the text. */
   private placeOf(f: DocFile, id: number): number {
     const top = objectOffsets(f.t.runs);
     if (top.has(id)) return id;
@@ -325,7 +328,7 @@ export class DocInsertUI {
       seen.add(table);
       return innerObjects(f.t.objects[table]).some((i) => i === id || holds(i, seen));
     };
-    for (const [table] of top) if (f.t.objects[table]?.kind === 'table' && holds(table)) return table;
+    for (const [holder] of top) if (holds(holder)) return holder;
     return id;
   }
 
@@ -340,13 +343,19 @@ export class DocInsertUI {
       name = placed.link.slice(1);
       if (placed.t !== f.t) f.ed.update({ ...f.t, paras: placed.t.paras }, 'Bookmark');
     } else if (kind === 'c') {
-      // (a caption in a table's cell: the table's paragraph holds the bookmark, and the page is the table's)
-      const off = at.get(this.placeOf(f, Number(key))) ?? 0;
-      const para = paraAt(text, off);
-      const inCell = this.placeOf(f, Number(key)) !== Number(key);
-      const have = f.t.paras[para]?.marks?.find((m) => (inCell ? m === `_Cap${key}` : m.startsWith('_Cap')));
+      // (a caption in a table's cell or a text box: its own paragraph there holds the bookmark, as the row or the box can be
+      // on a later page than the paragraph it is in; one in a note: the paragraph with the note's number)
+      const inner = placeInside(f.t.objects, Number(key)), holder = this.placeOf(f, Number(key));
+      const para = paraAt(text, at.get(holder) ?? 0);
+      const o = inner && f.t.objects[inner.id];
+      const marks = !inner ? f.t.paras[para]?.marks : o?.kind === 'table' ? o.table.rows[inner.cell!.r][inner.cell!.c].paras?.[inner.para]?.marks : o?.kind === 'textbox' ? o.paras?.[inner.para]?.marks : undefined;
+      const have = marks?.find((m) => (holder !== Number(key) ? m === `_Cap${key}` : m.startsWith('_Cap')));
       name = have ?? `_Cap${key}`;
-      if (!have) f.ed.update({ ...f.t, paras: addBookmark(f.t, para, name).paras }, 'Bookmark');
+      if (!have) {
+        f.ed.update(inner ? addInnerBookmark(f.t, inner, name) : { ...f.t, paras: addBookmark(f.t, para, name).paras }, 'Bookmark');
+        // (typed into in a cell of its own: that text starts again with the bookmark in it)
+        if (inner) this.host.typingAgain?.();
+      }
     }
     const code: FieldCode = got.what === 'page' ? 'pageref' : got.what === 'above' ? 'abovebelow' : 'ref';
     this.host.insertObject({ kind: 'field', code, target: name }, 'Insert Cross-Reference');

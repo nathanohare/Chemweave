@@ -49,6 +49,12 @@ afterEach(() => { vi.restoreAllMocks(); });
 const A4 = { w: 595, h: 842 };
 
 describe('every page of a PDF (F894)', () => {
+  it('has each page once when what is told of a page fails', async () => {
+    const { pdfPages } = await import('../src/render/pdf-page');
+    pdf.pages = [A4, A4];
+    const got = await pdfPages(new Uint8Array([4, 5, 6]), undefined, () => { throw new Error('the list was closed'); });
+    expect(got!.map((p) => !!p.failed)).toEqual([false, false]);
+  });
   it('keeps the pages that drew when one page fails, the failed one marked in its place', async () => {
     const { pdfPages } = await import('../src/render/pdf-page');
     pdf.pages = [A4, A4, A4];
