@@ -34,6 +34,20 @@ function setFolded(s: Sheet, axis: Axis, g: { button: number; level: number }, o
   putFolded(s, axis, g.button, on ? was | bit(g.level) : was & ~bit(g.level));
 }
 
+/** The hidden rows the filter's conditions leave out: they stay hidden when the outline shows its rows, as only the filter has a way back for them. (Asked before any row goes: the values shown are worked out again only after the whole edit.) */
+function leftOut(s: Sheet, axis: Axis): (i: number) => boolean {
+  const list = axis === 'row' && s.filter && s.filterRows(), conds = Object.entries(s.filter?.conditions ?? {});
+  if (!list || !conds.length) return () => false;
+  return (r) => r >= list.r1 && r <= list.r2 && s.hiddenRows.has(r) && conds.some(([c, cond]) => s.passes(r, Number(c), cond) === false);
+}
+
+/** The rows (columns) the outline folded away: those inside a group folded with Hide Detail. A hidden one in an open group was hidden by hand. */
+function foldedAway(s: Sheet, axis: Axis): Set<number> {
+  const out = new Set<number>();
+  for (const g of outlineGroups(s, axis)) if (g.collapsed && isFolded(s, axis, g)) for (let i = g.from; i <= g.to; i++) out.add(i);
+  return out;
+}
+
 /** A summary row (column) marked collapsed in a file, before it is known which of its groups that is (see settleFolded). */
 export const FOLDED_ANY = 0xff;
 
@@ -102,26 +116,28 @@ export function group(s: Sheet, axis: Axis, from: number, to: number): boolean {
   return true;
 }
 
-/** Take rows or columns a level out (hidden ones that leave every group are shown). False when none were grouped. */
+/** Take rows or columns a level out (folded ones that leave every group are shown). False when none were grouped. */
 export function ungroup(s: Sheet, axis: Axis, from: number, to: number): boolean {
   const levels = levelsOf(s, axis);
+  const folded = foldedAway(s, axis), out = leftOut(s, axis);
   let any = false;
   for (let i = from; i <= to; i++) {
     const n = levels.get(i) ?? 0;
     if (!n) continue;
     any = true;
     setLevel(s, axis, i, n - 1);
-    if (n === 1 && isHidden(s, axis, i)) setHidden(s, axis, i, false);
+    if (n === 1 && folded.has(i) && !out(i)) setHidden(s, axis, i, false);
   }
   tidyFolded(s, axis);
   return any;
 }
 
-/** Clear Outline: every level gone, and the rows and columns it hid shown. */
+/** Clear Outline: every level gone, and the rows and columns it folded away shown. */
 export function clearOutline(s: Sheet, axis: Axis): void {
+  const folded = foldedAway(s, axis), out = leftOut(s, axis);
   for (const i of [...levelsOf(s, axis).keys()]) {
     setLevel(s, axis, i, 0);
-    if (isHidden(s, axis, i)) setHidden(s, axis, i, false);
+    if (folded.has(i) && !out(i)) setHidden(s, axis, i, false);
   }
   for (const i of [...foldedOf(s, axis).keys()]) putFolded(s, axis, i, 0);
 }
@@ -178,9 +194,9 @@ export function setCollapsed(s: Sheet, axis: Axis, g: OutlineGroup, collapse: bo
     return;
   }
   setFolded(s, axis, g, false);
-  const folded = inner.filter((x) => isFolded(s, axis, x));
+  const folded = inner.filter((x) => isFolded(s, axis, x)), out = leftOut(s, axis);
   for (let i = g.from; i <= g.to; i++) {
-    if (folded.some((x) => i >= x.from && i <= x.to)) continue;
+    if (folded.some((x) => i >= x.from && i <= x.to) || out(i)) continue;
     setHidden(s, axis, i, false);
   }
 }
@@ -192,7 +208,8 @@ export function groupAtButton(s: Sheet, axis: Axis, at: number, level: number): 
 
 /** The 1 2 3 buttons: show rows (or columns) above a level, hide the deeper ones. */
 export function showLevel(s: Sheet, axis: Axis, n: number): void {
-  for (const [i, lv] of levelsOf(s, axis)) setHidden(s, axis, i, lv >= n);
+  const out = leftOut(s, axis);
+  for (const [i, lv] of levelsOf(s, axis)) setHidden(s, axis, i, lv >= n || out(i));
   // the groups at level n and deeper are folded, those above it open
   const groups = outlineGroups(s, axis);
   for (const g of groups) setFolded(s, axis, g, g.level >= n);
@@ -207,6 +224,7 @@ export function showLevel(s: Sheet, axis: Axis, n: number): void {
 export function autoOutline(s: Sheet, R: Range): number {
   let made = 0;
   for (const axis of ['row', 'col'] as Axis[]) {
+    const folded = foldedAway(s, axis), out = leftOut(s, axis);
     const spans: [number, number][] = [];
     for (let r = R.r1; r <= R.r2; r++) {
       for (let c = R.c1; c <= R.c2; c++) {
@@ -247,7 +265,7 @@ export function autoOutline(s: Sheet, R: Range): number {
       if (n === was) return;
       setLevel(s, axis, i, n);
       // (a line that leaves every group shows, as with Ungroup)
-      if (!n && isHidden(s, axis, i)) setHidden(s, axis, i, false);
+      if (!n && folded.has(i) && !out(i)) setHidden(s, axis, i, false);
     });
     tidyFolded(s, axis);
   }
@@ -376,17 +394,9 @@ const subtotalKind = (s: Sheet, r: number, R: Range): boolean | 'maybe' => {
 
 /** Remove All: the subtotal rows go, and the outline with them. Returns the table's block afterwards. */
 export function removeSubtotals(s: Sheet, R: Range): Range {
-  // the rows the outline folded away: those inside a group whose rows are all hidden. A hidden
-  // row inside an open group (or in none) was hidden by hand, and stays hidden
-  const folded = new Set<number>();
-  for (const g of outlineGroups(s, 'row')) {
-    if (!g.collapsed || g.to < R.r1 || g.from > R.r2 + 1) continue;
-    for (let r = g.from; r <= g.to; r++) folded.add(r);
-  }
-  // (those a filter's conditions leave out stay hidden: with the outline gone, only those have a way back. Asked
-  // before any row goes, as the values shown are worked out again only after the whole edit)
-  const list = s.filter && s.filterRows(), conds = Object.entries(s.filter?.conditions ?? {});
-  if (list) for (const r of folded) if (r >= list.r1 && r <= list.r2 && conds.some(([c, cond]) => s.passes(r, Number(c), cond) === false)) folded.delete(r);
+  // the rows the outline folded away, but for those a filter leaves out
+  const folded = foldedAway(s, 'row'), filtered = leftOut(s, 'row');
+  for (const r of folded) if (filtered(r)) folded.delete(r);
   // (found before any goes: each is known by the rows it adds up)
   const gone: number[] = [], rows = subtotalRows(s, R);
   for (let r = R.r1 + 1; r <= R.r2; r++) if (rows.has(r)) gone.push(r);
