@@ -10,7 +10,7 @@ import { baseName, joinPath, sepOf, trimEndSep, windowsPath, networkPath } from 
 import { onAnotherComputer } from '../io/network-place';
 import { SHOW_TOOLS, describeLink, doiOf, filePath, joinPlace, keyOfLink, linkKind, normalizeLink, slideOfLink, splitPlace, type LinkKind, type LinkPlace } from '../links';
 import { askOpen, shownPath } from './confirm';
-import { BLANK_START, INVISIBLE_START } from '../text/invisible';
+import { BLANK_START, INVISIBLE_START, blankEnd } from '../text/invisible';
 import { shownUrl, withoutPassword, withoutPasswords } from '../web-error';
 
 const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -86,6 +86,8 @@ export async function followLink(given: string): Promise<void> {
   // as nothing (invisible.ts BLANK_START, the same set a copied link is judged by, own-copy.ts
   // allowedLink), as the link it is: ' ms-msdt:' is still another program's address, ' https://'
   // still a web page; coordinators #808, from #908)
+  // (and past those after it, as allowedLink does)
+  given = given.slice(0, blankEnd(given));
   const link = given.replace(BLANK_START, '');
   // (a place in this file is written #name, never with a space before it: ' #notes.cdxml' is a file)
   const kind = /^[ \u00a0]+#/.test(given.replace(INVISIBLE_START, '')) ? 'file' : linkKind(link);

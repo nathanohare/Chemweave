@@ -172,6 +172,24 @@ export class ToolboxEditor {
     this.els.jiggle.addEventListener('change', () => this.change((s) => ({ ...s, jiggle: this.els.jiggle.checked ? undefined : false })));
     this.els.cols.addEventListener('change', () => void this.resize(Number(this.els.cols.value), this.grid().rows));
     this.els.rows.addEventListener('change', () => void this.resize(this.grid().cols, Number(this.els.rows.value)));
+    // a press on a cell's × or fly-out mark takes the focus from a grid size just typed, which draws the
+    // board again under the mouse: the button is gone before its click, so what it does is done as the mouse comes up
+    // (by its button, which may be in another cell of the new grid)
+    let pressed: { b: HTMLElement; cell: string; x: number; y: number } | null = null;
+    d.addEventListener('mousedown', (e) => {
+      const b = (e.target as Element).closest<HTMLElement>('.tbe-x, .tbe-mk');
+      const cell = b && this.grid().cells[Number(b.closest<HTMLElement>('.tbe-cell')?.dataset.i)];
+      pressed = b && cell && e.button === 0 ? { b, cell, x: e.clientX, y: e.clientY } : null;
+    }, true);
+    d.addEventListener('mouseup', (e) => {
+      const p = pressed;
+      pressed = null;
+      if (!p || p.b.isConnected || Math.hypot(e.clientX - p.x, e.clientY - p.y) > 5) return;
+      const i = this.grid().cells.indexOf(p.cell);
+      if (i < 0) return;
+      if (p.b.classList.contains('tbe-x')) this.remove(i);
+      else this.newFlyout(i);
+    }, true);
     this.els.preset.addEventListener('change', () => {
       const [c, r] = this.els.preset.value.split('x').map(Number);
       this.els.preset.value = '';

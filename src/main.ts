@@ -433,6 +433,7 @@ import { Keeper } from './keep/keeper';
 import { WebUpdates } from './ui/web-update';
 import { choose as chooseButtons, notice } from './ui/keep-ui';
 import { notSavedYet, sayIfNotSaved, sayWhenClear } from './ui/message-wait';
+import { macKeys, watchMacTips } from './ui/mac-keys';
 import { runZoteroOn, type ZoteroCommand } from './document/zotero-live';
 import { DeckStore, type DeckZoteroHost } from './deck/zotero-deck';
 import { DEFAULT_KEEP, type KeepPrefs } from './keep/prefs';
@@ -951,10 +952,10 @@ const OFF_BAR: ToolbarItem[] = [
 ];
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
-/** Text that names the Ctrl key, as a Mac reads it (Cmd: the app takes ⌘ wherever it takes Ctrl). */
-const macKeys = (text: string) => (isMac ? text.replace(/\bCtrl\+/g, 'Cmd+') : text);
 // the ribbons' and menus' own tool tips, once
 if (isMac) for (const el of document.querySelectorAll<HTMLElement>('[title*="Ctrl+"]')) el.title = macKeys(el.title);
+// (and those made later, as the pointer or the focus comes to them)
+watchMacTips(document);
 
 /** The keys that do an action, as people read them. */
 function keysOf(ctx: KeyContext, action: string): string[] {
@@ -9634,6 +9635,7 @@ async function addToCompoundLibrary(): Promise<void> {
   const from = t.ref.kind === 'path' ? t.ref.path : '';
   // (the structures too: they are read as this starts, before the library is loaded)
   const reading = selectedForLibrary();
+  const opening = !libraryReady;
   const lib = await useLibrary();
   const got = await reading;
   if (typeof got === 'string') { flash(got, 6000); return; }
@@ -9645,8 +9647,10 @@ async function addToCompoundLibrary(): Promise<void> {
   const names = [...r.added, ...r.known].map((c) => c.label || c.name || formulaCharacters(c.formula)).filter(Boolean).slice(0, 4).join(', ');
   const molNotes = molNoteSentences(r.addedFrom.flatMap((g) => (g.molSource ? [g.molSource] : [])), { v3000: false });
   const unsaved = notSavedYet(lib.unsavedWhy);
-  const extra = (molNotes.length ? ` ${molNotes.join(' ')}` : '') + unsaved;
-  flash((r.added.length ? `Added ${r.added.length} compound${r.added.length === 1 ? '' : 's'} to your library${names ? ` (${names})` : ''}.` : `Already in your library${names ? ` (${names})` : ''}.`) + extra, molNotes.length || unsaved ? 9000 : 5000,
+  // (what the library's file holds that can't be read is said as it is opened, a moment before this message takes its place)
+  const unread = opening ? unreadNote(lib.now) : '';
+  const extra = (molNotes.length ? ` ${molNotes.join(' ')}` : '') + unsaved + (unread && ` ${unread}`);
+  flash((r.added.length ? `Added ${r.added.length} compound${r.added.length === 1 ? '' : 's'} to your library${names ? ` (${names})` : ''}.` : `Already in your library${names ? ` (${names})` : ''}.`) + extra, molNotes.length || unsaved || unread ? 9000 : 5000,
     { label: 'Show', run: () => void openCompoundLibrary([...r.added, ...r.known].map((c) => c.id)) });
   void sayIfNotSaved(lib, $('#flash'), (text) => flash(text, 9000));
 }
@@ -18404,7 +18408,7 @@ async function importSettingsFile(say: (text: string) => void = flash): Promise<
   // (a file of shortcuts only rebuilds only the Keyboard Shortcuts page, so what is typed on another page is kept;
   // with the Settings window open the message goes in it, as the status bar is under the window)
   const rebuilt = read.only === 'hotkeys' ? settingsWindow.reloadPage(['hotkeys'], ['hotkeys']) : settingsWindow.reloadPage();
-  (rebuilt ? (m: string) => { if (modalWindowOpen()) sayInTopWindow(m); else flash(m); } : say)(read.only === 'hotkeys' ? `Using the keys from ${got.name}.` : `Now using the settings from ${got.name}: shortcuts, toolboxes, preferences, templates, abbreviations, styles and palettes. Recent files are unchanged.`);
+  (rebuilt ? (m: string) => { if (modalWindowOpen()) sayInTopWindow(m); else flash(m); } : say)(read.only === 'hotkeys' ? `Using the keys from ${got.name}.` : `Now using the settings from ${got.name}: shortcuts, toolboxes, preferences, templates, abbreviations, styles and palettes. Recent files are unchanged.${read.cut ? ` ${read.cut}` : ''}`);
 }
 
 /** The key map of the kind of file showing, which comes before the keys for anywhere (null on a canvas or an SI project). */

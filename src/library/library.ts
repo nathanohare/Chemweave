@@ -249,9 +249,25 @@ export function parseLibrary(text: string | null | undefined): LibraryData {
   if (!raw || typeof raw !== 'object') return emptyLibrary();
   const deleted: Record<string, number> = {};
   if (raw.deleted && typeof raw.deleted === 'object') for (const [k, v] of Object.entries(raw.deleted as Record<string, unknown>)) if (typeof v === 'number') deleted[k] = v;
+  // (two items of one id: one that holds the same, but for its times and the files it was seen in, is
+  // the same item twice; one that differs is an item too, and gets an id of its own made from what it
+  // holds, the same each time the file is read)
+  const holds = (x: object): string => JSON.stringify({ ...x, added: 0, modified: 0, files: 0 });
   const byId = <T extends { id: string }>(xs: (T | null)[]): T[] => {
-    const seen = new Set<string>();
-    return xs.filter((x): x is T => !!x && !seen.has(x.id) && !!seen.add(x.id));
+    const seen = new Map<string, T>();
+    for (const x of xs) if (x && !seen.has(x.id)) seen.set(x.id, x);
+    const out: T[] = [];
+    for (const x of xs) {
+      if (!x) continue;
+      const first = seen.get(x.id)!;
+      if (x === first) { out.push(x); continue; }
+      if (holds(x) === holds(first)) continue;
+      const own = { ...x, id: stableId(x.id.slice(0, 1) || 'x', holds(x)) };
+      if (seen.has(own.id)) continue;
+      seen.set(own.id, own);
+      out.push(own);
+    }
+    return out;
   };
   const unread: UnreadItems = {};
   /** A list's items; what can't be read as one is set apart (unread), never dropped: the next save would take it out of the file. */

@@ -62,6 +62,8 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
     const d = el('dialog', { className: 'ask crystal-dialog' });
     d.setAttribute('aria-label', 'Crystal structure');
     const form = el('form', { method: 'dialog' });
+    // (the browser's own check would stop Place on Page without a word for a box on the tab not showing; read() keeps the ranges)
+    form.noValidate = true;
     form.innerHTML = `<h2>${editing ? 'Edit Crystal Structure' : 'Crystal Structure'}</h2>
       <p class="crystal-file"><button type="button" data-act="open">Open CIF…</button> <span class="crystal-name muted">No file open.</span> <select name="block" aria-label="Data block" hidden></select></p>
       <div class="crystal-tabs" role="tablist"><button type="button" role="tab" data-tab="0" aria-selected="true">Structure</button><button type="button" role="tab" data-tab="1" aria-selected="false">Crystal data</button></div>
@@ -160,7 +162,7 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
       v.probability = Number($<HTMLSelectElement>('select[name=probability]').value) as XView['probability'];
       for (const k of ['hydrogens', 'colour', 'principal', 'labels'] as const) v[k] = input(k).checked;
       const ls = parseFloat(input('labelSize').value);
-      if (ls > 0) v.labelSize = Math.min(30, ls);
+      if (ls > 0) v.labelSize = Math.min(30, Math.max(4, ls));
       v.leaders = input('leaders').checked;
       const gap = parseFloat(input('labelGap').value);
       if (gap >= 0) v.labelGap = Math.min(20, gap);
@@ -168,7 +170,7 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
       v.labelStyle = $<HTMLSelectElement>('select[name=labelStyle]').value as XView['labelStyle'];
       const w = parseFloat(input('w').value), h = parseFloat(input('h').value);
       // (the boxes show whole points: a size left as it was shown stays exactly what it was)
-      if (w >= 40 && h >= 40) size = { w: w === Math.round(size.w) ? size.w : w, h: h === Math.round(size.h) ? size.h : h };
+      if (w > 0 && h > 0) size = { w: w === Math.round(size.w) ? size.w : Math.max(40, w), h: h === Math.round(size.h) ? size.h : Math.max(40, h) };
       const ortep = v.style === 'ortep';
       $<HTMLSelectElement>('select[name=probability]').disabled = !ortep;
       input('principal').disabled = !ortep;

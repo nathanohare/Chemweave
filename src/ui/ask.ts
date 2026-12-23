@@ -16,6 +16,8 @@ export interface Field {
   type?: 'number' | 'text' | 'textarea' | 'checkbox' | 'color' | 'password' | 'heading';
   /** Grey example text shown in an empty box. */
   placeholder?: string;
+  /** The gray text again as another field is changed by the person (undefined leaves it). */
+  placeholderFor?: (values: Record<string, string>, changed: string) => Promise<string | undefined>;
   /** Grow a textarea from three to eight rows as lines are entered. */
   growRows?: boolean;
   /** A textarea that Enter sends while its text is one line (a line break at its end, as pasted, not counted); Shift+Enter starts a new line. */
@@ -360,6 +362,22 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
         }
       };
       form.addEventListener('change', follow);
+    }
+    const hinted = fields.filter((f) => f.placeholderFor);
+    if (hinted.length) {
+      let asked = 0;
+      form.addEventListener('change', (e) => {
+        const changed = [...inputs].find(([, el]) => el === e.target)?.[0];
+        if (!changed) return;
+        const mine = ++asked;
+        for (const f of hinted) {
+          void f.placeholderFor!(values(), changed).then((text) => {
+            const el = inputs.get(f.name);
+            // (an answer that comes after a later change is for a choice no longer showing)
+            if (text !== undefined && mine === asked && el && 'placeholder' in el) el.placeholder = text;
+          }, () => {});
+        }
+      });
     }
     // fields switched off by another's value (their own values still come back)
     const gated = fields.filter((f) => f.disabledWhen);

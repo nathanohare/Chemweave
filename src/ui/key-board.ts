@@ -400,6 +400,17 @@ export function keyBoard(o: KeyBoardOptions): HTMLElement {
       draw();
     };
 
+    // the row the mouse moves onto is the one Enter takes; not one the list puts under a mouse at rest,
+    // for which a browser sends the same events
+    let mouseAt: string | null = null;
+    listBox.addEventListener('mousemove', (e) => {
+      const at = `${e.screenX},${e.screenY}`, moved = mouseAt !== null && mouseAt !== at;
+      mouseAt = at;
+      const row = moved && e.target instanceof Element ? e.target.closest('.kb-remap-item') : null;
+      const idx = row ? [...listBox.querySelectorAll('.kb-remap-item')].indexOf(row) : -1;
+      if (idx >= 0 && idx !== kbIdx) { kbIdx = idx; syncActiveRow(); }
+    });
+
     let visibleActions: string[] = [];
 
     const syncActiveRow = () => {
@@ -508,7 +519,6 @@ export function keyBoard(o: KeyBoardOptions): HTMLElement {
     };
 
     function buildItemRow(action: string, text: string, colour: string, isCurrent: boolean, existingKeys: string[]): HTMLButtonElement {
-      const idx = visibleActions.length - 1;
       const row = document.createElement('button');
       row.type = 'button';
       row.className = 'kb-remap-item' + (isCurrent ? ' current' : '');
@@ -539,7 +549,6 @@ export function keyBoard(o: KeyBoardOptions): HTMLElement {
       }
 
       row.append(dot, lbl, meta);
-      row.addEventListener('mouseenter', () => { kbIdx = idx; syncActiveRow(); });
       row.addEventListener('click', () => applyChoice(action));
       return row;
     }

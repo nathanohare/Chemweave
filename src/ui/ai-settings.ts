@@ -2,7 +2,7 @@
 
 import { isTauri } from '@tauri-apps/api/core';
 import { ask } from './ask';
-import { PROVIDERS, localOnlyBlock, aiKeyRemembered, aiModel, aiModels, aiAsk, aiName, hasAiKey, rememberAiKey, setAiKey, type AiPrefs, type AiProvider } from '../ai/link';
+import { PROVIDERS, localOnlyBlock, aiKeyRemembered, aiModel, aiModels, aiAsk, aiName, hasAiKey, hasOtherKey, rememberAiKey, setAiKey, type AiPrefs, type AiProvider } from '../ai/link';
 
 const NOTE = 'Optional. Link an AI model with your API key to use it where the app offers "Use AI model", such as reading hand-drawn structures, and for the Assistant. '
   + 'Nothing is sent anywhere until you link one; after that, only what you choose to send (such as the picture being read) goes to that service, '
@@ -58,6 +58,7 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void,
       if ((changed !== 'provider' && changed !== 'base') || v.remember !== keptSo) return undefined;
       return (keptSo = String(aiKeyRemembered({ ...cur, provider: v.provider as AiProvider, base: v.base.trim() })));
     };
+    const keyHint = (kept: boolean) => (kept ? 'Saved (leave empty to keep it)' : 'Paste your key');
     const r = await ask(title, [
       ...(extras ? [
         { name: 'hOnline', label: 'Online chemical lookup', value: '', type: 'heading' as const, sec: 'online' },
@@ -69,7 +70,9 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void,
         { value: 'none', label: 'None (nothing is sent)' },
         ...(Object.keys(PROVIDERS) as Exclude<AiProvider, 'none'>[]).map((k) => ({ value: k, label: PROVIDERS[k].name })),
       ] },
-      { name: 'key', label: 'API key', type: 'password', value: carried?.key ?? '', placeholder: had ? 'Saved (leave empty to keep it)' : 'Paste your key',
+      { name: 'key', label: 'API key', type: 'password', value: carried?.key ?? '', placeholder: keyHint(had),
+        placeholderFor: async (v, changed) => (changed !== 'provider' && changed !== 'base' ? undefined
+          : keyHint(await hasAiKey({ ...cur, provider: v.provider as AiProvider, base: v.base.trim() }))),
         help: Object.values(PROVIDERS).map((p) => p.keyHelp).join(' ') },
       { name: 'model', label: 'Model', value: cur.model, placeholder: 'The service\'s suggested model', suggestions: models,
         help: 'Leave empty for: ' + (['anthropic', 'openai', 'gemini'] as const).map((k) => `${PROVIDERS[k].name.split(' ')[0]} ${PROVIDERS[k].model}`).join(', ') + '. A model must read pictures to read structures.' },
@@ -121,7 +124,9 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void,
       continue;
     }
     // a key is sent only to the address it was saved for: after the address was changed here, the one saved is not sent
-    if (testConnection && provider === 'compatible' && had && !key && !forgetting && !(await hasAiKey(next).catch(() => true))) {
+    // (said once for an address: not again each time it is saved)
+    if (testConnection && provider === 'compatible' && (saved.provider !== 'compatible' || next.base !== saved.base) && !key && !forgetting
+      && !(await hasAiKey(next).catch(() => true)) && await hasOtherKey().catch(() => false)) {
       const go = await ask('AI Model', [], { ok: 'Save Without Key', note: 'The key saved here was for another address, and a key is only sent to the address it was saved for, so none is sent to this one. Choose Cancel to paste a key for this address, or Save Without Key if this service needs none.' });
       if (!go) {
         cur = next;

@@ -26,9 +26,17 @@ describe('the library file', () => {
     expect(parseLibrary(JSON.stringify({ compounds: [{ id: 'x' }, null], references: 'nope' }))).toEqual({ ...emptyLibrary(), unread: { compounds: [{ id: 'x' }, null] } });
   });
 
-  it('keeps one item for each id', () => {
-    const text = JSON.stringify({ references: [ref('r-1', 'A'), ref('r-1', 'B')] });
-    expect(parseLibrary(text).references.map((r) => r.title)).toEqual(['A']);
+  it('gives a second, different item of one id an id of its own, the same each time it is read', () => {
+    const text = JSON.stringify({ references: [ref('r-1', 'A'), ref('r-1', 'B'), ref('r-1', 'A', 9)] });
+    const got = parseLibrary(text).references;
+    // (the third is the first again, changed at another time)
+    expect(got.map((r) => r.title)).toEqual(['A', 'B']);
+    expect(got[0].id).toBe('r-1');
+    expect(got[1].id).not.toBe('r-1');
+    expect(parseLibrary(text).references[1].id).toBe(got[1].id);
+    // (and once saved it is an ordinary item, merged with the file as it was without a third)
+    const saved = parseLibrary(libraryText({ ...emptyLibrary(), references: got }));
+    expect(mergeLibraries(parseLibrary(text), saved).references).toHaveLength(2);
   });
 
   it('round-trips tags with commas, semicolons and quotes through the editing box', async () => {

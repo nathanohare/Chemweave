@@ -98,6 +98,7 @@ export class RibbonEditor {
     const d = document.createElement('dialog');
     d.className = 'toolbox-dialog tbe rbe';
     d.setAttribute('aria-label', 'Customize the Ribbon');
+    d.tabIndex = -1; // (it can take the keyboard itself: keepFocus)
     // (every change is kept as it is made: a click outside closes it with nothing to discard)
     d.dataset.outsideClick = 'cancel';
     d.innerHTML = `
@@ -274,7 +275,25 @@ export class RibbonEditor {
 
   // ------------------------------------------------------------ drawing
 
-  private draw(): void {
+  private draw(): void { this.keepFocus(() => this.drawAll()); }
+
+  /**
+   * Draw again without losing the keyboard's place: what had the focus is found again among what was
+   * drawn, or else the window itself takes it (on the page behind, Ctrl+Z would not reach this window).
+   */
+  private keepFocus(redraw: () => void): void {
+    const d = this.d!;
+    const had = document.activeElement;
+    const kinds: [string, string][] = [['.rbe-tab', 'key'], ['.rbe-groups > .tbe-tile', 'i'], ['.tbe-row', 'key'], ['.tbe-group', 'group']];
+    const was = had && d.contains(had) ? kinds.map(([sel, name]) => ({ sel, name, value: had.closest<HTMLElement>(sel)?.dataset[name] })).find((k) => k.value !== undefined) : undefined;
+    redraw();
+    const now = document.activeElement;
+    if (!d.open || (now && now !== document.body && !(d.contains(now) && (now.matches(':disabled') || now.closest('[hidden]'))))) return;
+    const again = was && [...d.querySelectorAll<HTMLElement>(was.sel)].find((el) => el.dataset[was.name] === was.value);
+    (again ?? d).focus({ preventScroll: true });
+  }
+
+  private drawAll(): void {
     const ribbons = this.hooks.ribbons();
     const info = this.info();
     const p = this.prefs();
@@ -325,7 +344,7 @@ export class RibbonEditor {
     t.addEventListener('keydown', (e) => {
       const step = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
       const order = tabOrder(this.info().plan, this.prefs());
-      if (step && (e.ctrlKey || e.altKey)) {
+      if (step && (e.ctrlKey || e.altKey || e.metaKey)) {
         e.preventDefault();
         // (at either end nothing moves: no step for Undo to take back)
         const j = Math.max(0, Math.min(order.length - 1, i + step));
@@ -549,11 +568,12 @@ export class RibbonEditor {
       const head = document.createElement('button');
       head.type = 'button';
       head.className = 'tbe-group';
+      head.dataset.group = g.name;
       head.setAttribute('aria-expanded', String(!shut));
       head.textContent = `${shut ? '▸' : '▾'} ${g.name}`;
       head.addEventListener('click', () => {
         if (shut) { this.shut.delete(g.name); this.shut.add(`open:${g.name}`); } else { this.shut.add(g.name); this.shut.delete(`open:${g.name}`); }
-        this.drawList();
+        this.keepFocus(() => this.drawList());
       });
       list.append(head);
       if (shut) continue;

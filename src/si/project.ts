@@ -509,7 +509,9 @@ export class SiProject {
     this.texts = new Map();
     this.unreadTexts = new Set();
     this.present = new Set();
-    const files = await this.folder.list(SECTIONS_DIR, ['json', 'txt', 'mol']);
+    const files = await this.folder.list(SECTIONS_DIR, ['json', 'txt', 'mol'], (why) => this.warnings.push(why.includes('unreadable')
+      ? `Something in the ${SECTIONS_DIR} folder could not be read just now, so compounds or texts may be missing here. They are still in the folder: reload the project (Project ▸ Reload Project) before changing it.`
+      : `The ${SECTIONS_DIR} folder holds more than Chemweave lists, so some compounds or texts are not shown. They are still in the folder.`));
     for (const f of files) this.present.add(f);
     // the sections', compounds' and scheme pages' files are all asked for at once, then read in order
     this.ahead = new Map();
