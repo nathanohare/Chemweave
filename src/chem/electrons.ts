@@ -214,7 +214,7 @@ function metalLabelParts(label: string, charged = false): LabelParts | null {
   const turned = bracketedComplex(label);
   if (turned && leadingMetal(turned.ion) === null) {
     const last = metalLastParts(turned.ion);
-    return last?.ligands.every((l) => namedLigand(l) || l === 'CO') && last.ligands.some((l) => l !== 'H') ? boxedParts(turned, last) : null;
+    if (last?.ligands.every((l) => namedLigand(l) || l === 'CO') && last.ligands.some((l) => l !== 'H')) return boxedParts(turned, last);
   }
   // (a phosphine or an amide whose letters spell a metal, [PtBu2Me], [NiPr2], is no complex)
   const inBrackets = label.slice(ONIUM_BEFORE.exec(label)?.[0].length ?? 0);
