@@ -112,7 +112,7 @@ For `ISOMZ` and `ISOABUND`, the compound can also be a formula in quotes (`"C9H8
 
 You can combine them as usual: `=1000*D2/MW(B2)` turns mg into mmol.
 
-`SIGMA(group, position)` gives a Hammett substituent constant (Hansch, Leo and Taft, *Chem. Rev.* 1991, 91, 165): `=SIGMA("NO2","para")` is 0.78. Positions are `"para"`, `"meta"` and `"para-"` (σp⁻, for a lone pair or negative charge the group takes through the ring, as in phenol and anilinium acidities). Groups are written as formulas or abbreviations: NO2, CN, CF3, Cl, Br, OMe, NMe2, CO2Me, Me, H, and any other group of the Knowledge Base's Hammett table by its name there (i-C3H7, CHF2, OCH=CH2).
+`SIGMA(group, position)` gives a Hammett substituent constant (Hansch, Leo and Taft, *Chem. Rev.* 1991, 91, 165): `=SIGMA("NO2","para")` is 0.78. Positions are `"para"`, `"meta"` and `"para-"` (σp⁻, for a lone pair or negative charge the group takes through the ring, as in phenol and anilinium acidities). Groups are written as formulas or abbreviations: NO2, CN, CF3, Cl, Br, OMe, NMe2, CO2Me, Me, H, and any other group of the Knowledge Base's Hammett table by its name there (i-C3H7, CHF2, OCH=CH2). A group whose σp⁻ was never measured, such as NHMe, gives #N/A for `"para-"`, as `HAMMETT` does.
 
 `HAMMETT(structure, quantity, reference)` reads the groups off a drawn structure instead. The reference is the position they are counted from: `"wavy"` for a wavy bond on the ring carbon, `"star"`, `"bead"` for a polymer bead, or a diamond's number. The quantity is `"sigma"` (σm for meta groups, σp for para), `"sm"`, `"sp"`, `"sp+"`, `"sp-"`, `"F"`, `"R"` or `"group"`. Several groups add up. Ortho groups give #N/A, since Hammett σ has no ortho values, unless you add `"ortho=sp"`.
 

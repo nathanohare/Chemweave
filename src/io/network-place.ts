@@ -10,8 +10,8 @@ const ANSWER_MS = 5000;
 
 /**
  * Whether reading `path` may ask another computer: a network path as written (`networkPath`), or, in
- * the Windows app, one on a mapped network drive (Z:) or reached through a junction or symbolic link
- * to a share (on macOS and Linux, a symbolic link to such a path). Nothing on the other computer is
+ * the desktop app, one on a mapped network drive (Z:) or in a folder a share is mounted on (macOS and
+ * Linux), or reached through a junction or symbolic link to one. Nothing on the other computer is
  * read to find out. True when the desktop app can't say, so the person is asked rather than not; in
  * a browser, by the path alone.
  */
