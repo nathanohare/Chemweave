@@ -99,8 +99,9 @@ export function splitCharge(raw: string): { body: string; charge: number } | nul
   const at = SPECIES_BY_NAME.has(t.slice(0, -1)) ? undefined : chargeDigitAt(t);
   if (at !== undefined) return { body: unbracket(t.slice(0, at)), charge: chargeOf(t.slice(at)) };
   // Fe3+, Cu2+: one element with its charge (not Br3−, tribromide, whose digit counts atoms)
+  // (O2− too, oxide as S2− is sulfide, though O2 is a species: superoxide has its 2 lowered; maintainer, 2026-12-23, #1753)
   m = /^([A-Z][a-z]?)(\d+)([+-])$/.exec(t);
-  if (m && elementNumber(m[1]) !== undefined && !SPECIES_BY_NAME.has(m[1] + m[2]) && !digitsCountAtoms(m[1], m[2] + m[3])) return { body: m[1], charge: (m[3] === '+' ? 1 : -1) * Number(m[2]) };
+  if (m && elementNumber(m[1]) !== undefined && (m[0] === 'O2-' || !SPECIES_BY_NAME.has(m[1] + m[2])) && !digitsCountAtoms(m[1], m[2] + m[3])) return { body: m[1], charge: (m[3] === '+' ? 1 : -1) * Number(m[2]) };
   // BF4−, NBu4+, N+ (a sign only; digits before it count atoms)
   const body = trimEndChars(t, '+-');
   if (body && body !== t) { const q = chargeOf(t.slice(body.length)); return Number.isNaN(q) ? null : { body: unbracket(body), charge: q }; }

@@ -1609,6 +1609,8 @@ class CdxmlWriter {
     const diatomic = chargedDiatomic(label, ext - later, a.charge);
     // (read with the charge beside it, as the molfile writer reads it: an SO2 − is S(=O)O−, an N2 + on a bond N≡N)
     const g = a.group ? atomLabelGraph(a, ext, this.doc.degree(a.id)) : unreadIon(label, ext - later, a.charge) ? undefined : bridge?.graph ?? diatomic ?? (bonds !== ext - later ? labelGraph(label, bonds, this.doc.degree(a.id)) : atomLabelGraph(a, bonds, this.doc.degree(a.id)));
+    // (O₂⁻ or O₃⁻ with its count lowered as a character of its own, which no label reading takes: the ion too)
+    if (!g && this.typedChain(n, a, label, donations)) return;
     if (!g) { if (!this.keptInner(n, a, true)) n.setAttribute('NodeType', 'Unspecified'); return; }
     // (an element with its hydrogens that gives a metal its lone pair, NH3, OH2 or PH3 on Pt, is
     // written as a fragment like a longer ligand label, its line to the metal a dative bond inside it:
@@ -1616,13 +1618,7 @@ class CdxmlWriter {
     // (a stored group that is what the name reads as, NH for NH, is that element too)
     const heavy = (!a.group || readAsWritten(diatomic ?? labelGraph(label, bonds), g)) && g.atoms.length === 1 && !g.atoms[0].dummy && toks.every((t) => t.kind === 'el') && !donations.size && ![...joins.values()].some((j) => j.dative);
     // (O2, O3 or N2 typed with its − on it, with no bonds: every atom of the ion, as with the charge beside it)
-    const chain = heavy && !a.charge && !(this.doc.adj.get(a.id) ?? []).length ? readSpecies(label, { fragments: true }) : null;
-    if (chain?.charge && chain.graph.atoms.length > 1) {
-      n.removeAttribute('Element');
-      n.setAttribute('NodeType', 'Fragment');
-      n.insertBefore(this.innerFragment(a, chain.graph, donations), n.firstChild);
-      return;
-    }
+    if (heavy && this.typedChain(n, a, label, donations)) return;
     if (heavy) {
       // e.g. "NH" typed as a label: an element with its hydrogens
       n.setAttribute('Element', String(g.atoms[0].z));
@@ -1650,6 +1646,17 @@ class CdxmlWriter {
     // (the charge beside the label is on one of the group's atoms, as in a molfile: another program reads the inner atoms)
     const inner = a.group || bridge || diatomic ? read : withLabelCharge(read, label, a.charge, ext - later, labelChargeOnRing(this.doc, a) ? 0 : undefined);
     n.insertBefore(this.innerFragment(a, inner, donations, joins, !!bridge), n.firstChild);
+  }
+
+  /** A lone label that is an ion of several atoms with its charge typed on it (O3-, N2-, O₂⁻), written with every atom of the ion; false for any other. */
+  private typedChain(n: Element, a: Atom, label: string, donations: Parameters<CdxmlWriter['innerFragment']>[2]): boolean {
+    if (a.group || a.charge || (this.doc.adj.get(a.id) ?? []).length) return false;
+    const chain = readSpecies(label, { fragments: true });
+    if (!chain?.charge || chain.graph.atoms.length < 2) return false;
+    n.removeAttribute('Element');
+    n.setAttribute('NodeType', 'Fragment');
+    n.insertBefore(this.innerFragment(a, chain.graph, donations), n.firstChild);
+    return true;
   }
 
   /**

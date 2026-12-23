@@ -38,6 +38,8 @@ export interface NumberOptions {
    * its atoms. Structures with the same key share an ID; without it each gets its own.
    */
   keyOf?: (atoms: number[]) => string | undefined;
+  /** Captions that read as numbers but are other text (a yield), which stay: their structures get a number of their own. */
+  notNumbers?: ReadonlySet<number>;
 }
 
 /** a, b, … z, aa, ab, … for 1, 2, … 26, 27, 28. */
@@ -134,8 +136,8 @@ function idStart(t: string, style: IdStyle): number | null {
 }
 
 export interface NumberPlan {
-  /** For each structure, in order: its number, and the caption that already holds one (to change), or where a new one goes (its top centre), with the texts standing `under` the structure already, a yield say. `drop`: the other numbers of a salt whose ions had one each. */
-  labels: { item: Item; text: string; caption?: number; at: Vec; under?: TextsUnder; drop?: number[] }[];
+  /** For each structure, in order: its number, and the caption that already holds one (to change), or where a new one goes (its top centre), with the texts standing `under` the structure already, a yield say. `drop`: the other numbers of a salt whose ions had one each. `salt`: the atoms of all its ions. */
+  labels: { item: Item; text: string; caption?: number; at: Vec; under?: TextsUnder; drop?: number[]; salt?: number[] }[];
   /** The last number counted to (start, plus one for each new ID after the first). */
   last: number;
 }
@@ -285,17 +287,19 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
   const standing = textsUnder(items, doc, bond);
   const numbers = new Map<Item, Item>();
   const texts = new Map([...salts.keys()].map((it) => [it, textsOf(it).map((l) => plainText(doc.captions.get(l.caption!)!.runs).trim())]));
+  // (a text kept as it is, though it reads as a number: the salt's other numbers go all the same)
+  const keptText = new Map<Item, Item>();
   for (const it of salts.keys()) {
     const n = numberOf(doc, textsOf(it), opts, [...texts].flatMap(([x, ts]) => (x === it ? [] : ts)), salts.size);
-    if (n) numbers.set(it, n);
+    if (n) (opts.notNumbers?.has(n.caption!) ? keptText : numbers).set(it, n);
   }
   // (ions numbered one by one before they were grouped: the salt keeps one of their numbers, the rest go)
   const more = new Map<Item, Item[]>();
   for (const [it, ions] of salts) {
-    const one = numbers.get(it);
+    const one = numbers.get(it) ?? (opts.keep ? undefined : keptText.get(it));
     if (!one || ions.length < 2) continue;
     const others = [...texts].flatMap(([x, ts]) => (x === it ? [] : ts));
-    const rest = ions.map((x) => numberOf(doc, under.get(x) ?? [], opts, others, salts.size)).filter((l): l is Item => !!l && l !== one);
+    const rest = ions.map((x) => numberOf(doc, under.get(x) ?? [], opts, others, salts.size)).filter((l): l is Item => !!l && l !== one && !opts.notNumbers?.has(l.caption!));
     if (rest.length) more.set(it, rest);
   }
   const out: NumberPlan['labels'] = [];
@@ -308,7 +312,8 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
   // the same structure, the same ID: labels that stay come first (those kept, and those of the
   // structures not numbered now), so a copy elsewhere takes its ID and no new one is given twice
   const given = new Map<string, string>();
-  const taken = new Set<string>();
+  // (a text kept as it is may be a number all the same: it isn't given to another structure too)
+  const taken = new Set([...(opts.notNumbers ?? [])].flatMap((id) => { const c = doc.captions.get(id); return c ? [plainText(c.runs).trim()] : []; }));
   const now = new Set(order);
   for (const it of [...(opts.keep ? order : []), ...[...salts.keys()].filter((x) => !now.has(x))]) {
     const had = numbers.get(it);
@@ -335,9 +340,42 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
     // (under a number that stays, the texts below it make room if the row's numbers are lined up lower)
     const all = standing(it, new Set([...(had ? [had.caption!] : []), ...(more.get(it)?.map((l) => l.caption!) ?? [])]));
     const stack = !had || (all && all.box.y1 >= had.box.y2) ? all : undefined;
-    out.push({ item: it, text, caption: had?.caption, at: { x: (it.box.x1 + it.box.x2) / 2, y: ((had ? undefined : stack)?.box.y2 ?? it.box.y2) + 0.3 * bond }, ...(stack ? { under: stack } : {}), ...(more.has(it) ? { drop: more.get(it)!.map((l) => l.caption!) } : {}) });
+    out.push({ item: it, text, caption: had?.caption, at: { x: (it.box.x1 + it.box.x2) / 2, y: ((had ? undefined : stack)?.box.y2 ?? it.box.y2) + 0.3 * bond }, ...(stack ? { under: stack } : {}), ...(more.has(it) ? { drop: more.get(it)!.map((l) => l.caption!) } : {}), ...(salts.get(it)!.length > 1 ? { salt: salts.get(it)!.flatMap((x) => x.atoms) } : {}) });
   }
   return { labels: out, last: opts.start + Math.max(0, next - 1) };
+}
+
+/** A text that Number Compounds would replace, or remove (`to` empty), though it may be something else than a compound's number. */
+export interface NumberConflict {
+  caption: number;
+  /** The atoms of the structure it stands under (of a salt, all its ions'). */
+  atoms: number[];
+  from: string;
+  to: string;
+  /** Has a yield in it, or is a plain number from 10 to 100 that isn't bold and nobody linked, which is as likely a yield without its % sign. */
+  maybeYield: boolean;
+}
+
+/**
+ * The texts a plan would change that may not be compound numbers, to ask about before any is replaced (the maintainer,
+ * 2026-12-23, #1754): each one nobody linked to its structure as its ID label, and a linked one that says more than an ID
+ * (3a, 85%). A linked label that is only an ID is renumbered: Number Compounds and Add ID Label link each one they write.
+ */
+export function numberConflicts(doc: Doc, plan: NumberPlan, opts: Pick<NumberOptions, 'prefix' | 'suffix'> = {}): NumberConflict[] {
+  const out: NumberConflict[] = [];
+  const look = (caption: number, atoms: number[], to: string) => {
+    const c = doc.captions.get(caption)!, from = plainText(c.runs).trim();
+    if (from === to) return;
+    const linked = c.attach?.role === 'label';
+    if (linked && (readsAsId(from) || readsAsId(from, opts.prefix, opts.suffix))) return;
+    const maybeYield = from.includes('%') || (!linked && /^(?:[1-9]\d|100)$/.test(from) && !c.runs.every((r) => r.bold || !r.text.trim()));
+    out.push({ caption, atoms, from, to, maybeYield });
+  };
+  for (const l of plan.labels) {
+    if (l.caption !== undefined) look(l.caption, l.salt ?? l.item.atoms, l.text);
+    for (const id of l.drop ?? []) look(id, l.salt ?? l.item.atoms, '');
+  }
+  return out;
 }
 
 /**
