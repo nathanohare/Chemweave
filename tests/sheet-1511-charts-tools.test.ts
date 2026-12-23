@@ -27,7 +27,7 @@ const NO_PICTURES = {} as XlsxPictures;
 const R = (r1: number, c1: number, r2 = r1, c2 = c1) => ({ r1, c1, r2, c2 });
 const viewOf = (wb: Workbook, range = R(0, 0)) => ({
   wb, sheet: wb.sheet, sel: { range, active: { r: range.r1, c: range.c1 } }, areas: () => [range],
-  commitEdit() {}, goSheet() {}, select() {}, refresh() {}, focus() {}, place: () => undefined, screenRect: () => null,
+  commitEdit() {}, goSheet() {}, select() {}, refresh() {}, focus() {}, widenForDate() {}, place: () => undefined, screenRect: () => null,
 });
 const edit = (wb: Workbook) => (label: string, fn: (s: Sheet) => void) => wb.edit(label, () => fn(wb.sheet));
 

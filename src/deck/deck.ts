@@ -50,9 +50,17 @@ export interface DeckSettings {
   print?: DeckPrint;
   /** The drawing guides and grid (View > Guides, Grid and Guides). */
   view?: SlideView;
+  /** The number the first slide has, when it isn't 1 (PowerPoint's Slide Size ▸ Number slides from; p:presentation firstSlideNum). */
+  firstNumber?: number;
   /** The presentation's references, their citation style and how the slide lines look (see slide-refs.ts). */
   refs?: DeckRefs;
 }
+
+/** The number the first slide has: DeckSettings.firstNumber, 1 for none or one PowerPoint doesn't take (it takes 0 to 9999). */
+export const firstSlideNumber = (s: DeckSettings | undefined): number => {
+  const n = s?.firstNumber;
+  return typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 9999 ? n : 1;
+};
 
 export const copySettings = (s: DeckSettings): DeckSettings => structuredClone(s);
 
@@ -517,7 +525,7 @@ export function masterGraphics(size: SlideSize, m: Master, layout: LayoutId, z: 
  * deck/slide-view.ts drawScreen draws them: its artwork from PowerPoint, the things put on the
  * master and the layout in Slide Master view, and its bands and corners. For the accessibility
  * check, which needs to know what is behind text. None on a canvas slide, where they stay on the
- * screen while the canvas moves.
+ * screen while the canvas moves (screenFills).
  */
 export function pageFills(p: { size: SlideSize; master: Master; layout: LayoutId; hideGraphics?: boolean; ownItems?: boolean; view?: Rect }): Shape[] {
   if (p.hideGraphics || p.view) return [];
@@ -535,6 +543,16 @@ export function pageFills(p: { size: SlideSize; master: Master; layout: LayoutId
   out.push(...masterGraphics(p.size, p.master, p.layout, 0).map((s) => ({ ...s, id: 0 }) as Shape));
   // (a picture's colors aren't known: its shape's own color, under it, never shows)
   return out.filter((s) => s.filled && !s.hidden && !s.picFill);
+}
+
+/** The filled shapes a canvas slide's template keeps on the screen at a keyframe, in slide points: `view` is the part of the canvas shown there, `k` canvas points to a slide point. */
+export interface ScreenFills { view: Rect; k: number; fills: Shape[] }
+
+/** What a canvas slide's template shows behind its things at one of its keyframes (its page there, Deck.page); null where nothing is. */
+export function screenFills(p: Parameters<typeof pageFills>[0]): ScreenFills | null {
+  if (!p.view) return null;
+  const fills = pageFills({ ...p, view: undefined });
+  return fills.length ? { view: p.view, k: (p.view.x2 - p.view.x1) / p.size.w, fills } : null;
 }
 
 /** ACS Document 1996 at twice the size: structures that read well on a projector. */
@@ -1645,14 +1663,15 @@ export class Deck {
    * canvas slide, `view` is the part of the canvas keyframe `key` shows (the first by default),
    * with the canvas (for its background) and the keyframe's title.
    */
-  page(i = this.index, key = 0): { size: SlideSize; master: Master; layout: LayoutId; index: number; own?: Background; hideGraphics?: boolean; hf?: SlideHF; view?: Rect; canvas?: CanvasData; title?: string; refs?: RefBlock; ownItems?: boolean } {
+  page(i = this.index, key = 0): { size: SlideSize; master: Master; layout: LayoutId; index: number; firstNumber?: number; own?: Background; hideGraphics?: boolean; hf?: SlideHF; view?: Rect; canvas?: CanvasData; title?: string; refs?: RefBlock; ownItems?: boolean } {
     const s = this.slides[i];
     // Slide Master view: the master's or a layout's page, without its own items (they are on the page to edit)
     if (this.view) return { size: this.size, master: s?.layout === MASTER_PAGE ? this.view.shown.master : this.view.shown.layout, layout: s?.layout ?? MASTER_PAGE, index: i };
     const k = s?.canvas?.keys[Math.max(0, Math.min(s.canvas.keys.length - 1, key))];
     const refs = slideRefBlock(this.settings.refs, this.slides, i);
+    const first = firstSlideNumber(this.settings);
     return {
-      size: this.size, master: this.master, layout: s?.layout ?? 'blank', index: i, own: s?.background, hideGraphics: s?.hideGraphics, hf: s?.hf, ...(refs ? { refs } : {}), ...(s?.ownItems ? { ownItems: true } : {}),
+      size: this.size, master: this.master, layout: s?.layout ?? 'blank', index: i, ...(first !== 1 ? { firstNumber: first } : {}), own: s?.background, hideGraphics: s?.hideGraphics, hf: s?.hf, ...(refs ? { refs } : {}), ...(s?.ownItems ? { ownItems: true } : {}),
       ...(k ? { view: keyRect(k, this.size), canvas: s.canvas, ...(k.title ? { title: k.title } : {}) } : {}),
     };
   }

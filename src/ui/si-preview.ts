@@ -29,7 +29,7 @@ import type { CompiledSi, SiStructureRef, SiTableRef } from '../si/compile-doc';
 import { PT_PER_CM, borderDragRange, borderInsideSpan, borderWidthChange } from '../si/table-format';
 import { paraStyleAt } from '../document/doc-layout';
 import { blockAt, editableSrc, markedPara, fieldOfSrc, pageToFollow, parseSrc, readingLine, spanAt, type SourceBlock, type SourceSpan } from '../si/source-map';
-import { applyPrintedChange, applyToRaw, customIdOf, customSrc, editKind, locateEdit, isCustomSrc, markupOf, printedOf, shiftSpans, takeOut, type TakenOut } from '../si/preview-edit';
+import { applyPrintedChange, applyToRaw, customIdOf, customSrc, editKind, keptCaptionsOf, locateEdit, isCustomSrc, markupOf, printedOf, shiftSpans, takeOut, type TakenOut } from '../si/preview-edit';
 import { customAnchor, customPiece, customShown, newCustomId, followGone, type CustomText, type PlacedCustom } from '../si/custom-text';
 import { siPreviewPrefs } from './mode-prefs';
 import { pastedLooks } from './si-paste-html';
@@ -108,7 +108,7 @@ export interface SiPreviewHost {
 
 /** What is being shown: the whole SI (which can be typed into), or the Spectra section's pages. */
 export interface ShownSi {
-  compiled: Pick<CompiledSi, 'doc' | 'sources' | 'blocks' | 'custom'> & { structures?: SiStructureRef[]; tables?: SiTableRef[] };
+  compiled: Pick<CompiledSi, 'doc' | 'sources' | 'blocks' | 'custom'> & { structures?: SiStructureRef[]; tables?: SiTableRef[]; ownCaptions?: CompiledSi['ownCaptions'] };
   key: string;
   editable: boolean;
   /** Why it can't be typed into (said when someone tries). */
@@ -151,6 +151,8 @@ export class SiPreview {
   /** Where the stretches are now (moved by what was typed since). */
   private spans: SourceSpan[] = [];
   private blocks: SourceBlock[] = [];
+  /** The figures and tables whose own captions the preview shown printed (CompiledSi.ownCaptions). */
+  private ownCaptions: ReadonlySet<string> | undefined;
   private custom: PlacedCustom[] = [];
   /** Fields and custom text typed into and not written yet. */
   private dirty = new Set<string>();
@@ -384,6 +386,7 @@ export class SiPreview {
     this.base = { text, spans: s.compiled.sources };
     this.spans = s.compiled.sources.map((x) => ({ ...x }));
     this.blocks = s.compiled.blocks;
+    this.ownCaptions = s.compiled.ownCaptions;
     this.custom = s.compiled.custom;
     this.structures = s.compiled.structures ?? [];
     this.tableRefs = new Map((s.compiled.tables ?? []).map((x) => [x.obj, x]));
@@ -864,6 +867,7 @@ export class SiPreview {
 
   /** Whether anything was written (or a write failed). */
   private async writeEach(text: string, spans: SourceSpan[], srcs: string[], owner: unknown, doc: DocText, took: ReadonlyMap<string, TakenOut | null>): Promise<boolean> {
+    const ownCaptions = this.ownCaptions;
     const customs: { id: string; text: string; math?: string[] }[] = [];
     let failed = false;
     let wrote = false;
@@ -886,7 +890,7 @@ export class SiPreview {
       }
       const now = printedOf(text, spans, src).marked;
       // (each change on its own: two edits far apart in the field leave what is between them as stored)
-      const next = applyPrintedChange(before.raw, before.printed, now, markupOf(src), took.get(src));
+      const next = applyPrintedChange(before.raw, before.printed, now, markupOf(src), took.get(src), keptCaptionsOf(src, ownCaptions));
       if (next === null) {
         this.api.flash(`That edit affects auto-generated text, so it was not saved to ${this.api.labelOf(src)}. Edit it on the SI page instead.`, 8000);
         failed = true;
@@ -1708,7 +1712,7 @@ export class SiPreview {
     // (the places were found in the text shown: it must still be the stored text)
     if (this.dirty.size || this.fresh.size || this.shownGen < this.editGen) { this.api.flash('The Live Preview is still updating. Try again in a moment.'); return 0; }
     const f = this.file;
-    const owner = this.owner, text = f.ed.text;
+    const owner = this.owner, text = f.ed.text, ownCaptions = this.ownCaptions;
     const gen0 = this.editGen;
     const spansNow = this.spans.map((x) => ({ ...x }));
     const printedCache = new Map<string, ReturnType<typeof printedOf>>();
@@ -1738,7 +1742,7 @@ export class SiPreview {
       let printed = printedOfSrc(src).printed, out = raw;
       // (from the last place back, each against the printed text as it is by then)
       for (const [pa, pb, w] of [...places].sort((x, y) => y[0] - x[0])) {
-        const next = applyToRaw(out, printed, pa, pb, w, markupOf(src));
+        const next = applyToRaw(out, printed, pa, pb, w, markupOf(src), false, keptCaptionsOf(src, ownCaptions));
         if (next === null) { left++; continue; }
         out = next;
         printed = printed.slice(0, pa) + w + printed.slice(pb);
@@ -1986,7 +1990,7 @@ export class SiPreview {
     if (this.dirty.size || this.fresh.size) await this.writeNow();
     const f = this.file;
     if (!f) return false;
-    const owner = this.owner;
+    const owner = this.owner, ownCaptions = this.ownCaptions;
     const text = f.ed.text;
     const gen0 = this.editGen;
     // (the text's sources as they are now: a compile shown while the fields are read below doesn't move them)
@@ -2058,7 +2062,7 @@ export class SiPreview {
         if (!stored.has(src)) { const raw = await this.api.read(src, owner); stored.set(src, raw === null ? null : { from: raw, now: raw }); }
         const st = stored.get(src);
         if (!st) { sideFile(src, printed, a, b); continue; }
-        const got = markupFormat(st.now, printed, a, b, look === 'clear' ? 'clear' : look);
+        const got = markupFormat(st.now, printed, a, b, look === 'clear' ? 'clear' : look, keptCaptionsOf(src, ownCaptions));
         if (got.raw !== null) st.now = got.raw;
         if (got.raw === null || look === 'clear' || offKeys.length) {
           // (taking a look off, and Clear All Formatting, also cover what the program put on: a title's bold, the 1 of ¹H)

@@ -155,6 +155,15 @@ function tidy(part: string): string {
   }
   return t.slice(lo, hi + 1);
 }
+/** A bracket in a header's part, after which it says no more than "at 25 °C", that names the lock's solvent: "(CDCl3 lock)", "[D2O external lock]", "(D2O, lock)",
+ *  "(CDCl3 lock, 25 °C)"; [1] what is before it. */
+export const LOCK_BRACKET = /^(.*?)\s{0,3}[([]\s{0,3}[^\s,;()[\]]{1,20}(?:\s{0,3},\s{0,3}|\s{1,3})(?:[a-z]{1,12}\s{1,3})?lock(?:\s{0,3}[,;][^()[\]]{0,40})?[)\]](?:\s[^()[\]]{0,60})?$/i;
+/** A header's part up to where it turns to a reference (withoutReference), and with no lock's solvent after the sample's
+ *  own: "acetone (CDCl3 lock)" is "acetone". "sample (CDCl3 lock)", which names no other, keeps its bracket. */
+export function sampleOf(part: string): string {
+  const own = LOCK_BRACKET.exec(part.trim())?.[1].trim();
+  return withoutReference(own && (solventKey(own, true, true) || assumedDeuteration(own, true) || preferredSolvent(own)) ? own : part);
+}
 /** The solvent a report header names, from the text before and after its frequency (`bracketed`: they are the contents of a bracketed spectrometer header, where MeOH and DCM name a solvent too), "(acetone, 400 MHz)"
  *  or "(400 MHz, acetone)": the first part (split at commas and semicolons) that is a deuterated solvent
  *  ("(400 MHz, acetone, CDCl3)" is CDCl3), else the first that is a plain name, with the note of
@@ -163,7 +172,7 @@ export function headerSolventOf(before: string, after: string, bracketed = false
   // (a part is read only up to where it turns to a reference, a lock or a standard: "CHCl3 + D2O ref. TMS" is "CHCl3 +
   // D2O", "external reference CDCl3", "CDCl3 capillary" and "CDCl3 in capillary" name no solvent of the sample;
   // withoutReference. Split at commas outside brackets, so "external reference (TMS, CDCl3)" is one part: headerParts)
-  const parts = headerParts(`${before},${after}`).map((part) => withoutReference(part.replace(/^\s*(?:in|using|with)\s+/i, '')));
+  const parts = headerParts(`${before},${after}`).map((part) => sampleOf(part.replace(/^\s*(?:in|using|with)\s+/i, '')));
   // (a deuterated name first; then, in a bracketed header only, a part that holds a solvent among other words or several
   // solvents, "CDCl3 + D2O", "10% CD3OD in CDCl3", "CDCl3 with 0.03% TMS": only the solvent is written unless the part
   // is nothing but solvents and their ratios, so a plain name in another part never beats it; then a plain name.
@@ -231,7 +240,7 @@ export function reportSolvent(text: string): HeaderSolvent | null {
   // (a part whose reference is cut out of its bracket, "sample (CDCl3, TMS ref.)" → "sample (CDCl3)", is split again, so
   // the solvent left in the bracket is a part of its own; outside review of PR #1315)
   const parts = preambleParts(pre.slice(start)).map((p) => {
-    const kept = withoutReference(p.replace(/^\s*(?:in|using|with)\s+/i, ''));
+    const kept = sampleOf(p.replace(/^\s*(?:in|using|with)\s+/i, ''));
     return kept === p ? p : preambleParts(kept).join(',');
   }).join(',');
   const fromParts = headerSolventOf(parts, '', false, protiated);
@@ -251,7 +260,7 @@ export function reportSolvent(text: string): HeaderSolvent | null {
   }
   // (else a solvent's usual name anywhere in the early header, "(400 MHz, DMSO/acetone)": a later bracket never overrides it)
   // (not a reference's, "acetone, locked on CDCl3", "acetone (external reference CDCl3)")
-  const named = early ? preferredSolvent(headerParts(`${early.before},${early.after}`).map((x) => withoutReference(x)).join(' ')) : null;
+  const named = early ? preferredSolvent(headerParts(`${early.before},${early.after}`).map((x) => sampleOf(x)).join(' ')) : null;
   if (named) return { solvent: named.name, written: named.written, plain: !looksDeuterated(named.written), note: null };
   // (else, in a 1H or 13C report, a deuterated solvent named as the standard itself, "(400 MHz, CDCl3 as internal
   // standard)": the sample is in it, as nothing else is named)
@@ -436,9 +445,18 @@ function solventColumn(t: KbTable, sameSolvent: (v: Cell | undefined) => boolean
 /** An impurity's name from its shift column's label, without the nucleus, unit or "chemical shift"
  *  ("13C Acetone", "1H NMR: Acetone (ppm)" -> Acetone), or '' when the label names nothing else
  *  ("Chemical shift, 1H (ppm)"). */
-function columnName(c: KbColumn): string {
+function columnName(c: KbColumn, columns: readonly KbColumn[] = []): string {
   if (typeof c.label !== 'string') return '';
-  let l = trimChars(c.label.normalize('NFKC')
+  // (a heading the table has twice is numbered when it is imported, "1H (2)": the number names nothing. A table
+  // imported before that was kept with it: one with nothing but the number left to name it)
+  const own = c.label, first = own.replace(/ \(\d{1,4}\)$/, '');
+  if (c.heading === undefined && first !== own && columns.some((x) => typeof x.label === 'string' && x.label.toLowerCase() === first.toLowerCase()) && !headingName(first)) return '';
+  return headingName(typeof c.heading === 'string' ? c.heading : own);
+}
+
+/** What a shift column's heading names besides the nucleus, the unit and "chemical shift" (columnName). */
+function headingName(heading: string): string {
+  let l = trimChars(heading.normalize('NFKC')
     .replace(/\(\s*ppm\s*\)|\/\s*ppm|\bppm\b|\b(?:chemical\s+)?shifts?\b|\bnmr\b|δ\s*[HC]?\b|δ|\b1H\b|\b13C\b/gi, ' ')
     .replace(/\(\s*\)/g, ' ').replace(/\s+/g, ' '), ' :,;-–/').trim();
   const outer = /^\((.*)\)$/.exec(l);
@@ -502,7 +520,7 @@ export function importedPeaks(json: string | null, solvent: string, nuc: CheckNu
       if (solventCol && (solventCol.headed || !perSolvent.length) && !inCol(r[solventCol.col.key])) continue;
       // (the name with its formulas written properly, CH₂Cl₂ not CH2Cl2, as the Knowledge Base shows it)
       // (rows by solvent: each peak is the impurity its column names, "13C Acetone" -> Acetone)
-      for (const c of cols) for (const v of nums(r[c.key])) out.push({ name: prettyChem(rowsBySolvent ? (columnName(c) || String(rowName(r) ?? t.title)) : String(r[nameKey] ?? t.title)), shift: v });
+      for (const c of cols) for (const v of nums(r[c.key])) out.push({ name: prettyChem(rowsBySolvent ? (columnName(c, t.columns) || String(rowName(r) ?? t.title)) : String(r[nameKey] ?? t.title)), shift: v });
     }
   }
   return out;

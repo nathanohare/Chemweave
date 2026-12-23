@@ -95,7 +95,7 @@ import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type A
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, placeUnderText, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
-import { repeatGroups, expandNumbered, hasNumbered, movedCuts, labelBrackets, pairsOf, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, REPEAT_LEFT_SMILES, type RepeatGroup } from './chem/polymer';
+import { repeatGroups, expandNumbered, speciesDrawnOut, hasNumbered, movedCuts, labelBrackets, pairsOf, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, REPEAT_LEFT_SMILES, type RepeatGroup } from './chem/polymer';
 import { rGroupsOf, rowMolfiles, rowNumbers, rGroupCells, rowsForLabels, rowMasses, type RowMass } from './chem/rgroup';
 import { genericSites, genericNamesOf, combinations, buildVariant, variantMolfile, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
 import { rGroupGrid, type RGroupRow } from './ui/rgroup-grid';
@@ -151,7 +151,7 @@ import { sameStamp, holderText, savedOverCheck } from './keep/shared';
 import { PerDrawing, replaceTargetKey, newmanMethodOf, webSavedOverCheck, readWebStamp, newmanBasis, newmanAfterWait, continueAfter, takenBefore, analysisCurrent, analysisRunKey, oneBySalt, OpenedWindows, PerBookWalk } from './ui/shell-guards';
 import type { FileStamp } from './keep/recovery';
 import { NEW_ITEMS } from './ui/new-items';
-import { Deck, shownSlides, LayoutId, WIDE, STANDARD, Image as SlideImage, sizeName, SlideSize, slideBackground, slideColours, type SlideSource, contentArea, deckLayouts, type SizeFit, isBuiltinLayout, hasItems, refsBoxRect, placeholderRect, textStyles, frameFields, isEmptyText, pageFills } from './deck/deck';
+import { Deck, shownSlides, LayoutId, WIDE, STANDARD, Image as SlideImage, sizeName, SlideSize, slideBackground, slideColours, type SlideSource, contentArea, deckLayouts, type SizeFit, isBuiltinLayout, hasItems, refsBoxRect, placeholderRect, textStyles, frameFields, isEmptyText, pageFills, screenFills, firstSlideNumber } from './deck/deck';
 import { bulletEdits, enterOnBullet, notesCharLooks, notesLookOf, type NotesLook } from './deck/notes-look';
 import { otherVersionOfDeck, otherVersionOfFile } from './deck/other-version';
 import { RichInput } from './ui/rich-input';
@@ -308,7 +308,7 @@ import { LiveStereo } from './chem/live-stereo';
 import { STEREO_LEFT_OUT, askStereo, onStereoWorkedOut, retryStereo, setStereoEngine, stereoReady, tellStereo } from './chem/off-screen-stereo';
 import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle } from './chem/stereo';
 import { keymap, COMMAND_NAMES, registerToolNames, displayChord, actionName, chordOf, watchLayout, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
-import { fieldKeepsUndo, fieldKeyHandler, fileKeyAction, historyKeyHandler, historyKeys, isTypingField, leaveTypedBox, watchFieldTyping, type FieldKeyMode } from './editor/field-keys';
+import { fieldKeepsUndo, fieldKeyHandler, fieldsSaved, fileKeyAction, historyKeyHandler, historyKeys, isTypingField, leaveTypedBox, watchFieldTyping, type FieldKeyMode } from './editor/field-keys';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, flushSettings, settingsLocation, exportText, importSettings, Settings, SLIDE_PANE_MIN, SLIDE_PANE_MAX, NOTES_MIN, NOTES_MAX, structuresAsOptions, toolboxScaleOf, TOOLBOX_SCALE_MIN, TOOLBOX_SCALE_MAX, WEB_LOOK } from './settings';
 import { arrowGaps, autoArrowGap, ARROW_GAP_MAX, arrowRules } from './chem/mechanism';
 import { HotkeysDialog } from './ui/hotkeys-dialog';
@@ -1429,6 +1429,8 @@ const toolTip = new ToolTip((b) => {
   return { name: label, hotkey: keysOf('space', `tool ${name}`)[0] ?? '', body: rest || (h ? withoutKeys(h.what) : ''), keys: h ? allKeys(h) : [], more: b.dataset.tipMore };
 }, isMac);
 // the step in hand: pressing on the drawing starts the second step, letting go goes back to the first
+// (a size or another value typed in a ribbon or panel box goes to the text or object it was typed for, before the press closes that text or selects another)
+host.addEventListener('pointerdown', () => { if (!host.contains(document.activeElement)) leaveTypedBox(); }, true);
 host.addEventListener('pointerdown', (e) => { if (e.button === 0 && toolStep === 0) { toolStep = 1; showToolStatus(); } });
 window.addEventListener('pointerup', () => { if (toolStep) { toolStep = 0; showToolStatus(); } });
 
@@ -2073,12 +2075,13 @@ async function insertTable(): Promise<void> {
   finishTyping();
   // on slides the look is a choice: a journal's ACS rules, or a PowerPoint style
   const onSlide = !!deckNow();
+  const here = sameDrawing('The table', 'inserted');
   const got = await ask('Insert Table', [
     { name: 'rows', label: 'Rows', value: '4', type: 'number' },
     { name: 'cols', label: 'Columns', value: '3', type: 'number' },
     ...(onSlide ? [{ name: 'style', label: 'Style', value: lastTableStyle, options: [{ value: '', label: 'ACS rules' }, ...SLIDE_TABLE_STYLES.map((st) => ({ value: st.id, label: st.name }))] }] : []),
   ], { ok: 'Insert', note: onSlide ? 'The Style panel changes the style, its options, the cells\' colors and which cells are merged.' : 'An ACS-style table: a rule above and below the heading row and under the last row. The Style panel changes the lines, headings, rows and columns.' });
-  if (!got) return;
+  if (!got || here.left()) return;
   const rows = Math.max(1, Math.min(500, Math.round(Number(got.rows) || 4)));
   const cols = Math.max(1, Math.min(60, Math.round(Number(got.cols) || 3)));
   if (onSlide) lastTableStyle = got.style ?? '';
@@ -2668,12 +2671,13 @@ async function editOrbital(): Promise<void> {
   const atomId = orbitalAtom(doc, list[0]);
   const atom = atomId !== undefined ? doc.atoms.get(atomId) : undefined;
   const was: Record<string, string> = { kind: first.spec.kind, look: first.spec.look, angle: String(Math.round(first.spec.angle * 10) / 10), size: String(Math.round((first.spec.size / doc.style.bondLength) * 100) / 100), flip: String(!!first.spec.flip), c0: boxHex(first.spec.colours?.[0], PHASE_COLOURS[0]), c1: boxHex(first.spec.colours?.[1], PHASE_COLOURS[1]) };
+  const here = sameDrawing(list.length > 1 ? 'The change to the orbitals' : 'The change to the orbital', 'made');
   const got = await ask(list.length > 1 ? `Edit ${list.length} Orbitals` : 'Edit Orbital', orbitalFields(was), {
     ok: 'Apply',
     preview: { title: 'Preview', draw: (vals) => orbitalPreview({ ...orbitalSpec(vals, atom), ...(vals.size === was.size ? { size: first.spec.size } : {}) }, atom, first.at) },
     note: list.length > 1 ? 'Only the settings you change are applied to each orbital; each keeps its own angle and size unless you change them.' : 'Draws the orbital again with these settings, on the same atom.',
   });
-  if (!got) return;
+  if (!got || here.left()) return;
   // only what was changed: several orbitals each keep their own angle and size
   const patch: Partial<OrbitalSpec> = {};
   if (got.kind !== was.kind) patch.kind = got.kind as OrbitalKind;
@@ -2970,10 +2974,12 @@ async function actionSettings(): Promise<void> {
   const jumps = [...Object.entries(SHOW_JUMPS), ...Object.entries(SHOW_TOOLS)].map(([value, label]) => ({ value, label }));
   const regions = (d.slides[d.index].canvas?.keys ?? []).map((k, n) => ({ value: `#key=${k.id}`, label: `Zoom to ${k.title?.trim() || `view ${n + 1}`}` }));
   const kind = !cur ? 'none' : cur in SHOW_JUMPS || cur in SHOW_TOOLS || keyOfLink(cur) !== null || slideOfLink(cur) !== null ? 'place' : 'url';
+  // (a link to a slide or keyframe since deleted stays as it is until another place is chosen)
+  const gone = kind === 'place' && ![...jumps, ...regions, ...slides].some((x) => x.value === cur) ? [{ value: cur, label: slideOfLink(cur) !== null ? 'A deleted slide' : d.slides.some((x) => x.canvas?.keys.some((k) => `#key=${k.id}` === cur)) ? 'A keyframe on another slide' : 'A deleted keyframe' }] : [];
   const here = sameDrawing('The action', 'applied');
   const got = await ask('Action Settings', [
     { name: 'kind', label: 'On a click', value: kind, options: [{ value: 'none', label: 'Nothing' }, { value: 'place', label: 'Go to a slide' }, { value: 'url', label: 'Open a web page or file' }] },
-    { name: 'place', label: 'Slide', value: kind === 'place' ? cur : '#next', options: [...jumps, ...regions, ...slides] },
+    { name: 'place', label: 'Slide', value: kind === 'place' ? cur : '#next', options: [...gone, ...jumps, ...regions, ...slides] },
     { name: 'url', label: 'Web page or file', value: kind === 'url' ? cur : '', placeholder: 'https://… or a file path' },
   ], { ok: 'Apply', note: 'What happens when this is clicked in the slide show. Saved as PowerPoint\'s own action.' });
   if (!got || here.left()) return;
@@ -3823,12 +3829,13 @@ function placeWithPointer(preview: { doc: Doc; box: { x1: number; y1: number; x2
 
 /** A projection no longer linked to a structure: only its look and the Turn dial can change. */
 async function newmanLookOnly(id: number, d: NewmanData): Promise<void> {
+  const here = sameDrawing('The projection', 'redrawn');
   const r = await ask('Edit Newman Projection', [
     { name: 'kind', label: 'Draw as', value: d.kind, options: [{ value: 'newman', label: 'Newman' }, { value: 'sawhorse', label: 'Sawhorse' }] },
     { name: 'turn', label: 'Rotate the back atom', value: String(d.turn), unit: 'degrees', type: 'number' },
     { name: 'look', label: 'Style', value: 'keep', options: [{ value: 'keep', label: 'Keep its own style' }, { value: 'settings', label: 'Use Edit ▸ Settings ▸ Newman Projections' }] },
   ], { ok: 'Redraw', note: 'This projection is not linked to a structure, so its conformation stays as it is. To calculate another, right-click a bond of the structure ▸ Newman Projection….' });
-  if (!r) return;
+  if (!r || here.left()) return;
   const turn = parseFloat(r.turn);
   editor.putNewmanProjection({ ...d, kind: r.kind === 'sawhorse' ? 'sawhorse' : 'newman', turn: isFinite(turn) ? turn : d.turn, look: r.look === 'settings' ? structuredClone(newmanPrefs.look) : d.look }, { id });
 }
@@ -4122,6 +4129,7 @@ async function editTorsion(id: number): Promise<void> {
   finishTyping();
   const d = doc.shapes.get(id)?.torsion;
   if (!d) return;
+  const here = sameDrawing('The chart', 'redrawn');
   const r = await ask('Edit Torsional Energy Chart', [
     { name: 'insets', label: 'Projections', value: d.insets, options: [{ value: 'all', label: 'At every minimum and maximum' }, { value: 'minima', label: 'At the minima' }, { value: 'none', label: 'None' }] },
     { name: 'names', label: 'Names', value: d.names, options: [{ value: 'textbook', label: 'Textbook (gauche, eclipsed, anti…)' }, { value: 'klyne', label: 'Klyne–Prelog (synclinal…)' }, { value: 'none', label: 'None' }] },
@@ -4130,7 +4138,7 @@ async function editTorsion(id: number): Promise<void> {
     { name: 'sawhorse', label: 'Sawhorse with the eye above the chart', type: 'checkbox', value: String(!!d.sawhorse) },
     { name: 'look', label: 'Projection style', value: 'keep', options: [{ value: 'keep', label: 'Keep its own style' }, { value: 'settings', label: 'Use Edit ▸ Settings ▸ Newman Projections' }] },
   ], { ok: 'Redraw', note: `Energies: ${d.method ?? 'MMFF94s+'}. To scan the bond again (another step, pair of groups or xTB), right-click the bond ▸ Torsional Energy Chart….` });
-  if (!r) return;
+  if (!r || here.left()) return;
   editor.putTorsionChart({
     ...d,
     insets: r.insets === 'minima' || r.insets === 'none' ? r.insets : 'all',
@@ -5500,6 +5508,7 @@ async function schemeSettings(): Promise<void> {
  */
 async function numberCompounds(): Promise<void> {
   const next = editor.sel.atoms.size ? editor.nextCompoundNumber() : 1;
+  const here = sameDrawing('Numbering the compounds', 'done');
   const got = await ask('Number Compounds', [
     { name: 'style', label: 'Count', value: numbering.style, options: [
       { value: 'numbers', label: '1, 2, 3 …' }, { value: 'letters', label: '1a, 1b, 1c …' }, { value: 'lower', label: 'a, b, c …' },
@@ -5515,7 +5524,7 @@ async function numberCompounds(): Promise<void> {
     { name: 'old', label: 'Existing IDs', value: 'renumber', options: [{ value: 'renumber', label: 'Renumber' }, { value: 'keep', label: 'Keep' }] },
     { name: 'reagents', label: 'Reagents over arrows', value: 'skip', options: [{ value: 'skip', label: 'Leave unnumbered' }, { value: 'number', label: 'Number them too' }] },
   ], { ok: 'Number', note: 'Numbers each selected structure (or all), following the scheme\'s arrows, otherwise left to right and top to bottom. Each number is linked to its structure and can be edited. For 1a, 1b…, “Start at” sets the number.' });
-  if (!got) return;
+  if (!got || here.left()) return;
   const style = got.style as IdStyle;
   const start = parseIdStart(got.start, style);
   const typed = got.start.trim().length > 24 ? `${got.start.trim().slice(0, 20)}…` : got.start.trim();
@@ -5523,7 +5532,6 @@ async function numberCompounds(): Promise<void> {
   Object.assign(numbering, { style, prefix: got.prefix, suffix: got.suffix, same: got.same === 'true', align: got.align === 'true' });
   let keyOf: ((atoms: number[]) => string | undefined) | undefined;
   if (numbering.same) {
-    const here = sameDrawing('Numbering the compounds', 'done');
     const keys = await structureKeys();
     if (here.left()) return; // (review F313)
     keyOf = (atoms) => keys.get(atoms[0]);
@@ -5967,7 +5975,7 @@ async function contractLabel(): Promise<void> {
   const same = found ?? [];
   const got = await ask('Contract Label', [{ name: 'name', label: 'Label', value: same[0] ?? '' }],
     { ok: 'Contract', note: `The selected group becomes one label with this name.${same.length > 1 ? ` It is also known as ${same.slice(1).join(', ')}.` : ''} The formula and mass still count the whole group, and ChemDraw sees the group inside the label.` });
-  if (!got) return;
+  if (!got || here.left() || picked.changed()) return;
   const err = editor.contractLabel(got.name, same, found !== null);
   if (err) flash(err, 6000);
 }
@@ -6334,11 +6342,12 @@ async function copySvgOfSelection(): Promise<void> {
 let lastTurn = { angle: '90', dir: 'cw' };
 async function rotateDialog(): Promise<void> {
   if (!editor.hasSelection()) { flash(WHY.rotate); return; }
+  const here = sameDrawing('The rotation', 'applied');
   const r = await ask('Rotate', [
     { name: 'angle', label: 'Angle', value: lastTurn.angle, unit: 'degrees', type: 'number' },
     { name: 'dir', label: 'Direction', value: lastTurn.dir, options: [{ value: 'cw', label: 'Clockwise' }, { value: 'ccw', label: 'Counterclockwise' }] },
   ], { ok: 'Rotate' });
-  if (!r) return;
+  if (!r || here.left()) return;
   const a = parseFloat(r.angle);
   if (!Number.isFinite(a)) { flash('Type the angle in degrees.'); return; }
   lastTurn = { angle: r.angle, dir: r.dir };
@@ -6349,6 +6358,7 @@ async function scaleDialog(): Promise<void> {
   if (!editor.hasSelection()) { flash(WHY.scale); return; }
   const L = editor.selectionBondLength();
   const shown = L ? L.toFixed(1) : '';
+  const here = sameDrawing('The scaling', 'applied');
   const r = await ask('Scale', [
     { name: 'pct', label: 'Size', value: '100', unit: '%', type: 'number' },
     ...(L ? [{ name: 'len', label: 'or bond length', value: shown, unit: 'pt', type: 'number' as const }] : []),
@@ -6356,7 +6366,7 @@ async function scaleDialog(): Promise<void> {
     ok: 'Scale',
     note: L ? `The selected bonds are ${shown} pt long; the drawing's standard is ${doc.style.bondLength.toFixed(1)} pt. Change either box.` : undefined,
   });
-  if (!r) return;
+  if (!r || here.left()) return;
   const f = scaleFactor(r.pct, r.len, shown, L);
   if (!Number.isFinite(f) || f <= 0) { flash('Type a size above zero.'); return; }
   editor.scaleSelection(f);
@@ -7262,10 +7272,11 @@ const keyframeCommands = {
     if (!k) return;
     const at = i ?? k.i, key = k.c.keys[at];
     if (!key) return;
+    const here = sameDrawing('The keyframe title', 'set');
     const got = await ask(`Keyframe ${at + 1} Title`, [
       { name: 'title', label: 'Title', value: key.title ?? '', placeholder: 'Slide title position, fixed on screen' },
     ], { ok: 'Set Title', note: 'The next keyframes you add take this title too. When the title changes from one keyframe to the next, the show cross-fades it; when it stays the same, it stays still. Leave it empty for no title.' });
-    if (got === null) return;
+    if (got === null || here.left()) return;
     const title = got.title.trim();
     setKeyframes(k.d, { keys: k.c.keys.map((x, j) => (j === at ? (({ title: _, ...rest }) => (title ? { ...rest, title } : rest))(x) : x)) }, at, title ? 'Keyframe title' : 'Remove keyframe title');
   },
@@ -7275,11 +7286,12 @@ const keyframeCommands = {
     if (!k) return;
     const at = i ?? k.i, key = k.c.keys[at];
     if (!key) return;
+    const here = sameDrawing('The keyframe zone', 'set');
     const got = await ask(`Keyframe ${at + 1} Zone`, [
       { name: 'on', label: 'Tint the background around this keyframe', value: String(!!key.tint), type: 'checkbox' },
       { name: 'tint', label: 'Color', value: key.tint ?? k.d.master.accent, type: 'color' },
     ], { ok: 'Set Zone', note: 'A zone fades out softly over about half a slide, so it never shows an edge. Give the keyframes of one part of the route (a fragment, a campaign) the same color to make one zone.' });
-    if (got === null) return;
+    if (got === null || here.left()) return;
     const tint = got.on === 'true' && /^#[0-9a-f]{6}$/i.test(got.tint) ? got.tint.toLowerCase() : '';
     setKeyframes(k.d, { keys: k.c.keys.map((x, j) => (j === at ? (({ tint: _, ...rest }) => (tint ? { ...rest, tint } : rest))(x) : x)) }, at, tint ? 'Keyframe zone' : 'Remove keyframe zone');
   },
@@ -7290,6 +7302,7 @@ const keyframeCommands = {
     const look = k.c.look ?? {};
     const m = k.d.master;
     const route = look.route ?? [mix(m.background, m.accent, 0.1), mix(m.background, m.accent2, 0.3)];
+    const here = sameDrawing('The canvas background', 'applied');
     const got = await ask('Canvas Background', [
       {
         name: 'route', label: 'Background', value: look.route ? (look.route.length > 2 ? '3' : '2') : '0',
@@ -7302,7 +7315,7 @@ const keyframeCommands = {
       { name: 'texture', label: 'Pattern', value: look.texture ?? '', options: [{ value: '', label: 'None' }, ...TEXTURES.map((t) => ({ value: t.id, label: t.name }))], help: 'Faint, and it moves with the canvas, so a pan across empty space still feels like moving.' },
       { name: 'parallax', label: 'Parallax', value: String(Math.round((look.parallax ?? 0) * 100)), type: 'number', unit: '%', help: `How much slower the background moves than the drawing, for a sense of depth (0 to ${PARALLAX_MAX * 100}; 50 is half as fast).` },
     ], { ok: 'Apply', note: 'Zones: right-click a keyframe for Zone Color. The background has no edges, so nothing sharp scrolls past in the show.' });
-    if (got === null) return;
+    if (got === null || here.left()) return;
     const next: CanvasLook = {};
     const colours = [got.c1, got.c2, got.c3].filter((c) => /^#[0-9a-f]{6}$/i.test(c)).map((c) => c.toLowerCase());
     if (got.route === '2' && colours.length >= 2) next.route = colours.slice(0, 2);
@@ -7354,12 +7367,13 @@ const keyframeCommands = {
     const k = canvasNow();
     if (!k) return;
     const show = k.c.show ?? {};
+    const here = sameDrawing('The change to the show options', 'made');
     const got = await ask('Canvas Show Options', [
       { name: 'dim', label: 'Dim what is outside the keyframe', value: String(!!show.dim), type: 'checkbox', help: 'As the show moves, what is off the route fades back, so the eye follows the move. A keyframe\'s own spotlight (Spotlight Selection) dims even with this off.' },
       { name: 'minimap', label: 'Mini-map', value: show.minimap ?? '', options: [{ value: '', label: 'None' }, { value: 'show', label: 'In the show\'s corner' }, { value: 'presenter', label: 'In Presenter View only' }], help: 'A small map of the whole canvas with where the show is. A click on a keyframe in it flies the show there.' },
       { name: 'links', label: 'Compound numbers fly to where the compound was made', value: String(!show.noLinks), type: 'checkbox', help: 'A click on a compound number (2, 7a, (±)-12) flies to the first keyframe that has it; the next click flies back. In PowerPoint the numbers link to that keyframe\'s slide.' },
     ], { ok: 'Apply', note: 'Presenter View also lists the keyframes: a click flies the show to one.' });
-    if (got === null) return;
+    if (got === null || here.left()) return;
     const next: CanvasShow = {};
     if (got.dim === 'true') next.dim = true;
     if (got.minimap === 'show' || got.minimap === 'presenter') next.minimap = got.minimap;
@@ -7432,7 +7446,7 @@ function showCanvasState(): void {
 let listKey = '';
 let masterSeen: unknown = null;
 let indexSeen = -1;
-const slideListKey = (d: Deck) => `${d.slides.map((s, i) => s.id + (s.notes.trim() ? 'n' : '') + (s.hidden ? 'h' : '') + (s.section !== undefined ? `s${s.section}` : '') + (s.canvas ? `k${s.canvas.keys.map((k) => k.id).join('.')}` : '') + (s.transition?.advanceAfter !== undefined ? `t${s.transition.advanceAfter}` : '') + (d.narrated(i) ? 'v' : '')).join(',')}|${d.sections.map((x) => `${x.id}:${x.name}`).join('/')}|${d.size.w}x${d.size.h}|${d.looks}`;
+const slideListKey = (d: Deck) => `${d.slides.map((s, i) => s.id + (s.hidden ? 'h' : '') + (s.section !== undefined ? `s${s.section}` : '') + (s.canvas ? `k${s.canvas.keys.map((k) => k.id).join('.')}` : '') + (d.narrated(i) ? 'v' : '')).join(',')}|${d.sections.map((x) => `${x.id}:${x.name}`).join('/')}|${d.size.w}x${d.size.h}|${d.looks}`;
 
 /** Told of every change to a deck (the Compare pane, which follows Undo). */
 const deckWatchers: ((deck: Deck) => void)[] = [];
@@ -7908,7 +7922,7 @@ function drawGrid(ctx: CanvasRenderingContext2D, size: SlideSize, step: number, 
 
 async function newDesign(): Promise<void> {
   finishTyping();
-  const t = await pickTemplate();
+  const t = await pickTemplate(focusWork);
   if (t === 'blank') {
     const size = await pickDesignSize('New Design: Page Size');
     if (size) ws.newDesign(size);
@@ -7918,6 +7932,8 @@ async function newDesign(): Promise<void> {
     ws.newDesign(templateSize(t), (d) => fillTemplate(d, t));
     editor.fit();
   }
+  // (the first key typed is the design's: the button or menu the window was opened from may have the keyboard again)
+  if (t && ws.active.mode === 'design') focusWork();
 }
 
 async function designSize(): Promise<void> {
@@ -8261,10 +8277,11 @@ function hideSlides(): void {
 /**
  * Before another slide shows: what is typed in a ribbon or panel box (a transition's time, a comment)
  * goes onto the slide it was typed for. (Scrolling to the next slide leaves the focus in the box.) The
- * speaker notes and Outline View keep the focus: they know which slide each word is for.
+ * speaker notes and Outline View keep the focus: they know which slide each word is for. So do the
+ * Assistant's box and the search boxes, which have nothing of the slide's in them.
  */
 function leaveSlideBox(): void {
-  if (!document.activeElement?.closest('#notes-pane, #slide-outline')) leaveTypedBox();
+  if (!document.activeElement?.closest('#notes-pane, #slide-outline, .ai-bar, input[type="search"]')) leaveTypedBox();
 }
 
 function goSlide(i: number): void {
@@ -9357,7 +9374,7 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
   // (a generic structure, R groups or an element list, stands for several compounds: no formula or
   // weight, coordinators #656; read now, as the drawings are, not from whatever `d` shows after the wait)
   // (nor for one with a numbered repeat group that can't be drawn out: its molfile has one unit of it)
-  const left = parts.map((p) => numberedLeft(d, p.atoms, groups));
+  const left = parts.map((p) => numberedLeft(d, p.atoms, groups, p.ions));
   const named = parts.map((p, i) => genericNamesOf(d, p.atoms).length > 0 || left[i]);
   const w = await weighMolfiles(mbs);
   const out: StructureIn[] = [];
@@ -10347,6 +10364,9 @@ async function formatPicture(): Promise<void> {
   const own = await Promise.all(pics.map((x, i) => (i && (got.reset || got.ratio) ? loadImage(x.src!).then((m) => ({ w: m.naturalWidth, h: m.naturalHeight }), () => undefined) : undefined)));
   if (here.left()) return;
   applyPictureFormat(doc, pics, got, own);
+  // (a picture whose own size isn't known can't be cropped to proportions or go back to its own)
+  const unsized = got.reset || got.ratio ? own.filter((x, i) => i && !(x && x.w > 0 && x.h > 0)).length : 0;
+  if (unsized) flash(`${unsized === 1 ? 'One picture' : `${unsized} pictures`} could not be read, so ${unsized === 1 ? 'its' : 'their'} proportions were left as they were.`, 7000);
   // (changed(): the file shows as having unsaved changes, and AutoSave and Close know of them)
   editor.changed();
   stylePanel.refresh();
@@ -11232,9 +11252,9 @@ function slidePages(deck: Deck, i: number): { page: SlidePage; doc: Doc }[] {
   const s = deck.slides[i];
   if (!s?.canvas) return [{ page: deck.page(i), doc: deck.docOf(i) }];
   // (its reference lines, and whether its layout items are its own, as on the canvas slide's own page)
-  const { refs, ownItems } = deck.page(i);
+  const { refs, ownItems, firstNumber } = deck.page(i);
   const split = splitCanvas<SplitSlide>({ id: s.id, layout: s.layout, doc: deck.docOf(i), notes: s.notes, transition: s.transition, anims: s.anims, background: s.background, hideGraphics: s.hideGraphics, hidden: s.hidden, hf: s.hf, canvas: s.canvas }, deck.master, deck.size, i);
-  return split.filter((x) => !x.part?.via).map((x) => ({ page: { size: deck.size, master: deck.master, layout: x.layout, index: i, own: x.background, hideGraphics: x.hideGraphics, hf: s.hf, ...(refs ? { refs } : {}), ...(ownItems ? { ownItems } : {}) }, doc: x.doc }));
+  return split.filter((x) => !x.part?.via).map((x) => ({ page: { size: deck.size, master: deck.master, layout: x.layout, index: i, ...(firstNumber !== undefined ? { firstNumber } : {}), own: x.background, hideGraphics: x.hideGraphics, hf: s.hf, ...(refs ? { refs } : {}), ...(ownItems ? { ownItems } : {}) }, doc: x.doc }));
 }
 
 /**
@@ -11525,7 +11545,7 @@ function printSource(tab: Tab): PrintSource | null {
           keyed.forEach(([i, k], j) => {
             pages.push({ html: o.frame ? got.svgs[j].replace(/<\/svg>$/, `<rect x="0.5" y="0.5" width="${W - 1}" height="${H - 1}" fill="none" stroke="#000000" stroke-width="1"/></svg>`) : got.svgs[j], w: W, h: H });
             // a slide's comments after its last keyframe
-            if (withComments && k === pagesOf(i).length - 1 && commentsOf(i).length) for (const html of commentPagesSvg({ w: W, h: H }, i + 1, commentsOf(i), measureBody, bodyFont)) pages.push({ html, w: W, h: H });
+            if (withComments && k === pagesOf(i).length - 1 && commentsOf(i).length) for (const html of commentPagesSvg({ w: W, h: H }, i + firstSlideNumber(deck.settings), commentsOf(i), measureBody, bodyFont)) pages.push({ html, w: W, h: H });
           });
           return { pages, note: missedNote(got.missed, got.unmade) };
         }
@@ -11533,7 +11553,7 @@ function printSource(tab: Tab): PrintSource | null {
         const upright = PAPERS[o.paper === 'setup' ? defaultPaper(navigator.language) : o.paper] ?? PAPERS.letter;
         const way = printedWay(o), paper = way === 'landscape' ? { ...upright, w: upright.h, h: upright.w } : upright;
         if (o.slideLayout === 'outline') {
-          const pages = outlinePagesSvg(paper, list.map((i) => ({ no: i + 1, ...printedOutline(deck.docOf(i)) })), measureBody, bodyFont);
+          const pages = outlinePagesSvg(paper, list.map((i) => ({ no: i + firstSlideNumber(deck.settings), ...printedOutline(deck.docOf(i)) })), measureBody, bodyFont);
           return { pages: pages.map((html) => ({ html, w: paper.w, h: paper.h })) };
         }
         const got = await slides(list.map((i): [number, number] => [i, 0]));
@@ -11542,8 +11562,8 @@ function printSource(tab: Tab): PrintSource | null {
           const size = notesPageSize(m.notesPage);
           const pages: { html: string; w: number; h: number }[] = [];
           list.forEach((i, j) => {
-            pages.push({ html: notesPageSvg(m, deck.size, firsts[j], deck.slides[i].notes, i + 1, measure, placeSvg), w: size.w, h: size.h });
-            if (withComments && commentsOf(i).length) for (const html of commentPagesSvg(size, i + 1, commentsOf(i), measureBody, bodyFont)) pages.push({ html, w: size.w, h: size.h });
+            pages.push({ html: notesPageSvg(m, deck.size, firsts[j], deck.slides[i].notes, i + firstSlideNumber(deck.settings), measure, placeSvg), w: size.w, h: size.h });
+            if (withComments && commentsOf(i).length) for (const html of commentPagesSvg(size, i + firstSlideNumber(deck.settings), commentsOf(i), measureBody, bodyFont)) pages.push({ html, w: size.w, h: size.h });
           });
           return { pages, note: missedNote(got.missed, got.unmade) };
         }
@@ -12833,6 +12853,8 @@ function siCardEl(c: SiCard): HTMLElement {
 /** An SI project's folder with the history Undo and Redo use (Edit ▸ Undo names the step). */
 function siJournal(folder: SiFolderT): JournalFolder {
   const j = new JournalFolder(folder);
+  // (what was typed in a box and saved is then the project's to undo, not the box's own)
+  j.onRecord = fieldsSaved;
   j.onChange = () => {
     refreshHistory();
     siMode?.folderChanged(j);
@@ -14435,7 +14457,7 @@ function accessibilityIssues(): Issue[] {
     const titles: (string | null)[] = [];
     deck.slides.forEach((_, i) => {
       const d = deck.docOf(i);
-      out.push(...checkDrawing(d, { slide: i, slideTitle: true, behind: pageFills(deck.page(i)), ...(d === doc ? { captionBox: (c: Caption) => renderer.captionBox(c) } : i === deck.index ? { captionBox: captionBoxesOn(d) } : {}) }));
+      out.push(...checkDrawing(d, { slide: i, slideTitle: true, behind: pageFills(deck.page(i)), screens: (deck.slides[i].canvas?.keys ?? []).flatMap((_k, key) => screenFills(deck.page(i, key)) ?? []), ...(d === doc ? { captionBox: (c: Caption) => renderer.captionBox(c) } : i === deck.index ? { captionBox: captionBoxesOn(d) } : {}) }));
       const t = [...d.captions.values()].find((c) => c.ph === 'title');
       titles.push(t ? t.runs.map((r) => r.text).join('') : null);
     });
@@ -14556,7 +14578,7 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
     fix: (issue, r) => {
       finishTyping();
       // measured afresh for each step (text made bigger has a bigger box)
-      const fixCtx = () => { const m = editor.measure(); return { captionBox: (id: number) => m.captionBox(doc.captions.get(id)!), shapeBox: (id: number) => shapeBox(doc.shapes.get(id)!), atomBoxes: (id: number) => m.atomBoxes(doc.atoms.get(id)!) }; };
+      const fixCtx = () => { const m = editor.measure(); return { captionBox: (id: number) => m.captionBox(doc.captions.get(id)!), shapeBox: (id: number) => shapeBox(doc.shapes.get(id)!), atomBoxes: (id: number) => m.atomBoxes(doc.atoms.get(id)!), tableLayout: (t: NonNullable<Shape['table']>) => renderer.tableLayout(t) }; };
       let scaled = 1;
       const apply = (i: typeof issue): boolean => {
         if (i.fix === 'fit' && i.want) {
@@ -14567,7 +14589,7 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
         }
         if (i.fix === 'text') return enlargeText(doc, i, fixCtx());
         if (i.fix === 'lines') return thickenLines(doc, i, fixCtx());
-        if (i.fix === 'fonts') return useArial(doc, i.fonts ?? []);
+        if (i.fix === 'fonts') return useArial(doc, i.fonts ?? [], fixCtx());
         return false;
       };
       // checked again after each step: one fix can undo another's work by a hair
@@ -16998,10 +17020,11 @@ let linkLook: Settings['linkLook'] = 'style';
  */
 async function toggleTerminalMethyls(): Promise<void> {
   if (!editor.sel.atoms.size && askWholeDrawing && editor.wholeDrawingFragments().length > 1) {
+    const here = sameDrawing('The change', 'made');
     const r = await ask('Change Every Structure on the Page?', [
       { name: 'again', label: 'Don\u2019t ask again (Edit ▸ Settings ▸ General)', type: 'checkbox', value: 'false' },
     ], { ok: 'Change Every Structure', note: 'Nothing is selected, so this shows or hides the terminal methyls on every structure on the page. To change only some, cancel and select them first.' });
-    if (!r) return;
+    if (!r || here.left()) return;
     if (r.again === 'true') { askWholeDrawing = false; storeSettings(); }
   }
   flash(editor.toggleChainEnds(), 5000);
@@ -19281,11 +19304,11 @@ type AnalysisExport = MolExport & { left: RepeatGroup[]; moved?: Map<number, [nu
 function analysisExport(f: Set<number>, ions: Caption[], groups: RepeatGroup[]): AnalysisExport {
   const species = { species: placeSpecies(doc, ions, editor.measure()) };
   const names = genericNames(f);
-  const x = expandNumbered(doc, f, groups);
+  const x = expandNumbered(doc, f, groups, undefined, species.species);
   // (with what holds each hapto complex together, from the drawing the molfile was written from, so
   // a metal copied by a drawn-out unit is joined to its own rings: molfile.ts haptoJoins)
   if (!x) { const e0 = toMolfile(doc, f, '', species); return { ...e0, left: groups.filter((g) => g.inner.some((id) => f.has(id))), names, groups, joins: haptoJoins(doc, e0) }; }
-  const ex = toMolfile(x.doc, x.ids, '', species);
+  const ex = toMolfile(x.doc, x.ids, '', { species: speciesDrawnOut(species.species, x) });
   // a crossing bond the drawing-out moved (a chain's far end, now from its last unit), by the
   // molfile's atom indices, so a bracket beside it is cut where the bond now is
   const moved = movedCuts(x, ex);
@@ -22949,6 +22972,7 @@ async function pageSetup(): Promise<void> {
   const paper = p ? PAPER.find((x) => (Math.abs(x.w - p.w) < 1 && Math.abs(x.h - p.h) < 1) || (Math.abs(x.w - p.h) < 1 && Math.abs(x.h - p.w) < 1)) : undefined;
   const walls = p ? wallsOf(p) : { l: 0, t: 0 };
   const count = p ? pageCount(pageExtent(p, doc.bounds())) : { across: 1, down: 1 };
+  const here = sameDrawing('The page setup', 'applied');
   const got = await ask('Page Setup', [
     { name: 'paper', label: 'Paper', value: !p ? 'none' : paper?.name ?? 'custom', options: [...PAPER.map((x) => ({ value: x.name, label: x.label })), { value: 'custom', label: 'Custom Size' }, { value: 'none', label: 'No page (infinite canvas)' }] },
     { name: 'way', label: 'Orientation', value: land ? 'landscape' : 'portrait', options: [{ value: 'portrait', label: 'Portrait' }, { value: 'landscape', label: 'Landscape' }], follow: followTypedSize },
@@ -22959,7 +22983,7 @@ async function pageSetup(): Promise<void> {
     ...SIDES.map((sd) => ({ name: `fix-${sd}`, label: `Fixed ${SIDE_NAMES[sd]} edge`, type: 'checkbox' as const, value: String(walls[sd] !== undefined) })),
     { name: 'dflt', label: 'Use this for new canvases', type: 'checkbox', value: 'false' },
   ], { ok: 'Apply', note: 'Paper sizes; the drawing area is inset 0.5 in from each edge, as in ChemDraw. When pages grow with the drawing, up to three edges can be fixed (a new canvas fixes top and left). Right-click the drawing ▸ Page Edges to change them.' });
-  if (!got) return;
+  if (!got || here.left()) return;
   let next: PageSetup | null = null;
   if (got.paper !== 'none') {
     const grow = got.grow !== 'keep';
@@ -23170,6 +23194,7 @@ const slideText = new SlideTextRibbon($('#ribbon'), {
   refocus: () => editor.refocusText(),
   nothing: () => flash('Click into some text, or select a text box or a shape with text, first.'),
   say: (msg) => flash(msg),
+  sameDrawing,
   box: (c) => editor.setTextBox(c),
   boxLook: () => editor.textBoxLook(),
   alignLook: () => editor.alignTextLook(),
@@ -23180,6 +23205,7 @@ const designText = new SlideTextRibbon($('#design-ribbon'), {
   refocus: () => editor.refocusText(),
   nothing: () => flash('Click into some text, or select a text box or a shape with text, first.'),
   say: (msg) => flash(msg),
+  sameDrawing,
   box: (c) => editor.setTextBox(c),
   boxLook: () => editor.textBoxLook(),
   alignLook: () => editor.alignTextLook(),

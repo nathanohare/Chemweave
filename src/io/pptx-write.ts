@@ -32,7 +32,7 @@ import { PPT_STYLE_IDS, lookOf, slideCellLook, styledRuns, type CellLine, type S
 import { savedBorders } from './cdxml-table';
 import { writeCdxml } from './cdxml-write';
 import { embedDrawingOf } from './picture-embed';
-import { REF_FIELDS, type RefKind } from './remap-refs';
+import { REF_FIELDS, remapField, type RefKind } from './remap-refs';
 import { cdxmlToCdx } from './cdx';
 import { chemdrawProg, chemdrawInObject, chemdrawObject, chemdrawObjectName, embeddedPart, OLE_REL, OLE_TYPE } from './ole-object';
 import { extractDrawing } from './clipboard';
@@ -61,7 +61,7 @@ import { handoutMasterXml, notesMasterXml } from '../deck/notes-pages';
 import { showPrXml, custShowsXml } from '../deck/show-setup';
 import { printPrXml } from '../deck/print-settings';
 import {
-  Master, SlideSize, LayoutId, type KeptRel, type KeptXmlPart, type NotesKept, layoutFrames, deckLayouts, layoutDef, titleLook, isBuiltinLayout, type LayoutDef, type SectionCount, decorFrames, showsNumber, showsFooter, footerText, showsDate, dateText, slideDate, safeDateFormat, type SlideHF, type DeckSettings, textStyles, isEmptyText, masterFmt, type PlaceholderFmt, slideColours, slideBackground, decorShapes, type DecorShape, placeRefs, type PlacedRefs,
+  Master, SlideSize, LayoutId, firstSlideNumber, type KeptRel, type KeptXmlPart, type NotesKept, layoutFrames, deckLayouts, layoutDef, titleLook, isBuiltinLayout, type LayoutDef, type SectionCount, decorFrames, showsNumber, showsFooter, footerText, showsDate, dateText, slideDate, safeDateFormat, type SlideHF, type DeckSettings, textStyles, isEmptyText, masterFmt, type PlaceholderFmt, slideColours, slideBackground, decorShapes, type DecorShape, placeRefs, type PlacedRefs,
 } from '../deck/deck';
 import { lineGap, slideRefBlock, slideRefsTag, type RefListSpec, type RefLook, type SlideZotero } from '../deck/slide-refs';
 import { sameBackground, type Background } from '../deck/background';
@@ -105,6 +105,10 @@ export const TAG = {
   layout: 'CHEMILLUSTRATOR_LAYOUT',
   table: 'CHEMILLUSTRATOR_TABLE',
   tablePart: 'CHEMILLUSTRATOR_TABLE_PART',
+  /** The groups a structure's or scheme's picture's things are in on the slide (drawingGroups): its CDXML numbers its own from 1. */
+  drawingGroups: 'CHEMILLUSTRATOR_DRAWING_GROUPS',
+  /** The group a table is in (or a picture, chart or equation, where something else is stacked among its group's things), as a shape's tag has a shape's. */
+  tableGroup: 'CHEMILLUSTRATOR_TABLE_GROUP',
   /** The file is a design (Design mode), not slides: it opens in Design mode again. */
   design: 'CHEMILLUSTRATOR_DESIGN',
   /** A design shape (Design mode): which shape and how it looks, used when it comes back. */
@@ -120,6 +124,8 @@ export const TAG = {
   highlight: 'CHEMILLUSTRATOR_HIGHLIGHT',
   /** A Slide Zoom or a Summary Zoom's part: whether the show comes back, and where the part ends. */
   zoom: 'CHEMILLUSTRATOR_ZOOM',
+  /** The id a picture, table, chart, equation, video or zoom had here, when something else on the slide names it (a connector stuck to it). */
+  thing: 'CHEMILLUSTRATOR_THING_ID',
   /** A picture that is a lab figure (a crystal structure): its data, so it opens in its window again. */
   plate: 'CHEMILLUSTRATOR_PLATE',
   /** A video's or sound's settings PowerPoint has no place for (its length, Rewind after Playing, a narration), and a video's sound settings. */
@@ -269,6 +275,26 @@ function selGroup(doc: Doc, sel: Selection): number | undefined {
   for (const id of sel.arrows) gs.add(doc.arrows.get(id)?.grp);
   for (const id of sel.shapes) gs.add(doc.shapes.get(id)?.grp);
   return gs.size === 1 ? [...gs][0] : undefined;
+}
+
+/**
+ * The groups the things of a structure's or scheme's picture are in on the slide: for each, one of its things
+ * (`k` its kind, `id` its id here), the group's number, or the numbers of the groups round it, outermost
+ * first (`p`), its name, and whether PowerPoint has the group in more than one piece (`split`).
+ */
+function drawingGroups(doc: Doc, sel: Selection, split: ReadonlySet<number>): { k: string; id: number; p: number[]; name?: string; apart?: 1 }[] {
+  const out = new Map<string, { k: string; id: number; p: number[]; name?: string; apart?: 1 }>();
+  const lists: [string, Iterable<number>, Map<number, { grp?: number; grpPath?: number[]; grpName?: string }>][] = [['a', sel.atoms, doc.atoms], ['c', sel.captions, doc.captions], ['r', sel.arrows, doc.arrows], ['s', sel.shapes, doc.shapes]];
+  for (const [k, ids, m] of lists) {
+    for (const id of ids) {
+      const x = m.get(id);
+      if (x?.grp === undefined) continue;
+      const p = x.grpPath && x.grpPath.length > 1 && x.grpPath[0] === x.grp ? x.grpPath : [x.grp];
+      const key = p.join(' ');
+      if (!out.has(key)) out.set(key, { k, id, p, ...(x.grpName ? { name: x.grpName } : {}), ...(split.has(x.grp) ? { apart: 1 } : {}) });
+    }
+  }
+  return [...out.values()];
 }
 
 /** The group an animation's target is in, if any. */
@@ -1068,7 +1094,8 @@ class Writer {
         return `<p:embeddedFont><p:font typeface="${xml(family)}" charset="0"/>${kinds.map((k) => `<p:${k} r:id="${ids.get(k)}"/>`).join('')}</p:embeddedFont>`;
       }).join('') + '</p:embeddedFontLst>';
     }
-    pkg.add(P, `${HEAD}<p:presentation ${XMLNS} saveSubsetFonts="1"${embed.length ? ' embedTrueTypeFonts="1"' : ''}>` +
+    const first = firstSlideNumber(deck.settings);
+    pkg.add(P, `${HEAD}<p:presentation ${XMLNS} ${first !== 1 ? `firstSlideNum="${first}" ` : ''}saveSubsetFonts="1"${embed.length ? ' embedTrueTypeFonts="1"' : ''}>` +
       `<p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="${masterRel}"/></p:sldMasterIdLst>` +
       (hasNotes ? `<p:notesMasterIdLst><p:notesMasterId r:id="${notesMasterRel}"/></p:notesMasterIdLst>` : '') +
       (hasHandout ? `<p:handoutMasterIdLst><p:handoutMasterId r:id="${handoutRel}"/></p:handoutMasterIdLst>` : '') +
@@ -1335,6 +1362,9 @@ class Writer {
     const jobs: { rank: number; run: () => Promise<void>; grp?: number; shape?: Shape }[] = [];
     const job = (r: number, run: () => Promise<void>, grp?: number, shape?: Shape) => jobs.push({ rank: r, run, grp, shape });
     const videos: MediaTiming[] = [];
+    // what names what on the slide, and the things so named that need a tag saying which they were (thingTag)
+    const linksTag = slideLinks(doc);
+    this.named = namedShapes(doc);
     // the PowerPoint id each shape went into, for the connectors stuck to them
     const spOf = new Map<number, number>();
     const site = (g: Glue | undefined) => { const sp = g ? spOf.get(g.shape) : undefined; const sh = g ? doc.shapes.get(g.shape) : undefined; return sp && sh ? connectionSite(sh, g!.port, sp) : null; };
@@ -1357,7 +1387,7 @@ class Writer {
         return;
       }
       const box = { x1: Math.min(p.x1, p.x2), y1: Math.min(p.y1, p.y2), x2: Math.max(p.x1, p.x2), y2: Math.max(p.y1, p.y2) };
-      if (p.chart) { out.push(await this.chart(path, p.chart, box, id++, p.src, p.alt, p.name, p.hidden)); return; }
+      if (p.chart) { out.push(await this.chart(path, p.chart, box, id++, p.src, p.alt, p.name, p.hidden, p)); return; }
       if (p.math) { out.push(await this.equation(path, p, box, id++)); return; }
       if (p.zoom && p.link) { const z = await this.zoomXml(path, p, await this.drawnStill(p), box, id); if (z) { out.push(z); id++; return; } }
       const still = p.video ? await this.rasterPoster(p.src!, box) : null;
@@ -1412,6 +1442,13 @@ class Writer {
     }, c.ph ? undefined : c.grp));
     jobs.sort((a, b) => a.rank - b.rank);
     const first = out.length, grpOf: (number | undefined)[] = [];
+    // (groups with something else stacked among their things, which PowerPoint can't have as one group)
+    this.splitGroups = new Set();
+    const closed = new Set<number>();
+    jobs.forEach((j, k) => {
+      if (k && jobs[k - 1].grp !== undefined && jobs[k - 1].grp !== j.grp) closed.add(jobs[k - 1].grp!);
+      if (j.grp !== undefined && closed.has(j.grp)) this.splitGroups.add(j.grp);
+    });
     // (an animation plays a line of ink here, and an ink object there as a whole)
     const moves = new Set((s.anims ?? []).flatMap((a) => [a.target, a.trigger]).flatMap((x) => (x?.kind === 'shape' ? [x.id] : [])));
     const inks = s.part ? null : keptInksInOrder(jobs.map(({ shape: p }) => (p && !moves.has(p.id) && inkOnly(p) ? { geo: p.geo!, x: p.x1, y: p.y1, w: p.x2 - p.x1, h: p.y2 - p.y1, color: p.fillColor ?? p.color ?? '#000000', transparency: p.transparency ?? 0 } : null)));
@@ -1454,7 +1491,7 @@ class Writer {
     // slide number and footer, when the master shows them
     const m = this.deck.master;
     const d = decorFrames(this.deck.size, m);
-    if (showsNumber(m, s.layout, s.hf)) out.push(footerShape(id++, 'Slide Number', '<p:ph type="sldNum" sz="quarter" idx="12"/>', d.number, m, String(index + 1), true));
+    if (showsNumber(m, s.layout, s.hf)) out.push(footerShape(id++, 'Slide Number', '<p:ph type="sldNum" sz="quarter" idx="12"/>', d.number, m, String(index + firstSlideNumber(this.deck.settings)), true));
     if (showsFooter(m, s.layout, s.hf)) out.push(footerShape(id++, 'Footer', '<p:ph type="ftr" sz="quarter" idx="11"/>', d.footer, m, footerText(m, s.hf), true));
     // (the slide's own form of date or fixed text, from Header & Footer > Apply, else the master's;
     // its own form is also kept in a tag, for a fixed date showing: Update Automatically gets it back)
@@ -1497,7 +1534,6 @@ class Writer {
     }
     const refTag = slideRefsTag(s);
     const stepTag = stepsTag(doc, drawings.map((d) => d.sel));
-    const linksTag = slideLinks(doc);
     const tags = this.addTags(path, { [TAG.layout]: s.layout, ...(s.ownItems ? { [TAG.ownItems]: '1' } : {}), ...(s.id !== undefined ? { [TAG.slideId]: String(s.id) } : {}), ...(refTag ? { [TAG.slideRefs]: refTag } : {}), ...(s.canvas ? { [TAG.canvas]: canvasTag(s.canvas, s.anims, saved) } : {}), ...turnTag(s.anims, saved), ...(stepTag ? { [TAG.steps]: stepTag } : {}), ...(linksTag ? { [TAG.links]: linksTag } : {}), ...(s.hf?.footer !== undefined && !m.footer.trim() ? { [TAG.slideFooter]: s.hf.footer ? '1' : '0' } : {}), ...(s.hf?.footerText !== undefined && !showsFooter(m, s.layout, s.hf) ? { [TAG.slideFooterText]: s.hf.footerText } : {}), ...(s.hf && (s.hf.dateFormat !== undefined || (s.hf.dateFixed !== undefined && !showsDate(m, s.layout, s.hf))) ? { [TAG.slideDate]: JSON.stringify({ ...(s.hf.dateFormat !== undefined ? { dateFormat: s.hf.dateFormat } : {}), ...(s.hf.dateFixed !== undefined ? { dateFixed: s.hf.dateFixed } : {}) }) } : {}), ...part });
     return `${HEAD}<p:sld ${XMLNS}${showAttrs}><p:cSld>${bg}<p:spTree>${GROUP}${out.join('')}</p:spTree><p:custDataLst><p:tags r:id="${tags}"/></p:custDataLst></p:cSld>` +
       `<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>${transitionXml(s.transition)}${timing()}` +
@@ -1534,7 +1570,7 @@ class Writer {
       if (now.print === keptOle.print) {
         const id = next();
         mark(sel, id);
-        out.push(this.keptChemdraw(path, keptOle, obj.prog, id, now.x - keptOle.x, now.y - keptOle.y, contentsAlt(part.contents()), oleIds(d, sel), obj.hidden));
+        out.push(this.keptChemdraw(path, keptOle, obj.prog, id, now.x - keptOle.x, now.y - keptOle.y, contentsAlt(part.contents()), oleIds(d, sel), obj.hidden, this.drawingGroupsTag(d, sel)));
         return;
       }
     }
@@ -1607,7 +1643,7 @@ class Writer {
     const shownCdxml = [...part.shapes.values()].some((s) => s.hidden) || [...part.captions.values()].some((c) => c.hidden) ? writeCdxml(embedDrawingOf(part), { name: 'Slide drawing.cdxml', textMeasure: this.measure }) : cdxml;
     const svgBytes = new TextEncoder().encode(svgWithDrawing(pic.svg, shownCdxml, box));
     // (a picture's print, its SVG's and its PNG's: the drawing kept with it is used only while PowerPoint shows this picture)
-    const tags = this.addTags(path, { [TAG.cdxml]: cdxml, [TAG.box]: box, ...(cdx ? { [TAG.oleCdx]: bytesHash(cdx), ...(obj ? {} : { [TAG.oleOwn]: '1' }) } : { [TAG.picPrint]: `${bytesHash(svgBytes)} ${bytesHash(pic.png)}` }) });
+    const tags = this.addTags(path, { [TAG.cdxml]: cdxml, [TAG.box]: box, ...(cdx ? { [TAG.oleCdx]: bytesHash(cdx), ...(obj ? {} : { [TAG.oleOwn]: '1' }) } : { [TAG.picPrint]: `${bytesHash(svgBytes)} ${bytesHash(pic.png)}` }), ...this.drawingGroupsTag(d, sel) });
     const png = this.addMedia(path, pic.png, 'png');
     const svg = this.addMedia(path, svgBytes, 'svg');
     const id = next();
@@ -1714,8 +1750,10 @@ class Writer {
     // (turned, flipped and linked as a picture is: picture)
     const click = p.link ? this.hlink(p.link) : '';
     const cNv = `<p:cNvPr id="${id}"${nameAttrs(name, p.hidden)}${descr ? ` descr="${xmlAttr(descr)}"` : ''}`;
+    const thing = this.thingTag(p);
+    const own = Object.keys(thing).length ? `<p:nvPr><p:custDataLst><p:tags r:id="${this.addTags(path, thing)}"/></p:custDataLst></p:nvPr>` : '<p:nvPr/>';
     const turns = rotAttr(p.rot) + (flipsFreely(p) ? flipAttrs(p) : '');
-    return `<p:graphicFrame><p:nvGraphicFramePr>${click ? `${cNv}>${click}</p:cNvPr>` : `${cNv}/>`}<p:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>` +
+    return `<p:graphicFrame><p:nvGraphicFramePr>${click ? `${cNv}>${click}</p:cNvPr>` : `${cNv}/>`}<p:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></p:cNvGraphicFramePr>${own}</p:nvGraphicFramePr>` +
       `<p:xfrm${turns}><a:off x="${emu(box.x1)}" y="${emu(box.y1)}"/><a:ext cx="${w}" cy="${h}"/></p:xfrm>` +
       `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/presentationml/2006/ole">` +
       `<p:oleObj${p.embed.icon ? ' showAsIcon="1"' : ''} r:id="${rid}" imgW="${w}" imgH="${h}" progId="${xmlAttr(p.embed.prog)}"><p:embed/>${picXml(0, '', blip, null, box, p.crop ?? null, null)}</p:oleObj>` +
@@ -1726,7 +1764,7 @@ class Writer {
    * A ChemDraw object as the file read had it (its object and picture), moved by (dx, dy), with
    * the ids its things have here (`ids`, ole-kept.ts oleIds) when no drawing of ours is kept with it.
    */
-  private keptChemdraw(path: string, k: KeptOle, prog: string, id: number, dx: number, dy: number, alt?: string, ids?: string, hidden?: boolean): string {
+  private keptChemdraw(path: string, k: KeptOle, prog: string, id: number, dx: number, dy: number, alt?: string, ids?: string, hidden?: boolean, groups: Record<string, string> = {}): string {
     const kept = this.olePart(k.bin, k);
     const part = kept ?? k.part!;
     if (kept) {
@@ -1738,8 +1776,8 @@ class Writer {
     const png = this.addMedia(path, k.picture, k.pictureExt);
     const svg = k.svg ? this.addMedia(path, k.svg, 'svg') : null;
     // (a drawing of ours kept with it carries its ids; else the ids are written for it)
-    const tags = k.cdxmlTag ? this.addTags(path, { [TAG.cdxml]: k.cdxmlTag, [TAG.box]: k.boxTag ?? '', [TAG.oleCdx]: oleCdxHash(k.bin, prog) })
-      : ids ? this.addTags(path, { [TAG.oleIds]: ids, [TAG.oleCdx]: oleCdxHash(k.bin, prog) }) : null;
+    const tags = k.cdxmlTag ? this.addTags(path, { [TAG.cdxml]: k.cdxmlTag, [TAG.box]: k.boxTag ?? '', [TAG.oleCdx]: oleCdxHash(k.bin, prog), ...groups })
+      : ids ? this.addTags(path, { [TAG.oleIds]: ids, [TAG.oleCdx]: oleCdxHash(k.bin, prog), ...groups }) : null;
     const descr = k.descr || alt;
     return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}"${nameAttrs(k.name || `Object ${id - 1}`, hidden)}${descr ? ` descr="${xmlAttr(descr)}"` : ''}/><p:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></p:cNvGraphicFramePr>` +
       (tags ? `<p:nvPr><p:custDataLst><p:tags r:id="${tags}"/></p:custDataLst></p:nvPr>` : '<p:nvPr/>') + '</p:nvGraphicFramePr>' +
@@ -1754,14 +1792,14 @@ class Writer {
    * keeps it as made here, used when PowerPoint's copy charts the same numbers.
    */
   private charts = 0;
-  private async chart(path: string, box0: ChartBox, box: Rect, id: number, src?: string, alt?: string, own?: string, hidden?: boolean): Promise<string> {
+  private async chart(path: string, box0: ChartBox, box: Rect, id: number, src?: string, alt?: string, own?: string, hidden?: boolean, s?: Shape): Promise<string> {
     const w = box.x2 - box.x1, h = box.y2 - box.y1;
     const { rid, print, keptBook } = await addChart(this.pkg, path, 'ppt', ++this.charts, box0, w, h, (part) => this.oleParts.has(part.toLowerCase()) || [...(this.deck.oleKept?.values() ?? [])].some((k) => k.part?.toLowerCase() === part.toLowerCase()));
     // with the chart's print, to tell whether it was changed in PowerPoint (native-print.ts)
     // (not the chart's id: a chart read back gets a new one, freshBox, so a second save would write another)
     // (and without its workbook's bytes, which are embedded beside it: only whether they were the chart's original, coordinators #736)
     const kept = { ...keptCopy(box0, keptBook), chart: { ...box0.chart, id: undefined } };
-    const tags = this.addTags(path, { [TAG.chart]: JSON.stringify(print ? { ...kept, pr: print } : kept) });
+    const tags = this.addTags(path, { [TAG.chart]: JSON.stringify(print ? { ...kept, pr: print } : kept), ...this.thingTag(s) });
     const ex = isChartEx(box0.chart.kind);
     const uri = ex ? CX_NS : C_NS, tag = ex ? 'cx' : 'c';
     // its own name and Selection Pane visibility, as for other shapes (#711)
@@ -1788,9 +1826,10 @@ class Writer {
     const size = m.size * shapeMathScale(m, w, h, this.measure);
     const sz = Math.max(100, Math.round(size * 100));
     const look = `<a:rPr ${lang} sz="${sz}" dirty="0"><a:solidFill><a:srgbClr val="${hex6(m.color)}"/></a:solidFill><a:latin typeface="Cambria Math" panose="02040503050406030204" pitchFamily="18" charset="0"/></a:rPr>`;
-    const tags = this.addTags(path, { [TAG.math]: JSON.stringify(m) });
+    const tags = this.addTags(path, { [TAG.math]: JSON.stringify(m), ...this.thingTag(s) });
     const name = s.name?.trim() || `Equation ${id - 1}`;
-    const choice = `<p:sp><p:nvSpPr><p:cNvPr id="${id}"${nameAttrs(name, s.hidden)}/><p:cNvSpPr txBox="1"/><p:nvPr><p:custDataLst><p:tags r:id="${tags}"/></p:custDataLst></p:nvPr></p:nvSpPr>` +
+    const alt = s.alt?.trim();
+    const choice = `<p:sp><p:nvSpPr><p:cNvPr id="${id}"${nameAttrs(name, s.hidden)}${alt ? ` descr="${xmlAttr(alt)}"` : ''}/><p:cNvSpPr txBox="1"/><p:nvPr><p:custDataLst><p:tags r:id="${tags}"/></p:custDataLst></p:nvPr></p:nvSpPr>` +
       `<p:spPr>${xfrm(box, rotAttr(s.rot))}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>` +
       `<p:txBody><a:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0" rtlCol="0" anchor="ctr"><a:noAutofit/></a:bodyPr><a:lstStyle/>` +
       `<a:p><a:pPr algn="ctr"/><a14:m><m:oMathPara xmlns:m="${NS_M}"><m:oMathParaPr><m:jc m:val="centerGroup"/></m:oMathParaPr><m:oMath>${toOmml(m.tex, look)}</m:oMath></m:oMathPara></a14:m>` +
@@ -1801,7 +1840,7 @@ class Writer {
       const svg = new TextDecoder().decode(fromDataUrl(shapeMathPicture(m, this.measure)).bytes);
       const k = 300 / 72;
       const png = await this.opts.svgToPng(svg, Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)));
-      fallback = picXml(id, name, this.addMedia(path, png, 'png'), null, box, null, null, undefined, mathText(m.tex), undefined, { rot: s.rot, hidden: s.hidden });
+      fallback = picXml(id, name, this.addMedia(path, png, 'png'), null, box, null, null, undefined, alt || mathText(m.tex), undefined, { rot: s.rot, hidden: s.hidden });
     } catch {
       // (the picture is only for programs that can't show the equation; PowerPoint shows the equation itself, so nothing is lost for it and nothing is said)
     }
@@ -1960,9 +1999,15 @@ class Writer {
     const ext = mediaExt(still);
     const mext = Object.hasOwn(MEDIA_EXT, file.mime) ? MEDIA_EXT[file.mime] : undefined;
     if (!ext || ext === 'svg' || !mext) return '';
-    const path = `ppt/media/media${++this.media}.${mext}`;
-    this.pkg.add(path, file.bytes);
-    this.pkg.defaultType(mext, file.mime);
+    // (the same file on several slides is stored once, as a picture is: addMedia)
+    const key = `${mext}|${file.mime}`;
+    let path = this.mediaFiles.find(file.bytes, key);
+    if (!path) {
+      path = `ppt/media/media${++this.media}.${mext}`;
+      this.pkg.add(path, file.bytes);
+      this.pkg.defaultType(mext, file.mime);
+      this.mediaFiles.note(file.bytes, key, path);
+    }
     const media = this.pkg.relate(from, REL_MEDIA, fromPpt(from, path));
     const link = this.pkg.relate(from, m.audio ? REL_AUDIO : REL_VIDEO, fromPpt(from, path));
     const blip = this.addMedia(from, still.bytes, ext, still.mime);
@@ -1979,7 +2024,8 @@ class Writer {
       ...(m.length !== undefined ? { length: m.length } : {}), ...(m.rewind ? { rewind: true } : {}), ...(m.narration ? { narration: true } : {}),
       ...(!m.audio && m.across ? { across: true } : {}), ...(!m.audio && m.hide ? { hide: true } : {}),
     };
-    const tags = Object.keys(own).length ? `<p:custDataLst><p:tags r:id="${this.addTags(from, { [TAG.media]: JSON.stringify({ v: 1, ...own }) })}"/></p:custDataLst>` : '';
+    const ownTags = { ...(Object.keys(own).length ? { [TAG.media]: JSON.stringify({ v: 1, ...own }) } : {}), ...this.thingTag(s) };
+    const tags = Object.keys(ownTags).length ? `<p:custDataLst><p:tags r:id="${this.addTags(from, ownTags)}"/></p:custDataLst>` : '';
     // (its crop, outline, Picture Format settings and alt text as a picture's: picXml; a video is not flipped, flipsFreely, and
     // the shape's one click is the media's, so a link has no place on it)
     const fx = tidyFx(s?.fx);
@@ -2106,6 +2152,28 @@ class Writer {
       `<p:spPr>${frame}${geom}${ln}</p:spPr></p:cxnSp>`;
   }
 
+  /** The groups of the slide being written that are not one group in PowerPoint: something else is stacked among their things. */
+  private splitGroups = new Set<number>();
+  /** The shapes of the slide being written that something names, or that name something (namedShapes). */
+  private named = new Set<number>();
+  /** The tags that say which shape this was, for one that something else on the slide names, and its group, for one PowerPoint can't have in it; none for the others. */
+  private thingTag(s: Shape | undefined): Record<string, string> {
+    if (!s) return {};
+    return {
+      ...(this.named.has(s.id) ? { [TAG.thing]: String(s.id) } : {}),
+      ...(s.kind !== 'table' && s.grp !== undefined && this.splitGroups.has(s.grp) ? { [TAG.tableGroup]: this.groupTag(s, s.grp) } : {}),
+    };
+  }
+  /** The tag's value that says which group a table or picture is in, and whether PowerPoint has that group in more than one piece. */
+  private groupTag(s: Shape, g: number): string {
+    return JSON.stringify({ g, ...(s.grpName ? { name: s.grpName } : {}), ...(this.splitGroups.has(g) ? { apart: 1 } : {}) });
+  }
+  /** The tag that says which of the slide's groups the things of a structure's or scheme's picture are in; none when they are in no group. */
+  private drawingGroupsTag(d: Doc, sel: Selection): Record<string, string> {
+    const groups = drawingGroups(d, sel, this.splitGroups);
+    return groups.length ? { [TAG.drawingGroups]: JSON.stringify(groups) } : {};
+  }
+
   /** A picture from image data, cropped as given, with its Picture Format settings (`pic`) as PowerPoint's, and its alt text. */
   private async picture(from: string, src: string, box: Rect, name: string, id: number, crop: Shape['crop'] | null, look?: PictureLook, pic?: Shape, alt = pic?.alt): Promise<string> {
     const p = await this.pictureParts(from, src, box, crop, look, pic, alt);
@@ -2158,7 +2226,8 @@ class Writer {
       }
       // a crystal structure keeps its data, so it opens in its window again
       const plate = pic?.plate ? { [TAG.plate]: JSON.stringify(pic.plate) } : {};
-      return Object.keys(t).length || pic?.plate || zoom ? this.addTags(from, { ...(Object.keys(t).length ? { [TAG.picture]: JSON.stringify({ v: 1, ...t }) } : {}), ...(orig ? { [TAG.pictureOrig]: dataUrl(orig.bytes, orig.mime) } : {}), ...plate, ...(zoom ? { [TAG.zoom]: zoom.tag } : {}) }) : null;
+      const thing = this.thingTag(pic);
+      return Object.keys(t).length || pic?.plate || zoom || Object.keys(thing).length ? this.addTags(from, { ...(Object.keys(t).length ? { [TAG.picture]: JSON.stringify({ v: 1, ...t }) } : {}), ...(orig ? { [TAG.pictureOrig]: dataUrl(orig.bytes, orig.mime) } : {}), ...plate, ...thing, ...(zoom ? { [TAG.zoom]: zoom.tag } : {}) }) : null;
     };
     if (baked) {
       // (the original kept is the file's own, an SVG as the SVG itself, not a drawing of it at one size: it comes back as
@@ -2377,7 +2446,7 @@ class Writer {
     // as saved (relink, pptx-read.ts), which keeps what PowerPoint has no place for)
     const tblEl = fragment(tbl);
     const pr = tblEl ? slideTablePrint(tblEl) : null;
-    const tag = this.addTags(path, { [TAG.table]: JSON.stringify({ v: 1, key, tc: 1, table: t, ...(styled && s.color ? { lc: s.color } : {}), plain: tableText(t), rh: t.rows.map((_, r) => emu(lay.ys[r + 1] - lay.ys[r])), ...(s.name?.trim() && PPT_NAME.test(s.name.trim()) ? { nm: s.name.trim() } : {}), ...(pr ? { pt: pr.text, pf: pr.frame } : {}) }) });
+    const tag = this.addTags(path, { [TAG.table]: JSON.stringify({ v: 1, key, tc: 1, table: t, ...(styled && s.color ? { lc: s.color } : {}), plain: tableText(t), rh: t.rows.map((_, r) => emu(lay.ys[r + 1] - lay.ys[r])), ...(s.name?.trim() && PPT_NAME.test(s.name.trim()) ? { nm: s.name.trim() } : {}), ...(pr ? { pt: pr.text, pf: pr.frame } : {}) }), ...this.thingTag(s), ...(s.grp !== undefined ? { [TAG.tableGroup]: this.groupTag(s, s.grp) } : {}) });
     const frame = { x1: s.x1, y1: s.y1 + lay.ys[0], x2: s.x1 + lay.width, y2: s.y1 + lay.ys[n] };
     out.push(`<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}"${nameAttrs(s.name?.trim() || `Table ${id - 1}`, s.hidden)}/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr>` +
       `<p:nvPr><p:custDataLst><p:tags r:id="${tag}"/></p:custDataLst></p:nvPr></p:nvGraphicFramePr>` +
@@ -2506,7 +2575,9 @@ export function connectionSite(sh: Shape, port: number, sp: number): { id: numbe
   if (sh.rot && sh.rot % 360) return null;
   const prst = sh.kind === 'geo' ? geoDef(sh.geo).prst : sh.kind === 'rect' ? (sh.rounded ? 'roundRect' : 'rect') : null;
   if (!prst || !SIDE_SITES.has(prst) || PORT_SITE[port] === undefined) return null;
-  return { id: sp, idx: PORT_SITE[port] };
+  // (PowerPoint's sites are flipped with the shape, our connection points are not: the site shown on that side)
+  const side = (port % 2 ? sh.flipH : sh.flipV) ? (port + 2) % 4 : port;
+  return { id: sp, idx: PORT_SITE[side] };
 }
 
 /**
@@ -3199,6 +3270,24 @@ function slideLinks(doc: Doc): string | null {
     }
   }
   return out.length ? JSON.stringify(out) : null;
+}
+
+/** The shapes that a reference of the slide's (REF_FIELDS) names, or that have one. */
+function namedShapes(doc: Doc): Set<number> {
+  const out = new Set<number>();
+  const note = (k: RefKind, id: number) => { if (k === 's') out.add(id); return id; };
+  const things: [RefKind, Map<number, object>][] = [['a', doc.atoms], ['b', doc.bonds], ['c', doc.captions], ['r', doc.arrows], ['s', doc.shapes]];
+  for (const [k, m] of things) {
+    for (const o of m.values()) {
+      const x = o as Record<string, unknown> & { id: number };
+      for (const name of REF_FIELDS[k]) {
+        if (x[name] === undefined) continue;
+        note(k, x.id);
+        remapField(k, name, x[name], note, false);
+      }
+    }
+  }
+  return out;
 }
 
 /**

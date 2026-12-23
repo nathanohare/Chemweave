@@ -812,13 +812,18 @@ export class TextEditing {
     this.setEachPara(a, b, (_p, i) => each[i - a], 'list');
   }
 
-  /** Tab and Shift+Tab: a list item goes a level deeper or back out; other paragraphs indent. */
-  indent(delta: 1 | -1): void {
+  /** Tab and Shift+Tab: a list item goes a level deeper or back out; other paragraphs indent. `room`: which of the selected ones can (the first is 0). */
+  indent(delta: 1 | -1, room: (i: number) => boolean = () => true): void {
     const [a, b] = this.selectedParas();
+    let changed = false;
     const paras = fitParas(this.t.paras, paraCount(this.text)).map((p, i) => {
-      if (i < a || i > b) return p;
-      return cleanPara({ ...p, ...indentPatch(p, delta, this.indentStep) });
+      if (i < a || i > b || !room(i - a)) return p;
+      const next = cleanPara({ ...p, ...indentPatch(p, delta, this.indentStep) });
+      changed ||= (['indent', 'level', 'firstLine'] as const).some((k) => (p[k] ?? 0) !== (next[k] ?? 0));
+      return next;
     });
+    // (no indent to take off, or the deepest level already: no step of Undo, and Redo stays)
+    if (!changed) return;
     this.commit('indent', { ...this.t, paras }, this.anchor, this.focus);
   }
 
