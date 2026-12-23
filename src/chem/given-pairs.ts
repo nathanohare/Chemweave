@@ -47,6 +47,8 @@ const HIGHER_VALENCE: ReadonlySet<number> = new Set([15, 16, 33, 34]);
  */
 export function bridgingPairs(doc: Doc, a: Atom, lines: readonly Bond[], look: (b: Bond) => Bond = (b) => b, took?: ReadonlyMap<number, number>): Bond[] {
   if (!a.label || a.charge || lines.length < 2 || lines.some((b) => b.order !== 1)) return [];
+  // (a group with a bond at each end, SCH2CH2S or NHCH2: each metal has its own end)
+  if (labelBridge(doc, a)) return [];
   const others = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!).filter((b) => !outsideValence(b) && !lines.includes(b));
   // (one that already gives a metal a pair, or meets a metal at a later atom, is left to those rules)
   if (others.some((b) => otherIsMetal(doc, b, a.id))) return [];

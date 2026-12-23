@@ -250,6 +250,17 @@ const LINKED = new Set([5, 6, 7, 8, 14, 15, 16]);
  */
 export function linkRead(label: string, a = 1, b = 1): LinkRead | null {
   if (a < 1 || b < 1) return null;
+  const key = `${a}|${b}|${label}`, known = linkReads.get(key);
+  if (known !== undefined) return known;
+  const read = readLink(label, a, b);
+  if (linkReads.size > 2000) linkReads.clear();
+  linkReads.set(key, read);
+  return read;
+}
+
+const linkReads = new Map<string, LinkRead | null>();
+
+function readLink(label: string, a: number, b: number): LinkRead | null {
   const text = label.trim();
   // (CnH2n between two single bonds is the straight chain, as C3H7 on one is n-propyl; CHOH is a carbon with its OH, as in CH2CHOH)
   const chain = /^C(\d{1,3})H(\d{1,3})$/.exec(text);
@@ -259,6 +270,8 @@ export function linkRead(label: string, a = 1, b = 1): LinkRead | null {
   for (const [ext, rest] of a === b ? [[a, b]] : [[a, b], [b, a]]) {
     const { g, written, pos } = buildLabel(read, ext);
     if (!g || !written || g.atoms.length < 2 || g.atoms.some((x) => x.dummy || x.charge || x.rad) || g.bonds.some((x) => x.order === 9)) continue;
+    // (read from an atom inside a group its text names, the ring of Ph2P: no place for a bond)
+    if (!written.has(0) || g.atoms[0].aromatic) continue;
     const bonds = g.bonds.map((x) => ({ ...x }));
     // (an amine's N, H2N of H2NCH2CH2, has none: only P, S and the elements below them take a higher valence here)
     const free = g.atoms.map((x, k) => {
@@ -277,6 +290,8 @@ export function linkRead(label: string, a = 1, b = 1): LinkRead | null {
     if (open.length !== 1 || !open[0] || free[open[0]] !== rest) continue;
     const end = open[0];
     if (!LINKED.has(g.atoms[0].z) || !LINKED.has(g.atoms[end].z)) continue;
+    // (more bonds than its atom can have, the P of PO3: not a structure)
+    if (g.atoms.some((x, k) => !x.aromatic && (maxValence(x.z) ?? 9) < valenceOfBonds([...bonds.filter((y) => y.a === k || y.b === k).map((y) => y.order), ...(k ? k === end ? [rest] : [] : [ext])], x.z) + (x.hCount ?? 0))) continue;
     // (its ends' hydrogens as written: each has one of the two bonds)
     const atoms = g.atoms.map((x, k) => (k === 0 || k === end ? { ...x, hCount: x.hCount ?? 0 } : { ...x }));
     // (an atom of a count has no place told, an O of O2C: it is before the other end where the text starts with its element)

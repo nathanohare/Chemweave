@@ -1047,7 +1047,7 @@ function linkedAsWritten(label: string, mol: FMol, atoms: number[], inside: read
     const key = (a: number, b: number, order: number) => { const k = between(a, b); return round.has(k) ? k : `${k}:${order}`; };
     const want = link.graph.bonds.map((b) => key(atoms[b.a], atoms[b.b], b.order)).sort().join(), have = inside.map((b) => key(b.a, b.b, b.order)).sort().join();
     // (not one drawn with stereo of its own, a cis or trans CH=CH, which the label couldn't say)
-    if (!plain || want !== have || inside.some((b) => b.stereo && b.stereo !== 'wavy') || inside.some((b) => b.order === 2 && !round.has(between(b.a, b.b)) && bent(mol, b, inside, crossing))) continue;
+    if (!plain || want !== have || inside.some((b) => b.stereo && b.stereo !== 'wavy') || inside.some((b) => b.order === 2 && b.stereo !== 'wavy' && !round.has(between(b.a, b.b)) && bent(mol, b, inside, crossing))) continue;
     const from = (k: number) => graphSmilesOf(startingAt(link.graph, k));
     return { left: atoms[link.left], right: atoms[link.right], last: r, differ: from(link.left) !== from(link.right) };
   }

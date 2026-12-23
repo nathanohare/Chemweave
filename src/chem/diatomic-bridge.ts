@@ -64,15 +64,21 @@ function linkBridge(doc: Doc, a: Atom): LabelBridge | null {
   const bonds = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!);
   if (bonds.length !== 2 || bonds.some((b) => outsideValence(b) || ![1, 2, 3].includes(b.order))) return null;
   const own = bonds[0].order + bonds[1].order;
+  // (the ligand ethylene and the like, between two metals: as before)
+  if (/^\s*C\d+H\d+\s*$/.test(a.label) && bonds.every((b) => otherIsMetal(doc, b, a.id))) return null;
   // (one drawn to the last atom written and the other to the first is at the group's two ends)
-  const chars = bonds.map((b) => charAt(b, a)), last = Math.max(...[...a.label.matchAll(/[A-GI-Z][a-z]?/g)].map((m) => m.index));
-  const ends = Math.min(...chars) === 0 && Math.max(...chars) >= last && last > 0;
+  const chars = bonds.map((b) => charAt(b, a)), atomAt = (k: number) => /[A-GI-Z]/.test(a.label![k]);
+  let first = 0, last = a.label.length - 1;
+  while (first < last && !atomAt(first)) first++;
+  while (last > first && !atomAt(last)) last--;
+  const ends = Math.min(...chars) <= first && Math.max(...chars) >= last && last > first;
   if (!ends && bonds.some((b) => { const ch = charAt(b, a); return !!ch && !!labelJoinAt(a.label!, own, ch, joinValence(b), otherIsMetal(doc, b, a.id)).k; })) return null;
   // (nothing to work out for the labels that are no such group)
   if (!linkRead(a.label, bonds[0].order, bonds[1].order) && !linkRead(a.label, bonds[1].order, bonds[0].order)) return null;
   const at = bonds.map((b) => doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!);
-  const [p, q] = chars, dx = at[1].x - at[0].x, dy = at[1].y - at[0].y;
-  const swap = p !== q ? p > q : (Math.abs(dx) > 1e-3 * Math.hypot(dx, dy) ? dx < 0 : dy < 0) !== shownTurned(doc, a);
+  // (which end each says it is at: 1 the left, 2 the right, 0 none)
+  const [p, q] = chars.map((c) => (!c ? 0 : c <= first ? 1 : 2)), dx = at[1].x - at[0].x, dy = at[1].y - at[0].y;
+  const swap = p !== q ? p === 2 || q === 1 : (Math.abs(dx) > 1e-3 * Math.hypot(dx, dy) ? dx < 0 : dy < 0) !== shownTurned(doc, a);
   const [l, r] = swap ? [bonds[1], bonds[0]] : bonds;
   // (one double and one single bond: the other way round where only that is a group, =CH–CH2– for CHCH2)
   const read = linkRead(a.label, l.order, r.order), other = read || l.order === r.order ? null : linkRead(a.label, r.order, l.order);

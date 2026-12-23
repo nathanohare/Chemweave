@@ -770,7 +770,7 @@ With an arrow selected, the **Reaction** section of the Style panel also has **A
 
 A thin red box marks atoms with too many or too few bonds, labels that can't be read, and atoms sitting on top of each other. Point at one to see why. The **Warnings** box at the right end of the ribbon's tabs counts them; click it for the list, with **Ignore** to hide one. The same box sits at the right end of the tabs in Presentation, Spreadsheet, Document and Design, where it checks every structure in the file and lists each problem with the slide, cell or drawing it is in; it is grayed out while the file has no structures. **Show on Drawing** turns the marks off. They are never printed, saved or copied. **Edit ▸ Settings ▸ Structure Drawing ▸ Mark problems on the drawing with** offers a soft red disc, a circle, a dashed circle or corner marks instead of the box.
 
-Rest the mouse on an abbreviation or condensed label (OTBS, NHBoc, CO2Me, CH2OH) to see the group written out, with its name and formula. A label between two bonds that writes out a chain or linking group, (CH₂)₂, CONH or OCH₂, has a bond at each end: the bond on the left meets the left end of the text as it is shown. **View ▸ Chemical Abbreviation Tooltips** turns this off.
+Rest the mouse on an abbreviation or condensed label (OTBS, NHBoc, CO2Me, CH2OH) to see the group written out, with its name and formula. A label between two bonds that writes out a chain or linking group, (CH2)2, CONH or OCH2, has a bond at each end: the bond on the left meets the left end of the text as it is shown. **View ▸ Chemical Abbreviation Tooltips** turns this off.
 
 ## Drawing styles
 

@@ -10,6 +10,7 @@ import { createRequire } from 'node:module';
 import { Doc, type Atom } from '../src/model';
 import { toMolfile } from '../src/chem/molfile';
 import { countElectrons } from '../src/chem/electrons';
+import { linkRead } from '../src/chem/labels';
 import { atomWarnings } from '../src/chem/warnings';
 import { labelTip, labelTipBonds, labelTipJoins } from '../src/chem/label-tip';
 import { inPlaceSmiles } from '../src/chem/expand';
@@ -91,27 +92,67 @@ describe('a label with one or both ends on a metal', () => {
     expect(count('CH2CH2', 78, 6)).toEqual(['CH2CH2', [78, 0, 1]]);
     expect(count('CONH', 78, 6)).toEqual(['CONH', [78, 0, 1]]);
     expect(count('CH2CH2', 78, 46)).toEqual(['CH2CH2', [78, 0, 1], [46, 0, 1]]);
+    expect(count('C2H4', 78, 6)).toEqual(['C2H4', [78, 0, 1]]);
+  });
+  it('is bonded to each of two metals by its own end, with no hydrogen added', () => {
+    // (ethane-1,2-dithiolate and the like bridging by both S: Crabtree, 6th ed., section 2.1, thiolate an X ligand)
+    for (const [label, smi] of [['SCH2CH2S', '[Pt]SCCS[Pd]'], ['NHCH2', '[Pt]NC[Pd]'], ['NHCO', '[Pt]NC(=O)[Pd]'], ['OCH2CH2O', '[Pt]OCCO[Pd]']]) {
+      const doc = new Doc();
+      doc.edit('d', () => { const a = doc.addAtom(0, 0, 78), l = doc.addAtom(20, 0, 6, { label }), b = doc.addAtom(40, 0, 46); doc.addBond(a.id, l.id); doc.addBond(l.id, b.id); });
+      expect([label, read(doc)]).toEqual([label, canon(canon(smi))]);
+    }
   });
 });
 
 describe('which end is which', () => {
+  // CONH is -C(=O)-NH-, the amide group (IUPAC Blue Book 2013, P-66.1): the first neighbor on the C or on the N
+  const onC = 'CC(=O)NF', onN = 'CNC(=O)F';
+  const conh = (more: Parameters<typeof between>[1]) => read(between('CONH', more).doc);
   it('goes by the page: mirrored, the text reads from the other side', () => {
-    expect(read(between('CONH', { at: [[40, 0], [0, 0]] }).doc)).toBe(canon('CNC(=O)F'));
-    expect(read(between('CONH', { at: [[20, -20], [20, 20]] }).doc)).toBe(canon('CC(=O)NF'));
+    expect(conh({ at: [[40, 0], [0, 0]] })).toBe(canon(onN));
+    expect(conh({ at: [[20, -20], [20, 20]] })).toBe(canon(onC));
   });
   it('goes by the label as it is shown: turned round (HNOC) when its bonds lean right', () => {
     // C (the carbonyl's) is at the right-hand end now
-    expect(read(between('CONH', { at: [[10, 17], [40, 0]] }).doc)).toBe(canon('CNC(=O)F'));
-    expect(read(between('CONH', { at: [[0, 0], [30, 17]] }).doc)).toBe(canon('CC(=O)NF'));
+    expect(conh({ at: [[10, 17], [40, 0]] })).toBe(canon(onN));
+    expect(conh({ at: [[0, 0], [30, 17]] })).toBe(canon(onC));
   });
   it('goes by the characters the bonds meet, where a file says', () => {
-    expect(read(between('CONH', { ends: [2, 0] }).doc)).toBe(canon('CNC(=O)F'));
-    expect(read(between('(CH2CH2O)2', { ends: [6, 0] }).doc)).toBe(canon('COCCOCCF'));
+    // (the first neighbor on the end the file names, the repeat unit -CH2-CH2-O- of poly(oxyethylene) written from its C or its O: IUPAC Purple Book 2008, ch. 15)
+    const fromC = 'CCCOCCOF', fromO = 'COCCOCCF';
+    expect(conh({ ends: [2, 0] })).toBe(canon(onN));
+    expect(read(between('(CH2CH2O)2', { ends: [6, 0] }).doc)).toBe(canon(fromO));
+    expect(read(between('(CH2CH2O)2', { ends: [1, 0] }).doc)).toBe(canon(fromC));
+    // (HNCO: the N is its first atom, though its second character)
+    expect(read(between('HNCO', { ends: [1, 0] }).doc)).toBe(canon(onN));
+    expect(read(between('HNCO', { ends: [0, 1] }).doc)).toBe(canon(onC));
   });
   it('goes by the bonds: a double bond on the end that has room for it', () => {
-    expect(read(between('CHCH2', { orders: [2, 1] }).doc)).toBe(canon('C=CCF'));
-    expect(read(between('CH2CH', { orders: [1, 2] }).doc)).toBe(canon('CCC=C'));
-    expect(read(between('NNH', { orders: [2, 1] }).doc)).toBe(canon('C=NNF'));
+    // (no source needed: carbon has four bonds and nitrogen three, so the double bond is on the end with fewer hydrogens)
+    const ends: [string, [number, number], string][] = [['CHCH2', [2, 1], 'C=CCF'], ['CH2CH', [1, 2], 'CCC=C'], ['NNH', [2, 1], 'C=NNF']];
+    for (const [label, orders, smi] of ends) expect(read(between(label, { orders }).doc)).toBe(canon(smi));
+  });
+});
+
+describe('what a label between two bonds is not read as', () => {
+  it('has no bond on a phenyl ring, and no atom past its valence', () => {
+    for (const label of ['Ph2PCH2PPh2', 'Ph2PCH2CH2PPh2', 'PhCH2PPh2', 'MeOCH2CH2PPh2', 'PO3']) expect([label, linkRead(label)]).toEqual([label, null]);
+    const { doc, id } = between('PO3');
+    expect(atomWarnings(doc, doc.atoms.get(id)!).length).toBeGreaterThan(0);
+  });
+  it('keeps a double bond of no said geometry through a MOL file, at a corner of a chain', () => {
+    // (no source needed: CHCH between two bonds is ethene-1,2-diyl, neither cis nor trans as drawn)
+    for (const label of ['CH=CH', 'CHCH', 'CHN']) for (const v3000 of [false, true]) {
+      const { doc } = between(label, { at: [[0, 11.5], [40, 11.5]] }), again = new Doc();
+      const text = molfileToSave(doc, [...doc.atoms.keys()], '', { v3000 }).molblock;
+      again.bulk(() => addMolfile(again, text, 0, 0));
+      expect([label, [...again.atoms.values()].find((a) => a.label)?.label, again.atoms.size]).toEqual([label, label, 3]);
+      expect(read(again)).not.toMatch(/[\\/]/);
+    }
+  });
+  it('reads a label of a hundred thousand characters without failing', () => {
+    const { doc, id } = between('CO'.repeat(70000));
+    expect(() => { toMolfile(doc, doc.atoms.keys()); atomWarnings(doc, doc.atoms.get(id)!); }).not.toThrow();
   });
 });
 

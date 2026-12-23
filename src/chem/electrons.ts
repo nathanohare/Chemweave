@@ -893,6 +893,8 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
 
     if (a.label) {
       const others = all.filter((b) => !outsideValence(b) && !toMetal.includes(b)).reduce((s, b) => s + b.order, 0);
+      // (a group with a bond at each end, CH2CH2 or CONH: each end shares its electrons, X, as the molfile writer joins it)
+      if (labelBridge(doc, a)) { for (const b of plain) share1(a.label, b.order, [b]); continue; }
       // (a contracted label is read by the group it keeps first: its name stands for a class only
       // when the group is that ligand, or, for a chelate, has the same donor atoms: an iPr pincer
       // under the label PNP is still the three-site pincer; Ind over a propyl group is a σ-alkyl)
@@ -940,8 +942,6 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         if (own.length) share1(a.label, own.reduce((s, b) => s + b.order, 0), own);
         continue;
       }
-      // (a group with a bond at each end, CH2CH2 or CONH: each end shares its electrons, X, as the molfile writer joins it)
-      if (labelBridge(doc, a)) { for (const b of plain) share1(a.label, b.order, [b]); continue; }
       // (a metal's line to a later atom of the label joined as that atom's own bond (labelJoinAt), the O
       // of CH2CH(Me)O with a Cl on its CH2, shares an electron, X, as the molfile writer saves it,
       // whatever the label's first atom would give)
