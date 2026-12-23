@@ -5,6 +5,7 @@
 // New Group makes a group of your own, which opens like a folder to drag commands into from the
 // list on the left. Every change shows at once in the ribbon; Undo takes them back one at a time.
 
+import { keepFocusIn } from './keep-focus';
 import { inserted, moved, type Pickable } from './toolboxes';
 import { addInfo, setInfo } from './info-tip';
 import { buttonTip, findItem, groupLayout, itemKey, ITEM_BUTTONS, OWN_GROUP_FULL, ownGroupRoom, tabOrder, type RibbonInfo, type RibbonPrefs, type RibbonsPrefs } from './ribbon-custom';
@@ -98,6 +99,7 @@ export class RibbonEditor {
     const d = document.createElement('dialog');
     d.className = 'toolbox-dialog tbe rbe';
     d.setAttribute('aria-label', 'Customize the Ribbon');
+    d.tabIndex = -1; // (it can take the keyboard itself: keepFocus)
     // (every change is kept as it is made: a click outside closes it with nothing to discard)
     d.dataset.outsideClick = 'cancel';
     d.innerHTML = `
@@ -274,7 +276,14 @@ export class RibbonEditor {
 
   // ------------------------------------------------------------ drawing
 
-  private draw(): void {
+  private draw(): void { this.keepFocus(() => this.drawAll()); }
+
+  /** Draw again without losing the keyboard's place. */
+  private keepFocus(redraw: () => void): void {
+    keepFocusIn(this.d!, [['.rbe-tab', 'key'], ['.rbe-groups > .tbe-tile', 'i'], ['.tbe-row', 'key'], ['.tbe-group', 'group']], redraw);
+  }
+
+  private drawAll(): void {
     const ribbons = this.hooks.ribbons();
     const info = this.info();
     const p = this.prefs();
@@ -325,7 +334,7 @@ export class RibbonEditor {
     t.addEventListener('keydown', (e) => {
       const step = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
       const order = tabOrder(this.info().plan, this.prefs());
-      if (step && (e.ctrlKey || e.altKey)) {
+      if (step && (e.ctrlKey || e.altKey || e.metaKey)) {
         e.preventDefault();
         // (at either end nothing moves: no step for Undo to take back)
         const j = Math.max(0, Math.min(order.length - 1, i + step));
@@ -549,11 +558,12 @@ export class RibbonEditor {
       const head = document.createElement('button');
       head.type = 'button';
       head.className = 'tbe-group';
+      head.dataset.group = g.name;
       head.setAttribute('aria-expanded', String(!shut));
       head.textContent = `${shut ? '▸' : '▾'} ${g.name}`;
       head.addEventListener('click', () => {
         if (shut) { this.shut.delete(g.name); this.shut.add(`open:${g.name}`); } else { this.shut.add(g.name); this.shut.delete(`open:${g.name}`); }
-        this.drawList();
+        this.keepFocus(() => this.drawList());
       });
       list.append(head);
       if (shut) continue;

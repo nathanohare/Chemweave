@@ -4,8 +4,8 @@
 // _xlnm.Print_Titles, 18.2.5), and pictures, shapes and text boxes in the sheet's drawing part
 // (SpreadsheetML drawing, 20.5).
 
-import { xml, xmlAttr, hex6, kids, kid, rAttr, bareFormula } from './ooxml';
-import { applyColorMods, dmlFraction, systemColorHex } from './dml-color';
+import { xml, xmlAttr, hex6, kids, kid, rAttr, bareFormula, emuOf } from './ooxml';
+import { applyColorMods, dmlFraction, partsColorHex, systemColorHex } from './dml-color';
 import { adjustGdFor, avLst, readAdjustGd } from './picture-xml';
 import { colName, quoteSheet, MAX_COLS, MAX_ROWS, Range, colIndex } from '../sheet/refs';
 import { PageSetup, SHEET_PAPERS, paperFromCode, headerFooterText, readHeaderFooter, isDefaultSetup, DEFAULT_MARGINS, HeaderFooter } from '../sheet/page-setup';
@@ -316,7 +316,7 @@ export function cellFinder(colPx: (c: number) => number, rowPx: (r: number) => n
     return {
       start(i: number) { while (from.length <= Math.min(i, most)) from.push(from[from.length - 1] + size(from.length - 1)); return from[Math.min(i, most)]; }, // bounded: by the sheet's cells
       find(at: number) {
-        while (from.length < most && from[from.length - 1] <= at) from.push(from[from.length - 1] + size(from.length - 1)); // bounded: by the sheet's cells
+        while (from.length <= most && from[from.length - 1] <= at) from.push(from[from.length - 1] + size(from.length - 1)); // bounded: by the sheet's cells
         const i = lastStart(from, Math.max(0, at));
         return { i, off: hundredth(Math.max(0, at - from[i])) };
       },
@@ -369,6 +369,7 @@ export function drawingColour(el: Element | null, theme: string[]): string | und
   else if (el.localName === 'sysClr') hex = systemColorHex(el);
   // (every preset ECMA-376 names: ST_PresetColorVal, Part 1, 20.1.10.48)
   else if (el.localName === 'prstClr') hex = presetColorHex(v ?? '') ?? undefined;
+  else hex = partsColorHex(el) ?? undefined;
   if (!hex || !/^[0-9a-f]{6}$/i.test(hex)) return undefined;
   return applyColorMods(hex, kids(el));
 }
@@ -431,12 +432,12 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
     const turn = Number(xf?.getAttribute('rot') ?? 0) / 60000, rot = Number.isFinite(turn) ? Math.round(turn * 100) / 100 : 0;
     // (an object turned about 90 or 270 degrees is anchored by its box turned a quarter, quarterTurned; not one whose
     // anchor is as big as the object itself, as this program's files had it before: Excel keeps the two in step)
-    const ext = kid(xf, 'ext'), size = (k: string) => Number(ext?.getAttribute(k) ?? NaN) / PX;
+    const ext = kid(xf, 'ext'), size = (k: string) => emuOf(ext?.getAttribute(k) ?? NaN) / PX;
     const near = (a: number, b: number) => Math.abs(a - b) < 1.5;
     const asIs = near(size('cx'), placed.w) && near(size('cy'), placed.h) && !near(placed.w, placed.h);
     // (where its turned box starts by its own place, when that is before the sheet's edge and the box still reaches the sheet)
     const off = kid(xf, 'off'), w = size('cx'), h = size('cy');
-    const before = (k: string, own: number, box: number) => { const v = Number(off?.getAttribute(k) ?? NaN) / PX + (own - box) / 2; return v < 0 && v > -box ? v : 0; };
+    const before = (k: string, own: number, box: number) => { const v = emuOf(off?.getAttribute(k) ?? NaN) / PX + (own - box) / 2; return v < 0 && v > -box ? v : 0; };
     const at = quarterTurned(rot) && !asIs ? place(anchor, { left: before('x', w, h), top: before('y', h, w) }) ?? placed : placed;
     const o: SheetObject = {
       id: newObjectId(), kind: 'shape', at: { row: at.from.row, col: at.from.col, dx: Math.round(at.from.colOff), dy: Math.round(at.from.rowOff) },
@@ -452,7 +453,7 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
     const ln = kid(spPr, 'ln');
     const styleEl = kid(el, 'style');
     const lineCol = fillOf(ln, theme) ?? (styleEl ? drawingColour(kid(styleEl, 'lnRef')?.firstElementChild ?? null, theme) : undefined);
-    const lineW = ln?.getAttribute('w') ? Number(ln.getAttribute('w')) / 12700 : undefined;
+    const wide = ln?.getAttribute('w')?.trim() ? emuOf(ln.getAttribute('w')) / 12700 : NaN, lineW = Number.isFinite(wide) ? wide : undefined;
     if (el.localName === 'pic') {
       const blip = el.getElementsByTagNameNS('http://schemas.openxmlformats.org/drawingml/2006/main', 'blip')[0];
       const src = blip ? image(rAttr(blip, 'embed') ?? '') : null;

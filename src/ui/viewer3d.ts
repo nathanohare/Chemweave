@@ -9,6 +9,7 @@
 // and Gaussian/ORCA Input (files for a DFT calculation on the conformers found).
 
 import { trimChars } from '../text/space-runs';
+import { writePicture } from '../io/clipboard';
 import { FloatBox } from './float-box';
 import { popupHost } from './popup-host';
 import { SYMBOLS } from '../chem/elements';
@@ -24,6 +25,8 @@ import { DEFAULT_SEARCH, NOT_RELAXED, type SearchOptions } from '../chem/conform
 import { KCAL_PER_HARTREE, refineWithXtb, XTB_SOLVENTS, xtbMultiplicity, type XtbOptions, type XtbRunner } from '../chem/xtb';
 import { chargeAndMultiplicity, chargeProblem, qmInput, qmCharge, qmMultiplicity, qmUnwrittenIsotopes, xyzFile, QM_METHODS, methodFor, type QmOptions, type QmProgram } from '../chem/qm-input';
 import { keyForWindowOver } from './window-drop';
+import { conformerEnergyUnit, fromKcal } from '../energy-unit';
+import { onAnalysisPrefs } from '../chem/analysis-prefs';
 
 /** A metal of groups 3 to 12, whose complexes can be cis and trans (not a sodium or tin atom's). */
 const COMPLEX_METAL = (z: number): boolean => (z >= 21 && z <= 30) || (z >= 39 && z <= 48) || (z >= 57 && z <= 80) || (z >= 89 && z <= 112);
@@ -121,6 +124,13 @@ export class Viewer3d {
     // (closing it, by × or Esc as well as close(), stops a search or xTB run and the spinning, and closes its Export menu)
     this.box = new FloatBox('3-D Model', () => {}, () => { this.setSpin(false); this.abandon(); this.closeMenu?.(); });
     this.box.el.classList.add('viewer3d');
+    // (the energy unit changed in Settings ▸ Analysis)
+    let unit = conformerEnergyUnit();
+    onAnalysisPrefs(() => {
+      if (unit === conformerEnergyUnit()) return;
+      unit = conformerEnergyUnit();
+      if (this.model) { this.fillList(); this.pick(this.conf); }
+    });
     this.box.el.querySelector<HTMLElement>('.fb-pin')!.hidden = true;
     const b = this.box.body;
     this.canvas = document.createElement('canvas');
@@ -352,15 +362,16 @@ export class Viewer3d {
     this.list.replaceChildren();
     if (!m) return;
     const e0 = finiteEnergy(m.conformers[0]?.energy);
+    const unit = conformerEnergyUnit();
     const table = document.createElement('table');
-    table.innerHTML = '<thead><tr><th>#</th><th>ΔE (kcal/mol)</th><th>Population</th></tr></thead>';
+    table.innerHTML = `<thead><tr><th>#</th><th>ΔE (${unit})</th><th>Population</th></tr></thead>`;
     const body = document.createElement('tbody');
     m.conformers.forEach((c, i) => {
       const tr = document.createElement('tr');
       tr.setAttribute('role', 'option');
       const e = finiteEnergy(c.energy), de = e !== null && e0 !== null ? e - e0 : null;
       const pop = c.population === undefined ? '' : c.population >= 0.995 ? '>99%' : c.population < 0.005 ? '<1%' : `${Math.round(c.population * 100)}%`;
-      for (const t of [String(i + 1), de === null ? '' : `${i ? '+' : ''}${de.toFixed(2)}`, pop]) { const td = document.createElement('td'); td.textContent = t; tr.append(td); }
+      for (const t of [String(i + 1), de === null ? '' : `${i ? '+' : ''}${fromKcal(de, unit).toFixed(2)}`, pop]) { const td = document.createElement('td'); td.textContent = t; tr.append(td); }
       if ((c.degeneracy ?? 1) > 1) tr.title = `Has ${c.degeneracy} equivalent forms (mirror images, or equivalent atoms swapped), counted in its population`;
       tr.addEventListener('click', () => this.pick(i));
       body.append(tr);
@@ -660,10 +671,8 @@ export class Viewer3d {
     // (the PNG goes in as a promise, so the clipboard is asked while the click still counts: Safari and
     // the macOS app insist on this)
     const png = new Promise<Blob>((resolve, reject) => off.toBlob((b) => (b ? resolve(b) : reject(new Error('no picture'))), 'image/png'));
-    png.catch(() => { /* told below, also when the clipboard is refused before the picture is made */ });
     try {
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
-      this.flash('Copied the 3-D view as a picture.');
+      this.flash(await writePicture(png) ?? 'Copied the 3-D view as a picture.');
     } catch {
       this.flash('Could not copy the picture here. Take a screenshot instead.');
     }
@@ -765,21 +774,23 @@ export class Viewer3d {
   private async searchConformers(): Promise<void> {
     const t = this.tools;
     if (!t || !this.model) return;
+    // (the window shown in the unit energies are shown in; left as shown, it is the default itself)
+    const unit = conformerEnergyUnit(), asShown = (kcal: number) => String(Math.round(fromKcal(kcal, unit) * 10) / 10);
     const got = await ask('Full Search', [
       { name: 'starts', label: 'Starting conformers', value: String(DEFAULT_SEARCH.starts), type: 'number', help: 'More finds more conformers but takes longer (each is relaxed with MMFF94s+).' },
-      { name: 'window', label: 'Energy window', value: String(DEFAULT_SEARCH.window), type: 'number', unit: 'kcal/mol', help: 'Conformers more than this above the lowest are discarded.' },
+      { name: 'window', label: 'Energy window', value: asShown(DEFAULT_SEARCH.window), type: 'number', unit, help: 'Conformers more than this above the lowest are discarded.' },
       { name: 'rmsd', label: 'Duplicate threshold (RMSD)', value: String(DEFAULT_SEARCH.rmsd), type: 'number', unit: 'Å', help: 'Heavy atoms, after fitting one onto the other.' },
     ], { ok: 'Search' });
     if (!got) return;
     const num = (v: string, d: number, lo: number, hi: number) => { const x = parseFloat(v); return Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : d; };
-    const opts = { starts: Math.round(num(got.starts, DEFAULT_SEARCH.starts, 10, 2000)), window: num(got.window, DEFAULT_SEARCH.window, 0.5, 50), rmsd: num(got.rmsd, DEFAULT_SEARCH.rmsd, 0.05, 2) };
+    const opts = { starts: Math.round(num(got.starts, DEFAULT_SEARCH.starts, 10, 2000)), window: got.window === asShown(DEFAULT_SEARCH.window) ? DEFAULT_SEARCH.window : num(String(parseFloat(got.window) / fromKcal(1, unit)), DEFAULT_SEARCH.window, 0.5, 50), rmsd: num(got.rmsd, DEFAULT_SEARCH.rmsd, 0.05, 2) };
     this.setBusy(true, `Searching… 0 of ${opts.starts}`);
     const run = this.run;
     try {
       const m = await t.search(opts, (done, total) => { if (this.busy && run === this.run) this.info.textContent = `Searching… ${done} of ${total}`; });
       if (run !== this.run) return;
       this.replaceModel(m, 'search');
-      this.flash(`Found ${m.conformers.length} conformer${m.conformers.length === 1 ? '' : 's'} within ${opts.window} kcal/mol from ${m.starts} starting points.`);
+      this.flash(`Found ${m.conformers.length} conformer${m.conformers.length === 1 ? '' : 's'} within ${asShown(opts.window)} ${unit} from ${m.starts} starting points.`);
     } catch (e) {
       if (run === this.run) this.flash(this.stopped ? 'Search stopped.' : (e as Error).message);
     } finally {
@@ -964,7 +975,7 @@ const finiteEnergy = (e: number | null | undefined): number | null => (typeof e 
 
 /**
  * The conformer line's tip: what ΔE is, this conformer's ΔE, and its own energy named as that (in
- * hartrees for xTB, kcal/mol for the force field), never beside the ΔE wording as if it were one.
+ * hartrees for xTB, the unit of the table for the force field), never beside the ΔE wording as if it were one.
  */
 export function conformerTip(method: string, energy: number | null, least: number | null): string {
   if (method === NOT_RELAXED) return 'MMFF94s+ has no parameters for one of the atoms, so these shapes are the torsion library\'s own, not relaxed, with no energies or populations.';
@@ -972,8 +983,9 @@ export function conformerTip(method: string, energy: number | null, least: numbe
   const e = finiteEnergy(energy), lowest = finiteEnergy(least);
   const xtb = method.startsWith('GFN2');
   const de = e !== null && lowest !== null ? e - lowest : null;
-  const own = e === null ? '' : xtb ? `${(e / KCAL_PER_HARTREE).toFixed(6)} Eh` : `${e.toFixed(2)} kcal/mol`;
-  const one = de !== null ? `; this one ${de > 0 ? '+' : ''}${de.toFixed(2)} kcal/mol (its own energy ${own})` : own ? `; this one's own energy ${own}` : '';
+  const unit = conformerEnergyUnit(), shown = (kcal: number) => `${fromKcal(kcal, unit).toFixed(2)} ${unit}`;
+  const own = e === null ? '' : xtb ? `${(e / KCAL_PER_HARTREE).toFixed(6)} Eh` : shown(e);
+  const one = de !== null ? `; this one ${de > 0 ? '+' : ''}${shown(de)} (its own energy ${own})` : own ? `; this one's own energy ${own}` : '';
   return `ΔE: energy above the lowest (${method})${one}. Population: Boltzmann population at 25 °C among the conformers listed.`;
 }
 

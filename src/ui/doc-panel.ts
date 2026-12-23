@@ -20,6 +20,7 @@ import { spanOf } from '../table';
 import * as rt from '../richtext';
 import { fitParas, paraAt, paraCount } from '../text/paragraphs';
 import { ALIGNS, PanelFields, buildParaRows, fieldLength, indentsFit, parseLength, showLength } from './para-rows';
+import { inchesText, lengthUnit } from './length-unit';
 
 export interface DocPanelHost {
   file(): DocFile | null;
@@ -212,7 +213,7 @@ export class DocPanel {
     }), 'Its own size is 100%. A figure wider than the space between the margins is made to fit.');
     this.row(s, 'Width (in)', this.input('fig-width', (v) => {
       const id = this.host.picked();
-      const n = fieldLength(v, 'in');
+      const n = fieldLength(v, lengthUnit());
       if (id !== null && n !== null && n > 0) this.host.setBoxWidth(id, n);
     }), 'The text box\'s width; it grows down to fit its text');
     const fill = document.createElement('input');
@@ -247,11 +248,11 @@ export class DocPanel {
         return [x, axis === 'x' ? { x: x === id ? to : this.across(f, x, g).x + by, align: undefined } : { y: x === id ? to : g.y + by }];
       })));
     };
-    this.row(s, 'Across (in)', this.input('fig-x', (v) => { const n = fieldLength(v, 'in'); if (n !== null) move('x', n); }), 'From the left of the margin (or of the page)');
+    this.row(s, 'Across (in)', this.input('fig-x', (v) => { const n = fieldLength(v, lengthUnit()); if (n !== null) move('x', n); }), 'From the left of the margin (or of the page)');
     this.row(s, '… from', this.select('fig-xfrom', [['margin', 'Margin'], ['page', 'Page']], (v) => this.refrom('x', v)));
-    this.row(s, 'Down (in)', this.input('fig-y', (v) => { const n = fieldLength(v, 'in'); if (n !== null) move('y', n); }), 'From the top of its paragraph (it moves with that text), of the margin, or of the page');
+    this.row(s, 'Down (in)', this.input('fig-y', (v) => { const n = fieldLength(v, lengthUnit()); if (n !== null) move('y', n); }), 'From the top of its paragraph (it moves with that text), of the margin, or of the page');
     this.row(s, '… from', this.select('fig-yfrom', [['para', 'Paragraph'], ['margin', 'Margin'], ['page', 'Page']], (v) => this.refrom('y', v)));
-    this.row(s, 'Text gap (pt)', this.input('fig-gap', (v) => { const n = fieldLength(v, 'pt'); if (n !== null) fl({ gap: Math.max(0, n), gapTop: undefined, gapBottom: undefined, gapRight: undefined }); }), `Room kept between it and the text around it (Word's is ${FLOAT_GAP} pt, 0.13 in)`);
+    this.row(s, 'Text gap (pt)', this.input('fig-gap', (v) => { const n = fieldLength(v, 'pt'); if (n !== null) fl({ gap: Math.max(0, n), gapTop: undefined, gapBottom: undefined, gapRight: undefined }); }), `Room kept between it and the text around it (Word's is ${FLOAT_GAP} pt)`);
     const look = (patch: Partial<FigureLook>) => { const id = this.host.picked(); if (id !== null) this.host.setLook(id, patch); };
     this.row(s, 'Frame (pt)', this.input('fig-frame', (v) => {
       const n = v.trim() === '' || /^none$/i.test(v.trim()) ? 0 : parseLength(v, 'pt');
@@ -385,8 +386,8 @@ export class DocPanel {
     this.row(s, 'Space before (pt)', this.input('s-before', (v) => { const n = fieldLength(v, 'pt'); if (n !== null) set({ spaceBefore: Math.max(0, n) }); }));
     this.row(s, 'Space after (pt)', this.input('s-after', (v) => { const n = fieldLength(v, 'pt'); if (n !== null) set({ spaceAfter: Math.max(0, n) }); }));
     this.row(s, 'Line spacing', this.input('s-line', (v) => { const n = Number(v); if (n > 0 && n <= 10) set({ line: n }); }, { list: 'dp-lines' }));
-    this.row(s, 'Indent (in)', this.input('s-indent', (v) => { const n = fieldLength(v, 'in'); if (n !== null) indent({ indent: n }); }));
-    this.row(s, 'First line (in)', this.input('s-first', (v) => { const n = fieldLength(v, 'in'); if (n !== null) indent({ firstLine: n }); }));
+    this.row(s, 'Indent (in)', this.input('s-indent', (v) => { const n = fieldLength(v, lengthUnit()); if (n !== null) indent({ indent: n }); }));
+    this.row(s, 'First line (in)', this.input('s-first', (v) => { const n = fieldLength(v, lengthUnit()); if (n !== null) indent({ firstLine: n }); }));
     this.check(s, 's-keep', 'Keep with next', (v) => set({ keepNext: v }));
     this.buttons(s, [
       ['Match This Paragraph', 'Update the style to match the current paragraph (and update all other paragraphs using this style)', () => this.matchParagraph()],
@@ -534,11 +535,12 @@ export class DocPanel {
     }));
     const len = (key: keyof PageSetup, label: string, title?: string) =>
       this.row(s, label, this.input('pg-' + key, (v) => {
-        const n = parseLength(v, 'in');
+        const n = parseLength(v, lengthUnit());
         const paper = key === 'w' || key === 'h';
         if (n === null || n < 0) return;
-        if (paper && (n < MIN_PAPER || n > MAX_PAPER)) refuse('A page can be 0.1 in to 22 in wide and high.');
-        else page({ [key]: n });
+        if (paper && (n < MIN_PAPER - 0.2 || n > MAX_PAPER + 0.01)) refuse(`A page can be ${inchesText(0.1)} to ${inchesText(22)} wide and high.`);
+        // (the smallest and largest as the message rounds them)
+        else page({ [key]: paper ? Math.min(MAX_PAPER, Math.max(MIN_PAPER, n)) : n });
       }), title);
     len('w', 'Width (in)');
     len('h', 'Height (in)');
@@ -551,7 +553,7 @@ export class DocPanel {
     this.row(s, 'Columns', this.select('pg-cols', [['1', 'One'], ['2', 'Two'], ['3', 'Three'], ['4', 'Four']], (v) => page({ cols: Number(v) > 1 ? Number(v) : undefined })),
       'Text runs down one column, then the next (Layout ▸ Column Break starts the next one early)');
     this.row(s, 'Column spacing (in)', this.input('pg-colGap', (v) => {
-      const n = fieldLength(v, 'in');
+      const n = fieldLength(v, lengthUnit());
       if (n === null || n < 0) return;
       // (with one column it is kept for when more are chosen: no wider than two columns have room for)
       const f = this.host.file();
@@ -559,7 +561,7 @@ export class DocPanel {
       if (f && (all() ? sectionsOf(f.t) : [this.section(f.t)]).some(wide)) refuse(PAGE_NO_ROOM);
       else page({ colGap: Math.abs(n - COL_GAP) < 0.01 ? undefined : n });
     }),
-      'Space between columns (Word\'s is 0.5 in)');
+      'Space between columns (Word\'s is 0.5 in, 1.27 cm)');
   }
 
   private buildHeaderFooter(): void {
@@ -631,11 +633,11 @@ export class DocPanel {
       const inl = wrapSel?.querySelector<HTMLOptionElement>('option[value="inline"]');
       if (inl) inl.disabled = isBox;
       put('fig-wrap', fl?.wrap ?? 'inline');
-      if (isBox) { put('fig-width', showLength(o.w, 'in')); put('fig-fill', o.fill ?? '#ffffff'); }
+      if (isBox) { put('fig-width', showLength(o.w, lengthUnit())); put('fig-fill', o.fill ?? '#ffffff'); }
       if (fl) {
-        put('fig-x', showLength(this.across(f, id, fl).x, 'in'));
+        put('fig-x', showLength(this.across(f, id, fl).x, lengthUnit()));
         put('fig-xfrom', fl.xFrom ?? 'margin');
-        put('fig-y', showLength(fl.y, 'in'));
+        put('fig-y', showLength(fl.y, lengthUnit()));
         put('fig-yfrom', fl.yFrom ?? 'para');
         put('fig-gap', String(Math.round((fl.gap ?? FLOAT_GAP) * 10) / 10));
       }
@@ -647,7 +649,7 @@ export class DocPanel {
       put('fig-shadow', lk?.shadow ?? 'none');
       // how to work with it goes behind the "i" on the heading; the line keeps only the size
       if (this.figureTip) setInfo(this.figureTip, isInk ? 'A line of ink: drag it to move it. The Draw tab changes its color, thickness and transparency.' : isBox ? 'A text box: click inside it to type, drag its edge to move it.' : o?.kind === 'picture' ? '' : o?.kind === 'drawing' && o.contents.shapes.some((x) => x.diagram) ? 'A diagram: double-click it to change its text, layout or colors (Edit Drawing opens the drawing tools on it).' : 'A drawing: double-click it to change it with the drawing tools.');
-      this.figureInfo.textContent = (o?.kind === 'picture' ? 'A picture. ' : '') + (sz ? `Shown ${showLength(sz.w, 'in')} × ${showLength(sz.h, 'in')} in${fitted ? ', made smaller to fit between the margins' : ''}.` : '');
+      this.figureInfo.textContent = (o?.kind === 'picture' ? 'A picture. ' : '') + (sz ? `Shown ${showLength(sz.w, lengthUnit())} × ${showLength(sz.h, lengthUnit())} ${lengthUnit()}${fitted ? ', made smaller to fit between the margins' : ''}.` : '');
       const [edit, own, format] = this.figButtons.querySelectorAll('button');
       edit.style.display = o?.kind === 'drawing' ? '' : 'none';
       format.style.display = o?.kind === 'picture' && !o.chart ? '' : 'none';
@@ -680,8 +682,8 @@ export class DocPanel {
     put('s-before', showLength(st.spaceBefore, 'pt'));
     put('s-after', showLength(st.spaceAfter, 'pt'));
     put('s-line', String(st.line));
-    put('s-indent', showLength(st.indent, 'in'));
-    put('s-first', showLength(st.firstLine, 'in'));
+    put('s-indent', showLength(st.indent, lengthUnit()));
+    put('s-first', showLength(st.firstLine, lengthUnit()));
     put('s-keep', st.keepNext);
     // the section the caret is in: its page and its header and footer
     const secs = sectionsOf(t);
@@ -699,9 +701,9 @@ export class DocPanel {
     const same = (a: { w: number; h: number }) => (Math.abs(pg.w - a.w) < 0.5 && Math.abs(pg.h - a.h) < 0.5) || (Math.abs(pg.w - a.h) < 0.5 && Math.abs(pg.h - a.w) < 0.5);
     put('pg-size', same(LETTER) ? 'letter' : same(A4) ? 'a4' : 'custom');
     put('pg-orient', pg.w > pg.h ? 'landscape' : 'portrait');
-    for (const k of ['w', 'h', 'top', 'bottom', 'left', 'right', 'header', 'footer'] as const) put('pg-' + k, showLength(pg[k], 'in'));
+    for (const k of ['w', 'h', 'top', 'bottom', 'left', 'right', 'header', 'footer'] as const) put('pg-' + k, showLength(pg[k], lengthUnit()));
     put('pg-cols', String(pg.cols ?? 1));
-    put('pg-colGap', showLength(pg.colGap ?? COL_GAP, 'in'));
+    put('pg-colGap', showLength(pg.colGap ?? COL_GAP, lengthUnit()));
     // header and footer
     const hf = sec.hf;
     put('hf-link', sec.linked);

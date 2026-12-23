@@ -8,6 +8,7 @@ import type { Piece } from '../sheet/cell-text';
 import { histogram, boxGroups } from '../sheet/chart-stats';
 import { bandAt, drawDecomp, drawSankey, drawTreemap, type Pen } from './level-charts';
 import { fitPoints, fitAt, fitEquation, fitResults, r2Text, Fit, FitKind } from '../sheet/fit';
+import { fitEnergyUnit } from '../energy-unit';
 import { cssFamily } from '../text/layout';
 import { formatValue, generalNumber } from '../sheet/numfmt';
 import { VectorContext, Item, Seg } from './vector';
@@ -471,25 +472,42 @@ export function stackLines(data: SeriesData[]): SeriesData[] {
   return data.map((d) => ({ ...d, ys: d.ys.map((v, j) => (Number.isFinite(v) ? (run[j] = (run[j] ?? 0) + v) : v)) }));
 }
 
+/** What one series of a stacked line chart sits on: points along the categories (1 is the first), as logarithms where the axis is one and they all have one. */
+interface StackBase { pts: [number, number][]; log: boolean }
+
 /**
- * What each series of a stacked line chart sits on, category by category: the values of the series before it
- * (what its own values are added to when it is drawn).
+ * What each series with a fitted line sits on in a stacked line chart (null for the others): the values of the series
+ * before it (what its own values are added to when it is drawn), as far as the longest series goes, joined as the line of
+ * the series before it is, straight or smoothed (up to where that line ends), and on the axis it is drawn on.
  */
-function stackBases(data: SeriesData[]): number[][] {
-  const run: number[] = [];
-  return data.map((d) => {
-    const base = d.ys.map((_, j) => run[j] ?? 0);
-    d.ys.forEach((v, j) => { if (Number.isFinite(v)) run[j] = (run[j] ?? 0) + v; });
+function stackBases(data: SeriesData[], wanted: (i: number) => boolean, smooth: (i: number) => boolean, logAxis: boolean): (StackBase | null)[] {
+  if (!data.some((_, i) => wanted(i))) return data.map(() => null);
+  const run = new Array<number>(most([0, ...data.map((d) => d.ys.length)])).fill(0);
+  return data.map((d, i) => {
+    let base: StackBase | null = null;
+    if (wanted(i)) {
+      const log = logAxis && run.every((v) => v > 0);
+      const pts = run.map((v, j): [number, number] => [j + 1, log ? Math.log10(v) : v]);
+      const end = i > 0 && smooth(i - 1) ? data[i - 1].ys.length : 0;
+      base = { pts: end ? smoothPoints(pts.slice(0, end)).concat(pts.slice(end)) : pts, log };
+    }
+    d.ys.forEach((v, j) => { if (Number.isFinite(v)) run[j] += v; });
     return base;
   });
 }
 
-/** What a line's fitted curve sits on at the category x (1 is the first), between the categories as the lines are drawn between them. */
-function baseAt(base: number[] | undefined, x: number): number {
+/** What a line's fitted curve sits on at the category x, between the points as the lines are drawn between them. */
+function baseAt(on: StackBase | null, x: number): number {
+  const base = on?.pts;
   if (!base?.length) return 0;
-  const p = Math.min(Math.max(x - 1, 0), base.length - 1), j = Math.floor(p), t = p - j;
-  const a = base[j], b = base[Math.min(j + 1, base.length - 1)];
-  return a + (b - a) * t;
+  const value = (v: number) => (on!.log ? 10 ** v : v);
+  if (x <= base[0][0]) return value(base[0][1]);
+  let lo = 0, hi = base.length - 1;
+  if (x >= base[hi][0]) return value(base[hi][1]);
+  // bounded: halves each time
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (base[m][0] <= x) lo = m; else hi = m; }
+  const [a, b] = [base[lo], base[hi]];
+  return value(a[1] + ((b[1] - a[1]) * (x - a[0])) / (b[0] - a[0]));
 }
 
 /**
@@ -545,10 +563,10 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const data = stackedLines(chart) ? stackLines(shares) : shares;
   // (a stacked line chart's fitted lines are worked out from each series' own values, or its shares for 100%, as the chart
   // pane does; they are drawn on top of what the series before it add up to)
-  const bases = stackedLines(chart) ? stackBases(shares) : null;
+  const bases = stackedLines(chart) ? stackBases(shares, (i) => !!chart.series[i]?.fit, (i) => !!chart.series[i]?.smooth && chart.series[i].line !== false, !!chart.y?.log) : null;
   const lift = (i: number, x: number, y: number) => (bases ? y + baseAt(bases[i], x) : y);
   // (what a stacked line's fit sits on turns at each category, so the fit is worked out there as well as at its even steps)
-  const turns = (i: number, a: number, b: number): number[] => (bases ? bases[i].map((_, j) => j + 1).filter((x) => x > a && x < b) : []);
+  const turns = (i: number, a: number, b: number): number[] => (bases?.[i] ? bases[i].pts.map((p) => p[0]).filter((x) => x > a && x < b) : []);
   const family = chart.font ? `${cssFamily(chart.font)}, ${CHART_FONT}` : CHART_FONT;
   const fs = chart.fontSize ?? 12;
   const looks: LabelLooks = { cells: new Map(data0.flatMap((d) => [...(d.looks ?? [])])), cut: new Map() };
@@ -1129,7 +1147,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     ctx.setLineDash([]);
     // a chemistry fit's equation comes with what it works out (k, Ea, ΔH‡…)
     // (the equation's powers are raised whole, e^{0.5x}; what it works out and R² are plain text)
-    const lines = [...(s.fit.showEq ? [fitMarkup(fitEquation(f)), ...fitResults(f)] : []), s.fit.showR2 ? r2Text(f) : ''].filter(Boolean);
+    const lines = [...(s.fit.showEq ? [fitMarkup(fitEquation(f)), ...fitResults(f, undefined, fitEnergyUnit(s.fit.energy))] : []), s.fit.showR2 ? r2Text(f) : ''].filter(Boolean);
     if (!lines.length) return;
     const lfs = fs * 0.95;
     const lineOpt = (k: number, more: Partial<TextOpts> = {}) => opt(lfs, { ...more, plain: !(s.fit!.showEq && k === 0) });

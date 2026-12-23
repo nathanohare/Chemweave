@@ -49,6 +49,7 @@ import { pageOf, pageSettings, storeHyphenation, storeWatermark } from '../si/pa
 import { DocTablesUI, penControlsIn, showPen, wirePen, type PenControls } from './doc-tables-ui';
 import { PT_PER_CM, moveColumnBorder, setColumnWidthCm, setColumnWidthsCm, textWidthOf } from '../si/table-format';
 import { parseLength } from './doc-panel';
+import { cmRead, cmShown, lengthUnit, onLengthUnit, showLengthUnits } from './length-unit';
 import { siPreviewPrefs } from './mode-prefs';
 import { captionSrc, compoundSrc, gpSrc, parseSrc, sectionSrc, sourceAccess } from '../si/source-map';
 import { CUSTOM_TEXT_FILE, customShown, customTextJson, readCustomText, readCustomTextToChange } from '../si/custom-text';
@@ -92,7 +93,7 @@ import { addDictionaryWord, dictionaryWords } from '../si/dictionary';
 import { typingPrefs } from '../text/typing';
 import { editReference } from './references-dialog';
 import { cloneJson } from '../si/pyjson';
-import { blankRef, cleanRef, fetchDoi, newRefId, parseReferenceText, splitDois, type Reference } from '../document/references';
+import { authorShown, blankRef, cleanRef, fetchDoi, groupName, newRefId, parseReferenceText, splitDois, type Reference } from '../document/references';
 import { newTable, tableFileName } from '../si/tables';
 import { NO_TEXT_IN_DRAWING, nativeClipboard, nativeText, pastedElementLists, readClipboardText, type Pasted } from '../io/clipboard';
 import { ask, askChoice } from './ask';
@@ -446,7 +447,7 @@ const RIBBON = `
     </div><div class="rb-label">Alignment</div></div>
     <div class="rb-group"><div class="rb-row">
       <div class="rb-col">
-        <label class="rb-field" title="Width of the selected cells' columns, in cm (or type in, mm or pt); empty: the column fits its text">Width <input class="rb-text rb-num" data-si-field="col-width" spellcheck="false" /></label>
+        <label class="rb-field" data-length-unit="tip" title="Width of the selected cells' columns, in inches (or type cm, mm or pt); empty: the column fits its text">Width <input class="rb-text rb-num" data-si-field="col-width" spellcheck="false" /></label>
         <button data-si-tbl="distribute" title="Distribute Columns: every column the same width">Distribute Columns</button>
       </div>
       <div class="rb-col">
@@ -463,7 +464,7 @@ const RIBBON = `
         <button data-si-tbl="remove-picture" title="Remove the picture from the selected cell (the file remains in images/)">Remove Picture</button>
       </div>
       <div class="rb-col">
-        <label class="rb-field" title="The picture's printed width (empty: its own size, never wider than the text)">Custom width <input type="number" class="rb-num" data-si-field="width" min="0" step="0.1" /> cm</label>
+        <label class="rb-field" title="The picture's printed width (empty: its own size, never wider than the text)">Custom width <input type="number" class="rb-num" data-si-field="width" min="0" step="0.05" /> <span data-length-unit></span></label>
       </div>
     </div><div class="rb-label">Cell Picture</div></div>
   </div>
@@ -500,7 +501,7 @@ const RIBBON = `
     <div class="rb-group"><div class="rb-row">
       <button class="rb-big" data-si-fig="crop" data-ic="crop" title="Crop: cut the picture's sides (its file is not changed)"><span class="rb-icon"></span>Crop</button>
       <div class="rb-col">
-        <label class="rb-field" title="The figure's printed width (empty: its own size, never wider than the text)">Custom width <input type="number" class="rb-num" data-si-field="fig-width" min="0" step="0.1" /> cm</label>
+        <label class="rb-field" title="The figure's printed width (empty: its own size, never wider than the text)">Custom width <input type="number" class="rb-num" data-si-field="fig-width" min="0" step="0.05" /> <span data-length-unit></span></label>
       </div>
     </div><div class="rb-label">Size</div></div>
     <div class="rb-group"><div class="rb-row">
@@ -980,6 +981,8 @@ export class SiMode {
     this.ribbon.setAttribute('aria-label', 'SI Project');
     this.ribbon.hidden = true;
     this.ribbon.innerHTML = RIBBON;
+    showLengthUnits(this.ribbon);
+    onLengthUnit(() => { if (this.activeTable) this.tableState(this.activeTable); if (this.activeFigure) this.figureChosen(this.activeFigure); });
     // what SI Project mode is, behind an "i" at the right of the tab row (where Canvas mode's warnings are)
     this.ribbon.querySelector('.rb-tabs')!.append(infoIcon('SI Project mode builds a Supporting Information from its sections, compounds and references; the Live Preview shows it as it compiles. An SI project is one file (.chemsi, a zip of the project’s folder): Save (Ctrl+S) or AutoSave keeps it up to date. Select a section or a compound on the left, or the project’s name for its cover page, table of contents and text block.', 'si-mode-info'));
     // (Bullets ▾ and Numbering ▾ offer Document mode's bullet library and number formats)
@@ -1077,19 +1080,19 @@ export class SiMode {
       const ds = (e.target as HTMLElement).closest<HTMLSelectElement>('select[data-si-dash]');
       if (ds) { void this.dashCommand(ds.dataset.siDash!, ds.value); return; }
       const f = (e.target as HTMLElement).closest<HTMLInputElement>('[data-si-field]');
-      if (f?.dataset.siField === 'fig-width') { void this.activeFigure?.setWidth(Number(f.value)); return; }
+      if (f?.dataset.siField === 'fig-width') { { const fig = this.activeFigure; if (fig) void fig.setWidth(cmRead(f.value, fig.state.width) ?? 0); }; return; }
       const t = this.activeTable;
       if (!f || !t) return;
       if (f.dataset.siField === 'shade') { void t.shade(f.value.toLowerCase() === '#ffffff' ? undefined : f.value.toLowerCase()); return; }
       if (f.dataset.siField === 'col-width') {
         const v = f.value.trim();
-        const pt = v ? parseLength(v, 'cm') : null;
-        if (v && (pt === null || pt <= 0)) { this.host.flash('Type a width, such as 2.5 (cm), 1 in or 30 mm; leave it empty for the column to fit its text.'); this.tableState(t); return; }
+        const pt = v ? parseLength(v, lengthUnit()) : null;
+        if (v && (pt === null || pt <= 0)) { this.host.flash('Type a width, such as 2.5 cm, 1 in or 30 mm; leave it empty for the column to fit its text.'); this.tableState(t); return; }
         void t.setColumnWidth(pt === null ? null : pt / PT_PER_CM);
         return;
       }
       if (f.dataset.siField === 'head') void t.setHeaderRows(Number(f.value));
-      else void t.setPictureWidth(Number(f.value));
+      else void t.setPictureWidth(cmRead(f.value, t.state.width ?? 0) ?? 0);
     });
     // the Table Layout tab shows while a table's cell is being typed in; the last box typed in takes symbols and formatting
     this.pane.addEventListener('focusin', (e) => {
@@ -1577,7 +1580,7 @@ export class SiMode {
       case 'borders': this.tableUI.bordersMenu(r.left, r.bottom + 2, 'ACS Rules Only'); return;
       case 'painter': this.tableUI.setPainting(!this.tableUI.painting); return;
       // (in cm, as the Width box)
-      case 'cell-margins': void this.tableUI.cellMarginsDialog('cm'); return;
+      case 'cell-margins': void this.tableUI.cellMarginsDialog(); return;
       case 'gridlines':
         this.gridlines = !this.gridlines;
         if (this.preview) { this.preview.view.gridlines = this.gridlines; this.preview.view.redraw(); }
@@ -1879,7 +1882,7 @@ export class SiMode {
     if (!f) return;
     const w = this.ribbon.querySelector<HTMLInputElement>('[data-si-field="fig-width"]')!;
     const st = f.state;
-    w.value = st.width ? String(st.width) : '';
+    w.value = st.width ? cmShown(st.width) : '';
     // (Reset Picture only does something to a cropped or rotated picture)
     for (const reset of this.ribbon.querySelectorAll<HTMLButtonElement>('[data-si-fig="reset-picture"]')) reset.disabled = !st.edited;
     this.figurePlaceState();
@@ -1900,12 +1903,12 @@ export class SiMode {
     head.value = String(st.headRows);
     head.max = String(st.rows);
     const w = this.ribbon.querySelector<HTMLInputElement>('[data-si-field="width"]')!;
-    w.value = st.width ? String(st.width) : '';
+    w.value = st.width ? cmShown(st.width) : '';
     w.disabled = st.width === null;
     for (const b of this.ribbon.querySelectorAll<HTMLButtonElement>('[data-si-tbl="remove-picture"]')) b.disabled = st.width === null;
     const active = document.activeElement;
     const cw = this.ribbon.querySelector<HTMLInputElement>('[data-si-field="col-width"]')!;
-    if (cw !== active) cw.value = st.colWidth === null ? '' : String(st.colWidth);
+    if (cw !== active) cw.value = st.colWidth === null ? '' : cmShown(st.colWidth);
     cw.placeholder = st.colWidth === null ? 'Auto' : '';
     const shade = this.ribbon.querySelector<HTMLInputElement>('[data-si-field="shade"]')!;
     if (shade !== active) shade.value = st.fill ?? '#ffffff';
@@ -3221,7 +3224,7 @@ export class SiMode {
       row.setAttribute('role', 'option');
       row.tabIndex = 0;
       row.dataset.ref = id;
-      const authors = Array.isArray(r.authors) ? (r.authors as string[]).join('; ') : '';
+      const authors = Array.isArray(r.authors) ? (r.authors as string[]).map((a) => authorShown(String(a))).join('; ') : '';
       const text = el('div', 'si-ref-text', [authors, r.title, [r.journal, r.year, r.volume, r.pages].filter(Boolean).join(', '), r.doi ? `DOI: ${r.doi}` : ''].map((x) => String(x ?? '').trim().replace(/\.$/, '')).filter(Boolean).join('. '));
       const uses = el('div', 'si-ref-uses muted', '');
       row.append(el('span', 'si-ref-n', String(i + 1)), text, uses);
@@ -3989,13 +3992,17 @@ export class SiMode {
         const go = await askChoice('Apply Defaults to All Spectra', `${own} spectrum file${own === 1 ? ' has' : 's have'} settings of ${own === 1 ? 'its' : 'their'} own (and perhaps a structure box dragged to a place of ${own === 1 ? 'its' : 'their'} own). They will all follow the settings above.`, [{ value: 'go', label: 'Apply Defaults', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
         if (go !== 'go') return;
         await this.act(async () => {
+          // (one that can't be saved keeps its settings, and is named at the end; the others go on)
+          const failed: string[] = [];
+          let why = '';
           for (const c of p.compounds) {
             let touched = false;
             const was = cloneJson(c.data);
             for (const [, i] of spectrumItems(c)) if (i.layout || i.pages) { delete i.layout; delete i.pages; touched = true; }
             // (put back when it can't be saved)
-            if (touched) try { await p.saveCompound(c); } catch (e) { putBack(c.data, was); throw e; }
+            if (touched) try { await p.saveCompound(c); } catch (e) { putBack(c.data, was); failed.push(this.idOf(c)); why ||= e instanceof Error ? e.message : String(e); }
           }
+          if (failed.length) this.host.flash(`Could not apply the defaults to the spectra of ${failed.length > 5 ? `${failed.slice(0, 5).join(', ')} and ${failed.length - 5} more` : failed.join(', ')}: ${why}`, 8000);
         });
       })());
       card.append(reset);
@@ -5771,11 +5778,17 @@ export class SiMode {
     };
   }
 
+  /** Change `o` and save it; a save that fails leaves it as it was, so the page shows what is saved and the next save doesn't write this. */
+  private async savedOr(o: Json, change: () => void, save: () => Promise<void>): Promise<void> {
+    const was = cloneJson(o);
+    try { change(); await save(); } catch (e) { putBack(o, was); throw e; }
+  }
+
   /** A change to the view of the dashboard shown (saved as one step of Undo); `redraw`: its grid is drawn again. */
   private async dashChange(f: (t: NonNullable<ReturnType<SiMode['dashTarget']>>) => void, redraw = true): Promise<void> {
     const t = this.dashTarget();
     if (!t || this.project?.readOnly) return;
-    await this.act(async () => { f(t); await t.save(); }, false);
+    await this.act(() => this.savedOr(t.holder, () => f(t), t.save), false);
     if (redraw) this.dashRedraw?.();
     this.dashShown();
   }
@@ -6025,7 +6038,7 @@ export class SiMode {
     if (cmd === 'refresh') { this.forgetStructure(); this.warnings.clear(); this.shownKey = ''; this.refresh(); return; }
     if (p.readOnly) { this.host.flash('This SI project is open read-only: the dashboard’s choices can’t be saved.'); this.dashShown(); return; }
     const change = async (f: () => void): Promise<void> => {
-      await this.act(async () => { f(); await t.save(); }, false);
+      await this.act(() => this.savedOr(t.holder, f, t.save), false);
       this.dashRedraw?.();
       this.dashShown();
     };
@@ -6060,7 +6073,7 @@ export class SiMode {
       const got = await ask('Status Colors', [], { ok: 'Use Colors', note: 'The color of each kind of dashboard cell, for this project. Cells are tinted lightly so their text stays readable.', body: body.el });
       if (!got) return;
       const colors = body.read();
-      await this.act(async () => { storeStatusColors(p.settings, colors); await p.saveSettings(); }, false);
+      await this.act(() => this.savedOr(p.settings, () => storeStatusColors(p.settings, colors), () => p.saveSettings()), false);
       this.dashRedraw?.();
     }
   }
@@ -7912,8 +7925,9 @@ export class SiMode {
     import('./si-settings').then(({ siSettingsWindow }) => siSettingsWindow(p, {
       save: (change) => this.act(async () => {
         if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
-        await change();
-        await p.saveSettings();
+        // (a save that fails leaves the settings as they were)
+        const was = cloneJson(p.settings);
+        try { await change(); await p.saveSettings(); } catch (e) { putBack(p.settings, was); throw e; }
         // (structures and schemes are drawn again in the style chosen)
         this.forgetStructure();
         this.host.changed();
@@ -8258,7 +8272,7 @@ export class SiMode {
   private async citeFromLibrary(c: SiCompound | null): Promise<void> {
     const p = this.project!;
     const lib = await this.host.library();
-    const picked = await pickFromList<LibReference>('Cite from My Library', lib.now.references, (r) => r.title || r.doi || 'Untitled', (r) => [r.authors[0], r.journal, r.year].filter(Boolean).join(', '), lib.problem || 'My Library has no references yet: add them in References ▸ My Library.');
+    const picked = await pickFromList<LibReference>('Cite from My Library', lib.now.references, (r) => r.title || r.doi || 'Untitled', (r) => [authorShown(r.authors[0] ?? ''), r.journal, r.year].filter(Boolean).join(', '), lib.problem || 'My Library has no references yet: add them in References ▸ My Library.');
     if (!picked.length) return;
     let done = false;
     await this.act(async () => {
@@ -8323,7 +8337,7 @@ function notAdded(failed: string[]): string {
 }
 
 function shortRef(r: Json): string {
-  const a = Array.isArray(r.authors) && r.authors.length ? String(r.authors[0]).split(',')[0] : '';
+  const a = Array.isArray(r.authors) && r.authors.length ? groupName(String(r.authors[0])) ?? String(r.authors[0]).split(',')[0] : '';
   return [a && (Array.isArray(r.authors) && r.authors.length > 1 ? `${a} et al.` : a), partText(r.journal), partText(r.year)].filter(Boolean).join(', ') || partText(r.title) || partText(r.doi);
 }
 

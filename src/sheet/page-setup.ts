@@ -180,12 +180,12 @@ export interface Pagination {
 const PT = 0.75;
 
 /** Where pages start along one axis: the first index of each page. */
-function cut(lo: number, hi: number, size: (i: number) => number, room: number, manual: Set<number>): number[] {
+function cut(lo: number, hi: number, size: (i: number) => number, room: (start: number) => number, manual: Set<number>): number[] {
   const starts = [lo];
   let used = 0;
   for (let i = lo; i <= hi; i++) {
     const s = size(i);
-    if (i > starts[starts.length - 1] && (manual.has(i) || (used + s > room + 1e-6 && used > 0))) {
+    if (i > starts[starts.length - 1] && (manual.has(i) || (used + s > room(starts[starts.length - 1]) + 1e-6 && used > 0))) {
       starts.push(i);
       used = 0;
     }
@@ -218,17 +218,17 @@ export function paginate(ps: PageSetup | null, sizes: SheetSizes, used: Range | 
   const areas = ps?.printArea?.length ? ps.printArea.map(toUsed) : used ? [used] : [];
   const tr = ps?.titleRows, tc = ps?.titleCols;
   const headW = ps?.headings ? 32 : 0, headH = ps?.headings ? 20 : 0;
-  const titleW = (tc ? sum(tc[0], tc[1], sizes.colW) : 0) + headW;
-  const titleH = (tr ? sum(tr[0], tr[1], sizes.rowH) : 0) + headH;
+  const titleW = tc ? sum(tc[0], tc[1], sizes.colW) : 0, titleH = tr ? sum(tr[0], tr[1], sizes.rowH) : 0;
   const rowBreaks = new Set(ps?.rowBreaks ?? []), colBreaks = new Set(ps?.colBreaks ?? []);
   const none = new Set<number>();
 
   const layout = (scale: number, manual: boolean) => {
-    const roomW = inner.w / (PT * scale) - titleW, roomH = inner.h / (PT * scale) - titleH;
+    const roomW = inner.w / (PT * scale) - headW, roomH = inner.h / (PT * scale) - headH;
+    // (the title rows and columns are printed again only on pages that start after them)
+    const wide = (c: number) => Math.max(1, roomW - (tc && c > tc[1] ? titleW : 0)), tall = (r: number) => Math.max(1, roomH - (tr && r > tr[1] ? titleH : 0));
     return areas.map((R) => {
-      // titles inside the block are not printed twice on its first page
-      const rowStarts = cut(R.r1, R.r2, sizes.rowH, Math.max(1, roomH), manual ? rowBreaks : none);
-      const colStarts = cut(R.c1, R.c2, sizes.colW, Math.max(1, roomW), manual ? colBreaks : none);
+      const rowStarts = cut(R.r1, R.r2, sizes.rowH, tall, manual ? rowBreaks : none);
+      const colStarts = cut(R.c1, R.c2, sizes.colW, wide, manual ? colBreaks : none);
       return { R, rowStarts, colStarts };
     });
   };

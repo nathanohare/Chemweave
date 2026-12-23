@@ -254,13 +254,49 @@ export function parseLibrary(text: string | null | undefined): LibraryData {
   if (!raw || typeof raw !== 'object') return emptyLibrary();
   const deleted: Record<string, number> = {};
   if (raw.deleted && typeof raw.deleted === 'object') for (const [k, v] of Object.entries(raw.deleted as Record<string, unknown>)) if (typeof v === 'number') deleted[k] = v;
-  const byId = <T extends { id: string }>(xs: (T | null)[]): T[] => {
-    const seen = new Set<string>();
-    return xs.filter((x): x is T => !!x && !seen.has(x.id) && !!seen.add(x.id));
+  // (two items of one id: one that holds the same, but for its times and the files it was seen in, is
+  // the same item twice; one that differs is an item too, and gets an id of its own made from what it
+  // holds, the same each time the file is read)
+  const holds = (x: object): string => JSON.stringify({ ...x, added: 0, modified: 0, files: 0 });
+  // (and two of one Zotero item are that item twice, the newer kept: a sync puts right what differs)
+  const zoteroOf = (x: object): string => { const z = (x as { zotero?: unknown }).zotero as LibReference['zotero'] | undefined; return z && typeof z === 'object' ? `${z.library}\n${z.key}` : ''; };
+  const byId = <T extends { id: string; modified: number }>(xs: (T | null)[]): T[] => {
+    // (the newest of each Zotero item under each id, the first of those equally new)
+    const newest = new Map<string, T>();
+    const zoteroKey = (x: T): string => { const z = zoteroOf(x); return z && JSON.stringify([x.id, z]); };
+    const ids = new Set<string>();
+    for (const x of xs) {
+      if (!x) continue;
+      ids.add(x.id);
+      const z = zoteroKey(x), had = z ? newest.get(z) : undefined;
+      if (z && (!had || x.modified > had.modified)) newest.set(z, x);
+    }
+    const out: T[] = [];
+    // (the item that keeps each id, and once a second comes under it, what those met so far hold: each is
+    // written out once, however many share the id)
+    const kept = new Map<string, { first: T; held: Set<string> | null }>();
+    for (const x of xs) {
+      if (!x) continue;
+      const z = zoteroKey(x);
+      if (z && newest.get(z) !== x) continue;
+      const had = kept.get(x.id);
+      if (!had) { kept.set(x.id, { first: x, held: null }); out.push(x); continue; }
+      const held = had.held ??= new Set([holds(had.first)]);
+      const own = holds(x);
+      if (held.has(own)) continue;
+      held.add(own);
+      // (one deleted since under the id it had stays deleted)
+      if (Object.hasOwn(deleted, x.id) && deleted[x.id] >= x.modified) continue;
+      const id = stableId(x.id.slice(0, 1) || 'x', own);
+      if (ids.has(id)) continue;
+      ids.add(id);
+      out.push({ ...x, id });
+    }
+    return out;
   };
   const unread: UnreadItems = {};
   /** A list's items; what can't be read as one is set apart (unread), never dropped: the next save would take it out of the file. */
-  const items = <T extends { id: string }>(name: keyof UnreadItems, read: (x: unknown) => T | null): T[] => {
+  const items = <T extends { id: string; modified: number }>(name: keyof UnreadItems, read: (x: unknown) => T | null): T[] => {
     const list: unknown[] = Array.isArray(raw[name]) ? raw[name] : [];
     const got = list.map((x) => (x && typeof x === 'object' && !Array.isArray(x) ? read(x) : null));
     const left = list.filter((_, i) => !got[i]);

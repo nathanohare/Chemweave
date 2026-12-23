@@ -4,6 +4,7 @@
 // Descriptors writes under a structure.
 
 import { cutAt } from '../feedback';
+import { energyUnitPrefs, isEnergyUnit, type EnergyUnit } from '../energy-unit';
 import { newCalc, type LabCalc, type CalcUnit } from './bench';
 
 /** A row of the panel. Rows of the table and the sections under it (isotope pattern, properties…) share one order. */
@@ -38,7 +39,8 @@ export interface AnalysisPrefs {
   rows: { key: RowKey; on: boolean }[];
   /** Decimal places. */
   dp: { exact: number; mw: number; mz: number; ea: number };
-  units: { temp: TempUnit; pressure: PressureUnit };
+  /** `energy`: molar energies of chart fits and conformers (energy-unit.ts); unset: each in its usual unit. */
+  units: { temp: TempUnit; pressure: PressureUnit; energy?: EnergyUnit };
   calcs: LabCalc[];
   /** The ribbon's Analysis box: three lines under the formula (full-size ribbon), and one value (Simplified ribbon). '' leaves a line empty. */
   ribbon: { lines: [RowKey | '', RowKey | '', RowKey | '']; simple: RowKey | '' };
@@ -146,6 +148,7 @@ export function parseAnalysisPrefs(v: unknown): AnalysisPrefs {
   if (o.units && typeof o.units === 'object') {
     const u = o.units as Record<string, unknown>;
     if (u.temp === '°C' || u.temp === '°F' || u.temp === 'K') out.units.temp = u.temp;
+    if (isEnergyUnit(u.energy)) out.units.energy = u.energy;
     if (u.pressure === 'kPa' || u.pressure === 'mmHg' || u.pressure === 'Pa' || u.pressure === 'bar') out.units.pressure = u.pressure;
   }
   if (o.ribbon && typeof o.ribbon === 'object') {
@@ -189,6 +192,7 @@ export function analysisPrefs(): AnalysisPrefs {
 /** Use these settings (from Settings ▸ Analysis, the panel's gear, or a settings file); whatever shows them is told. */
 export function setAnalysisPrefs(p: AnalysisPrefs): void {
   current = parseAnalysisPrefs(JSON.parse(JSON.stringify(p)));
+  energyUnitPrefs.unit = current.units.energy ?? 'auto';
   for (const f of listeners) f();
 }
 

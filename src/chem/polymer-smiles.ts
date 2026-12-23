@@ -5,7 +5,7 @@
 
 import { Doc, type Shape } from '../model';
 import type { Vec } from '../geom';
-import { minOf } from '../io/min-max';
+import { minOf, pushAll } from '../io/min-max';
 import { flagOwners as flagOwnersOf } from './chiral-flag';
 import { toMolfile } from './molfile';
 import { expandNumbered, groupsRound, repeatGroups, speciesDrawnOut, type MadeFor, type RepeatExpansion, type RepeatGroup } from './polymer';
@@ -182,7 +182,7 @@ function joinSmiles(list: readonly string[]): string {
     const [body, its] = splitFields(s);
     for (const [kind, atoms] of stereoGroups(its)) {
       const on = atoms.map((n) => n + at);
-      if (kind === 'a') absolute.push(...on); else fields.push(`${kind}${next[kind]++}:${on.join(',')}`);
+      if (kind === 'a') pushAll(absolute, on); else fields.push(`${kind}${next[kind]++}:${on.join(',')}`);
     }
     at += body.match(SMILES_ATOM)?.length ?? 0;
     bodies.push(body);

@@ -8,6 +8,7 @@ import { showDialog, previewSlot } from './dialog-host';
 import { addInfo } from './info-tip';
 import { ask } from './ask';
 import { dragRow, moved } from './row-drag';
+import { isEnergyUnit } from '../energy-unit';
 import { CALC_UNITS, calcName, newCalc, type LabCalc, type CalcUnit } from '../chem/bench';
 import {
   DESC_NAMES, MAX_CALCS, ROW_NAMES, SECTION_ROWS, calcOf, nextCalcId, parseAnalysisPrefs,
@@ -85,6 +86,7 @@ export function analysisSettingsPage(host: AnalysisSettingsHost): Promise<void> 
           <div class="as-btns"><button type="button" data-a="add-calc">Add Lab Calculation…</button><button type="button" data-a="reset-rows">Reset</button></div>
           <div class="as-row"><span>Temperatures in</span>${select('temp', w.units.temp, ['°C', '°F', 'K'])}</div>
           <div class="as-row"><span>Vapor pressure in</span>${select('pressure', w.units.pressure, ['kPa', 'mmHg', 'Pa', 'bar'])}</div>
+          <div class="as-row"><span>Molar energies in <span class="info-slot" data-info="For Arrhenius and Eyring fits on charts and the tables of conformers. Automatic: kJ/mol for fits and kcal/mol for conformers. A chart can have its own unit (Edit Chart, Fitted line)."></span></span><select data-k="energy">${([['auto', 'Automatic'], ['kcal/mol', 'kcal/mol'], ['kJ/mol', 'kJ/mol']] as const).map(([v, t]) => `<option value="${v}"${(w.units.energy ?? 'auto') === v ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
           ${host.electronMethod ? `<div class="as-row"><span>Electron counting <span class="info-slot" data-info="How the electron count of a metal complex is shown in the Side Panel, the Analysis panel and Insert as Table. Both shows Neutral Ligand and Donor Pair (Ionic) side by side."></span></span><select data-k="electron"><option value="both"${elecMethod === 'both' ? ' selected' : ''}>Both</option><option value="neutral"${elecMethod === 'neutral' ? ' selected' : ''}>Neutral Ligand</option><option value="ionic"${elecMethod === 'ionic' ? ' selected' : ''}>Donor Pair (Ionic)</option></select></div>` : ''}
           <label class="as-row as-check"><input type="checkbox" data-k="autoName"${w.autoName ? ' checked' : ''}> Name structures automatically <span class="info-slot" data-info="The offline naming engine loads a few seconds after the first structure is analyzed (about 14 MB, once per session). Off: no name is generated."></span></label>
           <label class="as-row as-check"><input type="checkbox" data-k="autoPubchem"${w.autoPubchem ? ' checked' : ''}> Look up measured values on PubChem automatically <span class="info-slot" data-info="Sends each analyzed structure (as SMILES) to PubChem, the free NIH database, for its measured density, boiling and melting points, vapor pressure, flash point and refractive index. Off: only when you click Look Up on PubChem."></span></label>
@@ -142,6 +144,8 @@ export function analysisSettingsPage(host: AnalysisSettingsHost): Promise<void> 
     const val = (k: string) => form.querySelector<HTMLSelectElement>(`select[data-k="${k}"]`)?.value ?? '';
     w.units.temp = val('temp') as TempUnit;
     w.units.pressure = val('pressure') as PressureUnit;
+    const energy = val('energy');
+    if (isEnergyUnit(energy)) w.units.energy = energy; else delete w.units.energy;
     w.ribbon.lines = [val('line0'), val('line1'), val('line2')] as AnalysisPrefs['ribbon']['lines'];
     w.ribbon.simple = val('simple') as RowKey | '';
     w.autoName = !!form.querySelector<HTMLInputElement>('input[data-k="autoName"]')?.checked;

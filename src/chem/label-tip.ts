@@ -5,8 +5,8 @@
 import { groupFormula } from './group-formula';
 import { isMetalLabel } from './elements';
 import { LONE_PAIR, drawnComplex, givenPairs, headDonations, labelGivesPair } from './given-pairs';
-import { bridgeOrder, diatomicBridge } from './diatomic-bridge';
-import { atomLabelGraph, chargedDiatomic, unreadIon, isGenericLabel, labelDonates, labelGraph, labelJoinAt, nameStandsForGroup, type MiniGraph } from './labels';
+import { bridgeOrder, labelBridge } from './diatomic-bridge';
+import { atomLabelGraph, chargedDiatomic, unreadIon, isGenericLabel, labelDonates, labelGraph, linkRead, labelJoinAt, nameStandsForGroup, type MiniGraph } from './labels';
 import { withLabelCharge } from './label-own-marks';
 import { aloneGraph } from './species';
 import { joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
@@ -80,13 +80,15 @@ export function labelTip(label: string, ext: number[] = [1], group?: string, joi
   const own = !!group && !nameStandsForGroup({ label: text, group });
   // (N2 or O2 between two atoms, a bond on each: labelTipJoins gives one of them its second atom)
   const pair = !own && ext.length === 2 && joins?.length === 2 && joins[0] + joins[1] === 1 && ext[0] === ext[1] ? bridgeOrder(text, ext[0]) : 0;
+  // (a group with a bond at each end, CH2CH2 or CONH, told the same way)
+  const ends = !own && !pair && !charge && ext.length === 2 && joins?.length === 2 && !joins[0] !== !joins[1] ? [linkRead(text, ext[0], ext[1]), linkRead(text, ext[1], ext[0])].find((x) => x && (x.left || x.right) === (joins[0] || joins[1])) : null;
   // (a charge beside the label, N2 or SO2 from the charge tool, is read with it and shown on its atom, as in a saved file)
   const plain = charge ? atomLabelGraph({ label: text, charge }, Math.round(sum), ext.length) : labelGraph(text, Math.round(sum), ext.length);
   // (superoxide, a disulfide ion and the like on a dative bond, as the molfile writer has them)
   const taken = !own && ext.every((o) => o === 0) ? 0 : sum;
   if (!own && unreadIon(text, taken, charge)) return null;
   const ion = !own && taken === 0 ? chargedDiatomic(text, 0, charge) : undefined;
-  const read = ion ?? (ext.length || own ? null : aloneGraph({ label: text, charge, isotope: 0 }, 0)) ?? (plain && withLabelCharge(plain, text, charge, sum));
+  const read = ion ?? (ext.length || own ? null : aloneGraph({ label: text, charge, isotope: 0 }, 0)) ?? (ends?.graph ?? (plain && withLabelCharge(plain, text, charge, sum)));
   const g = own ? atomLabelGraph({ label: text, group }, 0) : pair && read ? { atoms: read.atoms.map((x) => ({ ...x, hCount: 0 })), bonds: [{ a: 0, b: 1, order: pair }] } : read;
   if (!g || !g.atoms.length) return null;
   const heavy = g.atoms.filter((a) => !a.dummy && a.z !== 1).length;
@@ -151,9 +153,9 @@ export function starAtoms(smiles: string): number[] {
 export function labelTipJoins(doc: Doc, a: Atom): number[] {
   const bonds = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b && !outsideValence(b));
   const all = bonds.reduce((t, b) => t + joinValence(b), 0);
-  // (N2 or O2 between two atoms: a bond on each of its atoms)
-  const bridge = diatomicBridge(doc, a);
-  if (bridge) return bonds.map((b) => (b.id === bridge.second ? 1 : 0));
+  // (N2, O2 or a group such as CH2CH2 between two atoms: a bond at each end)
+  const bridge = labelBridge(doc, a);
+  if (bridge) return bonds.map((b) => (b.id === bridge.second ? bridge.at : 0));
   const ends = metalEnds(doc, a.id);
   return bonds.map((b) => {
     const end = ends.get(b.id);
@@ -193,6 +195,8 @@ export function labelTipBonds(doc: Doc, a: Atom): number[] {
   // a lone pair is the whole molecule, with no bond of its own, as the valence check counts it)
   // (an ion such as S2 2−, or one with no structure, Cl2 −, is no group with a bond to give: read with none)
   if (a.label && !a.group && (chargedDiatomic(a.label, 0, a.charge) || unreadIon(a.label, 0, a.charge))) return [];
+  // (and one with a name and several atoms, PO4 3− or SO4 2−: the ion itself, as the file has it)
+  if (!bonds.length && a.charge && aloneGraph(a, (doc.adj.get(a.id) ?? []).length)) return [];
   const outside = (doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid); return !!b && outsideValence(b); });
   if (outside && a.label && labelDonates(a.label, 0, a.group ? atomLabelGraph(a, 0) : undefined)) return [0];
   // (a metal's sulfate with no bond, CuSO4, is the whole compound; SnBu3 or MgBr is a group still)

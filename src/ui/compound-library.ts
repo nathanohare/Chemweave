@@ -194,8 +194,8 @@ export function compoundSdfNotes(list: LibCompound[]): string[] {
   return molNoteSentences(list.flatMap((c) => {
     if (!c.drawing?.atoms.length) return [];
     const d = structureDoc(c.drawing, ACS_1996);
-    const { quadrupleAsSingle, ionicLeft, partialLeft, repeatsDropped, repeatsDrawnOut, unitLabelsDropped } = molfileToSave(d, [...d.atoms.keys()]);
-    return [{ quadrupleAsSingle, ionicLeft, partialLeft, repeatsDropped, repeatsDrawnOut, unitLabelsDropped }];
+    const { quadrupleAsSingle, ionicLeft, partialLeft, partialAsHapto, repeatsDropped, repeatsDrawnOut, unitLabelsDropped } = molfileToSave(d, [...d.atoms.keys()]);
+    return [{ quadrupleAsSingle, ionicLeft, partialLeft, partialAsHapto, repeatsDropped, repeatsDrawnOut, unitLabelsDropped }];
   }));
 }
 
