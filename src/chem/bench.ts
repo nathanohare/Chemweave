@@ -3,7 +3,7 @@
 // "0.9819 g/cu cm at 20 °C", "20.8 mm Hg at 25 °C"), and the lab calculations the Analysis panel
 // shows (the mass and volume of 0.5 mmol, say).
 
-import { SAME_IN_BRACKETS, SLASH_REMARK, anotherSubstance, closedCup, isBulk, ownPart, readVaporPressure, solutionNamed, toCelsius, waterVapor, withLeadingZero } from './source-values';
+import { SAME_IN_BRACKETS, SLASH_REMARK, anotherSubstance, closedCup, isBulk, ownPart, ownPressure, readVaporPressure, solutionNamed, toCelsius, waterVapor, withLeadingZero } from './source-values';
 
 // A number, with its sign; a number written right after a digit, or after a decimal point, is
 // never one (in "0.86-0.88 g/cm3" or "10-12 mm Hg" the hyphen joins a range, it is not a minus
@@ -43,6 +43,7 @@ export function unitAfterNumber(rest: string): 'g/mL' | 'kg/m3' | 'other' | null
   // (a mass per mole, "1.2 g mol-1", "g·mol−1", "g.mol-1", "g*mol-1", "g (mol-1)", "gmol-1", "g/mmol",
   // "g per mole": a molar mass, never a density)
   if (/^(?:kilograms?|kg|milligrams?|mg|[µμu]g|grams?|gms?|g)\s*(?:[·⋅.*/]|per\b)?\s*\(?\s*[kmµμun]?mol(?:es?|s)?(?![a-z])/i.test(s)) return 'other';
+  // redos-ok: every run of whitespace is one space by now (the first line), so there is one way to split it
   const m = /^(kilograms?|kg|milligrams?|mg|[µμu]g|grams?|gms?|g|pounds?|lbs?|oz)(?![a-z])(\s*\/\s*|\s*per\s+|\s*[·⋅]\s*|\s+)?(.*)$/i.exec(s);
   if (!m) return /^\/\s*[a-z\d]/i.test(s) ? 'other' : null;
   const [, mass, sep = '', tail] = m;
@@ -69,12 +70,15 @@ const GAS_BEFORE = /vapou?r|gas\s*(?:density|specific gravity|:)|relative gas|\b
 export const GAS_TAG = /\(\s*(?:[a-z]+\s+)?(?:gas(?:eous)?|vapou?r)\s*[),]/i;
 const GAS_AFTER = /^[^(]{0,12}\(\s*(?:[a-z]+\s+)?(?:gas(?:eous)?|vapou?r)\s*[),]|\b(?:gas|vapou?r)\b\s*(?:density|phase)(?!\s*:?\s*[\d.])|air\s*=|vs\.?\s*air|relative to air|^\s*(?:gas(?:eous)?|vapou?r)\b/i;
 
+/** The temperatures in a text; a product's number, a small k right after it or a K with a colon ("Grade 22k 46 °C", "Grade 22K: 46 °C"), is no kelvin. */
+const temperatures = (t: string) => [...t.matchAll(TEMPERATURES)].filter((m) => !/\dk$/i.test(m[0]) || (m[2] === 'K' && t[m.index + m[0].length] !== ':'));
+
 /** A temperature in °C from text such as "115.2 °C", "239 °F (NTP, 1992)" or "388 K"; null if none is written. */
 export function readTemperature(texts: string[]): number | null {
   for (const raw of texts) {
     const t = withLeadingZero(raw);
     // (a range "-42 to -41 °C" or "40-42 °C": the first number)
-    const m = t.matchAll(TEMPERATURES).next().value;
+    const m = temperatures(t)[0];
     if (!m) continue;
     const v = toNum(m[1]);
     const u = m[2].toUpperCase();
@@ -165,7 +169,7 @@ export function readFlashPoint(texts: string[]): number | null {
   for (const raw of texts) {
     const t = withLeadingZero(raw);
     let last = 0;
-    for (const m of t.matchAll(TEMPERATURES)) {
+    for (const m of temperatures(t)) {
       const end = m.index + m[0].length, unit = m[2].toUpperCase();
       const own = ownPart(t.slice(end).split(';')[0].replace(SAME_IN_BRACKETS, ' '), unit, toCelsius(m[1], unit));
       if (closedCup(own, t.slice(Math.max(last, t.lastIndexOf(';', m.index) + 1), end - m[0].length + m[0].indexOf(m[1])))) return readTemperature([m[0]]);
@@ -188,8 +192,8 @@ export function readPressure(texts: string[]): number | null {
  */
 export function readPressureAt(texts: string[], smiles = ''): { kPa: number; at: number | null; q: string } | null {
   let limit: { kPa: number; at: number | null; q: string } | null = null;
-  for (const raw of texts) {
-    if (anotherSubstance(raw) || solutionNamed(raw)) continue;
+  for (const text of texts) {
+    const raw = ownPressure(text);
     const r = readVaporPressure(raw, true);
     if (!r || waterVapor(kPaOf(r.v, r.unit) / 0.133322, smiles)) continue;
     // (a number written negative is kept so, "-5 kPa": it is no pressure, and is not to look like one)

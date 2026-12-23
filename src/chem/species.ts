@@ -7,6 +7,7 @@
 // A box set to Chemical also reads a group or atom written on its own (OH, CH3, NO2, CO2H, Cl)
 // as the radical or atom it stands for, which a box left to read itself keeps as text.
 
+import { chargeDigitAt } from './typed-charge';
 import { figureHeld } from '../editor/frames';
 import { isHidden } from '../live/visible';
 import { atomCharge, MAX_CHARGE } from '../label-charge';
@@ -42,6 +43,8 @@ export interface Species {
   expected?: number;
   /** Why the ion read is worth a second look (an antiaromatic ring ion), shown as a warning after its name. */
   caution?: string;
+  /** A note on its equivalents (SpeciesEntry.equivNote). */
+  equivNote?: string;
   /**
    * A metal formula's atoms and bonds as drawn (Expand Text): each neutral ligand's lone pair given
    * to its metal kept as a coordination bond (order 9) from its donor atom, where `graph`, which
@@ -90,6 +93,10 @@ export function splitCharge(raw: string): { body: string; charge: number } | nul
   // (a run of thousands of signs is read again from each, and is no species)
   m = t.length > 1000 ? null : /^(.*?\S)(\s+\^?|\^|\()(\d*[+-]+\d*)(\)?)$/.exec(t);
   if (m && (m[2] === '(') === (m[4] === ')')) { const q = chargeOf(m[3]); if (!Number.isNaN(q)) return { body: unbracket(m[1]), charge: q }; }
+  // SO42−, Hg22+, Fe(CN)63−: typed on the line, the last digit the charge
+  // (not in a species' own name, BArF24−)
+  const at = SPECIES_BY_NAME.has(t.slice(0, -1)) ? undefined : chargeDigitAt(t);
+  if (at !== undefined) return { body: unbracket(t.slice(0, at)), charge: chargeOf(t.slice(at)) };
   // Fe3+, Cu2+: one element with its charge (not Br3−, tribromide, whose digit counts atoms)
   m = /^([A-Z][a-z]?)(\d+)([+-])$/.exec(t);
   if (m && elementNumber(m[1]) !== undefined && !SPECIES_BY_NAME.has(m[1] + m[2]) && !digitsCountAtoms(m[1], m[2] + m[3])) return { body: m[1], charge: (m[3] === '+' ? 1 : -1) * Number(m[2]) };
@@ -141,6 +148,7 @@ function fromEntry(e: SpeciesEntry, body: string, written: number): Species {
   const sp: Species = { body, written, charge: natural, graph: g, name: e.name, kind: e.kind };
   if (natural && written !== natural) sp.expected = natural;
   if (e.caution) sp.caution = e.caution;
+  if (e.equivNote) sp.equivNote = e.equivNote;
   return sp;
 }
 
@@ -451,7 +459,8 @@ export interface ReadOptions {
  * one species; BF4 without its charge is still tetrafluoroborate (with `expected` set).
  */
 export function readSpecies(text: string, opts: ReadOptions = {}): Species | null {
-  const raw = text.trim();
+  // (a trade name's ® or ™ says nothing about the compound: Oxone®)
+  const raw = text.trim().replace(/[®™]$/, '');
   if (!raw || raw.length > 40 || /[\n\r\t]/.test(raw)) return null;
   const split = splitCharge(raw);
   if (!split) return null;
