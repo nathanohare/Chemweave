@@ -211,6 +211,7 @@ const WARN = {
   ole: 'Linked objects (and embedded ones that could not be read) came in as pictures.',
   hfPictures: 'Pictures and tables in the header and footer were left out.',
   pictureWatermark: 'A picture watermark was left out (text watermarks are kept).',
+  drawingTooLarge: 'Some drawings or tables saved in this file are too large to open as they were made, so they came in as Word shows them.',
   drawingChanged: 'Some structures were changed in Word (Change Picture) or copied in from another file, so they came in as pictures.',
   diagramChanged: 'Some diagrams were changed in Word (a shape\'s fill, outline or geometry, or a shape added or taken out), so they came in as text boxes and shapes, as Word has them.',
   mirrored: 'Some structures are flipped in Word, so they are shown mirrored, as Word shows them: where one is chiral, the picture shows the other enantiomer of the structure it holds.',
@@ -471,6 +472,12 @@ class DocxReader {
   private main = 'word/document.xml';
   private warnings = new Set<string>();
   private tableCells = new CellRoom(this.warnings);
+  /** For the tables inside rows that are left out: they take none of the file's room, and say nothing. */
+  private leftOutCells = Object.assign(new CellRoom(new Set()), { left: 0 });
+  /** The most characters of our own part used again for a drawing or table met more than once (a header's, in each section). */
+  private againRoom = 50_000_000;
+  /** How long each drawing and table of our own part used so far is, as text: 0 while it was used once. */
+  private usedOnce = new Map<object, number>();
   /** What the document's ChemDraw objects had to say when they were read, added up and said once. */
   private oleNotes = new ObjectNotes();
   private theme = { major: '', minor: '' };
@@ -3922,9 +3929,10 @@ class DocxReader {
     const ours = new RegExp(`^${DRAWING_NAME} (\\d+)$`).exec(name);
     const m = ours ? this.model?.drawings?.[Number(ours[1])] : undefined;
     const look = pic ? this.lookOn(kid(pic, 'spPr')) : null;
-    const mineNow = !!m?.contents && this.isOurDrawing(m, pic, descr, group);
+    const unchanged = !!m?.contents && this.isOurDrawing(m, pic, descr, group);
+    const mineNow = unchanged && this.mayUseDrawing(m.contents);
     // one of ours by its name whose picture is no longer the one written: Word's picture
-    if (m?.contents && !mineNow) this.warn(!pic && group ? 'diagramChanged' : 'drawingChanged');
+    if (m?.contents && !mineNow) this.warn(unchanged ? 'drawingTooLarge' : !pic && group ? 'diagramChanged' : 'drawingChanged');
     if (m?.contents && mineNow) {
       // cropped or recoloured in Word: the structure (whole, and in its colors), with them kept to save back to Word
       const wordLook = this.wordLookOf(pic, m);
@@ -4520,7 +4528,7 @@ class DocxReader {
     if (!cdx) return false;
     const print = bytesHash(cdx);
     const m = Object.values(drawings).find((d) => d.cdx === print && d.contents);
-    if (!m) return false;
+    if (!m || !this.mayUseDrawing(m.contents)) return false;
     const natural = shownSize({ w: m.w, h: m.h }, 1, this.textW);
     const scale = Math.abs(natural.w - shown.w) < 0.75 || m.w <= 0 ? undefined : round(shown.w / m.w, 1e4);
     const contents = structuredClone(m.contents);
@@ -4604,6 +4612,32 @@ class DocxReader {
     if (this.tableDepth >= MAX_TABLE_NESTING) { this.warn('deepTables'); this.blocks(this.flatParas(kids(tbl))); return; }
     this.tableDepth++;
     try { this.tableAt(tbl); } finally { this.tableDepth--; }
+  }
+
+  /** Whether a drawing or table of our own part may be used once more: the first time always, then while there is room for copies. */
+  private mayUse(kept: object): boolean {
+    const was = this.usedOnce.get(kept);
+    if (was === undefined) { this.usedOnce.set(kept, 0); return true; }
+    const size = was || JSON.stringify(kept).length;
+    this.usedOnce.set(kept, size);
+    if (size > this.againRoom) return false;
+    this.againRoom -= size;
+    return true;
+  }
+
+  /** Whether a drawing of our own part may be used as it was made: its tables no larger than one read from a file, and room for the copy. */
+  private mayUseDrawing(contents: Contents): boolean {
+    const inside: (Contents | undefined)[] = [contents];
+    // bounded: each drawing once, those inside an energy diagram's species after the one they are in
+    for (let i = 0; i < inside.length; i++) {
+      const shapes = inside[i]?.shapes;
+      if (!Array.isArray(shapes)) continue;
+      for (const s of shapes) {
+        if (s?.table && !this.tableCells.takes(s.table)) return false;
+        for (const p of Array.isArray(s?.energy?.paths) ? s.energy.paths : []) for (const q of Array.isArray(p?.points) ? p.points : []) if (q?.drawn) inside.push(q.drawn as Contents);
+      }
+    }
+    return this.mayUse(contents);
   }
 
   private tableAt(tbl: Element): void {
@@ -4731,7 +4765,11 @@ class DocxReader {
     let final = table;
     // what the title's paragraph started with (a section or page break, bookmarks), for the table's own paragraph
     let carry: Pick<ParaStyle, 'section' | 'pageBreak' | 'colBreak' | 'marks'> = {};
-    if (mine?.table && mine.text === tableText(table)) {
+    // (its size is the stored part's word, not the table's in the file: checked as that one's was)
+    const same = !!mine?.table && mine.text === tableText(table);
+    const fits = same && this.tableCells.takes(mine.table) && this.mayUse(mine.table);
+    if (same && !fits) this.warn('drawingTooLarge');
+    if (mine?.table && fits) {
       final = structuredClone(mine.table);
       // (a title or notes of a damaged model: a run that is not text with text is left out, and a link that is not text is none)
       const sound = (rs: unknown): TextRun[] | undefined => (Array.isArray(rs)
@@ -4911,10 +4949,11 @@ class DocxReader {
     const heights: (RowHeight | null)[] = [];
     // (rows past what is kept are read all the same, so a field that ends in them ends)
     const fit = new TableFit(this.tableCells);
-    const was = this.inCell;
+    const was = this.inCell, cellsLeft = this.tableCells;
     this.inCell = true;
     try {
       for (const [ri, tr] of rows.entries()) {
+        if (fit.full) this.tableCells = this.leftOutCells;
         const trPr = kid(tr, 'trPr');
         // (Repeat Header Rows: a row with it off is not a heading row, ECMA-376 Part 1, 17.4.49)
         const th = kid(trPr, 'tblHeader');
@@ -4965,7 +5004,7 @@ class DocxReader {
         heights.push(readRowHeight(trPr, this.a.bind(this)));
         grid.push(fit.tight ? row.slice(before).map((c) => ({ ...c, span: 1 })) : row);
       }
-    } finally { this.inCell = was; }
+    } finally { this.inCell = was; this.tableCells = cellsLeft; }
     // (no wider than that, whatever a damaged or sparse file says: every row is filled out to it)
     const widest = Math.max(1, maxOf(grid.map((row) => row.reduce((n, c) => n + c.span, 0))));
     if (widest > most) this.warnings.add(wideTableNote(most));

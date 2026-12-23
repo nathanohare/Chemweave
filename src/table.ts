@@ -87,7 +87,26 @@ export const rowsWithin = (width: number): number => Math.max(1, Math.floor(MAX_
  */
 export class CellRoom {
   left = MAX_FILLED_CELLS;
+  /** The tables taken so far (takes): the file holds each one's cells once. */
+  private taken = new WeakSet<object>();
   constructor(readonly warnings: Set<string>) {}
+
+  /**
+   * Whether a table a file saved here keeps whole may be used as it is: no wider and no larger than
+   * a table read from a file, and with room for the cells the file doesn't hold (all of them, when
+   * it was used before). It takes that room.
+   */
+  takes(t: TableData): boolean {
+    const { cols, rows } = t ?? {};
+    if (!Array.isArray(cols) || !Array.isArray(rows) || cols.length > OWN_MAX_COLS || rows.length > MAX_TABLE_CELLS || !rows.every(Array.isArray)) return false;
+    let real = 0, cells = 0;
+    for (const row of rows) { real += row.length; cells += Math.max(cols.length, row.length); }
+    const filled = Math.max(0, cells - (this.taken.has(t) ? 0 : FREE_CELLS * real));
+    if (cells > MAX_TABLE_CELLS || filled > this.left) return false;
+    this.left -= filled;
+    this.taken.add(t);
+    return true;
+  }
 }
 
 /**
@@ -105,6 +124,9 @@ export class TableFit {
   private filled = 0;
   private closed = false;
   constructor(private room: CellRoom) {}
+
+  /** Whether a row was left out: every one after it is too. */
+  get full(): boolean { return this.closed; }
 
   /** The next row, `wide` columns across with `real` cells the file holds: whether it is kept. No row is after one that isn't. */
   add(wide: number, real: number): boolean {
@@ -143,7 +165,7 @@ export class TableFit {
 
   private settle(width: number, rows: number, free: number): void {
     const filled = Math.max(0, width * rows - free);
-    this.room.left -= filled - this.filled;
+    this.room.left = Math.max(0, this.room.left - (filled - this.filled));
     this.width = width;
     this.rows = rows;
     this.free = free;

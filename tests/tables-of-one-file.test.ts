@@ -110,6 +110,90 @@ describe('the tables of one file', { timeout: 30_000 }, () => {
     expect(got.warnings).toContain(LONG);
   });
 
+  /** A Word file saved here with one drawn table (inline in the text), its stored part and text changed by `edit`. */
+  const savedWith = async (table: TableData, edit: (stored: { tables: Record<string, { table: TableData }>; drawings: Record<string, { contents: { shapes: { table?: TableData }[] } }> }) => void, body = (xml: string) => xml, more: object[] = []): Promise<Uint8Array> => {
+    const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const deps: DocxDeps = { async picture() { return { png: PNG, w: 10, h: 10 }; }, async svgToPng() { return PNG; } };
+    const d = newDocument();
+    const shape = { id: 1, kind: 'table', x1: 0, y1: 0, x2: 900, y2: 40, table };
+    const doc: DocText = {
+      ...d, runs: [objectRun(1, runStyleOf(d.styles.Normal))], paras: [paraFromStyle(d.styles.Normal, {})],
+      objects: { 1: { kind: 'drawing', contents: { atoms: [], bonds: [], captions: [], arrows: [], shapes: [shape, ...more] } as never } },
+    };
+    const files = unzipSync(await writeDocx(doc, deps));
+    const part = Object.keys(files).find((k) => /^customXml\/item\d+\.xml$/.test(k) && strFromU8(files[k]).includes('Chem Illustrator'))!;
+    const xml = new DOMParser().parseFromString(strFromU8(files[part]), 'application/xml');
+    const stored = JSON.parse(xml.documentElement.textContent!);
+    edit(stored);
+    xml.documentElement.textContent = JSON.stringify(stored);
+    files[part] = strToU8(new XMLSerializer().serializeToString(xml));
+    files['word/document.xml'] = strToU8(body(strFromU8(files['word/document.xml'])));
+    return zipSync(files);
+  };
+  const drawn = (d: DocText): TableData[] => Object.values(d.objects).flatMap((o) => (o.kind === 'drawing' ? o.contents.shapes.flatMap((s) => (s.table ? [s.table] : [])) : []));
+  const TOO_LARGE = 'Some drawings or tables saved in this file are too large to open as they were made, so they came in as Word shows them.';
+  const cross = { id: 2, kind: 'rect', x1: 0, y1: 60, x2: 20, y2: 80 };
+
+  it('Word: a drawn table saved here opens as made, its title with it', async () => {
+    const t = { ...emptyTable(2, 80, 10), title: [{ text: 'Yields' }], styleColor: '#123456' };
+    const got = await readDocx(await savedWith(t, () => {}));
+    expect(got.warnings).toEqual([]);
+    expect(drawn(got.doc)).toHaveLength(1);
+    expect(drawn(got.doc)[0]).toMatchObject({ title: [{ text: 'Yields' }], styleColor: '#123456' });
+  });
+
+  it('Word: a drawn table stored with more columns than its text shows opens as Word has it', async () => {
+    const got = await readDocx(await savedWith(emptyTable(2, 3, 10), (m) => { for (const e of Object.values(m.tables)) e.table.cols = new Array(20_000).fill(10); }));
+    expect(drawn(got.doc).map((t) => [t.rows.length, t.cols.length])).toEqual([[2, 3]]);
+    expect(got.warnings).toEqual([TOO_LARGE]);
+  });
+
+  it('Word: a table stored in a drawing is no larger than one read from a file', async () => {
+    const whole = await readDocx(await savedWith(emptyTable(2, 3, 10), () => {}, undefined, [cross]));
+    expect(drawn(whole.doc).map((t) => [t.rows.length, t.cols.length])).toEqual([[2, 3]]);
+    expect(whole.warnings).toEqual([]);
+    const made = (cols: number, rows: number) => (m: Parameters<Parameters<typeof savedWith>[1]>[0]) => { for (const e of Object.values(m.drawings)) for (const s of e.contents.shapes) if (s.table) { s.table.cols = new Array(cols).fill(10); if (rows) s.table.rows = Array.from({ length: rows }, () => []); } };
+    for (const [cols, rows] of [[20_000, 0], [1000, 1001]]) {
+      const got = await readDocx(await savedWith(emptyTable(2, 3, 10), made(cols, rows), undefined, [cross]));
+      expect(drawn(got.doc)).toEqual([]);
+      expect(got.warnings).toEqual([TOO_LARGE]);
+    }
+  });
+
+  it('Word: a stored drawing shown many times is copied only while there is room', async () => {
+    const long = 'x'.repeat(3_000_000);
+    const file = await savedWith(emptyTable(2, 3, 10), (m) => { for (const e of Object.values(m.drawings)) e.contents.shapes.push({ note: long } as never); }, (xml) => xml.replace(/<w:drawing>.*?<\/w:drawing>/s, (d) => d.repeat(30)), [cross]);
+    const got = await readDocx(file);
+    // (the first, and as many 3 MB copies as 50 MB holds)
+    expect(drawn(got.doc)).toHaveLength(17);
+    expect(got.warnings).toEqual([TOO_LARGE]);
+  });
+
+  it('Word: a table inside a row left out takes no room from the tables after it', async () => {
+    const inner = `<w:tbl>${grid(63)}${'<w:tr><w:tc><w:p/></w:tc></w:tr>'.repeat(15_800)}</w:tbl>`;
+    const outer = `<w:tbl>${grid(63)}${'<w:tr><w:trPr><w:gridBefore w:val="63"/></w:trPr></w:tr>'.repeat(15_900)}<w:tr><w:tc>${inner}<w:p/></w:tc></w:tr></w:tbl><w:p/>`;
+    const last = `<w:tbl>${grid(63)}<w:tr>${'<w:tc><w:p><w:r><w:t>a</w:t></w:r></w:p></w:tc>'.repeat(63)}</w:tr></w:tbl>`;
+    const got = await readDocx(docx(outer + last));
+    const ts = tables(got.doc);
+    expect([ts[ts.length - 1].rows.length, ts[ts.length - 1].cols.length]).toEqual([1, 63]);
+    expect(got.warnings).toEqual([LONG]);
+  });
+
+  it('OpenDocument: the places under a merged cell that the file writes out count as its own', () => {
+    const row = '<table:table-row><table:table-cell table:number-columns-spanned="12"><text:p>x</text:p></table:table-cell>' + '<table:covered-table-cell/>'.repeat(11) + '</table:table-row>';
+    const got = readOdt(odt(`<table:table><table:table-column table:number-columns-repeated="12"/>${row.repeat(1000)}</table:table>`.repeat(6) + odtRows(15_000)));
+    expect(tables(got.doc).map((t) => t.rows.length)).toEqual([1000, 1000, 1000, 1000, 1000, 1000, 15_000]);
+    expect(got.warnings).toEqual([]);
+  });
+
+  it('OpenDocument: a table after the room is used up keeps each cell of its first row to itself', () => {
+    const wide = '<table:table><table:table-column table:number-columns-repeated="63"/><table:table-row><table:table-cell table:number-columns-spanned="62"><text:p>Head</text:p></table:table-cell><table:covered-table-cell table:number-columns-repeated="61"/><table:table-cell><text:p>Value</text:p></table:table-cell></table:table-row></table:table>';
+    const got = readOdt(odt(odtRows(15_800) + odtRows(15_800) + wide));
+    const t = tables(got.doc)[2];
+    expect(t.rows).toHaveLength(1);
+    expect(t.rows[0].map((c) => [rt.plainText(c.runs), c.span])).toEqual([['Head', undefined], ['Value', undefined]]);
+  });
+
   it('OpenDocument: many tables are filled in with a million cells together at most', () => {
     expectTotal(readOdt(odt(odtRows(15_000).repeat(4))), 4);
   });

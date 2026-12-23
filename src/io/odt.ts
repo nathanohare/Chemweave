@@ -1579,12 +1579,12 @@ class OdtReader {
       const row: TableCell[] = [];
       // (its cells as the file has them, each once)
       const own: TableCell[] = [];
-      let rowWeight = 0, rowObjects = 0;
+      let rowWeight = 0, rowObjects = 0, covered = 0;
       for (const c of kids(r.el)) {
         // (cells past the last column left out: said so when they hold anything)
         if (row.length >= MAX_COLS) { if (c.textContent?.trim()) this.warnings.add(wideTableNote(MAX_COLS)); continue; }
         const times = Math.min(repeat(c, 'columns'), MAX_COLS - row.length);
-        if (c.localName === 'covered-table-cell') { for (let i = 0; i < times; i++) row.push({ runs: [{ text: '' }] }); rowWeight += times * 22; continue; }
+        if (c.localName === 'covered-table-cell') { for (let i = 0; i < times; i++) row.push({ runs: [{ text: '' }] }); rowWeight += times * 22; covered++; continue; }
         if (c.localName !== 'table-cell') continue;
         const inner = { runs: [] as TextRun[], paras: [] as ParaStyle[] };
         this.blocks(kids(c), { list: null }, inner);
@@ -1611,17 +1611,18 @@ class OdtReader {
       const byText = 1 + Math.max(0, Math.floor(this.tableRoom / weight));
       const byObjects = rowObjects ? 1 + Math.floor(this.objectRoom / rowObjects) : Infinity;
       const asked = repeat(r.el, 'rows'), allowed = Math.min(asked, byText, byObjects);
-      const times = fit.repeat(row.length, own.length, allowed);
+      const times = fit.repeat(row.length, own.length + covered, allowed);
       if (times === allowed && allowed < asked) this.warnings.add(byObjects < byText ? LONG_OBJECT_TABLE_NOTE : LONG_TEXT_TABLE_NOTE);
       if (!times) break;
       this.tableRoom -= (times - 1) * weight;
       this.objectRoom -= (times - 1) * rowObjects;
       for (let i = 0; i < times; i++) {
         if (r.head) head++;
-        rows.push(i ? row.map((c) => this.cloneCell(c)) : fit.tight ? own : row);
+        // (the places a merged cell covers are not kept in a tight row, so it covers none)
+        rows.push(i ? row.map((c) => this.cloneCell(c)) : fit.tight ? own.map(({ span: _, ...c }) => c) : row);
       }
     }
-    const n = fit.end(cols.length);
+    const n = fit.tight ? Math.max(1, rows[0].length) : fit.end(cols.length);
     cols.length = Math.min(cols.length, n);
     while (cols.length < n) cols.push(72);
     // (a merged cell reaches no further than the table, table:number-columns-spanned and table:number-rows-spanned, ODF 1.3 Part 3: a damaged file can give any)
