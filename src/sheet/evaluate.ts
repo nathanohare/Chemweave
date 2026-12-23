@@ -75,7 +75,7 @@ export interface EvalHost {
 
 /** Thrown where a formula reads a range over several sheets (Jan:Mar!B1), which isn't worked out here: the whole formula is an error then. */
 export class SeveralSheets extends Error {
-  constructor(name: string) { super(`Formulas over several sheets (${name}) can't be worked out here`); }
+  constructor(name: string) { super(`Formulas over several sheets (${name}) can't be calculated here`); }
 }
 
 /**
