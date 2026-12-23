@@ -5,7 +5,7 @@ import { chartData } from '../src/sheet/chart';
 import { chartBoxData, valuesIn } from '../src/render/chart-box-paint';
 import { BoxCache, ChartBox, boxBook, boxData, newChartBox } from '../src/sheet/chart-box';
 import { Workbook } from '../src/sheet/workbook';
-import { chartSvg } from '../src/render/chart-draw';
+import { chartSvg, percentData } from '../src/render/chart-draw';
 
 /** A column chart of `cells`, with the series `of` makes from the first. */
 function box(cells: string[][], of: (first: Series) => Series[]): ChartBox {
@@ -159,4 +159,23 @@ describe('the data of a chart with many series', () => {
     for (let i = 0; i < 21; i++) chartBoxData({ ...one, chart: { ...one.chart } });
     expect(chartBoxData(one)).toBe(first);
   }, 60_000);
+
+  it('reads the labels of different categories no further than the categories themselves', () => {
+    // sixty series, each over a tall column of categories of its own, with a year at the top of each and one far down the first
+    const rows = 100_000, n = 60, col = (c: number) => (c < 26 ? '' : String.fromCharCode(64 + Math.floor(c / 26))) + String.fromCharCode(65 + (c % 26));
+    const cells = Array.from({ length: rows }, (_, r): string[] => (r === 0 ? Array.from({ length: n }, (_x, k) => String(2000 + k)) : r === rows - 1 ? ['1'] : []));
+    const b = box(cells, (s) => Array.from({ length: n }, (_, k) => ({ ...s, ...plain, x: `=Sheet1!$${col(k)}$1:$${col(k)}$${rows}`, y: '=Sheet1!$A$1:$A$1' })));
+    b.chart.x = { ...b.chart.x, numFmt: '0.0' };
+    const data = boxData(b);
+    expect(data.map((d) => d.texts?.[0])).toEqual(Array.from({ length: n }, (_, k) => `${2000 + k}.0`));
+    expect(data.filter((d) => d.texts!.length !== d.cats.length)).toEqual([]);
+    expect(data.reduce((sum, d) => sum + d.texts!.length, 0)).toBeLessThan(5_000_000);
+    expect(data.some((d) => d.cut)).toBe(false);
+  }, 60_000);
+
+  it('has no shares of a 100% stacked chart to fit lines to when a series is left out', () => {
+    const part = { name: 'a', xs: [1], cats: ['A'], ys: [1], color: '#000000', index: 0 };
+    expect(percentData([part, { ...part, ys: [3] }]).map((d) => d.ys)).toEqual([[0.25], [0.75]]);
+    expect(percentData([part, { ...part, ys: [], cut: true }]).map((d) => d.ys)).toEqual([[], []]);
+  });
 });
