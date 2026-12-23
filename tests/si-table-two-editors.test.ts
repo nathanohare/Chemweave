@@ -42,14 +42,14 @@ describe('a table saved from its editor after its file was changed', () => {
       await o.other(how, (t) => { if (how === 'in Chemweave') { insertRow(t, 2); insertRow(t, 5); t.rows[2] = row('Furan', '55'); t.rows[5] = row('Thiophene', '60'); } else { t.rows.splice(2, 0, row('Furan', '55')); t.rows.push(row('Thiophene', '60')); } });
       mine.rows[3][1].text = '93';
       const said: Told[] = [];
-      await o.p.saveTableEdits(o.s, ID, mine, undefined, base, { changed: ({ replaced, twice }) => said.push({ replaced, twice }) });
-      const want = [START[0], START[1], ['Furan', '55'], START[2], ['Anisole', '93'], ['Thiophene', '60']];
+      await o.p.saveTableEdits(o.s, ID, mine, undefined, base, { changed: ({ replaced, isBoth }) => said.push({ replaced, isBoth }) });
+      const isOther = how !== 'in Chemweave', want = isOther ? [...START.slice(0, 3), ['Anisole', '93'], START[0], START[1], ['Furan', '55'], START[2], START[3], ['Thiophene', '60']] : [START[0], START[1], ['Furan', '55'], START[2], ['Anisole', '93'], ['Thiophene', '60']];
       expect(textsOf(o.raw())).toEqual(want);
       // (the editor's own table has them too, for its next save)
       expect(textsOf(mine)).toEqual(want);
-      expect(said).toEqual([{ replaced: [], twice: [] }]);
+      expect(said).toEqual([{ replaced: [], isBoth: isOther }]);
       const ids = o.raw().chemweave_ids;
-      expect([ids.rows.length, new Set(ids.rows).size, ids.cols.length]).toEqual([6, 6, 2]);
+      expect([ids.rows.length, new Set(ids.rows).size, ids.cols.length]).toEqual([want.length, want.length, 2]);
       expect((await o.p.readTable(o.s, ID))!.chemweave_ids).toEqual(ids);
     });
 
@@ -70,10 +70,10 @@ describe('a table saved from its editor after its file was changed', () => {
       await o.other(how, (t) => { t.rows[1][1].text = '85'; t.rows[2][1].text = '70'; });
       mine.rows[1][1].text = '88';
       const said: Told[] = [];
-      await o.p.saveTableEdits(o.s, ID, mine, undefined, base, { changed: ({ replaced, twice }) => said.push({ replaced, twice }) });
+      await o.p.saveTableEdits(o.s, ID, mine, undefined, base, { changed: ({ replaced, isBoth }) => said.push({ replaced, isBoth }) });
       const isOther = how !== 'in Chemweave';
-      expect(textsOf(o.raw())).toEqual([START[0], ...(isOther ? [['Toluene', '85']] : []), ['Toluene', '88'], ['Benzene', '70'], START[3]]);
-      expect(said).toEqual([isOther ? { replaced: [], twice: ['“Toluene”'] } : { replaced: ['“85”'], twice: [] }]);
+      expect(textsOf(o.raw())).toEqual(isOther ? [START[0], ['Toluene', '88'], START[2], START[3], START[0], ['Toluene', '85'], ['Benzene', '70'], START[3]] : [START[0], ['Toluene', '88'], ['Benzene', '70'], START[3]]);
+      expect(said).toEqual([isOther ? { replaced: [], isBoth: true } : { replaced: ['“85”'], isBoth: false }]);
     });
   }
 
@@ -82,7 +82,7 @@ describe('a table saved from its editor after its file was changed', () => {
     await o.other('by another program', (t) => { for (let i = 0; i < 1000; i++) t.rows.push(row(`Row ${i}`, String(i))); });
     mine.rows[1][1].text = '88';
     await o.p.saveTableEdits(o.s, ID, mine, undefined, base);
-    expect(o.raw().rows).toHaveLength(1004);
+    expect(o.raw().rows).toHaveLength(1008);
     expect(textsOf(o.raw())[1]).toEqual(['Toluene', '88']);
   });
 
@@ -120,18 +120,18 @@ describe('the editor itself', () => {
     const sel = () => (e as unknown as { sel: object }).sel;
     return { ...o, e, flashes, box, type, sel, typeIn: async (r: number, c: number, text: string) => { type(r, c, text); await e.commit(); await e.settled(); } };
   }
-  const addFuran = (t: Table): void => { t.rows.splice(1, 0, row('Furan', '55')); };
+  const addFuran = (t: Table): void => { insertRow(t, 1); t.rows[1] = row('Furan', '55'); };
 
   it('shows the rows that came from the file, and types on in the same cell', async () => {
     const { e, other, typeIn, sel, box, flashes, raw } = await shown();
-    await other('by another program', (t) => { addFuran(t); t.rows[2][1].text = '85'; });
+    await other('in Chemweave', (t) => { addFuran(t); t.rows[2][1].text = '85'; });
     await typeIn(1, 1, '88');
-    expect(e.el.querySelectorAll('tr')).toHaveLength(6);
+    expect(e.el.querySelectorAll('tr')).toHaveLength(5);
     expect(sel()).toMatchObject({ r: 2, c: 1 });
     expect(box(2, 1).textContent).toBe('88');
-    expect(flashes).toEqual(['This table was also changed in the project’s folder. Changed in both, so kept as you have it and as it is there: “Toluene”. Delete the one you don’t need.']);
-    await typeIn(4, 1, '79');
-    expect(textsOf(raw())).toEqual([START[0], ['Furan', '55'], ['Toluene', '88'], ['Toluene', '85'], ['Benzene', '79'], START[3]]);
+    expect(flashes).toEqual(['This table was also changed in the project’s folder. What you entered was kept in place of “85”.']);
+    await typeIn(3, 1, '79');
+    expect(textsOf(raw())).toEqual([START[0], ['Furan', '55'], ['Toluene', '88'], ['Benzene', '79'], START[3]]);
     expect(flashes).toHaveLength(1);
   });
 
@@ -140,13 +140,13 @@ describe('the editor itself', () => {
     await other('by another program', (t) => { t.rows[0][1].text = 'ee'; });
     await typeIn(1, 1, '88');
     expect(textsOf(raw())).toEqual([START[0], ['Toluene', '88'], ...START.slice(2), ['Substrate', 'ee'], ...START.slice(1)]);
-    expect(flashes).toEqual(['This table was also changed in the project’s folder. The two couldn’t be put together for certain, so the file’s table was added below yours. Delete the rows you don’t need.']);
+    expect(flashes).toEqual(['This table was also changed in the project’s folder. Another program saved it, so its rows can’t be matched to yours: the file’s table was added below yours. Delete the rows you don’t need.']);
   });
 
   it('does a command to the cells it was given for, wherever they are once what was typed is saved', async () => {
     for (const cmd of ['del-rows', 'row-below', 'align-right', 'shade']) {
       const { e, other, type, raw } = await shown();
-      await other('by another program', addFuran);
+      await other('in Chemweave', addFuran);
       type(2, 1, '75');
       await (cmd === 'shade' ? e.shade('#00ff00') : e.command(cmd));
       const names = textsOf(raw()).map((r) => r[0]), benzene = raw().rows.find((r: any[]) => r[0].text === 'Benzene');
@@ -160,7 +160,7 @@ describe('the editor itself', () => {
 
   it('deletes no other row when the one to delete was deleted there', async () => {
     const { e, other, box, type, raw } = await shown();
-    await other('by another program', (t) => { t.rows.splice(2, 1); });
+    await other('in Chemweave', (t) => { deleteRow(t, 2); });
     type(1, 1, '88');
     box(2, 0).dispatchEvent(new Event('focus'));
     await e.command('del-rows');
@@ -172,7 +172,7 @@ describe('the editor itself', () => {
     const { e, other, typeIn, box, raw } = await shown(START, { readClipboard: () => new Promise((ok) => { give = ok; }) });
     box(2, 1).dispatchEvent(new Event('focus'));
     const paste = e.command('paste-picture');
-    await other('by another program', addFuran);
+    await other('in Chemweave', addFuran);
     await typeIn(3, 1, '93');
     give({ kind: 'table', rows: [[{ runs: [{ text: '70' }] }]] });
     await paste;
@@ -181,7 +181,7 @@ describe('the editor itself', () => {
 
   it('keeps a label and footnotes that were typed there', async () => {
     const { e, other, typeIn, raw } = await shown();
-    await other('by another program', (t) => { t.label = 'S9'; t.footnotes = ['a) Theirs']; });
+    await other('in Chemweave', (t) => { t.label = 'S9'; t.footnotes = ['a) Theirs']; });
     await typeIn(1, 1, '88'); await e.commit(); await e.settled();
     expect([raw().label, raw().footnotes, raw().rows[1][1].text]).toEqual(['S9', ['a) Theirs'], '88']);
     expect((e.el.querySelector('.si-label-input') as HTMLInputElement).value).toBe('S9');
@@ -194,7 +194,7 @@ describe('the editor itself', () => {
 
   it('has rows added there once, when a save failed on the way', async () => {
     const { e, p, other, typeIn, raw, flashes } = await shown();
-    await other('by another program', (t) => { addFuran(t); t.footnotes = ['a) Theirs']; });
+    await other('in Chemweave', (t) => { addFuran(t); t.footnotes = ['a) Theirs']; });
     const write = p.folder.writeText.bind(p.folder);
     p.folder.writeText = async () => { throw new Error('disk full'); };
     await typeIn(1, 1, '88');
@@ -207,7 +207,7 @@ describe('the editor itself', () => {
 
   it('keeps the rows that came from the file when a command could not be saved', async () => {
     const { e, p, other, box, raw } = await shown();
-    await other('by another program', addFuran);
+    await other('in Chemweave', addFuran);
     const write = p.folder.writeText.bind(p.folder);
     p.folder.writeText = async () => { throw new Error('disk full'); };
     box(2, 0).dispatchEvent(new Event('focus'));
@@ -220,7 +220,7 @@ describe('the editor itself', () => {
 
   it('types on in the cell it was in, not the first one selected', async () => {
     const { e, other, box, type, sel } = await shown();
-    await other('by another program', addFuran);
+    await other('in Chemweave', addFuran);
     type(2, 1, '75'); caret(box(2, 1), 1);
     (e as unknown as { sel: object }).sel = { r: 0, c: 0, rows: 4, cols: 2 };
     await e.commit(); await e.settled();
@@ -231,7 +231,7 @@ describe('the editor itself', () => {
 
   it('types in no other row when the one it was in was deleted there', async () => {
     const { e, other, box, type } = await shown();
-    await other('by another program', (t) => { t.rows.splice(2, 1); });
+    await other('in Chemweave', (t) => { deleteRow(t, 2); });
     type(1, 1, '88');
     caret(box(2, 0), 3);
     await e.commit(); await e.settled();
@@ -241,7 +241,7 @@ describe('the editor itself', () => {
 
   it('keeps how the whole table looks as it was changed there, when one cell is shaded after', async () => {
     const { e, other, type, raw } = await shown();
-    await other('by another program', (t) => { t.chemweave_format = { pad: { top: 2, bottom: 2, left: 20, right: 6 } }; });
+    await other('in Chemweave', (t) => { t.chemweave_format = { pad: { top: 2, bottom: 2, left: 20, right: 6 } }; });
     type(1, 1, '88');
     const saving = e.commit();
     e.tableData();
