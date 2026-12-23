@@ -21,6 +21,7 @@ import { extensionOf, SHEET_OPEN_ONLY, SLIDES_OPEN_ONLY } from '../io/files';
 import { DOC_OPEN_ONLY } from '../io/doc-sniff';
 import { addQueryCounts, chemFormatOf, FOREIGN_EXTENSIONS, molfileToKeep, molNoteSentences, readScene, repeatsToWrite, sceneToDoc, type MolNoteSource, type QueryCounts } from '../io/chem-formats';
 import type { DocText } from '../document/document';
+import { shownFigure } from '../document/shown-figure';
 import { usedObjects } from '../document/document';
 import type { Workbook } from '../sheet/workbook';
 import { colOf, rowOf } from '../sheet/refs';
@@ -271,7 +272,7 @@ export function foundInDocument(t: DocText): Found[] {
     const o = t.objects[id];
     if (o?.kind !== 'drawing') continue;
     n++;
-    out.push(...foundInContents(o.contents, { kind: 'figure', object: id, n }, t.drawingStyle ?? ACS_1996));
+    if (o.contents.atoms.length) out.push(...foundIn(shownFigure(o, t.drawingStyle ?? ACS_1996), { kind: 'figure', object: id, n }));
   }
   return out;
 }

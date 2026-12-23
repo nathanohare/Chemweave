@@ -142,6 +142,7 @@ import { coverPic } from './cover-thumbs';
 import { COVER_ACCENTS } from './doc-insert-ui';
 import { GO_TO_KINDS, goToOffset, similarRanges, type GoToKind } from '../document/goto';
 import { DocIndexUI } from './doc-index-ui';
+import { shownFigure } from '../document/shown-figure';
 import { lookOfTable } from '../document/table-styles';
 import type { TableLook } from '../model';
 import { BREAK_NAMES, changeSection, differentFirstPage, firstPageOf, hasOddEven, newBreak, pageNumText, sectionAt, sectionsOf, setOddEven, type Section, type SectionPatch } from '../document/sections';
@@ -2857,7 +2858,9 @@ export class DocumentMode {
         const clip: OwnCopy = { runs: sel.runs.map((r) => { if (!r.cmt) return r; const { cmt: _, ...rest } = r; return rest; }), paras: sel.paras, objects, references: [], from: this.docKey(f) };
         this.clipFigure = null;
         const host = this.host;
-        const told = host.copyDrawingTold ? host.copyDrawingTold(o.contents, f.t.drawingStyle) : host.copyDrawing(o.contents, f.t.drawingStyle).then((message) => ({ message, onClipboard: true }));
+        // (a flipped one as it is shown: another program, or the Canvas, gets no flip with it)
+        const shown = !!o.flipH === !!o.flipV ? o.contents : shownFigure(o, f.t.drawingStyle).contents();
+        const told = host.copyDrawingTold ? host.copyDrawingTold(shown, f.t.drawingStyle) : host.copyDrawing(shown, f.t.drawingStyle).then((message) => ({ message, onClipboard: true }));
         void told.then(({ message, onClipboard }) => {
           const stamp = host.lastCopyStamp?.() ?? 0;
           if (stamp) this.clipFigure = { stamp, clip };

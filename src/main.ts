@@ -477,6 +477,7 @@ import { measuredReports } from './library/saved-reports';
 import { compoundBySmiles, newId, noteMentions, unreadNote, type LibCompound, type LibSpectrum } from './library/library';
 import { fetchPubmed, parseZoteroLink } from './library/online';
 import { libraryForms, libraryPart, numberedLeft, saltMolfile, slideDrawings, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, SEARCHED_EXTENSIONS, type Found, type LibraryForms, type Spot, type FileReaders } from './library/structures';
+import { shownFigure } from './document/shown-figure';
 import { FileScans } from './library/file-scan';
 import { onAnotherComputer } from './io/network-place';
 import { engineSmiles, parseIndex, indexText } from './library/file-index';
@@ -9479,7 +9480,7 @@ function pickedDrawing(): Doc | null {
   if (docActive()) {
     const id = docMode.pickedObject();
     const o = id !== null ? docMode.file?.t.objects[id] : undefined;
-    return o?.kind === 'drawing' ? structureDoc(o.contents, docStyle()) : null;
+    return o?.kind === 'drawing' ? shownFigure(o, docStyle()) : null;
   }
   if (sheetActive()) {
     const c = sheetMode.activeStructure();
@@ -9515,7 +9516,7 @@ async function numberedForLibrary(): Promise<StructureIn[] | string> {
   const out: StructureIn[] = [];
   const docs: Doc[] = [];
   if (t.deck) t.deck.slides.forEach((_, i) => docs.push(t.deck!.docOf(i)));
-  else if (t.document) for (const id of usedObjects(t.document.t)) { const o = t.document.t.objects[id]; if (o?.kind === 'drawing') docs.push(structureDoc(o.contents, t.document.t.drawingStyle)); }
+  else if (t.document) for (const id of usedObjects(t.document.t)) { const o = t.document.t.objects[id]; if (o?.kind === 'drawing') docs.push(shownFigure(o, t.document.t.drawingStyle)); }
   else if (t.book) return 'Add Numbered works on drawings, slides and documents: in a spreadsheet, select a cell and use Add Selected.';
   else docs.push(ws.docOf(t));
   // (every drawing is read before the first wait: the slide showing is the app's own drawing, which
@@ -14489,12 +14490,12 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
   return p?.kind === 'nothing' && p.html ? { html: p.html } : {};
 }
 
-/** The structure picked in the document, as a drawing (for Copy as SMILES, Molfile and CDXML). */
+/** The structure picked in the document, as a drawing (for Copy as SMILES, Molfile, CDXML and SVG: a flipped one as it is shown). */
 function pickedFigureDoc(): Doc | null {
   const f = ws.active.document;
   const id = docMode?.pickedObject();
   const o = f && id !== null ? f.t.objects[id] : null;
-  return o?.kind === 'drawing' ? structureDoc(o.contents, f!.t.drawingStyle) : null;
+  return o?.kind === 'drawing' ? shownFigure(o, f!.t.drawingStyle) : null;
 }
 
 /**
