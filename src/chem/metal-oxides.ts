@@ -3,7 +3,7 @@
 // one before it, puts every oxygen on the last metal with a bond to spare, which the valence rule fills
 // with hydrogens the formula doesn't have.
 
-import { GROUP_LIKE, elementNumber, hasImplicitH, isMetal, tablePosition } from './elements';
+import { GROUP_LIKE, SYMBOLS, elementNumber, hasImplicitH, isMetal, tablePosition } from './elements';
 import type { MiniAtom, MiniBond, MiniGraph } from './labels';
 
 /** The most metals whose oxides are drawn: M2O7, M3O4 and M3O8. */
@@ -14,22 +14,33 @@ const PEROXIDES: ReadonlySet<string> = new Set(['Mg', 'Ca', 'Sr', 'Ba', 'Zn', 'C
 const PYRITES: ReadonlySet<string> = new Set(['Mn', 'Fe', 'Co', 'Ni', 'Cu', 'Ru', 'Os']);
 /** The metalloids whose oxides and sulfides are read as the metals' are, B2O3, GeSe2 and As2S3. */
 const METALLOIDS: ReadonlySet<number> = new Set([5, 32, 33, 51]);
-/** Groups 8 to 12, by the highest state of their simple oxides: RuO4 and OsO4, IrO2, PtO2, Au2O3, HgO. */
-const LATE = [8, 4, 4, 3, 2];
+/**
+ * The highest oxidation state each metal is known in, for a charge a label's oxygens can
+ * have (N. N. Greenwood and A. Earnshaw, Chemistry of the Elements, 2nd ed., 1997, the table of oxidation
+ * states in each group's chapter). A metal of groups 1 and 2 has only its
+ * oxide's; left out.
+ */
+export const HIGHEST_STATE: Record<string, number> = {
+  Al: 3, Ga: 3, In: 3, Tl: 3, Sn: 4, Pb: 4, Bi: 5,
+  Sc: 3, Ti: 4, V: 5, Cr: 6, Mn: 7, Fe: 6, Co: 5, Ni: 4, Cu: 4, Zn: 2,
+  Y: 3, Zr: 4, Nb: 5, Mo: 6, Tc: 7, Ru: 8, Rh: 6, Pd: 4, Ag: 3, Cd: 2,
+  La: 3, Hf: 4, Ta: 5, W: 6, Re: 7, Os: 8, Ir: 9, Pt: 6, Au: 5, Hg: 2, Ce: 4, Th: 4, U: 6,
+};
 
 /**
- * The highest oxidation state an element's neutral oxide is read with: the group number for groups 2 to 7
- * (CrO3, Mn2O7), that less 10 in the p-block (Bi2O5), 4 for a lanthanide or thorium (CeO2) and 6 for the later
- * actinides (UO3). Iron's is 3, as a neutral FeO4 is a ferrate without its charge, not an oxide. (N. N. Greenwood
- * and A. Earnshaw, Chemistry of the Elements, 2nd ed., 1997, each group's section on its oxides.)
+ * The highest oxidation state an element's neutral oxide is read with: HIGHEST_STATE's, but iron's is 3, as a neutral
+ * FeO4 is a ferrate without its charge, not an oxide; for the rest the group number (MgO), that less 10 in the
+ * p-block (As2O5), 4 for a lanthanide (PrO2) and 6 for the later actinides (N. N. Greenwood and A. Earnshaw,
+ * Chemistry of the Elements, 2nd ed., 1997, each group's section on its oxides).
  */
 function highestState(z: number): number {
   const p = tablePosition(z);
   if (!p) return 0;
   if (z === 26) return 3;
-  if (p.row > 7) return z <= 71 || z === 90 ? 4 : 6;
-  if (p.col < 8) return p.col;
-  return p.col < 13 ? LATE[p.col - 8] : p.col - 10;
+  const known = HIGHEST_STATE[SYMBOLS[z]];
+  if (known) return known;
+  if (p.row > 7) return z <= 71 ? 4 : 6;
+  return p.col < 13 ? p.col : p.col - 10;
 }
 
 /**
@@ -109,6 +120,14 @@ export function metalOxide(label: string): MiniGraph | null | undefined {
     for (let i = 0; i < oxo; i++) join(other, [order[i % metals]], 2);
   }
   for (let i = 0; i < halogens; i++) join(halogen!, [0], 1);
+  // (silver(I,III) oxide, Ag2O2, has one of each, not two silver(II): Greenwood and Earnshaw, 2nd ed., ch. 28)
+  if (z === 47 && metals === 2 && oxygens === 2 && other === 8) {
+    bonds.length = 0;
+    bonds.push({ a: 0, b: 2, order: 1 }, { a: 1, b: 2, order: 1 }, { a: 1, b: 3, order: 2 });
+    return { atoms, bonds };
+  }
+  // (NiO3 and CoO3: no oxide, and no oxo ion has that formula either; left unread, not given a hydrogen)
+  if (metals === 1 && other === 8 && !halogen && oxygens === 3 && group >= 9 && group < 13 && state[0] > highestState(z)) return null;
   // (MnO3 is manganate with its charge missing)
   if (!state.every((s) => s <= highestState(z)) || (z === 25 && metals === 1 && other === 8 && !halogen)) return undefined;
   // (a p-block element's states go by twos: tin is 2 or 4, bismuth 3 or 5; one drawn between would take a hydrogen)

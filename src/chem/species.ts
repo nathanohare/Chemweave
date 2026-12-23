@@ -17,9 +17,9 @@ import { elementNumber, hasImplicitH, implicitHydrogens, isMetal, maxValence, me
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
-import { atomLabelGraph, chargedDiatomic, digitsCountAtoms, isGenericLabel, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, type MiniGraph } from './labels';
+import { atomLabelGraph, chargedDiatomic, digitsCountAtoms, isGenericLabel, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, withoutRingPlace, type MiniGraph } from './labels';
 import { labelCharge } from '../label-charge';
-import { metalOxide } from './metal-oxides';
+import { HIGHEST_STATE, metalOxide } from './metal-oxides';
 import { SPECIES_BY_NAME, type SpeciesEntry, type SpeciesKind } from './species-list';
 import { arrowTexts } from './arrow-text';
 import { reagentPieces } from './stoichiometry';
@@ -197,6 +197,25 @@ function readSalt(body: string): Species | null {
   return null;
 }
 
+/**
+ * A sulfate, sulfite, carbonate or phosphate of a metal that has more than one cation (NiCO3, FePO4, Fe2(SO4)3,
+ * Al2(CO3)3), as its ions: the metal's charge is the one that balances the anions, 1 to 4 and no more than the
+ * metal has. Without brackets it is the oxyanion, never carbonyls, Ni(CO)3 (IUPAC Red Book 2005, IR-4.2.3 and
+ * IR-9.2.3.2, puts those in parentheses). Null for any other formula, and for one sulfate on one metal (PdSO4),
+ * which is read with the sulfate on the metal.
+ */
+function readOxyanionSalt(body: string): Species | null {
+  const m = /^([A-Z][a-z]?)([23]?)(?:(CO3|SO[34]|PO4)|\((CO3|SO[34]|PO4)\)([2-4]))$/.exec(body);
+  const top = m && Object.prototype.hasOwnProperty.call(HIGHEST_STATE, m[1]) ? HIGHEST_STATE[m[1]] : 0;
+  if (!m || !top || (m[3] === 'SO4' && !m[2])) return null;
+  const metals = Number(m[2] || 1), anions = Number(m[5] || 1), anion = lookUp(m[3] ?? m[4], -1);
+  const ga = anion?.kind === 'anion' ? entryGraph(anion) : null;
+  const charge = ga ? (-netCharge(ga) * anions) / metals : 0;
+  if (!ga || !Number.isInteger(charge) || charge < 1 || charge > Math.min(top, 4)) return null;
+  const metal: MiniGraph = { atoms: [{ z: elementNumber(m[1])!, charge, aromatic: false, dummy: false, hCount: 0 }], bonds: [] };
+  return { body, written: 0, charge: 0, graph: joined([...Array<MiniGraph>(metals).fill(metal), ...Array<MiniGraph>(anions).fill(ga)]), kind: 'formula' };
+}
+
 const ELEMENT_NAMES: Record<string, string> = {
   He: 'helium', Ne: 'neon', Ar: 'argon', Kr: 'krypton', Xe: 'xenon', H: 'hydrogen', B: 'boron', C: 'carbon', N: 'nitrogen', O: 'oxygen', F: 'fluorine', Si: 'silicon', P: 'phosphorus', S: 'sulfur', Cl: 'chlorine', Br: 'bromine', I: 'iodine',
   Li: 'lithium', Na: 'sodium', K: 'potassium', Rb: 'rubidium', Cs: 'cesium', Ag: 'silver', Tl: 'thallium', Be: 'beryllium', Mg: 'magnesium', Ca: 'calcium', Sr: 'strontium', Ba: 'barium', Zn: 'zinc' };
@@ -257,10 +276,12 @@ function writtenH(body: string, freeL = false): number | null {
 function readFormula(body: string, written: number): Species | null {
   const original = body;
   if (!NICKNAMES[body]) body = metalFormula(body);
-  if (NOT_FORMULAS.test(body) || !/^[A-Z(\[]/.test(body)) return null;
+  // (4-MeC6H4SO3H, its parts counted without the ring position written in it)
+  const plain = withoutRingPlace(body);
+  if (NOT_FORMULAS.test(body) || !/^[A-Z(\[]/.test(plain)) return null;
   // (a count of 0, or one written starting with 0, is no count: Na0Cl0 is not sodium chloride)
   if (/[A-Za-z)\]]0/.test(body)) return null;
-  const toks = tokenize(body);
+  const toks = tokenize(plain);
   const parts = toks.filter((t) => t.kind !== 'other');
   if (!parts.length || toks.some((t) => t.kind === 'generic' || (t.kind === 'other' && !/^[()]$/.test(t.text)))) return null;
   // D and T read as isotopes would make words of formulas (PhD, TS): only the listed solvents have them
@@ -309,7 +330,7 @@ function readFormula(body: string, written: number): Species | null {
     dative = givenPairs(g, body);
     if (dative) { drawn = drawnComplex(g, body); g = dative; }
   }
-  const h = writtenH(body, !!dative);
+  const h = writtenH(plain, !!dative);
   if (h === null || h !== hydrogens(groupFormula(g, 0))) return null;
   return { body: original, written, charge: netCharge(g), graph: g, kind: 'formula', ...(drawn ? { drawn } : {}) };
 }
@@ -435,8 +456,9 @@ const RADICAL_NAMES: Record<string, string> = {
  */
 function readFragment(body: string): Species | null {
   // (tBu and t-Bu start with their lower-case prefix)
-  if (NOT_FORMULAS.test(body) || !(/^[A-Z(\[]/.test(body) || Object.prototype.hasOwnProperty.call(RADICAL_NAMES, body))) return null;
-  const toks = tokenize(body);
+  const plain = withoutRingPlace(body);
+  if (NOT_FORMULAS.test(body) || !(/^[A-Z(\[]/.test(plain) || Object.prototype.hasOwnProperty.call(RADICAL_NAMES, body))) return null;
+  const toks = tokenize(plain);
   if (!toks.some((t) => t.kind !== 'other') || toks.some((t) => t.kind === 'generic' || (t.kind === 'other' && !/^[()]$/.test(t.text)))) return null;
   const g0 = labelGraph(body, 1);
   if (!g0 || !g0.atoms.length || g0.atoms.some((a) => a.dummy) || labelOverValent(body, 1).length) return null;
@@ -447,7 +469,7 @@ function readFragment(body: string): Species | null {
     const used = kekulize(g).reduce((s, b) => s + (b.a === 0 || b.b === 0 ? b.order : 0), 0);
     a.hCount = implicitHydrogens(a.z, used + 1, a.charge);
   }
-  const h = writtenH(body);
+  const h = writtenH(plain);
   if (h === null || h !== hydrogens(groupFormula(g, 0))) return null;
   return { body, written: 0, charge: netCharge(g), graph: g, name: (Object.prototype.hasOwnProperty.call(RADICAL_NAMES, body) ? RADICAL_NAMES[body] : undefined) ?? `${body} radical`, kind: 'radical' };
 }
@@ -503,7 +525,7 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
       const z = elementNumber(m[1])!;
       return { body, written: 0, charge: 0, graph: joined([{ atoms: [{ z, charge: 1, aromatic: false, dummy: false, hCount: 0 }], bonds: [] }, ion]), name: `${elementName(m[1])} ${m[2] === 'O2' ? 'superoxide' : 'ozonide'}`, kind: 'reagent' };
     }
-    const salt = readSalt(body);
+    const salt = readSalt(body) ?? readOxyanionSalt(body);
     if (salt) return salt;
     // (Mn2O7, Fe3O4, CrO2Cl2; not an abbreviation someone defined under that name)
     const oxide = NICKNAMES[body] ? undefined : metalOxide(body);

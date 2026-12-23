@@ -559,6 +559,14 @@ function labelOxo(z: number, ligands: string[], charge = 0): boolean {
   return bare.length * lowestValence(e)! + besides + charge <= highest;
 }
 
+/**
+ * Whether a label is a group 4 or 5 metal's trisulfide, triselenide or tritelluride (TiS3, ZrS3, NbSe3): M(IV) with
+ * one S²⁻ (X₂) and one S₂²⁻ (an X from each S), as metalOxide draws it (S. Furuseth et al., Acta Chem. Scand. 1975, A29, 623).
+ */
+function disulfideBeside(z: number, ligands: string[]): boolean {
+  return (groupNumber(z) === 4 || groupNumber(z) === 5) && ligands.length === 3 && ligands.every((l) => l === ligands[0]) && ['S', 'Se', 'Te'].includes(ligands[0]);
+}
+
 /** A ligand written in a metal label that is an alkyl or aryl (Me, Ph, CH3): one X joined by a carbon. */
 function carbonX(label: string): boolean {
   if (elementNumber(label) !== undefined || LABEL_CLASS[label] || ligandByAbbr(label)) return false;
@@ -775,9 +783,10 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       const oxo = parts ? labelOxo(z, parts.ligands, chargeAt(m)) : false;
       const beside = (parts?.ligands ?? []).map((l) => (l === 'O2' || elementNumber(l) === 8 ? 2 : labelClass(l, 1, 0).x)).reduce((t, x) => t + x, 0);
       const peroxo = oxo && !!parts?.ligands.includes('O') && beside + chargeAt(m) <= (groupNumber(z) ?? 0) && (groupNumber(z) ?? 0) <= 7;
+      const trisulfide = !!parts && disulfideBeside(z, parts.ligands);
       for (const [k, lig] of (parts?.ligands ?? []).entries()) {
         const lz = elementNumber(lig);
-        const c = oxo && lz !== undefined && BARE_ION[lz] ? { l: 0, x: lowestValence(lz)!, hapto: undefined }
+        const c = (oxo || (trisulfide && !k)) && lz !== undefined && BARE_ION[lz] ? { l: 0, x: lowestValence(lz)!, hapto: undefined }
           // (an O2 beside an oxide is a peroxide, X₂: CrO(O2)2 is Cr(VI) (Greenwood & Earnshaw, 2nd ed., 1997, ch. 23))
           : peroxo && lig === 'O2' ? { l: 0, x: 2, hapto: undefined } : labelClass(lig, parts!.orders[k], 0);
         add(m, { name: lig, l: c.l, x: c.x, z: 0, hapto: c.hapto });
