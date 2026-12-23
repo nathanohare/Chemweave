@@ -24,7 +24,7 @@ export const HIGHEST_STATE: Record<string, number> = {
   Al: 3, Ga: 3, In: 3, Tl: 3, Sn: 4, Pb: 4, Bi: 5,
   Sc: 3, Ti: 4, V: 5, Cr: 6, Mn: 7, Fe: 6, Co: 5, Ni: 4, Cu: 4, Zn: 2,
   Y: 3, Zr: 4, Nb: 5, Mo: 6, Tc: 7, Ru: 8, Rh: 6, Pd: 4, Ag: 3, Cd: 2,
-  La: 3, Hf: 4, Ta: 5, W: 6, Re: 7, Os: 8, Ir: 9, Pt: 6, Au: 5, Hg: 2, Ce: 4, Th: 4, U: 6,
+  La: 3, Hf: 4, Ta: 5, W: 6, Re: 7, Os: 8, Ir: 9, Pt: 6, Au: 5, Hg: 2, Ce: 4, Th: 4, Pa: 5, U: 6, Pu: 7,
 };
 /** Metals whose symbol is read as a group in other formulas: acetyl, propyl and naphthyl (NICKNAMES). */
 const GROUPS_TOO: ReadonlySet<string> = new Set(['Ac', 'Pr', 'Np']);

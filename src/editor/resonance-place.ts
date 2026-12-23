@@ -1,7 +1,7 @@
 // Putting resonance structures on the canvas: the set Draw makes, and the copy practice mode gives
 // a student to change. Each is one undo step.
 
-import type { Doc } from '../model';
+import type { Arrow, Doc, Shape } from '../model';
 import type { Rect } from '../geom';
 import type { Measure, Selection } from './arrange';
 
@@ -78,14 +78,39 @@ export function placePracticeCopy(doc: Doc, r: Resonance, measure: MeasureOf): P
   return out;
 }
 
-/** Draw a hint's curved arrows on the starting structure. */
-export function drawHint(doc: Doc, flows: readonly Flow[], measure: MeasureOf): number[] {
-  let made: number[] = [];
+/** An arrow's look, its curve and length and what it is stuck to: the same once it has moved or turned with its structure. */
+function arrowAsMade(a: Arrow | undefined): string {
+  if (!a) return '';
+  // (a curve's points are measured from its tail to its head)
+  const { tail, head, pin, bez, ...rest } = a, round = (n: number) => Math.round(100 * n);
+  return JSON.stringify([rest, bez?.map((p) => [round(p.x), round(p.y)]), Math.round(Math.hypot(head.x - tail.x, head.y - tail.y)), pin?.tail?.ref, pin?.head?.ref]);
+}
+
+/** A lone pair's look and the atom it is on: the same wherever its structure has gone. */
+function pairAsMade(x: Shape | undefined): string {
+  if (!x) return '';
+  const { x1, y1, x2, y2, pin, ...rest } = x;
+  return JSON.stringify([rest, pin?.ref]);
+}
+
+/** What a hint drew: its curved arrows, and the lone pairs they start at where none was drawn. */
+export interface Hint { arrows: Arrow[]; pairs: Shape[] }
+
+/** Draw a hint's curved arrows on the starting structure, in place of the hints before's (`old`), but for any changed by hand since. */
+export function drawHint(doc: Doc, flows: readonly Flow[], measure: MeasureOf, old: readonly Hint[] = []): Hint {
+  let made: number[] = [], pairs: number[] = [];
   doc.edit('Show Hint', () => {
+    for (const h of old) {
+      for (const a of h.arrows) if (arrowAsMade(doc.arrows.get(a.id)) === arrowAsMade(a)) doc.removeArrow(a.id);
+      // (an arrow kept keeps the pair it starts at)
+      if (!h.arrows.some((a) => doc.arrows.has(a.id))) for (const x of h.pairs) if (pairAsMade(doc.shapes.get(x.id)) === pairAsMade(x)) doc.removeShape(x.id);
+    }
+    const before = new Set(doc.shapes.keys());
     made = addFlows(doc, flows, measure);
+    pairs = [...doc.shapes.keys()].filter((id) => !before.has(id));
     // (a charge an arrow now runs over moves to a clear corner)
     const on = new Set(flows.flatMap((f) => [f.from, f.to]).flatMap((e) => e.kind === 'atom' ? [e.id] : e.kind === 'bond' ? [doc.bonds.get(e.id)!.a1, doc.bonds.get(e.id)!.a2] : []));
     chargesByAtoms(doc, measure(doc), on);
   });
-  return made;
+  return { arrows: made.map((id) => structuredClone(doc.arrows.get(id)!)), pairs: pairs.map((id) => structuredClone(doc.shapes.get(id)!)) };
 }
