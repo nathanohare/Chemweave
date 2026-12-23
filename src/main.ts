@@ -92,10 +92,10 @@ import { analysisPrefs, setAnalysisPrefs, onAnalysisPrefs, parseAnalysisPrefs, c
 import { newCalc } from './chem/bench';
 import { dragRow } from './ui/row-drag';
 import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type AnalysisSettingsHost } from './ui/analysis-settings';
-import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
+import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, withNotes, countedRow, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, placeUnderText, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
-import { repeatGroups, expandNumbered, speciesDrawnOut, hasNumbered, movedCuts, labelBrackets, pairsOf, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, REPEAT_LEFT_SMILES, type RepeatGroup } from './chem/polymer';
+import { repeatGroups, expandNumbered, speciesDrawnOut, hasNumbered, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtom, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, REPEAT_LEFT_SMILES, type RepeatGroup } from './chem/polymer';
 import { rGroupsOf, rowMolfiles, rowNumbers, rGroupCells, rowsForLabels, rowMasses, type RowMass } from './chem/rgroup';
 import { genericSites, genericNamesOf, combinations, buildVariant, variantMolfile, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
 import { rGroupGrid, type RGroupRow } from './ui/rgroup-grid';
@@ -344,7 +344,7 @@ import { installTouchUi, keypadShowing, setTouchMode, showKeypad, touchMode, tou
 import { FeedbackDialog } from './ui/feedback-dialog';
 import { addRecent, removeRecent, recentLabel } from './recent';
 import { canKeepHandles, forgetHandles, handleFor, isHandleEntry, keepHandle } from './recent-handles';
-import { groupWarnings } from './ui/warning-groups';
+import { groupWarnings, type WarningItem } from './ui/warning-groups';
 import { NameReader, captionName, attachmentAtoms, cxNotes } from './chem/names';
 import { Model3dBuilder } from './chem/model3d';
 import { StructureNamer, confirmedName, nameRuns, namedWithStereoGroups, type NameTools } from './chem/namer';
@@ -903,7 +903,7 @@ const TOOL_GROUPS: ToolbarItem[][] = [
     WEDGES,
     DASHES,
     HAPTO_TOOLS,
-    { name: 'chain', title: 'Chain: drag to draw a zig-zag chain, or click to type how many atoms (Alt+click: the same number again)' },
+    { name: 'chain', title: 'Chain: drag to draw a zig-zag chain, or click to type how many atoms (Alt+click: the same number again; Alt+drag: 15° steps)' },
   ],
   // the everyday tools next, where they show without scrolling
   [
@@ -17559,7 +17559,7 @@ async function drawingPreferences(): Promise<void> {
       { value: '15', label: '15° (standard: 30°, 45°, 60°, 90°)' },
       { value: '30', label: '30° (coarse: 30°, 60°, 90°, 120°)' },
       { value: '10', label: '10° (fine increments)' },
-    ], help: 'Angle increment used when Fixed bond angles is on (or while holding Shift when Fixed bond angles is off).' },
+    ], help: 'Angle increment used when Fixed bond angles is on (or while holding Shift when Fixed bond angles is off), and by the Chain tool (hold Alt for 15°).' },
     { name: 'matchStructure', label: 'New bonds match the structure they\'re added to', type: 'checkbox', value: String(matchStructure.on),
       help: 'Bonds, rings and chains added to an existing structure inherit its bond length, line widths and colors rather than the document defaults.' },
     { name: 'straightenLinear', label: 'Straighten alkynes and allenes when a bond becomes triple', type: 'checkbox', value: String(straightenLinear.on),
@@ -19627,11 +19627,14 @@ async function runAnalysis(force: boolean): Promise<void> {
     const pic = usable ? fragmentPicture(frags[firstAt], exports[firstAt]?.molblock) : undefined;
     labCalcPane.setStructure(usable ? { mw: first.mw, label: first.formula, ...(pic ? { picture: pic } : {}), ...(first.smiles ? { key: first.smiles } : {}) } : null);
   }
+  const lone = unpairedRepeats(doc).filter((s) => !s.ignoreWarnings).map((s) => ({ atom: unpairedRepeatAtom(doc, s) ?? -1, text: unpairedRepeatText(s) }));
   panel.innerHTML = results.map((r, i) => {
     const p = polymers[i], ex = exports[i], ids = frags[i];
-    if (p) return polymerHtml(p, ex.names);
+    // (a repeat label with no partner is left out of what is shown, so the panel says so)
+    const notes = lone.filter((x) => ids.has(x.atom)).map((x) => x.text);
+    if (p) return withNotes(polymerHtml(p, ex.names), notes);
     const lookup = !r.error && !!r.smiles && !r.partial;
-    return analysisHtml(r, i, adductSel.value, {
+    return withNotes(analysisHtml(r, i, adductSel.value, {
       textBox: !ids.size,
       prefs, bench: benchOf(r), customize: analysisCustomize, ions: COMMON_ADDUCTS,
       stereo: r.error ? '' : stereoSummary(ids), unknown: ex.unknownLabels, rGroups: ex.names,
@@ -19639,7 +19642,7 @@ async function runAnalysis(force: boolean): Promise<void> {
       name: lookup ? nameHtml(nameStates.get(r.smiles) ?? { kind: 'idle' }) : '',
       pubchem: lookup ? pubchemHtml(pubchemStates.get(r.smiles) ?? { kind: 'idle' }, i) : '',
       cas: lookup ? casHtml(casStateOf(r.smiles), i) : undefined,
-    });
+    }), notes);
   }).join('') + (more ? `<p class="muted small">and ${more} more selected (the first ${ANALYZED_AT_ONCE} are analyzed)</p>` : '');
   if (analysisCustomize) { panel.insertAdjacentHTML('afterbegin', CUSTOMIZE_BAR); upgradeInfoIcons(panel); }
   infoFromAttrs(panel);
@@ -19763,7 +19766,8 @@ async function rGroupTable(): Promise<void> {
   if (cols.formula) {
     // (null for a row that gets no formula: a group left empty, or one that could be anything, #366)
     const mols = rowMolfiles(doc, ids, labels, rows);
-    masses = await rowMasses(mols, mols.map((m) => !!m), (sent) => chem.analyze(sent.flatMap((m) => (m ? [{ molblock: m.molblock, map: m.map }] : []))));
+    masses = await rowMasses(mols, mols.map((m) => !!m), (sent) => chem.analyze(sent.flatMap((m) => (m ? [{ molblock: m.molblock, map: m.map }] : []))),
+      (m, r) => (m?.left.length ? countedRow(doc, m, r, (mb, cuts, joins) => chem.fragments(mb, cuts, joins)) : undefined));
     if (here.left()) return;
   }
   if (gone()) { flash('The R-group table was not made: the structure was changed while it was being calculated. Try again.', 6000); return; }
@@ -19776,6 +19780,8 @@ async function rGroupTable(): Promise<void> {
     ? (bad === 1
       ? 'Table created. 1 compound’s formula couldn’t be determined (an empty or unrecognized group, or a repeat group that can’t be counted) and shows ?. Double-click the cell to enter it.'
       : `Table created. ${bad} compounds’ formulas couldn’t be determined (empty or unrecognized groups, or repeat groups that can’t be counted) and show ?. Double-click a cell to enter one.`)
+    : cols.mw && masses.some((m) => m?.units)
+      ? 'Table created. A polymer’s formula is given per repeat unit; its mass depends on the chain length, so it shows ?. Double-click a cell to change it.'
     : 'Made the table. Double-click any cell to change it; the Style panel has its rows, columns and lines.';
   flash(note, 8000);
   await keepPasteInside(false, false, note);
@@ -20005,9 +20011,9 @@ warnBox.addEventListener('change', () => {
 const warnTip = $<HTMLDivElement>('#warn-tip');
 let warnKey = '';
 
-/** Every problem in the drawing, as the Warnings panel lists them and Check Structure steps through them: atoms and bonds, then text boxes. */
-function drawingProblems(): { kind: 'atom' | 'bond' | 'caption'; id: number; text: string[] }[] {
-  const list: { kind: 'atom' | 'bond' | 'caption'; id: number; text: string[] }[] = checks.list();
+/** Every problem in the drawing, as the Warnings panel lists them and Check Structure steps through them: atoms, bonds and repeat brackets, then text boxes. */
+function drawingProblems(): WarningItem[] {
+  const list: WarningItem[] = checks.list();
   for (const [id, text] of labelWarnings) if (doc.captions.has(id)) list.push({ kind: 'caption', id, text: [text] });
   // text boxes read as chemistry: an ion without its charge or that leaves its salt with one, text set to Chemical that can't be read
   for (const c of doc.captions.values()) {
@@ -20033,7 +20039,7 @@ const ignoredProblems = (): number => ignoredShown().length;
 
 /** The Warnings panel and the tip shown when pointing at a problem. Runs after each paint. */
 function updateWarnings(): void {
-  // tip for the atom or bond under the pointer
+  // tip for the atom, bond, text box or bracket under the pointer
   const h = editor.hover;
   let tip: string[] | undefined;
   let at: { x: number; y: number } | null = null;
@@ -20051,6 +20057,9 @@ function updateWarnings(): void {
       const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
       at = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
     }
+  } else if (h?.kind === 'shape') {
+    const s = doc.shapes.get(h.id);
+    if (s) { tip = checks.forShape(s); at = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }; }
   }
   if (tip && at && renderer.showWarnings) {
     const s = renderer.toScreen(at);
@@ -20098,6 +20107,7 @@ function updateWarnings(): void {
         for (const w of g.items) {
           if (w.kind === 'atom') doc.updateAtom(w.id, { ignoreWarnings: true });
           else if (w.kind === 'bond') doc.updateBond(w.id, { ignoreWarnings: true });
+          else if (w.kind === 'shape') doc.updateShape(w.id, { ignoreWarnings: true });
           else doc.updateCaption(w.id, { ignoreWarnings: true });
         }
       });
@@ -20111,6 +20121,7 @@ function updateWarnings(): void {
       for (const w of which) {
         if (w.kind === 'atom') doc.updateAtom(w.id, { ignoreWarnings: false });
         else if (w.kind === 'bond') doc.updateBond(w.id, { ignoreWarnings: false });
+        else if (w.kind === 'shape') doc.updateShape(w.id, { ignoreWarnings: undefined });
         else doc.updateCaption(w.id, { ignoreWarnings: undefined });
       }
     });
@@ -20277,7 +20288,7 @@ function checkStructure(): void {
     flash(ignoredProblems() ? 'No problems found (apart from the ones you chose to ignore).' : 'No problems found.');
     return;
   }
-  const cur = list.findIndex((w) => (w.kind === 'atom' ? editor.sel.atoms : w.kind === 'bond' ? editor.sel.bonds : editor.sel.captions).has(w.id));
+  const cur = list.findIndex((w) => (w.kind === 'atom' ? editor.sel.atoms : w.kind === 'bond' ? editor.sel.bonds : w.kind === 'shape' ? editor.sel.shapes : editor.sel.captions).has(w.id));
   const w = list[(cur + 1) % list.length];
   editor.reveal(w.kind, w.id);
   flash(`${(cur + 1) % list.length + 1} of ${list.length}: ${w.text.join(' ')}`);

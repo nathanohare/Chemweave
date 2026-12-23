@@ -104,6 +104,8 @@ export interface HintState {
   snapping: boolean;
   /** The chain tool asks how long a chain to draw. */
   asksChain: boolean;
+  /** The angle steps (degrees) a chain points in: Alt draws it in 15° steps. */
+  chainStep?: number;
   /** The end of a bond is being dragged, keeping the bond's length. */
   bondEnd?: boolean;
   /** Something is selected (Shift adds to a selection, so says nothing while there is none). */
@@ -174,7 +176,8 @@ export function modifierHints(s: HintState, m: Mods): ModHint[] {
           if (s.aromatic) add('Ctrl', 'with a circle');
           break;
         case 'chain':
-          if (s.asksChain) add('Alt', 'no length question');
+          if (drawing && (s.chainStep ?? 15) !== 15) add('Alt', '15° steps');
+          else if (s.asksChain) add('Alt', 'no length question');
           break;
         case 'symbol':
           if (drawing) add('Alt', '15° steps');

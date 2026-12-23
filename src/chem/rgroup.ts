@@ -4,9 +4,10 @@
 
 import { Doc } from '../model';
 import { isGenericLabel, rCountedAfter, tokenize } from './labels';
-import { toMolfile, type MolExport } from './molfile';
+import { haptoJoins, toMolfile, type MolExport } from './molfile';
 import { hasWildcard } from './formula';
-import { expandNumbered, repeatGroups } from './polymer';
+import { bracketRegions, expandNumbered, movedCuts, repeatGroups, unpairedRepeatAtom, unpairedRepeats, type RepeatGroup } from './polymer';
+import { inPolygon } from '../geom';
 import type { TextRun } from '../model';
 
 /**
@@ -140,8 +141,19 @@ export interface RGroupColumns {
   extra: string[];
 }
 
-/** One compound's worked-out values, or null where they couldn't be worked out. */
-export type RowMass = { formula: string; mw: number; exact: number } | null;
+/**
+ * One compound's worked-out values, or null where they couldn't be worked out. A polymer has
+ * `units`: its formula is that of its end groups, then each unit with its label, (C2H4)n, and it has no mass.
+ */
+export type RowMass = { formula: string; units?: { formula: string; text: string }[]; mw: number | null; exact: number | null } | null;
+
+/** A row's formula as table text: C8H10, or the end groups and each repeat unit, C2H6(C2H4)n. */
+function formulaRuns(m: NonNullable<RowMass>): TextRun[] {
+  return [
+    { text: m.formula, formula: true },
+    ...(m.units ?? []).flatMap((u): TextRun[] => [{ text: '(' }, { text: u.formula, formula: true }, { text: ')' }, { text: u.text, sub: true, italic: true }]),
+  ];
+}
 
 /**
  * The table's cells: a heading row, then a row per compound with its number (bold), its groups,
@@ -158,34 +170,52 @@ export function rGroupCells(labels: string[], rows: { number: string; values: st
   const body = rows.map((r, i) => {
     const m = masses[i];
     const out = [cell({ text: r.number, bold: true }), ...r.values.map((v) => cell({ text: v, formula: true }))];
-    if (cols.formula) out.push(m ? cell({ text: m.formula, formula: true }) : cell({ text: '?' }));
-    if (cols.mw) out.push(cell({ text: m ? m.mw.toFixed(2) : '?' }));
-    if (cols.exact) out.push(cell({ text: m ? m.exact.toFixed(4) : '?' }));
+    if (cols.formula) out.push(m ? cell(...formulaRuns(m)) : cell({ text: '?' }));
+    if (cols.mw) out.push(cell({ text: m?.mw != null ? m.mw.toFixed(2) : '?' }));
+    if (cols.exact) out.push(cell({ text: m?.exact != null ? m.exact.toFixed(4) : '?' }));
     for (const _ of cols.extra) out.push(cell());
     return out;
   });
   return [head, ...body];
 }
 
+/** A row's compound as a molfile, with the repeat groups left to count by arithmetic (a polymer's n), as the Analysis panel's export has them. */
+export type RowExport = MolExport & { left: RepeatGroup[]; groups: RepeatGroup[]; moved?: Map<number, [number, number][]>; joins: [number, number][] };
+
+/**
+ * Whether brackets that say nothing of how often they repeat are drawn on this structure: a pair with no label
+ * that cuts through its bonds, or a labeled half with no partner. (A pair round a whole ion or transition state repeats nothing.)
+ */
+function unknownRepeat(doc: Doc, ids: ReadonlySet<number>): boolean {
+  const inside = (id: number, poly: readonly { x: number; y: number }[]) => inPolygon(doc.atoms.get(id)!, [...poly]);
+  const cut = (poly: readonly { x: number; y: number }[]) => [...doc.bonds.values()].some((b) => ids.has(b.a1) && inside(b.a1, poly) !== inside(b.a2, poly));
+  return bracketRegions(doc).some((r) => !r.shapes.some((s) => s.repeat) && cut(r.poly))
+    || unpairedRepeats(doc).some((s) => { const at = unpairedRepeatAtom(doc, s); return at !== null && ids.has(at); });
+}
+
 /**
  * Each row's compound as a molfile, for its formula and masses, or null for a row that gets none
  * (it shows "?"): a row with a group left empty is known without building its molfile; one left
  * with a label that could be anything (R, Ar, OAr, #366) or that can't be read has no one formula
- * or mass. A plain attachment point, with no label, is no such group.
+ * or mass. A plain attachment point, with no label, is no such group. Nor does any row have one with
+ * brackets that give no number or letter (unknownRepeat). A polymer's n is left for the caller to count (`left`).
  */
-export function rowMolfiles(doc: Doc, atomIds: readonly number[], labels: readonly string[], rows: readonly { values: readonly string[] }[]): (MolExport | null)[] {
+export function rowMolfiles(doc: Doc, atomIds: readonly number[], labels: readonly string[], rows: readonly { values: readonly string[] }[]): (RowExport | null)[] {
   // Expand the core once, including any R labels inside a repeated unit.
   const ids = new Set(atomIds);
+  if (unknownRepeat(doc, ids)) return rows.map(() => null);
   const groups = repeatGroups(doc).filter((g) => g.inner.some((id) => ids.has(id)));
   const expanded = expandNumbered(doc, ids, groups);
-  // Never report a single unit's mass for an indeterminate or unexpandable repeat.
-  if ((expanded?.left ?? groups).some((g) => g.count !== 1)) return rows.map(() => null);
+  const left = (expanded?.left ?? groups).filter((g) => g.count !== 1);
   return rows.map((r) => {
     if (!r.values.every((v) => v)) return null;
     const m = substituted(expanded?.doc ?? doc, expanded?.ids ?? atomIds, Object.fromEntries(labels.map((l, k) => [l, r.values[k]])));
+    if (m.unknownLabels.length || m.generic.some(([, l]) => l)) return null;
+    // (where a crossing bond is now, and what holds a hapto complex together, before the copies lose their numbers)
+    const more = { left, groups, moved: movedCuts(expanded, m), joins: haptoJoins(expanded?.doc ?? doc, m) };
     // (a repeated unit's copies are no atoms of the drawing: -1, as the Analysis panel's export gives them)
     if (expanded?.copies.size) m.map = m.map.map((id) => (expanded.copies.has(id) ? -1 : id));
-    return !m.unknownLabels.length && !m.generic.some(([, l]) => l) ? m : null;
+    return { ...m, ...more };
   });
 }
 
@@ -195,17 +225,23 @@ type Analyzed = { formula: string; mw: number; exact: number; smiles?: string; p
 /**
  * Each compound's formula and masses: only the compounds in `ok` (every group given, none left as
  * something that could be anything) are sent to be analyzed, since the others show "?" whatever the
- * engine says. Null for the others, and for all when the engine fails.
+ * engine says. `counted` counts a compound's repeat groups in the engine's answer (null where they
+ * can't be, undefined for a compound with none left to count). Null for the others, and for all when the engine fails.
  */
-export async function rowMasses<M>(mols: readonly M[], ok: readonly boolean[], analyze: (sent: M[]) => Promise<{ results: Analyzed[] }>): Promise<RowMass[]> {
+export async function rowMasses<M, R extends NonNullable<Analyzed>>(
+  mols: readonly M[], ok: readonly boolean[], analyze: (sent: M[]) => Promise<{ results: (R | undefined)[] }>,
+  counted?: (mol: M, x: R) => Promise<RowMass> | undefined,
+): Promise<RowMass[]> {
   const at = mols.map((_, i) => i).filter((i) => ok[i]);
   const out: RowMass[] = mols.map(() => null);
   if (!at.length) return out;
   const res = await analyze(at.map((i) => mols[i])).catch(() => null);
-  at.forEach((i, k) => {
+  for (const [k, i] of at.entries()) {
     const x = res?.results[k];
     // (a compound the engine finds a wildcard atom in, *, has no one formula or mass: "?")
-    if (x && !x.error && !hasWildcard(x)) out[i] = { formula: x.formula, mw: x.mw, exact: x.exact };
-  });
+    if (!x || x.error || hasWildcard(x)) continue;
+    const units = counted?.(mols[i], x);
+    out[i] = units ? await units : { formula: x.formula, mw: x.mw, exact: x.exact };
+  }
   return out;
 }

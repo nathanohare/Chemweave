@@ -5,7 +5,7 @@
 
 import { Doc, isMetalAtom, type Shape, type Bond } from '../model';
 import type { Vec } from '../geom';
-import { perp, norm, sub, add, mul, crosses, inPolygon } from '../geom';
+import { perp, norm, sub, add, mul, crosses, distToSegment, inPolygon } from '../geom';
 import { labelGraph } from './labels';
 import { ENGINE_SKIPPED } from './client';
 
@@ -230,6 +230,38 @@ export function bracketRegions(doc: Doc): { shapes: Shape[]; poly: Vec[] }[] {
     take(s, pr);
   }
   return out;
+}
+
+/**
+ * The labeled repeat brackets that count for nothing, as no bracket faces them (the other half was
+ * deleted, turned round or moved out of reach). A bracket with no label is only decoration, and is left out.
+ */
+export function unpairedRepeats(doc: Doc): Shape[] {
+  const labeled = [...doc.shapes.values()].filter((s) => s.kind === 'bracket' && !s.pair && !!s.repeat);
+  if (!labeled.length) return [];
+  const drawn = drawnPairs(doc);
+  return labeled.filter((s) => !partner(doc, s, drawn));
+}
+
+/** What the Warnings panel and the Analysis panel say about a bracket of unpairedRepeats. */
+export function unpairedRepeatText(s: Shape): string {
+  const t = (s.repeat ?? '').trim();
+  return `The repeat bracket labeled ${t.length > 12 ? `${t.slice(0, 12)}…` : t} has no partner facing it, so it isn't counted.`;
+}
+
+/**
+ * The atom whose structure a bracket of unpairedRepeats was drawn on: an end of a bond that runs through it,
+ * or else the atom nearest its spine. Null in a drawing with no atoms.
+ */
+export function unpairedRepeatAtom(doc: Doc, s: Shape): number | null {
+  const [p, q] = spineOf(s);
+  for (const b of doc.bonds.values()) if (crosses(doc.atoms.get(b.a1)!, doc.atoms.get(b.a2)!, p, q)) return b.a1;
+  let best: number | null = null, far = Infinity;
+  for (const a of doc.atoms.values()) {
+    const d = distToSegment(a, p, q);
+    if (d < far) { far = d; best = a.id; }
+  }
+  return best;
 }
 
 /** Every labeled repeat group in the drawing. */

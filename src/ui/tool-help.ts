@@ -38,7 +38,7 @@ const BY_NAME: Record<string, ToolHelp> = {
   connector: { what: 'Drag from one shape\'s blue connection point to another\'s; the connector stays attached as the shapes move.', steps: ['Drag from dot to dot'], keys: [] },
   'connector-elbow': { what: 'Drag from one shape\'s blue dot to another\'s: the connector bends square and follows the shapes when they move.', steps: ['Drag from dot to dot'], keys: [] },
   chain: {
-    what: 'Drag from empty space or an atom; the number shows how many bonds. Click to type how many atoms; Alt+click repeats the last number.',
+    what: 'Drag from empty space or an atom; the number shows how many bonds. Click to type how many atoms; Alt+click repeats the last number, and Alt while dragging points it in 15° steps.',
     steps: ['Drag from an atom or empty space', 'Let go at the length you want'],
     keys: [['Alt', 'Repeat last length']],
   },

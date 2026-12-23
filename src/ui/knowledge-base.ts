@@ -623,6 +623,8 @@ export class KnowledgeBaseWindow {
   /** Move to the first table a search finds something in, when the one showing has nothing (or is read whole, unsearched). */
   private jumpToMatches(): void {
     if (!this.search.value.trim() || (!this.current.noSearch && this.matches(this.current).length)) return;
+    // (one that has it, only not for the NMR solvent chosen: it stays, saying which solvents it has)
+    if (!this.current.noSearch && this.absentSolvent(this.current) && this.matches(this.current, false).length) return;
     const other = this.tables.find((t) => !t.noSearch && this.matches(t, false).length);
     if (other) { this.current = other; this.picked = {}; }
   }
@@ -788,12 +790,22 @@ export class KnowledgeBaseWindow {
     this.search.focus();
   }
 
-  /** The filters picked, with the remembered NMR solvent in a Solvent column nobody has set yet. */
+  /** The filters picked, with the remembered NMR solvent in a Solvent column nobody has set yet, in the table's own spelling where it has it. */
   private filtersFor(t: KbTable): Record<string, string> {
     const col = solventColumn(t);
     if (!col || this.picked[col.key] !== undefined || !this.nmrSolvent) return this.picked;
-    const v = matchSolvent(filterValues(t, col.key), this.nmrSolvent);
-    return v ? { ...this.picked, [col.key]: v } : this.picked;
+    // (a table without that solvent shows no rows, as another solvent's shifts could pass for a match: showTable says which it has)
+    return { ...this.picked, [col.key]: matchSolvent(filterValues(t, col.key), this.nmrSolvent) ?? this.nmrSolvent };
+  }
+
+  /** What to say in place of the rows of an impurity table without the NMR solvent chosen: the solvents it has. */
+  private absentSolvent(t: KbTable): string | null {
+    const col = solventColumn(t), v = col && this.filtersFor(t)[col.key];
+    if (!col || !v) return null;
+    const has = filterValues(t, col.key);
+    if (!has.length || has.includes(v) || matchSolvent(has, v)) return null;
+    const names = has.slice(0, 12).map((x) => prettyChem(x)).join(', ');
+    return `${prettyChem(t.title)} has no shifts in ${prettyChem(v)}. It has them in ${names}${has.length > 12 ? ` and ${has.length - 12} more` : ''}: pick one under NMR taken in.`;
   }
 
   /** A table's layout of its columns (widths, order) as the user left it. */
@@ -997,7 +1009,10 @@ export class KnowledgeBaseWindow {
       if (c.filter === 'present') s.append(el('option', { value: PRESENT, textContent: `With ${prettyChem(c.label.toLowerCase())}` }));
       else s.append(...filterValues(t, c.key).map((v) => el('option', { value: v, textContent: prettyChem(v, c.key === 'nucleus') })));
       const solvent = c === solCol;
-      s.value = (solvent ? this.filtersFor(t)[c.key] : this.picked[c.key]) ?? '';
+      const now = (solvent ? this.filtersFor(t)[c.key] : this.picked[c.key]) ?? '';
+      // (the solvent remembered from another table, which this one doesn't have)
+      if (solvent && now && ![...s.options].some((o) => o.value === now)) s.append(el('option', { value: now, textContent: `${prettyChem(now)} (not in this table)` }));
+      s.value = now;
       s.addEventListener('change', () => {
         this.picked = { ...this.picked, [c.key]: s.value };
         if (solvent) { this.nmrSolvent = s.value; writeNmrSolvent(s.value); }
@@ -1052,7 +1067,8 @@ export class KnowledgeBaseWindow {
     const table = el('table', { className: 'refs-table kb-table' + (t.picture && !this.compact ? ' kb-pictures' : '') + (t.fit ? ' kb-fit' : '') + (this.compact ? ' kb-compact' : '') }, el('thead', {}, el('tr', {}, ...cols.map((c) => this.header(c, id, cols.map((x) => x.key))))), body);
     if (!rows.length) {
       const q = this.search.value.trim();
-      const empty = el('p', { className: 'muted kb-empty', textContent: this.lookingInside ? `Looking for compounds containing ${q}…` : this.queryCanon ? `Nothing in ${prettyChem(t.title)} matches or contains ${q}.` : q ? `Nothing in ${prettyChem(t.title)} matches “${q}”.` : 'This table is empty.' });
+      const absent = this.absentSolvent(t);
+      const empty = el('p', { className: 'muted kb-empty', textContent: absent ? absent : this.lookingInside ? `Looking for compounds containing ${q}…` : this.queryCanon ? `Nothing in ${prettyChem(t.title)} matches or contains ${q}.` : q ? `Nothing in ${prettyChem(t.title)} matches “${q}”.` : 'This table is empty.' });
       this.wrap.replaceChildren(empty);
     } else if (t.matrix) this.wrap.replaceChildren(this.matrixEl(t, rows));
     else if (t.parts) this.wrap.replaceChildren(...this.partsEl(t, rows));
