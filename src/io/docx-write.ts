@@ -26,7 +26,7 @@ import { DEFAULT_MARGINS, builtInStyle } from '../document/table-styles';
 import { PLAIN_LOOK, borderXml, bordersXml, lookXml as tableLookXml, marginsXml, rowHeightXml, tableFloatXml, tableStyleXml, tableWidthXml } from './docx-table-styles';
 import { BORDER_SPACE, cleanBorders } from '../document/para-borders';
 import { fieldInstr } from '../document/fields';
-import { pageOfPlace, type InnerPages } from '../document/inner-objects';
+import { pageOfPlace, type InnerPages, type InnerPlace } from '../document/inner-objects';
 import type { DocStyle } from '../style';
 import * as rt from '../richtext';
 import { RepeatCache, textKey } from './repeat-cache';
@@ -1536,14 +1536,14 @@ class DocxWriter {
     const line = ps.line && ps.line !== 1 ? ` w:line="${Math.round(240 * ps.line)}" w:lineRule="auto"` : '';
     const paras = entries.map((e, i) => {
       const pPr = `<w:pPr><w:pStyle w:val="TableofFigures"/><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="${twips(textW)}"/></w:tabs><w:spacing w:before="0" w:after="0"${line}/></w:pPr>`;
-      return `<w:p>${pPr}${i === 0 ? begin : ''}<w:hyperlink w:anchor="${tocMark(e.para)}" w:history="1">${entryXml(e, '')}${run('', `\t${pages?.[e.para] ?? ''}`)}</w:hyperlink>${i === entries.length - 1 ? end : ''}</w:p>`;
+      return `<w:p>${pPr}${i === 0 ? begin : ''}<w:hyperlink w:anchor="${tocMark(e.para)}" w:history="1">${entryXml(e, '')}${run('', `\t${pages ? pageOfPlace(pages, this.innerPages)(e.para, e.at) : ''}`)}</w:hyperlink>${i === entries.length - 1 ? end : ''}</w:p>`;
     });
     if (!paras.length) paras.push(`<w:p>${begin}${end}</w:p>`);
     return paras.join('');
   }
 
-  /** The page of an index entry or citation: its paragraph's, or that of the endnote it is in. */
-  private markPage = (p: number, end?: number): string => (end !== undefined ? this.endnotePages?.get(end) : undefined) ?? this.pages?.[p] ?? '';
+  /** The page of an index entry or citation: its paragraph's, or that of the endnote, table row or text box it is in. */
+  private markPage = (p: number, end?: number, at?: InnerPlace): string => (end !== undefined ? this.endnotePages?.get(end) : undefined) ?? (this.pages ? pageOfPlace(this.pages, this.innerPages)(p, at) : '');
 
   /**
    * An index as Word's INDEX field: its lines as worked out here (Index 1 and Index 2 paragraphs,
