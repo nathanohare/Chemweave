@@ -396,6 +396,7 @@ import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
 import type { SiAccess } from './ui/doc-si';
 import { addMolfile, addQueryCounts, countQueries, drawnLeftOut, drawingMolfileToKeep, drawingSpecies, engineMolfileOf, keptMolfileDoc, keptNumberedLeft, NUMBERED_LEFT_NOTE, molfileNote, molfileToSave, molNoteSentences, queryNotes, queryNoteText, readMolfile, type MolNoteSource, type QueryCounts } from './io/chem-formats';
 import { askLabelClash, askStereoGroups } from './ui/stereo-group-ask';
+import { askNumberConflicts } from './ui/number-conflicts';
 import { cellName, colOf, rowOf } from './sheet/refs';
 import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
 import { ProblemsPlace } from './ui/problems-place';
@@ -5539,7 +5540,12 @@ async function numberCompounds(): Promise<void> {
     if (here.left()) return; // (review F313)
     keyOf = (atoms) => keys.get(atoms[0]);
   }
-  const n = editor.numberCompounds({ above: schemePrefs.numberAbove, start: Math.max(0, start), style, prefix: got.prefix, suffix: got.suffix, bold: got.bold === 'true', align: numbering.align, keep: got.old === 'keep', reagents: got.reagents === 'number', keyOf });
+  const opts = { above: schemePrefs.numberAbove, start: Math.max(0, start), style, prefix: got.prefix, suffix: got.suffix, bold: got.bold === 'true', align: numbering.align, keep: got.old === 'keep', reagents: got.reagents === 'number', keyOf };
+  // (nothing is replaced unasked: a text under a structure that may be a yield, or that nobody linked as its number)
+  const conflicts = editor.numberConflicts(opts);
+  const notNumbers = conflicts.length ? await askNumberConflicts(conflicts, (c) => drawingSvg(doc, { atoms: new Set(c.atoms), bonds: new Set(), captions: new Set([c.caption]), arrows: new Set(), shapes: new Set() })) : new Set<number>();
+  if (!notNumbers || here.left()) return;
+  const n = editor.numberCompounds({ ...opts, notNumbers });
   if (n === 'past-roman') flash(`Roman numerals go up to MMMCMXCIX (3999): starting at “${typed}”, the last structures would go past it. Start lower, or count in numbers.`, 8000);
   else if (!n) flash('No structures to number.');
 }
