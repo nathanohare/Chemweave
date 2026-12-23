@@ -237,11 +237,13 @@ export class LayersPanel {
       if (ole) row.append(this.eye(doc, false, ole, () => {}));
       rows.push(row);
     });
+    const figuresHidden = new Set([...doc.shapes.values()].flatMap((s) => (isFigureFrame(s) && (s.hidden || s.ole?.hidden) ? s.frame!.arrows : [])));
     let n = 0;
     // (by its name, where it has one: a PowerPoint line's or connector's)
     // (an arrow that is part of a ChemDraw object from PowerPoint shows and hides with it)
     for (const r of doc.arrows.values()) {
-      if (fig.arrows.has(r.id) && !r.hidden) continue;
+      // (one hidden on its own in a figure that shows has a row, to show it again; in a hidden figure it goes with the figure)
+      if (fig.arrows.has(r.id) && (!r.hidden || figuresHidden.has(r.id))) continue;
       ++n;
       const row = this.plainRow(r.name?.trim() || `Arrow ${n}`, picked('arrows', [r.id]), !!r.hidden || !!r.ole?.hidden, (add) => this.pick({ arrows: [r.id] }, add));
       row.append(this.eye(doc, !!r.hidden, r.ole, (hide) => doc.updateArrow(r.id, { hidden: hide || undefined })));

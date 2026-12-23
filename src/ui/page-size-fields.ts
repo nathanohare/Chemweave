@@ -7,10 +7,12 @@ import type { Field } from './ask';
  * else the last real size (so the boxes are never left blank after No page). Picking the other
  * Orientation swaps a custom width and height; a size typed by hand is otherwise kept as typed.
  */
-export function pageSizeFields(width: number, height: number, paper?: string): Field[] {
+export function pageSizeFields(width: number, height: number, paper?: string): Field[] & { way: NonNullable<Field['follow']> } {
   const inches = (points: number) => String(Math.round((points + 72) / 72 * 100) / 100);
   // (the height a swap gives, worked out as the width changes: by then the width's box holds the height)
   let swappedHeight: string | undefined;
+  // the custom size last typed
+  const typed: Record<string, string> = {};
   const dimension = (name: 'w' | 'h', label: string, value: number): Field => {
     let last = inches(value);
     let custom: string | undefined;
@@ -21,7 +23,7 @@ export function pageSizeFields(width: number, height: number, paper?: string): F
       follow: (v, changed) => {
         if (changed !== 'paper' && changed !== 'way') return undefined;
         if (changed === 'paper') {
-          if (prev === 'custom' && v[name] !== '') custom = v[name];
+          if (prev === 'custom' && v[name] !== '') custom = typed[name] = v[name];
           prev = v.paper;
         }
         if (v[name] !== '') last = v[name];
@@ -43,7 +45,9 @@ export function pageSizeFields(width: number, height: number, paper?: string): F
       },
     };
   };
-  return [dimension('w', 'Width', width), dimension('h', 'Height', height)];
+  // Orientation, for its own field: the custom size's way up when it is typed or comes back
+  const way: NonNullable<Field['follow']> = (v, changed) => (changed === 'paper' && v.paper === 'custom' && typed.w ? wayOf(typed) : followTypedSize(v, changed));
+  return Object.assign([dimension('w', 'Width', width), dimension('h', 'Height', height)], { way });
 }
 
 /** Which way up the width and height typed are: undefined for a square, or with a box left blank. */
