@@ -22,7 +22,7 @@ import type { BorderLine, Contents, Justify, ParaBorders, ParaStyle, PictureFx, 
 import type { DocStyle } from '../style';
 import { PAGE_SWITCHES, fieldText, pageSwitchFormat } from '../document/fields';
 import { bibliography } from '../document/references';
-import { BOX_PAD, MIN_PAPER, COMPOUND, SHADOWS, emptyContents, promoteCompoundMentions, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NamedStyle, type NumberPlace, type PageNumFormat, type Float, FLOAT_GAP, floatGaps, withFloat } from '../document/document';
+import { BOX_PAD, MIN_PAPER, MOST_PAPER, MOST_SIZE, COMPOUND, SHADOWS, emptyContents, promoteCompoundMentions, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NamedStyle, type NumberPlace, type PageNumFormat, type Float, FLOAT_GAP, floatGaps, withFloat } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { sameHf, sectionsOf } from '../document/sections';
@@ -95,12 +95,8 @@ export function points(v: string | null | undefined): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-/** The largest page side taken, in points: 3 m, more than any paper; a damaged file can give any. */
-const MOST_PAPER = 8504;
-/** The largest font size taken, in points: Word's own largest. */
-const MOST_SIZE = 1638;
 /** How many spaces a text:s is (text:c, ODF 1.3 Part 3, 19.763: 1 when not given; 0 is none). */
-const spaceCount = (v: string | null): number => (v !== null && /^\d+$/.test(v) ? Number(v) : 1);
+const spaceCount = (v: string | null): number => (v !== null && /^\s*\+?\d+\s*$/.test(v) ? Number(v) : 1);
 
 /** A length no longer than a page's size, either way; null when it isn't one. */
 const within = (v: number | null): number | null => (v === null ? null : boxLen(v, -BOX_MAX, 0));
@@ -1776,7 +1772,7 @@ function bodyText(el: Element, inherited?: string): [string, string | undefined]
     // (a tab, spaces and a line break, which have no text of their own, as inlineIn reads them)
     if (e.namespaceURI === NS.text) {
       if (name === 'tab') { out.push(['\t', link]); continue; }
-      if (name === 's') { out.push([' '.repeat(Math.min(1000, Math.max(1, Number(attr(e, 'text', 'c') ?? '1')))), link]); continue; }
+      if (name === 's') { out.push([' '.repeat(Math.min(1000, spaceCount(attr(e, 'text', 'c')))), link]); continue; }
       if (name === 'line-break') { out.push(['\n', link]); continue; }
     }
     const here = name === 'a' && e.namespaceURI === NS.text ? attr(e, 'xlink', 'href') ?? undefined : link;

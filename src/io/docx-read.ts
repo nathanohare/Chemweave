@@ -48,7 +48,7 @@ import {
   OBJECT_CHAR, COMPOUND, compoundSeqs, fieldTexts, defaultCharStyles, defaultHeaderFooter, defaultPage, defaultStyles,
   COL_GAP, FLOAT_GAP, columnsOf, contentsPrint, lookExtent, usedObjects,
   type WordLook, type BreakKind, type CharStyle, type DocObject, type DocText, type Embedded, type TocLook, type PageBorder, type Watermark, type FigureLook, type Float, type HeaderFooter, type HfBody, type HfZones, type LineNumbers, type NamedStyle, type NoteFormat, type NoteFormats, type NumberPlace, type PageNumFormat, type PageSetup, type SectionBreak,
-  samePageBorder, MIN_PAPER,
+  samePageBorder, MIN_PAPER, MOST_PAPER, MOST_SIZE,
   type WordPane, withFloat,
   type FromPicture,
 } from '../document/document';
@@ -970,7 +970,7 @@ class DocxReader {
           out.ucolor = uc && /^[0-9a-f]{6}$/i.test(uc) ? `#${uc.toLowerCase()}` : undefined;
           break;
         }
-        case 'sz': { const v = parseFloat(this.a(c) ?? ''); if (v > 0) out.size = v / 2; break; }
+        case 'sz': { const v = parseFloat(this.a(c) ?? ''); if (v > 0) out.size = Math.min(MOST_SIZE, v / 2); break; }
         case 'color': {
           const v = this.a(c) ?? 'auto';
           out.color = /^[0-9a-f]{6}$/i.test(v) ? `#${v.toLowerCase()}` : null;
@@ -1608,7 +1608,7 @@ class DocxReader {
     const d = defaultPage();
     const get = (el: Element | null, n: string, dflt: number) => Math.abs(this.tw(el, n) ?? dflt);
     let page: PageSetup = {
-      w: get(sz, 'w', d.w), h: get(sz, 'h', d.h),
+      w: Math.min(MOST_PAPER, get(sz, 'w', d.w)), h: Math.min(MOST_PAPER, get(sz, 'h', d.h)),
       top: get(mar, 'top', d.top), bottom: get(mar, 'bottom', d.bottom), left: get(mar, 'left', d.left), right: get(mar, 'right', d.right),
       header: get(mar, 'header', d.header), footer: get(mar, 'footer', d.footer),
     };

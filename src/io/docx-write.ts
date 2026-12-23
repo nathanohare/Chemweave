@@ -1300,8 +1300,8 @@ class DocxWriter {
     // the paragraph's bookmarks (Insert > Document > Bookmark), round the whole paragraph
     // (not one a legacy form field in it writes round itself, under the same name, as Word has it: that
     // bookmark comes back on the paragraph when the file is read, and is written once, round the field)
-    const formMarks = new Set(runs.flatMap((r) => { const o = r.obj !== undefined ? this.t.objects[r.obj] : undefined; return o?.kind === 'form' ? [formName(o)] : []; }).filter((n) => n && !this.formNames.has(n.toLowerCase())));
-    const marks = (ps.marks ?? []).filter((name) => !formMarks.has(name)).map((name) => ({ name, id: this.bookmarkId++ }));
+    const formMarks = new Set(runs.flatMap((r) => { const o = r.obj !== undefined ? this.t.objects[r.obj] : undefined; return o?.kind === 'form' ? [formName(o).toLowerCase()] : []; }).filter((n) => n && !this.formNames.has(n)));
+    const marks = (ps.marks ?? []).filter((name) => !formMarks.has(name.toLowerCase())).map((name) => ({ name, id: this.bookmarkId++ }));
     for (const m of marks) out.push(`<w:bookmarkStart w:id="${m.id}" w:name="${xml(this.wordMark(m.name))}"/>`);
     // index entries and marked citations (Word's XE and TA fields, hidden text with no result)
     for (const m of ps.xe ?? []) out.push(markField(xeInstr(m)));
@@ -1534,15 +1534,15 @@ class DocxWriter {
    * the index's own section's (Insert Index puts it in one).
    */
   private indexField(o: Extract<DocObject, { kind: 'index' }>, ps: ParaStyle): string {
-    const items = indexItems(this.t, this.markPage, o.letters);
+    const items = indexItems(this.t, this.markPage, o.letters, this.gone);
     return this.listField(indexInstr(o), items, ps, !!o.right, (it) => (it.level === 0 ? 'IndexHeading' : it.level === 1 ? 'Index1' : 'Index2'));
   }
 
   /** A table of authorities as Word's TOA fields: one for each category listed (Word's way), each with its heading. */
   private toaField(o: Extract<DocObject, { kind: 'toa' }>, ps: ParaStyle): string {
-    const cats = o.cat ? [o.cat] : [...new Set(authorities(this.t).map((a) => a.cat))].sort((a, b) => a - b);
+    const cats = o.cat ? [o.cat] : [...new Set(authorities(this.t, this.gone).map((a) => a.cat))].sort((a, b) => a - b);
     if (!cats.length) cats.push(1);
-    return cats.map((c) => this.listField(toaInstr(c, o.passim), toaItems(this.t, c, this.markPage, o.passim), ps, true, (it) => (it.level === 0 ? 'TOAHeading' : 'TableofAuthorities'))).join('');
+    return cats.map((c) => this.listField(toaInstr(c, o.passim), toaItems(this.t, c, this.markPage, o.passim, this.gone), ps, true, (it) => (it.level === 0 ? 'TOAHeading' : 'TableofAuthorities'))).join('');
   }
 
   /** A field whose result is lines of paragraphs (an index, a table of authorities), each in its style, the pages after a comma or a tab. */

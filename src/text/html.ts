@@ -538,6 +538,22 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
     return !!up && !BLOCKS.has(up.tagName.toUpperCase()) && textAfter(up);
   };
 
+  /** Is a block (a paragraph, a list) the next thing with something in it after this node, or does the block it is in end there? */
+  const blockNext = (n: Node): boolean => {
+    for (let at: Node | null = n; at; at = at.parentNode) {
+      if (at !== n && at.nodeType === 1 && BLOCKS.has((at as Element).tagName.toUpperCase())) return true;
+      for (let s: Node | null = at.nextSibling; s; s = s.nextSibling) {
+        if (s.nodeName === 'BR') return false;
+        if (s.nodeType === 8 || !(s.textContent ?? '').trim()) continue;
+        // (a tag that starts with a block)
+        let k: Node | null = s;
+        while (k && k.nodeType === 1 && !BLOCKS.has((k as Element).tagName.toUpperCase())) { k = k.firstChild; while (k && k.nodeName !== 'BR' && (k.nodeType === 8 || !(k.textContent ?? '').trim())) k = k.nextSibling; }
+        return k?.nodeType === 1;
+      }
+    }
+    return true;
+  };
+
   const walk = (node: Node, c: Ctx) => {
     if (depth >= MAX_DEPTH) {
       // (a page nested thousands deep: its text is read without its tags, not by a recursion that would run out of stack)
@@ -560,7 +576,7 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
         emitted = true;
       }
       // (a break or the end of a block after the last line, or a tag with nothing but one: the next text starts a line of its own, in the same list item)
-      if (pending && started && !breakWanted && (emitted || !cellTab) && textAfter(node)) lineBreak();
+      if (pending && started && !breakWanted) { if (blockNext(node)) breakWanted = emitted || breakWanted; else if ((emitted || !cellTab) && textAfter(node)) lineBreak(); }
       return;
     }
     depth++;

@@ -233,7 +233,7 @@ describe('Cropped and scaled pictures in RTF: what a damaged or floating one giv
 
   it('reads a floating picture\'s cropping from its shape (cropFromLeft..., 65536ths of its size)', () => {
     // RTF 1.9.1, Drawing Object Properties: {\sp{\sn name}{\sv value}}; 16384 of 65536 is a quarter, 8192 an eighth
-    const shp = `{\\shp{\\*\\shpinst\\shpleft0\\shptop0\\shpright1800\\shpbottom1080\\shpwr3{\\sp{\\sn shapeType}{\\sv 75}}{\\sp{\\sn cropFromLeft}{\\sv 16384}}{\\sp{\\sn cropFromRight}{\\sv 8192}}{\\sp{\\sn cropFromTop}{\\sv 16384}}{\\sp{\\sn pib}{\\sv {\\pict\\pngblip\\picw1\\pich1\\picwgoal2880\\pichgoal1440\n${HEX}}}}}{\\shprslt {\\pict\\pngblip\\picw1\\pich1\\picwgoal2880\\pichgoal1440\n${HEX}}}}`;
+    const shp = `{\\shp{\\*\\shpinst\\shpleft0\\shptop0\\shpright2160\\shpbottom1260\\shpwr3{\\sp{\\sn shapeType}{\\sv 75}}{\\sp{\\sn cropFromLeft}{\\sv 16384}}{\\sp{\\sn cropFromRight}{\\sv 8192}}{\\sp{\\sn cropFromTop}{\\sv 16384}}{\\sp{\\sn pib}{\\sv {\\pict\\pngblip\\picw1\\pich1\\picwgoal2880\\pichgoal1440\n${HEX}}}}}{\\shprslt {\\pict\\pngblip\\picw1\\pich1\\picwgoal2880\\pichgoal1440\n${HEX}}}}`;
     const { doc: d } = readRtf(bytes(doc(shp)));
     const pics = Object.values(d.objects).filter((o) => o.kind === 'picture');
     // (one picture: the shape's own, in \sv, isn't read a second time)

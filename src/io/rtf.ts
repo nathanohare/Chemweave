@@ -38,7 +38,7 @@ import { TOC_INDENT, captionSwitch, entryRuns, listItems, listsAll, parseToc, to
 import { INDEX_INDENT, authorities, indexInstr, indexItems, indexMark, parseIndex, parseTa, parseToa, parseXe, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, onlyWithoutNumber, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
-import { MIN_PAPER, columnsOf as pageColumns, defaultHeaderFooter, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
+import { MIN_PAPER, MOST_PAPER, MOST_SIZE, columnsOf as pageColumns, defaultHeaderFooter, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { ACS_LINE, GRID_LINE, line as ruleLine, resolveTable, type CellText, type StyleEdge } from '../document/table-styles';
 import { keepDirectBorders } from './docx-table-styles';
@@ -51,10 +51,11 @@ const twip = (pt: number) => Math.round(pt * TWIP);
 
 /** A margin or a header's or footer's distance in twips as points: not negative (as docx-read reads Word's, Math.abs) and at most 22 inches, RTF's longest page. */
 const pageTwips = (n: number | null, dflt: number): number => Math.min(Math.abs(n ?? dflt), 31680) / TWIP;
-/** The byte that two hex digits give (\'hh); NaN when they are not two hex digits. */
+/** The byte that two hex digits give (\'hh); NaN when they are not two hex digits. hexLen: how many characters it takes (a brace or a backslash is not part of a damaged one). */
+const hexLen = (s: string, at: number): number => (/[\\{}]/.test(s[at] ?? '') ? 0 : /[\\{}]/.test(s[at + 1] ?? '') ? 1 : 2);
 const hexByte = (s: string, at: number): number => (/^[0-9a-f]{2}$/i.test(s.slice(at, at + 2)) ? parseInt(s.slice(at, at + 2), 16) : NaN);
 /** A paper's width or height in points, 3 m at most (a poster is wider than 22 inches; a damaged file can give any): `dflt` when it is smaller than the least paper, on which nothing can be laid out. */
-const paperTwips = (n: number | null, dflt: number): number => { const v = Math.min(Math.abs(n ?? dflt), 170080) / TWIP; return v < MIN_PAPER ? dflt / TWIP : v; };
+const paperTwips = (n: number | null, dflt: number): number => { const v = Math.min(MOST_PAPER, Math.abs(n ?? dflt) / TWIP); return v < MIN_PAPER ? dflt / TWIP : v; };
 
 /** Page number formats, as RTF's section words give them (RTF 1.9.1, Section Formatting Properties: \\pgndec, \\pgnucrm...). */
 const PGN_FORMATS: Record<string, PageNumFormat> = { pgndec: 'decimal', pgnucrm: 'upperRoman', pgnlcrm: 'lowerRoman', pgnucltr: 'upperLetter', pgnlcltr: 'lowerLetter' };
@@ -77,13 +78,15 @@ interface CharState {
   uc: number;
   /** A footnote nested too deep (MAX_NOTE_NESTING), read as the text of the one round it: its \\ftnalt is not that one's. */
   flatNote?: boolean;
+  /** In a group of shapes (\\shpgrp). */
+  grouped?: boolean;
   /** What the group's text goes to. */
   dest: 'text' | 'skip' | 'bkmk' | 'bkmkend' | 'formfield' | 'ffname' | 'ffl' | 'listtxt' | 'fonttbl' | 'colortbl' | 'stylesheet' | 'pict' | 'footnote' | 'fldinst' | 'fldrslt' | 'listtbl' | 'leveltxt' | 'shpbody' | 'revtbl' | 'sp' | 'sn' | 'sv' | 'pib' | 'object' | 'nestprops' | 'xe' | 'txe';
 }
 
 interface ParaState {
   align?: Justify; spaceBefore?: number; spaceAfter?: number; indent?: number; firstLine?: number; indentRight?: number;
-  line?: number; linePt?: number; lineRule?: 'exact' | 'atLeast'; /** \\slmult1 read before its \\slN. */ slmult?: boolean; style?: number; outline?: number; intbl?: boolean; keepNext?: boolean; list?: 'bullet' | 'number'; pageBreak?: boolean;
+  line?: number; linePt?: number; lineRule?: 'exact' | 'atLeast'; /** \\slN and \\slmultN as read (lineSpacing). */ sl?: number; slmult?: boolean; style?: number; outline?: number; intbl?: boolean; keepNext?: boolean; list?: 'bullet' | 'number'; pageBreak?: boolean;
   /** Tab stops (\\txN), and the kind and leader (\\tqc, \\tldot...) of the next one. */
   tabs?: TabStop[]; tabKind?: TabStop['kind']; tabLeader?: TabStop['leader'];
   /** \\lsN and \\ilvlN: the list (by its override's number) and the level the paragraph is in. */
@@ -205,7 +208,7 @@ interface NoteState {
   body?: { rowDefined: boolean; rowEver: boolean; maybe: RtfReader['maybe']; held: ParaStyle[]; def: RowDef };
 }
 interface ShapeState {
-  depth: number; l: number; t: number; r: number; b: number; xFrom?: 'page' | 'margin'; yFrom?: 'page' | 'margin' | 'para'; wr: number; behind: boolean; hadText: boolean; /** Its picture was in its properties (pib). */ hasPicture?: boolean;
+  depth: number; l: number; t: number; r: number; b: number; xFrom?: 'page' | 'margin'; yFrom?: 'page' | 'margin' | 'para'; wr: number; behind: boolean; hadText: boolean; /** Its picture as its properties give it (pib), its turn, and whether it is hidden. */ pib?: RtfReader['pict']; rot?: number; hidden?: boolean; /** A picture was read in its result. */ shown?: boolean;
   /** A picture shape's cropping (its cropFromLeft... properties), as fractions of the picture's size. */
   crop?: { l?: number; t?: number; r?: number; b?: number };
 }
@@ -234,8 +237,6 @@ const borderKind = (w: string): BorderLine['style'] | undefined => (Object.hasOw
 const EDGE_NEAR = 6;
 /** The width a cell is given where the file gives it none (its edge is not past the one before). */
 const NO_WIDTH = 12;
-/** The largest \\s of a SYMBOL field taken, in points: Word's own largest font size. */
-const MOST_SIZE = 1638;
 /** Fonts of signs, not letters: a character's code in one is its place in the font (kept from U+F000, as docx-read keeps Word's w:sym). */
 const SIGN_FONT = /^(wingdings|webdings|marlett|zapf ?dingbats|monotype sorts)/i;
 
@@ -404,7 +405,7 @@ function dttmDate(n: number | undefined): string {
 }
 
 /** A picture shape's cropping properties (RTF 1.9.1, Drawing Object Properties; [MS-ODRAW] 2.3.23, Blip properties): 65536ths of the picture cut off each side. */
-const CROP_PROPS = new Set(['cropFromLeft', 'cropFromTop', 'cropFromRight', 'cropFromBottom']);
+const SHAPE_PROPS = new Set(['cropFromLeft', 'cropFromTop', 'cropFromRight', 'cropFromBottom', 'rotation', 'fHidden']);
 
 /** RTF's \levelnfc numbering formats as ours (RTF 1.9.1, List Table: 0 Arabic, 1 and 2 upper and lower Roman, 3 and 4 upper and lower letters). */
 const NFC_FORMAT: Record<number, NumFormat> = { 0: 'decimal', 1: 'upperRoman', 2: 'lowerRoman', 3: 'upperLetter', 4: 'lowerLetter', 22: 'decimal' };
@@ -778,7 +779,7 @@ class RtfReader {
       if (word === 'formfield' && this.st.dest === 'fldinst' && this.field && !this.field.inCode) { this.st.dest = 'formfield'; this.field.drop = { name: '', entries: [] }; return; }
       if (this.st.dest === 'formfield' && (word === 'ffname' || word === 'ffl')) return;
       // a shape with no text of its own is a picture: its result (\shprslt) is the picture; with text, the result is another drawing of the same
-      if (word === 'shprslt' && this.shape && !this.shape.hadText && !this.shape.hasPicture) { this.st.dest = 'text'; return; }
+      if (word === 'shprslt' && this.shape && !this.shape.hadText) { this.st.dest = 'text'; return; }
       // a shape's own group (RTF 1.9.1, Drawing Object Properties: \shpinst) holds its place and its text
       if (word === 'shpinst' || word === 'listtable' || word === 'listoverridetable' || word === 'revtbl') return;
       if (word === 'shppict' || word === 'blipuid') { if (word === 'blipuid') this.st.dest = 'skip'; return; }
@@ -804,7 +805,7 @@ class RtfReader {
       }
       this.name = ''; this.curStyleAlign = undefined; this.styleNum = 0;
     }
-    if (d === 'pict' && parent !== 'pict') this.endPicture();
+    if (d === 'pict' && parent !== 'pict') { if (this.shape && this.stack.some((x) => x.dest === 'pib')) { this.shape.pib ??= this.pict; this.pict = null; } else this.endPicture(); }
     if (d === 'xe' && parent !== 'xe') this.endEntry();
     if (d === 'sp' && parent !== 'sp') this.endShapeProperty();
     if (this.note && this.stack.length === this.note.depth) this.endNote();
@@ -833,7 +834,12 @@ class RtfReader {
       }
       this.field = this.field.outer;
     }
-    if (this.shape && this.stack.length === this.shape.depth) this.shapes.pop();
+    if (this.shape && this.stack.length === this.shape.depth) {
+      // (a picture only its properties hold, {\\sp{\\sn pib}{\\sv ...}}: with no result to show it, \\shprslt, and not one of a group's, whose own result shows them all)
+      const sh = this.shape, pib = sh.pib;
+      if (pib && !sh.shown && !sh.hadText && !sh.hidden && this.shapes.length === 1 && !this.st.grouped) { sh.pib = null; this.pict = pib; this.endPicture(true); }
+      this.shapes.pop();
+    }
     const ob = this.objects[this.objects.length - 1];
     if (ob && this.stack.length === ob.depth) {
       this.objects.pop();
@@ -928,7 +934,7 @@ class RtfReader {
       if (c === '\'') {
         // a run of bytes together, as a character of a multi-byte code page can take two or more: \'hh bytes and literal ones share one run
         const bytes = [hexByte(s, this.i)];
-        this.i += 2;
+        this.i += hexLen(s, this.i);
         this.moreBytes(bytes);
         // the text's code page is its font's character set's, else the file's
         this.chars(fromCodePage(bytes.map((b) => (Number.isNaN(b) ? 0x3f : b)), this.codePage()));
@@ -972,7 +978,7 @@ class RtfReader {
         const b = hexByte(s, this.i + 2);
         bytes.push(b);
         need = need > 0 ? need - 1 : charLen(cp, Number.isNaN(b) ? 0x3f : b) - 1;
-        this.i += 4;
+        this.i += 2 + hexLen(s, this.i + 2);
         continue;
       }
       const ch = s[this.i], code = s.charCodeAt(this.i);
@@ -1482,15 +1488,18 @@ class RtfReader {
     if (st.dest === 'sp' || st.dest === 'sn' || st.dest === 'sv') {
       if (w === 'sn' && st.dest === 'sp') st.dest = 'sn';
       else if (w === 'sv' && st.dest === 'sp' && this.spName.trim() === 'pib' && this.shape && !this.shape.hadText) st.dest = 'pib';
-      else if (w === 'sv' && st.dest === 'sp') st.dest = CROP_PROPS.has(this.spName.trim()) ? 'sv' : 'skip';
+      else if (w === 'sv' && st.dest === 'sp') st.dest = SHAPE_PROPS.has(this.spName.trim()) ? 'sv' : 'skip';
       else if (w === 'bin') this.skipBin(n);
       else if (w === 'uc') st.uc = n ?? 1;
       else if (w === 'u') this.skipFallback(st.uc);
       return;
     }
+    // (the picture property's value: its picture, and nothing else)
+    if (st.dest === 'pib' && w !== 'pict') { if (w === 'bin') this.skipBin(n); else if (w === 'uc') st.uc = n ?? 1; else if (w === 'u') this.skipFallback(st.uc); else if (SKIP.has(w)) st.dest = 'skip'; return; }
     switch (w) {
       case 'object': if (st.dest === 'text') { this.objects.push({ depth: this.stack.length, shown: false, picture: false }); st.dest = 'object'; } else st.dest = 'skip'; return;
       case 'listtable': case 'listoverridetable': st.dest = 'listtbl'; return;
+      case 'shpgrp': st.grouped = true; return;
       case 'shp': this.shapes.push({ depth: this.stack.length, l: 0, t: 0, r: 0, b: 0, wr: 2, behind: false, hadText: false }); st.dest = 'shpbody'; return;
       // the number of a list item as typed (\listtext), kept as text where the list it names isn't in the file
       case 'listtext':
@@ -1707,21 +1716,8 @@ class RtfReader {
       case 'fi': this.ps.firstLine = (n ?? 0) / TWIP; return;
       case 'keepn': this.ps.keepNext = true; return;
       case 'pagebb': this.ps.pageBreak = true; return;
-      case 'sl': {
-        const v = n ?? 0;
-        if (v === 0) { this.ps.line = undefined; this.ps.linePt = undefined; this.ps.lineRule = undefined; return; }
-        // a multiple of single (with \slmult1), or points, exact when negative
-        this.ps.linePt = linePoints(Math.abs(v) / TWIP);
-        this.ps.lineRule = v < 0 ? 'exact' : 'atLeast';
-        // (\\slmult1 written before it)
-        if (this.ps.slmult) this.lineTimesSingle();
-        this.ps.slmult = undefined;
-        return;
-      }
-      case 'slmult':
-        if (n === 1 && this.ps.linePt) this.lineTimesSingle();
-        else if (!this.ps.linePt && this.ps.line === undefined) this.ps.slmult = n === 1 || undefined;
-        return;
+      case 'sl': this.ps.sl = n ?? 0; this.lineSpacing(); return;
+      case 'slmult': this.ps.slmult = n === 1; this.lineSpacing(); return;
       case 'pnlvlblt': this.ps.list = 'bullet'; return;
       case 'pnlvlbody': case 'pndec': this.ps.list ??= 'number'; return;
       // (a paragraph in a table: only when a row was set out (\\trowd, RTF 1.9.1 Tables); a stray \\intbl with no row defined anywhere is a plain paragraph)
@@ -1966,12 +1962,15 @@ class RtfReader {
     return id;
   }
 
-  /** The line spacing read is a multiple of single spacing (\slmult1). */
-  private lineTimesSingle(): void {
-    if (!this.ps.linePt) return;
-    this.ps.line = Math.round((this.ps.linePt * TWIP / 240) * 100) / 100;
-    this.ps.linePt = undefined;
-    this.ps.lineRule = undefined;
+  /** The line spacing \\slN and \\slmultN give, whichever came first (each holds until \\pard or its next): a multiple of single spacing, or points, exact when negative; none for 0. */
+  private lineSpacing(): void {
+    const { sl, slmult } = this.ps;
+    // (\\slmultN alone: nothing said about the spacing)
+    if (sl === undefined) return;
+    const pt = linePoints(Math.abs(sl) / TWIP) ?? 0;
+    this.ps.line = pt && slmult ? Math.round((pt * TWIP / 240) * 100) / 100 : undefined;
+    this.ps.linePt = pt && !slmult ? pt : undefined;
+    this.ps.lineRule = pt && !slmult ? (sl < 0 ? 'exact' : 'atLeast') : undefined;
   }
 
   /** A word inside a shape's group (RTF 1.9.1, Drawing Object Properties: \shpleft, \shpwr...): its place and its text. */
@@ -1992,7 +1991,7 @@ class RtfReader {
       case 'shpfblwtxt': sh.behind = n === 1; return;
       case 'sp': this.st.dest = 'sp'; this.spName = ''; this.spValue = ''; return;
       // its result, written with \* or without (RTF 1.9.1, Drawing Objects: {\shprslt ...}), as groupOpened reads it
-      case 'shprslt': this.st.dest = sh.hadText || sh.hasPicture ? 'skip' : 'text'; return;
+      case 'shprslt': this.st.dest = sh.hadText ? 'skip' : 'text'; return;
       case 'shptxt':
         sh.hadText = true;
         if (this.notes.length >= MAX_NOTE_NESTING) { this.warnings.add(DEEP_NOTES_NOTE); this.st.dest = 'text'; return; }
@@ -2012,12 +2011,15 @@ class RtfReader {
   private endShapeProperty(): void {
     const name = this.spName.trim(), v = Number(this.spValue.trim());
     const sh = this.shape;
-    if (!sh || !CROP_PROPS.has(name) || !Number.isFinite(v)) return;
+    if (!sh || !SHAPE_PROPS.has(name) || !Number.isFinite(v)) return;
+    if (name === 'rotation') { sh.rot = v; return; }
+    if (name === 'fHidden') { sh.hidden = v !== 0; return; }
     const side = ({ cropFromLeft: 'l', cropFromTop: 't', cropFromRight: 'r', cropFromBottom: 'b' } as const)[name as 'cropFromLeft'];
     (sh.crop ??= {})[side] = Math.max(0, v / 65536);
   }
 
-  private endPicture(): void {
+  /** The picture just read, put in the text. `ofShape`: the one a shape's properties hold. */
+  private endPicture(ofShape = false): void {
     const p = this.pict;
     this.pict = null;
     if (!p) return;
@@ -2061,12 +2063,10 @@ class RtfReader {
     const w = fullW * (cut ? 1 - crop.l - crop.r : 1) * (p.scaleX ?? 1), h = fullH * (cut ? 1 - crop.t - crop.b : 1) * (p.scaleY ?? 1);
     const r4 = (v: number) => Math.round(v * 10000) / 10000;
     const o: Extract<DocObject, { kind: 'picture' }> = { kind: 'picture', src, w: Math.round(w * 100) / 100, h: Math.round(h * 100) / 100, ...(px ? { px } : {}), ...(cut ? { crop: { l: r4(crop.l), t: r4(crop.t), r: r4(crop.r), b: r4(crop.b) } } : {}) };
-    // (a floating picture given in its shape's properties, {\\sp{\\sn pib}{\\sv ...}}, is as large as its shape; its result, \\shprslt, is another copy of it)
-    const sh = this.shape, inShape = this.stack.some((x) => x.dest === 'pib');
-    if (inShape && sh) {
-      if (sh.r > sh.l && sh.b > sh.t) { o.w = Math.round(((sh.r - sh.l) / TWIP) * 100) / 100; o.h = Math.round(((sh.b - sh.t) / TWIP) * 100) / 100; }
-      sh.hasPicture = true;
-    }
+    const sh = this.shape;
+    // (as large as its shape, up to the most a picture is read as; a turned one keeps its own size, as its shape's box is the turned one's)
+    if (ofShape && sh && !sh.rot && sh.r > sh.l && sh.b > sh.t) { o.w = Math.round((Math.min(sh.r - sh.l, 31680) / TWIP) * 100) / 100; o.h = Math.round((Math.min(sh.b - sh.t, 31680) / TWIP) * 100) / 100; }
+    if (sh) sh.shown = true;
     this.place(o, this.outerLook());
   }
 
@@ -2986,7 +2986,7 @@ class RtfWriter {
 
   fontTable(): string {
     const kind = (f: string) => (/mono|courier/i.test(f) ? 'fmodern' : /serif|times|georgia|garamond|baskerville|merriweather|cambria|palatino/i.test(f) && !/sans/i.test(f) ? 'froman' : /symbol/i.test(f) ? 'ftech' : 'fswiss');
-    return `{\\fonttbl${this.fonts.map((f, i) => `{\\f${i}\\${kind(f)}\\fcharset${/^symbol(?: mt)?$/i.test(f) ? 2 : 0} ${rtfText(f)};}`).join('')}}`;
+    return `{\\fonttbl${this.fonts.map((f, i) => `{\\f${i}\\${kind(f)}\\fcharset${/^symbol(?: ?mt)?$/i.test(f) ? 2 : 0} ${rtfText(f)};}`).join('')}}`;
   }
 
   /** An author's place in the revision table (\revtbl, RTF 1.9.1), from 1: the first, 0, is "Unknown", as Word writes it; 0 for no author. */
@@ -3285,7 +3285,7 @@ class RtfWriter {
       return { indent: it.level > 1 ? INDEX_INDENT * (it.level - 1) : 0, right: right && it.level > 0, body };
     };
     if (o.kind === 'index') return fieldAt(indexInstr(o), lines(indexItems(t, () => '', o.letters, this.deps.gone).map((it) => item(it, !!o.right))));
-    const cats = o.cat ? [o.cat] : [...new Set(authorities(t).map((a) => a.cat))].sort((a, b) => a - b);
+    const cats = o.cat ? [o.cat] : [...new Set(authorities(t, this.deps.gone).map((a) => a.cat))].sort((a, b) => a - b);
     if (!cats.length) cats.push(1);
     return cats.map((c, k) => (k ? '\\par ' : '') + fieldAt(toaInstr(c, o.passim), lines(toaItems(t, c, () => '', o.passim, this.deps.gone).map((it) => item(it, true))))).join('');
   }

@@ -48,6 +48,9 @@ describe('Pasted web text nested very deep', () => {
   });
   it('keeps the space between a last line and the text after its tag', () => {
     expect(text(`<div>${deep('One<br>two ')}<b>three</b></div>`)).toBe('One\ntwo three');
+    // (a block after it starts one line, not two)
+    for (const next of ['<p>b</p>', '<ul><li>b</li></ul>', '<span><p>b</p></span>']) expect(text(`<div>${deep('<div>a</div>')}${next}</div>`), next).toBe('a\nb');
+    expect(text(`<div><p>${deep('a<br>')}</p><p>b</p></div>`)).toBe('a\nb');
     // (as before: one line, and nothing for spaces round a block)
     expect(text(`<div>${deep(' One ')}<b>two</b></div>`)).toBe('One two');
     expect(text(`<div>${deep('One<br>two ', 'div')}<p>three</p></div>`).split('\n').map((s) => s.trimEnd())).toEqual(['One', 'two', 'three']);
@@ -78,6 +81,10 @@ describe('RTF files', () => {
   it('show ? for a \\\' with no two hex digits after it', () => {
     expect(plain(read("\\pard a\\'-1b\\par"))).not.toContain('\uffff');
     expect(plain(read("\\pard caf\\'e9\\par"))).toContain('café');
+    // (the brace after one is still the group's end)
+    const got = read("\\pard a{\\b x\\'4}y\\par");
+    expect(plain(got)).toContain('ax?y');
+    expect(got.runs.find((r) => r.text.includes('y'))?.bold).toBeUndefined();
   });
   it('read \\slmult1 written before its \\sl', () => {
     // RTF 1.9.1, Paragraph Formatting Properties: \slmult1, multiple line spacing relative to Single; 240 twips a line
@@ -85,6 +92,9 @@ describe('RTF files', () => {
     expect(one.line).toBe(1.5);
     expect(one.linePt).toBeUndefined();
     expect(read('\\pard\\sl360\\slmult1 a\\par').paras[0].line).toBe(1.5);
+    // (it holds until \pard: the next paragraph's \sl is a multiple too, and \slmult0 after it gives points)
+    expect(read('\\pard\\slmult1\\sl360 a\\par\\sl480 b\\par').paras.map((p) => [p.line, p.linePt])).toEqual([[1.5, undefined], [2, undefined]]);
+    expect(read('\\pard\\sl360\\slmult1 a\\par\\sl-480\\slmult0 b\\par').paras[1]).toMatchObject({ linePt: 24, lineRule: 'exact' });
     // (\slmult0: points; and the next paragraph, after \pard, has none of it)
     expect(read('\\pard\\slmult0\\sl360 a\\par').paras[0].linePt).toBeGreaterThan(0);
     expect(read('\\pard\\slmult1\\sl360 a\\par\\pard\\sl360 b\\par').paras[1].linePt).toBeGreaterThan(0);
@@ -100,12 +110,19 @@ describe('RTF files', () => {
   it('show a floating picture that only its shape\'s properties hold, as large as the shape, once', () => {
     const pict = `{\\pict\\pngblip\\picw40\\pich30\\picwgoal800\\pichgoal600 ${HEX}}`;
     const shp = (more: string) => `\\pard a{\\shp{\\*\\shpinst\\shpleft0\\shptop0\\shpright2160\\shpbottom1440\\shpwr2{\\sp{\\sn shapeType}{\\sv 75}}{\\sp{\\sn pib}{\\sv ${pict}}}}${more}}\\par`;
-    const pics = (d: DocText) => Object.values(d.objects).filter((o) => o.kind === 'picture');
+    const pics = (d: DocText) => d.runs.flatMap((r) => (r.obj !== undefined && d.objects[r.obj]?.kind === 'picture' ? [d.objects[r.obj]] : []));
     // 2160 × 1440 twips
     expect(pics(read(shp('')))).toMatchObject([{ w: 108, h: 72 }]);
     expect(pics(read(shp(`{\\shprslt ${pict}}`)))).toHaveLength(1);
-    // (one that can't be read there: the shape's result is)
+    // (the result, where there is one, is what is shown: one that can't be read in the properties takes nothing from it)
     expect(pics(read(shp(`{\\shprslt ${pict}}`).replace(pict, '{\\pict\\pngblip\\picw40\\pich30 }')))).toHaveLength(1);
+    // (cropped, whichever is written first: 16384 of 65536 is a quarter; a hidden one is not shown; no larger than 22 inches)
+    const prop = (name: string, v: number) => `{\\sp{\\sn ${name}}{\\sv ${v}}}`;
+    expect(pics(read(shp(prop('cropFromLeft', 16384))))).toMatchObject([{ w: 108, h: 72, crop: { l: 0.25 } }]);
+    expect(pics(read(shp(prop('fHidden', 1))))).toHaveLength(0);
+    expect(pics(read(shp('').replace('shpright2160', 'shpright2000000000')))).toMatchObject([{ w: 1584, h: 72 }]);
+    // (in a group: its own result shows them all)
+    expect(pics(read(`\\pard {\\shpgrp{\\*\\shpinst\\shpleft0${shp('').slice('\\pard a'.length, -4)}}{\\shprslt ${pict}}}\\par`))).toHaveLength(1);
   });
 });
 
@@ -123,6 +140,15 @@ describe('Saved RTF', () => {
     const list = (s: string) => s.slice(s.indexOf('INDEX'));
     expect(list(latin(await writeRtf(d)))).toContain('Beta');
     const out = list(latin(await writeRtf(d, { gone: (r) => hidden.has(r) })));
+    expect(out).toContain('Alpha');
+    expect(out).not.toContain('Beta');
+  });
+  it('leaves out of a Word file\'s index and table of authorities what is left out of the text', async () => {
+    const d = docOf([{ text: 'Kept', ps: { xe: [{ main: 'Alpha' }] } }, { text: 'Hidden', ps: { xe: [{ main: 'Beta' }] } }, { text: 'Last' }, { obj: 1 }], { 1: { kind: 'index' } as DocObject });
+    const hidden = new Set(d.runs.slice(1, 4));
+    const list = (s: string) => s.slice(s.indexOf(' INDEX'));
+    expect(list(await docXml(d))).toContain('Beta');
+    const out = list(await docXml(d, { gone: () => (r) => hidden.has(r) }));
     expect(out).toContain('Alpha');
     expect(out).not.toContain('Beta');
   });
@@ -202,6 +228,9 @@ describe('Saved Word files', () => {
   it('give form fields names a bookmark can have, and no two the same but for their capitals', async () => {
     const f = (name: string): DocObject => ({ kind: 'form', type: 'text', name, value: '' }) as DocObject;
     const xml = await docXml(docOf([{ obj: 1 }, { obj: 2 }, { obj: 3 }], { 1: f('2nd'), 2: f('Mass'), 3: f('mass') }));
+    // (a paragraph's bookmark that is the field's name in other capitals is the field's, written once)
+    const both = await docXml(docOf([{ obj: 1, ps: { marks: ['MASS'] } }], { 1: f('Mass') }));
+    expect(both.match(/<w:bookmarkStart [^>]*w:name="mass"/gi)).toHaveLength(1);
     const names = [...xml.matchAll(/<w:ffData><w:name w:val="([^"]*)"/g)].map((m) => m[1]);
     expect(names).toHaveLength(3);
     // (17.16.5 and 17.13.6.2: the field's name is a bookmark's; a bookmark's name starts with a letter)
@@ -261,7 +290,7 @@ describe('OpenDocument texts', () => {
   };
   const span = (props: string, parent = '') => readOdt(file('<text:p><text:span text:style-name="T1">a</text:span></text:p>', `<style:style style:name="T1" style:family="text"${parent ? ' style:parent-style-name="Hi"' : ''}><style:text-properties ${props}/></style:style>`, parent && `<style:style style:name="Hi" style:family="text"><style:text-properties ${parent}/></style:style>`)).doc.runs[0];
   it('read no spaces for a count of 0', () => {
-    expect(plain(readOdt(file('<text:p>a<text:s text:c="0"/>b<text:s/>c<text:s text:c="3"/>d</text:p>')).doc)).toBe('ab c   d');
+    expect(plain(readOdt(file('<text:p>a<text:s text:c="0"/>b<text:s/>c<text:s text:c=" 3 "/>d</text:p>')).doc)).toBe('ab c   d');
   });
   it('take a transparent background as no highlight, over the one of the style it is based on', () => {
     expect(span('fo:font-weight="bold"', 'fo:background-color="#ffff00"').highlight).toBe('#ffff00');
