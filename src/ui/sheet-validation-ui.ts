@@ -21,7 +21,7 @@ import { ruleOutside, VALIDATION } from '../sheet/rule-moves';
 export interface ValidationUiHost {
   readonly view: SheetView;
   /** One undoable change to the sheet showing. */
-  edit(label: string, fn: (s: Sheet) => void): void;
+  edit(label: string, fn: (s: Sheet) => void): boolean | void;
   flash(msg: string, ms?: number): void;
 }
 
