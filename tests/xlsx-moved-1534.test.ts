@@ -169,6 +169,44 @@ describe('A chemistry formula moved in Excel', () => {
     }
   });
 
+  it('keeps the value Excel shows when only the cell it reads by a fixed row, or on another sheet, was cut', async () => {
+    // (toluene less benzene is CH2: 14.027 from standard atomic weights, IUPAC 2021, H 1.008, C 12.011)
+    const CH2 = 12.011 + 2 * 1.008;
+    for (const [formula, from] of [['=MW(A2)-MW($A$1)', 'A1'], ['=MW(A2)-MW(A$1)', 'A1'], ['=MW(A2)-MW($A$1:$A$1)', 'A1'], ['=MW(A2)-SUM($E$1:$E$2)', 'E2']]) {
+      const wb = await sheetOf({ A1: 'c1ccccc1', A2: 'Cc1ccccc1', E1: '40', E2: '38.114', B2: formula });
+      const f = await saved(wb);
+      expect(await opened(f, 1, 1), formula).toEqual({ input: formula, said: false });
+      const got = await opened(moved(f, cut(from, 'D1')), 1, 1);
+      expect(Number(got.input), formula).toBeCloseTo(CH2, 1);
+      expect(got.said, formula).toBe(true);
+      // (what it reads by its own row, cut as well: the same)
+      expect((await opened(moved(f, (at) => (at === from ? 'D1' : at === 'A2' ? 'D2' : at)), 1, 1)).said, formula).toBe(true);
+    }
+  });
+
+  it('keeps the value Excel shows when what it reads on its own sheet stayed and the cell on the other sheet was cut', async () => {
+    const one = await sheetOf({ A2: 'Cc1ccccc1' }), two = new Workbook(['Data', 'Ref']);
+    two.chem = one.chem;
+    two.build(() => { two.sheets[1].setInput(0, 0, 'c1ccccc1'); two.sheet.setInput(1, 0, 'Cc1ccccc1'); two.sheet.setInput(1, 1, '=MW(A2)-MW(Ref!A1)'); });
+    two.recalc();
+    await (two.chem as SheetChem).settled();
+    two.recalc();
+    const f = await saved(two), REF = 'xl/worksheets/sheet2.xml';
+    expect(await opened(f, 1, 1)).toEqual({ input: '=MW(A2)-MW(Ref!A1)', said: false });
+    expect(text(f, REF)).toContain('<c r="A1"');
+    f[REF] = strToU8(text(f, REF).replace('<c r="A1"', '<c r="D1"'));
+    const got = await opened(f, 1, 1);
+    expect(Number(got.input)).toBeCloseTo(12.011 + 2 * 1.008, 1);
+    expect(got.said).toBe(true);
+  });
+
+  it('stays a formula when a sort took what it reads along and its fixed cell stayed', async () => {
+    const wb = await sheetOf({ A1: 'c1ccccc1', A2: 'Cc1ccccc1', B2: '=MW(A2)-MW($A$1)', A3: 'CCO', B3: '=MW(A3)-MW($A$1)', A4: 'O', B4: '=MW(A4)-MW($A$1)' });
+    const f = moved(await saved(wb), swapRows(2, 4));
+    expect(await opened(f, 3, 1)).toEqual({ input: '=MW(A4)-MW($A$1)', said: false });
+    expect(await opened(f, 1, 1)).toEqual({ input: '=MW(A2)-MW($A$1)', said: false });
+  });
+
   it('stays a formula when it reads no cell by a relative row', async () => {
     const wb = await sheetOf({ A1: '1', A2: '2', A3: '3', B3: '=SUM($A$1:$A$3)*MW("CCO")' });
     expect(await opened(moved(await saved(wb), cut('B3', 'B6')), 5, 1)).toEqual({ input: '=SUM($A$1:$A$3)*MW("CCO")', said: false });

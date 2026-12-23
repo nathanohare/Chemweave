@@ -830,7 +830,7 @@ export function cutAway(sheets: { s: Sheet; ms: ModelSheet; m: Mover; raw: Map<n
   }
   const rawOf = new Map(sheets.map((x) => [x.s.name.toLowerCase(), x.raw]));
   let kept = 0;
-  for (const { s, put, raw } of sheets) for (const f of put) {
+  for (const { s, put } of sheets) for (const f of put) {
     const was = formulaRefs(f.x.formula!), is = formulaRefs(f.formula);
     if (was.length !== is.length) continue;
     const reads = was.some((r, i) => {
@@ -849,8 +849,9 @@ export function cutAway(sheets: { s: Sheet; ms: ModelSheet; m: Mover; raw: Map<n
       }
       return false;
     });
-    // (what it reads is as it was saved: a sort took all of it along)
-    if (!reads || (typeof f.x.reads === 'number' && f.x.reads === readsKey(f.formula, s.name, (r, c) => spillHash(raw.get(keyOf(r, c)) ?? null)))) continue;
+    // (`reads` says nothing here: it is only made of what the formula reads by a relative row, and one of those empty now
+    // would not give it. A cell read by a fixed row, or on another sheet, is told by `held` alone)
+    if (!reads) continue;
     s.setCell(f.r, f.c, f.was);
     for (const [k, cell] of f.cleared) s.setCell(rowOf(k), colOf(k), cell);
     kept++;
