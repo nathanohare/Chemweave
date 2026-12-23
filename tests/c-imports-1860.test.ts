@@ -42,12 +42,15 @@ describe('an imported shift column of another nucleus', () => {
 });
 
 describe('a percentage with brackets over a reaction arrow', () => {
-  const rows = async (text: string) => {
+  const rows = async (text: string, runs: Parameters<Doc['addCaption']>[0]['runs'] = [{ text }]) => {
     const doc = new Doc();
-    const cap = doc.edit('cap', () => doc.addCaption({ x: 0, y: 0, runs: [{ text }], justify: 'left' }));
+    const cap = doc.edit('cap', () => doc.addCaption({ x: 0, y: 0, runs, justify: 'left' }));
     return (await stoichRows(doc, [{ role: 'Conditions', atoms: [], cap, species: [] }], async () => ({ results: [] }))).map((r) => [r.role, r.name]);
   };
   it('is a reagent when the brackets say what it is a strength of', async () => {
+    // (its digits lowered with Subscript, as Chemical Formula sets them)
+    const typed = await rows('', [{ text: '98% (H' }, { text: '2', face: 32 }, { text: 'SO' }, { text: '4', face: 32 }, { text: ')' }]);
+    expect(typed).toEqual([['Reagent', '98% (H₂SO₄)']]);
     for (const t of ['30% (aq.)', '37% (w/w)', '98% (H2SO4)', '95% (EtOH)', '30% (in water)', '30% (w/w, aq.)', '98% (conc. H2SO4)', '30% (H2O2)', '48% (aq. HBr)', '96% (ethanol)', '98% (H₂SO₄)', '30% (H₂O₂)', '50% (wt./wt.)']) expect(await rows(t), t).toEqual([['Reagent', t]]);
   });
   it('is a yield with anything else in them', async () => {
