@@ -101,7 +101,8 @@ export function chargeText(charge: number): string {
 
 /**
  * A formula (its charge written as chargeText writes it) with real subscripts and a raised charge, for
- * places that hold only plain text (a tip, a message): C₈H₁₀N₄O₂, C₄H₁₂N₂²⁺. Never for a file or a search.
+ * places that hold only plain text (a tip, a message): C₈H₁₀N₄O₂, C₄H₁₂N₂²⁺. Never for a file, and in a search only
+ * beside the formula itself.
  */
 export function formulaCharacters(formula: string): string {
   const sign = /[+−]$/.exec(formula)?.[0] ?? '';
