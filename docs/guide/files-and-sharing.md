@@ -206,7 +206,7 @@ The choices are remembered for each mode. In the Windows app you also pick the p
 | Tab | Its own choices |
 |---|---|
 | Canvas | Each page of the page grid (blank ones skipped) or the whole drawing on one page; the selected structures and objects by themselves |
-| Presentation | Full page slides, notes pages, the outline, or handouts; frames; hidden slides; comments; the slides selected in the slide list |
+| Presentation | Full page slides, notes pages (long notes on more pages, or scaled to fit), the outline, or handouts; frames; hidden slides; comments; the slides selected in the slide list |
 | Design | Every page, or the ones you pick, at its own size or fitted to the paper |
 | Document | **Print Markup** on (every tracked change marked) or off (as it would be with every change accepted); the selected text by itself |
 | Spreadsheet | The active sheet, the selected cells or the entire workbook; gridlines, headings and **Print Titles…**; the sheet's own page setup |

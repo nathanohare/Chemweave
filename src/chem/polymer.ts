@@ -379,6 +379,15 @@ export interface RepeatExpansion {
   drawn: { group: RepeatGroup; units: Map<number, number>[]; nested: boolean }[];
 }
 
+/**
+ * Is a repeat group one of the structure's whose atoms are `ids`? Not a polymer's round a counterion
+ * or a solvent drawn whole inside its brackets: with no bond crossing them, it is a molecule of its
+ * own, weighed as one. (A numbered group's says how many of it there are, so it stays its own.)
+ */
+export function unitOf(g: RepeatGroup, ids: ReadonlySet<number>): boolean {
+  return g.inner.some((id) => ids.has(id)) && (g.count !== null || !g.crossing.length || g.crossing.some((c) => ids.has(c.inner)));
+}
+
 /** Said when a structure with a numbered repeat group too large to draw out is asked for its SMILES. */
 export const REPEAT_LEFT_SMILES = 'The structure has a numbered repeat group that can\'t be drawn out (labeled 0, too large to draw out, or with no one way to repeat it), so it has no one SMILES (one unit\'s would be another compound).';
 /** Said when a structure with a numbered repeat group too large to draw out is asked for its name. */
@@ -436,7 +445,7 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
     return n;
   };
   const weigh = (list: Iterable<number>) => { let t = 0; for (const id of list) t += weight(id); return t; };
-  const mine = groups.filter((g) => g.inner.some((id) => ids.has(id)));
+  const mine = groups.filter((g) => unitOf(g, ids));
   // (the ions typed as text inside each group, copied with its unit (speciesDrawnOut), and the text boxes they are: with a
   // cap of their own, so a structure that can be drawn out still is with the ion each unit needs)
   const typedIn = new Map<RepeatGroup, number>(), typedUnit = new Map<RepeatGroup, number>();
@@ -800,7 +809,7 @@ function weighedUnit(g: RepeatGroup, pieces: readonly { counts: Record<string, n
  * neither gives a wrong formula.
  */
 export function leftUnitsProblem(groups: readonly RepeatGroup[], left: readonly RepeatGroup[], ids: ReadonlySet<number>, hasCounts: boolean): string | null {
-  const mine = (g: RepeatGroup) => g.count !== 1 && g.inner.some((id) => ids.has(id));
+  const mine = (g: RepeatGroup) => g.count !== 1 && unitOf(g, ids);
   const counted = left.filter(mine);
   if (!counted.length) return null;
   const numbered = counted.filter((g) => g.count !== null);

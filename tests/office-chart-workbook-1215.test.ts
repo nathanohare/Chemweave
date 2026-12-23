@@ -92,6 +92,21 @@ describe('a Word chart keeps its data workbook while its data is unchanged (coor
     expect(strFromU8(unzipSync(twice)['customXml/item1.xml'])).not.toContain('UEsDB');
   });
 
+  it('saves the workbook of a chart with more data than is shown, again and again', async () => {
+    const f = unzipSync((await wordFile()).bytes), part = 'word/charts/chart1.xml';
+    // (eleven caches of 100,000 points: more than a chart keeps)
+    const xml = strFromU8(f[part]), at = xml.indexOf('<c:ser>'), end = xml.indexOf('</c:ser>', at) + 8;
+    const ser = (i: number) => `<c:ser><c:idx val="${i + 5}"/><c:order val="${i + 5}"/><c:val><c:numRef><c:f>Sheet1!$${'EFGHIJKLMNO'[i]}$2:$${'EFGHIJKLMNO'[i]}$100001</c:f><c:numCache><c:ptCount val="100000"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser>`;
+    f[part] = strToU8(xml.slice(0, end) + Array.from({ length: 11 }, (_, i) => ser(i)).join('') + xml.slice(end));
+    let bytes = rezip(f);
+    for (let k = 0; k < 2; k++) {
+      const read = await readDocx(bytes);
+      if (!k) expect(read.warnings.join(' ')).toMatch(/more data than can be kept/);
+      bytes = await writeDocx(read.doc, deps);
+      expect(await bookOf(unzipSync(bytes)['word/embeddings/Microsoft_Excel_Worksheet1.xlsx'])).toEqual({ b3: '=80+5', sheets: ['Sheet1', 'Notes'] });
+    }
+  }, 60_000);
+
   it('makes a new workbook from the cells once the chart\'s data is changed', async () => {
     const { bytes } = await wordFile();
     const doc = (await readDocx(bytes)).doc;

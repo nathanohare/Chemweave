@@ -35,6 +35,7 @@ import { labelHydrogens, labelWithoutCharge, radicalElectrons, ruleHydrogens, st
 import { bytesHash, xml } from './ooxml';
 import { descendants, parseNoDoctype } from './xml';
 import { cutTo } from '../text/space-runs';
+import { bringNear, MAX_PLACE, soundNumbers, type PlaceIn } from './far-places';
 
 export const CML_NS = 'http://www.xml-cml.org/schema';
 export const C4W_NS = 'http://www.chem4word.com/cml';
@@ -271,6 +272,12 @@ function readRoot(root: Element, notes: ReadNotes = { ids: new Map(), wedges: ne
     const label = statedHLabel(a.z, n - drawn, sum, a.charge, a.radical);
     if (label) a.label = label;
   }
+  // (an atom extremely far off is brought closer, as opening the file does: sceneToDoc. Half as far as may be when the
+  // structure is then sized to the drawing it is pasted in, at up to 30 points a bond)
+  const at = atoms.map((a): PlaceIn => [a, 'x', 'y']);
+  soundNumbers(at);
+  const long = bonds.map((b) => { const p = byId.get(b.a1)!, q = byId.get(b.a2)!; return Math.hypot(p.x - q.x, p.y - q.y); }).filter((l) => l > 1e-6).sort((p, q) => p - q);
+  bringNear(at, (MAX_PLACE * (long.length ? long[long.length >> 1] : 30)) / 60);
   const c: Contents = { atoms, bonds, captions: [], arrows: [], shapes: [] };
   if (wedges.size) shapeWedgesRead(c, wedges, places);
   return c;
@@ -454,7 +461,22 @@ function cmlOrder(b: Element): string {
 }
 /** The note for a Word file whose Chem4Word structures have quadruple bonds. */
 export const C4W_QUADRUPLE_NOTE = 'Chem4Word has no quadruple bond: it shows the quadruple bonds of Chem4Word structures as triple bonds (they stay quadruple when the file is opened here again).';
+/** A CML bond's order as the number it is read as, for File ▸ Open of a CML file (cmlMolecule in chem-formats.ts): 0.5 for a partial bond, 4 for a quadruple one. */
+export const cmlBondOrder = (b: Element): number => orderValue(cmlOrder(b));
 const STEREO_OUT: Partial<Record<Bond['display'], string>> = { wedge: 'W', hashWedge: 'H', wavy: 'S', bold: 'Thick', hollowWedge: 'W', wavyWedge: 'S' };
+/**
+ * What a CML bond says of its look beside its stereo mark, for File ▸ Open of a CML file (cmlMolecule
+ * in chem-formats.ts), as readRoot reads it: Chem4Word's thick bond, a partial bond's dashes, the look written in c4w:display
+ * while the stereo mark is still the one written beside it (a wedge, a wavy or a plain bond needs
+ * none), and a group placed on a chair with no face given (Bond.faceGuessed).
+ */
+export function c4wBondLook(b: Element, order: number): { display?: Bond['display']; faceGuessed?: true } {
+  const stereo = stereoMark(all(b, 'bondStereo')[0], order);
+  const own = b.getAttributeNS(C4W_NS, 'display') ?? b.getAttribute('c4w:display');
+  const says = own && own !== 'solid' && (DISPLAYS as readonly string[]).includes(own) && (STEREO_OUT[own as Bond['display']] ?? '') === stereo ? own as Bond['display'] : stereo === 'Thick' ? 'bold' : order === PARTIAL && !stereo && own !== 'solid' ? 'dash' : undefined;
+  const guessed = !stereo && (b.getAttributeNS(C4W_NS, 'faceGuessed') ?? b.getAttribute('c4w:faceGuessed')) === 'true';
+  return { ...(says ? { display: says } : {}), ...(guessed ? { faceGuessed: true } : {}) };
+}
 /** The look a bond's CML stereo mark (or, for a partial bond, its order) says: one written with another has a c4w:display. */
 const plainLook = (b: Bond): string => {
   const stereo = STEREO_OUT[b.display];
