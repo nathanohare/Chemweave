@@ -33,23 +33,24 @@ describe('a density written after its temperature', () => {
       'Specific gravity at 20 = 0.98', 'Relative density at 20 °C (water = 1): 0.98', 'Relative density d 20/4: 0.98', 'Specific gravity at 20-25 °C: 0.98', 'Specific gravity at 293 K is about 0.98', 'Specific gravity at -20 °C: 0.98',
       'Specific gravity at 25 DEG C: 0.98', 'Specific gravity at 15℃: 0.98', 'Specific gravity at 15 oC: 0.98', 'Specific gravity at 20±5 °C: 0.98', 'Specific gravity between 20 and 25 °C: 0.98', 'Specific gravity at 20, 30 and 40 °C: 0.98, 0.97, 0.96',
       'Specific gravity 4/4: 0.98', 'Specific gravity at 20 is 0.98', 'Specific gravity at 20, 0.98', 'Specific gravity @ 20 - 0.98', 'Specific gravity d25 0.98', 'Specific gravity 15.6/15.6 °C: 0.98', 'Specific gravity at 15 °C relative to water at 4 °C: 0.98',
-      'Specific gravity at 20 °C, 1 atm: 0.98', 'Specific gravity at 70 °F and 14.7 psia: 0.98', 'Specific gravity at 20 °C, 1 atmosphere: 0.98', 'Relative density at 20 °C referred to water at 3.98 C: 0.98', 'Specific gravity at 25 °C/4 °C: 0.98 /from table/', 'Specific gravity at 20 °C and 760 mm Hg: 0.98', 'Specific gravity [20 °C]: 0.98', 'Density: 20 deg C: 0.98', '20/4 0.98', 'Relative density (water at 4 °C = 1): 0.98']) {
+      'Specific gravity at 20 °C, 1 atm: 0.98', 'Specific gravity at 70 °F and 14.7 psia: 0.98', 'Specific gravity at 70 °F and 14.7 p.s.i.: 0.98', 'Specific gravity at 20 °C and 1.013 bars: 0.98', 'Specific gravity at 15.6/15.6: 0.98', 'Specific gravity at 20/3.98: 0.98', 'Specific gravity at 20 °C, 1 atmosphere: 0.98', 'Relative density at 20 °C referred to water at 3.98 C: 0.98', 'Specific gravity at 25 °C/4 °C: 0.98 /from table/', 'Specific gravity at 20 °C and 760 mm Hg: 0.98', 'Specific gravity [20 °C]: 0.98', 'Density: 20 deg C: 0.98', '20/4 0.98', 'Relative density (water at 4 °C = 1): 0.98']) {
       expect(readDensity([t]), t).toBe(0.98);
     }
   });
   it('is left out where the text has only a temperature or a strength', () => {
     for (const t of ['Specific gravity at 20 °C', 'Specific gravity at 20 °C, boiling point 118 °C', 'Relative density to water at 4 °C', 'Specific gravity @ 17.5 °C: 5% solution, 1.0407', 'Relative density at 20 °C (air = 1): 1.5', 'Density: 20 deg C', '20/4', '20-25',
-      'Specific gravity at 68 °F: 8.34 lb/gal', 'Specific gravity at 20 °C: 10 g/100 mL solution 1.04', 'Specific gravity of gas at 20 °C: 1.5', 'Specific gravity at 20 °C: 1.0 x 10^3 kg/m3', 'Specific gravity: -0.9']) {
+      'Specific gravity at 68 °F: 8.34 lb/gal', 'Specific gravity at 20 °C: 10 g/100 mL solution 1.04', 'Specific gravity of gas at 20 °C: 1.5', 'Specific gravity at 20 °C (10% solution): 1.07', 'Specific gravity at 20 °C: 1.0 x 10^3 kg/m3', 'Specific gravity: -0.9']) {
       expect(readDensity([t]), t).toBeNull();
     }
   });
   it('is read as before where it comes first', () => {
     for (const t of ['Specific gravity 1.02 at 20 °C', 'Specific gravity: 1.02/20 °C', 'Specific gravity: 1.02 (20 °C)', 'Specific gravity (25 °C): 1.02', 'Specific gravity estimated at 1.02', '1.02 deg 15 C/deg 4 C', 'Specific gravity: 1.02 to 1.07', '1.02 at 20 °C/4 °C', 'Specific gravity: 1.02 - 20 °C', 'Specific gravity: 1.02 to 4 °C', 'Specific gravity 1.02 C.', 'Relative density (water = 1): 1.02 g/cc',
-      'Specific gravity: 1.02 at 15 °C /Disodium phosphate dihydrate/', 'Specific gravity: 1.02 @ 20 °C/4 °C /liquid/', 'Specific gravity: 1.02 /Estimated/', 'Specific gravity: 1.02 at 20 °C/water at 4 °C', 'Specific gravity relative to air-free water: 1.02']) {
+      'Specific gravity: 1.02 at 15 °C /Disodium phosphate dihydrate/', 'Specific gravity: 1.02 @ 20 °C/4 °C /liquid/', 'Specific gravity: 1.02 /Estimated/', 'Specific gravity: 1.02 /at 25 °C/', "Specific gravity: 1.02 at 20 °C/4 °C /3,3'-Dichlorobenzidine/", 'Specific gravity (water = 1) of liquid: 1.02', 'Specific gravity, H2O=1: 1.02', 'Specific gravity: 1.02 molten', 'Specific gravity: 1.02 at 20 °C/water at 4 °C', 'Specific gravity relative to air-free water: 1.02']) {
       expect(readDensity([t]), t).toBe(1.02);
     }
     // (dense ones, whose value could be a temperature)
     for (const t of ['Specific gravity 13.534/4', 'Specific gravity: 13.534/20 °C', 'Specific gravity 13.534']) expect(readDensity([t]), t).toBe(13.534);
+    for (const t of ['Specific gravity: 8 /1-Octene/', 'Specific gravity at 20 °C: 8 /3,3-Dimethylbutane/', 'Specific gravity: 8 at 20 °C']) expect(readDensity([t]), t).toBe(8);
   });
   it('is read quickly in a long text', () => {
     const start = performance.now();

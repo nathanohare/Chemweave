@@ -73,9 +73,9 @@ const SIGNED_DEGREES = new RegExp(String.raw`^\s?${DEGREE_SIGN}`, 'i');
 /** A second number after a first: the end of a range, a tolerance, the next of a list ("20-25", "20±5", "20 and 25"), or the temperature of the water it is compared with ("20/4"). */
 const SECOND = /^\s?(\/|±|\+\s?\/?\s?[−-]|[−–—-]|to\b|and\b|or\b|,(?=\s))\s?[−-]?(\d+(?:\.\d+)?)/i;
 /** A number with one of these after it is a pressure. */
-const PRESSURE = /^\s?(?:atm(?:ospheres?)?|m?bar|[hkM]?Pa|mm(?:\s?Hg)?|torr|psi[ag]?)(?![a-z])/i;
+const PRESSURE = /^\s?(?:atm(?:ospheres?)?|m?bars?|[hkM]?Pa|mm(?:\s?Hg)?|torr|psi[ag]?|p\.\s?s\.\s?i\.?)(?![a-z])/i;
 /** What may stand between a temperature and the density measured at it. */
-const BETWEEN = /^(?:[\s:=,~≈<>≤≥@/−–—-]|(?:is|was|at|and|or|d|D|about|circa|ca\.?|approx(?:imately|\.)?|vs\.?|water|h2o|relative|referred|compared|to|with|under|pressure|specific gravity|relative density|density|liquid|solid)(?![a-z]))*$/i;
+const BETWEEN = /^(?:[\s:=,~≈<>≤≥@/−–—-]|(?:is|was|at|and|or|d|D|about|circa|ca\.?|approx(?:imately|\.)?|vs\.?|water|h[2₂]o|relative|referred|compared|to|with|under|pressure|specific gravity|relative density|density|liquid|solid)(?![a-z]))*$/i;
 
 /** Where the temperature that begins with the number at `at` of a text ends ("20 °C/4 °C", "20-25 °C", "20/4", "@ 20"), or null where that number is none. */
 function temperatureEnd(t: string, at: number): number | null {
@@ -92,8 +92,8 @@ function temperatureEnd(t: string, at: number): number | null {
     const m = SECOND.exec(rest());
     if (!m) break;
     const past = t.slice(end + m[0].length, end + m[0].length + 60), more = DEGREES.exec(past), pair = m[1] === '/', second = !m[2].includes('.');
-    // ("20 °C and 760 mm Hg")
-    if (PRESSURE.test(past)) break;
+    // ("20 °C and 760 mm Hg", and a name between slashes, "8 /3,3-Dimethylbutane/", "8 /1-Octene/")
+    if (PRESSURE.test(past) || (pair && /^(?:[,'′]\S|-[a-z])/i.test(past))) break;
     if (!is) {
       // a value may have its temperature after a slash, a dash or "to" ("13.6/4", "0.98/20 °C", "1.02 - 20 °C"): two
       // temperatures are whole numbers, or alike ("15.5/15.5"), or have a value after them ("15.6/4: 0.98"); a single
@@ -101,7 +101,11 @@ function temperatureEnd(t: string, at: number): number | null {
       const value = /^[\s:=]{0,3}\d+\.\d/.test(past.slice(more?.[0].length ?? 0));
       if (pair ? !(whole || m[2] === first[0] || (v >= 10 && value)) : !whole || (v < 10 && !value) || !(more || (second && !/^\s?[%a-z]/i.test(past)))) return null;
       is = true;
-    } else if (!more && (!second || (pair ? false : m[1] === ',' && !/^\s?(?:,|and\b|or\b)/.test(past)))) break;
+    } else if (!more) {
+      // (after a temperature, "at 20/0.98" and "at 20, 0.98" have the value there; "at 15.6/15.6: 0.98" has it later)
+      const later = m[2] === first[0] || /^[\s:=,]{0,3}\d+\.\d/.test(past);
+      if (pair ? !second && !later : !second || (m[1] === ',' && !/^\s?(?:,|and\b|or\b)/.test(past))) break;
+    }
     end += m[0].length + (more?.[0].length ?? 0);
   }
   // (a whole number and then one with a decimal point, "25 0.98", "20 = 0.98")
@@ -111,26 +115,30 @@ function temperatureEnd(t: string, at: number): number | null {
 
 /** The density after a name that ends at `from`, past the temperatures, pressures and remarks before it: where it begins and ends; null where the text has none that is sure. */
 function valueAfter(t: string, from: number, first = /^[^:\d([]*:?\s*/): { at: number; end: number; remarks: string } | null {
-  let end = from, remarks = '';
+  let end = from, remarks = '', past = false;
+  // (the 2 of H2O is no number)
+  t = t.replace(/h2o/gi, 'h₂o');
   for (let n = 0; n < 8; n++) {
     // (a remark in brackets, "(water = 1)", "(20/4 °C)", "[20 °C]")
     const bracket = /^[\s:,]{0,3}(\([^)]{0,80}\)|\[[^\]]{0,80}\])/.exec(t.slice(end, end + 90));
+    // (a solution's, "at 20 °C (10% solution): 1.07")
+    if (bracket && past && bracket[1].includes('%')) return null;
     if (bracket) { remarks += bracket[1]; end += bracket[0].length; continue; }
     const gap = /^[^\d([]{0,80}/.exec(t.slice(end, end + 81))![0], at = end + gap.length;
     if (!/\d/.test(t[at] ?? '')) return null;
-    if (remarks || end > from ? !BETWEEN.test(gap) : first.exec(gap)![0] !== gap) return null;
-    if (/water\s?=\s?$|h2o\s?=\s?$/i.test(gap)) { end = at + /^[\d.]+/.exec(t.slice(at, at + 40))![0].replace(/\.$/, '').length; continue; }
-    const past = temperatureEnd(t, at);
-    if (past !== null) { end = past; continue; }
+    if (past ? !BETWEEN.test(gap) : first.exec(gap)![0] !== gap) return null;
+    if (/(?:water|h₂o)\s?=\s?$/i.test(gap)) { end = at + /^[\d.]+/.exec(t.slice(at, at + 40))![0].replace(/\.$/, '').length; continue; }
+    const degrees = temperatureEnd(t, at);
+    if (degrees !== null) { end = degrees; past = true; continue; }
     const number = PLAIN_NUMBER.exec(t.slice(at, at + 60))?.[0];
     // (a value below zero is none)
     if (!number || /(?:^|[\s:=])[−-]$/.test(gap)) return null;
     end = at + number.length;
     // (a remark between slashes and "/water" are no unit: "2.066 at 15 °C /Disodium phosphate dihydrate/", "1.02 at 20 °C/water")
-    const rest = t.slice(end, end + 200).replace(SLASH_REMARK, ' ').replace(/\/\s?(?:water|h2o)\b/i, ' ');
-    if (PRESSURE.test(rest)) { end += PRESSURE.exec(rest)![0].length; continue; }
+    const rest = t.slice(end, end + 200).replace(SLASH_REMARK, ' ').replace(/\s\/(?!\s?(?:cu|cubic|c?m[23³]?|dm[3³]?|cc|m?l|lit\w*|gal\w*|ft|mol)\b)[^/]{1,200}\/(?=[\s.,;)]|$)/gi, ' ').replace(/\/\s?(?:water|h₂o|room|ambient)(?![a-z])/i, ' ');
+    if (PRESSURE.test(rest)) { end += PRESSURE.exec(rest)![0].length; past = true; continue; }
     // (nor a solution's strength, "Specific gravity @ 17.5 °C: 5% solution, 1.0407", a power of ten or another unit's number)
-    if (/^\s?(?:%|percent|per cent|[MN]\b|mol|wt|[x×*]\s?10)/i.test(rest) || (!/^\s?\/\s?\d/.test(rest) && (unitAfterNumber(rest) ?? 'g/mL') !== 'g/mL')) return null;
+    if (/^\s?(?:%|percent|per cent|[MN]\b|mol(?:e|es|ar|al)?\b|(?:wt|weight)\.?\s?(?:%|per)|[x×*]\s?10)/i.test(rest) || (!/^\s?\/\s?\d/.test(rest) && (unitAfterNumber(rest) ?? 'g/mL') !== 'g/mL')) return null;
     return { at, end, remarks };
   }
   return null;
