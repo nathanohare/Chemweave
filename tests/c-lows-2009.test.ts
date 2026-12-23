@@ -161,7 +161,7 @@ describe('an ion on its own typed with a raised charge or an en dash', () => {
     }
   });
   it('is not made another ion where its charge is wrong', () => {
-    // (phosphate is 3−: PO4 2− has no structure, in a file either)
+    // (phosphate is 3−, PO4(3−), IUPAC Red Book 2005, Table IX: PO4 2− has no structure, in a file either)
     const { doc, atom } = label('PO42−');
     expect(atomWarnings(doc, atom)).not.toEqual([]);
     expect(engine(readCdxml(writeCdxml(doc)).doc)).not.toBe(canon('[O-]P(=O)([O-])[O-]'));
