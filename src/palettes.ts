@@ -46,6 +46,18 @@ export function parsePalettes(raw: unknown): Palette[] {
   return out;
 }
 
+/** What of a file's palettes parsePalettes has no room for, as a sentence, or ''. */
+export function palettesCut(raw: unknown): string {
+  if (!Array.isArray(raw)) return '';
+  const rows = raw.filter((p): p is Record<string, unknown> => !!p && typeof p === 'object');
+  const long = rows.slice(0, PALETTES_MAX).filter((p) => Array.isArray(p.colors) && p.colors.filter(cleanColour).length > PALETTE_MAX).length;
+  const more = rows.length - PALETTES_MAX;
+  return [
+    ...(more > 0 ? [`Only the first ${PALETTES_MAX} palettes were kept (the file has ${rows.length}).`] : []),
+    ...(long ? [`${long} palette${long === 1 ? '' : 's'} had more than ${PALETTE_MAX} colors: only the first ${PALETTE_MAX} were kept.`] : []),
+  ].join(' ');
+}
+
 /** Ready-made rows to start from (Edit Palettes > Add a ready-made row). */
 export const PRESET_PALETTES: Palette[] = [
   // Okabe and Ito's set, told apart by people with the common kinds of colour blindness

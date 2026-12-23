@@ -19,7 +19,7 @@ import type { Contents, Justify, ParaFramePlace, ParaStyle, TableCell, TableData
 import { plainText, type RunStyle } from '../richtext';
 import { LINK_COLOUR } from '../links';
 import { bookmarksOf } from '../document/bookmarks';
-import { believableDpi, dataUrl, imageSize, pictureMime } from '../render/images';
+import { believableDpi, dataUrl, imageSize, pictureMime, pngCutShort } from '../render/images';
 import { CITE, MENTION, parseMarkup, citationsOf, type Paragraph, type Run } from './markup';
 import { fieldKeys, valuesOf, compoundName, printedName, compoundsOf, type Json, type SiCompound, type SiProject, type SiScheme, type SiSection } from './project';
 import { displayId, type IdReport } from './compound-ids';
@@ -739,6 +739,7 @@ class Compiler {
     // (what becomes of a picture that can't be used: a text's figure keeps its place and caption, any other is left out)
     const left = undrawn?.field === 'figure' ? missingSaid : 'omitted';
     if (!bytes) { this.notes.push(`${where}: ${name} is no longer in the project; ${left}.`); return false; }
+    const cut = pngCutShort(bytes);
     // (a figure cropped or turned: drawn so from its picture, which stays as it is)
     if (edit && !/\.pdf$/i.test(name)) {
       const got = await this.editedPicture(name, bytes, edit);
@@ -752,6 +753,7 @@ class Compiler {
       if (!/\.pdf$/i.test(name)) this.notes.push(`${where}: ${name} could not be read as a picture${/\.tiff?$/i.test(name) ? ' (TIFF pictures are not placed in the document yet)' : ''}; ${left}.`);
       return false;
     }
+    if (cut) this.notes.push(`${where}: ${name} is incomplete (its file ends too soon), so part of the picture may be blank. Replace it with a complete copy.`);
     const of = /\.pdf$/i.test(name) ? this.pdfPageCount ?? pics.length : 1;
     const frame = figure && pics.length === 1 && of === 1 && pics[0] ? figureFrame(figure.place, pics[0].w, this.textW) : undefined;
     if (figure && figure.place.position !== 'inline' && !frame) this.notes.push(`${where}: ${name} has more than one page; printed in the line.`);

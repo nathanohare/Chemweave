@@ -26,7 +26,7 @@ import { showContextMenu, type MenuItem } from './context-menu';
 import * as rt from '../richtext';
 import type { ParaStyle, TextRun } from '../model';
 import type { CompiledSi, SiStructureRef, SiTableRef } from '../si/compile-doc';
-import { PT_PER_CM, borderDragRange, borderInsideSpan, borderWidthChange } from '../si/table-format';
+import { borderDragRange, borderInsideSpan, borderWidthChange } from '../si/table-format';
 import { paraStyleAt } from '../document/doc-layout';
 import { blockAt, editableSrc, markedPara, fieldOfSrc, pageToFollow, parseSrc, readingLine, spanAt, type SourceBlock, type SourceSpan } from '../si/source-map';
 import { EditLog, applyEdits, applyToRaw, customIdOf, customSrc, editKind, keptCaptionsOf, locateEdit, isCustomSrc, markupOf, printedOf, shiftSpans, type TakenOut } from '../si/preview-edit';
@@ -37,6 +37,7 @@ import { wordAt, type Place } from '../text/layout';
 import { rulerGeometryOf, type RulerGeometry } from './ruler';
 import { addFormat, blockSrc, clearFormats, clearRaised, linkPieceOn, removeLinks, reanchorFormats, LOOK_KEYS, markupFormat, markupOnly, printedFor, type FormatLook, type ParaLook, type PreviewFormat, type RunFormatLook } from '../si/preview-format';
 import { dragPress } from './drag-press';
+import { inchesShown, lengthUnit } from './length-unit';
 
 /** The SI accent (the bar beside the page chosen, a field's text): the SI color the person chose (View > Mode Colors). */
 function siAccent(): string {
@@ -1156,7 +1157,7 @@ export class SiPreview {
     d.guide!.style.top = `${sc.top - host.top}px`;
     d.guide!.style.height = `${sc.height}px`;
     const w = d.xs[d.k] - d.xs[d.k - 1] + borderWidthChange(d.x - d.left - d.xs[d.k], d.k, d.xs, d.textW, d.centered);
-    d.tip!.textContent = `${(w / PT_PER_CM).toFixed(2)} cm`;
+    d.tip!.textContent = `${Number(inchesShown(w / 72)).toFixed(2)} ${lengthUnit()}`;
     d.tip!.style.left = `${Math.round(x + 6)}px`;
     d.tip!.style.top = `${Math.round(e.clientY - host.top - 24)}px`;
   }

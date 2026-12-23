@@ -99,9 +99,9 @@
     <div class="submenu">
     <button role="menuitem" class="has-sub" aria-haspopup="menu" aria-expanded="false">Margins</button>
     <div class="menu sub" role="menu" hidden>
-        <button role="menuitemradio" aria-checked="false" data-cmd="sheet-margins-normal" title="0.7 in at the sides, 0.75 in top and bottom"><span>Normal</span></button>
-        <button role="menuitemradio" aria-checked="false" data-cmd="sheet-margins-wide" title="1 in all around"><span>Wide</span></button>
-        <button role="menuitemradio" aria-checked="false" data-cmd="sheet-margins-narrow" title="0.25 in at the sides, 0.75 in top and bottom"><span>Narrow</span></button>
+        <button role="menuitemradio" aria-checked="false" data-cmd="sheet-margins-normal" data-length-unit="tip" title="0.7 in at the sides, 0.75 in top and bottom"><span>Normal</span></button>
+        <button role="menuitemradio" aria-checked="false" data-cmd="sheet-margins-wide" data-length-unit="tip" title="1 in all around"><span>Wide</span></button>
+        <button role="menuitemradio" aria-checked="false" data-cmd="sheet-margins-narrow" data-length-unit="tip" title="0.25 in at the sides, 0.75 in top and bottom"><span>Narrow</span></button>
     <hr />
         <button role="menuitem" data-cmd="sheet-margins-custom">Custom Margins…</button>
     </div>
@@ -1835,8 +1835,8 @@
         <div class="rb-row">
           <div class="rb-col">
             <span class="rb-caption">Indent</span>
-            <label class="rb-field" title="From the left margin, in inches (or type cm, mm or pt)"><span class="rb-lead" data-ic-lead="indent-left"></span>Left <input id="doc-ind-left" class="rb-text rb-num" spellcheck="false" /></label>
-            <label class="rb-field" title="From the right margin, in inches (or type cm, mm or pt)"><span class="rb-lead" data-ic-lead="indent-right"></span>Right <input id="doc-ind-right" class="rb-text rb-num" spellcheck="false" /></label>
+            <label class="rb-field" data-length-unit="tip" title="From the left margin, in inches (or type cm, mm or pt)"><span class="rb-lead" data-ic-lead="indent-left"></span>Left <input id="doc-ind-left" class="rb-text rb-num" spellcheck="false" /></label>
+            <label class="rb-field" data-length-unit="tip" title="From the right margin, in inches (or type cm, mm or pt)"><span class="rb-lead" data-ic-lead="indent-right"></span>Right <input id="doc-ind-right" class="rb-text rb-num" spellcheck="false" /></label>
           </div>
           <div class="rb-col">
             <span class="rb-caption">Spacing</span>
@@ -2362,7 +2362,7 @@
       <div class="rb-group">
         <div class="rb-row">
           <div class="rb-col">
-            <label class="rb-field" title="Width of this column, in inches (or type cm, mm or pt)">Column Width <input id="doc-tbl-width" class="rb-text rb-num" spellcheck="false" /></label>
+            <label class="rb-field" data-length-unit="tip" title="Width of this column, in inches (or type cm, mm or pt)">Column Width <input id="doc-tbl-width" class="rb-text rb-num" spellcheck="false" /></label>
             <button data-doc="table-fit" title="Each column as wide as its widest cell, structures at their own size (Word's AutoFit to Contents)">Fit to Contents</button>
           </div>
           <div class="rb-col">
