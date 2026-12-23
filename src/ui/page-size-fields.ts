@@ -62,13 +62,16 @@ function wayOf(v: Record<string, string>): 'portrait' | 'landscape' | undefined 
 /** Orientation shows which way up a custom size typed by hand is. */
 export const followTypedSize: NonNullable<Field['follow']> = (v, changed) => (v.paper === 'custom' && (changed === 'w' || changed === 'h') ? wayOf(v) : undefined);
 
+/** The longest side of a page: 200 inches, the most a PDF page has (ISO 32000-1, Annex C.2). */
+const MAX_SIDE = 14400;
+
 /** The page's width and height in points (inside the half-inch margins) that Page Setup's answers give: a paper size turned to the Orientation picked, a custom size as typed. `was`: the page's size before; a side left as it was shown (or swapped with the other) stays exactly that, not the rounded number in its box. */
 export function pageSizeOf(got: Record<string, string>, was?: { w: number; h: number } | null): { w: number; h: number; name?: string } {
   const p = PAPER.find((x) => x.name === got.paper);
   if (!p) {
     const side = (typed: string, usual: number, olds: number[]) => {
       for (const s of olds) if (typed.trim() === inchesShown((s + 72) / 72)) return s;
-      return Math.max(72, ((inchesRead(typed, NaN) || usual) - 1) * 72);
+      return Math.min(MAX_SIDE - 72, Math.max(72, ((inchesRead(typed, NaN) || usual) - 1) * 72));
     };
     return { w: side(got.w ?? '', 8.5, was ? [was.w, was.h] : []), h: side(got.h ?? '', 11, was ? [was.h, was.w] : []) };
   }

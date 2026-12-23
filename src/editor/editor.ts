@@ -7504,7 +7504,9 @@ export class Editor {
    * structure, the text and chiral flag tied to it, as Cut takes them (withTiedText).
    */
   copyTargets(sel: Selection): Selection {
-    return withTiedText(this.doc, { ...sel, ...copiedIds(this.doc, this.withCellStructures(sel)) });
+    const ids = copiedIds(this.doc, this.withCellStructures(sel));
+    // (bonds clicked out of it only while something is still left out: a hydrogen the structure is read by brings its bond back)
+    return withTiedText(this.doc, { ...sel, ...ids, leftOut: ids.leftOut });
   }
 
   /**

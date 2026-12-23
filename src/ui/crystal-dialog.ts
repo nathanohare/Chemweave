@@ -172,8 +172,9 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
       v.labelPlace = $<HTMLSelectElement>('select[name=labelPlace]').value as LabelPlace;
       v.labelStyle = $<HTMLSelectElement>('select[name=labelStyle]').value as XView['labelStyle'];
       const w = parseFloat(input('w').value), h = parseFloat(input('h').value);
+      // (at most 200 inches, the longest side a PDF page has)
       // (the boxes show whole points: a size left as it was shown stays exactly what it was)
-      const side = (v: number, was: number) => (v === Math.round(was) || !Number.isFinite(v) || (v < 40 && !whole) ? was : Math.max(40, v));
+      const side = (v: number, was: number) => (v === Math.round(was) || !Number.isFinite(v) || (v < 40 && !whole) ? was : Math.min(14400, Math.max(40, v)));
       size = { w: side(w, size.w), h: side(h, size.h) };
       // (and the boxes show what is used)
       if (whole) {
