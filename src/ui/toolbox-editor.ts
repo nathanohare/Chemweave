@@ -8,6 +8,7 @@
 // made, renamed, deleted and put in order here too. Every change shows at once in the toolbox
 // itself, and Undo takes changes back one at a time.
 
+import { keepFocusIn } from './keep-focus';
 import { dragPress } from './drag-press';
 import {
   boxGrid, boxIds, boxTitle, isEditable, isOwnBox, KEEP, MAIN_COLS, overflowOf, withBoxesRestored, withBoxMoved, withBoxShown, withFlyGrid,
@@ -353,23 +354,10 @@ export class ToolboxEditor {
     });
   }
 
-  /**
-   * Draw part of the window again without losing the keyboard's place: what had the focus is found
-   * again among what was drawn, or else the window itself takes it. (Left on the page, the next key
-   * would not reach this window at all, and Ctrl+Z here takes back its last change. Not the toolbox
-   * list: a letter pressed there goes to another toolbox.)
-   */
+  /** Draw part of the window again without losing the keyboard's place. (Not the toolbox list: a letter pressed there goes to another toolbox.) */
   private keepFocus(redraw: () => void): void {
-    const d = this.d!;
-    const had = document.activeElement;
-    const kinds: [string, string][] = [['.tbe-cell', 'i'], ['.tbe-rule', 'r'], ['.tbe-row', 'key'], ['.tbe-group', 'group']];
-    const was = had && d.contains(had) ? kinds.map(([sel, name]) => ({ sel, name, value: had.closest<HTMLElement>(sel)?.dataset[name] })).find((k) => k.value !== undefined) : undefined;
-    redraw();
-    const now = document.activeElement;
-    if (!d.open || (now && now !== document.body && !(d.contains(now) && (now.matches(':disabled') || now.closest('[hidden]'))))) return;
-    const again = was && [...d.querySelectorAll<HTMLElement>(was.sel)].find((el) => el.dataset[was.name] === was.value && !el.matches(':disabled'));
-    if (again && was.sel === '.tbe-cell') this.focusCell(Number(was.value));
-    else (again ?? d).focus({ preventScroll: true });
+    keepFocusIn(this.d!, [['.tbe-cell', 'i'], ['.tbe-rule', 'r'], ['.tbe-row', 'key'], ['.tbe-group', 'group']], redraw,
+      (el) => { if (el.matches('.tbe-cell')) this.focusCell(Number(el.dataset.i)); else el.focus({ preventScroll: true }); });
   }
 
   /** The toolbox's name, the buttons over and under the grid, and the open fly-out's bar. */

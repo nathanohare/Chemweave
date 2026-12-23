@@ -15,7 +15,6 @@ import { defaultToolboxes, withGrid, type ToolboxState } from '../src/ui/toolbox
 import { gridItems } from '../src/ui/toolbox-grid';
 import { RibbonEditor } from '../src/ui/ribbon-editor';
 import { readRibbons } from '../src/ui/ribbon-custom';
-import { macKeys, watchMacTips } from '../src/ui/mac-keys';
 import { grammarIssues } from '../src/text/grammar';
 import { querySmarts } from '../src/chem/props';
 import { followLink, setLinkHost } from '../src/ui/links-ui';
@@ -241,7 +240,20 @@ it('Customize the Ribbon keeps the keyboard in its window as it is drawn again',
   expect((document.activeElement as HTMLElement).dataset.key).toBe(tab.dataset.key);
 });
 
-it('on a Mac, tool tips made after the start name Cmd as the pointer comes to them', () => {
+it('on a Mac, help and link tips made as the app runs name Cmd', async () => {
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+  vi.resetModules();
+  const { infoIcon } = await import('../src/ui/info-tip');
+  const { linkTip } = await import('../src/ui/links-ui');
+  expect(infoIcon('Undo with Ctrl+Z.').getAttribute('aria-label')).toBe('Undo with Cmd+Z.');
+  expect(linkTip('https://example.com/', true)).toMatch(/Cmd\+click/);
+  vi.resetModules();
+});
+
+it('on a Mac, tool tips made after the start name Cmd as the pointer comes to them', async () => {
+  // (loaded here: the rest of this file can then be run on code from before it)
+  const where = '../src/ui/mac-keys';
+  const { macKeys, watchMacTips } = await import(/* @vite-ignore */ where) as typeof import('../src/ui/mac-keys');
   document.body.innerHTML = '<div id="mac" title="Close (Ctrl+W)"><button title="Undo the last change (Ctrl+Z)" aria-label="Undo (Ctrl+Z)"></button></div><div id="pc"><button title="Undo (Ctrl+Z)"></button></div>';
   const mac = document.querySelector<HTMLElement>('#mac')!, pc = document.querySelector<HTMLElement>('#pc')!;
   watchMacTips(mac, true);
@@ -304,7 +316,7 @@ describe('two of one style on pasted text', () => {
 });
 
 it('a ";" in quotes or brackets in a pasted style is part of the value', () => {
-  const run = htmlToRich(`<p><span style="color:#ff0000;font-family:'a;color:#0000ff;b'">x</span></p>`)!.runs[0];
+  const run = htmlToRich(`<p><span style="font-family:'a;color:#0000ff;b';color:#ff0000">x</span></p>`)!.runs[0];
   expect(run.color).toBe('#ff0000');
   const next = htmlToRich(`<p><span style="background:url(data:image/png;base64,AA);color:#ff0000">x</span></p>`)!.runs[0];
   expect(next.color).toBe('#ff0000');

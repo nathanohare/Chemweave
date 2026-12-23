@@ -5,6 +5,7 @@
 // New Group makes a group of your own, which opens like a folder to drag commands into from the
 // list on the left. Every change shows at once in the ribbon; Undo takes them back one at a time.
 
+import { keepFocusIn } from './keep-focus';
 import { inserted, moved, type Pickable } from './toolboxes';
 import { addInfo, setInfo } from './info-tip';
 import { buttonTip, findItem, groupLayout, itemKey, ITEM_BUTTONS, OWN_GROUP_FULL, ownGroupRoom, tabOrder, type RibbonInfo, type RibbonPrefs, type RibbonsPrefs } from './ribbon-custom';
@@ -277,20 +278,9 @@ export class RibbonEditor {
 
   private draw(): void { this.keepFocus(() => this.drawAll()); }
 
-  /**
-   * Draw again without losing the keyboard's place: what had the focus is found again among what was
-   * drawn, or else the window itself takes it (on the page behind, Ctrl+Z would not reach this window).
-   */
+  /** Draw again without losing the keyboard's place. */
   private keepFocus(redraw: () => void): void {
-    const d = this.d!;
-    const had = document.activeElement;
-    const kinds: [string, string][] = [['.rbe-tab', 'key'], ['.rbe-groups > .tbe-tile', 'i'], ['.tbe-row', 'key'], ['.tbe-group', 'group']];
-    const was = had && d.contains(had) ? kinds.map(([sel, name]) => ({ sel, name, value: had.closest<HTMLElement>(sel)?.dataset[name] })).find((k) => k.value !== undefined) : undefined;
-    redraw();
-    const now = document.activeElement;
-    if (!d.open || (now && now !== document.body && !(d.contains(now) && (now.matches(':disabled') || now.closest('[hidden]'))))) return;
-    const again = was && [...d.querySelectorAll<HTMLElement>(was.sel)].find((el) => el.dataset[was.name] === was.value);
-    (again ?? d).focus({ preventScroll: true });
+    keepFocusIn(this.d!, [['.rbe-tab', 'key'], ['.rbe-groups > .tbe-tile', 'i'], ['.tbe-row', 'key'], ['.tbe-group', 'group']], redraw);
   }
 
   private drawAll(): void {

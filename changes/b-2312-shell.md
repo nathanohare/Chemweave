@@ -1,7 +1,7 @@
 Fixed: Settings: AI and Online: the API key box says whether a key is saved for the AI service chosen, not the one the page opened with.
 Fixed: Settings: AI and Online no longer asks about a key saved for another address when none was saved for Other.
 Fixed: Settings: Import Settings says when a file has more palettes, or more colors in one, than Chemweave keeps.
-Fixed: Settings: Keyboard Shortcuts: Enter takes the command picked with the keyboard, not one the list happens to put under a mouse at rest.
+Fixed: Settings: Keyboard Shortcuts: Enter takes the command selected with the keyboard, not one the list happens to put under a mouse at rest.
 Fixed: Crystal Structure: Place on Page works when a size typed on the tab not showing is out of range (it is brought into range).
 Fixed: Customize Toolboxes: a click on a cell's × or fly-out mark right after typing a grid size is no longer lost.
 Fixed: Customize Toolboxes: a button dragged right after typing a grid size is the one that moves or is taken out.
