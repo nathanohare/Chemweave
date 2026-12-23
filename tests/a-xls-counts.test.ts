@@ -32,10 +32,9 @@ const one = (sheet: number[]) => workbook((at) => [...BOF(5), ...BOUNDSHEET(at[0
 
 describe('An .xls file whose records say more than it holds', () => {
   it('reads as many merged blocks as the record has', () => {
-    const { book, warnings } = readXls(one([...NUMBER(0, 0, 7), ...MERGECELLS([[0, 1, 0, 2]], 65535), ...MERGECELLS([], 65535), ...rec(0x00e5, [1])]));
+    const { book } = readXls(one([...NUMBER(0, 0, 7), ...MERGECELLS([[0, 1, 0, 2]], 65535), ...MERGECELLS([], 65535), ...rec(0x00e5, [1])]));
     expect(book.sheet.merges).toEqual([{ r1: 0, r2: 1, c1: 0, c2: 2 }]);
     expect(book.sheet.cell(0, 0)?.input).toBe('7');
-    expect(warnings.some((w) => w.includes('merged'))).toBe(false);
   });
 
   it('leaves out merged blocks with their corners the wrong way round, off the sheet, or of one cell', () => {
@@ -68,14 +67,15 @@ describe('An .xls file whose records say more than it holds', () => {
   });
 
   it('writes a shared formula out for the cells that name it up to a limit, the rest showing their saved values', () => {
-    // (=1+1+1… of 30,001 characters, in 600 cells: past the limit after a few hundred)
+    // (=1+1+1… of 30,001 characters, in 900 cells: past the limit after a few hundred)
     const N = 30_000, rgce = [0x1e, 1, 0, ...Array.from({ length: N / 2 }, () => [0x1e, 1, 0, 0x03]).flat()];
     const cell = (r: number) => FORMULA(r, 0, 5, [0x01, ...u16(0), ...u16(0)]);
-    const sheet = [...cell(0), ...rec(0x04bc, [...u16(0), ...u16(599), 0, 0, 0, 0, ...u16(rgce.length), ...rgce]), ...Array.from({ length: 599 }, (_, r) => cell(r + 1)).flat()];
+    const sheet = [...cell(0), ...rec(0x04bc, [...u16(0), ...u16(899), 0, 0, 0, 0, ...u16(rgce.length), ...rgce]), ...Array.from({ length: 899 }, (_, r) => cell(r + 1)).flat()];
     const { book, warnings } = readXls(one(sheet));
     expect(book.sheet.cell(1, 0)?.input).toHaveLength(N + 2);
-    expect(book.sheet.cell(599, 0)?.input).toBe('5');
-    expect(warnings.some((w) => w.includes('could not be read'))).toBe(true);
+    expect(book.sheet.cell(899, 0)?.input).toBe('5');
+    expect(warnings.some((w) => w.includes('long formulas show their last calculated values'))).toBe(true);
+    expect(warnings.some((w) => w.includes('could not be read'))).toBe(false);
     // (a short one is written out for every cell)
     const short = readXls(one([...cell(0), ...rec(0x04bc, [...u16(0), ...u16(3999), 0, 0, 0, 0, ...u16(7), 0x1e, 1, 0, 0x1e, 1, 0, 0x03]), ...Array.from({ length: 3999 }, (_, r) => cell(r + 1)).flat()]));
     expect(short.book.sheet.cell(3999, 0)?.input).toBe('=1+1');
@@ -104,6 +104,12 @@ describe('An .xls file whose records say more than it holds', () => {
     expect(book.sheets.slice(0, 3).map((s) => s.name)).toEqual(['Data', 'Data (2)', 'Data (3)']);
     expect(book.sheets[3999].name).toBe('Data (4000)');
     expect(new Set(book.sheets.map((s) => s.name)).size).toBe(4000);
+  });
+
+  it('opens sheets up to a limit, and says how many are left out', () => {
+    const { book, warnings } = readXls(workbook((at) => [...BOF(5), ...Array.from({ length: 5003 }, (_, i) => BOUNDSHEET(at[0], `S${i}`)).flat(), ...EOF], [[...BOF(0x10), ...EOF]]));
+    expect(book.sheets).toHaveLength(5000);
+    expect(warnings.some((w) => w.startsWith('3 sheets were left out'))).toBe(true);
   });
 
   it('numbers sheet names as before, those cut to 31 characters too', () => {

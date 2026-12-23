@@ -350,6 +350,9 @@ export const MAX_BLANK_CELLS = 1_000_000;
 /** The most entries EXTERNSHEET's list can have: a formula names one by a 16-bit number (ixti in [MS-XLS]'s PtgRef3d). */
 const MAX_XTI = 65_536;
 
+/** The most worksheets opened from a workbook. */
+export const MAX_XLS_SHEETS = 5_000;
+
 /** An .xls sheet ends at column IV (Excel 97 to 2003: 65,536 rows by 256 columns). */
 const XLS_COLS = 256;
 
@@ -359,7 +362,7 @@ const XLS_COLS = 256;
  * name is in the file once, however many cells it is written out for. A cell past it shows its saved value.
  */
 const MAX_FORMULA_TEXT = 20_000_000;
-const FORMULA_TEXT_PER_BYTE = 32;
+const FORMULA_TEXT_PER_BYTE = 96;
 const FORMULA_FREE = 256;
 
 /** The longest formula made into text, in characters (Excel takes 8,192). */
@@ -398,7 +401,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   const supbooks: boolean[] = [];
   const xtiRaw: { book: number; first: number; last: number }[] = [];
   const nameRecs: { name: string; builtin: boolean; itab: number; d: Uint8Array; at: number; cce: number; breaks: number[] }[] = [];
-  let otherSheets = 0;
+  let otherSheets = 0, sheetsPast = 0;
   for (const rec of globals) {
     const d = rec.data;
     switch (rec.id) {
@@ -440,6 +443,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       case R.BOUNDSHEET: {
         const type = d[5];
         if (type !== 0) { otherSheets++; tabs.push(undefined); break; }
+        if (sheets.length >= MAX_XLS_SHEETS) { sheetsPast++; tabs.push(undefined); break; }
         tabs.push(sheets.length);
         sheets.push({ at: u32(d, 0), hidden: (d[4] & 3) !== 0, name: biff8 ? shortString(d, 6, true, WIN1252, rec.breaks) : shortString(d, 6, false, ansi) });
         break;
@@ -485,7 +489,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   // formatted empty cells (BLANK and MULBLANK) read, and those left out past the limit
   const blankRoom = { pieces: MAX_BLANK_CELLS, cells: MAX_BLANK_CELLS };
   let blanksLeft = 0;
-  let formulaRoom = MAX_FORMULA_TEXT + FORMULA_TEXT_PER_BYTE * stream.length, longLeft = 0;
+  let formulaRoom = MAX_FORMULA_TEXT + FORMULA_TEXT_PER_BYTE * stream.length, longLeft = 0, longCells = 0;
   /** A formula's text, while there is room for it. */
   const formulaOf = (d: Uint8Array, at: number, end: number, r: number, c: number, breaks: number[]): string => {
     if (formulaRoom <= 0 && end - at > FORMULA_FREE / 8) { longLeft++; throw new Unreadable('no more room'); }
@@ -670,6 +674,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       if (merges.length) s.setMerges(merges);
       if (sh.hidden) warnings.push(`The sheet "${names[si]}" was hidden; it shows here.`);
     });
+    longCells = longLeft;
     for (const n of nameRecs) {
       if (n.builtin || !n.cce || n.at >= n.d.length) continue;
       try {
@@ -684,10 +689,12 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
     if (defined.length) book.setNames(defined);
   });
   keepFileValues(book, fileVals);
+  const unread = unreadFormulas - longCells;
   if (!biff8) warnings.push('This is an Excel 5 or 95 workbook: its formulas open as their last calculated values.');
-  else if (unreadFormulas) warnings.push(`${unreadFormulas} formula${unreadFormulas > 1 ? 's' : ''} could not be read and ${unreadFormulas > 1 ? 'show' : 'shows'} the value Excel last calculated.`);
+  else if (unread) warnings.push(`${unread} formula${unread > 1 ? 's' : ''} could not be read and ${unread > 1 ? 'show' : 'shows'} the value Excel last calculated.`);
   if (blanksLeft) warnings.push(`The formatting of ${blanksLeft.toLocaleString('en-US')} empty cells was left out (more than ${MAX_BLANK_CELLS.toLocaleString('en-US')} formatted empty cells outside large blocks).`);
-  if (longLeft) warnings.push(`${longLeft.toLocaleString('en-US')} long formula${longLeft > 1 ? 's were' : ' was'} left out: the workbook has more of them than can be read here.`);
+  if (longCells) warnings.push(`${longCells.toLocaleString('en-US')} long formula${longCells > 1 ? 's show their last calculated values' : ' shows its last calculated value'}: the workbook has more of them than can be read here.`);
+  if (sheetsPast) warnings.push(`${sheetsPast.toLocaleString('en-US')} sheet${sheetsPast > 1 ? 's were' : ' was'} left out (more than ${MAX_XLS_SHEETS.toLocaleString('en-US')} in the workbook).`);
   if (sheetsCut) warnings.push(`This workbook is damaged: several sheets share the same part of the file. ${sheetsCut} of them ${sheetsCut > 1 ? 'are' : 'is'} empty or cut short here.`);
   if (otherSheets) warnings.push(`${otherSheets} chart or macro sheet${otherSheets > 1 ? 's were' : ' was'} left out.`);
   warnings.push('Old .xls files open here but save as .xlsx (charts, pictures and macros in the .xls are not kept).');
