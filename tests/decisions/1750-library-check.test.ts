@@ -13,7 +13,7 @@ import { addChiralFlag } from '../../src/chem/chiral-flag';
 import { bracketsAround } from '../../src/objects';
 import { respond } from '../../src/worker/chem-respond';
 import { foundIn, foundInFile, type Found } from '../../src/library/structures';
-import { checkCompounds, combineCompounds, repairCompounds, undoRepair, type CheckDeps } from '../../src/library/check';
+import { checkCompounds, repairCompounds, undoRepair, type CheckDeps } from '../../src/library/check';
 import { cleanCompound, emptyLibrary, mergeLibraries, noteMentions, type LibCompound, type LibraryData } from '../../src/library/library';
 import type { Library } from '../../src/library/library-store';
 import { CompoundLibraryWindow, type CompoundLibraryHost, type StructureIn } from '../../src/ui/compound-library';
@@ -111,6 +111,23 @@ describe('decision: Check Library finds the compounds older versions saved as an
     expect(got.problems.map((p) => [p.id, p.kind])).toEqual([['a', 'stereo']]);
   });
 
+  it('leaves a racemate unchecked where the entry says it is one enantiomer', async () => {
+    const f = { [FILE]: butanol('Racemic') }, old = entry('a', butanol('Racemic'), true, seenIn());
+    const doubt = async (more: Partial<LibCompound>) => (await checkCompounds([{ ...old, ...more }], deps(f)))!.problems.map((p) => p.doubt);
+    for (const name of ['(S)-butan-2-ol', '(+)-2-butanol', '(2S)-butan-2-ol']) expect(await doubt({ name }), name).toEqual(["its name may be the compound's it is saved as"]);
+    expect(await doubt({ cas: '4221-99-2' })).toEqual(["its CAS number may be the compound's it is saved as"]);
+    expect(await doubt({ drawing: butanol('Absolute').contents() })).toEqual(['it has a chiral flag of its own']);
+    expect(await doubt({ name: 'sec-butanol' })).toEqual([undefined]);
+  });
+
+  it('gives a repeat group in the file before the marks on its atoms', async () => {
+    const d = chains('4');
+    d.edit('Mark', () => { const [a, b] = [...d.atoms.values()], o = d.addAtom(a.x, a.y - 14.4, 8), m = d.addAtom(a.x - 12.5, a.y + 7.2); d.addBond(a.id, o.id, 1, 'wedge'); d.addBond(a.id, m.id); d.updateAtom(a.id, { enhStereo: { type: 'and', group: 1 } }); void b; });
+    const got = (await checkCompounds([entry('a', d, true, seenIn())], deps({ [FILE]: d })))!;
+    // (2-heptanol, C7H16O: PubChem CID 10976)
+    expect(got.problems.map((p) => [p.id, p.kind, p.now.formula])).toEqual([['a', 'repeat', 'C7H16O']]);
+  });
+
   it('leaves an SD file\'s compounds alone, whose wedges got a flag as they were read', async () => {
     const c = entry('sd', butanol(), false);
     expect(await checkCompounds([{ ...c, drawing: butanol('Racemic').contents() }], deps())).toEqual(none);
@@ -135,7 +152,7 @@ describe('decision: Check Library finds the compounds older versions saved as an
     const file = { [FILE]: chains('4') };
     const doubt = async (c: LibCompound) => (await checkCompounds([c], deps(file)))!.problems.map((p) => p.doubt);
     expect(await doubt(entry('a', shape, false, seenIn()))).toEqual([expect.stringContaining('drawn otherwise')]);
-    expect(await doubt(entry('a', chains('4'), true, { ...seenIn(), name: 'propane' }))).toEqual([expect.stringContaining('name or CAS number')]);
+    expect(await doubt(entry('a', chains('4'), true, { ...seenIn(), name: 'propane' }))).toEqual([expect.stringContaining('its name may be')]);
     expect(await doubt(entry('a', chains('4'), true, { files: [...seenIn().files, ...seenIn('D:\\gone.cdxml').files] }))).toEqual([expect.stringContaining('not all of its files')]);
   });
 
@@ -163,35 +180,24 @@ describe('decision: Check Library repairs only the compounds chosen', () => {
   const RAC = 'C:\\Work\\rac.cdxml', REL = 'C:\\Work\\rel.cdxml';
   const files = () => ({ [RAC]: butanol('Racemic'), [REL]: butanol('Relative') });
 
-  it('combines one with the same compound added since, keeping what both have, and takes it back', async () => {
+  it('keeps the other entry of the same compound, stays when copies are merged, and is taken back', async () => {
     const old = entry('old', butanol('Racemic'), true, { label: '1a', name: '2-butanol', tags: ['x'], notes: 'one', modified: 500, ...seenIn(RAC) });
-    const added = entry('new', butanol('Racemic'), false, { label: '7', name: 'sec-butanol', tags: ['y'], notes: 'two', ...seenIn('C:\\Work\\b.cdxml') });
-    const rel = entry('rel', butanol('Relative'), true, seenIn(REL));
+    const added = entry('new', butanol('Racemic'), false, { label: '7', notes: 'two' }), rel = entry('rel', butanol('Relative'), true, seenIn(REL));
     const lib = library(old, added, rel);
     const { problems } = (await checkCompounds(lib.compounds, deps(files())))!;
     expect(problems.map((p) => p.id)).toEqual(['old', 'rel']);
     // (the old one was changed by a computer whose clock is ahead)
     const r = repairCompounds(lib, problems, new Set(['old']), byId(lib), 100);
-    expect(r.count).toBe(1);
-    expect(r.lib.compounds.map((c) => c.id)).toEqual(['new', 'rel']);
-    expect(byId(r.lib).get('rel')).toBe(rel);
-    expect(r.lib.deleted).toEqual({ old: 501 });
-    const one = byId(r.lib).get('new')!;
-    expect(one).toMatchObject({ smiles: added.smiles, label: '1a', name: '2-butanol', tags: ['x', 'y'], notes: 'one\n\ntwo', modified: 501 });
-    expect(one.synonyms).toEqual(['sec-butanol', '7']);
-    expect(one.files.map((f) => f.path).sort()).toEqual(['C:\\Work\\b.cdxml', RAC]);
-    // (merged with a copy from before the repair, it stays; an edit made there meanwhile brings the old entry back and loses nothing)
-    expect(byId(mergeLibraries(lib, r.lib)).get('new')).toEqual(one);
-    expect(mergeLibraries(lib, r.lib).compounds.map((c) => c.id).sort()).toEqual(['new', 'rel']);
-    const edited = { ...lib, compounds: lib.compounds.map((c) => (c.id === 'old' ? { ...c, notes: 'later', modified: 900 } : c)) };
-    expect(byId(mergeLibraries(edited, r.lib)).get('new')!.notes).toBe('one\n\ntwo');
+    expect(r.done.map((x) => x.was)).toEqual([old]);
+    expect(r.lib.compounds.slice(1)).toEqual([added, rel]);
+    expect(r.lib.deleted).toEqual({});
+    expect(r.lib.compounds[0]).toMatchObject({ id: 'old', smiles: added.smiles, label: '1a', name: '2-butanol', tags: ['x'], notes: 'one', modified: 501 });
+    expect(byId(mergeLibraries(lib, r.lib)).get('old')).toEqual(r.lib.compounds[0]);
     // (a file it was seen in since the repair is kept when it is undone)
-    const later = noteMentions(r.lib, 'C:\\Work\\c.cdxml', [{ smiles: added.smiles }], 1000);
-    const back = undoRepair(later, r.done, 200);
-    expect([back.left, back.lib.deleted]).toEqual([0, {}]);
-    expect(byId(back.lib).get('old')).toEqual({ ...old, modified: 502 });
-    expect(byId(back.lib).get('new')).toMatchObject({ name: 'sec-butanol', notes: 'two', files: [{ path: 'C:\\Work\\c.cdxml' }, { path: 'C:\\Work\\b.cdxml' }] });
-    expect(mergeLibraries(r.lib, back.lib).compounds).toHaveLength(3);
+    const later = noteMentions(r.lib, 'C:\\Work\\c.cdxml', [{ smiles: added.smiles }], 1000), back = undoRepair(later, r.done, 200);
+    expect(back.left).toBe(0);
+    expect(back.lib.compounds[0]).toEqual({ ...old, files: later.compounds[0].files, modified: 502 });
+    expect(byId(mergeLibraries(r.lib, back.lib)).get('old')!.smiles).toBe(old.smiles);
   });
 
   it('undoes the rest where one was changed since', async () => {
@@ -205,34 +211,17 @@ describe('decision: Check Library repairs only the compounds chosen', () => {
     expect(byId(back.lib).get('b')!.smiles).toBe(lib.compounds[1].smiles);
   });
 
-  it('never combines with an entry that is itself listed and not chosen, and combines two repaired to one compound', async () => {
-    const at = (path: string, d: Doc) => ({ path, d });
-    const four = at('C:\\Work\\4.cdxml', chains('4')), again = at('C:\\Work\\again.cdxml', chains('4'));
-    const a = entry('a', four.d, true, seenIn(four.path)), b = { ...entry('b', again.d, true, seenIn(again.path)), notes: 'kept' };
-    const lib = library(a, b), { problems } = (await checkCompounds(lib.compounds, deps({ [four.path]: four.d, [again.path]: again.d })))!;
-    expect(problems).toHaveLength(2);
-    const both = repairCompounds(lib, problems, new Set(['a', 'b']), byId(lib), 100);
-    expect([both.count, both.lib.compounds.map((c) => [c.id, c.formula, c.notes])]).toEqual([2, [['a', 'C6H14', 'kept']]]);
-    // (b's own structure is what a becomes, but b is listed as another)
-    const doubted = library(a, { ...b, smiles: problems[0].now.smiles });
-    expect(repairCompounds(doubted, problems, new Set(['a']), byId(doubted), 100).lib.compounds.map((c) => c.id)).toEqual(['a', 'b']);
-  });
-
   it('leaves an entry changed since the check alone', async () => {
     const lib = library(entry('old', butanol('Racemic'), true, seenIn(RAC))), { problems } = (await checkCompounds(lib.compounds, deps(files())))!;
-    const now = { ...lib, compounds: [{ ...lib.compounds[0], smiles: 'C' }] };
-    expect(repairCompounds(now, problems, new Set(['old']), byId(lib))).toEqual({ lib: now, done: [], count: 0 });
-  });
-
-  it('keeps a second CAS number and the spectra of both', () => {
-    const a = entry('a', butanol(), false, { cas: '78-92-2' }), b = { ...a, id: 'b', cas: '14898-79-4', spectra: [{ id: 's', text: 't' }] as never };
-    const c = combineCompounds(a, b, 5);
-    expect([c.cas, c.synonyms, c.spectra?.length]).toEqual(['78-92-2', ['14898-79-4'], 1]);
+    for (const change of [{ smiles: 'C' }, { notes: 'more', modified: 7 }]) {
+      const now = { ...lib, compounds: [{ ...lib.compounds[0], ...change }] };
+      expect(repairCompounds(now, problems, new Set(['old']), byId(lib))).toEqual({ lib: now, done: [] });
+    }
   });
 
   it('asks in a window, repairs what is left checked, and keeps Undo Repair in the library\'s window', async () => {
     const lib = { now: library(entry('rac', butanol('Racemic'), true, { name: 'Racemate', ...seenIn(RAC) }), entry('rel', butanol('Relative'), true, { name: 'Relative one', ...seenIn(REL) })) };
-    const store = { load: async () => {}, get now() { return lib.now; }, change: (f: (l: LibraryData) => LibraryData) => { lib.now = f(lib.now); }, onChange: () => () => {} } as unknown as Library;
+    const store = { load: async () => {}, reload: async () => {}, get now() { return lib.now; }, change: (f: (l: LibraryData) => LibraryData) => { lib.now = f(lib.now); }, onChange: () => () => {} } as unknown as Library;
     const w = new CompoundLibraryWindow(store, { flash: () => {}, check: (c: readonly LibCompound[]) => checkCompounds(c, deps(files())), picture: async () => null, insertsInto: () => null } as unknown as CompoundLibraryHost);
     await w.open();
     const undo = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Undo Repair')!, said = () => document.querySelector('.compound-library .window-note, dialog .window-note')?.textContent;

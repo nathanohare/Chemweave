@@ -292,7 +292,7 @@ export class CompoundLibraryWindow {
       ? button('Find in Files…', 'Search a folder for files containing the selected compound', () => { const c = this.current(); if (c) this.host.findInFiles!(c); })
       : null;
     const remove = button('Delete…', 'Delete the compounds selected from your library (the files they are in are not changed)', () => void this.remove());
-    this.undoRepairBtn = button('Undo Repair', 'Save the compounds the last Check Library repaired as they were before it', () => this.undoRepair());
+    this.undoRepairBtn = button('Undo Repair', 'Save the compounds Check Library repaired as they were before', () => this.undoRepair());
     this.undoRepairBtn.hidden = !this.repaired;
     this.selectionButtons = [edit, ...(find ? [find] : []), remove];
     d.append(
@@ -647,7 +647,7 @@ export class CompoundLibraryWindow {
   }
 
   private checking = false;
-  /** The last repair Check Library made, for Undo Repair. */
+  /** What Check Library repaired since the app was opened, for Undo Repair. */
   private repaired: Repaired[] | null = null;
   private undoRepairBtn: HTMLButtonElement | null = null;
 
@@ -662,6 +662,8 @@ export class CompoundLibraryWindow {
     this.checking = true;
     let busy: ImportProgress | null = null, timer: ReturnType<typeof setTimeout> | undefined;
     try {
+      // (as it is in its place now: another computer may have changed it)
+      await this.lib.reload();
       const before = new Map(this.lib.now.compounds.map((c) => [c.id, c]));
       if (!before.size) { this.say('There are no compounds to check.'); return; }
       const { importProgress } = await import('./si-import-dialog');
@@ -686,27 +688,30 @@ export class CompoundLibraryWindow {
         const twins = [...[...before.values()].filter((x) => !listed.has(x.id) && x.smiles === p.now.smiles).map((x) => x.id), ...got.problems.filter((x) => x.id !== p.id && x.now.smiles === p.now.smiles).map((x) => x.id)];
         return {
           name: p.id, type: 'checkbox' as const, value: String(!p.doubt), label: `${compoundTitle(c)}: ${problemText(c, p)}${p.doubt ? ' (may be right)' : ''}`,
-          help: [p.doubt ? `Not checked: ${p.doubt}.` : '', p.file ? `Drawn in ${fileOf(p.file)}.` : '', `Now: ${c.smiles}. Repaired: ${p.now.smiles}.`, twins.length ? `Then the same compound as ${some(twins.map(named))}: they are combined, a second number or name kept with the other names.` : ''].filter(Boolean).join(' '),
+          help: [p.doubt ? `Not checked: ${p.doubt}.` : '', p.file ? `Drawn in ${fileOf(p.file)}.` : '', `Now: ${c.smiles}. Repaired: ${p.now.smiles}.`, twins.length ? `Then the same compound as ${some(twins.map(named))}: both stay, to edit or delete as you like.` : ''].filter(Boolean).join(' '),
         };
       }), {
         ok: 'Repair', className: 'library-check', ...(left.length ? { points: left } : {}),
-        note: 'Older versions saved these compounds without part of their structure. The ones checked are saved again as they were drawn, with their number, names, notes and tags. Those that are then the same compound are combined. Undo Repair in the Compound Library takes it back until the app is closed.',
+        note: 'Older versions saved these compounds without part of their structure. The ones checked are saved again as they were drawn, and keep their number, names, notes and tags. Undo Repair in the Compound Library takes it back until the app is closed.',
       });
       if (!v) return;
       const chosen = new Set(got.problems.filter((p) => v[p.id] === 'true').map((p) => p.id));
       if (!chosen.size) return;
-      let r: ReturnType<typeof repairCompounds> | undefined;
-      this.lib.change((l) => (r = repairCompounds(l, got.problems, chosen, before)).lib);
-      const { done, count } = r as unknown as ReturnType<typeof repairCompounds>;
-      if (!count) { this.say('Nothing was repaired: the library changed meanwhile.'); return; }
-      this.repaired = done;
-      const ids = done.map((x) => x.now.id), fewer = done.reduce((n, x) => n + x.was.length - 1, 0);
+      await this.lib.reload();
+      let done: Repaired[] = [];
+      this.lib.change((l) => { const r = repairCompounds(l, got.problems, chosen, before); done = r.done; return r.lib; });
+      if (!done.length) { this.say('Nothing was repaired: the library changed meanwhile.'); return; }
+      // (with those before it: one repaired twice goes back to what it was first)
+      const all = new Map((this.repaired ?? []).map((x) => [x.was.id, x]));
+      for (const x of done) all.set(x.was.id, { was: all.get(x.was.id)?.was ?? x.was, now: x.now });
+      this.repaired = [...all.values()];
+      const ids = done.map((x) => x.now.id);
       this.selected = new Set(ids);
       this.anchor = ids[0];
       this.reveal(ids);
       this.fill();
       if (this.undoRepairBtn) this.undoRepairBtn.hidden = false;
-      this.say(`Repaired ${count} compound${count === 1 ? '' : 's'}${fewer ? `; ${fewer} combined with another` : ''}.`);
+      this.say(`Repaired ${done.length} compound${done.length === 1 ? '' : 's'}${done.length < chosen.size ? `; ${chosen.size - done.length} changed meanwhile and left alone` : ''}.`);
     } catch (e) {
       this.say(`Could not check the library: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
@@ -716,7 +721,7 @@ export class CompoundLibraryWindow {
     }
   }
 
-  /** Undo Repair: the entries the last repair changed, as they were. */
+  /** Undo Repair: the entries Check Library repaired, as they were. */
   private undoRepair(): void {
     const done = this.repaired;
     if (!done) return;
