@@ -26,7 +26,7 @@ import { DEFAULT_MARGINS, builtInStyle } from '../document/table-styles';
 import { PLAIN_LOOK, borderXml, bordersXml, lookXml as tableLookXml, marginsXml, rowHeightXml, tableFloatXml, tableStyleXml, tableWidthXml } from './docx-table-styles';
 import { BORDER_SPACE, cleanBorders } from '../document/para-borders';
 import { fieldInstr } from '../document/fields';
-import { pageOfPlace, type InnerPages } from '../document/inner-objects';
+import { pageOfPlace, type InnerPages, type InnerPlace } from '../document/inner-objects';
 import type { DocStyle } from '../style';
 import * as rt from '../richtext';
 import { RepeatCache, textKey } from './repeat-cache';
@@ -42,7 +42,7 @@ import { dataUrl, fromDataUrl } from '../render/images';
 import { picturePart, sniffPicture } from './picture-parts';
 import { uprightPicture } from '../render/upright';
 import { pngLookHash } from './png-hash';
-import { chemdrawProg, chemdrawObject, embeddedPart, OLE_REL, OLE_TYPE } from './ole-object';
+import { chemdrawProg, chemdrawObject, OLE_REL, OLE_TYPE, WrittenObjects } from './ole-object';
 import { BULLETS, continuesLine, fitParas, listInfo, paraCount, schemeOf, splitParagraphs, type ListInfo } from '../text/paragraphs';
 import { BOX_PAD, COL_GAP, emptyContents, COMPOUND, compoundSeqs, END_FORMAT, FOOT_FORMAT, columnsOf, contentsPrint, OBJECT_CHAR, SHADOWS, charStylesOf, watermarkPlace, savedFieldTexts, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, innerObjects, pruneObjects, EMPTY_FORM, styleOf, runStyleOf, type CharStyle, type DocObject, type DocText, type Embedded, type FigureFrame, type FigureLook, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageBorder, type PageSetup, type TocLook, type Watermark, type WordPane } from '../document/document';
 import { ACS_LINE, GRID_LINE, bibHang, docCellAlign, shownSize } from '../document/doc-layout';
@@ -1536,14 +1536,14 @@ class DocxWriter {
     const line = ps.line && ps.line !== 1 ? ` w:line="${Math.round(240 * ps.line)}" w:lineRule="auto"` : '';
     const paras = entries.map((e, i) => {
       const pPr = `<w:pPr><w:pStyle w:val="TableofFigures"/><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="${twips(textW)}"/></w:tabs><w:spacing w:before="0" w:after="0"${line}/></w:pPr>`;
-      return `<w:p>${pPr}${i === 0 ? begin : ''}<w:hyperlink w:anchor="${tocMark(e.para)}" w:history="1">${entryXml(e, '')}${run('', `\t${pages?.[e.para] ?? ''}`)}</w:hyperlink>${i === entries.length - 1 ? end : ''}</w:p>`;
+      return `<w:p>${pPr}${i === 0 ? begin : ''}<w:hyperlink w:anchor="${tocMark(e.para)}" w:history="1">${entryXml(e, '')}${run('', `\t${pages ? pageOfPlace(pages, this.innerPages)(e.para, e.at) : ''}`)}</w:hyperlink>${i === entries.length - 1 ? end : ''}</w:p>`;
     });
     if (!paras.length) paras.push(`<w:p>${begin}${end}</w:p>`);
     return paras.join('');
   }
 
-  /** The page of an index entry or citation: its paragraph's, or that of the endnote it is in. */
-  private markPage = (p: number, end?: number): string => (end !== undefined ? this.endnotePages?.get(end) : undefined) ?? this.pages?.[p] ?? '';
+  /** The page of an index entry or citation: its paragraph's, or that of the endnote, table row or text box it is in. */
+  private markPage = (p: number, end?: number, at?: InnerPlace): string => (end !== undefined ? this.endnotePages?.get(end) : undefined) ?? (this.pages ? pageOfPlace(this.pages, this.innerPages)(p, at) : '');
 
   /**
    * An index as Word's INDEX field: its lines as worked out here (Index 1 and Index 2 paragraphs,
@@ -2064,9 +2064,9 @@ class DocxWriter {
    * in that program on a double-click. Always in line with the text.
    */
   private async embedded(main: string, id: number, o: Extract<DocObject, { kind: 'picture' }>, e: Embedded, rPr: string): Promise<string> {
-    let part: ReturnType<typeof embeddedPart>;
+    let it: ReturnType<WrittenObjects['of']>;
     try {
-      part = embeddedPart(e);
+      it = this.embeds.of(e);
     } catch {
       // (the object's own data can't be read: nothing of it to keep, so it goes in as the picture it shows, said so
       // once that picture is written; one that can't be either is left out, which picture says)
@@ -2089,7 +2089,8 @@ class DocxWriter {
     } catch { shown = null; }
     if (!shown) { this.deps.warn?.(PICTURE_STANDIN_OBJECT_NOTE); shown = { bytes: placeholderPng(), ext: 'png' }; }
     const img = this.media(main, shown.bytes, shown.ext, shown.place);
-    return this.objectXml(main, { bytes: part.bytes, type: part.type, rel: part.rel, path: `${part.base}{n}.${part.ext}` }, e.prog, img, { w: o.w, h: o.h }, size, rPr, !!e.icon, o.alt?.trim(), o);
+    const { part, share, wrote } = it;
+    return this.objectXml(main, { bytes: part.bytes, type: part.type, rel: part.rel, path: `${part.base}{n}.${part.ext}`, share, wrote }, e.prog, img, { w: o.w, h: o.h }, size, rPr, !!e.icon, o.alt?.trim(), o);
   }
 
   /**
@@ -2148,12 +2149,12 @@ class DocxWriter {
    * An object's part and its picture (`img`, a relationship id) as Word writes them: a VML shape
    * `size` big (its own size `own`), and the OLEObject naming the program that opens the part.
    */
-  private objectXml(main: string, part: { bytes: Uint8Array; type: string; rel: string; path: string }, prog: string, img: string, own: { w: number; h: number }, size: { w: number; h: number }, rPr: string, icon: boolean, alt?: string, turn: { rot?: number; flipH?: boolean; flipV?: boolean } = {}): string {
+  private objectXml(main: string, part: { bytes: Uint8Array; type: string; rel: string; path: string; share?: string | null; wrote?: (path: string) => void }, prog: string, img: string, own: { w: number; h: number }, size: { w: number; h: number }, rPr: string, icon: boolean, alt?: string, turn: { rot?: number; flipH?: boolean; flipV?: boolean } = {}): string {
     let n = ++this.oleCount;
     // (past a part already written, such as a chart's data workbook of the same name: coordinators #708)
     while (this.pkg.has(`word/embeddings/${part.path.replace('{n}', String(n))}`)) n = ++this.oleCount;
-    const path = `embeddings/${part.path.replace('{n}', String(n))}`;
-    this.pkg.add(`word/${path}`, part.bytes, part.type);
+    const path = part.share ?? `embeddings/${part.path.replace('{n}', String(n))}`;
+    if (!part.share) { this.pkg.add(`word/${path}`, part.bytes, part.type); part.wrote?.(path); }
     const rel = this.pkg.relate(main, part.rel, path);
     const shape = `_x0000_i${1024 + n}`;
     // the picture frame's shape type, once in each part (the standard one, from the VML part of Office Open XML)
@@ -2349,6 +2350,7 @@ class DocxWriter {
   /** How many characters they come to. */
   private svgKept = 0;
 
+  private embeds = new WrittenObjects();
   private mediaCount = 0;
   private mediaFiles = new MediaFiles();
   /** Each picture's look (png-hash), by its bytes' hash: worked out once a save for pictures used again. */

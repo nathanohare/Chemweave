@@ -39,7 +39,8 @@ describe('finding a part', () => {
 
   it('takes names that differ only in case as the same part', () => {
     const target = pkg.rels('word/document.xml').get('rId1')!.target;
-    expect(target).toBe('word/Media/IMAGE1.png');
+    // (by the part's own name, so what is kept by name is kept once however each relationship spells it)
+    expect(target).toBe('word/media/image1.png');
     expect(pkg.has(target)).toBe(true);
     expect(pkg.bytes(target)).toEqual(PNG);
   });

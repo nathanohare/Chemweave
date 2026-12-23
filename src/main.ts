@@ -309,7 +309,9 @@ import { htmlToRich, leftOutNote } from './text/html';
 import { LiveStereo } from './chem/live-stereo';
 import { STEREO_LEFT_OUT, askStereo, onStereoWorkedOut, retryStereo, setStereoEngine, stereoReady, tellStereo } from './chem/off-screen-stereo';
 import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle } from './chem/stereo';
-import { keymap, COMMAND_NAMES, registerToolNames, displayChord, actionName, chordOf, watchLayout, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
+import { stereoLook, STEREO_SIZE_MAX, STEREO_SIZE_MIN } from './chem/stereo-look';
+import { DEFAULT_NUDGE, NUDGE_MAX, NUDGE_MIN, nudgeStep, type NudgePrefs, type WheelDoes } from './editor/input-prefs';
+import { keymap, COMMAND_NAMES, nameNudges, registerToolNames, displayChord, actionName, chordOf, watchLayout, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
 import { fieldKeepsUndo, fieldKeyHandler, fieldsSaved, fileKeyAction, historyKeyHandler, historyKeys, isTypingField, leaveTypedBox, watchFieldTyping, type FieldKeyMode } from './editor/field-keys';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, flushSettings, settingsLocation, exportText, importSettings, Settings, SLIDE_PANE_MIN, SLIDE_PANE_MAX, NOTES_MIN, NOTES_MAX, structuresAsOptions, toolboxScaleOf, TOOLBOX_SCALE_MIN, TOOLBOX_SCALE_MAX, WEB_LOOK } from './settings';
 import { arrowGaps, autoArrowGap, ARROW_GAP_MAX, arrowRules } from './chem/mechanism';
@@ -616,6 +618,14 @@ const modeStyleFor = (mode: StyleMode): string | undefined => modeStyles[mode] ?
 const dark = { on: false, palette: 'Graphite', own: [] as DarkPalette[] };
 /** Finding your way round drawings (Settings ▸ Navigation): navigator, edge arrows, dot grid, outside tint, Fit and Go to Selection buttons. */
 let orientPrefs: OrientPrefs = { ...DEFAULT_ORIENT };
+/** How far the arrow keys move what is selected (Settings ▸ Canvas Page and Navigation). */
+let nudgePrefs: NudgePrefs = { ...DEFAULT_NUDGE };
+function setNudge(next: NudgePrefs): void {
+  nudgePrefs = { ...next };
+  nameNudges(next.small, next.large);
+}
+/** What the mouse wheel does on a drawing with no key held (Settings ▸ Canvas Page and Navigation). */
+let wheelPref: WheelDoes = 'scroll';
 /** How the drawing's page grid looks, and what a paste past a fixed edge does (Settings ▸ Page Grid). */
 let pageLook: PageLook = { ...DEFAULT_PAGE_LOOK };
 /** Split screen of a canvas beside a document or sheet: the canvas has the keys and menus (it was clicked last). */
@@ -11072,7 +11082,7 @@ function present(fromHere: boolean, notes = false, how: { custom?: number; windo
   const kiosk = setup.type === 'kiosk' && !how.rehearse && !how.windowed;
   if (kiosk && !d.slides.some((s) => s.transition?.advanceAfter !== undefined)) flash('In kiosk mode, slides advance only by their timings. Set them with Rehearse Timings (or Design & Transitions ▸ After). Esc ends the show.', 9000);
   const opts: ShowOptions = {
-    order, noAnimation: setup.noAnimation, noNarration: setup.noNarration, manual: setup.manual, loop: setup.loop, kiosk,
+    order, noAnimation: setup.noAnimation, noNarration: setup.noNarration, manual: setup.manual, loop: setup.loop, noEndScreen: setup.noEndScreen, kiosk,
     windowed: how.windowed || (setup.type === 'window' && !notes && !how.rehearse), rehearse: how.rehearse, record: how.record,
   };
   editor.paused = true;
@@ -15492,14 +15502,14 @@ const COMMANDS: Record<string, () => unknown> = {
   'next-structure': () => editor.selectNextStructure(1),
   'prev-structure': () => editor.selectNextStructure(-1),
   // arrow keys move the selection; with nothing selected they do nothing here
-  'nudge-left': () => editor.nudge(-1, 0),
-  'nudge-right': () => editor.nudge(1, 0),
-  'nudge-up': () => editor.nudge(0, -1),
-  'nudge-down': () => editor.nudge(0, 1),
-  'nudge-far-left': () => editor.nudge(-10, 0),
-  'nudge-far-right': () => editor.nudge(10, 0),
-  'nudge-far-up': () => editor.nudge(0, -10),
-  'nudge-far-down': () => editor.nudge(0, 10),
+  'nudge-left': () => editor.nudge(-nudgePrefs.small, 0),
+  'nudge-right': () => editor.nudge(nudgePrefs.small, 0),
+  'nudge-up': () => editor.nudge(0, -nudgePrefs.small),
+  'nudge-down': () => editor.nudge(0, nudgePrefs.small),
+  'nudge-far-left': () => editor.nudge(-nudgePrefs.large, 0),
+  'nudge-far-right': () => editor.nudge(nudgePrefs.large, 0),
+  'nudge-far-up': () => editor.nudge(0, -nudgePrefs.large),
+  'nudge-far-down': () => editor.nudge(0, nudgePrefs.large),
   'align-left': () => align('left'),
   'align-hcenter': () => align('hcenter'),
   'align-right': () => align('right'),
@@ -17236,6 +17246,16 @@ function showHelicity(on: boolean): void {
   editor.requestScene();
 }
 
+/** Automatic stereo labels with or without parentheses, and their size: every one without a size of its own changes. */
+function showStereoLook(parens: boolean, size: number): void {
+  if (stereoLook.parens === parens && stereoLook.size === size) return;
+  stereoLook.parens = parens;
+  stereoLook.size = size;
+  doc.allDirty = true;
+  stylePanel.refresh();
+  editor.requestScene();
+}
+
 // File > Recent (desktop app): files and workspaces opened or saved lately
 let recentFiles: string[] = [];
 /** Characters typed from Insert > Symbol lately, newest first (saved in the settings). */
@@ -17787,6 +17807,10 @@ async function drawingPreferences(): Promise<void> {
     { name: 'axial', label: 'Axial chirality written as', value: axialStyle.helicity ? 'PM' : 'RaSa', short: true,
       options: [{ value: 'RaSa', label: 'Ra / Sa' }, { value: 'PM', label: 'P / M (helicity)' }],
       help: 'Labels on biaryls and allenes update immediately. Ra corresponds to M, and Sa to P.' },
+    { name: 'stereoParens', label: 'Stereo labels in parentheses', type: 'checkbox', value: String(stereoLook.parens),
+      help: 'On: (R), (S), (E), (Z). Off: R, S, E, Z. Applies to all automatic labels and those read from files, and drawings are saved that way. Labels typed by hand stay as typed.' },
+    { name: 'stereoSize', label: 'Stereo label size', value: String(stereoLook.size), type: 'number', unit: '% of atom labels', min: STEREO_SIZE_MIN, max: STEREO_SIZE_MAX, step: 5,
+      help: 'For stereo labels (and &1, or1 and abs marks) without a size of their own. Labels read from a file keep theirs: select them and change Label size in the Style panel.' },
     { name: 'unflagged', label: 'Wedges without a chiral flag mean', value: chiralPrefs.unflagged, short: true,
       options: [{ value: 'racemic', label: 'Racemic' }, { value: 'absolute', label: 'One enantiomer' }],
       help: 'Controls how unflagged wedges are saved and read in MOL, SDF and RXN files. A chiral flag drawn beside a structure (Chemistry ▸ Stereo ▸ Chiral Flag) always takes precedence.' },
@@ -17861,6 +17885,7 @@ async function drawingPreferences(): Promise<void> {
   }
   if ((r.haptoDeloc === 'true') !== haptoLook.delocalized) { haptoLook.delocalized = r.haptoDeloc === 'true'; doc.allDirty = true; renderer.invalidate(doc); editor.requestScene(); }
   showHelicity(r.axial === 'PM');
+  showStereoLook(r.stereoParens === 'true', Number(r.stereoSize) > 0 ? Math.min(STEREO_SIZE_MAX, Math.max(STEREO_SIZE_MIN, Number(r.stereoSize))) : stereoLook.size);
   chiralPrefs.unflagged = r.unflagged === 'absolute' ? 'absolute' : 'racemic';
   setWarnLook(r.warnLook as Settings['warnLook']);
   if (GROUP_ANSWERS.includes(r.pasteGroups as GroupAnswer)) pasteQuestions.groups = r.pasteGroups as GroupAnswer;
@@ -18477,6 +18502,8 @@ function currentSettings(): Settings {
     citeOptions: preferredStyle().options,
     methylStyle: editor.options.methylStyle,
     axialStyle: axialStyle.helicity ? 'PM' : 'RaSa',
+    stereoParens: stereoLook.parens,
+    stereoSize: stereoLook.size,
     circledCharges: editor.options.circledCharges,
     chargesClear: chargePrefs.clear,
     chargesOutside: chargePrefs.outside,
@@ -18522,6 +18549,8 @@ function currentSettings(): Settings {
     darkPalettes: dark.own,
     guides: { ...guidesOn },
     orient: { ...orientPrefs },
+    nudge: { ...nudgePrefs },
+    wheel: wheelPref,
     pageLook: { ...pageLook },
     docPins: [...docBoxPrefs.pinned],
     docRuler: docRulerPrefs.shown,
@@ -18723,6 +18752,8 @@ function applySettings(s: Settings): void {
   showDevTools(s.devTools);
   showScrollBars(s.scrollBars);
   setOrient(s.orient, false);
+  setNudge(s.nudge);
+  wheelPref = s.wheel;
   setPageLook(s.pageLook, false);
   void placeTitleBar(s.titleBar);
   ribbonChosen = s.ribbonCollapsed;
@@ -18792,6 +18823,7 @@ function applySettings(s: Settings): void {
   setPreferredStyle(s.citeStyle, s.citeOptions);
   editor.options.methylStyle = s.methylStyle;
   showHelicity(s.axialStyle === 'PM');
+  showStereoLook(s.stereoParens, s.stereoSize);
   editor.options.circledCharges = s.circledCharges;
   chargePrefs.clear = s.chargesClear;
   chargePrefs.outside = s.chargesOutside;
@@ -22606,17 +22638,17 @@ const SETTINGS_PAGES: SettingsPage[] = [
   },
   {
     id: 'canvas-view', group: 'Appearance and Workspace', title: 'Canvas Page and Navigation',
-    words: 'default canvas page size letter a4 endless ruler units inches centimeters lengths margins page grid boundaries dashed dotted lines paper fixed edges hatched wall empty gray paste wrap document map navigator minimap edge arrows off screen dot grid dots opacity tint go to selection slide scroll',
+    words: 'default canvas page size letter a4 endless ruler units inches centimeters lengths margins page grid boundaries dashed dotted lines paper fixed edges hatched wall empty gray paste wrap document map navigator minimap edge arrows off screen dot grid dots opacity tint go to selection slide scroll mouse wheel zoom ctrl arrow keys nudge distance step',
     open: canvasViewSettings,
-    reset: () => resetSettingsKeys(['page', 'rulerUnits', 'pageLook', 'orient']),
+    reset: () => resetSettingsKeys(['page', 'rulerUnits', 'pageLook', 'orient', 'nudge', 'wheel']),
   },
 
   // Group 3: Chemistry and Drawing
   {
     id: 'drawing', group: 'Chemistry and Drawing', title: 'Structure Drawing',
-    words: 'paste pasting insert duplicate compound label already used stereo group number renumber keep ask again fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled out of the way of bonds outside rings pyridinium counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity stereochemistry wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading mechanism arrows curved reroute gap tail head minus charge lone pair intermediate check arrows resonance structures hover',
+    words: 'paste pasting insert duplicate compound label already used stereo group number renumber keep ask again fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled out of the way of bonds outside rings pyridinium counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity stereochemistry stereo labels parentheses brackets label size wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading mechanism arrows curved reroute gap tail head minus charge lone pair intermediate check arrows resonance structures hover',
     open: drawingPreferences,
-    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'chargesClear', 'chargesOutside', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'unflaggedWedges', 'warnLook', 'pasteGroups', 'pasteLabels', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowFromMinus', 'resonanceTips', 'arrowStartGap', 'arrowEndGap'],
+    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'chargesClear', 'chargesOutside', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'stereoParens', 'stereoSize', 'unflaggedWedges', 'warnLook', 'pasteGroups', 'pasteLabels', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowFromMinus', 'resonanceTips', 'arrowStartGap', 'arrowEndGap'],
       // (the page shows only these: the depth shading colors are set in their own dialog, and the Distribute choice on its button)
       { focal: ['look', 'dflt'], depthShade: ['on'] }),
   },
@@ -22749,6 +22781,8 @@ const scrollbars = new Scrollbars(host, renderer, scrollArea, () => editor.reque
 installScrollbarFade();
 // the wheel stops where the bars end, at the edge of the drawing, rather than going on for ever
 editor.scrollArea = scrollArea;
+// (a slide keeps the scrolling wheel, as PowerPoint; a canvas slide is a drawing)
+editor.wheelDoes = () => (ws.active.mode === 'slides' && !ws.active.deck?.current?.canvas ? 'scroll' : wheelPref);
 
 // ---------------------------------------------------------------- finding your way round (Settings ▸ Navigation)
 
@@ -23056,6 +23090,12 @@ async function canvasViewSettings(): Promise<void> {
     { name: 'tintStrength', label: 'Tint opacity', value: or.tintStrength, options: strength },
     { name: 'goButtons', label: 'Show Go to Selection button in the status bar', type: 'checkbox', value: String(or.goButtons),
       help: 'F6 fits the drawing and Shift+F6 jumps to the selection regardless of whether the button is shown.' },
+    { name: 'hInput', label: 'Mouse wheel and arrow keys', type: 'heading', value: '', sec: 'input' },
+    { name: 'wheel', label: 'Mouse wheel', value: wheelPref, options: [
+      { value: 'scroll', label: macKeys('Scrolls (Ctrl+wheel zooms)') }, { value: 'zoom', label: macKeys('Zooms (Ctrl+wheel scrolls)') }],
+      help: 'On the Canvas, designs and canvas slides; other slides always scroll. With Zooms, scrolling up or down with two fingers on a trackpad zooms too. Shift+wheel scrolls sideways and a trackpad pinch zooms either way.' },
+    { name: 'nudgeSmall', label: 'Nudge distance (arrow keys)', value: String(nudgePrefs.small), type: 'number', unit: 'pt', min: NUDGE_MIN, max: NUDGE_MAX, step: 0.1 },
+    { name: 'nudgeLarge', label: 'Nudge distance with Shift', value: String(nudgePrefs.large), type: 'number', unit: 'pt', min: 1, max: NUDGE_MAX, step: 1 },
     { name: 'slideScroll', label: 'Scroll wheel moves between slides at slide edges', type: 'checkbox', value: String(or.slideScroll),
       help: 'In Presentation mode, scrolling past the bottom or top of a slide advances to the next or previous slide.' },
   ], { ok: 'Save', preview: { title: 'Preview', draw: drawPreview } });
@@ -23092,6 +23132,8 @@ async function canvasViewSettings(): Promise<void> {
     goButtons: r.goButtons === 'true',
     slideScroll: r.slideScroll === 'true',
   }, false);
+  wheelPref = r.wheel === 'zoom' ? 'zoom' : 'scroll';
+  setNudge({ small: nudgeStep(r.nudgeSmall, nudgePrefs.small), large: nudgeStep(r.nudgeLarge, nudgePrefs.large) });
   storeSettings();
 }
 

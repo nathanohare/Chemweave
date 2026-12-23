@@ -3,9 +3,10 @@
 // anion. One solver for every place that counts such a ligand's hydrogens: the drawing itself
 // (Doc.valenceSum) and the molfile writer (toMolfile), so the two never give different formulas.
 
-import { isMetalAtom, outsideValence, type Atom, type Bond, type Doc } from '../model';
+import { isMetalAtom, outsideValence, ringCarbonCharge, type Atom, type Bond, type Doc } from '../model';
 import { aromaticBondInRing } from './aromatic';
 import { ETA_LIGAND_VALENCE, SYMBOLS } from './elements';
+import { labelCharge } from '../label-charge';
 import { labelHydrogens } from './hydrogen-count';
 import { atomLabelGraph } from './labels';
 
@@ -365,7 +366,8 @@ export function haptoKekule(doc: Doc, centres: Iterable<number>, inSet: { has(id
     for (const m of ends) if (bare(m)) bareEnds.add(m);
   }
   // A line to an atom that gives the metal its π electrons or a lone pair takes none of its valence: one
-  // with a double bond, the ligand's anion (its valence is one less already), one with a charge, and one
+  // with a double bond, the ligand's anion (its valence is one less already), one with a charge (its own, or typed in
+  // its label: CH−, O−), and one
   // with no room left. An atom with single bonds only keeps the line as its own bond.
   // (Only in a ligand with such an atom: the borons of an open cage, with single bonds only, give none.)
   const spokes = new Set<number>();
@@ -384,7 +386,7 @@ export function haptoKekule(doc: Doc, centres: Iterable<number>, inSet: { has(id
         if (order > 1) multiple = true;
         used += order;
       }
-      const donor = multiple || anions.has(m) || !!x.charge;
+      const donor = multiple || anions.has(m) || !!x.charge || (!!x.label && (ringCarbonCharge(x) !== 0 || (labelUses({ ...x, label: x.label.replace(/[-−–+⁺⁻]{1,3}$/, '') }) === 0 && labelCharge(x.label) !== 0)));
       if (donor) gives = true;
       if (donor || whole || used >= (VALENCE[x.z] ?? 0)) full.push(b.id);
     }
