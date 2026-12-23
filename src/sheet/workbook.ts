@@ -421,6 +421,9 @@ type ValueField = 'merges' | 'extracts' | 'filter' | 'frozen' | 'split' | 'name'
   | 'sparklines' | 'viewOpts' | 'outline' | 'ole' | 'excel' | 'rangeStyles' | 'lastSort';
 const VALUE_FIELDS = new Set<string>(['merges', 'extracts', 'filter', 'frozen', 'split', 'name', 'condFormats', 'tables', 'charts', 'dashboard', 'validations', 'objects', 'pageSetup', 'dataTables', 'pivots', 'sparklines', 'viewOpts', 'outline', 'ole', 'excel', 'rangeStyles', 'lastSort']);
 
+/** A sort made: its block and the sort before it. */
+export interface SortMade extends Range { before: SortMade | null }
+
 interface Change {
   sheet: Sheet | null; // null: the workbook's list of sheets, its names, theme or custom views
   field: MapField | ValueField | 'sheets' | 'names' | 'theme' | 'customViews' | 'queries' | 'drawingStyle' | 'autoChem';
@@ -1977,20 +1980,32 @@ export class Sheet {
     // (and the empty cells a filter hides keep the look of a column that loses its own)
     const wholeCols = r.r1 === 0 && r.r2 >= MAX_ROWS - 1;
     if (skip && what !== 'contents' && wholeCols) {
-      const cols = [...this.colStyles.keys()].filter((c) => c >= r.c1 && c <= r.c2);
+      const cols = [...this.colStyles.keys()].filter((c) => c >= r.c1 && c <= r.c2).sort((a, b) => a - b);
       const rows = cols.length ? runsIn([...this.hiddenRows.keys()].filter((row) => skip(row) && !this.rowStyles.get(row))) : [];
+      // (columns side by side with one look are one block for each run of rows)
+      const bands: { c1: number; c2: number; style: CellStyle }[] = [];
+      for (const c of cols) {
+        const style = this.colStyles.get(c)!, last = bands[bands.length - 1];
+        if (last && last.c2 === c - 1 && sameStyle(last.style, style)) last.c2 = c; else bands.push({ c1: c, c2: c, style });
+      }
       // (under the blocks already there, whose look showed over the column's)
-      if (rows.length) this.setRangeStyles([...cols.flatMap((c) => rows.map(([a, b]) => ({ range: { r1: a, c1: c, r2: b, c2: c }, style: this.colStyles.get(c)! }))), ...this.rangeStyles]);
+      if (rows.length) this.setRangeStyles([...bands.flatMap((x) => rows.map(([a, b]) => ({ range: { r1: a, c1: x.c1, r2: b, c2: x.c2 }, style: x.style }))), ...this.rangeStyles]);
     }
     // every formatted column in the range, also those past the cells in use
     if (what !== 'contents' && r.r1 === 0 && r.r2 >= MAX_ROWS - 1) for (const c of [...this.colStyles.keys()]) if (c >= r.c1 && c <= r.c2) this.setColStyle(c, undefined);
     // and the formatting kept for empty cells there
     // (kept in the rows left as they are: an empty cell a filter hides has its look there)
     if (what !== 'contents') {
-      const hidden = skip ? this.rangeStyles.flatMap((x) => {
+      const runs = skip && this.rangeStyles.length ? runsIn([...this.hiddenRows.keys()].filter((row) => row >= r.r1 && row <= r.r2 && skip(row))) : [];
+      const hidden = runs.length ? this.rangeStyles.flatMap((x) => {
         const r1 = Math.max(x.range.r1, r.r1), r2 = Math.min(x.range.r2, r.r2), c1 = Math.max(x.range.c1, r.c1), c2 = Math.min(x.range.c2, r.c2);
         if (r1 > r2 || c1 > c2) return [];
-        return runsIn([...this.hiddenRows.keys()].filter((row) => row >= r1 && row <= r2 && skip(row)).sort((a, b) => a - b)).map(([a, b]) => ({ range: { r1: a, c1, r2: b, c2 }, style: x.style }));
+        // (the runs of hidden rows from the first that reaches it)
+        let lo = 0, hi = runs.length;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (runs[mid][1] < r1) lo = mid + 1; else hi = mid; } // bounded: halves the runs each time
+        const out: RangeStyle[] = [];
+        for (let i = lo; i < runs.length && runs[i][0] <= r2; i++) out.push({ range: { r1: Math.max(runs[i][0], r1), c1, r2: Math.min(runs[i][1], r2), c2 }, style: x.style });
+        return out;
       }) : [];
       this.cutLayer(r);
       if (hidden.length) this.setRangeStyles([...this.rangeStyles, ...hidden]);
@@ -2921,7 +2936,7 @@ export class Sheet {
     const before = (line: number) => { let lo = 0, hi = keyedLines.length; while (lo < hi) { const m = (lo + hi) >> 1; if (keyedLines[m] < line) lo = m + 1; else hi = m; } return lo; };
     const dest = keyed.map((x, i) => (!sparse || i < keyedLines.length ? first + i : first + keyedLines.length + (x.line - first) - before(x.line)));
     if (keyed.every((x, i) => x.line === dest[i])) return;
-    this.assign('lastSort', { ...r });
+    this.assign('lastSort', { ...r, before: this.lastSort });
     const width = across ? r.r2 - r.r1 + 1 : r.c2 - r.c1 + 1;
     const at = (line: number, j: number): [number, number] => (across ? [r.r1 + j, line] : [line, r.c1 + j]);
     const blocks = keyed.map(({ line }) => {
@@ -2957,8 +2972,8 @@ export class Sheet {
     });
   }
 
-  /** The block of the last sort that moved something, a new object each time and put back by Undo (a pending Cut of its cells ends, also where equal values changed places). */
-  lastSort: Range | null = null;
+  /** The block of the last sort that moved something, a new object each time and put back by Undo (a pending Cut of its cells ends, also where equal values changed places), with the sort before it. */
+  lastSort: SortMade | null = null;
 
   /** Turn the filter on for a table (its first row holding the headers), or off with null. */
   setFilter(f: Filter | null): void {

@@ -27,7 +27,7 @@ import { fieldKeepsUndo, historyKeys, isTypingField, settleField } from '../edit
 export interface DataUiHost {
   readonly view: SheetView;
   /** One undoable change to the sheet showing; `after` is the selection afterwards. */
-  edit(label: string, fn: (s: Sheet) => void, after?: () => Range): void;
+  edit(label: string, fn: (s: Sheet) => void, after?: () => Range): boolean | void;
   flash(msg: string, ms?: number): void;
   /** The table around the active cell: its rows of data, and its header row if it has one. */
   table(): { data: Range; header: number | null } | null;
@@ -373,7 +373,7 @@ export class SheetData {
     const o = this.lastFind;
     if (!o.text) return false;
     let done = false;
-    this.host.edit('Replace', (sh) => { done = replaceCell(sh, r, c, o, o.replace); });
+    if (this.host.edit('Replace', (sh) => { done = replaceCell(sh, r, c, o, o.replace); }) === false) return false;
     if (!done) { this.findNext(status); return false; }
     this.findNext(status, `Replaced in ${cellName(r, c)}. `);
     return true;
@@ -532,7 +532,7 @@ export class SheetData {
       if (typeof s.value(R.r1, R.c1) !== 'number' && o.type !== 'auto') return `The series starts from ${cellName(R.r1, R.c1)}: type a number (or a date) there first.`;
       let n = 0;
       const refused: SpillHit[] = [];
-      this.host.edit('Series', (sh) => { n = fillSeries(sh, R, o, refused); });
+      if (this.host.edit('Series', (sh) => { n = fillSeries(sh, R, o, refused); }) === false) return;
       if (refused.length) { this.host.flash(spillText(refused[0]), 6000); return undefined; }
       const edge = R.r1 === R.r2 && R.c1 === R.c2 && n > 0 && n === (o.by === 'rows' ? MAX_COLS - 1 - R.c1 : MAX_ROWS - 1 - R.r1);
       this.host.flash(n ? `Filled ${n} cell${n === 1 ? '' : 's'}${edge ? `, up to the last ${o.by === 'rows' ? 'column' : 'row'} of the sheet` : ''}.`
@@ -683,7 +683,7 @@ export class SheetData {
       if (outRange && !fitsOnSheet(outRange)) return 'The split columns do not fit on the sheet: choose a destination further up or to the left.';
       const go = () => {
         let n = 0;
-        this.host.edit('Text to Columns', (sh) => { n = textToColumns(sh, R, o, at); }, () => ({ r1: at.row, c1: at.col, r2: at.row + R.r2 - R.r1, c2: at.col + Math.max(0, n - 1) }));
+        if (this.host.edit('Text to Columns', (sh) => { n = textToColumns(sh, R, o, at); }, () => ({ r1: at.row, c1: at.col, r2: at.row + R.r2 - R.r1, c2: at.col + Math.max(0, n - 1) })) === false) return;
         this.host.flash(n > 1 ? `Split into ${n} columns.` : 'Nothing was split: no delimiter was found in the cells.');
       };
       // cells to the right that hold something (a structure too) are replaced only when asked, as in Excel
@@ -735,7 +735,7 @@ export class SheetData {
       const cols = boxes.filter((b) => b.checked).map((b) => Number(b.value));
       if (!cols.length) return 'Select at least one column.';
       let got: { removed: number; kept: number; busy?: number } = { removed: 0, kept: 0 };
-      this.host.edit('Remove Duplicates', (sh) => { got = removeDuplicates(sh, all, cols, header.box.checked); });
+      if (this.host.edit('Remove Duplicates', (sh) => { got = removeDuplicates(sh, all, cols, header.box.checked); }) === false) return;
       // (rows still being worked out match nothing yet, so they are kept: say so)
       const waiting = got.busy ? ` ${got.busy} row${got.busy === 1 ? ' was' : 's were'} still calculating and kept; run Remove Duplicates again when they finish.` : '';
       this.host.flash((got.removed ? `${got.removed} duplicate row${got.removed === 1 ? '' : 's'} found and removed; ${got.kept} unique row${got.kept === 1 ? '' : 's'} remain.` : 'No duplicate rows found.') + waiting, 8000);
@@ -789,10 +789,10 @@ export class SheetData {
     if (!got) { this.host.flash('Flash Fill couldn\'t see a pattern in the examples. Type another example or two and press Ctrl+E again.', 7000); return; }
     const fills = empty.map((rr, i) => ({ rr, t: got.values[i] })).filter((x) => x.t !== null);
     if (!fills.length) { this.host.flash('The pattern doesn\'t fit the other rows.'); return; }
-    this.host.edit('Flash Fill', (sh) => {
+    if (this.host.edit('Flash Fill', (sh) => {
       // text that would read as a formula is kept as text
       for (const { rr, t } of fills) sh.setTyped(rr, c, readTyped(t!).formula ? `'${t}` : t!);
-    }, () => ({ r1: fills[0].rr, c1: c, r2: fills[fills.length - 1].rr, c2: c }));
+    }, () => ({ r1: fills[0].rr, c1: c, r2: fills[fills.length - 1].rr, c2: c })) === false) return;
     const named = got.describe.replace(/column (\d+)/g, (_, n) => `column ${colName(sources[Number(n) - 1])}`);
     this.host.flash(`Flash Fill: ${fills.length} cell${fills.length === 1 ? '' : 's'} filled (${named}). Undo reverses them.`, 8000);
   }
@@ -898,7 +898,7 @@ export class SheetData {
       // the header row (or, left to right, nothing: Excel's headers are only for top to bottom)
       const R: Range = byCols ? all : { ...all, r1: header.box.checked ? all.r1 + 1 : all.r1 };
       if (byCols ? R.c2 <= R.c1 : R.r2 <= R.r1) return byCols ? 'There is only one column to sort.' : 'There is only one row to sort.';
-      this.host.edit('Sort', (sh) => sh.sort(R, keys, { caseSensitive: caseBox.box.checked, byColumns: byCols }));
+      if (this.host.edit('Sort', (sh) => sh.sort(R, keys, { caseSensitive: caseBox.box.checked, byColumns: byCols })) === false) return;
       this.host.flash(`Sorted ${byCols ? `${R.c2 - R.c1 + 1} columns` : `${R.r2 - R.r1 + 1} rows`} by ${keys.length} level${keys.length === 1 ? '' : 's'}.`);
       return undefined;
     });
@@ -991,11 +991,11 @@ export class SheetData {
     // (a row in both blocks is counted once)
     const was = [...s.hiddenRows.keys()].filter((r) => (r >= R.r1 && r <= R.r2) || (T !== null && r >= T.r1 && r <= T.r2)).length;
     const conditions = s.filter ? Object.keys(s.filter.conditions).length : 0;
-    this.host.edit('Clear Filter', (sh) => {
+    if (this.host.edit('Clear Filter', (sh) => {
       if (sh.filter) for (const c of Object.keys(sh.filter.conditions)) sh.setCondition(Number(c), null);
       showAllRows(sh, R);
       if (T) showAllRows(sh, T);
-    });
+    }) === false) return;
     this.host.flash(was ? `${was} hidden row${was === 1 ? '' : 's'} show again.` : conditions ? 'The filter is cleared.' : 'No rows are hidden here.');
   }
 
@@ -1037,7 +1037,7 @@ export class SheetData {
     // (a cell out of view above the window freezes from row 1, which may leave no room to scroll)
     if (!v.roomToFreeze(rows, cols, top, left)) { this.host.flash('Freezing here would fill the window with frozen rows and columns. Scroll so the cell is in view, select a cell higher in the window, then Freeze Panes, or use Split.', 8000); return; }
     const place = v.keepPlaceForFreeze(rows, cols);
-    this.host.edit(how === 'off' ? 'Unfreeze Panes' : 'Freeze Panes', (sh) => { sh.setSplit(null); sh.setFrozen(rows, cols, top, left); });
+    if (this.host.edit(how === 'off' ? 'Unfreeze Panes' : 'Freeze Panes', (sh) => { sh.setSplit(null); sh.setFrozen(rows, cols, top, left); }) === false) return;
     place();
     if (how === 'off') { this.host.flash('Panes unfrozen.'); return; }
     const parts = [rows ? (rows - top === 1 ? `row ${top + 1}` : `rows ${top + 1}–${rows}`) : '', cols ? (cols - left === 1 ? `column ${colName(left)}` : `columns ${colName(left)}–${colName(cols - 1)}`) : ''].filter(Boolean);

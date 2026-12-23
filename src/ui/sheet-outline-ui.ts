@@ -14,7 +14,7 @@ import {
 
 export interface OutlineHost {
   readonly view: SheetView;
-  edit(label: string, fn: (s: Sheet) => void, after?: () => Range): void;
+  edit(label: string, fn: (s: Sheet) => void, after?: () => Range): boolean | void;
   /** One undoable change to a given sheet, showing or not; false when it (or its workbook) is gone. */
   editSheet(s: Sheet, label: string, fn: (s: Sheet) => void, sel?: Range): boolean;
   flash(msg: string, ms?: number): void;
@@ -61,7 +61,7 @@ export class SheetOutline {
       const used = axis === 'row' ? sheet.lastRow : sheet.lastCol;
       const a = this.span(R, axis)[0], n = groupCount(R, axis, used), b = a + n - 1;
       let ok = true;
-      this.host.edit(`Group ${axis === 'row' ? 'Rows' : 'Columns'}`, (s) => { ok = group(s, axis, a, b); });
+      if (this.host.edit(`Group ${axis === 'row' ? 'Rows' : 'Columns'}`, (s) => { ok = group(s, axis, a, b); }) === false) return;
       if (!ok) this.host.flash('An outline goes seven levels deep at most.');
       else if (n < (a > used ? this.span(R, axis)[1] - a + 1 : deleteCount(R, axis, used))) this.host.flash(`Only the first ${n.toLocaleString('en-US')} ${axis === 'row' ? 'rows' : 'columns'} selected are grouped. Select the rest again to group those too.`, 6000);
     };
@@ -74,7 +74,7 @@ export class SheetOutline {
     const run = (axis: Axis) => {
       const [a, b] = this.span(R, axis);
       let any = true;
-      this.host.edit(`Ungroup ${axis === 'row' ? 'Rows' : 'Columns'}`, (s) => { any = ungroup(s, axis, a, b); });
+      if (this.host.edit(`Ungroup ${axis === 'row' ? 'Rows' : 'Columns'}`, (s) => { any = ungroup(s, axis, a, b); }) === false) return;
       if (!any) this.host.flash(`The selected ${axis === 'row' ? 'rows aren\'t' : 'columns aren\'t'} in a group.`);
     };
     this.pickAxis(R, 'Ungroup', run, x, y);
@@ -96,7 +96,7 @@ export class SheetOutline {
     // (a selection running past the cells in use as far as its last filled cell; nothing on a blank sheet)
     const block = R.r1 === R.r2 && R.c1 === R.c2 ? s.currentRegion(R.r1, R.c1) : s.chartableIn(R);
     let n = 0;
-    if (block) this.host.edit('Auto Outline', (sh) => { n = autoOutline(sh, block); });
+    if (block && this.host.edit('Auto Outline', (sh) => { n = autoOutline(sh, block); }) === false) return;
     if (!n) this.host.flash('No totals to outline: Auto Outline groups the rows (or columns) a SUM or SUBTOTAL just after them adds up.');
   }
 
@@ -189,9 +189,9 @@ export class SheetOutline {
       const picked = ticks.filter(([, b]) => b.checked).map(([c]) => c);
       if (!picked.length) return 'Select at least one column to add a subtotal to.';
       let out: Range | string = R;
-      this.host.edit('Subtotal', (sh) => {
+      if (this.host.edit('Subtotal', (sh) => {
         out = addSubtotals(sh, R, { by: Number(by.value), fn: Number(fn.value), cols: picked, replace: replace.checked, pageBreaks: breaks.checked, above: !below.checked });
-      }, () => (typeof out === 'string' ? R : out));
+      }, () => (typeof out === 'string' ? R : out)) === false) return;
       if (typeof out === 'string') return out;
       this.view.select(out);
       return undefined;

@@ -32,7 +32,7 @@ import { fitEnergyUnit, isEnergyUnit } from '../energy-unit';
 export interface ChartHost {
   readonly view: SheetView;
   /** One undoable change to the sheet showing. */
-  edit(label: string, fn: (s: Sheet) => void): void;
+  edit(label: string, fn: (s: Sheet) => void): boolean | void;
   flash(msg: string, ms?: number): void;
   /** Open the side panel when it is folded away (SheetModeHost.openPanel). */
   openPanel?(): void;
@@ -113,7 +113,7 @@ export class SheetCharts {
       return;
     }
     const chart = v.clearOfCharts(made);
-    this.host.edit(`Insert ${CHART_NAMES[kind].replace(/ \(.*/, '').replace(/\b(?!and\b)[a-z]/g, (c) => c.toUpperCase())} Chart`, (sh) => sh.setCharts([...sh.charts, chart]));
+    if (this.host.edit(`Insert ${CHART_NAMES[kind].replace(/ \(.*/, '').replace(/\b(?!and\b)[a-z]/g, (c) => c.toUpperCase())} Chart`, (sh) => sh.setCharts([...sh.charts, chart])) === false) return;
     v.pickChart(chart.id);
     v.focus();
     if (kind === 'scatter') this.host.flash('Chart tab ▸ Fit Line adds a straight line (or curve) with its equation and R². Drag the chart to move it; the corners resize it.', 7000);
@@ -135,10 +135,10 @@ export class SheetCharts {
     // (its references, to its own sheet from A1, moved to where its data goes)
     const moved = placeBoxChart(box, s.name, r0, c0);
     const chart = v.clearOfCharts({ ...moved, id: newChartId(), at: { row: r0, col: c0 + cols + 1, dx: 0, dy: 0 } });
-    this.host.edit(`Insert ${p.name}`, (sh) => {
+    if (this.host.edit(`Insert ${p.name}`, (sh) => {
       box.cells.forEach((row, r) => row.forEach((t, c) => { if (t !== '') sh.setInput(r0 + r, c0 + c, t); }));
       sh.setCharts([...sh.charts, chart]);
-    });
+    }) === false) return;
     v.pickChart(chart.id);
     v.focus();
   }
@@ -454,7 +454,7 @@ export class SheetCharts {
       const now = blocked();
       if (now) { this.host.flash(now, 6000); return; }
     }
-    this.host.edit('Fitted Line in Cells', (sh) => rows.forEach(([label, f], k) => { sh.setInput(ref.row + k, ref.col, label); sh.setInput(ref.row + k, ref.col + 1, f); }));
+    if (this.host.edit('Fitted Line in Cells', (sh) => rows.forEach(([label, f], k) => { sh.setInput(ref.row + k, ref.col, label); sh.setInput(ref.row + k, ref.col + 1, f); })) === false) return;
     this.view.pickChart(null);
     this.view.select(range);
   }

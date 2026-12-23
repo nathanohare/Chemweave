@@ -16,7 +16,7 @@ import { maxOf, minOf } from '../sheet/values';
 
 export interface SparkHost {
   readonly view: SheetView;
-  edit(label: string, fn: (s: Sheet) => void): void;
+  edit(label: string, fn: (s: Sheet) => void): boolean | void;
   flash(msg: string, ms?: number): void;
 }
 
