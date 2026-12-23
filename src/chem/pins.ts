@@ -19,10 +19,12 @@ const CHARGE_REACH = 1.6;
 export const CHARGE_SIGNS = ['CirclePlus', 'CircleMinus', 'Plus', 'Minus'];
 /** The radical cation and anion symbols (a dot and a sign). */
 export const RADICAL_IONS = ['RadicalCation', 'RadicalAnion'];
-const CHARGES = new Set(CHARGE_SIGNS);
+const CHARGES = new Set([...CHARGE_SIGNS, ...RADICAL_IONS]);
 /** A chiral flag sits a bond length or so below its structure, and may be moved further by hand and stay its flag. */
 const FLAG_REACH = 3;
 const EPS = 1e-3;
+/** How far (in points) the places in a file, to two decimals, can put a symbol from where its pin holds it: a frame of rounded atoms turns it a little too. */
+const FILE_EPS = 0.05;
 
 interface Frame { o: Vec; u: Vec; v: Vec; s: number; hand: number }
 
@@ -273,13 +275,32 @@ export function mirrorBend(r: Arrow): Partial<Arrow> {
   };
 }
 
+/** The charge a symbol shows: 1, −1, or 0 for one that shows none. */
+const signOf = (x: Pick<Shape, 'kind' | 'symbol'>): number => (x.kind !== 'symbol' || !CHARGES.has(x.symbol ?? '') ? 0 : /Plus|Cation/.test(x.symbol ?? '') ? 1 : -1);
+
+/** Whether signs stuck to an atom, other than `but`, show the whole of its charge already: a sign beside it that is stuck to nothing is then no sign of it. */
+export function chargeShown(doc: Doc, a: Pick<Atom, 'id' | 'charge'>, but?: Shape): boolean {
+  let shown = 0;
+  for (const x of doc.shapes.values()) if (x !== but && x.pin?.on === 'atom' && x.pin.ref[0] === a.id && signOf(x) === Math.sign(a.charge)) shown++;
+  return shown > 0 && shown >= Math.abs(a.charge);
+}
+
 /** The atom whose charge this sign, stuck to it, is needed to show (it has no more signs than its charge): let go of it, the charge would be on the atom with nothing to show it. */
 function chargeShownBy(doc: Doc, s: Shape): number | undefined {
-  const signOf = (x: Shape) => (x.kind !== 'symbol' || ![...CHARGE_SIGNS, ...RADICAL_IONS].includes(x.symbol ?? '') ? 0 : /Plus|Cation/.test(x.symbol ?? '') ? 1 : -1);
   const sign = signOf(s), a = s.pin?.on === 'atom' ? doc.atoms.get(s.pin.ref[0]) : undefined;
   if (!sign || !a?.hideCharge || Math.sign(a.charge) !== sign) return undefined;
   const signs = [...doc.shapes.values()].filter((x) => x.pin?.on === 'atom' && x.pin.ref[0] === a.id && signOf(x) === sign);
   return signs.length <= Math.abs(a.charge) ? a.id : undefined;
+}
+
+/** The signs stuck to these atoms that show their hidden charges (a spare one too): they go with the atoms, however far off they were moved. */
+export function signsOf(doc: Doc, atoms: ReadonlySet<number>): number[] {
+  const out: number[] = [];
+  for (const s of doc.shapes.values()) {
+    const sign = s.pin?.on === 'atom' && atoms.has(s.pin.ref[0]) ? signOf(s) : 0, a = sign ? doc.atoms.get(s.pin!.ref[0]) : undefined;
+    if (a?.hideCharge && Math.sign(a.charge) === sign) out.push(s.id);
+  }
+  return out;
 }
 
 /** Symbols that sit on an atom and go with it. */
@@ -308,7 +329,15 @@ export function symbolOwner(doc: Doc, s: Shape): number | null {
 export function pinSymbol(doc: Doc, s: Shape): Pin | undefined {
   if (s.kind !== 'symbol' || !ON_ATOM.has(s.symbol ?? '')) return undefined;
   const best = symbolOwner(doc, s);
-  return best === null ? undefined : makePin(doc, 'atom', [best], { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, shapeAxis(s)) ?? undefined;
+  // (a spare sign, beside an atom whose own signs show its charge, is none of that atom's)
+  if (best === null || (signOf(s) && doc.atoms.get(best)!.hideCharge && chargeShown(doc, doc.atoms.get(best)!, s))) return undefined;
+  return makePin(doc, 'atom', [best], { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, shapeAxis(s)) ?? undefined;
+}
+
+/** The same pin with its point where it is on the page, `c`, in the frame it has. */
+function putAt(doc: Doc, pin: Pin, c: Vec): Pin {
+  const f = frameOf(doc, pin.ref, pin.hand)!, d = sub(c, f.o), s = pin.on === 'atom' && pin.len ? pin.len : f.s;
+  return { ...pin, at: { x: dot(d, f.u) / s, y: dot(d, f.v) / s }, was: { x: c.x, y: c.y } };
 }
 
 /** An orbital's sphere or ring (saved as a plain oval) stuck again to the atom at its middle. */
@@ -330,7 +359,9 @@ export function pinSymbols(doc: Doc): void {
     if (!s.pin) { const p = pinSymbol(doc, s) ?? pinOrbitalOval(doc, s); if (p) s.pin = p; continue; }
     const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
     const at = pinPoint(doc, s.pin);
-    if (!at || dist(at, c) > 0.01) { s.pin = undefined; continue; }
+    if (!at || dist(at, c) > FILE_EPS) { s.pin = undefined; continue; }
+    // (the file's rounding is no move by hand: it is where it was put)
+    if (dist(at, c) > EPS || dist(s.pin.was, c) > EPS) s.pin = putAt(doc, s.pin, c);
     const axis = shapeAxis(s);
     if (axis && !s.pin.dir) s.pin = makePin(doc, s.pin.on, pinAtoms(s.pin), c, axis) ?? undefined;
     // (one saved before the frame's way round was kept learns it, so its atoms' turns turn it)
