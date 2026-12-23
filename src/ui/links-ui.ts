@@ -110,7 +110,7 @@ export async function followLink(given: string): Promise<void> {
     // (nor a path that is nothing but characters that show as nothing: read as a path it would be
     // the document's own folder)
     if (!filePath(link).replace(BLANK_START, '')) {
-      if (link) refuse(); else host.flash('This link is empty, so there is nothing to open. Use Edit Link to give it an address.');
+      if (link) refuse(); else host.flash('This link is empty, so there is nothing to open.');
       return;
     }
     // (the path as written: a file whose name starts with a space keeps it; only the characters

@@ -279,7 +279,7 @@ export function notesPagesSvg(m: Master, slide: SlideSize, slideSvg: string, not
   for (let i = first; i < lines.length; i += more) {
     // (blank lines where a page would start are left out)
     while (i < lines.length && !lines[i].runs.length && !lines[i].bullet) i++;
-    out.push(sheet(`<text x="${rest.x}" y="${72 + head}" font-family="${esc(cssFamily(font))}" font-size="${head}" font-weight="bold" fill="#000">${title}</text>` + block(lines.slice(i, i + more), rest)));
+    out.push(sheet(`<text x="${rest.x}" y="${72 + head}" font-family="${esc(cssFamily(font))}" font-size="${head}" font-weight="bold" fill="#000">${i || first ? title : `Slide ${page} Notes`}</text>` + block(lines.slice(i, i + more), rest)));
   }
   return out;
 }

@@ -15,7 +15,7 @@ export const PALETTE_MAX = 24;
 /** The most rows. */
 export const PALETTES_MAX = 20;
 /** The longest a palette's name is, in characters. */
-const NAME_MAX = 60;
+export const NAME_MAX = 60;
 
 const HEX = /^#[0-9a-f]{6}$/;
 

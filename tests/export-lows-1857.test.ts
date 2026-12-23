@@ -13,6 +13,7 @@ import { emfToSvg } from '../src/render/emf-read';
 import { ownPixels, type EmfPixels } from '../src/render/emf';
 import { rasterSize } from '../src/render/image-header';
 import { pictureDataUrl } from '../src/render/images';
+import { rgbaToPng } from '../src/render/emf-read';
 
 /** An EMF of one record, on a picture 1000 by 500 pixels (as tests/emf-read.test.ts builds one). */
 function emf(type: number, body: Uint8Array): Uint8Array {
@@ -96,6 +97,30 @@ describe('bitmap records of a metafile ([MS-EMF] 2.3.1)', () => {
       expect(pixelsIn(got!.svg).map((p) => p.slice(0, 3))).toEqual([RED, GREEN, BLUE, WHITE]);
     }
   });
+  it('operations that take no bitmap and can\u2019t be shown draw nothing; the bits beside an operation don\u2019t change it', () => {
+    // (DSTINVERT and PATINVERT, wingdi.h)
+    for (const rop of [0x550009, 0x5a0049]) expect(emfToSvg(bitBlt(rop))).toBeNull();
+    // (BLACKNESS with NOMIRRORBITMAP, wingdi.h)
+    const got = emfToSvg(bitBlt(0x80000042 | 0))!;
+    expect(got.svg).toContain('fill="#000000"');
+    expect(got.svg).not.toContain('<image');
+  });
+  it('StretchBlt and StretchDIBits from the right and lower corner show the whole bitmap, mirrored when only one side is counted so', () => {
+    const head = SOURCE.head, bits = SOURCE.bits, src = 108;
+    const stretch = (dest: number[], from: number[]) => emf(77, join(ints(0, 0, 1, 1, ...dest, 0xcc0020, from[0], from[1], ...XFORM, 0, 0, src, head.length, src + head.length, bits.length, from[2], from[3]), head, bits));
+    const dib = (dest: number[], from: number[]) => emf(81, join(ints(0, 0, 1, 1, dest[0], dest[1], ...from, 80, head.length, 80 + head.length, bits.length, 0, 0xcc0020, dest[2], dest[3]), head, bits));
+    for (const make of [stretch, dib]) {
+      const place = (dest: number[], from: number[]) => {
+        const { svg } = emfToSvg(make(dest, from))!;
+        expect(pixelsIn(svg).map((p) => p.slice(0, 3))).toEqual([RED, GREEN, BLUE, WHITE]);
+        return /matrix\(([^)]*)\)/.exec(svg)![1];
+      };
+      expect(place([10, 20, 40, 40], [0, 0, 2, 2])).toBe('40 0 0 40 10 20');
+      expect(place([50, 60, -40, -40], [2, 2, -2, -2])).toBe('40 0 0 40 10 20');
+      expect(place([10, 20, 40, 40], [2, 0, -2, 2])).toBe('-40 0 0 40 50 20');
+      expect(place([10, 20, 40, 40], [0, 2, 2, -2])).toBe('40 0 0 -40 10 60');
+    }
+  });
   it('PlgBlt fills its parallelogram', () => {
     const src = 140, bits = src + SOURCE.head.length;
     const got = emfToSvg(emf(79, join(ints(0, 0, 1, 1, 10, 20, 50, 30, 5, 60, 0, 0, 2, 2, ...XFORM, 0, 0, src, SOURCE.head.length, bits, SOURCE.bits.length, 0, 0, 0, 0, 0, 0, 0), SOURCE.head, SOURCE.bits)))!;
@@ -112,6 +137,12 @@ describe('bitmap records of a metafile ([MS-EMF] 2.3.1)', () => {
     // (one row of two pixels, 5 bits each of red, green and blue: 0x7C1F, and white; the color given is 0xFF00F9, held there as 0x7C1F)
     const head = ints(40, 2, -1, 1 | (16 << 16), 0, 0, 0, 0, 0, 0), bits = new Uint8Array([0x1f, 0x7c, 0xff, 0x7f]), src = 108;
     const got = emfToSvg(emf(116, join(ints(0, 0, 1, 1, 10, 20, 40, 40, 0xff00f9, 0, 0, ...XFORM, 0, 0, src, head.length, src + head.length, bits.length, 2, 1), head, bits)))!;
+    expect(pixelsIn(got.svg).map((p) => p[3])).toEqual([0, 255]);
+  });
+  it('and in one with six bits of green, which tell two greens apart', () => {
+    // (BI_BITFIELDS, 5-6-5: 0xF81F, and 0xF83F, whose green has its last bit set)
+    const head = join(ints(40, 2, -1, 1 | (16 << 16), 3, 0, 0, 0, 0, 0), ints(0xf800, 0x07e0, 0x001f)), bits = new Uint8Array([0x1f, 0xf8, 0x3f, 0xf8]), src = 108;
+    const got = emfToSvg(emf(116, join(ints(0, 0, 1, 1, 10, 20, 40, 40, 0xff00ff, 0, 0, ...XFORM, 0, 0, src, head.length, src + head.length, bits.length, 2, 1), head, bits)))!;
     expect(pixelsIn(got.svg).map((p) => p[3])).toEqual([0, 255]);
   });
   it('one cut short is passed over', () => {
@@ -231,6 +262,22 @@ describe('a drawing copied in a browser, and something else right after', () => 
     expect(await finish(first)).toMatch(/something else was copied/);
     await finish(second);
     expect((await readWebClipboard()).kind).toBe('drawing');
+  });
+  it('leaves the size of a chart copied after it alone', async () => {
+    const copy = start(), canvas = document.createElement('canvas');
+    const chart = copyPictureItems([], { x1: 0, y1: 0, x2: 33, y2: 17 }, canvas, 96, null);
+    expect(await finish(copy)).toMatch(/something else was copied/);
+    for (const f of done) f();
+    expect(await chart).toBe('Copied as a picture.');
+    const png = rgbaToPng(new Uint8Array(canvas.width * canvas.height * 4), canvas.width, canvas.height);
+    vi.stubGlobal('createImageBitmap', async () => ({ close: () => {} }));
+    Object.assign(navigator.clipboard, { read: async () => [{ types: ['image/png'], getType: async () => ({ type: 'image/png', arrayBuffer: async () => png.slice().buffer }) }], readText: async () => '' });
+    expect(await readWebClipboard()).toMatchObject({ kind: 'picture', size: { w: 33, h: 17 } });
+  });
+  it('goes on when a later copy has nothing to copy', async () => {
+    const copy = start();
+    expect(await copyDrawing(new Doc(), null)).toMatch(/nothing/i);
+    expect(await finish(copy)).toMatch(/^Copied/);
   });
   it('text copied with the keyboard stays', async () => {
     const copy = start();

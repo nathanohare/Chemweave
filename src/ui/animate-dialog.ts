@@ -18,6 +18,7 @@ import { configOf, flatFit, keptText, solidTurn } from '../morph/clip';
 import { encodeGif } from '../morph/gif';
 import { SchemeClip, DEFAULT_CHANGE_COLORS } from '../morph/scheme-clip';
 import { Renderer } from '../render/renderer';
+import { cssFamily } from '../text/layout';
 import { addInfo, infoIcon, withInfo } from './info-tip';
 import { encodeMp4, mp4Codec } from '../morph/mp4';
 import { openFileDialog, writeFile, showError, withExtension, type FileType, type FileRef } from '../io/files';
@@ -651,7 +652,7 @@ export class AnimateDialog {
         paintFrame(ctx, F, sc.style, side === 'A' ? 0 : 1);
         // atoms: numbers, and rings for the unpaired, the ones you paired and the one picked
         const size = sc.style.labelSize * 0.62;
-        ctx.font = `${size}px ${sc.style.font}`;
+        ctx.font = `${size}px ${cssFamily(sc.style.font)}`;
         ctx.textBaseline = 'middle';
         for (const [key, node] of sc.nodes) {
           const p = node.p;

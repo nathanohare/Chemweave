@@ -4,7 +4,7 @@
 // for the space under their slide go on to more pages, unless the Print screen's Long Notes scales them to
 // fit one page or cuts them off.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { notesLayout, notesPageSetup, notesPagesSvg, type NotesPrint } from '../../src/deck/notes-pages';
+import { commentPagesSvg, handoutPageSvg, handoutSetup, notesLayout, notesPageSetup, notesPagesSvg, outlinePagesSvg, type NotesPrint } from '../../src/deck/notes-pages';
 import { notesLookOf } from '../../src/deck/notes-look';
 import { Deck } from '../../src/deck/deck';
 import { cleanOptions, defaultOptions } from '../../src/print-job';
@@ -115,6 +115,8 @@ describe('decision: notes pages print all the notes, formatted', () => {
     const pages = on('pages');
     expect(lines(pages[0])).toEqual([]);
     expect(lines(pages[1]).map((l) => l.text)).toEqual(['Say hello']);
+    // (nothing came before it)
+    expect(pages[1]).toContain('>Slide 3 Notes<');
     const [one, ...more] = on('shrink');
     expect(more).toEqual([]);
     expect(lines(one)[0].size).toBeLessThanOrEqual(36);
@@ -127,6 +129,17 @@ describe('decision: notes pages print all the notes, formatted', () => {
     m.notesHF = { header: 'Example Lab', footer: '', date: false, pageNumbers: true };
     // (CSS Fonts Level 4, font-family: such a name has to be quoted)
     for (const t of parse(print('Short.', {}, undefined, m)[0]).querySelectorAll('text')) expect(t.getAttribute('font-family')).toBe('"Source Sans 3"');
+    // (handouts, comments and the outline are printed in the deck's own font)
+    m.bodyFont = 'Source Sans 3';
+    const plain = (s: string, size: number) => s.length * size / 2, page = { w: 612, h: 792 };
+    for (const svg of [
+      handoutPageSvg(m, { w: 960, h: 540 }, handoutSetup(m.handout), ['<svg/>'], 1, () => ''),
+      commentPagesSvg(page, 1, [{ author: 'Researcher', date: '', text: 'Note' }], plain, m.bodyFont)[0],
+      outlinePagesSvg(page, [{ no: 1, title: 'Fischer Esterification', body: null }], plain, m.bodyFont)[0],
+    ]) {
+      const fonts = [...parse(svg).querySelectorAll('text')].map((t) => t.getAttribute('font-family'));
+      expect(new Set(fonts)).toEqual(new Set(['"Source Sans 3"']));
+    }
   });
 
   it('measures text in a font of such a name too', async () => {

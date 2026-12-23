@@ -80,7 +80,7 @@ export function main(argv = process.argv.slice(2)) {
   }
   const lost = lostFrozen(before, now);
   if (lost.length) {
-    console.error(`Frozen prints: ${lost.length} value(s) edited or deleted in ${FILE}: ${lost.join(', ')}. Files saved by earlier builds hold these; keep them, make the matcher still accept them, and add the new value beside them.`);
+    console.error(`Frozen prints: ${lost.length} value(s) edited, deleted or moved to another list in ${FILE}: ${lost.join(', ')}. Files saved by earlier builds hold these; keep them, make the matcher still accept them, and add the new value beside them.`);
     return 1;
   }
   console.log('Frozen prints: every frozen value is still there.');

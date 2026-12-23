@@ -827,7 +827,12 @@ export async function copyDrawingTold(doc: Doc, sel: Selection | null): Promise<
  * cells for Word and Excel, though the structures in its cells are copied with it.
  */
 export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onClipboard: boolean, nothing?: boolean) => void = () => {}, picked: Selection | null = sel): Promise<string> {
-  const part = copiedDrawing(doc, sel), turn = ++copyTurn;
+  const part = copiedDrawing(doc, sel);
+  // (nothing to copy: a copy still being made goes on, as the clipboard isn't touched)
+  if (isEmpty(part)) { taken(false, true); return NOTHING_TO_COPY; }
+  const turn = ++copyTurn;
+  // (text another command copies while this waits counts on the desktop app too)
+  watchLaterWrites();
   // (found now: the selection can change while the pictures are waited for)
   const table = soleTable(part) ?? pickedTable(part, picked);
   // (a browser's clipboard cannot wait: labels still being worked out are left out, and that is said)
@@ -866,6 +871,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   lastText = null;
   /** Something else was copied while this one waited: this drawing isn't kept for Paste either (unless a later copy's is there by now). */
   const givenUp = (): string => {
+    // (the drawing alone: the size and mark kept by now can be a picture's copied after it)
     if (stamp === copyStamp) forgetDrawing();
     taken(false);
     return COPIED_SINCE;
@@ -1184,17 +1190,17 @@ export function forgetCopy(): void {
   copyTurn++;
   writeRefused = false;
   forgetDrawing();
+  lastPictureSize = null;
+  lastPictureMark = null;
+  lastPictureShown = null;
 }
-/** The last drawing copied, its text and its picture's mark are forgotten. */
+/** The last drawing copied and its text are forgotten. */
 function forgetDrawing(): void {
   lastCopy = null;
   lastPart = null;
   lastNative = null;
   lastText = null;
   lastTableText = null;
-  lastPictureSize = null;
-  lastPictureMark = null;
-  lastPictureShown = null;
 }
 
 /**

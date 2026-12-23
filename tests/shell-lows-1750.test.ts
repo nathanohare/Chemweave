@@ -331,16 +331,16 @@ it('a ";" in quotes or brackets in a pasted style is part of the value', () => {
 });
 
 describe('Sync with Zotero with a connection that can’t be read', () => {
-  function start(): { write: ReturnType<typeof vi.fn> } {
-    const write = vi.fn(async () => {});
+  function start(): { write: ReturnType<typeof vi.fn>; flash: ReturnType<typeof vi.fn> } {
+    const write = vi.fn(async () => {}), flash = vi.fn();
     const place = { where: 'here', read: async () => null, write: async () => {} } as unknown as LibraryPlace;
     const host = {
       files: () => [], flash: () => {}, zotero: { read: async () => { throw new Error('permission denied'); }, write },
       get: async (url: string) => (url.includes('/collections') ? '[]' : '[]'),
     } as unknown as LibraryRefsHost;
-    const panel = libraryHolder(new Library(place, 0, 60_000), host).panel!({ picked: () => [], select: () => {}, refresh: () => {}, flash: () => {} } as unknown as HolderPanelContext);
+    const panel = libraryHolder(new Library(place, 0, 60_000), host).panel!({ picked: () => [], select: () => {}, refresh: () => {}, flash } as unknown as HolderPanelContext);
     [...panel.el.querySelectorAll('button')].find((b) => b.textContent === 'Sync with Zotero…')!.click();
-    return { write };
+    return { write, flash };
   }
   const press = async (label: string) => {
     const b = () => [...document.querySelectorAll<HTMLButtonElement>('dialog.ask button')].find((x) => x.textContent === label);
@@ -364,6 +364,16 @@ describe('Sync with Zotero with a connection that can’t be read', () => {
     off.dispatchEvent(new Event('change', { bubbles: true }));
     await press('Sync');
     await vi.waitFor(() => expect(write).toHaveBeenCalledWith(null));
+  });
+  it('says so when it can\u2019t be disconnected', async () => {
+    const { write, flash } = start();
+    write.mockRejectedValueOnce(new Error('Permission denied.'));
+    await press('Enter Again');
+    const off = await vi.waitFor(() => { const b = document.querySelector<HTMLInputElement>('dialog.ask [data-field=forget] input'); expect(b).toBeTruthy(); return b!; });
+    off.checked = true;
+    off.dispatchEvent(new Event('change', { bubbles: true }));
+    await press('Sync');
+    await vi.waitFor(() => expect(flash).toHaveBeenCalledWith('Zotero could not be disconnected: Permission denied.', 12000));
   });
   it('can be entered again', async () => {
     start();

@@ -277,8 +277,7 @@ function libraryPanel(lib: Library, host: LibraryRefsHost, show: Show, ctx: Hold
   };
 
   const zotero = async () => {
-    // (a link that is there but can't be read is never taken for none: said, and nothing is changed; one that is damaged can only be made again)
-    // (one that can't be read can be disconnected all the same)
+    // (a link that is there but can't be read is never taken for none: said, and nothing is changed; one that is damaged can be made again or disconnected, and so can one that can't be read)
     let had: ZoteroLink | null = null, unread = false;
     try { had = await host.zotero.read(); } catch (e) {
       unread = true;
@@ -295,7 +294,11 @@ function libraryPanel(lib: Library, host: LibraryRefsHost, show: Show, ctx: Hold
       ...(had || unread ? [{ name: 'forget', label: 'Disconnect Zotero', type: 'checkbox' as const, value: 'false' }] : []),
     ], { ok: 'Sync', note: 'Brings your Zotero references, their tags and collections into your library. Zotero itself is not changed. Each sync brings in only what is new or changed since the last.' });
     if (!got) return;
-    if (got.forget === 'true') { await host.zotero.write(null); ctx.flash('This computer no longer reads your Zotero library. The references brought in stay.'); return; }
+    if (got.forget === 'true') {
+      try { await host.zotero.write(null); } catch (e) { ctx.flash(`Zotero could not be disconnected: ${(e instanceof Error ? e.message : String(e)).replace(/\.$/, '')}.`, 12000); return; }
+      ctx.flash('This computer no longer reads your Zotero library. The references brought in stay.');
+      return;
+    }
     const library = zoteroLibrary(got.library);
     if (!library || !got.key.trim()) { ctx.flash('Type your Zotero user ID (a number) and an API key.', 6000); return; }
     const link: ZoteroLink = { library, key: got.key.trim(), version: had && had.library === library && got.again !== 'true' ? had.version : 0 };
