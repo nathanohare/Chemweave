@@ -78,11 +78,24 @@ export function placeLabelCharge(label: string, atoms: { z: number; charge: numb
 }
 
 /**
+ * A label's graph with the − typed at its end on its first atom, an N or O joined to the rest (`ext`), or a P, S, As or Se
+ * with only hydrogens: without the hydrogen the − replaces, the NHMe- of CH3–N⁻–CH3, the SH- of a thiolate.
+ */
+export function typedAnion(g: MiniGraph, label: string, ext: number): MiniGraph {
+  const m = g.atoms[0];
+  if (!ext || !m?.hCount || m.charge !== -1 || labelCharge(label) !== -1) return g;
+  const room = m.z === 7 || m.z === 8 || g.atoms.length === 1 ? { 7: 2, 8: 1, 15: 2, 16: 1, 33: 2, 34: 1 }[m.z] : undefined;
+  if (room === undefined) return g;
+  const used = kekulize(g).reduce((t, b) => t + (b.order !== 9 && (b.a === 0 || b.b === 0) ? b.order : 0), ext);
+  return used + m.hCount > room ? { ...g, atoms: g.atoms.map((x, i) => (i ? x : { ...x, hCount: x.hCount! - 1 })) } : g;
+}
+
+/**
  * A label's atoms and bonds with the charge kept beside its text (`charge`) on the atom that takes it (placeLabelCharge),
  * `ext` being what the label's bonds to the rest use (`to`: the atom, where the caller knows it). The graph itself when there is no such charge.
  */
 export function withLabelCharge(g: MiniGraph, label: string, charge: number, ext: number, to?: number): MiniGraph {
-  if (!charge || labelCharge(label)) return g;
+  if (!charge || labelCharge(label)) return typedAnion(g, label, ext);
   const atoms = g.atoms.map((m) => ({ ...m }));
   const used = atoms.map((_, k) => (k === 0 ? ext : 0));
   for (const b of kekulize(g)) if (b.order !== 9) { used[b.a] += b.order; used[b.b] += b.order; }
