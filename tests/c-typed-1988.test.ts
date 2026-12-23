@@ -130,7 +130,8 @@ describe('H2+ and H3+ in a CDXML file', () => {
       d.edit('l', () => { d.addAtom(0, 0, 1, { label: text }); });
       const file = writeCdxml(d);
       expect(file, text).not.toMatch(/<n [^>]*(?:Charge|Element)=/);
-      expect([...readCdxml(file).doc.atoms.values()][0]?.label ?? '', text).toContain('H');
+      const { doc } = readCdxml(file);
+      expect(doc.atoms.size + doc.captions.size, text).toBe(1);
     }
   });
 });

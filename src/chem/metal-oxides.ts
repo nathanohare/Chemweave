@@ -138,8 +138,8 @@ export function metalOxide(label: string): MiniGraph | null | undefined {
   }
   // (NiO3 and CoO3: no oxide, and no oxo ion has that formula either; left unread, not given a hydrogen)
   if (metals === 1 && other === 8 && !halogen && oxygens === 3 && group >= 9 && group < 13 && state[0] > HIGHEST_STATE[SYMBOLS[z]]) return null;
-  // (nor WO4, CrO4, FeO4 or Rh2O6, ions with their charge missing, nor PrO3 and NpO4: left unread too)
-  if (isMetal(z) && other === 8 && !halogen && (metals > 1 || oxygens > 3 || word) && state.some((s) => s > highestState(z))) return null;
+  // (nor WO4, CrO4, FeO4 or Rh2O6, ions with their charge missing, nor PrO3 and NpO4: left unread too; but MnO4 asks for its −)
+  if (isMetal(z) && z !== 25 && other === 8 && !halogen && (metals > 1 || oxygens > 3 || (word && oxygens > 2)) && state.some((s) => s > highestState(z))) return null;
   // (nor Si2O, Ge2S and SiSe3, which no silicon or germanium compound is)
   if ((z === 14 || z === 32) && (metals > 1 ? oxygens < metals : halogen || oxygens > 2)) return null;
   // (MnO3 is manganate with its charge missing)
