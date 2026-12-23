@@ -48,7 +48,7 @@ import { TITLE_SRC, captionSrc, frontSrc, gpSrc, sectionSrc, tag, type SourceBlo
 import { CUSTOM_TEXT_FILE, placeCustomText, readCustomTextForCompile, type PlacedCustom } from './custom-text';
 import { addFlagComments } from './flag-comments';
 import { applyPreviewFormats, PREVIEW_FORMAT_FILE, readPreviewFormatsForCompile, rekeyPreviewFormats, type PreviewFormat } from './preview-format';
-import { MAX_ADDED_CELLS, addedCells, ownValue, tableFile, tableFileName } from './tables';
+import { MAX_PRINTED_ADDED, MAX_REPEATED_CELLS, addedCells, ownValue, tableFile, tableFileName } from './tables';
 import { columnWidthsCm, fitColumnWidths, PT_PER_CM, siTableData, tableFormat, type CellWidthRange } from './table-format';
 import { editSvg, shownEdit, svgText, type PictureEdit } from './picture-edit';
 import { applyStyleLooks, readStyleLooks, SI_COMPOUND_LOOK, SI_TOC_HEADING_LOOK, type StyleLooks } from './si-styles';
@@ -295,9 +295,10 @@ class Compiler {
   readonly ownCaptions = new Set<string>();
   readonly blocks: SourceBlock[] = [];
   readonly notes: string[] = [];
-  /** The empty cells its tables' short rows may still be filled out with. */
-  private cellsLeft = MAX_ADDED_CELLS;
-  /** The table files set so far: the cells of one set again are all added ones. */
+  /** The empty cells its tables' short rows may still be filled out with, and the cells tables shown again may still have. */
+  private addedLeft = MAX_PRINTED_ADDED;
+  private repeatsLeft = MAX_REPEATED_CELLS;
+  /** The files of the tables set so far, in small letters. */
   private readonly tablesSet = new Set<string>();
   readonly targets: SiTarget[] = [];
   private readonly styles: Record<string, NamedStyle>;
@@ -844,11 +845,16 @@ class Compiler {
     const rows = list(data.rows).filter(Array.isArray) as unknown[][];
     const nCols = Math.max(0, maxOf(rows.map((r) => r.length)));
     if (!rows.length || !nCols) { this.notes.push(`${where}: a table could not be found or is empty (${owner ? await tableFileName(this.p.folder, owner.folder, id) : `tables/${id}.json`}); omitted.`); return; }
+    // (by its file's name in any letter case: a folder on Windows or a Mac finds one file under each)
+    const path = owner ? await tableFile(this.p.folder, owner.folder, id) : `tables/${id}.json`, isAgain = this.tablesSet.has(path.toLowerCase());
     // (the columns past its cells are left out below, so they are not counted here)
-    const file = `${owner?.folder ?? ''}/${id}`, added = this.tablesSet.has(file) ? rows.length * nCols : addedCells({ rows });
-    if (added > this.cellsLeft) { this.notes.push(`${where}: a table was left out (${owner ? await tableFileName(this.p.folder, owner.folder, id) : `tables/${id}.json`}): the short rows of the SI’s tables would need more than 20,000 empty cells in all.`); return; }
-    this.cellsLeft -= added;
-    this.tablesSet.add(file);
+    const count = isAgain ? rows.length * nCols : addedCells({ rows });
+    if (count > (isAgain ? this.repeatsLeft : this.addedLeft)) {
+      this.notes.push(`${where}: ${isAgain ? 'a table shown more than once' : 'a table'} was left out (${owner ? path.slice(owner.folder ? owner.folder.length + 1 : 0) : path}): ${isAgain ? 'the copies of tables in the SI would have more than 250,000 cells' : 'the short rows of the SI’s tables would need more than 250,000 empty cells'} in all.`);
+      return;
+    }
+    if (isAgain) this.repeatsLeft -= count; else this.addedLeft -= count;
+    this.tablesSet.add(path.toLowerCase());
     const look: RunStyle = { ...this.b.styleLook({}), size: 10 };
     // the table as the SI tab's commands see it: its cells' spans, alignment and own look, its
     // header rows, the ACS rules, the columns' widths and the cell margins (table-format.ts)

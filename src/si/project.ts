@@ -1403,6 +1403,9 @@ export class SiProject {
         // (squared up as the editor squares what it reads, so a file with short rows doesn't take back the editor's filled-in cells)
         const disk = cloneJson(current);
         squareUp(disk);
+        // (the editor's rows with the file's columns, or the other way round, can need too many too)
+        const kept = (k: string): unknown => (same(table[k], base[k]) ? disk : table)[k];
+        if (addedCells({ rows: kept('rows') as Json['rows'], columns: kept('columns') as Json['columns'] }) > MAX_ADDED_CELLS) throw new SiProjectError(`This table was changed in the project’s folder and now ${TOO_WIDE_TABLE}, so it can’t be saved over.`);
         // (what its rows and columns are called goes with its rows)
         const isRowsKept = same(table.rows, base.rows);
         for (const k of new Set([...Object.keys(disk), ...Object.keys(table)])) {
