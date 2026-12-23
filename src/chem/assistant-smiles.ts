@@ -100,7 +100,7 @@ export async function assistantSmilesEach(doc: Doc, frags: readonly Iterable<num
       const form = forms[k];
       if (mb === null) return null;
       if (!form) return toSmiles(mb).catch(() => null);
-      const p = await polymerSmiles(form, toSmiles);
+      const p = await polymerSmiles(form, toSmiles).catch(() => null);
       if (p) polymers?.set(p.smiles, p);
       return p?.smiles ?? null;
     }));

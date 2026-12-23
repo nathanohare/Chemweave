@@ -49,6 +49,8 @@ export interface LibCompound {
   smiles: string;
   /** A polymer's repeat unit, *CC* (its number of units isn't given, so it has no formula or weight): it is searched by this, never by the one unit drawn with its ends. */
   unit?: string;
+  /** What a search for a structure inside it reads: that unit and the end groups, apart, as how many units join them isn't known. */
+  parts?: string;
   /** The structure as a molfile (for SD files and the chemistry engine). */
   molfile: string;
   /** The structure as it was drawn (abbreviations, layout), to insert it as drawn. */
@@ -220,7 +222,7 @@ export function cleanCompound(raw: unknown, now = Date.now()): LibCompound | nul
     id: str(c.id) || stableId('c', c),
     label: str(c.label).trim(), name: str(c.name).trim(), synonyms: uniq(strings(c.synonyms)),
     smiles, molfile,
-    ...(str(c.unit).trim() ? { unit: str(c.unit).trim() } : {}),
+    ...(str(c.unit).trim() ? { unit: str(c.unit).trim(), parts: str(c.parts).trim() || str(c.unit).trim() } : {}),
     ...(drawing && typeof drawing === 'object' && Array.isArray(drawing.atoms) && Array.isArray(drawing.bonds) ? { drawing } : {}),
     formula: str(c.formula).trim(), mw: num(c.mw), cas: str(c.cas).trim(), notes: str(c.notes),
     tags: uniq(strings(c.tags)), collections: uniq(strings(c.collections)),
@@ -479,9 +481,9 @@ export function restoreRefs(lib: LibraryData, gone: { ref: LibReference; at: num
 
 // ---------------------------------------------------------------- compounds
 
-/** Text to find a compound by: its number, names, formula, CAS number, tags and notes. */
+/** Text to find a compound by: its number, names, formula, CAS number, tags and notes, and its SMILES (a polymer's unit, as its own starts with one unit's between its ends). */
 export function compoundText(c: LibCompound): string {
-  return [c.label, c.name, ...c.synonyms, c.formula, c.cas, ...c.tags, c.notes, c.smiles, ...(c.unit ? ['polymer', c.unit] : [])].join(' ').toLowerCase();
+  return [c.label, c.name, ...c.synonyms, c.formula, c.cas, ...c.tags, c.notes, ...(c.unit ? ['polymer', c.unit] : [c.smiles])].join(' ').toLowerCase();
 }
 
 /** A compound's name for lists: "12a · ethyl acetate". */

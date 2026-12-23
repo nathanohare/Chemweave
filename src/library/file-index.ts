@@ -19,6 +19,8 @@ export interface IndexedStructure {
   smiles: string | null;
   /** A polymer's repeat unit, *CC* (polymer-smiles.ts): searched in place of its SMILES, which has one unit with its ends. */
   unit?: string;
+  /** That unit and its end groups, apart: what a search for a structure inside it reads. */
+  parts?: string;
 }
 
 export interface IndexedFile {
@@ -108,7 +110,7 @@ export function freshEntry(ix: FileIndex, f: { path: string; size: number; modif
 export function indexEntry(f: { size: number; modified: number }, found: Found[], smiles: EngineSmiles[], now = Date.now(), polymers: readonly (PolymerSmiles | null | undefined)[] = []): IndexedFile {
   return {
     size: f.size, modified: f.modified, read: now,
-    structures: found.map((s, i) => ({ spot: s.spot, atoms: s.atoms.slice(0, MAX_ATOMS), ...(s.label ? { label: s.label } : {}), ...(s.polymer ? { smiles: polymers[i]?.smiles ?? null, ...(polymers[i] ? { unit: polymers[i]!.unit } : {}) } : { smiles: smiles[i] || null }) })),
+    structures: found.map((s, i) => ({ spot: s.spot, atoms: s.atoms.slice(0, MAX_ATOMS), ...(s.label ? { label: s.label } : {}), ...(s.polymer ? { smiles: polymers[i]?.smiles ?? null, ...(polymers[i] ? { unit: polymers[i]!.unit, parts: polymers[i]!.parts } : {}) } : { smiles: smiles[i] || null }) })),
   };
 }
 
@@ -190,8 +192,8 @@ export async function searchFiles(files: { path: string; size: number; modified:
     if (!waiting.length) return;
     const list = waiting;
     waiting = [];
-    // (a polymer is searched by its repeat unit: one unit with its ends would be found for butane)
-    const inside = unit ? list.map((w) => w.s.unit === unit) : await deps.contains(query, list.map((w) => w.s.unit ?? w.s.smiles!));
+    // (a polymer is searched by its repeat unit and its end groups, each on its own: one unit with its ends would be found for butane)
+    const inside = unit ? list.map((w) => w.s.unit === unit) : await deps.contains(query, list.map((w) => w.s.parts ?? w.s.smiles!));
     list.forEach((w, i) => {
       const exact = w.s.smiles === query;
       // (null: the engine gave no answer for it, so it may hold the query: the file is listed as not searched in full)
@@ -214,7 +216,9 @@ export async function searchFiles(files: { path: string; size: number; modified:
         const q: QueryCounts = {};
         const found = await deps.found(await deps.read(f.path), f.path, q);
         const smiles = found.length ? await deps.smiles(found.map((s) => s.molblock)) : [];
-        const polymers = await Promise.all(found.map((s) => (s.polymer ? deps.polymer?.(s.polymer) ?? null : null)));
+        const polymers = await Promise.all(found.map((s, i) => (s.polymer && smiles[i] ? deps.polymer?.(s.polymer).catch(() => undefined) ?? null : null)));
+        // (the engine gave no answer for one: as for any other structure, so the file is read again)
+        polymers.forEach((p, i) => { if (p === undefined) smiles[i] = undefined; });
         entry = indexEntry(f, found, smiles, Date.now(), polymers);
         if (Object.keys(q).length) entry.query = q;
         // (the engine stopped on some of them: the others are searched, and the file is listed as not

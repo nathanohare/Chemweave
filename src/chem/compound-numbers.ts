@@ -310,7 +310,8 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
   // the same structure, the same ID: labels that stay come first (those kept, and those of the
   // structures not numbered now), so a copy elsewhere takes its ID and no new one is given twice
   const given = new Map<string, string>();
-  const taken = new Set<string>();
+  // (a text kept as it is may be a number all the same: it isn't given to another structure too)
+  const taken = new Set([...(opts.notNumbers ?? [])].flatMap((id) => { const c = doc.captions.get(id); return c ? [plainText(c.runs).trim()] : []; }));
   const now = new Set(order);
   for (const it of [...(opts.keep ? order : []), ...[...salts.keys()].filter((x) => !now.has(x))]) {
     const had = numbers.get(it);
@@ -349,21 +350,24 @@ export interface NumberConflict {
   atoms: number[];
   from: string;
   to: string;
-  /** A plain number from 10 to 100 that isn't bold, which is as likely a yield without its % sign. */
+  /** Has a yield in it, or is a plain number from 10 to 100 that isn't bold and nobody linked, which is as likely a yield without its % sign. */
   maybeYield: boolean;
 }
 
 /**
  * The texts a plan would change that may not be compound numbers, to ask about before any is replaced (the maintainer,
- * 2026-12-23, #1754): each one nobody linked to its structure as its ID label, and a linked one that may be a yield.
+ * 2026-12-23, #1754): each one nobody linked to its structure as its ID label, and a linked one that says more than an ID
+ * (3a, 85%). A linked label that is only an ID is renumbered: Number Compounds and Add ID Label link each one they write.
  */
-export function numberConflicts(doc: Doc, plan: NumberPlan): NumberConflict[] {
+export function numberConflicts(doc: Doc, plan: NumberPlan, opts: Pick<NumberOptions, 'prefix' | 'suffix'> = {}): NumberConflict[] {
   const out: NumberConflict[] = [];
   const look = (caption: number, atoms: number[], to: string) => {
     const c = doc.captions.get(caption)!, from = plainText(c.runs).trim();
     if (from === to) return;
-    const maybeYield = /^(?:[1-9]\d|100)$/.test(from) && !c.runs.every((r) => r.bold || !r.text.trim());
-    if (c.attach?.role !== 'label' || maybeYield) out.push({ caption, atoms, from, to, maybeYield });
+    const linked = c.attach?.role === 'label';
+    if (linked && (readsAsId(from) || readsAsId(from, opts.prefix, opts.suffix))) return;
+    const maybeYield = from.includes('%') || (!linked && /^(?:[1-9]\d|100)$/.test(from) && !c.runs.every((r) => r.bold || !r.text.trim()));
+    out.push({ caption, atoms, from, to, maybeYield });
   };
   for (const l of plan.labels) {
     if (l.caption !== undefined) look(l.caption, l.item.atoms, l.text);

@@ -4616,7 +4616,7 @@ function whyCannotRun(cmd: string, lazy = false): string | null | undefined {
  * and its products, each read by the chemistry engine; text that isn't a compound (a solvent and
  * temperature, a yield) comes back as the conditions.
  */
-async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps = false, enhanced = false, v3000 = false): Promise<StepSpecies[]> {
+async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps = false, enhanced = false, v3000 = false, polymers = false): Promise<StepSpecies[]> {
   const { step, items, m } = got;
   const rows: StepSpecies[] = [];
   const mols: { molblock: string; map: number[] }[] = [];
@@ -4634,7 +4634,7 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
     // compound's, so it is not read, and said so)
     if (engine.repeatLeft) { rows.push({ role: w.role, name, atoms: w.atoms, repeatLeft: true }); continue; }
     at.push(rows.length);
-    const polymer = polymerForm(doc, [...w.atoms], w.species);
+    const polymer = polymers ? polymerForm(doc, [...w.atoms], w.species) : null;
     mols.push({ molblock: engine.molblock, map: engine.map });
     // (for an RXN file only (`v3000`): the species' molfile as Save As MOL writes it, why it needs
     // V3000 as that writer says (and/or stereo groups, a Rac or Rel chiral flag, Abs and unflagged
@@ -4719,16 +4719,17 @@ async function assistantItems(): Promise<SendItem[] | null> {
     for (const [i, step] of steps.entries()) {
       // (with the and/or stereo groups, as Copy Reaction as SMILES writes them: a racemate isn't
       // sent as one enantiomer)
-      const rows = await stepSpecies({ step, items: schemeAt, m }, false, true);
+      const rows = await stepSpecies({ step, items: schemeAt, m }, false, true, false, true);
       if (gone()) return null;
-      // (a polymer is named by its repeat unit, and said to be one below: one unit with its ends would be another compound)
+      // (a polymer goes as its own CXSMILES, and is said to be one below: one unit with its ends would be another compound)
+      const ofPolymer = new Set<string>();
       for (const r of rows) {
         if (!r.polymer) continue;
         const p = await polymerFrom(r.polymer);
         if (gone()) return null;
-        r.smiles = r.smilesAsDrawn = undefined;
-        r.name = p ? `polymer with repeat unit ${p.unit}` : r.name || 'polymer';
-        if (p) polymerNotes.add(polymerNote(p));
+        r.smiles = r.smilesAsDrawn = p?.smiles;
+        r.name ||= 'polymer';
+        if (p) { ofPolymer.add(p.smiles); polymerNotes.add(polymerNote(p)); }
       }
       const species = rows.filter((r) => r.role !== 'Conditions');
       // (the groups as the drawing names them, unless one species' couldn't be: then species by species)
@@ -4739,7 +4740,10 @@ async function assistantItems(): Promise<SendItem[] | null> {
       // every species read: one reaction CXSMILES (its groups' atoms counted across the reaction);
       // otherwise the species as they are, each one's own groups dropped, round the one not read
       const bare = (x: string) => cxSmiles(x)?.smiles ?? x;
-      const text = species.every((r) => r.smiles)
+      // (a reaction SMILES counts its atoms across all its species, which the note's SMILES doesn't: with a polymer, each species is written on its own)
+      const alone = (role: StoichRole) => part(role).join(' + ') || 'none';
+      const text = ofPolymer.size ? `reactants: ${alone('Starting material')}; reagents: ${alone('Reagent')}; products: ${alone('Product')}`
+        : species.every((r) => r.smiles)
         ? reactionSmiles({ reactants: part('Starting material'), agents: part('Reagent'), products: part('Product') }, shared)
         : `${part('Starting material').map(bare).join('.')}>${part('Reagent').map(bare).join('.')}>${part('Product').map(bare).join('.')}`;
       lines.push(`Step ${i + 1}: ${text}${conditions.length ? `  (conditions: ${conditions.join('; ')})` : ''}`);
@@ -9382,7 +9386,7 @@ async function weighMolfiles(mbs: string[]): Promise<(FragmentResult | null)[]> 
 }
 
 /** A polymer's SMILES and repeat unit from the engine (polymer-smiles.ts), or null when it couldn't write them. */
-const polymerFrom = (form: PolymerForm | null | undefined): Promise<PolymerSmiles | null> => (form ? polymerSmiles(form, (mb) => chem.molToSmiles(mb)) : Promise.resolve(null));
+const polymerFrom = (form: PolymerForm | null | undefined): Promise<PolymerSmiles | null> => (form ? polymerSmiles(form, (mb) => chem.molToSmiles(mb)).catch(() => null) : Promise.resolve(null));
 
 /** The SMILES of each structure found in a file as the library matches it ('' for one that can't be read): a polymer's own, not one unit's. */
 async function foundSmiles(found: Found[]): Promise<string[]> {
@@ -9412,7 +9416,8 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
   const named = parts.map((p, i) => genericNamesOf(d, p.atoms).length > 0 || left[i]);
   // (a polymer, brackets labeled n, is kept as one: its SMILES says which atoms repeat, and it has no formula or weight)
   const forms = parts.map((p, i) => (left[i] ? null : polymerForm(d, p.atoms, placeSpecies(d, p.ions), groups, owners)));
-  const [w, polymers] = await Promise.all([weighMolfiles(mbs), Promise.all(forms.map(polymerFrom))]);
+  const w = await weighMolfiles(mbs);
+  const polymers = await Promise.all(forms.map(polymerFrom));
   const out: StructureIn[] = [];
   parts.forEach((p, i) => {
     const r = w[i];
@@ -9689,7 +9694,7 @@ async function openCompoundLibrary(select: string[] = []): Promise<void> {
   finishTyping();
   await useLibrary();
   await (await compoundWindow.get()).open(select);
-  void markOldPolymers();
+  void markOldPolymers().catch(() => {});
 }
 
 /** Marks the polymers an earlier version kept in the library as one unit with its ends (polymersToMark), so a search for butane doesn't find CH3–[CH2CH2]n–CH3. */
@@ -9705,9 +9710,10 @@ async function markOldPolymers(): Promise<void> {
     const [s] = await structuresFor(d, [{ atoms: [...d.atoms.keys()] }]);
     if (s?.unit) marked.set(c.id, s);
   }
+  // (dated just after the entry it marks, so notes written on another computer since aren't taken for older)
   // (only one still as it was read: not one edited, or marked, meanwhile)
   const was = new Map(old.map((c) => [c.id, c.smiles]));
-  if (marked.size) lib.change((l) => ({ ...l, compounds: l.compounds.map((c) => { const s = marked.get(c.id); return s && c.smiles === was.get(c.id) ? { ...c, smiles: s.smiles, unit: s.unit, formula: '', mw: 0, modified: Date.now() } : c; }) }));
+  if (marked.size) lib.change((l) => ({ ...l, compounds: l.compounds.map((c) => { const s = marked.get(c.id); return s && c.smiles === was.get(c.id) ? { ...c, smiles: s.smiles, unit: s.unit, parts: s.parts, formula: '', mw: 0, modified: c.modified + 1 } : c; }) }));
 }
 
 // ---------------------------------------------------------------- Chemistry > Look Up > Knowledge Base
@@ -9854,7 +9860,7 @@ const findHost = {
     read: (path) => readPath(path),
     found: (bytes, path, query) => foundInFile(bytes, path, folderReaders, query),
     smiles: (mbs) => engineSmiles(mbs, (mols) => chem.analyze(mols)),
-    polymer: (form) => polymerFrom(form),
+    polymer: (form) => polymerSmiles(form, (mb) => chem.molToSmiles(mb)),
     contains: async (q, smiles) => (await chem.substructure(q, smiles)).results,
     since: performance.timeOrigin,
   },

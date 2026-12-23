@@ -22,8 +22,9 @@
 //   HSO4-, H2PO4-, MnO4-, CH3+, NBu4+);
 // - one digit after a lone metal: the charge, a metal atom having no count in a simple ion
 //   (Fe3+ → Fe³⁺, Ca2+, Al3+, Cu2+);
-// - one digit after a lone non-metal: it can't tell (N3- is nitride N³⁻ or azide N₃⁻, O2- oxide
-//   O²⁻ or superoxide O₂⁻, I3- triiodide I₃⁻), so it leaves it and says why (chargeNote);
+// - one digit after a lone non-metal: it can't tell (N3- is nitride N³⁻ or azide N₃⁻, I3-
+//   triiodide I₃⁻), so it leaves it and says why (chargeNote); but O2- is oxide, O²⁻, as it is read
+//   everywhere (the maintainer's decision, 2026-12-23, coordinators #1753);
 // - one digit and a + after a metal and one O: it can't tell either (VO2+ is vanadyl VO²⁺ or
 //   dioxovanadium VO₂⁺, TiO2+), so the same (an anion such as MnO4- keeps its count).
 // Nothing else in the text changes. A sign counts as final when no letter or digit follows it
@@ -85,6 +86,7 @@ export function chargeDigitEdits(text: string, isUp: (i: number) => boolean, fro
       else if (m[2] === '+' && symbols.length === 2 && formula === symbols.join('') && symbols[1] === 'O' && !NON_METALS.has(symbols[0])) { unsure.push(formula + digits + m[2]); continue; }
       else if (prev === ')' || symbols.length > 1 || formula !== symbols[0]) n = 0;
       // (nor a group alone, Boc2+ or Ph2+: no ion of one group has a charge of two, so the digit may count them)
+      else if (formula === 'O' && digits === '2' && m[2] !== '+') n = 1;
       else if (NON_METALS.has(formula) || elementNumber(formula) === undefined) { unsure.push(formula + digits + m[2]); continue; }
       else n = 1;
     } else continue;

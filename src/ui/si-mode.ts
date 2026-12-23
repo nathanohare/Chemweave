@@ -154,7 +154,7 @@ export interface SiModeHost {
   analyze(molfile: string): Promise<{ formula: string; mw: number; exact: number; labeled: boolean; wildcard?: boolean; note?: string } | null>;
   smiles(molfile: string): Promise<string | null>;
   /** A polymer's own SMILES and repeat unit, as the Compound Library keeps it; null for a structure that isn't one. */
-  polymer?(molfile: string): Promise<{ smiles: string; unit: string } | null>;
+  polymer?(molfile: string): Promise<{ smiles: string; unit: string; parts: string } | null>;
   /** Draw a structure with the drawing tools, in `style` (else the project's); `done` gets it (null: cancelled). */
   editStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void, style?: DocStyle): void;
   /** A drawing as an SVG picture and as CDXML (to draw it again), in `style` (else the project's); null when empty. */
@@ -8204,7 +8204,7 @@ export class SiMode {
 
   // ---------------------------------------------------------------- libraries
 
-  private async structureIn(c: SiCompound): Promise<{ molfile: string; smiles: string; unit?: string; formula: string; mw: number; drawing?: Contents; label: string; name: string } | null> {
+  private async structureIn(c: SiCompound): Promise<{ molfile: string; smiles: string; unit?: string; parts?: string; formula: string; mw: number; drawing?: Contents; label: string; name: string } | null> {
     const p = this.project!;
     const mol = await p.readStructure(c);
     if (!mol) return null;

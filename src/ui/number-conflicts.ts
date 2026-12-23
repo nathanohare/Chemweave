@@ -55,6 +55,6 @@ export async function askNumberConflicts(conflicts: readonly NumberConflict[], p
   scroll.className = 'number-conflicts-list';
   scroll.append(table);
   box.append(say, scroll, ...(conflicts.length > 1 ? [all] : []));
-  const got = await ask('Replace These Texts?', [], { ok: 'Number', body: box, note: 'A text that is kept stays where it is, and its structure gets a number of its own. Plain numbers from 10 to 100 that aren’t bold may be yields, so they start as kept.' });
+  const got = await ask('Replace These Texts?', [], { ok: 'Number', body: box, note: 'A text that is kept stays where it is, and its structure gets a number of its own. A new number that is the same as a text kept is skipped, so the ones after it move on by one. Plain numbers from 10 to 100 that aren’t bold may be yields, so they start as kept.' });
   return got && new Set(conflicts.filter((_, i) => !boxes[i].checked).map((c) => c.caption));
 }

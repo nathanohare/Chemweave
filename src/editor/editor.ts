@@ -8830,7 +8830,7 @@ export class Editor {
   numberConflicts(opts: NumberOptions): NumberConflict[] {
     const plan = planNumbers(this.doc, this.fullMeasure(), this.sel.atoms, opts);
     // (roman numerals that would run out number nothing)
-    return (opts.style === 'roman' || opts.style === 'ROMAN') && plan.last > ROMAN_MOST ? [] : numberConflicts(this.doc, plan);
+    return (opts.style === 'roman' || opts.style === 'ROMAN') && plan.last > ROMAN_MOST ? [] : numberConflicts(this.doc, plan, opts);
   }
 
   /**

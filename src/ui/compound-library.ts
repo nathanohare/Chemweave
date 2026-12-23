@@ -44,6 +44,8 @@ export interface StructureIn {
   smiles: string;
   /** A polymer's repeat unit, *CC*: `smiles` is then its CXSMILES, and it has no formula or weight. */
   unit?: string;
+  /** That unit and the end groups, each on its own, for a search. */
+  parts?: string;
   formula: string;
   mw: number;
   drawing?: Contents;
@@ -101,7 +103,7 @@ export function compareLabels(a: string, b: string): number {
 /** A compound new to the library, from a structure. */
 export function newCompound(s: StructureIn, taken: Iterable<string>, now = Date.now()): LibCompound {
   return {
-    id: newId('c', taken), label: s.label ?? '', name: s.name ?? '', synonyms: [], smiles: s.smiles, molfile: s.molfile, ...(s.unit ? { unit: s.unit } : {}),
+    id: newId('c', taken), label: s.label ?? '', name: s.name ?? '', synonyms: [], smiles: s.smiles, molfile: s.molfile, ...(s.unit ? { unit: s.unit, parts: s.parts } : {}),
     ...(s.drawing ? { drawing: s.drawing } : {}),
     formula: s.formula, mw: s.mw, cas: s.cas ?? '', notes: '', tags: [], collections: [], files: [], added: now, modified: now,
   };
@@ -549,10 +551,10 @@ export class CompoundLibraryWindow {
     if (typeof got === 'string' || !got.length) { this.host.flash(typeof got === 'string' ? got : 'Select a structure in the drawing to search for.', 7000); return; }
     const q = got[0].smiles;
     const all = this.lib.now.compounds;
-    // (a polymer is searched by its repeat unit, never by one unit with its ends: butane isn't in
+    // (a polymer is searched by its repeat unit and its end groups, each on its own, never by one unit with its ends: butane isn't in
     // CH3–[CH2CH2]n–CH3; and a polymer searched for finds those with the same unit)
     const unit = got[0].unit;
-    const res = unit ? all.map((c) => c.unit === unit) : await this.host.contains(q, all.map((c) => c.unit ?? c.smiles));
+    const res = unit ? all.map((c) => c.unit === unit) : await this.host.contains(q, all.map((c) => c.parts ?? c.smiles));
     this.query = { smiles: q, ids: new Set(all.filter((_, i) => res[i]).map((c) => c.id)) };
     this.fill();
   }
