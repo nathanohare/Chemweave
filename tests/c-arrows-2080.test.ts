@@ -18,6 +18,7 @@ import { looksLikeId } from '../src/editor/tied-look';
 import { Doc, type Atom, type Bond } from '../src/model';
 import { Renderer } from '../src/render/renderer';
 import { findIssues } from '../src/text/chemtext';
+import { atomWarnings } from '../src/chem/warnings';
 
 type Read = { smiles: string; formula: string };
 const read = async (d: Doc) => { const got = (await structures(d)) as unknown as Read[]; return { formula: got.map((s) => s.formula).join(' '), smiles: got.map((s) => s.smiles).join('.') }; };
@@ -37,13 +38,14 @@ describe('the number after a bracket, before a minus', () => {
   // (Mn2(CO)10, Co2(CO)8 and the bridged dimers of Rh, Pd and Ti: Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., 1997,
   // ch. 21 to 27; the rest are written as examples of how such a formula is typed)
   it('counts a metal dimer', () => {
-    for (const [dimer, n] of [['[Rh(cod)(OPh)]', 2], ['[Rh(cod)H]', 4], ['[Mn(CO)5]', 2], ['[Co(CO)4]', 2], ['[Rh(cod)(SPh)]', 2], ['[Rh(cod)Cl]', 2], ['[Pd(OAc)2]', 2]] as const) {
+    for (const [dimer, n] of [['[Rh(cod)(OPh)]', 2], ['[Rh(cod)H]', 4], ['[Mn(CO)5]', 2], ['[Co(CO)4]', 2], ['[Rh(cod)(SPh)]', 2], ['[Rh(cod)Cl]', 2], ['[Pd(OAc)2]', 2], ['[TiCp2Cl]', 2]] as const) {
       expect(shown(`${dimer}${n}- (R)-BINAP`), dimer).toContain(`]|_${n}|-`);
     }
   });
   it('is the charge of an ion', () => {
-    for (const ion of ['[Cu(acac)Cl2]2-', '[CuCl2Br]2-', '[Rh2(OAc)4Cl2]2-', '[PtCl2(OAc)2]2-', '[Cp2Ti(CN)Cl]2-', '[Pt(C5H5)Cl3]2-', '[PF4Cl2]2-', '[BF2Cl2]2-', '[Fe(CO)4]2-', '[Cr(CO)5]2-']) expect(shown(ion), ion).toContain(']|^2-');
+    for (const ion of ['[Cu(acac)Cl2]2-', '[CuCl2Br]2-', '[Rh2(OAc)4Cl2]2-', '[PtCl2(OAc)2]2-', '[Cp2Ti(CN)Cl]2-', '[Pt(C5H5)Cl3]2-', '[PF4Cl2]2-', '[BF2Cl2]2-', '[Fe(CO)4]2-', '[Cr(CO)5]2-', '[Fe(SEt)2(SPh)2]2-', '[Mo(CO)4(SMe)2]2-', '[Ni(cat)2H2O]2-', '[NbCl3(SMe2)]2-']) expect(shown(ion), ion).toContain(']|^2-');
   });
+  it('of 1 after a carbonyl is a charge', () => { expect(shown('[Mn(CO)5]1-')).toContain(']|^1-'); });
   it('is no charge to Chemistry Check either, after a dimer', () => {
     const fixes = (text: string) => findIssues(text, () => ({ pos: 'base' }) as never).flatMap((i) => (i as unknown as { edits: { start: number; pos?: string }[] }).edits).filter((e) => e.pos === 'sup');
     expect(fixes('[Rh(cod)Cl]2- (R)-BINAP')).toEqual([]);
@@ -68,9 +70,14 @@ describe('N2 between a metal and a double bond', () => {
   it('has no hydrogens, whichever way its bond is drawn', async () => {
     // (diazomethane CH2N2 and dinitrogen monoxide N2O as ligands: Greenwood and Earnshaw, ch. 11)
     const on = (z: number, more: Partial<Bond>, fromMetal: boolean) => { const d = new Doc(); d.edit('N2', () => { const m = d.addAtom(0, 0, 26).id, n = d.addAtom(14, 0, 7, { label: 'N2' }).id; d.addBond(...((fromMetal ? [m, n] : [n, m]) as [number, number]), 1, more.display ?? 'solid'); d.addBond(n, d.addAtom(28, 0, z).id, 2); }); return d; };
-    for (const [z, formula] of [[6, 'CH2FeN2'], [8, 'FeN2O']] as const) {
+    for (const [z, formula] of [[6, 'CH2FeN2'], [7, 'FeHN3'], [8, 'FeN2O']] as const) {
       for (const [display, fromMetal] of [['solid', false], ['dative', false], ['dative', true], ['ionic', false]] as const) expect((await read(on(z, { display }, fromMetal))).formula, `${z} ${display} ${fromMetal}`).toBe(formula);
     }
+  });
+  it('is named for what it is in Check Structure', async () => {
+    const d = new Doc();
+    d.edit('N2O', () => { const m = d.addAtom(0, 0, 26).id, n = d.addAtom(14, 0, 7, { label: 'N2' }).id; d.addBond(m, n); d.addBond(n, d.addAtom(28, 0, 8).id, 2); });
+    expect(atomWarnings(d, [...d.atoms.values()].find((a) => a.label)!).join()).toMatch(/dinitrogen monoxide/);
   });
 });
 
@@ -78,14 +85,14 @@ describe('an SO3 at the end of a chain on a metal', () => {
   it('is a sulfonic acid, not the metal\'s sulfite', async () => {
     // no source needed: the formulas typed, with the acid's hydrogen
     for (const [label, formula] of [['Cu(CH2)3SO3', 'C3H7CuO3S'], ['Cu(C6H4)SO3', 'C6H5CuO3S'], ['Pd(CF2)4SO3', 'C4HF8O3PdS'], ['Cu(OCH2CH2)SO3', 'C2H5CuO4S']] as const) expect((await read(labelled(label, 29))).formula, label).toBe(formula);
-    for (const [label, formula] of [['Fe(OH)SO3', 'FeHO4S'], ['Pd(bpy)SO3', 'C10H8N2O3PdS']] as const) expect((await read(labelled(label, 26))).formula, label).toBe(formula);
+    for (const [label, formula] of [['Fe(OH)SO3', 'FeHO4S'], ['Pd(bpy)SO3', 'C10H8N2O3PdS'], ['Pt(O2)SO4', 'O6PtS'], ['Fe(CO2)SO3', 'CFeO5S'], ['Ti(O2)CO3', 'CO5Ti']] as const) expect((await read(labelled(label, 26))).formula, label).toBe(formula);
   });
 });
 
 describe('a formula under a structure', () => {
   it('is not a compound number', () => {
-    for (const t of ['CF4', 'CO2', ' NH3 ', 'PF6']) expect(labelNumber(t), t).toBeNull();
-    for (const [t, n] of [['4', 4], ['2a', 2], ['S4', 4], ['(±)-5', 5]] as const) expect(labelNumber(t), t).toBe(n);
+    for (const t of ['CF4', 'CO2', ' NH3 ', 'PF6', 'CCl4', 'C6H6', 'CH2Cl2', 'AlCl3']) expect(labelNumber(t), t).toBeNull();
+    for (const [t, n] of [['4', 4], ['2a', 2], ['S4', 4], ['N2', 2], ['TS2', 2], ['(±)-5', 5]] as const) expect(labelNumber(t), t).toBe(n);
   });
   it('does not take the look of a compound ID', () => {
     for (const t of ['OF2', 'IF5', 'IF7', 'WF6', 'BF4', 'PF6', 'NH4', 'SO4']) expect(looksLikeId(t), t).toBe(false);

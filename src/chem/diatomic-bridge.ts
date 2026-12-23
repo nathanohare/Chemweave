@@ -25,7 +25,7 @@ export function bridgeOrder(label: string, order: number): number {
  * filled the other. Null for any
  * other label: with one bond, three or more, two of different orders, a charge or radical (its place
  * can't be told), a dative bond, or both to metals, where N2 or O2 is the neutral ligand giving each
- * its pair, as before. A single bond to a metal and a double one to a carbon are a diazoalkane
+ * its pair, as before. A single bond to a metal and a double one to a C, N or O are a diazoalkane
  * ligand's (diazoalkane). `second`: the bond wanted on the second atom, where the label starts a group.
  */
 export function diatomicBridge(doc: Doc, a: Atom | undefined, second?: (b: Bond) => boolean): DiatomicBridge | null {
@@ -62,8 +62,11 @@ function diazoalkane(doc: Doc, a: Atom | undefined): DiatomicBridge | null {
   if (!metal || !carbon) return null;
   const c = doc.atoms.get(carbon.a1 === a.id ? carbon.a2 : carbon.a1)!;
   // (a label by what it reads as, not by the element kept with it, which a file may give as carbon: PPh3)
-  const z = c.label ? atomLabelGraph(c, 2)?.atoms[0]?.z : c.z;
+  const g = c.label ? atomLabelGraph(c, 2) : null, z = c.label ? g?.atoms[0]?.z : c.z;
   if (c.multi || (z !== 6 && z !== 7 && z !== 8)) return null;
+  // (an N with more than one group or hydrogen of its own, NH2, or an O with any, has no room for the double bond)
+  const own = g ? (g.atoms[0].hCount ?? 0) + g.bonds.reduce((t, b) => t + (b.a === 0 || b.b === 0 ? b.order : 0), 0) : 0;
+  if (z !== 6 && own > 8 - z) return null;
   return { graph: { atoms: DIAZOALKANE.atoms.map((x) => ({ ...x })), bonds: DIAZOALKANE.bonds.map((b) => ({ ...b })) }, second: carbon.id, gives: metal.id };
 }
 

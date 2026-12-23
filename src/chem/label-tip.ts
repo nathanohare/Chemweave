@@ -90,7 +90,7 @@ export function labelTip(label: string, ext: number[] = [1], group?: string, joi
   if (!own && !alone && unreadIon(text, taken, charge)) return null;
   const ion = !own && taken === 0 ? chargedDiatomic(text, 0, charge) : undefined;
   const read = ion ?? alone ?? (ends?.graph ?? (plain && withLabelCharge(plain, text, charge, sum)));
-  // (N2 as a diazoalkane's between a metal and a carbon, C=N⁺=N⁻→M: the carbon's double bond on its second atom)
+  // (N2 as a diazoalkane's between a metal and a C, N or O, C=N⁺=N⁻→M: that atom's double bond on its second atom)
   const diazo = !own && !charge && text === 'N2' && ext.includes(2) && ext.every((o, i) => (o === 0 && joins?.[i] === 0) || (o === 2 && joins?.[i] === 1));
   const g = own ? atomLabelGraph({ label: text, group }, 0) : diazo ? { atoms: DIAZOALKANE.atoms.map((x) => ({ ...x, hCount: 0 })), bonds: DIAZOALKANE.bonds } : pair && read ? { atoms: read.atoms.map((x) => ({ ...x, hCount: 0 })), bonds: [{ a: 0, b: 1, order: pair }] } : read;
   if (!g || !g.atoms.length) return null;

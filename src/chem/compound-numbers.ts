@@ -13,6 +13,7 @@ import { drawnOutMolfile } from './molfile';
 import { repeatGroups } from './polymer';
 import { flagOwners } from './chiral-flag';
 import { SMALL_FORMULAS } from './small-formulas';
+import { isFormula } from '../text/chemtext';
 import { ionCharge } from './species';
 
 /** How compound IDs count: 1, 2, 3; 1a, 1b, 1c; a, b, c; A, B, C; i, ii, iii; I, II, III. */
@@ -520,9 +521,11 @@ export function wholeKey(doc: Doc, keys: ReadonlyMap<number, string>, atoms: Ite
   return parts.length ? joinKeys(parts) : undefined;
 }
 
-/** The number in a compound label (2 in "2", "2a" or "(±)-2"), if it has one; a formula under a structure, CF4 or CO2, has none. */
+/** The number in a compound label (2 in "2", "2a" or "(±)-2"), if it has one; a formula under a structure, CF4 or CCl4, has none.
+ *  H2, N2, O2 and O3 have, as ID labels may be numbered N1, N2. */
 export function labelNumber(text: string): number | null {
-  const m = SMALL_FORMULAS.has(text.trim()) ? null : /(\d+)[a-z]?\s*$/.exec(text.trim());
+  const t = text.trim(), id = /^(?:[HNO]2|O3)$/.test(t) || (/^[A-Z]{0,2}\d{1,4}[a-z]{0,2}$/.test(t) && !SMALL_FORMULAS.has(t));
+  const m = !id && (SMALL_FORMULAS.has(t) || isFormula(t)) ? null : /(\d+)[a-z]?\s*$/.exec(text.trim());
   // (a number past ID_START_MOST is no compound number: counting on from 10⁴⁰ or 310 digits
   // (Infinity) can't give a new ID, and Number Compounds and Add ID Label would never stop looking)
   const n = m ? Number(m[1]) : NaN;

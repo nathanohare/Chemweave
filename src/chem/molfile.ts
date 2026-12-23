@@ -1445,7 +1445,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // SO3 − the sulfonate's; review F1d-R02)
     const q = inGraph ? 0 : a.charge + (charged.get(id) ?? 0);
     let qAt = 0;
-    // (a ligand's charge of two or more, salen's 2−: one on each of the atoms Expand Label puts it on)
+    // (a ligand's charge of two or more, salen's 2−: one on each of its donors, negativeChargeSites)
     let shared: number[] | null = null;
     // (a label written ligand first and bonded by a later atom, ClPtCH2: the metal's charge, not the Cl's)
     const metalAt = q && labelAt.has(id) ? chargedMetal(a.label!, g, new Set((doc.adj.get(id) ?? []).map((bid) => endOf(id, doc.bonds.get(bid)!) - base))) : undefined;

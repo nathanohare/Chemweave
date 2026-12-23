@@ -48,6 +48,13 @@ function supCharge(charge: number): string {
   return [...chargeText(charge)].map((c) => SUPER[c] ?? c).join('');
 }
 
+/** The neutral ligand an N2 label between a metal and a double bond is part of: a diazoalkane, an azide or dinitrogen monoxide. */
+function n2Ligand(doc: Doc, a: Atom): string {
+  const far = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!).find((b) => b.order === 2);
+  const c = far && doc.atoms.get(far.a1 === a.id ? far.a2 : far.a1), z = c && (c.label ? atomLabelGraph(c, 2)?.atoms[0]?.z : c.z);
+  return z === 8 ? 'dinitrogen monoxide, O=N⁺=N⁻' : z === 7 ? 'an azide, N=N⁺=N⁻' : 'a diazoalkane, C=N⁺=N⁻';
+}
+
 /** "O", "O⁺", "N²⁻": an element with its charge, for valence messages. */
 function species(z: number, charge: number): string {
   return (SYMBOLS[z] ?? '?') + supCharge(charge);
@@ -246,7 +253,7 @@ export function atomWarnings(doc: Doc, a: Atom, /** How many lone pairs are draw
     else if (!a.group && chargedDiatomic(a.label, ext, a.charge)) { /* nothing to say */ }
     // (N2, O2 or a group such as CH2CH2 between two atoms, one bond on each of its atoms: within their valences)
     else if (chargedBridge(doc, a)) out.push(`The charge on “${a.label}” can't be placed, because it is bonded to two atoms, so its formula may be wrong. Draw its two atoms, with the charge on one of them.`);
-    else if (labelBridge(doc, a)) { if (labelBridge(doc, a)!.gives !== undefined) out.push('This N2 is read as a neutral diazoalkane ligand, C=N⁺=N⁻, that gives the metal a lone pair. Draw its two atoms if you mean another form.'); }
+    else if (labelBridge(doc, a)) { if (labelBridge(doc, a)!.gives !== undefined) out.push(`This N2 is read as part of a neutral ligand, ${n2Ligand(doc, a)}, that gives the metal a lone pair. Draw its two atoms if you mean another form.`); }
     else if (!atomLabelGraph(a, ext) || (!a.group && unreadIon(a.label, ext, a.charge))) out.push(`“${a.label}” can't be read as chemistry, so it's excluded from the formula and mass.`);
     else {
       // (the label's first atom may give the metal a lone pair: THF's O, DMSO's S)
