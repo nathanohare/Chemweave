@@ -3809,7 +3809,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   if (oleSaid) warnings.push(oleSaid);
   if (model && model.relativeNames !== true) {
     const now = book.names.filter((n) => !n.hidden && isRelativeName(n)).map((n) => n.name);
-    if (now.length) warnings.push(`${now.slice(0, 3).join(', ')}${now.length > 3 ? ` and ${now.length - 3} more names` : ''} ${now.length > 1 ? 'have' : 'has'} references without $, which now depend on the cell using the name, as in Excel. For the same cells in every formula, add the $ in Name Manager.`);
+    if (now.length) warnings.push(`${now.slice(0, 3).join(', ')}${now.length > 3 ? ` and ${now.length - 3} more name${now.length > 4 ? 's' : ''}` : ''} ${now.length > 1 ? 'have' : 'has'} references without $, which now depend on the cell using the name, as in Excel. For the same cells in every formula, add the $ in Name Manager.`);
   }
   // (said apart: one the cell's own edit kept over it, and one that can't be read here)
   const typedOver = keptOverTyped.size;
