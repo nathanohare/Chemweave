@@ -20,7 +20,7 @@
 
 import { chargeDigitAt } from './typed-charge';
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
-import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, lowestValence, metalBondRoom, metalFormula, groupNumber, valenceOfBonds } from './elements';
+import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, lowestValence, metalBondRoom, metalFormula, roundComplex, groupNumber, valenceOfBonds } from './elements';
 import { labelBridge } from './diatomic-bridge';
 import { DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
@@ -212,7 +212,9 @@ function metalLabelParts(label: string): { z: number; ligands: string[]; orders:
   // (a complex ion in its square brackets, [Cu(MeCN)4]BF4, with its counterions after it)
   const salt = saltLabel(label), counter = salt?.counter ?? [];
   if (salt) label = salt.ion;
-  if (!NICKNAMES[label]) label = metalFormula(label);
+  if (!NICKNAMES[label]) label = metalFormula(roundComplex(label) ?? label);
+  // (AgMeSO3, CuSO3Ph and CuCF3SO3: one sulfonate each, a −1 ligand as OMs is; labels.ts, metalAnions)
+  label = label.replace(/^([A-Z][a-z]?(?:\([A-Za-z\d-]{1,12}\)\d?){0,4}(?:OH|Cl|Br|I|F)?)(?:(?:CF3|CH3|Me|Et|Ph|Tol|C6H5)SO3|SO3(?:CF3|CH3|Me|Et|Ph|Tol|C6H5)|O3S(?:CF3|CH3|Me|Et|Ph|Tol|C6H5))(?=$|[([])/, '$1(OMs)').replace(/^([A-Z][a-z]?)SO3(?=\()/, '$1(SO3)');
   // L and Ln written before the metal ("LnPd", "L2Pd", "(L)nPd") aren't counted
   const m = /^([A-Z][a-z]?)(.*)$/.exec(label.trim().replace(/^(?:\(L\)|L)[nₙ\d₀-₉_]*\s*(?=[A-Z])/, ''));
   if (!m) return null;
@@ -286,7 +288,7 @@ const SPELLED_ANIONS: Record<string, number> = Object.assign(Object.create(null)
   // (with their hydrogens, written before or after: hydrogen sulfate HSO4⁻ and hydrogen carbonate
   // HCO3⁻ one X, hydrogen phosphate HPO4²⁻ two, dihydrogen phosphate H2PO4⁻ one, not a hydride
   // beside the anion; and triflate written out, OSO2CF3, CF3SO3⁻, one)
-  HSO4: 1, SO4H: 1, HCO3: 1, CO3H: 1, HPO4: 2, PO4H: 2, H2PO4: 1, PO4H2: 1, OSO2CF3: 1,
+  HSO4: 1, SO4H: 1, HSO3: 1, HCO3: 1, CO3H: 1, HPO4: 2, PO4H: 2, H2PO4: 1, PO4H2: 1, OSO2CF3: 1,
 });
 
 /**

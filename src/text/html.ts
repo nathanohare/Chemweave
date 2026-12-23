@@ -348,7 +348,12 @@ export const paleColor = (c: string): boolean => pale(colorChannels(c) ?? [0, 0,
 export function fillOf(e: Element): 'dark' | 'pale' | null {
   const old = e.getAttribute('bgcolor')?.trim();
   // (bgcolor's color may be written without its #)
-  const css = (styleDecl(e, 'background-color') ?? styleDecl(e, 'background') ?? (old && /^(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(old) ? `#${old}` : old) ?? '').slice(0, 500).replace(/url\([^)]*\)/gi, ' ');
+  // (of background and background-color, the one written last: each sets the color over the other)
+  const last = declarations(e.getAttribute('style') ?? '').map((d) => d.slice(0, Math.max(0, d.indexOf(':'))).trim().toLowerCase()).filter((p) => p === 'background' || p === 'background-color').pop();
+  const color = styleDecl(e, 'background-color'), short = styleDecl(e, 'background');
+  const css = ((last === 'background' ? short ?? color : color ?? short) ?? (old && /^(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(old) ? `#${old}` : old) ?? '')
+    // (a picture written in the style, however long, is no color)
+    .split(/url\(/i).map((part, i) => { const end = part.indexOf(')'); return i ? (end < 0 ? '' : part.slice(end + 1)) : part; }).join(' ').slice(0, 500);
   for (const [word] of css.matchAll(/[a-z]{1,20}\([^)]*\)|[^\s,/]+/gi)) {
     const c = colorChannels(word);
     // (one more see-through than not leaves the page behind it to go by)
@@ -746,7 +751,7 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
       walk(el, cc);
     }
   };
-  const page = dom.body ? fillOf(dom.body) : null;
+  const page = dom.body ? fillOf(dom.body) ?? fillOf(dom.documentElement) : null;
   walk(dom.body ?? dom.documentElement, page ? { behind: page } : {});
   // (once every level of a list is met: its items get the scheme that numbers them so)
   let scheme: string | undefined;

@@ -468,6 +468,8 @@ function readFragment(body: string): Species | null {
   // (tBu and t-Bu start with their lower-case prefix)
   const plain = withoutRingPlace(body);
   if (NOT_FORMULAS.test(body) || !(/^[A-Z(\[]/.test(plain) || Object.prototype.hasOwnProperty.call(RADICAL_NAMES, body))) return null;
+  // (a ligand that is a whole molecule by its name, H2salen or TADDOL, is no radical)
+  if (NICKNAMES[body] && (L_LIGAND_NAMES.has(body) || twoAcidH(body))) return null;
   const toks = tokenize(plain);
   if (!toks.some((t) => t.kind !== 'other') || toks.some((t) => t.kind === 'generic' || (t.kind === 'other' && !/^[()]$/.test(t.text)))) return null;
   const g0 = labelGraph(body, 1);
