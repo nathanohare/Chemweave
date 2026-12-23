@@ -38,6 +38,23 @@ const asText = (s: string) => textInput(s);
 /** How a chart's copy of a cell's number has it in the file: a date counted from 1904 in a workbook counting from there, as its cell has it (they are held here counting from 1900). */
 export const datesAsFiled = (book: Workbook) => (book.date1904 ? (v: Value, s: Sheet, r: number, c: number): Value => (typeof v === 'number' && holdsDate(s.styleAt(r, c)?.numFmt, v) ? v - DAYS_1900_TO_1904 : v) : undefined);
 
+/** A number format with a unit after the number, in each of its sections for numbers (positive; negative; zero), not the one for text. */
+export function withUnit(code: string, unit: string): string {
+  const parts: string[] = [];
+  let from = 0;
+  for (let i = 0; i <= code.length; i++) {
+    const ch = code[i];
+    // (a ; in quotes, in brackets or after a backslash, _ or * is a character of the format)
+    if (ch === '"' || ch === '[') { const end = code.indexOf(ch === '"' ? '"' : ']', i + 1); i = end < 0 ? code.length - 1 : end; }
+    else if (ch === '\\' || ch === '_' || ch === '*') i++;
+    else if (ch === ';' || i === code.length) { parts.push(code.slice(from, i)); from = i + 1; }
+  }
+  if (from <= code.length && parts.join(';').length < code.length) parts.push(code.slice(from));
+  const tail = `"${unit.replace(/"/g, '')}"`;
+  // (a section left empty shows nothing for its numbers, and stays so)
+  return parts.map((p, i) => (i < 3 && (p || parts.length === 1) && !/@/.test(p.replace(/"[^"]*"|\\./g, '')) ? p + tail : p)).join(';');
+}
+
 /** The sheet Excel is given for a dashboard (not part of the workbook: only written out). */
 export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data: Map<number, SeriesData[]> } {
   const d = s.dashboard!;
@@ -55,7 +72,24 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
   // the first column right of every tile: a chart's numbers that don't fit under it go there, each
   // chart's in columns of its own, so they never run into another tile's cells
   let spare = 0;
-  for (const t of d.tiles) { const b = tileBox(d, t); spare = Math.max(spare, cellAt(b.x + b.w, DEFAULT_COL_W) + 2); }
+  /** The columns a table's or a gallery's tile shows, by name. */
+  const tileColumns = (t: Extract<Tile, { kind: 'table' | 'gallery' }>): string[] => (t.kind === 'gallery' ? [t.structure, ...(t.labels ?? [])] : t.columns?.length ? t.columns : resolveSource(book, t.source)?.names ?? []);
+  /** How many columns a tile's cells have: up to the next tile to its right beside it, else as many as it needs. */
+  const wide = (t: Tile): number => {
+    const b = tileBox(d, t), c0 = cellAt(b.x, DEFAULT_COL_W), r1 = cellAt(b.y, DEFAULT_ROW_H), r2 = cellAt(b.y + b.h, DEFAULT_ROW_H);
+    let end = Infinity;
+    for (const u of d.tiles) {
+      const o = tileBox(d, u), c = cellAt(o.x, DEFAULT_COL_W);
+      if (u !== t && c > c0 && cellAt(o.y, DEFAULT_ROW_H) < r2 && cellAt(o.y + o.h, DEFAULT_ROW_H) > r1) end = Math.min(end, c);
+    }
+    return Math.max(1, end - c0);
+  };
+  for (const t of d.tiles) {
+    const b = tileBox(d, t);
+    spare = Math.max(spare, cellAt(b.x + b.w, DEFAULT_COL_W) + 2);
+    // (past every column of a table with nothing beside it)
+    if (t.kind === 'table' || t.kind === 'gallery') spare = Math.max(spare, cellAt(b.x, DEFAULT_COL_W) + Math.min(wide(t), tileColumns(t).length) + 1);
+  }
   tmp.build(() => {
     const put = (r: number, c: number, text: string | number, style?: CellStyle) => {
       if (out.cell(r, c)?.input) return; // tiles that overlap in cells: the first one wins
@@ -139,7 +173,7 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
           const v = kpiValue(book, t, mask);
           // a number stays a number in Excel: the text after it goes in its format
           const fmt = t.numFmt ?? (typeof v === 'number' && !Number.isInteger(v) ? '0.0' : undefined);
-          const withSuffix = t.suffix ? `${fmt ?? 'General'}"${t.suffix.replace(/"/g, '')}"` : fmt;
+          const withSuffix = t.suffix ? withUnit(fmt ?? 'General', t.suffix) : fmt;
           const style: CellStyle = { bold: true, size: 20, ...(withSuffix ? { numFmt: withSuffix } : {}) };
           if (typeof v === 'number' && t.target !== undefined) style.color = (t.higherIsBetter === false ? v <= t.target : v >= t.target) ? '#18794e' : '#b4232a';
           // the big number spans the tile's width, so Excel has room for it (no ####)
@@ -162,8 +196,7 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
           title(t.title ?? sourceName(t.source));
           const res = resolveSource(book, t.source);
           if (!res) break;
-          const names = t.kind === 'table' ? (t.columns?.length ? t.columns : res.names) : [t.structure, ...(t.labels ?? [])];
-          const cols = names.map((n) => ({ n, c: columnOf(res, n) })).filter((x): x is { n: string; c: number } => x.c !== null);
+          const cols = tileColumns(t).map((n) => ({ n, c: columnOf(res, n) })).filter((x): x is { n: string; c: number } => x.c !== null).slice(0, wide(t));
           cols.forEach(({ n }, i) => put(r0 + 1, c0 + i, n, { bold: true, borders: { bottom: { style: 'thin', color: '#9aa3b5' } } }));
           let list = shownRows(res, mask);
           if (t.kind === 'table') {
