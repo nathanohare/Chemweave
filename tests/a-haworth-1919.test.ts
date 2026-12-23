@@ -22,6 +22,7 @@ import { stereoTags } from '../src/chem/stereo';
 import { cleanUpOptions } from '../src/chem/cleanup';
 import { addExplicitHydrogens } from '../src/chem/hydrogens';
 import { Editor } from '../src/editor/editor';
+import { redrawWedges } from '../src/chem/place3d';
 import { prepareTurn, sheetTurn, structuresOf, type PerspectiveHost } from '../src/editor/perspective';
 import { Resources } from 'openchemlib';
 import { buildPose } from '../src/chem/pose3d';
@@ -287,6 +288,26 @@ describe('a sugar turned in 3-D is the same compound', () => {
     const doc = template('b-glc'), was = [...doc.bonds.values()].map((b) => b.display), turn = sheetTurn(doc, doc.atoms.keys());
     doc.edit('Turn', () => { turn.apply(doc, about('x', 40)); expect([...doc.bonds.values()].some((b) => b.display === 'bold')).toBe(false); turn.apply(doc, about('x', 0)); });
     expect([...doc.bonds.values()].map((b) => b.display)).toEqual(was);
+    expect(read(doc)).toBe(named(NAMES['b-glc']));
+  });
+});
+
+describe('a crowded stereocenter shown by its hydrogen', () => {
+  it('has the hydrogen on the side that reads as the center lies', () => {
+    // β-D-glucopyranose's atoms (the 4-OH and CH₂OH's side seen nearly edge-on), x, y and depth: C4 has no bond free for a wedge
+    const doc = new Doc(), at: [number, number, number, number, string?][] = [
+      [14.4, 0, -29.6, 8], [28.8, 7.4, -0.8, 6], [14.4, 14.1, 31.4, 6], [-14.4, 14.4, 29.7, 6], [-28.8, 7.1, 0.9, 6], [-14.4, 0.3, -31.3, 6],
+      [28.8, -6.8, -3.3, 8, 'OH'], [14.4, 28.3, 33.9, 8, 'OH'], [-14.4, 3.8, 27.8, 8, 'OH'], [-28.8, 21.3, 3.4, 8, 'OH'], [-14.4, -13.8, -33.8, 6, 'CH2OH'],
+    ];
+    let ids: number[] = [], left = -1;
+    doc.bulk(() => {
+      ids = at.map(([x, y, depth, z, label]) => doc.addAtom(x, y, z, { depth, ...(label ? { label } : {}) }).id);
+      for (const [a, b] of [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 0], [1, 6], [2, 7], [3, 8], [4, 9], [5, 10]]) doc.addBond(ids[a], ids[b], 1);
+      // (its neighbors take the ring bonds, and C4 is left with none of its own)
+      redrawWedges(doc, new Set([1, 2, 3, 5].map((k) => ids[k])), new Set(ids));
+      left = redrawWedges(doc, new Set([ids[4]]), new Set([ids[4]]), (c) => { const a = doc.atoms.get(c)!; return [a.x, a.y - 14.2, (a.depth ?? 0) - 2.5]; });
+    });
+    expect([left, [...doc.atoms.values()].filter((a) => a.z === 1).length]).toEqual([0, 1]);
     expect(read(doc)).toBe(named(NAMES['b-glc']));
   });
 });
