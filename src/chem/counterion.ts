@@ -150,8 +150,8 @@ const MAX_PAIRS = 4e6;
  * (Format ▸ Group), or the structures and loose ions of opposite charge within 2.5 bond lengths of each other
  * (a loose ion with none that near goes with the nearest loose one). One warning for each salt, on its first text box. None when
  * the whole drawing is balanced, when structures drawn elsewhere make up the charge (two pyridiniums sharing one
- * SO₄²⁻), or when no structure has a charge. With so many ions that comparing them would hold up the window
- * (MAX_PAIRS) none is looked for, and the first text box has NaN, for a warning that says so. What is hidden, a hidden figure's included, isn't in a saved file and isn't counted. `box` and `chargeOf` as for counterionPartner.
+ * SO₄²⁻), when no structure has a charge, or when there are so many ions that comparing them would hold up the
+ * window (MAX_PAIRS). What is hidden, a hidden figure's included, isn't in a saved file and isn't counted. `box` and `chargeOf` as for counterionPartner.
  */
 export function unbalancedIons(doc: Doc, box: (caption: number) => Rect, chargeOf: (caption: number) => number | null): Map<number, number> {
   const out = new Map<number, number>();
@@ -173,11 +173,7 @@ export function unbalancedIons(doc: Doc, box: (caption: number) => Rect, chargeO
   for (const x of ions) { const p = pieceOf(x.c.grp); p.q += x.q; p.boxes.push(x.b); p.first ??= x.c.id; }
   const left = pieces.filter((p) => p.q);
   const boxes = left.reduce((n, p) => n + p.boxes.length, 0), places = left.reduce((n, p) => n + p.boxes.length + p.atoms.length, 0);
-  if (boxes * places > MAX_PAIRS) {
-    const first = left.find((p) => p.first !== undefined)?.first;
-    if (first !== undefined) out.set(first, NaN);
-    return out;
-  }
+  if (boxes * places > MAX_PAIRS) return out;
   const gap = (b: Rect, x1: number, y1: number, x2: number, y2: number) => Math.hypot(Math.max(b.x1 - x2, 0, x1 - b.x2), Math.max(b.y1 - y2, 0, y1 - b.y2));
   const apart = (p: Piece, o: Piece): number => {
     let d = Infinity;
@@ -227,13 +223,5 @@ export function unbalancedIons(doc: Doc, box: (caption: number) => Rect, chargeO
   return out;
 }
 
-/** What the Warnings panel says for a salt left with a charge, or where there were too many ions to look (NaN; unbalancedIons). */
-export const unbalancedText = (q: number): string => Number.isNaN(q)
-  ? 'This drawing\'s charges don\'t add up to zero, but it has too many ions to find which salt has a missing counterion or a wrong charge.'
-  : `This salt's charges add up to ${signedCharge(q)}, so a counterion is missing or a charge is wrong.`;
-
-/** The warning of a text box, from what unbalancedIons found, or null. */
-export const saltWarning = (found: ReadonlyMap<number, number>, caption: number): string | null => {
-  const q = found.get(caption);
-  return q === undefined ? null : unbalancedText(q);
-};
+/** What the Warnings panel says for a salt left with a charge (unbalancedIons). */
+export const unbalancedText = (q: number): string => `This salt's charges add up to ${signedCharge(q)}, so a counterion is missing or a charge is wrong.`;

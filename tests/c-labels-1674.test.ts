@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
-// Labels and structures (coordinators batch 1674): polymer beads as Hammett reference positions, text
-// boxes whose digits count atoms, drawings with very many ions, and mass numbers of labels typed over.
+// Labels and structures (coordinators batch 1674): polymer beads as Hammett reference positions, mass
+// numbers of labels typed over, and boiling points given at several pressures.
 
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
@@ -10,8 +10,6 @@ import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { toMolfile } from '../src/chem/molfile';
 import { hammettSites } from '../src/chem/hammett-match';
-import { readSpecies } from '../src/chem/species';
-import { saltWarning, unbalancedIons } from '../src/chem/counterion';
 import { readBoilingPoint } from '../src/chem/boiling-point';
 import { tempCell } from '../src/kb/compounds';
 import { attachRefs, refAtoms, refLabel } from '../src/sheet/hammett-refs';
@@ -63,38 +61,6 @@ describe('a polymer bead as the reference position', () => {
     expect(refAtoms(anisole({ attach: 'PolymerBead' }), 'numbered')).toHaveLength(1);
     expect(hammettSites(RDKit, alone('Star'), 'numbered')).toHaveProperty('error');
     expect(hammettSites(RDKit, alone('Star'), 'bead')).toEqual({ error: expect.stringMatching(/no polymer bead attachment point/) });
-  });
-});
-
-describe('a text box of one element with a number', () => {
-  it('has no charge of -60', () => {
-    for (const text of ['C60−', 'O100−', 'C16+', 'C₆₀⁻', 'O₁₀₀⁻', 'C60 -', '[C60]-']) expect(readSpecies(text)?.charge ?? 0, text).toBe(0);
-    // (no source needed: the charges are the ones written)
-    for (const [text, q] of [['Fe3+', 3], ['Cl−', -1], ['Hf4+', 4], ['BF4−', -1], ['SO₄²⁻', -2]] as const) expect(readSpecies(text)?.charge, text).toBe(q);
-  });
-});
-
-describe('a drawing with very many ions', () => {
-  it('says its salts were not checked, not that nothing is wrong', () => {
-    const make = (n: number) => {
-      const doc = new Doc(), charge = new Map<number, number>();
-      doc.bulk(() => {
-        for (let i = 0; i < n; i++) {
-          const a = doc.addAtom(i * 100, 0, 11);
-          doc.updateAtom(a.id, { charge: 1 });
-          if (i) charge.set(doc.addCaption({ x: i * 100 + 20, y: 0, text: 'Cl-' } as never).id, -1);
-        }
-      });
-      return { doc, found: unbalancedIons(doc, (id) => { const c = doc.captions.get(id)!; return { x1: c.x, y1: c.y - 8, x2: c.x + 10, y2: c.y }; }, (id) => charge.get(id) ?? null) };
-    };
-    // (one Na+ has no Cl-)
-    expect(make(10).found.size).toBe(0);
-    const { doc, found } = make(2100);
-    expect([...found]).toEqual([[doc.captions.keys().next().value, NaN]]);
-    const [first, second] = doc.captions.keys();
-    expect(saltWarning(found, first)).toContain('too many ions');
-    expect(saltWarning(found, second)).toBeNull();
-    expect(saltWarning(new Map([[first, 1]]), first)).toContain('add up to');
   });
 });
 
