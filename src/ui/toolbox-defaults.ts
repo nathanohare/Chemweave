@@ -9,7 +9,7 @@
 const cmds = (list: string[]) => list.map((c) => `cmd:${c}`);
 
 /** How many columns each toolbox comes with. */
-export const BOX_COLS: Readonly<Record<string, number>> = { structure: 4, arrange: 6, templates: 7, custom: 5, schemes: 3, diagrams: 4, tables: 6, biopolymers: 4, perspective: 6 };
+export const BOX_COLS: Readonly<Record<string, number>> = { structure: 4, arrange: 6, templates: 7, custom: 5, schemes: 3, diagrams: 3, tables: 6, biopolymers: 4, perspective: 6 };
 
 /** What the toolboxes come with ("cmd:", "tool:", "pal:"). The drawing tools, the templates and Custom Toolbox are made up in main.ts. */
 export const BOX_DEFAULTS: Readonly<Record<string, readonly string[]>> = {
