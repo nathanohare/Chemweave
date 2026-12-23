@@ -230,8 +230,7 @@ export function turnItems(items: Item[], o: { x: number; y: number; w: number; h
 
 /** The bars in the left margin by lines with tracked changes: grey in All Markup, red in Simple Markup (as Word's). */
 export function drawChangeBars(ctx: CanvasRenderingContext2D, lay: DocLayout, page: number): void {
-  for (const b of lay.changeBars) {
-    if (b.page !== page) continue;
+  for (const b of lay.barsOn(page)) {
     ctx.fillStyle = b.simple ? '#c00000' : '#808080';
     ctx.fillRect(b.x - 0.5, b.y1, 1, b.y2 - b.y1);
   }

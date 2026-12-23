@@ -335,7 +335,8 @@ export function splitHapto(doc: Doc, bondId: number): number[] {
   const order = pi?.order;
   doc.removeBond(bondId);
   if (pi && (order === 2 || order === 3)) doc.updateBond(pi.id, { order: order === 3 ? 2 : 1 });
-  const out = free.map((id) => doc.addBond(metal, id, 1, display, b.s ? { s: b.s } : {}).id);
+  // (a wedge narrow at the middle of the ligand is narrow at each of its atoms)
+  const out = free.map((id) => (b.a1 === c.id ? doc.addBond(id, metal, 1, display, b.s ? { s: b.s } : {}) : doc.addBond(metal, id, 1, display, b.s ? { s: b.s } : {})).id);
   // The lines to a ring, an allyl or a diene take none of its atoms' valence (lineLigands). Where they would
   // take a hydrogen's place (an agostic C–H, two atoms of a benzene ring, an alkyne beside a carbon with a bond
   // of its own to the metal) they are partial bonds, which don't. So are those to two atoms on a single bond (an H₂, an

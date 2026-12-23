@@ -87,6 +87,33 @@ describe('a PowerPoint chart shown in several places', () => {
     expect(now.map((x) => boxData(x)[0].ys[0])).toEqual([78, 78, 12, 78]);
   });
 
+  it('is still ours in every place, however large our copy of it is', async () => {
+    const LARGE = /one large piece of Chemweave data/;
+    const f = unzipSync(await shownTimes('column', 20, true)), tag = Object.keys(f).find((k) => TAGS.test(k) && strFromU8(f[k]).includes('&quot;cells&quot;'))!;
+    // (spaces before the copy's text say nothing in JSON)
+    f[tag] = strToU8(strFromU8(f[tag]).replace(/val="(?=\{)/, () => `val="${' '.repeat(1_500_000)}`));
+    const got = readPptx(rezip(f));
+    expect(got.warnings.filter((w) => LARGE.test(w))).toEqual([]);
+    const charts = got.slides[0].contents.shapes.flatMap((s: Shape) => (s.chart ? [s.chart] : []));
+    expect(charts).toHaveLength(20);
+    expect(new Set(charts.map((c) => c.cells)).size).toBe(1);
+    // (but each chart part reads the copy again, so a great many parts that name one large copy count)
+    const rel = 'ppt/slides/_rels/slide1.xml.rels', slide = 'ppt/slides/slide1.xml', types = '[Content_Types].xml', part = 'ppt/charts/chart1.xml';
+    const id = /<Relationship\b(?=[^>]*charts\/chart1\.xml)[^>]*\bId="([^"]+)"/.exec(strFromU8(f[rel]))![1];
+    let n = 0, more = '', named = '';
+    f[slide] = strToU8(strFromU8(f[slide]).replaceAll(`r:id="${id}"`, () => {
+      const k = 100 + n++;
+      f[`ppt/charts/chart${k}.xml`] = f[part];
+      more += `<Relationship Id="rIdMore${k}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart${k}.xml"/>`;
+      named += `<Override PartName="/ppt/charts/chart${k}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`;
+      return `r:id="rIdMore${k}"`;
+    }));
+    f[rel] = strToU8(strFromU8(f[rel]).replace('</Relationships>', `${more}</Relationships>`));
+    f[types] = strToU8(strFromU8(f[types]).replace('</Types>', `${named}</Types>`));
+    expect(n).toBeGreaterThanOrEqual(20);
+    expect(readPptx(rezip(f)).warnings.some((w) => LARGE.test(w))).toBe(true);
+  });
+
   it('stays two charts where the file has two that are the same', async () => {
     const two = await deckOf([newChartBox('column'), newChartBox('column')]);
     const was = chartsOf(two);
