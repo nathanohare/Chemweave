@@ -148,7 +148,7 @@ describe('decision: a polymer in the Compound Library and in files', () => {
     const twice = await polymerOf(chain([null, null, null, 'O', null, null], [[1, 4, '2'], [2, 3, 'm']]));
     expect(twice?.unit).toBe('*CO*');
     expect(twice?.smiles.match(/Sg:n:\d+,\d+:n:ht/g)).toHaveLength(2);
-    // (an ion typed beside its unit is once in each copy, as a drawn one is)
+    // (an ion typed beside its unit is once in each copy, as a drawn one is; no source needed: the unit written out by hand)
     const ion = chain([null, null, null, null, null, null], [[1, 4, '2'], [2, 3, 'm']]);
     ion.edit('t', () => {
       for (const a of ion.atoms.values()) ion.updateAtom(a.id, { grp: 1 });
@@ -156,6 +156,7 @@ describe('decision: a polymer in the Compound Library and in files', () => {
       ion.addCaption({ x: 300 + 2.3 * 12.47, y: 104, runs: [{ text: 'Cl' }, { text: '−', script: 'super' }], grp: 1 } as never);
     });
     const salt = await polymerOf(ion);
+    // no source needed: one unit, CH2 and NH2+, as drawn, and its chloride
     expect(salt?.unit.split('.').sort()).toEqual(['*C[NH2+]*', '[Cl-]']);
     expect(salt?.smiles.match(/\[Cl-\]/g)).toHaveLength(2);
     // (each chloride is in one copy's group: two of C, N and Cl)
