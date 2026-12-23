@@ -1,0 +1,4 @@
+Fixed: Files: A pyrrole bonded to a metal through the middle of its ring keeps its N–H when the drawing is saved as MOL and opened again.
+Fixed: Files: After Split Hapto Bond on a transition metal, a MOL file keeps H2, Si–H and C–H contacts on the metal, and an alkene or ketone on both of its two metals. They open again as one hapto bond, and the save says so. The same goes for two partial bonds drawn by hand from the metal to bonded atoms.
+Fixed: Files: A ligand label such as HOCH2CH2NH2 stays bonded to its metal by the same atom however many times the drawing is saved as MOL, SDF or RXN.
+Fixed: Files: A cis or trans double bond next to an abbreviation, or one marked as either, is kept when a MOL file from another program is opened, and so is a trans-cyclooctene. The group is then drawn out.
