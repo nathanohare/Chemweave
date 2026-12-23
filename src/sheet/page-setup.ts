@@ -94,8 +94,6 @@ export function isDefaultSetup(ps: PageSetup | null | undefined): boolean {
 /** A page setup with one part changed (undefined takes it off); null when nothing is left. */
 export function withSetup(ps: PageSetup | null, patch: Partial<PageSetup>): PageSetup | null {
   const next: PageSetup = { ...ps, ...patch };
-  // (another paper picked: the sizes a file gave the one before go with it)
-  if ('paper' in patch && patch.paper !== ps?.paper) delete next.paperOwn;
   for (const k of Object.keys(next) as (keyof PageSetup)[]) {
     const v = next[k];
     if (v === undefined || (Array.isArray(v) && !v.length)) delete next[k];

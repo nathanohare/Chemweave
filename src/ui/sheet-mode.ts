@@ -915,7 +915,7 @@ export class SheetMode {
     const a = v.sheet.styleAt(v.sel.active.r, v.sel.active.c) ?? {};
     // File > Print > Paper Size
     const paper = name.startsWith('sheet-paper-') ? name.slice('sheet-paper-'.length) : '';
-    if (paper && paper in SHEET_PAPERS) { this.page.set('Paper Size', { paper: paper as PaperName }); return true; }
+    if (paper && paper in SHEET_PAPERS) { this.page.set('Paper Size', { paper: paper as PaperName, paperOwn: undefined }); return true; }
     // while typing in a cell, Bold, Italic and Underline are for the selected text (issue #503)
     const typing = name === 'cell-bold' ? 'bold' : name === 'cell-italic' ? 'italic' : name === 'cell-underline' ? 'underline' : name === 'cell-strike' ? 'strike' : null;
     if (typing && v.styleTyping(typing)) { this.showRibbonState(); return true; }

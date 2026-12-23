@@ -32,7 +32,8 @@ export function pageSetupXml(ps: PageSetup | null): { fitToPage: boolean; printO
   const attrs: string[] = [];
   if (ps.paper) attrs.push(`paperSize="${SHEET_PAPERS[ps.paper].code}"`);
   else if (ps.paperCode) attrs.push(`paperSize="${ps.paperCode}"`);
-  if (ps.paperOwn) attrs.push(...(!ps.paper && !ps.paperCode && ps.paperOwn.code !== undefined ? [`paperSize="${ps.paperOwn.code}"`] : []), `paperHeight="${xmlAttr(ps.paperOwn.height)}"`, `paperWidth="${xmlAttr(ps.paperOwn.width)}"`);
+  if (ps.paperOwn && !ps.paper && !ps.paperCode && ps.paperOwn.code !== undefined) attrs.push(`paperSize="${ps.paperOwn.code}"`);
+  if (ps.paperOwn) attrs.push(`paperHeight="${xmlAttr(ps.paperOwn.height)}"`, `paperWidth="${xmlAttr(ps.paperOwn.width)}"`);
   if (ps.scale && ps.scale !== 100) attrs.push(`scale="${Math.round(ps.scale)}"`);
   // (a first page number of 1 from a file restarts the numbering at this sheet when the workbook is printed)
   if (ps.firstPage !== undefined) attrs.push(`firstPageNumber="${ps.firstPage}"`);

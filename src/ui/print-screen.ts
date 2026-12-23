@@ -476,7 +476,7 @@ export class PrintScreen {
       const sc = src.sheet, ps = sc.setup();
       els.push(this.select('Orientation', ps?.orientation ?? 'portrait', [['portrait', 'Portrait Orientation'], ['landscape', 'Landscape Orientation']], (v) => { sc.set('Orientation', { orientation: v === 'landscape' ? 'landscape' : undefined }); this.remake(true); }));
       const filePaper = paperFromFile(ps);
-      els.push(this.select('Paper', filePaper ? 'file' : ps?.paper ?? defaultPaper(navigator.language), [...(filePaper ? [['file', 'From the Excel file'] as [string, string]] : []), ...(Object.keys(SHEET_PAPERS) as PaperName[]).map((k): [string, string] => [k, SHEET_PAPERS[k].name])], (v) => { if (v !== 'file') sc.set('Paper Size', { paper: v as PaperName }); this.remake(true); }));
+      els.push(this.select('Paper', filePaper ? 'file' : ps?.paper ?? defaultPaper(navigator.language), [...(filePaper ? [['file', 'From the Excel file'] as [string, string]] : []), ...(Object.keys(SHEET_PAPERS) as PaperName[]).map((k): [string, string] => [k, SHEET_PAPERS[k].name])], (v) => { if (v !== 'file') sc.set('Paper Size', { paper: v as PaperName, paperOwn: undefined }); this.remake(true); }));
       const mp = sc.marginPreset();
       els.push(this.select('Margins', mp ?? 'custom', [['normal', 'Normal Margins'], ['wide', 'Wide Margins'], ['narrow', 'Narrow Margins'], ['custom', 'Custom Margins…']], (v) => {
         if (v === 'custom') void sc.customMargins().then(() => this.remake(true));

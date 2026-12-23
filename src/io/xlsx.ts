@@ -1871,7 +1871,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   const cross = crossRefs(gridSheets);
   heldCells(gridSheets);
   for (const { ms, name, si } of gridSheets) {
-    const grid = gridOf(ms, name, cross.get(name.toLowerCase()));
+    // (a dashboard's stand-in always has one, which says whose sheet it is when Excel gives the id of a deleted sheet to a new one)
+    const grid = gridOf(ms, name, cross.get(name.toLowerCase())) ?? (ms.dashboard ? { cols: [0], rows: [0] } : null);
     if (grid) { ms.grid = grid; gridNames.push(gridNameXml(grid, name, si)); }
   }
   if (lists.length) {
@@ -2795,9 +2796,15 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       if (x.id !== undefined && !byId.has(x.id)) byId.set(x.id, x);
       if (!byName.has(x.name)) byName.set(x.name, x);
     }
-    const ids = () => take((si) => byId.get(Number(sheetEls[si].getAttribute('sheetId') ?? NaN)));
+    // (Excel gives a new sheet the id of a deleted last sheet. The hidden name of the sheet's columns and rows goes with a deleted
+    // sheet and stays with a renamed one: a sheet of another name without it is new, in a file whose program keeps such names)
+    const gridded = new Set(definedNames.filter((d) => d.getAttribute('name') === GRID_NAME).map((d) => Number(d.getAttribute('localSheetId'))));
+    const application = kid(pkg.xml('docProps/app.xml')?.documentElement ?? null, 'Application')?.textContent?.trim() ?? '';
+    const keepsNames = gridded.size > 0 || /^Microsoft/i.test(application);
+    const isNew = (x: ModelSheet, si: number) => keepsNames && !!x.grid && x.name !== book.sheets[si].name && !gridded.has(allSheetEls.indexOf(sheetEls[si]));
+    const ids = () => take((si) => { const x = byId.get(Number(sheetEls[si].getAttribute('sheetId') ?? NaN)); return x && !isNew(x, si) ? x : undefined; });
     const names = () => take((si) => byName.get(book.sheets[si].name));
-    if (/^LibreOffice/i.test(kid(pkg.xml('docProps/app.xml')?.documentElement ?? null, 'Application')?.textContent?.trim() ?? '')) { names(); ids(); } else { ids(); names(); }
+    if (/^LibreOffice/i.test(application)) { names(); ids(); } else { ids(); names(); }
     if (!byId.size && model.sheets.length === book.sheets.length) take((si) => model.sheets[si]);
   }
   const savedSheetOf = (_el: Element, si: number): ModelSheet | undefined => savedSheets[si];
@@ -3194,14 +3201,6 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         if (rowsUp || colsLeft) s.setSplit({ rows: rowsUp, cols: colsLeft });
       }
       const ms = savedSheetOf(el, si);
-      // (a new sheet can be given the id of a dashboard's sheet deleted in Excel: one with another name is the dashboard's only
-      // where it holds something of the stand-in Excel was given, a chart's frame or a cell's value)
-      let standInHere = !ms?.dashboard || ms.name === s.name || !Array.isArray(ms.standIn) || !ms.standIn.length;
-      const dashHere = (frames: string[] = []): boolean => {
-        if (standInHere) return true;
-        const given = ms!.standIn!.map(([, w]) => w).filter((w) => w !== null && w !== ''), words = given.filter((w) => typeof w === 'string'), wrote = new Set(words.length ? words : given);
-        return (standInHere = ms!.dashboard!.tiles.some((t) => frames.includes(`Chart ${t.id}`)) || [...raw.values()].some((w) => wrote.has(w)));
-      };
       // (a file this program saved before it moved them has them by the count from 1900)
       const limitOut = limitShift(s, date1904 && (!ms || !!ms.limits1904), 1);
       const af = kid(ws, 'autoFilter');
@@ -3549,11 +3548,11 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           if (!mine || dupId) foreignCharts.push(made);
         }
         // (on a dashboard's stand-in, the charts added in Excel: they go to the sheet beside it, with the cells they read)
-        if (ms?.dashboard && dashHere([...frameNames.values()])) dashCharts.set(s, addedToStandIn(ms, charts, frameNames, standInRef(ms, s.name, mover)));
+        if (ms?.dashboard) dashCharts.set(s, addedToStandIn(ms, charts, frameNames, standInRef(ms, s.name, mover)));
         if (charts.length) s.setCharts(charts);
       }
       // a dashboard: the stand-in Excel was given goes, and the dashboard comes back
-      if (ms?.dashboard && dashHere()) {
+      if (ms?.dashboard) {
         const entry = { after: s, cells: [] as [number, Cell][], changed: 0, objects: [] as SheetObject[], notes: [] as [number, CellNote][], charts: dashCharts.get(s) ?? [], ole: [] as KeptSheetOle[],
           hiddenRows: [] as number[], hiddenCols: [] as number[], widths: [] as [number, number][], heights: [] as [number, number][] };
         excelCells.push(entry);

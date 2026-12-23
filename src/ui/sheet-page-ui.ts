@@ -103,7 +103,7 @@ export class SheetPage {
     const cur = file ? null : this.setup?.paper ?? defaultPaper(navigator.language);
     popupMenu(x, y, [
       ...(file ? [['✓ From the Excel file', () => {}] as [string, () => void]] : []),
-      ...PAPER_KEYS.map((k): [string, () => void] => [`${k === cur ? '✓ ' : ''}${SHEET_PAPERS[k].name}`, () => this.set('Paper Size', { paper: k })]),
+      ...PAPER_KEYS.map((k): [string, () => void] => [`${k === cur ? '✓ ' : ''}${SHEET_PAPERS[k].name}`, () => this.set('Paper Size', { paper: k, paperOwn: undefined })]),
     ]);
   }
 
@@ -257,6 +257,8 @@ export class SheetPage {
     const first = got.firstPage.trim() ? Math.round(num('firstPage', 1, 1, 10000)) : undefined;
     this.set('Page Setup', {
       paper: got.paper === 'file' || (got.paper === defaultPaper(navigator.language) && !ps.paper && !paperFromFile(ps)) ? undefined : (got.paper as PaperName),
+      // (a paper's own size from an Excel file, until another is chosen)
+      paperOwn: got.paper === 'file' || got.paper === ps.paper ? ps.paperOwn : undefined,
       orientation: got.orientation === 'landscape' ? 'landscape' : undefined,
       fit: fit && (fit.wide || fit.tall) ? fit : undefined,
       scale: fit || scale === 100 ? undefined : scale,

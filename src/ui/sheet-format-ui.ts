@@ -327,7 +327,8 @@ export class SheetFormatting {
     ];
     // (what an Excel file's look sets besides these stays with the rule, unless it is taken off)
     const { fileLook, fileFill } = (start && 'look' in start ? start.look : {}) as CfLook;
-    const lookOf = (g: Record<string, string>): CfLook => ({ ...(g.more !== 'false' ? { ...(fileLook ? { fileLook } : {}), ...(fileFill ? { fileFill } : {}) } : {}), ...(g.nofill === 'true' ? {} : { fill: g.fill }), ...(g.nocolor === 'true' ? {} : { color: g.color }), ...fontLook(g) });
+    const fillOf = (g: Record<string, string>) => (g.nofill === 'true' ? undefined : g.fill);
+    const lookOf = (g: Record<string, string>): CfLook => ({ ...(g.more !== 'false' ? { ...(fileLook ? { fileLook } : {}), ...(fileFill && fileFill.fill === fillOf(g) ? { fileFill } : {}) } : {}), ...(g.nofill === 'true' ? {} : { fill: g.fill }), ...(g.nocolor === 'true' ? {} : { color: g.color }), ...fontLook(g) });
     const opOptions = [
       { value: 'gt', label: 'greater than' }, { value: 'ge', label: 'greater than or equal to' }, { value: 'lt', label: 'less than' },
       { value: 'le', label: 'less than or equal to' }, { value: 'eq', label: 'equal to' }, { value: 'ne', label: 'not equal to' },
@@ -415,7 +416,7 @@ export class SheetFormatting {
         ] }, ...lookFields(a?.look)];
         build = (g) => {
           const [side, more] = g.which.split(' ');
-          return { kind: 'average', ...(side === 'below' ? { below: true } : {}), ...(more === 'equal' ? { equal: true } : more ? { stdDev: Number(more) } : {}), look: lookOf(g) };
+          return { kind: 'average', ...(side === 'below' ? { below: true } : {}), ...(more === 'equal' ? { equal: true } : more ? { stdDev: Number(more), ...(a?.equal && a.stdDev === Number(more) ? { equal: true } : {}) } : {}), look: lookOf(g) };
         };
         break;
       }
