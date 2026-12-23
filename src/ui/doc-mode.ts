@@ -36,7 +36,7 @@ import { isStructureText, pastedTable, rowsLeftOutNote, tableHtml, tableTsv } fr
 import { afterTyping, finishTyped, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
 import { findIssues, type CharLook, type Issue } from '../text/chemtext';
 import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
-import { BULLET_LIBRARY, LIST_SCHEMES, carriedPara, cleanPara, fitParas, indentPatch, marksOf, numberedAsShown, numberedListRange, paraAt, paraCount, paraRange, splitParagraphs } from '../text/paragraphs';
+import { BULLET_LIBRARY, LIST_SCHEMES, NO_LIST, carriedPara, cleanPara, fitParas, indentPatch, marksOf, numberedAsShown, numberedListRange, paraAt, paraCount, paraRange, parasToPaste, splitParagraphs } from '../text/paragraphs';
 import { DocView, ACTUAL, HIDE_SPACE_CURSOR, SHOW_SPACE_CURSOR, type Overlay } from './doc-view';
 import {
   PRINT_VIEW, VIEW_NAMES as VIEW_LABEL, canFold, changeLevel, withHeadings, continuous, firstLineOf, foldHeadings, hiddenParas, lastLineOf, levelsOf, moveParas, newOutline, outlineLevel, shiftFolds, subtreeEnd, toggleFold,
@@ -64,7 +64,7 @@ import { Ruler, docRulerPrefs, rulerGeometryOf, type RulerGeometry } from './rul
 import { StylesPane } from './styles-pane';
 import { TOF_NAMES, tocEntries, tofEntries } from '../document/toc';
 import { cellsText, countText, documentText, rangeText, rangesText } from '../document/word-count';
-import { changeName, changesIn, countChanges, decide, decideEverywhere, goneInView, keepDeleted, noteCopied, ownHeads, parseRev, proofedPlace, shownOnly, proofedRuns, readsAs, reviewAuthor, reviewers, setTrackFormatting, trackFormattingIn, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
+import { changeName, changesIn, countChanges, decide, decideEverywhere, goneInView, keepDeleted, noteCopied, noteCut, ownHeads, parseRev, proofedPlace, shownOnly, proofedRuns, readsAs, reviewAuthor, reviewers, setTrackFormatting, trackFormattingIn, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
 import { highlightUnder } from '../document/ink-highlight';
 import { PageInk, type InkPens } from './page-ink';
 import { drawThings, type InkThing } from '../ai/ink-draw';
@@ -79,7 +79,7 @@ import { askStructureFromName } from './structure-from-name';
 import { chooseReferences } from './references-dialog';
 import { citeRefs } from '../document/live-cites';
 import { citeSuper, formatOf, refsAsHere, shownTextFor } from '../document/references';
-import { replaceInCells, runZotero, type ZoteroCommand, type ZoteroHost, type ZoteroPost } from '../document/zotero-live';
+import { breakBeside, replaceInCells, runZotero, type ZoteroCommand, type ZoteroHost, type ZoteroPost } from '../document/zotero-live';
 import { choose } from './keep-ui';
 import { croppedPixels, dataUrl, fromDataUrl, imageSize, turnedPixels } from '../render/images';
 import { fxSrcAsync, showsFx } from '../render/picture-fx';
@@ -1197,7 +1197,7 @@ export class DocumentMode {
     return true;
   }
 
-  /** Delete the text of every cell dragged across, in one step of Undo (the cells stay, and stay chosen). `cut`: their index entries, citations and bookmarks go with it, as the copy has them (not where Track Changes keeps the text). */
+  /** Delete the text of every cell dragged across, in one step of Undo (the cells stay, and stay chosen). `cut`: their index entries, citations and bookmarks go with it, as the copy has them (once that is accepted, where Track Changes keeps the text). */
   private clearBlock(cut = false): boolean {
     const f = this.file, b = f?.box?.cell ? this.rangeNow() : null;
     const o = b ? f!.t.objects[this.cellRange!.id] : undefined;
@@ -1206,7 +1206,8 @@ export class DocumentMode {
       const ed = f.apart(x);
       ed.selectAll();
       ed.replaceSelection([], undefined, 'delete');
-      return cut && !ed.text ? { ...ed.t, paras: ed.t.paras.map(bareMarks) } : ed.t;
+      // (with Track Changes the text is only marked deleted, and they go when that is accepted)
+      return cut ? { ...ed.t, paras: ed.text ? noteCut(ed.t.paras) : ed.t.paras.map(bareMarks) } : ed.t;
     });
     return true;
   }
@@ -2994,7 +2995,8 @@ export class DocumentMode {
 
   /** Puts text pasted from this window's own copy in the text typed into, with its marks (`moved`: pasteMoves). */
   private pasteMarked(f: DocFile, ed: TextEditing, runs: TextRun[], paras: ParaStyle[], moved: OwnCopy['moved'], kind: string | null): void {
-    if (paras.length < 2) { ed.replace(ed.start, ed.end, runs, undefined, kind); return; }
+    // (one list item brings its list, and leaves its marks where it was)
+    if (paras.length < 2) { ed.replace(ed.start, ed.end, runs, parasToPaste(paras.map(bareMarks)), kind); return; }
     if (moved && ed !== f.ed) {
       // (the cell or box typed into has its text apart from the document's)
       const held = withoutTaken({ ...f.t, runs: ed.t.runs, paras: ed.t.paras, objects: {} }, paras).paras;
@@ -3073,7 +3075,8 @@ export class DocumentMode {
       const before = box.ed.t;
       // (HTML with no text in it, as a shape cut here has: nothing goes in, and the selected text stays)
       const some = r ? r.runs.some((x) => x.text) : !!t;
-      if (r && some) box.ed.replaceSelection(rt.normalizeRuns(r.runs.map((x) => ({ ...x, obj: undefined }))), r.paras.length > 1 ? pastedMarks(r.paras, f.t, box.ed.t, box.ed.start, box.ed.end) : undefined);
+      const paras = r ? parasToPaste(r.paras) : undefined;
+      if (r && some) box.ed.replaceSelection(rt.normalizeRuns(r.runs.map((x) => ({ ...x, obj: undefined }))), paras && pastedMarks(paras, f.t, box.ed.t, box.ed.start, box.ed.end));
       else if (t) box.ed.pastePlain(t);
       else this.host.flash(NOTHING_TO_PASTE);
       // (this window's copy from the document's text: its fields and tables came as their text)
@@ -3156,7 +3159,7 @@ export class DocumentMode {
       const base = ed.typingStyle();
       const runs = rich.runs.map((r) => ({ ...r, size: r.size ?? base.size, font: r.font ?? base.font }));
       const style = styleOf(f.t, ed.currentPara());
-      const paras = rich.paras.length > 1 ? rich.paras.map((p) => ({ ...p, align: p.align ?? (style.align === 'left' ? undefined : style.align), spaceAfter: p.spaceAfter ?? style.spaceAfter })) : undefined;
+      const paras = parasToPaste(rich.paras)?.map((p) => ({ ...p, align: p.align ?? (style.align === 'left' ? undefined : style.align), spaceAfter: p.spaceAfter ?? style.spaceAfter }));
       ed.replaceSelection(rt.normalizeRuns(runs), paras && pastedMarks(paras, f.t, ed.t, ed.start, ed.end));
       const left = leftOutNote(h);
       if (left) this.host.flash(left, 8000);
@@ -7098,14 +7101,17 @@ export class DocumentMode {
     const empty = r.start === r.end;
     if (empty) {
       ed.replace(r.start, r.end, runs, undefined, 'Insert Caption');
+      ed.setParas(p, p, NO_LIST, null);
       ed.update(setParaStyle(f.t, p, p, 'Caption'), 'Insert Caption');
       ed.setCaret(r.start + len);
     } else if (above) {
       ed.replace(r.start, r.start, [...runs, { ...cap, text: '\n' }], undefined, 'Insert Caption');
+      ed.setParas(p, p, NO_LIST, null);
       ed.update(setParaStyle(f.t, p, p, 'Caption'), 'Insert Caption');
       ed.setCaret(r.start + len);
     } else {
       ed.replace(r.end, r.end, [{ ...cap, text: '\n' }, ...runs], undefined, 'Insert Caption');
+      ed.setParas(p + 1, p + 1, NO_LIST, null);
       ed.update(setParaStyle(f.t, p + 1, p + 1, 'Caption'), 'Insert Caption');
       ed.setCaret(r.end + 1 + len);
     }
@@ -7270,7 +7276,7 @@ export class DocumentMode {
         const i = at(id);
         if (i === undefined) return;
         const text = f.ed.text;
-        const look = { ...f.ed.t.runs.find((r) => r.obj === id), obj: undefined, sup: undefined, text: '\n' };
+        const look = breakBeside(f.ed.t.runs, id);
         if (i + 1 < text.length && text[i + 1] !== '\n') did(() => f.ed.replace(i + 1, i + 1, [look], undefined, kind()));
         if (i > 0 && text[i - 1] !== '\n') did(() => f.ed.replace(i, i, [look], undefined, kind()));
       },
@@ -7314,6 +7320,7 @@ export class DocumentMode {
     const runs: TextRun[] = [...(empty ? [] : [{ ...normal, text: '\n' }]), { ...head, text: 'References' }, { ...head, text: '\n' }, objectRun(id, normal)];
     if (!ed.replace(empty ? r.start : r.end, empty ? r.start : r.end, runs, undefined, null)) return;
     const h = empty ? p : p + 1;
+    ed.setParas(h, h + 1, NO_LIST, null);
     ed.update(setParaStyle(setParaStyle(f.t, h, h, f.t.styles.Heading1 ? 'Heading1' : 'Normal'), h + 1, h + 1, 'Normal'), null);
     const at = objectOffsets(f.t.runs).get(id);
     if (at !== undefined) ed.setCaret(at + 1);
@@ -8056,7 +8063,7 @@ export class DocumentMode {
       const el = r.querySelector<HTMLInputElement>(id)!;
       go(el, () => {
         if (!this.file) return;
-        const n = parseLength(el.value, lengthUnit());
+        const n = this.lengthIn(el, (t) => parseLength(t, lengthUnit()));
         const sec = this.pageSection(), pg = sec.page;
         if (n !== null && n >= 0 && Math.abs(n - pg[key]) >= 0.01) this.setSection({ page: { ...pg, [key]: n } }, key === 'header' ? 'Header from Top' : 'Footer from Bottom', sec.index);
       });
@@ -8072,7 +8079,7 @@ export class DocumentMode {
     const para = (id: string, unit: 'in' | 'pt', patch: (n: number) => Partial<ParaStyle>) => {
       const el = r.querySelector<HTMLInputElement>(id)!;
       go(el, () => {
-        const n = fieldLength(el.value, unit === 'in' ? lengthUnit() : unit);
+        const n = this.lengthIn(el, (t) => fieldLength(t, unit === 'in' ? lengthUnit() : unit));
         // (the box goes back to what the paragraph has)
         const back = () => { el.blur(); this.updateRibbon(); };
         if (n === null || !this.file) { back(); return; }
@@ -8102,7 +8109,7 @@ export class DocumentMode {
     const shade = r.querySelector<HTMLInputElement>('#doc-tbl-shade')!;
     shade.addEventListener('change', () => { this.shade(shade.value.toLowerCase() === '#ffffff' ? undefined : shade.value); this.focus(); });
     const width = r.querySelector<HTMLInputElement>('#doc-tbl-width')!;
-    go(width, () => { const n = parseLength(width.value, lengthUnit()); if (n !== null) this.setColumnWidthOf(n); });
+    go(width, () => { const n = this.lengthIn(width, (t) => parseLength(t, lengthUnit())); if (n !== null) this.setColumnWidthOf(n); });
     const lineSel = r.querySelector<HTMLSelectElement>('#doc-line')!;
     lineSel.addEventListener('change', () => {
       if (lineSel.value === 'more') { this.panel.open('para', lineSel, 'p-rule'); this.updateRibbon(); return; }
@@ -8111,6 +8118,20 @@ export class DocumentMode {
       if (this.file && v > 0 && !this.onBlock(set)) set(this.ed);
       this.focus();
     });
+  }
+
+  /** What each of the ribbon's length boxes was last given to show: the text, and the length in points it was rounded from. */
+  private shownLengths = new WeakMap<HTMLInputElement, { text: string; pt: number }>();
+
+  private showLengthIn(el: HTMLInputElement, pt: number, text: string): void {
+    el.value = text;
+    this.shownLengths.set(el, { text, pt });
+  }
+
+  /** The length in a ribbon box, in points: the one shown when its text is as it was (Enter with nothing typed), not that text read back, which is rounded. */
+  private lengthIn(el: HTMLInputElement, read: (text: string) => number | null): number | null {
+    const was = this.shownLengths.get(el);
+    return was?.text === el.value ? was.pt : read(el.value);
   }
 
   /** The Table tab's Borders group: the pen the borders are drawn with. */
@@ -8181,7 +8202,7 @@ export class DocumentMode {
     // Layout > Paragraph: indents and spacing
     for (const [id, v] of [['#doc-ind-left', para.indent ?? 0, 'in'], ['#doc-ind-right', para.indentRight ?? 0, 'in'], ['#doc-sp-before', para.spaceBefore ?? 0, 'pt'], ['#doc-sp-after', para.spaceAfter ?? 0, 'pt']] as const) {
       const el = this.ribbon.querySelector<HTMLInputElement>(id);
-      if (el && el !== active) el.value = showLength(v, id.includes('ind') ? lengthUnit() : 'pt');
+      if (el && el !== active) this.showLengthIn(el, v, showLength(v, id.includes('ind') ? lengthUnit() : 'pt'));
     }
     const pick = (id: string, v: string) => {
       const el = this.ribbon.querySelector<HTMLSelectElement>(id);
@@ -8255,7 +8276,7 @@ export class DocumentMode {
         for (const b of this.ribbon.querySelectorAll<HTMLButtonElement>('[data-doc="hf-link"]')) b.disabled = own === 0;
         for (const [id, v] of [['#doc-hf-top', pg.header], ['#doc-hf-bottom', pg.footer]] as const) {
           const el = this.ribbon.querySelector<HTMLInputElement>(id);
-          if (el && el !== active) el.value = lengthUnit() === 'in' ? `${showLength(v, 'in')}"` : `${showLength(v, 'cm')} cm`;
+          if (el && el !== active) this.showLengthIn(el, v, lengthUnit() === 'in' ? `${showLength(v, 'in')}"` : `${showLength(v, 'cm')} cm`);
         }
       }
     }
@@ -8283,7 +8304,10 @@ export class DocumentMode {
       const head = this.ribbon.querySelector<HTMLInputElement>('#doc-tbl-head');
       if (head && head !== active) head.value = String(tg.t.head);
       const w = this.ribbon.querySelector<HTMLInputElement>('#doc-tbl-width');
-      if (w && w !== active) w.value = showLength(f.box?.cell ? tg.t.cols[tg.c] : tg.t.cols[0], lengthUnit());
+      if (w && w !== active) {
+        const cw = f.box?.cell ? tg.t.cols[tg.c] : tg.t.cols[0];
+        this.showLengthIn(w, cw, showLength(cw, lengthUnit()));
+      }
       const shade = this.ribbon.querySelector<HTMLInputElement>('#doc-tbl-shade');
       if (shade && shade !== active) shade.value = tg.t.rows[tg.r]?.[tg.c]?.fill ?? '#ffffff';
       const al = tg.t.rows[tg.r]?.[tg.c]?.align ?? tg.t.align?.[tg.c] ?? 'left';

@@ -15,7 +15,7 @@ const DYNAMIC_FUNCTIONS = new Set(['FILTER', 'SORT', 'SORTBY', 'UNIQUE', 'SEQUEN
   'BYROW', 'BYCOL', 'MAKEARRAY', 'VSTACK', 'HSTACK', 'TAKE', 'DROP', 'CHOOSEROWS', 'CHOOSECOLS', 'TOCOL', 'TOROW', 'TEXTSPLIT', 'EXPAND',
   'WRAPROWS', 'WRAPCOLS']);
 
-const PAIRED = ['SUMPRODUCT', 'SLOPE', 'INTERCEPT', 'RSQ', 'CORREL', 'STEYX', 'COVAR', 'COVARIANCE.P', 'COVARIANCE.S', 'SUMXMY2', 'SUMX2MY2', 'SUMX2PY2', 'F.TEST', 'FTEST', 'MODE', 'LINEST', 'LOGEST'];
+const PAIRED = ['SUMPRODUCT', 'SLOPE', 'INTERCEPT', 'RSQ', 'CORREL', 'STEYX', 'COVAR', 'COVARIANCE.P', 'COVARIANCE.S', 'SUMXMY2', 'SUMX2MY2', 'SUMX2PY2', 'F.TEST', 'FTEST', 'CHISQ.TEST', 'CHITEST', 'MODE', 'LINEST', 'LOGEST'];
 /**
  * Does Excel work out argument k (from 0) of a function as an array, however the formula was
  * entered? So =SUMPRODUCT((A2:A9="x")*B2:B9), =SUMPRODUCT(1/COUNTIF(A2:A9,A2:A9)) and
@@ -202,7 +202,7 @@ export function fileFormula(text: string, dynamic: boolean, /** Excel's own func
   return written(all, 0, all.length, dynamic, bound);
 }
 
-/** End index (inclusive) of the unary operand of @ starting at token j, and whether it is one bare (...) group. */
+/** End index (inclusive) of the operand of @ starting at token j, and whether it is one bare (...) group. A % after it is of @'s one value (@A1:A3% is SINGLE(A1:A3)%), unless a sign comes first (@-A1%). */
 function operandEnd(all: Token[], j: number, hi: number): { end: number; grouped: boolean } {
   const skipWs = (k: number) => { while (k < hi && all[k].t === 'ws') k++; return k; };
   const isOp = (tok: Token | undefined, ops: string): boolean => tok?.t === 'op' && ops.includes(tok.v);
@@ -215,7 +215,9 @@ function operandEnd(all: Token[], j: number, hi: number): { end: number; grouped
     return k;
   };
   let cur = skipWs(j);
+  let signed = false;
   while (cur < hi && isOp(all[cur], '-+@')) {
+    if (!isOp(all[cur], '@')) signed = true;
     cur = skipWs(cur + 1);
   }
   if (cur >= hi) return { end: j, grouped: false };
@@ -233,7 +235,7 @@ function operandEnd(all: Token[], j: number, hi: number): { end: number; grouped
   for (;;) {
     const next = skipWs(end + 1);
     if (next < hi && all[next].t === '(' && (nx.t === 'fn' || nx.t === '(')) { end = match(next, '(', ')'); grouped = false; continue; }
-    if (next < hi && isOp(all[next], '%')) { end = next; grouped = false; continue; }
+    if (signed && next < hi && isOp(all[next], '%')) { end = next; grouped = false; continue; }
     break;
   }
   return { end, grouped };
@@ -247,7 +249,7 @@ function written(all: Token[], lo: number, hi: number, dynamic: boolean, bound: 
     if (tok.t === 'op' && tok.v === '@') {
       if (!dynamic) continue;
       // @ applies to the full unary operand that follows (a reference, name, array constant,
-      // bracketed expression, unary +/-/@, or function call with any postfix call or %)
+      // bracketed expression, unary +/-/@, or function call with any postfix call), not to a % after it
       let j = i + 1;
       while (j < hi && all[j]?.t === 'ws') j++;
       const nx = j < hi ? all[j] : undefined;

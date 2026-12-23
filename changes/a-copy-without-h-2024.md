@@ -1,0 +1,1 @@
+Fixed: Canvas: copying, cutting or exporting a structure without its drawn hydrogens keeps its stereocenters. A hydrogen that a stereocenter is read by, as after a turn in 3-D or beside a wedge on another bond, is now copied with it, and Hide Hydrogens keeps it; before, the copy could lose the configuration or show the mirror image without a word.

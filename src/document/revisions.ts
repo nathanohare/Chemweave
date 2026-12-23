@@ -9,7 +9,7 @@
 
 import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
-import { editParas, fitParas, paraAfterDeleted, withMarksOf, withoutMarks, marksOf, paraAt, paraCount, type HeldMarks } from '../text/paragraphs';
+import { copiedEntries, cleanPara, editParas, fitParas, paraAfterDeleted, withMarksOf, withoutMarks, marksOf, paraAt, paraCount, type HeldMarks } from '../text/paragraphs';
 import { pushAll } from '../io/min-max';
 
 export type RevKind = 'ins' | 'del';
@@ -326,13 +326,14 @@ export function decide<T extends Revisable>(t: T, accept: boolean, start = 0, en
   const lo = Math.max(0, start), hi = Math.min(text.length, end);
   const out: TextRun[] = [];
   const gone: Cut[] = [];
-  let at = 0;
+  let at = 0, cuts = 0;
   for (const r of runs) {
     const len = r.text.length;
     const a = Math.max(lo, at), b = Math.min(hi, at + len);
     const rev = b > a ? parseRev(r.rev) : null;
     if (!rev) { out.push(r); at += len; continue; }
     if (a > at) out.push({ ...r, text: r.text.slice(0, a - at) });
+    cuts++;
     if ((rev.kind === 'del') === accept) gone.push([a, b, !accept]);
     else { const { rev: _r, ...rest } = r; out.push({ ...rest, text: r.text.slice(a - at, b - at) }); }
     if (at + len > b) out.push({ ...r, text: r.text.slice(b - at) });
@@ -340,16 +341,31 @@ export function decide<T extends Revisable>(t: T, accept: boolean, start = 0, en
   }
   const decided = !out.some((r) => r.rev);
   const heads = paraHeads(runs);
+  // (once all of a cell's cut text is gone, its marks go with it, whatever was typed there since; with any of it back, it is as if it was never cut)
+  const back = !accept && gone.length < cuts;
+  if (back || (accept && !out.some((r) => parseRev(r.rev)?.kind === 'del'))) paras = paras.map((p) => markLists(p, (l) => (!cutLists.has(l) ? l : accept ? undefined : [...l])));
   if (accept) paras = copiesKept(paras, text, (i, at) => decided || (heads[i] === 'ins' && at >= lo && at < hi));
   return { ...t, runs: rt.normalizeRuns(out), paras: joinCutParas(paras, text, gone, heads, decided ? { heads, own: ownHeads(runs), put: insertedIn(runs), accept } : undefined) };
 }
 
-/** The index entries and marked citations of text copied and pasted with Track Changes on: they go when it is rejected. */
-const copiedEntries = new WeakSet<object>();
 export function noteCopied(paras: ParaStyle[]): ParaStyle[] {
   for (const x of marksOf(paras).entries) copiedEntries.add(x);
   return paras;
 }
+
+/** A paragraph's style with `f` of its lists of marks (bookmarks, index entries, marked citations) in their place. */
+function markLists(p: ParaStyle, f: <X>(list: X[]) => X[] | undefined): ParaStyle {
+  if (!p.marks && !p.xe && !p.ta) return p;
+  return cleanPara({ ...p, marks: p.marks && f(p.marks), xe: p.xe && f(p.xe), ta: p.ta && f(p.ta) });
+}
+/** The lists of marks of table cells whose text was cut with Track Changes on: they go once that is accepted, though the cell stays. */
+const cutLists = new WeakSet<object>();
+export function noteCut(paras: ParaStyle[]): ParaStyle[] {
+  return paras.map((p) => markLists(p, (l) => { const own = [...l]; cutLists.add(own); return own; }));
+}
+
+/** Whether a paragraph is of a cell cut so: its bookmarks are the pasted copy's now. */
+export const isCutCell = (p: ParaStyle): boolean => !!p?.marks && cutLists.has(p.marks);
 
 /** The paragraphs with the entries of copied text the document's own once that text is accepted (Undo has them as they were). `kept`: whether a paragraph, by its number and where it starts, is accepted. */
 function copiesKept(paras: ParaStyle[], text: string, kept: (i: number, at: number) => boolean): ParaStyle[] {
