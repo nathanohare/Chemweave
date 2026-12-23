@@ -1774,7 +1774,7 @@ export class DocLayouter {
             h = tall;
           }
           // (none ended above it: moved up to it, over its figure, but never off the page)
-          if (!done && fit) { top = fit.top; texts.splice(0, texts.length, ...fit.texts); } else if (!done) top = topOf(h);
+          if (!done && fit) { top = fit.top; fit.texts.forEach((t, i) => { texts[i] = t; }); } else if (!done) top = topOf(h);
         }
         let y = pg.top + top;
         const placed: PlacedHf = { page: pg.index, kind, key, whole: { lines: [], boxWidth: W, box: { x1: x0, y1: y, x2: x0 + W, y2: y }, length: rt.plainText(body.runs).length, measure: this.deps.measure }, texts: [], tables: [], objects: [] };
