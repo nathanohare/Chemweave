@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { structures } from '../src/cli/ops';
 import { compoundLabels } from '../src/chem/scheme-layout';
+import { countElectrons } from '../src/chem/electrons';
 import { labelClashes, partsKey, pastedLabelClashes, saltParts, structureKeys } from '../src/chem/compound-numbers';
 import { expandLigand } from '../src/chem/expand';
 import { bondHapto, haptoEnd, splitHapto } from '../src/chem/hapto';
@@ -126,6 +127,16 @@ describe('N2 between a metal and a double-bonded carbon', () => {
       expect(labelTip('N2', labelTipBonds(d, a), undefined, labelTipJoins(d, a))!.formula, display).toBe('N2');
     }
   }, 60000);
+  it('counts as two electrons to the metal, on a single bond as on a dative one', () => {
+    // (a lone pair is an L ligand of two electrons, and a metal(0) counts its group's electrons: the covalent bond
+    // classification, J. Organomet. Chem. 1995, 500, 127. Ni 10, Fe 8 and W 6, and 2)
+    for (const [z, count] of [[28, 12], [26, 10], [74, 8]] as const) for (const display of ['solid', 'dative', 'wedge'] as const) {
+      const { d } = between(z, 'N2', 2, 0, display);
+      const m = [...d.atoms.values()].find((a) => a.z === z)!;
+      const [c] = countElectrons(d, m.id);
+      expect([c.electrons, c.ligands.map((l) => l.type)], `${z} ${display}`).toEqual([count, ['L']]);
+    }
+  });
   it('takes no hydrogen on aluminum, gallium or indium either', async () => {
     // (diazomethane, CH2N2, PubChem CID 9550, and the metal with its three methyls, C3H9M: their sum)
     for (const [z, sum] of [[13, 'C4H11AlN2'], [31, 'C4H11GaN2'], [49, 'C4H11InN2']] as const) for (const display of ['solid', 'dative', 'wedge'] as const) {
@@ -251,6 +262,7 @@ describe('the structures under one label', () => {
     for (const [ligand, complex] of [['C=C', 'C=C.[Fe]'], ['C=C', 'C=C.[Cl-].[Cl-].[Pt+2]'], ['c1ccccc1', '[Cr].c1ccccc1'], ['C1CCOC1', '[Mg+2].[Cl-].[Cl-].C1CCOC1'], ['c1cc[cH-]c1', '[Fe+2].c1cc[cH-]c1.c1cc[cH-]c1']])
       expect(says(alone(ligand), alone(complex)), complex).toContain('2 different');
     expect(says(alone('[K+]'), alone('[C-]#N.[K+]'))).toBeUndefined();
+    for (const salt of ['[Na+].c1cc[cH-]c1', '[CH2-]CCC.[Li+]']) expect(partsKey(new Map(salt.split('.').map((s, i) => [i, s])), salt.split('.').map((_, i) => [i])), salt).toBe(alone(salt));
     expect(says(alone('[Mg+2]'), alone('[Cl-].[Cl-].[Mg+2]'))).toBeUndefined();
   });
 });

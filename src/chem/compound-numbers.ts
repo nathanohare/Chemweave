@@ -353,12 +353,13 @@ const smilesCharge = (s: string): number => {
 /**
  * A key's ions, when it is of a salt: every piece of it has a charge of its own. Any other key is one: the SMILES
  * of a metal complex has its ligands as pieces too (ethylene, benzene, PPh3; cyclopentadienide, an ion by its charged
- * carbon), and the free ligand is another compound than its complex. (Cyanide is an ion like any other.)
+ * carbon), and the free ligand is another compound than its complex. (A carbanion is an ion like any other with an
+ * alkali metal, NaCp or n-BuLi, and so is cyanide.)
  */
 const ionsOf = (key: string): string[] => {
   if (key.includes(' ')) return [key];
-  const parts = key.split('.');
-  const ion = (s: string) => smilesCharge(s) !== 0 && !/\[(?:\d+)?[cC]H?\d*-\d*\]/.test(s.replace(/^\[C-\]#N$|^N#\[C-\]$/, ''));
+  const parts = key.split('.'), alkali = parts.every((s) => smilesCharge(s) <= 0 || /^\[(?:Li|Na|K|Rb|Cs)\+\]$/.test(s));
+  const ion = (s: string) => smilesCharge(s) !== 0 && (alkali || !/\[(?:\d+)?[cC]H?\d*-\d*\]/.test(s.replace(/^\[C-\]#N$|^N#\[C-\]$/, '')));
   return parts.length > 1 && parts.every(ion) ? parts : [key];
 };
 
