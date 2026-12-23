@@ -7,6 +7,7 @@
 import { copyFloats, cloneJson, dumpPyJson, isFloat, markFloat } from './pyjson';
 import { IDS_KEY, idsIn, type FiledIds } from './ids';
 import { cellTexts, freshId } from './table-ids';
+import { pushAll } from '../io/min-max';
 import { columnsOf, rowsOf as rowsThere } from './merge/tables';
 import { FORMAT_KEY, colCount, deleteColumn, deleteRows, insertColumn, insertRows, isJsonObject, rowsOf, spans, split, squareUp, tableIds, type Span } from './tables';
 import { CAPTION_KEY } from './object-captions';
@@ -160,7 +161,7 @@ export function mergeTables(base: Json, mine: Json, theirs: Json): Merged {
   if (!tableIds(t)) { delete t[IDS_KEY]; tableIds(t); }
   let twice: string[] = [], both = { rows: new Map<number, number>(), cols: new Map<number, number>() };
   const own = linesOf(base, mine), its = linesOf(base, theirs);
-  if (!its.ids) { const sure = onlySure(its, own, base, mine, theirs); its.rows = sure.rows; its.cols = sure.cols; ({ twice, both } = sure); replaced.push(...sure.reworded); }
+  if (!its.ids) { const sure = onlySure(its, own, base, mine, theirs); its.rows = sure.rows; its.cols = sure.cols; ({ twice, both } = sure); pushAll(replaced, sure.reworded); }
   const placed = (l: (number | null)[]): Map<number, number> => new Map(l.flatMap((i, j) => (i === null ? [] : [[i, j] as const])));
   const rowThere = placed(its.rows), colThere = placed(its.cols), rowMine = placed(own.rows), colMine = placed(own.cols);
   let rows: Line[] = own.rows.map((was, i) => ({ was, mine: i, there: was === null ? null : rowThere.get(was) ?? null }));
