@@ -7,6 +7,18 @@ export function notSavedYet(why: string): string {
 }
 
 /**
+ * After a message that something was added to the library: once its save is over, says with `say`
+ * (when that message has gone from `box`) that it isn't saved, when it couldn't be. Nothing when
+ * the message had that already (notSavedYet).
+ */
+export async function sayIfNotSaved(lib: { readonly unsavedWhy: string; flush(): Promise<void> }, box: HTMLElement, say: (text: string) => void): Promise<void> {
+  if (lib.unsavedWhy) return;
+  await lib.flush();
+  const why = lib.unsavedWhy;
+  if (why) sayWhenClear(box, why, () => { if (lib.unsavedWhy) say(`What you added to your library is not saved yet. ${why.replace(/\.?$/, '.')}`); });
+}
+
+/**
  * Say `text` with `say` once the message in `box` (shown while it has the class "show") has gone: at
  * once when none shows. Not at all when a message shown meanwhile said it already.
  */

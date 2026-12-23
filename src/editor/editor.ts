@@ -3019,7 +3019,8 @@ export class Editor {
       case 'fragment': {
         // clicking a bond breaks just that one
         const line = h?.kind === 'bond' ? lineAcross(doc, h.id) : null;
-        if (line) this.onFragment(line.p, line.q, [h!.id]);
+        // (not a hydrogen, ionic, dative or partial bond, as for a line dragged across it)
+        if (line && crossedBonds(doc, line.p, line.q).includes(h!.id)) this.onFragment(line.p, line.q, [h!.id]);
         return;
       }
       case 'text': {

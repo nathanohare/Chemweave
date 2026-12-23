@@ -20,7 +20,6 @@ export const KNOWN: Record<string, number> = {
   'src/chem/bench.ts': 4,
   'src/chem/cif.ts': 1,
   'src/chem/crystal.ts': 1,
-  'src/chem/nmr/check.ts': 1,
   'src/chem/pubchem.ts': 1,
   'src/chem/qm-output.ts': 1,
   'src/chem/stereo.ts': 2,
