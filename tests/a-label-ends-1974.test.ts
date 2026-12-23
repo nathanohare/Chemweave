@@ -96,10 +96,17 @@ describe('a label with one or both ends on a metal', () => {
   });
   it('is bonded to each of two metals by its own end, with no hydrogen added', () => {
     // (ethane-1,2-dithiolate and the like bridging by both S: Crabtree, 6th ed., section 2.1, thiolate an X ligand)
-    for (const [label, smi] of [['SCH2CH2S', '[Pt]SCCS[Pd]'], ['NHCH2', '[Pt]NC[Pd]'], ['NHCO', '[Pt]NC(=O)[Pd]'], ['OCH2CH2O', '[Pt]OCCO[Pd]']]) {
+    for (const [label, smi] of [['SCH2CH2S', '[Pt]SCCS[Pd]'], ['NHCH2', '[Pt]NC[Pd]'], ['NHCO', '[Pt]NC(=O)[Pd]'], ['OCH2CH2O', '[Pt]OCCO[Pd]'], ['C2H4', '[Pt]CC[Pd]'], ['C3H6', '[Pt]CCC[Pd]']]) {
       const doc = new Doc();
       doc.edit('d', () => { const a = doc.addAtom(0, 0, 78), l = doc.addAtom(20, 0, 6, { label }), b = doc.addAtom(40, 0, 46); doc.addBond(a.id, l.id); doc.addBond(l.id, b.id); });
       expect([label, read(doc)]).toEqual([label, canon(canon(smi))]);
+      const again = new Doc(), text = molfileToSave(doc, [...doc.atoms.keys()], '', {}).molblock;
+      again.bulk(() => addMolfile(again, text, 0, 0));
+      expect([label, 'mol', read(again)]).toEqual([label, 'mol', canon(canon(smi))]);
+      // (its bonds now meet characters of the label)
+      expect([label, 'cdxml', read(readCdxml(writeCdxml(again)).doc)]).toEqual([label, 'cdxml', canon(canon(smi))]);
+      expect([label, [...again.atoms.values()].flatMap((a) => atomWarnings(again, a))]).toEqual([label, []]);
+      expect([label, [...again.atoms.values()].filter((a) => a.z > 40).map((a) => countElectrons(again, a.id).filter((c) => c.metal === a.id).map((c) => [c.l, c.x]))]).toEqual([label, [[[0, 1]], [[0, 1]]]]);
     }
   });
 });
@@ -136,14 +143,15 @@ describe('which end is which', () => {
 
 describe('what a label between two bonds is not read as', () => {
   it('has no bond on a phenyl ring, and no atom past its valence', () => {
-    for (const label of ['Ph2PCH2PPh2', 'Ph2PCH2CH2PPh2', 'PhCH2PPh2', 'MeOCH2CH2PPh2', 'PO3']) expect([label, linkRead(label)]).toEqual([label, null]);
+    for (const label of ['Ph2PCH2PPh2', 'Ph2PCH2CH2PPh2', 'PhCH2PPh2', 'MeOCH2CH2PPh2', 'PO3', 'O2SCH2', '(O)2S', '(O)CCH2']) expect([label, linkRead(label)]).toEqual([label, null]);
     const { doc, id } = between('PO3');
     expect(atomWarnings(doc, doc.atoms.get(id)!).length).toBeGreaterThan(0);
   });
   it('keeps a double bond of no said geometry through a MOL file, at a corner of a chain', () => {
     // (no source needed: CHCH between two bonds is ethene-1,2-diyl, neither cis nor trans as drawn)
-    for (const label of ['CH=CH', 'CHCH', 'CHN']) for (const v3000 of [false, true]) {
+    for (const label of ['CH=CH', 'CHCH', 'CHN', 'P=P', 'P=N', 'P2']) for (const v3000 of [false, true]) {
       const { doc } = between(label, { at: [[0, 11.5], [40, 11.5]] }), again = new Doc();
+      expect([label, read(doc)]).toEqual([label, expect.not.stringMatching(/[\\/]/)]);
       const text = molfileToSave(doc, [...doc.atoms.keys()], '', { v3000 }).molblock;
       again.bulk(() => addMolfile(again, text, 0, 0));
       expect([label, [...again.atoms.values()].find((a) => a.label)?.label, again.atoms.size]).toEqual([label, label, 3]);

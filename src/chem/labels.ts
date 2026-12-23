@@ -266,6 +266,8 @@ function readLink(label: string, a: number, b: number): LinkRead | null {
   const chain = /^C(\d{1,3})H(\d{1,3})$/.exec(text);
   const read = chain && a === 1 && b === 1 && +chain[1] > 1 && +chain[2] === 2 * +chain[1] ? `(CH2)${chain[1]}` : text.replace(/CHOH(?=.)/g, 'CH(OH)');
   if (NICKNAMES[read] || isGenericLabel(read)) return null;
+  // (O2SCH2 and (O)CCH2: the oxygens may be the next atom's =O, so the left end can't be told)
+  if (/^(\(O\)|O2S.)/.test(read)) return null;
   // (read from the atom one of the ends is: with the left end's bond on it, or the right end's)
   for (const [ext, rest] of a === b ? [[a, b]] : [[a, b], [b, a]]) {
     const { g, written, pos } = buildLabel(read, ext);

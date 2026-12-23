@@ -3,7 +3,6 @@
 import { isMetalAtom, joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { lowestValence } from './elements';
 import { diatomicOrder, labelBonds, labelDir, labelJoinAt, labelLook, labelSpec, layoutLabel, linkRead, NICKNAMES, type MiniGraph } from './labels';
-import { metalEnds } from './later-joins';
 
 /** How an N2 or O2 label between two atoms is joined: its two atoms, and the bond that meets the second of them. */
 export interface DiatomicBridge { graph: MiniGraph; second: number }
@@ -64,8 +63,6 @@ function linkBridge(doc: Doc, a: Atom): LabelBridge | null {
   const bonds = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!);
   if (bonds.length !== 2 || bonds.some((b) => outsideValence(b) || ![1, 2, 3].includes(b.order))) return null;
   const own = bonds[0].order + bonds[1].order;
-  // (the ligand ethylene and the like, between two metals: as before)
-  if (/^\s*C\d+H\d+\s*$/.test(a.label) && bonds.every((b) => otherIsMetal(doc, b, a.id))) return null;
   // (one drawn to the last atom written and the other to the first is at the group's two ends)
   const chars = bonds.map((b) => charAt(b, a)), atomAt = (k: number) => /[A-GI-Z]/.test(a.label![k]);
   let first = 0, last = a.label.length - 1;
@@ -83,7 +80,7 @@ function linkBridge(doc: Doc, a: Atom): LabelBridge | null {
   // (one double and one single bond: the other way round where only that is a group, =CH–CH2– for CHCH2)
   const read = linkRead(a.label, l.order, r.order), other = read || l.order === r.order ? null : linkRead(a.label, r.order, l.order);
   const link = read ?? other;
-  if (!link || metalEnds(doc, a.id).size) return null;
+  if (!link) return null;
   const [left, right] = read ? [l, r] : [r, l];
   return link.left ? { graph: link.graph, second: left.id, at: link.left } : { graph: link.graph, second: right.id, at: link.right };
 }

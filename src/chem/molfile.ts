@@ -763,7 +763,7 @@ const metalZ = (a: { z: number; label?: string | null }): number => {
 const MAX_TWIN = 200;
 /**
  * Which double bonds of a label's or text box's atoms are written "cis or trans" (3): a chain
- * C=C, C=N or N=N with something besides hydrogen on each end, not in a ring, not cumulated, and
+ * C=C, C=N, N=N or P=P with something besides hydrogen on each end, not in a ring, not cumulated, and
  * without two of the same end group on one end (CH=CMe2). `outer` counts each atom's bonds to the
  * rest of the structure (none for a text box); the label's own bonds are added here.
  */
@@ -771,8 +771,8 @@ export function eitherDoubles(g: MiniGraph, outer: readonly number[], smallRing 
   const deg = [...outer];
   const doubles = g.atoms.map(() => 0);
   for (const gb of g.bonds) { deg[gb.a]++; deg[gb.b]++; if (gb.order === 2) { doubles[gb.a]++; doubles[gb.b]++; } }
-  // (a C=C, C=N or N=N with something besides hydrogen on each end; not cumulated, N=C=O or N3)
-  const ends = (k: number) => deg[k] >= 2 && (g.atoms[k].hCount ?? 0) <= 1 && doubles[k] === 1 && (g.atoms[k].z === 6 || g.atoms[k].z === 7);
+  // (a C=C, C=N or N=N, or a diphosphene's P=P and the like, not an ylide's P=C, with something besides hydrogen on each end; not cumulated, N=C=O or N3)
+  const ends = (k: number) => deg[k] >= 2 && (g.atoms[k].hCount ?? 0) <= 1 && doubles[k] === 1 && ([5, 6, 7, 14].includes(g.atoms[k].z) || ([15, 33].includes(g.atoms[k].z) && deg[k] === 2));
   // (a ring only where the group has one: a tree, or each piece of a salt that is one, has one atom more than bonds)
   const adjG = g.atoms.map(() => [] as number[]);
   g.bonds.forEach((gb, i) => { adjG[gb.a].push(i); adjG[gb.b].push(i); });
@@ -1049,6 +1049,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     if (!a.label || a.group || isMetalAtom(a)) continue;
     const own = metalEnds(doc, id), mb = metalBonds(id).filter((b) => !spokes.has(b.id));
     if (!mb.length && ![...own.keys()].some((bid) => !spokes.has(bid))) continue;
+    // (a group with a bond at each end, NHCO: each line is its end's own bond, whatever character it is drawn to)
+    if (labelBridge(doc, a)) continue;
     if (own.size) {
       for (const [bid, e] of own) { ends.set(bid, e); joinedLater.add(bid); if (e.gives && !outsideValence(doc.bonds.get(bid)!)) { dative.add(bid); if (files) fileDonor.add(bid); } } // (one drawn as a dative bond is written as any other is: only its end changes)
       continue;
