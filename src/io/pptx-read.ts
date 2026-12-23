@@ -78,7 +78,7 @@ import { readPrintPr } from '../deck/print-settings';
 import { NARRATION_NAME } from '../deck/narration';
 import { readTransition, readTiming, readMediaTiming, type Transition, type Anim, type AnimTarget } from '../deck/animation';
 import { mediaMime } from '../deck/media';
-import { chartLostWarning, readChart, rethemed, withFileBook } from './office-chart';
+import { chartLostWarning, ownChart, readChart, withFileBook } from './office-chart';
 import { freshBox, sameBoxData, sizedBox, type ChartBox } from '../sheet/chart-box';
 import { cleanLook, type RunLook } from '../sheet/rich-text';
 import { NOTE_BULLET, notesCharLooks, notesLookOf, notesLookKey, type NotesLook } from '../deck/notes-look';
@@ -2801,20 +2801,20 @@ class Reader {
     const ovr = { ...((layout && this.overrideOf(layout)) ?? {}), ...(this.overrideOf(s) ?? {}) };
     const got = readChart(this.r, path, w, h, this.theme.colors, Object.keys(ovr).length ? ovr : undefined);
     if (!got) { this.warnings.add('Some charts could not be read and were left out.'); return; }
-    let kept: (ChartBox & { pr?: unknown }) | null = null;
-    try {
-      const tag = this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'))[TAG.chart];
-      kept = tag ? JSON.parse(tag) as ChartBox : null;
-    } catch { kept = null; }
-    const pr = kept?.pr;
-    if (kept) delete kept.pr;
     // (a chart with points past the most read was edited in PowerPoint, whose own save here never writes them: the points past the cut
     // were not compared, so it must not read as unchanged and hide the note about the cut)
-    const ours = kept?.chart && Array.isArray(kept.cells) && !got.cut && sameBoxData(kept, got.box, true) && (typeof pr !== 'string' || chartPrintMatches(pr, got));
-    // (ours: with the workbook embedded beside it when that was the chart's original, coordinators #736)
-    const chosen = sizedBox(ours ? withFileBook(freshBox(kept!), kept!, got) : got.box, w, h);
-    // (a kept copy in the theme the file has now: PowerPoint may have changed it, review)
-    if (ours) rethemed(chosen.chart, this.theme.colors, got.clrMap);
+    const tag = got.cut ? undefined : this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'))[TAG.chart];
+    const mine = tag ? ownChart(this.r, path, tag, () => {
+      let kept: (ChartBox & { pr?: unknown }) | null;
+      try { kept = JSON.parse(tag) as ChartBox; } catch { return null; }
+      return kept?.chart && Array.isArray(kept.cells) ? kept : null;
+    }, this.theme.colors, got.clrMap, w, h, (kept: ChartBox & { pr?: unknown }) => {
+      const { pr, ...box } = kept;
+      if (!sameBoxData(box, got.box, true) || (typeof pr === 'string' && !chartPrintMatches(pr, got))) return null;
+      // (ours: with the workbook embedded beside it when that was the chart's original, coordinators #736)
+      return withFileBook(freshBox(box), box, got);
+    }) : null;
+    const ours = !!mine, chosen = mine ?? sizedBox(got.box, w, h);
     // (PowerPoint's own chart, at whatever size it is shown: what of it can't be kept is said)
     if (!ours && got.partial) this.warnings.add('Some charts mix chart types (a line over columns, a second axis): they show as one type.');
     if (!ours && got.cut) this.warnings.add('Some charts have more data than can be kept here, so some of their numbers were left out.');
@@ -5938,7 +5938,9 @@ function savedIdsBack(doc: Doc, saved: Record<RefKind, Map<number, number>>): Ma
 /** A slide's contents with its things' ids for good (savedIdsBack), in the names of its kept ChemDraw objects (Doc.kept) too. */
 function contentsWithIds(doc: Doc, back: Map<number, number>): Contents {
   const { kept, ...contents } = doc.contents();
-  const now = followIds(contents, back);
+  // (a chart names nothing on the slide, and one shown in several places stays one)
+  const now = followIds({ ...contents, shapes: contents.shapes.map((s) => (s.chart ? { ...s, chart: undefined } : s)) }, back);
+  contents.shapes.forEach(({ chart }, i) => { if (chart) now.shapes[i].chart = chart; });
   // (a kept object's names are the ids of its own file's XML, never the slide's: only what they point at changes)
   return kept ? { ...now, kept: remapKept(kept, { a: back, b: back, c: back, r: back, s: back }) } : now;
 }
