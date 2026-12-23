@@ -11,6 +11,7 @@ import { writePptx, type DeckData, type PptxOptions } from '../src/io/pptx-write
 import { readPptx, type PptxRead } from '../src/io/pptx-read';
 import { Package, NS, REL } from '../src/io/ooxml';
 import { Deck } from '../src/deck/deck';
+import { NotesPageView } from '../src/ui/notes-page-view';
 import { OutlineView } from '../src/ui/outline-view';
 import { contentsAlt } from '../src/accessibility';
 import { chemdrawObject, CHEMDRAW_PROG } from '../src/io/ole-object';
@@ -188,6 +189,63 @@ describe('PowerPoint ▸ connectors and what they are joined to', () => {
   });
 });
 
+describe('PowerPoint ▸ ends moved, copied and flipped there', () => {
+  /** Two squares and the connector from the first's right side to the second's left, as elements of the slide's tree. */
+  const parts = (xml: string) => { const [a, b] = [...xml.matchAll(/<p:sp>.*?<\/p:sp>/g)].map((m) => m[0]); return { a, b, c: /<p:cxnSp>.*?<\/p:cxnSp>/.exec(xml)![0] }; };
+  const joined = (grp?: number) => savedDeck([(d) => { const more = grp ? { grp } : {}; const a = d.addShape(square(100, more)), b = d.addShape(square(300, more)); const r = join2(d, a.id, b.id); if (grp) d.updateArrow(r.id, { grp }); }]);
+  const flip = (x: string) => x.replace(/(<p:grpSpPr>)<a:xfrm>(?=<a:off x="[1-9])/, '$1<a:xfrm flipH="1">');
+  const moveLine = (x: string) => { const { c } = parts(x); return x.replace(c, c.replace(/<a:off x="\d+" y="\d+"/, `<a:off x="${220 * E}" y="${300 * E}"`)); };
+  const read = (bytes: Uint8Array) => { const d = docsOf(readPptx(bytes))[0]; return { d, r: [...d.arrows.values()][0] }; };
+
+  it('an end taken off its shape there stays where it was put, in a flipped group too', async () => {
+    const plain = read(changed(await joined(1), moveLine)).r;
+    const { r } = read(changed(await joined(1), (x) => flip(moveLine(x))));
+    expect([plain.from, plain.to, r.from, r.to]).toEqual([undefined, undefined, undefined, undefined]);
+    // (the group's middle is at 240: its flip puts an end at 220 at 260, and one at 340 at 140)
+    expect(r.tail.x).toBeGreaterThan(r.head.x);
+    expect(r.tail.y).toBeCloseTo(300, 0);
+  });
+  it('a connector outside a flipped group is on the side its shape shows', async () => {
+    const bytes = await savedDeck([(d) => { const a = d.addShape(square(100, { grp: 1 })), b = d.addShape(square(300, { grp: 1 })); join2(d, a.id, b.id); }]);
+    const { r } = read(changed(bytes, flip));
+    expect([r.from?.port, r.to?.port]).toEqual([3, 1]);
+    expect([r.tail.x, r.head.x].map(Math.round)).toEqual([300, 180]);
+  });
+  it('a connector sent behind its shapes stays on the original, not on its copy', async () => {
+    for (const order of ['kcab', 'kbca', 'bkca', 'kabc', 'ckab']) {
+      const { d, r } = read(changed(await joined(), (x) => {
+        const p = parts(x), k = p.a.replace(/<a:off x="\d+" y="\d+"/, `<a:off x="${50 * E}" y="${400 * E}"`).replace(/<p:cNvPr id="\d+"/, '<p:cNvPr id="900"');
+        const rest = x.replace(p.a, '@').replace(p.b, '').replace(p.c, '');
+        return rest.replace('@', () => [...order].map((o) => ({ ...p, k })[o as 'a']).join(''));
+      }));
+      expect([order, Math.round(r.tail.x), Math.round(r.tail.y), r.from && Math.round(d.shapes.get(r.from.shape)!.x1), r.to && Math.round(d.shapes.get(r.to.shape)!.x1)]).toEqual([order, 180, 130, 100, 300]);
+    }
+  });
+});
+
+describe('PowerPoint ▸ alt text of other things', () => {
+  it('a bracket, symbol or orbital keeps its own, changed or taken off in PowerPoint', async () => {
+    for (const sh of [{ kind: 'bracket', bracket: 'square' }, { kind: 'symbol', symbol: 'Plus' }] as Partial<Shape>[]) {
+      const bytes = await savedDeck([(d) => { d.addShape({ x1: 100, y1: 100, x2: 110, y2: 160, ...sh, alt: 'Repeat unit' } as Omit<Shape, 'id'>); }]);
+      expect(slideXml(bytes)).toContain('descr="Repeat unit"');
+      expect(shapesOf(changed(bytes, (x) => x.replace('descr="Repeat unit"', 'descr="Monomer"'))).map((s) => s.alt)).toEqual(['Monomer']);
+      expect(shapesOf(changed(bytes, (x) => x.replace(' descr="Repeat unit"', ''))).map((s) => s.alt)).toEqual([undefined]);
+    }
+  });
+  it('a structure\'s own is taken off, and put in another order, as in PowerPoint', async () => {
+    const bytes = await savedDeck([(d) => { const a = d.addAtom(100, 100, 6, { alt: 'A gives B' }), b = d.addAtom(114.4, 100); d.addBond(a.id, b.id); }]);
+    const alts = (b: Uint8Array) => contentsAlt(docsOf(readPptx(b))[0].contents());
+    expect(alts(changed(bytes, (x) => x.replace(' descr="A gives B"', '')))).toBeUndefined();
+    expect(alts(changed(bytes, (x) => x.replace('descr="A gives B"', 'descr="B gives A"')))).toBe('B gives A');
+  });
+  it('an equation in a filled box has it once', async () => {
+    const bytes = await savedDeck([(d) => { d.addShape({ kind: 'picture', x1: 100, y1: 100, x2: 160, y2: 130, src: PNG_SRC, px: { w: 60, h: 30 }, math: { tex: 'x^2', size: 18 }, alt: 'x squared' } as Omit<Shape, 'id'>); }]);
+    const got = shapesOf(changed(bytes, (x) => x.replace(/(<\/a:prstGeom>)(<a:noFill\/>)?/, '$1<a:solidFill><a:srgbClr val="FFFF00"/></a:solidFill>')));
+    expect(got.map((s) => s.alt).filter(Boolean)).toEqual(['x squared']);
+    expect(got).toHaveLength(2);
+  });
+});
+
 describe('Outline View ▸ slide numbers', () => {
   it('count from the first slide number the file sets', () => {
     const d = Deck.blank(new Doc());
@@ -199,5 +257,16 @@ describe('Outline View ▸ slide numbers', () => {
     v.show(true);
     expect(host.querySelector('.ol-num')!.textContent).toBe('5');
     expect(host.querySelector<HTMLElement>('.ol-num')!.title).toBe('Edit slide 5');
+  });
+  it('the Notes Page view counts from it too', () => {
+    const d = Deck.blank(new Doc());
+    d.attach();
+    d.settings = { ...d.settings, firstNumber: 5 };
+    const host = document.createElement('div');
+    const v = new NotesPageView(host, { deck: () => d, open: () => undefined });
+    v.show(true);
+    expect(host.querySelector('.np-label')!.textContent).toBe('Slide 5');
+    expect(host.querySelector('.np-notes')!.getAttribute('aria-label')).toBe('Notes for slide 5');
+    v.show(false);
   });
 });

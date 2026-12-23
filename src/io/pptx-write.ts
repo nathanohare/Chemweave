@@ -1805,7 +1805,9 @@ class Writer {
     // (the alternative text's SMILES: none when the converter fails, thrown at once or rejected)
     let smiles: string | null = null;
     try { smiles = await this.opts.smiles?.(part) ?? null; } catch { smiles = null; }
-    const alt = contentsAlt(part.contents()) ?? structureAltText(smiles);
+    // (a bracket, symbol or orbital by itself has its own)
+    const lone = !part.atoms.size && part.shapes.size === 1 ? [...part.shapes.values()][0].alt?.trim() : undefined;
+    const alt = contentsAlt(part.contents()) ?? (lone || structureAltText(smiles));
     if (cdx) out.push(this.chemdrawObject(path, cdx, prog!, id, png, svg, pic.box, tags, alt, (pic as DrawingPicture).emf, was?.name, was?.hidden));
     else out.push(picXml(id, was?.name || `Structure ${id - 1}`, png, svg, pic.box, null, tags, undefined, alt, undefined, { hidden: was?.hidden }));
   }

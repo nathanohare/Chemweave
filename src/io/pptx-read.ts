@@ -1593,6 +1593,8 @@ class Reader {
     this.tableSeq.clear();
     this.geoIds.clear();
     this.geoCopies.clear();
+    this.readEnds.clear();
+    this.flippedGroups = [];
     for (const m of Object.values(this.savedIds)) m.clear();
     this.placed = [];
     this.drawn = [];
@@ -1811,7 +1813,7 @@ class Reader {
       // picture): its steps are joined up again, and its frame finds what it surrounds
       ['steps', null, () => { if (tags[TAG.steps]) restoreSteps(doc, tags[TAG.steps]); }],
       // what things name by id across the slide's pictures, shapes and text (a caption tied to a structure, a pin, a frame's members…)
-      ['links', null, () => { if (tags[TAG.links]) restoreLinks(doc, tags[TAG.links], this.savedIds, this.drawn); gluedEnds(doc, this.savedIds.r.values(), this.movedEnds, this.geoCopies); }],
+      ['links', null, () => { if (tags[TAG.links]) restoreLinks(doc, tags[TAG.links], this.savedIds, this.drawn); gluedEnds(doc, this.readEnds, this.geoIds, this.geoCopies, this.flippedGroups); }],
       // (text measured as laid out: a caption is inside a frame only if all its text is; placeholder
       // text at its layout's sizes, as it was read)
       ['frames', null, () => { fillFrameMembers(doc, this.slideMeasure(doc)); figureParts(doc); }],
@@ -1882,6 +1884,8 @@ class Reader {
     this.tableParts.clear();
     this.geoIds.clear();
     this.geoCopies.clear();
+    this.readEnds.clear();
+    this.flippedGroups = [];
     for (const m of Object.values(this.savedIds)) m.clear();
     const root = s.doc.documentElement;
     this.spidTargets = kids(root, 'timing').length ? new Map() : null;
@@ -2347,8 +2351,8 @@ class Reader {
           if (kb && fromKids.y) { gb.y1 = kb.y1; gb.y2 = kb.y2; }
         }
         if (gb) this.poseDrawing(doc, before, gb);
-        // (the connectors in a flipped one are on the other sides of its shapes now: gluedEnds)
-        if (gb && (gb.flipH || gb.flipV)) for (const [id, m] of this.movedEnds) if (id >= before) (m.flips ??= []).push({ from: before, to: doc.idMark, h: gb.flipH, v: gb.flipV });
+        // (connectors are on the other sides of the shapes of a flipped one now: gluedEnds)
+        if (gb && (gb.flipH || gb.flipV)) this.flippedGroups.push({ from: before, to: doc.idMark, h: gb.flipH, v: gb.flipV });
         break;
       }
       case 'graphicFrame': this.frame(s, el, t, doc); break;
@@ -2547,11 +2551,22 @@ class Reader {
   private altNew(el: Element, c: Element, doc: Doc, shapes: Shape[], atoms: Atom[]): void {
     const alt = c.getAttribute('descr')?.trim() || undefined;
     if (el.localName === 'sp' || el.localName === 'cxnSp') {
-      const sh = shapes.find((x) => x.kind !== 'picture' && x.kind !== 'table');
+      // (an equation has its box's, equation())
+      const sh = shapes.some((x) => x.math) ? undefined : shapes.find((x) => x.kind !== 'picture' && x.kind !== 'table');
       if (sh && sh.alt !== alt) doc.updateShape(sh.id, { alt });
+    } else if (el.localName === 'pic' && !atoms.length && shapes.length === 1 && shapes[0].kind !== 'picture') {
+      // (a bracket, symbol or orbital, saved as a picture)
+      const own = alt && !isMadeAlt(alt) ? alt : undefined;
+      if (shapes[0].alt !== own) doc.updateShape(shapes[0].id, { alt: own });
+    } else if (el.localName === 'pic' && !alt) {
+      // (always written with one, so it was taken off in PowerPoint)
+      for (const a of atoms) if (a.alt) doc.updateAtom(a.id, { alt: undefined });
     } else if ((el.localName === 'pic' || el.localName === 'graphicFrame') && atoms.length && alt && !isMadeAlt(alt)) {
-      const words = (t: string | undefined) => (t ?? '').split(/\s+/).sort().join(' ');
-      if (words(contentsAlt({ atoms })) === words(alt)) return;
+      const own = contentsAlt({ atoms });
+      if (own === alt) return;
+      // (those of several structures are joined in the order the structures were in when saved, which can be another now)
+      const words = (t: string) => t.split(/\s+/).sort().join(' ');
+      if (own && atoms.filter((a) => a.alt).length > 1 && words(own) === words(alt)) return;
       for (const a of atoms) if (a.alt) doc.updateAtom(a.id, { alt: undefined });
       doc.updateAtom(minOf(atoms.map((a) => a.id)), { alt });
     }
@@ -3417,17 +3432,19 @@ class Reader {
     if (!box.flipH && !box.flipV && Math.abs(normDegrees(box.rot)) <= 1e-6) return;
     const c = { x: (box.x1 + box.x2) / 2, y: (box.y1 + box.y2) / 2 };
     const rot = rotation(c, normDegrees(box.rot) * DEG);
+    const posed = (p: Vec): Vec => {
+      let q = p;
+      if (box.flipH) q = mirrorX(c.x)(q);
+      if (box.flipV) q = mirrorY(c.y)(q);
+      return rot(q);
+    };
     for (let i = this.drawn.length - 1; i >= 0; i--) {
       const d = this.drawn[i];
       if (d.from < mark) break;
       const before = d.map;
-      d.map = (p) => {
-        let q = before(p);
-        if (box.flipH) q = mirrorX(c.x)(q);
-        if (box.flipV) q = mirrorY(c.y)(q);
-        return rot(q);
-      };
+      d.map = (p) => posed(before(p));
     }
+    for (const [id, e] of this.readEnds) if (id >= mark) { e.tail.at = posed(e.tail.at); e.head.at = posed(e.head.at); }
   }
 
   /** Each highlight picture's highlight: the highlighted atom (or bond) nearest where it was, in its structure. */
@@ -3739,8 +3756,10 @@ class Reader {
   private saveId(kind: RefKind, sid: number, id: number): void {
     if (!this.savedIds[kind].has(sid)) this.savedIds[kind].set(sid, id);
   }
-  /** Which ends of the connectors saved here are not where they were saved: moved in PowerPoint. */
-  private movedEnds: MovedEnds = new Map();
+  /** The ends of the connectors saved here, where PowerPoint has them. */
+  private readEnds = new Map<number, ReadEnds>();
+  /** The groups flipped in PowerPoint, with the ids of what each holds. */
+  private flippedGroups: FlippedGroup[] = [];
   /** Reading a zoom PowerPoint made: whether the show comes back from it (null: not a zoom). */
   private zoomBack: boolean | null = null;
   /** Reading a Summary Zoom PowerPoint made. */
@@ -3824,21 +3843,18 @@ class Reader {
         arrow.head = at(a.head);
       }
     }
-    const glue = (g: Arrow['from']) => {
-      const id = g ? this.geoIds.get(g.shape) : undefined;
-      // (a side is 0 to 3: an end with any other in its tag is stuck to nothing, and stays where it is)
-      return g && id !== undefined && [0, 1, 2, 3].includes(g.port) ? { shape: id, port: g.port } : undefined;
-    };
-    arrow.from = glue(a.from);
-    arrow.to = glue(a.to);
+    arrow.from = gluedTo(a.from, this.geoIds);
+    arrow.to = gluedTo(a.to, this.geoIds);
     if (!arrow.from) delete arrow.from;
     if (!arrow.to) delete arrow.to;
     const r = doc.addArrow(arrow);
     if (typeof (saved as { sid?: unknown }).sid === 'number') this.saveId('r', (saved as { sid: number }).sid, r.id);
     const far = (p: Vec, q: Vec) => Math.hypot(p.x - q.x, p.y - q.y) > 1;
-    this.movedEnds.set(r.id, { tail: far(r.tail, a.tail), head: far(r.head, a.head) });
-    // stuck ends sit on their shapes' connection points
-    gluedEnds(doc, [r.id], this.movedEnds, this.geoCopies);
+    // (put on their shapes' connection points once the whole slide is read, with every copy PowerPoint made: gluedEnds)
+    this.readEnds.set(r.id, {
+      tail: { at: { x: r.tail.x, y: r.tail.y }, moved: far(r.tail, a.tail), glue: a.from },
+      head: { at: { x: r.head.x, y: r.head.y }, moved: far(r.head, a.head), glue: a.to },
+    });
     return true;
   }
 
@@ -6200,40 +6216,47 @@ function restoreLinks(doc: Doc, tag: string, saved: Record<RefKind, Map<number, 
   }
 }
 
-/** Which ends of each connector read are not where they were saved, and the groups it is in that are flipped in PowerPoint, with the ids of what each holds. */
-type MovedEnds = Map<number, { tail: boolean; head: boolean; flips?: { from: number; to: number; h: boolean; v: boolean }[] }>;
+/** The ends of a connector read back: where PowerPoint has each, whether that is not where it was saved, and what it was saved stuck to. */
+interface ReadEnd { at: Vec; moved: boolean; glue: Arrow['from'] }
+interface ReadEnds { tail: ReadEnd; head: ReadEnd }
+/** A group flipped in PowerPoint: the ids of what it holds (`from` up to, not including, `to`), and which way it is flipped. */
+interface FlippedGroup { from: number; to: number; h: boolean; v: boolean }
+
+/** What an end saved stuck to a shape is stuck to now (`ids`: each shape's number when saved to its number now); a side is 0 to 3, and an end with any other in its tag is stuck to nothing. */
+function gluedTo(g: Arrow['from'], ids: ReadonlyMap<number, number>): Arrow['from'] {
+  const id = g ? ids.get(g.shape) : undefined;
+  return g && id !== undefined && [0, 1, 2, 3].includes(g.port) ? { shape: id, port: g.port } : undefined;
+}
 
 /**
- * The connectors read back (`arrows`), each end stuck to a thing put on that thing's connection point, where the thing now
- * is. An end `moved` in PowerPoint and now away from that point was taken off the thing there: it stays where it was put.
- * An end on the same point of a copy PowerPoint made of the thing (`copies`, by the first of them) is stuck to that one, and
- * one moved to another side of it to that side; in a group flipped there, each is on the side it shows on.
+ * The connectors read back, each end stuck to a thing put on that thing's connection point, where the thing now is. An end
+ * moved in PowerPoint and now away from that point was taken off the thing there: it stays where it was put. An end on the
+ * same point of a copy PowerPoint made of the thing (`copies`, by the first of them) is stuck to that one, and one moved to
+ * another side of it to that side. A shape in a flipped group has its right side on the left, or its top at the bottom, so
+ * an end on it is on the side it shows on.
  */
-function gluedEnds(doc: Doc, arrows: Iterable<number>, moved: MovedEnds, copies: ReadonlyMap<number, number[]>): void {
-  for (const id of arrows) {
+function gluedEnds(doc: Doc, ends: ReadonlyMap<number, ReadEnds>, ids: ReadonlyMap<number, number>, copies: ReadonlyMap<number, number[]>, flipped: readonly FlippedGroup[]): void {
+  const sideNow = (shape: number, port: number) => flipped.reduce((side, f) => (shape >= f.from && shape < f.to && (side % 2 ? f.h : f.v) ? (side + 2) % 4 : side), port);
+  for (const [id, read] of ends) {
     const r = doc.arrows.get(id);
     if (!r || r.pin) continue;
-    const at = (g: Arrow['from'], p: Vec, away: boolean | undefined): { g?: Arrow['from']; p?: Vec } | null => {
+    const at = (now: Arrow['from'], { at: p, moved, glue }: ReadEnd): { g: Arrow['from']; p: Vec } | null => {
+      const g = gluedTo(glue, ids) ?? now;
       const sh = g && doc.shapes.get(g.shape);
       if (!sh) return null;
-      // (in a flipped group a shape's right side is its left one, or its top its bottom)
-      let port = g.port;
-      for (const f of moved.get(id)?.flips ?? []) if (g.shape >= f.from && g.shape < f.to && (port % 2 ? f.h : f.v)) port = (port + 2) % 4;
-      if (port !== g.port) return { g: { shape: g.shape, port }, p: gluePoint(sh, port) };
-      const off = (x: Shape, port: number) => { const q = gluePoint(x, port); return Math.hypot(q.x - p.x, q.y - p.y); };
-      if (off(sh, g.port) > 1) {
-        const all = (copies.get(g.shape) ?? [g.shape]).flatMap((id) => { const x = doc.shapes.get(id); return x ? [x] : []; });
-        const other = all.find((x) => off(x, g.port) <= 1);
-        if (other) return { g: { shape: other.id, port: g.port }, p: gluePoint(other, g.port) };
-        if (away) {
-          for (const x of all) for (const side of [0, 1, 2, 3]) if (off(x, side) <= 1) return { g: { shape: x.id, port: side }, p: gluePoint(x, side) };
-          return { g: undefined };
-        }
-      }
-      return off(sh, g.port) > 0.01 ? { g, p: gluePoint(sh, g.port) } : null;
+      const on = (x: Shape, port: number) => ({ g: { shape: x.id, port }, p: gluePoint(x, port) });
+      const near = (x: Shape, port: number) => { const q = gluePoint(x, port); return Math.hypot(q.x - p.x, q.y - p.y) <= 1; };
+      const own = on(sh, sideNow(sh.id, g.port));
+      if (near(sh, own.g.port)) return own;
+      const all = (copies.get(g.shape) ?? [g.shape]).flatMap((k) => { const x = doc.shapes.get(k); return x ? [x] : []; });
+      const other = all.find((x) => near(x, sideNow(x.id, g.port)));
+      if (other) return on(other, sideNow(other.id, g.port));
+      if (!moved) return own;
+      for (const x of all) for (const side of [0, 1, 2, 3]) if (near(x, side)) return on(x, side);
+      return { g: undefined, p };
     };
-    const tail = at(r.from, r.tail, moved.get(id)?.tail), head = at(r.to, r.head, moved.get(id)?.head);
-    if (tail || head) doc.updateArrow(id, { ...(tail ? { from: tail.g, ...(tail.p ? { tail: tail.p } : {}) } : {}), ...(head ? { to: head.g, ...(head.p ? { head: head.p } : {}) } : {}) });
+    const tail = at(r.from, read.tail), head = at(r.to, read.head);
+    if (tail || head) doc.updateArrow(id, { ...(tail ? { from: tail.g, tail: tail.p } : {}), ...(head ? { to: head.g, head: head.p } : {}) });
   }
 }
 
