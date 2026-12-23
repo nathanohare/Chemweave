@@ -210,20 +210,9 @@ export const LOOKUP_FUNCTIONS: Record<string, FnDef> = {
   XLOOKUP: {
     min: 3, max: 6,
     fn: (args) => {
-      const x = scalar(args[0]);
-      if (isError(x)) return x;
-      const v = vector(args[1]);
-      if (!v) return ERR.value('XLOOKUP looks in one row or one column');
-      const ret = asBlock(args[2]);
-      // (one cell to look in is read as a column when what is returned from is one row, as Excel does)
-      const look = asBlock(args[1]);
-      const byCol = look.w === 1 && (look.h > 1 || ret.h === 1);
-      if ((byCol ? ret.h : ret.w) !== v.n) return ERR.value('The range to return from must be as long as the range looked in');
-      const mode = optNumber(args, 4, 0), search = optNumber(args, 5, 1);
-      if (isError(mode)) return mode;
-      if (isError(search)) return search;
-      if (![0, -1, 1, 2].includes(whole(mode)) || ![1, -1, 2, -2].includes(whole(search))) return ERR.value('Match mode is 0, −1, 1 or 2; search mode 1, −1, 2 or −2');
-      const i = xmatch(v, x, whole(mode), whole(search));
+      const place = xlookupPlace(args);
+      if (isError(place)) return place;
+      const { i, byCol } = place, ret = asBlock(args[2]);
       if (i < 0) return omitted(args, 3) ? ERR.na('Not found') : args[3];
       // a single row or column to return from gives one value; a wider block gives the whole row (or column)
       if (byCol) return ret.w === 1 ? at(ret, i, 0) : line(ret, i, true);
@@ -245,6 +234,24 @@ export const LOOKUP_FUNCTIONS: Record<string, FnDef> = {
     },
   },
 };
+
+/** Where XLOOKUP finds its value, counted from 0 (-1: nowhere), and whether that is a row of the range to return from, not a column. */
+export function xlookupPlace(args: (Value | Block)[]): { i: number; byCol: boolean } | CellError {
+  const x = scalar(args[0]);
+  if (isError(x)) return x;
+  const v = vector(args[1]);
+  if (!v) return ERR.value('XLOOKUP looks in one row or one column');
+  const ret = asBlock(args[2]);
+  // (one cell to look in is read as a column when what is returned from is one row, as Excel does)
+  const look = asBlock(args[1]);
+  const byCol = look.w === 1 && (look.h > 1 || ret.h === 1);
+  if ((byCol ? ret.h : ret.w) !== v.n) return ERR.value('The range to return from must be as long as the range looked in');
+  const mode = optNumber(args, 4, 0), search = optNumber(args, 5, 1);
+  if (isError(mode)) return mode;
+  if (isError(search)) return search;
+  if (![0, -1, 1, 2].includes(whole(mode)) || ![1, -1, 2, -2].includes(whole(search))) return ERR.value('Match mode is 0, −1, 1 or 2; search mode 1, −1, 2 or −2');
+  return { i: xmatch(v, x, whole(mode), whole(search)), byCol };
+}
 
 /** The row and column of its block INDEX picks, counted from 1 (0: all of them); an error outside it. */
 export function indexPlace(args: (Value | Block)[]): { r: number; c: number } | CellError {
