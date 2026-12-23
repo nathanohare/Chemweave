@@ -137,8 +137,10 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
     const kept = isStep(r.step) && [...r.step!.reactants, ...r.step!.products].every((ref) => find(ref)) ? r.step! : null;
     // (with text written over or under a straight arrow since, which goes with its step: coordinators
     // #796, from #424; a cycle's curved arrows keep their stored text, as Clean Up Cycle places it)
+    // (a curved arrow whose only starting material or product was deleted, read as Clean Up Cycle reads it)
+    const open = !!r.step && !isStep(r.step) && !!(r.sweep || r.bez?.length);
     const reread = !scope.fixedRoles && !r.sweep && !r.bez?.length && !smartArrows.has(r.id);
-    const roles = kept ? (reread && !kept.manual ? withLater(kept, rolesOf(r, items, bond, doc), species) : kept) : interpretArrow(r, items, bond);
+    const roles = kept ? (reread && !kept.manual ? withLater(kept, rolesOf(r, items, bond, doc), species) : kept) : open ? rolesOf(r, items, bond, doc) : interpretArrow(r, items, bond);
     if (isStep(roles)) {
       steps.push({ arrow: r, roles });
       // (text one step took is not another's too, so it isn't moved twice)

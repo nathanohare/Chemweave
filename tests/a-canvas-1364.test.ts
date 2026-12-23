@@ -5,10 +5,10 @@
 // bond orders 2.5 and 3.5 are ones ChemDraw's CDXML has (CambridgeSoft CDX specification, kCDXBondOrder).
 
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { Doc, type Arrow, type Shape } from '../src/model';
+import { Doc, type Arrow, type Entity, type Shape } from '../src/model';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
-import { arrowKind, plainMeasure, reactionSteps, schemeItems } from '../src/chem/reaction';
+import { arrowKind, plainMeasure, reactionSteps, rolesOf, schemeItems } from '../src/chem/reaction';
 import { arrowBox } from '../src/objects';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
@@ -23,6 +23,9 @@ import { StructureChecks } from '../src/chem/warnings';
 import { StylePanel } from '../src/ui/style-panel';
 import { newDiagram, putDiagram } from '../src/design/diagrams';
 import { POINTS, units, withFrameContents } from '../src/editor/arrange';
+import { frameBox, refitFrames } from '../src/editor/frames';
+import { readScheme } from '../src/chem/scheme-arrange';
+import { isotopeValue, listedPeaks } from '../src/sheet/isotopes';
 import { withCompoundParts } from '../src/editor/compound-parts';
 
 const MADE = 'data:image/png;base64,TUFERQ==';
@@ -100,6 +103,22 @@ describe('more than 5000 atoms selected', () => {
     const g = [...doc.shapes.values()][0];
     expect(g.x2).toBeCloseTo(f.x2 + 1);
   });
+  it('moving a large frame with all it holds measures none of its labels, and changing one still fits it', () => {
+    const doc = new Drawing();
+    doc.bulk(() => { for (let i = 0; i < 1500; i++) doc.addAtom(i % 50, Math.floor(i / 50), 8, { label: 'OTBS' }); });
+    let measured = 0;
+    const m = { ...POINTS, atomBoxes: (a: { x: number; y: number }) => { measured++; return [{ x1: a.x - 5, y1: a.y - 5, x2: a.x + 9, y2: a.y + 5 }]; } };
+    const ids = [...doc.atoms.keys()], pad = 4;
+    const frame = { atoms: ids, captions: [], arrows: [], shapes: [], padX: pad, padY: pad, fit: true };
+    const s = doc.addShape({ kind: 'rect', ...frameBox(doc, frame, m)!, frame });
+    const x2 = s.x2, before = new Map<string, Entity | null>(ids.map((id) => ['a' + id, { ...doc.atoms.get(id)! }]));
+    doc.edit('Move', () => { doc.moveAtoms(ids, 3, 0); measured = 0; refitFrames(doc, before, m); });
+    expect(measured).toBe(0);
+    expect(doc.shapes.get(s.id)!.x2).toBeCloseTo(x2 + 3);
+    const last = new Map<string, Entity | null>([['a' + ids[49], { ...doc.atoms.get(ids[49])! }]]);
+    doc.edit('Move One', () => { doc.moveAtoms([ids[49]], 20, 0); refitFrames(doc, last, m); });
+    expect(doc.shapes.get(s.id)!.x2).toBeCloseTo(x2 + 23);
+  });
 });
 
 describe('what names things that were deleted', () => {
@@ -160,6 +179,22 @@ describe('what names things that were deleted', () => {
     doc.edit('Delete', () => doc.removeAtom(b));
     const roles = () => reactionSteps(doc, schemeItems(doc, plainMeasure(doc))).find((s) => s.arrow.id === one)!.roles;
     expect(roles().products).toEqual([]);
+    // (nor does it count it as its own when the next step is read: the two steps read by one list of things)
+    const items = schemeItems(doc, plainMeasure(doc)), arrow = doc.arrows.get(one)!;
+    expect(rolesOf(arrow, items, doc.style.bondLength, undefined, doc).products).toEqual([]);
+  });
+
+  it('a curved arrow whose product was drawn again is a step for Arrange Scheme too', () => {
+    const doc = new Drawing(), R = 90, sweep = 2.5;
+    const on = (t: number) => ({ x: R * Math.cos(t), y: R * Math.sin(t) });
+    const p = on(-0.25), q = on(sweep + 0.25);
+    const a = doc.addAtom(p.x, p.y, 6).id, b = doc.addAtom(q.x, q.y, 6).id;
+    const arrow = doc.addArrow({ ...ARROW, tail: on(0), head: on(sweep), sweep, step: { reactants: ['a' + a], products: ['a' + b], above: [], below: [] } }).id;
+    doc.edit('Delete', () => doc.removeAtom(b));
+    const c = doc.edit('Draw', () => doc.addAtom(q.x, q.y, 7).id);
+    const all = { atoms: new Set(doc.atoms.keys()), bonds: new Set<number>(), captions: new Set<number>(), arrows: new Set([arrow]), shapes: new Set<number>() };
+    const { nodes, links } = readScheme(doc, plainMeasure(doc), all);
+    expect(links.map((l) => [nodes[l.from], nodes[l.to]].map((n) => n.items.flatMap((it) => [...it.atoms])))).toEqual([[[a], [c]]]);
   });
 
   describe('a frame emptied by deleting what it held', () => {
@@ -300,6 +335,10 @@ it('the isotope pattern of a very large formula shows its tallest peak', () => {
   } as never, 0, '[M+H]+', { prefs: DEFAULT_ANALYSIS });
   expect(html).toContain('<td>100.0%</td>');
   expect(html.match(/%<\/td>/g)!.length).toBeLessThanOrEqual(12);
+  // (and the Spreadsheet's Isotope Pattern lists the same peaks)
+  const ion = { formula: 'C2000H4002' } as never, listed = listedPeaks(ion, '[M]+') as number[];
+  expect(Math.max(...listed.map((k) => isotopeValue('ISOABUND', ion, '[M]+', k) as number))).toBeCloseTo(100, 6);
+  expect(listed.length).toBeLessThanOrEqual(12);
 });
 
 it('a new lab calculation never gets the id of a deleted one, which labels in drawings may still name', () => {

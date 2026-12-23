@@ -2,8 +2,8 @@
 // you choose. A frame that follows its contents is refitted at the end of every change, inside
 // the same undo step, so it grows when a structure grows and moves when its contents move.
 
-import { type Arrow, type Doc, type Entity, type Frame, type Shape, isDataFrame } from '../model';
-import type { Rect } from '../geom';
+import { type Arrow, type Atom, type Caption, type Doc, type Entity, type Frame, type Shape, isDataFrame } from '../model';
+import type { Rect, Vec } from '../geom';
 import { selectionBox, POINTS, rememberingMeasure, pieces, type Measure, type Selection, carriesContents } from './arrange';
 import { shapeBox } from '../objects';
 
@@ -100,9 +100,32 @@ export function refitFrames(doc: Doc, before: ReadonlyMap<string, Entity | null>
       if (old && !same(shapeBox(old), shapeBox(s))) doc.updateShape(s.id, { frame: { ...f, fit: false } });
       continue;
     }
-    const b = frameBox(doc, f, m);
+    // (thousands of labels aren't measured again when all of it only moved)
+    const by = !settings && mem.atoms.size > MANY ? movedBy(doc, before, mem) : null, was = by && shapeBox((old ?? s) as Shape);
+    const b = by && was ? { x1: was.x1 + by.x, y1: was.y1 + by.y, x2: was.x2 + by.x, y2: was.y2 + by.y } : frameBox(doc, f, m);
     if (b && !same(b, shapeBox(s))) refitTo(doc, s, b);
   }
+}
+
+/** A frame with more atoms than this moves with its contents, when they only moved, without measuring them. */
+const MANY = 1000;
+
+/** How far a change moved structures and text that it did nothing else to, all by the same distance (null when it did, or there is an arrow or shape among them). */
+function movedBy(doc: Doc, before: ReadonlyMap<string, Entity | null>, mem: Selection): Vec | null {
+  if (mem.arrows.size || mem.shapes.size) return null;
+  for (const id of mem.bonds) if (before.has('b' + id)) return null;
+  let by: Vec | null = null;
+  const moved = (was: Entity | null | undefined, now: Atom | Caption): boolean => {
+    if (!was) return false;
+    const w = was as Atom | Caption, d = { x: now.x - w.x, y: now.y - w.y };
+    by ??= d;
+    if (Math.abs(d.x - by.x) > 1e-6 || Math.abs(d.y - by.y) > 1e-6) return false;
+    const a = w as unknown as Record<string, unknown>, b = now as unknown as Record<string, unknown>, keys = Object.keys(b);
+    return keys.length === Object.keys(a).length && keys.every((k) => k === 'x' || k === 'y' || a[k] === b[k]);
+  };
+  for (const id of mem.atoms) if (!moved(before.get('a' + id), doc.atoms.get(id)!)) return null;
+  for (const id of mem.captions) if (!moved(before.get('c' + id), doc.captions.get(id)!)) return null;
+  return by;
 }
 
 /**

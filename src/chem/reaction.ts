@@ -301,8 +301,11 @@ export const isStep = (s: StepRoles | null | undefined): boolean => !!s && s.rea
  * step can name a whole group, the scheme round it included: ChemDraw keeps steps that edits
  * have left behind). Text written over or under an arrow after its roles were stored (a step
  * opened from a file, then a reagent typed in) is counted too.
+ *
+ * `within`: the drawing whose other steps' stored roles an open curved arrow leaves alone, when `doc`,
+ * which also has the other steps worked out, isn't given (otherStepsSpecies, which works them out).
  */
-export function rolesOf(r: Arrow, items: Item[], bond: number, doc?: Doc): StepRoles {
+export function rolesOf(r: Arrow, items: Item[], bond: number, doc?: Doc, within: Doc | undefined = doc): StepRoles {
   const st = r.step;
   if (!st) return interpretArrow(r, items, bond);
   if (st.manual) return st;
@@ -317,7 +320,7 @@ export function rolesOf(r: Arrow, items: Item[], bond: number, doc?: Doc): StepR
     // (nothing this step or another names already: the next step's product, in line past an empty place, is not this one's)
     const find = itemFinder(items);
     const named = new Set<Item | string>();
-    for (const s of [st, ...[...(doc?.arrows.values() ?? [])].flatMap((a) => (a.id !== r.id && a.step ? [a.step] : []))]) {
+    for (const s of [st, ...[...(within?.arrows.values() ?? [])].flatMap((a) => (a.id !== r.id && a.step ? [a.step] : []))]) {
       for (const ref of [...s.reactants, ...s.products, ...s.above, ...s.below, ...(s.inside ?? [])]) named.add(find(ref) ?? ref);
     }
     const at = (side: 'reactants' | 'products') => {
@@ -419,7 +422,7 @@ function otherStepsSpecies(doc: Doc, id: number, items: Item[], bond: number, fi
     per = { doc, arrows, by: new Map() };
     for (const a of arrows) {
       if (!isShownStep(doc, a)) continue;
-      const st = rolesOf(a, items, bond);
+      const st = rolesOf(a, items, bond, undefined, doc);
       // (an arrow not yet a step, one with nothing at one end, claims nothing)
       if (!isStep(st)) continue;
       per.by.set(a.id, [...st.reactants, ...st.products].map((ref) => find(ref) ?? ref));
