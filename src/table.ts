@@ -12,6 +12,7 @@ import { layoutText, type Measure, type TextLayout } from './text/layout';
 import { drawLayout } from './text/draw';
 import type { Rect, Vec } from './geom';
 import * as rt from './richtext';
+import { maxOf } from './io/min-max';
 import { slideCellLook, styledRuns, type CellLine, type Side } from './deck/table-styles';
 
 /** Some text of the table and where its origin (the left end of the first baseline) is. */
@@ -493,14 +494,14 @@ const cleanRuns = (runs: TextRun[]): TextRun[] => runs.filter((r) => r.text);
 
 /** A table of plain text, with the first row as its headings; columns fit their text. */
 export function tableFromText(rows: string[][], measure: Measure, size: number, opts: { head?: number } = {}): TableData {
-  const n = Math.max(1, ...rows.map((r) => r.length));
+  const n = maxOf([1, ...rows.map((r) => r.length)]);
   const cells = rows.map((r) => Array.from({ length: n }, (_, c): TableCell => ({ runs: r[c] ? [{ text: r[c] }] : [] })));
   return fitColumns({ cols: Array(n).fill(size * 4), rows: cells, head: opts.head ?? (rows.length > 1 ? 1 : 0), lines: 'acs' }, measure, size);
 }
 
 /** A table of rich-text cells (as pasted), with the first row as its headings. */
 export function tableFromCells(rows: { runs: TextRun[]; span?: number; rowSpan?: number }[][], measure: Measure, size: number, opts: { head?: number } = {}): TableData {
-  const n = Math.max(1, ...rows.map((r) => r.length));
+  const n = maxOf([1, ...rows.map((r) => r.length)]);
   // (merges across and down kept, held to the table's edges)
   const cells = rows.map((r, i) => Array.from({ length: n }, (_, c): TableCell => {
     const x = r[c];

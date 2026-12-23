@@ -133,7 +133,7 @@ export const EMPTY_BIBLIOGRAPHY = 'Bibliography: no references are cited yet. Ci
  */
 export function bibHang(labels: string[], size: number, font: string, measure: Measure): number {
   const family = withStack(font);
-  const widest = Math.max(0, ...labels.map((l) => measure(l, size, family, '')));
+  const widest = maxOf([0, ...labels.map((l) => measure(l, size, family, ''))]);
   return Math.max(1.5 * size, widest + 0.5 * size);
 }
 
@@ -564,7 +564,7 @@ export class DocLayouter {
     const resolved = runs.map((r) => (r.font && r.size ? r : { ...r, font: r.font ?? N.font, size: r.size ?? N.size }));
     const ps = fitParas(paras, paraCount(rt.plainText(runs)));
     const lay = this.laidText({ runs: resolved, paras: ps, justify: 'left', boxes: true, markers: listMarkers(ps), markerStyles: ps.map((x) => numberStyle(t, x)), font: N.font, inline }, N.size, this.deps.measure);
-    return Math.max(0, ...lay.lines.map((l) => l.x + l.width)) + 2 * CELL_PAD.x;
+    return maxOf([0, ...lay.lines.map((l) => l.x + l.width)]) + 2 * CELL_PAD.x;
   }
 
   /** naturalWidth with a cell's own margins. */
