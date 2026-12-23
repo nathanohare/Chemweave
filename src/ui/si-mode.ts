@@ -7213,7 +7213,7 @@ export class SiMode {
   }
 
   private async importSiNow(): Promise<void> {
-    const [f] = await this.host.pickFiles('Supporting Information (Word or PDF)', ['docx', 'pdf']);
+    const [f] = await this.host.pickFiles('Supporting Information (Word or PDF)', ['docx', 'doc', 'pdf']);
     if (!f) return;
     await this.commitAll();
     const [{ readSiFile }, I, { askImport, importSummary, importProgress }, { applyPlan }, { emfToSvg }] = await Promise.all([
