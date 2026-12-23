@@ -278,14 +278,17 @@ export function metalFormula(label: string): string {
   return t.replace(/\[P\(Ph\)3\]|\[PPh3\]|\(Ph3P\)/g, '(PPh3)').replace(/\([A-Za-z\d-]{2,9}\)/g, (g, at: number, whole: string) => (ligandOfItsOwn(whole, at, at + g.length) ? metalLigand(g) : g));
 }
 
-/** A ligand's name in small letters right after another in brackets, a ligand of its own: the py of Pd(iPrS)2py, the acac of Pd(MeO)2acac. */
-const SMALL_LETTERS = /^\d?(?:py|acac|hfacac|tfacac|en|dien|dpp[mepbfvz]|dppbz|dmpe|depe|dcpe|dcype|dippe|cod|cot|coe|nbd|dba|dme|thf|dmf|dmso|dmap|tmeda|tmen|bpy|bipy|dtbpy|dmbpy|dtbbpy|ppy|phen|terpy|tpy|pic|salen|salophen|binap|pybox|box|phox|xantphos|nacnac)(?![a-z])/;
+/**
+ * A ligand named in small letters, or a group such as tBu, right after another ligand in brackets, a ligand of its own: the
+ * py of Pd(iPrS)2py, the acac of Pd(MeO)2acac. Any word of two letters or more, so one the label reader doesn't know leaves the label unread, not misread.
+ */
+const SMALL_LETTERS = /^\d?(?:[a-z]{2}|[nist]-?(?:Pr|Bu)|[omp]-[A-Za-z])/;
 
 /** Whether the brackets from `at` to `end` of a metal's label are a ligand of its own, not a part of one's name: the (MeO)2 of Pd(4,4'-(MeO)2bpy)Cl2. */
 function ligandOfItsOwn(label: string, at: number, end: number): boolean {
   let depth = 0;
   for (let i = 0; i < at; i++) { if (label[i] === '(' || label[i] === '[') depth++; else if (label[i] === ')' || label[i] === ']') depth--; }
-  return depth === 0 && /[A-Za-z\d)\]]/.test(label[at - 1] ?? '') && (!/^\d*[a-z]/.test(label.slice(end, end + 6)) || SMALL_LETTERS.test(label.slice(end, end + 11)));
+  return depth === 0 && /[A-Za-z\d)\]]/.test(label[at - 1] ?? '') && (!/^\d*[a-z]/.test(label.slice(end, end + 6)) || SMALL_LETTERS.test(label.slice(end, end + 7)));
 }
 
 /** A ligand in brackets with its donor atom last: a group and O or S, three groups and P, N or As, and CN and a group (metalLigand). */

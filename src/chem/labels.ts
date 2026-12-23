@@ -3440,7 +3440,7 @@ function plainOxo(toks: Token[]): Token[] {
       // (not the I of PhI(O)2, whose ligands hypervalentLigands reads)
       && !(oneBond(elementNumber(prev.text) ?? 0) && out.length > 1 && out[out.length - 2].kind !== 'el')
       // (nor the halide of an oxo metal, whose (O2) is a peroxide on the metal: MoO2Cl(O2))
-      && !(oneBond(elementNumber(prev.text) ?? 0) && out.length > 1 && DIOXO.has(out[0].text) && toks[i + 1]?.count === 2)
+      && !(oneBond(elementNumber(prev.text) ?? 0) && out.length > 2 && DIOXO.has(out[0].text) && out[1].text === 'O' && toks[i + 1]?.count === 2)
       && o?.kind === 'el' && o.text === 'O' && !o.charge && !o.mass && close?.kind === 'other' && close.text === ')') {
       const [a, b] = [Math.max(1, o.count), Math.max(1, close.count)];
       if (a * b > 1 && Math.min(a, b) === 1) { out.push({ ...o, count: a * b, explicit: true, charge: close.charge }); i += 2; continue; }

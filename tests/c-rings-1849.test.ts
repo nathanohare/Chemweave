@@ -141,7 +141,8 @@ describe('a ligand in brackets on a metal', () => {
     // (bipyridine C10H8N2, phenanthroline C12H8N2)
     await each({ 'Pd(MeO)2bpy': 'C12H14N2O2Pd', 'Pd(iPrS)2bpy': 'C16H22N2PdS2', 'Pd(MeO)2phen': 'C14H14N2O2Pd' });
     for (const l of ['Pd(MeO)2bpy', 'Pd(iPrS)2bpy', 'Pd(MeO)2phen']) expect(await smiles(labeled(l)), l).toBe(await smiles(labeled(l.replace(/2(bpy|phen)$/, '2($1)'))));
-    for (const l of ['bipy', 'dtbbpy', 'terpy', 'dba']) expect(await smiles(labeled(`Pd(MeO)2${l}`)) ?? '', l).not.toMatch(/\[CH2\]/);
+    // (and a word the reader doesn't know leaves the label unread, never a CH2 on the metal)
+    for (const l of ['bipy', 'dtbbpy', 'terpy', 'dba', 'dmphen', 'bphen', 'biq', 'quin', 'cymene', 'p-cymene', 'mes', 'pin', 'cat', 'ox', 'allyl', 'tBu', 'iPr']) expect(await smiles(labeled(`Pd(MeO)2${l}`)) ?? '', l).not.toMatch(/O\[CH2\]|\[CH2\]O/);
     expect(expanded('Pd(iPrS)2')).not.toMatch(/Si|Sn/);
     expect([typed('Pd(iPrS)2'), typed('Pd(iPr3N)2Cl2')]).toEqual(['C6H14PdS2', 'C18H42Cl2N2Pd']);
     // (two phosphine oxides and two chlorides: palladium(II), d⁸, 16 electrons: Crabtree, chapter 2)
