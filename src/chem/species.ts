@@ -235,10 +235,12 @@ const NOT_FORMULAS = /^(?:S[NE][12]'?|E[12]|TS\d*|IC\d+|EC\d+|LD\d+|ED\d+|CC\d+|
 function openValence(g: MiniGraph): boolean {
   const bonds = kekulize(g);
   return g.atoms.some((a, i) => {
-    // (nor a metal's, HSnOH is tin(II), but for one bonded to another, H2SnSnH2)
-    if (a.dummy || a.hCount === undefined || !hasImplicitH(a.z) || (isMetal(a.z) && !bonds.some((b) => (b.a === i || b.b === i) && isMetal(g.atoms[b.a === i ? b.b : b.a].z)))) return false;
-    const used = bonds.reduce((s, b) => s + (b.a === i || b.b === i ? b.order : 0), 0);
-    return implicitHydrogens(a.z, used, a.charge) > a.hCount;
+    if (a.dummy || a.hCount === undefined || !hasImplicitH(a.z)) return false;
+    const on = bonds.filter((b) => b.a === i || b.b === i);
+    const free = implicitHydrogens(a.z, on.reduce((s, b) => s + b.order, 0), a.charge) - a.hCount;
+    // (nor a metal's, HSnOH is tin(II), but for one bonded to another, H2SnSnH2, and one with hydrides alone and an odd number free, SnH3)
+    if (isMetal(a.z) && (on.length ? !on.some((b) => isMetal(g.atoms[b.a === i ? b.b : b.a].z)) : !a.hCount || free % 2 === 0)) return false;
+    return free > 0;
   });
 }
 

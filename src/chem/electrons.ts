@@ -31,6 +31,7 @@ import { labelWithoutCharge } from './hydrogen-count';
 import { metalEnds } from './later-joins';
 import { drawnAsSingle } from './aromatic';
 import { ligandByAbbr } from './ligands';
+import { HIGHEST_STATE } from './metal-oxides';
 import { parseType, sanitizeEcount, typeKey } from './ecount-settings';
 import { after } from '../regex-behind';
 
@@ -274,14 +275,14 @@ function metalLabelParts(label: string): { z: number; ligands: string[]; orders:
  * Anions written out atom by atom after a metal, each read as one ligand (PdOCOCH3 is a palladium
  * acetate, PdOOH a hydroperoxide, PdSO4 a sulfate), not as its atoms one by one (O, CO, CH3), with
  * the X it gives: one for an acetate (CH3CO2⁻), trifluoroacetate, hydroperoxide (HOO⁻),
- * alkylperoxide or perchlorate (ClO4⁻); two for sulfate (SO4²⁻), carbonate (CO3²⁻), thiosulfate (S2O3²⁻) and oxalate (C2O4²⁻); three for
+ * alkylperoxide or perchlorate (ClO4⁻); two for sulfate (SO4²⁻), sulfite (SO3²⁻), carbonate (CO3²⁻), thiosulfate (S2O3²⁻) and oxalate (C2O4²⁻); three for
  * phosphate (PO4³⁻) (IUPAC Nomenclature of Inorganic Chemistry, 2005, Table IX); one fewer for each
  * hydrogen on them (HSO4⁻, H2PO4⁻; ibid.). Their type can be
  * set by hand, as for any ligand.
  */
 const SPELLED_ANIONS: Record<string, number> = Object.assign(Object.create(null) as Record<string, number>, {
   OCOCH3: 1, O2CCH3: 1, OOCCH3: 1, OCOMe: 1, O2CMe: 1, OOCMe: 1, OCOCF3: 1, O2CCF3: 1, OOCCF3: 1,
-  OOH: 1, OOtBu: 1, OOMe: 1, ClO4: 1, SO4: 2, CO3: 2, S2O3: 2, C2O4: 2, PO4: 3,
+  OOH: 1, OOtBu: 1, OOMe: 1, ClO4: 1, SO4: 2, SO3: 2, CO3: 2, S2O3: 2, C2O4: 2, PO4: 3,
   // (with their hydrogens, written before or after: hydrogen sulfate HSO4⁻ and hydrogen carbonate
   // HCO3⁻ one X, hydrogen phosphate HPO4²⁻ two, dihydrogen phosphate H2PO4⁻ one, not a hydride
   // beside the anion; and triflate written out, OSO2CF3, CF3SO3⁻, one)
@@ -316,6 +317,8 @@ function saltLabel(label: string): { ion: string; counter: { name: string; minus
 function spelledAnionAt(text: string): string | null {
   for (let len = Math.min(text.length, 7); len >= 3; len--) {
     const head = text.slice(0, len);
+    // (a sulfite only as the last of them: PdSO3Me is a methanesulfonate)
+    if (head === 'SO3' && text.length > len && text[len] !== ')') continue;
     if ((SPELLED_ANIONS[head] !== undefined || COUNTER_ANIONS.has(head)) && !/^[a-z0-9]/.test(text.slice(len))) return head;
   }
   return null;
@@ -556,7 +559,8 @@ function labelOxo(z: number, ligands: string[], charge = 0): boolean {
   if (!oxoMetal && ligands.some((l) => l !== bare[0] && SPELLED_ANIONS[l] === undefined && !HALOGENS.has(elementNumber(l) ?? 0) && !carbonX(l))) return false;
   const e = elementNumber(bare[0])!;
   if (e !== 8 && e !== 7 && e !== 15 && bare.length === 2 && !besides && g >= 7 && g <= 10 && z !== 43 && z !== 75 && z !== 78) return false;
-  const highest = g <= 10 ? g : g === 11 ? 3 : g === 12 ? 2 : g - 10; // Cu(III)/Au(III); Zn, Cd, Hg(II)
+  // (Cu(III)/Au(III); Zn, Cd, Hg(II); and no more than the metal is known in, nickel's 4, not its group's 10)
+  const highest = Math.min(g <= 10 ? g : g === 11 ? 3 : g === 12 ? 2 : g - 10, HIGHEST_STATE[SYMBOLS[z]] ?? 10);
   return bare.length * lowestValence(e)! + besides + charge <= highest;
 }
 

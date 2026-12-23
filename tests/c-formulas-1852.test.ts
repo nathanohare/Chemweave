@@ -41,6 +41,10 @@ describe('a sulfonate or sulfonic acid written from its other end', () => {
       expect(labelOverValent(text, 1).length, text).toBeGreaterThan(0);
       expect(labelOverValent(text, 0), text).toEqual([]);
     }
+    for (const text of ['ClCH2CH2SO3H', 'BrCH2SO3H', 'ClC6H4SO3H']) expect(labelOverValent(text, 1).length, text).toBeGreaterThan(0);
+  });
+  it('one with an acid at its other end is still joined by its O', async () => {
+    await same({ O3SCH2SO3H: 'OSO2CH2SO3H', O3SCH2CH2SO3H: 'OSO2CH2CH2SO3H', O3SCF2SO3H: 'OSO2CF2SO3H', O3SC6H4SO3H: 'OSO2C6H4SO3H' });
   });
   it('an acid on an inner atom is joined by that atom', async () => {
     await same({ PhCHSO3H: 'CH(Ph)SO3H', MeNSO3H: 'N(Me)SO3H' });
@@ -63,6 +67,14 @@ describe('a benzene ring with its position written', () => {
       'C6H4-3-Me': ['Cc1cccc(C)c1', 'C8H10'], 'C6H4(m-Me)': ['Cc1cccc(C)c1', 'C8H10'], '3-BrC6H4': ['Cc1cccc(Br)c1', 'C7H7Br'], '4-MeC6H4SO3': ['COS(=O)(=O)c1ccc(C)cc1', 'C8H10O3S'],
     };
     for (const [text, [smiles, formula]] of Object.entries(places)) expect(await label(text, true), text).toEqual({ smiles, formula });
+  });
+  it('of an acid written first is kept', async () => {
+    // no source needed: each SMILES is the ring drawn out by hand, from the position in the label
+    const places: Record<string, string> = {
+      '2-HO2CC6H4': 'Cc1ccccc1C(=O)O', 'o-HO2CC6H4': 'Cc1ccccc1C(=O)O', '3-HO2CC6H4': 'Cc1cccc(C(=O)O)c1', 'm-HO2CC6H4': 'Cc1cccc(C(=O)O)c1', '4-HO2CC6H4': 'Cc1ccc(C(=O)O)cc1',
+      '2-HO2CC6H4O': 'COc1ccccc1C(=O)O', '2-HO2CC6H4CO': 'CC(=O)c1ccccc1C(=O)O', '2-HO2CC6H4CH2': 'CCc1ccccc1C(=O)O', '2-HO3SC6H4SO2': 'CS(=O)(=O)c1ccccc1S(=O)(=O)O',
+    };
+    for (const [text, smiles] of Object.entries(places)) expect((await label(text, true)).smiles, text).toBe(smiles);
   });
   it('in brackets, in a text box and as para when no position is given', async () => {
     await same({ 'CH(4-MeC6H4)2': 'CH(C6H4Me)2', '4-MeOC6H4CH2': 'CH2C6H4OMe', MeC6H4: 'C6H4-4-Me' });
@@ -90,6 +102,17 @@ describe('a metal carbonate, phosphate or sulfate typed as a formula', () => {
     // no source needed: the formulas typed, with the CH3 added
     for (const [text, f] of [['CuSO4', 'CH3CuO4S'], ['NiCO3', 'C2H3NiO3'], ['FePO4', 'CH3FeO4P']]) expect((await label(text, true)).formula, text).toBe(f);
     await same({ CuSO4: 'Cu(SO4)', NiCO3: 'Ni(CO3)' });
+    // (two coppers and one sulfate have no place for the bond)
+    expect((await label('Cu2SO4', true)).smiles).not.toContain('S');
+  });
+  it('and after other ligands it is the anion it is in brackets', async () => {
+    await same({ FeOHSO4: 'Fe(OH)(SO4)', PdClSO4: 'PdCl(SO4)', CuOHCO3: 'Cu(OH)(CO3)' }, false);
+    // no source needed: the formulas typed, vanadyl and titanyl sulfate
+    for (const [text, f] of [['VOSO4', 'O5SV'], ['TiOSO4', 'O5STi']]) expect((await label(text)).formula, text).toBe(f);
+  });
+  it('a sulfite makes the metal M(II) in Electron Count', () => {
+    // (SO3 2−: IUPAC Red Book 2005, table IX)
+    for (const text of ['CuSO3', 'NiSO3', 'FeSO3', 'CoSO3', 'MnSO3', 'PdSO3']) expect(count(text), text).toEqual([2]);
   });
 });
 
@@ -119,9 +142,22 @@ describe('metal oxides, sulfides and hydroxides', () => {
   });
   it('NiO3 is left unread, with no hydrogen added, and HSnOH is a hydroxide', async () => {
     expect((await label('NiO3')).formula).not.toContain('H');
+    // (none is known above IV, V and IV: Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed., 1997, ch. 26 and 27)
+    for (const text of ['NiO3', 'CoO3', 'PdO3']) expect(count(text), text).not.toEqual([6]);
+    // (stannane is SnH4)
+    expect(readSpecies('SnH3')).toBeNull();
+    expect(typed('SnH4')).toBe('H4Sn');
     for (const text of ['HSnOH', 'HPbOH']) expect((await label(text)).smiles, text).toMatch(/\[OH\]\[/);
     // (what follows a metal's OH is on the metal)
     await same({ CuOHCl: 'Cu(OH)Cl', PdOHPPh3: 'Pd(OH)PPh3' });
+  });
+  it('a + after a metal and one OH is on the metal, with no hydrogen added', async () => {
+    // no source needed: each formula is the label's own
+    for (const [text, f] of [['CuOH+', 'CuHO+'], ['FeOH+', 'FeHO+'], ['NiOH+', 'HNiO+'], ['PbOH+', 'HOPb+'], ['ZnOH+', 'HOZn+'], ['MgOH+', 'HMgO+'], ['CaOH+', 'CaHO+']]) {
+      const got = await label(text);
+      expect(got.formula, text).toBe(f);
+      expect(got.smiles, text).toMatch(/^\[OH\]\[[A-Z][a-z]\+\]$/);
+    }
   });
 });
 
