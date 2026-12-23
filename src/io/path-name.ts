@@ -59,3 +59,19 @@ export function trimEndSep(path: string): string {
  * mounted on, and a link to either.
  */
 export const networkPath = (p: string): boolean => /^\s*(?:[\\/]{2}|[\\/]\?\?[\\/])/.test(p);
+
+/**
+ * The computer a share's path names, in lower case (\\server\share, //server/share, \\?\UNC\server\share),
+ * or null for any other path, a device's (\\?\, \\.\) included.
+ */
+export function shareHost(path: string): string | null {
+  const p = path.trimStart().replace(/\//g, '\\').replace(/^\\(?:\\[?.]|\?\?)\\UNC\\/i, '\\\\');
+  const m = /^\\\\([^\\]+)\\/.exec(p);
+  return m && !/^[?.]$/.test(m[1]) ? m[1].toLowerCase() : null;
+}
+
+/** The place a path starts from when it is no share's own path: its drive ("z:\"), or the folder in /Volumes a share is mounted on. */
+export function mountOf(path: string): string | null {
+  if (networkPath(path)) return null;
+  return /^[A-Za-z]:/.test(path) ? `${path[0].toLowerCase()}:\\` : /^\/Volumes\/[^/]+(?=\/)/.exec(path)?.[0] ?? null;
+}

@@ -84,7 +84,7 @@ describe('A workspace opened from a link ▸ files it lists on another computer'
     expect(flashes.at(-1)).toMatch(/Not opened \(on another computer\)/);
   });
 
-  it('opens them on Yes, and a workspace opened by the person asks nothing', async () => {
+  it('opens them on Yes, and does not ask again for the same workspace opened by the person', async () => {
     const text = setUp();
     const ask = dialog.ask.mockClear().mockResolvedValue('open');
     const { ws } = workspace();

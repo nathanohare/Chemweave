@@ -6,7 +6,7 @@
 // it out), and Local only can be switched on right there. Nothing is sent until the person has
 // turned the Assistant on once, having been told what goes where.
 
-import { aiAsk, aiName, aiBase, isLocalAddress, localOnlyBlock, type AiPrefs, type AssistantLook } from '../ai/link';
+import { aiAsk, aiName, aiBase, isLocalAddress, localOnlyBlock, wholeDocumentOf, WHOLE_DOCUMENT, type AiPrefs, type AssistantLook, type WholeDocument } from '../ai/link';
 import { buildQuestion, clearRequestLog, logRequest, parseAnswer, proposalWillLeaveOut, requestLog, requestLogPlace, sendSummary, type AssistantAction, type AssistantMode, type SendItem } from '../ai/assistant';
 import { showDialog } from './dialog-host';
 import { dragPress } from './drag-press';
@@ -77,6 +77,8 @@ export class AssistantBar {
   private items: SendItem[] = [];
   /** What the person switched on or off (either way) in each tab, kept between questions. */
   private choices = new WeakMap<object, Map<SendItem['id'], boolean>>();
+  /** When each tab's whole document is sent, where it was set here rather than in Settings (this file only, while it is open). */
+  private whole = new WeakMap<object, WholeDocument>();
   /** The tab the list was read for. */
   private itemsTab: object | null = null;
   /** Counts the readings of the list, so a slow one never replaces a newer one. */
@@ -295,7 +297,39 @@ export class AssistantBar {
     try { got = await this.host.items(); } catch { return 'unread'; }
     if (!got || this.host.tab() !== tab) return null;
     const choice = this.choices.get(tab);
-    return got.map((i) => ({ ...i, on: choice?.get(i.id) ?? i.on }));
+    const whole = this.wholeFor(tab) === 'always' && !got.some((i) => i.id === 'text');
+    return got.map((i) => ({ ...i, on: choice?.get(i.id) ?? (i.on || (i.id === 'document' && whole)) }));
+  }
+
+  /** When this tab's whole document is sent: as set here for it, or as Settings has it. */
+  private wholeFor(tab: object): WholeDocument {
+    return this.whole.get(tab) ?? wholeDocumentOf(this.host.prefs());
+  }
+
+  /** The list of when the whole document is sent, for the file in front (its default is in Settings). */
+  private wholeSelect(tab: object): HTMLSelectElement {
+    const s = h('select', 'ai-whole');
+    s.setAttribute('aria-label', 'Whole document, for this file');
+    s.title = 'When the whole document\'s text is sent, for this file only. The default for new files is in Settings ▸ AI and Online';
+    for (const o of WHOLE_DOCUMENT) s.append(new Option(o.label, o.value));
+    s.value = this.wholeFor(tab);
+    s.addEventListener('change', () => {
+      if (this.host.tab() !== tab) { void this.reread(); return; }
+      this.whole.set(tab, s.value as WholeDocument);
+      // (on from now on: whatever it was turned off for before)
+      if (s.value === 'always') this.choices.get(tab)?.delete('document');
+      void this.reread();
+    });
+    return s;
+  }
+
+  /** The question has gone: a whole document that was turned on for it alone is off again. */
+  private documentSent(tab: object): void {
+    const it = this.items.find((i) => i.id === 'document');
+    if (!it?.on || this.wholeFor(tab) !== 'once') return;
+    this.choices.get(tab)?.delete('document');
+    it.on = false;
+    this.drawChips();
   }
 
   /** Show the list as read just now. One that couldn't be read leaves the last one, when it is of the same tab. */
@@ -322,6 +356,7 @@ export class AssistantBar {
       }, 'ai-chip' + (it.on ? '' : ' off'), (it.on ? 'Sent with your question. Click to leave it out.' : 'Left out. Click to send it.') + '\n\n' + it.text.slice(0, 600) + (it.text.length > 600 ? '…' : ''));
       b.setAttribute('aria-pressed', String(it.on));
       c.append(b);
+      if (it.id === 'document' && this.itemsTab) c.append(this.wholeSelect(this.itemsTab));
     }
     c.append(h('span', 'ai-chip fixed', 'your question'));
     const p = this.host.prefs();
@@ -419,6 +454,7 @@ export class AssistantBar {
     const mode = this.host.mode();
     const q = buildQuestion(this.items, question, mode);
     logRequest({ time: Date.now(), service: aiName(now), local: isLocalAddress(aiBase(now)), sent: sendSummary(this.items), text: q.text, images: q.images?.length ?? 0 });
+    this.documentSent(tab);
     this.msgs.append(h('div', 'ai-me', question));
     const wait = this.note('Thinking…', 'ai-muted');
     // (a second question while this one is out is fine: each answer is shown when it arrives)

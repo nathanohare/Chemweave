@@ -1,7 +1,8 @@
 // Whether a file is on another computer, asked of the desktop app where the path alone can't say.
 
 import { invoke } from '@tauri-apps/api/core';
-import { networkPath } from './path-name';
+import { dirName, mountOf, networkPath, shareHost } from './path-name';
+import { pathKey } from './same-path';
 
 const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
@@ -22,4 +23,25 @@ export async function onAnotherComputer(path: string): Promise<boolean> {
   const late = new Promise<boolean>((r) => { timer = setTimeout(() => r(true), ANSWER_MS); });
   const asked = invoke<boolean>('path_on_network', { path }).then((far) => far !== false, () => true);
   try { return await Promise.race([asked, late]); } finally { clearTimeout(timer); }
+}
+
+/**
+ * Which of the files a workspace lists are on a computer other than the workspace's own (`path`) and other
+ * than this one. On its own computer: on the same server as written, on the same mapped drive or mounted
+ * share, or in the workspace's own folder or below it. A file that can't be told to be there counts as elsewhere.
+ */
+export async function onOtherComputerThan(path: string, files: readonly string[]): Promise<string[]> {
+  const isFar = await Promise.all(files.map((f) => onAnotherComputer(f)));
+  const far = files.filter((_, i) => isFar[i]);
+  if (!far.length || !(await onAnotherComputer(path))) return far;
+  const host = shareHost(path), mount = mountOf(path);
+  // (the drive itself is on another computer: a folder of this one's drive may only link to a share, and another folder to another)
+  const mounted = mount !== null && await onAnotherComputer(mount);
+  const folder = pathKey(dirName(path)).replace(/[\\/]$/, '');
+  return far.filter((f) => {
+    if (host !== null && shareHost(f) === host) return false;
+    if (mounted && mountOf(f) === mount) return false;
+    const key = pathKey(f);
+    return !folder || !key.startsWith(folder) || !/^[\\/]/.test(key.slice(folder.length)) || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(key);
+  });
 }

@@ -4683,8 +4683,8 @@ async function assistantItems(): Promise<SendItem[] | null> {
     const sel = docMode.selectedText().trim();
     if (sel) items.push({ id: 'text', ...cappedText('the selected text', sel, TEXT_CAP.selection), on: true });
     const all = docMode.documentText();
-    // (ticked only when chosen in Settings > AI Model: a whole document is a large request)
-    if (all.trim()) items.push({ id: 'document', ...cappedText('the whole document\'s text', all, TEXT_CAP.document), on: !sel && aiPrefs.sendDocument === true });
+    // (on only when chosen, in Settings > AI Model or for this file in the Assistant, which decides it: a whole document is a large request)
+    if (all.trim()) items.push({ id: 'document', ...cappedText('the whole document\'s text', all, TEXT_CAP.document), on: false });
     return items;
   }
   if (mode === 'sheet') {
@@ -22460,7 +22460,7 @@ const SETTINGS_PAGES: SettingsPage[] = [
     words: 'ai artificial intelligence claude anthropic chatgpt gpt openai gemini google ollama openrouter api key llm model assistant local only online pubchem cas rn lookup internet live link mcp server desktop allow',
     open: aiAndOnlineSettings,
     // (the Assistant is switched on and off from Edit ▸ Assistant, not on this page)
-    reset: () => resetSettingsKeys(['pubchemNames', 'live'], { ai: ['provider', 'model', 'base', 'localOnly', 'assistantLook', 'sendDocument'] }),
+    reset: () => resetSettingsKeys(['pubchemNames', 'live'], { ai: ['provider', 'model', 'base', 'localOnly', 'assistantLook', 'sendDocument', 'keepDocument'] }),
   },
 ];
 // Apply on a Settings page uses its settings and keeps them. Pages about the open file (Drawing

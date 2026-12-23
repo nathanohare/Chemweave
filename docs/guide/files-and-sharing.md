@@ -146,6 +146,8 @@ To open it again, use **File ▸ Workspace ▸ Open Workspace…** or **File ▸
 
 Files inside the workspace folder are listed by name, so you can move or copy the whole folder (to another computer through a cloud drive, say) and it still opens. If a file has been moved or deleted, the rest open and a message names the missing ones.
 
+A workspace can list files on another computer. One you didn't save on this computer asks before it opens those, unless they are on the same server or shared drive as the workspace itself. After you choose **Open**, the same workspace doesn't ask again until it changes.
+
 ## AutoSave, recovery and Version History
 
 Every kind of tab (canvases, presentations, spreadsheets, documents and designs) is kept safe in three ways. Set them all in **File ▸ Versions and Recovery ▸ AutoSave and Recovery Options…**.
