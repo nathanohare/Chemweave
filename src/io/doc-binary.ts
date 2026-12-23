@@ -13,7 +13,7 @@ import { DocBuilder, fromCp1252, headingId } from './doc-build';
 import { maxOf, pushAll } from './min-max';
 import { hyperlinkParts } from './field-link';
 import { linkFromTarget } from '../links';
-import { tableColumnLimit, wideTableNote } from '../table';
+import { tableColumnLimit, wideTableNote, CellRoom, TableFit } from '../table';
 import { LIST_SCHEMES, ListCounter, ownSchemeId, paraCount, type NumFormat } from '../text/paragraphs';
 import { trimEndNewlines } from '../text/space-runs';
 
@@ -409,9 +409,9 @@ function mergedAcross(flags: number[]): boolean[] {
  * columns are between all the edges of all the rows, and a cell over several of them is merged across them. A row that
  * starts further in, or ends sooner, than the others has an empty cell there. Rows with more edges between them than a
  * table here may have columns have edges further apart taken as one; where that isn't enough, cells go by their places
- * in the row instead, so no text is lost, and `warn` is told. It is told too of text under merged cells, left out.
+ * in the row instead, so no text is lost, and `warn` is told. `fit` says how many rows are kept. `warn` is told too of text under merged cells, left out.
  */
-function rowsOnGrid(rows: { cells: TableCell[]; def?: RowDef }[], most: number, warn: (note: string) => void): { cols: number[]; rows: TableCell[][] } {
+function rowsOnGrid(rows: { cells: TableCell[]; def?: RowDef }[], most: number, fit: TableFit, warn: (note: string) => void): { cols: number[]; rows: TableCell[][] } {
   // (a row that doesn't say, in a damaged file, has the edges of the row with the most, and an inch for each cell past them)
   const widest = rows.reduce<number[]>((a, r) => (r.def && r.def.edges.length > a.length ? r.def.edges : a), [0]);
   const placed = rows.map((r) => {
@@ -426,7 +426,10 @@ function rowsOnGrid(rows: { cells: TableCell[]; def?: RowDef }[], most: number, 
   while (lines.length - 1 > most && near < EDGE_FAR) ({ lines, at: lineAt } = columnLines(placed, near *= 2));
   const fits = lines.length - 1 <= most;
   if (!fits) warn(UNALIGNED_NOTE);
-  const n = fits ? Math.max(1, lines.length - 1) : maxOf(placed.map((r) => r.cells.length));
+  // (every row is filled out to the width: a row's end takes one byte in the file, and could ask for 63 cells)
+  const over = placed.findIndex((r, row) => !fit.add(fits ? lineAt[row][r.cells.length] : r.cells.length, r.cells.length));
+  if (over >= 0) placed.length = over;
+  const n = fit.end(over >= 0 ? 1 : fits ? lines.length - 1 : maxOf(placed.map((r) => r.cells.length)));
   const cols = fits ? Array.from({ length: n }, (_, k) => ((lines[k + 1] ?? lines[k] + 1440) - lines[k]) / 20)
     : Array.from({ length: n }, (_, k) => (widest[k + 1] === undefined ? 72 : Math.max(12, (widest[k + 1] - widest[k]) / 20)));
   const out: TableCell[][] = [];
@@ -436,7 +439,8 @@ function rowsOnGrid(rows: { cells: TableCell[]; def?: RowDef }[], most: number, 
     const line = Array.from({ length: n }, emptyCell);
     const across = mergedAcross(r.def?.across ?? []);
     const reach = new Map<number, { cell: TableCell; span: number }>();
-    const at = (k: number) => (fits ? lineAt[row][k] : k);
+    const byLine = fits && !fit.tight;
+    const at = (k: number) => (byLine ? lineAt[row][k] : k);
     for (let k = 0; k < r.cells.length;) {
       let to = k + 1;
       while (to < r.cells.length && across[to]) to++;
@@ -457,7 +461,7 @@ function rowsOnGrid(rows: { cells: TableCell[]; def?: RowDef }[], most: number, 
       k = to;
     }
     // (no cells before the first or after the last: one empty cell there)
-    if (fits && r.cells.length) {
+    if (byLine && r.cells.length) {
       const first = at(0), last = at(r.cells.length);
       if (first > 1) line[0].span = first;
       if (n - last > 1) line[last].span = n - last;
@@ -475,6 +479,7 @@ class DocReader {
   private data: Uint8Array | undefined;
   private dataDepth = 0;
   private warnings = new Set<string>();
+  private tableCells = new CellRoom(this.warnings);
   private b = new DocBuilder();
   private fonts: string[] = [];
   /** The fonts (by index) the file says are symbol fonts. */
@@ -1137,7 +1142,7 @@ class DocReader {
       // widest, so one damaged row can't make every row huge)
       const most = tableColumnLimit(false, 0);
       if (rows.some((r) => r.cells.length > most)) this.warnings.add(wideTableNote(most));
-      const table: TableData = { ...rowsOnGrid(rows.map((r) => ({ ...r, cells: r.cells.slice(0, most) })), most, (note) => this.warnings.add(note)), head: 0, lines: 'grid' };
+      const table: TableData = { ...rowsOnGrid(rows.map((r) => ({ ...r, cells: r.cells.slice(0, most) })), most, new TableFit(this.tableCells), (note) => this.warnings.add(note)), head: 0, lines: 'grid' };
       this.b.table({ kind: 'table', table });
       // (a table ends a numbered list: what follows it counts again)
       this.counter.step({});

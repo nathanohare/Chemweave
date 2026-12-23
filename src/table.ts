@@ -58,8 +58,14 @@ export const OWN_MAX_COLS = 1024;
 export const OWN_WIDE_TABLE_NOTE = 'Tables wider than 1024 columns were cut to their first 1024 columns.';
 /** The most cells a wide table from a file saved here opens with; rows past it are left out. */
 export const MAX_TABLE_CELLS = 1_000_000;
+/** The most cells the tables of one opened file are given that it doesn't hold: those that fill out short rows and stand under wide cells, and copies of a repeated one. */
+export const MAX_FILLED_CELLS = 1_000_000;
+/** How many cells a table may have for each one its file holds before they count toward MAX_FILLED_CELLS, so ordinary merged cells and short rows never do. */
+const FREE_CELLS = 5;
 /** Said when a table's rows past MAX_TABLE_CELLS were left out. */
 export const LONG_TABLE_NOTE = 'Tables with more than a million cells were cut to their first rows.';
+/** Said when a table was cut because of MAX_FILLED_CELLS. */
+export const FILLED_CELLS_NOTE = 'The tables in this file have more than a million empty or repeated cells to fill in. Some of their last rows and columns were left out.';
 
 /**
  * How wide a table read from a file may be: Word's 63 columns, or for a file saved here as wide as
@@ -74,6 +80,105 @@ export const wideTableNote = (most: number): string => (most > WORD_MAX_COLS ? O
 
 /** How many rows a table `width` columns wide may have within MAX_TABLE_CELLS. */
 export const rowsWithin = (width: number): number => Math.max(1, Math.floor(MAX_TABLE_CELLS / Math.max(1, width)));
+
+/**
+ * The cells the tables of a file being read may still be given that it doesn't hold. The cells it
+ * does hold, and a few round each, take none of it, so a document's own tables stay whole however many they are.
+ */
+export class CellRoom {
+  left = MAX_FILLED_CELLS;
+  /** The tables taken so far (takes): the file holds each one's cells once. */
+  private taken = new WeakSet<object>();
+  constructor(readonly warnings: Set<string>) {}
+
+  /**
+   * Whether a table a file saved here keeps whole may be used as it is: no wider and no larger than
+   * a table read from a file, and with room for the cells the file doesn't hold (all of them, when
+   * it was used before). It takes that room.
+   */
+  takes(t: TableData): boolean {
+    const { cols, rows } = t ?? {};
+    if (!Array.isArray(cols) || !Array.isArray(rows) || cols.length > OWN_MAX_COLS || rows.length > MAX_TABLE_CELLS || !rows.every(Array.isArray)) return false;
+    // (its lists for each column, row and cell can be longer than the table, from before some were deleted, but not than any table's)
+    const edges = Array.isArray(t.edges) ? t.edges : [];
+    if ((t.align?.length ?? 0) > OWN_MAX_COLS || (t.rowH?.length ?? 0) > MAX_TABLE_CELLS || edges.length > MAX_TABLE_CELLS || edges.reduce((n, r) => n + (r?.length ?? 0), 0) > MAX_TABLE_CELLS) return false;
+    let real = 0, cells = 0;
+    for (const row of rows) {
+      // (a damaged file's: a cell without text that can be read)
+      if (!row.every((c) => Array.isArray(c?.runs) && c.runs.every((r) => typeof r?.text === 'string'))) return false;
+      real += row.length; cells += Math.max(cols.length, row.length);
+    }
+    const filled = Math.max(0, cells - (this.taken.has(t) ? 0 : FREE_CELLS * real));
+    if (cells > MAX_TABLE_CELLS || filled > this.left) return false;
+    this.left -= filled;
+    this.taken.add(t);
+    return true;
+  }
+}
+
+/**
+ * How much of one table being read is kept, told row by row: its first rows, up to MAX_TABLE_CELLS
+ * cells with every row filled out to the widest of them, and as many filled in as the file has room for.
+ */
+export class TableFit {
+  /** The rows kept so far. */
+  rows = 0;
+  /** Its first row alone was kept, without the empty places in it: there was no room for them. */
+  tight = false;
+  private width = 1;
+  /** The cells it may have that take no room. */
+  private free = 0;
+  private filled = 0;
+  private closed = false;
+  constructor(private room: CellRoom) {}
+
+  /** Whether a row was left out: every one after it is too. */
+  get full(): boolean { return this.closed; }
+
+  /** The next row, `wide` columns across with `real` cells the file holds: whether it is kept. No row is after one that isn't. */
+  add(wide: number, real: number): boolean {
+    return this.repeat(wide, real, 1) === 1;
+  }
+
+  /** The next row, `times` over: how many of them are kept. */
+  repeat(wide: number, real: number, times: number): number {
+    if (this.closed) return 0;
+    const width = Math.max(this.width, wide), free = this.free + FREE_CELLS * real;
+    const byTable = rowsWithin(width) - this.rows;
+    const byRoom = Math.floor((this.room.left + this.filled + free) / width) - this.rows;
+    const kept = Math.max(0, Math.min(times, byTable, byRoom));
+    if (kept < times) {
+      this.closed = true;
+      this.room.warnings.add(byTable <= byRoom ? LONG_TABLE_NOTE : FILLED_CELLS_NOTE);
+    }
+    if (kept) this.settle(width, this.rows + kept, free);
+    else if (!this.rows) {
+      // (a table's first row always is, so the text round the table stays in its place)
+      this.tight = true;
+      this.settle(Math.max(1, Math.min(wide, real)), 1, free);
+      return 1;
+    }
+    return kept;
+  }
+
+  /** The table's width once its rows are read: `least` columns (those the file sets out) where there is room for them. */
+  end(least = 1): number {
+    if (this.tight || !this.rows || least <= this.width) return this.rows ? this.width : Math.max(this.width, least);
+    const width = Math.max(this.width, Math.min(least, Math.floor(MAX_TABLE_CELLS / this.rows), Math.floor((this.room.left + this.filled + this.free) / this.rows)));
+    if (width < least) this.room.warnings.add(FILLED_CELLS_NOTE);
+    this.settle(width, this.rows, this.free);
+    return width;
+  }
+
+  private settle(width: number, rows: number, free: number): void {
+    const filled = Math.max(0, width * rows - free);
+    this.room.left = Math.max(0, this.room.left - (filled - this.filled));
+    this.width = width;
+    this.rows = rows;
+    this.free = free;
+    this.filled = filled;
+  }
+}
 
 export const PAD_X = 0.4;
 export const PAD_Y = 0.25;
