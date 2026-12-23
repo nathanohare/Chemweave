@@ -2977,7 +2977,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         const px = w === null ? null : Math.min(pxFromWidth(w), MAX_LINE_PX);
         const hidden = isOn(col.getAttribute('hidden')) || (px !== null && px <= 0);
         const st = col.getAttribute('style') ? xfs[Number(col.getAttribute('style'))] : undefined;
-        const lv = Number(col.getAttribute('outlineLevel') ?? 0), folded = isOn(col.getAttribute('collapsed'));
+        // (a damaged file's level below none, or that is no number, is none)
+        const lv = Math.max(0, Math.trunc(Number(col.getAttribute('outlineLevel') ?? 0)) || 0), folded = isOn(col.getAttribute('collapsed'));
         const wide = px !== null && px > 0 && px !== DEFAULT_COL_W, settings = [hidden, wide, st, lv > 0, folded].filter(Boolean).length;
         // every column of the range, to the end of the sheet too (hidden columns right of a table stay hidden)
         const last = Math.min(max, min + colBudget - 1);

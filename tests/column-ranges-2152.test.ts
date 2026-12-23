@@ -33,6 +33,10 @@ describe('Excel: ranges of columns over many sheets', () => {
     expect([...wide.warnings, ...two.warnings]).toEqual([]);
     expect(wide.book.canUndo()).toBe(false);
   });
+  it('a grouping level below none is none', async () => {
+    for (const lv of ['-1', '-3.5', 'x', '0.4']) expect((await open(1, `outlineLevel="${lv}"`)).book.sheets[0].colLevels.size, lv).toBe(0);
+    expect((await open(1, 'outlineLevel="9"')).book.sheets[0].colLevels.get(0)).toBe(7);
+  });
   it('past the room, a sheet keeps those of its first 256 columns, and it is said', async () => {
     const got = await open(130, 'width="20" hidden="1" outlineLevel="1" collapsed="1"');
     expect(got.book.sheets.map((s) => s.hiddenCols.size)).toEqual([...Array(128).fill(ALL), 256, 256]);

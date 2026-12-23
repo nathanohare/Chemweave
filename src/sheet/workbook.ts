@@ -1773,7 +1773,7 @@ export class Sheet {
       if (width !== undefined) this.colWidths.set(c, width);
       if (set.hidden) this.hiddenCols.set(c, true);
       if (set.style) this.colStyles.set(c, set.style);
-      if (set.level) this.colLevels.set(c, Math.min(7, set.level));
+      if (set.level && set.level > 0) this.colLevels.set(c, Math.min(7, set.level));
       if (set.folded) this.colFolded.set(c, set.folded);
     }
   }
