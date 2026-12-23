@@ -8,7 +8,7 @@ import { strFromU8 } from 'fflate';
 import { xmlPart } from './xml';
 import { Workbook, CellStyle, type CompareOp, type Condition, type Filter, type Sheet } from '../sheet/workbook';
 import type { CellNote } from '../sheet/notes';
-import { parseRange, quoteSheet, quoteSheets, rangeName, Range, MAX_COLS, MAX_ROWS } from '../sheet/refs';
+import { fixSheetNames, parseRange, quoteSheet, quoteSheets, rangeName, Range, MAX_COLS, MAX_ROWS } from '../sheet/refs';
 import { formulaRefs, normalizeFormula, parseFormula } from '../sheet/formula';
 import { maxOf } from './min-max';
 import { dateSerial } from '../sheet/dates';
@@ -19,7 +19,6 @@ import { readTyped } from '../sheet/values';
 import { DEFAULT_COL_W } from '../sheet/layout';
 import { LINK_COLOUR, linkFromTarget } from '../links';
 import { allowedLink } from '../text/own-copy';
-import { safeSheetName } from './sheet-files';
 
 const TABLE = 'urn:oasis:names:tc:opendocument:xmlns:table:1.0';
 const OFFICE = 'urn:oasis:names:tc:opendocument:xmlns:office:1.0';
@@ -180,11 +179,23 @@ function refFromOpen(ref: string, renamed: ReadonlyMap<string, string> | undefin
   if (check && bare.includes('#')) check.external = true;
   const parts = splitRef(ref);
   const sheets: string[] = [];
+  // (the sheet's own name when the first part names another file: a second part, with or without the file, is in it too)
+  let inFile: string | null = null;
   const cells = parts.map((p) => {
     const dot = lastDot(p);
     const s = dot > 0 ? p.slice(0, dot).replace(/^\$/, '') : '';
-    if (s) {
-      const name = s.startsWith("'") ? s.slice(1, -1).replace(/''/g, "'") : s;
+    // (another file's sheet: 'file:///data/runs.ods'#$Sheet1, as Excel names one: file:///data/[runs.ods]Sheet1)
+    const file = /^'((?:[^']|'')*)'#\$?([^$].*)$/.exec(s);
+    const plain = (n: string) => (n.startsWith("'") ? n.slice(1, -1).replace(/''/g, "'") : n);
+    if (inFile !== null) {
+      const name = plain(file ? file[2] : s);
+      if (name && name !== inFile) sheets.push(name);
+    } else if (file) {
+      const path = file[1].replace(/''/g, "'"), at = path.lastIndexOf('/') + 1;
+      inFile = plain(file[2]);
+      sheets.push(`${path.slice(0, at)}[${path.slice(at)}]${inFile}`);
+    } else if (s) {
+      const name = plain(s);
       // (a sheet this program had to rename keeps its references, under the name it was given)
       sheets.push(renamed?.get(name) ?? name);
     }
@@ -597,8 +608,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   const styles = readStyles([stylesDoc, content]);
   const tables = kids(sheet, 'table');
   if (!tables.length) throw new Error('This spreadsheet has no sheets.');
-  const names: string[] = [];
-  for (const [i, t] of tables.entries()) names.push(safeSheetName(tAttr(t, 'name') || `Sheet${i + 1}`, names));
+  const names = fixSheetNames(tables.map((t, i) => tAttr(t, 'name') || `Sheet${i + 1}`));
   // the sheets given another name than the file's, so formulas reading them follow
   const renamed = new Map<string, string>();
   tables.forEach((t, i) => { const was = tAttr(t, 'name') || `Sheet${i + 1}`; if (was !== names[i]) renamed.set(was, names[i]); });

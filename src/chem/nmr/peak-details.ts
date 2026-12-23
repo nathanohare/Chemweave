@@ -1,9 +1,11 @@
+import { ATOM_LABEL, PEAK_DETAILS_START } from './frequency';
+
 /** Multiplicities as written in any case: s, d, dd, ddt, quint, sept, m … */
-const MULT_ANY = /^(?:(br\.?|broad|app\.?|apparent|ap)\s*)?(s|d|t|q|p|quint|quin|pent|sext|sex|sept|hept|m|[dtq]{2,5})(?![a-z])/i;
+const MULT_ANY = /^(?:(br\.?|broad|app\.?|apparent|ap(?!p))\s*)?(s|d|t|q|p|quint|quin|pent|sext|sex|sept|hept|m|[dtq]{2,5})(?![a-z])/i;
 /** Octets, nonets and compound multiplicities with a p, sext, sept, oct or non part (dsept, dp, dquint,
- *  quintd, as the predicted table writes them): lower case only, so a label in a peak's brackets, such
+ *  quintd, as the predicted table writes them) and h, a sextet ("hextet"), alone or with a d (dh, hd; not "ph", a phenyl): lower case only, so a label in a peak's brackets, such
  *  as "Oct", "Non", "Pd" or "Pt", is not read as one. */
-const MULT_LOWER = /^(?:([Bb][Rr]\.?|[Bb]road|[Aa]pp\.?|[Aa]pparent|[Aa]p)\s*)?(oct|non|(?:sext|sept|oct|non|quint|quin|pent|hept|sex|[dtqp]){2,5})(?![A-Za-z])/;
+const MULT_LOWER = /^(?:([Bb][Rr]\.?|[Bb]road|[Aa]pp\.?|[Aa]pparent|[Aa]p(?!p))\s*)?(oct|non|h|d{1,2}h|hd{1,2}|(?:sext|sept|oct|non|quint|quin|pent|hept|sex|[dtqp]){2,5})(?![A-Za-z])/;
 
 /** A multiplicity spelled out: "septet", "broad singlet", "doublet of doublets", "doublet-of-doublets",
  *  "doublet of multiplets", "double doublet", "septuplet" (each part's word, singular or plural). */
@@ -45,9 +47,9 @@ function abbreviated(s: string): RegExpExecArray | null {
   return out;
 }
 
-/** The parts of a multiplicity, each in the predicted table's spelling: "dquint" is d then p, "sex" is sext. */
+/** The parts of a multiplicity, each in the predicted table's spelling: "dquint" is d then p, "sex" and "h" are sext. */
 export function multParts(w: string): string[] {
-  const same: Record<string, string> = { quint: 'p', quin: 'p', pent: 'p', hept: 'sept', sex: 'sext' };
+  const same: Record<string, string> = { quint: 'p', quin: 'p', pent: 'p', hept: 'sept', sex: 'sext', h: 'sext' };
   return (w.toLowerCase().match(/sext|sept|oct|non|quint|quin|pent|hept|sex|[a-z]/g) ?? []).map((x) => same[x] ?? x);
 }
 
@@ -142,6 +144,8 @@ export function plainSpaces(text: string): string {
 
 /** A shift's name, with the nucleus it is of or none, at the end of a text: "δ", "δF", "δ19F", "δ_{P}". */
 const DELTA_AT_END = /[δ𝛿]\s?_?\{?[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}(?:[A-Z][a-z]?)?\}?$/u;
+/** The deltas a PDF or a word processor writes for a shift's name, the math bold and italic ones (𝛅 𝛿 𝜹 𝝳 𝞭) and ẟ, as a plain δ, so one glued to its shift ("𝛿7.26") is read. */
+export const plainDelta = (text: string): string => text.replace(/[\u{1D6C5}\u{1D6FF}\u{1D739}\u{1D773}\u{1D7AD}\u1E9F]/gu, 'δ');
 /** The unit of a number before it, "7.40 ppm" (only its last characters are looked at). */
 const NUMBER_WITH_UNIT = /\d\s{0,3}(?:ppm|[kMG]?Hz|°C)$/i;
 
@@ -210,8 +214,11 @@ export function peakCount(details: string, unit: 'H' | 'C'): number | null {
     .replace(/J[ \t\u00a0]{0,3}_?\{?(?:\d{1,3}(?!Hz)[A-Z][a-z]?[ \t\u00a0]{0,3}[,;][ \t\u00a0]{0,3}(?:\d{1,3})?|[A-Z][a-z]?[ \t\u00a0]{0,3}[,;][ \t\u00a0]{0,3}\d{1,3})[A-Z][a-z]?(?![a-z])\}?(?=[ \t\u00a0]{0,3}(?:[=:≈~]|\d))/g, 'J');
   const m = unit === 'H' ? /(?:^|[^A-WYZa-wyz\d.])(\d+(?:\.\d+)?)\s*H\b/.exec(count) : /(?:^|[^A-WYZa-wyz\d.])(\d+)\s*C\b/.exec(count);
   if (m) return Number(m[1]);
-  // (a count written as a product, "128.5 (2 × C)")
-  const times = unit === 'H' ? /(?:^|[^\w.])(\d+)\s*[×x]\s*H\b/.exec(count) : /(?:^|[^\w.])(\d+)\s*[×x]\s*C\b/.exec(count);
+  // (a count written as a product, "128.5 (2 × C)", also with the carbon's hydrogens, "129.0 (2 × CH)", "21.0 (2 × CH3)", and such
+  // a carbon counted with no sign, "21.0 (2CH3)", as a whole part of the brackets: not the number of "C-2 CH" or "3 CH2", nor 13CH3's;
+  // and one after its O, N, S, = or Ar, "(2 × OCH3)", "(2 × ArC)")
+  const times = unit === 'H' ? /(?:^|[^\w.])(\d+)\s*[×x]\s*H\b/.exec(count)
+    : /(?:^|[^\w.])(\d+)\s*[×x]\s*(?:[ONS=]|Ar-?)?C(?:[HDF][23]?|q)?\b/.exec(count) ?? /(?:^|[,;])\s{0,3}([2-9])C(?:H[23]?|q)\s{0,3}(?=[,;]|$)/.exec(count);
   return times ? Number(times[1]) : null;
 }
 
@@ -219,29 +226,61 @@ export function peakCount(details: string, unit: 'H' | 'C'): number | null {
  *  stop and a space, or a space alone, "…, 1.2 (s, 3H)", "2H. 1.2 (s, 3H)", "2H 1.2 (s, 3H)": a number or range with brackets. */
 export const NEXT_PEAK = /(?:[,;]\s{0,3}|\.\s{1,3}|\s{1,3})-?\d+(?:\.\d+)?(?:\s{0,3}[-‒–—−]\s{0,3}-?\d+(?:\.\d+)?)?\s{0,3}\(/y;
 
-/** Where a bracket never closed ends before a bare decimal, ", 128.5" (sticky, at the comma or semicolon), once its Hz has been read:
- *  not a J value of its own ("J = 245.0, 21.0 Hz") nor a count ("0.5 H"). */
-export const NEXT_BARE_SHIFT = /[,;]\s{0,3}-?\d+\.\d+(?!\d)(?!\s{0,3}(?:[Hh][Zz]|[HC]\b))/y;
+/** Where a bracket never closed ends before a bare decimal, ", 128.5" (sticky, at the comma or semicolon): not a J value of its own,
+ *  whose Hz may come only after the values that follow it ("J = 245.0 Hz, 21.0, 8.5 Hz"), nor a count ("0.5 H") or a number with
+ *  the peak's count after it ("J = 8.0 Hz, 2.0, 2H"). */
+export const NEXT_BARE_SHIFT = /[,;]\s{0,3}-?\d+\.\d+(?!\d)(?!(?:\s{0,3}(?:,|and|&)\s{0,3}\d{1,4}(?:\.\d{1,4})?(?![\d.])){0,6}\s{0,3}[Hh][Zz])(?!\s{0,3}H(?![a-z])|\s{0,3},\s{0,3}\d{1,3}\s{0,3}H\b)/y;
+
+/** A value's uncertainty in its last digit, "8.0(2)", from the "(" on (sticky): no peak's details. */
+const UNCERTAINTY = /\(\d{1,2}\)/y;
+/** A multiplicity whose couplings may follow it with no J, "dd, 8.0, 2.0", at the start of a peak's details or after its count, "1H, dd, 8.0". */
+const COUPLED = /^\s{0,3}(?:\d{1,3}\s{0,3}H\s{0,3}[,;]\s{0,3})?(?:(?:br|app)\.?\s{0,3})?[dtqph]/;
+/** Whether what follows a number's "(" inside a closed bracket shows that the number is a peak of its own: a peak's details, or for a
+ *  decimal its atom's label, also before a count of H (LABEL_FIRST). */
+const LABEL_FIRST = /^[^()]{1,60}[,;]\s{0,3}\d{1,3}\s{0,3}H\s{0,3}[),;]/;
+const peakInside = (text: string, at: number, open: number): boolean => {
+  const details = text.slice(open, open + 80);
+  return PEAK_DETAILS_START.test(details) || ((ATOM_LABEL.test(details) || LABEL_FIRST.test(details)) && text.slice(at, open).includes('.', 1));
+};
+
+/** The place of the ")" that closes the "(" at a place of the text, -1 for one never closed: every bracket paired in one pass, so
+ *  a long list of brackets never closed is read in linear time. */
+export function bracketCloses(text: string): (open: number) => number {
+  const close = new Map<number, number>();
+  const open: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '(') open.push(i);
+    else if (text[i] === ')' && open.length) close.set(open.pop()!, i);
+  }
+  return (at) => close.get(at) ?? -1;
+}
 
 /**
  * Where a peak's bracket, from `from` to `to` in `text`, stops short of what follows it (-1 for none): at the
  * next peak, "7.26 (d, J = 8 Hz, 2H, 1.25 (s, 3H)", at any depth of brackets inside it, or, with `unclosed`, at a bare
- * decimal after its Hz, "162.3 (d, J(C,P) = 245.0 Hz, 128.5, 77.2". One reader for Check NMR Data and the SI Project checks.
+ * decimal after its Hz, "162.3 (d, J(C,P) = 245.0 Hz, 128.5, 77.2", or with no coupling in it, "162.3 (2C, 128.5, 77.2". A bracket
+ * that is closed holds what is written in it, "J = 8.0(2) Hz", "3 (minor)": it stops only at a number with a
+ * peak's details of its own (peakInside), the list being in a bracket itself, "(δ 7.26 (d, 2H, 1.25 (s, 3H))". One reader for Check NMR Data and the SI Project checks.
  */
 export function bracketStop(text: string, from: number, to: number, unclosed: boolean): number {
-  let bare = -1;
-  const hz = text.slice(from, to).search(/[Hh][Zz]/);
-  const afterHz = hz < 0 ? to : from + hz;
+  let hz = false, coupling = COUPLED.test(text.slice(from, from + 16));
   for (let i = from; i < to; i++) {
     const ch = text[i];
-    if (ch === ',' || ch === ';' || ch === '.' || /\s/.test(ch)) {
+    if (ch === 'J') coupling ||= !/[A-Za-z]/.test(text[i - 1] ?? '');
+    else if ((ch === 'z' || ch === 'Z') && i > from && /[Hh]/.test(text[i - 1])) hz = true;
+    const comma = ch === ',' || ch === ';';
+    if (comma || ch === '.' || /\s/.test(ch)) {
       NEXT_PEAK.lastIndex = i;
-      if (NEXT_PEAK.test(text)) return unclosed && bare >= 0 ? bare : i;
+      if (NEXT_PEAK.test(text)) {
+        const open = NEXT_PEAK.lastIndex;
+        UNCERTAINTY.lastIndex = open - 1;
+        if (!UNCERTAINTY.test(text) && (unclosed || peakInside(text, i, open))) return i;
+      }
     }
-    if (unclosed && bare < 0 && (ch === ',' || ch === ';') && i > afterHz) {
+    if (unclosed && comma && (hz || !coupling)) {
       NEXT_BARE_SHIFT.lastIndex = i;
-      if (NEXT_BARE_SHIFT.test(text)) bare = i;
+      if (NEXT_BARE_SHIFT.test(text)) return i;
     }
   }
-  return unclosed ? bare : -1;
+  return -1;
 }

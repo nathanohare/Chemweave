@@ -391,7 +391,8 @@ export function expandParas(anims: Anim[], paras: (captionId: number) => string[
       return each.flatMap((g, j) => g.map((k, l) => ({ ...a, target: { ...a.target, para: k }, byPara: undefined, lastFirst: undefined, ...(j && a.start !== 'with' ? { delay: 0 } : {}), ...(l ? { start: 'with' as const } : {}) })));
     }
     if (a.lastFirst) full.reverse();
-    return full.map((k, j) => ({ ...a, target: { ...a.target, para: k }, byPara: undefined, lastFirst: undefined, ...(j && a.start !== 'with' ? { delay: 0 } : {}) }));
+    // (written to a file, each says it came from Reverse Order: the order can't, with one paragraph)
+    return full.map((k, j) => ({ ...a, target: { ...a.target, para: k }, byPara: undefined, lastFirst: lineOf && a.lastFirst ? true : undefined, ...(j && a.start !== 'with' ? { delay: 0 } : {}) }));
   });
 }
 
@@ -1032,8 +1033,11 @@ export function timingXml(anims: Anim[], spidsOf: (a: Anim) => number[], media: 
   }).join('');
   const spids = [...new Set(live.flatMap((a) => spidsOf(a)))].filter((s) => !partly.has(s));
   const byPara = new Set(live.filter((a) => a.target.para !== undefined).flatMap((a) => spidsOf(a)));
+  // (Reverse Order: ECMA-376 Part 1, 19.5.13 bldP, rev. It is said once for the text box, so only when each of its animations has it)
+  const reversed = new Set(byPara);
+  for (const a of live) if (a.target.para !== undefined && !a.lastFirst) for (const s of spidsOf(a)) reversed.delete(s);
   const xml = `<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst>` +
-    `${mainSeq}${triggered}${clicked}${nodes}</p:childTnLst></p:cTn></p:par></p:tnLst>${spids.length ? `<p:bldLst>${spids.map((s) => `<p:bldP spid="${s}" grpId="0"${byPara.has(s) ? ' build="p"' : ''}/>`).join('')}</p:bldLst>` : ''}</p:timing>`;
+    `${mainSeq}${triggered}${clicked}${nodes}</p:childTnLst></p:cTn></p:par></p:tnLst>${spids.length ? `<p:bldLst>${spids.map((s) => `<p:bldP spid="${s}" grpId="0"${byPara.has(s) ? ' build="p"' : ''}${reversed.has(s) ? ' rev="1"' : ''}/>`).join('')}</p:bldLst>` : ''}</p:timing>`;
   // number the timing nodes in the order they are written, as PowerPoint does
   let n = 0;
   return xml.replace(/<p:cTn id="\d+"/g, () => `<p:cTn id="${++n}"`);
@@ -1047,6 +1051,9 @@ const MAX_PARA_ANIMS = 20_000;
  * (more than one where it has line breaks: those with text, or the first when none has) and whether it has text.
  */
 export type LinesOf = (captionId: number) => { at: number[]; text: boolean }[] | null;
+
+/** An on/off setting that is on, as onOff in io/ooxml.ts reads one (which would bring the Office packages' readers into every slide show). */
+const isOn = (v: string | null) => v === '1' || v === 'true' || v === 'on';
 
 /**
  * A slide's animations from PowerPoint's timing tree. `targetOfSpid` gives the object made from
@@ -1078,7 +1085,13 @@ export function readTiming(sld: Element, targetOfSpid: (spid: number) => AnimTar
     return v && v !== 'indefinite' ? Number(v) / 1000 : 0;
   };
   // the paragraphs of each text box played one at a time, as PowerPoint lists them
-  const paraBuilt = new Set(Array.from(timing.getElementsByTagNameNS(P, 'bldP')).filter((b) => b.getAttribute('build') === 'p').map((b) => Number(b.getAttribute('spid'))));
+  const builds = Array.from(timing.getElementsByTagNameNS(P, 'bldP')).filter((b) => b.getAttribute('build') === 'p');
+  // (each effect names its own by the shape and grpId, 19.5.13: a box can have two animations, one of them in reverse)
+  const buildKeys = (list: Element[]) => new Set(list.flatMap((b) => [`${Number(b.getAttribute('spid'))}`, `${Number(b.getAttribute('spid'))} ${b.getAttribute('grpId')}`]));
+  const buildKey = (tn: Element, spid: number) => (tn.hasAttribute('grpId') ? `${spid} ${tn.getAttribute('grpId')}` : `${spid}`);
+  const paraBuilt = buildKeys(builds);
+  // (those built last to first, which one paragraph's order doesn't show)
+  const paraReversed = buildKeys(builds.filter((b) => isOn(b.getAttribute('rev'))));
   for (const seq of seqs) {
     let trigger: AnimTarget | undefined;
     if (seq.getAttribute('nodeType') === 'interactiveSeq') {
@@ -1095,12 +1108,12 @@ export function readTiming(sld: Element, targetOfSpid: (spid: number) => AnimTar
       return lines.get(id)!;
     };
     // the animations of one paragraph (target.para, counted as the file does until foldParas)
-    const ofPara = new Map<Anim, { built: boolean }>();
-    const add = (a: Anim, paras: number[] | undefined, built: boolean) => {
+    const ofPara = new Map<Anim, { built: boolean; reversed: boolean }>();
+    const add = (a: Anim, paras: number[] | undefined, built: boolean, reversed: boolean) => {
       if (!paras) { out.push(a); return; }
       paras.forEach((para, k) => {
         const one: Anim = { ...a, target: { ...a.target, para }, ...(k ? { start: 'with' as const } : {}) };
-        ofPara.set(one, { built });
+        ofPara.set(one, { built, reversed });
         out.push(one);
       });
     };
@@ -1130,7 +1143,7 @@ export function readTiming(sld: Element, targetOfSpid: (spid: number) => AnimTar
             const n = Math.max(1, last - from + 1);
             if (n === 1 || out.length + n <= MAX_PARA_ANIMS) paras = Array.from({ length: n }, (_, k) => from + k);
           }
-          const built = paraBuilt.has(spid);
+          const buildOf = buildKey(tn, spid), built = paraBuilt.has(buildOf), reversed = paraReversed.has(buildOf);
           if (spTgt && spTgt.children.length && !paras) warn('Animations of only some paragraphs of a text box now move the whole text box.');
           const preset = Number(tn.getAttribute('presetID'));
           const node = tn.getAttribute('nodeType');
@@ -1143,14 +1156,14 @@ export function readTiming(sld: Element, targetOfSpid: (spid: number) => AnimTar
             const motion = tn.getElementsByTagNameNS(P, 'animMotion')[0];
             const durs = Array.from(tn.getElementsByTagNameNS(P, 'cTn')).map((c) => Number(c.getAttribute('dur'))).filter((d) => Number.isFinite(d) && d > 1);
             if (sameThing && prev.effect === 'path') continue;
-            add({ target, effect: 'path', path: motion?.getAttribute('path') ?? 'M 0 0 E', pathKind: 'custom', start: startOf, dur: (durs[0] ?? 2000) / 1000, delay: delayOf(tn), ...extra }, paras, built);
+            add({ target, effect: 'path', path: motion?.getAttribute('path') ?? 'M 0 0 E', pathKind: 'custom', start: startOf, dur: (durs[0] ?? 2000) / 1000, delay: delayOf(tn), ...extra }, paras, built, reversed);
             continue;
           }
           if (cls === 'emph') {
             const e = readEmphasis(tn, preset, warn);
-            const durs = Array.from(tn.getElementsByTagNameNS(P, 'cTn')).map((c) => Number(c.getAttribute('dur')) * (['1', 'true'].includes(c.getAttribute('autoRev') ?? '') ? 2 : 1)).filter((d) => Number.isFinite(d) && d > 1);
+            const durs = Array.from(tn.getElementsByTagNameNS(P, 'cTn')).map((c) => Number(c.getAttribute('dur')) * (isOn(c.getAttribute('autoRev')) ? 2 : 1)).filter((d) => Number.isFinite(d) && d > 1);
             if (sameThing && prev.effect === e.effect) continue;
-            add({ target, ...e, start: startOf, dur: (durs[0] ?? 2000) / 1000, delay: delayOf(tn), ...extra }, paras, built);
+            add({ target, ...e, start: startOf, dur: (durs[0] ?? 2000) / 1000, delay: delayOf(tn), ...extra }, paras, built, reversed);
             continue;
           }
           const effect: Effect = preset === 1 ? 'appear' : preset === 2 ? 'fly' : preset === 22 ? 'wipe' : preset === 10 ? 'fade' : 'fade';
@@ -1163,7 +1176,7 @@ export function readTiming(sld: Element, targetOfSpid: (spid: number) => AnimTar
             target, effect, ...(cls === 'exit' ? { exit: true } : {}),
             ...(effect === 'wipe' || effect === 'fly' ? { from: SUBTYPE_SIDE[sub] ?? 'bottom' } : {}),
             start: startOf, dur: effect === 'appear' ? 0 : (durs[0] ?? 500) / 1000, delay: delayOf(tn), ...extra,
-          }, paras, built);
+          }, paras, built, reversed);
         }
       }
     }
@@ -1179,7 +1192,7 @@ export function readTiming(sld: Element, targetOfSpid: (spid: number) => AnimTar
  * paragraph, on the lines the paragraph has here. `room`: how many lines may still be moved one by
  * one; past it a run moves the whole text box.
  */
-function foldParas(anims: Anim[], ofPara: Map<Anim, { built: boolean }>, linesOf: LinesOf, room: { left: number }, warn: (s: string) => void): Anim[] {
+function foldParas(anims: Anim[], ofPara: Map<Anim, { built: boolean; reversed: boolean }>, linesOf: LinesOf, room: { left: number }, warn: (s: string) => void): Anim[] {
   const alike = (a: Anim) => JSON.stringify([a.target.id, { ...a, target: 0, start: 0, delay: 0 }]);
   const out: Anim[] = [];
   for (let i = 0; i < anims.length;) {
@@ -1208,7 +1221,7 @@ function foldParas(anims: Anim[], ofPara: Map<Anim, { built: boolean }>, linesOf
     const up = run.every((a, k) => !k || a.target.para! > run[k - 1].target.para!);
     const down = !up && run.every((a, k) => !k || a.target.para! < run[k - 1].target.para!) && !lines?.some((l) => l.text && l.at.length > 1);
     if (all && (up || down) && run.every((a, k) => !k || (a.start === first.start && a.delay === (first.start === 'with' ? first.delay : 0)))) {
-      out.push({ ...first, target, byPara: true, ...(down ? { lastFirst: true } : {}) });
+      out.push({ ...first, target, byPara: true, ...(down || (run.length === 1 && info.reversed) ? { lastFirst: true } : {}) });
       continue;
     }
     for (const a of run) {
