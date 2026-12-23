@@ -80,11 +80,13 @@ function cellFirst(found: Bookmark[]): Map<string, number> {
   return m;
 }
 
-/** Every bookmark, in the order of the text (one on a paragraph in a table's cell is at the table's paragraph, one in a header or footer at the start of its section). */
+/** Every bookmark, in the order of the text, each name once, where a link to it goes: it can be on two places, as cells pasted whose cut was rejected (one on a paragraph in a table's cell is at the table's paragraph, one in a header or footer at the start of its section). */
 export function bookmarksOf(t: Marked): Bookmark[] {
   const out: Bookmark[] = [];
-  t.paras.forEach((p, i) => { for (const name of p?.marks ?? []) out.push({ name, para: i }); });
-  const inCells = [...cellBookmarks(t), ...hfBookmarks(t)];
+  const met = new Set<string>();
+  const first = (b: Bookmark): boolean => !met.has(b.name) && !!met.add(b.name);
+  t.paras.forEach((p, i) => { for (const name of p?.marks ?? []) { const b = { name, para: i }; if (first(b)) out.push(b); } });
+  const inCells = [...cellBookmarks(t), ...hfBookmarks(t)].filter(first);
   if (!inCells.length) return out;
   return [...out, ...inCells].map((b, k) => ({ b, k })).sort((x, y) => x.b.para - y.b.para || x.k - y.k).map((x) => x.b);
 }
