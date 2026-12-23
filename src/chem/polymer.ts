@@ -270,12 +270,12 @@ export function unpairedRepeatAtoms(doc: Doc, s: Shape): number[] {
   return best === null ? [] : [best];
 }
 
-/** Every labeled repeat group in the drawing (a label of only spaces is none). */
+/** Every labeled repeat group in the drawing. */
 export function repeatGroups(doc: Doc): RepeatGroup[] {
   const out: RepeatGroup[] = [];
   let drawn: Map<number, Shape> | undefined;
   for (const s of doc.shapes.values()) {
-    if (s.kind !== 'bracket' || !s.repeat?.trim()) continue;
+    if (s.kind !== 'bracket' || !s.repeat) continue;
     const g = repeatGroupOf(doc, s, drawn ??= drawnPairs(doc));
     if (g) out.push(g);
   }
@@ -284,7 +284,7 @@ export function repeatGroups(doc: Doc): RepeatGroup[] {
 
 /** The repeat group a labeled bracket and the one facing it make (null for any other shape, or with none facing it). */
 export function repeatGroupOf(doc: Doc, s: Shape, /** The brackets drawn as pairs, where they are known. */ drawn?: Map<number, Shape>): RepeatGroup | null {
-  if (s.kind !== 'bracket' || !s.repeat?.trim()) return null;
+  if (s.kind !== 'bracket' || !s.repeat) return null;
   const pr = partner(doc, s, drawn);
   if (!pr) return null;
   const a = spineOf(s), b = pr.spine;
