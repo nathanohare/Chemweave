@@ -1515,14 +1515,16 @@ function drawRadar(ctx: Ctx, chart: Chart, data: SeriesData[], area: Box, opt: (
     ctx.strokeStyle = GRID;
     for (const t of a.ticks) {
       ctx.beginPath();
-      for (let j = 0; j < n + ringStep; j += ringStep) { const [x, y] = at(j < n ? j : 0, t); if (j) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
+      for (let j = 0; j < n + ringStep; j += ringStep) { // bounded: a whole step of 1 or more, up to the number of categories
+        const [x, y] = at(j < n ? j : 0, t); if (j) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
       ctx.stroke();
     }
   }
   ctx.strokeStyle = AXIS;
   ctx.beginPath();
   // (to the outer ring whichever way the axis runs: with its order reversed, the maximum is at the middle)
-  for (let j = 0; j < n; j += spokeStep) { ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(ang(j)) * R, cy + Math.sin(ang(j)) * R); }
+  for (let j = 0; j < n; j += spokeStep) { // bounded: a whole step of 1 or more, up to the number of categories
+    ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(ang(j)) * R, cy + Math.sin(ang(j)) * R); }
   ctx.stroke();
   // the series
   data.forEach((d, i) => {
