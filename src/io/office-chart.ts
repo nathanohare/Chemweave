@@ -200,6 +200,7 @@ const SPARSE = 10, SHORT = 1000;
 const isSparse = (count: number, points: number): boolean => count > SHORT && points * SPARSE < count;
 /** Room for a cache's values, all empty (`sparse`: its length alone, so that a count a file only claims takes no room). */
 function emptyValues(count: number, sparse: boolean): string[] {
+  // budget: no more than MAX_POINTS, or than our own copy of the chart has (pointCount)
   if (!sparse) return Array(count).fill('');
   const out: string[] = [];
   out.length = count;
