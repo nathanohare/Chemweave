@@ -9,6 +9,7 @@ import type { Sheet } from '../sheet/workbook';
 import { hasWildcard } from '../chem/formula';
 import { fitsOnSheet, colName, cellName, keyOf, rowOf, colOf, sameRange, inRange, rangesOverlap, SHIFT_OFF_SHEET, type Range } from '../sheet/refs';
 import { isError } from '../sheet/values';
+import { calculatedIn, cellHoldsContent } from '../sheet/cell-holds';
 import { type CompoundCard, COMPOUND_FIELDS, cardFields } from '../sheet/compound';
 import { pubchemCard, PubChemError } from '../chem/pubchem';
 import { followLink } from './links-ui';
@@ -205,13 +206,18 @@ export class SheetCompounds {
     const col = region.c2 + 1;
     if (!fitsOnSheet({ r1, c1: col, r2, c2: col })) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
     const head = r1 > 0 && !s.cell(r1 - 1, c)?.compound && (table ? table.range.r1 === r1 - 1 : typeof s.values.get(keyOf(r1 - 1, c)) === 'string') ? r1 - 1 : -1;
-    let used = false;
-    for (let row = head >= 0 ? head : r1; row <= r2; row++) if (s.cell(row, col)?.input || s.cell(row, col)?.structure) used = true;
-    // (a table grown over merged cells or another table is one Excel can't open: a column is put in there too)
-    if (table && table.range.c2 === col - 1) {
-      const grown = { ...table.range, c1: col, c2: col };
-      if (s.merges.some((m) => rangesOverlap(m, grown)) || s.tables.some((t) => rangesOverlap(t.range, grown))) used = true;
-    }
+    // the cells the column takes: a table's whole height, as the table grows over them, and any compounds below it
+    const grows = !!table && table.range.c2 === col - 1;
+    const top = head >= 0 ? head : r1;
+    const area = { r1: grows ? Math.min(top, table.range.r1) : top, c1: col, r2: grows ? Math.max(r2, table.range.r2) : r2, c2: col };
+    // (content, results with nothing typed in their cells, which a formula put there would write over or block,
+    // and the cells an array that is blocked now would fill)
+    const used = s.keysIn(area).some((k) => cellHoldsContent(s.cells.get(k))) || calculatedIn(s, area)
+      || [...s.spillWanted.values(), ...s.dataTables.map((t) => t.ref), ...s.pivots.flatMap((p) => p.last ?? [])].some((R) => rangesOverlap(R, area))
+      // (a table grown over merged cells or another table is one Excel can't open: a column is put in there too)
+      || (grows && (s.merges.some((m) => rangesOverlap(m, area)) || s.tables.some((t) => rangesOverlap(t.range, area))));
+    // (a data table's results are worked out from the column just left of them: one put in between would part them)
+    if (used && s.dataTables.some((t) => t.ref.c1 <= col && t.ref.c2 >= col)) { this.host.flash('A data table (What-If Analysis) is in the way. Move the compounds or the data table, then insert the data.', 8000); return; }
     if (used && s.insertLosesData('col', col, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
     this.host.edit(`Insert ${field}`, (sh) => {
       if (used) sh.insertCols(col, 1);

@@ -21,6 +21,7 @@
 import { chargeDigitAt } from './typed-charge';
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
 import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, lowestValence, metalBondRoom, metalFormula, groupNumber, valenceOfBonds } from './elements';
+import { labelBridge } from './diatomic-bridge';
 import { isCarbonylLabel, NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
 import { hapticAllene, metalCarbonyl } from './hapto';
@@ -561,9 +562,10 @@ function carbonX(label: string): boolean {
 /**
  * Count the electrons of every metal in the structures among `atoms`, a salt's atoms with their grouped
  * counterions: each structure that has a metal, once, in order, whichever structure's atom comes first (a
- * bromide drawn before its metal complex is not the one counted; outside review of PR #1250).
+ * bromide drawn before its metal complex is not the one counted; outside review of PR #1250). `typedIons`: how many
+ * text boxes are anions of the salt.
  */
-export function countSaltElectrons(doc: Doc, atoms: Iterable<number>): MetalCount[] {
+export function countSaltElectrons(doc: Doc, atoms: Iterable<number>, typedIons = 0): MetalCount[] {
   const list = [...atoms];
   // (the structures among the atoms, each once: a bare metal ion has counterions when there is more than one)
   const seen = new Set<number>();
@@ -579,10 +581,15 @@ export function countSaltElectrons(doc: Doc, atoms: Iterable<number>): MetalCoun
     if (done.has(id)) continue;
     const frag = doc.fragmentOf(id);
     for (const x of frag) done.add(x);
+    // (a counterion joined by an ionic bond is in the same structure)
+    const ionic = [...frag].some((x) => isMetalAtom(doc.atoms.get(x)) && (doc.adj.get(x) ?? []).some((bid) => {
+      const b = doc.bonds.get(bid), o = b?.display === 'ionic' ? doc.atoms.get(b.a1 === x ? b.a2 : b.a1) : undefined;
+      return !!o && ionCharge(o) < 0;
+    }));
     // (only a d-block metal: no d0 line for the Na+ of a sodium salt, nor 18 electrons for the aluminum of [AlCl4]-, and one with
     // ligands, as the selected-complex count reads, or a bare ion that has counterions, Fe2+ with two Cl-, which is the complex-like
     // part of its salt; outside review of PR #1269)
-    if ([...frag].some((x) => isMetalAtom(doc.atoms.get(x)))) out.push(...countElectrons(doc, id).filter((c) => isTransitionCount(c) && (c.ligands.length > 0 || structures > 1)));
+    if ([...frag].some((x) => isMetalAtom(doc.atoms.get(x)))) out.push(...countElectrons(doc, id).filter((c) => isTransitionCount(c) && (c.ligands.length > 0 || structures > 1 || (ionCharge(doc.atoms.get(c.metal)!) > 0 && (ionic || typedIons > 0)))));
   }
   return out;
 }
@@ -892,6 +899,8 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
 
     if (a.label) {
       const others = all.filter((b) => !outsideValence(b) && !toMetal.includes(b)).reduce((s, b) => s + b.order, 0);
+      // (a group with a bond at each end, CH2CH2 or CONH: each end shares its electrons, X, as the molfile writer joins it)
+      if (labelBridge(doc, a)) { for (const b of plain) share1(a.label, b.order, [b]); continue; }
       // (a contracted label is read by the group it keeps first: its name stands for a class only
       // when the group is that ligand, or, for a chelate, has the same donor atoms: an iPr pincer
       // under the label PNP is still the three-site pincer; Ind over a propyl group is a σ-alkyl)

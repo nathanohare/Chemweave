@@ -235,6 +235,77 @@ export function wholeLabel(label: string, ext: 0 | 1): MiniGraph | null {
   return whole ? g : null;
 }
 
+/** A label joined by a bond at each end, read as its text says: its atoms and the one the bond at the end of its text meets. */
+export interface LinkRead { graph: MiniGraph; /** The atom the text's left end is. */ left: number; /** The atom the text's right end is. */ right: number }
+
+/** The elements whose hydrogens the valence rule gives in a saved structure: B, C, N, O, Si, P, S. */
+const LINKED = new Set([5, 6, 7, 8, 14, 15, 16]);
+
+/**
+ * A label with a bond at its left end and one at its right, read as a group with two free valences on
+ * different atoms: ethane-1,2-diyl for CH2CH2, (CH2)2 and C2H4 (IUPAC Blue Book 2013, P-29.3.2.2), –C(=O)–NH–
+ * for CONH, –O–CH2– for OCH2. The free valences are those the written hydrogens leave. Null where they are on one
+ * atom (CH2, CO, CHMe, SO2: both bonds are that atom's), where there is none for the second bond (CH2CH3), or more
+ * than one place for it (CH2CHCH2), for an abbreviation, and for an ion. `a`, `b`: the bonds' orders, left and right.
+ */
+export function linkRead(label: string, a = 1, b = 1): LinkRead | null {
+  if (a < 1 || b < 1) return null;
+  const key = `${a}|${b}|${label}`, known = linkReads.get(key);
+  if (known !== undefined) return known;
+  const read = readLink(label, a, b);
+  if (linkReads.size > 2000) linkReads.clear();
+  linkReads.set(key, read);
+  return read;
+}
+
+const linkReads = new Map<string, LinkRead | null>();
+
+function readLink(label: string, a: number, b: number): LinkRead | null {
+  const text = label.trim();
+  // (CnH2n between two single bonds is the straight chain, as C3H7 on one is n-propyl; CHOH is a carbon with its OH, as in CH2CHOH)
+  const chain = /^C(\d{1,3})H(\d{1,3})$/.exec(text);
+  const read = chain && a === 1 && b === 1 && +chain[1] > 1 && +chain[2] === 2 * +chain[1] ? `(CH2)${chain[1]}` : text.replace(/CHOH(?=.)/g, 'CH(OH)');
+  if (NICKNAMES[read] || isGenericLabel(read)) return null;
+  // (O2SCH2 and (O)CCH2: the oxygens may be the next atom's =O, so the left end can't be told)
+  if (/^(\(O\)|O2S.)/.test(read)) return null;
+  // (read from the atom one of the ends is: with the left end's bond on it, or the right end's)
+  for (const [ext, rest] of a === b ? [[a, b]] : [[a, b], [b, a]]) {
+    const { g, written, pos } = buildLabel(read, ext);
+    if (!g || !written || g.atoms.length < 2 || g.atoms.some((x) => x.dummy || x.charge || x.rad) || g.bonds.some((x) => x.order === 9)) continue;
+    // (read from an atom inside a group its text names, the ring of Ph2P: no place for a bond)
+    if (!written.has(0) || g.atoms[0].aromatic) continue;
+    const bonds = g.bonds.map((x) => ({ ...x }));
+    // (an amine's N, H2N of H2NCH2CH2, has none: only P, S and the elements below them take a higher valence here)
+    const free = g.atoms.map((x, k) => {
+      if (!written.has(k) || x.aromatic || x.z === 1) return 0;
+      const used = valenceOfBonds([...bonds.filter((y) => y.a === k || y.b === k).map((y) => y.order), ...(k ? [] : [ext])], x.z) + (x.hCount ?? 0), low = lowestValence(x.z);
+      return low === undefined ? 0 : used < low ? low - used : x.z < 10 ? Math.min(0, low - used) : metalBondRoom(x.z, used) ?? 0;
+    });
+    if (free.some((f) => f < 0)) continue;
+    // (two neighbors each a bond short, the CH of CHCH and the N of CHN, share a double bond)
+    const short = free.flatMap((f, k) => (f ? [k] : []));
+    if (short.length === 2 && free[short[0]] && free[short[1]]) {
+      const between = bonds.find((x) => (x.a === short[0] && x.b === short[1]) || (x.a === short[1] && x.b === short[0]));
+      if (between?.order === 1 && Math.min(free[short[0]], free[short[1]]) === 1) { between.order = 2; free[short[0]]--; free[short[1]]--; }
+    }
+    const open = free.flatMap((f, k) => (f ? [k] : []));
+    if (open.length !== 1 || !open[0] || free[open[0]] !== rest) continue;
+    const end = open[0];
+    if (!LINKED.has(g.atoms[0].z) || !LINKED.has(g.atoms[end].z)) continue;
+    // (more bonds than its atom can have, the P of PO3: not a structure)
+    if (g.atoms.some((x, k) => !x.aromatic && (maxValence(x.z) ?? 9) < valenceOfBonds([...bonds.filter((y) => y.a === k || y.b === k).map((y) => y.order), ...(k ? k === end ? [rest] : [] : [ext])], x.z) + (x.hCount ?? 0))) continue;
+    // (its ends' hydrogens as written: each has one of the two bonds)
+    const atoms = g.atoms.map((x, k) => (k === 0 || k === end ? { ...x, hCount: x.hCount ?? 0 } : { ...x }));
+    // (an atom of a count has no place told, an O of O2C: it is before the other end where the text starts with its element)
+    const place = (k: number) => Math.min(...[...(pos ?? [])].filter(([, x]) => x === k).map(([at]) => at));
+    const start = tokenize(read).find((t) => t.kind === 'el' && t.text !== 'H')?.text, p = place(0), q = place(end);
+    const turned = Number.isFinite(q) ? Number.isFinite(p) && q < p : p > 0 && Number.isFinite(p) && start === SYMBOLS[g.atoms[end].z];
+    if (a !== b && turned !== (ext === b)) continue;
+    return { graph: { atoms, bonds }, left: turned ? end : 0, right: turned ? 0 : end };
+  }
+  return null;
+}
+
 /** Labels that stand for "any group" and are left out of formula and mass. */
 export const GENERIC = new Set(['R', "R'", "R''", 'R1', 'R2', 'R3', 'R4', 'R5', 'X', 'Z', 'A', 'Q', 'M', 'G', 'E', 'Nu', 'LG', 'PG', 'EWG', 'EDG', 'L', 'Ln']);
 /** Numbered or primed R, Ar and Het groups (R6, R12, Ar1, R1', Ar', Het2) stand for any group too. */
@@ -2227,7 +2298,9 @@ class LabelBuilder {
       const q = a.charge + (i === site ? charge0 : 0);
       // (PF6 − and SbF6 −: a negative charge lets a heavier P or Si make six bonds)
       const max = hypervalentAnionMax(a.z, q) ?? maxValence(a.z, q);
-      let used = this.used(i) - (i === site && i > 0 && a.hCount && a.z !== 5 && a.z !== 13 ? 1 : 0);
+      // (or typed after it, NH2- and OH-)
+      const typed = i === 0 && !charge0 && this.ext > 0 && a.charge === -1 && !!a.hCount && (a.z === 7 || a.z === 8);
+      let used = this.used(i) - (typed || (i === site && a.hCount && (i > 0 || (this.ext > 0 && charge0 === -1 && (a.z === 7 || a.z === 8))) && a.z !== 5 && a.z !== 13) ? 1 : 0);
       // (the lone pair of a neutral ligand in brackets on the label's metal takes none of its valence: the N of PdCl2(NCMe)2, the O of PdCl2(THF)2)
       if (this.ligands.has(i) && !q && (a.z === 7 || a.z === 8) && used - 1 === max) used--;
       if (max !== undefined && used > max) out.push({ atom: i, z: a.z, used, max, h: a.hCount ?? 0 });
@@ -2637,14 +2710,15 @@ class LabelBuilder {
   /**
    * The − typed after a halogen of a boron, aluminum, silicon, phosphorus, arsenic or antimony with a bond
    * more than it has uncharged is that atom's: BF3− on a carbon is a trifluoroborate, [B⁻]F3. Not where
-   * it has a double bond (PO2F2−, whose O takes it), nor a CH2Cl− or BF3− alone, no such ion.
+   * it has a double bond (PO2F2−, whose O takes it), nor a CH2Cl− or BF3− alone, no such ion. A boron's or
+   * aluminum's written hydrogens count as its bonds: BH2F− on a carbon is [B⁻]H2F.
    */
   private halidesCharge(): void {
     this.g.atoms.forEach((a, i) => {
       if (a.charge !== -1 || a.dummy || !HALIDES.has(a.z)) return;
       const own = this.g.bonds.filter((b) => b.a === i || b.b === i);
       const to = own.length === 1 && own[0].order === 1 ? (own[0].a === i ? own[0].b : own[0].a) : -1, c = this.g.atoms[to];
-      if (!c || c.dummy || c.charge || c.hCount || this.body.has(to) || !ATE.has(c.z) || this.used(to) <= (maxValence(c.z, 0) ?? 0)) return;
+      if (!c || c.dummy || c.charge || (c.hCount && c.z !== 5 && c.z !== 13) || this.body.has(to) || !ATE.has(c.z) || this.used(to) <= (maxValence(c.z, 0) ?? 0)) return;
       if (this.g.bonds.some((b) => (b.a === to || b.b === to) && b.order !== 1)) return;
       a.charge = 0;
       c.charge = -1;
@@ -2796,6 +2870,8 @@ function reversedItems(items: Item[], ext: number): Item[] | 'unread' | null {
     const acyl = carboxylateFirst(items, ext, false);
     return acyl === 'unread' ? null : acyl;
   }
+  const sulfate = ext === 1 ? hydrogenSulfate(items) : null;
+  if (sulfate) return sulfate;
   const hFirst = hydrogensFirst(items, ext);
   if (hFirst) return hFirst;
   const sulfonate = sulfonateFirst(items, ext);
@@ -2805,6 +2881,15 @@ function reversedItems(items: Item[], ext: number): Item[] | 'unread' | null {
   // (an acyloxy end whose part before the C can't be read whole, MeCHCO2 or CH2CH2PhCO2: 'unread',
   // so the label is shown as one that can't be read, not read backwards as a peroxide with no flag)
   return acyl ?? esterJoinedLast(items, ext) ?? back;
+}
+
+/** HSO4 joined to a structure, the hydrogen sulfate O–S(=O)2–OH as OSO3H is, not a chain O–O–O–O–S; null for any other label. */
+function hydrogenSulfate(items: Item[]): Item[] | null {
+  const want = [['H', 1], ['S', 1], ['O', 4]] as const;
+  if (items.length !== 3 || !items.every((it, i) => 'tok' in it && it.tok.kind === 'el' && it.tok.text === want[i][0] && Math.max(1, it.tok.count) === want[i][1] && !it.tok.charge && !it.tok.mass)) return null;
+  const [h, s, o] = items as { tok: Token }[];
+  const one: Token = { ...o.tok, count: 1, explicit: false };
+  return [{ tok: one }, s, { tok: { ...o.tok, count: 2 } }, { tok: one }, h];
 }
 
 /**
@@ -3659,16 +3744,20 @@ function metalOxo(g: MiniGraph, ext: number): void {
   });
 }
 
+/** V, Nb and Ta. */
+const GROUP_5: ReadonlySet<number> = new Set([23, 41, 73]);
+
 /**
  * A phosphate or phosphonate monoester label with its 2− beside it (OPO3, PO3, CH2OPO3; AsO3 too): P(=O)(O⁻)2, one
  * charge on each of two oxygens, where the text alone reads as two P=O and one P–O with six bonds
- * on the P. The graph with its charges, and its P; null for any other label.
+ * on the P. A vanadate's too (OVO3), whose text reads as V=O and two OH. The graph with its charges, and its P; null for any other label.
  */
 function phosphateDianion(g: MiniGraph, ext: number, charge: number): { g: MiniGraph; at: number } | null {
   if (charge !== -2 || g.atoms.some((a) => a.charge)) return null;
   const on = (k: number) => g.bonds.filter((b) => b.a === k || b.b === k);
-  const found = g.atoms.flatMap((a, at) => {
-    if (a.z !== 15 && a.z !== 33) return [];
+  const found = g.atoms.flatMap((a, at): { at: number; bonds: MiniBond[] }[] => {
+    const vanadate = GROUP_5.has(a.z);
+    if (a.z !== 15 && a.z !== 33 && !vanadate) return [];
     const bonds = on(at);
     const oxo = bonds.filter((b) => {
       const o = b.a === at ? b.b : b.a;
@@ -3678,6 +3767,8 @@ function phosphateDianion(g: MiniGraph, ext: number, charge: number): { g: MiniG
     const used = valenceOfBonds(bonds.map((b) => b.order), a.z) + (a.hCount ?? 0) + (at === 0 ? ext : 0);
     // (the O of OPO3 alone is an OH, not one of the two)
     const minus = one.filter((b) => !(b.a === 0 || b.b === 0) || at === 0);
+    // (OVO3: the metal has its five bonds already, one of them an oxo's)
+    if (vanadate) return used === 5 && two.length === 1 && minus.length === 2 ? [{ at, bonds: minus }] : [];
     return used === 6 && two.length === 2 && minus.length === 1 ? [{ at, bonds: [minus[0], two[1]] }] : [];
   });
   if (found.length !== 1) return null;
@@ -3723,17 +3814,45 @@ const HIGHEST_STATE: Record<string, number> = {
   La: 3, Hf: 4, Ta: 5, W: 6, Re: 7, Os: 8, Ir: 9, Pt: 6, Au: 5, Hg: 2, Ce: 4, Th: 4, U: 6,
 };
 
+/** The most oxygens in the oxoanions of B, Si, Ge, P, As, Sb, Se and Te by oxidation state (Greenwood and Earnshaw, as HIGHEST_STATE), and in the halogens', whose own ions are read elsewhere. */
+const OXOANION_STATES: Record<string, Readonly<Record<number, number>>> = Object.assign(Object.create(null) as Record<string, Readonly<Record<number, number>>>, {
+  B: { 3: 3 }, Si: { 4: 4 }, Ge: { 4: 4 }, P: { 3: 3, 5: 4 }, As: { 3: 3, 5: 4 }, Sb: { 3: 3, 5: 4 }, Se: { 4: 3, 6: 4 }, Te: { 4: 3, 6: 6 },
+  Cl: { 1: 1, 3: 2, 5: 3, 7: 4 }, Br: { 1: 1, 3: 2, 5: 3, 7: 4 }, I: { 1: 1, 3: 2, 5: 3, 7: 6 },
+});
+
+/**
+ * The ion a label that takes no bond is with its charge, where that is one nonmetal's oxygens: orthosilicate SiO4 4−,
+ * borate BO3 3−, arsenate AsO4 3−, arsenite AsO3 3−, selenate SeO4 2−, hydrogen arsenate HAsO4 2−, each − and each hydrogen on an oxygen of its own and the rest oxo.
+ * `m`: the label as oxoMetalate splits it. Null for three oxygens or more with a charge that gives it a state it has no such ion in
+ * (ClO4 2−, PO4 2−, BO3 −, PO3 2−); undefined where it is read elsewhere (a halogen's ion) or is no such label.
+ */
+function oxoanion(m: RegExpExecArray, charge: number): MiniGraph | null | undefined {
+  const states = OXOANION_STATES[m[3]], n = /^O(\d?)$/.exec(m[5]);
+  if (!states || !n || m[4] || charge >= 0) return undefined;
+  const oxygens = Number(n[1] || 1), z = elementNumber(m[3])!, acid = m[1] ? Number(m[2] || 1) : 0;
+  const oxo = oxygens + charge - acid, state = 2 * oxygens + charge - acid;
+  // (a phosphorus keeps a hydrogen of its own, HPO3 2−, as arsenic, HAsO3 2−, does not)
+  if (acid && z === 15) return undefined;
+  if (!(oxygens <= (states[state] ?? 0)) || oxo < 0) return !acid && oxygens >= 3 ? null : undefined;
+  if (HALOGENS.has(z)) return undefined;
+  const at = (el: number, q: number, hCount = 0): MiniAtom => ({ z: el, charge: q, aromatic: false, dummy: false, hCount });
+  const atoms = [at(z, 0), ...Array.from({ length: oxygens }, (_, i) => (i < oxo ? at(8, 0) : i < oxo + acid ? at(8, 0, 1) : at(8, -1)))];
+  return { atoms, bonds: atoms.slice(1).map((_, i) => ({ a: 0, b: i + 1, order: i < oxo ? 2 : 1 })) };
+}
+const HALOGENS: ReadonlySet<number> = new Set([17, 35, 53]);
+
 /**
  * A metal's oxo ion (or thio), a label with no bond given its charge: CrO4 2−, MnO4 −, Cr2O7 2−, HCrO4 −, MoS4 2−,
  * CrO3Cl −, UO2 2+, or its halide, PtCl4 2−. Each − is on a singly bonded oxygen and the rest are oxo, a + (and a halide's −) is on the metal, with no hydrogens
  * but those written: [O-][Cr](=O)(=O)[O-] (IUPAC Red Book 2005, table IX, dioxidochromate and its like). Null for
  * one that gives the metal an oxidation state it doesn't have (CrO4 −, MnO4 +) or with more than one metal other
- * than M2O7 (Mo7O24), which isn't read; undefined for any other label.
+ * than M2O7 (Mo7O24), which isn't read; undefined for any other label. Boron's, silicon's and other nonmetals' too (oxoanion).
  */
 export function oxoMetalate(label: string, charge: number): MiniGraph | null | undefined {
   const name = label.trim().replace(/^\[([A-Za-z\d]+)\]$/, '$1');
   const m = charge && name.length <= 20 ? /^(?:(H)(\d?))?([A-Z][a-z]?)(\d*)((?:(?:O|Se|S|F|Cl|Br|I)\d*)+)$/.exec(name) : null;
   const top = m && Object.prototype.hasOwnProperty.call(HIGHEST_STATE, m[3]) ? HIGHEST_STATE[m[3]] : 0;
+  if (m && !top && !NICKNAMES[name]) return oxoanion(m, charge);
   if (!m || !top || NICKNAMES[name]) return undefined;
   const count = (s: string) => (s ? Number(s) : 1);
   const oxo: number[] = [], halide: number[] = [];

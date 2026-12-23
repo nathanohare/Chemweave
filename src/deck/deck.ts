@@ -38,6 +38,7 @@ import type { ShowSetup, CustomShow } from './show-setup';
 import { deckFormat, refLook, fitEntries, lineGap, mergeReferences, refArea, slideCiteNumbers, slideRefBlock, type DeckRefs, type LaidLine, type Measure, type RefBlock, type RefListSpec, type RefLook, type SlideRefs, type SlideZotero } from './slide-refs';
 import { citeSuper, citeText, findDuplicate, type Reference } from '../document/references';
 import { MASTER_PAGE, masterPageDoc, layoutPageDoc, masterBase, masterBoxes, readMasterPage, readLayoutPage, withLayout, captionLook, pagePlaceholders } from './master-view';
+import { apart } from '../sheet/chart-box';
 
 /**
  * Settings of the deck as a whole that aren't part of its look: how the slide show runs (Set Up
@@ -2285,7 +2286,10 @@ export class Deck {
   duplicate(indices: number[] = [this.index]): void {
     const sorted = [...new Set(indices)].filter((i) => i >= 0 && i < this.slides.length).sort((a, b) => a - b);
     if (!sorted.length) return;
-    const copies = sorted.map((i) => this.makeSlide(this.slides[i].layout, this.docOf(i).contents(), this.slides[i].notes, this.slides[i]));
+    const copies = sorted.map((i) => {
+      const c = this.docOf(i).contents();
+      return this.makeSlide(this.slides[i].layout, { ...c, shapes: c.shapes.map((s) => (s.chart ? { ...s, chart: apart(s.chart) } : s)) }, this.slides[i].notes, this.slides[i]);
+    });
     this.insert(sorted[sorted.length - 1] + 1, copies, sorted.length > 1 ? 'Duplicate Slides' : 'Duplicate Slide');
   }
 
@@ -3547,6 +3551,24 @@ export class Deck {
     const put = (v: RefListSpec | undefined) => { if (v) s.refList = { ...v }; else delete s.refList; this.looks++; this.onSwitch(); };
     put(spec);
     this.record(spec ? 'References Slide' : 'Stop Listing References', () => put(before), () => put(spec), s);
+  }
+
+  /**
+   * Another citation style, with details of its own changed (`options`). The References slide's list as
+   * Zotero wrote it is in the style it had, so it goes, as in a document, but not when nothing in the style
+   * changes. One undo step.
+   */
+  setCiteStyle(style: string, options?: DeckRefs['options']): void {
+    const { options: _o, ...cur } = this.settings.refs ?? { list: [] };
+    void _o;
+    const next: DeckRefs = { ...cur, style, ...(options && Object.keys(options).length ? { options } : {}) };
+    const listed = JSON.stringify(deckFormat(next)) === JSON.stringify(deckFormat(this.settings.refs)) ? [] : this.slides.filter((s) => s.refList?.zotero?.entries);
+    if (!listed.length) { this.setRefs(next, 'Citation Style'); return; }
+    this.setRefState(next, new Map(listed.map((s) => {
+      const { entries: _e, for: _f, ...zotero } = s.refList!.zotero!;
+      void _e; void _f;
+      return [s.id, { refs: s.refs, refLook: s.refLook, refList: { ...s.refList!, zotero }, zotero: s.zotero }];
+    })), 'Citation Style');
   }
 
   /**
