@@ -593,7 +593,7 @@ function putTitle(on: { title?: string; titleRuns?: TitleRun[] }, t: { title?: s
 const colourIn = (sp: Element | null): string | undefined => {
   // (as RGB, or by its hue, its parts or its name, with its changes: ECMA-376 Part 1, 20.1.2.3.32 srgbClr, .13 hslClr, .30 scrgbClr, .22 prstClr, .33 sysClr; one of the theme's is kept apart, schemeIn)
   const plain = !!sp && !kid(sp, 'gradFill') && !kid(sp, 'pattFill');
-  const fill = !sp || !plain ? null : sp.localName === 'solidFill' || sp.localName === 'gs' || sp.localName === 'fgClr' ? sp : sp.getElementsByTagNameNS(A_NS, 'solidFill')[0] ?? null;
+  const fill = !sp || !plain ? null : ['solidFill', 'gs', 'fgClr'].includes(sp.localName) ? sp : sp.getElementsByTagNameNS(A_NS, 'solidFill')[0] ?? null;
   const own = kids(fill)[0], col = own && own.localName !== 'schemeClr' ? drawingColour(own, []) : undefined;
   if (col) return col.toLowerCase();
   const c = sp?.getElementsByTagNameNS(A_NS, 'srgbClr')[0]?.getAttribute('val');
@@ -601,13 +601,31 @@ const colourIn = (sp: Element | null): string | undefined => {
 };
 
 /** A fill's colour of the theme (its schemeClr, with what is done to it: lumMod and the like), as DrawingML text. */
-const schemeIn = (el: Element | null): string | undefined => schemeOf(kid(el, 'solidFill', 'schemeClr'));
-
 const schemeOf = (sc: Element | null): string | undefined => {
   const name = sc?.getAttribute('val');
   if (!sc || !name) return undefined;
   const mods = kids(sc).map((m) => `<a:${m.localName}${m.hasAttribute('val') ? ` val="${xmlAttr(m.getAttribute('val')!)}"` : ''}/>`).join('');
   return `<a:schemeClr val="${xmlAttr(name)}"${mods ? `>${mods}</a:schemeClr>` : '/>'}`;
+};
+
+/**
+ * The one color that stands for what a line or a shape is filled with, as RGB or as one of the theme's: a gradient's is that of its first
+ * stop, a pattern's its foreground's (20.1.8.33 gradFill, 20.1.8.36 gs, 20.1.8.47 pattFill); neither for a picture. Null where it has no fill of its own.
+ */
+const paintIn = (el: Element | null): { color?: string; scheme?: string } | null => {
+  const f = kids(el).find((k) => ['solidFill', 'gradFill', 'pattFill', 'blipFill', 'grpFill'].includes(k.localName));
+  if (!f) return null;
+  let of: Element | null = f;
+  if (f.localName === 'gradFill') {
+    // (the first along it, whatever order the file has them in)
+    let least = Infinity;
+    of = null;
+    for (const g of kids(kid(f, 'gsLst'), 'gs')) { const at = dmlFraction(g.getAttribute('pos'), 0); if (at < least) { least = at; of = g; } }
+  } else if (f.localName === 'pattFill') of = kid(f, 'fgClr');
+  else if (f.localName !== 'solidFill') of = null;
+  if (!of) return {};
+  const color = colourIn(of);
+  return color ? { color } : { scheme: schemeOf(kid(of, 'schemeClr')) };
 };
 
 function readAxis(ax: Element | null): ChartAxis {
@@ -665,7 +683,7 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
   if (kind === 'bubble') s.size = withEq(kid(ser, 'bubbleSize', 'numRef', 'f')?.textContent);
   const sp = kid(ser, 'spPr');
   const ln = kid(sp, 'ln');
-  const lineColour = colourIn(ln);
+  const line = paintIn(ln);
   // (the fill's own colour: a theme fill with a line of a set colour is not that line's colour)
   const fillColour = colourIn(kid(sp, 'solidFill'));
   if (kind === 'scatter' || kind === 'line' || (kind === 'radar' && !fillColour)) {
@@ -674,7 +692,7 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
     // a markers-only chart (scatterStyle, ECMA-376 Part 1, 21.2.3.40)
     if (kind === 'scatter') { if (ln ? !noLine : scatterStyle !== 'marker') s.line = true; }
     else if (noLine) s.line = false;
-    if (lineColour) s.color = lineColour;
+    if (line?.color) s.color = line.color;
     const w = emuOf(ln?.getAttribute('w'));
     if (w && !noLine && Math.abs(w / 9525 - 2) > 0.3) s.lineWidth = Math.round((w / 9525) * 10) / 10;
     const dash = kid(ln, 'prstDash')?.getAttribute('val');
@@ -687,15 +705,16 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
     // (the marker's fill colour where it has a fill, as for the series: a theme fill with a border of
     // a set colour is not that border's colour; review of PR #1300)
     const mSp = kid(m, 'spPr');
-    // (a gradient's is its first color's, a pattern's its foreground's: 20.1.8.33 gradFill, 20.1.8.47 pattFill)
-    const mFill = kid(mSp, 'solidFill') ?? kid(mSp, 'gradFill', 'gsLst', 'gs') ?? kid(mSp, 'pattFill', 'fgClr');
-    // (the line's own first, also one of the theme's: a marker of another color doesn't recolor its line)
-    const lineScheme = schemeIn(ln);
-    if (!s.color && !lineScheme) s.color = colourIn(mFill ?? mSp);
-    if (!s.color) s.scheme = lineScheme ?? schemeOf(kid(mFill, 'schemeClr')) ?? (mFill ? undefined : schemeIn(kid(mSp, 'ln')));
+    // (the line's own first, also one of the theme's: a marker of another color doesn't recolor its line; a marker with no fill, a hollow one, has its border's)
+    if (!s.color) {
+      const p = line?.scheme ? line : paintIn(mSp) ?? paintIn(kid(mSp, 'ln'));
+      if (p?.color) s.color = p.color; else s.scheme = p?.scheme;
+    }
     if (bool(ser, 'smooth')) s.smooth = true;
-  } else if (fillColour && kind !== 'pie') s.color = fillColour;
-  else if (kind !== 'pie') s.scheme = schemeIn(sp);
+  } else if (kind !== 'pie') {
+    const p = paintIn(sp);
+    if (p?.color) s.color = p.color; else s.scheme = p?.scheme;
+  }
   // (labels set for the whole chart group hold for a series with none of its own, 21.2.2.49)
   const dl = kid(ser, 'dLbls') ?? labels;
   if (dl && (bool(dl, 'showVal') || bool(dl, 'showPercent'))) s.labels = true;

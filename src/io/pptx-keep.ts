@@ -95,6 +95,8 @@ const NUMBER_ATTRS = new Set(['marL', 'marR', 'indent', 'lvl', 'defTabSz', 'sz',
 /** What the values of some of them can be, whole numbers with no unit (dml-main.xsd of ECMA-376 Part 1: ST_TextFontSize, ST_TextNonNegativePoint, ST_TextIndentLevelType, ST_TextColumnCount, ST_TextBulletStartAtNum, ST_TextMargin, ST_TextIndent, ST_TextBulletSizeDecimal, ST_TextSpacingPoint, ST_TextSpacingPercent). */
 const LIMITS: Record<string, [least: number, most: number]> = {
   sz: [100, 400000], kern: [0, 400000], lvl: [0, 8], numCol: [1, 16], startAt: [1, 32767], marL: [0, 51206400], marR: [0, 51206400], indent: [-51206400, 51206400],
+  // (a line's width, and angles in 60,000ths of a degree: ST_LineWidth, ST_PositiveFixedAngle, ST_FixedAngle)
+  w: [0, 20116800], dir: [0, 21599999], ang: [0, 21599999], kx: [-5399999, 5399999], ky: [-5399999, 5399999],
   // (values of elements: points, and percentages in thousandths)
   buSzPts: [100, 400000], buSzPct: [25000, 400000], spcPts: [0, 158400], spcPct: [0, 13200000],
 };
@@ -106,13 +108,16 @@ const LONG = new Set(['blurRad', 'rad', 'dist']);
 const inLimits = (name: string, v: string): boolean => /^\s*[+-]?\d{1,12}\s*$/.test(v) && Number(v) >= LIMITS[name][0] && Number(v) <= LIMITS[name][1];
 /** Whether a value is a length of 0 or more in EMU, with no unit (20.1.10.42 ST_PositiveCoordinate). */
 const positiveLength = (v: string): boolean => /^\s*\+?\d{1,14}\s*$/.test(v) && Number(v) <= MAX_COORD;
-/** Whether any other of them is a number, or one with a unit or a percent sign, no larger than its kind can be: a length with a unit is as long as it says (`5000pt`), not its number. */
+/** Those that can be a length with its unit (ST_TextPoint, ST_Coordinate32), and those that can be a percentage (ST_Percentage, ST_PositiveFixedPercentage). */
+const WITH_UNIT = new Set(['spc', 'defTabSz', 'pos', 'lIns', 'tIns', 'rIns', 'bIns', 'spcCol']), WITH_PERCENT = new Set(['baseline', 'sx', 'sy', 'pos']);
+/** Whether any other of them is a whole number, or a length or a percentage where it can be one, no larger than its kind can be: a length with a unit is as long as it says (`5000pt`), not its number. */
 const inRange = (name: string, v: string): boolean => {
-  const m = /^\s*([+-]?\d{1,12}(?:\.\d{1,12})?)(%|mm|cm|in|pt|pc|pi)?\s*$/.exec(v);
-  if (!m) return false;
-  const size = Math.abs(!m[2] ? Number(m[1]) : m[2] === '%' ? Number(m[1]) * 1000 : emuOf(v));
+  const most = name === 'spc' ? 400000 : MOST, t = v.trim();
+  if (/^[+-]?\d{1,12}$/.test(t)) return Math.abs(Number(t)) <= most;
+  const m = /^(-?\d{1,12}(?:\.\d{1,12})?)(%|mm|cm|in|pt|pc|pi)$/.exec(t);
+  if (!m || !(m[2] === '%' ? WITH_PERCENT : WITH_UNIT).has(name)) return false;
   // (letter spacing is in hundredths of a point, or a length: 4,000 points at most either way, 20.1.10.74 ST_TextPoint)
-  return size <= (name !== 'spc' ? MOST : m[2] && m[2] !== '%' ? 4000 * 12700 : 400000);
+  return Math.abs(m[2] === '%' ? Number(m[1]) * 1000 : emuOf(t)) <= (name === 'spc' ? 4000 * 12700 : MOST);
 };
 /** Whether an attribute of DrawingML's that must be a number isn't one ("wide", "NaN", hundreds of digits), which PowerPoint calls damaged (a light's dir is a word, 20.1.5.9 lightRig, and so is an arrowhead's w, 20.1.8.38 headEnd). */
 const badNumber = (a: Attr): boolean => !a.prefix && NUMBER_ATTRS.has(a.name) && !(a.name === 'dir' && a.ownerElement?.localName === 'lightRig') && !(a.name === 'w' && /^(head|tail)End$/.test(a.ownerElement?.localName ?? '')) && !(Object.hasOwn(LIMITS, a.name) ? inLimits(a.name, a.value) : LONG.has(a.name) ? positiveLength(a.value) : inRange(a.name, a.value));
