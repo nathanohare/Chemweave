@@ -34,7 +34,7 @@ const molOf = (smiles: string): string => {
 
 describe('a boiling point and its pressure', () => {
   // read as the Analysis panel does, from the texts PubChem's sources give, for a structure without estimates of its own
-  const r = { formula: { C: 6, H: 14 }, charge: 0, mw: 86.18, exact: 86.1096, props: null } as unknown as FragmentResult;
+  const r = { formula: 'C6H14', charge: 0, mw: 86.18, exact: 86.1096, props: null } as unknown as FragmentResult;
   const compound = (boilingPoint: string[]) => ({ density: [], meltingPoint: [], boilingPoint }) as unknown as Compound;
   const read = (texts: string[]) => benchValues(r, compound(texts)).bp;
   it('takes the value at 760 mmHg, not one measured under vacuum before it', () => {

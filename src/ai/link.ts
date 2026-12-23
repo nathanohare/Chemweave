@@ -11,6 +11,7 @@
 
 import { trimEndChars } from '../text/space-runs';
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { shownUrl, webHost } from '../web-error';
 
 export type AiProvider = 'none' | 'anthropic' | 'openai' | 'gemini' | 'compatible';
 
@@ -94,7 +95,7 @@ export function aiModel(p: AiPrefs): string {
 /** "Claude (Anthropic), claude-sonnet-5-5", for messages. */
 export function aiName(p: AiPrefs): string {
   if (p.provider === 'none') return 'No AI model';
-  const name = p.provider === 'compatible' ? (safeHost(p.base) || 'Other') : PROVIDERS[p.provider].name;
+  const name = p.provider === 'compatible' ? (webHost(p.base) || 'Other') : PROVIDERS[p.provider].name;
   return `${name}, ${aiModel(p)}`;
 }
 
@@ -113,11 +114,7 @@ export function localOnlyBlock(p: AiPrefs): string | null {
   if (!p.localOnly || p.provider === 'none') return null;
   const base = aiBase(p);
   return isLocalAddress(base) ? null
-    : `Local only is on, so nothing is sent to ${safeHost(base) || 'that service'}. Link a model on this computer (Ollama or LM Studio, under Other) in Edit ▸ Settings ▸ AI and Online, or turn Local only off there.`;
-}
-
-function safeHost(url: string): string {
-  try { return new URL(url).host; } catch { return ''; }
+    : `Local only is on, so nothing is sent to ${webHost(base) || 'that service'}. Link a model on this computer (Ollama or LM Studio, under Other) in Edit ▸ Settings ▸ AI and Online, or turn Local only off there.`;
 }
 
 /** A request to the service, before the key is added: the path after the base, and the body. */
@@ -441,7 +438,7 @@ async function send(p: AiPrefs, req: AiRequest): Promise<unknown> {
       // fetch says only "Failed to fetch": nothing there, no network, or the service refused this page
       if (e instanceof TypeError) {
         const here = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(base);
-        throw new Error(`Could not reach the AI service at ${base}. Check that it is running and the address is right` +
+        throw new Error(`Could not reach the AI service at ${shownUrl(base)}. Check that it is running and the address is right` +
           (here ? '; a model on this computer (Ollama, LM Studio) must also allow requests from this page (for Ollama, its OLLAMA_ORIGINS setting).' : ', and that this computer is online.') +
           (p.localOnly ? ' Local only does not follow a redirect to another address.' : ''));
       }

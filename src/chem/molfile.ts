@@ -4,9 +4,9 @@
 
 import { labelIsotopeAtom, labelMarksGoTo } from './label-own-marks';
 import { attachCode } from './attach-codes';
-import { Doc, isMetalAtom, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, radicalElectrons, usedStereoGroups, type Bond, type EnhancedStereo, type Shape } from '../model';
+import { Doc, isOxideBond, isMetalAtom, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, radicalElectrons, usedStereoGroups, type Bond, type EnhancedStereo, type Shape } from '../model';
 import { metalCarbonyl } from './hapto';
-import { haptoKekule } from './hapto-kekule';
+import { haptoKekule, lineLigands } from './hapto-kekule';
 import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, statedH, isMetal, leadingMetal, maxValence, negativeChargeSite, tablePosition, valenceOfBonds } from './elements';
 import { laterJoinValence, chargedMetal, metalEnds } from './later-joins';
 import { drawnCisRing } from './stereo-ring';
@@ -20,7 +20,8 @@ import { loneIon, readSpecies } from './species';
 import { diatomicBridge } from './diatomic-bridge';
 import { bridgingPairs, givenPairs, labelGivesPair } from './given-pairs';
 import { chiralPrefs, flagOwners, flagsByAtom, type ChiralFlag } from './chiral-flag';
-import { expandNumbered, repeatGroups, type RepeatExpansion, type RepeatGroup } from './polymer';
+import type { Vec } from '../geom';
+import { expandNumbered, groupsRound, repeatGroups, speciesDrawnOut, type RepeatExpansion, type RepeatGroup, type TypedAtoms } from './polymer';
 import { cleanUp } from './cleanup';
 import { maxOf } from '../io/min-max';
 import { fitsV2000, molCoord, molProgramLine } from './molfile-header';
@@ -38,6 +39,8 @@ export interface MolExport {
    * the molfile leaves out (a dative or ionic bond, for the engine; one to a multicentre point) is not here.
    */
   bondAt: Map<number, [number, number]>;
+  /** The atoms (0-based) each text box given (`species`) was written as, with where it is in the drawing. */
+  typed?: TypedAtoms[];
   /** Labels that could not be interpreted (shown as warnings). */
   unknownLabels: string[];
   /** Molfile atoms that belong to multi-atom labels (positions made up, so no stereo label for them). */
@@ -94,7 +97,7 @@ export interface MolfileOptions {
    * Text boxes read as chemistry (BF4−, DMAP) counted with the atoms: each one's molecules
    * placed round its point, as separate molecules (map −1).
    */
-  species?: { graph: MiniGraph; x: number; y: number; text?: string; drawn?: MiniGraph }[];
+  species?: { graph: MiniGraph; x: number; y: number; text?: string; drawn?: MiniGraph; from?: Vec }[];
   /** Write atom-atom map numbers (Atom.mapNo) in the mmm column, for mapped reaction SMILES and RXN files. */
   maps?: boolean;
   /**
@@ -228,7 +231,7 @@ export interface MRepeat { kind: 'MUL' | 'SRU'; atoms: number[]; parents: number
  * the same order in each (the first unit the drawn one; one unit only for a group not drawn out),
  * its count (MUL) or label (SRU), and its brackets' ends as drawn (the labelled bracket last).
  */
-export interface RepeatToWrite { kind: 'MUL' | 'SRU'; units: number[][]; mult: number; label: string; brackets: [{ x: number; y: number }, { x: number; y: number }][]; round?: boolean; /** The labeled bracket, of one not drawn out. */ id?: number }
+export interface RepeatToWrite { kind: 'MUL' | 'SRU'; units: number[][]; mult: number; label: string; brackets: [{ x: number; y: number }, { x: number; y: number }][]; round?: boolean; /** The labeled bracket, of one not drawn out. */ id?: number; /** Whether a text box read as chemistry, its middle here, is in the group too (groupsRound). */ holds?: (p: Vec) => boolean }
 
 /** What a connection table holds besides atoms and bonds. */
 export interface CtabExtra {
@@ -238,6 +241,15 @@ export interface CtabExtra {
   chiral?: boolean;
   /** Repeat groups: drawn out, as multiple groups, or not, as repeat units (V2000 M  STY … MUL or SRU, V3000 SGROUP MUL or SRU). */
   repeats?: MRepeat[];
+}
+
+/**
+ * Whether a label is a nitrogen (or phosphorus) joined to a metal, NLi or NMgBr. In a ring drawn with a circle, whether
+ * that bond is its own (N-lithiopyrrole) or its lone pair given (a pyridine's N) depends on its double bonds.
+ */
+function metalOnNitrogen(label: string): boolean {
+  const g = labelGraph(label, 2), first = g?.atoms[0];
+  return !!first && (first.z === 7 || first.z === 15) && g.bonds.some((b) => (b.a === 0 || b.b === 0) && isMetal(g.atoms[b.a === 0 ? b.b : b.a].z));
 }
 
 /** Why a connection table can't be written as V2000 (null when it can): V2000 has no coordination or hydrogen bonds and no enhanced stereo. */
@@ -542,7 +554,7 @@ function unlabelledStatedValence(doc: Doc, id: number, a: { z: number; charge: n
  * Undefined for any other label, for a count the rule already gives
  * or one above it, and beside a 1½ or partial bond, where the count depends on the ring.
  */
-export function shownValence(doc: Doc, id: number, label: string, z: number, charge: number, dative: Set<number> = new Set(), written?: ReadonlyMap<number, number>, kekule?: ReadonlyMap<number, number>): number | undefined {
+export function shownValence(doc: Doc, id: number, label: string, z: number, charge: number, dative: Set<number> = new Set(), written?: ReadonlyMap<number, number>, kekule?: ReadonlyMap<number, number>, oxides?: ReadonlySet<number>): number | undefined {
   const shown = labelHydrogens(label, z);
   if (shown === null || z === 1) return undefined;
   // (tin, lead, aluminum: the hydrogens the label shows, which the engine would count otherwise, CH3SnH3 not CH3SnH)
@@ -571,7 +583,7 @@ export function shownValence(doc: Doc, id: number, label: string, z: number, cha
   if (self?.fileLabel && self.hByRule) return undefined;
   // (a single or double bond of an η-bonded ligand written out Kekulé counts as written, not as
   // drawn: `written`. One drawn 1½ gives the label no valence of its own, as before)
-  const orders = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) && !dative.has(b.id))
+  const orders = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => (!outsideValence(b) || oxides?.has(b.id)) && !dative.has(b.id))
     .map((b) => (b.order === 1.5 ? b.order : written?.get(b.id) ?? b.order));
   if (!orders.length || orders.some((o) => o !== 1 && o !== 2 && o !== 3)) return undefined;
   const own = orders.reduce((t, o) => t + o, 0);
@@ -621,16 +633,18 @@ export function repeatsToWrite(doc: Doc, ids: Iterable<number>, x: RepeatExpansi
   const drawn = new Map((x?.drawn ?? []).map((d) => [d.group.label.id, d]));
   const spine = (s: Shape) => [{ x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }] as [{ x: number; y: number }, { x: number; y: number }];
   const out: RepeatToWrite[] = [];
+  const repeated = groups.filter((g) => g.count !== 1 && g.inner.some((id) => mine.has(id)));
   for (const g of groups) {
     if (!g.inner.length || !g.inner.every((id) => mine.has(id))) continue;
     const brackets = g.other === g.label ? [spine(g.label)] : [spine(g.other), spine(g.label)];
     const round = g.label.bracket === 'round' ? { round: true } : {};
+    const holds = (p: Vec) => (g.count === 1 ? !groupsRound(repeated, p).length && !!groupsRound([g], p).length : groupsRound(repeated, p).includes(g));
     const d = drawn.get(g.label.id);
     if (d) {
       if (d.nested) continue;
       const order = [...d.units[0].keys()];
-      out.push({ kind: 'MUL', units: d.units.map((u) => order.map((id) => u.get(id)!)), mult: d.units.length, label: g.text, brackets, ...round });
-    } else if (g.count === 1) out.push({ kind: 'MUL', units: [g.inner], mult: 1, label: g.text, brackets, ...round });
+      out.push({ kind: 'MUL', units: d.units.map((u) => order.map((id) => u.get(id)!)), mult: d.units.length, label: g.text, brackets, holds, ...round });
+    } else if (g.count === 1) out.push({ kind: 'MUL', units: [g.inner], mult: 1, label: g.text, brackets, holds, ...round });
     else {
       // (inside a group drawn out, its copies made: not written as one unit. One round groups drawn
       // out (a polymer's n, or a count too large, round a numbered group) is written with every atom
@@ -641,7 +655,7 @@ export function repeatsToWrite(doc: Doc, ids: Iterable<number>, x: RepeatExpansi
       // (one partly in a group drawn out has no unit of its own to keep: written as one unit, and said)
       if ([...drawn.values()].some((o) => !held.includes(o) && g.inner.some((id) => o.group.inner.includes(id)))) { dropped?.push(g); continue; }
       const all = [...new Set([...g.inner, ...held.flatMap((o) => o.units.flatMap((u) => [...u.values()]))])];
-      out.push({ kind: 'SRU', units: [all], mult: 0, label: g.text, brackets, ...round, id: g.label.id });
+      out.push({ kind: 'SRU', units: [all], mult: 0, label: g.text, brackets, holds, ...round, id: g.label.id });
     }
   }
   return out;
@@ -659,7 +673,7 @@ export function repeatsToWrite(doc: Doc, ids: Iterable<number>, x: RepeatExpansi
  */
 export function savedMolfile(doc: Doc, ids: number[], name: string, o: Pick<MolfileOptions, 'species' | 'maps' | 'v3000' | 'keepOrder' | 'groupsAcross'> = {}): MolExport {
   const groups = ids.length ? repeatGroups(doc) : [];
-  const x = groups.length ? expandNumbered(doc, ids, groups) : null;
+  const x = groups.length ? expandNumbered(doc, ids, groups, undefined, o.species) : null;
   const dropped: RepeatGroup[] = [];
   const reps = groups.length ? repeatsToWrite(doc, ids, x, dropped, groups) : [];
   const md = x?.doc ?? doc, mids = x?.ids ?? ids;
@@ -668,7 +682,7 @@ export function savedMolfile(doc: Doc, ids: number[], name: string, o: Pick<Molf
   // the bonds of the rest of the drawing, which would make a V3000 molfile with no reason given,
   // and so an RXN V2000 file holding it; review of #1353)
   // (the chiral flags from the drawing, which the drawn-out copy has no shapes for)
-  const ex = toMolfile(md, mids, name, { ...o, files: true, ...(x ? { flagOwners: flagOwners(doc), drawing: doc } : {}), ...(reps.length ? { repeats: reps } : {}) });
+  const ex = toMolfile(md, mids, name, { ...o, ...(o.species ? { species: speciesDrawnOut(o.species, x) } : {}), files: true, ...(x ? { flagOwners: flagOwners(doc), drawing: doc } : {}), ...(reps.length ? { repeats: reps } : {}) });
   const out = x ? { ...ex, map: ex.map.map((id) => (x.copies.has(id) ? -1 : id)) } : ex;
   return lost ? { ...out, repeatsDropped: lost } : out;
 }
@@ -696,11 +710,11 @@ export function smilesMolfile(doc: Doc, atomIds: Iterable<number>, species?: Mol
 export function drawnOutMolfile(doc: Doc, atomIds: Iterable<number>, opts: MolfileOptions = {}, groups: readonly RepeatGroup[] = repeatGroups(doc)): MolExport {
   const ids = [...atomIds];
   if (!groups.length) return toMolfile(doc, ids, '', opts);
-  const x = expandNumbered(doc, ids, groups);
+  const x = expandNumbered(doc, ids, groups, undefined, opts.species);
   const mine = new Set(ids);
   const left = (x ? x.left : groups.filter((g) => g.inner.some((id) => mine.has(id)))).some((g) => g.count !== null && g.count !== 1);
   // (the chiral flags from the drawing, which the drawn-out copy has no shapes for)
-  const ex = x ? toMolfile(x.doc, x.ids, '', { ...opts, flagOwners: opts.flagOwners ?? flagOwners(doc), drawing: opts.drawing ?? doc }) : toMolfile(doc, ids, '', opts);
+  const ex = x ? toMolfile(x.doc, x.ids, '', { ...opts, ...(opts.species ? { species: speciesDrawnOut(opts.species, x) } : {}), flagOwners: opts.flagOwners ?? flagOwners(doc), drawing: opts.drawing ?? doc }) : toMolfile(doc, ids, '', opts);
   return { ...ex, ...(x ? { map: ex.map.map((id) => (x.copies.has(id) ? -1 : id)) } : {}), ...(left ? { repeatLeft: true } : {}) };
 }
 
@@ -753,20 +767,33 @@ const MAX_TWIN = 200;
  * without two of the same end group on one end (CH=CMe2). `outer` counts each atom's bonds to the
  * rest of the structure (none for a text box); the label's own bonds are added here.
  */
-function eitherDoubles(g: MiniGraph, outer: readonly number[], smallRing = Infinity): boolean[] {
+export function eitherDoubles(g: MiniGraph, outer: readonly number[], smallRing = Infinity): boolean[] {
   const deg = [...outer];
   const doubles = g.atoms.map(() => 0);
   for (const gb of g.bonds) { deg[gb.a]++; deg[gb.b]++; if (gb.order === 2) { doubles[gb.a]++; doubles[gb.b]++; } }
   // (a C=C, C=N or N=N with something besides hydrogen on each end; not cumulated, N=C=O or N3)
   const ends = (k: number) => deg[k] >= 2 && (g.atoms[k].hCount ?? 0) <= 1 && doubles[k] === 1 && (g.atoms[k].z === 6 || g.atoms[k].z === 7);
-  // (a ring only where the group has one: fewer bonds than atoms is a tree)
+  // (a ring only where the group has one: a tree, or each piece of a salt that is one, has one atom more than bonds)
   const adjG = g.atoms.map(() => [] as number[]);
   g.bonds.forEach((gb, i) => { adjG[gb.a].push(i); adjG[gb.b].push(i); });
+  let count = 0;
+  const pieces = (): number => {
+    if (count) return count;
+    const seen = new Set<number>();
+    g.atoms.forEach((_, k) => {
+      if (seen.has(k)) return;
+      count++;
+      seen.add(k);
+      const stack = [k];
+      while (stack.length) { const x = stack.pop()!; for (const i of adjG[x]) { const o = g.bonds[i], y = o.a === x ? o.b : o.a; if (!seen.has(y)) { seen.add(y); stack.push(y); } } }
+    });
+    return count;
+  };
   // (a ring: a label's ring is laid out, so its C=C keeps the cis the layout gives it. A text box's
   // atoms are given made-up places, so there only a ring of fewer than `smallRing` atoms, whose C=C
   // has no cis or trans, counts: one in COD or cyclooctene could be either)
   const inRing = (gb: { a: number; b: number }) => {
-    if (g.bonds.length < g.atoms.length) return false;
+    if (g.bonds.length === g.atoms.length - pieces()) return false;
     const dist = new Map([[gb.a, 0]]), queue = [gb.a];
     for (let q = 0; q < queue.length; q++) {
       const x = queue[q];
@@ -907,11 +934,14 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     charged.set(c.id, -1);
     for (const b of metalBonds(c.id)) dative.add(b.id);
   }
+  // the ligands drawn with a line from a metal to each of their atoms (Split Hapto Bond)
+  const onLines = lineLigands(doc, ids, inSet);
+  const onLine = new Set(onLines.flatMap((l) => l.atoms));
   // an N-heterocyclic carbene (a carbon with two N, bonded to the metal) gives it its lone pair
   const carbene = new Set<number>();
   if (!files) for (const id of ids) {
     const a = doc.atoms.get(id)!;
-    if (a.z !== 6 || a.label || a.charge || a.radical || isMetalAtom(a) || charged.has(id)) continue;
+    if (a.z !== 6 || a.label || a.charge || a.radical || isMetalAtom(a) || charged.has(id) || onLine.has(id)) continue;
     const mb = metalBonds(id);
     if (mb.length !== 1) continue;
     const rest = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b !== mb[0]);
@@ -924,7 +954,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // engine: one of its carbons −1, the metal +1 (Cp⁻ Fe²⁺ Cp⁻ for ferrocene), so it reads as the
   // aromatic ring or allyl it is and the formula comes out right.
   const centres = new Set(ids.flatMap((id) => [...(doc.centresOf.get(id) ?? [])]));
-  const { kekule, anions, bareEnds } = haptoKekule(doc, centres, inSet, charged, false, !!opts.onHaptic);
+  // (and one drawn with a line from the metal to each of its atoms: the lines are the same bond)
+  const { kekule, anions, bareEnds, spokes } = haptoKekule(doc, centres, inSet, charged, false, !!opts.onHaptic, onLines);
+  for (const bid of spokes) dative.add(bid);
   const hapticValence = new Map<number, number>();
   for (const [anion, { valence, metal }] of anions) {
     // A file with hapto bonds shows the drawing as drawn, neutral and bonded through them (the
@@ -934,7 +966,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // end, none on a pyrrolyl's N), not one more. (A neutral ring of aromatic bonds instead is one
     // RDKit, for one, can't read.) A file without them (`multicentres` false: Marvin, CML, KET)
     // keeps the engine's ionic form, Cp⁻ and Fe²⁺, which is whole without the bonds.
-    if (files && opts.multicentres !== false) hapticValence.set(anion, valence);
+    // (as does one whose lines to the metal are ionic or partial, which no file has)
+    const line = onLines.find((l) => l.metal === metal && l.lines.has(anion))?.lines.get(anion);
+    const unwritten = !!line && outsideValence(line) && line.display !== 'dative' && line.display !== 'hydrogen';
+    if (files && opts.multicentres !== false && !unwritten) hapticValence.set(anion, valence);
     else {
       charged.set(anion, -1);
       charged.set(metal, (charged.get(metal) ?? 0) + 1);
@@ -967,8 +1002,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // Write alternating bonds where a label or the ring rules specify which atom carries H.
     // Carbon labels can also use valence that would otherwise go to a ring double bond.
     const needsKekule = a.label
-      ? !a.group && (a.z === 6 || labelHydrogens(a.label, 7) === 1 || labelHydrogens(a.label, 15) === 1)
-      : a.charge || ((a.z === 7 || a.z === 15) && doc.hasRingNH(id))
+      ? !a.group && (a.z === 6 || labelHydrogens(a.label, 7) === 1 || labelHydrogens(a.label, 15) === 1 || metalOnNitrogen(a.label) || ((a.z === 7 || a.z === 15) && toMetal(id)))
+      : a.charge || ((a.z === 7 || a.z === 15) && (doc.hasRingNH(id) || toMetal(id)))
         // (an atom of a ring fused to an η⁵ ring written out above: the drawing's own NH test sees
         // the shared bond as 1½, so a fused pyrrole's N is written out here from the bonds as written)
         || (doc.adj.get(id) ?? []).some((bid) => hapticWritten.has(bid));
@@ -996,6 +1031,14 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // in a file too (a coordination bond there), so the label's first atom and the donor keep their
   // hydrogens. A metal's bond to any other later atom is that atom's, never its first atom's lone pair.
   const joinedLater = new Set<number>();
+  // An N-oxide, sulfoxide or phosphine oxide drawn R3N→O is R3N⁺–O⁻ to the engine, one molecule (a file
+  // keeps the coordination bond that is drawn)
+  const oxides = new Set<number>();
+  if (!files) for (const id of ids) for (const bid of doc.adj.get(id) ?? []) {
+    const b = doc.bonds.get(bid)!;
+    if (b.a2 === id && inSet.has(b.a1) && isOxideBond(doc, b)) oxides.add(bid);
+  }
+  const outside = (b: Bond) => outsideValence(b) && !oxides.has(b.id);
   // (a file's bonds from a label that gives its lone pair, PPh3 or PhCH2OH on Pt)
   const fileDonor = new Set<number>();
   // (those of them written as an ordinary bond with the charges of an ate complex: N⁺–Al⁻)
@@ -1003,11 +1046,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   for (const id of ids) {
     const a = doc.atoms.get(id)!;
     if (!a.label || a.group || isMetalAtom(a)) continue;
-    const mb = metalBonds(id);
-    if (!mb.length) continue;
-    const own = metalEnds(doc, id);
+    const own = metalEnds(doc, id), mb = metalBonds(id).filter((b) => !spokes.has(b.id));
+    if (!mb.length && ![...own.keys()].some((bid) => !spokes.has(bid))) continue;
     if (own.size) {
-      for (const [bid, e] of own) { ends.set(bid, e); joinedLater.add(bid); if (e.gives) { dative.add(bid); if (files) fileDonor.add(bid); } }
+      for (const [bid, e] of own) { ends.set(bid, e); joinedLater.add(bid); if (e.gives && !outsideValence(doc.bonds.get(bid)!)) { dative.add(bid); if (files) fileDonor.add(bid); } } // (one drawn as a dative bond is written as any other is: only its end changes)
       continue;
     }
     const ext = valenceOfBonds((doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b)).map((b) => kekule.get(b.id) ?? b.order));
@@ -1029,7 +1071,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   for (const id of new Set([...wedgedFirst, ...ids])) {
     const a = doc.atoms.get(id)!;
     if (isMetalAtom(a) || charged.has(id)) continue;
-    const mb = metalBonds(id);
+    const mb = metalBonds(id).filter((b) => !spokes.has(b.id));
     if (!mb.length) continue;
     // (in a file too, a label's donor bond is a coordination bond, type 9: as an ordinary bond, a
     // reader gives PPh3's P or NH3's N one hydrogen more or less, and CO's carbon can't be read;
@@ -1039,7 +1081,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // that atom, by the rule the CDXML writer, the tooltip and Contract share, labelGivesPair: not a
       // label with a + charge of its own, nor in a file a wedged, hashed or wavy line; outside review of PR #1232)
       for (const b of mb) {
-        if (joinedLater.has(b.id) || !labelGivesPair(doc, a, b, { files, look: { ...b, ...stand?.bonds.get(b.id) } })) continue;
+        if (joinedLater.has(b.id) || !labelGivesPair(doc, a, b, { files, kekule, look: { ...b, ...stand?.bonds.get(b.id) } })) continue;
         dative.add(b.id);
         if (files) fileDonor.add(b.id);
       }
@@ -1068,7 +1110,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     if (files) continue;
     // as many as the atom's hydrogens were worked out with stay ordinary (see Doc.valenceSum)
     let own = 0;
-    for (const bid of doc.adj.get(id) ?? []) { const b = doc.bonds.get(bid)!; if (!outsideValence(b) && !mb.includes(b)) own += b.order; }
+    for (const bid of doc.adj.get(id) ?? []) { const b = doc.bonds.get(bid)!; if (!outsideValence(b) && !mb.includes(b) && !spokes.has(bid)) own += kekule.get(bid) ?? b.order; }
     let keep = doc.valenceSum(id) - own - radicalElectrons(a);
     // (a bridging atom's bond to boron, aluminum and the like is the one it gives, written below as
     // an ate complex, whichever order the bonds were drawn in: the Tebbe reagent's Cl keeps its
@@ -1096,6 +1138,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // written as an ordinary bond with the charges of an ate complex, Cl⁺–Al⁻
   for (const bid of [...dative]) {
     const b = doc.bonds.get(bid)!;
+    if (spokes.has(bid)) continue; // (an η-bonded ligand's, left out for the engine)
     const donor = isMetalAtom(doc.atoms.get(b.a1)) ? b.a2 : b.a1;
     const acceptor = donor === b.a1 ? b.a2 : b.a1;
     const d = doc.atoms.get(donor)!;
@@ -1110,6 +1153,11 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     if (joinedLater.has(bid)) ateLater.set(bid, donor);
     else charged.set(donor, (charged.get(donor) ?? 0) + 1);
     charged.set(acceptor, (charged.get(acceptor) ?? 0) - 1);
+  }
+  for (const bid of oxides) {
+    const { a1, a2 } = doc.bonds.get(bid)!;
+    charged.set(a1, (charged.get(a1) ?? 0) + 1);
+    charged.set(a2, (charged.get(a2) ?? 0) - 1);
   }
   /**
    * Atoms and bonds with their hydrogens as written (a text box read as chemistry, or a label on
@@ -1183,7 +1231,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     if (a.label) {
       // (nor an ate complex's bond to a later atom of this label, the O of CH2O on AlCl3: that atom's
       // lone pair given, read as for a dative bond, its + charge put on that atom below)
-      own = valenceOfBonds((doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) && !dative.has(b.id) && ateLater.get(b.id) !== id).map((b) => kekule.get(b.id) ?? b.order));
+      own = valenceOfBonds((doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outside(b) && !dative.has(b.id) && ateLater.get(b.id) !== id).map((b) => kekule.get(b.id) ?? b.order));
       // (a CO on a metal: carbon monoxide to the engine, and in a file M–C≡O as drawn, not a formyl group)
       const carbonyl = !a.group && isCarbonylLabel(a.label) && toMetal(id);
       // (a bond drawn to a later atom of the label, the =O at the P of C(O)P(CH3)2, is that atom's;
@@ -1235,7 +1283,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // a bare label is (shownValence), so a reader adds none, Me3Pb not Me3PbH; outside review of PR #1232)
       // (not one given the charge of an ate complex here, the Al⁻ of a chloride bridge, which is left as it was)
       const bare = !a.label && !hapticValence.has(id) && !charged.has(id) && STATED_H(a.z) && !hasImplicitH(a.z)
-        ? shownValence(doc, id, SYMBOLS[a.z], a.z, a.charge, dative, hapticKekule, kekule)
+        ? shownValence(doc, id, SYMBOLS[a.z], a.z, a.charge, dative, hapticKekule, kekule, oxides)
           // (one bonded only to a bridging SPh that gives it its pair: no bond of its own, and no hydrogens)
           ?? ((doc.adj.get(id) ?? []).every((b) => bridging.has(b)) && doc.degree(id) ? 0 : undefined)
         : undefined;
@@ -1291,7 +1339,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const met = new Map<number, number[]>();
       for (const bid of doc.adj.get(id) ?? []) {
         const xb = doc.bonds.get(bid)!;
-        if (outsideValence(xb)) continue;
+        if (outside(xb)) continue;
         const k = endOf(id, xb) - base, to = k > 0 && k < g.atoms.length ? k : 0;
         met.set(to, [...(met.get(to) ?? []), xb.order]);
       }
@@ -1320,7 +1368,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // double bond may have changed)
     const inHapto = hv === undefined && g.atoms.length === 1 && (a.label !== SYMBOLS[a.z] || bareEnds.has(id)) && (doc.adj.get(id) ?? []).some((bid) => hapticWritten.has(bid));
     const haptoH = inHapto ? labelHydrogens(labelWithoutCharge(a.label!, a.z), a.z) : null;
-    const val = hv !== undefined ? (typedH !== null ? Math.round(own) + typedH : hv) : haptoH !== null ? Math.round(own) + haptoH : g.atoms.length === 1 ? shownValence(doc, id, labelWithoutCharge(a.label!, labelZ(g, a.z)!), labelZ(g, a.z)!, a.charge + (charged.get(id) ?? 0) + g.atoms[0].charge, dative, hapticKekule, kekule) : undefined;
+    const val = hv !== undefined ? (typedH !== null ? Math.round(own) + typedH : hv) : haptoH !== null ? Math.round(own) + haptoH : g.atoms.length === 1 ? shownValence(doc, id, labelWithoutCharge(a.label!, labelZ(g, a.z)!), labelZ(g, a.z)!, a.charge + (charged.get(id) ?? 0) + g.atoms[0].charge, dative, hapticKekule, kekule, oxides) : undefined;
     // the drawn atom's own isotope and radical (a ¹³C typed CH2, a CH radical) go on the label's
     // first atom when that is the atom's element: the label's text doesn't say them (M  ISO, M  RAD)
     // (not an H-first label's, HN on a hydrogen atom: the drawn hydrogen's mass isn't the N's)
@@ -1342,7 +1390,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // that atom, not the first: F–CH2SiH2–Cl keeps both of the SiH2's hydrogens)
       for (const bid of doc.adj.get(id) ?? []) {
         const xb = doc.bonds.get(bid)!;
-        if (outsideValence(xb) || dative.has(xb.id) || ateLater.get(xb.id) === id) continue;
+        if (outside(xb) || dative.has(xb.id) || ateLater.get(xb.id) === id) continue;
         const k = endOf(id, xb) - base;
         if (k > 0 && k < g.atoms.length) { const v = valenceOfBonds([kekule.get(xb.id) ?? xb.order]); used[0] -= v; used[k] += v; }
       }
@@ -1417,7 +1465,16 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // Label draws it (Species.drawn): a side-on ligand (cod, nbd), which it draws free, is free in
   // the file too, and dppf is bonded by both P. The engine gets them free, as it gets a drawn dative bond)
   // (species given with only their text read as a label's are)
-  for (const sp of opts.species ?? []) pushWritten(((files || opts.coordination) && (sp.drawn ?? (sp.text && ligandsAsFiled(sp.text, sp.graph)))) || sp.graph, (sp.x - first.x) / L, -(sp.y - first.y) / L, -1);
+  const typed: TypedAtoms[] = [];
+  for (const sp of opts.species ?? []) {
+    const base = atoms.length;
+    pushWritten(((files || opts.coordination) && (sp.drawn ?? (sp.text && ligandsAsFiled(sp.text, sp.graph)))) || sp.graph, (sp.x - first.x) / L, -(sp.y - first.y) / L, -1);
+    const at = sp.from ?? sp, own = atoms.slice(base).map((_, k) => base + k);
+    typed.push({ x: at.x, y: at.y, atoms: own, ...(sp.from ? { copy: true as const } : {}) });
+    // (one of several atoms, BF4−, inside a repeat group's brackets is a group with its text for its label: read back
+    // as that label at its place inside them, where its atoms laid out would lie across a bracket and be left out of the unit)
+    if (files && own.length > 1 && sp.text && opts.repeats?.some((r) => r.holds?.(at))) sgroups.push({ atoms: own, label: sp.text });
+  }
   const bondAt = new Map<number, [number, number]>();
   const seen = new Set<number>();
   for (const id of ids) {
@@ -1440,14 +1497,20 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // A dative bond joins two molecules that are each whole (the formula is the same), so the
       // engine gets none; a file keeps it as a coordination bond from the donor (a1), and a
       // hydrogen bond (a1 the H) as one, both V3000 types (BIOVIA CTfile: bond types 9 and 10).
-      if (outsideValence(b) && (files || !bridging.has(b.id))) {
-      if ((files && b.display === 'hydrogen') || ((files || opts.coordination) && b.display === 'dative')) { bondAt.set(b.id, [endOf(b.a1, b), endOf(b.a2, b)]); bonds.push({ a: endOf(b.a1, b), b: endOf(b.a2, b), order: b.display === 'dative' ? 9 : 10, stereo: 0 }); }
+      // (a line to an atom of an η-bonded ligand: a coordination bond from that atom in a file or for a 3-D model,
+      // whichever way an arrow was drawn, and left out for the engine otherwise, as a hapto bond is, so ferrocene
+      // is the same molecule drawn either way)
+      const spoke = spokes.has(b.id), spokeLeft = spoke && !files && !opts.coordination;
+      if (spokeLeft && !outsideValence(b)) continue;
+      if (outside(b) && !(spoke && b.display === 'dative') && (files || !bridging.has(b.id))) {
+        if ((files && b.display === 'hydrogen') || ((files || opts.coordination) && b.display === 'dative')) { bondAt.set(b.id, [endOf(b.a1, b), endOf(b.a2, b)]); bonds.push({ a: endOf(b.a1, b), b: endOf(b.a2, b), order: b.display === 'dative' ? 9 : 10, stereo: 0 }); }
         // (an ionic or partial bond has no molfile bond type: left out, and counted so a save can say
         // so, the engine's molfile too, which NMR ▸ Save to Library keeps)
         else if (b.display === 'ionic') ionicLeft++;
         else if (b.display !== 'dative' && b.display !== 'hydrogen') partialLeft++;
         continue;
       }
+      if (spokeLeft) continue;
       bondAt.set(b.id, [endOf(b.a1, b), endOf(b.a2, b)]);
       if (dative.has(b.id)) {
         // from the atom giving the bond to the metal (V2000 bond type 9, a coordination bond)
@@ -1525,7 +1588,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   writeLabelStereo(stereoLabels, atoms, bonds);
   if (files) hydridesAsAtoms(atoms, bonds, map, inLabel, sgroups, (id) => doc.atoms.get(id)?.label ?? undefined);
   else hydridesPastDonors(atoms, bonds);
-  if (!opts.keepOrder) hydrogensLast(atoms, bonds, map, inLabel, genericAt, sgroups, bondAt);
+  if (!opts.keepOrder) hydrogensLast(atoms, bonds, map, inLabel, genericAt, sgroups, bondAt, typed);
   if (opts.genericKeys) {
     const keys = opts.genericKeys;
     for (const [i, label] of genericAt) {
@@ -1676,9 +1739,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     }
   }
   const chiral = hasAbs && (v3 || !racRel) && !(v3 && mixedAbs);
-  const repeats = files && opts.repeats?.length ? multipleGroups(opts.repeats, map, sgroups, atoms.length, L, first) : [];
+  const repeats = files && opts.repeats?.length ? multipleGroups(opts.repeats, map, sgroups, atoms.length, L, first, typed) : [];
   const extra = files ? { sgroups, chiral, ...(repeats.length ? { repeats } : {}) } : {};
-  const out = { map, bondAt, unknownLabels: unknown, inLabel, generic: genericAt, sgroups, ...(because ? { v3000Because: because } : {}), ...(multicentreLeft ? { multicentreLeft } : {}), ...(quadruple ? { quadrupleAsSingle: quadruple } : {}), ...(ionicLeft ? { ionicLeft } : {}), ...(partialLeft ? { partialLeft } : {}) };
+  const out = { map, bondAt, ...(typed.length ? { typed } : {}), unknownLabels: unknown, inLabel, generic: genericAt, sgroups, ...(because ? { v3000Because: because } : {}), ...(multicentreLeft ? { multicentreLeft } : {}), ...(quadruple ? { quadrupleAsSingle: quadruple } : {}), ...(ionicLeft ? { ionicLeft } : {}), ...(partialLeft ? { partialLeft } : {}) };
   if (opts.v3000 || because) return { molblock: v3000Molfile(head, atoms, bonds, extra), ...out };
   return { molblock: v2000Molfile(head, atoms, bonds, extra), ...out };
 }
@@ -1725,7 +1788,7 @@ function unflaggedRanks(drawing: Doc, owners: Map<number, Shape>, above: number)
  * reader can match each copied atom to the one shown. A group whose units don't come out alike (an
  * atom left out, a label written differently) is not written.
  */
-function multipleGroups(groups: RepeatToWrite[], map: number[], sgroups: MSgroup[], n: number, L: number, first: { x: number; y: number }): MRepeat[] {
+function multipleGroups(groups: RepeatToWrite[], map: number[], sgroups: MSgroup[], n: number, L: number, first: { x: number; y: number }, typed: readonly TypedAtoms[] = []): MRepeat[] {
   const at = new Map<number, number>();
   map.forEach((id, i) => { if (id >= 0 && !at.has(id)) at.set(id, i); });
   const own = new Map<number, number[]>();
@@ -1738,6 +1801,14 @@ function multipleGroups(groups: RepeatToWrite[], map: number[], sgroups: MSgroup
     const sizes = units[0].map((x) => x!.length);
     if (units.some((u) => u.length !== sizes.length || u.some((x, k) => x!.length !== sizes[k]))) continue;
     const flat = units.map((u) => u.flatMap((x) => x!));
+    // (a counterion typed as text inside the brackets, once for each unit: with its unit, as a drawn one is)
+    const boxes: number[][][] = [];
+    for (const t of typed) {
+      if (!g.holds?.(t)) continue;
+      if (t.copy) boxes.at(-1)!.push(t.atoms); else boxes.push([t.atoms]);
+    }
+    if (g.kind === 'SRU') for (const b of boxes) for (const a of b) flat[0] = [...flat[0], ...a];
+    else if (boxes.every((b) => b.length === flat.length)) for (const b of boxes) b.forEach((a, k) => { flat[k] = [...flat[k], ...a]; });
     const all = flat.flat();
     if (new Set(all).size !== all.length || all.some((k) => k < 0 || k >= n)) continue;
     out.push({ kind: g.kind, atoms: all, parents: flat[0], mult: g.mult, label: g.label, brackets: g.brackets.map(([p, q]) => [(p.x - first.x) / L, -(p.y - first.y) / L, (q.x - first.x) / L, -(q.y - first.y) / L]), ...(g.round ? { round: true } : {}) });
@@ -2138,7 +2209,7 @@ function hydridesAsAtoms(atoms: MAtom[], bonds: MBond[], map: number[], inLabel:
  * molfile's. A simple hydrogen is OpenChemLib's: plain H (no charge or isotope) with at most one
  * single bond, not to a metal other than aluminum; any other H keeps its place.
  */
-function hydrogensLast(atoms: MAtom[], bonds: MBond[], map: number[], inLabel: number[], generic: [number, string][], sgroups: MSgroup[], bondAt: Map<number, [number, number]>): void {
+function hydrogensLast(atoms: MAtom[], bonds: MBond[], map: number[], inLabel: number[], generic: [number, string][], sgroups: MSgroup[], bondAt: Map<number, [number, number]>, typed: TypedAtoms[]): void {
   const n = atoms.length;
   const simple = atoms.map((a) => a.sym === 'H' && !a.charge && !a.iso && !a.alias);
   const degree = atoms.map(() => 0);
@@ -2163,5 +2234,6 @@ function hydrogensLast(atoms: MAtom[], bonds: MBond[], map: number[], inLabel: n
   for (let k = 0; k < inLabel.length; k++) inLabel[k] = to[inLabel[k]];
   for (const g of generic) g[0] = to[g[0]];
   for (const [id, [p, q]] of bondAt) bondAt.set(id, [to[p], to[q]]);
+  for (const t of typed) t.atoms = t.atoms.map((i) => to[i]);
   for (const g of sgroups) g.atoms = g.atoms.map((k) => to[k]);
 }

@@ -17,6 +17,18 @@ export interface HandoutSetup { perPage: 1 | 2 | 3 | 4 | 6 | 9; landscape?: bool
 export const HANDOUT_COUNTS = [1, 2, 3, 4, 6, 9] as const;
 export const defaultHandout = (): HandoutSetup => ({ perPage: 3, frame: true });
 
+/** A Handout Master as a file or saved session has it, made safe: a number of slides there is a layout for (none, or 0, would never get through the slides). */
+export function handoutSetup(raw: unknown): HandoutSetup {
+  const d = defaultHandout();
+  if (!raw || typeof raw !== 'object') return d;
+  const h = raw as Partial<HandoutSetup>;
+  return {
+    perPage: HANDOUT_COUNTS.includes(h.perPage as HandoutSetup['perPage']) ? h.perPage! : d.perPage,
+    ...(h.landscape === true ? { landscape: true } : {}),
+    ...(typeof h.frame === 'boolean' ? { frame: h.frame } : {}),
+  };
+}
+
 /** A notes page: 7.5 × 10 inches (PowerPoint's notes size), turned for landscape. */
 export function notesPageSize(setup?: NotesPageSetup): SlideSize {
   return setup?.landscape ? { w: 720, h: 540 } : { w: 540, h: 720 };
@@ -291,7 +303,8 @@ export function commentPagesSvg(page: { w: number; h: number }, slideNo: number,
   const lines: PrintedLine[] = [];
   const add = (note: { author: string; date: string; text: string }, x: number) => {
     const when = note.date && !Number.isNaN(Date.parse(note.date)) ? new Date(note.date).toLocaleString() : note.date;
-    lines.push({ text: [note.author || 'Unknown author', when].filter(Boolean).join(', '), x, bold: true });
+    // (bold is wider than it is measured, by up to about a tenth)
+    for (const text of wrapped([note.author || 'Unknown author', when].filter(Boolean).join(', '), (page.w - m - x) * 0.9, size, measure)) lines.push({ text, x, bold: true });
     for (const text of wrapped(note.text, page.w - m - x, size, measure)) lines.push({ text, x, bold: false });
   };
   comments.forEach((c, i) => {

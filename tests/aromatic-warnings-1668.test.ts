@@ -87,11 +87,11 @@ describe('the warning on aromatic bonds that count as single', () => {
     onMetal(doc, ids);
     expect(warnings(doc)).toEqual([]);
   });
-  it('is on a ring with lines from a metal to its atoms, unless they give each its hydrogens', () => {
+  it('is on a ring with lines from a metal to two of its atoms, not to three or more, which are read as its middle is', () => {
     // [the ring, its atoms, those a metal has a line to, whether it is warned about]
     const cases: [string, { doc: Doc; ids: number[] }, number[], boolean][] = [
-      ['C5H5, five lines', ring(5, 1.5), [0, 1, 2, 3, 4], false], ['C5H5, three lines', ring(5, 1.5), [0, 1, 2], true], ['C5H5, two lines', ring(5, 1.5), [0, 1], true],
-      ['C5H4CH3', ring(5, 1.5, [[6, 1]]), [0, 1, 2, 3, 4], true], ['indenyl', fused(1), [0, 1, 2, 3, 4], true], ['fluorenyl', fused(2), [0, 1, 2, 3, 4], true],
+      ['C5H5, five lines', ring(5, 1.5), [0, 1, 2, 3, 4], false], ['C5H5, three lines', ring(5, 1.5), [0, 1, 2], false], ['C5H5, two lines', ring(5, 1.5), [0, 1], true],
+      ['C5H4CH3', ring(5, 1.5, [[6, 1]]), [0, 1, 2, 3, 4], false], ['indenyl', fused(1), [0, 1, 2, 3, 4], false], ['fluorenyl', fused(2), [0, 1, 2, 3, 4], false],
     ];
     for (const [name, { doc, ids }, to, warned] of cases) {
       const fe = doc.edit('Draw', () => { const m = doc.addAtom(100, 140, 26).id; for (const i of to) doc.addBond(m, ids[i]); return m; });
@@ -99,9 +99,9 @@ describe('the warning on aromatic bonds that count as single', () => {
       expect(doc.degree(fe)).toBe(to.length);
     }
   });
-  it('is on an allyl with lines from a metal, unless they give each carbon its hydrogens', () => {
+  it('is on an allyl with lines from a metal to two of its carbons, not to all three', () => {
     // [a CH3 on the middle carbon, the number of its three carbons with a line, the bonds warned about]
-    const cases: [boolean, number, number][] = [[false, 3, 0], [true, 3, 2], [false, 2, 1]];
+    const cases: [boolean, number, number][] = [[false, 3, 0], [true, 3, 0], [false, 2, 1]];
     for (const [methyl, lines, warned] of cases) {
       const doc = new Doc();
       doc.edit('Draw', () => {
@@ -113,7 +113,7 @@ describe('the warning on aromatic bonds that count as single', () => {
       expect([methyl, lines, warnings(doc).length]).toEqual([methyl, lines, warned]);
     }
   });
-  it('comes when a fused ligand on the middle of its ring is split into lines, as its formula changes', () => {
+  it('does not come when a fused ligand on the middle of its ring is split into lines, and its formula stays', () => {
     for (const n of [1, 2]) {
       const { doc, ids } = fused(n), live = new StructureChecks(doc);
       const hapto = onMetal(doc, ids);
@@ -122,9 +122,9 @@ describe('the warning on aromatic bonds that count as single', () => {
       const mass = exactMass(doc);
       doc.edit('Split Hapto Bond', () => splitHapto(doc, hapto));
       live.update();
-      expect(exactMass(doc)).not.toBeCloseTo(mass, 1);
-      expect(live.bonds.size).toBe(1);
-      expect([...live.bonds.values()].flat()).toEqual(warnings(doc));
+      expect(exactMass(doc)).toBeCloseTo(mass, 3);
+      expect(live.bonds.size).toBe(0);
+      expect(warnings(doc)).toEqual([]);
       doc.undo();
       live.update();
       expect(live.bonds.size).toBe(0);

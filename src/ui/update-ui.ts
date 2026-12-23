@@ -353,12 +353,22 @@ function restartWindow(text: string): HTMLDialogElement {
   const p = document.createElement('p');
   p.textContent = text;
   d.append(p);
-  // (Esc doesn't close it)
+  // (Esc doesn't close it: the key is stopped too, as Chromium lets a page refuse 'cancel' only once
+  // until the next click; and closed some other way, it shows again until endWindow() takes it away)
   d.addEventListener('cancel', (e) => e.preventDefault());
+  d.addEventListener('keydown', (e) => { if (e.key === 'Escape') e.preventDefault(); });
+  d.addEventListener('close', () => { if (d.isConnected && !d.open && !ended.has(d)) showWait(d); });
   document.body.append(d);
+  showWait(d);
+  return d;
+}
+
+/** Restart windows endWindow() has taken away: these stay closed. */
+const ended = new WeakSet<HTMLDialogElement>();
+
+function showWait(d: HTMLDialogElement): void {
   // (where windows can't be shown as modal, as in tests, it is just there)
   try { d.showModal(); } catch { d.setAttribute('open', ''); }
-  return d;
 }
 
 function restartText(d: HTMLDialogElement, text: string): void {
@@ -366,6 +376,7 @@ function restartText(d: HTMLDialogElement, text: string): void {
 }
 
 function endWindow(d: HTMLDialogElement): void {
+  ended.add(d);
   try { d.close(); } catch { /* not shown as modal */ }
   d.remove();
 }

@@ -109,8 +109,9 @@ export class CaseFoldingFolder extends MemoryFolder {
     const f = this.spelled(from), t = this.spelled(to);
     if (f !== t) return super.move(f, t);
     // renaming a name to itself in other letters, as such a disk allows: the files and the kept
-    // hidden copies take the new spelling, and the project is asked first, as for any move
-    const dest = to.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    // hidden copies take the new spelling, and the project is asked first, as for any move. Only the
+    // last name changes: the folders above it keep the spelling they have
+    const dest = f.slice(0, f.lastIndexOf('/') + 1) + to.replace(/\\/g, '/').replace(/\/+$/, '').split('/').pop()!;
     if (dest === f) return;
     if (this.beforeChange) await this.beforeChange(f);
     if (!(await this.exists(f))) throw new Error(`${f} is not there (it may have been moved or deleted).`);

@@ -10,10 +10,9 @@ import { plainMeasure, schemeItems } from '../chem/reaction';
 import { labelsOf } from '../chem/scheme-layout';
 import { plainText } from '../richtext';
 import { toMolfile } from '../chem/molfile';
-import { expandNumbered, numberedLeft, repeatGroups, type RepeatExpansion, type RepeatGroup } from '../chem/polymer';
+import { expandNumbered, numberedLeft as leftInDrawing, repeatGroups, speciesDrawnOut, type RepeatGroup } from '../chem/polymer';
 import { flagOwners as flagOwnersOf } from '../chem/chiral-flag';
-export { numberedLeft } from '../chem/polymer';
-import { groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
+import { chargedWithRepeats, groupedIonFragments, groupedIons, placeSpecies } from '../chem/species';
 import { readCdxml } from '../io/cdxml';
 import { chemDrawText, isCdx } from '../io/cdx';
 import type { Selection } from '../editor/editor';
@@ -27,6 +26,11 @@ import { colOf, rowOf } from '../sheet/refs';
 import { structureDoc } from '../sheet/structure-doc';
 import { ACS_1996, type DocStyle } from '../style';
 import { isHidden } from '../live/visible';
+
+/** Whether a structure, with the ions typed as text beside it, has a numbered repeat group that can't be drawn out (polymer.ts). */
+export function numberedLeft(doc: Doc, atoms: number[], groups?: readonly RepeatGroup[], ions: Iterable<Caption> = []): boolean {
+  return leftInDrawing(doc, atoms, groups, placeSpecies(doc, ions));
+}
 
 /** Where in a file a structure is. */
 export type Spot =
@@ -96,12 +100,13 @@ export function structuresIn(doc: Doc): { atoms: number[]; label?: string }[] {
  */
 export function withSalts<P extends { atoms: number[] }>(doc: Doc, parts: P[]): (P & { ions: Caption[] })[] {
   const taken = new Set<number>();
+  let groups: RepeatGroup[] | undefined;
   const out: (P & { ions: Caption[] })[] = [];
   for (const p of parts) {
     if (p.atoms.some((a) => taken.has(a))) continue;
     const atoms = new Set(p.atoms);
     let ions: Caption[] = [];
-    if (p.atoms.reduce((q, id) => { const a = doc.atoms.get(id); return q + (a ? ionCharge(a) : 0); }, 0)) {
+    if (chargedWithRepeats(doc, p.atoms, (groups ??= repeatGroups(doc)))) {
       // (a shown structure takes no hidden ion grouped with it: Find Structure would go to atoms no
       // one can see; rule 6 review of the follow-up to PR #1202)
       const shown = !p.atoms.some((id) => { const a = doc.atoms.get(id); return !!a && isHidden(a); });
@@ -132,12 +137,13 @@ export function withSalts<P extends { atoms: number[] }>(doc: Doc, parts: P[]): 
  * `groups`: every repeat group in the drawing, to look them up once for many structures.
  */
 export function saltMolfile(doc: Doc, s: { atoms: number[]; ions: Caption[] }, forFile = false, flagOwners?: Map<number, Shape>, mols?: MolNoteSource[], groups: readonly RepeatGroup[] = repeatGroups(doc)): string {
-  const species = placeSpecies(doc, s.ions);
   // (each numbered repeat group drawn out, as the Analysis panel weighs it: CH3-[CH2]4-CH3 is
   // hexane, never the propane its drawn atoms alone are. The kept molfile holds the whole molecule
   // with the group as a multiple group (read back here as its brackets and the unit drawn); the
   // drawing kept beside it (libraryPart) keeps the brackets as drawn)
-  const x = drawnOut(doc, s.atoms, groups);
+  const ions = placeSpecies(doc, s.ions);
+  const x = groups.length ? expandNumbered(doc, s.atoms, groups, undefined, ions) : null;
+  const species = speciesDrawnOut(ions, x);
   const d = x?.doc ?? doc, ids = x?.ids ?? s.atoms;
   // (the engine's with the drawn and/or stereo groups and the Rac or Rel flag, as an SI compound's
   // (engineMolfileOf): a racemate is the same library entry whichever way it was added)
@@ -172,18 +178,13 @@ export function libraryPart(doc: Doc, part: { atoms: number[]; ions: Caption[] }
   return { atoms, bonds, captions: new Set(part.ions.map((c) => c.id)), arrows: new Set(), shapes };
 }
 
-/** A structure with its numbered repeat groups drawn out (null when it has none to draw out). */
-function drawnOut(doc: Doc, atoms: number[], groups: readonly RepeatGroup[]): RepeatExpansion | null {
-  return groups.length ? expandNumbered(doc, atoms, groups) : null;
-}
-
 
 /** The structures in a drawing, each with the counterions drawn or typed beside it, as the library keeps them. */
 export function foundIn(doc: Doc, spot: Spot): Found[] {
   // (not one with a numbered repeat group that can't be drawn out: its molfile is one unit of it,
   // another compound, which would be found for that one)
   const groups = repeatGroups(doc);
-  return withSalts(doc, structuresIn(doc)).filter((s) => !numberedLeft(doc, s.atoms, groups)).map((s) => ({ spot, atoms: s.atoms, ...(s.label ? { label: s.label } : {}), molblock: saltMolfile(doc, s, false, undefined, undefined, groups) }));
+  return withSalts(doc, structuresIn(doc)).filter((s) => !numberedLeft(doc, s.atoms, groups, s.ions)).map((s) => ({ spot, atoms: s.atoms, ...(s.label ? { label: s.label } : {}), molblock: saltMolfile(doc, s, false, undefined, undefined, groups) }));
 }
 
 /** The structures in a drawing's contents (a slide, a figure, a cell). */

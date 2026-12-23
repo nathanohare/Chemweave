@@ -1,6 +1,7 @@
 // A document's words in the order they are read, those in its tables' cells with them: the text
 // with each cell's own text put in after its table's character, a line break before each cell and
-// after the last one, so nothing found or checked runs from one cell into another. Find and Replace
+// after the last one, so nothing found or checked runs from one cell into another. The words of a
+// table deleted with Track Changes are marked as deleted as it is. Find and Replace
 // and the Editor pane work through this; a change goes back to the text or the cell it is in.
 
 import type { ParaStyle, TableCell, TextRun } from '../model';
@@ -8,6 +9,7 @@ import * as rt from '../richtext';
 import { coveringCell } from '../table';
 import { storedParas } from '../text/paragraphs';
 import type { DocText } from './document';
+import { parseRev } from './revisions';
 
 /** A cell of a table in the document. */
 export interface CellPlace { id: number; r: number; c: number }
@@ -37,22 +39,23 @@ export class FlatText {
       if (mine) mine.push(p); else this.own.set(k, [p]);
     };
     const gap = () => { out.push({ text: '\n' }); at++; };
-    const add = (runs: readonly TextRun[], cell: CellPlace | null) => {
+    const add = (runs: readonly TextRun[], cell: CellPlace | null, gone?: string) => {
       let here = 0;
       piece(cell, 0);
       for (const r of runs) {
-        out.push(r);
+        out.push(gone ? { ...r, rev: gone } : r);
         at += r.text.length;
         here += r.text.length;
         const o = r.obj !== undefined ? t.objects[r.obj] : undefined;
         if (o?.kind !== 'table' || seen.has(r.obj!)) continue;
         const id = r.obj!;
         seen.add(id);
+        const del = gone ?? (parseRev(r.rev)?.kind === 'del' ? r.rev : undefined);
         o.table.rows.forEach((row, ri) => row.forEach((x, c) => {
           const cv = coveringCell(o.table, ri, c);
           if (cv.r !== ri || cv.c !== c) return;
           gap();
-          add(x.runs, { id, r: ri, c });
+          add(x.runs, { id, r: ri, c }, del);
         }));
         gap();
         piece(cell, here);

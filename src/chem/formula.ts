@@ -101,14 +101,15 @@ export function chargeText(charge: number): string {
 
 /**
  * A formula (its charge written as chargeText writes it) with real subscripts and a raised charge, for
- * places that hold only plain text (a tip, a message): C₈H₁₀N₄O₂, C₄H₁₂N₂²⁺. Never for a file or a search.
+ * places that hold only plain text (a tip, a message): C₈H₁₀N₄O₂, C₄H₁₂N₂²⁺. Never for a file, and in a search only
+ * beside the formula itself.
  */
 export function formulaCharacters(formula: string): string {
-  const m = /^(.*?)(?:\s+(\d+))?([+−])?$/.exec(formula);
-  if (!m) return formula;
+  const sign = /[+−]$/.exec(formula)?.[0] ?? '';
+  const neutral = formula.slice(0, formula.length - sign.length), size = /\s(\d+)$/.exec(neutral);
   const digits = (t: string, set: string) => t.replace(/\d/g, (d) => set[Number(d)]);
-  const body = m[1].replace(/([A-Za-z)])(\d+)/g, (_, a: string, d: string) => a + digits(d, '₀₁₂₃₄₅₆₇₈₉'));
-  return body + (m[3] ? digits(m[2] ?? '', '⁰¹²³⁴⁵⁶⁷⁸⁹') + (m[3] === '+' ? '⁺' : '⁻') : m[2] ? ` ${m[2]}` : '');
+  const body = (size ? neutral.slice(0, size.index).trimEnd() : neutral).replace(/([A-Za-z)])(\d+)/g, (_, a: string, d: string) => a + digits(d, '₀₁₂₃₄₅₆₇₈₉'));
+  return body + (sign ? digits(size?.[1] ?? '', '⁰¹²³⁴⁵⁶⁷⁸⁹') + (sign === '+' ? '⁺' : '⁻') : size ? ` ${size[1]}` : '');
 }
 
 /** A formula as written with its charge (C8H11N4O2+, C4H12N2 2+), without the charge. */
@@ -117,4 +118,16 @@ export function withoutCharge(formula: string, charge: number): string {
   const tail = chargeText(charge);
   if (formula.endsWith(tail)) return formula.slice(0, -tail.length).trimEnd();
   return formula.replace(/\s*[+\-−]$/, '');
+}
+
+/**
+ * The charge at the end of a formula as chargeText writes it (with any of +, - and −): what comes
+ * before it, its size after a space ('' when only a sign), and the sign. Null when no sign ends it.
+ */
+export function chargeAtEnd(formula: string): { body: string; size: string; sign: string } | null {
+  const sign = /[+\-−]$/.exec(formula)?.[0];
+  if (!sign) return null;
+  const head = formula.slice(0, -1);
+  const m = /^([^]*\S|)\s+(\d+)$/.exec(head);
+  return m ? { body: m[1], size: m[2], sign } : { body: head, size: '', sign };
 }

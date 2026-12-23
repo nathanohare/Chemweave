@@ -13,12 +13,12 @@ import { nestedDeeperThan, partNestingLimit, partTooDeep } from '../io/xml';
 import { writeCdxml } from '../io/cdxml-write';
 import { cdxmlToCdx, chemDrawText } from '../io/cdx';
 import { addMolfile, chemFormatOf, drawnLeftOut, queryNotes, quadrupleNote, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat } from '../io/chem-formats';
-import { splitSmilesList, molblockEnd } from '../io/batch-convert';
+import { fileLines, splitSmilesList, molblockEnd } from '../io/batch-convert';
 import { haptoJoins, smilesMolfile } from '../chem/molfile';
 import { genericNamesOf } from '../chem/markush';
-import { groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
+import { chargedWithRepeats, groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
 import { isElementList } from '../chem/labels';
-import { repeatGroups, expandNumbered, movedCuts, weighLeftUnits, leftUnitsProblem, unitMissText, type UnitMiss } from '../chem/polymer';
+import { repeatGroups, expandNumbered, movedCuts, speciesDrawnOut, weighLeftUnits, leftUnitsProblem, unitMissText, type UnitMiss } from '../chem/polymer';
 import { withRepeats } from '../ui/analysis-panel';
 import { hasWildcard, smilesHasWildcard } from '../chem/formula';
 import { recordPicture, pictureEmf, type Picture } from '../render/picture';
@@ -383,7 +383,7 @@ export async function readDrawings(file: string, input: Uint8Array | PagedInput,
     if (flatFailed) notes.push(flatFailedNote(flatFailed, file));
   } else if (ext === 'smi' || ext === 'smiles') {
     // (line numbers counted in the file, blank and # lines too, so a message points at the right line)
-    const smilesRecords = () => text().split(/\r?\n/).flatMap((line, n) => { const [r] = splitSmilesList(line); return r ? [{ n, r }] : []; });
+    const smilesRecords = () => fileLines(text()).flatMap((line, n) => { const [r] = splitSmilesList(line); return r ? [{ n, r }] : []; });
     const lines = records(smilesRecords);
     const warnings: string[] = [];
     let extraWarnings = 0;
@@ -741,16 +741,21 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
   // (pictures measure text in the fonts the PNG is drawn in, whatever the format: Node has no browser to measure with; png-fonts.ts)
   // (pictures with picture corrections, which the command line can't work in, having no browser to
   // draw them with: one whose settings hide part of it is left out, as picture-fx.ts fxSrcToShare
-  // keeps the part hidden out of any file; the others are drawn as they are, without the corrections)
-  const fxPics = [...doc.shapes.values()].filter((s) => s.kind === 'picture' && showsFx(s));
+  // keeps the part hidden out of any file; the others are drawn as they are, without the corrections.
+  // A hidden picture isn't drawn at all, so nothing of it is missing: as the renderer's sortedShapes)
+  const fxPics = [...doc.shapes.values()].filter((s) => s.kind === 'picture' && showsFx(s) && !s.hidden && !s.ole?.hidden);
   const fxHidden = fxPics.filter((s) => fxSrcToShare(s) === undefined).length;
   const fxPlain = fxPics.filter((s) => fxSrcToShare(s) !== undefined && fxSrc(s) === s.src).length;
   // (shapes filled with a picture, which is cut to the shape: left out the same way, counted as the picture is made)
   let fillsLeft = 0;
   const plural = (n: number, one: string, many: string) => `${n} picture${n === 1 ? ` ${one}` : `s ${many}`}`;
-  const fxNotes = (): string[] => [
+  // (for every format drawn from recordPicture; the note on the corrections only where a picture is really drawn)
+  const fxLeftOut = (): string[] => [
     ...(fillsLeft ? [`the picture filling ${fillsLeft === 1 ? 'a shape' : `${fillsLeft} shapes`} was left out, as the command line can't cut it to the shape: export it from the app`] : []),
-    ...(fxHidden ? [`${plural(fxHidden, 'cut to a shape, with a color made see-through or its background removed was', 'cut to a shape, with a color made see-through or their background removed were')} left out, as the command line can't work that in: export it from the app`] : []),
+    ...(fxHidden ? [`${plural(fxHidden, 'with Crop to Shape, a Transparent Color or a removed background was', 'with Crop to Shape, a Transparent Color or a removed background were')} left out, as the command line can't work that in: export it from the app`] : []),
+  ];
+  const fxNotes = (): string[] => [
+    ...fxLeftOut(),
     ...(fxPlain ? [`${plural(fxPlain, 'was', 'were')} drawn without ${fxPlain === 1 ? 'its' : 'their'} picture corrections (brightness, contrast, recoloring), which the command line can't work in: export it from the app`] : []),
   ];
   const picture = () => {
@@ -797,8 +802,8 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
       // (a dpi with decimals is made to the nearest whole one: that is not "too big")
       return { data: r.png, notes: [...fxNotes(), ...(r.dpi < Math.round(want) ? [`made at ${r.dpi} dpi, since the drawing is too big for ${want} dpi`] : []), ...r.notes] };
     }
-    case 'emf': { const p = picture(); return { data: pictureEmf(p), notes: pictureNote(p, 'left out of the EMF file, which holds the lines and text only') }; }
-    case 'pdf': { const p = picture(); return { data: await pdfOf(p, d.name), notes: pictureNote(p, 'drawn as gray boxes in the PDF file') }; }
+    case 'emf': { const p = picture(); return { data: pictureEmf(p), notes: [...fxLeftOut(), ...pictureNote(p, 'left out of the EMF file, which holds the lines and text only')] }; }
+    case 'pdf': { const p = picture(); return { data: await pdfOf(p, d.name), notes: [...fxLeftOut(), ...pictureNote(p, 'drawn as gray boxes in the PDF file')] }; }
     case 'pptx': case 'docx': return writeOffice(d, format, { chemdrawObjects: o.chemdrawObjects });
   }
 }
@@ -942,9 +947,6 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
   // (each grouped ion counts once, with a charged structure: never again with every other structure in its group)
   const usedIons = new Set<number>();
   for (const ids of sets) {
-    // (the molfile every SMILES export makes: atom maps and and/or stereo groups kept), with each
-    // numbered repeat group drawn out as the Analysis panel does, so CH3-[CH2CH2]3-CH3 is octane
-    const x = groups.length ? expandNumbered(doc, ids, groups) : null;
     // (with any ion written as text and grouped with it, BF4- beside a cation, as the Analysis panel's analysisExport has it)
     // (asked for any structure made of a charged fragment, even when the drawn ions merged here sum
     // to none: a drawn cation and anion grouped with typed K+ and Cl- still take them. A neutral
@@ -954,16 +956,19 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
       const seen = new Set<number>();
       for (const id of ids) {
         if (seen.has(id)) continue;
-        let q = 0;
-        for (const x of doc.fragmentOf(id)) { seen.add(x); const a = doc.atoms.get(x); if (a && ids.has(x)) q += ionCharge(a); }
-        if (q) return true;
+        const one: number[] = [];
+        for (const x of doc.fragmentOf(id)) { seen.add(x); if (ids.has(x)) one.push(x); }
+        if (chargedWithRepeats(doc, one, groups)) return true;
       }
       return false;
     })();
     const ions = charged ? groupedIons(doc, ids).filter((c) => !usedIons.has(c.id)) : [];
     for (const c of ions) usedIons.add(c.id);
     const species = ions.length ? placeSpecies(doc, ions) : undefined;
-    const raw = x ? smilesMolfile(x.doc, x.ids, species, doc) : smilesMolfile(doc, ids, species);
+    // (the molfile every SMILES export makes: atom maps and and/or stereo groups kept), with each
+    // numbered repeat group drawn out as the Analysis panel does, so CH3-[CH2CH2]3-CH3 is octane
+    const x = groups.length ? expandNumbered(doc, ids, groups, undefined, species) : null;
+    const raw = x ? smilesMolfile(x.doc, x.ids, species && speciesDrawnOut(species, x), doc) : smilesMolfile(doc, ids, species);
     // (an atom made for a drawn-out unit is not in the drawing; a crossing bond the drawing-out
     // moved is cut where it now is, by the molfile's atoms, as the Analysis panel's analysisExport does)
     const moved = movedCuts(x, raw);
