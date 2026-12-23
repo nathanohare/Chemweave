@@ -2,8 +2,11 @@
 // of another, every atom of a ring with too many bonds) is one row with a count, so the list stays
 // short. Clicking the row shows the next one on the drawing; Ignore All stops flagging them all.
 
+/** What a problem is on: an atom, a bond, a text box, or a repeat bracket (a shape). */
+export type WarningKind = 'atom' | 'bond' | 'caption' | 'shape';
+
 export interface WarningItem {
-  kind: 'atom' | 'bond' | 'caption';
+  kind: WarningKind;
   id: number;
   text: string[];
 }

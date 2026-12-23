@@ -439,6 +439,7 @@ class ChartPane {
     if (this.wb) this.wb.onChange = () => {};
     const wb = new Workbook([boxSheetName(start)]);
     if (start.autoChem === false) wb.autoChem = false;
+    wb.forChart = true;
     const sheet = wb.sheet;
     // (the pane's chart isn't on its sheet, so the sheet doesn't move its references: it follows
     // rows and columns inserted or deleted here as a chart on a sheet does, so a name typed in stays

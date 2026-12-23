@@ -72,8 +72,8 @@ import { hyperlinkParts } from './field-link';
 import { MATH_STRUCTURES, mathText, ommlToTex, toOmml } from '../document/math';
 import { cleanOptions, knownStyle } from '../document/cite-styles';
 import { diagramShapePrints, groupHasOtherShapes, listIndent, sameShapeLook, wspPrint, ownStyleXml, tableText, usedControlIds } from './docx-write';
-import { chartLostWarning, readChart, rethemed, themeColorsOf, withFileBook } from './office-chart';
-import { applyColorMods, dmlFraction, systemColorHex, themeColorHex, wordTintShade } from './dml-color';
+import { chartLostWarning, ownChart, readChart, themeColorsOf, withFileBook } from './office-chart';
+import { applyColorMods, dmlFraction, partsColorHex, systemColorHex, themeColorHex, wordTintShade } from './dml-color';
 import { freshBox, sameBoxData, sizedBox } from '../sheet/chart-box';
 import { chartBoxPng } from '../render/chart-box-paint';
 import { contentsAlt } from '../accessibility';
@@ -88,8 +88,8 @@ import { cropFraction, cropKeeps } from '../render/crop';
 import { trimEndWhere } from '../text/space-runs';
 import { hashOf } from '../text/hash';
 import { linePoints } from '../text/line-spacing';
-import { MAX_NOTE_MARK } from './doc-build';
-import { chunkCopy, chunkPieces, chunkText, type ChunkText } from './alt-chunk';
+import { LONG_MARK_NOTE, MAX_NOTE_MARK, shortMark, symbolSign } from './doc-build';
+import { chunkCopy, chunkPieces, chunkSays, chunkText, type ChunkText } from './alt-chunk';
 
 export interface DocxReadDeps {
   /**
@@ -413,6 +413,9 @@ interface Ctx { base: RProps; pieces: Piece[]; cell: boolean; /** Comments on a 
  */
 interface ContentsLines { at: number; levels: number; part: boolean; others: boolean; styled: boolean; deep: boolean; lines: string[]; /** The label of a table of figures ('' for every caption); left out for a table of contents. */ figures?: string }
 interface Field { /** A caption number kept as Word had it whose result is hidden text (w:vanish): its text is the cached number, shown as nothing. */ hid?: boolean; /** Its result held hidden text (and the text of it that was not deleted), and shown text that is more than spaces. */ hidSeen?: boolean; hidText?: string; visSeen?: boolean; instr: string; phase: 'instr' | 'result'; swallow: boolean; /** The field's own data (w:fldData, base64): EndNote's citations. */ data?: string; text: string; props: RProps; /** How its result's first text looks, which is what Word shows (EndNote sets superscript only there). */ shown?: RProps; done: boolean; ref?: { id: number; mark: string; text: string; above?: boolean; page?: boolean; number?: string }; toc?: boolean; /** A table of contents (TOC \\o): its object, which takes the look of its lines as Word last wrote them. */ tocId?: number; /** The lines a table of contents shows, where they may be more than the headings (contentsKept). */ list?: ContentsLines; /** A form field's settings (w:ffData), and the form field made of it. */ ff?: Element; form?: number; /** A HYPERLINK field: the link open before it, put back at its end. */ before?: { link: string | undefined }; /** A manager's citation (its object) whose shown text is kept; a manager's bibliography (its object) whose entries are kept. */ cite?: number; bib?: number; /** Its separator (where its result starts). */ sep?: Element; /** Another field inside its instruction. */ inner?: boolean; /** A field kept as Word had it: the object made of it (its result is gathered into it). */ kept?: number; /** The field itself was deleted while Word tracked changes (its result is kept as it was, deleted text and all). */ gone?: boolean }
+/** Word's lists as counted so far in one text: the number each level has reached, start overrides still to come, and the lists met. */
+interface WordCount { counters: Map<string, (number | undefined)[]>; pending: Map<string, (number | undefined)[]>; used: Set<string> }
+const wordCount = (): WordCount => ({ counters: new Map(), pending: new Map(), used: new Set() });
 /** A list item in a table cell: Word's list, and the cell paragraph it is (`idx` in `at.cell`'s paragraphs, the cell set once read). */
 interface CellNum { num: { id: string; abs: string; ilvl: number }; at: { cell?: TableCell }; idx: number }
 interface OutPara { ps: ParaStyle; runs: TextRun[]; mark: rt.RunStyle; style: string; contextual: boolean; table?: boolean; bib?: string; markRev?: string; /** A list item: Word's list (numId), the levels it uses (abstractNumId) and its level. */ num?: { id: string; abs: string; ilvl: number }; /** A list item's own w:ind as written (empty: none). */ ind?: string; /** A table's: the list items in its cells, in order, which Word counts with the rest (F2b-R05). */ cellNums?: CellNum[] }
@@ -470,8 +473,8 @@ const gridCount = (v: string | null, least: number, most = WORD_MAX_COLS): numbe
 
 type KeptDrawing = DocxModel['drawings'][number];
 
-/** What a copy of a value read from JSON costs: the characters of its texts, and some for each value, list and object in it (a short one takes far more memory than its text). */
-function copyCost(value: unknown): number {
+/** What a copy of a value read from JSON costs: the characters of its texts and names, and some for each value, list and object in it (a short one takes far more memory than its text). */
+export function copyCost(value: unknown): number {
   const todo: unknown[] = [value];
   let cost = 0;
   // bounded: each value inside once
@@ -479,10 +482,16 @@ function copyCost(value: unknown): number {
     const x = todo.pop();
     cost += 10;
     if (typeof x === 'string') cost += x.length;
-    else if (x && typeof x === 'object') { cost += 40; for (const v of Object.values(x)) todo.push(v); }
+    else if (x && typeof x === 'object') { cost += 40; for (const [k, v] of Object.entries(x)) { if (!Array.isArray(x)) cost += k.length; todo.push(v); } }
   }
   return cost;
 }
+
+/** What a plain row of text is made of (plainRow): gone into, or of its own cell's look only. A paragraph with a style is none (it may be in a list). */
+const PLAIN_ROW = new Map<string, 'in' | 'whole'>([
+  ...['tc', 'p', 'r', 'pPr'].map((n) => [n, 'in'] as const),
+  ...['trPr', 'tblPrEx', 'tcPr', 'rPr', 't', 'tab', 'jc', 'spacing', 'ind', 'keepNext', 'keepLines', 'widowControl', 'contextualSpacing', 'lastRenderedPageBreak', 'proofErr'].map((n) => [n, 'whole'] as const),
+]);
 
 class DocxReader {
   private pkg: PackageReader;
@@ -1385,6 +1394,9 @@ class DocxReader {
     return out;
   }
 
+  /** The lists counted so far in the footnotes and in the endnotes, each one text to Word, whose lists go on from note to note. */
+  private noteCounts = { foot: wordCount(), end: wordCount() };
+
   /**
    * Each numbered item's number as Word counts it (ECMA-376 §17.9): lists that share their levels
    * (an abstractNum) count on together, a list's start override applies where it is first used,
@@ -1402,10 +1414,8 @@ class DocxReader {
     return { ...p.ps, wpx: withKept(p.ps.wpx, { num: p.num.id, nk: key, nl: JSON.stringify(p.ps.numLook ?? null), ni: String(p.ps.indent ?? 0), nv: String(p.ps.level ?? 0), nr: String(p.ps.indentRight ?? 0), nd: p.ind ?? '' }) };
   }
 
-  private listNumbers(out: OutPara[]): void {
+  private listNumbers(out: OutPara[], { counters, pending, used }: WordCount = wordCount()): void {
     if (!out.some((p) => p.num || p.cellNums?.length)) return;
-    const counters = new Map<string, (number | undefined)[]>(), pending = new Map<string, (number | undefined)[]>();
-    const used = new Set<string>();
     // (the last item counted began a count: at a start override, Word's Restart Numbering, or at its
     // level's start, a list of other levels or a level begun again; kept as restart beside its start number)
     let began = false;
@@ -1743,7 +1753,7 @@ class DocxReader {
     const met = new Set(this.cmtMet);
     this.inNote = true;
     let got: ReturnType<DocxReader['boxText']>;
-    try { got = this.boxText(note); } finally { this.inNote = false; }
+    try { got = this.boxText(note, false, null, false, end ? this.noteCounts.end : this.noteCounts.foot); } finally { this.inNote = false; }
     this.fields = fields;
     this.cmtOpen = cmt;
     this.displayMath = math;
@@ -1803,7 +1813,8 @@ class DocxReader {
       text += s ? s.text : c.textContent ?? '';
       els.add(c);
     }
-    return text.trim() && text.length <= MAX_NOTE_MARK ? { els, text } : null;
+    if (text.trim().length > MAX_NOTE_MARK) this.warnings.add(LONG_MARK_NOTE);
+    return text.trim() ? { els, text: text.length <= MAX_NOTE_MARK ? text : shortMark(text.trim()) } : null;
   }
 
   /** Whether a footnote's or endnote's text is being read (noteRef). */
@@ -1939,7 +1950,7 @@ class DocxReader {
           Object.assign(this.chunksKept, last.chunksKept);
           for (const w of got.warnings) this.warnings.add(w);
           return got.doc;
-        }, (w) => this.warnings.add(w), (what) => this.warn(what === 'tables' ? 'embeddedTables' : 'embeddedPictures'));
+        }, (w) => this.warnings.add(w), (what) => this.warn(what === 'tables' ? 'embeddedTables' : 'embeddedPictures'), chunkSays(path, this.pkg.contentType(path) ?? undefined));
       } catch { t = null; }
       this.chunkRoom -= bytes?.length ?? 0;
       this.chunks.set(path, t);
@@ -2213,7 +2224,7 @@ class DocxReader {
    * A text box's paragraphs, read as the document's are. `styled` keeps each paragraph's style
    * (a table cell's or text box's); `look` is what the table's style gives a cell's paragraphs.
    */
-  private boxText(content: Element, styled = false, look: CellLook | null = null, cell = false): { runs: TextRun[]; paras: ParaStyle[]; nums: CellNum[]; cmtLeft: number[] } {
+  private boxText(content: Element, styled = false, look: CellLook | null = null, cell = false, count?: WordCount): { runs: TextRun[]; paras: ParaStyle[]; nums: CellNum[]; cmtLeft: number[] } {
     // (a stray section break inside doesn't change the page the body after it is measured on)
     // (and comments on a point waiting for text stay where they are: in the body, or in here)
     // (a text box or a note in a table cell is not measured by the cell: only the cell's own text is)
@@ -2251,6 +2262,8 @@ class DocxReader {
     this.breakNext = brk;
     this.page = page;
     this.textW = textW;
+    // (a note's, text box's or header's lists start where the file has them start, as the text's do; a cell's are counted with the text round its table)
+    if (!cell) this.listNumbers(got, count);
     const runs: TextRun[] = [];
     got.forEach((p, i) => {
       if (i > 0) runs.push({ ...got[i - 1].mark, text: '\n' });
@@ -3389,7 +3402,7 @@ class DocxReader {
    */
   private hasResultText(f: Field, simple?: Element): boolean {
     const shown = (r: Element) => !this.vanished(r);
-    if (simple) return kids(simple, 'r').some((r) => shown(r) && kids(r, 't').some((t) => t.textContent?.trim()));
+    if (simple) return kids(simple, 'r').some((r) => shown(r) && kids(r).some((t) => t.localName === 'sym' || (t.localName === 't' && t.textContent?.trim())));
     const sep = f.sep, own = sep?.parentElement;
     if (!sep || !own) return false;
     for (let el: Element | null = own; el; el = el.nextElementSibling) {
@@ -3397,7 +3410,7 @@ class DocxReader {
       for (let i = el === own ? ks.indexOf(sep) + 1 : 0; i < ks.length; i++) {
         if (ks[i].localName === 'fldChar' && this.a(ks[i], 'fldCharType') === 'end') return false;
         // (hidden text isn't what the field shows: it isn't kept as its result)
-        if (ks[i].localName === 't' && ks[i].textContent?.trim() && shown(el)) return true;
+        if (((ks[i].localName === 't' && ks[i].textContent?.trim()) || ks[i].localName === 'sym') && shown(el)) return true;
       }
     }
     return false;
@@ -3522,8 +3535,9 @@ class DocxReader {
       return;
     }
     // an index or a table of authorities: ours again, its lines (Word's last update) left out, as they are worked out here
-    const index = parseIndex(ins), toa = index ? null : parseToa(ins);
-    if ((index || toa) && !ctx.cell) {
+    // (one of only some entries or part of the text, INDEX \\f, \\b or \\p and TOA \\b, would list others here: the lines it showed, as rtf.ts keeps them)
+    const index = parseIndex(ins), toa = index ? null : parseToa(ins), some = (index ? /\\[bfp]\b/i : /\\b\b/i).test(ins);
+    if ((index || toa) && !some && !ctx.cell) {
       const id = this.emitObject(ctx, index ? { kind: 'index', ...index } : { kind: 'toa', ...toa! }, f.props);
       if (id !== null) { f.swallow = true; f.toc = true; }
       return;
@@ -3636,6 +3650,17 @@ class DocxReader {
     }
     if (/^ADDIN\s+(EN\.CITE|ZOTERO|CSL|Mendeley|RW)/i.test(ins) && !/^ADDIN\s+EN\.CITE\.DATA/i.test(ins)) this.warn('citations');
     if (!ins || /^ADDIN\b/i.test(ins)) return;
+    // a SYMBOL field with no result, or a blank one: the character its instruction gives, in its font, as Word shows it
+    const signed = !f.inner && !f.props.hidden && !f.shown?.hidden && !this.hasResultText(f, simple) && this.plainResult(f, simple) ? symbolSign(ins, (f.shown ?? f.props).font ?? '') : null;
+    if (signed) {
+      const at = f.shown ?? f.props, font = signed.font ?? at.font, greek = rt.isSymbolFont(font);
+      const look: RProps = { ...at, ...(greek ? { font: ctx.base.font } : signed.font ? { font: signed.font } : {}), ...(signed.size ? { size: signed.size } : {}) };
+      const text = greek ? rt.fromSymbolFont(signed.ch) : signed.ch;
+      f.swallow = true;
+      if (ctx.cell) this.piece(ctx).runs.push({ ...this.runStyle(look), text });
+      else this.emitObject(ctx, { kind: 'field', code: 'word', instr: f.instr, text }, look);
+      return;
+    }
     // any other field (a note's number, a heading's text, a calculation): kept as Word had it,
     // showing its last result, when that result is plain text; else its text is kept
     if (!ctx.cell && !f.inner && this.plainResult(f, simple)) {
@@ -3893,6 +3918,7 @@ class DocxReader {
     // ST_PresetColorVal, ECMA-376 Part 1, 20.1.10.48)
     else if (c.localName === 'sysClr') hex = systemColorHex(c);
     else if (c.localName === 'prstClr') hex = presetColorHex(c.getAttribute('val') ?? '');
+    else if (c.localName === 'scrgbClr' || c.localName === 'hslClr') hex = partsColorHex(c);
     else if (c.localName === 'schemeClr') {
       const theme = this.themeColors();
       const v = c.getAttribute('val') ?? '';
@@ -3948,10 +3974,12 @@ class DocxReader {
       const print = mine ? this.model?.chartPrints?.[Number(mine[1])] : undefined;
       // (a chart with points past the most read was edited in Word, which our own save never writes: the points past the cut
       // were not compared, so a value there changed with the rest the same would read as unchanged and say nothing about the cut)
-      const ours = !!kept && !got.cut && sameBoxData(kept, got.box, true) && (typeof print !== 'string' || chartPrintMatches(print, got));
-      // (ours: with the workbook embedded beside it when that was the chart's original, coordinators #736)
-      const chosen = sizedBox(ours ? withFileBook(freshBox(kept!), kept!, got) : got.box, shown.w, shown.h);
-      if (ours) rethemed(chosen.chart, this.themeColors());
+      const own = kept && !got.cut ? ownChart(this.pkg, path!, String(Number(mine![1])), () => ({ ...kept, ...(print !== undefined ? { pr: print } : {}) }), this.themeColors(), undefined, shown.w, shown.h, () => {
+        if (!sameBoxData(kept, got.box, true) || (typeof print === 'string' && !chartPrintMatches(print, got))) return null;
+        // (ours: with the workbook embedded beside it when that was the chart's original, coordinators #736)
+        return withFileBook(freshBox(kept), kept, got);
+      }) : null;
+      const ours = !!own, chosen = own ?? sizedBox(got.box, shown.w, shown.h);
       // (Word's own chart, at whatever size it is shown: what of it can't be kept is said)
       if (!ours && got.partial) this.warn('chartParts');
       if (!ours && got.cut) this.warn('chartCut');
@@ -4718,16 +4746,17 @@ class DocxReader {
     // the cells, each with how many grid columns it spans
     type Cell = { cell: TableCell; span: number; vmerge: boolean; restart?: boolean; borders: Element | null; fill?: string };
     const grid: Cell[][] = [];
-    // (rows past what is kept are read all the same, so a field that ends in them ends)
+    // (rows past what is kept are read all the same, but for plain ones, so a field that ends in them ends)
     const fit = new TableFit(this.tableCells);
     let head = 0, counting = true;
     for (const [ri, tr] of rows.entries()) {
+      if (fit.full && this.plainRow(tr)) continue;
       const trPr = kid(tr, 'trPr');
       if (counting && kid(trPr, 'tblHeader') && this.on(kid(trPr, 'tblHeader'))) head++;
       else counting = false;
       const row: Cell[] = [];
       const before = gridCount(this.a(kid(trPr, 'gridBefore')), 0, most);
-      for (let i = 0; i < before; i++) row.push({ cell: { runs: [] }, span: 1, vmerge: false, borders: null });
+      for (let i = 0; i < before && !fit.full; i++) row.push({ cell: { runs: [] }, span: 1, vmerge: false, borders: null });
       for (const tc of this.cellsOf(tr)) {
         const tcPr = kid(tc, 'tcPr');
         const span = gridCount(this.a(kid(tcPr, 'gridSpan')), 1, most);
@@ -5006,12 +5035,13 @@ class DocxReader {
     const paraLook = this.cellLookOf(style, !!styleId);
     // each row's height, as Word sets it
     const heights: (RowHeight | null)[] = [];
-    // (rows past what is kept are read all the same, so a field that ends in them ends)
+    // (rows past what is kept are read all the same, but for plain ones, so a field that ends in them ends)
     const fit = new TableFit(this.tableCells);
     const was = this.inCell, cellsLeft = this.tableCells;
     this.inCell = true;
     try {
       for (const [ri, tr] of rows.entries()) {
+        if (fit.full && this.plainRow(tr)) continue;
         if (fit.full) this.tableCells = this.leftOutCells;
         const trPr = kid(tr, 'trPr');
         // (Repeat Header Rows: a row with it off is not a heading row, ECMA-376 Part 1, 17.4.49)
@@ -5020,7 +5050,7 @@ class DocxReader {
         else counting = false;
         const row: Cell[] = [];
         const before = gridCount(this.a(kid(trPr, 'gridBefore')), 0, most);
-        for (let i = 0; i < before; i++) row.push({ cell: { runs: [] }, span: 1, borders: null, vm: null });
+        for (let i = 0; i < before && !fit.full; i++) row.push({ cell: { runs: [] }, span: 1, borders: null, vm: null });
         // (the column the next cell starts in, counted as they come: summed again for each cell, a
         // hostile row of 100,000 cells took time growing with the square of their number)
         let at = before;
@@ -5253,6 +5283,24 @@ class DocxReader {
     const lay = layoutTable(t, this.drawingStyle.captionSize, this.measure);
     return { atoms: [], bonds: [], captions: [], arrows: [], shapes: [{ id: 1, kind: 'table', x1: 0, y1: 0, x2: lay.width, y2: lay.height, table: t }] };
   }
+
+  /**
+   * Whether a row left out of its table (past the most cells one opens with) holds nothing but plain text, so nothing outside it
+   * depends on it and it need not be read: no field, bookmark, comment, note, list item, change or control. Files have hundreds
+   * of thousands of such rows.
+   */
+  private plainRow(tr: Element): boolean {
+    // (each element in order, without calling itself: a hostile file nests thousands of them)
+    for (let el: Element | null = tr.firstElementChild; el;) {
+      const known: 'in' | 'whole' | undefined = el.namespaceURI === this.W ? PLAIN_ROW.get(el.localName) : undefined;
+      if (!known) return false;
+      let on: Element | null = known === 'in' ? el.firstElementChild : null;
+      for (let up: Element | null = el; !on && up && up !== tr; up = up.parentElement) on = up.nextElementSibling;
+      el = on;
+    }
+    return this.plainDefault ??= !this.chain('paragraph', this.defaultPara).p.numId;
+  }
+  private plainDefault: boolean | undefined;
 
   /** A table's rows (some sit inside content controls or custom XML, ECMA-376 17.5.2.30 and 17.5.1.5). */
   private rowsOf(tbl: Element): Element[] {
