@@ -281,3 +281,66 @@ describe('thousands of marked paragraphs put in with Track Changes', () => {
     expect(performance.now() - start).toBeLessThan(10000);
   }, 200_000);
 });
+
+describe('marks of text moved more than once, or partly put in, with Track Changes on', () => {
+  const all = ['1', '2', '3', '4', '5'];
+  /** Each bookmark, index entry and citation in the document, in order. */
+  const each = (t: Pick<DocText, 'paras'>) => [t.paras.flatMap((p) => p.marks ?? []), t.paras.flatMap((p) => p.xe ?? []).map((x) => x.main.slice(6)), t.paras.flatMap((p) => p.ta ?? []).map((x) => x.short)].map((x) => x.sort());
+  const edit = async (lines: string[], paras: ParaStyle[], steps: (string | [string, number, number, number?])[]) => {
+    const { f, take, paste } = await open(lines, paras, { track: true });
+    const was = shown(f.t);
+    for (const s of steps) {
+      if (typeof s === 'string') { f.ed.update({ ...f.t, track: s === 'on' } as DocText, 'Track Changes'); continue; }
+      take(s[0] as 'cut' | 'copy', s[1], s[2]);
+      await paste(s[3]);
+    }
+    return { f, was, yes: decideEverywhere(f.t, true), no: decideEverywhere(f.t, false) };
+  };
+  it('are there once when text the document had is cut with a paragraph typed after it', async () => {
+    const { f, take, paste } = await open(['Alpha one', 'End'], [marked('A'), bare], { track: true });
+    f.ed.replace(9, 9, [{ text: '\nBeta two' }], [bare, marked('B')]);
+    expect(shown(f.t)).toEqual([`Alpha one${on('A')}`, `Beta two${on('B')}`, 'End[||]']);
+    take('cut', 5, 14);
+    await paste();
+    const once = [['A', 'B'], ['A', 'B'], ['A', 'B']];
+    expect(each(f.t)).toEqual(once);
+    expect(shown(decideEverywhere(f.t, true))).toEqual([`Alpha one${on('A')}`, `Beta two${on('B')}`, 'End[||]']);
+  }, 60000);
+  it('are there once after a second move that takes text moved before', async () => {
+    const { was, yes, no } = await edit(['hij mno hij', 'rst', 'cde ab', 'fg', 'hij cde'], all.map(marked), [['cut', 12, 33, 4], ['cut', 0, 16, 21]]);
+    expect(each(yes)).toEqual([all, all, all]);
+    expect(shown(no)).toEqual(was);
+  }, 60000);
+  it.each([
+    [['abc', 'abc', 'abc'], [['cut', 4, 9, 2], ['cut', 2, 11, 5]]],
+    [['fg', 'fg'], [['cut', 1, 5, 2], ['cut', 2, 9, 5]]],
+    [['', 'cde ab', '', 'cde ab', ''], [['cut', 9, 16, 2], ['cut', 5, 10, 18]]],
+    [['rst', 'rst', 'rst', 'rst'], [['cut', 0, 12, 9], ['cut', 11, 13, 13]]],
+    [['rst', 'rst', 'rst', 'rst'], [['cut', 2, 14, 14], ['cut', 21, 27, 7]]],
+  ] as [string[], [string, number, number, number][]][])('are there once, or as they were, after two moves in %j', async (lines, steps) => {
+    const names = all.slice(0, lines.length);
+    const { was, yes, no } = await edit(lines, names.map(marked), steps);
+    expect(each(yes)).toEqual([names, names, names]);
+    expect(shown(no)).toEqual(was);
+  }, 60000);
+  it('are there once after a move with Track Changes on and one with it off', async () => {
+    const names = all.slice(0, 4);
+    const { yes, no } = await edit(['abc', 'xy z', 'fg', 'rst'], names.map(marked), [['cut', 9, 12, 12], 'off', ['cut', 1, 9, 6]]);
+    expect(each(yes)).toEqual([names, names, names]);
+    expect(each(no)).toEqual([names, names, names]);
+  }, 60000);
+  it.each([undefined, 0, 2, 9, 10, 14, 18])('of a copy across a paragraph break are gone when it is rejected (pasted at %s)', async (at) => {
+    const { was, no } = await edit(['Alpha one', 'Beta two', 'End'], [marked('A'), marked('B'), bare], [['copy', 6, 14, at]]);
+    expect(shown(no)).toEqual(was);
+  }, 60000);
+  it('of a whole paragraph copied stay when the copy is accepted, and are its own from then on', async () => {
+    const { f, take, paste } = await open(['Alpha', 'End'], [marked('A'), bare], { track: true });
+    take('copy', 0, 6);
+    await paste(6);
+    f.ed.update(decideEverywhere(f.t, true), 'Accept All');
+    expect(shown(f.t)).toEqual([`Alpha${on('A')}`, 'Alpha[|A|A]', 'End[||]']);
+    // (typed before it and rejected: the entry is the paragraph's)
+    f.ed.replace(6, 6, [{ text: 'New\n' }]);
+    expect(shown(decideEverywhere(f.t, false))).toEqual([`Alpha${on('A')}`, 'Alpha[|A|A]', 'End[||]']);
+  }, 60000);
+});

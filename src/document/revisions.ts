@@ -156,15 +156,21 @@ function cut<T extends Revisable>(t: T, start: number, end: number): T {
 
 /**
  * Takes out text put in with Track Changes. The paragraph the rest joins gets the marks of that rest (editParas), but not
- * those another paragraph still has (the text was moved here with Track Changes, and its marks are also where it was moved from)
- * or that came with a copy, whose start is what goes.
+ * those another paragraph still has when its start goes (the text was moved here with Track Changes, and its marks are also where it was moved from)
+ * or that came with a copy. Text moved to the end of the first paragraph gave it its marks: they go too.
  */
 function cutInserted<T extends Revisable>(t: T, start: number, end: number): T {
   const text = rt.plainText(t.runs), a = paraAt(text, start), out = cut(t, start, end), paras = out.paras ?? [];
-  if (paras.length === t.paras?.length || !paras[a]) return out;
-  const elsewhere = marksOf(paras.filter((_p, i) => i !== a)), own = marksOf([t.paras?.[a]]);
-  const joined = withoutMarks(paras[a], { names: new Set([...elsewhere.names].filter((m) => !own.names.has(m))), entries: new Set([...elsewhere.entries, ...[...marksOf([paras[a]]).entries].filter((x) => copiedEntries.has(x))].filter((x) => !own.entries.has(x))) });
-  return joined === paras[a] ? out : { ...out, paras: paras.map((p, i) => (i === a ? joined : p)) };
+  if (!paras[a] || !marksIn(paras[a]).length) return out;
+  const elsewhere = marksOf(paras.filter((_p, i) => i !== a)), own = marksOf([t.paras?.[a]]), gave = new Set<string | object>();
+  const from = text.lastIndexOf('\n', start - 1) + 1;
+  if (start > from && !rt.sliceRuns(t.runs, from, start).some((r) => parseRev(r.rev)?.kind === 'ins')) {
+    const heads = paraHeads(out.runs);
+    paras.forEach((p, i) => { if (i !== a && heads[i] === 'del') for (const x of marksIn(p)) gave.add(x); });
+  }
+  const starts = text[end - 1] !== '\n';
+  const goes = marksIn(paras[a]).filter((x) => gave.has(x) || (starts && (typeof x === 'string' ? elsewhere.names.has(x) && !own.names.has(x) : (elsewhere.entries.has(x) || copiedEntries.has(x)) && !own.entries.has(x))));
+  return goes.length ? { ...out, paras: paras.map((p, i) => (i === a ? withoutMarks(p, heldOf(goes)) : p)) } : out;
 }
 
 /** Put runs in at a place for real. */
