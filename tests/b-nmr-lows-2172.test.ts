@@ -46,7 +46,24 @@ describe('Typed NMR reports ▸ values of the literature', () => {
   });
 });
 
+describe('Typed NMR reports ▸ values of the literature in decimal commas', () => {
+  it('that compare one shift leave the shifts after them', () => {
+    both(`${H}δ 7,35 (d, J = 8,0 Hz, 2H), 5,30 (s, 1H), lit. δ 5,32, 3,70 (t, J = 7,0 Hz, 2H), 2,10 (s, 3H).`, [7.35, 5.3, 3.7, 2.1]);
+    expect(js(`${H}δ 7,35 (d, J = 8,0 Hz, 2H), 5,30 (s, 1H), lit. δ 5,32, 3,70 (t, J = 7,0 Hz, 2H), 2,10 (s, 3H).`)).toEqual([8, 7]);
+    both(`${C}δ 170,5, 128,4, lit. δ 128,5, 60,5, 21,0`, [170.5, 128.4, 60.5, 21]);
+    both(`${C}δ 170,5, 128,4, 60,5, lit. δ 170,6, 128,3, 60,4`, [170.5, 128.4, 60.5]);
+  });
+  it('in a bracket after Lit, and LIT in braces', () => {
+    both(`${H}δ 7.35 (d, 2H); Lit (7.30, d, J = 8.1 Hz); 2.10 (s, 3H)`, [7.35, 2.1]);
+    both(`${H}δ 7.35 (d, 2H) {LIT. δ 5.32}, 2.10 (s, 3H)`, [7.35, 2.1]);
+  });
+});
+
 describe('Typed NMR reports ▸ labels of groups and in square brackets', () => {
+  it('with a bracket of their own and a count after it, and not a solvent', () => {
+    both(`${H}δ H-2 [7.26 (d, J = 8.0 Hz), 2H], H-7 [2.31 (s), 3H]`, [7.26, 2.31]);
+    both(`${H}δ 7.35 (d, 2H), DME (3.55, s, 4H), 2.10 (s, 3H)`, [7.35, 2.1]);
+  });
   it('without a number give the shift in their brackets', () => {
     both(`${H}δ Ha (7.26, d, J = 8.0 Hz), Hb (6.85, d, J = 8.0 Hz)`, [7.26, 6.85]);
     both(`${H}δH NH (8.10, 1H, s), OCH3 (3.80, 3H, s), t-Bu (1.35, 9H, s), CH3 (0.95, 3H, t)`, [8.1, 3.8, 1.35, 0.95]);
