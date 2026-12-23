@@ -1760,8 +1760,10 @@ class Reader {
       ['stereo', 'stereo groups', () => this.resolveStereoGroups(doc)],
       // (the tables first: one in a group has the group's number, given with the others')
       ['tables', 'tables', () => this.placeTables(doc)],
+      // (before a group new here can be given a number that a saved one had)
+      ['ungrouped', null, () => ungrouped(doc, tags[TAG.wholeGroups], this.ownGroups)],
       ['groups', null, () => groupsNumbered(doc)],
-      ['ownGroups', null, () => { ungrouped(doc, tags[TAG.wholeGroups], this.ownGroups); ownGroupsAlone(doc, this.ownGroups); apartGroupsDone(doc); }],
+      ['ownGroups', null, () => { ownGroupsAlone(doc, this.ownGroups); apartGroupsDone(doc); }],
       // things stacked as PowerPoint stacks them (a white box over part of a scheme stays over it)
       ['stack', null, () => this.stackAsPlaced(doc)],
       // a scheme saved over several pictures (a Smart Scheme built step by step, each step a
