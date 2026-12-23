@@ -416,7 +416,7 @@ export class SlideList {
     const list = document.createElement('div');
     list.className = 'sl-keys';
     list.setAttribute('role', 'group');
-    list.setAttribute('aria-label', `Keyframes of slide ${i + 1}`);
+    list.setAttribute('aria-label', `Keyframes of slide ${i + firstSlideNumber(deck.settings)}`);
     const w = this.keyW(), h = Math.round((w * deck.size.h) / deck.size.w);
     // go to the slide first, then to its keyframe
     const go = (k: number) => { if (deck.index !== i) this.hooks.go(i); kf.go(k); };

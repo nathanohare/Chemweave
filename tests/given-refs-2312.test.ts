@@ -48,7 +48,7 @@ describe('ROW, COLUMN and OFFSET', () => {
 
   it('SUBTOTAL in BYROW leaves out the hidden rows', () => {
     const wb = new Workbook();
-    wb.edit('t', () => { for (let r = 0; r < 4; r++) wb.sheet.setInput(r, 0, '1'); wb.sheet.setInput(0, 3, '=SUM(BYROW(A1:A4,LAMBDA(r,SUBTOTAL(103,r))))'); wb.sheet.hiddenRows.add(1); wb.sheet.hiddenRows.add(2); });
+    wb.edit('t', () => { for (let r = 0; r < 4; r++) wb.sheet.setInput(r, 0, '1'); wb.sheet.setInput(0, 3, '=SUM(BYROW(A1:A4,LAMBDA(r,SUBTOTAL(103,r))))'); wb.sheet.setRowHidden(1, true); wb.sheet.setRowHidden(2, true); });
     expect(shows(wb.sheet, 0, 3)).toBe(2);
   });
 });
