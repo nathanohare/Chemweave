@@ -178,6 +178,25 @@ describe('Excel sheets in the Spreadsheet', () => {
     const s = (await reopen(f)).book.sheets[1];
     expect([s.name, s.dashboard ?? null, s.value(0, 0)]).toEqual(['Notes', null, 7]);
   });
+  it("a new sheet with a deleted dashboard's name and id in Excel stays the new sheet", async () => {
+    const wb = new Workbook(['Data']);
+    wb.build(() => {
+      wb.sheet.setInput(0, 0, '1');
+      const tiles = [{ id: 105, kind: 'text', x: 0, y: 0, w: 6, h: 5, text: 'Yields' }];
+      for (const name of ['Dashboard', 'Overview']) wb.addSheet(name).setDashboard({ ...newDashboard(), tiles } as unknown as Dashboard);
+    });
+    const f = await saved(wb), shown = async () => (await reopen(f)).book.sheets.map((x) => [x.name, !!x.dashboard]);
+    expect(await shown()).toEqual([['Data', false], ['Dashboard', true], ['Overview', true]]);
+    // (the hidden name goes with the deleted sheet)
+    edit(f, WB, (t) => t.replace(/<definedName name="_ChemIllustrator_Grid" localSheetId="1".*?<\/definedName>/, ''));
+    f['xl/worksheets/sheet2.xml'] = strToU8('<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><v>7</v></c></row></sheetData></worksheet>');
+    delete f['xl/worksheets/_rels/sheet2.xml.rels'];
+    expect(await shown()).toEqual([['Data', false], ['Dashboard', false], ['Overview', true]]);
+    expect((await reopen(f)).book.sheets[1].value(0, 0)).toBe(7);
+    // (with no such name left in the file, as a program that drops them leaves it, the sheet's name decides: one that says no sheet is no sheet's)
+    edit(f, WB, (t) => t.replace(/(<definedName name="_ChemIllustrator_Grid") localSheetId="2"/, '$1'));
+    expect((await shown()).slice(0, 2)).toEqual([['Data', false], ['Dashboard', true]]);
+  });
   it('thousands of the same heading are named at once', () => {
     const t0 = performance.now(), names = tableColumnNames(Array(16384).fill('Yield'));
     expect(performance.now() - t0).toBeLessThan(6000);

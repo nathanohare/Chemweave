@@ -2816,15 +2816,16 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       if (!byName.has(x.name)) byName.set(x.name, x);
     }
     // (Excel gives a new sheet the id of a deleted last sheet. The hidden name of the sheet's columns and rows goes with a deleted
-    // sheet and stays with a renamed one: a sheet of another name without it is new, in a file whose program keeps such names)
-    const gridded = new Set(definedNames.filter((d) => d.getAttribute('name') === GRID_NAME).map((d) => Number(d.getAttribute('localSheetId'))));
+    // sheet and stays with a renamed one: a sheet of another name without it is new, in a file whose program keeps such names, and one
+    // of the same name where the file still has another sheet's. One that says no sheet is no sheet's)
+    const gridded = new Set(definedNames.filter((d) => d.getAttribute('name') === GRID_NAME && d.hasAttribute('localSheetId')).map((d) => Number(d.getAttribute('localSheetId'))));
     let app: Element | null = null;
     try { app = pkg.xml('docProps/app.xml')?.documentElement ?? null; } catch { /* damaged: its note is readKeptParts' */ }
     const application = kid(app, 'Application')?.textContent?.trim() ?? '';
     const keepsNames = gridded.size > 0 || /^Microsoft/i.test(application);
-    const isNew = (x: ModelSheet, si: number) => keepsNames && !!x.grid && x.name !== book.sheets[si].name && !gridded.has(allSheetEls.indexOf(sheetEls[si]));
+    const isNew = (x: ModelSheet, si: number) => keepsNames && !!x.grid && (gridded.size > 0 || x.name !== book.sheets[si].name) && !gridded.has(allSheetEls.indexOf(sheetEls[si]));
     const ids = () => take((si) => { const x = byId.get(Number(sheetEls[si].getAttribute('sheetId') ?? NaN)); return x && !isNew(x, si) ? x : undefined; });
-    const names = () => take((si) => byName.get(book.sheets[si].name));
+    const names = () => take((si) => { const x = byName.get(book.sheets[si].name); return x && !isNew(x, si) ? x : undefined; });
     if (/^LibreOffice/i.test(application)) { names(); ids(); } else { ids(); names(); }
     if (!byId.size && model.sheets.length === book.sheets.length) take((si) => model.sheets[si]);
   }

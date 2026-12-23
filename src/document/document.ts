@@ -1146,6 +1146,15 @@ export function charStyleLook(s: CharStyle): Partial<rt.RunStyle> {
   return o;
 }
 
+/** Where the letters and digits at an offset start and end, with the accents typed after them (both the offset when there are none). */
+export function letterRunAt(text: string, at: number): [number, number] {
+  const w = /[\p{L}\p{N}\p{M}]/u;
+  let a = at, b = at;
+  while (a > 0 && w.test(text[a - 1])) a--;
+  while (b < text.length && w.test(text[b])) b++;
+  return [a, b];
+}
+
 /** Put the text between two offsets in a character style. */
 export function applyCharStyle(t: DocText, start: number, end: number, id: string): DocText {
   const s = charStylesOf(t)[id];
