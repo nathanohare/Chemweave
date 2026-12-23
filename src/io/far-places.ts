@@ -33,6 +33,23 @@ export function placesOf(v: string | null): number[] {
   return out;
 }
 
+/** A number of a ChemDraw object that sets how far it reaches (a TLC spot's Rf or width), no less than `least` and no more than `most`; one past them is counted as a place brought closer. */
+export function within(v: number, least: number, most: number): number {
+  const near = Math.max(least, Math.min(most, v));
+  if (near !== v) brought++;
+  return near;
+}
+
+/**
+ * A file's bond lengths, shortest first, less those to atoms put extremely far off: from the first one more than ten
+ * thousand times the one before it (which is long enough to be a bond, not two atoms on one spot). However many go to such
+ * an atom, they say nothing of the drawing's scale.
+ */
+export function soundLengths(lengths: readonly number[]): number[] {
+  const all = [...lengths].sort((a, b) => a - b), gap = all.findIndex((l, i) => i > 0 && all[i - 1] >= 0.01 && l > 1e4 * all[i - 1]);
+  return gap < 0 ? all : all.slice(0, gap);
+}
+
 const middle = (vs: number[]): number => { const s = vs.sort((a, b) => a - b); return s.length ? s[s.length >> 1] : 0; };
 
 /** An object's place: its fields for x and y. */

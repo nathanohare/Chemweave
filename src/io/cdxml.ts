@@ -417,8 +417,10 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     } catch { /* not ours to read */ }
   }
   const pb = pts(pg?.getAttribute('BoundingBox') ?? null);
-  const posterW = pts(pg?.getAttribute('Width') ?? null)[0], posterH = pts(pg?.getAttribute('Height') ?? null)[0];
-  if (pg?.getAttribute('DrawingSpace') === 'poster' && pb.length === 4 && pb.every(isFinite)) {
+  const poster = pg?.getAttribute('DrawingSpace') === 'poster';
+  // (only a poster's: another page's isn't used, so one extremely large moves nothing)
+  const [posterW, posterH] = ['Width', 'Height'].map((k) => (poster ? pts(pg!.getAttribute(k))[0] : 0));
+  if (poster && pb.length === 4 && pb.every(isFinite)) {
     // a poster is one sheet of its own size (Width and Height); WidthPages and HeightPages only say
     // how many sheets of paper it prints on
     const w = posterW > 10 ? posterW : pb[2] - pb[0], h = posterH > 10 ? posterH : pb[3] - pb[1];
@@ -964,7 +966,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     // (ChemDraw 25 leaves a text without its own justification on the left, whatever the document's CaptionJustification)
     const j = t.getAttribute('Justification') ?? t.getAttribute('CaptionJustification');
     const justify = j === 'Center' ? 'center' : j === 'Right' ? 'right' : j === 'Full' ? 'justify' : 'left';
-    const ww = Number(t.getAttribute('WordWrapWidth'));
+    const ww = pts(t.getAttribute('WordWrapWidth'))[0] ?? 0;
     const wrap = ww > 0 ? ww : undefined;
     let x = px, y = py, width: number | undefined, measureTurned = false;
     const turned = ((Number(t.getAttribute('RotationAngle') ?? 0) / 65536) % 360) || 0;
@@ -1215,7 +1217,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       // (an end in a damaged file with a number that isn't one: that one is the other end's)
       const [h, t] = ['Head3D', 'Tail3D'].map((name) => (a.getAttribute(name) ?? '').trim().split(/\s+/).map((s) => pts(s)[0] as number | undefined));
       const ends = (p: typeof h, q: typeof h) => [p[0] ?? q[0], p[1] ?? q[1]].filter((v) => v !== undefined);
-      head = ends(h, t); tail = ends(t, h);
+      // (with an end not there at all, there is no arrow to draw)
+      if ([h, t].every((p) => p.slice(0, 2).some((v) => v !== undefined))) { head = ends(h, t); tail = ends(t, h); }
     }
     if (head.length < 2 || tail.length < 2) { skip('arrow without ends'); return; }
     const lw = num(a, 'LineWidth', st.lineWidth);
@@ -1460,8 +1463,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     if (g.getAttribute('SupersededBy') !== null) return;
     const type = g.getAttribute('GraphicType');
     const bb = pts(g.getAttribute('BoundingBox'));
-    // (a box with something in it that isn't a number is none)
-    if (!bb.length && g.getAttribute('BoundingBox')?.trim()) { skip('graphic'); return; }
+    // (a box with something in it that isn't a number is none; an oval is placed by its center and axes)
+    const byCenter = (type === 'Oval' || type === 'Orbital') && g.hasAttribute('Center3D');
+    if (!bb.length && !byCenter && g.getAttribute('BoundingBox')?.trim()) { skip('graphic'); return; }
     if ((type === 'Line' || type === 'Arc') && bb.length >= 4 && legacyArrow(g, bb)) return;
     const c = color(g);
     const z = num(g, 'Z', 0);

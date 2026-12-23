@@ -11,7 +11,7 @@
 
 import { kids, xmlChars } from './xml';
 import { arialWidth } from '../text-metrics';
-import { placesOf } from './far-places';
+import { placesOf, within } from './far-places';
 
 /** A ChemDraw object kept as it was read, shown as its picture. */
 export interface CdObject {
@@ -109,6 +109,7 @@ function tlcPlate(el: Element, look: CdLook): { body: string; box: Box } | null 
   // the plate's own directions, for the ticks and spots of a turned plate
   const across = unit({ x: tr.x - tl.x, y: tr.y - tl.y }), down = unit({ x: bl.x - tl.x, y: bl.y - tl.y });
   const texts: string[] = [];
+  const most = 2 * Math.max(100, Math.hypot(br.x - tl.x, br.y - tl.y), Math.hypot(tr.x - bl.x, tr.y - bl.y));
   lanes.forEach((lane, i) => {
     const u = 0.05 + ((i + 0.5) * 0.9) / lanes.length;
     if (hidden(lane)) return;
@@ -116,10 +117,11 @@ function tlcPlate(el: Element, look: CdLook): { body: string; box: Box } | null 
     line({ x: o.x - down.x * tick, y: o.y - down.y * tick }, { x: o.x + down.x * tick, y: o.y + down.y * tick });
     for (const spot of kids(lane)) {
       if (spot.nodeName !== 'tlcspot' || hidden(spot)) continue;
-      const rf = num(spot, 'Rf', 0);
+      // (none far off the plate or larger than it: a damaged file's)
+      const rf = within(num(spot, 'Rf', 0), -1, 2);
       const c = at(u, origin + (front - origin) * rf);
-      const rx = Math.max(0.3, num(spot, 'Width', 39321) / 65536 / 2), ry = Math.max(0.3, num(spot, 'Height', 39321) / 65536 / 2);
-      const tail = Math.max(0, num(spot, 'Tail', 0) / 65536);
+      const rx = Math.max(0.3, within(num(spot, 'Width', 39321) / 65536, -Infinity, most) / 2), ry = Math.max(0.3, within(num(spot, 'Height', 39321) / 65536, -Infinity, most) / 2);
+      const tail = Math.max(0, within(num(spot, 'Tail', 0) / 65536, -Infinity, most));
       const ct = num(spot, 'CurveType', 0);
       const sw = ct & 4 ? bold : lw;
       const sc = look.color(spot) ?? color;
