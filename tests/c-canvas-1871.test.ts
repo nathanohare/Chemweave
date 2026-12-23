@@ -136,6 +136,18 @@ describe('Ctrl+drag of part of a structure', () => {
     expect(doc.shapes.size).toBe(1);
   });
 
+  it('and Reaction Step takes the sign with the whole structure, but not its label', () => {
+    const { doc, ed, ids } = charged();
+    doc.edit('Label', () => { doc.addCaption({ x: 114, y: 120, runs: [{ text: '1' }], justify: 'center', attach: { atoms: ids, side: 'below', gap: 5, shift: 0, role: 'label' } }); });
+    ed.sel = { ...NONE(), atoms: new Set(ids), bonds: new Set(doc.bonds.keys()) };
+    expect(ed.reactionStep('right')).toBe(true);
+    expect([doc.atoms.size, doc.shapes.size, doc.captions.size, doc.arrows.size]).toEqual([6, 2, 1, 1]);
+    // (a label selected with it goes along, as before)
+    ed.sel = { ...NONE(), atoms: new Set(ids), bonds: new Set(), captions: new Set(doc.captions.keys()) };
+    ed.reactionStep('down');
+    expect(doc.captions.size).toBe(2);
+  });
+
   it('still takes it with the whole structure', () => {
     const { doc, ed, ids } = charged();
     ed.sel = { ...NONE(), atoms: new Set(ids), bonds: new Set(doc.bonds.keys()) };

@@ -6,6 +6,7 @@ import { unzlibSync } from 'fflate';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bracketsAround } from '../src/objects';
 import { drawnOutMolfile, savedMolfile } from '../src/chem/molfile';
+import { readCdxml } from '../src/io/cdxml';
 import { writePicture } from '../src/io/clipboard';
 import { copiedDrawing } from '../src/io/extract-drawing';
 import { writePdf, type PdfPage } from '../src/io/pdf';
@@ -83,6 +84,22 @@ describe('a bitmap of a metafile drawn with what is under it', () => {
   });
 });
 
+describe('an AlphaBlend or TransparentBlt record', () => {
+  const px = bitmap(RED, GREEN, WHITE, BLACK);
+  /** One ([MS-EMF] 2.3.1.1 and 2.3.1.8) of the whole bitmap, its source `w` wide from `x`, measured by `scale` across. */
+  const record = (type: 114 | 116, x: number, w: number, scale: number): [number, Uint8Array] => [type, join(
+    ints(0, 0, 1, 1, 10, 20, 2, 2, type === 114 ? 255 << 16 : 0x123456, x, 0, float(scale), 0, 0, float(1), 0, 0, 0, 0, 108, 40, 148, px.bits.length, w, 2), px.head, px.bits)];
+  it('is mirrored when its source transform is, and draws nothing for a part counted backward', () => {
+    for (const type of [114, 116] as const) {
+      const plain = emfToSvg(emf(record(type, 0, 2, 1)))!.svg, over = emfToSvg(emf(record(type, -2, 2, -1)))!.svg;
+      expect(pictures(over)).toEqual(pictures(plain));
+      expect(over).toMatch(/<image [^>]*matrix\(-/);
+      expect(plain).not.toMatch(/<image [^>]*matrix\(-/);
+      expect(pictures(emfToSvg(emf(...LINE, record(type, 2, -2, 1)))!.svg)).toEqual([]);
+    }
+  });
+});
+
 describe('a Windows metafile of bitmaps on one place', () => {
   /** META_STRETCHDIB ([MS-WMF] 2.3.1.6) of a whole bitmap, `side` wide on the page. */
   const stretch = (rop: number, b: ReturnType<typeof bitmap>, side = 40) => {
@@ -117,6 +134,15 @@ describe('a Windows metafile of bitmaps on one place', () => {
       expect(dibInWmf(wmf(rec(fn, 0, 0), stretch(SRCCOPY, a), rec(fn, 0, 100), stretch(SRCCOPY, b)))).toBeNull();
       expect(read(dibInWmf(wmf(rec(fn, 0, 0), stretch(SRCCOPY, a), rec(0x001e), rec(fn, 0, 100), rec(0x0127, -1), stretch(SRCCOPY, b))))).toEqual([BLUE, BLUE, BLUE, BLUE]);
     }
+  });
+  it('in a CDXML file is shown, one worked out from steps as far as the file’s budget goes', () => {
+    const shown = (file: Uint8Array) => [...readCdxml(`<?xml version="1.0" encoding="UTF-8" ?><CDXML><page id="1"><embeddedobject id="9" BoundingBox="10 10 110 60" WindowsMetafile="${[...file].map((b) => b.toString(16).padStart(2, '0')).join('')}"/></page></CDXML>`).doc.shapes.values()][0];
+    const picture = bitmap(RED, GREEN, BLUE, WHITE), one = shown(wmf(stretch(SRCCOPY, picture)));
+    expect([one.kind, one.src?.slice(0, 15), one.px]).toEqual(['picture', 'data:image/bmp;', { w: 2, h: 2 }]);
+    const steps = wmf(stretch(SRCAND, bitmap(BLACK, BLACK, WHITE, WHITE)), stretch(SRCPAINT, picture));
+    expect(shown(steps).src?.startsWith('data:image/bmp;')).toBe(true);
+    expect(dibInWmf(steps, 7)).toBeNull();
+    expect(dibInWmf(steps, 8)).not.toBeNull();
   });
   it('is read without its last record too', () => {
     const whole = wmf(stretch(SRCCOPY, bitmap(RED, GREEN, BLUE, WHITE)));

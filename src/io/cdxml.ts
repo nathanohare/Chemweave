@@ -45,7 +45,7 @@ import { styleFromFace, isSymbolFont, fromSymbolFont, symbolOnlyByChoice, plainB
 import { dataUrl, fromDataUrl, imageSize } from '../render/images';
 import { rasterSize } from '../render/image-header';
 import { emfToSvg } from '../render/emf-read';
-import { emfInWmf } from '../render/wmf-read';
+import { bmpOfDib, dibInWmf, emfInWmf } from '../render/wmf-read';
 import { tidyFx } from '../render/picture-fx';
 import { TABLE_TAG, cellLabelText, tableGroupOf, isTableGroup, type TableParts, applyTableTag, cellPageBox, gridOf, linesFromBorders, parseTableTag, sharedBorders, tableBorders, tableShapeKey, withTableMarks, type ReadCell } from './cdxml-table';
 import { layoutTable, NOTE_SCALE } from '../table';
@@ -3241,9 +3241,10 @@ function pictureOf(el: Element, budget: UnpackBudget): { src: string; px: { w: n
   // Try the enhanced metafile first. After a picture exceeds the shared budget, only look for
   // uncompressed copies of that picture.
   const over = budget.over;
+  let wmf: Uint8Array | null = null;
   let emf = hexBytes('EnhancedMetafile') ?? unpack('CompressedEnhancedMetafile');
   if (!emf) {
-    const wmf = hexBytes('WindowsMetafile') ?? (budget.over === over ? unpack('CompressedWindowsMetafile') : null);
+    wmf = hexBytes('WindowsMetafile') ?? (budget.over === over ? unpack('CompressedWindowsMetafile') : null);
     emf = wmf ? emfInWmf(wmf) : null;
   }
   const drawn = emf ? emfToSvg(emf) : null;
@@ -3252,7 +3253,12 @@ function pictureOf(el: Element, budget: UnpackBudget): { src: string; px: { w: n
     const bytes = hexBytes(name);
     if (bytes) return picture(bytes, mime);
   }
-  return emf && drawn ? picture(emf, 'image/x-emf') : null;
+  if (emf && drawn) return picture(emf, 'image/x-emf');
+  // (a Windows metafile that holds a bitmap alone, as RTF's are read; one worked out from several counts as unpacked: three bytes a pixel)
+  const dib = wmf && !emf ? dibInWmf(wmf, Math.min(50e6, budget.left / 3)) : null, bmp = dib && bmpOfDib(dib);
+  if (!bmp) return null;
+  if (dib!.buffer !== wmf!.buffer) budget.left -= bmp.bytes.length;
+  return picture(bmp.bytes, bmp.type);
 }
 
 /**

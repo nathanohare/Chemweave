@@ -9667,7 +9667,9 @@ export class Editor {
     const head = add(tail, mul(v, LENGTH));
     const shift = sub(add(head, mul(v, GAP + reach)), c);
     // (a bond Shift+clicked out of the selection is not copied past the arrow, as Copy leaves it)
-    const part = copiedDrawing(this.doc, this.copySelection());
+    // (with the chiral flag and signs stuck to it, as Copy takes them, but not the text tied to it: a compound's number or name is not the next one's)
+    const sel = this.copySelection();
+    const part = copiedDrawing(this.doc, { ...this.copyTargets(sel), captions: sel.captions });
     const pb = part.bounds();
     this.doc.edit('Reaction Step', () => {
       this.addArrow(tail, head);
