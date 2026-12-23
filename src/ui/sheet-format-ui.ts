@@ -7,7 +7,7 @@ import { addInfo } from './info-tip';
 import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import { ask, Field } from './ask';
-import type { Cell, Sheet } from '../sheet/workbook';
+import type { Cell, CellStyle, Sheet } from '../sheet/workbook';
 import { calculatedAt, cellHoldsContent } from '../sheet/cell-holds';
 import { criteriaNumber } from '../sheet/fn-criteria';
 import { readTyped } from '../sheet/values';
@@ -26,7 +26,7 @@ import { safeColor } from '../render/css-string';
 export interface FormatHost {
   readonly view: SheetView;
   /** One undoable change to the sheet showing. */
-  edit(label: string, fn: (s: Sheet) => void): void;
+  edit(label: string, fn: (s: Sheet) => void): boolean | void;
   flash(msg: string, ms?: number): void;
 }
 
@@ -649,7 +649,7 @@ export class SheetFormatting {
     }
     if (!header && (range.r2 + 1 >= MAX_ROWS || s.insertLosesData('row', range.r1, 1))) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
     const merged = s.merges.some((m) => rangesOverlap(m, range));
-    this.host.edit('Format as Table', (sh) => {
+    if (this.host.edit('Format as Table', (sh) => {
       let tr = range;
       if (!header) {
         // a header row goes in above, named as Excel names them
@@ -667,7 +667,7 @@ export class SheetFormatting {
       sh.unmerge(tr);
       sh.setTables([...sh.tables, { ...t, range: tr, header: true }]);
       if (!sh.filter) sh.setFilter({ range: tr, conditions: {} });
-    });
+    }) === false) return;
     this.host.flash(`Formatted as a table. Its settings are on the Table Design tab.${merged ? ' The merged cells in it were unmerged.' : ''}`);
   }
 
@@ -744,7 +744,7 @@ export class SheetFormatting {
       else mode = 'gap';
     }
     if (on && mode === 'shift' && s.insertLosesData('row', R0.r2 + 1, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
-    this.host.edit(on ? 'Totals Row' : 'No Totals Row', (sh) => {
+    if (this.host.edit(on ? 'Totals Row' : 'No Totals Row', (sh) => {
       const x0 = sh.tables.find((x) => x.id === t.id)!, R = x0.range;
       if (on) {
         const row = R.r2 + 1;
@@ -764,7 +764,7 @@ export class SheetFormatting {
         sh.clear({ r1: row, c1: R.c1, r2: row, c2: R.c2 }, 'all', true);
         if (mode === 'delete') sh.deleteRows(row, 1);
       }
-    });
+    }) === false) return;
     if (mode === 'shift') moved(s).set(t.id, looksBeside(s, R0.r2 + 1, R0.c1, R0.c2));
     else if (on) moved(s).delete(t.id);
     if (mode === 'gap') this.host.flash('The totals row is cleared. The cells below it were not shifted up because adjacent cells contain data or formatting.', 6000);
@@ -826,23 +826,29 @@ function besideTable(s: Sheet, from: number, c1: number, c2: number, notes = fal
 
 /**
  * Where cells beside the columns c1 to c2 from a row down (or whole rows there) have a format, a data validation or conditional
- * formatting rule, or a sparkline of their own, which taking a row out would shift: '' for nowhere, else the places counted
+ * formatting rule, or a sparkline of their own, which taking a row out would shift: '' for nowhere, else the looks, rules and places, counted
  * from that row and column. (A block that reaches the sheet's last row covers whole columns: it stays over its cells.)
  */
 function looksBeside(s: Sheet, from: number, c1: number, c2: number): string {
   const out = (c: number) => c < c1 || c > c2;
   const beside = (r: Range) => r.r2 >= from && r.r2 < MAX_ROWS - 1 && (out(r.c1) || out(r.c2));
   const at: string[] = [];
-  // (blocks as the cells they cover, so one cut into pieces, or reaching up beside a table that grew, is still the same)
+  // (blocks of one rule or one look as the cells they cover, so one cut into pieces, or reaching up beside a table that grew,
+  // is still the same, and another put inside it isn't)
   const block = (kind: string, blocks: Range[]) => {
     const parts = blocks.filter(beside).flatMap((r) => rangeMinus({ ...r, r1: Math.max(r.r1, from) }, { r1: 0, c1, r2: MAX_ROWS - 1, c2 }));
     for (const r of joined(parts)) at.push(`${kind}${r.r1 - from},${r.c1 - c1},${r.r2 - from},${r.c2 - c1}`);
   };
-  for (const [k, c] of s.cells) if (c.style && rowOf(k) >= from && out(colOf(k))) at.push(`c${rowOf(k) - from},${colOf(k) - c1}`);
-  for (const r of s.rowStyles.keys()) if (r >= from) at.push(`r${r - from}`);
-  block('s', s.rangeStyles.map((x) => x.range));
-  block('v', s.validations.flatMap((v) => v.ranges));
-  block('f', s.condFormats.flatMap((f) => f.ranges));
+  // (a look as text: cells often share one)
+  const texts = new Map<CellStyle, string>();
+  const textOf = (st: CellStyle): string => { let x = texts.get(st); if (x === undefined) texts.set(st, (x = JSON.stringify(st))); return x; };
+  for (const [k, c] of s.cells) if (c.style && rowOf(k) >= from && out(colOf(k))) at.push(`c${rowOf(k) - from},${colOf(k) - c1}${textOf(c.style)}`);
+  for (const [r, st] of s.rowStyles) if (r >= from) at.push(`r${r - from}${textOf(st)}`);
+  const looks = new Map<string, Range[]>();
+  for (const x of s.rangeStyles) { const key = textOf(x.style), had = looks.get(key); if (had) had.push(x.range); else looks.set(key, [x.range]); }
+  for (const [key, blocks] of looks) block(`s${key}`, blocks);
+  for (const v of s.validations) block(`v${v.id}:`, v.ranges);
+  for (const f of s.condFormats) block(`f${f.id}:`, f.ranges);
   for (const g of s.sparklines) for (const it of g.items) if (it.row >= from && out(it.col)) at.push(`l${it.row - from},${it.col - c1}`);
   return at.sort().join(' ');
 }
