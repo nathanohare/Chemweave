@@ -12,6 +12,6 @@ Fixed: Spreadsheet: Moving Average refuses an interval that is not a whole numbe
 Fixed: Spreadsheet: A sheet with title rows or columns is no longer said to be too large to print slightly too early.
 Fixed: Spreadsheet: Old .xls files: rows hidden by hand under filter arrows are no longer called hidden by a filter.
 Fixed: Spreadsheet: Old .xls files: rows are hidden where the sheet hides every row that has no settings of its own.
-Fixed: Spreadsheet: OpenDocument spreadsheets: a row of height 0 is hidden also when the file does not say how its height was set.
+Fixed: Spreadsheet: OpenDocument files: a row of height 0 is hidden also when the file does not say how its height was set.
 Fixed: Spreadsheet: Excel files: the cells below a shared formula whose first cell has a damaged name keep their formulas.
 Fixed: Spreadsheet: Excel files: a picture placed far past the end of the sheet by a damaged file is held at the last cell.
