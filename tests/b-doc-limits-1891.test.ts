@@ -60,10 +60,38 @@ describe('.doc table properties in the Data stream', () => {
     expect(all).toBeLessThan(3 * one + 100);
   });
 
-  it('still merges the cells of a table with thousands of rows', () => {
+  it('still merges the cells of a row after thousands of others were read', () => {
     const { doc } = readDoc(manyRows(3000, new Buf().u16(12).bytes([...sprm(0x5624, 0, 4), ...sprm(0x5625, 0, 4), ...sprm(0x5624, 0, 2)]).b, 4, ['A', '', 'B', 'C']));
     const t = Object.values(doc.objects).find((o) => o.kind === 'table') as Extract<DocObject, { kind: 'table' }>;
     expect(t.table.rows[0].map((c) => c.span ?? 1)[0]).toBe(2);
+  });
+});
+
+describe('.doc footnotes', () => {
+  it('that all have the same text in a damaged file are read once in all', () => {
+    // (150 notes, every other one from the start of the footnotes' text to its end)
+    const read = (n: number) => {
+      const bytes = makeDoc([{ text: `${'\x02'.repeat(4)}Text\r` }], [0, 1, 2, 3].map((at) => ({ at, text: 'y'.repeat(12_000) })));
+      const s = cfbStreams(bytes), wd = s.get('WordDocument')!, tbl = s.get('1Table')!;
+      const v = new DataView(wd.buffer, wd.byteOffset, wd.byteLength), end = v.getUint32(64 + 16, true);
+      // (FibRgFcLcb97 entries 2 and 3, PlcffndRef and PlcffndTxt, made longer at the end of the table stream)
+      const ref = new Buf(), txt = new Buf();
+      for (let k = 0; k <= n; k++) ref.u32(k % 4);
+      for (let k = 0; k < n; k++) ref.u16(1);
+      for (let k = 0; k <= n + 1; k++) txt.u32(k % 2 ? end - 1 : 0);
+      const table = new Uint8Array(tbl.length + ref.length + txt.length);
+      table.set(tbl); table.set(ref.b, tbl.length); table.set(txt.b, tbl.length + ref.length);
+      [[2, tbl.length, ref.length], [3, tbl.length + ref.length, txt.length]].forEach(([k, at, size]) => { v.setUint32(154 + 8 * k, at, true); v.setUint32(158 + 8 * k, size, true); });
+      const file = writeCfb([...s].map(([name, b]) => [name, name === '1Table' ? table : b]) as [string, Uint8Array][]);
+      const from = performance.now();
+      const { doc } = readDoc(file);
+      const ms = performance.now() - from;
+      expect(rt.plainText(doc.runs)).toContain('Text');
+      return ms;
+    };
+    read(2);
+    const few = read(2), many = read(150);
+    expect(many).toBeLessThan(5 * few + 300);
   });
 });
 
@@ -73,6 +101,22 @@ describe('a copy made up outside Document, pasted in one', () => {
   it('takes a bibliography put in a few times, and refuses thousands of them', () => {
     expect(bib(3)).not.toBeNull();
     expect(bib(70_000)).toBeNull();
+  });
+
+  it('refuses many bibliographies that are each a figure of their own', () => {
+    const many = (n: number) => checkedOwn({ runs: Array.from({ length: n }, (_, k) => ({ text: OBJ, obj: k })), paras: [{}], objects: Object.fromEntries(Array.from({ length: n }, (_, k) => [k, { kind: 'bib' }])) });
+    expect(many(2)).not.toBeNull();
+    expect(many(1000)).toBeNull();
+  });
+
+  it('takes no copy for a figure that is not there, or for a caption a reference points at', () => {
+    // (each place without a figure would take the copy before it, and make another)
+    const chain = checkedOwn({ runs: [9, 9, 0, 1, 2, 3, 4].map((obj) => ({ text: OBJ, obj })), paras: [{}], objects: { 9: { kind: 'math', tex: 'x' } } })!;
+    expect(chain.runs).toHaveLength(2);
+    expect(Object.keys(chain.objects)).toHaveLength(2);
+    const ref = checkedOwn({ runs: [5, 5, 6].map((obj) => ({ text: OBJ, obj })), paras: [{}], objects: { 5: { kind: 'math', tex: 'x' }, 6: { kind: 'ref', target: 0 } }, hidden: [5] })!;
+    expect(ref.objects[0]).toBeUndefined();
+    expect(ref.hidden).toEqual(ref.runs.slice(0, 2).map((r) => r.obj));
   });
 
   it('refuses a big picture put in many times, which .rtf and .odt files hold each time', () => {
@@ -93,6 +137,7 @@ describe('a copy made up outside Document, pasted in one', () => {
     expect(inner[0]).not.toBe(inner[1]);
     for (const id of inner) expect(got.objects[id]).toEqual({ kind: 'math', tex: 'x' });
     expect(Object.keys(got.objects)).toHaveLength(4);
+    expect(got.objects[inner[0]]).not.toBe(got.objects[inner[1]]);
   });
 
   it('leaves a figure out of a table\'s title and notes, which hold words only, so it is not taken for another one', () => {

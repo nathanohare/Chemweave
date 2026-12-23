@@ -359,6 +359,8 @@ const EDGE_FAR = 960;
 /** How far apart a row's own edges are kept at least (twips). */
 const EDGE_STEP = 20;
 
+/** Said when a damaged file merges cells over and over past what is read. */
+const TABLES_CUT_NOTE = 'Some tables could not be read completely: check them.';
 /** Said when text in cells merged into others is left out, as Word doesn't show it. */
 const HIDDEN_CELLS_NOTE = 'Text hidden under merged table cells was left out.';
 /** Said when a table's rows have too many different cell edges for one set of columns. */
@@ -530,7 +532,7 @@ class DocReader {
   /** How many cells merging and splitting still goes over, and copying a row (a real table has at most 63 in a row). */
   private cellWork = 20_000_000;
   private takeCells = (cells: number): boolean => {
-    if (cells > this.cellWork) return false;
+    if (cells > this.cellWork) { this.warnings.add(TABLES_CUT_NOTE); return false; }
     this.cellWork -= cells;
     return true;
   };
@@ -994,6 +996,8 @@ class DocReader {
     const t = this.tbl;
     // (no more notes than both tables hold, whatever a damaged header says)
     const n = Math.min(Math.floor((Math.min(ref.lcb, Math.max(0, t.length - ref.fc)) - 4) / 6), Math.floor((Math.min(txt.lcb, Math.max(0, t.length - txt.fc)) - 4) / 4));
+    // (each note its own part of the footnotes' text: a damaged file can give many the same part, read no more than once in all)
+    let room = storyEnd - ccpText;
     for (let i = 0; i < n; i++) {
       const at = this.u32(t, ref.fc + 4 * i);
       const a = ccpText + this.u32(t, txt.fc + 4 * i), b = ccpText + this.u32(t, txt.fc + 4 * (i + 1));
@@ -1006,7 +1010,7 @@ class DocReader {
       // fields as in the text: their codes left out, what they show kept (a link's text links)
       const fields = new FieldStack();
       // (no further than the footnote story: the header story follows it in the characters, and a damaged end is not read into it)
-      for (let cp = a; cp < b && cp < storyEnd; cp++) {
+      for (let cp = a; cp < b && cp < storyEnd && room > 0; cp++, room--) {
         for (const name of bookmarks.get(cp) ?? []) marks.push({ name, line });
         const { ch, fc } = chars[cp];
         const code = ch.charCodeAt(0);

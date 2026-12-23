@@ -282,32 +282,45 @@ function hasCycleOrDeepNest(objects: Record<number, DocObject>): boolean {
 
 /**
  * The text with a figure or field of its own at each place one is used: Document keeps each in one place, and one table
- * shown twice could not be drawn. One used again is a copy of the first, and so are those in it. (repeatsTooMuch has said how many there can be.)
+ * shown twice could not be drawn. One used again is a copy of the first, and so are those in it (repeatsTooMuch has said
+ * how many there can be), noted in `copies`. A place whose figure isn't there goes, so that no copy is taken for it.
  */
-function eachItsOwn(runs: TextRun[], objects: Record<number, DocObject>): TextRun[] {
+function eachItsOwn(runs: TextRun[], objects: Record<number, DocObject>, copies: Map<number, number[]>): TextRun[] {
   const seen = new Set<number>();
+  // (nor may a copy be taken for a caption that a reference here points at in the document)
+  const targets = new Set(Object.values(objects).flatMap((o) => (o.kind === 'ref' ? [o.target] : [])));
   let next = 0;
-  const free = (): number => { while (Object.hasOwn(objects, next)) next++; return next++; };
+  const free = (): number => { while (Object.hasOwn(objects, next) || targets.has(next)) next++; return next++; };
   // (a table's title and notes hold words only: a figure there would keep its old number, another figure's in this document)
   const words = (rs: TextRun[]): TextRun[] => rs.filter((r) => r.obj === undefined);
+  const has = new Set(Object.keys(objects).map(Number));
   const own = (rs: TextRun[]): TextRun[] => rs.flatMap((r): TextRun[] => {
-    if (r.obj === undefined || !Object.hasOwn(objects, r.obj)) return [r];
+    if (r.obj === undefined) return [r];
     const id = r.obj;
+    if (!has.has(id)) return [];
     return [...r.text].map((ch) => {
-      const to = seen.has(id) ? free() : id;
+      const again = seen.has(id), to = again ? free() : id;
       seen.add(to);
+      if (again) { const list = copies.get(id); if (list) list.push(to); else copies.set(id, [to]); }
       objects[to] = inside(objects[id]);
       return { ...r, text: ch, obj: to };
     });
   });
   const inside = (o: DocObject): DocObject => {
     if (o.kind === 'note' || o.kind === 'textbox') return { ...o, runs: own(o.runs) };
-    if (o.kind !== 'table') return o;
+    if (o.kind !== 'table') return { ...o };
     const { title, notes, rows } = o.table;
     return { ...o, table: { ...o.table, ...(title ? { title: words(title) } : {}), rows: rows.map((row) => row.map((c) => ({ ...c, runs: own(c.runs) }))), ...(notes ? { notes: words(notes) } : {}) } };
   };
   return own(runs);
 }
+
+/** How many bibliographies, and how many lists of any kind (contents, figures, authorities, an index too), a copy may bring: each is laid out from the whole document. */
+const MAX_BIBS = 10, MAX_LISTS = 100;
+const tooManyLists = (objects: Record<number, DocObject>): boolean => {
+  const kinds = Object.values(objects).map((o) => o.kind);
+  return kinds.filter((k) => k === 'bib').length > MAX_BIBS || kinds.filter((k) => k === 'bib' || k === 'toc' || k === 'tof' || k === 'index' || k === 'toa').length > MAX_LISTS;
+};
 
 /**
  * A document's own clipboard type not written by the copy made here, checked (see the top of this
@@ -326,9 +339,11 @@ export function checkedOwn(v: unknown): OwnCopy | null {
     if (got) { objects[id] = got; n++; }
   }
   if (hasCycleOrDeepNest(objects) || repeatsTooMuch(text.runs, objects)) return null;
-  text.runs = eachItsOwn(text.runs, objects);
+  const copies = new Map<number, number[]>();
+  text.runs = eachItsOwn(text.runs, objects, copies);
+  if (tooManyLists(objects)) return null;
   const references = Array.isArray(v.references)
     ? v.references.slice(0, MAX_REFS).filter((r): r is Obj => isObj(r) && typeof r.id === 'string' && r.id !== '').map((r) => cleanRef(r))
     : [];
-  return { ...text, objects, ...(references.length ? { references } : {}), ...(typeof v.from === 'string' ? { from: v.from } : {}), ...(Array.isArray(v.hidden) ? { hidden: v.hidden.slice(0, MAX_OBJECTS).filter((x): x is number => Number.isSafeInteger(x)) } : {}), ...(v.box === 'hf' || v.box === 'note' || v.box === 'textbox' ? { box: v.box } : {}) };
+  return { ...text, objects, ...(references.length ? { references } : {}), ...(typeof v.from === 'string' ? { from: v.from } : {}), ...(Array.isArray(v.hidden) ? { hidden: v.hidden.slice(0, MAX_OBJECTS).filter((x): x is number => Number.isSafeInteger(x)).flatMap((x) => [x, ...copies.get(x) ?? []]) } : {}), ...(v.box === 'hf' || v.box === 'note' || v.box === 'textbox' ? { box: v.box } : {}) };
 }
