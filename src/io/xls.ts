@@ -400,22 +400,31 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number 
 }
 
 /**
- * Take the names whose relative references can't be told (RelativeName), and those that use them, out of `world` ('': a formula that uses one is
- * unreadable, and shows the value last calculated). Gives how many.
+ * Take the names that can't be read (another workbook's cells, a part this program doesn't know, no formula at all, or relative references
+ * that can't be told), and those that use them, out of `world` ('': a formula that uses one is unreadable, and shows the value last calculated,
+ * not a name that isn't there). Gives how many it was relative references for.
  */
-function blankRelativeNames(recs: { builtin: boolean; d: Uint8Array; at: number; cce: number; breaks: number[] }[], world: FormulaWorld): number {
-  let out = 0;
+function blankUnreadNames(recs: { builtin: boolean; itab: number; d: Uint8Array; at: number; cce: number; breaks: number[] }[], world: FormulaWorld, tabs: (number | undefined)[]): number {
+  let relative = 0;
   const uses = new Map<number, number[]>();
-  const blank = (i: number) => { if (world.names[i]) { world.names[i] = ''; out++; return true; } return false; };
-  const gone: number[] = [];
+  const gone: { i: number; far: boolean }[] = [];
   recs.forEach((n, i) => {
-    if (n.builtin || !n.cce || n.at >= n.d.length) return;
+    // (itab counts every BOUNDSHEET from 1; a name on a chart or macro sheet is left out)
+    if (n.builtin || !n.cce || n.at >= n.d.length || (n.itab && tabs[n.itab - 1] === undefined)) { gone.push({ i, far: false }); return; }
     const used = new Set<number>();
-    try { formulaText(n.d, n.at, n.at + n.cce, null, 0, { ...world, used }, n.breaks); } catch (e) { if (e instanceof RelativeName) gone.push(i); }
+    try { formulaText(n.d, n.at, n.at + n.cce, null, 0, { ...world, used }, n.breaks); } catch (e) {
+      gone.push({ i, far: e instanceof RelativeName });
+    }
     for (const u of used) { const l = uses.get(u); if (l) l.push(i); else uses.set(u, [i]); }
   });
-  while (gone.length) { const i = gone.pop()!; if (blank(i)) for (const u of uses.get(i) ?? []) gone.push(u); }
-  return out;
+  while (gone.length) {
+    const { i, far } = gone.pop()!;
+    if (!world.names[i]) continue;
+    world.names[i] = '';
+    if (far) relative++;
+    for (const u of uses.get(i) ?? []) gone.push({ i: u, far });
+  }
+  return relative;
 }
 
 /**
@@ -569,7 +578,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
     return a === undefined || b === undefined ? { first: -1, last: -1 } : { first: a, last: b };
   });
   const world: FormulaWorld = { sheetNames: names, xti, names: nameRecs.map((n) => n.name) };
-  const relativeNames = biff8 ? blankRelativeNames(nameRecs, world) : 0;
+  const relativeNames = biff8 ? blankUnreadNames(nameRecs, world, tabs) : 0;
   const book = new Workbook(names);
   // another program's text is shown as it wrote it (Q1 stays Q1, not Q₁)
   book.autoChem = false;
@@ -813,11 +822,9 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
     });
     longCells = longLeft;
     for (const [i, n] of nameRecs.entries()) {
-      if (n.builtin || !n.cce || n.at >= n.d.length || !world.names[i]) continue;
+      if (!world.names[i]) continue;
       try {
-        // (itab counts every BOUNDSHEET from 1; a name on a chart or macro sheet is left out)
         const local = n.itab ? tabs[n.itab - 1] : undefined;
-        if (n.itab && local === undefined) throw new Unreadable('name on a chart sheet');
         defined.push({ name: n.name, formula: formulaOf(n.d, n.at, n.at + n.cce, null, 0, n.breaks), ...(local !== undefined ? { sheet: book.sheets[local] } : {}) });
       } catch (e) {
         // a name this program can't read is left out
