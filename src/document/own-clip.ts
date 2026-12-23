@@ -14,6 +14,7 @@ import { cleanRef, type Reference } from './references';
 import { ownCopy } from '../text/own-copy';
 import { finiteNumbers, soundChart, soundContents } from '../io/clip-check';
 import { withoutBook, type ChartBox } from '../sheet/chart-box';
+import { MAX_TABLE_CELLS, OWN_MAX_COLS } from '../table';
 
 /** Our own copy of document text: its runs, paragraphs, figures and fields, and the references its citations cite. */
 export interface OwnCopy { runs: TextRun[]; paras: ParaStyle[]; objects: Record<number, DocObject>; references?: Reference[]; /** Which open document it was copied from (so a compound number pasted back into it stays the same compound). */ from?: string;
@@ -110,7 +111,7 @@ const float = obj({
   wrap: oneOf('square', 'topBottom', 'behind', 'front'), side: oneOf('bothSides', 'left', 'right'), x: num(), y: num(),
   xFrom: oneOf('margin', 'page'), yFrom: oneOf('para', 'margin', 'page'), align: oneOf('left', 'center', 'right'),
   gap: num(0, 1000), gapTop: num(0, 1000), gapBottom: num(0, 1000), gapRight: num(0, 1000), z: int(-FAR, FAR), group: int(0, FAR),
-  name: 'str', hidden: 'bool', inline: 'bool', effect: sides,
+  name: 'str', hidden: 'bool', inline: 'bool', past: 'bool', effect: sides,
 }, 'wrap', 'x', 'y');
 const crop = obj({ l: num(0, 1), t: num(0, 1), r: num(0, 1), b: num(0, 1) }, 'l', 't', 'r', 'b');
 const point = list(num(), 2);
@@ -149,7 +150,7 @@ const drawing = obj({
   frame: box, rot: num(-360, 360), flipH: 'bool', flipV: 'bool', fromPicture,
 }, 'kind', 'contents');
 const textbox = obj({
-  kind: oneOf('textbox'), runs, paras, w: num(1), h: num(1), fill: 'str', look: figureLook, wfill: 'str', geo: geoId, clear: num(0, 1),
+  kind: oneOf('textbox'), runs, paras, w: num(1), h: num(1), fill: 'str', look: figureLook, wfill: 'str', geo: geoId, clear: num(0, 1), pen: oneOf('pen', 'highlighter'),
   // (a text box floats: one whose place doesn't read goes at the left of the paragraph it is pasted into)
   float: { make: (v) => rebuild(v, float) ?? { wrap: 'square', x: 0, y: 0 } },
 }, 'kind', 'runs', 'w', 'float');
@@ -159,16 +160,16 @@ const line = obj({ style: oneOf('none', 'single', 'double', 'dotted', 'dashed'),
 const margins = obj({ top: num(0), bottom: num(0), left: num(0), right: num(0) }, 'top', 'bottom', 'left', 'right');
 const justify = oneOf('left', 'center', 'right', 'justify');
 const cell = obj({
-  runs, paras, align: justify, span: int(1, 1000), rowSpan: int(1, 10_000), fill: 'str', noFill: 'bool', valign: oneOf('center', 'bottom'), textDir: oneOf('tbRl', 'btLr', 'lrTbV', 'tbRlV', 'tbLrV'),
+  runs, paras, align: justify, span: int(1, OWN_MAX_COLS), rowSpan: int(1, MAX_TABLE_CELLS), fill: 'str', noFill: 'bool', valign: oneOf('center', 'bottom'), textDir: oneOf('tbRl', 'btLr', 'lrTbV', 'tbRlV', 'tbLrV'),
   fig: size, borders: obj({ top: line, bottom: line, left: line, right: line }),
   pad: obj({ top: num(0), bottom: num(0), left: num(0), right: num(0) }),
 }, 'runs');
 const tableData = obj({
-  cols: list(num(0), 1000), rows: list(list(cell, 1000)), head: int(0, 10_000), lines: oneOf('acs', 'grid', 'none'), lineW: num(0, 100),
-  edges: list(list(obj({ left: num(), top: num(), bottom: num(), right: num() }, 'left', 'top', 'bottom', 'right'), 1000)), edgesKey: 'str',
-  align: list(justify, 1000), size: num(0.5, 4000), title: runs, notes: runs, style: 'str', styleColor: 'str',
+  cols: list(num(0), OWN_MAX_COLS), rows: list(list(cell, OWN_MAX_COLS), MAX_TABLE_CELLS), head: int(0, MAX_TABLE_CELLS), lines: oneOf('acs', 'grid', 'none'), lineW: num(0, 100),
+  edges: list(list(obj({ left: num(), top: num(), bottom: num(), right: num() }, 'left', 'top', 'bottom', 'right'), OWN_MAX_COLS), MAX_TABLE_CELLS), edgesKey: 'str',
+  align: list(justify, OWN_MAX_COLS), size: num(0.5, 4000), title: runs, notes: runs, style: 'str', styleColor: 'str',
   look: obj({ header: 'bool', total: 'bool', bandRows: 'bool', firstCol: 'bool', lastCol: 'bool', bandCols: 'bool' }),
-  pad: margins, rowH: list({ orNull: obj({ h: num(0), exact: 'bool' }, 'h') }), noRepeat: 'bool',
+  pad: margins, rowH: list({ orNull: obj({ h: num(0), exact: 'bool' }, 'h') }, MAX_TABLE_CELLS), noRepeat: 'bool',
   width: { make: (v) => (v === 'auto' ? v : rebuild(v, obj({ pct: num(0, 1000) }, 'pct'))) }, indent: num(), autofit: 'bool',
   float: obj({ hFrom: oneOf('text', 'margin', 'page'), vFrom: oneOf('text', 'margin', 'page'), x: num(), y: num(),
     xAlign: oneOf('left', 'center', 'right', 'inside', 'outside'), yAlign: oneOf('top', 'center', 'bottom', 'inside', 'outside', 'inline'),
@@ -285,6 +286,20 @@ function hasCycleOrDeepNest(objects: Record<number, DocObject>): boolean {
   return false;
 }
 
+/** Whether a copy's tables hold more cells in all than one opened table may (counted before any of them is checked, each taking as long as it is large). */
+function tooManyCells(objects: Obj): boolean {
+  let n = 0;
+  for (const o of Object.values(objects)) {
+    const t = isObj(o) && o.kind === 'table' && isObj(o.table) ? o.table : null;
+    if (!t) continue;
+    // (its lines and row heights are lists as long as its rows)
+    const rows = [t.rows, t.edges].map((x) => (Array.isArray(x) ? x.reduce((k: number, r: unknown) => k + (Array.isArray(r) ? Math.max(1, r.length) : 1), 0) : 0));
+    n += Math.max(...rows, Array.isArray(t.rowH) ? t.rowH.length : 0);
+    if (n > MAX_TABLE_CELLS) return true;
+  }
+  return false;
+}
+
 /** How many bibliographies, and how many lists of any kind (contents, figures, authorities, an index too), a copy may bring: each is laid out from the whole document. */
 const MAX_BIBS = 10, MAX_LISTS = 100;
 const LISTS: ReadonlySet<DocObject['kind']> = new Set(['bib', 'toc', 'tof', 'index', 'toa'] as const);
@@ -342,7 +357,8 @@ function eachItsOwn(runs: TextRun[], objects: Record<number, DocObject>, copies:
  * file); null when its text doesn't read as a copy's, so the clipboard's HTML or text is pasted.
  */
 export function checkedOwn(v: unknown): OwnCopy | null {
-  if (!isObj(v) || !isObj(v.objects)) return null;
+  // (with more cells than a table opens with, the clipboard's HTML is pasted, which says which rows it leaves out)
+  if (!isObj(v) || !isObj(v.objects) || tooManyCells(v.objects)) return null;
   const text = ownCopy(v, 'own');
   if (!text) return null;
   const objects: Record<number, DocObject> = {};

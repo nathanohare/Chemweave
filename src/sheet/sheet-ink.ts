@@ -4,7 +4,7 @@
 import type { Vec } from '../geom';
 import type { Shape } from '../model';
 import { isInkId } from '../design/geo';
-import { inkColor, inkLine, inkShape, inkSteps, inkWidthPatch, type InkLook, type InkPen, type Stroke } from '../design/ink';
+import { inkColor, inkLine, inkShape, inkSteps, inkWidthPatch, pageInkClear, pagePenField, pagePenOf, type InkLook, type InkPen, type Stroke } from '../design/ink';
 import { newObjectId, type SheetObject } from './sheet-objects';
 
 export type SheetInk = SheetObject & { geo: string };
@@ -42,7 +42,7 @@ export function sheetInkPath(o: SheetInk, z = 1): string {
 
 export function sheetInkLook(o: SheetInk): { pen: InkPen; look: InkLook } {
   const transparency = o.clear ?? 0;
-  return { pen: transparency ? 'highlighter' : 'pen', look: { color: inkColor(o.line), width: sheetInkLine(o).width, transparency } };
+  return { pen: pagePenOf(o), look: { color: inkColor(o.line), width: sheetInkLine(o).width, transparency } };
 }
 
 /** A stroke (points on the sheet) as an object to put on it; `anchor` gives the cell of a place in pixels at 100%. */
@@ -53,15 +53,14 @@ export function sheetInkOf(s: Stroke, anchor: (x: number, y: number) => SheetObj
   if (!sh) return null;
   return {
     id: newObjectId(), kind: 'shape', geo: sh.geo!, at: anchor(sh.x1 / PT, sh.y1 / PT), w: rd((sh.x2 - sh.x1) / PT), h: rd((sh.y2 - sh.y1) / PT),
-    line: s.color, ...(sh.transparency ? { clear: sh.transparency } : {}), placement: 'oneCell',
+    line: s.color, ...(sh.transparency ? { clear: sh.transparency } : {}), ...pagePenField(s.tool, sh.transparency), placement: 'oneCell',
   };
 }
 
 /** A line of ink in another color, thickness or transparency; `moved` gives the cell its corner is in once it has moved (pixels at 100%). */
 export function recolorSheetInk(o: SheetInk, patch: Partial<InkLook>, moved: (dx: number, dy: number) => SheetObject['at']): SheetInk {
-  const next: SheetInk = { ...o };
+  const next: SheetInk = patch.transparency === undefined ? { ...o } : pageInkClear(o, patch.transparency);
   if (patch.color) next.line = patch.color;
-  if (patch.transparency !== undefined) { if (patch.transparency) next.clear = patch.transparency; else delete next.clear; }
   if (patch.width) {
     const p = inkWidthPatch(shapeOf(o), patch.width);
     if (p.geo) Object.assign(next, { geo: p.geo, w: rd((p.x2! - p.x1!) / PT), h: rd((p.y2! - p.y1!) / PT), at: moved(p.x1! / PT, p.y1! / PT) });

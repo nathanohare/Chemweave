@@ -17,8 +17,8 @@ import { followLink } from './links-ui';
 export interface CompoundUiHost {
   readonly view: SheetView;
   flash(msg: string, ms?: number): void;
-  edit(label: string, fn: (s: Sheet) => void): void;
-  /** A change to the given sheet, showing or not; false when its workbook was closed meanwhile. */
+  edit(label: string, fn: (s: Sheet) => void): boolean | void;
+  /** A change to the given sheet, showing or not; false when its workbook was closed meanwhile, or an entry in a cell isn't allowed. */
   editSheet(s: Sheet, label: string, fn: (s: Sheet) => void): boolean;
 }
 
@@ -219,7 +219,7 @@ export class SheetCompounds {
     // (a data table's results are worked out from the column just left of them: one put in between would part them)
     if (used && s.dataTables.some((t) => t.ref.c1 <= col && t.ref.c2 >= col)) { this.host.flash('A data table (What-If Analysis) is in the way. Move the compounds or the data table, then insert the data.', 8000); return; }
     if (used && s.insertLosesData('col', col, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
-    this.host.edit(`Insert ${field}`, (sh) => {
+    if (this.host.edit(`Insert ${field}`, (sh) => {
       if (used) sh.insertCols(col, 1);
       if (head >= 0) sh.setInput(head, col, field);
       for (let row = r1; row <= r2; row++) sh.setInput(row, col, `=FIELDVALUE(${cellName(row, c)},"${field.replace(/"/g, '""')}")`);
@@ -229,7 +229,7 @@ export class SheetCompounds {
         sh.setTables(sh.tables.map((x) => (x.id === t.id ? { ...x, range: R } : x)));
         if (sh.filter && sameRange(sh.filter.range, t.range)) sh.setFilter({ ...sh.filter, range: R });
       }
-    });
+    }) === false) return;
     this.host.flash(`Added ${field} in column ${colName(col)}.`, 3000);
   }
 
