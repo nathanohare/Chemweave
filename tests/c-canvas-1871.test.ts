@@ -433,6 +433,25 @@ describe('Customize Toolboxes, a button moved with a key while another is dragge
     expect(st.grids!.custom.cells).toEqual(['cmd:b', 'cmd:a', null, null]);
   });
 
+  it('goes on after a new name or grid size, taken as the press leaves its box', () => {
+    for (const [at, value] of [['.tbe-name input[type=text]', 'Example Tools'], ['[data-act=cols]', '3']]) {
+      let st = withGrid(defaultToolboxes(), 'custom', { cols: 2, rows: 2, cells: ['cmd:a', 'cmd:b', null, null] });
+      const ed = new ToolboxEditor({
+        get: () => st, set: (s) => { st = s; }, catalogue: () => [], describe: (key) => ({ key, label: key }),
+        title: () => 'Custom Toolbox', given: () => [], palette: () => null, flyGrid: () => ({ cols: 1, rows: 1, cells: [null] }), newPlace: () => ({ x: 0, y: 0 }),
+      } as never);
+      ed.open('custom');
+      const dialog = [...document.querySelectorAll<HTMLElement>('dialog.tbe')].pop()!, box = dialog.querySelector<HTMLInputElement>(at)!;
+      const send = (el: EventTarget, type: string, x: number) => el.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: x, button: 0, buttons: 1, bubbles: true, isPrimary: true, pointerId: 1 }));
+      send(dialog.querySelector('.tbe-cell')!, 'pointerdown', 5);
+      box.value = value;
+      box.dispatchEvent(new Event('change', { bubbles: true }));
+      send(window, 'pointermove', 400);
+      send(window, 'pointerup', 400);
+      expect(st.grids!.custom.cells.filter(Boolean), at).toEqual(['cmd:b']);
+    }
+  });
+
   it('ends the drag too when a fly-out is opened with Enter', () => {
     let st = withGrid(defaultToolboxes(), 'custom', { cols: 2, rows: 1, cells: ['pal:bonds', null] }), sets = 0;
     const ed = new ToolboxEditor({

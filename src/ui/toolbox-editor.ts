@@ -211,11 +211,12 @@ export class ToolboxEditor {
   /**
    * Make a change (kept for Undo), show it everywhere, and draw the window again. A `rename` changes
    * only the names shown: it is made as the press on the next button takes the focus from the name
-   * box, and a button drawn again before the mouse comes up would lose its click.
+   * box, and a button drawn again before the mouse comes up would lose its click. It keeps a drag
+   * going, and so does a grid size (`keepDrag`): both can be taken as the press that starts the
+   * drag leaves their box. Any other change is made with a key, and ends the drag.
    */
-  private change(f: (s: ToolboxState) => ToolboxState, rename = false): void {
-    // (a drag under way holds a cell of the grid as it was: a change made with a key ends it)
-    this.endDrag?.();
+  private change(f: (s: ToolboxState) => ToolboxState, rename = false, keepDrag = rename): void {
+    if (!keepDrag) this.endDrag?.();
     const before = this.hooks.get();
     const next = f(before);
     if (next === before) return;
@@ -317,10 +318,10 @@ export class ToolboxEditor {
     return gridItems(this.grid()).map((c) => this.keyOf(c));
   }
 
-  private setGrid(g: Grid): void {
+  private setGrid(g: Grid, keepDrag = false): void {
     const folder = this.folder;
-    if (folder) this.change((s) => withFlyGrid(s, folder, g));
-    else this.change((s) => withGrid(s, this.box, g));
+    if (folder) this.change((s) => withFlyGrid(s, folder, g), false, keepDrag);
+    else this.change((s) => withGrid(s, this.box, g), false, keepDrag);
   }
 
   /**
@@ -348,7 +349,7 @@ export class ToolboxEditor {
       // a grid not stored yet is made afresh by every call, so the object itself is never the same)
       if (answer !== 0 || this.folder !== folder || this.box !== box || gridKey(this.grid()) !== gridKey(g)) { this.draw(); return; }
     }
-    this.setGrid(resized(g, cols, rows));
+    this.setGrid(resized(g, cols, rows), true);
     this.say(`The grid is ${cols} × ${rows} now${lost.length ? `; took out ${lost.length}` : ''}.`);
   }
 
