@@ -69,6 +69,8 @@ export interface EvalHost {
   hasStructure?(sheet: string | undefined, row: number, col: number): boolean;
   /** Told each block of cells INDIRECT or OFFSET points at whose values are read while a formula is worked out (not one only its place is used of, as in ROW(INDIRECT(…)) or OFFSET(INDIRECT(…),…)). */
   madeRef?(r: RefToken): void;
+  /** Told the sum range SUMIF or AVERAGEIF reads when it is another size than the one given (oneCondition, fn-criteria.ts), so it may be nowhere in the formula's text. */
+  sizedRef?(sheet: string | undefined, r: Range): void;
   /** SUM of one column, rows r1 to r2, from a running total down it; undefined when there is none to use. */
   sumColumn?(sheet: string | undefined, col: number, r1: number, r2: number): number | CellError | undefined;
 }
@@ -152,8 +154,7 @@ function evalNode(n: Node, host: EvalHost): Arg {
     case 'call': {
       const f = evalNode(n.f, host);
       if (!(f instanceof LambdaValue)) return isError(f) ? f : ERR.value('Only a LAMBDA can be called like this');
-      // (a LAMBDA called where it is written: its cells are the ones sumRangesIn, workbook.ts, can follow too)
-      return applyLambda(f, n.args.map((a) => evalNode(a, host)), n.f.t === 'fn' && n.f.name === 'LAMBDA' ? n.args.map((a) => cellNamed(a, host)) : undefined);
+      return applyLambda(f, n.args.map((a) => evalNode(a, host)), n.args.map((a) => cellNamed(a, host)));
     }
   }
 }
@@ -1073,6 +1074,23 @@ function pickedRef(args: Arg[], r: RefToken): RefToken {
   return isError(one) ? r : one;
 }
 
+/** The one cell an argument reads: written, named, or picked by OFFSET, INDIRECT or INDEX (SUMIF starts its sum range there). */
+function cellPicked(a: Node, host: EvalHost): RefToken | undefined {
+  if (a.t !== 'fn') return refNamed(a, host);
+  // (looked at again only for its place: the cells it reads were told when it was calculated)
+  const quiet = Object.create(host, { madeRef: { value: undefined } }) as EvalHost;
+  const cell = (r: RefToken | CellError | undefined) => (r && !isError(r) && r.kind === 'cell' ? r : undefined);
+  if (a.name === 'OFFSET' || a.name === 'INDIRECT') return cell(refOf(a, quiet));
+  if (a.name !== 'INDEX' || a.args.length < 2) return undefined;
+  const from = evalNode(a.args[0], quiet);
+  if (!isBlock(from) || !from.at) return undefined;
+  const whole = blockRef(from.sheet, from.at.r, from.at.c, from.at.r + from.h - 1, from.at.c + from.w - 1);
+  if (isError(whole)) return undefined;
+  const args = [from, ...a.args.slice(1).map((x) => evalNode(x, quiet))];
+  markEmptySlots(args, new Set(a.args.flatMap((x, i) => (isEmptySlot(x) ? [i] : []))));
+  return cell(pickedRef(args, whole));
+}
+
 /** A function's answer: a wildcard pattern with too many * to match is its error, which IFERROR and ISERROR can test. */
 function worked(def: FnDef, args: Arg[], host: EvalHost): Arg {
   try { return def.fn(args, host); }
@@ -1082,7 +1100,7 @@ function worked(def: FnDef, args: Arg[], host: EvalHost): Arg {
 function call(name: string, argNodes: Node[], host: EvalHost): Arg {
   // a LAMBDA named by LET
   const local = host.vars?.get(name.toUpperCase());
-  if (local instanceof LambdaValue) return applyLambda(local, argNodes.map((a) => evalNode(a, host)));
+  if (local instanceof LambdaValue) return applyLambda(local, argNodes.map((a) => evalNode(a, host)), argNodes.map((a) => cellNamed(a, host)));
   const lazy = LAZY[name];
   if (lazy) return lazy(argNodes, host);
   if (name === 'DUPLICATE') return duplicate(argNodes, host);
@@ -1094,7 +1112,7 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
   if (!def) {
     // a LAMBDA given a name in the Name Manager
     const named = host.name?.(name);
-    if (named instanceof LambdaValue) return applyLambda(named, argNodes.map((a) => evalNode(a, host)));
+    if (named instanceof LambdaValue) return applyLambda(named, argNodes.map((a) => evalNode(a, host)), argNodes.map((a) => cellNamed(a, host)));
     return ERR.name(`${name} is not a function Chemweave knows`);
   }
   if (argNodes.length < def.min || argNodes.length > def.max) {
@@ -1121,7 +1139,7 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
     // the range (and SUMIF's sum range) of the criteria functions, as the cell it is
     // (also when that cell holds an error: SUMIF(A1:A3,">0",B1) still adds B1:B3, an error counting only where it is added)
     // and SUBTOTAL's cell references, so hidden-row/nested-subtotal skipping and text-skipping apply to one cell too
-    const ref = a.t === 'ref' || rangeSlot(name, i) ? refNamed(a, host) : undefined;
+    const ref = RANGE_FIRST.has(name) && !isBlock(v) ? cellPicked(a, host) : a.t === 'ref' || rangeSlot(name, i) ? refNamed(a, host) : undefined;
     if ((rangeSlot(name, i) || (i >= 1 && name === 'SUBTOTAL')) && ref?.kind === 'cell' && !ref.broken && !ref.spill && (ref.sheet === undefined || host.hasSheet(ref.sheet)) && !isBlock(v)) {
       return { block: [[v]], h: 1, w: 1, at: { r: ref.a.row, c: ref.a.col }, ...(ref.sheet !== undefined ? { sheet: ref.sheet } : {}) } as Block;
     }

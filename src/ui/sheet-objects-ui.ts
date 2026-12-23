@@ -16,7 +16,7 @@ import { dataUrl, imageSize, webpToPng } from '../render/images';
 export interface ObjectsHost {
   readonly view: SheetView;
   /** One undoable change to the sheet showing. */
-  edit(label: string, fn: (s: Sheet) => void): void;
+  edit(label: string, fn: (s: Sheet) => void): boolean | void;
   flash(msg: string, ms?: number): void;
   /** Ask for a picture file. */
   pickPicture?(): Promise<{ bytes: Uint8Array; mime: string; name: string } | null>;
@@ -48,7 +48,7 @@ export class SheetObjects {
 
   /** Put a new object on the sheet and pick it. */
   private add(o: SheetObject, label: string): void {
-    this.host.edit(label, (s) => s.setObjects([...s.objects, o]));
+    if (this.host.edit(label, (s) => s.setObjects([...s.objects, o])) === false) return;
     this.view.pickObject(o.id);
   }
 
