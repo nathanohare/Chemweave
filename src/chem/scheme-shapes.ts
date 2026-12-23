@@ -10,6 +10,7 @@ import { arrowMid, boxOf, shapeMid, shapeTurn } from '../objects';
 import { bracketRegions } from './polymer';
 import { moveItemShape, reactionSteps, ROLES, schemeItems, type Item } from './reaction';
 import type { Measure } from '../editor/arrange';
+import { arrowTextRefs, labelsOf } from './scheme-layout';
 import { captionSpecies } from './species';
 import { figureHeld } from '../editor/frames';
 
@@ -106,8 +107,9 @@ const BESIDE_BONDS = 0.75;
 /**
  * The text written beside the brackets or box round each structure (`round`, from shapesRound), by the structure's
  * ref: a ‡ or a charge at a corner, or a short name, which goes where its bracket goes. Not text a step reads as its
- * own (a reagent, a species, a + sign between two), text tied to a structure, grouped text, text of a diagram or
- * a locked figure, or text taller than the box.
+ * own (a reagent, a species, a + sign between two) or an arrow with a structure at one end only has over or under
+ * it, a number under another structure (labelsOf), text tied to a structure, grouped text, text of a diagram, a
+ * locked figure or a frame the structure isn't in, or text taller than the box.
  */
 export function textBeside(doc: Doc, items: readonly Item[], round: ReadonlyMap<string, readonly number[]>): Map<string, number[]> {
   const out = new Map<string, number[]>();
@@ -117,6 +119,19 @@ export function textBeside(doc: Doc, items: readonly Item[], round: ReadonlyMap<
   const texts = items.filter((it) => { const c = it.caption === undefined ? undefined : doc.captions.get(it.caption); return !!c && !c.attach && c.grp === undefined && !it.results && !held.has(c.id); });
   if (!texts.length) return out;
   const read = new Set(reactionSteps(doc, [...items]).flatMap(({ roles }) => [...ROLES.flatMap((k) => roles[k]), ...(roles.plusses ?? [])]));
+  for (const ref of arrowTextRefs([...items], doc, doc.style.bondLength)) read.add(ref);
+  const labeled = new Map<string, string>(), frames: Set<number>[] = [], framed = new Map<number, number[]>();
+  for (const [st, ls] of labelsOf([...items], new Set(), doc, doc.style.bondLength)) for (const l of ls) labeled.set(l.ref, st.ref);
+  for (const s of doc.shapes.values()) if (s.frame && !s.smart && !isDataFrame(s)) {
+    for (const id of s.frame.captions) { const l = framed.get(id); if (l) l.push(frames.length); else framed.set(id, [frames.length]); }
+    frames.push(new Set(s.frame.atoms));
+  }
+  const atomsAt = new Map(items.map((it) => [it.ref, it.atoms]));
+  /** Whether text `it` is another structure's number, or in a frame the structure `ref` isn't in. */
+  const elsewhere = (it: Item, ref: string): boolean => {
+    const st = labeled.get(it.ref);
+    return (st !== undefined && st !== ref) || !!framed.get(it.caption!)?.some((k) => !atomsAt.get(ref)?.some((id) => frames[k].has(id)));
+  };
   const near = BESIDE_BONDS * doc.style.bondLength;
   const boxes = [...round].map(([ref, ids]) => ({ ref, box: boxOf(ids.flatMap((id) => { const s = doc.shapes.get(id)!; return turnedCorners(s, shapeMid(s), shapeTurn(s)); })) }));
   for (const it of texts) {
@@ -127,7 +142,7 @@ export function textBeside(doc: Doc, items: readonly Item[], round: ReadonlyMap<
       if (t.y2 < b.y1 - near || t.y1 > b.y2 + near || t.y2 - t.y1 > b.y2 - b.y1) continue;
       // (from its side, right or left; text that starts well inside isn't beside it)
       const gap = Math.min(...[t.x1 - b.x2, b.x1 - t.x2].filter((g) => g > -near / 2).map(Math.abs));
-      if (gap <= least) { least = gap; best = ref; }
+      if (gap <= least && !elsewhere(it, ref)) { least = gap; best = ref; }
     }
     if (best !== undefined) { const list = out.get(best); if (list) list.push(it.caption!); else out.set(best, [it.caption!]); }
   }

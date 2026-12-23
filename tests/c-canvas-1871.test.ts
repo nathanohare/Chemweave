@@ -17,6 +17,7 @@ import { arrowKind, plainMeasure, rolesOf, schemeItems } from '../src/chem/react
 import { drawnObjects } from '../src/cli/compare';
 import { arrowPoints, shapePorts, turnsIn } from '../src/objects';
 import { applySchemePlan, planCleanUp } from '../src/chem/scheme-layout';
+import { shapesRound, textBeside } from '../src/chem/scheme-shapes';
 import { makeSmart, cleanUpCycle, readSmart } from '../src/chem/smart-scheme';
 import { ToolboxEditor } from '../src/ui/toolbox-editor';
 import { defaultToolboxes, withGrid } from '../src/ui/toolboxes';
@@ -181,6 +182,21 @@ describe('a structure in a frame swapped for another in one change', () => {
     }
   });
 
+  it('holds the new one beside its caption in the editor, which fits the frame first', () => {
+    const doc = new Doc();
+    makeEditor(doc);
+    let old: number[] = [], frame = 0, text = 0, now: number[] = [];
+    doc.edit('Draw', () => {
+      old = ethane(doc, 100, 100);
+      text = doc.addCaption({ x: 100, y: 130, runs: [{ text: 'Example' }], justify: 'center' }).id;
+      frame = doc.addShape({ kind: 'rect', x1: 60, y1: 60, x2: 140, y2: 140, frame: { atoms: old, captions: [text], arrows: [], shapes: [], padX: 10, padY: 10, fit: true } }).id;
+    });
+    doc.edit('Swap', () => { for (const id of old) doc.removeAtom(id); now = ethane(doc, 100, 100); });
+    const s = doc.shapes.get(frame)!;
+    expect(s.frame).toMatchObject({ atoms: now, captions: [text] });
+    expect(Math.min(s.y1, s.y2)).toBeLessThan(100);
+  });
+
   it('still empties the frame when nothing new is in it', () => {
     const doc = new Doc();
     let old: number[] = [], frame = 0;
@@ -280,6 +296,34 @@ describe('Clean Up Reaction with text beside brackets or a box', () => {
 
   it('leaves text further away where it is', () => {
     expect(scheme('bracket', 'see the text', 60)[2]).toBe(0);
+  });
+});
+
+describe('Clean Up Reaction with text beside a box that belongs to something else', () => {
+  function scheme(add: (doc: Doc, text: number) => void, x = 142, y = -1, text = '2') {
+    const doc = new Doc();
+    let ids: number[] = [], words = 0;
+    doc.edit('Draw', () => {
+      ethane(doc, 7, 0);
+      doc.addArrow({ ...ARROW, tail: { x: 30, y: 0 }, head: { x: 90, y: 0 } });
+      ids = ethane(doc, 127, 9);
+      doc.addShape({ kind: 'rect', x1: 114, y1: -6, x2: 140, y2: 24 });
+      words = doc.addCaption({ x, y, runs: [{ text }], justify: 'left' }).id;
+      add(doc, words);
+    });
+    const m = plainMeasure(doc), items = schemeItems(doc, m), beside = textBeside(doc, items, shapesRound(doc, items));
+    return [...beside].some(([ref, l]) => ref === 'a' + ids[0] && l.includes(words));
+  }
+
+  it('leaves a number under the structure next to it, text in a frame of its own and text over another arrow', () => {
+    expect(scheme(() => {})).toBe(true);
+    expect(scheme((doc) => { ethane(doc, 150, -25); })).toBe(false);
+    expect(scheme((doc, c) => { doc.addShape({ kind: 'rect', x1: 141, y1: -20, x2: 200, y2: 20, frame: { atoms: [], captions: [c], arrows: [], shapes: [], padX: 5, padY: 5, fit: false } }); })).toBe(false);
+    expect(scheme((doc) => { doc.addArrow({ ...ARROW, tail: { x: 141, y: 8 }, head: { x: 200, y: 8 } }); }, 160, -4, 'heat')).toBe(false);
+  });
+
+  it('takes text in a frame that holds the structure too', () => {
+    expect(scheme((doc, c) => { doc.addShape({ kind: 'rect', x1: 100, y1: -20, x2: 200, y2: 30, frame: { atoms: [...doc.atoms.values()].filter((a) => a.x > 100).map((a) => a.id), captions: [c], arrows: [], shapes: [], padX: 5, padY: 5, fit: false } }); })).toBe(true);
   });
 });
 
@@ -387,6 +431,24 @@ describe('Customize Toolboxes, a button moved with a key while another is dragge
     cell.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', ctrlKey: true, bubbles: true, cancelable: true }));
     send(window, 'pointerup', 400);
     expect(st.grids!.custom.cells).toEqual(['cmd:b', 'cmd:a', null, null]);
+  });
+
+  it('ends the drag too when a fly-out is opened with Enter', () => {
+    let st = withGrid(defaultToolboxes(), 'custom', { cols: 2, rows: 1, cells: ['pal:bonds', null] }), sets = 0;
+    const ed = new ToolboxEditor({
+      get: () => st, set: (s) => { st = s; sets++; }, catalogue: () => [], describe: (key) => ({ key, label: key }),
+      title: () => 'Custom Toolbox', given: () => [], palette: () => ({ label: 'Bonds', tools: ['bond'] }), flyGrid: () => ({ cols: 2, rows: 1, cells: ['tool:bond', null] }), newPlace: () => ({ x: 0, y: 0 }),
+    } as never);
+    ed.open('custom');
+    const dialog = [...document.querySelectorAll<HTMLElement>('dialog.tbe')].pop()!, cell = dialog.querySelector<HTMLElement>('.tbe-cell')!;
+    const send = (el: EventTarget, type: string, x: number) => el.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: x, button: 0, buttons: 1, bubbles: true, isPrimary: true, pointerId: 1 }));
+    send(cell, 'pointerdown', 5);
+    send(window, 'pointermove', 400);
+    expect(dialog.querySelector('.tbe-ghost')).not.toBeNull();
+    cell.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    expect(dialog.querySelector('.tbe-ghost')).toBeNull();
+    send(window, 'pointerup', 400);
+    expect(sets).toBe(0);
   });
 });
 

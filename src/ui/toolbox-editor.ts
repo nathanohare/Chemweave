@@ -409,7 +409,7 @@ export class ToolboxEditor {
     back.type = 'button';
     back.textContent = backTo;
     back.title = 'Back to the toolbox';
-    back.addEventListener('click', () => { this.folder = null; this.draw(); this.focusKey(`pal:${folderNow}`); });
+    back.addEventListener('click', () => { this.endDrag?.(); this.folder = null; this.draw(); this.focusKey(`pal:${folderNow}`); });
     const t = document.createElement('span');
     t.textContent = `${flyTitle} fly-out, as it opens: drag its tools from cell to cell, in from the left, or out to remove them`;
     crumb.append(back, t);
@@ -624,6 +624,7 @@ export class ToolboxEditor {
   private openFolder(palette: string): void {
     if (this.folder) return;
     if (!this.hooks.palette(palette)) { this.say('This fly-out’s tools come from custom templates (save one with Chemistry ▸ Abbreviations and Templates ▸ Save as Template).'); return; }
+    this.endDrag?.();
     this.folder = palette;
     this.draw();
     this.focusCell(0);

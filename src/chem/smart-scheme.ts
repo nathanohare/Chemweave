@@ -1937,8 +1937,8 @@ export function cleanUpCycle(doc: Doc, m: Measure, frameId: number): boolean {
   const e = fitEllipse(read.slots.map((sl) => mid(sl.box)));
   if (!e) return false;
   const items = schemeItems(doc, m), move = structureMover(doc), round = shapesRound(doc, items), beside = textBeside(doc, items, round);
-  // (a species of the cycle written as text has its own place on it)
-  for (const sl of read.slots) for (const it of sl.items) if (it.caption !== undefined) for (const [ref, ids] of beside) if (ids.includes(it.caption)) beside.set(ref, ids.filter((id) => id !== it.caption));
+  // (a species of the cycle written as text has its own place on it, and a species' label goes with it alone)
+  for (const sl of read.slots) for (const it of [...sl.items, ...sl.labels]) if (it.caption !== undefined) for (const [ref, ids] of beside) if (ids.includes(it.caption)) beside.set(ref, ids.filter((id) => id !== it.caption));
   for (const sl of read.slots) { const c = mid(sl.box), p = ontoEllipse(e, c); shiftSlot(doc, sl, { x: p.x - c.x, y: p.y - c.y }, move, round, beside); }
   refitCycle(doc, read, data.fmt?.structGap ?? spacing(doc.style.bondLength, prefsOf(doc)).gap, e, undefined, !!data.reagentArrows);
   return true;

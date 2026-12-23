@@ -399,7 +399,7 @@ function forgetAtoms(doc: Doc, before: ReadonlyMap<string, Entity | null>, chang
       }
       if (atoms.length !== f.atoms.length || atoms.some((id, i) => id !== f.atoms[i]) || f.captions.some((id) => goneLabels.has(id))) {
         const frame: Frame = { ...f, atoms, ...(f.speciesAtoms ? { speciesAtoms: mapSpeciesAtoms(f.speciesAtoms, (id) => (gone.has(id) ? undefined : id)) } : {}), captions: s.plate?.mo ? f.captions : f.captions.filter((id) => !goneLabels.has(id)) };
-        doc.updateShape(s.id, { frame: emptied(s, !atoms.length && !isDataFrame(s) ? { ...frame, atoms: madeInside(doc, s, before) } : frame) });
+        doc.updateShape(s.id, { frame: emptied(s, !atoms.length && !isDataFrame(s) ? { ...frame, atoms: madeInside(doc, (before.get('s' + s.id) as Shape | null | undefined) ?? s, before) } : frame) });
         changed.add(s.id);
       }
     }
@@ -448,7 +448,8 @@ function emptied(s: Shape, f: Frame): Frame {
 /**
  * The atoms this change made whose whole structure is new, with its middle in the shape's box: what the
  * structures of a frame that lost them all were swapped for (a larger one reaches out of the box, which is
- * fitted to it afterwards).
+ * fitted to it afterwards). `s`: the shape as it was before the change, as the editor has by now fitted a
+ * frame that holds a caption too to the caption alone.
  */
 function madeInside(doc: Doc, s: Shape, before: ReadonlyMap<string, Entity | null>): number[] {
   const out: number[] = [], seen = new Set<number>();
