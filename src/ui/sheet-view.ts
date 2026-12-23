@@ -3386,7 +3386,9 @@ export class SheetView {
         if (allSelected) {
           // the same typing in every selected cell, in every block (formulas move with each cell)
           // (a date left as it was goes in whole, with the part of a second its text leaves out)
-          const raw = changed ? text : s.effectiveInput(e.r, e.c) ?? '', fmt = raw !== text ? s.styleAt(e.r, e.c)?.numFmt : undefined;
+          // (and a percentage as the box shows it: the 1.5 a percent cell holds would be 1.5% in another)
+          const held = changed ? text : s.effectiveInput(e.r, e.c) ?? '';
+          const raw = text.endsWith('%') ? text : held, fmt = held !== text ? s.styleAt(e.r, e.c)?.numFmt : undefined;
           const block = { rows: 1, cols: 1, cells: [[{ input: text }]], origin: { row: e.r, col: e.c } };
           // (records the filter hides are left as they are, as in Excel)
           const out = s.filteredOut();
@@ -3406,7 +3408,8 @@ export class SheetView {
               if (text.startsWith('=') && s.styleAt(r, c)?.numFmt !== '@') s.paste({ row: r, col: c }, block, 'values');
               else {
                 s.typeInput(r, c, raw, runs);
-                if (fmt && !s.styleAt(r, c)?.numFmt) s.patchStyle({ r1: r, c1: c, r2: r, c2: c }, { numFmt: fmt });
+                // (95% goes in as 95 under a heading that says %: no percentage any more)
+                if (fmt && !s.styleAt(r, c)?.numFmt && s.cell(r, c)?.input === raw) s.patchStyle({ r1: r, c1: c, r2: r, c2: c }, { numFmt: fmt });
               }
               wrapsAt(r, c);
             }

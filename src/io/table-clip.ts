@@ -114,12 +114,35 @@ function cellHtml(td: Element): string {
   return box.outerHTML;
 }
 
-/** Is a cell filled, by itself, its row, its section or its table? */
-function filled(td: Element): boolean {
+/** Is a cell filled, by itself, its row, its section or its table, or on a dark fill of its column (`col`) or of what the table is in? */
+function filled(td: Element, col?: Element): boolean {
   for (let e: Element | null = td; e; e = e.tagName === 'TABLE' ? null : e.parentElement) {
     if (e.hasAttribute('bgcolor') || styleDecl(e, 'background-color') || styleDecl(e, 'background')) return true;
   }
-  return false;
+  return !!col && (fillOf(col) ?? (col.parentElement?.tagName === 'COLGROUP' ? fillOf(col.parentElement) : null)) === 'dark';
+}
+
+/** The fill something has of its own, dark or pale; null for none, a see-through one, or one whose color can't be read (a picture, a name not known here). */
+function fillOf(e: Element): 'dark' | 'pale' | null {
+  const css = (styleDecl(e, 'background-color') ?? styleDecl(e, 'background') ?? e.getAttribute('bgcolor') ?? '').slice(0, 500).replace(/url\([^)]*\)/gi, ' ');
+  const c = /#[0-9a-f]{3,8}(?![0-9a-z])|rgba?\([^)]*\)|(?:^|\s)(?:black|navy|blue|green|red|gray|grey|white)(?![\w-])/i.exec(css)?.[0].trim().toLowerCase();
+  if (!c || /^#(?:[0-9a-f]{3}0|[0-9a-f]{6}00)$|^rgba?\([^)]*[,/]\s*0(?:\.0*)?%?\s*\)$/.test(c) && !/^rgb\([^/]*\)$/.test(c)) return null;
+  const solid = /^#[0-9a-f]{8}$/.test(c) ? c.slice(0, 7) : /^#[0-9a-f]{4}$/.test(c) ? c.slice(0, 4) : c === 'navy' ? '#000080' : c;
+  return paleColor(solid) ? 'pale' : 'dark';
+}
+
+/** The <col> or <colgroup> each column of a table is under, by column. */
+function columnsOf(table: Element): Element[] {
+  const out: Element[] = [];
+  for (const g of table.children) {
+    if (g.tagName !== 'COLGROUP' && g.tagName !== 'COL') continue;
+    const cols = [...g.children].filter((x) => x.tagName === 'COL');
+    for (const x of cols.length ? cols : [g]) {
+      const n = parseInt(x.getAttribute('span') ?? '1', 10) || 1;
+      for (let k = 0; k < Math.min(n, 1000) && out.length < MAX_PASTE_COLS; k++) out.push(x);
+    }
+  }
+  return out;
 }
 
 /** Text pale enough to be lost on white. */
@@ -142,6 +165,10 @@ export function parseHtmlTable(html: string): PastedRows | null {
   const table = dom.querySelector('table');
   if (!table) return null;
   const rows: PastedRows = [];
+  const cols = columnsOf(table);
+  // (the nearest fill round the table is the one behind it)
+  let behind: 'dark' | 'pale' | null = null;
+  for (let e = table.parentElement; e && !behind; e = e.parentElement) behind = fillOf(e);
   const allTrs = [...table.querySelectorAll('tr')].filter((tr) => tr.closest('table') === table);
   const trs = allTrs.slice(0, MAX_PASTE_ROWS);
   // (counted among this table's own rows only, not a table's inside a cell; review F603)
@@ -177,7 +204,7 @@ export function parseHtmlTable(html: string): PastedRows | null {
       coverLeft -= span * (down - 1);
       // line breaks inside a cell stay; the text is read with its styles
       const rich = htmlToRich(cellHtml(td)) ?? { runs: [] };
-      const runs = plainRuns(filled(td) ? readable(rich.runs) : rich.runs);
+      const runs = plainRuns(behind === 'dark' || filled(td, cols[c]) ? readable(rich.runs) : rich.runs);
       row.push({ runs, ...(span > 1 ? { span } : {}), ...(down > 1 ? { rowSpan: down } : {}) });
       for (let k = 1; k < span; k++) row.push({ runs: [], covered: true });
       for (let d = 1; d < down; d++) {

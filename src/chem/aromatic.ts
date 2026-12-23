@@ -234,7 +234,8 @@ export function circleRing(doc: Doc, ring: number[]): void {
 export function kekulize(doc: Doc, bonds: Iterable<number>, failed?: { rings: number }): number {
   const rings = ringsAmong(doc, bonds, 8, circledBond);
   if (!rings.length) return 0;
-  // all circled bonds joined to these rings (a fused system has to be done as one)
+  // all aromatic bonds joined to these rings (a fused system has to be done as one, a ring of it drawn
+  // with dashed bonds too)
   const todo = new Set<number>();
   const stack = rings.flatMap((r) => ringBonds(doc, r));
   while (stack.length) {
@@ -242,7 +243,7 @@ export function kekulize(doc: Doc, bonds: Iterable<number>, failed?: { rings: nu
     if (todo.has(id)) continue;
     todo.add(id);
     const b = doc.bonds.get(id)!;
-    for (const a of [b.a1, b.a2]) for (const n of doc.adj.get(a) ?? []) { if (doc.bonds.get(n)?.circle && !todo.has(n) && aromaticBondInRing(doc, n)) stack.push(n); }
+    for (const a of [b.a1, b.a2]) for (const n of doc.adj.get(a) ?? []) { if (!todo.has(n) && aromaticBondInRing(doc, n)) stack.push(n); }
   }
   // (strict: an atom takes a double bond only when it has room for one, so a neutral ring O is
   // never left trivalent)

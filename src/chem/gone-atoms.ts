@@ -12,9 +12,10 @@
 // written. A Smart Scheme's species frames name one atom of each structure in them (chem/smart-scheme.ts),
 // so a gone one is swapped for what is left of its structure, as attached labels are.
 
-import { mapSpeciesAtoms, type Arrow, type Bond, type Doc, type Entity, type Frame, type MorphStep, type StepRoles } from '../model';
+import { mapSpeciesAtoms, type Arrow, type Bond, type Doc, type Entity, type Frame, type MorphStep, type StepRoles, isDataFrame, type Shape } from '../model';
 import { turnMorphFor } from '../morph/turn-pairing';
 import { moCaptionRoles } from '../design/mo';
+import { arrowKind } from './reaction';
 
 /** The lists of a reaction step's roles. */
 export const ROLE_LISTS = ['reactants', 'products', 'above', 'below', 'plusses', 'inside'] as const;
@@ -39,8 +40,8 @@ export function forgetGoneAtoms(doc: Doc, before: ReadonlyMap<string, Entity | n
   // label whose structure is gone, a ring fill) included: `before` is the change's own record, which
   // the removals above add to (frames and reaction steps let go of them too)
   const goneOther = { c: new Set<number>(), r: new Set<number>(), s: new Set<number>() };
-  for (const [key, was] of before) {
-    if (!was) continue;
+  // (one made and taken away in the same change too: what the change made may name it)
+  for (const key of before.keys()) {
     const id = Number(key.slice(1));
     if (key[0] === 'c') { if (!doc.captions.has(id)) goneOther.c.add(id); }
     else if (key[0] === 'r') { if (!doc.arrows.has(id)) goneOther.r.add(id); }
@@ -52,8 +53,9 @@ export function forgetGoneAtoms(doc: Doc, before: ReadonlyMap<string, Entity | n
 
 function forgetAtoms(doc: Doc, before: ReadonlyMap<string, Entity | null>, changed: Set<number>): void {
   const gone = new Set<number>();
-  for (const [key, was] of before) {
-    if (key[0] !== 'a' || !was) continue;
+  // (one made and taken away in the same change too: a frame or step the change made may name it)
+  for (const key of before.keys()) {
+    if (key[0] !== 'a') continue;
     const id = Number(key.slice(1));
     if (!doc.atoms.has(id)) gone.add(id);
   }
@@ -397,7 +399,7 @@ function forgetAtoms(doc: Doc, before: ReadonlyMap<string, Entity | null>, chang
       }
       if (atoms.length !== f.atoms.length || atoms.some((id, i) => id !== f.atoms[i]) || f.captions.some((id) => goneLabels.has(id))) {
         const frame: Frame = { ...f, atoms, ...(f.speciesAtoms ? { speciesAtoms: mapSpeciesAtoms(f.speciesAtoms, (id) => (gone.has(id) ? undefined : id)) } : {}), captions: s.plate?.mo ? f.captions : f.captions.filter((id) => !goneLabels.has(id)) };
-        doc.updateShape(s.id, { frame });
+        doc.updateShape(s.id, { frame: emptied(s, frame) });
         changed.add(s.id);
       }
     }
@@ -433,6 +435,15 @@ function forgetAtoms(doc: Doc, before: ReadonlyMap<string, Entity | null>, chang
   }
 }
 
+
+/**
+ * A frame whose last member has just gone is marked as emptied (Frame.empty), so a file opened again does
+ * not fill it with what lies in its box. Not one drawn from data, which is drawn again from it.
+ */
+function emptied(s: Shape, f: Frame): Frame {
+  const none = [f.atoms, f.captions, f.arrows, f.shapes].every((l) => !l?.length);
+  return none && !isDataFrame(s) ? { ...f, empty: true } : f;
+}
 
 /**
  * Texts, arrows and shapes a change took away let go of by what lists them: a frame's captions,
@@ -487,7 +498,7 @@ function forgetGoneParts(doc: Doc, gone0: { c: Set<number>; r: Set<number>; s: S
       plate = { ...plate!, mo: { ...mo, levels, titles, axis } };
     }
     const captions = keep(f.captions, gone.c), arrows = keep(f.arrows, gone.r), shapes = keep(f.shapes, gone.s);
-    if (captions !== f.captions || arrows !== f.arrows || shapes !== f.shapes) { doc.updateShape(sh.id, { frame: { ...f, captions, arrows, shapes }, ...(plate !== sh.plate ? { plate } : {}) }); changed.add(sh.id); }
+    if (captions !== f.captions || arrows !== f.arrows || shapes !== f.shapes) { doc.updateShape(sh.id, { frame: emptied(sh, { ...f, captions, arrows, shapes }), ...(plate !== sh.plate ? { plate } : {}) }); changed.add(sh.id); }
   }
   // (a role as reaction steps write one: 'c' or 's' and the id's digits, nothing else)
   const goneRef = (x: unknown) => {
@@ -496,6 +507,12 @@ function forgetGoneParts(doc: Doc, gone0: { c: Set<number>; r: Set<number>; s: S
   };
   const listed = (l: unknown): l is string[] => Array.isArray(l);
   for (const r of [...doc.arrows.values()]) {
+    // (a cycle's small reagent arrow whose step's arrow is gone is an arrow of its own, still a plain one: with a
+    // head and a curve it would otherwise become a mechanism arrow, which Push Electrons reads)
+    if (r.reagentFor !== undefined && gone.r.has(r.reagentFor)) {
+      const own: Arrow = { ...r, reagentFor: undefined };
+      doc.updateArrow(r.id, { reagentFor: undefined, ...(arrowKind(own) !== 'plain' && arrowKind(r) === 'plain' ? { kind: 'plain' as const } : {}) });
+    }
     const st = r.step;
     if (!st || !ROLE_LISTS.some((k) => listed(st[k]) && st[k]!.some(goneRef))) continue;
     const next: StepRoles = { ...st };
