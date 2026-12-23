@@ -197,7 +197,8 @@ describe('warnings', () => {
     expect(ch.atoms.get(lone.id)![0]).toMatch(/sits on a bond/);
     d.edit('move', () => d.updateAtom(p.id, { y: L }));
     ch.update();
-    expect(ch.atoms.has(lone.id)).toBe(false);
+    // (half a bond length from the bond's other end, it is still marked as very close to it)
+    expect((ch.atoms.get(lone.id) ?? []).join()).not.toMatch(/sits on a bond/);
     // and a bond moved onto an atom that did not change
     d.edit('move back', () => d.updateAtom(p.id, { y: 0 }));
     ch.update();

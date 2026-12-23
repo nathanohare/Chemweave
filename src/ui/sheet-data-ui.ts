@@ -9,7 +9,7 @@ import { popupMenu } from './sheet-view';
 import { ask, askChoice } from './ask';
 import type { Sheet } from '../sheet/workbook';
 import { spillText, type SpillHit } from '../sheet/spill-guard';
-import { Range, fitsOnSheet, rangeName, colName, cellName, parseRange, parseCellRef, keyOf, MAX_ROWS, MAX_COLS } from '../sheet/refs';
+import { Range, fitsOnSheet, rangeName, colName, cellName, typedRange, parseCellRef, keyOf, MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import {
   foundAreas, FindOptions, findCells, findMatcher, replaceCell, searchedText, goToSpecial, SpecialKind, SpecialOptions, fillSeries, SeriesOptions,
   unmatchedCriterion, PasteSpecialOptions, PasteWhat, PasteOp, splitText, SplitOptions, textToColumns, textToColumnsRange, textToColumnsOverwrites, removeDuplicates, advancedRows, applyAdvancedFilter, extractCovers, extractsReplaced, showAllRows,
@@ -140,7 +140,7 @@ export function copyMeetsList(dest: { row: number; col: number }, L: Range): boo
 }
 
 /** A cell or block typed in a window ("B2", "$A$1:$C$9"); null when it isn't one. */
-const readRange = (t: string): Range | null => parseRange(t.trim().replace(/\$/g, '').toUpperCase());
+const readRange = (t: string): Range | null => typedRange(t);
 const readCell = (t: string): { row: number; col: number } | null => {
   const r = parseCellRef(t.trim().replace(/\$/g, '').toUpperCase());
   return r ? { row: r.row, col: r.col } : null;

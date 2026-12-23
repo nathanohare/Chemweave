@@ -49,7 +49,7 @@ import {
   OBJECT_CHAR, COMPOUND, compoundSeqs, fieldTexts, defaultCharStyles, defaultHeaderFooter, defaultPage, defaultStyles,
   COL_GAP, FLOAT_GAP, columnsOf, contentsPrint, lookExtent, usedObjects,
   type WordLook, type BreakKind, type CharStyle, type DocObject, type DocText, type Embedded, type TocLook, type PageBorder, type Watermark, type FigureLook, type Float, type HeaderFooter, type HfBody, type HfZones, type LineNumbers, type NamedStyle, type NoteFormat, type NoteFormats, type NumberPlace, type PageNumFormat, type PageSetup, type SectionBreak,
-  samePageBorder, MIN_PAPER, MOST_PAPER, MOST_SIZE,
+  samePageBorder, roomyPage, MIN_PAPER, MOST_PAPER, MOST_SIZE,
   type WordPane, withFloat,
   type FromPicture,
 } from '../document/document';
@@ -1654,6 +1654,7 @@ class DocxReader {
     };
     // (a page smaller than Word's least paper can't be laid out)
     if (page.w < MIN_PAPER || page.h < MIN_PAPER) page = d;
+    page = roomyPage(page);
     // columns (Word's equal columns; columns of their own widths are read as equal ones)
     const cols = kid(sect, 'cols');
     const n = Number(this.a(cols, 'num') ?? 1);
@@ -1821,7 +1822,8 @@ class DocxReader {
     const meant = own && said.startsWith(own.whole) ? own.whole.length : whole && said.startsWith(whole, first) ? first + whole.length : 0;
     // (not the start of a longer word of the note's own, in one run and look: "correspondingly" where the mark is "corresponding"; in writing
     // that puts no spaces between words nothing tells the two apart, and it is the mark)
-    const alone = note.getElementsByTagNameNS(this.W, 't')[0]?.textContent?.trim() === whole;
+    // (the first with something in it: an empty one can come before the mark's)
+    const alone = Array.from(note.getElementsByTagNameNS(this.W, 't')).find((x) => x.textContent?.trim())?.textContent?.trim() === whole;
     const inWord = meant > 0 && !alone && WORD_END.test(said[meant - 1]) && WORD_END.test(said[meant] ?? '') && rt.normalizeRuns(rt.sliceRuns(runs, meant - 1, meant + 1)).length === 1;
     const typed = inWord ? 0 : meant;
     if (typed) runs = rt.sliceRuns(runs, typed, rt.plainText(runs).length);
@@ -6362,7 +6364,7 @@ function schemeFor(levels: Level[], ilvl: number): string | null {
   const formats = new Set<string>(LIST_SCHEMES[0].levels.map((l) => l.fmt).concat(['upperLetter', 'upperRoman']));
   const lib = LIST_SCHEMES[0].levels;
   if (levels[ilvl] && formats.has(levels[ilvl].fmt)) {
-    const own = ownSchemeId(lib.map((d, i) => { const l = levels[i]; return l && formats.has(l.fmt) ? { fmt: l.fmt as NumFormat, text: l.text } : d; }));
+    const own = ownSchemeId(lib.map((_d, i) => { const l = levels[i]; return l && formats.has(l.fmt) ? { fmt: l.fmt as NumFormat, text: l.text } : undefined; }));
     if (own) return own;
   }
   return fits[0]?.id ?? null;
