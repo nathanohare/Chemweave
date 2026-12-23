@@ -487,6 +487,8 @@ export class DocProofingUI {
       const back = (i: number) => (i > 1 && /^[\ud800-\udbff][\udc00-\udfff]$/.test(text.slice(i - 2, i)) ? 2 : 1);
       for (let n; a > 0 && LETTER.test(text.slice(a - (n = back(a)), a)); a -= n);
       for (let c; b < text.length && LETTER.test(c = String.fromCodePoint(text.codePointAt(b)!)); b += c.length);
+      // (a word starts with a letter: a mark before it belongs to what is there, as an emoji's)
+      while (a < b && /^\p{M}/u.test(text.slice(a, a + 2))) a += text.codePointAt(a)! > 0xffff ? 2 : 1;
     } else {
       // a selection with a space at either end: the word is what is between, and that is what is replaced (the spaces stay)
       while (a < b && /\s/.test(text[a])) a++;

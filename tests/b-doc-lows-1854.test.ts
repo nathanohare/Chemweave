@@ -70,6 +70,14 @@ describe('a Table of Figures saved as .rtf', () => {
   });
 });
 
+describe('a damaged table that holds itself', () => {
+  it('has its captions listed once, at once', () => {
+    const inside = Array.from({ length: 12 }, () => objectRun(2, {}));
+    const t = doc({ runs: [objectRun(2, {})], paras: [{}], objects: { 1: seq(), 2: cells([{ runs: [{ text: 'Figure ' }, objectRun(1, {}), { text: '. Once.\n' }, ...inside] }]) } });
+    expect(tofEntries(t, 'Figure').length).toBe(1);
+  });
+});
+
 describe('Insert Caption', () => {
   it('with a picture selected in a header says why not, and changes nothing', async () => {
     const said: string[] = [];
@@ -128,6 +136,24 @@ describe('index entries', () => {
     f.ed.setCaret(f.ed.text.length);
     await paste();
     expect(mains(f.t.paras).length).toBeGreaterThanOrEqual(1);
+  }, SLOW);
+  it('are there once after paragraphs are copied and pasted over themselves, whole or up to partway through the last', async () => {
+    for (const end of [11, 9]) {
+      const { f, send, paste } = await open({ runs: [{ text: 'Benzene\nEnd' }], paras: [xe('Benzene'), xe('End')] });
+      f.ed.select(0, end);
+      send('copy');
+      await paste();
+      expect(rt.plainText(f.t.runs)).toBe('Benzene\nEnd');
+      expect(mains(f.t.paras)).toEqual(['Benzene', 'End']);
+    }
+  }, SLOW);
+  it('of an empty cell are cut with the block too', async () => {
+    const { dm, f, send } = await open({ runs: [objectRun(1, {}), { text: '\n' }], paras: [{}, {}], objects: { 1: cells([{ runs: [], paras: [xe('Alkene')] }, { runs: [{ text: 'Two' }], paras: [{}] }]) } });
+    const p = dm as never as Priv;
+    p.startCell(1, 0, 0);
+    p.cellRange = { id: 1, r0: 0, c0: 0, r1: 0, c1: 1 };
+    send('cut');
+    expect(inCells(f.t)).toEqual([]);
   }, SLOW);
   it('that say the same in two cells are there once in the row made text', () => {
     const t = doc({ runs: [objectRun(1, {}), { text: '\n' }], paras: [{}, {}], objects: { 1: cells([{ runs: [{ text: 'A' }], paras: [xe('Alkene')] }, { runs: [{ text: 'B' }], paras: [{ xe: [{ main: 'Alkene' }, { main: 'Arene' }] }] }]) } });
@@ -209,6 +235,27 @@ describe('dragging a corner of a floating figure past its largest size', () => {
     expect(o.float.x).toBeCloseTo(490);
     expect(o.float.y).toBeCloseTo(295);
   }, SLOW);
+  it('stops at the width there is for it, and one shown smaller than its scale is dragged from what is shown', async () => {
+    const drawing = { kind: 'drawing', contents: { atoms: [], bonds: [], captions: [], arrows: [], shapes: [] }, frame: { x: 0, y: 0, w: 300, h: 150 }, float: { wrap: 'front', x: 200, y: 300 } };
+    const { dm, f } = await docMode({ runs: [objectRun(1, {}), objectRun(2, {}), { text: 'Text' }], paras: [{}], objects: { 1: drawing as never, 2: { ...drawing, scale: 10, float: { wrap: 'front', x: 0, y: 0 } } as never } });
+    const p = dm as never as { dragging: unknown; view: { toDoc(): { x: number; y: number } }; pointerMove(e: MouseEvent): void; upDownFixed(x: unknown): boolean; scaleShown(id: number, w: number): { scale0: number; most?: number } };
+    p.upDownFixed = () => false;
+    const room = f.layout().rooms!.get(1)!;
+    expect(room).toBeGreaterThan(300);
+    const at = (id: number) => f.t.objects[id] as { scale: number; float: { x: number; y: number } };
+    p.dragging = { kind: 'resize', id: 1, w0: 300, h0: 150, ...p.scaleShown(1, 300), x0: 500, left: true, top: true, float: { wrap: 'front', x: 200, y: 300 } };
+    p.view.toDoc = () => ({ x: -400, y: 0 });
+    p.pointerMove(new MouseEvent('pointermove'));
+    // (its right and bottom edges stay at 500 and 450)
+    expect(at(1).float.x + room).toBeCloseTo(500);
+    expect(at(1).float.y + room / 2).toBeCloseTo(450);
+    expect(f.layout().sizes.get(1)!.w).toBeCloseTo(room);
+    // scale 10, shown as wide as the text: a corner dragged halfway makes it half as wide
+    p.dragging = { kind: 'resize', id: 2, w0: room, ...p.scaleShown(2, room), x0: 0 };
+    p.view.toDoc = () => ({ x: room / 2, y: 0 });
+    p.pointerMove(new MouseEvent('pointermove'));
+    expect(f.layout().sizes.get(2)!.w).toBeCloseTo(room / 2);
+  }, SLOW);
 });
 
 describe('the Editor pane and the Thesaurus', () => {
@@ -226,8 +273,12 @@ describe('the Editor pane and the Thesaurus', () => {
     await pane(f).lookUp();
     f.ed.setCaret(12);
     await pane(f).lookUp();
+    // (an emoji's variation selector, U+FE0F, before a word is not the word's)
+    const g = file('\u26A0\uFE0Fwarning');
+    g.ed.setCaret(5);
+    await pane(g).lookUp();
     vi.unstubAllGlobals();
-    expect(asked.filter(Boolean)).toEqual(['\u{1D44E}lpha', 'cafe\u0301s']);
+    expect(asked.filter(Boolean)).toEqual(['\u{1D44E}lpha', 'cafe\u0301s', 'warning']);
   });
   it('reads the text once for all the problems it shows', () => {
     const f = file('mixx one mixx two mixx');

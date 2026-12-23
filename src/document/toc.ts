@@ -287,9 +287,6 @@ export function listsAll(lines: string[], have: ReadonlySet<string>): boolean {
   });
 }
 
-/** How many tables deep, one inside another's cell, captions are looked for. */
-const MAX_NESTED = 8;
-
 export const TOF_NAMES = ['Figure', 'Scheme', 'Table', 'Chart', ''] as const;
 
 /**
@@ -305,8 +302,10 @@ export function tofEntries(t: DocText, name: string, shown?: Map<number, string>
   const caption = (o: DocObject | undefined): boolean => o?.kind === 'seq' && o.name !== COMPOUND && (!name || o.name === name);
   if (!Object.values(t.objects).some(caption)) return out;
   const texts = shown ?? fieldTexts(t);
+  // (each table once: a damaged file's table may hold itself)
+  const seen = new Set<number>();
   // the captions in a text: the document's own, or a table cell's (`at`: the document's paragraph the table is in)
-  const walk = (text: TextRun[], paras: ParaStyle[] | undefined, at?: number, deep = 0): void => {
+  const walk = (text: TextRun[], paras: ParaStyle[] | undefined, at?: number): void => {
     if (at !== undefined && !text.some((r) => r.obj !== undefined)) return;
     const runs = splitParagraphs(text);
     // (a caption's line after a line break, Shift+Enter, is one paragraph with it, as in the contents: one entry, a space between)
@@ -320,9 +319,11 @@ export function tofEntries(t: DocText, name: string, shown?: Map<number, string>
         if (anythingShown(line.text)) out.push({ level: 1, ...line, para: at ?? lines[0] });
       }
       // the tables in this paragraph, a table inside a cell too
-      if (deep < MAX_NESTED) for (const [i, k] of lines.entries()) for (const r of runs[k]) {
+      for (const [i, k] of lines.entries()) for (const r of runs[k]) {
         const o = r.obj === undefined || parseRev(r.rev)?.kind === 'del' ? undefined : t.objects[r.obj];
-        if (o?.kind === 'table') for (const row of o.table.rows) for (const c of row) walk(c.runs, c.paras, at ?? lines[i], deep + 1);
+        if (o?.kind !== 'table' || seen.has(r.obj!)) continue;
+        seen.add(r.obj!);
+        for (const row of o.table.rows) for (const c of row) walk(c.runs, c.paras, at ?? lines[i]);
       }
     }
   };

@@ -118,7 +118,7 @@ import { DocNav } from './doc-nav';
 import { DocInsertUI } from './doc-insert-ui';
 import { DocParagraphUI } from './doc-paragraph-ui';
 import { DocArrangeUI } from './doc-arrange-ui';
-import { defaultTabOf, type DocDesign, type SiLink } from '../document/document';
+import { defaultTabOf, drawingOwnSize, type DocDesign, type SiLink } from '../document/document';
 import { setParaSpacing, setStyleSet, setTheme, setThemeColors, setThemeFonts, PARA_SPACINGS, STYLE_SETS, THEMES, THEME_COLORS, THEME_FONTS } from '../document/themes';
 import { groupOf, inLine, inTurned, sameStack, staysInLine, turnOf, unaligned, withFloats } from '../document/arrange';
 import { PLACE_MARGIN, type InPlace } from './in-place';
@@ -488,7 +488,7 @@ export class DocumentMode {
   private dragging:
     | { kind: 'text' }
     | { kind: 'box' }
-    | { kind: 'resize'; id: number; w0: number; h0?: number; scale0: number; x0: number; left?: boolean; top?: boolean; float?: Float; /** Set once the drag has made its undo step (the moves after it join that step). */ recorded?: boolean }
+    | { kind: 'resize'; id: number; w0: number; h0?: number; scale0: number; /** The scale at which it is as wide as it can be shown. */ most?: number; x0: number; left?: boolean; top?: boolean; float?: Float; /** Set once the drag has made its undo step (the moves after it join that step). */ recorded?: boolean }
     | { kind: 'move'; id: number; from: { x: number; y: number }; float: Float; moved: boolean; others: [number, Float][]; boxes?: FloatBoxAt[]; to?: { x: number; y: number } }
     | { kind: 'inline'; id: number; from: { x: number; y: number }; to: number | null }
     | { kind: 'paint'; drag: PaintDrag }
@@ -1194,7 +1194,7 @@ export class DocumentMode {
     const f = this.file, b = f?.box?.cell ? this.rangeNow() : null;
     const o = b ? f!.t.objects[this.cellRange!.id] : undefined;
     if (!f || !b || o?.kind !== 'table') return false;
-    this.putCells(blockCells(o.table, b).filter(({ r, c }) => o.table.rows[r][c].runs.some((x) => x.text)), (x) => {
+    this.putCells(blockCells(o.table, b).filter(({ r, c }) => { const x = o.table.rows[r][c]; return x.runs.some((r) => r.text) || (cut && x.paras?.some((p) => p?.marks || p?.xe || p?.ta)); }), (x) => {
       const ed = f.apart(x);
       ed.selectAll();
       ed.replaceSelection([], undefined, 'delete');
@@ -4310,7 +4310,7 @@ export class DocumentMode {
         if (obj.kind === 'drawing') {
           // (from a left corner the figure's left edge moves: one lined up in the margins moves from where that put it, no longer lined up)
           const fl = obj.float && other.left ? unaligned(obj.float, boxWidth(obj, o.w), this.objectPage(picked)) : obj.float;
-          this.dragging = { kind: 'resize', id: picked, w0: o.w, h0: o.h, scale0: pictureScale(obj.scale), x0: other.left ? o.x + o.w : o.x, ...other, ...(fl ? { float: fl } : {}) };
+          this.dragging = { kind: 'resize', id: picked, w0: o.w, h0: o.h, ...this.scaleShown(picked, o.w), x0: other.left ? o.x + o.w : o.x, ...other, ...(fl ? { float: fl } : {}) };
           s.setPointerCapture(e.pointerId);
           return;
         }
@@ -4334,8 +4334,8 @@ export class DocumentMode {
           s.setPointerCapture(e.pointerId);
           return;
         }
-        const scale0 = obj.kind === 'drawing' || obj.kind === 'picture' ? pictureScale(obj.scale) : obj.kind === 'textbox' ? obj.w : 1;
-        this.dragging = { kind: 'resize', id: picked, w0: o.w, scale0, x0: o.x };
+        const scale = obj.kind === 'drawing' || obj.kind === 'picture' ? this.scaleShown(picked, o.w) : { scale0: obj.kind === 'textbox' ? obj.w : 1 };
+        this.dragging = { kind: 'resize', id: picked, w0: o.w, ...scale, x0: o.x };
         s.setPointerCapture(e.pointerId);
         return;
       }
@@ -4512,13 +4512,14 @@ export class DocumentMode {
     }
     if (d.kind === 'resize') {
       const o = f.t.objects[d.id];
-      // (as far as its scale goes: past that the size stays, and so does the corner across)
-      const drawn = o?.kind === 'drawing' ? (k: number) => Math.min(SCALE_MOST, Math.max(0.05, d.scale0 * k)) / d.scale0 : (k: number) => k;
+      // (as far as its scale goes and there is room for: past that the size stays, and so does the corner across)
+      const scaleOf = (k: number) => Math.min(d.most ?? SCALE_MOST, Math.max(Math.min(0.05, d.scale0), d.scale0 * k));
+      const drawn = o?.kind === 'drawing' ? (k: number) => scaleOf(k) / d.scale0 : (k: number) => k;
       const w = d.w0 * drawn(Math.max(12, d.left ? d.x0 - p.x : p.x - d.x0) / d.w0);
       // from a left or top corner: the corner across from it stays put (a floating one moves)
       if ((d.left || d.top) && o?.kind === 'drawing') {
         const k = w / d.w0;
-        const next: DocObject = { ...o, scale: Math.abs(d.scale0 * k - 1) < 1e-6 ? undefined : Math.min(SCALE_MOST, Math.max(0.05, d.scale0 * k)) };
+        const next: DocObject = { ...o, scale: Math.abs(d.scale0 * k - 1) < 1e-6 ? undefined : d.scale0 * k };
         if (d.float) next.float = { ...d.float, x: d.float.x + (d.left ? d.w0 - w : 0), y: d.float.y + (d.top && !this.upDownFixed([d.float]) ? (d.h0 ?? 0) * (1 - k) : 0) };
         // the first change of the drag makes its undo step; the rest join it
         f.ed.update({ ...f.t, objects: { ...f.t.objects, [d.id]: next } } as DocText, d.recorded ? null : 'Resize');
@@ -4527,7 +4528,7 @@ export class DocumentMode {
         return;
       }
       if (o?.kind === 'textbox') this.setBoxWidth(d.id, Math.max(18, d.scale0 + (w - d.w0)), !d.recorded);
-      else this.setScale(d.id, Math.min(SCALE_MOST, Math.max(0.05, d.scale0 * (w / d.w0))), !d.recorded);
+      else this.setScale(d.id, scaleOf(w / d.w0), !d.recorded);
       d.recorded = true;
       return;
     }
@@ -5084,6 +5085,17 @@ export class DocumentMode {
     if (got.aspect) next.h = Math.round((cur.w / got.aspect) * 100) / 100;
     this.putObject(id, next, 'Picture Format');
     this.focus();
+  }
+
+  /** The scale a figure or picture is shown at, `w` wide (less than its own where that is too wide for the page), and the scale that fills the width there. */
+  private scaleShown(id: number, w: number): { scale0: number; most?: number } {
+    const f = this.file!, o = f.t.objects[id];
+    if (o?.kind !== 'drawing' && o?.kind !== 'picture') return { scale0: 1 };
+    const own = o.kind === 'drawing' ? drawingOwnSize(o, () => figures.size(o.contents, f.t.drawingStyle)).w : o.w;
+    const scale0 = pictureScale(o.scale), room = f.layout().rooms?.get(id);
+    if (!(own > 0) || !(w > 0)) return { scale0 };
+    const shown = own * scale0 > w + 0.01 ? w / own : scale0;
+    return { scale0: shown, ...(room ? { most: Math.min(SCALE_MOST, Math.max(shown, room / own)) } : {}) };
   }
 
   /** Make a figure or picture bigger or smaller (1 is its own size). */

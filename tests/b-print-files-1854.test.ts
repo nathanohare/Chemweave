@@ -21,6 +21,13 @@ describe('Grayscale: pictures inside an SVG picture', () => {
     expect(await gray(`<g style="background-image:url('${png}')"/>`)).toContain(`url('${png}GRAY')`);
     expect(await gray(`<g style="background-image:url(&quot;${png}&quot;)"/>`)).toContain(`url(&quot;${png}GRAY&quot;)`);
     expect(await gray(`<style>.a{background:url( "${png}" )}</style>`)).toContain(`url("${png}GRAY")`);
+    expect(await gray(`<g style="background-image:url(&#x22;${png}&#x22;)"/>`)).toContain(`url(&#x22;${png}GRAY&#x22;)`);
+  });
+  it('in quotes that never end are left, at once', async () => {
+    const t0 = performance.now();
+    expect(await gray(`<style>${"url('data:image/".repeat(20000)}</style>`)).not.toContain('GRAY');
+    // (took minutes when each was read to the end of the picture)
+    expect(performance.now() - t0).toBeLessThan(5000);
   });
   it('with a space before the address are made gray', async () => {
     expect(await gray(`<image href=" ${png}"/>`)).toContain(`href="${png}GRAY"`);

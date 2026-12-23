@@ -58,7 +58,7 @@ function drawnSize(el: Element, page: Element): Drawn {
 /** A picture inside an SVG: its attribute's name, the equals sign, the quote and the address. */
 const PICTURE_INSIDE = /((?:xlink:)?href)(\s*=\s*)(["'])\s*(data:image\/[\s\S]*?)\3/gi;
 /** A picture inside an SVG given in a style, url(data:…): its quote, if any (also as an attribute writes one), and the address. */
-const PICTURE_IN_STYLE = /url\(\s*(?:(["']|&quot;|&apos;|&#34;|&#39;)\s*(data:image\/[\s\S]*?)\1|(data:image\/[^\s"'()<>]*))\s*\)/gi;
+const PICTURE_IN_STYLE = /url\(\s*(?:(["']|&quot;|&apos;|&#34;|&#39;|&#x22;|&#x27;)\s*(data:image\/(?:(?!\1)[\s\S])*?)\1|(data:image\/[^\s"'()<>]*))\s*\)/gi;
 const NAMED: Record<string, string> = { quot: '"', apos: "'", lt: '<', gt: '>', amp: '&' };
 /** An attribute's value as XML reads it (the line breaks of a long address are often written "&#10;"). */
 const unescapeAttr = (s: string) => s.replace(/&(?:(quot|apos|lt|gt|amp)|#(\d{1,7})|#x([\da-f]{1,6}));/gi, (all, name?: string, dec?: string, hex?: string) => {

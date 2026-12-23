@@ -102,13 +102,13 @@ const HEADERLESS = new Map([['compound-number', 'A compound number'], ['si-compo
 /**
  * Why a compound number, a caption or an SI field can't go where typing goes now: null when it can, undefined
  * for another command. They are numbered and brought up to date in the document's text only, so
- * one in a header or footer (or in the cell of a table there) would show nothing.
+ * one in a header or footer (or in the cell of a table or a text box there) would show nothing.
  */
 export function whyNotInHeader(cmd: string, f: DocFile | null): string | null | undefined {
   const what = HEADERLESS.get(cmd);
   if (what === undefined) return undefined;
   const b = f?.box;
-  const inHeader = !!b && (!!b.hf || (!!b.cell && hfObjectIds(allHf(f!.t), f!.t.objects).includes(b.id)));
+  const inHeader = !!b && (!!b.hf || hfObjectIds(allHf(f!.t), f!.t.objects).includes(b.id));
   return inHeader ? `${what} can’t go in a header or footer. Double-click the document’s text, then insert it there.` : null;
 }
 
