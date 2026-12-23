@@ -177,8 +177,14 @@ export function namedAuthors(authors: string[]): { named: string[]; more: boolea
 /** Words only a group's name has, not a person's ("Example Chemical Society"). */
 const GROUP_WORD = /(?:^|\s)(?:Society|Collaboration|Consortium|Working Group|Committee|Commission|Council|Association|Institutes?|University|Agency|Department|Organi[sz]ation|Foundation|Administration|Ministry|Laborator(?:y|ies)|Company|Corporation|Academy|Federation|Union|Inc|Ltd|LLC|GmbH)\.?(?=\s|$)/;
 
-/** Whether a name reads as a group's: with a word only a group's name has, or an acronym (IUPAC). */
-export const groupLike = (name: string): boolean => GROUP_WORD.test(name) || /^[A-Z][A-Z&]+$/.test(name.trim());
+/**
+ * A group's name in capitals: IUPAC, N.I.S.T., U.S. EPA, NIOSH-CDC. J.R. ROE and ROE-SMITH are people's: two initials
+ * count only for a country or union, and two parts only when one can't be said as a word (no vowel).
+ */
+const ACRONYM = /^(?:[A-Z][A-Z&]+|(?:[A-Z]\.){3,}|(?:U\. ?S\.|U\. ?K\.|E\. ?U\.|U\. ?N\.)(?: [A-Z][A-Z&]+)?|(?=(?:.*-)?[B-DF-HJ-NP-TV-XZ&]+(?:-|$))[A-Z][A-Z&]+(?:-[A-Z][A-Z&]+)+)$/;
+
+/** Whether a name reads as a group's: with a word only a group's name has, or an acronym (IUPAC, NIOSH-CDC, U.S. EPA). */
+export const groupLike = (name: string): boolean => GROUP_WORD.test(name) || ACRONYM.test(name.trim());
 
 /** A person's family name ("Fulmer" from "Fulmer, Gregory R."), or a group's whole name (one in braces, or with a word that says it is a group). */
 export function surname(author: string): string {
@@ -604,8 +610,8 @@ const LATEX_LETTERS: Record<string, string> = { o: 'ø', O: 'Ø', ss: 'ß', ae: 
 /** A superscript in LaTeX math: ^ with a group in braces (one more pair may be in it), a command or one character. */
 const SUPERSCRIPT = /\^\s*(?:\{((?:[^{}]|\{[^{}]*\})*)\}|(\\[A-Za-z]+|[^\s\\{}]))/g;
 
-/** What is raised in LaTeX: the characters its commands stand for, without its other commands, braces, signs of math and signs of more scripts. */
-const raisedText = (s: string): string => superText(s.replace(/\\([A-Za-z]+)\s*/g, (_c, k: string) => latexChar(k) ?? '').replace(/[{}^_$]/g, ''), '\ue007');
+/** What is raised in LaTeX: the characters its commands stand for (and the dot of a radical, .-), without its other commands, braces, signs of math and signs of more scripts. */
+const raisedText = (s: string): string => superText(s.replace(/^(\d*)\.(?=[-+]$)/, '$1•').replace(/\\([A-Za-z]+)\s*/g, (_c, k: string) => latexChar(k) ?? '').replace(/[{}^_$]/g, ''), '\ue007');
 
 /** Where the brace opened at each place is closed; one that isn't is not there. (\{ and \} are characters.) */
 function closingBraces(t: string): Map<number, number> {
@@ -618,7 +624,7 @@ function closingBraces(t: string): Map<number, number> {
   return out;
 }
 
-/** mhchem's formulas in a text (\ce{SO4^2-}) as plain text, however deep their braces go: a superscript goes on through its number (or n) and its sign, but not into the element after a mass number (^13C-NMR), and a subscript is on the line. */
+/** mhchem's formulas in a text (\ce{SO4^2-}) as plain text, however deep their braces go: a superscript goes on through its number (or n), its radical's dot and its sign, but not into the element after a mass number (^13C-NMR), and a subscript is on the line. */
 function ceAsText(t: string): string {
   if (!t.includes('\\ce')) return t;
   const close = closingBraces(t);
@@ -628,11 +634,11 @@ function ceAsText(t: string): string {
     if (m.index < from || end === undefined) continue;
     out += t.slice(from, m.index);
     let at = start;
-    for (const s of t.slice(start, end).matchAll(/\^\s*(?:(\{)|(\d*[-+]|\d*[mnxyz][-+](?![A-Za-z])|[IVX]+(?![A-Za-z])|\d+))/g)) {
+    for (const s of t.slice(start, end).matchAll(/\^\s*(?:((?:\\(?!d?frac)[A-Za-z]+\s*)?\{)|(\\[A-Za-z]+(?:[-+](?![-+>A-Za-z]))?|\d*\.[-+]|\.(?=\s|$)|\d*[-+]|\d*[mnxyz][-+](?![A-Za-z])|[IVX]+(?![A-Za-z])|\d+))/g)) {
       const i = start + s.index, brace = i + s[0].length - 1;
       if (i < at) continue;
       const to = s[1] ? close.get(brace)! : i + s[0].length;
-      out += t.slice(at, i).replace(/_(?=[\d{])/g, '') + raisedText(s[1] ? t.slice(brace + 1, to) : s[2]);
+      out += t.slice(at, i).replace(/_(?=[\d{])/g, '') + raisedText((s[1] ? t.slice(brace + 1, to) : s[2]).replace(/^\.$/, '•'));
       at = s[1] ? to + 1 : to;
     }
     out += t.slice(at, end).replace(/_(?=[\d{])/g, '');
