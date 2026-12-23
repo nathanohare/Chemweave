@@ -20,7 +20,7 @@ import type { DiagramData } from './design/diagrams';
 import type { SmartData } from './chem/smart-scheme';
 import type { ChartBox } from './sheet/chart-box';
 import { AROMATIC_CHALCOGENS, GROUP_LIKE, aromaticCarbonIon, givesPairToMetal, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, metalBondRoom, negativeChargeSite, saturatedOnium, startsAsGroup } from './chem/elements';
-import { atomLabelGraph, labelGraph, NICKNAMES, type MiniGraph } from './chem/labels';
+import { atomLabelGraph, labelAtomAt, labelGraph, NICKNAMES, type MiniGraph } from './chem/labels';
 import { aromaticBondInRing, forgetAromaticRings, ringAromatic, systemKekule } from './chem/aromatic';
 import { labelCharge } from './label-charge';
 import { layoutText, ASCENT, PPT_ASCENT, PPT_SINGLE, type Measure } from './text/layout';
@@ -69,22 +69,29 @@ export function oxideBond(b: Bond, atom: (id: number) => Atom | undefined, bonds
   const from = atom(b.a1), to = atom(b.a2);
   if (!from || !to || (to.z !== 8 && to.z !== 16 && to.z !== 34) || to.charge || to.radical || to.multi || to.group || (to.label && to.label.trim() !== SYMBOLS[to.z])) return false;
   if (from.multi || from.charge || from.radical) return false;
-  if (bondsAt(b.a2).some((x) => x !== b && (!outsideValence(x) || x.order === PARTIAL || (x.display === 'dative' && x.a2 === b.a2)))) return false;
+  // (a plain line from the oxygen to a metal is its lone pair given, as an amine's or a phosphine's is)
+  const toMetal = (x: Bond) => x.order === 1 && isMetalAtom(atom(x.a1 === b.a2 ? x.a2 : x.a1));
+  if (bondsAt(b.a2).some((x) => x !== b && ((!outsideValence(x) && !toMetal(x)) || x.order === PARTIAL || (x.display === 'dative' && x.a2 === b.a2)))) return false;
   const around = bondsAt(b.a1), gives = around.filter((x) => x.display === 'dative' && x.a1 === b.a1).length;
   const own = around.filter((x) => !outsideValence(x)), half = own.filter((x) => x.order === 1.5).length;
   let used = own.reduce((t, x) => t + x.order, 0), z = from.z;
   if (from.label && from.label.trim() !== SYMBOLS[z]) {
-    // (a label by the atom it is bonded by; one bonded by a later atom, the N of CH2NMe2, is left as drawn)
-    const g = atomLabelGraph(from, Math.round(used)), first = g?.atoms[0];
-    if (!g || !first || first.charge || first.dummy || labelCharge(from.label)) return false;
-    z = first.z;
-    used += (first.hCount ?? 0) + g.bonds.reduce((t, x) => t + (x.a === 0 || x.b === 0 ? x.order : 0), 0);
+    // (a label by the atom the arrow starts from: its first, or a later one the arrow is attached to, the N of CH2NMe2)
+    const at = oxideLabelAtom(b, from, Math.round(used)), g = atomLabelGraph(from, Math.round(used)), head = g?.atoms[at];
+    if (!g || !head || head.charge || head.dummy || labelCharge(from.label)) return false;
+    z = head.z;
+    // (its other bonds are on the first atom, but those attached where the arrow is)
+    if (at) used = own.filter((x) => (x.a1 === b.a1 ? x.beginAttach : x.endAttach) === b.beginAttach).reduce((t, x) => t + x.order, 0);
+    used += (head.hCount ?? 0) + g.bonds.reduce((t, x) => t + (x.a === at || x.b === at ? x.order : 0), 0);
   }
   // (in a ring drawn with a circle a thiophene's S has two single bonds, and so has an N with a group on it; a
   // pyridine's N has a double one: Doc.valenceSum)
   if (half && (S_FAMILY.has(z) || used > 3)) used -= half / 2;
   return gives <= pairsToGive(z, used);
 }
+/** Which atom of the label of `from`, read with `ext` other bonds, the arrow `b` of an oxide starts from: 0 is its first. */
+const oxideLabelAtom = (b: Bond, from: Atom, ext: number): number =>
+  (from.label && !from.group && b.beginAttach && labelAtomAt(from.label, ext, b.beginAttach, 0)) || 0;
 /** oxideBond in a drawing. */
 export const isOxideBond = (doc: Doc, b: Bond): boolean =>
   b.display === 'dative' && oxideBond(b, (id) => doc.atoms.get(id), (id) => [...(doc.adj.get(id) ?? [])].map((x) => doc.bonds.get(x)!));
@@ -3472,7 +3479,9 @@ export class Doc {
     // (a carbon labeled with its H or a group counts as the plain one does)
     if (a && (aromatic >= 2 && aromaticCarbonIon(a.z, ringCarbonCharge(a), aromatic) && this.inOddAromaticRing(atomId)
       || !a.label && aromatic === 2 && !a.charge && AROMATIC_CHALCOGENS.has(a.z))) own -= aromatic / 2;
-    // so does a ring N between two aromatic bonds that has an H in a Kekulé structure of its ring
+    // so does a singlet carbene's, an imidazol-2-ylidene's C, with its pair and an empty orbital
+    else if (a && a.z === 6 && a.radical === 'singlet' && aromatic === 2) own -= 1;
+    // and a ring N between two aromatic bonds that has an H in a Kekulé structure of its ring
     // system (pyrrole's, indole's), not one that has a double bond (pyridine's, imidazole's N3)
     else if (a && aromatic === 2 && own === 3 && !toMetal && !rad && !a.label && !a.charge && (a.z === 7 || a.z === 15) && this.hasRingNH(atomId)) own -= 1;
     if (toMetal && a && !a.label && !isMetalAtom(a)) {
@@ -3490,8 +3499,8 @@ export class Doc {
 
   /**
    * The Kekulé forms of the ligands bonded to a metal through their middle, or by a line to each
-   * atom, as the molfile writer writes them (chem/hapto-kekule.ts). Worked out once for each version
-   * of the drawing, and not at all for an atom that can be in none: in a drawing with no hapto bond,
+   * atom, as the molfile writer writes them (chem/hapto-kekule.ts), in this atom's structure. Found once for each
+   * structure and version of the drawing, and not at all for an atom that can be in none: in a drawing with no hapto bond,
    * one with no metal of three bonds or more beside it.
    */
   haptoWritten(atomId: number): HaptoKekule | null {
@@ -3499,10 +3508,15 @@ export class Doc {
       const b = this.bonds.get(bid)!, o = b.a1 === atomId ? b.a2 : b.a1;
       return (this.adj.get(o)?.length ?? 0) >= 3 && isMetalAtom(this.atoms.get(o));
     })) return null;
-    if (this.haptoMemo?.version !== this.version) this.haptoMemo = { version: this.version, got: drawnHaptoKekule(this) };
-    return this.haptoMemo.got;
+    if (this.haptoMemo?.version !== this.version) this.haptoMemo = { version: this.version, got: new Map() };
+    const memo = this.haptoMemo.got;
+    if (!memo.has(atomId)) {
+      const structure = this.fragmentOf(atomId), got = drawnHaptoKekule(this, structure);
+      for (const id of structure) memo.set(id, got);
+    }
+    return memo.get(atomId)!;
   }
-  private haptoMemo: { version: number; got: HaptoKekule | null } | null = null;
+  private haptoMemo: { version: number; got: Map<number, HaptoKekule | null> } | null = null;
 
   /**
    * Does this unlabeled ring N (or P) between two aromatic bonds carry an H, as pyrrole's does and

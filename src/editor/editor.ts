@@ -34,7 +34,7 @@ import * as rt from '../richtext';
 import { applyFormat, formatWhole, type TextFormat } from '../text/format';
 import { axesDiffer, axisTurns, drawnAxes, type DrawnAxis } from '../chem/axis-keep';
 import { cleanUpOptions, groupCleanUpOptions, type CleanUpOption } from '../chem/cleanup';
-import { mirrorRule, turnedHDot, possibleStereocentres } from '../chem/stereo';
+import { mirrorFileLabels, mirrorRule, turnedHDot, possibleStereocentres } from '../chem/stereo';
 import { haworthGroupAtoms, haworthOwnBonds, haworthRings, turnHaworthRings } from '../chem/haworth';
 import { Renderer, measureText } from '../render/renderer';
 import { captionReading, readSpecies } from '../chem/species';
@@ -7989,17 +7989,21 @@ export class Editor {
   /** Clean Up's arranging was left out, since it would have put atoms inside another structure's repeat brackets. */
   private gridHeld = false;
 
+  /** Whether every pair of repeat brackets, an empty one too, holds the same atoms after `change`, tried on a copy of the drawing. */
+  private keepsRepeats(change: (trial: Doc) => void): boolean {
+    const was = repeatReadings(this.doc);
+    if (!was.size) return true;
+    const trial = new Doc();
+    trial.loadFrom(this.doc);
+    change(trial);
+    return sameRepeats(trial, was);
+  }
+
   /** `keep`: only where every pair of repeat brackets holds the same atoms after it. */
   private applyGrid(us: ReturnType<typeof units>, how: GridHow, label: string, keep = false): boolean {
     const off = this.gridMoves(us, how);
     if (off.every((d) => Math.hypot(d.x, d.y) < 0.05)) return false;
-    const was = keep ? repeatReadings(this.doc) : null;
-    if (was?.size) {
-      const trial = new Doc();
-      trial.loadFrom(this.doc);
-      trial.bulk(() => us.forEach((u, i) => moveUnit(trial, u, off[i])));
-      if (!sameRepeats(trial, was)) { this.gridHeld = true; return false; }
-    }
+    if (keep && !this.keepsRepeats((trial) => trial.bulk(() => us.forEach((u, i) => moveUnit(trial, u, off[i]))))) { this.gridHeld = true; return false; }
     this.doc.edit(label, () => us.forEach((u, i) => moveUnit(this.doc, u, off[i])));
     this.changed();
     return true;
@@ -8062,7 +8066,10 @@ export class Editor {
         for (const [id, display] of turns ?? []) doc.updateBond(id, { display });
         this.lastFlipAxisLost = !turns || !agreeInDepth(doc, whole, new Set(ids), axes);
       // (only of a chiral one: a plain biphenyl's wedge shows no configuration to turn over)
-      } else axisTurned = axisTurns(doc, whole, axes.filter((x) => x.ranked))?.length !== 0;
+      } else {
+        axisTurned = axisTurns(doc, whole, axes.filter((x) => x.ranked))?.length !== 0;
+        if (wedged.length || axisTurned || (deep.length && depthShowsStereo(doc, deep))) mirrorFileLabels(doc, new Set(ids), whole);
+      }
     });
     this.lastFlipHaworths = haworths.length;
     this.changed();
@@ -8248,6 +8255,7 @@ export class Editor {
       const m = this.fullMeasure();
       const plan = planCleanUp(this.doc, m, steps, undefined, locked ? { fixStructures: true } : undefined);
       if (!plan) return false;
+      if (!this.keepsRepeats((trial) => applySchemePlan(trial, m, plan))) { this.bracketsHeld = true; return false; }
       applySchemePlan(this.doc, m, plan, 'Clean Up Structure');
       this.changed();
       return true;
@@ -8538,7 +8546,7 @@ export class Editor {
    */
   cleanUpReaction(): false | 'matched' | 'fitted' {
     // (the scheme's layout moves structures: none moves through Lock Structures; a reaction of text alone has none to move)
-    this.reactionHeld = false;
+    this.reactionHeld = this.reactionBrackets = false;
     if (this.structuresLocked && this.reactionHoldsStructures()) return false;
     const m = this.fullMeasure();
     const steps = this.selectedSteps();
@@ -8552,6 +8560,8 @@ export class Editor {
     const left: PlanExtra = { held: false };
     const plan = planCleanUp(this.doc, m, steps, fitted ? { sameLength: !same, fit: true } : undefined, left);
     this.reactionHeld = !!left.held;
+    // (never a structure moved inside another one's repeat brackets, or an empty pair: it would be another compound)
+    if (plan && !this.keepsRepeats((trial) => applySchemePlan(trial, m, plan))) { this.reactionBrackets = this.bracketsHeld = true; return false; }
     if (plan) {
       applySchemePlan(this.doc, m, plan);
       this.changed();
@@ -8572,6 +8582,8 @@ export class Editor {
 
   /** The last Clean Up Reaction left a step as it is because of a locked figure (what it says when nothing else changed). */
   reactionHeld = false;
+  /** The last Clean Up Reaction left the scheme as it is, since a structure would have come to lie inside repeat brackets that aren't its own. */
+  reactionBrackets = false;
 
   /** The last Clean Up Reaction: which steps, and whether it fitted each arrow to its own text. */
   private reactionCycle: { version: number; key: string; fitted: boolean } | null = null;

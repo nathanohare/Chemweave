@@ -19,7 +19,7 @@
 // Electron Count): a ligand's type, the oxidation state, the complex's charge and the count expected.
 
 import { chargeDigitAt } from './typed-charge';
-import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
+import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, isOxideBond, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
 import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, lowestValence, metalBondRoom, metalFormula, groupNumber, valenceOfBonds } from './elements';
 import { isCarbonylLabel, NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
@@ -808,10 +808,10 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   }
 
   // (two joined atoms on partial bonds to the metal, an agostic C–H or an η²-arene split: they give it one pair,
-  // as one bond to their middle does; not two atoms parting in a transition state, on a partial bond themselves)
+  // as one bond to their middle does; not two metals of a cluster, nor two atoms parting in a transition state, on a partial bond themselves)
   for (const m of metals) {
     const partial = new Map<number, number>();
-    for (const bid of doc.adj.get(m) ?? []) { const b = doc.bonds.get(bid)!; if (b.order === PARTIAL && !onLines.has(bid)) partial.set(b.a1 === m ? b.a2 : b.a1, bid); }
+    for (const bid of doc.adj.get(m) ?? []) { const b = doc.bonds.get(bid)!; const o = b.a1 === m ? b.a2 : b.a1; if (b.order === PARTIAL && !onLines.has(bid) && !isMetalId.has(o)) partial.set(o, bid); }
     for (const id of partial.keys()) {
       const mates = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b)).map((b) => (b.a1 === id ? b.a2 : b.a1)).filter((o) => partial.has(o));
       if (mates.length !== 1 || mates[0] < id) continue;
@@ -979,7 +979,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     }
     // as many bonds as the atom has room for are X (shared), the rest L (a lone pair given)
     let own = 0;
-    for (const b of all) if (!outsideValence(b) && !toMetal.includes(b)) own += b.order;
+    for (const b of all) if (!outsideValence(b) && !toMetal.includes(b)) own += b.order; else if (b.a2 === id && isOxideBond(doc, b)) own += 2; // (a phosphine oxide's O gives a lone pair)
     const room = Math.max(0, doc.valenceSum(id) - own - radicalElectrons(a));
     share1(SYMBOLS[a.z] ?? '?', room, plain);
   }

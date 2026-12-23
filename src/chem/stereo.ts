@@ -936,6 +936,36 @@ export function bondStereoText(b: Bond, info: StereoInfo | null): string | null 
   return d ? `(${shownDescriptor(d)})` : null;
 }
 
+/** Each descriptor that a mirror image turns into another one (IUPAC 2013 recommendations, P-91.2: r, s, E and Z stay). */
+const MIRRORED: Readonly<Record<string, string>> = { R: 'S', S: 'R', Ra: 'Sa', Sa: 'Ra', Rp: 'Sp', Sp: 'Rp', M: 'P', P: 'M' };
+
+/**
+ * The labels a file came with, on the structures (`whole`) mirrored entirely (`ids`), turned into the mirror image's: (Sa)
+ * is then (Ra). One the rules give no descriptor of their own keeps showing its text, which would say the wrong hand.
+ * Not one typed by hand. Call inside the flip's edit.
+ */
+export function mirrorFileLabels(doc: Doc, ids: ReadonlySet<number>, whole: Iterable<number>): void {
+  const seen = new Set<number>();
+  for (const start of whole) {
+    if (seen.has(start)) continue;
+    const structure = doc.fragmentOf(start);
+    for (const id of structure) seen.add(id);
+    if (![...structure].every((id) => ids.has(id))) continue;
+    const turned = (l: Atom['stereoLabel']) => {
+      const d = l?.fromFile && !l.manual ? MIRRORED[l.text.trim().replace(/^\(|\)$/g, '')] : undefined;
+      return l && d ? { ...l, text: `(${d})` } : null;
+    };
+    for (const id of structure) {
+      const label = turned(doc.atoms.get(id)!.stereoLabel);
+      if (label) doc.updateAtom(id, { stereoLabel: label });
+      for (const bid of doc.adj.get(id) ?? []) {
+        const b = doc.bonds.get(bid)!, on = b.a1 === id ? turned(b.stereoLabel) : null;
+        if (on) doc.updateBond(bid, { stereoLabel: on });
+      }
+    }
+  }
+}
+
 // ------------------------------------------------------------------ where a label goes
 
 /** Where a stereo label's text starts (its baseline), its size and style. */
