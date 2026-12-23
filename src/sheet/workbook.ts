@@ -23,7 +23,7 @@ import { SeveralSheets, evaluate, evaluateArg, tidyValue, EvalHost, VOLATILE_FUN
 import { Arg, isBlock, isMulti, rowsOf } from './args';
 import { BlockCache } from './block-cache';
 import { anyWithin } from '../sorted';
-import { DefinedName, resolveName } from './names';
+import { DefinedName } from './names';
 import { hasWildcards, wildcardRegex, WildcardTooLong } from './fn-criteria';
 import { CellError, ChemistryEngineError, ERR, Value, readTyped, compareValues, isError, percentEntry, percentToEdit } from './values';
 import { unitEntry, formatUnit, numberWithUnit } from './units';
@@ -3739,7 +3739,28 @@ export class Workbook {
 
   /** The names that apply (a deleted sheet's own names are gone with it). */
   liveNames(): DefinedName[] {
-    return this.names.filter((n) => !n.sheet || this.sheets.includes(n.sheet));
+    const live = new Set(this.sheets);
+    return this.names.filter((n) => !n.sheet || live.has(n.sheet));
+  }
+
+  /** The live names by sheet (undefined: the workbook's) and lower-case name, and the lists they were made from (each replaced when it changes, never added to). */
+  private namesBySheet: { names: DefinedName[]; sheets: Sheet[]; by: Map<Sheet | undefined, Map<string, DefinedName>> } | null = null;
+
+  /** The live name a formula on `home` means, as resolveName finds it, without looking through every name. */
+  private nameFor(name: string, home: Sheet | undefined): DefinedName | undefined {
+    if (!this.names.length) return undefined;
+    let at = this.namesBySheet;
+    if (!at || at.names !== this.names || at.sheets !== this.sheets) {
+      at = this.namesBySheet = { names: this.names, sheets: this.sheets, by: new Map() };
+      for (const n of this.liveNames()) {
+        let on = at.by.get(n.sheet);
+        if (!on) at.by.set(n.sheet, (on = new Map()));
+        const low = n.name.toLowerCase();
+        if (!on.has(low)) on.set(low, n);
+      }
+    }
+    const low = name.toLowerCase();
+    return (home && at.by.get(home)?.get(low)) ?? at.by.get(undefined)?.get(low);
   }
 
   addSheet(name = this.newSheetName(), at = this.sheets.length): Sheet {
@@ -3995,10 +4016,9 @@ export class Workbook {
   }
 
   private nameReference(name: string, home: Sheet): RefToken | undefined {
-    const names = this.liveNames();
     // A chain of aliases can visit at most this many names before repeating one.
-    for (let depth = 0; depth < names.length; depth++) {
-      const d = resolveName(names, name, home);
+    for (let depth = 0; depth < this.names.length; depth++) {
+      const d = this.nameFor(name, home);
       if (!d) return undefined;
       const tree = this.parse(d.formula);
       if (isError(tree)) return undefined;
@@ -4024,7 +4044,7 @@ export class Workbook {
         const low = t.v.toLowerCase();
         if (seen.has(low)) continue;
         seen.add(low);
-        const n = resolveName(this.liveNames(), low, home);
+        const n = this.nameFor(low, home);
         if (n && n.formula !== text) refs = [...refs, ...this.refsIn(n.formula, home)];
       }
     }
@@ -5046,7 +5066,7 @@ export class Workbook {
       formulaAt: (f, home, row, col) => this.formulaAt(s, f, home, row, col),
       sheetNamed: (name) => this.sheetNamed(name),
       formulaArg: (f, home, row = home.row, col = home.col) => this.formulaArgAt(s, f, home, row, col),
-      nameFormula: (name) => resolveName(this.liveNames(), name, s)?.formula,
+      nameFormula: (name) => this.nameFor(name, s)?.formula,
     };
   }
 
@@ -5373,7 +5393,7 @@ export class Workbook {
         return /(?:^|[^A-Za-z0-9_.])(?:SUBTOTAL|AGGREGATE)\s*\(/i.test(f.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'/g, ''));
       },
       name: (nm) => {
-        const d = resolveName(this.liveNames(), nm, home);
+        const d = this.nameFor(nm, home);
         if (!d) return undefined;
         if (this.namesBusy.has(d)) { this.nameLoops++; return ERR.ref(`The name ${d.name} refers to itself`); }
         // (a name used many times in one formula, or by names it uses, is worked out once for it: names that use the
