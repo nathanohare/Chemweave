@@ -74,37 +74,33 @@ export const boxSheetName = (b: ChartBox): string => b.sheet ?? 'Sheet1';
 export const PX_PER_PT = 96 / 72;
 
 /**
- * Something worked out for each box, once (boxes are never changed in place), or once for each `keyOf` it while `sameAs`
- * is the same. Of all but the small ones only the last few are kept, up to KEPT_CELLS cells in all, and the others are
- * worked out again when they are asked for.
+ * Something worked out for each box, once (boxes are never changed in place). Of the large ones only the last
+ * few are kept, up to KEPT_CELLS cells in all, and the others are worked out again when they are asked for.
  */
 export class BoxCache<T extends object> {
-  private made = new WeakMap<object, { got: T; as: string }>();
-  private large: { key: WeakRef<object>; got: WeakRef<T>; size: number }[] = [];
-  private sum = 0;
-  constructor(private make: (b: ChartBox) => T, private sizeOf: (t: T) => number, private keyOf: (b: ChartBox) => object = (b) => b, private sameAs: (b: ChartBox) => string = () => '') {}
+  private made = new WeakMap<ChartBox, T>();
+  private large: { box: WeakRef<ChartBox>; size: number }[] = [];
+  constructor(private make: (b: ChartBox) => T, private sizeOf: (t: T) => number) {}
   get(b: ChartBox): T {
-    const key = this.keyOf(b), as = this.sameAs(b), known = this.made.get(key);
-    if (known?.as === as) return known.got;
-    const got = this.make(b), size = this.sizeOf(got);
-    this.made.set(key, { got, as });
-    if (size < 1000) return got;
-    this.large.push({ key: new WeakRef(key), got: new WeakRef(got), size });
-    this.sum += size;
-    let gone = 0;
-    while (this.sum > KEPT_CELLS && gone < this.large.length - 1) { // bounded: one entry further each time
-      const old = this.large[gone++], k = old.key.deref();
-      if (k && this.made.get(k)?.got === old.got.deref()) this.made.delete(k);
-      this.sum -= old.size;
+    let got = this.made.get(b);
+    if (got) return got;
+    got = this.make(b);
+    this.made.set(b, got);
+    const size = this.sizeOf(got);
+    if (size < 50_000) return got;
+    this.large.push({ box: new WeakRef(b), size });
+    let sum = this.large.reduce((n, x) => n + x.size, 0);
+    while (sum > KEPT_CELLS && this.large.length > 1) { // bounded: one entry fewer each time
+      const old = this.large.shift()!, box = old.box.deref();
+      if (box) this.made.delete(box);
+      sum -= old.size;
     }
-    if (gone) this.large.splice(0, gone);
     return got;
   }
 }
 const KEPT_CELLS = 4_000_000;
 
-// (charts read from one part of a file share their cells, and so the workbook made of them)
-const books = new BoxCache<{ wb: Workbook; sheet: Sheet }>(makeBook, ({ sheet }) => sheet.values.size, (b) => b.cells, (b) => `${b.autoChem}|${boxSheetName(b)}`);
+const books = new BoxCache<{ wb: Workbook; sheet: Sheet }>(makeBook, ({ sheet }) => sheet.values.size);
 
 /** The chart's data as a workbook. */
 export const boxBook = (b: ChartBox): { wb: Workbook; sheet: Sheet } => books.get(b);

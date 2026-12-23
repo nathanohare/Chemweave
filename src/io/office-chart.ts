@@ -3,7 +3,7 @@
 // Excel workbook embedded beside it, which their Edit Data opens. Reading takes the chart and
 // puts the numbers it cached back into cells.
 
-import { Package, PackageReader, partKey, kids, rAttr, NS, REL, bareFormula } from './ooxml';
+import { Package, PackageReader, kids, rAttr, NS, REL, bareFormula } from './ooxml';
 import { applyColorMods, systemColorHex, themeColorHex } from './dml-color';
 import { chartXml, readChartXml, levelBlock, exLevels, seriesAcross, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle } from './xlsx-chart';
 import { writeXlsx, textInput, type XlsxPictures } from './xlsx';
@@ -143,7 +143,7 @@ function embeddedBook(pkg: PackageReader, path: string, doc: Document): { xlsx?:
   if (!rel || rel.external || !/\.xlsx$/i.test(rel.target)) return {};
   let parts = bookParts.get(pkg);
   if (!parts) bookParts.set(pkg, (parts = new Map()));
-  let got = parts.get(partKey(rel.target));
+  let got = parts.get(rel.target);
   if (got === undefined) {
     got = null;
     const bytes = pkg.bytes(rel.target);
@@ -153,7 +153,7 @@ function embeddedBook(pkg: PackageReader, path: string, doc: Document): { xlsx?:
       for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
       got = btoa(bin);
     }
-    parts.set(partKey(rel.target), got);
+    parts.set(rel.target, got);
   }
   return got === 'big' ? { tooBig: true } : got ? { xlsx: got, part: `${readerId(pkg)}|${rel.target}` } : {};
 }
@@ -174,19 +174,18 @@ function pointCount(v: string | null | undefined, pts: Element[], cut?: { values
 const MAX_POINTS = 100_000;
 
 /** The numbers and labels a chart part cached beside each of its references. */
-export function cachesOf(doc: Document, cut?: { values: number }, /** What is left for all the charts of a file. */ file: FileRoom = newRoom()): { ref: string; values: string[] }[] {
+export function cachesOf(doc: Document, cut?: { values: number }, /** What is left for all the charts of a file. */ file: FileRoom = { left: FILE_TOTAL }): { ref: string; values: string[] }[] {
   const out: { ref: string; values: string[] }[] = [];
   // (at most a million cached values in all, counted before each cache's room is made: a damaged
   // file with many huge caches is cut short instead of using up memory)
   let budget = CACHE_TOTAL;
   const room = (n: number, points: number): boolean => {
     if (n > budget) { budget = 0; if (cut) cut.values += n; return false; }
-    // (only what the file doesn't write out counts for all its charts: the blanks between points)
-    const blank = Math.max(0, n - points);
-    if (blank <= file.left) file.left -= blank;
-    else if (n <= SMALL_CACHE && blank <= file.small) file.small -= blank;
-    else { if (cut) cut.values += n; return false; }
+    // (only what the file doesn't write out counts for all its charts: the blanks between points, and a chart shown again)
+    const more = n <= SMALL_CACHE ? 0 : file.again ? n : Math.max(0, n - points);
+    if (more > file.left) { if (cut) cut.values += n; return false; }
     budget -= n;
+    file.left -= more;
     return true;
   };
   // a newer chart: each block of data's numbers and labels, with their references
@@ -260,66 +259,24 @@ export function cachesOf(doc: Document, cut?: { values: number }, /** What is le
 }
 
 const CACHE_TOTAL = 1_000_000;
-/** The most blanks between cached points all the charts of a file keep, and as a reserve for caches up to SMALL_CACHE long. */
-const FILE_TOTAL = 8_000_000, SMALL_TOTAL = 2_000_000, SMALL_CACHE = 10_000;
-/** The most values, and series, the charts of a file have that show a chart part another one shows too (each is drawn, and saved as a chart of its own). */
-const COPIES_TOTAL = 2_000_000, COPIED_SERIES = 20_000;
-/** What is left of them for a file's charts still to be read. */
-export interface FileRoom { left: number; small: number; copies: number; series: number }
-export const newRoom = (): FileRoom => ({ left: FILE_TOTAL, small: SMALL_TOTAL, copies: COPIES_TOTAL, series: COPIED_SERIES });
-
-/** What readChart gives. */
-interface ReadChart { box: ChartBox; partial: boolean; cut: boolean; print: string; legacyPrint: string; clrMap?: Record<string, string>; xlsx?: string; xlsxPart?: string; bookTooBig?: boolean; moved?: boolean; lost?: string[] }
-/** A chart part as read once for its file: the chart in no theme yet, what it is in each theme it was shown in, and how many values a chart of it has. */
-interface PartRead { got: ReadChart; own?: Record<string, string>; themed: Map<string, Chart>; values?: number }
-const partsRead = new WeakMap<PackageReader, { room: FileRoom; parts: Map<string, PartRead | null> }>();
+/** The most cached values all the charts of a file keep past those written out in it, and a cache too small to count. */
+const FILE_TOTAL = 8_000_000, SMALL_CACHE = 1000;
+/** What is left of them for a file's charts still to be read; `again`: this one was read before. */
+export interface FileRoom { left: number; again?: boolean }
+const fileRooms = new WeakMap<PackageReader, { room: FileRoom; read: Set<string> }>();
+function roomOf(pkg: PackageReader, path: string): FileRoom {
+  let got = fileRooms.get(pkg);
+  if (!got) fileRooms.set(pkg, (got = { room: { left: FILE_TOTAL }, read: new Set() }));
+  got.room.again = got.read.has(path);
+  got.read.add(path);
+  return got.room;
+}
 
 /**
  * A chart from a Word or PowerPoint file (shown `w` × `h` points), with its data and its print (to
- * tell whether it is still the chart saved here); null when it has nothing this can show. A part shown
- * in several places is read once: their boxes share its cells and series, which are never changed in place.
+ * tell whether it is still the chart saved here); null when it has nothing this can show.
  */
-export function readChart(pkg: PackageReader, path: string, w: number, h: number, theme?: Record<string, string> | null, clrMap?: Record<string, string>): ReadChart | null {
-  let file = partsRead.get(pkg);
-  if (!file) partsRead.set(pkg, (file = { room: newRoom(), parts: new Map() }));
-  // (a part's name in any case, and written as a URI, is that part)
-  const name = partKey(path);
-  let part = file.parts.get(name);
-  const again = part !== undefined;
-  if (part === undefined) file.parts.set(name, (part = readPart(pkg, path, file.room)));
-  if (!part) return null;
-  const { got, own, themed } = part;
-  // (the chart's own color map, c:clrMapOvr in its chart space, wins over its slide's)
-  const map = own ? { ...clrMap, ...own } : clrMap;
-  let look = got.box.chart, box = got.box, cut = got.cut;
-  if (again) {
-    const { room } = file, n = look.series.length;
-    part.values ??= boxData(box).reduce((sum, s) => sum + s.ys.length + s.cats.length + (s.sizes?.length ?? 0) + (s.levels?.reduce((m, l) => m + l.length, 0) ?? 0), 0);
-    // (past the limit it has no numbers, and past the series' own not its series either)
-    if (n > room.series) { look = { ...look, series: [] }; box = { ...box, cells: [] }; cut = true; }
-    else {
-      room.series -= n;
-      if (part.values > room.copies) { box = { ...box, cells: [] }; cut = true; }
-      else room.copies -= part.values;
-    }
-  }
-  if (theme && look.series.length) {
-    const key = JSON.stringify([theme, map]);
-    let was = themed.get(key);
-    if (!was) {
-      was = structuredClone(look);
-      themeLook(was, theme, map);
-      themed.set(key, was);
-    }
-    look = was;
-  }
-  // (its size as readChartXml gives one)
-  const chart: Chart = { ...look, id: newChartId(), w: Math.max(80, Math.round(w * PX_PER_PT)), h: Math.max(80, Math.round(h * PX_PER_PT)) };
-  return { ...got, box: { ...box, chart, ...(box.book && cut !== got.cut ? { book: { ...box.book, key: boxBookKey({ ...box, chart }) } } : {}) }, cut, clrMap: map };
-}
-
-/** A chart part, in no theme and at no size of its own (readChart gives it those). */
-function readPart(pkg: PackageReader, path: string, room: FileRoom): PartRead | null {
+export function readChart(pkg: PackageReader, path: string, w: number, h: number, theme?: Record<string, string> | null, clrMap?: Record<string, string>): { box: ChartBox; partial: boolean; cut: boolean; print: string; legacyPrint: string; clrMap?: Record<string, string>; xlsx?: string; xlsxPart?: string; bookTooBig?: boolean; moved?: boolean; lost?: string[] } | null {
   let doc: Document | null;
   try {
     doc = pkg.xml(path);
@@ -327,15 +284,19 @@ function readPart(pkg: PackageReader, path: string, room: FileRoom): PartRead | 
     return null;
   }
   if (!doc) return null;
-  const got = readChartXml(doc, { row: 0, col: 0, dx: 0, dy: 0 }, 0, 0, 0);
+  const got = readChartXml(doc, { row: 0, col: 0, dx: 0, dy: 0 }, w * PX_PER_PT, h * PX_PER_PT, newChartId());
   if (!got) return null;
-  // (the print is of what the file says: the theme's colours readChart adds are only for showing it)
+  // (the print is of what the file says: the theme's colours below are only for showing it)
   const print = chartPrint(got.chart), legacyPrint = legacyChartPrint(got.chart);
+  // (the chart's own color map, c:clrMapOvr in its chart space, wins over its slide's)
+  const own = chartColorMap(doc);
+  const map = own ? { ...clrMap, ...own } : clrMap;
+  if (theme) themeLook(got.chart, theme, map);
   sourceFormats(got.chart, doc);
   // (and whether some of its numbers were too many to keep: the reader says so)
   const cut = { values: 0 };
   // (its labels as the file has them: our own chart is shown from our copy of it, with its formulas as chemistry)
-  let box: ChartBox = { ...boxFromCaches(got.chart, cachesOf(doc, cut, room), cut), autoChem: false };
+  let box: ChartBox = { ...boxFromCaches(got.chart, cachesOf(doc, cut, roomOf(pkg, path)), cut), autoChem: false };
   // (its data workbook as embedded, with its formulas and other sheets, kept to save back while the
   // chart's data is unchanged; not when its references had to be moved to fit the cached values
   // on one sheet, as they no longer name the workbook's cells: coordinators #736; where some of its numbers were
@@ -343,7 +304,7 @@ function readPart(pkg: PackageReader, path: string, room: FileRoom): PartRead | 
   const { xlsx, part, tooBig } = embeddedBook(pkg, path, doc);
   const moved = JSON.stringify(chartRefs(box.chart)) !== JSON.stringify(chartRefs(got.chart));
   if (xlsx && !moved) box = { ...box, book: { xlsx, key: boxBookKey(box), ...(part ? { part } : {}) } };
-  return { got: { box, partial: got.partial, cut: cut.values > 0, print, legacyPrint, ...(xlsx ? { xlsx, ...(part ? { xlsxPart: part } : {}) } : {}), ...(tooBig ? { bookTooBig: true } : {}), ...(moved ? { moved } : {}), ...(got.lost ? { lost: got.lost } : {}) }, own: chartColorMap(doc), themed: new Map() };
+  return { box, partial: got.partial, cut: cut.values > 0, print, legacyPrint, clrMap: map, ...(xlsx ? { xlsx, ...(part ? { xlsxPart: part } : {}) } : {}), ...(tooBig ? { bookTooBig: true } : {}), ...(moved ? { moved } : {}), ...(got.lost ? { lost: got.lost } : {}) };
 }
 
 /**

@@ -1,18 +1,11 @@
-// @vitest-environment jsdom
-//
 // A chart's data read for all its series together: a limit in proportion to the cells it is over.
 import { describe, expect, it } from 'vitest';
 import type { Series } from '../src/sheet/chart';
 import { chartData } from '../src/sheet/chart';
 import { BoxCache, ChartBox, boxBook, boxData, newChartBox } from '../src/sheet/chart-box';
-import { zipSync, unzipSync, strFromU8, strToU8 } from 'fflate';
-import { Doc } from '../src/model';
-import { Deck } from '../src/deck/deck';
-import { writePptx } from '../src/io/pptx-write';
-import { readPptx } from '../src/io/pptx-read';
 import { Workbook } from '../src/sheet/workbook';
 import { chartSvg } from '../src/render/chart-draw';
-import { cachesOf, keptBookBytes, newRoom, type FileRoom } from '../src/io/office-chart';
+import { cachesOf, type FileRoom } from '../src/io/office-chart';
 import { JSDOM } from 'jsdom';
 
 /** A column chart of `cells`, with the series `of` makes from the first. */
@@ -155,73 +148,14 @@ describe('the data of a chart with many series', () => {
       const cut = { values: 0 }, doc = new (new JSDOM('').window.DOMParser)().parseFromString(`<c:chartSpace xmlns:c="${C}">${xml}</c:chartSpace>`, 'text/xml');
       return [cachesOf(doc, cut, file).map((x) => x.values.length), cut.values];
     };
-    const file: FileRoom = { ...newRoom(), left: 3000, small: 1000 };
-    // (12,000 cells with 6,000 of them filled: 6,000 blanks; 2,000 with 10 filled: 1,990)
+    const file: FileRoom = { left: 3000 };
+    // (2,000 cells with 10 of them filled: 1,990 blanks)
     expect(read(ref(2000, points(2000, 200)), file)).toEqual([[2000], 0]);
-    expect(read(ref(12000, points(12000, 2)), file)).toEqual([[], 12000]);
+    expect(read(ref(2000, points(2000, 200)), file)).toEqual([[], 2000]);
     // a chart whose numbers are in the file is whole after that, and so is a small one, beside a cache that has no room
     expect(read(ref(1500, points(1500)), file)).toEqual([[1500], 0]);
-    file.left = 0;
-    expect(read(ref(12000, points(12000, 2)) + ref(100, points(1), 'C'), file)).toEqual([[100], 12000]);
-    // (the small ones' own room runs out too)
-    expect(read(ref(2000, points(2000, 200)), file)).toEqual([[], 2000]);
-  });
-
-  describe('of one chart part that several frames of a slide show', () => {
-    const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 2, 0, 0, 0, 1]);
-    const opts = { async picture() { return null; }, async svgToPng() { return PNG; } };
-    /** A deck of one chart with `series` series of `n` points, its frame `frames` times on the slide (as PowerPoint may leave it: no tag of ours). */
-    const deckWith = (charts: ChartBox[]): Promise<Uint8Array> => {
-      const d = Deck.design(new Doc(), { w: 960, h: 540 }), doc = d.docOf(0);
-      doc.edit('chart', () => { charts.forEach((chart, i) => doc.addShape({ kind: 'picture', x1: 100 + i, y1: 80, x2: 460 + i, y2: 296, src: 'data:image/png;base64,AA==', chart })); });
-      return writePptx({ size: d.size, master: d.master, slides: [{ layout: 'blank', doc, notes: '' }] }, opts);
-    };
-    const deckOf = async (series: number, n: number, frames: number): Promise<Uint8Array> => {
-      const f = unzipSync(await deckWith([newChartBox('line')]));
-      const slide = 'ppt/slides/slide1.xml', part = 'ppt/charts/chart1.xml', xml = strFromU8(f[part]);
-      const col = (i: number) => (i < 26 ? '' : String.fromCharCode(64 + Math.floor(i / 26))) + String.fromCharCode(65 + (i % 26));
-      const ser = Array.from({ length: series }, (_, i) => `<c:ser><c:idx val="${i}"/><c:order val="${i}"/><c:val>${ref(n, points(n), col(i))}</c:val></c:ser>`).join('');
-      f[part] = strToU8(xml.slice(0, xml.indexOf('<c:ser>')) + ser + xml.slice(xml.lastIndexOf('</c:ser>') + 8));
-      f[slide] = strToU8(strFromU8(f[slide]).replace(/<p:custDataLst>.*?<\/p:custDataLst>/g, '').replace(/<p:graphicFrame>.*?<\/p:graphicFrame>/s, (x) => x.repeat(frames)));
-      return zipSync(Object.fromEntries(Object.entries(f).map(([k, v]) => [k, new Uint8Array(v)])));
-    };
-    const read = (bytes: Uint8Array) => {
-      const got = readPptx(bytes);
-      return { said: got.warnings.join(' '), boxes: got.slides[0].contents.shapes.flatMap((x) => (x.chart ? [x.chart] : [])) };
-    };
-
-    it('is whole in each when there are a few', async () => {
-      const { said, boxes } = read(await deckOf(3, 200, 12));
-      expect(boxes).toHaveLength(12);
-      for (const b of boxes) expect(boxData(b).map((s) => s.ys.length)).toEqual([200, 200, 200]);
-      expect(said).not.toMatch(/more data/);
-      expect(new Set(boxes.map((b) => b.chart.id)).size).toBe(12);
-    });
-
-    it('is kept once for all of them, past a limit without its numbers, and the file says so', async () => {
-      const { said, boxes } = read(await deckOf(45, 1000, 60));
-      expect(boxes).toHaveLength(60);
-      expect(new Set(boxes.filter((b) => b.cells.length).map((b) => b.cells)).size).toBe(1);
-      const whole = boxes.filter((b) => b.cells.length).length;
-      expect(whole).toBeGreaterThan(10);
-      expect(whole).toBeLessThan(40);
-      // (their references stay, and their workbook)
-      for (const b of boxes) expect([b.chart.series.length, b.chart.series[44].y, !!keptBookBytes(b)]).toEqual([45, boxes[0].chart.series[44].y, true]);
-      expect(said).toMatch(/more data/);
-    }, 60_000);
-
-    it('has only so many series in all', async () => {
-      const { boxes } = read(await deckOf(200, 1, 150));
-      expect(boxes).toHaveLength(150);
-      expect(boxes.reduce((n, b) => n + b.chart.series.length, 0)).toBeLessThanOrEqual(20_200);
-    }, 60_000);
-
-    it('is changed only in the frame that is edited, also after saving', async () => {
-      const { boxes } = read(await deckOf(2, 5, 3)), before = JSON.stringify(boxes);
-      const typed = { ...boxes[1], cells: boxes[1].cells.map((r, i) => (i ? r : ['99', ...r.slice(1)])) };
-      expect(JSON.stringify(boxes)).toBe(before);
-      const back = read(await deckWith([boxes[0], typed, boxes[2]]));
-      expect(back.boxes.map((b) => boxData(b).map((x) => x.ys[0]))).toEqual([[5, 5], [99, 5], [5, 5]]);
-    });
+    expect(read(ref(2000, points(2000, 200)) + ref(100, points(1), 'C'), file)).toEqual([[100], 2000]);
+    // the same chart once more is all kept again, so it counts
+    expect(read(ref(1500, points(1500)), { left: 1000, again: true })).toEqual([[], 1500]);
   });
 });
