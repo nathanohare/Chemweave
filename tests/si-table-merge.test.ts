@@ -79,6 +79,9 @@ for (const isOther of [false, true]) describe(`two versions of a table put toget
     // (and is made larger when nothing was)
     expect(both(base, (x) => { x.rows[3][1].text = '93'; }, (x) => merge(x, { r: 1, c: 0, rows: 3, cols: 1 }), isOther).table.rows[1][0]).toEqual({ text: 'Toluene Benzene Anisole', rowspan: 3 });
   });
+  it('says that a picture was there', () => {
+    expect(both(table(), (x) => deleteRow(x, 1), (x) => { x.rows[1][1] = { text: '', image: 'images/a.png' }; }, isOther).replaced).toEqual(['a picture']);
+  });
   it('says so when the columns were put in another order there', () => {
     const { table: t, replaced } = both(table(), (x) => { x.rows[1][1].text = '88'; }, (x) => { for (const r of [...x.rows, x[IDS_KEY].cols]) r.reverse(); }, isOther);
     expect([texts(t)[0], replaced]).toEqual([START[0], ['another order of the columns']]);
@@ -90,18 +93,40 @@ for (const isOther of [false, true]) describe(`two versions of a table put toget
 });
 
 describe('a table that another program saved', () => {
-  it('has a row once whose name got more words, or whose other cells changed', () => {
-    const rows = [['Compound', 'Yield', 'Note'], ['cmpd 1', '51', ''], ['cmpd 2', '62', ''], ['cmpd 3', '73', '']];
-    const got = both(table(rows), (t) => { t.rows[1][2].text = 'typed'; }, (t) => { for (const r of t.rows.slice(1)) r[0].text += ' (dry)'; }, true).table;
-    expect(texts(got)).toEqual([rows[0], ['cmpd 1 (dry)', '51', 'typed'], ['cmpd 2 (dry)', '62', ''], ['cmpd 3 (dry)', '73', '']]);
-    const numbers = [['1', '10', '3'], ['2', '20', '6'], ['3', '30', '9']];
-    expect(texts(both(table(numbers, { header_rows: 0 }), (t) => { t.rows[1][2].text = '7'; }, (t) => { t.rows[1][0].text = '2.5'; }, true).table)).toEqual([numbers[0], ['2.5', '20', '7'], numbers[2]]);
+  const rows = [['Compound', 'Yield', 'Note'], ['Ethanol', '51', ''], ['o-Xylene', '62', ''], ['Pyridine', '73', '']];
+  it('has a row once whose other cells changed, and one whose name changed as a new row', () => {
+    const got = both(table(rows), (t) => { t.rows[1][2].text = 'typed'; }, (t) => { for (const r of t.rows.slice(1)) r[1].text += '%'; t.rows[3][0].text = 'Pyridine (dry)'; }, true).table;
+    expect(texts(got)).toEqual([rows[0], ['Ethanol', '51%', 'typed'], ['o-Xylene', '62%', ''], ['Pyridine (dry)', '73%', '']]);
   });
-  it('never gives what was typed in one compound’s row to another’s', () => {
-    const rows = [['Compound', 'Yield', 'Note'], ['cmpd 1', '51', 'x'], ['cmpd 2', '62', 'x']];
-    const got = both(table(rows), (t) => { t.rows[1][1].text = '88'; }, (t) => { t.rows[1][0].text = 'cmpd 9'; t.rows[1][1].text = '40'; }, true).table;
-    expect(texts(got)).toContainEqual(['cmpd 1', '88', 'x']);
-    expect(texts(got)).toContainEqual(['cmpd 9', '40', 'x']);
+  it('never gives what was typed for one compound to another, however alike their names are', () => {
+    for (const [r, other] of [[1, 'Methanol'], [1, 'Ethanolamine'], [2, 'm-Xylene'], [3, 'Pyridine N-oxide'], [3, 'cmpd 9']] as const) for (const isSameYield of [true, false]) {
+      const { table: t, replaced } = both(table(rows), (x) => { x.rows[r][2].text = 'typed'; }, (x) => { x.rows[r][0].text = other; if (!isSameYield) x.rows[r][1].text = '40'; }, true);
+      expect(texts(t)).toContainEqual([rows[r][0], rows[r][1], 'typed']);
+      expect(texts(t)).toContainEqual([other, isSameYield ? rows[r][1] : '40', '']);
+      expect(replaced).toEqual(['a deleted row']);
+    }
+  });
+  it('nor to another row where neither says what it is about, nor a name typed in an empty row to what was put there', () => {
+    const none = table([['Compound', 'Yield', 'Note'], ['Ethanol', '51', ''], ['', '62', ''], ['', '', '']]);
+    const got = texts(both(none, (x) => { x.rows[2][2].text = 'typed'; x.rows[3][0].text = 'Pyrrole'; }, (x) => { x.rows[2][1].text = '199'; say(x, 3, 'Furan', '55'); }, true).table);
+    for (const x of [['', '62', 'typed'], ['', '199', ''], ['Pyrrole', '', ''], ['Furan', '55', '']]) expect(got).toContainEqual(x);
+  });
+  it('never does so whatever another program did to the table', () => {
+    const NAMES = ['Ethanol', 'Methanol', 'o-Xylene', 'm-Xylene', 'Pyridine', 'Pyridine N-oxide', '2-Pentanol', '3-Pentanol', '1', '2', '1a', '1b'];
+    for (let seed = 0; seed < 3000; seed++) {
+      const r = dice(seed + 5), int = (k: number): number => Math.floor(r() * k), left = [...NAMES].sort(() => r() - 0.5), n = 1 + int(5), value = (): string => (r() < 0.3 ? '' : String(50 + int(4)));
+      const base = table([['Compound', 'Yield', 'Note'], ...Array.from({ length: n }, () => [left.pop()!, value(), value()])]), at = 1 + int(n), c = 1 + int(2);
+      const { table: t } = both(base, (x) => { x.rows[at][c].text = 'typed'; }, (x) => {
+        for (let k = 0; k < 1 + int(4); k++) {
+          const i = 1 + int(x.rows.length - 1), a = r();
+          if (x.rows.length < 2) return;
+          if (a < 0.4) x.rows[i][0].text = left.pop() ?? 'Furan'; else if (a < 0.6) x.rows[i][1 + int(2)].text = value();
+          else if (a < 0.7) x.rows.splice(i, 1); else if (a < 0.8) x.rows.push([left.pop() ?? 'Furan', value(), value()].map((text) => ({ text })));
+          else x.rows.push(x.rows.splice(i, 1)[0]);
+        }
+      }, true);
+      expect(texts(t).filter((x) => x[c] === 'typed').map((x) => x[0]), `seed ${seed}`).toEqual([base.rows[at][0].text]);
+    }
   });
   it('takes nothing out when it says nothing at all', () => {
     for (const rows of [[], {}, 'oops', undefined, [[]], [['', null], ['']]]) {
@@ -114,8 +139,8 @@ describe('a table that another program saved', () => {
   });
   it('is put together in a moment when it is large and every row changed in both', () => {
     const base = table(Array.from({ length: 2000 }, (_, i) => Array.from({ length: 10 }, (_x, j) => (j ? `${(i * 7 + j * 13) % 97}` : `cmpd ${i}`))));
-    const t = performance.now(), got = both(base, (x) => { for (const r of x.rows) r[9].text += 'z'; }, (x) => { for (const r of x.rows) r[0].text += ' (dry)'; }, true).table;
-    expect([got.rows.length, got.rows[5][0].text, got.rows[5][9].text.at(-1)]).toEqual([2000, 'cmpd 5 (dry)', 'z']);
+    const t = performance.now(), got = both(base, (x) => { for (const r of x.rows) r[9].text += 'z'; }, (x) => { for (const r of x.rows) r[1].text += ' (dry)'; }, true).table;
+    expect([got.rows.length, got.rows[5][1].text, got.rows[5][9].text.at(-1)]).toEqual([2000, '48 (dry)', 'z']);
     // (about a quarter of a second; it took a minute and a half)
     expect(performance.now() - t).toBeLessThan(10_000);
   }, 60_000);

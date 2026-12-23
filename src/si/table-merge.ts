@@ -7,7 +7,7 @@
 import { copyFloats, cloneJson, dumpPyJson, isFloat, markFloat } from './pyjson';
 import { IDS_KEY, idsIn, type FiledIds } from './ids';
 import { cellTexts, freshId } from './table-ids';
-import { columnsOf, isEmptyCell, isSameName, namesIn, rowsOf as rowsThere } from './merge/tables';
+import { columnsOf, isEmptyCell, namesIn, rowsOf as rowsThere, saySame } from './merge/tables';
 import { FORMAT_KEY, colCount, deleteColumn, deleteRows, insertColumn, insertRows, isJsonObject, rowsOf, spans, split, squareUp, tableIds, type Span } from './tables';
 import { NONE as COVERED } from './merge/registers';
 import { CAPTION_KEY } from './object-captions';
@@ -33,7 +33,10 @@ function partsOf(v: unknown): Json | null {
 }
 const isSame = (a: unknown, b: unknown): boolean => a === b || dumpPyJson(a ?? null) === dumpPyJson(b ?? null);
 const isEmpty = (v: unknown): boolean => { const x = partsOf(v); return !x || Object.keys(x).every((k) => x[k] === '' || x[k] === null); };
-const quoted = (v: unknown): string => { const t = String(partsOf(v)?.text ?? partsOf(v)?.value ?? '').trim().replace(/\s+/g, ' '); return t ? `“${t.length > 40 ? `${t.slice(0, 40)}…` : t}”` : 'an empty cell'; };
+const quoted = (v: unknown): string => {
+  const x = partsOf(v), t = String(x?.text ?? x?.value ?? '').trim().replace(/\s+/g, ' ');
+  return t ? `“${t.length > 40 ? `${t.slice(0, 40)}…` : t}”` : x?.image ? 'a picture' : 'an empty cell';
+};
 const isJoined = (s: Span): boolean => s.rows > 1 || s.cols > 1;
 
 /** Which row and column of `from` each of `to` is (null: a new one), and the IDs of `to` when they are of the same kind. */
@@ -46,18 +49,34 @@ function linesOf(from: Json, to: Json): { rows: (number | null)[]; cols: (number
   }
   const x = cellTexts(rowsOf(from), n), y = cellTexts(rowsOf(to), m), h: [number, number] = [heads(from), heads(to)];
   const cols = columnsOf(x, y, n, m, h), rows = rowsThere(x, y, cols, h);
-  // (rows changed where they were, as many as there were: the same ones when their name was only put right or added to, or without names, when half of what they say is the same)
-  const names = namesIn(x, h[0]).filter((c) => cols.includes(c)), left = new Set(x.keys());
-  for (const i of rows) if (i !== null) left.delete(i);
-  const isOne = (i: number, j: number): boolean => {
-    const at = (c: number): string => y[j][cols.indexOf(c)];
-    // (a cell covered by one that is merged now says nothing about its row)
-    const told = names.filter((c) => at(c) !== COVERED);
-    if (told.some((c) => /\p{L}/u.test(quoted(rowsOf(from)[i][c])))) return told.every((c) => isSameName(x[i][c], at(c)));
-    const says = cols.flatMap((c) => (c !== null && !isEmptyCell(x[i][c]) && at(c) !== COVERED ? [c] : []));
-    if (!says.length) return y[j].includes(COVERED);
-    return 2 * says.filter((c) => x[i][c] === at(c)).length >= says.length;
+  const names = namesIn(x, h[0]).filter((c) => cols.includes(c)), said = (t: string | undefined): boolean => !isEmptyCell(t) && t !== COVERED;
+  /** Whether a cell is the one there was, merged with others: it says what all of them said. */
+  const isMergeOf = (i: number, c: number, j: number): boolean => {
+    const s = joined.get(`${j} ${cols.indexOf(c)}`), textOf = (v: unknown): string => String(partsOf(v)?.text ?? '').trim();
+    if (!s) return false;
+    const old = rowsOf(from).slice(i, i + s.rows).flatMap((r) => r.slice(c, c + s.cols).map(textOf)).filter((t) => t);
+    return old.length > 1 && old.join(' ') === textOf(rowsOf(to)[j][s.c]);
   };
+  const joined = new Map(spans(to).filter(isJoined).map((s) => [`${s.r} ${s.c}`, s]));
+  /**
+   * Whether a row is still about what it was: what was typed here for one compound is never given
+   * to another. One whose name says anything else may be another one, however alike they are
+   * (Ethanol and Methanol), so it is a new row. Where the name isn't said, before or now, all
+   * else it said must be as it was; one that said nothing must still say nothing.
+   */
+  const isOne = (i: number, j: number): boolean => {
+    if (n === 1 || (i < h[0] && j < h[1])) return true;
+    // (a cell covered by one that is merged now says nothing about its row)
+    const at = (c: number): string | undefined => y[j][cols.indexOf(c)], told = names.filter((c) => at(c) !== COVERED && x[i][c] !== COVERED);
+    if (told.some((c) => said(x[i][c]) && said(at(c)) && !saySame(x[i][c], at(c)!) && !isMergeOf(i, c, j))) return false;
+    if (told.length && told.every((c) => said(x[i][c]) && said(at(c)))) return true;
+    const says = cols.flatMap((c) => (c !== null && said(x[i][c]) && at(c) !== COVERED ? [c] : []));
+    return says.length ? says.every((c) => saySame(x[i][c], at(c) ?? null)) : y[j].includes(COVERED) || !y[j].some(said);
+  };
+  rows.forEach((i, j) => { if (i !== null && !isOne(i, j)) rows[j] = null; });
+  // (the others by their place, as many as there were)
+  const left = new Set(x.keys());
+  for (const i of rows) if (i !== null) left.delete(i);
   for (let j = 0; j < rows.length; j++) if (rows[j] === null) {
     let end = j;
     while (end < rows.length && rows[end] === null) end++;

@@ -48,11 +48,6 @@ function isPutRight(a: string, b: string): boolean {
   if (y.length < 200) for (let i = 1; i <= x.length; i++) { const next = [i]; for (let j = 1; j <= y.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (x[i - 1] === y[j - 1] ? 0 : 1)); row = next; }
   return row[y.length] <= Math.min(2, x.length / 4);
 }
-/** Whether what two cells say is one name, put right or with something added: never one with another number ("compound 1", "compound 2"). */
-export function isSameName(a: string, b: string): boolean {
-  const [x, y] = [saysOf(a), saysOf(b)], numbers = (t: string): string => (t.match(/\d+/g) ?? []).join();
-  return x === y || (x !== '' && y !== '' && (isLonger(x, y) || (numbers(x) === numbers(y) && isPutRight(x, y))));
-}
 /** Where each of these is (-1: more than once; nothing said is nowhere). */
 function placesOf(l: readonly string[]): Map<string, number> { const m = new Map<string, number>(); l.forEach((t, i) => { if (t) m.set(t, m.has(t) ? -1 : i); }); return m; }
 
