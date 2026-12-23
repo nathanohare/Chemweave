@@ -391,6 +391,16 @@ describe('ink made in PowerPoint', () => {
     expect(open(saved).shapes.size).toBe(4);
   });
 
+  it('stays ink where a group put together round it goes under one of its lines only', async () => {
+    // (the group's first thing is under the second line and clear of the first: the two are one thing all the same)
+    const d = open(await file()), box = { kind: 'geo', geo: 'rect', y1: 240, y2: 300, filled: true, grp: 1 } as const;
+    d.bulk(() => {
+      const under = d.addShape({ ...box, x1: 120, x2: 180 }), far = d.addShape({ ...box, x1: 500, x2: 560 });
+      [under, ...inks(d), far].forEach((s, i) => d.updateShape(s.id, { stack: i + 1 }));
+    });
+    expect(inkParts(await deckOf([d])).map(traces)).toEqual([traces(INK)]);
+  });
+
   /** The slide with its ink played by an animation, aimed at `spid`; `put` changes the slide. */
   const played = async (ink: string, spid = '77', put = (x: string) => x) => {
     const f = unzipSync(await file(ink)), slide = 'ppt/slides/slide1.xml';

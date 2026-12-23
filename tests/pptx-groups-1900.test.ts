@@ -250,6 +250,61 @@ describe('a group with something else stacked among its things', () => {
     expect(groups(docOf(got))).toEqual({ none: 'ss', in: [] });
   });
 
+  it('stays one group in a file saved before the notes said which slide and thing they are for', async () => {
+    // (only tables and pictures had a note then, with no slide or thing in it)
+    const files = unzipSync(await written((d) => { [square(100, g), tableShape(200, g), wide(), tableShape(400, g)].forEach((x, i) => d.addShape({ ...x, stack: i + 1 })); }));
+    let shapes = 0, tables = 0;
+    for (const f of Object.keys(files).filter((x) => x.startsWith('ppt/tags/'))) {
+      const x = strFromU8(files[f]), note = /<p:tag [^>]*name="CHEMILLUSTRATOR_TABLE_GROUP"[^>]*\/>/;
+      if (!note.test(x)) continue;
+      if (x.includes('name="CHEMILLUSTRATOR_TABLE"')) { tables++; files[f] = strToU8(x.replace(/,&quot;on&quot;:\d+,&quot;n&quot;:\d+/, '')); } else { shapes++; files[f] = strToU8(x.replace(note, '')); }
+      expect(strFromU8(files[f])).not.toContain('&quot;on&quot;');
+    }
+    expect([shapes, tables]).toEqual([1, 2]);
+    expect(groups(docOf(readPptx(zipSync(files))))).toEqual({ none: 's', in: ['Mine:stt'] });
+  });
+
+  it('is not put together over what a thing paints past its box', async () => {
+    const turned = (d: Doc) => d.addCaption({ x: 140, y: 40, rot: 90, runs: [{ text: 'A long line of text' }], justify: 'left' });
+    const glow = (d: Doc) => d.addShape(square(190, { glow: { color: '#FF0000', size: 20, transparency: 0 } }));
+    const line = (d: Doc) => d.addShape({ kind: 'line', x1: 90, y1: 160, x2: 200, y2: 160, lineWidth: 6 });
+    for (const over of [turned, glow, line]) {
+      const file = await written((d) => { d.addShape(square(100, { ...g, name: 'Under', stack: 1 })); d.updateShape(d.addShape(square(600, { ...g, name: 'Last' })).id, { stack: 3 }); const o = over(d); if (d.captions.has(o.id)) d.updateCaption(o.id, { stack: 2 }); else d.updateShape(o.id, { stack: 2 }); });
+      const slide = strFromU8(unzipSync(file)[S]);
+      const names = [...slide.matchAll(/<p:cNvPr id="\d+" name="([^"]*)"/g)].map((m) => m[1]);
+      const at = names.findIndex((n) => n !== 'Under' && n !== 'Last' && n !== 'Mine' && n !== '');
+      expect(at, names.join()).toBeGreaterThan(names.indexOf('Under'));
+    }
+  });
+
+  it('keeps out a shape copied from a whole group of another slide', async () => {
+    const files = unzipSync(await written((d) => { d.addShape(square(100, { grp: 1, grpName: 'Other' })); d.addShape(square(300, { grp: 1, grpName: 'Other' })); }, three)), rels = (k: number) => `ppt/slides/_rels/slide${k}.xml.rels`;
+    const one = strFromU8(files[S]).match(SP)![0], rids = [...one.matchAll(/r:id="([^"]+)"/g)].map((m) => m[1]);
+    const kept = rids.map((id) => strFromU8(files[rels(1)]).match(/<Relationship [^>]*>/g)!.find((x) => x.includes(`Id="${id}"`))!.replace(`Id="${id}"`, `Id="c${id}"`));
+    files[rels(2)] = strToU8(strFromU8(files[rels(2)]).replace('</Relationships>', `${kept.join('')}</Relationships>`));
+    const got = changed(zipSync(files), ([a, b]) => [a, b.replace('</p:spTree>', `${one.replace(/r:id="/g, 'r:id="c')}</p:spTree>`)]);
+    expect(groups(docOf(got, 1))).toEqual({ none: 'ss', in: ['Mine:sss'] });
+  });
+
+  it('keeps the slide\'s title in it', async () => {
+    const got = await saved((d) => { three(d); d.addCaption({ x: 100, y: 40, ph: 'title', runs: [{ text: 'Title' }], justify: 'left', ...g }); });
+    expect(groups(docOf(got))).toEqual({ none: 's', in: ['Mine:csss'] });
+  });
+
+  it('is saved and read again with a note of far too many groups inside one another', async () => {
+    const files = unzipSync(await save(readPptx(withObjects((a, _b, pic) => oleFrame(a, pic, 4, 100))), (d) => { for (const a of [...d.atoms.values()]) d.updateAtom(a.id, { grp: 1 }); }));
+    let found = 0;
+    for (const f of Object.keys(files).filter((x) => x.startsWith('ppt/tags/'))) {
+      const x = strFromU8(files[f]), p = Array.from({ length: 30000 }, (_, i) => i + 1).join(',');
+      const y = x.replace(/&quot;p&quot;:\[1\]/, `&quot;p&quot;:[${p}],&quot;apart&quot;:1,&quot;on&quot;:0,&quot;all&quot;:1`);
+      if (y !== x) { found++; files[f] = strToU8(y); }
+    }
+    expect(found).toBe(1);
+    const got = readPptx(zipSync(files));
+    expect(docOf(got).atoms.size).toBe(2);
+    expect(docOf(await resave(got)).atoms.size).toBe(2);
+  });
+
   it('keeps a ChemDraw object in it, also one whose drawing has a group of its own', async () => {
     const box = (id: number, x: number, w: number) => `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Box ${id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xf(x, 200, w, 60)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="DDDDDD"/></a:solidFill></p:spPr></p:sp>`;
     const own = strToU8('<?xml version="1.0"?><CDXML><page><group><fragment><n id="1" p="100 100"/><n id="2" p="114 100"/><b id="3" B="1" E="2"/></fragment></group><fragment><n id="4" p="150 100"/><n id="5" p="164 100"/><b id="6" B="4" E="5"/></fragment></page></CDXML>');

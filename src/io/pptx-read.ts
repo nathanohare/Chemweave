@@ -5445,11 +5445,12 @@ function provisionalGroup(doc: Doc, things: string[], inside: ReadonlySet<object
 /**
  * The things of a slide being read whose group PowerPoint has in more than one piece: they are the group's though they are
  * outside its PowerPoint group. Each with the piece it came from (`things`); the names those groups were saved with, by
- * number (`names`); the pieces read so far (`seen`, by the id each thing was saved with), and the slide's own id (`on`).
+ * number (`names`); the pieces read so far (`seen`, by the id each thing was saved with), the slide's own id (`on`), and
+ * the groups whose every piece says so (`sure`: files saved before said it only for some kinds of things).
  */
-interface ApartThings { things: Map<number, number>; names: Map<number, string | undefined>; seen: Set<number>; next: number; on: number }
+interface ApartThings { things: Map<number, number>; names: Map<number, string | undefined>; seen: Set<number>; next: number; on: number; sure: Set<number> }
 const apartThings = new WeakMap<Doc, ApartThings>();
-const noneApart = (): ApartThings => ({ things: new Map(), names: new Map(), seen: new Set(), next: 1, on: 0 });
+const noneApart = (): ApartThings => ({ things: new Map(), names: new Map(), seen: new Set(), next: 1, on: 0, sure: new Set() });
 function apartOf(doc: Doc): ApartThings {
   const s = apartThings.get(doc) ?? noneApart();
   apartThings.set(doc, s);
@@ -5465,11 +5466,13 @@ function apartPiece(doc: Doc, g: number, name: string | undefined, on: unknown, 
   if (on !== undefined) {
     if (on !== s.on || typeof n !== 'number' || s.seen.has(n)) return 0;
     s.seen.add(n);
+    s.sure.add(g);
   }
   if (!s.names.has(g)) s.names.set(g, name);
   return s.next++;
 }
 const noteApart = (doc: Doc, id: number, piece: number) => { apartOf(doc).things.set(id, piece); };
+const allApart = (doc: Doc, g: number | undefined) => g !== undefined && !!apartThings.get(doc)?.sure.has(g);
 const isApart = (doc: Doc, id: number) => !!apartThings.get(doc)?.things.has(id);
 
 /**
@@ -5491,7 +5494,10 @@ function apartGroupsDone(doc: Doc): void {
     const list = held.get(x.grp);
     if (list) list.push({ x, put }); else held.set(x.grp, [{ x, put }]);
   }
-  for (const [g, list] of held) {
+  for (const [g, all] of held) {
+    // (where every piece says so, a thing with the group's number that is none of them was copied here from another slide's group)
+    const list = s.sure.has(g) ? all.filter(({ x }) => s.things.has(x.id)) : all;
+    if (list.length < all.length) for (const { x, put } of all) if (!s.things.has(x.id)) put(x.id, { grp: undefined, grpPath: undefined, grpName: undefined });
     if (list.every(({ x }) => s.things.has(x.id)) && new Set(list.map(({ x }) => s.things.get(x.id))).size < 2) {
       for (const { x, put } of list) put(x.id, { grp: undefined, grpPath: undefined, grpName: undefined });
       continue;
@@ -5537,7 +5543,7 @@ function drawingGroupsBack(doc: Doc, made: MergedIds, tag: string | undefined, n
     if (!e || !k || typeof e.id !== 'number' || !Array.isArray(e.p) || !e.p.every(savedGroup)) continue;
     const at = now(k, e.id), x = at === undefined ? undefined : maps[k]!.get(at);
     const name = typeof e.name === 'string' ? e.name.trim() : '';
-    const piece = x && e.p.length && e.apart === 1 ? apartPiece(doc, e.p[0], name || undefined, e.on, e.id) : undefined;
+    const piece = x && e.p.length && e.p.length <= MAX_GROUP_NESTING && e.apart === 1 ? apartPiece(doc, e.p[0], name || undefined, e.on, e.id) : undefined;
     // (a copy of it made in PowerPoint: its groups are its own)
     if (piece === 0) continue;
     if (piece && e.all === 1) {
@@ -5639,9 +5645,9 @@ function groupNew(doc: Doc, mark: number, tables: QueuedTable[] = [], others: Qu
   // (a number saved is a whole number of the size a file's tags keep: below the provisional ones)
   // (nor one with a thing in it that is not one of the group's, when PowerPoint has the group in more than one piece: it was made there of a piece and that thing)
   const pieces = all.filter((x) => isApart(doc, x.id)).length + tables.filter((tb) => tb.apart).length;
-  const own = savedGroup(was) && marked.every((x) => x.grp === was) && (!pieces || pieces === all.length + tables.length)
-    && !([doc.atoms, doc.captions, doc.arrows, doc.shapes] as Map<number, { id: number; grp?: number }>[]).some((m) => [...m.values()].some((e) => e.grp === was && !inside.has(e) && !isApart(doc, e.id)))
-    && !others.some((tb) => tb.grp === was && !tb.apart);
+  const own = savedGroup(was) && marked.every((x) => x.grp === was) && (!allApart(doc, was) || pieces === all.length + tables.length)
+    && (allApart(doc, was) || !([doc.atoms, doc.captions, doc.arrows, doc.shapes] as Map<number, { id: number; grp?: number }>[]).some((m) => [...m.values()].some((e) => e.grp === was && !inside.has(e) && !isApart(doc, e.id)))
+    && !others.some((tb) => tb.grp === was && !tb.apart));
   const grp = own ? was! : provisionalGroup(doc, [...atoms.map((a) => 'a' + a.id), ...captions.map((c) => 'c' + c.id), ...arrows.map((r) => 'r' + r.id), ...shapes.map((x) => 's' + x.id)], inside);
   separateOrbitals(doc, shapes);
   for (const a of atoms) doc.updateAtom(a.id, { grp });
@@ -5662,7 +5668,9 @@ function ownGroupsAlone(doc: Doc, groups: OwnGroup[]): void {
   for (const g of groups) {
     // (its tables came in after the rest of the slide)
     const inside = (id: number) => (id >= g.from && id < g.to) || g.tables.some((tb) => tb.made === id);
-    if (!maps.some((m) => [...m.values()].some((e) => e.grp === g.grp && !inside(e.id) && !isApart(doc, e.id)))) continue;
+    // (nor a group from another slide, copied to one that has a group of its number in more than one piece)
+    const mine = maps.flatMap((m) => [...m.values()].filter((e) => e.grp === g.grp));
+    if (allApart(doc, g.grp) ? mine.every((e) => !inside(e.id) || isApart(doc, e.id)) : !mine.some((e) => !inside(e.id) && !isApart(doc, e.id))) continue;
     const grp = newGroupNumber(doc);
     for (const a of [...doc.atoms.values()]) if (a.grp === g.grp && inside(a.id)) doc.updateAtom(a.id, { grp });
     for (const c of [...doc.captions.values()]) if (c.grp === g.grp && inside(c.id)) doc.updateCaption(c.id, { grp });

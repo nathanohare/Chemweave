@@ -17,12 +17,12 @@ import { COMMENT_CT, COMMENT_REL, writeSlideComments } from './pptx-comments';
 import { Doc, Caption, Shape, flipsFreely, sameData, type BoxText, TextRun, type Contents, type OleMark, ParaStyle, Arrow, applyBase, PICTURE_SHADOWS, type Pattern, type PictureFx, type PictureLook, type Media, type TableData, type Glue } from '../model';
 import { bakedPart, isAdjustGd, tidyFx } from '../render/picture-fx';
 import { blipEffectsXml, pictureGeomXml } from './picture-xml';
-import { turnAbout, type Rect, type Vec } from '../geom';
+import { turnAbout, turnedCorners, type Rect, type Vec } from '../geom';
 import { layoutText, ASCENT, FONT_STACK, PPT_ASCENT, PPT_SINGLE, type Measure } from '../text/layout';
 import { fitParas, lineGroups, listInfo, autoNumLabel, splitParagraphs } from '../text/paragraphs';
 import { formulaPartsIn, plainText } from '../richtext';
 import { officeTarget, slideOfLink } from '../links';
-import { arrowPoints, shapeBox, boxOf, shapeOrder, elbowRoute, isElbow } from '../objects';
+import { arrowPoints, arrowBox, shapeBox, paintedBox, boxOf, shapeOrder, elbowRoute, isElbow } from '../objects';
 import { geoDef, textArea, type GeoStep } from '../design/geo';
 import { inkLine, isPenInk, plainInk } from '../design/ink';
 import { inkGeomXml, inkLnXml } from './ink-xml';
@@ -318,26 +318,65 @@ function targetGroup(doc: Doc, t: AnimTarget): number | undefined {
   }
 }
 
-/** The box round everything in a group, roughly (PowerPoint works it out again when it is moved). */
-function groupBox(doc: Doc, grp: number, left: ReadonlySet<number> = new Set()): Rect | null {
-  let box: Rect | null = null;
+/** The box round everything in each group, roughly (PowerPoint works it out again when it is moved). */
+function groupBoxes(doc: Doc, left: ReadonlySet<number>): Map<number, Rect> {
+  const out = new Map<number, Rect>();
   for (const it of stackItems(doc)) {
     const id = it.ids[0];
     const g = it.kind === 'structure' ? doc.atoms.get(id)?.grp : it.kind === 'caption' ? doc.captions.get(id)?.grp : it.kind === 'arrow' ? doc.arrows.get(id)?.grp : doc.shapes.get(id)?.grp;
-    if (g !== grp) continue;
     // (a picture that could not be written is no part of what the group is round)
-    if (it.kind === 'shape' && left.has(id)) continue;
-    const b = roughBox(doc, it);
-    if (!b) continue;
-    box = box ? { x1: Math.min(box.x1, b.x1), y1: Math.min(box.y1, b.y1), x2: Math.max(box.x2, b.x2), y2: Math.max(box.y2, b.y2) } : b;
+    if (g === undefined || it.kind === 'shape' && left.has(id)) continue;
+    const b = roughBox(doc, it), box = out.get(g);
+    if (b) out.set(g, box ? around(box, b) : b);
   }
-  return box;
+  return out;
+}
+
+/** The box round two boxes. */
+const around = (a: Rect, b: Rect): Rect => ({ x1: Math.min(a.x1, b.x1), y1: Math.min(a.y1, b.y1), x2: Math.max(a.x2, b.x2), y2: Math.max(a.y2, b.y2) });
+
+/**
+ * Everything one thing on the slide may paint, rather too much than too little: with its line's width, its heads, effects,
+ * turn, and text that runs past its shape. For telling whether two things can trade places in the stacking order
+ * (roughBox, which says about where a thing is, is smaller). Null for one with no size.
+ */
+function paintedRect(doc: Doc, it: StackItem): Rect | null {
+  const by = (r: Rect, d: number): Rect => ({ x1: r.x1 - d, y1: r.y1 - d, x2: r.x2 + d, y2: r.y2 + d });
+  switch (it.kind) {
+    case 'shape': {
+      const x = doc.shapes.get(it.ids[0]);
+      if (!x) return null;
+      const line = x.lineWidth ?? doc.style.lineWidth;
+      let past = 0;
+      if (x.text?.runs.length) {
+        const lay = layoutText({ runs: x.text.runs, wrap: Math.max(1, Math.abs(x.x2 - x.x1) * 0.7), justify: 'left' }, doc.style.captionSize, arialMeasure);
+        past = Math.max(0, lay.box.y2 - lay.box.y1 - Math.abs(x.y2 - x.y1) * 0.7, lay.box.x2 - lay.box.x1 - Math.abs(x.x2 - x.x1) * 0.7);
+      }
+      // (a line's heads are up to five of its widths across; a symbol is drawn at the text's size)
+      return by(paintedBox(x, doc.style.lineWidth), 1 + line * (x.kind === 'line' ? 5 : 1) + (x.look?.line ?? 0) + (x.reflection?.blur ?? 0) + (x.kind === 'symbol' ? doc.style.labelSize : 0) + past);
+    }
+    case 'arrow': {
+      const x = doc.arrows.get(it.ids[0]);
+      return x ? by(arrowBox(x), 1 + 5 * (x.lineWidth ?? doc.style.lineWidth)) : null;
+    }
+    case 'caption': {
+      const x = doc.captions.get(it.ids[0]), box = roughBox(doc, it);
+      if (!x || !box) return null;
+      const r = by({ ...box, y2: Math.max(box.y2, box.y1 + (x.boxH ?? 0)) }, 4 + 0.05 * (box.x2 - box.x1));
+      return x.rot ? boxOf(turnedCorners(r, { x: x.x, y: x.y }, x.rot)) : r;
+    }
+    case 'structure': {
+      // (its labels run out from its atoms, and stereo labels and highlights go round it)
+      const r = roughBox(doc, it), label = it.ids.reduce((n, id) => Math.max(n, doc.atoms.get(id)?.label?.length ?? 0), 2);
+      return r && by(r, doc.style.labelSize * label);
+    }
+  }
 }
 
 /** One thing to write on a slide, at its place in the stacking order. */
 interface SlideJob {
   rank: number; run: () => Promise<void>;
-  /** About where it is; null when that is not known, or it must stay where it is. */
+  /** All it may paint (paintedRect); null when that is not known, or it must stay where it is. */
   box: () => Rect | null;
   /** The group it is in. */
   grp?: number;
@@ -363,9 +402,9 @@ const MAX_GATHER = 2e6;
 /**
  * Puts the things of each group next to each other in a slide's list, so it is one group in PowerPoint too, where that
  * changes nothing on the slide: what is listed among them goes before the group, or after it where it covers one of them.
- * A group with something that is over one of its things and under another stays as it is.
+ * A group with something that is over one of its things and under another stays as it is, and so do those not written as one (`but`).
  */
-function gatherGroups(jobs: SlideJob[]): void {
+function gatherGroups(jobs: SlideJob[], but: ReadonlySet<number>): void {
   let broken = brokenGroups(jobs);
   if (!broken.size) return;
   const boxes = new Map<SlideJob, Rect | null>();
@@ -379,7 +418,7 @@ function gatherGroups(jobs: SlideJob[]): void {
     return !!b.needs?.some((x) => a.holds?.includes(x)) || !!a.needs?.some((x) => b.holds?.includes(x));
   };
   for (const g of [...broken]) {
-    if (!broken.has(g)) continue;
+    if (!broken.has(g) || but.has(g)) continue;
     const from = jobs.findIndex((j) => j.grp === g), to = jobs.reduce((n, j, k) => (j.grp === g ? k + 1 : n), 0);
     const below: SlideJob[] = [], mine: SlideJob[] = [], above: SlideJob[] = [];
     let whole = true;
@@ -401,7 +440,7 @@ function gatherGroups(jobs: SlideJob[]): void {
   }
 }
 
-/** About where the things of a structure's or scheme's picture are; null for one that has no size, or holds a thing that has none. */
+/** All that the things of a structure's or scheme's picture may paint; null for one that has no size, or holds a thing that has none. */
 function selBox(doc: Doc, sel: Selection): Rect | null {
   const items: StackItem[] = [
     ...(sel.atoms.size ? [{ kind: 'structure' as const, ids: [...sel.atoms] }] : []),
@@ -411,9 +450,9 @@ function selBox(doc: Doc, sel: Selection): Rect | null {
   ];
   let box: Rect | null = null;
   for (const it of items) {
-    const b = roughBox(doc, it);
+    const b = paintedRect(doc, it);
     if (!b) return null;
-    box = box ? { x1: Math.min(box.x1, b.x1), y1: Math.min(box.y1, b.y1), x2: Math.max(box.x2, b.x2), y2: Math.max(box.y2, b.y2) } : b;
+    box = box ? around(box, b) : b;
   }
   return box;
 }
@@ -1421,6 +1460,9 @@ class Writer {
     };
     const styles = textStyles(this.deck.master, s.layout);
     const phCount: Record<string, number> = {};
+    // (a group with a placeholder in it: PowerPoint can't have that in a group)
+    this.splitGroups = new Set(parts.texts.flatMap((c) => (c.ph && c.grp !== undefined ? [c.grp] : [])));
+    this.onSlide = s.id ?? 0;
     // the title first, so screen readers read it first (things are read in the order they are
     // stacked), unless it overlaps something it must stay in front of
     const title = parts.texts.find((c) => c.ph === 'title' && c.runs.some((r) => r.text.trim()));
@@ -1454,7 +1496,7 @@ class Writer {
     // (each with the group what it writes is in, if any)
     const jobs: SlideJob[] = [];
     const job = (r: number, run: () => Promise<void>, box: () => Rect | null, more: Pick<SlideJob, 'grp' | 'shape' | 'holds' | 'needs'> = {}) => jobs.push({ rank: r, run, box, ...more });
-    const boxed = (kind: StackItem['kind'], itsId: number) => () => roughBox(doc, { kind, ids: [itsId] });
+    const boxed = (kind: StackItem['kind'], itsId: number) => () => paintedRect(doc, { kind, ids: [itsId] });
     const videos: MediaTiming[] = [];
     // what names what on the slide, and the things so named that need a tag saying which they were (thingTag)
     const linksTag = slideLinks(doc);
@@ -1520,7 +1562,7 @@ class Writer {
       const { id: _, x1: _a, y1: _b, x2: _c, y2: _d, frame: _f, ...look } = g.frame;
       const tag = this.addTags(path, { [TAG.diagram]: JSON.stringify({ v: 1, s: look }) });
       out.push(groupXml(gid, `Diagram ${gid - 1}`, shapeBox(g.frame), kids.join(''), `<p:custDataLst><p:tags r:id="${tag}"/></p:custDataLst>`));
-    }, () => shapeBox(g.frame), { holds: g.shapes.map((x) => x.id) }));
+    }, () => [...g.shapes.map((x) => paintedRect(doc, { kind: 'shape', ids: [x.id] })), ...g.connectors.map((x) => paintedRect(doc, { kind: 'arrow', ids: [x.id] }))].reduce<Rect>((box, x) => (x ? around(box, x) : box), shapeBox(g.frame)), { holds: g.shapes.map((x) => x.id) }));
     parts.tables.forEach((tb, k) => job(rank ? rank.of('shape', tb.id) : 4e6 + k, async () => {
       const used: number[] = [];
       out.push(this.table(path, tb, () => { used.push(id); return id++; }, s.layout, styles, phCount, doc));
@@ -1536,27 +1578,37 @@ class Writer {
       out.push(this.text(path, c, id++, s.layout, styles, phCount, doc));
     }, boxed('caption', c.id), { grp: c.ph ? undefined : c.grp }));
     jobs.sort((a, b) => a.rank - b.rank);
-    gatherGroups(jobs);
-    const first = out.length, grpOf: (number | undefined)[] = [];
-    // (groups with something else stacked among their things, which PowerPoint can't have as one group, and those with
-    // something animated in them, which are not written as one: PowerPoint animates a group only as a whole)
-    this.splitGroups = brokenGroups(jobs);
-    this.onSlide = s.id ?? 0;
-    const pieces = new Map<number, number>();
-    for (const j of jobs) if (j.grp !== undefined) pieces.set(j.grp, (pieces.get(j.grp) ?? 0) + 1);
-    for (const a of s.anims ?? []) { const g = targetGroup(doc, a.target); if (g !== undefined && (pieces.get(g) ?? 0) > 1) this.splitGroups.add(g); }
     // (an animation plays a line of ink here, and an ink object there as a whole)
     const moves = new Set((s.anims ?? []).flatMap((a) => [a.target, a.trigger]).flatMap((x) => (x?.kind === 'shape' ? [x.id] : [])));
     const inks = s.part ? null : keptInksInOrder(jobs.map(({ shape: p }) => (p && !moves.has(p.id) && inkOnly(p) ? { geo: p.geo!, x: p.x1, y: p.y1, w: p.x2 - p.x1, h: p.y2 - p.y1, color: p.fillColor ?? p.color ?? '#000000', transparency: p.transparency ?? 0 } : null)));
+    const list: SlideJob[] = [];
     for (let i = 0; i < jobs.length; i++) {
-      const j = jobs[i], n = out.length, ink = inks?.get(i);
-      if (ink && ink.lines.every((k) => jobs[k].grp === j.grp)) {
-        // an ink object of PowerPoint's, still as it was read
-        const lines = jobs.slice(i, i + ink.lines.length).map((x) => x.shape!), own = id++;
-        mark({ shapes: new Set(lines.map((p) => p.id)) }, own);
-        out.push(inkPartXml(own, addInkPart(this.pkg, 'ppt', path, ink.ink), ink, this.inkTags(path, lines[0]), lines.map((p) => this.geo(path, p, id++, doc, doc.style.captionSize)).join('')));
-        i += ink.lines.length - 1;
-      } else await j.run();
+      const j = jobs[i], ink = inks?.get(i);
+      if (!ink || !ink.lines.every((k) => jobs[k].grp === j.grp)) { list.push(j); continue; }
+      // an ink object of PowerPoint's, still as it was read: one thing, whatever its lines are among
+      const lines = jobs.slice(i, i + ink.lines.length).map((x) => x.shape!);
+      list.push({
+        rank: j.rank, grp: j.grp, holds: lines.map((p) => p.id), box: () => selBox(doc, { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(lines.map((p) => p.id)) }),
+        run: async () => {
+          const own = id++;
+          mark({ shapes: new Set(lines.map((p) => p.id)) }, own);
+          out.push(inkPartXml(own, addInkPart(this.pkg, 'ppt', path, ink.ink), ink, this.inkTags(path, lines[0]), lines.map((p) => this.geo(path, p, id++, doc, doc.style.captionSize)).join('')));
+        },
+      });
+      i += ink.lines.length - 1;
+    }
+    // (groups with something animated in them are not written as one: PowerPoint animates a group only as a whole)
+    const played = new Set((s.anims ?? []).map((a) => targetGroup(doc, a.target)).filter((g) => g !== undefined));
+    gatherGroups(list, played);
+    const first = out.length, grpOf: (number | undefined)[] = [];
+    // (the groups PowerPoint has in more than one piece: with something else stacked among their things, with a
+    // placeholder, which PowerPoint can't have in a group, or not written as one)
+    const pieces = new Map<number, number>();
+    for (const j of list) if (j.grp !== undefined) pieces.set(j.grp, (pieces.get(j.grp) ?? 0) + 1);
+    this.splitGroups = new Set([...this.splitGroups, ...brokenGroups(list), ...[...played].filter((g) => (pieces.get(g) ?? 0) > 1)]);
+    for (const j of list) {
+      const n = out.length;
+      await j.run();
       for (let k = n; k < out.length; k++) grpOf[k - first] = j.grp;
     }
     // groups as PowerPoint's: what is in one group and stacked together goes in a group (not
@@ -1566,11 +1618,12 @@ class Writer {
     const saved = (a: Anim) => !!spids.get(targetKey(a.target))?.length && (!a.trigger || spids.get(targetKey(a.trigger))?.[0] !== undefined);
     const animated = new Set((s.anims ?? []).filter(saved).map((a) => targetGroup(doc, a.target)).filter((g) => g !== undefined));
     const wrapped: string[] = [];
+    let boxes: Map<number, Rect> | undefined;
     for (let k = 0; k < out.length - first;) {
       const g = grpOf[k];
       let e = k + 1;
       while (g !== undefined && e < out.length - first && grpOf[e] === g) e++;
-      const box = g !== undefined && e - k > 1 && !animated.has(g) ? groupBox(doc, g, lostPics) : null;
+      const box = g !== undefined && e - k > 1 && !animated.has(g) ? (boxes ??= groupBoxes(doc, lostPics)).get(g) : undefined;
       if (box) wrapped.push(groupXml(id++, groupName(doc, g!) ?? `Group ${id - 2}`, box, out.slice(first + k, first + e).join('')));
       else pushAll(wrapped, out.slice(first + k, first + e));
       k = e;
@@ -2450,7 +2503,7 @@ class Writer {
       const b = quarter ? { ...read, ...swapBox(read) } : read;
       return turnAbout({ x: b.x1 + o[0], y: b.y1 + o[1] }, { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 }, turn);
     })();
-    const tag = this.addTags(path, { [TAG.text]: JSON.stringify({ c: ordered({ ...c, id: undefined, x: tagPt(placed.x), y: tagPt(placed.y) }), sid: c.id, plain, at, o, ...(pr ? { pr } : {}) }), ...(c.ph ? {} : this.apartTag(c)), ...more });
+    const tag = this.addTags(path, { [TAG.text]: JSON.stringify({ c: ordered({ ...c, id: undefined, x: tagPt(placed.x), y: tagPt(placed.y) }), sid: c.id, plain, at, o, ...(pr ? { pr } : {}) }), ...this.apartTag(c), ...more });
     const name = c.name?.trim() || (c.ph === 'title' ? `Title ${id - 1}` : c.ph ? `Text Placeholder ${id - 1}` : `TextBox ${id - 1}`);
     const nvSp = ph
       ? `<p:nvSpPr><p:cNvPr id="${id}"${nameAttrs(name, c.hidden)}/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr>${ph}<p:custDataLst><p:tags r:id="${tag}"/></p:custDataLst></p:nvPr></p:nvSpPr>`
