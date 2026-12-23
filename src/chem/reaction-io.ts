@@ -560,3 +560,14 @@ export function parseRxn(text: string): ReactionParts<string> | null {
   if (mols.length < nr + np + (na ?? 0) || (na !== null && mols.length > nr + np + na)) return null;
   return { reactants: mols.slice(0, nr), products: mols.slice(nr, nr + np), agents: mols.slice(nr + np) };
 }
+
+/**
+ * The and/or stereo groups of an RXN V3000 file by the numbers they would keep, given each species'
+ * atoms: none where two species number their groups on their own (another program's file), as the
+ * same number is then two groups and they are always renumbered.
+ */
+export function reactionFileGroups(text: string, species: readonly (readonly { enh?: { type: string; group?: number } }[])[]): { type: 'and' | 'or'; group: number }[] {
+  if (!/^\s*\$RXN V3000/.test(text)) return [];
+  const each = species.map((atoms) => atoms.flatMap(({ enh }) => (enh?.group !== undefined && (enh.type === 'and' || enh.type === 'or') ? [{ type: enh.type as 'and' | 'or', group: enh.group }] : [])));
+  return rxnWrittenHere(text) || each.filter((g) => g.length).length < 2 ? each.flat() : [];
+}

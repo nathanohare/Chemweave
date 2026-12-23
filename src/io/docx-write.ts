@@ -1186,8 +1186,6 @@ class DocxWriter {
 
   /** The embedded parts of a line joined to the paragraph before it, to go after that paragraph. */
   private afterJoined = '';
-  /** The last paragraph with parts after a page or column break written after it (joined). */
-  private brokenBefore = '';
   /** The paragraph settings of the line last written as runs alone (paragraphXml, bodyOnly), without its page break. */
   private joinedProps = '';
   /** joinTo, with the embedded parts of the line joined after the paragraph. */
@@ -1195,15 +1193,9 @@ class DocxWriter {
     const after = this.afterJoined;
     this.afterJoined = '';
     // (nothing but the parts in the line: no line break for it, but a page or column break it starts with is written before them, as before a table)
-    if (after && !body) {
-      const brk = ps ? breakBefore(ps, false) : '';
-      // (and more parts after such a break go on after it: text joined later still goes after them all)
-      const all = para + brk + after;
-      if (brk || para === this.brokenBefore) this.brokenBefore = all;
-      return all;
-    }
-    // (text joined after such a break is a paragraph of its own after the parts, not put back before them, in the line's own style and settings)
-    if (para === this.brokenBefore) return `${para}${ps ? breakBefore(ps, false) : ''}<w:p>${this.joinedProps ? `<w:pPr>${this.joinedProps}</w:pPr>` : ''}${body}</w:p>${after}`;
+    if (after && !body) return para + (ps ? breakBefore(ps, false) : '') + after;
+    // (text joined after a part is a paragraph of its own, not put back before the part, in the line's own style and settings)
+    if (para.endsWith('</w:altChunk>')) return `${para}${ps ? breakBefore(ps, false) : ''}<w:p>${this.joinedProps ? `<w:pPr>${this.joinedProps}</w:pPr>` : ''}${body}</w:p>${after}`;
     return joinTo(para, body, ps) + after;
   }
 
@@ -1217,7 +1209,8 @@ class DocxWriter {
     if (!xmls.size) return this.paragraphXml(main, ps, runs, listNum, index, sectXml, bodyOnly, ...rest);
     const left = runs.filter((r) => !xmls.has(r)), chunks = [...xmls.values()].join('');
     // (in a line joined to the paragraph before it: after that paragraph, where joined() puts them)
-    if (bodyOnly) { this.afterJoined += chunks; return this.paragraphXml(main, ps, left, listNum, index, sectXml, bodyOnly, ...rest); }
+    // (its text first: a text box in it has lines of its own to join)
+    if (bodyOnly) { const line = await this.paragraphXml(main, ps, left, listNum, index, sectXml, bodyOnly, ...rest); this.afterJoined += chunks; return line; }
     if (left.some((r) => r.text)) {
       // (the parts before any of the paragraph's text, as after the line that stands for one is joined to the next paragraph: before it, on the page it begins)
       const from = runs.findIndex((r) => r.text && !xmls.has(r));
@@ -1338,7 +1331,8 @@ class DocxWriter {
     // (not one a legacy form field in it writes round itself, under the same name, as Word has it: that
     // bookmark comes back on the paragraph when the file is read, and is written once, round the field)
     const formMarks = new Set(runs.flatMap((r) => { const o = r.obj !== undefined ? this.t.objects[r.obj] : undefined; return o?.kind === 'form' ? [formName(o).toLowerCase()] : []; }).filter((n) => n && !this.formNames.has(n)));
-    const marks = (ps.marks ?? []).filter((name) => !formMarks.has(name.toLowerCase())).map((name) => ({ name, id: this.bookmarkId++ }));
+    // (Word takes names that differ only in capitals as one: the first is written)
+    const marks = (ps.marks ?? []).filter((name) => { const key = name.toLowerCase(), fresh = !formMarks.has(key); formMarks.add(key); return fresh; }).map((name) => ({ name, id: this.bookmarkId++ }));
     for (const m of marks) out.push(`<w:bookmarkStart w:id="${m.id}" w:name="${xml(this.wordMark(m.name))}"/>`);
     // index entries and marked citations (Word's XE and TA fields, hidden text with no result)
     for (const m of ps.xe ?? []) out.push(markField(xeInstr(m)));
@@ -2510,14 +2504,16 @@ class DocxWriter {
         if (walked.has(id)) continue;
         walked.add(id);
         const o = this.t.objects[id];
-        if (o?.kind === 'form') { const n = formName(o); if (n && !this.formNames.has(n.toLowerCase())) forms.add(n); }
+        if (o?.kind === 'form') { const n = formName(o); if (n && !this.formNames.has(n.toLowerCase())) forms.add(n.toLowerCase()); }
         else for (const inner of innerObjects(o)) todo.push(inner);
       }
     }
     const seen = new Set<string>();
     for (const name of ps?.marks ?? []) {
-      if (!name || forms.has(name) || seen.has(name)) continue;
-      seen.add(name);
+      // (Word takes names that differ only in capitals as one)
+      const key = name.toLowerCase();
+      if (!name || forms.has(key) || seen.has(key)) continue;
+      seen.add(key);
       const id = this.bookmarkId++;
       out += `<w:bookmarkStart w:id="${id}" w:name="${xml(this.wordMark(name))}"/><w:bookmarkEnd w:id="${id}"/>`;
     }
@@ -2983,12 +2979,15 @@ class DocxWriter {
     const writtenIds = new Set([...written].map((k) => k.slice(k.indexOf(':') + 1)));
     // (a file's default table and character styles, which Word in other languages gives ids of its own, are not kept: the default ones written above
     // stand for them, also for the styles based on them)
-    const known = new Set([...written, ...(t.kept?.styles ?? []).map((k) => `${k.type}:${k.id}`)]);
     const DEFAULTS: Record<string, string> = { table: 'TableNormal', character: 'DefaultParagraphFont' };
-    for (const k of t.kept?.styles ?? []) {
-      if (written.has(`${k.type}:${k.id}`) || writtenIds.has(k.id)) continue;
+    const keep = (t.kept?.styles ?? []).filter((k) => {
+      if (written.has(`${k.type}:${k.id}`) || writtenIds.has(k.id)) return false;
       // (and two kept styles with one id are one: the first is written)
       writtenIds.add(k.id);
+      return true;
+    });
+    const known = new Set([...written, ...keep.map((k) => `${k.type}:${k.id}`)]);
+    for (const k of keep) {
       const lk = k.type === 'character' ? /<w:link w:val="([^"]*)"\/>/.exec(k.xml) : null;
       let x = lk && !paraIds.has(unxml(lk[1])) ? { ...k, xml: k.xml.replace(lk[0], '') } : k;
       const on = Object.hasOwn(DEFAULTS, k.type) ? /<w:basedOn w:val="([^"]*)"\/>/.exec(x.xml) : null;

@@ -29,7 +29,7 @@ import { fragRef } from './kept-refs';
 import { renameOldTorsionCharts, Doc, Atom, Bond, BondDisplay, TextRun, Arrow, Shape, Entity, Kind, StereoLabel, Caption, StepRoles, MorphStep, CHIRAL_FLAGS, keptKey, keptElementId, PARTIAL, PAPER, fileOrderShown, type Pin, type ArrowTextLook, type ArrowKind, type OrbitalTag, type PictureFx, type ShapeMath, type Media, type HighlightStyle } from '../model';
 import { TEXT_TAG, parseTextTag, runsFromChemDraw } from '../text/chemdraw-text';
 import { readPageTag } from '../page-grid';
-import { DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
+import { cleanAnswers, DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
 import { elementNumber, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
 import { addFileNicknames, atomLabelGraph, fileLabelZ, smilesHasStereo, hydronium, labelBonds, labelDir, labelLook, labelSpec, layoutLabel, loneHydrogenFirst } from '../chem/labels';
 import { plainSigns } from '../chem/typed-charge';
@@ -416,6 +416,13 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       const v = JSON.parse(mapLook) as { look?: unknown; box?: unknown };
       if (MAP_LOOKS.some((l) => l.value === v.look)) doc.style.mapLook = v.look as MapLook;
       if (v.box !== undefined) doc.style.mapBox = mapBoxStyle(v.box);
+    } catch { /* not ours to read */ }
+  }
+  const answers = pg && kids(pg).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === ANSWERS_TAG)?.getAttribute('Value');
+  if (answers) {
+    try {
+      const own = cleanAnswers(JSON.parse(answers));
+      if (own) doc.style.pasteAnswers = own;
     } catch { /* not ours to read */ }
   }
   const pb = pts(pg?.getAttribute('BoundingBox') ?? null);
@@ -1921,7 +1928,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
             try {
               const tag = kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === PLATE_TAG)?.getAttribute('Value');
               const got = tag ? JSON.parse(tag) as PlateData : undefined;
-              if (got?.kind === 'crystal' && got.crystal && Array.isArray(got.crystal.atoms)) plate = got;
+              if (got?.kind === 'crystal' && got.crystal && soundShapeField('plate', got)) plate = got;
             } catch { plate = undefined; }
             // (a crop cuts the picture written; one ChemDraw replaced is shown whole)
             if (!trusted) { chart = undefined; math = undefined; plate = undefined; delete extra.crop; }
@@ -2808,6 +2815,8 @@ export const STACK_TAG = 'Chem Illustrator order';
 export const ARROW_TEXT_TAG = 'Chem Illustrator arrows';
 /** The drawing's map-number box look and its own box format, as JSON on the page (ChemDraw draws its own gray boxes). */
 export const MAP_LOOK_TAG = 'Chem Illustrator map numbers';
+/** The file's own answers when a structure is pasted (PasteAnswers), as JSON on the page: only this program reads it. */
+export const ANSWERS_TAG = 'Chem Illustrator paste answers';
 /** On a MultiAttachment node: its π-system drawn in Kekulé form rather than delocalized (only this program reads it). */
 export const KEKULE_TAG = 'Chem Illustrator Kekule';
 /** A variable attachment's ring, whose middle it sits at: {ring: node ids, seen: {attachments: the Attachments written beside it}}. */
@@ -3006,7 +3015,7 @@ export function encodeTags(root: Element): void {
 }
 
 /** This program's tags for the whole page (ChemDraw drops tags kept on the page itself). */
-const PAGE_LEVEL_TAGS = (): string[] => [PAGE_TAG, GUIDES_TAG, STACK_TAG, ARROW_TEXT_TAG, MAP_LOOK_TAG];
+const PAGE_LEVEL_TAGS = (): string[] => [PAGE_TAG, GUIDES_TAG, STACK_TAG, ARROW_TEXT_TAG, MAP_LOOK_TAG, ANSWERS_TAG];
 
 /** An element's own tag of a name. */
 const ownTagOf = (e: Element, name: string) => kids(e).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === name) ?? null;
@@ -3249,13 +3258,21 @@ function pictureOf(el: Element, budget: UnpackBudget): { src: string; px: { w: n
 
 /**
  * Where a label's text is without its atom's own charge, written at its end or in front ("N+", "O2−",
- * "Fe+2", "Ca++", "+H3N"): the characters from `from` up to `to`. The whole text when it shows no such charge.
+ * "Fe+2", "Ca++", "+H3N", or typed raised, "SO4²⁻"): the characters from `from` up to `to`. The whole text when it shows no such charge.
  */
 export function chargelessSpan(text: string, charge: number | undefined): { from: number; to: number } {
   text = plainSigns(text);
   const all = { from: 0, to: text.length };
   if (!charge || !Number.isInteger(charge)) return all;
-  const n = Math.abs(charge), signs = charge > 0 ? '+' : '-−';
+  // (its digits, its sign or both raised, SO4²⁻, SO42⁻ or SO4²-: the digit on the line only where the charge is that one)
+  const end = /(?:[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}[-−–+⁺⁻]|[⁺⁻])$/.exec(text)?.[0];
+  if (end) {
+    const digits = end.slice(0, -1).normalize('NFKC'), size = Math.abs(charge), body = text.slice(0, -1);
+    if (/[+⁺]$/.test(end) !== charge > 0) return all;
+    if (digits) return Number(digits) === size ? { from: 0, to: text.length - end.length } : all;
+    return size === 1 ? { from: 0, to: body.length } : body.endsWith(String(size)) ? { from: 0, to: body.length - String(size).length } : all;
+  }
+  const n = Math.abs(charge), signs = charge > 0 ? '+' : '-−–';
   const signAt = (i: number) => i >= 0 && i < text.length && signs.includes(text[i]);
   const num = String(n);
   // the sign as many times as the charge (++), as far as the text goes

@@ -3,6 +3,7 @@
 
 import { trimEndChars } from '../text/space-runs';
 import { chargeDigitAt, plainSigns, raisedCharge } from './typed-charge';
+import { strangeMetalSalt } from './metal-charges';
 import { hLabel, labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { boxInk, inkCut, inPolygon, passParam, rectsOverlap, type Rect, type Vec } from '../geom';
 import { arialWidth } from '../text-metrics';
@@ -4357,6 +4358,10 @@ export const unreadIon = (label: string, ext: number, charge: number): boolean =
   label = label.replace(/–/g, '−');
   if (/^B\d+H\d+2[-−]$/.test(label.trim()) && chargeDigitAt(label.trim()) !== undefined) return true;
   if (typedIonShort(label.trim(), ext)) return true;
+  // (however its sign is set: ReH92⁻, ReH92^− or, as no metal has 92 hydrogens, ReH92 −. Of a metal's atoms alone only the
+  // clusters named so, Sn9 4−, Pb9 4−, Bi5 3+ and Bi9 5+: Al13⁻ and Au25 − have that many atoms)
+  const set = /^(?:([A-Z][a-z]?)\d?H\d\d+|(?:Sn|Pb|Bi)\d[2-5])(?: ?[⁻⁺]| ?\^[-−+]| [-−+])$/.exec(label.trim());
+  if (set && (!set[1] || isMetal(elementNumber(set[1]) ?? 0))) return true;
   const count = /^([A-Z][a-z]?)(\d?H)?\d\d+[-−+]$/.exec(label.trim());
   if (count && elementNumber(count[1]) !== undefined && (!count[2] || isMetal(elementNumber(count[1])!)) && chargeDigitAt(label.trim()) === undefined) return true;
   const m = ext === 0 ? /^((?:F|Cl|Br|I)2)([-−+]?)$/.exec(label.trim()) : null;
@@ -4364,6 +4369,8 @@ export const unreadIon = (label: string, ext: number, charge: number): boolean =
   // (the signs typed at its end, of one kind, or the digit and sign after a count, SO42−)
   const text = label.trim(), typed = charge ? null : typedCharge(text), body = typed?.body ?? text, q = typed?.charge ?? charge;
   if (ext !== 0) return !!typed?.digit && overOxidized(body, ext, q);
+  // (Al2(SO4)3 2+, whose aluminum would be 4+)
+  if (strangeMetalSalt(body, q)) return true;
   // (fluorides with one charge only, PF6 −: PF62− is no ion)
   if (q < -1 && /^(?:BF4|PF6|AsF6|SbF6)$/.test(body)) return true;
   const ion = oxoMetalate(body, q);

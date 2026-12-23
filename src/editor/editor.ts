@@ -43,7 +43,7 @@ import { ASCENT, blankRoomAt } from '../text/layout';
 import { cellAlign, insertRow, nextCell, partAt, partRuns, setColumnWidth, scaleTableByHand, setPart, spanOf, NOTE_SCALE, type TablePart } from '../table';
 import { slideCellLook, styledRuns, unstyledRuns } from '../deck/table-styles';
 import { Vec, Rect, add, sub, mul, norm, dist, len, dot, distToSegment, rectContains, angleOf, fromAngle, snapAngle, normAngle, perp, DEG, exitParam, lockAxis, turnAbout, turnedCorners, normDegrees, TINY_BOND, typicalLength } from '../geom';
-import { wheelZooms, type WheelDoes } from './input-prefs';
+import { ctrlIsHeld, trackCtrl, wheelZooms, type WheelDoes } from './input-prefs';
 import { PASTE_MARGIN, clampMove, insetWalls, inWalls, ontoOnePage, pageCell } from '../page-grid';
 
 /** Does this text have a box of a height of its own (a placeholder, or a text box that doesn't grow with its text)? */
@@ -152,6 +152,7 @@ import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinG
 import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, statedH, SYMBOLS } from '../chem/elements';
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
 import { isotopeOk } from '../chem/warnings';
+import { labelIsotopeAtom, massOwner } from '../chem/label-own-marks';
 import { tokenize, addNicknames, isBuiltInNickname, labelGraph, labelKeepsNH, labelLessOneH, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
 import {
   Handle, type HandleId, arcSpan, arrowEllipse, arcShoulder, arcRatio, arrowHit, shapeHit, arrowHandles, shapeHandles, textBoxHandles, dragArrowHandle, dragShapeHandle, dragCropHandle, shapeBox, shapeMid, shapeTurn,
@@ -932,11 +933,8 @@ export class Editor {
       if (!this.freeAngleKey(e)) this.onKey(e);
     });
     window.addEventListener('keyup', (e) => this.freeAngleKey(e));
-    window.addEventListener('blur', () => { this.spaceHeld = this.ctrlHeld = false; });
-    // (seen before anything can take the key)
-    for (const type of ['keydown', 'keyup'] as const) window.addEventListener(type, (e) => { this.ctrlHeld = e.ctrlKey || (e.key === 'Control' && type === 'keydown'); }, true);
-    // (and one pressed or let go while another window had the keys)
-    for (const type of ['pointermove', 'pointerdown'] as const) window.addEventListener(type, (e) => { this.ctrlHeld = e.ctrlKey; }, { capture: true, passive: true });
+    window.addEventListener('blur', () => { this.spaceHeld = false; });
+    trackCtrl();
     // holding Ctrl over the selection shows that a drag will copy it
     const ctrlKey = (e: KeyboardEvent) => { if (e.key === 'Control' || e.key === 'Meta') this.showPointer(e.type === 'keydown'); };
     window.addEventListener('keydown', ctrlKey);
@@ -2787,14 +2785,11 @@ export class Editor {
 
   /** What the wheel does with no key held (Settings ▸ Canvas Page and Navigation); null: it scrolls. */
   wheelDoes: (() => WheelDoes) | null = null;
-  /** The Ctrl key itself is down: a trackpad's pinch comes as a wheel with Ctrl, and no key. */
-  private ctrlHeld = false;
-
   private onWheel(e: WheelEvent): void {
     e.preventDefault();
     const rect = this.r.overlay.getBoundingClientRect();
     const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
-    if (wheelZooms(this.wheelDoes?.() ?? 'scroll', e, this.ctrlHeld)) {
+    if (wheelZooms(this.wheelDoes?.() ?? 'scroll', e, ctrlIsHeld())) {
       const f = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0025));
       this.zoomAt(sx, sy, f);
     } else {
@@ -10302,12 +10297,15 @@ export class Editor {
     if (was?.attach) this.doc.updateAtom(id, { attach: undefined, attachNum: undefined });
     // (a mass number is the element's own: a deuterium typed over with NH2 or HN is a plain N, not ²N, and
     // a ¹³C a plain N, not ¹³N. One kept on a hydrogen by an older version, the 119 of an H3Sn, is
-    // the tin's: it stays where the new label has a tin too (SnH3, Bu3Sn))
+    // the tin's: it stays where the new label joins by a tin too (SnH3, Bu3Sn; not CH2SnH3, whose first atom is the C), on that tin)
     const elements = (a: Atom) => (a.label && labelGraph(a.label)?.atoms.map((x) => x.z)) || [a.z];
-    const same = (from: Atom, to: Atom) => (from.z === 1 && from.isotope > 3
-      ? elements(from).some((z) => z > 1 && isotopeOk(z, from.isotope) && elements(to).includes(z))
-      : from.z === to.z || (to.z === 1 && from.isotope > 3 && elements(to)[0] === from.z));
-    if (was?.isotope && now?.isotope && !same(was, now)) this.doc.updateAtom(id, { isotope: 0 });
+    if (was?.isotope && now?.isotope) {
+      const old = was.z === 1 && was.isotope > 3, owner = old ? massOwner(was.label ?? '', was.isotope, isotopeOk) : was.z;
+      // (a tin label's own tin too: Me3Sn typed over a ¹¹⁹Sn, or HSnBu3, which is read from its other end)
+      const heavy = old || (was.z > 1 && now.z !== was.z);
+      if (heavy ? !owner || labelIsotopeAtom(now.label ?? '', owner, elements(now), was.isotope) < 0 : was.z !== now.z) this.doc.updateAtom(id, { isotope: 0 });
+      else if (heavy && now.z !== owner) this.doc.updateAtom(id, { z: owner });
+    }
     const a = this.doc.atoms.get(id);
     if (keepText && text.trim() && a && a.label === null) this.doc.updateAtom(id, { label: text.trim(), fileLabel: false, hByRule: undefined });
   }

@@ -123,6 +123,9 @@ function nameEdit(raw: string, ra: number, rb: number, typed: string): string {
 /** Whether a source's value can hold more than one paragraph (a text kept in its own file). */
 export const manyParagraphs = (src: string): boolean => parseSrc(src)?.path === '@text';
 
+/** Whether a source is a figure's or table's caption (captionSrc). */
+const isCaption = (src: string): boolean => parseSrc(src)?.field === 'caption';
+
 const CUSTOM = 'custom:';
 /** Custom text (the person's own, typed between fields) is a source of its own: "custom:<item id>". */
 export const customSrc = (id: string): string => CUSTOM + id;
@@ -173,6 +176,13 @@ export function editKind(spans: readonly SourceSpan[], start: number, end: numbe
   if (before && writable(before.src) && lineOk(before.src)) return { kind: 'field', src: before.src };
   const sentenceStart = !before && at > 0 && /\s/.test(text[at - 1] ?? '') && text[at - 1] !== '\n';
   if (after && !sentenceStart && writable(after.src) && lineOk(after.src)) return { kind: 'field', src: after.src };
+  // (a new paragraph right after a mention or a citation in the middle of a field that holds one: the field can't be split by the person's own text)
+  // (between two mentions too, and after one a caption starts with: the words before a caption, "Figure S1. ", end in a space)
+  if (typed.includes('\n') && !before) {
+    const next = after ?? spans.find((s) => s.start > at);
+    if (next && !lineOk(next.src) && writable(next.src) && !text.slice(at, next.start).includes('\n')
+      && ((after && isCaption(next.src) && at > 0 && /\S/.test(text[at - 1] ?? '')) || spans.some((s) => s.src === next.src && s.end < at && !text.slice(s.end, at).includes('\n')))) return { kind: 'locked', src: next.src };
+  }
   return { kind: 'custom', at };
 }
 
