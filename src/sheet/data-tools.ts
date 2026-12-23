@@ -850,11 +850,11 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       }
       // text from another program is typing: kept as text in a cell formatted as Text, and a number with a
       // unit converted to the cell's unit, as a plain paste does (its own look stays on the cell)
-      let foreignStyle: CellStyle | undefined;
-      let foreignLook = false;
+      let foreignStyle = old?.style;
+      const foreignLook = !!block.foreign && !op;
       if (block.foreign && input && !op) {
         const e = s.foreignEntry(r, c, input, old?.style);
-        input = e.input; foreignStyle = e.style; foreignLook = true;
+        input = e.input; foreignStyle = e.style;
       }
       // (a drawn structure has no number to add or multiply: a cell copied from one, or pasted onto one,
       // is passed over, so the destination keeps what it held, #378)
