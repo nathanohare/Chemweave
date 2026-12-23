@@ -4,7 +4,7 @@
 
 import data from './compounds-data.json';
 import type { Cell, KbSource, KbTable } from './tables';
-import { GAS_TAG, unitAfterNumber } from '../chem/bench';
+import { GAS_TAG, gasAfterTemperature, unitAfterNumber } from '../chem/bench';
 import { ESTIMATE_NOTE, boilingAtOneAtm, nearNormal } from '../chem/boiling-point';
 import { SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherSubstance, closedCup, isBulk, num, ownFlash, ownPart, ownPressure, qualifier, readVaporPressure, toCelsius, waterBoils, solutionNamed, waterVapor, withoutSolutions } from '../chem/source-values';
 import { oneSpace } from '../text/space-runs';
@@ -275,13 +275,16 @@ export function densityCell(text: string | undefined, name = ''): ValueNote | nu
     if (m[2] !== undefined && commaFirst(t.slice(end), m[2])) continue;
     const start = Math.max(t.lastIndexOf(';', at), t.lastIndexOf('.', at - 2) > 0 && /\.\s[A-Z]/.test(t.slice(t.lastIndexOf('.', at - 2), t.lastIndexOf('.', at - 2) + 3)) ? t.lastIndexOf('.', at - 2) : -1) + 1;
     const segEnd = t.indexOf(';', end) < 0 ? t.length : t.indexOf(';', end);
-    const before = t.slice(Math.max(start, at - 60), at).toLowerCase(), seg = t.slice(start, segEnd).toLowerCase();
+    // (a vapor's density with its own number, after a comma, is another value: "1.05 g/mL, 20 °C, vapor density: 3.2")
+    const behind = t.slice(end, segEnd), vapor = behind.search(/,\s{0,4}(?:gas|vapou?r) density[\s:]{0,8}\d/i);
+    const own = t.slice(start, end) + (vapor < 0 ? behind : behind.slice(0, vapor));
+    const before = t.slice(Math.max(start, at - 60), at).toLowerCase(), seg = own.toLowerCase();
     // "(water = 1)", a degree ("deg 15 C"), a temperature ("at 20/4"), a critical density, or a gas's or vapor's density: not this value
     if (/(?:water|air)\s*=\s*$|deg\s*$|(?:\bat|@)\s*$|critical/.test(before)) continue;
     // a number with no unit counts only at the start of a part, after a density's label, a colon or
     // an equals sign ("5,6-double bond" is not one)
     if (!m[3] && !/^[\s(]*(?:(?:density|specific gravity|sp\.? ?gr\.?|relative density|liquid|solid)[^0-9]{0,24})?(?:[<>~≈≤≥]|approx\w*\.?|about|greater than|less than)?\s*$/i.test(t.slice(start, at)) && !/(?:^\s*\([^)]*\)|[:=])\s*$/.test(t.slice(start, at))) continue;
-    if (/air\s*=|relative gas density|vapou?r density|\(gas\b|\bgas:|\bgas\)|\/\s*(?:gas|vapou?r)\b/.test(seg) || GAS_TAG.test(seg)) continue;
+    if (/air\s*=|relative gas density|vapou?r density|\(gas\b|\bgas:|\bgas\)|\/\s*(?:gas|vapou?r)\b/.test(seg) || GAS_TAG.test(seg) || gasAfterTemperature(behind)) continue;
     // (up to the end of its sentence: a bulk density in the next one is another value)
     const about = t.slice(end, segEnd).split(/\.\s+(?=[A-Z])/)[0];
     if (isBulk(t.slice(start, at), about)) continue;
