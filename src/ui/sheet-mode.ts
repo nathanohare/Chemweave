@@ -2507,7 +2507,8 @@ export class SheetMode {
     // (nothing held there, nothing worked out there by a property column or an array, and no table, merge, PivotTable or data table)
     const free = (c0: number) => {
       const R = { r1: region.r1, c1: c0, r2: region.r1 + height - 1, c2: c0 + width - 1 };
-      return !inTheWay(s, R) && !calculatedIn(s, R) && !s.keysIn(R).some((k) => cellHoldsContent(s.cells.get(k)));
+      // (nor the cells an array that is blocked now would fill)
+      return !inTheWay(s, R) && !calculatedIn(s, R) && ![...s.spillWanted.values()].some((x) => rangesOverlap(x, R)) && !s.keysIn(R).some((k) => cellHoldsContent(s.cells.get(k)));
     };
     while (fits(col) && !free(col)) col++;
     if (!fits(col)) { this.host.flash('The isotope pattern does not fit to the right of these cells: move the structure further up or to the left.', 8000); return; }

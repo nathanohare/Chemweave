@@ -28,6 +28,8 @@ import { bookTable } from '../src/ui/sheet-query-ui';
 import { SheetFormatting } from '../src/ui/sheet-format-ui';
 import { ToolWindow } from '../src/ui/tool-window';
 import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
+import { condFormatsXml } from '../src/io/xlsx-format';
+import { newCondFormat } from '../src/sheet/conditional';
 import { readXls } from '../src/io/xls';
 import { writeCfb } from '../src/io/cfb';
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
@@ -187,6 +189,17 @@ describe('Isotope Pattern', () => {
     g.mode.view.selectCell(0, 0);
     await insert(g);
     expect(s.cell(0, 6)?.input).toBe('Compound');
+  });
+});
+
+describe('Text and blank rules on several ranges', () => {
+  it('are written to Excel for the top-left cell of all their ranges', () => {
+    // (the corner of C1:C9 and A3:A9 together is A1)
+    const ranges = [R(0, 2, 8, 2), R(2, 0, 8, 0)];
+    const xml = condFormatsXml([newCondFormat(ranges, { kind: 'blank', look: {} }), newCondFormat(ranges, { kind: 'text', op: 'begins', text: 'x', look: {} })], () => 0);
+    expect(xml).toContain('<formula>LEN(TRIM(A1))=0</formula>');
+    expect(xml).toMatch(/<cfRule type="beginsWith"[^>]*><formula>LEFT\(A1,/);
+    expect(xml).not.toContain('C1,');
   });
 });
 
