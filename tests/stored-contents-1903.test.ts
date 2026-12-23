@@ -140,9 +140,12 @@ describe('Word: drawings, tables and charts stored in the file', () => {
   });
 
   it('a hybrid\'s look, where hybrids are not on the page, is left off and the drawing stays', async () => {
-    const got = await reopened({ kind: 'drawing', contents: drawing() }, (m) => { first(m).contents.bonds[0].hybrid = 1.5; });
+    const got = await reopened({ kind: 'drawing', contents: drawing() }, (m) => { Object.assign(first(m).contents.bonds[0], { hybrid: 1.5, dpos: 'center' }); Object.assign(first(m).contents.atoms[2], { charge: -1, hybrid: 'charge', hideCharge: true }); });
     expect(got.o.kind).toBe('drawing');
-    expect(got.o.contents).toEqual(drawing());
+    // (with what the look hid: the charge shows again)
+    const plain = drawing();
+    plain.atoms[2].charge = -1;
+    expect(got.o.contents).toEqual(plain);
   });
 
   it('a bond to an atom that isn\'t there is left out', async () => {
@@ -288,17 +291,18 @@ describe('Excel: a dashboard stored in the file', () => {
     expect(got.book.sheets[0].value(1, 1)).toBe(72);
   });
 
-  it('a list of sheets, cells or stand-in charts that is none doesn\'t stop the file from opening', async () => {
-    const board = (over: object) => (m: Any) => { Object.assign(m.sheets[1], over); }, data = (over: object) => (m: Any) => { Object.assign(m.sheets[0], over); };
-    const spoil: ((m: Any) => void)[] = [
-      ...[5, 'x', [null], {}, [5]].map((standIn) => board({ standIn })), ...[5, null, undefined].map((name) => data({ name })),
-      ...[null, 'x', [null], [{ col: 1, def: null }]].map((defs) => data({ defs })), ...[null, 'x'].map((chemCols) => data({ chemCols })),
-      ...[5, {}, { range: 5 }].map((filter) => data({ filter })), ...[5, [null], [5], [{}]].map((autoRows) => data({ autoRows })), ...[5, { cols: null }, { cols: [], rows: null }].map((grid) => data({ grid })),
-      ...[5, [null]].flatMap((v) => ['tables', 'condFormats', 'dataTables', 'pivots', 'held', 'validationsLeftOut', 'fitRows', 'pivotEnds', 'cfLeftOut'].map((k) => data({ [k]: v }))),
-      ...[5, [null], 'x'].flatMap((v) => ['lists', 'customViews', 'queries'].map((k) => (m: Any) => { m[k] = v; })),
-      (m) => { m.sheets[0].cells.push({ r: 1, c: 1, wrote: 72, fix: 5 }); },
-      (m) => { m.sheets = 5; }, (m) => { m.sheets[0] = null; }, (m) => { m.sheets[0].cells = 5; }, (m) => { m.sheets[0].cells.push(null); }, (m) => { m.sheets[1].tileCharts = [5, { series: 5 }]; }];
-    for (const f of spoil) {
+  // (what else a sheet or the workbook keeps, each of the wrong kind; ten to a test, as each opens a workbook)
+  const board = (over: object) => (m: Any) => { Object.assign(m.sheets[1], over); }, data = (over: object) => (m: Any) => { Object.assign(m.sheets[0], over); };
+  const spoil: ((m: Any) => void)[] = [
+    ...[5, 'x', [null], {}, [5]].map((standIn) => board({ standIn })), ...[5, null, undefined].map((name) => data({ name })),
+    ...[null, 'x', [null], [{ col: 1, def: null }]].map((defs) => data({ defs })), ...[null, 'x'].map((chemCols) => data({ chemCols })),
+    ...[5, {}, { range: 5 }].map((filter) => data({ filter })), ...[5, [null], [5], [{}]].map((autoRows) => data({ autoRows })), ...[5, { cols: null }, { cols: [], rows: null }].map((grid) => data({ grid })),
+    ...[5, [null]].flatMap((v) => ['tables', 'condFormats', 'dataTables', 'pivots', 'held', 'validationsLeftOut', 'fitRows', 'pivotEnds', 'cfLeftOut'].map((k) => data({ [k]: v }))),
+    ...[5, [null], 'x'].flatMap((v) => ['lists', 'customViews', 'queries'].map((k) => (m: Any) => { m[k] = v; })),
+    (m) => { m.sheets[0].cells.push({ r: 1, c: 1, wrote: 72, fix: 5 }); },
+    (m) => { m.sheets = 5; }, (m) => { m.sheets[0] = null; }, (m) => { m.sheets[0].cells = 5; }, (m) => { m.sheets[0].cells.push(null); }, (m) => { m.sheets[1].tileCharts = [5, { series: 5 }]; }];
+  it.each(Array.from({ length: Math.ceil(spoil.length / 10) }, (_, i) => i * 10))('a sheet\'s other settings of the wrong kind don\'t stop the file from opening (from %i)', async (from) => {
+    for (const f of spoil.slice(from, from + 10)) {
       const got = await reopened(f);
       expect(got.book.sheets[0].value(1, 1)).toBe(72);
     }

@@ -11,7 +11,7 @@
 // (insertDrawing), and a bond to an atom that isn't there is left out here. Whatever the check
 // lets through and still fails to paste is undone and the CDXML pasted instead (pasteFallback).
 
-import { hybridsOnPage } from '../chem/hybrid';
+import { hybridsOnPage, withoutHybrid } from '../chem/hybrid';
 import type { Atom, Bond, Caption, Arrow, Shape, Contents, TextRun, Pin, Frame, ParaStyle, StepRoles, StereoLabel, HighlightStyle, Attachment, TableCell, TableData, EnhancedStereo, MorphStep, PictureFx, BackgroundRemoval, Media, PictureLook, OrbitalTag, ShapeGlow, ShapeBevel, ShapeReflection, PicFill, ShapeMath, ArrowTextLook } from '../model';
 import { fileOrderShown, soundKept } from '../model';
 import { STYLE_LIMITS, type StyleNumKey } from '../drawing-styles';
@@ -407,8 +407,7 @@ export function storedContents(c: unknown): Contents | null {
     const kept = soundKept(c.kept);
     return { atoms: [], bonds: [], captions: [], arrows: [], shapes: [], ...(kept.length ? { kept } : {}) };
   }
-  const plain = (list: unknown) => (!hybridsOnPage.allowed && Array.isArray(list) && list.some((o) => obj(o) && o.hybrid !== undefined)
-    ? list.map((o: unknown) => { if (!obj(o) || o.hybrid === undefined) return o; const { hybrid: _, hideCharge: _h, ...rest } = o; return 'a1' in o ? { ...rest, dpos: 'auto' } : rest; }) : list);
+  const plain = (list: unknown) => (!hybridsOnPage.allowed && Array.isArray(list) ? list.map((o: unknown) => (obj(o) ? withoutHybrid(o) : o)) : list);
   return soundContents({ ...c, atoms: plain(c.atoms), bonds: plain(c.bonds) });
 }
 
