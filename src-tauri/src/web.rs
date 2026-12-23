@@ -2,89 +2,11 @@
 // page itself can't fetch from other sites (they don't allow it), so the app does, and hands
 // back the bytes for the page to read the tables in. Only http and https addresses are read.
 
+use crate::address::{may_follow_keyed, shown_url};
 use std::time::Duration;
 
 /// The largest answer read (a web table or data file, not a download of anything else).
 const MAX_BYTES: usize = 50 * 1024 * 1024;
-
-/// Where an address's user name and password (if any) end and its host begins, where the host
-/// (with its port) ends, and where its path begins, as byte offsets into the text after "://". The
-/// host part ends at the first `/`, `?`, `#` or backslash; a user name and password end at the last
-/// `@` before it. Text that only looks like a host with a password in it (`user:pa?ss@host`,
-/// `user:pa/ss@host`: a colon followed by no port number) is taken to run to the last `@` of the
-/// address, so none of it shows; with no `@` at all, only what comes before the colon is kept.
-fn authority(rest: &str) -> (usize, usize, usize) {
-    let stop = |s: &str| s.find(['/', '?', '#', '\\']).unwrap_or(s.len());
-    let end = stop(rest);
-    let cand = &rest[..end];
-    let port = |s: &str| s.split_once(':').is_none_or(|(_, p)| p.chars().all(|c| c.is_ascii_digit()));
-    let plain = if cand.starts_with('[') { port(cand.rsplit_once(']').map_or("", |(_, p)| p)) } else { port(cand) };
-    let at = if cand.contains('@') { cand.rfind('@') } else if plain { None } else { rest.rfind('@') };
-    match at {
-        Some(at) => {
-            let to = at + 1 + stop(&rest[at + 1..]);
-            (at + 1, to, to)
-        }
-        None if plain => (0, end, end),
-        None => (0, cand.find(':').unwrap_or(end), rest.len()),
-    }
-}
-
-/// An address as said in a message: without its query, fragment or user name and password, which
-/// can hold a key (`?key=...`) that must not be shown or written to a log.
-fn shown_url(url: &str) -> String {
-    let Some(i) = url.find("://") else {
-        return url[..url.find(['?', '#']).unwrap_or(url.len())].to_string();
-    };
-    let rest = &url[i + 3..];
-    let (from, to, path) = authority(rest);
-    let after = &rest[path..];
-    format!("{}{}{}", &url[..i + 3], &rest[from..to], &after[..after.find(['?', '#']).unwrap_or(after.len())])
-}
-
-/// The host of an address (lower case, without its port), or None.
-fn host_of(url: &str) -> Option<String> {
-    let i = url.find("://")?;
-    let rest = &url[i + 3..];
-    let (from, to, _) = authority(rest);
-    let host = &rest[from..to];
-    let host = if host.starts_with('[') { host.split_inclusive(']').next().unwrap_or(host) } else { host.split(':').next().unwrap_or(host) };
-    if host.is_empty() { None } else { Some(host.to_ascii_lowercase()) }
-}
-
-/// The port of an address: the one it names, else its scheme's (443 for https, 80 for http), or None.
-fn port_of(url: &str) -> Option<u16> {
-    let i = url.find("://")?;
-    let scheme = url[..i].to_ascii_lowercase();
-    let rest = &url[i + 3..];
-    let (from, to, _) = authority(rest);
-    let host = &rest[from..to];
-    // (after an IPv6 address's "]", else after the host's first ":"; nothing: the scheme's own)
-    let named = if host.starts_with('[') {
-        host.split_once(']').map_or("", |(_, p)| p).strip_prefix(':').unwrap_or("")
-    } else {
-        host.split_once(':').map_or("", |(_, p)| p)
-    };
-    if !named.is_empty() {
-        return named.parse().ok();
-    }
-    match scheme.as_str() {
-        "https" => Some(443),
-        "http" => Some(80),
-        _ => None,
-    }
-}
-
-/// Whether a redirect from one address to another may be followed when the request carries
-/// headers of the caller's (a key): only from https to https on the same host and port, so the key
-/// is never sent elsewhere, to another service on the same host, or unencrypted.
-fn may_follow_keyed(from: &str, to: &str) -> bool {
-    let https = |u: &str| u.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("https://"));
-    https(from)
-        && https(to)
-        && matches!((host_of(from), host_of(to)), (Some(a), Some(b)) if a == b)
-        && matches!((port_of(from), port_of(to)), (Some(a), Some(b)) if a == b)
-}
 
 /// `headers`: sent with the request (Zotero's API key goes in one, never in the address).
 #[tauri::command]
@@ -208,45 +130,6 @@ mod tests {
         assert!(got.is_none());
         // only a little more than the limit was taken (the socket buffers hold the rest)
         assert!(sent.load(Ordering::SeqCst) < 200_000_000, "{}", sent.load(Ordering::SeqCst));
-    }
-
-    #[test]
-    fn a_message_never_shows_a_key_in_the_address() {
-        assert_eq!(shown_url("https://api.zotero.org/users/1/items?format=json&key=SECRET"), "https://api.zotero.org/users/1/items");
-        assert_eq!(shown_url("https://example.org/a#key=SECRET"), "https://example.org/a");
-        assert_eq!(shown_url("https://jdoe:SECRET@example.org/data.csv"), "https://example.org/data.csv");
-        assert_eq!(shown_url("https://example.org/a@b"), "https://example.org/a@b");
-        // a password with ? or / in it (not allowed there unencoded, but typed so): none of it shows
-        assert_eq!(shown_url("https://jdoe:pa?ss@example.org/x"), "https://example.org/x");
-        assert_eq!(shown_url("https://jdoe:pa/ss@example.org/x"), "https://example.org/x");
-        assert_eq!(shown_url("https://jdoe:pa#ss@example.org/x"), "https://example.org/x");
-        assert!(!shown_url("https://jdoe:pa?ss").contains("pa"));
-        // a port, and an IPv6 address with one, are not taken for a password
-        assert_eq!(shown_url("http://localhost:8080/a?key=SECRET"), "http://localhost:8080/a");
-        assert_eq!(shown_url("http://[::1]:8080/a"), "http://[::1]:8080/a");
-    }
-
-    #[test]
-    fn a_key_is_never_sent_on_to_another_host() {
-        assert!(may_follow_keyed("https://api.zotero.org/users/1/items", "https://api.zotero.org/users/1/items?start=50"));
-        assert!(may_follow_keyed("https://API.zotero.org/a", "https://api.zotero.org:443/b"));
-        assert!(!may_follow_keyed("https://api.zotero.org/a", "https://example.org/b"));
-        assert!(!may_follow_keyed("https://api.zotero.org/a", "https://api.zotero.org@example.org/b"));
-        assert!(!may_follow_keyed("https://api.zotero.org/a", "https://api.zotero.org.example.org/b"));
-    }
-
-    #[test]
-    fn a_key_is_never_sent_unencrypted_or_to_another_port() {
-        // the same host, but over plain http (a downgrade), or another service on another port
-        assert!(!may_follow_keyed("https://api.zotero.org/a", "http://api.zotero.org/b"));
-        assert!(!may_follow_keyed("https://api.zotero.org/a", "https://api.zotero.org:8443/b"));
-        assert!(!may_follow_keyed("https://api.zotero.org:8443/a", "https://api.zotero.org/b"));
-        assert!(!may_follow_keyed("http://api.zotero.org/a", "http://api.zotero.org/b"));
-        // the same port named or left to the scheme, and IPv6 hosts with ports
-        assert!(may_follow_keyed("https://api.zotero.org:8443/a", "https://api.zotero.org:8443/b"));
-        assert!(may_follow_keyed("HTTPS://api.zotero.org/a", "https://api.zotero.org:443/b"));
-        assert!(may_follow_keyed("https://[::1]:8443/a", "https://[::1]:8443/b"));
-        assert!(!may_follow_keyed("https://[::1]:8443/a", "https://[::1]/b"));
     }
 
     #[test]

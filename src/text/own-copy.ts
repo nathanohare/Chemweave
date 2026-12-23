@@ -7,7 +7,7 @@
 // left out.
 
 import type { ParaStyle, TextRun } from '../model';
-import { BLANK_CHAR, BLANK_START } from './invisible';
+import { BLANK_START, blankEnd } from './invisible';
 
 /** Where the copy came from: HTML (any program's) or a document's own clipboard type. */
 export type OwnFrom = 'html' | 'own';
@@ -64,11 +64,10 @@ export function allowedLink(link: string, allowAnchor = false): boolean {
   // and as a link is followed here (links-ui.ts followLink): any other space, format character or
   // character that shows as nothing (invisible.ts BLANK_START: "\u200b", a Hangul filler, a
   // variation selector, a braille blank) at its ends doesn't either, so "\u200bjavascript:" is
-  // that scheme too. The end is trimmed by a loop: a regular expression for it would try again
-  // from every character of a long run inside.)
-  let e = link.length;
-  while (e > 0 && BLANK_CHAR.test(link[e - 1])) e--;
-  const l = link.slice(0, e).replace(BLANK_START, '').replace(/[\t\n\r]/g, '');
+  // that scheme too. The end is trimmed by a loop (invisible.ts blankEnd), a character at a time,
+  // as the start is: a regular expression for it would try again from every character of a long
+  // run inside.)
+  const l = link.slice(0, blankEnd(link)).replace(BLANK_START, '').replace(/[\t\n\r]/g, '');
   const place = l.startsWith('#');
   return place ? allowAnchor : LINK.test(l) || DRIVE.test(l) || !SCHEME.test(l);
 }

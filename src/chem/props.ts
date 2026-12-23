@@ -85,8 +85,8 @@ export function molProps(RDKit: any, input: string): MolProps | { error: string 
  * (Hg, Hf, Ho, He) are kept as they are.
  */
 export function querySmarts(smiles: string): string {
-  return smiles.replace(/\[(\d*)([A-Z][a-z]?|[a-z]{1,2}|\*)(@*)(H\d*)?([^\]]*)\]/g, (all, iso: string, sym: string, chir: string, h: string | undefined, rest: string) =>
-    h === undefined || sym === 'H' ? all : `[${iso}${sym}${chir}${rest}]`);
+  return smiles.replace(/\[(\d*)([A-Z][a-z]?|[a-z]{1,2}|\*)(@*)H\d*((?:[^\]\d][^\]]*)?)\]/g, (all, iso: string, sym: string, chir: string, rest: string) =>
+    sym === 'H' ? all : `[${iso}${sym}${chir}${rest}]`);
 }
 
 /** Which hydrogens of a query remove_hs_in_place takes out: the plain ones on another atom, a wedged one and one that shows a C=N's

@@ -189,7 +189,7 @@ const fortran = (m: RegExpExecArray | null): number | null => {
 function excitedState(route: string): string | null {
   const words = excitedWords(route);
   const cis = words.find((w) => /^[ru]?cis(?:$|[=(/])/i.test(w));
-  if (cis) return /^[ru]?cis\s*(?:=\s*d(?:$|\/)|=?\s*\((?:[^)]*,)?\s*d\s*(?:,[^)]*)?\))/i.test(cis) ? 'CIS(D)' : 'CIS';
+  if (cis) return /^[ru]?cis\s*(?:=\s*d(?:$|\/)|(?:=\s*)?\((?:[^)]*,)?\s*d\s*(?:,[^)]*)?\))/i.test(cis) ? 'CIS(D)' : 'CIS';
   if (!words.some((w) => /^tda?(?:$|[=(])/i.test(w))) return null;
   return words.some((w) => /^(?:r|u|ro)?hf(?:$|\/)/i.test(w)) ? 'TD-HF' : 'TD-DFT';
 }
@@ -719,7 +719,7 @@ function readGaussianJob(text: string, name: string): QmResult {
   // the last frequency job: the negative frequencies it lists
   let imaginary: number | null = null;
   const freqAt = text.lastIndexOf('Harmonic frequencies');
-  if (freqAt >= 0) imaginary = [...text.slice(freqAt).matchAll(/Frequencies --\s+([^\n]+)/g)].flatMap((m) => m[1].trim().split(/\s+/).map(Number)).filter((f) => f < 0).length;
+  if (freqAt >= 0) imaginary = [...text.slice(freqAt).matchAll(/Frequencies --\s+(\S[^\n]*)/g)].flatMap((m) => m[1].trim().split(/\s+/).map(Number)).filter((f) => f < 0).length;
   const atoms = gaussianGeometry(text);
   // (the first such line: ONIOM prints one for each layer after the whole system's)
   const cm = /Charge\s*=\s*(-?\d+)\s+Multiplicity\s*=\s*(\d+)/.exec(text);
@@ -911,7 +911,7 @@ function orcaWords(line: string): string[] {
 function readOrca(text: string, name: string): QmResult {
   // (spaces only, not \s: an empty echoed line "| 5>" must not reach over its line break and take the
   // next line, "| 6> $new_job", as its text, which would hide that job's start)
-  const input = [...text.matchAll(/^\|[ \t]*\d+>[ \t]*(.*)$/gm)].map((m) => m[1]);
+  const input = [...text.matchAll(/^\|[ \t]*\d+>[ \t]*(.*)/gm)].map((m) => m[1]);
   const inputs: string[][] = [[]];
   for (const l of input) if (/^\s*\$new_job\b/i.test(l)) inputs.push([]); else inputs[inputs.length - 1].push(l);
   const banners = [...text.matchAll(/^[ \t$]*JOB NUMBER\s+(\d+)[ \t$]*\r?$/gm)].map((m) => ({ at: m.index, n: Number(m[1]) }));
