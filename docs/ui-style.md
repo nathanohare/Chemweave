@@ -86,7 +86,7 @@ These came first and every later rule builds on them.
 | S63 | The Text Formatting toolbox is exactly the floating typing bar; the same bar is never shown twice. | One control, one place. |
 | S64 | Object snapping is a checkable command named "Snap to Objects" (never "Toggle …"). | Office names checkable commands by what they turn on. |
 | S65 | The Quick Access Toolbar has Save, Undo and Redo and is customizable like Office's. It starts the same in every kind of tab and in the web and desktop apps (maintainer, 2026-11-26). | Familiar; one bar to learn. |
-| S66 | When a style default changes (drawing style, terminal methyl as Me, alkyl group form), ask whether to restyle existing structures or use it only for new ones. | Existing work must not change without asking. |
+| S66 | When a style default changes (drawing style, terminal methyl as Me, alkyl group form), ask whether to restyle existing structures or use it only for new ones. In the same way, Number Compounds lists each text that may not be a compound number, with the number suggested for it, before it replaces any (the maintainer, 2026-12-23). | Existing work must not change without asking. |
 | S67 | Additions to a structure take that structure's own bond length, widths and colors (a setting, on by default). | Mixed styles inside one structure look wrong. |
 | S68 | Ctrl+Z re-selects what the undone command changed. | People see what Undo did. |
 | S69 | Crash reports are opt-in and local-first; nothing is sent automatically. | Privacy. |

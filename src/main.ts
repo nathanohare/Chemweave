@@ -80,7 +80,7 @@ import { endnotePages, goneAsShown, innerPages, pageTotals, paragraphPages } fro
 import { hasChangesAnywhere, reviewAuthor, setReviewAuthor, type ReviewView } from './document/revisions';
 import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
 import { paintCanRun, clearCanRun, cantRun, fullCheckButton, menuAsksLazily } from './ui/can-run';
-import { whyNot, WHY, LOCKED_WHY, LOCKED_FIG_WHY, NOTHING_TO_COPY, NO_STRUCTURE_TO_COPY, SELECT_STRUCTURE_TO_COPY, pastedReactionNote, NEEDS, type Picked } from './editor/can-run';
+import { whyNot, WHY, LOCKED_WHY, LOCKED_FIG_WHY, SCHEME_BRACKETS_WHY, NOTHING_TO_COPY, NO_STRUCTURE_TO_COPY, SELECT_STRUCTURE_TO_COPY, pastedReactionNote, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
 import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, DROP_TAB_LEFT, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, holdPageKeys, keyNotForPage, mayBePicture, modalWindowOpen, fieldPasteNeedsText, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, stopRefusedPaste, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
@@ -144,6 +144,7 @@ import { Workspace, Tab, masterLabelsReady, MODE_NAMES, counted, drawingCounts, 
 import { LiveLink, siTabProblem, tabNamed, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
 import { isHidden, shownFragments, shownProblems, withoutHidden } from './live/visible';
 import { assistantIonsEach, structuresSmiles } from './chem/assistant-smiles';
+import { polymerForm, polymerNote, polymerSmiles, type PolymerForm, type PolymerSmiles } from './chem/polymer-smiles';
 import { edgeTargets, paintedObjects, rightOfEverything } from './live/painted';
 import { drawnAtomIds } from './editor/frames';
 import { counterionPartner, unbalancedIons, unbalancedText } from './chem/counterion';
@@ -400,6 +401,7 @@ import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
 import type { SiAccess } from './ui/doc-si';
 import { addMolfile, addQueryCounts, countQueries, drawnLeftOut, drawingMolfileToKeep, drawingSpecies, engineMolfileOf, keptMolfileDoc, keptNumberedLeft, NUMBERED_LEFT_NOTE, molfileNote, molfileToSave, molNoteSentences, queryNotes, queryNoteText, readMolfile, type MolNoteSource, type QueryCounts } from './io/chem-formats';
 import { askLabelClash, askStereoGroups } from './ui/stereo-group-ask';
+import { askNumberConflicts } from './ui/number-conflicts';
 import { cellName, colOf, rowOf } from './sheet/refs';
 import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
 import { ProblemsPlace } from './ui/problems-place';
@@ -408,7 +410,7 @@ import { LabelTooltip } from './ui/label-tooltip';
 import { closeResonanceCard, ResonanceTip, resonanceCardOpen, showPracticeCard, showResonanceCard } from './ui/resonance-card';
 import { resonanceOf, type NoResonance, type Resonance } from './chem/resonance';
 import { extent } from './chem/resonance-draw';
-import { drawHint, drawResonance, placePracticeCopy } from './editor/resonance-place';
+import { drawHint, drawResonance, placePracticeCopy, type Hint } from './editor/resonance-place';
 import { ToolTip } from './ui/tool-tip';
 import { toolHelp, allKeys, statusHint, arrowHandleHelp, shapeHandleHelp, splitTitle, withoutKeys } from './ui/tool-help';
 import { labelTipBonds, labelTipJoins, starAtoms } from './chem/label-tip';
@@ -432,7 +434,7 @@ import { unitPrefs } from './sheet/template-units';
 import { smilesPrefs } from './sheet/smiles-cells';
 import { isCsvSeparator, isEnterMove, sheetPrefs } from './sheet/sheet-prefs';
 import { fitEnergyUnit } from './energy-unit';
-import { lengthUnit, onLengthUnit, setLengthUnit } from './ui/length-unit';
+import { inchesText, lengthUnit, onLengthUnit, setLengthUnit } from './ui/length-unit';
 import { showTemplateWindow, closeTemplateWindow } from './ui/template-window';
 import { rowsLeftOutNote, copiedCellsHtml, copyMarkIn, type PastedRows } from './io/table-clip';
 import { tableWithStructures } from './ui/pasted-cell-drawings';
@@ -1194,7 +1196,7 @@ function showChemPanes(): void {
 }
 const rulerPrefs: RulerPrefs = { get units() { return lengthUnit(); }, set units(u) { setLengthUnit(u); }, from: 'centre' };
 // (what shows a length shows it again in the new unit)
-onLengthUnit(() => { docMode?.unitsChanged(); });
+onLengthUnit(() => { docMode?.unitsChanged(); showSlideState(); });
 /** A guide being dragged: which, and the guides as they are while it moves. */
 let guideDrag: { which: { axis: 'x' | 'y'; i: number }; view: SlideView } | null = null;
 /**
@@ -4495,6 +4497,8 @@ function toggleStructureLock(): void {
   editor.structuresLocked = slides && structuresLocked;
   $('#rb-lock-structures').setAttribute('aria-pressed', String(structuresLocked));
   if (structuresLocked) {
+    // (Practice adds copies and arrows to the structures held)
+    closeResonanceCard();
     // let go of any atoms and bonds picked up
     editor.sel.atoms.clear();
     editor.sel.bonds.clear();
@@ -4529,6 +4533,8 @@ interface StepSpecies {
   tooDeep?: boolean;
   /** Read by the engine, with a wildcard atom (*): no one formula or weight, so none is given. */
   wildcard?: boolean;
+  /** A polymer (brackets labeled n): what its own SMILES is made from, as `smiles` is one unit's with its ends. */
+  polymer?: PolymerForm;
   /** With a numbered repeat group too large to draw out: not read (one unit's SMILES or formula is another compound's). */
   repeatLeft?: boolean;
 }
@@ -4636,7 +4642,7 @@ function whyCannotRun(cmd: string, lazy = false): string | null | undefined {
  * and its products, each read by the chemistry engine; text that isn't a compound (a solvent and
  * temperature, a yield) comes back as the conditions.
  */
-async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps = false, enhanced = false, v3000 = false): Promise<StepSpecies[]> {
+async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps = false, enhanced = false, v3000 = false, polymers = false): Promise<StepSpecies[]> {
   const { step, items, m } = got;
   const rows: StepSpecies[] = [];
   const mols: { molblock: string; map: number[] }[] = [];
@@ -4654,12 +4660,13 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
     // compound's, so it is not read, and said so)
     if (engine.repeatLeft) { rows.push({ role: w.role, name, atoms: w.atoms, repeatLeft: true }); continue; }
     at.push(rows.length);
+    const polymer = polymers ? polymerForm(doc, [...w.atoms], w.species) : null;
     mols.push({ molblock: engine.molblock, map: engine.map });
     // (for an RXN file only (`v3000`): the species' molfile as Save As MOL writes it, why it needs
     // V3000 as that writer says (and/or stereo groups, a Rac or Rel chiral flag, Abs and unflagged
     // structures together, coordination bonds, more than 999 atoms...), and its V3000 molfile,
     // made only if the file is to be V3000)
-    if (!v3000) { rows.push({ role: w.role, name, atoms: w.atoms }); continue; }
+    if (!v3000) { rows.push({ role: w.role, name, atoms: w.atoms, ...(polymer ? { polymer } : {}) }); continue; }
     const ex = sm.file, because = ex.v3000Because;
     const group = new Set(w.atoms), title = name.replace(/\s+/g, ' ').slice(0, 80);
     rows.push({ role: w.role, name, atoms: w.atoms, molblock: ex.molblock, molNotes: ex, ...(because ? { v3000Because: because } : {}) });
@@ -4734,12 +4741,22 @@ async function assistantItems(): Promise<SendItem[] | null> {
   const schemeAt = schemeItems(doc, m);
   const steps = reactionSteps(doc, schemeAt);
   if (steps.length) {
-    const lines: string[] = [];
+    const lines: string[] = [], polymerNotes = new Set<string>();
     for (const [i, step] of steps.entries()) {
       // (with the and/or stereo groups, as Copy Reaction as SMILES writes them: a racemate isn't
       // sent as one enantiomer)
-      const rows = await stepSpecies({ step, items: schemeAt, m }, false, true);
+      const rows = await stepSpecies({ step, items: schemeAt, m }, false, true, false, true);
       if (gone()) return null;
+      // (a polymer goes as its own CXSMILES, and is said to be one below: one unit with its ends would be another compound)
+      const ofPolymer = new Set<string>();
+      for (const r of rows) {
+        if (!r.polymer) continue;
+        const p = await polymerFrom(r.polymer);
+        if (gone()) return null;
+        r.smiles = r.smilesAsDrawn = p?.smiles;
+        r.name ||= 'polymer';
+        if (p) { ofPolymer.add(p.smiles); polymerNotes.add(polymerNote(p)); }
+      }
       const species = rows.filter((r) => r.role !== 'Conditions');
       // (the groups as the drawing names them, unless one species' couldn't be: then species by species)
       const shared = !rows.some((r) => r.asDrawnFailed);
@@ -4749,12 +4766,15 @@ async function assistantItems(): Promise<SendItem[] | null> {
       // every species read: one reaction CXSMILES (its groups' atoms counted across the reaction);
       // otherwise the species as they are, each one's own groups dropped, round the one not read
       const bare = (x: string) => cxSmiles(x)?.smiles ?? x;
-      const text = species.every((r) => r.smiles)
+      // (a reaction SMILES counts its atoms across all its species, which the note's SMILES doesn't: with a polymer, each species is written on its own)
+      const alone = (role: StoichRole) => part(role).join(' + ') || 'none';
+      const text = ofPolymer.size ? `reactants: ${alone('Starting material')}; reagents: ${alone('Reagent')}; products: ${alone('Product')}`
+        : species.every((r) => r.smiles)
         ? reactionSmiles({ reactants: part('Starting material'), agents: part('Reagent'), products: part('Product') }, shared)
         : `${part('Starting material').map(bare).join('.')}>${part('Reagent').map(bare).join('.')}>${part('Product').map(bare).join('.')}`;
       lines.push(`Step ${i + 1}: ${text}${conditions.length ? `  (conditions: ${conditions.join('; ')})` : ''}`);
     }
-    items.push({ id: 'scheme', label: steps.length === 1 ? 'the reaction step as reaction SMILES, with its conditions' : `the scheme's ${steps.length} steps as reaction SMILES, with their conditions`, text: lines.join('\n'), on: !picked.length });
+    items.push({ id: 'scheme', label: steps.length === 1 ? 'the reaction step as reaction SMILES, with its conditions' : `the scheme's ${steps.length} steps as reaction SMILES, with their conditions`, text: [...lines, ...polymerNotes].join('\n'), on: !picked.length });
   }
   if (!picked.length && !steps.length && doc.atoms.size) {
     const seen = new Set<number>();
@@ -5386,11 +5406,12 @@ async function cleanUpStructures(): Promise<void> {
   if (here.left() || picked.changed()) return;
   const r = editor.cleanUp(seeds);
   if (r === 'kept') flash('Left as drawn: no tidy layout keeps the geometry of its ring double bond or chiral axis.', 5000);
-  else if (r === 'brackets') flash(BRACKETS_HELD, 5000);
+  else if (r === 'brackets') flash(editor.schemeHeld ? SCHEME_BRACKETS_WHY : BRACKETS_HELD, 5000);
   else if (!r) flash('Nothing to clean up: the structures are already tidy.');
   else if (r.only) flash(NO_OTHER, 5000);
   else if (r.k > 0) flash(`${r.label} (${r.k + 1} of ${r.of}). ${editor.bracketsHeld ? SOME_HELD : 'Clean Up again for the next, or Clean Up Options… to see them all.'}`, editor.bracketsHeld ? 6000 : 4000);
   else if (editor.bracketsHeld) flash(SOME_HELD, 6000);
+  else if (editor.schemeHeld) flash(SCHEME_BRACKETS_WHY, 6000);
 }
 
 /**
@@ -5414,9 +5435,9 @@ async function smartClean(): Promise<void> {
   const seeds = await engineLayouts();
   if (here.left() || picked.changed()) return;
   const r = editor.smartCleanScheme(seeds);
-  const held = editor.bracketsHeld ? SOME_HELD : '';
+  const held = editor.schemeHeld ? SCHEME_BRACKETS_WHY : editor.bracketsHeld ? SOME_HELD : '';
   if (!r) flash(held || 'Nothing to clean up: the structures and the scheme are already tidy.', held ? 6000 : undefined);
-  else if (r === 'tidied') flash(`Scheme tidied. ${held || 'Smart Clean again to fit each arrow to its own text.'}`, held ? 6000 : 4000);
+  else if (r === 'tidied') flash(`${editor.schemeHeld ? 'Structures' : 'Scheme'} tidied. ${held || 'Smart Clean again to fit each arrow to its own text.'}`, held ? 6000 : 4000);
   else if (r === 'fitted') flash(`Each arrow fitted to its own text. ${held || 'Smart Clean again to make them all the same length.'}`, held ? 6000 : 4000);
   else if (held) flash(held, 6000);
 }
@@ -5563,7 +5584,12 @@ async function numberCompounds(): Promise<void> {
     if (here.left()) return; // (review F313)
     keyOf = (atoms) => keys.get(atoms[0]);
   }
-  const n = editor.numberCompounds({ above: schemePrefs.numberAbove, start: Math.max(0, start), style, prefix: got.prefix, suffix: got.suffix, bold: got.bold === 'true', align: numbering.align, keep: got.old === 'keep', reagents: got.reagents === 'number', keyOf });
+  const opts = { above: schemePrefs.numberAbove, start: Math.max(0, start), style, prefix: got.prefix, suffix: got.suffix, bold: got.bold === 'true', align: numbering.align, keep: got.old === 'keep', reagents: got.reagents === 'number', keyOf };
+  // (nothing is replaced unasked: a text under a structure that may be a yield, or that nobody linked as its number)
+  const conflicts = editor.numberConflicts(opts);
+  const notNumbers = conflicts.length ? await askNumberConflicts(conflicts, (c) => drawingSvg(doc, { atoms: new Set(c.atoms), bonds: new Set(), captions: new Set([c.caption]), arrows: new Set(), shapes: new Set() })) : new Set<number>();
+  if (!notNumbers || here.left()) return;
+  const n = editor.numberCompounds({ ...opts, notNumbers });
   if (n === 'past-roman') flash(`Roman numerals go up to MMMCMXCIX (3999): starting at “${typed}”, the last structures would go past it. Start lower, or count in numbers.`, 8000);
   else if (!n) flash('No structures to number.');
 }
@@ -7623,7 +7649,7 @@ function showSlideState(): void {
   let custom = sizeSel.querySelector<HTMLOptionElement>('option[value="custom"]');
   if (named === 'custom') {
     if (!custom) { custom = new Option('', 'custom'); sizeSel.add(custom); }
-    custom.text = sizeName(deck.size);
+    custom.text = sizeName(deck.size, lengthUnit());
   } else custom?.remove();
   sizeSel.value = named;
   for (const b of document.querySelectorAll<HTMLElement>('[data-cmd^="layout-"]')) if (layoutPickId(b.dataset.cmd ?? '') !== null) b.setAttribute('aria-checked', String(b.dataset.cmd === `layout-${deck.current.layout}`));
@@ -9415,6 +9441,15 @@ async function weighMolfiles(mbs: string[]): Promise<(FragmentResult | null)[]> 
   return mbs.map((_, i) => { const r = res?.results[i]; return r && !r.error && r.smiles ? withoutMasses(r) : null; });
 }
 
+/** A polymer's SMILES and repeat unit from the engine (polymer-smiles.ts), or null when it couldn't write them. */
+const polymerFrom = (form: PolymerForm | null | undefined): Promise<PolymerSmiles | null> => (form ? polymerSmiles(form, (mb) => chem.molToSmiles(mb)).catch(() => null) : Promise.resolve(null));
+
+/** The SMILES of each structure found in a file as the library matches it ('' for one that can't be read): a polymer's own, not one unit's. */
+async function foundSmiles(found: Found[]): Promise<string[]> {
+  const [w, polymers] = await Promise.all([weighMolfiles(found.map((f) => f.molblock)), Promise.all(found.map((f) => polymerFrom(f.polymer)))]);
+  return found.map((f, i) => (f.polymer ? polymers[i]?.smiles : w[i]?.smiles) ?? '');
+}
+
 /** Structures of a drawing (each fragment's atoms, with its number) ready for the library. */
 async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[]): Promise<StructureIn[]> {
   // a charged structure's counterions grouped with it, drawn (Br⁻) or typed as text (BF4−), are
@@ -9435,15 +9470,18 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
   // (nor for one with a numbered repeat group that can't be drawn out: its molfile has one unit of it)
   const left = parts.map((p) => numberedLeft(d, p.atoms, groups, p.ions));
   const named = parts.map((p, i) => genericNamesOf(d, p.atoms).length > 0 || left[i]);
+  // (a polymer, brackets labeled n, is kept as one: its SMILES says which atoms repeat, and it has no formula or weight)
+  const forms = parts.map((p, i) => (left[i] ? null : polymerForm(d, p.atoms, placeSpecies(d, p.ions), groups, owners)));
   const w = await weighMolfiles(mbs);
+  const polymers = await Promise.all(forms.map(polymerFrom));
   const out: StructureIn[] = [];
   parts.forEach((p, i) => {
     const r = w[i];
-    if (!r) return;
-    const generic = named[i] || r.smiles.includes('*');
+    if (!r || (forms[i] && !polymers[i])) return;
+    const generic = named[i] || !!forms[i] || r.smiles.includes('*');
     // (and no SMILES for one with a numbered repeat group left: one unit's is another compound, which
     // the library would take it for; such a structure is not added, with REPEAT_LEFT_SMILES said)
-    out.push({ molfile: kept[i].mb, smiles: left[i] ? '' : r.smiles, formula: generic ? '' : r.formula, mw: generic ? 0 : r.mw, drawing: drawn[i], ...(p.label ? { label: p.label } : {}), ...(kept[i].src ? { molSource: kept[i].src } : {}) });
+    out.push({ molfile: kept[i].mb, smiles: left[i] ? '' : r.smiles, ...polymers[i], formula: generic ? '' : r.formula, mw: generic ? 0 : r.mw, drawing: drawn[i], ...(p.label ? { label: p.label } : {}), ...(kept[i].src ? { molSource: kept[i].src } : {}) });
   });
   return out;
 }
@@ -9602,8 +9640,8 @@ async function noteFileCompounds(tab: Tab): Promise<void> {
   if (t.ref.kind !== 'path' || !samePath(t.ref.path, path)) return;
   const found = foundInTab(t);
   if (!found.length) return;
-  const w = await weighMolfiles(found.map((f) => f.molblock));
-  lib.change((l) => noteMentions(l, path, found.map((f, i) => ({ smiles: w[i]?.smiles ?? '', ...(f.label ? { label: f.label } : {}) }))));
+  const smiles = await foundSmiles(found);
+  lib.change((l) => noteMentions(l, path, found.map((f, i) => ({ smiles: smiles[i], ...(f.label ? { label: f.label } : {}) }))));
 }
 
 // (the window is loaded when first opened)
@@ -9634,16 +9672,21 @@ const compoundHost = {
     const drawn = flat.map((f) => f.molblock);
     // (atom lists and query bonds a drawing can't hold, said with the import's other notes)
     const query: QueryCounts = {};
-    const made = mbs.map((mb, i) => {
+    const forms: (PolymerForm | null)[] = [];
+    const one = mbs.map((mb, i): StructureIn | null => {
       const r = w[i];
       if (!r) return null;
       const d = new Doc();
       // (an SD file's records: a real file's, whose "either" double bonds are drawn crossed)
       try { d.bulk(() => { addMolfile(d, drawn[i], 0, 0, { fromFile: true, query }); }); } catch { return null; }
+      forms[i] = polymerForm(d, [...d.atoms.keys()]);
       // (a record with an R group or other wildcard atom stands for several compounds: no formula or weight)
       const generic = r.smiles.includes('*');
       return { molfile: mb, smiles: r.smiles, formula: generic ? '' : r.formula, mw: generic ? 0 : r.mw, drawing: d.contents() };
     });
+    // (a polymer in the file, a repeat unit labeled n, is kept as one, as Add Selected keeps it)
+    const polymers = await Promise.all(forms.map(polymerFrom));
+    const made = one.map((s, i) => (s && forms[i] ? (polymers[i] ? { ...s, ...polymers[i], formula: '', mw: 0 } : null) : s));
     // (a record that couldn't be read at all is skipped and said so by the caller, not counted here too)
     const note = [flattenNoteFor(flat, (i) => !!made[i]), ...queryNotes(query).map((n) => `${n.charAt(0).toUpperCase()}${n.slice(1)}.`)].filter(Boolean).join(' ');
     if (note) { if (notes) notes.push(note); else flash(note, 8000); }
@@ -9660,11 +9703,10 @@ const compoundHost = {
     const t = ws.mainOf(ws.active);
     if (t.ref.kind !== 'path' || !samePath(t.ref.path, path)) return;
     const found = foundInTab(t);
-    const w = await weighMolfiles(found.map((f) => f.molblock));
-    const i = w.findIndex((r) => r?.smiles === c.smiles);
+    const i = (await foundSmiles(found)).indexOf(c.smiles);
     if (i >= 0) await openAt(path, found[i].spot, found[i].atoms);
   },
-  findInFiles: desktopFolders ? (c) => void openFindWindow({ smiles: c.smiles, label: c.label }) : undefined,
+  findInFiles: desktopFolders ? (c) => void openFindWindow({ smiles: c.smiles, label: c.label, ...(c.unit ? { unit: c.unit } : {}) }) : undefined,
   pickSdf: async () => { const f = await openBytesDialog('SD file', [SDF], ['sd']); return f ? { name: f.name, text: new TextDecoder().decode(f.bytes) } : null; },
   // (a dialog or a write that fails rejects: the Compound Library window says so, with the reason)
   saveSdf: async (name, text, notes = []) => {
@@ -9731,6 +9773,36 @@ async function openCompoundLibrary(select: string[] = []): Promise<void> {
   finishTyping();
   await useLibrary();
   await (await compoundWindow.get()).open(select);
+  void markOldPolymers().catch(() => {});
+}
+
+/** The entries markOldPolymers could give no unit, as they were (their `modified`). */
+const polymersTried = new Map<string, number>();
+
+/** Marks the polymers an earlier version kept in the library as one unit with its ends (polymersToMark), so a search for butane doesn't find CH3–[CH2CH2]n–CH3. */
+async function markOldPolymers(): Promise<void> {
+  const lib = await useLibrary();
+  const { holdsRepeatUnit, polymersToMark } = await import('./ui/compound-library');
+  const old = polymersToMark(lib.now).filter((c) => polymersTried.get(c.id) !== c.modified);
+  if (!old.length) return;
+  // (asked before the engine has loaded, this waits for it; one that can't load rejects)
+  if (!chem.ready) await chem.canonical('C');
+  const marked = new Map<string, StructureIn>(), redrawn = new Set<string>();
+  for (const c of old) {
+    const d = c.drawing && structureDoc(c.drawing, ACS_1996);
+    let s: StructureIn | null | undefined = d && (await structuresFor(d, [{ atoms: [...d.atoms.keys()] }]))[0];
+    // (one from another program's SD file, whose brackets the drawing kept doesn't have: read from the file's record again, drawn with them)
+    if (!s?.unit && holdsRepeatUnit(c.molfile)) {
+      [s] = await compoundHost.fromMolfiles([c.molfile], []);
+      if (s?.unit) redrawn.add(c.id);
+    }
+    // (one with no unit to be had isn't tried again each time the library opens, unless it is changed)
+    if (s?.unit) marked.set(c.id, s); else polymersTried.set(c.id, c.modified);
+  }
+  // (dated just after the entry it marks, so notes written on another computer since aren't taken for older)
+  // (only one still as it was read: not one edited, or marked, meanwhile)
+  const was = new Map(old.map((c) => [c.id, c.smiles]));
+  if (marked.size) lib.change((l) => ({ ...l, compounds: l.compounds.map((c) => { const s = marked.get(c.id); return s && c.smiles === was.get(c.id) ? { ...c, smiles: s.smiles, unit: s.unit, parts: s.parts, ...(redrawn.has(c.id) ? { drawing: s.drawing } : {}), formula: '', mw: 0, modified: c.modified + 1 } : c; }) }));
 }
 
 // ---------------------------------------------------------------- Chemistry > Look Up > Knowledge Base
@@ -9794,7 +9866,8 @@ const knowledgeBaseHost = {
       const got = await structuresFor(d, partsOf(d));
       if (!got.length) return 'The structure couldn\'t be read (check its valences).';
       if (got.some((g) => !g.smiles)) return REPEAT_LEFT_SMILES;
-      const smiles = got.map((g) => g.smiles).join('.');
+      // (a polymer is searched for by the unit drawn with its ends, as the Knowledge Base holds no polymers)
+      const smiles = got.map((g) => (g.unit ? cxSmiles(g.smiles)?.smiles ?? g.smiles : g.smiles)).join('.');
       if (!on || !points) return { smiles };
       // a group: its attachment point joined to the structure it sits on (a benzene ring)
       const joined = joinAttachment(smiles, on);
@@ -9856,7 +9929,7 @@ const findHost = {
   selected: async () => {
     const got = await selectedForLibrary();
     if (typeof got === 'string') return got;
-    return { smiles: got[0].smiles, ...(got[0].label ? { label: got[0].label } : {}) };
+    return { smiles: got[0].smiles, ...(got[0].label ? { label: got[0].label } : {}), ...(got[0].unit ? { unit: got[0].unit } : {}) };
   },
   toSmiles: async (text) => {
     if (!chem.ready) return { error: engineDownText() };
@@ -9876,6 +9949,7 @@ const findHost = {
     read: (path) => readPath(path),
     found: (bytes, path, query) => foundInFile(bytes, path, folderReaders, query),
     smiles: (mbs) => engineSmiles(mbs, (mols) => chem.analyze(mols)),
+    polymer: (form) => polymerSmiles(form, (mb) => chem.molToSmiles(mb)),
     contains: async (q, smiles) => (await chem.substructure(q, smiles)).results,
     since: performance.timeOrigin,
   },
@@ -12689,6 +12763,11 @@ function loadSiMode(): Promise<SiMode> {
       },
       // (none for a numbered repeat group too large to draw out: its engine molfile is one unit of it)
       smiles: async (mol) => (keptNumberedLeft(mol, siStyleNow()) ? null : chem.molToSmiles(engineMolfileOf(mol, siStyleNow()))),
+      polymer: async (mol) => {
+        const d = /\bSRU\b/.test(mol) ? keptMolfileDoc(mol, siStyleNow()) : null;
+        const form = d ? polymerForm(d, [...d.atoms.keys()]) : null;
+        return form ? polymerFrom(form) : undefined;
+      },
       editStructure: (contents, title, done, style) => editCellStructure(contents, title, done, style ?? siStyleNow()),
       chooseDrawingStyle: async (current, note) => {
         const got = await editDrawingStyle({
@@ -14891,6 +14970,8 @@ function lockedCommand(name: string): boolean {
   if (name === 'clean-up-reaction-orient') return true;
   if (editor.sel.atoms.size) return false;
   if (name === 'smart-clean') return !editor.hasSelection();
+  // (with one structure drawn, these take it without its being selected)
+  if (name === 'draw-resonance' || name === 'practice-resonance') return !editor.sel.bonds.size;
   return name === 'clean-up' || name === 'match-focal-points' || name === 'orient-like' || name === 'next-structure' || name === 'prev-structure';
 }
 
@@ -15719,13 +15800,15 @@ const COMMANDS: Record<string, () => unknown> = {
     const turned = moves.length > 0;
     // turned and tidied in one undo step (review F321)
     const tidied = editor.cleanUpAndOrient(moves);
-    if (!tidied && !turned && m !== 'failed' && editor.reactionHeld) flash(LOCKED_FIG_WHY, 6000);
+    if (!tidied && editor.schemeHeld) flash(SCHEME_BRACKETS_WHY, 6000);
+    else if (!tidied && !turned && m !== 'failed' && editor.reactionHeld) flash(LOCKED_FIG_WHY, 6000);
     else if (!tidied && !turned && m !== 'failed') flash('Nothing to clean up: draw starting materials, an arrow and products, or the scheme is already tidy.', 6000);
     else if (tidied === 'fitted') flash('Each arrow fitted to its own text. Clean Up Reaction again to make them all the same length.', 4000);
   },
   'clean-up-reaction': () => {
     const r = editor.cleanUpReaction();
-    if (!r && editor.reactionHeld) flash(LOCKED_FIG_WHY, 6000);
+    if (!r && editor.schemeHeld) flash(SCHEME_BRACKETS_WHY, 6000);
+    else if (!r && editor.reactionHeld) flash(LOCKED_FIG_WHY, 6000);
     else if (!r) flash('Nothing to clean up: draw starting materials, an arrow and products, or the scheme is already tidy. Click again to fit each arrow to its text.', 6000);
     else if (r === 'fitted') flash('Each arrow fitted to its own text. Clean Up Reaction again to make them all the same length.', 4000);
   },
@@ -17164,6 +17247,8 @@ async function toggleTerminalMethyls(): Promise<void> {
 function showHelicity(on: boolean): void {
   if (axialStyle.helicity === on) return;
   axialStyle.helicity = on;
+  // (its Calculated line and hints say the label as it is shown)
+  stylePanel.refresh(true);
   // (painted tiles keep the old labels until they are dropped)
   doc.allDirty = true;
   editor.requestScene();
@@ -17175,7 +17260,7 @@ function showStereoLook(parens: boolean, size: number): void {
   stereoLook.parens = parens;
   stereoLook.size = size;
   doc.allDirty = true;
-  stylePanel.refresh();
+  stylePanel.refresh(true);
   editor.requestScene();
 }
 
@@ -20366,9 +20451,11 @@ function previewResonance(given?: Resonance): void {
   const at = doc, version = doc.version;
   resonanceWatch = () => { if (editor.doc !== at || at.version !== version) closeResonanceCard(); };
   resonanceTips.hide();
+  // (looking at them is no change; what the card's buttons do is, and Lock Structures holds it)
+  const held = (cmd: string): boolean => { const no = editor.structuresLocked && lockedCommand(cmd); if (no) flash(LOCKED_WHY, 6000); return no; };
   showResonanceCard(r, { measure: measureOf, paint: drawDrawing, beside: box, room }, {
-    draw: (picks, o) => placeResonance(r, picks, o),
-    practice: () => practiceResonance(r),
+    draw: (picks, o) => { if (!held('draw-resonance')) placeResonance(r, picks, o); },
+    practice: () => { if (!held('practice-resonance')) practiceResonance(r); },
     closed: () => { resonanceWatch = null; renderer.overlay.focus?.(); },
   });
 }
@@ -20385,6 +20472,8 @@ function practiceResonance(r: Resonance): void {
     const now = resonanceOf(at, picked), same = (x: Resonance) => JSON.stringify([[...x.base.atoms.values()].map((a) => [a.id, a.z, a.label, a.charge]), x.list.map((c) => [c.nb, c.pi])]);
     return typeof now !== 'string' && same(now) === same(r) ? now : null;
   };
+  // (every hint's: Undo brings back the one before)
+  const hinted: Hint[] = [];
   showPracticeCard(r, {
     room, doc: () => at, fresh,
     changed: () => flash('The structure you started from has changed, so practice has ended. Choose Practice Resonance Structures to start again.', 6000),
@@ -20394,7 +20483,7 @@ function practiceResonance(r: Resonance): void {
       editor.changed();
       return c.map;
     },
-    hint: (flows) => { drawHint(at, flows, measureOf); editor.changed(); },
+    hint: (flows) => { hinted.push(drawHint(at, flows, measureOf, hinted)); editor.changed(); },
     point: (atoms) => { editor.selectThese({ atoms: new Set(atoms), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() }); },
     answers: (now) => previewResonance(now),
     closed: () => { resonanceWatch = null; },
@@ -23178,13 +23267,13 @@ async function pageSetup(): Promise<void> {
     { name: 'down', label: 'Pages down', value: String(count.down), type: 'number' },
     ...SIDES.map((sd) => ({ name: `fix-${sd}`, label: `Fixed ${SIDE_NAMES[sd]} edge`, type: 'checkbox' as const, value: String(walls[sd] !== undefined) })),
     { name: 'dflt', label: 'Use this for new canvases', type: 'checkbox', value: 'false' },
-  ], { ok: 'Apply', note: 'Paper sizes; the drawing area is inset 0.5 in from each edge, as in ChemDraw. When pages grow with the drawing, up to three edges can be fixed (a new canvas fixes top and left). Right-click the drawing ▸ Page Edges to change them.' });
+  ], { ok: 'Apply', note: `Paper sizes; the drawing area is inset ${inchesText(0.5)} from each edge, as in ChemDraw. When pages grow with the drawing, up to three edges can be fixed (a new canvas fixes top and left). Right-click the drawing ▸ Page Edges to change them.` });
   if (!got || here.left()) return;
   let next: PageSetup | null = null;
   if (got.paper !== 'none') {
     const grow = got.grow !== 'keep';
     const pages = (v: string) => Math.max(1, Math.min(200, Math.round(Number(v) || 1)));
-    next = { ...pageSizeOf(got), grow };
+    next = { ...pageSizeOf(got, p), grow };
     if (!grow) {
       next.across = pages(got.across);
       next.down = pages(got.down);
