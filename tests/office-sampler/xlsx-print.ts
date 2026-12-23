@@ -41,9 +41,9 @@ const nameFor = (v: View, id: string, name: string) => definedNames(v).find((d) 
 const prt = itemList('X-PRT', items);
 const P = '§18.3.1.63 pageSetup; Page Layout ▸ Page Setup';
 const page = (attrs: string) => (s: SheetB) => s.set('pageSetup', `<pageSetup ${attrs}/>`);
-for (const [code, name, tag] of [[9, 'A4', 'supported'], [5, 'Legal', 'supported'], [8, 'A3', 'supported'], [11, 'A5', 'supported'], [3, 'Tabloid', 'supported'], [13, 'B5 (JIS)', 'loss'], [20, 'Envelope #10', 'loss']] as [number, string, Tag][]) {
+for (const [code, name, tag] of [[9, 'A4', 'supported'], [5, 'Legal', 'supported'], [8, 'A3', 'supported'], [11, 'A5', 'supported'], [3, 'Tabloid', 'supported'], [13, 'B5 (JIS)', 'kept'], [20, 'Envelope #10', 'kept']] as [number, string, Tag][]) {
   sheetItem(prt, `Paper size ${name} (${code})`, `Paper ${name}`, tag, `${P}@paperSize; Page Setup ▸ Paper size`, page(`paperSize="${code}" orientation="portrait"`),
-    (ws) => ps(ws)?.getAttribute('paperSize') === String(code), tag === 'loss' ? 'page-setup.ts:52 SHEET_PAPERS (other sizes not read)' : 'xlsx-print.ts:132');
+    (ws) => ps(ws)?.getAttribute('paperSize') === String(code), tag === 'kept' ? 'xlsx-print.ts paperCode (kept, printed here on the usual paper)' : 'xlsx-print.ts:132');
 }
 sheetItem(prt, 'Landscape', 'Landscape', 'supported', `${P}@orientation; Page Layout ▸ Orientation`, page('paperSize="1" orientation="landscape"'), (ws) => ps(ws)?.getAttribute('orientation') === 'landscape');
 sheetItem(prt, 'Scale 75%', 'Scale 75', 'supported', `${P}@scale; Page Setup ▸ Adjust to`, page('scale="75" orientation="portrait"'), (ws) => ps(ws)?.getAttribute('scale') === '75');
@@ -84,9 +84,9 @@ sheetItem(prt, 'Footer with the file path (&Z&F) and underline', 'Footer path', 
 sheetItem(prt, 'Different first page header and footer', 'First page', 'supported', `${H}@differentFirst`,
   (s) => s.set('headerFooter', '<headerFooter differentFirst="1"><oddHeader>&amp;CEvery page</oddHeader><firstHeader>&amp;CFirst page only</firstHeader><firstFooter>&amp;RPage &amp;P</firstFooter></headerFooter>'),
   (ws) => isOn(kid(ws, 'x:headerFooter')?.getAttribute('differentFirst')) && hf(ws, 'firstHeader') === '&CFirst page only' && hf(ws, 'firstFooter') === '&RPage &P');
-sheetItem(prt, 'Different odd and even pages', 'Odd even', 'loss', `${H}@differentOddEven`,
+sheetItem(prt, 'Different odd and even pages', 'Odd even', 'kept', `${H}@differentOddEven`,
   (s) => s.set('headerFooter', '<headerFooter differentOddEven="1"><oddHeader>&amp;ROdd page</oddHeader><evenHeader>&amp;LEven page</evenHeader></headerFooter>'),
-  (ws) => isOn(kid(ws, 'x:headerFooter')?.getAttribute('differentOddEven')) && hf(ws, 'evenHeader') === '&LEven page', 'xlsx-print.ts:37 (even header not written)');
+  (ws) => isOn(kid(ws, 'x:headerFooter')?.getAttribute('differentOddEven')) && hf(ws, 'evenHeader') === '&LEven page', 'xlsx-print.ts readPageSetup (kept, not printed here)');
 sheetItem(prt, 'Header not scaled with the document, not aligned to margins', 'HF scale', 'loss', `${H}@scaleWithDoc, @alignWithMargins`,
   (s) => s.set('headerFooter', '<headerFooter scaleWithDoc="0" alignWithMargins="0"><oddHeader>&amp;CFixed header</oddHeader></headerFooter>'),
   (ws) => kid(ws, 'x:headerFooter')?.getAttribute('scaleWithDoc') === '0' && kid(ws, 'x:headerFooter')?.getAttribute('alignWithMargins') === '0', 'xlsx-print.ts:37');

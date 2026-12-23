@@ -38,7 +38,7 @@ export interface FindInFilesHost {
   /** RDKit's SMILES for a name or SMILES typed. */
   toSmiles(text: string): Promise<string | { error: string }>;
   /** How files are read and searched. */
-  deps: Pick<SearchDeps, 'read' | 'found' | 'smiles' | 'contains'>;
+  deps: Pick<SearchDeps, 'read' | 'found' | 'smiles' | 'contains' | 'since'>;
   index: { read(): Promise<FileIndex>; write(ix: FileIndex): Promise<void> };
   /** Open a file found, at the structure. */
   open(h: Hit): Promise<void>;
