@@ -9,6 +9,14 @@
  */
 export function dibAsBmp(b: Uint8Array): Uint8Array | null {
   if (b.length < 16) return null;
+  // (an OS/2 bitmap array, the same picture at several sizes: "BA" and 14 bytes, then the first as a BMP file of its own, but
+  // for where its pixels start, which is counted from the start of the array. Browsers show none, so the first is taken out)
+  if (b[0] === 0x42 && b[1] === 0x41) {
+    if (b.length < 14 + 26 || b[14] !== 0x42 || b[15] !== 0x4d) return null;
+    const first = b.slice(14), v = new DataView(first.buffer), at = v.getUint32(10, true);
+    if (at >= 14 + 26) v.setUint32(10, at - 14, true);
+    return first;
+  }
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   const size = dv.getUint32(0, true);
   // (the header's size says which kind it is: the 12 byte core header, or the info headers of 40 to 124 bytes)
@@ -40,8 +48,7 @@ export function dibAsBmp(b: Uint8Array): Uint8Array | null {
 /** A PNG, GIF, BMP, JPEG or WebP picture's size in pixels from its header; null when it can't be read. */
 export function rasterSize(b: Uint8Array, mime: string): { w: number; h: number } | null {
   // (a packed DIB, which Office files hold as a .dib, has no file header: read as the BMP file it is the body of)
-  // (an OS/2 bitmap array: a 14-byte header, "BA", then the first of its bitmaps, a BMP file of its own; browsers show that one)
-  if (mime === 'image/bmp' && !(b[0] === 0x42 && b[1] === 0x4d)) b = b[0] === 0x42 && b[1] === 0x41 ? b.subarray(14) : dibAsBmp(b) ?? b;
+  if (mime === 'image/bmp' && !(b[0] === 0x42 && b[1] === 0x4d)) b = dibAsBmp(b) ?? b;
   const got = headerSize(b, mime);
   // (a size of nothing, from a damaged or unusual header, is no size)
   return got && got.w > 0 && got.h > 0 ? got : null;

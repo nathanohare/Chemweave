@@ -638,7 +638,6 @@ export function mitersInside<B extends { x1: number; y1: number; x2: number; y2:
   let { x1, y1, x2, y2 } = box;
   for (const it of items) {
     if (it.kind !== 'path' || !it.stroke) continue;
-    if (it.stroke.cap === 'square') squareEnds(it.segs, it.stroke.width / 2, it.clip, (px, py) => { if (px < x1) x1 = px; if (py < y1) y1 = py; if (px > x2) x2 = px; if (py > y2) y2 = py; });
     if (it.stroke.join !== 'miter') continue;
     const half = it.stroke.width / 2, limit = Math.max(1, it.stroke.miter ?? 10), cut = it.clip;
     /** The corner at (x, y) of a line arriving in direction `a` and leaving in direction `b`. */
@@ -669,27 +668,6 @@ export function mitersInside<B extends { x1: number; y1: number; x2: number; y2:
   return x1 === box.x1 && y1 === box.y1 && x2 === box.x2 && y2 === box.y2 ? box : { ...box, x1, y1, x2, y2 };
 }
 type Way = { x: number; y: number };
-/** The corners of a line's square ends (SVG 1.1, 11.4: each goes half the width past the end, and half to each side), told to `at`. */
-function squareEnds(segs: readonly Seg[], half: number, cut: ClipBox | undefined, at: (x: number, y: number) => void): void {
-  const end = (x: number, y: number, out: Way) => {
-    for (const side of [-1, 1]) {
-      const px = x + (out.x - side * out.y) * half, py = y + (out.y + side * out.x) * half;
-      at(cut ? Math.min(cut.x2, Math.max(cut.x1, px)) : px, cut ? Math.min(cut.y2, Math.max(cut.y1, py)) : py);
-    }
-  };
-  let x = 0, y = 0, sx = 0, sy = 0, first: Way | null = null, last: Way | null = null;
-  const done = () => { if (first && last) { end(sx, sy, { x: -first.x, y: -first.y }); end(x, y, last); } first = last = null; };
-  for (const s of segs) {
-    if (s.k === 'M') { done(); x = sx = s.x; y = sy = s.y; continue; }
-    // (a closed line has no ends)
-    if (s.k === 'Z') { first = last = null; x = sx; y = sy; continue; }
-    const c = s.k === 'C';
-    first ??= (c ? way(x, y, s.x1, s.y1) ?? way(x, y, s.x2, s.y2) : null) ?? way(x, y, s.x, s.y);
-    last = (c ? way(s.x2, s.y2, s.x, s.y) ?? way(s.x1, s.y1, s.x, s.y) : null) ?? way(x, y, s.x, s.y) ?? last;
-    x = s.x; y = s.y;
-  }
-  done();
-}
 /** The direction from one point to another, 1 long; null when they are the same. */
 function way(x: number, y: number, tx: number, ty: number): Way | null {
   const l = Math.hypot(tx - x, ty - y);

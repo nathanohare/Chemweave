@@ -117,22 +117,41 @@ pub fn tidy_objects() {
 fn remove_old_objects(temp: &std::path::Path, name: &str, now: std::time::SystemTime) {
     let real_folder = |p: &std::path::Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_dir());
     let all = temp.join(name);
-    // (never through a link found under that name)
-    let places = [if real_folder(&all) { std::fs::read_dir(&all).ok() } else { None }, std::fs::read_dir(temp).ok()];
+    // (never through a link found under that name, nor a folder another user of this computer made)
+    #[cfg(unix)]
+    let mine = |p: &std::path::Path| {
+        use std::os::unix::fs::MetadataExt;
+        // (SAFETY: getuid has no preconditions and cannot fail)
+        std::fs::symlink_metadata(p).is_ok_and(|m| m.uid() == unsafe { libc::getuid() })
+    };
+    #[cfg(not(unix))]
+    let mine = |_: &std::path::Path| true;
+    let places = [if real_folder(&all) && mine(&all) { std::fs::read_dir(&all).ok() } else { None }, std::fs::read_dir(temp).ok()];
     for entry in places.into_iter().flatten().flatten().flatten() {
         let dir = entry.path();
-        if !is_object_folder(temp, name, &dir) || !real_folder(&dir) {
+        if !is_object_folder(temp, name, &dir) || !real_folder(&dir) || !mine(&dir) {
             continue;
         }
-        // (the newest of the folder and what is in it; one that can't be looked at stays)
-        let written = |p: &std::path::Path| std::fs::symlink_metadata(p).and_then(|m| m.modified());
-        let Ok(files) = std::fs::read_dir(&dir) else { continue };
-        let times: Result<Vec<_>, _> = files.map(|f| f.and_then(|f| written(&f.path()))).chain([written(&dir)]).collect();
-        let newest = times.ok().and_then(|t| t.into_iter().max());
-        if newest.is_some_and(|t| now.duration_since(t).is_ok_and(|age| age > OLD_OBJECT)) {
+        // (one that can't be looked at stays)
+        if last_written(&dir, 8).is_ok_and(|t| now.duration_since(t).is_ok_and(|age| age > OLD_OBJECT)) {
             let _ = std::fs::remove_dir_all(&dir);
         }
     }
+}
+
+/// When anything in a file or folder was last written to, looking `deep` folders down and through no links.
+fn last_written(at: &std::path::Path, deep: usize) -> std::io::Result<std::time::SystemTime> {
+    let m = std::fs::symlink_metadata(at)?;
+    let mut newest = m.modified()?;
+    if m.file_type().is_dir() {
+        if deep == 0 {
+            return Err(std::io::Error::other("too many folders in folders"));
+        }
+        for f in std::fs::read_dir(at)? {
+            newest = newest.max(last_written(&f?.path(), deep - 1)?);
+        }
+    }
+    Ok(newest)
 }
 
 /// Whether `dir` is a place object_folder_in puts an object in: a folder directly inside `name`, or,
@@ -263,6 +282,10 @@ mod private_dir_tests {
             std::fs::write(temp.join(d).join("notes.txt"), "x").unwrap();
         }
         std::os::unix::fs::symlink(temp.join("Other/1a2b"), temp.join("Objects/3c4d")).unwrap();
+        // (one with a file written lately, however far down, is still in use)
+        std::fs::create_dir_all(temp.join("Objects/7a8b/parts")).unwrap();
+        let late = std::fs::File::create(temp.join("Objects/7a8b/parts/notes.txt")).unwrap();
+        late.set_modified(std::time::SystemTime::now() + 5 * day).unwrap();
         let left = |p: &str| temp.join(p).join("notes.txt").exists();
         let now = std::time::SystemTime::now();
         super::remove_old_objects(&temp, "Objects", now + 6 * day);
@@ -270,6 +293,7 @@ mod private_dir_tests {
         super::remove_old_objects(&temp, "Objects", now + 8 * day);
         assert!(!temp.join("Objects/1a2b").exists());
         assert!(!temp.join(format!("Objects {}", "0f".repeat(16))).exists());
+        assert!(temp.join("Objects/7a8b/parts/notes.txt").exists());
         assert!(left("Objects/not one") && left("Other/1a2b"));
         // (a folder of that name that is a link is not looked in)
         std::fs::create_dir_all(temp.join("Far/5e6f")).unwrap();

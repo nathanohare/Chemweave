@@ -127,8 +127,8 @@ export function rgbaToPng(rgba: Uint8Array, w: number, h: number): Uint8Array {
 
 type Bitmap = { kind: 'rgba'; w: number; h: number; rgba: Uint8Array; /** Its rows were stored top first (a negative height). */ topDown?: boolean } | { kind: 'file'; mime: string; bytes: Uint8Array };
 
-/** A one-bit mask inside a record: where it starts counting from, and where its header and bits are. */
-interface BlitMask { x: number; y: number; bmiOff: number; bmiSize: number; bitsOff: number; bitsSize: number }
+/** A one-bit mask inside a record: where it starts counting from, where its header and bits are, and what is done where it is 0 (a raster operation's index; 0xAA leaves what is there). */
+interface BlitMask { back: number; x: number; y: number; bmiOff: number; bmiSize: number; bitsOff: number; bitsSize: number }
 /** What some bitmap records have beside a plain one: a mask, a color left out (a ColorRef), the parallelogram it fills. */
 interface BlitMore { mask?: BlitMask; clear?: number; to?: M }
 /** `n` counted round and round a side `of` long. */
@@ -538,7 +538,29 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
   let pixels = 0;
   // `fromTop`: the source rectangle is measured from the bitmap's upper left corner, as BitBlt, StretchBlt and AlphaBlend
   // measure it (their source is a device context); StretchDIBits and SetDIBitsToDevice count a bottom-up bitmap's rows from its bottom
-  /** A record's mask: one bit a pixel, 1 where the bitmap is drawn, over and over where it is the smaller ([MS-EMF] 2.3.1.3). Null when it has none that can be read. */
+  /** What a raster operation, by its index (the third byte of its code), makes of the pixel at `i`; a clear one leaves what is there. */
+  const combine = (op: number, rgba: Uint8Array, i: number): void => {
+    const all = (v: number) => rgba[i] === v && rgba[i + 1] === v && rgba[i + 2] === v;
+    if (op === 0xaa) rgba[i + 3] = 0;
+    else if (op === 0x00 || op === 0xff) { rgba[i] = rgba[i + 1] = rgba[i + 2] = op; rgba[i + 3] = 255; }
+    else if (op === 0xf0) {
+      const c = parseInt((s.brush.color ?? '#000000').slice(1), 16);
+      rgba[i] = c >> 16; rgba[i + 1] = (c >> 8) & 255; rgba[i + 2] = c & 255; rgba[i + 3] = s.brush.color ? Math.round(s.brush.opacity * 255) : 0;
+    } else if (op === 0x33) { rgba[i] = 255 - rgba[i]; rgba[i + 1] = 255 - rgba[i + 1]; rgba[i + 2] = 255 - rgba[i + 2]; }
+    // (masks: white does nothing when ANDed, black nothing when ORed or XORed)
+    else if (op === 0x88 ? all(255) : (op === 0xee || op === 0x66) && all(0)) rgba[i + 3] = 0;
+  };
+  /** The picture `rgba` as a record with a mask draws it: its own operation where the mask is 1, the mask's where it is 0. False when the mask can't be read: then nothing is drawn, not all of it. */
+  const masked = (rgba: Uint8Array, w: number, h: number, op: number, m: BlitMask, off: number, size: number): boolean => {
+    const bits = maskBits(off, size, m);
+    if (!bits) return false;
+    for (let y = 0; y < h; y++) {
+      const row = wrap(m.y + y, bits.h) * bits.w;
+      for (let x = 0; x < w; x++) combine(bits.rgba[(row + wrap(m.x + x, bits.w)) * 4] ? op : m.back, rgba, (y * w + x) * 4);
+    }
+    return true;
+  };
+  /** A record's mask: one bit a pixel, over and over where it is the smaller. Null when it can't be read. */
   const maskBits = (off: number, size: number, m: BlitMask): { w: number; h: number; rgba: Uint8Array } | null => {
     if (!m.bmiSize || m.bmiOff + m.bmiSize > size || m.bitsOff + m.bitsSize > size) return null;
     const bmi = bytes.subarray(off + m.bmiOff, off + m.bmiOff + m.bmiSize), bits = bytes.subarray(off + m.bitsOff, off + m.bitsOff + m.bitsSize);
@@ -555,6 +577,18 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
     const [dx, dy, dw, dh] = dest;
     // (the unit square mapped onto the destination: a rectangle, or PlgBlt's parallelogram)
     const place: M = more.to ?? [dw, 0, 0, dh, dx, dy];
+    const mask = more.mask, op = (rop >>> 16) & 255;
+    if (!bmiSize && mask) {
+      // (the brush, black or white through a mask: a picture of it, a pixel for each unit; an operation that needs a bitmap does nothing)
+      const own = (o: number) => ([0x00, 0xff, 0xf0].includes(o) ? o : 0xaa);
+      const w = Math.max(1, Math.abs(dw)), h = Math.max(1, Math.abs(dh));
+      if ((own(op) === 0xaa && own(mask.back) === 0xaa) || (pixels += w * h) > 50e6) return;
+      const rgba = new Uint8Array(w * h * 4);
+      if (!masked(rgba, w, h, own(op), { ...mask, back: own(mask.back) }, off, size)) return;
+      put(`<image width="1" height="1" preserveAspectRatio="none" transform="matrix(${mul(place, T).map(num).join(' ')})" href="data:image/png;base64,${base64(rgbaToPng(rgba, w, h))}"/>`);
+      images++;
+      return;
+    }
     if (!bmiSize) {
       // no bitmap: fill the area with the brush, black or white
       const [a, b, c, d, e, f] = place;
@@ -572,6 +606,8 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
     if (!dib) return;
     let href: string;
     if (dib.kind === 'file') {
+      // (a mask can't be put on a picture kept as its file)
+      if (mask) return;
       href = `data:${dib.mime};base64,${base64(dib.bytes)}`;
       // (a JPEG or PNG of which only a part is drawn: the whole picture placed so that part fills the
       // destination, cut to it; rows counted from its top, as the picture file has them. Only a part
@@ -603,21 +639,12 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
         for (let y = 0; y < h2; y++) part.set(rgba.subarray(((y0 + y) * w + x0) * 4, ((y0 + y) * w + x0 + w2) * 4), y * w2 * 4);
         rgba = part; w = w2; h = h2;
       }
-      // TransparentBlt's color, and what a mask holds back, are left clear
-      const clear = more.clear, mask = more.mask && maskBits(off, size, more.mask);
+      // TransparentBlt's color is left clear
+      const clear = more.clear;
       if (clear !== undefined) for (let i = 0; i < rgba.length; i += 4) if ((rgba[i] | (rgba[i + 1] << 8) | (rgba[i + 2] << 16)) === clear) rgba[i + 3] = 0;
-      if (mask) for (let y = 0; y < h; y++) {
-        const row = wrap(more.mask!.y + y, mask.h) * mask.w;
-        for (let x = 0; x < w; x++) if (!mask.rgba[(row + wrap(more.mask!.x + x, mask.w)) * 4]) rgba[(y * w + x) * 4 + 3] = 0;
-      }
-      // masks and inverted copies: white does nothing when ANDed, black nothing when ORed
-      if (rop === ROP.SRCAND || rop === ROP.SRCPAINT || rop === ROP.SRCINVERT || rop === ROP.NOTSRCCOPY) {
-        const blank = rop === ROP.SRCAND ? 255 : 0;
-        for (let i = 0; i < rgba.length; i += 4) {
-          if (rop === ROP.NOTSRCCOPY) { rgba[i] = 255 - rgba[i]; rgba[i + 1] = 255 - rgba[i + 1]; rgba[i + 2] = 255 - rgba[i + 2]; continue; }
-          if (rgba[i] === blank && rgba[i + 1] === blank && rgba[i + 2] === blank) rgba[i + 3] = 0;
-        }
-      }
+      if (mask) { if (!masked(rgba, w, h, op, mask, off, size)) return; }
+      // masks and inverted copies
+      else if (rop === ROP.SRCAND || rop === ROP.SRCPAINT || rop === ROP.SRCINVERT || rop === ROP.NOTSRCCOPY) for (let i = 0; i < rgba.length; i += 4) combine(op, rgba, i);
       href = `data:image/png;base64,${base64(rgbaToPng(rgba, w, h))}`;
     }
     const m = mul(place, T);
@@ -749,8 +776,8 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
     if (s.textAlign & 1) cp = [cp[0] + (hasDx ? adv.reduce((a, b) => a + b, 0) : 0), cp[1]];
   };
 
-  /** The mask fields of a MaskBlt or PlgBlt record, which start at `at`. */
-  const maskAt = (at: number): BlitMask => ({ x: i32(at), y: i32(at + 4), bmiOff: u32(at + 12), bmiSize: u32(at + 16), bitsOff: u32(at + 20), bitsSize: u32(at + 24) });
+  /** The mask of a MaskBlt or PlgBlt record, whose fields start at `at`; none when it has no bitmap. */
+  const maskAt = (at: number, back = 0xaa): BlitMask | undefined => (!u32(at + 16) ? undefined : { back, x: i32(at), y: i32(at + 4), bmiOff: u32(at + 12), bmiSize: u32(at + 16), bitsOff: u32(at + 20), bitsSize: u32(at + 24) });
 
   const regionRects = (o: number, len: number): string => {
     if (len < 32) return '';
@@ -1044,18 +1071,17 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
         bitmap(o, size, u32(o + 84), u32(o + 88), u32(o + 92), u32(o + 96), rop, dest, src, blend, true);
         break;
       }
-      case 78: { // MaskBlt ([MS-EMF] 2.3.1.3)
+      case 78: { // MaskBlt ([MS-EMF] EMR_MASKBLT)
         if (size < 128) break;
-        // (two operations, for where the mask is 1 and where it is 0. Windows' MAKEROP4 has the first at byte 42 and the second at 43, the
-        // record's description the other way about: the one that leaves what is there, 0xAA, is the second)
-        const one = bytes[o + 42] === 0xaa ? bytes[o + 43] : bytes[o + 42];
-        if (one === 0xaa) break;
+        // (two operations: the low three bytes where the mask is 1, the high one where it is 0, as Windows' own MAKEROP4 packs
+        // them, wingdi.h; without a mask the first is for all of it. The bitmap is taken at the destination's size)
+        const mask = maskAt(o + 100, bytes[o + 43]);
+        if (bytes[o + 42] === 0xaa && (!mask || mask.back === 0xaa)) break;
         const dest: [number, number, number, number] = [i32(o + 24), i32(o + 28), i32(o + 32), i32(o + 36)];
-        const rop = Object.values(ROP).find((r) => r >>> 16 === one) ?? ROP.SRCCOPY;
-        bitmap(o, size, u32(o + 84), u32(o + 88), u32(o + 92), u32(o + 96), rop, dest, [i32(o + 44), i32(o + 48), dest[2], dest[3]], undefined, true, { mask: maskAt(o + 100) });
+        bitmap(o, size, u32(o + 84), u32(o + 88), u32(o + 92), u32(o + 96), u32(o + 40) & 0xffffff, dest, [i32(o + 44), i32(o + 48), dest[2], dest[3]], undefined, true, { mask });
         break;
       }
-      case 79: { // PlgBlt: three corners of a parallelogram, the picture's upper left, upper right and lower left ([MS-EMF] 2.3.1.4)
+      case 79: { // PlgBlt: three corners of a parallelogram, the picture's upper left, upper right and lower left ([MS-EMF] EMR_PLGBLT)
         if (size < 140) break;
         const [ax, ay, bx, by, cx, cy] = [24, 28, 32, 36, 40, 44].map((at) => i32(o + at));
         const src: [number, number, number, number] = [i32(o + 48), i32(o + 52), i32(o + 56), i32(o + 60)];
@@ -1063,7 +1089,7 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
           { mask: maskAt(o + 112), to: [bx - ax, by - ay, cx - ax, cy - ay, ax, ay] });
         break;
       }
-      case 116: { // TransparentBlt: the pixels of one color left out ([MS-EMF] 2.3.1.8)
+      case 116: { // TransparentBlt: the pixels of one color left out ([MS-EMF] EMR_TRANSPARENTBLT)
         if (size < 108) break;
         bitmap(o, size, u32(o + 84), u32(o + 88), u32(o + 92), u32(o + 96), ROP.SRCCOPY, [i32(o + 24), i32(o + 28), i32(o + 32), i32(o + 36)],
           [i32(o + 44), i32(o + 48), i32(o + 100), i32(o + 104)], undefined, true, { clear: u32(o + 40) & 0xffffff });

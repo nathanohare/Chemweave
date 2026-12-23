@@ -4,13 +4,13 @@
 
 import { unzlibSync } from 'fflate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { copyDrawing } from '../src/io/clipboard';
+import { copyDrawing, copyPictureItems } from '../src/io/clipboard';
 import { Doc, type Shape } from '../src/model';
 import { paintedBox, shapeBox } from '../src/objects';
 import { emfToSvg } from '../src/render/emf-read';
 import { ownPixels, type EmfPixels } from '../src/render/emf';
 import { rasterSize } from '../src/render/image-header';
-import { mitersInside, type Item } from '../src/render/vector';
+import { pictureDataUrl } from '../src/render/images';
 
 /** An EMF of one record, on a picture 1000 by 500 pixels (as tests/emf-read.test.ts builds one). */
 function emf(type: number, body: Uint8Array): Uint8Array {
@@ -48,18 +48,31 @@ describe('bitmap records of a metafile ([MS-EMF] 2.3.1)', () => {
       ...(mask ? [m, MASK.head.length, mb, MASK.bits.length] : [0, 0, 0, 0])), SOURCE.head, SOURCE.bits, ...(mask ? [MASK.head, MASK.bits] : [])));
   };
   it('MaskBlt draws where its mask is 1', () => {
-    // (MAKEROP4(SRCCOPY, 0x00AA0029), wingdi.h: copied where the mask is 1, left as it is where it is 0)
-    const got = emfToSvg(maskBlt(0xaacc0020 | 0))!;
-    expect(got.svg).toContain('matrix(2 0 0 2 10 20)');
-    expect(pixelsIn(got.svg)).toEqual([[...RED, 255], [...GREEN, 0], [...BLUE, 0], [...WHITE, 255]]);
-    // (the two operations the other way about, as the record is described)
-    expect(pixelsIn(emfToSvg(maskBlt(0xccaa0000 | 0))!.svg).map((p) => p[3])).toEqual([255, 0, 0, 255]);
+    // (MAKEROP4(what is done where the mask is 1, where it is 0), wingdi.h: ((0 << 8) & 0xff000000) | 1; 0x00AA0029 leaves what is there)
+    const CLEAR = [0, 0, 0, 0], shown = (rop: number, ...more: [boolean?, number[]?]) => pixelsIn(emfToSvg(maskBlt(rop | 0, ...more))!.svg).map((p) => (p[3] ? p.slice(0, 3) : CLEAR));
+    expect(emfToSvg(maskBlt(0xaacc0020 | 0))!.svg).toContain('matrix(2 0 0 2 10 20)');
+    expect(shown(0xaacc0020)).toEqual([RED, CLEAR, CLEAR, WHITE]);
+    expect(shown(0xccaa0029)).toEqual([CLEAR, GREEN, BLUE, CLEAR]);
+    expect(shown(0xcccc0020)).toEqual([RED, GREEN, BLUE, WHITE]);
+    // (black, and the bitmap inverted, where the mask is 0)
+    expect(shown(0x00cc0020)).toEqual([RED, [0, 0, 0], [0, 0, 0], WHITE]);
+    expect(shown(0x33cc0020)).toEqual([RED, [255, 0, 255], [255, 255, 0], WHITE]);
     // (a mask that starts one pixel on goes round)
-    expect(pixelsIn(emfToSvg(maskBlt(0xaacc0020 | 0, true, [1, 0]))!.svg).map((p) => p[3])).toEqual([0, 255, 255, 0]);
-    expect(pixelsIn(emfToSvg(maskBlt(0xaacc0020 | 0, true, [-1, -2]))!.svg).map((p) => p[3])).toEqual([0, 255, 255, 0]);
-    expect(pixelsIn(emfToSvg(maskBlt(0xaacc0020 | 0, false))!.svg).map((p) => p[3])).toEqual([255, 255, 255, 255]);
+    expect(shown(0xaacc0020, true, [1, 0])).toEqual([CLEAR, GREEN, BLUE, CLEAR]);
+    expect(shown(0xaacc0020, true, [-1, -2])).toEqual([CLEAR, GREEN, BLUE, CLEAR]);
+    expect(shown(0xaacc0020, false)).toEqual([RED, GREEN, BLUE, WHITE]);
     // (nothing drawn where both leave what is there)
     expect(emfToSvg(maskBlt(0xaaaa0029 | 0))).toBeNull();
+    expect(emfToSvg(maskBlt(0xaaaa0029 | 0, false))).toBeNull();
+  });
+  it('MaskBlt without a bitmap paints through its mask, and one whose mask is damaged paints nothing', () => {
+    // (PATCOPY, 0x00F00021, with the white brush a metafile starts with; BLACKNESS, 0x00000042)
+    const plain = (rop: number, maskSize = MASK.head.length) => emf(78, join(ints(0, 0, 1, 1, 10, 20, 2, 2, rop, 0, 0, ...XFORM, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      128, maskSize, 128 + MASK.head.length, MASK.bits.length), MASK.head, MASK.bits));
+    expect(pixelsIn(emfToSvg(plain(0xaaf00021 | 0))!.svg)).toEqual([[255, 255, 255, 255], [255, 255, 255, 0], [255, 255, 255, 0], [255, 255, 255, 255]].map((p) => (p[3] ? p : [0, 0, 0, 0])));
+    expect(pixelsIn(emfToSvg(plain(0xaa000042 | 0))!.svg).map((p) => p[3])).toEqual([255, 0, 0, 255]);
+    expect(emfToSvg(plain(0xaacc0020 | 0))).toBeNull();
+    expect(emfToSvg(plain(0xaaf00021 | 0, 5000))).toBeNull();
   });
   it('PlgBlt fills its parallelogram', () => {
     const src = 140, bits = src + SOURCE.head.length;
@@ -102,27 +115,15 @@ describe('what a turned picture with a shadow paints', () => {
   });
 });
 
-it('the corners of a slanted line with square ends are inside its exported picture', () => {
-  const d = Math.SQRT1_2, line = (cap: string) => [{ kind: 'path', segs: [{ k: 'M', x: 0, y: 0 }, { k: 'L', x: 30, y: 30 }], stroke: { color: '#000000', width: 10, cap, join: 'round' } }] as unknown as Item[];
-  const box = { x1: -5, y1: -5, x2: 35, y2: 35 };
-  const got = mitersInside(line('square'), box);
-  // (5 along and 5 to the side of 45 degrees: 10 sin 45 straight up, down or across)
-  expect(got.x1).toBeCloseTo(-10 * d, 6);
-  expect(got.y1).toBeCloseTo(-10 * d, 6);
-  expect(got.x2).toBeCloseTo(30 + 10 * d, 6);
-  expect(got.y2).toBeCloseTo(30 + 10 * d, 6);
-  expect(mitersInside(line('butt'), box)).toBe(box);
-  const closed = line('square');
-  (closed[0] as unknown as { segs: object[] }).segs.push({ k: 'L', x: 30, y: 0 }, { k: 'Z' });
-  expect(mitersInside(closed, box)).toBe(box);
-});
-
-it('a bitmap array file has the size of its first picture', () => {
-  // (OS/2's BITMAPARRAYFILEHEADER: "BA", its size, the next one's place, the screen's size; 14 bytes, then a BMP file)
-  const bmp = new Uint8Array(54), dv = new DataView(bmp.buffer);
-  bmp.set([0x42, 0x4d]); dv.setUint32(14, 40, true); dv.setInt32(18, 32, true); dv.setInt32(22, 16, true);
+it('a bitmap array file shows its first picture', () => {
+  // (OS/2's BITMAPARRAYFILEHEADER: "BA", its size, the next one's place, the screen's size; 14 bytes, then a BMP file whose pixels' place counts from the array's start)
+  const bmp = new Uint8Array(54 + 4), dv = new DataView(bmp.buffer);
+  bmp.set([0x42, 0x4d]); dv.setUint32(10, 14 + 54, true); dv.setUint32(14, 40, true); dv.setInt32(18, 1, true); dv.setInt32(22, 1, true); dv.setUint16(28, 24, true);
   const array = join(new Uint8Array([0x42, 0x41, 14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), bmp);
-  expect(rasterSize(array, 'image/bmp')).toEqual({ w: 32, h: 16 });
+  expect(rasterSize(array, 'image/bmp')).toEqual({ w: 1, h: 1 });
+  const shown = Uint8Array.from(atob(pictureDataUrl(array, 'image/bmp', undefined).split(',')[1]), (c) => c.charCodeAt(0));
+  expect(String.fromCharCode(shown[0], shown[1])).toBe('BM');
+  expect(new DataView(shown.buffer).getUint32(10, true)).toBe(54);
   expect(rasterSize(array.subarray(0, 14), 'image/bmp')).toBeNull();
 });
 
@@ -168,17 +169,28 @@ describe('a drawing copied in a browser, and something else right after', () => 
     expect(await finish(copy)).toMatch(/something else was copied/);
     expect(held).toBe('');
   });
+  it('a chart or 3-D view being made as a picture gives way to it too', async () => {
+    const chart = () => copyPictureItems([], { x1: 0, y1: 0, x2: 10, y2: 10 }, document.createElement('canvas'), 96, null);
+    expect(await finish(chart())).toBe('Copied as a picture.');
+    done = [];
+    const copy = chart();
+    await navigator.clipboard.writeText('CCO');
+    expect(await finish(copy)).toMatch(/something else was copied/);
+    expect(held).toBe('CCO');
+  });
   it('so does text the app itself puts there, but a copy of nothing changes nothing', async () => {
     const box = document.body.appendChild(document.createElement('textarea'));
+    // (as a document's own copy: always taken over, and with nothing selected nothing is put there)
+    let text = '';
+    box.addEventListener('copy', (e) => { e.preventDefault(); if (text) (e as unknown as { clipboardData: { types: string[] } }).clipboardData.types.push('text/plain'); });
+    const press = () => box.dispatchEvent(Object.assign(new Event('copy', { bubbles: true, cancelable: true }), { clipboardData: { types: [] } }));
     const none = start();
-    box.dispatchEvent(new Event('copy', { bubbles: true, cancelable: true }));
-    await new Promise((r) => setTimeout(r, 5));
+    press();
     expect(await finish(none)).toMatch(/^Copied/);
     done = [];
     const copy = start();
-    box.addEventListener('copy', (e) => e.preventDefault());
-    box.dispatchEvent(new Event('copy', { bubbles: true, cancelable: true }));
-    await new Promise((r) => setTimeout(r, 5));
+    text = 'ethanol';
+    press();
     expect(await finish(copy)).toMatch(/something else was copied/);
   });
 });
