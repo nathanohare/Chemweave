@@ -17,26 +17,34 @@ export type ChunkText = Pick<DocText, 'runs' | 'paras' | 'objects'> & Partial<Do
 
 const ELEMENTS = new Set('html head body title meta style p div span br hr h1 h2 h3 h4 h5 h6 a b i u s em strong strike big tt del ins mark sub sup small font center abbr cite q kbd samp var code pre label ul ol li dl dt dd table caption colgroup col thead tbody tfoot tr td th img svg picture figure figcaption blockquote address section article aside main nav header footer details summary form'.split(' '));
 /** The elements whose start tag alone, with nothing in it, says a web page. */
-const BARE = new Set('html body p div br hr li td tr'.split(' '));
+const BARE = new Set('html body div br hr li td tr'.split(' '));
+/** A paragraph's start tag needs no end tag, but <P> can be a value or a placeholder in plain text (<P> = 0.03): in a part that doesn't say what it is, it says a web page where it begins a line and no comparison follows. */
+const PARA = /^[ \t]{0,99}<p\s{0,9}\/?>(?!\s{0,9}[=<>\u2264\u2265\u2248:])/im;
+/** Any tag of a web page. */
+const TAG = /<(?:!doctype|\/?[a-z][a-z0-9]{0,11})(?=[\s/>])/i;
+/** What an embedded part's file says it is: a web page, plain text, or neither (its name and type can be wrong, so what only a web page has counts first). */
+export type ChunkSays = 'web' | 'text' | undefined;
+export const chunkSays = (path: string, type: string | undefined): ChunkSays => (/^(?:text\/html|application\/xhtml\+xml)\b/i.test(type ?? '') || /\.x?html?$/i.test(path) ? 'web' : /^text\/plain\b/i.test(type ?? '') || /\.txt$/i.test(path) ? 'text' : undefined);
 /**
  * What only a web page has: a DOCTYPE or a comment, an end tag, a tag that needs none, or a tag with an attribute given
  * a value. Plain text can have other things in angle brackets (a placeholder such as <name>, an address, a comparison,
  * "press <b> for bold"), which are its text.
  */
-function hasHtml(text: string): boolean {
+function hasHtml(text: string, says?: ChunkSays): boolean {
+  if (says === 'web' && TAG.test(text)) return true;
   if (/<!doctype\s+html|<!--/i.test(text)) return true;
   for (const m of text.matchAll(/<(\/?)([a-z][a-z0-9]{0,11})(?:\s{0,9}\/?>|(\s{1,9}[\w:-]{1,60}\s{0,9}=)[^<>]{0,2000}>)/gi)) {
     const name = m[2].toLowerCase();
     if (m[1] ? ELEMENTS.has(name) && !m[3] : (m[3] ? ELEMENTS : BARE).has(name)) return true;
   }
-  return false;
+  return says !== 'text' && PARA.test(text);
 }
 
 /** The most tags an embedded web page is read with (some 5 MB of markup). */
 const MAX_TAGS = 500_000;
 
 /** An embedded part's text by what it holds (its name and stated type are often wrong), or null for a format not read here. */
-export function chunkText(bytes: Uint8Array, docx: (b: Uint8Array) => DocText, warn: (w: string) => void, partial?: (what: 'pictures' | 'tables') => void): ChunkText | null {
+export function chunkText(bytes: Uint8Array, docx: (b: Uint8Array) => DocText, warn: (w: string) => void, partial?: (what: 'pictures' | 'tables') => void, says?: ChunkSays): ChunkText | null {
   if (bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 3 && bytes[3] === 4) return docx(bytes);
   const head = byteText(bytes.subarray(0, 2048)).replace(/^\u00ef\u00bb\u00bf/, '').trimStart();
   if (head.startsWith('{\\rtf')) {
@@ -51,7 +59,7 @@ export function chunkText(bytes: Uint8Array, docx: (b: Uint8Array) => DocText, w
     web = true;
   } else text = decoded(bytes);
   if (text.includes('\u0000')) return null;
-  if (!web && !hasHtml(text)) {
+  if (!web && !hasHtml(text, says)) {
     const runs = [{ text: text.replace(/\r\n?/g, '\n') }];
     return { runs, paras: fitParas(undefined, paraCount(runs[0].text)), objects: {} };
   }

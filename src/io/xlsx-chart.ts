@@ -629,7 +629,7 @@ const MARKER_FROM: Record<string, MarkerShape> = { circle: 'circle', square: 'sq
  * One series of a chart. `lost` gathers what of it can't be shown here (standard error bars);
  * `scatterStyle` is its scatter chart's (c:scatterStyle).
  */
-function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, scatterStyle?: string | null): Series {
+function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its chart group's own labels, for a series with none. */ labels: Element | null, scatterStyle?: string | null): Series {
   const s: Series = { y: '' };
   const tx = kid(ser, 'tx');
   const nameRef = kid(tx, 'strRef', 'f')?.textContent;
@@ -686,7 +686,7 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, scatterSty
   } else if (fillColour && kind !== 'pie') s.color = fillColour;
   else if (kind !== 'pie') s.scheme = schemeIn(sp);
   // (labels set for the whole chart group hold for a series with none of its own, 21.2.2.49)
-  const dl = kid(ser, 'dLbls') ?? kid(ser.parentElement, 'dLbls');
+  const dl = kid(ser, 'dLbls') ?? labels;
   if (dl && (bool(dl, 'showVal') || bool(dl, 'showPercent'))) s.labels = true;
   else if (dl && kind === 'scatter' && bool(dl, 'showCatName')) { s.labels = true; s.labelX = true; }
   const lf = kid(dl, 'numFmt');
@@ -822,17 +822,17 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   // (a category axis set to show its labels in one level only: no outer levels, c:noMultiLvlLbl)
   const noLevels = catAxes.some((a) => bool(a, 'noMultiLvlLbl'));
   const series = kind === 'combo'
-    ? found.flatMap((g) => kids(g, 'ser').map((e) => {
+    ? found.flatMap((g) => { const labels = kid(g, 'dLbls'), right = isRight(g); return kids(g, 'ser').map((e) => {
       const as = g.localName === 'barChart' ? 'column' : 'line';
-      const s = readSeries(e, as === 'column' ? 'column' : 'line', lost, undefined);
-      return { s, order: numVal(e, 'order') ?? 0, as, right: isRight(g) } as const;
-    })).sort((a, b) => a.order - b.order).map(({ s, as, right }, i): Series => {
+      const s = readSeries(e, as === 'column' ? 'column' : 'line', lost, labels);
+      return { s, order: numVal(e, 'order') ?? 0, as, right } as const;
+    }); }).sort((a, b) => a.order - b.order).map(({ s, as, right }, i): Series => {
       const out: Series = { ...s };
       if (as !== (i === 0 ? 'column' : 'line')) out.as = as;
       if (right !== i > 0) out.secondary = right;
       return out;
     }).filter((s) => s.y)
-    : found.flatMap((g) => kids(g, 'ser').map((s) => readSeries(s, kind, lost, val(g, 'scatterStyle')))).filter((s) => s.y);
+    : found.flatMap((g) => { const style = val(g, 'scatterStyle'), labels = kid(g, 'dLbls'); return kids(g, 'ser').map((s) => readSeries(s, kind, lost, labels, style)); }).filter((s) => s.y);
   if (!series.length) return null;
   const grouping = val(main, 'grouping');
   let xAx: Element | null, yAx: Element | null, y2Ax: Element | null = null;

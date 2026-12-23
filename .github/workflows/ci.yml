@@ -1,6 +1,7 @@
 name: Checks
 
-# Runs on every pull request. Not on pushes to main: everything reaches main through a pull
+# Runs on every pull request (the speed and browser checks on the one into main, and on one
+# that changes them: see slow-checks and build below). Not on pushes to main: everything reaches main through a pull
 # request (feature -> staging -> main), and that pull request's checks already ran on the merged
 # code. The Desktop app and Web version workflows still build each merge into main.
 # A draft pull request runs none of this: its jobs are skipped (no machine is taken) until it is
@@ -200,142 +201,130 @@ jobs:
           fetch-depth: 0
       - run: node scripts/commit-identity-check.mjs HEAD^1 HEAD^2
 
-  # the essentials sweep of the smoke test (scripts/smoke-essentials.mjs: the controls nobody can do
-  # without, at every window size, with Touch Mode, and on a screen at 250%), on pull requests into
-  # staging that change a style sheet, index.html, src/ui/, src/main.ts (where the toolboxes are laid
-  # out), src/settings.ts or a layout file. The whole smoke test runs only on the
-  # pull request into main, so #1091's Touch Mode break showed 88 pull requests later. About 10 min (a tab of each kind at every size).
-  essentials:
-    if: github.event_name == 'pull_request' && !github.event.pull_request.draft && github.base_ref != 'main'
+  # Which of the slow, rarely failing checks below this pull request needs. In the 30 days to
+  # 2026-12-23 the speed checks stopped about five real slowdowns in some 1,900 runs (one since their
+  # budgets follow the machine's speed), and the essentials sweep no new break in some 500, for a
+  # third of the Checks' machine time. So they run on the pull request from staging into main, and on
+  # one into staging only when it changes the check itself, to try the change before the merge
+  # (maintainer, 2026-12-23).
+  slow-checks:
+    name: which slow checks run
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 5
+    outputs:
+      speed: ${{ steps.changed.outputs.speed }}
+      essentials: ${{ steps.changed.outputs.essentials }}
     steps:
-      - name: See whether the pull request changes the layout
+      - name: See what the pull request changes
         id: changed
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          BASE: ${{ github.base_ref }}
         run: |
-          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename' > files.txt
-          if grep -qE '(\.css$|^index\.html$|^src/ui/|^src/main\.ts$|^src/settings\.ts$|layout[A-Za-z0-9_-]*\.ts$|^scripts/(essentials-check|smoke-essentials)\.mjs$)' files.txt; then
-            echo "layout=true" >> "$GITHUB_OUTPUT"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)' > files.txt
+          speed=false
+          essentials=false
+          if [ "$BASE" = main ]; then
+            # everything but the guide, tests and other text, which can't change the timings or the layout
+            if grep -qvE '^(docs/|tests/|[^/]+\.md$|\.github/ISSUE_TEMPLATE/|\.github/pull_request_template\.md$)' files.txt; then speed=true; essentials=true; fi
           else
-            echo "No style sheet, index.html, src/ui/, src/main.ts, src/settings.ts or layout file changed: nothing to sweep."
+            if grep -qE '^(bench/(core\.bench\.ts|startup\.mjs|redraw\.mjs|browser\.mjs)|scripts/((bench|startup|redraw)-gate|is-main)\.mjs|\.github/workflows/ci\.yml)$' files.txt; then speed=true; fi
+            if grep -qE '^(scripts/(essentials-check|smoke-essentials)\.mjs|bench/browser\.mjs|\.github/workflows/ci\.yml)$' files.txt; then essentials=true; fi
           fi
-      - if: steps.changed.outputs.layout == 'true'
-        uses: actions/checkout@v7
-      - if: steps.changed.outputs.layout == 'true'
-        uses: actions/setup-node@v7
+          echo "speed=$speed" >> "$GITHUB_OUTPUT"
+          echo "essentials=$essentials" >> "$GITHUB_OUTPUT"
+          echo "Speed checks: $speed. Essentials sweep: $essentials."
+
+  # the essentials sweep (scripts/smoke-essentials.mjs: the controls nobody can do without, at every
+  # window size, with Touch Mode, and on a screen at 250%, which the smoke test in the build job
+  # doesn't sweep). A break found on the pull request into main came with one of the merges since the
+  # last release: `npm run smoke:essentials` finds which (#1091's was found so, among 88). To check a
+  # change to the layout before that, run it on the branch. About 7 min (a tab of each kind at every size).
+  essentials:
+    name: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft) && 'essentials (runs on a ready pull request)' || 'essentials' }}
+    needs: slow-checks
+    # (not "== 'true'": if the job above fails, this runs rather than being skipped, which counts as passed)
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft && !cancelled() && needs.slow-checks.outputs.essentials != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
-      - if: steps.changed.outputs.layout == 'true'
-        run: npm ci
-      - if: steps.changed.outputs.layout == 'true'
-        run: npm run build:web
-      - if: steps.changed.outputs.layout == 'true'
-        run: npx playwright install --with-deps --only-shell chromium
-      - if: steps.changed.outputs.layout == 'true'
-        run: npm run smoke:essentials
+      - run: npm ci
+      - run: npm run build:web
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: npm run smoke:essentials
 
   # the work behind each mode (bench/core.bench.ts), timed for this pull request and for the branch
   # it merges into on the same machine: fails when a measure gets more than 40% slower, or more than
-  # 40% over its typical time scaled to the machine (scripts/bench-gate.mjs TYPICAL_MS). Skipped
-  # when the pull request changes only the guide, tests or other text that can't change the timings.
+  # 40% over its typical time scaled to the machine (scripts/bench-gate.mjs TYPICAL_MS). When it
+  # runs: slow-checks above.
   # Start-up and redraw are timed by the speed-startup job below, on a machine of its own, side by
   # side with this one; each compares both versions on its own machine.
   speed:
-    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    name: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft) && 'speed (runs on a ready pull request)' || 'speed' }}
+    needs: slow-checks
+    # (not "== 'true'": if the job above fails, this runs rather than being skipped, which counts as passed)
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft && !cancelled() && needs.slow-checks.outputs.speed != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: See whether the pull request changes code
-        id: changed
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename' > files.txt
-          if grep -qvE '^(docs/|tests/|[^/]+\.md$|\.github/ISSUE_TEMPLATE/|\.github/pull_request_template\.md$)' files.txt; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "Only the guide, tests or text changed: nothing to time."
-          fi
-      - if: steps.changed.outputs.code == 'true'
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           path: head
-      - if: steps.changed.outputs.code == 'true'
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           path: base
           ref: ${{ github.event.pull_request.base.ref }}
-      - if: steps.changed.outputs.code == 'true'
-        uses: actions/setup-node@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: head/package-lock.json
-      - if: steps.changed.outputs.code == 'true'
-        run: (cd head && npm ci) && (cd base && npm ci)
+      - run: (cd head && npm ci) && (cd base && npm ci)
       # both are timed with this pull request's benchmarks
-      - if: steps.changed.outputs.code == 'true'
-        run: cp head/bench/core.bench.ts base/bench/core.bench.ts
+      - run: cp head/bench/core.bench.ts base/bench/core.bench.ts
       # twice each, taking turns, so a slow moment on the machine doesn't count against one side
-      - if: steps.changed.outputs.code == 'true'
-        run: |
+      - run: |
           for n in 1 2; do
             (cd base && npx vitest bench --run bench/core.bench.ts --outputJson ../base$n.json > /dev/null)
             (cd head && npx vitest bench --run bench/core.bench.ts --outputJson ../head$n.json > /dev/null)
           done
-      - if: steps.changed.outputs.code == 'true'
-        run: node head/scripts/bench-gate.mjs base1.json,base2.json head1.json,head2.json
+      - run: node head/scripts/bench-gate.mjs base1.json,base2.json head1.json,head2.json
 
   # start-up and redraw, for this pull request and the branch it merges into, on the same machine
   # (the speed job above times bench/core.bench.ts); skipped as that one is
   speed-startup:
-    name: 'speed: start-up and redraw'
-    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    name: "${{ (github.event_name != 'pull_request' || github.event.pull_request.draft) && 'speed: start-up and redraw (runs on a ready pull request)' || 'speed: start-up and redraw' }}"
+    needs: slow-checks
+    # (not "== 'true'": if the job above fails, this runs rather than being skipped, which counts as passed)
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft && !cancelled() && needs.slow-checks.outputs.speed != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: See whether the pull request changes code
-        id: changed
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename' > files.txt
-          if grep -qvE '^(docs/|tests/|[^/]+\.md$|\.github/ISSUE_TEMPLATE/|\.github/pull_request_template\.md$)' files.txt; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "Only the guide, tests or text changed: nothing to time."
-          fi
-      - if: steps.changed.outputs.code == 'true'
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           path: head
-      - if: steps.changed.outputs.code == 'true'
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           path: base
           ref: ${{ github.event.pull_request.base.ref }}
-      - if: steps.changed.outputs.code == 'true'
-        uses: actions/setup-node@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: head/package-lock.json
-      - if: steps.changed.outputs.code == 'true'
-        run: (cd head && npm ci) && (cd base && npm ci)
+      - run: (cd head && npm ci) && (cd base && npm ci)
       # start-up: both versions built and served, then started in turns in a real browser
       # (scripts/startup-gate.mjs fails when this pull request's app takes 25% and 100 ms longer to be up)
-      - if: steps.changed.outputs.code == 'true'
-        run: (cd head && npm run build:web > /dev/null) && (cd base && npx vite build > /dev/null)
-      - if: steps.changed.outputs.code == 'true'
-        run: cd head && npx playwright install --with-deps --only-shell chromium
-      - if: steps.changed.outputs.code == 'true'
-        env:
+      - run: (cd head && npm run build:web > /dev/null) && (cd base && npx vite build > /dev/null)
+      - run: cd head && npx playwright install --with-deps --only-shell chromium
+      - env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
         run: |
@@ -347,5 +336,4 @@ jobs:
           cd head && node scripts/startup-gate.mjs http://localhost:4174/ http://localhost:4173/
       # redraw: dragging in a big drawing, both versions in turns (scripts/redraw-gate.mjs fails a
       # redraw over its budget in bench/redraw.mjs, or 40% slower than the base branch)
-      - if: steps.changed.outputs.code == 'true'
-        run: cd head && node scripts/redraw-gate.mjs http://localhost:4174/ http://localhost:4173/
+      - run: cd head && node scripts/redraw-gate.mjs http://localhost:4174/ http://localhost:4173/
