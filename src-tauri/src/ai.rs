@@ -50,6 +50,10 @@ pub fn guard_key_file(app: &tauri::AppHandle, path: &str) -> Result<(), String> 
             return refuse();
         }
     }
+    // (a link to a damaged keys file moved aside, or to one being written)
+    if std::fs::canonicalize(path).is_ok_and(|p| is_key_file_name(&p.to_string_lossy())) {
+        return refuse();
+    }
     Ok(())
 }
 

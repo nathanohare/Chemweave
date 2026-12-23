@@ -6813,6 +6813,16 @@ const ws: Workspace = new Workspace(doc, {
       const file = t.si ? siFileStates.get(t.si) : undefined;
       if (file) stopSiAutoSave(file);
     },
+    savesDone: async (t) => { const st = t.si ? siWebStates.get(t.si) : undefined; if (st) await siSavesDone(st); },
+    released: (t) => {
+      const st = t.si ? siWebStates.get(t.si) : undefined;
+      if (!st) return;
+      st.ref = { kind: 'none' };
+      st.stamp = null;
+      st.counter.saved = st.counter.changes - 1;
+      // (one open read-only has something to save now: what it holds is in no file)
+      if (t.si!.readOnly) t.si!.stoppedSaving = true;
+    },
     stopAutoSave: (t) => { const st = t.si ? siFileStates.get(t.si) : undefined; if (st) stopSiAutoSave(st); },
     flush: async (t) => { if (t.si && siMode) await siMode.saved(t.si).catch(() => {}); },
   },
@@ -13505,35 +13515,6 @@ async function siWebTabOf(handle: FileHandle, but?: Tab): Promise<Tab | undefine
   }
   return undefined;
 }
-/**
- * Put a web SI project back in its file, which the browser's Save window has just emptied: choosing a file
- * there clears it at once (File System Access, showSaveFilePicker), before the app can refuse it. When that
- * fails the project counts as unsaved, so that closing it asks.
- */
-async function refillSiWeb(tab: Tab, ref: FileRef): Promise<boolean> {
-  const st = siWebStates.get(tab.si!)!;
-  while (st.saving) await st.saving.catch(() => false);
-  const changes = st.counter.changes;
-  const write = async (): Promise<boolean> => {
-    try {
-      await writeFile(ref, st.name, await packWeb(st), CHEMSI);
-      st.stamp = await stampOf(ref);
-      st.counter.saved = changes;
-      return true;
-    } catch {
-      if (!st.counter.dirty) st.counter.saved = st.counter.changes - 1;
-      return false;
-    }
-  };
-  const run = write();
-  st.saving = run;
-  let ok: boolean;
-  try { ok = await run; } finally { if (st.saving === run) st.saving = null; }
-  ws.noteChange(tab);
-  renderTabs();
-  updateTitle();
-  return ok;
-}
 const SI_WEB_NO_SNAPSHOT = 'Snapshots are saved beside the project file, which the web version can’t do: File ▸ Save As saves a copy, and Compile to Document makes the Word file.';
 
 /** Whether the browser lets this page write to the file (asked for when `ask`: only straight after a click or key). */
@@ -13653,17 +13634,13 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
   let ref = st.ref;
   let name = siWebSaveName(tab, st);
   let asked = false;
+  let said: string[] = [];
   // (in Chrome and Edge, a file that came without a handle, dropped on the window say, is saved where the person picks, and then back to it)
   if (as || (ref.kind === 'none' && canSaveBack())) {
     const target = await saveFileDialog(name.replace(/\.[^.]*$/, '') + '.' + CHEMSI.extension, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
     if (!target) return false;
-    // (a read-only project's copy can't go over its own file either: that is the file it was opened from)
-    const holder = target.ref.kind === 'handle' ? await siWebTabOf(target.ref.handle, p.readOnly ? undefined : tab) : undefined;
-    if (holder) {
-      const kept = await refillSiWeb(holder, target.ref);
-      await showError(`${target.name} is open in a tab: close it first, or choose another name.${kept ? '' : ` The browser emptied ${target.name} when it was chosen, and it could not be written again: save its project from its own tab before closing that.`}`);
-      return false;
-    }
+    // (a file open in another tab: that one keeps its contents, unsaved. A read-only project's copy over its own file too: the tab isn't the copy's)
+    if (target.ref.kind === 'handle') said = await ws.releaseHandle(target.ref.handle, target.name, p.readOnly ? undefined : tab);
     asked = true;
     ref = target.ref;
     name = /\.chemsi$/i.test(target.name) ? target.name : `${target.name}.${CHEMSI.extension}`;
@@ -13715,7 +13692,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
     } catch (e) {
       const msg = `${name} could not be saved: ${e instanceof Error ? e.message : String(e)}`;
       if (how === 'autosaved') { if (!st.autoPaused) flash(`${msg}. AutoSave stopped for it; your changes are kept, and Save (Ctrl+S) tries again.`, 10000); st.autoPaused = true; }
-      else await showError(`${msg}. Your changes are kept: try again, or File ▸ Save As to save them elsewhere.`);
+      else await showError([`${msg}. Your changes are kept: try again, or File ▸ Save As to save them elsewhere.`, ...said].join(' '));
       return false;
     }
     st.autoPaused = st.untilSaved = false;
@@ -13727,7 +13704,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
       ws.noteChange(tab);
       renderTabs();
       updateTitle();
-      flash(`Saved a copy as ${name}. Open it to edit it (this tab stays read-only).`, 8000);
+      flash([`Saved a copy as ${name}. Open it to edit it (this tab stays read-only).`, ...said].join(' '), 8000);
       return true;
     }
     st.counter.saved = changes;
@@ -13748,7 +13725,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
     ws.noteChange(tab);
     renderTabs();
     updateTitle();
-    if (how === 'saved') flash(ref.kind === 'none' ? `Downloaded ${name}: the browser put it in its downloads folder. Each Save downloads it again.` : `Saved ${name}`, ref.kind === 'none' ? 8000 : 3500);
+    if (how === 'saved') flash(ref.kind === 'none' ? `Downloaded ${name}: the browser put it in its downloads folder. Each Save downloads it again.` : [said.length ? `Saved ${name}.` : `Saved ${name}`, ...said].join(' '), ref.kind === 'none' || said.length ? 8000 : 3500);
     return true;
   })();
   const plain = run.then((r) => r === true);
@@ -14234,7 +14211,8 @@ async function closeSiProject(si: SiProjectT): Promise<void> {
 
 /** An SI project closed with changes that never reached its file (Don't Save, Reload Project): the documents linked to it follow the file again, not what was thrown away. */
 function siClosed(si: SiProjectT, st: { discarded: boolean; counter: { dirty: boolean } } | undefined): void {
-  if (st && (st.discarded || st.counter.dirty)) siChanged(si.key);
+  // (one that stopped saving may have been saved as a copy: its changes aren't in its own file either)
+  if (st && (st.discarded || st.counter.dirty || si.stoppedSaving)) siChanged(si.key);
 }
 
 /** Every open SI project's changes are in its folder (what is being typed in the one showing too). */

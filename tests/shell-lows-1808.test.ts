@@ -162,6 +162,9 @@ describe('the library’s file', () => {
     expect(after(there([{ ...broken, name: 'Renamed' }]))).toEqual([{ ...broken, name: 'Renamed' }]);
     // deleted
     expect(after(there([], { 'c-2': 99 }))).toEqual([]);
+    // (one that can be read, but is older than what can't be: both stay)
+    const newer = { ...broken, modified: 200 };
+    expect((JSON.parse(libraryText(mergeLibraries(there([newer]), there([{ ...whole, id: 'c-2' }])))) as { compounds: unknown[] }).compounds).toEqual([expect.objectContaining({ smiles: 'CCO' }), newer]);
     // (untouched there: it stays)
     expect(after(there([broken]))).toEqual([broken]);
   });
@@ -390,51 +393,72 @@ describe('two workspaces opened at once', () => {
 });
 
 describe('Save As in a browser onto a file open in another tab', () => {
-  // (the browser's Save window empties the file chosen: https://wicg.github.io/file-system-access/#api-showsavefilepicker, step 8)
-  const setUp = async () => {
+  // (the browser's Save window empties the file chosen, so it can't be refused: https://wicg.github.io/file-system-access/#api-showsavefilepicker, step 8)
+  const handle = () => ({ name: 'a.cdxml', of: 'a', isSameEntry: async (o: { of?: string }) => o.of === 'a' });
+  const setUp = async (first: (ws: Workspace) => Promise<unknown> = (ws) => ws.openBytes(sys.disk.get('/w/a.cdxml')!, 'a.cdxml', { kind: 'handle', handle: handle() } as never)) => {
     sys.disk.clear();
     for (const n of ['a.cdxml', 'b.cdxml']) drawing(n);
-    const { ws } = workspace();
-    const handle = () => ({ name: 'a.cdxml', of: 'a', isSameEntry: async (o: { of?: string }) => o.of === 'a' });
-    await ws.openBytes(sys.disk.get('/w/a.cdxml')!, 'a.cdxml', { kind: 'handle', handle: handle() } as never);
-    await open(ws, 'b.cdxml');
+    const made = workspace();
+    await first(made.ws);
+    const a = made.ws.active;
+    await open(made.ws, 'b.cdxml');
     sys.errors = []; sys.wrote = [];
     sys.picked = handle();
-    return { ws, a: ws.tabs.find((t) => t.name === 'a.cdxml')! };
+    return { ...made, a };
   };
   afterEach(() => { sys.picked = null; sys.fail = ''; });
-  it('is refused, and the file gets its own contents back', async () => {
-    const { ws, a } = await setUp();
-    expect(await ws.saveAs(ws.active)).toBe(false);
+  it('saves it, and the other tab is kept as an unsaved file, saying so', async () => {
+    const { ws, a, flashes } = await setUp();
+    expect(await ws.saveAs(ws.active)).toBe(true);
     expect(sys.wrote).toEqual(['a.cdxml']);
-    expect(sys.errors).toEqual(['a.cdxml is open in another tab: close it first, or choose another name.']);
-    expect(a.dirty).toBe(false);
-    expect(ws.active.name).toBe('b.cdxml');
+    expect(ws.active.dirty).toBe(false);
+    expect(ws.tabs).toContain(a);
+    expect(a.ref).toEqual({ kind: 'none' });
+    ws.noteChange(a);
+    expect(a.dirty).toBe(true);
+    expect(flashes.join()).toMatch(/Another tab had a\.cdxml open and is unsaved now/);
+    // (and AutoSave has nowhere to write it)
+    expect(ws.canAutoSave(a)).toBe(false);
   });
-  it('when it can’t be written again, its tab counts as unsaved, and the message says so', async () => {
-    const { ws, a } = await setUp();
+  it('keeps a document unsaved too, however often its changes are counted, and when the save fails', async () => {
+    const { ws, a } = await setUp((w) => w.openBytes(enc('PK\u0003\u0004'), 'a.docx', { kind: 'handle', handle: handle() } as never));
+    expect(a.mode).toBe('document');
+    expect(a.dirty).toBe(false);
     sys.fail = 'no room';
     expect(await ws.saveAs(ws.active)).toBe(false);
+    ws.noteChange(a);
     expect(a.dirty).toBe(true);
-    expect(sys.errors.at(-1)).toMatch(/The browser emptied a\.cdxml/);
+    expect(a.ref).toEqual({ kind: 'none' });
   });
-  it('and so for an SI project', async () => {
-    const other = { si: {} };
-    const st = { name: 'Other.chemsi', saving: null, stamp: null as unknown, counter: { saved: 2, changes: 2, get dirty() { return this.saved !== this.changes; } } };
-    const wrote: unknown[] = [];
-    let fail = false;
-    const refill = run<(tab: unknown, ref: unknown) => Promise<boolean>>(body('async function refillSiWeb('), {
-      siWebStates: new Map([[other.si, st]]), packWeb: async () => 'packed', writeFile: async (...a: unknown[]) => { if (fail) throw new Error('no'); wrote.push(a.slice(0, 3)); }, CHEMSI: {},
-      stampOf: async () => 'now', ws: { noteChange: () => {} }, renderTabs: () => {}, updateTitle: () => {},
+  it('leaves alone a tab whose own Save As moves it to another file first', async () => {
+    const { ws, a } = await setUp();
+    const moving = Promise.resolve().then(() => { a.ref = { kind: 'path', path: '/w/moved.cdxml' }; });
+    (ws as unknown as { writing: Map<unknown, Promise<unknown>> }).writing.set(a, moving);
+    void moving.then(() => (ws as unknown as { writing: Map<unknown, unknown> }).writing.delete(a));
+    expect(await ws.saveAs(ws.active)).toBe(true);
+    expect(a.ref).toEqual({ kind: 'path', path: '/w/moved.cdxml' });
+    expect(a.dirty).toBe(false);
+  });
+  it('and so for an SI project, saved over another tab’s file or having its own replaced', async () => {
+    const p = { readOnly: false }, tab = { si: p, name: 'Example.chemsi' };
+    const st = { ref: { kind: 'none' } as unknown, stamp: null as unknown, counter: { saved: 0, changes: 3, get dirty() { return this.saved !== this.changes; } }, folder: { files: new Map() }, saving: null, name: 'Example.chemsi', recoveryId: 'r' };
+    const said: string[] = [], released: unknown[] = [];
+    const save = run<(tab: unknown, how: string, as: boolean) => Promise<boolean>>(body('async function saveSiWeb('), {
+      siWebStates: new Map([[p, st]]), flash: (m: string) => said.push(m), siWebSaveName: () => st.name, canSaveBack: () => true, canKeepHandles: () => false, CHEMSI: { extension: 'chemsi' },
+      saveFileDialog: async () => ({ name: 'Other.chemsi', ref: { kind: 'handle', handle: 'h' } }), siMode: { saved: async () => {} }, packWeb: async () => new Uint8Array(1), writeFile: async () => {}, stampOf: async () => null,
+      ws: { noteChange: () => {}, releaseHandle: async (...a: unknown[]) => { released.push(a); return ['The other tab is unsaved now.']; } }, renderTabs: () => {}, updateTitle: () => {}, siWebKept: async () => ({ remove: async () => {} }),
     });
-    expect(await refill(other, 'the file')).toBe(true);
-    expect(wrote).toEqual([['the file', 'Other.chemsi', 'packed']]);
-    expect(st.stamp).toBe('now');
-    expect(st.counter.dirty).toBe(false);
-    fail = true;
-    expect(await refill(other, 'the file')).toBe(false);
+    expect(await save(tab, 'saved', true)).toBe(true);
+    // (whatever kind of tab has it, this one apart)
+    expect(released).toEqual([['h', 'Other.chemsi', tab]]);
+    expect(said).toEqual(['Saved Other.chemsi. The other tab is unsaved now.']);
+    // its own replaced: no file, and all of it unsaved, though it was open read-only
+    const from = main.indexOf('    released: (t) => {'), release = main.slice(from, main.indexOf('\n    },\n', from) + 6).replace('released: ', '');
+    p.readOnly = true;
+    run<(t: unknown) => void>(release, { siWebStates: new Map([[p, st]]) })(tab);
+    expect(st.ref).toEqual({ kind: 'none' });
     expect(st.counter.dirty).toBe(true);
-    expect(body('async function saveSiWeb(')).toMatch(/if \(holder\) \{\s*const kept = await refillSiWeb\(holder, target\.ref\);/);
+    expect(p).toMatchObject({ readOnly: true, stoppedSaving: true });
   });
 });
 

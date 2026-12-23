@@ -330,7 +330,7 @@ export function sortMentions(ms: FileMention[]): FileMention[] {
 /**
  * The unread items of two copies of the library together, each once. One with an id is as the first copy
  * has it (the file read from disk, where there is one: it may have been changed there since), and is
- * let go once an item with its id can be read (put right, by `read`) or was deleted.
+ * let go once an item with its id that is no older can be read (put right, by `read`) or it was deleted.
  */
 function mergeUnread(a: UnreadItems | undefined, b: UnreadItems | undefined, read: Pick<LibraryData, keyof UnreadItems>, deleted: Record<string, number>): UnreadItems | undefined {
   if (!a && !b) return undefined;
@@ -340,13 +340,13 @@ function mergeUnread(a: UnreadItems | undefined, b: UnreadItems | undefined, rea
       const o = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
       return { id: str(o.id), modified: typeof o.modified === 'number' ? o.modified : 0 };
     };
-    const good = new Set(read[k].map((x) => x.id));
+    const good = new Map(read[k].map((x) => [x.id, x.modified]));
     const first = a?.[k] ?? [];
     const ids = new Set(first.map((x) => stamped(x).id));
     const seen = new Set<string>();
     const all = [...first, ...(b?.[k] ?? []).filter((x) => { const { id } = stamped(x); return !id || !ids.has(id); })].filter((x) => {
       const { id, modified } = stamped(x), t = JSON.stringify(x);
-      if (seen.has(t) || (id && (good.has(id) || (Object.hasOwn(deleted, id) && deleted[id] >= modified)))) return false;
+      if (seen.has(t) || (id && ((good.get(id) ?? -Infinity) >= modified || (Object.hasOwn(deleted, id) && deleted[id] >= modified)))) return false;
       return !!seen.add(t);
     });
     if (all.length) out[k] = all;
