@@ -2188,7 +2188,7 @@ function centreFaces(doc: Doc, atoms: Set<number>): Map<string, Face> {
 }
 
 /**
- * Take a structure's depths away (`flat`), unless a ring would read as another configuration without them: a chair
+ * Take a structure's depths away (`flat`), unless a ring would read as another configuration, or none, without them: a chair
  * rotated by more than about a quarter turn looks as its mirror image does (coordinators #1815). False: it
  * keeps them. Call inside an edit.
  */
@@ -2196,7 +2196,7 @@ export function flatUnlessMirrored(doc: Doc, atoms: Iterable<number>, flat: () =
   const ids = new Set(atoms), was = centreFaces(doc, ids);
   const depths = [...ids].map((id) => { const a = doc.atoms.get(id); return { id, depth: a?.depth, xyz: a?.xyz }; });
   flat();
-  if (![...centreFaces(doc, ids)].some(([k, f]) => f * (was.get(k) ?? 0) < 0)) return true;
+  if (![...centreFaces(doc, ids)].some(([k, f]) => was.get(k) && f !== was.get(k))) return true;
   for (const { id, depth, xyz } of depths) if (doc.atoms.has(id)) doc.updateAtom(id, { depth, xyz });
   return false;
 }

@@ -526,7 +526,7 @@ export function flatten(doc: Doc, atomIds: Iterable<number>): number {
 
 /**
  * Flatten each structure that stays the same molecule without its depths (`flattened`, atoms). `kept`: the structures
- * left as they are, chairs that would turn into their mirror images. Call inside an edit.
+ * left as they are, chairs that would turn into their mirror images or lose a configuration. Call inside an edit.
  */
 export function flattenSafely(doc: Doc, structures: readonly number[][]): { flattened: number; kept: number } {
   let flattened = 0, kept = 0;

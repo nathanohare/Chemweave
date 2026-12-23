@@ -776,7 +776,7 @@ const KEY_2 = '2;';
  * way round each stereocenter is (on a Haworth ring, the side each group is on), and its numbered repeat groups, whose units the projection is worked out with (no
  * groups, no more key), not where they are drawn. `like`: a key to write it in the form of
  * (one saved by an earlier version has no radicals, stereocenters or repeat groups). `at`: its atoms as they
- * were before an edit.
+ * were before an edit. (A key saved before the sides of a Haworth ring's groups counted is compared without them.)
  */
 export function structureKey(doc: Doc, ids: Iterable<number>, like = KEY_2, at: AtomAt = (id) => doc.atoms.get(id)): string {
   const full = like.startsWith(KEY_2);
@@ -796,7 +796,7 @@ export function structureKey(doc: Doc, ids: Iterable<number>, like = KEY_2, at: 
   const groups = repeatGroups(doc).filter((g) => g.count !== null && g.count !== 1 && g.inner.some((id) => inSet.has(id)))
     .map((g) => `${g.count}*${[...g.inner].sort((p, q) => p - q).join('+')}`);
   // (a Haworth ring's groups are above or below it, with no wedge or depth: the side each stands on)
-  const sides = haworthFaces(doc, inSet).flatMap((h) => [...h.toward].map(([bond, side]) => `${bond}${side > 0 ? '^' : '_'}`)).sort();
+  const sides = like !== KEY_2 && !/\d[\^_](?:[,|]|$)/.test(like) ? [] : haworthFaces(doc, inSet).flatMap((h) => [...h.toward].map(([bond, side]) => `${bond}${side > 0 ? '^' : '_'}`)).sort();
   return `${KEY_2}${key}|${[...hands, ...sides].join(',')}${groups.length ? '|' + groups.sort().join(',') : ''}`;
 }
 
@@ -911,7 +911,7 @@ export function refitNewman(doc: Doc, before: ReadonlyMap<string, unknown>): num
     const old = !saved.startsWith(KEY_2) && structureKey(doc, frag, saved) === saved;
     const key = old ? structureKey(doc, frag, KEY_2, (id) => (before.get('a' + id) as Atom | null | undefined) ?? doc.atoms.get(id)) : saved;
     // (nor can it say how many units a numbered repeat group had: a bracket edited there draws it again)
-    const same = structureKey(doc, frag) === key;
+    const same = structureKey(doc, frag, key) === key;
     if (same && !(old && bracketTouched && unitsChanged(doc, frag, before))) continue;
     // (its key is then no longer that of the structure as it is now, or the recalculation would find nothing to do)
     if (old) doc.updateShape(s.id, { newman: { ...d, link: { ...link, key: same ? `${key}|?` : key } } });

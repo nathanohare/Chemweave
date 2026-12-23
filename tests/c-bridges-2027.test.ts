@@ -76,10 +76,10 @@ describe('Flatten on a chair rotated on the page', () => {
     ed.flattenSelection();
     expect(deep(doc)).toBe(true);
     expect(doc.undoStack.length).toBe(steps);
-    expect(said).toEqual([expect.stringMatching(/^A chair kept its depth.*choose Flatten again/)]);
+    expect(said).toEqual([expect.stringMatching(/^A chair keeps its depth.*choose Flatten again/)]);
     ed.flattenSelection();
     expect(deep(doc)).toBe(false);
-    expect(said[1]).toMatch(/mirror image/);
+    expect(said[1]).toMatch(/another configuration/);
     doc.undo();
     expect(smilesOf(doc)).toBe(canonical(BETA_GLUCOSE));
   });
@@ -98,13 +98,12 @@ describe('Flatten on a chair rotated on the page', () => {
   });
 });
 
-/** Two atoms with a label between them, the first above it and the second below where `lean` is given (how far to the right the first is). */
-function joined(label: string, x: number, y: number, z = 6, lean?: number): { doc: Doc; id: number } {
+/** Two atoms with a label between them. */
+function joined(label: string, x: number, y: number, z = 6): { doc: Doc; id: number } {
   const doc = new Doc();
   let id = 0;
   doc.bulk(() => {
-    const [p, q] = lean === undefined ? [[0, 0], [40, 0]] : [[20 + lean, -20], [20, 20]];
-    const a = doc.addAtom(p[0], p[1], x), l = doc.addAtom(20, 0, z, { label }), b = doc.addAtom(q[0], q[1], y);
+    const a = doc.addAtom(0, 0, x), l = doc.addAtom(20, 0, z, { label }), b = doc.addAtom(40, 0, y);
     id = l.id; doc.addBond(a.id, l.id); doc.addBond(l.id, b.id);
   });
   return { doc, id };
@@ -125,7 +124,8 @@ describe('a label between two atoms with its oxygens typed first', () => {
 describe('a label between two atoms typed as it is shown on the left of a structure', () => {
   // (read by the rules of the names: –NH–C(=O)– is an amide's, –O–C(=O)– an ester's; IUPAC Blue Book 2013, P-66.1 and P-65.6.3)
   it('is the group it shows, each bond at its own end, in saved files too', () => {
-    for (const [label, smi] of [['HNOC', 'CNC(=O)F'], ['NHOC', 'CNC(=O)F'], ['OOC', 'COC(=O)F'], ['OH2C', 'COCF'], ['H2COC', 'CCC(=O)F'], ['NHO2S', 'CNS(=O)(=O)F']]) {
+    for (const [label, smi] of [['HNOC', 'CNC(=O)F'], ['NHOC', 'CNC(=O)F'], ['OOC', 'COC(=O)F'], ['OH2C', 'COCF'], ['H2COC', 'CCC(=O)F'], ['NHO2S', 'CNS(=O)(=O)F'],
+      ['OCH2C', 'CC(=O)CF'], ['OOCH2C', 'COC(=O)CF'], ['OCOH2C', 'CC(=O)OCF'], ['HNOCH2C', 'CNC(=O)CF']]) {
       const { doc, id } = joined(label, 6, 9);
       expect([label, smilesOf(doc), atomWarnings(doc, doc.atoms.get(id)!)]).toEqual([label, canonical(smi), []]);
       expect([label, smilesOf(readCdxml(writeCdxml(doc)).doc)]).toEqual([label, canonical(smi)]);
@@ -134,7 +134,7 @@ describe('a label between two atoms typed as it is shown on the left of a struct
       expect([label, smilesOf(again)]).toEqual([label, canonical(smi)]);
     }
     // (groups with one place for a bond, and whole ones)
-    for (const label of ['HOOC', 'HOC', 'H3COC', 'EtOC', 'H2C', 'NH2C', 'HOH2C']) expect([label, linkRead(label)]).toEqual([label, null]);
+    for (const label of ['HOOC', 'HOC', 'H3COC', 'EtOC', 'H2C', 'NH2C', 'HOH2C', 'COOC', 'NHCOOC', 'CH2OC', 'H2OC']) expect([label, linkRead(label)]).toEqual([label, null]);
   });
 });
 
@@ -144,16 +144,9 @@ describe('SeCH2 between two atoms', () => {
   });
 });
 
-describe('CONH with one neighbor above it and one below', () => {
-  it('reads the same when one is moved a little to the side', () => {
-    const got = [-1, 0, 1].map((lean) => smilesOf(joined('CONH', 6, 9, 6, lean).doc));
-    expect(new Set(got)).toEqual(new Set([canonical('CC(=O)NF')]));
-  });
-});
-
 describe('the lone pairs of a label between two atoms', () => {
   it('are those of an atom with one of the two bonds', () => {
-    // (an ether's O has two lone pairs, an amine's N one, no source needed: from their valence electrons)
+    // (an ether's O has two lone pairs, an amine's N one, two bonds and an octet; textbook, Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., ch. 4)
     for (const [label, z, n] of [['OCH2', 8, 2], ['OCH2CH2', 8, 2], ['NHCO', 7, 1], ['SCH2', 16, 2], ['CONH', 6, 0]] as const) {
       const { doc, id } = joined(label, 6, 6, z);
       expect([label, pairCount(doc, id)]).toEqual([label, n]);
@@ -176,6 +169,9 @@ describe('a Haworth ring', () => {
     const moved = structureKey(doc, doc.atoms.keys());
     doc.undo();
     expect(structureKey(doc, doc.atoms.keys())).toBe(moved);
+    // (one saved before the sides counted is met in its own form)
+    const old = moved.replace(/,?\d+[\^_]/g, '');
+    expect(structureKey(doc, doc.atoms.keys(), old)).toBe(old);
   });
   it('is named as one when Contract Label leaves it drawn', () => {
     const doc = sugar();

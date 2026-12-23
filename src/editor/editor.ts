@@ -6971,7 +6971,7 @@ export class Editor {
 
   /**
    * Flatten: the selected structures become ordinary flat drawings, looking as they do now. A chair that
-   * would turn into its mirror image keeps its depth; chosen again straight away, it is flattened
+   * would show another configuration (its mirror image) keeps its depth; chosen again straight away, it is flattened
    * too. False when nothing is selected.
    */
   flattenSelection(): boolean {
@@ -6987,8 +6987,8 @@ export class Editor {
     this.flattenHeld = kept ? { version: this.doc.version, key } : null;
     if (kept) {
       const one = kept === 1;
-      this.onNotice(`${one ? 'A chair kept its' : `${kept} chairs kept their`} depth: flat, ${one ? 'it would be its mirror image' : 'they would be their mirror images'}. Rotate ${one ? 'it' : 'them'} back first, or choose Flatten again to flatten ${one ? 'it' : 'them'} anyway.`, 9000);
-    } else if (anyway && n) this.onNotice('Flattened. The structure now reads as its mirror image: Undo brings its depth back.', 9000);
+      this.onNotice(`${one ? 'A chair keeps its' : `${kept} chairs keep their`} depth, because flat ${one ? 'it' : 'they'} would show another configuration. Rotate ${one ? 'it' : 'them'} back first, or choose Flatten again to flatten ${one ? 'it' : 'them'} anyway.`, 9000);
+    } else if (anyway && n) this.onNotice('Flattened. A chair among the selected structures now shows another configuration. Undo brings its depth back.', 9000);
     else if (!n) this.onNotice('The selected structures are already flat drawings.');
     this.changed();
     return true;

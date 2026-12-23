@@ -253,11 +253,8 @@ export function linkRead(label: string, a = 1, b = 1): LinkRead | null {
   const key = `${a}|${b}|${label}`, known = linkReads.get(key);
   if (known !== undefined) return known;
   let read = readLink(label, a, b);
-  // (typed as a label is shown on the left of a structure, each group back to front: HNOC is –NH–C(=O)–, OOC –O–C(=O)–, OH2C –O–CH2–)
-  if (!read && label.length <= 60) {
-    const text = label.trim(), forwards = text.replace(/H2C/g, 'CH2').replace(/O2S$/, 'SO2').replace(/OC$/, 'CO');
-    if (forwards !== text) read = readLink(forwards, a, b);
-  }
+  const forwards = read ? null : eachForwards(label);
+  if (forwards) read = readLink(forwards, a, b);
   if (linkReads.size > 2000) linkReads.clear();
   linkReads.set(key, read);
   return read;
@@ -266,8 +263,21 @@ export function linkRead(label: string, a = 1, b = 1): LinkRead | null {
 const linkReads = new Map<string, LinkRead | null>();
 
 /**
- * How to type a label that linkRead leaves alone as its oxygens come first, O2SCH2 or (O)CCH2, so that it is read with
- * a bond at each end: SO2CH2, COCH2. Null for any other label, and one that is no such group so either (O2SMe).
+ * A label typed as one is shown on the left of a structure, its groups in their order but each back to front, with each
+ * the right way round: NHCO for HNOC, OCO for OOC, OCH2 for OH2C, COCH2 for OCH2C. Null unless the whole label is such
+ * groups, and for O2SCH2 and O2SO, whose oxygens may be the next atom's (linkRetyped).
+ */
+function eachForwards(label: string): string | null {
+  const text = label.trim();
+  if (text.length > 60) return null;
+  const groups = text.match(/H2C|HN|NH|OC|O2S|O|S/g) ?? [];
+  if (groups.join('') !== text || !groups.some((g) => g === 'H2C' || g === 'OC' || g === 'O2S') || (groups[0] === 'O2S' && !groups.some((g) => g === 'H2C' || g === 'HN'))) return null;
+  return groups.map((g) => (g === 'H2C' ? 'CH2' : g === 'HN' ? 'NH' : g === 'OC' ? 'CO' : g === 'O2S' ? 'SO2' : g)).join('');
+}
+
+/**
+ * How to type a label whose oxygens come first, O2SCH2 or (O)CCH2, to have a bond at each of its ends: SO2CH2, COCH2.
+ * (linkRead gives nothing for it as typed.) Null for any other label, and where that is no such group either (O2SMe).
  */
 export function linkRetyped(label: string, a = 1, b = 1): string | null {
   const m = /^(?:O2S|\(O\)C)(?=.)/.exec(label.trim()), text = m && (m[0] === 'O2S' ? 'SO2' : 'CO') + label.trim().slice(m[0].length);

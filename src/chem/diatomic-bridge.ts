@@ -52,9 +52,6 @@ function shownTurned(doc: Doc, a: Atom): boolean {
   return shown.replace(/\W/g, '') !== a.label!.replace(/\W/g, '');
 }
 
-/** How far to one side, as a share of the way from one to the other, one neighbor is before it is the left or right one: less, and they are one above the other. */
-const LEVEL = 0.05;
-
 /**
  * A label with two bonds that stands for a group with a free valence at each end (linkRead): (CH2)2, CH2CH2, CONH,
  * OCH2. The bond on the left meets the left end of its text (from one above and one below, the upper), as it reads on the
@@ -78,7 +75,7 @@ function linkBridge(doc: Doc, a: Atom): LabelBridge | null {
   const at = bonds.map((b) => doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!);
   // (which end each says it is at: 1 the left, 2 the right, 0 none)
   const [p, q] = chars.map((c) => (!c ? 0 : c <= first ? 1 : 2)), dx = at[1].x - at[0].x, dy = at[1].y - at[0].y;
-  const swap = p !== q ? p === 2 || q === 1 : Math.abs(dx) > LEVEL * Math.hypot(dx, dy) ? (dx < 0) !== shownTurned(doc, a) : dy < 0;
+  const swap = p !== q ? p === 2 || q === 1 : (Math.abs(dx) > 1e-3 * Math.hypot(dx, dy) ? dx < 0 : dy < 0) !== shownTurned(doc, a);
   const [l, r] = swap ? [bonds[1], bonds[0]] : bonds;
   // (one double and one single bond: the other way round where only that is a group, =CH–CH2– for CHCH2)
   const read = linkRead(a.label, l.order, r.order), other = read || l.order === r.order ? null : linkRead(a.label, r.order, l.order);
