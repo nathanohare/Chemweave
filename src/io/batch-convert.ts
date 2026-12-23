@@ -19,6 +19,7 @@ import { addQueryCounts, chemFormatOf, drawingSpecies, molfileToSave, molNoteSen
 import { recordPicture, pictureCanvas, canvasPng, pictureSvgToShare, holdsCroppedPicture, dropUnreadFx, unreadFxPictures, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from '../render/picture';
 import { pngWithDpi } from '../render/emf-read';
 import { fxPicturesReady } from '../render/picture-fx';
+import { decodedPictures, unreadFills } from '../render/fx-ready';
 import { picturesDecoded, rasterPng } from '../render/images';
 import { trimEndChars } from '../text/space-runs';
 
@@ -81,9 +82,12 @@ export function splitSdf(text: string): { name: string; molblock: string }[] {
   return out;
 }
 
+/** A text file's lines, whichever way they end: \r\n (Windows), \n, or \r alone (old Mac programs). */
+export const fileLines = (text: string): string[] => text.split(/\r\n?|\n/);
+
 /** The lines of a SMILES file: the SMILES, then an optional name after a space or tab. */
 export function splitSmilesList(text: string): { name: string; smiles: string }[] {
-  return text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
+  return fileLines(text).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
     // (a CXSMILES's |…| block, after a space, is part of the SMILES, as RDKit's SMILES reader takes it)
     .map((l) => {
       const cx = cxMatch(l);
@@ -91,7 +95,7 @@ export function splitSmilesList(text: string): { name: string; smiles: string }[
       // anything else, "| 5 g |", are a remark, kept with the name)
       const block = cx && (!cx[2].trim() || /:|(?:^|,)\s*(?:\(|\$[^$]*\$|(?:r|abs)\s*(?:,|$))/.test(cx[2]));
       if (cx && block && !/^\S/.test(cx[3])) return { smiles: `${cx[1]} |${cx[2]}|`, name: cx[3].trim() };
-      const m = /^(\S+)(?:\s+(.*))?$/.exec(l)!;
+      const m = /^(\S+)(?:\s+(\S[^]*))?$/.exec(l)!;
       return { smiles: m[1], name: (m[2] ?? '').trim() };
     })
     .filter((x) => !/^smiles$/i.test(x.smiles));
@@ -135,6 +139,29 @@ export async function freeBatchName(stem: string, ext: string, used: Set<string>
     try { free = !(await taken(name)); } catch (e) { if (key !== null) claimed.delete(key); throw e; }
     if (free) return name;
     if (key !== null) claimed.delete(key);
+  }
+  throw new Error(`every name for ${stem}.${ext} is taken in the folder`);
+}
+
+/**
+ * Write one converted file into `folder` under a free name (freeBatchName's), only as a new file
+ * (`write` saves with createNew): when the file system says one of that name is there already,
+ * which the name hold can't know when the folder is reached by two paths (a mapped drive and its
+ * network path, a symbolic link) or another window writes into it, the next name is tried.
+ * Returns the name written.
+ */
+export async function writeNewBatchFile(stem: string, ext: string, used: Set<string>, taken: (name: string) => Promise<boolean>, folder: string, write: (name: string) => Promise<void>, thereAlready: (e: unknown) => boolean): Promise<string> {
+  // bounded: 10000 names, as freeBatchName tries
+  for (let tries = 0; tries < 10000; tries++) {
+    const name = await freeBatchName(stem, ext, used, taken, folder);
+    try {
+      await write(name);
+      return name;
+    } catch (e) {
+      if (!thereAlready(e)) throw e;
+    } finally {
+      releaseBatchName(folder, name);
+    }
   }
   throw new Error(`every name for ${stem}.${ext} is taken in the folder`);
 }
@@ -248,7 +275,7 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
   // (a drawing with a cropped picture is left out of the picture: it keeps the picture whole)
   const own = () => { const part = embedDrawingOf(d); if (holdsCroppedPicture(part)) return null; const t = writeCdxml(part, { name: `${it.name}.cdxml`, own: true }); return fitsInside(t) ? t : null; };
   // (pictures with effects still loading would go into a picture plain)
-  if (format === 'svg' || format === 'png') await fxPicturesReady([...d.shapes.values()].filter((s) => s.kind === 'picture'));
+  if (format === 'svg' || format === 'png') await fxPicturesReady(decodedPictures(d, true));
   if (format !== 'mol' && !await stereoReady([d])) notes?.push(STEREO_LEFT_OUT);
   switch (format) {
     case 'cdxml': case 'cdx': {
@@ -275,11 +302,13 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
       // would be the whole original: left out, from a copy, and said with the ones that couldn't be read)
       const shown = unreadFxPictures(d).length ? snapshotOf(d) : d;
       const unmade = shown === d ? 0 : dropUnreadFx(shown);
-      const p = recordPicture(shown, 4); if (!p) { if (unmade) missed?.(unmade); return null; }
+      const p = recordPicture(shown, 4); if (!p) { const n = unmade + unreadFills(shown); if (n) missed?.(n); return null; }
       const inside = keep ? own() : null;
       // (cropped pictures cut down to the part shown)
-      const { svg, missed: n } = await pictureSvgToShare(p);
+      const { svg, missed: n, empty } = await pictureSvgToShare(p);
       if (n + unmade) missed?.(n + unmade);
+      // (every picture in it left out: a blank file would be counted as converted)
+      if (empty) return null;
       return inside ? svgWithDrawing(svg, inside) : svg; }
     case 'png': {
       const p = recordPicture(d, 4);

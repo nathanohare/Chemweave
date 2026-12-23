@@ -20,7 +20,7 @@ export interface DocNavHost {
   goToPara(p: number): void;
   goToHit(hit: NavHit): void;
   /** Change the document (one undo step), the caret at the start of paragraph `para`. */
-  apply(t: DocText, kind: string, para: number): void;
+  apply(t: DocText, kind: string, para: number, moved: (p: number) => number): void;
   /** Promote or demote a heading with everything under it. */
   level(para: number, op: 'promote' | 'demote'): void;
   /** Delete a heading with everything under it. */
@@ -264,7 +264,7 @@ export class DocNav {
           to = this.folded.has(key) || !kids ? subtreeEnd(levels, h.para) : heads[i + 1].para;
         }
         const moved = moveHeading(t, from, to);
-        if (moved) this.host.apply(moved.t, 'Move Heading', moved.para);
+        if (moved) this.host.apply(moved.t, 'Move Heading', moved.para, moved.moved);
       });
       this.list.append(row);
     });
@@ -280,7 +280,7 @@ export class DocNav {
       end.classList.remove('nav-drop-before');
       if (from === null) return;
       const moved = moveHeading(t, from, levelsOf(t).length);
-      if (moved) this.host.apply(moved.t, 'Move Heading', moved.para);
+      if (moved) this.host.apply(moved.t, 'Move Heading', moved.para, moved.moved);
     });
     this.list.append(end);
   }

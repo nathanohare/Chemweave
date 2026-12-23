@@ -79,9 +79,13 @@ export function parsePmids(text: string): string[] {
 /** "Smith JA" (PubMed's way) as "Smith, J. A.", and "Smith JA Jr" as "Smith, Jr., J. A."; a group's name stays as it is. */
 export function pubmedAuthor(name: string): string {
   const n = name.trim().normalize('NFC');
-  const m = /^(.+?)\s+(\p{Lu}{1,4})(?:\s+(Jr|Sr|2nd|3rd|\dth|II|III|IV)\.?)?$/u.exec(n);
+  const split = (t: string) => /^(.*\S)\s+(\p{Lu}{1,4})$/u.exec(t);
+  // (a suffix after the initials; with none, "Smith II" has II as its initials)
+  const last = /\s(Jr|Sr|2nd|3rd|\dth|II|III|IV)\.?$/.exec(n);
+  const before = last && split(n.slice(0, last.index).trimEnd());
+  const m = before ?? split(n);
   if (!m) return n;
-  const suffix = m[3] ? `, ${/^[JS]r$/.test(m[3]) ? `${m[3]}.` : m[3]}` : '';
+  const suffix = before && last ? `, ${/^[JS]r$/.test(last[1]) ? `${last[1]}.` : last[1]}` : '';
   return `${m[1]}${suffix}, ${[...m[2]].map((c) => `${c}.`).join(' ')}`;
 }
 

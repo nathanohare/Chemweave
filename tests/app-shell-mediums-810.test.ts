@@ -114,6 +114,8 @@ describe('The live link (an AI model adding to the drawing) with a canvas live b
   it('adds to the canvas once it is clicked, not refusing because a document is the tab beside it', () => {
     expect(body('function liveFront(')).toMatch(/const t = focusTab\(\);/);
     expect(body('function liveTab(')).toMatch(/if \(which === null\) return focusTab\(\);/);
+    // (of tabs with one name, the canvas clicked last too: coordinators #1531)
+    expect(body('function liveTab(')).toMatch(/tabNamed\(which, ws\.tabs, focusTab\(\)\)/);
     const text = src.slice(src.indexOf('  text: async (text, who) => {'), src.indexOf('  text: async (text, who) => {') + 120);
     expect(text).toMatch(/const t = focusTab\(\);/);
     expect(src).not.toMatch(/kind: MODE_NAMES\[t\.mode\], front: t === ws\.active/);

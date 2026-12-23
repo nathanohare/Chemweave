@@ -44,10 +44,10 @@ describe('the pixels a picture prints with', () => {
   });
 });
 
-it('an SVG picture is made gray and stays an SVG', () => {
+it('an SVG picture is made gray and stays an SVG', async () => {
   const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="#ff0000"/><text>µ</text></svg>';
   const want = svg.replace('#ff0000', '#363636'); // 0.2126 x 255 = 54 (ITU-R BT.709-6, item 3.2)
   const b64 = btoa(String.fromCharCode(...new TextEncoder().encode(svg)));
-  for (const src of [`data:image/svg+xml,${encodeURIComponent(svg)}`, `data:image/svg+xml;base64,${b64}`]) expect(decodeURIComponent(graySvgUrl(src).split(',')[1])).toBe(want);
-  expect(graySvgUrl('data:image/svg+xml,%E0%A4%A')).toBe('data:image/svg+xml,%E0%A4%A');
+  for (const src of [`data:image/svg+xml,${encodeURIComponent(svg)}`, `data:image/svg+xml;base64,${b64}`]) expect(decodeURIComponent((await graySvgUrl(src)).split(',')[1])).toBe(want);
+  expect(await graySvgUrl('data:image/svg+xml,%E0%A4%A')).toBe('data:image/svg+xml,%E0%A4%A');
 });

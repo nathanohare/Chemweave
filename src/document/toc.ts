@@ -214,16 +214,31 @@ export function emptyTof(name: string): string {
 export const captionSwitch = (name: string): string => name.replace(/["\\\u201c\u201d]/g, '');
 
 /**
+ * The label a Word TOC field lists the captions of, from its switches (\c "Figure"): '' when \c is
+ * there with only spaces after it (two or more), or with quotes that hold nothing or only spaces, null
+ * when it names none.
+ */
+export function captionLabelOf(switches: string): string | null {
+  for (const m of switches.matchAll(/\\c\s([^"\\]*)(?:"([^"\\]*)("\s*)?)?(?=\\|$)/gi)) {
+    const [, bare, quoted, closed] = m;
+    // "Figure" (the closing quote may be missing)
+    if (quoted !== undefined && !bare.trim() && (quoted || closed !== undefined)) return quoted.trim();
+    // Figure (or Figure", its opening quote missing)
+    if (bare && !quoted?.trim() && closed === undefined) return bare.trim();
+  }
+  return null;
+}
+
+/**
  * Word's TOC field code as this program's object: a table of figures (the captions of one label, \\c "Figure", or those in
  * the Caption style), else a table of contents of its heading levels (\\o "1-3"; without \\h its lines are no links). Null for any other field.
  */
 export function parseToc(instr: string): { kind: 'toc'; levels: number; noLinks?: boolean } | { kind: 'tof'; name: string } | null {
   const toc = /^\s*TOC\b(.*)$/is.exec(instr)?.[1];
   if (toc === undefined) return null;
-  // (each pattern reads a very long run of spaces once: the code comes from a file)
-  const fig = /\\c\s+(?:"([^"\\]*)|([^"\\]+))/i.exec(toc);
+  const fig = captionLabelOf(toc);
   // (the Caption style on its own, as this program and Word write it: "Caption Title,1" is another style's)
-  if (fig || /\\t\s+"?caption(?:\s*[,;]\s*1)?\s*(?:"|\\|$)/i.test(toc)) return { kind: 'tof', name: (fig?.[1] ?? fig?.[2] ?? '').trim() };
+  if (fig !== null || /\\t\s+"?caption(?:\s*[,;]\s*1)?\s*(?:"|\\|$)/i.test(toc)) return { kind: 'tof', name: fig ?? '' };
   const depth = /\\o[\s"]*\d+\s*-\s*(\d+)/i.exec(toc);
   return { kind: 'toc', levels: Math.max(1, Math.min(3, depth ? Number(depth[1]) : 3)), ...(/\\h\b/i.test(toc) ? {} : { noLinks: true }) };
 }

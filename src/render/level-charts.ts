@@ -65,6 +65,12 @@ function shorten(pen: Pen, s: string, room: number, size: number, style?: PenSty
   return fits ? s.slice(0, fits) + '…' : '';
 }
 
+/** An amount in the room it has: rounded where it is too long, never cut (a number without its last digits is another number); '' when no form fits. */
+function amountIn(pen: Pen, v: number, room: number, size: number): string {
+  const forms = [generalNumber(v), ...(Math.abs(v) >= 100 ? [generalNumber(Math.round(v))] : []), ...[3, 2, 1, 0].map((d) => v.toExponential(d).replace('e', 'E'))];
+  return forms.find((t) => pen.width(t, size) <= room) ?? '';
+}
+
 /** Have the series their own names (not the "Series 1" given when there is none)? */
 const hasNames = (data: SeriesData[]): boolean => data.some((d, i) => !!d.name && d.name !== `Series ${i + 1}`);
 
@@ -178,6 +184,12 @@ export function drawSankey(ctx: Ctx, pen: Pen, chart: Chart, data: SeriesData[],
     });
   }
 
+  // the room for a column's labels: to the next column, shared with the last one's labels, which come the other way
+  const roomBeside = (level: number): number => {
+    if (count === 1) return (area.w - nodeW) / 2 - 4;
+    const between = (area.w - nodeW) / (count - 1) - nodeW - 8;
+    return level >= count - 2 ? between / 2 : between;
+  };
   columns.forEach((col, level) => {
     // the last column's labels go on its left, the others' on their right
     const onLeft = count > 1 && level === count - 1;
@@ -188,7 +200,11 @@ export function drawSankey(ctx: Ctx, pen: Pen, chart: Chart, data: SeriesData[],
       ctx.fillRect(s.x, s.y, nodeW, s.h);
       parts.push({ shape: 'rect', x: s.x, y: s.y, w: nodeW, h: s.h, pick: [{ level, value: n.label }] });
       if (col.length > 1 && s.h < size * 0.7) continue; // no room for its label
-      const words = `${textOf(level, n.label)} (${generalNumber(n.total)})`;
+      // (cut to the room before the next column, where its name and number would run over the labels there)
+      const amount = ` (${generalNumber(n.total)})`, name = textOf(level, n.label);
+      const room = roomBeside(level), space = room - pen.width(amount, size);
+      // (the number goes only where there is no room for it beside the first letters of the name)
+      const words = pen.width(name + amount, size) <= room ? name + amount : space > size * 2 ? shorten(pen, name, space, size) + amount : shorten(pen, name, room, size);
       pen.write(words, onLeft ? s.x - 4 : s.x + nodeW + 4, s.y + s.h / 2 + size * 0.35, size, { align: onLeft ? 'right' : 'left' });
     }
   });
@@ -354,8 +370,7 @@ export function drawDecomp(ctx: Ctx, pen: Pen, chart: Chart, data: SeriesData[],
       ctx.fillStyle = on ? fill : seeThrough(fill, FADED);
       ctx.fillRect(x, barY, Math.max(1, (barW * n.total) / (whole || 1)), barH);
       const ink = on ? INK : MUTED;
-      const amount = generalNumber(n.total);
-      const amountW = pen.write(amount, x + barW, y + size * 1.05, size, { align: 'right', color: ink });
+      const amountW = pen.write(amountIn(pen, n.total, barW, size), x + barW, y + size * 1.05, size, { align: 'right', color: ink });
       const labelStyle = { bold: i === 0 || expanded, color: ink };
       pen.write(shorten(pen, i === 0 ? 'Total' : textOf(i - 1, n.label), barW - amountW - 6, size, labelStyle), x, y + size * 1.05, size, labelStyle);
       if (i === 0 || expanded) nextFrom = { x: x + barW, y: barMid };

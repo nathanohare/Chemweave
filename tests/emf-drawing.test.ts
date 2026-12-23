@@ -20,6 +20,7 @@ import { newDocument, objectRun, paraFromStyle, runStyleOf } from '../src/docume
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
 import { Deck } from '../src/deck/deck';
+import { wedgedChairCdxml } from './chair-wedge-files';
 
 /** Ethanol with a charged O and a caption, as CDXML. */
 function ethanol(): string {
@@ -87,8 +88,8 @@ describe('Word and PowerPoint files', () => {
   it('opens embedded CDXML with a wedge that conflicts with the chair in both formats', async () => {
     const chair = new Doc();
     chair.bulk(() => placeTemplate(chair, templateById('b-glc-chair')!, freePlacement({ x: 200, y: 200 }, chair.style.bondLength)));
-    const xml = writeCdxml(chair);
-    // β-D-glucopyranose (PubChem CID 64689), with one exported wedge reversed.
+    const xml = wedgedChairCdxml(chair);
+    // β-D-glucopyranose (PubChem CID 64689), as an earlier version saved it, with one wedge reversed.
     const changed = xml.replace(/Display="Wedge(Begin|End)"/, 'Display="WedgedHash$1"');
     expect(changed).not.toBe(xml);
     const src = dataUrl(withDrawing(picture(), changed), 'image/x-emf');
