@@ -62,7 +62,7 @@ import { arialWidth } from '../text-metrics';
 import { NOTE_SCALE, PAD_X, PAD_Y, cellAlign, coveringCell, isCovered, rowSpanOf, spanOf } from '../table';
 import { connectorSpPr, flipAttrs, geoGeomXml, geoSpPr, xfrm } from './pptx-write';
 import { geoDef } from '../design/geo';
-import { shapeOrder } from '../objects';
+import { shapeOrder, turnsIn } from '../objects';
 import { applyColorMods } from './dml-color';
 import { addChart, keptCopy, C_NS } from './office-chart';
 import { CX_NS, CX1_NS } from './xlsx-chart';
@@ -3796,8 +3796,9 @@ export function diagramShapesXml(c: Contents, style: DocStyle, linked?: LinkedTe
     out.push(`<wps:wsp><wps:cNvPr id="${k++}" name="${xml(s.name ?? def.name)}"/><wps:cNvSpPr/><wps:spPr>${xfrm(g.box, flipAttrs(s))}${g.geom}${g.fill}${g.ln}${g.shadow}</wps:spPr>${body}` +
       `<wps:bodyPr rot="0" vert="horz" wrap="square" lIns="${emu(ins)}" tIns="${emu(ins)}" rIns="${emu(ins)}" bIns="${emu(ins)}" anchor="${anchor}" anchorCtr="0"><a:noAutofit/></wps:bodyPr></wps:wsp>`);
   }
+  const turnOf = turnsIn(new Map(c.shapes.map((s) => [s.id, s])));
   for (const r of c.arrows) {
-    const g = connectorSpPr(r, style.lineWidth);
+    const g = connectorSpPr(r, style.lineWidth, undefined, turnOf);
     out.push(`<wps:wsp><wps:cNvPr id="${k++}" name="Connector ${k - 1}"/>${g.curved ? '<wps:cNvSpPr/>' : '<wps:cNvCnPr/>'}<wps:spPr>${g.frame}${g.geom}${g.ln}</wps:spPr><wps:bodyPr/></wps:wsp>`);
   }
   return out.join('');
