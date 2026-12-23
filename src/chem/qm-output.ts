@@ -483,8 +483,12 @@ function geometryChange(a: QmAtom[], b: QmAtom[]): number | null {
   if (a.some((x, i) => x.el !== b[i].el)) return a.length > MAX_REORDERED ? null : reorderedChange(a, b);
   let most = 0;
   for (let i = 0; i < a.length; i++) for (let j = 0; j < i; j++) most = Math.max(most, Math.abs(far(a, i, j) - far(b, i, j)));
-  // (two hydrogens swapped, at one geometry otherwise)
-  if (most > SAME_GEOMETRY && a.length <= MAX_REORDERED && reorderedChange(a, b) <= SAME_GEOMETRY) return 0;
+  // (two hydrogens swapped, at one geometry otherwise or one close to it)
+  if (most > SAME_GEOMETRY && a.length <= MAX_REORDERED) {
+    const swapped = reorderedChange(a, b);
+    if (swapped <= SAME_GEOMETRY) return 0;
+    if (swapped <= OTHER_GEOMETRY) return Math.min(most, swapped);
+  }
   return most;
 }
 
@@ -497,8 +501,20 @@ const far = (atoms: QmAtom[], i: number, j: number): number => Math.hypot(atoms[
  */
 function reorderedChange(a: QmAtom[], b: QmAtom[]): number {
   const around = (atoms: QmAtom[]) => {
-    const els = [...new Set(atoms.map((x) => x.el))].sort();
-    return atoms.map((_, i) => els.flatMap((el) => atoms.flatMap((x, j) => (x.el === el ? [far(atoms, i, j)] : [])).sort((x, y) => x - y)));
+    // (each element's places together, sorted in place: lists made anew for each atom took seconds for 1,000)
+    const of = new Map<string, number[]>();
+    atoms.forEach((x, i) => { const l = of.get(x.el); if (l) l.push(i); else of.set(x.el, [i]); });
+    const els = [...of.keys()].sort().map((el) => of.get(el)!);
+    return atoms.map((_, i) => {
+      const out = new Float64Array(atoms.length);
+      let n = 0;
+      for (const l of els) {
+        const start = n;
+        for (const j of l) out[n++] = far(atoms, i, j);
+        out.subarray(start, n).sort();
+      }
+      return out;
+    });
   };
   const from = around(a), to = around(b);
   let most = 0;
@@ -968,7 +984,7 @@ function readOrca(text: string, name: string): QmResult {
     if (!unread && !levels.some((x) => x.method) && plainHartreeFock(job, own)) own.method = 'HF';
     const block = blockMethod(job);
     // (%method Method DFT after a functional, or a CASSCF job's own block after one, changes nothing)
-    if (block === 'functional') unread = true;
+    if (block === 'functional' || otherMethod(block, own.method)) unread = true;
     else if (own.method) unread = false;
     else if (block && !(block === 'dft' && prev && prev.method !== 'HF') && !prev?.method.toLowerCase().includes(block)) unread = true;
     if (unread) {
@@ -1091,7 +1107,8 @@ function readOrcaJob(text: string, name: string, theory: string): QmResult {
 /** The input file's lines (as echoed in the output) → the level of theory. */
 export function orcaTheory(input: string[]): string {
   const own = orcaLevel(input);
-  if (blockMethod(input) === 'functional') return '';
+  const block = blockMethod(input);
+  if (block === 'functional' || otherMethod(block, own.method)) return '';
   return levelText(plainHartreeFock(input, own) ? { ...own, method: 'HF' } : own);
 }
 
@@ -1116,10 +1133,15 @@ function plainHartreeFock(input: string[], own: OrcaLevel): boolean {
  */
 function blockMethod(input: string[]): string {
   const text = input.map(orcaComments).join('\n');
-  const at = /%method\b/i.exec(text), rest = at ? text.slice(at.index + at[0].length) : '', end = /\bend\b/i.exec(rest);
-  const block = end ? rest.slice(0, end.index) : rest;
+  // (every %method block, up to its end)
+  const block = text.split(/%method\b/i).slice(1).map((rest) => { const end = /\bend\b/i.exec(rest); return end ? rest.slice(0, end.index) : rest; }).join('\n');
   if (/(?:^|\s)(?:functional|exchange|correlation)[\s=]+[A-Za-z]/i.test(block)) return 'functional';
   return (/(?:^|\s)method[\s=]+([A-Za-z]\w{0,20})/i.exec(block)?.[1] ?? /^\s*%(casscf|mrci|xtb|autoci|mrcc|ice|cipsi|dmrg)\b/im.exec(text)?.[1] ?? '').toLowerCase();
+}
+
+/** Whether a block, %method Method HF or %casscf, runs another method than the functional the keyword line names. */
+function otherMethod(block: string, method: string): boolean {
+  return (block === 'hf' || block === 'casscf') && !!method && takesDispersion(method) && !ownBasisMethod(method);
 }
 
 /**
@@ -1155,6 +1177,19 @@ const SOLVATION_MODELS: Record<string, string> = { pcm: 'CPCM', cpcm: 'CPCM', cp
 /** An ORCA basis set's name, lower case (see orcaLevel). */
 const ORCA_BASIS = /^(?:(?:ma-)?(?:zora-|dkh-)?(?:ma-)?def2|(?:[a-z]+-){0,2}cc-p|3-21|4-31|6-21|6-31|6-311|sto-|(?:aug-)?pcseg|x2c-|sarc|lanl(?:2|08)|(?:aug-)?pc[js]?-\d|(?:s?aug-)?ano-|cep-|epr-|iglo-|sdd$|crenb[ls]$|d95|(?:def-)?(?:sv|svp|sv\(p\)|tzv|tzvp|tzvpp|tzv\(p\)|qzvp|qzvpp|dzp)$)/;
 
+/** What a %basis block sets itself, up to its own end: the sets given to one element in it, NewGTO … end, left out. */
+function blockItself(rest: string): string {
+  let out = '', from = 0, inner = false;
+  for (const m of rest.matchAll(/\b(newgto|addgto|newecp|newauxjgto|newauxjkgto|newauxcgto|addauxjgto|addauxjkgto|addauxcgto|end)\b|%/gi)) {
+    if (m[0] === '%') return out + (inner ? '' : rest.slice(from, m.index));
+    if (m[1].toLowerCase() !== 'end') { if (!inner) out += rest.slice(from, m.index); inner = true; continue; }
+    if (!inner) return out + rest.slice(from, m.index);
+    inner = false;
+    from = m.index + m[0].length;
+  }
+  return inner ? out : out + rest.slice(from);
+}
+
 function orcaLevel(input: string[]): OrcaLevel {
   const words = input.filter((l) => /^\s*!/.test(l)).flatMap((l) => orcaWords(orcaComments(l.replace(/^\s*!/, '')))).filter(Boolean);
   let method = '', basis = '', disp = '', solv = '';
@@ -1184,7 +1219,8 @@ function orcaLevel(input: string[]): OrcaLevel {
   }
   // (or in its block, %basis Basis "def2-TZVP" end, which goes over the keyword line, as at blockMethod; its AuxJ, AuxJK and AuxC are
   // fitting sets: ORCA 6.1 manual, as at ORCA_AUX_WORD)
-  const inBlock = /%basis\b(?:(?!\bend\b|%)[\s\S]){0,400}?\bbasis[\s=]+"([\w+().,* -]{1,60})"/i.exec(input.map(orcaComments).join('\n'))?.[1];
+  const basisBlock = input.map(orcaComments).join('\n').split(/%basis\b/i)[1] ?? '';
+  const inBlock = /\bbasis[\s=]+"([\w+().,* -]{1,60})"/i.exec(blockItself(basisBlock))?.[1];
   if (inBlock) basis = basisName(inBlock);
   const block = input.join('\n');
   const smd = /smd\s+true/i.test(block) ? /smdsolvent\s+"([^"]+)"/i.exec(block)?.[1] : undefined;

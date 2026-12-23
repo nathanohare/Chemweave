@@ -80,6 +80,17 @@ describe('frequencies that come after the energy', () => {
     expect(before.free).toBeCloseTo(-76.385, 9);
     for (const r of [after, before]) expect(r.note).not.toMatch(/approximate|geometr/);
   });
+  it('are used with two hydrogens swapped at a geometry close to it, and said to be approximate', () => {
+    const near = stretched(0.05), r = read(freq, { line: '! B3LYP def2-TZVP SP', e: -76.395, atoms: [near[0], near[2], near[1]] });
+    expect(r.free).toBeCloseTo(-76.385, 9);
+    expect(r.note).toMatch(/0\.0\d Å.*approximate/);
+  });
+  it('are compared in a moment for 1,000 atoms in another order', () => {
+    const many: Atom[] = Array.from({ length: 1000 }, (_, i) => ['C', (i % 10) * 1.5, (Math.floor(i / 10) % 10) * 1.51, Math.floor(i / 100) * 1.53 + (i % 7) * 0.01]);
+    const from = performance.now(), r = read({ ...freq, atoms: many }, { line: '! B3LYP def2-TZVP SP', e: -76.395, atoms: [...many].reverse() });
+    expect(r.free).toBeCloseTo(-76.385, 9);
+    expect(performance.now() - from).toBeLessThan(10_000);
+  });
   it('give no count of imaginary frequencies for the energy at another geometry', () => {
     const r = read({ ...freq, imaginary: 1 }, { line: '! B3LYP def2-TZVP SP', e: -76.395, atoms: stretched(0.3) });
     expect([r.free, r.imaginary]).toEqual([null, null]);
@@ -99,6 +110,17 @@ describe('an ORCA method or basis set in a block', () => {
     // https://www.faccts.de/docs/orca/6.0/manual/contents/structure.html)
     expect(read({ line: '! B3LYP def2-SVP', block: ['%basis Basis = "def2-TZVP" end'], e: -76 }).theory).toBe('B3LYP/def2-TZVP');
     expect(read({ line: '! B3LYP def2-SVP', block: ['%method Functional BP86 end'], e: -76 }).theory).toBe('');
+  });
+  it('is read in every block, past the sets of one element', () => {
+    expect(read({ line: '! B3LYP def2-SVP', block: ['%method Grid 5 end', '%method Functional BP86 end'], e: -76 }).theory).toBe('');
+    const gto = ['  NewGTO O "def2-TZVPP" end', '  NewECP Pd "def2-SD" end'];
+    expect(read({ line: '! B3LYP def2-SVP', block: ['%basis', ...gto, `  AuxJ "def2/J"  # ${'x'.repeat(500)}`, '  Basis "def2-QZVP"', 'end'], e: -76 }).theory).toBe('B3LYP/def2-QZVP');
+    expect(read({ line: '! B3LYP def2-SVP', block: ['%basis', ...gto, 'end', '%coords', 'end'], e: -76 }).theory).toBe('B3LYP/def2-SVP');
+  });
+  it('is not named the functional beside a block that runs another method', () => {
+    for (const block of ['%method Method HF end', '%casscf nel 2 norb 2 end']) expect(read({ line: '! B3LYP def2-SVP', block: [block], e: -76 }).theory, block).toBe('');
+    expect(read({ line: '! NEVPT2 def2-SVP', block: ['%casscf nel 2 norb 2 end'], e: -76 }).theory).toMatch(/NEVPT2/i);
+    expect(read({ line: '! HF def2-SVP', block: ['%method Method HF end'], e: -76 }).theory).toBe('HF/def2-SVP');
   });
   it('is not named the method of the job before it', () => {
     const block = ['%method', '  Method DFT', '  Functional BP86', 'end'], hf: Job = { line: '! RHF def2-SVP', e: -76 };
@@ -178,6 +200,18 @@ describe('decimal commas', () => {
     expect(decimalCommas(`${C}170,5, 128,4. Found: 164.0837`)).toContain('170.5, 128.4');
     for (const head of ['¹³C NMR', '13C-NMR', '¹³C{¹H}-NMR']) expect(decimalCommas(`Rf = 0.35. ${head} (101 MHz, CDCl3) δ 58,3, 18,4`), head).toContain('58.3, 18.4');
     expect(decimalCommas('13C NMR (101 MHz) CDCl3/CD3OD 9:1, δ 58,3, 18,4')).toContain('9:1, δ 58.3, 18.4');
+  });
+  it('beside the labels of deuterium or ring D atoms, which are no rotations', () => {
+    expect(check(`${C}170,55, D-2: 58,35, D-3: 21,05`)).toEqual([[170.55, 58.35, 21.05]]);
+    expect(si(`${C}170,55, D-2: 58,35, D-3: 21,05`)).toEqual([170.55, 58.35, 21.05]);
+    expect(check(`${C}170,55, 128,45, D-1 58,35`)).toEqual([[170.55, 128.45, 58.35]]);
+    expect(decimalCommas(`${C}ring D: 170,55, 128,45`)).toContain('170.55, 128.45');
+    // (a rotation with a decimal comma of its own still ends the list)
+    for (const rot of ['[α]D −8,1 (c 1,0, CHCl3)', '[α]D: +12,5', '[α]D -8,1°']) expect(check(`${C}170,5, 128,4. ${rot}`)[0], rot).toEqual([170.5, 128.4]);
+  });
+  it('after a count of the signals found', () => {
+    for (const head of ['5 signals found: ', 'Peaks found: ']) expect(check(`${C}${head}170.5, 128.4`), head).toEqual([[170.5, 128.4]]);
+    expect(check(`${C}170.5, 128.4. Found: C, 60.12; H, 5.01`)).toEqual([[170.5, 128.4]]);
   });
   it('of a label\'s shift in brackets with its unit', () => {
     expect(decimalCommas(`${C}C1 (170,5 ppm), C2 (128,4 ppm)`)).toContain('C1 (170.5 ppm), C2 (128.4 ppm)');

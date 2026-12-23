@@ -16,8 +16,8 @@ const PROTON_DETAILS = { test: (s: string): boolean => PEAK_DETAILS_START.test(s
 /** Mass numbers written raised, "¹³C NMR", as plain digits. */
 const RAISED = '⁰¹²³⁴⁵⁶⁷⁸⁹';
 const plainRaised = (t: string): string => t.replace(/[⁰¹²³⁴-⁹]/g, (c) => String(RAISED.indexOf(c)));
-/** An optical rotation whose [α] the SI Project's reader has blanked: "D = +12.5", "20 D −8.1", "D 12.5 (c 1.0". */
-const ROTATION = /(?:^|[^\p{L}\d])(?:\d{2}\s{0,3})?D\s{0,3}(?:\d{2}\s{0,3})?(?:[=:]\s{0,3}[+\-−–]?|[+\-−–]|(?=\d{1,3}(?:[.,]\d{1,2})?\s?°?\s?\(c\b))\s?\d/gu;
+/** An optical rotation whose [α] the SI Project's reader has blanked: "D = +12.5", "20 D −8.1", "D 12.5 (c 1.0", but not an atom's label, "D-2: 58,35" or "ring D: 128,4". */
+const ROTATION = /(?:^|[^\p{L}\d])(?:\d{2}\s{0,3})?D\s{0,3}(?:\d{2}\s{0,3})?(?:=\s{0,3}[+\-−–]?|(?::\s{0,3})?\+|(?=(?::\s{0,3})?[+\-−–]?\s?\d{1,4}(?:[.,]\d{1,3})?\s?(?:°|\(c\b))(?::\s{0,3})?[+\-−–]?|[\-−–](?=\s?\d{1,4}\.\d))\s?\d/gu;
 /** Only a dash between two numbers, "7,26–7,20", "7,26 ppm – 7,20 ppm", "−0,05–−0,10" or "7,26 to 7,20": they are the ends of one range. */
 const RANGE_DASH = /^\s{0,3}(?:ppm\s{0,3})?(?:[-‐-―−~]|to\s)\s{0,3}[-−–]?$/;
 
@@ -49,7 +49,7 @@ function insideBrackets(t: string): Uint8Array {
  */
 // (Anal. and Rƒ end in a character that is no word character, so no \b after them: "Anal. Calcd";
 // an elemental analysis also starts "anal. calcd", "Elemental analysis", "EA calcd" or a bare "Calcd for")
-export const LIST_END = /\b(\d{1,3}[A-Z][a-z]?)(?:\s{0,8}\{[^{}]{0,40}\})?\s{0,8}(?:[-‐-―]\s{0,3})?NMR\b|\b(?:HRMS|HR-?MS|LRMS|ESI-?MS|MS|FT-?IR|IR|UV|Rf|R_f)\b|\b(?:[Aa]nal\.|Rƒ)|\b[Ee]lemental\s+[Aa]nalysis\b|\bEA\s+[Cc]alc|\b[Cc]alcd\.?\s+for\b|\b[Ff]ound\s{0,3}(?:[:=]\s{0,3}(?:C\b|\d{2})|\d{2,4}[.,]\d{4})|\b[Mm]\.?[Pp]\.?\s{0,8}(?:[:=]\s{0,8})?-?\d|\[[αa]\](?=\s?[_^]?\s?(?:[D\d]|[⁰¹²³⁴-⁹]))/g;
+export const LIST_END = /\b(\d{1,3}[A-Z][a-z]?)(?:\s{0,8}\{[^{}]{0,40}\})?\s{0,8}(?:[-‐-―]\s{0,3})?NMR\b|\b(?:HRMS|HR-?MS|LRMS|ESI-?MS|MS|FT-?IR|IR|UV|Rf|R_f)\b|\b(?:[Aa]nal\.|Rƒ)|\b[Ee]lemental\s+[Aa]nalysis\b|\bEA\s+[Cc]alc|\b[Cc]alcd\.?\s+for\b|\b[Ff]ound\s{0,3}(?:[:=]\s{0,3}C\b|(?:[:=]\s{0,3})?\d{2,4}[.,]\d{4})|\b[Mm]\.?[Pp]\.?\s{0,8}(?:[:=]\s{0,8})?-?\d|\[[αa]\](?=\s?[_^]?\s?(?:[D\d]|[⁰¹²³⁴-⁹]))/g;
 
 /**
  * A report with the decimal commas of its shifts as points (and an italic δ as a plain one), each of its lists on its own: what comes before or after a
