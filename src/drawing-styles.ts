@@ -6,7 +6,7 @@
 // from ACS 1996 in proportion to the bond length, and the note says so.
 
 import { Doc, type Arrow, type Atom, type Bond, type Contents, type Shape } from './model';
-import { ACS_1996, bondWidths, clampSchemeDistance, DocStyle, scaleOwnLabels, SCHEME_LIMITS, type SchemeDistance, type StyleScheme, type TiedLook } from './style';
+import { ACS_1996, bondWidths, clampSchemeDistance, DocStyle, keepAnswers, scaleOwnLabels, SCHEME_LIMITS, type SchemeDistance, type StyleScheme, type TiedLook } from './style';
 import { cleanTiedLook, restyleTied } from './editor/tied-look';
 import { labelSpec } from './chem/labels';
 import { joinedByBrackets, repeatBracketsOf } from './chem/move-structure';
@@ -394,7 +394,7 @@ export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow, own: reado
     for (const s of [...doc.shapes.values()]) { const patch = keptShapeLook(doc, s, old, next); if (Object.keys(patch).length) doc.updateShape(s.id, patch); }
   }
   // the drawing's map-number look is its own, not part of a drawing style
-  doc.setStyle({ ...next, mapLook: old.mapLook, mapBox: old.mapBox });
+  doc.setStyle({ ...keepAnswers(next, old), mapLook: old.mapLook, mapBox: old.mapBox });
 }
 
 /** Change a stored drawing (a document's figure, a slide) to a new style, as `applyStyle` does. */

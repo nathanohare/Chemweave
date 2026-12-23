@@ -1142,6 +1142,7 @@ dialog.ask-compact .ask-form { grid-template-columns: max-content minmax(0, 1fr)
 }
 /* a question with a button for each answer (askChoice): its message kept to a readable width */
 .ask-form > .ask-message { max-width: 30em; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ask-form > .ask-tick { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; margin: 4px 0 0; }
 /* Depth Shading: keep the standalone preview and its controls in a compact column. */
 dialog.ask:has(> .ask-form > [data-field='near']):has(> .ask-form > [data-field='thinTo']) { width: min(92vw, 400px); }
 dialog.ask:has(> .ask-form > [data-field='near']):has(> .ask-form > [data-field='thinTo']) > .ask-form { grid-template-columns: max-content minmax(0, 1fr) auto; }

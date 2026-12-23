@@ -18,7 +18,7 @@ import { copyPinned, type PinnedComment } from '../document/comments';
 import { scaleFigure } from '../design/figure-scale';
 import { scaleTableGeometry } from '../table';
 import { Doc, sameData, Arrow, Caption, Placeholder, TextBase, TextRun, ParaStyle, Contents, Shape, CellMargins, TableCell, TableData, applyBase, isWedge, inBoxDy, putInBox, type BoxText } from '../model';
-import { DocStyle, ACS_1996, scaleOwnLabels, scaleOwnWidths } from '../style';
+import { ANSWERS_STEP, DocStyle, keepAnswers, type PasteAnswers, ACS_1996, scaleOwnLabels, scaleOwnWidths } from '../style';
 import { applyStyle, type RestyleHow } from '../drawing-styles';
 import { freshGroups } from '../editor/groups';
 import { shapeOrder } from '../objects';
@@ -1575,7 +1575,8 @@ function followLayout(d: Doc, size: SlideSize, was: { master: Master; layout: La
   }
 }
 
-const sameStyle = (a: DocStyle, b: DocStyle) => JSON.stringify({ ...a, name: '' }) === JSON.stringify({ ...b, name: '' });
+// (the file's paste answers are no look: a change of them redraws nothing)
+const sameStyle = (a: DocStyle, b: DocStyle) => JSON.stringify({ ...a, name: '', pasteAnswers: undefined }) === JSON.stringify({ ...b, name: '', pasteAnswers: undefined });
 
 /**
  * Slide Master view while it is open: the deck's own slides, place and history put aside, and
@@ -2710,8 +2711,8 @@ export class Deck {
   }
 
   /** Change the master (fonts, colours, background, logo, numbers, drawing style). */
-  setMaster(m: Master): void {
-    const before = this.master;
+  setMaster(master: Master): void {
+    const before = this.master, m = { ...master, drawing: keepAnswers(master.drawing, before.drawing) };
     const restyle = !sameStyle(before.drawing, m.drawing);
     if (this.view && !restyle) {
       // Slide Master view: the master's settings beside its pages (fonts and the rest of the text's look are on its page)
@@ -2775,8 +2776,8 @@ export class Deck {
    * Draw structures on every slide in another style (File > Drawing Style). 'restyle' redraws
    * what is there in it; 'new-only' keeps what is there looking as it does. One undo step.
    */
-  setDrawingStyle(next: DocStyle, how: RestyleHow): void {
-    const before = this.master;
+  setDrawingStyle(picked: DocStyle, how: RestyleHow): void {
+    const before = this.master, next = keepAnswers(picked, before.drawing);
     // (the structures on the master and its layouts too; in Slide Master view those are on the pages)
     const after = this.view ? { ...before, drawing: { ...next } } : restyleItems({ ...before, drawing: { ...next } }, before.drawing, how);
     const use = (m: Master) => {
@@ -2797,10 +2798,19 @@ export class Deck {
     }, () => { use(before); styles.back(); }, () => { use(after); styles.put(); });
   }
 
+  /** The deck's own answers when a structure is pasted (Settings, or "don't ask again" in the window that asks), as one step. */
+  setPasteAnswers(own: PasteAnswers | undefined): void {
+    const put = (drawing: DocStyle) => { this.master = { ...this.master, drawing }; };
+    const before = this.master.drawing, after = keepAnswers(before, { ...before, pasteAnswers: own });
+    put(after);
+    this.record(ANSWERS_STEP, () => put(before), () => put(after));
+  }
+
   /** Start a new deck with this master (your template for new decks). Not undoable. */
   useMaster(m: Master): void {
     const band = titleOnBand(this.master) !== titleOnBand(m);
-    this.master = m;
+    // (the template's own paste answers are that file's, not this one's)
+    this.master = { ...m, drawing: keepAnswers(m.drawing, this.master.drawing) };
     this.restyleAll();
     if (band) this.slides.forEach((s, i) => { if (!s.canvas) this.titlesOnBand(this.docOf(i), s.layout, m); });
   }
