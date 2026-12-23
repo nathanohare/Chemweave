@@ -11,7 +11,7 @@ import type { PictureWant } from './docx-write';
 import { strFromU8, strToU8, zipSync } from 'fflate';
 import { xmlPart } from './xml';
 import * as rt from '../richtext';
-import { countChanges, decideEverywhere } from '../document/revisions';
+import { countChanges, decideEverywhere, parasAfterCuts } from '../document/revisions';
 import { BOX_MAX, CROP_PICTURE_NOTE, NO_CROP, boxLen, TURN_PICTURE_NOTE, croppedPart, cuts, shownSrc } from './rtf';
 import { fromDataUrl, imageSize, pictureMime as sniffPicture, turnedSize } from '../render/images';
 import { uprightPicture } from '../render/upright';
@@ -22,9 +22,10 @@ import type { BorderLine, Contents, Justify, ParaBorders, ParaStyle, PictureFx, 
 import type { DocStyle } from '../style';
 import { PAGE_SWITCHES, fieldText, pageSwitchFormat } from '../document/fields';
 import { bibliography } from '../document/references';
-import { BOX_PAD, COMPOUND, SHADOWS, emptyContents, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NamedStyle, type NumberPlace, type PageNumFormat, type Float, FLOAT_GAP, floatGaps, withFloat } from '../document/document';
+import { BOX_PAD, COMPOUND, SHADOWS, emptyContents, promoteCompoundMentions, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NamedStyle, type NumberPlace, type PageNumFormat, type Float, FLOAT_GAP, floatGaps, withFloat } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { pagesApart, tablesApart } from '../document/split-tables';
+import { pageOfPlace, type InnerPages, type PageOf } from '../document/inner-objects';
 import { sameHf, sectionsOf } from '../document/sections';
 import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { BORDER_SPACE, cleanBorders, joinsBox } from '../document/para-borders';
@@ -34,10 +35,11 @@ import { inkSteps } from '../design/ink';
 import { inkObjectLine, isInkObject, type InkObject } from '../document/ink-objects';
 import { TOC_INDENT, listItems, listsAll, tocEntries } from '../document/toc';
 import { kid, kids, unzipPackage, PackageError, xml } from './ooxml';
-import { CaptionRefs, DocBuilder, MAX_NOTE_MARK, headingId, styleIdOf } from './doc-build';
-import { isCovered, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE } from '../table';
+import { CaptionRefs, DocBuilder, LONG_MARK_NOTE, MAX_NOTE_MARK, headingId, shortMark, styleIdOf } from './doc-build';
+import { isCovered, tableColumnLimit, wideTableNote, CellRoom, TableFit } from '../table';
 import { maxOf, pushAll } from './min-max';
 import { linePoints, lineTimes } from '../text/line-spacing';
+import { chunkLostNote, TURNED_CELLS_NOTE, chunkKey } from './docx-base';
 
 const NS = {
   office: 'urn:oasis:names:tc:opendocument:xmlns:office:1.0',
@@ -54,6 +56,8 @@ const NS = {
   xml: 'http://www.w3.org/XML/1998/namespace',
   /** LibreOffice's formulas, by which a caption number counts (text:formula="ooow:Figure+1"). */
   ooow: 'http://openoffice.org/2004/writer',
+  /** LibreOffice's own additions, such as text from bottom to top. */
+  loext: 'urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0',
 };
 /** The most characters of a paragraph an index entry round some of its text takes. */
 const MAX_ENTRY = 1000;
@@ -153,8 +157,16 @@ const NUM_FORMAT_OF: Record<PageNumFormat, string> = { decimal: '1', lowerRoman:
 const TITLE_STYLE = 'Table_20_Title';
 const NOTES_STYLE = 'Table_20_Notes';
 
-interface OdStyle { name: string; family: string; parent?: string; display?: string; text: TextProps; para: ParaProps; listStyle?: string; /** The master page it starts a page of (style:master-page-name; '' for none, over its parent's). */ master?: string; /** A frame's style (family graphic): its style:graphic-properties. */ graphic?: Element }
+interface OdStyle { name: string; family: string; parent?: string; display?: string; text: TextProps; para: ParaProps; listStyle?: string; /** The master page it starts a page of (style:master-page-name; '' for none, over its parent's). */ master?: string; /** A frame's style (family graphic): its style:graphic-properties. */ graphic?: Element; /** A table cell's style: the way its text runs (TableCell.textDir), null for across. */ dir?: TableCell['textDir'] | null }
 
+/** The way a turned cell's text runs, as style:writing-mode has it (ODF 1.3 Part 3, 20.404; from bottom to top is LibreOffice's own); lrTbV, across, has none. */
+const CELL_FLOWS: Record<NonNullable<TableCell['textDir']>, string> = { tbRl: 'tb-rl', btLr: 'bt-lr', lrTbV: '', tbRlV: 'tb-rl', tbLrV: 'tb-lr' };
+const FLOW_DIRS = new Map<string, TableCell['textDir']>([['tb-rl', 'tbRl'], ['tb', 'tbRl'], ['bt-lr', 'btLr'], ['tb-lr', 'tbLrV']]);
+/** The way the text of a cell of this style runs; null for across, undefined where the style doesn't say. */
+function cellFlow(el: Element | null): TableCell['textDir'] | null | undefined {
+  const v = attr(el, 'loext', 'writing-mode') ?? attr(el, 'style', 'writing-mode');
+  return v === null || v === 'page' ? undefined : FLOW_DIRS.get(v) ?? null;
+}
 const attr = (el: Element | null | undefined, ns: keyof typeof NS, name: string): string | null => el?.getAttributeNS(NS[ns], name) ?? null;
 
 function textProps(el: Element | null, fonts: Map<string, string>): TextProps {
@@ -368,6 +380,7 @@ class OdtReader {
   /** Numbered items of the body counted as the reader's own counting does, to tell where the standard's numbers differ. */
   private counter = new ListCounter();
   private warnings = new Set<string>();
+  private tableCells = new CellRoom(this.warnings);
   /** Text (with repeated copies) still allowed in tables, across the whole document: MAX_TABLE_TEXT in all. */
   private tableRoom = MAX_TABLE_TEXT;
   /** Pictures and other objects still allowed as copies of a repeated cell or row, across the whole document: MAX_TABLE_OBJECTS in all. */
@@ -481,6 +494,17 @@ class OdtReader {
    * paragraphs. A file with none has no page numbers either.
    */
   private masterHf(stylesDoc: Document | null, content: Document, body: Element): HeaderFooter {
+    if (!stylesDoc) return this.masterParts(null, content, body);
+    // (its paragraphs name styles of styles.xml, whose automatic ones can have the names that the text's own in content.xml have)
+    const { styles, columnWidths, resolvedCache, listKinds, levelKinds, levels, schemes, listStarts } = this;
+    Object.assign(this, { styles: new Map(), columnWidths: new Map(), resolvedCache: new Map(), listKinds: new Map(), levelKinds: new Map(), levels: new Map(), schemes: new Map(), listStarts: new Map() });
+    try {
+      this.readStyles(stylesDoc);
+      return this.masterParts(stylesDoc, content, body);
+    } finally { Object.assign(this, { styles, columnWidths, resolvedCache, listKinds, levelKinds, levels, schemes, listStarts }); }
+  }
+
+  private masterParts(stylesDoc: Document | null, content: Document, body: Element): HeaderFooter {
     const hf = defaultHeaderFooter();
     hf.numbers = 'none';
     const master = this.startMaster(stylesDoc, content, body);
@@ -562,8 +586,8 @@ class OdtReader {
   private plainHf(b: HfBody, size1: OneSize): { zones: [string, string, string]; page: { zone: number; prefix: string } | null } | null {
     if (rt.plainText(b.runs).includes('\n')) return null;
     const ps = b.paras?.[0] ?? {};
-    // (a list item keeps its marker: only its paragraphs say so)
-    if (ps.list) return null;
+    // (a list item keeps its marker, and a paragraph the lines round it, the shading behind it and its indents: only its paragraphs say so)
+    if (ps.list || ps.border || (ps.shade && ps.shade !== '#ffffff') || ps.indent || ps.indentRight || ps.firstLine) return null;
     let zone = ps.align === 'center' ? 1 : ps.align === 'right' ? 2 : 0;
     const texts: [string, string, string] = ['', '', ''];
     let page: { zone: number; prefix: string } | null = null;
@@ -631,6 +655,7 @@ class OdtReader {
       this.styles.set(styleKey(family, name), {
         name, family, parent: attr(s, 'style', 'parent-style-name') ?? undefined, display: attr(s, 'style', 'display-name') ?? undefined,
         text: textProps(kid(s, 'text-properties'), this.fonts), para: { ...(family === 'table' ? breaks(kid(s, 'table-properties')) : paraProps(kid(s, 'paragraph-properties'))), ...pageStart(s) }, master: attr(s, 'style', 'master-page-name') ?? undefined, listStyle: attr(s, 'style', 'list-style-name') ?? undefined,
+        ...(family === 'table-cell' ? { dir: cellFlow(kid(s, 'table-cell-properties')) } : {}),
         ...(family === 'graphic' && kid(s, 'graphic-properties') ? { graphic: kid(s, 'graphic-properties')! } : {}),
       });
     }
@@ -660,6 +685,13 @@ class OdtReader {
         if (starts.size) this.listStarts.set(name, starts);
       }
     }
+  }
+
+  /** The way the text of a cell in this style runs, from the style or the ones it is based on. */
+  private cellDir(name: string | null): TableCell['textDir'] {
+    let cur = name ? this.styles.get(styleKey('table-cell', name)) : undefined;
+    for (let n = 0; cur && n < 20; n++) { if (cur.dir !== undefined) return cur.dir ?? undefined; cur = cur.parent ? this.styles.get(styleKey('table-cell', cur.parent)) : undefined; }
+    return undefined;
   }
 
   private readPage(d: Document, master: Element | null): void {
@@ -826,7 +858,7 @@ class OdtReader {
             // with, has no paragraph to number: it is not counted, nor is a header, whose paragraphs have no number)
             const header = item.localName === 'list-header';
             let want: number | undefined;
-            if (kind === 'number' && !none && !header && isPara(kids(item)[0] ?? el)) {
+            if (kind === 'number' && !none && !header && isPara(kids(item).find((k) => ITEM_TEXT.has(k.localName)) ?? el)) {
               const given = attr(item, 'text', 'start-value'), sv = Math.round(Number(given));
               want = given !== null && Number.isFinite(sv) && sv >= 0 ? Math.min(MAX_START, sv) : run.n[level] === undefined ? first : run.n[level]! + 1;
               run.n[level] = want;
@@ -1246,7 +1278,8 @@ class OdtReader {
           if (this.nest >= MAX_NEST) { this.warnings.add(NESTED_NOTE); break; }
           this.nest++;
           try { if (body) this.blocks(kids(body), { list: null }, inner); } finally { this.nest--; }
-          const note: DocObject = { kind: 'note', ...(attr(c, 'text', 'note-class') === 'endnote' ? { end: true } : {}), runs: inner.runs.length ? rt.normalizeRuns(inner.runs) : [{ ...look, text: '' }], paras: inner.paras, ...(mark && mark.length <= MAX_NOTE_MARK ? { mark } : {}) };
+          const note: DocObject = { kind: 'note', ...(attr(c, 'text', 'note-class') === 'endnote' ? { end: true } : {}), runs: inner.runs.length ? rt.normalizeRuns(inner.runs) : [{ ...look, text: '' }], paras: inner.paras, ...(mark ? { mark: shortMark(mark) } : {}) };
+          if (mark && mark.length > MAX_NOTE_MARK) this.warnings.add(LONG_MARK_NOTE);
           this.holdObject(note, out, look, cell);
           break;
         }
@@ -1260,11 +1293,13 @@ class OdtReader {
           const fmt = attr(c, 'style', 'num-format');
           const format = fmt === null || fmt === '1' ? 'decimal' : PAGE_FORMATS.get(fmt);
           const kept = attr(c, 'text', 'fixed') === 'true' || this.inCaption || !format || (c.localName === 'page-number' && ((at && at !== 'current') || (by && Number.isFinite(by))));
-          if (!kept && this.pageFormat === undefined) this.pageFormat = format;
+          // (the page numbers' format is the document's; a number of pages in roman numerals is alone in it)
+          const count = c.localName === 'page-count';
+          if (!kept && this.pageFormat === undefined && !(count && format !== 'decimal')) this.pageFormat = format;
           // (one in a format of its own among numbers written 1, 2, 3 is shown so, as Word's PAGE \\* roman is)
-          const own = !kept && this.pageFormat === 'decimal' && format !== 'decimal';
+          const own = !kept && format !== 'decimal' && (this.pageFormat === 'decimal' || (count && this.pageFormat !== format));
           if (kept || (this.pageFormat !== format && !own)) { this.inline(c, look, out, link, cell); break; }
-          const code = c.localName === 'page-number' ? 'page' as const : 'numpages' as const;
+          const code = count ? 'numpages' as const : 'page' as const;
           this.holdObject({ kind: 'field', code, ...(own ? { instr: `${code === 'page' ? 'PAGE' : 'NUMPAGES'} \\* ${PAGE_SWITCHES[format!]}` } : {}) }, out, look, cell, link);
           break;
         }
@@ -1568,56 +1603,63 @@ class OdtReader {
     while (last >= 0 && repeat(rowEls[last].el, 'rows') > 1 && !filled(rowEls[last].el)) last--;
     // (no more than a million cells, every row filled out to the widest so far: rows past that are
     // left out, and said so)
-    let widest = cols.length;
+    const fit = new TableFit(this.tableCells);
     // (and no more than so much text in all, counting each repeated copy: a few bytes repeating a
     // long cell a million times would otherwise fill memory)
     // (the budget is the whole document's, so many tables each repeating a big cell stay bounded too)
     for (const r of rowEls.slice(0, last + 1)) {
-      if (rows.length >= rowsWithin(widest)) { this.warnings.add(LONG_TABLE_NOTE); break; }
       // (each table keeps its first row, as a later table met after the budget is spent would otherwise be left empty)
       if (this.tableRoom <= 0 && rows.length) { this.warnings.add(LONG_TEXT_TABLE_NOTE); break; }
       const row: TableCell[] = [];
-      let rowWeight = 0, rowObjects = 0;
+      // (its cells as the file has them, each once)
+      const own: TableCell[] = [];
+      let rowWeight = 0, rowObjects = 0, covered = 0;
       for (const c of kids(r.el)) {
         // (cells past the last column left out: said so when they hold anything)
         if (row.length >= MAX_COLS) { if (c.textContent?.trim()) this.warnings.add(wideTableNote(MAX_COLS)); continue; }
         const times = Math.min(repeat(c, 'columns'), MAX_COLS - row.length);
-        if (c.localName === 'covered-table-cell') { for (let i = 0; i < times; i++) row.push({ runs: [{ text: '' }] }); rowWeight += times * 22; continue; }
+        if (c.localName === 'covered-table-cell') { for (let i = 0; i < times; i++) row.push({ runs: [{ text: '' }] }); rowWeight += times * 22; covered++; continue; }
         if (c.localName !== 'table-cell') continue;
         const inner = { runs: [] as TextRun[], paras: [] as ParaStyle[] };
         this.blocks(kids(c), { list: null }, inner);
         const span = Number(attr(c, 'table', 'number-columns-spanned') ?? '1');
         const down = Number(attr(c, 'table', 'number-rows-spanned') ?? '1');
         const cell: TableCell = { runs: inner.runs.length ? rt.normalizeRuns(inner.runs) : [{ text: '' }], ...(inner.paras.some((p) => Object.values(p).some((v) => v !== undefined)) ? { paras: inner.paras } : {}), ...(span > 1 ? { span } : {}), ...(down > 1 ? { rowSpan: down } : {}) };
+        const dir = this.cellDir(attr(c, 'table', 'style-name'));
+        if (dir) { cell.textDir = dir; if (cell.runs.some((x) => x.text)) this.warnings.add(TURNED_CELLS_NOTE); }
         // (the cell's own text counted once; each copy a repeat makes counts its pictures and other objects too, which are copied with it)
         const text = JSON.stringify(cell).length, copy = text + this.objectWeight(cell);
         // (and the objects they copy: a few bytes of text repeating a small picture would otherwise fill memory with objects, however little text it holds)
         const objects = this.objectCount(cell);
         const byText = Math.max(1, Math.min(times, 1 + Math.floor(Math.max(0, this.tableRoom - text) / copy)));
-        const fit = objects ? Math.max(1, Math.min(byText, 1 + Math.floor(this.objectRoom / objects))) : byText;
-        if (fit < times) this.warnings.add(fit < byText ? LONG_OBJECT_TABLE_NOTE : LONG_TEXT_TABLE_NOTE);
-        this.objectRoom -= (fit - 1) * objects;
-        rowObjects += fit * objects;
-        for (let i = 0; i < fit; i++) row.push(i ? this.cloneCell(cell) : cell);
+        const copies = objects ? Math.max(1, Math.min(byText, 1 + Math.floor(this.objectRoom / objects))) : byText;
+        if (copies < times) this.warnings.add(copies < byText ? LONG_OBJECT_TABLE_NOTE : LONG_TEXT_TABLE_NOTE);
+        this.objectRoom -= (copies - 1) * objects;
+        rowObjects += copies * objects;
+        own.push(cell);
+        for (let i = 0; i < copies; i++) row.push(i ? this.cloneCell(cell) : cell);
         // (the copies left out kept as empty cells, so the cells after them stay in their own columns)
-        for (let i = fit; i < times; i++) row.push({ runs: [{ text: '' }] });
-        this.tableRoom -= text + (fit - 1) * copy;
-        rowWeight += fit * copy;
+        for (let i = copies; i < times; i++) row.push({ runs: [{ text: '' }] });
+        this.tableRoom -= text + (copies - 1) * copy;
+        rowWeight += copies * copy;
       }
-      widest = Math.max(widest, row.length);
       const weight = Math.max(1, rowWeight);
       const byText = 1 + Math.max(0, Math.floor(this.tableRoom / weight));
       const byObjects = rowObjects ? 1 + Math.floor(this.objectRoom / rowObjects) : Infinity;
-      const times = Math.max(0, Math.min(repeat(r.el, 'rows'), rowsWithin(widest) - rows.length, byText, byObjects));
-      if (times < repeat(r.el, 'rows')) this.warnings.add(times === byObjects && byObjects < byText ? LONG_OBJECT_TABLE_NOTE : times === byText ? LONG_TEXT_TABLE_NOTE : LONG_TABLE_NOTE);
-      this.tableRoom -= Math.max(0, times - 1) * weight;
-      this.objectRoom -= Math.max(0, times - 1) * rowObjects;
+      const asked = repeat(r.el, 'rows'), allowed = Math.min(asked, byText, byObjects);
+      const times = fit.repeat(row.length, own.length + covered, allowed);
+      if (times === allowed && allowed < asked) this.warnings.add(byObjects < byText ? LONG_OBJECT_TABLE_NOTE : LONG_TEXT_TABLE_NOTE);
+      if (!times) break;
+      this.tableRoom -= (times - 1) * weight;
+      this.objectRoom -= (times - 1) * rowObjects;
       for (let i = 0; i < times; i++) {
         if (r.head) head++;
-        rows.push(i ? row.map((c) => this.cloneCell(c)) : row);
+        // (the places a merged cell covers are not kept in a tight row, so it covers none)
+        rows.push(i ? row.map((c) => this.cloneCell(c)) : fit.tight ? own.map(({ span: _, ...c }) => c) : row);
       }
     }
-    const n = Math.max(cols.length, maxOf(rows.map((r) => r.length)));
+    const n = fit.tight ? Math.max(1, rows[0].length) : fit.end(cols.length);
+    cols.length = Math.min(cols.length, n);
     while (cols.length < n) cols.push(72);
     // (a merged cell reaches no further than the table, table:number-columns-spanned and table:number-rows-spanned, ODF 1.3 Part 3: a damaged file can give any)
     for (let r = 0; r < rows.length; r++) {
@@ -1766,6 +1808,8 @@ function bordersOf(p: ParaProps): { border?: ParaBorders } {
   return border ? { border } : {};
 }
 
+/** What a list item's text is made of: a page's end (text:soft-page-break), the number it showed (text:number) and marks of bookmarks and changes can stand before it. */
+const ITEM_TEXT = new Set(['p', 'h', 'list', 'numbered-paragraph', 'table', 'section']);
 /** A paragraph or heading. */
 const isPara = (e: Element): boolean => e.localName === 'p' || e.localName === 'h';
 
@@ -1915,6 +1959,8 @@ export interface OdtDeps {
   svgToPng?(svg: string, w: number, h: number): Promise<Uint8Array>;
   /** How each paragraph's page is labelled, and how many pages the text has, as laid out here (what a page count field shows in the saved file; 1 when not laid out). */
   pages?: string[];
+  /** The pages of table rows and text boxes as laid out here, for a page reference to a bookmark in one. */
+  innerPages?: InnerPages;
   pageCount?: number;
   /** Told what was left out of the file (each note once), to say so when it is saved. */
   warn?(note: string): void;
@@ -2138,9 +2184,9 @@ class OdtWriter {
   }
 
   /** The page each paragraph is on as laid out here (what a PAGEREF shows in the saved file); none when not laid out. */
-  private get pageOf(): ((p: number) => string) | undefined {
+  private get pageOf(): PageOf | undefined {
     const pages = this.deps.pages;
-    return pages ? (p) => pages[p] ?? '' : undefined;
+    return pages ? pageOfPlace(pages, this.deps.innerPages) : undefined;
   }
 
   /** The named style (as this file has it) of the paragraph whose text is being written: what a run says nothing of is taken from it. */
@@ -2282,6 +2328,8 @@ class OdtWriter {
     // (a header's page number made for the writing has no text worked out: the first page's)
     // (and any other field in a header or footer: what it shows on the first page, as a body's fields show theirs)
     const shown = this.fields.get(r.obj!) ?? (o.kind === 'field' ? hfFieldText(o, this.t, '1', this.pageTotal, this.pageOf, this.fieldCache, 0, this.fields) : undefined);
+    // (the words that stand for an embedded part not shown here, which only a Word file can hold)
+    if (chunkKey(o)) this.deps.warn?.(chunkLostNote(this.t, o));
     if (shown !== undefined && o.kind !== 'note') {
       // the page number and the number of pages stay live fields (text:page-number, text:page-count: ODF 1.3 Part 3, 7.7), with
       // what they show where saved (the first page: the pages aren't laid out here) as their text
@@ -2507,7 +2555,7 @@ class OdtWriter {
         const inner = await this.paragraphs(paras, cellParas, 'Table_20_Contents');
         // (a merge reaches no further than the table: ODF 1.3 Part 3, table:number-columns-spanned and table:number-rows-spanned)
         const across = Math.min(Math.floor(c.span ?? 1), tb.cols.length - k), down = Math.min(Math.floor(c.rowSpan ?? 1), tb.rows.length - r);
-        out += `<table:table-cell table:style-name="${this.prefix}Cell" office:value-type="string"${across > 1 ? ` table:number-columns-spanned="${across}"` : ''}${down > 1 ? ` table:number-rows-spanned="${down}"` : ''}>${inner}</table:table-cell>`;
+        out += `<table:table-cell table:style-name="${this.cellStyle(c.textDir)}" office:value-type="string"${across > 1 ? ` table:number-columns-spanned="${across}"` : ''}${down > 1 ? ` table:number-rows-spanned="${down}"` : ''}>${inner}</table:table-cell>`;
       }
       out += '</table:table-row>';
       if (r === head - 1) out += '</table:table-header-rows>';
@@ -2678,6 +2726,14 @@ class OdtWriter {
     return out + lists.close();
   }
 
+  /** The ways text runs in turned cells so far, each a style of its own. */
+  private cellFlows = new Set<string>();
+  private cellStyle(dir: TableCell['textDir']): string {
+    const flow = dir && Object.hasOwn(CELL_FLOWS, dir) ? CELL_FLOWS[dir] : '';
+    if (flow) this.cellFlows.add(flow);
+    return `${this.prefix}Cell${flow ? `_${flow}` : ''}`;
+  }
+
   autoStyles(cell = true): string {
     let out = '';
     for (const [key, name] of this.autoPara) {
@@ -2691,6 +2747,7 @@ class OdtWriter {
     for (const [name, w] of this.colWidths) out += `<style:style style:name="${name}" style:family="table-column"><style:table-column-properties style:column-width="${pt(w)}"/></style:style>`;
     // (the table cells' style: content.xml's own, or, in styles.xml, its own copy when a header or footer has a table)
     if (cell || this.colWidths.length) out += `<style:style style:name="${this.prefix}Cell" style:family="table-cell"><style:table-cell-properties fo:padding="2pt" fo:border="0.5pt solid #000000"/></style:style>`;
+    for (const flow of this.cellFlows) out += `<style:style style:name="${this.prefix}Cell_${flow}" style:family="table-cell"><style:table-cell-properties fo:padding="2pt" fo:border="0.5pt solid #000000" ${flow === 'bt-lr' ? 'loext' : 'style'}:writing-mode="${flow}"/></style:style>`;
     return out;
   }
 
@@ -2743,19 +2800,23 @@ class OdtWriter {
 }
 
 function nsDecl(): string {
-  return ['office', 'style', 'text', 'table', 'draw', 'fo', 'xlink', 'svg', 'meta', 'ooow'].map((k) => `xmlns:${k}="${NS[k as keyof typeof NS]}"`).join(' ');
+  return ['office', 'style', 'text', 'table', 'draw', 'fo', 'xlink', 'svg', 'meta', 'ooow', 'loext'].map((k) => `xmlns:${k}="${NS[k as keyof typeof NS]}"`).join(' ');
 }
 
 /** The document as an OpenDocument text. */
 export async function writeOdt(t: DocText, deps: OdtDeps = {}): Promise<Uint8Array> {
   // (tracked changes saved as the text will read, every one accepted: no revision marks are written here, and said so)
-  if (countChanges(t)) { deps.warn?.(ODT_CHANGES_NOTE); t = decideEverywhere(t, true); }
+  // (the pages were found with the deleted text there: each paragraph left is on the page it was on)
+  let pages = deps.pages;
+  if (countChanges(t)) { deps.warn?.(ODT_CHANGES_NOTE); pages = pagesApart(pages, parasAfterCuts(t.runs)); t = decideEverywhere(t, true); }
+  // (a compound number whose own mention was deleted made real in the first one left, as docx-write and rtf do: the numbers after it stay fields)
+  t = promoteCompoundMentions(t);
   // (the objects copied: a plain header's page number is made a field object here, for the writing)
   t = { ...t, objects: { ...t.objects } };
   // (a table sharing its paragraph with text is split from it: a text:p can't hold a table)
   const apart = tablesApart(t, false);
   t = apart.t;
-  const w = new OdtWriter(t, { ...deps, pages: pagesApart(deps.pages, apart.from) });
+  const w = new OdtWriter(t, { ...deps, pages: pagesApart(pages, apart.from) });
   const body = await w.body();
   // the headers and footers, on the master page (a later section's own are not written here: said so)
   const master = await w.masterParts();

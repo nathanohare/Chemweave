@@ -2,9 +2,9 @@
 // you choose. A frame that follows its contents is refitted at the end of every change, inside
 // the same undo step, so it grows when a structure grows and moves when its contents move.
 
-import type { Arrow, Doc, Entity, Frame, Shape } from '../model';
-import type { Rect } from '../geom';
-import { selectionBox, POINTS, rememberingMeasure, pieces, type Measure, type Selection } from './arrange';
+import { type Arrow, type Atom, type Caption, type Doc, type Entity, type Frame, type Shape, isDataFrame } from '../model';
+import type { Rect, Vec } from '../geom';
+import { selectionBox, POINTS, rememberingMeasure, pieces, type Measure, type Selection, carriesContents } from './arrange';
 import { shapeBox } from '../objects';
 
 /** The default gap round a frame's contents: half a bond length, as boxes round schemes are usually drawn. */
@@ -30,6 +30,13 @@ export function frameMembers(doc: Doc, f: Frame): Selection {
 export function frameBox(doc: Doc, f: Frame, m: Measure): Rect | null {
   const b = selectionBox(doc, frameMembers(doc, f), m);
   return b && { x1: b.x1 - f.padX, y1: b.y1 - f.padY, x2: b.x2 + f.padX, y2: b.y2 + f.padY };
+}
+
+/** Does a frame drawn by hand hold nothing any more (all it held was deleted)? Fit Now then takes what lies in it. */
+export function holdsNothing(doc: Doc, s: Shape): boolean {
+  if (!s.frame || isDataFrame(s)) return false;
+  const mem = frameMembers(doc, s.frame);
+  return !(mem.atoms.size + mem.captions.size + mem.arrows.size + mem.shapes.size);
 }
 
 /** A new frame shape round the selection (frames already in it are left out of what it surrounds). */
@@ -72,21 +79,53 @@ const same = (a: Rect, b: Rect) => Math.abs(a.x1 - b.x1) + Math.abs(a.y1 - b.y1)
 export function refitFrames(doc: Doc, before: ReadonlyMap<string, Entity | null>, m: Measure): void {
   for (const s of [...doc.shapes.values()]) {
     const f = s.frame;
-    if (!f?.fit) continue;
+    // (a diagram that says it doesn't follow its contents still takes them along: see below)
+    if (!f || !carriesContents(s)) continue;
     const mem = frameMembers(doc, f);
     const touched = (k: string, ids: Iterable<number>) => { for (const id of ids) if (before.has(k + id)) return true; return false; };
     // a removed atom of the structure no longer shows up in its fragment, so check the list as well
     const inside = touched('a', mem.atoms) || touched('a', f.atoms) || touched('b', mem.bonds) || touched('c', f.captions) || touched('r', f.arrows) || touched('s', f.shapes);
     const old = before.get('s' + s.id) as Shape | null | undefined;
+    if (!f.fit) {
+      // turned with its contents, it goes round them again if they now reach out of it
+      const now = old && inside && old.frame ? selectionBox(doc, mem, m) : null, o = shapeBox(s);
+      if (now && (now.x1 < o.x1 || now.y1 < o.y1 || now.x2 > o.x2 || now.y2 > o.y2)) refitTo(doc, s, frameBox(doc, f, m)!);
+      continue;
+    }
     // a new gap, or fitting switched on, refits it too
-    const settings = !!old && (old.frame?.padX !== f.padX || old.frame?.padY !== f.padY || !old.frame?.fit);
+    // (as does Fit Now on an emptied frame, which gives it other contents)
+    const lists = (x: Frame | undefined) => JSON.stringify([x?.atoms, x?.captions, x?.arrows, x?.shapes]);
+    const settings = !!old && (old.frame?.padX !== f.padX || old.frame?.padY !== f.padY || !old.frame?.fit || (!isDataFrame(s) && lists(old.frame) !== lists(f)));
     if (!inside && !settings) {
       if (old && !same(shapeBox(old), shapeBox(s))) doc.updateShape(s.id, { frame: { ...f, fit: false } });
       continue;
     }
-    const b = frameBox(doc, f, m);
+    // (thousands of labels aren't measured again when all of it only moved)
+    const by = !settings && mem.atoms.size > MANY ? movedBy(doc, before, mem) : null, was = by && shapeBox((old ?? s) as Shape);
+    const b = by && was ? { x1: was.x1 + by.x, y1: was.y1 + by.y, x2: was.x2 + by.x, y2: was.y2 + by.y } : frameBox(doc, f, m);
     if (b && !same(b, shapeBox(s))) refitTo(doc, s, b);
   }
+}
+
+/** A frame with more atoms than this moves with its contents, when they only moved, without measuring them. */
+const MANY = 1000;
+
+/** How far a change moved structures and text that it did nothing else to, all by the same distance (null when it did, or there is an arrow or shape among them). */
+function movedBy(doc: Doc, before: ReadonlyMap<string, Entity | null>, mem: Selection): Vec | null {
+  if (mem.arrows.size || mem.shapes.size) return null;
+  for (const id of mem.bonds) if (before.has('b' + id)) return null;
+  let by: Vec | null = null;
+  const moved = (was: Entity | null | undefined, now: Atom | Caption): boolean => {
+    if (!was) return false;
+    const w = was as Atom | Caption, d = { x: now.x - w.x, y: now.y - w.y };
+    by ??= d;
+    if (Math.abs(d.x - by.x) > 1e-6 || Math.abs(d.y - by.y) > 1e-6) return false;
+    const a = w as unknown as Record<string, unknown>, b = now as unknown as Record<string, unknown>, keys = Object.keys(b);
+    return keys.length === Object.keys(a).length && keys.every((k) => k === 'x' || k === 'y' || a[k] === b[k]);
+  };
+  for (const id of mem.atoms) if (!moved(before.get('a' + id), doc.atoms.get(id)!)) return null;
+  for (const id of mem.captions) if (!moved(before.get('c' + id), doc.captions.get(id)!)) return null;
+  return by;
 }
 
 /**
@@ -132,14 +171,14 @@ export function fillFrameMembers(doc: Doc, m: Measure = POINTS): void {
   // with what it holds for the next)
   m = rememberingMeasure(m);
   for (const s of [...doc.shapes.values()]) {
-    if (!s.frame || s.frame.atoms.length + s.frame.captions.length + s.frame.arrows.length + s.frame.shapes.length) continue;
+    if (!s.frame || s.frame.empty || s.frame.atoms.length + s.frame.captions.length + s.frame.arrows.length + s.frame.shapes.length) continue;
     doc.updateShape(s.id, { frame: { ...s.frame, ...thingsInside(doc, shapeBox(s), m, s.id) } });
   }
 }
 
 /** A frame's settings as saved in a file (what it surrounds is worked out again on opening). */
 export function frameTag(f: Frame): string {
-  return JSON.stringify({ padX: f.padX, padY: f.padY, fit: f.fit });
+  return JSON.stringify({ padX: f.padX, padY: f.padY, fit: f.fit, ...(f.empty ? { empty: true } : {}) });
 }
 
 export function frameFromTag(text: string | null): Frame | undefined {
@@ -147,7 +186,7 @@ export function frameFromTag(text: string | null): Frame | undefined {
   try {
     const v = JSON.parse(text) as Partial<Frame>;
     const n = (x: unknown, d: number) => (typeof x === 'number' && isFinite(x) && x >= 0 ? x : d);
-    return { atoms: [], captions: [], arrows: [], shapes: [], padX: n(v.padX, 7), padY: n(v.padY, 7), fit: v.fit !== false };
+    return { atoms: [], captions: [], arrows: [], shapes: [], padX: n(v.padX, 7), padY: n(v.padY, 7), fit: v.fit !== false, ...(v.empty === true ? { empty: true } : {}) };
   } catch {
     return undefined;
   }

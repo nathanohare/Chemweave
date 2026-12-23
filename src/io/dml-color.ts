@@ -10,6 +10,8 @@
 //    0000FF is 000080).
 // Alpha changes are not colours and are read where see-through amounts are.
 
+import { presetColorHex } from '../css-colors';
+
 /**
  * A DrawingML percentage as a fraction (1 is 100%): thousandths of a percent as Office writes
  * them ("50000"), or with a percent sign as Strict files and the standard's examples write them
@@ -19,6 +21,12 @@ export function dmlFraction(v: string | null | undefined, dflt = 0): number {
   if (v === null || v === undefined || v.trim() === '') return dflt;
   const t = v.trim();
   const n = t.endsWith('%') ? parseFloat(t) / 100 : Number(t) / 100000;
+  return Number.isFinite(n) ? n : dflt;
+}
+
+/** A DrawingML angle (ST_Angle, 20.1.10.3: 60,000ths of a degree) in degrees; `dflt` where there is none, or none that is a number. */
+export function dmlDegrees(v: string | null | undefined, dflt = 0): number {
+  const n = /^\s*[+-]?\d+(\.\d+)?\s*$/.test(v ?? '') ? Number(v) / 60000 : NaN;
   return Number.isFinite(n) ? n : dflt;
 }
 
@@ -96,6 +104,25 @@ export function hslHex(hue: number, sat: number, lum: number): string {
   return hexOf(fromHsl(clamp(hue / 21600000), clamp(sat), clamp(lum)));
 }
 
+/**
+ * The color of an a:scrgbClr or a:hslClr as "RRGGBB" (ECMA-376 Part 1, 20.1.2.3.30 and 20.1.2.3.13); null for another element. A part
+ * that is no number is taken as the middle (a full saturation, a hue of 0), not as none, which could make a damaged color black.
+ */
+export function partsColorHex(c: Pick<Element, 'localName' | 'getAttribute'>): string | null {
+  const part = (k: string, dflt = 0.5) => dmlFraction(c.getAttribute(k), dflt);
+  if (c.localName === 'scrgbClr') return linearHex(part('r'), part('g'), part('b'));
+  return c.localName === 'hslClr' ? hslHex(dmlDegrees(c.getAttribute('hue')) * 60000, part('sat', 1), part('lum')) : null;
+}
+
+/**
+ * A theme color's RRGGBB from its slot's color element (CT_Color, ECMA-376 Part 1, 20.1.6.2 clrScheme): a system color's last color,
+ * a color given by its parts or its name as the color it is, else its value; null where it has none.
+ */
+export function themeSlotHex(c: Element): string | null {
+  if (c.localName === 'sysClr') return systemColorHex(c);
+  return partsColorHex(c) ?? (c.localName === 'prstClr' ? presetColorHex(c.getAttribute('val') ?? '') : c.getAttribute('val'));
+}
+
 /** A colour ("RRGGBB") with the changes in `mods` (the colour element's children) applied, as "#rrggbb". */
 export function applyColorMods(hex: string, mods: Iterable<Pick<Element, 'localName' | 'getAttribute'>>): string {
   const n = parseInt(hex.padStart(6, '0').slice(-6), 16);
@@ -110,7 +137,7 @@ export function applyColorMods(hex: string, mods: Iterable<Pick<Element, 'localN
     if (k >= 0) {
       // red, green, blue (set), redMod... (scaled), redOff... (moved)
       const op = name.slice(RGB[k].length);
-      c[k] = clamp(op === 'Mod' ? c[k] * f : op === 'Off' ? c[k] + dmlFraction(raw) : f);
+      c[k] = clamp(op === 'Mod' ? c[k] * f : op === 'Off' ? c[k] + dmlFraction(raw) : dmlFraction(raw, c[k]));
       continue;
     }
     switch (name) {
@@ -124,8 +151,8 @@ export function applyColorMods(hex: string, mods: Iterable<Pick<Element, 'localN
       case 'sat': inHsl((h, _s, l) => fromHsl(h, clamp(f), l)); break;
       // hue: 60,000ths of a degree; an offset stops at 0 and 360 degrees
       case 'hueMod': inHsl((h, s, l) => fromHsl(clamp(h * f), s, l)); break;
-      case 'hueOff': inHsl((h, s, l) => fromHsl(clamp(h + Number(raw ?? 0) / 21600000), s, l)); break;
-      case 'hue': inHsl((_h, s, l) => fromHsl(clamp(Number(raw ?? 0) / 21600000), s, l)); break;
+      case 'hueOff': inHsl((h, s, l) => fromHsl(clamp(h + dmlDegrees(raw) / 360), s, l)); break;
+      case 'hue': inHsl((h, s, l) => fromHsl(clamp(dmlDegrees(raw, h * 360) / 360), s, l)); break;
       case 'comp': inHsl((h, s, l) => fromHsl(h + 0.5, s, l)); break;
       case 'inv': c = c.map((v) => 1 - v) as Rgb; break;
       // gray: weighted as LibreOffice weighs it for Office's files

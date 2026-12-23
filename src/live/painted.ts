@@ -6,7 +6,7 @@ import type { Doc } from '../model';
 import type { Rect } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { figureHeld } from '../editor/frames';
-import { arrowBox, paintedBox } from '../objects';
+import { arrowBox, paintedBox, turnsIn } from '../objects';
 import { isHidden, shownFragments } from './visible';
 
 export interface PaintedThing { what: 'structure' | 'text' | 'arrow' | 'shape'; box: Rect }
@@ -16,7 +16,7 @@ export function paintedObjects(doc: Doc, shownOnly = false): PaintedThing[] {
   const held = shownOnly ? figureHeld(doc).hidden : null;
   const out: PaintedThing[] = [];
   for (const c of doc.captions.values()) if (!held || !(isHidden(c) || held.captions.has(c.id))) out.push({ what: 'text', box: doc.captionExtent(c) });
-  for (const r of doc.arrows.values()) if (!held || !(isHidden(r) || held.arrows.has(r.id))) out.push({ what: 'arrow', box: arrowBox(r) });
+  for (const r of doc.arrows.values()) if (!held || !(isHidden(r) || held.arrows.has(r.id))) out.push({ what: 'arrow', box: arrowBox(r, turnsIn(doc.shapes)) });
   for (const s of doc.shapes.values()) if (!held || !isHidden(s)) out.push({ what: 'shape', box: paintedBox(s, doc.style.lineWidth) });
   return out;
 }

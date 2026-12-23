@@ -8,7 +8,7 @@
 import type { BackgroundRemoval, PictureFx } from '../model';
 import { SEPIA_LIGHT, WASHOUT, isAdjustGd, knownShape, tidyFx } from '../render/picture-fx';
 import { hex6, kid, kids, NS } from './ooxml';
-import { applyColorMods, dmlFraction, opacityOf, systemColorHex } from './dml-color';
+import { applyColorMods, dmlFraction, opacityOf, partsColorHex, systemColorHex } from './dml-color';
 import { presetColorHex } from '../css-colors';
 
 /** Office 2010's drawing namespace, and the blip extension that holds a picture's layer and effects. */
@@ -102,6 +102,7 @@ function colourIn(el: Element | null): string | null {
     if (/^(dk1|tx1)$/i.test(v)) hex = '000000';
     else if (/^(lt1|bg1)$/i.test(v)) hex = 'ffffff';
   } else if (el.localName === 'sysClr') hex = systemColorHex(el);
+  else hex = partsColorHex(el);
   return hex ? applyColorMods(hex, kids(el)) : null;
 }
 
@@ -143,7 +144,7 @@ export function readPictureFx(blip: Element | null, spPr: Element | null, color:
       case 'grayscl': fx.recolor = { kind: 'grey' }; break;
       case 'biLevel': fx.recolor = { kind: 'bw', ...(num(el, 'thresh', 0.5) !== 0.5 ? { level: num(el, 'thresh', 0.5) } : {}) }; break;
       case 'duotone': {
-        const [a, b] = kids(el).map((k) => color(k)?.toLowerCase());
+        const [a, b] = kids(el).map((k) => (color(k) ?? colourIn(k))?.toLowerCase());
         if (a && b) fx.recolor = a === '#000000' && b === SEPIA_LIGHT ? { kind: 'sepia' } : { kind: 'tint', dark: a, light: b };
         else dropped = true;
         break;
@@ -157,7 +158,7 @@ export function readPictureFx(blip: Element | null, spPr: Element | null, color:
         // Set Transparent Color: the color made see-through (its clrTo with alpha 0, as Office writes it).
         // A color changed to another opaque one, or made only partly see-through, as other programs may write,
         // isn't that: not kept here
-        const from = colourIn(kids(kid(el, 'clrFrom'))[0] ?? null);
+        const c = kids(kid(el, 'clrFrom'))[0], from = c ? (color(c) ?? colourIn(c))?.toLowerCase() : null;
         const to = kids(kid(el, 'clrTo'))[0] ?? null;
         if (from && opacityOf(to) < 0.01) fx.clear = from;
         else dropped = true;
