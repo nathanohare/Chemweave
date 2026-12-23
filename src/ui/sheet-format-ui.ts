@@ -13,7 +13,7 @@ import { criteriaNumber } from '../sheet/fn-criteria';
 import { readTyped } from '../sheet/values';
 import { pickedCells } from './picked-cells';
 import { tableNames } from '../sheet/query-sheet';
-import { Range, parseRange, rangeName, cellName, rangesOverlap, rangeMinus, keyOf, rowOf, colOf, inRange, MAX_ROWS, MAX_COLS, SHIFT_OFF_SHEET } from '../sheet/refs';
+import { Range, typedRange, rangeName, cellName, rangesOverlap, rangeMinus, keyOf, rowOf, colOf, inRange, MAX_ROWS, MAX_COLS, SHIFT_OFF_SHEET } from '../sheet/refs';
 import {
   CondFormat, CfRule, CfLook, CfOp, CfValue, IconSetName, newCondFormat, scaleRule, describeRule,
   PRESET_LOOKS, PRESET_SCALES, PRESET_BARS, ICON_SETS, rulesAt, mixColour, ruleHome,
@@ -78,7 +78,7 @@ export function parseRanges(text: string): Range[] | null {
   if (!parts.length) return null;
   const out: Range[] = [];
   for (const p of parts) {
-    const r = parseRange(p);
+    const r = typedRange(p);
     if (!r) return null;
     out.push(r);
   }
@@ -632,7 +632,7 @@ export class SheetFormatting {
       { name: 'header', label: 'My table has headers', type: 'checkbox', value: 'true' },
     ]);
     if (!got) return;
-    const range = parseRange(got.range);
+    const range = typedRange(got.range);
     if (!range) { this.host.flash('The cells don\'t read as a range (like A1:D20).'); return; }
     if (s.tables.some((t) => rangesOverlap(t.range, range))) { this.host.flash('Those cells overlap a table already.'); return; }
     const header = got.header === 'true';

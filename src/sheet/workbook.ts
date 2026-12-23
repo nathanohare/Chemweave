@@ -14,8 +14,8 @@ import type { KeptSheetOle } from '../io/xlsx-ole';
 import { shiftOle } from './ole-anchor';
 import type { RowMoves } from './row-moves';
 import type { Contents } from '../model';
-import type { DocStyle } from '../style';
-import { ACS_1996 } from '../style';
+import type { DocStyle, PasteAnswers } from '../style';
+import { ACS_1996, ANSWERS_STEP, keepAnswers } from '../style';
 import { Chart, mapChartRefs } from './chart';
 import { Dashboard, mapDashboardRefs, renameTableInDashboard } from './dashboard';
 import { type RefToken, Node, parseFormula, shiftFormula, shiftTree, adjustFormula, adjustRef, mapRefs, moveNameRef, moveNameRefWith, nameRefAt, nameTreeAt, refText, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, tokenize, type Token } from './formula';
@@ -3207,8 +3207,11 @@ function allowedSet(cond: { allowed: string[] }): Set<string> {
   return set;
 }
 
-/** The sum ranges SUMIF and AVERAGEIF read, sized to the range tested (see sumRangeSized). */
-function sumRangesIn(n: Node, named: (name: string) => RefToken | undefined): RefToken[] {
+/**
+ * The sum ranges SUMIF and AVERAGEIF read, sized to the range tested (see sumRangeSized).
+ * `other`: told of each one whose size or place isn't written, with the range tested when that is.
+ */
+export function sumRangesIn(n: Node, named: (name: string) => RefToken | undefined, other?: (criteria: RefToken | Node, sum: Node) => void): RefToken[] {
   const out: RefToken[] = [];
   let locals = new Map<string, RefToken | undefined>();
   const ref = (a: Node): RefToken | undefined => {
@@ -3247,6 +3250,7 @@ function sumRangesIn(n: Node, named: (name: string) => RefToken | undefined): Re
           const criteria = ref(x.args[0]), target = ref(x.args[2]);
           const sized = criteria && target && sumRangeSized(criteria, target);
           if (sized) out.push(sized);
+          else if (!criteria || !target) other?.(criteria ?? x.args[0], x.args[2]);
         }
         x.args.forEach((a) => walk(a));
         break;
@@ -3776,8 +3780,17 @@ export class Workbook {
           if (c.structure) sh.setCell(rowOf(k), colOf(k), { ...c, structure: makeStructure(restyle(c.structure.contents, old)) });
         }
       }
-      this.drawingStyle = { ...next };
+      this.drawingStyle = keepAnswers(next, old);
       this.record({ sheet: null, field: 'drawingStyle', key: 0, before: old, after: this.drawingStyle });
+    });
+  }
+
+  /** The workbook's own answers when a structure is inserted (Settings, or "don't ask again" in the window that asks), as one step. */
+  setPasteAnswers(own: PasteAnswers | undefined): void {
+    const before = this.drawingStyle;
+    this.edit(ANSWERS_STEP, () => {
+      this.drawingStyle = keepAnswers(before, { ...before, pasteAnswers: own });
+      this.record({ sheet: null, field: 'drawingStyle', key: 0, before, after: this.drawingStyle });
     });
   }
 
@@ -4476,6 +4489,8 @@ export class Workbook {
       if (!dynamic.has(i)) g.dynamic.push(i);
     });
     this.plans.delete(g);
+    // (a data table may read such a sum)
+    this.tableOrders.delete(g);
   }
 
   /** The references INDIRECT and OFFSET make while a formula is worked out, when settleVolatile asks for them. */
@@ -5638,7 +5653,7 @@ export class Workbook {
         this.namesBusy.add(d);
         const loops = this.nameLoops;
         try {
-          const v = evaluateArg(tree, h!);
+          const v = evaluateArg(tree, h!, true);
           if (memo && this.nameLoops === loops) memo.set(d, v);
           return v;
         } finally {

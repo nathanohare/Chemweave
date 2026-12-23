@@ -67,6 +67,14 @@ export function parseRange(s: string): Range | null {
   return normRange({ r1: p.row, c1: p.col, r2: q.row, c2: q.col });
 }
 
+/** A block typed in a window: "A1:C5", "B2", whole columns "B:D" or whole rows "3:5" ($ signs and lower case too); null when it isn't one. */
+export function typedRange(s: string): Range | null {
+  const t = s.trim().replace(/\$/g, '').toUpperCase(), m = /^(?:([A-Z]{1,3}):([A-Z]{1,3})|(\d{1,7}):(\d{1,7}))$/.exec(t);
+  if (!m) return parseRange(t);
+  const r = m[1] ? parseRange(`${m[1]}1:${m[2]}${MAX_ROWS}`) : parseRange(`A${m[3]}:${colName(MAX_COLS - 1)}${m[4]}`);
+  return r && fitsOnSheet(r) ? r : null;
+}
+
 export function normRange(r: Range): Range {
   return { r1: Math.min(r.r1, r.r2), c1: Math.min(r.c1, r.c2), r2: Math.max(r.r1, r.r2), c2: Math.max(r.c1, r.c2) };
 }
