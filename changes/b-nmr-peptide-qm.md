@@ -1,0 +1,4 @@
+Fixed: Gaussian and ORCA outputs: enthalpies and free energies from a frequency job at another geometry are no longer added to an energy when the frequency job comes after it, or when the two jobs list the atoms in another order, and the note says so.
+Fixed: Gaussian and ORCA outputs: a basis set given in ORCA's %basis block is read, and a job whose functional is set in a %method block is no longer labeled with its keyword line's method or the job before it.
+Fixed: Structure from Sequence: a sequence that mixes three- and one-letter codes, such as ALA, G, PHE or D-Phe-P-R, is reported instead of being read letter by letter; D-Ala1-Gly2 and full-width hyphens are read.
+Fixed: Check NMR Data and SI Project: a range with decimal commas, 7,26–7,20 (m, 5H), is read in a list that also has decimal points, and decimal commas are read before [α]D or "Found:", after ¹³C or 13C-NMR headings, and beside a solvent ratio such as 9:1.

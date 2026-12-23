@@ -19,6 +19,7 @@ import { unzipSync } from 'fflate';
 import { PASSWORD_NOTE, odfWithPassword, passwordKind, zipEntryBytes, zipHas } from '../io/ooxml';
 import { nestedDeeperThan, partNestingLimit, parseNoDoctype, partTooDeep, withoutDoctype } from '../io/xml';
 import { pdfTask } from '../render/pdfjs';
+import { goesOnAsSentence } from './caption-sentence';
 import * as P from './ms-parse';
 import type { Rec } from './ms-parse';
 import { shownPage, type PdfPiece } from '../io/pdf-shown-page';
@@ -66,14 +67,19 @@ export interface ReadOptions {
 }
 
 const CAPTION = /^(Scheme|Table|Figure|Fig\.|Chart)\s*(S?\d+)\b/i;
+/** A caption's label at the start of a paragraph or line, or null (none, or a sentence about the figure). */
+const captionStart = (text: string): RegExpExecArray | null => {
+  const m = CAPTION.exec(text);
+  return m && !goesOnAsSentence(text.slice(m[0].length)) ? m : null;
+};
 const BOLD_FONT = /(bold|black|heavy|semibold|demi|-bd\b|,bold)/i;
 const ITALIC_FONT = /(italic|oblique|-it\b|,italic|-bdit\b|-boldit)/i;
 
 const suffix = (name: string): string => { const m = /\.[^./\\]*$/.exec(name); return m ? m[0].toLowerCase() : ''; };
 export const errName = (e: unknown): string => (e instanceof Error ? (e.name && e.name !== 'Error' ? e.name : e.constructor?.name || 'Error') : 'Error');
 
-/** Whether a file is a Word document of today's kind whatever its name: some programs save one as .doc. */
-export const isWordPackage = (bytes: Uint8Array): boolean => zipHas(bytes, 'word/document.xml');
+/** Whether a file is a Word document of today's kind whatever its name: some programs save one as .doc. (Also one with a password to open, whose reader says so.) */
+export const isWordPackage = (bytes: Uint8Array): boolean => zipHas(bytes, 'word/document.xml') || passwordKind(bytes) === 'ooxml';
 
 /** Read one file of the manuscript folder (by its extension; a .doc by what it holds). `bytes` null: it could not be opened just now. */
 export async function readFile(name: string, bytes: Uint8Array | null, opts: ReadOptions = {}): Promise<Source> {
@@ -276,7 +282,7 @@ export async function readPdf(name: string, bytes: Uint8Array, progress: Progres
       frames.forEach((spans, k) => {
         P.markScripts(spans);
         const lines = P.groupLines(spans);
-        const captions: [number, string][] = lines.flatMap((L) => { const m = CAPTION.exec(L.text); return m ? [[L.bbox[1], trimEndChars(m[0], '.:')] as [number, string]] : []; });
+        const captions: [number, string][] = lines.flatMap((L) => { const m = captionStart(L.text); return m ? [[L.bbox[1], trimEndChars(m[0], '.:')] as [number, string]] : []; });
         const entries = P.footnoteEntries(lines);
         for (const table of P.findTables(lines)) {
           const where = placeOf(nearestCaption(captions, table.bbox[1]), number, `a table on p. ${number}`);
@@ -590,7 +596,7 @@ export function readDocx(name: string, bytes: Uint8Array, progress: Progress = n
       let j: number | null = null;
       for (let k = i - 1; k >= 0; k--) { const x = blocks[k]; if (x.kind === 'tbl' || x.text || x.images.length) { j = k; break; } }
       const prev = j !== null ? blocks[j] : null;
-      const plain = prev !== null && (prev.kind === 'tbl' || prev.images.length > 0 || CAPTION.test(prev.text) || noteBlocks.has(j!));
+      const plain = prev !== null && (prev.kind === 'tbl' || prev.images.length > 0 || captionStart(prev.text) !== null || noteBlocks.has(j!));
       const found = P.footnoteLines([fakeLine(b.text)], plain);
       for (const [marker, text] of Object.entries(found)) footAt.push([i, marker, text]);
       if (Object.keys(found).length) noteBlocks.add(i);
@@ -610,7 +616,7 @@ export function readDocx(name: string, bytes: Uint8Array, progress: Progress = n
     for (const j of order) {
       const b = blocks[j];
       if (b.kind !== 'p') continue;
-      const m = CAPTION.exec(b.text);
+      const m = captionStart(b.text);
       if (m && (!kind || m[1].toLowerCase().startsWith(kind))) return m[0];
     }
     return '';

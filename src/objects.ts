@@ -465,13 +465,19 @@ export function shaftOffset(r: Pick<Arrow, 'equilibrium' | 'shaftSpacing'>): num
   return r.equilibrium ? 1.5 : r.shaftSpacing ? r.shaftSpacing / 2 : 0;
 }
 
-export function arrowBox(r: Arrow, turnOf?: TurnOf): Rect {
+/** How far a wavy arrow's crests reach from its line (traceWave), its own width or else the drawing's (`lineWidth`); 0 for any other. */
+const waveReach = (r: Pick<Arrow, 'line' | 'lineWidth'>, lineWidth: number): number => (r.line === 'wavy' ? 2 * (r.lineWidth ?? lineWidth) : 0);
+
+/** `lineWidth`: the drawing's own, for an arrow with none. */
+export function arrowBox(r: Arrow, turnOf?: TurnOf, lineWidth = 2): Rect {
   // (a bent double arrow's outer shaft and its head stick out past the curve by both; a wavy line's waves by 2.5 line widths)
-  const pad = (isCurved(r) ? r.headWidth + shaftOffset(r) : Math.max(r.headWidth, shaftOffset(r))) + 1 + (r.line === 'wavy' ? 2.5 * (r.lineWidth ?? 2) : 0);
+  const pad = (isCurved(r) ? r.headWidth + shaftOffset(r) : Math.max(r.headWidth, shaftOffset(r))) + 1 + 1.25 * waveReach(r, lineWidth);
   return padRect(boxOf(arrowPoints(r, 24, turnOf)), pad);
 }
 
-export function arrowHit(r: Arrow, p: Vec, tol: number, turnOf?: TurnOf): boolean {
+/** Whether a click at `p` is on the arrow. `lineWidth`: the drawing's own, for an arrow with none. */
+export function arrowHit(r: Arrow, p: Vec, tol: number, turnOf?: TurnOf, lineWidth = 0): boolean {
+  tol += waveReach(r, lineWidth);
   if (isElbow(r)) {
     const pts = elbowRoute(r, turnOf);
     for (let i = 1; i < pts.length; i++) if (distToSegment(p, pts[i - 1], pts[i]) <= tol) return true;

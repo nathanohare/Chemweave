@@ -760,7 +760,7 @@ export function pageRefusal(was: PageSetup, now: PageSetup): string | null {
 export const HF_OFF_PAGE = 'These settings put the header or footer off the page: its distance from the edge can be no more than the height of the page.';
 
 /** Said when Page Setup refuses a page with no room for its text. */
-export const PAGE_NO_ROOM = 'These settings leave no room for the text: leave at least 0.5 in between the margins, and for each column.';
+export const PAGE_NO_ROOM = 'These settings leave no room for the text: leave at least 0.5 in (1.27 cm) between the margins, and for each column.';
 
 export const LETTER = { w: 612, h: 792 };
 export const A4 = { w: 595.3, h: 841.9 };

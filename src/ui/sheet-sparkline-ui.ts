@@ -9,7 +9,7 @@ import { ask } from './ask';
 import { galleryMenu, themeColourGrid } from './sheet-look-ui';
 import type { Sheet, Workbook } from '../sheet/workbook';
 import { readRef } from '../sheet/chart';
-import { quoteSheet } from '../sheet/refs';
+import { MAX_COLS, quoteSheet } from '../sheet/refs';
 import { makeSparklines, sparklineAt, SPARK_STYLES, type SparkKind, type SparklineGroup, type SparkAxisLimit } from '../sheet/sparklines';
 import { themeOf } from '../sheet/themes';
 import { maxOf, minOf } from '../sheet/values';
@@ -83,8 +83,8 @@ export class SheetSparklines {
     w.bind(() => this.view.wb, wb, s);
     w.info('Choose the data range, then the location range: one cell per row (or column) of data.');
     const data = w.ref('Data Range', block ? absText(block, null) : '');
-    // a column of cells just right of the data is the usual place
-    const place = w.ref('Location Range', block ? absText({ r1: block.r1, c1: block.c2 + 1, r2: block.r2, c2: block.c2 + 1 }, null) : '');
+    // a column of cells just right of the data is the usual place (none is there past the last column)
+    const place = w.ref('Location Range', block && block.c2 + 1 < MAX_COLS ? absText({ r1: block.r1, c1: block.c2 + 1, r2: block.r2, c2: block.c2 + 1 }, null) : '');
     if (block) setTimeout(() => place.focus());
     w.actions('Create', () => {
       const home = wb.sheetNamed(w.home ?? '') ?? s;
