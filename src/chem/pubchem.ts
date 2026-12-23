@@ -196,6 +196,12 @@ export interface Compound {
   refractiveIndex?: string[];
 }
 
+/** The first boiling points as written, with the one at normal pressure among them when a later source gives it. */
+function boilingTexts(view: unknown): string[] {
+  const all = readValues(view, 20), first = all.slice(0, 3), normal = normalBoilingText(all);
+  return normal === undefined || first.includes(normal) ? first : [normal, ...first.slice(0, 2)];
+}
+
 /** Everything the Analysis panel shows for a compound, by its PubChem number. */
 export async function pubchemCompound(cid: number, fetchFn: Fetch = fetch): Promise<Compound> {
   const props = (await get(`${PUG}/compound/cid/${cid}/property/Title,IUPACName/JSON`, fetchFn)) as { PropertyTable?: { Properties?: Record<string, unknown>[] } } | null;
@@ -213,7 +219,7 @@ export async function pubchemCompound(cid: number, fetchFn: Fetch = fetch): Prom
     cas: casNumbers(syn?.InformationList?.Information?.[0]?.Synonym ?? []),
     hazards: readHazards(ghs),
     meltingPoint: readValues(mp),
-    boilingPoint: readValues(bp),
+    boilingPoint: boilingTexts(bp),
     density: readValues(density),
     vaporPressure: readValues(vp),
     flashPoint: readValues(flash),
@@ -270,7 +276,7 @@ export async function pubchemCard(q: { name: string } | { smiles: string } | { c
   if (measured) {
     const view = (heading: string) => get(`${VIEW}/${cid}/JSON?heading=${encodeURIComponent(heading)}`, fetchFn);
     put('Melting point', readValues(await view('Melting Point'), 1)[0]);
-    put('Boiling point', normalBoilingText(readValues(await view('Boiling Point'))));
+    put('Boiling point', normalBoilingText(readValues(await view('Boiling Point'), 20)));
     put('Density', readValues(await view('Density'), 1)[0]);
     const hz = readHazards(await view('GHS Classification'));
     put('GHS signal', hz.signal ?? undefined);

@@ -220,12 +220,12 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
     // one or the last ";"; outside review of #1078)
     const own = boiling ? ownPart(seg.split(/vapou?r/i)[0], unit || 'C', toCelsius(m[1], unit || 'C')) : '';
     const unread = boiling && pr === null && (lead !== null || PRESSURE_UNREAD.test(own) || VACUUM_BEFORE.test(since));
-    hits.push({ at, end: normal ? end + said + pr!.length : end, a: m[1], b: m[2], unit, mmHg: pr?.mmHg ?? null, closed: kind === 'flash' && closedCup(ownPart(seg.replace(SAME_IN_BRACKETS, ' '), unit || 'C', toCelsius(m[1], unit || 'C')), since), unread, breaks: boiling && !/boil|distil|\bb\.? ?p\b/i.test(since) && !!changeAt(since, p.slice(end, end + 160)), melts: (!hits.length || (!since.trim() && /;\s*$/.test(p.slice(Math.max(0, at - 40), at))) || /melt|\bm\.? ?p\b|fusion/i.test(since)) && !/\bwhich melts/i.test(since) && !changeAt(since, '')?.only && changeAt('', p.slice(end, end + 80))?.how !== 'sublimes' });
+    hits.push({ at, end: normal ? end + said + pr!.length : end, a: m[1], b: m[2], unit, mmHg: pr?.mmHg ?? null, closed: kind === 'flash' && closedCup(ownPart(seg.replace(SAME_IN_BRACKETS, ' '), unit || 'C', toCelsius(m[1], unit || 'C')), since), unread, breaks: pr === null && boiling && !/boil|distil|\bb\.? ?p\b/i.test(since) && !!changeAt(since, p.slice(end, end + 160)), melts: (!hits.length || (!since.trim() && /;\s*$/.test(p.slice(Math.max(0, at - 40), at))) || /melt|\bm\.? ?p\b|fusion/i.test(since)) && !/\bwhich melts/i.test(since) && !changeAt(since, '')?.only && changeAt('', p.slice(end, end + 80))?.how !== 'sublimes' });
   }
   if (!hits.length) return { value: null, note: noteText(t) };
   // at normal pressure first, then one with no pressure given, then the one at the pressure nearest it
   // (as the Analysis panel's readBoilingPoint takes it: 380 mmHg before 10 atm)
-  // (one it is only said to decompose at is not where it boils, when another is: "119 °C at 10 mm Hg; 250 °C (decomposes)")
+  // (one it is only said to decompose at, at no pressure given, is not where it boils, when another is: "119 °C at 10 mm Hg; 250 °C (decomposes)")
   const boils = hits.some((x) => !x.breaks) ? hits.filter((x) => !x.breaks) : hits;
   const off = (x: Hit) => (x.mmHg && carriedToOneAtm(x.mmHg) ? Math.abs(Math.log(x.mmHg / 760)) : Infinity);
   let h = boiling

@@ -481,6 +481,9 @@ function tableNoteCells(tbl: Element): string[][] {
   return out;
 }
 
+/** The fields of a table that are a reaction's results. */
+const RESULTS = ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion'];
+
 /** A Word table as findTables() would give it: the first row with a results column (Entry / Yield / ee…) is the header; header rows above it are joined to its titles. */
 export function wordTable(rows: string[][]): P.Table | null {
   for (let h = 0; h < Math.min(4, rows.length); h++) {
@@ -488,8 +491,17 @@ export function wordTable(rows: string[][]): P.Table | null {
     const fields = header.map((c) => P.headerField(c));
     if (!(fields.some((f) => ['yield', 'yield_nmr', 'ee', 'er', 'dr'].includes(f)) && fields.some((f) => ['product_id', 'entry', 'substrate_id'].includes(f)))) continue;
     const titles = [...header];
-    for (const above of rows.slice(0, h)) {
-      if (new Set(above.filter((c) => c.trim())).size < 2) continue; // a title row across the table
+    // (columns with one title, told apart by the group over them: "Ligand L1" over Yield and ee, "Ligand L2" over Yield and ee)
+    const grouped = new Set<number>();
+    for (const aboveIn of rows.slice(0, h)) {
+      if (new Set(aboveIn.filter((c) => c.trim())).size < 2) continue; // a title row across the table
+      const above = [...aboveIn];
+      for (let k = 1; k < above.length; k++) {
+        const own = header[k]?.trim();
+        if (above[k].trim() || !own || !above[k - 1].trim() || RESULTS.includes(P.headerField(above[k - 1])) || header.filter((t) => t.trim() === own).length < 2) continue;
+        above[k] = above[k - 1];
+      }
+      for (let k = 0; k < above.length; k++) if (above[k].trim() && header[k]?.trim() && !RESULTS.includes(P.headerField(above[k])) && header.filter((t) => t.trim() === header[k].trim()).length > 1) grouped.add(k);
       for (let k = 0; k < Math.min(above.length, titles.length); k++) {
         const extra = above[k].trim();
         if (extra && !titles[k].includes(extra)) titles[k] = titles[k] ? `${titles[k]} ${extra}`.trim() : extra;
@@ -501,7 +513,13 @@ export function wordTable(rows: string[][]): P.Table | null {
       if (!cols.some((k) => row[k]?.trim())) continue;
       const cells: Record<string, string> = {};
       for (const k of cols) if (k < row.length && row[k].trim() && titles[k].trim()) cells[titles[k]] = row[k];
-      outRows.push({ cells, fields: P.rowFields(cells), bbox: [] as unknown as P.TableRow['bbox'] });
+      const fields = P.rowFields(cells);
+      // (two groups' results that differ: which is the row's isn't known)
+      for (const f of RESULTS) {
+        const own = cols.filter((k) => grouped.has(k) && row[k]?.trim() && P.headerField(header[k]) === f);
+        if (new Set(own.map((k) => row[k].trim())).size > 1) { delete fields[f]; if (f === 'er') delete fields.ee_from_er; }
+      }
+      outRows.push({ cells, fields, bbox: [] as unknown as P.TableRow['bbox'] });
     }
     return { columns: titles, rows: outRows, bbox: [] as unknown as P.Table['bbox'] };
   }

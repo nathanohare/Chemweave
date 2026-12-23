@@ -889,7 +889,7 @@ function drSpans(text: string, dr: string): { value: [number, number][]; method:
 /** Brackets that say what a compound was made from: a dr or er in them is not its own, "94% ee (from 10:1 dr starting material)". */
 const OF_ANOTHER = /\((?:(?:made|prepared|obtained|derived|starting)\s)?(?:from|using)\s[^()]{0,200}\)/gi;
 /** The same in a sentence, up to a comma or its end: "prepared from 2a (10:1 dr)", "using 2a of 10:1 dr", "the starting material had 10:1 dr". Not what a ratio was measured from. */
-const OF_ANOTHER_CLAUSE = /\b(?:from|using|starting\smaterial|precursor)\s(?!(?:the\s|a\s|its\s)?(?:crude|chiral|integrat|(?:[\d¹³¹⁹]{1,3}[A-Z]\s)?NMR|HPLC|SFC|GC))(?:[ed]\.\s?[er]\.|\d[.,]\d|\([^()]{0,120}\)|[^.,;()]){1,120}/gi;
+const OF_ANOTHER_CLAUSE = /\b(?:(?:made|prepared|obtained|derived|starting)\s(?:from|using)|from|using|starting\smaterial|precursor)\s(?!(?:the\s|a\s|its\s)?(?:crude|chiral|integrat|(?:[\d¹³¹⁹]{1,3}[A-Z]\s)?NMR|HPLC|SFC|GC))(?:[ed]\.\s?[er]\.|\d[.,]\d|\([^()]{0,120}\)|[^.,;()]){1,120}/gi;
 /** A ratio or ee of another time: "10:1 dr before recrystallization". */
 const BEFORE_NOW = /\(?(?:(?:[<≤>≥]\s?)?\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?){1,6}\s?(?:[ed]r|[ed]\.\s?r\.)|(?:[ed]r|[ed]\.\s?r\.)\s?[=:]?\s?\d{1,3}(?:\.\d{1,3})?(?:\s?:\s?\d{1,3}(?:\.\d{1,3})?){1,6}|\d{1,3}(?:\.\d{1,3})?\s?%\s?ee)\s\(?(?:before|prior\sto)(?![A-Za-z])[^(),;.]{0,80}\)?/gi;
 /** Whether a part of a text gives a ratio or an ee with its label. */
@@ -1313,7 +1313,7 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     if (!eeDiffer(piece)) pushAll(into.unrecognised, unreadSelectivity(sentencesOf(piece)[0], values, false));
     if (into.unrecognised[into.unrecognised.length - 1] !== piece) {
       const others = eeOthers(piece, value);
-      for (const [other] of piece.matchAll(OF_ANOTHER)) if (/\d\s?:\s?\d|%/.test(other) && !others.some((t) => t.includes(other))) into.unrecognised.push(other);
+      for (const other of withoutAnother(sentencesOf(piece)[0]).parts) if (!others.some((t) => t.includes(other))) into.unrecognised.push(other);
       pushAll(into.unrecognised, others);
     }
     return true;

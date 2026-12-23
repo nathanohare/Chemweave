@@ -1176,9 +1176,15 @@ function splitCells(line: string, d: string): string[] {
   }
 }
 
+/** A delimited text with the line breaks inside its cells in quotes ("m/z<break>calcd") as spaces, so that each row is one line. */
+function joinedCells(text: string): string {
+  if (!text.includes('"')) return text;
+  return text.replace(/(^|[\t;,\r\n])"((?:[^"]|""){0,2000})"(?=[ ]{0,8}(?:[\t;,\r\n]|$))/g, (m) => (/^[\r\n]/.test(m) ? m[0] + m.slice(1).replace(/\s*[\r\n]\s*/g, ' ') : m.replace(/\s*[\r\n]\s*/g, ' ')));
+}
+
 /** Rows of a delimited text, whether it uses decimal commas, and whether it has a delimiter (tab, semicolon, comma) rather than spaces. */
 export function splitRows(text: string): [string[][], boolean, boolean] {
-  const lines = text.split(/\r\n?|\n/).filter((l) => l.trim());
+  const lines = joinedCells(text).split(/\r\n?|\n/).filter((l) => l.trim());
   const sample = lines.slice(0, 200);
   let best: string | null = null, bestScore = 0;
   for (const d of ['\t', ';', ',']) {
@@ -1231,13 +1237,31 @@ function massKinds(row: string[], under: string[][], comma: boolean): (string | 
   return expColumns(kept.map((k, c) => (k === 'exp' && nums[c] === 'exact' && !kept.includes('meas') ? 'meas' : k)));
 }
 
+/**
+ * A header of two rows as one, "Calculated" over "m/z" and "Measured" over "m/z" (a group's name stands over the first of its columns),
+ * where only the two together say which column is calculated and which measured; null for any other row.
+ */
+function twoRowHeader(rows: string[][], r: number, comma: boolean): string[] | null {
+  const top = rows[r], low = rows[r + 1];
+  if (!low || [...top, ...low].some((c) => cellNumber(c, comma) !== null) || top.filter((c) => c.trim()).length >= low.filter((c) => c.trim()).length) return null;
+  const under = rows.slice(r + 2, r + 202);
+  const both = (row: string[]): boolean => { const kinds = massKinds(row, under, comma); return kinds.includes('calc') && kinds.includes('meas') && kinds.every((k, c) => !k || columnNumbers(under, c, comma) === 'exact'); };
+  if (both(top)) return null;
+  // ("m/z" over "calcd" and "found")
+  if (both(low)) return low;
+  let group = '';
+  const joined = low.map((c, k) => { if (top[k]?.trim()) group = top[k].trim(); return `${group} ${c.trim()}`.trim(); });
+  return both(joined) ? joined : null;
+}
+
 /** m/z values from a table: its header says which columns are m/z (measured or calculated) and intensity; without one, the shape of the numbers. Null when it is no table of m/z values. */
 export function tableValues(rows: string[][], comma = false, kind = 'peak list'): ReportData | null {
   let headerAt: number | null = null, massCols: [number, string][] = [], intenCol: number | null = null;
   /** The columns whose header says they are measured ("Measured m/z", "Found"), not only "m/z". */
   let namedMeasured = new Set<number>();
   for (let r = 0; r < Math.min(50, rows.length); r++) {
-    const row = rows[r];
+    const two = twoRowHeader(rows, r, comma), row = two ?? rows[r];
+    if (two) r++;
     const kinds = massKinds(row, rows.slice(r + 1, r + 201), comma);
     if (kinds.some(Boolean)) {
       const hasMeas = kinds.includes('meas');

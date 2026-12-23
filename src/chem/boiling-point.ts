@@ -192,6 +192,6 @@ export function readBoilingPoint(texts: string[]): BoilingPoint | null {
 
 /** Of the boiling points PubChem's sources write, the first that is at about 1 atm, or else that says no pressure; when there is none, the first as it is, with its pressure. */
 export function normalBoilingText(texts: string[]): string | undefined {
-  const all = texts.map((t) => ({ t, at: readings(t).filter((r) => !r.breaksAt) }));
+  const all = texts.map((t) => ({ t, at: readings(t).filter((r) => !r.breaksAt || r.mmHg !== null) }));
   return (all.find(({ at }) => at.some((r) => r.mmHg !== null && nearNormal(r.mmHg))) ?? all.find(({ at }) => at.some((r) => r.mmHg === null)))?.t ?? texts[0];
 }

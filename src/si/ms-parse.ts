@@ -557,7 +557,9 @@ export function columnBlocks(titles: readonly string[]): number[][] {
   const blocks = starts.map((s, i) => all.slice(i ? s : 0, starts[i + 1] ?? all.length));
   const sets = blocks.map((b, i) => new Set(b.filter((k) => k >= starts[i] && fields[k]).map((k) => fields[k])));
   const within = (a: Set<string>, b: Set<string>): boolean => [...a].every((x) => b.has(x));
-  return sets.every((x) => ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion'].some((f) => x.has(f)) && (within(x, sets[0]) || within(sets[0], x))) ? blocks : [all];
+  // (each half has a result of its own beside what both have: "Product, Yield, ee, Product, Yield, dr")
+  const sharesMore = (a: Set<string>, b: Set<string>): boolean => [...a].filter((x) => b.has(x)).length > 1;
+  return sets.every((x) => ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion'].some((f) => x.has(f)) && (within(x, sets[0]) || within(sets[0], x) || sharesMore(x, sets[0]))) ? blocks : [all];
 }
 
 export interface TableRow { cells: Record<string, string>; fields: Values; bbox: [number, number, number, number] }
