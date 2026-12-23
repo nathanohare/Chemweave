@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { readXls } from '../src/io/xls';
 import { writeCfb } from '../src/io/cfb';
+import { fixSheetName, fixSheetNames } from '../src/sheet/refs';
 
 const u16 = (v: number) => [v & 0xff, (v >> 8) & 0xff];
 const u32 = (v: number) => [v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, (v >>> 24) & 0xff];
@@ -40,14 +41,6 @@ describe('An .xls file whose records say more than it holds', () => {
   it('leaves out merged blocks with their corners the wrong way round, off the sheet, or of one cell', () => {
     const { book } = readXls(one(MERGECELLS([[5, 2, 0, 1], [0, 1, 4, 3], [0, 1, 250, 256], [3, 3, 3, 3], [65534, 65535, 254, 255]])));
     expect(book.sheet.merges).toEqual([{ r1: 65534, r2: 65535, c1: 254, c2: 255 }]);
-  });
-
-  it('reads merged blocks up to a limit, and says how many are left out', () => {
-    const block = MERGECELLS(Array.from({ length: 1000 }, (_, i) => [2 * i, 2 * i + 1, 0, 1]));
-    const bytes = Array.from({ length: 101 }, () => block).flat();
-    const { book, warnings } = readXls(one(bytes));
-    expect(book.sheet.merges).toHaveLength(100_000);
-    expect(warnings.some((w) => w.startsWith('1,000 merged blocks were left out'))).toBe(true);
   });
 
   it('reads as many sheet references as the record has: a formula naming one past them shows its saved value', () => {
@@ -88,9 +81,35 @@ describe('An .xls file whose records say more than it holds', () => {
     expect(short.book.sheet.cell(3999, 0)?.input).toBe('=1+1');
   }, 60_000);
 
+  it('makes no text for a formula far longer than Excel takes', () => {
+    // (a name of 200 letters, added up 300 times: 60,000 characters from 1,800 bytes)
+    const name = 'n'.repeat(200), use = [0x43, ...u16(1), 0, 0];
+    const NAME = rec(0x0018, [...u16(0), 0, name.length, ...u16(3), ...u16(0), ...u16(0), 0, 0, 0, 0, 0, ...latin(name), 0x1e, 1, 0]);
+    const file = (n: number) => workbook((at) => [...BOF(5), ...BOUNDSHEET(at[0], 'Data'), ...NAME, ...EOF], [[...BOF(0x10), ...FORMULA(0, 0, 5, [...use, ...Array.from({ length: n }, () => [...use, 0x03]).flat()]), ...EOF]]);
+    expect(readXls(file(299)).book.sheet.cell(0, 0)?.input).toBe('5');
+    expect(readXls(file(1)).book.sheet.cell(0, 0)?.input).toBe(`=${name}+${name}`);
+  });
+
+  it('keeps every formula of a large sheet filled down from one long formula', () => {
+    // (=1+1+… of 801 characters in 30,000 cells, as Excel can write it)
+    const rgce = [0x1e, 1, 0, ...Array.from({ length: 400 }, () => [0x1e, 1, 0, 0x03]).flat()];
+    const cell = (r: number) => FORMULA(r, 0, 5, [0x01, ...u16(0), ...u16(0)]);
+    const sheet = [...cell(0), ...rec(0x04bc, [...u16(0), ...u16(29999), 0, 0, 0, 0, ...u16(rgce.length), ...rgce]), ...Array.from({ length: 29999 }, (_, r) => cell(r + 1)).flat()];
+    const { book } = readXls(one(sheet));
+    expect(book.sheet.cell(29999, 0)?.input).toHaveLength(802);
+  }, 60_000);
+
   it('numbers many sheets of one name in turn', () => {
-    const { book } = readXls(workbook((at) => [...BOF(5), ...Array.from({ length: 1500 }, () => BOUNDSHEET(at[0], 'Data')).flat(), ...EOF], [[...BOF(0x10), ...EOF]]));
+    const { book } = readXls(workbook((at) => [...BOF(5), ...Array.from({ length: 4000 }, () => BOUNDSHEET(at[0], 'Data')).flat(), ...EOF], [[...BOF(0x10), ...EOF]]));
     expect(book.sheets.slice(0, 3).map((s) => s.name)).toEqual(['Data', 'Data (2)', 'Data (3)']);
-    expect(new Set(book.sheets.map((s) => s.name)).size).toBe(1500);
+    expect(book.sheets[3999].name).toBe('Data (4000)');
+    expect(new Set(book.sheets.map((s) => s.name)).size).toBe(4000);
+  });
+
+  it('numbers sheet names as before, those cut to 31 characters too', () => {
+    const long = 'A'.repeat(40);
+    expect(fixSheetNames([long, long, 'data', 'Data', 'Data (2)', 'DATA', 'History', "'x'", '', ''])).toEqual(
+      ['A'.repeat(31), `${'A'.repeat(27)} (2)`, 'data', 'Data (2)', 'Data (2) (2)', 'DATA (3)', 'History_', 'x', 'Sheet1', 'Sheet1 (2)']);
+    expect(fixSheetName('Data', ['data', 'Data (2)'])).toBe('Data (3)');
   });
 });

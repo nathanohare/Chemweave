@@ -118,17 +118,37 @@ export function sheetNameProblem(name: string, others: readonly string[] = []): 
 
 /** A sheet name Excel takes, made from any text (see sheetNameProblem): "Name (2)" when `others` has it already. */
 export function fixSheetName(name: string, others: readonly string[] = []): string {
-  const cut = (t: string, room = 31) => trimChars(t.slice(0, room), "'");
-  let b = cut(name.replace(/[\\/?*[\]:]/g, '_')) || 'Sheet1';
-  if (b.toLowerCase() === 'history') b += '_';
-  if (!sheetNameProblem(b, others)) return b;
-  // (a numbered name is one Excel takes, so only whether another sheet has it is left to ask: from a set, as a file with
-  // many sheets of one name would otherwise be read through once for each number tried for each of them)
+  return sheetNamer(others)(name);
+}
+
+/** The names of a file's sheets, in order, each as fixSheetName makes it with those before it as the others. */
+export function fixSheetNames(list: readonly string[]): string[] {
+  return list.map(sheetNamer([]));
+}
+
+/** Makes sheet names one after another, each unlike `others` and those made before it. */
+function sheetNamer(others: readonly string[]): (name: string) => string {
   const taken = new Set(others.map((o) => o.toLowerCase()));
-  for (let n = 2; ; n++) {
-    const t = `${cut(b, 31 - String(n).length - 3)} (${n})`;
-    if (!taken.has(t.toLowerCase())) return t;
-  }
+  // (the next number to try for the start of a name and the number's length, so many sheets of one name are not counted
+  // through again for each of them)
+  const next = new Map<string, number>();
+  const cut = (t: string, room = 31) => trimChars(t.slice(0, room), "'");
+  const numbered = (b: string): string => {
+    for (let digits = 1; ; digits++) {
+      const start = cut(b, 31 - digits - 3), key = `${digits} ${start.toLowerCase()}`, end = 10 ** digits;
+      let n = next.get(key) ?? Math.max(2, end / 10);
+      while (n < end && taken.has(`${start} (${n})`.toLowerCase())) n++;
+      next.set(key, n);
+      if (n < end) return `${start} (${n})`;
+    }
+  };
+  return (name) => {
+    let b = cut(name.replace(/[\\/?*[\]:]/g, '_')) || 'Sheet1';
+    if (b.toLowerCase() === 'history') b += '_';
+    if (taken.has(b.toLowerCase())) b = numbered(b);
+    taken.add(b.toLowerCase());
+    return b;
+  };
 }
 
 /** A list of references split at its commas, those inside a quoted sheet name ('Run 1, 2'!A1) left alone. */
