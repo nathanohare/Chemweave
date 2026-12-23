@@ -50,12 +50,13 @@ import {
   type WordLook, type BreakKind, type CharStyle, type DocObject, type DocText, type Embedded, type TocLook, type PageBorder, type Watermark, type FigureLook, type Float, type HeaderFooter, type HfBody, type HfZones, type LineNumbers, type NamedStyle, type NoteFormat, type NoteFormats, type NumberPlace, type PageNumFormat, type PageSetup, type SectionBreak,
   samePageBorder, MIN_PAPER,
   type WordPane, withFloat,
+  type FromPicture,
 } from '../document/document';
 import { asLinked, linkedHf, linkedInFile, withKeptFirst } from '../document/sections';
 import { OneSize, onlyWithoutNumber, sizeKind } from '../document/hf-bodies';
 import { parseFieldInstr, seqShowsOther, type DocProps } from '../document/fields';
 import { shownSize } from '../document/doc-layout';
-import { NOTE_SCALE, coveringCell, layoutTable, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE, WORD_MAX_COLS } from '../table';
+import { NOTE_SCALE, coveringCell, layoutTable, tableColumnLimit, wideTableNote, CellRoom, TableFit, WORD_MAX_COLS } from '../table';
 import { chemdrawCdx, isChemDraw, readEmbedded } from './ole-object';
 import { ObjectNotes } from './chemdraw-object';
 import { cleanNoteRuns, cmtIds, cmtString, type CommentNote, type CommentThread, type NoteRun } from '../document/comments';
@@ -211,6 +212,8 @@ const WARN = {
   ole: 'Linked objects (and embedded ones that could not be read) came in as pictures.',
   hfPictures: 'Pictures and tables in the header and footer were left out.',
   pictureWatermark: 'A picture watermark was left out (text watermarks are kept).',
+  drawingTooLarge: 'Some drawings or tables saved in this file are too large or damaged to open as they were made, so they came in as Word shows them.',
+  drawingOriginal: 'Some drawings made from a picture are shown many times in this file. Their last copies came in without the picture they were made from.',
   drawingChanged: 'Some structures were changed in Word (Change Picture) or copied in from another file, so they came in as pictures.',
   diagramChanged: 'Some diagrams were changed in Word (a shape\'s fill, outline or geometry, or a shape added or taken out), so they came in as text boxes and shapes, as Word has them.',
   mirrored: 'Some structures are flipped in Word, so they are shown mirrored, as Word shows them: where one is chiral, the picture shows the other enantiomer of the structure it holds.',
@@ -465,11 +468,36 @@ const round = (v: number, k = 100) => Math.round(v * k) / k;
 /** A table's gridSpan or gridBefore: Word allows 63 columns (`most`: a table made here, as wide as it was made), so a damaged count is held to that. */
 const gridCount = (v: string | null, least: number, most = WORD_MAX_COLS): number => Math.min(most, Math.max(least, Math.trunc(Number(v ?? least)) || least));
 
+type KeptDrawing = DocxModel['drawings'][number];
+
+/** What a copy of a value read from JSON costs: the characters of its texts, and some for each value, list and object in it (a short one takes far more memory than its text). */
+function copyCost(value: unknown): number {
+  const todo: unknown[] = [value];
+  let cost = 0;
+  // bounded: each value inside once
+  while (todo.length) {
+    const x = todo.pop();
+    cost += 10;
+    if (typeof x === 'string') cost += x.length;
+    else if (x && typeof x === 'object') { cost += 40; for (const v of Object.values(x)) todo.push(v); }
+  }
+  return cost;
+}
+
 class DocxReader {
   private pkg: PackageReader;
   private W = W_NS;
   private main = 'word/document.xml';
   private warnings = new Set<string>();
+  private tableCells = new CellRoom(this.warnings);
+  /** For the tables inside rows that are left out: they take none of the file's room, and say nothing. */
+  private leftOutCells = Object.assign(new CellRoom(new Set()), { left: 0 });
+  /** The room for copies of a drawing or table of our own part met more than once (a header's, in each section), as copyCost counts them. */
+  private againRoom = { left: 50_000_000 };
+  /** The same for copies of the pictures drawings were made from. */
+  private originalsRoom = { left: 50_000_000 };
+  /** What a copy of each drawing, table and picture of our own part used so far costs: 0 while it was used once. */
+  private usedOnce = new Map<object, number>();
   /** What the document's ChemDraw objects had to say when they were read, added up and said once. */
   private oleNotes = new ObjectNotes();
   private theme = { major: '', minor: '' };
@@ -965,7 +993,7 @@ class DocxReader {
           if (direct && this.keptCharStyle(id)) { out.cstyle = id; this.usedChar.add(id); }
           break;
         }
-        case 'highlight': { const v = this.a(c) ?? 'none'; out.highlight = WORD_HIGHLIGHTS[v] ?? null; break; }
+        case 'highlight': { const v = this.a(c) ?? 'none'; out.highlight = Object.hasOwn(WORD_HIGHLIGHTS, v) ? WORD_HIGHLIGHTS[v] : null; break; }
         case 'shd': {
           // shading behind the text: kept as a highlight unless a real highlight is set too
           const f = this.a(c) === 'nil' ? null : this.shadeFill(c);
@@ -3921,9 +3949,10 @@ class DocxReader {
     const ours = new RegExp(`^${DRAWING_NAME} (\\d+)$`).exec(name);
     const m = ours ? this.model?.drawings?.[Number(ours[1])] : undefined;
     const look = pic ? this.lookOn(kid(pic, 'spPr')) : null;
-    const mineNow = !!m?.contents && this.isOurDrawing(m, pic, descr, group);
+    const unchanged = !!m?.contents && this.isOurDrawing(m, pic, descr, group);
+    const mineNow = unchanged && this.mayUseDrawing(m);
     // one of ours by its name whose picture is no longer the one written: Word's picture
-    if (m?.contents && !mineNow) this.warn(!pic && group ? 'diagramChanged' : 'drawingChanged');
+    if (m?.contents && !mineNow) this.warn(unchanged ? 'drawingTooLarge' : !pic && group ? 'diagramChanged' : 'drawingChanged');
     if (m?.contents && mineNow) {
       // cropped or recoloured in Word: the structure (whole, and in its colors), with them kept to save back to Word
       const wordLook = this.wordLookOf(pic, m);
@@ -3937,7 +3966,7 @@ class DocxReader {
       const contents = group ? retypedDiagram(structuredClone(m.contents), groupTexts(group)) : structuredClone(m.contents);
       // turned and flipped as a whole (Arrange > Rotate), on the picture or on the group of shapes
       const turn = xfrmTurn(kid(pic ? kid(pic, 'spPr') : kid(group!, 'grpSpPr'), 'xfrm'));
-      this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(m.frame ? { frame: structuredClone(m.frame) } : {}), ...(look ? { look } : {}), ...(float ? { float } : {}), ...wordPr, ...(contentsAlt(contents) ? {} : alt), ...turn, ...(m.ole ? { ole: m.ole } : {}), ...(m.fromPicture ? { fromPicture: structuredClone(m.fromPicture) } : {}), ...(wordLook ? { wordLook: { ...wordLook, print: contentsPrint(contents) } } : {}) }, r);
+      this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(m.frame ? { frame: structuredClone(m.frame) } : {}), ...(look ? { look } : {}), ...(float ? { float } : {}), ...wordPr, ...(contentsAlt(contents) ? {} : alt), ...turn, ...(m.ole ? { ole: m.ole } : {}), ...this.originalOf(m), ...(wordLook ? { wordLook: { ...wordLook, print: contentsPrint(contents) } } : {}) }, r);
       return;
     }
     // Word's own group of pictures (pictures kept together, such as a trace over its table): each picture where the group puts it
@@ -4287,7 +4316,7 @@ class DocxReader {
     const svg = blip ? Array.from(blip.getElementsByTagNameNS('*', 'svgBlip'))[0] : undefined;
     let target = this.relTarget(rAttr(svg, 'embed')) ?? this.relTarget(rAttr(blip, 'embed'));
     // Picture Format: Word's effects, and the original when sharpening or Remove Background is worked into the blip
-    const got = readPictureFx(blip, kid(pic, 'spPr'));
+    const got = readPictureFx(blip, kid(pic, 'spPr'), (c) => this.colourOf(c));
     if (got.dropped) this.warn('pictureFx');
     if (got.reshaped) this.warn('pictureShape');
     // (without the original, the layer's effects stay worked in and are not done again)
@@ -4364,7 +4393,7 @@ class DocxReader {
     const f = (k: string) => Math.max(0, dmlFraction(sr?.getAttribute(k), 0));
     const crop = { l: f('l'), t: f('t'), r: f('r'), b: f('b') };
     const cropped = cropKeeps(crop.l, crop.r) && cropKeeps(crop.t, crop.b) && (crop.l || crop.t || crop.r || crop.b);
-    const got = readPictureFx(kid(pic, 'blipFill', 'blip'), null).fx;
+    const got = readPictureFx(kid(pic, 'blipFill', 'blip'), null, (c) => this.colourOf(c)).fx;
     const fx = got ? tidyFx({ ...(got.bright ? { bright: got.bright } : {}), ...(got.contrast ? { contrast: got.contrast } : {}), ...(got.recolor ? { recolor: got.recolor } : {}), ...(got.alpha ? { alpha: got.alpha } : {}), ...(got.clear ? { clear: got.clear } : {}) }) : undefined;
     if (!cropped && !fx) return null;
     return { ...(cropped ? { crop } : {}), ...(fx ? { fx } : {}), w: m.w, h: m.h };
@@ -4519,14 +4548,14 @@ class DocxReader {
     if (!cdx) return false;
     const print = bytesHash(cdx);
     const m = Object.values(drawings).find((d) => d.cdx === print && d.contents);
-    if (!m) return false;
+    if (!m || !this.mayUseDrawing(m)) return false;
     const natural = shownSize({ w: m.w, h: m.h }, 1, this.textW);
     const scale = Math.abs(natural.w - shown.w) < 0.75 || m.w <= 0 ? undefined : round(shown.w / m.w, 1e4);
     const contents = structuredClone(m.contents);
     // alt text: a structure's own, not the description by SMILES written when it has none
     const descr = shape?.getAttribute('alt')?.trim() ?? '';
     const alt = descr && !MADE_ALT.test(descr) && !contentsAlt(contents) ? { alt: descr } : {};
-    return this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(m.ole ? { ole: m.ole } : {}), ...(m.fromPicture ? { fromPicture: structuredClone(m.fromPicture) } : {}), ...alt, ...turn }, r) !== null || ctx.cell;
+    return this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(m.ole ? { ole: m.ole } : {}), ...this.originalOf(m), ...alt, ...turn }, r) !== null || ctx.cell;
   }
 
   private chemdraw(ole: Element, shown: { w: number; h: number }, r: RProps, ctx: Ctx, turn: Turn = {}, keep: { alt?: string } = {}): boolean {
@@ -4605,6 +4634,40 @@ class DocxReader {
     try { this.tableAt(tbl); } finally { this.tableDepth--; }
   }
 
+  /** Whether a drawing or table of our own part may be used once more: the first time always, then while there is room for copies. */
+  private mayUse(kept: object, copied: unknown = kept, room = this.againRoom): boolean {
+    const was = this.usedOnce.get(kept);
+    if (was === undefined) { this.usedOnce.set(kept, 0); return true; }
+    const size = was || copyCost(copied);
+    this.usedOnce.set(kept, size);
+    if (size > room.left) return false;
+    room.left -= size;
+    return true;
+  }
+
+  /** The picture a drawing of our own part was made from, while there is room for copies of it (the drawing itself opens without). */
+  private originalOf(m: KeptDrawing): { fromPicture?: FromPicture } {
+    if (!m.fromPicture) return {};
+    if (this.mayUse(m.fromPicture, m.fromPicture, this.originalsRoom)) return { fromPicture: structuredClone(m.fromPicture) };
+    this.warn('drawingOriginal');
+    return {};
+  }
+
+  /** Whether a drawing of our own part may be used as it was made: its tables no larger than one read from a file, and room for the copy. */
+  private mayUseDrawing(m: KeptDrawing): boolean {
+    const inside: (Contents | undefined)[] = [m.contents];
+    // bounded: each drawing once, those inside an energy diagram's species after the one they are in
+    for (let i = 0; i < inside.length; i++) {
+      const shapes = inside[i]?.shapes;
+      if (!Array.isArray(shapes)) continue;
+      for (const s of shapes) {
+        if (s?.table && !this.tableCells.takes(s.table)) return false;
+        for (const p of Array.isArray(s?.energy?.paths) ? s.energy.paths : []) for (const q of Array.isArray(p?.points) ? p.points : []) if (q?.drawn) inside.push(q.drawn as Contents);
+      }
+    }
+    return this.mayUse(m, [m.contents, m.frame, m.ole]);
+  }
+
   private tableAt(tbl: Element): void {
     this.settleNotes();
     const tblPr = kid(tbl, 'tblPr');
@@ -4624,8 +4687,10 @@ class DocxReader {
     // the cells, each with how many grid columns it spans
     type Cell = { cell: TableCell; span: number; vmerge: boolean; restart?: boolean; borders: Element | null; fill?: string };
     const grid: Cell[][] = [];
+    // (rows past what is kept are read all the same, so a field that ends in them ends)
+    const fit = new TableFit(this.tableCells);
     let head = 0, counting = true;
-    for (const tr of rows) {
+    for (const [ri, tr] of rows.entries()) {
       const trPr = kid(tr, 'trPr');
       if (counting && kid(trPr, 'tblHeader') && this.on(kid(trPr, 'tblHeader'))) head++;
       else counting = false;
@@ -4639,17 +4704,17 @@ class DocxReader {
         const vm = kid(tcPr, 'vMerge');
         const vmerge = !!vm && this.a(vm) !== 'restart';
         const shd = this.shadeFill(kid(tcPr, 'shd'));
-        row.push({ cell: vmerge ? { runs: [] } : revs.table ? this.cellInRev(this.cellText(tc), revs.rows[grid.length]) : this.cellText(tc), span, vmerge, restart: !!vm && !vmerge, borders: kid(tcPr, 'tcBorders'), ...(shd ? { fill: `#${shd}` } : {}) });
+        row.push({ cell: vmerge ? { runs: [] } : revs.table ? this.cellInRev(this.cellText(tc), revs.rows[ri]) : this.cellText(tc), span, vmerge, restart: !!vm && !vmerge, borders: kid(tcPr, 'tcBorders'), ...(shd ? { fill: `#${shd}` } : {}) });
       }
-      grid.push(row);
+      if (!fit.add(Math.min(most, row.reduce((n, c) => n + c.span, 0)), row.length - before)) continue;
+      grid.push(fit.tight ? row.slice(before).map((c) => ({ ...c, span: 1 })) : row);
     }
     // (no wider than it was made, whatever a damaged or sparse file says: every row is filled out to it)
     const widest = Math.max(1, maxOf(grid.map((row) => row.reduce((n, c) => n + c.span, 0))));
-    const width = Math.min(most, widest);
     if (widest > most) this.warnings.add(wideTableNote(most));
-    // (a wide table: no more than a million cells, every row filled out to the width)
-    if (width > WORD_MAX_COLS && grid.length > rowsWithin(width)) { grid.length = rowsWithin(width); this.warnings.add(LONG_TABLE_NOTE); }
-    if (cols.length > most) cols = cols.slice(0, most);
+    const width = fit.end(Math.min(most, cols.length));
+    head = Math.min(head, grid.length);
+    if (cols.length > width) cols = cols.slice(0, width);
     if (cols.length < width) {
       // no grid given: the first row's cell widths
       const first = rows[0] ? this.cellsOf(rows[0]).map((tc) => this.cellWidth(kid(kid(tc, 'tcPr'), 'tcW')) ?? 72) : [];
@@ -4728,7 +4793,11 @@ class DocxReader {
     let final = table;
     // what the title's paragraph started with (a section or page break, bookmarks), for the table's own paragraph
     let carry: Pick<ParaStyle, 'section' | 'pageBreak' | 'colBreak' | 'marks'> = {};
-    if (mine?.table && mine.text === tableText(table)) {
+    // (its size is the stored part's word, not the table's in the file: checked as that one's was)
+    const same = !!mine?.table && mine.text === tableText(table);
+    const fits = same && this.tableCells.takes(mine.table) && this.mayUse(mine.table);
+    if (same && !fits) this.warn('drawingTooLarge');
+    if (mine?.table && fits) {
       final = structuredClone(mine.table);
       // (a title or notes of a damaged model: a run that is not text with text is left out, and a link that is not text is none)
       const sound = (rs: unknown): TextRun[] | undefined => (Array.isArray(rs)
@@ -4906,12 +4975,14 @@ class DocxReader {
     const paraLook = this.cellLookOf(style, !!styleId);
     // each row's height, as Word sets it
     const heights: (RowHeight | null)[] = [];
-    const was = this.inCell;
+    // (rows past what is kept are read all the same, so a field that ends in them ends)
+    const fit = new TableFit(this.tableCells);
+    const was = this.inCell, cellsLeft = this.tableCells;
     this.inCell = true;
     try {
-      for (const tr of rows) {
+      for (const [ri, tr] of rows.entries()) {
+        if (fit.full) this.tableCells = this.leftOutCells;
         const trPr = kid(tr, 'trPr');
-        heights.push(readRowHeight(trPr, this.a.bind(this)));
         // (Repeat Header Rows: a row with it off is not a heading row, ECMA-376 Part 1, 17.4.49)
         const th = kid(trPr, 'tblHeader');
         if (counting && th && this.on(th)) head++;
@@ -4946,7 +5017,7 @@ class DocxReader {
           const outerShaded = this.cellShaded;
           this.cellShaded = outerShaded || styleShades || (!!fill && fill !== 'ffffff');
           try { cell = vm === 'continue' ? { runs: [] } : this.textCell(tc, paraLook); } finally { this.cellRoom = outerRoom; this.cellShaded = outerShaded; }
-          if (revs.table) cell = this.cellInRev(cell, revs.rows[heights.length - 1]);
+          if (revs.table) cell = this.cellInRev(cell, revs.rows[ri]);
           if (own && (own !== 'ffffff' || styleShades || outerShaded)) cell.fill = `#${own}`;
           const va = this.a(kid(tcPr, 'vAlign'));
           if (va === 'center' || va === 'bottom') cell.valign = va;
@@ -4957,16 +5028,17 @@ class DocxReader {
           at += span;
           row.push({ cell, span, borders: kid(tcPr, 'tcBorders'), vm, ...(tableFill && vm !== 'continue' && (tableFill !== 'ffffff' || styleShades || outerShaded) ? { tfill: tableFill } : {}) });
         }
-        grid.push(row);
+        if (!fit.add(Math.min(most, at), row.length - before)) continue;
+        heights.push(readRowHeight(trPr, this.a.bind(this)));
+        grid.push(fit.tight ? row.slice(before).map((c) => ({ ...c, span: 1 })) : row);
       }
-    } finally { this.inCell = was; }
+    } finally { this.inCell = was; this.tableCells = cellsLeft; }
     // (no wider than that, whatever a damaged or sparse file says: every row is filled out to it)
     const widest = Math.max(1, maxOf(grid.map((row) => row.reduce((n, c) => n + c.span, 0))));
-    const width = Math.min(most, widest);
     if (widest > most) this.warnings.add(wideTableNote(most));
-    // (a wide table: no more than a million cells, every row filled out to the width)
-    if (width > WORD_MAX_COLS && grid.length > rowsWithin(width)) { grid.length = rowsWithin(width); heights.length = Math.min(heights.length, grid.length); this.warnings.add(LONG_TABLE_NOTE); }
-    if (cols.length > most) cols = cols.slice(0, most);
+    const width = fit.end(Math.min(most, cols.length));
+    head = Math.min(head, grid.length);
+    if (cols.length > width) cols = cols.slice(0, width);
     if (cols.length < width) {
       const first = rows[0] ? this.cellsOf(rows[0]).map((tc) => this.cellWidth(kid(kid(tc, 'tcPr'), 'tcW')) ?? 72) : [];
       cols = Array.from({ length: width }, (_, i) => cols[i] ?? first[i] ?? 72);
