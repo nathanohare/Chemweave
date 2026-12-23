@@ -9,6 +9,7 @@ import type { Doc } from '../model';
 import { bracketedCopy, followBrackets } from './bracket-refit';
 import { layerByDepth } from './crossing';
 import { ringsThroughBond } from './aromatic';
+import { haworthFaces } from './haworth';
 import { axesDiffer, axisTurns, drawnAxes, type DrawnAxis } from './axis-keep';
 import { depthCentres } from './ring-views';
 import { possibleStereocentres, stereoAnchor } from './stereo';
@@ -46,6 +47,12 @@ export function placeView(doc: Doc, map: number[], view: [number, number, number
   const cx = old.reduce((t, a) => t + a.x, 0) / old.length, cy = old.reduce((t, a) => t + a.y, 0) / old.length;
   const mx = pairs.reduce((t, [, v]) => t + v[0], 0) / pairs.length, my = pairs.reduce((t, [, v]) => t + v[1], 0) / pairs.length;
   const mz = pairs.reduce((t, [, v]) => t + v[2], 0) / pairs.length;
+  // (a Haworth ring's groups show its configuration by their side of the ring, its heavy edge only the drawing's
+  // perspective: placed, the ring is drawn plain and its stereocentres get wedges)
+  const sugars = haworthFaces(doc, new Set(at.keys())), real = sugars.length ? possibleStereocentres(doc, at.keys()) : new Set<number>();
+  const upright = sugars.flatMap((h) => [...h.centres.keys()]).filter((id) => real.has(id));
+  // (nor has a chair, a boat or a cage any wedge: its shape shows its stereocentres)
+  for (const c of depthCentres(doc, new Set(at.keys()))) if (!(doc.adj.get(c) ?? []).some((bid) => stereoAnchor(doc, doc.bonds.get(bid)!) === c)) upright.push(c);
   const axes = drawnAxes(doc, at.keys());
   // (the sign of the depths: -1 for the mirror image)
   let near = 1;
@@ -63,7 +70,9 @@ export function placeView(doc: Doc, map: number[], view: [number, number, number
     // ChemDraw's xyz has the reader at −z
     doc.updateAtom(id, { x: px, y: py, depth, xyz: [px, py, -depth] });
   }
+  for (const h of sugars) for (const id of h.edge) doc.updateBond(id, { display: 'solid' });
   const centres = wedgeCentres(doc, at.keys());
+  for (const id of upright) centres.add(id);
   // a crowded centre's hydrogen, where the model has it
   const hydrogen = (c: number): [number, number, number] | null => {
     const vc = view[map.indexOf(c)];
@@ -87,12 +96,13 @@ export function placeView(doc: Doc, map: number[], view: [number, number, number
 
 /**
  * Whether the axes in `axes` are all the configuration these atoms are drawn with (no stereocentre has a
- * wedge, an H-Dot or a depth that shows it), so that the mirror image of a 3-D shape is the same
+ * wedge, an H-Dot, a depth or a side of a Haworth ring that shows it), so that the mirror image of a 3-D shape is the same
  * molecule but for the axes.
  */
 export function onlyAxesShown(doc: Doc, atoms: Iterable<number>, axes: readonly DrawnAxis[]): boolean {
   const ids = new Set(atoms), axial = new Set(axes.flatMap((x) => x.shownBy));
   const centres = possibleStereocentres(doc, ids);
+  if (haworthFaces(doc, ids).some((h) => [...h.centres.keys()].some((id) => centres.has(id)))) return false;
   for (const id of ids) {
     if (doc.atoms.get(id)?.hDot) return false;
     for (const bid of doc.adj.get(id) ?? []) if (!axial.has(bid) && centres.has(id) && stereoAnchor(doc, doc.bonds.get(bid)!) === id) return false;
@@ -107,6 +117,20 @@ export function wedgeCentres(doc: Doc, atomIds: Iterable<number>): Set<number> {
   for (const b of doc.bonds.values()) if ((b.display === 'wedge' || b.display === 'hollowWedge' || b.display === 'hashWedge') && at.has(b.a1) && at.has(b.a2)) centres.add(b.a1);
   return centres;
 }
+
+/**
+ * Whether two of an atom's bonds (their ways on the page) lie one over the other, or one points almost straight at the
+ * reader: which comes first round the atom can't be seen. Two of four bonds with a third opposite them, all nearly in
+ * one line, have to stand further apart (the engine may read those three alone, by the order they are in).
+ */
+const oneOverOther = (ways: readonly (readonly number[])[], L: number): boolean => {
+  const cos = (a: readonly number[], b: readonly number[]) => (a[0] * b[0] + a[1] * b[1]) / (Math.hypot(a[0], a[1]) * Math.hypot(b[0], b[1]));
+  return ways.some((a, i) => Math.hypot(a[0], a[1]) < 0.03 * L || ways.some((b, j) => {
+    if (j <= i || cos(a, b) <= 0) return false;
+    const inLine = ways.length === 4 && ways.some((c, k) => k !== i && k !== j && cos(a, c) < -0.98);
+    return Math.sqrt(Math.max(0, 1 - cos(a, b) ** 2)) < (inLine ? 0.1 : 0.05);
+  }));
+};
 
 /**
  * Draw the wedges of these stereocentres again for where their atoms now lie in 3-D (x, y and
@@ -131,6 +155,14 @@ export function redrawWedges(doc: Doc, centres: Set<number>, at: Set<number>, hy
   const P = (id: number) => { const a = doc.atoms.get(id)!; return [a.x, a.y, a.depth ?? 0] as const; };
   const det = (u: readonly number[], v: readonly number[], w: readonly number[]) =>
     u[0] * (v[1] * w[2] - v[2] * w[1]) - u[1] * (v[0] * w[2] - v[2] * w[0]) + u[2] * (v[0] * w[1] - v[1] * w[0]);
+  // whether a centre's bond `n` must be drawn toward the reader to read as its four bonds really lie: with it in front, the
+  // other three go round it on the page the way they do seen from its side (null: they lie in a plane)
+  const goesRound = (o: readonly (readonly number[])[], n: readonly number[]): boolean | null => {
+    const unit = (x: readonly number[]) => { const l = Math.hypot(x[0], x[1], x[2]) || 1; return x.map((t) => t / l); };
+    const m = unit(n), [p, q, r] = o.map((x) => unit(x).map((t, k) => t - m[k])), real = det(p, q, r);
+    const angle = o.map((x) => Math.atan2(x[1], x[0])), from = (k: number) => (angle[k] - angle[0] + 4 * Math.PI) % (2 * Math.PI);
+    return Math.abs(real) < 1e-2 ? null : (from(1) < from(2)) !== real > 0;
+  };
   type Choice = { id: number; score: number; n: number; toward: boolean };
   const choices = new Map<number, Choice[]>();
   for (const c of centres) {
@@ -147,9 +179,15 @@ export function redrawWedges(doc: Doc, centres: Set<number>, at: Set<number>, hy
       let least = Infinity;
       for (let i = 0; i < os.length; i++) for (let j = i + 1; j < os.length; j++) {
         const seen = det(w, v(os[i], true), v(os[j], true)), real = det(v(n, false), v(os[i], false), v(os[j], false));
+        // (two bonds in line, a Haworth ring's group and hydrogen: the other pairs, and goesRound, say)
+        if (os.length === 3 && Math.abs(real) < 1e-3 * L ** 3) continue;
         if (Math.sign(seen) !== Math.sign(real)) return 0;
         least = Math.min(least, Math.abs(seen) / L ** 3);
       }
+      // (two of its bonds one over the other on the page: which comes first can't be seen; with three bonds the wedge itself may
+      // lie over one, as it is the way from one plain bond to the other that is read)
+      if (oneOverOther((os.length === 3 ? [n, ...os] : os).map((id) => v(id, true)), L)) return 0;
+      if (os.length === 3 && goesRound(os.map((id) => v(id, false)), v(n, false)) !== toward) return 0;
       return least;
     };
     const list: Choice[] = [];
@@ -165,6 +203,10 @@ export function redrawWedges(doc: Doc, centres: Set<number>, at: Set<number>, hy
     }
     choices.set(c, list.sort((p, q) => q.score - p.score));
   }
+  const hydrogenToward = (c: number, h: readonly number[]): boolean | null => {
+    const p = P(c), from = (q: readonly number[]) => [q[0] - p[0], q[1] - p[1], q[2] - p[2]], o = doc.neighbors(c).map((a) => from(P(a.id)));
+    return o.length === 3 ? goesRound(o, from(h)) : null;
+  };
   // the centres with fewest good bonds choose first, so crowded ring fusions all get one
   let unshown = 0;
   for (const c of [...centres].sort((p, q) => choices.get(p)!.length - choices.get(q)!.length)) {
@@ -174,8 +216,11 @@ export function redrawWedges(doc: Doc, centres: Set<number>, at: Set<number>, hy
       const h = hydrogen?.(c);
       if (!h) { unshown++; continue; }
       const [hx, hy, depth] = h;
+      // (where it points straight at the reader, or two of the centre's bonds lie one over the other, it shows nothing)
+      const p = P(c), ways = [[hx - p[0], hy - p[1]], ...doc.neighbors(c).map((a) => [a.x - p[0], a.y - p[1]])];
+      if (Math.hypot(...ways[0]) < 0.1 * L || oneOverOther(ways, L)) { unshown++; continue; }
       const atom = doc.addAtom(hx, hy, 1, { depth, xyz: [hx, hy, -depth] });
-      doc.addBond(c, atom.id, 1, depth >= P(c)[2] ? 'wedge' : 'hashWedge');
+      doc.addBond(c, atom.id, 1, hydrogenToward(c, h) ?? depth >= P(c)[2] ? 'wedge' : 'hashWedge');
       continue;
     }
     taken.add(best.id);
