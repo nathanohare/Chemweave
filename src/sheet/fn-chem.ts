@@ -29,8 +29,9 @@ const ALIASES: Record<string, string> = {
   B: 'B(OH)2', SIME3: 'Si(CH3)3', TMS: 'Si(CH3)3', SI: 'Si(CH3)3', 'PO(OET)2': 'PO(OC2H5)2', P: 'PO(OC2H5)2',
 };
 
+const plainDigits = (t: string) => t.replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080));
 /** A group's name without its spaces, hyphens and capitals: t-Bu is TBU (t-butyl has its own values, -0.10 and -0.20). */
-const plainGroup = (group: string) => group.trim().replace(/[\s−–-]/g, '').toUpperCase();
+const plainGroup = (group: string) => plainDigits(group.trim()).replace(/[\s−–-]/g, '').toUpperCase();
 
 /**
  * A group written with a hyphen or a space between S and O, which says that the O is in the chain: S-OMe, S-O-CH3 and
@@ -46,7 +47,7 @@ const TABLE_GROUPS = new Map<string, Hammett>(HAMMETT.map((h) => [plainGroup(h.g
  * A group's formula written one way: Me, Et, Ph and CH2CH3 as CH3, C2H5 and C6H5, CO2 before what it is an ester or salt
  * of as COO, subscripts as plain digits, and a charge typed at the end as the table has it (SO3- is SO3⁻).
  */
-const spelled = (group: string) => group.trim().replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080)).replace(/[−–-]$/, '⁻').replace(/\+$/, '⁺')
+const spelled = (group: string) => plainDigits(group.trim()).replace(/[−–-]$/, '⁻').replace(/\+$/, '⁺')
   .replace(/[\s−–-]/g, '').replace(/#/g, '≡')
   .replace(/(Me|Et|Ph)(\d?)/g, (_, g: string, n: string) => { const f = g === 'Me' ? 'CH3' : g === 'Et' ? 'C2H5' : 'C6H5'; return n ? `(${f})${n}` : f; })
   .replace(/CH2CH3/g, 'C2H5').replace(/CO2(?=[CH⁻])/g, 'COO').toUpperCase();
@@ -65,9 +66,9 @@ function groupOf(group: string): Hammett | undefined {
   const chain = S_THEN_O.exec(group.trim().replace(/[−–]/g, '-'));
   // (the table has no other group of this kind: S-OPh is not SOPh, so it has no value rather than the sulfoxide's)
   if (chain) return /^[\s-]*(?:ME|CH3|CH₃)$/i.test(chain[1]) ? S_OME : undefined;
-  const name = plainGroup(group);
   // (own names only: toString or constructor isn't a group)
-  return TABLE_GROUPS.get(Object.hasOwn(ALIASES, name) ? plainGroup(ALIASES[name]) : name) ?? SPELLED_GROUPS.get(spelled(group));
+  const named = (name: string) => TABLE_GROUPS.get(Object.hasOwn(ALIASES, name) ? plainGroup(ALIASES[name]) : name);
+  return named(plainGroup(group)) ?? SPELLED_GROUPS.get(spelled(group)) ?? named(spelled(group));
 }
 
 /**

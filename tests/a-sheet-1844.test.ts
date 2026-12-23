@@ -51,7 +51,7 @@ describe('SIGMA() of a group and of its abbreviation', () => {
     for (const [as, long] of [
       ['CH(CH3)2', 'i-C3H7'], ['C(CH3)3', 't-C4H9'], ['SO3-', 'SO3⁻'], ['CO2-', 'COO⁻'], ['O−', 'O⁻'], ['NH3+', 'NH3⁺'], ['NHPh', 'NHC6H5'], ['CONHMe', 'CONHCH3'],
       ['OCH2CH3', 'OC2H5'], ['CO2C2H5', 'COOC2H5'], ['CO2CH3', 'COOCH3'], ['NMe₂', 'N(CH3)2'], ['SO2NMe2', 'SO2N(CH3)2'], ['CONR2', 'CON(CH3)2'], ['CH2NMe3+', 'CH2N(CH3)3⁺'],
-      ['C#CMe', 'C≡CMe'], ['SC#CH', 'SC≡CH'], ['SOMe', 'SOCH3'], ['S-OMe', 'S-OMe'],
+      ['C(Me)3', 't-C4H9'], ['CH(Me)2', 'i-C3H7'], ['NME₂', 'N(CH3)2'], ['SO2NME₂', 'SO2N(CH3)2'], ['co₂me', 'COOCH3'], ['C#CMe', 'C≡CMe'], ['SC#CH', 'SC≡CH'], ['SOMe', 'SOCH3'], ['S-OMe', 'S-OMe'],
     ]) {
       const h = HAMMETT.find((x) => x.group === long);
       expect(h, long).toBeDefined();

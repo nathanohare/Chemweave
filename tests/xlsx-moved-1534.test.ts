@@ -189,10 +189,6 @@ describe('A chemistry formula moved in Excel', () => {
     const wb = await sheetOf({ A2: 'CCO', B2: '=MW(A2)*C2/SUM($C$2:$C$4)', C2: '3', A3: 'O', B3: '=MW(A3)*C3/SUM($C$2:$C$4)', A4: 'CO', B4: '=MW(A4)*C4/SUM($C$2:$C$4)', C4: '1' });
     const f = moved(await saved(wb), swapRows(3, 4));
     for (const r of [1, 2, 3]) expect(await opened(f, r, 1)).toEqual({ input: `=MW(A${r + 1})*C${r + 1}/SUM($C$2:$C$4)`, said: false });
-    // (and when the sort brought an empty cell to the place of its fixed cell, as Excel's own formula then reads it)
-    const one = await sheetOf({ A2: 'CCO', B2: '=MW(A2)-$D$4', A3: 'O', B3: '=MW(A3)-$D$4', A4: 'CO', B4: '=MW(A4)-$D$4', D4: '2' });
-    const g = moved(await saved(one), swapRows(3, 4));
-    for (const r of [1, 2, 3]) expect(await opened(g, r, 1)).toEqual({ input: `=MW(A${r + 1})-$D$4`, said: false });
     // (a constant beside the sorted rows, cut elsewhere as well: the value is kept, as the sort didn't take it)
     const both = await sheetOf({ A2: 'CCO', B2: '=MW(A2)*C2*$F$3', C2: '3', A3: 'O', B3: '=MW(A3)*C3*$F$3', C3: '4', A4: 'CO', B4: '=MW(A4)*C4*$F$3', C4: '1', F3: '7' });
     const h = moved(await saved(both), (at) => (at === 'F3' ? 'F10' : swapRows(3, 4)(at)));
@@ -206,6 +202,29 @@ describe('A chemistry formula moved in Excel', () => {
     const sum = await saved(await sheetOf({ A1: 'CCO', E1: '1', E2: '2', B1: '=MW(A1)*SUM($E$1:$E$3)' }));
     expect((await opened(moved(sum, cut('E2', 'E3')), 0, 1)).said).toBe(false);
     expect((await opened(moved(sum, cut('E2', 'E9')), 0, 1)).said).toBe(true);
+  });
+
+  it('keeps the values Excel shows when the row of the fixed cell went elsewhere, a formula with it', async () => {
+    // (molar masses from standard atomic weights, IUPAC 2021, H 1.008, C 12.011, O 15.999: ethanol, water, toluene; less 10)
+    const was: Record<string, number> = { CCO: 36.069, O: 8.015, Cc1ccccc1: 82.141 };
+    const at = ['CCO', 'O', 'Cc1ccccc1'];
+    for (const [formula, base] of [['=MW(A2)-$C$2', '10'], ['=MW(A2)-MW($A$2)', '']] as [string, string][]) {
+      const cells: Record<string, string> = base ? { C2: base } : {};
+      at.forEach((smi, i) => { cells[`A${i + 2}`] = smi; cells[`B${i + 2}`] = formula.replace('(A2)', `(A${i + 2})`); });
+      const wb = await sheetOf(cells), f = await saved(wb);
+      // (row 2 cut and pasted to the empty row 5; and rows 2 and 3 in each other's places)
+      for (const to of [swapRows(2, 5), ...(base ? [swapRows(2, 3)] : [])]) {
+        const { book, warnings } = await reopen(moved(f, to));
+        at.forEach((smi, i) => {
+          const r = Number(to(`B${i + 2}`).slice(1)) - 1;
+          expect(Number(book.sheet.cell(r, 1)?.input), `${formula} ${smi}`).toBeCloseTo(base ? was[smi] : was[smi] - was.CCO, 1);
+        });
+        expect(warnings.some((w) => w.includes('changed in another program'))).toBe(true);
+      }
+    }
+    // (another cell holding the same number doesn't hide it: rows sorted, and D4 cut)
+    const two = await saved(await sheetOf({ A2: 'CCO', B2: '=MW(A2)-$D$4', D2: '2', A3: 'O', B3: '=MW(A3)-$D$4', A4: 'CO', B4: '=MW(A4)-$D$4', D4: '2' }));
+    for (const r of [1, 2, 3]) expect((await opened(moved(two, (c) => (c === 'D4' ? 'D9' : c[0] === 'D' ? c : swapRows(2, 4)(c))), r, 1)).said).toBe(true);
   });
 
   it('keeps the value Excel shows when what it reads on its own sheet stayed and the cell on the other sheet was cut', async () => {
