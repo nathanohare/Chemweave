@@ -8170,6 +8170,11 @@ export class DocumentMode {
     this.shownLengths.set(el, { text, pt });
   }
 
+  private showNoLength(el: HTMLInputElement): void {
+    el.value = '';
+    this.shownLengths.delete(el);
+  }
+
   /** The length in a ribbon box, in points: the one shown when its text is as it was (Enter with nothing typed), not that text read back, which is rounded. */
   private lengthIn(el: HTMLInputElement, read: (text: string) => number | null): number | null {
     const was = this.shownLengths.get(el);
@@ -8242,9 +8247,12 @@ export class DocumentMode {
       lineSel.value = [...lineSel.options].some((o) => o.value === v) ? v : '';
     }
     // Layout > Paragraph: indents and spacing
-    for (const [id, v] of [['#doc-ind-left', para.indent ?? 0, 'in'], ['#doc-ind-right', para.indentRight ?? 0, 'in'], ['#doc-sp-before', para.spaceBefore ?? 0, 'pt'], ['#doc-sp-after', para.spaceAfter ?? 0, 'pt']] as const) {
-      const el = this.ribbon.querySelector<HTMLInputElement>(id);
-      if (el && el !== active) this.showLengthIn(el, v, showLength(v, id.includes('ind') ? lengthUnit() : 'pt'));
+    // (empty when the paragraphs picked differ, so that Enter with nothing typed changes none)
+    const [first, last] = ed.selectedParas(), picked = last > first ? ed.t.paras.slice(first, last + 1) : [];
+    for (const [id, key] of [['#doc-ind-left', 'indent'], ['#doc-ind-right', 'indentRight'], ['#doc-sp-before', 'spaceBefore'], ['#doc-sp-after', 'spaceAfter']] as const) {
+      const el = this.ribbon.querySelector<HTMLInputElement>(id), v = para[key] ?? 0;
+      if (el && el !== active && picked.some((p) => Math.abs((p[key] ?? 0) - v) >= 0.01)) this.showNoLength(el);
+      else if (el && el !== active) this.showLengthIn(el, v, showLength(v, id.includes('ind') ? lengthUnit() : 'pt'));
     }
     const pick = (id: string, v: string) => {
       const el = this.ribbon.querySelector<HTMLSelectElement>(id);
@@ -8348,7 +8356,9 @@ export class DocumentMode {
       const w = this.ribbon.querySelector<HTMLInputElement>('#doc-tbl-width');
       if (w && w !== active) {
         const cw = f.box?.cell ? tg.t.cols[tg.c] : tg.t.cols[0];
-        this.showLengthIn(w, cw, showLength(cw, lengthUnit()));
+        // (a whole table picked whose columns differ: empty, so that Enter with nothing typed changes none)
+        if (!f.box?.cell && tg.t.cols.some((x) => Math.abs(x - cw) >= 0.01)) this.showNoLength(w);
+        else this.showLengthIn(w, cw, showLength(cw, lengthUnit()));
       }
       const shade = this.ribbon.querySelector<HTMLInputElement>('#doc-tbl-shade');
       if (shade && shade !== active) shade.value = tg.t.rows[tg.r]?.[tg.c]?.fill ?? '#ffffff';

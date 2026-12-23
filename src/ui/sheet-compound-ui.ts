@@ -11,7 +11,7 @@ import { fitsOnSheet, colName, cellName, keyOf, rowOf, colOf, sameRange, inRange
 import { isError } from '../sheet/values';
 import { calculatedIn, cellHoldsContent } from '../sheet/cell-holds';
 import { type CompoundCard, COMPOUND_FIELDS, cardFields } from '../sheet/compound';
-import { pubchemCard, PubChemError } from '../chem/pubchem';
+import { foundAsText, pubchemCard, PubChemError } from '../chem/pubchem';
 import { followLink } from './links-ui';
 
 export interface CompoundUiHost {
@@ -121,6 +121,8 @@ export class SheetCompounds {
     this.busy = true;
     const found: { r: number; c: number; card: CompoundCard; shown: string; was: unknown; sid?: number }[] = [];
     const missed: string[] = [];
+    /** Racemates and relative configurations PubChem has only as the enantiomer drawn. */
+    let drawn = 0;
     /** Why the lookup stopped partway, and how many it left (empty when it reached the end). */
     let stopped = '';
     try {
@@ -131,7 +133,7 @@ export class SheetCompounds {
         const want = onlyCards ? measured || COMPOUND_FIELDS.some((f) => f.slow && s.cell(t.r, t.c)?.compound?.fields[f.name] !== undefined) : measured;
         let card: CompoundCard | null;
         try {
-          card = await pubchemCard(t.q, want);
+          card = await pubchemCard(t.q, want, undefined, (as) => { if (as === 'drawn') drawn++; });
         } catch (e) {
           const left = list.length - i;
           stopped = `${e instanceof PubChemError ? e.message : 'Could not reach PubChem.'}${list.length > 1 ? ` ${left} of ${list.length} cells ${left === 1 ? 'was' : 'were'} not looked up.` : ''}`;
@@ -148,6 +150,7 @@ export class SheetCompounds {
       this.host.flash(`PubChem found no match for ${missed.length === 1 ? missed[0] : `any of these: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : ''}`}.${wildNote}`, 8000);
       return;
     }
+    const drawnNote = !drawn ? '' : list.length === 1 ? ` ${foundAsText('drawn')}` : ` ${drawn} ${drawn === 1 ? 'is a racemate or has a relative configuration' : 'are racemates or have relative configurations'}: ${drawn === 1 ? 'its record is' : 'their records are'} of the enantiomer drawn.`;
     // into the sheet looked up from, even when another tab or sheet shows by now
     let made = 0;
     const wrote = this.host.editSheet(s, onlyCards ? 'Refresh Compound Data' : 'Compound Data Type', (sh) => {
@@ -167,7 +170,7 @@ export class SheetCompounds {
     if (!wrote) return;
     if (!made) { this.host.flash('The cells changed during the PubChem lookup, so they were left unchanged. Try again.' + (stopped && ` ${stopped}`), stopped ? 9000 : 6000); return; }
     const header = missed.length === 1 && list[0].shown === missed[0];
-    this.host.flash(`${onlyCards ? 'Refreshed' : 'Converted'} ${made} compound${made > 1 ? 's' : ''}.${stopped && ` ${stopped}`}${missed.length && !header ? ` No PubChem match for: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : ''}` : ''} Their cards are in the side panel; Insert Data adds a property column.${wildNote}`, (missed.length && !header) || wildNote || stopped ? 9000 : 5000);
+    this.host.flash(`${onlyCards ? 'Refreshed' : 'Converted'} ${made} compound${made > 1 ? 's' : ''}.${stopped && ` ${stopped}`}${missed.length && !header ? ` No PubChem match for: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : ''}` : ''} Their cards are in the side panel; Insert Data adds a property column.${wildNote}${drawnNote}`, (missed.length && !header) || wildNote || drawnNote || stopped ? 9000 : 5000);
   }
 
   refreshCards(): Promise<void> {

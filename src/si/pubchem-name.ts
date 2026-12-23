@@ -87,14 +87,17 @@ function result(status: 'found' | 'no_stereo', prop: Record<string, unknown>, ke
   return { status, name, title, cid, inchikey: key, message };
 }
 
-/** The PubChem name of a structure, by its InChIKey; `pieces` (a salt has several) words the "not found" answer. */
-export async function lookupName(inchikey: string, pieces = 1, fetchFn: Fetch = fetch): Promise<NameResult> {
+/** The PubChem name of a structure, by its InChIKey; `pieces` (a salt has several) words the "not found" answer; `grouped`: a racemate or a relative configuration, whose standard InChIKey is its drawn enantiomer's. */
+export async function lookupName(inchikey: string, pieces = 1, fetchFn: Fetch = fetch, grouped = false): Promise<NameResult> {
   const key = inchikey.trim();
   if (!key) return empty('error', '', 'An InChIKey could not be made for this structure, so it can’t be looked up.');
   const url = (k: string): string => `${BASE}${encodeURIComponent(k)}/property/${PROPERTIES}/JSON`;
   try {
     const props = properties(await getJson(url(key), fetchFn));
-    if (props.length) return result('found', props[0], key);
+    if (props.length) {
+      const got = result('found', props[0], key);
+      return grouped && got.status === 'found' ? { ...got, status: 'no_stereo', message: `PubChem’s record (CID ${got.cid}) is of the enantiomer drawn, and the structure is a racemate or has a relative configuration. Check the stereodescriptors: rac- or rel-, or none.` } : got;
+    }
   } catch (e) {
     if (e instanceof Failed) return empty('error', key, e.message);
     if (!(e instanceof NotFound)) throw e;

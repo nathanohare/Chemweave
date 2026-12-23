@@ -11,7 +11,7 @@
 //      Identifier Resolver), when PubChem doesn't know the number.
 // No list of CAS RNs ships with the program: CAS asks for a licence to publish them.
 
-import { isCas, pubchemByCas, pubchemCasOf, PubChemError, type Fetch } from './pubchem';
+import { askedAs, foundAsText, isCas, pubchemByCas, pubchemCasOf, PubChemError, type Fetch, type FoundAs } from './pubchem';
 import { cactusSmiles, CactusError } from './cactus';
 
 /** A CAS RN read from some text, or one with the wrong check digit. */
@@ -70,6 +70,8 @@ export interface CasEntry {
   source: 'PubChem' | 'NCI CACTUS';
   /** Part of a structure's whole list of CAS RNs (looked up from the structure), not one number looked up on its own. */
   whole?: boolean;
+  /** How a racemate or a relative configuration was found (missing: kept before it was told apart from the enantiomer drawn). */
+  as?: FoundAs;
   /** When it was found (ISO date). */
   found: string;
 }
@@ -117,14 +119,17 @@ export class CasMemory {
    * PubChem listed none; null when never asked. A structure looked up by its own CAS RN counts
    * too, when it was never asked about itself.
    */
-  byKey(key: string): { cas: string[]; name?: string; cid?: number; source: CasEntry['source'] } | null {
-    const asked = this.all().filter((e) => e.key === key && e.whole);
-    const mine = asked.length ? asked : this.all().filter((e) => e.key === key && e.cas);
+  byKey(key: string): { cas: string[]; name?: string; cid?: number; source: CasEntry['source']; as?: FoundAs } | null {
+    // (a racemate's answer kept without saying how it was found is its drawn enantiomer's: asked again)
+    const told = askedAs(key).some((q) => q.as);
+    const ours = this.all().filter((e) => e.key === key && (!told || !e.whole || !!e.as));
+    const asked = ours.filter((e) => e.whole);
+    const mine = asked.length ? asked : ours.filter((e) => e.cas);
     if (!mine.length) return null;
     const last = mine[mine.length - 1];
     // the newest answer wins: it lists all the numbers found that time
     const same = asked.length ? mine.filter((e) => e.found === last.found) : [last];
-    return { cas: same.map((e) => e.cas).filter(Boolean), name: last.name, cid: last.cid, source: last.source };
+    return { cas: same.map((e) => e.cas).filter(Boolean), name: last.name, cid: last.cid, source: last.source, ...(last.as && { as: last.as }) };
   }
 
   /**
@@ -141,7 +146,7 @@ export class CasMemory {
   }
 
   /** Keep that PubChem lists no CAS RN for this structure. */
-  rememberNone(key: string, smiles: string, source: CasEntry['source'], extra: { name?: string; cid?: number } = {}): void {
+  rememberNone(key: string, smiles: string, source: CasEntry['source'], extra: { name?: string; cid?: number; as?: FoundAs } = {}): void {
     this.remember([{ cas: NONE, smiles, key, whole: true, source, found: new Date().toISOString(), ...extra }]);
   }
 
@@ -220,7 +225,7 @@ export async function structureForCas(cas: string, deps: CasDeps): Promise<CasSt
 
 /** A drawn structure's CAS RNs (main one first), or why there are none. */
 export type CasFound =
-  | { kind: 'found'; cas: string[]; name?: string; cid?: number; from: string }
+  | { kind: 'found'; cas: string[]; name?: string; cid?: number; from: string; /** What to know of the record, when it may not be of the structure itself. */ note?: string }
   | { kind: 'none'; message: string; cid?: number }
   | { kind: 'error'; message: string };
 
@@ -236,7 +241,7 @@ export async function casForStructure(smiles: string, deps: CasDeps, fresh = fal
     return { kind: 'found', cas: [...new Set(nums)], name: mine.name || undefined, from: 'your Compound Library' };
   }
   const kept = fresh ? null : deps.memory.byKey(smiles);
-  if (kept?.cas.length) return { kind: 'found', cas: kept.cas, name: kept.name, cid: kept.cid, from: kept.source };
+  if (kept?.cas.length) return { kind: 'found', cas: kept.cas, name: kept.name, cid: kept.cid, from: kept.source, ...(foundAsText(kept.as) && { note: foundAsText(kept.as) }) };
   if (kept) return { kind: 'none', message: `PubChem lists no CAS RN for this structure${kept.name ? ` (${kept.name})` : ''}.`, cid: kept.cid };
   if (!deps.online) return { kind: 'error', message: 'CAS RNs are looked up on PubChem, which is turned off in Edit ▸ Settings ▸ AI and Online.' };
   let got: Awaited<ReturnType<typeof pubchemCasOf>>;
@@ -249,9 +254,9 @@ export async function casForStructure(smiles: string, deps: CasDeps, fresh = fal
   if (!got) return { kind: 'none', message: 'PubChem has no record of this exact structure (stereochemistry and charges count), so no CAS RN was found.' };
   const now = new Date().toISOString();
   if (!got.cas.length) {
-    deps.memory.rememberNone(smiles, smiles, 'PubChem', { name: got.title || undefined, cid: got.cid });
+    deps.memory.rememberNone(smiles, smiles, 'PubChem', { name: got.title || undefined, cid: got.cid, ...(got.as && { as: got.as }) });
     return { kind: 'none', message: `PubChem lists no CAS RN for this structure${got.title ? ` (${got.title})` : ''}.`, cid: got.cid };
   }
-  deps.memory.remember(got.cas.map((cas) => ({ cas, smiles, key: smiles, whole: true, name: got!.title || undefined, cid: got!.cid, source: 'PubChem' as const, found: now })));
-  return { kind: 'found', cas: got.cas, name: got.title || undefined, cid: got.cid, from: 'PubChem' };
+  deps.memory.remember(got.cas.map((cas) => ({ cas, smiles, key: smiles, whole: true, name: got!.title || undefined, cid: got!.cid, source: 'PubChem' as const, found: now, ...(got!.as && { as: got!.as }) })));
+  return { kind: 'found', cas: got.cas, name: got.title || undefined, cid: got.cid, from: 'PubChem', ...(foundAsText(got.as) && { note: foundAsText(got.as) }) };
 }

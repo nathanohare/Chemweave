@@ -70,7 +70,7 @@ import { readCml } from './io/cml';
 import { ChemClient } from './chem/client';
 import type { FragmentResult } from './worker/chem-worker';
 import { COMMON_ADDUCTS } from './chem/hrms';
-import { pubchemName, pubchemCid, pubchemCompound, compoundPage, pubchemCidForCas } from './chem/pubchem';
+import { foundAsText, pubchemName, pubchemFind, pubchemCompound, compoundPage, pubchemCidForCas } from './chem/pubchem';
 import { unreadPart } from './chem/name-error';
 import { CasMemory, readCas, casTypoMessage, structureForCas, casForStructure, type CasDeps, type CasFound } from './chem/cas';
 import { casHtml, casRuns, type CasState } from './ui/cas-panel';
@@ -19338,7 +19338,7 @@ function casStateOf(smiles: string): CasState {
   const mine = library.loaded ? library.now.compounds.find((c) => c.smiles === smiles && readCas(c.cas)?.kind === 'cas') : undefined;
   if (mine) return { kind: 'found', cas: [readCas(mine.cas)!.cas], name: mine.name || undefined, from: 'your Compound Library' };
   const kept = casMemory.byKey(smiles);
-  if (kept?.cas.length) return { kind: 'found', cas: kept.cas, name: kept.name, cid: kept.cid, from: kept.source };
+  if (kept?.cas.length) return { kind: 'found', cas: kept.cas, name: kept.name, cid: kept.cid, from: kept.source, ...(foundAsText(kept.as) && { note: foundAsText(kept.as) }) };
   return { kind: 'idle' };
 }
 
@@ -19403,7 +19403,7 @@ async function findCasChosen(): Promise<void> {
   showAnalysisList();
   const got = await findCas(r.smiles, casStates.get(r.smiles)?.kind === 'none' || casStates.get(r.smiles)?.kind === 'error');
   $('#analysis-body .an-cas')?.scrollIntoView({ block: 'nearest' });
-  if (got?.kind === 'found') flash(`CAS RN ${got.cas[0]}${got.name ? ` (${got.name})` : ''}, from ${got.from}. It is in the Analysis panel.`);
+  if (got?.kind === 'found') flash(`CAS RN ${got.cas[0]}${got.name ? ` (${got.name})` : ''}, from ${got.from}. It is in the Analysis panel.${got.note ? ` ${got.note}` : ''}`, got.note ? 10000 : undefined);
   else if (got) flash(got.message, 7000);
 }
 
@@ -19412,13 +19412,14 @@ async function lookUpOnPubChem(smiles: string): Promise<void> {
   pubchemStates.set(smiles, { kind: 'busy' });
   scheduleAnalysis(true);
   try {
-    const cid = await pubchemCid(smiles);
-    const c = cid ? await pubchemCompound(cid) : null;
-    pubchemStates.set(smiles, c ? { kind: 'found', c } : { kind: 'none' });
+    const got = await pubchemFind(smiles);
+    const c = got ? await pubchemCompound(got.cid) : null;
+    const as = got?.as, note = foundAsText(as);
+    pubchemStates.set(smiles, c ? { kind: 'found', c, ...(as && { as }) } : { kind: 'none' });
     // its CAS RNs fill in the CAS RN line too
     if (c?.cas.length && casStateOf(smiles).kind !== 'found') {
-      casStates.set(smiles, { kind: 'found', cas: c.cas, name: c.title || undefined, cid: c.cid, from: 'PubChem' });
-      casMemory.remember(c.cas.map((cas) => ({ cas, smiles, key: smiles, whole: true, name: c.title || undefined, cid: c.cid, source: 'PubChem' as const, found: new Date().toISOString() })));
+      casStates.set(smiles, { kind: 'found', cas: c.cas, name: c.title || undefined, cid: c.cid, from: 'PubChem', ...(note && { note }) });
+      casMemory.remember(c.cas.map((cas) => ({ cas, smiles, key: smiles, whole: true, name: c.title || undefined, cid: c.cid, source: 'PubChem' as const, found: new Date().toISOString(), ...(as && { as }) })));
     }
   } catch (e) {
     pubchemStates.set(smiles, { kind: 'error', message: (e as Error).message });

@@ -272,7 +272,7 @@ export function splitReactionSmiles(text: string, leftOut?: string[]): ReactionP
 }
 
 /** The atoms of a SMILES, in the order they are written: bracket atoms, the organic subset and *. */
-function smilesAtoms(smiles: string): string[] {
+export function smilesAtoms(smiles: string): string[] {
   return smiles.match(/\[[^\]]*\]|Br|Cl|[BCNOPSFI]|[bcnops]|\*/g) ?? [];
 }
 

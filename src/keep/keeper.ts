@@ -5,7 +5,7 @@
 
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { Workspace, Tab, SaveHow } from '../workspace';
-import { type FileRef, stampOf, readRef, readPath, fileMissing, pathFound, baseName, extensionOf, withExtension, saveQuestionOpen } from '../io/files';
+import { type FileRef, stampOf, readRef, readPath, fileMissing, handleMissing, pathFound, baseName, extensionOf, withExtension, saveQuestionOpen } from '../io/files';
 import { isModal } from '../ui/popup-host';
 import { browserVersionKey } from './version-handles';
 import { samePath, PathMap } from '../io/same-path';
@@ -499,7 +499,7 @@ export class Keeper {
       const writes = this.writes.get(tab.id) ?? 0;
       const disk = await stampOf(ref);
       // (a path the browser can't look at is taken as gone, as before: AutoSave waits rather than writing a new file)
-      const missing = disk ? undefined : ref.kind === 'path' ? (desktop ? await fileMissing(ref.path) : true) : undefined;
+      const missing = disk ? undefined : ref.kind === 'path' ? (desktop ? await fileMissing(ref.path) : true) : ref.kind === 'handle' ? await handleMissing(ref) : undefined;
       // (another save of this tab started meanwhile: the stamp may be its half-written file)
       const ours = this.isWriting(tab) || (this.writes.get(tab.id) ?? 0) !== writes;
       const seen = ours ? null : savedOverCheck(tab.stamp, !!tab.stampUnknown, disk, missing);
