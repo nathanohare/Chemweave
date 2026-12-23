@@ -8,6 +8,7 @@ import { Workbook, type Sheet } from './workbook';
 import { Chart, ChartKind, SeriesData, NameCount, chartData, seriesNames, nameIsRef, chartFromRange, newChartId, mapChartRefs, isXY, hasLevels, catTexts } from './chart';
 import { MAX_COLS, MAX_ROWS, keyOf, colName, colIndex, quoteSheet, rangesOverlap, type Range, type CellRef } from './refs';
 import { DEFAULT_COL_W, DEFAULT_ROW_H } from './layout';
+import { refRange } from './evaluate';
 import { formulaRefs, mapRefs } from './formula';
 import { cellHoldsContent } from './cell-holds';
 
@@ -102,10 +103,7 @@ export function boxData(b: ChartBox): SeriesData[] {
  */
 export function boxSeriesNames(b: ChartBox, seen?: NameCount): string[] {
   // (only the cells the names are in are put in a sheet: the data can be far more, and none of it is asked for)
-  const refs = b.chart.series.flatMap((s) => (nameIsRef(s) ? formulaRefs(s.name!) : [])).filter((r) => !r.broken).map((r) => {
-    const to = r.b ?? r.a;
-    return { r1: Math.min(r.a.row, to.row), r2: Math.max(r.a.row, to.row), c1: Math.min(r.a.col, to.col), c2: Math.max(r.a.col, to.col) };
-  });
+  const refs = b.chart.series.flatMap((s) => (nameIsRef(s) ? formulaRefs(s.name!) : [])).filter((r) => !r.broken).map(refRange);
   const typed: string[][] = [];
   for (const { r1, r2, c1, c2 } of refs) for (let r = r1; r <= r2 && r < b.cells.length; r++) {
     const from = b.cells[r], row = (typed[r] ??= []);
