@@ -4806,15 +4806,21 @@ class DocxReader {
   /** The picture a drawing of our own part was made from, while there is room for copies of it (the drawing itself opens without). */
   private originalOf(m: KeptDrawing): { fromPicture?: FromPicture } {
     if (!m.fromPicture) return {};
+    // (a damaged one is found at its first use, and takes none of the room of the others)
+    if (this.damagedOriginals.has(m.fromPicture)) return {};
     if (this.mayUse(m.fromPicture, m.fromPicture, this.originalsRoom)) {
       const fromPicture = storedFromPicture(m.fromPicture);
       if (fromPicture) return { fromPicture };
+      this.damagedOriginals.add(m.fromPicture);
       this.warn('drawingOriginalDamaged');
       return {};
     }
     this.warn('drawingOriginal');
     return {};
   }
+
+  /** The source pictures of our own part that turned out damaged. */
+  private readonly damagedOriginals = new Set<object>();
 
   /** Which drawings of our own part are sound, each checked once. */
   private readonly soundDrawings = new Map<KeptDrawing, boolean>();

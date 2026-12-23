@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// A chart made here with more points in a series than are read of a file's own chart (100,000) keeps them all when its file
-// is saved and opened again: our own copy beside it has them.
+// A chart made here with more than 100,000 points in a series keeps them all when its file is saved and opened again, and so does one of
+// the file's own; error bars taken from cells keep their amounts.
 import { describe, it, expect } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { boxData, newChartBox, type ChartBox } from '../src/sheet/chart-box';
@@ -13,6 +13,7 @@ import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { readXlsx, writeXlsx } from '../src/io/xlsx';
 import { chartData } from '../src/sheet/chart';
+import { cachesOf } from '../src/io/office-chart';
 import { Workbook } from '../src/sheet/workbook';
 import { newDocument, objectRun, type DocText } from '../src/document/document';
 
@@ -63,12 +64,12 @@ describe('a chart made here with more than 100,000 points in a series', () => {
     expect(got.charts[0].cells).toEqual(made.cells);
   }, 120_000);
 
-  it('is the file\'s own once a number past them was changed there, and says what was left out', async () => {
-    const file = await deckOf([long()]);
-    const edited = changed(file, CHART, lastChanged);
-    expect(inDeck(edited)).toMatchObject({ cut: true });
-    expect(boxData(inDeck(edited).charts[0])[0].ys).toHaveLength(100_000);
-    expect((await inDocument(changed(await documentOf(long()), CHART, lastChanged))).cut).toBe(true);
+  it('is the file\'s own once a number past them was changed there, with all the points the file has', async () => {
+    for (const got of [inDeck(changed(await deckOf([long()]), CHART, lastChanged)), await inDocument(changed(await documentOf(long()), CHART, lastChanged))]) {
+      expect(got.cut).toBe(false);
+      const { ys } = boxData(got.charts[0])[0];
+      expect([ys.length, ys[N - 1]]).toEqual([N, 99]);
+    }
   }, 120_000);
 
   it('gets no more room than our copy has, whatever number of points the file says', async () => {
@@ -107,11 +108,73 @@ describe('a chart made here with more than 100,000 points in a series', () => {
   }, 120_000);
 });
 
+describe('a chart made here whose data starts far down its sheet', () => {
+  it('keeps the workbook its file has beside it, as Office may have changed it', async () => {
+    const at = 200_000, b = newChartBox('column'), down = (f: string | undefined) => f?.replace(/\$(\d+)/g, (_m, r: string) => `$${Number(r) + at}`);
+    const made: ChartBox = { ...b, cells: [...Array.from({ length: at }, (): string[] => []), ...b.cells], chart: { ...b.chart, series: b.chart.series.map((s) => ({ ...s, y: down(s.y)!, x: down(s.x), name: down(s.name) })) } };
+    const { charts, cut } = inDeck(await deckOf([made]));
+    expect(cut).toBe(false);
+    expect(boxData(charts[0])[0].ys).toEqual(boxData(b)[0].ys);
+    expect(charts[0].cells).toHaveLength(made.cells.length);
+    expect(charts[0].book?.xlsx).toBeTruthy();
+  }, 120_000);
+});
+
 describe('a chart made here whose series was renamed in Office', () => {
   it('has its new name', async () => {
     const box = newChartBox('column'), name = boxData(box)[0].name, rename = (x: string) => x.replace(`<c:v>${name}</c:v>`, '<c:v>Renamed</c:v>');
     expect(boxData(inDeck(changed(await deckOf([box]), CHART, rename)).charts[0])[0].name).toBe('Renamed');
     expect(boxData((await inDocument(changed(await documentOf(box), CHART, rename))).charts[0])[0].name).toBe('Renamed');
     expect(boxData(inDeck(await deckOf([box])).charts[0])[0].name).toBe(name);
+  });
+});
+
+describe('the points a chart part has beside its references', () => {
+  const C = 'xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"';
+  /** One list for each of `lists`: how many points it says it has, and the places of those there. */
+  const read = (lists: [number, number[]][], file: { values: number; empty?: number } = { values: 0 }) => {
+    const cut = { values: 0 }, refs = lists.map(([n, at], i) => `<c:numRef><c:f>Sheet1!$${String.fromCharCode(65 + i)}$1:$${String.fromCharCode(65 + i)}$1048576</c:f><c:numCache><c:ptCount val="${n}"/>${at.map((k) => `<c:pt idx="${k}"><c:v>${k % 7}</c:v></c:pt>`).join('')}</c:numCache></c:numRef>`);
+    const got = cachesOf(new DOMParser().parseFromString(`<c:chartSpace ${C}>${refs.join('')}</c:chartSpace>`, 'application/xml'), cut, file);
+    return { lengths: got.map((c) => c.values.length), cut: cut.values > 0, file };
+  };
+  const every = (step: number, n: number) => Array.from({ length: n }, (_, i) => i * step);
+
+  it('are all kept, past 100,000 of them too', () => {
+    expect(read([[250_001, every(1000, 251)], [250_001, every(500, 501)]])).toMatchObject({ lengths: [250_001, 250_001], cut: false, file: { values: 752 } });
+  });
+  it('are the first 100,000 of each where the chart has more than a million, so that no series is left out', () => {
+    const got = read(Array.from({ length: 5 }, () => [250_001, every(1000, 251)] as [number, number[]]));
+    expect(got).toMatchObject({ lengths: Array(5).fill(100_000), cut: true, file: { values: 5 * 251 } });
+  });
+  it('are no more than 100,000 where the file only says it has them', () => {
+    expect(read([[4_000_000_000, [0, 1, 2]]])).toMatchObject({ lengths: [100_000], cut: true });
+  });
+});
+
+describe('a chart with error bars from cells', () => {
+  const made = (dir?: 'plus' | 'minus', minus = true): ChartBox => {
+    const b = newChartBox('line', 360, 216, [['Time', 'Signal'], ['a', '5'], ['b', '6'], ['c', '7']]);
+    // (the amounts beside the block it charts)
+    const cells = [['Time', 'Signal', 'Up', 'Down'], ['a', '5', '0.5', '1'], ['b', '6', '', '2'], ['c', '7', '1.5', '3']];
+    return { ...b, cells, chart: { ...b.chart, series: [{ ...b.chart.series[0], errors: { kind: 'cells', plus: '=Sheet1!$C$2:$C$4', ...(minus ? { minus: '=Sheet1!$D$2:$D$4' } : {}), ...(dir ? { dir } : {}) } }] } };
+  };
+  const amounts = (b: ChartBox) => { const { plus, minus } = boxData(b)[0]; return { plus, minus }; };
+  /** A value changed as in Office, so that the chart is read from the file's own part. */
+  const revalued = (x: string) => x.replace('<c:v>7</c:v>', '<c:v>8</c:v>');
+
+  it.each([[undefined, true], ['plus', true], ['minus', true], [undefined, false], ['plus', false], ['minus', false]] as const)('keeps their amounts when it is changed in Office (one way: %s; its own amounts down: %s)', async (dir, minus) => {
+    const box = made(dir, minus);
+    for (const got of [inDeck(changed(await deckOf([box]), CHART, revalued)).charts[0], (await inDocument(changed(await documentOf(box), CHART, revalued))).charts[0]]) {
+      expect(boxData(got)[0].ys).toEqual([5, 6, 8]);
+      expect(amounts(got)).toEqual(amounts(box));
+    }
+  });
+  it('has the amounts changed there', async () => {
+    const got = inDeck(changed(await deckOf([made()]), CHART, (x) => x.replace('<c:v>1.5</c:v>', '<c:v>2.5</c:v>'))).charts[0];
+    expect(boxData(got)[0].plus).toEqual([0.5, NaN, 2.5]);
+  });
+  it('is still ours where an older file has no amounts beside them', async () => {
+    const box = made(), bare = (x: string) => x.replace(/(<c:(?:plus|minus)><c:numRef><c:f>[^<]*<\/c:f>)<c:numCache>.*?<\/c:numCache>/g, '$1');
+    expect(inDeck(changed(await deckOf([box]), CHART, bare)).charts[0].cells).toEqual(box.cells);
   });
 });

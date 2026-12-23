@@ -99,6 +99,8 @@ export interface DocxDeps {
   picture(contents: Contents, style: DocStyle, frame?: FigureFrame, want?: PictureWant): Promise<{ png: Uint8Array; svg?: string; w: number; h: number; x?: number; y?: number; /** The same picture as an EMF, for a ChemDraw object to show until it is opened. */ emf?: Uint8Array; /** What the saved file should say about it (`warn`), such as a cropped picture kept whole in the drawing for editing. */ note?: string } | null>;
   /** A PNG of an SVG picture, for Word versions that can't show SVG (w × h pixels). */
   svgToPng?(svg: string, w: number, h: number): Promise<Uint8Array>;
+  /** The same as a JPEG, for a picture with no see-through part (RTF); null when it can't be made. */
+  svgToJpeg?(svg: string, w: number, h: number): Promise<Uint8Array | null>;
   /** A picture Word can't hold (WebP) as PNG; null when it can't be read. Without it such pictures are left out. */
   pictureToPng?(bytes: Uint8Array, mime: string): Promise<Uint8Array | null>;
   /** The part of a picture its cropping leaves, as PNG (for RTF and OpenDocument, which would otherwise hold the whole picture); null when it can't be read. */

@@ -548,7 +548,10 @@ export function sameBoxData(a: ChartBox, b: ChartBox, olderBox = false, da = box
   const labels = (p: (typeof da)[number], q: (typeof da)[number]) => (xy && p.cats.length === q.cats.length && q.cats.every((t, j) => t === '' || t === p.cats[j] || Number.isFinite(p.xs[j]))) || p.cats.join('\u0001') === q.cats.join('\u0001') || catTexts(p).join('\u0001') === catTexts(q).join('\u0001');
   // (a series renamed in Word or PowerPoint; a name not saved, past the most letters, says nothing)
   const name = (t: string) => t.replace(/\s+/g, ' ').trim();
-  return da.every((s, i) => (!name(db[i].name) || name(s.name) === name(db[i].name)) && same(s.ys, db[i].ys) && (!xy || same(s.xs, db[i].xs)) && same(s.sizes ?? [], db[i].sizes ?? []) && labels(s, db[i]) && (levels(s.levels) === levels(db[i].levels) || (olderBox && a.chart.kind === 'box' && !db[i].levels?.length)));
+  // (error amounts from cells; a file saved without their numbers says nothing)
+  const amounts = (p: number[] | undefined, q: number[] | undefined) => !q?.some(Number.isFinite) || same(p ?? [], q);
+  const bars = (p: (typeof da)[number], q: (typeof da)[number], i: number) => a.chart.series[i]?.errors?.kind !== 'cells' || (amounts(p.plus, q.plus) && amounts(p.minus, q.minus));
+  return da.every((s, i) => bars(s, db[i], i) && (!name(db[i].name) || name(s.name) === name(db[i].name)) && same(s.ys, db[i].ys) && (!xy || same(s.xs, db[i].xs)) && same(s.sizes ?? [], db[i].sizes ?? []) && labels(s, db[i]) && (levels(s.levels) === levels(db[i].levels) || (olderBox && a.chart.kind === 'box' && !db[i].levels?.length)));
 }
 
 

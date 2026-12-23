@@ -43,6 +43,8 @@ export interface OfficePictureDeps {
   png(d: Doc, pic: Picture, dpi: number): Promise<Uint8Array>;
   /** A PNG of an SVG picture, `w` × `h` pixels. */
   svgToPng(svg: string, w: number, h: number): Promise<Uint8Array>;
+  /** The same as a JPEG, for a picture with no see-through part (RTF); null when it can't be made. */
+  svgToJpeg?(svg: string, w: number, h: number): Promise<Uint8Array | null>;
   /** How text is measured for the pictures (the app's picture widths when left out). */
   measure?: TextMeasure;
   /** How text is measured for the CDX inside a ChemDraw object. */
@@ -136,6 +138,7 @@ export function docxDepsWith(deps: OfficePictureDeps, pages?: DocxDeps['pages'],
     },
     svgToPng: deps.svgToPng,
     ...(deps.pictureToPng ? { pictureToPng: deps.pictureToPng } : {}),
+    ...(deps.svgToJpeg ? { svgToJpeg: deps.svgToJpeg } : {}),
     ...(deps.cropPicture ? { cropPicture: deps.cropPicture } : {}),
     ...(deps.effectsPicture ? { effectsPicture: deps.effectsPicture } : {}),
     ...(deps.bakePicture ? { bakePicture: deps.bakePicture } : {}),

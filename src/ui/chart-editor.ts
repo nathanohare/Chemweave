@@ -190,8 +190,8 @@ class ChartPane {
   private wb: Workbook | null = null;
   /** The chart's kept workbook, from the box the pane was given (ChartBox.book). */
   private book: ChartBox['book'];
-  /** Where some of the numbers its file had were too many to keep (ChartBox.cut), how many cells were; 0 where none were left out. */
-  private cut = 0;
+  /** Where some of the numbers its file had were too many to keep (ChartBox.cut), how many cells were; null where none were left out. */
+  private cut: number | null = null;
   private sheet: Sheet | null = null;
   private view: SheetView | null = null;
   private charts: SheetCharts | null = null;
@@ -460,7 +460,7 @@ class ChartPane {
     // (the workbook a Word or PowerPoint chart came with goes back with it: saved as it was while
     // the data and references are unchanged, ChartBox.book; a change to the look keeps it)
     this.book = start.book;
-    this.cut = start.cut ? cellCount(start.cells) : 0;
+    this.cut = start.cut ? cellCount(start.cells) : null;
     this.whole = chartsWhole(this.chart, sheet);
     this.outgrown = false;
     this.lastBlock = usedBlock(sheet);
@@ -522,7 +522,7 @@ class ChartPane {
   private box(): ChartBox | null {
     if (!this.chart || !this.sheet) return null;
     const cells = sheetCells(this.sheet);
-    return { chart: this.chart, cells, ...(this.sheet.name !== 'Sheet1' ? { sheet: this.sheet.name } : {}), ...(this.sheet.wb.autoChem ? {} : { autoChem: false as const }), ...(this.cut && cellCount(cells) * 2 > this.cut ? { cut: true as const } : {}), ...(this.book ? { book: this.book } : {}) };
+    return { chart: this.chart, cells, ...(this.sheet.name !== 'Sheet1' ? { sheet: this.sheet.name } : {}), ...(this.sheet.wb.autoChem ? {} : { autoChem: false as const }), ...(this.cut !== null && (!this.cut || cellCount(cells) * 2 > this.cut) ? { cut: true as const } : {}), ...(this.book ? { book: this.book } : {}) };
   }
 
   /** Something changed here: the panel is drawn again, and the page's chart follows a moment later. */
