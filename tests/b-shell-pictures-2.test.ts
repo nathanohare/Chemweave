@@ -65,6 +65,7 @@ it('Import SI keeps a raised charge apart from the last count when its sign is a
   const read = (...runs: object[]) => paraText({ runs } as unknown as Parameters<typeof paraText>[0]);
   expect(read(run('C10H16N'), run('2', 'sub'), run('2', 'super'), run('+', 'super', true), run(' 82.0651'))).toBe('C10H16N2²+ 82.0651');
   expect(read(run('C10H16N'), run('2', 'sub'), run('2+ ', 'super'), run('82.0651'))).toBe('C10H16N2²+ 82.0651');
-  // (a citation's number is none)
+  // (a citation's number is none, nor a range of them)
+  expect(read(run('in C10H16N'), run('2', 'sub'), run('2', 'super'), run('−', 'super', true), run('3', 'super'))).toBe('in C10H16N22−3');
   expect(read(run('in CHCl3'), run('2', 'super'), run(' + heat'))).toBe('in CHCl32 + heat');
 });

@@ -154,6 +154,8 @@ describe('Import SI reads the formula of an ion printed with its charge of two',
   it('in brackets or with an en dash, and not the number of a citation', () => {
     for (const f of ['[C10H16N2]²⁺', '(C10H16N2)²⁺', '[C10H16N2]²+']) expect(parseHrms(`HRMS (ESI) m/z: calcd for ${f} 82.0651; found 82.0650.`)[2]).toBe('C10H16N2²+');
     expect(parseHrms('HRMS (ESI) m/z: calcd for C4H4O4²– 58.0060; found 58.0061.')[2]).toBe('C4H4O4²−');
+    // (a radical ion of two charges, its dot first)
+    for (const [f, is] of [['[C10H16N2]²•⁺', 'C10H16N2²+'], ['C4H4O4²•–', 'C4H4O4²−']]) expect(parseHrms(`HRMS (ESI) m/z: calcd for ${f} 82.0651; found 82.0650.`)[2]).toBe(is);
     for (const [f, is] of [['[C9H12NO]²', 'C9H12NO'], ['(C9H12NO)¹²', 'C9H12NO'], ['C9H12NO⁺²', 'C9H12NO+']]) expect(parseHrms(`HRMS (ESI) m/z: calcd for ${f} 150.0913; found 150.0915.`)[2]).toBe(is);
     expect(parseHrms('HRMS (MALDI-TOF, 10 µJ cm⁻²) m/z: found 150.0915.')[0].ionization).toBe('MALDI-TOF, 10 µJ cm⁻²');
     expect(parseHrms('HRMS (ESI) m/z: [M+2H]²+ calcd for [C10H16N2]²⁺ 82.0651; found 82.0650.')[0].adduct).toBe('[M+2H]2+');
