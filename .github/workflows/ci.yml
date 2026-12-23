@@ -209,7 +209,7 @@ jobs:
   # budgets follow the machine's speed), and the essentials sweep no new break in some 500, for a
   # third of the Checks' machine time. So they run on the pull request from staging into main, and on
   # one into staging only when it changes the check itself, to try the change before the merge
-  # (maintainer, 2026-12-23).
+  # (maintainer, 2026-12-23). staging-checks.yml runs them on staging too, every 15 merges and every night.
   slow-checks:
     name: which slow checks run
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft
@@ -242,9 +242,8 @@ jobs:
 
   # the essentials sweep (scripts/smoke-essentials.mjs: the controls nobody can do without, at every
   # window size, with Touch Mode, and on a screen at 250%, which the smoke test in the build job
-  # doesn't sweep). A break found on the pull request into main came with one of the merges since the
-  # last release: `npm run smoke:essentials` finds which (#1091's was found so, among 88). To check a
-  # change to the layout before that, run it on the branch. About 7 min (a tab of each kind at every size).
+  # doesn't sweep). To check a change to the layout before its merge, run `npm run smoke:essentials` on
+  # the branch. About 7 min (a tab of each kind at every size).
   essentials:
     name: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft) && 'essentials (runs on a ready pull request)' || 'essentials' }}
     needs: slow-checks

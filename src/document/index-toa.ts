@@ -244,7 +244,7 @@ export const INDEX_INDENT = 14;
  * comma ("Aldol reaction, 3, 7"), or, with `right` (the table of authorities always), at the
  * right after a line of dots.
  */
-export function listLines(items: ListItem[], st: NamedStyle, line: number | undefined, wrap: number, measure: Measure, empty: string, right: boolean, defaultTab?: number): LaidLine[] {
+export function listLines(items: ListItem[], st: NamedStyle, line: number | undefined, wrap: number, measure: Measure, empty: string, right: boolean, defaultTab?: number, sep = ', '): LaidLine[] {
   const base = { font: st.font, size: st.size };
   const family = withStack(st.font);
   if (!items.length) {
@@ -278,7 +278,7 @@ export function listLines(items: ListItem[], st: NamedStyle, line: number | unde
     }
     runs.push({ ...base, text: it.text });
     if (!right) {
-      if (it.pages.length) { runs.push({ ...base, text: ', ' }); pushAll(runs, pageRuns(it)); }
+      if (it.pages.length) { runs.push({ ...base, text: sep }); pushAll(runs, pageRuns(it)); }
       if (it.see) { runs.push({ ...base, text: '. ' }); pushAll(runs, seeRuns(it.see)); }
     }
     const indent = (it.level - 1) * INDEX_INDENT + INDEX_INDENT;
@@ -393,13 +393,13 @@ function clean(m: IndexMark): IndexMark {
   return { main: m.main.trim(), ...(m.sub?.trim() ? { sub: m.sub.trim() } : {}), ...(m.see?.trim() ? { see: m.see.trim() } : {}), ...(m.bold ? { bold: true } : {}), ...(m.italic ? { italic: true } : {}) };
 }
 
-/** The paragraphs whose text has `find` as a whole word or phrase (ignoring case), in order. An accent typed as its own character is part of its word, as for Find. */
+/** The paragraphs whose text has `find` as a whole word or phrase (ignoring case), in order. An accent typed as its own character is part of its word, and a hyphen or joiner that doesn't show doesn't end one, as for Find. */
 export function paragraphsWith(t: Pick<DocText, 'runs'>, find: string): number[] {
   const f = find.trim();
   if (!f) return [];
-  const edge = '(?:[\\ufe00-\\ufe0f]|[^\\p{L}\\p{N}\\p{Mn}\\p{Mc}])';
+  const unseen = '\\u00ad\\u200c\\u200d\\u2060', edge = `(?:[\\ufe00-\\ufe0f]|[^\\p{L}\\p{N}\\p{Mn}\\p{Mc}${unseen}])`;
   const esc = f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
-  const re = new RegExp(`(^|${edge})${esc}(?=$|${edge})`, 'iu');
+  const re = new RegExp(`(?:^|${edge})[${unseen}]*${esc}(?=[${unseen}]*(?:$|${edge}))`, 'iu');
   return rt.plainText(t.runs).split('\n').flatMap((p, i) => (re.test(p) ? [i] : []));
 }
 
@@ -428,9 +428,9 @@ export function taInstr(m: AuthorityMark): string {
   return ` TA${m.long ? ` \\l ${quoted(m.long)}` : ''} \\s ${quoted(m.short)}${m.cat ? ` \\c ${m.cat}` : ''} `;
 }
 
-/** An index as Word's INDEX field instruction (\c columns, \h letter headings, \e a tab before the page numbers). */
-export function indexInstr(o: { cols?: number; right?: boolean; letters?: boolean }): string {
-  return ` INDEX${o.letters ? ' \\h "A"' : ''}${o.right ? ' \\e "\t"' : ''} \\c "${Math.max(1, Math.min(4, o.cols ?? 1))}" \\z "1033" `;
+/** An index as Word's INDEX field instruction (\c columns, \h letter headings, \e what comes before the page numbers: a tab, or a separator of its own). */
+export function indexInstr(o: { cols?: number; right?: boolean; letters?: boolean; sep?: string }): string {
+  return ` INDEX${o.letters ? ' \\h "A"' : ''}${o.right ? ' \\e "\t"' : o.sep ? ` \\e ${quoted(indexSep(o))}` : ''} \\c "${Math.max(1, Math.min(4, o.cols ?? 1))}" \\z "1033" `;
 }
 
 /** A table of authorities of one category as Word's TOA field instruction (\h its heading, \p passim). */
@@ -457,11 +457,22 @@ export function fieldWords(instr: string): { text: string; quoted: boolean }[] {
       out.push({ text, quoted: true });
     } else {
       let text = '';
-      while (i < s.length && !/\s/.test(s[i])) text += s[i++];
+      // (an argument can stand right after its switch: \e" - ")
+      while (i < s.length && !/\s/.test(s[i]) && !(s[i] === '"' && /^\\[a-z*#@]$/i.test(text))) text += s[i++]; // bounded: one step for each character of the field code
       out.push({ text, quoted: false });
     }
   }
   return out;
+}
+
+/** A field code without what is in its quotes: where its switches are, and not such letters in an argument. */
+export function outsideQuotes(instr: string): string {
+  // (an argument can stand right after its switch, \e" ", and the next switch right after that, so the quotes are followed one by one)
+  let outside = '', quotes = false;
+  for (let i = 0; i < instr.length; i++) { // bounded: one step for each character of the field code
+    if (instr[i] === '"') { quotes = !quotes; outside += ' '; } else if (!quotes) outside += instr[i]; else if (instr[i] === '\\') i++;
+  }
+  return outside;
 }
 
 /** A switch's argument (\c "2"), or true for a switch with none, or undefined when it isn't there. */
@@ -503,23 +514,23 @@ export function parseTa(instr: string): AuthorityMark | null {
   return { short: s.trim(), ...(typeof long === 'string' && long.trim() ? { long: long.trim() } : {}), ...(Number.isInteger(c) && c > 0 ? { cat: c } : {}) };
 }
 
+/** The longest separator kept of an INDEX field's: Word's are a few characters. */
+const MAX_SEP = 15;
+/** What stands between an index's entries and their page numbers: a comma, or a separator of its own, on one line. */
+export const indexSep = (o: { sep?: string }): string => (o.sep ? [...o.sep.slice(0, 4 * MAX_SEP)].slice(0, MAX_SEP).join('').replace(/[\p{Cc}\u2028\u2029]/gu, ' ') : ', ');
+
 /** An INDEX field's settings, or null. */
-export function parseIndex(instr: string): { cols?: number; right?: boolean; letters?: boolean } | null {
+export function parseIndex(instr: string): { cols?: number; right?: boolean; letters?: boolean; sep?: string } | null {
   const w = fieldWords(instr);
   if (w[0]?.text.toUpperCase() !== 'INDEX') return null;
   const c = switchArg(w, 'c'), e = switchArg(w, 'e'), h = switchArg(w, 'h');
   const cols = typeof c === 'string' ? Math.max(1, Math.min(4, Math.round(Number(c)) || 1)) : 1;
-  return { ...(cols > 1 ? { cols } : {}), ...(typeof e === 'string' && e.includes('\t') ? { right: true } : {}), ...(h !== undefined ? { letters: true } : {}) };
+  return { ...(cols > 1 ? { cols } : {}), ...(typeof e === 'string' && e.includes('\t') ? { right: true } : typeof e === 'string' && e && e !== ', ' ? { sep: indexSep({ sep: e }) } : {}), ...(h !== undefined ? { letters: true } : {}) };
 }
 
 /** Whether an INDEX or TOA field lists only some entries or part of the text (INDEX \\b, \\f and \\p, TOA \\b): a switch, not such letters in a quoted argument. */
 export function listsPart(instr: string): boolean {
-  // (an argument can stand right after its switch, \e" ", and the next switch right after that, so the quotes are followed one by one)
-  let outside = '', quoted = false;
-  for (let i = 0; i < instr.length; i++) {
-    if (instr[i] === '"') { quoted = !quoted; outside += ' '; } else if (!quoted) outside += instr[i]; else if (instr[i] === '\\') i++;
-  }
-  return (/^\s*INDEX\b/i.test(instr) ? /\\[bfp]\b/i : /\\b\b/i).test(outside);
+  return (/^\s*INDEX\b/i.test(instr) ? /\\[bfp]\b/i : /\\b\b/i).test(outsideQuotes(instr));
 }
 
 /** A TOA field's category and passim switch, or null. */

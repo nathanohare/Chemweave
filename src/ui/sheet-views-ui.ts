@@ -13,7 +13,7 @@ import { formulaBarPrefs } from './mode-prefs';
 
 export interface ViewsHost {
   readonly view: SheetView;
-  edit(label: string, fn: (s: Sheet) => void): void;
+  edit(label: string, fn: (s: Sheet) => void): boolean | void;
   flash(msg: string, ms?: number): void;
   /** The formula bar was shown or hidden. */
   formulaBar(): void;
@@ -24,14 +24,15 @@ export class SheetViews {
 
   private get view(): SheetView { return this.host.view; }
 
-  /** Change the sheet's view settings (kept with the sheet, and undoable as Excel saves them). */
-  private set(label: string, patch: Partial<SheetViewOpts>): void {
-    this.host.edit(label, (s) => {
+  /** Change the sheet's view settings (kept with the sheet, and undoable as Excel saves them). False: held back, as a cell's entry isn't allowed. */
+  private set(label: string, patch: Partial<SheetViewOpts>): boolean {
+    const done = this.host.edit(label, (s) => {
       const o: SheetViewOpts = { ...s.viewOpts, ...patch };
       for (const k of Object.keys(o) as (keyof SheetViewOpts)[]) if (o[k] === undefined) delete o[k];
       s.setViewOpts(Object.keys(o).length ? o : null);
-    });
-    this.view.focus();
+    }) !== false;
+    if (done) this.view.focus();
+    return done;
   }
 
   layout(which: 'normal' | 'pageLayout' | 'pageBreakPreview'): void {
@@ -39,8 +40,8 @@ export class SheetViews {
     if (!s || s.dashboard) return;
     const cur = s.viewOpts?.layout ?? 'normal';
     if (cur === which) return;
-    this.set(which === 'normal' ? 'Normal View' : which === 'pageLayout' ? 'Page Layout View' : 'Page Break Preview', { layout: which === 'normal' ? undefined : which });
-    if (which === 'pageLayout' && (s.frozen.rows || s.frozen.cols)) this.host.flash('Frozen panes are not shown in Page Layout view; they return in Normal view.');
+    const done = this.set(which === 'normal' ? 'Normal View' : which === 'pageLayout' ? 'Page Layout View' : 'Page Break Preview', { layout: which === 'normal' ? undefined : which });
+    if (done && which === 'pageLayout' && (s.frozen.rows || s.frozen.cols)) this.host.flash('Frozen panes are not shown in Page Layout view; they return in Normal view.');
   }
 
   toggle(what: 'gridlines' | 'headings'): void {
@@ -78,7 +79,7 @@ export class SheetViews {
       if (!v) return;
       let to: Sheet | undefined;
       let active = new Map<Sheet, [number, number]>();
-      this.host.edit(`Show View: ${v.name}`, () => { ({ sheet: to, active } = applyView(wb, v)); });
+      if (this.host.edit(`Show View: ${v.name}`, () => { ({ sheet: to, active } = applyView(wb, v)); }) === false) return;
       w.close();
       if (to) this.view.goSheet(wb.sheets.indexOf(to));
       const a = active.get(this.view.sheet!);
@@ -129,7 +130,7 @@ export class SheetViews {
         // the active cell of the sheet showing (others keep theirs)
         active: (s) => (s === active ? [this.view.sel.active.r, this.view.sel.active.c] : undefined),
       }, was?.guid);
-      this.host.edit('Add View', () => wb.setCustomViews(was ? wb.customViews.map((x) => (x === was ? v : x)) : [...wb.customViews, v]));
+      if (this.host.edit('Add View', () => wb.setCustomViews(was ? wb.customViews.map((x) => (x === was ? v : x)) : [...wb.customViews, v])) === false) return;
       this.host.flash(`Saved the view "${n}". View ▸ Custom Views shows it again.`);
       return undefined;
     });

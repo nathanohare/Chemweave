@@ -27,8 +27,8 @@ import { runSolver, keepAnswer, answerReport, constraintText } from '../sheet/so
 export interface AnalysisUiHost {
   readonly view: SheetView;
   /** One undoable change to the sheet showing. */
-  edit(label: string, fn: (s: Sheet) => void): void;
-  /** One undoable change to a given sheet, showing or not; false when it was deleted or its workbook closed. */
+  edit(label: string, fn: (s: Sheet) => void): boolean | void;
+  /** One undoable change to a given sheet, showing or not; false when it was deleted or its workbook closed, or an entry in a cell isn't allowed (without `keepTyping`). */
   editSheet(s: Sheet, label: string, fn: (s: Sheet) => void, sel?: Range, keepTyping?: boolean): boolean;
   flash(msg: string, ms?: number): void;
 }
@@ -578,19 +578,19 @@ export class SheetAnalysis {
       };
       const no = blocked();
       if (no) return no;
-      return this.overwrite(target.sheet, R, 'Output range', blocked, go);
+      return this.overwrite(target.sheet, R, 'Output range', 'Choose another output range.', blocked, go);
     }
     go();
     return null;
   }
 
-  /** Write results on `R` (`go`), asking first when its cells hold something. `blocked` says what stops them, looked at again after the question. */
-  private overwrite(s: Sheet, R: Range, what: string, blocked: () => string | null, go: () => void): Promise<string | null> | null {
+  /** Write results on `R` (`go`), asking first when its cells hold something (`kept`: what the window says after Cancel). `blocked` says what stops them, looked at again after the question. */
+  private overwrite(s: Sheet, R: Range, what: string, kept: string, blocked: () => string | null, go: () => void): Promise<string | null> | null {
     const busy = calculatedIn(s, R) || s.keysIn(R).some((k) => cellHoldsContent(s.cells.get(k)));
     if (!busy) { go(); return null; }
     return ask('Overwrite?', [], { ok: 'Overwrite', note: `${what} ${rangeName(R)} will overwrite existing data. Click Overwrite to replace it.` })
       .then((ok) => {
-        if (!ok) return 'Choose another output range.';
+        if (!ok) return kept;
         const now = blocked();
         if (!now) go();
         return now;
@@ -774,8 +774,8 @@ export class SheetAnalysis {
         if (!this.wb.sheets.includes(s)) return 'The sheet this window was opened on is gone.';
         const way = inTheWay(s, ref);
         if (way) return inTheWayText(way, 'The results');
-        // (an array spilled there from a cell outside, or blocked from it, would only show #SPILL! over the results)
-        const arrays = [...s.spills, ...s.spillWanted].some(([k, r]) => rangesOverlap(r, ref) && !inRange(ref, rowOf(k), colOf(k)));
+        // (nor an array blocked from there: it would stay blocked by the results)
+        const arrays = [...s.spillWanted].some(([k, r]) => rangesOverlap(r, ref) && !inRange(ref, rowOf(k), colOf(k)));
         return arrays ? 'The results would overlap the cells of a spilled array. Choose an empty location.' : null;
       };
       // on the sheet the window was opened on, whichever sheet is showing now
@@ -789,7 +789,7 @@ export class SheetAnalysis {
       this.view.commitEdit();
       const no = blocked();
       if (no) return no;
-      return this.overwrite(s, ref, 'The results', blocked, go);
+      return this.overwrite(s, ref, 'The results', 'The data table wasn\'t made.', blocked, go);
     });
     w.show();
   }

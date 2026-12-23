@@ -12,7 +12,7 @@ import { cdxmlRootAt } from './cdxml-sniff';
 import { guidesText } from '../editor/guides';
 import { CdxmlSource, PARTIAL, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, isChartFrame, isOxideBond, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, oxideStart, type HighlightStyle, type MorphStep } from '../model';
 import { arrowRoles, interpretArrow, isStepArrow, isStepArrowAmong, isStep, itemsFor, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
-import { SYMBOLS, valenceOfBonds } from '../chem/elements';
+import { hasImplicitH, implicitHydrogens, SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { labelBridge } from '../chem/diatomic-bridge';
 import { givenPairs, headDonations } from '../chem/given-pairs';
 import { labelBonds, atomLabelGraph, chargedDiatomic, unreadIon, readingBonds, labelSpec, layoutLabel, labelDir, hydronium, labelGraph, readAsWritten, labelJoinAt, tokenize, isGenericLabel, fileLabelZ, Measure, MiniGraph, kekulize, labelLook, labelPieces, isCarbonylLabel, CARBONYL_LIGAND } from '../chem/labels';
@@ -1388,10 +1388,16 @@ class CdxmlWriter {
     show = show || !!text;
     const showNow = e.getAttribute(showAttr) === 'yes';
     if (same && !patched && showNow === show) return false;
+    // (the format has no value for a chiral axis or plane, Ra, M or Rp: AS is R, S, r or s, BS is E or Z; CDX SDK, Atom_CIPStereochemistry
+    // and Bond_CIPStereochemistry. The label says it, and what the file
+    // itself has there stays while the label says the same: it is not Chemweave's to judge)
+    const has = descAttr === 'AS' ? ['R', 'S', 'r', 's'] : ['E', 'Z'];
+    if (desc && !has.includes(desc)) desc = undefined;
     // not worked out (no chemistry engine): the descriptor the label states, or the file's own while its label says the same
     if (desc === undefined && text) {
       const was = old ? this.child(old, 't')?.textContent ?? '' : '';
-      desc = /^\(?([RSrsEZ])\)?$/.exec(text.trim())?.[1] ?? (bareLabel(was) === bareLabel(text) ? e.getAttribute(descAttr) : undefined);
+      const said = bareLabel(text).trim();
+      desc = has.includes(said) ? said : (bareLabel(was) === bareLabel(text) ? e.getAttribute(descAttr) : undefined);
     }
     if (!same) {
       if (old) e.removeChild(old);
@@ -1636,10 +1642,15 @@ class CdxmlWriter {
       // left out for a ChemDraw label that gave none, whose hydrogens are the valence rule's)
       if (a.fileLabel && a.hByRule) n.removeAttribute('NumHydrogens');
       else {
-        const shown = toks.filter((t) => t.text === 'H').reduce((s, t) => s + Math.max(1, t.count), 0), { z, charge } = g.atoms[0], q = a.charge || charge;
+        // (H+ and H on its own are the hydrogen itself: none on it; HD has one on its D)
+        const shown = toks.filter((t) => t.text === 'H').reduce((s, t) => s + Math.max(1, t.count), toks.every((t) => t.text === 'H') ? -1 : 0), { z, charge } = g.atoms[0], q = a.charge || charge;
         // (an NH2, OH, SH or PH2 joined to the rest with a −: one hydrogen fewer, as the molfile writer has it, shownValence)
         n.setAttribute('NumHydrogens', String(q === -1 && ext > later && [7, 8, 15, 16, 33, 34].includes(z) ? Math.min(shown, ruleHydrogens(z, ext - later, q)) : shown));
       }
+      // (a charge typed in the label, Cl−, Na+ or OH−, is the node's too, as ChemDraw writes it: it reads the charge there, not in the text)
+      // (not an O−, C− or N+ on its own with no hydrogens written: with its charge beside it, it is read as hydroxide, methanide or ammonium)
+      const bare = !(this.doc.adj.get(a.id) ?? []).length && !g.atoms[0].hCount && hasImplicitH(g.atoms[0].z) && implicitHydrogens(g.atoms[0].z, 0, g.atoms[0].charge) > 0;
+      if (!a.charge && g.atoms[0].charge && !bare) n.setAttribute('Charge', String(g.atoms[0].charge));
       return;
     }
     // (a CO on a metal is carbon monoxide giving its lone pair, C⁻≡O⁺ with no hydrogen, as the molfile
@@ -3174,6 +3185,7 @@ class CdxmlWriter {
     if (noFills.length) tag.noFills = noFills;
     if (t.style) tag.style = t.style;
     if (s.color) tag.color = s.color;
+    if (s.alt) tag.alt = s.alt;
     if (t.styleColor) tag.styleColor = t.styleColor;
     if (t.look) tag.look = t.look;
     const marks = tableMarks(t);
@@ -3365,6 +3377,8 @@ class CdxmlWriter {
     }
     for (const c of kids(g)) if (c.nodeName === 'objecttag' && c.getAttribute('Name') === FRAME_TAG) g.removeChild(c);
     if (s.frame) g.appendChild(this.el('objecttag', { TagType: 'String', Name: FRAME_TAG, Value: frameTag(s.frame), Visible: 'no' }));
+    for (const c of kids(g)) if (c.nodeName === 'objecttag' && c.getAttribute('Name') === ALT_TAG) g.removeChild(c);
+    if (s.alt) g.appendChild(this.el('objecttag', { TagType: 'String', Name: ALT_TAG, Value: s.alt, Visible: 'no' }));
     // a part of an orbital drawn here (an s orbital, a dz²'s ring): how it was asked for, to change it again
     for (const c of kids(g)) if (c.nodeName === 'objecttag' && c.getAttribute('Name') === ORBITAL_TAG) g.removeChild(c);
     if (s.orb) g.appendChild(this.el('objecttag', { TagType: 'String', Name: ORBITAL_TAG, Value: JSON.stringify(s.orb), Visible: 'no' }));

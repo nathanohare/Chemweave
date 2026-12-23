@@ -284,7 +284,7 @@ import { addNicknames, removeNickname, chargePrefs, isBuiltInNickname, builtInNi
 import { restyleAlkyl } from './text/alkyl-restyle';
 import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
-import { partAromatic, StructureChecks } from './chem/warnings';
+import { nearWarnings, onlyPlace, partAromatic, StructureChecks } from './chem/warnings';
 import { labelClashes, newIds, parseIdStart, partsKey, saltParts, startText, pastedLabelClashes, structureKeys as structureKeysOf, wholeKey, type IdStyle } from './chem/compound-numbers';
 import { arrowKind, schemeItems, isStepArrow, reactionSteps, plainMeasure, type Item as SchemeItem, type Role } from './chem/reaction';
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
@@ -479,6 +479,7 @@ import { measuredReports } from './library/saved-reports';
 import { compoundBySmiles, newId, noteMentions, unreadNote, type LibCompound, type LibSpectrum } from './library/library';
 import { fetchPubmed, parseZoteroLink } from './library/online';
 import { libraryForms, libraryPart, numberedLeft, saltMolfile, slideDrawings, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, SEARCHED_EXTENSIONS, type Found, type LibraryForms, type Spot, type FileReaders } from './library/structures';
+import { shownFigure } from './document/shown-figure';
 import { FileScans } from './library/file-scan';
 import { onAnotherComputer } from './io/network-place';
 import { engineSmiles, parseIndex, indexText } from './library/file-index';
@@ -6364,7 +6365,7 @@ async function copySmiles(): Promise<void> {
   const smiles = await smilesForCopy(molblock, {
     problem: () => {
       const ids = new Set(atoms);
-      const bad = checks.list().find((w) => w.kind === 'atom' && ids.has(w.id));
+      const bad = checks.list().find((w) => w.kind === 'atom' && ids.has(w.id) && !onlyPlace(w.text));
       if (!bad) return null;
       editor.reveal('atom', bad.id);
       return bad.text;
@@ -9574,7 +9575,7 @@ function pickedDrawing(): Doc | null {
   if (docActive()) {
     const id = docMode.pickedObject();
     const o = id !== null ? docMode.file?.t.objects[id] : undefined;
-    return o?.kind === 'drawing' ? structureDoc(o.contents, docStyle()) : null;
+    return o?.kind === 'drawing' ? shownFigure(o, docStyle()) : null;
   }
   if (sheetActive()) {
     const c = sheetMode.activeStructure();
@@ -9610,7 +9611,7 @@ async function numberedForLibrary(): Promise<StructureIn[] | string> {
   const out: StructureIn[] = [];
   const docs: Doc[] = [];
   if (t.deck) t.deck.slides.forEach((_, i) => docs.push(t.deck!.docOf(i)));
-  else if (t.document) for (const id of usedObjects(t.document.t)) { const o = t.document.t.objects[id]; if (o?.kind === 'drawing') docs.push(structureDoc(o.contents, t.document.t.drawingStyle)); }
+  else if (t.document) for (const id of usedObjects(t.document.t)) { const o = t.document.t.objects[id]; if (o?.kind === 'drawing') docs.push(shownFigure(o, t.document.t.drawingStyle)); }
   else if (t.book) return 'Add Numbered works on drawings, slides and documents: in a spreadsheet, select a cell and use Add Selected.';
   else docs.push(ws.docOf(t));
   // (every drawing is read before the first wait: the slide showing is the app's own drawing, which
@@ -14587,12 +14588,12 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
   return p?.kind === 'nothing' && p.html ? { html: p.html } : {};
 }
 
-/** The structure picked in the document, as a drawing (for Copy as SMILES, Molfile and CDXML). */
+/** The structure picked in the document, as a drawing (for Copy as SMILES, Molfile, CDXML and SVG: a flipped one as it is shown). */
 function pickedFigureDoc(): Doc | null {
   const f = ws.active.document;
   const id = docMode?.pickedObject();
   const o = f && id !== null ? f.t.objects[id] : null;
-  return o?.kind === 'drawing' ? structureDoc(o.contents, f!.t.drawingStyle) : null;
+  return o?.kind === 'drawing' ? shownFigure(o, f!.t.drawingStyle) : null;
 }
 
 /**
@@ -14644,7 +14645,7 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
       problem: () => {
         const c = new StructureChecks(d);
         c.update();
-        return c.list().find((w) => w.kind === 'atom')?.text ?? null;
+        return c.list().find((w) => w.kind === 'atom' && !onlyPlace(w.text))?.text ?? null;
       },
       left: () => {
         if (ws.active === tab && docMode?.pickedObject() === picked) return false;
@@ -14785,11 +14786,13 @@ function selectionInView(): boolean {
 
 /** Alt Text… in a drawing, on a slide or in a design: for the picture or chart picked, or else the structure picked. */
 async function drawingAltText(): Promise<boolean> {
-  const pics = [...editor.sel.shapes].map((id) => doc.shapes.get(id)).filter((x): x is Shape => x?.kind === 'picture');
+  const picked = [...editor.sel.shapes].map((id) => doc.shapes.get(id)).filter((x): x is Shape => !!x);
+  // (one shape, line or table picked by itself has alt text too)
+  const pics = picked.length === 1 && !editor.sel.atoms.size && !picked[0].picture && picked[0].kind !== 'ring' ? picked : picked.filter((x) => x.kind === 'picture');
   if (pics.length === 1) {
     const p = pics[0];
     const here = sameDrawing('The alt text', 'saved');
-    const got = await askAltText(p.chart ? 'chart' : p.math ? 'equation' : p.video ? (p.video.audio ? 'sound' : 'video') : 'picture', p.alt);
+    const got = await askAltText(p.chart ? 'chart' : p.math ? 'equation' : p.video ? (p.video.audio ? 'sound' : 'video') : p.kind === 'picture' ? 'picture' : p.kind === 'table' ? 'table' : 'shape', p.alt);
     if (got === null || here.left() || !doc.shapes.has(p.id)) return false;
     doc.edit('Alt Text', () => doc.updateShape(p.id, { alt: got || undefined }));
     editor.changed();
@@ -17908,6 +17911,8 @@ async function drawingPreferences(): Promise<void> {
         { value: 'box', label: 'A thin red box' }, { value: 'soft', label: 'A soft red disc' }, { value: 'circle', label: 'A red circle' },
         { value: 'dashed', label: 'A dashed red circle' }, { value: 'corners', label: 'Red corner marks' }],
       help: 'Highlights valence errors, unreadable labels, isolated bonds and other issues listed in the Warnings box.' },
+    { name: 'nearWarnings', label: 'Mark atoms very close to another structure or loose in a ring', type: 'checkbox', value: String(nearWarnings.on),
+      help: 'Structures closer than 0.8 of a bond length that are not joined, and single atoms inside a ring of up to 8 atoms. Ions, metals and anything drawn in color are left out.' },
     { name: 'groupTips', label: 'Show expanded structure tooltips when hovering abbreviations', type: 'checkbox', value: String(labelTips.enabled),
       help: 'Hovering an abbreviated group label (such as Boc, Ts or OTBS) previews its full chemical structure.' },
     { name: 'mapLook', label: 'Default atom-map number style', value: mapLookPrefs.look, short: true, options: MAP_LOOKS,
@@ -17981,6 +17986,7 @@ async function drawingPreferences(): Promise<void> {
   for (const [mode] of PASTE_MODES) pasteQuestions.labels[mode] = r[`pasteLabels-${mode}`] === 'true';
   // (the file the window was opened over: not another one showing by now)
   if (fileOwn && answersStyle() === fileStyle) setFileAnswers(cleanAnswers({ groups: r.fileGroups, labels: r.fileLabels === 'true' ? undefined : false }));
+  setNearWarnings(r.nearWarnings === 'true');
   showGroupTips(r.groupTips === 'true');
   if (MAP_LOOKS.some((m) => m.value === r.mapLook) && mapLookPrefs.look !== r.mapLook) {
     mapLookPrefs.look = r.mapLook as MapLook;
@@ -18346,6 +18352,14 @@ function setWarnLook(look: Settings['warnLook']): void {
   editor.requestScene?.();
 }
 
+/** Mark atoms very close to another structure, and loose atoms in rings, or not (Settings ▸ Structure Drawing). */
+function setNearWarnings(on: boolean): void {
+  if (on === nearWarnings.on) return;
+  nearWarnings.on = on;
+  doc.allDirty = true;
+  editor.requestScene?.();
+}
+
 /** Settings ▸ NMR Prediction (desktop app only). */
 /** Settings ▸ NMR Prediction's preview (G5-11): a sample ¹H spectrum labeled as the boxes say, at the
  *  chosen frequency, and the same list as a pasted report in the chosen comparison layout. */
@@ -18618,6 +18632,7 @@ function currentSettings(): Settings {
     warnLook: renderer.warnLook,
     pasteGroups: pasteQuestions.groups,
     pasteLabels: { ...pasteQuestions.labels },
+    nearWarnings: nearWarnings.on,
     bondEnds: bondEndPrefs.round,
     mapLook: mapLookPrefs.look,
     mapBox: { ...mapLookPrefs.custom },
@@ -18937,6 +18952,7 @@ function applySettings(s: Settings): void {
   setWarnLook(s.warnLook);
   pasteQuestions.groups = s.pasteGroups;
   pasteQuestions.labels = { ...s.pasteLabels };
+  setNearWarnings(s.nearWarnings);
   bondEndPrefs.round = s.bondEnds;
   mapLookPrefs.look = s.mapLook;
   mapLookPrefs.custom = { ...s.mapBox };
@@ -21173,7 +21189,7 @@ function drawingMenu(): MenuItem[] {
       { cmd: 'add-frame' },
     ] },
     ...(shapes.some((x) => x.chart) ? [{ cmd: 'edit-chart', label: 'Edit Chart…' }] : []),
-    ...(shapes.length === 1 && shapes[0].kind === 'picture' ? [{ cmd: 'alt-text', label: 'Alt Text…' }] : []),
+    ...(shapes.length === 1 && !atoms && !shapes[0].picture && shapes[0].kind !== 'ring' || shapes.length === 1 && shapes[0].kind === 'picture' ? [{ cmd: 'alt-text', label: 'Alt Text…' }] : []),
     // (Design keeps fill and effects on its ribbon: Home and Shape Format)
     ...(shapes.some((x) => x.kind === 'geo' && !x.diagram && !isInk(x)) && ws.active.mode !== 'design' ? [
       { cmd: 'shape-styles-here', label: 'Shape Style…' },
@@ -22741,7 +22757,7 @@ const SETTINGS_PAGES: SettingsPage[] = [
     id: 'drawing', group: 'Chemistry and Drawing', title: 'Structure Drawing',
     words: 'paste pasting insert duplicate compound label already used stereo group number renumber keep ask again fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled out of the way of bonds outside rings pyridinium counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity stereochemistry stereo labels parentheses brackets label size wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading mechanism arrows curved reroute gap tail head minus charge lone pair intermediate check arrows resonance structures hover',
     open: drawingPreferences,
-    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'chargesClear', 'chargesOutside', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'stereoParens', 'stereoSize', 'unflaggedWedges', 'warnLook', 'pasteGroups', 'pasteLabels', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowFromMinus', 'resonanceTips', 'arrowStartGap', 'arrowEndGap'],
+    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'chargesClear', 'chargesOutside', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'stereoParens', 'stereoSize', 'unflaggedWedges', 'warnLook', 'pasteGroups', 'pasteLabels', 'nearWarnings', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowFromMinus', 'resonanceTips', 'arrowStartGap', 'arrowEndGap'],
       // (the page shows only these: the depth shading colors are set in their own dialog, and the Distribute choice on its button)
       { focal: ['look', 'dflt'], depthShade: ['on'] }),
   },

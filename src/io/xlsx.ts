@@ -29,7 +29,7 @@ import { parseCellRef, keyOf, rowOf, colOf, colName, cellName, parseRange, quote
 import { normalizeFormula, shiftFormula, tokenize, renameSheetInFormula, mapRefs, formulaRefs, renamedSheetPart } from '../sheet/formula';
 import { callsName, fileFormula, legacyFormula, needsDynamic, readFileFormula } from '../sheet/array-formulas';
 import { formulaParts, mapPlain } from '../sheet/formula-parts';
-import { DefinedName, isBuiltInName } from '../sheet/names';
+import { type DefinedName, isBuiltInName, isRelativeName } from '../sheet/names';
 import { FUNCTION_NAMES } from '../sheet/evaluate';
 import { readTyped, isError, CellError, Value } from '../sheet/values';
 import { DAYS_1900_TO_1904, holdsDate, formatValue } from '../sheet/numfmt';
@@ -40,7 +40,8 @@ import { chemPieces, showsChem } from '../sheet/cell-text';
 import { type TextRun, looksOf, lookOver, runsFrom, runsOf } from '../sheet/rich-text';
 import { DEFAULT_COL_W, DEFAULT_ROW_H, MAX_AUTO_ROW, structureHeight } from '../sheet/layout';
 import { structurePrint } from '../sheet/structure-doc';
-import { isWedge, type Contents } from '../model';
+import type { Contents } from '../model';
+import { sameMolecule } from './same-molecule';
 import type { ExcelStyles, ExcelLook, NamedCellStyle, Cell } from '../sheet/workbook';
 import { BlankBlocks, planBlocks } from './xlsx-blocks';
 import type { DocStyle } from '../style';
@@ -63,7 +64,7 @@ import { dataUrlBytes, bytesDataUrl, seenObjectId, type SheetObject } from '../s
 import type { CellNote } from '../sheet/notes';
 import { keepPivot, needsFile, keepFile, writeKeptPivot, reportCut, pivotLostNote, type PivotFormats } from './xlsx-pivot-kept';
 import { linkedName, dataTableXml, readDataTable, pivotParts, readPivot, samePivot, pivotCacheItems, PIVOT_CT, PIVOT_REL } from './xlsx-pivot';
-import { type DataTable, seenDataTableId, newDataTableId } from '../sheet/what-if';
+import { type DataTable, MAX_DATA_TABLE_CELLS, dataTableTooBig, seenDataTableId, newDataTableId } from '../sheet/what-if';
 import { nameTarget } from '../sheet/names';
 import { sourceRange } from '../sheet/pivot-sheet';
 import { type PivotTable, type KeptPivot, type KeptPivotCache, filePivot, seenPivotId, newPivotId } from '../sheet/pivot';
@@ -89,6 +90,7 @@ import { maxOf, minOf, pushAll } from './min-max';
 import { splitDigits } from '../text/digits';
 import { notAfter } from '../regex-behind';
 import { settleFolded, FOLDED_ANY } from '../sheet/outline';
+import { soundDashboard, soundSheetChart, soundStyle, storedContents } from './clip-check';
 export { applyTint };
 
 /** Pictures of structures for Excel (the app draws them; tests use stand-ins). */
@@ -799,6 +801,8 @@ interface Model {
   queries?: Query[];
   /** Workbook.autoChem: formulas in typed text shown as chemistry (unset in older files: on). */
   autoChem?: boolean;
+  /** Names with references that have no $ stand for other cells in each formula using them, as in Excel (unset in older files, which had them as fixed cells). */
+  relativeNames?: boolean;
 }
 
 // ---------------------------------------------------------------- writing: styles
@@ -1143,7 +1147,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   const themeLinks = book.kept?.theme ? book.kept.theme.look === JSON.stringify(book.theme) : !book.theme;
   const styles = new Styles(book.theme, book.normalStyle, book.excelStyles, themeLinks);
   const strings = new Strings(themeOf(book.theme).minor, themeLinks);
-  const model: Model = { app: 'Chem Illustrator', version: 1, drawingStyle: book.drawingStyle, sheets: [], autoChem: book.autoChem, ...(book.customViews.length ? { customViews: book.customViews } : {}), ...(book.queries.length ? { queries: book.queries } : {}) };
+  const model: Model = { app: 'Chem Illustrator', version: 1, drawingStyle: book.drawingStyle, sheets: [], autoChem: book.autoChem, ...(book.customViews.length ? { customViews: book.customViews } : {}), ...(book.queries.length ? { queries: book.queries } : {}), relativeNames: true };
   const sheetEntries: string[] = [];
   const filterNames: string[] = [];
   const printTitleNames: string[] = [];
@@ -1227,7 +1231,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const standWrote: [number, Wrote][] | null = standIn ? [] : null;
     if (standWrote) ms.standIn = standWrote;
     if (standIn?.sheet.charts.length) ms.tileCharts = standIn.sheet.charts.map(({ file: _file, ...c }) => c);
-    if (s.dataTables.length) ms.dataTables = s.dataTables;
+    // (the results kept of one too big to work out are in its cells)
+    if (s.dataTables.length) ms.dataTables = s.dataTables.map(({ kept: _kept, ...t }) => t);
     // (and a PivotTable's own parts)
     if (s.pivots.length && !own.dashboard) ms.pivots = s.pivots.map(({ file: _file, ...p }) => p);
     // a data table's TABLE() formula sits on its first result cell
@@ -1295,7 +1300,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     };
 
     // every cell in use: typed, formatted, or worked out by a property column
-    const keys = new Set<number>([...s.cells.keys(), ...s.values.keys(), ...headerName.keys()]);
+    // (a data table's first cell always: its formula is written there, also where it shows nothing)
+    const keys = new Set<number>([...s.cells.keys(), ...s.values.keys(), ...headerName.keys(), ...dataTableAt.keys()]);
     // (and the other cells of an array formula's block that holds no array here, with the
     // file's values kept for them)
     for (const k of s.cells.keys()) {
@@ -1985,122 +1991,8 @@ export const SUBSTRUCTURE_FILTER_MARK = '(Chemweave substructure filter)';
  */
 const worksheetExt = (...exts: string[]): string => (exts.some(Boolean) ? `<extLst>${exts.join('')}</extLst>` : '');
 
-/** Is each of these double bonds in a small ring, where its ends can only be cis? (`next`: each atom's neighbors.) */
-function inSmallRings(doubles: readonly (readonly [number, number])[], next: readonly number[][]): boolean[] {
-  // (a structure too large to look all through: the rest are taken as ones that aren't)
-  let left = 20_000;
-  return doubles.map(([a, b]) => {
-    const seen = new Set([a]);
-    let edge = [a];
-    for (let n = 0; n < 7 && edge.length; n++) {
-      const on: number[] = [];
-      for (const i of edge) for (const j of next[i]) {
-        if (--left < 0) return false;
-        if (seen.has(j) || (i === a && j === b)) continue;
-        if (j === b) return true;
-        seen.add(j);
-        on.push(j);
-      }
-      edge = on;
-    }
-    return false;
-  });
-}
-
-const labelPrints = new WeakMap<ModelCell, string>();
-/**
- * What a saved structure's SMILES may leave out, the labels on its atoms and its captions, as text that is the same for the
- * same molecule however it was drawn: each atom's label with those round it, out as far as the molecule goes (R1 beside
- * the carbon of CH2-O and R2 beside the oxygen is not the other way round). A label the SMILES gives as * is told by the
- * bonds and charges near it too (R1 on the double bond's end or on the other), and by the sides of double bonds and the
- * wedges it is on, which the SMILES leaves out where * is on both sides of them. Where those can't be told from the
- * drawing, only the same drawing is the same.
- */
-function labelsIn(c: ModelCell): string {
-  const had = labelPrints.get(c);
-  if (had !== undefined) return had;
-  const atoms = c.structure?.atoms ?? [], at = new Map(atoms.map((a, i) => [a.id, i]));
-  const next: number[][] = atoms.map(() => []);
-  const bonds = (c.structure?.bonds ?? []).flatMap((b) => { const i = at.get(b.a1), j = at.get(b.a2); return i === undefined || j === undefined ? [] : [{ b, i, j }]; });
-  // (the orders of each atom's bonds together, not each bond's own: a benzene ring's double bonds may be drawn either way round)
-  const orders = atoms.map(() => 0);
-  for (const { b, i, j } of bonds) {
-    next[i].push(j);
-    next[j].push(i);
-    orders[i] += b.order;
-    orders[j] += b.order;
-  }
-  const starred = typeof c.wrote === 'string' && c.wrote.includes('*');
-  let marks = atoms.map((a, i) => `${a.label ?? ''}/${a.z}${starred ? `/${Math.floor(orders[i])}/${a.charge || 0}/${a.isotope || 0}/${a.radical ?? ''}/${a.enhStereo?.type ?? ''}/${a.multi ? (a.variable ? 'any' : 'all') : ''}` : ''}`);
-  const kinds = (list: string[]) => new Set(list).size;
-  // (until a round tells no more atoms apart than the last)
-  const spread = () => {
-    // bounded: each round but the last has more kinds of atom than the one before it, and there are no more than atoms
-    for (let n = kinds(marks); ;) {
-      const seen = marks;
-      marks = seen.map((m, i) => bytesHash(new TextEncoder().encode(`${m}(${next[i].map((j) => seen[j]).sort().join(',')})`)));
-      const now = kinds(marks);
-      if (now <= n) break;
-      n = now;
-    }
-  };
-  // (only a structure with labels needs telling apart)
-  if (starred || atoms.some((a) => a.label)) spread();
-  let drawing = '';
-  if (starred) {
-    // (told by the neighbors' marks, so the same however it is turned or sized; '?' where the drawing doesn't say)
-    const more = atoms.map((): string[] => []);
-    const way = (i: number, j: number) => { const x = atoms[j].x - atoms[i].x, y = atoms[j].y - atoms[i].y, l = Math.hypot(x, y) || 1; return [x / l, y / l]; };
-    const sign = (v: number) => (Math.abs(v) < 0.05 ? '?' : v > 0 ? '+' : '-');
-    const doubles = bonds.filter(({ b, i, j }) => b.order === 2 && next[i].length > 1 && next[j].length > 1);
-    const ringed = inSmallRings(doubles.map(({ i, j }) => [i, j] as const), next);
-    doubles.forEach(({ i, j }, n) => {
-      if (ringed[n]) return;
-      // (the first by its mark of the others on each end; two alike there have no sides to tell)
-      const [p, q] = [[i, j], [j, i]].map(([from, to]) => { const l = next[from].filter((x) => x !== to).sort((x, y) => (marks[x] < marks[y] ? -1 : marks[x] > marks[y] ? 1 : 0)); return l.length > 1 && marks[l[0]] === marks[l[1]] ? undefined : l[0]; });
-      if (p === undefined || q === undefined) return;
-      const [x, y] = way(i, j), [px, py] = way(i, p), [qx, qy] = way(j, q), a = sign(x * py - y * px), b = sign(x * qy - y * qx);
-      const side = a === '?' || b === '?' ? '?' : a === b ? 'cis' : 'trans';
-      more[i].push(side);
-      more[j].push(side);
-    });
-    const up = atoms.map((): Map<number, number> => new Map());
-    for (const { b, i, j } of bonds) {
-      if (b.display === 'wedge' || b.display === 'hollowWedge') up[i].set(j, 1);
-      else if (b.display === 'hashWedge') up[i].set(j, -1);
-      else if (b.display !== 'solid') { more[i].push(b.display); more[j].push(b.display); }
-    }
-    up.forEach((z, i) => {
-      if (!z.size) return;
-      const l = [...next[i]].sort((x, y) => (marks[x] < marks[y] ? -1 : marks[x] > marks[y] ? 1 : 0));
-      if (l.length < 3 || l.length > 4 || l.some((x, n) => n && marks[x] === marks[l[n - 1]])) { more[i].push('?'); return; }
-      const v = l.map((j) => [...way(i, j), z.get(j) ?? 0]);
-      const [p, q, r] = v[3] ? v.slice(0, 3).map((x) => x.map((c, n) => c - v[3][n])) : v;
-      more[i].push(sign(p[0] * (q[1] * r[2] - q[2] * r[1]) - p[1] * (q[0] * r[2] - q[2] * r[0]) + p[2] * (q[0] * r[1] - q[1] * r[0])));
-    });
-    // (and/or groups by the atoms in each: their numbers are only names)
-    const groups = new Map<string, number[]>();
-    atoms.forEach((a, i) => { if (a.enhStereo && a.enhStereo.type !== 'abs') { const k = `${a.enhStereo.type}${a.enhStereo.group ?? 1}`; const l = groups.get(k); if (l) l.push(i); else groups.set(k, [i]); } });
-    for (const [k, l] of groups) { const all = bytesHash(new TextEncoder().encode(l.map((i) => marks[i]).sort().join())); for (const i of l) more[i].push(`${k.slice(0, 2)}${l.length} ${all}`); }
-    // (where the drawing doesn't say a side, or an attachment is to any of several atoms, only the same drawing is the same)
-    if (more.some((x) => x.includes('?')) || atoms.some((a) => a.multi || a.variable || a.ringOf)) {
-      // (where its atoms are from their middle, so the same drawing elsewhere on its page is the same; off the halves, which rounding may take either way)
-      const mid = (v: number[]) => v.reduce((sum, x) => sum + x, 0) / v.length, x = mid(atoms.map((a) => a.x)), y = mid(atoms.map((a) => a.y));
-      const place = atoms.map((a) => `${Math.floor((a.x - x) * 5 + 0.37)},${Math.floor((a.y - y) * 5 + 0.37)}`);
-      drawing = bytesHash(new TextEncoder().encode([
-        ...atoms.map((a, i) => `${place[i]} ${marks[i]} ${[a.multi, a.ringOf].map((ids) => (ids ?? []).map((id) => place[at.get(id) ?? -1] ?? '').sort().join(' ')).join('/')}`),
-        ...bonds.map(({ b, i, j }) => `${isWedge(b.display) ? `${place[i]}>${place[j]}` : [place[i], place[j]].sort().join(' ')} ${b.order} ${b.display}`),
-      ].sort().join('|')));
-    }
-    if (more.some((x) => x.length)) {
-      marks = marks.map((m, i) => `${m} ${more[i].sort().join()}`);
-      spread();
-    }
-  }
-  const out = `${[...marks].sort().join(' ')}|${(c.structure?.captions ?? []).map((x) => JSON.stringify((x.runs ?? []).map((r) => r.text).join(''))).sort().join(' ')}|${drawing}`;
-  labelPrints.set(c, out);
-  return out;
-}
+/** Whether two saved cells with one SMILES hold the same molecule. */
+const sameStructure = (a: ModelCell, b: ModelCell): boolean => !!a.structure && !!b.structure && sameMolecule(a.structure, b.structure, String(a.wrote ?? ''));
 
 /** What Excel tests for "does not equal" to keep the cells that aren't blank ((Blanks) unticked): one space. */
 const NOT_BLANK = ' ';
@@ -2534,7 +2426,21 @@ function added(all: ObjectNotes | null, more: ObjectNotes | null): ObjectNotes |
 const TEXT_MISSING = 'The text of some cells is missing from this file; those cells were left empty.';
 
 /** Open an Excel file. */
-export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>): Promise<{ book: Workbook; warnings: string[] }> {
+export async function readXlsx(bytes: Uint8Array, deps?: Partial<XlsxPictures>): Promise<{ book: Workbook; warnings: string[] }> {
+  const own = { read: true, had: false };
+  try {
+    return await readBook(bytes, own, deps);
+  } catch (e) {
+    // something in our own part that no check knew was damaged: the workbook is read as Excel shows it, rather than not at all
+    if (!own.had || !(e instanceof TypeError || e instanceof RangeError)) throw e;
+    let got: { book: Workbook; warnings: string[] };
+    try { got = await readBook(bytes, { read: false, had: false }, deps); } catch { throw e; }
+    return { book: got.book, warnings: ['What Chemweave saved in this workbook for itself is damaged, so everything came in as Excel shows it.', ...got.warnings] };
+  }
+}
+
+/** The workbook, with what our own part says of it (`own.read`), when it has one (`own.had`). */
+async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean }, _deps?: Partial<XlsxPictures>): Promise<{ book: Workbook; warnings: string[] }> {
   let pkg: PackageReader;
   try {
     pkg = new PackageReader(bytes);
@@ -2602,14 +2508,18 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   const shared = sharedDoc ? kids(sharedDoc.documentElement, 'si').map((si) => stringItem(si, theme)) : [];
 
   // our own part, if this file was saved here (found by name: programs that keep it don't all keep its link)
-  let model: Model | null = null;
+  let model: Model | null = null, damagedKept = { structures: 0, charts: 0, dashboards: 0 };
   const custom = pkg.names().filter((n) => /^customXml\/item\d*\.xml$/i.test(n)).map((n) => {
     try { return pkg.xml(n); } catch { return null; }
   }).find((d) => d?.documentElement.namespaceURI === MODEL_NS);
-  if (custom) {
+  if (custom && own.read) {
+    own.had = true;
     try {
       const m = JSON.parse(custom.documentElement.textContent ?? '');
-      if (m?.app === 'Chem Illustrator' && m.version === 1) model = m as Model;
+      if (m?.app === 'Chem Illustrator' && m.version === 1) {
+        model = m as Model;
+        damagedKept = soundModel(model);
+      }
     } catch {
       model = null;
     }
@@ -2693,7 +2603,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   const nameSet = new Set(definedNames.map((d) => (d.getAttribute('name') ?? '').toUpperCase()));
   const nameCase = new Map(definedNames.map((d) => [(d.getAttribute('name') ?? '').toUpperCase(), d.getAttribute('name') ?? '']));
 
-  if (model?.drawingStyle) book.drawingStyle = { ...book.drawingStyle, ...model.drawingStyle };
+  if (model?.drawingStyle && typeof model.drawingStyle === 'object') book.drawingStyle = { ...book.drawingStyle, ...soundStyle({ ...model.drawingStyle }, { ...book.drawingStyle }) };
   // other programs' data (custom XML, custom properties, add-ins' settings), to save back
   book.kept = readKeptParts(pkg, { main: wbPath, damaged: (note) => { if (!warnings.includes(note)) warnings.push(note); }, ours: (r) => r.namespaceURI === MODEL_NS, theme: true, ...(keepConnections ? { trees: [KEPT_FEATURE_REL.connections] } : {}) });
   if (book.kept?.theme) book.kept.theme.look = JSON.stringify(workbookTheme);
@@ -2824,15 +2734,15 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
     if (!c.structure || typeof c.wrote !== 'string' || !c.wrote || c.wrote.startsWith('#')) continue;
     const had = savedStructures.get(c.wrote), place = `${cellName(c.r, c.c)} ${c.wrote}`, there = savedAt.get(place);
     if (there === undefined) savedAt.set(place, c);
-    else if (there && labelsIn(there) !== labelsIn(c)) savedAt.set(place, null);
+    else if (there && !sameStructure(there, c)) savedAt.set(place, null);
     for (const print of [c.pic, c.cdx]) {
       if (typeof print !== 'string') continue;
       const shows = `${print} ${c.wrote}`, one = savedAs.get(shows);
       if (one === undefined) savedAs.set(shows, c);
-      else if (one && labelsIn(one) !== labelsIn(c)) savedAs.set(shows, null);
+      else if (one && !sameStructure(one, c)) savedAs.set(shows, null);
     }
     if (had === undefined) savedStructures.set(c.wrote, c);
-    else if (had && labelsIn(had) !== labelsIn(c)) savedStructures.set(c.wrote, null);
+    else if (had && !sameStructure(had, c)) savedStructures.set(c.wrote, null);
   }
   /**
    * The saved structure a picture named for the cell `name` shows, by the image it shares with the others of that name: a
@@ -2870,14 +2780,14 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       if (!own || all.size !== 1 || !all.has(image)) continue;
       const c = structuresOn(savedSheets[si]).get(name);
       if (c?.wrote !== wrote) continue;
-      if (found && labelsIn(found) !== labelsIn(c)) return null;
+      if (found && !sameStructure(found, c)) return null;
       found ??= c;
     }
     // (one whose own picture is gone from its sheet, or its sheet from the file, may be the one moved here)
     const one = found;
     if (one && model?.sheets.some((ms) => {
       const c = structuresOn(ms).get(name);
-      return c?.wrote === wrote && labelsIn(c) !== labelsIn(one) && !images!.get(name)?.get(savedSheets.indexOf(ms))?.own;
+      return c?.wrote === wrote && !sameStructure(c, one) && !images!.get(name)?.get(savedSheets.indexOf(ms))?.own;
     })) return null;
     return one;
   };
@@ -3005,6 +2915,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         }
       };
       const dataTables: DataTable[] = [];
+      const bigTables: { R: Range; values: Map<number, Value> }[] = [];
       const blanks = new BlankBlocks();
       let rowNo = -1;
       let maxCol = -1;
@@ -3042,7 +2953,14 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         for (const c of kids(row, 'c')) {
           const at = c.getAttribute('r') ? parseRange(c.getAttribute('r')!) : null;
           // (a name that is no cell of the sheet, XFE1 say, is a damaged cell: not one of the next column)
-          if (!at && c.getAttribute('r')) { notKept.add('cells with a damaged name'); continue; }
+          if (!at && c.getAttribute('r')) {
+            notKept.add('cells with a damaged name');
+            // (the first cell of a shared formula, whose block is in one column: the cells after it still take the formula)
+            const f = kid(c, 'f'), si = f?.getAttribute('si'), text = f && f.getAttribute('t') === 'shared' && si ? bareFormula(f.textContent) : '';
+            const block = text ? parseRange(f!.getAttribute('ref') ?? '') : null;
+            if (block && block.c1 === block.c2 && r >= block.r1 && r <= block.r2) sharedF.set(si!, { r, c: block.c1, text });
+            continue;
+          }
           colNo = at ? at.c1 : colNo + 1;
           const col = colNo;
           maxCol = Math.max(maxCol, col);
@@ -3088,8 +3006,15 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
             if (!list) pointers.set(s, (list = new Map()));
             if (richValues && Number(vm) >= 1 && Number(vm) <= richValues.metadata.blocks.length) list.set(keyOf(r, col), Number(vm));
           }
-          // a data table: its results are worked out again here (its formula is on the first of them)
+          // a data table: its results are worked out again here (its formula is on the first of them), unless there are too
+          // many, which are kept as the file has them
           const dt = f ? readDataTable(f) : null;
+          if (dt && dataTableTooBig(dt)) {
+            const values = new Map<number, Value>();
+            dt.kept = { h: dt.ref.r2 - dt.ref.r1 + 1, w: dt.ref.c2 - dt.ref.c1 + 1, values };
+            bigTables.push({ R: dt.ref, values });
+          }
+          for (const { R, values } of bigTables) if (inRange(R, r, col) && value !== null) values.set(keyOf(r - R.r1, col - R.c1), t === 'e' ? new CellError(String(value)) : cachedValue());
           if (dt) {
             dataTables.push(dt);
             addArray({ R: dt.ref, r: -1, c: -1 });
@@ -3395,6 +3320,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         if (free.length < s.merges.length) { s.setMerges(free); notKept.add('merged cells in tables (Excel allows none there)'); }
       }
       // data tables and PivotTables: our own copy where it says the same as Excel's
+      for (const { R, values } of bigTables) warnings.push(`The data table in ${s.name}!${rangeName(R)} has more than ${MAX_DATA_TABLE_CELLS.toLocaleString('en-US')} results, too many to calculate here: ${values.size ? 'it keeps the results saved in the file, which don\'t change with its input cells until Excel calculates them.' : 'its cells are empty until Excel calculates them, because the file has no results for them.'}`);
       if (dataTables.length) {
         const saved = new Map<string, DataTable>();
         for (const t of ms?.dataTables ?? []) {
@@ -3869,6 +3795,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
     warnings.push(`${linkedFormulas} formula${linkedFormulas > 1 ? 's read' : ' reads'} values from other workbooks${files.length ? ` (${files.join(', ')})` : ''}. ` +
       `${linkedFormulas > 1 ? 'They are' : 'It is'} kept for Excel, which updates ${linkedFormulas > 1 ? 'them' : 'it'} from those files, but can't be calculated here.`);
   }
+  if (damagedKept.structures) warnings.push(`${damagedKept.structures} structure${damagedKept.structures > 1 ? 's' : ''} saved in this workbook ${damagedKept.structures > 1 ? 'are' : 'is'} damaged: ${damagedKept.structures > 1 ? 'their cells' : 'its cell'} came in as Excel has ${damagedKept.structures > 1 ? 'them' : 'it'}.`);
+  if (damagedKept.charts) warnings.push(`${damagedKept.charts} chart${damagedKept.charts > 1 ? 's' : ''} saved in this workbook ${damagedKept.charts > 1 ? 'are' : 'is'} damaged here and came in as Excel has ${damagedKept.charts > 1 ? 'them' : 'it'}.`);
+  if (damagedKept.dashboards) warnings.push(`${damagedKept.dashboards} dashboard${damagedKept.dashboards > 1 ? 's' : ''} saved in this workbook ${damagedKept.dashboards > 1 ? 'are' : 'is'} damaged and came in as the charts and cells Excel shows.`);
   if (restored.changed) warnings.push(`${restored.changed} structure or calculated cell${restored.changed > 1 ? 's were' : ' was'} changed in another program: ${restored.changed > 1 ? 'they show' : 'it shows'} what that program saved.`);
   if (unsureCells.length) {
     const many = unsureCells.length > 1, first = unsureCells.slice(0, 5).join(', '), rest = unsureCells.length - 5;
@@ -3877,6 +3806,10 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   const oleSaid = oleNote(oleObjects.filter((o) => !keptOver.has(o)));
   for (const n of (oleNotes as ObjectNotes | null)?.texts() ?? []) warnings.push(n);
   if (oleSaid) warnings.push(oleSaid);
+  if (model && model.relativeNames !== true) {
+    const now = book.names.filter((n) => !n.hidden && isRelativeName(n)).map((n) => n.name);
+    if (now.length) warnings.push(`${now.slice(0, 3).join(', ')}${now.length > 3 ? ` and ${now.length - 3} more names` : ''} ${now.length > 1 ? 'have' : 'has'} references without $, which now depend on the cell using the name, as in Excel. For the same cells in every formula, add the $ in Name Manager.`);
+  }
   // (said apart: one the cell's own edit kept over it, and one that can't be read here)
   const typedOver = keptOverTyped.size;
   if (typedOver) warnings.push(`${typedOver} structure${typedOver > 1 ? 's were' : ' was'} changed in ChemDraw from Excel in ${typedOver > 1 ? 'cells' : 'a cell'} also edited in Excel: ${typedOver > 1 ? 'they are' : 'it is'} kept as ${typedOver > 1 ? 'ChemDraw objects' : 'a ChemDraw object'} for Excel, over ${typedOver > 1 ? 'their cells' : 'its cell'}, with what was typed there, and ${typedOver > 1 ? "the cells' own pictures aren't saved under them" : "the cell's own picture isn't saved under it"}.`);
@@ -3922,6 +3855,51 @@ function standInChart(k: Chart | undefined, tile: Chart, refNow: (f: string) => 
   if (!k.series.every(fine)) return null;
   const read = asExcelReads(k);
   return read && mapChartRefs(read, refNow);
+}
+
+/**
+ * Our own part with only what is sound of its sheets' structures and charts, each checked field by field as a pasted
+ * one is (clip-check.ts): a cell whose structure isn't is read as Excel has it, a chart from its own part, and a dashboard as the sheet of charts and cells Excel shows. How many were left out.
+ */
+function soundModel(model: Model): { structures: number; charts: number; dashboards: number } {
+  let structures = 0, charts = 0, dashboards = 0;
+  const whole = (v: unknown) => Number.isInteger(v) && (v as number) >= 0;
+  const list = (ok: (x: unknown) => boolean) => (v: unknown) => Array.isArray(v) && v.every(ok);
+  const pairs = list((x) => Array.isArray(x) && whole(x[0]) && x.length === 2);
+  const thing = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+  // what else of a sheet is read with no check of its own: one that isn't of its kind is left out, as in a file saved without it
+  const ofSheet: { [K in keyof ModelSheet]?: (v: unknown) => boolean } = {
+    grid: (v) => thing(v) && list(whole)(v.cols) && list(whole)(v.rows) && (v.cross === undefined || list(whole)(v.cross)),
+    held: list((x) => Array.isArray(x) && x.length === 4 && x.every((n) => typeof n === 'number')),
+    chemOffCols: list(whole), chemOffRows: list(whole), autoRows: pairs, fitRows: pairs, standIn: pairs,
+    cfLeftOut: Array.isArray, boxLevels: Array.isArray, validationsLeftOut: list(thing), validationsLeftOutAt: Array.isArray, pivotEnds: thing,
+    condFormats: list(thing), tables: list(thing), dataTables: list(thing), pivots: list(thing),
+  };
+  // (a sheet that is no sheet keeps its place, as sheets may be told by their order)
+  model.sheets = (Array.isArray(model.sheets) ? model.sheets : []).map((ms) => (ms && typeof ms === 'object' ? ms : { name: '', cells: [], defs: [], chemCols: [], filter: null }));
+  for (const ms of model.sheets) {
+    ms.cells = (Array.isArray(ms.cells) ? ms.cells : []).filter((c) => c && Number.isInteger(c.r) && Number.isInteger(c.c) && c.r >= 0 && c.c >= 0);
+    if (typeof ms.name !== 'string') ms.name = '';
+    ms.defs = (Array.isArray(ms.defs) ? ms.defs : []).filter((d) => thing(d) && whole(d.col) && thing(d.def) && typeof d.def.formula === 'string' && whole(d.def.firstRow));
+    ms.chemCols = (Array.isArray(ms.chemCols) ? ms.chemCols : []).filter(whole);
+    if (!thing(ms.filter) || !thing(ms.filter.range) || !thing(ms.filter.conditions)) ms.filter = null;
+    for (const k of Object.keys(ofSheet) as (keyof ModelSheet)[]) if (ms[k] !== undefined && !ofSheet[k]!(ms[k])) delete ms[k];
+    if (ms.dashboard !== undefined && !soundDashboard(ms.dashboard)) { delete ms.dashboard; dashboards++; }
+    if (ms.tileCharts !== undefined) ms.tileCharts = Array.isArray(ms.tileCharts) ? ms.tileCharts.filter(soundSheetChart) : [];
+    for (const c of ms.cells) {
+      if (c.fix !== undefined && !thing(c.fix)) delete c.fix;
+      if (!c.structure) continue;
+      const sound = storedContents(c.structure);
+      if (sound) c.structure = sound; else { delete c.structure; structures++; }
+    }
+    if (ms.charts !== undefined && !Array.isArray(ms.charts)) delete ms.charts;
+    if (ms.charts) {
+      const sound = ms.charts.filter(soundSheetChart);
+      charts += ms.charts.length - sound.length;
+      ms.charts = sound;
+    }
+  }
+  return { structures, charts, dashboards };
 }
 
 /**

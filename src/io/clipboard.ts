@@ -830,6 +830,15 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   const part = copiedDrawing(doc, sel);
   // (nothing to copy: a copy still being made goes on, as the clipboard isn't touched)
   if (isEmpty(part)) { taken(false, true); return NOTHING_TO_COPY; }
+  // (what the picture may hold is taken before the wait, as `part` was: a change made meanwhile is not in it)
+  const hiddenOut = !isEmpty(part) && holdsHidden(doc) ? embedDrawingOf(doc, sel) : null;
+  // (nor by a copy of hidden things alone, which copies nothing)
+  if (hiddenOut && isEmpty(hiddenOut)) { taken(false, true); return NOTHING_TO_COPY; }
+  // (in a browser the picture is promised, below, and made once the pictures in it are there)
+  const later = !nativeClipboard && fxDrawingLoading(part, true);
+  let pic = nativeClipboard ? null : recordPicture(part);
+  // (nor by a copy that draws nothing, such as an empty text box; on the desktop app only what holds no structure is asked, as the picture is made again below)
+  if (nativeClipboard ? !part.atoms.size && !fxDrawingLoading(part, true) && !recordPicture(part) : !pic && !later) { taken(false, true); return NOTHING_TO_COPY; }
   const turn = ++copyTurn;
   // (text another command copies while this waits counts on the desktop app too)
   watchLaterWrites();
@@ -837,18 +846,14 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   const table = soleTable(part) ?? pickedTable(part, picked);
   // (a browser's clipboard cannot wait: labels still being worked out are left out, and that is said)
   let labels = part.stereo?.settled !== false;
-  // (what the picture may hold is taken before the wait, as `part` was: a change made meanwhile is not in it)
-  const hiddenOut = !isEmpty(part) && holdsHidden(doc) ? embedDrawingOf(doc, sel) : null;
   // (on the desktop app's own clipboard, which needs no key press to count: its pictures waited for, as
   // embeddedPicture does those with effects, so the metafile and bitmap show them as on screen; a browser's must be asked straight away)
   if (nativeClipboard) {
     await fxDrawingReady(part, true);
     labels = await stereoReady([part]);
     if (turn !== copyTurn) { taken(false); return COPIED_SINCE; }
+    pic = recordPicture(part);
   }
-  // (in a browser the picture is promised instead, below, and made once those pictures are there)
-  const later = !nativeClipboard && !isEmpty(part) && fxDrawingLoading(part, true);
-  const pic = isEmpty(part) ? null : recordPicture(part);
   if (!pic && !later) { taken(false, true); return NOTHING_TO_COPY; }
   // our own copy keeps pictures in any format, and their cropping; ChemDraw's gets what it reads
   const own = writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText, own: true });

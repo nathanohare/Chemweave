@@ -18,20 +18,23 @@ import { restoreSteps } from './step-tag';
 import { fromDataUrl } from '../render/images';
 import type { PinnedComment } from '../document/comments';
 import { COMMENT_REL, readCommentAuthors, readLegacyComments, readModernComments } from './pptx-comments';
-import { Doc, Caption, Shape, TextRun, ParaStyle, Arrow, Contents, Placeholder, Justify, enhancedGroupsFrom, usedStereoGroups, stripBase, takesAction, type TableCell, type TableData, type Pin, type PictureFx, type BackgroundRemoval, type PictureLook, type Frame, type ShapeMath, type Media, type OleMark, type OrbitalTag } from '../model';
+import { Doc, Caption, Shape, TextRun, ParaStyle, Arrow, Contents, Placeholder, Justify, enhancedGroupsFrom, usedStereoGroups, stripBase, takesAction, type TableCell, type TableData, type Pin, type PictureFx, type BackgroundRemoval, type PictureLook, type Frame, type ShapeMath, type Media, type OleMark, type OrbitalTag, type Atom } from '../model';
 import { layoutTable, NOTE_SCALE, OWN_MAX_COLS, OWN_WIDE_TABLE_NOTE } from '../table';
 import { PPT_STYLE_IDS, slideCellLook, themeStyleColor, unstyledRuns } from '../deck/table-styles';
 import { linesFromBorders, commonBorderWidth, tableBorders, tableShapeKey, sharedBorders, type Borders } from './cdxml-table';
 import { turnAbout, normDegrees, DEG, type Vec, type Rect } from '../geom';
 import { POINTS, rotation, selectionBox, snapshot, transform, mirrorX, mirrorY } from '../editor/arrange';
 import { BULLETS, autoNumLabel, ListCounter } from '../text/paragraphs';
-import { partKey, PackageError, PackageReader, NS, REL, kids, kid, rAttr, fromEmu, fromEmuOr, emuOf, bytesHash, sameBytes, runTextOf } from './ooxml';
+import { partKey, PackageError, PackageReader, NS, REL, kids, kid, rAttr, fromEmu, fromEmuOr, emuOf, bytesHash, sameBytes, runTextOf, isMadeAlt } from './ooxml';
+import { contentsAlt } from '../accessibility';
 import { PartRefused } from './xml';
 import { sameData, inBoxDy, putInBox, type BoxText } from '../model';
 import { SLIDE_SIZE_TYPES, FMT_TEXT, FMT_PARA, masterFmt, builtinLayout, isBuiltinLayout, layoutDef, type BuiltinLayout, type PlaceholderFmt } from '../deck/deck';
 import { readKeptParts, elementXml, relativeTarget, type KeptParts } from './kept-parts';
 import { linkFromTarget, linkOnceSaved, officeTarget, slideOfLink, relinkValues } from '../links';
 import { readCdxml, soundOrbitalTag, type ReadStats } from './cdxml';
+import { soundChart, soundStyle, soundTable, storedContents, storedFields } from './clip-check';
+import { MAX_PLACE } from './far-places';
 import { ObjectNotes, readChemdrawObject } from './chemdraw-object';
 import { orbitalIdSource } from '../chem/orbitals';
 import { chemdrawInObject, isChemDraw, readEmbedded, CHEMDRAW_PROG } from './ole-object';
@@ -210,6 +213,8 @@ const BOX_WARNING = 'Some slide items had a position or size that could not be r
  * overflowed the stack.
  */
 const MAX_GROUP_NESTING = 32;
+/** The longest tag of a slide's or a drawing's groups read (thousands of groups; a file can say any number). */
+const MAX_GROUPS_TAG = 1_000_000;
 const DEEP_GROUPS_WARNING = `Groups nested more than ${MAX_GROUP_NESTING} levels deep were read as one group: what is in them is kept, the deeper groups' own place, size, turn and flip are not.`;
 const DEEP_FLIP_CHIRAL_WARNING = `A structure in groups nested more than ${MAX_GROUP_NESTING} levels deep came in unflipped, though a group round it there is flipped: if it is chiral, the slide shows the other enantiomer.`;
 
@@ -305,7 +310,8 @@ function wholeBox(sp: Element, from: Element[]): { spPr: Element; style: Element
   const spPr = own.cloneNode(false) as Element;
   const add = (e: Element | null | undefined) => { if (e) spPr.appendChild(e.cloneNode(true)); };
   // (its place, and its shape, whatever the style)
-  for (const names of [['xfrm'], ['prstGeom', 'custGeom']]) add(all.flatMap((e) => kids(kid(e, 'spPr'))).find((k) => names.includes(k.localName)));
+  add(placeFrom(all));
+  add(all.flatMap((e) => kids(kid(e, 'spPr'))).find((k) => k.localName === 'prstGeom' || k.localName === 'custGeom'));
   const fill = shownFill(levels[0], from.slice(0, levels.length - 1));
   if (fill && fill.localName !== 'blipFill') add(fill);
   else if (fill) spPr.appendChild(own.ownerDocument.createElementNS(NS.a, 'a:noFill'));
@@ -600,6 +606,11 @@ const isBody = (t: string) => !isTitle(t) && !SKIP_PH.has(t);
 
 /** A gradient's stops in the order of their places. */
 const gradStops = (grad: Element | null): Element[] => kids(kid(grad, 'gsLst'), 'gs').sort((a, b) => dmlFraction(a.getAttribute('pos'), 0) - dmlFraction(b.getAttribute('pos'), 0));
+/** The stop of a gradient whose color stands for it where there can be only one: its last that shows, not one that is all but clear beside another (a gradient that fades out). */
+function mainStop(grad: Element | null): Element | null {
+  const stops = gradStops(grad).filter((g) => clrOf(g)).map((g) => ({ g, clear: clearOf(clrOf(g)) })), least = minOf(stops.map((x) => x.clear));
+  return stops.filter((x) => x.clear <= least + 0.5).at(-1)?.g ?? null;
+}
 
 /** Whether a box's fill, outline or effects were changed in PowerPoint since it was saved here with this tag (false for a tag that has no print of them). */
 function lookChanged(tag: string, spPr: Element | null): boolean {
@@ -622,11 +633,25 @@ function lstXml(sp: Element): string | undefined {
 /** Whether an a:xfrm says where its thing is and how large (one with neither, or half of it, is no place of its own). */
 const placed = (xfrm: Element | null): xfrm is Element => !!kid(xfrm, 'off') && !!kid(xfrm, 'ext');
 
-/** The place a placeholder takes from these (its layout's, then its master's): the first whole one, or else the first there is. */
+/**
+ * The place a placeholder takes from these (its own box, its layout's, then its master's): the first whole one, turned and
+ * flipped as the nearest before it that says so (an a:xfrm can have a turn alone), or else the first there is.
+ */
 const placeFrom = (from: Element[]): Element | null => {
-  const all = from.map((e) => kid(e, 'spPr', 'xfrm'));
-  return all.find(placed) ?? all.find((x) => x) ?? null;
+  const all = from.map((e) => kid(e, 'spPr', 'xfrm')), at = all.findIndex(placed);
+  if (at < 0) return all.find((x) => x) ?? null;
+  const above = all.slice(0, at).filter((x) => x !== null);
+  if (!above.some((x) => TURNS.some((k) => x.hasAttribute(k)))) return all[at];
+  const out = all[at]!.cloneNode(true) as Element;
+  for (const k of TURNS) { const v = above.find((x) => x.hasAttribute(k))?.getAttribute(k); if (v != null) out.setAttribute(k, v); }
+  return out;
 };
+const TURNS = ['rot', 'flipH', 'flipV'];
+/** Where a slide's box is: its own place, or for a placeholder with none, or half of one, its layout's or master's (`from`). `own`: in the space of the group it is in, not the slide's. */
+function placeOn(sp: Element, from: Element[]): { xfrm: Element | null; own: boolean } {
+  const mine = kid(sp, 'spPr', 'xfrm'), xfrm = placeFrom([sp, ...from]);
+  return { xfrm, own: !xfrm || xfrm === mine };
+}
 
 /** Our placeholder kind for PowerPoint's. */
 const phKind = (t: string): Placeholder => (isTitle(t) ? 'title' : t === 'subTitle' ? 'subtitle' : 'body');
@@ -806,7 +831,7 @@ class Reader {
     if (ours) {
       try {
         const { artIds, print, notesMasterShapes: _notes, handoutMasterShapes: _handout, ...rest } = JSON.parse(ours) as Partial<Master> & { artIds?: ArtIds; print?: MasterPrint };
-        cleanMaster(rest);
+        if (cleanMaster(rest)) this.warnings.add('Some drawings on the slide master or a layout saved in this file are damaged, so they were left out.');
         if (rest.handout !== undefined) rest.handout = handoutSetup(rest.handout);
         if (rest.notesPage !== undefined) rest.notesPage = notesPageSetup(rest.notesPage);
         // (a built-in template renamed since the file was saved: its name now; for a deck saved before the file said
@@ -1591,6 +1616,9 @@ class Reader {
     this.tableParts.clear();
     this.tableSeq.clear();
     this.geoIds.clear();
+    this.geoCopies.clear();
+    this.readEnds.clear();
+    this.flippedGroups = [];
     for (const m of Object.values(this.savedIds)) m.clear();
     this.placed = [];
     this.drawn = [];
@@ -1801,6 +1829,8 @@ class Reader {
       ['stereo', 'stereo groups', () => this.resolveStereoGroups(doc)],
       // (the tables first: one in a group has the group's number, given with the others')
       ['tables', 'tables', () => this.placeTables(doc)],
+      // (before a group new here can be given a number that a saved one had)
+      ['ungrouped', null, () => ungrouped(doc, tags[TAG.wholeGroups], this.ownGroups)],
       ['groups', null, () => groupsNumbered(doc)],
       ['ownGroups', null, () => { ownGroupsAlone(doc, this.ownGroups); apartGroupsDone(doc); }],
       // things stacked as PowerPoint stacks them (a white box over part of a scheme stays over it)
@@ -1809,7 +1839,7 @@ class Reader {
       // picture): its steps are joined up again, and its frame finds what it surrounds
       ['steps', null, () => { if (tags[TAG.steps]) restoreSteps(doc, tags[TAG.steps]); }],
       // what things name by id across the slide's pictures, shapes and text (a caption tied to a structure, a pin, a frame's members…)
-      ['links', null, () => { if (tags[TAG.links]) restoreLinks(doc, tags[TAG.links], this.savedIds, this.drawn); gluedEnds(doc, this.savedIds.r.values(), this.movedEnds); }],
+      ['links', null, () => { if (tags[TAG.links]) restoreLinks(doc, tags[TAG.links], this.savedIds, this.drawn); gluedEnds(doc, this.readEnds, this.geoIds, this.geoCopies, this.flippedGroups); }],
       // (text measured as laid out: a caption is inside a frame only if all its text is; placeholder
       // text at its layout's sizes, as it was read)
       ['frames', null, () => { fillFrameMembers(doc, this.slideMeasure(doc)); figureParts(doc); }],
@@ -1864,7 +1894,7 @@ class Reader {
     this.partsRead[this.slidePaths.indexOf(path)] = readPart(tags[TAG.canvasPart], tags[TAG.canvasKeep], s.tree, (legacy) => slideSettingsPrint(s.doc.documentElement, (x) => readTransition(x, () => undefined), (rid) => {
       const t = this.r.rels(path).get(rid)?.target;
       return (t && this.r.hash(t)) || '';
-    }, undefined, legacy));
+    }, undefined, legacy), () => this.warnings.add(DAMAGED_WARNING));
     if (tags[TAG.slideId]) this.slideIds.set(Number(tags[TAG.slideId]), this.slidePaths.indexOf(path));
     doc.style = { ...this.masterOut.drawing };
     // a slide saved here: read with ids of its own, each thing given the id it was saved with
@@ -1879,6 +1909,9 @@ class Reader {
     this.tables = [];
     this.tableParts.clear();
     this.geoIds.clear();
+    this.geoCopies.clear();
+    this.readEnds.clear();
+    this.flippedGroups = [];
     for (const m of Object.values(this.savedIds)) m.clear();
     const root = s.doc.documentElement;
     this.spidTargets = kids(root, 'timing').length ? new Map() : null;
@@ -2297,7 +2330,7 @@ class Reader {
           if (!(gb.y2 - gb.y1 > 0) && chh > 0) gb.y2 = gb.y1 + chh;
         }
         // one of our diagrams: its shapes come in as they are, then the frame that keeps its text goes round them
-        const diagramTag = this.tagsOf(s.path, kid(el, 'nvGrpSpPr', 'nvPr'))[TAG.diagram];
+        const { [TAG.diagram]: diagramTag, [TAG.tableGroup]: diagramGroup } = this.tagsOf(s.path, kid(el, 'nvGrpSpPr', 'nvPr'));
         const hadShapes = new Set(doc.shapes.keys()), hadArrows = new Set(doc.arrows.keys());
         const pending = this.picPending.length, oles = this.oleCount, queued = this.tables.length;
         // (a group flipped one way mirrors what is in it; flipped again inside, it is put back: the
@@ -2320,7 +2353,7 @@ class Reader {
           this.picPending.length = pending;
           for (const id of [...this.oleKept.keys()]) if (id > oles) this.oleKept.delete(id);
         }
-        if (diagramTag && off && ext) this.diagramFrame(diagramTag, off, ext, t, doc, hadShapes, hadArrows, hides);
+        if (diagramTag && off && ext) this.diagramFrame(diagramTag, off, ext, t, doc, hadShapes, hadArrows, hides, diagramGroup);
         // a group stays a group (one level deep, as ours are: groups in it join it), with its name
         else {
           // (a group inside it is now part of it)
@@ -2344,6 +2377,8 @@ class Reader {
           if (kb && fromKids.y) { gb.y1 = kb.y1; gb.y2 = kb.y2; }
         }
         if (gb) this.poseDrawing(doc, before, gb);
+        // (connectors are on the other sides of the shapes of a flipped one now: gluedEnds)
+        if (gb && (gb.flipH || gb.flipV)) this.flippedGroups.push({ from: before, to: doc.idMark, h: gb.flipH, v: gb.flipV });
         break;
       }
       case 'graphicFrame': this.frame(s, el, t, doc); break;
@@ -2467,7 +2502,7 @@ class Reader {
 
   /** Notes what the picture, table or other thing saved with this id became, for the connectors stuck to it too. */
   private thingIs(sid: number, id: number): void {
-    if (!this.geoIds.has(sid)) this.geoIds.set(sid, id);
+    this.geoIs(sid, id);
     this.saveId('s', sid, id);
   }
 
@@ -2525,12 +2560,42 @@ class Reader {
     const caps = made(doc.captions);
     const arrows = made(doc.arrows);
     if (hidden) this.hideNew(doc, mark);
+    this.altNew(el, c, doc, shapes, made(doc.atoms));
     // (ink is known here by its own name)
     if (!name || el.localName === 'grpSp' || el.localName === 'contentPart' || PPT_NAME.test(name)) return;
     if (shapes.length === 1) doc.updateShape(shapes[0].id, { name });
     else if (!shapes.length && caps.length === 1) doc.updateCaption(caps[0].id, { name });
     // (a line or connector: an arrow here; not a drawing's arrow, whose picture or object the name is of)
     else if ((el.localName === 'cxnSp' || el.localName === 'sp') && !shapes.length && !caps.length && arrows.length === 1 && !made(doc.atoms).length) doc.updateArrow(arrows[0].id, { name });
+  }
+
+  /**
+   * The alt text PowerPoint now has for a shape or line, or for a structure (its picture or ChemDraw object), given to what
+   * it became here: on the shape, or on the structures' first atom unless they have the same one of their own already.
+   * A description made from a structure's SMILES is none. (Pictures, charts, equations and objects take theirs where they are read.)
+   */
+  private altNew(el: Element, c: Element, doc: Doc, shapes: Shape[], atoms: Atom[]): void {
+    const alt = c.getAttribute('descr')?.trim() || undefined;
+    if (el.localName === 'sp' || el.localName === 'cxnSp') {
+      // (an equation has its box's, equation())
+      const sh = shapes.some((x) => x.math) ? undefined : shapes.find((x) => x.kind !== 'picture' && x.kind !== 'table');
+      if (sh && sh.alt !== alt) doc.updateShape(sh.id, { alt });
+    } else if (el.localName === 'pic' && !atoms.length && shapes.length === 1 && shapes[0].kind !== 'picture') {
+      // (a bracket, symbol or orbital, saved as a picture)
+      const own = alt && !isMadeAlt(alt) ? alt : undefined;
+      if (shapes[0].alt !== own) doc.updateShape(shapes[0].id, { alt: own });
+    } else if (el.localName === 'pic' && !alt) {
+      // (always written with one, so it was taken off in PowerPoint)
+      for (const a of atoms) if (a.alt) doc.updateAtom(a.id, { alt: undefined });
+    } else if ((el.localName === 'pic' || el.localName === 'graphicFrame') && atoms.length && alt && !isMadeAlt(alt)) {
+      const own = contentsAlt({ atoms });
+      if (own === alt) return;
+      // (those of several structures are joined in the order the structures were in when saved, which can be another now)
+      const words = (t: string) => t.split(/\s+/).sort().join(' ');
+      if (own && atoms.filter((a) => a.alt).length > 1 && words(own) === words(alt)) return;
+      for (const a of atoms) if (a.alt) doc.updateAtom(a.id, { alt: undefined });
+      doc.updateAtom(minOf(atoms.map((a) => a.id)), { alt });
+    }
   }
 
   /**
@@ -2542,12 +2607,11 @@ class Reader {
     // (every equation in the box: PowerPoint puts one in each paragraph that has one; coordinators #234)
     const all = Array.from(sp.getElementsByTagNameNS(NS_A14, 'm'));
     // (a placeholder with no place of its own has its layout's or master's, as shape() gives it)
-    const own = kid(sp, 'spPr', 'xfrm');
     const ph = phOf(sp);
-    const xfrm = own ?? (ph ? placeFrom(this.inherited(layout, ph)) : null);
+    const { xfrm, own } = placeOn(sp, ph ? this.inherited(layout, ph) : []);
     // (a place or size that cannot be read is a default one, with a note, as for a shape: said once the equation is known to be one)
     let badBox = false;
-    const frame = boxOf(xfrm, own || !xfrm ? t : IDENTITY, () => { badBox = true; });
+    const frame = boxOf(xfrm, own ? t : IDENTITY, () => { badBox = true; });
     if (!frame) return false;
     const eqs = all.map((m) => ({ m, tex: Array.from(m.getElementsByTagNameNS(NS_M, 'oMath')).map((x) => ommlToTex(x)).join(' \\quad ') })).filter((e) => e.tex.trim());
     if (!eqs.length) return false;
@@ -2556,7 +2620,7 @@ class Reader {
     let ours: ShapeMath | null = null;
     try {
       const tag = this.tagsOf(s.path, kid(sp, 'nvSpPr', 'nvPr'))[TAG.math];
-      ours = tag ? JSON.parse(tag) as ShapeMath : null;
+      ours = tag ? storedFields<Partial<Shape>>('shapes', { math: JSON.parse(tag) as ShapeMath }).math ?? null : null;
     } catch { ours = null; }
     const one = eqs.length === 1;
     const made = eqs.map(({ m, tex: fromFile }) => {
@@ -2640,7 +2704,7 @@ class Reader {
   private inlineMath: { list: { w: number; h: number; m: Element }[]; at: ({ x: number; y: number } | null)[]; /** The text was read as a design shape's (geoShape), whose text is read across whatever way the box says it runs. */ across?: boolean } | null = null;
 
   /** The invisible frame of a diagram saved here, round the shapes its group brought in, keeping its text (with any words changed in PowerPoint). */
-  private diagramFrame(tag: string, off: Element, ext: Element, t: Xf, doc: Doc, hadShapes: Set<number>, hadArrows: Set<number>, hidden: boolean): void {
+  private diagramFrame(tag: string, off: Element, ext: Element, t: Xf, doc: Doc, hadShapes: Set<number>, hadArrows: Set<number>, hidden: boolean, groupTag: string | undefined): void {
     let saved: { s?: Partial<Shape> } | null;
     try { saved = JSON.parse(tag); } catch { return; }
     const diagram = cleanDiagram(saved?.s?.diagram);
@@ -2651,10 +2715,26 @@ class Reader {
     const box = { x1: o.x, y1: o.y, x2: o.x + t.sx * fromEmuOr(ext.getAttribute('cx')), y2: o.y + t.sy * fromEmuOr(ext.getAttribute('cy')) };
     const frame: Frame = { atoms: [], captions: [], arrows, shapes, padX: 0, padY: 0, fit: true };
     // (each thing in a hidden diagram is saved hidden: hidden while they all still are, else its shapes would be hidden and its frame not)
-    if (saved?.s?.hidden === true && shapes.length && shapes.every((id) => doc.shapes.get(id)?.hidden)) hidden = true;
+    if (saved?.s?.hidden === true && shapes.length && shapes.every((id) => doc.shapes.get(id)?.hidden) && arrows.every((id) => doc.arrows.get(id)?.hidden)) hidden = true;
     const made = doc.addShape({ kind: 'geo', geo: 'rect', ...box, filled: false, lineWidth: 0, color: '#000000', name: 'Diagram', ...(hidden ? { hidden: true } : {}), frame, diagram: regroupedDiagram(diagram, { w: box.x2 - box.x1, h: box.y2 - box.y1 }) });
     const now = typedInto(doc, made);
     if (now !== made.diagram) doc.updateShape(made.id, { diagram: now });
+    // (in a group PowerPoint has in more than one piece: the whole diagram is one of them, its shapes' own tags saying the same)
+    const was = groupOfTag(groupTag), piece = was?.apart ? apartPiece(doc, was.g, was.name, was.on, was.n) : undefined;
+    if (!was || piece === undefined) {
+      // (in a group that is one there too, or alone in one: its shapes' own tags say theirs)
+      const { grp, grpPath, grpName } = saved?.s ?? {};
+      if (savedGroup(grp)) doc.updateShape(made.id, {
+        grp, ...(Array.isArray(grpPath) && grpPath.length > 1 && grpPath.length <= MAX_GROUP_NESTING && grpPath[0] === grp && grpPath.every(savedGroup) ? { grpPath } : {}),
+        ...(typeof grpName === 'string' && grpName.trim() ? { grpName: grpName.trim() } : {}),
+      });
+      return;
+    }
+    const set = piece ? { grp: was.g, ...(was.name ? { grpName: was.name } : {}) } : { grp: undefined, grpPath: undefined, grpName: undefined };
+    // (not one of its shapes that is in a group of its own)
+    const own = (x: { grp?: number } | undefined) => x?.grp !== undefined && x.grp !== was.g;
+    for (const id of [made.id, ...shapes]) if (!own(doc.shapes.get(id))) { doc.updateShape(id, set); if (piece) noteApart(doc, id, piece); }
+    for (const id of arrows) if (!own(doc.arrows.get(id))) { doc.updateArrow(id, set); if (piece) noteApart(doc, id, piece); }
   }
 
   /** Tables, charts, and objects from other programs (ChemDraw) in PowerPoint. */
@@ -2908,7 +2988,11 @@ class Reader {
     const mine = tag ? ownChart(this.r, path, tag, () => {
       let kept: (ChartBox & { pr?: unknown }) | null;
       try { kept = JSON.parse(tag) as ChartBox; } catch { return null; }
-      return kept?.chart && Array.isArray(kept.cells) ? kept : null;
+      if (!kept) return null;
+      const { pr, ...box } = kept;
+      // (checked as a pasted chart is: with anything in it that isn't sound, the chart is read as PowerPoint has it)
+      if (!soundChart(box)) { this.warnings.add(DAMAGED_WARNING); return null; }
+      return { ...box, ...(pr !== undefined ? { pr } : {}) } as ChartBox;
     }, this.theme.colors, got.clrMap, w, h, (kept: ChartBox & { pr?: unknown }) => {
       const { pr, ...box } = kept;
       if (!sameBoxData(box, got.box, true) || (typeof pr === 'string' && !chartPrintMatches(pr, got))) return null;
@@ -3021,10 +3105,9 @@ class Reader {
 
   /** A layout's picture placeholder's box (no a:xfrm of its own: the master's place for it, as a text placeholder takes); null when neither has one. */
   private layoutPicBox(sp: Element, ph: PhInfo, warn: () => void): ReturnType<typeof boxOf> {
-    const own = kid(sp, 'spPr', 'xfrm');
-    const xf = placed(own) ? own : this.inherited(null, ph).map((e) => kid(e, 'spPr', 'xfrm')).find(placed) ?? null;
+    const xf = placeFrom([sp, ...this.inherited(null, ph)]);
     // (none at all is no place: not the default one a shape is kept in)
-    return xf ? boxOf(xf, IDENTITY, warn) : null;
+    return placed(xf) ? boxOf(xf, IDENTITY, warn) : null;
   }
 
   /** Which of its layout's picture placeholders (in order, as LayoutDef.pics lists them: the same ones customLayout makes) a picture placeholder is. */
@@ -3041,13 +3124,12 @@ class Reader {
   private pictureEl(s: Part, layout: Part | null, el: Element, t: Xf, doc: Doc): void {
     // a picture put in a placeholder (the picture button in a content placeholder) can have no
     // place of its own: it fills its layout's (or master's) placeholder, as a placeholder's text does
-    const own = kid(el, 'spPr', 'xfrm');
-    const ph = own ? null : phOf(el);
-    const xfrm = own ?? (ph ? placeFrom(this.inherited(layout, ph)) : null);
+    const ph = phOf(el);
+    const { xfrm, own } = placeOn(el, ph ? this.inherited(layout, ph) : []);
     // a picture in a picture placeholder: which of its layout's it is in
     const phPic = this.picSlot(layout, phOf(el));
     // (a layout's place is on the slide; none at all is a default place in the group it is in, if it is in one)
-    const box = boxOf(xfrm, own || !xfrm ? t : IDENTITY, () => this.warnings.add(BOX_WARNING));
+    const box = boxOf(xfrm, own ? t : IDENTITY, () => this.warnings.add(BOX_WARNING));
     if (!box) return;
     const tags = this.tagsOf(s.path, kid(el, 'nvPicPr', 'nvPr'));
     if (tags[TAG.highlight]) {
@@ -3119,7 +3201,7 @@ class Reader {
     // a crystal structure: drawn again from its data, at the size it has on the slide (the whole of it, where a part is cropped off)
     let plate: PlateData | undefined;
     try {
-      const got = tags[TAG.plate] ? JSON.parse(tags[TAG.plate]) as PlateData : undefined;
+      const got = tags[TAG.plate] ? storedFields<Partial<Shape>>('shapes', { plate: JSON.parse(tags[TAG.plate]) as PlateData }).plate : undefined;
       if (got?.kind === 'crystal' && got.crystal && Array.isArray(got.crystal.atoms)) plate = { ...got, ...wholeSize({ ...at, crop: img.crop ?? undefined }) };
     } catch { plate = undefined; }
     if (plate) { img.src = crystalSrc(plate.crystal!, plate.w, plate.h); img.px = { w: Math.round(plate.w), h: Math.round(plate.h) }; }
@@ -3393,17 +3475,19 @@ class Reader {
     if (!box.flipH && !box.flipV && Math.abs(normDegrees(box.rot)) <= 1e-6) return;
     const c = { x: (box.x1 + box.x2) / 2, y: (box.y1 + box.y2) / 2 };
     const rot = rotation(c, normDegrees(box.rot) * DEG);
+    const posed = (p: Vec): Vec => {
+      let q = p;
+      if (box.flipH) q = mirrorX(c.x)(q);
+      if (box.flipV) q = mirrorY(c.y)(q);
+      return rot(q);
+    };
     for (let i = this.drawn.length - 1; i >= 0; i--) {
       const d = this.drawn[i];
       if (d.from < mark) break;
       const before = d.map;
-      d.map = (p) => {
-        let q = before(p);
-        if (box.flipH) q = mirrorX(c.x)(q);
-        if (box.flipV) q = mirrorY(c.y)(q);
-        return rot(q);
-      };
+      d.map = (p) => posed(before(p));
     }
+    for (const [id, e] of this.readEnds) if (id >= mark) { e.tail.at = posed(e.tail.at); e.head.at = posed(e.head.at); }
   }
 
   /** Each highlight picture's highlight: the highlighted atom (or bond) nearest where it was, in its structure. */
@@ -3512,7 +3596,7 @@ class Reader {
     const math = this.inlineMath;
     this.inlineMath = null;
     const mark = doc.idMark;
-    this.shape(s, null, alone, kid(own, 'xfrm') ? t : IDENTITY, doc);
+    this.shape(s, null, alone, !ph || placeOn(sp, this.inherited(layout, ph)).own ? t : IDENTITY, doc);
     this.inlineMath = math;
     // (noted beside the text for the shape's animations, which are of both: see boxTiming)
     const spid = Number(kid(sp, 'nvSpPr', 'cNvPr')?.getAttribute('id'));
@@ -3573,8 +3657,8 @@ class Reader {
     if (!ph && this.tagsOf(s.path, kid(sp, 'nvSpPr', 'nvPr'))[TAG.refLines]) return;
     const from = ph ? this.inherited(layout, ph) : [];
     const spPr = kid(sp, 'spPr');
-    const xfrm = kid(spPr, 'xfrm') ?? placeFrom(from);
-    const box = boxOf(xfrm, !xfrm || kid(spPr, 'xfrm') ? t : IDENTITY, () => this.warnings.add(BOX_WARNING));
+    const { xfrm, own: here } = placeOn(sp, from);
+    const box = boxOf(xfrm, here ? t : IDENTITY, () => this.warnings.add(BOX_WARNING));
     if (!box) return;
     const prst = kid(spPr, 'prstGeom')?.getAttribute('prst') ?? (kid(spPr, 'custGeom') ? 'cust' : 'rect');
     if (!ph && LINE_PRST.test(prst)) { this.line(sp, spPr, t, doc); return; }
@@ -3692,6 +3776,16 @@ class Reader {
    */
   /** The design shapes read on this slide: their number when saved → their number now (for connectors). */
   private geoIds = new Map<number, number>();
+  /** Those a number was saved for that PowerPoint has more than once now (copies made there, with the tags), all of them. */
+  private geoCopies = new Map<number, number[]>();
+  /** Notes what the shape saved with this number became; the first of PowerPoint's copies is it. */
+  private geoIs(sid: number, id: number): void {
+    const first = this.geoIds.get(sid);
+    if (first === undefined) { this.geoIds.set(sid, id); return; }
+    const all = this.geoCopies.get(first) ?? [first];
+    all.push(id);
+    this.geoCopies.set(first, all);
+  }
   /**
    * What each thing saved here became on this slide, by kind: its id when saved (in its tag, or as
    * its element's id in its picture's drawing) → its id now. The slide's references (TAG.links)
@@ -3705,8 +3799,10 @@ class Reader {
   private saveId(kind: RefKind, sid: number, id: number): void {
     if (!this.savedIds[kind].has(sid)) this.savedIds[kind].set(sid, id);
   }
-  /** Which ends of the connectors saved here are not where they were saved: moved in PowerPoint. */
-  private movedEnds = new Map<number, { tail: boolean; head: boolean }>();
+  /** The ends of the connectors saved here, where PowerPoint has them. */
+  private readEnds = new Map<number, ReadEnds>();
+  /** The groups flipped in PowerPoint, with the ids of what each holds. */
+  private flippedGroups: FlippedGroup[] = [];
   /** Reading a zoom PowerPoint made: whether the show comes back from it (null: not a zoom). */
   private zoomBack: boolean | null = null;
   /** Reading a Summary Zoom PowerPoint made. */
@@ -3718,7 +3814,7 @@ class Reader {
     if (!tag) return false;
     let saved: { a?: Omit<Arrow, 'id'>; pr?: unknown; turns?: unknown } | null;
     try { saved = JSON.parse(tag); } catch { return false; }
-    const a = saved?.a;
+    const a = saved?.a && typeof saved.a === 'object' ? storedFields('arrows', saved.a) as Omit<Arrow, 'id'> : undefined;
     if (!a || !a.tail || !a.head) return false;
     const arrow: Omit<Arrow, 'id'> = { ...a };
     // (as for a design shape's: an id in the tag is not the arrow's id here)
@@ -3790,27 +3886,26 @@ class Reader {
         arrow.head = at(a.head);
       }
     }
-    const glue = (g: Arrow['from']) => {
-      const id = g ? this.geoIds.get(g.shape) : undefined;
-      // (a side is 0 to 3: an end with any other in its tag is stuck to nothing, and stays where it is)
-      return g && id !== undefined && [0, 1, 2, 3].includes(g.port) ? { shape: id, port: g.port } : undefined;
-    };
-    arrow.from = glue(a.from);
-    arrow.to = glue(a.to);
+    arrow.from = gluedTo(a.from, this.geoIds);
+    arrow.to = gluedTo(a.to, this.geoIds);
     if (!arrow.from) delete arrow.from;
     if (!arrow.to) delete arrow.to;
     const r = doc.addArrow(arrow);
     if (typeof (saved as { sid?: unknown }).sid === 'number') this.saveId('r', (saved as { sid: number }).sid, r.id);
     const far = (p: Vec, q: Vec) => Math.hypot(p.x - q.x, p.y - q.y) > 1;
-    this.movedEnds.set(r.id, { tail: far(r.tail, a.tail), head: far(r.head, a.head) });
-    // stuck ends sit on their shapes' connection points
-    gluedEnds(doc, [r.id], this.movedEnds);
+    // (put on their shapes' connection points once the whole slide is read, with every copy PowerPoint made: gluedEnds)
+    this.readEnds.set(r.id, {
+      tail: { at: { x: r.tail.x, y: r.tail.y }, moved: far(r.tail, a.tail), glue: a.from },
+      head: { at: { x: r.head.x, y: r.head.y }, moved: far(r.head, a.head), glue: a.to },
+    });
     return true;
   }
 
   private geoShape(sp: Element, spPr: Element | null, prst: string, box: Rect & { rot: number; flipH: boolean; flipV: boolean }, tag: string | undefined, doc: Doc, from: string): boolean {
     let saved: { s: Partial<Shape>; plain: string; sid?: unknown; pr?: { g?: unknown; l?: unknown; t?: unknown } } | null = null;
     try { saved = tag ? JSON.parse(tag) : null; } catch { saved = null; }
+    // (only what is sound of it, each field checked as a pasted shape's)
+    if (saved?.s && typeof saved.s === 'object') saved.s = storedFields('shapes', saved.s);
     const where = { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, rot: turn(box).rot };
     const now = this.plainAs(sp, saved?.plain);
     const theirText = () => {
@@ -3940,7 +4035,7 @@ class Reader {
         this.ownClick(sh, kid(sp, 'nvSpPr', 'cNvPr'), !!pr);
       }
       const made = doc.addShape(sh);
-      if (typeof sid === 'number') { if (!this.geoIds.has(sid)) this.geoIds.set(sid, made.id); this.saveId('s', sid, made.id); }
+      if (typeof sid === 'number') { this.geoIs(sid, made.id); this.saveId('s', sid, made.id); }
       return true;
     }
     const sh = native();
@@ -4165,6 +4260,9 @@ class Reader {
     if (saved && (typeof saved !== 'object' || !saved.table || !Array.isArray(saved.table.rows) || !Array.isArray(saved.table.cols) || !saved.table.rows.every(Array.isArray))) saved = null;
     // (nor is a style's color that is none)
     if (saved && !/^#[0-9a-f]{6}$/i.test(String(saved.table.styleColor))) delete saved.table.styleColor;
+    const key = saved ? String(saved.key) : null;
+    // (a table with anything in it that isn't sound is read as PowerPoint has it, and keeps its title and notes)
+    if (saved && !soundTable(saved.table)) { saved = null; this.warnings.add(DAMAGED_WARNING); }
     const ours = Object.hasOwn(PPT_STYLE_IDS, style) ? PPT_STYLE_IDS[style] : undefined;
     // (its color is the deck's theme's, unless it was saved here in that style, whose cells carry the fills it had here)
     const allFilled = () => kids(tbl, 'tr').every((tr) => kids(tr, 'tc').every((tc) => kid(tc, 'tcPr', 'solidFill') ?? kid(tc, 'tcPr', 'noFill')));
@@ -4228,7 +4326,7 @@ class Reader {
     const cNvPr = kid(el, 'nvGraphicFramePr', 'cNvPr');
     const name = cNvPr?.getAttribute('name')?.trim() ?? '';
     // (a name like PowerPoint's own that was given here, "Table 3", is kept in the tag: PowerPoint's own are not names)
-    const shown = { ...(name && (!PPT_NAME.test(name) || saved?.nm === name) ? { name } : {}), ...(this.inHidden || ['1', 'true'].includes(cNvPr?.getAttribute('hidden') ?? '') ? { hidden: true } : {}) };
+    const shown = { ...(name && (!PPT_NAME.test(name) || saved?.nm === name) ? { name } : {}), ...(cNvPr?.getAttribute('descr')?.trim() ? { alt: cNvPr.getAttribute('descr')!.trim() } : {}), ...(this.inHidden || ['1', 'true'].includes(cNvPr?.getAttribute('hidden') ?? '') ? { hidden: true } : {}) };
     // rows made taller or shorter in PowerPoint (a:tr h, a row's least height, 21.1.3.18): that
     // height, where the row was written at another (rh: each row's height as written, in EMU)
     // (a row without a height, or one of none, is as tall as its text; a difference of up to 2 pt
@@ -4265,7 +4363,7 @@ class Reader {
     const alignNow = (tb: TableData): TableData => ({ ...tb, rows: tb.rows.map((row, r) => row.map((cell, c) => {
       const now = said[r]?.[c];
       // (one with more than one paragraph stays as saved: `said` is its first's)
-      return now && cell && !cell.runs?.some((x) => x.text?.includes('\n')) && now !== (cell.paras?.[0]?.align ?? cell.align ?? (Array.isArray(tb.align) ? tb.align[c] : undefined) ?? usual(c)) ? { ...cell, align: now } : cell;
+      return now && cell && !cell.runs?.some((x) => x.text?.includes('\n')) && now !== (cell.paras?.[0]?.align ?? cell.align ?? (Array.isArray(tb.align) ? tb.align[c] : undefined) ?? usual(c)) ? { ...cell, align: now, ...(cell.paras?.[0]?.align ? { paras: cell.paras.map((p, k) => { if (k || !p) return p; const { align: _, ...rest } = p; return rest; }) } : {}) } : cell;
     })) });
     const withRows = (tb: TableData): TableData => {
       const rowH = resized(tb.rowH);
@@ -4326,7 +4424,7 @@ class Reader {
       }));
     }
     const least = trH.length === read.rows.length && trH.some((h) => h !== null) ? trH.map((h) => (h !== null ? { h: fromEmu(h) * t.sy } : null)) : null;
-    this.tables.push({ key: saved ? String(saved.key) : null, table: least ? { ...read, rowH: least } : read, frame, color, ...lineOwn, ...shown });
+    this.tables.push({ key, table: least ? { ...read, rowH: least } : read, frame, color, ...lineOwn, ...shown });
   }
 
   /** The file's table styles, once asked for: null when it has none, 'refused' when they can't be read. */
@@ -4493,6 +4591,7 @@ class Reader {
       if (slideCellLook(table, 0, 0)) { if (tb.own) sh.color = tb.own; }
       else if (tb.color && tb.color.toLowerCase() !== '#000000') sh.color = tb.color;
       if (tb.name) sh.name = tb.name;
+      if (tb.alt) sh.alt = tb.alt;
       if (tb.hidden) sh.hidden = true;
       if (tb.grp !== undefined) { sh.grp = tb.grp; if (tb.grpName) sh.grpName = tb.grpName; }
       const made = doc.addShape(sh);
@@ -4707,6 +4806,10 @@ class Reader {
     }
     // (a tag that is JSON but not one of ours, null or a number, is no text of ours: never a failed open)
     if (!saved || typeof saved !== 'object' || typeof saved.plain !== 'string' || !saved.c || typeof saved.c !== 'object') return null;
+    // (only what is sound of it, each field checked as a pasted caption's; without its place or its text it is read as PowerPoint has it)
+    saved.c = storedFields('captions', saved.c) as Caption;
+    const places = (v: unknown, n: number) => v === undefined || (Array.isArray(v) && v.length === n && v.every((x) => typeof x === 'number' && Math.abs(x) <= MAX_PLACE));
+    if (saved.c.x === undefined || saved.c.y === undefined || !saved.c.runs || !places(saved.at, 4) || !places(saved.o, 2)) { this.warnings.add(DAMAGED_WARNING); return null; }
     const now = this.plainAs(sp, saved.plain);
     if (now !== saved.plain) return null;
     if (typeof saved.pr === 'string' && saved.pr !== textPrint(kid(sp, 'txBody'))) {
@@ -4757,11 +4860,11 @@ class Reader {
     return next;
   }
 
-  /** The color of an outline, a picture's border or a table's line: its own, or, as a line here has one color, a gradient's last (said so); null for another kind. */
+  /** The color of an outline, a picture's border or a table's line: its own, or, as a line here has one color, a gradient's (mainStop; said so); null for another kind. */
   private lineColor(ln: Element | null): string | null {
     const solid = kid(ln, 'solidFill');
     if (solid) return this.color(solid);
-    const last = this.color(gradStops(kid(ln, 'gradFill')).at(-1) ?? null);
+    const last = this.color(mainStop(kid(ln, 'gradFill')));
     if (last) this.warnings.add(LINE_GRADIENT_WARNING);
     return last;
   }
@@ -4773,9 +4876,8 @@ class Reader {
     let shaded = false;
     if (kid(spPr, 'solidFill')) fill = this.color(kid(spPr, 'solidFill'));
     else if (kid(spPr, 'gradFill')) {
-      // shaded: light to the full colour (the last stop)
-      const stops = [...(kid(spPr, 'gradFill', 'gsLst')?.children ?? [])];
-      fill = this.color(stops[stops.length - 1] ?? null);
+      // shaded: light to the full colour (the last stop that shows)
+      fill = this.color(mainStop(kid(spPr, 'gradFill')));
       shaded = true;
     } else if (kid(spPr, 'pattFill')) {
       fill = this.color(kid(spPr, 'pattFill', 'fgClr'));
@@ -5355,8 +5457,9 @@ export function readPptx(bytes: Uint8Array, options: PptxReadOptions = {}): Pptx
   return new Reader(bytes, options).read();
 }
 
-/** The slide master's settings from a file's tag, without those of a type they can't have (a damaged file): each is then its usual one. */
-function cleanMaster(given: Record<string, unknown>): void {
+/** The slide master's settings from a file's tag, without those of a type they can't have (a damaged file): each is then its usual one. True when a drawing of the master or of a layout was left out. */
+function cleanMaster(given: Record<string, unknown>): boolean {
+  let leftOut = false;
   const thing = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
   const nums = (v: unknown, keys: string[]) => thing(v) && keys.every((k) => typeof v[k] === 'number');
   const parts: Record<string, (v: Record<string, unknown>) => boolean> = {
@@ -5382,24 +5485,39 @@ function cleanMaster(given: Record<string, unknown>): void {
     else delete v.clrMap;
   };
   if (thing(given.art)) { mapped(given.art); if (thing(given.art.layouts)) Object.values(given.art.layouts).forEach(mapped); }
-  if (Array.isArray(given.layouts)) for (const l of given.layouts) if (thing(l)) { styled(l.boxes); styled(l.pics); }
+  // (the drawing as the check gives it, checked field by field as a pasted one is)
+  const items = (v: Record<string, unknown>) => {
+    if (v.items === undefined) return;
+    const got = contents(v.items) ? storedContents(v.items) : null;
+    if (got) v.items = got; else { delete v.items; leftOut = true; }
+  };
+  items(given);
+  if (Array.isArray(given.layouts)) for (const l of given.layouts) if (thing(l)) {
+    styled(l.boxes); styled(l.pics);
+    // (a layout's own drawing with anything in it that isn't sound is left out: the layout stays)
+    items(l);
+  }
+  if (thing(given.drawing)) given.drawing = soundStyle(given.drawing, { ...slideDrawingStyle() });
   const boxes = (v: unknown) => Array.isArray(v) && v.every((b) => thing(b) && typeof b.ph === 'string' && ['x', 'y', 'w', 'h'].every((k) => typeof b[k] === 'number'));
   const strings = (v: Record<string, unknown>, keys: string[]) => keys.every((k) => typeof v[k] === 'string');
   const sound: Record<string, (v: unknown) => boolean> = {
     dateFixed: (v) => typeof v === 'string', template: (v) => typeof v === 'string',
-    items: contents, phBoxes: boxes,
+    phBoxes: boxes,
     notesHF: (v) => thing(v) && strings(v, ['header', 'footer']) && (v.dateFixed === undefined || typeof v.dateFixed === 'string'),
     titleSlide: (v) => thing(v) && strings(v, ['background', 'titleColor', 'textColor']) && (v.footerColor === undefined || typeof v.footerColor === 'string'),
-    layouts: (v) => Array.isArray(v) && v.every((l) => thing(l) && typeof l.id === 'string' && typeof l.name === 'string' && boxes(l.boxes) && (l.pics === undefined || (Array.isArray(l.pics) && l.pics.every((x) => nums(x, ['x', 'y', 'w', 'h'])))) && (l.items === undefined || contents(l.items))),
+    layouts: (v) => Array.isArray(v) && v.every((l) => thing(l) && typeof l.id === 'string' && typeof l.name === 'string' && boxes(l.boxes) && (l.pics === undefined || (Array.isArray(l.pics) && l.pics.every((x) => nums(x, ['x', 'y', 'w', 'h']))))),
   };
   for (const [key, usual] of Object.entries(defaultMaster())) {
     if (['string', 'number', 'boolean'].includes(typeof usual)) sound[key] = (v) => typeof v === typeof usual;
   }
   for (const [key, ok] of Object.entries(sound)) if (given[key] !== undefined && !ok(given[key])) delete given[key];
+  return leftOut;
 }
 
+const DAMAGED_WARNING = 'Some charts, tables, text or canvas slides saved in this file are damaged, so they came in as PowerPoint shows them.';
+
 /** A slide's mark as a keyframe's slide (its tags), with the print of what it holds now. */
-function readPart(tag: string | undefined, keep: string | undefined, tree: Element | null, lookNow: (legacy: boolean) => string): PartRead | null {
+function readPart(tag: string | undefined, keep: string | undefined, tree: Element | null, lookNow: (legacy: boolean) => string, damaged: () => void): PartRead | null {
   if (!tag) return null;
   try {
     const o = JSON.parse(tag) as Partial<PartRead>;
@@ -5409,11 +5527,14 @@ function readPart(tag: string | undefined, keep: string | undefined, tree: Eleme
       const c = JSON.parse(keep) as CanvasKeep;
       // the canvas's keyframes as a tag gives them, so only sound ones come back
       const canvas = c?.canvas ? readCanvasTag(canvasTag(c.canvas)) : null;
-      if (canvas && c.contents && Array.isArray(c.contents.atoms)) {
+      // (its drawing checked as a pasted one is: with anything in it that isn't sound, the slides come in as they are)
+      const contents = canvas ? storedContents(c.contents) : null;
+      if (canvas && !contents) damaged();
+      if (canvas && contents) {
         const { notesLook: nl, ...rest } = c;
         const notes = typeof c.notes === 'string' ? c.notes : '';
         // (the notes' formatting only while it is for these notes)
-        k = { ...rest, canvas, notes, ...(nl && nl.text === notes && Array.isArray(nl.runs) && nl.runs.every((r) => typeof r?.text === 'string') && nl.runs.reduce((n, r) => n + r.text.length, 0) === notes.length ? { notesLook: nl } : {}) };
+        k = { ...rest, contents, canvas, notes, ...(nl && nl.text === notes && Array.isArray(nl.runs) && nl.runs.every((r) => typeof r?.text === 'string') && nl.runs.reduce((n, r) => n + r.text.length, 0) === notes.length ? { notesLook: nl } : {}) };
       }
     }
     const look = typeof o.look === 'string' ? { look: o.look, lookNow: lookNow(!o.look.startsWith('v2.')) } : {};
@@ -5628,7 +5749,7 @@ function bulletChar(ch: string, font: string): string {
 const FRESH_GROUP = GROUP_LIMIT;
 /** A slide's table as read, put on the slide once the rest of it is (placeTables): `made`, the shape it became. */
 interface QueuedTable {
-  key: string | null; table: TableData; frame: Rect; color?: string; own?: string; seq?: number; name?: string; hidden?: boolean;
+  key: string | null; table: TableData; frame: Rect; color?: string; own?: string; seq?: number; name?: string; alt?: string; hidden?: boolean;
   /** Its group, and its id when it was saved (TAG.thing). */
   grp?: number; grpName?: string; sid?: number; made?: number;
   /** Saved outside PowerPoint's group of its things, as something else is stacked among them: no sign that it was dragged out there. Which of those pieces it is (apartPiece). */
@@ -5779,6 +5900,13 @@ function groupOfTag(tag: string | undefined): { g: number; name?: string; apart:
   } catch { return null; }
 }
 
+/** Whether things of a drawing are one: one molecule's atoms, or a single text, arrow or shape. */
+function oneThing(doc: Doc, things: readonly { k: RefKind; x: { id: number } }[]): boolean {
+  if (things[0].k !== 'a') return things.length === 1;
+  const own = new Set(doc.fragmentOf(things[0].x.id));
+  return things.every((t) => t.k === 'a' && own.has(t.x.id));
+}
+
 /**
  * The groups of a structure's or scheme's drawing just put on the slide (`made`), which its file numbers from 1 as every
  * drawing's does, given the numbers they had on the slide (`tag`, TAG.drawingGroups; `now` finds the thing a tag's id
@@ -5791,7 +5919,7 @@ function drawingGroupsBack(doc: Doc, made: MergedIds, tag: string | undefined, n
   const all = kinds.flatMap((k) => [...made[k].values()].map((id) => ({ k, x: maps[k]!.get(id) }))).filter((t): t is { k: RefKind; x: Thing } => !!t.x);
   let things = all.filter((t) => t.x.grp !== undefined);
   if (!things.length && !tag) return;
-  const put = (k: RefKind, id: number, set: { grp: number; grpPath?: number[]; grpName?: string }) => {
+  const put = (k: RefKind, id: number, set: { grp: number | undefined; grpPath?: number[]; grpName?: string }) => {
     if (k === 'a') doc.updateAtom(id, set);
     else if (k === 'c') doc.updateCaption(id, set);
     else if (k === 'r') doc.updateArrow(id, set);
@@ -5799,22 +5927,29 @@ function drawingGroupsBack(doc: Doc, made: MergedIds, tag: string | undefined, n
   };
   const to = new Map<number, number>(), named = new Map<number, string>(), apart = new Set<number>(), inApart = new Set<number>();
   let saved: unknown = null;
-  try { saved = JSON.parse(tag ?? 'null'); } catch { /* not told */ }
-  for (const e of Array.isArray(saved) ? saved as ({ k?: unknown; id?: unknown; p?: unknown; name?: unknown; apart?: unknown; on?: unknown; all?: unknown } | null)[] : []) {
+  try { saved = tag && tag.length <= MAX_GROUPS_TAG ? JSON.parse(tag) : null; } catch { /* not told */ }
+  for (const e of Array.isArray(saved) ? saved as ({ k?: unknown; id?: unknown; p?: unknown; name?: unknown; apart?: unknown; on?: unknown; all?: unknown; lone?: unknown } | null)[] : []) {
     const k = kinds.find((q) => q === e?.k);
-    if (!e || !k || typeof e.id !== 'number' || !Array.isArray(e.p) || !e.p.every(savedGroup)) continue;
+    if (!e || !k || typeof e.id !== 'number' || !Array.isArray(e.p) || !e.p.length || e.p.length > MAX_GROUP_NESTING || !e.p.every(savedGroup)) continue;
     const at = now(k, e.id), x = at === undefined ? undefined : maps[k]!.get(at);
     const name = typeof e.name === 'string' ? e.name.trim() : '';
-    const piece = x && e.p.length && e.p.length <= MAX_GROUP_NESTING && e.apart === 1 ? apartPiece(doc, e.p[0], name || undefined, e.on, e.id) : undefined;
-    // (a copy of it made in PowerPoint: its groups are its own)
-    if (piece === 0) continue;
+    const piece = x && e.apart === 1 ? apartPiece(doc, e.p[0], name || undefined, e.on, e.id) : undefined;
+    // (a copy of it made in PowerPoint: its groups are its own, and it is in none where it is one thing alone)
+    if (piece === 0) {
+      const mine = x?.grp === undefined ? [] : all.filter((t) => t.x.grp === x.grp);
+      if (mine.length && oneThing(doc, mine)) for (const t of mine) { put(t.k, t.x.id, { grp: undefined, grpPath: undefined, grpName: undefined }); inApart.add(t.x.id); }
+      continue;
+    }
     if (piece && e.all === 1) {
       // (a ChemDraw object kept as its file had it, in a group its own data doesn't tell of, which PowerPoint
       // has in more than one piece; one in a whole group is put in it with the rest, groupNew)
       const p: number[] = e.p;
+      // (each of its molecules, texts, arrows and shapes a piece, where the object is all there was of the group: it is one still)
+      const lone = e.lone === 1, first = new Map<number, number>();
+      if (lone) for (const t of all) if (t.k === 'a' && !first.has(t.x.id)) for (const id of doc.fragmentOf(t.x.id)) first.set(id, t.x.id);
       for (const t of all) {
         put(t.k, t.x.id, { grp: p[0], grpPath: p.length > 1 ? p : undefined, ...(name ? { grpName: name } : {}) });
-        noteApart(doc, t.x.id, piece);
+        noteApart(doc, t.x.id, lone ? -(first.get(t.x.id) ?? t.x.id) : piece);
         inApart.add(t.x.id);
       }
       break;
@@ -5918,6 +6053,27 @@ function groupNew(doc: Doc, mark: number, tables: QueuedTable[] = [], others: Qu
   for (const sh of shapes) doc.updateShape(sh.id, { grp });
   for (const tb of tables) tb.grp = grp;
   return own ? grp : null;
+}
+
+/**
+ * Things of the groups that were one group in PowerPoint when the slide was saved (`tag`, TAG.wholeGroups) that are in none there now:
+ * ungrouped in PowerPoint, or taken out of the group, though their own tags still say the group. They are in no group here either.
+ */
+function ungrouped(doc: Doc, tag: string | undefined, groups: OwnGroup[]): void {
+  if (!tag || tag.length > MAX_GROUPS_TAG) return;
+  let saved: unknown = null;
+  try { saved = JSON.parse(tag); } catch { return; }
+  const whole = new Set(Array.isArray(saved) ? saved.filter(savedGroup) : []);
+  if (!whole.size) return;
+  const still = new Map<number, OwnGroup[]>();
+  for (const g of groups) if (whole.has(g.grp)) { const list = still.get(g.grp); if (list) list.push(g); else still.set(g.grp, [g]); }
+  const out = (x: { id: number; grp?: number }) => x.grp !== undefined && whole.has(x.grp) && !isApart(doc, x.id)
+    && !still.get(x.grp)?.some((g) => (x.id >= g.from && x.id < g.to) || g.tables.some((tb) => tb.made === x.id));
+  const none = { grp: undefined, grpPath: undefined, grpName: undefined };
+  for (const x of [...doc.atoms.values()]) if (out(x)) doc.updateAtom(x.id, none);
+  for (const x of [...doc.captions.values()]) if (out(x)) doc.updateCaption(x.id, none);
+  for (const x of [...doc.arrows.values()]) if (out(x)) doc.updateArrow(x.id, none);
+  for (const x of [...doc.shapes.values()]) if (out(x)) doc.updateShape(x.id, none);
 }
 
 /**
@@ -6063,7 +6219,7 @@ function soundOrbital(orb: unknown): OrbitalTag | undefined {
 /** The tag's fields that a box, oval or line may have, each of the right type (others are left out). */
 function plainShapeFields(s: Record<string, unknown>): Partial<Shape> {
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(s)) {
+  for (const [k, v] of Object.entries(storedFields('shapes', s))) {
     const want = (PLAIN_SHAPE_FIELDS as Record<string, string | undefined>)[k];
     if (!want || v === null || typeof v !== want || (want === 'number' && !Number.isFinite(v))) continue;
     out[k] = v;
@@ -6165,21 +6321,47 @@ function restoreLinks(doc: Doc, tag: string, saved: Record<RefKind, Map<number, 
   }
 }
 
+/** The ends of a connector read back: where PowerPoint has each, whether that is not where it was saved, and what it was saved stuck to. */
+interface ReadEnd { at: Vec; moved: boolean; glue: Arrow['from'] }
+interface ReadEnds { tail: ReadEnd; head: ReadEnd }
+/** A group flipped in PowerPoint: the ids of what it holds (`from` up to, not including, `to`), and which way it is flipped. */
+interface FlippedGroup { from: number; to: number; h: boolean; v: boolean }
+
+/** What an end saved stuck to a shape is stuck to now (`ids`: each shape's number when saved to its number now); a side is 0 to 3, and an end with any other in its tag is stuck to nothing. */
+function gluedTo(g: Arrow['from'], ids: ReadonlyMap<number, number>): Arrow['from'] {
+  const id = g ? ids.get(g.shape) : undefined;
+  return g && id !== undefined && [0, 1, 2, 3].includes(g.port) ? { shape: id, port: g.port } : undefined;
+}
+
 /**
- * The connectors read back (`arrows`), each end stuck to a thing put on that thing's connection point, where the thing now
- * is. An end `moved` in PowerPoint and now away from that point was taken off the thing there: it stays where it was put.
+ * The connectors read back, each end stuck to a thing put on that thing's connection point, where the thing now is. An end
+ * moved in PowerPoint and now away from that point was taken off the thing there: it stays where it was put. An end on the
+ * same point of a copy PowerPoint made of the thing (`copies`, by the first of them) is stuck to that one, and one moved to
+ * another side of it to that side. A shape in a flipped group has its right side on the left, or its top at the bottom, so
+ * an end on it is on the side it shows on.
  */
-function gluedEnds(doc: Doc, arrows: Iterable<number>, moved: ReadonlyMap<number, { tail: boolean; head: boolean }>): void {
-  for (const id of arrows) {
+function gluedEnds(doc: Doc, ends: ReadonlyMap<number, ReadEnds>, ids: ReadonlyMap<number, number>, copies: ReadonlyMap<number, number[]>, flipped: readonly FlippedGroup[]): void {
+  const sideNow = (shape: number, port: number) => flipped.reduce((side, f) => (shape >= f.from && shape < f.to && (side % 2 ? f.h : f.v) ? (side + 2) % 4 : side), port);
+  for (const [id, read] of ends) {
     const r = doc.arrows.get(id);
     if (!r || r.pin) continue;
-    const at = (g: Arrow['from'], p: Vec, away: boolean | undefined): Vec | 'off' | null => {
+    const at = (now: Arrow['from'], { at: p, moved, glue }: ReadEnd): { g: Arrow['from']; p: Vec } | null => {
+      const g = gluedTo(glue, ids) ?? now;
       const sh = g && doc.shapes.get(g.shape);
-      const q = sh ? gluePoint(sh, g!.port) : null, d = q ? Math.hypot(q.x - p.x, q.y - p.y) : 0;
-      return d > 1 && away ? 'off' : d > 0.01 ? q : null;
+      if (!sh) return null;
+      const on = (x: Shape, port: number) => ({ g: { shape: x.id, port }, p: gluePoint(x, port) });
+      const near = (x: Shape, port: number) => { const q = gluePoint(x, port); return Math.hypot(q.x - p.x, q.y - p.y) <= 1; };
+      const own = on(sh, sideNow(sh.id, g.port));
+      if (near(sh, own.g.port)) return own;
+      const all = (copies.get(g.shape) ?? [g.shape]).flatMap((k) => { const x = doc.shapes.get(k); return x ? [x] : []; });
+      const other = all.find((x) => near(x, sideNow(x.id, g.port)));
+      if (other) return on(other, sideNow(other.id, g.port));
+      if (!moved) return own;
+      for (const x of all) for (const side of [0, 1, 2, 3]) if (near(x, side)) return on(x, side);
+      return { g: undefined, p };
     };
-    const tail = at(r.from, r.tail, moved.get(id)?.tail), head = at(r.to, r.head, moved.get(id)?.head);
-    if (tail || head) doc.updateArrow(id, { ...(tail === 'off' ? { from: undefined } : tail ? { tail } : {}), ...(head === 'off' ? { to: undefined } : head ? { head } : {}) });
+    const tail = at(r.from, read.tail), head = at(r.to, read.head);
+    if (tail || head) doc.updateArrow(id, { ...(tail ? { from: tail.g, tail: tail.p } : {}), ...(head ? { to: head.g, head: head.p } : {}) });
   }
 }
 

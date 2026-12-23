@@ -9,8 +9,8 @@
 //
 // CI runs this on the staging-to-main pull request, and on one into staging that changes the sweep
 // (.github/workflows/ci.yml, job "essentials"); it takes about seven minutes (a tab of each kind at
-// every size). A break it finds there came with one of the merges since the last release: run it on
-// commits between the two to find which (#1091's Touch Mode break was found so, among 88).
+// every size). It also runs on staging, every 15 merges and every night (staging-checks.yml), and
+// a failure there names the merges it covered: run it on commits in between to find which.
 import { spawn } from 'node:child_process';
 import { launch } from '../bench/browser.mjs';
 import { AT_250, desktopStub, SWEEP, sweepEssentials, TOUCH } from './essentials-check.mjs';

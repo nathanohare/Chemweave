@@ -795,7 +795,9 @@ pub fn si_remove_trash(path: String) -> Result<(), String> {
         let _ = std::fs::remove_dir_all(&aside);
         return Ok(());
     }
-    match std::fs::remove_dir_all(&p) {
+    // (a plain file someone put there is an item of the Trash too)
+    let file = p.symlink_metadata().is_ok_and(|m| m.is_file());
+    match if file { std::fs::remove_file(&p) } else { std::fs::remove_dir_all(&p) } {
         Ok(()) => {
             // (the list is changed by moves too: one at a time)
             let _held = held.unwrap_or_else(crate::si_file::hold_files);
@@ -1191,6 +1193,11 @@ mod tests {
         assert_eq!(listed[0]["folder"], true);
         si_remove_trash(entry.to_string_lossy().into_owned()).unwrap();
         assert!(!entry.exists() && root.join("trash").exists());
+        // (a plain file put there by hand)
+        let loose = root.join("trash").join("notes.txt");
+        std::fs::write(&loose, "x").unwrap();
+        si_remove_trash(loose.to_string_lossy().into_owned()).unwrap();
+        assert!(!loose.exists() && root.join("trash").exists());
         si_remove_trash(root.join("trash").to_string_lossy().into_owned()).unwrap();
         assert!(!root.join("trash").exists() && root.join("sections").exists());
         assert_eq!(std::fs::read_dir(root.join("build").join("chemweave-undo")).unwrap().count(), 0);

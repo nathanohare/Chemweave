@@ -91,6 +91,18 @@ describe('bitmap records of a metafile ([MS-EMF] 2.3.1)', () => {
     // (through its mask: black where it is 1, the bitmap where it is 0)
     expect(pixelsIn(emfToSvg(maskBlt(0xcc000042 | 0))!.svg).map((p) => p.slice(0, 3))).toEqual([[0, 0, 0], GREEN, BLUE, [0, 0, 0]]);
   });
+  it('an operation on the bitmap is the same with a flag beside it', () => {
+    // (SRCAND, SRCPAINT, SRCINVERT, NOTSRCCOPY and MERGEPAINT, with CAPTUREBLT and with NOMIRRORBITMAP, wingdi.h)
+    for (const rop of [0x8800c6, 0xee0086, 0x660046, 0x330008, 0xbb0226]) for (const flag of [0x40000000, 0x80000000]) {
+      expect(pixelsIn(emfToSvg(bitBlt((rop | flag) | 0))!.svg)).toEqual(pixelsIn(emfToSvg(bitBlt(rop))!.svg));
+    }
+  });
+  it('the inverted bitmap ORed or ANDed with what is there is drawn inverted, and nothing where that leaves it as it is', () => {
+    // (MERGEPAINT, wingdi.h, and DSna, 0x00220326, of the ternary raster operations in the Windows GDI reference: red, green and blue are inverted)
+    const inverted = [[0, 255, 255, 255], [255, 0, 255, 255], [255, 255, 0, 255]];
+    expect(pixelsIn(emfToSvg(bitBlt(0xbb0226))!.svg)).toEqual([...inverted, [0, 0, 0, 0]]);
+    expect(pixelsIn(emfToSvg(bitBlt(0x220326))!.svg)).toEqual([...inverted, [0, 0, 0, 255]]);
+  });
   it('BitBlt and MaskBlt with a negative size go left and up from their corner, and are not mirrored', () => {
     for (const got of [emfToSvg(bitBlt(0xcc0020, [-2, -2])), emfToSvg(maskBlt(0xaacc0020 | 0, false, [0, 0], [-2, -2]))]) {
       expect(got!.svg).toContain('matrix(2 0 0 2 8 18)');
@@ -277,6 +289,15 @@ describe('a drawing copied in a browser, and something else right after', () => 
   it('goes on when a later copy has nothing to copy', async () => {
     const copy = start();
     expect(await copyDrawing(new Doc(), null)).toMatch(/nothing/i);
+    expect(await finish(copy)).toMatch(/^Copied/);
+  });
+  it('goes on when a later copy has only hidden things or draws nothing', async () => {
+    const copy = start(), d = new Doc();
+    d.edit('add', () => d.addShape({ kind: 'line', x1: 0, y1: 0, x2: 40, y2: 20, hidden: true } as never));
+    expect(await copyDrawing(d, null)).toMatch(/nothing/i);
+    const empty = new Doc();
+    empty.edit('add', () => empty.addCaption({ x: 0, y: 0, runs: [{ text: '' }] } as never));
+    expect(await copyDrawing(empty, null)).toMatch(/nothing/i);
     expect(await finish(copy)).toMatch(/^Copied/);
   });
   it('text copied with the keyboard stays', async () => {

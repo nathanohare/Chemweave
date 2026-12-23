@@ -545,7 +545,7 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
   };
 
   // ---- pictures
-  const ROP = { SRCCOPY: 0xcc0020, SRCAND: 0x8800c6, SRCPAINT: 0xee0086, SRCINVERT: 0x660046, NOTSRCCOPY: 0x330008 };
+  const ROP = { SRCCOPY: 0xcc0020, SRCAND: 0x8800c6, SRCPAINT: 0xee0086, SRCINVERT: 0x660046, NOTSRCCOPY: 0x330008, MERGEPAINT: 0xbb0226, DSNA: 0x220326 };
   // a bitmap is read only from its own record, and a picture decodes at most 50 million pixels in all
   let pixels = 0;
   // `fromTop`: the source rectangle is measured from the bitmap's upper left corner, as BitBlt, StretchBlt and AlphaBlend
@@ -560,7 +560,11 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
     else if (op === 0xf0) {
       const c = parseInt((s.brush.color ?? '#000000').slice(1), 16);
       rgba[i] = c >> 16; rgba[i + 1] = (c >> 8) & 255; rgba[i + 2] = c & 255; rgba[i + 3] = s.brush.color ? Math.round(s.brush.opacity * 255) : 0;
-    } else if (op === 0x33) { rgba[i] = 255 - rgba[i]; rgba[i + 1] = 255 - rgba[i + 1]; rgba[i + 2] = 255 - rgba[i + 2]; }
+    } else if (op === 0x33 || op === 0xbb || op === 0x22) {
+      rgba[i] = 255 - rgba[i]; rgba[i + 1] = 255 - rgba[i + 1]; rgba[i + 2] = 255 - rgba[i + 2];
+      // (the inverted bitmap ORed with what is there, MERGEPAINT, or ANDed with it)
+      if (op !== 0x33 && all(op === 0xbb ? 0 : 255)) rgba[i + 3] = 0;
+    }
     // (masks: white does nothing when ANDed, black nothing when ORed or XORed)
     else if (op === 0x88 ? all(255) : (op === 0xee || op === 0x66) && all(0)) rgba[i + 3] = 0;
     // (what is there inverted, or mixed with the brush: not drawn, and not the bitmap either)
@@ -668,7 +672,8 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
       if (clear !== undefined) for (let i = 0; i < rgba.length; i += 4) if (((rgba[i] | (rgba[i + 1] << 8) | (rgba[i + 2] << 16)) & held) === (clear & held)) rgba[i + 3] = 0;
       if (mask) { if (!masked(rgba, w, h, op, mask, off, size)) return; }
       // masks and inverted copies
-      else if (rop === ROP.SRCAND || rop === ROP.SRCPAINT || rop === ROP.SRCINVERT || rop === ROP.NOTSRCCOPY) for (let i = 0; i < rgba.length; i += 4) combine(op, rgba, i);
+      // (told by the operation's own byte: a flag such as CAPTUREBLT may stand beside it)
+      else if ([ROP.SRCAND, ROP.SRCPAINT, ROP.SRCINVERT, ROP.NOTSRCCOPY, ROP.MERGEPAINT, ROP.DSNA].some((r) => op === ((r >>> 16) & 255))) for (let i = 0; i < rgba.length; i += 4) combine(op, rgba, i);
       href = `data:image/png;base64,${base64(rgbaToPng(rgba, w, h))}`;
     }
     const m = mul(place, T);

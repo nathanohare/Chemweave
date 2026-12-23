@@ -68,7 +68,7 @@ import { changeName, changesIn, countChanges, decide, decideEverywhere, goneInVi
 import { highlightUnder } from '../document/ink-highlight';
 import { PageInk, type InkPens } from './page-ink';
 import { drawThings, type InkThing } from '../ai/ink-draw';
-import { addInk, drawingForInk, inkObjectLine, inkObjectLook, inkOnPages, isInkObject, moveInk, recolorInk, removeInk, type WithCaret } from '../document/ink-objects';
+import { addInk, byPage, drawingsForInk, inkObjectLine, inkObjectLook, inkOnPages, isInkObject, moveInk, ontoPage, recolorInk, removeInk, type WithCaret } from '../document/ink-objects';
 import { lineNear } from '../design/ink';
 import { PROTECT_REFUSED } from '../document/protect';
 import { combineDocuments, compareDocuments } from '../document/compare';
@@ -143,6 +143,7 @@ import { coverPic } from './cover-thumbs';
 import { COVER_ACCENTS } from './doc-insert-ui';
 import { GO_TO_KINDS, goToOffset, similarRanges, type GoToKind } from '../document/goto';
 import { DocIndexUI } from './doc-index-ui';
+import { shownFigure } from '../document/shown-figure';
 import { lookOfTable } from '../document/table-styles';
 import type { TableLook } from '../model';
 import { BREAK_NAMES, changeSection, differentFirstPage, firstPageOf, hasOddEven, newBreak, pageNumText, sectionAt, sectionsOf, setOddEven, type Section, type SectionPatch } from '../document/sections';
@@ -265,9 +266,10 @@ export interface DocPaste {
  * What the fields copied in a box show: as numbered in the document's text, in the markup view shown
  * (`gone`), and those not in it (a header's or footer's page number or title) as the copied text shows them.
  */
-function copiedFieldTexts(t: DocText, runs: TextRun[], gone?: (r: TextRun) => boolean): Map<number, string> {
-  const all = savedFieldTexts(t, undefined, undefined, gone);
-  if (runs.some((r) => r.obj !== undefined && !all.has(r.obj))) for (const [k, v] of fieldTexts({ ...t, runs })) if (!all.has(k)) all.set(k, v);
+function copiedFieldTexts(f: DocFile, runs: TextRun[]): Map<number, string> {
+  const { t, gone } = f, { pages, count } = f.pagesForFields();
+  const all = savedFieldTexts(t, pages, count, gone);
+  if (runs.some((r) => r.obj !== undefined && !all.has(r.obj))) for (const [k, v] of fieldTexts({ ...t, runs }, pages, count)) if (!all.has(k)) all.set(k, v);
   return all;
 }
 
@@ -552,6 +554,8 @@ export class DocumentMode {
   private speller: Speller | null = null;
   private spellerAsked = false;
   private dictSeen: string[] | null = null;
+  /** The speller's personal words as given then: another editor may have given it others since (it is one for all). */
+  private dictGiven: ReadonlySet<string> | undefined;
   private prefsSig = '';
   private checkCache = new Map<string, { spell: [number, number][]; issues: Issue[] }>();
   private checked: { t: DocText; spell: [number, number][]; issues: Issue[] } | null = null;
@@ -1596,7 +1600,11 @@ export class DocumentMode {
       void this.siUi.update(false, false, true).then(() => { if (this.file === f) this.siPanel.refresh(); });
     }
     this.siPanel.refresh();
-    f.onRefused = () => this.indexes.refused(f);
+    f.onRefused = () => {
+      this.indexes.refused(f);
+      // (a command that left a cell, box, note or header first, maybe to ask something: back in it once it is done)
+      queueMicrotask(() => this.goBack(true));
+    };
     // chemistry as it's typed: CH2Cl2 becomes a formula, -> an arrow… (Edit > Typing and Spelling)
     f.ed.onTyped = (typed) => afterTyping(f.ed, typed);
     const st = tab!.sheetState as DocPlace | null;
@@ -2154,10 +2162,11 @@ export class DocumentMode {
         this.checked = null; this.redraw();
       });
     }
-    if (sp && this.dictSeen !== typingPrefs.dictionary) {
+    if (sp && (this.dictSeen !== typingPrefs.dictionary || this.dictGiven !== sp.personal)) {
       sp.setPersonal(typingPrefs.dictionary);
       for (const w of ignored) sp.ignore(w);
       this.dictSeen = typingPrefs.dictionary;
+      this.dictGiven = sp.personal;
       this.checkCache.clear();
       this.checked = null;
     }
@@ -2506,7 +2515,7 @@ export class DocumentMode {
   private wireInput(): void {
     const ta = this.ta;
     ta.addEventListener('keydown', (e) => this.onKey(e));
-    ta.addEventListener('beforeinput', (e) => this.beforeInput(e));
+    ta.addEventListener('beforeinput', (e) => { this.left = null; this.beforeInput(e); });
     ta.addEventListener('input', () => this.onInput());
     // (in Read Mode nothing is typed, by an input method or a dead-key accent either)
     ta.addEventListener('compositionstart', () => { if (!this.reading) this.compositionStart(); });
@@ -2537,6 +2546,7 @@ export class DocumentMode {
   }
 
   private onKey(e: KeyboardEvent): void {
+    this.left = null;
     if (!this.file) return;
     e.stopPropagation();
     // (an input method starting: its text goes in the cell the drag started in, as typing does)
@@ -2760,7 +2770,7 @@ export class DocumentMode {
     // as a drawing's chart does, ownDrawing)
     const posted = Object.fromEntries(Object.entries(objects).map(([k, o]) => [k, o.kind === 'picture' && o.chart && 'book' in o.chart ? { ...o, chart: withoutBook(o.chart) } : o]));
     // (copied in a header, note or text box: which, and the text its fields showed)
-    const all = box ? copiedFieldTexts(f.t, sel.runs, f.gone) : null;
+    const all = box ? copiedFieldTexts(f, sel.runs) : null;
     const shown = all ? Object.fromEntries(Object.keys(objects).flatMap((k) => (all.has(Number(k)) ? [[k, all.get(Number(k))!]] : []))) : undefined;
     const hidden = runs.flatMap((r) => (r.obj !== undefined && goneInView(r, f.review) ? [r.obj] : []));
     const where = { ...(box ? { box } : {}), ...(hidden.length ? { hidden } : {}) };
@@ -2798,7 +2808,8 @@ export class DocumentMode {
 
   /** The text each field shows in other programs (a caption number shown as nothing is nothing there, not an invisible character). */
   private fieldsOutside(f: DocFile): Map<number, string> {
-    const shown = savedFieldTexts(f.t, undefined, undefined, f.gone);
+    const { pages, count } = f.pagesForFields();
+    const shown = savedFieldTexts(f.t, pages, count, f.gone);
     for (const [id, text] of shown) if (text === SEQ_HIDDEN_TEXT) shown.set(id, '');
     return shown;
   }
@@ -2827,7 +2838,7 @@ export class DocumentMode {
       // (other programs get the numbers a list shows here, copied from partway down too)
       const shown = shownOnly({ runs: picked.runs, paras: numberedAsShown(fitParas(ed.t.paras, paraCount(ed.text)), ed.selectedParas()[0], picked.paras) }, f.review);
       // (its fields as the text they show, its pictures left out, as the document's text is copied)
-      const texts = sel.runs.some((r) => r.obj !== undefined) ? copiedFieldTexts(f.t, sel.runs, f.gone) : null;
+      const texts = sel.runs.some((r) => r.obj !== undefined) ? copiedFieldTexts(f, sel.runs) : null;
       const asText = (r: TextRun): TextRun => (r.obj === undefined ? r : { ...r, obj: undefined, text: ((x) => (x === SEQ_HIDDEN_TEXT ? '' : x))(texts?.get(r.obj) ?? '') });
       const flat = { runs: shown.runs.map(asText), paras: shown.paras };
       const plain = richToPlain(flat);
@@ -2868,7 +2879,9 @@ export class DocumentMode {
         const clip: OwnCopy = { runs: sel.runs.map((r) => { if (!r.cmt) return r; const { cmt: _, ...rest } = r; return rest; }), paras: sel.paras, objects, references: [], from: this.docKey(f) };
         this.clipFigure = null;
         const host = this.host;
-        const told = host.copyDrawingTold ? host.copyDrawingTold(o.contents, f.t.drawingStyle) : host.copyDrawing(o.contents, f.t.drawingStyle).then((message) => ({ message, onClipboard: true }));
+        // (a flipped one as it is shown: another program, or the Canvas, gets no flip with it)
+        const shown = !!o.flipH === !!o.flipV ? o.contents : shownFigure(o, f.t.drawingStyle).contents();
+        const told = host.copyDrawingTold ? host.copyDrawingTold(shown, f.t.drawingStyle) : host.copyDrawing(shown, f.t.drawingStyle).then((message) => ({ message, onClipboard: true }));
         void told.then(({ message, onClipboard }) => {
           const stamp = host.lastCopyStamp?.() ?? 0;
           if (stamp) this.clipFigure = { stamp, clip };
@@ -3452,19 +3465,23 @@ export class DocumentMode {
     }, pens);
   }
 
-  /** Convert Ink with AI: what was read from ink as one drawing in its place, in front of the text. */
+  /** Convert Ink with AI: what was read from ink as a drawing in its place, one for each page it is on, in front of the text. */
   convertInk(things: InkThing[], ink: number[]): boolean {
     const f = this.file;
     if (!f || !this.canInk()) return false;
-    const doc = new Doc();
-    doc.style = { ...f.t.drawingStyle };
-    doc.edit('Convert Ink', () => { drawThings(doc, things); });
-    const contents = doc.contents(), box = figures.record(contents, f.t.drawingStyle).pic?.box, ed = f.ed, lay = f.layout(), was = f.t;
-    if (!box) return false;
-    // (one wider than the text is shown as wide as that: its middle stays where the ink's was)
-    const k = Math.min(1, lay.textW / (box.x2 - box.x1)), x = (box.x1 + box.x2) / 2, y = (box.y1 + box.y2) / 2;
-    const at = { x1: x + (box.x1 - x) * k, y1: y + (box.y1 - y) * k, x2: x + (box.x2 - x) * k, y2: y + (box.y2 - y) * k };
-    const d = drawingForInk({ t: was, anchor: ed.anchor, focus: ed.focus }, lay, ink, contents, at);
+    const ed = f.ed, lay = f.layout(), was = f.t;
+    const drawings = byPage(lay, things).flatMap(({ page, things: its }) => {
+      const doc = new Doc();
+      doc.style = { ...f.t.drawingStyle };
+      doc.edit('Convert Ink', () => { drawThings(doc, its); });
+      const contents = doc.contents(), box = figures.record(contents, f.t.drawingStyle).pic?.box;
+      if (!box) return [];
+      // (one wider than the text is shown as wide as that: its middle stays where the ink's was, unless it would pass the edge of the page there)
+      const k = Math.min(1, lay.textW / (box.x2 - box.x1)), x = (box.x1 + box.x2) / 2, y = (box.y1 + box.y2) / 2;
+      return [{ contents, box: ontoPage({ x1: x + (box.x1 - x) * k, y1: y + (box.y1 - y) * k, x2: x + (box.x2 - x) * k, y2: y + (box.y2 - y) * k }, page) }];
+    });
+    if (!drawings.length) return false;
+    const d = drawingsForInk({ t: was, anchor: ed.anchor, focus: ed.focus }, lay, ink, drawings);
     this.stayPut(() => ed.update(d.t, 'Convert Ink', d.anchor, d.focus));
     // (a protected document turned it away, and said so)
     if (f.t === was) return false;
@@ -4023,7 +4040,7 @@ export class DocumentMode {
   private wirePointer(v: DocView): void {
     const s = v.scroller;
     // (what is clicked is on the screen already: picking it doesn't scroll the window)
-    s.addEventListener('pointerdown', (e) => { if (e.button === 0) this.activate(v); this.stayPut(() => this.pointerDown(e)); });
+    s.addEventListener('pointerdown', (e) => { this.left = null; if (e.button === 0) this.activate(v); this.stayPut(() => this.pointerDown(e)); });
     const hoverMove = (e: PointerEvent) => {
       // the mouse over the other pane: its own cursor (the pane being worked in stays the same)
       if (this.dragging || v === this.view) { this.pointerMove(e); return; }
@@ -5585,14 +5602,23 @@ export class DocumentMode {
 
   /** Run a command from the ribbon, the menus or a key. False when it doesn't apply here. */
   run(cmd: string): boolean {
-    const f = this.file, b = f?.t.protect && f.box && !f.box.hf ? f.box : null;
-    if (!f || !b) return this.runNow(cmd);
-    const { id, cell } = b, { start, end } = b.ed, was = f.t;
-    f.ed.turnedAway = false;
-    const ran = this.runNow(cmd);
-    // (a protected document turned the command away, which had left the cell, box or note first: back in it, as it was selected)
-    if (this.file === f && !f.box && f.t === was && f.ed.turnedAway && (cell ? this.startCell(id, cell.r, cell.c) : this.startBox(id))) f.box!.ed.select(start, end);
-    return ran;
+    this.left = null;
+    return this.runNow(cmd);
+  }
+
+  /** The cell, text box, note or header that a command left to work on the document, as it was typed in, for goBack. */
+  private left: { f: DocFile; id: number; cell?: { r: number; c: number }; hf?: { page: number; kind: 'header' | 'footer' }; start: number; end: number; t: DocText; caret: [number, number] } | null = null;
+
+  /** Typing goes on in the text that a command left, as it was selected, unless the cursor was moved since. `same`: only if the document is as it was (a protected one that turned the command away). */
+  private goBack(same = false): void {
+    const l = this.left;
+    if (!l) return;
+    this.left = null;
+    const { f } = l;
+    if (this.file !== f || f.box || (same && f.t !== l.t) || f.ed.start !== l.caret[0] || f.ed.end !== l.caret[1]) return;
+    if (!(l.hf ? this.startHf(l.hf.page, l.hf.kind) : l.cell ? this.startCell(l.id, l.cell.r, l.cell.c) : this.startBox(l.id))) return;
+    f.box!.ed.select(l.start, l.end);
+    this.focus();
   }
 
   private runNow(cmd: string): boolean {
@@ -5607,9 +5633,10 @@ export class DocumentMode {
     if (f.box && !BOX_COMMANDS.test(cmd) && !(f.box.cell && CELL_COMMANDS.test(cmd)) && !(f.box.hf && HF_COMMANDS.test(cmd))
       && !(!f.box.hf && MARK_COMMANDS.test(cmd)) && !((PICKED_COMMANDS.test(cmd) || (cmd === 'insert-caption' && this.boxTakes(f, 'seq'))) && this.pickedObject() !== null) && !STAY_COMMANDS.test(cmd) && !this.boxTakes(f, TEXT_INSERTS.get(cmd))) {
       // (a command on the figure selected in a header never works on one selected in the text before)
-      const figure = f.box.hf && this.pickedObject() !== null;
+      const { id, cell, hf, ed } = f.box, { start, end } = ed, figure = hf && this.pickedObject() !== null;
       this.stopBox('beside');
       if (figure && this.pickedObject() !== null) f.ed.setCaret(f.ed.end);
+      this.left = { f, id, ...(cell ? { cell } : {}), ...(hf ? { hf } : {}), start, end, t: f.t, caret: [f.ed.start, f.ed.end] };
     }
     if (cmd === 'doc-indent') { this.indentMore(); this.focus(); return true; }
     if (BLOCK_COMMANDS.test(cmd)) {
@@ -5725,7 +5752,7 @@ export class DocumentMode {
       case 'para-tabs': void this.tabsDialog(); return true;
       case 'view-ruler': this.setRuler(!this.ruler.shown); return true;
       case 'page-color-none': this.setPageLook({ pageColor: undefined }, 'Page Color'); break;
-      case 'page-borders': void this.pageBorders(); return true;
+      case 'page-borders': void this.pageBorders().then(() => this.goBack()); return true;
       case 'line-single': line(1); break;
       case 'line-1-5': line(1.5); break;
       case 'line-double': line(2); break;
@@ -5822,7 +5849,7 @@ export class DocumentMode {
       case 'insert-form-drop': void this.indexes.insertFormField('drop'); break;
       case 'insert-footnote': this.insertNote(false); break;
       case 'insert-endnote': this.insertNote(true); break;
-      case 'note-options': void this.noteOptions(); break;
+      case 'note-options': void this.noteOptions().then(() => this.goBack()); break;
       case 'insert-equation': void this.insertEquation(); break;
       case 'insert-link': void this.editLink(); break;
       case 'remove-link': if (!ed.linkHere()) { this.host.flash('Put the cursor in a link first.'); break; } ed.removeLink(); break;
@@ -5833,7 +5860,7 @@ export class DocumentMode {
       case 'select-similar': this.selectSimilar(); return true;
       case 'insert-field': void this.inserts.field(); return true;
       case 'doc-property': void this.inserts.property(); return true;
-      case 'doc-properties': void this.inserts.properties(); return true;
+      case 'doc-properties': void this.inserts.properties().then(() => this.goBack()); return true;
       case 'blank-page': this.inserts.blankPage(); break;
       case 'remove-cover': this.inserts.removeCover(); break;
       case 'borders-shading': void this.paragraphs.bordersDialog(); return true;
@@ -5843,8 +5870,8 @@ export class DocumentMode {
       case 'thesaurus': void this.proofing.lookUp(this.ribbonButton('thesaurus')); return true;
       case 'word-count': { const f = this.file; if (!f) return true; const lay = f.layout(); this.proofing.wordCount(lay.pages.length, lay.text.lines.length, this.ribbonButton('word-count')); return true; }
       case 'edit-equation': { const m = this.pickedMath(); if (m === null) { this.host.flash('Click an equation first (or double-click it).'); break; } void this.editEquation(m); break; }
-      case 'track-changes': void this.toggleTracking(); break;
-      case 'review-name': void this.askReviewName(); break;
+      case 'track-changes': void this.toggleTracking().then(() => this.goBack()); break;
+      case 'review-name': void this.askReviewName().then(() => this.goBack()); break;
       case 'design-default': void this.designDefault(); return true;
       case 'selection-pane': this.arranging.selectionPane(this.ribbonButton('selection-pane')); return true;
       case 'markup-all': case 'markup-simple': case 'markup-none': case 'markup-original': {
@@ -5864,7 +5891,7 @@ export class DocumentMode {
       case 'accept-change': case 'reject-change': this.decideChange(cmd === 'accept-change'); break;
       case 'accept-all': case 'reject-all': this.decideAll(cmd === 'accept-all'); break;
       case 'next-change': case 'prev-change': this.goToChange(cmd === 'next-change'); break;
-      case 'manage-references': void this.manageReferences(); break;
+      case 'manage-references': void this.manageReferences().then(() => this.goBack()); break;
       case 'edit-figure': { const id = this.pickedObject(); if (id === null) { this.host.flash('Click a structure or scheme first, then Edit Drawing (or double-click it).'); break; } this.editFigure(id, true); break; }
       case 'view-vertical': this.arrange(false, 1, false); break;
       case 'view-sideways': if (this.view.sideways) this.arrange(false, 1, false); else this.arrange(true, 1, true); break;
@@ -7929,9 +7956,11 @@ export class DocumentMode {
     const ed = this.ed;
     let a = ed.start, b = ed.end;
     if (a === b) {
-      const w = /[\p{L}\p{N}]/u;
+      // (with accents typed after a letter; one after anything else is no word)
+      const w = /[\p{L}\p{N}\p{M}]/u, mark = /\p{M}/u;
       while (a > 0 && w.test(ed.text[a - 1])) a--;
       while (b < ed.text.length && w.test(ed.text[b])) b++;
+      while (a < b && mark.test(ed.text[a])) a++;
     }
     if (a === b) { this.host.flash('Select the text to apply the character style to first.'); return; }
     ed.update(id ? applyCharStyle(f.t, a, b, id) : clearCharStyle(f.t, a, b), id ? 'Character Style' : 'Clear Character Style');

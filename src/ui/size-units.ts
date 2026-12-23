@@ -58,6 +58,9 @@ export function unitToPt(val: number, unit: SizeUnit): number {
   return val;
 }
 
+/** The longest side of a page or figure typed in a window: 200 inches, the most a PDF page has (ISO 32000-1, Annex C). */
+export const MAX_SIDE_PT = 14400;
+
 /** Format a point dimension cleanly for display in `unit`. */
 export function formatSizeVal(pt: number, unit: SizeUnit): string {
   if (unit === 'pt') return String(Math.round(pt));
@@ -138,14 +141,20 @@ export function bindSizeInputs(
 
   wInput.addEventListener('input', () => {
     const v = parsePositive(wInput.value);
-    if (v !== null) wPt = Math.max(minPt.w, unitToPt(v, unit));
+    if (v !== null) wPt = Math.min(MAX_SIDE_PT, Math.max(minPt.w, unitToPt(v, unit)));
     onChange();
   });
 
   hInput.addEventListener('input', () => {
     const v = parsePositive(hInput.value);
-    if (v !== null) hPt = Math.max(minPt.h, unitToPt(v, unit));
+    if (v !== null) hPt = Math.min(MAX_SIDE_PT, Math.max(minPt.h, unitToPt(v, unit)));
     onChange();
+  });
+
+  // (a size out of range, or what is no size, is shown as the one used, once it is typed)
+  for (const [el, least] of [[wInput, minPt.w], [hInput, minPt.h]] as const) el.addEventListener('change', () => {
+    const v = parsePositive(el.value), pt = v === null ? null : unitToPt(v, unit);
+    if (pt === null || pt > MAX_SIDE_PT || pt < least) el.value = formatSizeVal(el === wInput ? wPt : hPt, unit);
   });
 
   return {

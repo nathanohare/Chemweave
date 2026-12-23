@@ -11,7 +11,7 @@ import { colName, quoteSheet, MAX_COLS, MAX_ROWS, Range, colIndex } from '../she
 import { PageSetup, SHEET_PAPERS, paperFromCode, headerFooterText, readHeaderFooter, isDefaultSetup, DEFAULT_MARGINS, HeaderFooter } from '../sheet/page-setup';
 import { inkGeomXml, inkLnXml, readInkXml } from './ink-xml';
 import { inkAlt, inkXfrmXml, keptInksInOrder, type KeptInk, type OfficeInk } from './inkml';
-import { inkTag } from '../design/ink';
+import { inkFileName, inkTag, pagePenField } from '../design/ink';
 import { isSheetInk, sheetInkLine } from '../sheet/sheet-ink';
 import { SheetObject, ShapeKind, objectLook, isLine, newObjectId, pictureCrop, pictureClip } from '../sheet/sheet-objects';
 import { presetColorHex } from '../css-colors';
@@ -265,7 +265,7 @@ export function objectAnchorXml(o: SheetObject, to: Corner, n: number, at: { x: 
       `<xdr:spPr>${xfrm}<a:prstGeom prst="${prst}">${avLst(adjustGdFor(prst, o.clipAdj))}</a:prstGeom>${look.line === 'none' ? '' : ln}</xdr:spPr></xdr:pic>`;
   } else if (isSheetInk(o)) {
     const line = sheetInkLine({ ...o, flipH: undefined, flipV: undefined });
-    body = `<xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="${n}" name="Ink ${n}"${descr}/><xdr:cNvSpPr/></xdr:nvSpPr>` +
+    body = `<xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="${n}" name="${inkFileName(o, n)}"${descr}/><xdr:cNvSpPr/></xdr:nvSpPr>` +
       `<xdr:spPr>${xfrm}${inkGeomXml(line.pts, o.w * 0.75, o.h * 0.75)}<a:noFill/>${inkLnXml(line.width, o.clear ?? 0, (inside) => `<a:srgbClr val="${hex6(look.line)}">${inside}</a:srgbClr>`)}</xdr:spPr></xdr:sp>`;
   } else if (isLine(o)) {
     body = `<xdr:cxnSp macro=""><xdr:nvCxnSpPr><xdr:cNvPr id="${n}" name="${name}"${descr}/><xdr:cNvCxnSpPr/></xdr:nvCxnSpPr>` +
@@ -324,7 +324,8 @@ export function cellFinder(colPx: (c: number) => number, rowPx: (r: number) => n
       find(at: number) {
         while (from.length <= most && from[from.length - 1] <= at) from.push(from[from.length - 1] + size(from.length - 1)); // bounded: by the sheet's cells
         const i = lastStart(from, Math.max(0, at));
-        return { i, off: hundredth(Math.max(0, at - from[i])) };
+        // (past the sheet's last row or column, as a damaged file can say: at the end of that one)
+        return { i, off: hundredth(Math.min(size(i), Math.max(0, at - from[i]))) };
       },
     };
   };
@@ -418,7 +419,7 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
         got.ink.pieces.forEach((p, k) => {
           objects.push({
             id: newObjectId(), kind: 'shape', geo: p.geo, at: got.at[k], w: hundredth(p.w / 0.75), h: hundredth(p.h / 0.75),
-            line: p.color, ...(p.transparency ? { clear: p.transparency } : {}), ...(got.placement !== 'twoCell' ? { placement: got.placement } : {}),
+            line: p.color, ...(p.transparency ? { clear: p.transparency } : {}), ...pagePenField(p.highlighter ? 'highlighter' : 'pen', p.transparency), ...(got.placement !== 'twoCell' ? { placement: got.placement } : {}),
           });
         });
         continue;
@@ -495,7 +496,7 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
     const drawnInk = readInkXml(name, spPr, at.w * 0.75, at.h * 0.75, (f) => drawingColour(f.firstElementChild, theme));
     if (drawnInk) {
       delete o.name;
-      objects.push({ ...o, geo: drawnInk.geo, at: { ...o.at, dx: hundredth(at.from.colOff), dy: hundredth(at.from.rowOff) }, w: hundredth(at.w), h: hundredth(at.h), line: drawnInk.look.color, ...(drawnInk.look.transparency ? { clear: drawnInk.look.transparency } : {}) });
+      objects.push({ ...o, geo: drawnInk.geo, at: { ...o.at, dx: hundredth(at.from.colOff), dy: hundredth(at.from.rowOff) }, w: hundredth(at.w), h: hundredth(at.h), line: drawnInk.look.color, ...(drawnInk.look.transparency ? { clear: drawnInk.look.transparency } : {}), ...(drawnInk.pen ? { pen: drawnInk.pen } : {}) });
       continue;
     }
     const prst = kid(spPr, 'prstGeom')?.getAttribute('prst') ?? (kid(spPr, 'custGeom') ? null : 'rect');

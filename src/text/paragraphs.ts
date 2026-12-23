@@ -205,7 +205,7 @@ export function withMarksOf(p: ParaStyle, ...others: (ParaStyle | null | undefin
 export const copiedEntries = new WeakSet<object>();
 
 /** What an index entry or marked citation says, to tell two that say the same, in whatever order each was written. */
-const saysOf = (x: object): string => JSON.stringify(Object.entries(x).filter(([, v]) => v !== undefined && v !== false).sort(([a], [b]) => (a < b ? -1 : 1)));
+export const saysOf = (x: object): string => JSON.stringify(Object.entries(x).filter(([, v]) => v !== undefined && v !== false).sort(([a], [b]) => (a < b ? -1 : 1)));
 
 /** Index entries or marked citations with others put after them, less those that say the same as one there (of one the document had and one copied with Track Changes on, the document's stays, for when the copy is rejected). */
 export function onceEach<T extends object>(own: readonly T[] | undefined, more: readonly T[] | undefined): T[] {
@@ -277,10 +277,12 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
   const endsLine = inserted.endsWith('\n'), apart = endsLine && restWhole;
   // (typed over paragraphs selected whole: in the one left, as when they are deleted first)
   const over = atStart && restWhole && !breaks;
+  // (paragraphs put in after other text, or with no style of their own: what is left of the last one replaced ends the last of them, and has its own marks)
+  const tail = b > a && !apart && (!atStart || !insertedParas) && breaks > 0 && end < text.length && text[end] !== '\n';
   let base = over ? kept() : all[a];
   // bookmarks, index entries and citations marked in the paragraph joined on keep their place (those of paragraphs deleted whole go with them)
   // (less those that come back in paragraphs pasted after text before them, as when they are copied and pasted over themselves)
-  if (b > a && !apart && !over) base = withMarksOf(base, insertedParas && breaks > 0 && !atStart && !restWhole ? withoutSame(all[b], insertedParas) : all[b]);
+  if (b > a && !apart && !over && !tail) base = withMarksOf(base, insertedParas && breaks > 0 && !atStart && !restWhole ? withoutSame(all[b], insertedParas) : all[b]);
   const carry = (): ParaStyle => cleanPara(carriedPara(base));
   const mid: ParaStyle[] = [base];
   for (let k = 1; k <= breaks; k++) mid.push(insertedParas?.[k] ? cleanPara(insertedParas[k]) : carry());
@@ -323,6 +325,7 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
     // (and what follows a last line break has the marks given for it: a line's end cut and put right back)
     if (endsLine && !apart) mid[breaks] = withMarksOf(mid[breaks], insertedParas[breaks]);
   }
+  if (tail) mid[breaks] = withMarksOf(mid[breaks], insertedParas && !restWhole ? withoutSame(all[b], insertedParas) : all[b]);
   // (one list item pasted where a paragraph has no other text: that paragraph is an item now, as in Word)
   const item = insertedParas?.[0];
   if (item?.list && !breaks && inserted && !base.list && atStart && (end === text.length || text[end] === '\n')) {
@@ -416,10 +419,16 @@ const FMT_CODE: Record<NumFormat, string> = { decimal: '1', lowerLetter: 'a', up
 const CODE_FMT = Object.fromEntries(Object.entries(FMT_CODE).map(([f, c]) => [c, f])) as Record<string, NumFormat>;
 const owns = new Map<string, ListScheme>();
 
-/** The id of a list's own scheme with these levels (up to nine; the library's 1. a. i. below them); null when a label can't be kept in one (it has a tab or a | in it). */
-export function ownSchemeId(levels: SchemeLevel[]): string | null {
+/**
+ * The id of a list's own scheme with these levels (up to nine; the library's 1. a. i. below them); null when a label can't be kept in one (it has a tab
+ * or a | in it). A level given as undefined has no number of its own (one of bullets, or left out): the library's, but plain numbers where a level below
+ * shows it, so 1-1-1 under two levels of bullets isn't 1-a-1.
+ */
+export function ownSchemeId(given: (SchemeLevel | undefined)[]): string | null {
+  const levels = given.slice(0, 9).map((l, i): SchemeLevel => l
+    ?? (given.slice(i + 1, 9).some((d) => d?.text.includes(`%${i + 1}`)) ? { fmt: 'decimal', text: `%${i + 1}.` } : LIST_SCHEMES[0].levels[i]));
   if (levels.some((l) => /[\t|]/.test(l.text))) return null;
-  return OWN + levels.slice(0, 9).map((l) => FMT_CODE[l.fmt] + l.text).join('\t');
+  return OWN + levels.map((l) => FMT_CODE[l.fmt] + l.text).join('\t');
 }
 
 function ownScheme(id: string): ListScheme | null {

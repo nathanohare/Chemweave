@@ -65,6 +65,9 @@ const EXTRA: Record<string, [number, number]> = {
   '⁵': [415, 470], '⁶': [412, 460], '⁷': [362, 413], '⁸': [422, 473], '⁹': [428, 475], 'ⁿ': [365, 396],
   '₀': [415, 451], '₁': [337, 414], '₂': [388, 444], '₃': [407, 462], '₄': [408, 477], '₅': [403, 458],
   '₆': [403, 454], '₇': [344, 400], '₈': [415, 468], '₉': [396, 450], '€': [556, 556], '™': [1000, 1000],
+  // these are not in Liberation Sans, so they are drawn in another font: about as wide as the raised digits and as + at
+  // their size (an estimate)
+  '⁰': [420, 470], '⁺': [450, 450], '⁻': [450, 450], '₊': [450, 450], '₋': [450, 450],
 };
 
 // Marks and characters with no width of their own: combining marks (a decomposed é is e and U+0301),

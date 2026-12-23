@@ -10,6 +10,7 @@ import type { Sheet } from '../sheet/workbook';
 import { Range, cellName, rangesOverlap, rangeMinus as subtract } from '../sheet/refs';
 import { CellError, readTyped } from '../sheet/values';
 import { formatValue } from '../sheet/numfmt';
+import { formatUnit } from '../sheet/units';
 import { valueInput } from '../sheet/workbook';
 import {
   Validation, ValidationKind, ValidationOp, AlertStyle, KIND_NAMES, OP_NAMES, newValidation, listItems, listSourceCells, describeValidation, typedListItems,
@@ -21,7 +22,7 @@ import { ruleOutside, VALIDATION } from '../sheet/rule-moves';
 export interface ValidationUiHost {
   readonly view: SheetView;
   /** One undoable change to the sheet showing. */
-  edit(label: string, fn: (s: Sheet) => void): void;
+  edit(label: string, fn: (s: Sheet) => void): boolean | void;
   flash(msg: string, ms?: number): void;
 }
 
@@ -65,8 +66,26 @@ export const asInput = (t: string): string => {
   return formatValue(typed.value, typed.format).text === trimmed ? t : `'${t}`;
 };
 
+/** The letters a number format writes after the number, `0.0" mL"` "mL", or its %: '' for none. */
+const unitOf = (f: string | undefined): string => {
+  const unit = formatUnit(f ?? '');
+  return unit ?? (unit === undefined && f?.split(';')[0].endsWith('%') ? '%' : '');
+};
+
 /** The number formats that picks from lists brought to a sheet's cells, for once an item is gone from its list. Never by cell, as Undo and rows put in move cells about. */
 const picked = new WeakMap<Sheet, Set<string>>();
+/** The formats with a unit that a sheet's cells had before the first pick: in a file opened again, some of them may be from picks. */
+const before = new WeakMap<Sheet, Set<string>>();
+const unitsBefore = (sh: Sheet): Set<string> => {
+  let found = before.get(sh);
+  if (!found) {
+    before.set(sh, found = new Set());
+    // (of cells, and of whole rows and columns)
+    const styles = [...[...sh.cells.values()].map((x) => x.style), ...sh.rowStyles.values(), ...sh.colStyles.values()];
+    for (const st of styles) if (unitOf(st?.numFmt)) found.add(st!.numFmt!);
+  }
+  return found;
+};
 
 export class SheetValidation {
   constructor(private host: ValidationUiHost) {}
@@ -108,7 +127,12 @@ export class SheetValidation {
         // 5% is not 1200%, nor 500 µL after 1 mL 500 mL, also once the cell was emptied or typed over. Told from the cell as it
         // is, not from what was chosen last, so it holds after Undo and in a file opened again)
         const listed = () => (cells.length ? cells.some((x) => x.sheet.styleAt(x.row, x.col)?.numFmt === own) : items.some((x) => readTyped(asInput(x)).format === own));
-        const brought = !plain(own) && (formats.has(own!) || listed());
+        // (nor is one from before the first pick, with another unit than the item's: 500 µL is not 500 mL in a file opened again, once
+        // the 1.0 mL chosen before is out of the list)
+        // (of a list typed in the rule only a percentage, 5% in a mL cell: "500 µL" typed there is 0.5 mL)
+        const typed = src ? undefined : readTyped(input).format, unit = unitOf(format) || (unitOf(typed) === '%' ? '%' : '');
+        const other = unitsBefore(sh).has(own ?? '') && !!unit && unitOf(own) !== unit;
+        const brought = !plain(own) && (formats.has(own!) || listed() || other);
         if (brought) sh.patchStyle(cell, { numFmt: undefined });
         sh.setTyped(r, c, input);
         if (!plain(format) && (plain(own) ? own !== '@' : brought)) sh.patchStyle(cell, { numFmt: format });
@@ -365,6 +389,10 @@ export class SheetValidation {
           if (!f || (!f.startsWith('=') && k !== 'custom')) continue;
           const p = v.wb!.formulaProblem(f.startsWith('=') ? f : '=' + f);
           if (p) return fail(`That formula can't be read: ${p}`);
+          // (one the rule had already is let be: a file's can name what this program hasn't got)
+          const was = [rule?.value1, rule?.value2].some((x) => x?.trim() === f);
+          const unknown = was ? null : v.wb!.formulaUnknown(f, v.sheet!);
+          if (unknown) return fail(`That formula can't be calculated: ${unknown}.`);
         }
       }
       const next: Omit<Validation, 'id' | 'ranges'> = {

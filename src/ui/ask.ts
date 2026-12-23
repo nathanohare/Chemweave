@@ -83,7 +83,7 @@ const valueOf = (el: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement)
   !(el instanceof HTMLInputElement && el.type === 'checkbox') ? el.value : el.indeterminate ? 'mixed' : String(el.checked);
 
 /** Show the fields; resolves with what was entered, or null if the window was cancelled. */
-export function ask(title: string, fields: Field[], opts: { ok?: string; note?: string; className?: string; /** Only an OK button, for a message. */ noCancel?: boolean; /** A short list under the note (two columns: what, and its value). */ lines?: [string, string][]; /** A list of points under the note (each a line of its own, left aligned). */ points?: string[]; preview?: AskPreview; /** Called with the values as they are typed or picked (a live preview). */ onInput?: (values: Record<string, string>) => void; /** A row of buttons under the fields that act at once (Export Settings…), with a name, its help behind an "i", and a line they can write to. */ actions?: AskActions; /** Something of the caller's own under the fields (a table to edit), read by the caller when the window is saved. */ body?: HTMLElement } = {}): Promise<Record<string, string> | null> {
+export function ask(title: string, fields: Field[], opts: { ok?: string; note?: string; className?: string; /** Only an OK button, for a message. */ noCancel?: boolean; /** A short list under the note (two columns: what, and its value). */ lines?: [string, string][]; /** A list of points under the note (each a line of its own, left aligned). */ points?: string[]; preview?: AskPreview; /** Called with the values as they are typed or picked (a live preview). */ onInput?: (values: Record<string, string>) => void; /** Looks at what was entered before the window closes: what is wrong with it (said in the window, which stays open), or null. */ check?: (values: Record<string, string>) => string | null; /** A row of buttons under the fields that act at once (Export Settings…), with a name, its help behind an "i", and a line they can write to. */ actions?: AskActions; /** Something of the caller's own under the fields (a table to edit), read by the caller when the window is saved. */ body?: HTMLElement } = {}): Promise<Record<string, string> | null> {
   return new Promise((resolve) => {
     const d = document.createElement('dialog');
     d.className = opts.className ? `ask ${opts.className}` : 'ask';
@@ -342,7 +342,16 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
     };
     form.addEventListener('submit', (e) => {
       e.preventDefault();
-      done(values());
+      const got = values(), wrong = opts.check?.(got);
+      if (!wrong) { done(got); return; }
+      let say = form.querySelector<HTMLElement>('.ask-wrong');
+      if (!say) {
+        say = document.createElement('p');
+        say.className = 'ask-help link-error ask-wrong';
+        say.setAttribute('role', 'alert');
+        form.insertBefore(say, buttons);
+      }
+      say.textContent = wrong;
     });
     // fields that follow another (Method after Program): changed at once, so the person sees it before saving
     const followers = fields.filter((f) => f.follow);

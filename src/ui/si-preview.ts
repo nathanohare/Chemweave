@@ -1754,11 +1754,13 @@ export class SiPreview {
       let printed = printedOfSrc(src).printed, out = raw;
       // (from the last place back, each against the printed text as it is by then)
       for (const [pa, pb, w] of [...places].sort((x, y) => y[0] - x[0])) {
+        // (a place that already reads so is left as it is, its formatting too; a step of Undo is made only for a field that changed)
+        if (printed.slice(pa, pb) === w) { done++; continue; }
         const next = applyToRaw(out, printed, pa, pb, w, markupOf(src), false, keptCaptionsOf(src, ownCaptions));
         if (next === null) { left++; continue; }
         out = next;
-        printed = printed.slice(0, pa) + w + printed.slice(pb);
         done++;
+        printed = printed.slice(0, pa) + w + printed.slice(pb);
       }
       if (out !== raw) { fields.push({ src, text: out, from: raw }); changedPrinted.push([src, printedOfSrc(src).printed, printed]); }
     }
@@ -1782,6 +1784,10 @@ export class SiPreview {
     }
     const placesSaid = (n: number) => (n === 1 ? 'one place' : `${n} places`);
     const why = 'in a general procedure, typed in the Live Preview, or written by Chemweave (an ID, a heading)';
+    if (done && !fields.length) {
+      this.api.flash(`Nothing replaced: the text already reads so.${left ? ` ${left === 1 ? 'One place was' : `${left} places were`} left: ${why}.` : ''}${also && ` ${also}`}`, left || also ? 9000 : 4000);
+      return 0;
+    }
     if (!done && left) this.api.flash(`Nothing replaced: ${left === 1 ? 'the place is' : 'the places are'} ${why}. Change ${left === 1 ? 'it' : 'them'} where ${left === 1 ? 'it comes' : 'they come'} from.${also && ` ${also}`}`, 9000);
     else if (left) this.api.flash(`Replaced ${placesSaid(done)}. ${left === 1 ? 'One place was' : `${left} places were`} left: ${why}.${also && ` ${also}`}`, 9000);
     else if (done > 1) this.api.flash(`Replaced ${placesSaid(done)}. Ctrl+Z restores them.`, 4000);

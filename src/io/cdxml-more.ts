@@ -96,7 +96,9 @@ export function atomMoreIn(a: Atom, v: Record<string, unknown>, seen: string | n
   const l = v.label as Record<string, unknown> | undefined;
   if (l && typeof l === 'object' && seen !== null && l.seen === seen) {
     if (typeof l.marks === 'string') a.labelMarks = l.marks;
-    if (num(l.z) && Number.isInteger(l.z) && l.z > 0 && l.z <= 118) a.z = l.z;
+    // (not a hydrogen for an element with a mass number no hydrogen has: the 119 an older version kept on the hydrogen of H3Sn is
+    // the tin's, which the file gives as the node's element)
+    if (num(l.z) && Number.isInteger(l.z) && l.z > 0 && l.z <= 118 && !(l.z === 1 && a.isotope > 3 && a.z !== 1 && a.z !== 6)) a.z = l.z;
     if (typeof l.supDigits === 'boolean') a.supDigits = l.supDigits;
     // (not when ChemDraw was told which way it runs: LabelDisplay wins)
     if ((l.just === 'left' || l.just === 'right') && !a.fixedDir) a.just = l.just;
