@@ -748,9 +748,9 @@ pub(crate) fn copy_kept_hidden(project: &Path, from: &Path, to: &Path) -> Result
     Ok(())
 }
 
-/// Drop entries under `removed` from a working copy's `.~hidden-kept` after a Trash folder is deleted.
+/// Drop entries under `removed` from a working copy's `.~hidden-kept` after a Trash folder is deleted. The
+/// caller holds `hold_files` from before the delete, so no pack lists files that are going.
 pub(crate) fn remove_kept_hidden(project: &Path, removed: &Path) {
-    let _one = hold_files();
     let list = project.join(KEPT_HIDDEN);
     let Ok(text) = std::fs::read_to_string(&list) else { return };
     let Some(rel) = rel_slash(project, removed) else { return };
@@ -1283,6 +1283,28 @@ fn unpack_working(file: &Path, working: &Path, into: &Path, rename_devices: bool
     Ok(got)
 }
 
+/// Delete a working folder, its mark (UNPACKING) last: a delete cut short, or stopped by a file another
+/// program has open, then leaves nothing that recovery takes for a project, as one with files missing would be.
+fn remove_working(dir: &Path) -> std::io::Result<()> {
+    remove_working_by(dir, |x| std::fs::remove_dir_all(x))
+}
+
+/// `remove_working`, each folder deleted by `remove`.
+fn remove_working_by(dir: &Path, remove: impl Fn(&Path) -> std::io::Result<()>) -> std::io::Result<()> {
+    // (a link in its place is taken away itself, never what it leads to)
+    if dir.symlink_metadata()?.is_dir() {
+        // (a mark that can't be written, on a full disk say, doesn't stop the delete)
+        let _ = std::fs::write(dir.join(UNPACKING), b"");
+        for e in std::fs::read_dir(dir)? {
+            let e = e?;
+            if e.file_type()?.is_dir() {
+                remove(&e.path())?;
+            }
+        }
+    }
+    remove(dir)
+}
+
 /// Open an SI project file: unpack it into a new working folder. Gives the working folder (to
 /// discard when the project closes) and the project's own folder in it.
 #[tauri::command]
@@ -1300,7 +1322,7 @@ pub async fn si_unpack(app: tauri::AppHandle, file: String, name: Option<String>
             // (with the files renamed as they were unpacked, for the person to be told)
             Ok((project, renamed)) => Ok(serde_json::json!({ "working": working.to_string_lossy(), "root": project.to_string_lossy(), "renamed": renamed })),
             Err(e) => {
-                let _ = std::fs::remove_dir_all(&working);
+                let _ = remove_working(&working);
                 Err(e)
             }
         }
@@ -1310,8 +1332,9 @@ pub async fn si_unpack(app: tauri::AppHandle, file: String, name: Option<String>
 }
 
 /// Make a new, empty working folder for a project not saved as a file yet (File ▸ New SI
-/// Project): gives the working folder and the project's folder in it (made, empty).
-#[tauri::command]
+/// Project): gives the working folder and the project's folder in it (made, empty). (Off the main
+/// thread: the app's folder can be on a slow or network disk.)
+#[tauri::command(async)]
 pub fn si_new_working(app: tauri::AppHandle, name: String) -> Result<serde_json::Value, String> {
     let working = working_root(&app)?.join(working_id());
     let project = working.join(safe_name(&name));
@@ -1418,7 +1441,7 @@ pub async fn si_discard_working(app: tauri::AppHandle, working: String) -> Resul
         return Err(format!("not an SI working folder: {working}"));
     }
     // (off the main thread: a large project takes a moment to delete)
-    tauri::async_runtime::spawn_blocking(move || match std::fs::remove_dir_all(&dir) {
+    tauri::async_runtime::spawn_blocking(move || match remove_working(&dir) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(format!("Could not delete {working}: {e}")),
@@ -1717,6 +1740,34 @@ mod tests {
         let got: Vec<String> = files_of(&project, &[], Some(&ALL_HIDDEN)).unwrap().into_iter().map(|(rel, _)| rel).collect();
         assert_eq!(got, vec!["project.json", "sections/s-1/project.json", "sections/s-1/text.md"]);
         assert_eq!(std::fs::read(project.join("project.json")).unwrap(), b"project.json");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_working_folder_only_partly_deleted_is_no_project_to_offer_back() {
+        let base = tmp("part-deleted");
+        let w = base.join("w");
+        std::fs::create_dir_all(w.join("SI").join("sections")).unwrap();
+        std::fs::write(w.join("SI").join("project.json"), b"{}").unwrap();
+        assert!(project_of_working(&w).is_some());
+        // (stopped after one folder of it, as by a file another program has open)
+        let stopped = remove_working_by(&w, |x| {
+            std::fs::remove_dir(x.join("sections"))?;
+            Err(std::io::Error::other("in use"))
+        });
+        assert!(stopped.is_err());
+        assert!(w.join("SI").join("project.json").is_file());
+        assert_eq!(project_of_working(&w), None);
+        remove_working(&w).unwrap();
+        assert!(!w.exists());
+        assert_eq!(remove_working(&w).unwrap_err().kind(), std::io::ErrorKind::NotFound);
+        // a link in its place goes, and what it leads to stays
+        let away = base.join("away");
+        std::fs::create_dir_all(away.join("SI")).unwrap();
+        std::os::unix::fs::symlink(&away, &w).unwrap();
+        remove_working(&w).unwrap();
+        assert!(w.symlink_metadata().is_err() && away.join("SI").is_dir() && !away.join(UNPACKING).exists());
         std::fs::remove_dir_all(&base).unwrap();
     }
 

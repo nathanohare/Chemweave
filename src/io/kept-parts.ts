@@ -21,7 +21,7 @@
 
 import { strToU8 } from 'fflate';
 import { NS, REL, partKey, partText, kids, xml, type Package, type PackageReader } from './ooxml';
-import { PartRefused } from './xml';
+import { PartTooDeep, declaresEntities } from './xml';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { CUSTOM_PROPS_FMTID, W_NS } from './docx-base';
 import { reviewAuthor } from '../document/revisions';
@@ -175,6 +175,7 @@ export function readKeptParts(pkg: PackageReader, opts: KeptReadOptions): KeptPa
     if (text === null) continue;
     let root: Element | null = null;
     try { root = pkg.xml(path)?.documentElement ?? null; } catch { damaged(); }
+    if (root && declaresEntities(text)) { damaged(); continue; }
     // (ink's parts hang by the same relationship as custom XML: kept with it, a line of ink erased here would stay in the file)
     if (!root || root.namespaceURI === NS.inkml || opts.ours?.(root)) continue;
     const propsPath = pkg.relOfType(path, KEPT_REL.customXmlProps);
@@ -315,9 +316,14 @@ function isText(b: Uint8Array): boolean {
   return again.length === b.length - from && again.every((x, i) => x === b[i + from]);
 }
 
-/** Whether a part can be read as XML (one only nested too deep for this app is whole, and is kept). */
+/**
+ * Whether a part can be read as XML, here and in Office (one only nested too deep for this app is whole, and is
+ * kept; one that declares entities is not, used or not: written back, Office would refuse the file).
+ */
 function readableXml(pkg: PackageReader, path: string): boolean {
-  try { return !!pkg.xml(path); } catch (e) { return e instanceof PartRefused && /nested more than/.test(e.message); }
+  if (declaresEntities(pkg.text(path) ?? '')) return false;
+  // (by how it is refused, never by words in the message: that has the part's name in it, which the file chose)
+  try { return !!pkg.xml(path); } catch (e) { return e instanceof PartTooDeep; }
 }
 
 /** A part and the XML parts it leads to, with their relationships; null when the part isn't there. `raw`: every part

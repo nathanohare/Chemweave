@@ -6165,7 +6165,7 @@ async function nameToStructure(): Promise<void> {
   const found: { cap: Caption; name: string; mb: string; attach: number[] }[] = [];
   const problems: { name: string; why: string }[] = [], notes: string[] = [];
   // (the name reader may load first, or PubChem be asked: up to 10 s, while another tab can come up)
-  const here = sameDrawing(caps.length > 1 ? 'The structures' : 'The structure');
+  const here = sameDrawing(`Adding the structure${caps.length > 1 ? 's' : ''}`, 'done');
   for (const cap of caps) {
     const name = captionName(cap.runs.map((r) => r.text).join(''));
     const got = await nameToMolfile(name);
@@ -15571,7 +15571,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'arrow-shape-loop': () => { if (!pickedCurved()) flash(WHY.curved); else if (!editor.setArrowShape('loop')) flash('The selected arrows are loops already.'); },
   'arrow-reverse': async () => {
     if (!editor.reverseNeedsPairs) { if (!editor.reverseArrows()) flash(WHY.curved); return; }
-    const here = sameDrawing('Reverse Direction');
+    const here = sameDrawing('Reverse Direction', 'done');
     const { stepPairs } = await import('./morph/step-pairs');
     if (here.left()) return;
     editor.reverseArrows((id) => stepPairs(doc, id, renderer));
@@ -18164,7 +18164,7 @@ async function offerAlkylRestyle(look: AlkylLook): Promise<void> {
   const n = restyleAlkyl(doc, look, false);
   if (!n.labels && !n.texts) return;
   const parts = [n.labels && `${n.labels} atom label${n.labels > 1 ? 's' : ''}`, n.texts && `${n.texts} text box${n.texts > 1 ? 'es' : ''}`].filter(Boolean).join(' and ');
-  const here = sameDrawing('The alkyl groups', 'changed');
+  const here = sameDrawing('The change to the alkyl groups', 'made');
   const yes = await ask('Change Existing Alkyl Groups?', [], { ok: 'Change Them', note: `${parts} in this drawing ${n.labels + n.texts > 1 ? 'are' : 'is'} written another way. Change ${n.labels + n.texts > 1 ? 'them' : 'it'} to the new style? Cancel leaves ${n.labels + n.texts > 1 ? 'them' : 'it'} as ${n.labels + n.texts > 1 ? 'they are' : 'it is'}; new labels and text take the new style either way.` });
   if (!yes || here.left()) return;
   restyleAlkyl(doc, look, true);
@@ -18950,7 +18950,7 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
   const { ex, cuts, broken } = src;
   // (a line across only hapto bonds, to a ring's or allyl's middle, which aren't broken here, draws nothing)
   if (!cuts.length) { flash('Hapto bonds (to the middle of a ring or allyl) aren’t broken by Mass Fragmentation. Draw the line across bonds between atoms.', 6000); return; }
-  const here = sameDrawing('The fragments');
+  const here = sameDrawing('Adding the fragments', 'done');
   // (where the broken bonds' atoms are: the dashed line is drawn where they were)
   const cutPlaces = () => bonds.map((b) => [b.a1, b.a2].map((id) => { const a = doc.atoms.get(id); return a ? `${a.x},${a.y}` : ''; }).join(';')).join('|');
   const cutWas = cutPlaces();
@@ -19379,7 +19379,7 @@ async function attachDescriptors(chosen = chosenStructures()): Promise<void> {
   if (!frags.length) { flash(WHY.structure); return; }
   if (!chem.ready) { flash(engineDownText()); return; }
   const made: number[] = [];
-  const here = sameDrawing('The formula and masses');
+  const here = sameDrawing('Adding the formula and masses', 'done');
   const groups = repeatGroups(doc);
   const show = newDescriptors();
   // each structure's signature as it is weighed: one edited while the masses are worked out keeps
@@ -19797,7 +19797,7 @@ async function expandGeneric(): Promise<void> {
   const ids = [...doc.fragmentOf(root)];
   const sites = genericSites(doc, ids);
   if (!sites.length) { flash('This structure has nothing to expand. Give it R groups (R1, R2…), an element list such as [Cl, Br, I], or a variable attachment.'); return; }
-  const here = sameDrawing('The structures', 'drawn');
+  const here = sameDrawing('Drawing the structures', 'done');
   const step = doc.topStep;
   const rLabels = sites.flatMap((s) => (s.kind === 'rgroup' ? [s.label] : []));
   // the R-Group Table's compounds, when it was last made for these same R groups

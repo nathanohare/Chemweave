@@ -659,8 +659,8 @@ fn copy_kept_hidden_in_project(from: String, to: String, root: Option<String>) -
 }
 
 /// SI projects: take away the project's ".lock" (who has it open) when it is closed. Only a
-/// file called .lock beside a project.json is ever deleted here.
-#[tauri::command]
+/// file called .lock beside a project.json is ever deleted here. (Off the main thread, as si_move.)
+#[tauri::command(async)]
 pub fn si_remove_lock(path: String) -> Result<(), String> {
     crate::test_copy::may_change(&path)?;
     let p = PathBuf::from(&path);
@@ -778,6 +778,9 @@ pub fn si_remove_trash(path: String) -> Result<(), String> {
     if !is_si_trash(&p) {
         return Err(format!("not an SI project's Trash: {path}"));
     }
+    // (no save lists the project's files until they are all gone: one would find another file missing
+    // each time it tried again, and give up)
+    let _held = crate::si_file::hold_files();
     match std::fs::remove_dir_all(&p) {
         Ok(()) => {
             if let Some(project) = p.ancestors().skip(1).find(|d| d.join("project.json").is_file()) {
@@ -1116,6 +1119,28 @@ mod tests {
         assert!(!through_link(&root, &root.join("editor").join("own.cdxml")));
         assert!(!through_link(&root, &outside.join("notes.txt")));
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn a_trash_waits_for_a_save_that_is_listing_the_files() {
+        let root = std::env::temp_dir().join(format!("ci-si-trash-held-{}", std::process::id()));
+        let entry = root.join("trash").join("t1");
+        std::fs::create_dir_all(&entry).unwrap();
+        std::fs::write(root.join("project.json"), "{}").unwrap();
+        let held = crate::si_file::hold_files();
+        let path = entry.to_string_lossy().into_owned();
+        let (said, done) = std::sync::mpsc::channel();
+        let at = std::thread::spawn(move || {
+            let got = si_remove_trash(path);
+            said.send(()).unwrap();
+            got
+        });
+        assert!(done.recv_timeout(std::time::Duration::from_millis(300)).is_err());
+        assert!(entry.is_dir());
+        drop(held);
+        at.join().unwrap().unwrap();
+        assert!(!entry.exists());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

@@ -129,9 +129,11 @@ export class SlideTextRibbon {
       run({ kind: 'style', patch: { font: v && v !== look?.defaultFont ? v : undefined } });
     });
     field(this.size, () => {
-      const v = parseFloat(this.size.value);
-      if (Number.isFinite(v) && v > 0) run({ kind: 'style', patch: { size: Math.min(400, v) } });
-      else this.refresh();
+      // (the whole of what is typed, as the other modes read it: "12,5" isn't 12, nor "1,000" 1)
+      const text = this.size.value.trim(), v = Number(text.replace(/\s*pt$/i, ''));
+      if (v > 0) { run({ kind: 'style', patch: { size: Math.min(400, v) } }); return; }
+      if (text) hooks.say('Type a font size from 1 to 400 points.');
+      this.showFontSize(false);
     });
     // black is "no color of its own" only where the text is black anyway: on a template whose text is white, it has to be said
     this.colour.addEventListener('change', () => {
