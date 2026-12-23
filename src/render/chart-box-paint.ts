@@ -3,10 +3,10 @@
 // text stays the same size) as in Word and PowerPoint, rather than stretching a picture.
 
 import type { SeriesData } from '../sheet/chart';
-import { BoxCache, ChartBox, boxData, PX_PER_PT } from '../sheet/chart-box';
+import { BoxCache, ChartBox, boxData, sharedLook, PX_PER_PT } from '../sheet/chart-box';
 import { drawChart, chartCanvas } from './chart-draw';
 
-const data = new BoxCache<SeriesData[]>(boxData, (d) => d.reduce((n, s) => n + s.ys.length + s.cats.length, 0));
+const data = new BoxCache<SeriesData[]>(boxData, (d) => d.reduce((n, s) => n + s.ys.length + s.cats.length, 0), (b) => sharedLook(b) ?? b);
 
 /** The box's series. */
 export const chartBoxData = (b: ChartBox): SeriesData[] => data.get(b);
@@ -43,8 +43,18 @@ function canvasAvailable(): boolean {
  * chart itself is still saved with its data); only where there is no canvas at all is it a blank pixel.
  */
 export function chartBoxPng(b: ChartBox, w: number, h: number, scale = 3): string {
-  return chartPngOrNull(b, w, h, scale) ?? warningPng(Math.max(1, Math.round(w * PX_PER_PT)), Math.max(1, Math.round(h * PX_PER_PT))) ?? BLANK_PNG;
+  // (a chart its file shows in many places: one picture for all of the same size, and past MAX_PICTURES sizes one of those
+  // it has, since every place draws the chart itself and this only stands in for it)
+  const shared = sharedLook(b, 1), key = `${Math.round(w * 100)}x${Math.round(h * 100)}x${scale}`;
+  const had = shared && (shared.pictures.get(key) ?? (shared.chart.pictures.length < MAX_PICTURES ? undefined : shared.pictures.values().next().value ?? shared.chart.pictures[0]));
+  if (had) return had;
+  const url = chartPngOrNull(b, w, h, scale);
+  if (shared && url) { shared.chart.pictures.push(url); shared.pictures.set(key, url); }
+  return url ?? warningPng(Math.max(1, Math.round(w * PX_PER_PT)), Math.max(1, Math.round(h * PX_PER_PT))) ?? BLANK_PNG;
 }
+
+/** The most pictures drawn of a chart shown in several places. */
+const MAX_PICTURES = 20;
 
 /** chartBoxPng, or null where the chart could not be drawn (or there is no canvas). */
 function chartPngOrNull(b: ChartBox, w: number, h: number, scale = 3): string | null {

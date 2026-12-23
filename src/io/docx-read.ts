@@ -71,7 +71,7 @@ import { hyperlinkParts } from './field-link';
 import { MATH_STRUCTURES, mathText, ommlToTex, toOmml } from '../document/math';
 import { cleanOptions, knownStyle } from '../document/cite-styles';
 import { diagramShapePrints, groupHasOtherShapes, listIndent, sameShapeLook, wspPrint, ownStyleXml, tableText, usedControlIds } from './docx-write';
-import { chartLostWarning, readChart, rethemed, themeColorsOf, withFileBook } from './office-chart';
+import { chartLostWarning, ownChart, readChart, rethemed, themeColorsOf, withFileBook } from './office-chart';
 import { applyColorMods, dmlFraction, systemColorHex, themeColorHex, wordTintShade } from './dml-color';
 import { freshBox, sameBoxData, sizedBox } from '../sheet/chart-box';
 import { chartBoxPng } from '../render/chart-box-paint';
@@ -3901,10 +3901,15 @@ class DocxReader {
       const print = mine ? this.model?.chartPrints?.[Number(mine[1])] : undefined;
       // (a chart with points past the most read was edited in Word, which our own save never writes: the points past the cut
       // were not compared, so a value there changed with the rest the same would read as unchanged and say nothing about the cut)
-      const ours = !!kept && !got.cut && sameBoxData(kept, got.box, true) && (typeof print !== 'string' || chartPrintMatches(print, got));
-      // (ours: with the workbook embedded beside it when that was the chart's original, coordinators #736)
-      const chosen = sizedBox(ours ? withFileBook(freshBox(kept!), kept!, got) : got.box, shown.w, shown.h);
-      if (ours) rethemed(chosen.chart, this.themeColors());
+      const theme = this.themeColors();
+      const own = kept && !got.cut ? ownChart(this.pkg, path!, String(Number(mine![1])), '', shown.w, shown.h, () => {
+        if (!sameBoxData(kept, got.box, true) || (typeof print === 'string' && !chartPrintMatches(print, got))) return null;
+        // (ours: with the workbook embedded beside it when that was the chart's original, coordinators #736)
+        const box = withFileBook(freshBox(kept), kept, got);
+        rethemed(box.chart, theme);
+        return box;
+      }) : null;
+      const ours = !!own, chosen = own ?? sizedBox(got.box, shown.w, shown.h);
       // (Word's own chart, at whatever size it is shown: what of it can't be kept is said)
       if (!ours && got.partial) this.warn('chartParts');
       if (!ours && got.cut) this.warn('chartCut');

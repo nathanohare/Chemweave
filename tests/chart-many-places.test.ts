@@ -1,0 +1,144 @@
+// @vitest-environment jsdom
+//
+// A chart part that a PowerPoint or Word file shows in several places is read once and saved once
+// for them all, and each place can still be changed on its own. The files are made here.
+
+import { describe, it, expect } from 'vitest';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { boxData, newChartBox, type ChartBox } from '../src/sheet/chart-box';
+import type { ChartKind } from '../src/sheet/chart';
+import { Doc, type Shape } from '../src/model';
+import { Deck } from '../src/deck/deck';
+import { writePptx, type PptxOptions } from '../src/io/pptx-write';
+import { readPptx } from '../src/io/pptx-read';
+import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
+import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
+import * as rt from '../src/richtext';
+
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 2, 0, 0, 0, 1]);
+const opts: PptxOptions = { async picture() { return null; }, async svgToPng() { return PNG; } };
+const deps: DocxDeps = { async picture() { return { png: PNG, w: 80, h: 40 }; }, async svgToPng() { return PNG; } };
+const rezip = (f: Record<string, Uint8Array>) => zipSync(Object.fromEntries(Object.entries(f).map(([k, v]) => [k, new Uint8Array(v)])));
+const partsOf = (bytes: Uint8Array, re: RegExp) => Object.keys(unzipSync(bytes)).filter((k) => re.test(k));
+const CHARTS = /\/charts\/chart(Ex)?\d+\.xml$/, TAGS = /\/tags\/tag\d+\.xml$/, BOOKS = /\/embeddings\/.*\.xlsx$/;
+/** What a chart shows: its look but where it is and how large, and its data. */
+const shown = (b: ChartBox) => { const { id: _i, w: _w, h: _h, ...look } = b.chart; return [look, boxData(b), b.cells]; };
+
+/** A deck with the charts on one blank slide, as PowerPoint's. */
+function deckOf(charts: ChartBox[]): Promise<Uint8Array> {
+  const d = Deck.design(new Doc(), { w: 960, h: 540 }), doc = d.docOf(0);
+  doc.edit('chart', () => charts.forEach((chart, i) => doc.addShape({ kind: 'picture', x1: 40 + 20 * i, y1: 80, x2: 400 + 20 * i, y2: 296, src: 'data:image/png;base64,AA==', chart })));
+  return writePptx({ size: d.size, master: d.master, slides: [{ layout: 'blank', doc, notes: '' }] }, opts);
+}
+/** The file with its first slide changed. */
+function onSlide(bytes: Uint8Array, change: (x: string) => string): Uint8Array {
+  const f = unzipSync(bytes), k = 'ppt/slides/slide1.xml';
+  f[k] = strToU8(change(strFromU8(f[k])));
+  return rezip(f);
+}
+const FRAME = /(<mc:AlternateContent(?:(?!<\/mc:AlternateContent>).)*<p:graphicFrame>.*?<\/mc:AlternateContent>|<p:graphicFrame>.*?<\/p:graphicFrame>)/s;
+/** A slide showing one chart `n` times, each a little wider; `own`: with this program's own copy of it. */
+async function shownTimes(kind: ChartKind, n: number, own = false): Promise<Uint8Array> {
+  return onSlide(await deckOf([newChartBox(kind)]), (x) => (own ? x : x.replace(/<p:custDataLst>.*?<\/p:custDataLst>/gs, ''))
+    .replace(FRAME, (f) => Array.from({ length: n }, (_, i) => f.replace(/(<a:ext cx=")(\d+)/g, (_m, a: string, cx: string) => a + (Number(cx) + 12700 * 10 * i))).join('')));
+}
+const chartsOf = (bytes: Uint8Array): ChartBox[] => readPptx(bytes).slides[0].contents.shapes.flatMap((s: Shape) => (s.chart ? [s.chart] : []));
+
+describe('a PowerPoint chart shown in several places', () => {
+  it.each(['column', 'scatter', 'pie', 'bubble', 'radar', 'combo', 'histogram', 'treemap'] as ChartKind[])('is saved once and opens the same again (%s)', async (kind) => {
+    for (const own of [false, true]) {
+      const was = chartsOf(await shownTimes(kind, 4, own));
+      expect(was).toHaveLength(4);
+      expect(new Set(was.map((b) => b.chart.id)).size).toBe(4);
+      expect(was.map((b) => b.chart.w - was[0].chart.w)).toEqual([0, 13, 27, 40]);
+      const saved = await deckOf(was);
+      expect(partsOf(saved, CHARTS)).toHaveLength(1);
+      expect(partsOf(saved, BOOKS)).toHaveLength(1);
+      expect(Object.entries(unzipSync(saved)).filter(([k, v]) => TAGS.test(k) && strFromU8(v).includes('&quot;cells&quot;'))).toHaveLength(1);
+      const now = chartsOf(saved);
+      expect(now.map(shown)).toEqual(was.map(shown));
+      // (and once more: a file that was opened and saved here before)
+      const again = await deckOf(now);
+      expect(partsOf(again, CHARTS)).toHaveLength(1);
+      expect(chartsOf(again).map(shown)).toEqual(was.map(shown));
+    }
+  });
+
+  it('shares its cells and series between the places', async () => {
+    for (const own of [false, true]) {
+      const [a, b, c] = chartsOf(await shownTimes('column', 3, own));
+      expect(b.cells, `own: ${own}`).toBe(a.cells);
+      expect(c.chart.series).toBe(a.chart.series);
+      expect(c.chart).not.toBe(a.chart);
+    }
+  });
+
+  it('is saved as a chart of its own where it was changed', async () => {
+    const [a, b, c, d] = chartsOf(await shownTimes('column', 4));
+    const titled = { ...b, chart: { ...b.chart, title: 'Yields of the screen' } };
+    const typed = { ...c, cells: c.cells.map((r, i) => r.map((t, j) => (i === 1 && j === 1 ? '12' : t))) };
+    const saved = await deckOf([a, titled, typed, d]);
+    expect(partsOf(saved, CHARTS)).toHaveLength(3);
+    const now = chartsOf(saved);
+    expect(now.map((x) => x.chart.title)).toEqual([a.chart.title, 'Yields of the screen', c.chart.title, d.chart.title]);
+    expect(now.map((x) => boxData(x)[0].ys[0])).toEqual([78, 78, 12, 78]);
+  });
+
+  it('stays two charts where the file has two that are the same', async () => {
+    const two = await deckOf([newChartBox('column'), newChartBox('column')]);
+    const was = chartsOf(two);
+    expect(was[1].cells).not.toBe(was[0].cells);
+    expect(partsOf(await deckOf(was), CHARTS)).toHaveLength(2);
+  });
+
+  it('is saved once where slides show it in colors of their own', async () => {
+    const f = unzipSync(await shownTimes('column', 2)), k = 'ppt/slides/slide1.xml';
+    const map = (accent1: string) => `<p:clrMapOvr><a:overrideClrMapping bg1="dk1" tx1="lt1" bg2="dk2" tx2="lt2" accent1="${accent1}" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/></p:clrMapOvr>`;
+    const x = strFromU8(f[k]);
+    const dark = (s: string) => (s.includes('<p:clrMapOvr>') ? s.replace(/<p:clrMapOvr>.*?<\/p:clrMapOvr>/s, map('accent3')) : s.replace('</p:cSld>', `</p:cSld>${map('accent3')}`));
+    const plain = chartsOf(rezip(f));
+    f[k] = strToU8(dark(x));
+    const over = chartsOf(rezip(f));
+    expect(over).toHaveLength(2);
+    expect(partsOf(await deckOf(over), CHARTS)).toHaveLength(1);
+    expect(plain[0].cells).toEqual(over[0].cells);
+  });
+});
+
+/** A document with the charts, one in a line each. */
+function docOf(charts: ChartBox[]): DocText {
+  const d = newDocument(), n = runStyleOf(d.styles.Normal), N = paraFromStyle(d.styles.Normal, {});
+  const runs = charts.flatMap((_, i) => [{ ...n, text: `Chart\n` }, objectRun(i + 1, n), { ...n, text: '\n' }]);
+  return { ...d, runs: rt.normalizeRuns(runs), paras: Array.from({ length: 2 * charts.length + 1 }, () => N),
+    objects: Object.fromEntries(charts.map((chart, i) => [i + 1, { kind: 'picture', src: 'data:image/png;base64,AA==', w: 360, h: 216, chart }])) };
+}
+const docCharts = async (bytes: Uint8Array): Promise<ChartBox[]> => {
+  const { doc } = await readDocx(bytes);
+  return Object.keys(doc.objects).map(Number).sort((a, b) => a - b).flatMap((id) => { const o = doc.objects[id]; return o.kind === 'picture' && o.chart ? [o.chart] : []; });
+};
+/** A document showing one chart `n` times; `own`: with this program's own copy of it. */
+async function inWord(n: number, own: boolean): Promise<Uint8Array> {
+  const f = unzipSync(await writeDocx(docOf([newChartBox('column')]), deps)), k = 'word/document.xml';
+  f[k] = strToU8(strFromU8(f[k]).replace(/<w:drawing>.*?<\/w:drawing>/s, (x) => (own ? x : x.replace(/(<wp:docPr [^>]*name=")[^"]*/, '$1Results')).repeat(n)));
+  return rezip(f);
+}
+
+describe('a Word chart shown in several places', () => {
+  it.each([false, true])('is saved once and opens the same again (saved here before: %s)', async (own) => {
+    const was = await docCharts(await inWord(4, own));
+    expect(was).toHaveLength(4);
+    expect(was[3].cells).toBe(was[0].cells);
+    const saved = await writeDocx(docOf(was), deps);
+    expect(partsOf(saved, CHARTS)).toHaveLength(1);
+    const now = await docCharts(saved);
+    expect(now.map(shown)).toEqual(was.map(shown));
+    expect(partsOf(await writeDocx(docOf(now), deps), CHARTS)).toHaveLength(1);
+  });
+
+  it('is saved as a chart of its own where it was changed', async () => {
+    const [a, b, c] = await docCharts(await inWord(3, true));
+    const saved = await writeDocx(docOf([a, { ...b, chart: { ...b.chart, title: 'Second run' } }, c]), deps);
+    expect(partsOf(saved, CHARTS)).toHaveLength(2);
+    expect((await docCharts(saved)).map((x) => x.chart.title)).toEqual([a.chart.title, 'Second run', c.chart.title]);
+  });
+});

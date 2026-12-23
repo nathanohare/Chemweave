@@ -74,27 +74,26 @@ export const boxSheetName = (b: ChartBox): string => b.sheet ?? 'Sheet1';
 export const PX_PER_PT = 96 / 72;
 
 /**
- * Something worked out for each box, once (boxes are never changed in place). Of all but the small ones only the
- * last few are kept, up to KEPT_CELLS cells in all, and the others are worked out again when they are asked for.
+ * Something worked out for each box, once (boxes are never changed in place), or once for all the boxes with the same
+ * `keyOf` while `sameAs` is the same. Of all but the small ones only the last few are kept, up to KEPT_CELLS cells in all, and the others are worked out again when they are asked for.
  */
 export class BoxCache<T extends object> {
-  private made = new WeakMap<ChartBox, T>();
-  private large: { box: WeakRef<ChartBox>; size: number }[] = [];
+  private made = new WeakMap<object, { got: T; as: string }>();
+  private large: { key: WeakRef<object>; got: WeakRef<T>; size: number }[] = [];
   private sum = 0;
-  constructor(private make: (b: ChartBox) => T, private sizeOf: (t: T) => number) {}
+  constructor(private make: (b: ChartBox) => T, private sizeOf: (t: T) => number, private keyOf: (b: ChartBox) => object = (b) => b, private sameAs: (b: ChartBox) => string = () => '') {}
   get(b: ChartBox): T {
-    let got = this.made.get(b);
-    if (got) return got;
-    got = this.make(b);
-    this.made.set(b, got);
-    const size = this.sizeOf(got);
+    const key = this.keyOf(b), as = this.sameAs(b), known = this.made.get(key);
+    if (known?.as === as) return known.got;
+    const got = this.make(b), size = this.sizeOf(got);
+    this.made.set(key, { got, as });
     if (size < 1000) return got;
-    this.large.push({ box: new WeakRef(b), size });
+    this.large.push({ key: new WeakRef(key), got: new WeakRef(got), size });
     this.sum += size;
     let gone = 0;
     while (this.sum > KEPT_CELLS && gone < this.large.length - 1) { // bounded: one entry further each time
-      const old = this.large[gone++], box = old.box.deref();
-      if (box) this.made.delete(box);
+      const old = this.large[gone++], k = old.key.deref();
+      if (k && this.made.get(k)?.got === old.got.deref()) this.made.delete(k);
       this.sum -= old.size;
     }
     if (gone) this.large.splice(0, gone);
@@ -103,7 +102,29 @@ export class BoxCache<T extends object> {
 }
 const KEPT_CELLS = 4_000_000;
 
-const books = new BoxCache<{ wb: Workbook; sheet: Sheet }>(makeBook, ({ sheet }) => sheet.values.size);
+// (the boxes of a chart its file shows in several places share their cells, and so the workbook made of them)
+const books = new BoxCache<{ wb: Workbook; sheet: Sheet }>(makeBook, ({ sheet }) => sheet.values.size, (b) => b.cells, (b) => `${b.autoChem}|${boxSheetName(b)}`);
+
+/** A chart its file shows in one or more `places` (office-chart.ts reads it once for them all), and the `pictures` drawn of it. */
+export interface SharedChart { places: number; pictures: string[] }
+/** What the boxes made of a SharedChart in one theme have in common: which it is, what they were as read, and their pictures by size. */
+export interface SharedLook { chart: SharedChart; cells: string[][]; book: ChartBox['book']; rest: string; pictures: Map<string, string> }
+
+/** By the list of series the boxes share. */
+const sharedLooks = new WeakMap<Chart['series'], SharedLook>();
+/** All of a box but its cells, series, workbook, size and id. */
+const restOf = ({ cells: _c, book: _b, chart: { id: _i, w: _w, h: _h, series: _s, themePalette, ...look }, ...box }: ChartBox): string => JSON.stringify([box, look, !!themePalette]);
+
+/** Note that a box was read from a chart of its file. */
+export function noteShared(box: ChartBox, chart: SharedChart): void {
+  sharedLooks.set(box.chart.series, { chart, cells: box.cells, book: box.book, rest: restOf(box), pictures: new Map() });
+}
+
+/** What a box shares with others, when its file showed its chart in several places (`least` or more) and it has not been changed since; else undefined. */
+export function sharedLook(box: ChartBox, least = 2): SharedLook | undefined {
+  const was = sharedLooks.get(box.chart.series);
+  return was && was.chart.places >= least && was.cells === box.cells && was.book === box.book && was.rest === restOf(box) ? was : undefined;
+}
 
 /** The chart's data as a workbook. */
 export const boxBook = (b: ChartBox): { wb: Workbook; sheet: Sheet } => books.get(b);

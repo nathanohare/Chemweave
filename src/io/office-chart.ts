@@ -3,11 +3,11 @@
 // Excel workbook embedded beside it, which their Edit Data opens. Reading takes the chart and
 // puts the numbers it cached back into cells.
 
-import { Package, PackageReader, kids, rAttr, NS, REL, bareFormula } from './ooxml';
+import { Package, PackageReader, partKey, kids, rAttr, NS, REL, bareFormula } from './ooxml';
 import { applyColorMods, systemColorHex, themeColorHex } from './dml-color';
 import { chartXml, readChartXml, levelBlock, exLevels, seriesAcross, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle } from './xlsx-chart';
 import { writeXlsx, textInput, type XlsxPictures } from './xlsx';
-import { ChartBox, boxBook, boxBookKey, chartRefs, boxData, boxFromCaches, PX_PER_PT } from '../sheet/chart-box';
+import { ChartBox, boxBook, boxBookKey, chartRefs, boxData, boxFromCaches, PX_PER_PT, sizedBox, noteShared, sharedLook, type SharedChart } from '../sheet/chart-box';
 import { newChartId, isChartEx, type Chart } from '../sheet/chart';
 import { chartPrint, chartPrintXml, legacyChartPrint } from './native-print';
 
@@ -33,7 +33,11 @@ function relative(from: string, to: string): string {
  * print (native-print.ts) to keep with our copy of it. Histograms and box charts go in the newer
  * chart part of Office 2016 (chartEx), which the caller wraps for older programs.
  */
-export async function addChart(pkg: Package, from: string, dir: string, n: number, box: ChartBox, w: number, h: number, taken?: (path: string) => boolean): Promise<{ rid: string; print: string; keptBook: boolean }> {
+export async function addChart(pkg: Package, from: string, dir: string, n: number, box: ChartBox, w: number, h: number, taken?: (path: string) => boolean): Promise<WrittenChart & { rid: string }> {
+  // (a chart its file showed in several places, not changed since, is written once for them all, as it was)
+  const shared = sharedLook(box);
+  const had = shared && sharedParts(pkg).charts.get(shared.chart)?.get(shared.rest);
+  if (had) return { ...had, rid: pkg.relate(from, had.type, relative(from, had.path)) };
   const ex = isChartEx(box.chart.kind);
   const path = `${dir}/charts/${ex ? 'chartEx' : 'chart'}${n}.xml`;
   // (past any part of that name already written or still to be written, such as an embedded Excel
@@ -44,12 +48,12 @@ export async function addChart(pkg: Package, from: string, dir: string, n: numbe
   // sheets: coordinators #736; else made afresh from the chart's data: undated, so the same chart
   // saves the same bytes)
   // (charts that came with one workbook part share it: one copy of it is written, not one each)
-  const shared = box.book?.xlsx && box.book.part && box.book.key === boxBookKey(box) ? sharedBooks(pkg).get(box.book.part) : undefined;
-  const original = shared ? null : keptBookBytes(box);
-  if (shared) book = shared;
+  const sameBook = box.book?.xlsx && box.book.part && box.book.key === boxBookKey(box) ? sharedParts(pkg).books.get(box.book.part) : undefined;
+  const original = sameBook ? null : keptBookBytes(box);
+  if (sameBook) book = sameBook;
   else {
     pkg.add(book, original ?? await writeXlsx(boxBook(box).wb, NO_PICTURES, { undated: true }));
-    if (original && box.book?.part) sharedBooks(pkg).set(box.book.part, book);
+    if (original && box.book?.part) sharedParts(pkg).books.set(box.book.part, book);
   }
   pkg.defaultType('xlsx', CT_XLSX);
   const rid = pkg.relate(path, REL_PACKAGE, relative(path, book));
@@ -59,19 +63,28 @@ export async function addChart(pkg: Package, from: string, dir: string, n: numbe
     : chartXml(sized, boxData(box)).replace(/<\/c:chartSpace>$/, `<c:externalData r:id="${rid}"><c:autoUpdate val="0"/></c:externalData></c:chartSpace>`);
   pkg.add(path, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${body}`, ex ? CT_CHARTEX : CT_CHART);
   if (ex) addChartExStyle(pkg, path, n);
-  return { rid: pkg.relate(from, ex ? REL_CHARTEX : REL_CHART, relative(from, path)), print: chartPrintXml(body, sized.w, sized.h), keptBook: !!original || !!shared };
+  const made: WrittenChart = { path, type: ex ? REL_CHARTEX : REL_CHART, print: chartPrintXml(body, sized.w, sized.h), keptBook: !!original || !!sameBook, ...(shared ? { copy: {} } : {}) };
+  if (shared) {
+    const { charts } = sharedParts(pkg), of = charts.get(shared.chart);
+    if (of) of.set(shared.rest, made); else charts.set(shared.chart, new Map([[shared.rest, made]]));
+  }
+  return { ...made, rid: pkg.relate(from, made.type, relative(from, path)) };
 }
 
+/** A chart part written, its print, and whether its workbook is the one it came with; for one shown in several places, `copy` is where our own copy of it was put, for the caller to use again. */
+interface WrittenChart { path: string; type: string; print: string; keptBook: boolean; copy?: { at?: string } }
+
 /**
- * The workbook parts written to a package from charts' kept workbooks, by the part each came from (ChartBox.book.part:
- * the file read and the part's path, never the workbook's content, so two separate parts that hold the same bytes stay two).
+ * What several charts of a package share: the workbook parts written from charts' kept workbooks, by the part each came
+ * from (ChartBox.book.part: the file read and the part's path, never the workbook's content, so two separate parts that
+ * hold the same bytes stay two), and the chart parts shown in several places.
  */
-const sharedParts = new WeakMap<Package, Map<string, string>>();
-const sharedBooks = (pkg: Package): Map<string, string> => {
-  let m = sharedParts.get(pkg);
-  if (!m) sharedParts.set(pkg, (m = new Map()));
+const partsShared = new WeakMap<Package, { books: Map<string, string>; charts: Map<SharedChart, Map<string, WrittenChart>> }>();
+function sharedParts(pkg: Package) {
+  let m = partsShared.get(pkg);
+  if (!m) partsShared.set(pkg, (m = { books: new Map(), charts: new Map() }));
   return m;
-};
+}
 
 /** The bytes of a box's own workbook (ChartBox.book), while its data and references are still the ones it came with; else null. */
 export function keptBookBytes(box: ChartBox): Uint8Array | null {
@@ -255,11 +268,75 @@ export function cachesOf(doc: Document, cut?: { values: number }): { ref: string
 
 const CACHE_TOTAL = 1_000_000;
 
+/** What readChart gives. */
+interface ReadChart { box: ChartBox; partial: boolean; cut: boolean; print: string; legacyPrint: string; clrMap?: Record<string, string>; xlsx?: string; xlsxPart?: string; bookTooBig?: boolean; moved?: boolean; lost?: string[] }
+/** A chart part as read for its file, in no theme yet, with its own color map, and the chart in each theme it is shown in. */
+interface PartRead extends SharedChart { themed: Map<string, Chart>; got: ReadChart; own?: Record<string, string> }
+/** What was read of each file's chart parts, and the charts taken from our own copies beside them (ownChart). */
+const partsRead = new WeakMap<PackageReader, { parts: Map<string, PartRead | null>; own: Map<string, Map<string, (SharedChart & { box: ChartBox }) | null>>; themed: number }>();
+function readOf(pkg: PackageReader) {
+  let file = partsRead.get(pkg);
+  if (!file) partsRead.set(pkg, (file = { parts: new Map(), own: new Map(), themed: 0 }));
+  return file;
+}
+/** The most series the charts of a file have copied for its themes: a chart past them is shown in its automatic colors. */
+const THEMED_SERIES = 500_000;
+
 /**
  * A chart from a Word or PowerPoint file (shown `w` × `h` points), with its data and its print (to
- * tell whether it is still the chart saved here); null when it has nothing this can show.
+ * tell whether it is still the chart saved here); null when it has nothing this can show. A part shown
+ * in several places is read once: their boxes share its cells and series, which are never changed in place.
  */
-export function readChart(pkg: PackageReader, path: string, w: number, h: number, theme?: Record<string, string> | null, clrMap?: Record<string, string>): { box: ChartBox; partial: boolean; cut: boolean; print: string; legacyPrint: string; clrMap?: Record<string, string>; xlsx?: string; xlsxPart?: string; bookTooBig?: boolean; moved?: boolean; lost?: string[] } | null {
+export function readChart(pkg: PackageReader, path: string, w: number, h: number, theme?: Record<string, string> | null, clrMap?: Record<string, string>): ReadChart | null {
+  const file = readOf(pkg), name = partKey(path);
+  let part = file.parts.get(name);
+  if (part === undefined) file.parts.set(name, (part = readPart(pkg, path)));
+  if (!part) return null;
+  part.places++;
+  const { got, own, themed } = part;
+  // (the chart's own color map, c:clrMapOvr in its chart space, wins over its slide's)
+  const map = own ? { ...clrMap, ...own } : clrMap;
+  const key = theme ? JSON.stringify([theme, map]) : '';
+  let look = themed.get(key);
+  if (!look) {
+    look = got.box.chart;
+    if (theme && (!themed.size || file.themed + look.series.length <= THEMED_SERIES)) {
+      file.themed += look.series.length;
+      // (themeLook changes only the palette and each series' own colors)
+      look = { ...look, series: look.series.map((s) => ({ ...s })) };
+      themeLook(look, theme, map);
+    }
+    themed.set(key, look);
+    noteShared({ ...got.box, chart: look }, part);
+  }
+  return { ...got, box: placed({ ...got.box, chart: look }, w, h), clrMap: map };
+}
+
+/** A box for one place a chart is shown at, with an id of its own and its size as readChartXml gives one. */
+const placed = (box: ChartBox, w: number, h: number): ChartBox => ({ ...box, chart: { ...box.chart, id: newChartId(), w: Math.max(80, Math.round(w * PX_PER_PT)), h: Math.max(80, Math.round(h * PX_PER_PT)) } });
+
+/**
+ * The box for a chart that is still the one our own copy of it says (`copy`: the copy's text or number in the file), made
+ * by `make` (null: it isn't) once for all the places that show the same part with the same copy and theme.
+ */
+export function ownChart(pkg: PackageReader, path: string, copy: string, theme: string, w: number, h: number, make: () => ChartBox | null): ChartBox | null {
+  const { own } = readOf(pkg), key = JSON.stringify([partKey(path), theme]);
+  let of = own.get(copy);
+  if (!of) own.set(copy, (of = new Map()));
+  let was = of.get(key);
+  if (was === undefined) {
+    const box = make();
+    was = box && { places: 0, pictures: [], box };
+    of.set(key, was);
+    if (was) noteShared(was.box, was);
+  }
+  if (!was) return null;
+  was.places++;
+  return sizedBox({ ...was.box, chart: { ...was.box.chart, id: newChartId() } }, w, h);
+}
+
+/** A chart part, in no theme and at no size of its own (readChart gives it those). */
+function readPart(pkg: PackageReader, path: string): PartRead | null {
   let doc: Document | null;
   try {
     doc = pkg.xml(path);
@@ -267,14 +344,10 @@ export function readChart(pkg: PackageReader, path: string, w: number, h: number
     return null;
   }
   if (!doc) return null;
-  const got = readChartXml(doc, { row: 0, col: 0, dx: 0, dy: 0 }, w * PX_PER_PT, h * PX_PER_PT, newChartId());
+  const got = readChartXml(doc, { row: 0, col: 0, dx: 0, dy: 0 }, 0, 0, 0);
   if (!got) return null;
-  // (the print is of what the file says: the theme's colours below are only for showing it)
+  // (the print is of what the file says: the theme's colours readChart adds are only for showing it)
   const print = chartPrint(got.chart), legacyPrint = legacyChartPrint(got.chart);
-  // (the chart's own color map, c:clrMapOvr in its chart space, wins over its slide's)
-  const own = chartColorMap(doc);
-  const map = own ? { ...clrMap, ...own } : clrMap;
-  if (theme) themeLook(got.chart, theme, map);
   sourceFormats(got.chart, doc);
   // (and whether some of its numbers were too many to keep: the reader says so)
   const cut = { values: 0 };
@@ -287,7 +360,7 @@ export function readChart(pkg: PackageReader, path: string, w: number, h: number
   const { xlsx, part, tooBig } = embeddedBook(pkg, path, doc);
   const moved = JSON.stringify(chartRefs(box.chart)) !== JSON.stringify(chartRefs(got.chart));
   if (xlsx && !moved) box = { ...box, book: { xlsx, key: boxBookKey(box), ...(part ? { part } : {}) } };
-  return { box, partial: got.partial, cut: cut.values > 0, print, legacyPrint, clrMap: map, ...(xlsx ? { xlsx, ...(part ? { xlsxPart: part } : {}) } : {}), ...(tooBig ? { bookTooBig: true } : {}), ...(moved ? { moved } : {}), ...(got.lost ? { lost: got.lost } : {}) };
+  return { places: 0, pictures: [], themed: new Map(), own: chartColorMap(doc), got: { box, partial: got.partial, cut: cut.values > 0, print, legacyPrint, ...(xlsx ? { xlsx, ...(part ? { xlsxPart: part } : {}) } : {}), ...(tooBig ? { bookTooBig: true } : {}), ...(moved ? { moved } : {}), ...(got.lost ? { lost: got.lost } : {}) } };
 }
 
 /**

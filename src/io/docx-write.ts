@@ -1988,17 +1988,22 @@ class DocxWriter {
   private chartNo = 0;
   private async chart(main: string, id: number, o: Extract<DocObject, { kind: 'picture' }>, box: ChartBox, rPr: string): Promise<string> {
     const size = shownSize({ w: o.w, h: o.h }, o.scale, this.textW);
-    const { rid, print, keptBook } = await addChart(this.pkg, main, 'word', ++this.chartNo, box, size.w, size.h);
+    const { rid, print, keptBook, copy } = await addChart(this.pkg, main, 'word', ++this.chartNo, box, size.w, size.h);
     // (under its number in the file, not the id it has while open: the reader gives it a new one, and the
     // same file saved again writes the same; without its workbook's bytes, which are embedded beside it)
-    (this.model.charts ??= {})[id] = keptCopy({ ...box, chart: { ...box.chart, id: this.chartNo } }, keptBook);
-    if (print) (this.model.chartPrints ??= {})[id] = print;
+    // (a chart its file showed in several places is kept once, and named as that one in them all)
+    const as = Number(copy?.at ?? id);
+    if (!copy?.at) {
+      (this.model.charts ??= {})[id] = keptCopy({ ...box, chart: { ...box.chart, id: this.chartNo } }, keptBook);
+      if (print) (this.model.chartPrints ??= {})[id] = print;
+      if (copy) copy.at = String(id);
+    }
     const n = this.docPr++;
     const ex = isChartEx(box.chart.kind);
     const uri = ex ? CX_NS : C_NS;
     const tag = ex ? 'cx' : 'c';
     const chart = '<w:drawing>' + this.placed(o, emu(size.w), emu(size.h),
-      `<wp:docPr id="${n}" name="${CHART_NAME} ${id}"${o.alt?.trim() ? ` descr="${xmlAttr(o.alt.trim())}"` : ''}/><wp:cNvGraphicFramePr/>` +
+      `<wp:docPr id="${n}" name="${CHART_NAME} ${as}"${o.alt?.trim() ? ` descr="${xmlAttr(o.alt.trim())}"` : ''}/><wp:cNvGraphicFramePr/>` +
       `<a:graphic><a:graphicData uri="${uri}"><${tag}:chart xmlns:${tag}="${uri}" r:id="${rid}"/></a:graphicData></a:graphic>`) + '</w:drawing>';
     const r = rPr ? `<w:rPr>${rPr}</w:rPr>` : '';
     if (!ex) return `<w:r>${r}${chart}</w:r>`;
