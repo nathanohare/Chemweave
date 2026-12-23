@@ -21,6 +21,7 @@
 import { chargeDigitAt } from './typed-charge';
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
 import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, lowestValence, metalBondRoom, metalFormula, groupNumber, valenceOfBonds } from './elements';
+import { labelBridge } from './diatomic-bridge';
 import { isCarbonylLabel, NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
 import { hapticAllene, metalCarbonyl } from './hapto';
@@ -939,6 +940,8 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         if (own.length) share1(a.label, own.reduce((s, b) => s + b.order, 0), own);
         continue;
       }
+      // (a group with a bond at each end, CH2CH2 or CONH: each end shares its electrons, X, as the molfile writer joins it)
+      if (labelBridge(doc, a)) { for (const b of plain) share1(a.label, b.order, [b]); continue; }
       // (a metal's line to a later atom of the label joined as that atom's own bond (labelJoinAt), the O
       // of CH2CH(Me)O with a Cl on its CH2, shares an electron, X, as the molfile writer saves it,
       // whatever the label's first atom would give)

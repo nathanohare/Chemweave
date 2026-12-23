@@ -17,7 +17,7 @@ import { aromaticAsSingle, kekuleDoubles } from './aromatic';
 import { flatStandIn, puckeredSixRing } from './ring-views';
 import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
 import { loneIon, readSpecies } from './species';
-import { diatomicBridge } from './diatomic-bridge';
+import { labelBridge, type LabelBridge } from './diatomic-bridge';
 import { bridgingPairs, givenPairs, labelGivesPair } from './given-pairs';
 import { chiralPrefs, flagOwners, flagsByAtom, type ChiralFlag } from './chiral-flag';
 import type { Vec } from '../geom';
@@ -891,10 +891,11 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const labelAt = new Map<number, { base: number; label: string; ext: number; read: number; n: number }>();
   // (and where metals' lines to a label join it when not one at a time by their characters: metalEnds)
   const ends = new Map<number, { k: number; gives: boolean }>();
-  // (an N2 or O2 label between two atoms: the bond that meets its second atom, diatomicBridge)
-  const bridgeEnd = new Map<number, number>();
+  // (an N2, O2 or CH2CH2 label between two atoms: the bond that meets a later atom of it, and which; labelBridge)
+  const bridgeEnd = new Map<number, LabelBridge>();
   const endOf = (id: number, b: Bond): number => {
-    if (bridgeEnd.get(id) === b.id) return attach.get(id)! + 1;
+    const far = bridgeEnd.get(id);
+    if (far?.second === b.id) return attach.get(id)! + far.at;
     const L = labelAt.get(id);
     const e = L && !isMetalAtom(doc.atoms.get(id)) && ends.get(b.id);
     if (e && e.k < L.n) return L.base + e.k;
@@ -1260,9 +1261,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // SMILES can only join by an ordinary bond: else it would lose a hydrogen. Written as a drawn line from such a
       // ligand is, a coordination bond, for the engine too; #1503)
       if (g && !carbonyl) g = (a.group ? givenPairs(g, '', { files: true, ext: own }) : givenPairs(g, a.label, { files: files || opts.coordination, ext: own - later, later: laterAt })) ?? g;
+      const bridge = charged.has(id) ? null : labelBridge(doc, a);
+      if (bridge) { g = bridge.graph; bridgeEnd.set(id, bridge); }
       if (!g) unknown.push(a.label);
-      const bridge = charged.has(id) ? null : diatomicBridge(doc, a);
-      if (bridge) { g = bridge.graph; bridgeEnd.set(id, bridge.second); }
     }
     // (for a file, a label standing for an undefined group, R1, Ar, X, is written as that label)
     const dummyLabel = !!a.label && (!g || (files && g.atoms.length === 1 && g.atoms[0].dummy));
@@ -1312,14 +1313,14 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const mx = near.reduce((t, p) => t + (p.x - first.x) / L, 0) / (near.length || 1), my = near.reduce((t, p) => t - (p.y - first.y) / L, 0) / (near.length || 1);
       const len = Math.hypot(x - mx, y - my);
       laid = layOutGroup(g, x, y, near.length && len > 1e-6 ? { x: (x - mx) / len, y: (y - my) / len } : { x: 1, y: 0 });
-      // (one between two atoms: its two atoms side by side where the label is, each towards its own neighbor)
-      const far = doc.bonds.get(bridgeEnd.get(id) ?? -1);
-      if (far) {
+      // (one between two atoms: its atoms along the line where the label is, each end towards its own neighbor)
+      const link = bridgeEnd.get(id), far = link && doc.bonds.get(link.second);
+      if (link && far) {
         const q = doc.atoms.get(far.a1 === id ? far.a2 : far.a1)!, to = stand?.moves.get(q.id) ?? q;
         const other = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).find((b) => b !== far)!;
         const p = doc.atoms.get(other.a1 === id ? other.a2 : other.a1)!, from = stand?.moves.get(p.id) ?? p;
         const dx = to.x - from.x, dy = from.y - to.y, d = Math.hypot(dx, dy) || 1;
-        laid = [-0.25, 0.25].map((s) => ({ x: x + s * dx / d, y: y + s * dy / d }));
+        laid = alongLink(g, link.at).map(([s, t]) => ({ x: x + (s * dx - t * dy) / d, y: y + (s * dy + t * dx) / d }));
       }
       if (files && asGroup(g, a.label!, labelZ(g, a.z), doc.degree(id) > 0)) sgroups.push({ atoms: g.atoms.map((_, k) => base + k), label: a.label! });
     }
@@ -1814,6 +1815,26 @@ function multipleGroups(groups: RepeatToWrite[], map: number[], sgroups: MSgroup
     out.push({ kind: g.kind, atoms: all, parents: flat[0], mult: g.mult, label: g.label, brackets: g.brackets.map(([p, q]) => [(p.x - first.x) / L, -(p.y - first.y) / L, (q.x - first.x) / L, -(q.y - first.y) / L]), ...(g.round ? { round: true } : {}) });
   }
   return out;
+}
+
+/**
+ * Where the atoms of a group with a bond at each end (labelBridge) go, along the line from one neighbor to the other and
+ * across it, in bond lengths: the chain from its first atom to atom `end` within the label's half bond, its other atoms beside it.
+ */
+function alongLink(g: MiniGraph, end: number): [number, number][] {
+  const from = new Map<number, number>([[0, -1]]), queue = [0];
+  for (const k of queue) for (const b of g.bonds) if (b.a === k || b.b === k) { const o = b.a === k ? b.b : b.a; if (!from.has(o)) { from.set(o, k); queue.push(o); } }
+  const path: number[] = [];
+  for (let k = end; k >= 0; k = from.get(k) ?? -1) path.unshift(k);
+  const out = new Map<number, [number, number]>(path.map((k, i) => [k, [path.length > 1 ? i / (path.length - 1) / 2 - 0.25 : 0, 0]]));
+  const beside = new Map<number, number>();
+  for (const k of queue) {
+    if (out.has(k)) continue;
+    const p = from.get(k)!, n = beside.get(p) ?? 0, [s, t] = out.get(p)!;
+    beside.set(p, n + 1);
+    out.set(k, [s + 0.05 * n, t + (t < 0 || (!t && n % 2) ? -0.25 : 0.25)]);
+  }
+  return g.atoms.map((_, k) => out.get(k) ?? [0, 0]);
 }
 
 /**

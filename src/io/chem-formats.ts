@@ -28,6 +28,7 @@ import { sdTitle } from './sd-text';
 import { C4W_NS, cmlLabel, MAX_CML_LABEL } from './cml';
 import { Doc, pairsToGive, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, keepOnPage, shiftDrawing, type Arrow, type BondDisplay, type Caption, type EnhancedStereo, type StepRoles, type UsedStereoGroups } from '../model';
 import type { DocStyle } from '../style';
+import { graphSmilesOf } from '../chem/group-smiles';
 import { ETA_LIGAND_VALENCE, elementNumber, hasImplicitH, implicitHydrogens, isMetal, spinOneIsSinglet, SYMBOLS, v2000LineMass } from '../chem/elements';
 import { hLabel, statedHLabel } from '../chem/hydrogen-count';
 import { inCisRing } from '../chem/stereo-ring';
@@ -44,7 +45,7 @@ import { givenPairs } from '../chem/given-pairs';
 import { expandNumbered, numberedLeft, repeatCount, repeatGroups, REPEAT_FILE_CAP, speciesDrawnOut, type RepeatExpansion, type RepeatGroup } from '../chem/polymer';
 import { v2000Counts, v2000Lines } from '../chem/engine-guard';
 import { parseNoDoctype, xmlChars } from './xml';
-import { atomLabelGraph, CARBONYL_AS_DRAWN, chargedDiatomic, diatomicOrder, isCarbonylLabel, isGenericLabel, kekuleForms, kekulize, labelGraph, MAX_LABEL_ATOMS, sameGroupGraph, type MiniGraph } from '../chem/labels';
+import { atomLabelGraph, CARBONYL_AS_DRAWN, chargedDiatomic, diatomicOrder, isCarbonylLabel, isGenericLabel, kekuleForms, kekulize, labelGraph, linkRead, MAX_LABEL_ATOMS, sameGroupGraph, type MiniGraph } from '../chem/labels';
 import { labelCharge } from '../label-charge';
 import { plainText } from '../richtext';
 import { arialWidth } from '../text-metrics';
@@ -104,6 +105,9 @@ export interface FBond {
   order: number;
   stereo?: FStereo;
   dative?: boolean;
+  /** The character of the label it meets, at each end (contract: a label with a bond at each end). */
+  atA?: number;
+  atB?: number;
   /** A hydrogen bond (a the H): V3000 and KET bond type 10. */
   hbond?: boolean;
   /**
@@ -948,6 +952,16 @@ function contract(mol: FMol, groups: SupGroup[], ours = false): FMol {
         headOf.set(p, p);
         headOf.set(q, p);
         moved.set(q, p);
+      } else {
+        // (a chain or other group with a bond at each end, (CH2)2 or CONH, as the writer here writes it; labelBridge)
+        const link = linkedAsWritten(g.label, mol, g.atoms, inside, crossing, inG);
+        if (link) {
+          const u = mol.atoms[link.left], v = mol.atoms[link.right];
+          mol.atoms[p] = { sym: g.label, x: (u.x + v.x) / 2, y: (u.y + v.y) / 2, label: true };
+          for (const k of g.atoms) { headOf.set(k, p); if (k !== p) { drop.add(k); moved.set(k, p); } }
+          // (the bond at the right end says so, where the ends differ: by the page alone it could be read the other way round)
+          if (link.differ) { const x = link.last, i = mol.bonds.indexOf(x), ch = g.label.length - 1; mol.bonds[i] = inG.has(x.a) ? { ...x, atA: ch } : { ...x, atB: ch }; }
+        }
       }
       continue;
     }
@@ -1014,6 +1028,47 @@ function contract(mol: FMol, groups: SupGroup[], ours = false): FMol {
     ...(b.endpts ? { endpts: [...new Set(b.endpts.map((k) => renum.get(k) ?? renum.get(headOf.get(k) ?? -1)).filter((k): k is number => k !== undefined))] } : {}) }));
   const units = mol.units?.map((u) => ({ ...u, atoms: [...new Set(u.atoms.map((k) => renum.get(k) ?? renum.get(headOf.get(k) ?? -1) ?? -1))] }));
   return { ...mol, atoms, bonds, ...(units ? { units } : {}), ...(topoLeft ? { topoLeft } : {}) };
+}
+
+/**
+ * A group of a file joined by a bond at each of two atoms, when it is its label read with a bond at each end (linkRead)
+ * as the writer here writes it: the atoms at the label's left and right ends, the bond at the right end, and whether the ends differ.
+ */
+function linkedAsWritten(label: string, mol: FMol, atoms: number[], inside: readonly FBond[], crossing: readonly FBond[], inG: ReadonlySet<number>): { left: number; right: number; last: FBond; differ: boolean } | null {
+  if (crossing.length !== 2 || crossing.some((x) => x.dative || x.hbond || x.endpts)) return null;
+  for (const [l, r] of [[crossing[0], crossing[1]], [crossing[1], crossing[0]]]) {
+    const link = linkRead(label, l.order, r.order);
+    if (!link || link.graph.atoms.length !== atoms.length) continue;
+    const end = (x: FBond) => (inG.has(x.a) ? x.a : x.b);
+    if (end(l) !== atoms[link.left] || end(r) !== atoms[link.right]) continue;
+    const plain = atoms.every((k, i) => { const x = mol.atoms[k], w = link.graph.atoms[i]; return !!x && x.sym === SYMBOLS[w.z] && !x.label && !x.charge && !x.iso === !w.iso && (x.iso ?? 0) === (w.iso ?? 0) && !x.rad && !x.enh && !x.map; });
+    // (a benzene ring's bonds by either way of drawing them)
+    const between = (a: number, b: number) => `${Math.min(a, b)}-${Math.max(a, b)}`, round = new Set(link.graph.bonds.filter((b) => b.order === 1.5).map((b) => between(atoms[b.a], atoms[b.b])));
+    const key = (a: number, b: number, order: number) => { const k = between(a, b); return round.has(k) ? k : `${k}:${order}`; };
+    const want = link.graph.bonds.map((b) => key(atoms[b.a], atoms[b.b], b.order)).sort().join(), have = inside.map((b) => key(b.a, b.b, b.order)).sort().join();
+    // (not one drawn with stereo of its own, a cis or trans CH=CH, which the label couldn't say)
+    if (!plain || want !== have || inside.some((b) => b.stereo && b.stereo !== 'wavy') || inside.some((b) => b.order === 2 && !round.has(between(b.a, b.b)) && bent(mol, b, inside, crossing))) continue;
+    const from = (k: number) => graphSmilesOf(startingAt(link.graph, k));
+    return { left: atoms[link.left], right: atoms[link.right], last: r, differ: from(link.left) !== from(link.right) };
+  }
+  return null;
+}
+
+/** The graph with atom `k` first. */
+function startingAt(g: MiniGraph, k: number): MiniGraph {
+  const swap = (i: number) => (i === 0 ? k : i === k ? 0 : i);
+  return { atoms: g.atoms.map((_, i) => g.atoms[swap(i)]), bonds: g.bonds.map((b) => ({ ...b, a: swap(b.a), b: swap(b.b) })) };
+}
+
+/** Whether a double bond's neighbors stand off its line at both ends, so its places say cis or trans. */
+function bent(mol: FMol, b: FBond, ...others: (readonly FBond[])[]): boolean {
+  const p = mol.atoms[b.a], q = mol.atoms[b.b], dx = q.x - p.x, dy = q.y - p.y, l = Math.hypot(dx, dy) || 1;
+  const off = (at: number, o: FAtom) => others.flat().some((x) => {
+    if (x === b || (x.a !== at && x.b !== at)) return false;
+    const n = mol.atoms[x.a === at ? x.b : x.a], e = Math.hypot(n.x - o.x, n.y - o.y) || 1;
+    return Math.abs((n.x - o.x) * dy - (n.y - o.y) * dx) / (l * e) > 0.05;
+  });
+  return off(b.a, p) && off(b.b, q);
 }
 
 /**
@@ -2711,7 +2766,7 @@ export function sceneToDoc(scene: FScene, style: DocStyle, page: Doc['page'] = n
       const byAtom = bondsByAtom(m.bonds);
       for (const b of m.bonds) {
         if (ids[b.a] === undefined || ids[b.b] === undefined || b.a === b.b) continue;
-        doc.addBond(ids[b.a], ids[b.b], bondOrderOf(b, centres), centres.has(b.a) || centres.has(b.b) ? 'solid' : bondDisplay(m, b, !!opts.fromFile, byAtom), circles.has(b) ? { circle: true } : {});
+        doc.addBond(ids[b.a], ids[b.b], bondOrderOf(b, centres), centres.has(b.a) || centres.has(b.b) ? 'solid' : bondDisplay(m, b, !!opts.fromFile, byAtom), { ...(circles.has(b) ? { circle: true } : {}), ...(b.atA ? { beginAttach: b.atA } : {}), ...(b.atB ? { endAttach: b.atB } : {}) });
         stats.bonds++;
       }
       drawMulticentres(doc, centres, ids);
@@ -2830,7 +2885,7 @@ export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, o
   const byAtom = bondsByAtom(m.bonds);
   for (const b of m.bonds) {
     if (ids[b.a] === undefined || ids[b.b] === undefined || b.a === b.b) continue;
-    doc.addBond(ids[b.a], ids[b.b], bondOrderOf(b, centres), centres.has(b.a) || centres.has(b.b) ? 'solid' : bondDisplay(m, b, !!opts.fromFile, byAtom), circles.has(b) ? { circle: true } : {});
+    doc.addBond(ids[b.a], ids[b.b], bondOrderOf(b, centres), centres.has(b.a) || centres.has(b.b) ? 'solid' : bondDisplay(m, b, !!opts.fromFile, byAtom), { ...(circles.has(b) ? { circle: true } : {}), ...(b.atA ? { beginAttach: b.atA } : {}), ...(b.atB ? { endAttach: b.atB } : {}) });
   }
   drawMulticentres(doc, centres, ids);
   plainOnLines(doc, m, ids);
