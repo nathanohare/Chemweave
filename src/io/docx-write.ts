@@ -3162,7 +3162,7 @@ const legacyShadow = (r: TextRun) => !!r.shadow && /<w:shadow\b(?![^>]*w:val="(0
 
 /** A run's underline: its kind (single when not given) and its own colour (17.3.2.40). */
 function underlineXml(r: TextRun): string {
-  const kind = r.ukind && /^[A-Za-z]+$/.test(r.ukind) ? EXCEL_U[r.ukind] ?? r.ukind : 'single';
+  const kind = r.ukind && /^[A-Za-z]+$/.test(r.ukind) ? (Object.hasOwn(EXCEL_U, r.ukind) ? EXCEL_U[r.ukind] : r.ukind) : 'single';
   return `<w:u w:val="${kind}"${r.ucolor ? ` w:color="${hex6(r.ucolor)}"` : ''}/>`;
 }
 /** Excel's underline kinds Word has no name for (text pasted from a sheet): the plain ones. */

@@ -674,7 +674,7 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
     if (dash && dash !== 'solid') s.dash = /dot/i.test(dash) && !/dash/i.test(dash) ? 'dot' : 'dash';
     const m = kid(ser, 'marker');
     const sym = val(m, 'symbol');
-    if (sym) s.marker = MARKER_FROM[sym] ?? 'circle';
+    if (sym) s.marker = Object.hasOwn(MARKER_FROM, sym) ? MARKER_FROM[sym] : 'circle';
     const size = numVal(m, 'size');
     if (size && size !== 5) s.markerSize = Math.round(size / 0.75);
     // (the marker's fill colour where it has a fill, as for the series: a theme fill with a border of
