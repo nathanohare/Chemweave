@@ -133,11 +133,14 @@ export function textToTable(t: DocText, first: number, last: number, opts: TextT
   const style = rt.styleOf(rt.sliceRuns(t.runs, start, Math.max(start + 1, end))[0] ?? { text: '' });
   const atEnd = end >= text.length;
   // (the comments on any of its text go on the table, as a comment on part of a cell does when a file is read: docx-read.ts cmtOnObject)
-  const cmt = cmtString(new Set(rt.sliceRuns(t.runs, start, end).flatMap((r) => cmtIds(r.cmt))));
+  // (one only on the last paragraph's end mark too, unless it goes on into the text after it)
+  const idsIn = (a: number, b: number) => rt.sliceRuns(t.runs, a, b).flatMap((r) => cmtIds(r.cmt));
+  const beyond = new Set(atEnd ? [] : idsIn(end + 1, end + 2));
+  const cmt = cmtString(new Set([...idsIn(start, end), ...(atEnd ? [] : idsIn(end, end + 1)).filter((c) => !beyond.has(c))]));
   const runs = rt.normalizeRuns([
     ...rt.sliceRuns(t.runs, 0, start),
     { ...objectRun(id, cleanStyle(style)), ...(cmt ? { cmt } : {}) },
-    ...(atEnd ? [{ ...cleanStyle(style), text: '\n' }] : []),
+    ...(atEnd ? [{ ...cleanStyle(style), cmt: undefined, text: '\n' }] : []),
     ...rt.sliceRuns(t.runs, end, text.length),
   ]);
   // a table's paragraph has no spacing or indent of its own (as in Word)
@@ -339,7 +342,14 @@ export function tableToText(t: DocText, id: number, sep: Separator): { t: DocTex
     }
     count.step(ps[i]);
   });
-  const body = rt.normalizeRuns([...rt.sliceRuns(t.runs, 0, at), ...runs, ...rt.sliceRuns(t.runs, at + 1, text.length)]);
+  let before = rt.sliceRuns(t.runs, 0, at), after = rt.sliceRuns(t.runs, at + 1, text.length);
+  // (with no text to go on, as an empty table's of one cell: on the paragraph break the table's place ends with, or at the end the one before it)
+  if (cmts.length && !runs.length) {
+    const on = (r: TextRun): TextRun => ({ ...r, cmt: cmtString(new Set([...cmtIds(r.cmt), ...cmts])) });
+    if (text[at + 1] === '\n') after = [...rt.sliceRuns(after, 0, 1).map(on), ...rt.sliceRuns(after, 1, text.length)];
+    else if (text[at - 1] === '\n') before = [...rt.sliceRuns(before, 0, at - 1), ...rt.sliceRuns(before, at - 1, at).map(on)];
+  }
+  const body = rt.normalizeRuns([...before, ...runs, ...after]);
   const objects: Record<number, DocObject> = { ...t.objects };
   delete objects[id];
   const length = rt.plainText(runs).length;

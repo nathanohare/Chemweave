@@ -401,7 +401,11 @@ function readStyles(docs: (Document | null)[]): Styles {
         const fs = t?.getAttributeNS(FO, 'font-style');
         if (fs === 'italic') s.italic = true; else if (fs === 'normal') s.italic = false;
         const ul = t?.getAttributeNS(STYLE, 'text-underline-style');
-        if (ul) s.underline = ul !== 'none';
+        if (ul) {
+          s.underline = ul !== 'none';
+          // (a double line as Excel's own; the other kinds have none there)
+          s.excel = s.underline && t?.getAttributeNS(STYLE, 'text-underline-type') === 'double' ? { u: 'double' } : null;
+        }
         const col = t?.getAttributeNS(FO, 'color');
         if (col && /^#[0-9a-f]{6}$/i.test(col)) s.color = col.toLowerCase() !== '#000000' ? col.toLowerCase() : null;
         const c = kid(st, 'table-cell-properties');

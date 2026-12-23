@@ -52,7 +52,7 @@ import { bibliography, piecesText, type Reference } from '../document/references
 import { preferredStyle } from '../document/cite-styles';
 import { bibInstr, newZoteroPrefs, splitPrefs, writeCite } from '../document/live-cites';
 import { TOC_INDENT, captionSwitch, entryRuns, tocEntries, tocMark, tofEntries, type TocEntry } from '../document/toc';
-import { INDEX_INDENT, authorities, indexInstr, indexItems, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
+import { INDEX_INDENT, authorities, indexInstr, indexItems, indexSep, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
 import { ALG_SIDS, type Protection } from '../document/protect';
 import { parseFmt, parseRev, revText } from '../document/revisions';
 import { mirrorCxSmiles } from '../chem/namer';
@@ -1187,6 +1187,8 @@ class DocxWriter {
   private afterJoined = '';
   /** The last paragraph with parts after a page or column break written after it (joined). */
   private brokenBefore = '';
+  /** The paragraph settings of the line last written as runs alone (paragraphXml, bodyOnly), without its page break. */
+  private joinedProps = '';
   /** joinTo, with the embedded parts of the line joined after the paragraph. */
   private joined(para: string, body: string, ps?: ParaStyle): string {
     const after = this.afterJoined;
@@ -1194,10 +1196,13 @@ class DocxWriter {
     // (nothing but the parts in the line: no line break for it, but a page or column break it starts with is written before them, as before a table)
     if (after && !body) {
       const brk = ps ? breakBefore(ps, false) : '';
-      return brk ? (this.brokenBefore = para + brk + after) : para + after;
+      // (and more parts after such a break go on after it: text joined later still goes after them all)
+      const all = para + brk + after;
+      if (brk || para === this.brokenBefore) this.brokenBefore = all;
+      return all;
     }
-    // (text joined after such a break is a paragraph of its own after the parts, not put back before them)
-    if (para === this.brokenBefore) return `${para}${ps ? breakBefore(ps, false) : ''}<w:p>${body}</w:p>${after}`;
+    // (text joined after such a break is a paragraph of its own after the parts, not put back before them, in the line's own style and settings)
+    if (para === this.brokenBefore) return `${para}${ps ? breakBefore(ps, false) : ''}<w:p>${this.joinedProps ? `<w:pPr>${this.joinedProps}</w:pPr>` : ''}${body}</w:p>${after}`;
     return joinTo(para, body, ps) + after;
   }
 
@@ -1422,8 +1427,13 @@ class DocxWriter {
     // (a break-only comment at the paragraph's end, after its text; with none, carried on: cmtCarry)
     if (cmtAt.at >= 0 && cmtAt.own) { if (runs.some((r) => r.text)) out.push(this.cmtBreakXml(cmtAt.at)); else this.carryBreak(cmtAt.at); }
     // a line after a line break: just its runs, to go in the paragraph before it
-    if (bodyOnly) return out.join('');
+    if (bodyOnly) { this.joinedProps = pPr.filter((x) => x !== '<w:pageBreakBefore/>').join(''); return out.join(''); }
     return `<w:p>${pPr.length ? `<w:pPr>${pPr.join('')}</w:pPr>` : ''}${colBreak}${note?.lead ?? ''}${out.join('')}</w:p>`;
+  }
+
+  /** A table style's id in the file: TableNormal for the default one (Normal Table) that the file read had under another id. */
+  private tableStyleId(id: string): string {
+    return isNormalTable((this.t.tableStyles?.[id] ?? builtInStyle(id))?.name ?? '') ? 'TableNormal' : id;
   }
 
   /** The start of a content control kept from the file read: its properties as they were, with a fresh id. */
@@ -1566,7 +1576,7 @@ class DocxWriter {
    */
   private indexField(o: Extract<DocObject, { kind: 'index' }>, ps: ParaStyle): string {
     const items = indexItems(this.t, this.markPage, o.letters, this.gone);
-    return this.listField(indexInstr(o), items, ps, !!o.right, (it) => (it.level === 0 ? 'IndexHeading' : it.level === 1 ? 'Index1' : 'Index2'));
+    return this.listField(indexInstr(o), items, ps, !!o.right, (it) => (it.level === 0 ? 'IndexHeading' : it.level === 1 ? 'Index1' : 'Index2'), indexSep(o));
   }
 
   /** A table of authorities as Word's TOA fields: one for each category listed (Word's way), each with its heading. */
@@ -1576,8 +1586,8 @@ class DocxWriter {
     return cats.map((c) => this.listField(toaInstr(c, o.passim), toaItems(this.t, c, this.markPage, o.passim, this.gone), ps, true, (it) => (it.level === 0 ? 'TOAHeading' : 'TableofAuthorities'))).join('');
   }
 
-  /** A field whose result is lines of paragraphs (an index, a table of authorities), each in its style, the pages after a comma or a tab. */
-  private listField(instr: string, items: ListItem[], ps: ParaStyle, right: boolean, style: (it: ListItem) => string): string {
+  /** A field whose result is lines of paragraphs (an index, a table of authorities), each in its style, the pages after a comma (or `sep`) or a tab. */
+  private listField(instr: string, items: ListItem[], ps: ParaStyle, right: boolean, style: (it: ListItem) => string, sep = ', '): string {
     // (as wide as the text is where the list stands: its section's page, and one column of it)
     const textW = Math.max(36, this.textW);
     const dirty = this.pages ? '' : ' w:dirty="true"';
@@ -1589,7 +1599,7 @@ class DocxWriter {
       const pPr = `<w:pPr><w:pStyle w:val="${style(it)}"/>${tabs}<w:spacing w:before="0" w:after="0"${line}/></w:pPr>`;
       let body = it.level === 0 ? run('<w:b/>', it.text) : run('', it.text);
       if (it.level) {
-        it.pages.forEach((pg, k) => { body += run('', k === 0 ? (right ? '\t' : ', ') : ', ') + run(`${pg.bold ? '<w:b/>' : ''}${pg.italic ? '<w:i/>' : ''}`, pg.label); });
+        it.pages.forEach((pg, k) => { body += run('', k === 0 ? (right ? '\t' : sep) : ', ') + run(`${pg.bold ? '<w:b/>' : ''}${pg.italic ? '<w:i/>' : ''}`, pg.label); });
         if (it.see) body += run('', it.pages.length || !right ? '. ' : '\t') + run('<w:i/>', it.see.split(/\s+/)[0]) + run('', it.see.slice(it.see.split(/\s+/)[0].length));
       }
       return `<w:p>${pPr}${i === 0 ? begin : ''}${body}${i === items.length - 1 ? end : ''}</w:p>`;
@@ -2563,7 +2573,7 @@ class DocxWriter {
     // a table style: Word's own (written in styles.xml), with the parts it picks out; else the lines themselves
     const styled = !!tab.style && !!(this.t.tableStyles?.[tab.style] ?? builtInStyle(tab.style));
     // (a floating table, its width, indent and AutoFit as Word had them; a table made here has fixed columns)
-    const tblPr = `<w:tblPr>${styled ? `<w:tblStyle w:val="${xml(tab.style!)}"/>` : ''}${tableFloatXml(tab.float)}${tableWidthXml(tab)}<w:jc w:val="${align === 'right' ? 'right' : align === 'center' ? 'center' : 'left'}"/>` +
+    const tblPr = `<w:tblPr>${styled ? `<w:tblStyle w:val="${xml(this.tableStyleId(tab.style!))}"/>` : ''}${tableFloatXml(tab.float)}${tableWidthXml(tab)}<w:jc w:val="${align === 'right' ? 'right' : align === 'center' ? 'center' : 'left'}"/>` +
       `${tab.indent ? `<w:tblInd w:w="${twips(tab.indent)}" w:type="dxa"/>` : ''}${styled ? '' : `<w:tblBorders>${borders}</w:tblBorders>`}${tab.autofit ? '' : '<w:tblLayout w:type="fixed"/>'}` +
       marginsXml('tblCellMar', tab.pad ?? DEFAULT_MARGINS) +
       // (its Table Style Options, kept with a table that has no style for when it gets one)
@@ -2961,8 +2971,11 @@ class DocxWriter {
     for (const id of tstyles) {
       const def = t.tableStyles?.[id] ?? builtInStyle(id);
       // (one with the default table style's id is that style: Word reads a second style with an id as damage)
-      if (def) out.push(id === 'TableNormal' ? tableStyleXml(def).replace('<w:style ', () => '<w:style w:default="1" ') : tableStyleXml(def));
-      if (def && id === 'TableNormal') ownNormal = true;
+      // (and so is one with that style's name and another id, as Word in other languages names it: one style is Normal Table)
+      const normal = this.tableStyleId(id) === 'TableNormal';
+      if (def && normal && ownNormal) continue;
+      if (def) out.push(normal ? tableStyleXml({ ...def, id: 'TableNormal' }).replace('<w:style ', () => '<w:style w:default="1" ') : tableStyleXml(def));
+      if (def && normal) ownNormal = true;
     }
     if (!ownNormal) out.push(`<w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:uiPriority w:val="99"/><w:semiHidden/><w:unhideWhenUsed/>` +
       `<w:tblPr><w:tblInd w:w="0" w:type="dxa"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>`);
@@ -2974,12 +2987,20 @@ class DocxWriter {
     for (const k of t.kept?.styles ?? []) if (k.type === 'paragraph' && !written.has(`paragraph:${k.id}`)) paraIds.add(k.id);
     // (a style id is one style's whatever its kind: Word reads a second style with the id of another as damage)
     const writtenIds = new Set([...written].map((k) => k.slice(k.indexOf(':') + 1)));
+    // (the file's own default table style under another id, "NormaleTabelle": TableNormal, written above, stands for it, also for the styles based on it)
+    const normals = new Set((t.kept?.styles ?? []).filter((k) => k.type === 'table' && k.id !== 'TableNormal' && isNormalTable(/<w:name w:val="([^"]*)"\/>/.exec(k.xml)?.[1] ?? '')).map((k) => k.id));
+    for (const id of tstyles) if (id !== 'TableNormal' && this.tableStyleId(id) === 'TableNormal') normals.add(id);
+    // (and for one that is not kept, as the default one no table uses is not)
+    const tableIds = new Set([...written].filter((k) => k.startsWith('table:')).map((k) => k.slice(6)));
+    for (const k of t.kept?.styles ?? []) if (k.type === 'table' && !normals.has(k.id)) tableIds.add(k.id);
     for (const k of t.kept?.styles ?? []) {
-      if (written.has(`${k.type}:${k.id}`) || writtenIds.has(k.id)) continue;
+      if (written.has(`${k.type}:${k.id}`) || writtenIds.has(k.id) || (k.type === 'table' && normals.has(k.id))) continue;
       // (and two kept styles with one id are one: the first is written)
       writtenIds.add(k.id);
       const lk = k.type === 'character' ? /<w:link w:val="([^"]*)"\/>/.exec(k.xml) : null;
-      const x = lk && !paraIds.has(unxml(lk[1])) ? { ...k, xml: k.xml.replace(lk[0], '') } : k;
+      const on = k.type === 'table' ? /<w:basedOn w:val="([^"]*)"\/>/.exec(k.xml) : null;
+      const x = lk && !paraIds.has(unxml(lk[1])) ? { ...k, xml: k.xml.replace(lk[0], '') }
+        : on && !tableIds.has(unxml(on[1])) ? { ...k, xml: k.xml.replace(on[0], '<w:basedOn w:val="TableNormal"/>') } : k;
       out.push(keptStyleXml(x, this.keptNumIds));
     }
     out.push('</w:styles>');
@@ -3642,6 +3663,9 @@ const unxml = (s: string) => s.replace(/&quot;/g, '"').replace(/&apos;/g, "'").r
  * written as the file had it (`numIds`: the file's list ids to those written), else left out, so
  * it never names a list that isn't there.
  */
+/** Whether a table style's name is Word's default one's, the same in every language (its id is not). */
+const isNormalTable = (name: string): boolean => name.toLowerCase() === 'normal table';
+
 function keptStyleXml(k: { xml: string }, numIds: ReadonlyMap<string, string>): string {
   return k.xml.replace(/<w:numPr\b[^>]*?(?:\/>|>[\s\S]*?<\/w:numPr>)/g, (m) => {
     const id = /<w:numId w:val="([^"]+)"/.exec(m)?.[1];

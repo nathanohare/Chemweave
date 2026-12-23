@@ -1804,7 +1804,10 @@ class DocxReader {
     // (a mark of its own is typed at the start of the note too, where the number would be)
     // (all of a long one, though only its first characters are kept as the mark)
     const mark = own?.text, said = rt.plainText(runs), first = said.length - said.trimStart().length, whole = own?.whole.trim() ?? '';
-    const typed = own && said.startsWith(own.whole) ? own.whole.length : whole && said.startsWith(whole, first) ? first + whole.length : 0;
+    const meant = own && said.startsWith(own.whole) ? own.whole.length : whole && said.startsWith(whole, first) ? first + whole.length : 0;
+    // (not the start of a longer word of the note's own, in one look: "correspondingly" where the mark is "corresponding")
+    const inWord = meant > 0 && /[\p{L}\p{N}]/u.test(said[meant - 1]) && /[\p{L}\p{N}]/u.test(said[meant] ?? '') && rt.normalizeRuns(rt.sliceRuns(runs, meant - 1, meant + 1)).length === 1;
+    const typed = inWord ? 0 : meant;
     if (typed) runs = rt.sliceRuns(runs, typed, rt.plainText(runs).length);
     // (what comes between the number and the text: kept when it isn't Word's one space)
     const lead = /^[ \t]*/.exec(runs.map((x) => x.text).join(''))![0];
