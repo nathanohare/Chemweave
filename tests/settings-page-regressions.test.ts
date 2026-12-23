@@ -9,6 +9,7 @@ import { DEFAULT_NEWMAN_PREFS } from '../src/design/newman-prefs';
 import { STYLE_PRESETS } from '../src/drawing-styles';
 import type { Editor } from '../src/editor/editor';
 import { PAPER, type PageSetup } from '../src/model';
+import { NUDGE_MAX, NUDGE_MIN, nudgeStep } from '../src/editor/input-prefs';
 import { DEFAULT_SETTINGS } from '../src/settings';
 import { aiSettingsDialog } from '../src/ui/ai-settings';
 import { ask } from '../src/ui/ask';
@@ -102,12 +103,16 @@ it('tests the AI connection again on Save after a failed test, with nothing chan
   expect(vi.mocked(ask).mock.calls.at(-1)![2]?.note).toMatch(/^Linked/);
 });
 
+/** What the page's wheel and arrow key rows use. */
+const WHEEL_AND_NUDGE = { wheelPref: DEFAULT_SETTINGS.wheel, nudgePrefs: DEFAULT_SETTINGS.nudge, NUDGE_MAX, NUDGE_MIN, nudgeStep, setNudge: () => {}, macKeys: (t: string) => t };
+
 it('disables fixed edge appearance controls while preserving their values', async () => {
   vi.mocked(ask).mockResolvedValueOnce(null);
   const open = shell<() => Promise<void>>(shellFunction('canvasViewSettings'), 'canvasViewSettings', {
     pageLook: DEFAULT_SETTINGS.pageLook, orientPrefs: DEFAULT_SETTINGS.orient, PAPER,
     defaultPage: null, rulerPrefs: { units: 'in' }, ask,
     docMode: null, showGuides: () => {}, setPageLook: () => {}, setOrient: () => {}, storeSettings: () => {},
+    ...WHEEL_AND_NUDGE,
   });
   await open();
   const fields = vi.mocked(ask).mock.calls[0][1];
@@ -149,7 +154,7 @@ it.each([false, true])('keeps all fixed page settings when changing ruler units 
         ...(newPaper ? { defaultPaper: newPaper } : {}),
         rulerUnits: 'cm',
       }),
-      docMode: null, showGuides: () => {}, setPageLook: () => {}, setOrient: () => {}, storeSettings: () => {},
+      docMode: null, showGuides: () => {}, setPageLook: () => {}, setOrient: () => {}, storeSettings: () => {}, ...WHEEL_AND_NUDGE,
     });
   expect(await save()).toBe(fixed);
   expect(rulerPrefs.units).toBe('cm');

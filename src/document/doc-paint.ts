@@ -248,13 +248,9 @@ export function turnItems(items: Item[], o: { x: number; y: number; w: number; h
   });
 }
 
-/**
- * The bars in the left margin by lines with tracked changes: grey in All Markup, red in Simple Markup (as Word's).
- * In the views without pages all at `x`, and only those that `shows` says are on the screen.
- */
 export function drawChangeBars(ctx: CanvasRenderingContext2D, lay: DocLayout, page: number, x?: number, shows?: (y1: number, y2: number) => boolean): void {
-  for (const b of lay.changeBars) {
-    if (b.page !== page || (shows && !shows(b.y1, b.y2))) continue;
+  for (const b of lay.barsOn(page)) {
+    if (shows && !shows(b.y1, b.y2)) continue;
     ctx.fillStyle = b.simple ? '#c00000' : '#808080';
     ctx.fillRect((x ?? b.x) - 0.5, b.y1, 1, b.y2 - b.y1);
   }

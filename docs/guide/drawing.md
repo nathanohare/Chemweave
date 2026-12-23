@@ -334,7 +334,7 @@ Select something and:
 
 - drag it to move it (with any tool: the pointer turns into a hand over a selection);
 - drag the round handle above the selection to turn it;
-- use the arrow keys to nudge it 1 pt, or Shift+arrow for 10 pt;
+- use the arrow keys to nudge it 1 pt, or Shift+arrow for 10 pt (**Edit ▸ Settings ▸ Canvas Page and Navigation** sets both distances);
 - press Alt+← or Alt+→ to turn it 1°, Alt+↑ or Alt+↓ for 15°.
 
 The **Format** menu has:
@@ -435,7 +435,7 @@ These follow the structure when it moves. Several stack up: ID label first, then
 R/S and E/Z are calculated for every structure as you draw.
 
 - **View ▸ Show R/S Preview** shows every label in red, on screen only.
-- **Chemistry ▸ Stereo ▸ Show Stereo Labels (R/S, E/Z)** adds them to the selected structures (or all) as part of the drawing; they update themselves after edits. Select a stereocenter to hide its label or type your own, such as (R*).
+- **Chemistry ▸ Stereo ▸ Show Stereo Labels (R/S, E/Z)** adds them to the selected structures (or all) as part of the drawing; they update themselves after edits. Select a stereocenter to hide its label or type your own, such as (R*); **Label size (pt)** beside it sets the size of the selected labels. **Edit ▸ Settings ▸ Structure Drawing** has **Stereo labels in parentheses** (off: R rather than (R)) for automatic labels and those read from files, and **Stereo label size** for new labels. Labels read from a file keep their size until you change it with **Label size (pt)**.
 - Plain bold bonds count as wedges and plain hashed bonds as hashed wedges, as in ChemDraw. Where R or S would depend on what an R or Ar group is, no label is given.
 - **Axial chirality** (biaryls, N-aryl lactams, indoles and anilides, allenes, alkylidenecycloalkanes) is labeled Ra or Sa by IUPAC rule P-93.5.1. Draw the groups on one end of the axis with a wedge and a hash (or one wedge) to show which way around it is. Without that, or when one end has two of the same group, no label is shown. **Edit ▸ Settings** writes them as P/M instead (Ra = M, Sa = P).
 - **Stereo Group (abs, &, or)…**: marks selected stereocenters as abs (known as drawn), &1 (a mixture of both forms) or or1 (one form, not known which).
@@ -710,7 +710,7 @@ On the page it works as an MO diagram does: drag a level, click a split level to
 
 Choose **Insert ▸ Lab Figures ▸ Crystal Structure (CIF)…**, or drop a .cif file on the page. Open the CIF file from your X-ray structure and it is shown as thermal ellipsoids (ORTEP, at 30, 50, 70 or 90% probability, with or without principal ellipses) or ball-and-stick. The molecule is completed by the crystal's symmetry, so one sitting on an inversion center is drawn whole.
 
-Drag to rotate it, Shift+drag (or the right button) to rotate it in the plane of the page, use the wheel to magnify, and drag a label to move it; **Best** looks along its thinnest direction, and **Along a/b/c** down a cell axis. Hydrogen atoms, color and labels can be switched off, and the **Shown** list hides a molecule or a disorder part. The **Crystal data** tab lists the formula, cell, space group, R factors and the rest, and **Copy Table** copies it for Word or Excel. **Place on Page** draws it as ovals, lines and text; double-click it to turn it again or change how it is drawn.
+Drag to rotate it, Shift+drag (or the right button) to rotate it in the plane of the page, use the wheel to magnify, and drag a label to move it; **Best** looks along its thinnest direction, and **Along a/b/c** down a cell axis. Hydrogen atoms, color and labels can be switched off, and the **Shown** list hides a molecule or a disorder part. Where it lists molecules with deuterium, **Deuterium as D in formulas** can be switched off to count deuterium as H. The **Crystal data** tab lists the formula, cell, space group, R factors and the rest, and **Copy Table** copies it for Word or Excel. **Place on Page** draws it as ovals, lines and text; double-click it to turn it again or change how it is drawn.
 
 ### Transition state brackets and reaction roles
 
@@ -750,7 +750,7 @@ Drag to rotate it, Shift+drag (or the right button) to rotate it in the plane of
 - **Steps** lists what each step does: how many atoms are paired and which bonds break and form, numbered as ChemDraw numbers the atoms.
 - **Edit Pairing…** shows the starting structure beside the product. Click an atom on the left, then the atom it becomes on the right; click a paired atom on the left again to unpair it. Red bonds break, green bonds form, and orange numbers are atoms with no partner. Your pairs are kept and the rest is matched automatically, unless you check **Use only my pairs**. **Group shifts** (a methyl that moves to the next carbon, typed as `14-17>21`: bond 14–17 keeps its 14 end and swings its 17 end onto 21) and **Moving double bonds** (an enol becoming a ketone, typed as `7-8>4-7`: the 7=8 double bond moves onto 4–7) are typed in the starting structure's numbers. **Save Pairing** keeps it with the arrow, so it is saved in the .cdxml file. A step across an equivalency sign (shown as **(turn)**) has no arrow, so its pairing is kept with the structure after the sign instead, and is saved in the .cdxml file in the same way (imported pairings too).
 - **Save MP4…** writes a video at the width you set, using the computer's own H.264 encoder (Windows and macOS have one; if yours doesn't, the window says so and you can save a GIF instead). MP4s are smaller and sharper than GIFs and keep the exact frame rate.
-- **Save GIF…** writes an animated GIF at the width you set; **Save PNG Frames…** writes every frame as a PNG, in one zip. GIFs store frame times in hundredths of a second, so 24 frames per second plays at 25.
+- **Save GIF…** writes an animated GIF at the width you set, which plays over and over unless **Loop GIF** is off (then it plays once and stops on its last frame); **Save PNG Frames…** writes every frame as a PNG, in one zip. GIFs store frame times in hundredths of a second, so 24 frames per second plays at 25.
 - In Presentation mode, **Put on Slide** places the animation on the current slide as a video (or a GIF where there is no video encoder). It plays on its own, looping, in the slide show and in PowerPoint, and its picture shows the first frame while you edit.
 - **Import Pairing…** and **Export Pairing…** read and write cdxmorph's `.mapping.json` files, so a pairing made in either program works in the other.
 

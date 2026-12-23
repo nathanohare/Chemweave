@@ -34,7 +34,7 @@ import { writeCdxml } from './cdxml-write';
 import { embedDrawingOf } from './picture-embed';
 import { REF_FIELDS, remapField, type RefKind } from './remap-refs';
 import { cdxmlToCdx } from './cdx';
-import { chemdrawProg, chemdrawInObject, chemdrawObject, chemdrawObjectName, embeddedPart, OLE_REL, OLE_TYPE } from './ole-object';
+import { chemdrawProg, chemdrawInObject, chemdrawObject, chemdrawObjectName, OLE_REL, OLE_TYPE, WrittenObjects } from './ole-object';
 import { extractDrawing } from './clipboard';
 import { contentsAlt, titleOverlaps, roughCaptionBox } from '../accessibility';
 import type { Selection } from '../editor/editor';
@@ -1867,6 +1867,7 @@ class Writer {
 
   /** The parts of other programs' objects written so far. */
   private embedParts = 0;
+  private objects = new WrittenObjects();
 
   /**
    * Another program's object from the file read (Shape.embed: an Excel worksheet, a Word document,
@@ -1877,8 +1878,9 @@ class Writer {
    */
   private async embeddedObject(path: string, p: Shape, box: Rect, id: number): Promise<string | null> {
     if (!p.embed) return '';
-    let e: ReturnType<typeof embeddedPart>;
-    try { e = embeddedPart(p.embed); } catch { return null; }
+    let it: ReturnType<WrittenObjects['of']>;
+    try { it = this.objects.of(p.embed); } catch { return null; }
+    const e = it.part;
     let pic: { mime: string; bytes: Uint8Array; ext?: string } | null = null;
     let ext: string | undefined;
     try { pic = fromDataUrl(p.src ?? ''); ext = mediaExt(pic); } catch { pic = null; }
@@ -1890,11 +1892,14 @@ class Writer {
       if (png?.length) { pic = { mime: 'image/png', bytes: png }; ext = 'png'; } else pic = null;
     }
     if (!pic || !ext) { this.pictureLost(PICTURE_STANDIN_OBJECT_NOTE); pic = { mime: 'image/png', bytes: placeholderPng() }; ext = 'png'; }
-    let part: string;
-    do part = `ppt/embeddings/${e.base}${++this.embedParts}.${e.ext}`; while (this.pkg.has(part) || this.oleParts.has(part.toLowerCase()) || [...(this.deck.oleKept?.values() ?? [])].some((k) => k.part?.toLowerCase() === part.toLowerCase()));
-    // (noted with the ChemDraw objects' parts, so a ChemDraw object written after it takes another name)
-    this.oleParts.set(part.toLowerCase(), e.bytes);
-    this.pkg.add(part, e.bytes, e.type);
+    let part = it.share ?? '';
+    if (!part) {
+      do part = `ppt/embeddings/${e.base}${++this.embedParts}.${e.ext}`; while (this.pkg.has(part) || this.oleParts.has(part.toLowerCase()) || [...(this.deck.oleKept?.values() ?? [])].some((k) => k.part?.toLowerCase() === part.toLowerCase()));
+      // (noted with the ChemDraw objects' parts, so a ChemDraw object written after it takes another name)
+      this.oleParts.set(part.toLowerCase(), e.bytes);
+      this.pkg.add(part, e.bytes, e.type);
+      it.wrote(part);
+    }
     const rid = this.pkg.relate(path, e.rel, fromPpt(path, part));
     const blip = this.addMedia(path, pic.bytes, ext, pic.mime);
     const w = emu(box.x2 - box.x1), h = emu(box.y2 - box.y1);
