@@ -287,6 +287,53 @@ export function typeInto(box: HTMLElement, text: string, flash: (m: string) => v
   document.execCommand('insertText', false, oneLine ? t.replace(/\s*\n\s*/g, ' ') : t);
 }
 
+/** Where the selection in a box starts and ends, as [line, characters into it] (null: not in the box). */
+export type BoxSelection = [[number, number], [number, number]];
+export function selectionIn(box: HTMLElement): BoxSelection | null {
+  const sel = getSelection();
+  if (!sel?.rangeCount) return null;
+  const r = sel.getRangeAt(0);
+  if (!box.contains(r.startContainer) || !box.contains(r.endContainer)) return null;
+  const lines = [...box.childNodes];
+  const place = (n: Node, at: number): [number, number] => {
+    if (n === box) return at < lines.length || !lines.length ? [at, 0] : [lines.length - 1, lines.at(-1)!.textContent!.length];
+    const i = lines.findIndex((x) => x.contains(n)), to = document.createRange();
+    to.setStart(lines[i], 0);
+    to.setEnd(n, at);
+    return [i, to.toString().length];
+  };
+  return [place(r.startContainer, r.startOffset), place(r.endContainer, r.endOffset)];
+}
+/** The selection put back in a box that was drawn again with the same text. */
+export function selectIn(box: HTMLElement, [from, to]: BoxSelection): void {
+  const sel = getSelection(), r = document.createRange();
+  const place = ([line, n]: [number, number]): [Node, number] => {
+    const l = box.childNodes[Math.min(line, box.childNodes.length - 1)];
+    if (!l) return [box, 0];
+    const walk = document.createTreeWalker(l, NodeFilter.SHOW_TEXT);
+    let last: Text | null = null;
+    for (let t = walk.nextNode() as Text | null; t; t = walk.nextNode() as Text | null) {
+      // (never inside a mention, which can't be typed in: after it)
+      const whole = t.parentElement?.closest<HTMLElement>('[data-ref]');
+      if (n <= t.length) return whole && box.contains(whole) ? [whole.parentNode!, [...whole.parentNode!.childNodes].indexOf(whole) + (n ? 1 : 0)] : [t, n];
+      n -= t.length;
+      last = t;
+    }
+    return last ? [last, last.length] : [l, 0];
+  };
+  // (a space at the end of a line is no longer there to type after unless it is one that stays: read back as a plain one)
+  for (const l of box.childNodes) {
+    const walk = document.createTreeWalker(l, NodeFilter.SHOW_TEXT);
+    let end: Text | null = null;
+    while (walk.nextNode()) end = walk.currentNode as Text;
+    if (end?.data.endsWith(' ')) end.data = `${end.data.slice(0, -1)}\u00a0`;
+  }
+  r.setStart(...place(from));
+  r.setEnd(...place(to));
+  sel?.removeAllRanges();
+  sel?.addRange(r);
+}
+
 /** A rich text box over SI text. `multiline` false keeps it to one paragraph (an NMR report). */
 export class SiRichBox {
   readonly el: HTMLDivElement;

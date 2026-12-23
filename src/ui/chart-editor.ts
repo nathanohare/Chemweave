@@ -466,6 +466,7 @@ class ChartPane {
     this.lastBlock = usedBlock(sheet);
     const view = this.grid();
     this.view = view;
+    view.wheelBySettings = false;
     const charts = new SheetCharts({ view, edit: (label, fn) => wb.edit(label, () => fn(sheet)), flash: this.flash });
     charts.ownData = true;
     charts.kindHook = (_k, apply) => this.kindChange(apply);

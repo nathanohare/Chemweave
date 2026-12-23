@@ -2,6 +2,7 @@
 // Select over a page or a sheet's cells. The drawing area has its own (editor.ts); both make the
 // same lines of ink (design/ink.ts) with the same pens. Everything here is in points.
 
+import { pageNudge } from '../editor/input-prefs';
 import { inPolygon, type Rect, type Vec } from '../geom';
 import { lineNear, thinLine, type InkLook, type InkPen, type Stroke } from '../design/ink';
 import { alongStroke } from '../design/ink-snap';
@@ -353,7 +354,7 @@ export class PageInk {
     if (!this.selected.size || !this.host.ready()) return false;
     const ids = [...this.selected];
     if (e.key === 'Delete' || e.key === 'Backspace') return this.erase();
-    const step = (e.shiftKey ? 7.5 : 0.75);
+    const step = pageNudge(e.shiftKey) * 0.75;
     const by: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
     if (!by[e.key] || e.ctrlKey || e.metaKey || e.altKey) return false;
     this.host.move(ids, ...by[e.key]);
