@@ -10,6 +10,7 @@ import { arrowKind } from '../chem/reaction';
 import { orbitalIdSource, orbitalPartsOf } from '../chem/orbitals';
 import { hybridPartsOf, showLostCharges } from '../editor/hybrid-brackets';
 import { fragSpans, fragAtomsIn } from './kept-refs';
+import { signsOf } from '../chem/pins';
 import { repeatBracketsOf } from '../chem/move-structure';
 
 /** The same for a copy to be put somewhere else: a resonance hybrid's charge is on its atoms where its brackets, beside which it is written, aren't copied too (only some of its atoms were). */
@@ -175,6 +176,9 @@ export function copiedIds(doc: Doc, sel: Selection | null): Selection {
   // so do the repeat brackets of groups copied whole, locked ones too: without them the copy is another
   // compound (CH3-[CH2]4-CH3 would be propane)
   if (sel) for (const id of repeatBracketsOf(doc)(atoms)) shapes.add(id);
+  // and the signs that show its atoms' charges, however far from them they were moved: an atom whose charge is
+  // hidden would be a cation with nothing to say so
+  if (sel) for (const id of signsOf(doc, atoms)) shapes.add(id);
   const captions = new Set<number>(sel ? sel.captions : doc.captions.keys());
   // and the brackets, charge and δ• of a resonance hybrid
   if (sel) { const own = hybridPartsOf(doc, atoms); for (const id of own.captions) captions.add(id); for (const id of own.shapes) shapes.add(id); }

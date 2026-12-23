@@ -4,11 +4,12 @@
 
 import type { Contents, TableCell, TableData, TextRun } from '../model';
 import type { DocStyle } from '../style';
-import { cssColor, htmlToRich, leftOutNote, parasHtml, runsHtml, styleDecl } from '../text/html';
+import { htmlToRich, leftOutNote, parasHtml, runsHtml, styleDecl } from '../text/html';
 import { fitParas, lineGroups, listMarkers, splitParagraphs } from '../text/paragraphs';
 import { parseDelimited, toDelimited } from '../sheet/csv';
 import { cxSmiles, isReactionSmiles } from '../chem/reaction-io';
 import { safeColor } from '../render/css-string';
+import { colorChannels } from '../render/css-color';
 
 /**
  * A pasted cell: its text (with bold, italic, subscripts and so on), how many columns it spans and
@@ -114,21 +115,24 @@ function cellHtml(td: Element): string {
   return box.outerHTML;
 }
 
-/** Is a cell filled, by itself, its row, its section or its table, or on a dark fill of its column (`col`) or of what the table is in? */
-function filled(td: Element, col?: Element): boolean {
+/** Is a cell filled, by itself, its row, its section or its table, or on a dark fill of a column it is in (`cols`) or of what the table is in? */
+function filled(td: Element, cols: Element[]): boolean {
   for (let e: Element | null = td; e; e = e.tagName === 'TABLE' ? null : e.parentElement) {
     if (e.hasAttribute('bgcolor') || styleDecl(e, 'background-color') || styleDecl(e, 'background')) return true;
   }
-  return !!col && (fillOf(col) ?? (col.parentElement?.tagName === 'COLGROUP' ? fillOf(col.parentElement) : null)) === 'dark';
+  return cols.some((col) => (fillOf(col) ?? (col.parentElement?.tagName === 'COLGROUP' ? fillOf(col.parentElement) : null)) === 'dark');
 }
 
-/** The fill something has of its own, dark or pale; null for none, a see-through one, or one whose color can't be read (a picture, a name not known here). */
+/** The fill something has of its own, dark or pale; null for none, a see-through one, or one whose color can't be read (a picture). */
 function fillOf(e: Element): 'dark' | 'pale' | null {
-  const css = (styleDecl(e, 'background-color') ?? styleDecl(e, 'background') ?? e.getAttribute('bgcolor') ?? '').slice(0, 500).replace(/url\([^)]*\)/gi, ' ');
-  const c = /#[0-9a-f]{3,8}(?![0-9a-z])|rgba?\([^)]*\)|(?:^|\s)(?:black|navy|blue|green|red|gray|grey|white)(?![\w-])/i.exec(css)?.[0].trim().toLowerCase();
-  if (!c || /^#(?:[0-9a-f]{3}0|[0-9a-f]{6}00)$|^rgba?\([^)]*[,/]\s*0(?:\.0*)?%?\s*\)$/.test(c) && !/^rgb\([^/]*\)$/.test(c)) return null;
-  const solid = /^#[0-9a-f]{8}$/.test(c) ? c.slice(0, 7) : /^#[0-9a-f]{4}$/.test(c) ? c.slice(0, 4) : c === 'navy' ? '#000080' : c;
-  return paleColor(solid) ? 'pale' : 'dark';
+  const old = e.getAttribute('bgcolor')?.trim();
+  // (bgcolor's color may be written without its #)
+  const css = (styleDecl(e, 'background-color') ?? styleDecl(e, 'background') ?? (old && /^(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(old) ? `#${old}` : old) ?? '').slice(0, 500).replace(/url\([^)]*\)/gi, ' ');
+  for (const [word] of css.matchAll(/[a-z]{1,20}\([^)]*\)|[^\s,/]+/gi)) {
+    const c = colorChannels(word);
+    if (c) return c[3] === 0 ? null : pale(c) ? 'pale' : 'dark';
+  }
+  return null;
 }
 
 /** The <col> or <colgroup> each column of a table is under, by column. */
@@ -138,7 +142,8 @@ function columnsOf(table: Element): Element[] {
     if (g.tagName !== 'COLGROUP' && g.tagName !== 'COL') continue;
     const cols = [...g.children].filter((x) => x.tagName === 'COL');
     for (const x of cols.length ? cols : [g]) {
-      const n = parseInt(x.getAttribute('span') ?? '1', 10) || 1;
+      // (none or fewer is one: HTML Living Standard, the col element's span)
+      const n = Math.max(1, parseInt(x.getAttribute('span') ?? '1', 10) || 1);
       for (let k = 0; k < Math.min(n, 1000) && out.length < MAX_PASTE_COLS; k++) out.push(x);
     }
   }
@@ -146,10 +151,8 @@ function columnsOf(table: Element): Element[] {
 }
 
 /** Text pale enough to be lost on white. */
-const paleColor = (c: string): boolean => {
-  const [r, g, b] = [1, 3, 5].map((i) => parseInt((cssColor(c) ?? '#000000').slice(i, i + 2), 16));
-  return 0.299 * r + 0.587 * g + 0.114 * b > 200;
-};
+const pale = ([r, g, b]: readonly number[]): boolean => 0.299 * r + 0.587 * g + 0.114 * b > 200;
+const paleColor = (c: string): boolean => pale(colorChannels(c) ?? [0, 0, 0]);
 
 /** A filled cell's text, the pale of it in the text's usual color: the fill is not pasted, and the text would not show without it. */
 const readable = (runs: TextRun[]): TextRun[] => runs.map((t) => {
@@ -204,7 +207,7 @@ export function parseHtmlTable(html: string): PastedRows | null {
       coverLeft -= span * (down - 1);
       // line breaks inside a cell stay; the text is read with its styles
       const rich = htmlToRich(cellHtml(td)) ?? { runs: [] };
-      const runs = plainRuns(behind === 'dark' || filled(td, cols[c]) ? readable(rich.runs) : rich.runs);
+      const runs = plainRuns(behind === 'dark' || filled(td, cols.slice(c, c + span)) ? readable(rich.runs) : rich.runs);
       row.push({ runs, ...(span > 1 ? { span } : {}), ...(down > 1 ? { rowSpan: down } : {}) });
       for (let k = 1; k < span; k++) row.push({ runs: [], covered: true });
       for (let d = 1; d < down; d++) {

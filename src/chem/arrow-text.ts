@@ -12,7 +12,7 @@ import { isElbow } from '../objects';
 import type { Measure } from '../editor/arrange';
 import { plainText } from '../richtext';
 import * as rt from '../richtext';
-import { formulaDigits } from '../text/chemtext';
+import { formulaDigits, formulaMatches } from '../text/chemtext';
 import { atomsOf, arrowFrame, inFrame, isReactionArrow, isStepArrow, itemFinder, rolesOf, schemeItems, type Frame, type Item } from './reaction';
 import { moveShapesRound, moveTextBeside, shapesRound, textBeside } from './scheme-shapes';
 import { isNumberedList, STEP_MARK } from './step-list';
@@ -194,34 +194,76 @@ export function newTextLook(doc: Doc, side: ArrowSide = 'above'): Partial<TextRu
   };
 }
 
-/** Plain text as caption runs: formulas' digits as subscripts, in the look of `like` (its first run). */
+/**
+ * Whether a bracket's formula is half of a metal dimer rather than a dianion: one or two of the groups that
+ * bridge two metals (a halide, OH, an alkoxide, a carboxylate) beside other ligands, as in [Rh(cod)Cl]2 and
+ * [Ir(cod)(OMe)]2, or a ring ligand such as Cp. [PtCl4]2- and [Si(cat)3]2- are dianions.
+ */
+function dimerUnit(formula: string): boolean {
+  if (/Cp|cymene|allyl|C5H5|C5Me5|C3H5/.test(formula)) return true;
+  for (const m of formula.matchAll(/(?:Cl|Br|I(?![a-z])|O(?:H|Me|Et|iPr|tBu|Ac|Piv|Tf|Bz)(?![a-z]))\)?(\d*)/g)) if (Number(m[1] || 1) <= 2) return true;
+  return false;
+}
+
+/** Which characters of a text are lowered (formulas' digits) and raised (the charge after a complex ion's bracket, the 2− of [SO4]2-). */
+function scriptsOf(text: string): { sub: Set<number>; sup: Set<number> } {
+  const sub = new Set(formulaDigits(text)), sup = new Set<number>();
+  for (const m of formulaMatches(text)) {
+    const n = /\]\d{1,2}$/.exec(m.text)?.[0].length;
+    if (!n || !/^[+\-−](?![A-Za-z0-9[(])/.test(text.slice(m.end, m.end + 2))) continue;
+    // (a dash after a metal dimer, [Rh(cod)Cl]2- (R)-BINAP, is no charge)
+    if (text[m.end] !== '+' && dimerUnit(m.text.slice(m.text.lastIndexOf('[')))) continue;
+    for (let i = m.end - n + 1; i < m.end; i++) { sub.delete(i); sup.add(i); }
+    sup.add(m.end);
+  }
+  return { sub, sup };
+}
+
+/** Plain text as caption runs: formulas' digits as subscripts and a complex ion's charge raised, in the look of `like` (its first run). */
 export function textRuns(text: string, like?: Partial<TextRun>[]): TextRun[] {
   const base = like?.length ? rt.styleOf({ text: '', ...like[0] }) : {};
   const { sub: _s, sup: _p, ...look } = base;
-  const subs = new Set(formulaDigits(text));
+  const { sub, sup } = scriptsOf(text);
   const runs: TextRun[] = [];
-  for (let i = 0; i < text.length; i++) runs.push({ ...look, text: text[i], ...(subs.has(i) ? { sub: true } : {}) });
+  for (let i = 0; i < text.length; i++) runs.push({ ...look, text: text[i], ...(sub.has(i) ? { sub: true } : sup.has(i) ? { sup: true } : {}) });
   return rt.normalizeRuns(runs);
 }
+
+/** Runs as one run for each character (each UTF-16 unit, as places in the text count them). */
+const chars = (runs: readonly TextRun[]): TextRun[] => runs.flatMap((r) => r.text.split('').map((text) => ({ ...r, text })));
 
 /**
  * A caption's runs with their text changed to `text`, typed in a plain field: the start and end
  * that stayed keep their formatting (the italic n of n-BuLi), and only what changed between them is
  * new, in the look of the text it replaces (or stands beside), with formulas' digits as subscripts. A number
  * right after what changed goes by the new text too (the 2 of cat. 2 typed over as CH2Cl2), but one raised or lowered by hand stays as it is.
+ * Where nothing was raised or lowered by hand in the word that changed, the whole of it is written as formulas are (O2 typed over as H2O2).
  */
 function retypedRuns(runs: TextRun[], text: string): TextRun[] {
   const { start, end, tail } = rt.changedRange(plainText(runs), text);
   const like = rt.lookOnly(rt.typingStyle(runs, start, end, {}));
   const now = textRuns(text, [like]);
   const out = rt.replaceRange(runs, start, end, rt.sliceRuns(now, start, text.length - tail));
+  const old = plainText(runs), were = scriptsOf(old), marks = scriptsOf(text), counts = new Set(formulaDigits(old));
+  // the word (or words) that changed: from `word` to `right` characters from the end
+  let word = start, right = tail;
+  while (word > 0 && !/\s/.test(old[word - 1])) word--;
+  while (right > 0 && !/\s/.test(text[text.length - right])) right--;
+  // (an ion's charge lowered as a count, as earlier versions wrote it, wasn't set by hand either)
+  const was = chars(runs).slice(word, old.length - right);
+  if (was.length && (was.every((r, i) => !!r.sub === were.sub.has(word + i) && !!r.sup === were.sup.has(word + i)) || was.every((r, i) => !r.sup && !!r.sub === counts.has(word + i)))) {
+    return rt.normalizeRuns(chars(out).map((r, i) => {
+      if (i < word || i >= text.length - right) return r;
+      const { sub: _s, sup: _p, ...look } = r;
+      return { ...look, ...(marks.sub.has(i) ? { sub: true } : marks.sup.has(i) ? { sup: true } : {}) };
+    }));
+  }
   const from = text.length - tail;
   let to = from;
   while (to < text.length && text[to] >= '0' && text[to] <= '9') to++;
   if (to === from) return out;
   // (as the formula rule had it in the old text, or else its look was set by hand)
-  const auto = new Set(formulaDigits(plainText(runs)));
-  for (let i = 0; i < to - from; i++) { const r = rt.sliceRuns(runs, end + i, end + i + 1)[0]; if (r.sup || !!r.sub !== auto.has(end + i)) return out; }
+  for (let i = 0; i < to - from; i++) { const r = rt.sliceRuns(runs, end + i, end + i + 1)[0]; if (r.sup || !!r.sub !== were.sub.has(end + i)) return out; }
   const digits: TextRun[] = [];
   for (let i = from; i < to; i++) {
     const { sub: _s, ...r } = rt.sliceRuns(out, i, i + 1)[0];
