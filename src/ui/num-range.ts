@@ -72,7 +72,9 @@ export function stepButtons(input: HTMLInputElement, step: number, min = -Infini
 
 /** Keep `input` between `min` and `max`; its tip says the range, after `unit` when given, and sets `step` when given. */
 export function keepInRange(input: HTMLInputElement, min: number, max: number, unit = '', step?: number): void {
-  input.min = String(min);
+  // (the browser's own arrows count their steps from `min`: one that is no whole number of steps, 1.27 by 0.1, would
+  // take 2.54 to 2.57. It is left out then, and kept below as well as on a step)
+  if (step === undefined || Math.abs(min / step - Math.round(min / step)) < 1e-6) input.min = String(min);
   input.max = String(max);
   if (step !== undefined) bindNumericStep(input, step, min, max);
   const range = `From ${min} to ${max}${unit ? ' ' + unit : ''}`;

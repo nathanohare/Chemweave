@@ -15,7 +15,8 @@ import { repeatCount, repeatGroups } from '../chem/polymer';
 import { idealGroups, sizeRanks, type NewmanGroup } from '../chem/newman';
 import { elementNumber, GROUP_LIKE, SYMBOLS } from '../chem/elements';
 import { writeMark } from '../chem/label-marks';
-import { possibleStereocentres, shownDescriptor, stereoAnchor, stereoSense } from '../chem/stereo';
+import { possibleStereocentres, stereoSize, stereoText, stereoAnchor, stereoSense } from '../chem/stereo';
+import { stereoLook } from '../chem/stereo-look';
 import { doubleBondGap } from '../style';
 import { OLD_RING_ARC, type EyeStyle, type NewmanLook } from './newman-prefs';
 import { frameRedrawn } from './frame-redrawn';
@@ -409,9 +410,9 @@ export function drawNewman(doc: Doc, m: Measure, d: NewmanData, c: Vec): NewmanP
   }
   if (look.rs && d.centres) {
     const rs0 = cleanCentre(d.centres[0]).rs, rs1 = cleanCentre(d.centres[1]).rs;
-    const rsSize = Math.round(Math.max(5.5, 0.72 * size(scale)) * 100) / 100;
+    const rsSize = Math.round(Math.max(5.5, 0.72 * size(scale) * (stereoLook.size / 75)) * 100) / 100;
     const placeRs = (rs: 'R' | 'S', isBack: boolean, avoidBoxes: Box[]) => {
-      const text = `(${shownDescriptor(rs)})`;
+      const text = stereoText(rs);
       const runs = [{ text, italic: true, size: rsSize, ...(tx?.font ? { font: tx.font } : {}) }];
       const cap = doc.addCaption({ x: 0, y: 0, runs, justify: 'left', chem: false });
       const cb = m.captionBox(cap);
@@ -581,7 +582,7 @@ function drawSawhorse(doc: Doc, d: NewmanData, c: Vec): NewmanParts {
   if (look.rs) {
     // R/S labels in the clearest spot beside each atom: as far as can be from every bond and
     // group label of the drawing (they can be dragged like any stereo label)
-    const size = 0.75 * doc.style.labelSize * (scale ?? 1), w = 1.75 * size;
+    const size = stereoSize(doc.style.labelSize) * (scale ?? 1), w = (stereoLook.parens ? 1.75 : 0.95) * size;
     const segs: [Vec, Vec][] = [[cf, cbk], ...tips.map((t): [Vec, Vec] => [t.from, t.at])];
     const h = 0.8 * size;
     // how far a point is from the label's box when the label is centred at q
@@ -605,8 +606,9 @@ function drawSawhorse(doc: Doc, d: NewmanData, c: Vec): NewmanParts {
       taken.push(best);
       doc.updateAtom(atom.id, {
         stereoLabel: {
-          text: savedRs ? `(${shownDescriptor(savedRs)})` : '',
-          dx: best.x - atom.x - w / 2,
+          text: savedRs ? stereoText(savedRs) : '',
+          // (one with no text of its own is placed as if in parentheses: StereoPlacer)
+          dx: best.x - atom.x - (savedRs ? w : 1.75 * size) / 2,
           dy: best.y - atom.y + 0.36 * size,
           size,
           italic: true,
@@ -808,7 +810,7 @@ export function fragmentKey(doc: Doc, atom: number, like?: string): string {
 
 /** Draw a projection's viewing mark at the bond as it is now drawn, with its look's eye (the old one goes). Returns the mark. Call inside an edit. */
 export function putMark(doc: Doc, d: NewmanData, color: string): NewmanData['mark'] {
-  const was = (d.mark?.shapes ?? []).flatMap((x) => doc.shapes.get(x) ?? []);
+  const was = (d.mark?.shapes ?? []).flatMap((x) => doc.shapes.get(x) ?? []), wasArrows = (d.mark?.arrows ?? []).flatMap((x) => doc.arrows.get(x) ?? []);
   if (d.mark) {
     for (const x of d.mark.arrows) doc.removeArrow(x);
     for (const x of d.mark.shapes) doc.removeShape(x);
@@ -822,6 +824,9 @@ export function putMark(doc: Doc, d: NewmanData, color: string): NewmanData['mar
   // line by line, or all of them where another eye has other lines
   const all = was.length ? { ...was[0], hidden: was.every((s) => s.hidden), locked: was.every((s) => s.locked) } : undefined;
   drawn.shapes.forEach((x, i) => keepHideLock(doc, was.length === drawn.shapes.length ? was[i] : all, [x]));
+  // (its arrows too, which the panel lists and hides by themselves)
+  const allArrows = wasArrows.length > 0 && wasArrows.every((r) => r.hidden);
+  drawn.arrows.forEach((x, i) => { if (wasArrows.length === drawn.arrows.length ? wasArrows[i].hidden : allArrows) doc.updateArrow(x, { hidden: true }); });
   return { ...drawn, color, at: [f.x, f.y, b.x, b.y], ...(eye !== 'plain' ? { eye } : {}) };
 }
 

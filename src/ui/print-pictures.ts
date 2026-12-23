@@ -59,22 +59,66 @@ function drawnSize(el: Element, page: Element): Drawn {
 const PICTURE_INSIDE = /((?:xlink:)?href)(\s*=\s*)(["'])\s*(data:image\/[\s\S]*?)\3/gi;
 /** The quotes an address in a style can be in, also as an attribute writes them. */
 const STYLE_QUOTES = ['"', "'", '&quot;', '&apos;', '&#34;', '&#39;', '&#x22;', '&#x27;'];
-/** The pictures inside an SVG given in a style, url(data:…): where each starts and ends, its quote ('' for none) and its address. */
-function picturesInStyles(svg: string): { at: number; end: number; quote: string; url: string }[] {
-  const out: { at: number; end: number; quote: string; url: string }[] = [];
+/** Characters of a style's address written as CSS escapes (\3a or \: for a colon). */
+const unescapeCss = (s: string): string => (s.includes('\\') ? s.replace(/\\(?:([\da-f]{1,6})\s?|([^\n]))/gi, (_all, hex?: string, ch?: string) => {
+  if (!hex) return ch!;
+  const n = parseInt(hex, 16);
+  return n && n <= 0x10ffff ? String.fromCodePoint(n) : '\ufffd';
+}) : s);
+/** A picture in a style: where it starts and ends, its quote ('' for none), its address, and whether it is in url(...), not a text of image-set("..."). */
+interface StylePicture { at: number; end: number; quote: string; url: string; inUrl: boolean }
+/** The pictures inside an SVG given in a style, url(data:…) or image-set("data:…" 1x). */
+function picturesInStyles(svg: string): StylePicture[] {
+  const out: StylePicture[] = [];
   const pastSpace = (i: number) => { while (i < svg.length && /\s/.test(svg[i])) i++; return i; };
-  const bare = /[^\s"'()<>]*/y;
-  for (const m of svg.matchAll(/url\(/gi)) {
-    if (out.length && m.index < out[out.length - 1].end) continue;
-    let from = pastSpace(m.index + m[0].length);
-    const quote = STYLE_QUOTES.find((q) => svg.startsWith(q, from)) ?? '';
+  const quoteAt = (i: number) => STYLE_QUOTES.find((q) => svg.startsWith(q, i)) ?? '';
+  const bare = /[^\s"'()<>\\]*(?:\\(?:[\da-f]{1,6}\s?|[^\n])[^\s"'()<>\\]*)*/iy;
+  const entity = /&#?\w{1,8};/y;
+  /** Where a text in quotes ends, from after its first one (a quote after a backslash is part of it). */
+  const closing = (from: number, quote: string): number => {
+    let to = svg.indexOf(quote, from);
+    for (; to > 0; to = svg.indexOf(quote, to + 1)) {
+      let k = to;
+      while (k > from && svg[k - 1] === '\\') k--;
+      if (!((to - k) % 2)) break;
+    }
+    return to;
+  };
+  const isPicture = (url: string) => unescapeCss(url.slice(0, 80)).slice(0, 11).toLowerCase() === 'data:image/';
+  /** Reads url(...) from after its bracket: its picture, if it is one, is kept. Where what is read ends. */
+  const readUrl = (at: number, open: number): number => {
+    let from = pastSpace(open);
+    const quote = quoteAt(from);
     from = pastSpace(from + quote.length);
-    if (svg.slice(from, from + 11).toLowerCase() !== 'data:image/') continue;
     bare.lastIndex = from;
-    const to = quote ? svg.indexOf(quote, from) : from + bare.exec(svg)![0].length;
-    if (to < 0) continue;
+    const to = quote ? closing(from, quote) : from + bare.exec(svg)![0].length;
+    if (to < 0) return from;
     const end = pastSpace(to + quote.length);
-    if (svg[end] === ')') out.push({ at: m.index, end: end + 1, quote, url: svg.slice(from, to) });
+    if (svg[end] !== ')') return from;
+    if (isPicture(svg.slice(from, from + 80))) out.push({ at, end: end + 1, quote, url: unescapeCss(svg.slice(from, to)), inUrl: true });
+    return end + 1;
+  };
+  let past = 0;
+  for (const m of svg.matchAll(/(url|image-set)\(/gi)) {
+    if (m.index < past) continue;
+    let i = m.index + m[0].length;
+    if (m[1].toLowerCase() === 'url') { past = readUrl(m.index, i); continue; }
+    // (its pictures, each a text or a url(...), up to its last bracket or the end of the style)
+    for (let depth = 0; depth >= 0 && i < svg.length && !/[;<>]/.test(svg[i]);) {
+      const quote = quoteAt(i);
+      if (svg[i] === '\\') i += 2;
+      else if (svg.startsWith('/*', i)) { const to = svg.indexOf('*/', i + 2); i = to < 0 ? svg.length : to + 2; }
+      else if (quote) {
+        const to = closing(i + quote.length, quote);
+        if (to < 0) break;
+        const url = svg.slice(i + quote.length, to), end = to + quote.length;
+        if (isPicture(url)) out.push({ at: i, end, quote, url: unescapeCss(url), inUrl: false });
+        i = end;
+      } else if (/^url\($/i.test(svg.slice(i, i + 4))) i = readUrl(i, i + 4);
+      else if (svg[i] === '&') { entity.lastIndex = i; i += entity.exec(svg)?.[0].length ?? 1; }
+      else { if (svg[i] === '(') depth++; else if (svg[i] === ')') depth--; i++; }
+    }
+    past = i;
   }
   return out;
 }
@@ -100,10 +144,11 @@ export async function graySvgUrl(src: string, raster: (src: string) => Promise<s
     for (const [, , , , url] of gray.matchAll(PICTURE_INSIDE)) if (!inside.has(url)) inside.set(url, /^data:image\/svg/i.test(url) ? await graySvgUrl(unescapeAttr(url), raster) : await raster(unescapeAttr(url)));
     if (inside.size) gray = gray.replace(PICTURE_INSIDE, (_all, name: string, eq: string, _quote: string, url: string) => `${name}${eq}"${escapeAttr(inside.get(url)!)}"`);
     let styled = '', done = 0;
-    for (const { at, end, quote, url } of picturesInStyles(gray)) {
+    for (const { at, end, quote, url, inUrl } of picturesInStyles(gray)) {
       if (!inside.has(url)) inside.set(url, /^data:image\/svg/i.test(url) ? await graySvgUrl(unescapeAttr(url), raster) : await raster(unescapeAttr(url)));
       // (in the quotes it has: the style may be an attribute's, in quotes of its own; a quote or bracket in the address would end it early)
-      styled += `${gray.slice(done, at)}url(${quote}${escapeAttr(inside.get(url)!.replace(/['()]/g, (c) => `%${c.charCodeAt(0).toString(16)}`))}${quote})`;
+      const text = `${quote}${escapeAttr(inside.get(url)!.replace(/['()\\]/g, (c) => `%${c.charCodeAt(0).toString(16)}`))}${quote}`;
+      styled += `${gray.slice(done, at)}${inUrl ? `url(${text})` : text}`;
       done = end;
     }
     gray = styled + gray.slice(done);

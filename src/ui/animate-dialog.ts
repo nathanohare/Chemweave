@@ -80,14 +80,15 @@ const TIMING_KEY = 'ci-animate-timing';
 
 /** Morph Structures moves each structure into the next; Whole Scheme keeps the scheme on screen and shows the bond changes. */
 export type AnimationStyle = 'morph' | 'scheme';
-type Settings = Timing & { width: number; style: AnimationStyle; breakColor: string; formColor: string };
+type Settings = Timing & { width: number; style: AnimationStyle; breakColor: string; formColor: string; /** A GIF plays over and over; off, once. */ loopGif: boolean };
 
 function savedTiming(): Settings {
-  const base: Settings = { ...DEFAULT_TIMING, width: 720, style: 'morph', breakColor: DEFAULT_CHANGE_COLORS.breaking, formColor: DEFAULT_CHANGE_COLORS.forming };
+  const base: Settings = { ...DEFAULT_TIMING, width: 720, style: 'morph', breakColor: DEFAULT_CHANGE_COLORS.breaking, formColor: DEFAULT_CHANGE_COLORS.forming, loopGif: true };
   try {
     const v = JSON.parse(localStorage.getItem(TIMING_KEY) ?? '{}');
     const out = { ...base, ...v };
     if (out.style !== 'scheme') out.style = 'morph';
+    if (typeof out.loopGif !== 'boolean') out.loopGif = true;
     for (const k of ['breakColor', 'formColor'] as const) if (!/^#[0-9a-f]{6}$/i.test(String(out[k]))) out[k] = base[k];
     return out;
   } catch { return base; }
@@ -287,12 +288,18 @@ export class AnimateDialog {
     bounce.addEventListener('change', () => { this.timing.bounce = bounce.checked; this.remember(); this.remake(); });
     const bounceRow = el('label', 'ask-row ask-check');
     bounceRow.append(bounce, el('span', undefined, 'Play back to the start (a seamless loop)'));
+    const loopGif = el('input');
+    loopGif.type = 'checkbox';
+    loopGif.checked = this.timing.loopGif;
+    loopGif.addEventListener('change', () => { this.timing.loopGif = loopGif.checked; this.remember(); });
+    const loopRow = el('label', 'ask-row ask-check');
+    loopRow.append(loopGif, withInfo(el('span', undefined, 'Loop GIF'), 'For Save GIF. Off: the GIF plays once and stops on its last frame. A clip put on a slide always loops.'));
     timing.append(
       num('Moving (s)', 'duration', 0.1, 0.2, 60, 'Seconds of movement, shared between the steps'),
       num('Frames per second', 'fps', 1, 5, 60, 'GIFs store whole hundredths of a second, so 24 plays at 25'),
       num('Hold at ends (s)', 'hold', 0.1, 0, 10, 'Seconds held still on the first and last structures'),
       num('Pause between (s)', 'pause', 0.1, 0, 10, 'Seconds held on each structure in between'),
-      easeRow, bounceRow,
+      easeRow, bounceRow, loopRow,
       num('Width (pixels)', 'width', 10, 100, 4000, 'Width of the saved GIF, MP4 or PNG frames, and of the clip put on a slide'),
     );
 
@@ -800,7 +807,7 @@ export class AnimateDialog {
       this.clip = keep;
       if (!f) return;
       this.say('Making the GIF…');
-      const bytes = await encodeGif(f.n, paced((i) => f.at(i), tick), gifDelayMs(this.timing.fps));
+      const bytes = await encodeGif(f.n, paced((i) => f.at(i), tick), gifDelayMs(this.timing.fps), this.timing.loopGif ? 0 : null);
       if (await this.write(target, bytes, GIF)) this.say(`Saved ${target.name} (${f.w} × ${f.h}, ${(bytes.length / 1024).toFixed(0)} KB).`);
     });
   }

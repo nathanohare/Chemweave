@@ -463,7 +463,7 @@ interface GroupBond { a: number; b: number; order: number }
  * or on a halogen's or metal's oxo: CO2H, SO3H, PO3H2, CS2H), then a thiol's or selenol's, a phenol's
  * (on an sp² carbon) and an alcohol's (pKa in water about 5 or less, 10, 10 and 16).
  */
-function acidSite(atoms: readonly { z: number; charge?: number }[], bonds: readonly GroupBond[], from: readonly number[]): number {
+export function acidSite(atoms: readonly { z: number; charge?: number }[], bonds: readonly GroupBond[], from: readonly number[]): number {
   if (from.length < 2) return from[0] ?? -1;
   const at = atoms.map((): { to: number; order: number }[] => []);
   for (const { a, b, order } of bonds) { at[a]?.push({ to: b, order }); at[b]?.push({ to: a, order }); }
