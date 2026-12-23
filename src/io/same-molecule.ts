@@ -165,9 +165,22 @@ function toldBy(c: Contents, smiles: string): Told {
   /** Could it be a stereocenter: three or more bonds, none of them double (a sulfoxide's sulfur and the like may have one). */
   const central = (i: number) => next[i].length > 2 && !plain(i) && (!doubled.has(i) || [15, 16].includes(atoms[i].z));
   let branches: string[] | null = null;
-  /** Is it a stereocenter by what is round it, each branch unlike the others (a cyclohexyl group's first carbon has two alike), and no amine's nitrogen, which turns inside out? */
+  /**
+   * Can a SMILES give it an @: carbon or silicon with four bonds, one of three drawn ones left to a hydrogen that isn't drawn (a flat boron or
+   * carbocation has none, CH(OH) with one drawn has two); an ammonium's nitrogen, but no amine's, which turns inside out; phosphorus and sulfur with a lone pair or four bonds?
+   */
+  const tetrahedral = (i: number) => {
+    const { z, radical, group } = atoms[i], drawn = next[i].length;
+    if (radical || group || drawn > 4) return false;
+    // (three bonds and a lone pair: a phosphine, a sulfonium or a sulfoxide, not a flat phosphenium or sulfur trioxide)
+    if (z === 15) return drawn === 4 || (!charges[i] && orders[i] === 3);
+    if (z === 16) return drawn === 4 || orders[i] + charges[i] === 4;
+    if (z === 7) return charges[i] === 1 && drawn === 4;
+    return (z === 6 || z === 14) && !charges[i] && orders[i] === drawn && (drawn === 4 || !next[i].some((j) => atoms[j].z === 1));
+  };
+  /** Is it a stereocenter by what is round it, each branch unlike the others (a cyclohexyl group's first carbon has two alike)? */
   const unlike = (i: number) => {
-    if (!central(i) || (atoms[i].z === 7 && !charges[i] && next[i].length === 3)) return false;
+    if (!central(i) || !tetrahedral(i)) return false;
     branches ??= refined(atoms.map((_, k) => `${kindOf(k)}/${Math.floor(orders[k])}`));
     return new Set(next[i].map((j) => branches![j])).size === next[i].length;
   };

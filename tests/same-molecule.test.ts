@@ -159,6 +159,23 @@ return [[...atoms, [100, 0, 6, { label: 'sBu', group: '[C@H](C)CC' }]], [...join
       return [make(d), make(FLIPPED[d]!)];
     }]);
   }
+  // the same bond to a group whose first atom has unlike branches but is flat, or has two hydrogens, so the SMILES gives it no @
+  for (const [name, first, one, two] of [
+    ['a chloro(methyl)boron', { z: 5 }, 6, 17], ['a fluoro(hydroxy)boron', { z: 5 }, 8, 9], ['an antimony with a methyl and a chlorine', { z: 51 }, 6, 17],
+    ['an aluminum with a methyl and a chlorine', { z: 13 }, 6, 17], ['a carbocation', { z: 6, charge: 1 }, 6, 8], ['a carbanion', { z: 6, charge: -1 }, 6, 8], ['a CH2OH with one hydrogen drawn', { z: 6 }, 1, 8],
+  ] as const) {
+    pairs.push([`the enantiomers of a biaryl shown by a wedge bond to ${name}`, () => {
+      const make = (display: Bond['display']) => {
+        const c = withCenter(biaryl([]), (n) => [[[40, -60, one], [0, -60, two], [100, 0, 6, { label: 'sBu', group: '[C@H](C)CC' }]], [[13, n], [13, n + 1], [9, n + 2]]]);
+        Object.assign(c.atoms[13], first);
+        const bond = c.bonds.find((b) => [b.a1, b.a2].includes(c.atoms[13].id) && [b.a1, b.a2].includes(c.atoms[5].id))!;
+        Object.assign(bond, { a1: c.atoms[13].id, a2: c.atoms[5].id, display });
+        expect(smiles(c)).toContain('@');
+        return c;
+      };
+      return [make('wedge'), make('hashWedge')];
+    }]);
+  }
   for (const [name, two] of pairs) it(name, () => { const [a, b] = two(); expect(same(a, b)).toBe(false); });
 
   // selenoxides and arsine oxides: the SMILES has no stereocenter there
