@@ -7,7 +7,7 @@
 // The molecule is taken as flat across the whole system, as the method does.
 
 import type { Doc } from '../model';
-import { resonanceFrame, elementWord, type Frame, type NoResonance } from './resonance';
+import { resonanceFrame, elementWord, foldsPi, type Frame, type NoResonance } from './resonance';
 import { hOf, huckel, kOf, piType, MAX_PI_ATOMS, type HuckelResult, type ParameterSet, type PiType } from './huckel';
 import { SYMBOLS } from './elements';
 
@@ -19,6 +19,8 @@ export interface PiSystem {
   bonds: { a: number; b: number; double: boolean }[];
   /** What the calculation leaves out, in words for the Side Panel. */
   notes: string[];
+  /** A group beside it, written as a label, that has π bonds of its own. */
+  folded?: string;
 }
 
 /** What is set by hand, in place of the drawing's own electrons and the published values. */
@@ -39,7 +41,7 @@ export interface PiSolution {
   k: { value: number; borrowed: boolean }[];
 }
 
-export type NoPi = 'none' | 'large' | 'cumulated' | 'element' | NoResonance;
+export type NoPi = 'none' | 'large' | 'cumulated' | 'element' | 'triplet' | NoResonance;
 
 /** Why there are no π orbitals to show, in words. */
 export const NO_PI: Record<NoPi, string> = {
@@ -47,6 +49,7 @@ export const NO_PI: Record<NoPi, string> = {
   large: `This π system has more than ${MAX_PI_ATOMS} atoms.`,
   cumulated: 'An atom here has two double bonds (as in an allene). It has two π systems at right angles, which Hückel theory for flat molecules doesn’t cover.',
   element: 'This π system has an element with no published Hückel values.',
+  triplet: 'A triplet carbene or nitrene has two unpaired electrons, in orbitals at right angles to each other, which Hückel theory for flat molecules doesn’t cover.',
   aromatic: 'The bonds of a ring here can’t be written as alternating single and double bonds.',
   metal: 'Metal complexes aren’t covered by Hückel theory for flat molecules.',
   valence: 'An atom here has too many bonds. Correct it first.',
@@ -56,15 +59,16 @@ export const NO_PI: Record<NoPi, string> = {
 const bondKey = (a: number, b: number): string => `${Math.min(a, b)}-${Math.max(a, b)}`;
 
 /** The electrons a site brings to the π system, or null when it takes no part. */
-function electronsAt(f: Frame, doc: Doc, i: number): number | null {
+function electronsAt(f: Frame, i: number): number | null {
   const s = f.sites[i], nb = f.drawn.nb[i];
   const pi = s.nbrs.reduce((t, n) => t + f.drawn.pi[n.b], 0);
   const shell = s.sigma + nb + 2 * pi;
   // (sulfones, phosphates and sulfoxides drawn S=O: the bond to oxygen isn't a π bond of this kind)
   if (shell > 8) return null;
   if (pi) return 1;
-  if (nb >= 2) return shell <= 6 && doc.atoms.get(s.id)?.radical !== 'triplet' ? 0 : 2;
-  if (nb === 1) return 1;
+  // (an odd electron is the one in the p orbital, the pairs beside it in the plane: a phenoxyl's O, an aminyl's N)
+  if (nb % 2) return 1;
+  if (nb >= 2) return shell <= 6 ? 0 : 2;
   return shell <= 6 ? 0 : null;
 }
 
@@ -78,13 +82,14 @@ export function piSystems(doc: Doc, ids: Iterable<number>, only = false): PiSyst
   const got = resonanceFrame(doc, want);
   if (typeof got === 'string') return got;
   const f = got.frame, n = f.sites.length;
-  const e = f.sites.map((_, i) => electronsAt(f, got.base, i));
+  const e = f.sites.map((_, i) => electronsAt(f, i));
   const has = (i: number) => f.sites[i].nbrs.some((x) => f.drawn.pi[x.b] > 0);
   // a lone pair joins in only beside an atom that has room for it (not a second N of a hydrazine)
   const gives = e.map((v, i) => v === 2 && !has(i));
   const inPi = e.map((v, i) => v !== null && (!gives[i] || f.sites[i].nbrs.some((x) => e[x.to] !== null && !gives[x.to])));
   const seen = new Set<number>(), out: PiSystem[] = [];
-  let why: NoPi = 'none';
+  const triplet = (id: number) => { const a = doc.atoms.get(id); return !!a && !a.label && a.radical === 'triplet'; };
+  let why: NoPi = [...want].some(triplet) ? 'triplet' : 'none';
   for (let from = 0; from < n; from++) {
     if (!inPi[from] || seen.has(from)) continue;
     let comp = [from];
@@ -96,10 +101,12 @@ export function piSystems(doc: Doc, ids: Iterable<number>, only = false): PiSyst
     if (comp.length < 2) continue;
     if (comp.length > MAX_PI_ATOMS) { why = 'large'; continue; }
     const on = new Set(comp);
+    if (comp.some((i) => doc.neighbors(f.sites[i].id).some((x) => triplet(x.id) && (!only || want.has(x.id))))) { why = 'triplet'; continue; }
     // (two double bonds on one atom, both in the system)
     if (comp.some((i) => f.sites[i].nbrs.filter((x) => on.has(x.to) && f.drawn.pi[x.b] > 0).length > 1)) { why = 'cumulated'; continue; }
     if (comp.some((i) => !piType(f.sites[i].z, e[i]!))) { why = 'element'; continue; }
-    out.push(systemOf(f, order(f, comp, on), e));
+    const beside = only ? undefined : comp.flatMap((i) => doc.neighbors(f.sites[i].id)).find((x) => !f.at.has(x.id) && foldsPi(x));
+    out.push({ ...systemOf(f, order(f, comp, on), e), ...(beside ? { folded: beside.label! } : {}) });
   }
   return out.length ? out : why;
 }
@@ -136,8 +143,8 @@ function systemOf(f: Frame, comp: number[], e: (number | null)[]): PiSystem {
   return { atoms, bonds, notes };
 }
 
-/** A system's orbitals, with what was set by hand. Null when the values can't be worked with. */
-export function solvePi(system: PiSystem, own: PiSettings = {}): PiSolution | null {
+/** The values a system is calculated with, atom by atom and bond by bond, and the electrons each atom gives. Null for an element with none. */
+export function piValuesOf(system: PiSystem, own: PiSettings = {}): Pick<PiSolution, 'h' | 'k'> & { electrons: number[] } | null {
   const { atoms, bonds } = system, set = own.set ?? 'vancatledge';
   const kinds: { type: PiType; borrowed: boolean }[] = [];
   const h: PiSolution['h'] = [], e: number[] = [];
@@ -156,9 +163,19 @@ export function solvePi(system: PiSystem, own: PiSettings = {}): PiSolution | nu
     const v = kOf(kinds[b.a].type, kinds[b.b].type, set);
     return { value: v.value, borrowed: v.borrowed || kinds[b.a].borrowed || kinds[b.b].borrowed };
   });
+  return { h, k, electrons: e };
+}
+
+/** A system's orbitals, with what was set by hand. Null when the values can't be worked with. */
+export function solvePi(system: PiSystem, own: PiSettings = {}): PiSolution | null {
+  const { atoms, bonds } = system, values = piValuesOf(system, own);
+  if (!values) return null;
+  const { h, k, electrons: e } = values;
   const result = huckel(
     atoms.map((a, i) => ({ h: h[i].value, electrons: e[i], charge: a.charge + a.electrons - e[i] })),
     bonds.map((b, i) => ({ a: b.a, b: b.b, k: k[i].value, double: b.double })), own.electrons);
+  // (with an atom's electrons set by hand, the drawing's double bonds are no measure to compare with)
+  if (result && atoms.some((a) => own.atoms?.get(a.id)?.e !== undefined)) result.delocalization = null;
   return result && { system, result, h, k };
 }
 

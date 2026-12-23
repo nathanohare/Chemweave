@@ -5,7 +5,7 @@ import { energyText, type HuckelResult } from '../chem/huckel';
 import { radioGroup } from './radio-keys';
 
 /** Systems with more orbitals than this are picked from the list alone: their lines would run together. */
-export const MOST_LEVELS = 40;
+export const MOST_LEVELS = 24;
 const LINE = 11, WIDE = 26;
 
 const SUB = '₀₁₂₃₄₅₆₇₈₉';
@@ -14,7 +14,8 @@ export const psi = (level: number): string => 'ψ' + [...String(level + 1)].map(
 
 /** What an orbital is to the electrons: "HOMO", "LUMO", "SOMO" or nothing. */
 export function frontier(r: HuckelResult, k: number): string {
-  return r.somo.includes(k) ? 'SOMO' : r.homo.includes(k) ? 'HOMO' : r.lumo.includes(k) ? 'LUMO' : '';
+  // (below an orbital with one electron, a full one isn't the highest that holds any)
+  return r.somo.includes(k) ? 'SOMO' : !r.somo.length && r.homo.includes(k) ? 'HOMO' : r.lumo.includes(k) ? 'LUMO' : '';
 }
 
 /** "ψ₂ (HOMO)", for the list of levels. */

@@ -8,16 +8,17 @@
 // drawing nothing here applies: a p orbital stands up the page, as it is drawn in books.
 
 import type { Atom, Bond, Doc, Entity, Shape } from '../model';
-import { atomNormal, inPerspective, outOfFrame } from './atom-frame';
+import { atomNormal, awayFromBonds, inPerspective, intoFrame, outOfFrame } from './atom-frame';
 import { angleOfDir, orbitalAtom, orbitalDepths, orbitalPartsOf, orbitalShapes, pinIn3d, readOrbital, shapeCentre, turnedOnPage, type OrbitalKind, type OrbitalSpec } from './orbitals';
-import type { V3 } from './perspective';
-import { clearNodes, isPiPart, refitPi } from './pi-orbitals';
+import { apply, type M3, type V3 } from './perspective';
+import { atomsKey, clearNodes, isPiPart, keepPlace, refitPi, shows } from './pi-orbitals';
 import { pinHeld, shapeAxis } from './pins';
 
 type Before = ReadonlyMap<string, Entity | null>;
 
 /** Draw every orbital the change touched (all of them, with no list of what it did) for the angle it is seen at now. */
 export function followOrbitals(doc: Doc, before?: Before): void {
+  if (before) keepObjects(doc, before);
   let of: ReturnType<typeof orbitalPartsOf> | null = null;
   const seen = new Set<number>(), todo: Shape[][] = [];
   for (const s of doc.shapes.values()) {
@@ -29,14 +30,22 @@ export function followOrbitals(doc: Doc, before?: Before): void {
   }
   if (!todo.length) return;
   const changed = before && changedAtoms(doc, before);
+  // (the π systems an object was drawn over again: two that were joined become one object, the first's)
+  const drawn = new Set<string>();
   for (const parts of todo) {
     if (isPiPart(parts[0])) {
       if (!before) refitPi(doc, parts, false);
       else {
         const atoms = parts.map((p) => p.pin?.ref[0]), near = (set: ReadonlySet<number>) => atoms.some((a) => a !== undefined && (set.has(a) || doc.neighbors(a).some((n) => set.has(n.id))));
-        const lost = parts.some((p) => !p.pin);
+        const lost = parts.some((p) => !p.pin), was = atomsKey(parts);
         // (its lobes changed by a command, put back by an undo or read from a file: as they are)
-        if (lost || near(changed!.moved)) refitPi(doc, parts, lost || near(changed!.other));
+        if (lost || near(changed!.moved)) {
+          const id = parts[0].orb!.id;
+          refitPi(doc, parts, lost || near(changed!.other));
+          const now = id === undefined ? parts : [...doc.shapes.values()].filter((s) => isPiPart(s) && s.orb!.id === id), key = atomsKey(now);
+          if (key !== was && drawn.has(key)) { for (const s of now) doc.removeShape(s.id); continue; }
+          if (key) drawn.add(key);
+        }
         else if (parts.some((p) => before.has('s' + p.id))) clearNodes(doc, parts);
         // (a lobe left over on an atom that was deleted goes with it)
         if (lost) for (const p of parts) {
@@ -48,10 +57,73 @@ export function followOrbitals(doc: Doc, before?: Before): void {
   }
 }
 
+/**
+ * What was deleted or taken away by hand from the objects of π systems: a lobe leaves a part with nothing to
+ * see in its place, so its object goes on as it was; the last one to see takes those with it. A lobe
+ * dragged off its atom on its own is a shape like any other from then on.
+ */
+function keepObjects(doc: Doc, before: Before): void {
+  const all = new Map<number, Shape[]>(), out = new Map<number, Shape[]>(), loose: Shape[] = [];
+  for (const [key, e] of before) {
+    const was = key[0] === 's' ? e as Shape | null : null, id = was?.orb?.id;
+    if (!was || id === undefined || !isPiPart(was) || was.pin?.on !== 'atom' || !doc.atoms.has(was.pin.ref[0])) continue;
+    const now = doc.shapes.get(was.id);
+    if (now && (!isPiPart(now) || now.pin || now.orb!.id !== id)) continue;
+    const l = out.get(id);
+    if (l) l.push(was); else out.set(id, [was]);
+    if (now) loose.push(now);
+  }
+  if (!out.size) return;
+  for (const s of doc.shapes.values()) if (isPiPart(s) && s.orb!.id !== undefined && out.has(s.orb!.id)) { const l = all.get(s.orb!.id); if (l) l.push(s); else all.set(s.orb!.id, [s]); }
+  for (const [id, gone] of out) {
+    const mine = loose.filter((s) => s.orb!.id === id), left = (all.get(id) ?? []).filter((s) => !mine.includes(s));
+    // (all of it dragged off, or as much as came loose of it: see refitPi)
+    const still = left.filter((s) => { const was = before.get('s' + s.id) as Shape | null | undefined; return !was || (Math.abs(was.x1 - s.x1) < 1e-3 && Math.abs(was.y1 - s.y1) < 1e-3); });
+    if (mine.length && !still.some(shows)) continue;
+    if (!left.some(shows)) { for (const s of left) doc.removeShape(s.id); continue; }
+    for (const s of mine) doc.updateShape(s.id, { orb: undefined });
+    const has = new Set(left.map((s) => s.orb!.part));
+    for (const s of gone) if (!has.has(s.orb!.part)) { has.add(s.orb!.part); keepPlace(doc, s, left[0]); }
+  }
+}
+
+/** An orbital on an atom whose neighbors don't tell how it is turned about its bond: which way it points in space. */
+export interface HeldAxes { key: string; atom: number; up: V3; right?: V3 }
+const heldKey = (s: Shape): string => `${s.orb!.id ?? `s${s.id}`}|${s.pin!.ref[0]}`;
+
+/**
+ * The orbitals on these atoms that a turn out of the page has to carry itself (carryAxes): on a lone atom or a
+ * straight run of them, where nothing in the drawing tells how far it was turned about its own line.
+ */
+export function axesToCarry(doc: Doc, atoms: ReadonlySet<number>): HeldAxes[] {
+  const out = new Map<string, HeldAxes>();
+  let of: ReturnType<typeof orbitalPartsOf> | null = null;
+  for (const s of doc.shapes.values()) {
+    if (!s.orb || s.orb.kind === 's' || s.pin?.on !== 'atom' || s.pin.ref.length > 2 || !atoms.has(s.pin.ref[0]) || out.has(heldKey(s))) continue;
+    of ??= orbitalPartsOf(doc);
+    // (a flat drawing's p orbital stands up the page for one square to it)
+    const own = !s.pin.dir3 && s.orb.kind === 'p' && !s.orb.fixed ? null : heldAxes(of(s.id), s.pin, s.orb.kind as OrbitalKind);
+    const up = own ? outOfFrame(doc, s.pin, own.up) : s.orb.kind === 'p' ? [0, 0, 1] as V3 : null, right = own?.right && outOfFrame(doc, s.pin, own.right);
+    if (up) out.set(heldKey(s), { key: heldKey(s), atom: s.pin.ref[0], up, ...(right ? { right } : {}) });
+  }
+  return [...out.values()];
+}
+
+/** Turn those orbitals with their atoms, which were put in their places by the turn `R` (inside the edit). */
+export function carryAxes(doc: Doc, held: readonly HeldAxes[], R: M3): void {
+  const by = new Map(held.map((h) => [h.key, h]));
+  for (const s of doc.shapes.values()) {
+    const h = s.orb && s.pin?.on === 'atom' ? by.get(heldKey(s)) : undefined;
+    if (!h) continue;
+    const dir3 = intoFrame(doc, s.pin!, apply(R, h.up)), right3 = h.right && intoFrame(doc, s.pin!, apply(R, h.right));
+    if (dir3) doc.updateShape(s.id, { pin: { ...s.pin!, dir3, ...(right3 ? { right3 } : {}) } });
+  }
+}
+
 /** The atoms a change moved or changed in any way, and those it made other atoms of or gave other bonds. */
 function changedAtoms(doc: Doc, before: Before): { moved: Set<number>; other: Set<number> } {
   const moved = new Set<number>(), other = new Set<number>();
-  const what = (a: Atom) => `${a.z}|${a.charge}|${a.label ?? ''}|${a.radical ?? ''}|${a.isotope ?? ''}`;
+  const what = (a: Atom) => `${a.z}|${a.charge}|${a.label ?? ''}|${a.radical ?? ''}`;
   for (const [key, was] of before) {
     const id = Number(key.slice(1));
     if (key[0] === 'a') {
@@ -70,13 +142,21 @@ function changedAtoms(doc: Doc, before: Before): { moved: Set<number>; other: Se
 /** An s, p, d or hybrid orbital, or a single lobe. */
 function refit(doc: Doc, parts: Shape[], before?: Before, moved?: ReadonlySet<number>): void {
   const atom = orbitalAtom(doc, parts);
-  if (atom === undefined || parts[0].orb!.kind === 's' || !inPerspective(doc, atom)) return;
+  if (parts[0].orb!.kind === 's') return;
+  const rotated = () => !!before && parts.some((p) => { const was = before.get('s' + p.id) as Shape | null | undefined; return was?.orb && (was.rot ?? 0) !== (p.rot ?? 0) && was.geo === p.geo && was.orb.up?.join() === p.orb!.up?.join(); });
+  if (atom === undefined) {
+    // (seen in perspective but on no atom: turned on the page by hand, it points that way)
+    const now = parts[0].orb!.up && rotated() ? readOrbital(parts) : null;
+    if (now) turnedByHand(doc, parts, now.spec);
+    return;
+  }
+  if (!inPerspective(doc, atom)) { flattened(doc, parts, atom); return; }
   const pinned = parts.find((p) => p.pin?.on === 'atom')!, pin = pinned.pin!;
   const now = readOrbital(parts);
   if (!now) return;
   const spec = now.spec;
   if (before && !pin.ref.some((id) => moved!.has(id)) && !doc.neighbors(atom).some((n) => moved!.has(n.id))) {
-    if (parts.some((p) => { const was = before.get('s' + p.id) as Shape | null | undefined; return was?.orb && (was.rot ?? 0) !== (p.rot ?? 0) && was.geo === p.geo && was.orb.up?.join() === p.orb!.up?.join(); })) turnedByHand(doc, parts, spec);
+    if (rotated()) turnedByHand(doc, parts, spec);
     return;
   }
   const held = heldAxes(parts, pin, spec.kind);
@@ -86,6 +166,15 @@ function refit(doc: Doc, parts: Shape[], before?: Before, moved?: ReadonlySet<nu
   const still = (a: readonly number[] | undefined, b: V3 | undefined) => (!a && !b) || (!!a && !!b && Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 1e-5);
   if (still(spec.up, up) && still(spec.right, right)) return;
   draw(doc, parts, { ...spec, up, right, angle: angleOfDir({ x: up[0], y: up[1] }) }, doc.atoms.get(atom)!);
+}
+
+/** An orbital seen in perspective whose structure is a flat drawing again: in the page, a p orbital up it, the others the way they lean on it. */
+function flattened(doc: Doc, parts: Shape[], atom: number): void {
+  const now = parts.some((p) => p.orb!.up) ? readOrbital(parts) : null;
+  if (!now?.spec.up) return;
+  const { up, right: _, ...spec } = now.spec, on = Math.hypot(up[0], up[1]) > 0.1;
+  const away = on || spec.kind === 'lobe' || spec.kind === 'd' || spec.kind === 'dz2' ? null : awayFromBonds(doc, atom);
+  draw(doc, parts, { ...spec, angle: spec.kind === 'p' && !spec.fixed ? 0 : on ? spec.angle : away ? angleOfDir({ x: away[0], y: away[1] }) : 0 }, doc.atoms.get(atom)!);
 }
 
 /**
@@ -131,13 +220,15 @@ function draw(doc: Doc, parts: Shape[], spec: OrbitalSpec, at: { x: number; y: n
   const order = [...all.keys()].filter((i) => byPart.has(i)).sort((a, b) => depth[a] - depth[b] || a - b);
   const slots = [...parts].sort((a, b) => (a.z ?? 0) - (b.z ?? 0) || a.id - b.id);
   if (order.length !== slots.length) return;
+  // (a lobe that comes to the other side of the structure leaves the place in the stack it had, as a file gives every object one)
+  const restack = slots.some((s) => s.stack !== undefined) && parts.some((p) => !!p.orb!.front !== !!all[p.orb!.part]?.orb?.front);
   order.forEach((part, i) => {
     const slot = slots[i], was = byPart.get(part)!, sh = all[part];
     const { id: _id, z: _z, stack: _s, name: _n, ...rest } = was;
     const c = shapeCentre(sh), held = was.pin && pinHeld(doc, was.pin, c, shapeAxis(sh)!);
     const geo = { kind: sh.kind, geo: sh.geo, x1: sh.x1, y1: sh.y1, x2: sh.x2, y2: sh.y2, rot: sh.rot, orb: sh.orb };
     const gone = Object.fromEntries(Object.keys(slot).filter((k) => !(k in rest) && !(k in geo) && !['id', 'z', 'stack', 'name'].includes(k)).map((k) => [k, undefined]));
-    doc.updateShape(slot.id, { ...gone, ...rest, ...geo, pin: held ? pinIn3d(doc, held, spec) : was.pin });
+    doc.updateShape(slot.id, { ...gone, ...rest, ...geo, pin: held ? pinIn3d(doc, held, spec) : was.pin, ...(restack ? { stack: undefined } : {}) });
   });
 }
 

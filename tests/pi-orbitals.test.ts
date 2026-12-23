@@ -168,7 +168,7 @@ describe('what was changed by hand stays', () => {
     addPi(doc, atoms, { level: 0 });
     doc.edit('Delete', () => doc.removeShape(lobes(doc)[0].id));
     turn(doc, [1, 0, 0], 60);
-    expect(piParts(doc).length).toBe(7);
+    expect(lobes(doc).length).toBe(7);
   });
 });
 

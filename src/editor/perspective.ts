@@ -8,6 +8,7 @@ import { isWedge, type BondDisplay, type Doc } from '../model';
 import { toMolfile, type MolExport } from '../chem/molfile';
 import { bracketedCopy, followBrackets } from '../chem/bracket-refit';
 import { layerByDepth } from '../chem/crossing';
+import { axesToCarry, carryAxes, type HeldAxes } from '../chem/orbital-follow';
 import { axesDiffer, drawnAxes } from '../chem/axis-keep';
 import { onlyAxesShown, redrawWedges, wedgeCentres } from '../chem/place3d';
 import { mirrorRule, stereoAnchor, turnedHDot } from '../chem/stereo';
@@ -372,6 +373,8 @@ export class PerspectiveTurn {
   before: Promise<(string | null)[]> | null = null;
   /** The structures with repeat brackets as they were before the turn, to put the brackets round them again (null: none; undefined: not looked for yet). */
   private bracketed: Doc | null | undefined;
+  /** The orbitals this turn has to carry itself, as they were before it, by piece. */
+  private orbitals: HeldAxes[][] | undefined;
 
   constructor(readonly pieces: Piece[]) {
     this.centre = centroid(pieces.flatMap((p) => p.start));
@@ -387,7 +390,8 @@ export class PerspectiveTurn {
   apply(doc: Doc, turn: M3, final = false): number {
     let unshown = 0;
     if (this.bracketed === undefined) this.bracketed = bracketedCopy(doc, new Set(this.atomIds));
-    for (const piece of this.pieces) {
+    this.orbitals ??= this.pieces.map((p) => axesToCarry(doc, new Set(p.ids)));
+    for (const [k, piece] of this.pieces.entries()) {
       // (a sheet is never left exactly edge-on, where its wedges would be for neither face)
       let R = piece.solid || !piece.normal ? turn : clearOfEdge(turn, piece.normal, piece.width ?? 0);
       for (const n of piece.flats?.values() ?? []) R = clearOfEdge(R, n, doc.style.bondLength || 14.4);
@@ -400,6 +404,7 @@ export class PerspectiveTurn {
         // (ChemDraw's xyz has the reader at −z)
         doc.updateAtom(id, { x, y, depth, xyz: depth === undefined ? undefined : [x, y, -depth] });
       });
+      if (this.orbitals![k].length && piece.ids.some((id) => doc.atoms.get(id)?.depth !== undefined)) carryAxes(doc, this.orbitals![k], R);
       if (upright) {
         for (const [bid, was] of piece.asDrawn!) if (doc.bonds.has(bid)) doc.updateBond(bid, was);
         continue;

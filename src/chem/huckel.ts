@@ -111,9 +111,8 @@ export interface HuckelOrbital {
   set: number[];
   /** Nodes across the bonds: how often the sign changes along a chain, or half as often round a ring. Null for a branched or fused system, where that is no single number. */
   nodes: number | null;
-  /** Bonds it holds together (both ends of one sign) and pushes apart. */
-  bonding: number;
-  antibonding: number;
+  /** What its bonds add to its energy, in β: over them, k times the product of the two coefficients, twice. Above 0: bonding as a whole. */
+  binding: number;
 }
 
 export interface HuckelResult {
@@ -171,9 +170,8 @@ export function huckel(atoms: readonly HuckelAtom[], bonds: readonly HuckelBond[
     for (const [i, c] of settled(raw.slice(from, to)).entries()) {
       // (Hund's rule: one electron in each before a second in any)
       const occupancy = (held >= size + i + 1 ? 2 : held >= i + 1 ? 1 : 0) as 0 | 1 | 2;
-      let bonding = 0, antibonding = 0;
-      for (const b of bonds) { const p = c[b.a] * c[b.b] * Math.sign(b.k); if (p > 0) bonding++; else if (p < 0) antibonding++; }
-      orbitals.push({ x: mean, occupancy, c, set, nodes: nodesOf(c, shape), bonding, antibonding });
+      const binding = tidy(2 * bonds.reduce((t, b) => t + c[b.a] * c[b.b] * b.k, 0));
+      orbitals.push({ x: mean, occupancy, c, set, nodes: nodesOf(c, shape), binding });
       // (spread evenly over orbitals of one energy, so no number depends on which pair was picked)
       share.push(held / size);
     }

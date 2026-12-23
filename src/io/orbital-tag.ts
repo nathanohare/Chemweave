@@ -33,7 +33,7 @@ export function soundPiTag(value: unknown): PiTag | undefined {
   if (!v || typeof v !== 'object' || !whole(v.level, -1, MAX_PI_ATOMS) || !num(v.c, -1.001, 1.001)) return undefined;
   const k = Array.isArray(v.k) ? v.k.slice(0, 4 * MAX_PI_ATOMS).filter((b) => Array.isArray(b) && b.length === 3 && whole(b[0], 0, MAX_PI_ATOMS) && whole(b[1], 0, MAX_PI_ATOMS) && num(b[2], -20, 20)) : [];
   return {
-    level: v.level, c: v.c, ...(v.side === true ? { side: true } : {}), ...(v.equal === true ? { equal: true } : {}), ...(v.part === true ? { part: true } : {}),
+    level: v.level, c: v.c, ...(v.side === true ? { side: true } : {}), ...(v.equal === true ? { equal: true } : {}), ...(v.part === true ? { part: true } : {}), ...(v.off === true ? { off: true } : {}),
     ...(whole(v.e, 0, 2) ? { e: v.e } : {}), ...(num(v.h, -20, 20) ? { h: v.h } : {}), ...(k.length ? { k } : {}), ...(whole(v.electrons, 0, 2 * MAX_PI_ATOMS) ? { electrons: v.electrons } : {}), ...(v.set === 'streitwieser' ? { set: v.set } : {}),
   };
 }

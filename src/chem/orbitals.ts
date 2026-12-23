@@ -11,7 +11,7 @@ import { isPathId, ORBITAL_LOBE } from '../design/geo';
 import { lobeAlong, lobeLength, LOBE_WIDTH } from './lobe-3d';
 import type { V3 } from './perspective';
 import { makePin, shapeAxis } from './pins';
-import { atomNormal, awayFromBonds, inPerspective, intoFrame } from './atom-frame';
+import { atomNormal, awayFromBonds, facingBond, inPerspective, intoFrame } from './atom-frame';
 import { MAX_OBJECT_ID } from '../io/xml';
 import { maxOf } from '../io/min-max';
 import { newGroupNumber } from '../group-numbers';
@@ -228,6 +228,7 @@ export function readOrbital(parts: Shape[]): { spec: OrbitalSpec; at: Vec } | nu
 export function orbitalParts(doc: Doc, id: number): Shape[] {
   const s = doc.shapes.get(id);
   if (!s?.orb) return [];
+  if (s.orb.kind === 'pi' && s.orb.id !== undefined) return piObjects([...doc.shapes.values()].filter((x) => x.orb?.kind === 'pi' && x.orb.id === s.orb!.id)).find((l) => l.includes(s))!;
   if (s.grp === undefined) return [s];
   // Orbitals grouped together (Group on two p orbitals) share a group: each part says which orbital it
   // is one of (its orbital number), so parts copied from two orbitals, or left when others were taken
@@ -237,6 +238,19 @@ export function orbitalParts(doc: Doc, id: number): Shape[] {
   // A part with no orbital number (a file from before they were kept): see legacyRuns.
   const same = [...doc.shapes.values()].filter((x) => x.grp === s.grp && x.orb?.id === undefined && x.orb?.kind === s.orb!.kind);
   return legacyRuns(same).find((r) => r.includes(s)) ?? [s];
+}
+
+/**
+ * The lobes of one π system's orbital are one object by their number, ungrouped or put in other groups
+ * too: each lobe can then be picked and styled alone, and they still follow the structure together.
+ * Two whole objects with one number (a file put together by hand) are told apart by their groups.
+ */
+function piObjects(same: Shape[]): Shape[][] {
+  same.sort(byPart);
+  if (!same.some((x, i) => i && x.orb!.part === same[i - 1].orb!.part)) return [same];
+  const by = new Map<number | undefined, Shape[]>();
+  for (const x of same) { const l = by.get(x.grp); if (l) l.push(x); else by.set(x.grp, [x]); }
+  return [...by.values()];
 }
 
 const byPart = (a: Shape, b: Shape) => a.orb!.part - b.orb!.part || a.id - b.id;
@@ -267,14 +281,16 @@ export function orbitalPartsOf(doc: Doc): (id: number) => Shape[] {
   let by: Map<number, Shape[]> | null = null;
   const build = (): Map<number, Shape[]> => {
     const out = new Map<number, Shape[]>();
-    const numbered = new Map<string, Shape[]>(), legacy = new Map<string, Shape[]>();
+    const numbered = new Map<string, Shape[]>(), legacy = new Map<string, Shape[]>(), pi = new Map<string, Shape[]>();
     const put = (m: Map<string, Shape[]>, k: string, x: Shape) => { const l = m.get(k); if (l) l.push(x); else m.set(k, [x]); };
     for (const x of doc.shapes.values()) {
       if (!x.orb) continue;
-      if (x.grp === undefined) out.set(x.id, [x]);
+      if (x.orb.kind === 'pi' && x.orb.id !== undefined) put(pi, String(x.orb.id), x);
+      else if (x.grp === undefined) out.set(x.id, [x]);
       else if (x.orb.id !== undefined) put(numbered, `${x.grp}|${x.orb.id}`, x);
       else put(legacy, `${x.grp}|${x.orb.kind}`, x);
     }
+    for (const l of pi.values()) for (const o of piObjects(l)) for (const x of o) out.set(x.id, o);
     for (const l of numbered.values()) { l.sort(byPart); for (const x of l) out.set(x.id, l); }
     for (const l of legacy.values()) for (const r of legacyRuns(l)) for (const x of r) out.set(x.id, r);
     return out;
@@ -323,7 +339,7 @@ export function pinIn3d(doc: Doc, pin: Pin, spec: Pick<OrbitalSpec, 'up' | 'righ
 function standing(doc: Doc, spec: OrbitalSpec, atom: number): Pick<OrbitalSpec, 'up' | 'right'> {
   const r = (spec.angle * Math.PI) / 180, page: V3 = [Math.sin(r), -Math.cos(r), 0];
   const hybrid = spec.kind === 'sp' || spec.kind === 'sp2' || spec.kind === 'sp3';
-  const up = (!spec.fixed && (spec.kind === 'p' ? atomNormal(doc, atom) : hybrid ? awayFromBonds(doc, atom) ?? atomNormal(doc, atom) : null)) || page;
+  const up = (!spec.fixed && (spec.kind === 'p' ? atomNormal(doc, atom) ?? facingBond(doc, atom) : hybrid ? awayFromBonds(doc, atom) ?? atomNormal(doc, atom) : null)) || page;
   // (a p's shaded lobe toward the reader, or up the page where neither end is nearer)
   const s = spec.kind === 'p' && (Math.abs(up[2]) > 0.02 ? up[2] < 0 : up[1] > 0) ? -1 : 1;
   const way = up.map((v) => v * s || 0) as V3;
@@ -356,7 +372,9 @@ export function redrawOrbital(doc: Doc, parts: Shape[], want: OrbitalSpec): numb
   if (!now) return [];
   const spec = { ...want };
   // seen in perspective, a new angle turns it on the page, still leaning out of it as it did (one seen end-on is laid along the page)
-  if (now.spec.up && spec.up === now.spec.up && Math.abs(spec.angle - now.spec.angle) > 1e-3) {
+  const kept = !!now.spec.up && spec.up?.join() === now.spec.up.join();
+  // (another kind of orbital, or one that follows the molecule again, takes its own direction on the atom)
+  if (kept && !spec.fixed && (now.spec.fixed || spec.kind !== now.spec.kind) && Math.abs(spec.angle - now.spec.angle) < 1e-3) { delete spec.up; delete spec.right; } else if (now.spec.up && kept && Math.abs(spec.angle - now.spec.angle) > 1e-3) {
     const r = ((spec.angle - now.spec.angle) * Math.PI) / 180, a = (spec.angle * Math.PI) / 180;
     if (Math.hypot(now.spec.up[0], now.spec.up[1]) < 0.05) { spec.up = [Math.sin(a), -Math.cos(a), 0]; delete spec.right; } else {
       spec.up = turnedOnPage(now.spec.up, r);
@@ -373,7 +391,10 @@ export function redrawOrbital(doc: Doc, parts: Shape[], want: OrbitalSpec): numb
   // (in its group's name too, and in the group inside that group it was in)
   if (grp !== undefined && (keep.grpName || keep.grpPath)) for (const id of ids) doc.updateShape(id, { ...(keep.grpName ? { grpName: keep.grpName } : {}), ...(keep.grpPath ? { grpPath: [...keep.grpPath] } : {}) });
   // in front of or behind other things as it was
-  if (keep.stack !== undefined || keep.z !== undefined) for (const id of ids) doc.updateShape(id, { ...(keep.stack !== undefined ? { stack: keep.stack } : {}), ...(keep.z !== undefined ? { z: keep.z } : {}) });
+  // (unless its lobes go to other sides of the structure now)
+  const sides = (l: Iterable<Shape>) => [...l].map((s) => `${s.orb!.part}${!!s.orb!.front}${!!s.orb!.behind}`).sort().join();
+  const same = sides(parts) === sides(ids.map((id) => doc.shapes.get(id)!)) || !parts.some((s) => s.orb!.up) && !spec.up;
+  if (keep.stack !== undefined || keep.z !== undefined) for (const id of ids) doc.updateShape(id, { ...(keep.stack !== undefined && same ? { stack: keep.stack } : {}), ...(keep.z !== undefined ? { z: keep.z } : {}) });
   return ids;
 }
 

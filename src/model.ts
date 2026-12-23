@@ -1528,6 +1528,8 @@ export interface PiTag {
   equal?: boolean;
   /** Only these atoms of a longer π system, picked by hand. */
   part?: boolean;
+  /** Deleted by hand: a part with nothing to see, so the object still knows the atom. */
+  off?: boolean;
   /** Set by hand: this atom's π electrons and h, the bonds' k (by the atoms' places), the electrons in all, and the other set of published values. */
   e?: number;
   h?: number;

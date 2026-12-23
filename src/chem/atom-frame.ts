@@ -71,3 +71,9 @@ export function awayFromBonds(doc: Doc, id: number): V3 | null {
   for (const n of doc.neighbors(id)) { const u = unit3(minus(place(doc, n.id)!, o)); if (u) for (let i = 0; i < 3; i++) s[i] -= u[i]; }
   return Math.hypot(...s) > 0.1 ? unit3(s) : null;
 }
+
+/** Square to an atom's bond, as near to facing the reader as can be: the way a p orbital points where nothing tells the plane (ethylene, C≡O). Null with no bond, or one seen end-on. */
+export function facingBond(doc: Doc, id: number): V3 | null {
+  const o = place(doc, id), n = doc.neighbors(id)[0], u = o && n && unit3(minus(place(doc, n.id)!, o));
+  return u && Math.abs(u[2]) < 0.999 ? unit3([-u[2] * u[0], -u[2] * u[1], 1 - u[2] * u[2]]) : null;
+}

@@ -70,7 +70,7 @@ export const KNOWN: Record<string, number> = {
   'src/keep/recovery.ts': 1,
   'src/library/online.ts': 1,
   'src/library/structures.ts': 3,
-  'src/main.ts': 19,
+  'src/main.ts': 17,
   'src/morph/clip.ts': 1,
   'src/morph/paint.ts': 1,
   'src/objects.ts': 1,

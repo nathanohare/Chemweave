@@ -294,7 +294,8 @@ import { cxSmiles, cxSmilesLeftOut, cxLeftOutNote, isReactionSmiles, isRxn, pars
 import { showBalance } from './ui/balance-dialog';
 import { formulaCharacters, hasWildcard, withoutCharge } from './chem/formula';
 import { NO_PI, piSystems, solvePi, type PiSettings } from './chem/pi-system';
-import { isPiPart, putPi, readPi, redrawPi, type PiLook } from './chem/pi-orbitals';
+import { pushAll } from './io/min-max';
+import { atomsKey, isPiPart, putPi, readPi, redrawPi, type PiLook } from './chem/pi-orbitals';
 import { ORBITAL_KINDS, ORBITAL_LOOKS, angleOfDir, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
 import { flatten3D, flattenEach, flattenNote, flattenNoteFor, flattenProgressNote, is3D } from './io/molfile-3d';
 import { addMolfileRow, pastedRecords, pastedRecordsNote } from './io/sd-paste';
@@ -2608,7 +2609,7 @@ function phaseColours(v: Record<string, string>): { colours?: [string, string] }
 function orbitalSpec(v: Record<string, string>, atom: Atom | undefined): OrbitalSpec {
   const kind = (ORBITAL_KINDS.some((k) => k.value === v.kind) ? v.kind : 'p') as OrbitalKind;
   const a = readAngle(v.angle);
-  return { kind, look: (ORBITAL_LOOKS.some((k) => k.value === v.look) ? v.look : 'shaded') as OrbitalLook, angle: a === 'auto' ? orbitalAngle(kind, atom) : a, size: orbitalSize(v.size) * doc.style.bondLength, ...(v.flip === 'true' ? { flip: true } : {}), ...phaseColours(v) };
+  return { kind, look: (ORBITAL_LOOKS.some((k) => k.value === v.look) ? v.look : 'shaded') as OrbitalLook, angle: a === 'auto' ? orbitalAngle(kind, atom) : a, size: orbitalSize(v.size) * doc.style.bondLength, ...(v.flip === 'true' ? { flip: true } : {}), ...(kind === 'p' && a !== 'auto' && a ? { fixed: true } : {}), ...phaseColours(v) };
 }
 
 /** A picture of an orbital as the window will draw it: on its atom with the atom's bonds, as it will look there. */
@@ -2658,7 +2659,7 @@ async function insertOrbital(quick: boolean): Promise<void> {
   }
   const made: number[] = [];
   doc.edit(v.kind === 'p' && quick ? 'p Orbitals' : 'Orbital', () => {
-    for (const at of atoms.length ? atoms : [undefined]) made.push(...putOrbital(doc, orbitalSpec(v, at), at ?? pasteCentre(), at?.id));
+    for (const at of atoms.length ? atoms : [undefined]) pushAll(made, putOrbital(doc, orbitalSpec(v, at), at ?? pasteCentre(), at?.id));
     editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(made) };
     if (!atoms.length) editor.placeClear(placingPage(), true);
   });
@@ -2681,13 +2682,13 @@ function restyleOrbitals(list: Shape[][], patch: Partial<OrbitalSpec>, autoAngle
       if (!now) continue;
       const spec: OrbitalSpec = { ...now.spec, ...patch };
       for (const k of ['flip', 'fixed', 'behind'] as const) if (!spec[k]) delete spec[k];
-      // (an angle typed in for a p orbital on a tilted structure is the one it keeps)
-      if (patch.angle !== undefined && spec.up) spec.fixed = true;
+      // (an angle typed in for a p orbital is the one it keeps, also once its structure is tilted; 0 on a flat drawing is the usual one)
+      if (patch.angle !== undefined && (spec.up || spec.kind === 'p')) { if (spec.up || spec.angle) spec.fixed = true; else delete spec.fixed; }
       // a phase color changed: only that one, each orbital keeping its other color
       if (colour[0] || colour[1]) { const c = spec.colours ?? PHASE_COLOURS; spec.colours = [colour[0] ?? c[0], colour[1] ?? c[1]]; }
       // Auto: each points its own way on its own atom
       if (autoAngle) { const at = orbitalAtom(doc, parts); spec.angle = orbitalAngle(spec.kind, at !== undefined ? doc.atoms.get(at) : undefined); delete spec.up; delete spec.right; delete spec.fixed; }
-      made.push(...redrawOrbital(doc, parts, spec));
+      pushAll(made, redrawOrbital(doc, parts, spec));
     }
   });
   editor.sel = { ...editor.sel, shapes: new Set([...[...editor.sel.shapes].filter((id) => doc.shapes.has(id)), ...made]) };
@@ -2704,14 +2705,17 @@ function insertPiOrbitals(): void {
   const got = piSystems(doc, picked, picked.size > 2);
   if (typeof got === 'string') { flash(NO_PI[got]); return; }
   if (got.length > MOST_PI) { flash(`The selection has ${got.length} separate π systems. Select up to ${MOST_PI}.`); return; }
-  const made: number[] = [];
-  doc.edit('π Molecular Orbitals', () => {
-    for (const system of got) {
+  // one that has its orbitals already is selected, to change them, not drawn over
+  const made: number[] = [], there = new Map(orbitalsAmong(doc, doc.shapes.keys()).filter((parts) => isPiPart(parts[0])).map((parts) => [atomsKey(parts), parts]));
+  const next = got.filter((s) => { const has = there.get(s.atoms.map((a) => a.id).sort((a, b) => a - b).join()); if (has) pushAll(made, has.map((x) => x.id)); return !has; });
+  if (next.length) doc.edit('π Molecular Orbitals', () => {
+    for (const system of next) {
       const whole = piSystems(doc, system.atoms.map((a) => a.id)), part = typeof whole !== 'string' && whole.some((s) => s.atoms.length > system.atoms.length && s.atoms.some((a) => a.id === system.atoms[0].id));
       const r = solvePi(system)?.result;
       if (!r) continue;
-      const level = r.homo[r.homo.length - 1] ?? r.somo[0] ?? 0;
-      made.push(...putPi(doc, system, { ...piChoice, size: piChoice.size * doc.style.bondLength, level }, part));
+      // (the highest orbital with an electron: a radical's SOMO)
+      const level = Math.max(0, ...r.homo, ...r.somo);
+      pushAll(made, putPi(doc, system, { ...piChoice, size: piChoice.size * doc.style.bondLength, level }, part));
     }
   });
   if (!made.length) return;
@@ -2730,7 +2734,7 @@ function restylePi(ids: number[], look: Partial<PiLook>, settings?: PiSettings):
   const made: number[] = [];
   const next = Object.fromEntries(Object.entries(look).map(([k, v]) => [k, v === false ? undefined : v])) as Partial<PiLook>;
   doc.edit(look.level !== undefined ? 'Change Energy Level' : settings ? 'Change Hückel Values' : 'Change Orbitals', () => {
-    for (const parts of list) made.push(...(redrawPi(doc, parts, next, settings) ?? parts.map((p) => p.id)));
+    for (const parts of list) pushAll(made, redrawPi(doc, parts, next, settings) ?? parts.map((p) => p.id));
   });
   const o = readPi(made.flatMap((id) => doc.shapes.get(id) ?? []));
   if (o && !settings && look.level === undefined) { const { level: _, ...rest } = o.look; piChoice = { ...rest, size: rest.size / doc.style.bondLength }; }

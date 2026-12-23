@@ -10,7 +10,9 @@ import { CHIRAL_FLAGS, type Arrow, type Atom, type Doc, type Entity, type Pin, t
 import type { Vec } from '../geom';
 import { add, dist, dot, len, mul, normDegrees, perp, sub } from '../geom';
 import { atomPickable } from '../editor/frames';
+import { intoFrame } from './atom-frame';
 import { followOrbitals } from './orbital-follow';
+import type { V3 } from './perspective';
 
 /** How far (in bond lengths) from what it is stuck to a pinned point may be moved by hand and stay stuck. */
 const REACH = 0.9;
@@ -395,7 +397,8 @@ export function followPins(doc: Doc, before?: ReadonlyMap<string, Entity | null>
     const p = !was ? pinSymbol(doc, s) : undefined;
     if (p) doc.updateShape(s.id, { pin: p });
   }
-  if (!hasPins(doc)) return;
+  // (an orbital on no atom can still be turned or taken apart by hand)
+  if (!hasPins(doc)) { if (before) followOrbitals(doc, before); return; }
   for (const r of doc.arrows.values()) {
     if (!r.pin) continue;
     const patch: Partial<Arrow> = {};
@@ -447,6 +450,11 @@ export function followPins(doc: Doc, before?: ReadonlyMap<string, Entity | null>
       const a = doc.atoms.get(o.pin.ref[0])!;
       const p = o.at ?? c;
       o.pin = { on: 'atom', ref: [a.id], at: { x: p.x - a.x, y: p.y - a.y }, hand: 1, was: { x: p.x, y: p.y } };
+    }
+    // (an orbital framed afresh keeps the way it points in space)
+    if (o.pin && s.pin.dir3 && !o.pin.dir3 && s.orb?.up?.length === 3) {
+      const dir3 = intoFrame(doc, o.pin, s.orb.up as V3), right3 = s.orb.right?.length === 3 ? intoFrame(doc, o.pin, s.orb.right as V3) : null;
+      if (dir3) o.pin = { ...o.pin, dir3, ...(right3 ? { right3 } : {}) };
     }
     if (o.pin === s.pin) continue;
     const patch: Partial<Shape> = { pin: o.pin };
@@ -538,6 +546,10 @@ export function mapPin<P extends Pin | undefined>(pin: P, f: (p: Vec) => Vec, mo
     // (a point on an atom with nothing to measure by is held in points, along the page's own axes)
     out.at = lin(pin.at);
     if (pin.dir) out.dir = unit(pin.dir);
+    // (and its directions in space along the page's axes and out of it)
+    const flat = (v: number[]) => { const d = unit({ x: v[0], y: v[1] }); return [d.x, d.y, v[2]]; };
+    if (pin.dir3) out.dir3 = flat(pin.dir3);
+    if (pin.right3) out.right3 = flat(pin.right3);
   } else {
     if (pin.turn) out.turn = unit(pin.turn);
     if (mirror) {
