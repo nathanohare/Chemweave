@@ -18,6 +18,8 @@ export interface ChemEngine {
   readonly ready: boolean;
   /** Why the engine failed to load or stopped for good (empty while it works or is loading, or restarts). */
   readonly error?: string;
+  /** How many times the engine has come up (one more after each restart), when it counts. */
+  readonly generation?: number;
   props(mols: string[]): Promise<(MolProps | ChemistryInputError)[]>;
   substructure(query: string, mols: string[]): Promise<{ results: (boolean | null)[]; error?: string }>;
   /** The Hammett groups at a core's marked positions in each molecule (SMILES). */
@@ -58,11 +60,19 @@ export class SheetChem implements ChemHost {
   private queryIds = new WeakMap<Contents, number>();
   private nextQuery = 1;
   /** Questions not sent yet. */
-  private wantProps = new Map<string, { input: () => string | null; store: (a: Answer) => void }>();
+  private wantProps = new Map<string, { input: () => string | null; store: (a: Answer, asked: number) => void }>();
   private wantMatch = new Map<number, { qid: number; query: Contents; items: Map<string, { input: () => { molblock: string | null; problem?: string; empty?: boolean }; key: string }> }>();
   private scheduled = false;
   /** Questions were answered with the engine's failure (so they are asked again if it comes up after all). */
   private answeredFailure = false;
+  /**
+   * Answers that are the engine's own failure rather than anything about the molecule: the generation of the
+   * engine that was asked, and how to forget the answer. Once the engine has come up again they are asked
+   * again (retryFailures).
+   */
+  private failures = new Map<string, { asked: number; forget: () => void }>();
+  /** The answers asked again once already: a molecule that fails every engine isn't asked for ever. */
+  private retried = new Set<string>();
   private inFlight = 0;
   private waiters: (() => void)[] = [];
 
@@ -84,7 +94,7 @@ export class SheetChem implements ChemHost {
           if (!m.molblock) { this.keep(this.byStructure, s.id, ERR.value(m.problem ?? 'There is no structure in this cell')); return null; }
           return m.molblock;
         },
-        store: (a) => this.keep(this.byStructure, s.id, a),
+        store: (a, asked) => { this.keep(this.byStructure, s.id, a); this.noteFailure(a instanceof ChemistryEngineError, key, asked, this.byStructure, s.id); },
       });
       this.schedule();
     }
@@ -96,7 +106,7 @@ export class SheetChem implements ChemHost {
     if (got) return got;
     const key = `t${text}`;
     if (!this.wantProps.has(key)) {
-      this.wantProps.set(key, { input: () => text, store: (a) => this.keep(this.bySmiles, text, a) });
+      this.wantProps.set(key, { input: () => text, store: (a, asked) => { this.keep(this.bySmiles, text, a); this.noteFailure(a instanceof ChemistryEngineError, key, asked, this.bySmiles, text); } });
       this.schedule();
     }
     return ERR.busy();
@@ -218,7 +228,7 @@ export class SheetChem implements ChemHost {
       this.answeredFailure = false;
       this.clear();
       this.onAnswers();
-    }
+    } else if (this.retryFailures()) this.onAnswers();
     void this.send();
   }
 
@@ -229,6 +239,29 @@ export class SheetChem implements ChemHost {
     this.matches.clear();
     this.matchErrors.clear();
     this.hammetts.clear();
+    this.failures.clear();
+    this.retried.clear();
+  }
+
+  /** Note whether an answer kept under `id` in a map is the engine's failure, from the engine that came up `asked`th. */
+  private noteFailure<K, V>(failed: boolean, id: string, asked: number, map: Map<K, Kept<V>>, key: K): void {
+    if (failed) this.failures.set(id, { asked, forget: () => map.delete(key) });
+    else { this.failures.delete(id); this.retried.delete(id); }
+  }
+
+  /** Forget the failures of an engine that has been restarted since, so the sheets ask again (each once): whether any was. */
+  private retryFailures(): boolean {
+    const now = this.engine.generation ?? 0;
+    if (!this.failures.size || !this.engine.ready) return false;
+    let any = false;
+    for (const [id, f] of [...this.failures]) {
+      if (f.asked >= now || this.retried.has(id)) continue;
+      this.failures.delete(id);
+      this.retried.add(id);
+      f.forget();
+      any = true;
+    }
+    return any;
   }
 
   private schedule(): void {
@@ -292,19 +325,20 @@ export class SheetChem implements ChemHost {
     // busy (for settled()) from here: the inputs may be built over several tasks
     this.inFlight++;
     const jobs: Promise<void>[] = [];
+    const engine = this.engine.generation ?? 0;
     try {
       if (props.length) {
-        const asked: { store: (a: Answer) => void }[] = [];
+        const asked: { store: (a: Answer, asked: number) => void }[] = [];
         const inputs: string[] = [];
         const got = await this.inputs(props, (p) => p.input());
         props.forEach((p, i) => { const input = got[i]; if (input !== null) { asked.push(p); inputs.push(input); } });
         if (inputs.length) {
           jobs.push(this.engine.props(inputs).then(
             (res) => res.forEach((r, i) => {
-              if ('error' in r) asked[i].store(r.engineFailed ? new ChemistryEngineError('#VALUE!', r.error) : ERR.value(r.error));
-              else asked[i].store(r);
+              if ('error' in r) asked[i].store(r.engineFailed ? new ChemistryEngineError('#VALUE!', r.error) : ERR.value(r.error), engine);
+              else asked[i].store(r, engine);
             }),
-            (e) => asked.forEach((p) => p.store(this.engineFailure('#VALUE!', e))),
+            (e) => asked.forEach((p) => p.store(this.engineFailure('#VALUE!', e), engine)),
           ));
         }
       }
@@ -341,11 +375,12 @@ export class SheetChem implements ChemHost {
           (res) => {
             asked.forEach((k, i) => {
               const r = res.results[i];
+              this.noteFailure(typeof r !== 'boolean', `m${k}`, engine, this.matches, k);
               if (typeof r === 'boolean') this.keep(this.matches, k, r);
               else { this.keep(this.matches, k, null); failed(res.error ?? 'The chemistry engine could not check this structure'); }
             });
           },
-          (e) => { asked.forEach((k) => this.keep(this.matches, k, null)); failed(`The chemistry engine stopped${e instanceof Error && e.message ? `: ${e.message}` : ''}.`); },
+          (e) => { asked.forEach((k) => { this.keep(this.matches, k, null); this.noteFailure(true, `m${k}`, engine, this.matches, k); }); failed(`The chemistry engine stopped${e instanceof Error && e.message ? `: ${e.message}` : ''}.`); },
         ));
       }
       for (const [ref, want] of hammetts) {
@@ -354,7 +389,11 @@ export class SheetChem implements ChemHost {
         const got = await this.inputs(all, ([, input]) => input());
         all.forEach(([id], i) => { const text = got[i]; if (text !== null) { ids.push(id); inputs.push(text); } });
         if (!inputs.length) continue;
-        const keep = (i: number, r: HammettResult | CellError) => this.keep(this.hammetts, `${ref}\n${ids[i]}`, r);
+        const keep = (i: number, r: HammettResult | CellError) => {
+          const key = `${ref}\n${ids[i]}`;
+          this.keep(this.hammetts, key, r);
+          this.noteFailure(r instanceof ChemistryEngineError, `h${key}`, engine, this.hammetts, key);
+        };
         jobs.push(this.engine.hammett!(ref, inputs).then(
           (res) => res.forEach((r, i) => {
             keep(i, 'engineFailed' in r && r.engineFailed ? new ChemistryEngineError('#N/A', r.error) : r);
@@ -368,6 +407,8 @@ export class SheetChem implements ChemHost {
     }
     // a new round: the sheets are worked out again, reading (and so keeping) what they still use
     this.epoch++;
+    // (an engine restarted while it was asked: what it failed on is asked again now)
+    this.retryFailures();
     this.onAnswers();
     if (!this.busy) {
       const w = this.waiters;

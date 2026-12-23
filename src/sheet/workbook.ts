@@ -52,7 +52,6 @@ import { type CompoundCard, fieldValue } from './compound';
 import type { Query } from './query';
 import type { HammettResult } from '../chem/hammett-match';
 import { hasWildcard } from '../chem/formula';
-import { notAfter } from '../regex-behind';
 import { splitDigits } from '../text/digits';
 import { pushAll } from '../io/min-max';
 
@@ -3086,6 +3085,20 @@ function sumRangesIn(n: Node, named: (name: string) => RefToken | undefined): Re
 const NO_VALUES = new Set<string>(['colWidths', 'rowHeights', 'fittedRows', 'colStyles', 'rowStyles', 'hiddenRows', 'hiddenCols', 'merges', 'extracts', 'filter', 'frozen', 'split', 'condFormats', 'tables', 'charts', 'dashboard', 'notes', 'validations', 'objects', 'pageSetup', 'pivots', 'excel',
   'rangeStyles', 'rowLevels', 'colLevels', 'rowFolded', 'colFolded', 'sparklines', 'viewOpts', 'outline', 'theme', 'customViews', 'queries', 'drawingStyle']);
 
+/** The names a formula uses, in lower case, defined names called like functions too. */
+function namesUsed(text: string): Set<string> {
+  let toks: Token[];
+  try { toks = tokenize(text.startsWith('=') ? text.slice(1) : text); } catch { toks = []; }
+  return new Set(toks.flatMap((t) => (t.t === 'name' || t.t === 'fn' ? [t.v.toLowerCase()] : [])));
+}
+
+/** Does a formula use one of these names (in lower case)? */
+function usesName(text: string, names: ReadonlySet<string>): boolean {
+  if (!names.size) return false;
+  for (const n of namesUsed(text)) if (names.has(n)) return true;
+  return false;
+}
+
 const isFormulaText = (t: string | undefined): boolean => !!t && t.startsWith('=') && t.length > 1;
 
 /** Functions recalculated after every edit, including functions that can read unlisted cells. */
@@ -4068,10 +4081,11 @@ export class Workbook {
       for (let i = 0; i < nodes.length; i++) if (!done[i] && !nodes[i].link) nodes[i].s.values.set(nodes[i].key, ERR.circ());
     }
     const volatile: number[] = [], dynamic: number[] = [];
+    const volatileNames = this.namesCalling(VOLATILE), dynamicNames = this.namesCalling(DYNAMIC_REF);
     nodes.forEach((n, i) => {
-      if (!done[i] || !(VOLATILE.test(n.text) || this.usesVolatileName(n.text, VOLATILE))) return;
+      if (!done[i] || !(VOLATILE.test(n.text) || usesName(n.text, volatileNames))) return;
       volatile.push(i);
-      if (DYNAMIC_REF.test(n.text) || this.usesVolatileName(n.text, DYNAMIC_REF)) dynamic.push(i);
+      if (DYNAMIC_REF.test(n.text) || usesName(n.text, dynamicNames)) dynamic.push(i);
     });
     const rank: number[] = [];
     queue.forEach((i, k) => { rank[i] = k; });
@@ -4281,7 +4295,8 @@ export class Workbook {
     for (const c of changes) {
       if (c.field !== 'cells') {
         // formatting, sizes, hidden rows, rules and charts change no value (but SUBTOTAL leaves out hidden rows)
-        if (c.field === 'hiddenRows' && (subtotals ??= this.usesSubtotal())) return false;
+        // (and rows hidden by hand, once a filter is put on or taken off their list, or a table there changes, count as filtered out or don't)
+        if ((c.field === 'hiddenRows' || c.field === 'filter' || c.field === 'tables') && (subtotals ??= this.usesSubtotal())) return false;
         // a merged block stops an array spilling across it (and unmerging lets it spill again)
         if (c.field === 'merges' && c.sheet && (c.sheet.spills.size || c.sheet.spillWanted.size)) return false;
         if ((c.sheet || c.field === 'theme' || c.field === 'customViews' || c.field === 'queries') && NO_VALUES.has(c.field)) continue;
@@ -4374,8 +4389,8 @@ export class Workbook {
       sheets.add(s);
       undo.push(journal(s.values));
       undo.push(journal(s.chemistryFailures));
-      const spills = new Map(s.spills), owner = new Map(s.spillOwner), wanted = new Map(s.spillWanted);
-      undo.push(() => { s.spills = spills; s.spillOwner = owner; s.spillWanted = wanted; });
+      const spills = new Map(s.spills), owner = new Map(s.spillOwner), wanted = new Map(s.spillWanted), { lastRow, lastCol } = s;
+      undo.push(() => { s.spills = spills; s.spillOwner = owner; s.spillWanted = wanted; s.lastRow = lastRow; s.lastCol = lastCol; });
     };
     for (const i of inputs) keep(i.s);
     for (const i of plan) keep(g.nodes[i].s);
@@ -4388,7 +4403,12 @@ export class Workbook {
       for (const i of inputs) {
         i.s.chemistryFailures.delete(i.key);
         if (i.value === null) i.s.values.delete(i.key);
-        else i.s.values.set(i.key, i.value);
+        else {
+          i.s.values.set(i.key, i.value);
+          // (ranges are read as far as the cells in use: an empty cell past them is in use while a value is tried in it)
+          i.s.lastRow = Math.max(i.s.lastRow, rowOf(i.key));
+          i.s.lastCol = Math.max(i.s.lastCol, colOf(i.key));
+        }
       }
       // An array that spills into more or fewer cells in the trial changes cells the plan, made from
       // where arrays spilled before, doesn't know about: the formulas that read those cells (worked
@@ -5027,10 +5047,22 @@ export class Workbook {
     return cell(rows[0][0]);
   }
 
-  /** Does a formula use a defined name that calls one of the given volatile functions? */
-  private usesVolatileName(text: string, functions: RegExp): boolean {
-    for (const n of this.names) if (functions.test(n.formula) && notAfter(new RegExp(`${n.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w.\\\\?])`, 'i'), /[\w.\\?]/).test(text)) return true;
-    return false;
+  /** The defined names (in lower case) that call one of the given functions, themselves or through other names they use. */
+  private namesCalling(functions: RegExp): ReadonlySet<string> {
+    const out = new Set<string>(), users = new Map<string, string[]>(), todo: string[] = [];
+    if (!this.names.some((n) => functions.test(n.formula))) return out;
+    for (const n of this.names) {
+      const low = n.name.toLowerCase();
+      if (functions.test(n.formula)) todo.push(low);
+      for (const used of namesUsed(n.formula)) { const list = users.get(used); if (list) list.push(low); else users.set(used, [low]); }
+    }
+    while (todo.length) {
+      const low = todo.pop()!;
+      if (out.has(low)) continue;
+      out.add(low);
+      for (const user of users.get(low) ?? []) if (!out.has(user)) todo.push(user);
+    }
+    return out;
   }
 
   private hosts = new WeakMap<Sheet, EvalHost>();

@@ -2,7 +2,7 @@
 // Excel does (text ignoring case, wildcards in exact matches, sorted data searched by halving).
 // CHOOSE, OFFSET and INDIRECT need the formula itself, so they live with the formula engine.
 
-import { Block, FnDef, Vec, asBlock, at, isBlock, lineOf, numArg, omitted, optBool, optNumber, scalar, vector } from './args';
+import { Block, FnDef, Vec, asBlock, at, lineOf, numArg, omitted, optBool, optNumber, scalar, vector } from './args';
 import { placeInLine } from './block-index';
 import { hasWildcards, wildcardRegex } from './fn-criteria';
 import { CellError, ERR, Value, compareValues, isError, toNumber } from './values';
@@ -22,7 +22,7 @@ function exactTest(x: Value, wild: boolean): (v: Value) => boolean {
 
 /** The first (or, from the end, the last) position holding x; −1 when none. */
 function exactIndex(v: Vec, x: Value, wild: boolean, fromEnd = false): number {
-  // (past the cells in use, an array of whole columns holds one value to the foot of the sheet)
+  // (past the cells in use, a range is empty, and an array of whole columns holds one value to the foot of the sheet)
   const rest = v.rest !== undefined && exactTest(x, wild)(v.rest);
   if (rest && fromEnd) return v.n - 1;
   const i = heldIndex(v, x, wild, fromEnd);
@@ -240,8 +240,6 @@ export const LOOKUP_FUNCTIONS: Record<string, FnDef> = {
       return at(b, r - 1, c - 1);
     },
   },
-  ROWS: { min: 1, max: 1, fn: (args) => (isBlock(args[0]) ? args[0].h : 1) },
-  COLUMNS: { min: 1, max: 1, fn: (args) => (isBlock(args[0]) ? args[0].w : 1) },
 };
 
 /** The row and column of its block INDEX picks, counted from 1 (0: all of them); an error outside it. */

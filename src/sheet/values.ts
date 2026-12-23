@@ -89,6 +89,8 @@ export function readTyped(input: string): Typed {
   if (s.length > MAX_TYPED) return { value: input };
   if (NUMBER.test(s)) {
     const v = Number(s);
+    // (too large for a number, 1E500: text, as Excel keeps it)
+    if (!Number.isFinite(v)) return { value: input };
     return { value: v, format: /e/i.test(s) ? '0.00E+00' : undefined };
   }
   if (GROUPED.test(s)) {
