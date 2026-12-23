@@ -12,6 +12,7 @@ import { blockAround, cellAt, colCount, deleteColumn, deleteRow, footnotesOf, in
 import { SiRichBox } from './si-rich';
 import { SiPictures, type SiPictureHost } from './si-picture';
 import { addInfo } from './info-tip';
+import { MAX_EDITED_CELLS, tableSize } from '../si/tables';
 import { captionPart, goToTextButton } from './si-object-parts';
 import { scrollToItem } from './motion';
 import type { BorderLine, TableData } from '../model';
@@ -20,6 +21,10 @@ import { nearestSide, shadeCells, valignCells } from '../table';
 import { autoFitContents, autoFitWindow, columnWidthsCm, distributeColumns, setColumnWidthCm, siTableData, storeTableData } from '../si/table-format';
 import { isCellBlock, withoutTrailingBlanks } from './paste-cells';
 import { copyWasRefused } from '../io/clipboard';
+import { rowsLeftOut, type PastedRows } from '../io/table-clip';
+
+/** Said of a change that would give a page's tables more than MAX_EDITED_CELLS. */
+const PAGE_FULL = 'The tables on one page can have at most 20,000 cells.';
 
 /** Pasted rows as the cells to write: a single row's empty cells at its end are left out (see withoutTrailingBlanks). */
 function pastedBlock(rows: Parameters<typeof pastedCells>[0]): ReturnType<typeof pastedCells> {
@@ -38,6 +43,8 @@ export interface SiTableHost extends SiPictureHost {
   /** The pen while Border Painter is on (a click on a cell's edge gives it the line), else null. */
   painter(): BorderLine | null;
   stopPainting(): void;
+  /** How many cells the other tables open on the page have (SiTableEditor.size). */
+  cellsBeside?(t: SiTableEditor): number;
   /** The table's label was typed and saved. */
   labelChanged?(): void;
   /** A change to the table's file as one named step of Undo. */
@@ -97,10 +104,15 @@ export class SiTableEditor {
     this.el.append(h);
   }
 
+  /** How many cells it has here (none while it isn't open). */
+  get size(): number { return this.t ? tableSize(this.t) : 0; }
+
   /** Read the table and show it. */
   async load(): Promise<void> {
     const t = await this.host.project.readTable(this.host.section, this.id);
     if (!t) { this.el.append(el('p', 'muted si-note', `This table’s file (${await tableFileName(this.host.project.folder, this.host.section.folder, this.id)}) is missing or could not be read.`)); return; }
+    // (its file stays as it is)
+    if (tableSize(t) + this.beside() > MAX_EDITED_CELLS) { this.el.append(el('p', 'muted si-note', `This table (${await tableFileName(this.host.project.folder, this.host.section.folder, this.id)}) is not opened here: the tables on this page would have more than 20,000 cells, too many to edit. It is kept in the project as it is.`)); return; }
     this.t = t;
     squareUp(t);
     // (its rows and columns are the same ones from now on, whatever is typed in them: said in the table once they change)
@@ -181,10 +193,10 @@ export class SiTableEditor {
     if (!this.t) return;
     const r = this.sel;
     switch (cmd) {
-      case 'row-above': return this.change(() => insertRow(this.t!, r.r), true, 'Insert Row Above');
-      case 'row-below': return this.change(() => insertRow(this.t!, r.r + r.rows), true, 'Insert Row Below');
-      case 'col-left': return this.change(() => insertColumn(this.t!, r.c), true, 'Insert Column Left');
-      case 'col-right': return this.change(() => insertColumn(this.t!, r.c + r.cols), true, 'Insert Column Right');
+      case 'row-above': return this.change(() => { this.checkRoom(1, 0); insertRow(this.t!, r.r); }, true, 'Insert Row Above');
+      case 'row-below': return this.change(() => { this.checkRoom(1, 0); insertRow(this.t!, r.r + r.rows); }, true, 'Insert Row Below');
+      case 'col-left': return this.change(() => { this.checkRoom(0, 1); insertColumn(this.t!, r.c); }, true, 'Insert Column Left');
+      case 'col-right': return this.change(() => { this.checkRoom(0, 1); insertColumn(this.t!, r.c + r.cols); }, true, 'Insert Column Right');
       case 'del-rows': return this.change(() => { for (let i = r.rows - 1; i >= 0; i--) deleteRow(this.t!, r.r + i); }, true, 'Delete Rows');
       case 'del-cols': return this.change(() => { for (let i = r.cols - 1; i >= 0; i--) deleteColumn(this.t!, r.c + i); }, true, 'Delete Columns');
       case 'merge':
@@ -359,13 +371,14 @@ export class SiTableEditor {
     const head = Math.max(0, Math.round(Number(t.header_rows ?? 1)) || 0);
     const rows = rowsOf(t);
     const cols = (t.columns as unknown[]) ?? [];
-    const all = spans(t);
+    const byRow: Span[][] = rows.map(() => []);
+    for (const s of spans(t)) byRow[s.r].push(s);
     const body = el('tbody');
     rows.forEach((_, r) => {
       const tr = el('tr');
       if (r < head) tr.className = 'si-thead';
       if (r === head - 1) tr.classList.add('si-thead-last');
-      for (const s of all.filter((x) => x.r === r)) {
+      for (const s of byRow[r]) {
         const cell = cellAt(t, s.r, s.c)!;
         const td = el('td');
         if (s.rows > 1) td.rowSpan = s.rows;
@@ -529,6 +542,8 @@ export class SiTableEditor {
       try {
         // (what this editor didn't change is taken from the file: a change made in the Live Preview meanwhile stays)
         const saved = await this.host.project.saveTableEdits(this.host.section, this.id, this.t!, caption, this.base ?? undefined);
+        // (as this table is when it is shown again: a file with short rows, or more columns than here, is no edit of this editor's)
+        squareUp(saved);
         this.base = saved;
       } catch (e) {
         ok = false;
@@ -554,7 +569,13 @@ export class SiTableEditor {
     if (label) {
       await this.pending;
       try {
-        await this.host.step(label, async () => { await f(); changed(); await this.save(); });
+        await this.host.step(label, async () => {
+          const before = cloneJson(this.t!);
+          await f();
+          changed();
+          // (one that can't be saved, which save says, is not shown either)
+          if (!(await this.save())) { this.t = before; this.cache = null; }
+        });
       } catch (e) {
         this.host.flash(e instanceof Error ? e.message : String(e));
         return;
@@ -566,6 +587,8 @@ export class SiTableEditor {
       await this.save();
     }
     if (!repaint || this.gone) return;
+    // (rows or columns the save took from the file)
+    squareUp(this.t);
     const rows = rowsOf(this.t).length, n = colCount(this.t);
     const was = this.sel;
     const typing = this.grid.contains(document.activeElement) || document.activeElement === document.body;
@@ -612,10 +635,28 @@ export class SiTableEditor {
 
   private async pictureFile(): Promise<void> { const at = { ...this.sel }; await this.put(at, await this.pics.fromFile('Picture for the cell')); }
 
+  private beside(): number { return this.host.cellsBeside?.(this) ?? 0; }
+
+  /** Refuse a change that gives the table this many more rows and columns, when the page would have too many cells (change says it and leaves the table as it was). */
+  private checkRoom(rows: number, cols: number): void {
+    const t = this.t!;
+    if ((rowsOf(t).length + rows) * (colCount(t) + cols) + this.beside() > MAX_EDITED_CELLS) throw new Error(PAGE_FULL);
+  }
+
+  private async pasteBlock(at: Span, rows: PastedRows): Promise<void> {
+    await this.change(() => {
+      // (one cut to its first rows as it was read has too many as well)
+      if (rowsLeftOut(rows)) throw new Error(PAGE_FULL);
+      const cells = pastedBlock(rows), t = this.t!;
+      this.checkRoom(Math.max(0, at.r + cells.length - rowsOf(t).length), Math.max(0, at.c + cells.reduce((n, r) => Math.max(n, r.length), 0) - colCount(t)));
+      pasteCells(t, at.r, at.c, cells);
+    }, true, 'Paste');
+  }
+
   private async pasteButton(): Promise<void> {
     const at = { ...this.sel };
     const p = await this.host.readClipboard().catch(() => null);
-    if (p?.kind === 'table') { await this.change(() => pasteCells(this.t!, at.r, at.c, pastedBlock(p.rows)), true, 'Paste'); return; }
+    if (p?.kind === 'table') { await this.pasteBlock(at, p.rows); return; }
     await this.put(at, p ? await this.pics.fromRead(p) : await this.pics.fromClipboard(), 'Paste');
   }
 
@@ -634,7 +675,7 @@ export class SiTableEditor {
     e.stopPropagation();
     const at = { ...this.sel };
     void this.host.readClipboard(e).then(async (p) => {
-      if (p.kind === 'table') { await this.change(() => pasteCells(this.t!, at.r, at.c, pastedBlock(p.rows)), true, 'Paste'); return; }
+      if (p.kind === 'table') { await this.pasteBlock(at, p.rows); return; }
       const rel = await this.pics.fromPasted(p);
       if (rel) await this.put(at, rel, 'Paste');
       else if (text && !refused) document.execCommand('insertText', false, text.replace(/\s+/g, (run) => (run.includes('\n') ? ' ' : run)));
