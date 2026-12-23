@@ -12,7 +12,7 @@ import { molProps, substructureMatches, structureLibrary, libraryMatches, panelP
 import { namerGraph } from '../chem/namer-graph';
 import { hammettSites } from '../chem/hammett-match';
 import { molFacts, unreadableFacts } from '../si/chem';
-import { graphOf, hasMacrocycle, tooDeep, TOO_DEEP } from '../chem/engine-guard';
+import { graphOf, hasMacrocycle, joinV3000, tooDeep, TOO_DEEP } from '../chem/engine-guard';
 import type { ChemRequest, ChemResponse, FragmentResult, SmilesResult } from './chem-worker';
 
 /** Sets of structures kept for substructure searches, by name (see substructureIn). */
@@ -270,15 +270,56 @@ export function flatMolblock(RDKit: any, molblock: string, keepHs = false): stri
       // here, and read back as the same molecule once more)
       const axes = withAxes(solid, out);
       if (!axes) continue;
-      if (!axes.shown) return withHeader(out, molblock, /@/.test(want));
+      if (!axes.shown) return withHeader(withSinglets(out, molblock), molblock, /@/.test(want));
       const again = keepHs ? RDKit.get_mol(axes.molblock, keep) : RDKit.get_mol(axes.molblock);
       try { if (!again || !again.is_valid() || again.get_smiles() !== want) continue; } finally { again?.delete(); }
-      return withHeader(axes.molblock, molblock, true);
+      return withHeader(withSinglets(axes.molblock, molblock), molblock, true);
     }
     return null;
   } finally {
     mol.delete();
   }
+}
+
+const H_ISOTOPES = new Set(['H', 'D', 'T']);
+/** A molfile's atoms in order: whether each is a hydrogen, and its radical (CTfile Formats, M  RAD and RAD=: 1 singlet, 2 doublet, 3 triplet), V2000 or V3000. */
+function radicalsOf(molblock: string): { h: boolean; rad: number }[] {
+  const lines = molblock.split(/\r\n?|\n/);
+  if (/V3000/.test(lines[3] ?? '')) {
+    const all = joinV3000(lines.slice(4));
+    const from = all.findIndex((l) => /^M {2}V30 BEGIN ATOM/.test(l)), to = all.findIndex((l) => /^M {2}V30 END ATOM/.test(l));
+    return all.slice(from + 1, Math.max(from + 1, to)).map((l) => ({ h: H_ISOTOPES.has(l.trim().split(/\s+/)[3]), rad: Number(/ RAD=(\d)/.exec(l)?.[1] ?? 0) }));
+  }
+  const n = Number(lines[3]?.slice(0, 3)) || 0;
+  const atoms = lines.slice(4, 4 + n).map((l) => ({ h: H_ISOTOPES.has(l.slice(31, 34).trim()), rad: 0 }));
+  for (const l of lines) {
+    if (!l.startsWith('M  RAD')) continue;
+    const f = l.slice(9).trim().split(/\s+/).map(Number);
+    for (let i = 0; i + 1 < f.length; i += 2) if (atoms[f[i] - 1]) atoms[f[i] - 1].rad = f[i + 1];
+  }
+  return atoms;
+}
+
+/**
+ * The flat molfile with the singlets of the original (a carbene, :CH2) singlets still: the engine
+ * keeps only that an atom has two unpaired electrons, and writes a triplet. The atoms other than
+ * hydrogen are in the original's order.
+ */
+function withSinglets(out: string, original: string): string {
+  const was = radicalsOf(original).filter((a) => !a.h);
+  if (!was.some((a) => a.rad === 1)) return out;
+  const now = radicalsOf(out);
+  const heavy = now.flatMap((a, i) => (a.h ? [] : [i]));
+  if (heavy.length !== was.length) return out;
+  const singlet = new Set(heavy.filter((_, k) => was[k].rad === 1).map((i) => i + 1));
+  let inAtoms = false;
+  return out.split('\n').map((l) => {
+    if (/^M {2}V30 (BEGIN|END) /.test(l)) { inAtoms = l.startsWith('M  V30 BEGIN ATOM'); return l; }
+    if (inAtoms) return singlet.has(Number(l.split(/\s+/)[2])) ? l.replace(' RAD=3', ' RAD=1') : l;
+    if (!l.startsWith('M  RAD')) return l;
+    const f = l.slice(9).trim().split(/\s+/).map(Number);
+    return l.slice(0, 9) + f.map((v, i) => String(i % 2 && v === 3 && singlet.has(f[i - 1]) ? 1 : v).padStart(4)).join('');
+  }).join('\n');
 }
 
 /** A flattened molfile with the original's title, and the chiral flag set for a molecule with stereocentres (V2000 counts line, or V3000 COUNTS). */
