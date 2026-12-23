@@ -183,6 +183,14 @@ describe('A loose atom inside a ring', () => {
     for (const more of [{ charge: 1 }, { z: 26 }, { color: '#cc0000' }]) expect(look(inRing(6, more).doc).loose).toBe(0);
   });
 
+  it('is not marked when its label writes the charge, nor inside a ring drawn in color', () => {
+    const typed = (label: string) => look(inRing(6, { z: 6, label }).doc);
+    expect(typed('OH').loose).toBe(1);
+    for (const ion of ['Cl-', 'SO42-', 'BF4-', 'NH4+']) expect(typed(ion), ion).toEqual({ near: 0, loose: 0 });
+    const { doc } = inRing(6);
+    doc.edit('Color', () => { for (const b of doc.bonds.values()) doc.updateBond(b.id, { color: '#cc0000' }); });
+    expect(look(doc).loose).toBe(0);
+  });
   it('is marked when the ring is moved round it, and not once the ring has moved off', () => {
     const { doc, ids } = inRing(6);
     const checks = new StructureChecks(doc);

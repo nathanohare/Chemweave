@@ -4,7 +4,7 @@
 // A step's settings (the pairs the person chose, 1,2-shifts, lines that slide) turned into the
 // full pairing the animation runs on, with every request checked against the two structures.
 
-import { acylTransfer } from './condense';
+import { acetal, acylTransfer } from './condense';
 import { matchNodes, matchConnectivity, matchFragments, matchEquivalent, matchBonds, keepWhole, motion, type NodeMap } from './match';
 import { turnPairs, mirroredRings } from './turn';
 import type { MScene } from './scene';
@@ -120,8 +120,8 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
       }
     }
     nmap = keepWhole(A, B, bestPairing(A, B, cands), forced);
-    // (an ester or amide made from an acid and an alcohol or amine pairs by its bonds, however it is drawn)
-    if (!forced.size) nmap = acylTransfer(A, B, nmap) ?? nmap;
+    // (an ester or amide made from an acid and an alcohol or amine, or an acetal, pairs by its bonds, however it is drawn)
+    if (!forced.size) nmap = acylTransfer(A, B, nmap) ?? acetal(A, B, nmap) ?? nmap;
   }
   if (!(cfg.exact && cfg.pairs)) {
     // an atom that swapped sides while its group turned about a bond is only found once the turn is known

@@ -1,0 +1,67 @@
+// The farthest from the page that an opened file's drawing may be. A damaged or made-up file can put an
+// atom, a text or a shape any distance away. Past about 10^15 points a place plus one square of the
+// canvas is the same number, so painting the page there would never end, and long before that what is far
+// off can't be drawn or found. The readers of chemistry files bring such places in to this limit.
+
+/** The farthest from the origin, in points, that a place is read (some 350 meters; ChemDraw's own files hold 32,768 points): far beyond any page. */
+export const MAX_PLACE = 1e6;
+
+/** What opening a file with such places says. */
+export const FAR_NOTE = 'extremely far from the page: moved closer, to where it can be drawn';
+
+/** A place no farther than `most` from the origin; one that isn't a number is left as it is. */
+export const nearPlace = (v: number, most = MAX_PLACE): number => (v > most ? most : v < -most ? -most : v);
+
+let brought = 0;
+/** How many places of ChemDraw files placesOf has brought closer so far: a reader compares it before and after. */
+export const farPlacesRead = (): number => brought;
+
+/**
+ * The numbers of a ChemDraw file's place, box or list of points, none farther from the page than MAX_PLACE.
+ * One with something in it that isn't a number (a damaged file) is no place: none.
+ */
+export function placesOf(v: string | null): number[] {
+  if (!v || !v.trim()) return [];
+  const out = v.trim().split(/[\s,]+/).map(Number);
+  let far = 0;
+  for (let i = 0; i < out.length; i++) {
+    if (Number.isNaN(out[i])) return [];
+    const near = nearPlace(out[i]);
+    if (near !== out[i]) { out[i] = near; far++; }
+  }
+  brought += far;
+  return out;
+}
+
+const middle = (vs: number[]): number => { const s = vs.sort((a, b) => a - b); return s.length ? s[s.length >> 1] : 0; };
+
+/** An object's place: its fields for x and y. */
+export type PlaceIn = [o: object, x: string | number, y: string | number];
+
+/**
+ * Bring places in a file's own units no farther than `most` from the middle of what is there (its median, so a few
+ * stray ones don't move it), and that middle to the origin where it is itself farther than that. Returns the middle
+ * and how many places were brought closer. Call `soundNumbers` first.
+ */
+export function bringNear(places: readonly PlaceIn[], most: number): { x: number; y: number; far: number } {
+  const c = [1, 2].map((k) => middle(places.map((p) => (p[0] as Record<string, number>)[p[k] as string]))), to = c.map((v) => (Math.abs(v) > most ? 0 : v));
+  let far = 0;
+  for (const p of places) for (const k of [0, 1]) {
+    const o = p[0] as Record<string, number>, key = p[k + 1] as string, off = o[key] - c[k], near = nearPlace(off, most);
+    if (near !== off) far++;
+    // (one that stays is left exactly as it was)
+    if (near !== off || to[k] !== c[k]) o[key] = to[k] + near;
+  }
+  return { x: to[0], y: to[1], far };
+}
+
+/** Past this a file's number can't be reckoned with: the lengths of its bonds would come out endless. */
+const HUGE = 1e100;
+
+/** Endless numbers among places made ones that can be reckoned with, and what isn't a number 0. */
+export function soundNumbers(places: readonly PlaceIn[]): void {
+  for (const p of places) for (const key of [p[1], p[2]] as string[]) {
+    const o = p[0] as Record<string, number>;
+    if (!(Math.abs(o[key]) <= HUGE)) o[key] = Number.isNaN(o[key]) ? 0 : nearPlace(o[key], HUGE);
+  }
+}
