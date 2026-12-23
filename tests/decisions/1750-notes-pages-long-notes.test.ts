@@ -4,7 +4,7 @@
 // for the space under their slide go on to more pages, unless the Print screen's Long Notes scales them to
 // fit one page or cuts them off.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { notesLayout, notesPagesSvg, type NotesPrint } from '../../src/deck/notes-pages';
+import { notesLayout, notesPageSetup, notesPagesSvg, type NotesPrint } from '../../src/deck/notes-pages';
 import { notesLookOf } from '../../src/deck/notes-look';
 import { Deck } from '../../src/deck/deck';
 import { cleanOptions, defaultOptions } from '../../src/print-job';
@@ -116,7 +116,12 @@ describe('decision: notes pages print all the notes, formatted', () => {
   });
 
   it('prints with a size from a file that is no size', () => {
-    for (const [size, shown] of [['abc', 12], [1e300, 96], [-3, 1], [NaN, 12]] as [never, number][]) {
+    expect(notesPageSetup({ slide: 'abc', font: 5, size: 'x', landscape: 1 })).toEqual({});
+    expect(notesPageSetup({ slide: 0.5, font: 'Arial', size: 14, landscape: true })).toEqual({ slide: 0.5, font: 'Arial', size: 14, landscape: true });
+    const odd = master();
+    odd.notesPage = { slide: 'abc', font: 5 } as never;
+    expect(lines(print('One', {}, undefined, odd)[0]).map((l) => l.text)).toEqual(['One']);
+    for (const [size, shown] of [['abc', 12], [1e300, 96], [-3, 12], [0, 12], ['', 12], [NaN, 12]] as [never, number][]) {
       const m = master();
       m.notesPage = { size };
       expect(lines(print('One\nTwo', {}, undefined, m)[0])[0].size).toBe(shown);

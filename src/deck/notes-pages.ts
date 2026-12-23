@@ -31,6 +31,14 @@ export function handoutSetup(raw: unknown): HandoutSetup {
   };
 }
 
+/** A Notes Master as a file has it, made safe: what is no size, share or font name is left out, for its usual one. */
+export function notesPageSetup(raw: unknown): NotesPageSetup {
+  if (!raw || typeof raw !== 'object') return {};
+  const h = raw as NotesPageSetup, num = (v: unknown, lo: number, hi: number) => (typeof v === 'number' && v > 0 && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : undefined);
+  const slide = num(h.slide, 0.2, 0.75), size = num(h.size, 1, 96);
+  return { ...(h.landscape === true ? { landscape: true } : {}), ...(slide ? { slide } : {}), ...(typeof h.font === 'string' && h.font ? { font: h.font } : {}), ...(size ? { size } : {}) };
+}
+
 /** A notes page: 7.5 × 10 inches (PowerPoint's notes size), turned for landscape. */
 export function notesPageSize(setup?: NotesPageSetup): SlideSize {
   return setup?.landscape ? { w: 720, h: 540 } : { w: 540, h: 720 };
@@ -236,13 +244,11 @@ const linesIn = (b: Box, size: number) => Math.max(1, Math.floor((b.h - size) / 
  * type go on to more pages, so only 'cut' leaves any out.
  */
 export function notesPagesSvg(m: Master, slide: SlideSize, slideSvg: string, notes: { text: string; look?: NotesLook }, page: number, measure: StyledMeasure, place: (svg: string, b: Box) => string, how: NotesPrint): string[] {
-  const setup = m.notesPage;
+  const setup = notesPageSetup(m.notesPage);
   const L = notesLayout(slide, setup);
-  const font = setup?.font || m.bodyFont || 'Arial';
+  const font = setup.font || m.bodyFont || 'Arial';
   const text = notes.text.trimEnd(), looks = how.formatted ? notesCharLooks(notes.text, notes.look) : null;
-  // (a file may give any size, or none that is a number)
-  const given = Number(setup?.size ?? 12);
-  let size = Number.isFinite(given) ? Math.min(96, Math.max(1, given)) : 12;
+  let size = setup.size ?? 12;
   const laid = (at: number, most: number) => styledLines(text, looks, L.notes.w, at, measure, most);
   if (how.long === 'shrink') {
     // (each size asks only whether one line more than fits is needed)
