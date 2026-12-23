@@ -9,11 +9,11 @@
 import type { Json } from '../si/project';
 import { cloneJson } from '../si/pyjson';
 import { blockAround, cellAt, colCount, deleteColumn, deleteRow, footnotesOf, insertColumn, insertRow, merge, ownerOf, pasteCells, pastedCells, rowsOf, setPicture, spans, split, squareUp, tableFileName, tableIds, type Align, type Span } from '../si/tables';
-import { GRID_KEYS, mergeTables } from '../si/table-merge';
+import { mergeWhole } from '../si/table-merge';
 import { SiRichBox, selectIn, selectionIn, type BoxSelection } from './si-rich';
 import { SiPictures, type SiPictureHost } from './si-picture';
 import { addInfo } from './info-tip';
-import { MAX_EDITED_CELLS, tableSize } from '../si/tables';
+import { FORMAT_KEY, MAX_EDITED_CELLS, tableSize } from '../si/tables';
 import type { TableIds } from '../si/ids';
 import { captionPart, goToTextButton } from './si-object-parts';
 import { scrollToItem } from './motion';
@@ -76,6 +76,8 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''):
   return e;
 };
 
+/** The cell being typed in, and what is selected in its text. */
+interface Typing { r: number; c: number; sel: BoxSelection | null }
 /** The table as it was when a command was given, and how often it had got something from its file by then. */
 interface Seen { t: Json; merges: number }
 /** What a table's rows and columns are called now (a copy: the table's own lists change with it). */
@@ -509,9 +511,7 @@ export class SiTableEditor {
   /** Put the typing back in the selected cell (after a command from the ribbon), the cells selected staying selected. */
   refocus(): void {
     const box = this.grid.querySelector<HTMLElement>(`td[data-r="${this.sel.r}"][data-c="${this.sel.c}"] .si-rich`);
-    if (!box) return;
-    this.refocusing = true;
-    try { box.focus({ preventScroll: true }); } finally { this.refocusing = false; }
+    if (box) this.focusIn(box);
   }
 
   private picture(cell: Json): HTMLElement {
@@ -545,19 +545,22 @@ export class SiTableEditor {
 
   /** Save the table; false when it could not be (said to the person). */
   private save(caption?: string): Promise<boolean> {
-    let ok = true, ids: TableIds | null = null, typing: BoxSelection | null = null;
+    let ok = true, ids: TableIds | null = null, typing: Typing | null = null;
     this.pending = this.pending.then(async () => {
       try {
+        const was = this.base;
         // (what this editor didn't change is taken from the file: a change made in the Live Preview meanwhile stays)
         const saved = await this.host.project.saveTableEdits(this.host.section, this.id, this.t!, caption, this.base ?? undefined, {
-          before: () => { for (const b of this.boxes) b.commit(); ids = idsNow(this.t!); const box = this.boxes.find((b) => b.el === document.activeElement); typing = box ? selectionIn(box.el) : null; },
-          changed: (replaced) => this.merged(ids, replaced, typing),
+          before: () => { for (const b of this.boxes) b.commit(); ids = idsNow(this.t!); typing = this.typingNow(); },
+          // (from here on the table is an edit of what the file has now, also when it can't be written)
+          changed: (replaced, file) => { this.base = cloneJson(file); this.merged(ids, replaced, typing); this.showNotes(was); },
         });
         // (as this table is when it is shown again: a file with short rows, or more columns than here, is no edit of this editor's)
         squareUp(saved);
-        const was = this.base;
         this.base = saved;
         this.showNotes(was);
+        // (the look of the whole table may be the file's)
+        if (JSON.stringify(was?.[FORMAT_KEY]) !== JSON.stringify(saved[FORMAT_KEY])) this.cache = null;
       } catch (e) {
         ok = false;
         this.host.flash(`The table could not be saved: ${e instanceof Error ? e.message : String(e)}`);
@@ -585,7 +588,7 @@ export class SiTableEditor {
   }
 
   /** The table got something from its file (`ids`: what its own rows and columns were called): shown again, with the cells that were selected still so, and what is selected in the text (`typing`). */
-  private merged(ids: TableIds | null, replaced: string[], typing: BoxSelection | null): void {
+  private merged(ids: TableIds | null, replaced: string[], typing: Typing | null): void {
     this.merges++;
     this.cache = null;
     // (a line being painted is of the table as it was)
@@ -596,19 +599,32 @@ export class SiTableEditor {
   }
 
   /** Shown again after rows or columns came or went (`ids`: what they were called), the same cells selected. */
-  private repaint(ids: TableIds | null, typing: BoxSelection | null): void {
+  private repaint(ids: TableIds | null, typing: Typing | null): void {
     const t = this.t!, s = this.sel, now = (squareUp(t), tableIds(t)), rows = rowsOf(t).length, cols = colCount(t);
-    const isTyping = this.grid.contains(document.activeElement);
     const at = (was: string[] | undefined, is: string[] | undefined, i: number, n: number): number => { const k = was && is ? is.indexOf(was[i]) : -1; return Math.max(0, Math.min(k < 0 ? i : k, n - 1)); };
     const [r0, r1] = [s.r, s.r + s.rows - 1].map((i) => at(ids?.rows, now?.rows, i, rows)), [c0, c1] = [s.c, s.c + s.cols - 1].map((i) => at(ids?.cols, now?.cols, i, cols));
     this.paint();
     if (!rows || !cols) return;
     this.pick(r0, c0, false);
     if (s.rows * s.cols > 1) { this.sel = blockAround(t, r0, c0, r1, c1); this.showSel(); }
-    if (!isTyping) return;
-    this.refocus();
-    const box = document.activeElement;
-    if (typing && box instanceof HTMLElement && this.grid.contains(box)) selectIn(box, typing);
+    if (!typing) return;
+    // (the caret in the cell it was in, which need not be the first one selected; in none when that one is gone)
+    const [r, c] = [now && ids ? now.rows.indexOf(ids.rows[typing.r]) : typing.r, now && ids ? now.cols.indexOf(ids.cols[typing.c]) : typing.c];
+    const box = this.grid.querySelector<HTMLElement>(`td[data-r="${r}"][data-c="${c}"] .si-rich`);
+    if (!box) return;
+    this.focusIn(box);
+    if (typing.sel) selectIn(box, typing.sel);
+  }
+
+  /** The cell being typed in, and what is selected in its text. */
+  private typingNow(): Typing | null {
+    const box = this.boxes.find((b) => b.el === document.activeElement)?.el, td = box?.closest('td');
+    return box && td ? { r: Number(td.dataset.r), c: Number(td.dataset.c), sel: selectionIn(box) } : null;
+  }
+
+  private focusIn(box: HTMLElement): void {
+    this.refocusing = true;
+    try { box.focus({ preventScroll: true }); } finally { this.refocusing = false; }
   }
 
   /**
@@ -637,12 +653,16 @@ export class SiTableEditor {
       try {
         await this.host.step(label, async () => {
           await first?.();
-          const before = cloneJson(this.t!);
+          const before = cloneJson(this.t!), was = this.base, had = this.merges;
           if (seen && seen.merges !== this.merges) this.doneTo(seen, f, before);
           else f();
           changed();
           // (one that can't be saved, which save says, is not shown either)
-          if (!(await this.save())) { this.t = before; this.cache = null; }
+          if (!(await this.save())) {
+            // (what came from the file while it was tried stays)
+            this.t = was && this.base && this.base !== was && this.merges !== had ? mergeWhole(was, before, this.base).table : before;
+            this.cache = null;
+          }
         });
       } catch (e) {
         this.host.flash(e instanceof Error ? e.message : String(e));
@@ -679,15 +699,9 @@ export class SiTableEditor {
       this.t = cloneJson(seen.t);
       f();
       squareUp(this.t);
-      const got = mergeTables(seen.t, this.t, now), t = cloneJson(now);
+      const got = mergeWhole(seen.t, this.t, now);
       if (tableSize(got.table) + this.beside() > MAX_EDITED_CELLS) throw new Error(PAGE_FULL);
-      // (anything else the command changed in it: how the whole table looks)
-      for (const k of new Set([...Object.keys(this.t), ...Object.keys(seen.t)])) {
-        if (JSON.stringify(this.t[k]) === JSON.stringify(seen.t[k])) continue;
-        if (Object.hasOwn(this.t, k)) t[k] = this.t[k]; else delete t[k];
-      }
-      for (const k of GRID_KEYS) if (Object.hasOwn(got.table, k)) t[k] = got.table[k]; else delete t[k];
-      this.t = t;
+      this.t = got.table;
       this.tellReplaced(got.replaced);
       this.merges++;
       this.repaint(ids, null);

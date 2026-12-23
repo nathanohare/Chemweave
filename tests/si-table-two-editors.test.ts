@@ -6,9 +6,12 @@ import { describe, expect, it } from 'vitest';
 import { MemoryFolder } from '../src/si/folder';
 import { SiProject, type Json } from '../src/si/project';
 import { deleteRow, insertColumn, insertRow, MAX_EDITED_CELLS, squareUp, tableIds } from '../src/si/tables';
-import { selectIn, selectionIn } from '../src/ui/si-rich';
+import { selectIn, selectionIn, SiRichBox } from '../src/ui/si-rich';
 import { SiTableEditor, type SiTableHost } from '../src/ui/si-table';
 import { fixture } from './si-merge-fixture';
+
+// (jsdom gives focus by the attribute, and doesn't write it when the property is set, as browsers do)
+Object.defineProperty(HTMLElement.prototype, 'contentEditable', { configurable: true, get(this: HTMLElement) { return this.getAttribute('contenteditable') ?? 'inherit'; }, set(this: HTMLElement, v: string) { this.setAttribute('contenteditable', v); } });
 
 const TEXT = 's-c1aa3466', ID = 't-1ece4eb2';
 type Table = any;
@@ -173,6 +176,68 @@ describe('the editor itself', () => {
     expect(e.el.querySelector('.si-tnotes .si-rich')!.textContent).toBe('a) Theirs');
   });
 
+  /** The caret in a cell, after `n` characters. */
+  const caret = (b: HTMLElement, n: number): void => { b.focus(); const t = document.createTreeWalker(b, NodeFilter.SHOW_TEXT).nextNode()!; getSelection()!.setPosition(t, n); };
+  const typedIn = (e: SiTableEditor): number[] | null => { const td = document.activeElement?.closest('td'); return td && e.el.contains(td) ? [Number(td.dataset.r), Number(td.dataset.c)] : null; };
+
+  it('has rows added there once, when a save failed on the way', async () => {
+    const { e, p, other, typeIn, raw, flashes } = await shown();
+    await other('by another program', (t) => { addFuran(t); t.footnotes = ['a) Theirs']; });
+    const write = p.folder.writeText.bind(p.folder);
+    p.folder.writeText = async () => { throw new Error('disk full'); };
+    await typeIn(1, 1, '88');
+    expect(flashes.at(-1)).toContain('disk full');
+    p.folder.writeText = write;
+    await typeIn(4, 1, '93');
+    expect(textsOf(raw())).toEqual([START[0], ['Furan', '55'], ['Toluene', '88'], START[2], ['Anisole', '93']]);
+    expect(e.el.querySelector('.si-tnotes .si-rich')!.textContent).toBe('a) Theirs');
+  });
+
+  it('keeps the rows that came from the file when a command could not be saved', async () => {
+    const { e, p, other, box, raw } = await shown();
+    await other('by another program', addFuran);
+    const write = p.folder.writeText.bind(p.folder);
+    p.folder.writeText = async () => { throw new Error('disk full'); };
+    box(2, 0).dispatchEvent(new Event('focus'));
+    await e.command('row-below');
+    p.folder.writeText = write;
+    expect(e.el.querySelectorAll('tr')).toHaveLength(5);
+    await e.command('align-right');
+    expect(textsOf(raw())).toEqual([START[0], ['Furan', '55'], ...START.slice(1)]);
+  });
+
+  it('types on in the cell it was in, not the first one selected', async () => {
+    const { e, other, box, type, sel } = await shown();
+    await other('by another program', addFuran);
+    type(2, 1, '75'); caret(box(2, 1), 1);
+    (e as unknown as { sel: object }).sel = { r: 0, c: 0, rows: 4, cols: 2 };
+    await e.commit(); await e.settled();
+    expect(typedIn(e)).toEqual([3, 1]);
+    expect(getSelection()!.focusOffset).toBe(1);
+    expect(sel()).toMatchObject({ r: 0, c: 0, rows: 5, cols: 2 });
+  });
+
+  it('types in no other row when the one it was in was deleted there', async () => {
+    const { e, other, box, type } = await shown();
+    await other('by another program', (t) => { t.rows.splice(2, 1); });
+    type(1, 1, '88');
+    caret(box(2, 0), 3);
+    await e.commit(); await e.settled();
+    expect(e.el.querySelectorAll('tr')).toHaveLength(3);
+    expect(typedIn(e)).toBeNull();
+  });
+
+  it('keeps how the whole table looks as it was changed there, when one cell is shaded after', async () => {
+    const { e, other, type, raw } = await shown();
+    await other('by another program', (t) => { t.chemweave_format = { pad: { top: 2, bottom: 2, left: 20, right: 6 } }; });
+    type(1, 1, '88');
+    const saving = e.commit();
+    e.tableData();
+    await saving; await e.settled();
+    await e.shade('#00ff00');
+    expect(raw().chemweave_format).toEqual({ pad: { top: 2, bottom: 2, left: 20, right: 6 } });
+  });
+
   it('puts the selection in a box’s text back where it was, past formatting and mentions', () => {
     const box = document.createElement('div');
     const draw = (): void => { box.innerHTML = '<div>H<sub>2</sub>O and <span data-ref="mention:c-1" contenteditable="false">2b</span> dry</div><div>next line</div>'; };
@@ -184,5 +249,13 @@ describe('the editor itself', () => {
       draw(); selectIn(box, had);
       expect([sel.toString(), selectionIn(box)]).toEqual([text, had]);
     }
+  });
+
+  it('keeps a space that was just typed there to type after', () => {
+    // (a browser drops a plain space at a line's end at the next letter: "methyl " and "ester" made "methylester")
+    const box = new SiRichBox('methyl ', { label: () => '', changed: () => {} }, false);
+    document.body.replaceChildren(box.el);
+    selectIn(box.el, [[0, 7], [0, 7]]);
+    expect([box.el.textContent, box.text]).toEqual(['methyl\u00a0', 'methyl ']);
   });
 });

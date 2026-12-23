@@ -4,7 +4,7 @@ import { mergeTables } from '../src/si/table-merge';
 import type { Json } from '../src/si/project';
 import { IDS_KEY, idsIn } from '../src/si/ids';
 import { withOwnIds, markIds } from '../src/si/table-ids';
-import { colCount, deleteColumn, deleteRow, insertColumn, insertRow, merge, spans, split, squareUp, tableIds } from '../src/si/tables';
+import { colCount, deleteColumn, deleteRow, insertColumn, insertRow, insertRows, merge, spans, split, squareUp, tableIds } from '../src/si/tables';
 import { dice } from './si-merge-helpers';
 
 type Table = any;
@@ -71,6 +71,18 @@ for (const isOther of [false, true]) describe(`two versions of a table put toget
     expect(texts(got.table)).toEqual([START[0], ['Benzene', '75'], START[3]]);
     expect(got.replaced).toEqual(['a deleted row']);
   });
+  it('leaves a merged cell as it was when it was made larger there over what was typed here', () => {
+    const base = table(); merge(base, { r: 1, c: 0, rows: 2, cols: 1 });
+    const { table: t, replaced } = both(base, (x) => { x.rows[3][0].text = 'PhOMe'; }, (x) => merge(x, { r: 1, c: 0, rows: 3, cols: 1 }), isOther);
+    expect([t.rows[1][0], t.rows[2][0], t.rows[3][0]]).toEqual([{ text: 'Toluene Benzene', rowspan: 2 }, null, { text: 'PhOMe' }]);
+    expect(replaced).toContain('merged cells');
+    // (and is made larger when nothing was)
+    expect(both(base, (x) => { x.rows[3][1].text = '93'; }, (x) => merge(x, { r: 1, c: 0, rows: 3, cols: 1 }), isOther).table.rows[1][0]).toEqual({ text: 'Toluene Benzene Anisole', rowspan: 3 });
+  });
+  it('says so when the columns were put in another order there', () => {
+    const { table: t, replaced } = both(table(), (x) => { x.rows[1][1].text = '88'; }, (x) => { for (const r of [...x.rows, x[IDS_KEY].cols]) r.reverse(); }, isOther);
+    expect([texts(t)[0], replaced]).toEqual([START[0], ['another order of the columns']]);
+  });
   it('takes the order the rows were put in there, with the rows that are only here', () => {
     const got = both(table(), (t) => { insertRow(t, 2); say(t, 2, 'Furan', '55'); }, (t) => { const [a, b, c, d] = t.rows, ids = t[IDS_KEY].rows; t.rows = [a, d, c, b]; t[IDS_KEY].rows = [ids[0], ids[3], ids[2], ids[1]]; }, isOther).table;
     expect(texts(got).map((r) => r[0])).toEqual(['Substrate', 'Anisole', 'Benzene', 'Toluene', 'Furan']);
@@ -95,7 +107,9 @@ describe('a table that another program saved', () => {
     for (const rows of [[], {}, 'oops', undefined, [[]], [['', null], ['']]]) {
       const base = table(), mine = copy(base); mine.rows[1][1].text = '88';
       const theirs: Table = { rows, columns: [] }; squareUp(theirs);
-      expect(texts(mergeTables(base, mine, theirs).table)).toEqual([START[0], ['Toluene', '88'], START[2], START[3]]);
+      const got = mergeTables(base, mine, theirs);
+      expect(texts(got.table)).toEqual([START[0], ['Toluene', '88'], START[2], START[3]]);
+      expect(got.replaced).toEqual(['an empty table']);
     }
   });
   it('is put together in a moment when it is large and every row changed in both', () => {
@@ -104,6 +118,21 @@ describe('a table that another program saved', () => {
     expect([got.rows.length, got.rows[5][0].text, got.rows[5][9].text.at(-1)]).toEqual([2000, 'cmpd 5 (dry)', 'z']);
     // (about a quarter of a second; it took a minute and a half)
     expect(performance.now() - t).toBeLessThan(10_000);
+  }, 60_000);
+  it('is put together in a moment when it is large and full of merged cells', () => {
+    const N = 10_000, big = (joined: boolean): Table => { const t = table(Array.from({ length: N }, (_, i) => [`cmpd ${i}`, `${i}`])); if (joined) join(t); return t; };
+    const join = (t: Table): void => { for (let r = 1; r + 1 < t.rows.length; r += 2) { t.rows[r][0].rowspan = 2; t.rows[r + 1][0] = null; } };
+    const type = (t: Table): void => { t.rows[1][1].text = '88'; };
+    const t = performance.now();
+    const less = both(big(true), type, (x) => { x.rows.length = 1001; x[IDS_KEY].rows.length = 1001; }).table;
+    expect([less.rows.length, less.rows[1][1].text, spans(less).filter((s) => s.rows > 1).length]).toEqual([1001, '88', 500]);
+    const more = both(big(false), type, join).table;
+    expect([more.rows[1], more.rows[9997][0]]).toEqual([[{ text: 'cmpd 1', rowspan: 2 }, { text: '88' }], { text: 'cmpd 9997', rowspan: 2 }]);
+    const base = big(true); base.rows.length = 5001; base[IDS_KEY].rows.length = 5001; base.rows[5000][0] = null;
+    const added = both(base, type, (x) => insertRows(x, Array.from({ length: 2500 }, (_, i) => 2 * i + 2))).table;
+    expect([added.rows.length, added.rows[1][0].rowspan, added.rows[2][0], added.rows[7499][0]]).toEqual([7501, 3, null, null]);
+    // (about two seconds; each of the three took from 4 to 20)
+    expect(performance.now() - t).toBeLessThan(12_000);
   }, 60_000);
 });
 

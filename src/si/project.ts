@@ -26,8 +26,8 @@ import { UNDO_HOLDING, isAppFile, type SiFolder } from './folder';
 import { IDS_KEY, newFilename, newId, safeFilename, slugify } from './ids';
 import { parseMarkup, writeMarkup } from './markup';
 import { withOwnIds, markIds } from './table-ids';
-import { squareUp, tableFile, tableIds } from './tables';
-import { GRID_KEYS, mergeTables } from './table-merge';
+import { squareUp, tableFile } from './tables';
+import { GRID_KEYS, mergeWhole } from './table-merge';
 import { CAPTION_KEY, captionFromLine, isCaptionTableId, leadMarkerKept, liftCaptions, storedCaption } from './object-captions';
 import { PREVIEW_FORMAT_FILE, parsePreviewFormats, previewFormatVersion, previewFormatsJson } from './preview-format';
 import { DEFAULT_NMR_NUCLEI, DEFAULT_SECTION_FIELDS, emptyValue, fieldDef, isFilled, markAdductTyped, partText, type FieldDef, type FieldEntry } from './fields';
@@ -1396,9 +1396,10 @@ export class SiProject {
    * Preview) is kept, and put in `table` for the editor's next save. Rows or columns changed in
    * both are put together (table-merge.ts). Gives what was saved. `on.before` and `on.changed` are
    * called just before and after `table` gets other rows or columns, with nothing else running between;
-   * `replaced`: what the file has in places that both changed, where the editor's stay.
+   * `replaced`: what the file has in places that both changed, where the editor's stay, and `file`:
+   * the table as the file had it, which `table` is now an edit of, whether or not it can be written.
    */
-  saveTableEdits(s: SiSection, id: string, table: Json, caption?: string, base?: Json, on: { before?: () => void; changed?: (replaced: string[]) => void } = {}): Promise<Json> {
+  saveTableEdits(s: SiSection, id: string, table: Json, caption?: string, base?: Json, on: { before?: () => void; changed?: (replaced: string[], file: Json) => void } = {}): Promise<Json> {
     return this.exclusive(async () => {
       this.checkWritable();
       const current = await this.readTable(s, id);
@@ -1413,29 +1414,16 @@ export class SiProject {
         // (squared up as the editor squares what it reads, so a file with short rows doesn't take back the editor's filled-in cells)
         const disk = cloneJson(current);
         squareUp(disk);
-        const other = (a: Json, b: Json): boolean => GRID_KEYS.some((k) => k !== IDS_KEY && !same(a[k], b[k]));
-        const isNew = other(disk, base) && other(disk, table);
+        const isNew = GRID_KEYS.some((k) => k !== IDS_KEY && !same(disk[k], base[k])) && GRID_KEYS.some((k) => k !== IDS_KEY && !same(disk[k], table[k]));
         if (isNew) on.before?.();
-        const isMine = other(table, base);
-        let replaced: string[] = [];
-        // (rows, columns and what goes with them: the file's when nothing of them was changed here, else both put together)
-        const grid = !isMine ? disk : null;
-        if (isNew && isMine) {
-          const got = mergeTables(base, table, disk);
-          checkSize(got.table);
-          ({ replaced } = got);
-          for (const k of GRID_KEYS) if (Object.hasOwn(got.table, k)) next[k] = table[k] = got.table[k]; else { delete table[k]; delete next[k]; }
-        } else if (grid) {
-          for (const k of GRID_KEYS) if (Object.hasOwn(disk, k)) next[k] = table[k] = cloneJson(disk[k] as Json); else if (k !== IDS_KEY || !same(disk.rows, base.rows)) { delete table[k]; delete next[k]; }
-          // (none in the file, of other rows than the editor had: numbered as they are there)
-          if (!Object.hasOwn(disk, IDS_KEY) && !same(disk.rows, base.rows)) { tableIds(table); next[IDS_KEY] = table[IDS_KEY]; }
+        const got = mergeWhole(base, table, disk);
+        checkSize(got.table);
+        for (const to of [table, next]) {
+          for (const k of Object.keys(to)) if (!Object.hasOwn(got.table, k)) delete to[k];
+          Object.assign(to, got.table);
+          copyFloats(got.table, to);
         }
-        for (const k of new Set([...Object.keys(disk), ...Object.keys(table)])) {
-          if (k === CAPTION_KEY || k === 'id' || GRID_KEYS.includes(k as (typeof GRID_KEYS)[number]) || !same(table[k], base[k]) || same(table[k], disk[k])) continue;
-          if (Object.hasOwn(disk, k)) next[k] = table[k] = cloneJson(disk[k] as Json);
-          else { delete next[k]; delete table[k]; }
-        }
-        if (isNew) tell = () => on.changed?.(replaced);
+        if (isNew) tell = () => on.changed?.(got.replaced, disk);
       }
       if (caption !== undefined) next[CAPTION_KEY] = caption;
       else if (Object.hasOwn(current, CAPTION_KEY)) next[CAPTION_KEY] = current[CAPTION_KEY];

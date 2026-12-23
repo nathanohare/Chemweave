@@ -321,6 +321,13 @@ export function selectIn(box: HTMLElement, [from, to]: BoxSelection): void {
     }
     return last ? [last, last.length] : [l, 0];
   };
+  // (a space at the end of a line is no longer there to type after unless it is one that stays: read back as a plain one)
+  for (const l of box.childNodes) {
+    const walk = document.createTreeWalker(l, NodeFilter.SHOW_TEXT);
+    let end: Text | null = null;
+    while (walk.nextNode()) end = walk.currentNode as Text;
+    if (end?.data.endsWith(' ')) end.data = `${end.data.slice(0, -1)}\u00a0`;
+  }
   r.setStart(...place(from));
   r.setEnd(...place(to));
   sel?.removeAllRanges();
