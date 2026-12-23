@@ -1,0 +1,126 @@
+// What a MOL file keeps of a structure on a metal and of cis and trans at an abbreviation (coordinators #1849 and #1843), read by
+// the real chemistry engine. One describe for each line of changes/c-hapto-1849.md, in its order.
+
+import { describe, expect, it } from 'vitest';
+import { structures } from '../src/cli/ops';
+import { countElectrons } from '../src/chem/electrons';
+import { bondHapto, haptoEnd, splitHapto } from '../src/chem/hapto';
+import { addNicknames, removeNickname } from '../src/chem/labels';
+import { addMolfile, molfileToSave, writeMolFile } from '../src/io/chem-formats';
+import { Doc, isMetalAtom, type Atom } from '../src/model';
+
+const formulas = async (d: Doc) => ((await structures(d)) as unknown as { formula: string }[]).map((s) => s.formula);
+const smiles = async (d: Doc) => ((await structures(d)) as unknown as { smiles: string }[]).map((s) => s.smiles).join('.');
+const electrons = (d: Doc) => { const m = [...d.atoms.values()].find((a) => isMetalAtom(a))!; return countElectrons(d, m.id).map((c) => c.electrons); };
+const opened = (mol: string) => { const d = new Doc(); d.edit('open', () => { addMolfile(d, mol, 0, 0); }); return d; };
+const reopened = (d: Doc) => opened(molfileToSave(d, [...d.atoms.keys()]).molblock);
+const split = (d: Doc) => { const ids = [...d.bonds.values()].filter((b) => haptoEnd(d, b)).map((b) => b.id); d.edit('split', () => ids.forEach((id) => splitHapto(d, id))); return d; };
+type At = [number, number, number, Partial<Atom>?];
+/** Atoms, their bonds, and metals each bonded to the middle of them all. */
+const on = (atoms: At[], bonds: [number, number, number][], metals: [number, number, number][]) => {
+  const d = new Doc();
+  d.edit('draw', () => {
+    const ids = atoms.map(([x, y, z, p]) => d.addAtom(x, y, z, p ?? {}).id);
+    for (const [a, b, n] of bonds) d.addBond(ids[a], ids[b], n);
+    for (const [x, y, z] of metals) bondHapto(d, d.addAtom(x, y, z).id, ids);
+  });
+  return d;
+};
+const ring = (first: Partial<Atom>, order: (k: number) => number, z = 7) => on(Array.from({ length: 5 }, (_, k): At => [12 * Math.cos(1.2566 * k), 12 * Math.sin(1.2566 * k), k ? 6 : z, k ? {} : first]), [0, 1, 2, 3, 4].map((k) => [k, (k + 1) % 5, order(k)]), [[0, 40, 26]]);
+const kekule = (k: number) => (k === 1 || k === 3 ? 2 : 1);
+
+describe('a pyrrole on a metal, saved as MOL', () => {
+  it('keeps its N–H', async () => {
+    // no source needed: pyrrole is C4H5N, and each drawing is compared with itself
+    for (const d of [ring({ label: 'NH' }, kekule), ring({ label: 'NH' }, () => 1.5)]) {
+      expect(await formulas(d)).toEqual(['C4H5FeN']);
+      const e = reopened(d);
+      expect(await formulas(e)).toEqual(['C4H5FeN']);
+      expect(electrons(e)).toEqual(electrons(d));
+      expect(await formulas(reopened(e))).toEqual(['C4H5FeN']);
+    }
+  });
+  it('and a pyrrolyl and an N-methylpyrrole stay as they were', async () => {
+    // no source needed: pyrrolyl is C4H4N, N-methylpyrrole C5H7N
+    for (const [d, f] of [[ring({}, kekule), 'C4H4FeN'], [ring({ label: 'NMe' }, kekule), 'C5H7FeN']] as const) {
+      expect(await formulas(d)).toEqual([f]);
+      expect(await formulas(reopened(d))).toEqual([f]);
+    }
+  });
+});
+
+describe('a contact split into two partial bonds, saved as MOL', () => {
+  it('stays on its metal: H2, Si–H, C–H, and an alkene or ketone on two metals', async () => {
+    const cases: [string, Doc][] = [
+      ['H2', on([[-6, 0, 1], [6, 0, 1]], [[0, 1, 1]], [[0, 20, 26]])],
+      ['SiH', on([[-7, 0, 14], [7, 0, 1]], [[0, 1, 1]], [[0, 20, 26]])],
+      ['CH', on([[-7, 0, 6], [7, 0, 1]], [[0, 1, 1]], [[0, 20, 26]])],
+      ['ethylene on two', on([[-7, 0, 6], [7, 0, 6]], [[0, 1, 2]], [[0, 20, 26], [0, -20, 26]])],
+      ['acetone on two', on([[-7, 0, 6, { label: 'CMe2' }], [7, 0, 8]], [[0, 1, 2]], [[0, 20, 26], [0, -20, 26]])],
+    ];
+    for (const [name, d] of cases) {
+      const whole = await formulas(d), e = electrons(d);
+      const back = reopened(split(d));
+      expect(await formulas(back), name).toEqual(whole);
+      expect(electrons(back), name).toEqual(e);
+    }
+  });
+  it('and is no longer said to be left out, while a lone partial bond is', () => {
+    expect((writeMolFile(split(on([[-6, 0, 1], [6, 0, 1]], [[0, 1, 1]], [[0, 20, 26]]))).notes ?? []).join(' ')).not.toMatch(/partial/);
+    const d = new Doc();
+    d.edit('one', () => { d.addBond(d.addAtom(0, 0, 26).id, d.addAtom(20, 0, 6).id, 0.5); });
+    expect(writeMolFile(d).notes?.join(' ')).toMatch(/partial bonds left out/);
+  });
+});
+
+describe('a label with two atoms that could give the metal a pair', () => {
+  it('is still bonded by the same one after two saves', () => {
+    for (const [label, at, el] of [['HOCH2CH2NH2', 9, 'N'], ['Me2NCH2CH2OH', 10, 'O'], ['H2NCH2CH2OH', 2, 'N']] as const) {
+      let d = new Doc();
+      d.edit('draw', () => {
+        const pt = d.addAtom(40, 0, 78).id;
+        d.addBond(d.addAtom(0, 0, 6, { label }).id, pt, 1, 'solid', { beginAttach: at });
+        for (const y of [-20, 20]) d.addBond(pt, d.addAtom(60, y, 17).id);
+      });
+      for (let save = 1; save <= 3; save++) {
+        const mol = molfileToSave(d, [...d.atoms.keys()]).molblock;
+        // (the donor: the atom the V3000 coordination bond, type 9, starts from)
+        const donor = /^M {2}V30 \d+ 9 (\d+) /m.exec(mol)![1];
+        expect(new RegExp(String.raw`^M {2}V30 ${Number(donor)} ([A-Z][a-z]?) `, 'm').exec(mol)![1], `${label}, save ${save}`).toBe(el);
+        d = opened(mol);
+      }
+    }
+  });
+});
+
+describe('an abbreviation in another program\'s MOL file', () => {
+  /** CH3–CH=CH–CH3 with its last two carbons a group named `name`. */
+  const butene = (y: number, name = 'CHMe') => ['', '  Other', '', '  4  3  0  0  0  0  0  0  0  0999 V2000',
+    ...[[-1.2, 0.7], [0, 0], [1.4, 0], [2.6, y]].map(([x, v]) => `${x.toFixed(4).padStart(10)}${v.toFixed(4).padStart(10)}    0.0000 C   0  0`),
+    '  1  2  1  0', '  2  3  2  0', '  3  4  1  0', 'M  STY  1   1 SUP', 'M  SAL   1  2   3   4', 'M  SBL   1  1   2', `M  SMT   1 ${name}`, 'M  END', ''].join('\n');
+  it('on a double bond drawn cis or trans keeps it cis or trans', async () => {
+    // no source needed: cis has both methyl groups on one side in the file's own places, trans one on each
+    for (const [y, want] of [[0.7, 'C/C=C\\C'], [-0.7, 'C/C=C/C']] as const) {
+      const d = opened(butene(y));
+      expect(await smiles(d)).toBe(want);
+      expect(await smiles(reopened(d))).toBe(want);
+    }
+  });
+  it('of a trans-cyclooctene isn\'t taken for a name defined here with no cis or trans', async () => {
+    addNicknames({ TCOx: 'C1CCC=CCCC1' });
+    try {
+      // (the ring laid out with its C=C trans: C4 and C7 on opposite sides of C5=C6)
+      const at: [number, number][] = [[3, 2.2], [1.6, 2.6], [0.2, 2.1], [-0.7, 0.9], [0, 0], [1.4, 0], [2.1, -1.1], [3.5, 0.6]];
+      const ringMol = (places: [number, number][]) => ['', '  Other', '', '  9  9  0  0  0  0  0  0  0  0999 V2000',
+        ...[...places, [4.2, 3] as const].map(([x, v]) => `${x.toFixed(4).padStart(10)}${v.toFixed(4).padStart(10)}    0.0000 C   0  0`),
+        ...[1, 2, 3, 4, 5, 6, 7, 8].map((k) => `${String(k).padStart(3)}${String(k % 8 + 1).padStart(3)}  ${k === 5 ? 2 : 1}  0`), '  1  9  1  0',
+        'M  STY  1   1 SUP', 'M  SAL   1  8   1   2   3   4   5   6   7   8', 'M  SBL   1  1   9', 'M  SMT   1 TCOx', 'M  END', ''].join('\n');
+      const trans = opened(ringMol(at));
+      expect([...trans.atoms.values()].some((a) => a.label === 'TCOx')).toBe(false);
+      expect(await smiles(trans)).toMatch(/\/C=C\/|\\C=C\\/);
+      // (the same ring laid out cis is the name's)
+      const cis = opened(ringMol(at.map(([x, y], k) => (k === 6 ? [2.1, 1.1] : [x, y]) as [number, number])));
+      expect([...cis.atoms.values()].map((a) => a.label)).toContain('TCOx');
+    } finally { removeNickname('TCOx'); }
+  });
+});

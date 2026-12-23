@@ -44,7 +44,7 @@ import { givenPairs } from '../chem/given-pairs';
 import { expandNumbered, numberedLeft, repeatCount, repeatGroups, REPEAT_FILE_CAP, speciesDrawnOut, type RepeatExpansion, type RepeatGroup } from '../chem/polymer';
 import { v2000Counts, v2000Lines } from '../chem/engine-guard';
 import { parseNoDoctype, xmlChars } from './xml';
-import { atomLabelGraph, CARBONYL_AS_DRAWN, chargedDiatomic, diatomicOrder, isCarbonylLabel, isGenericLabel, kekuleForms, kekulize, labelGraph, MAX_LABEL_ATOMS, sameGroupGraph, type MiniGraph } from '../chem/labels';
+import { labelJoinAt, atomLabelGraph, CARBONYL_AS_DRAWN, chargedDiatomic, diatomicOrder, isCarbonylLabel, isGenericLabel, kekuleForms, kekulize, labelGraph, MAX_LABEL_ATOMS, sameGroupGraph, type MiniGraph } from '../chem/labels';
 import { labelCharge } from '../label-charge';
 import { plainText } from '../richtext';
 import { arialWidth } from '../text-metrics';
@@ -111,6 +111,9 @@ export interface FBond {
    * standing for these atoms together, bonded to all of them (hapto, 'all') or to one of them
    * (a variable attachment, 'any').
    */
+  /** The character of a label that the bond meets at `a`, or at `b`, when not its first atom's (contract). */
+  beginAttach?: number;
+  endAttach?: number;
   endpts?: number[];
   attach?: 'all' | 'any';
   /** A query bond (molfile and KET types 5 to 8: single or double, single or aromatic, double or aromatic, any), read as a single bond. */
@@ -951,6 +954,8 @@ function contract(mol: FMol, groups: SupGroup[], ours = false): FMol {
       }
       continue;
     }
+    // (another program's group on a double bond laid out cis or trans, CHMe: the label couldn't say which)
+    if (!ours && crossing.some((b) => b.order === 2 && b.stereo !== 'wavy' && ezAcross(mol, byAtom, b))) continue;
     const head = crossing.length ? [...heads][0] : g.atoms[0];
     const outside = crossing.map((b) => mol.atoms[b.a === head ? b.b : b.a]);
     const was = mol.atoms[head];
@@ -998,6 +1003,13 @@ function contract(mol: FMol, groups: SupGroup[], ours = false): FMol {
     const own = asIon ? 0 : reading?.atoms.reduce((t, a) => t + a.charge, 0) ?? 0;
     const charge = total - own;
     for (const k of g.atoms) headOf.set(k, head);
+    // (a label written here with its one bond on a later atom, the N of HOCH2CH2NH2 on Pt: the bond meets that
+    // atom's character, as it was drawn, or the label would be joined by its first atom, the O)
+    const later = ours && crossing.length === 1 ? g.atoms.indexOf(head) : 0;
+    if (later > 0) {
+      const [b] = crossing, at = joinCharacter(g.label, later, b, isMetal(elementNumber(mol.atoms[b.a === head ? b.b : b.a].sym) ?? 0));
+      if (at) b[b.a === head ? 'beginAttach' : 'endAttach'] = at;
+    }
     const centres = reading?.atoms.some((a) => a.chiral) ? near.filter((b) => inG.has(b.a) && hasWedge(b)) : [];
     const inner = centres.length ? { inner: centres.every((b) => mol.atoms[b.a].enh?.type === 'abs') ? 'abs' as const : 'unmarked' as const } : {};
     mol.atoms[head] = { sym: g.label, x: was.x, y: was.y, label: true, ...inner, ...(charge ? { charge } : {}), ...carried, ...(was.map ? { map: was.map } : {}), ...(was.enh ? { enh: was.enh } : {}) };
@@ -1014,6 +1026,24 @@ function contract(mol: FMol, groups: SupGroup[], ours = false): FMol {
     ...(b.endpts ? { endpts: [...new Set(b.endpts.map((k) => renum.get(k) ?? renum.get(headOf.get(k) ?? -1)).filter((k): k is number => k !== undefined))] } : {}) }));
   const units = mol.units?.map((u) => ({ ...u, atoms: [...new Set(u.atoms.map((k) => renum.get(k) ?? renum.get(headOf.get(k) ?? -1) ?? -1))] }));
   return { ...mol, atoms, bonds, ...(units ? { units } : {}), ...(topoLeft ? { topoLeft } : {}) };
+}
+
+/** Is a molecule's double bond one that has E and Z, and laid out as one of them? Two like atoms with nothing more on them at one end (CMe2, CF2) make it neither. */
+function ezAcross(mol: FMol, byAtom: Map<number, number[]>, bond: FBond): boolean {
+  const all = bondIndicesAt(byAtom, [bond.a, bond.b]).map((i) => mol.bonds[i]);
+  const two = ([end, far]: [number, number]): boolean => {
+    const on = all.filter((b) => b !== bond && (b.a === end || b.b === end)).map((b) => (b.a === end ? b.b : b.a)).filter((k) => k !== far && !(mol.atoms[k].sym === 'H' && !mol.atoms[k].iso));
+    const alike = on.length === 2 && mol.atoms[on[0]].sym === mol.atoms[on[1]].sym && on.every((k) => bondIndicesAt(byAtom, [k]).length === 1);
+    return on.length === 1 || (on.length === 2 && !alike);
+  };
+  return two([bond.a, bond.b]) && two([bond.b, bond.a]) && laidOutDouble(mol.atoms, all.map((b) => ({ a: b.a, b: b.b, order: b.order, stereo: b.stereo === 'wavy' ? 3 : 0 })), bond.a, bond.b);
+}
+
+/** The character of a label that a bond to its atom `k` meets, the first that joins it there, or 0 when none does. */
+function joinCharacter(label: string, k: number, b: FBond, toMetal: boolean): number {
+  const takes = b.dative || b.hbond ? 0 : b.order;
+  for (let at = 1; at <= Math.min(label.length, 40); at++) if (labelJoinAt(label, takes, at, takes, toMetal).k === k) return at;
+  return 0;
 }
 
 /**
@@ -1236,10 +1266,26 @@ const outerBonds = (kept: readonly number[], near: readonly FBond[]): number[] =
   return kept.map((k) => n.get(k) ?? 0);
 };
 
+/** Is bond `at` of a group, in a ring, laid out with the ring going off to opposite sides of it at its two ends? `place`: where each atom is. */
+function transInRing(g: Pick<MiniGraph, 'atoms' | 'bonds'>, at: number, place: (k: number) => { x: number; y: number }): boolean {
+  const { a, b } = g.bonds[at], next = g.atoms.map(() => [] as number[]);
+  g.bonds.forEach((x, i) => { if (i !== at) { next[x.a].push(x.b); next[x.b].push(x.a); } });
+  const from = new Map([[a, a]]), queue = [a];
+  for (let q = 0; q < queue.length && !from.has(b); q++) for (const y of next[queue[q]]) if (!from.has(y)) { from.set(y, queue[q]); queue.push(y); }
+  if (!from.has(b)) return false;
+  let first = b;
+  while (from.get(first) !== a) first = from.get(first)!;
+  const p = place(a), q = place(b);
+  const side = (k: number) => { const r = place(k), s = (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x); return Math.abs(s) < 0.1 * Math.hypot(q.x - p.x, q.y - p.y) * Math.hypot(r.x - p.x, r.y - p.y) ? 0 : Math.sign(s); };
+  return side(first) * side(from.get(b)!) < 0;
+}
+
 /** Whether a file's group (its atoms `kept`, as `g`) has a double bond laid out cis or trans, which a label with no stereo of its own would lose. */
 function hasEZ(g: Pick<MiniGraph, 'atoms' | 'bonds'>, mol: FMol, kept: readonly number[], near: readonly FBond[]): boolean {
   if (!g.bonds.some((b) => b.order === 2)) return false;
-  const either = eitherDoubles(g, outerBonds(kept, near));
+  const outer = outerBonds(kept, near), either = eitherDoubles(g, outer);
+  // (a C=C in a ring of eight atoms or more laid out trans, trans-cyclooctene's: the label's own ring is laid out cis)
+  if (g.bonds.length >= g.atoms.length && eitherDoubles(g, outer, 8).some((x, i) => x && !either[i] && transInRing(g, i, (k) => mol.atoms[kept[k]]))) return true;
   if (!either.includes(true)) return false;
   const bonds = near.filter((b) => mol.atoms[b.a] && mol.atoms[b.b]).map((b) => ({ a: b.a, b: b.b, order: b.order, stereo: b.stereo === 'wavy' ? 3 : 0 }));
   return g.bonds.some((b, i) => either[i] && laidOutDouble(mol.atoms, bonds, kept[b.a], kept[b.b]));
@@ -2403,6 +2449,14 @@ function haptoRings(m: FMol, centres: Map<number, { ends: number[]; variable: bo
     const ringAt = indicesAt(ends).filter((k) => ends.has(m.bonds[k].a) && ends.has(m.bonds[k].b));
     const ring = ringAt.map((k) => m.bonds[k]);
     const at = (k: number) => ring.filter((b) => b.a === k || b.b === k);
+    // (a ring's N or P with the hydrogen stated for it, or with nothing stated, on its two ring bonds: a pyrrole's NH,
+    // labelled so. Drawn plain it is a pyrrolyl's, which this program writes with its valence of 2)
+    if (ring.length === ends.size) for (const k of c.ends) {
+      const a = mol.atoms[k];
+      if (!['N', 'P', 'As'].includes(a.sym) || a.label || a.charge || (a.hCount ?? 1) !== 1 || bondSum(indicesAt([k]).map((i) => mol.bonds[i]), k) !== 2) continue;
+      if (mol === m) mol = { ...m, atoms: m.atoms.slice(), bonds: m.bonds.slice() };
+      mol.atoms[k] = { ...a, hCount: 1, showH: true };
+    }
     const stated = c.ends.filter((k) => mol.atoms[k].hCount !== undefined);
     if (ring.length !== ends.size || c.ends.some((k) => at(k).length !== 2 || mol.atoms[k].sym !== 'C' || mol.atoms[k].charge)) continue;
     if (ring.some((b) => (b.order !== 1 && b.order !== 2) || b.stereo) || stated.length !== 1) continue;
@@ -2711,7 +2765,7 @@ export function sceneToDoc(scene: FScene, style: DocStyle, page: Doc['page'] = n
       const byAtom = bondsByAtom(m.bonds);
       for (const b of m.bonds) {
         if (ids[b.a] === undefined || ids[b.b] === undefined || b.a === b.b) continue;
-        doc.addBond(ids[b.a], ids[b.b], bondOrderOf(b, centres), centres.has(b.a) || centres.has(b.b) ? 'solid' : bondDisplay(m, b, !!opts.fromFile, byAtom), circles.has(b) ? { circle: true } : {});
+        doc.addBond(ids[b.a], ids[b.b], bondOrderOf(b, centres), centres.has(b.a) || centres.has(b.b) ? 'solid' : bondDisplay(m, b, !!opts.fromFile, byAtom), { ...(circles.has(b) ? { circle: true } : {}), ...(b.beginAttach ? { beginAttach: b.beginAttach } : {}), ...(b.endAttach ? { endAttach: b.endAttach } : {}) });
         stats.bonds++;
       }
       drawMulticentres(doc, centres, ids);
@@ -2830,7 +2884,7 @@ export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, o
   const byAtom = bondsByAtom(m.bonds);
   for (const b of m.bonds) {
     if (ids[b.a] === undefined || ids[b.b] === undefined || b.a === b.b) continue;
-    doc.addBond(ids[b.a], ids[b.b], bondOrderOf(b, centres), centres.has(b.a) || centres.has(b.b) ? 'solid' : bondDisplay(m, b, !!opts.fromFile, byAtom), circles.has(b) ? { circle: true } : {});
+    doc.addBond(ids[b.a], ids[b.b], bondOrderOf(b, centres), centres.has(b.a) || centres.has(b.b) ? 'solid' : bondDisplay(m, b, !!opts.fromFile, byAtom), { ...(circles.has(b) ? { circle: true } : {}), ...(b.beginAttach ? { beginAttach: b.beginAttach } : {}), ...(b.endAttach ? { endAttach: b.endAttach } : {}) });
   }
   drawMulticentres(doc, centres, ids);
   plainOnLines(doc, m, ids);

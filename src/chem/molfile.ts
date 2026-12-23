@@ -4,7 +4,7 @@
 
 import { labelIsotopeAtom, labelMarksGoTo } from './label-own-marks';
 import { attachCode } from './attach-codes';
-import { Doc, isOxideBond, isMetalAtom, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, radicalElectrons, usedStereoGroups, type Bond, type EnhancedStereo, type Shape } from '../model';
+import { Doc, isOxideBond, isMetalAtom, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, PARTIAL, radicalElectrons, usedStereoGroups, type Bond, type EnhancedStereo, type Shape } from '../model';
 import { metalCarbonyl } from './hapto';
 import { haptoKekule, lineLigands } from './hapto-kekule';
 import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, statedH, isMetal, leadingMetal, maxValence, negativeChargeSite, tablePosition, valenceOfBonds } from './elements';
@@ -875,6 +875,29 @@ export function hapticReading(doc: Doc, id: number): HapticReading | null {
   return read;
 }
 
+/** The atoms joined to one another that a metal has a partial bond to each of, two or more, and those bonds. */
+function partialContacts(doc: Doc, metal: number, written: { has(id: number): boolean }): { atoms: number[]; lines: number[] }[] {
+  const lines = new Map<number, number>();
+  for (const bid of doc.adj.get(metal) ?? []) {
+    const b = doc.bonds.get(bid)!, o = b.a1 === metal ? b.a2 : b.a1, a = doc.atoms.get(o);
+    if (b.order === PARTIAL && b.display !== 'dative' && b.display !== 'hydrogen' && b.display !== 'ionic' && a && !a.multi && !isMetalAtom(a) && written.has(o)) lines.set(o, bid);
+  }
+  const out: { atoms: number[]; lines: number[] }[] = [], seen = new Set<number>();
+  for (const start of lines.keys()) {
+    if (seen.has(start)) continue;
+    seen.add(start);
+    const held = [start];
+    for (const id of held) for (const bid of doc.adj.get(id) ?? []) {
+      const b = doc.bonds.get(bid)!, o = b.a1 === id ? b.a2 : b.a1;
+      if (outsideValence(b) || !lines.has(o) || seen.has(o)) continue;
+      seen.add(o);
+      held.push(o);
+    }
+    if (held.length > 1) out.push({ atoms: held, lines: held.map((id) => lines.get(id)!) });
+  }
+  return out;
+}
+
 export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: MolfileOptions = {}): MolExport {
   // a ring's middle, where a metal is bonded (η⁵), is not an atom: it and its bonds are left out
   const ids = [...atomIds].filter((id) => doc.atoms.has(id) && !doc.atoms.get(id)!.multi);
@@ -1366,7 +1389,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (another atom of an η-bonded chain or ring written out above, labelled with its hydrogens, CH or
     // CH2: the bonds as written out plus those hydrogens, not its drawn bonds', which the written-out
     // double bond may have changed)
-    const inHapto = hv === undefined && g.atoms.length === 1 && (a.label !== SYMBOLS[a.z] || bareEnds.has(id)) && (doc.adj.get(id) ?? []).some((bid) => hapticWritten.has(bid));
+    // (and the N or P of a neutral ring bonded through its middle, a pyrrole's NH: with no valence given it reads as a
+    // pyrrolyl's, which has none)
+    const nOnMiddle = files && [7, 15, 33].includes(a.z) && !!doc.centresOf.get(id)?.length && (labelHydrogens(a.label!, a.z) ?? 0) > 0;
+    const inHapto = hv === undefined && g.atoms.length === 1 && (a.label !== SYMBOLS[a.z] || bareEnds.has(id)) && ((doc.adj.get(id) ?? []).some((bid) => hapticWritten.has(bid)) || nOnMiddle);
     const haptoH = inHapto ? labelHydrogens(labelWithoutCharge(a.label!, a.z), a.z) : null;
     const val = hv !== undefined ? (typedH !== null ? Math.round(own) + typedH : hv) : haptoH !== null ? Math.round(own) + haptoH : g.atoms.length === 1 ? shownValence(doc, id, labelWithoutCharge(a.label!, labelZ(g, a.z)!), labelZ(g, a.z)!, a.charge + (charged.get(id) ?? 0) + g.atoms[0].charge, dative, hapticKekule, kekule, oxides) : undefined;
     // the drawn atom's own isotope and radical (a ¹³C typed CH2, a CH radical) go on the label's
@@ -1461,6 +1487,20 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     atoms.push({ sym: '*', x: (c.x - first.x) / L, y: -(c.y - first.y) / L, charge: 0, iso: 0 });
     map.push(cid);
   }
+  // A metal's partial bonds to both atoms of a bond (a dihydrogen, an agostic C–H or an alkene on a second metal,
+  // split), which a molfile has no type for, are written as the hapto bond they say
+  const contacts: { metal: number; atoms: number[] }[] = [], inContact = new Set<number>();
+  if (files && opts.multicentres !== false) for (const id of ids) {
+    if (!isMetalAtom(doc.atoms.get(id)) || !attach.has(id)) continue;
+    for (const { atoms: held, lines } of partialContacts(doc, id, attach)) {
+      const at = held.map((m) => doc.atoms.get(m)!), mid = (k: 'x' | 'y') => at.reduce((t, a) => t + a[k], 0) / at.length;
+      contacts.push({ metal: id, atoms: held });
+      for (const bid of lines) inContact.add(bid);
+      star.set(-contacts.length, atoms.length);
+      atoms.push({ sym: '*', x: (mid('x') - first.x) / L, y: -(mid('y') - first.y) / L, charge: 0, iso: 0 });
+      map.push(-1);
+    }
+  }
   // (a text box naming a metal with neutral ligands, Fe(CO)5, keeps them joined in a file, as Expand
   // Label draws it (Species.drawn): a side-on ligand (cod, nbd), which it draws free, is free in
   // the file too, and dppf is bonded by both P. The engine gets them free, as it gets a drawn dative bond)
@@ -1476,7 +1516,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     if (files && own.length > 1 && sp.text && opts.repeats?.some((r) => r.holds?.(at))) sgroups.push({ atoms: own, label: sp.text });
   }
   const bondAt = new Map<number, [number, number]>();
-  const seen = new Set<number>();
+  const seen = new Set<number>(inContact);
+  contacts.forEach((c, k) => bonds.push({ a: star.get(-k - 1)!, b: attach.get(c.metal)!, order: 9, stereo: 0, endpts: c.atoms.map((m) => attach.get(m)!), attach: 'ALL' }));
   for (const id of ids) {
     for (const bid of doc.adj.get(id) ?? []) {
       if (seen.has(bid)) continue;
