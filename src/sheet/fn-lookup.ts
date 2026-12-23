@@ -112,14 +112,17 @@ function xmatch(v: Vec, x: Value, mode: number, search: number): number {
 /** Whole numbers from an argument, as Excel cuts them (2.9 → 2). */
 const whole = (x: number): number => Math.trunc(x);
 
-/** Row (or column) i of a block, as an array. */
+/** Where a part of a block read from cells is: `dr` rows down and `dc` columns across. */
+const placed = (b: Block, dr: number, dc: number): Pick<Block, 'at' | 'sheet'> => (b.at ? { at: { r: b.at.r + dr, c: b.at.c + dc }, ...(b.sheet !== undefined ? { sheet: b.sheet } : {}) } : {});
+
+/** Row (or column) i of a block: the cells there, or an array. */
 function line(b: Block, i: number, byRow: boolean): Block {
   if (byRow) {
     // (a row past the ones an array of whole columns holds is worked out as wide as they are)
     const row = b.block[i] ? [...b.block[i]] : b.beyond ? (b.block[0] ?? []).map((_, j) => at(b, i, j)) : [];
-    return { block: [row], h: 1, w: b.w, array: b.array, ...(b.beyond ? { beyond: (_: number, j: number) => at(b, i, j) } : {}) };
+    return { block: [row], h: 1, w: b.w, array: b.array, ...placed(b, i, 0), ...(b.beyond ? { beyond: (_: number, j: number) => at(b, i, j) } : {}) };
   }
-  return { block: b.block.map((r) => [r[i] ?? null]), h: b.h, w: 1, array: b.array, ...(b.beyond ? { beyond: (r: number) => at(b, r, i) } : {}) };
+  return { block: b.block.map((r) => [r[i] ?? null]), h: b.h, w: 1, array: b.array, ...placed(b, 0, i), ...(b.beyond ? { beyond: (r: number) => at(b, r, i) } : {}) };
 }
 
 /** An empty cell looked up by VLOOKUP, HLOOKUP, LOOKUP or MATCH: found nowhere, not in a blank cell of the table either (XLOOKUP and XMATCH do find one). */

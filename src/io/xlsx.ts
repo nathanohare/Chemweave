@@ -2705,15 +2705,16 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       if (!byName.has(x.name)) byName.set(x.name, x);
     }
     // (Excel gives a new sheet the id of a deleted last sheet. The hidden name of the sheet's columns and rows goes with a deleted
-    // sheet and stays with a renamed one: a sheet of another name without it is new, in a file whose program keeps such names)
-    const gridded = new Set(definedNames.filter((d) => d.getAttribute('name') === GRID_NAME).map((d) => Number(d.getAttribute('localSheetId'))));
+    // sheet and stays with a renamed one: a sheet of another name without it is new, in a file whose program keeps such names; and
+    // so is one of the same name, where another sheet still has its hidden name, as Excel's Document Inspector takes all of them out)
+    const gridded = new Set(definedNames.filter((d) => d.getAttribute('name') === GRID_NAME && /^\s*\d+\s*$/.test(d.getAttribute('localSheetId') ?? '')).map((d) => Number(d.getAttribute('localSheetId'))));
     let app: Element | null = null;
     try { app = pkg.xml('docProps/app.xml')?.documentElement ?? null; } catch { /* damaged: its note is readKeptParts' */ }
     const application = kid(app, 'Application')?.textContent?.trim() ?? '';
     const keepsNames = gridded.size > 0 || /^Microsoft/i.test(application);
-    const isNew = (x: ModelSheet, si: number) => keepsNames && !!x.grid && x.name !== book.sheets[si].name && !gridded.has(allSheetEls.indexOf(sheetEls[si]));
+    const isNew = (x: ModelSheet, si: number) => (x.name === book.sheets[si].name ? gridded.size > 0 : keepsNames) && !!x.grid && !gridded.has(allSheetEls.indexOf(sheetEls[si]));
     const ids = () => take((si) => { const x = byId.get(Number(sheetEls[si].getAttribute('sheetId') ?? NaN)); return x && !isNew(x, si) ? x : undefined; });
-    const names = () => take((si) => byName.get(book.sheets[si].name));
+    const names = () => take((si) => { const x = byName.get(book.sheets[si].name); return x && !isNew(x, si) ? x : undefined; });
     if (/^LibreOffice/i.test(application)) { names(); ids(); } else { ids(); names(); }
     if (!byId.size && model.sheets.length === book.sheets.length) take((si) => model.sheets[si]);
   }
@@ -2800,7 +2801,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   /** Where Excel moved a sheet's columns and rows, from its hidden grid name. */
   const moverOf = (el: Element, ms: ModelSheet): Mover => {
     const fileIndex = allSheetEls.indexOf(el);
-    const gridName = definedNames.find((d) => d.getAttribute('name') === GRID_NAME && Number(d.getAttribute('localSheetId')) === fileIndex);
+    const gridName = definedNames.find((d) => d.getAttribute('name') === GRID_NAME && Number(d.getAttribute('localSheetId') || NaN) === fileIndex);
     return ms.grid ? readGridName(gridName?.textContent, ms.grid) : STILL;
   };
   // every sheet's, first (by its name now and as saved): a formula on one sheet may point at another
@@ -3797,7 +3798,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   if (oleSaid) warnings.push(oleSaid);
   if (model && model.relativeNames !== true) {
     const now = book.names.filter((n) => !n.hidden && isRelativeName(n)).map((n) => n.name);
-    if (now.length) warnings.push(`${now.slice(0, 3).join(', ')}${now.length > 3 ? ` and ${now.length - 3} more names` : ''} ${now.length > 1 ? 'have' : 'has'} references without $, which now depend on the cell using the name, as in Excel. For the same cells in every formula, add the $ in Name Manager.`);
+    if (now.length) warnings.push(`${now.slice(0, 3).join(', ')}${now.length > 3 ? ` and ${now.length - 3} more name${now.length > 4 ? 's' : ''}` : ''} ${now.length > 1 ? 'have' : 'has'} references without $, which now depend on the cell using the name, as in Excel. For the same cells in every formula, add the $ in Name Manager.`);
   }
   // (said apart: one the cell's own edit kept over it, and one that can't be read here)
   const typedOver = keptOverTyped.size;

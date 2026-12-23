@@ -19,7 +19,7 @@ import { ACS_1996 } from '../style';
 import { Chart, mapChartRefs } from './chart';
 import { Dashboard, mapDashboardRefs, renameTableInDashboard } from './dashboard';
 import { type RefToken, Node, parseFormula, shiftFormula, shiftTree, adjustFormula, adjustRef, mapRefs, moveNameRef, moveNameRefWith, nameRefAt, nameTreeAt, refText, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, tokenize, type Token } from './formula';
-import { SeveralSheets, evaluate, evaluateArg, giveRef, givenRef, type Given, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
+import { SeveralSheets, evaluate, evaluateArg, giveRef, givenRef, oneOfArray, type Given, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
 import { Arg, isBlock, isMulti, rowsOf } from './args';
 import { BlockCache } from './block-cache';
 import { anyWithin } from '../sorted';
@@ -3197,8 +3197,11 @@ function allowedSet(cond: { allowed: string[] }): Set<string> {
   return set;
 }
 
-/** The sum ranges SUMIF and AVERAGEIF read, sized to the range tested (see sumRangeSized). */
-function sumRangesIn(n: Node, named: (name: string) => RefToken | undefined): RefToken[] {
+/**
+ * The sum ranges SUMIF and AVERAGEIF read, sized to the range tested (see sumRangeSized).
+ * `other`: told of each one whose size or place isn't written, with the range tested when that is.
+ */
+export function sumRangesIn(n: Node, named: (name: string) => RefToken | undefined, other?: (criteria: RefToken | Node, sum: Node) => void): RefToken[] {
   const out: RefToken[] = [];
   let locals = new Map<string, RefToken | undefined>();
   const ref = (a: Node): RefToken | undefined => {
@@ -3237,6 +3240,7 @@ function sumRangesIn(n: Node, named: (name: string) => RefToken | undefined): Re
           const criteria = ref(x.args[0]), target = ref(x.args[2]);
           const sized = criteria && target && sumRangeSized(criteria, target);
           if (sized) out.push(sized);
+          else if (!criteria || !target) other?.(criteria ?? x.args[0], x.args[2]);
         }
         x.args.forEach((a) => walk(a));
         break;
@@ -4448,6 +4452,8 @@ export class Workbook {
       if (!dynamic.has(i)) g.dynamic.push(i);
     });
     this.plans.delete(g);
+    // (a data table may read such a sum)
+    this.tableOrders.delete(g);
   }
 
   /** The references INDIRECT and OFFSET make while a formula is worked out, when settleVolatile asks for them. */
@@ -5295,7 +5301,7 @@ export class Workbook {
         const block = s.cells.get(n.key)?.array;
         if (block && block.rows * block.cols > 1) v = this.spill(s, n.key, fillBlock(a, block.rows, block.cols));
         else {
-          if (isBlock(a) && a.array && !block && !isMulti(a)) s.oneCellArrays.add(n.key);
+          if (!block && !isMulti(a) && oneOfArray(a)) s.oneCellArrays.add(n.key);
           v = isMulti(a) && !block ? this.spill(s, n.key, a) : tidyValue(isBlock(a) ? rowsOf(a)[0][0] : a);
         }
       }

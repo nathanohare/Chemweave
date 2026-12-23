@@ -42,14 +42,27 @@ describe('ROW, COLUMN and OFFSET', () => {
     expect(answers(['=SUM(MAP(A5:A6,LAMBDA(c,ROW(c))))', '=REDUCE(0,A2:A3,LAMBDA(t,c,t+OFFSET(c,0,1)))', '=SUM(BYROW(A2:B3,LAMBDA(r,ROW(r)*COLUMNS(r))))', '=SUM(MAP(A1:A2,B3:B4,LAMBDA(a,b,ROW(a)*100+ROW(b))))'])).toEqual([11, 50, 10, 307]);
   });
 
+  it('take a single cell those go over, and the total REDUCE starts from', () => {
+    expect(answers(['=MAP(A5,LAMBDA(c,ROW(c)))', '=BYROW(A5,LAMBDA(r,ROW(r)))', '=REDUCE(0,A5,LAMBDA(t,c,t+ROW(c)))', '=MAP(A8,LAMBDA(c,ROWS(c)))', '=REDUCE(A8,1,LAMBDA(t,c,ROWS(t)))', '=REDUCE(A4:A6,1,LAMBDA(t,c,ROWS(t)*100+ROW(t)))', '=SUM(REDUCE(A1:A2,B1:B2,LAMBDA(a,v,OFFSET(a,1,0))))', '=ROWS(@A8:A8)']))
+      .toEqual([5, 5, 5, 1, 1, 304, 7, 1]);
+  });
+
+  it('give no cell outside an array, or for several values looked up', () => {
+    expect(answers(['=SUM(MAP(A1:A3,B1:B2,LAMBDA(a,b,IFERROR(ROW(b),0))))', '=ROW(XLOOKUP({2;3},A1:A6,B1:B6))'])).toEqual([3, '#VALUE!']);
+  });
+
+  it('SUM leaves out text in a cell they give, and reads it from IFERROR', () => {
+    expect(answers(['=SUM(IF(TRUE,A9),1)', '=SUM(INDEX(A1:A9,9),1)', '=SUM(IFERROR(A9,0),1)', '=SUM(IFNA(A9,0),1)'])).toEqual([1, 1, 6, 6]);
+  });
+
   it('refuse what is only a value', () => {
     expect(answers(['=LET(x,A1+0,ROW(x))', '=LET(x,A5,ROW(x+0))', '=ROW(IF({1,0},A1,A2))', '=MAP({1,2},LAMBDA(c,ROW(c)))', '=ROW(IF(A1,5))'])).toEqual(['#VALUE!', '#VALUE!', '#VALUE!', '#VALUE!', '#VALUE!']);
   });
 
   it('SUBTOTAL in BYROW leaves out the hidden rows', () => {
     const wb = new Workbook();
-    wb.edit('t', () => { for (let r = 0; r < 4; r++) wb.sheet.setInput(r, 0, '1'); wb.sheet.setInput(0, 3, '=SUM(BYROW(A1:A4,LAMBDA(r,SUBTOTAL(103,r))))'); wb.sheet.setRowHidden(1, true); wb.sheet.setRowHidden(2, true); });
-    expect(shows(wb.sheet, 0, 3)).toBe(2);
+    wb.edit('t', () => { for (let r = 0; r < 4; r++) wb.sheet.setInput(r, 0, '1'); wb.sheet.setInput(0, 3, '=SUM(BYROW(A1:A4,LAMBDA(r,SUBTOTAL(103,r))))'); wb.sheet.setInput(0, 4, '=MAP(A2,LAMBDA(r,SUBTOTAL(103,r)))'); wb.sheet.setRowHidden(1, true); wb.sheet.setRowHidden(2, true); });
+    expect([shows(wb.sheet, 0, 3), shows(wb.sheet, 0, 4)]).toEqual([2, 0]);
   });
 });
 
@@ -85,6 +98,10 @@ describe('The # range of an array of one value', () => {
     expect(now()).toEqual(['#REF!', '#REF!', '#REF!']);
     wb.undo();
     expect(now()).toEqual([2, 1, 1]);
+    // (one value worked out from such an array is an array of one too; a sum of it is not)
+    put(5, 0, '7');
+    for (const f of ['=IFERROR(FILTER(A6:A8,A6:A8=7),"")', '=FILTER(A6:A8,A6:A8=7)*1', '=-(-SEQUENCE(1)*7)', '=ROUND(SEQUENCE(1)*7,0)', '=LET(x,SEQUENCE(1)+6,x)', '=XLOOKUP({7},A6:A8,A6:A8)']) { put(0, 0, f); expect(shows(wb.sheet, 2, 2), f).toBe(7); }
+    for (const f of ['=SUM(SEQUENCE(1))', '=A6*1', '=IFERROR(A6,1)']) { put(0, 0, f); expect(shows(wb.sheet, 2, 2), f).toBe('#REF!'); }
   });
 });
 
