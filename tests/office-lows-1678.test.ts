@@ -2,7 +2,7 @@
 //
 // Low-severity bugs of presentations, spreadsheets and exported pictures (batches 1678 and 1605). No chemistry values.
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { strToU8, zipSync } from 'fflate';
 import { Doc } from '../src/model';
 import { Deck } from '../src/deck/deck';
@@ -12,6 +12,8 @@ import { readOds } from '../src/io/ods';
 import { placed } from '../src/render/emf';
 import { svgSize } from '../src/render/images';
 import { replaceCell } from '../src/sheet/data-tools';
+import { startsAsCdxml } from '../src/io/cdxml-sniff';
+import { rig, stubBrowser } from './review-batch12-harness';
 import { drawingInSvg, svgWithDrawing } from '../src/io/picture-drawing';
 
 describe('Presentation ▸ Undo of a setting made on several slides', () => {
@@ -39,6 +41,30 @@ describe('Presentation ▸ Undo of a setting made on several slides', () => {
       d.redo();
       expect(d.index, name).toBe(2);
     }
+  });
+  it('goes to one that changed, not to one that had the setting already', () => {
+    const fade = { kind: 'fade', dur: 1 } as never, red = { kind: 'solid', color: '#ff0000' } as never;
+    const runs: [string, (d: Deck, on: number[]) => void][] = [
+      ['Transition', (d, on) => d.setTransition(fade, on)],
+      ['Rehearse Timings', (d, on) => d.setTimings(new Map(on.map((i) => [i, 2])))],
+      ['Format Background', (d, on) => d.setBackground(red, on)],
+    ];
+    for (const [name, run] of runs) {
+      const d = deck();
+      run(d, [1]);
+      run(d, [1, 2]);
+      d.go(0);
+      d.undo();
+      expect(d.index, name).toBe(2);
+    }
+  });
+  it('goes to a slide of any of the changes made as one step', () => {
+    const d = deck();
+    d.group('Accept All Changes', () => { d.setHidden(true, [1]); d.setHidden(true, [2]); });
+    d.go(1);
+    d.undo();
+    expect(d.index).toBe(1);
+    expect(d.slides.some((s) => s.hidden)).toBe(false);
   });
 });
 
@@ -75,6 +101,14 @@ describe('PowerPoint ▸ two text animations of one box, one of them in Reverse 
     const back = readTiming(sld, () => target, () => undefined, of);
     expect(back.map((a) => [a.effect, a.byPara, a.lastFirst])).toEqual([['fade', true, undefined], ['wipe', true, undefined]]);
   });
+  it('is read for the one the file gives it to', () => {
+    // (each effect and its bldP share a grpId, ECMA-376 Part 1, 19.5.13)
+    const P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
+    const target = { kind: 'caption', id: 1 } as const, of = () => [{ at: [0], text: true }];
+    const effect = (grp: number, preset: number) => `<p:par><p:cTn fill="hold"><p:childTnLst><p:par><p:cTn fill="hold"><p:childTnLst><p:par><p:cTn presetID="${preset}" presetClass="entr" grpId="${grp}" nodeType="clickEffect"><p:childTnLst><p:set><p:cBhvr><p:cTn dur="1"/><p:tgtEl><p:spTgt spid="5"><p:txEl><p:pRg st="0" end="0"/></p:txEl></p:spTgt></p:tgtEl></p:cBhvr></p:set></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>`;
+    const sld = new DOMParser().parseFromString(`<p:sld xmlns:p="${P}"><p:timing><p:tnLst><p:par><p:cTn><p:childTnLst><p:seq><p:cTn nodeType="mainSeq"><p:childTnLst>${effect(0, 10)}${effect(1, 22)}</p:childTnLst></p:cTn></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst><p:bldLst><p:bldP spid="5" grpId="0" build="p"/><p:bldP spid="5" grpId="1" build="p" rev="1"/></p:bldLst></p:timing></p:sld>`, 'application/xml').documentElement;
+    expect(readTiming(sld, () => target, () => undefined, of).map((a) => [a.effect, a.lastFirst])).toEqual([['fade', undefined], ['wipe', true]]);
+  });
 });
 
 describe('Spreadsheet ▸ the formula bar in a percent cell', () => {
@@ -101,6 +135,17 @@ describe('Spreadsheet ▸ the formula bar in a percent cell', () => {
     expect(replaced('0.95', '95%', '90%')).toBe(0.9);
     expect(replaced('0.95', '95%', 'none')).toBe('none');
     expect(replaced('95', '95', '90', '0')).toBe(90);
+    // (a space either side, a space before the %, and thousands with a comma)
+    expect(replaced('0.95', '95%', '90 ')).toBe(0.9);
+    expect(replaced('0.95', '95%', ' 90')).toBe(0.9);
+    expect(replaced('55 %', '55 %', '50')).toBe(0.5);
+    expect(replaced('55 %', '%', '')).toBe(0.55);
+    expect(replaced('0.95', '95%', '1,200')).toBe(12);
+    // (what is no percentage with a % after it goes in as it is, a number)
+    expect(replaced('0.95', '95%', '1e-2')).toBe(0.01);
+    expect(typeof replaced('0.95', '95%', '2026-10-22')).toBe('number');
+    // (text marked with a ' stays the text it says)
+    expect(replaced("'65%", '%', '')).toBe('65');
   });
   it('shows the percentage, and the value stays when it is typed again', () => {
     const wb = new Workbook(['S']), s = wb.sheet;
@@ -110,6 +155,19 @@ describe('Spreadsheet ▸ the formula bar in a percent cell', () => {
     const was = [0, 1, 6].map((r) => s.value(r, 0));
     wb.edit('Type', () => { for (const r of [0, 1, 6]) s.typeInput(r, 0, s.editInput(r, 0)!); });
     expect([0, 1, 6].map((r) => s.value(r, 0))).toEqual(was);
+  });
+});
+
+describe('Spreadsheet ▸ Ctrl+Enter from a percent cell', () => {
+  beforeEach(() => stubBrowser());
+  afterEach(() => { document.body.replaceChildren(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+  it('is 95 under a heading that says %, never 9500%, and 95% in a plain cell', () => {
+    const o = rig(['S']), s = o.wb.sheet, view = o.priv.view;
+    o.wb.edit('Fill', () => { s.setInput(0, 1, 'Yield (%)'); s.setInput(0, 2, 'Note'); s.setInput(1, 0, '0.95'); s.patchStyle({ r1: 1, c1: 0, r2: 1, c2: 0 }, { numFmt: '0%' }); });
+    view.select({ r1: 1, c1: 0, r2: 1, c2: 2 }, { r: 1, c: 0 });
+    view.editCell();
+    view.input.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }));
+    expect([0, 1, 2].map((c) => [s.value(1, c), s.styleAt(1, c)?.numFmt])).toEqual([[0.95, '0%'], [95, undefined], [0.95, '0%']]);
   });
 });
 
@@ -150,6 +208,31 @@ describe('EMF ▸ a photo made much smaller', () => {
       expect(px[(y * W + 150) * 4 + 3]).toBe(0);
       expect(px[(y * W + W - 1) * 4 + 3]).toBe(0);
     }
+  });
+});
+
+describe('EMF ▸ a photo squeezed one way, or cropped', () => {
+  it('keeps the detail of the way that is not made smaller', () => {
+    // (each row its own gray; 100 rows drawn on 100 pixels, 1600 columns on 200)
+    const w = 1600, h = 100, rgba = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h; i++) { const g = Math.floor(i / w) % 2 ? 255 : 0; rgba.set([g, g, g, 255], i * 4); }
+    const { w: W, h: H, rgba: px } = placed({ kind: 'image', x: 0, y: 0, w: 48, h: 24, src: '' } as never, { w, h, rgba } as never)!.pixels;
+    expect([W, H]).toEqual([200, 100]);
+    expect([px[0], px[W * 4], px[2 * W * 4]]).toEqual([0, 255, 0]);
+  });
+  it('shows nothing of what the crop took off', () => {
+    // (red up to 410 of 1600 pixels, blue after; cropped to the blue)
+    const w = 1600, h = 16, rgba = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h; i++) rgba.set(i % w < 410 ? [255, 0, 0, 255] : [0, 0, 255, 255], i * 4);
+    const px = placed({ kind: 'image', x: 0, y: 0, w: 24, h: 0.48, src: '', crop: { l: 410 / 1600, t: 0, r: 0, b: 0 } } as never, { w, h, rgba } as never)!.pixels.rgba;
+    expect([...px.subarray(0, 4)]).toEqual([0, 0, 255, 255]);
+  });
+});
+
+describe('CDXML ▸ a processing instruction inside the DOCTYPE', () => {
+  it('can hold an apostrophe, a bracket or a >', () => {
+    for (const note of ["it's", 'a ] b', 'a > b', '"']) expect(startsAsCdxml(`<?xml version="1.0"?><!DOCTYPE CDXML [<?note ${note}?><!ELEMENT CDXML ANY>]><CDXML/>`), note).toBe(true);
+    expect(startsAsCdxml('<!DOCTYPE CDXML [<?note ]><CDXML/>')).toBe(false);
   });
 });
 

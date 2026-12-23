@@ -25,7 +25,7 @@ export function cdxmlRootAt(text: string): number {
 /**
  * Where the DOCTYPE starting at `at` ends (just after its closing >), or -1 when it doesn't. An
  * internal subset, <!DOCTYPE CDXML [ <!ELEMENT CDXML ANY> ]>, has > of its own, and a quoted
- * literal or a comment in it can hold [, ] or > (XML 1.0, 2.8): each character is looked at once.
+ * literal, a comment or a processing instruction in it can hold [, ] or > (XML 1.0, 2.8): each character is looked at once.
  */
 export function doctypeEnd(text: string, at: number): number {
   let inSubset = false;
@@ -33,6 +33,7 @@ export function doctypeEnd(text: string, at: number): number {
     const c = text[i];
     if (c === '"' || c === "'") { const close = text.indexOf(c, i + 1); if (close < 0) return -1; i = close; }
     else if (inSubset && c === '<' && text.startsWith('<!--', i)) { const close = text.indexOf('-->', i + 4); if (close < 0) return -1; i = close + 2; }
+    else if (inSubset && c === '<' && text[i + 1] === '?') { const close = text.indexOf('?>', i + 2); if (close < 0) return -1; i = close + 1; }
     else if (c === '[' && !inSubset) inSubset = true;
     else if (c === ']' && inSubset) inSubset = false;
     else if (c === '>' && !inSubset) return i + 1;

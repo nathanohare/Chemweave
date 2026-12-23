@@ -1086,9 +1086,12 @@ export function readTiming(sld: Element, targetOfSpid: (spid: number) => AnimTar
   };
   // the paragraphs of each text box played one at a time, as PowerPoint lists them
   const builds = Array.from(timing.getElementsByTagNameNS(P, 'bldP')).filter((b) => b.getAttribute('build') === 'p');
-  const paraBuilt = new Set(builds.map((b) => Number(b.getAttribute('spid'))));
+  // (each effect names its own by the shape and grpId, 19.5.13: a box can have two animations, one of them in reverse)
+  const buildKeys = (list: Element[]) => new Set(list.flatMap((b) => [`${Number(b.getAttribute('spid'))}`, `${Number(b.getAttribute('spid'))} ${b.getAttribute('grpId')}`]));
+  const buildKey = (tn: Element, spid: number) => (tn.hasAttribute('grpId') ? `${spid} ${tn.getAttribute('grpId')}` : `${spid}`);
+  const paraBuilt = buildKeys(builds);
   // (those built last to first, which one paragraph's order doesn't show)
-  const paraReversed = new Set(builds.filter((b) => isOn(b.getAttribute('rev'))).map((b) => Number(b.getAttribute('spid'))));
+  const paraReversed = buildKeys(builds.filter((b) => isOn(b.getAttribute('rev'))));
   for (const seq of seqs) {
     let trigger: AnimTarget | undefined;
     if (seq.getAttribute('nodeType') === 'interactiveSeq') {
@@ -1140,7 +1143,7 @@ export function readTiming(sld: Element, targetOfSpid: (spid: number) => AnimTar
             const n = Math.max(1, last - from + 1);
             if (n === 1 || out.length + n <= MAX_PARA_ANIMS) paras = Array.from({ length: n }, (_, k) => from + k);
           }
-          const built = paraBuilt.has(spid);
+          const buildOf = buildKey(tn, spid), built = paraBuilt.has(buildOf), reversed = paraReversed.has(buildOf);
           if (spTgt && spTgt.children.length && !paras) warn('Animations of only some paragraphs of a text box now move the whole text box.');
           const preset = Number(tn.getAttribute('presetID'));
           const node = tn.getAttribute('nodeType');
@@ -1153,14 +1156,14 @@ export function readTiming(sld: Element, targetOfSpid: (spid: number) => AnimTar
             const motion = tn.getElementsByTagNameNS(P, 'animMotion')[0];
             const durs = Array.from(tn.getElementsByTagNameNS(P, 'cTn')).map((c) => Number(c.getAttribute('dur'))).filter((d) => Number.isFinite(d) && d > 1);
             if (sameThing && prev.effect === 'path') continue;
-            add({ target, effect: 'path', path: motion?.getAttribute('path') ?? 'M 0 0 E', pathKind: 'custom', start: startOf, dur: (durs[0] ?? 2000) / 1000, delay: delayOf(tn), ...extra }, paras, built, paraReversed.has(spid));
+            add({ target, effect: 'path', path: motion?.getAttribute('path') ?? 'M 0 0 E', pathKind: 'custom', start: startOf, dur: (durs[0] ?? 2000) / 1000, delay: delayOf(tn), ...extra }, paras, built, reversed);
             continue;
           }
           if (cls === 'emph') {
             const e = readEmphasis(tn, preset, warn);
             const durs = Array.from(tn.getElementsByTagNameNS(P, 'cTn')).map((c) => Number(c.getAttribute('dur')) * (isOn(c.getAttribute('autoRev')) ? 2 : 1)).filter((d) => Number.isFinite(d) && d > 1);
             if (sameThing && prev.effect === e.effect) continue;
-            add({ target, ...e, start: startOf, dur: (durs[0] ?? 2000) / 1000, delay: delayOf(tn), ...extra }, paras, built, paraReversed.has(spid));
+            add({ target, ...e, start: startOf, dur: (durs[0] ?? 2000) / 1000, delay: delayOf(tn), ...extra }, paras, built, reversed);
             continue;
           }
           const effect: Effect = preset === 1 ? 'appear' : preset === 2 ? 'fly' : preset === 22 ? 'wipe' : preset === 10 ? 'fade' : 'fade';
@@ -1173,7 +1176,7 @@ export function readTiming(sld: Element, targetOfSpid: (spid: number) => AnimTar
             target, effect, ...(cls === 'exit' ? { exit: true } : {}),
             ...(effect === 'wipe' || effect === 'fly' ? { from: SUBTYPE_SIDE[sub] ?? 'bottom' } : {}),
             start: startOf, dur: effect === 'appear' ? 0 : (durs[0] ?? 500) / 1000, delay: delayOf(tn), ...extra,
-          }, paras, built, paraReversed.has(spid));
+          }, paras, built, reversed);
         }
       }
     }
