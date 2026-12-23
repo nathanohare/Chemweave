@@ -6,6 +6,7 @@ import { inPolygon, type Rect, type Vec } from '../geom';
 import { lineNear, thinLine, type InkLook, type InkPen, type Stroke } from '../design/ink';
 import { alongStroke } from '../design/ink-snap';
 import { inkClipHtml, inkFromClip } from '../design/ink-clip';
+import { countCopy } from '../io/clipboard';
 import { inkCursor } from '../editor/cursors';
 
 export type PageInkTool = InkPen | 'eraser' | 'lasso';
@@ -380,7 +381,7 @@ export class PageInk {
     // (cut lines go back where they were; copied ones beside themselves)
     this.pens.clip = { html, times: cut ? 0 : 1 };
     const gone = () => { if (cut) { this.clear(); this.host.remove(ids); } };
-    if (e?.clipboardData) { e.clipboardData.setData('text/html', html); gone(); return true; }
+    if (e?.clipboardData) { e.clipboardData.setData('text/html', html); countCopy(); gone(); return true; }
     const page = this.host.page();
     // (not taken off the page unless the clipboard has them)
     void this.pens.write(html).then(() => { if (this.host.page() === page) gone(); }, () => undefined);

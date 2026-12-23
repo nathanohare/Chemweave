@@ -59,13 +59,18 @@ describe('Raise Charge Digits', () => {
     expect(raise('Al3+')).toBe('Al^3^+');
   });
   it('leaves a lone non-metal with one digit, which could be a count or the charge, and says why', () => {
-    // (N3- is nitride N³⁻ or azide N₃⁻; I3- triiodide I₃⁻; O2- oxide or superoxide; VO2+ vanadyl VO²⁺ or VO₂⁺)
-    for (const ion of ['N3-', 'I3-', 'O2-', 'VO2+', 'TiO2+']) {
+    // (N3- is nitride N³⁻ or azide N₃⁻; I3- triiodide I₃⁻; VO2+ vanadyl VO²⁺ or VO₂⁺)
+    for (const ion of ['N3-', 'I3-', 'VO2+', 'TiO2+']) {
       expect(chargeDigitEdits(ion, () => false), ion).toEqual([]);
       expect(chargeNote.text).toContain(ion);
     }
     chargeDigitEdits('Fe3+', () => false);
     expect(chargeNote.text).toBe('');
+  });
+  it('raises O2-, which is oxide (the maintainer\'s decision, 2026-12-23, coordinators #1753)', () => {
+    expect(raise('O2-')).toBe('O^2^-');
+    expect(chargeNote.text).toBe('');
+    expect(chargeDigitEdits('O2+', () => false)).toEqual([]);
   });
   it('changes nothing with only a caret in the text (select the ions first)', () => {
     const ed = new TextEditing({ runs: [{ text: 'Fe3+', formula: true }] }, {}, measure, 10);

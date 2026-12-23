@@ -211,9 +211,12 @@ export class ToolboxEditor {
   /**
    * Make a change (kept for Undo), show it everywhere, and draw the window again. A `rename` changes
    * only the names shown: it is made as the press on the next button takes the focus from the name
-   * box, and a button drawn again before the mouse comes up would lose its click.
+   * box, and a button drawn again before the mouse comes up would lose its click. It keeps a drag
+   * going, and so does a grid size (`keepDrag`): both can be taken as the press that starts the
+   * drag leaves their box. Any other change is made with a key, and ends the drag.
    */
-  private change(f: (s: ToolboxState) => ToolboxState, rename = false): void {
+  private change(f: (s: ToolboxState) => ToolboxState, rename = false, keepDrag = rename): void {
+    if (!keepDrag) this.endDrag?.();
     const before = this.hooks.get();
     const next = f(before);
     if (next === before) return;
@@ -225,6 +228,8 @@ export class ToolboxEditor {
   }
 
   private takeBack(): void {
+    // (a drag under way holds a cell of the grid as it is now)
+    this.endDrag?.();
     const s = this.undo.pop();
     if (!s) return;
     this.hooks.set(s);
@@ -235,6 +240,7 @@ export class ToolboxEditor {
   }
 
   private newBox(): void {
+    this.endDrag?.();
     const st = this.hooks.get();
     let n = 1;
     const names = new Set(boxIds(st).map((id) => boxTitle(st, id, this.hooks.title(id))));
@@ -251,6 +257,7 @@ export class ToolboxEditor {
   }
 
   private deleteBox(): void {
+    this.endDrag?.();
     const st = this.hooks.get();
     const name = boxTitle(st, this.box, this.hooks.title(this.box));
     if (KEEP.includes(this.box)) return;
@@ -311,10 +318,10 @@ export class ToolboxEditor {
     return gridItems(this.grid()).map((c) => this.keyOf(c));
   }
 
-  private setGrid(g: Grid): void {
+  private setGrid(g: Grid, keepDrag = false): void {
     const folder = this.folder;
-    if (folder) this.change((s) => withFlyGrid(s, folder, g));
-    else this.change((s) => withGrid(s, this.box, g));
+    if (folder) this.change((s) => withFlyGrid(s, folder, g), false, keepDrag);
+    else this.change((s) => withGrid(s, this.box, g), false, keepDrag);
   }
 
   /**
@@ -342,7 +349,7 @@ export class ToolboxEditor {
       // a grid not stored yet is made afresh by every call, so the object itself is never the same)
       if (answer !== 0 || this.folder !== folder || this.box !== box || gridKey(this.grid()) !== gridKey(g)) { this.draw(); return; }
     }
-    this.setGrid(resized(g, cols, rows));
+    this.setGrid(resized(g, cols, rows), true);
     this.say(`The grid is ${cols} × ${rows} now${lost.length ? `; took out ${lost.length}` : ''}.`);
   }
 
@@ -411,7 +418,7 @@ export class ToolboxEditor {
     back.type = 'button';
     back.textContent = backTo;
     back.title = 'Back to the toolbox';
-    back.addEventListener('click', () => { this.folder = null; this.draw(); this.focusKey(`pal:${folderNow}`); });
+    back.addEventListener('click', () => { this.endDrag?.(); this.folder = null; this.draw(); this.focusKey(`pal:${folderNow}`); });
     const t = document.createElement('span');
     t.textContent = `${flyTitle} fly-out, as it opens: drag its tools from cell to cell, in from the left, or out to remove them`;
     crumb.append(back, t);
@@ -626,6 +633,7 @@ export class ToolboxEditor {
   private openFolder(palette: string): void {
     if (this.folder) return;
     if (!this.hooks.palette(palette)) { this.say('This fly-out’s tools come from custom templates (save one with Chemistry ▸ Abbreviations and Templates ▸ Save as Template).'); return; }
+    this.endDrag?.();
     this.folder = palette;
     this.draw();
     this.focusCell(0);

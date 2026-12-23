@@ -228,8 +228,8 @@ export const NEXT_PEAK = /(?:[,;]\s{0,3}|\.\s{1,3}|\s{1,3})-?\d+(?:\.\d+)?(?:\s{
 
 /** Where a bracket never closed ends before a bare decimal, ", 128.5" (sticky, at the comma or semicolon): not a J value of its own,
  *  whose Hz may come only after the values that follow it ("J = 245.0 Hz, 21.0, 8.5 Hz"), nor a count ("0.5 H") or a number with
- *  the peak's count after it ("J = 8.0 Hz, 2.0, 2H"), or its uncertainty and Hz ("2.0(1) Hz"). */
-export const NEXT_BARE_SHIFT = /[,;]\s{0,3}-?\d+\.\d+(?!\d|\(\d{1,2}\)\s{0,3}[Hh][Zz])(?!(?:\s{0,3}(?:,|and|&)\s{0,3}\d{1,4}(?:\.\d{1,4})?(?![\d.])){0,6}\s{0,3}[Hh][Zz])(?!\s{0,3}H(?![a-z])|\s{0,3},\s{0,3}\d{1,3}\s{0,3}H\b)/y;
+ *  the peak's count after it ("J = 8.0 Hz, 2.0, 2H"), or its uncertainty and Hz ("2.0(1) Hz", "2.0(1), 1.5(1) Hz"). */
+export const NEXT_BARE_SHIFT = /[,;]\s{0,3}-?\d+\.\d+(?!\d)(?!(?:\(\d{1,2}\))?(?:\s{0,3}(?:,|and|&)\s{0,3}\d{1,4}(?:\.\d{1,4})?(?![\d.])(?:\(\d{1,2}\))?){0,6}\s{0,3}[Hh][Zz])(?!\s{0,3}H(?![a-z])|\s{0,3},\s{0,3}\d{1,3}\s{0,3}H\b)/y;
 /** After a coupling's Hz, more couplings with no Hz of their own and then the count, ", 2.0, 2.0, 1H" (sticky, at the comma): no shifts. */
 const MORE_COUPLINGS = /(?:,\s{0,3}\d{1,2}\.\d{1,3}\s{0,3}){2,5},\s{0,3}\d{1,3}\s{0,3}H\b/y;
 

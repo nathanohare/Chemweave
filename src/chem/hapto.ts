@@ -9,6 +9,7 @@ import { Vec, dist, distToSegment, inPolygon } from '../geom';
 import { ringsThroughBond } from './aromatic';
 import { ETA_LIGAND_VALENCE, implicitHydrogens } from './elements';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
+import { labelCharge } from '../label-charge';
 
 /**
  * Whether these atoms, bonded to a metal through their middle, are an allene drawn as such, C=C=C, or
@@ -310,6 +311,8 @@ export function haptoEnd(doc: Doc, b: Bond): Atom | null {
   return c && !c.variable ? c : null;
 }
 
+const CARBON_FAMILY = new Set([6, 14, 32]);
+
 /** How each atom beside a metal counts its bonds (Doc.valenceSum), the ligands' own atoms among `ids` too. */
 const counts = (doc: Doc, ids: readonly number[]): string => ids.map((id) => implicitHydrogens(doc.atoms.get(id)!.z, doc.valenceSum(id), doc.atoms.get(id)!.charge)).join();
 
@@ -364,7 +367,10 @@ export function joinHapto(doc: Doc, metal: number, atoms: readonly number[]): vo
     const h = a.label ? labelHydrogens(labelWithoutCharge(a.label, a.z), a.z) : 0;
     // (a group's label, CHPh, keeps its own hydrogens whatever the bonds are)
     if (h === null && pi?.order === 2) return false;
-    return used + (h ?? 0) + 1 <= (ETA_LIGAND_VALENCE[a.z] ?? 0);
+    // (an N⁺ or O⁺ makes a bond more than the neutral atom, a B⁺ one less; a carbon makes one less with either charge)
+    const q = a.charge || labelCharge(a.label ?? '');
+    const most = (ETA_LIGAND_VALENCE[a.z] ?? 0) + (CARBON_FAMILY.has(a.z) ? -Math.abs(q) : a.z === 5 ? -q : q);
+    return used + (h ?? 0) + 1 <= most;
   };
   const raise = (pi?.order === 1 || pi?.order === 2) && atoms.every(room);
   for (const b of own) if (b) doc.removeBond(b.id);

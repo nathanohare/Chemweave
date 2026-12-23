@@ -670,7 +670,7 @@ export class Keeper {
     if (heir) {
       for (const held of [this.paused, this.untilSaved, this.missingPaused]) if (held.has(tab.id)) held.add(heir.id);
       if (!this.ended) void this.recovery.move(tab.id, heir.id).catch(() => {});
-    }
+    } else if (!this.ended) void this.recovery.closed(tab.id).catch(() => {});
     this.copyNotNeeded(tab);
     void this.unlock(tab, tab.ref);
     this.locks.delete(tab.id);

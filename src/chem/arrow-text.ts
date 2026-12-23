@@ -5,6 +5,7 @@
 // from the drawing style and the scheme settings (Chemistry > Reactions and Schemes > Scheme
 // Settings), and an arrow can have its own alignment (Arrow.textLook).
 
+import { chargeDigitAt } from './typed-charge';
 import type { Arrow, ArrowTextSide, Caption, Doc, Justify, TextRun } from '../model';
 import type { Rect, Vec } from '../geom';
 import { add, mul } from '../geom';
@@ -15,7 +16,7 @@ import * as rt from '../richtext';
 import { formulaDigits, formulaMatches } from '../text/chemtext';
 import { dimerUnit } from '../text/charge-digits';
 import { atomsOf, arrowFrame, inFrame, isReactionArrow, isStepArrow, itemFinder, rolesOf, schemeItems, type Frame, type Item } from './reaction';
-import { moveShapesRound, shapesRound } from './scheme-shapes';
+import { moveShapesRound, moveTextBeside, shapesRound, textBeside } from './scheme-shapes';
 import { isNumberedList, STEP_MARK } from './step-list';
 import { moveItem, structureMover } from './move-structure';
 
@@ -195,10 +196,17 @@ export function newTextLook(doc: Doc, side: ArrowSide = 'above'): Partial<TextRu
   };
 }
 
-/** Which characters of a text are lowered (formulas' digits) and raised (the charge after a complex ion's bracket, the 2− of [SO4]2-). */
+/** Which characters of a text are lowered (formulas' digits) and raised (the charge after a complex ion's bracket, the 2− of [SO4]2-, or typed after a count, SO42-). */
 function scriptsOf(text: string): { sub: Set<number>; sup: Set<number> } {
   const sub = new Set(formulaDigits(text)), sup = new Set<number>();
   for (const m of formulaMatches(text)) {
+    // (an ion's typed straight after its count, CrO42−, by the rule labels are read with)
+    const sign = /[−–]/.test(text[m.end] ?? '') ? '-' : text[m.end];
+    if (!m.text.includes('[') && (sign === '+' || sign === '-') && !/^(?:[A-Za-z0-9[]|\((?!(?:aq|s|l|g)\)))/.test(text.slice(m.end + 1, m.end + 6)) && chargeDigitAt(m.text + sign) !== undefined) {
+      sub.delete(m.end - 1);
+      sup.add(m.end - 1).add(m.end);
+      continue;
+    }
     const n = /\]\d{1,2}$/.exec(m.text)?.[0].length;
     if (!n || !/^[+\-−](?![A-Za-z0-9[(])/.test(text.slice(m.end, m.end + 2))) continue;
     // (a dash after a metal dimer, [Rh(cod)Cl]2- (R)-BINAP, is no charge)
@@ -335,13 +343,14 @@ export function fitArrowToText(doc: Doc, m: Measure, r0: Arrow): void {
     for (const k of ['reactants', 'products', 'above', 'below'] as const) for (const ref of roles[k]) { const it = find(ref); if (it) used.add(it); }
     const labels = labelsOf(items, used, doc, bond);
     // (and so are the boxes and brackets round them: the longer arrow could reach into one)
-    const round = shapesRound(doc, items);
+    const round = shapesRound(doc, items), beside = textBeside(doc, items, round);
     doc.updateArrow(r.id, fwd ? { head: add(r.head, d) } : { tail: add(r.tail, d) });
     const moving = new Set<Item>();
     for (const it of products) { moving.add(it); for (const l of labels.get(it) ?? []) moving.add(l); }
     const together = atomsOf(moving);
     const move = structureMover(doc);
-    for (const it of moving) { moveShapesRound(doc, round, it, d); moveItem(doc, it, d, together, move); }
+    const own = new Set([...moving].map((it) => it.ref));
+    for (const it of moving) { moveShapesRound(doc, round, it, d); moveTextBeside(doc, beside, it, d, (ref) => own.has(ref)); moveItem(doc, it, d, together, move); }
   }
   lineUpText(doc, m, doc.arrows.get(r.id)!, t);
 }

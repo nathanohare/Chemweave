@@ -33,18 +33,44 @@ export function placesOf(v: string | null): number[] {
   return out;
 }
 
-const middle = (vs: number[]): number => { const s = vs.sort((a, b) => a - b); return s.length ? s[s.length >> 1] : 0; };
+/** A number of a ChemDraw object that sets how far it reaches (a TLC spot's Rf or width), no less than `least` and no more than `most`; one past them is counted as a place brought closer. */
+export function within(v: number, least: number, most: number): number {
+  const near = Math.max(least, Math.min(most, v));
+  if (near !== v) brought++;
+  return near;
+}
+
+/**
+ * A file's bond lengths, shortest first, less those to atoms put extremely far off: from the first one more than a
+ * thousand times the one before it, where that is long enough to be a bond (0.1 of an ångström, a point or a pixel; not
+ * two atoms all but on one spot). However many go to such an atom, they say nothing of the drawing's scale.
+ */
+export function soundLengths(lengths: readonly number[]): number[] {
+  const all = [...lengths].sort((a, b) => a - b), gap = all.findIndex((l, i) => i > 0 && all[i - 1] >= 0.1 && l > 1000 * all[i - 1]);
+  return gap < 0 ? all : all.slice(0, gap);
+}
+
+/** The middle one of the most of `vs` that lie within `most` of one another (all of them, but in a damaged file); of two such lots, those nearer the origin. */
+function middle(vs: number[], most: number): number {
+  const s = vs.sort((a, b) => a - b), near = (i: number) => Math.min(Math.abs(s[i]), Math.abs(s[i + n - 1]));
+  let at = 0, n = 0;
+  for (let i = 0, j = 0; i < s.length; i++) {
+    while (j < s.length && s[j] - s[i] <= most) j++;
+    if (j - i > n) { at = i; n = j - i; } else if (j - i === n && near(i) < near(at)) at = i;
+  }
+  return n ? s[at + (n >> 1)] : 0;
+}
 
 /** An object's place: its fields for x and y. */
 export type PlaceIn = [o: object, x: string | number, y: string | number];
 
 /**
- * Bring places in a file's own units no farther than `most` from the middle of what is there (its median, so a few
+ * Bring places in a file's own units no farther than `most` from the middle of what is there (`middle`, so
  * stray ones don't move it), and that middle to the origin where it is itself farther than that. Returns the middle
  * and how many places were brought closer. Call `soundNumbers` first.
  */
 export function bringNear(places: readonly PlaceIn[], most: number): { x: number; y: number; far: number } {
-  const c = [1, 2].map((k) => middle(places.map((p) => (p[0] as Record<string, number>)[p[k] as string]))), to = c.map((v) => (Math.abs(v) > most ? 0 : v));
+  const c = [1, 2].map((k) => middle(places.map((p) => (p[0] as Record<string, number>)[p[k] as string]), most)), to = c.map((v) => (Math.abs(v) > most ? 0 : v));
   let far = 0;
   for (const p of places) for (const k of [0, 1]) {
     const o = p[0] as Record<string, number>, key = p[k + 1] as string, off = o[key] - c[k], near = nearPlace(off, most);

@@ -5,7 +5,7 @@
 import { addInfo } from './info-tip';
 import { showDialog } from './dialog-host';
 import { popTop } from './popup-host';
-import { PRESET_PALETTES, cleanColour, freshName, withColour, withColours, type Palette, PALETTES_MAX, PALETTE_MAX } from '../palettes';
+import { PRESET_PALETTES, cleanColour, freshName, withColour, withColours, type Palette, NAME_MAX, PALETTES_MAX, PALETTE_MAX } from '../palettes';
 import { STANDARD_COLOURS } from '../colours';
 
 let palettes: Palette[] = [];
@@ -213,6 +213,7 @@ export function renderPaletteEditor(container: HTMLElement, onChanged?: () => vo
     const name = document.createElement('input');
     name.type = 'text';
     name.value = p.name;
+    name.maxLength = NAME_MAX;
     name.setAttribute('aria-label', 'Palette name');
     name.addEventListener('change', () => {
       const cur = palettes[i] ?? p;

@@ -185,10 +185,10 @@ export class SheetCharts {
     const first = c.series[0]?.fit;
     popupMenu(x, y, [
       [`${!c.series.some((s) => s.fit) ? '✓ ' : ''}None`, () => all((s) => ({ ...s, fit: undefined }))],
-      ...FITS.map((k) => [`${first?.kind === k ? '✓ ' : ''}${FIT_NAMES[k]}`, () => all((s) => ({ ...s, fit: { showEq: true, showR2: true, ...s.fit, kind: k } }))] as MenuItem),
+      ...FITS.map((k) => [`${first?.kind === k ? '✓ ' : ''}${FIT_NAMES[k]}`, () => all((s) => ({ ...s, fit: ofKind({ showEq: true, showR2: true, ...s.fit }, k) }))] as MenuItem),
       null,
       // the chemistry fits: rate laws, Arrhenius, Eyring and Hammett plots
-      ...CHEM_FITS.map((k) => [`${first?.kind === k ? '✓ ' : ''}${FIT_NAMES[k]}`, () => all((s) => ({ ...s, fit: { showEq: true, showR2: true, ...s.fit, kind: k } }))] as MenuItem),
+      ...CHEM_FITS.map((k) => [`${first?.kind === k ? '✓ ' : ''}${FIT_NAMES[k]}`, () => all((s) => ({ ...s, fit: ofKind({ showEq: true, showR2: true, ...s.fit }, k) }))] as MenuItem),
       null,
       [`${first?.showEq ? '✓ ' : ''}Show Equation`, () => all((s) => (s.fit ? { ...s, fit: { ...s.fit, showEq: !s.fit.showEq } } : s)), !!first],
       [`${first?.showR2 ? '✓ ' : ''}Show R²`, () => all((s) => (s.fit ? { ...s, fit: { ...s.fit, showR2: !s.fit.showR2 } } : s)), !!first],
@@ -672,12 +672,16 @@ export class SheetCharts {
         eyring: 'Fitted as ln(k/T) against 1/T. For ΔS‡ to be right, k must be in s⁻¹ (first order) or M⁻¹ s⁻¹.',
         hammett: 'Plot log(kX/kH), or log(KX/KH), against σ; the slope is ρ. =SIGMA("NO2", "para") gives σ values.',
       };
-      const fitRow = row('Fitted line', select([['', 'None'], ...[...FITS, ...CHEM_FITS].map((k) => [k, FIT_NAMES[k]] as [string, string])], f?.kind ?? '', (v) => setFit(v ? { kind: v as FitKind } : null)));
+      const fitRow = row('Fitted line', select([['', 'None'], ...[...FITS, ...CHEM_FITS].map((k) => [k, FIT_NAMES[k]] as [string, string])], f?.kind ?? '', (v) => setFit(v ? ofKind(f ?? {}, v as FitKind) : null)));
       if (f && how[f.kind]) addInfo(fitRow.firstElementChild, how[f.kind]);
       out.push(fitRow);
       if (f) {
         out.push(row('Show', check(!!f.showEq, (v) => setFit({ showEq: v }), 'Equation'), check(!!f.showR2, (v) => setFit({ showR2: v }), 'R²')));
-        if (f.kind === 'linear' || f.kind.startsWith('poly') || f.kind === 'exp' || f.kind === 'order1' || f.kind === 'hammett') out.push(row(f.kind === 'exp' || f.kind === 'order1' ? 'Value at x = 0' : 'Crosses y at', numberBox(f.intercept, (v) => setFit({ intercept: v }), 'fitted')));
+        if (f.kind === 'linear' || f.kind.startsWith('poly') || f.kind === 'exp' || f.kind === 'order1' || f.kind === 'hammett') out.push(row(f.kind === 'exp' || f.kind === 'order1' ? 'Value at x = 0' : 'Crosses y at', numberBox(f.intercept, (v) => {
+          if (v !== undefined && v <= 0 && fromAbove(f.kind)) { this.host.flash('The value at x = 0 must be more than 0 for this fit, whose curve never reaches 0.', 6000); return false; }
+          setFit({ intercept: v });
+          return true;
+        }, 'fitted')));
         if (isTemperatureFit(f.kind)) out.push(row('x is in', select([['K', 'kelvin (K)'], ['C', 'degrees Celsius (°C)']], f.celsius ? 'C' : 'K', (v) => setFit({ celsius: v === 'C' || undefined }))),
           row('Energies in', select([['', `As in Settings (${fitEnergyUnit()})`], ['kJ/mol', 'kJ/mol'], ['kcal/mol', 'kcal/mol']], isEnergyUnit(f.energy) ? f.energy : '', (v) => setFit({ energy: isEnergyUnit(v) ? v : undefined }))));
         out.push(row('Extend', numberBox(f.backward, (v) => setFit({ backward: v }), '0', 'back', 0), numberBox(f.forward, (v) => setFit({ forward: v }), '0', 'forward', 0)));
@@ -843,7 +847,15 @@ function text(value: string, set: (v: string) => void, placeholder = '', wide = 
   return i;
 }
 
-function numberBox(value: number | undefined, set: (v: number | undefined) => void, placeholder = '', unit = '', min?: number): HTMLElement {
+/** Fits of ln y against x, whose value at x = 0 can only be more than 0. */
+const fromAbove = (k: FitKind): boolean => k === 'exp' || k === 'order1';
+/** A fitted line's settings for another kind: a value at x = 0 that the kind can't have (Through the Origin, on an exponential) is left out. */
+function ofKind<T extends Partial<SeriesFit>>(fit: T, kind: FitKind): T & { kind: FitKind } {
+  return { ...fit, kind, ...(fromAbove(kind) && fit.intercept !== undefined && fit.intercept <= 0 ? { intercept: undefined } : {}) };
+}
+
+/** A box for a number; `set` gives false for a number it doesn't take, and the box goes back to what it was. */
+function numberBox(value: number | undefined, set: (v: number | undefined) => unknown, placeholder = '', unit = '', min?: number): HTMLElement {
   const i = document.createElement('input');
   i.type = 'number';
   i.step = 'any';
@@ -855,7 +867,7 @@ function numberBox(value: number | undefined, set: (v: number | undefined) => vo
   i.addEventListener('change', () => {
     let v = num(i.value);
     if (v !== undefined && min !== undefined && v < min) { v = min; i.value = String(v); }
-    set(v);
+    if (set(v) === false) i.value = value === undefined ? '' : String(value);
   });
   if (!unit) return i;
   const w = document.createElement('label');

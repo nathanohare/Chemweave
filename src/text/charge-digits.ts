@@ -22,8 +22,10 @@
 //   HSO4-, H2PO4-, MnO4-, CH3+, NBu4+);
 // - one digit after a lone metal: the charge, a metal atom having no count in a simple ion
 //   (Fe3+ → Fe³⁺, Ca2+, Al3+, Cu2+);
-// - one digit after a lone non-metal: it can't tell (N3- is nitride N³⁻ or azide N₃⁻, O2- oxide
-//   O²⁻ or superoxide O₂⁻, I3- triiodide I₃⁻), so it leaves it and says why (chargeNote);
+// - one digit after a lone non-metal: it can't tell (N3- is nitride N³⁻ or azide N₃⁻, I3-
+//   triiodide I₃⁻), so it leaves it and says why (chargeNote); but O2- is oxide, O²⁻, as it is read
+//   everywhere, unless its 2 is lowered by hand: O₂⁻ is superoxide (the maintainer's decision,
+//   2026-12-23, coordinators #1753);
 // - one digit and a + after a metal and one O: it can't tell either (VO2+ is vanadyl VO²⁺ or
 //   dioxovanadium VO₂⁺, TiO2+), so the same (an anion such as MnO4- keeps its count).
 // - one digit after one group in brackets on its own: the same ((SO4)2-: two of it, or its charge).
@@ -31,7 +33,7 @@
 // (Red-Al and the ranges of C8-12 are left alone).
 
 import type { FixEdit } from './chemtext';
-import { elementNumber } from '../chem/elements';
+import { SYMBOLS, elementNumber, isMetal } from '../chem/elements';
 import { FORMULA_GROUP_NAMES, formulaSymbols } from '../chem/r-numbers';
 
 /** The non-metals (and metalloids that form anions), whose lone-digit ions are ambiguous. */
@@ -46,30 +48,31 @@ export const chargeNote = { text: '' };
 /** Atoms of which a formula has many, as an organic one does: the 25 of C12F25- counts them all. */
 const MANY: ReadonlySet<string> = new Set(['H', 'D', 'F', 'Cl', 'Br', 'I']);
 
-/** Ligands that take a negative charge each, with their count: a ring such as Cp, those that bridge two metals, others of one charge, and those of two. */
-const RINGS = /(?:Cp|C5H5|C5Me5|allyl|C3H5)\*?\)?(\d*)/g;
-const BRIDGES = /(?:Cl|Br|I(?![a-z])|O(?:H|Me|Et|iPr|tBu|Ac|Piv|Tf|Bz)(?![a-z]))\)?(\d*)/g;
-const SINGLY = /(?:F(?![a-z])|N3|NO2|NCS|SCN|CN(?![A-Za-z])|S(?:H|Me|Et|Ph|tBu)(?![a-z])|\((?:acac|ppy)(?=\)))\)?(\d*)/g;
-const DOUBLY = /(?:C2O4|SO4|CO3|CrO4|\((?:ox|cat|mnt)(?=\)))\)?(\d*)/g;
-/** Symbols that are most often part of a group's name in a formula (OAc, iPr, OTs). */
-const IN_GROUPS: ReadonlySet<string> = new Set(['Ac', 'Pr', 'Ts']);
-
+/** A ligand of anionic complexes with one charge, in brackets: cyanide, thiocyanate, cyanate, azide, nitrite, nitrate, a thiolate, or with two: oxalate,
+ *  sulfate, sulfite, carbonate, thiosulfate, catecholate, a dithiolene ([1]); [2] how many. Never a nitrile or isocyanide, "(NCMe)", "(CNtBu)". */
+const ION_LIGAND = /\((?:CN|NC|NCS|SCN|NCSe|SeCN|NCO|OCN|N3|NO2|ONO|NO3|S(?:H|Me|Et|Ph|tBu)|(C2O4|ox|SO4|SO3|CO3|S2O3|cat|mnt))\)(\d*)/g;
+/** A halide, OH, alkoxide or carboxylate, a group that bridges two metals: [1] its name, [2] how many; not the carbenes IPr, IMes, ICy and IAd. */
+const BRIDGING = /(Cl|Br|I(?!Pr|Mes|Cy|Ad|[a-z])|O(?:H|Me|Et|iPr|tBu|Ac|Piv|Tf|Bz)(?![a-z]))\)?(\d*)/g;
 /**
- * Whether a bracket's formula is half of a metal dimer rather than a dianion, as in [Rh(cod)Cl]2, [Ir(cod)(OMe)]2 and
- * [Cp*RhCl2]2: a metal with one ring ligand, or with one or two of a group that bridges two metals. The charges of its
- * ligands tell it from a dianion: with four or more ([PtCl2Br2]2-, [PtCl2(ox)]2-, [Cp2TiCl2]2-), or three and no other ligand
- * ([CuCl2I]2-), it is the ion of a metal in a usual oxidation state, and with fewer the ion's metal would be at +1 or less.
+ * Whether a bracket's formula is half of a metal dimer rather than a dianion: one or two of the groups that
+ * bridge two metals (a halide, OH, an alkoxide, a carboxylate) beside other ligands, as in [Rh(cod)Cl]2 and
+ * [Ir(cod)(OMe)]2, or a ring ligand such as Cp. [PtCl4]2- and [Si(cat)3]2- are dianions, and so is a complex whose
+ * halides, OH and ligands such as cyanide or oxalate have four charges or more ([Fe(CN)5Cl]3-, [PtCl2(C2O4)]2-,
+ * [PtCl2Br2]2-), one with Cp and two of them ([CpFe(CN)2]2-, [Cp2TiCl2]2-), a ring with no metal ([C5H5]2-),
+ * a metal with three halides and nothing else ([CuCl2I]2-) and a boron cluster ([B12H11OH]2-).
  */
 export function dimerUnit(formula: string): boolean {
-  if (![...formula.matchAll(/[A-Z][a-z]?/g)].some(([x]) => elementNumber(x) !== undefined && !NON_METALS.has(x) && !IN_GROUPS.has(x))) return false;
-  const counts = (re: RegExp) => [...formula.matchAll(re)].map((m) => Number(m[1] || 1)), sum = (l: number[]) => l.reduce((a, b) => a + b, 0);
-  const rings = sum(counts(RINGS)), bridges = counts(BRIDGES);
-  if (rings === 1 || formula.includes('cymene')) return true;
-  if (!rings && !bridges.some((n) => n <= 2)) return false;
-  const charges = rings + sum(bridges) + sum(counts(SINGLY)) + 2 * sum(counts(DOUBLY));
-  if (charges !== 3) return charges < 3;
-  // (what is left is the metal alone, with no other ligand; [Ir(ppy)2Cl]2 is a dimer)
-  return /\((?:acac|ppy)\)/.test(formula) || !/^\[?[A-Z][a-z]?\d?[\](]*\d*$/.test([BRIDGES, SINGLY, DOUBLY].reduce((t, re) => t.replace(re, ''), formula));
+  // (water is no OH, and a fluorine of C6F5, CF3 or PF3 is no fluoride)
+  const f = formula.replace(/\(OH2\)|[CPB]\d{0,2}F\d{0,2}/g, '');
+  const groups = [...f.matchAll(BRIDGING)].map((m) => ({ name: m[1], n: Number(m[2] || 1) }));
+  const ions = [...f.matchAll(ION_LIGAND)].reduce((t, m) => t + Number(m[2] || 1) * (m[1] ? 2 : 1), 0);
+  const halides = groups.filter((g) => !/^O[^H]/.test(g.name)).reduce((t, g) => t + g.n, 0) + [...f.matchAll(/F(?![a-z])\)?(\d*)/g)].reduce((t, m) => t + Number(m[1] || 1), 0);
+  if (/Cp|cymene|allyl|C5H5|C5Me5|C3H5/.test(f)) {
+    if (![...f.matchAll(/[A-Z][a-z]?/g)].some((m) => isMetal(SYMBOLS.indexOf(m[0])))) return false;
+    return ions < 2 && !(halides > 1 && /Cp\*?2|\((?:C5H5|C5Me5|Cp\*?)\)2/.test(f));
+  }
+  if (/B\d+H\d/.test(f) || (halides === 3 && /^\[?[A-Z][a-z]?\]?\d*$/.test(f.replace(BRIDGING, '').replace(/F(?![a-z])\d*/g, '')))) return false;
+  return halides + ions < 4 && groups.some((g) => g.n <= 2);
 }
 
 /** The bracket that closes just before `end` in `text`, whole: the [Cp*Fe] of [Cp*Fe]2- (looked for 200 characters back at most). */
@@ -122,14 +125,14 @@ export function sureCharges(text: string): Set<number> {
 /**
  * The changes Raise Charge Digits makes to `text` between `from` and `to`: each charge's digits and
  * sign raised, where `isUp(i)` says whether character i already sits raised (it is then left as it
- * is). Sets chargeNote to the reason when it leaves an ion it can't read.
+ * is), and `isDown(i)` whether someone lowered it by hand (not formula style). Sets chargeNote to the reason when it leaves an ion it can't read.
  */
-export function chargeDigitEdits(text: string, isUp: (i: number) => boolean, from = 0, to = text.length): FixEdit[] {
+export function chargeDigitEdits(text: string, isUp: (i: number) => boolean, from = 0, to = text.length, isDown: (i: number) => boolean = () => false): FixEdit[] {
   const out: FixEdit[] = [];
   const unsure: string[] = [];
   chargeNote.text = '';
   const raise = (i: number) => { if (!isUp(i)) out.push({ start: i, end: i + 1, pos: 'sup' }); };
-  for (const m of text.matchAll(/(\d+)([+\-−])(?![A-Za-z0-9])/g)) {
+  for (const m of text.matchAll(/(\d+)([+\-−–])(?![A-Za-z0-9])/g)) {
     const at = m.index!, digits = m[1];
     const sign = at + digits.length;
     if (sign < from || sign >= to) continue;
@@ -164,6 +167,7 @@ export function chargeDigitEdits(text: string, isUp: (i: number) => boolean, fro
       else if (/^\([^()]*\)$/.test(formula) && symbols.length > 1) { unsure.push(formula + digits + m[2]); continue; }
       else if (prev === ')' || symbols.length > 1 || formula !== symbols[0]) n = 0;
       // (nor a group alone, Boc2+ or Ph2+: no ion of one group has a charge of two, so the digit may count them)
+      else if (formula === 'O' && digits === '2' && m[2] !== '+') n = isDown(at) ? 0 : 1;
       else if (NON_METALS.has(formula) || elementNumber(formula) === undefined) { unsure.push(formula + digits + m[2]); continue; }
       else n = 1;
     } else continue;

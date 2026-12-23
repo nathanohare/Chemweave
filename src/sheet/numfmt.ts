@@ -372,6 +372,8 @@ export function formatValue(v: Value, code?: string): Shown {
   if (v === null) return { text: '', align: 'left' };
   if (isError(v)) return { text: (v as CellError).code === '#BUSY!' ? '…' : (v as CellError).code, align: 'center' };
   if (typeof v === 'boolean') return { text: v ? 'TRUE' : 'FALSE', align: 'center' };
+  // (no cell holds one, but whatever asks for one is told so rather than shown NaN.E+Infinity)
+  if (typeof v === 'number' && !Number.isFinite(v)) return { text: '#NUM!', align: 'center' };
   const fmt = code && code.toLowerCase() !== 'general' ? code : '';
   if (typeof v === 'string') {
     if (!fmt) return { text: v, align: 'left' };
