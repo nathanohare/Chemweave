@@ -32,12 +32,14 @@ function likeAtoms(mol: FMol): number[] {
   }
   const number = (keys: string[]) => { const m = new Map<string, number>(); return keys.map((k) => { if (!m.has(k)) m.set(k, m.size); return m.get(k)!; }); };
   let cls = number(mol.atoms.map((a, i) => `${a.sym}|${a.charge ?? 0}|${a.iso ?? 0}|${a.rad ?? 0}|${near[i].length}`));
-  for (let count = new Set(cls).size; ;) {
+  // (each round but the last tells more of them apart)
+  for (let round = 0, count = new Set(cls).size; round < mol.atoms.length; round++) {
     cls = number(cls.map((c, i) => `${c}|${near[i].map(([j, o]) => `${o}:${cls[j]}`).sort().join(';')}`));
     const now = new Set(cls).size;
-    if (now === count) return cls;
+    if (now === count) break;
     count = now;
   }
+  return cls;
 }
 
 /**
