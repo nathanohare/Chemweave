@@ -151,6 +151,12 @@ export function bindSizeInputs(
     onChange();
   });
 
+  // (a size out of range, or what is no size, is shown as the one used, once it is typed)
+  for (const [el, least] of [[wInput, minPt.w], [hInput, minPt.h]] as const) el.addEventListener('change', () => {
+    const v = parsePositive(el.value), pt = v === null ? null : unitToPt(v, unit);
+    if (pt === null || pt > MAX_SIDE_PT || pt < least) el.value = formatSizeVal(el === wInput ? wPt : hPt, unit);
+  });
+
   return {
     getPt: () => ({ w: Math.max(minPt.w, wPt), h: Math.max(minPt.h, hPt) }),
     setPt: (w: number, h: number) => {
