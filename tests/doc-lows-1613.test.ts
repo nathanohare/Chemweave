@@ -103,7 +103,7 @@ describe('a drawing window answered when another drawing shows', () => {
   const all = (did: () => void) => ({ editor: new Proxy(editor(did) as Record<string, unknown>, { get: (t, k: string) => t[k] ?? did }), lastTurn: {}, scaleFactor: () => 2, newmanPrefs: { look: {} }, deckNow: () => null, lastTableStyle: '', SLIDE_TABLE_STYLES: [], insertTableOf: did, doc: { ...doc, edit: did },
     schemePrefs: {}, fullLook: () => ({ bold: true }), numbering: { style: 'numbers', prefix: '', suffix: '' }, startText: () => '1', parseIdStart: () => 1,
     selectedOrbitals: () => [1], readOrbital: () => ({ spec: { kind: 'p', look: 'plain', angle: 0, size: 14.4, flip: false } }), orbitalAtom: () => undefined, orbitalFields: () => [{ name: 'size', value: '1' }], PHASE_COLOURS: ['#0000ff', '#ff0000'], boxHex: () => undefined, orbitalSize: () => 2, readAngle: () => 0, orbitalChoice: {}, restyleOrbitals: did,
-    askWholeDrawing: true, storeSettings: () => {}, PAPER: [], SIDES: [], SIDE_NAMES: {}, pageSizeFields: () => [], followTypedSize: null });
+    askWholeDrawing: true, storeSettings: () => {}, PAPER: [], SIDES: [], SIDE_NAMES: {}, pageSizeFields: () => [], inchesText: String, followTypedSize: null });
   const cases: [string, unknown[], Record<string, string>][] = [
     ['rotateDialog', [], { angle: '30', dir: 'cw' }],
     ['scaleDialog', [], { pct: '200' }],

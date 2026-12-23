@@ -15,7 +15,7 @@ import { rowOf, colOf, MAX_ROWS, MAX_COLS } from '../sheet/refs';
 
 export interface LookHost {
   readonly view: SheetView;
-  edit(label: string, fn: (s: Sheet) => void): void;
+  edit(label: string, fn: (s: Sheet) => void): boolean | void;
   flash(msg: string, ms?: number): void;
 }
 

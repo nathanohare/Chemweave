@@ -59,6 +59,13 @@ function hash(text: string, h = 0x811c9dc5): number {
   return h >>> 0;
 }
 
+/** One number for a block of cells on a sheet and what it holds (whole numbers mixed in as they are: a formula over 5,000 sheets has as many blocks). */
+function hashBlock(sheet: number, r1: number, c1: number, r2: number, c2: number, got: number): number {
+  let h = 0x811c9dc5;
+  for (const n of [sheet, r1, c1, r2, c2, got]) { h = Math.imul(h ^ n, 0x01000193); h = Math.imul(h ^ (h >>> 15), 0x85ebca6b); h ^= h >>> 13; }
+  return h >>> 0;
+}
+
 const valueText = (v: Value): string =>
   v === null ? '' : isError(v) ? `e${v.code}` : typeof v === 'string' ? `s${v}` : typeof v === 'boolean' ? `b${v}` : `n${v}`;
 
@@ -303,8 +310,17 @@ class NameReader {
   }
 }
 
+/** A sheet with values in fewer columns than this has its blocks added up each time, which costs less than keeping them. */
+const FEW_COLUMNS = 8;
+
 /** The most blocks a Reader keeps what it found in (the rest are added up again each time they are read). */
 const MAX_RANGES = 200_000;
+
+/**
+ * The most sheets' blocks of 3-D references added up when a file is opened, a block that several formulas read counting once. A
+ * formula past them counts as one whose references can't be read here: its value is kept while no cell of the workbook changes.
+ */
+const MAX_SPANNED = 1_000_000;
 
 /** What the cells a formula reads hold now, as one number; and the formula cells with kept values among them. */
 class Reader {
@@ -313,7 +329,15 @@ class Reader {
   private index = new Map<Sheet, Map<number, { rows: number[]; pre: number[] }>>();
   /** What each name's references hold, by readsKey. */
   private named = new Map<string, number>();
-  constructor(private book: Workbook) {}
+  /** What each 3-D reference's block holds over all its sheets, by its sheet part and cells. */
+  private spans = new Map<string, number>();
+  /** How many sheets' blocks `spans` was added up from. */
+  private spanned = 0;
+  /** `most`: how many of them it adds up. */
+  constructor(private book: Workbook, private most = Infinity) {}
+
+  /** Whether it stopped for having added up as many as it may: what it gives from then on says nothing. */
+  get full(): boolean { return this.spanned >= this.most; }
 
   /** What everything a formula reads holds, its names' references counted as many times as they are used. */
   all(s: Sheet, r: Reads): number {
@@ -367,12 +391,25 @@ class Reader {
     return t;
   }
 
+  /** What the cells of a formula's own references hold; with `keptIn`, only gives it each block they name. */
   sig(s: Sheet, refs: RefToken[], keptIn?: (s: Sheet, r1: number, c1: number, r2: number, c2: number) => void): number {
     let h = 0;
     for (const r of refs) {
       const sheets = r.sheet ? this.sheetsOf(r.sheet) : [s];
       if (!sheets.length) { h = (h + hash(`missing ${r.sheet}`)) >>> 0; continue; }
-      for (const sheet of sheets) h = (h + this.one(sheet, r, keptIn)) >>> 0;
+      // (a block over many sheets that many formulas read is added up once)
+      const b = r.b ?? r.a, span = sheets.length > 1 && !keptIn ? `${r.a.row}|${r.a.col}|${b.row}|${b.col}|${r.kind}|${r.spill ? 1 : 0}|${r.sheet}` : null;
+      let got = span === null ? undefined : this.spans.get(span);
+      if (got === undefined) {
+        got = 0;
+        if (span !== null) {
+          if (this.full) return 0;
+          this.spanned += sheets.length;
+        }
+        for (const sheet of sheets) got = (got + this.one(sheet, r, keptIn)) >>> 0;
+        if (span !== null && this.spans.size < MAX_RANGES) this.spans.set(span, got);
+      }
+      h = (h + got) >>> 0;
     }
     return h;
   }
@@ -396,16 +433,20 @@ class Reader {
       const cell = sheet.cells.get(keyOf(r.a.row, r.a.col)), size = cell && fileSpills.get(cell);
       if (size) { r2 = Math.min(MAX_ROWS, r1 + size.rows) - 1; c2 = Math.min(MAX_COLS, c1 + size.cols) - 1; }
     }
-    const id = `${sheet.uid}|${r1}|${c1}|${r2}|${c2}`;
-    let got = this.ranges.get(id);
-    if (got === undefined) {
-      // (an empty sheet's blocks hold nothing, and are not kept; nor more blocks than MAX_RANGES, as a
-      // 3-D reference reads each sheet it spans: many such formulas over many sheets would fill the memory)
-      got = sheet.values.size ? this.sum(sheet, r1, c1, r2, c2) : 0;
-      if (sheet.values.size && this.ranges.size < MAX_RANGES) this.ranges.set(id, got);
+    // (only the blocks are asked for)
+    if (keptIn) { keptIn(sheet, r1, c1, r2, c2); return 0; }
+    let got = 0;
+    if (sheet.values.size) {
+      if (this.columns(sheet).size < FEW_COLUMNS) got = this.sum(sheet, r1, c1, r2, c2);
+      else {
+        // (no more blocks kept than MAX_RANGES, as a 3-D reference reads each sheet it spans: many such formulas over
+        // many sheets would fill the memory)
+        const id = `${sheet.uid}|${r1}|${c1}|${r2}|${c2}`, had = this.ranges.get(id);
+        got = had ?? this.sum(sheet, r1, c1, r2, c2);
+        if (had === undefined && this.ranges.size < MAX_RANGES) this.ranges.set(id, got);
+      }
     }
-    keptIn?.(sheet, r1, c1, r2, c2);
-    return hash(`${id}|${got}`);
+    return hashBlock(sheet.uid, r1, c1, r2, c2, got);
   }
 }
 
@@ -415,7 +456,7 @@ class Reader {
  * file, with those of the other cells legacy array formulas fill.
  */
 export function keepFileValues(book: Workbook, values: Map<Sheet, Map<number, FileValue>>): void {
-  const reader = new Reader(book), names = new NameReader(book);
+  const reader = new Reader(book, MAX_SPANNED), names = new NameReader(book);
   let unreadable = false;
   for (const [s, list] of values) {
     for (const [k, fv] of list) {
@@ -426,9 +467,11 @@ export function keepFileValues(book: Workbook, values: Map<Sheet, Map<number, Fi
       const size = blockSize(s, k, cell);
       const block = size && size.rows * size.cols > 1 ? blockValues(s, k, size, list) : undefined;
       if (!differs(value, now) && !block) continue;
-      const reads = names.read(s, cell.input);
-      if (!reads) unreadable = true;
-      kept.set(cell, { value, sig: reads ? (reader.all(s, reads) + reads.used) >>> 0 : null, ...(block ? { block } : {}) });
+      const reads = reader.full ? null : names.read(s, cell.input);
+      const sum = reads ? (reader.all(s, reads) + reads.used) >>> 0 : 0;
+      const sig = reads && !reader.full ? sum : null;
+      if (sig === null) unreadable = true;
+      kept.set(cell, { value, sig, ...(block ? { block } : {}) });
     }
   }
   if (unreadable) bookSigs.set(book, inputsSig(book));

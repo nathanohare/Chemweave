@@ -30,6 +30,8 @@ const NOT_RETRIED: { file: string; match: RegExp; why: string }[] = [
   { file: '*', match: /gh release create\b/, why: 'a create that fails part way can leave the release behind, and creating the same tag again then fails anyway; re-run the job' },
   { file: '*', match: /gh release view\b/, why: 'asks whether a release exists: "no" is a non-zero exit, so trying again would only wait' },
   { file: 'ci.yml', match: /curl -sf http:\/\/localhost/, why: 'the app served on this runner, not an outside service; the loop already waits for it' },
+  { file: 'staging-checks.yml', match: /curl -sf http:\/\/localhost/, why: 'as in ci.yml' },
+  { file: 'staging-checks.yml', match: /gh api "repos\/\$GITHUB_REPOSITORY\/issues(\/\$open\/comments)?" /, why: 'an issue or comment written twice would be noise; when it fails, the batch is not recorded and the next one reports it' },
   { file: 'main-from-staging.yml', match: /gh api\b/, why: 'moving a pull request opened into main, and its comment: a failure leaves the check red on the pull request at once, and most failures (a fork\'s read-only token, a pull request into staging that already exists) would only fail again' },
   { file: 'main-from-staging.yml', match: /git push --dry-run\b/, why: 'the deploy key check sends nothing, and a failure shows on the pull request into main at once, to re-run there (the job has no checkout, so no retry.mjs)' },
   { file: 'ci.yml', match: /gh api\b/, why: 'pull-request checks: a failure shows on the pull request at once and is re-run there (the first call runs before the checkout)' },
@@ -481,7 +483,7 @@ describe('scripts/retry.mjs', () => {
 describe('draft pull requests', () => {
   // the checks the staging ruleset requires (GET repos/{owner}/{repo}/rules/branches/staging, 2026-12-21)
   const REQUIRED = ['changelog', 'tests (1/2)', 'tests (2/2)', 'build', 'commit identities'];
-  const GATED = ['ci.yml', 'changelog.yml', 'fix-tests.yml', 'linux-desktop.yml', 'chemdraw-library.yml', 'rust.yml'];
+  const GATED = ['ci.yml', 'changelog.yml', 'fix-tests.yml', 'linux-desktop.yml', 'chemdraw-library.yml', 'rust.yml', 'staging-checks.yml'];
 
   type Job = { id: string; name?: string; cond?: string; matrix: Record<string, unknown[]> };
   /** The jobs of a workflow with their name, if and matrix lines (only what this check needs). */
@@ -530,6 +532,8 @@ describe('draft pull requests', () => {
       .replace(/matrix\.([a-z]+)/g, 'c.matrix.$1')
       .replace(/always\(\)/g, 'true')
       .replace(/cancelled\(\)/g, 'false')
+      .replace(/inputs\.ref/g, '""')
+      .replace(/needs\.batch\.outputs\.run/g, '""')
       .replace(/needs\.slow-checks\.outputs\.([a-z]+)/g, '(c.slow ?? {}).$1')
       .replace(/format\(/g, 'fmt(')
       .replace(/!=/g, '!==').replace(/([^=!])==([^=])/g, '$1===$2');
@@ -581,7 +585,7 @@ describe('draft pull requests', () => {
 
   it('still runs the tests and build when started by hand on a draft\'s branch', () => {
     const ran = checks('ci.yml', { event: 'workflow_dispatch', draft: null, base: '', head: '', action: '' }).filter((x) => x.runs).map((x) => x.name);
-    expect(ran).toEqual(expect.arrayContaining(['tests (1/4)', 'tests (4/4)', 'tests (1/2)', 'tests (2/2)', 'build']));
+    expect(ran).toEqual(expect.arrayContaining(['tests (1/6)', 'tests (6/6)', 'tests (1/2)', 'tests (2/2)', 'build']));
     // (commit identities needs a pull request's commits: by hand it is skipped under another name,
     // so a run by hand never stands in for it)
     expect(ran).not.toContain('commit identities');

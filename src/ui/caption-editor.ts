@@ -110,6 +110,8 @@ export class CaptionEditor {
   private speller: Speller | null = null;
   private spellerAsked = false;
   private dictSeen: string[] | null = null;
+  /** The speller's personal words as given then: another editor may have given it others since (it is one for all). */
+  private dictGiven: ReadonlySet<string> | undefined;
   private prefsSig = '';
   private checked: { t: RichText; spell: [number, number][]; issues: Issue[] } | null = null;
   private menu: HTMLDivElement | null = null;
@@ -464,10 +466,11 @@ export class CaptionEditor {
         this.checked = null; this.h.redraw();
       });
     }
-    if (sp && this.dictSeen !== typingPrefs.dictionary) {
+    if (sp && (this.dictSeen !== typingPrefs.dictionary || this.dictGiven !== sp.personal)) {
       sp.setPersonal(typingPrefs.dictionary);
       for (const w of ignored) sp.ignore(w);
       this.dictSeen = typingPrefs.dictionary;
+      this.dictGiven = sp.personal;
       this.checked = null;
     }
     const sig = JSON.stringify([wantSpell, wantChem, typingPrefs.chemCheckRules]);

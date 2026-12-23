@@ -62,10 +62,15 @@ function degrees(doc: Doc, atoms: readonly number[]): Map<number, number> {
 
 /** The atoms of a ligand without the saturated ones that hang from its ring; all of them when it has no ring. */
 function withoutBesides(doc: Doc, atoms: number[]): number[] {
-  const deg = degrees(doc, atoms);
-  const beside = new Set(atoms.filter((id) => deg.get(id) === 1 && (doc.adj.get(id) ?? []).every((bid) => doc.bonds.get(bid)!.order <= 1)));
-  const ring = atoms.filter((id) => !beside.has(id));
-  return beside.size && ring.length >= 3 && [...degrees(doc, ring).values()].every((d) => d >= 2) ? ring : atoms;
+  const saturated = atoms.filter((id) => (doc.adj.get(id) ?? []).every((bid) => doc.bonds.get(bid)!.order <= 1));
+  // (from the end of a chain on the ring inward, both carbons of a CH2CH2)
+  let ring = atoms;
+  for (let n = 0; saturated.length && n !== ring.length;) {
+    n = ring.length;
+    const deg = degrees(doc, ring), ends = new Set(saturated.filter((id) => deg.get(id) === 1));
+    ring = ring.filter((id) => !ends.has(id));
+  }
+  return ring.length < atoms.length && ring.length >= 3 && [...degrees(doc, ring).values()].every((d) => d >= 2) ? ring : atoms;
 }
 
 /**
@@ -395,12 +400,13 @@ export function haptoKekule(doc: Doc, centres: Iterable<number>, inSet: { has(id
   return { kekule, anions, bareEnds, spokes };
 }
 
-/** The η-bonded ligands of a drawing (Doc.valenceSum); null when no atom is in one. */
-export function drawnHaptoKekule(doc: Doc): HaptoKekule | null {
+/** The η-bonded ligands of a drawing, or of whole structures in it (`among` their atoms), for Doc.valenceSum; null when no atom is in one. */
+export function drawnHaptoKekule(doc: Doc, among?: ReadonlySet<number>): HaptoKekule | null {
   const inSet = { has: (id: number) => { const a = doc.atoms.get(id); return !!a && !a.multi; } };
-  const drawnOn = lineLigands(doc, doc.atoms.keys(), inSet);
+  const drawnOn = lineLigands(doc, among ? [...among].sort((a, b) => a - b) : doc.atoms.keys(), inSet);
   if (!doc.centresOf.size && !drawnOn.length) return null;
-  const centres = new Set([...doc.centresOf.keys()].sort((a, b) => a - b).flatMap((id) => doc.centresOf.get(id)!));
+  const held = among ? [...among].filter((id) => doc.centresOf.has(id)) : [...doc.centresOf.keys()];
+  const centres = new Set(held.sort((a, b) => a - b).flatMap((id) => doc.centresOf.get(id)!));
   const got = haptoKekule(doc, centres, inSet, new Set(), true, false, drawnOn);
   return got.kekule.size || got.spokes.size ? got : null;
 }

@@ -1,9 +1,11 @@
 // Practice: is a structure someone drew a resonance structure of another, and if not, why not?
 
-import type { Doc } from '../model';
+import type { Atom, Doc } from '../model';
+import { atomLabelGraph } from './labels';
 import { isLonePair, pairOwner, symbolShown } from './mechanism';
-import { elementWord, gradeOne, readLewis, reasonFor, type Lewis, type Resonance } from './resonance';
+import { elementWord, gradeOne, hash, readLewis, reasonFor, type Lewis, type Resonance } from './resonance';
 import type { Flow } from './resonance';
+import { stereoAnchor, stereoSense } from './stereo';
 
 export interface Verdict {
   ok: boolean;
@@ -36,6 +38,10 @@ export function checkAttempt(r: Resonance, attempt: Doc, map: AtomMap): Verdict 
     if (p.isotope !== q.isotope) return no('This atom’s mass number has changed. Atoms don’t change in resonance; only electrons move.', [b]);
     if (p.z !== q.z && !p.label && !q.label) return no(`This atom was ${elementWord(p.z)}. Atoms don’t change in resonance; only electrons move.`, [b]);
   }
+  for (const [a, b] of map) {
+    const was = madeOf(base.atoms.get(a)!), now = madeOf(attempt.atoms.get(b)!);
+    if (was !== null && now !== null && was !== now) return no('This atom’s label now stands for other atoms. Resonance structures have the same atoms; only electrons move.', [b]);
+  }
   for (const b of base.bonds.values()) {
     if (!attempt.bondBetween(map.get(b.a1)!, map.get(b.a2)!)) return no('A single bond is broken. Only π bonds and lone pairs move; every single bond stays.', [map.get(b.a1)!, map.get(b.a2)!]);
   }
@@ -43,6 +49,9 @@ export function checkAttempt(r: Resonance, attempt: Doc, map: AtomMap): Verdict 
     const p = back.get(b.a1), q = back.get(b.a2);
     if (p !== undefined && q !== undefined && !base.bondBetween(p, q)) return no('There is a new single bond. Resonance never joins atoms that weren’t bonded.', [b.a1, b.a2]);
   }
+
+  const turned = [...map].find(([a, b]) => { const was = handOf(base, a, (id) => id), now = handOf(attempt, b, (id) => back.get(id) ?? -1); return was * now < 0; });
+  if (turned) return no('This stereocenter now points the other way, which makes it another molecule. Wedges stay as they are in resonance.', [turned[1]]);
 
   const read = readLewis(r, attempt, map);
   if (read === null) return no('Draw it with single, double and triple bonds.');
@@ -92,7 +101,46 @@ export function checkAttempt(r: Resonance, attempt: Doc, map: AtomMap): Verdict 
   if (verdict.match !== undefined) return { ok: true, match: verdict.match, atoms: [], text: reasonFor(r.list[verdict.match]) };
   if (!verdict.reached) return no('The electrons are counted right, but no set of curved arrows leads here. Check that each lone pair that moves is next to a π bond or an empty orbital, and not at a right angle to it.');
   if (verdict.good) return { ok: true, atoms: [], text: 'This is a valid resonance structure, as good as the major ones in the list.' };
+  if (verdict.either) return { ok: true, atoms: [], text: `This is a valid resonance structure. ${verdict.either}` };
   return { ok: true, atoms: [], text: 'This is a valid resonance structure, but a less important one than those in the list.' };
+}
+
+/** The atoms other than hydrogen a label (or an atom without one) stands for, and how they are joined, whatever its charge and hydrogens; null for a label that can't be read. */
+function madeOf(a: Atom): string | null {
+  if (!a.label) return `${a.z}/${a.isotope}`;
+  const g = atomLabelGraph(a, 1);
+  if (!g?.atoms.length || g.atoms.some((x) => x.dummy)) return null;
+  const heavy = g.atoms.flatMap((x, i) => x.z !== 1 ? [i] : []), word = (i: number) => `${g.atoms[i].z}/${g.atoms[i].iso ?? (i ? 0 : a.isotope)}`;
+  if (heavy.length < 2) return word(heavy[0] ?? 0);
+  // (each atom told apart by what is round it, further out each time; the first is the one that joins)
+  let mark = g.atoms.map((x, i) => `${word(i)}${x.aromatic ? 'ar' : ''}${i ? '' : '*'}`);
+  for (let round = 0; round < Math.min(8, g.atoms.length); round++) {
+    const around = g.atoms.map((): string[] => []);
+    for (const b of g.bonds) if (g.atoms[b.a].z !== 1 && g.atoms[b.b].z !== 1) { around[b.a].push(`${b.order}${mark[b.b]}`); around[b.b].push(`${b.order}${mark[b.a]}`); }
+    mark = mark.map((m, i) => hash(`${m}(${around[i].sort().join(' ')})`));
+  }
+  return heavy.map((i) => mark[i]).sort().join(' ');
+}
+
+/**
+ * Which way round a stereocenter's wedges put its neighbors: 1 or −1, taken in the order of `name`; 0 where no wedge or
+ * hash starts at it or its shape doesn't say.
+ */
+function handOf(d: Doc, id: number, name: (id: number) => number): number {
+  const c = d.atoms.get(id)!, bonds = (d.adj.get(id) ?? []).map((b) => d.bonds.get(b)!);
+  if (bonds.length < 3 || bonds.length > 4 || c.z !== 15 && c.z !== 16 && bonds.some((b) => b.order !== 1)) return 0;
+  let said = false;
+  const v = bonds.map((b) => {
+    const n = b.a1 === id ? b.a2 : b.a1, a = d.atoms.get(n)!, far = Math.hypot(a.x - c.x, a.y - c.y) || 1;
+    const sense = stereoAnchor(d, b) === id ? stereoSense(b) : null, z = sense === 'up' ? 1 : sense === 'down' ? -1 : 0;
+    if (z) said = true;
+    return { k: name(n), x: (a.x - c.x) / far, y: (a.y - c.y) / far, z };
+  }).sort((p, q) => p.k - q.k);
+  if (!said) return 0;
+  // (four: seen from the last; three: the hydrogen not drawn is opposite them)
+  const o = v.length === 4 ? v[3] : { x: 0, y: 0, z: 0 }, [p, q, s] = v.slice(0, 3).map((u) => ({ x: u.x - o.x, y: u.y - o.y, z: u.z - o.z }));
+  const det = p.x * (q.y * s.z - q.z * s.y) - p.y * (q.x * s.z - q.z * s.x) + p.z * (q.x * s.y - q.y * s.x);
+  return Math.abs(det) < 0.1 ? 0 : Math.sign(det);
 }
 
 const signed = (n: number): string => n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0';

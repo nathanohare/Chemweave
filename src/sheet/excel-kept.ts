@@ -3,7 +3,30 @@
 // its other ranges do.
 
 import type { ExcelSheetKept } from '../io/xlsx-view';
-import { parseRange, rangeName, type Range } from './refs';
+import { colName, MAX_COLS, MAX_ROWS, parseCellRef, parseRange, rangeName, type Range } from './refs';
+
+/**
+ * An address as a block after its cells moved (null: gone; undefined: not an address). Whole columns and rows (A:C, 2:3, or A1:C1048576) stay
+ * whole, where they are now, however the address says them.
+ */
+function movedAddress(t: string, move: (r: Range) => Range | null): string | null | undefined {
+  const [a, b, more] = t.replace(/\$/g, '').split(':');
+  let r = parseRange(t), short = false;
+  if (!r && b && more === undefined) {
+    // (columns alone, or rows alone)
+    const p = parseCellRef(`${a}1`), q = parseCellRef(`${b}1`), row = (x: string) => (/^\d{1,7}$/.test(x) ? Number(x) - 1 : -1);
+    if (p && q && /^[A-Za-z]+$/.test(a + b)) r = { r1: 0, r2: MAX_ROWS - 1, c1: Math.min(p.col, q.col), c2: Math.max(p.col, q.col) };
+    else if (row(a) >= 0 && row(b) >= 0 && Math.max(row(a), row(b)) < MAX_ROWS) r = { r1: Math.min(row(a), row(b)), r2: Math.max(row(a), row(b)), c1: 0, c2: MAX_COLS - 1 };
+    short = true;
+  }
+  if (!r) return undefined;
+  const cols = r.r1 === 0 && r.r2 === MAX_ROWS - 1, rows = r.c1 === 0 && r.c2 === MAX_COLS - 1;
+  const to = move(r);
+  if (!to) return null;
+  if (cols) { to.r1 = 0; to.r2 = MAX_ROWS - 1; }
+  if (rows) { to.c1 = 0; to.c2 = MAX_COLS - 1; }
+  return !short ? rangeName(to) : cols ? `${colName(to.c1)}:${colName(to.c2)}` : `${to.r1 + 1}:${to.r2 + 1}`;
+}
 
 /**
  * A kept element's addresses (sqref lists, and a sort's ref) after its sheet's cells moved: `move` gives where a block is now, or
@@ -11,7 +34,7 @@ import { parseRange, rangeName, type Range } from './refs';
  * '' is what is left when all go.
  */
 function movedKept(kept: string, move: (r: Range) => Range | null): string {
-  const at = (text: string): string => text.trim().split(/\s+/).flatMap((t) => { const r = parseRange(t), to = r && move(r); return !r ? [t] : to ? [rangeName(to)] : []; }).join(' ');
+  const at = (text: string): string => text.trim().split(/\s+/).flatMap((t) => { const to = movedAddress(t, (r) => { const x = move(r); return x && { ...x }; }); return to === undefined ? [t] : to === null ? [] : [to]; }).join(' ');
   if (kept.startsWith('<sortState')) {
     let gone = false;
     const out = kept.replace(/ ref="([^"]*)"/g, (_, t: string) => { const to = at(t); if (!to) gone = true; return ` ref="${to}"`; });
