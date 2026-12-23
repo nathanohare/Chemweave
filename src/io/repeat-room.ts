@@ -37,28 +37,37 @@ export class RepeatRoom {
   }
 }
 
-/** The columns of each sheet whose settings are read however many a workbook has: A to IV, all an old .xls sheet has. */
-export const COLS_ALWAYS_READ = 256;
-/** The most widths, looks, levels... of columns read from a workbook past those: 64 whole sheets with one for each column. */
-const MOST_COL_SETTINGS = 64 * MAX_COLS;
+/** The most widths, looks, levels... of columns read from a file: 512 whole sheets with one for each column (a workbook with a width and a look for every column of its sheets is common). */
+const MOST_COL_SETTINGS = 512 * MAX_COLS;
+/** Past them, the columns of each sheet whose settings are still read, A to IV (all an old .xls sheet has), and the most of those. */
+const FIRST_COLS = 256, MOST_FIRST_COL_SETTINGS = 128 * MAX_COLS;
 
 /** What is said when some were left out. */
-export const COLUMNS_CUT = 'This file gives widths, formatting, hiding or grouping to a great many columns. On some sheets they were left out past column IV; the cells were read.';
+export const COLUMNS_CUT = 'This file sets the widths, formatting, hiding or grouping of a great many columns. On some sheets they were left out past column IV, or for all columns; the cells were read.';
 
 /** The room for what a file says of its sheets' columns: one short range of columns sets all 16,384 of a sheet, so a small file could ask for far more than it holds. */
 export class ColumnRoom {
   private left = MOST_COL_SETTINGS;
+  private firstLeft = MOST_FIRST_COL_SETTINGS;
   /** Whether some were left out. */
   cut = false;
+  /** How many settings were read. */
+  taken = 0;
 
-  /** Whether there is room for `n` more settings of a column, which they then take. */
-  may(col: number, n: number): boolean {
-    if (this.left < n && col >= COLS_ALWAYS_READ) { this.cut = true; return false; }
-    this.left -= n;
-    return true;
+  /** The last column from c1 to c2 there is room for, with `n` settings each, which they then take (c1 - 1 for none). */
+  upTo(c1: number, c2: number, n: number): number {
+    if (c2 < c1 || !n) return c2;
+    let last = c1 - 1 + Math.min(c2 - c1 + 1, Math.floor(this.left / n));
+    this.left -= (last - c1 + 1) * n;
+    if (last < c2) {
+      this.cut = true;
+      const more = Math.max(0, Math.min(Math.min(c2, FIRST_COLS - 1) - last, Math.floor(this.firstLeft / n)));
+      this.firstLeft -= more * n;
+      last += more;
+    }
+    this.taken += (last - c1 + 1) * n;
+    return last;
   }
-
-  get taken(): number { return MOST_COL_SETTINGS - this.left; }
 }
 
 /** What reading a part's XML again costs, by its size: about what as many things made cost to read. */

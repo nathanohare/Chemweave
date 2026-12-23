@@ -655,13 +655,8 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         // ('filter' too, and a column dragged shut, of no width: hidden, of the usual width once shown again)
         const vis = tAttr(col, 'visibility'), hidden = vis === 'collapse' || vis === 'filter' || w === 0;
         if (n <= 1024) {
-          for (let k = 0; k < n; k++) {
-            if ((w || hidden) && columnRoom.may(c + k, w && hidden ? 2 : 1)) {
-              if (w) s.setColWidth(c + k, w);
-              if (hidden) s.setColHidden(c + k, true);
-            }
-            colStyle[c + k] = tAttr(col, 'default-cell-style-name');
-          }
+          s.readColumns(c, columnRoom.upTo(c, c + n - 1, (w ? 1 : 0) + (hidden ? 1 : 0)), { ...(w ? { width: w } : {}), hidden });
+          for (let k = 0; k < n; k++) colStyle[c + k] = tAttr(col, 'default-cell-style-name');
         } else longRuns.push({ c, n, w, hidden, style: tAttr(col, 'default-cell-style-name') });
         c += n;
       }
@@ -874,13 +869,9 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
       // past it, which would each be kept and saved), and not when it is the width every column has;
       // a hidden run is hidden all along (at most MAX_COLS columns), as in LibreOffice's "hide all columns after C"
       for (const x of longRuns) {
-        for (let k = x.c; k < x.c + x.n; k++) {
-          const wide = x.w && x.w !== DEFAULT_COL_W && k <= lastUsed + 1;
-          if (!wide && !x.hidden) break;
-          if (!columnRoom.may(k, wide && x.hidden ? 2 : 1)) break;
-          if (wide) s.setColWidth(k, x.w);
-          if (x.hidden) s.setColHidden(k, true);
-        }
+        const end = x.c + x.n - 1, wideTo = x.w && x.w !== DEFAULT_COL_W ? Math.min(end, lastUsed + 1) : -1;
+        if (wideTo >= x.c) s.readColumns(x.c, columnRoom.upTo(x.c, wideTo, 1), { width: x.w });
+        if (x.hidden) s.readColumns(x.c, columnRoom.upTo(x.c, end, 1), { hidden: true });
       }
     });
     const known = new Set(names.map((n) => n.toLowerCase()));

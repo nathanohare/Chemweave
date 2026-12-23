@@ -1,1 +1,1 @@
-Fixed: Spreadsheet: a small damaged Excel or OpenDocument file whose many sheets give a width or formatting to every column no longer fills the memory. Past 64 such sheets, the others keep the widths of their columns A to IV, with a message.
+Fixed: Spreadsheet: a small damaged Excel or OpenDocument file whose many sheets set the width, formatting or hiding of every column no longer fills the memory. Past 512 whole sheets of one such setting, the others keep those of their columns A to IV, with a message.

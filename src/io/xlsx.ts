@@ -2982,16 +2982,11 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         // every column of the range, to the end of the sheet too (hidden columns right of a table stay hidden)
         const last = Math.min(max, min + colBudget - 1);
         if (last >= min) colBudget -= last - min + 1;
-        for (let c = min; c <= last; c++) {
-          if (settings && !columnRoom.may(c, settings)) break;
-          if (wide) s.setColWidth(c, px);
-          if (px !== null && px > 0) widthSet.add(c);
-          // (dragged shut in Excel, a width of 0: hidden, of the usual width once shown again)
-          if (hidden) s.setColHidden(c, true);
-          if (st) s.setColStyle(c, st);
-          if (lv > 0) s.setColLevel(c, lv);
-          if (folded) s.setColFolded(c, FOLDED_ANY);
-        }
+        // (dragged shut in Excel, a width of 0: hidden, of the usual width once shown again)
+        const to = columnRoom.upTo(min, last, settings);
+        s.readColumns(min, to, { ...(wide ? { width: px } : {}), hidden, ...(st ? { style: st } : {}), level: lv, folded: folded ? FOLDED_ANY : 0 });
+        // (past the room, the sheet's standard width isn't put in their place)
+        if (px !== null && px > 0) for (let c = min; c <= last; c++) widthSet.add(c);
       }
       // (a few letters can say all the columns of a sheet: another sheet of this part costs what they made, and the sheet itself)
       const sheetMade = 100 + xmlCost(pkg.bytes(path!)) + Math.max(4 * MAX_COLS - colBudget, columnRoom.taken - takenBefore);
@@ -3182,12 +3177,12 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       const dr = xmlAt(drawingPath, si);
       if (defW !== DEFAULT_COL_W && dr) maxCol = Math.max(maxCol, lastDrawnCol(dr, (c) => (s.hiddenCols.has(c) ? 0 : widthSet.has(c) ? s.colWidths.get(c) ?? DEFAULT_COL_W : defW)));
       let filled = 0;
-      // budget: a cell reference past Excel's last column isn't read (parseCellRef), and a cell with none is one on from the last
-      // budget: the columns of 64 whole sheets in a workbook (columnRoom); a sheet read again from this part costs what they made too
-      if (defW !== DEFAULT_COL_W) for (let c = 0; c <= maxCol; c++) if (!widthSet.has(c)) {
-        if (!columnRoom.may(c, 1)) break;
-        s.setColWidth(c, defW);
-        filled++;
+      if (defW !== DEFAULT_COL_W) {
+        // (a sheet read again from this part costs what these made too)
+        const fill = (from: number, to: number) => { const last = columnRoom.upTo(from, to, 1); s.readColumns(from, last, { width: defW }); filled += last - from + 1; };
+        let from = 0;
+        // budget: a cell reference past Excel's last column isn't read (parseCellRef), and a cell with none is one on from the last
+        for (let c = 0; c <= maxCol + 1; c++) if (c > maxCol || widthSet.has(c)) { if (c > from) fill(from, c - 1); from = c + 1; }
       }
       if (filled) again.made(path!, sheetMade + filled);
       // (after the cells, which would otherwise take Excel's fit off)
