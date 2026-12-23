@@ -136,6 +136,17 @@ describe('the data of a chart with many series', () => {
     expect(again.value(599_999, 0)).toBe(600_000);
   }, 60_000);
 
+  it('keeps each value on its category in a union after columns read only as far as they are filled', () => {
+    const wb = new Workbook(), s = wb.sheet;
+    s.setInput(1_048_575, 25, '1');
+    s.setInput(0, 0, '3');
+    s.setInput(0, 1, '10');
+    const first = newChartBox('line').chart;
+    const data = chartData(wb, s, { ...first, series: [...Array.from({ length: 17 }, () => '=Sheet1!$H:$H'), '=(Sheet1!$A$1:$A$500,Sheet1!$B$1:$B$5)'].map((y) => ({ ...first.series[0], ...plain, y })) });
+    const { ys } = data[17];
+    expect([ys[0], ys[500]]).toEqual([3, 10]);
+  });
+
   it('is kept for the last few large charts, and read again for the others', () => {
     let made = 0;
     const cache = new BoxCache((b) => ({ of: b, n: ++made }), () => 1_500_000);
@@ -198,22 +209,46 @@ describe('the data of a chart with many series', () => {
       expect(new Set(boxes.map((b) => b.chart.id)).size).toBe(12);
     });
 
-    it('is kept once for all of them, past a limit without its numbers, and the file says so', async () => {
+    it('is kept once for all of them, whole in each, however many there are', async () => {
       const { said, boxes } = read(await deckOf(45, 1000, 60));
       expect(boxes).toHaveLength(60);
-      expect(new Set(boxes.filter((b) => b.cells.length).map((b) => b.cells)).size).toBe(1);
-      const whole = boxes.filter((b) => b.cells.length).length;
-      expect(whole).toBeGreaterThan(10);
-      expect(whole).toBeLessThan(40);
-      // (their references stay, and their workbook)
-      for (const b of boxes) expect([b.chart.series.length, b.chart.series[44].y, !!keptBookBytes(b)]).toEqual([45, boxes[0].chart.series[44].y, true]);
-      expect(said).toMatch(/more data/);
+      expect(new Set(boxes.map((b) => b.cells)).size).toBe(1);
+      for (const b of boxes) expect([boxData(b).length, boxData(b)[44].ys.length, !!keptBookBytes(b)]).toEqual([45, 1000, true]);
+      expect(said).not.toMatch(/more data/);
     }, 60_000);
 
-    it('has only so many series in all', async () => {
+    /** The numbers each frame's chart part has in a saved deck, by frame. */
+    const savedPoints = (bytes: Uint8Array): number[] => {
+      const f = unzipSync(bytes), rels = strFromU8(f['ppt/slides/_rels/slide1.xml.rels']);
+      const at = new Map([...rels.matchAll(/<Relationship\b[^>]*>/g)].map(([r]) => [/\bId="([^"]+)"/.exec(r)![1], /\bTarget="([^"]+)"/.exec(r)![1]]));
+      return [...strFromU8(f['ppt/slides/slide1.xml']).matchAll(/<c:chart\b[^>]*r:id="([^"]+)"/g)]
+        .map(([, id]) => (strFromU8(f[`ppt/${at.get(id)!.replace('../', '')}`]).match(/<c:v>/g) ?? []).length);
+    };
+
+    it('is saved once for all of them that are not changed, with its workbook, again and again', async () => {
+      let boxes = read(await deckOf(45, 1000, 60)).boxes;
+      for (let k = 0; k < 2; k++) {
+        const saved = await deckWith(boxes);
+        expect(savedPoints(saved).map((n) => n >= 45_000)).toEqual(Array(60).fill(true));
+        expect(Object.keys(unzipSync(saved)).filter((x) => /^ppt\/charts\/chart\d+\.xml$/.test(x))).toHaveLength(1);
+        boxes = read(saved).boxes;
+        expect(boxes.map((b) => boxData(b).length)).toEqual(Array(60).fill(45));
+        expect(boxes.every((b) => !!keptBookBytes(b))).toBe(true);
+      }
+    }, 60_000);
+
+    it('is saved once however long its labels are', async () => {
+      const f = unzipSync(await deckOf(1, 5, 40)), part = 'ppt/charts/chart1.xml';
+      f[part] = strToU8(strFromU8(f[part]).replace('<c:val>', `<c:cat><c:strRef><c:f>Sheet1!$Z$2:$Z$6</c:f><c:strCache><c:ptCount val="5"/><c:pt idx="0"><c:v>${'x'.repeat(200_000)}</c:v></c:pt></c:strCache></c:strRef></c:cat><c:val>`));
+      const { boxes } = read(zipSync(Object.fromEntries(Object.entries(f).map(([k, v]) => [k, new Uint8Array(v)]))));
+      const saved = unzipSync(await deckWith(boxes));
+      const all = Object.values(saved).reduce((n, b) => n + b.length, 0);
+      expect(all).toBeLessThan(3_000_000);
+    }, 60_000);
+
+    it('has all its series, however many frames show it', async () => {
       const { boxes } = read(await deckOf(200, 1, 150));
-      expect(boxes).toHaveLength(150);
-      expect(boxes.reduce((n, b) => n + b.chart.series.length, 0)).toBeLessThanOrEqual(20_200);
+      expect(boxes.map((b) => b.chart.series.length)).toEqual(Array(150).fill(200));
     }, 60_000);
 
     it('is changed only in the frame that is edited, also after saving', async () => {

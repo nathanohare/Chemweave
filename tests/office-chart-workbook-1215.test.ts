@@ -104,8 +104,25 @@ describe('a Word chart keeps its data workbook while its data is unchanged (coor
       if (!k) expect(read.warnings.join(' ')).toMatch(/more data than can be kept/);
       bytes = await writeDocx(read.doc, deps);
       expect(await bookOf(unzipSync(bytes)['word/embeddings/Microsoft_Excel_Worksheet1.xlsx'])).toEqual({ b3: '=80+5', sheets: ['Sheet1', 'Notes'] });
+      // (and the chart itself, with the numbers that are not shown)
+      expect(strFromU8(unzipSync(bytes)[part])).toBe(strFromU8(f[part]));
     }
   }, 60_000);
+
+  it('saves charts that show one part showing one part again, but for the one that is changed', async () => {
+    const f = unzipSync((await wordFile()).bytes), xml = strFromU8(f['word/document.xml']);
+    f['word/document.xml'] = strToU8(xml.replace(/<w:drawing>.*?<\/w:drawing>/s, (d) => d.repeat(3)));
+    const charts = (b: Uint8Array) => Object.keys(unzipSync(b)).filter((k) => /^word\/charts\/chart\d+\.xml$/.test(k));
+    const doc = (await readDocx(rezip(f))).doc, saved = await writeDocx(doc, deps);
+    expect(charts(saved)).toHaveLength(1);
+    expect(strFromU8(unzipSync(saved)['word/charts/chart1.xml'])).toBe(strFromU8(f['word/charts/chart1.xml']));
+    const [id, o] = Object.entries(doc.objects).filter(([, x]) => x.kind === 'picture')[1];
+    if (o.kind !== 'picture' || !o.chart) throw new Error('no chart');
+    const changed = await writeDocx({ ...doc, objects: { ...doc.objects, [id]: { ...o, chart: { ...o.chart, chart: { ...o.chart.chart, title: 'Second run' } } } } }, deps);
+    expect(charts(changed)).toHaveLength(2);
+    const back = Object.values((await readDocx(changed)).doc.objects).flatMap((x) => (x.kind === 'picture' && x.chart ? [x.chart.chart.title] : []));
+    expect(back.map((t) => t === 'Second run')).toEqual([false, true, false]);
+  });
 
   it('makes a new workbook from the cells once the chart\'s data is changed', async () => {
     const { bytes } = await wordFile();

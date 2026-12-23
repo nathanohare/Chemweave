@@ -7,9 +7,10 @@ import { Package, PackageReader, partKey, kids, rAttr, NS, REL, bareFormula } fr
 import { applyColorMods, systemColorHex, themeColorHex } from './dml-color';
 import { chartXml, readChartXml, levelBlock, exLevels, seriesAcross, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle } from './xlsx-chart';
 import { writeXlsx, textInput, type XlsxPictures } from './xlsx';
-import { ChartBox, boxBook, boxBookKey, chartRefs, boxData, boxFromCaches, PX_PER_PT } from '../sheet/chart-box';
+import { ChartBox, boxBook, boxBookKey, chartRefs, boxData, boxFromCaches, wholeKey, PX_PER_PT } from '../sheet/chart-box';
 import { newChartId, isChartEx, type Chart } from '../sheet/chart';
 import { chartPrint, chartPrintXml, legacyChartPrint } from './native-print';
+import { readTree, writeTree, type KeptTree } from './kept-parts';
 
 export { CT_CHART, REL_CHART, CX_NS };
 export const C_NS = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
@@ -31,15 +32,19 @@ function relative(from: string, to: string): string {
  * Add a chart to a package being written: its part (in `dir`/charts) and its data as a workbook
  * (in `dir`/embeddings). Returns the relationship id from `from` to the chart, and the chart's
  * print (native-print.ts) to keep with our copy of it. Histograms and box charts go in the newer
- * chart part of Office 2016 (chartEx), which the caller wraps for older programs.
+ * chart part of Office 2016 (chartEx), which the caller wraps for older programs. `asRead` says
+ * that the chart's own parts were written as they were read (ChartBox.book.whole): there is no
+ * copy of ours to keep with it then.
  */
-export async function addChart(pkg: Package, from: string, dir: string, n: number, box: ChartBox, w: number, h: number, taken?: (path: string) => boolean): Promise<{ rid: string; print: string; keptBook: boolean }> {
+export async function addChart(pkg: Package, from: string, dir: string, n: number, box: ChartBox, w: number, h: number, taken?: (path: string) => boolean): Promise<{ rid: string; print: string; keptBook: boolean; asRead?: boolean }> {
   const ex = isChartEx(box.chart.kind);
   const path = `${dir}/charts/${ex ? 'chartEx' : 'chart'}${n}.xml`;
   // (past any part of that name already written or still to be written, such as an embedded Excel
   // worksheet of the same number, which would otherwise be overwritten: coordinators #708)
   let book = `${dir}/embeddings/Microsoft_Excel_Worksheet${n}.xlsx`;
   for (let k = 2; pkg.has(book) || taken?.(book); k++) book = `${dir}/embeddings/Microsoft_Excel_Worksheet${n}_${k}.xlsx`;
+  const whole = box.book?.whole;
+  if (whole && whole.as === wholeKey(box)) return { rid: writeWhole(pkg, from, path, book, whole, ex), print: '', keptBook: true, asRead: true };
   // (the workbook the chart came with while its data is unchanged, with its formulas and other
   // sheets: coordinators #736; else made afresh from the chart's data: undated, so the same chart
   // saves the same bytes)
@@ -72,6 +77,46 @@ const sharedBooks = (pkg: Package): Map<string, string> => {
   if (!m) sharedParts.set(pkg, (m = new Map()));
   return m;
 };
+
+/** The chart parts written to a package as they were read, by the part each came from: charts that shared one share it again. */
+const wholeParts = new WeakMap<Package, Map<string, string>>();
+
+/** Write a chart's own parts as they were read, at `path` with its workbook at `book`, or relate the ones already written: the relationship's id. */
+function writeWhole(pkg: Package, from: string, path: string, book: string, whole: NonNullable<NonNullable<ChartBox['book']>['whole']>, ex: boolean): string {
+  const type = ex ? REL_CHARTEX : REL_CHART;
+  let written = wholeParts.get(pkg);
+  if (!written) wholeParts.set(pkg, (written = new Map()));
+  const at = written.get(whole.id);
+  if (at) return pkg.relate(from, type, relative(from, at));
+  // (each part under a name no other chart's has: this one's number)
+  const dir = path.split('/')[0], mark = `_${path.split('/').pop()!.replace(/\.xml$/, '')}`;
+  const names = new Map<string, string>();
+  for (const p of whole.parts) {
+    const [folder, name] = p.path.split('/').slice(-2);
+    const to = partKey(p.path) === partKey(whole.path) ? path : /\.xlsx$/i.test(p.path) && ![...names.values()].includes(book) ? book : `${dir}/${folder}/${name.replace(/(\.[^.]*)?$/, (e) => `${mark}${e}`)}`;
+    names.set(partKey(p.path), to);
+  }
+  const to = (p: string) => names.get(partKey(p)) ?? p;
+  written.set(whole.id, path);
+  return writeTree(pkg, { from: 'main', type, path, parts: whole.parts.map((p) => ({ ...p, path: to(p.path) })), rels: whole.rels.map((r) => ({ ...r, from: to(r.from), target: r.external ? r.target : to(r.target) })) }, from)!;
+}
+
+/** A chart part and those it leads to, to save back as they were; undefined where there are more than a chart has. */
+function wholeOf(pkg: PackageReader, path: string): { path: string; parts: KeptTree['parts']; rels: KeptTree['rels'] } | undefined {
+  const met = new Set([partKey(path)]), todo = [path];
+  while (todo.length) { // bounded: MAX_CHART_PARTS parts at most
+    for (const r of pkg.rels(todo.pop()!).values()) {
+      if (r.external || met.has(partKey(r.target))) continue;
+      if (met.size >= MAX_CHART_PARTS) return undefined;
+      met.add(partKey(r.target));
+      todo.push(r.target);
+    }
+  }
+  const got = readTree(pkg, path);
+  return got && got.parts[0].xml ? { path: got.parts[0].path, ...got } : undefined;
+}
+/** The most parts a chart may lead to and still be saved back as it was (its workbook, style, colors, theme, and the drawing over it with its pictures). */
+const MAX_CHART_PARTS = 24;
 
 /** The bytes of a box's own workbook (ChartBox.book), while its data and references are still the ones it came with; else null. */
 export function keptBookBytes(box: ChartBox): Uint8Array | null {
@@ -262,22 +307,23 @@ export function cachesOf(doc: Document, cut?: { values: number }, /** What is le
 const CACHE_TOTAL = 1_000_000;
 /** The most blanks between cached points all the charts of a file keep, and as a reserve for caches up to SMALL_CACHE long. */
 const FILE_TOTAL = 8_000_000, SMALL_TOTAL = 2_000_000, SMALL_CACHE = 10_000;
-/** The most values, and series, the charts of a file have that show a chart part another one shows too (each is drawn, and saved as a chart of its own). */
-const COPIES_TOTAL = 2_000_000, COPIED_SERIES = 20_000;
+/** The most characters of our own copies of charts (PowerPoint's tag, Word's model part) read for charts of one file that show the same part as another: past it they are as the part has them. */
+export const MAX_CHART_COPIES = 20_000_000;
 /** What is left of them for a file's charts still to be read. */
-export interface FileRoom { left: number; small: number; copies: number; series: number }
-export const newRoom = (): FileRoom => ({ left: FILE_TOTAL, small: SMALL_TOTAL, copies: COPIES_TOTAL, series: COPIED_SERIES });
+export interface FileRoom { left: number; small: number }
+export const newRoom = (): FileRoom => ({ left: FILE_TOTAL, small: SMALL_TOTAL });
 
 /** What readChart gives. */
-interface ReadChart { box: ChartBox; partial: boolean; cut: boolean; print: string; legacyPrint: string; clrMap?: Record<string, string>; xlsx?: string; xlsxPart?: string; bookTooBig?: boolean; moved?: boolean; lost?: string[] }
-/** A chart part as read once for its file: the chart in no theme yet, what it is in each theme it was shown in, and how many values a chart of it has. */
-interface PartRead { got: ReadChart; own?: Record<string, string>; themed: Map<string, Chart>; values?: number }
+interface ReadChart { box: ChartBox; partial: boolean; cut: boolean; print: string; legacyPrint: string; clrMap?: Record<string, string>; xlsx?: string; xlsxPart?: string; bookTooBig?: boolean; moved?: boolean; lost?: string[]; /** Another chart of the file showed this part before. */ again: boolean }
+/** A chart part as read once for its file: the chart in no theme yet, what it is in each theme it was shown in, and its own parts once they are needed. */
+interface PartRead { got: Omit<ReadChart, 'again'>; own?: Record<string, string>; themed: Map<string, Chart>; whole?: ReturnType<typeof wholeOf> | null; /** The first chart that showed it, and its workbook, until a second does. */ first?: readonly [NonNullable<ChartBox['book']>, ChartBox] }
 const partsRead = new WeakMap<PackageReader, { room: FileRoom; parts: Map<string, PartRead | null> }>();
 
 /**
  * A chart from a Word or PowerPoint file (shown `w` × `h` points), with its data and its print (to
  * tell whether it is still the chart saved here); null when it has nothing this can show. A part shown
- * in several places is read once: their boxes share its cells and series, which are never changed in place.
+ * in several places is read once: their boxes share its cells and series, which are never changed in place, and
+ * are saved showing one part again until one is changed (ChartBox.book.whole).
  */
 export function readChart(pkg: PackageReader, path: string, w: number, h: number, theme?: Record<string, string> | null, clrMap?: Record<string, string>): ReadChart | null {
   let file = partsRead.get(pkg);
@@ -291,18 +337,7 @@ export function readChart(pkg: PackageReader, path: string, w: number, h: number
   const { got, own, themed } = part;
   // (the chart's own color map, c:clrMapOvr in its chart space, wins over its slide's)
   const map = own ? { ...clrMap, ...own } : clrMap;
-  let look = got.box.chart, box = got.box, cut = got.cut;
-  if (again) {
-    const { room } = file, n = look.series.length;
-    part.values ??= boxData(box).reduce((sum, s) => sum + s.ys.length + s.cats.length + (s.sizes?.length ?? 0) + (s.levels?.reduce((m, l) => m + l.length, 0) ?? 0), 0);
-    // (past the limit it has no numbers, and past the series' own not its series either)
-    if (n > room.series) { look = { ...look, series: [] }; box = { ...box, cells: [] }; cut = true; }
-    else {
-      room.series -= n;
-      if (part.values > room.copies) { box = { ...box, cells: [] }; cut = true; }
-      else room.copies -= part.values;
-    }
-  }
+  let look = got.box.chart;
   if (theme && look.series.length) {
     const key = JSON.stringify([theme, map]);
     let was = themed.get(key);
@@ -315,7 +350,20 @@ export function readChart(pkg: PackageReader, path: string, w: number, h: number
   }
   // (its size as readChartXml gives one)
   const chart: Chart = { ...look, id: newChartId(), w: Math.max(80, Math.round(w * PX_PER_PT)), h: Math.max(80, Math.round(h * PX_PER_PT)) };
-  return { ...got, box: { ...box, chart, ...(box.book && cut !== got.cut ? { book: { ...box.book, key: boxBookKey({ ...box, chart }) } } : {}) }, cut, clrMap: map };
+  const box: ChartBox = { ...got.box, chart }, book = { ...(box.book ?? { xlsx: '', key: boxBookKey(box) }) };
+  // (what is kept here never decides what is saved: a chart whose numbers are not all here goes back as the file has it, and so
+  // do the charts that show one part, the first of them too, once another is met)
+  if ((got.cut || again) && !got.bookTooBig) {
+    if (part.whole === undefined) part.whole = wholeOf(pkg, path) ?? null;
+    if (part.whole) {
+      const whole = { id: `${readerId(pkg)}|${name}`, ...part.whole };
+      for (const [k, b] of [[book, box] as const, ...(part.first ? [part.first] : [])]) k.whole = { ...whole, as: wholeKey(b) };
+    }
+    part.first = undefined;
+  }
+  box.book = book;
+  if (!again) part.first = [book, box];
+  return { ...got, box, clrMap: map, again };
 }
 
 /** A chart part, in no theme and at no size of its own (readChart gives it those). */

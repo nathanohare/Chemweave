@@ -1,2 +1,2 @@
-Fixed: Charts: a chart with far more data than it can show opens with the series that fit, and says when some are left out. Their references are kept, and a chart in a Word or PowerPoint file keeps its data workbook when the file is saved.
+Fixed: Charts: a chart with far more data than it can show opens with the series that fit, and says when some are left out. A chart in a Word or PowerPoint file that has more data than is kept, or that the file shows in several places, is saved as it was with all its numbers and its data workbook, unless it was changed.
 Fixed: Charts: formulas in a chart's own data fill at most a million cells with arrays; an array past that shows #SPILL!.

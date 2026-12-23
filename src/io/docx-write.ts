@@ -1988,10 +1988,10 @@ class DocxWriter {
   private chartNo = 0;
   private async chart(main: string, id: number, o: Extract<DocObject, { kind: 'picture' }>, box: ChartBox, rPr: string): Promise<string> {
     const size = shownSize({ w: o.w, h: o.h }, o.scale, this.textW);
-    const { rid, print, keptBook } = await addChart(this.pkg, main, 'word', ++this.chartNo, box, size.w, size.h);
+    const { rid, print, keptBook, asRead } = await addChart(this.pkg, main, 'word', ++this.chartNo, box, size.w, size.h);
     // (under its number in the file, not the id it has while open: the reader gives it a new one, and the
     // same file saved again writes the same; without its workbook's bytes, which are embedded beside it)
-    (this.model.charts ??= {})[id] = keptCopy({ ...box, chart: { ...box.chart, id: this.chartNo } }, keptBook);
+    if (!asRead) (this.model.charts ??= {})[id] = keptCopy({ ...box, chart: { ...box.chart, id: this.chartNo } }, keptBook);
     if (print) (this.model.chartPrints ??= {})[id] = print;
     const n = this.docPr++;
     const ex = isChartEx(box.chart.kind);
