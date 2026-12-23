@@ -38,17 +38,34 @@ interface SharedParts {
   cut: number;
   /** Where each sheet starts, and whether the list calls it a worksheet: one that lacks its EOF ends where the next begins. */
   starts: Map<number, boolean>;
+  /** What goesOnAfter found, by where the chart begins. */
+  goesOn: Map<number, boolean>;
 }
 
-/** Whether the records of a sheet go on after the chart that begins at `at`: the chart is in the sheet, whatever the list of sheets says, and no sheet of its own. */
-function goesOnAfter(b: Uint8Array, at: number): boolean {
-  let depth = 0;
+/**
+ * Whether the records of a sheet go on after the chart that begins at `at`, and any others right after it: then they are in
+ * the sheet, whatever the list of sheets says, and no sheets of their own. A listed worksheet, the end of the file or empty
+ * bytes there end the sheet before.
+ */
+function goesOnAfter(b: Uint8Array, at: number, parts: SharedParts): boolean {
+  const passed: number[] = [];
+  let depth = 0, on = false;
   for (; at + 4 <= b.length; at += 4 + u16(b, at + 2)) {
     const id = u16(b, at);
-    if (id === R.BOF) depth++;
-    else if (id === R.EOF && --depth === 0) { at += 4 + u16(b, at + 2); return at + 4 <= b.length && u16(b, at) !== R.BOF && u16(b, at) !== 0; }
+    if (id === R.BOF) {
+      if (at + 8 <= b.length && u16(b, at + 6) === WORKSHEET && (depth === 0 || parts.starts.get(at))) break;
+      if (depth === 0) {
+        // (found out before, for the sheet or chart before this one)
+        const known = parts.goesOn.get(at);
+        if (known !== undefined) { on = known; break; }
+        passed.push(at);
+      }
+      depth++;
+    } else if (id === R.EOF && depth > 0) depth--;
+    else if (depth === 0) { on = id !== 0; break; }
   }
-  return false;
+  for (const p of passed) parts.goesOn.set(p, on);
+  return on;
 }
 
 /**
@@ -83,7 +100,7 @@ function records(b: Uint8Array, at: number, parts?: SharedParts): Rec[] {
     // (only where a sheet of that kind does begin: a damaged list can name a place in the middle of a good sheet, or a chart in it)
     if (at !== from && id === R.BOF && parts?.starts.has(at)) {
       const sheet = at + 8 <= b.length && u16(b, at + 6) === WORKSHEET;
-      if (parts.starts.get(at) === sheet && (sheet || (depth === 0 && !goesOnAfter(b, at)))) break;
+      if (parts.starts.get(at) === sheet && (sheet || (depth === 0 && !goesOnAfter(b, at, parts)))) break;
     }
     const data = b.subarray(at + 4, Math.min(b.length, at + 4 + len));
     if (parts) {
@@ -630,7 +647,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       formulaRoom -= Math.max(0, (end - at) / 4 + length - FORMULA_FREE);
     }
   };
-  const parts: SharedParts = { read: new Uint8Array(stream.length), sheets: MAX_SHARED_SHEETS, bytes: 4 * stream.length, cut: 0, starts };
+  const parts: SharedParts = { read: new Uint8Array(stream.length), sheets: MAX_SHARED_SHEETS, bytes: 4 * stream.length, cut: 0, starts, goesOn: new Map() };
   /** The shared strings as cells take them, each made once, however many cells have it. */
   const sstInput: (string | undefined)[] = [];
   const fileVals = new Map<Sheet, Map<number, FileValue>>();
