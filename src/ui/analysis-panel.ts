@@ -4,7 +4,7 @@
 import type { FragmentResult } from '../worker/chem-worker';
 import type { DescriptorKey, TextRun } from '../model';
 import { parseAdduct, ionMz, MAX_ADDUCT_LENGTH, type Adduct } from '../chem/hrms';
-import { elementalAnalysis, ionCounts, isotopePattern, labeledCounts, labeledElementalAnalysis, labeledHill, labeledIon, nuclideMass, jobackTb, type IsotopePeak, type JobackResult } from '../chem/analysis';
+import { elementalAnalysis, ionCounts, isotopePattern, peakWindow, labeledCounts, labeledElementalAnalysis, labeledHill, labeledIon, nuclideMass, jobackTb, type IsotopePeak, type JobackResult } from '../chem/analysis';
 import type { PkaSite } from '../chem/pka';
 import { chargeAtEnd, chargeText, hasWildcard, hillFormula, withoutCharge } from '../chem/formula';
 import { electronPrefs, roman, sup, type MetalCount } from '../chem/electrons';
@@ -16,6 +16,7 @@ import { readDensity, readFlashPoint, readTemperature, readPressureAt, readRefra
 import { DEFAULT_ANALYSIS, ROW_NAMES, SECTION_ROWS, DESC_NAMES, DESC_LABELS, analysisPrefs, calcOf, defaultDescriptors, tempText, pressureText, type AnalysisPrefs } from '../chem/analysis-prefs';
 import { after, guardedAt } from '../regex-behind';
 import { isElementList } from '../chem/labels';
+import type { RowExport, RowMass } from '../chem/rgroup';
 import type { Doc } from '../model';
 import { weighLeftUnits, leftUnitsProblem, unitMissText, type RepeatGroup, type UnitMiss } from '../chem/polymer';
 
@@ -565,8 +566,7 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
         if (!(ion.pattern && ion.pattern.length)) return wrap('<p class="muted small">No isotope pattern for this ion: an element or isotope label in it isn\'t in the isotope table, or the ion loses a labeled atom.</p>');
         // the peaks of 0.5 % or more (with any between), so a Br6 or Cl4 cluster shows its tallest peaks
         const pat = ion.pattern;
-        const big = pat.map((q, k) => (q.rel >= 0.5 ? k : -1)).filter((k) => k >= 0);
-        const first = big[0] ?? 0, last = Math.min(big[big.length - 1] ?? 5, first + 11);
+        const [first, last] = peakWindow(pat.map((q) => q.rel), 0.5) ?? [0, 5];
         const top = pat.slice(first, last + 1);
         return wrap(`<details class="iso"><summary>Isotope pattern ${adductHtml(ion.adduct.label)}</summary>
       ${patternSvg(top)}
@@ -843,9 +843,26 @@ export async function withLeftUnits(
   return numbered || wild ? { r: { ...w.r, ...(numbered ? { smiles: '' } : {}), ...(wild ? { partial: true } : {}) } } : w;
 }
 
+/**
+ * One compound of the R-Group Table with the repeat groups left in it (rowMolfiles) counted as this panel counts
+ * them: a polymer's formula in parts, with no mass, or null for one that can't be counted.
+ */
+export async function countedRow(doc: Doc, m: RowExport, r: FragmentResult, fragments: Parameters<typeof weighLeftUnits>[3]): Promise<RowMass> {
+  const w = await withLeftUnits(doc, m.groups, m, r, fragments);
+  if (!w || w.r.error || w.r.partial) return null;
+  return w.polymer ? { formula: w.polymer.ends, units: w.polymer.units, mw: null, exact: null } : { formula: w.r.formula, mw: w.r.mw, exact: w.r.exact };
+}
+
 /** A polymer's formula as HTML: (C<sub>2</sub>H<sub>4</sub>)<i>n</i>. */
 export function polymerFormulaHtml(ends: string, units: { text: string; formula: string }[]): string {
   return formulaHtml(ends) + units.map((u) => `(${formulaHtml(u.formula)})<sub><i>${esc(u.text)}</i></sub>`).join('');
+}
+
+/** A structure's card with a line at its foot for each note (a repeat bracket left out of the count). */
+export function withNotes(html: string, notes: readonly string[]): string {
+  if (!notes.length) return html;
+  const end = html.lastIndexOf('</div>');
+  return `${html.slice(0, end)}${[...new Set(notes)].map((n) => `<p class="muted small">${esc(n)}</p>`).join('')}${html.slice(end)}`;
 }
 
 /** The panel for a structure holding a polymer's repeat unit: its formula and the masses of the parts. */

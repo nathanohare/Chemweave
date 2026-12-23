@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Code review 2026-11-26, batch 18: the Assistant bar. F149 (a "Will send" item that starts off can
-// be turned on and stays on when the question is sent), F150 (two questions in a row: each answer
+// be turned on, and is on when the question is sent), F150 (two questions in a row: each answer
 // is shown, no "Thinking…" is left), F670 (Accept can be tried again after a failure), F671 (a
 // card's Undo only takes back its own proposal).
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -70,8 +70,8 @@ describe('F149: a "Will send" item that starts off can be turned on', () => {
     ask(s.bar, 'Summarize it');
     await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
     expect(JSON.stringify((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].body)).toContain('WHOLE DOCUMENT BODY');
-    // and the chip still shows it on after the question went
-    expect(chip().getAttribute('aria-pressed')).toBe('true');
+    // and it is off again once the question went, as the setting's help says (a-shell-7): the next question doesn't carry it
+    expect(chip().getAttribute('aria-pressed')).toBe('false');
   });
   it('still leaves out an item that starts on and was clicked off', async () => {
     const fetch = vi.fn(async () => reply('Fine.'));

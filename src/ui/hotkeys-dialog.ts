@@ -5,7 +5,7 @@
 import { showDialog } from './dialog-host';
 import { addInfo, foldIntoInfo, infoFromAttrs } from './info-tip';
 import { keyBoard } from './key-board';
-import { keymap, CONTEXTS, KeyContext, DEFAULT_KEYS, actionsFor, actionName, displayChord, chordOf, parseAction } from '../editor/keymap';
+import { keymap, CONTEXTS, KeyContext, DEFAULT_KEYS, actionsFor, actionName, displayChord, chordOf, parseAction, keyReserved, RESERVED_KEY } from '../editor/keymap';
 import { Doc } from '../model';
 import { Renderer } from '../render/renderer';
 import { Editor } from '../editor/editor';
@@ -508,6 +508,7 @@ export class HotkeysDialog {
 
   /** Give `action` the key (pressed as `e`, when it was recorded); returns what to tell the person. */
   private assign(ctx: KeyContext, action: string, chord: string, e?: KeyboardEvent): string {
+    if (keyReserved(ctx, chord)) return RESERVED_KEY;
     const shown = displayChord(chord, this.opts.mac);
     const before = keymap.lookup(ctx, chord, e);
     if (before === action) return `${shown} already does “${actionName(action)}”.`;

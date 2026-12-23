@@ -394,7 +394,7 @@ const FUNCTIONS: Record<string, FnDef> = {
     },
   },
   SUM: { min: 1, max: 255, fn: tally((s, x, n) => s + x * n, 0, (s) => s) },
-  PRODUCT: { min: 1, max: 255, fn: tally((s, x, n) => s === 0 ? 0 : s * (n === 1 ? x : x ** n), 1, (s, count) => (count ? s : 0)) },
+  PRODUCT: { min: 1, max: 255, fn: tally((s, x, n) => s === 0 || x === 0 ? 0 : s * (n === 1 ? x : x ** n), 1, (s, count) => (count ? s : 0)) },
   AVERAGE: { min: 1, max: 255, fn: tally((s, x, n) => s + x * n, 0, (s, count) => (count ? s / count : ERR.div0())) },
   MIN: { min: 1, max: 255, fn: tally((a, x) => (x < a ? x : a), Infinity, (a, count) => (count ? a : 0)) },
   MAX: { min: 1, max: 255, fn: tally((a, x) => (x > a ? x : a), -Infinity, (a, count) => (count ? a : 0)) },

@@ -13,7 +13,7 @@ import { DocBuilder, fromCp1252, headingId } from './doc-build';
 import { maxOf, pushAll } from './min-max';
 import { hyperlinkParts } from './field-link';
 import { linkFromTarget } from '../links';
-import { tableColumnLimit, wideTableNote } from '../table';
+import { tableColumnLimit, wideTableNote, CellRoom, TableFit } from '../table';
 import { LIST_SCHEMES, ListCounter, ownSchemeId, paraCount, type NumFormat } from '../text/paragraphs';
 import { trimEndNewlines } from '../text/space-runs';
 
@@ -117,15 +117,17 @@ function readChp(b: Uint8Array, from: number, to: number): Chp {
 
 /** Reads the properties kept in the Data stream at an offset, over the table row given before them; null when there are none there. */
 type DataPap = (at: number, row?: Pap['row']) => Pap | null;
+/** Takes room for so many cells gone over; false when a damaged file has used up what there is. */
+type CellWork = (cells: number) => boolean;
 
-/** A paragraph's properties: its style's index, then its sprms (`data`: reads those kept in the Data stream). */
-function readPap(b: Uint8Array, from: number, to: number, data?: DataPap): Pap {
+/** A paragraph's properties: its style's index, then its sprms (`data`: reads those kept in the Data stream; `work`: asked before cells are gone over). */
+function readPap(b: Uint8Array, from: number, to: number, data?: DataPap, work?: CellWork): Pap {
   const p = to - from >= 2 ? { istd: b[from] | (b[from + 1] << 8) } : {};
-  return readPapSprms(b, from + 2, to, p, data);
+  return readPapSprms(b, from + 2, to, p, data, work);
 }
 
 /** The paragraph and table sprms in [from, to), read over `p`. */
-function readPapSprms(b: Uint8Array, from: number, to: number, p: Pap, data?: DataPap): Pap {
+function readPapSprms(b: Uint8Array, from: number, to: number, p: Pap, data?: DataPap, work?: CellWork): Pap {
   const u16 = (at: number) => b[at] | (b[at + 1] << 8);
   const i16 = (at: number) => (u16(at) << 16) >> 16;
   const tw = (v: number) => v / 20;
@@ -187,9 +189,13 @@ function readPapSprms(b: Uint8Array, from: number, to: number, p: Pap, data?: Da
         break;
       }
       // cells of the row merged (or no longer), across: sprmTMerge and sprmTSplit (2.9.123 ItcFirstLim); down: sprmTVertMerge (2.9.343)
-      case 0x5624: case 0x5625:
-        for (let k = b[at]; p.row && k < Math.min(b[at + 1], p.row.across.length); k++) p.row.across[k] = s === 0x5625 ? 0 : k === b[at] ? 2 : 1;
+      case 0x5624: case 0x5625: {
+        const last = Math.min(b[at + 1], p.row?.across.length ?? 0);
+        // (four bytes go over up to 255 cells, and a damaged file can have many paragraphs read the same ones)
+        if (!p.row || last <= b[at] || (work && !work(last - b[at]))) break;
+        for (let k = b[at]; k < last; k++) p.row.across[k] = s === 0x5625 ? 0 : k === b[at] ? 2 : 1;
         break;
+      }
       case 0xd62b: if (p.row && b[at] >= 2 && b[at + 1] < p.row.down.length) p.row.down[b[at + 1]] = b[at + 2] & 3; break;
     }
   }
@@ -353,6 +359,9 @@ const EDGE_FAR = 960;
 /** How far apart a row's own edges are kept at least (twips). */
 const EDGE_STEP = 20;
 
+/** Said when a damaged file merges cells over and over past what is read. */
+const NOTES_CUT_NOTE = 'Some footnotes could not be read completely: check them.';
+const TABLES_CUT_NOTE = 'Some tables could not be read completely: check them.';
 /** Said when text in cells merged into others is left out, as Word doesn't show it. */
 const HIDDEN_CELLS_NOTE = 'Text hidden under merged table cells was left out.';
 /** Said when a table's rows have too many different cell edges for one set of columns. */
@@ -409,9 +418,9 @@ function mergedAcross(flags: number[]): boolean[] {
  * columns are between all the edges of all the rows, and a cell over several of them is merged across them. A row that
  * starts further in, or ends sooner, than the others has an empty cell there. Rows with more edges between them than a
  * table here may have columns have edges further apart taken as one; where that isn't enough, cells go by their places
- * in the row instead, so no text is lost, and `warn` is told. It is told too of text under merged cells, left out.
+ * in the row instead, so no text is lost, and `warn` is told. `fit` says how many rows are kept. `warn` is told too of text under merged cells, left out.
  */
-function rowsOnGrid(rows: { cells: TableCell[]; def?: RowDef }[], most: number, warn: (note: string) => void): { cols: number[]; rows: TableCell[][] } {
+function rowsOnGrid(rows: { cells: TableCell[]; def?: RowDef }[], most: number, fit: TableFit, warn: (note: string) => void): { cols: number[]; rows: TableCell[][] } {
   // (a row that doesn't say, in a damaged file, has the edges of the row with the most, and an inch for each cell past them)
   const widest = rows.reduce<number[]>((a, r) => (r.def && r.def.edges.length > a.length ? r.def.edges : a), [0]);
   const placed = rows.map((r) => {
@@ -426,7 +435,10 @@ function rowsOnGrid(rows: { cells: TableCell[]; def?: RowDef }[], most: number, 
   while (lines.length - 1 > most && near < EDGE_FAR) ({ lines, at: lineAt } = columnLines(placed, near *= 2));
   const fits = lines.length - 1 <= most;
   if (!fits) warn(UNALIGNED_NOTE);
-  const n = fits ? Math.max(1, lines.length - 1) : maxOf(placed.map((r) => r.cells.length));
+  // (every row is filled out to the width: a row's end takes one byte in the file, and could ask for 63 cells)
+  const over = placed.findIndex((r, row) => !fit.add(fits ? lineAt[row][r.cells.length] : r.cells.length, r.cells.length));
+  if (over >= 0) placed.length = over;
+  const n = fit.end(over >= 0 ? 1 : fits ? lines.length - 1 : maxOf(placed.map((r) => r.cells.length)));
   const cols = fits ? Array.from({ length: n }, (_, k) => ((lines[k + 1] ?? lines[k] + 1440) - lines[k]) / 20)
     : Array.from({ length: n }, (_, k) => (widest[k + 1] === undefined ? 72 : Math.max(12, (widest[k + 1] - widest[k]) / 20)));
   const out: TableCell[][] = [];
@@ -436,7 +448,8 @@ function rowsOnGrid(rows: { cells: TableCell[]; def?: RowDef }[], most: number, 
     const line = Array.from({ length: n }, emptyCell);
     const across = mergedAcross(r.def?.across ?? []);
     const reach = new Map<number, { cell: TableCell; span: number }>();
-    const at = (k: number) => (fits ? lineAt[row][k] : k);
+    const byLine = fits && !fit.tight;
+    const at = (k: number) => (byLine ? lineAt[row][k] : k);
     for (let k = 0; k < r.cells.length;) {
       let to = k + 1;
       while (to < r.cells.length && across[to]) to++;
@@ -457,7 +470,7 @@ function rowsOnGrid(rows: { cells: TableCell[]; def?: RowDef }[], most: number, 
       k = to;
     }
     // (no cells before the first or after the last: one empty cell there)
-    if (fits && r.cells.length) {
+    if (byLine && r.cells.length) {
       const first = at(0), last = at(r.cells.length);
       if (first > 1) line[0].span = first;
       if (n - last > 1) line[last].span = n - last;
@@ -475,6 +488,7 @@ class DocReader {
   private data: Uint8Array | undefined;
   private dataDepth = 0;
   private warnings = new Set<string>();
+  private tableCells = new CellRoom(this.warnings);
   private b = new DocBuilder();
   private fonts: string[] = [];
   /** The fonts (by index) the file says are symbol fonts. */
@@ -516,6 +530,13 @@ class DocReader {
   private dataPaps = new Map<number, Pap | null>();
   /** How many bytes of them are still read: all the stream's once, and more for those read again over a row; a damaged file can put many over the same bytes. */
   private dataBudget = -1;
+  /** How many cells merging and splitting still goes over, and copying a row (a real table has at most 63 in a row). */
+  private cellWork = 20_000_000;
+  private takeCells = (cells: number): boolean => {
+    if (cells > this.cellWork) { this.warnings.add(TABLES_CUT_NOTE); return false; }
+    this.cellWork -= cells;
+    return true;
+  };
 
   /** The paragraph properties at an offset of the Data stream: a PrcData ([MS-DOC]: the size of its sprms, at most 0x3FA2, then the sprms). `row`: the table row given before them, which they can change (cells merged). */
   private dataPap(at: number, row?: Pap['row']): Pap | null {
@@ -526,12 +547,12 @@ class DocReader {
     if (!d || at + 2 > d.length || this.dataDepth >= 8) return null;
     if (this.dataBudget < 0) this.dataBudget = d.length + 20_000_000;
     const n = this.u16(d, at);
-    if (!n || n > 0x3fa2 || at + 2 + n > d.length || n > this.dataBudget) return null;
+    if (!n || n > 0x3fa2 || at + 2 + n > d.length || n > this.dataBudget || (row && !this.takeCells(row.across.length))) return null;
     this.dataBudget -= n;
     if (!row) this.dataPaps.set(at, null);
     this.dataDepth++;
     try {
-      const got = readPapSprms(d, at + 2, at + 2 + n, row ? { row: { edges: row.edges, across: [...row.across], down: [...row.down] } } : {}, (next, r) => this.dataPap(next, r));
+      const got = readPapSprms(d, at + 2, at + 2 + n, row ? { row: { edges: row.edges, across: [...row.across], down: [...row.down] } } : {}, (next, r) => this.dataPap(next, r), this.takeCells);
       if (!row) this.dataPaps.set(at, got);
       return got;
     } finally { this.dataDepth--; }
@@ -564,7 +585,7 @@ class DocReader {
     const chars = this.pieces(fcLcb(33), ccpText + ccpFtn + ccpHdd);
     if (this.hasHeaders(fcLcb(11), chars, ccpText + ccpFtn, ccpHdd)) this.warnings.add('Headers and footers were left out: open the file in Word and save it as .docx to keep them.');
     const chp = this.bins(fcLcb(12), (b, from, to) => readChp(b, from, to), 'chp');
-    const pap = this.bins(fcLcb(13), (b, from, to) => readPap(b, from, to, (at, row) => this.dataPap(at, row)), 'pap');
+    const pap = this.bins(fcLcb(13), (b, from, to) => readPap(b, from, to, (at, row) => this.dataPap(at, row), this.takeCells), 'pap');
     // (SttbfBkmk, PlcfBkf: FibRgFcLcb97 entries 21 and 22, [MS-DOC] 2.5.6, as the example of a bookmark there shows them at 0x142 and 0x14A)
     // (the footnotes' characters follow the text's, 2.4.1: a bookmark in a footnote starts there)
     const marks = this.bookmarks(fcLcb(21), fcLcb(22), ccpText + ccpFtn);
@@ -835,7 +856,7 @@ class DocReader {
       // a paragraph style's list ([MS-DOC] 2.9.325 UpxPapx: its istd, then its sprms; sprmPIlfo and sprmPIlvl):
       // a List Number or numbered heading style numbers the paragraphs in it that name no list of their own
       if (stk === 1 && k === 0 && n >= 2) {
-        const pap = readPap(t, p + 2, Math.min(end, p + 2 + n));
+        const pap = readPap(t, p + 2, Math.min(end, p + 2 + n), undefined, this.takeCells);
         own = styledPap(pap);
         if (pap.ilfo !== undefined || pap.level !== undefined || pap.list === false) list = { ...(pap.ilfo !== undefined ? { ilfo: pap.ilfo } : {}), ...(pap.level !== undefined ? { level: pap.level } : {}), ...(pap.list === false ? { off: true } : {}) };
       }
@@ -976,6 +997,10 @@ class DocReader {
     const t = this.tbl;
     // (no more notes than both tables hold, whatever a damaged header says)
     const n = Math.min(Math.floor((Math.min(ref.lcb, Math.max(0, t.length - ref.fc)) - 4) / 6), Math.floor((Math.min(txt.lcb, Math.max(0, t.length - txt.fc)) - 4) / 4));
+    // (each note its own part of the footnotes' text: a damaged file can give many the same part. What was read before is
+    // read again for as many characters as there are in all, so that one wrong note takes nothing from those after it)
+    const read = new Uint8Array(Math.max(0, storyEnd - ccpText));
+    let again = read.length;
     for (let i = 0; i < n; i++) {
       const at = this.u32(t, ref.fc + 4 * i);
       const a = ccpText + this.u32(t, txt.fc + 4 * i), b = ccpText + this.u32(t, txt.fc + 4 * (i + 1));
@@ -989,6 +1014,9 @@ class DocReader {
       const fields = new FieldStack();
       // (no further than the footnote story: the header story follows it in the characters, and a damaged end is not read into it)
       for (let cp = a; cp < b && cp < storyEnd; cp++) {
+        if (!read[cp - ccpText]) read[cp - ccpText] = 1;
+        else if (again > 0) again--;
+        else { this.warnings.add(NOTES_CUT_NOTE); break; }
         for (const name of bookmarks.get(cp) ?? []) marks.push({ name, line });
         const { ch, fc } = chars[cp];
         const code = ch.charCodeAt(0);
@@ -1137,7 +1165,7 @@ class DocReader {
       // widest, so one damaged row can't make every row huge)
       const most = tableColumnLimit(false, 0);
       if (rows.some((r) => r.cells.length > most)) this.warnings.add(wideTableNote(most));
-      const table: TableData = { ...rowsOnGrid(rows.map((r) => ({ ...r, cells: r.cells.slice(0, most) })), most, (note) => this.warnings.add(note)), head: 0, lines: 'grid' };
+      const table: TableData = { ...rowsOnGrid(rows.map((r) => ({ ...r, cells: r.cells.slice(0, most) })), most, new TableFit(this.tableCells), (note) => this.warnings.add(note)), head: 0, lines: 'grid' };
       this.b.table({ kind: 'table', table });
       // (a table ends a numbered list: what follows it counts again)
       this.counter.step({});

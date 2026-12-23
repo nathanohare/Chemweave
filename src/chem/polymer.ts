@@ -5,7 +5,7 @@
 
 import { Doc, isMetalAtom, type Shape, type Bond } from '../model';
 import type { Vec } from '../geom';
-import { perp, norm, sub, add, mul, crosses, inPolygon } from '../geom';
+import { perp, norm, sub, add, mul, crosses, distToSegment, inPolygon } from '../geom';
 import { labelGraph } from './labels';
 import { ENGINE_SKIPPED } from './client';
 
@@ -198,6 +198,78 @@ export function labelBrackets(doc: Doc, ids: Iterable<number>, text: string): nu
   });
 }
 
+/** The region between two facing brackets, from their spines: the four ends in order round it (the spines run opposite ways when facing). */
+function regionOf(a: [Vec, Vec], b: [Vec, Vec]): Vec[] {
+  const sameWay = (a[1].x - a[0].x) * (b[1].x - b[0].x) + (a[1].y - a[0].y) * (b[1].y - b[0].y) > 0;
+  return sameWay ? [a[0], a[1], b[1], b[0]] : [a[0], a[1], b[0], b[1]];
+}
+
+/**
+ * Every pair of facing brackets in the drawing, labeled or not, with the region between them. A labeled
+ * bracket's pair is always the one repeatGroups counts by; two with no label are a pair only when each is
+ * the other's partner, so a lone brace elsewhere doesn't take a bracket of another pair.
+ */
+export function bracketRegions(doc: Doc): { shapes: Shape[]; poly: Vec[] }[] {
+  const brackets = [...doc.shapes.values()].filter((s) => s.kind === 'bracket');
+  const out: { shapes: Shape[]; poly: Vec[] }[] = [];
+  const done = new Set<number>();
+  const take = (s: Shape, pr: { other: Shape; spine: [Vec, Vec] }) => {
+    for (const x of [s, pr.other]) done.add(x.id);
+    out.push({ shapes: [...new Set([s, pr.other])], poly: regionOf(spineOf(s), pr.spine) });
+  };
+  for (const s of brackets) if (s.repeat) { const pr = partner(doc, s); if (pr) take(s, pr); }
+  // (drawn as a pair with the bracket tool: its own other half, whatever else faces it)
+  const facing = (s: Shape) => {
+    const half = s.pair || s.bracketPair === undefined ? undefined : brackets.find((o) => o !== s && o.bracketPair === s.bracketPair);
+    return half ? { other: half, spine: spineOf(half) } : partner(doc, s);
+  };
+  for (const s of brackets) {
+    if (done.has(s.id)) continue;
+    const pr = facing(s);
+    if (!pr || (pr.other !== s && (done.has(pr.other.id) || facing(pr.other)?.other !== s))) continue;
+    take(s, pr);
+  }
+  return out;
+}
+
+/**
+ * The labeled repeat brackets that count for nothing, as no bracket faces them (the other half was
+ * deleted, turned round or moved out of reach). A bracket with no label is only decoration, and is left out.
+ */
+export function unpairedRepeats(doc: Doc): Shape[] {
+  const labeled = [...doc.shapes.values()].filter((s) => s.kind === 'bracket' && !s.pair && !!s.repeat?.trim());
+  if (!labeled.length) return [];
+  const drawn = drawnPairs(doc);
+  return labeled.filter((s) => !partner(doc, s, drawn));
+}
+
+/** What the Warnings panel and the Analysis panel say about a bracket of unpairedRepeats. */
+export function unpairedRepeatText(s: Shape): string {
+  const t = (s.repeat ?? '').trim();
+  return `The repeat bracket labeled ${t.length > 12 ? `${t.slice(0, 12)}…` : t} has no partner facing it, so it isn't counted.`;
+}
+
+/** An atom of each bond a bracket is drawn across: one bracket may cut more than one structure. */
+export function cutBondAtoms(doc: Doc, s: Shape): number[] {
+  const [p, q] = spineOf(s);
+  return [...doc.bonds.values()].filter((b) => crosses(doc.atoms.get(b.a1)!, doc.atoms.get(b.a2)!, p, q)).map((b) => b.a1);
+}
+
+/**
+ * Atoms of the structures a bracket of unpairedRepeats was drawn on: an end of each bond that runs through it,
+ * or else the atom nearest its spine, no farther off than the bracket is tall. None for one that stands by itself.
+ */
+export function unpairedRepeatAtoms(doc: Doc, s: Shape): number[] {
+  const [p, q] = spineOf(s), cut = cutBondAtoms(doc, s);
+  if (cut.length) return cut;
+  let best: number | null = null, far = Math.hypot(q.x - p.x, q.y - p.y);
+  for (const a of doc.atoms.values()) {
+    const d = distToSegment(a, p, q);
+    if (d < far) { far = d; best = a.id; }
+  }
+  return best === null ? [] : [best];
+}
+
 /** Every labeled repeat group in the drawing. */
 export function repeatGroups(doc: Doc): RepeatGroup[] {
   const out: RepeatGroup[] = [];
@@ -216,9 +288,7 @@ export function repeatGroupOf(doc: Doc, s: Shape, /** The brackets drawn as pair
   const pr = partner(doc, s, drawn);
   if (!pr) return null;
   const a = spineOf(s), b = pr.spine;
-  // the four ends in order round the region (the spines run opposite ways when facing)
-  const sameWay = (a[1].x - a[0].x) * (b[1].x - b[0].x) + (a[1].y - a[0].y) * (b[1].y - b[0].y) > 0;
-  const poly = sameWay ? [a[0], a[1], b[1], b[0]] : [a[0], a[1], b[0], b[1]];
+  const poly = regionOf(a, b);
   const inner = [...doc.atoms.values()].filter((at) => inPolygon(at, poly)).map((at) => at.id);
   const inSet = new Set(inner);
   const crossing: RepeatGroup['crossing'] = [];
@@ -309,6 +379,15 @@ export interface RepeatExpansion {
   drawn: { group: RepeatGroup; units: Map<number, number>[]; nested: boolean }[];
 }
 
+/**
+ * Is a repeat group one of the structure's whose atoms are `ids`? Not a polymer's round a counterion
+ * or a solvent drawn whole inside its brackets: with no bond crossing them, it is a molecule of its
+ * own, weighed as one. (A numbered group's says how many of it there are, so it stays its own.)
+ */
+export function unitOf(g: RepeatGroup, ids: ReadonlySet<number>): boolean {
+  return g.inner.some((id) => ids.has(id)) && (g.count !== null || !g.crossing.length || g.crossing.some((c) => ids.has(c.inner)));
+}
+
 /** Said when a structure with a numbered repeat group too large to draw out is asked for its SMILES. */
 export const REPEAT_LEFT_SMILES = 'The structure has a numbered repeat group that can\'t be drawn out (labeled 0, too large to draw out, or with no one way to repeat it), so it has no one SMILES (one unit\'s would be another compound).';
 /** Said when a structure with a numbered repeat group too large to draw out is asked for its name. */
@@ -366,7 +445,7 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
     return n;
   };
   const weigh = (list: Iterable<number>) => { let t = 0; for (const id of list) t += weight(id); return t; };
-  const mine = groups.filter((g) => g.inner.some((id) => ids.has(id)));
+  const mine = groups.filter((g) => unitOf(g, ids));
   // (the ions typed as text inside each group, copied with its unit (speciesDrawnOut), and the text boxes they are: with a
   // cap of their own, so a structure that can be drawn out still is with the ion each unit needs)
   const typedIn = new Map<RepeatGroup, number>(), typedUnit = new Map<RepeatGroup, number>();
@@ -730,7 +809,7 @@ function weighedUnit(g: RepeatGroup, pieces: readonly { counts: Record<string, n
  * neither gives a wrong formula.
  */
 export function leftUnitsProblem(groups: readonly RepeatGroup[], left: readonly RepeatGroup[], ids: ReadonlySet<number>, hasCounts: boolean): string | null {
-  const mine = (g: RepeatGroup) => g.count !== 1 && g.inner.some((id) => ids.has(id));
+  const mine = (g: RepeatGroup) => g.count !== 1 && unitOf(g, ids);
   const counted = left.filter(mine);
   if (!counted.length) return null;
   const numbered = counted.filter((g) => g.count !== null);

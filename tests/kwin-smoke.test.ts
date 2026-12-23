@@ -6,7 +6,9 @@
 // still draws its title bar), and the window with an empty GTK title-bar widget (the fix).
 
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 // @ts-expect-error a plain JavaScript script
 import { probeReports, mainWindow, kwinTitleBar, fills, problem, family, CASES } from '../scripts/kwin-smoke.mjs';
@@ -106,22 +108,48 @@ describe('the probe KWin runs', () => {
 // grep runs the filter, as on the runner; skipped on Windows, where CI never runs it
 describe.skipIf(process.platform === 'win32')('when CI runs it (.github/workflows/linux-desktop.yml)', () => {
   const wf = readFileSync('.github/workflows/linux-desktop.yml', 'utf8');
-  // the step's file filter, run by grep as the workflow runs it, against one file name at a time
-  const pattern = /grep -qE '([^']+)' files\.txt/.exec(wf)![1];
-  const filter = { test: (f: string) => spawnSync('grep', ['-qE', pattern], { input: `${f}\n` }).status === 0 };
+  // the step's own script, run by bash as on the runner, with a git that names the changed file
+  const step = /name: See whether this pull request needs the Linux app[^]*?run: \|\n([^]*?)\n {6}- /.exec(wf)![1].replace(/^ {10}/gm, '');
+  const runs = (event: string, base: string, file: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'kwin-plan-'));
+    try {
+      const out = join(dir, 'out');
+      writeFileSync(out, '');
+      const r = spawnSync('bash', ['-e', '-c', `git() { echo "$CHANGED"; }\n${step}`], { cwd: dir, encoding: 'utf8', env: { ...process.env, CHANGED: file, GITHUB_EVENT_NAME: event, BASE: base, GITHUB_OUTPUT: out } });
+      expect(r.status, r.stderr).toBe(0);
+      return readFileSync(out, 'utf8').includes('run=true');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const WINDOW_CODE = ['src-tauri/src/lib.rs', 'src-tauri/src/main.rs', 'src-tauri/tauri.conf.json', 'src-tauri/tauri.linux.conf.json',
+    'src-tauri/capabilities/default.json', 'src-tauri/build.rs', 'src-tauri/linux/chemweave-mime.xml', 'src/settings.ts',
+    'src-tauri/Cargo.toml', 'src-tauri/Cargo.lock', 'src/ui/title-bar.ts'];
+  const THE_CHECK = ['scripts/kwin-smoke.mjs', 'scripts/kwin-probe.js', 'scripts/is-main.mjs', '.github/workflows/linux-desktop.yml'];
+  const OTHER = ['src/main.ts', 'docs/release-checks.md', 'src-tauri/icons/icon.png', 'tests/kwin-smoke.test.ts', 'src-tauri/build.rsx'];
 
-  it('runs on every pull request into main, and into staging only when it changes the Linux window code', () => {
+  it('runs on every pull request into main, after a merge into staging that changes the Linux window code, and on a pull request into staging only when it changes the check', () => {
     expect(wf).toMatch(/pull_request:\s*\n\s*branches: \[main, staging\]/);
     expect(wf).toMatch(/push:\s*\n\s*branches: \[staging\]/);
     expect(wf).toContain("save-if: ${{ github.event_name == 'push' }}");
-    expect(wf).toContain('[ "$BASE" = "main" ]');
-    for (const f of ['src-tauri/src/lib.rs', 'src-tauri/src/main.rs', 'src-tauri/tauri.conf.json', 'src-tauri/tauri.linux.conf.json',
-      'src-tauri/capabilities/default.json', 'src-tauri/build.rs', 'src-tauri/linux/chemweave-mime.xml', 'src/settings.ts',
-      'src-tauri/Cargo.toml', 'src-tauri/Cargo.lock', 'src/ui/title-bar.ts', 'scripts/kwin-smoke.mjs', 'scripts/kwin-probe.js',
-      '.github/workflows/linux-desktop.yml']) expect(filter.test(f), f).toBe(true);
-    for (const f of ['src/main.ts', 'docs/release-checks.md', 'src-tauri/icons/icon.png', 'tests/kwin-smoke.test.ts', 'src-tauri/icons/x.png', 'src-tauri/build.rsx']) {
-      expect(filter.test(f), f).toBe(false);
+    expect(runs('pull_request', 'main', 'src/main.ts')).toBe(true);
+    expect(runs('workflow_dispatch', '', 'src/main.ts')).toBe(true);
+    for (const f of WINDOW_CODE) {
+      expect(runs('push', '', f), `push ${f}`).toBe(true);
+      expect(runs('pull_request', 'staging', f), `pull request ${f}`).toBe(false);
     }
+    for (const f of THE_CHECK) {
+      expect(runs('push', '', f), `push ${f}`).toBe(true);
+      expect(runs('pull_request', 'staging', f), `pull request ${f}`).toBe(true);
+    }
+    for (const f of OTHER) {
+      expect(runs('push', '', f), `push ${f}`).toBe(false);
+      expect(runs('pull_request', 'staging', f), `pull request ${f}`).toBe(false);
+    }
+  });
+
+  it('a merge into staging is checked even when the next one follows at once', () => {
+    expect(wf).toContain('group: linux-desktop-${{ github.event.pull_request.number || github.sha }}');
   });
 
   it('installs KWin with a window decoration, and checks the app it built', () => {

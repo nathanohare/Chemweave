@@ -124,7 +124,8 @@ function solventColumn(t: KbTable): KbColumn | undefined {
   const perSolvent = !firstNamesSolvents && (multiPerNucleus || shiftCols.some((c) => typeof c.label === 'string' && namesSolvent(c.label)));
   const isSolCol = (c: KbColumn) => !c.shift && !c.hidden && !c.picture && c.filter !== 'present' && isSolventHeading(c.label);
   // (the best such column, so a later Medium column never overrides an earlier Solvent one)
-  return bestSolventHeading(t, (c, k) => isSolCol(c) && (k > 0 || !perSolvent))?.col;
+  // (a first column counts only when all it lists are NMR solvents: acetone, ethyl acetate and water (D2O) under "Solvent" are the impurities)
+  return bestSolventHeading(t, (c, k) => isSolCol(c) && (k > 0 || (!perSolvent && firstCells().every(looksDeuterated))))?.col;
 }
 
 export { matchSolvent };
@@ -597,6 +598,11 @@ export class KnowledgeBaseWindow {
     return [...found, ...this.findIn(t, full, filters).filter((m) => !seen.has(m.row))];
   }
 
+  /** Whether what is typed is searched for as a structure. */
+  private isStructure(q: string): boolean {
+    return (q !== '' && q === this.structureText) || looksLikeSmiles(q);
+  }
+
   private searchChanged(): void {
     const q = this.search.value.trim();
     const token = ++this.searchToken;
@@ -604,7 +610,7 @@ export class KnowledgeBaseWindow {
     this.containing = null;
     this.lookingInside = false;
     this.casCid = null;
-    const structure = (q !== '' && q === this.structureText) || looksLikeSmiles(q);
+    const structure = this.isStructure(q);
     if (structure) void this.smilesSearch(q, token);
     if (isCas(q)) void this.casSearch(q, token);
     // (a structure moves to a table once its matches are in: its SMILES as words would match another table's)
@@ -618,8 +624,16 @@ export class KnowledgeBaseWindow {
   /** Move to the first table a search finds something in, when the one showing has nothing (or is read whole, unsearched). */
   private jumpToMatches(): void {
     if (!this.search.value.trim() || (!this.current.noSearch && this.matches(this.current).length)) return;
-    const other = this.tables.find((t) => !t.noSearch && this.matches(t, false).length);
-    if (other) { this.current = other; this.picked = {}; }
+    // (one that has it, only not for the NMR solvent chosen: it stays, saying which solvents it has)
+    if (!this.current.noSearch && this.absentSolvent(this.current) && this.matches(this.current, false).length) return;
+    // (first one with rows to show, then one that has it for another NMR solvent)
+    const searched = this.tables.filter((t) => !t.noSearch);
+    // (the filters picked are this table's, not the others')
+    const picked = this.picked;
+    this.picked = {};
+    const other = searched.find((t) => this.matches(t).length) ?? searched.find((t) => this.matches(t, false).length);
+    if (other) this.current = other;
+    else this.picked = picked;
   }
 
   /** A CAS number typed: ask PubChem which compound it is, to find rows that carry no CAS number. */
@@ -634,26 +648,27 @@ export class KnowledgeBaseWindow {
 
   /**
    * A SMILES typed: match rows whose structure is the same compound (canonical SMILES equal), then
-   * the rows whose structure contains it (a substructure search, shown when it comes back).
+   * the rows whose structure contains it (a substructure search, shown when it comes back). `stay`
+   * keeps the table showing, whatever is found in it.
    */
-  private async smilesSearch(q: string, token: number): Promise<void> {
+  private async smilesSearch(q: string, token: number, stay = false): Promise<void> {
     const c = await this.host.canonical(q);
     if (token !== this.searchToken) return;
     // not a structure after all: words, found as words
-    if (!c) { this.showFound(); return; }
+    if (!c) { this.showFound(stay); return; }
     for (const t of this.tables) for (const r of t.rows) if ((t.canonicalSmiles || CANONICAL_ROWS.has(r)) && typeof r.smiles === 'string') this.canon.set(r.smiles, r.smiles);
     await this.canonicalRows();
     if (token !== this.searchToken) return;
     this.queryCanon = c;
     this.lookingInside = !!this.host.contains;
-    this.showFound();
+    this.showFound(stay);
     if (!this.host.contains) return;
     const all = [...new Set(this.tables.flatMap((t) => t.rows.map((r) => r.smiles)).filter((s): s is string => typeof s === 'string'))];
     const hits = await this.host.contains(c, all).catch(() => null);
     if (token !== this.searchToken) return;
     this.lookingInside = false;
     this.containing = new Set((hits ?? []).map((i) => all[i]));
-    this.showFound();
+    this.showFound(stay);
   }
 
   /** The pass that works out every row's canonical SMILES (one at a time, shared by every search that wants it). */
@@ -672,9 +687,9 @@ export class KnowledgeBaseWindow {
     return this.canonPass;
   }
 
-  /** Show what a search found, moving to a table with matches when the one showing has none. */
-  private showFound(): void {
-    this.jumpToMatches();
+  /** Show what a search found, moving to a table with matches when the one showing has none (unless it is to `stay`). */
+  private showFound(stay = false): void {
+    if (!stay) this.jumpToMatches();
     this.showList();
     this.showTable();
   }
@@ -782,12 +797,25 @@ export class KnowledgeBaseWindow {
     this.search.focus();
   }
 
-  /** The filters picked, with the remembered NMR solvent in a Solvent column nobody has set yet. */
+  /** The filters picked, with the remembered NMR solvent in a Solvent column nobody has set yet, in the table's own spelling where it has it. */
   private filtersFor(t: KbTable): Record<string, string> {
     const col = solventColumn(t);
     if (!col || this.picked[col.key] !== undefined || !this.nmrSolvent) return this.picked;
-    const v = matchSolvent(filterValues(t, col.key), this.nmrSolvent);
-    return v ? { ...this.picked, [col.key]: v } : this.picked;
+    const has = filterValues(t, col.key), here = matchSolvent(has, this.nmrSolvent);
+    // (a column that names no solvent, blank or all dashes, says nothing of the one a shift was taken in)
+    if (here === null && !has.some((v) => namesSolvent(v) || looksDeuterated(v))) return this.picked;
+    // (a table without that solvent shows no rows, as another solvent's shifts could pass for a match: showTable says which it has)
+    return { ...this.picked, [col.key]: here ?? this.nmrSolvent };
+  }
+
+  /** What to say in place of the rows of an impurity table without the NMR solvent chosen: the solvents it has. */
+  private absentSolvent(t: KbTable): string | null {
+    const col = solventColumn(t), v = col && this.filtersFor(t)[col.key];
+    if (!col || !v) return null;
+    const has = filterValues(t, col.key);
+    if (!has.length || has.includes(v) || matchSolvent(has, v)) return null;
+    const names = has.slice(0, 12).map((x) => prettyChem(x)).join(', ');
+    return `${prettyChem(t.title)} has no shifts in ${prettyChem(v)}. It has them in ${names}${has.length > 12 ? ` and ${has.length - 12} more` : ''}: choose one under NMR taken in.`;
   }
 
   /** A table's layout of its columns (widths, order) as the user left it. */
@@ -991,7 +1019,10 @@ export class KnowledgeBaseWindow {
       if (c.filter === 'present') s.append(el('option', { value: PRESENT, textContent: `With ${prettyChem(c.label.toLowerCase())}` }));
       else s.append(...filterValues(t, c.key).map((v) => el('option', { value: v, textContent: prettyChem(v, c.key === 'nucleus') })));
       const solvent = c === solCol;
-      s.value = (solvent ? this.filtersFor(t)[c.key] : this.picked[c.key]) ?? '';
+      const now = (solvent ? this.filtersFor(t)[c.key] : this.picked[c.key]) ?? '';
+      // (the solvent remembered from another table, which this one doesn't have)
+      if (solvent && now && ![...s.options].some((o) => o.value === now)) s.append(el('option', { value: now, textContent: `${prettyChem(now)} (not in this table)` }));
+      s.value = now;
       s.addEventListener('change', () => {
         this.picked = { ...this.picked, [c.key]: s.value };
         if (solvent) { this.nmrSolvent = s.value; writeNmrSolvent(s.value); }
@@ -1046,7 +1077,8 @@ export class KnowledgeBaseWindow {
     const table = el('table', { className: 'refs-table kb-table' + (t.picture && !this.compact ? ' kb-pictures' : '') + (t.fit ? ' kb-fit' : '') + (this.compact ? ' kb-compact' : '') }, el('thead', {}, el('tr', {}, ...cols.map((c) => this.header(c, id, cols.map((x) => x.key))))), body);
     if (!rows.length) {
       const q = this.search.value.trim();
-      const empty = el('p', { className: 'muted kb-empty', textContent: this.lookingInside ? `Looking for compounds containing ${q}…` : this.queryCanon ? `Nothing in ${prettyChem(t.title)} matches or contains ${q}.` : q ? `Nothing in ${prettyChem(t.title)} matches “${q}”.` : 'This table is empty.' });
+      const absent = this.absentSolvent(t);
+      const empty = el('p', { className: 'muted kb-empty', textContent: absent ? absent : this.lookingInside ? `Looking for compounds containing ${q}…` : this.queryCanon ? `Nothing in ${prettyChem(t.title)} matches or contains ${q}.` : q ? `Nothing in ${prettyChem(t.title)} matches “${q}”.` : 'This table is empty.' });
       this.wrap.replaceChildren(empty);
     } else if (t.matrix) this.wrap.replaceChildren(this.matrixEl(t, rows));
     else if (t.parts) this.wrap.replaceChildren(...this.partsEl(t, rows));
@@ -1274,6 +1306,9 @@ export class KnowledgeBaseWindow {
 
   private async copy(): Promise<void> {
     const t = this.current;
+    // (nothing to copy: why the table shows no rows is said instead)
+    const none = this.matches(t).length ? null : this.absentSolvent(t);
+    if (none) { this.host.flash(none); return; }
     // the rows in the order shown and the columns in the order the user put them (Look up left out)
     const sorted = this.sortedMatches(t);
     // (a table in groups is copied group by group, as the window shows it: the rows of a folded
@@ -1317,6 +1352,9 @@ export class KnowledgeBaseWindow {
     this.sort = null;
     this.showList();
     this.showTable();
+    // (a structure searched for is looked for in the new rows too, with the new table still showing)
+    const q = this.search.value.trim();
+    if (this.isStructure(q)) void this.smilesSearch(q, ++this.searchToken, true);
     this.host.flash(`Imported ${t.rows.length} rows into ${prettyChem(t.title)}.`);
   }
 

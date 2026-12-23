@@ -4,7 +4,7 @@
 import type { BevelKind, Shape } from '../model';
 import { BEVELS } from '../render/shape-fx';
 import { dmlFraction } from './dml-color';
-import { hex6 } from './ooxml';
+import { emuOf, hex6 } from './ooxml';
 
 const EMU = 12700;
 const emu = (pt: number) => Math.round(pt * EMU);
@@ -37,9 +37,11 @@ const kid = (el: Element | null | undefined, name: string): Element | null => {
   for (const c of Array.from(el.children)) if (c.localName === name) return c;
   return null;
 };
+/** A length in EMU ("3pt" too, as Strict files may have it), or `dflt` when there is none. */
 const num = (el: Element | null, attr: string, dflt: number): number => {
   const v = el?.getAttribute(attr);
-  return v === null || v === undefined || v === '' || isNaN(Number(v)) ? dflt : Number(v);
+  const n = v ? emuOf(v) : NaN;
+  return Number.isFinite(n) ? n : dflt;
 };
 const BEVEL_IDS = new Set<string>(BEVELS.map((b) => b.id));
 

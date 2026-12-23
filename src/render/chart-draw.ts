@@ -494,9 +494,11 @@ function baseAt(base: number[] | undefined, x: number): number {
 
 /**
  * Each value as its share of its category's whole, the sum of the category's values without their
- * signs (as Excel draws a 100% stacked chart); error amounts scaled with it.
+ * signs (as Excel draws a 100% stacked chart); error amounts scaled with it. None of them when a series was left out
+ * (SeriesData.cut): shares of a part of the whole would be wrong.
  */
 export function percentData(data: SeriesData[]): SeriesData[] {
+  if (data.some((d) => d.cut)) return data.map((d) => ({ ...d, ys: [] }));
   const n = Math.max(0, ...data.map((d) => d.ys.length));
   const whole = Array.from({ length: n }, (_, j) => data.reduce((t, d) => t + (Number.isFinite(d.ys[j]) ? Math.abs(d.ys[j]) : 0), 0));
   const share = (v: number, j: number) => (Number.isFinite(v) && whole[j] > 0 ? v / whole[j] : Number.isFinite(v) ? 0 : v);
@@ -538,12 +540,15 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const raw = chart.kind === 'histogram' ? histogramData(chart, data0) : data0;
   // 100% stacked: each category's stack as shares of its whole (labels still say the values)
   const pct = percentStacked(chart);
+  const missing = data0.some((d) => d.cut);
   const shares = pct ? percentData(raw) : raw;
   const data = stackedLines(chart) ? stackLines(shares) : shares;
   // (a stacked line chart's fitted lines are worked out from each series' own values, or its shares for 100%, as the chart
   // pane does; they are drawn on top of what the series before it add up to)
   const bases = stackedLines(chart) ? stackBases(shares) : null;
   const lift = (i: number, x: number, y: number) => (bases ? y + baseAt(bases[i], x) : y);
+  // (what a stacked line's fit sits on turns at each category, so the fit is worked out there as well as at its even steps)
+  const turns = (i: number, a: number, b: number): number[] => (bases ? bases[i].map((_, j) => j + 1).filter((x) => x > a && x < b) : []);
   const family = chart.font ? `${cssFamily(chart.font)}, ${CHART_FONT}` : CHART_FONT;
   const fs = chart.fontSize ?? 12;
   const looks: LabelLooks = { cells: new Map(data0.flatMap((d) => [...(d.looks ?? [])])), cut: new Map() };
@@ -566,6 +571,11 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     if (!lines) text(ctx, chart.title, w / 2, top + ts * 0.9, opt(ts, { align: 'center' }));
     else lines.forEach((line, k) => text(ctx, titleMarkup(line), w / 2, top + ts * 0.9 + k * ts * 1.2, opt(ts, { align: 'center', rich: line })));
     top += ts * 1.3 + 4 + ((lines?.length ?? 1) - 1) * ts * 1.2;
+  }
+
+  if (missing) {
+    text(ctx, fitText(ctx, 'Some series have too much data to show.', w - 2 * pad, opt(fs * 0.85, { plain: true })), w / 2, bottom - fs * 0.15, opt(fs * 0.85, { align: 'center', plain: true }));
+    bottom -= fs * 1.3;
   }
 
   // legend
@@ -722,7 +732,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     const xs = xy ? pairedXs(data[i]) : data[i].ys.map((_, j) => j + 1);
     const a = least(xs) - (s.fit.backward ?? 0), b = most(xs) + (s.fit.forward ?? 0);
     if (xy) { growX(a); growX(b); }
-    growY(lift(i, a, fitAt(f, a))); growY(lift(i, b, fitAt(f, b)));
+    for (const x of [a, ...turns(i, a, b), b]) growY(lift(i, x, fitAt(f, x)));
   });
   for (const L of [lim.l, lim.r]) if (L[0] === Infinity) { L[0] = 0; L[1] = 1; }
   if (xlo === Infinity) { xlo = 0; xhi = 1; }
@@ -1088,8 +1098,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     if (!f || !s.fit || !d) return;
     const xs = xy ? pairedXs(d) : d.ys.map((_, j) => j + 1);
     const a = least(xs), b = most(xs);
-    for (let k = 0; k <= 40; k++) {
-      const x = a + ((b - a) * k) / 40, y = lift(i, x, fitAt(f, x));
+    for (const x of [...Array.from({ length: 41 }, (_, k) => a + ((b - a) * k) / 40), ...turns(i, a, b)]) {
+      const y = lift(i, x, fitAt(f, x));
       const [px, py] = at(xAxis ? X(xAxis.frac(x)) : catAt(x - 1), y);
       if (Number.isFinite(px) && Number.isFinite(py)) taken.push([px, py]);
     }
@@ -1106,8 +1116,10 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     const n = f.kind === 'linear' && !vAxis.log && !xAxis?.log ? 1 : 80;
     // (on a log x axis the samples are evenly spread along the axis, so the curve is as smooth at the left as at the right)
     const along = !!xAxis?.log && a > 0 && b > 0;
-    for (let k = 0; k <= n; k++) {
-      const x = along ? a * Math.pow(b / a, k / n) : a + ((b - a) * k) / n, y = lift(i, x, fitAt(f, x));
+    const steps = Array.from({ length: n + 1 }, (_, k) => (along ? a * Math.pow(b / a, k / n) : a + ((b - a) * k) / n));
+    const more = turns(i, a, b);
+    for (const x of more.length ? [...new Set([...steps, ...more])].sort((p, q) => p - q) : steps) {
+      const y = lift(i, x, fitAt(f, x));
       pts.push(Number.isFinite(y) && (!vAxis.log || y > 0) ? at(toX(x), y) : [NaN, NaN]);
     }
     const color = s.fit.color ?? d.color;

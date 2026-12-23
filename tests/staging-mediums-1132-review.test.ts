@@ -84,7 +84,7 @@ describe('A workspace opened from a link ▸ files it lists on another computer'
     expect(flashes.at(-1)).toMatch(/Not opened \(on another computer\)/);
   });
 
-  it('opens them on Yes, and a workspace opened by the person asks nothing', async () => {
+  it('opens them on Yes, and asks again when the person opens the same workspace (a yes is for that link alone)', async () => {
     const text = setUp();
     const ask = dialog.ask.mockClear().mockResolvedValue('open');
     const { ws } = workspace();
@@ -96,7 +96,7 @@ describe('A workspace opened from a link ▸ files it lists on another computer'
     reads.length = 0;
     const other = workspace().ws;
     await other.openWorkspace(text, 'C:\\Work\\P.ciworkspace');
-    expect(ask).not.toHaveBeenCalled();
+    expect(ask).toHaveBeenCalledTimes(1);
     expect(reads).toContain(FAR);
   });
 

@@ -371,9 +371,14 @@ export async function itemsToEmfWithPictures(items: Item[], box: EmfBox, pixels:
  */
 export async function ownPixels(it: ImageItem, px: EmfPixels, pixels: ReadPixels): Promise<{ it: ImageItem; px: EmfPixels }> {
   const c = it.crop;
-  if (!px.reduced || !c || !(c.l >= 0 && c.t >= 0 && c.r >= 0 && c.b >= 0)) return { it, px };
-  const part = await pixels(it.src, c).catch(() => null);
-  return part?.part ? { it: { ...it, crop: undefined }, px: part } : { it, px };
+  if (!px.reduced || !c || ![c.l, c.t, c.r, c.b].every(Number.isFinite)) return { it, px };
+  // (a side cropped by less than nothing has room added there: it stays, counted by the size of the part)
+  const cut = { l: Math.max(0, c.l), t: Math.max(0, c.t), r: Math.max(0, c.r), b: Math.max(0, c.b) };
+  const room = Math.min(c.l, c.t, c.r, c.b) < 0, w = 1 - cut.l - cut.r, h = 1 - cut.t - cut.b;
+  if (room && (!(cut.l || cut.t || cut.r || cut.b) || !(w > 0 && h > 0))) return { it, px };
+  const part = await pixels(it.src, cut).catch(() => null);
+  if (!part?.part) return { it, px };
+  return { it: { ...it, crop: room ? { l: Math.min(0, c.l) / w, t: Math.min(0, c.t) / h, r: Math.min(0, c.r) / w, b: Math.min(0, c.b) / h } : undefined }, px: part };
 }
 
 /** `pixels` with the last part read kept, so a photo cropped alike in many places has that part read once. */
@@ -392,6 +397,36 @@ export const PICTURE_DPI = 300;
 /** At most this many pixels in one picture made for the EMF. */
 const MOST_PIXELS = 16e6;
 
+/** The part of a picture shown, in whole pixels of its own (x1 and y1 just past it). */
+interface Part { x0: number; y0: number; x1: number; y1: number }
+
+/** A part of a picture made whole numbers of times smaller: each pixel the average of the fx × fy of the picture's own it stands for. */
+function reduced(px: EmfPixels, fx: number, fy: number, { x0, y0, x1, y1 }: Part): EmfPixels {
+  const w = Math.ceil((x1 - x0) / fx), h = Math.ceil((y1 - y0) / fy), from = px.rgba, rgba = new Uint8Array(w * h * 4);
+  const sums = new Float64Array(w * 4);
+  for (let y = 0; y < h; y++) {
+    sums.fill(0);
+    const top = y0 + y * fy, bottom = Math.min(y1, top + fy);
+    for (let sy = top; sy < bottom; sy++) {
+      let i = (sy * px.w + x0) * 4;
+      for (let x = 0; x < w; x++) {
+        const o = x * 4;
+        for (const end = (sy * px.w + Math.min(x1, x0 + (x + 1) * fx)) * 4; i < end; i += 4) {
+          const al = from[i + 3];
+          sums[o] += from[i] * al; sums[o + 1] += from[i + 1] * al; sums[o + 2] += from[i + 2] * al; sums[o + 3] += al;
+        }
+      }
+    }
+    for (let x = 0; x < w; x++) {
+      const o = x * 4, A = sums[o + 3], to = (y * w + x) * 4;
+      if (!A) continue;
+      rgba[to] = Math.round(sums[o] / A); rgba[to + 1] = Math.round(sums[o + 1] / A); rgba[to + 2] = Math.round(sums[o + 2] / A);
+      rgba[to + 3] = Math.round(A / ((bottom - top) * (Math.min(x1, x0 + (x + 1) * fx) - x0 - x * fx)));
+    }
+  }
+  return { ...px, w, h, rgba };
+}
+
 /**
  * The pixels to draw for a picture, and where (in points): as they are when the picture shows
  * them whole at no more than PICTURE_DPI, else made again for its box (cropped, flipped, rounded
@@ -403,7 +438,7 @@ export function placed(it: ImageItem, px: EmfPixels, dpi = PICTURE_DPI): PlacedP
   const c = it.crop ?? { l: 0, t: 0, r: 0, b: 0 };
   const fw = cropFraction(c.l, c.r), fh = cropFraction(c.t, c.b);
   // the picture's own pixels a point, and the most kept
-  const own = Math.max((px.w * fw) / it.w, (px.h * fh) / it.h);
+  const ownX = (px.w * fw) / it.w, ownY = (px.h * fh) / it.h, own = Math.max(ownX, ownY);
   const a = ((it.rot ?? 0) * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
   const bw = Math.abs(it.w * cos) + Math.abs(it.h * sin), bh = Math.abs(it.w * sin) + Math.abs(it.h * cos);
   const k = Math.min(own, dpi / 72, Math.sqrt(MOST_PIXELS / Math.max(1e-6, bw * bh)));
@@ -412,7 +447,15 @@ export function placed(it: ImageItem, px: EmfPixels, dpi = PICTURE_DPI): PlacedP
   const W = Math.max(1, Math.round(bw * k)), H = Math.max(1, Math.round(bh * k));
   const rgba = new Uint8Array(W * H * 4);
   const r = Math.min(it.radius ?? 0, it.w / 2, it.h / 2);
-  // made smaller: each pixel the average of up to 3 × 3 samples of the picture
+  // made smaller: each pixel the average of up to 3 × 3 samples, of the picture made a whole number of times
+  // smaller first when it is over 3 times finer (samples alone would miss most of it, and show stripes from a fine pattern)
+  // (each way by itself, for a picture squeezed one way; and only of the part shown, so nothing cropped off shows at its edge)
+  const times = (o: number) => (o / k > 3 + 1e-9 ? Math.floor(o / k + 1e-9) : 1);
+  const tx = times(ownX), ty = times(ownY), less = tx > 1 || ty > 1;
+  const from1 = (f: number, n: number) => Math.min(n - 1, Math.max(0, Math.floor(f * n + 1e-6))), to1 = (f: number, n: number, a: number) => Math.min(n, Math.max(a + 1, Math.ceil(f * n - 1e-6)));
+  const part: Part = less ? { x0: from1(c.l, px.w), y0: from1(c.t, px.h), x1: 0, y1: 0 } : { x0: 0, y0: 0, x1: px.w, y1: px.h };
+  if (less) { part.x1 = to1(c.l + fw, px.w, part.x0); part.y1 = to1(c.t + fh, px.h, part.y0); }
+  const src = less ? reduced(px, tx, ty, part) : px;
   const ss = Math.max(1, Math.min(3, Math.ceil(own / k - 1e-9)));
   const n = ss * ss;
   for (let y = 0; y < H; y++) {
@@ -435,9 +478,9 @@ export function placed(it: ImageItem, px: EmfPixels, dpi = PICTURE_DPI): PlacedP
           // (a side cropped by a negative amount is an inset: outside the picture's own pixels, see-through)
           const fx = c.l + (u / it.w) * fw, fy = c.t + (v / it.h) * fh;
           if (fx < 0 || fy < 0 || fx > 1 || fy > 1) continue;
-          const sx = Math.min(px.w - 1, Math.floor(fx * px.w)), sy = Math.min(px.h - 1, Math.floor(fy * px.h));
-          const from = (sy * px.w + sx) * 4, al = px.rgba[from + 3];
-          R += px.rgba[from] * al; G += px.rgba[from + 1] * al; B += px.rgba[from + 2] * al; A += al;
+          const sx = Math.min(part.x1 - 1, Math.max(part.x0, Math.floor(fx * px.w))) - part.x0, sy = Math.min(part.y1 - 1, Math.max(part.y0, Math.floor(fy * px.h))) - part.y0;
+          const from = (Math.floor(sy / ty) * src.w + Math.floor(sx / tx)) * 4, al = src.rgba[from + 3];
+          R += src.rgba[from] * al; G += src.rgba[from + 1] * al; B += src.rgba[from + 2] * al; A += al;
         }
       }
       if (!A) continue;

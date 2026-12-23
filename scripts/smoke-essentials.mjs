@@ -1,4 +1,4 @@
-// The essentials sweep of the smoke test, cut down to run on a pull request (`npm run smoke:essentials`,
+// The essentials sweep of the smoke test, cut down to run by itself (`npm run smoke:essentials`,
 // after `npx vite build`): the controls nobody can do without, swept over window sizes in the web
 // app and the desktop app, with Touch Mode on, on a screen at 250%, and with the toolboxes' buttons
 // at their largest (Settings > Toolboxes and Ribbon > Toolbox Button Size, 250%).
@@ -7,10 +7,10 @@
 // pixels: 3840 x 2160 is 1536 x 864. AT_250 holds those sizes; deviceScaleFactor 2.5 also paints
 // the canvases at that density, as such a screen does.
 //
-// The whole smoke test runs only on the staging-to-main pull request, so #1091's Touch Mode break
-// showed three days and 88 pull requests after it merged (found again by bisecting with this sweep).
-// CI runs this on pull requests that change a style sheet, index.html, src/ui/, src/main.ts or src/settings.ts (.github/workflows/ci.yml,
-// job "essentials"); it takes about ten minutes (a tab of each kind at every size).
+// CI runs this on the staging-to-main pull request, and on one into staging that changes the sweep
+// (.github/workflows/ci.yml, job "essentials"); it takes about seven minutes (a tab of each kind at
+// every size). A break it finds there came with one of the merges since the last release: run it on
+// commits between the two to find which (#1091's Touch Mode break was found so, among 88).
 import { spawn } from 'node:child_process';
 import { launch } from '../bench/browser.mjs';
 import { AT_250, desktopStub, SWEEP, sweepEssentials, TOUCH } from './essentials-check.mjs';

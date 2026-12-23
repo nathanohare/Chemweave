@@ -307,7 +307,7 @@ try {
   await page.waitForTimeout(300);
 
   step('the controls nobody can do without are never squeezed to nothing, covered or off the window: every tab, menu bar and File tab, web and desktop (scripts/essentials-check.mjs)');
-  // (SWEEP and TOUCH: the sizes in scripts/essentials-check.mjs, also swept on pull requests by scripts/smoke-essentials.mjs)
+  // (SWEEP and TOUCH: the sizes in scripts/essentials-check.mjs, also swept by scripts/smoke-essentials.mjs)
   for (const p of await sweepEssentials(page, SWEEP, 'web')) fail(p);
   // (with Touch Mode's bigger buttons, and at a larger interface size)
   await page.evaluate(() => window.__app.command('touch-mode-on'));
