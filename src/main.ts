@@ -14706,11 +14706,13 @@ function selectionInView(): boolean {
 
 /** Alt Text… in a drawing, on a slide or in a design: for the picture or chart picked, or else the structure picked. */
 async function drawingAltText(): Promise<boolean> {
-  const pics = [...editor.sel.shapes].map((id) => doc.shapes.get(id)).filter((x): x is Shape => x?.kind === 'picture');
+  const picked = [...editor.sel.shapes].map((id) => doc.shapes.get(id)).filter((x): x is Shape => !!x);
+  // (one shape, line or table picked by itself has alt text too)
+  const pics = picked.length === 1 && !editor.sel.atoms.size && !picked[0].picture && picked[0].kind !== 'ring' ? picked : picked.filter((x) => x.kind === 'picture');
   if (pics.length === 1) {
     const p = pics[0];
     const here = sameDrawing('The alt text', 'saved');
-    const got = await askAltText(p.chart ? 'chart' : p.math ? 'equation' : p.video ? (p.video.audio ? 'sound' : 'video') : 'picture', p.alt);
+    const got = await askAltText(p.chart ? 'chart' : p.math ? 'equation' : p.video ? (p.video.audio ? 'sound' : 'video') : p.kind === 'picture' ? 'picture' : p.kind === 'table' ? 'table' : 'shape', p.alt);
     if (got === null || here.left() || !doc.shapes.has(p.id)) return false;
     doc.edit('Alt Text', () => doc.updateShape(p.id, { alt: got || undefined }));
     editor.changed();
@@ -21072,7 +21074,7 @@ function drawingMenu(): MenuItem[] {
       { cmd: 'add-frame' },
     ] },
     ...(shapes.some((x) => x.chart) ? [{ cmd: 'edit-chart', label: 'Edit Chart…' }] : []),
-    ...(shapes.length === 1 && shapes[0].kind === 'picture' ? [{ cmd: 'alt-text', label: 'Alt Text…' }] : []),
+    ...(shapes.length === 1 && !atoms && !shapes[0].picture && shapes[0].kind !== 'ring' || shapes.length === 1 && shapes[0].kind === 'picture' ? [{ cmd: 'alt-text', label: 'Alt Text…' }] : []),
     // (Design keeps fill and effects on its ribbon: Home and Shape Format)
     ...(shapes.some((x) => x.kind === 'geo' && !x.diagram && !isInk(x)) && ws.active.mode !== 'design' ? [
       { cmd: 'shape-styles-here', label: 'Shape Style…' },

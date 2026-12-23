@@ -45,7 +45,8 @@ import { layoutTable, drawTable, type TableLayout, type TablePart } from '../tab
 import type { StereoLabel, TableData, TextRun } from '../model';
 import { repeatLabelPlace } from '../chem/polymer';
 import { paintChartBox, chartPictureAs } from './chart-box-paint';
-import { paintShapeMath } from '../deck/equation';
+import { paintShapeMath, shapeMathPicture } from '../deck/equation';
+import { wholeSize } from './crop';
 import { stackItems, usesStacking } from '../editor/stacking';
 import { figureHeld, atomDrawn } from '../editor/frames';
 import { pushAll } from '../io/min-max';
@@ -2330,12 +2331,14 @@ export class Renderer {
       if (!live) {
         // (a picture whose effects hide part of it and can't be worked in now is left out, and counted, never given whole)
         const fresh = s.chart && s.src ? chartPictureAs(s.chart, Math.abs(w), Math.abs(h), s.src) : null;
-        const src = fresh ? fresh.src : fxSrcToShare(s);
+        // (an equation in the shape its box has now, whole: its saved picture would be stretched to it)
+        const whole = s.math && !s.fx ? wholeSize(s) : null;
+        const src = fresh ? fresh.src : whole ? shapeMathPicture(s.math!, measureText, whole) : fxSrcToShare(s);
         if (!src && s.src) {
           sink.missed = (sink.missed ?? 0) + 1;
           sink.missedAt?.push({ src: s.src, x, y, w, h });
         }
-        sink.picture({ ...s, ...fresh, src }, r);
+        sink.picture({ ...s, ...fresh, src, ...(whole ? { px: { w: Math.max(1, Math.round(whole.w)), h: Math.max(1, Math.round(whole.h)) } } : {}) }, r);
       }
       edge();
       return;

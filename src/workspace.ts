@@ -1039,7 +1039,18 @@ export class Workspace {
     // (a workspace or an SI project opens others, and makes no tab of its own: not held)
     const ext = extensionOf(file);
     if (ref.kind === 'handle' && ext !== WORKSPACE.extension) {
-      const open = (s: SavedSince | null) => this.openBytesNow(s?.bytes ?? bytes, name, s?.unsaved ? { kind: 'none' } : ref, file, s ? s.stamp : stamp, at());
+      const open = async (s: SavedSince | null) => {
+        const how = at(), had = new Set(this.tabs);
+        const ok = await this.openBytesNow(s?.bytes ?? bytes, name, s?.unsaved ? { kind: 'none' } : ref, file, s ? s.stamp : stamp, how);
+        // (what it held before is in no file now: closing it asks, and a recovery copy is made at once)
+        const t = s?.unsaved && ok ? how.made ?? this.tabs.find((x) => x.mode === 'si' && !had.has(x)) : undefined;
+        if (t && t.ref.kind === 'none') {
+          if (t.mode === 'si') { this.hooks.si?.released?.(t); t.dirty = true; } else this.countUnsaved(t);
+          this.hooks.changed();
+          this.hooks.secure?.([t]);
+        }
+        return ok;
+      };
       try {
         // (a project isn't held for an earlier opening, but its file may be being saved as any other)
         return await (ext === CHEMSI.extension || ext === 'zip' ? this.savedSince(ref.handle, bytes).then(open) : this.openHandle(ref.handle, bytes, open));

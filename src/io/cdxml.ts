@@ -1193,7 +1193,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     // the table's corner: its first cell, less the room its title takes
     const lay = layoutTable(table, st.captionSize, (t, size, _f, style) => arialWidth(t, size, /bold/.test(style)));
     const x1 = grid.rows[0][0].x1, y1 = grid.rows[0][0].y1 - lay.ys[0];
-    const sh = doc.addShape({ id: idFor(outer ?? tbl), kind: 'table', x1, y1, x2: x1 + lay.width, y2: y1 + lay.height, table, ...(tag?.color ? { color: tag.color } : {}), z: tbl.hasAttribute('Z') ? num(tbl, 'Z') : undefined });
+    const sh = doc.addShape({ id: idFor(outer ?? tbl), kind: 'table', x1, y1, x2: x1 + lay.width, y2: y1 + lay.height, table, ...(tag?.color ? { color: tag.color } : {}), ...(tag?.alt ? { alt: tag.alt } : {}), z: tbl.hasAttribute('Z') ? num(tbl, 'Z') : undefined });
     from('s', sh.id, outer ?? tbl);
     stats.shapes++;
     for (const f of figs) readFragment(f);
@@ -1506,6 +1506,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       }
       const ft = kids(g).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === FRAME_TAG);
       if (ft) s.frame = frameFromTag(ft.getAttribute('Value'));
+      const alt = kids(g).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === ALT_TAG)?.getAttribute('Value');
+      if (alt) s.alt = alt;
       // a part of an orbital drawn here, so it can be changed again
       const orb = orbitalTag(kids(g).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === ORBITAL_TAG)?.getAttribute('Value'));
       if (orb) s.orb = orb;
@@ -1748,7 +1750,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
   /**
    * A design shape's fill, colors, dashes and line weight, where ChemDraw's curves have others than were
    * written (`seen`: how many curves there were, and the place of the fill and the outline among them with
-   * their look). False for a shape that is only a fill (a ring's) and has lost it: its curves are read instead.
+   * their look). False for a shape that is only a fill (a ring's) and has lost it, and for one that lost its outline but not the lines
+   * inside it: its curves are read instead.
    */
   const curvesRestyled = (s: Partial<Shape>, seen: { curves?: unknown; fill?: unknown; line?: unknown } | undefined, g: Element): boolean => {
     const was = (v: unknown) => (Array.isArray(v) && Number.isInteger(v[0]) && typeof v[1] === 'string' ? { at: v[0] as number, hex: v[1].toLowerCase(), bits: typeof v[2] === 'number' && v[2] > 0 ? v[2] : 0, width: typeof v[3] === 'string' ? Number(v[3]) : NaN } : null);
@@ -1767,7 +1770,13 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     // it is: the outline is the first curve that is no fill, the fill the one along the outline
     const whole = curves.length === seen?.curves;
     const at = (w: { at: number }) => curves[w.at] as Element | undefined;
-    const outline = !line ? undefined : at(line) && !fills(at(line)!) ? at(line) : curves.find((c) => !fills(c)) ?? (whole ? at(line) : undefined);
+    // (never one of the open lines inside a shape, a hot plate's or a funnel's, where the outline written was closed)
+    // (where it was open too, a funnel's, the one along the fill)
+    const filled = !whole && fill && at(fill) && fills(at(fill)!) ? at(fill) : undefined;
+    const mayBe = (c: Element | undefined): c is Element => !!c && !fills(c) && (whole || !line || (line.bits & 1 ? !!(type(c) & 1) : !filled || alike(c, filled)));
+    const outline = !line ? undefined : mayBe(at(line)) ? at(line) : curves.find(mayBe) ?? (whole ? at(line) : undefined);
+    // (the outline deleted there and lines inside it left: the curves are read as they are, as a shape has both or neither)
+    if (line && !outline && curves.some((c) => !fills(c))) return false;
     const along = outline && curves.find((c) => c !== outline && fills(c) && alike(c, outline));
     const filling = !fill ? undefined : whole && at(fill) && fills(at(fill)!) ? at(fill) : along
       // (the outline deleted there: the fill, still where it was)

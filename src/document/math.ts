@@ -863,8 +863,10 @@ export function drawMath(ctx: CanvasRenderingContext2D, b: MathBox, x: number, y
 }
 
 /** A laid-out equation as an SVG picture, `color` throughout (for exports, and programs that can't lay out equations). */
-export function mathSvg(b: MathBox, family: string, color = '#000'): string {
+/** (`fit`: in the middle of a picture of that shape, as large as fits, rather than one just its own size) */
+export function mathSvg(b: MathBox, family: string, color = '#000', fit?: { w: number; h: number }): string {
   const w = Math.max(1, b.w), h = Math.max(1, b.ascent + b.descent), y0 = b.ascent;
+  const k = fit && fit.w > 0 && fit.h > 0 ? Math.min(fit.w / w, fit.h / h) : 0, vw = k ? fit!.w / k : w, vh = k ? fit!.h / k : h;
   const col = esc(color);
   const n = (v: number) => +v.toFixed(2);
   const out: string[] = [];
@@ -877,7 +879,7 @@ export function mathSvg(b: MathBox, family: string, color = '#000'): string {
     const d = it.d.map((c) => (c[0] === 'Z' ? 'Z' : c[0] === 'Q' ? `Q${n(c[1])} ${n(y0 + c[2])} ${n(c[3])} ${n(y0 + c[4])}` : `${c[0]}${n(c[1])} ${n(y0 + c[2])}`)).join('');
     out.push(it.fill ? `<path d="${d}" fill="${col}"/>` : `<path d="${d}" fill="none" stroke="${col}" stroke-width="${n(it.width)}" stroke-linecap="round" stroke-linejoin="round"/>`);
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${n(w)}" height="${n(h)}" viewBox="0 0 ${n(w)} ${n(h)}">` +
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${n(vw)}" height="${n(vh)}" viewBox="${n((w - vw) / 2)} ${n((h - vh) / 2)} ${n(vw)} ${n(vh)}">` +
     `<g font-family="${esc(family)}" fill="${col}">${out.join('')}</g></svg>`;
 }
 
