@@ -114,6 +114,8 @@ export async function lookUpWord(word: string, fetcher: typeof fetch = fetch): P
 
 /** A character of a word, as the Thesaurus takes the word at the cursor: also a nonbreaking hyphen, and an optional hyphen or a joiner, which show nothing there. */
 const LETTER = /^(?:[\p{L}\p{M}'’-]|[\u2010\u2011\u00ad\u200c\u200d\u2060\ufeff])$/u;
+/** What isn't the word's at either end of it. */
+const WORD_EDGE = /['‘’\u2010\u2011\u00ad\u200c\u200d\u2060\ufeff-]/;
 /** A word as it is looked up: with plain hyphens, and nothing that doesn't show. */
 const plainWord = (s: string): string => s.replace(/[\u00ad\u200c\u200d\u2060\ufeff]/g, '').replace(/[\u2010\u2011]/g, '-').trim();
 
@@ -497,8 +499,8 @@ export class DocProofingUI {
       while (b > a && /\s/.test(text[b - 1])) b--;
     }
     // (a quotation mark or hyphen at either end is not the word's: ‘active’, dogs’)
-    while (a < b && /['‘’\u2010\u2011\u00ad\u200c\u200d-]/.test(text[a])) a++;
-    while (b > a && /['‘’\u2010\u2011\u00ad\u200c\u200d-]/.test(text[b - 1])) b--;
+    while (a < b && WORD_EDGE.test(text[a])) a++;
+    while (b > a && WORD_EDGE.test(text[b - 1])) b--;
     const word = plainWord(text.slice(a, b));
     const [start, end] = proofedPlace(read.at, a, b);
     if (!word || word.includes('\n')) { this.host.flash('Put the cursor in a word (or select one) to look it up.'); return; }

@@ -634,8 +634,8 @@ function span(first: string, last: string): string {
  * formulas, %OUT<i> stands for the forecast in row i of the results (the caller puts in its cell).
  */
 export function movingAverage(refs: string[], interval: number, stdErrors: boolean): ToolOutput | string {
-  const k = Math.trunc(interval);
-  if (k < 2) return 'The interval must be 2 or more.';
+  const k = interval;
+  if (!Number.isInteger(k) || k < 2) return 'The interval must be a whole number, 2 or more.';
   if (refs.length < k) return `The input needs at least ${k} values for this interval.`;
   const out = new Out();
   refs.forEach((_, i) => {

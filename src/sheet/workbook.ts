@@ -18,12 +18,12 @@ import type { DocStyle } from '../style';
 import { ACS_1996 } from '../style';
 import { Chart, mapChartRefs } from './chart';
 import { Dashboard, mapDashboardRefs, renameTableInDashboard } from './dashboard';
-import { type RefToken, Node, parseFormula, shiftFormula, shiftTree, adjustFormula, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, tokenize, type Token } from './formula';
+import { type RefToken, Node, parseFormula, shiftFormula, shiftTree, adjustFormula, adjustRef, mapRefs, moveNameRef, moveNameRefWith, nameRefAt, nameTreeAt, refText, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, tokenize, type Token } from './formula';
 import { SeveralSheets, evaluate, evaluateArg, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
 import { Arg, isBlock, isMulti, rowsOf } from './args';
 import { BlockCache } from './block-cache';
 import { anyWithin } from '../sorted';
-import { DefinedName } from './names';
+import { type DefinedName, isRelativeName } from './names';
 import { hasWildcards, wildcardRegex, WildcardTooLong } from './fn-criteria';
 import { CellError, ChemistryEngineError, ERR, Value, readTyped, compareValues, isError, percentEntry, percentToEdit } from './values';
 import { unitEntry, formatUnit, numberWithUnit } from './units';
@@ -293,6 +293,9 @@ export interface ChemHost {
   /** The Hammett groups on a molecule's ring, counted from the reference (see src/chem/hammett-match.ts); #BUSY! while being worked out. */
   hammett?(mol: Structure | string, ref: string, style?: DocStyle): HammettResult | CellError;
 }
+
+/** The copied cells whose formula was their property column's, not their own. */
+const fromColumn = new WeakSet<Cell>();
 
 /** A block of cells taken by Copy, to paste elsewhere. */
 export interface CellBlock {
@@ -2163,8 +2166,12 @@ export class Sheet {
     return st ?? (!lined && this.lineStyle(row, col) && !this.rangeStyleAt(row, col) ? this.plainLook : undefined);
   }
 
-  /** Put a block of copied cells at a place, moving formulas by the distance (Excel's paste). */
-  paste(at: { row: number; col: number }, block: CellBlock, what: 'all' | 'values' | 'formats' = 'all'): Range {
+  /**
+   * Put a block of copied cells at a place, moving formulas by the distance (Excel's paste). `again`: the block is pasted
+   * several times in one step, so the cells that may take their column's formula are listed there, for takeColumns after the last.
+   */
+  paste(at: { row: number; col: number }, block: CellBlock, what: 'all' | 'values' | 'formats' = 'all', again?: number[]): Range {
+    const given = again ?? [];
     const target: Range = { r1: at.row, c1: at.col, r2: at.row + block.rows - 1, c2: at.col + block.cols - 1 };
     // (the copied cells' notes take the place of the ones there, and a cell copied without one leaves none, as in Excel;
     // text from another program has no notes to give)
@@ -2213,6 +2220,7 @@ export class Sheet {
       const asIs = (same || (what === 'values' && input === src?.input && !input?.startsWith('='))) && !block.foreign;
       const rich = asIs && src?.rich && block.from === this.wb ? { rich: { ...src.rich } } : {};
       this.setCell(row, col, { input, structure: src?.structure, style, link: what === 'values' ? old?.link : src?.link, ...(runs ? { runs } : {}), ...compound, ...array, ...rich });
+      if (what === 'all' && !block.moved && this.pastesColumn(row, col, src, input)) given.push(keyOf(row, col));
       const note = block.notes?.[i]?.[j];
       if (what === 'all' && note) this.setNote(row, col, copyNote(note));
     };
@@ -2253,6 +2261,7 @@ export class Sheet {
         }
       }
     }
+    if (!again) this.takeColumns(given);
     return target;
   }
 
@@ -2289,7 +2298,11 @@ export class Sheet {
     // (a formula that moves to another sheet names the sheet its other references are on)
     const own = (f: string) => (far ? qualifyRefs(follow(f, this.name), this.name) : follow(f, this.name));
     block.cells = block.cells.map((line) => line.map((c) => (c?.input?.startsWith('=') ? { ...c, input: own(c.input) } : c)));
-    this.wb.rewriteAllFormulas(follow, { colDefs: () => true, rules: true });
+    this.wb.rewriteAllFormulas(follow, {
+      colDefs: () => true, rules: true,
+      // (what a name counts from the cell using it stays as far from that cell)
+      relativeName: (f, home) => mapRefs(f, (r) => moveNameRefWith(r, from, (x) => formulaRefs(follow('=' + refText(x), home))[0] ?? x)),
+    });
     this.wb.moveTemplates(mv, this, whole ? { sheet: dest, onto: { r1: from.r1 + dr, c1: from.c1 + dc, r2: from.r2 + dr, c2: from.c2 + dc } } : null);
     if (whole) this.moveMerges(from, dest, dr, dc);
     return dest.paste(at, { ...block, origin: null, moved: true, from: block.from }, 'all');
@@ -2334,6 +2347,7 @@ export class Sheet {
       const style = wholeRows && !c && this.rowStyles.has(row) && !this.defAt(row, col) && !this.rangeStyleAt(row, col) ? undefined : this.styleAt(row, col);
       const runs = runsOf(c);
       const cell = input || c?.structure || style || c?.link || c?.rich ? { input, structure: c?.structure, style, ...(c?.link ? { link: c.link } : {}), ...(runs ? { runs } : {}), ...(c?.compound ? { compound: c.compound } : {}), ...(c?.array ? { array: { ...c.array } } : {}), ...(c?.rich ? { rich: { ...c.rich } } : {}) } : undefined;
+      if (cell && !c?.input && this.defAt(row, col)) fromColumn.add(cell);
       // what a formula shows, for Paste Values; a cell its copied array spilled into has no input of
       // its own, so it is kept the same way (review: Paste Values of a spill kept only the first value)
       if (input?.startsWith('=')) { formulas = true; return { cell, seen: valueInput(this.value(row, col)) }; }
@@ -2489,24 +2503,8 @@ export class Sheet {
     if (!srcLen) return;
     // (the hidden cells under a merged block take nothing: it would sit there unseen)
     const under = this.underMerge(dst);
-    // a cell typed over in a property column, filled with the column's own formula, takes it from the column again
-    // (not below everything else on the sheet, where only the cell itself makes the column reach: it would
-    // go blank. The cells being filled don't count for that, as they may all take the column's formula)
-    let reach: number | undefined;
-    const takesDef = (r: number, c: number, input: string | undefined): boolean => {
-      const def = this.colDefs.get(c);
-      if (!def || r < def.firstRow || input !== shiftFormula(def.formula, r - def.firstRow, 0)) return false;
-      if (reach === undefined) {
-        reach = -1;
-        for (const [k, x] of this.cells) {
-          const kr = rowOf(k), kc = colOf(k);
-          if (kr <= reach || !(x.input || x.structure)) continue;
-          const d = this.colDefs.get(kc);
-          if (!d || kr < d.firstRow || (this.isOverride(kr, kc) && !inRange(dst, kr, kc))) reach = kr;
-        }
-      }
-      return r <= reach;
-    };
+    // the cells given their property column's own formula, which may take it from the column (takeColumns, below)
+    const again: number[] = [];
     for (let l = 0; l < lines; l++) {
       if (!vertical && out(src.r1 + l)) continue;
       // the source cells of this column (or row), in order
@@ -2535,15 +2533,48 @@ export class Sheet {
           // S1, S2 → S3, S4 (the cells go on as one series); otherwise each cell counts on by itself (a1, b7 → a2, b8)
           input = textStep !== null ? countOn(srcCells[0].input!, textStep * pos) : countOn(input, Math.floor(pos / srcLen));
         }
-        const keepsDef = !s.cell?.input && (this.defAt(r, c) ? input === this.effectiveInput(r, c) : takesDef(r, c, input));
+        if (!s.cell?.input && this.isColumnFormula(r, c, input)) again.push(keyOf(r, c));
         // a cell copied as it is keeps its rich text and its Compound card
         const same = !!s.cell?.input && input === s.cell.input;
         const runs = same ? runsOf(s.cell) : undefined;
         const array = s.cell?.array && input?.startsWith('=') ? { array: { ...s.cell.array } } : {};
         // (a picture placed in the cell goes with it, as in Excel)
         const rich = (same || !s.cell?.input) && s.cell?.rich && input === s.cell.input ? { rich: { ...s.cell.rich } } : {};
-        this.setCell(r, c, { input: keepsDef ? undefined : input, structure: s.cell?.structure, style: this.filledStyle(s.r, s.c, r, c), link: s.cell?.link, ...(runs ? { runs } : {}), ...(same && s.cell?.compound ? { compound: s.cell.compound } : {}), ...array, ...rich });
+        this.setCell(r, c, { input, structure: s.cell?.structure, style: this.filledStyle(s.r, s.c, r, c), link: s.cell?.link, ...(runs ? { runs } : {}), ...(same && s.cell?.compound ? { compound: s.cell.compound } : {}), ...array, ...rich });
       }
+    }
+    this.takeColumns(again);
+  }
+
+  /** Is `input`, pasted here from the copied cell `from`, the property column's formula here as it was the column's there (so takeColumns may give the cell back)? */
+  pastesColumn(row: number, col: number, from: Cell | undefined, input: string | undefined): boolean {
+    return !!from && fromColumn.has(from) && this.isColumnFormula(row, col, input);
+  }
+
+  /** Is `input` the formula the cell's property column gives it? */
+  private isColumnFormula(row: number, col: number, input: string | undefined): boolean {
+    const def = this.colDefs.get(col);
+    return !!def && !!input && row >= def.firstRow && input === shiftFormula(def.formula, row - def.firstRow, 0);
+  }
+
+  /**
+   * Cells just filled or pasted with their property column's own formula (by key) take it from the
+   * column again, and follow its later changes. Not below everything else on the sheet, where only
+   * the cell itself makes the column reach: it would go blank, so it keeps a formula of its own.
+   */
+  takeColumns(keys: Iterable<number>): void {
+    const given = new Set(keys);
+    if (!given.size) return;
+    let reach = -1;
+    for (const [k, x] of this.cells) {
+      const r = rowOf(k), c = colOf(k);
+      if (r <= reach) continue;
+      // (the rows that hold data, as recalcAll finds them)
+      if (x.structure || (x.input && !given.has(k) && (this.isOverride(r, c) || !this.colDefs.has(c) || r < this.colDefs.get(c)!.firstRow))) reach = r;
+    }
+    for (const k of given) {
+      const r = rowOf(k), c = colOf(k), x = this.cells.get(k);
+      if (r <= reach && x && this.isColumnFormula(r, c, x.input)) this.setCell(r, c, { ...x, input: undefined });
     }
   }
 
@@ -2655,7 +2686,9 @@ export class Sheet {
       const firstRow = m.row(first) ?? d.firstRow, formula = m.formula(shiftFormula(d.formula, first - d.firstRow, 0), this.name, this.name);
       if (firstRow !== d.firstRow || formula !== d.formula) this.setColDef(col, { ...d, firstRow, formula });
     }
-    this.wb.rewriteAllFormulas((f, home) => m.formula(f, home, this.name), { colDefs: (s) => s === this, rules: true });
+    this.wb.rewriteAllFormulas((f, home) => m.formula(f, home, this.name), {
+      colDefs: (s) => s === this, rules: true, relativeName: (f, home) => mapRefs(f, (r) => moveNameRef(r, 'row', (x) => m.ref(x, home, this.name))),
+    });
   }
 
   /** Frozen panes: rows or columns put in above the freeze line, or taken out, move the line with the cells beside it. */
@@ -3215,6 +3248,9 @@ function sumRangesIn(n: Node, named: (name: string) => RefToken | undefined): Re
   walk(n);
   return out;
 }
+
+/** The functions whose sum range is as large as the range they test. */
+const SUMS_IF = /\b(?:SUMIF|AVERAGEIF)\s*\(/i;
 
 /** The functions that leave out hidden rows. */
 const SUBTOTALS = /\b(SUBTOTAL|AGGREGATE)\s*\(/i;
@@ -3826,7 +3862,10 @@ export class Workbook {
   /** Keep every formula in the workbook pointing at the same cells after rows or columns move. */
   adjustAllFormulas(ch: SheetChange): void {
     // (the changed sheet's property columns are done with its rows)
-    this.rewriteAllFormulas((f, home) => adjustFormula(f, home, ch), { colDefs: (s) => s.name === ch.sheet && ch.axis === 'row', rules: true });
+    this.rewriteAllFormulas((f, home) => adjustFormula(f, home, ch), {
+      colDefs: (s) => s.name === ch.sheet && ch.axis === 'row', rules: true,
+      relativeName: (f, home) => mapRefs(f, (r) => moveNameRef(r, ch.axis, (x) => adjustRef(x, home, ch))),
+    });
     this.adjustOtherRules(changeOf(ch));
   }
 
@@ -3887,8 +3926,9 @@ export class Workbook {
    * Pass every formula in the workbook (cells, property columns, conditional formatting rules,
    * charts, dashboards) through `fn`. `skip`: the formulas written once for many cells that the
    * caller changes itself (property columns of some sheets, conditional formatting and validation rules).
+   * `relativeName` takes the place of `fn` for the names that stand for other cells in each formula (isRelativeName).
    */
-  rewriteAllFormulas(fn: (formula: string, home: string) => string, skip: { colDefs?: (s: Sheet) => boolean; rules?: boolean } = {}): void {
+  rewriteAllFormulas(fn: (formula: string, home: string) => string, skip: { colDefs?: (s: Sheet) => boolean; rules?: boolean; relativeName?: (formula: string, home: string) => string } = {}): void {
     for (const s of this.sheets) {
       for (const [k, c] of [...s.cells]) {
         if (!c.input?.startsWith('=')) continue;
@@ -3951,7 +3991,7 @@ export class Workbook {
     // defined names (theirs is the sheet they belong to, or the first)
     if (this.names.length) {
       const next = this.names.map((n) => {
-        const f = fn(n.formula, (n.sheet ?? this.sheets[0]).name);
+        const f = (skip.relativeName && isRelativeName(n) ? skip.relativeName : fn)(n.formula, (n.sheet ?? this.sheets[0]).name);
         return f === n.formula ? n : { ...n, formula: f };
       });
       if (next.some((n, i) => n !== this.names[i])) this.setNames(next);
@@ -4047,12 +4087,71 @@ export class Workbook {
     return refs;
   }
 
-  private nameReference(name: string, home: Sheet): RefToken | undefined {
+  /** The names (in lower case) that stand for other cells in each formula, themselves or through a name they use, and the list they were found in. */
+  private relative: { names: DefinedName[]; set: ReadonlySet<string> | null } | null = null;
+  private relativeNames(): ReadonlySet<string> | null {
+    if (this.relative?.names === this.names) return this.relative.set;
+    let set: Set<string> | null = null;
+    if (this.names.some(isRelativeName)) {
+      const users = new Map<string, string[]>(), todo: string[] = [];
+      for (const n of this.names) {
+        const low = n.name.toLowerCase();
+        if (isRelativeName(n)) todo.push(low);
+        for (const u of this.partsOf(n).used) { const l = users.get(u); if (l) l.push(low); else users.set(u, [low]); }
+      }
+      set = new Set();
+      while (todo.length) {
+        const low = todo.pop()!;
+        if (set.has(low)) continue;
+        set.add(low);
+        for (const user of users.get(low) ?? []) if (!set.has(user)) todo.push(user);
+      }
+    }
+    this.relative = { names: this.names, set };
+    return set;
+  }
+
+  /** The references of a formula in a cell, those of the names it uses as that cell reads them. */
+  private refsAt(text: string, home: Sheet, row: number, col: number): RefToken[] {
+    const names = this.relativeNames();
+    if (!names || !usesName(text, names)) return this.refsIn(text, home);
+    const used: DefinedName[] = [], seen = new Set<DefinedName>();
+    const add = (words: Iterable<string>) => {
+      for (const w of words) { const n = this.nameFor(w, home); if (n && !seen.has(n)) { seen.add(n); used.push(n); } }
+    };
+    add(namesUsed(text));
+    for (let i = 0; i < used.length; i++) add(this.partsOf(used[i]).used);
+    const out = formulaRefs(text);
+    const sums = (tree: Node | CellError) => { if (!isError(tree)) pushAll(out, sumRangesIn(tree, (name) => this.nameReference(name, home, { row, col }))); };
+    if (SUMS_IF.test(text)) sums(this.parse(text));
+    for (const n of used) {
+      const relative = isRelativeName(n);
+      for (const r of this.partsOf(n).refs) out.push(relative ? nameRefAt(r, row, col) : r);
+      if (SUMS_IF.test(n.formula)) sums(this.nameTree(n, { row, col }));
+    }
+    return out;
+  }
+
+  /** The references each name's formula holds, and the names it uses, read once. */
+  private nameParts = new WeakMap<DefinedName, { refs: RefToken[]; used: Set<string> }>();
+  private partsOf(n: DefinedName): { refs: RefToken[]; used: Set<string> } {
+    let p = this.nameParts.get(n);
+    if (!p) this.nameParts.set(n, (p = { refs: formulaRefs(n.formula), used: namesUsed(n.formula) }));
+    return p;
+  }
+
+  /** A name's formula, as a cell reads it. */
+  private nameTree(n: DefinedName, at: { row: number; col: number } | undefined): Node | CellError {
+    const tree = this.parse(n.formula.startsWith('=') ? n.formula : '=' + n.formula);
+    return at && !isError(tree) && isRelativeName(n) ? nameTreeAt(tree, at.row, at.col) : tree;
+  }
+
+  private nameReference(name: string, home: Sheet, at?: { row: number; col: number }): RefToken | undefined {
     // A chain of aliases can visit at most this many names before repeating one.
     for (let depth = 0; depth < this.names.length; depth++) {
       const d = this.nameFor(name, home);
       if (!d) return undefined;
-      const tree = this.parse(d.formula);
+      const tree = this.nameTree(d, at);
       if (isError(tree)) return undefined;
       if (tree.t !== 'name') return tree.t === 'ref' ? tree.v : undefined;
       name = tree.v;
@@ -4063,7 +4162,7 @@ export class Workbook {
   private namedRefsIn(text: string, home: Sheet): RefToken[] {
     let refs = formulaRefs(text);
     // SUMIF(A1:A10,">0",B1) reads B1:B10
-    if (/\b(?:SUMIF|AVERAGEIF)\s*\(/i.test(text)) {
+    if (SUMS_IF.test(text)) {
       const tree = this.parse(text);
       if (!isError(tree)) refs = [...refs, ...sumRangesIn(tree, (name) => this.nameReference(name, home))];
     }
@@ -4197,7 +4296,7 @@ export class Workbook {
     nodes.forEach((n, i) => {
       if (i >= formulaCount) return;
       const seen = new Set<number>();
-      const refs = this.refsIn(n.text, n.s);
+      const refs = this.refsAt(n.text, n.s, rowOf(n.key), colOf(n.key));
       for (const ref of refs) {
         if (ref.broken) continue;
         const s = ref.sheet !== undefined ? this.sheetNamed(ref.sheet) : n.s;
@@ -4328,7 +4427,7 @@ export class Workbook {
 
   /** Does a formula's text, or a name it uses, name all of a block of cells? */
   private namesInText(n: FormulaNode, s: Sheet, r: Range): boolean {
-    return this.refsIn(n.text, n.s).some((ref) => {
+    return this.refsAt(n.text, n.s, rowOf(n.key), colOf(n.key)).some((ref) => {
       if (ref.broken || ref.spill || (ref.sheet !== undefined ? this.sheetNamed(ref.sheet) : n.s) !== s) return false;
       const R = refRange(ref);
       return R.r1 <= r.r1 && R.r2 >= r.r2 && R.c1 <= r.c1 && R.c2 >= r.c2;
@@ -5486,7 +5585,7 @@ export class Workbook {
         const memo = this.nameMemo;
         const kept = memo?.get(d);
         if (kept !== undefined) return kept;
-        const tree = this.parse(d.formula.startsWith('=') ? d.formula : '=' + d.formula);
+        const tree = this.nameTree(d, h!.home);
         if (tree instanceof CellError) return tree;
         this.namesBusy.add(d);
         const loops = this.nameLoops;
@@ -5498,7 +5597,7 @@ export class Workbook {
           this.namesBusy.delete(d);
         }
       },
-      nameRef: (nm) => this.nameReference(nm, home),
+      nameRef: (nm) => this.nameReference(nm, home, h!.home),
       spill: (sheet, row, col) => {
         const s = sheetOf(sheet);
         if (!s) return ERR.ref();
@@ -5646,7 +5745,7 @@ function caseOrder(a: string, b: string): number {
 }
 
 /** Do a cell before and after a change hold the same thing, its look aside? */
-const sameContent = (a: Cell | undefined, b: Cell | undefined): boolean => a?.input === b?.input && a?.structure === b?.structure && a?.compound === b?.compound;
+const sameContent = (a: Cell | undefined, b: Cell | undefined): boolean => a?.input === b?.input && a?.structure === b?.structure && a?.compound === b?.compound && a?.rich === b?.rich;
 
 /** Whether a recorded change's value before and after are the same (by value; sheets themselves by identity). */
 function sameValue(a: unknown, b: unknown): boolean {

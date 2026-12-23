@@ -205,7 +205,7 @@ export function withMarksOf(p: ParaStyle, ...others: (ParaStyle | null | undefin
 export const copiedEntries = new WeakSet<object>();
 
 /** What an index entry or marked citation says, to tell two that say the same, in whatever order each was written. */
-const saysOf = (x: object): string => JSON.stringify(Object.entries(x).filter(([, v]) => v !== undefined && v !== false).sort(([a], [b]) => (a < b ? -1 : 1)));
+export const saysOf = (x: object): string => JSON.stringify(Object.entries(x).filter(([, v]) => v !== undefined && v !== false).sort(([a], [b]) => (a < b ? -1 : 1)));
 
 /** Index entries or marked citations with others put after them, less those that say the same as one there (of one the document had and one copied with Track Changes on, the document's stays, for when the copy is rejected). */
 export function onceEach<T extends object>(own: readonly T[] | undefined, more: readonly T[] | undefined): T[] {
