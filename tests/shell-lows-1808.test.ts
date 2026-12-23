@@ -114,8 +114,11 @@ describe('the Zotero connection kept on this computer', () => {
   };
   it('that can’t be read just now is said, and Sync with Zotero doesn’t open as if there were none', async () => {
     const { said, dialog } = await sync(async () => { throw new Error('the file is locked'); });
-    expect(said.join()).toMatch(/could not be read \(the file is locked\)/);
-    expect(dialog).toBeNull();
+    // (asked, since one that can never be read would keep the person out for good: nothing to fill in until Enter Again)
+    expect(said).toEqual([]);
+    expect(dialog!.textContent).toMatch(/could not be read \(the file is locked\)/);
+    expect(dialog!.querySelector('input')).toBeNull();
+    dialog!.remove();
   });
   it('that is damaged can be made again, saying why the window is empty', async () => {
     const { said, dialog } = await sync(async () => online.parseZoteroLink('{"libr'));
