@@ -13,6 +13,7 @@ import type { Measure } from '../editor/arrange';
 import { arrowTextRefs, labelsOf } from './scheme-layout';
 import { captionSpecies } from './species';
 import { figureHeld } from '../editor/frames';
+import { plainText } from '../richtext';
 
 /** A closed shape drawn round things: a box, an oval or a design shape, not a picture, a table, a line, a ring's fill, an orbital or a frame. */
 const outlines = (s: Shape): boolean => (s.kind === 'rect' || s.kind === 'oval' || s.kind === 'geo') && !s.frame && !s.holder && !s.pin && !s.orb && !isDataFrame(s);
@@ -101,6 +102,12 @@ export function moveShapesRound(doc: Doc, round: ReadonlyMap<string, readonly nu
   for (const id of ids) moveItemShape(doc, id, d, mine);
 }
 
+/** Text at a corner that is the bracket's own sign, a ‡ or a charge, and no number or name of the structure next to it. */
+const SIGN = /^(?:[‡†*]{1,2}|\d?[+\-−–⁺⁻]|\+{2,4}|[-−–]{2,4}|[+\-−–]\d|[⁰¹²³⁴⁵⁶⁷⁸⁹]?[⁺⁻])$/;
+
+/** How far apart two boxes are, 0 where they meet. */
+const apart = (a: Item['box'], b: Item['box']): number => Math.hypot(Math.max(0, a.x1 - b.x2, b.x1 - a.x2), Math.max(0, a.y1 - b.y2, b.y1 - a.y2));
+
 /** How far from a bracket's or box's side, in bond lengths, text still belongs to it. */
 const BESIDE_BONDS = 0.75;
 
@@ -109,7 +116,7 @@ const BESIDE_BONDS = 0.75;
  * ref: a ‡ or a charge at a corner, or a short name, which goes where its bracket goes. Not text a step reads as its
  * own (a reagent, a species, a + sign between two) or an arrow with a structure at one end only has over or under
  * it, a number under another structure (labelsOf), text tied to a structure, grouped text, text of a diagram, a
- * locked figure or a frame the structure isn't in, or text taller than the box.
+ * locked figure or a frame the structure isn't in, text nearer another structure, or text taller than the box.
  */
 export function textBeside(doc: Doc, items: readonly Item[], round: ReadonlyMap<string, readonly number[]>): Map<string, number[]> {
   const out = new Map<string, number[]>();
@@ -127,10 +134,11 @@ export function textBeside(doc: Doc, items: readonly Item[], round: ReadonlyMap<
     frames.push(new Set(s.frame.atoms));
   }
   const atomsAt = new Map(items.map((it) => [it.ref, it.atoms]));
-  /** Whether text `it` is another structure's number, or in a frame the structure `ref` isn't in. */
-  const elsewhere = (it: Item, ref: string): boolean => {
+  const sign = (it: Item): boolean => SIGN.test(plainText(doc.captions.get(it.caption!)!.runs).trim());
+  /** Whether text `it`, `gap` from the box of the structure `ref`, is another structure's number or nearer to it, or in a frame `ref` isn't in. A ‡ or a charge is the box's own. */
+  const elsewhere = (it: Item, ref: string, gap: number): boolean => {
     const st = labeled.get(it.ref);
-    return (st !== undefined && st !== ref) || !!framed.get(it.caption!)?.some((k) => !atomsAt.get(ref)?.some((id) => frames[k].has(id)));
+    return (!sign(it) && ((st !== undefined && st !== ref) || items.some((o) => o.atoms.length > 0 && o.ref !== ref && apart(it.box, o.box) < Math.abs(gap)))) || !!framed.get(it.caption!)?.some((k) => !atomsAt.get(ref)?.some((id) => frames[k].has(id)));
   };
   const near = BESIDE_BONDS * doc.style.bondLength;
   const boxes = [...round].map(([ref, ids]) => ({ ref, box: boxOf(ids.flatMap((id) => { const s = doc.shapes.get(id)!; return turnedCorners(s, shapeMid(s), shapeTurn(s)); })) }));
@@ -142,7 +150,7 @@ export function textBeside(doc: Doc, items: readonly Item[], round: ReadonlyMap<
       if (t.y2 < b.y1 - near || t.y1 > b.y2 + near || t.y2 - t.y1 > b.y2 - b.y1) continue;
       // (from its side, right or left; text that starts well inside isn't beside it)
       const gap = Math.min(...[t.x1 - b.x2, b.x1 - t.x2].filter((g) => g > -near / 2).map(Math.abs));
-      if (gap <= least && !elsewhere(it, ref)) { least = gap; best = ref; }
+      if (gap <= least && !elsewhere(it, ref, gap)) { least = gap; best = ref; }
     }
     if (best !== undefined) { const list = out.get(best); if (list) list.push(it.caption!); else out.set(best, [it.caption!]); }
   }

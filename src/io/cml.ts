@@ -474,7 +474,7 @@ export function c4wBondLook(b: Element, order: number): { display?: Bond['displa
   const stereo = stereoMark(all(b, 'bondStereo')[0], order);
   const own = b.getAttributeNS(C4W_NS, 'display') ?? b.getAttribute('c4w:display');
   const says = own && own !== 'solid' && (DISPLAYS as readonly string[]).includes(own) && (STEREO_OUT[own as Bond['display']] ?? '') === stereo ? own as Bond['display'] : stereo === 'Thick' ? 'bold' : order === PARTIAL && !stereo && own !== 'solid' ? 'dash' : undefined;
-  const guessed = !stereo && (b.getAttributeNS(C4W_NS, 'faceGuessed') ?? b.getAttribute('c4w:faceGuessed')) === 'true';
+  const guessed = stereo !== 'W' && stereo !== 'H' && (b.getAttributeNS(C4W_NS, 'faceGuessed') ?? b.getAttribute('c4w:faceGuessed')) === 'true';
   return { ...(says ? { display: says } : {}), ...(guessed ? { faceGuessed: true } : {}) };
 }
 /** The look a bond's CML stereo mark (or, for a partial bond, its order) says: one written with another has a c4w:display. */
