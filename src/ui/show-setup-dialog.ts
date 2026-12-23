@@ -57,9 +57,10 @@ export function setUpShow(setup: ShowSetup | undefined, shows: CustomShow[], sli
     const opt = el('fieldset');
     opt.append(el('legend', undefined, 'Show options'));
     const loop = check('Loop continuously until Esc', !!s.loop || s.type === 'kiosk', 'After the last slide the show starts again from the first');
+    const black = check('End with black slide', !s.noEndScreen, 'Off: the show stays on the last slide until Esc');
     const noNarr = check('Show without narration', !!s.noNarration, 'Narration recorded with Record is not played');
     const noAnim = check('Show without animation', !!s.noAnimation, 'Each slide comes in with everything on it');
-    opt.append(loop.l, noNarr.l, noAnim.l);
+    opt.append(loop.l, black.l, noNarr.l, noAnim.l);
     // slides
     const which = el('fieldset');
     which.append(el('legend', undefined, 'Show slides'));
@@ -99,6 +100,8 @@ export function setUpShow(setup: ShowSetup | undefined, shows: CustomShow[], sli
         chosen = null;
       }
       manual.i.disabled = kiosk;
+      // (a show that starts over has no end)
+      black.i.disabled = loop.i.checked;
       // the From and To boxes count only with From picked (they keep their numbers while off)
       from.disabled = to.disabled = !range.i.checked;
     };
@@ -117,6 +120,7 @@ export function setUpShow(setup: ShowSetup | undefined, shows: CustomShow[], sli
       const t = [...types].find(([, i]) => i.checked)?.[0] ?? 'speaker';
       const out: ShowSetup = { type: t };
       if (loop.i.checked && t !== 'kiosk') out.loop = true;
+      if (!black.i.checked) out.noEndScreen = true;
       if (noNarr.i.checked) out.noNarration = true;
       if (noAnim.i.checked) out.noAnimation = true;
       if (manual.i.checked && t !== 'kiosk') out.manual = true;

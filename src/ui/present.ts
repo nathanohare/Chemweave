@@ -66,6 +66,8 @@ export interface ShowOptions {
   manual?: boolean;
   /** Back to the first slide after the last, until Esc. */
   loop?: boolean;
+  /** Past the last slide the show stays on it until Esc: no black end screen (a rehearsal, which times the last slide, still has one). */
+  noEndScreen?: boolean;
   /** At a kiosk: full screen, going on by itself, round again; clicks only follow links and buttons. */
   kiosk?: boolean;
   /** In the window, with Back and Next below (a show browsed by one person, Reading View). */
@@ -171,6 +173,7 @@ export class Presenter {
     player.useTimings = !opts.manual && !opts.rehearse;
     player.onPastEnd = () => {
       if ((opts.loop || opts.kiosk) && !opts.rehearse) { player.show(player.first, { transition: true }); return; }
+      if (opts.noEndScreen && !opts.rehearse) return;
       this.blank = 'end';
       // a rehearsal's last slide ends here, not when the end screen is left (that wait is not its time)
       this.closeSlide();

@@ -14,6 +14,8 @@ export interface ShowSetup {
   type: ShowType;
   /** Go back to the start after the last slide, until Esc (always so at a kiosk). */
   loop?: boolean;
+  /** The show stays on its last slide until Esc, with no black screen after it (End with black slide off). */
+  noEndScreen?: boolean;
   /** Recorded narrations are not played. */
   noNarration?: boolean;
   /** Animations are not played: each slide comes in with everything on it. */
@@ -49,16 +51,22 @@ export function showOrder(slides: { id: number; hidden?: boolean }[], setup: Sho
   return out;
 }
 
+const CI_NS = 'urn:chem-illustrator:slides';
+/** The id of the extension that says the show ends on its last slide. */
+const END_EXT = '{6D1F0B52-3C8E-4A97-8E24-5B7C90D3A1F6}';
+
 /** The show settings as PowerPoint's p:showPr (empty when they are all as a new deck has them). */
 export function showPrXml(setup: ShowSetup | undefined, shows: CustomShow[]): string {
   const s = setup ?? defaultShow();
   const custom = s.custom !== undefined && shows.some((c) => c.id === s.custom) ? s.custom : undefined;
-  const plain = s.type === 'speaker' && !s.loop && !s.noNarration && !s.noAnimation && !s.manual && custom === undefined && s.from === undefined && s.to === undefined;
+  const plain = s.type === 'speaker' && !s.loop && !s.noEndScreen && !s.noNarration && !s.noAnimation && !s.manual && custom === undefined && s.from === undefined && s.to === undefined;
   if (plain) return '';
   const attrs = `${s.loop || s.type === 'kiosk' ? ' loop="1"' : ''}${s.noNarration ? ' showNarration="0"' : ' showNarration="1"'}${s.noAnimation ? ' showAnimation="0"' : ''}${s.manual ? ' useTimings="0"' : ''}`;
   const kind = s.type === 'kiosk' ? '<p:kiosk/>' : s.type === 'window' ? '<p:browse/>' : '<p:present/>';
   const which = custom !== undefined ? `<p:custShow id="${custom}"/>` : s.from !== undefined || s.to !== undefined ? `<p:sldRg st="${s.from ?? 1}" end="${s.to ?? 9999}"/>` : '<p:sldAll/>';
-  return `<p:showPr${attrs}>${kind}${which}</p:showPr>`;
+  // (PowerPoint keeps this one with the program, not the file: here it goes with the show, in an extension PowerPoint passes over)
+  const end = s.noEndScreen ? `<p:extLst><p:ext uri="${END_EXT}"><ci:endSlide xmlns:ci="${CI_NS}" val="0"/></p:ext></p:extLst>` : '';
+  return `<p:showPr${attrs}>${kind}${which}${end}</p:showPr>`;
 }
 
 /** Custom shows as PowerPoint's p:custShowLst; `rel` gives each slide's relationship id in presentation.xml (by its id). */
@@ -84,6 +92,8 @@ export function readShowPr(root: Element | null): ShowSetup | undefined {
   if (!yes(pr.getAttribute('showNarration'), false)) out.noNarration = true;
   if (!yes(pr.getAttribute('showAnimation'), true)) out.noAnimation = true;
   if (!yes(pr.getAttribute('useTimings'), true)) out.manual = true;
+  const end = kidsOf(kidsOf(pr, 'extLst')[0], 'ext').find((x) => x.getAttribute('uri') === END_EXT);
+  if (end && !yes(kidsOf(end, 'endSlide')[0]?.getAttribute('val') ?? null, true)) out.noEndScreen = true;
   const rg = kidsOf(pr, 'sldRg')[0];
   if (rg) {
     const st = Number(rg.getAttribute('st')), end = Number(rg.getAttribute('end'));
