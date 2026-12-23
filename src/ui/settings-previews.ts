@@ -5,6 +5,7 @@
 
 import { inkNearest, labelLetters } from '../chem/label-ink';
 import { newTextLook } from '../chem/arrow-text';
+import { stereoLook } from '../chem/stereo-look';
 import { chargePrefs, labelPieces, styleLabel, type AlkylLook } from '../chem/labels';
 import { Doc, type Atom } from '../model';
 import { lookCaption } from '../editor/tied-look';
@@ -503,6 +504,50 @@ function chargesThumb(build: (doc: Doc, L: number) => void, prefs: Partial<typeo
   const was = { ...chargePrefs };
   Object.assign(chargePrefs, { clear: false, outside: false }, prefs);
   try { return thumb(doc, SWATCH_W, h, SWATCH_SCALE); } finally { Object.assign(chargePrefs, was); }
+}
+
+/** A stereocenter with its label as these settings write it. */
+export function stereoSwatch(look: Partial<typeof stereoLook>, style?: DocStyle): HTMLElement {
+  const doc = new Doc();
+  if (style) doc.style = { ...style };
+  const L = doc.style.bondLength;
+  doc.bulk(() => {
+    const c = doc.addAtom(0, 0, 6, { showStereo: true }).id;
+    doc.addBond(c, doc.addAtom(-L * 0.866, L / 2).id, 1);
+    doc.addBond(c, doc.addAtom(L * 0.866, L / 2).id, 1);
+    doc.addBond(c, doc.addAtom(0, -L, 8).id, 1, 'wedge');
+    // (the letter is only an example: no rules are asked)
+    doc.stereo = { atom: (id) => (id === c ? 'R' : null), bond: () => null };
+  });
+  const was = { ...stereoLook };
+  Object.assign(stereoLook, look);
+  try { return thumb(doc, SWATCH_W, 1.5 * SWATCH_H, SWATCH_SCALE); } finally { Object.assign(stereoLook, was); }
+}
+
+/** How far an arrow key moves a selection, and how far with Shift, measured as on a technical drawing: to scale with each other, the longer one always 170 pixels. */
+export function nudgePreview(small: number, large: number, dark = false): HTMLElement {
+  const W = 232, H = 84, x0 = 26;
+  const { canvas, ctx } = sized(W, H);
+  if (!ctx) return canvas;
+  const ink = dark ? '#ddd' : '#111', scale = 170 / Math.max(small, large);
+  ctx.fillStyle = dark ? '#1e1e1e' : '#fff';
+  ctx.fillRect(0, 0, W, H);
+  ctx.font = '11px sans-serif';
+  ctx.textBaseline = 'middle';
+  [['Arrow key', small], ['Shift+arrow key', large]].forEach(([name, pt], i) => {
+    const y = 26 + i * 38, x1 = x0 + Number(pt) * scale;
+    ctx.fillStyle = ctx.strokeStyle = ink;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (const x of [x0, x1]) { ctx.moveTo(x, y - 5); ctx.lineTo(x, y + 5); }
+    ctx.moveTo(x0, y);
+    ctx.lineTo(x1, y);
+    ctx.stroke();
+    // (heads only where there is room for them between the marks)
+    if (x1 - x0 > 14) for (const [x, d] of [[x0, 6], [x1, -6]]) { ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + d, y - 3); ctx.lineTo(x + d, y + 3); ctx.fill(); }
+    ctx.fillText(`${name}: ${Math.round(Number(pt) * 100) / 100} pt`, x0, y - 13);
+  });
+  return canvas;
 }
 
 /** An alkoxide whose bond runs up past the O⁻'s charge: cut short there, or the charge moved out of its way. */

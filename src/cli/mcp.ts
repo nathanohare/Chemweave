@@ -8,7 +8,8 @@ import { resolve } from 'node:path';
 import { OUT_FORMATS, IN_EXTENSIONS, NAME_NOTE, readDrawings, writeDrawing, describe, captionTexts, drawingOfMany, structures, unreadNote, type Drawing } from './ops';
 import { writeNew, FileExists, extensionNote, convertFile } from './files';
 import { callApp } from './live';
-import { view, wholeArg, withBooleans, pngArgs, pagedInput, needFile, recordAt, str, outFormat, type Content } from './tool-args';
+import { setStereoLook } from '../chem/stereo-look';
+import { STEREO_PROPS, view, wholeArg, withBooleans, pngArgs, pagedInput, needFile, recordAt, str, outFormat, type Content } from './tool-args';
 import { FIGURE_TOOLS, FIGURE_INSTRUCTIONS } from './figure-tools';
 
 /** The protocol versions this server speaks, newest first. */
@@ -26,6 +27,7 @@ interface Tool {
 const PNG_PROPS = {
   dpi: { type: ['number', 'string'], minimum: 10, maximum: 2400, description: 'PNG only: dots per inch (default 300).' },
   background: { type: 'string', description: 'PNG only: a CSS color behind the drawing, such as "white" (default transparent).' },
+  ...STEREO_PROPS,
 };
 
 const FORMAT_LIST = OUT_FORMATS.map((f) => `${f.format} (${f.about})`).join('; ');
@@ -424,6 +426,8 @@ export async function answer(raw: unknown, version: string): Promise<Json | null
       if (!tool) return fail(-32602, `Unknown tool: ${String(name)}`);
       const args = (isObject(msg.params?.arguments) ? msg.params!.arguments : {}) as Record<string, unknown>;
       try {
+        const looks = 'stereo_labels' in ((tool.inputSchema.properties ?? {}) as object) ? args : {};
+        setStereoLook(looks.stereo_labels, looks.stereo_size, { labels: '"stereo_labels"', size: '"stereo_size"' });
         const out = await tool.run(withBooleans(args, (tool.inputSchema.properties ?? {}) as Record<string, unknown>));
         return reply({ content: typeof out === 'string' ? [{ type: 'text', text: out }] : out });
       } catch (e) {

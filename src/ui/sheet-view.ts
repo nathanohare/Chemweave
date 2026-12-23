@@ -31,6 +31,7 @@ import { followLink, linkTip } from './links-ui';
 import { linkOfFormula } from '../links';
 import { typingPrefs } from '../text/typing';
 import type { InkPreview } from './page-ink';
+import { pageNudge, pageWheel, wheelBy, wheelZoomsPages } from '../editor/input-prefs';
 import { isSheetInk, sheetInkLine, sheetInkPath, turnedInk } from '../sheet/sheet-ink';
 import { lineNear } from '../design/ink';
 import { SheetObject, objectLook, shapePath, arrowHead, lineEnds, isLine, pictureCrop, pictureClip, cropDrawRect, pictureShown, NO_PICTURE } from '../sheet/sheet-objects';
@@ -1328,7 +1329,7 @@ export class SheetView {
     const arrows: Record<string, [number, number]> = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
     if (arrows[k]) {
       e.preventDefault();
-      const step = e.shiftKey ? 10 : 1;
+      const step = pageNudge(e.shiftKey);
       const b = this.sheetBox(c);
       this.replaceChart({ ...c, at: this.anchorAt(b.x + arrows[k][0] * step * this.zoom, b.y + arrows[k][1] * step * this.zoom) }, 'Move Chart');
       return true;
@@ -1688,7 +1689,7 @@ export class SheetView {
     const arrows: Record<string, [number, number]> = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
     if (arrows[k]) {
       e.preventDefault();
-      const step = (e.shiftKey ? 10 : 1) * this.zoom;
+      const step = pageNudge(e.shiftKey) * this.zoom;
       const b = this.sheetBox(o);
       this.replaceObject({ ...o, at: this.anchorAt(b.x + arrows[k][0] * step, b.y + arrows[k][1] * step) }, 'Move');
       return true;
@@ -4445,9 +4446,18 @@ export class SheetView {
   }
 
   private onWheel(e: WheelEvent): void {
-    if (!(e.ctrlKey || e.metaKey)) { this.wheelPane(e); return; }
+    const does = pageWheel(e);
+    if (does !== 'zoom') {
+      this.wheelPane(e);
+      // (scrolled by hand with Ctrl held, where no pane has taken it)
+      if (does !== 'scroll' || e.defaultPrevented) return;
+      e.preventDefault();
+      this.scroller.scrollBy(...wheelBy(e, this.scroller));
+      return;
+    }
     e.preventDefault();
-    this.setZoom(this.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1));
+    // (by how far it turned where the wheel alone zooms: two fingers on a trackpad send many small turns)
+    this.setZoom(this.zoom * (wheelZoomsPages() ? Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.03 : 0.001)) : e.deltaY < 0 ? 1.1 : 1 / 1.1));
   }
 
   /** The wheel over a split window's upper or left pane scrolls that pane. */

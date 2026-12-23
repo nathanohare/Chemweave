@@ -7,7 +7,7 @@ import { defaultInkLooks, parseInkLooks, type InkLooks } from './design/ink';
 import { DEFAULT_FOCAL_PREFS, parseFocalPrefs, type FocalPrefs } from './chem/focal';
 import { parseKbLayouts, type KbLayout } from './kb/tables';
 import { type OrientPrefs, DEFAULT_ORIENT, parseOrient } from './orientation-prefs';
-import { DEFAULT_NUDGE, parseNudge, type NudgePrefs, type WheelDoes } from './editor/input-prefs';
+import { DEFAULT_NUDGE, parseNudge, WHEEL_DOES, type NudgePrefs, type WheelDoes } from './editor/input-prefs';
 import { STEREO_SIZE_MAX, STEREO_SIZE_MIN } from './chem/stereo-look';
 import { type PageLook, DEFAULT_PAGE_LOOK, parsePageLook, readPageTag } from './page-grid';
 import type { PageSetup } from './model';
@@ -470,7 +470,7 @@ export function parseSettings(text: string | null | undefined): Settings {
   if (r.touchMode === 'auto' || r.touchMode === 'on' || r.touchMode === 'off') s.touchMode = r.touchMode;
   s.orient = parseOrient(r.orient);
   s.nudge = parseNudge(r.nudge);
-  if (r.wheel === 'scroll' || r.wheel === 'zoom') s.wheel = r.wheel;
+  if (WHEEL_DOES.includes(r.wheel as WheelDoes)) s.wheel = r.wheel as WheelDoes;
   s.pageLook = parsePageLook(r.pageLook);
   if (r.page === null) s.page = null;
   else if (r.page && typeof r.page === 'object') {

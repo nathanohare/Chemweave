@@ -25,6 +25,7 @@ import { fxCanvas, fxSideFor, hasFx, showsFx, traceShape } from '../render/pictu
 import { paintChartBox } from '../render/chart-box-paint';
 import { drawParaBorders, drawParaShading } from '../document/para-borders';
 import { meet } from './print-ink';
+import { pageWheel, wheelBy } from '../editor/input-prefs';
 
 /** Grey space round the pages, in pixels. */
 const PAD_X = 24;
@@ -196,14 +197,16 @@ export class DocView {
         if (Math.abs(this.wheelSum) >= 60) { this.turnPages(this.wheelSum > 0 ? 1 : -1); this.wheelSum = 0; }
         return;
       }
+      const does = pageWheel(e);
       // pages side by side: the wheel turns them
-      if (this.sideways && !(e.ctrlKey || e.metaKey) && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      if (this.sideways && does !== 'zoom' && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
         e.preventDefault();
         this.scroller.scrollLeft += e.deltaY;
         return;
       }
-      if (!(e.ctrlKey || e.metaKey)) return;
+      if (!does) return;
       e.preventDefault();
+      if (does === 'scroll') { this.scroller.scrollBy(...wheelBy(e, this.scroller)); return; }
       const r = this.scroller.getBoundingClientRect();
       this.setZoom(this.zoom * Math.exp(-e.deltaY * 0.0015), { x: e.clientX - r.left, y: e.clientY - r.top });
     }, { passive: false });
