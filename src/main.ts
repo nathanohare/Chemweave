@@ -1765,7 +1765,9 @@ function textSelected(): boolean {
 /** Copy the selection; with nothing selected nothing is copied and the clipboard is left as it was (the maintainer). */
 function copy(): Promise<void> {
   if (!editor.hasSelection()) { flash(WHY.copySelect); return Promise.resolve(); }
-  return copyDrawing(doc, editor.copySelection()).then((m) => { flash(m); }, (err) => { flash('Could not copy: ' + String(err)); });
+  // (with the text and chiral flag tied to a whole structure, and a table's cell structures, as Ctrl+drag copies them)
+  const picked = editor.copySelection();
+  return copyDrawing(doc, editor.copyTargets(picked), undefined, picked).then((m) => { flash(m); }, (err) => { flash('Could not copy: ' + String(err)); });
 }
 
 async function cut(): Promise<void> {
@@ -6317,7 +6319,8 @@ function copyCdxmlText(): Promise<void> | void {
   // that names one, as Copy As Molfile; a selection as a picture's drawing holds it, embedDrawingOf)
   // (with something selected, never null)
   // (a bond Shift+clicked out of the selection left out, as Copy leaves it: editor.copySelection)
-  const sel = chemistrySelection(doc, editor.copySelection(), true)!;
+  // (one right-clicked atom stands for its whole structure, so its label and flag come too)
+  const sel = editor.copyTargets(chemistrySelection(doc, editor.copySelection(), true)!);
   const part = embedDrawingOf(doc, sel);
   if (isEmpty(part)) { flash(NOTHING_TO_COPY); return; }
   return copyText(writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
@@ -6327,7 +6330,7 @@ function copyCdxmlText(): Promise<void> | void {
 async function copySvgOfSelection(): Promise<void> {
   if (!editor.hasSelection()) { flash(WHY.copySelect); return; }
   // (a bond Shift+clicked out of the selection left out, as Copy leaves it)
-  const sel = editor.copySelection();
+  const sel = editor.copyTargets(editor.copySelection());
   // (with the drawing inside, so the SVG pastes back here as the drawing, written before the picture is waited for:
   // another tab can come to the front meanwhile. Only what the picture shows, picture-embed.ts; not with a cropped
   // picture, which the drawing keeps whole)
@@ -16689,7 +16692,7 @@ splitInsert.addEventListener('click', async () => {
   if (!pair || cellEdit) return;
   editor.closeCaption();
   const live = ws.pane === pair.drawing || ws.active === pair.drawing;
-  const part = copiedDrawing(ws.docOf(pair.drawing), live && editor.hasSelection() ? editor.copySelection() : null);
+  const part = copiedDrawing(ws.docOf(pair.drawing), live && editor.hasSelection() ? editor.copyTargets(editor.copySelection()) : null);
   if (isEmpty(part)) { flash('Draw something first.'); return; }
   if (ws.active !== pair.target) showTab(pair.target);
   if (pair.target.mode === 'document') {
