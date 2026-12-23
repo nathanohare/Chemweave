@@ -784,7 +784,10 @@ export class DocLayouter {
     const objWidth = new Map<number, number>();
     paraRuns.forEach((runs, p) => { for (const r of runs) if (r.obj !== undefined) objWidth.set(r.obj, widthOf(p)); });
     // (one in a header or footer: between the margins of the sections that show it, the narrowest of them)
-    secs.forEach((x, i) => { for (const b of Object.values(x.hf.bodies ?? {})) for (const r of b?.runs ?? []) if (r.obj !== undefined) objWidth.set(r.obj, Math.min(objWidth.get(r.obj) ?? Infinity, Math.max(36, geoms[i].fullW))); });
+    // (sections linked to one another share its text, so its width comes first and the text is read once)
+    const hfWidth = new Map<HfBody, number>();
+    secs.forEach((x, i) => { for (const b of Object.values(x.hf.bodies ?? {})) if (b) hfWidth.set(b, Math.min(hfWidth.get(b) ?? Infinity, Math.max(36, geoms[i].fullW))); });
+    for (const [b, w] of hfWidth) for (const r of b.runs) if (r.obj !== undefined) objWidth.set(r.obj, Math.min(objWidth.get(r.obj) ?? Infinity, w));
     const sizes = new Map<number, { w: number; h: number }>(), rooms = new Map<number, number>();
     for (const [k, o] of Object.entries(t.objects)) {
       // (one in its line, with its frame's or shadow's; a floating one can stand in the margin)

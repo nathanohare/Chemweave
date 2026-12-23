@@ -186,6 +186,22 @@ describe('the width of a picture in a header', () => {
     expect(layouter().layout(doc).hfs[0].objects[0].w).toBeCloseTo(500, 3);
   });
 
+  it('is that of the narrowest of the sections linked to it, whose text is read once for them all', () => {
+    const reads = (n: number): number => {
+      const t = docOf(many(n), { 1: picture(600, 60) }), runs = textOf(t, [['#1']]).runs;
+      let read = 0;
+      // (counted by what goes through the text)
+      const counted = new Proxy(runs, { get: (a, k, r) => { if (k === Symbol.iterator) read++; return Reflect.get(a, k, r) as unknown; } });
+      const hf = { ...t.hf, numbers: 'none', bodies: { header: { runs: counted, paras: [{}] } } } as HeaderFooter;
+      const paras = t.paras.map((p, i) => (i ? { ...p, section: { kind: 'nextPage', page: { ...t.page, w: i === 1 ? 250 : 600 } } } : p));
+      const lay = layouter().layout({ ...t, hf, paras } as DocText);
+      const got = read;
+      expect(lay.hfs[0].objects[0].w).toBeCloseTo(150, 3);
+      return got;
+    };
+    expect(reads(40) - reads(4)).toBeLessThan(36);
+  });
+
   it('is not narrowed to a column', () => {
     const t = withHf('header', [['#1']], { 1: picture(600, 60) });
     const lay = layouter().layout({ ...t, page: { ...t.page, cols: 2, colGap: 20 } });
