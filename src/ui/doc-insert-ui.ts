@@ -5,7 +5,7 @@
 import * as rt from '../richtext';
 import type { ParaStyle } from '../model';
 import type { TextEditing } from '../text/editing';
-import { paraAt, paraRange } from '../text/paragraphs';
+import { paraAt, paraRange, parasToPaste } from '../text/paragraphs';
 import type { DocFile } from '../document/doc-file';
 import { COMPOUND, OBJECT_CHAR, fieldTexts, flatRuns, innerObjects, nextObjectId, objectOffsets, type DocObject, type DocText } from '../document/document';
 import { DATE_FORMATS, FIELD_LIST, defaultPicture, fieldEnv, formatDate, type DocProps, type FieldCode, type FieldObj } from '../document/fields';
@@ -171,7 +171,7 @@ export class DocInsertUI {
   private insertPart(p: QuickPart): void {
     const ed = this.host.ed();
     // the part's text in its own look (bold, a style's font…), its paragraphs' settings with it
-    ed.replace(ed.start, ed.end, p.runs.map((r) => ({ ...r })), p.paras.length > 1 ? p.paras.map((q) => ({ ...q })) : undefined, 'Insert Quick Part');
+    ed.replace(ed.start, ed.end, p.runs.map((r) => ({ ...r })), parasToPaste(p.paras)?.map((q) => ({ ...q })), 'Insert Quick Part');
     this.host.focus();
   }
 
