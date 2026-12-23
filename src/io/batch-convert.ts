@@ -82,9 +82,12 @@ export function splitSdf(text: string): { name: string; molblock: string }[] {
   return out;
 }
 
+/** A text file's lines, whichever way they end: \r\n (Windows), \n, or \r alone (old Mac programs). */
+export const fileLines = (text: string): string[] => text.split(/\r\n?|\n/);
+
 /** The lines of a SMILES file: the SMILES, then an optional name after a space or tab. */
 export function splitSmilesList(text: string): { name: string; smiles: string }[] {
-  return text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
+  return fileLines(text).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
     // (a CXSMILES's |…| block, after a space, is part of the SMILES, as RDKit's SMILES reader takes it)
     .map((l) => {
       const cx = cxMatch(l);
@@ -92,7 +95,7 @@ export function splitSmilesList(text: string): { name: string; smiles: string }[
       // anything else, "| 5 g |", are a remark, kept with the name)
       const block = cx && (!cx[2].trim() || /:|(?:^|,)\s*(?:\(|\$[^$]*\$|(?:r|abs)\s*(?:,|$))/.test(cx[2]));
       if (cx && block && !/^\S/.test(cx[3])) return { smiles: `${cx[1]} |${cx[2]}|`, name: cx[3].trim() };
-      const m = /^(\S+)(?:\s+(.*))?$/.exec(l)!;
+      const m = /^(\S+)(?:\s+(\S[^]*))?$/.exec(l)!;
       return { smiles: m[1], name: (m[2] ?? '').trim() };
     })
     .filter((x) => !/^smiles$/i.test(x.smiles));

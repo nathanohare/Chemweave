@@ -54,7 +54,7 @@ function isTint(v: string): boolean {
 
 /** Whether a style attribute paints a light color behind something (a cell's or a box's background). */
 function lightInCss(css: string): boolean {
-  const last = [...css.matchAll(/(?:^|;)\s*(?:background(?:-color)?|fill)\s*:\s*([^;]+)/gi)].pop();
+  const last = [...css.matchAll(/(?:^|;)\s*(?:background(?:-color)?|fill)\s*:\s*([^;\s][^;]*)/gi)].pop();
   return !!last && (last[1].match(/#[0-9a-fA-F]{3,8}\b|(?:rgb|hsl)a?\([^)]*\)|\b[a-zA-Z]+\b/g) ?? []).some(isTint);
 }
 
@@ -72,7 +72,7 @@ const paintOfCss = (prop: string): Paint | null => CSS_PAINT[prop] ?? (/^border(
 
 /** CSS declarations (a style attribute's or a style sheet's) with their colors changed. */
 function recolorCss(css: string, mode: ColorMode, text: boolean): string {
-  return css.replace(/(^|[;{\s])([a-z-]+)(\s*:\s*)([^;}]+)/g, (all, pre: string, prop: string, colon: string, value: string) => {
+  return css.replace(/(^|[;{\s])([a-z-]+)(\s*:\s*)([^;}\s][^;}]*)/g, (all, pre: string, prop: string, colon: string, value: string) => {
     let p = paintOfCss(prop);
     if (!p) return all;
     if (p === 'fill' && prop === 'fill' && text) p = 'text';

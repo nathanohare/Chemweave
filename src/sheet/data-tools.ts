@@ -11,6 +11,7 @@ import { Value, isError, isPercent, readTyped, compareValues, sigFigs15, CellErr
 import { serialParts, dateSerial, daysInMonth } from './dates';
 import { copyNote } from './notes';
 import { structurePrint } from './structure-doc';
+import { fillOnSpill, type SpillHit } from './spill-guard';
 import { elementNumber } from '../chem/elements';
 import { cxMatch } from '../chem/reaction-io';
 import { criteriaNumber, wildcardFinder, wildcardSource } from './fn-criteria';
@@ -120,14 +121,14 @@ export interface FindMatcher {
   replace(text: string, by: string): string;
 }
 
-const SUBSCRIPTS = '₀₁₂₃₄₅₆₇₈₉₊₋−', PLAIN_FOR = '0123456789+--';
+const SUBSCRIPTS = '₀₁₂₃₄₅₆₇₈₉₊₋−\u2010\u2011', PLAIN_FOR = '0123456789+----';
 /**
  * A cell's text, or the words looked for, with subscript digits and signs as plain ones, so H2O
  * finds H₂O and H₂O finds H2O, as the app's other searches do (text/plain-scripts.ts, charPattern;
- * a minus sign counts as a hyphen there too). A superscript stays itself: a search for 2 must not
+ * a minus sign, the Unicode hyphen and a non-breaking hyphen count as a hyphen there too). A superscript stays itself: a search for 2 must not
  * find m². Each character stays one character, so a place in the result is the same place in the text.
  */
-const plainSubscripts = (text: string): string => text.replace(/[₀-₉₊₋−]/g, (c) => PLAIN_FOR[SUBSCRIPTS.indexOf(c)]);
+const plainSubscripts = (text: string): string => text.replace(/[₀-₉₊₋−\u2010\u2011]/g, (c) => PLAIN_FOR[SUBSCRIPTS.indexOf(c)]);
 
 /** The words looked for as a FindMatcher, its patterns built once. `asIs`: subscripts are told from plain characters (they were folded already). */
 export function findMatcher(asked: FindOptions, asIs = false): FindMatcher {
@@ -573,7 +574,7 @@ function fitLine(ys: number[]): { a: number; b: number } {
  * series ends before passing it (and goes on past a one-cell selection as far as it needs).
  * Returns how many cells were filled.
  */
-export function fillSeries(s: Sheet, R: Range, o: SeriesOptions): number {
+export function fillSeries(s: Sheet, R: Range, o: SeriesOptions, refused: SpillHit[] = []): number {
   const along = o.by === 'rows';
   const lineCount = along ? R.r2 - R.r1 + 1 : R.c2 - R.c1 + 1;
   let selected = along ? R.c2 - R.c1 + 1 : R.r2 - R.r1 + 1;
@@ -615,6 +616,8 @@ export function fillSeries(s: Sheet, R: Range, o: SeriesOptions): number {
     if (o.type === 'auto') {
       const src: Range = along ? { r1: R.r1 + l, c1: R.c1, r2: R.r1 + l, c2: R.c1 + known - 1 } : { r1: R.r1, c1: R.c1 + l, r2: rowAt(known - 1), c2: R.c1 + l };
       const dst: Range = along ? { ...src, c2: R.c2 } : { ...src, r2: R.r2 };
+      const hit = fillOnSpill(s, src, dst);
+      if (hit) { refused.push(hit); continue; }
       if ((along ? dst.c2 : dst.r2) > (along ? src.c2 : src.r2)) { s.fill(src, dst, true); filled += (along ? dst.c2 - src.c2 : dst.r2 - src.r2); }
       continue;
     }
