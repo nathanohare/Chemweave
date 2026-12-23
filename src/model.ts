@@ -20,7 +20,7 @@ import type { DiagramData } from './design/diagrams';
 import type { SmartData } from './chem/smart-scheme';
 import type { ChartBox } from './sheet/chart-box';
 import { AROMATIC_CHALCOGENS, GROUP_LIKE, aromaticCarbonIon, givesPairToMetal, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, metalBondRoom, negativeChargeSite, saturatedOnium, startsAsGroup } from './chem/elements';
-import { atomLabelGraph, labelAtomAt, labelGraph, NICKNAMES, type MiniGraph } from './chem/labels';
+import { atomLabelGraph, labelGraph, labelJoinAt, NICKNAMES, type MiniGraph } from './chem/labels';
 import { aromaticBondInRing, forgetAromaticRings, ringAromatic, systemKekule } from './chem/aromatic';
 import { labelCharge } from './label-charge';
 import { layoutText, ASCENT, PPT_ASCENT, PPT_SINGLE, type Measure } from './text/layout';
@@ -91,7 +91,7 @@ export function oxideBond(b: Bond, atom: (id: number) => Atom | undefined, bonds
 }
 /** Which atom of the label of `from`, read with `ext` other bonds, the arrow `b` of an oxide starts from: 0 is its first. */
 const oxideLabelAtom = (b: Bond, from: Atom, ext: number): number =>
-  (from.label && !from.group && b.beginAttach && labelAtomAt(from.label, ext, b.beginAttach, 0)) || 0;
+  (from.label && !from.group && b.beginAttach && labelJoinAt(from.label, ext, b.beginAttach, 0, false).k) || 0;
 /** oxideBond in a drawing. */
 export const isOxideBond = (doc: Doc, b: Bond): boolean =>
   b.display === 'dative' && oxideBond(b, (id) => doc.atoms.get(id), (id) => [...(doc.adj.get(id) ?? [])].map((x) => doc.bonds.get(x)!));
