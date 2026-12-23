@@ -135,6 +135,33 @@ describe('a workbook that uses one part in many places', () => {
     expect(own.book.sheets[0].charts.every((c) => c.file)).toBe(true);
     expect(own.warnings).not.toContain(CUT);
   });
+  it('charts of their own that share a large picture hold it once, and past a limit keep no more of the file\'s parts', async () => {
+    const C = 'http://schemas.openxmlformats.org/drawingml/2006/chart', n = 60, size = 9_000_000;
+    const chart = `<c:chartSpace xmlns:c="${C}" xmlns:a="${A}" xmlns:r="${R}"><c:chart><c:plotArea><c:lineChart><c:ser><c:idx val="0"/><c:order val="0"/><c:val><c:numRef><c:f>S0!$A$1:$A$3</c:f></c:numRef></c:val></c:ser></c:lineChart></c:plotArea></c:chart></c:chartSpace>`;
+    const frame = (i: number) => anchor(`<xdr:graphicFrame><xdr:nvGraphicFramePr><xdr:cNvPr id="${i + 2}" name="G${i}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><a:graphic><a:graphicData uri="${C}"><c:chart xmlns:c="${C}" r:id="c${i}"/></a:graphicData></a:graphic></xdr:graphicFrame>`, i);
+    const each = (f: (i: number) => [string, string | Uint8Array]) => Object.fromEntries(Array.from({ length: n }, (_, i) => f(i)));
+    const file = book(1, () => `${rows(3)}<drawing r:id="d"/>`, {
+      ...sheetRels(1, [['d', 'drawing', '../drawings/d.xml']]),
+      'xl/drawings/d.xml': drawing(Array.from({ length: n }, (_, i) => frame(i)).join('')),
+      'xl/drawings/_rels/d.xml.rels': rels(Array.from({ length: n }, (_, i) => [`c${i}`, 'chart', `../charts/chart${i}.xml`])),
+      'xl/media/image1.png': png(size),
+      ...each((i) => [`xl/charts/chart${i}.xml`, chart]),
+      ...each((i) => [`xl/charts/_rels/chart${i}.xml.rels`, rels([['p', 'image', '../media/image1.png']])]),
+    });
+    const btoaReal = globalThis.btoa;
+    let encoded = 0;
+    globalThis.btoa = (s: string) => { encoded += s.length; return btoaReal(s); };
+    try {
+      const got = await readXlsx(file), charts = got.book.sheets[0].charts;
+      expect(charts).toHaveLength(n);
+      const kept = charts.filter((c) => c.file);
+      expect(kept.length).toBeGreaterThan(5);
+      expect(kept.length).toBeLessThan(15);
+      expect(got.warnings).toContain(CUT);
+      // (made into text once for them all)
+      expect(encoded).toBeLessThan(size * 1.5);
+    } finally { globalThis.btoa = btoaReal; }
+  });
   it('links and rows hidden by default have a limit for the workbook, said', async () => {
     const linked = await readXlsx(book(6, () => '<sheetData/><hyperlinks><hyperlink ref="A1:J25000" location="S0!A1"/></hyperlinks>', {}));
     expect(linked.book.sheets.map((s) => !!s.cell(24_999, 9)?.link)).toEqual([true, true, true, true, false, false]);

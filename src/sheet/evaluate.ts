@@ -4,7 +4,7 @@
 // properties of a structure cell, or of SMILES text.
 
 import { tokenize, type Node, type RefToken } from './formula';
-import { MAX_COLS, MAX_ROWS, cellName, type Range } from './refs';
+import { MAX_COLS, MAX_ROWS, cellName, colOf, keyOf, rowOf, type Range } from './refs';
 import { CellError, ERR, Value, compareValues, isError, sigFigs15, toBool, toNumber, toText } from './values';
 import { Arg, Block, FnDef, Fn, LambdaValue, argsFrom, argsLike, array, at, eachNumber, firstError, isBlock, isMulti, lift, markEmptySlots, numArg, numbers, omitted, optNumber, meanOf, pairs, pastHeld, rowsOf, scalar } from './args';
 import { ARRAY_FUNCTIONS } from './fn-array';
@@ -69,6 +69,8 @@ export interface EvalHost {
   hasStructure?(sheet: string | undefined, row: number, col: number): boolean;
   /** Told each block of cells INDIRECT or OFFSET points at whose values are read while a formula is worked out (not one only its place is used of, as in ROW(INDIRECT(…)) or OFFSET(INDIRECT(…),…)). */
   madeRef?(r: RefToken): void;
+  /** Parts of an argument whose answers are kept as it is calculated, for cellPicked to read instead of calculating them again (keptParts). */
+  parts?: Map<Node, Arg | undefined>;
   /** Told the sum range SUMIF or AVERAGEIF reads when it is another size than the one given (oneCondition, fn-criteria.ts), so it may be nowhere in the formula's text. */
   sizedRef?(sheet: string | undefined, r: Range): void;
   /** SUM of one column, rows r1 to r2, from a running total down it; undefined when there is none to use. */
@@ -84,12 +86,18 @@ export class SeveralSheets extends Error {
  * The error of a reference whose sheet isn't there. One over several sheets that are there stops the formula instead: COUNT,
  * IFERROR or IF would take an error for an answer and give a wrong one, in place of the value Excel worked out.
  */
-const missingSheets = new WeakSet<CellError>();
+const badRefs = new WeakSet<CellError>();
+let badRefsMade = 0;
+/** An error of a reference itself (no such sheet, off the sheet, text that is none), told from one a cell holds. */
+function badRef(detail?: string): CellError {
+  const e = ERR.ref(detail);
+  badRefs.add(e);
+  badRefsMade++;
+  return e;
+}
 function noSheet(name: string, host: EvalHost): CellError {
   if (host.spansSheets?.(name)) throw new SeveralSheets(name);
-  const e = ERR.ref(`There is no sheet called "${name}"`);
-  missingSheets.add(e);
-  return e;
+  return badRef(`There is no sheet called "${name}"`);
 }
 
 /** A number as a cell holds it: −0 is 0, infinities and NaN are #NUM!. */
@@ -100,13 +108,17 @@ export function evaluate(n: Node, host: EvalHost): Value {
   return ownError(tidyValue(scalar(evalNode(n, host))));
 }
 
-/** A cell's own answer: its error is not the mark of a missing sheet (missingSheets) for the formulas that read the cell. */
-const ownError = (v: Value): Value => (isError(v) && missingSheets.has(v) ? new CellError(v.code, v.detail) : v);
+/** A cell's own answer: its error is not one of a reference (badRefs) for the formulas that read the cell. */
+const ownError = (v: Value): Value => (isError(v) && badRefs.has(v) ? new CellError(v.code, v.detail) : v);
 
 /** Work out a formula's tree, keeping an array (or block of cells) whole, to spill. */
-export function evaluateArg(n: Node, host: EvalHost): Arg {
-  const a = evalNode(n, host);
-  return isBlock(a) ? a : ownError(tidyValue(a));
+/** `forName`: the answer of a defined name, whose error of a reference stays one for the formula that uses the name. */
+export function evaluateArg(n: Node, host: EvalHost, forName = false): Arg {
+  const before = badRefsMade, a = evalNode(n, host);
+  if (forName) return isBlock(a) ? a : tidyValue(a);
+  if (!isBlock(a)) return ownError(tidyValue(a));
+  // (an array's cells hold its errors as any cell does; looked through only when this formula made one)
+  return badRefsMade === before ? a : { ...a, block: a.block.map((row) => row.map(ownError)) };
 }
 
 export function refRange(r: RefToken): Range {
@@ -123,16 +135,24 @@ function resolvedRange(r: RefToken, host: EvalHost): Range | CellError {
 }
 
 function evalNode(n: Node, host: EvalHost): Arg {
+  const parts = host.parts;
+  if (!parts?.has(n)) return workNode(n, host);
+  let a = parts.get(n);
+  if (a === undefined) parts.set(n, (a = workNode(n, host)));
+  return a;
+}
+
+function workNode(n: Node, host: EvalHost): Arg {
   switch (n.t) {
     // (a number written too large, 1E500, is #NUM!)
     case 'num': return tidyValue(n.v);
     case 'str': return n.v;
     case 'bool': return n.v;
-    case 'err': return new CellError(n.v);
+    case 'err': return n.v === '#REF!' ? badRef() : new CellError(n.v);
     case 'name': return nameValue(n.v, host);
     case 'ref': {
       const r = n.v;
-      if (r.broken) return ERR.ref();
+      if (r.broken) return badRef();
       if (r.sheet !== undefined && !host.hasSheet(r.sheet)) return noSheet(r.sheet, host);
       if (r.spill) {
         const sp = host.spill ? host.spill(r.sheet, r.a.row, r.a.col) : ERR.ref();
@@ -362,6 +382,8 @@ const lineStat = (f: (p: { n: number; slope: number; intercept: number; sxx: num
     sxx += k * x ** 2; syy += k * y ** 2; sxy += k * x * y;
   }
   if (sxx === 0) return ERR.div0('The x values are all the same');
+  // (values near 1E200: their squares are past the largest number, and 0 would pass for a slope)
+  if (!Number.isFinite(sxx) || !Number.isFinite(sxy)) return ERR.num();
   const slope = sxy / sxx;
   return f({ n, slope, intercept: my - slope * mx, sxx, syy, sxy });
 };
@@ -389,7 +411,7 @@ const FUNCTIONS: Record<string, FnDef> = {
   SLOPE: { min: 2, max: 2, fn: lineStat((p) => p.slope) },
   INTERCEPT: { min: 2, max: 2, fn: lineStat((p) => p.intercept) },
   RSQ: { min: 2, max: 2, fn: lineStat((p) => (p.syy === 0 ? ERR.div0() : (p.sxy * p.sxy) / (p.sxx * p.syy))) },
-  CORREL: { min: 2, max: 2, fn: lineStat((p) => (p.syy === 0 ? ERR.div0() : p.sxy / Math.sqrt(p.sxx * p.syy))) },
+  CORREL: { min: 2, max: 2, fn: lineStat((p) => (p.syy === 0 ? ERR.div0() : !Number.isFinite(p.syy) ? ERR.num() : !Number.isFinite(p.sxx * p.syy) ? p.sxy / Math.sqrt(p.sxx) / Math.sqrt(p.syy) : p.sxy / Math.sqrt(p.sxx * p.syy))) },
   STEYX: { min: 2, max: 2, fn: lineStat((p) => (p.n < 3 ? ERR.div0() : Math.sqrt(Math.max(0, p.syy - (p.sxy * p.sxy) / p.sxx) / (p.n - 2)))) },
   // FORECAST(x, known y's, known x's): the line's value at x
   FORECAST: {
@@ -666,6 +688,8 @@ function byLine(args: Arg[], byRow: boolean): Arg {
 
 /** Does argument k (from 0) of a function take one value (rather than a block of cells)? */
 export function takesOneValue(name: string, k: number): boolean {
+  // (the chemistry functions: a compound, then what to give of it)
+  if (Object.hasOwn(PROPERTIES, name) || Object.hasOwn(ISOTOPE_FUNCTIONS, name) || name === 'HAMMETT') return true;
   const which = Object.hasOwn(LIFTED, name) ? LIFTED[name] : 0;
   return typeof which === 'number' ? k < which : which(k);
 }
@@ -911,8 +935,8 @@ function errorOfCell(n: Node, err: CellError, host: EvalHost, inner = false): bo
     return !isError(r) && !r.broken && !r.spill && (r.sheet === undefined || host.hasSheet(r.sheet)) && (!inner || evalNode(n, host) === err);
   }
   if (n.t === 'at') return holdsError(n.x, err, host) || errorOfCell(n.x, err, host, true);
-  // (what a name for a formula, a LET or LAMBDA name given one, LET, IFERROR, or a LAMBDA hands back can't be told by where it came from: only a missing sheet's error is no cell's)
-  const maybe = () => !missingSheets.has(err);
+  // (what a name for a formula, a LET or LAMBDA name given one, LET, IFERROR, or a LAMBDA hands back can't be told by where it came from: only a reference's own error is no cell's)
+  const maybe = () => !badRefs.has(err);
   // (a name for several cells: its error is of the reference)
   if (n.t === 'name') return !refNamed(n, host) && (!!host.vars?.has(n.v.toUpperCase()) || host.name?.(n.v) !== undefined) && maybe();
   if (n.t === 'call') return maybe();
@@ -968,7 +992,7 @@ function refOf(n: Node, host: EvalHost): RefToken | CellError {
 
 /** A reference to the block r1:c1 to r2:c2 of a sheet; #REF! when it runs off the sheet. */
 function blockRef(sheet: string | undefined, r1: number, c1: number, r2: number, c2: number): RefToken | CellError {
-  if (r1 < 0 || c1 < 0 || r2 >= MAX_ROWS || c2 >= MAX_COLS || r2 < r1 || c2 < c1) return ERR.ref('The reference runs off the sheet');
+  if (r1 < 0 || c1 < 0 || r2 >= MAX_ROWS || c2 >= MAX_COLS || r2 < r1 || c2 < c1) return badRef('The reference runs off the sheet');
   const a = { row: r1, col: c1, absRow: true, absCol: true };
   if (r1 === r2 && c1 === c2) return { sheet, kind: 'cell', a };
   return { sheet, kind: 'range', a, b: { row: r2, col: c2, absRow: true, absCol: true } };
@@ -990,7 +1014,7 @@ function offsetRef(argNodes: Node[], host: EvalHost): RefToken | CellError {
   const dr = num(1, 0), dc = num(2, 0), h = num(3, r.r2 - r.r1 + 1), w = num(4, r.c2 - r.c1 + 1);
   for (const x of [dr, dc, h, w]) if (isError(x)) return x;
   const [DR, DC, H, W] = [dr, dc, h, w].map((x) => Math.trunc(x as number));
-  if (H < 1 || W < 1) return ERR.ref('Height and width must be 1 or more');
+  if (H < 1 || W < 1) return badRef('Height and width must be 1 or more');
   return blockRef(base.sheet, r.r1 + DR, r.c1 + DC, r.r1 + DR + H - 1, r.c1 + DC + W - 1);
 }
 
@@ -999,7 +1023,7 @@ function indirectRef(argNodes: Node[], host: EvalHost): RefToken | CellError {
   if (argNodes.length < 1 || argNodes.length > 2) return ERR.value('INDIRECT needs the reference as text, and optionally FALSE for R1C1 style');
   const t = scalar(evalNode(argNodes[0], host));
   if (isError(t)) return t;
-  if (typeof t !== 'string' || !t.trim()) return ERR.ref('INDIRECT needs a reference written as text');
+  if (typeof t !== 'string' || !t.trim()) return badRef('INDIRECT needs a reference written as text');
   let a1: boolean | CellError = true;
   if (argNodes.length > 1) {
     const v = scalar(evalNode(argNodes[1], host));
@@ -1008,7 +1032,7 @@ function indirectRef(argNodes: Node[], host: EvalHost): RefToken | CellError {
     if (isError(a1)) return a1;
   }
   const text = t.trim();
-  const bad = () => ERR.ref(`"${text}" is not a reference`);
+  const bad = () => badRef(`"${text}" is not a reference`);
   if (a1) {
     let toks;
     try { toks = tokenize(text).filter((x) => x.t !== 'ws'); } catch { return bad(); }
@@ -1018,14 +1042,14 @@ function indirectRef(argNodes: Node[], host: EvalHost): RefToken | CellError {
     if (toks.length !== 1 || toks[0].t !== 'ref') return bad();
     const ref = toks[0].v;
     // a single address written with a sheet but checked here, so a missing sheet is #REF!
-    if (ref.sheet !== undefined && !host.hasSheet(ref.sheet)) return ERR.ref(`There is no sheet called "${ref.sheet}"`);
+    if (ref.sheet !== undefined && !host.hasSheet(ref.sheet)) return badRef(`There is no sheet called "${ref.sheet}"`);
     return ref;
   }
   const bang = text.lastIndexOf('!');
   let sheet: string | undefined;
   if (bang >= 0) {
     sheet = text.slice(0, bang).replace(/^'(.*)'$/, '$1').replace(/''/g, "'");
-    if (!host.hasSheet(sheet)) return ERR.ref(`There is no sheet called "${sheet}"`);
+    if (!host.hasSheet(sheet)) return badRef(`There is no sheet called "${sheet}"`);
   }
   const m = /^R(\d+)C(\d+)(?::R(\d+)C(\d+))?$/i.exec(text.slice(bang + 1));
   if (!m) return bad();
@@ -1074,20 +1098,54 @@ function pickedRef(args: Arg[], r: RefToken): RefToken {
   return isError(one) ? r : one;
 }
 
-/** The one cell an argument reads: written, named, or picked by OFFSET, INDIRECT or INDEX (SUMIF starts its sum range there). */
+/** The functions cellPicked looks into. */
+const PICKS = new Set(['OFFSET', 'INDIRECT', 'INDEX', 'IF', 'CHOOSE', 'IFERROR', 'IFNA']);
+/** The parts of an argument cellPicked needs the answers of, to be kept as the argument is calculated: calculated again for each function inside another, a deep formula would take twice as long with every level. */
+function keptParts(a: Node, parts = new Map<Node, Arg | undefined>()): Map<Node, Arg | undefined> {
+  if (a.t === 'at') { parts.set(a.x, undefined); keptParts(a.x, parts); }
+  else if (a.t === 'fn' && PICKS.has(a.name)) for (const x of a.args) { parts.set(x, undefined); keptParts(x, parts); }
+  return parts;
+}
+
+/** The one cell an argument reads: written, named, or picked by one of PICKS (SUMIF starts its sum range there). */
 function cellPicked(a: Node, host: EvalHost): RefToken | undefined {
+  // (@ of several cells gives the one in the formula's own row or column)
+  if (a.t === 'at') return isMulti(evalNode(a.x, host)) ? undefined : cellPicked(a.x, host);
   if (a.t !== 'fn') return refNamed(a, host);
   // (looked at again only for its place: the cells it reads were told when it was calculated)
   const quiet = Object.create(host, { madeRef: { value: undefined } }) as EvalHost;
   const cell = (r: RefToken | CellError | undefined) => (r && !isError(r) && r.kind === 'cell' ? r : undefined);
   if (a.name === 'OFFSET' || a.name === 'INDIRECT') return cell(refOf(a, quiet));
-  if (a.name !== 'INDEX' || a.args.length < 2) return undefined;
-  const from = evalNode(a.args[0], quiet);
-  if (!isBlock(from) || !from.at) return undefined;
+  // (the answer IF and CHOOSE give, where one test decides)
+  if ((a.name === 'IF' && a.args.length > 1) || (a.name === 'CHOOSE' && a.args.length > 1)) {
+    const test = evalNode(a.args[0], quiet);
+    if (isMulti(test)) return undefined;
+    const i = a.name === 'CHOOSE' ? chooseIndex(scalar(test), a.args.length - 1) : toBool(scalar(test));
+    const pick = isError(i) ? undefined : a.args[i === true ? 1 : i === false ? 2 : i];
+    return pick && cell(cellPicked(pick, quiet));
+  }
+  if ((a.name === 'IFERROR' || a.name === 'IFNA') && a.args.length === 2) {
+    const first = evalNode(a.args[0], quiet);
+    if (isMulti(first)) return undefined;
+    const v = scalar(first), other = isError(v) && (a.name === 'IFNA' ? v.code === '#N/A' : v.code !== '#BUSY!');
+    return cell(cellPicked(a.args[other ? 1 : 0], quiet));
+  }
+  // (more arguments than INDEX has are its error)
+  if (a.name !== 'INDEX' || a.args.length < 2 || a.args.length > 3) return undefined;
+  let from = evalNode(a.args[0], quiet);
+  if (!isBlock(from)) {
+    // (one cell is a block of one: INDEX(B1,1,1))
+    const one = cell(cellPicked(a.args[0], quiet));
+    if (!one || one.broken || one.spill) return undefined;
+    from = { block: [[from]], h: 1, w: 1, at: { r: one.a.row, c: one.a.col }, ...(one.sheet !== undefined ? { sheet: one.sheet } : {}) };
+  }
+  if (!from.at) return undefined;
   const whole = blockRef(from.sheet, from.at.r, from.at.c, from.at.r + from.h - 1, from.at.c + from.w - 1);
   if (isError(whole)) return undefined;
   const args = [from, ...a.args.slice(1).map((x) => evalNode(x, quiet))];
   markEmptySlots(args, new Set(a.args.flatMap((x, i) => (isEmptySlot(x) ? [i] : []))));
+  // (a place outside the block is INDEX's own error)
+  if (isError(indexPlace(args))) return undefined;
   return cell(pickedRef(args, whole));
 }
 
@@ -1133,13 +1191,18 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
   const made: RefToken[] | null = name === 'INDEX' && host.madeRef && argNodes[0].t === 'fn' && (argNodes[0].name === 'INDIRECT' || argNodes[0].name === 'OFFSET') ? [] : null;
   const quiet = made ? Object.create(host, { madeRef: { value: (r: RefToken) => { made.push(r); } } }) as EvalHost : host;
   const args = argNodes.map((a, i) => {
-    const v = evalNode(a, i === 0 ? quiet : host);
+    // (the parts are read again below, for the cell a criteria function's range is)
+    const picks = RANGE_FIRST.has(name) && i !== 1 && (a.t === 'at' || a.t === 'fn');
+    const given = picks ? Object.create(host, { parts: { value: keptParts(a) } }) as EvalHost : i === 0 ? quiet : host;
+    let v = evalNode(a, given);
+    const ref = RANGE_FIRST.has(name) && (!isBlock(v) || (picks && v.h === 1 && v.w === 1 && !v.at)) ? cellPicked(a, given) : a.t === 'ref' || rangeSlot(name, i) ? refNamed(a, host) : undefined;
+    // (one cell INDEX gives as a row or column of one: INDEX(B1,,1))
+    if (picks && ref && isBlock(v)) v = v.block[0][0];
     // text in a single cell that is pointed at is left out of a sum, as in a range (only typed text is read as a number)
     if (BY_REFERENCE.has(name) && !isBlock(v) && !isError(v) && pointsAtCell(a, host)) return { block: [[v]], h: 1, w: 1 } as Block;
     // the range (and SUMIF's sum range) of the criteria functions, as the cell it is
     // (also when that cell holds an error: SUMIF(A1:A3,">0",B1) still adds B1:B3, an error counting only where it is added)
     // and SUBTOTAL's cell references, so hidden-row/nested-subtotal skipping and text-skipping apply to one cell too
-    const ref = RANGE_FIRST.has(name) && !isBlock(v) ? cellPicked(a, host) : a.t === 'ref' || rangeSlot(name, i) ? refNamed(a, host) : undefined;
     if ((rangeSlot(name, i) || (i >= 1 && name === 'SUBTOTAL')) && ref?.kind === 'cell' && !ref.broken && !ref.spill && (ref.sheet === undefined || host.hasSheet(ref.sheet)) && !isBlock(v)) {
       return { block: [[v]], h: 1, w: 1, at: { r: ref.a.row, c: ref.a.col }, ...(ref.sheet !== undefined ? { sheet: ref.sheet } : {}) } as Block;
     }
@@ -1169,95 +1232,121 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
     });
   }
   const res = worked(def, args, host);
-  return isBlock(res) ? res : tidyValue(res);
+  if (isBlock(res)) return res;
+  // (a place outside its block is INDEX's own error, not a cell's)
+  if (name === 'INDEX' && isError(res) && isError(indexPlace(args))) { badRefs.add(res); badRefsMade++; }
+  return tidyValue(res);
 }
 
 /** MW(B2), FORMULA("CCO"), HRMS(B2,"[M+Na]+")…: the first argument is a structure cell or SMILES. */
-function chemistry(name: string, argNodes: Node[], host: EvalHost): Value {
+function chemistry(name: string, argNodes: Node[], host: EvalHost): Arg {
   const def = PROPERTIES[name];
   if (argNodes.length < 1 || argNodes.length > 1 + def.extra) {
     return ERR.value(def.extra ? `${name} needs a structure and up to ${def.extra} more argument${def.extra === 1 ? '' : 's'}` : `${name} needs one structure: ${name}(B2)`);
   }
+  return eachCompound(argNodes, host, (from, extra) => {
+    const src = moleculeOf(name, from);
+    if (typeof src === 'string' || isError(src)) return src;
+    const mol = host.molecule(src);
+    if (mol === null) return '';
+    if (isError(mol)) return mol;
+    for (const x of extra) if (isError(x)) return x;
+    return propertyValue(name, mol, extra);
+  });
+}
+
+/** What a chemistry function's first argument gives: a cell (its drawn structure, or the SMILES or formula in it), or a value. */
+type CompoundSource = { sheet: string | undefined; row: number; col: number } | { value: Value };
+
+/**
+ * A chemistry function worked out for its compound, or, given several (A2:A9, a spilled range A2#, an array), for each
+ * of them, one answer per cell; so with several values for its other arguments (HRMS(A2:A9,C2:C9)).
+ */
+function eachCompound(argNodes: Node[], host: EvalHost, one: (from: CompoundSource, extra: Value[]) => Value): Arg {
   const first = argNodes[0];
-  let mol: MolProps | CellError | null;
+  let from: CompoundSource | Block;
   if (first.t === 'ref' && first.v.kind === 'cell' && !first.v.broken && !first.v.spill) {
     if (first.v.sheet !== undefined && !host.hasSheet(first.v.sheet)) return noSheet(first.v.sheet, host);
-    mol = host.molecule({ sheet: first.v.sheet, row: first.v.a.row, col: first.v.a.col });
+    from = { sheet: first.v.sheet, row: first.v.a.row, col: first.v.a.col };
   } else {
-    const v = scalar(evalNode(first, host));
+    const v = evalNode(first, host);
     if (isError(v)) return v;
-    if (v === null || v === '') return '';
-    if (typeof v !== 'string') return ERR.value(`${name} needs a structure or SMILES, not ${typeof v === 'boolean' ? 'TRUE or FALSE' : 'a number'}`);
-    mol = host.molecule({ smiles: v });
+    from = isMulti(v) ? v : { value: scalar(v) };
   }
-  if (mol === null) return '';
-  if (isError(mol)) return mol;
-  const extra: Value[] = argNodes.slice(1).map((a) => scalar(evalNode(a, host)));
-  for (const x of extra) if (isError(x)) return x;
-  return propertyValue(name, mol, extra);
+  const extra = argNodes.slice(1).map((a) => { const v = evalNode(a, host); return isMulti(v) ? v : scalar(v); });
+  if (!('block' in from) && !extra.some(isMulti)) return one(from, extra as Value[]);
+  // (cells are given by their places, as a drawn structure is read from its cell)
+  const block = 'block' in from ? from : null, at = block && !block.array ? block.at : undefined;
+  const places: Arg = !block ? null : at ? { ...block, block: block.block.map((row, i) => row.map((_, j) => keyOf(at.r + i, at.c + j))) } : block;
+  return lift([places, ...extra], ([p, ...xs]) => tidyValue(one(
+    !block ? from as CompoundSource : at && typeof p === 'number' ? { sheet: block.sheet, row: rowOf(p), col: colOf(p) } : { value: p }, xs)));
+}
+
+/** Where the engine finds the molecule a chemistry function (`name`) is given; '' for nothing there, or an error. */
+function moleculeOf(name: string, from: CompoundSource): { sheet: string | undefined; row: number; col: number } | { smiles: string } | '' | CellError {
+  if (!('value' in from)) return from;
+  const v = from.value;
+  if (isError(v)) return v;
+  if (v === null || v === '') return '';
+  if (typeof v !== 'string') return ERR.value(`${name} needs a structure or SMILES, not ${typeof v === 'boolean' ? 'TRUE or FALSE' : 'a number'}`);
+  return { smiles: v };
 }
 
 /**
  * HAMMETT(B2,"sigma","wavy",["ortho=sp"]): a Hammett constant of the groups on a structure's
  * benzene ring, counted from its reference position (see src/sheet/hammett-fn.ts).
  */
-function hammett(argNodes: Node[], host: EvalHost): Value {
+function hammett(argNodes: Node[], host: EvalHost): Arg {
   const usage = 'HAMMETT needs a structure, what to give ("sigma", "sm", "sp", "sp+", "sp-", "F", "R" or "group") and the reference position, an attachment point ("wavy", "star", "bead" or a diamond\'s number): HAMMETT(B2,"sigma","wavy")';
   if (argNodes.length < 3 || argNodes.length > 4) return ERR.value(usage);
-  const first = argNodes[0];
-  let src: { sheet: string | undefined; row: number; col: number } | { smiles: string };
-  if (first.t === 'ref' && first.v.kind === 'cell' && !first.v.broken && !first.v.spill) {
-    if (first.v.sheet !== undefined && !host.hasSheet(first.v.sheet)) return noSheet(first.v.sheet, host);
-    src = { sheet: first.v.sheet, row: first.v.a.row, col: first.v.a.col };
-  } else {
-    const v = scalar(evalNode(first, host));
-    if (isError(v)) return v;
-    if (v === null || v === '') return '';
-    if (typeof v !== 'string') return ERR.value(`HAMMETT needs a structure or SMILES, not ${typeof v === 'boolean' ? 'TRUE or FALSE' : 'a number'}`);
-    src = { smiles: v };
-  }
-  const [w, r, o] = argNodes.slice(1).map((a) => scalar(evalNode(a, host)));
-  for (const x of [w, r, o]) if (isError(x)) return x;
-  const what = hammettWhat(String(w ?? ''));
-  if (!what) return ERR.value(`HAMMETT gives "sigma", "sm", "sp", "sp+", "sp-", "F", "R" or "group", not "${String(w ?? '')}"`);
-  const ref = String(r ?? '').trim();
-  if (!ref) return ERR.value(usage);
-  // an empty cell gives nothing, and one that isn't a structure says why (as MW does)
-  const mol = host.molecule(src);
-  if (mol === null) return '';
-  if (isError(mol)) return mol;
-  if (!host.hammett) return ERR.na('Hammett constants need the chemistry engine');
-  return hammettValue(host.hammett(src, ref), what, o !== undefined && o !== null && orthoAsPara(String(o)));
+  return eachCompound(argNodes, host, (from, [w, r, o]) => {
+    const src = moleculeOf('HAMMETT', from);
+    if (typeof src === 'string' || isError(src)) return src;
+    for (const x of [w, r, o]) if (isError(x)) return x;
+    const what = hammettWhat(String(w ?? ''));
+    if (!what) return ERR.value(`HAMMETT gives "sigma", "sm", "sp", "sp+", "sp-", "F", "R" or "group", not "${String(w ?? '')}"`);
+    const ref = String(r ?? '').trim();
+    if (!ref) return ERR.value(usage);
+    // an empty cell gives nothing, and one that isn't a structure says why (as MW does)
+    const mol = host.molecule(src);
+    if (mol === null) return '';
+    if (isError(mol)) return mol;
+    if (!host.hammett) return ERR.na('Hammett constants need the chemistry engine');
+    return hammettValue(host.hammett(src, ref), what, o !== undefined && o !== null && orthoAsPara(String(o)));
+  });
 }
 
 /**
  * ISOMZ(B2,"[M+H]+",2) and ISOABUND(B2,"[M+H]+",2): a peak of the isotope pattern of an ion. B2
  * can hold a structure, SMILES or a formula (C10H12N2O); text can be given in place of B2.
  */
-function isotope(name: string, argNodes: Node[], host: EvalHost): Value {
+function isotope(name: string, argNodes: Node[], host: EvalHost): Arg {
   if (argNodes.length < 1 || argNodes.length > 3) return ERR.value(`${name} needs a structure, then the ion and the peak: ${name}(B2,"[M+H]+",2)`);
-  const first = argNodes[0];
-  const v = scalar(evalNode(first, host));
+  return eachCompound(argNodes, host, (from, extra) => isotopeOf(name, from, extra, host));
+}
+
+/** A peak of one compound's ion. */
+function isotopeOf(name: string, from: CompoundSource, extra: Value[], host: EvalHost): Value {
+  const cellRef = 'value' in from ? null : from;
+  const v = 'value' in from ? from.value : host.value(from.sheet, from.row, from.col);
   if (isError(v)) return v;
   if (v === null || v === '') return '';
   let src: IsotopeSource;
   // (a drawn structure's value is its SMILES, which can look like a formula, C1NO1: the structure is what counts, #373)
-  const cellRef = first.t === 'ref' && first.v.kind === 'cell' && !first.v.broken && !first.v.spill ? first.v : null;
-  const drawn = !!cellRef && !!host.hasStructure?.(cellRef.sheet, cellRef.a.row, cellRef.a.col);
+  const drawn = !!cellRef && !!host.hasStructure?.(cellRef.sheet, cellRef.row, cellRef.col);
   if (!drawn && typeof v === 'string' && noAtoms(v)) return ERR.value(`"${v.trim()}" has no atoms`);
   if (!drawn && typeof v === 'string' && readsAsFormula(v)) src = { formula: v };
   else {
     let mol: MolProps | CellError | null;
-    if (cellRef) mol = host.molecule({ sheet: cellRef.sheet, row: cellRef.a.row, col: cellRef.a.col });
+    if (cellRef) mol = host.molecule(cellRef);
     else if (typeof v === 'string') mol = host.molecule({ smiles: v });
     else return ERR.value(`${name} needs a structure, SMILES or formula, not ${typeof v === 'boolean' ? 'TRUE or FALSE' : 'a number'}`);
     if (mol === null) return '';
     if (isError(mol)) return mol;
     src = { mol };
   }
-  const ion = argNodes[1] ? scalar(evalNode(argNodes[1], host)) : '';
+  const [ion = '', k = 0] = extra;
   if (isError(ion)) return ion;
-  const k = argNodes[2] ? scalar(evalNode(argNodes[2], host)) : 0;
   if (isError(k)) return k;
   const n = k === null || k === '' ? 0 : toNumber(k);
   if (isError(n)) return n;

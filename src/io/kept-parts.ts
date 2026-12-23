@@ -345,6 +345,9 @@ function readableXml(pkg: PackageReader, path: string): boolean {
   try { return !!pkg.xml(path); } catch (e) { return e instanceof PartTooDeep; }
 }
 
+/** What parts of a package hold as the trees of parts keep it (their XML or their data), by the part, and whether their XML can be read. */
+const treeContents = new WeakMap<PackageReader, Map<string, { isXml: boolean; xml?: string; data?: string; sound?: boolean }>>();
+
 /** A part and the XML parts it leads to, with their relationships; null when the part isn't there. `raw`: every part
  * as its very bytes, whatever its name and type say (a part another program put there to open itself).
  * With `damaged`, told of each XML part that can't be read as XML: it is left out, with its
@@ -356,6 +359,9 @@ export function readTree(pkg: PackageReader, start: string, raw = false, damaged
   const seen = new Set<string>();
   const broken = new Set<string>();
   let named = false;
+  // (a part several trees lead to, a picture charts share, is made into text once for all of them)
+  let made = treeContents.get(pkg);
+  if (!made) treeContents.set(pkg, (made = new Map()));
   /** Reads a part; false for a damaged one, left out. */
   const visit = (path: string): boolean => {
     if (seen.has(partKey(path))) return !broken.has(partKey(path));
@@ -364,14 +370,20 @@ export function readTree(pkg: PackageReader, start: string, raw = false, damaged
     if (!bytes) return true;
     const type = pkg.contentType(path);
     // (its name or type can say XML of a part that isn't: Microsoft's Open XML SDK gives an embedded .docx the type of its main part)
-    const asXml = !raw && (/\.xml$/i.test(path) || /xml$/i.test(type ?? '')), isXml = asXml && isText(bytes);
+    const asXml = !raw && (/\.xml$/i.test(path) || /xml$/i.test(type ?? '')), key = `${raw ? 'raw' : ''} ${partKey(path)}`;
+    let content = made.get(key);
+    if (!content) {
+      const isXml = asXml && isText(bytes);
+      made.set(key, (content = { isXml, ...(isXml ? { xml: pkg.text(path) ?? '' } : { data: dataUrl(bytes, raw ? 'application/octet-stream' : type ?? 'application/octet-stream') }) }));
+    }
+    const { isXml, sound: _sound, ...held } = content;
     // (one named .xml that isn't even text is damaged too)
-    if ((isXml || (!raw && /\.xml$/i.test(path))) && damaged && !readableXml(pkg, path)) {
+    if ((isXml || (!raw && /\.xml$/i.test(path))) && damaged && !(content.sound ??= readableXml(pkg, path))) {
       broken.add(partKey(path));
       damaged(path);
       return false;
     }
-    parts.push({ path, ...(isXml ? { xml: pkg.text(path) ?? '' } : { data: dataUrl(bytes, raw ? 'application/octet-stream' : type ?? 'application/octet-stream') }), ...(type ? { type } : {}) });
+    parts.push({ path, ...held, ...(type ? { type } : {}) });
     // (XML in another encoding is kept as its bytes, and still leads to its parts)
     if (!asXml && !raw) return true;
     for (const [id, r] of pkg.rels(path)) {

@@ -30,7 +30,7 @@ import { copiedDrawing } from '../src/io/clipboard';
 import { foundInContents, libraryPart, numberedLeft, saltMolfile, structuresIn, withSalts } from '../src/library/structures';
 import { pdfPageStandIns, type PdfPageReader } from '../src/render/pdf-page';
 import { applyAtomMap } from '../src/morph/atom-map';
-import { isReactionSmiles, isRxn, parseRxn, reactionSmiles, rxnBlock, splitReactionSmiles } from '../src/chem/reaction-io';
+import { isReactionSmiles, isRxn, parseRxn, reactionFileGroups, reactionSmiles, rxnBlock, splitReactionSmiles } from '../src/chem/reaction-io';
 import { addMolfile, addQueryCounts, countQueries, keptMolfileDoc, molNoteSentences, queryNotes, readMolfile } from '../src/io/chem-formats';
 import { batchSummary } from '../src/io/batch-convert';
 import { is3D } from '../src/io/molfile-3d';
@@ -506,6 +506,7 @@ describe('an RXN paste with a species that can\'t be read changes nothing', () =
     const doc = new Doc();
     const flashes: string[] = [];
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }) => Promise<boolean>>(body('async function pasteReaction('), 'pasteReaction', {
+      askStereoGroups: async () => 'renumber', reactionFileGroups,
       isRxn, parseRxn, splitReactionSmiles, readMolfile, countQueries, queryNotes, addMolfile, atomsBox, doc, chem: {}, sameDrawing: () => ({ left: () => false }),
       flash: (m: string) => flashes.push(m), finishTyping: () => {}, renderer: { useStyle: () => {} },
       editor: { measure: () => plainMeasure(doc), cleanUpReaction: () => {}, placeClear: () => {} },
@@ -525,6 +526,7 @@ describe('an RXN paste with a species that can\'t be read changes nothing', () =
     const doc = new Doc();
     const flashes: string[] = [];
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }) => Promise<boolean>>(body('async function pasteReaction('), 'pasteReaction', {
+      askStereoGroups: async () => 'renumber', reactionFileGroups,
       isRxn, parseRxn, splitReactionSmiles, readMolfile, countQueries, queryNotes, addMolfile, atomsBox, doc, chem: {}, sameDrawing: () => ({ left: () => false }),
       flash: (m: string) => flashes.push(m), finishTyping: () => {}, renderer: { useStyle: () => {} },
       editor: { measure: () => plainMeasure(doc), cleanUpReaction: () => { throw new Error('Clean Up Reaction failed'); }, placeClear: () => {}, changed: () => {} },

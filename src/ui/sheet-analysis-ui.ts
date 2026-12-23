@@ -774,8 +774,8 @@ export class SheetAnalysis {
         if (!this.wb.sheets.includes(s)) return 'The sheet this window was opened on is gone.';
         const way = inTheWay(s, ref);
         if (way) return inTheWayText(way, 'The results');
-        // (an array spilled there from a cell outside, or blocked from it, would only show #SPILL! over the results)
-        const arrays = [...s.spills, ...s.spillWanted].some(([k, r]) => rangesOverlap(r, ref) && !inRange(ref, rowOf(k), colOf(k)));
+        // (nor an array blocked from there: it would stay blocked by the results)
+        const arrays = [...s.spillWanted].some(([k, r]) => rangesOverlap(r, ref) && !inRange(ref, rowOf(k), colOf(k)));
         return arrays ? 'The results would overlap the cells of a spilled array. Choose an empty location.' : null;
       };
       // on the sheet the window was opened on, whichever sheet is showing now

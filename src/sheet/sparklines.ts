@@ -278,11 +278,13 @@ export function sparkShape(g: SparklineGroup, values: (number | null)[], w: numb
   // columns stand on zero unless the axis is set otherwise (all below zero, they hang from it)
   let min = lim?.min ?? (g.kind === 'column' ? Math.min(0, lo) : lo);
   let max = lim?.max ?? (g.kind === 'column' ? Math.max(0, hi) : hi);
+  // (one value all along runs through the middle, the largest number there is too, which has none above it)
+  const flat = max === min && g.kind !== 'column' ? max : null;
   // (by 1, or enough to tell apart: 1 more than 1E16 is 1E16)
   if (max === min) { const step = Math.max(1, Math.abs(max) * 1e-9); max = Math.min(Number.MAX_VALUE, max + step); if (g.kind !== 'column') min = Math.max(-Number.MAX_VALUE, min - step); }
   // (in halves where the span is more than a number holds: from -1E308 to 1E308)
   const half = Number.isFinite(max - min) ? 1 : 2;
-  const yOf = (v: number) => pad + innerH - ((Math.min(max, Math.max(min, v)) / half - min / half) / (max / half - min / half)) * innerH;
+  const yOf = (v: number) => v === flat ? pad + innerH / 2 : pad + innerH - ((Math.min(max, Math.max(min, v)) / half - min / half) / (max / half - min / half)) * innerH;
   const zero = min <= 0 && max >= 0 ? yOf(0) : undefined;
   if (g.kind === 'column') {
     const slot = innerW / n, bw = Math.max(1, slot * 0.75);
