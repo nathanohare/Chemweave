@@ -5,7 +5,7 @@
 
 import { radioGroup } from './radio-keys';
 import { addInfo, infoIcon, setInfo } from './info-tip';
-import { Doc, Arrow, Shape, Caption, Atom, Bond, PICTURE_STYLES, turnsFreely, isDataFrame, applyBase, stripBase, type TextRun, type PictureLook, type StepRoles, type ArrowTextSide, type ArrowKind, type Pattern, type AttachSide, type Attachment, type DescriptorKey, type HighlightEnds, type HighlightFill, type HighlightLine, type HighlightShape, type HighlightSoftSide, type HighlightStyle } from '../model';
+import { Doc, Arrow, Shape, Caption, Atom, Bond, PICTURE_STYLES, turnsFreely, isDataFrame, applyBase, stripBase, type TextRun, type PictureLook, type StepRoles, type ArrowTextSide, type ArrowKind, type Pattern, type AttachSide, type Attachment, type DescriptorKey, type HighlightEnds, type HighlightFill, type HighlightLine, type HighlightShape, type HighlightSoftSide, type HighlightStyle, fileOrderShown } from '../model';
 import { fullStyle, tidyStyle } from '../render/highlight';
 import { INK_WIDTH_MAX, INK_WIDTH_MIN, inkLine, inkWidthPatch, isInk } from '../design/ink';
 import type { HighlightLookPreset } from './highlight-looks';
@@ -32,7 +32,7 @@ import { GEOS, geoDef } from '../design/geo';
 import { drawGeoIcon } from './design-panel';
 import { nextNumber } from '../chem/sprouts';
 import { ringFillsOn } from '../chem/ring-fill';
-import { frameMembers } from '../editor/frames';
+import { frameMembers, holdsNothing } from '../editor/frames';
 import { canMarkH, methylState, writeTerminalMethyls, type MethylStyle } from '../chem/hydrogens';
 import type { TableData } from '../model';
 import { canShowGuides, guidesOn } from '../chem/arrow-text';
@@ -1159,7 +1159,8 @@ export class StylePanel {
       this.number('Vertical Padding (pt)', round(f.padY, 10), 0.5, 0, 500, (v) => set('Frame Gap', { padY: v }),
         'Space between the frame and what it surrounds, above and below.');
     }
-    if (!f || !f.fit) {
+    // (one whose contents were all deleted, too: Fit Now takes what lies in it)
+    if (!f || !f.fit || holdsNothing(this.doc, sh)) {
       const row = document.createElement('div');
       row.className = 'style-buttons';
       const b = document.createElement('button');
@@ -1610,7 +1611,10 @@ export class StylePanel {
     // order doesn't offer (a dative, hydrogen or ionic bond made double, triple, aromatic or
     // quadruple, a hollow wedge or hashed bond made double…) becomes a plain bond of that order (as
     // ChemDraw's bond types are), so what is drawn, the formula and the files all follow the order chosen
-    this.select('Order', BOND_ORDERS, String(b.order), (v) => this.edit('Bond Order', () => {
+    // (a ChemDraw order kept from the file, 2.5 drawn as 2, is shown as itself, so the order it is drawn as can be picked)
+    const kept = b.fileOrder && fileOrderShown(b.fileOrder) === b.order ? b.fileOrder : null;
+    this.select('Order', kept ? [[kept, `${kept} (from file)`], ...BOND_ORDERS] : BOND_ORDERS, kept ?? String(b.order), (v) => this.edit('Bond Order', () => {
+      if (v === kept) return;
       const n = Number(v);
       const display = displayForOrder(n, b.display);
       this.doc.updateBond(b.id, { order: n, ...(b.plain ? { plain: undefined } : {}), ...(display !== b.display ? { display } : {}) });

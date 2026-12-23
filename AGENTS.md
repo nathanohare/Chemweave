@@ -26,6 +26,8 @@ In short:
 - A check's known-problems list is for problems that were there before; never add a new problem to
   one to make a check pass, and never weaken a check.
 - Every automatic value can be changed by hand; every command is undone in one step.
+- Pick the best default, not the only answer: when some people could plausibly want the alternative,
+  build both and let them choose (docs/developers.md, Rules for changes, says when not to).
 - Every pull request that changes the app adds a change file to `changes/` saying in plain words what
   it changed (`changes/README.md`); it becomes the release notes, Help ▸ What's New and CHANGELOG.md.
   Never edit CHANGELOG.md by hand.

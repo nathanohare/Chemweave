@@ -35,7 +35,7 @@ import { inkObjectLine, isInkObject, type InkObject } from '../document/ink-obje
 import { TOC_INDENT, listItems, listsAll, tocEntries } from '../document/toc';
 import { kid, kids, unzipPackage, PackageError, xml } from './ooxml';
 import { CaptionRefs, DocBuilder, LONG_MARK_NOTE, MAX_NOTE_MARK, headingId, shortMark, styleIdOf } from './doc-build';
-import { isCovered, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE } from '../table';
+import { isCovered, tableColumnLimit, wideTableNote, CellRoom, TableFit } from '../table';
 import { maxOf, pushAll } from './min-max';
 import { linePoints, lineTimes } from '../text/line-spacing';
 import { chunkLostNote, TURNED_CELLS_NOTE, chunkKey } from './docx-base';
@@ -379,6 +379,7 @@ class OdtReader {
   /** Numbered items of the body counted as the reader's own counting does, to tell where the standard's numbers differ. */
   private counter = new ListCounter();
   private warnings = new Set<string>();
+  private tableCells = new CellRoom(this.warnings);
   /** Text (with repeated copies) still allowed in tables, across the whole document: MAX_TABLE_TEXT in all. */
   private tableRoom = MAX_TABLE_TEXT;
   /** Pictures and other objects still allowed as copies of a repeated cell or row, across the whole document: MAX_TABLE_OBJECTS in all. */
@@ -1590,21 +1591,22 @@ class OdtReader {
     while (last >= 0 && repeat(rowEls[last].el, 'rows') > 1 && !filled(rowEls[last].el)) last--;
     // (no more than a million cells, every row filled out to the widest so far: rows past that are
     // left out, and said so)
-    let widest = cols.length;
+    const fit = new TableFit(this.tableCells);
     // (and no more than so much text in all, counting each repeated copy: a few bytes repeating a
     // long cell a million times would otherwise fill memory)
     // (the budget is the whole document's, so many tables each repeating a big cell stay bounded too)
     for (const r of rowEls.slice(0, last + 1)) {
-      if (rows.length >= rowsWithin(widest)) { this.warnings.add(LONG_TABLE_NOTE); break; }
       // (each table keeps its first row, as a later table met after the budget is spent would otherwise be left empty)
       if (this.tableRoom <= 0 && rows.length) { this.warnings.add(LONG_TEXT_TABLE_NOTE); break; }
       const row: TableCell[] = [];
-      let rowWeight = 0, rowObjects = 0;
+      // (its cells as the file has them, each once)
+      const own: TableCell[] = [];
+      let rowWeight = 0, rowObjects = 0, covered = 0;
       for (const c of kids(r.el)) {
         // (cells past the last column left out: said so when they hold anything)
         if (row.length >= MAX_COLS) { if (c.textContent?.trim()) this.warnings.add(wideTableNote(MAX_COLS)); continue; }
         const times = Math.min(repeat(c, 'columns'), MAX_COLS - row.length);
-        if (c.localName === 'covered-table-cell') { for (let i = 0; i < times; i++) row.push({ runs: [{ text: '' }] }); rowWeight += times * 22; continue; }
+        if (c.localName === 'covered-table-cell') { for (let i = 0; i < times; i++) row.push({ runs: [{ text: '' }] }); rowWeight += times * 22; covered++; continue; }
         if (c.localName !== 'table-cell') continue;
         const inner = { runs: [] as TextRun[], paras: [] as ParaStyle[] };
         this.blocks(kids(c), { list: null }, inner);
@@ -1618,30 +1620,34 @@ class OdtReader {
         // (and the objects they copy: a few bytes of text repeating a small picture would otherwise fill memory with objects, however little text it holds)
         const objects = this.objectCount(cell);
         const byText = Math.max(1, Math.min(times, 1 + Math.floor(Math.max(0, this.tableRoom - text) / copy)));
-        const fit = objects ? Math.max(1, Math.min(byText, 1 + Math.floor(this.objectRoom / objects))) : byText;
-        if (fit < times) this.warnings.add(fit < byText ? LONG_OBJECT_TABLE_NOTE : LONG_TEXT_TABLE_NOTE);
-        this.objectRoom -= (fit - 1) * objects;
-        rowObjects += fit * objects;
-        for (let i = 0; i < fit; i++) row.push(i ? this.cloneCell(cell) : cell);
+        const copies = objects ? Math.max(1, Math.min(byText, 1 + Math.floor(this.objectRoom / objects))) : byText;
+        if (copies < times) this.warnings.add(copies < byText ? LONG_OBJECT_TABLE_NOTE : LONG_TEXT_TABLE_NOTE);
+        this.objectRoom -= (copies - 1) * objects;
+        rowObjects += copies * objects;
+        own.push(cell);
+        for (let i = 0; i < copies; i++) row.push(i ? this.cloneCell(cell) : cell);
         // (the copies left out kept as empty cells, so the cells after them stay in their own columns)
-        for (let i = fit; i < times; i++) row.push({ runs: [{ text: '' }] });
-        this.tableRoom -= text + (fit - 1) * copy;
-        rowWeight += fit * copy;
+        for (let i = copies; i < times; i++) row.push({ runs: [{ text: '' }] });
+        this.tableRoom -= text + (copies - 1) * copy;
+        rowWeight += copies * copy;
       }
-      widest = Math.max(widest, row.length);
       const weight = Math.max(1, rowWeight);
       const byText = 1 + Math.max(0, Math.floor(this.tableRoom / weight));
       const byObjects = rowObjects ? 1 + Math.floor(this.objectRoom / rowObjects) : Infinity;
-      const times = Math.max(0, Math.min(repeat(r.el, 'rows'), rowsWithin(widest) - rows.length, byText, byObjects));
-      if (times < repeat(r.el, 'rows')) this.warnings.add(times === byObjects && byObjects < byText ? LONG_OBJECT_TABLE_NOTE : times === byText ? LONG_TEXT_TABLE_NOTE : LONG_TABLE_NOTE);
-      this.tableRoom -= Math.max(0, times - 1) * weight;
-      this.objectRoom -= Math.max(0, times - 1) * rowObjects;
+      const asked = repeat(r.el, 'rows'), allowed = Math.min(asked, byText, byObjects);
+      const times = fit.repeat(row.length, own.length + covered, allowed);
+      if (times === allowed && allowed < asked) this.warnings.add(byObjects < byText ? LONG_OBJECT_TABLE_NOTE : LONG_TEXT_TABLE_NOTE);
+      if (!times) break;
+      this.tableRoom -= (times - 1) * weight;
+      this.objectRoom -= (times - 1) * rowObjects;
       for (let i = 0; i < times; i++) {
         if (r.head) head++;
-        rows.push(i ? row.map((c) => this.cloneCell(c)) : row);
+        // (the places a merged cell covers are not kept in a tight row, so it covers none)
+        rows.push(i ? row.map((c) => this.cloneCell(c)) : fit.tight ? own.map(({ span: _, ...c }) => c) : row);
       }
     }
-    const n = Math.max(cols.length, maxOf(rows.map((r) => r.length)));
+    const n = fit.tight ? Math.max(1, rows[0].length) : fit.end(cols.length);
+    cols.length = Math.min(cols.length, n);
     while (cols.length < n) cols.push(72);
     // (a merged cell reaches no further than the table, table:number-columns-spanned and table:number-rows-spanned, ODF 1.3 Part 3: a damaged file can give any)
     for (let r = 0; r < rows.length; r++) {
