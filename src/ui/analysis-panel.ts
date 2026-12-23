@@ -10,9 +10,9 @@ import { chargeAtEnd, chargeText, hasWildcard, hillFormula, withoutCharge } from
 import { electronPrefs, roman, sup, type MetalCount } from '../chem/electrons';
 import { nameRuns } from '../chem/namer';
 import type { Compound } from '../chem/pubchem';
-import { ownFlash, waterBoils, withoutSolutions } from '../chem/source-values';
+import { ownFlash, waterBoils, withoutSolutions, type Change } from '../chem/source-values';
 import { ESTIMATE_NOTE, readBoilingPoint } from '../chem/boiling-point';
-import { readDensity, readFlashPoint, readTemperature, readPressureAt, readRefractiveIndex, labCalc, labCalcEmptyWhy, calcName, type LabCalc } from '../chem/bench';
+import { readDensity, readFlashPoint, readMeltingPoint, readTemperature, readPressureAt, readRefractiveIndex, labCalc, labCalcEmptyWhy, calcName, type LabCalc } from '../chem/bench';
 import { DEFAULT_ANALYSIS, ROW_NAMES, SECTION_ROWS, DESC_NAMES, DESC_LABELS, analysisPrefs, calcOf, defaultDescriptors, tempText, pressureText, type AnalysisPrefs } from '../chem/analysis-prefs';
 import { after, guardedAt } from '../regex-behind';
 import { isElementList } from '../chem/labels';
@@ -297,8 +297,8 @@ export function nameHtml(state: NameState): string {
 }
 
 
-/** A bench value: measured (from PubChem) or estimated here; `at`, the temperature a measured vapor pressure is for (°C, null when its source doesn't say); `q`, the < > ~ its source writes before it; `from`, the measurement under vacuum (°C, and its pressure as PubChem gives it) that a boiling point at 1 atm was worked out from. */
-export interface BenchValue { v: number; measured: boolean; at?: number | null; q?: string; from?: { c: number; pressure: string } }
+/** A bench value: measured (from PubChem) or estimated here; `at`, the temperature a measured vapor pressure is for (°C, null when its source doesn't say); `q`, the < > ~ its source writes before it; `from`, the measurement under vacuum (°C, and its pressure as PubChem gives it) that a boiling point at 1 atm was worked out from; `how`, what the compound does at a melting or boiling point besides or instead of melting or boiling. */
+export interface BenchValue { v: number; measured: boolean; how?: Change; at?: number | null; q?: string; from?: { c: number; pressure: string } }
 /** The bench values of a structure, as far as they are known: °C, g/mL, kPa and n. */
 export type Bench = Partial<Record<'density' | 'bp' | 'mp' | 'vp' | 'flash' | 'ri', BenchValue>>;
 
@@ -314,8 +314,9 @@ export function benchValues(r: FragmentResult, c?: Compound | null): Bench {
     // (one measured only under vacuum is worked out at 1 atm, and is an estimate)
     // (a solution's values left out, as Physical Constants does: 111 °C is hypochlorite solution's)
     const bp = readBoilingPoint(c.boilingPoint.map(withoutSolutions).filter((t) => !waterBoils(readTemperature([t]) ?? 0, t, r.smiles)));
-    if (bp && isFinite(bp.c)) out.bp = { v: bp.c, measured: !bp.estimate, ...(bp.from ? { from: bp.from } : {}) };
-    m('mp', readTemperature(c.meltingPoint.map(withoutSolutions)));
+    if (bp && isFinite(bp.c)) out.bp = { v: bp.c, measured: !bp.estimate, ...(bp.how ? { how: bp.how } : {}), ...(bp.from ? { from: bp.from } : {}) };
+    const mp = readMeltingPoint(c.meltingPoint.map(withoutSolutions));
+    if (mp && isFinite(mp.c)) out.mp = { v: mp.c, measured: true, ...(mp.how ? { how: mp.how } : {}) };
     const vp = readPressureAt(c.vaporPressure ?? [], r.smiles);
     // (just 1 atm, with no temperature, for a compound that boils below room temperature only says it is a gas)
     const gas = vp && vp.at === null && Math.abs(vp.kPa - 101.325) < 0.01 && out.bp && out.bp.v < 20;
@@ -368,7 +369,8 @@ function benchText(k: string, x: BenchValue, prefs: AnalysisPrefs): string {
   if (k === 'density') return `${x.v.toFixed(x.measured ? 3 : 2)} g/mL`;
   if (k === 'ri') return x.v.toFixed(4);
   if (k === 'vp') return esc(x.q ?? '') + pressureHtml(x.v, prefs);
-  return tempText(x.v, prefs.units.temp);
+  // ("250 °C (dec.)", as papers write it)
+  return tempText(x.v, prefs.units.temp) + (x.how ? ` (${x.how === 'decomposes' ? 'dec.' : x.how})` : '');
 }
 
 /** Why the estimates worked out from the drawn structure are not given for one with a numbered repeat group counted unit by unit. */
