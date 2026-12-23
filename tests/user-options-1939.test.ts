@@ -68,8 +68,8 @@ afterEach(() => {
 
 describe('nudge distances', () => {
   it('are 1 and 10 pt until changed, and read only as distances', () => {
-    expect(DEFAULT_SETTINGS.nudge).toEqual({ small: 1, large: 10 });
-    expect(parseSettings(JSON.stringify({ nudge: { small: 0.25, large: 36 } })).nudge).toEqual({ small: 0.25, large: 36 });
+    expect(DEFAULT_SETTINGS.nudge).toEqual({ small: 1, large: 10, pages: false });
+    expect(parseSettings(JSON.stringify({ nudge: { small: 0.25, large: 36 } })).nudge).toEqual({ small: 0.25, large: 36, pages: false });
     expect(parseNudge({ small: 0, large: -3 })).toEqual(DEFAULT_NUDGE);
     expect(parseNudge({ small: 'far', large: null })).toEqual(DEFAULT_NUDGE);
     expect(parseNudge(null)).toEqual(DEFAULT_NUDGE);

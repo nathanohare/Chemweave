@@ -179,37 +179,54 @@ const setSpan = (cell: Json, key: 'rowspan' | 'colspan', n: number): void => { i
 
 /** A new row at `at` (0 = the top). A merged cell it passes through grows to cover it. */
 export function insertRow(t: Json, at: number): void {
+  insertRows(t, [at]);
+}
+/** The same for several at once, each where it goes in the table as it is now (one place more than once: that many rows there). */
+export function insertRows(t: Json, places: readonly number[]): void {
   squareUp(t);
-  const rows = rowsOf(t), n = colCount(t), ids = tableIds(t);
-  at = Math.max(0, Math.min(rows.length, at));
-  const row: unknown[] = Array.from({ length: n }, () => ({ text: '' }));
+  const rows = rowsOf(t), n = colCount(t), ids = tableIds(t), at = places.map((i) => Math.max(0, Math.min(rows.length, i))).sort((a, b) => a - b);
+  const added: unknown[][] = at.map(() => Array.from({ length: n }, () => ({ text: '' })));
+  /** Of the new rows, the first that goes at or after each place. */
+  const from: number[] = [];
+  for (let i = 0, k = 0; i <= rows.length; i++) { while (k < at.length && at[k] < i) k++; from.push(k); }
   for (const s of spans(t)) {
-    if (s.r < at && s.r + s.rows > at) {
-      setSpan(cellAt(t, s.r, s.c)!, 'rowspan', s.rows + 1);
-      for (let k = 0; k < s.cols; k++) row[s.c + k] = null;
-    }
+    if (s.rows < 2) continue;
+    const a = from[s.r + 1], b = from[s.r + s.rows];
+    if (a === b) continue;
+    setSpan(cellAt(t, s.r, s.c)!, 'rowspan', s.rows + b - a);
+    for (let k = a; k < b; k++) added[k].fill(null, s.c, s.c + s.cols);
   }
-  rows.splice(at, 0, row);
-  ids?.rows.splice(at, 0, freshId());
-  if (at < Number(t.header_rows ?? 1)) t.header_rows = num(t.header_rows, 1) + 1;
+  const put = <T>(l: T[], make: (k: number) => T): void => { const was = l.splice(0); let k = 0; for (let i = 0; i <= was.length; i++) { while (k < at.length && at[k] === i) l.push(make(k++)); if (i < was.length) l.push(was[i]); } };
+  put(rows, (k) => added[k]);
+  if (ids) put(ids.rows, freshId);
+  const head = Number(t.header_rows ?? 1), more = at.filter((i) => i < head).length;
+  if (more) t.header_rows = num(t.header_rows, 1) + more;
 }
 
 /** Remove row `r`. A merged cell starting there moves down a row; one passing through it gets shorter. */
 export function deleteRow(t: Json, r: number): void {
+  deleteRows(t, new Set([r]));
+}
+/** The same for several at once (none when no row would be left). */
+export function deleteRows(t: Json, gone: ReadonlySet<number>): void {
   squareUp(t);
-  const rows = rowsOf(t);
-  if (rows.length <= 1 || r < 0 || r >= rows.length) return;
+  const rows = rowsOf(t), kept = rows.flatMap((_, r) => (gone.has(r) ? [] : [r]));
+  if (!kept.length || kept.length === rows.length) return;
   for (const s of spans(t)) {
-    if (s.rows < 2 || r < s.r || r >= s.r + s.rows) continue;
+    if (s.rows < 2) continue;
+    let first = -1, n = 0;
+    for (let r = s.r; r < s.r + s.rows; r++) if (!gone.has(r)) { if (!n++) first = r; }
+    if (!n || n === s.rows) continue;
     const cell = cellAt(t, s.r, s.c)!;
-    setSpan(cell, 'rowspan', s.rows - 1);
-    // (a merged cell starting on the row goes on in the row under it)
-    if (s.r === r) rows[r + 1][s.c] = cell;
+    setSpan(cell, 'rowspan', n);
+    // (a merged cell starting on a row taken out goes on in the first one left under it)
+    rows[first][s.c] = cell;
   }
-  tableIds(t)?.rows.splice(r, 1);
-  rows.splice(r, 1);
-  const head = Number(t.header_rows ?? 1);
-  if (r < head) t.header_rows = Math.max(0, head - 1);
+  const ids = tableIds(t), keep = <T>(l: T[]): void => { kept.forEach((r, i) => { l[i] = l[r]; }); l.length = kept.length; };
+  if (ids) keep(ids.rows);
+  const head = Number(t.header_rows ?? 1), less = rows.filter((_, r) => gone.has(r) && r < head).length;
+  keep(rows);
+  if (less) t.header_rows = Math.max(0, head - less);
 }
 
 /** A new column at `at` (0 = the left). A merged cell it passes through grows to cover it. */
@@ -302,9 +319,8 @@ export function merge(t: Json, b: Span): void {
   for (let r = b.r; r < b.r + b.rows; r++) for (let c = b.c; c < b.c + b.cols; c++) rows[r][c] = r === b.r && c === b.c ? first : null;
 }
 
-/** Split a merged cell back into single cells (its text and picture stay in the top-left one). */
-export function split(t: Json, r: number, c: number): void {
-  const s = ownerOf(t, r, c);
+/** Split a merged cell back into single cells (its text and picture stay in the top-left one). `s`: which one it is, when that is known. */
+export function split(t: Json, r: number, c: number, s: Span | null = ownerOf(t, r, c)): void {
   if (!s || (s.rows < 2 && s.cols < 2)) return;
   const rows = rowsOf(t);
   const cell = cellAt(t, s.r, s.c)!;

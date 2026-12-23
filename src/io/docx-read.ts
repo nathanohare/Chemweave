@@ -4048,7 +4048,7 @@ class DocxReader {
       const ours = !!own, chosen = own ?? sizedBox(got.box, shown.w, shown.h);
       // (Word's own chart, at whatever size it is shown: what of it can't be kept is said)
       if (!ours && got.partial) this.warn('chartParts');
-      if (!ours && got.cut) this.warn('chartCut');
+      if (chosen.cut) this.warn('chartCut');
       for (const l of got.lost ?? []) this.warnings.add(chartLostWarning(l));
       if (got.bookTooBig) this.warn('chartBook');
       const float = box.localName === 'anchor' ? this.floatOf(box, null, shown.w, shown.h) : null;

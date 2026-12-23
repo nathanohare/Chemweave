@@ -38,7 +38,7 @@ import { ISOTOPE_FUNCTIONS } from '../sheet/isotopes';
 import { CHEM_FUNCTIONS } from '../sheet/fn-chem';
 import { chemPieces, showsChem } from '../sheet/cell-text';
 import { type TextRun, looksOf, lookOver, runsFrom, runsOf } from '../sheet/rich-text';
-import { DEFAULT_COL_W, DEFAULT_ROW_H, MAX_AUTO_ROW, structureHeight } from '../sheet/layout';
+import { DEFAULT_COL_W, DEFAULT_ROW_H, MAX_AUTO_ROW, MAX_LINE_PX, structureHeight } from '../sheet/layout';
 import { structurePrint } from '../sheet/structure-doc';
 import type { Contents } from '../model';
 import { sameMolecule } from './same-molecule';
@@ -2874,13 +2874,15 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       // other programs' standard widths, a few pixels either way, are the standard width here
       // (a standard width of 0 would leave columns that can't be shown)
       if (Math.abs(defW - DEFAULT_COL_W) <= 3 || !(defW > 0)) defW = DEFAULT_COL_W;
+      defW = Math.min(defW, MAX_LINE_PX);
       const widthSet = new Set<number>();
       // (Excel's ranges don't overlap: a damaged file's are read only so far)
       let colBudget = 4 * MAX_COLS;
       for (const col of kids(kid(ws, 'cols'), 'col')) {
         // (columns count from 1: a damaged range that begins before that begins at the first)
         const min = Math.max(1, Math.trunc(Number(col.getAttribute('min')))) - 1, max = Math.min(Math.trunc(Number(col.getAttribute('max'))) - 1, MAX_COLS - 1);
-        const w = col.getAttribute('width');
+        // (one that is no number, "wide" or nothing at all, is from a damaged file: the usual width)
+        const said = col.getAttribute('width')?.trim(), w = said && !Number.isNaN(Number(said)) ? Number(said) : null;
         const hidden = isOn(col.getAttribute('hidden'));
         const st = col.getAttribute('style') ? xfs[Number(col.getAttribute('style'))] : undefined;
         // every column of the range, to the end of the sheet too (hidden columns right of a table stay hidden)
@@ -2888,7 +2890,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         if (last >= min) colBudget -= last - min + 1;
         for (let c = min; c <= last; c++) {
           if (w !== null) {
-            const px = pxFromWidth(Number(w));
+            const px = Math.min(pxFromWidth(w), MAX_LINE_PX);
             // (dragged shut in Excel, a width of 0: hidden, of the usual width once shown again)
             if (px <= 0) s.setColHidden(c, true);
             else {
@@ -2930,10 +2932,11 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         rowNo = at;
         const r = rowNo;
         if (row.hasAttribute('ht')) {
-          const ht = Number(row.getAttribute('ht'));
+          // (a height that is no number, or past any there can be, is from a damaged file)
+          const ht = Math.min(Number(row.getAttribute('ht')?.trim() || NaN), ptFromPx(MAX_LINE_PX));
           // (dragged shut in Excel, a height of 0: hidden, of the usual height once shown again)
           if (Number.isFinite(ht) && pxFromPt(ht) <= 0) s.setRowHidden(r, true);
-          else if (isOn(row.getAttribute('customHeight'))) s.setRowHeight(r, pxFromPt(ht));
+          else if (Number.isFinite(ht) && isOn(row.getAttribute('customHeight'))) s.setRowHeight(r, pxFromPt(ht));
           // a height Excel fitted the row to (wrapped text, a bigger font): shown as Excel shows it
           else if (Number.isFinite(ht) && Math.abs(ht - rowPt) > 0.01) fitted.set(r, pxFromPt(ht));
           // (the height in points as written, to write back)
@@ -3809,7 +3812,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   if (oleSaid) warnings.push(oleSaid);
   if (model && model.relativeNames !== true) {
     const now = book.names.filter((n) => !n.hidden && isRelativeName(n)).map((n) => n.name);
-    if (now.length) warnings.push(`${now.slice(0, 3).join(', ')}${now.length > 3 ? ` and ${now.length - 3} more names` : ''} ${now.length > 1 ? 'have' : 'has'} references without $, which now depend on the cell using the name, as in Excel. For the same cells in every formula, add the $ in Name Manager.`);
+    if (now.length) warnings.push(`${now.slice(0, 3).join(', ')}${now.length > 3 ? ` and ${now.length - 3} more name${now.length > 4 ? 's' : ''}` : ''} ${now.length > 1 ? 'have' : 'has'} references without $, which now depend on the cell using the name, as in Excel. For the same cells in every formula, add the $ in Name Manager.`);
   }
   // (said apart: one the cell's own edit kept over it, and one that can't be read here)
   const typedOver = keptOverTyped.size;

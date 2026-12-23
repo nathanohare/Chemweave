@@ -228,6 +228,30 @@ function measure(ctx: Ctx, text: string, o: TextOpts): number {
   return w;
 }
 
+/** The most labels measured to find the widest: of more, the widest by their letters' own widths. */
+const MEASURED = 2000;
+/** The width of the widest of some labels (at least `from`). */
+function widestOf(ctx: Ctx, labels: string[], o: TextOpts, from = 0): number {
+  let some = labels;
+  if (labels.length > MEASURED) {
+    const letters = new Map<string, number>();
+    const about = (l: string): number => {
+      let w = 0;
+      for (const ch of l.slice(0, 1000)) {
+        let one = letters.get(ch);
+        if (one === undefined) letters.set(ch, (one = measure(ctx, ch, o)));
+        w += one;
+      }
+      return w;
+    };
+    const wide = labels.map(about), widest = most(wide);
+    some = [];
+    // (letters set close together make a label a little narrower than they are apart)
+    for (let i = 0; i < labels.length && some.length < MEASURED; i++) if (wide[i] >= widest * 0.98) some.push(labels[i]);
+  }
+  return some.reduce((m, l) => Math.max(m, measure(ctx, l, o)), from);
+}
+
 /** Text cut short with an ellipsis to fit `room` pixels ('' when not even one letter fits). */
 function fitText(ctx: Ctx, s: string, room: number, o: TextOpts): string {
   if (measure(ctx, s, o) <= room) return s;
@@ -360,8 +384,64 @@ export function clipSegment(x1: number, y1: number, x2: number, y2: number, b: B
   return [x1 + t0 * dx, y1 + t0 * dy, x1 + t1 * dx, y1 + t1 * dy];
 }
 
+/** The points of a line that are more than its picture can show: a line of fewer is drawn point by point. */
+const THIN_FROM = 5000;
+/** The steps to a pixel that a line in a vector picture is thinned to (about 1,000 to the inch, finer than any printer needs). */
+const VECTOR_STEPS = 10;
+
+/**
+ * A line's points without those that make no difference: of a run of points in one column of the
+ * screen's (or picture's) pixels, the first, the lowest, the highest and the last, in their order, cover what the
+ * whole run covers. A gap (NaN) stays a gap. Only a canvas's own pixels count, so a line zoomed in on has more points.
+ */
+function thinned(ctx: Ctx, pts: [number, number][]): [number, number][] {
+  return byColumn(ctx, pts, 4, (i, end) => {
+    let low = i, high = i;
+    for (let j = i + 1; j <= end; j++) { if (pts[j][1] < pts[low][1]) low = j; if (pts[j][1] > pts[high][1]) high = j; }
+    return [...new Set(low < high ? [i, low, high, end] : [i, high, low, end])].map((j) => pts[j]);
+  });
+}
+
+/** The points kept of a run under an area's edge. */
+const EDGE_POINTS = 16;
+/**
+ * The same for the edge of an area: how much of a column of pixels it fills at each height is what shows, and that is told by
+ * the run's heights in order of size, evenly spread over the column (a line's lowest and highest alone would fill it too far).
+ */
+function thinnedEdge(ctx: Ctx, pts: [number, number][]): [number, number][] {
+  return byColumn(ctx, pts, EDGE_POINTS, (i, end) => {
+    const ys = pts.slice(i, end + 1).map((p) => p[1]).sort((a, b) => a - b), x = pts[i][0], dx = (pts[end][0] - x) / (EDGE_POINTS - 1);
+    return Array.from({ length: EDGE_POINTS }, (_, j) => [x + dx * j, ys[Math.round((j * (ys.length - 1)) / (EDGE_POINTS - 1))]] as [number, number]);
+  });
+}
+
+/** Points with each run of more than `most` in one column of pixels put through `few` (its first and last places); a gap (NaN) stays one gap. */
+function byColumn(ctx: Ctx, pts: [number, number][], most: number, few: (first: number, last: number) => [number, number][]): [number, number][] {
+  if (pts.length < THIN_FROM) return pts;
+  const m = 'items' in ctx ? null : ctx.getTransform?.();
+  // (turned, the columns would not be the screen's: thinned as finely as a vector picture)
+  const k = m && !m.b && !m.c && m.a ? Math.abs(m.a) : Math.max(1, m ? Math.hypot(m.a, m.b) : 1) * VECTOR_STEPS;
+  const out: [number, number][] = [];
+  for (let i = 0; i < pts.length;) {
+    const col = Math.floor(pts[i][0] * k);
+    if (!Number.isFinite(col) || !Number.isFinite(pts[i][1])) {
+      if (!out.length || Number.isFinite(out[out.length - 1][1])) out.push([NaN, NaN]);
+      i++;
+      continue;
+    }
+    let end = i;
+    while (end + 1 < pts.length && Math.floor(pts[end + 1][0] * k) === col && Number.isFinite(pts[end + 1][1])) end++;
+    if (end - i < most) for (let j = i; j <= end; j++) out.push(pts[j]);
+    else for (const p of few(i, end)) out.push(p);
+    i = end + 1;
+  }
+  return out;
+}
+
 /** A line through points (NaN points leave a gap), cut off at the edge of the box. */
-function polyline(ctx: Ctx, pts: [number, number][], box: Box): void {
+function polyline(ctx: Ctx, all: [number, number][], box: Box, dashed = false): void {
+  // (the dashes of a dashed line go by its whole length)
+  const pts = dashed ? all : thinned(ctx, all);
   ctx.beginPath();
   let penX = NaN, penY = NaN;
   for (let i = 1; i < pts.length; i++) {
@@ -810,13 +890,13 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   // (category labels in several levels: the outer levels' groups, beside the categories, the next level out first)
   // (a level with no labels, such as one left out past the budget, takes no room)
   const outer = boxes || xy || chart.oneLevel ? [] : (data[0]?.levels ?? []).map((l) => l.slice(0, ncat)).filter((l) => l.some(Boolean));
-  const outerWide = horizontal ? outer.map((l) => Math.min(l.reduce((m, t) => Math.max(m, measure(ctx, t, opt(tickFs, { plain: true }))), 0), w * 0.2)) : [];
+  const outerWide = horizontal ? outer.map((l) => Math.min(widestOf(ctx, l, opt(tickFs, { plain: true })), w * 0.2)) : [];
   // (all the levels together take no more than a quarter of the width, each label cut to its share: several
   // long levels' widths added up pushed the plot past the chart's right edge)
   const outerRoom = Math.max(0, w * 0.25 - outer.length * 8), outerSum = outerWide.reduce((t, x) => t + x, 0);
   const outerW = outerSum > outerRoom ? outerWide.map((x) => (x * outerRoom) / outerSum) : outerWide;
   const leftLabels = horizontal ? cats.slice(0, ncat) : vAxis.ticks.map(vAxis.label);
-  const leftW = leftLabels.reduce((m, l) => Math.max(m, measure(ctx, l, opt(tickFs, { plain: true }))), 0);
+  const leftW = widestOf(ctx, leftLabels, opt(tickFs, { plain: true }));
   const leftRoom = Math.min(leftW, w * 0.35);
   left += leftRoom + 6;
   for (const ow of outerW) left += ow + 8;
@@ -928,9 +1008,11 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     const edgeY = (v: number) => clampY(vAxis.log && !(v > 0) ? base : valAt(v), plot);
     for (const f of fills) {
       ctx.beginPath();
-      f.up.forEach((v, j) => (j ? ctx.lineTo(catAt(j), edgeY(v)) : ctx.moveTo(catAt(j), edgeY(v))));
+      const edge = (vs: number[]) => thinnedEdge(ctx, vs.map((v, j) => [catAt(j), edgeY(v)] as [number, number]));
+      edge(f.up).forEach(([x, y], j) => (j ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
       // (back along the bottom from the series' own last category: a shorter series ends where its values do)
-      for (let j = f.up.length - 1; j >= 0; j--) ctx.lineTo(catAt(j), stackable ? edgeY(f.low[j]) : clampY(base, plot));
+      if (stackable) for (const [x, y] of edge(f.low.slice(0, f.up.length)).reverse()) ctx.lineTo(x, y);
+      else for (const j of [f.up.length - 1, 0]) if (j >= 0) ctx.lineTo(catAt(j), clampY(base, plot));
       ctx.closePath();
       ctx.fillStyle = stackable ? f.d.color : withAlpha(f.d.color, 0.75);
       (ctx as CanvasRenderingContext2D).fill();
@@ -1015,7 +1097,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       // joined in the rows' order, as Excel's Scatter with Lines joins them (a loop stays a loop);
       // a point with no x leaves a gap
       if (kind === 'scatter') line = pts.map((p) => (Number.isFinite(p[0]) ? p : [NaN, NaN] as [number, number]));
-      polyline(ctx, s.smooth ? smoothPoints(line) : line, plot);
+      polyline(ctx, s.smooth ? smoothPoints(line) : line, plot, dashOf(s.dash).length > 0);
       ctx.setLineDash([]);
     }
   });
@@ -1227,7 +1309,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     if (xAxis) for (const t of xAxis.ticks) text(ctx, xAxis.label(t), X(xAxis.frac(t)), plot.y + plot.h + tickFs * 1.2, { ...tick, align: 'center' });
     else {
       // (a label is centered on its category and cut short where it would run off the chart's side)
-      const widest = cats.slice(0, ncat).reduce((m, c) => Math.max(m, measure(ctx, c, tick)), 1);
+      const widest = widestOf(ctx, cats.slice(0, ncat), tick, 1);
       labelCats(ctx, cats.slice(0, ncat), catAt, band, widest + 8, (l, p) => text(ctx, fitText(ctx, l, Math.max(10, 2 * Math.min(p, w - p) - 4), tick), p, plot.y + plot.h + tickFs * 1.2, { ...tick, align: 'center' }));
       // (each cut to the chart's width and kept inside its edges: a long group label centered over a category near the
       // side ran off it; the next label is thinned from the place this one is drawn at, not the one it was centered on)
@@ -1337,7 +1419,7 @@ function drawRadar(ctx: Ctx, chart: Chart, data: SeriesData[], area: Box, opt: (
   if (lo === Infinity) { lo = 0; hi = 1; }
   const a = numAxis(lo, hi, { ...chart.y, log: false }, 'auto', 5);
   const cats = (data[0] ? catTexts(data[0]) : []).slice(0, n);
-  const labelW = cats.reduce((m, c) => Math.max(m, measure(ctx, c, opt(tickFs, { plain: true }))), 0);
+  const labelW = widestOf(ctx, cats, opt(tickFs, { plain: true }));
   const cx = area.x + area.w / 2, cy = area.y + area.h / 2;
   const R = Math.max(10, Math.min(area.w / 2 - Math.min(labelW, area.w * 0.25) - 8, area.h / 2 - tickFs * 1.6));
   const ang = (j: number) => -Math.PI / 2 + (2 * Math.PI * j) / n;
