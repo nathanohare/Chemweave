@@ -1,1 +1,1 @@
-Changed: Files: a small Word or PowerPoint file with very many charts that say they have many more points than they do opens much faster.
+Changed: Files: Word and PowerPoint files with very many charts that say they have far more points than they do open much faster.

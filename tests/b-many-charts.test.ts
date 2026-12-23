@@ -5,7 +5,7 @@
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { boxData, newChartBox, noteShared, sameBoxData, type ChartBox } from '../src/sheet/chart-box';
+import { boxData, boxFromCaches, newChartBox, noteShared, sameBoxData, type ChartBox } from '../src/sheet/chart-box';
 import { chartItems } from '../src/render/chart-draw';
 import { chartPictureNow, paintChartBox } from '../src/render/chart-box-paint';
 import { Doc, type Shape } from '../src/model';
@@ -187,12 +187,37 @@ describe('the charts of a file together', () => {
     const b = newChartBox('line', 360, 216, [['', 'A'], ['x', '1'], ['y', '2']]);
     const doc = (change: (x: string) => string) => new DOMParser().parseFromString(change(chartXml(b.chart, boxData(b))), 'application/xml');
     const said = (x: string) => x.replace(/<c:ptCount val="2"\/>/g, '<c:ptCount val="100000"/>');
-    const read = (d: Document, before: number) => { const file = { values: 0, empty: before }, cut = { values: 0 }; return { lengths: cachesOf(d, cut, file).map((c) => c.values.length), cut: cut.values, empty: file.empty - before }; };
-    expect(read(doc(said), 0)).toEqual({ lengths: [2, 1, 2], cut: 0, empty: 0 });
+    const read = (d: Document, before: number) => { const file = { values: 0, empty: before }, cut = { values: 0 }; return { places: cachesOf(d, cut, file).map((c) => [c.values.length, Object.keys(c.values).length]), cut: cut.values, empty: file.empty - before }; };
+    expect(read(doc(said), 0)).toEqual({ places: [[100000, 2], [1, 1], [100000, 2]], cut: 0, empty: 0 });
     // (the last point of each list moved to its end)
     const far = doc((x) => said(x).replace(/<c:pt idx="1"/g, '<c:pt idx="99999"'));
-    expect(read(far, 0)).toEqual({ lengths: [100000, 1, 100000], cut: 0, empty: 2 * 99998 });
-    expect(read(far, FILE_EMPTY - 99998)).toEqual({ lengths: [100000, 1], cut: 2, empty: 99998 });
+    expect(read(far, 0)).toEqual({ places: [[100000, 2], [1, 1], [100000, 2]], cut: 0, empty: 2 * 99998 });
+    expect(read(far, FILE_EMPTY - 99998)).toEqual({ places: [[100000, 2], [1, 1]], cut: 2, empty: 99998 });
+  });
+
+  it('put nearly empty lists where the same lists written out would go', () => {
+    const b = newChartBox('line', 360, 216, [['', 'A', 'B'], ['x', '1', '2'], ['y', '2', '3']]), [first] = b.chart.series;
+    const full = Array.from({ length: 2000 }, (_, i) => String(i + 1));
+    const few = (n: number, at: number[]) => { const values: string[] = []; values.length = n; for (const i of at) values[i] = String(i); return values; };
+    for (const [one, values, two] of [
+      // (nothing in a list on a second sheet, and in one before a far column; numbers with blanks after them beside a far block)
+      ['Sheet2!$A$1:$A$2000', few(2000, []), 'Sheet1!$ZZ$1:$ZZ$2000'],
+      ['Sheet1!$A$1:$A$2000', few(2000, []), 'Sheet1!$ZZ$1:$ZZ$2000'],
+      ['Sheet1!$A$1:$A$2000', few(2000, [0, 3, 7]), 'Sheet1!$ZZ$1500:$ZZ$3499'],
+      ['Sheet2!$A$1:$BXY$1', few(2000, [0, 9, 21]), 'Sheet1!$ZZ$1:$ZZ$2000'],
+    ] as const) {
+      const chart = { ...b.chart, series: [two, one].map((y) => ({ ...first, name: undefined, x: undefined, y: `=${y}` })) };
+      const box = (sparse: boolean) => boxFromCaches(chart, [{ ref: two, values: full }, sparse ? { ref: one, values, sparse } : { ref: one, values: Array.from(values, (v) => v ?? '') }]);
+      expect(box(true)).toEqual(box(false));
+      expect(boxData(box(true))[0].ys[1999]).toBe(2000);
+      expect(boxData(box(true))[1].ys.filter(Number.isFinite)).toHaveLength(Object.keys(values).length);
+    }
+  });
+
+  it('are taken from at most as many sheets as a chart can have series', () => {
+    const refs = Array.from({ length: 1000 }, (_, i) => `S${i}!$A$1`), b = newChartBox('line'), cut = { values: 0 };
+    const box = boxFromCaches({ ...b.chart, series: refs.map((y) => ({ ...b.chart.series[0], name: undefined, x: undefined, y: `=${y}` })) }, refs.map((ref) => ({ ref, values: ['1'] })), cut);
+    expect([cut.values, boxData(box).filter((s) => s.ys[0] === 1).length]).toEqual([745, 255]);
   });
 
   it('say again that numbers were left out when the file was saved here', async () => {
