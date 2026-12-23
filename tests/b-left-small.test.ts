@@ -26,8 +26,10 @@ describe('the paragraph settings of paragraphs that differ', () => {
     const keys = ['p-align', 'p-indent', 'p-after', 'p-rule', 'p-line', 'p-keep', 'p-break'];
     show();
     expect(keys.map(now)).toEqual(['', '', '6', '', '', null, false]);
+    // (At is points for one and times for the other)
+    expect((kit.fields.get('p-line') as HTMLInputElement).disabled).toBe(true);
     // (left as they are, they change nothing)
-    for (const k of ['p-indent', 'p-line']) kit.fields.get(k)!.dispatchEvent(new Event('change', { bubbles: true }));
+    for (const k of ['p-indent']) kit.fields.get(k)!.dispatchEvent(new Event('change', { bubbles: true }));
     expect(said).toEqual([]);
     expect(now('p-indent')).toBe('');
     // (a box neither on nor off goes on)
@@ -53,7 +55,7 @@ describe('AutoSave in a browser', () => {
   it('waits when the file is gone, and Save makes it again', async () => {
     const handle = { name: 'a.cdxml', getFile: async () => { throw new DOMException('no', 'NotFoundError'); }, queryPermission: async () => 'granted' };
     const tab = { id: 1, name: 'a.cdxml', mode: 'drawing', ref: { kind: 'handle', handle }, stamp: { modified: 1, size: 2 }, dirty: true } as unknown as Tab;
-    const prefs = { ...DEFAULT_KEEP, versionsKeep: 0, versionsDays: 0, autoSave: true, recoveryMinutes: 0, lockFiles: false };
+    const prefs = { ...DEFAULT_KEEP, versionsKeep: 5, versionsDays: 0, autoSave: true, recoveryMinutes: 0, lockFiles: false };
     const keeper = new Keeper({ ws: { tabs: [tab], fileTabs: [tab], canAutoSave: () => true } as unknown as Workspace, prefs: () => prefs, setPrefs: () => {}, flash: () => {}, refresh: () => {} }, memoryStore());
     expect(await keeper.beforeWrite(tab, tab.ref, tab.name, 'autosaved')).toBe('stop');
     expect(document.body.textContent).toContain('a.cdxml was moved, renamed or deleted');
@@ -65,7 +67,7 @@ describe('AutoSave in a browser', () => {
 describe('Trash of an SI Project', () => {
   it('lists a hidden file put there by hand, which can be deleted, and none of the program’s own', async () => {
     const f = new MemoryFolder('Example'), p = await SiProject.create(f, 'Example SI');
-    for (const n of ['.notes', '.DS_Store', '.sync/x', 'plain.txt']) await f.writeText(`trash/${n}`, 'x');
+    for (const n of ['.notes', '.DS_Store', '._plain.txt', '.nfs0001', '.sync/x', 'plain.txt']) await f.writeText(`trash/${n}`, 'x');
     expect((await listTrash(p)).map((e) => e.name).sort()).toEqual(['.notes', 'plain.txt']);
     await deleteFromTrash(p, '.notes');
     expect(await f.readText('trash/.notes').catch(() => null)).toBeNull();

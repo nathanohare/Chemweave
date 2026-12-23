@@ -93,7 +93,8 @@ export async function listTrash(p: SiProject): Promise<TrashEntry[]> {
     if (e.link || (e.folder && e.name.startsWith('.'))) continue;
     // (a file put there by hand, a hidden one too: listed after the rest, so that it can be deleted)
     if (!e.folder) {
-      if (!trashIgnored(e.name)) loose.push({ id: e.name, kind: 'loose', name: e.name, deletedAt: '', deletedBy: '', pending: false, info: { item: '' } });
+      // (nor what a Mac or a network drive leaves beside files)
+      if (!trashIgnored(e.name) && !e.name.startsWith('._') && !e.name.startsWith('.nfs')) loose.push({ id: e.name, kind: 'loose', name: e.name, deletedAt: '', deletedBy: '', pending: false, info: { item: '' } });
       continue;
     }
     let info: unknown = null;

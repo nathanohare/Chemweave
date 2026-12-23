@@ -246,7 +246,8 @@ export function buildParaRows(sec: HTMLElement, kit: PanelFields, hooks: ParaRow
     put('p-right', (x) => showLength(x.indentRight ?? 0, lengthUnit()));
     const rule = (x: ParaStyle) => (x.linePt ? x.lineRule ?? 'atLeast' : 'multiple');
     put('p-rule', rule);
-    if (all.some((x) => rule(x) !== rule(p))) kit.putMixed('p-line');
+    // (points for one and times for another: nothing to type until they have one rule)
+    if (all.some((x) => rule(x) !== rule(p))) { kit.putMixed('p-line'); const at = kit.fields.get('p-line'); if (at) at.disabled = true; }
     else put('p-line', (x) => (x.linePt ? showLength(x.linePt, 'pt') : String(x.line ?? 1)));
     put('p-break', (x) => !!x.pageBreak);
     put('p-colbreak', (x) => !!x.colBreak);

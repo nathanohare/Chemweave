@@ -595,10 +595,14 @@ export class TextEditing {
         if (now === old) out.push({ ...r, text: old });
         else { out.push({ ...r, text: old, rev: delRev }, { ...r, text: now, rev: insRev }); grow += now.length; }
       } else {
+        // (by whole characters: half of one of two code units, marked on its own, could not be saved)
+        const size = (k: number): number => ((old.codePointAt(k) ?? 0) > 0xffff ? 2 : 1);
+        const unlike = (k: number): boolean => old.slice(k, k + size(k)) !== now.slice(k, k + size(k));
+        // bounded: each step takes at least one character of the run
         for (let i = 0; i < old.length;) {
           let j = i;
-          const differs = old[i] !== now[i];
-          while (j < old.length && (old[j] !== now[j]) === differs) j++;
+          const differs = unlike(i);
+          while (j < old.length && unlike(j) === differs) j += size(j);
           if (differs) { out.push({ ...r, text: old.slice(i, j), rev: delRev }, { ...r, text: now.slice(i, j), rev: insRev }); grow += j - i; }
           else out.push({ ...r, text: old.slice(i, j) });
           i = j;

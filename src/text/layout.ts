@@ -1440,7 +1440,7 @@ export function wordAt(text: string, offset: number): [number, number] {
   // (whole characters: 𝑥, a letter with its accents and an emoji of several parts)
   const [from, to] = lineAround(text, offset), line = text.slice(from, to), starts = charStarts(line);
   const n = starts?.length ?? line.length, at = (k: number): number => (k >= n ? line.length : starts ? starts[k] : k);
-  const isWord = (k: number) => k >= 0 && k < n && /^[\p{L}\p{N}_'’\-]/u.test(line.slice(at(k), at(k + 1)));
+  const isWord = (k: number) => k >= 0 && k < n && /^[\p{L}\p{N}_'’\-\u00ad\u2060]/u.test(line.slice(at(k), at(k + 1)));
   const here = charsBefore(line, offset - from + 1) - 1, k = offset >= to ? n : here;
   let a = k;
   if (!isWord(k) && isWord(k - 1)) a = k - 1;

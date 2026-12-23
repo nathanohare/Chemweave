@@ -7938,12 +7938,14 @@ export class DocumentMode {
     const ed = this.ed;
     let a = ed.start, b = ed.end;
     if (a === b) {
-      // (with accents typed after a letter; one after anything else is no word)
-      const w = /[\p{L}\p{N}\p{M}]/u, mark = /\p{M}/u;
+      // (with accents typed after a letter, and soft hyphens and joiners within it; one after anything else is no word)
+      const w = /[\p{L}\p{N}\p{M}\u00ad\u200c\u200d\u2060]/u, mark = /[\p{M}\u00ad\u200c\u200d\u2060]/u;
       // (by whole characters: 𝑥 is two code units)
       const next = (k: number): string => String.fromCodePoint(ed.text.codePointAt(k) ?? 32);
       for (let c = charBefore(ed.text, a); w.test(c); c = charBefore(ed.text, a)) a -= c.length;
+      // bounded: each step takes a character of the text
       while (b < ed.text.length && w.test(next(b))) b += next(b).length;
+      // bounded: each step takes a character of the word
       while (a < b && mark.test(next(a))) a += next(a).length;
     }
     if (a === b) { this.host.flash('Select the text to apply the character style to first.'); return; }

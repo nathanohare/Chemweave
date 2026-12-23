@@ -614,17 +614,18 @@ export function changeCase(runs: TextRun[], start: number, end: number, mode: Ca
   const text = plainText(runs);
   // where a sentence or a word starts (looking back before the selection, so a word half selected isn't capitalised in the middle)
   const isLetter = (ch: string | undefined) => !!ch && /[\p{L}\p{N}]/u.test(ch);
-  // (the character before an offset, past accents typed as characters of their own, joiners and soft hyphens: at most 32, so a long run of them is read once)
-  const before = (g: number): string => {
-    let k = g, ch = charBefore(text, k);
-    for (let n = 0; n < 32 && /[\p{M}\u00ad\u200c\u200d]/u.test(ch); n++) { k -= ch.length; ch = charBefore(text, k); }
-    return ch;
+  // (the character before an offset, past accents typed as characters of their own and characters that don't show, as joiners and soft hyphens: at most 32, so a long run of them is read once)
+  const startOf = (g: number): number => {
+    let k = g;
+    for (let n = 0, ch = charBefore(text, k); n < 32 && /[\p{M}\p{Cf}]/u.test(ch); n++, ch = charBefore(text, k)) k -= ch.length;
+    return k;
   };
+  const before = (g: number): string => charBefore(text, startOf(g));
   // inside a word: after a letter, or after an apostrophe that follows a letter (don't), but not after an opening quote ('hello')
-  const inWord = (g: number): boolean => isLetter(before(g)) || (/['’]/.test(text[g - 1] ?? '') && isLetter(before(g - 1)));
+  const inWord = (g: number): boolean => isLetter(before(g)) || (/['’]/.test(before(g)) && isLetter(before(startOf(g) - 1)));
   const sentenceStart = (i: number): boolean => {
     let k = i - 1;
-    while (k >= 0 && /[ \t"“'‘(]/.test(text[k])) k--;
+    while (k >= 0 && /[ \t"“'‘(\u00ad\u200b-\u200d\u2060\ufeff]/.test(text[k])) k--;
     return k < 0 || text[k] === '\n' || (/[.!?]/.test(text[k]) && k < i - 1);
   };
   let at = 0;

@@ -576,7 +576,8 @@ export class Keeper {
 
   /** Whether a file that couldn't be looked at may be there all the same (true when that can't be told either). */
   private async mayBeThere(ref: FileRef): Promise<boolean> {
-    if (ref.kind !== 'path') return ref.kind === 'handle';
+    if (ref.kind === 'handle') return !(await readWebStamp(ref.handle)).missing;
+    if (ref.kind !== 'path') return false;
     // (path_found, as fileMissing: a path whose details can't be read counts as there, never as missing)
     return fileMissing(ref.path).then((missing) => !missing, () => true);
   }

@@ -9,6 +9,8 @@ vi.hoisted(() => Object.defineProperty(globalThis.navigator, 'userAgent', { valu
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true, invoke: async () => null }));
 vi.mock('../src/render/picture-fx', async (orig) => ({ ...(await orig<object>()), fxPicturesReady: async () => { during.edit?.(); } }));
 
+import { docMode } from './doc-mode-harness';
+import { wordAt } from '../src/text/layout';
 import { newDocument } from '../src/document/document';
 import { copyDrawing } from '../src/io/clipboard';
 import { Doc } from '../src/model';
@@ -34,12 +36,27 @@ describe('Change Case', () => {
   it('goes on with a word past a soft hyphen or a joiner', () => {
     expect(cased('re\u00adaction co\u200dop', 'title')).toBe('Re\u00adaction Co\u200dop');
     expect(cased('re\u00adaction', 'sentence')).toBe('Re\u00adaction');
+    expect(cased('one. \u00adtwo', 'sentence')).toBe('One. \u00adTwo');
+    expect(cased('don\'\u00adt a\u2060b', 'title')).toBe('Don\'\u00adt A\u2060b');
+    for (const at of [1, 5]) expect(wordAt('a re\u00adaction b', at + 2)).toEqual([2, 11]);
   });
   it('is quick on a long text', () => {
     const t = performance.now();
     expect(cased(`a${'\u00ad'.repeat(200000)}b`, 'title')).toHaveLength(200002);
     expect(performance.now() - t).toBeLessThan(5000);
   });
+});
+
+describe('Change Case with changes tracked', () => {
+  it('marks whole letters, which a saved document keeps', async () => {
+    const { f } = await docMode({ runs: [{ text: `${SMALL} ab` }], paras: [{}] });
+    f.ed.track = () => ({ author: 'Researcher', date: '2026-01-01T00:00:00Z' }) as never;
+    f.ed.select(0, f.ed.text.length);
+    f.ed.changeCase('upper');
+    const texts = f.t.runs.map((r) => r.text);
+    expect(texts.join('')).toBe(`${SMALL}${CAPITAL} abAB`);
+    for (const t of texts) expect(t).not.toMatch(/^[\udc00-\udfff]|[\ud800-\udbff]$/);
+  }, 60_000);
 });
 
 describe('a character style at the cursor', () => {
@@ -53,6 +70,7 @@ describe('a character style at the cursor', () => {
     };
     const text = `if ${X}bar is`;
     for (const at of [3, 5, 6, 8]) expect(given(text, at)).toBe(`${X}bar`);
+    for (const w of ['re\u00adaction', 'co\u200dop']) for (const at of [2, 4, 7]) expect(given(`a ${w}\u00ad`, Math.min(at, w.length + 2))).toContain(w);
     // (an emoji is no word)
     expect(given('a \u{1f600} b', 4)).toMatch(/^Select the text/);
   });
