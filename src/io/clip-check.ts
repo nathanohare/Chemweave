@@ -15,6 +15,7 @@ import { hybridsOnPage } from '../chem/hybrid';
 import type { Atom, Bond, Caption, Arrow, Shape, Contents, TextRun, Pin, Frame, ParaStyle, StepRoles, StereoLabel, HighlightStyle, Attachment, TableCell, TableData, EnhancedStereo, MorphStep, PictureFx, BackgroundRemoval, Media, PictureLook, OrbitalTag, ShapeGlow, ShapeBevel, ShapeReflection, PicFill, ShapeMath, ArrowTextLook } from '../model';
 import { fileOrderShown, soundKept } from '../model';
 import { emptyTable } from '../table';
+import { MAX_PLACE } from './far-places';
 import { MAX_OBJECT_ID } from './xml';
 import { ENERGY_DEFAULTS, ENERGY_PRESETS, soundEnergyValue, soundEnergyZeros } from '../design/energy';
 import { newPlate } from '../design/plates';
@@ -24,8 +25,6 @@ import { sanitizeEcount } from '../chem/ecount-settings';
 import { newDiagram } from '../design/diagrams';
 import { newChartBox } from '../sheet/chart-box';
 
-/** How far from the origin (in points) a pasted drawing's places, and any length, may be: far beyond any page. */
-export const MAX_PLACE = 1e6;
 
 type Obj = Record<string, unknown>;
 type Check = (v: unknown) => boolean;

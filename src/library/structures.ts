@@ -280,8 +280,10 @@ export async function foundInFile(bytes: Uint8Array, name: string, read: FileRea
     const text = new TextDecoder().decode(bytes);
     const fmt = chemFormatOf(name, text);
     const scene = fmt && readScene(fmt, text);
-    if (scene && query) addQueryCounts(query, scene);
-    return scene ? foundIn(sceneToDoc(scene, ACS_1996, null, { fromFile: true }).doc, { kind: 'drawing' }) : [];
+    if (!scene) return [];
+    const { doc } = sceneToDoc(scene, ACS_1996, null, { fromFile: true });
+    if (query) addQueryCounts(query, scene);
+    return foundIn(doc, { kind: 'drawing' });
   }
   // (one saved with a password is a compound file, not a zip: said so, not counted as one with no structures)
   if (passwordKind(bytes) !== null) throw new Error(PASSWORD_NOTE);

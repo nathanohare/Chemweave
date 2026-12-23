@@ -1,6 +1,6 @@
 // Speaker notes with formatting: bold, italic, underline or struck-through words, and bulleted
-// lines. The notes stay plain text everywhere else (the slide show, printing, search), with a
-// bulleted line starting "• "; the looks are kept beside the text, for the Notes pane and for
+// lines. The notes stay plain text everywhere else (the slide show, search), with a
+// bulleted line starting "• "; the looks are kept beside the text, for the Notes pane, notes pages and
 // PowerPoint, and count only while the text is still theirs.
 
 import { lineStart } from '../text/line-start';
