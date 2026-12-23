@@ -509,7 +509,7 @@ export class Keeper {
       // the file has gone missing (moved, or a sync or drive away for a moment): AutoSave waits
       // rather than making a new file in its place; saving by hand recreates it
       if (seen === 'missing') {
-        if (how === 'autosaved' && ref.kind === 'path') {
+        if (how === 'autosaved') {
           this.missing(tab);
           return 'stop';
         }
@@ -742,10 +742,10 @@ export class Keeper {
    * still noticed, and AutoSave waits meanwhile rather than writing a file in its place.
    */
   private missing(t: Tab): void {
-    if (t.ref.kind !== 'path' || this.told.get(t.id) === MISSING) return;
+    if (t.ref.kind === 'none' || this.told.get(t.id) === MISSING) return;
     this.told.set(t.id, MISSING);
     if (!this.paused.has(t.id)) { this.paused.add(t.id); this.missingPaused.add(t.id); }
-    notice(`disk-${t.id}`, `${t.name} is no longer on disk`, `${t.ref.path} was moved, renamed or deleted, or its drive is offline. Your work is still in this tab: Save recreates the file, or Save As saves it elsewhere.`, [
+    notice(`disk-${t.id}`, `${t.name} is no longer on disk`, `${t.ref.kind === 'path' ? t.ref.path : t.name} was moved, renamed or deleted, or its drive is offline. Your work is still in this tab: Save recreates the file, or Save As saves it elsewhere.`, [
       { label: 'Save As…', run: () => void this.ws.saveAs(t), main: true },
       { label: 'Dismiss', run: () => {} },
     ]);

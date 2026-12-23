@@ -632,6 +632,7 @@ export class DocumentMode {
       hfChange: (change) => this.hfChange(change),
       styleChange: (change) => this.styleChange(change),
       editFigure: (id) => this.editFigure(id),
+      pickedParas: () => this.pickedParas(),
       block: () => {
         const b = this.file?.box?.cell ? this.rangeNow() : null, o = b ? this.file!.t.objects[this.cellRange!.id] : undefined;
         return b && o?.kind === 'table' ? { id: this.cellRange!.id, cells: blockCells(o.table, b) } : null;
@@ -1187,6 +1188,14 @@ export class DocumentMode {
     const f = this.file, b = f?.box?.cell ? this.rangeNow() : null;
     const o = b ? f!.t.objects[this.cellRange!.id] : undefined;
     return b && o?.kind === 'table' ? blockCells(o.table, b).flatMap(({ r, c }) => { const p = o.table.rows[r][c].paras; return p?.length ? p.map((x) => x ?? {}) : [{}]; }) : null;
+  }
+
+  /** The settings of every paragraph selected, those of cells dragged across too (none with the caret in one). */
+  private pickedParas(): ParaStyle[] {
+    const ed = this.file?.textEd;
+    if (!ed) return [];
+    const [first, last] = ed.selectedParas();
+    return this.blockParas() ?? (last > first ? ed.t.paras.slice(first, last + 1).map((p) => p ?? {}) : []);
   }
 
   /**
@@ -8271,13 +8280,13 @@ export class DocumentMode {
     if (active !== font) font.value = s.font ?? '';
     if (active !== size) size.value = s.size !== undefined ? String(Math.round(s.size * 100) / 100) : '';
     if (active !== colour) colour.value = s.color ?? '#000000';
+    // (lists and boxes are empty when the paragraphs picked differ, so that Enter with nothing typed changes none)
+    const picked = this.pickedParas();
     if (active !== lineSel) {
-      const v = para.linePt ? '' : String(para.line ?? 1);
+      const lineOf = (p: ParaStyle) => (p.linePt ? '' : String(p.line ?? 1)), v = picked.some((p) => lineOf(p) !== lineOf(para)) ? '' : lineOf(para);
       lineSel.value = [...lineSel.options].some((o) => o.value === v) ? v : '';
     }
     // Layout > Paragraph: indents and spacing
-    // (empty when the paragraphs picked differ, so that Enter with nothing typed changes none)
-    const [first, last] = ed.selectedParas(), picked = this.blockParas() ?? (last > first ? ed.t.paras.slice(first, last + 1) : []);
     for (const [id, key] of [['#doc-ind-left', 'indent'], ['#doc-ind-right', 'indentRight'], ['#doc-sp-before', 'spaceBefore'], ['#doc-sp-after', 'spaceAfter']] as const) {
       const el = this.ribbon.querySelector<HTMLInputElement>(id), v = para[key] ?? 0;
       if (el && el !== active && picked.some((p) => Math.abs((p[key] ?? 0) - v) >= 0.01)) this.showNoLength(el);
