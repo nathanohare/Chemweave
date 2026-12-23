@@ -207,6 +207,11 @@ function shadeGradient(ctx: CanvasRenderingContext2D, { shaded, from, to, radial
 /** The width a design shape's outline is drawn at (0: none). */
 const geoLineWidth = (s: Shape, lw: number): number => s.lineWidth ?? (s.bold ? lw * 2.5 : lw);
 
+/** Tell a recording (vector.ts) whether what follows are the pieces of one gradient or soft edge. */
+function markBands(ctx: CanvasRenderingContext2D, on: boolean): void {
+  if ('band' in ctx) (ctx as { band: boolean }).band = on;
+}
+
 /** Tell a recording (vector.ts) whether what follows is ink, not a background, and get how it was; a real canvas has no use for it. */
 function markInk(ctx: CanvasRenderingContext2D, on: boolean): boolean {
   if (!('ink' in ctx)) return false;
@@ -2860,12 +2865,14 @@ export class Renderer {
     if (!screen) {
       const key = layer === fx.fx.shadow ? 'shadow' : 'body';
       const paints = (fx[key] ??= layerPaints(layer, (t, grow) => this.fxLevel(doc, g, fx, t, grow), regionOf(this.fxUnion(doc, g, fx))));
+      markBands(ctx, true);
       for (const p of paints) {
         ctx.fillStyle = p.colour;
         ctx.beginPath();
         traceRegion(ctx, p.region);
         ctx.fill();
       }
+      markBands(ctx, false);
       return;
     }
     const mv = layer.move ?? { x: 0, y: 0 };
@@ -3132,6 +3139,8 @@ export class Renderer {
           // pictures and copies: bands of colour, which every format can hold
           // (a translucent radial fill is drawn as separate rings, so the bands don't pile up at the middle)
           const bands: { poly: Vec[]; color: string; step: number; hole?: Vec[] }[] = radial ? radialBands(outline(), from, to, 32, clear > 0, radialSpan(box, shaded)) : gradientBands(outline(), angle, from, to, 48, box);
+          // (a band's pieces are filled together: an icon's holes run the other way round and stay clear)
+          markBands(ctx, true);
           for (let i = 0; i < bands.length;) {
             const { step, color } = bands[i], p = this.makePath();
             // (a band's pieces of every outline of the shape in one fill, so a hollow shape's hole stays empty)
@@ -3143,6 +3152,7 @@ export class Renderer {
             ctx.fillStyle = alpha(color);
             ctx.fill(p);
           }
+          markBands(ctx, false);
         }
       } else {
         ctx.fillStyle = alpha(flatInk(s));

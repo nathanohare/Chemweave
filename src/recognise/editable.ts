@@ -285,7 +285,7 @@ export function editableFromParts(parts: PartRead[], picture: Pixels, ptPerPx: n
         const x1 = Math.min(...c.marks.map((m) => m.x1)), x2 = Math.max(...c.marks.map((m) => m.x2)), y1 = Math.min(...c.marks.map((m) => m.y1)), y2 = Math.max(...c.marks.map((m) => m.y2));
         const near = atomsPx.some(([x, y]) => x > x1 - 0.6 * unit && x < x2 + 0.6 * unit && y > y1 - 0.6 * unit && y < y2 + 0.6 * unit);
         // (a reagent's name under its structure, DBU or DDQ, is a caption)
-        return !(near && /^[A-Za-z0-9*+~-]{1,4}$/.test(text) && !/^\d+[a-z]?$/.test(text) && !/^[A-Z]{3,4}$/.test(text));
+        return !(near && /^[A-Za-z0-9*+~⁺⁻-]{1,4}$/.test(text) && !/^\d+[a-z]?$/.test(text) && !/^[A-Z]{3,4}$/.test(text));
       });
       const labelPt = look?.labelSize ?? null;
       for (const c of caps) {
