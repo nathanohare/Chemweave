@@ -266,7 +266,10 @@ function forgetAtoms(doc: Doc, before: ReadonlyMap<string, Entity | null>, chang
   const heir = (id: number, avoid?: ReadonlySet<Piece>, named?: ReadonlySet<Piece>): number | undefined => {
     const hs = heirs(id);
     if (!hs.length) return undefined;
-    const { all, own } = reachable(hs);
+    const { all, own: whole } = reachable(hs);
+    // (the pieces next to this atom itself, where it has any: one beyond another gone atom that the list names already is not its own)
+    const next = new Set<Piece>((was.get(id) ?? []).filter((x) => doc.atoms.has(x)).map(piece));
+    const own = next.size ? next : whole;
     // (a piece the list names by an atom that stays is the structure's piece it is joined to: named once; one only an
     // earlier erased atom of the list took is not taken again while another piece is left)
     for (const p of all) if (!avoid?.has(p) || (named?.has(p) && own.has(p))) return p.lowest;

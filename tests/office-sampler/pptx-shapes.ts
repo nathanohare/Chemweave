@@ -178,7 +178,7 @@ const box2 = (s: SlideCtx, name: string, b: Box, fill = '8AB17D', g = 'rect') =>
   cur.push((s) => sp({ id: s.id(), name: `${hid} hidden shape`, hidden: true, box: [570, 290, 120, 80], geom: prst('rect'), fmt: FILL, body: label(hid) }));
   const nm = gr('Shape name from the Selection Pane', 'supported', '§19.3.1.12 cNvPr@name', (v) => !!namedShape(v, `${nm} Renamed in the Selection Pane`), 'pptx-read.ts:1211 nameNew');
   cur.push((s) => sp({ id: s.id(), name: `${nm} Renamed in the Selection Pane`, box: [720, 290, 120, 80], geom: prst('ellipse'), fmt: FILL, body: label(nm) }));
-  const alt = gr('Shape alt text (description)', 'loss', '§19.3.1.12 cNvPr@descr; Format Shape ▸ Alt Text', (v) => (at(kid(kid(shapeOf(v, alt), 'p:nvSpPr'), 'p:cNvPr') ?? null, 'descr') ?? '').includes('Alt text of a shape'), 'pptx-read.ts:1381 (read for shapes?)');
+  const alt = gr('Shape alt text (description)', 'kept', '§19.3.1.12 cNvPr@descr; Format Shape ▸ Alt Text', (v) => (at(kid(kid(shapeOf(v, alt), 'p:nvSpPr'), 'p:cNvPr') ?? null, 'descr') ?? '').includes('Alt text of a shape'), 'pptx-read.ts:1381 (read for shapes?)');
   cur.push((s) => sp({ id: s.id(), name: `${alt} shape with alt text`, descr: `${alt} Alt text of a shape`, box: [30, 400, 120, 80], geom: prst('roundRect'), fmt: FILL, body: label(alt) }));
   const title = gr('Shape alt text title', 'loss', '§19.3.1.12 cNvPr@title', (v) => v.all(SLIDES, 'p:cNvPr').some((c) => (at(c, 'title') ?? '') === `${title} title`), 'not read');
   cur.push((s) => sp({ id: s.id(), name: `${title} shape with a title`, box: [180, 400, 120, 80], geom: prst('roundRect'), fmt: FILL, body: label(title) }).replace(`name="${title} shape with a title"`, `name="${title} shape with a title" title="${title} title"`));
