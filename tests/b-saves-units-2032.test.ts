@@ -90,6 +90,8 @@ describe('a browser’s file opened while it is being saved', () => {
     expect(await opened).toBe(true);
     expect(host.atoms.size).toBe(5);
     expect(ws.active.ref.kind).toBe('none');
+    // (it is in no file now, so closing it asks)
+    expect(ws.active.dirty).toBe(true);
   });
 
   it('is waited for when it is an SI project too', async () => {
@@ -148,6 +150,11 @@ describe('Import SI reads the formula of an ion printed with its charge of two',
     for (const calcd of ['', ' 82.0651']) expect(read('Nicotine', `HRMS (ESI) m/z: found 82.0650, calcd for C10H16N2²⁺${calcd}.`)).toEqual(['[M+2H]2+', 'C10H14N2']);
     // (paraquat, C12H14N2²⁺, PubChem CID 15939)
     for (const calcd of ['', ' 93.0573']) expect(read('Paraquat dichloride salt', `HRMS (ESI) m/z: found 93.0571, calcd for C12H14N2²⁺${calcd}.`)).toEqual(['[M]2+', 'C12H14N2²⁺']);
+  });
+  it('in brackets, with an en dash, or with the sign before the number', () => {
+    for (const f of ['[C10H16N2]²⁺', '(C10H16N2)²⁺', 'C10H16N2⁺²', '[C10H16N2]²+']) expect(parseHrms(`HRMS (ESI) m/z: calcd for ${f} 82.0651; found 82.0650.`)[2]).toBe('C10H16N2²+');
+    expect(parseHrms('HRMS (ESI) m/z: calcd for C4H4O4²– 58.0060; found 58.0061.')[2]).toBe('C4H4O4²−');
+    expect(parseHrms('HRMS (ESI) m/z: [M+2H]²+ calcd for [C10H16N2]²⁺ 82.0651; found 82.0650.')[0].adduct).toBe('[M+2H]2+');
   });
   it('also raised in a document, not as part of the last count', () => {
     const run = (text: string, valign?: 'super' | 'sub') => ({ text, ...(valign ? { valign } : {}) });

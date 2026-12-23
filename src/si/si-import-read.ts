@@ -83,7 +83,7 @@ function matchingText(runs: Run[]): string {
       && /[A-Za-z0-9)\]]$/.test(runs[i - 1].text) && /^[A-Z]/.test(runs[i + 1].text);
     // (its sign may be a run of its own, as when it alone is bold)
     const next = runs[i + 1], sign = next?.valign === 'super' ? next.text : '';
-    const charge = r.valign === 'super' && (/^[2-9][+\-−–⁺⁻]$/.test(t) || (/^[2-9]$/.test(t) && /^[+\-−–⁺⁻]$/.test(sign))) && i > 0 && r.valign !== runs[i - 1].valign && /[A-Za-z0-9)]$/.test(runs[i - 1].text);
+    const charge = r.valign === 'super' && (/^[2-9][+\-−–⁺⁻]$/.test(t) || (/^[2-9]$/.test(t) && /^[+\-−–⁺⁻]$/.test(sign))) && i > 0 && r.valign !== runs[i - 1].valign && /[A-Za-z0-9)\]]$/.test(runs[i - 1].text);
     out += mass || charge ? t.replace(/\d/g, (d) => SUPER_DIGITS[Number(d)]) : t;
   }
   return out;
