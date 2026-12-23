@@ -202,6 +202,8 @@ export interface WorkspaceHooks {
    * it, the file is saved in that format, and the save note says what it keeps.
    */
   valuesFile?(name: string, kind: 'csv' | 'sd', lost: string): Promise<'keep' | 'save-as' | 'cancel'>;
+  /** The tab with the keys: the one in front, or a canvas beside it. */
+  focused?(): Tab;
   /** Make recovery copies of these unsaved tabs now, not at the timer's next round. */
   secure?(tabs: readonly Tab[]): void;
   /** A tab's file was replaced by another tab's Save As in a browser: save what it holds under another name, or discard it ('' for no answer, which is asked again). */
@@ -1077,8 +1079,6 @@ export class Workspace {
    * file, to ask about once the save is over (askReplaced).
    */
   async releaseHandle(handle: FileHandle, but?: Tab): Promise<Tab[]> {
-    // (something else still being written to it ends first: a tab has its new file only then)
-    for (const g of [...this.going]) if (await sameFile(g.handle, handle)) await g.over;
     const released = new Set<Tab>();
     for (const t of [...this.tabs]) {
       const main = this.mainOf(t);
@@ -1116,24 +1116,46 @@ export class Workspace {
     tab.dirty = true;
   }
 
-  /** Files chosen in the browser's Save window that are still to be written, or being written. */
-  private going = new Set<{ handle: FileHandle; over: Promise<void> }>();
+  /** Files chosen in the browser's Save window that are still to be written, or being written, and the tab saving to each. */
+  private going = new Set<{ handle: FileHandle; tab?: Tab; over: Promise<void>; end: () => void }>();
 
-  /** A file chosen in the browser's Save window is about to be written: what it gives is called when that is over. */
-  goingTo(handle: FileHandle): () => void {
-    let end!: () => void;
-    const g = { handle, over: new Promise<void>((r) => { end = r; }) };
+  /**
+   * A file chosen in the browser's Save window is about to be written (`but`: by this tab): it is taken from
+   * the tabs that have it (releaseHandle), after whatever was chosen to be written to it before this. `end`
+   * is called when the save is over, whether or not it was written; then ask about `replaced`.
+   */
+  async takeHandle(handle: FileHandle, but?: Tab): Promise<{ replaced: Tab[]; end: () => void }> {
+    const tab = but && this.mainOf(but);
+    // (an earlier save of this same tab may be waiting for this one: its writes go one at a time anyway)
+    const before = [...this.going].filter((g) => !tab || g.tab !== tab);
+    let over!: () => void;
+    const g = { handle, ...(tab ? { tab } : {}), over: new Promise<void>((r) => { over = r; }), end: () => { this.going.delete(g); over(); } };
     this.going.add(g);
-    return () => { this.going.delete(g); end(); };
+    try {
+      // (a tab has its new file only once it is written)
+      for (const b of before) if (await sameFile(b.handle, handle)) await b.over;
+      return { replaced: await this.releaseHandle(handle, but), end: g.end };
+    } catch (e) { g.end(); throw e; }
   }
 
   /** The open tabs, for something saved that is no tab's own file: an export, a picture (io/save-copy.ts). */
   readonly openFiles: OpenFiles = {
-    elsewhere: (path) => this.openElsewhere(this.active, path),
-    take: async (handle) => {
-      const replaced = await this.releaseHandle(handle);
-      const end = this.goingTo(handle);
-      return async () => { end(); await this.askReplaced(replaced); };
+    take: async (ref) => {
+      if (ref.kind === 'handle') {
+        const { replaced, end } = await this.takeHandle(ref.handle);
+        return async () => { end(); await this.askReplaced(replaced); };
+      }
+      if (ref.kind !== 'path') return async () => {};
+      // (the tab worked in is not always the one in front: a canvas beside it may be)
+      const from = this.mainOf(this.hooks.focused?.() ?? this.active);
+      if (this.openElsewhere(from, ref.path)) return null;
+      return async () => {
+        if (from.ref.kind !== 'path' || !samePath(from.ref.path, ref.path) || !this.tabs.includes(from)) return;
+        // (its own file holds the export now, perhaps only what was selected)
+        this.countUnsaved(from);
+        this.syncWindows(from);
+        this.hooks.changed();
+      };
     },
   };
 
@@ -1990,13 +2012,16 @@ export class Workspace {
     }
     if (target.ref.kind === 'handle') {
       const { handle } = target.ref;
-      for (const t of await this.releaseHandle(handle, tab)) replaced.push(t);
-      ends.push(this.goingTo(handle));
+      const taken = await this.takeHandle(handle, tab);
+      replaced.push(...taken.replaced);
+      ends.push(taken.end);
       // (its own file, emptied by now: what the tab holds is unsaved if this save fails or is canceled)
       if (tab.ref.kind === 'handle' && await sameFile(tab.ref.handle, handle)) {
         this.countUnsaved(tab);
         tab.stamp = await stampOf(tab.ref);
+        this.syncWindows(tab);
         this.hooks.changed();
+        this.hooks.secure?.([tab]);
       }
     }
     const more = (await this.hooks.beforeSaveAs?.(tab, target.name)) ?? [];
@@ -2042,6 +2067,8 @@ export class Workspace {
       if (going.on) this.hooks.written?.(tab);
     }
     // (Save As, asked once this save is over)
+    // (this one is over then: that Save As may choose the same file)
+    if (got === 'save-as') for (const g of [...this.going]) if (g.tab === tab) g.end();
     if (got === 'save-as') return said.length ? this.saveAsTelling(tab, said, this.workbookChosen.delete(tab)) : this.saveAs(tab);
     return got || this.tellUnsaved(said);
   }

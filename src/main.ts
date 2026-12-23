@@ -6926,6 +6926,7 @@ const ws: Workspace = new Workspace(doc, {
     `Some features in your workbook might be lost if you save ${name} as ${kind === 'csv' ? 'CSV' : 'an SD file'}: ${lost} would be left out.`, [
     { value: 'cancel' as const, label: 'Cancel' }, { value: 'keep' as const, label: 'Keep Current Format' }, { value: 'save-as' as const, label: 'Save As…', primary: true },
   ], 'cancel', `${kind === 'csv' ? 'A CSV file keeps only the values' : 'An SD file keeps only the structures and values'} of the sheet showing. Save As saves an Excel workbook (.xlsx), which keeps everything.`),
+  focused: () => focusTab(),
   secure: (tabs) => {
     if (keepPrefs.recoveryMinutes <= 0) return;
     void keeper.copyNow().catch(() => {});
@@ -13676,12 +13677,14 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
     if (!target) return false;
     // (a file open in another tab: that one keeps its contents, and is asked about after this save. A read-only project saved as a copy over its own file too: the tab doesn't become the copy, so its file is gone)
     if (target.ref.kind === 'handle') {
-      replaced = await ws.releaseHandle(target.ref.handle, p.readOnly ? undefined : tab);
-      end = ws.goingTo(target.ref.handle);
+      ({ replaced, end } = await ws.takeHandle(target.ref.handle, p.readOnly ? undefined : tab));
       // (its own file, emptied by now: the project is unsaved if this save fails)
       if (st.ref.kind === 'handle' && await sameFile(st.ref.handle, target.ref.handle)) {
         st.counter.saved = st.counter.changes - 1;
+        st.copied = -1;
         st.stamp = await stampOf(st.ref);
+        ws.noteChange(tab);
+        if (keepPrefs.recoveryMinutes > 0) void copySiWeb(tab);
       }
     }
     asked = true;

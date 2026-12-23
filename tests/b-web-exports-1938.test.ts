@@ -39,12 +39,13 @@ afterEach(() => { document.body.replaceChildren(); });
 const measure = (t: string, s: number) => t.length * s * 0.5;
 const enc = (t: string) => new TextEncoder().encode(t);
 function workspace() {
-  const held = { on: false }, flashes: string[] = [], entered: string[] = [], asked: string[] = [], answers: ('save' | 'discard' | '')[] = [], secured: unknown[] = [];
+  const held = { on: false, focus: null as unknown }, flashes: string[] = [], entered: string[] = [], asked: string[] = [], answers: ('save' | 'discard' | '')[] = [], secured: unknown[] = [];
   const hooks: WorkspaceHooks = {
     leave: () => {}, enter: (t) => entered.push(t.name), changed: () => {}, flash: (m) => flashes.push(m),
     pptx: { async picture() { return null; }, async svgToPng() { return new Uint8Array(4); } },
     measure,
     typingHeld: () => held.on,
+    focused: () => (held.focus ?? ws.active) as typeof ws.active,
     sheets: { read: async () => { throw new Error('no sheets here'); }, write: async () => '' },
     documents: { read: async () => ({ doc: newDocument(), warnings: [] }), write: async () => new Uint8Array() },
     secure: (tabs) => { secured.push({ tabs: [...tabs], dirty: tabs.every((t) => t.dirty), wrote: sys.wrote.length, asked: asked.length }); },
@@ -119,6 +120,19 @@ describe('a copy saved over a file open in a tab', () => {
     await expect(saveCopy('b.mol', MOLFILE, async () => { throw new Error('no picture'); })).rejects.toThrow('no picture');
     expect(asked).toHaveLength(1);
   });
+  it('goes by the tab the export comes from, a canvas beside the one in front, and marks that one unsaved when its own file is saved over', async () => {
+    const { ws, held, a, b } = await setUp(true);
+    const { saveCopy, setOpenFiles } = await load();
+    setOpenFiles(ws.openFiles);
+    held.focus = a;
+    const write = vi.fn(async () => 1);
+    sys.next = [{ name: 'b.cdxml', ref: { kind: 'path', path: '/w/b.cdxml' } }, { name: 'a.cdxml', ref: { kind: 'path', path: '/w/a.cdxml' } }];
+    expect(await saveCopy('a.mol', MOLFILE, write)).toBeNull();
+    expect(sys.errors).toHaveLength(1);
+    expect(await saveCopy('a.mol', MOLFILE, write)).toBe(1);
+    expect([a.dirty, b.dirty]).toEqual([true, false]);
+    expect(a.ref).toEqual({ kind: 'path', path: '/w/a.cdxml' });
+  });
   it('refuses the file of another tab in the desktop app, and writes over any other', async () => {
     const { ws, a, b } = await setUp(true);
     const { saveCopy, setOpenFiles } = await load();
@@ -136,7 +150,7 @@ describe('a copy saved over a file open in a tab', () => {
     const dir = join(__dirname, '../src');
     const found: string[] = [];
     for (const f of readdirSync(dir, { recursive: true, encoding: 'utf8' })) {
-      if (!f.endsWith('.ts') || /(^|[\\/])(workspace|files|save-copy)\.ts$/.test(f)) continue;
+      if (!f.endsWith('.ts') || ['workspace.ts', 'io/files.ts', 'io/save-copy.ts'].includes(f.replaceAll('\\', '/'))) continue;
       for (const l of readFileSync(join(dir, f), 'utf8').split('\n')) if (l.includes('saveFileDialog(') && !/, (CHEMSI|WORKSPACE)\)/.test(l)) found.push(`${f}: ${l.trim()}`);
     }
     expect(found).toEqual([]);
@@ -145,8 +159,32 @@ describe('a copy saved over a file open in a tab', () => {
 
 describe('Save As in a browser, when something else happens meanwhile', () => {
   afterEach(() => { sys.next = []; sys.fail = ''; });
+  it('ends when the same file is chosen again after a question asks for another place', async () => {
+    const { ws, b, asked, answers } = await setUp();
+    // (the question asked as a file is written: Keep the CSV Format?, say)
+    let asks = 0;
+    (ws as unknown as { hooks: WorkspaceHooks }).hooks.beforeWrite = async () => (asks++ ? 'go' : 'save-as');
+    sys.next = [picked(), picked()];
+    answers.push('discard');
+    expect(await ws.saveAs(b)).toBe(true);
+    expect(asked).toHaveLength(1);
+    expect(b).toMatchObject({ name: 'a.cdxml', dirty: false });
+    expect((ws as unknown as { going: Set<unknown> }).going.size).toBe(0);
+  });
+  it('makes one of two tabs wait that are saved onto the file of a third still being saved', async () => {
+    const { ws, a, b, asked, answers } = await setUp();
+    await ws.openBytes(sys.disk.get('/w/b.cdxml')!, 'c.cdxml', { kind: 'none' });
+    const c = ws.active;
+    const writing = (ws as unknown as { writing: Map<unknown, Promise<unknown>> }).writing;
+    writing.set(a, new Promise<void>((r) => setTimeout(r, 20)).then(() => { writing.delete(a); }));
+    sys.next = [picked(), picked()];
+    answers.push('discard', 'discard');
+    expect(await Promise.all([ws.saveAs(b), ws.saveAs(c)])).toEqual([true, true]);
+    expect(asked).toHaveLength(2);
+    expect(ws.tabs.filter((t) => t.ref.kind === 'handle')).toEqual([c]);
+  });
   it('leaves a tab unsaved when a save over its own file fails', async () => {
-    const { ws, a } = await setUp();
+    const { ws, a, secured } = await setUp();
     ws.activate(a);
     expect(a.dirty).toBe(false);
     sys.next = [picked()];
@@ -154,6 +192,7 @@ describe('Save As in a browser, when something else happens meanwhile', () => {
     expect(await ws.saveAs(a)).toBe(false);
     expect(a.dirty).toBe(true);
     expect(a.ref.kind).toBe('handle');
+    expect(secured).toHaveLength(1);
     sys.fail = '';
     expect(await ws.save(a)).toBe(true);
     expect(a.dirty).toBe(false);
