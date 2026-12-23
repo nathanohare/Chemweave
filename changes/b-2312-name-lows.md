@@ -5,3 +5,4 @@ Fixed: Spreadsheet: COUNTIFS and SUMIFS show the error of a range that isn't the
 Fixed: Spreadsheet: A1# is the cell itself when the formula in A1 gives an array of one value, such as =IFERROR(FILTER(B1:B9,A1:A9=7),"") with one match, instead of #REF!.
 Fixed: Spreadsheet: in an old .xls file, a formula using a defined name that can't be read (one for another workbook's cells) keeps the value Excel last calculated.
 Changed: Spreadsheet: SUM, COUNT, MAX and the like leave out text and TRUE or FALSE in a cell that IF, CHOOSE, INDEX, XLOOKUP or LET gives them, as they do for the cell itself and as in Excel. =SUM(IF(TRUE,A1)) with the text 5 in A1 is 0, not 5.
+Fixed: Spreadsheet: text pasted from another program into a large block of cells formatted as Text stays text, so 12.5%, dates and codes such as 00123 keep their characters; other formatting of a large block stays too.

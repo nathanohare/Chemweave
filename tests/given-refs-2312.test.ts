@@ -6,6 +6,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Workbook, type Sheet } from '../src/sheet/workbook';
 import { isError } from '../src/sheet/values';
+import { pasteSpecial } from '../src/sheet/data-tools';
 import { readXls } from '../src/io/xls';
 import { writeCfb } from '../src/io/cfb';
 
@@ -102,6 +103,22 @@ describe('The # range of an array of one value', () => {
     put(5, 0, '7');
     for (const f of ['=IFERROR(FILTER(A6:A8,A6:A8=7),"")', '=FILTER(A6:A8,A6:A8=7)*1', '=-(-SEQUENCE(1)*7)', '=ROUND(SEQUENCE(1)*7,0)', '=LET(x,SEQUENCE(1)+6,x)', '=XLOOKUP({7},A6:A8,A6:A8)']) { put(0, 0, f); expect(shows(wb.sheet, 2, 2), f).toBe(7); }
     for (const f of ['=SUM(SEQUENCE(1))', '=A6*1', '=IFERROR(A6,1)']) { put(0, 0, f); expect(shows(wb.sheet, 2, 2), f).toBe('#REF!'); }
+  });
+});
+
+describe('Text pasted from another program', () => {
+  const pasted = (rows: number, numFmt: string, special: boolean) => {
+    const wb = new Workbook(), s = wb.sheet;
+    wb.edit('t', () => s.patchStyle({ r1: 0, c1: 0, r2: rows - 1, c2: 0 }, { numFmt }));
+    const block = { rows: 4, cols: 1, cells: [[{ input: '12.5%' }], [{ input: '12/22/2026' }], [{ input: '00123' }], [undefined]], origin: null, foreign: true };
+    wb.edit('p', () => { if (special) pasteSpecial(s, { row: 0, col: 0 }, block, { what: 'all' } as Parameters<typeof pasteSpecial>[3]); else s.paste({ row: 0, col: 0 }, block); });
+    return [0, 1, 2, 3].map((r) => [s.cell(r, 0)?.input, s.styleAt(r, 0)?.numFmt]);
+  };
+  it('stays text in a large block formatted as Text, as in a small one, and keeps a number format', () => {
+    for (const rows of [10, 100_000]) for (const special of [false, true]) {
+      expect(pasted(rows, '@', special), `${rows} ${special}`).toEqual([["'12.5%", '@'], ["'12/22/2026", '@'], ["'00123", '@'], [undefined, '@']]);
+      expect(pasted(rows, '0.000', special).map((x) => x[1]), `${rows} ${special}`).toEqual(['0.000', '0.000', '0.000', '0.000']);
+    }
   });
 });
 

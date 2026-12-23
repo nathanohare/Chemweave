@@ -2178,11 +2178,11 @@ export class Sheet {
     // (the copied cells' notes take the place of the ones there, and a cell copied without one leaves none, as in Excel;
     // text from another program has no notes to give)
     if (what === 'all' && !block.foreign && (block.origin || block.moved)) this.clear(target, 'notes');
-    // the copied cells' formatting takes the place of what was kept for the empty cells there
-    if (what !== 'values') this.cutLayer(target);
-    if (what !== 'values') {
+    // the copied cells' formatting takes the place of what was kept for the empty cells there (text from another program has none to give)
+    if (what !== 'values' && !block.foreign) {
+      this.cutLayer(target);
       this.pasteLines(at, block);
-      if (!block.foreign) this.layPastedPlain(at, block);
+      this.layPastedPlain(at, block);
     }
     /** The copied cell's formatting (a cell past the ones read has none to give). */
     const look = (i: number, j: number, row: number, col: number, st: CellStyle | undefined) => {
@@ -2203,7 +2203,7 @@ export class Sheet {
       if (what === 'values' && (input === undefined || input.startsWith('=')) && block.shown?.[i]?.[j] !== undefined) input = block.shown[i][j];
       else if (input?.startsWith('=') && block.origin) input = shiftFormula(input, row - (block.origin.row + (block.rowFrom?.[i] ?? i)), col - (block.origin.col + (block.colFrom?.[j] ?? j)));
       // (text from another program has no formatting: the cells keep theirs)
-      let style = what === 'values' || block.foreign ? old?.style : look(i, j, row, col, src?.style);
+      let style = what === 'values' || block.foreign ? (old || !input ? old?.style : this.emptyStyle(row, col)) : look(i, j, row, col, src?.style);
       // text pasted from another program is typing (foreignEntry, as Paste Special does): kept as
       // text in a cell formatted as Text, a number with another unit converted or kept as text
       if (block.foreign && input) ({ input, style } = this.foreignEntry(row, col, input, style));
