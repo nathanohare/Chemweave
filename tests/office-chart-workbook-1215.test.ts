@@ -163,6 +163,9 @@ describe('a chart whose look is changed in the chart pane keeps its data workboo
     const doc = (await readDocx(rezip(f))).doc;
     const [id, o] = Object.entries(doc.objects).find(([, x]) => x.kind === 'picture')!;
     if (o.kind !== 'picture' || !o.chart) throw new Error('no chart');
+    // (charts of one part share their cells and series: the pane changes neither in place)
+    const freeze = (v: unknown): void => { if (v && typeof v === 'object' && !Object.isFrozen(v)) { Object.freeze(v); Object.values(v).forEach(freeze); } };
+    freeze(o.chart);
     // (the page's chart, as Document mode binds it to the pane)
     let now: ChartBox = o.chart;
     const b: ChartBinding = {

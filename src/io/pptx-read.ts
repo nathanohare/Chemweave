@@ -2687,7 +2687,8 @@ class Reader {
     if (!got) { this.warnings.add('Some charts could not be read and were left out.'); return; }
     let kept: (ChartBox & { pr?: unknown }) | null = null;
     try {
-      const tag = this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'))[TAG.chart];
+      // (not read where it would not be used: below)
+      const tag = got.cut ? undefined : this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'))[TAG.chart];
       kept = tag ? JSON.parse(tag) as ChartBox : null;
     } catch { kept = null; }
     const pr = kept?.pr;
