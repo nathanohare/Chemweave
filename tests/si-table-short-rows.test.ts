@@ -140,10 +140,12 @@ describe('an SI table with short rows', () => {
   it('takes no more columns from its changed file than its rows have room for', async () => {
     const o = await project(Array.from({ length: 60 }, () => cells(4)), { columns: new Array(4).fill('center') });
     const { e, flashes } = await editor(o);
-    const changed = JSON.stringify({ id: TABLE, rows: [['a']], columns: new Array(400).fill('center') });
+    const changed = JSON.stringify({ id: TABLE, rows: Array.from({ length: 50 }, (_, i) => [`other ${i}`]), columns: new Array(400).fill('center') });
     o.put(changed);
-    e.el.querySelector<HTMLElement>('td .si-rich')!.textContent = 'typed';
-    e.el.querySelector('td .si-rich')!.dispatchEvent(new Event('input'));
+    // (a row that the file has no more stays when something is typed in it: one too many)
+    const box = e.el.querySelector<HTMLElement>('td[data-r="2"] .si-rich')!;
+    box.textContent = 'typed';
+    box.dispatchEvent(new Event('input'));
     await e.commit();
     expect(flashes.join(' ')).toMatch(NOTE);
     expect(o.onDisk()).toBe(changed);

@@ -27,6 +27,34 @@ export const toCelsius = (s: string, unit: string): number => {
  */
 export const withLeadingZero = (s: string): string => s.replace(/(^|[^\d\p{L}])\.(?=\d)/gu, (_m, pre: string) => `${pre}0.`);
 
+/** The text with a minus written apart from its number ("min, - 2 °C", "MP: - 25 °C") joined to it. A dash after a word or another value ("20 °C - 25 °C") is no minus. */
+export const joinedMinus = (s: string): string => s.replace(/(^|[,;:(=<>~≈])(\s?)[−–-]\s(?=\d)/g, '$1$2-');
+
+/** What a compound does at a temperature its source gives, other than melt or boil. */
+export type Change = 'decomposes' | 'sublimes' | 'explodes';
+// (a compound that is explosive explodes at no temperature given; "Dec. 1992" is a month)
+const CHANGE = /\b(?:dec(?![a-z]|\.? \d{4})|decomp|subl(?![a-z])|sublim|explod|explosion)/i;
+const changeOf = (s: string): Change => (/^s/i.test(s) ? 'sublimes' : /^e/i.test(s) ? 'explodes' : 'decomposes');
+/** Said right after a temperature, past the same value in another unit: "(392 °F) (decomposes)", ", dec.", " with slight decomposition", " /Sublimation temperature/". */
+const CHANGE_AFTER = /^ ?(?:(?:to|-|–) ?\d{1,5}(?:\.\d{1,3})? ?° ?[CFK]\b ?|\([^()]{1,20}\) ?|approximately ?)?[,(/]? ?(?:with |and |under )?(?:slight |some |partial |rapid |gradual )?(dec(?![a-z])|decomp|subl(?![a-z])|sublim|explod|explosion)([^();,]{0,60})/i;
+/** The temperature or vacuum that a change said after another temperature has for itself: "194 °C (sublimes at 135 °C)", "150 °C, decomposes when heated above 200 °C", "(sublimes in vacuo)". */
+const ITS_OWN = /\d ?(?:°|deg|[CFK]\b)|\b(?:room|higher|elevated|vacuum|vacuo)\b/i;
+
+/**
+ * The change said to happen at a temperature, from the text `before` it in its own clause ("Decomposes
+ * at") and the text `after` it ("(sublimes)"), or null; `only`: that is all the text says happens there,
+ * where "BP: 89 °C (decomposes)" and "Decomposes as it melts at" also boil or melt.
+ */
+export function changeAt(before: string, after: string): { how: Change; only: boolean } | null {
+  const b = CHANGE.exec(before);
+  if (b && !/\b(?:without|no|not|never) (?:[a-z]{1,14} ){0,2}$/i.test(before.slice(0, b.index))) {
+    return { how: changeOf(b[0]), only: !/melt|boil|distil|\b[mb]\.? ?p\b/i.test(before.replace(/\b(?:without|before|not) (?:melt|boil)\w{0,4}/gi, ' ')) };
+  }
+  if (/^ ?; ?dec(?:omp[a-z]{0,8})?\.?(?: ?$| (?:slowly )?at (?:its |the )?melting)/i.test(after)) return { how: 'decomposes', only: false };
+  const a = CHANGE_AFTER.exec(after);
+  return a && !ITS_OWN.test(a[2].split('. ')[0]) ? { how: changeOf(a[1]), only: false } : null;
+}
+
 /** A tolerance after a value ("± 2", "+/- 10", "+ or - 4"): part of that value, not a value of its own. */
 // redos-ok: its callers make a run of spaces one space first
 export const TOLERANCE = /\s*(?:±|\+\s*\/?\s*[-−]|\+\s*or\s*[-−]|plus or minus)\s*\d+(?:\.\d+)?/gi;
@@ -238,7 +266,7 @@ function nextValue(after: string): number {
   return cuts.find((at, i) => hasNumber(after.slice(at + 1, cuts[i + 1] ?? after.length))) ?? after.length;
 }
 /** A gas's or vapor's tag further on in a density's own text: "(cold gas)", "(colorless, flammable gas)", "(relative gas density)", "(air = 1)", "/Gas/". */
-const GAS_TAGGED = /\( ?(?:[a-z]+ ){0,2}(?:gas(?:eous|es)?|vapou?rs?) ?(?:[),]|at\b|@)|\((?![^()]{0,60}\b(?:liq|(?:under|in|with|by|to|into|from|an|the|releases?|evolves?|forms?) ))[a-z][a-z ,-]{0,60}[ -](?:gas|vapou?r) ?\)|, ?(?:(?:colou?rless|odou?rless|(?:non)?flammable|toxic|pale|yellow|green|brown|red|[a-z]{3,9}ish)(?:, ?|[ -])){1,4}gas ?(?=$|[,;.)])|\b(?:gas|vapou?r) (?:density|phase) ?(?=$|[,;.)\]])|\bair ?= ?1(?:\.0{1,6})?(?!\d|\.\d)|\b(?:vs\.?|relative to|compared (?:to|with)) ?air\b(?!-free)|\/ ?(?:gas(?:eous)?|vapou?r) ?\//i;
+const GAS_TAGGED = /\( ?(?:[a-z]+ ){0,2}(?:gas(?:eous|es)?|vapou?rs?) ?(?:[),]|at\b|@)|\((?![^()]{0,60}\b(?:liq|(?:under|in|with|by|to|into|from|an|the|releases?|evolves?|forms?) ))[a-z][a-z ,-]{0,60}[ -](?:gas|vapou?r) ?\)|, ?(?:(?:colou?rless|odou?rless|(?:non)?flammable|toxic|pale|yellow|green|brown|red|[a-z]{3,9}ish)(?:, ?|[ -])){1,4}gas ?(?=$|[,;.)])|\b(?:gas|vapou?r) (?:density|phase) ?(?=$|[,;.)\]])|\bair(?:[ (]{1,2}(?:at |@ ?)?\d[^:;=]{0,20})? ?= ?1(?:\.0{1,6})?(?!\d|\.\d)|\b(?:vs\.?|relative to|compared (?:to|with)) ?air\b(?!-free)|\/ ?(?:gas(?:eous)?|vapou?r) ?\//i;
 /** What follows a density, past a range's second number, its unit in brackets, and the temperature and pressure it was measured at. */
 const besideValue = (after: string): string => pastConditions(after.replace(/^ ?(?:to|-|–) ?\d{1,7}(?:\.\d{1,6})?/, '').replace(/^ /, '').replace(UNIT_IN_BRACKETS, '')).replace(/^[ /'"–—-]+/, '');
 /** Whether what follows a density says straight away that it is a gas's or vapor's: "0.637, 20 C, GAS", "1.25 (20 °C) (gas)", "1.59, 20 °C, vs. air". */

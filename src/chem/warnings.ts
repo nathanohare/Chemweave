@@ -6,10 +6,10 @@
 // aromatic ring systems.
 
 import { isMetalAtom, isOxideBond, joinValence, LONG_BOND, otherIsMetal, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type AtomWatch, type Bond, type Doc, type Shape } from '../model';
-import { metalCarbonyl } from './hapto';
+import { metalCarbonyl, ringAround } from './hapto';
 import { aromaticAsSingle, aromaticBondInRing, drawnAsSingle } from './aromatic';
 import { lineLigands } from './hapto-kekule';
-import { stereoDisagrees } from './stereo';
+import { onContactsOnly, stereoDisagrees } from './stereo';
 import { LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, statedH, valenceOfBonds } from './elements';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { electronsOf } from './atom-electrons';
@@ -19,22 +19,32 @@ import { chargedBridge, labelBridge } from './diatomic-bridge';
 import { atomLabelGraph, chargedDiatomic, unreadIon, bracketsUnbalanced, isGenericLabel, isocyanideLabel, labelDonates, labelGraph, labelJoinAt, labelOverValent, linkRetyped, tokenize, type OverValent } from './labels';
 import { hapticReading } from './molfile';
 import { labelMarksGoTo } from './label-own-marks';
-import { loneIon, readSpecies } from './species';
+import { ionCharge, loneIon, readSpecies } from './species';
 import { givenPairs } from './given-pairs';
 import { metalEnds } from './later-joins';
 import { unpairedRepeats, unpairedRepeatText } from './polymer';
 import { atomDrawn, figureHeld } from '../editor/frames';
 
 /** Whether a text box with a label's text is a species, as the molfile writer reads a label on its own: a complex in brackets, [Fe(CN)6]3−, or an ion with an en dash for its sign, SO42–, too. */
-function readAsText(label: string): boolean {
+function readAsText(label: string, bonded: boolean): boolean {
   const sp = readSpecies(label, { fragments: true });
-  return !!sp && !sp.expected && !sp.graph.atoms.some((x) => x.dummy);
+  return !!sp && !sp.expected && (!!sp.written || !bonded) && !sp.graph.atoms.some((x) => x.dummy);
 }
 
 /** Atoms closer than this (a fraction of the bond length) look dropped on top of each other. */
 export const TOO_CLOSE_ATOM = 0.2;
 /** An atom closer than this to a bond it isn't part of looks as if it sits on the bond. */
 export const TOO_CLOSE_BOND = 0.1;
+/**
+ * The end of a structure closer than this (a fraction of the bond length) to an atom of another one
+ * looks as if the two were meant to be joined. Lock Structures refuses nothing drawn there: it is
+ * marked like any other likely slip (the maintainer's choice, 2026-12-23).
+ */
+export const NEAR_OTHER = 0.8;
+/** Settings ▸ Structure Drawing: whether structures that nearly touch and loose atoms in rings are marked. */
+export const nearWarnings = { on: true };
+/** The largest ring a loose atom is marked in: a crown ether or another macrocycle holds a guest on purpose. */
+const LOOSE_IN_RING = 8;
 
 function chargeText(charge: number): string {
   if (!charge) return '';
@@ -239,9 +249,9 @@ export function atomWarnings(doc: Doc, a: Atom, /** How many lone pairs are draw
   if (a.label) {
     if (!a.group && bracketsUnbalanced(a.label)) out.push(`The brackets in “${a.label}” don't pair up.`);
     // (an ion on its own, SO4 with a 2−, HSO4 with a − or typed so, is written as that ion, molfile.ts)
-    else if (!a.group && !a.isotope && !a.radical && !doc.adj.get(a.id)?.length && loneIon(a.label, a.charge)) { /* nothing to say */ }
+    else if (!a.group && !a.isotope && !a.radical && onContactsOnly(doc, a.id) && loneIon(a.label, a.charge)) { /* nothing to say */ }
     // (one the reading of labels can't take in, written as a text box reads it, molfile.ts: [Fe(CN)6]3−, SO42– with an en dash)
-    else if (!a.group && !a.charge && !a.isotope && !a.radical && !doc.adj.get(a.id)?.length && !isGenericLabel(a.label) && (!atomLabelGraph(a, 0) || unreadIon(a.label, 0, 0)) && readAsText(a.label)) { /* nothing to say */ }
+    else if (!a.group && !a.charge && !a.isotope && !a.radical && onContactsOnly(doc, a.id) && !isGenericLabel(a.label) && (!atomLabelGraph(a, 0) || unreadIon(a.label, 0, 0)) && readAsText(a.label, !!doc.adj.get(a.id)?.length)) { /* nothing to say */ }
     // (nor on an ionic or a dative bond, which takes none of its valence)
     else if (!a.group && chargedDiatomic(a.label, ext, a.charge)) { /* nothing to say */ }
     // (N2, O2 or a group such as CH2CH2 between two atoms, one bond on each of its atoms: within their valences)
@@ -456,6 +466,43 @@ export function partAromatic(doc: Doc, bonds: Iterable<Bond>): Map<number, strin
 
 const ON_ATOM = 'This atom is almost on top of another one, and the two are not joined.';
 const ON_BOND = 'This atom sits on a bond it is not part of.';
+const BY_OTHER = 'This atom is very close to another structure, and the two are not joined.';
+const IN_RING = 'This atom is inside a ring and not joined to it.';
+
+/** Whether an atom's warnings are only about where it is drawn (nearWarnings), which never stops it from being read or copied. */
+export const onlyPlace = (text: readonly string[]): boolean => text.every((t) => t === BY_OTHER || t === IN_RING);
+
+/** Black, or the drawing's own color: a structure in another color may be a note drawn over it. */
+const plainInk = (color: string | undefined): boolean => !color || /^#0{3}(?:0{3})?$|^black$/i.test(color);
+
+/** An atom drawn in black, and every bond at it. */
+const inBlack = (doc: Doc, a: Atom): boolean => plainInk(a.color) && (doc.adj.get(a.id) ?? []).every((bid) => plainInk(doc.bonds.get(bid)!.color));
+
+/** An atom whose place says something about what it is joined to: not a metal, an ion (one its label writes, SO42−, too), a radical or an attachment point, nor one drawn in color. */
+function placed(doc: Doc, a: Atom): boolean {
+  return !a.multi && !a.attach && !a.radical && !isMetalAtom(a) && inBlack(doc, a) && !a.charge && !ionCharge(a);
+}
+
+/**
+ * Are two atoms in one structure (the usual case, a few bonds apart, told without walking all of it)?
+ * `walked` keeps each structure walked, by atom, so two large ones lying over each other are walked once, not once for every pair of atoms.
+ */
+function sameStructure(doc: Doc, a: number, b: number, walked: Map<number, Set<number>>): boolean {
+  const near = new Set([a]);
+  let front = [a];
+  for (let k = 0; k < 6 && front.length; k++) {
+    const next: number[] = [];
+    for (const id of front) for (const n of doc.neighbors(id)) {
+      if (n.id === b) return true;
+      if (!near.has(n.id)) { near.add(n.id); next.push(n.id); }
+    }
+    front = next;
+  }
+  // (a ring held through a metal's multicenter point is in the metal's structure though no bond of its own leads there)
+  let whole = walked.get(a);
+  if (!whole) for (const id of (whole = doc.fragmentOf(a))) walked.set(id, whole);
+  return whole.has(b);
+}
 
 function segDist(p: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }): { d: number; t: number } {
   const dx = b.x - a.x, dy = b.y - a.y;
@@ -479,6 +526,10 @@ export class StructureChecks {
   private links = new Map<number, Set<number>>();
   /** Atoms of figures hidden at the last update: hiding or showing a figure changes no atom, but what is close to them. */
   private held: ReadonlySet<number> = new Set();
+  /** The structures walked by sameStructure in this update. */
+  private walked = new Map<number, Set<number>>();
+  /** nearWarnings at the last update: turning it on or off looks at every atom again. */
+  private near = nearWarnings.on;
   /** The atoms each multicenter point stood for when last looked at. */
   private centres = new Map<number, number[]>();
 
@@ -536,9 +587,11 @@ export class StructureChecks {
   update(): number[] | null {
     const w = this.watch;
     const doc = this.doc;
+    this.walked.clear();
     const held = figureHeld(doc).hidden.atoms;
     for (const [from, other] of [[held, this.held], [this.held, held]]) for (const id of from) if (!other.has(id)) w.ids.add(id);
     this.held = held;
+    if (this.near !== nearWarnings.on) { this.near = nearWarnings.on; w.all = true; }
     this.countPairs();
     this.checkBrackets();
     if (w.all) {
@@ -576,6 +629,8 @@ export class StructureChecks {
       else this.centres.delete(id);
       // and so do atoms that a changed atom's bonds now run over
       if (!a) continue;
+      // (a loose atom may now be inside the ring, or outside it: ringAround looks as far)
+      if (this.near && doc.adj.get(id)?.length) for (const o of doc.atomsNear(a, 2.2 * doc.style.bondLength)) if (!doc.adj.get(o.id)?.length) add(o.id);
       const r = TOO_CLOSE_BOND * doc.style.bondLength * (a.s ?? 1);
       for (const n of doc.neighbors(id)) {
         aromatic.add(n.id);
@@ -709,8 +764,32 @@ export class StructureChecks {
       this.link(a.id, q.id);
     }
     if (onBond && !onAtom) list.push(ON_BOND);
+    if (this.near && !onAtom && !onBond && atomDrawn(doc, a.id) && placed(doc, a)) {
+      const loose = !doc.adj.get(a.id)?.length, ring = loose ? this.ringOf(a) : null;
+      if (ring) {
+        list.push(IN_RING);
+        for (const id of ring) this.link(a.id, id);
+      } else {
+        let by = false;
+        for (const o of doc.atomsNear(a, NEAR_OTHER * L)) {
+          if (o.id === a.id || behind(o.depth) || !placed(doc, o) || !atomDrawn(doc, o.id)) continue;
+          // (a single atom beside a structure is marked with it, but not two single atoms; one inside a small ring has its own warning)
+          if (doc.adj.get(o.id)?.length ? !loose && sameStructure(doc, a.id, o.id, this.walked) : loose || this.ringOf(o)) continue;
+          by = true;
+          this.link(a.id, o.id);
+          found?.(o.id);
+        }
+        if (by) list.push(BY_OTHER);
+      }
+    }
     if (list.length) this.atoms.set(a.id, list);
     else this.atoms.delete(a.id);
+  }
+
+  /** The small ring a loose atom lies inside, if any. */
+  private ringOf(a: Atom): number[] | null {
+    const ring = ringAround(this.doc, a, (id) => atomDrawn(this.doc, id) && inBlack(this.doc, this.doc.atoms.get(id)!));
+    return ring && ring.length <= LOOSE_IN_RING ? ring : null;
   }
 
   private link(x: number, y: number): void {

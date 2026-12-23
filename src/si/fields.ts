@@ -313,6 +313,8 @@ const MINUS_VE = /(?:^|[\s([]|si|es|ms|spray)[-‐‑−–]\s?ve(?![a-z])/i;
 // (right after the name and with a space after it, "ESI- TOF", is a sign; "ESI-mode" and "ESI-ion trap" have a hyphen)
 const MINUS_AFTER = /(?:^|[^a-z])(?:hr|nano|n|h)?-?(?:esi?|[nc]si|electro-?\s?spray)(?:[\s-]?ms)?(?:[\s/]?(?:⁻|[-‐‑−–](?=\s?(?:$|[),;/\]])))|[-‐‑−–](?=\s))/i;
 const MINUS_BEFORE = /(?:^|[([])\s?[-‐‑−–⁻]\s?(?:hr|nano|n)?-?(?:esi?|[nc]si)(?![a-z])/i;
+// (after a comma, "ESI, −", "ESI, 3 kV, −")
+const MINUS_AFTER_COMMA = /[,;]\s?[-‐‑−–⁻]\s?(?:$|[,;)\]])/;
 const POSITIVE = /[+⁺±]|(?:^|[^a-z])pos(?:itive)?(?![a-z])/i;
 /**
  * Whether an ionization says negative-mode electrospray: "ESI−", "ESI (−)", "(−)-ESI", "ESI, negative", "HRESIMS neg.",
@@ -322,7 +324,7 @@ export function negativeEsi(ionization: string): boolean {
   // (runs of spaces read as one, and no more than any ionization is long: the patterns have no long run to try)
   const ion = ionization.slice(0, 200).replace(/\s+/g, ' ').trim();
   if (OTHER_METHOD.test(ion) || eiIonization(ion) || POSITIVE.test(ion)) return false;
-  return negativeIonization(ion) || (ESI.test(ion) && [MINUS_IN_BRACKETS, MINUS_VE, MINUS_AFTER, MINUS_BEFORE].some((x) => x.test(ion)));
+  return negativeIonization(ion) || (ESI.test(ion) && [MINUS_IN_BRACKETS, MINUS_VE, MINUS_AFTER, MINUS_BEFORE, MINUS_AFTER_COMMA].some((x) => x.test(ion)));
 }
 
 /**

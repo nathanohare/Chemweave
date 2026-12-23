@@ -205,7 +205,7 @@ export function withMarksOf(p: ParaStyle, ...others: (ParaStyle | null | undefin
 export const copiedEntries = new WeakSet<object>();
 
 /** What an index entry or marked citation says, to tell two that say the same, in whatever order each was written. */
-const saysOf = (x: object): string => JSON.stringify(Object.entries(x).filter(([, v]) => v !== undefined && v !== false).sort(([a], [b]) => (a < b ? -1 : 1)));
+export const saysOf = (x: object): string => JSON.stringify(Object.entries(x).filter(([, v]) => v !== undefined && v !== false).sort(([a], [b]) => (a < b ? -1 : 1)));
 
 /** Index entries or marked citations with others put after them, less those that say the same as one there (of one the document had and one copied with Track Changes on, the document's stays, for when the copy is rejected). */
 export function onceEach<T extends object>(own: readonly T[] | undefined, more: readonly T[] | undefined): T[] {
@@ -316,7 +316,7 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
     mid[0] = cleanPara({ ...got, ...keep });
     // (paragraphs pasted over themselves: an entry that comes back with them is not put in a second time; the last one, when
     // none of its text was replaced, keeps its own)
-    const own = !(end > start && b > a) ? base : restWhole && !apart ? withMarksOf(withoutSame(all[a], insertedParas), all[b]) : withoutSame(base, insertedParas);
+    const own = !(end > start && b > a) ? base : (restWhole && !apart) || below ? withMarksOf(withoutSame(all[a], insertedParas), all[b]) : withoutSame(base, insertedParas);
     if (below) mid[breaks] = withPastedMarks(mid[breaks], own, mid[breaks]);
     else mid[0] = withPastedMarks(mid[0], own, got);
   } else if (insertedParas?.[0] && breaks > 0) {
@@ -325,7 +325,8 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
     // (and what follows a last line break has the marks given for it: a line's end cut and put right back)
     if (endsLine && !apart) mid[breaks] = withMarksOf(mid[breaks], insertedParas[breaks]);
   }
-  if (tail) mid[breaks] = withMarksOf(mid[breaks], insertedParas && !restWhole ? withoutSame(all[b], insertedParas) : all[b]);
+  // (less only what the paragraph it ends in brings: one that says the same in another of them is of other text)
+  if (tail) mid[breaks] = withMarksOf(mid[breaks], all[b]);
   // (one list item pasted where a paragraph has no other text: that paragraph is an item now, as in Word)
   const item = insertedParas?.[0];
   if (item?.list && !breaks && inserted && !base.list && atStart && (end === text.length || text[end] === '\n')) {
@@ -419,10 +420,16 @@ const FMT_CODE: Record<NumFormat, string> = { decimal: '1', lowerLetter: 'a', up
 const CODE_FMT = Object.fromEntries(Object.entries(FMT_CODE).map(([f, c]) => [c, f])) as Record<string, NumFormat>;
 const owns = new Map<string, ListScheme>();
 
-/** The id of a list's own scheme with these levels (up to nine; the library's 1. a. i. below them); null when a label can't be kept in one (it has a tab or a | in it). */
-export function ownSchemeId(levels: SchemeLevel[]): string | null {
+/**
+ * The id of a list's own scheme with these levels (up to nine; the library's 1. a. i. below them); null when a label can't be kept in one (it has a tab
+ * or a | in it). A level given as undefined has no number of its own (one of bullets, or left out): the library's, but plain numbers where a level below
+ * shows it, so 1-1-1 under two levels of bullets isn't 1-a-1.
+ */
+export function ownSchemeId(given: (SchemeLevel | undefined)[]): string | null {
+  const levels = given.slice(0, 9).map((l, i): SchemeLevel => l
+    ?? (given.slice(i + 1, 9).some((d) => d?.text.includes(`%${i + 1}`)) ? { fmt: 'decimal', text: `%${i + 1}.` } : LIST_SCHEMES[0].levels[i]));
   if (levels.some((l) => /[\t|]/.test(l.text))) return null;
-  return OWN + levels.slice(0, 9).map((l) => FMT_CODE[l.fmt] + l.text).join('\t');
+  return OWN + levels.map((l) => FMT_CODE[l.fmt] + l.text).join('\t');
 }
 
 function ownScheme(id: string): ListScheme | null {

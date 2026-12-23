@@ -295,6 +295,9 @@ export function applyStyles(runs: TextRun[], edits: readonly { start: number; en
 /** The change a button makes: off if every character already has it, otherwise on. */
 export function togglePatch(current: RunStyle, key: Toggle, base: RunStyle = {}): Partial<RunStyle> {
   const on = !current[key];
+  // (an underline's kind and color, and a double strikethrough, go with the line: put on again, it is a plain one)
+  if (!on && key === 'underline') return { underline: undefined, ukind: undefined, ucolor: undefined };
+  if (!on && key === 'strike') return { strike: undefined, dstrike: undefined };
   // turning a subscript or superscript off goes back to formula style if that is the default
   if (!on) return key !== 'formula' && POSITION.includes(key) && base.formula ? { [key]: undefined, formula: true } : { [key]: undefined };
   const patch: Partial<RunStyle> = { [key]: true };
@@ -613,8 +616,10 @@ export function changeCase(runs: TextRun[], start: number, end: number, mode: Ca
   const text = plainText(runs);
   // where a sentence or a word starts (looking back before the selection, so a word half selected isn't capitalised in the middle)
   const isLetter = (ch: string | undefined) => !!ch && /[\p{L}\p{N}]/u.test(ch);
+  // (the character before an offset, past accents typed as characters of their own: at most 32, so a long run of them is read once)
+  const before = (g: number): number => { let k = g - 1; while (k > g - 33 && /\p{M}/u.test(text[k] ?? '')) k--; return k; };
   // inside a word: after a letter, or after an apostrophe that follows a letter (don't), but not after an opening quote ('hello')
-  const inWord = (g: number): boolean => isLetter(text[g - 1]) || (/['’]/.test(text[g - 1] ?? '') && isLetter(text[g - 2]));
+  const inWord = (g: number): boolean => isLetter(text[before(g)]) || (/['’]/.test(text[g - 1] ?? '') && isLetter(text[before(g - 1)]));
   const sentenceStart = (i: number): boolean => {
     let k = i - 1;
     while (k >= 0 && /[ \t"“'‘(]/.test(text[k])) k--;

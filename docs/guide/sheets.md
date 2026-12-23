@@ -35,6 +35,7 @@ When the pointer turns into a pointing hand over a cell, that cell holds a struc
 - **Draw one:** select a cell and click **Home** tab ▸ **Structure** (or **Insert ▸ Structure in Cell**). The drawing tools open in a 6 × 4 in drawing area over the sheet (**Enlarge** makes it 9 × 6 in, then the whole window, then back); draw, press **Apply** (or Ctrl+Enter), and the structure sits in the cell. **Cancel**, or Esc with nothing selected, leaves the cell as it was.
 - **From names or SMILES:** type a column of names or SMILES, select them and click **From Name** (Ctrl+Shift+N). Each one is drawn in a new column beside it.
 - **Paste:** copy a structure from a canvas tab, or from ChemDraw (Windows app), and paste it into a cell.
+- **Labels already used:** if the structure has a compound label that a different compound in the workbook already has, you are asked before it goes in. Check **Don't ask again for this spreadsheet** to stop that for the file, or turn it off for all spreadsheets in **Edit ▸ Settings ▸ Structure Drawing** under **Pasting and inserting**.
 
 ### Property columns
 
@@ -80,7 +81,7 @@ A name stands for cells, a number or a formula, so `=SUM(Yields)` can replace `=
 
 - **Define Name** names the selected cells (it suggests the column's heading). Typing a new name in the name box, left of the formula bar, does the same; typing an existing name there goes to its cells.
 - **Create from Selection** names each column (or row) of the selection by its heading.
-- **Name Manager** (Ctrl+F3) lists the names with their values, and adds, changes or deletes them. A name belongs to the workbook or to one sheet. Renaming one changes the formulas that use it.
+- **Name Manager** (Ctrl+F3) lists the names with their values, and adds, changes or deletes them. A name belongs to the workbook or to one sheet. Renaming one changes the formulas that use it. As in Excel, `$` in what a name refers to keeps the same cells in every formula; without it the cells depend on the cell using the name, counted from the active cell (`=Sheet1!A1`, defined with B1 active, is the cell to the left).
 - **Use in Formula** (or F3 while typing) puts a name into the formula.
 
 Names, spilling formulas and LAMBDAs are saved in .xlsx files the way Excel saves them, and read back from Excel's files.
