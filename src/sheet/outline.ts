@@ -41,10 +41,11 @@ function setFolded(s: Sheet, axis: Axis, g: { button: number; level: number }, o
  */
 function leftOut(s: Sheet, axis: Axis): (i: number) => boolean {
   if (axis === 'col') return () => false;
-  for (const by of s.hiddenRows.values()) if (by === 'filter') return (r) => s.hiddenRows.get(r) === 'filter';
   const list = s.filter && s.filterRows(), conds = Object.entries(s.filter?.conditions ?? {});
-  if (!list || !conds.length) return () => false;
-  return (r) => r >= list.r1 && r <= list.r2 && s.hiddenRows.has(r) && conds.some(([c, cond]) => s.passes(r, Number(c), cond) === false);
+  // (as typed, not as far as the last row in use: another list can be below)
+  let marked = !list || !conds.length;
+  if (!marked) for (const [r, by] of s.hiddenRows) if (by === 'filter' && r >= list!.r1 && r <= s.filter!.range.r2) { marked = true; break; }
+  return (r) => s.hiddenRows.get(r) === 'filter' || (!marked && r >= list!.r1 && r <= list!.r2 && s.hiddenRows.has(r) && conds.some(([c, cond]) => s.passes(r, Number(c), cond) === false));
 }
 
 /** A summary row (column) marked collapsed in a file, before it is known which of its groups that is (see settleFolded). */
@@ -74,14 +75,18 @@ export function foldedSpans(s: Sheet, axis: Axis): OutlineGroup[] {
 export function putFoldedSpans(s: Sheet, axis: Axis, was: readonly OutlineGroup[], to: (i: number) => number | null): void {
   for (const i of [...foldedOf(s, axis).keys()]) putFolded(s, axis, i, 0);
   if (!was.length) return;
-  const now = new Map<string, OutlineGroup>(outlineGroups(s, axis).flatMap((g) => [[`${g.level}:${g.from}`, g], [`${g.level}:to ${g.to}`, g]] as const));
+  const now = outlineGroups(s, axis);
+  // (both lists go level by level, and along the sheet in each: one pass over the two)
+  let n = 0;
   for (const g of was) {
     let from = to(g.from), end = to(g.to);
     // bounded: from one end of the group to the other
     for (let i = g.from + 1; from === null && i <= g.to; i++) from = to(i);
     for (let i = g.to - 1; end === null && i >= g.from; i--) end = to(i);
-    const n = now.get(`${g.level}:${from}`) ?? now.get(`${g.level}:to ${end}`);
-    if (n) setFolded(s, axis, n, true);
+    if (from === null || end === null) continue;
+    while (n < now.length && (now[n].level < g.level || (now[n].level === g.level && now[n].to < from))) n++;
+    // (each part of one that a new row splits; not one that has taken in rows that show)
+    for (let i = n; i < now.length && now[i].level === g.level && now[i].from <= end; i++) if (now[i].collapsed) setFolded(s, axis, now[i], true);
   }
 }
 

@@ -1498,5 +1498,6 @@ export function applyAdvancedFilter(s: Sheet, f: AdvancedFilter): { shown: numbe
 export function showAllRows(s: Sheet, R: Range): number {
   let n = 0;
   for (const r of [...s.hiddenRows.keys()]) if (r >= R.r1 && r <= R.r2) { s.setRowHidden(r, false); n++; }
+  openShownGroups(s, 'row');
   return n;
 }

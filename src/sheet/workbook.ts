@@ -2610,6 +2610,18 @@ export class Sheet {
     return false;
   }
 
+  /** Cells followed while rows and columns go in or out (see follow). */
+  private followed = new Set<{ at: { row: number; col: number } | null }>();
+  /** Follow a cell while a window that writes to it is open: `at` is where it is now (null: deleted). An Undo doesn't move it back. */
+  follow(row: number, col: number): { readonly at: { row: number; col: number } | null; stop(): void } {
+    const place = { at: { row, col } as { row: number; col: number } | null, stop: () => { this.followed.delete(place); } };
+    this.followed.add(place);
+    return place;
+  }
+  private moveFollowed(to: (k: number) => number | null): void {
+    for (const p of this.followed) if (p.at) { const k = to(keyOf(p.at.row, p.at.col)); p.at = k === null ? null : { row: rowOf(k), col: colOf(k) }; }
+  }
+
   insertRows(at: number, count = 1): void { this.shiftAxis('row', at, count); }
   deleteRows(at: number, count = 1): void { this.shiftAxis('row', at, -count); }
   insertCols(at: number, count = 1): void { this.shiftAxis('col', at, count); }
@@ -2630,6 +2642,7 @@ export class Sheet {
       for (const [, n, v] of moving) if (n !== null) this.put(field, map, n, v);
     };
     shiftMap('cells', this.cells, place);
+    this.moveFollowed(place);
     shiftMap('notes', this.notes, place);
     const row = (r: number) => m.row(r), folds = foldedSpans(this, 'row');
     shiftMap('rowHeights', this.rowHeights, row);
@@ -2741,6 +2754,7 @@ export class Sheet {
     }
     const F0 = this.filter?.range;
     const filteredTable = !!F0 && this.tables.some((t) => headless.has(t.id) && t.range.r1 === F0.r1 && rangesOverlap(t.range, F0));
+    this.moveFollowed(moved);
     // the cells: taken out, then put back in their new places (formulas everywhere are fixed below)
     const old = [...this.cells];
     for (const [k] of old) if (moved(k) !== k) this.put('cells', this.cells, k, undefined);
@@ -2937,6 +2951,7 @@ export class Sheet {
       const rows = oldFilterRows;
       const conds = Object.entries(this.filter!.conditions).map(([c, cond]) => [Number(c), cond] as const);
       if (rows) for (const r of [...this.hiddenRows.keys()]) if (r >= rows.r1 && r <= rows.r2 && conds.every(([col, cond]) => this.passes(r, col, cond) !== false)) this.setRowHidden(r, false);
+      openShownGroups(this, 'row');
     }
   }
 
@@ -3026,7 +3041,7 @@ export class Sheet {
     });
     // rows (or columns) hidden by a filter or by hand stay hidden as they move
     const isHidden = (line: number) => (across ? this.hiddenCols.has(line) : this.hiddenRows.has(line));
-    const hidden = keyed.map(({ line }) => isHidden(line));
+    const hidden = keyed.map(({ line }) => isHidden(line)), by = keyed.map(({ line }) => (!across && this.hiddenRows.get(line) === 'filter' ? 'filter' as const : undefined));
     // (with only the lines holding something, each is emptied first: one whose place no other line takes stays empty)
     // (a line that stays where it is is left alone: rewriting it would drop the row height Excel fitted it to)
     const stays = (i: number) => blocks[i].line === dest[i];
@@ -3040,7 +3055,7 @@ export class Sheet {
     blocks.forEach(({ line: from, cells, looks, notes }, i) => {
       if (stays(i)) return;
       const to = dest[i];
-      if (hidden[i] !== isHidden(to)) { if (across) this.setColHidden(to, hidden[i]); else this.setRowHidden(to, hidden[i]); }
+      if (across) { if (hidden[i] !== isHidden(to)) this.setColHidden(to, hidden[i]); } else if (hidden[i] !== isHidden(to) || (hidden[i] && by[i] !== (this.hiddenRows.get(to) === 'filter' ? 'filter' : undefined))) { this.setRowHidden(to, false); this.setRowHidden(to, hidden[i], by[i]); }
       cells.forEach((c, j) => {
         const [row, col] = at(to, j);
         const input = c?.input?.startsWith('=') ? shiftFormula(c.input, across ? 0 : to - from, across ? to - from : 0) : c?.input;
@@ -3066,6 +3081,7 @@ export class Sheet {
       // with no conditions left (or no filter), every row the old filter could have hidden shows again
       const now = f && Object.keys(f.conditions).length ? this.filterRows() : null;
       for (const r of [...this.hiddenRows.keys()]) if (r >= before.r1 && r <= before.r2 && (!now || r < now.r1 || r > now.r2)) this.setRowHidden(r, false);
+      openShownGroups(this, 'row');
     }
     this.applyFilter();
   }
@@ -3145,6 +3161,7 @@ export class Sheet {
     const rows = this.filterRows();
     if (!rows) return;
     for (const r of [...this.hiddenRows.keys()]) if (r >= rows.r1 && r <= rows.r2) this.setRowHidden(r, false);
+    openShownGroups(this, 'row');
   }
 
   /** Does a cell pass a condition? Null when it can't be told yet (a substructure still being matched). */

@@ -137,6 +137,37 @@ describe('Folded groups and filters', () => {
     expect(folded(s)).toEqual([[4, 5, 6]]);
   });
 
+  it('stay marked in both parts when a row is put in the middle, and not when they take in rows that show', () => {
+    const { wb, s } = list();
+    wb.edit('Hide', () => setCollapsed(s, 'row', outlineGroups(s, 'row')[0], true));
+    wb.edit('Insert', () => s.insertRows(3));
+    expect(folded(s)).toEqual([[2, 2, 3], [4, 5, 6]]);
+    wb.undo();
+    wb.edit('Group', () => { group(s, 'row', 6, 7); });
+    wb.edit('Delete', () => s.deleteRows(5));
+    expect(folded(s)).toEqual([]);
+  });
+
+  it('are open once the filter that hid their rows goes', () => {
+    const { wb, s } = list();
+    wb.edit('Hide', () => setCollapsed(s, 'row', outlineGroups(s, 'row')[0], true));
+    wb.edit('Filter', () => { s.setFilter({ range: R(0, 0, 6, 0), conditions: { 0: { kind: 'compare', op: '>=', value: 5 } } } as never); s.applyFilter(); });
+    expect(folded(s)).toEqual([[2, 4, 5]]);
+    wb.edit('Clear', () => s.setFilter(null));
+    expect([hiddenRows(s), folded(s)]).toEqual([[], []]);
+  });
+
+  it('keep the rows of two filters on one sheet, sorted or not', () => {
+    const { wb, s } = list();
+    // (the first filter's rows as a file has them: hidden, and nothing more)
+    wb.edit('File', () => { s.restoreFilter(from3); s.setRowHidden(1, true); s.setRowHidden(2, true); });
+    wb.edit('t', () => { ['mL', '1', '5'].forEach((x, r) => s.setInput(9 + r, 0, x)); s.setInput(9, 3, 'mL'); s.setInput(10, 3, '>=4'); group(s, 'row', 10, 11); });
+    wb.edit('Advanced Filter', () => { applyAdvancedFilter(s, { list: R(9, 0, 11, 0), criteria: R(9, 3, 10, 3) }); });
+    wb.edit('Sort', () => s.sort(R(10, 0, 11, 0), [{ col: 0, descending: true }]));
+    wb.edit('Clear', () => clearOutline(s, 'row'));
+    expect(hiddenRows(s)).toEqual([1, 2, 11]);
+  });
+
   it('keep the rows hidden by a filter Excel has and Chemweave does not read', async () => {
     const { wb, s } = list();
     wb.edit('Filter', () => { s.setFilter(from3); s.applyFilter(); });
@@ -156,17 +187,20 @@ describe('Merge and Center', () => {
   it('says which value or link stays only when another goes', () => {
     const { mode, wb, flashes, priv } = rig(), s = wb.sheet;
     const link = (x: string) => ({ link: `https://${x}.example` });
-    const said = (cells: object[]) => {
+    const said = (cells: object[], what = /only [^(.]*/) => {
       flashes.length = 0;
       wb.edit('t', () => { s.setMerges([]); for (let c = 0; c < 4; c++) s.setCell(0, c, cells[c] as never); });
       mode.view.select(R(0, 0, 0, 3));
       priv.mergeCells();
-      return flashes.join(' ').match(/only [^(.]*/)?.[0].trim() ?? '';
+      return flashes.join(' ').match(what)?.[0].trim() ?? '';
     };
     expect(said([link('a'), link('b'), link('c')])).toBe('only the upper left link');
     expect(said([link('a'), { input: "'", ...link('b') }])).toBe('only the upper left link');
     expect(said([link('a'), { input: '5', ...link('b') }])).toBe('only one link, that of the value kept');
     expect(said([{ input: "'" }, { input: '5' }])).toBe('');
+    expect(said([{ input: '4' }, link('b')], /removes[^(.]*/)).toBe('removes the link of the other cells');
+    expect(said([{ input: '4' }, link('b'), link('c')], /removes[^(.]*/)).toBe('removes the links of the other cells');
+    expect(said([{ input: '4', ...link('a') }, link('b')])).toBe('only the upper left link');
     expect(said([{ input: '4' }, { input: '5' }])).toBe('only the first value, reading from the upper left');
   });
 });
@@ -201,5 +235,22 @@ describe('A drawing window left open', () => {
     wb.edit('Insert', () => s.insertRows(1));
     done(drawing('O'));
     expect([0, 1, 2].map((r) => s.cell(r, 0)?.structure?.contents.captions[0].runs[0].text)).toEqual(['N', undefined, 'O']);
+  });
+  it('puts a new drawing in the cell it was for, wherever that went, and not on a copy', () => {
+    const { priv, wb } = rig(), s = wb.sheet;
+    let done: (c: unknown) => void = () => {};
+    priv.host.editStructure = (_c: unknown, _t: string, cb: (c: unknown) => void) => { done = cb; };
+    const now = () => [0, 1, 2, 3].map((r) => s.cell(r, 0)?.structure?.contents.captions[0].runs[0].text);
+    wb.edit('t', () => s.setStructure(0, 0, drawing('N')));
+    priv.drawStructure(1, 0);
+    wb.edit('Insert', () => s.insertRows(0));
+    done(drawing('O'));
+    expect(now()).toEqual([undefined, 'N', 'O', undefined]);
+    // (the same structure in two cells, as a paste leaves it)
+    wb.edit('Copy', () => s.setCell(0, 0, { ...s.cell(2, 0)! }));
+    priv.drawStructure(2, 0);
+    wb.edit('Insert', () => s.insertRows(1));
+    done(drawing('S'));
+    expect(now()).toEqual(['O', undefined, 'N', 'S']);
   });
 });
