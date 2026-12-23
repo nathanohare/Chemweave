@@ -106,6 +106,39 @@ describe('decision: notes pages print all the notes, formatted', () => {
     }
   });
 
+  it('starts notes on the next page, or smaller, where their space is lower than one line', () => {
+    // (a landscape page, a 4:3 slide's picture at three quarters of it, and type of 48 points: 36 points are left under the picture)
+    const m = master(), slide = { w: 720, h: 540 };
+    m.notesPage = { size: 48, landscape: true, slide: 0.75 };
+    const on = (long: NotesPrint['long']) => notesPagesSvg(m, slide, '<svg/>', { text: 'Say hello' }, 3, measure, () => '<g class="slide"/>', { long, formatted: true });
+    expect(notesLayout(slide, m.notesPage).notes.h).toBeLessThan(48);
+    const pages = on('pages');
+    expect(lines(pages[0])).toEqual([]);
+    expect(lines(pages[1]).map((l) => l.text)).toEqual(['Say hello']);
+    const [one, ...more] = on('shrink');
+    expect(more).toEqual([]);
+    expect(lines(one)[0].size).toBeLessThanOrEqual(36);
+    expect(on('cut').map(lines)).toEqual([[]]);
+  });
+
+  it('names a font with a word that starts with a digit so that it is found', () => {
+    const m = master();
+    m.notesPage = { font: 'Source Sans 3' };
+    m.notesHF = { header: 'Example Lab', footer: '', date: false, pageNumbers: true };
+    // (CSS Fonts Level 4, font-family: such a name has to be quoted)
+    for (const t of parse(print('Short.', {}, undefined, m)[0]).querySelectorAll('text')) expect(t.getAttribute('font-family')).toBe('"Source Sans 3"');
+  });
+
+  it('measures text in a font of such a name too', async () => {
+    const set: string[] = [];
+    vi.stubGlobal('OffscreenCanvas', class { getContext() { return { set font(f: string) { set.push(f); }, measureText: (t: string) => ({ width: t.length * 50 }) }; } });
+    vi.resetModules();
+    const { measureText } = await import('../../src/render/renderer');
+    expect(measureText('Hello', 12, 'Source Sans 3')).toBe(30);
+    measureText('Hello', 12, "Arial, 'Liberation Sans', sans-serif");
+    expect(set).toEqual([' 100px "Source Sans 3"', " 100px Arial, 'Liberation Sans', sans-serif"]);
+  });
+
   it('makes no page or line of blank lines and spaces alone', () => {
     expect(print(`a${'\n'.repeat(5000)}b`)).toHaveLength(2);
     expect(lines(print(`${' '.repeat(10000)}hello`)[0]).map((l) => l.text.trim())).toEqual(['hello']);

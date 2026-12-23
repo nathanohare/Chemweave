@@ -194,6 +194,12 @@ describe('frozen prints are only ever added to', () => {
     expect(lostFrozen(two, two)).toEqual([]);
     expect(lostFrozen(two, "const F = [{ frozen: ['x2'] }, { frozen: ['x1', 'y1'] }];")).toEqual(['x1']);
   });
+  it('notices a frozen value moved to another list', () => {
+    expect(lostFrozen(before, before.replace("'2.def', ", '').replace("['1.abc']", "['1.abc', '2.def']"))).toEqual(['2.def']);
+    // (a list given another name keeps its values; lists put in another order do too)
+    expect(lostFrozen(before, before.replace("what: 'b'", "what: 'c'"))).toEqual([]);
+    expect(lostFrozen(before, "const FROZEN = [\n  { what: 'b', frozen: ['2.def', '2.fed'] },\n  { what: 'a', frozen: ['1.abc'] },\n];")).toEqual([]);
+  });
   it('says which lists it cannot read', () => {
     expect(readFrozen("const F = [\n  { frozen: OLD },\n  { frozen: ['a', ...OLD] },\n  { frozen },\n  { frozen: ['b', `c`] as const },\n];")).toEqual({ values: ['a', 'b', 'c'], unread: [2, 3, 4] });
     expect(readFrozen('interface Frozen { frozen: string[] }').unread).toEqual([]);

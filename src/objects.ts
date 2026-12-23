@@ -587,7 +587,9 @@ function withPictureShadow(s: Shape, r: Rect): Rect {
   if (!sh) return r;
   // (counted from the picture's own edge, as its frame is: half the line sits outside it)
   const past = Math.max(0, sh.off + sh.blur - (s.look!.line ?? 0) / 2);
-  return { ...r, x2: r.x2 + past, y2: r.y2 + past };
+  // (a soft one spreads past the other two edges as well, by what its blur is wider than it is moved)
+  const back = Math.max(0, sh.blur - sh.off - (s.look!.line ?? 0) / 2);
+  return { x1: r.x1 - back, y1: r.y1 - back, x2: r.x2 + past, y2: r.y2 + past };
 }
 
 /**

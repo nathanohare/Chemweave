@@ -14,6 +14,8 @@ export interface Palette {
 export const PALETTE_MAX = 24;
 /** The most rows. */
 export const PALETTES_MAX = 20;
+/** The longest a palette's name is, in characters. */
+const NAME_MAX = 60;
 
 const HEX = /^#[0-9a-f]{6}$/;
 
@@ -38,7 +40,7 @@ export function parsePalettes(raw: unknown): Palette[] {
   for (const p of raw) {
     if (!p || typeof p !== 'object') continue;
     const r = p as Record<string, unknown>;
-    const name = typeof r.name === 'string' && r.name.trim() ? americanName(cutAt(r.name.trim(), 60)) : `Palette ${out.length + 1}`;
+    const name = typeof r.name === 'string' && r.name.trim() ? americanName(cutAt(r.name.trim(), NAME_MAX)) : `Palette ${out.length + 1}`;
     const colors = Array.isArray(r.colors) ? r.colors.map(cleanColour).filter((c): c is string => !!c).slice(0, PALETTE_MAX) : [];
     out.push({ name, colors });
     if (out.length >= PALETTES_MAX) break;
@@ -51,10 +53,12 @@ export function palettesCut(raw: unknown): string {
   if (!Array.isArray(raw)) return '';
   const rows = raw.filter((p): p is Record<string, unknown> => !!p && typeof p === 'object');
   const long = rows.slice(0, PALETTES_MAX).filter((p) => Array.isArray(p.colors) && p.colors.filter(cleanColour).length > PALETTE_MAX).length;
+  const named = rows.slice(0, PALETTES_MAX).filter((p) => typeof p.name === 'string' && cutAt(p.name.trim(), NAME_MAX) !== p.name.trim()).length;
   const more = rows.length - PALETTES_MAX;
   return [
     ...(more > 0 ? [`Only the first ${PALETTES_MAX} palettes were kept (the file has ${rows.length}).`] : []),
     ...(long ? [`${long} palette${long === 1 ? '' : 's'} had more than ${PALETTE_MAX} colors: only the first ${PALETTE_MAX} were kept.`] : []),
+    ...(named ? [`${named} palette name${named === 1 ? ' was' : 's were'} longer than ${NAME_MAX} characters and ${named === 1 ? 'was' : 'were'} cut.`] : []),
   ].join(' ');
 }
 

@@ -4,8 +4,10 @@
 
 import { unzlibSync } from 'fflate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { copyDrawing, copyPictureItems } from '../src/io/clipboard';
+import { copyDrawing, copyPictureItems, lastCopyStamp, readWebClipboard } from '../src/io/clipboard';
 import { Doc, type Shape } from '../src/model';
+import { PageInk, type InkPens, type PageInkHost } from '../src/ui/page-ink';
+import { SiRichBox } from '../src/ui/si-rich';
 import { paintedBox, shapeBox } from '../src/objects';
 import { emfToSvg } from '../src/render/emf-read';
 import { ownPixels, type EmfPixels } from '../src/render/emf';
@@ -42,9 +44,9 @@ function pixelsIn(svg: string): number[][] {
 describe('bitmap records of a metafile ([MS-EMF] 2.3.1)', () => {
   const RED = [255, 0, 0], GREEN = [0, 255, 0], BLUE = [0, 0, 255], WHITE = [255, 255, 255];
   /** A MaskBlt record's body; offsets count from the record's start, 8 bytes before it. */
-  const maskBlt = (rop: number, mask = true, at = [0, 0]) => {
+  const maskBlt = (rop: number, mask = true, at = [0, 0], size = [2, 2]) => {
     const src = 128, bits = src + SOURCE.head.length, m = bits + SOURCE.bits.length, mb = m + MASK.head.length;
-    return emf(78, join(ints(0, 0, 1, 1, 10, 20, 2, 2, rop, 0, 0, ...XFORM, 0, 0, src, SOURCE.head.length, bits, SOURCE.bits.length, ...at, 0,
+    return emf(78, join(ints(0, 0, 1, 1, 10, 20, ...size, rop, 0, 0, ...XFORM, 0, 0, src, SOURCE.head.length, bits, SOURCE.bits.length, ...at, 0,
       ...(mask ? [m, MASK.head.length, mb, MASK.bits.length] : [0, 0, 0, 0])), SOURCE.head, SOURCE.bits, ...(mask ? [MASK.head, MASK.bits] : [])));
   };
   it('MaskBlt draws where its mask is 1', () => {
@@ -74,6 +76,26 @@ describe('bitmap records of a metafile ([MS-EMF] 2.3.1)', () => {
     expect(emfToSvg(plain(0xaacc0020 | 0))).toBeNull();
     expect(emfToSvg(plain(0xaaf00021 | 0, 5000))).toBeNull();
   });
+  /** A BitBlt record's body, with the bitmap whatever its operation. */
+  const bitBlt = (rop: number, size = [2, 2]) => {
+    const src = 100, bits = src + SOURCE.head.length;
+    return emf(76, join(ints(0, 0, 1, 1, 10, 20, ...size, rop, 0, 0, ...XFORM, 0, 0, src, SOURCE.head.length, bits, SOURCE.bits.length), SOURCE.head, SOURCE.bits));
+  };
+  it('BitBlt and MaskBlt with an operation that takes no bitmap draw none, also when the record has one', () => {
+    // (BLACKNESS, WHITENESS and PATCOPY, wingdi.h; the brush a metafile starts with is white)
+    for (const [rop, color] of [[0x42, '#000000'], [0xff0062, '#ffffff'], [0xf00021, '#ffffff']] as const) for (const got of [emfToSvg(bitBlt(rop)), emfToSvg(maskBlt(rop, false))]) {
+      expect(got!.svg).not.toContain('<image');
+      expect(got!.svg.toLowerCase()).toContain(`fill="${color}"`);
+    }
+    // (through its mask: black where it is 1, the bitmap where it is 0)
+    expect(pixelsIn(emfToSvg(maskBlt(0xcc000042 | 0))!.svg).map((p) => p.slice(0, 3))).toEqual([[0, 0, 0], GREEN, BLUE, [0, 0, 0]]);
+  });
+  it('BitBlt and MaskBlt with a negative size go left and up from their corner, and are not mirrored', () => {
+    for (const got of [emfToSvg(bitBlt(0xcc0020, [-2, -2])), emfToSvg(maskBlt(0xaacc0020 | 0, false, [0, 0], [-2, -2]))]) {
+      expect(got!.svg).toContain('matrix(2 0 0 2 8 18)');
+      expect(pixelsIn(got!.svg).map((p) => p.slice(0, 3))).toEqual([RED, GREEN, BLUE, WHITE]);
+    }
+  });
   it('PlgBlt fills its parallelogram', () => {
     const src = 140, bits = src + SOURCE.head.length;
     const got = emfToSvg(emf(79, join(ints(0, 0, 1, 1, 10, 20, 50, 30, 5, 60, 0, 0, 2, 2, ...XFORM, 0, 0, src, SOURCE.head.length, bits, SOURCE.bits.length, 0, 0, 0, 0, 0, 0, 0), SOURCE.head, SOURCE.bits)))!;
@@ -85,6 +107,12 @@ describe('bitmap records of a metafile ([MS-EMF] 2.3.1)', () => {
     const src = 108, bits = src + SOURCE.head.length;
     const got = emfToSvg(emf(116, join(ints(0, 0, 1, 1, 10, 20, 40, 40, 0x00ff00, 0, 0, ...XFORM, 0, 0, src, SOURCE.head.length, bits, SOURCE.bits.length, 2, 2), SOURCE.head, SOURCE.bits)))!;
     expect(pixelsIn(got.svg).map((p) => p[3])).toEqual([255, 0, 255, 255]);
+  });
+  it('TransparentBlt finds its color in a 16-bit bitmap, which holds it in five bits', () => {
+    // (one row of two pixels, 5 bits each of red, green and blue: 0x7C1F, and white; the color given is 0xFF00F9, held there as 0x7C1F)
+    const head = ints(40, 2, -1, 1 | (16 << 16), 0, 0, 0, 0, 0, 0), bits = new Uint8Array([0x1f, 0x7c, 0xff, 0x7f]), src = 108;
+    const got = emfToSvg(emf(116, join(ints(0, 0, 1, 1, 10, 20, 40, 40, 0xff00f9, 0, 0, ...XFORM, 0, 0, src, head.length, src + head.length, bits.length, 2, 1), head, bits)))!;
+    expect(pixelsIn(got.svg).map((p) => p[3])).toEqual([0, 255]);
   });
   it('one cut short is passed over', () => {
     for (const type of [78, 79, 116]) expect(emfToSvg(emf(type, ints(0, 0, 1, 1, 10, 20, 2, 2, 0xaacc0020 | 0)))).toBeNull();
@@ -107,6 +135,11 @@ it('a large photo cropped at one side, with room added at another, is read again
 
 describe('what a turned picture with a shadow paints', () => {
   const pic = (rot: number) => ({ id: 1, kind: 'picture', x1: 0, y1: 0, x2: 40, y2: 20, src: 'x', look: { line: 2, shadow: 'hard' }, rot }) as unknown as Shape;
+  it('has a soft shadow a little past its other two edges as well', () => {
+    // (soft: 3 points down and right and a blur of 6, from the picture's own edge; the line reaches 1 past it)
+    const soft = { ...pic(0), look: { line: 2, shadow: 'soft' } } as unknown as Shape;
+    expect(shapeBox(soft)).toEqual({ x1: -3, y1: -3, x2: 49, y2: 29 });
+  });
   it('has its shadow below and to the right of the page', () => {
     // (hard: 3 points down and right, from the picture's own edge; the frame's line reaches 1 past it)
     const flat = { x1: -1, y1: -1, x2: 43, y2: 23 };
@@ -159,6 +192,50 @@ describe('a drawing copied in a browser, and something else right after', () => 
     await navigator.clipboard.writeText('CCO');
     expect(await finish(copy)).toMatch(/something else was copied/);
     expect(held).toBe('CCO');
+  });
+  it('a copy whose own listener stops the event stays: a figure\u2019s line in SI Project, and ink on a page', async () => {
+    const press = (on: Element) => {
+      const kept: Record<string, string> = {};
+      const e = Object.assign(new Event('copy', { bubbles: true, cancelable: true }), { clipboardData: { types: [], setData: (t: string, v: string) => { kept[t] = v; }, getData: () => '' } });
+      on.dispatchEvent(e);
+      return kept;
+    };
+    // the ink
+    const page = document.body.appendChild(document.createElement('div')).appendChild(document.createElement('div'));
+    const host = { el: page, ready: () => true, lines: () => [{ id: 1, pts: [{ x: 0, y: 0 }, { x: 9, y: 9 }] }], lookOf: () => ({ pen: 'pen', look: { color: '#000000', width: 1 } }), page: () => page, begin: () => {}, remove: () => {}, scale: () => 1, add: () => [] };
+    const ink = new PageInk(host as unknown as PageInkHost, { tool: () => null, changed: () => {}, clip: null } as unknown as InkPens);
+    ink.selected.add(1);
+    vi.spyOn(ink as unknown as { update(): void }, 'update').mockImplementation(() => {});
+    const copy = start();
+    expect(press(page)['text/html']).toBeTruthy();
+    expect(await finish(copy)).toMatch(/something else was copied/);
+    // the figure's line
+    done = [];
+    const line = document.createElement('div');
+    line.textContent = 'Figure 1';
+    const was = document.execCommand;
+    let put: Record<string, string> = {};
+    document.execCommand = (() => { put = press(document.body); return true; }) as typeof document.execCommand;
+    try {
+      const other = start();
+      (SiRichBox.prototype as unknown as { copyLine(l: HTMLElement): void }).copyLine.call({ host: {}, markFigures: () => {} }, line);
+      expect(put['text/plain']).toBe('Figure 1');
+      expect(await finish(other)).toMatch(/something else was copied/);
+    } finally { document.execCommand = was; }
+  });
+  it('is not what Paste gives after that either', async () => {
+    const copy = start();
+    await navigator.clipboard.writeText('CCO');
+    await finish(copy);
+    Object.assign(navigator.clipboard, { read: async () => [], readText: async () => '' });
+    expect((await readWebClipboard()).kind).not.toBe('drawing');
+    // (but the copy after it is kept, also when it is of the same drawing)
+    done = [];
+    const first = start(), at = lastCopyStamp(), second = start();
+    expect(lastCopyStamp()).toBe(at + 1);
+    expect(await finish(first)).toMatch(/something else was copied/);
+    await finish(second);
+    expect((await readWebClipboard()).kind).toBe('drawing');
   });
   it('text copied with the keyboard stays', async () => {
     const copy = start();

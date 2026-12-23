@@ -578,6 +578,9 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
     // (the unit square mapped onto the destination: a rectangle, or PlgBlt's parallelogram)
     const place: M = more.to ?? [dw, 0, 0, dh, dx, dy];
     const mask = more.mask, op = (rop >>> 16) & 255;
+    // (black, white or the brush, in all of it: no pixel of a bitmap the record has all the same is drawn)
+    const plain = (o: number) => o === 0x00 || o === 0xff || o === 0xf0 || o === 0xaa;
+    if (plain(op) && (!mask || plain(mask.back))) bmiSize = 0;
     if (!bmiSize && mask) {
       // (the brush, black or white through a mask: a picture of it, a pixel for each unit; an operation that needs a bitmap does nothing)
       const own = (o: number) => ([0x00, 0xff, 0xf0].includes(o) ? o : 0xaa);
@@ -641,7 +644,9 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
       }
       // TransparentBlt's color is left clear
       const clear = more.clear;
-      if (clear !== undefined) for (let i = 0; i < rgba.length; i += 4) if ((rgba[i] | (rgba[i + 1] << 8) | (rgba[i + 2] << 16)) === clear) rgba[i + 3] = 0;
+      // (a 16-bit bitmap has five or six bits a color: the color given is compared as that bitmap would hold it)
+      const bits = clear !== undefined && bmi.length >= 16 && u32(off + bmiOff) >= 40 && dv.getUint16(off + bmiOff + 14, true) === 16 ? 0xf8f8f8 : 0xffffff;
+      if (clear !== undefined) for (let i = 0; i < rgba.length; i += 4) if (((rgba[i] | (rgba[i + 1] << 8) | (rgba[i + 2] << 16)) & bits) === (clear & bits)) rgba[i + 3] = 0;
       if (mask) { if (!masked(rgba, w, h, op, mask, off, size)) return; }
       // masks and inverted copies
       else if (rop === ROP.SRCAND || rop === ROP.SRCPAINT || rop === ROP.SRCINVERT || rop === ROP.NOTSRCCOPY) for (let i = 0; i < rgba.length; i += 4) combine(op, rgba, i);
@@ -774,6 +779,15 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
       ` font-size="${num(size)}"${f.weight >= 600 ? ' font-weight="bold"' : ''}${f.italic ? ' font-style="italic"' : ''}` +
       `${deco ? ` text-decoration="${deco}"` : ''}${anchor}${reorder && hasDx ? ' direction="ltr" unicode-bidi="bidi-override"' : ''} ${inPath ? PAINT : `fill="${s.textColor}"`} xml:space="preserve">${esc(chars.join(''))}</text>`, clip, inPath);
     if (s.textAlign & 1) cp = [cp[0] + (hasDx ? adv.reduce((a, b) => a + b, 0) : 0), cp[1]];
+  };
+
+  /**
+   * Where a BitBlt or MaskBlt record at `o` draws, and what of its bitmap, which it takes at the destination's size. With a
+   * negative width or height both go left or up from their corner, so the picture isn't mirrored: each is counted from its other corner.
+   */
+  const sameSize = (o: number): { dest: [number, number, number, number]; src: [number, number, number, number]; by: [number, number] } => {
+    const w = i32(o + 32), h = i32(o + 36), bx = Math.min(0, w), by = Math.min(0, h);
+    return { dest: [i32(o + 24) + bx, i32(o + 28) + by, Math.abs(w), Math.abs(h)], src: [i32(o + 44) + bx, i32(o + 48) + by, Math.abs(w), Math.abs(h)], by: [bx, by] };
   };
 
   /** The mask of a MaskBlt or PlgBlt record, whose fields start at `at`; none when it has no bitmap. */
@@ -1062,10 +1076,8 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
       case 108: smallText(o); break;
       // ---- bitmaps
       case 76: case 77: case 114: { // BitBlt, StretchBlt, AlphaBlend
-        const dest: [number, number, number, number] = [i32(o + 24), i32(o + 28), i32(o + 32), i32(o + 36)];
         const rop = type === 114 ? ROP.SRCCOPY : u32(o + 40);
-        const stretch = type !== 76;
-        const src: [number, number, number, number] = [i32(o + 44), i32(o + 48), stretch ? i32(o + 100) : dest[2], stretch ? i32(o + 104) : dest[3]];
+        const { dest, src } = type === 76 ? sameSize(o) : { dest: [i32(o + 24), i32(o + 28), i32(o + 32), i32(o + 36)] as [number, number, number, number], src: [i32(o + 44), i32(o + 48), i32(o + 100), i32(o + 104)] as [number, number, number, number] };
         // AlphaBlend's BLENDFUNCTION ([MS-EMF] 2.3.1.1): SrcConstantAlpha at byte 42, AlphaFormat (1: AC_SRC_ALPHA) at 43
         const blend = type === 114 ? { constant: bytes[o + 42], perPixel: bytes[o + 43] === 1 } : undefined;
         bitmap(o, size, u32(o + 84), u32(o + 88), u32(o + 92), u32(o + 96), rop, dest, src, blend, true);
@@ -1077,8 +1089,9 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
         // them, wingdi.h; without a mask the first is for all of it. The bitmap is taken at the destination's size)
         const mask = maskAt(o + 100, bytes[o + 43]);
         if (bytes[o + 42] === 0xaa && (!mask || mask.back === 0xaa)) break;
-        const dest: [number, number, number, number] = [i32(o + 24), i32(o + 28), i32(o + 32), i32(o + 36)];
-        bitmap(o, size, u32(o + 84), u32(o + 88), u32(o + 92), u32(o + 96), u32(o + 40) & 0xffffff, dest, [i32(o + 44), i32(o + 48), dest[2], dest[3]], undefined, true, { mask });
+        const { dest, src, by } = sameSize(o);
+        if (mask) { mask.x += by[0]; mask.y += by[1]; }
+        bitmap(o, size, u32(o + 84), u32(o + 88), u32(o + 92), u32(o + 96), u32(o + 40) & 0xffffff, dest, src, undefined, true, { mask });
         break;
       }
       case 79: { // PlgBlt: three corners of a parallelogram, the picture's upper left, upper right and lower left ([MS-EMF] EMR_PLGBLT)

@@ -17,32 +17,47 @@ export const FILE = 'tests/frozen-prints.test.ts';
  * read: a list that is not written out there, or an item that is not a plain string.
  */
 export function readFrozen(text) {
+  const { values, unread } = readLists(text);
+  return { values, unread };
+}
+
+/** The same, with what each value's list is of: `of`, the `what` beside the list ('' where it has none). */
+function readLists(text) {
   const sf = ts.createSourceFile(FILE, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  const values = [], unread = [];
+  const values = [], of = [], unread = [];
   const cannot = (node) => unread.push(sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1);
   const bare = (e) => (ts.isAsExpression(e) || ts.isSatisfiesExpression(e) || ts.isParenthesizedExpression(e) ? bare(e.expression) : e);
+  const nameOf = (list) => {
+    const p = list.parent.properties?.find((q) => ts.isPropertyAssignment(q) && (ts.isIdentifier(q.name) || ts.isStringLiteral(q.name)) && q.name.text === 'what');
+    return p && ts.isStringLiteralLike(p.initializer) ? p.initializer.text : '';
+  };
   const visit = (node) => {
     if ((ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) && (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)) && node.name.text === 'frozen') {
       const list = ts.isPropertyAssignment(node) ? bare(node.initializer) : node;
       if (!ts.isArrayLiteralExpression(list)) cannot(node);
-      else for (const e of list.elements) if (ts.isStringLiteralLike(e)) values.push(e.text); else cannot(e);
+      else for (const e of list.elements) if (ts.isStringLiteralLike(e)) { values.push(e.text); of.push(nameOf(node)); } else cannot(e);
     }
     ts.forEachChild(node, visit);
   };
   visit(sf);
-  return { values, unread };
+  return { values, of, unread };
 }
 
 /**
- * The frozen values in `before` that `after` no longer has. A value is counted: one that two lists
- * hold is lost when only one of them still has it.
+ * The frozen values in `before` that `after` no longer has in the same list. A value is counted: one that
+ * two lists hold is lost when only one of them still has it, also when another list gains it. (Of a list
+ * whose `what` is no longer there, a value counts as kept when a list that is new holds it: one given another name.)
  */
 export function lostFrozen(before, after) {
+  const was = readLists(before), now = readLists(after);
+  const old = new Set(was.of), still = new Set(now.of);
+  // (JSON: a list's name and a value can hold any character)
+  const key = (list, v) => JSON.stringify([list, v]);
   const left = new Map();
-  for (const v of readFrozen(after).values) left.set(v, (left.get(v) ?? 0) + 1);
-  return readFrozen(before).values.filter((v) => {
-    const n = left.get(v) ?? 0;
-    left.set(v, n - 1);
+  now.values.forEach((v, i) => { const k = key(old.has(now.of[i]) ? now.of[i] : null, v); left.set(k, (left.get(k) ?? 0) + 1); });
+  return was.values.filter((v, i) => {
+    const k = key(still.has(was.of[i]) ? was.of[i] : null, v), n = left.get(k) ?? 0;
+    left.set(k, n - 1);
     return n <= 0;
   });
 }

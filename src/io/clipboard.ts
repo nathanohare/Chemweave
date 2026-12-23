@@ -408,6 +408,8 @@ function watchLaterWrites(): void {
 }
 /** The drawing to paste in place of the clipboard's older content, after a refused copy. */
 const refusedCopy = (): Pasted | null => (writeRefused && lastCopy ? { kind: 'drawing', doc: ownDrawing(lastCopy) } : null);
+/** Something else was put on the clipboard where the listeners above don't hear it: a copy whose own listener stops the event on its way down. A drawing or picture still being made isn't put over it. */
+export function countCopy(): void { copyTurn++; }
 /** What a text box says of a paste after such a copy: the text on the clipboard is older than the drawing, so it is not pasted. */
 export const NO_TEXT_IN_DRAWING = 'There is no text to paste: the drawing copied last has none.';
 /** Whether Paste gives the last drawing copied here, which the browser would not put on the clipboard (see writeRefused). */
@@ -860,8 +862,14 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   lastPart = part;
   const native = nativeDrawingText(part);
   lastNative = native;
-  copyStamp++;
+  const stamp = ++copyStamp;
   lastText = null;
+  /** Something else was copied while this one waited: this drawing isn't kept for Paste either (unless a later copy's is there by now). */
+  const givenUp = (): string => {
+    if (stamp === copyStamp) forgetDrawing();
+    taken(false);
+    return COPIED_SINCE;
+  };
   const what = sel ? 'Copied' : 'Copied the whole drawing';
   // a table on its own also goes out as cells, so Word and Excel paste a table they can edit
   // (Paste Special still offers the picture)
@@ -878,7 +886,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
     // "SMILES" for chemistry programs, and plain text for an ELN, a search box or a text editor only
     // when no object for Word goes with it (below)
     const smiles = table ? null : await structureSmiles(shownPart, !!sel);
-    if (turn !== copyTurn) { taken(false); return COPIED_SINCE; }
+    if (turn !== copyTurn) return givenUp();
     const mdlct = table ? null : mdlctOf(part, !!sel);
     lastText = smiles;
     // Word, PowerPoint and Excel paste an object they can send back here to edit (a table stays cells)
@@ -905,7 +913,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
       ['CF_DIB', canvasDib(canvas, dpi)],
       ...text,
     ]);
-    if (turn !== copyTurn) { taken(false); return COPIED_SINCE; }
+    if (turn !== copyTurn) return givenUp();
     // (the app says when the object for Word couldn't be made and was left out)
     const left = await invoke<string | null>('clipboard_write', block);
     taken(true);
@@ -968,7 +976,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
     }
   } catch {
     // (what the clipboard holds, and whether it was refused, is the later copy's to say)
-    if (turn !== copyTurn) { taken(false); return COPIED_SINCE; }
+    if (turn !== copyTurn) return givenUp();
     // (the clipboard still holds what it had before: Paste here gives this drawing, not that)
     writeRefused = true;
     watchLaterWrites();
@@ -1175,6 +1183,10 @@ export async function documentPictureSvgToShare(o: { kind: 'picture'; src: strin
 export function forgetCopy(): void {
   copyTurn++;
   writeRefused = false;
+  forgetDrawing();
+}
+/** The last drawing copied, its text and its picture's mark are forgotten. */
+function forgetDrawing(): void {
   lastCopy = null;
   lastPart = null;
   lastNative = null;
