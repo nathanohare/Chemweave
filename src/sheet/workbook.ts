@@ -484,7 +484,7 @@ type At = { row: number; col: number } | null;
 /** A cell followed while a window that writes to it is open (Sheet.follow). */
 interface Followed { at: At; /** Where it last was. */ last: { row: number; col: number } }
 /** Rows or columns of a sheet put in or taken out: where a cell's key goes, and where each cell followed at the time was before. */
-interface Shift { s: Sheet; axis: 'row' | 'col'; to: (k: number) => number | null; was: Map<Followed, At> }
+interface Shift { s: Sheet; axis: 'row' | 'col'; to: (k: number) => number | null; was: Map<Followed, At>; /** Where each was when this was undone, for Redo. */ then: Map<Followed, At> }
 
 let nextSheetUid = 1;
 
@@ -2634,21 +2634,24 @@ export class Sheet {
   }
   /** Move the cells followed as rows or columns go in or out; noted with the change, so Undo and Redo move them too. */
   private moveFollowed(axis: 'row' | 'col', to: Shift['to']): void {
-    const shift: Shift = { s: this, axis, to, was: new Map() };
+    const shift: Shift = { s: this, axis, to, was: new Map(), then: new Map() };
     this.wb.noteShift(shift);
     this.followOn(shift);
   }
   /** The cells followed go where a shift takes them. */
-  followOn({ to, was }: Shift): void {
+  followOn({ to, was, then }: Shift): void {
     for (const p of this.followed) {
       was.set(p, p.at);
       const k = p.at && to(keyOf(p.at.row, p.at.col));
       if (p.at) p.last = p.at;
       p.at = k === null ? null : { row: rowOf(k), col: colOf(k) };
+      // (redone: a cell this put in is where it was before the Undo that took it out)
+      const again = then.get(p);
+      if (!p.at && again) p.at = again;
     }
   }
   /** The cells followed go back to where they were before a shift: one followed only since then, to the cell the shift took there. */
-  followBack({ axis, to, was }: Shift): void {
+  followBack({ axis, to, was, then }: Shift): void {
     const max = axis === 'row' ? MAX_ROWS : MAX_COLS;
     const back = ({ row, col }: { row: number; col: number }): At => {
       const want = keyOf(row, col), here = axis === 'row' ? row : col;
@@ -2659,7 +2662,10 @@ export class Sheet {
       }
       return null;
     };
-    for (const p of this.followed) p.at = was.has(p) ? was.get(p)! : p.at && back(p.at);
+    for (const p of this.followed) {
+      if (p.at) then.set(p, p.at); else then.delete(p);
+      p.at = was.has(p) ? was.get(p)! : p.at && back(p.at);
+    }
   }
 
   insertRows(at: number, count = 1): void { this.shiftAxis('row', at, count); }

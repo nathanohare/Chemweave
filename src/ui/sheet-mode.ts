@@ -1501,7 +1501,7 @@ export class SheetMode {
     })) return;
     if (values.length > 1) this.host.flash('Merging keeps only the first value, reading from the upper left (Undo brings the others back).', 6000);
     else if (lost) this.host.flash(kept === null ? `Merging removes the link${lost > 1 ? 's' : ''} of the other cells (Undo brings ${lost > 1 ? 'them' : 'it'} back).`
-      : kept === values[0] && kept !== corner ? 'Merging keeps only one link, that of the value kept (Undo brings the others back).' : 'Merging keeps only the upper left link (Undo brings the others back).', 6000);
+      : kept === values[0] && kept !== corner ? `Merging keeps only one link, that of the value kept (Undo brings the other${lost > 1 ? 's' : ''} back).` : `Merging keeps only the upper left link (Undo brings the other${lost > 1 ? 's' : ''} back).`, 6000);
   }
 
   private colourMenu(x: number, y: number, which: 'color' | 'fill'): void {
