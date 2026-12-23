@@ -8,7 +8,7 @@ This page covers Presentation mode: building a deck, the slide master and templa
 
 Click **+** at the end of the tab strip and pick **Presentation (Slideshow)**, or choose **File ▸ New ▸ Blank presentation**. While a deck is showing, Ctrl+N starts another one. Each open file has its own tab: Ctrl+Tab moves between tabs and Ctrl+W closes one.
 
-The Presentation ribbon has PowerPoint's tabs: **Home** (slides, sections, font, paragraph), **Insert** (pictures, text boxes, tables, shapes), **Design & Transitions** (size, templates, slide master, layouts, drawing style, format background, and the transitions between slides), **Animations**, **Slide Show**, **Review** and **View** (Normal, Slide Sorter, Slide Master, Edit Layouts, Themes). The **Presentation** submenus of the **Edit**, **View**, **Insert** and **Format** menus hold the same commands.
+The Presentation ribbon has PowerPoint's tabs: **Home** (slides, sections, font, paragraph), **Insert** (pictures, text boxes, tables, shapes), **Draw** (a pen and a highlighter: [Drawing and highlighting by hand](drawing.md#drawing-and-highlighting-by-hand)), **Design & Transitions** (size, templates, slide master, layouts, drawing style, format background, and the transitions between slides), **Animations**, **Slide Show**, **Review** and **View** (Normal, Slide Sorter, Slide Master, Edit Layouts, Themes). The **Presentation** submenus of the **Edit**, **View**, **Insert** and **Format** menus hold the same commands.
 
 ## Slides and layouts
 
@@ -85,7 +85,7 @@ Pick slides in one deck's list and press Ctrl+C, then click in the list of anoth
 
 ### Comparing two versions of a deck
 
-**Review** tab ▸ **Compare…** picks another version of the deck you are on (an open deck, or **A PowerPoint File…**), such as a copy a co-worker edited. Slides are matched by their titles, then by their place, and each difference is listed: slides inserted or deleted in the other version, and slides that changed, with what changed (title, text, formatting, structures, pictures, charts, tables, shapes, arrows, layout, things moved, speaker notes). Each item shows this deck's slide beside the other version's. **Accept** takes the other version's slide into this deck; **Reject** leaves this deck as it is. **Accept All** and **Reject All** do every item left, and **End Review** closes the list. Each Accept is one step to undo.
+**Review** tab ▸ **Compare…** picks another version of the deck you are on (an open deck, or **A PowerPoint File…**), such as a copy a co-worker edited. Slides are matched by their titles, then by their place, and each difference is listed: slides inserted or deleted in the other version, and slides that changed, with what changed (title, text, formatting, structures and their colors and highlights, pictures and how they are shown, charts, tables, shapes, arrows, layout, things moved, speaker notes). Each item shows this deck's slide beside the other version's. **Accept** takes the other version's slide into this deck; **Reject** leaves this deck as it is. **Accept All** and **Reject All** do every item left, and **End Review** closes the list. Each Accept is one step to undo.
 
 ### Hidden slides
 
@@ -143,7 +143,7 @@ Opened here again, the slides come back as the canvas slide. If they were change
 - **Anything you draw** on the master or a layout (a bar, a logo, a structure, text) is on every slide that uses it, behind the slide's own things. On slides it is locked: it can't be picked or moved there. Right-click a slide ▸ **Unlock Layout Items on This Slide** makes copies the slide's own, to move, change or delete (**Lock Layout Items on This Slide** puts the layout's back). Untick **Lock Layout Items** on the Slide Master tab to unlock them on every slide, new ones too.
 - **Insert Placeholder ▾** adds a Text, Subtitle, Title or **References** box to a layout; the **Title** and **References** ticks add or remove them. **Insert Layout**, **Duplicate**, **Rename** and **Delete** manage layouts (the five built-in ones can be changed, not deleted; slides of a deleted layout get Title and Content).
 
-**Close Master View** puts the slides back. Slides take the changes: their placeholders move to the layout's places and take its look where they had the old one, and text you formatted by hand keeps its own formatting. One Ctrl+Z puts everything back. Layouts are saved as PowerPoint's own slide master and layouts, with their text styles and the things drawn on them, so they show in PowerPoint's Layout menu.
+**Close Master View** puts the slides back. Slides take the changes: placeholders that were in the layout's places move to its new ones and take its look where they had the old one; ones you moved on the slide stay there, and text you formatted by hand keeps its own formatting. An opened PowerPoint file keeps its own master and layouts. One Ctrl+Z puts everything back. Layouts are saved as PowerPoint's own slide master and layouts, with their text styles and the things drawn on them, so they show in PowerPoint's Layout menu.
 
 ## Slide backgrounds
 
@@ -193,7 +193,7 @@ As in PowerPoint, a text box shows its frame (dashed while you type, solid while
 The **Font** and **Paragraph** groups on the **Home** tab work as in PowerPoint. While you are typing they change the selected words (or what you type next); with a text box or a shape selected, they change all of its text at once.
 
 - **Font:** font, size, **A+** and **A−** (bigger and smaller in PowerPoint's steps), **Clear All Formatting**, bold, italic, underline, strikethrough, subscript, superscript, formula style (CH₂Cl₂ with the numbers lowered) and color. **Character spacing** runs from Very Tight to Very Loose (**More Spacing…** takes any amount), and the small arrow at the corner of the group has **Change Case** (Sentence case, lowercase, UPPERCASE, Capitalize Each Word, tOGGLE cASE).
-- **Paragraph:** bullets, numbering, list level (or indent), line spacing, and lining up left, center, right or both edges. Three more set the whole text box: **Text Direction** (Horizontal, or all the text turned 90° or 270°), **Columns** (one, two, three, or **More Columns…**) and **AutoFit**, which says what happens when the text is longer than its box: **Resize shape to fit text**, **Shrink text on overflow** or **Do Not AutoFit**.
+- **Paragraph:** bullets, numbering, list level (or indent), line spacing, and lining up left, center, right or both edges. Four more set the whole text box: **Text Direction** (Horizontal, or all the text turned 90° or 270°), **Align Text** (the text at the **Top**, in the **Middle** or at the **Bottom** of its box; shapes with text too, but not a text box that is resized to fit its text, which is as tall as the text), **Columns** (one, two, three, or **More Columns…**) and **AutoFit**, which says what happens when the text is longer than its box: **Resize shape to fit text**, **Shrink text on overflow** or **Do Not AutoFit**.
 
 The small bar that appears above text while you type has the same buttons, plus Greek letters and symbols and the paragraph spacing. **Insert** tab ▸ **Symbol** has many more, found by name.
 
@@ -207,7 +207,7 @@ The small bar that appears above text while you type has the same buttons, plus 
 
 ## Shapes
 
-**Insert** tab ▸ **Shapes** opens the shape library: basic shapes, block arrows, flowchart shapes, callouts, action buttons and lab glassware. Type in its box to find one (for example "flask"). Click a shape, then click on the slide to place it at its usual size, or drag to draw it the size you want. Double-click a shape to type in it. Its fill, outline and text are in the **Style** panel, and shapes save to PowerPoint as PowerPoint's own shapes where it has a matching one.
+**Insert** tab ▸ **Shapes** opens the shape library: basic shapes, block arrows, flowchart shapes, callouts, action buttons and lab glassware. Type in its box to find one (for example "flask"). Click a shape, then click on the slide to place it at its usual size, or drag to draw it the size you want. Double-click a shape to type in it. Its fill, outline and text are in the **Style** panel (**Outline Transparency (%)** makes the outline see-through), and shapes save to PowerPoint as PowerPoint's own shapes where it has a matching one.
 
 **Insert** tab ▸ **Action Button…** picks a ready-made button (back, next, beginning, end, home, return, information, document, blank, go to slide, slide picker, look around or zoom to a region) from a gallery, with what a click on it does in the show in the drop-down under it: each button starts with its usual action (next goes to the next slide, return to the last slide viewed), and the drop-down changes it to another jump, a particular slide, a web page or file, or nothing. The show has buttons of its own too: **Go to slide**, **Slide picker** (every slide, to pick one), and on a canvas slide **Look around freely** and **Zoom to a region** (a look at one of the slide's keyframes, after which the show goes on from where it was). PowerPoint has no actions like these, so there they are drawn but do nothing. The last tile puts the back, home, next and slide picker set on the slide at once, with look around freely on a canvas slide. The chips above the gallery pick the buttons' look: **Standard** (PowerPoint's blue), **Subtle gray**, **Small outline** (no fill, the smallest) or **Dark**; the next window starts on the style last selected. Buttons go in the slide's bottom right corner; **Action…** changes what one does later.
 
@@ -217,7 +217,7 @@ The small bar that appears above text while you type has the same buttons, plus 
 
 ### Selection Pane
 
-**Home** tab ▸ **Selection Pane** (Alt+F10) lists every text box, structure, picture and shape on the slide, front to back. Pick, hide, rename or reorder them there, which helps when one thing lies under another.
+**Home** tab ▸ **Selection Pane** (Alt+F10) lists every text box, structure, arrow, picture and shape on the slide, front to back. Pick, hide, rename or reorder them there, which helps when one thing lies under another. The eye beside a text box, arrow, picture or shape hides it: it isn't drawn, printed or shown in the slide show, but stays in the file and is hidden in PowerPoint too.
 
 ## Structures on slides
 
@@ -310,7 +310,7 @@ Zotero's preferences are saved in the PowerPoint file with the presentation's re
 
 Open the **Design & Transitions** tab.
 
-1. Pick **Fade**, **Push**, **Wipe**, **Cover** or **Morph**.
+1. Pick **Fade**, **Push**, **Wipe**, **Cover** or **Morph** (which starts from where the last slide's animations left things).
 2. **Effect** sets the direction.
 3. **Speed** sets how fast, or type any **Duration** in seconds.
 4. **After … s** moves on to the next slide automatically after that time (once the slide's animations have played).
@@ -335,7 +335,7 @@ The same effects are on the right-click menu under **Animation**. Each animation
 | **Delay** | Seconds to wait before it starts |
 | **Effect** | The side it comes from or goes to (Wipe and Fly) |
 | **▲ Earlier** / **▼ Later** | Change its place in the order |
-| **Sequence** | Text: as one object, or a paragraph at a time |
+| **Sequence** | Text: as one object, or a paragraph at a time. A PowerPoint file that animates only some paragraphs, or brings sub-bullets in with their bullet, shows an animation for each paragraph; choosing here makes them one |
 | **Trigger** | Play in click order, or when a certain object is clicked in the show |
 | **Remove** | Take it off |
 
@@ -352,7 +352,7 @@ A reagent written over an arrow animates with its whole scheme, because the sche
 
 Each view is one 3-D Rotation animation in the Animation pane, so it can start on a click, with the one before or after it, like any other. PowerPoint has no 3-D turn, so it is given a Spin of next to nothing in its place and shows the structure still. The views are kept with the file and come back when it is opened here.
 
-**Auto-Animate Steps…** (Animations tab, or right-click ▸ **Animation**) builds a scheme up a step at a time. It is offered too: select a scheme of two steps or more (or a Smart Scheme) that isn't animated yet, and **▶ Animate n steps, one per click** shows at its top right corner (× hides it for that scheme). To use it, select the scheme (or a Smart Scheme, or nothing for every scheme on the slide) and choose the effect (Wipe runs along each arrow), when each product comes (right after its arrow, with it, or on a click of its own) and whether the first species comes in on a click too. The window plays a preview of the first few clicks over and over as you change these (**▶ Play Again** starts it from the top), so you can see the build before applying it. Each click then brings the next arrow with its conditions, and what it makes. The scheme's pieces are kept apart for this, in the show and as separate pictures in PowerPoint. On a canvas slide, **Camera Follow** gives each step a keyframe, so the view travels along the route as it is built. If the slide already has keyframes of its own, Camera Follow can work on a copy of the slide, placed right after it. The original keeps its keyframes and is hidden from the show, and one Undo removes the copy. It can also replace the slide's keyframes. The animations are ordinary ones: change or remove them in the Animation pane, and run Auto-Animate Steps again to start over.
+**Auto-Animate Steps…** (Animations tab, or right-click ▸ **Animation**) builds a scheme up a step at a time. It is offered too: select a scheme of two steps or more (or a Smart Scheme) that isn't animated yet, and **▶ Animate n steps, one per click** shows at its top right corner (× hides it for that scheme). To use it, select the scheme (or a Smart Scheme, or nothing for every scheme on the slide) and choose the effect (Wipe runs along each arrow), when each product comes (right after its arrow, with it, or on a click of its own) and whether the first species comes in on a click too. The window plays a preview of the first few clicks over and over as you change these (**▶ Play Again** starts it from the top), so you can see the build before applying it. Each click then brings the next arrow with its conditions, and what it makes; where a branch has a starting material of its own, that comes in just before its arrow. The scheme's pieces are kept apart for this, in the show and as separate pictures in PowerPoint. On a canvas slide, **Camera Follow** gives each step a keyframe, so the view travels along the route as it is built. If the slide already has keyframes of its own, Camera Follow can work on a copy of the slide, placed right after it. The original keeps its keyframes and is hidden from the show, and one Undo removes the copy. It can also replace the slide's keyframes. The animations are ordinary ones: change or remove them in the Animation pane, and run Auto-Animate Steps again to start over.
 
 A highlight can animate on its own, like a shape in PowerPoint, so it can fade in over a structure that is already there. Click a highlighted atom or bond (or choose **Select Highlight** on the right-click menu or **Chemistry ▸ Highlight and Fill**), or pick the highlight under **Highlights** in the Animation pane, then pick an effect. Each run of highlight of one color and look is one object. In PowerPoint the highlight is a picture of its own under its structure, and the animation stays on the highlight when the file comes back.
 
@@ -437,7 +437,7 @@ With a second screen or projector set to extend the desktop, the slides fill the
 - a timer (**Pause** and **Reset**) and the clock;
 - **Back** and **Next**, **Black Screen**, **Audience Window** and **End Show**.
 
-Animations play on both screens. B and W blank the audience's screen. Esc or **End Show** closes the audience's window and takes you back to editing on the slide you ended on.
+Animations play on both screens. A **Slide Picker** button on a slide (or G) shows every slide on your own screen, and the audience sees the one you pick; a **Look Around** button (or L) lets you drag and scroll round a canvas slide, and the audience sees the same view. B and W blank the audience's screen. Esc or **End Show** closes the audience's window and takes you back to editing on the slide you ended on.
 
 With only one screen, the audience's slides open in a window of their own. Drag it to a projector when one is plugged in, or close it to rehearse; **Audience Window** opens it again. In a web browser, press F in that window to fill the screen.
 
@@ -469,7 +469,7 @@ When the show ends, a window lists each slide's time (🎙 marks the ones with n
 - **Ctrl+click** a link while editing; in the slide show a click on a link follows it (slides jump within the show, web pages and files open outside it).
 - A link to a slide keeps going to that slide when slides are moved. PowerPoint files keep links as PowerPoint's own, both ways.
 - **Insert** tab ▸ **Zoom** ▸ **Slide Zoom** puts small pictures of the slides you choose on a slide. In the show, a click on one zooms into that slide; with **Return to Zoom** checked for it in the Style panel, the show comes back to the zoom slide afterwards. **Summary Zoom** makes a slide of zooms, one for each part of the talk (pick each part's first slide); a click plays that part and returns.
-- **Insert** tab ▸ **Action** sets what a click on the selected shape does in the show: the next slide, a chosen slide, the last one viewed, the end of the show or a web page. Ready-made action buttons are described under [Shapes](#shapes).
+- **Insert** tab ▸ **Action** sets what a click on the selected shape, rectangle or oval does in the show: the next slide, a chosen slide, the last one viewed, the end of the show or a web page. Ready-made action buttons are described under [Shapes](#shapes).
 
 ## Saving and sharing
 

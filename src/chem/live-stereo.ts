@@ -11,8 +11,19 @@ export interface StereoJob { molblock: string; skip: number[]; generic: [number,
 /** Works out labels for some molfiles (the chemistry worker, or RDKit directly in tests). */
 export type StereoRunner = (jobs: StereoJob[]) => Promise<StereoTags[]>;
 
+/** What the engine is asked for one structure of `doc`, or null when it can have no R/S or E/Z; `map` gives the atom behind each atom of the molfile, `key` is the same for the same question. */
+export function stereoJobOf(doc: Doc, frag: Set<number>): { map: number[]; key: string; job: StereoJob } | null {
+  // (a ring drawn as a chair or boat shows its stereo by its shape, with no wedge)
+  if (!mayHaveStereo(doc, frag) && !flatStandIn(doc, frag)) return null;
+  // (in the order of the ids, not of the atom it was found from: a copy asks the same question)
+  const ex = toMolfile(doc, [...frag].sort((a, b) => a - b), '', { stereo: true });
+  const job = { molblock: ex.molblock, skip: ex.inLabel, generic: ex.generic };
+  return { map: ex.map, key: stereoKey(job), job };
+}
+export const stereoKey = (j: StereoJob): string => j.molblock + '|' + j.skip.join(',') + '|' + j.generic.map(([i, l]) => i + ':' + l).join(',');
+
 /** Structures sent to the chemistry engine at a time, so edits in between are picked up quickly. */
-const BATCH = 150;
+export const STEREO_BATCH = 150;
 const CACHE_MAX = 20000;
 
 export class LiveStereo implements StereoInfo {
@@ -35,6 +46,7 @@ export class LiveStereo implements StereoInfo {
   private again = false;
   /** Atoms of structures the engine failed on (it stopped or was restarted): worked out again by retry(). */
   private failed = new Set<number>();
+  private restarts = 0;
 
   constructor(private doc: Doc, private run: StereoRunner) {
     this.watch = doc.watchAtoms();
@@ -62,6 +74,8 @@ export class LiveStereo implements StereoInfo {
     return this.first.get(key) === d;
   }
 
+  firstOf(kind: 'a' | 'b', id: number): string | null | undefined { return this.first.get(kind + id); }
+
   undecided(kind: 'a' | 'b', id: number): boolean {
     return kind === 'a' ? this.undecidedAtoms.has(id) : this.undecidedBonds.has(id);
   }
@@ -69,6 +83,9 @@ export class LiveStereo implements StereoInfo {
   /** All atoms with an R/S label, and all bonds with an E/Z label. */
   atomEntries(): IterableIterator<[number, string]> { return this.atomLabels.entries(); }
   bondEntries(): [number, string][] { return [...this.bondLabels].map(([id, l]) => [id, l.label]); }
+
+  /** False while something changed since the labels were worked out, or the engine failed on it: a copy then has its own worked out, not the old ones. */
+  get settled(): boolean { return !this.running && !this.watch.all && !this.watch.ids.size && !this.failed.size; }
 
   /** Bring the labels up to date with the drawing; resolves when they are. */
   update(): Promise<void> {
@@ -85,6 +102,7 @@ export class LiveStereo implements StereoInfo {
 
   /** Work out again the structures the engine failed on, e.g. once it has restarted. */
   retry(): Promise<void> {
+    this.restarts++;
     if (!this.failed.size) return this.running ?? Promise.resolve();
     for (const id of this.failed) this.watch.ids.add(id);
     this.failed.clear();
@@ -113,6 +131,7 @@ export class LiveStereo implements StereoInfo {
       const seen = new Set<number>();
       for (const id of w.ids) {
         if (!doc.atoms.has(id)) {
+          this.failed.delete(id);
           if (this.atomLabels.delete(id)) changedAtoms.add(id);
           this.known.delete(id);
           this.undecidedAtoms.delete(id);
@@ -132,32 +151,45 @@ export class LiveStereo implements StereoInfo {
 
     const pending: { frag: Set<number>; map: number[]; key: string; job: StereoJob }[] = [];
     for (const frag of frags) {
-      // (a ring drawn as a chair or boat shows its stereo by its shape, with no wedge)
-      if (!mayHaveStereo(doc, frag) && !flatStandIn(doc, frag)) { this.apply(frag, [], { ok: true, atoms: [], bonds: [] }, changedAtoms, changedBonds); continue; }
-      const ex = toMolfile(doc, frag, '', { stereo: true });
-      const key = ex.molblock + '|' + ex.inLabel.join(',') + '|' + ex.generic.map(([i, l]) => i + ':' + l).join(',');
-      const hit = this.cache.get(key);
-      if (hit) this.apply(frag, ex.map, hit, changedAtoms, changedBonds);
-      else pending.push({ frag, map: ex.map, key, job: { molblock: ex.molblock, skip: ex.inLabel, generic: ex.generic } });
+      if (this.failed.size) for (const id of frag) this.failed.delete(id);
+      const ask = stereoJobOf(doc, frag);
+      if (!ask) { this.apply(frag, [], { ok: true, atoms: [], bonds: [] }, changedAtoms, changedBonds); continue; }
+      const hit = this.cache.get(ask.key);
+      if (hit) this.apply(frag, ask.map, hit, changedAtoms, changedBonds);
+      else pending.push({ frag, ...ask });
     }
     this.report(changedAtoms, changedBonds);
 
-    for (let i = 0; i < pending.length; i += BATCH) {
-      const part = pending.slice(i, i + BATCH);
+    for (let i = 0; i < pending.length; i += STEREO_BATCH) {
+      const part = pending.slice(i, i + STEREO_BATCH);
+      const generation = this.restarts;
       let results: StereoTags[];
       try {
         results = await this.run(part.map((p) => p.job));
       } catch {
-        // the engine failed: these structures keep showing what was saved with them until retry()
-        for (const p of part) for (const id of p.frag) this.failed.add(id);
+        // the engine failed: these structures show what was saved with them until retry(), not labels
+        // worked out before the change that was asked about, which a file would keep
+        for (const p of part) for (const id of p.frag) {
+          this.failed.add(id);
+          if (this.atomLabels.delete(id) || this.known.has(id)) changedAtoms.add(id);
+          this.known.delete(id);
+          for (const b of doc.adj.get(id) ?? []) if (this.bondLabels.delete(b)) changedBonds.add(b);
+        }
+        this.report(changedAtoms, changedBonds);
         continue;
       }
       if (this.cache.size > CACHE_MAX) this.cache.clear();
       part.forEach((p, k) => {
-        this.cache.set(p.key, results[k]);
+        if (!results[k].retryable) this.cache.set(p.key, results[k]);
         // a structure edited meanwhile (its atoms changed or gone) is worked out again on the next
         // pass: labels from the drawing as it was are not shown on it, even for a moment
         const edited = w.all || [...p.frag].some((id) => w.ids.has(id) || !doc.atoms.has(id));
+        if (!edited && results[k].retryable) {
+          // A batch retried one molecule at a time can finish after the replacement worker
+          // has already announced that it is ready.
+          const waiting = generation === this.restarts ? this.failed : w.ids;
+          for (const id of p.frag) waiting.add(id);
+        }
         if (!edited) this.apply(p.frag, p.map, results[k], changedAtoms, changedBonds);
       });
       this.report(changedAtoms, changedBonds);

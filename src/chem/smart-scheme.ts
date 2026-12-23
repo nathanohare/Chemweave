@@ -9,9 +9,9 @@
 // again and the scheme is laid out again, the conditions going with their arrows. A species moved
 // by hand keeps its new place, and the arrows to and from it follow it.
 
-import type { Arrow, Caption, Doc, Entity, Frame, StepRoles, TextRun } from '../model';
+import { scaleInBox, type Arrow, type Caption, type Doc, type Entity, type Frame, type StepRoles, type TextRun } from '../model';
 import { arcCenter, cross, dot, sub, type Rect, type Vec } from '../geom';
-import { scaleOwnWidths } from '../style';
+import { scaleOwnLabels, scaleOwnWidths } from '../style';
 import { chemRuns } from '../text/chemtext';
 import { plainText } from '../richtext';
 import { frameBox, frameMembers } from '../editor/frames';
@@ -20,11 +20,12 @@ import { applyArrange, forwardHeads, planArrange, readScheme, schemeNet, schemeT
 import { crowdedLinks, type NetJoin } from './cycle-net';
 import { arrowFrame, atomsOf, moveItemShape, schemeItems, type Item } from './reaction';
 import { arrowTextRefs, labelsOf, prefsOf, spacing } from './scheme-layout';
-import { cleanFormat, formatDefaults, formatPrefs, restyleSmart, SPACING_FORMAT, type SmartFormat } from './smart-format';
+import { cleanFormat, formatDefaults, formatPrefs, restyleSmart, SPACING_FORMAT, styledRuns, type SmartFormat } from './smart-format';
 import { arrowMid, bezPathAt } from '../objects';
 import { bezFrom, pathPoints } from '../arrow-path';
 import { alongCurve, cycleCurves, fitEllipse, ontoEllipse, type Ellipse } from './cycle-path';
 import { fullName, shortName } from './step-names';
+import { moveItem, repeatBracketsOf, structureMover, structureRemover, type StructureRemover } from './move-structure';
 
 export type SmartLayout = 'line' | 'rows' | 'snake' | 'down' | 'tree' | 'cycle';
 
@@ -357,6 +358,11 @@ export function makeSmart(doc: Doc, m: Measure, sel: Selection, data?: Partial<S
   const pad = Math.round(0.3 * doc.style.bondLength * 10) / 10;
   f.padX = pad; f.padY = pad;
   const smart: SmartData = { layout: sh.closed ? 'cycle' : guessLayout(sh.nodes.map((n) => n.box), sh.path), ...data };
+  // (a wrapped scheme keeps its row length when it is laid out again)
+  if ((smart.layout === 'rows' || smart.layout === 'snake') && smart.perRow === undefined && sh.path) {
+    const per = guessPerRow(sh.nodes.map((n) => n.box), sh.path);
+    if (per) smart.perRow = per;
+  }
   // steps that make several loops are a cycle; ones that branch are a main route with branches,
   // laid out the way they run now; anything else keeps the layout it has
   if (!sh.path) {
@@ -371,17 +377,25 @@ export function makeSmart(doc: Doc, m: Measure, sel: Selection, data?: Partial<S
   return doc.addShape({ kind: 'geo', geo: 'rect', ...b, filled: false, lineWidth: 0, color: '#000000', frame: f, smart, name: 'Smart Scheme' }).id;
 }
 
+/** Whether a step goes on down the page: straight down, or back to the left into a row below. */
+function goesDown(a: Rect, b: Rect): boolean {
+  const p = mid(a), q = mid(b);
+  return Math.abs(q.x - p.x) < Math.abs(q.y - p.y) || (q.x < p.x && b.y1 >= a.y2);
+}
+
 /** How a scheme read in is laid out now: in a line, down the page, or in rows. */
 function guessLayout(boxes: Rect[], path: number[] | null): SmartLayout {
   if (!path || path.length < 2) return 'line';
-  const c = (i: number) => ({ x: (boxes[i].x1 + boxes[i].x2) / 2, y: (boxes[i].y1 + boxes[i].y2) / 2 });
   let across = 0, down = 0;
-  for (let i = 1; i < path.length; i++) {
-    const a = c(path[i - 1]), b = c(path[i]);
-    if (Math.abs(b.x - a.x) >= Math.abs(b.y - a.y)) across++; else down++;
-  }
+  for (let i = 1; i < path.length; i++) if (goesDown(boxes[path[i - 1]], boxes[path[i]])) down++; else across++;
   if (!across) return 'down';
   return down ? 'rows' : 'line';
+}
+
+/** How many steps the first row of a wrapped scheme has now: those before the first that goes on down the page (0 when none does). */
+function guessPerRow(boxes: Rect[], path: number[]): number {
+  for (let i = 1; i < path.length; i++) if (goesDown(boxes[path[i - 1]], boxes[path[i]])) return Math.min(20, i - 1);
+  return 0;
 }
 
 /** How a scheme that branches is laid out now: its main route across the page or down it, its branches squarely beside it or fanned out. */
@@ -581,7 +595,7 @@ function circleMiddle(doc: Doc, arrows: number[]): Vec | null {
 /** Move everything in a frame by (dx, dy). Call inside an edit. */
 function moveFrameBy(doc: Doc, f: Frame, dx: number, dy: number): void {
   const mem = frameMembers(doc, f);
-  doc.moveAtoms([...mem.atoms], dx, dy);
+  structureMover(doc)(mem.atoms, { x: dx, y: dy }, undefined, mem.shapes);
   for (const id of mem.captions) { const c = doc.captions.get(id); if (c) doc.updateCaption(id, { x: c.x + dx, y: c.y + dy }); }
   for (const id of mem.arrows) { const a = doc.arrows.get(id); if (a) doc.updateArrow(id, { tail: { x: a.tail.x + dx, y: a.tail.y + dy }, head: { x: a.head.x + dx, y: a.head.y + dy } }); }
   for (const id of mem.shapes) moveItemShape(doc, id, { x: dx, y: dy }, mem.atoms);
@@ -867,7 +881,7 @@ export function moveSlot(doc: Doc, m: Measure, frameId: number, from: number, to
 }
 
 function removeItem(doc: Doc, it: Item): void {
-  for (const a of it.atoms) doc.removeAtom(a);
+  structureRemover(doc)(it.atoms);
   if (it.caption !== undefined) doc.removeCaption(it.caption);
   if (it.shape !== undefined) doc.removeShape(it.shape);
 }
@@ -1014,7 +1028,8 @@ export function holderToSlotText(doc: Doc, m: Measure, frameId: number, k: numbe
   }
   if (slot.caption !== undefined || !slot.items.length) return null;
   const mem = frameMembers(doc, f);
-  const oldRefs = new Set(slot.items.map((it) => it.ref));
+  // (by any of its atoms: a step can name a structure by one that isn't its first)
+  const oldRefs = new Set(slot.items.flatMap(itemRefs));
   const goneAtoms = new Set<number>(), goneCaps = new Set<number>(), goneShapes = new Set<number>();
   for (const it of [...slot.items, ...slot.labels]) {
     if (it.atoms.length && it.atoms.every((a) => mem.atoms.has(a))) for (const a of it.atoms) goneAtoms.add(a);
@@ -1023,7 +1038,7 @@ export function holderToSlotText(doc: Doc, m: Measure, frameId: number, k: numbe
   }
   const at = mid(slot.box);
   const cap = doc.addCaption({ x: at.x, y: at.y, runs: chemRuns(`species ${k + 1}`), justify: 'center' });
-  for (const a of goneAtoms) doc.removeAtom(a);
+  structureRemover(doc)(goneAtoms);
   for (const c of goneCaps) doc.removeCaption(c);
   for (const s of goneShapes) doc.removeShape(s);
   doc.updateShape(frameId, {
@@ -1039,8 +1054,8 @@ export function holderToSlotText(doc: Doc, m: Measure, frameId: number, k: numbe
   return cap.id;
 }
 
-/** Replace species `k` (whether text, placeholder box, or an existing 2-D structure) with `atoms` (and optional `captions`). Call inside an edit. */
-export function setSlotStructure(doc: Doc, m: Measure, frameId: number, k: number, atoms: number[], captions: number[] = []): boolean {
+/** Replace species `k` (whether text, placeholder box, or an existing 2-D structure) with `atoms` (and optional `captions`). `take`: takes the old one out, made before the new one was put down (which can lie over it). Call inside an edit. */
+export function setSlotStructure(doc: Doc, m: Measure, frameId: number, k: number, atoms: number[], captions: number[] = [], take: StructureRemover = structureRemover(doc)): boolean {
   const read = readSmart(doc, m, frameId);
   const slot = read?.slots[k];
   const f = doc.shapes.get(frameId)?.frame;
@@ -1048,7 +1063,8 @@ export function setSlotStructure(doc: Doc, m: Measure, frameId: number, k: numbe
   if (!slot || !f || !firsts.length) return false;
   const keepAtoms = new Set(atoms);
   const mem = frameMembers(doc, f);
-  const oldRefs = new Set(slot.items.map((it) => it.ref));
+  // (by any of its atoms: a step can name a structure by one that isn't its first)
+  const oldRefs = new Set(slot.items.flatMap(itemRefs));
   const goneAtoms = new Set<number>(), goneCaps = new Set<number>(), goneShapes = new Set<number>();
   for (const it of [...slot.items, ...slot.labels]) {
     if (it.atoms.length && it.atoms.every((a) => mem.atoms.has(a))) for (const a of it.atoms) if (!keepAtoms.has(a)) goneAtoms.add(a);
@@ -1056,7 +1072,7 @@ export function setSlotStructure(doc: Doc, m: Measure, frameId: number, k: numbe
     if (it.shape !== undefined && mem.shapes.has(it.shape)) goneShapes.add(it.shape);
   }
   for (const c of doc.captions.values()) if (!captions.includes(c.id) && c.attach?.atoms.some((a) => goneAtoms.has(a))) goneCaps.add(c.id);
-  for (const a of goneAtoms) doc.removeAtom(a);
+  take(goneAtoms);
   for (const c of goneCaps) doc.removeCaption(c);
   for (const s of goneShapes) doc.removeShape(s);
   doc.updateShape(frameId, {
@@ -1213,7 +1229,7 @@ export function stepHolderToText(doc: Doc, m: Measure, frameId: number, k: numbe
     if (!named(it)) for (const a of it.atoms) goneAtoms.add(a);
     else if (!refsUsedInFrame(doc, f, itemRefs(it), except)) for (const a of it.atoms) leaving.add(a);
   }
-  for (const a of goneAtoms) doc.removeAtom(a);
+  structureRemover(doc)(goneAtoms);
   const step = { ...(l.arrow.step ?? roles(read.slots[l.from], read.slots[l.to], l)) };
   step[part] = (step[part] ?? []).filter((r) => !oldRefs.has(r));
   doc.updateArrow(l.arrow.id, { step: { ...step, manual: true } });
@@ -1225,8 +1241,8 @@ export function stepHolderToText(doc: Doc, m: Measure, frameId: number, k: numbe
   return true;
 }
 
-/** Replace what joins or leaves at step `k` (`above` or `below` its arrow) with `atoms` (and optional `captions`). Call inside an edit. */
-export function setStepStructure(doc: Doc, m: Measure, frameId: number, k: number, part: Exclude<StepPart, 'inside'>, atoms: number[], captions: number[] = []): boolean {
+/** Replace what joins or leaves at step `k` (`above` or `below` its arrow) with `atoms` (and optional `captions`). `take`: takes the old one out, made before the new one was put down (which can lie over it). Call inside an edit. */
+export function setStepStructure(doc: Doc, m: Measure, frameId: number, k: number, part: Exclude<StepPart, 'inside'>, atoms: number[], captions: number[] = [], take: StructureRemover = structureRemover(doc)): boolean {
   const read = readSmart(doc, m, frameId);
   const l = read?.links[k];
   const f = doc.shapes.get(frameId)?.frame;
@@ -1250,7 +1266,7 @@ export function setStepStructure(doc: Doc, m: Measure, frameId: number, k: numbe
     if (it.shape !== undefined && mem.shapes.has(it.shape)) goneShapes.add(it.shape);
   }
   for (const c of doc.captions.values()) if (!captions.includes(c.id) && c.attach?.atoms.some((a) => goneAtoms.has(a))) goneCaps.add(c.id);
-  for (const a of goneAtoms) doc.removeAtom(a);
+  take(goneAtoms);
   for (const c of goneCaps) doc.removeCaption(c);
   for (const s of goneShapes) doc.removeShape(s);
   const step = { ...(l.arrow.step ?? roles(read.slots[l.from], read.slots[l.to], l)) };
@@ -1316,7 +1332,8 @@ export function setStepRuns(doc: Doc, m: Measure, frameId: number, k: number, pa
     doc.updateArrow(l.arrow.id, { step });
   } else {
     const mid = arrowMid(l.arrow), L = doc.style.bondLength;
-    const n = doc.addCaption({ x: mid.x, y: mid.y + (part === 'above' ? -0.6 * L : part === 'below' ? 1.2 * L : 2 * L), runs: partsRuns(trimmed), justify: 'center' });
+    const fmt = doc.shapes.get(frameId)!.smart?.fmt;
+    const n = doc.addCaption({ x: mid.x, y: mid.y + (part === 'above' ? -0.6 * L : part === 'below' ? 1.2 * L : 2 * L), runs: styledRuns(partsRuns(trimmed), fmt?.font, fmt?.textSize), justify: 'center' });
     step[part] = [...(step[part] ?? []), 'c' + n.id];
     doc.updateArrow(l.arrow.id, { step: { ...step, manual: true } });
     doc.updateShape(frameId, { frame: { ...f, captions: [...f.captions, n.id] } });
@@ -1633,6 +1650,35 @@ export function setStepReagentArrows(doc: Doc, m: Measure, id: number, stepIdx: 
   return true;
 }
 
+/** The sizes a resized scheme writes out (scaled), so what is added later matches what was resized. */
+const SIZE_FORMAT = ['speciesSize', 'textSize', 'resultsSize', 'arrowWidth', 'headLength'] as const;
+
+/**
+ * The size a scheme's species text, conditions, Results text and arrows have now: the one they all
+ * share, or the drawing's own when it has none of them. Undefined where they differ (given sizes of
+ * their own by hand): one size for the scheme would be given to them all at its next layout.
+ */
+function looksNow(doc: Doc, m: Measure, id: number): Pick<SmartFormat, (typeof SIZE_FORMAT)[number]> {
+  const read = readSmart(doc, m, id);
+  if (!read) return {};
+  const d = formatDefaults(doc);
+  const parts = smartParts(read);
+  const only = (sizes: number[], none: number): number | undefined =>
+    (!sizes.length ? none : sizes.every((v) => Math.abs(v - sizes[0]) < 1e-3) ? sizes[0] : undefined);
+  const text = (ids: number[], results: boolean | null) => ids.flatMap((c) => {
+    const cap = doc.captions.get(c);
+    return cap && (results === null || !!cap.results === results) ? cap.runs.map((r) => r.size ?? doc.style.captionSize) : [];
+  });
+  const textSize = only(text(parts.conditions, false), d.textSize), resultsSize = only(text(parts.conditions, true), d.resultsSize);
+  const arrows = (doc.shapes.get(id)?.frame?.arrows ?? []).flatMap((r) => doc.arrows.get(r) ?? []);
+  return {
+    speciesSize: only(text(parts.species, null), d.speciesSize),
+    ...(textSize !== undefined && resultsSize !== undefined ? { textSize, resultsSize } : {}),
+    arrowWidth: only(arrows.map((r) => r.lineWidth ?? doc.style.lineWidth), d.arrowWidth),
+    headLength: only(arrows.map((r) => r.headLength), d.headLength),
+  };
+}
+
 /**
  * Uniformly scale Smart Scheme `id` about its center to fit `targetW` × `targetH` points
  * (clamped to >= 40 pt), scaling atoms, bonds, captions (including font sizes), arrows, shapes,
@@ -1649,7 +1695,9 @@ export function resizeSmart(doc: Doc, m: Measure, id: number, targetW: number, t
   const wantW = Math.max(MIN_PT, targetW), wantH = Math.max(MIN_PT, targetH);
   const kw = wantW / w0, kh = wantH / h0;
   const wChanged = Math.abs(kw - 1) >= 1e-3, hChanged = Math.abs(kh - 1) >= 1e-3;
-  const k = wChanged && !hChanged ? kw : hChanged && !wChanged ? kh : Math.min(kw, kh);
+  // (no side past 200 inches, the largest page a PDF can have: a size typed in the wrong unit would be lost from view)
+  const most = Math.max(1, 14400 / Math.max(w0, h0));
+  const k = Math.min(most, wChanged && !hChanged ? kw : hChanged && !wChanged ? kh : Math.min(kw, kh));
   if (!(k > 0) || Math.abs(k - 1) < 1e-4) return false;
 
   const c0: Vec = { x: (cur.x1 + cur.x2) / 2, y: (cur.y1 + cur.y2) / 2 };
@@ -1660,13 +1708,16 @@ export function resizeSmart(doc: Doc, m: Measure, id: number, targetW: number, t
   const scaleRun = (r: TextRun): TextRun => ({ ...r, size: Math.max(2, Math.round((r.size ?? baseSize) * k * 100) / 100) });
 
   const mem = frameMembers(doc, s.frame);
+  // (the structures' repeat brackets too, which the scheme doesn't list)
+  for (const id of repeatBracketsOf(doc)(mem.atoms)) mem.shapes.add(id);
+  const looks = looksNow(doc, m, id);
   for (const aid of mem.atoms) {
     const a = doc.atoms.get(aid);
-    if (a) doc.updateAtom(aid, { ...at(a), s: (a.s ?? 1) * k, ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * k } : {}) });
+    if (a) doc.updateAtom(aid, { ...at(a), s: (a.s ?? 1) * k, ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * k } : {}), ...scaleOwnLabels(a, k) });
   }
   for (const bid of mem.bonds) {
     const bd = doc.bonds.get(bid);
-    if (bd) doc.updateBond(bid, { s: (bd.s ?? 1) * k, ...scaleOwnWidths(bd, k) });
+    if (bd) doc.updateBond(bid, { s: (bd.s ?? 1) * k, ...scaleOwnWidths(bd, k), ...scaleOwnLabels(bd, k) });
   }
   for (const cid of mem.captions) {
     const c = doc.captions.get(cid);
@@ -1678,6 +1729,7 @@ export function resizeSmart(doc: Doc, m: Measure, id: number, targetW: number, t
       ...(c.wrap !== undefined ? { wrap: c.wrap * k } : {}),
       ...(c.lineHeight !== undefined ? { lineHeight: c.lineHeight * k } : {}),
       ...(c.boxH !== undefined ? { boxH: c.boxH * k } : {}),
+      ...(c.inBox ? { inBox: scaleInBox(c.inBox, k) } : {}),
       ...(c.paras ? { paras: c.paras.map((p) => ({ ...p, spaceBefore: len(p.spaceBefore), spaceAfter: len(p.spaceAfter), indent: len(p.indent) })) } : {}),
     });
   }
@@ -1728,7 +1780,10 @@ export function resizeSmart(doc: Doc, m: Measure, id: number, targetW: number, t
       if (key === 'textGapBelow' && (s.smart.fmt?.textGap !== undefined || ownBelow === null || ownBelow === undefined)) continue;
       fmt[key] = d[key];
     }
-    for (const key of ['speciesSize', 'textSize', 'arrowWidth', 'headLength', ...SPACING_FORMAT] as const) {
+    // The sizes of its text and arrows too, so what is added later comes in at the new size.
+    if (fmt.textSize === undefined && looks.textSize !== undefined && looks.resultsSize !== looks.textSize) fmt.resultsSize = looks.resultsSize;
+    for (const key of SIZE_FORMAT) if (key !== 'resultsSize' && fmt[key] === undefined) fmt[key] = looks[key];
+    for (const key of [...SIZE_FORMAT, ...SPACING_FORMAT] as const) {
       if (fmt[key] !== undefined) fmt[key] = Math.round(fmt[key]! * k * 100) / 100;
     }
     nextSmart = { ...s.smart, fmt: cleanFormat(fmt) };
@@ -1779,13 +1834,17 @@ export function refitSmart(doc: Doc, before: ReadonlyMap<string, Entity | null>,
     // round a cycle, every step's arrow follows one smooth path through all the species (once one
     // of them has moved: one only retyped or recolored leaves the arrows where they are)
     if (simpleLoop(s.smart, read)) {
-      if (read.slots.some((sl) => slotMoved(doc, sl, before))) refitCycle(doc, read, gap, undefined, undefined, !!s.smart.reagentArrows);
+      if (read.slots.some((sl) => slotMoved(doc, sl, before))) refitCycle(doc, read, gap, undefined, undefined, !!s.smart.reagentArrows, before);
       continue;
     }
     if (read.net) { refitNet(doc, read, gap, before, !!s.smart.reagentArrows); continue; }
     for (const l of read.links) refitLink(doc, read, l, gap, before);
   }
 }
+
+/** Whether this change touched a condition: a typed one, a drawn reagent's atoms or a reagent placeholder. */
+const touchedItem = (it: Item, before: ReadonlyMap<string, Entity | null>): boolean =>
+  (it.caption !== undefined && before.has('c' + it.caption)) || it.atoms.some((id) => before.has('a' + id)) || (it.shape !== undefined && before.has('s' + it.shape));
 
 /** One step's arrow run again between its two species where they are now, its conditions going with it. */
 function refitLink(doc: Doc, read: SmartRead, l: SmartLink, gap: number, before: ReadonlyMap<string, Entity | null>): void {
@@ -1798,8 +1857,7 @@ function refitLink(doc: Doc, read: SmartRead, l: SmartLink, gap: number, before:
   // a straight arrow whose species were neither moved nor changed stays as the layout put it (a
   // row's first arrow, which comes from the row's left edge, not from the species before it)
   if (!curved && !slotTouched(a, before) && !slotTouched(b, before)) return;
-  // (in this change: a typed condition, a drawn reagent's atoms or a reagent placeholder)
-  const handled = (it: Item) => (it.caption !== undefined && before.has('c' + it.caption)) || it.atoms.some((id) => before.has('a' + id)) || (it.shape !== undefined && before.has('s' + it.shape));
+  const handled = (it: Item) => touchedItem(it, before);
   // conditions moved on their own were placed by hand: leave the step as it is
   if ([...l.above, ...l.below, ...l.inside].some(handled) && !a.items.some(handled) && !b.items.some(handled)) return;
   const pa = mid(a.box), pb = mid(b.box);
@@ -1817,13 +1875,8 @@ function refitLink(doc: Doc, read: SmartRead, l: SmartLink, gap: number, before:
   // one moved in this change already, dragged along with the species)
   const going = [...l.above, ...l.below, ...l.inside].filter((it) => !handled(it));
   const together = atomsOf(going);
-  for (const it of going) {
-    if (it.atoms.length) doc.moveAtoms(it.atoms, d.x, d.y);
-    else if (it.caption !== undefined) {
-      const c = doc.captions.get(it.caption);
-      if (c) doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y });
-    } else if (it.shape !== undefined) moveItemShape(doc, it.shape, d, together);
-  }
+  const move = structureMover(doc);
+  for (const it of going) moveItem(doc, it, d, together, move);
   for (const x of [...doc.arrows.values()]) if (x.reagentFor === r.id && !before.has('r' + x.id)) doc.updateArrow(x.id, { tail: { x: x.tail.x + d.x, y: x.tail.y + d.y }, head: { x: x.head.x + d.x, y: x.head.y + d.y } });
 }
 
@@ -1840,7 +1893,7 @@ function refitNet(doc: Doc, read: SmartRead, gap: number, before: ReadonlyMap<st
   const straight = (li: number) => uses.get(li) !== 1;
   for (const lp of net.loops) {
     if (!lp.slots.some((i) => moved.has(i))) continue;
-    refitCycle(doc, { slots: lp.slots.map((i) => read.slots[i]), links: lp.links.map((i) => read.links[i]) }, gap, undefined, new Set(lp.links.flatMap((li, k) => (straight(li) ? [k] : []))), defaultReagentArrows);
+    refitCycle(doc, { slots: lp.slots.map((i) => read.slots[i]), links: lp.links.map((i) => read.links[i]) }, gap, undefined, new Set(lp.links.flatMap((li, k) => (straight(li) ? [k] : []))), defaultReagentArrows, before);
   }
   read.links.forEach((l, li) => { if (straight(li) && (moved.has(l.from) || moved.has(l.to))) refitLink(doc, read, l, gap, before); });
 }
@@ -1852,12 +1905,12 @@ function simpleLoop(data: SmartData, read: SmartRead): boolean {
     && read.links.every((l, k) => l.from === k && l.to === (k + 1) % n);
 }
 
-/** Move everything of a species by d. */
-function shiftSlot(doc: Doc, slot: Slot, d: Vec): void {
+/** Move everything of a species by d (`move`: a structure with its repeat brackets, one mover for all the species moved). */
+function shiftSlot(doc: Doc, slot: Slot, d: Vec, move: ReturnType<typeof structureMover>): void {
   if (Math.hypot(d.x, d.y) < 1e-9) return;
   const together = atomsOf([...slot.items, ...slot.labels]);
   for (const it of [...slot.items, ...slot.labels]) {
-    if (it.atoms.length) doc.moveAtoms(new Set(it.atoms), d.x, d.y);
+    if (it.atoms.length) move(it.atoms, d, together);
     if (it.caption !== undefined) { const c = doc.captions.get(it.caption); if (c) doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y }); }
     if (it.shape !== undefined) moveItemShape(doc, it.shape, d, together);
   }
@@ -1877,7 +1930,8 @@ export function cleanUpCycle(doc: Doc, m: Measure, frameId: number): boolean {
   if (!data || !read || !simpleLoop(data, read) || read.slots.length < 3) return false;
   const e = fitEllipse(read.slots.map((sl) => mid(sl.box)));
   if (!e) return false;
-  for (const sl of read.slots) { const c = mid(sl.box), p = ontoEllipse(e, c); shiftSlot(doc, sl, { x: p.x - c.x, y: p.y - c.y }); }
+  const move = structureMover(doc);
+  for (const sl of read.slots) { const c = mid(sl.box), p = ontoEllipse(e, c); shiftSlot(doc, sl, { x: p.x - c.x, y: p.y - c.y }, move); }
   refitCycle(doc, read, data.fmt?.structGap ?? spacing(doc.style.bondLength, prefsOf(doc)).gap, e, undefined, !!data.reagentArrows);
   return true;
 }
@@ -1885,14 +1939,20 @@ export function cleanUpCycle(doc: Doc, m: Measure, frameId: number): boolean {
 /**
  * A cycle where a species moved: the arrows of every step run along one smooth closed path through
  * all the species (so each arrow leaves a species the way the one before came in), their names and
- * what comes in and goes out going with them.
+ * what comes in and goes out going with them (not one this change, `before`, moved already).
  */
-function refitCycle(doc: Doc, read: Pick<SmartRead, 'slots' | 'links'>, gap: number, ellipse?: Ellipse, skip?: Set<number>, defaultReagentArrows?: boolean): void {
+function refitCycle(doc: Doc, read: Pick<SmartRead, 'slots' | 'links'>, gap: number, ellipse?: Ellipse, skip?: Set<number>, defaultReagentArrows?: boolean, before?: ReadonlyMap<string, Entity | null>): void {
   const n = read.slots.length, bond = doc.style.bondLength;
   const pts = read.slots.map((sl) => mid(sl.box));
   const boxes = read.slots.map((sl) => ({ x1: sl.box.x1 - gap, y1: sl.box.y1 - gap, x2: sl.box.x2 + gap, y2: sl.box.y2 + gap }));
-  const curves = cycleCurves(pts, boxes, ellipse);
+  // (two species alone can't say which way round the loop goes: it goes on as its arrows, not one
+  // bent by hand, went before, read along the step, whichever end has the head)
+  const r0 = (read.links.find((l) => !l.arrow.bent) ?? read.links[0])?.arrow;
+  const forward = r0 && (r0.headStyle !== 'none' || r0.tailStyle === 'none');
+  const anticlockwise = n === 2 && !!r0 && cross(sub(r0.head, r0.tail), sub(arrowMid(r0), r0.tail)) * (forward ? 1 : -1) > 0;
+  const curves = cycleCurves(pts, boxes, ellipse, anticlockwise);
   const centre = { x: pts.reduce((a, p) => a + p.x, 0) / n, y: pts.reduce((a, p) => a + p.y, 0) / n };
+  const move = structureMover(doc);
   read.links.forEach((l, k) => {
     const c = curves[k], r = l.arrow;
     if (!c || r.bent || skip?.has(k)) return;
@@ -1929,28 +1989,27 @@ function refitCycle(doc: Doc, read: Pick<SmartRead, 'slots' | 'links'>, gap: num
       doc.updateArrow(x.id, { tail: tl, head: hd, sweep, headStyle: coming ? 'none' : 'full' });
       placed.set(coming ? 0 : 1, { x: t2.x - oldFar.x, y: t2.y - oldFar.y });
     }
-    const moveCaps = (its: Item[], by: Vec) => {
-      for (const it of its) {
-        if (it.caption === undefined) continue;
-        const cap = doc.captions.get(it.caption);
-        if (cap) doc.updateCaption(cap.id, { x: cap.x + by.x, y: cap.y + by.y });
-      }
-    };
+    // (typed ones, drawn reagents and reagent placeholders, but not one moved in this change
+    // already, dragged along with the species)
+    const going = (its: Item[]) => (before ? its.filter((it) => !touchedItem(it, before)) : its);
+    const together = atomsOf(going([...l.above, ...l.below, ...l.inside]));
+    const moveAll = (its: Item[], by: Vec) => { for (const it of going(its)) moveItem(doc, it, by, together, move); };
     // the step's name (and, without small arrows, what comes in and goes out) keeps its place
     // beside the middle of the arrow, turning as the arrow there turns
     const a0 = alongCurve(oldPath, 0.5), a1 = alongCurve(path, 0.5);
     const beside = (its: Item[]) => {
-      for (const it of its) {
-        if (it.caption === undefined) continue;
-        const cap = doc.captions.get(it.caption);
-        if (!cap) continue;
-        const o = { x: cap.x - a0.p.x, y: cap.y - a0.p.y };
+      for (const it of going(its)) {
+        const cap = it.caption !== undefined ? doc.captions.get(it.caption) : undefined;
+        // (a text by the point it is written from, a structure or a box by its middle)
+        const p = cap ?? mid(it.box);
+        const o = { x: p.x - a0.p.x, y: p.y - a0.p.y };
         const along = o.x * a0.d.x + o.y * a0.d.y, across = -o.x * a0.d.y + o.y * a0.d.x;
-        doc.updateCaption(cap.id, { x: a1.p.x + along * a1.d.x - across * a1.d.y, y: a1.p.y + along * a1.d.y + across * a1.d.x });
+        const to = { x: a1.p.x + along * a1.d.x - across * a1.d.y, y: a1.p.y + along * a1.d.y + across * a1.d.x };
+        moveItem(doc, it, sub(to, p), together, move);
       }
     };
-    if (placed.has(0)) moveCaps(l.above, placed.get(0)!); else beside(l.above);
-    if (placed.has(1)) moveCaps(l.below, placed.get(1)!); else beside(l.below);
+    if (placed.has(0)) moveAll(l.above, placed.get(0)!); else beside(l.above);
+    if (placed.has(1)) moveAll(l.below, placed.get(1)!); else beside(l.below);
     beside(l.inside);
   });
 }

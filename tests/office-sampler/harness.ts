@@ -9,7 +9,9 @@
  *   - the saved file is valid against the schemas and holds together too;
  *   - every supported and kept item is still there after the save;
  *   - opening the saved file and saving it again gives the same file.
- * It prints which loss items a save drops (and which it keeps after all), for the findings report.
+ *   - every loss item with a check is still lost: one that a save has come to keep is tagged kept or
+ *     supported instead, so it is checked from then on (unless its basis says it survives by chance).
+ * It prints which loss items a save drops, for the findings report.
  *
  * A check that fails on what this program does today is listed in FINDINGS (one list per format,
  * {docx,pptx,xlsx}-samplers.ts) with the finding's id; the findings report says what Office does,
@@ -312,6 +314,13 @@ export function samplerSuite(format: string, samplers: Sampler[], findings: Reco
         expect(item.check!(savedView)).toBe(true);
       });
     }
+
+    // (its own test, so a loss that is mended shows up where it is mended, not in a printout nobody reads)
+    it('has no item tagged loss that a save keeps', () => {
+      if (!savedView) throw failure ?? new Error('not saved');
+      const kept = sampler.items.filter((i) => i.tag === 'loss' && i.check && !/by chance/.test(i.basis ?? '') && i.check(savedView!)).map((i) => `${i.id} ${i.feature}`);
+      expect(kept, 'kept now: tag it kept or supported').toEqual([]);
+    });
 
     it('prints what a save loses', () => {
       if (!savedView) return;

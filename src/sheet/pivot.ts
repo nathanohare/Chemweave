@@ -9,6 +9,7 @@ import type { Value } from './values';
 import { ERR, isError, maxOf, minOf } from './values';
 import type { CellStyle } from './workbook';
 import { quoteSheet, type Range } from './refs';
+import { formatValue } from './numfmt';
 
 export type PivotFn = 'sum' | 'count' | 'average' | 'max' | 'min' | 'product' | 'countNums' | 'stdDev' | 'stdDevp' | 'var' | 'varp';
 export type ShowAs = 'normal' | 'percentOfTotal' | 'percentOfRow' | 'percentOfCol';
@@ -52,7 +53,10 @@ export interface PivotTable {
   cols: string[];
   values: PivotValueField[];
   filters: string[];
-  /** Items left out, by field (unticked in a filter or the field's drop-down). */
+  /**
+   * Items left out, by field (unticked in a filter or the field's drop-down): each a label, which hides every
+   * item showing it, or an item's key (itemKey), which hides that one alone (the number 1, not the text "1").
+   */
   hidden: Record<string, string[]>;
   layout: PivotLayout;
   /** Subtotals for each group of an outer row or column field. */
@@ -68,7 +72,57 @@ export interface PivotTable {
   emptyText?: string;
   /** The cells the report filled last time (cleared before it is written again). */
   last?: Range;
+  /** Its parts in the Excel file it came from, when it can't be laid out here (see KeptPivot). */
+  file?: KeptPivot;
+  /** Rows or columns were put in or taken out of its report since it was read: those parts no longer lay it out. */
+  cut?: boolean;
 }
+
+/** A pivot cache as Excel's file had it. PivotTables that share a cache in the file share this object. */
+export interface KeptPivotCache {
+  xml: string;
+  records?: string;
+  /** Its links outside the file (the workbook its records are in), by the ids its XML has them by. */
+  links: { id: string; type: string; target: string }[];
+}
+
+/**
+ * An Excel PivotTable this program can't lay out (dates grouped into months, a calculated field,
+ * records in another workbook): its parts as the file had them, written back while nothing about its fields
+ * is changed here. Moved or renamed cells, sheets and tables are followed when it is written.
+ */
+export interface KeptPivot {
+  /** What the PivotTable said when it was read (pivotPrint). */
+  print: string;
+  /** The fields of its cache that Excel made (groups of another field's items, calculated fields) or put items of its own in, by name. */
+  made?: string[];
+  /** The report shows some of those: laying it out from its source would lose them. */
+  grouped?: boolean;
+  table: string;
+  cache: KeptPivotCache;
+  /** Its source and place as read. */
+  source: string;
+  at: { row: number; col: number };
+  /** How big its report was when it was read, and how far its corner is into it. */
+  size?: { rows: number; cols: number; down: number; right: number };
+  /** The file's number formats and differential formats its XML points at by number. */
+  numFmts: Record<string, string>;
+  dxfs: Record<string, string>;
+  /** Compared as what it says, not by the text of its parts, whose records can be many megabytes (Workbook.edit compares PivotTables by value). */
+  toJSON?(): unknown;
+}
+
+/** What a PivotTable's fields and options say, other than its name, source and place, which are followed. */
+export function pivotPrint(pt: PivotTable): string {
+  return JSON.stringify([
+    pt.rows, pt.cols, pt.filters, pt.values.map((v) => [v.field, v.fn, v.name ?? '', v.showAs ?? 'normal', v.numFmt ?? '']),
+    Object.keys(pt.hidden).sort().map((f) => [f, [...pt.hidden[f]].sort()]).filter(([, l]) => l.length),
+    pt.layout, pt.subtotals, pt.grandRows, pt.grandCols, !!pt.valuesOnRows, [...(pt.descending ?? [])].sort(), pt.emptyText ?? null,
+  ]);
+}
+
+/** Are a PivotTable's parts from Excel's file still what it says? */
+export const filePivot = (pt: PivotTable): KeptPivot | undefined => (pt.file && pt.file.print === pivotPrint(pt) ? pt.file : undefined);
 
 /** The items hidden in a field (a field named like an object method, toString, has none unless it was set). */
 export const hiddenItems = (pt: Pick<PivotTable, 'hidden'>, field: string): string[] =>
@@ -97,35 +151,63 @@ export function valueNames(values: PivotValueField[], fields: string[]): string[
   });
 }
 
-/** The label an item shows (an empty cell is "(blank)"). */
+/**
+ * An item's key, which hidden lists and the file know it by: its value as text (an empty cell is "(blank)"), a number
+ * to 15 figures, as Excel has it, so a time of day from a file's date is the one its cell holds. What it shows is itemLabel's.
+ */
 export function itemText(v: Value): string {
   if (v === null || v === '') return '(blank)';
   if (isError(v)) return v.code;
   if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
-  return String(v);
+  return typeof v === 'number' && !Number.isInteger(v) && Number.isFinite(v) ? String(Number(v.toPrecision(15))) : String(v);
 }
+
+/** The items left out of a field, as itemText has them (a list saved before can have all of a number's figures). */
+const leftOut = (list: string[]): Set<string> => new Set(list.map((t) => (/^-?\d*\.\d{12,}$/.test(t) ? itemText(Number(t)) : t)));
 
 /** The records of a source block: field names from its header row, and the values of each record. */
 export interface PivotSource {
   fields: string[];
   records: Value[][];
+  /** The number format of each field's numbers (unset: General), which its items are shown in. */
+  formats?: (string | undefined)[];
+}
+
+/** The number format an item of a field is shown in: its source's, for a number (a date, 5%), else none. */
+const itemFormat = (src: PivotSource, field: number, v: Value): string | undefined => {
+  const f = typeof v === 'number' ? src.formats?.[field] : undefined;
+  return f && f !== '@' && f.toLowerCase() !== 'general' ? f : undefined;
+};
+
+/** An item as it reads in a report: a date or a percentage as its source shows it. */
+export function itemLabel(src: PivotSource, field: number, v: Value): string {
+  const f = itemFormat(src, field, v);
+  return (f && formatValue(v, f).text) || itemText(v);
 }
 
 /** Read a block of cells as records; an error when a header is empty, as Excel refuses. */
-export function sourceOf(block: Value[][]): PivotSource | string {
+export function sourceOf(block: Value[][], formats?: (string | undefined)[]): PivotSource | string {
   const head = block[0] ?? [];
   if (!head.length) return 'Select a table of records with a header row.';
   const fields: string[] = [];
+  const taken = new Set<string>(), nextOf = new Map<string, number>();
   for (let i = 0; i < head.length; i++) {
     const h = head[i];
     if (h === null || h === '') return 'The PivotTable field name is not valid: every column of the source needs a heading in its first row.';
     let name = itemText(h);
     // repeated headings are told apart as Excel does (Yield, Yield2)
-    if (fields.includes(name)) { let n = 2; while (fields.includes(`${name}${n}`)) n++; name = `${name}${n}`; }
+    if (taken.has(name)) {
+      const base = name;
+      let n = nextOf.get(base) ?? 2;
+      while (taken.has(`${base}${n}`)) n++;
+      nextOf.set(base, n + 1);
+      name = `${base}${n}`;
+    }
+    taken.add(name);
     fields.push(name);
   }
   if (block.length < 2) return 'The source needs at least one record below its header row.';
-  return { fields, records: block.slice(1) };
+  return { fields, records: block.slice(1), ...(formats?.some(Boolean) ? { formats } : {}) };
 }
 
 /** Sort items as Excel does: numbers, then text (ignoring case), then TRUE/FALSE, then errors, with blanks last. */
@@ -138,20 +220,63 @@ export function compareItems(a: Value, b: Value): number {
   return itemText(a).localeCompare(itemText(b));
 }
 
-/** The different items of a field, in order (each by its label). */
-export function fieldItems(src: PivotSource, field: string, descending = false): { text: string; value: Value }[] {
+/** What sort of value an item is, in a letter: a number, text, TRUE/FALSE, an error or a blank. */
+const itemKind = (v: Value): string => (v === null || v === '' ? 'm' : typeof v === 'number' ? 'n' : typeof v === 'boolean' ? 'b' : isError(v) ? 'e' : 's');
+
+/**
+ * What tells an item from the field's others: its kind and its label, so the number 1 and the text
+ * "1" are two items, as in Excel. (A label that starts with the character a key does is only ever listed by its key.)
+ */
+export const itemKey = (v: Value): string => `\u0000${itemKind(v)}:${itemText(v)}`;
+
+const isKey = (s: string): boolean => s.startsWith('\u0000');
+
+/** The label in an item's key (a label itself is given back as it is). */
+export const keyText = (key: string): string => (isKey(key) ? key.slice(3) : key);
+
+/** Whether a field's hidden list (PivotTable.hidden) hides the item with this key: by its key, or by its label. */
+export const hidesItem = (hidden: ReadonlySet<string>, key: string): boolean => hidden.has(key) || (!isKey(keyText(key)) && hidden.has(keyText(key)));
+
+/**
+ * A field's hidden list from the keys of all its items and which of them are hidden: a label where every
+ * item showing it is hidden (what files have always held, so older versions read it too), else the item's key.
+ */
+export function hiddenList(keys: Iterable<string>, isHidden: (key: string) => boolean): string[] {
+  const all = [...new Set(keys)];
+  const shown = new Set(all.filter((k) => !isHidden(k)).map(keyText));
+  return [...new Set(all.filter(isHidden).map((k) => (shown.has(keyText(k)) || isKey(keyText(k)) ? k : keyText(k))))];
+}
+
+const KIND_NAMES: Record<string, string> = { m: 'Blank', n: 'Number', b: 'Logical', e: 'Error', s: 'Text' };
+
+/** What a list of items to choose from calls each: its label, with its kind after it where another item has the same label. */
+export function itemNames(items: { key: string; text: string; label?: string }[]): string[] {
+  const name = (it: { text: string; label?: string }): string => it.label ?? it.text;
+  const count = new Map<string, number>();
+  for (const it of items) count.set(name(it), (count.get(name(it)) ?? 0) + 1);
+  return items.map((it) => (count.get(name(it))! > 1 ? `${name(it)} (${KIND_NAMES[it.key[1]]})` : name(it)));
+}
+
+/** The different items of a field, in order (each by its kind and label): its key, its text, its value and what it shows. */
+export function fieldItems(src: PivotSource, field: string, descending = false): { key: string; text: string; value: Value; label: string }[] {
   const i = src.fields.indexOf(field);
   if (i < 0) return [];
   const seen = new Map<string, Value>();
   for (const r of src.records) {
     const v = r[i] ?? null;
-    const t = itemText(v);
-    if (!seen.has(t)) seen.set(t, v === '' ? null : v);
+    const k = itemKey(v);
+    if (!seen.has(k)) seen.set(k, v === '' ? null : v);
   }
-  const list = [...seen].map(([text, value]) => ({ text, value }));
+  const list = [...seen].map(([key, value]) => ({ key, text: itemText(value), value, label: itemLabel(src, i, value) }));
   list.sort((a, b) => compareItems(a.value, b.value));
   if (descending) list.reverse();
   return list;
+}
+
+/** The records none of whose items is hidden. */
+function shownRecords(pt: PivotTable, src: PivotSource): Value[][] {
+  const hidden = Object.entries(pt.hidden).filter(([, list]) => list.length).map(([f, list]) => [src.fields.indexOf(f), leftOut(list)] as const).filter(([i]) => i >= 0);
+  return src.records.filter((r) => hidden.every(([i, set]) => !hidesItem(set, itemKey(r[i] ?? null))));
 }
 
 // ---------------------------------------------------------------- summarising
@@ -184,8 +309,12 @@ const divZero = () => ERR.div0();
 
 /** One line along an axis: a group's items (outer field first), and what kind of line it is. */
 interface Line {
-  /** Item labels for the fields so far (a subtotal's path stops at its field). */
+  /** The items of the fields so far, as text (a subtotal's path stops at its field). */
   path: string[];
+  /** The same items by their keys (itemKey): what tells a line of the number 1 from one of the text "1". */
+  keys: string[];
+  /** What the path's items show, where that isn't their text (dates, percentages). */
+  labels?: string[];
   kind: 'item' | 'subtotal' | 'grand' | 'header';
   /** For Σ Values on this axis: which value field. */
   value?: number;
@@ -232,34 +361,36 @@ export function layoutPivot(pt: PivotTable, src: PivotSource): PivotReport | str
     if (idx(f) < 0) return `The source no longer has a field named "${f}".`;
   }
   // the records that pass every hidden list
-  const hidden = Object.entries(pt.hidden).filter(([, list]) => list.length).map(([f, list]) => [idx(f), new Set(list)] as const).filter(([i]) => i >= 0);
-  const records = src.records.filter((r) => hidden.every(([i, set]) => !set.has(itemText(r[i] ?? null))));
+  const records = shownRecords(pt, src);
   const nv = pt.values.length;
   // Σ Values sits on the columns (or rows) as the innermost field when there are two or more value fields
   const onRows = nv > 1 && !!pt.valuesOnRows, onCols = nv > 1 && !pt.valuesOnRows;
   const rowFields = pt.rows.map(idx), colFields = pt.cols.map(idx);
   const desc = new Set(pt.descending ?? []);
+  // each axis field's items by key, with what they show (a date in its source's format, not 45296)
+  const itemsOf = new Map<number, Map<string, { text: string; value: Value; label: string }>>();
   const order = (f: number) => {
-    const items = fieldItems(src, src.fields[f], desc.has(src.fields[f])).map((x) => x.text);
-    return new Map(items.map((t, i) => [t, i]));
+    const items = fieldItems(src, src.fields[f], desc.has(src.fields[f]));
+    itemsOf.set(f, new Map(items.map((x) => [x.key, x])));
+    return new Map(items.map((x, i) => [x.key, i]));
   };
   const orders = new Map<number, Map<string, number>>();
   for (const f of [...rowFields, ...colFields]) orders.set(f, order(f));
 
   /** The lines along an axis: groups of the records by each field in turn. */
   const linesFor = (fields: number[], withValues: boolean, isRow: boolean): Line[] => {
-    const lines: Line[] = [];
+    const lines: Omit<Line, 'path'>[] = [];
     const tabularRows = isRow && pt.layout === 'tabular';
-    const walk = (recs: Value[][], depth: number, path: string[]) => {
+    const walk = (recs: Value[][], depth: number, above: string[]) => {
       if (depth === fields.length) {
-        if (withValues) for (let v = 0; v < nv; v++) lines.push({ path, kind: 'item', value: v });
-        else lines.push({ path, kind: 'item' });
+        if (withValues) for (let v = 0; v < nv; v++) lines.push({ keys: above, kind: 'item', value: v });
+        else lines.push({ keys: above, kind: 'item' });
         return;
       }
       const f = fields[depth];
       const groups = new Map<string, Value[][]>();
       for (const r of recs) {
-        const t = itemText(r[f] ?? null);
+        const t = itemKey(r[f] ?? null);
         let g = groups.get(t);
         if (!g) groups.set(t, (g = []));
         g.push(r);
@@ -268,29 +399,35 @@ export function layoutPivot(pt: PivotTable, src: PivotSource): PivotReport | str
       const keys = [...groups.keys()].sort((a, b) => ord.get(a)! - ord.get(b)!);
       const inner = depth < fields.length - 1 || withValues;
       for (const k of keys) {
-        const p = [...path, k];
+        const p = [...above, k];
         // rows of an outer field: in compact and outline form the group's own line comes first (its subtotal, if any)
-        if (isRow && inner && !tabularRows) lines.push({ path: p, kind: pt.subtotals && depth < fields.length - 1 ? 'subtotal' : 'header' });
+        // (with Σ Values on the rows one line can't hold every value's subtotal: it is a heading, and
+        // each value has a line of its own after the group's items, as in Excel)
+        if (isRow && inner && !tabularRows) lines.push({ keys: p, kind: pt.subtotals && depth < fields.length - 1 && !withValues ? 'subtotal' : 'header' });
         walk(groups.get(k)!, depth + 1, p);
-        if ((!isRow || tabularRows) && pt.subtotals && depth < fields.length - 1) {
-          if (withValues) for (let v = 0; v < nv; v++) lines.push({ path: p, kind: 'subtotal', value: v });
-          else lines.push({ path: p, kind: 'subtotal' });
+        if ((!isRow || tabularRows || withValues) && pt.subtotals && depth < fields.length - 1) {
+          if (withValues) for (let v = 0; v < nv; v++) lines.push({ keys: p, kind: 'subtotal', value: v });
+          else lines.push({ keys: p, kind: 'subtotal' });
         }
       }
     };
     if (fields.length) walk(records, 0, []);
-    else if (withValues) for (let v = 0; v < nv; v++) lines.push({ path: [], kind: 'item', value: v });
-    else lines.push({ path: [], kind: 'item' });
+    else if (withValues) for (let v = 0; v < nv; v++) lines.push({ keys: [], kind: 'item', value: v });
+    else lines.push({ keys: [], kind: 'item' });
     const grand = isRow ? pt.grandRows : pt.grandCols;
     if (grand && fields.length) {
-      if (withValues) for (let v = 0; v < nv; v++) lines.push({ path: [], kind: 'grand', value: v });
-      else lines.push({ path: [], kind: 'grand' });
+      if (withValues) for (let v = 0; v < nv; v++) lines.push({ keys: [], kind: 'grand', value: v });
+      else lines.push({ keys: [], kind: 'grand' });
     }
-    return lines;
+    return lines.map((l) => ({ ...l, path: l.keys.map(keyText) }));
   };
   // Σ Values on rows adds its own lines inside the innermost row group
   const rowLines = linesFor(rowFields, onRows, true);
   const colLines = linesFor(colFields, onCols, false);
+  const labelOf = (fields: number[], lvl: number, /** The item's key. */ t: string) => itemsOf.get(fields[lvl])?.get(t)?.label ?? keyText(t);
+  for (const [lines, fields] of [[rowLines, rowFields], [colLines, colFields]] as const) {
+    if (fields.some((f) => src.formats?.[f])) for (const l of lines) if (l.keys.length) l.labels = l.keys.map((t, lvl) => labelOf(fields, lvl, t));
+  }
 
   // the records under a line: those whose items match its path. Each record's items are read
   // once, giving it a key for each depth on each axis (Cu, then Cu␁DMF…), and the records are
@@ -303,7 +440,7 @@ export function layoutPivot(pt: PivotTable, src: PivotSource): PivotReport | str
       const list = [''];
       let k = '';
       fields.forEach((f, i) => {
-        k = i ? k + SEP + itemText(rec[f] ?? null) : itemText(rec[f] ?? null);
+        k = i ? k + SEP + itemKey(rec[f] ?? null) : itemKey(rec[f] ?? null);
         list.push(k);
         let g = groups.get(k + SEP + i);
         if (!g) groups.set(k + SEP + i, (g = []));
@@ -314,17 +451,17 @@ export function layoutPivot(pt: PivotTable, src: PivotSource): PivotReport | str
     return { keys, groups };
   };
   const rowKeys = keysFor(rowFields), colKeys = keysFor(colFields);
-  const groupOf = (at: typeof rowKeys, path: string[]) => (path.length ? at.groups.get(path.join(SEP) + SEP + (path.length - 1)) ?? [] : records);
+  const groupOf = (at: typeof rowKeys, keys: string[]) => (keys.length ? at.groups.get(keys.join(SEP) + SEP + (keys.length - 1)) ?? [] : records);
   const cache = new Map<string, Value[][]>();
   const recsFor = (rl: Line, cl: Line) => {
-    const key = `${rl.path.join(SEP)}\u0002${cl.path.join(SEP)}`;
+    const key = `${rl.keys.join(SEP)}\u0002${cl.keys.join(SEP)}`;
     let got = cache.get(key);
     if (!got) {
-      const rows = groupOf(rowKeys, rl.path);
-      if (!cl.path.length) got = rows;
+      const rows = groupOf(rowKeys, rl.keys);
+      if (!cl.keys.length) got = rows;
       else {
-        const want = cl.path.join(SEP), depth = cl.path.length;
-        got = rows.length < records.length ? rows.filter((r) => colKeys.keys.get(r)![depth] === want) : groupOf(colKeys, cl.path);
+        const want = cl.keys.join(SEP), depth = cl.keys.length;
+        got = rows.length < records.length ? rows.filter((r) => colKeys.keys.get(r)![depth] === want) : groupOf(colKeys, cl.keys);
       }
       cache.set(key, got);
     }
@@ -332,13 +469,13 @@ export function layoutPivot(pt: PivotTable, src: PivotSource): PivotReport | str
   };
   const baseCache = new Map<string, Value>();
   const baseTotal = (vi: number, fi: number, fn: PivotFn, r: Line, c: Line): Value => {
-    const key = `${vi}\u0002${r.path.join(SEP)}\u0002${c.path.join(SEP)}`;
+    const key = `${vi}\u0002${r.keys.join(SEP)}\u0002${c.keys.join(SEP)}`;
     if (baseCache.has(key)) return baseCache.get(key)!;
     const got = summarise(fn, recsFor(r, c).map((x) => x[fi] ?? null));
     baseCache.set(key, got);
     return got;
   };
-  const allLine: Line = { path: [], kind: 'grand' };
+  const allLine: Line = { path: [], keys: [], kind: 'grand' };
   const valueAt = (rl: Line, cl: Line): Value => {
     if (rl.kind === 'header') return null;
     const vi = rl.value ?? cl.value ?? 0;
@@ -363,14 +500,22 @@ export function layoutPivot(pt: PivotTable, src: PivotSource): PivotReport | str
     while (out.length <= r) out.push([]);
     out[r][c] = v;
   };
+  /** An item as a heading: a date or percentage as its number in the source's format, so it stays one in the sheet, as in Excel; anything else as text. */
+  const putItem = (r: number, c: number, f: number, text: string, value: Value) => {
+    const fmt = itemFormat(src, f, value);
+    put(r, c, fmt ? value : text);
+    if (fmt) styles.push({ r1: r, c1: c, r2: r, c2: c, style: { numFmt: fmt, align: 'left' } });
+  };
+  const putAxis = (r: number, c: number, f: number, t: string) => { const it = itemsOf.get(f)?.get(t); putItem(r, c, f, it?.text ?? keyText(t), it?.value ?? null); };
   // filters at the top: field name, then (All), (Multiple Items) or the one item shown
   let top = 0;
   for (const f of pt.filters) {
     const items = fieldItems(src, f);
     const hid = new Set(hiddenItems(pt, f));
-    const shown = items.filter((x) => !hid.has(x.text));
+    const shown = items.filter((x) => !hidesItem(hid, x.key));
     put(top, 0, f);
-    put(top, 1, !hid.size ? '(All)' : shown.length === 1 ? shown[0].text : '(Multiple Items)');
+    if (hid.size && shown.length === 1) putItem(top, 1, idx(f), shown[0].text, shown[0].value);
+    else put(top, 1, !hid.size ? '(All)' : '(Multiple Items)');
     styles.push({ r1: top, c1: 0, r2: top, c2: 1, style: { bold: true, fill: '#dde6f4' } });
     top++;
   }
@@ -406,16 +551,18 @@ export function layoutPivot(pt: PivotTable, src: PivotSource): PivotReport | str
     }
     if (cl.kind === 'subtotal') {
       const lvl = cl.path.length - 1;
-      put(levelRow(lvl), c, onCols ? `${cl.path[lvl]} ${vcap[cl.value ?? 0]}` : `${cl.path[lvl]} Total`);
+      const t = labelOf(colFields, lvl, cl.keys[lvl]);
+      put(levelRow(lvl), c, onCols ? `${t} ${vcap[cl.value ?? 0]}` : `${t} Total`);
       return;
     }
     const prev = colLines[j - 1];
-    cl.path.forEach((t, lvl) => {
-      const same = prev && prev.kind === 'item' && prev.path.slice(0, lvl + 1).join('\u0001') === cl.path.slice(0, lvl + 1).join('\u0001');
-      if (!same) put(levelRow(lvl), c, t);
+    cl.keys.forEach((t, lvl) => {
+      const same = prev && prev.kind === 'item' && prev.keys.slice(0, lvl + 1).join('\u0001') === cl.keys.slice(0, lvl + 1).join('\u0001');
+      if (!same) putAxis(levelRow(lvl), c, colFields[lvl], t);
     });
     if (onCols) put(levelRow(colFields.length), c, vcap[cl.value ?? 0]);
-    else if (!colFields.length && nv) put(levelRow(0), c, vcap[0]);
+    // (the one column of every value, listed down the rows, is no one value's: Total, as in Excel)
+    else if (!colFields.length && nv) put(levelRow(0), c, onRows ? 'Total' : vcap[0]);
   });
   styles.push({ r1: labelRow, c1: 0, r2: labelRow, c2: bodyCol + colLines.length - 1, style: { ...headerFill, borders: { bottom: { style: 'thin', color: '#8ea9db' } } } });
   // the rows: labels, then numbers
@@ -427,19 +574,21 @@ export function layoutPivot(pt: PivotTable, src: PivotSource): PivotReport | str
       styles.push({ r1: r, c1: 0, r2: r, c2: bodyCol + colLines.length - 1, style: { bold: true, fill: '#dde6f4', borders: { top: { style: 'thin', color: '#8ea9db' } } } });
     } else if (tabular) {
       const prev = rowLines[i - 1];
-      if (rl.kind === 'subtotal' && pt.layout === 'tabular') put(r, rl.path.length - 1, `${rl.path[rl.path.length - 1]} Total`);
-      else rl.path.forEach((t, lvl) => {
-        const same = prev && prev.kind !== 'grand' && prev.path.slice(0, lvl + 1).join('\u0001') === rl.path.slice(0, lvl + 1).join('\u0001') && !(prev.kind === 'subtotal' && pt.layout === 'tabular');
-        if (!same) put(r, lvl, t);
+      if (rl.kind === 'subtotal' && (pt.layout === 'tabular' || rl.value !== undefined)) put(r, rl.path.length - 1, `${labelOf(rowFields, rl.path.length - 1, rl.keys[rl.path.length - 1])} Total`);
+      else rl.keys.forEach((t, lvl) => {
+        const same = prev && prev.kind !== 'grand' && prev.keys.slice(0, lvl + 1).join('\u0001') === rl.keys.slice(0, lvl + 1).join('\u0001') && !(prev.kind === 'subtotal' && pt.layout === 'tabular');
+        if (!same) putAxis(r, lvl, rowFields[lvl], t);
       });
       if (onRows && rl.value !== undefined) put(r, rowAxis.length - 1, vcap[rl.value]);
       if (bold) styles.push({ r1: r, c1: 0, r2: r, c2: bodyCol + colLines.length - 1, style: { bold: true } });
     } else {
       // compact: one column, each level indented
       const depth = rl.path.length;
-      const label = onRows && rl.value !== undefined && rl.kind === 'item' ? vcap[rl.value] : rl.path[depth - 1] ?? (captionRow && nv === 1 ? vcap[0] : '');
       const indent = onRows && rl.value !== undefined && rl.kind === 'item' ? depth : Math.max(0, depth - 1);
-      put(r, 0, label);
+      if (rl.value !== undefined && rl.kind === 'item') put(r, 0, vcap[rl.value]);
+      else if (rl.value !== undefined) put(r, 0, `${labelOf(rowFields, depth - 1, rl.keys[depth - 1])} ${vcap[rl.value]}`);
+      else if (depth) putAxis(r, 0, rowFields[depth - 1], rl.keys[depth - 1]);
+      else put(r, 0, captionRow && nv === 1 ? vcap[0] : '');
       const st: CellStyle = { ...(indent ? { indent } : {}), ...(bold ? { bold: true } : {}), align: 'left' };
       styles.push({ r1: r, c1: 0, r2: r, c2: 0, style: st });
       if (bold) styles.push({ r1: r, c1: 1, r2: r, c2: bodyCol + colLines.length - 1, style: { bold: true } });
@@ -485,7 +634,8 @@ export function pivotChartSeries(rep: PivotReport, at: { row: number; col: numbe
   // solvents, in the same column) is a category too, where the item lines alone would start
   // below it; the other forms label the lines in a column for each field, so their items
   const compact = pt.layout === 'compact';
-  const items = rep.rowLines.map((l, i) => ({ l, i })).filter((x) => (compact ? x.l.kind !== 'grand' : x.l.kind === 'item'));
+  // (a value's own subtotal line, with Σ Values on the rows, is a total like any other)
+  const items = rep.rowLines.map((l, i) => ({ l, i })).filter((x) => (compact ? x.l.kind !== 'grand' && !(x.l.kind === 'subtotal' && x.l.value !== undefined) : x.l.kind === 'item'));
   if (!items.length || !pt.values.length) return [];
   // the item lines as runs of rows next to each other: one run is one block of cells; in the
   // tabular and outline forms subtotal and outer-group lines sit between the runs, so the series
@@ -506,7 +656,7 @@ export function pivotChartSeries(rep: PivotReport, at: { row: number; col: numbe
     if (cl.kind !== 'item') return;
     const c = at.col + rep.body.col + j;
     const cap = (i: number) => rep.valueNames?.[i] ?? valueCaption(pt.values[i]);
-    const name = [...cl.path, ...(cl.value !== undefined && pt.values.length > 1 ? [cap(cl.value)] : [])].join(' - ') || cap(0);
+    const name = [...(cl.labels ?? cl.path), ...(cl.value !== undefined && pt.values.length > 1 ? [cap(cl.value)] : [])].join(' - ') || (pt.values.length > 1 ? 'Total' : cap(0));
     out.push({ name, x: refOf(labelCol), y: refOf(c) });
   });
   return out;
@@ -520,8 +670,7 @@ export function detailRecords(pt: PivotTable, src: PivotSource, rep: PivotReport
   const rl = rep.rowLines[i], cl = rep.colLines[j];
   if (!rl || !cl || rl.kind === 'header' || cl.kind === 'header') return null;
   const idx = (f: string) => src.fields.indexOf(f);
-  const hidden = Object.entries(pt.hidden).filter(([, list]) => list.length).map(([f, list]) => [idx(f), new Set(list)] as const).filter(([k]) => k >= 0);
-  const under = (path: string[], fields: string[]) => (r: Value[]) => path.every((t, k) => itemText(r[idx(fields[k])] ?? null) === t);
-  const rows = src.records.filter((r) => hidden.every(([k, set]) => !set.has(itemText(r[k] ?? null)))).filter(under(rl.path, pt.rows)).filter(under(cl.path, pt.cols));
+  const under = (keys: string[], fields: string[]) => (r: Value[]) => keys.every((t, k) => itemKey(r[idx(fields[k])] ?? null) === t);
+  const rows = shownRecords(pt, src).filter(under(rl.keys, pt.rows)).filter(under(cl.keys, pt.cols));
   return [src.fields, ...rows];
 }

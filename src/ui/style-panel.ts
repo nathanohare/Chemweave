@@ -5,22 +5,23 @@
 
 import { radioGroup } from './radio-keys';
 import { addInfo, infoIcon, setInfo } from './info-tip';
-import { Doc, Arrow, Shape, Caption, Atom, Bond, PICTURE_STYLES, turnsFreely, isDataFrame, type PictureLook, type StepRoles, type ArrowTextSide, type ArrowKind, type Pattern, type AttachSide, type Attachment, type DescriptorKey, type HighlightEnds, type HighlightFill, type HighlightLine, type HighlightShape, type HighlightSoftSide, type HighlightStyle } from '../model';
+import { Doc, Arrow, Shape, Caption, Atom, Bond, PICTURE_STYLES, turnsFreely, isDataFrame, applyBase, stripBase, type TextRun, type PictureLook, type StepRoles, type ArrowTextSide, type ArrowKind, type Pattern, type AttachSide, type Attachment, type DescriptorKey, type HighlightEnds, type HighlightFill, type HighlightLine, type HighlightShape, type HighlightSoftSide, type HighlightStyle } from '../model';
 import { fullStyle, tidyStyle } from '../render/highlight';
+import { INK_WIDTH_MAX, INK_WIDTH_MIN, inkLine, inkWidthPatch, isInk } from '../design/ink';
 import type { HighlightLookPreset } from './highlight-looks';
 
 export { tidyStyle };
 import { descriptorChoices } from './analysis-panel';
 import { captionReading, speciesSummary } from '../chem/species';
 import { COMMON_ADDUCTS } from '../chem/hrms';
-import { DOT_DENSITY, PATTERN_CHOICES, PATTERNS, RING_FILL_COLOUR, patternSwatch, RING_PATTERN_COLOUR, patternSpacing, ringShadowSize, shadowLook } from '../render/fills';
+import { DOT_DENSITY, hasOutline, lineClear, PATTERN_CHOICES, PATTERNS, RING_FILL_COLOUR, patternSwatch, RING_PATTERN_COLOUR, patternSpacing, ringShadowSize, shadowLook } from '../render/fills';
 import { arrowKind, drawnKind, plainMeasure, type Role } from '../chem/reaction';
-import { symbolSpot } from '../chem/mechanism';
+import { chargeSpot } from '../chem/charge-signs';
 import { setStereoShown, setStereoText } from '../chem/stereo';
 import { arialWidth } from '../text-metrics';
 import { applyCharge, type Selection } from '../editor/editor';
 import { freeformPoints } from '../design/geo';
-import { electronLook, fillElectrons, fillProblems, fromChoices, fromOf, fromValue, MO_ATOMS, MO_CUSTOM, MO_MOLECULES, MO_TWO_ATOMS, moCounts, moMolecule, moParts, moPeriod, moPlain, parseMarkup, moSides, setElectrons, setMolecule, setSides, sources, toRelative, withLevel, type MoLevel, type MoSpec } from '../design/mo';
+import { electronLook, fillElectrons, fillProblems, fromChoices, fromOf, fromValue, MO_ATOMS, MO_CUSTOM, MO_MOLECULES, MO_TWO_ATOMS, moCounts, moleculeHeight, moMolecule, moParts, moPeriod, moPlain, parseMarkup, moSides, setElectrons, setMolecule, setSides, sources, toRelative, withLevel, type MoLevel, type MoSpec } from '../design/mo';
 import { D_GEOMETRIES, deltaMarkup, dGeometry, dReadout, ionD, lfseMarkup, resetDSplitLevels, setDSplit, spinMatters, splitLevels, type DGeometry, type DSplit } from '../design/dsplit';
 import { ORBITAL_KIND_NAMES, ORBITAL_LOOK_NAMES, orbitalsAmong, readOrbital, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from '../chem/orbitals';
 import { isSmoothPath, reshapeFreeform } from '../design/freeform';
@@ -32,7 +33,7 @@ import { drawGeoIcon } from './design-panel';
 import { nextNumber } from '../chem/sprouts';
 import { ringFillsOn } from '../chem/ring-fill';
 import { frameMembers } from '../editor/frames';
-import { methylState, writeTerminalMethyls, type MethylStyle } from '../chem/hydrogens';
+import { canMarkH, methylState, writeTerminalMethyls, type MethylStyle } from '../chem/hydrogens';
 import type { TableData } from '../model';
 import { canShowGuides, guidesOn } from '../chem/arrow-text';
 import { RIBBON_ICONS } from './ribbon-icons';
@@ -40,20 +41,20 @@ import { attachedAtoms } from '../editor/attached';
 import { lookPatch } from '../editor/tied-look';
 import { labelAlignment, labelAlignPatch, type LabelAlign } from '../chem/label-align';
 import { labelAtoms, labelLookOf, setLabelFont, setLabelSize } from '../editor/label-font';
-import { ringsThroughBond } from '../chem/aromatic';
-import { implicitHydrogens } from '../chem/elements';
 import { BOND_STYLES, bondStylesFor, displayForOrder, dropSecondLine } from '../editor/bond-styles';
 import { clearFocal, focalKind } from '../chem/focal';
 import { canMerge, deleteColumn, deleteRow, fitColumns, insertColumn, insertRow, mergeDown, mergeRight, rowSpanOf, setColumnAlign, setColumnWidth, setRowSpan, setSpan, spanOf, splitCell, type TablePart } from '../table';
-import { SLIDE_TABLE_STYLES, lookOf, slideCellLook, slideTableStyle } from '../deck/table-styles';
+import { SLIDE_TABLE_STYLES, lookOf, slideCellLook, slideTableStyle, styleLineColor, withSlideStyle } from '../deck/table-styles';
 import type { Measure } from '../text/layout';
 import { colourButton } from './colour-picker';
 import { centreEnd, haptoText, splitHapto } from '../chem/hapto';
 import { straightenAt } from '../chem/chemgeom';
 import type { EnergyData } from '../design/energy';
+import { newmanTextSize } from '../design/newman';
+import { bindNumericStep, setAutoNumber } from './num-range';
 import { TLC_LOOKS, GEL_LOOKS, LOCK_SPOTS_INFO, type PlateData } from '../design/plates';
 import { DIAGRAM_COLOURS, DIAGRAM_LAYOUTS, type DiagramData } from '../design/diagrams';
-import { LIGAND_TYPES, countRows, electronPrefs, countSummary, countsDiffer, ligandText, roman, selectedComplex, signed, sup, typeKey, typeText, type MetalCount } from '../chem/electrons';
+import { LIGAND_TYPES, countRows, electronPrefs, countSummary, countsDiffer, ligandText, roman, selectedComplex, signed, sup, ligandKey, typeText, type MetalCount } from '../chem/electrons';
 import { ECOUNT_RANGE } from '../chem/ecount-settings';
 import type { ElectronCountSettings } from '../model';
 
@@ -143,7 +144,7 @@ export class StylePanel {
    * other symbols); this one places it by the atom's labels and bonds only.
    */
   setCharge: (atomId: number, charge: number) => void = (id, charge) =>
-    applyCharge(this.doc, id, charge, false, (a, size) => symbolSpot(this.doc, plainMeasure(this.doc), a.id, [], size).at);
+    applyCharge(this.doc, id, charge, false, (a, size) => chargeSpot(this.doc, plainMeasure(this.doc), a.id, size));
   /** Crop a picture with the mouse (its handles cut the edges off), or stop. */
   cropWithMouse: (shapeId: number) => void = () => {};
   /** Frames (set up by the app): add one round the selection, or fit a box round what is inside it. */
@@ -173,9 +174,9 @@ export class StylePanel {
   /** Reaction step commands (set up by the app). */
   reaction: ReactionHooks | null = null;
   /** Energy diagrams (set up by the app): open the window, or redraw with some settings changed. */
-  energy: { edit(shapeId: number): void; restyle(shapeId: number, patch: Partial<EnergyData>): void } | null = null;
+  energy: { edit(shapeId: number): void; restyle(shapeId: number, patch: Partial<EnergyData>, onto?: object): void } | null = null;
   plate: {
-    edit(shapeId: number): void; restyle(shapeId: number, patch: Partial<PlateData>): void;
+    edit(shapeId: number): void; restyle(shapeId: number, patch: Partial<PlateData>, onto?: object): void;
     /** An MO diagram's level last pressed on the page (its place in the levels), to show its settings. */
     moLevel?(shapeId: number): number | null;
     moRename?(shapeId: number, level: number): void;
@@ -309,7 +310,7 @@ export class StylePanel {
       const c = selectedComplex(this.doc, s.atoms);
       if (c) this.electronControls(c);
     }
-    const boxes = shapes.filter((x) => x.kind === 'rect' || x.kind === 'oval' || x.kind === 'geo');
+    const boxes = shapes.filter((x) => x.kind === 'rect' || x.kind === 'oval' || (x.kind === 'geo' && !isInk(x)));
     if (diagram) { /* the diagram keeps its own frame fitted */ }
     else if (boxes.length === 1 && all.length === 1 && !caps.length && !arrows.length && !s.atoms.size) this.frameControls(boxes[0]);
     else if (!empty && this.frames) {
@@ -344,8 +345,9 @@ export class StylePanel {
     const shafts = r.equilibrium ? 'equilibrium' : r.shaftSpacing ? 'retro' : 'one';
     this.select('Shafts', SHAFTS, shafts, (v) => set('Arrow Shafts', (a) => {
       const w = a.lineWidth ?? lw;
-      if (v === 'equilibrium') return { equilibrium: true, shaftSpacing: undefined, headStyle: 'halfLeft', tailStyle: 'halfLeft', headType: 'solid', sweep: 0, bez: undefined };
-      if (v === 'retro') return { equilibrium: false, shaftSpacing: w * 6, headStyle: 'full', tailStyle: 'none', headType: 'angle', headLength: w * 6, headWidth: w * 1.5, sweep: 0, bez: undefined };
+      // (two lines are drawn straight: bends left on the arrow would still be clicked on and saved)
+      if (v === 'equilibrium') return { equilibrium: true, shaftSpacing: undefined, headStyle: 'halfLeft', tailStyle: 'halfLeft', headType: 'solid', sweep: 0, bez: undefined, elbow: undefined };
+      if (v === 'retro') return { equilibrium: false, shaftSpacing: w * 6, headStyle: 'full', tailStyle: 'none', headType: 'angle', headLength: w * 6, headWidth: w * 1.5, sweep: 0, bez: undefined, elbow: undefined };
       return { equilibrium: false, shaftSpacing: undefined, ...(a.equilibrium ? { headStyle: 'full', tailStyle: 'none' } : {}), ...(a.shaftSpacing ? { headType: 'solid', headLength: w * 10, headWidth: w * 2.5 } : {}) };
     }));
     if (!r.equilibrium) {
@@ -362,7 +364,10 @@ export class StylePanel {
         'Depth of the arrowhead\'s notch, measured from the tip. The full head length gives a plain triangle; less gives a swept-back head.');
     }
     if (!r.equilibrium && !r.shaftSpacing) {
-      this.check('Square bends (elbow)', !!r.elbow, (v) => set('Elbow Connector', () => ({ elbow: v || undefined, sweep: 0, bez: undefined })));
+      this.check('Square bends (elbow)', !!r.elbow, (v) => set('Elbow Connector', (a) => (
+        // (an arrow of two lines selected with it is drawn straight, so it takes no bends)
+        a.equilibrium || a.shaftSpacing ? { elbow: undefined } : { elbow: v || undefined, sweep: 0, bez: undefined }
+      )));
     }
     if (r.from || r.to) {
       const loose = (_a: Arrow) => ({ from: undefined, to: undefined } as Partial<Arrow>);
@@ -383,9 +388,10 @@ export class StylePanel {
       b.addEventListener('click', () => set('Detach', () => ({ pin: undefined })));
       this.body.append(b);
     }
-    if (!r.equilibrium && !r.shaftSpacing && !r.elbow && isCurved(r) && !(r.ellipse && arcSpan(r))) {
+    if (!r.equilibrium && !r.shaftSpacing && !r.elbow && isCurved(r)) {
       // a ready-made shape between the same two ends (or the arrow's own path, drawn or built up bend by bend)
-      const now = shapeOf(r);
+      // (along an ellipse, as a short mechanism arrow is, it is still one curve)
+      const now = r.ellipse && arcSpan(r) ? 'single' : shapeOf(r);
       const opts: Opt<string>[] = [['single', 'Single curve'], ['s', 'S (two bends)'], ['u', 'U-turn'], ['loop', 'Loop']];
       if (!now) opts.push(['path', `Own path (${(r.bez!.length + 1) / 3} curves)`]);
       this.select('Shape', opts, now ?? 'path', (v) => {
@@ -543,8 +549,17 @@ export class StylePanel {
     const names: Record<Shape['kind'], string> = { line: 'Line', rect: 'Rectangle', oval: 'Oval', symbol: 'Symbol', bracket: 'Bracket', picture: 'Picture', table: 'Table', geo: 'Shape', ring: 'Ring fill' };
     if (title !== null) this.heading(title ?? (shapes.length > 1 ? `${shapes.length} shapes` : isCircle(s) ? 'Circle' : s.kind === 'geo' ? geoDef(s.geo).name : names[s.kind]));
     this.rotation(shapes);
-    const geo = any((x) => x.kind === 'geo');
-    const isGeo = (x: Shape) => x.kind === 'geo';
+    // ink: one color, a thickness and a transparency (no outline, pattern or words of its own)
+    const line = inkLine(s);
+    if (line && shapes.every((x) => isInk(x))) {
+      const all = () => true;
+      this.color('Color', s.fillColor, (v) => set('Ink Color', all, () => ({ fillColor: v ?? '#000000' })), 'Black', '#000000');
+      this.number('Thickness (pt)', round(line.width), 0.25, INK_WIDTH_MIN, INK_WIDTH_MAX, (v) => set('Ink Thickness', all, (x) => inkWidthPatch(x, v)));
+      this.number('Transparency (%)', Math.round((s.transparency ?? 0) * 100), 5, 0, 95, (v) => set('Ink Transparency', all, () => ({ transparency: v ? v / 100 : undefined })));
+      return;
+    }
+    const isGeo = (x: Shape) => x.kind === 'geo' && !isInk(x);
+    const geo = any(isGeo);
     if (geo) {
       // another shape from the library, keeping the size, colours and text
       // (an icon is listed too, so it can be swapped for a shape and back)
@@ -652,9 +667,23 @@ export class StylePanel {
     if (l || box) this.subheading('Border');
     if (shapes.some((x) => x.kind !== 'ring')) this.color(f?.filled && f.fillColor ? 'Line color' : 'Color', s.color, (v) => set('Color', (x) => x.kind !== 'ring', () => ({ color: v })));
     if (geo) this.number('Outline (pt)', round(geo.lineWidth ?? (geo.bold ? lw * 2.5 : lw)), 0.25, 0, 50, (v) => set('Outline Width', isGeo, () => ({ lineWidth: v, bold: undefined })), '0 for no outline');
+    // (ink has a line of its own, not an outline)
+    const seeThrough = (x: Shape) => hasOutline(x) && !isInk(x);
+    const outlined = any(seeThrough);
+    if (outlined) this.number('Outline Transparency (%)', Math.round(lineClear(outlined) * 100), 5, 0, 100, (v) => set('Outline Transparency', seeThrough, () => ({ lineTransparency: v ? Math.min(1, v / 100) : undefined })), 'How much shows through the outline: 0 is solid');
     if (l) {
-      this.check('Dashed', !!l.dashed && !l.dotted, (v) => set('Dashed', lined, () => ({ dashed: v, dotted: false })));
-      if (l.kind === 'line') this.check('Dotted', !!l.dotted, (v) => set('Dotted', (x) => x.kind === 'line', () => ({ dotted: v, dashed: v })));
+      const dashed = this.check('Dashed', !!l.dashed && !l.dotted, (v) => set('Dashed', lined, () => ({ dashed: v, dotted: false })));
+      // (whichever shape was selected first: a box before a line doesn't hide the line's setting)
+      const dots = (x: Shape) => x.kind === 'line' || x.kind === 'geo';
+      const d = any(dots);
+      if (d) {
+        const dotted = this.check('Dotted', !!d.dotted, (v) => set('Dotted', dots, () => ({ dotted: v, dashed: v })));
+        // (side by side: no row more than Dashed alone)
+        const row = document.createElement('div');
+        row.className = 'style-checks';
+        row.append(dashed, dotted);
+        this.body.append(row);
+      }
       if (!geo) this.check('Bold', !!l.bold, (v) => set('Bold', lined, () => ({ bold: v, lineWidth: undefined })));
     }
     if (box) {
@@ -682,12 +711,14 @@ export class StylePanel {
     const set = (patch: Partial<typeof look>) => this.newman?.look(sh.id, patch);
     this.check('Idealized Angles', !!look.ideal, (v) => set({ ideal: v }), 'Bonds 120° apart on each atom and staggered at exactly 60°, as textbooks draw them. Clear it to draw the true angles.');
     const size = document.createElement('input');
-    size.type = 'number'; size.min = '4'; size.max = '72'; size.step = '0.5'; size.placeholder = 'Auto';
+    size.type = 'number'; size.min = '4'; size.max = '72'; size.placeholder = 'Auto';
+    bindNumericStep(size, 0.5, 4, 72);
+    setAutoNumber(size, newmanTextSize({ ...look, text: undefined }, this.doc.style.captionSize));
     size.value = tx.size !== undefined ? String(tx.size) : '';
     const apply = () => { const v = Number(size.value); const { size: _old, ...rest } = tx; set({ text: size.value.trim() !== '' && Number.isFinite(v) ? { ...rest, size: Math.max(4, Math.min(72, v)) } : rest }); };
     size.addEventListener('change', apply);
     size.addEventListener('keydown', (e) => { if (e.key === 'Enter') { apply(); size.blur(); } e.stopPropagation(); });
-    this.row('Text Size', size, "In points. Empty: 2 points smaller than the drawing's caption text.");
+    this.row('Text Size', size, "In points. Empty: 2 points smaller than the drawing's caption text, and at least 5.");
     this.check('Bold', !!tx.bold, (v) => set({ text: { ...tx, bold: v || undefined } }));
     this.check('Italic', !!tx.italic, (v) => set({ text: { ...tx, italic: v || undefined } }));
     if (!saw) this.check('Auto-Scale Text', !!tx.auto, (v) => set({ text: { ...tx, auto: v } }), 'Make the labels smaller, down to 70%, where they would not fit at full size.');
@@ -757,7 +788,7 @@ export class StylePanel {
     if (mo.molecule && !molecule) kinds.splice(kinds.length - 1, 0, [mo.molecule, 'Other Molecule']);
     const kind = mo.molecule ? mo.molecule : sides.left === MO_CUSTOM && sides.right === MO_CUSTOM ? MO_CUSTOM : MO_TWO_ATOMS;
     // a ready-made molecule has twice the levels of most two-atom diagrams: one shorter than 22 bond lengths grows to that, so its names stay apart
-    const tall = Math.round(22 * this.doc.style.bondLength);
+    const tall = moleculeHeight(this.doc.style.bondLength);
     this.select('Molecule', kinds, kind, (v) => this.plate?.restyle(sh.id, { mo: setMolecule(mo, v), ...(moMolecule(v) && d.h < tall ? { h: tall } : {}) }));
     const opts: Opt<string>[] = [...MO_ATOMS.map((a): Opt<string> => [a.id, a.name]), [MO_CUSTOM, 'Custom']];
     // the list in groups: the atoms by period, then the single orbitals (Custom on its own)
@@ -1242,6 +1273,7 @@ export class StylePanel {
     this.heading(maths.length > 1 ? `${maths.length} equations` : 'Equation');
     this.help('Double-click it to change it in the equation window. Drag a corner to make it larger or smaller. PowerPoint opens it as its own equation.');
     this.color('Color', p.math!.color ?? '#000000', (v) => this.onEquationColour(maths.map((x) => x.id), v ?? '#000000'));
+    this.rotation(maths);
     if (maths.length === 1) {
       const buttons = document.createElement('div');
       buttons.className = 'style-buttons';
@@ -1325,8 +1357,9 @@ export class StylePanel {
     const styleNow = slideTableStyle(t.style)?.id ?? `lines-${t.lines}`;
     const styles: Opt<string>[] = [...TABLE_LINES.map(([k, label]): Opt<string> => [`lines-${k}`, `No style: ${/^[A-Z]{2}/.test(label) ? label : label.charAt(0).toLowerCase() + label.slice(1)}`]), ...SLIDE_TABLE_STYLES.map((x): Opt<string> => [x.id, x.name])];
     this.select('Table style', styles, styleNow, (v) => {
-      if (v.startsWith('lines-')) { const { style: _, ...rest } = t; set('Table Style', { ...rest, lines: v.slice(6) as TableData['lines'] }); }
-      else set('Table Style', { ...t, style: v });
+      if (v.startsWith('lines-')) { const { style: _, styleColor: _c, ...rest } = t; set('Table Style', { ...rest, lines: v.slice(6) as TableData['lines'] }); }
+      // (a style selected shows in its own line colors: a line color chosen before would hide them)
+      else this.edit('Table Style', () => { hooks.update(s.id, withSlideStyle(t, v)); this.doc.updateShape(s.id, { color: undefined }); });
     });
     if (slideTableStyle(t.style)) {
       // PowerPoint's Table Style Options
@@ -1355,13 +1388,16 @@ export class StylePanel {
         ['Split Cells', 'Split a joined cell back into single cells', spanOf(t, cell.r, cell.c) > 1 || rowSpanOf(t, cell.r, cell.c) > 1 ? () => set('Split Cell', splitCell(t, cell.r, cell.c), cell) : null],
       ]);
       const own = t.rows[cell.r][cell.c]?.fill;
-      this.color('Cell color', own, (v) => set('Cell Color', { ...t, rows: t.rows.map((row, rr) => rr !== cell.r ? row : row.map((x, cc) => { if (cc !== cell.c) return x; const { fill: _, ...rest } = x; return v ? { ...rest, fill: v } : rest; })) }),
-        undefined, slideCellLook(t, cell.r, cell.c)?.fill);
+      const styleFill = t.rows[cell.r][cell.c]?.noFill ? undefined : slideCellLook(t, cell.r, cell.c)?.fill;
+      this.color('Cell color', own, (v) => set('Cell Color', { ...t, rows: t.rows.map((row, rr) => rr !== cell.r ? row : row.map((x, cc) => { if (cc !== cell.c) return x; const { fill: _, noFill: _n, ...rest } = x; return v ? { ...rest, fill: v } : rest; })) }),
+        styleFill ? 'Table style' : 'None', styleFill);
     }
     const size = t.size ?? this.doc.style.captionSize;
     this.number('Text size (pt)', round(size, 10), 0.5, 1, 200, (v) => set('Table Text Size', resizeTableText(t, v)),
       'Changes all the table’s text; the footnotes are set a little smaller. Double-click a cell to change part of it.');
-    this.color('Line color', s.color, (v) => this.edit('Table Line Color', () => this.doc.updateShape(s.id, { color: v })));
+    const styleLine = styleLineColor(t);
+    this.color('Line color', s.color, (v) => this.edit('Table Line Color', () => this.doc.updateShape(s.id, { color: v })),
+      slideTableStyle(t.style) ? 'Table style' : undefined, styleLine);
     buttons([
       [t.title ? 'Edit Title' : 'Add Title', 'The title above the table, such as “Table 1. Optimization of the Reaction Conditions”', () => hooks.edit(s.id, 'title')],
       [t.notes ? 'Edit Footnotes' : 'Add Footnotes', 'Notes under the table, such as “a Isolated yield.”', () => hooks.edit(s.id, 'notes')],
@@ -1378,17 +1414,24 @@ export class StylePanel {
     const def = this.doc.style.captionSize;
     const set = (label: string, patch: (x: Caption) => Partial<Caption>) => this.edit(label, () => { for (const x of caps) this.doc.updateCaption(x.id, patch(x)); });
     this.heading(caps.length > 1 ? `${caps.length} captions` : 'Caption');
-    const size = c.runs[0]?.size ?? def;
-    this.number('Text size (pt)', round(size, 10), 1, 1, 200, (v) => set('Text Size', (x) => ({ runs: x.runs.map((r) => ({ ...r, size: v })) })),
+    // (a slide's placeholders hold only what differs from the slide master: read with it, and stored without it)
+    const base = (x: Caption) => (x.ph ? this.doc.textStyles?.[x.ph] : undefined);
+    const shown = (x: Caption) => applyBase(x.runs, base(x));
+    const runs = (x: Caption, patch: (r: TextRun) => Partial<TextRun>) => ({ runs: stripBase(shown(x).map((r) => ({ ...r, ...patch(r) })), base(x)) });
+    const size = shown(c)[0]?.size ?? base(c)?.size ?? def;
+    this.number('Text size (pt)', round(size, 10), 1, 1, 200, (v) => set('Text Size', (x) => runs(x, () => ({ size: v }))),
       'Changes the whole caption; double-click a caption to change part of it.');
-    const all = (k: 'bold' | 'italic' | 'formula') => caps.every((x) => x.runs.every((r) => r[k] || !r.text.trim()));
+    const all = (k: 'bold' | 'italic' | 'formula') => caps.every((x) => shown(x).every((r) => r[k] || !r.text.trim()));
     const whole = (label: string, k: 'bold' | 'italic' | 'formula') =>
-      this.check(label, all(k), (v) => set(label, (x) => ({ runs: x.runs.map((r) => ({ ...r, [k]: v || undefined, ...(k === 'formula' && v ? { sub: undefined, sup: undefined } : {}) })) })));
+      this.check(label, all(k), (v) => set(label, (x) => runs(x, () => ({ [k]: v || undefined, ...(k === 'formula' && v ? { sub: undefined, sup: undefined } : {}) }))));
     whole('Bold', 'bold');
     whole('Italic', 'italic');
     whole('Formula style (CH₃, NH₄⁺)', 'formula');
     this.select('Alignment', JUSTIFY, c.justify, (v) => set('Justification', () => ({ justify: v })));
-    this.color('Color', c.runs[0]?.color, (v) => set('Text Color', (x) => ({ runs: x.runs.map((r) => ({ ...r, color: v })) })));
+    // black is "no color of its own" only where the text is black anyway: under a master whose text is white, it has to be said
+    const isBlack = (v: string | undefined) => v === undefined || v.toLowerCase() === '#000000';
+    this.color('Color', c.runs[0]?.color, (v) => set('Text Color', (x) => runs(x, () => ({ color: isBlack(v) && isBlack(base(x)?.color) ? undefined : v }))),
+      'Automatic', base(c)?.color ?? '#000000');
     this.chemControls(caps);
     this.attachControls(caps);
   }
@@ -1496,7 +1539,7 @@ export class StylePanel {
     if (a.attach) {
       this.heading('Point of attachment');
       const kind = a.attach === 'Unspecified' || a.attach === 'Diamond' ? 'Numbered' : a.attach;
-      const kinds: Opt<string>[] = [['Wavy', 'Wavy bond'], ['Star', 'Star (*)'], ['Numbered', 'Numbered (diamond)']];
+      const kinds: Opt<string>[] = [['Wavy', 'Wavy bond'], ['Star', 'Star (*)'], ['Numbered', 'Numbered (diamond)'], ['PolymerBead', 'Polymer bead']];
       if (!kinds.some(([v]) => v === kind)) kinds.push([kind, kind]);
       this.select('Kind', kinds, kind, (v) => set('Attachment Point', v === 'Numbered'
         ? { attach: 'Unspecified', attachNum: a.attachNum ?? nextNumber(this.doc, a.id, (x) => (x.attach ? x.attachNum : undefined)) }
@@ -1515,12 +1558,11 @@ export class StylePanel {
     if (a.label || a.z !== 6 || a.showCarbon) this.labelFontControls([a]);
     if (a.label || a.z !== 6 || a.showCarbon) {
       this.select('Label alignment', LABEL_ALIGNS, labelAlignment(a), (v) => this.edit('Label Alignment', () => this.doc.updateAtom(a.id, labelAlignPatch(this.doc, a, v))));
-    } else if (a.z === 6 && this.doc.degree(a.id) === 3 && (this.doc.adj.get(a.id) ?? []).every((bid) => ringsThroughBond(this.doc, bid).length > 0)
-      && (a.hDot || implicitHydrogens(a.z, this.doc.valenceSum(a.id), a.charge) > 0)) {
-      // a ring-fusion carbon with a hydrogen (not one with a double bond, as naphthalene's C4a): its H shown as a
-      // dot (toward the viewer) or a hashed dot (away); one already shown can still be set back to None
-      this.select<'' | 'dot' | 'dash'>('Ring-fusion H', [['', 'None'], ['dot', 'H-Dot (toward viewer)'], ['dash', 'H-Dash (away from viewer)']], a.hDot ?? '',
-        (v) => set(v ? 'Ring-Fusion H' : 'No Ring-Fusion H', { hDot: v || undefined }));
+    } else if (a.z === 6 && (a.hDot || canMarkH(this.doc, a.id))) {
+      // a carbon with three single bonds and one hydrogen (not one with a double bond, as naphthalene's C4a): its H
+      // shown as a dot (toward the viewer) or a hashed dot (away); one already shown can still be set back to None
+      this.select<'' | 'dot' | 'dash'>('H-Dot / H-Dash', [['', 'None'], ['dot', 'H-Dot (toward viewer)'], ['dash', 'H-Dash (away from viewer)']], a.hDot ?? '',
+        (v) => set(v === 'dot' ? 'H-Dot' : v ? 'H-Dash' : 'Remove H-Dot or H-Dash', { hDot: v || undefined }));
     }
     if (methylState(this.doc, [a.id]) !== 'none') this.methylControls([a.id]);
     else if (a.z === 6 && !a.label && this.doc.degree(a.id) > 0) {
@@ -1557,7 +1599,7 @@ export class StylePanel {
       const split = document.createElement('button');
       split.type = 'button';
       split.textContent = 'Split into Single Bonds';
-      split.title = 'Replace the hapto bond with an ordinary bond from the metal to each atom (σ bonds, or a κ chelate)';
+      split.title = 'Replace the hapto bond with a bond from the metal to each atom. The ligand keeps its hydrogens; an alkene is drawn as a metallacyclopropane.';
       split.addEventListener('click', () => this.edit('Split Hapto Bond', () => { splitHapto(this.doc, b.id); }));
       row.append(split);
       this.body.appendChild(row);
@@ -1571,7 +1613,7 @@ export class StylePanel {
     this.select('Order', BOND_ORDERS, String(b.order), (v) => this.edit('Bond Order', () => {
       const n = Number(v);
       const display = displayForOrder(n, b.display);
-      this.doc.updateBond(b.id, { order: n, ...(display !== b.display ? { display } : {}) });
+      this.doc.updateBond(b.id, { order: n, ...(b.plain ? { plain: undefined } : {}), ...(display !== b.display ? { display } : {}) });
       dropSecondLine(this.doc, b.id);
       straightenAt(this.doc, b.id);
     }));
@@ -1580,6 +1622,10 @@ export class StylePanel {
     if (b.order === 2 && b.display !== 'wavy') {
       this.select('Second line', DOUBLE_POS, b.dpos, (v) => set('Double Bond Position', { dpos: v }));
       this.select('Second line style', SECOND_LINES, b.line2 ?? '', (v) => set('Second Line Style', { line2: (v || undefined) as Bond['line2'] }));
+    }
+    if (b.order === 3) {
+      this.select('Third line style', SECOND_LINES.filter(([v]) => v === '' || v === 'dash'), b.line2 ?? '', (v) => set('Third Line Style', { line2: (v || undefined) as Bond['line2'] }));
+      if (b.line2) this.select('Third line', DOUBLE_POS.filter(([v]) => v === 'left' || v === 'right'), b.dpos === 'right' ? 'right' : 'left', (v) => set('Third Line Position', { dpos: v }));
     }
     this.color('Color', b.color, (v) => set('Bond Color', { color: v }));
     this.color('Highlight', b.highlight, (v) => { set(v ? 'Highlight' : 'Remove Highlight', { highlight: v }); if (v) this.highlightUsed(v); }, 'None');
@@ -1896,7 +1942,7 @@ export class StylePanel {
     for (const r of c.ligands) {
       let type: string | HTMLElement = typeText(r.type);
       // (set by hand by its name and the type worked out for it: a bridging Cl's X and L rows are apart)
-      const key = typeKey(r.name, r.auto);
+      const key = ligandKey(r);
       if (!r.mm) {
         const sel = document.createElement('select');
         sel.setAttribute('aria-label', `Type of ${r.name}`);
@@ -2032,7 +2078,7 @@ export class StylePanel {
     reset.type = 'button';
     reset.textContent = 'Reset Types';
     // (only types that still match a ligand count: one kept for a ligand since deleted does nothing)
-    const anyOwn = c.ligands.some((r) => !r.mm && own[typeKey(r.name, r.auto)] !== undefined);
+    const anyOwn = c.ligands.some((r) => !r.mm && own[ligandKey(r)] !== undefined);
     reset.disabled = !anyOwn;
     reset.title = anyOwn ? 'Use the ligand types calculated from the drawing again' : 'Every ligand type is already the automatic one';
     reset.addEventListener('click', () => set('Reset Types', (now) => ({ ...now, types: undefined })));
@@ -2252,7 +2298,7 @@ export class StylePanel {
     this.row(label, sel);
   }
 
-  private check(label: string, value: boolean, on: (v: boolean) => void, help?: string, html = false): void {
+  private check(label: string, value: boolean, on: (v: boolean) => void, help?: string, html = false): HTMLElement {
     const box = document.createElement('input');
     box.type = 'checkbox';
     box.checked = value;
@@ -2264,7 +2310,7 @@ export class StylePanel {
     else span.textContent = label;
     l.append(box, span);
     if (help) l.title = help;
-    this.body.appendChild(l);
+    return this.body.appendChild(l);
   }
 
   private number(label: string, value: number, step: number, min: number, max: number, on: (v: number) => void, help?: string): void {
@@ -2295,8 +2341,11 @@ export class StylePanel {
 }
 
 /** Text with subscript and superscript characters (PPh₃, d⁸) shown with real sub and sup elements. */
-function scripted(text: string): DocumentFragment {
+export function scripted(text: string): DocumentFragment {
   const f = document.createDocumentFragment();
+  // (a charge's sign typed on the line after its raised number, O²−, is raised with it; not a minus
+  // or dash between two things, d⁸−d⁸, 10²−10³ or x²- y²)
+  text = text.replace(/([⁰¹²³⁴-⁹])([+−-])(?![\p{L}\p{N}(\[]| \d| \p{L}[⁰¹²³⁴-⁹](?![+−⁺⁻-]))/gu, (_, d: string, s: string) => d + (s === '+' ? '⁺' : '⁻'));
   for (const m of text.matchAll(/([₀-₉]+)|([⁰¹²³⁴-⁹⁺⁻]+)|([^₀-₉⁰¹²³⁴-⁹⁺⁻]+)/g)) {
     if (m[3]) { f.append(m[3]); continue; }
     const el = document.createElement(m[1] ? 'sub' : 'sup');

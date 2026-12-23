@@ -8,10 +8,11 @@
 
 import { Item, Seg, VecPath, outlineOfPrevious, parseColor } from './vector';
 import type { EmfBox } from './emf';
-import { textPieces, standardFont, type PdfImage } from '../io/pdf';
+import { pieceLook, textPieces, standardFont, type PdfImage } from '../io/pdf';
 import { visualText } from '../text/bidi';
 import { lzw } from './tiff';
 import { cropFraction } from './crop';
+import { TURNED } from './image-header';
 
 const num = (v: number): string => {
   const r = Math.round(v * 1000) / 1000;
@@ -57,9 +58,12 @@ export function ascii85(b: Uint8Array): string {
   return out + '~>';
 }
 
-/** Glyph names for Windows' Western characters that ISO Latin-1 puts elsewhere (0x80–0x9F, and the straight quotes). */
+/**
+ * Glyph names for Windows' Western characters that ISO Latin-1 puts elsewhere (0x80–0x9F, and the straight quotes),
+ * and the hyphen, whose code is a minus sign in PostScript's ISOLatin1Encoding (PostScript Language Reference, third edition, Appendix E).
+ */
 const WIN_ANSI_NAMES: Record<number, string> = {
-  0x27: 'quotesingle', 0x60: 'grave',
+  0x27: 'quotesingle', 0x2d: 'hyphen', 0x60: 'grave',
   0x80: 'Euro', 0x82: 'quotesinglbase', 0x83: 'florin', 0x84: 'quotedblbase', 0x85: 'ellipsis', 0x86: 'dagger', 0x87: 'daggerdbl',
   0x88: 'circumflex', 0x89: 'perthousand', 0x8a: 'Scaron', 0x8b: 'guilsinglleft', 0x8c: 'OE', 0x8e: 'Zcaron', 0x91: 'quoteleft',
   0x92: 'quoteright', 0x93: 'quotedblleft', 0x94: 'quotedblright', 0x95: 'bullet', 0x96: 'endash', 0x97: 'emdash', 0x98: 'tilde',
@@ -95,7 +99,9 @@ export async function itemsToEps(items: Item[], box: EmfBox, image: (src: string
       else {
         const st = it.stroke!;
         const cap = { butt: 0, round: 1, square: 2 }[st.cap] ?? 0, join = { miter: 0, round: 1, bevel: 2 }[st.join] ?? 0;
-        body.push(`${paint.v} rg ${num(st.width)} w ${cap} J ${join} j np ${pathOps(it.segs)} S`);
+        // (a corner's own limit, then PostScript's 10 again, as the next path isn't in a gsave of its own)
+        const own = st.join === 'miter' && st.miter;
+        body.push(`${paint.v} rg ${num(st.width)} w ${cap} J ${join} j${own ? ` ${num(Math.max(1, own))} ml` : ''} np ${pathOps(it.segs)} S${own ? ' 10 ml' : ''}`);
       }
     } else if (it.kind === 'text') {
       const paint = colour(it.color);
@@ -109,7 +115,8 @@ export async function itemsToEps(items: Item[], box: EmfBox, image: (src: string
         const f = fontKey(p.symbol ? 'Symbol' : standardFont(it.family, it.bold, it.italic));
         // letters with only an outline (No fill): their outlines added to the path and stroked, not
         // filled by show (PostScript Language Reference, charpath: false keeps them for stroking)
-        body.push(`${f} ${num(it.size)} sf ${num(p.dx)} 0 m ${psString(p.codes)} ${it.stroke ? 'false charpath' : 'show'}`);
+        const look = pieceLook(p, it.size);
+        body.push(`${f} ${num(look.size)} sf ${num(p.dx)} ${num(look.up)} m ${psString(p.codes)} ${it.stroke ? 'false charpath' : 'show'}`);
       }
       if (it.stroke) body.push(`${num(it.stroke)} w 1 J 1 j S`);
       body.push('grestore');
@@ -144,9 +151,11 @@ export async function itemsToEps(items: Item[], box: EmfBox, image: (src: string
           }
           data = lzw(data); filter = '/LZWDecode filter'; comps = 3;
         }
+        // (a photo turned by its Exif orientation, which PostScript doesn't look at)
+        const turned = img.kind === 'jpeg' ? TURNED[img.turn ?? 1] : undefined;
         const space = comps === 1 ? '/DeviceGray' : comps === 4 ? '/DeviceCMYK' : '/DeviceRGB';
         body.push(
-          `${num(it.x - c.l * iw)} ${num(it.y - c.t * ih)} translate ${num(iw)} ${num(ih)} scale ${space} setcolorspace`,
+          `${num(it.x - c.l * iw)} ${num(it.y - c.t * ih)} translate ${num(iw)} ${num(ih)} scale${turned ? ` [${turned.join(' ')}] concat` : ''} ${space} setcolorspace`,
           `<< /ImageType 1 /Width ${img.w} /Height ${img.h} /BitsPerComponent 8${decode || ` /Decode [${Array(comps).fill('0 1').join(' ')}]`} /ImageMatrix [${img.w} 0 0 ${img.h} 0 0]`,
           `/DataSource currentfile /ASCII85Decode filter ${filter} >> image`,
           ascii85(data),
@@ -180,7 +189,7 @@ export async function itemsToEps(items: Item[], box: EmfBox, image: (src: string
     '%%BeginProlog',
     '/ci_eps 20 dict def ci_eps begin',
     '/m /moveto load def /l /lineto load def /c /curveto load def /h /closepath load def /np /newpath load def',
-    '/f /fill load def /S /stroke load def /w /setlinewidth load def /J /setlinecap load def /j /setlinejoin load def',
+    '/f /fill load def /S /stroke load def /w /setlinewidth load def /J /setlinecap load def /j /setlinejoin load def /ml /setmiterlimit load def',
     '/rg /setrgbcolor load def /sf { scalefont setfont } bind def',
     'end',
     '%%EndProlog',

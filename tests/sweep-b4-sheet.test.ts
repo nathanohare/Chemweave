@@ -144,7 +144,7 @@ describe('Tool windows stay with their workbook', () => {
     // (jsdom has no dialog.show)
     HTMLDialogElement.prototype.show ||= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
     HTMLDialogElement.prototype.close ||= function (this: HTMLDialogElement) { this.removeAttribute('open'); };
-    const analysis = new SheetAnalysis({ view: view as unknown as SheetView, edit() {}, flash() {} });
+    const analysis = new SheetAnalysis({ view: view as unknown as SheetView, edit() {}, editSheet: () => true, flash() {} });
     analysis.solverWindow();
     const form = document.querySelector<HTMLFormElement>('.tool-window form')!;
     const refs = form.querySelectorAll<HTMLInputElement>('input[type=text], input:not([type])');
@@ -886,7 +886,7 @@ describe('Analysis output on another existing worksheet', () => {
     };
     HTMLDialogElement.prototype.show ||= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
     HTMLDialogElement.prototype.close ||= function (this: HTMLDialogElement) { this.removeAttribute('open'); };
-    const ui = new SheetAnalysis({ view: view as never, edit: (l, fn) => wb.edit(l, () => fn(view.sheet)), flash() {} });
+    const ui = new SheetAnalysis({ view: view as never, edit: (l, fn) => wb.edit(l, () => fn(view.sheet)), editSheet: (s, l, fn) => { wb.edit(l, () => fn(s)); return true; }, flash() {} });
     (ui as unknown as { openTool(t: string): void }).openTool('Descriptive Statistics');
     const d = [...document.querySelectorAll('dialog.tool-window')].pop() as HTMLDialogElement;
     const boxes = [...d.querySelectorAll<HTMLInputElement>('input.ref-box')];

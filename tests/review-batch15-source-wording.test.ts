@@ -33,7 +33,7 @@ const rows: Record<string, Row[]> = {
     ['src/main.ts', "ok: 'Change every structure'", "ok: 'Change Every Structure'"],
     ['src/main.ts', 'ask again (Edit > Settings)', 'ask again (Edit ▸ Settings ▸ General)'],
   ],
-  'F337 the Problems box in Design does not talk about slides': [['src/main.ts', "tab.mode === 'document' || tab.mode === 'sheet' ? 'Double-click a structure to open it in the drawing tools, where each problem is marked.' : 'Each problem is marked on its slide.'", "tab.mode === 'design' ? 'Each problem is marked on the design.'"]],
+  'F337 the Problems box in Design does not talk about slides': [['src/ui/problems-place.ts', "tab.mode === 'document' || tab.mode === 'sheet' ? 'Double-click a structure to open it in the drawing tools, where each problem is marked.' : 'Each problem is marked on its slide.'", "design: 'Each problem is marked on the design.'"]],
   'F341 Document Map has one name': [['src/main.ts', "label: 'Navigator'", "label: 'Document Map'"]],
   'F355, F364, F367 editor step names are Title Case': [
     ['src/editor/editor.ts', "'Bend arrow'", "'Bend Arrow'"], ['src/editor/editor.ts', "'Reshape arc'", "'Reshape Arc'"], ['src/editor/editor.ts', "'Crop picture'", "'Crop Picture'"],

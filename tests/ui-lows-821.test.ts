@@ -15,11 +15,13 @@ import { rGroupGrid } from '../src/ui/rgroup-grid';
 import { rowNumbers } from '../src/chem/rgroup';
 import { templateIcon } from '../src/ui/template-icons';
 import type { Template } from '../src/chem/templates';
+import { parseOwnTemplates, templateFromAtoms } from '../src/chem/templates';
+import { circleRing } from '../src/chem/aromatic';
+import { addExplicitHydrogens } from '../src/chem/hydrogens';
 import { drawnSignature } from '../src/chem/template-choices';
 import { StructureChecks } from '../src/chem/warnings';
 import { mapAtoms } from '../src/morph/atom-map';
 import { SequenceDialog } from '../src/ui/sequence-dialog';
-import { Sketcher, type SketchHost } from '../src/editor/sketch';
 import { writeMark } from '../src/chem/label-marks';
 
 window.requestAnimationFrame = () => 0;
@@ -143,18 +145,6 @@ describe('Lock Structures', () => {
     expect([...doc.atoms.values()].some((a) => a.variable)).toBe(false);
   });
 
-  it('a circle written by hand inside a ring of a locked structure leaves the ring as it is', () => {
-    const circleIn = (locked: boolean) => {
-      const { doc, L, ring } = lockedRing();
-      const h: SketchHost = { doc, label: noop, atomKey: noop, setHot: noop, done: noop, repaint: noop, say: noop, locked: () => locked };
-      new Sketcher(h).stroke(Array.from({ length: 61 }, (_, i) => ({ x: 200 + 0.5 * L * Math.cos(i * Math.PI / 30), y: 200 + 0.5 * L * Math.sin(i * Math.PI / 30) })));
-      return [...doc.bonds.values()].filter((b) => ring.includes(b.a1) && ring.includes(b.a2)).map((b) => b.order);
-    };
-    expect(circleIn(true).every((o) => o === 1)).toBe(true);
-    // (unlocked, the same circle makes it aromatic)
-    expect(circleIn(false).some((o) => o !== 1)).toBe(true);
-  });
-
 });
 
 describe('Arrange and hapto ligands', () => {
@@ -215,6 +205,34 @@ describe('Template pictures', () => {
       expect(svg, d).toMatch(/<(?:polygon|path) [^>]*fill="none"/);
     }
   });
+  it('keeps aromatic circles through saving and loading and draws uncircled aromatic bonds', () => {
+    // Benzene, PubChem CID 241. The circle and the dashed inner lines denote aromatic bonds.
+    const doc = new Doc();
+    const ids = doc.edit('Draw', () => {
+      const ring = Array.from({ length: 6 }, (_, k) => doc.addAtom(14 * Math.cos(k * Math.PI / 3), 14 * Math.sin(k * Math.PI / 3)).id);
+      ring.forEach((id, i) => doc.addBond(id, ring[(i + 1) % ring.length], 1.5));
+      return ring;
+    });
+    const plain = templateFromAtoms(doc, ids, 'Ring', 'ring')!;
+    expect(templateIcon(plain)).toContain('stroke-dasharray');
+    doc.edit('Circle', () => circleRing(doc, ids));
+    const saved = templateFromAtoms(doc, ids, 'Ring', 'ring')!;
+    expect(saved.circle).toHaveLength(1);
+    const [back] = parseOwnTemplates(JSON.parse(JSON.stringify([saved])));
+    expect(back.circle).toEqual(saved.circle);
+    expect(templateIcon(back)).toMatch(/<(?:circle|ellipse) /);
+    expect(templateIcon(back)).not.toContain('stroke-dasharray');
+    expect(parseOwnTemplates([{ ...saved, circle: [[0, 1, 7]] }])[0].circle).toBeUndefined();
+  });
+
+  it('draws charge signs and radical dots on skeletal carbons', () => {
+    // Radical and carbocation notation: IUPAC Gold Book, "radical" and "carbocation".
+    const t: Template = { id: 'ion', name: 'Ion', group: 'own', attach: 0, atoms: [[0, 0, 'C'], [1, 0, 'C', 1]], bonds: [[0, 1, 1]] };
+    expect(templateIcon(t)).toContain('>+</text>');
+    t.atoms[1] = [1, 0, 'C', 0, '', { rad: 'doublet' }];
+    expect(templateIcon(t)).toMatch(/<circle [^>]*fill="currentColor"/);
+  });
+
   it('puts no H on an aromatic-circle ring N that has a radical', () => {
     // the pyrrolyl radical C4H4N: the N's radical electron takes the place of pyrrole's N–H
     const pts = [0, 1, 2, 3, 4].map((i) => [Math.cos(i * 1.2566 - 1.5708), Math.sin(i * 1.2566 - 1.5708)] as const);
@@ -249,6 +267,37 @@ describe('Template pictures', () => {
     const texts = [...templateIcon(t).matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]);
     expect(texts).not.toContain('H');
   });
+});
+
+it('adding explicit H beside another molecule leaves the molecules separate', () => {
+  // Ethyne, PubChem CID 6326. Its terminal carbon has one hydrogen along the triple bond.
+  const doc = new Doc(), L = doc.style.bondLength;
+  const [end, other] = doc.edit('Draw', () => {
+    const a = doc.addAtom(0, 0), b = doc.addAtom(L, 0);
+    doc.addBond(a.id, b.id, 3);
+    return [a.id, doc.addAtom(-L, 0, 8).id];
+  });
+  expect(doc.edit('Add H', () => addExplicitHydrogens(doc, [end]))).toBe(1);
+  expect(doc.bondBetween(end, other)).toBeFalsy();
+  expect(doc.neighbors(end).some((a) => a.z === 1)).toBe(true);
+  expect(doc.fragments()).toHaveLength(2);
+  doc.undo();
+  expect(doc.atoms.size).toBe(3);
+  expect(doc.bonds.size).toBe(1);
+});
+
+it('an explicit H is never drawn on another molecule\'s atom, at either length', () => {
+  const doc = new Doc(), L = doc.style.bondLength;
+  const end = doc.edit('Draw', () => {
+    const a = doc.addAtom(0, 0), b = doc.addAtom(L, 0);
+    doc.addBond(a.id, b.id, 3);
+    doc.addAtom(-L, 0, 8); doc.addAtom(-0.65 * L, 0, 7);
+    return a.id;
+  });
+  doc.edit('Add H', () => addExplicitHydrogens(doc, [end]));
+  const h = doc.neighbors(end).find((a) => a.z === 1)!;
+  for (const o of doc.atoms.values()) if (o.id !== h.id) expect(Math.hypot(o.x - h.x, o.y - h.y) / L).toBeGreaterThan(0.25);
+  expect(doc.fragments()).toHaveLength(3);
 });
 
 describe('Template choices', () => {

@@ -11,7 +11,7 @@ import type { CiteStyle, Reference } from '../document/references';
 import type { CiteFormat } from '../document/cite-styles';
 import type { ChartBox } from '../sheet/chart-box';
 import type { CiteManager } from '../document/live-cites';
-import type { FigureFrame, FromPicture } from '../document/document';
+import type { DocObject, FigureFrame, FromPicture } from '../document/document';
 
 export const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 export const WP_NS = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
@@ -85,6 +85,7 @@ export const W14_FX = ['glow', 'shadow', 'reflection', 'textOutline', 'textFill'
 /** A run's text effects as Word wrote them (its w14 elements one after another), each by its name. */
 export function w14Parts(xml: string): Map<string, string> {
   const out = new Map<string, string>();
+  // redos-ok: the \b lets the name end only where its letters do, so there is one way to split it from what follows
   for (const m of xml.matchAll(/<w14:(\w+)\b[^>]*?(?:\/>|>[^]*?<\/w14:\1>)/g)) out.set(m[1], m[0]);
   return out;
 }
@@ -200,6 +201,12 @@ export interface DocxModel {
   chartPrints?: Record<number, string>;
   /** How near a colour Remove Background takes, for each picture by its id ("Picture 4"), which Word has no place for. */
   pictureTol?: Record<number, number>;
+  /**
+   * The SVG original of each picture that went in with effects worked into it, by the picture's id ("Picture 4"): Word's
+   * layer for the original holds a bitmap. With the prints of that bitmap (`layer`) and of the picture shown (`shown`), so
+   * it is used only while the file's picture is the one written; `same` in place of `src`: the id whose SVG it shares.
+   */
+  svgOriginals?: Record<number, { src?: string; same?: number; layer: string; shown: string }>;
   /** Design's theme, style set and paragraph spacing, by name. */
   design?: import('../document/document').DocDesign;
   /**
@@ -219,6 +226,16 @@ export const CHART_NAME = 'Chart';
 export const CITE_FIELD = 'ADDIN CHEMILLUSTRATOR_CITE';
 /** The field instruction of something of the linked SI (a compound's ID, a label, a page): ` ADDIN CHEMILLUSTRATOR_SI id c-1a2b3c4d `, showing its last text. */
 export const SI_FIELD = 'ADDIN CHEMILLUSTRATOR_SI';
+/** The instruction of what stands in the text for a part embedded in the file (w:altChunk) that is not shown here: KeptParts.chunks' key after it. */
+export const CHUNK_FIELD = 'ADDIN CHEMILLUSTRATOR_EMBEDDED';
+/** What it shows. */
+export const CHUNK_TEXT = '[Embedded content not shown]';
+/** The key of the embedded part a stand-in is for, or null for any other object. */
+export function chunkKey(o: DocObject | undefined): string | null {
+  return o?.kind === 'field' && o.code === 'word' && o.instr?.startsWith(` ${CHUNK_FIELD} `) ? o.instr.slice(CHUNK_FIELD.length + 2).trim() : null;
+}
+/** The relationship to a part embedded in the text (ECMA-376 Part 1, 11.3.1 Alternative Format Import Part). */
+export const CHUNK_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/aFChunk';
 /** Bookmarks round a bibliography's paragraphs (hidden in Word: they start with _). */
 export const BIB_MARK = '_ChemBib';
 
@@ -232,3 +249,9 @@ export const WORD_HIGHLIGHTS: Record<string, string> = {
   darkBlue: '#000080', darkCyan: '#008080', darkGreen: '#008000', darkMagenta: '#800080', darkRed: '#800000', darkYellow: '#808000',
   darkGray: '#808080', lightGray: '#c0c0c0', black: '#000000', white: '#ffffff',
 };
+
+const TEXT_DIRS = { tbRl: 'tbRl', btLr: 'btLr', lrTbV: 'lrTbV', tbRlV: 'tbRlV', tbLrV: 'tbLrV', rl: 'tbRl', lr: 'btLr', tbV: 'lrTbV', rlV: 'tbRlV', lrV: 'tbLrV' } as const;
+/** The way a cell's text runs (ST_TextDirection, ECMA-376 Part 1, 17.18.93, and Part 4, 14.11.7 for the names Word writes): Word's name for it, none for across the cell. */
+export function textDirection(v: string | null | undefined): (typeof TEXT_DIRS)[keyof typeof TEXT_DIRS] | undefined {
+  return v && Object.hasOwn(TEXT_DIRS, v) ? TEXT_DIRS[v as keyof typeof TEXT_DIRS] : undefined;
+}

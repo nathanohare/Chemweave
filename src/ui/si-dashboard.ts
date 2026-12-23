@@ -86,9 +86,12 @@ function headerDrags(table: HTMLTableElement, o: NonNullable<GridOptions['column
       let w = w0;
       table.classList.add('si-dh-sizing');
       const move = (ev: PointerEvent): void => { w = Math.max(28, Math.round(w0 + ev.clientX - x0)); setWidth(table, th.cellIndex, w); };
-      const up = (): void => {
+      const style0 = parseFloat(th.style.width);
+      const up = (ev: PointerEvent): void => {
         th.removeEventListener('pointermove', move); th.removeEventListener('pointerup', up); th.removeEventListener('pointercancel', up);
         table.classList.remove('si-dh-sizing');
+        // (cancelled, by a touch taken over for scrolling or the window losing it: as it was)
+        if (ev.type === 'pointercancel') { setWidth(table, th.cellIndex, Number.isFinite(style0) ? style0 : null); return; }
         if (w !== w0) o.resize(key, w);
       };
       th.addEventListener('pointermove', move);
@@ -130,14 +133,14 @@ function headerDrags(table: HTMLTableElement, o: NonNullable<GridOptions['column
       target = { th: over, before: next ? baseKey(next.dataset.col!) : null };
       over.classList.add(after ? 'si-dh-after' : 'si-dh-before');
     };
-    const up = (): void => {
+    const up = (ev: PointerEvent): void => {
       th.removeEventListener('pointermove', move); th.removeEventListener('pointerup', up); th.removeEventListener('pointercancel', up);
       clear();
       th.classList.remove('si-dh-moving');
       if (!ghost) return;
       ghost.remove();
       const base = baseKey(key);
-      if (target && target.before !== base) o.move(base, target.before);
+      if (ev.type !== 'pointercancel' && target && target.before !== base) o.move(base, target.before);
     };
     th.addEventListener('pointermove', move);
     th.addEventListener('pointerup', up);
@@ -161,7 +164,7 @@ function paint(td: HTMLElement, status: Status, colors: Record<Status, string>):
 export function dashboardGrid(o: GridOptions): HTMLElement {
   const filter = filterOf(o.scope);
   const rows = o.rows.filter((r) => filter === 'all' || (filter === 'incomplete' ? r.missing.length : filter === 'flagged' ? r.flags : r.warnings));
-  if (!o.rows.length) return el('p', 'muted si-note', o.showSection ? 'No compounds yet: Insert ▸ Compound adds one to a Data section.' : 'No compounds in this section yet: Insert ▸ Compound adds one.');
+  if (!o.rows.length) return el('p', 'muted si-note', o.showSection ? 'No compounds yet: Home ▸ New Compound adds one to a Data section.' : 'No compounds in this section yet: Home ▸ New Compound adds one.');
   if (!rows.length) return el('p', 'muted si-note', `No compounds to show with “${FILTERS[filter]}”: Show ▸ All Compounds on the Dashboard tab shows them all.`);
   const compact = isCompact(o.scope);
   const columns = shownColumns(o.scope);

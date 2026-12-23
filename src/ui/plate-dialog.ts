@@ -67,9 +67,11 @@ export function askPlate(kind: PlateKind, editing: PlateData | null, L: number, 
 
     // the lanes as rows of spots or bands (kept as they change; `lanes` is made from them)
     type Lane = { label: string; labelRich?: PlateLane['labelRich']; spots: SpotRow[]; ladder?: boolean };
-    const toRows = (ls: PlateLane[]): Lane[] => ls.map((l) => ({ label: l.label, ...(l.labelRich ? { labelRich: l.labelRich } : {}), spots: spotRows(l.marks), ...(l.ladder ? { ladder: true } : {}) }));
+    /** A lane's name and whether it is a size marker, kept as it is between its rows and its text. */
+    const head = (l: Lane | PlateLane) => ({ label: l.label, ...(l.labelRich ? { labelRich: l.labelRich } : {}), ...(l.ladder ? { ladder: true } : {}) });
+    const toRows = (ls: PlateLane[]): Lane[] => ls.map((l) => ({ ...head(l), spots: spotRows(l.marks, kind) }));
     let tl = toRows(lanes);
-    const read = () => { lanes = tl.map((l) => ({ label: l.label, ...(l.labelRich ? { labelRich: l.labelRich } : {}), marks: spotText(l.spots), ...(l.ladder ? { ladder: true } : {}) })); };
+    const read = () => { lanes = tl.map((l) => ({ ...head(l), marks: spotText(l.spots, kind) })); };
     const draw = () => { body.innerHTML = ''; drawSpots(); };
     const mark = tlc ? 'spot' : 'band';
     let menu: HTMLElement | null = null;

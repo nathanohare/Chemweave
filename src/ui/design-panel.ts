@@ -69,17 +69,18 @@ export function pickDesignSize(title: string, current?: SlideSize): Promise<Slid
     unit.value = 'in';
     let unitPt = 72;
     const start = current ?? DESIGN_SIZES[0].size;
-    w.input.value = round(start.w / unitPt);
-    hh.input.value = round(start.h / unitPt);
+    // (the size in points, which the boxes show rounded: a side changes only when its box is typed in)
+    const side = { w: start.w, h: start.h };
+    w.input.value = round(side.w / unitPt);
+    hh.input.value = round(side.h / unitPt);
     unit.addEventListener('change', () => {
-      const next = UNITS.find((u) => u.id === unit.value)!.pt;
-      for (const f of [w.input, hh.input]) {
-        const v = parseFloat(f.value);
-        if (isFinite(v)) f.value = round((v * unitPt) / next);
-      }
-      unitPt = next;
+      unitPt = UNITS.find((u) => u.id === unit.value)!.pt;
+      if (isFinite(side.w)) w.input.value = round(side.w / unitPt);
+      if (isFinite(side.h)) hh.input.value = round(side.h / unitPt);
     });
-    for (const f of [w.input, hh.input]) f.addEventListener('input', () => pick('custom'));
+    const typedSide = (f: HTMLInputElement) => Math.round(parseFloat(f.value) * unitPt * 10) / 10;
+    w.input.addEventListener('input', () => { side.w = typedSide(w.input); pick('custom'); });
+    hh.input.addEventListener('input', () => { side.h = typedSide(hh.input); pick('custom'); });
     custom.append(w.label, hh.label, unit);
 
     const status = document.createElement('p');
@@ -142,14 +143,14 @@ export function pickDesignSize(title: string, current?: SlideSize): Promise<Slid
         close();
         return;
       }
-      const ww = parseFloat(w.input.value) * unitPt, hp = parseFloat(hh.input.value) * unitPt;
+      const { w: ww, h: hp } = side;
       // PowerPoint takes pages from 1 to 56 inches a side
       if (!(ww >= 72 && hp >= 72 && ww <= 4032 && hp <= 4032)) {
         status.textContent = 'Each side must be between 1 and 56 inches (2.54 to 142 cm), the sizes PowerPoint can open.';
         status.classList.add('error');
         return;
       }
-      result = { w: Math.round(ww * 10) / 10, h: Math.round(hp * 10) / 10 };
+      result = { w: ww, h: hp };
       close();
     });
     cancel.addEventListener('click', close);
@@ -270,7 +271,8 @@ export class DesignLibrary {
   /** The pictures were left until the library shows (it starts hidden: Design mode, Insert > Shapes). */
   private stale = false;
 
-  constructor(private el: HTMLElement, private pick: (id: string) => void) {
+  /** `drawn` hears each time the pictures are drawn (the icons load late, and a menu grows with them). */
+  constructor(private el: HTMLElement, private pick: (id: string) => void, private drawn: () => void = () => {}) {
     el.classList.add('design-lib');
     const head = document.createElement('div');
     head.className = 'dl-head';
@@ -358,10 +360,13 @@ export class DesignLibrary {
   }
 
   private build(): void {
+    // (a tile taken away under the pointer never says the pointer left it)
+    hidePreview();
     // ~200 shapes, each drawn on its own canvas: not worth doing until someone can see them
     if (this.el.closest('[hidden]')) { this.stale = true; return; }
     this.stale = false;
     this.body.replaceChildren(...(this.tab === 'icons' ? this.iconParts() : this.shapeParts()));
+    this.drawn();
   }
 
   /**

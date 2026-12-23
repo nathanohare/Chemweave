@@ -5,11 +5,12 @@
 // finishes, so nothing but the room kept needs saving.
 
 import type { Doc, Entity, Shape, TableData } from '../model';
-import type { Rect, Vec } from '../geom';
-import { cellMovedTo, forgetShifts, partAt, spanOf, type TableLayout } from '../table';
+import { add, sub, type Rect, type Vec } from '../geom';
+import { cellMovedTo, forgetShifts, partAt, rowSpanOf, spanOf, type TableLayout } from '../table';
 import { selectionBox, type Measure, type Selection } from './arrange';
-import { followPins, hasPins } from '../chem/pins';
+import { followPins, hasPins, mapArrowPins } from '../chem/pins';
 import { refitRingFills } from '../chem/ring-fill';
+import { structureMover } from '../chem/move-structure';
 
 const atomsOnly = (atoms: Set<number>): Selection => ({ atoms, bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
 const mid = (b: Rect): Vec => ({ x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 });
@@ -42,11 +43,72 @@ function inCells(doc: Doc, t: TableData, lay: TableLayout, at: Vec, frags: Set<n
 
 /** The structures sitting in a table's cells now (to move with it). */
 export function tableContents(doc: Doc, s: Shape, layoutOf: (t: TableData) => TableLayout): number[] {
-  if (s.kind !== 'table' || !s.table) return [];
-  const lay = layoutOf(s.table);
-  const out: number[] = [];
-  for (const f of inCells(doc, s.table, lay, { x: s.x1, y: s.y1 }, doc.fragments(), () => true).values()) out.push(...f);
+  return [...tableCells(doc, s, layoutOf).values()].flatMap((f) => [...f]);
+}
+
+/** The room a cell keeps for a structure whose atoms and labels fill `b`. */
+export function figureRoom(b: Rect, bondLength: number): { w: number; h: number } {
+  const pad = 0.15 * bondLength;
+  return { w: Math.round((b.x2 - b.x1 + 2 * pad) * 100) / 100, h: Math.round((b.y2 - b.y1 + 2 * pad) * 100) / 100 };
+}
+
+/** The structures in each of a table's cells now, as `r,c` → atoms. */
+export function tableCells(doc: Doc, s: Shape, layoutOf: (t: TableData) => TableLayout): Map<string, Set<number>> {
+  return s.kind === 'table' && s.table ? inCells(doc, s.table, layoutOf(s.table), { x: s.x1, y: s.y1 }, doc.fragments(), () => true) : new Map();
+}
+
+/** What else lies in a table's cells: text and arrows, each with its cell, and the middles of those cells. */
+export interface CellExtras { captions: Map<number, string>; arrows: Map<number, string>; mids: Map<string, Vec> }
+
+/** The text and arrows among these whose middles lie in a table's body cells, by cell, and the middle of each such cell. */
+export function cellExtras(doc: Doc, s: Shape, layoutOf: (t: TableData) => TableLayout, captions: Iterable<number>, arrows: Iterable<number>, m: Measure): CellExtras {
+  const out: CellExtras = { captions: new Map(), arrows: new Map(), mids: new Map() };
+  const t = s.table;
+  if (!t) return out;
+  const lay = layoutOf(t);
+  const put = (into: Map<number, string>, id: number, p: Vec) => {
+    const part = partAt(t, lay, { x: p.x - s.x1, y: p.y - s.y1 });
+    if (!part || typeof part === 'string') return;
+    const k = `${part.r},${part.c}`;
+    into.set(id, k);
+    out.mids.set(k, cellMiddle(s, t, lay, k));
+  };
+  for (const id of captions) { const c = doc.captions.get(id); if (c) put(out.captions, id, mid(m.captionBox(c))); }
+  for (const id of arrows) { const r = doc.arrows.get(id); if (r) put(out.arrows, id, { x: (r.tail.x + r.head.x) / 2, y: (r.tail.y + r.head.y) / 2 }); }
   return out;
+}
+
+function cellMiddle(s: Shape, t: TableData, lay: TableLayout, k: string): Vec {
+  const [r, c] = k.split(',').map(Number);
+  return { x: s.x1 + (lay.xs[c] + lay.xs[c + spanOf(t, r, c)]) / 2, y: s.y1 + (lay.ys[r] + lay.ys[r + rowSpanOf(t, r, c)]) / 2 };
+}
+
+/**
+ * Put structures (`cells`, as tableCells gave them) back in their cells of the table as it is now, scaled since, and the
+ * text and arrows beside them (`extras`; `at` is how a point was scaled, `was` where the atoms were before) as far as
+ * their cell's structures go. Call inside the edit.
+ */
+export function putInCells(doc: Doc, s: Shape, cells: ReadonlyMap<string, Set<number>>, extras: CellExtras, was: ReadonlyMap<number, Vec>, at: (p: Vec) => Vec, m: Measure, layoutOf: (t: TableData) => TableLayout): void {
+  if (!s.table) return;
+  const lay = layoutOf(s.table);
+  const before = new Map<string, Entity | null>(), move = structureMover(doc);
+  for (const [k, f] of cells) {
+    for (const id of f) before.set('a' + id, { ...doc.atoms.get(id)! });
+    move(f, sub(cellMiddle(s, s.table, lay, k), atomsMiddle(doc, f)));
+  }
+  if (!extras.mids.size) return;
+  // (where each structure ends up in its cell, as it does when the change finishes: the text beside it goes there too)
+  if (cells.size) refitTableFigures(doc, before, m, layoutOf);
+  const now = doc.shapes.get(s.id)!, fin = layoutOf(now.table!);
+  const shift = (k: string): Vec => {
+    const id = [...(cells.get(k) ?? [])][0], a = id === undefined ? undefined : doc.atoms.get(id);
+    return a ? sub(a, at(was.get(id)!)) : sub(cellMiddle(now, now.table!, fin, k), at(extras.mids.get(k)!));
+  };
+  for (const [id, k] of extras.captions) { const c = doc.captions.get(id)!; doc.updateCaption(id, add(c, shift(k))); }
+  for (const [id, k] of extras.arrows) {
+    const r = doc.arrows.get(id)!, d = shift(k), go = (p: Vec) => add(p, d);
+    doc.updateArrow(id, { tail: go(r.tail), head: go(r.head), ...(r.pin ? { pin: mapArrowPins(r.pin, go) } : {}) });
+  }
 }
 
 /**
@@ -61,6 +123,7 @@ export function refitTableFigures(doc: Doc, before: ReadonlyMap<string, Entity |
   const L = doc.style.bondLength;
   let frags: Set<number>[] | null = null;
   let moved = false;
+  let move: ReturnType<typeof structureMover> | undefined;
   for (const s of tables) {
     const was = before.get('s' + s.id) as Shape | null | undefined;
     if (!atomsChanged && !was && !s.table!.rows.some((r) => r.some((c) => c.fig))) continue;
@@ -78,7 +141,11 @@ export function refitTableFigures(doc: Doc, before: ReadonlyMap<string, Entity |
     for (const [k, f] of inCells(doc, oldT, layoutOf(oldT), oldAt, frags, (f) => !movedNow(f))) {
       const [r0, c0] = k.split(',').map(Number);
       const to = cellMovedTo(oldT, t, r0, c0);
-      if (to) kept.set(`${to.r},${to.c}`, f); else gone.push(f);
+      if (!to) { gone.push(f); continue; }
+      // (two cells joined, each with a structure: the joined cell holds both)
+      const at = `${to.r},${to.c}`, had = kept.get(at);
+      if (had) for (const id of f) had.add(id);
+      else kept.set(at, f);
     }
     for (const f of gone) {
       for (const id of f) {
@@ -98,12 +165,11 @@ export function refitTableFigures(doc: Doc, before: ReadonlyMap<string, Entity |
       else held.set(k, f);
     }
     // the room each cell needs now
-    const pad = 0.15 * L;
     let next: TableData = t;
     const rows = t.rows.map((row, r) => row.map((cell, c) => {
       const f = held.get(`${r},${c}`);
       const b = f && selectionBox(doc, atomsOnly(f), m);
-      const fig = b ? { w: Math.round((b.x2 - b.x1 + 2 * pad) * 100) / 100, h: Math.round((b.y2 - b.y1 + 2 * pad) * 100) / 100 } : undefined;
+      const fig = b ? figureRoom(b, L) : undefined;
       if (!fig && !cell.fig) return cell;
       if (fig && cell.fig && Math.abs(fig.w - cell.fig.w) < 0.5 && Math.abs(fig.h - cell.fig.h) < 0.5) return cell;
       const { fig: _, ...rest } = cell;
@@ -137,8 +203,9 @@ export function refitTableFigures(doc: Doc, before: ReadonlyMap<string, Entity |
         // hands each refit as a copy of the edit's own record (the edit's own keeps these atoms too, as updateAtom notes them
         // there): the atoms moved here are added to the copy, as they were before, so those later refits see them)
         if (!before.has('a' + id)) (before as Map<string, Entity | null>).set('a' + id, { ...a });
-        doc.updateAtom(id, { x: a.x + dx, y: a.y + dy });
       }
+      // (with its repeat brackets; found before the first structure moves)
+      (move ??= structureMover(doc))(f, { x: dx, y: dy });
       moved = true;
     }
   }

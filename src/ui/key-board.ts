@@ -4,7 +4,8 @@
 // space, anywhere) and hold Shift, Ctrl or Alt to see those keys; rest on a key to read its
 // action in full, and click it to give it another one or take it away.
 
-import { keymap, CONTEXTS, DEFAULT_KEYS, actionName, actionsFor, chordOf, displayChord, keyReserved, parseAction, RESERVED_KEY, type KeyContext } from '../editor/keymap';
+import { tokenize } from '../chem/labels';
+import { keymap, CONTEXTS, DEFAULT_KEYS, actionName, actionsFor, chordOf, displayChord, parseAction, type KeyContext, keyReserved, RESERVED_KEY } from '../editor/keymap';
 
 /** A key on the board: what it types plain and with Shift, its physical code, and its width in key units. */
 interface BoardKey { key: string; shift?: string; code: string; w?: number; label?: string; tall?: boolean; wide?: boolean }
@@ -211,7 +212,7 @@ export function keyBoard(o: KeyBoardOptions): HTMLElement {
   root.append(bar, wrap, info, edit, legend);
 
   const describe = (chord: string, action: string | undefined) =>
-    `${chord}: ${action ? actionName(action) : 'nothing here'}`;
+    `${displayChord(chord, o.mac)}: ${action ? actionName(action) : 'nothing here'}`;
 
   const makeKeyEl = (b: BoardKey, used: Set<string>): HTMLButtonElement => {
     const el = document.createElement('button');
@@ -449,20 +450,23 @@ export function keyBoard(o: KeyBoardOptions): HTMLElement {
       listBox.replaceChildren();
       visibleActions = [];
 
-      // Custom atom label quick-create when in 'atom' context and user types a valid token (e.g. OTBS, Bpin)
-      if (state.ctx === 'atom' && q && !/\s/.test(q) && q.length <= 18) {
-        const customAct = `label ${q}`;
-        const exactExists = candidates.some((c) => c === customAct);
-        if (!exactExists && (activeCat === 'all' || activeCat === 'label')) {
-          visibleActions.push(customAct);
-          const customBtn = buildItemRow(customAct, `Label ${q} (new custom label)`, '#2f6fdf', customAct === now, []);
-          customBtn.classList.add('kb-remap-custom');
-          listBox.append(customBtn);
-        }
-      }
+      // An atom label can be typed (OTBS, Bpin). It is first in the list, and what Enter takes, unless the
+      // text names a command (wedge, phenyl): Cy is a label, not Cyclobutyl. A command named has it last.
+      const asLabel = state.ctx === 'atom' && q && !/\s/.test(q) && q.length <= 18 ? `label ${q}` : null;
+      const inCat = grouped.filter((g) => activeCat === 'all' || g.id === activeCat);
+      const forEnter = asLabel
+        ? namedAction(q, inCat.flatMap((g) => g.items.map((it) => it.action)))
+        : null;
+      const addLabel = (action: string) => {
+        visibleActions.push(action);
+        const known = candidates.includes(action);
+        const row = buildItemRow(action, known ? actionName(action) : `Label ${q} (new custom label)`, '#2f6fdf', action === now, known ? keymap.keysFor(state.ctx, action) : []);
+        row.classList.add('kb-remap-custom');
+        listBox.append(row);
+      };
+      if (asLabel && !forEnter) addLabel(asLabel);
 
-      for (const g of grouped) {
-        if (activeCat !== 'all' && g.id !== activeCat) continue;
+      for (const g of inCat) {
         const matching = tokens.length === 0
           ? g.items
           : g.items.filter((it) => tokens.every((t) => it.haystack.includes(t)));
@@ -484,6 +488,8 @@ export function keyBoard(o: KeyBoardOptions): HTMLElement {
         }
       }
 
+      if (asLabel && forEnter && !candidates.includes(asLabel) && (activeCat === 'all' || activeCat === 'label')) addLabel(asLabel);
+
       if (!visibleActions.length) {
         const empty = document.createElement('p');
         empty.className = 'kb-remap-empty muted';
@@ -492,7 +498,11 @@ export function keyBoard(o: KeyBoardOptions): HTMLElement {
           : 'No commands in this category.';
         listBox.append(empty);
       } else {
-        kbIdx = Math.max(0, Math.min(visibleActions.length - 1, kbIdx));
+        // what Enter takes: the command or label named, else (elsewhere than on an atom) the one whose name
+        // starts with the text (Wedge, not Hashed wedge listed before it), else the first
+        const typed = q.toLowerCase();
+        kbIdx = Math.max(0, forEnter ? visibleActions.indexOf(forEnter)
+          : typed && !asLabel ? visibleActions.findIndex((a) => actionName(a).toLowerCase().startsWith(typed)) : 0);
         syncActiveRow();
       }
     };
@@ -580,6 +590,30 @@ export function keyBoard(o: KeyBoardOptions): HTMLElement {
 
 const defaultFor = (ctx: KeyContext, chord: string): string | null => DEFAULT_KEYS[ctx][chord] ?? null;
 
+/** Whether text reads as an atom label (Cy, Bz, OH, CO2Me), not a word: groups, elements and brackets only. */
+const readsAsLabel = (text: string): boolean => tokenize(text).every((t) => t.kind !== 'other' || /^[()[\]]$/.test(t.text));
+
+/**
+ * The action that text typed in the chooser on an atom names, or null when it is a label of its own.
+ * A command is named by its whole name, or by three letters or more that start a word of it when they
+ * aren't an atom label; a label on a key now by itself, or, for text that is no label, in other capitals (boc).
+ * Fewer letters, or part of a word, name nothing: Cy is in Cyclobutyl and Bz in Cbz, which are other groups.
+ */
+export function namedAction(text: string, actions: string[]): string | null {
+  if (actions.includes(`label ${text}`)) return `label ${text}`;
+  const q = text.toLowerCase();
+  const commands = actions.filter((a) => !a.startsWith('label '));
+  const whole = commands.find((a) => actionName(a).toLowerCase() === q);
+  if (whole) return whole;
+  if (q.length < 3 || readsAsLabel(text)) return null;
+  const starts = (words: string) => words.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((w) => w.startsWith(q));
+  return actions.find((a) => a.toLowerCase() === `label ${q}`)
+    ?? commands.find((a) => actionName(a).toLowerCase().startsWith(q))
+    ?? commands.find((a) => starts(actionName(a)))
+    ?? commands.find((a) => starts(parseAction(a).arg))
+    ?? null;
+}
+
 /** Developer-only diagnostic commands omitted from user-facing remapping lists. */
 const DEV_ONLY_CMDS = new Set([
   'dev-tools', 'inspect-element', 'annotate-window', 'style-check', 'round-trip-check', 'command-log', 'window-size',
@@ -618,9 +652,9 @@ const SHEET_CMD_RE = /^(new-sheet|insert-sheet|cell-|fill-down|fill-right|fill-s
 
 const DOC_CMD_RE = /^(new-document|doc-|style-normal|style-title|style-caption|style-h\d|page-break|col-break|breaks-|linenums-|page-number-format|line-single|line-1-5|line-double|font-bigger|font-smaller|insert-structure|insert-figure|make-figure|figure-fit|remove-figure|insert-caption|cross-reference|compound-number|structure-from-name-doc|insert-citation|insert-bibliography|manage-references|zotero-|references$|insert-reference|select-similar|spelling-grammar|thesaurus|word-count|insert-date|insert-field|quick-parts|cover-page|blank-page|remove-cover|show-marks|para-|borders-shading|shading-none|insert-toc|insert-tof|mark-entry|insert-index|mark-citation|insert-toa|restrict-editing|insert-form-|insert-footnote|insert-endnote|note-options|insert-link|remove-link|open-link|insert-bookmark|insert-equation|edit-equation|track-changes|accept-|reject-|next-change|prev-change|review-name|compare-docs|combine-docs|new-comment|delete-comment|delete-all-comments|resolve-comment|next-comment|prev-comment|show-comments|view-print|view-read|view-web|view-outline|view-draft|view-sideways|view-multiple|view-one-page|view-split|outline-|change-case|clear-char-formatting|clear-formatting|styles-pane|styles-launcher|header-footer)/;
 
-const CHEM_CMD_RE = /^(clean-up|smart-clean|aromatic-circles|name-to-structure|sequence-to-structure|number-compounds|add-id-label|add-caption|check-structure|stereo-labels|explicit-h|chain-ends|methyls-|contract-label|expand-label|repeat-label|define-nickname|delete-nickname|save-template|delete-template|periodic-table|newman-projection|edit-newman|unlink-newman|torsion-chart|edit-torsion|copy-torsion-data|predict-nmr|nmr-|energy-diagram|edit-energy|ts-brackets|smart-scheme|convert-smart-scheme|ungroup-smart-scheme|smart-|arrange-scheme|stoichiometry-table|check-balance|map-atoms|clear-atom-map|map-format|copy-reaction-smiles|copy-rxn|reaction-|show-roles|link-steps|split-steps|text-guides|scheme-settings|lab-calculator|tlc-plate|crystal-structure|edit-plate|p-orbitals|edit-orbital|mo-diagram|d-orbital-splitting|hapto-|split-hapto|ring-flat|ring-chair|ring-boat|ring-flip|ring-walk-|homolysis-arrows|preflight)/;
+const CHEM_CMD_RE = /^(clean-up|smart-clean|aromatic-circles|name-to-structure|sequence-to-structure|number-compounds|add-id-label|add-caption|check-structure|stereo-labels|explicit-h|lone-pairs|chain-ends|methyls-|contract-label|expand-label|repeat-label|define-nickname|delete-nickname|save-template|delete-template|periodic-table|newman-projection|edit-newman|unlink-newman|torsion-chart|edit-torsion|copy-torsion-data|predict-nmr|nmr-|energy-diagram|edit-energy|ts-brackets|smart-scheme|convert-smart-scheme|ungroup-smart-scheme|smart-|arrange-scheme|stoichiometry-table|check-balance|map-atoms|clear-atom-map|map-format|copy-reaction-smiles|copy-rxn|reaction-|show-roles|link-steps|split-steps|text-guides|scheme-settings|lab-calculator|tlc-plate|crystal-structure|edit-plate|p-orbitals|edit-orbital|mo-diagram|d-orbital-splitting|hapto-|split-hapto|ring-flat|ring-chair|ring-boat|ring-flip|ring-walk-|homolysis-arrows|resonance-|draw-resonance|practice-resonance|preflight)/;
 
-const DRAW_CMD_RE = /^(fixed-length|fixed-angles|arrow-|flip-arrow-bend|attach-arrow|detach-arrow|attach-wavy|attach-star|attach-numbered|attach-remove|highlight|remove-highlight|smooth-highlight|centre-highlight|soft-highlight|outline-highlight|shadow-highlight|glow-highlight|select-highlight|save-highlight-look|delete-highlight-look|save-format-favorite|format-favorites|fill-rings|ring-shadow|depth-shading|flatten-3d|link-text|unlink-text|raise-charge-digits|insert-diagram|edit-diagram|diagram-to-shapes|insert-picture$|import-pdf|import-picture|import-paste|crop|alt-text)/;
+const DRAW_CMD_RE = /^(fixed-length|fixed-angles|arrow-|flip-arrow-bend|attach-arrow|detach-arrow|attach-wavy|attach-star|attach-numbered|attach-bead|attach-remove|h-dot|h-dash|highlight|remove-highlight|smooth-highlight|centre-highlight|soft-highlight|outline-highlight|shadow-highlight|glow-highlight|select-highlight|save-highlight-look|delete-highlight-look|save-format-favorite|format-favorites|fill-rings|ring-shadow|depth-shading|flatten-3d|link-text|unlink-text|raise-charge-digits|insert-diagram|edit-diagram|diagram-to-shapes|insert-picture$|import-pdf|import-picture|import-paste|crop|alt-text)/;
 
 const ARRANGE_CMD_RE = /^(align-|distribute-|set-focal-point|pick-focal-point|match-focal-points|reset-focal-point|show-focal-points|arrange-row|arrange-column|arrange-grid|flip-h|flip-v|rotate-|turn-cw-|turn-ccw-|scale$|nudge-|group$|ungroup$|join$|bring-front|send-back|next-structure|prev-structure|selection-pane|show-style)/;
 
@@ -643,7 +677,7 @@ function categoryForAction(ctx: KeyContext, action: string): ActionCategoryDef {
     return { id: 'bond', title: 'Bond types and alignment', colour: '#7b3fbf' };
   }
   if (ctx === 'space') {
-    if (/^(select|lasso|text|eraser|pen|sketch)/.test(arg)) return { id: 'tool-sel', title: 'Selection and text tools', colour: '#475569' };
+    if (/^(select|lasso|text|eraser|pen)/.test(arg)) return { id: 'tool-sel', title: 'Selection and text tools', colour: '#475569' };
     if (/^(bond-|chain)/.test(arg)) return { id: 'tool-bond', title: 'Bond and chain tools', colour: '#1e8a50' };
     if (/^(ring|tpl-|chair)/.test(arg)) return { id: 'tool-ring', title: 'Ring and template tools', colour: '#0f8f8f' };
     return { id: 'tool-other', title: 'Arrows, orbitals and shapes', colour: '#b0337a' };

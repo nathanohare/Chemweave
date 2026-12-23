@@ -8,7 +8,9 @@
 // Only a subset of LaTeX is understood: what equations in chemistry papers use. Anything else is
 // shown as it was typed, so nothing is lost.
 
+import { xmlChars } from '../io/xml';
 import type { Measure } from '../text/layout';
+import { pushAll } from '../io/min-max';
 
 // ---------------------------------------------------------------- the equation as a tree
 
@@ -23,7 +25,7 @@ export type MathNode =
   | { t: 'delim'; open: string; close: string; body: MathNode }
   /** A big operator (∑, ∏, ∫) with its limits. */
   | { t: 'big'; op: string; sub?: MathNode; sup?: MathNode }
-  /** A mark over something: a bar, hat, arrow, dot or tilde. */
+  /** A mark over something (a bar, hat, arrow, dot or tilde), or a bar under it. */
   | { t: 'acc'; mark: Accent; body: MathNode }
   /** Something with a smaller thing over or under it (\overset, \underset). */
   | { t: 'over'; body: MathNode; over?: MathNode; under?: MathNode }
@@ -34,7 +36,7 @@ export type MathNode =
   /** A matrix (\begin{matrix} a & b \\ c & d \end{matrix}): its rows of entries. */
   | { t: 'matrix'; rows: MathNode[][] };
 
-export type Accent = 'bar' | 'hat' | 'vec' | 'dot' | 'ddot' | 'tilde';
+export type Accent = 'bar' | 'under' | 'hat' | 'vec' | 'dot' | 'ddot' | 'tilde';
 
 /** Named symbols: Greek letters, operators, relations and arrows. */
 const SYMBOLS: Record<string, string> = {
@@ -51,11 +53,22 @@ const OPERATORS: Record<string, string> = {
   rightarrow: '→', to: '→', leftarrow: '←', leftrightarrow: '↔', rightleftharpoons: '⇌', leftrightharpoons: '⇋',
   Rightarrow: '⇒', Leftarrow: '⇐', Leftrightarrow: '⇔', longrightarrow: '⟶', uparrow: '↑', downarrow: '↓', mapsto: '↦',
 };
+/** The character a named symbol, operator or arrow stands for (alpha: α), for LaTeX outside an equation (a reference's title). */
+export const mathSymbol = (name: string): string | undefined => (Object.hasOwn(SYMBOLS, name) ? SYMBOLS[name] : Object.hasOwn(OPERATORS, name) ? OPERATORS[name] : undefined);
 const BIG: Record<string, string> = { sum: '∑', prod: '∏', int: '∫', iint: '∬', oint: '∮' };
 const FUNCTIONS = new Set(['sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'sinh', 'cosh', 'tanh', 'arcsin', 'arccos', 'arctan', 'ln', 'log', 'lg', 'exp', 'lim', 'max', 'min', 'det', 'deg', 'arg', 'dim', 'gcd', 'Pr']);
-const ACCENTS: Record<string, Accent> = { bar: 'bar', overline: 'bar', hat: 'hat', widehat: 'hat', vec: 'vec', overrightarrow: 'vec', dot: 'dot', ddot: 'ddot', tilde: 'tilde', widetilde: 'tilde' };
+const ACCENTS: Record<string, Accent> = { bar: 'bar', overline: 'bar', underline: 'under', underbar: 'under', hat: 'hat', widehat: 'hat', vec: 'vec', overrightarrow: 'vec', dot: 'dot', ddot: 'ddot', tilde: 'tilde', widetilde: 'tilde' };
 const SPACES: Record<string, number> = { ',': 3 / 18, ':': 4 / 18, '>': 4 / 18, ';': 5 / 18, '!': -3 / 18, quad: 1, qquad: 2, ' ': 0.25 };
+/** The brackets named after \left and \right (elsewhere such a name is shown as typed). */
+const BRACKETS: Record<string, string> = {
+  '{': '{', '}': '}', '|': '‖', langle: '⟨', rangle: '⟩', lfloor: '⌊', rfloor: '⌋', lceil: '⌈', rceil: '⌉', vert: '|', lvert: '|', rvert: '|', Vert: '‖', lVert: '‖', rVert: '‖',
+  lbrack: '[', rbrack: ']', lbrace: '{', rbrace: '}', backslash: '\\', uparrow: '↑', downarrow: '↓',
+};
+/** Each bracket's LaTeX, the first name above for it (( ) [ ] | / are themselves). */
+const BRACKET_OF = new Map(Object.entries(BRACKETS).filter(([, v]) => !'[]|'.includes(v)).reverse().map(([k, v]) => [v, /^[a-z]/i.test(k) ? `\\${k} ` : `\\${k}`]));
 const LONG_ARROWS: Record<string, string> = { xrightarrow: '→', xleftarrow: '←', xrightleftharpoons: '⇌', xleftrightarrow: '↔', xLeftrightarrow: '⇔', xRightarrow: '⇒' };
+/** Letters set in italic by themselves: Latin and lowercase Greek (and ℓ and ℏ). */
+const ITALIC_CHARS = /[A-Za-zα-ωϵϑϖϱςϕℓℏ]/;
 /** Characters that are operators or relations when typed as they are. */
 const OP_CHARS = new Set([...'+−-=<>×÷±∓⋅≤≥≠≈∼≡∝→←↔⇌⇋⇒⇐⇔⟶↑↓∈∗']);
 const UPRIGHT_CHARS = /[0-9.ΓΔΘΛΞΠΣΥΦΨΩ∞∂∇°′‡†…⋯∠∅()[\]{}|,;:!?'/%@&]/;
@@ -353,7 +366,7 @@ class Reader {
     if (Object.hasOwn(SPACES, name)) return { t: 'space', em: SPACES[name] };
     if (name === '{' || name === '}' || name === '%' || name === '$' || name === '#' || name === '&' || name === '_' || name === '|') return { t: 'sym', s: name === '|' ? '‖' : name, style: 'up' };
     if (name === '\\') return { t: 'space', em: 1 };
-    if (Object.hasOwn(SYMBOLS, name)) { const s = SYMBOLS[name]; return { t: 'sym', s, style: /[α-ωϵϑϖϱςϕ]/.test(s) || s === 'ℓ' || s === 'ℏ' ? 'it' : 'up' }; }
+    if (Object.hasOwn(SYMBOLS, name)) { const s = SYMBOLS[name]; return { t: 'sym', s, style: ITALIC_CHARS.test(s) ? 'it' : 'up' }; }
     if (Object.hasOwn(OPERATORS, name)) return { t: 'sym', s: OPERATORS[name], style: 'op' };
     if (Object.hasOwn(BIG, name)) return { t: 'big', op: BIG[name] };
     if (FUNCTIONS.has(name)) return { t: 'sym', s: name, style: 'up' };
@@ -387,7 +400,11 @@ class Reader {
         const body = this.row((x) => x.k === 'cmd' && x.v === 'right');
         let close = '';
         if (this.peek()?.k === 'cmd') { this.i++; close = this.delimiter(); }
-        return { t: 'delim', open, close, body };
+        // (a bracket that is not known is no bracket: its name is shown as typed)
+        const isName = (s: string) => s.length > 1 && s[0] === '\\';
+        const typed = (s: string): MathNode[] => (isName(s) ? [{ t: 'sym', s, style: 'up' }] : []);
+        if (!isName(open) && !isName(close)) return { t: 'delim', open, close, body };
+        return { t: 'delim', open: isName(open) ? '' : open, close: isName(close) ? '' : close, body: { t: 'row', kids: [...typed(open), body, ...typed(close)] } };
       }
       case 'right': return { t: 'row', kids: [] };
       // unknown: shown as typed
@@ -395,14 +412,14 @@ class Reader {
     }
   }
 
-  /** The bracket after \left or \right ('.' for none). */
+  /** The bracket after \left or \right ('.' for none), or a name that is no bracket's with its backslash. */
   delimiter(): string {
     const t = this.toks[this.i++];
     if (!t) return '';
     if (t.k === 'lbr') return '[';
     if (t.k === 'rbr') return ']';
-    if (t.k === 'ch') return t.v === '.' ? '' : t.v;
-    if (t.k === 'cmd') return t.v === '{' ? '{' : t.v === '}' ? '}' : t.v === '|' ? '‖' : t.v === 'langle' ? '⟨' : t.v === 'rangle' ? '⟩' : '';
+    if (t.k === 'ch') return t.v === '.' ? '' : t.v === '<' ? '⟨' : t.v === '>' ? '⟩' : t.v;
+    if (t.k === 'cmd') return Object.hasOwn(BRACKETS, t.v) ? BRACKETS[t.v] : `\\${t.v}`;
     return '';
   }
 }
@@ -549,7 +566,7 @@ export class MathLayout {
       const b = unary ? this.text(k.s, size, false) : this.box(k, size);
       // a function name (sin, ln) is followed by a thin space
       const gap = k.t === 'sym' && k.style === 'up' && FUNCTIONS.has(k.s) && i < kids.length - 1 ? size / 6 : 0;
-      out.items.push(...shift(b, out.w, 0));
+      pushAll(out.items, shift(b, out.w, 0));
       out.w += b.w + gap;
       out.ascent = Math.max(out.ascent, b.ascent);
       out.descent = Math.max(out.descent, b.descent);
@@ -588,14 +605,14 @@ export class MathLayout {
     if (sup) {
       const b = this.box(sup, s);
       const y = -Math.max(0.42 * size, base.ascent - 0.32 * size);
-      out.items.push(...shift(b, x, y));
+      pushAll(out.items, shift(b, x, y));
       out.ascent = Math.max(out.ascent, -y + b.ascent);
       w = Math.max(w, x + b.w);
     }
     if (sub) {
       const b = this.box(sub, s);
       const y = Math.max(0.2 * size, base.descent - 0.06 * size, sup ? b.ascent * 0.4 : 0);
-      out.items.push(...shift(b, x, y));
+      pushAll(out.items, shift(b, x, y));
       out.descent = Math.max(out.descent, y + b.descent);
       w = Math.max(w, x + b.w);
     }
@@ -617,17 +634,17 @@ export class MathLayout {
       const ix = this.box(n.index, Math.max(size * 0.55, 5));
       lead = Math.max(0, ix.w - 0.3 * size);
       const y = top * 0.45 - ix.descent;
-      items.push(...shift(ix, lead + 0.3 * size - ix.w, y));
+      pushAll(items, shift(ix, lead + 0.3 * size - ix.w, y));
       ascent = Math.max(ascent, -y + ix.ascent);
     }
     const mid = (top + bottom) * 0.35;
     items.push({ k: 'path', d: [['M', lead, mid + 0.06 * size], ['L', lead + 0.12 * size, mid], ['L', lead + 0.3 * size, bottom], ['L', lead + sign, top], ['L', lead + sign + body.w + 0.08 * size, top]], width: th });
-    items.push(...shift(body, lead + sign + 0.04 * size, 0));
+    pushAll(items, shift(body, lead + sign + 0.04 * size, 0));
     return { w: lead + sign + body.w + 0.12 * size, ascent, descent: bottom + th, items };
   }
 
-  /** A bracket drawn to span from `top` to `bottom` (y down), `w` wide, at x. */
-  private bracket(ch: string, x: number, top: number, bottom: number, w: number, th: number): MathItem[] {
+  /** A bracket drawn to span from `top` to `bottom` (y down), `w` wide, at x; null for a character with no drawing of its own. */
+  private bracket(ch: string, x: number, top: number, bottom: number, w: number, th: number): MathItem[] | null {
     const mid = (top + bottom) / 2;
     switch (ch) {
       case '(': case ')': {
@@ -638,6 +655,14 @@ export class MathLayout {
         const out = ch === '[' ? x + w * 0.3 : x + w * 0.7, inn = ch === '[' ? x + w * 0.85 : x + w * 0.15;
         return [{ k: 'path', d: [['M', inn, top], ['L', out, top], ['L', out, bottom], ['L', inn, bottom]], width: th * 1.2 }];
       }
+      // the square brackets without their top (floor) or bottom (ceiling)
+      case '⌊': case '⌋': case '⌈': case '⌉': {
+        const left = ch === '⌊' || ch === '⌈', floor = ch === '⌊' || ch === '⌋';
+        const out = left ? x + w * 0.3 : x + w * 0.7, inn = left ? x + w * 0.85 : x + w * 0.15;
+        return [{ k: 'path', d: floor ? [['M', out, top], ['L', out, bottom], ['L', inn, bottom]] : [['M', inn, top], ['L', out, top], ['L', out, bottom]], width: th * 1.2 }];
+      }
+      case '/': return [{ k: 'path', d: [['M', x + w * 0.9, top], ['L', x + w * 0.1, bottom]], width: th * 1.2 }];
+      case '\\': return [{ k: 'path', d: [['M', x + w * 0.1, top], ['L', x + w * 0.9, bottom]], width: th * 1.2 }];
       case '{': case '}': {
         const out = ch === '{' ? x + w * 0.15 : x + w * 0.85, inn = ch === '{' ? x + w * 0.85 : x + w * 0.15, c = (inn + out) / 2;
         return [{ k: 'path', d: [['M', inn, top], ['Q', c, top, c, top + (mid - top) * 0.4], ['L', c, mid - (mid - top) * 0.25], ['Q', c, mid, out, mid], ['Q', c, mid, c, mid + (bottom - mid) * 0.25], ['L', c, bottom - (bottom - mid) * 0.4], ['Q', c, bottom, inn, bottom]], width: th * 1.2 }];
@@ -650,8 +675,19 @@ export class MathLayout {
         const out = ch === '⟨' ? x + w * 0.2 : x + w * 0.8, inn = ch === '⟨' ? x + w * 0.8 : x + w * 0.2;
         return [{ k: 'path', d: [['M', inn, top], ['L', out, mid], ['L', inn, bottom]], width: th * 1.2 }];
       }
-      default: return [];
+      default: return null;
     }
+  }
+
+  /** What stands on one side of a \left…\right: a bracket as tall as what is in it, or any other character from the font, about as tall. */
+  private side(ch: string, top: number, bottom: number, size: number): MathBox {
+    if (!ch) return empty();
+    // (brackets get wider as they get taller)
+    const w = Math.min(0.5 * size, 0.3 * size + 0.04 * (bottom - top));
+    const drawn = this.bracket(ch, 0, top, bottom, w, this.rule(size));
+    if (drawn) return { w, ascent: -top, descent: bottom, items: drawn };
+    const b = this.text(ch, Math.max(size, Math.min(2.5 * size, (bottom - top) / 0.94)), false);
+    return { ...b, items: shift(b, 0, (top + bottom + b.ascent - b.descent) / 2) };
   }
 
   /** A matrix: its entries in columns, each centred in its column, the whole centred on the axis. */
@@ -672,7 +708,7 @@ export class MathLayout {
       let x = 0;
       for (let j = 0; j < cols; j++) {
         const b = r[j];
-        if (b) items.push(...shift(b, x + (colW[j] - b.w) / 2, y));
+        if (b) pushAll(items, shift(b, x + (colW[j] - b.w) / 2, y));
         x += colW[j] + gapX;
       }
       y += rowD[i] + gapY;
@@ -685,14 +721,13 @@ export class MathLayout {
     const th = this.rule(size);
     const top = -Math.max(body.ascent, 0.75 * size) - 0.05 * size;
     const bottom = Math.max(body.descent, 0.22 * size) + 0.05 * size;
-    // the brackets are as tall as what is in them, and get wider as they get taller
-    const bw = Math.min(0.5 * size, 0.3 * size + 0.04 * (bottom - top));
+    const open = this.side(n.open, top, bottom, size), close = this.side(n.close, top, bottom, size);
     const items: MathItem[] = [];
     let x = 0;
-    if (n.open) { items.push(...this.bracket(n.open, 0, top, bottom, bw, th)); x = bw + 0.04 * size; }
-    items.push(...shift(body, x, 0));
+    if (n.open) { pushAll(items, open.items); x = open.w + 0.04 * size; }
+    pushAll(items, shift(body, x, 0));
     x += body.w;
-    if (n.close) { items.push(...this.bracket(n.close, x + 0.04 * size, top, bottom, bw, th)); x += bw + 0.08 * size; }
+    if (n.close) { pushAll(items, shift(close, x + 0.04 * size, 0)); x += close.w + 0.08 * size; }
     return { w: x, ascent: -top + th, descent: bottom + th, items };
   }
 
@@ -716,12 +751,12 @@ export class MathLayout {
     const out: MathBox = { w, ascent: body.ascent, descent: body.descent, items: shift(body, (w - body.w) / 2, 0) };
     if (ob) {
       const y = -body.ascent - gap - ob.descent;
-      out.items.push(...shift(ob, (w - ob.w) / 2, y));
+      pushAll(out.items, shift(ob, (w - ob.w) / 2, y));
       out.ascent = -y + ob.ascent;
     }
     if (ub) {
       const y = body.descent + gap + ub.ascent;
-      out.items.push(...shift(ub, (w - ub.w) / 2, y));
+      pushAll(out.items, shift(ub, (w - ub.w) / 2, y));
       out.descent = y + ub.descent;
     }
     return out;
@@ -732,6 +767,10 @@ export class MathLayout {
     const th = this.rule(size);
     const y = -body.ascent - 0.08 * size;
     const x1 = 0.08 * size, x2 = Math.max(x1 + 0.25 * size, body.w - 0.02 * size), cx = (x1 + x2) / 2;
+    if (n.mark === 'under') {
+      const yu = body.descent + 0.04 * size;
+      return { ...body, descent: yu + th, items: [...body.items, { k: 'path', d: [['M', x1, yu], ['L', x2, yu]], width: th }] };
+    }
     let mark: MathItem[];
     switch (n.mark) {
       case 'bar': mark = [{ k: 'path', d: [['M', x1, y], ['L', x2, y]], width: th }]; break;
@@ -773,8 +812,8 @@ export class MathLayout {
     const w = len + 2 * pad;
     const items: MathItem[] = [{ k: 'path', d, width: th }];
     let ascent = -y + 0.2 * size, descent = 0.22 * size;
-    if (ob) { const oy = y - 0.18 * size - ob.descent; items.push(...shift(ob, (w - ob.w) / 2, oy)); ascent = Math.max(ascent, -oy + ob.ascent); }
-    if (ub) { const uy = y + 0.18 * size + ub.ascent; items.push(...shift(ub, (w - ub.w) / 2, uy)); descent = Math.max(descent, uy + ub.descent); }
+    if (ob) { const oy = y - 0.18 * size - ob.descent; pushAll(items, shift(ob, (w - ob.w) / 2, oy)); ascent = Math.max(ascent, -oy + ob.ascent); }
+    if (ub) { const uy = y + 0.18 * size + ub.ascent; pushAll(items, shift(ub, (w - ub.w) / 2, uy)); descent = Math.max(descent, uy + ub.descent); }
     return { w, ascent, descent, items };
   }
 }
@@ -841,8 +880,8 @@ export function mathSvg(b: MathBox, family: string, color = '#000'): string {
 
 // ---------------------------------------------------------------- Word's equations (OMML)
 
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const ACCENT_CHARS: Record<Accent, string> = { bar: '̅', hat: '̂', vec: '⃗', dot: '̇', ddot: '̈', tilde: '̃' };
+const esc = (s: string) => xmlChars(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const ACCENT_CHARS: Record<Accent, string> = { bar: '̅', under: '̲', hat: '̂', vec: '⃗', dot: '̇', ddot: '̈', tilde: '̃' };
 
 function ommlRun(s: string, style: 'it' | 'up' | 'op' | 'text'): string {
   // Word shows letters in italic by itself; upright text says so, and words are "normal text"
@@ -876,13 +915,16 @@ function omml(n: MathNode): string {
       let out = '';
       for (let i = 0; i < n.kids.length; i++) {
         const k = n.kids[i];
-        const next = n.kids[i + 1];
+        // (with any spaces before it, which alone are not what it acts on)
+        let to = i + 1;
+        if (k.t === 'big' || (k.t === 'sym' && FUNCTIONS.has(k.s))) while (n.kids[to]?.t === 'space' && to < n.kids.length - 1) to++;
+        const next: MathNode | undefined = to > i + 1 ? { t: 'row', kids: n.kids.slice(i + 1, to + 1) } : n.kids[to];
         if (k.t === 'big') {
-          if (next) i++;
+          if (next) i = to;
           out += nary(k, next);
         } else if (k.t === 'sym' && k.style === 'up' && FUNCTIONS.has(k.s) && next) {
           // a function name and what it acts on: Word's function, with its thin space
-          i++;
+          i = to;
           out += `<m:func><m:fName>${ommlRun(k.s, 'up')}</m:fName><m:e>${omml(next)}</m:e></m:func>`;
         } else out += omml(k);
       }
@@ -900,7 +942,7 @@ function omml(n: MathNode): string {
     case 'delim': return `<m:d><m:dPr><m:begChr m:val="${esc(n.open)}"/><m:endChr m:val="${esc(n.close)}"/></m:dPr><m:e>${e(n.body)}</m:e></m:d>`;
     case 'big': return nary(n, undefined);
     case 'acc':
-      if (n.mark === 'bar') return `<m:bar><m:barPr><m:pos m:val="top"/></m:barPr><m:e>${e(n.body)}</m:e></m:bar>`;
+      if (n.mark === 'bar' || n.mark === 'under') return `<m:bar><m:barPr><m:pos m:val="${n.mark === 'bar' ? 'top' : 'bot'}"/></m:barPr><m:e>${e(n.body)}</m:e></m:bar>`;
       return `<m:acc><m:accPr><m:chr m:val="${ACCENT_CHARS[n.mark]}"/></m:accPr><m:e>${e(n.body)}</m:e></m:acc>`;
     case 'over': {
       let x = e(n.body);
@@ -953,13 +995,22 @@ function texChars(s: string): string {
     else if (c === ' ') out += '\\quad ';
     else if (c === ' ') out += '\\ ';
     else if (c === ' ') out += '\\,';
+    // (any other space, an ordinary one too: LaTeX leaves a bare one out, and Word shows it)
+    else if (/[^\S\t\n\r\uFEFF]/.test(c)) out += '\\ ';
     else if (NAME_OF.has(c)) out += `\\${NAME_OF.get(c)} `;
     else out += c;
   }
   return out;
 }
 
-const group = (s: string) => (s.length === 1 || /^\\[A-Za-z]+ ?$/.test(s) ? s.trim() : `{${s.trim()}}`);
+/** LaTeX with the spaces round it taken off, but not the one a last backslash is followed by ('\\ ', a space of its own: cut, the backslash would take the brace after it). */
+function trimTex(s: string): string {
+  const t = s.trim();
+  let n = 0;
+  while (t[t.length - 1 - n] === '\\') n++;
+  return n % 2 ? `${t} ` : t;
+}
+const group = (s: string) => (s.length === 1 || /^\\[A-Za-z]+ ?$/.test(s) ? s.trim() : `{${trimTex(s)}}`);
 const local = (e: Element) => e.localName;
 const kidsOf = (e: Element | null | undefined) => (e ? Array.from(e.children) : []);
 const childOf = (e: Element, name: string) => kidsOf(e).find((k) => local(k) === name) ?? null;
@@ -982,13 +1033,14 @@ export const MATH_STRUCTURES: readonly string[] = ['acc', 'bar', 'borderBox', 'b
 
 /** A Word equation (m:oMath, or m:oMathPara holding them) as LaTeX. */
 export function ommlToTex(el: Element): string {
-  return texOf(kidsOf(el)).replace(/\s+/g, ' ').trim();
+  return trimTex(texOf(kidsOf(el)).replace(/\s+/g, ' '));
 }
 
-function texOf(els: Element[]): string {
+/** `marks`: straight in an equation array's row, where & and # are marks, not text (see eqArr). */
+function texOf(els: Element[], marks = false): string {
   let out = '';
   for (const k of els) {
-    const s = texEl(k);
+    const s = texEl(k, marks);
     // keep a command name apart from the letter after it
     if (/\\[A-Za-z]+$/.test(out) && /^[A-Za-z]/.test(s)) out += ' ';
     out += s;
@@ -1017,28 +1069,30 @@ function deepText(e: Element): string {
   return out;
 }
 
-function texEl(e: Element): string {
+function texEl(e: Element, marks: boolean): string {
   if (texDepth >= MAX_MATH_NESTING) return texChars(deepText(e));
   texDepth++;
-  try { return texElAt(e); } finally { texDepth--; }
+  try { return texElAt(e, marks); } finally { texDepth--; }
 }
 
-function texElAt(e: Element): string {
+function texElAt(e: Element, marks: boolean): string {
   const part = (name: string) => texOf(kidsOf(childOf(e, name)));
   switch (local(e)) {
     case 'oMath': case 'e': case 'num': case 'den': case 'sub': case 'sup': case 'deg': case 'lim': case 'fName': return texOf(kidsOf(e));
     case 'oMathParaPr': case 'rPr': case 'ctrlPr': case 'argPr': return '';
     case 'oMathPara': return kidsOf(e).filter((k) => local(k) === 'oMath').map((k) => texOf(kidsOf(k))).join(' \\quad ');
     case 'r': {
-      const t = kidsOf(e).filter((k) => local(k) === 't').map((k) => k.textContent ?? '').join('');
+      let t = kidsOf(e).filter((k) => local(k) === 't').map((k) => k.textContent ?? '').join('');
       const pr = childOf(e, 'rPr');
       if (pr && childOf(pr, 'nor')) return `\\text{${t.replace(/[{}]/g, '')}}`;
+      if (marks) t = t.replace(/&/g, '').replace(/#/g, '\u2003');
       const sty = val(pr, 'sty');
-      // upright words (units, element symbols) keep upright
-      if ((sty === 'p' || sty === 'b') && /[A-Za-z]/.test(t)) {
+      // upright words (units, element symbols, a Greek letter such as the μ of μM) keep upright: those with a letter that is italic by itself
+      if ((sty === 'p' || sty === 'b') && ITALIC_CHARS.test(t)) {
         const fn = t.trim();
-        if (FUNCTIONS.has(fn)) return `\\${fn} `;
-        return `\\mathrm{${t.replace(/[{}]/g, '')}}`;
+        // (a function's own thin space stands for one after it)
+        if (FUNCTIONS.has(fn)) return `${texChars(t.slice(0, t.indexOf(fn)))}\\${fn} `;
+        return `\\mathrm{${texChars(t.replace(/[{}]/g, ''))}}`;
       }
       return texChars(t);
     }
@@ -1057,7 +1111,7 @@ function texElAt(e: Element): string {
       const beg = val(pr, 'begChr') ?? '(', end = val(pr, 'endChr') ?? ')';
       const sep = val(pr, 'sepChr') ?? '|';
       const inner = kidsOf(e).filter((k) => local(k) === 'e').map((k) => texOf(kidsOf(k))).join(texChars(sep));
-      const side = (c: string) => (c === '' ? '.' : c === '{' || c === '}' ? `\\${c}` : c === '‖' ? '\\|' : c === '⟨' ? '\\langle ' : c === '⟩' ? '\\rangle ' : c);
+      const side = (c: string) => (c === '' ? '.' : BRACKET_OF.get(c) ?? c);
       return `\\left${side(beg)}${inner}\\right${side(end)}`;
     }
     case 'nary': {
@@ -1069,14 +1123,16 @@ function texElAt(e: Element): string {
     }
     case 'acc': {
       const chr = val(childOf(e, 'accPr'), 'chr') ?? '̂';
-      return `\\${ACCENT_OF.get(chr) ?? 'hat'}{${part('e')}}`;
+      const accent = ACCENT_OF.get(chr) ?? 'hat';
+      return `\\${accent === 'under' ? 'underline' : accent}{${part('e')}}`;
     }
-    case 'bar': return `\\overline{${part('e')}}`;
+    // (its place, m:pos, is the bottom when the file gives none: ECMA-376 Part 1, 22.1.2.7)
+    case 'bar': return `\\${val(childOf(e, 'barPr'), 'pos') === 'top' ? 'overline' : 'underline'}{${part('e')}}`;
     case 'groupChr': {
       const pr = childOf(e, 'groupChrPr');
       const chr = val(pr, 'chr') ?? '⏟';
       const long = LONG_OF.get(chr);
-      const inner = part('e').replace(/\\quad\s*/g, '').trim();
+      const inner = trimTex(part('e').replace(/\\quad\s*/g, '')).replace(/^(?:\\ )+$/, '');
       // (the arrow over its text, pos top: the text goes under the arrow)
       if (long) return val(pr, 'pos') === 'top' ? `\\${long}[${optArg(inner)}]{}` : `\\${long}{${inner}}`;
       return val(pr, 'pos') === 'top' ? `\\overset{${texChars(chr)}}{${inner}}` : `\\underset{${texChars(chr)}}{${inner}}`;
@@ -1091,7 +1147,8 @@ function texElAt(e: Element): string {
     }
     case 'func': return `${part('fName')} ${part('e')}`;
     case 'box': case 'borderBox': case 'phant': return part('e');
-    case 'eqArr': return kidsOf(e).filter((k) => local(k) === 'e').map((k) => texOf(kidsOf(k))).join(' \\quad ');
+    // (in an array's rows Word reads & as an alignment point and # as the start of the equation's number, and shows neither: the number is set off by a space here)
+    case 'eqArr': return kidsOf(e).filter((k) => local(k) === 'e').map((k) => texOf(kidsOf(k), true)).join(' \\quad ');
     // a matrix: its entries and rows as LaTeX's (its brackets, if any, are the m:d round it)
     case 'm': {
       const rows = kidsOf(e).filter((k) => local(k) === 'mr').map((r) => kidsOf(r).filter((k) => local(k) === 'e').map((k) => texOf(kidsOf(k))).join(' & '));
@@ -1099,24 +1156,42 @@ function texElAt(e: Element): string {
       const end = rows.length > 1 && !rows[rows.length - 1].trim() ? ' \\\\ ' : '';
       return `\\begin{matrix}${rows.join(' \\\\ ')}${end}\\end{matrix}`;
     }
-    default: return texOf(kidsOf(e));
+    default: return texOf(kidsOf(e), marks);
   }
 }
 
 /** An equation's text as it reads (for finding text, and for places that only take plain text). */
 export function mathText(src: string): string {
+  // (a script or limit of more than one term in brackets: x^(n + 1) is not x^n + 1; a sign before or after one, a charge's or a power's, is part of it: Ca^2+, 10^−3)
+  const term = (n: MathNode): string => {
+    const s = flat(n).replace(/\s+/g, ' ').trim().replace(/^([+−±∓]) /, '$1').replace(/ ([+−])$/, '$1');
+    return s.includes(' ') ? `(${s})` : s;
+  };
+  const limits = (sub?: MathNode, sup?: MathNode): string => `${sub ? `_${term(sub)}` : ''}${sup ? `^${term(sup)}` : ''}`;
   const flat = (n: MathNode): string => {
     switch (n.t) {
       case 'row': return n.kids.map(flat).join('');
       case 'sym': return n.style === 'op' ? ` ${n.s} ` : n.s;
       case 'space': return n.em >= 0.2 ? ' ' : '';
       case 'frac': return `(${flat(n.num)})/(${flat(n.den)})`;
-      case 'scr': return `${flat(n.base)}${n.sub ? `_${flat(n.sub)}` : ''}${n.sup ? `^${flat(n.sup)}` : ''}`;
-      case 'sqrt': return `√(${flat(n.body)})`;
+      case 'scr': return `${flat(n.base)}${limits(n.sub, n.sup)}`;
+      case 'sqrt': return `√${n.index ? `[${flat(n.index).trim()}]` : ''}(${flat(n.body)})`;
       case 'delim': return n.body.t === 'matrix' ? `${n.open}${flat(n.body).slice(1, -1)}${n.close}` : `${n.open}${flat(n.body)}${n.close}`;
-      case 'big': return n.op;
-      case 'acc': return flat(n.body);
-      case 'over': return flat(n.body);
+      // (a space after limits: what is summed is not part of the upper one)
+      case 'big': return n.sub || n.sup ? `${n.op}${limits(n.sub, n.sup)} ` : n.op;
+      case 'acc': {
+        // (one letter with its mark on it, more than one with the mark's name)
+        const s = flat(n.body).trim();
+        if (!s) return '';
+        return [...s].length === 1 ? s + ACCENT_CHARS[n.mark] : `${n.mark}(${s})`;
+      }
+      case 'over': {
+        const one = n.body.t === 'row' && n.body.kids.length === 1 ? n.body.kids[0] : n.body;
+        const s = flat(one).trimEnd();
+        // (over or under more than one term: in brackets, or it reads as the last one's)
+        const many = one.t === 'frac' || (one.t !== 'delim' && s.trim().includes(' '));
+        return `${many ? `(${s.trim()})` : s}${limits(n.under, n.over)}`;
+      }
       case 'arrow': {
         // (what is over it and what is under it, those there are)
         const said = [n.over, n.under].map((x) => (x ? flat(x).trim() : '')).filter(Boolean);
@@ -1153,8 +1228,8 @@ export function mathProblems(src: string): { unknown: string[]; braces: boolean 
     const t = toks[i];
     if (bracket) {
       bracket = false;
-      // (\langle and \rangle are known only here: elsewhere the reader shows them as typed)
-      if (t.k === 'cmd' && !known.has(t.v) && t.v !== 'langle' && t.v !== 'rangle') unknown.add(`\\${shown(t.v)}`);
+      // (\langle, \lfloor and the rest are known only here: elsewhere the reader shows them as typed)
+      if (t.k === 'cmd' && !known.has(t.v) && !Object.hasOwn(BRACKETS, t.v)) unknown.add(`\\${shown(t.v)}`);
       continue;
     }
     if (t.k === 'cmd' && t.v === 'left') { lefts.push(depth); bracket = true; continue; }

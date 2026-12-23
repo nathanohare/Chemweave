@@ -7,13 +7,16 @@
 import { CITE_PRESETS, type CiteFormat } from '../document/cite-styles';
 import type { Reference } from '../document/references';
 import { slideRefPieces } from '../deck/slide-refs';
-import { addInfo, infoIcon, tipShowing } from './info-tip';
+import { addInfo, infoIcon, showingBeside } from './info-tip';
+import { keyForWindowOver } from './window-drop';
 
 export interface RefsBoxHooks {
   /** The presentation's references, the slide's ticked ones and the ones cited in its text. */
   state(): { list: Reference[]; ticked: string[]; cited: Set<string>; style: string; format: CiteFormat };
   /** The library's references (found by the search). */
   library(): Reference[];
+  /** Why the library couldn't be read or saved, or ''. */
+  libraryProblem?(): string;
   /** Tick or untick a reference on the slide (a library one joins the presentation's list). */
   tick(ref: Reference, on: boolean): void;
   /** Insert ▸ Citation: put a citation of the reference in the text. */
@@ -35,7 +38,7 @@ export class RefsBox {
   private closeOnOutside = (e: PointerEvent) => { if (this.el && !this.el.contains(e.target as Node) && !(e.target as Element | null)?.closest?.('.info-pop')) this.close(); };
   // (the tip takes the Esc first, whichever of the two was opened first: a tip already closed by
   // this Esc has marked it handled)
-  private closeOnKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented && !tipShowing()) { e.stopPropagation(); this.close(); } };
+  private closeOnKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented && !showingBeside(this.el) && this.el && !keyForWindowOver(e, this.el)) { e.stopPropagation(); this.close(); } };
 
   constructor(private hooks: RefsBoxHooks) {}
 
@@ -139,12 +142,16 @@ export class RefsBox {
     const match = (r: Reference) => !q || [r.authors.join(' '), r.title, r.journal, r.year, r.doi].join(' ').toLowerCase().includes(q);
     const ours = st.list.filter(match);
     const known = new Set(st.list.map((r) => r.id));
+    // (the reference the keyboard is on: its row is made again below, and keeps the focus)
+    const on = list.contains(document.activeElement) ? document.activeElement!.closest<HTMLElement>('.rfb-row')?.dataset.ref : undefined;
+    const scrolled = list.scrollTop;
     const dois = new Set(st.list.map((r) => r.doi.toLowerCase()).filter(Boolean));
     const lib = q ? this.hooks.library().filter((r) => !known.has(r.id) && !(r.doi && dois.has(r.doi.toLowerCase())) && match(r)).slice(0, 20) : [];
     list.replaceChildren();
     const row = (r: Reference, fromLibrary: boolean) => {
       const item = document.createElement('label');
       item.className = 'rfb-row';
+      item.dataset.ref = r.id;
       const box = document.createElement('input');
       box.type = 'checkbox';
       box.checked = !fromLibrary && st.ticked.includes(r.id);
@@ -188,6 +195,14 @@ export class RefsBox {
       h.textContent = 'In your library';
       list.append(h, ...lib.map((r) => row(r, true)));
     }
+    // (a library with nothing in it because it couldn't be read isn't an empty one: said below the file's own references too)
+    const problem = this.hooks.library().length ? '' : this.hooks.libraryProblem?.() ?? '';
+    if (problem) {
+      const why = document.createElement('div');
+      why.className = 'rfb-none';
+      why.textContent = problem;
+      list.append(why);
+    }
     if (!list.children.length) {
       const none = document.createElement('div');
       none.className = 'rfb-none';
@@ -196,5 +211,11 @@ export class RefsBox {
       if (!q) addInfo(none, 'Use Add from Library… or Add with Zotero… below, or type above to find one in your library.');
       list.append(none);
     }
+    list.scrollTop = scrolled;
+    if (on === undefined) return;
+    const again = [...list.querySelectorAll<HTMLElement>('.rfb-row')].find((x) => x.dataset.ref === on);
+    // (a reference no longer listed, as after Undo of adding it: to the search box, still in this box)
+    const to = again ? (this.mode === 'cite' ? again : again.querySelector<HTMLElement>('input')) : this.el?.querySelector<HTMLElement>('.rb-find');
+    to?.focus({ preventScroll: true });
   }
 }

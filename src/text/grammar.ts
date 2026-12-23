@@ -17,6 +17,10 @@ export interface GrammarIssue {
 /** Words "an" goes before though they start with a consonant letter, and "a" before though they start with a vowel. */
 const AN_WORDS = /^(?:hour|honou?r|honest|heir|herb|NMR|HPLC|HRMS|MS\b|FTIR|ESI|LC|X-ray|SN[12]|SEM|STM|HMBC|HSQC|NOE|NOESY|IR|MRI|R[- ]?group|F\b|H\b|L\b|M\b|N\b|S\b|X\b)/;
 const A_WORDS = /^(?:uni|use|usu|uti|ura|uro|eu|one\b|once|ewe|U[.-]|UV|US\b)/i;
+/** un- before a stem starting with i, said "un" (unidentified); any other uni- is said "you" (unit, unidentate). */
+const UN_I = /^un(?:ideal|identif|idiom|ignit|illumin|illustr|imagin|impair|imped|implement|import|impos|impregn|impress|improv|incorporat|indent|index|infect|influenc|inform|inhabit|inhibit|initiat|inject|inspect|inspir|instal|instruct|insulat|insur|integrat|intelligi|intend|intent|interest|interpret|interrupt|intuitiv|invit|involv|iodinat|ironed|irradiat|isolat|isomeri[sz]|issued|italic|itemi)/i;
+/** Abbreviations read as a word ("a MOF") or letter by letter ("an MOF"), so either article is left; and unionized, which is union-ized or un-ionized. */
+const EITHER = /^(?:(?:MOF|HOF|MIL|HOMO|LUMO|SOMO|SUMO|NASA|NATO|HATU|HEPES|MIDA|MOPS|MES|MALDI|NOESY|ROESY|RAFT|ROMP|FRET|FISH|SAM|SAR|SIM|SIMS|SMILES|SMARTS|SQUID|LASER|LASSO|LED|HAT|SET|MOM|MEM|NICS|SAXS|SERS|HAADF|RAM|ROM|REACH|SHELX[A-Z]*|SADABS|SALEN)s?(?![\p{L}])|unioni[sz])/u;
 /** Vowel sounds at the start of a word (ASCII, accented Latin including Å, Angstrom sign, and Greek vowel letters). */
 const VOWEL_START = /^[aeiouàáâãäåæèéêëìíîïòóôõöøùúûüαεηιουω\u212b]/iu;
 /** Words after a full stop that don't start a sentence. */
@@ -26,11 +30,15 @@ const ABBREVIATIONS = /(?:\b(?:e\.g|i\.e|etc|et al|vs|cf|approx|ca|Fig|Figs|Eq|E
 export function grammarIssues(text: string): GrammarIssue[] {
   const out: GrammarIssue[] = [];
   // a word twice ("the the"), not numbers ("10 10") or words that can be doubled ("had had", "that that")
-  for (const m of text.matchAll(/\b(\p{L}+)(\s+)(\1)\b/giu)) {
-    const w = m[1].toLowerCase();
-    if (['had', 'that', 'is', 'do', 'bye', 'very'].includes(w) || m[1].length < 2 && w !== 'a') continue;
-    const start = m.index! + m[1].length;
-    out.push({ start, end: start + m[2].length + m[3].length, message: `“${m[1]}” twice`, fix: '' });
+  // (read word by word, a word being its letters in any alphabet with their accents: \b knows only
+  // a to z, so "thé hé" had "hé" twice, and a pattern tried from every such place in a long word took minutes)
+  let was: { word: string; end: number } | null = null;
+  for (const m of text.matchAll(/[\p{L}\p{M}\d_]+/gu)) {
+    const word = m[0], w = word.toLowerCase(), end = m.index! + word.length;
+    if (!was || was.word.toLowerCase() !== w || /[\d_]/.test(word) || !/^\s+$/.test(text.slice(was.end, m.index!))) { was = { word, end }; continue; }
+    if (!['had', 'that', 'is', 'do', 'bye', 'very'].includes(w) && (word.length > 1 || w === 'a')) out.push({ start: was.end, end, message: `“${was.word}” twice`, fix: '' });
+    // (a word three times is one pair)
+    was = null;
   }
   // two or more spaces between words
   for (const m of text.matchAll(/(\S)( {2,})(?=\S)/g)) {
@@ -48,6 +56,7 @@ export function grammarIssues(text: string): GrammarIssue[] {
     const art = m[1], next = m[2];
     // a capital A inside a sentence is a label ("Compound A is", "Ring A of"), not the article
     if (art === 'A' && !/(?:^|[.!?]["'”’)]*\s+|\n)$/.test(text.slice(0, m.index!))) continue;
+    if (EITHER.test(next)) continue;
     if (/^[A-Z]{2,}/.test(next) && !AN_WORDS.test(next)) {
       // an abbreviation said letter by letter: "an FTIR", "a DFT study" go by the letter's sound
       const vowelSound = /^[AEFHILMNORSX]/.test(next);
@@ -55,7 +64,7 @@ export function grammarIssues(text: string): GrammarIssue[] {
       out.push(articleIssue(m.index!, art, vowelSound));
       continue;
     }
-    const vowel = AN_WORDS.test(next) || (VOWEL_START.test(next) && !A_WORDS.test(next));
+    const vowel = AN_WORDS.test(next) || UN_I.test(next) || (VOWEL_START.test(next) && !A_WORDS.test(next));
     if (vowel === (art.toLowerCase() === 'an')) continue;
     // one letter on its own ("a b"), and words that are not English ("a la") are left
     if (next.length < 2) continue;

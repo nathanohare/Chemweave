@@ -4,7 +4,10 @@
 
 import * as rt from '../richtext';
 import type { ParaStyle, TextRun } from '../model';
-import { OBJECT_CHAR, newDocument, styleOf, usedObjects, type DocObject, type DocText, type NamedStyle } from '../document/document';
+import { OBJECT_CHAR, fieldTexts, newDocument, styleOf, usedObjects, type DocObject, type DocText, type NamedStyle, type SectionBreak } from '../document/document';
+
+/** The longest custom mark a note can have (Word takes ten characters at most). */
+export const MAX_NOTE_MARK = 10;
 
 /** Style ids for headings by level, and the title (as Word's and ours are). */
 export const headingId = (level: number): string => `Heading${Math.max(1, Math.min(9, Math.round(level)))}`;
@@ -20,6 +23,97 @@ export function styleIdOf(name: string | undefined): string | undefined {
   return undefined;
 }
 
+/** Take up to `count` characters off the end of `runs`, in place, stopping at an object or a paragraph's end; how many were. */
+export function cutRunsEnd(runs: TextRun[], count: number): number {
+  let left = count;
+  while (left > 0 && runs.length) { // bounded: each pass takes at least one character, or the last run
+    const last = runs[runs.length - 1];
+    if (last.obj !== undefined || last.text.endsWith('\n')) break;
+    const n = Math.min(left, last.text.length);
+    if (n === last.text.length) runs.pop(); else runs[runs.length - 1] = { ...last, text: last.text.slice(0, -n) };
+    left -= n;
+  }
+  return count - left;
+}
+
+/** The text a cross-reference shows, spaces of any kind and those round it apart. */
+const refWords = (s: string): string => s.replace(/\s+/g, ' ').trim();
+
+/** What a cross-reference showed in the file. */
+interface RefText { name: string; runs: TextRun[]; split?: boolean }
+
+/**
+ * The cross-references to caption numbers met in an RTF or OpenDocument file. One can come before the caption it names, so each is
+ * put in the text as an object, with the name it goes to and the text it showed, and settled once the whole text is read: a live
+ * reference where the caption is there and a reference to its label and number shows that same text here; else the text it
+ * showed (one to a whole caption, or to its page), as it was.
+ */
+export class CaptionRefs {
+  private numbers = new Map<string, DocObject>();
+  private refs = new Map<DocObject, RefText>();
+
+  /** A caption number with a name references give (the first of a name counts). */
+  number(name: string, seq: DocObject): void {
+    if (!this.numbers.has(name)) this.numbers.set(name, seq);
+  }
+
+  /** A reference to a name: the object to put in the text for it, and where the text it shows is gathered, each piece in its own look. */
+  add(name: string, runs: TextRun[]): { obj: DocObject; shown: RefText } {
+    const obj: DocObject = { kind: 'ref', target: -1 }, shown: RefText = { name, runs };
+    this.refs.set(obj, shown);
+    return { obj, shown };
+  }
+
+  /** What a reference shows goes on past something that can't be in it: it stays the text it showed. */
+  split(shown: { runs: TextRun[] }): void {
+    (shown as RefText).split = true;
+  }
+
+  settle(doc: DocText): void {
+    if (!this.refs.size) return;
+    const seqIds = new Map<DocObject, number>();
+    for (const [id, o] of Object.entries(doc.objects)) if (o.kind === 'seq') seqIds.set(o, Number(id));
+    const mine: [number, RefText][] = [];
+    for (const [id, o] of Object.entries(doc.objects)) {
+      const ref = this.refs.get(o);
+      if (!ref) continue;
+      const seq = this.numbers.get(ref.name);
+      doc.objects[Number(id)] = { kind: 'ref', target: (seq && seqIds.get(seq)) ?? -1 };
+      mine.push([Number(id), ref]);
+    }
+    const now = fieldTexts(doc);
+    const plain = new Map<number, TextRun[]>();
+    // the spaces a live one's text had round it in the file, kept as text before and after it
+    const round = new Map<number, [string, string]>();
+    for (const [id, ref] of mine) {
+      const o = doc.objects[id];
+      // (one with a tracked change in a part of it can't be one object)
+      const whole = !ref.split && ref.runs.every((r) => r.rev === ref.runs[0].rev);
+      if (whole && o.kind === 'ref' && o.target >= 0 && refWords(now.get(id) ?? '') === refWords(ref.runs.map((r) => r.text).join(''))) {
+        const text = ref.runs.map((r) => r.text).join(''), a = text.length - text.trimStart().length, b = text.trimEnd().length;
+        if (a || b < text.length) round.set(id, [text.slice(0, a), text.slice(b)]);
+        continue;
+      }
+      plain.set(id, ref.runs);
+      delete doc.objects[id];
+    }
+    if (!plain.size && !round.size) return;
+    const words = (runs: TextRun[]): TextRun[] => (runs.some((r) => r.obj !== undefined && (plain.has(r.obj) || round.has(r.obj))) ? runs.flatMap((r) => {
+      if (r.obj === undefined) return [r];
+      // (the first piece in the object's own look, with its link)
+      const { obj, ...look } = r;
+      if (!plain.has(r.obj)) return (round.get(r.obj) ?? ['', '']).flatMap((s, i): TextRun[] => [...(s ? [{ ...look, text: s }] : []), ...(i ? [] : [r])]);
+      return plain.get(obj!)!.map((x, i) => (i ? x : { ...look, ...x }));
+    }) : runs);
+    doc.runs = words(doc.runs);
+    for (const o of Object.values(doc.objects)) {
+      if (o.kind === 'note' || o.kind === 'textbox') o.runs = words(o.runs);
+      if (o.kind === 'table') for (const row of o.table.rows) for (const c of row) c.runs = words(c.runs);
+    }
+    for (const hf of [doc.hf, ...doc.paras.map((p) => p.section?.hf)]) for (const b of Object.values(hf?.bodies ?? {})) if (b) b.runs = words(b.runs);
+  }
+}
+
 export class DocBuilder {
   readonly doc: DocText = newDocument();
   private runs: TextRun[] = [];
@@ -30,6 +124,10 @@ export class DocBuilder {
   private open = false;
   /** Something before the next paragraph (a page break read before its text). */
   pendingBreak = false;
+  /** The next paragraph starts a new column. */
+  pendingColumn = false;
+  /** The next paragraph starts this section. */
+  pendingSection: SectionBreak | null = null;
   /** Characters put in so far (each paragraph's end and object counts one): where the next text starts. */
   length = 0;
 
@@ -58,6 +156,14 @@ export class DocBuilder {
     return id;
   }
 
+  /** Take characters off the end of the paragraph being read (a note's own mark, read as text before the note was). */
+  cutEnd(count: number): void {
+    this.length -= cutRunsEnd(this.runs, count);
+  }
+
+  /** The text runs read last. */
+  get lastRuns(): readonly TextRun[] { return this.runs; }
+
   /** An object kept by id but not in the text yet (a note's text holds its own objects). */
   reserve(o: DocObject): number {
     const id = this.nextId++;
@@ -72,12 +178,22 @@ export class DocBuilder {
   endPara(ps: ParaStyle, rev?: string): void {
     const p = { ...ps };
     if (this.pendingBreak) { p.pageBreak = true; this.pendingBreak = false; }
+    if (this.pendingColumn) { p.colBreak = true; this.pendingColumn = false; }
+    if (this.pendingSection) { p.section = this.pendingSection; this.pendingSection = null; }
     this.paras.push(p);
     // (the line break takes the look of the text before it, not its link, tracked change, comment,
     // content control or field: a paragraph mark after deleted text is not deleted with it)
     this.runs.push({ ...(this.runs.length ? rt.lookOnly(rt.styleOf(this.runs[this.runs.length - 1])) : {}), ...(rev ? { rev } : {}), text: '\n' });
     this.length++;
     this.open = false;
+  }
+
+  /** Take off the last paragraph, an empty one just ended (it only kept two tables apart). */
+  dropPara(): void {
+    if (this.open || this.runs[this.runs.length - 1]?.text !== '\n') return;
+    this.runs.pop();
+    this.paras.pop();
+    this.length--;
   }
 
   /** Bookmarks on a paragraph already ended (the first line of a paragraph read as lines: a mark that starts in a later line is the paragraph's, not that line's). */

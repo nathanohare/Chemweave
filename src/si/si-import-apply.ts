@@ -14,17 +14,19 @@
 //
 // New sections go before the Spectra section, so they print before the spectra.
 
-import { ALL_FIELDS, partText, type FieldDef, type FieldEntry } from './fields';
+import { ALL_FIELDS, typedPart, type FieldDef, type FieldEntry } from './fields';
 import { journalOf } from './journal';
 import { clean as cleanLayout } from './spectra';
 import { compoundName, compoundsOf, fieldKeys, idTableOf, offPage, removedFieldsOf, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from './project';
-import { citationMap, linkCitations, type ImportedReference } from './si-import-refs';
+import { citationMapFor, linkCitations, type ImportedReference } from './si-import-refs';
 import type { ImportedCompound, ImportedGP, ImportPlan } from './si-import';
 import type { ImportedCover, ImportedFigure, ImportedSection } from './si-import-text';
 import { hrmsSpecies } from './checks';
+import { rstrip } from './py';
 import { pastedMolfileQueries } from './live-si';
 import { sameFormula, type MolFacts } from './chem';
-import { trimEndNewlines } from '../text/space-runs';
+import { trimEndChars, trimEndNewlines } from '../text/space-runs';
+import { LONG_TABLE_NOTE } from '../table';
 
 export const PRINT_FROM_FIELDS = 'fields';        // the program writes the text from the fields
 export const PRINT_AS_IMPORTED = 'as_imported';   // each compound's imported text, in its SI text field
@@ -87,6 +89,8 @@ export interface ApplyResult {
   merged: Record<string, string[]>;   // ID -> fields kept as they were
   gps: string[];                      // new general procedures' ids
   notes: string[];
+  /** What each kept compound's page got for its structure: the structure itself, only a picture cut out of the PDF, or only its drawing's picture; `had`: the page had one before, which was kept. */
+  structures: { drawn: number; cut: number; picture: number; had: number };
   spectra: number;
   sections: string[];                 // new sections' ids (text and data)
   general: boolean;                   // General Information written
@@ -97,7 +101,7 @@ export interface ApplyResult {
   cover: string[];                    // cover values filled in
 }
 
-const newResult = (): ApplyResult => ({ section_id: '', created: [], merged: {}, gps: [], notes: [], spectra: 0, sections: [], general: false, references: 0, references_known: 0, figures: 0, tables: 0, cover: [] });
+const newResult = (): ApplyResult => ({ section_id: '', created: [], merged: {}, gps: [], notes: [], structures: { drawn: 0, cut: 0, picture: 0, had: 0 }, spectra: 0, sections: [], general: false, references: 0, references_known: 0, figures: 0, tables: 0, cover: [] });
 const isObj = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.isArray(v);
 
 function usedKeys(compounds: ImportedCompound[], mode: PrintMode): string[] {
@@ -109,7 +113,10 @@ function usedKeys(compounds: ImportedCompound[], mode: PrintMode): string[] {
 
 /** Links numbered citations in imported text to the imported references. */
 class Citer {
-  constructor(readonly numbers: Map<string, string[]> = new Map()) {}
+  /** `of`: what the numbers cite in the text that goes with each of the SI's reference lists. */
+  constructor(readonly of: (list: number) => Map<string, string[]>, readonly numbers: Map<string, string[]> = of(0)) {}
+  /** The citer for the text of `list` (the sections up to that reference list). */
+  for = (list: number): Citer => new Citer(this.of, this.of(list));
   cite = (markup: string): string => (this.numbers.size ? linkCitations(markup, this.numbers) : markup);
   ids(cited: string[]): string[] {
     const out: string[] = [];
@@ -140,16 +147,19 @@ async function write(project: SiProject, plan: ImportPlan, sourceName: string, o
   const compounds = plan.compounds.filter((c) => c.keep);
   const result = newResult();
   const citer = new Citer(await addReferences(project, plan, result));
+  // (a compound's and a general procedure's citations are to the reference list of the section they are in)
+  const listOf = new Map<unknown, number>(((plan.sections ?? []) as ImportedSection[]).flatMap((s) => [...s.compounds, ...s.gps].map((x): [unknown, number] => [x, s.list ?? 0])));
+  const citerOf = (x: unknown): Citer => citer.for(listOf.get(x) ?? 0);
   await setCover(project, plan, result);
   const dataSections = await writeSections(project, plan, result, opts.figureFor ?? null, citer, !opts.sectionId);
   const gpIds = new Map<string, string>();
   const byCid = new Map<string, SiCompound>();
   const byObj = new Map<ImportedCompound, SiCompound>();
-  const fill = (comp: SiCompound, c: ImportedCompound): Promise<void> => fillCompound(project, comp, c, gpIds, mode, sourceName, opts, citer, result.notes);
+  const fill = (comp: SiCompound, c: ImportedCompound): Promise<void> => fillCompound(project, comp, c, gpIds, mode, sourceName, opts, citerOf(c), result);
   if (opts.sectionId) {
     const section = project.section(opts.sectionId);
     result.section_id = section.id;
-    for (const [k, v] of await writeGps(project, section, gps, result, citer)) gpIds.set(k, v);
+    for (const [k, v] of await writeGps(project, section, gps, result, citerOf)) gpIds.set(k, v);
     const report = project.idReport();
     const existing = new Map<string, SiCompound>();
     for (const comp of compoundsOf(section)) {
@@ -159,7 +169,7 @@ async function write(project: SiProject, plan: ImportPlan, sourceName: string, o
     for (const c of compounds) {
       const target = existing.get(c.cid);
       if (target) {
-        result.merged[c.cid] = await mergeCompound(project, target, c, gpIds, mode, sourceName, opts, citer, result.notes);
+        result.merged[c.cid] = await mergeCompound(project, target, c, gpIds, mode, sourceName, opts, citerOf(c), result);
         byObj.set(c, target);
         if (!byCid.has(c.cid)) byCid.set(c.cid, target);
       } else {
@@ -175,8 +185,8 @@ async function write(project: SiProject, plan: ImportPlan, sourceName: string, o
     const placed = new Set<unknown>(dataSections.flatMap(([, imp]) => [...imp.compounds, ...imp.gps]));
     const looseC = compounds.filter((c) => !placed.has(c));
     const looseG = gps.filter((g) => !placed.has(g));
-    if (looseC.length || looseG.length || !dataSections.length) {
-      // (no outline, or compounds outside it: one Data section, as before)
+    if (looseC.length || looseG.length) {
+      // (no outline, or compounds outside it: one Data section, as before; none for an import with no compound or procedure ticked)
       const section = await project.addSection('data', opts.sectionName || plan.section_name || 'Synthesis and Characterization', beforeSpectra(project));
       result.sections.push(section.id);
       dataSections.push([section, { compounds: looseC, gps: looseG }]);
@@ -187,7 +197,7 @@ async function write(project: SiProject, plan: ImportPlan, sourceName: string, o
       const mine = imp.compounds.filter((c) => c.keep);
       await project.setDefaultFields(section.id, usedKeys(mine, mode).map((k) => ({ key: k, required: REQUIRED.has(k) })));
       await project.setIdTable(section.id, mine.map((c) => c.cid));
-      for (const [k, v] of await writeGps(project, section, imp.gps.filter((g) => g.keep), result, citer)) gpIds.set(k, v);
+      for (const [k, v] of await writeGps(project, section, imp.gps.filter((g) => g.keep), result, citerOf)) gpIds.set(k, v);
     }
     result.section_id = dataSections.length ? dataSections[0][0].id : '';
     for (const [section, imp] of dataSections) {
@@ -214,10 +224,25 @@ function beforeSpectra(project: SiProject): number | undefined {
 
 // ---------------------------------------------------------------------- references, cover
 
-/** Add the kept references; {number as cited: [reference ids]} for the citations. */
-async function addReferences(project: SiProject, plan: ImportPlan, result: ApplyResult): Promise<Map<string, string[]>> {
+/** Add the kept references; for each of the SI's reference lists, {number as cited: [reference ids]} for the citations. */
+async function addReferences(project: SiProject, plan: ImportPlan, result: ApplyResult): Promise<(list: number) => Map<string, string[]>> {
   const found = (plan.references ?? []) as ImportedReference[];
-  const ids = new Map<number, string>();
+  const ids = new Map<number, string>(), maps = new Map<number, Map<string, string[]>>();
+  const listed = (list: number): Map<string, string[]> => { let m = maps.get(list); if (!m) maps.set(list, (m = citationMapFor(found, ids, list))); return m; };
+  // (a reference list that isn't saved over, one with a damaged entry say, takes no more: those it hasn't by their DOI are
+  // left out, and said, and the rest is imported, their citation numbers as text)
+  if (project.referencesHeld) {
+    const doiOf = (r: Json): string => String(r.doi ?? '').trim().toLowerCase();
+    const have = new Map(project.references.filter((r) => doiOf(r) && r.id).map((r) => [doiOf(r), String(r.id)]));
+    let out = 0;
+    for (const [k, r] of found.entries()) {
+      if (!r.keep) continue;
+      const id = have.get(doiOf(r.ref as unknown as Json));
+      if (id) { ids.set(k, id); result.references_known++; } else out++;
+    }
+    if (out) result.notes.push(`${out === 1 ? 'One reference was' : `${out} references were`} not imported, and ${out === 1 ? 'its citation number stays' : 'their citation numbers stay'} as text: ${project.referencesHeld}`);
+    return listed;
+  }
   for (let k = 0; k < found.length; k++) {
     const r = found[k];
     if (!r.keep) continue;
@@ -226,7 +251,7 @@ async function addReferences(project: SiProject, plan: ImportPlan, result: Apply
     if (project.references.length > before) result.references++;
     else result.references_known++;
   }
-  return citationMap(found, ids);
+  return listed;
 }
 
 /** The cover page's title, authors and affiliations, where the project has none (a title still the project's folder name counts as none). */
@@ -234,7 +259,7 @@ async function setCover(project: SiProject, plan: ImportPlan, result: ApplyResul
   const cover = plan.cover as ImportedCover | null;
   if (!cover || !cover.keep) return;
   const s = project.settings;
-  const folderName = project.folder.where.replace(/\\/g, '/').replace(/\/+$/, '').split('/').pop() ?? '';
+  const folderName = trimEndChars(project.folder.where.replace(/\\/g, '/'), '/').split('/').pop() ?? '';
   const title = String(s.title ?? '').trim();
   let changed = false;
   if (cover.title && (!title || title === folderName)) { s.title = cover.title; result.cover.push('title'); changed = true; }
@@ -276,7 +301,7 @@ async function writeSections(project: SiProject, plan: ImportPlan, result: Apply
     let parent = made.get(s.parent) ?? null;
     if (s.parent && !parent) parent = nearestMade(sections, s.parent, made);
     if (s.kind === 'general') {
-      let text = await resolve(project, 'general', s, result, figureFor, citer);
+      let text = await resolve(project, 'general', s, result, figureFor, citer.for(s.list ?? 0));
       const old = await project.readFrontText('general');
       if (old.trim()) text = trimEndNewlines(old) + '\n\n' + text;
       else if (s.name && s.name.trim().toLowerCase() !== 'general information') {
@@ -294,7 +319,7 @@ async function writeSections(project: SiProject, plan: ImportPlan, result: Apply
     result.sections.push(section.id);
     if (kind === 'data') data.push([section, s]);
     else {
-      await project.writeSectionText(section, await resolve(project, section, s, result, figureFor, citer));
+      await project.writeSectionText(section, await resolve(project, section, s, result, figureFor, citer.for(s.list ?? 0)));
       // (the captions read with the text kept by its figures and tables, as Chemweave keeps them: object-captions.ts)
       await project.liftSectionCaptions(section);
     }
@@ -313,7 +338,7 @@ function nearestMade(sections: ImportedSection[], key: string, made: Map<string,
   return null;
 }
 
-const PLACEHOLDER = /^(?<prefix>(?:!align\{\w+\}\s*)?)!(?<kind>figure|table)\{(?<key>\w+)\}(?<caption>.*)$/;
+const PLACEHOLDER = /^(?<prefix>(?:!align\{\w+\}\s*)?)!(?<kind>figure|table)\{(?<key>\w+)\}(?<caption>[^]*)$/;
 
 /** The figures a section's text places (as resolve() finds them). */
 function placedFigures(s: ImportedSection): ImportedFigure[] {
@@ -359,6 +384,8 @@ async function resolve(project: SiProject, owner: SiSection | 'general', s: Impo
       };
       for (const [k, v] of Object.entries(t)) if (!(k in table)) table[k] = v;
       delete table.id;
+      if (table.cut && !result.notes.includes(LONG_TABLE_NOTE)) result.notes.push(LONG_TABLE_NOTE);
+      delete table.cut;
       const stored = await project.addTextTable(owner, table);
       result.tables++;
       out.push(`${g.prefix}!table{${stored}} ${caption}`.trimEnd());
@@ -441,7 +468,7 @@ async function attachSpectra(project: SiProject, plan: ImportPlan, byCid: Map<st
 // ---------------------------------------------------------------------- general procedures, compounds
 
 /** {plan key: GP id}: new general procedures; one whose name the section has already is not made again, and its compounds keep their own sentence (not linked). */
-async function writeGps(project: SiProject, section: SiSection, gps: ImportedGP[], result: ApplyResult, citer: Citer): Promise<Map<string, string>> {
+async function writeGps(project: SiProject, section: SiSection, gps: ImportedGP[], result: ApplyResult, citerOf: (x: unknown) => Citer): Promise<Map<string, string>> {
   const low = (n: unknown): string => String(n ?? '').trim().toLowerCase();
   const have = new Set(project.generalProcedures(section).map((g) => low(g.name)));
   // (a general procedure's name is its own in the whole project, as a new one's is)
@@ -465,8 +492,8 @@ async function writeGps(project: SiProject, section: SiSection, gps: ImportedGP[
       name = String(gp.name);
     }
     imported.add(low(name));
-    await project.updateGeneralProcedure(id, { name, title: g.title, sentence: citer.cite(g.sentence) });
-    await project.writeGpText(id, citer.cite(g.text));
+    await project.updateGeneralProcedure(id, { name, title: g.title, sentence: citerOf(g.sentence_of ?? g).cite(g.sentence) });
+    await project.writeGpText(id, citerOf(g).cite(g.text));
     out.set(g.key, id);
     result.gps.push(id);
   }
@@ -494,6 +521,9 @@ function procedureText(c: ImportedCompound, linked: boolean): string {
   return (c.gp_sentence.trim() + (c.procedure ? ' ' + c.procedure : '')).trim();
 }
 
+/** A general procedure's placeholders for this compound, their citation numbers linked as in its sentence. */
+const citedValues = (c: ImportedCompound, citer: Citer): Json => Object.fromEntries(Object.entries(c.gp_values).map(([k, v]) => [k, citer.cite(v)]));
+
 function valuesFor(c: ImportedCompound, citer: Citer): Json {
   const values: Json = structuredClone(c.values) as Json;
   for (const k of Object.keys(values)) if (!ALL_FIELDS.has(k)) delete values[k];
@@ -502,30 +532,43 @@ function valuesFor(c: ImportedCompound, citer: Citer): Json {
     // the literature sentence's citation numbers → the imported references
     const ids = citer.ids(c.cites);
     refs.refs = ids.length ? ids : (refs.refs ?? []);
+    // (a number of no reference imported stays in the sentence as printed, not lost)
+    const left = c.cites.filter((n) => !citer.numbers.has(n));
+    if (left.length) refs.text = `${rstrip(String(refs.text ?? ''), '. ')} [${left.join(', ')}].`;
   }
   return values;
 }
 
+/** The note for a compound whose only structure, the drawing's picture, could not be read. */
+const pictureUnread = (c: ImportedCompound): string => `${c.cid || c.name || 'A compound'}: the picture of its structure could not be read, so it was not imported. Draw the structure on the compound's page.`;
+
 /**
  * The imported structure (with its ChemDraw picture when `pictureFor` makes one). A typed HRMS
- * formula that the structure now gives is dropped (the structure gives it). Gives whether it was set.
+ * formula that the structure now gives is dropped (the structure gives it). Gives what was set, or null.
  * A molfile with an atom list ([C,N]) is a query with no formula, which the reader would narrow to
  * its first element: it isn't stored, and `notes` says so (as Paste Structure and the Live Link refuse one).
  */
-async function setStructure(project: SiProject, comp: SiCompound, c: ImportedCompound, opts: ApplyOptions, notes: string[]): Promise<boolean> {
+async function setStructure(project: SiProject, comp: SiCompound, c: ImportedCompound, opts: ApplyOptions, notes: string[]): Promise<'drawn' | 'cut' | 'picture' | null> {
   if (c.picture_pdf && c.use_structure && !c.structure) {
     // From a PDF: only the drawing, as the structure's picture (its formula, for the HRMS, is the typed one).
     await setStructureImage(project, comp, c.picture_pdf, c.picture_ext || '.pdf', null, '', 'user');
-    return true;
+    return 'cut';
   }
-  if (!(c.structure && c.use_structure)) return false;
+  if (c.structure_picture && c.use_structure && !c.structure) {
+    // (a drawing with an element list: only its picture, the import's warnings say why)
+    const picture = opts.pictureFor ? await opts.pictureFor(c.structure_picture).catch(() => null) : null;
+    if (picture) await setStructureImage(project, comp, picture[0], picture[1], picture[2], picture[3], 'chemdraw');
+    else notes.push(pictureUnread(c));
+    return picture && 'picture';
+  }
+  if (!(c.structure && c.use_structure)) return null;
   if (pastedMolfileQueries(c.structure).refused) {
     // (only the molfile is refused: the drawing's picture, from the PDF or ChemDraw, is still kept as the structure's picture)
     const pdf = c.picture_pdf ? [c.picture_pdf, c.picture_ext || '.pdf', null, ''] as const : null;
     const picture = pdf ?? (opts.pictureFor && c.structure_picture ? await opts.pictureFor(c.structure_picture).catch(() => null) : null);
     if (picture) await setStructureImage(project, comp, picture[0], picture[1], picture[2], picture[3], pdf ? 'user' : 'chemdraw');
     notes.push(`${c.cid || compoundName(comp) || 'A compound'}: the structure has an atom list (such as [C,N]), which is a query and has no formula, so it was not imported${picture ? ' (its picture was)' : ''}. Draw it on the compound's page.`);
-    return !!picture;
+    return picture && (pdf ? 'cut' : 'picture');
   }
   try {
     await project.setStructure(comp, c.structure);
@@ -536,11 +579,11 @@ async function setStructure(project: SiProject, comp: SiCompound, c: ImportedCom
     const kept = project.hasStructure(comp) && (await project.readStructure(comp).catch(() => '')).trimEnd() === c.structure.trimEnd();
     if (kept) {
       notes.push(`${who}: the structure was imported, but the compound's details could not be saved with it (${why}). Check the compound's page.`);
-      return true;
+      return 'drawn';
     }
     // (said, so a compound made without its structure isn't taken for one made whole)
     notes.push(`${who}: the structure could not be saved (${why}), so it was not imported. Draw or paste it on the compound's page.`);
-    return false;
+    return null;
   }
   const picture = opts.pictureFor && c.structure_picture ? await opts.pictureFor(c.structure_picture).catch(() => null) : null;
   if (picture) await setStructureImage(project, comp, picture[0], picture[1], picture[2], picture[3], 'chemdraw');
@@ -556,7 +599,7 @@ async function setStructure(project: SiProject, comp: SiCompound, c: ImportedCom
       }
     } catch { /* (a formula that can't be read: kept as typed) */ }
   }
-  return true;
+  return 'drawn';
 }
 
 /** A picture stored as the structure's own (structure_image.<ext>, its vector original beside it), as SI Assistant keeps a pasted ChemDraw picture. */
@@ -572,36 +615,38 @@ async function setStructureImage(project: SiProject, comp: SiCompound, bytes: Ui
   await project.saveCompound(comp);
 }
 
-async function fillCompound(project: SiProject, comp: SiCompound, c: ImportedCompound, gpIds: Map<string, string>, mode: PrintMode, sourceName: string, opts: ApplyOptions, citer: Citer, notes: string[]): Promise<void> {
+async function fillCompound(project: SiProject, comp: SiCompound, c: ImportedCompound, gpIds: Map<string, string>, mode: PrintMode, sourceName: string, opts: ApplyOptions, citer: Citer, result: ApplyResult): Promise<void> {
   const linked = !!(c.gp_key && gpIds.has(c.gp_key));
   const values = valuesFor(c, citer);
   const v = valuesOf(comp);
   Object.assign(v, values);
   if (c.name) v.name = { text: c.name };
-  if (linked) v.procedure = { gp: gpIds.get(c.gp_key)!, values: { ...c.gp_values } };
-  const keys: string[] = FIELD_ORDER.filter((k) => k in values || k === 'procedure');
+  if (linked) v.procedure = { gp: gpIds.get(c.gp_key)!, values: citedValues(c, citer) };
+  const keys: string[] = FIELD_ORDER.filter((k) => k in values || k === 'procedure' || (k === 'name' && !!c.name));
   if (mode === PRINT_AS_IMPORTED) keys.push('si_text');
   await project.addFields(comp, keys.map((k) => ({ key: k })));
   await project.writeCompoundText(comp, 'procedure', citer.cite(procedureText(c, linked)));
   if (mode === PRINT_AS_IMPORTED) await project.writeCompoundText(comp, 'si_text', citer.cite(c.original));
   await writeNotes(project, comp, c, sourceName);
-  await setStructure(project, comp, c, opts, notes);
+  const got = await setStructure(project, comp, c, opts, result.notes);
+  if (got) result.structures[got]++;
 }
 
 /**
  * Whether any box of a field with several (a yield's percent, say) has something typed in. A box
  * still holding the choice the program fills in on a new page (ESI, [M+H]+, ATR, HPLC) is not
  * typed in: the imported result would be skipped for it. (One typed to be the same as that
- * choice can't be told apart; the other boxes then decide, and what is typed there is kept.)
+ * choice can't be told apart, but for an HRMS adduct marked typed; the other boxes then decide,
+ * and what is typed there is kept.)
  */
 const partlyTyped = (def: FieldDef, value: unknown): boolean => {
   if (def.kind !== 'parts' || !isObj(value)) return false;
-  const factory = new Map((def.parts ?? []).map((p) => [p.key, partText(p.default).trim()]));
-  return Object.entries(value).some(([k, x]) => { const t = partText(x).trim(); return t !== '' && t !== (factory.get(k) ?? ''); });
+  const parts = new Map((def.parts ?? []).map((p) => [p.key, p]));
+  return Object.keys(value).some((k) => typedPart(def, parts.get(k), value, k) !== '');
 };
 
 /** Fill the existing compound's empty fields; the labels of those left as they were. */
-async function mergeCompound(project: SiProject, comp: SiCompound, c: ImportedCompound, gpIds: Map<string, string>, mode: PrintMode, sourceName: string, opts: ApplyOptions, citer: Citer, notes: string[]): Promise<string[]> {
+async function mergeCompound(project: SiProject, comp: SiCompound, c: ImportedCompound, gpIds: Map<string, string>, mode: PrintMode, sourceName: string, opts: ApplyOptions, citer: Citer, result: ApplyResult): Promise<string[]> {
   const kept: string[] = [];
   const values = valuesFor(c, citer);
   const added: string[] = [];
@@ -629,7 +674,7 @@ async function mergeCompound(project: SiProject, comp: SiCompound, c: ImportedCo
     if (c.procedure || c.gp_sentence) kept.push(proc.label);
   } else {
     const linked = !!(c.gp_key && gpIds.has(c.gp_key));
-    if (linked) v.procedure = { gp: gpIds.get(c.gp_key)!, values: { ...c.gp_values } };
+    if (linked) v.procedure = { gp: gpIds.get(c.gp_key)!, values: citedValues(c, citer) };
     await project.writeCompoundText(comp, 'procedure', citer.cite(procedureText(c, linked)));
     added.push('procedure');
   }
@@ -638,10 +683,13 @@ async function mergeCompound(project: SiProject, comp: SiCompound, c: ImportedCo
     added.push('si_text');
   }
   await project.addFields(comp, FIELD_ORDER.filter((k) => added.includes(k)).map((k): FieldEntry => ({ key: k })));
-  if ((c.structure || c.picture_pdf) && c.use_structure) {
-    const image = isObj(v.structure) && String(v.structure.image_override ?? '');
-    if (project.hasStructure(comp) || image) kept.push(ALL_FIELDS.get('structure')!.label);
-    else await setStructure(project, comp, c, opts, notes);
+  const image = isObj(v.structure) && String(v.structure.image_override ?? '');
+  if (project.hasStructure(comp) || image) {
+    result.structures.had++;
+    if ((c.structure || c.picture_pdf || c.structure_picture) && c.use_structure) kept.push(ALL_FIELDS.get('structure')!.label);
+  } else {
+    const got = await setStructure(project, comp, c, opts, result.notes);
+    if (got) result.structures[got]++;
   }
   await writeNotes(project, comp, c, sourceName);
   return kept;

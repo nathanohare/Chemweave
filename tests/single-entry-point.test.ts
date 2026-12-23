@@ -32,6 +32,16 @@ export interface EntryRule {
 
 export const RULES: EntryRule[] = [
   {
+    use: 'readChemdrawObject',
+    home: 'src/io/chemdraw-object.ts',
+    raw: 'cdxToCdxml',
+    scope: ['src/'],
+    // (the others open a .cdx file or ChemDraw's own clipboard copy, not an object in an Office file)
+    owners: ['src/io/cdx.ts', 'src/io/chemdraw-object.ts', 'src/workspace.ts', 'src/library/structures.ts', 'src/cli/ops.ts', 'src/io/batch-convert.ts', 'src/io/clipboard.ts', 'src/si/ms-read.ts'],
+    known: {},
+    why: 'what reading a ChemDraw object found (stereochemistry not kept, element lists) was said for PowerPoint files only: each reader took the drawing and dropped the notes (coordinators #1187)',
+  },
+  {
     use: 'isStepArrow',
     home: 'src/chem/reaction.ts',
     raw: 'isReactionArrow',
@@ -46,8 +56,18 @@ export const RULES: EntryRule[] = [
     raw: 'extractDrawing',
     scope: ['src/'],
     owners: ['src/io/extract-drawing.ts', 'src/io/picture-embed.ts'],
-    known: { 'src/editor/editor.ts': 4, 'src/io/clipboard.ts': 3, 'src/io/ole-kept.ts': 1, 'src/io/pptx-write.ts': 3, 'src/main.ts': 6 },
+    known: { 'src/io/ole-kept.ts': 1, 'src/io/pptx-write.ts': 3, 'src/main.ts': 3 },
     why: 'hidden items went out in PowerPoint structure pictures and the Ctrl+C metafile: a drawing reaches other programs by about ten paths, and the first fix covered the four menu exports (#1002)',
+  },
+  // (extractDrawing with a resonance hybrid's charge kept: the uses moved from the rule above, and no more)
+  {
+    use: 'embedDrawingOf',
+    home: 'src/io/picture-embed.ts',
+    raw: 'copiedDrawing',
+    scope: ['src/'],
+    owners: ['src/io/extract-drawing.ts', 'src/io/picture-embed.ts'],
+    known: { 'src/editor/editor.ts': 4, 'src/io/clipboard.ts': 3, 'src/main.ts': 3 },
+    why: 'hidden items went out in PowerPoint structure pictures and the Ctrl+C metafile (#1002): a copy of part of a drawing is held to the same rule by either name',
   },
   {
     use: 'genericNamesOf',
@@ -93,8 +113,7 @@ export const RULES: EntryRule[] = [
     raw: 'atomCharge',
     scope: ['src/'],
     owners: ['src/label-charge.ts', 'src/chem/species.ts'],
-    // (warnings.ts: a plain ring carbon's charge, where the two agree; it came in with #1181 while this check was being written)
-    known: { 'src/chem/aromatic.ts': 1, 'src/chem/warnings.ts': 1, 'src/io/chem-formats.ts': 1 },
+    known: { 'src/chem/aromatic.ts': 1 },
     why: "an atom's charge is read in many places, and a contracted label's group (BF4−) or a label's written charge (NMe3+) was missed by each new one: salts split or merged wrongly (#1153, #1165)",
   },
   {
@@ -103,8 +122,29 @@ export const RULES: EntryRule[] = [
     raw: 'labelAtomAt',
     scope: ['src/'],
     owners: ['src/chem/labels.ts'],
-    known: { 'src/chem/expand.ts': 1, 'src/chem/group-smiles.ts': 1, 'src/chem/molfile.ts': 1 },
+    known: { 'src/chem/expand.ts': 1, 'src/chem/group-smiles.ts': 1 },
     why: 'which atom of a label a bond joins, and whether a line from a metal is a lone pair given to it, was read one way by the writer and another by the reader and the H count (#1133, #1168)',
+  },
+  {
+    use: 'pictureSvgToShare',
+    home: 'src/render/picture.ts',
+    raw: 'pictureSvg',
+    scope: ['src/'],
+    owners: ['src/render/picture.ts'],
+    // (previews in the app's own windows; png.ts makes a bitmap, which holds only what shows; office-options.ts
+    // cuts the picture itself first, and says when it couldn't)
+    known: { 'src/cli/png.ts': 1, 'src/io/clipboard.ts': 1, 'src/io/office-options.ts': 3, 'src/main.ts': 6, 'src/ui/format-favorites.ts': 1, 'src/ui/import-review.ts': 1 },
+    why: 'an SVG given to others must have the cropped-away part of a picture cut out, not only hidden: Copy as SVG and Export did it, Word and PowerPoint pictures did not (#810, #1137)',
+  },
+  {
+    use: 'cxLeftOutNote',
+    home: 'src/chem/reaction-io.ts',
+    raw: 'cxSmilesLeftOut',
+    scope: ['src/'],
+    owners: ['src/chem/reaction-io.ts'],
+    // (Paste joins the names into its own note with the query features a molfile drops)
+    known: { 'src/main.ts': 1 },
+    why: 'what a pasted or typed CXSMILES loses in a drawing is said by every path that draws one: several paths (typing a SMILES, Insert ▸ Structure from Name, the Assistant) each needed its own copy of the note',
   },
 ];
 
@@ -131,12 +171,50 @@ const calleeText = (c: ts.CallExpression, sf: ts.SourceFile): string => c.expres
 
 export const RAW_FORMS: RawForm[] = [
   {
+    use: 'structureMover (src/chem/move-structure.ts; repeatBracketsOf for a mover of its own)',
+    what: 'doc.moveAtoms() on a whole structure, which leaves its repeat brackets behind',
+    scope: ['src/'],
+    isRaw: (n) => ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === 'moveAtoms',
+    // (these move everything there is, take the brackets along themselves (arrange, editor),
+    // or place a structure just made, which has none: polymer.ts and expand.ts work on a unit or a ligand)
+    known: {
+      'src/chem/expand.ts': 1, 'src/chem/markush.ts': 1, 'src/chem/move-structure.ts': 2, 'src/chem/polymer.ts': 1, 'src/cli/figures.ts': 1,
+      'src/cli/ops.ts': 2, 'src/deck/deck.ts': 1, 'src/editor/arrange.ts': 1, 'src/editor/editor.ts': 1,
+      'src/model.ts': 1, 'src/si/scheme-draw.ts': 1,
+    },
+    why: "a repeat group is the atoms its brackets enclose: a structure moved without them is another compound (hexane drawn as CH3-[CH2]4-CH3 read as propane), and each command that moved one had to remember it (Clean Up Reaction did; Arrange Scheme, a fitted arrow, Align and a paste moved clear didn't)",
+  },
+  {
+    use: 'structureMover (src/chem/move-structure.ts), or relaidWithBrackets (src/chem/bracket-refit.ts) for a new layout',
+    what: 'doc.updateAtom(id, { x, y }) in a loop: atoms moved one by one, which leaves their repeat brackets behind',
+    scope: ['src/'],
+    // (only places written out in the call: ones worked out before, updateAtom(id, p), or spread in, ...at(a), can't be told from other changes)
+    isRaw: (n) => {
+      if (!ts.isCallExpression(n) || !ts.isPropertyAccessExpression(n.expression) || n.expression.name.text !== 'updateAtom') return false;
+      const to = n.arguments[1];
+      if (!to || !ts.isObjectLiteralExpression(to) || !to.properties.some((p) => p.name?.getText() === 'x')) return false;
+      for (let p: ts.Node = n.parent; p; p = p.parent) {
+        if (ts.isIterationStatement(p, false)) return true;
+        if (ts.isCallExpression(p) && ts.isPropertyAccessExpression(p.expression) && p.expression.name.text === 'forEach') return true;
+        if (ts.isFunctionDeclaration(p) || ts.isMethodDeclaration(p)) return false;
+      }
+      return false;
+    },
+    // (when the check began. These take the brackets along: arrange, editor, drawing-styles. The rest move everything, a structure
+    // just made, or an atom or group within a structure; some of those may leave brackets behind)
+    known: {
+      'src/chem/chemgeom.ts': 1, 'src/chem/markush.ts': 1, 'src/chem/place3d.ts': 1, 'src/chem/push-electrons.ts': 6, 'src/chem/ring-views.ts': 1, 'src/chem/templates.ts': 1,
+      'src/design/torsion.ts': 1, 'src/drawing-styles.ts': 1, 'src/editor/arrange.ts': 1, 'src/editor/editor.ts': 1, 'src/editor/perspective.ts': 1, 'src/model.ts': 1, 'src/recognise/editable.ts': 1,
+    },
+    why: 'Clean Up Structure and the drawing style moved atoms this way and left the brackets: CH3-[CH2]4-CH3 became propane',
+  },
+  {
     use: 'drawnAtomIds (src/editor/frames.ts)',
     what: 'doc.atoms.keys(), .values(), .entries(), .forEach() or for…of doc.atoms taken as "every structure"',
     scope: ['src/main.ts'],
     isRaw: (n, sf) => (ts.isCallExpression(n) && /^(this\.)?doc\.atoms\.(keys|values|entries|forEach)$/.test(calleeText(n, sf)))
       || (ts.isForOfStatement(n) && /^(this\.)?doc\.atoms$/.test(n.expression.getText(sf).replace(/\s+/g, ''))),
-    known: { 'src/main.ts': 7 },
+    known: { 'src/main.ts': 6 },
     why: "a command with nothing picked works on what is drawn: every atom took in a hidden figure's and a hidden PowerPoint object's (#1154, #1165)",
   },
   {
@@ -154,7 +232,7 @@ export const RAW_FORMS: RawForm[] = [
         && /^\(?\w+(?:\??\.atom)?\??\.charge\b/.test(n.right.getText(sf).trim());
     },
     // (when the check began; some sum a label's or a file's own atoms, which a review may clear)
-    known: { 'src/chem/balance.ts': 2, 'src/chem/group-formula.ts': 1, 'src/chem/group-smiles.ts': 1, 'src/chem/labels.ts': 1, 'src/chem/qm-input.ts': 2, 'src/chem/warnings.ts': 1, 'src/io/cdxml.ts': 1, 'src/io/chem-formats.ts': 5, 'src/si/si-import-structures.ts': 1, 'src/ui/analysis-panel.ts': 1 },
+    known: { 'src/chem/balance.ts': 2, 'src/chem/group-formula.ts': 1, 'src/chem/labels.ts': 1, 'src/chem/qm-input.ts': 2, 'src/chem/warnings.ts': 1, 'src/io/cdxml.ts': 1, 'src/io/chem-formats.ts': 5, 'src/si/si-import-structures.ts': 1, 'src/ui/analysis-panel.ts': 1 },
     why: "a fragment's charge summed atom by atom misses a contracted label's group (BF4−) and a label's written charge (NMe3+): salts split or merged wrongly (#1153, #1165)",
   },
   {
@@ -224,7 +302,7 @@ export const RAW_FORMS: RawForm[] = [
     known: {
       'src/deck/animation.ts': 1, 'src/deck/canvas-export.ts': 3, 'src/document/math.ts': 1, 'src/io/cdxml.ts': 1, 'src/io/docx-read.ts': 2,
       'src/io/pptx-background.ts': 2, 'src/io/pptx-comments.ts': 2, 'src/io/pptx-keep.ts': 2, 'src/io/pptx-read.ts': 7, 'src/io/word-shape-path.ts': 2,
-      'src/io/xlsx-chart.ts': 3, 'src/io/xlsx-format.ts': 4, 'src/io/xlsx-notes.ts': 3, 'src/io/xlsx-pivot.ts': 3, 'src/io/xlsx-print.ts': 1,
+      'src/io/xlsx-chart.ts': 3, 'src/io/xlsx-format.ts': 1, 'src/io/xlsx-notes.ts': 3, 'src/io/xlsx-pivot.ts': 3, 'src/io/xlsx-print.ts': 1,
       'src/io/xlsx-view.ts': 3, 'src/io/xlsx.ts': 4, 'src/sheet/query.ts': 2, 'src/si/ms-read.ts': 1, 'src/si/ms-reports.ts': 1,
       'src/si/si-import-read.ts': 2,
     },
@@ -354,7 +432,7 @@ describe('one way in (single entry points)', () => {
   });
 
   it('counts a raw form by its call, not in comments or strings, and only in its scope', () => {
-    const form = RAW_FORMS[0];
+    const form = RAW_FORMS.find((f) => f.use.startsWith('drawnAtomIds'))!;
     const code = "const a = [...doc.atoms.keys()]; // doc.atoms.keys()\nconst s = 'doc.atoms.values()'; doc.atoms.values(); other.atoms.keys(); doc.atoms.get(1);\nthis.doc.atoms.forEach(f); for (const [id] of doc.atoms) f(id); for (const x of doc.bonds) f(x);";
     expect(rawFormCounts(form, [{ path: 'src/main.ts', code }, { path: 'src/other.ts', code }])).toEqual({ 'src/main.ts': 4 });
     const docx = RAW_FORMS.find((f) => f.use.startsWith('writeDocx'))!;

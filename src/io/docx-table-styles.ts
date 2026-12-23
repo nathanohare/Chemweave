@@ -6,6 +6,7 @@
 
 import type { BorderLine, BorderSide, CellBorders, CellMargins, RowHeight, TableData, TableFloat, TableLook } from '../model';
 import { kid, kids } from './ooxml';
+import { xmlChars } from './xml';
 import { twips } from './docx-base';
 import { coveringCell } from '../table';
 import { DEFAULT_LOOK, PART_ORDER, resolveTable, type PartName, type StyleEdge, type StylePart, type TableStyleDef } from '../document/table-styles';
@@ -83,7 +84,7 @@ export function tableStyleXml(def: TableStyleDef): string {
     `<w:style w:type="table" w:styleId="${escapeXml(def.id)}"><w:name w:val="${escapeXml(def.name)}"/><w:basedOn w:val="TableNormal"/><w:uiPriority w:val="${def.group === 'Plain' ? 40 : 46}"/>`,
     '<w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>',
     rPr(whole),
-    `<w:tblPr><w:tblStyleRowBandSize w:val="1"/><w:tblStyleColBandSize w:val="1"/>${bordersXml('tblBorders', whole.borders)}</w:tblPr>`,
+    `<w:tblPr><w:tblStyleRowBandSize w:val="${def.rowBand ?? 1}"/><w:tblStyleColBandSize w:val="${def.colBand ?? 1}"/>${bordersXml('tblBorders', whole.borders)}</w:tblPr>`,
     whole.fill ? `<w:tcPr>${shd(whole.fill)}</w:tcPr>` : '',
   ];
   for (const name of PART_ORDER) {
@@ -98,7 +99,7 @@ export function tableStyleXml(def: TableStyleDef): string {
 }
 
 function escapeXml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  return xmlChars(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 // ---------------------------------------------------------------- reading
@@ -193,7 +194,15 @@ export function readTableStyle(id: string, name: string, chain: Element[], a: At
     const was = parts[k] ?? {};
     parts[k] = { ...was, ...p, ...(p.borders || was.borders ? { borders: { ...was.borders, ...p.borders } } : {}) };
   };
+  // how many rows and columns a band takes (17.7.6.7 tblStyleRowBandSize, 17.7.6.5 tblStyleColBandSize; one unless it says)
+  let rowBand = 1, colBand = 1;
+  const size = (el: Element, tag: string, was: number) => {
+    const v = a(kid(el, 'tblPr', tag));
+    return v !== null && /^\d{1,5}$/.test(v) && Number(v) > 0 ? Number(v) : was;
+  };
   for (const el of chain) {
+    rowBand = size(el, 'tblStyleRowBandSize', rowBand);
+    colBand = size(el, 'tblStyleColBandSize', colBand);
     mergePart('whole', readPart(kid(el, 'rPr'), kid(el, 'tcPr'), kid(el, 'tblPr', 'tblBorders') ?? kid(el, 'tcPr', 'tcBorders'), a, on, fillOf));
     for (const sp of kids(el, 'tblStylePr')) {
       const k = TYPE_PART[a(sp, 'type') ?? ''];
@@ -201,7 +210,7 @@ export function readTableStyle(id: string, name: string, chain: Element[], a: At
       mergePart(k, readPart(kid(sp, 'rPr'), kid(sp, 'tcPr'), kid(sp, 'tcPr', 'tcBorders') ?? kid(sp, 'tblPr', 'tblBorders'), a, on, fillOf));
     }
   }
-  return { id, name, group: 'Custom', parts };
+  return { id, name, group: 'Custom', parts, ...(rowBand > 1 ? { rowBand } : {}), ...(colBand > 1 ? { colBand } : {}) };
 }
 
 /** Does a style do more than draw lines round every cell (shading, text, or parts of its own)? */
@@ -213,7 +222,7 @@ export function styleIsRich(def: TableStyleDef): boolean {
 
 /** Two styles that draw the same (to tell a built-in style written here from one changed in Word). */
 export function sameStyle(a: TableStyleDef, b: TableStyleDef): boolean {
-  return canon(a.parts) === canon(b.parts);
+  return canon(a.parts) === canon(b.parts) && (a.rowBand ?? 1) === (b.rowBand ?? 1) && (a.colBand ?? 1) === (b.colBand ?? 1);
 }
 
 function canon(parts: TableStyleDef['parts']): string {

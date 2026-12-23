@@ -1,7 +1,8 @@
-import { popupHost } from './popup-host';
+import { isModal, popupHost } from './popup-host';
 import { closeTip, infoIcon, toggleTip } from './info-tip';
 import { onAction, onFirst, ownRoot, toolButton } from './dev-capture';
 import { parseAction } from '../editor/keymap';
+import { isTypingField } from '../editor/field-keys';
 
 /**
  * Developer ▸ Inspect Element: point at any part of the window to see its standard UI name, the
@@ -79,7 +80,7 @@ export function classify(el: Element): UiPart {
   // standard controls
   // a window shown as a page of the Settings window (dialog-host.ts) is a page, not a window
   if (tag === 'dialog' && has(el, 'embedded')) return P('Settings Page', 'One page of the Settings window, chosen from the list on its left.');
-  if (tag === 'dialog') return el.hasAttribute('open') && el.matches(':modal')
+  if (tag === 'dialog') return el.hasAttribute('open') && isModal(el)
     ? P('Dialog Box (modal)', 'A window that must be closed before you can work in the rest of Chemweave.')
     : P('Dialog Box', 'A window of settings or a message.');
   if (role === 'menubar') return P('Menu Bar', 'The row of menu names.');
@@ -399,9 +400,8 @@ export const POINTER_EVENTS = ['pointerdown', 'pointerup', 'click', 'auxclick', 
 /** A field the person is typing in: the arrows and Ctrl+C there are theirs, not the inspector's. */
 export function isTypingTarget(t: EventTarget | null): boolean {
   if (!(t instanceof Element)) return false;
-  // (a drop-down list is not typed in: its arrow keys change a setting, so they are kept from it)
-  if (t.closest('input, textarea, [contenteditable=""], [contenteditable="true"]')) return true;
-  return false;
+  // (a drop-down list, slider or option button is not typed in: its arrow keys change a setting, so they are kept from it)
+  return isTypingField(t) || !!t.closest('[contenteditable=""], [contenteditable="true"]');
 }
 
 /**

@@ -3,7 +3,7 @@
 // the size needed nearest the middle of the window is found.
 
 import type { Doc } from '../model';
-import { arrowPoints, turnsIn } from '../objects';
+import { arrowPoints, shapeRect, turnsIn } from '../objects';
 import type { Rect, Vec } from '../geom';
 
 /**
@@ -48,7 +48,8 @@ export function freeSpace(doc: Doc, w: number, h: number, near: Vec, margin: num
     // (a straight arrow is just its two ends: its shaft is marked too)
     for (let i = 1; i < pts.length; i++) along(pts[i - 1], pts[i]);
   }
-  for (const s of doc.shapes.values()) fill({ x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) });
+  // (a turned shape takes the room its turned box does; coordinators #1151)
+  for (const s of doc.shapes.values()) fill(shapeRect(s));
   // sums over the grid, so any rectangle's count of used cells takes four look-ups
   const sum = new Uint32Array((gw + 1) * (gh + 1));
   for (let j = 0; j < gh; j++) {

@@ -1,12 +1,16 @@
 // SVG pictures of a drawing, from the same recorded shapes and text as the EMF pictures.
 
+import { xmlChars } from '../io/xml';
 import { Item, Seg, ImageItem, parseColor } from './vector';
-import { EmfBox, placed, type EmfPixels } from './emf';
+import { EmfBox, keepLastPart, ownPixels, placed, type EmfPixels, type ReadPixels } from './emf';
 import { rgbaToPng } from './emf-read';
 import { showableSrc } from './images';
+import { CSS_COLOR_NAMES, colorChannels, cssLower, isCssColor } from './css-color';
 import { cssString } from './css-string';
+import { turnedSvgImage } from './upright';
 import { cropFraction } from './crop';
 import { visualText } from '../text/bidi';
+import { LeftOutPictures, type LeftOutPicture } from './left-out';
 
 const n = (v: number): string => String(Math.round(v * 100) / 100);
 
@@ -14,14 +18,17 @@ function pathData(segs: Seg[]): string {
   return segs.map((s) => (s.k === 'Z' ? 'Z' : s.k === 'C' ? `C${n(s.x1)} ${n(s.y1)} ${n(s.x2)} ${n(s.y2)} ${n(s.x)} ${n(s.y)}` : `${s.k}${n(s.x)} ${n(s.y)}`)).join('');
 }
 
-const esc = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const esc = (t: string): string => xmlChars(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /**
  * A fill or stroke colour as attributes. See-through colours become a plain colour and an
- * opacity, which every SVG reader takes (PowerPoint's and Word's don't all read rgba()).
+ * opacity, which every SVG reader takes (PowerPoint's and Word's don't all read rgba()). A colour
+ * SVG 1.1 has (#rgb, #rrggbb, a name) goes in as written, as does a word that is a colour only
+ * where it is shown (currentcolor); any other text is black, as in the EMF, EPS and PDF writers.
  */
 function paint(attr: 'fill' | 'stroke', colour: string): string {
-  if (!/^rgba?\(/i.test(colour.trim())) return `${attr}="${esc(colour)}"`;
+  const c = cssLower(colour.trim());
+  if (/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/.test(c) || CSS_COLOR_NAMES.has(c) || (isCssColor(c) && !colorChannels(c))) return `${attr}="${esc(colour)}"`;
   const { r, g, b, a } = parseColor(colour);
   const hex = '#' + [r, g, b].map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
   return `${attr}="${hex}"${a < 1 ? ` ${attr}-opacity="${n(Math.max(0, a))}"` : ''}`;
@@ -40,11 +47,14 @@ function clipName(prefix: string, outline: string): string {
 /** A picture, cropped by drawing it larger inside a clip (SVG's way of showing part of an image); `defined` holds the clips already written. */
 function svgImage(item: ImageItem, defined: Set<string>): string {
   // a Windows metafile goes in as its SVG copy (an SVG viewer can't show EMF)
-  const it = { ...item, src: showableSrc(item.src) ?? item.src };
+  // (and one whose data isn't here has nothing to draw)
+  const src = showableSrc(item.src) ?? (item.src.startsWith('data:') ? item.src : null);
+  if (!src) return '';
+  const it = { ...item, src };
   const c = it.crop;
   const rx = it.radius ? ` rx="${n(it.radius)}"` : '';
   if ((!c || !(c.l || c.t || c.r || c.b)) && !rx) {
-    return `<image x="${n(it.x)}" y="${n(it.y)}" width="${n(it.w)}" height="${n(it.h)}" preserveAspectRatio="none" href="${esc(it.src)}"/>`;
+    return turnedSvgImage(it.src, it.x, it.y, it.w, it.h) ?? `<image x="${n(it.x)}" y="${n(it.y)}" width="${n(it.w)}" height="${n(it.h)}" preserveAspectRatio="none" href="${esc(it.src)}"/>`;
   }
   const k = c ?? { l: 0, t: 0, r: 0, b: 0 };
   const W = it.w / cropFraction(k.l, k.r), H = it.h / cropFraction(k.t, k.b);
@@ -53,8 +63,83 @@ function svgImage(item: ImageItem, defined: Set<string>): string {
   // (a clip is written once, however many pictures use it)
   const clip = defined.has(id) ? '' : `<clipPath id="${id}">${rect}</clipPath>`;
   defined.add(id);
-  return clip +
-    `<image clip-path="url(#${id})" x="${n(it.x - k.l * W)}" y="${n(it.y - k.t * H)}" width="${n(W)}" height="${n(H)}" preserveAspectRatio="none" href="${esc(it.src)}"/>`;
+  return clip + (turnedSvgImage(it.src, it.x - k.l * W, it.y - k.t * H, W, H, ` clip-path="url(#${id})"`) ??
+    `<image clip-path="url(#${id})" x="${n(it.x - k.l * W)}" y="${n(it.y - k.t * H)}" width="${n(W)}" height="${n(H)}" preserveAspectRatio="none" href="${esc(it.src)}"/>`);
+}
+
+/** Pixels as a JPEG data URL, or null when some are see-through or there is no browser to make one. */
+function jpegOf(px: EmfPixels): string | null {
+  if (typeof document === 'undefined') return null;
+  for (let i = 3; i < px.rgba.length; i += 4) if (px.rgba[i] < 255) return null;
+  try {
+    const c = document.createElement('canvas');
+    c.width = px.w;
+    c.height = px.h;
+    const g = c.getContext('2d');
+    if (!g) return null;
+    const data = g.createImageData(px.w, px.h);
+    data.data.set(px.rgba);
+    g.putImageData(data, 0, 0);
+    const url = c.toDataURL('image/jpeg', 0.92);
+    c.width = c.height = 0;   // (its memory freed now)
+    return url.startsWith('data:image/jpeg') ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The most cut pictures CutPictures keeps, and the most characters of them (and of the pictures they were cut from). */
+const MOST_CUT = 128, MOST_CUT_CHARS = 64 * 1024 * 1024;
+/** How long (ms) cut pictures are kept after the last save that used them. */
+const CUT_KEPT_FOR = 5 * 60_000;
+
+/**
+ * Cut pictures (cropPicturesForSvg) kept from one save to the next, so that AutoSave doesn't read, cut and pack the same
+ * photo each time. Found by the whole picture, its crop, its size and the resolution: another of any of these is cut
+ * anew. The ones not used for longest go first, past MOST_CUT of them or MOST_CUT_CHARS; and all of them
+ * CUT_KEPT_FOR after the last use, so that a document closed leaves none behind.
+ */
+export class CutPictures {
+  private list: { key: string; src: string; cut: string }[] = [];
+  private chars = 0;
+  private letGo: ReturnType<typeof setTimeout> | undefined;
+  constructor(private most = MOST_CUT, private mostChars = MOST_CUT_CHARS) {}
+
+  /** Starts the wait to let them go again. */
+  private used(): void {
+    clearTimeout(this.letGo);
+    const wait = setTimeout(() => { this.list = []; this.chars = 0; }, CUT_KEPT_FOR);
+    // (the command line does not stay open for it)
+    if (typeof wait === 'object') (wait as { unref?: () => void }).unref?.();
+    this.letGo = wait;
+  }
+
+  get(key: string, src: string): string | null {
+    const i = this.list.findIndex((e) => e.key === key && e.src === src);
+    if (i < 0) return null;
+    this.used();
+    const [e] = this.list.splice(i, 1);
+    this.list.push(e);
+    return e.cut;
+  }
+
+  put(key: string, src: string, cut: string): void {
+    if (src.length + cut.length > this.mostChars) return;
+    this.used();
+    this.list.push({ key, src, cut });
+    this.chars += src.length + cut.length;
+    while (this.list.length > this.most || this.chars > this.mostChars) { const e = this.list.shift()!; this.chars -= e.src.length + e.cut.length; }
+  }
+}
+
+/** How cropPicturesForSvg cuts, when not as for a file to share. */
+export interface CutHow {
+  /** The most dots to the inch a cut picture keeps where it is placed (its own resolution when left out). */
+  dpi?: number;
+  /** A picture that can't be read or cut stays whole, under its crop, rather than left out (still counted in `missed`). */
+  keepMissed?: boolean;
+  /** Where cut pictures are kept from one time to the next. */
+  kept?: CutPictures;
 }
 
 /**
@@ -63,49 +148,59 @@ function svgImage(item: ImageItem, defined: Set<string>): string {
  * A cropped picture whose pixels can't be read, or that is too big to cut, is left out (`missed`), rather
  * than written whole.
  */
-export async function cropPicturesForSvg(items: Item[], pixels: (src: string) => Promise<EmfPixels | null>, /** Told before each cropped picture is cut. */ each?: () => void): Promise<{ items: Item[]; missed: number }> {
-  let missed = 0;
+export async function cropPicturesForSvg(items: Item[], pixels: ReadPixels, /** Told before each cropped picture is cut. */ each?: () => void, how: CutHow = {}): Promise<{ items: Item[]; missed: number; missedAt: LeftOutPicture[] }> {
+  const missedAt: LeftOutPicture[] = [];
   const out: Item[] = [];
   for (const it of items) {
     const c = it.kind === 'image' ? it.crop : undefined;
     if (it.kind !== 'image' || !c || !(c.l > 0 || c.t > 0 || c.r > 0 || c.b > 0)) { out.push(it); continue; }
     each?.();
-    const px = await pixels(it.src).catch(() => null);
+    const dpi = how.dpi ?? Infinity;
+    const key = JSON.stringify([it.w, it.h, c.l, c.t, c.r, c.b, String(dpi)]);
+    let src = how.kept?.get(key, it.src) ?? null;
+    const px = src ? null : await pixels(it.src).catch(() => null);
+    const own = px && await ownPixels(it, px, pixels);
     // (one too big to cut or to write as a PNG, past what the browser can hold, is left out too, never
     // the whole printout or file lost for it)
-    let src: string | null = null;
     try {
       // (cut to the part shown, unturned and unflipped: the picture keeps its own turn, flip and corners)
-      // (at the picture's own resolution, not the 300 dpi a metafile's pictures are kept to: a 600 dpi figure stays 600 dpi)
-      const got = px ? placed({ ...it, rot: 0, flipH: false, flipV: false, radius: 0 }, px, Infinity) : null;
-      if (got) {
+      // (at the picture's own resolution, not the 300 dpi a metafile's pictures are kept to: a 600 dpi figure stays 600 dpi, unless the caller asks for less)
+      const got = own ? placed({ ...own.it, rot: 0, flipH: false, flipV: false, radius: 0 }, own.px, dpi) : null;
+      // (a photo stays a JPEG: as a PNG its cut would be many times the size)
+      if (got) src = /^data:image\/jpe?g[;,]/i.test(it.src) ? jpegOf(got.pixels) : null;
+      if (got && !src) {
         const png = rgbaToPng(got.pixels.rgba instanceof Uint8Array ? got.pixels.rgba : new Uint8Array(got.pixels.rgba.buffer, got.pixels.rgba.byteOffset, got.pixels.rgba.length), got.pixels.w, got.pixels.h);
         let bin = '';
         for (let i = 0; i < png.length; i += 0x8000) bin += String.fromCharCode(...png.subarray(i, i + 0x8000));
         src = `data:image/png;base64,${btoa(bin)}`;
       }
+      if (got && src) how.kept?.put(key, it.src, src);
     } catch { src = null; }
-    if (!src) { missed++; continue; }
+    if (!src) { missedAt.push({ src: it.src, x: it.x, y: it.y, w: it.w, h: it.h }); if (how.keepMissed) out.push(it); continue; }
     const rest: ImageItem = { ...it, src };
     delete rest.crop;
     delete rest.px;
     out.push(rest);
   }
-  return { items: out, missed };
+  return { items: out, missed: missedAt.length, missedAt };
 }
 
 /**
  * Each page's cropped pictures cut down to the part shown (cropPicturesForSvg), in place, for a PDF
- * or a printout someone else gets; how many cropped pictures couldn't be read and were left out.
+ * or a printout someone else gets; how many cropped pictures couldn't be read and were left out (one that
+ * several pages show in the same place, a slide layout's or a header's, counted once).
  * Each picture is read once, however many pages it is on, and let go after its last cropped copy: a
  * deck of different large photos never holds all their pixels at once.
  */
-export async function cropPagesForSvg(pages: { items: Item[] }[], pixels: (src: string) => Promise<EmfPixels | null>, /** Told how many of the cropped pictures are done, before each one is cut and at the end. */ progress?: (done: number, total: number) => void): Promise<number> {
+export async function cropPagesForSvg(pages: { items: Item[]; origin?: { x: number; y: number } }[], pixels: ReadPixels, /** Told how many of the cropped pictures are done, before each one is cut and at the end. */ progress?: (done: number, total: number) => void): Promise<number> {
   const cropped = (it: Item) => it.kind === 'image' && !!it.crop && (it.crop.l > 0 || it.crop.t > 0 || it.crop.r > 0 || it.crop.b > 0);
   const uses = new Map<string, number>();
   for (const p of pages) for (const it of p.items) if (it.kind === 'image' && cropped(it)) uses.set(it.src, (uses.get(it.src) ?? 0) + 1);
   const read = new Map<string, Promise<EmfPixels | null>>();
-  const pixelsOnce = (src: string) => {
+  // (and the part last read of one too large to read whole: a photo cropped alike on every slide is read once)
+  const partOnce = keepLastPart(pixels);
+  const pixelsOnce: ReadPixels = (src, part) => {
+    if (part) return partOnce(src, part);
     let got = read.get(src);
     if (!got) got = pixels(src);
     const left = (uses.get(src) ?? 1) - 1;
@@ -115,7 +210,7 @@ export async function cropPagesForSvg(pages: { items: Item[] }[], pixels: (src: 
     while (read.size > 3) read.delete(read.keys().next().value!);
     return got;
   };
-  let missed = 0;
+  const missed = new LeftOutPictures();
   // (counted in cropped pictures, as the note says, told before each one is cut: a page of many moves on within the page)
   const count = (p: { items: Item[] }) => p.items.reduce((n, it) => n + (cropped(it) ? 1 : 0), 0);
   const total = progress ? pages.reduce((n, p) => n + count(p), 0) : 0;
@@ -125,14 +220,59 @@ export async function cropPagesForSvg(pages: { items: Item[] }[], pixels: (src: 
     if (!count(p)) continue;
     const cut = await cropPicturesForSvg(p.items, pixelsOnce, each);
     p.items = cut.items;
-    missed += cut.missed;
+    missed.page(cut.missedAt, p.origin);
   }
   if (total) progress?.(total, total);
-  return missed;
+  return missed.count;
+}
+
+/** The most pieces a marked path is written in, and the longest color repeated on each (a damaged file's can be any length). */
+const MAX_PIECES = 2000, MAX_COLOR = 64;
+
+/**
+ * A marked path in its separate pieces: all the bonds of one color are recorded as one path, and
+ * each must be looked at where it is (one molecule on a dark shape, another beside it). Pieces that
+ * would look different apart stay together: all of a see-through color (where two cross would show
+ * darker), and a filled piece with the ones inside it (its holes).
+ */
+function inkPieces(segs: Seg[], color: string, filled: boolean): Seg[][] {
+  const a = colorChannels(color)?.[3];
+  if (a === undefined || a < 1 || color.length > MAX_COLOR) return [segs];
+  const all: Seg[][] = [];
+  let closed = false;
+  for (const s of segs) {
+    if (s.k === 'M') all.push([]);
+    // (going on after closing: from the start of the piece before)
+    else if (closed || !all.length) return [segs];
+    all[all.length - 1].push(s);
+    closed = s.k === 'Z';
+  }
+  const drawn = all.filter((p) => p.length > 1);
+  if (drawn.length < 2) return drawn;
+  if (!filled) {
+    // (a great many, a page of dashed lines: several to a path)
+    const step = Math.ceil(drawn.length / MAX_PIECES);
+    return step === 1 ? drawn : Array.from({ length: Math.ceil(drawn.length / step) }, (_, i) => drawn.slice(i * step, (i + 1) * step).flat());
+  }
+  if (drawn.length > MAX_PIECES) return [segs];
+  const boxes = drawn.map((p) => {
+    const b = { x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity };
+    for (const s of p) if (s.k !== 'Z') { b.x1 = Math.min(b.x1, s.x); b.x2 = Math.max(b.x2, s.x); b.y1 = Math.min(b.y1, s.y); b.y2 = Math.max(b.y2, s.y); }
+    return b;
+  });
+  const area = (b: (typeof boxes)[number]) => (b.x2 - b.x1) * (b.y2 - b.y1);
+  // (largest first, so each piece meets the outermost one it is inside)
+  const bySize = boxes.map((_b, i) => i).sort((p, q) => area(boxes[q]) - area(boxes[p]) || p - q);
+  const groups: { box: (typeof boxes)[number]; at: number[] }[] = [];
+  for (const i of bySize) {
+    const b = boxes[i], g = groups.find(({ box: c }) => b.x1 >= c.x1 && b.x2 <= c.x2 && b.y1 >= c.y1 && b.y2 <= c.y2);
+    if (g) g.at.push(i); else groups.push({ box: b, at: [i] });
+  }
+  return groups.map((g) => g.at.sort((p, q) => p - q)).sort((p, q) => p[0] - q[0]).map((at) => at.flatMap((i) => drawn[i]));
 }
 
 /** An SVG file showing the items, one point to one SVG unit, sized in points. */
-export function itemsToSvg(items: Item[], box: EmfBox): string {
+export function itemsToSvg(items: Item[], box: EmfBox, /** For printing: bonds, arrows and symbols are marked (data-ink), so Pure Black and White never takes a wedge for a background (print-color.ts). */ markInk = false): string {
   const W = box.x2 - box.x1, H = box.y2 - box.y1;
   const out = [`<svg xmlns="http://www.w3.org/2000/svg" width="${n(W)}pt" height="${n(H)}pt" viewBox="${n(box.x1)} ${n(box.y1)} ${n(W)} ${n(H)}">`];
   // an item cut off by a rectangle (a table row of exact height) goes in a group cut to it, one clipPath for each rectangle
@@ -141,11 +281,13 @@ export function itemsToSvg(items: Item[], box: EmfBox): string {
   for (const it of items) {
     const at = out.length;
     if (it.kind === 'path') {
+      const ink = markInk && it.ink ? ' data-ink="1"' : '';
       if (!it.segs.some((s) => s.k !== 'M')) continue;
-      if (it.fill) out.push(`<path d="${pathData(it.segs)}" ${paint('fill', it.fill)}/>`);
+      const pieces = ink ? inkPieces(it.segs, it.fill ?? it.stroke?.color ?? '', !!it.fill) : [it.segs];
+      if (it.fill) for (const d of pieces) out.push(`<path d="${pathData(d)}" ${paint('fill', it.fill)}${ink}/>`);
       else if (it.stroke) {
         const st = it.stroke;
-        out.push(`<path d="${pathData(it.segs)}" fill="none" ${paint('stroke', st.color)} stroke-width="${n(st.width)}" stroke-linecap="${st.cap}" stroke-linejoin="${st.join}"/>`);
+        for (const d of pieces) out.push(`<path d="${pathData(d)}" fill="none" ${paint('stroke', st.color)} stroke-width="${n(st.width)}" stroke-linecap="${st.cap}" stroke-linejoin="${st.join}"${st.join === 'miter' ? ` stroke-miterlimit="${n(Math.max(1, st.miter ?? 10))}"` : ''}${ink}/>`);
       }
     } else if (it.kind === 'image') {
       // turned about its middle, and flipped about it (Arrange ▸ Flip) before turning, as the PDF has it

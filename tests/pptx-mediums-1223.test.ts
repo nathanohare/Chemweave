@@ -316,6 +316,26 @@ describe('review: a picture\'s type never retypes another part (#701)', () => {
 describe('review: pictures of unusual kinds in a deck are saved back (#701)', () => {
   // HD Photo as PowerPoint names it (ECMA-376 Part 1, 15.2.14 and the hdphoto relationship), bytes of no kind read here
   const ODD = new Uint8Array([0x49, 0x49, 0xbc, 0x01, 8, 0, 0, 0]);
+  it('keeps a compressed metafile (.emz, .wmz) as it is, under its own extension (#1378)', async () => {
+    // (a gzip file's start, RFC 1952)
+    const bytes = new Uint8Array([31, 139, 8, 0, 0, 0, 0, 0, 0, 3]);
+    for (const ext of ['emz', 'wmz']) {
+      const files = await resave(readPptx(deck({ pic: { ext, mime: null, bytes } })));
+      const path = Object.keys(files).find((p) => p.endsWith('.' + ext));
+      expect(path, ext).toBeTruthy();
+      expect([...files[path!]], ext).toEqual([...bytes]);
+    }
+  });
+
+  it('shows a bitmap with no BMP file header (.dib) as the BMP file it is the body of (#1378)', () => {
+    // (a BITMAPINFOHEADER and one 24-bit pixel: [MS-WMF] 2.2.2.9)
+    const dib = new Uint8Array(44);
+    dib.set([40, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 24]);
+    const shape = readPptx(deck({ pic: { ext: 'dib', mime: null, bytes: dib } })).slides[0].contents.shapes.find((s) => s.kind === 'picture');
+    const src = shape?.src ?? '';
+    expect(src).toMatch(/^data:image\/bmp;base64,Qk/);
+  });
+
   it('keeps a picture whose type has dots or dashes (image/vnd.ms-photo), under its own extension', async () => {
     const got = readPptx(deck({ pic: { ext: 'wdp', mime: 'image/vnd.ms-photo', bytes: ODD } }));
     const files = await resave(got);
@@ -416,6 +436,23 @@ describe('review: a canvas keyframe slide\'s transition and animations as writte
     // ECMA-376 Part 1, 19.5.31 (dissolve) and 19.3.1.50 (transition advClick)
     expect(readPptx(edited(files, P2, (x) => x.replaceAll('<p:fade/>', '<p:dissolve/>'))).canvasEdited).toBe(1);
     expect(readPptx(edited(files, P2, (x) => x.replaceAll('<p:transition ', '<p:transition advClick="0" '))).canvasEdited).toBe(1);
+  });
+
+  it('keeps After 0 s in its print: unchanged as written, and a change when set or taken off in PowerPoint', async () => {
+    // ECMA-376 Part 1, 19.3.1.50 (transition advTm, in milliseconds): After 0 s is advTm="0", no After is no advTm
+    // (the canvas slide's After goes on its last keyframe's slide, the third: the slide moves on from there)
+    const P3 = 'ppt/slides/slide3.xml';
+    const files = await canvasDeck({ transition: { kind: 'none', dur: 0, advanceAfter: 0 } });
+    expect(strFromU8(files[P3])).toContain('advTm="0"');
+    expect(readPptx(zipSync(files)).canvasEdited).toBeUndefined();
+    // (After 0 s taken off in PowerPoint, or made 1 s, is a change)
+    expect(readPptx(edited(files, P3, (x) => x.replaceAll(' advTm="0"', ''))).canvasEdited).toBe(1);
+    expect(readPptx(edited(files, P3, (x) => x.replaceAll(' advTm="0"', ' advTm="1000"'))).canvasEdited).toBe(1);
+    // and After 0 s set in PowerPoint on a slide that had no After
+    const plain = await canvasDeck({ transition: { kind: 'fade', dur: 1 } });
+    expect(strFromU8(plain[P3])).not.toContain('advTm');
+    expect(readPptx(zipSync(plain)).canvasEdited).toBeUndefined();
+    expect(readPptx(edited(plain, P3, (x) => x.replaceAll('<p:transition ', '<p:transition advTm="0" '))).canvasEdited).toBe(1);
   });
 
   it('counts a transition sound, or an animation added in PowerPoint, as changes', async () => {

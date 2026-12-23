@@ -11,6 +11,7 @@ import { cutAt } from './feedback';
 import type { KeepStore } from './keep/store';
 import { getChecked, putText, keyPart } from './keep/store';
 import type { Feedback } from './feedback';
+import { withoutPasswords } from './web-error';
 
 export type LogLevel = 'error' | 'warning' | 'note';
 
@@ -46,6 +47,10 @@ export const STALE_MS = 4 * BEAT_MS;
 const MAX_ENTRIES = 200;
 /** How much of the log file is kept from earlier sessions. */
 const MAX_LOG_CHARS = 200_000;
+/** Logs kept beside a main log that can't be read, this session's included (the oldest go first). */
+const MAX_SIDE_LOGS = 5;
+/** A log kept beside the main one, not written for this long, is from a copy of the app that has gone (where more than one can run). */
+const SIDE_LOG_IDLE_MS = 24 * 3_600_000;
 
 /**
  * File paths name the person (C:\Users\jdoe\…): shorten the home folder to ~. An account's folder can
@@ -53,9 +58,11 @@ const MAX_LOG_CHARS = 200_000;
  * (on Windows the same kind of separator, so words and a "/" later in the sentence stay), or at most
  * four words of the Unix form; a name at the end of a path, with nothing after it to show where it
  * stops, goes as far as the words that look like part of a name (capitalized or van, de, von…).
+ * A web address loses its user name and password.
  */
 export function redact(s: string): string {
-  return s
+  return withoutPasswords(s)
+    // redos-ok: \1 is the separator already read, one fixed text, not a repeat of its own
     .replace(/\b[A-Za-z]:([\\/]+)(?:Users|users|USERS)\1(?:[^\\/:"<>|\r\n]+(?=\1)|[^\\/:\s"'<>|]+(?: (?:[A-Z][^\s\\/:"'<>|.,;!?)]*|(?:van|der|den|de|la|le|von|da|di|del|bin|al|el|ter|du|dos)(?![^\s\\/:"'<>|.,;!?)])))*)/g, '~')
     .replace(/\/(?:Users|home)\/(?:[^/"<>:\s]+(?: [^/"<>:\s]+){0,3}(?=\/)|[^/\s"'<>:]+(?: (?:[A-Z][^\s/"'<>:.,;!?)]*|(?:van|der|den|de|la|le|von|da|di|del|bin|al|el|ter|du|dos)(?![^\s/"'<>:.,;!?)])))*)/g, '~');
 }
@@ -101,6 +108,21 @@ export function tail(text: string, max: number): string {
   return nl >= 0 ? cut.slice(nl + 1) : cut;
 }
 
+/**
+ * `texts` joined in their order, at most `max` characters together: where they are more, the longest
+ * give way first, each keeping its newest lines, so a short one is never cut away for a long one.
+ */
+export function joinTails(texts: readonly string[], max: number): string {
+  const list = texts.filter(Boolean);
+  // (a line break between each two is part of the count)
+  let room = Math.max(0, max - Math.max(0, list.length - 1)), left = list.length, most = Infinity;
+  for (const n of list.map((t) => t.length).sort((a, b) => a - b)) {
+    if (n * left > room) { most = Math.floor(room / left); break; }
+    room -= n; left--;
+  }
+  return list.map((t) => tail(t, most)).filter(Boolean).join('\n');
+}
+
 interface Marker { session: string; started: number; beat: number; version: string }
 
 function parseMarker(text: string | null): Marker | null {
@@ -124,6 +146,15 @@ export interface DiagnosticsOptions {
    */
   oneCopy?: boolean;
   now?: () => number;
+}
+
+/**
+ * How the app runs its log, by where it is: the desktop app watches for stopping without closing and
+ * runs one copy at a time; the iPad app runs one copy too, but the system ends it whenever it likes;
+ * the browser version may be open in several tabs, each writing a log of its own.
+ */
+export function logOptions(where: { app: boolean; iPad: boolean }): Pick<DiagnosticsOptions, 'markers' | 'oneCopy'> {
+  return { markers: where.app && !where.iPad, oneCopy: where.app };
 }
 
 export class Diagnostics {
@@ -223,13 +254,16 @@ export class Diagnostics {
   }
 
   /** Save the log now. */
-  async write(): Promise<void> {
+  async write(): Promise<void> { await this.put(); }
+
+  /** Save the log now; whether it was. */
+  private async put(): Promise<boolean> {
     if (this.writeTimer) { clearTimeout(this.writeTimer); this.writeTimer = null; }
     // (before start() has read the earlier log, writing would put this session alone over it)
-    if (!this.loaded) return;
+    if (!this.loaded) return false;
     // (an earlier log that couldn't be read isn't written over: this session's goes beside it)
     const key = this.unread ? `${FOLDER}/log-${this.session}.txt` : LOG;
-    try { await putText(this.opts.store, key, tail(this.logText(), MAX_LOG_CHARS + 50_000)); } catch { /* nowhere to keep it: the log stays in memory */ }
+    try { await putText(this.opts.store, key, tail(this.logText(), MAX_LOG_CHARS + 50_000)); return true; } catch { return false; /* nowhere to keep it: the log stays in memory */ }
   }
 
   private async writeMarker(): Promise<void> {
@@ -248,6 +282,7 @@ export class Diagnostics {
       const b = await getChecked(store, LOG);
       this.earlier = tail(b ? new TextDecoder().decode(b) : '', MAX_LOG_CHARS);
     } catch { this.earlier = ''; this.unread = true; }
+    const { texts, gone: beside } = await this.sideLogs();
     this.loaded = true;
     let found: UnexpectedClose | null = null;
     // what the Rust side wrote when it panicked
@@ -280,19 +315,54 @@ export class Diagnostics {
         }
       } catch { /* none */ }
     }
+    let last = '';
     if (panics.length) {
       found ??= { started: panics[0].time, beat: panics[panics.length - 1].time, version: '', panics: [] };
       found.panics = panics.map((p) => p.text);
-      this.earlier += `\n${panics.map((p) => `${stamp(p.time)} ERROR (desktop app) ${p.text}`).join('\n')}`;
+      last += `\n${panics.map((p) => `${stamp(p.time)} ERROR (desktop app) ${p.text}`).join('\n')}`;
     }
-    if (found) this.earlier += `\n=== ${stamp(found.beat)}: last heard from before it stopped without closing ===`;
-    this.earlier = tail(this.earlier.replace(/^\n+/, ''), MAX_LOG_CHARS);
+    if (found) last += `\n=== ${stamp(found.beat)}: last heard from before it stopped without closing ===`;
+    // (room is left for what this start adds, so it doesn't push out a log that has just joined)
+    if (texts.length) this.earlier = joinTails(texts, Math.max(0, MAX_LOG_CHARS - last.length));
+    this.earlier = tail(`${this.earlier}${last}`.replace(/^\n+/, ''), MAX_LOG_CHARS);
     if (this.opts.markers) {
       await this.writeMarker();
       this.beatTimer = setInterval(() => void this.writeMarker(), BEAT_MS);
     }
-    await this.write();
+    // (the logs kept beside this one go once their text is saved in it, never before)
+    if (await this.put()) for (const key of beside) { try { await store.remove(key); } catch { /* next time */ } }
     return found;
+  }
+
+  /**
+   * The logs earlier sessions kept beside the main one while it couldn't be read. Once it can be,
+   * their text joins it, in the order they were last written (`texts`, the main one's among them, for
+   * joinTails; none when nothing joins), and these files are to be taken away (`gone`, their keys)
+   * when it is saved. Of those that can't be read, or all of them while the main one can't be, only the newest are kept.
+   */
+  private async sideLogs(): Promise<{ texts: string[]; gone: string[] }> {
+    const store = this.opts.store;
+    try {
+      const all = (await store.list(FOLDER)).filter((e) => !e.folder);
+      const key = (e: { name: string }) => `${FOLDER}/${e.name}`;
+      // (another copy of the app, in another browser tab, may still be writing one: left alone)
+      const logs = all.filter((e) => /^log-.+\.txt$/.test(e.name) && (this.opts.oneCopy || this.now() - e.modified >= SIDE_LOG_IDLE_MS)).sort((a, b) => a.modified - b.modified);
+      const past = (list: typeof logs, most: number) => list.slice(0, Math.max(0, list.length - most)).map(key);
+      // (this session's own is one of them)
+      if (this.unread) return { texts: [], gone: past(logs, MAX_SIDE_LOGS - 1) };
+      const texts = [{ modified: all.find((e) => key(e) === LOG)?.modified ?? 0, text: this.earlier.trimEnd() }];
+      const joined: string[] = [], unreadable: typeof logs = [];
+      for (const e of logs) {
+        let b: Uint8Array | null;
+        try { b = await getChecked(store, key(e)); } catch { unreadable.push(e); continue; }
+        texts.push({ modified: e.modified, text: b ? new TextDecoder().decode(b).trim() : '' });
+        joined.push(key(e));
+      }
+      return {
+        texts: joined.length ? texts.sort((a, b) => a.modified - b.modified).map((t) => t.text) : [],
+        gone: [...joined, ...past(unreadable, MAX_SIDE_LOGS)],
+      };
+    } catch { return { texts: [], gone: [] }; }
   }
 
   /** The app is closing normally: save the log and take away the marker. */

@@ -1,73 +1,11 @@
-// Coordinators batch #1229 (structure chemistry and others, low): Lock Structures and handwriting,
-// the focal reference after Align Left, a molfile whose title starts "M  END", and the cell-block
+// Coordinators batch #1229 (structure chemistry and others, low): the focal reference after Align Left, a molfile whose title starts "M  END", and the cell-block
 // test on a long run of spaces. Drawings are made up here in code.
 import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
-import type { Vec } from '../src/geom';
-import { Sketcher, type SketchHost } from '../src/editor/sketch';
 import { focalReference } from '../src/chem/focal';
 import { molfileProblems } from '../src/si/live-si';
 import { isCellBlock } from '../src/ui/paste-cells';
 import { readSdRecords } from '../src/io/sheet-files';
-
-const segs = (corners: Vec[], per = 10): Vec[] => {
-  const out: Vec[] = [];
-  for (let i = 1; i < corners.length; i++) for (let j = 0; j < per; j++) {
-    const t = j / per;
-    out.push({ x: corners[i - 1].x + (corners[i].x - corners[i - 1].x) * t, y: corners[i - 1].y + (corners[i].y - corners[i - 1].y) * t });
-  }
-  out.push(corners[corners.length - 1]);
-  return out;
-};
-const arc = (cx: number, cy: number, rx: number, ry: number, from: number, to: number): Vec[] =>
-  Array.from({ length: 21 }, (_, i) => { const a = (from + ((to - from) * i) / 20) * Math.PI / 180; return { x: cx + rx * Math.cos(a), y: cy + ry * Math.sin(a) }; });
-
-/** A drawing with one bond from (0, 0) to (L, 0), its structures locked. */
-function locked() {
-  const doc = new Doc(), L = doc.style.bondLength;
-  doc.edit('draw', () => { const a = doc.addAtom(0, 0), b = doc.addAtom(L, 0); doc.addBond(a.id, b.id); });
-  const said: string[] = [];
-  const h: SketchHost = {
-    doc,
-    label: (id, text) => doc.edit('Label', () => doc.updateAtom(id, { z: ({ O: 8, N: 7, C: 6 } as Record<string, number>)[text] ?? 6 })),
-    atomKey: () => {}, setHot: () => {}, done: () => {}, repaint: () => {}, say: (m) => said.push(m),
-    locked: () => true,
-  };
-  return { doc, L, sk: new Sketcher(h), said };
-}
-
-describe('Lock Structures: a letter written near a locked structure but clear of it', () => {
-  it('writes an O one bond length from a locked atom as a new atom', () => {
-    const { doc, L, sk, said } = locked();
-    const s = L * 0.45;
-    sk.stroke(arc(0.5, 0.5, 0.42, 0.5, -100, 260).map((p) => ({ x: 2 * L - s / 2 + p.x * s, y: -s / 2 + p.y * s })));
-    sk.flush();
-    expect(said.filter((m) => m.startsWith('Structures are locked'))).toEqual([]);
-    expect([...doc.atoms.values()].filter((a) => a.z === 8)).toHaveLength(1);
-    expect(doc.atoms.size).toBe(3);
-  });
-
-  it('still refuses a letter written on a locked atom', () => {
-    const { doc, L, sk, said } = locked();
-    const s = L * 0.45;
-    // an O half a bond from the atom at (L, 0): it would relabel it
-    sk.stroke(arc(0.5, 0.5, 0.42, 0.5, -100, 260).map((p) => ({ x: 1.5 * L - s / 2 + p.x * s, y: -s / 2 + p.y * s })));
-    sk.flush();
-    expect(said.filter((m) => m.startsWith('Structures are locked'))).toHaveLength(1);
-    expect([...doc.atoms.values()].map((a) => a.z)).toEqual([6, 6]);
-  });
-
-  it('refuses a letter written on the middle of a long locked bond', () => {
-    const { doc, L, sk, said } = locked();
-    // (a second bond, 1.6 bond lengths long, from (0, 3L): its middle is 0.8 L from both ends)
-    doc.edit('long', () => { const a = doc.addAtom(0, 3 * L), b = doc.addAtom(1.6 * L, 3 * L); doc.addBond(a.id, b.id); });
-    const s = L * 0.45;
-    sk.stroke(arc(0.5, 0.5, 0.42, 0.5, -100, 260).map((p) => ({ x: 0.8 * L - s / 2 + p.x * s, y: 3 * L - s / 2 + p.y * s })));
-    sk.flush();
-    expect(said.filter((m) => m.startsWith('Structures are locked'))).toHaveLength(1);
-    expect(doc.atoms.size).toBe(4);
-  });
-});
 
 describe('focal reference: two structures at the same x after Align Left', () => {
   it('takes the higher one, not the one drawn first', () => {

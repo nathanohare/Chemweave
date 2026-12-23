@@ -116,6 +116,8 @@ function noteBox(note: Pick<CommentNote, 'text' | 'runs'>, placeholder: string, 
   };
   box.addEventListener('keydown', (e) => {
     e.stopPropagation();
+    // (Enter and Escape meant for an input method's word are its own)
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); finish(true); }
     else if (e.key === 'Escape') { e.preventDefault(); finish(!value && !!read().text.trim()); }
   });
@@ -123,7 +125,9 @@ function noteBox(note: Pick<CommentNote, 'text' | 'runs'>, placeholder: string, 
   // (the file keys, Ctrl+S, take what is typed first)
   box.addEventListener('change', () => finish(true));
   // keys typed here are the comment's, not the page's
-  for (const ev of ['keyup', 'keypress', 'paste', 'copy', 'cut'] as const) box.addEventListener(ev, (e) => e.stopPropagation());
+  // (a paste goes on to the window, which leaves it to the box, but in the Windows app types in the SMILES
+  // of a drawing copied as an object for Word, whose clipboard has no plain text for the box to paste)
+  for (const ev of ['keyup', 'keypress', 'copy', 'cut'] as const) box.addEventListener(ev, (e) => e.stopPropagation());
   return { el: box, focus };
 }
 
@@ -189,7 +193,7 @@ export function mentionPicker(ta: HTMLTextAreaElement, people: readonly string[]
   ta.addEventListener('click', close);
   ta.addEventListener('select', () => { if (!current()) close(); });
   ta.addEventListener('keydown', (e) => {
-    if (list.hidden || !items.length) return;
+    if (list.hidden || !items.length || e.isComposing || e.keyCode === 229) return;
     if (!current() || ['Home', 'End', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown'].includes(e.key)) { close(); return; }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopImmediatePropagation(); at = (at + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length; show(); }
     else if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); e.stopImmediatePropagation(); pick(items[at]); }
@@ -214,7 +218,8 @@ function header(author: string, date: string): HTMLElement {
   badge.style.background = authorColour(author);
   const who = el('span', 'cmt-who', author || 'Author');
   const when = el('span', 'cmt-when', shortDate(date));
-  when.title = new Date(date).toLocaleString();
+  // (a comment from a file can have no date)
+  if (Number.isFinite(Date.parse(date))) when.title = new Date(date).toLocaleString();
   h.append(badge, who, when);
   return h;
 }

@@ -5,6 +5,9 @@
 // Grayscale: each color its luminance, by the Rec. 709 weights (ITU-R BT.709-6, item 3.2), as gray.
 // Pure Black and White, as PowerPoint's: text and lines black; fills black when dark (a wedge bond,
 // an arrowhead, a dark shape) and white when light, so what was drawn on a light fill still shows.
+// A wedge or bold bond, an arrowhead and a symbol are fills too, but are lines to the reader: marked
+// data-ink (render/svg.ts), they print black whatever their color.
+// A light fill made white is marked data-tint, for the white bonds that showed on it.
 // Words on a dark fill are seen to once the page is laid out (ui/print-ink.ts).
 
 import type { ColorMode } from './print-job';
@@ -43,6 +46,18 @@ export function printColor(value: string, mode: ColorMode, paint: Paint): string
   return writeColor(L > 0.97 ? 255 : 0, c.a);
 }
 
+/** A light color that prints white in Pure Black and White, though white bonds and arrows show on it in color. */
+function isTint(v: string): boolean {
+  const c = parseColor(v);
+  return !!c && luma(c) >= 0.5 && luma(c) <= 0.97;
+}
+
+/** Whether a style attribute paints a light color behind something (a cell's or a box's background). */
+function lightInCss(css: string): boolean {
+  const last = [...css.matchAll(/(?:^|;)\s*(?:background(?:-color)?|fill)\s*:\s*([^;\s][^;]*)/gi)].pop();
+  return !!last && (last[1].match(/#[0-9a-fA-F]{3,8}\b|(?:rgb|hsl)a?\([^)]*\)|\b[a-zA-Z]+\b/g) ?? []).some(isTint);
+}
+
 /** Every color in a value ("1px solid red", "#f00", "rgb(1, 2, 3)"), each changed; url(…) references kept. */
 function recolorValue(v: string, mode: ColorMode, paint: Paint): string {
   return v.replace(/url\([^)]*\)|#[0-9a-fA-F]{3,8}\b|(?:rgb|hsl)a?\([^)]*\)|\b[a-zA-Z]+\b/g, (tok) => (tok.startsWith('url(') ? tok : printColor(tok, mode, paint)));
@@ -57,7 +72,7 @@ const paintOfCss = (prop: string): Paint | null => CSS_PAINT[prop] ?? (/^border(
 
 /** CSS declarations (a style attribute's or a style sheet's) with their colors changed. */
 function recolorCss(css: string, mode: ColorMode, text: boolean): string {
-  return css.replace(/(^|[;{\s])([a-z-]+)(\s*:\s*)([^;}]+)/g, (all, pre: string, prop: string, colon: string, value: string) => {
+  return css.replace(/(^|[;{\s])([a-z-]+)(\s*:\s*)([^;}\s][^;}]*)/g, (all, pre: string, prop: string, colon: string, value: string) => {
     let p = paintOfCss(prop);
     if (!p) return all;
     if (p === 'fill' && prop === 'fill' && text) p = 'text';
@@ -82,16 +97,21 @@ export function recolorMarkup(html: string, mode: ColorMode): string {
     }
     if (!attrs) return tag;
     const text = TEXT_TAGS.has(name.toLowerCase());
+    const ink = /\sdata-ink=/.test(attrs);
+    let tint = false;
     const out = attrs.replace(/(\s)([\w:-]+)(\s*=\s*)("([^"]*)"|'([^']*)')/g, (all, sp: string, an: string, eq: string, _q: string, dq: string | undefined, sq: string | undefined) => {
       const a = an.toLowerCase();
       const v = dq ?? sq ?? '';
       const quote = dq !== undefined ? '"' : "'";
+      if (a === 'style' && mode === 'bw' && lightInCss(v)) tint = true;
       if (a === 'style') return `${sp}${an}${eq}${quote}${recolorCss(v, mode, text)}${quote}`;
       let p = ATTR_PAINT[a];
       if (!p) return all;
       if (p === 'fill' && a === 'fill' && text) p = 'text';
+      if (p === 'fill' && ink) p = 'line';
+      if (mode === 'bw' && p === 'fill' && a === 'fill' && isTint(v)) tint = true;
       return `${sp}${an}${eq}${quote}${recolorValue(v, mode, p)}${quote}`;
     });
-    return `<${name}${out}>`;
+    return `<${name}${tint ? ' data-tint="1"' : ''}${out}>`;
   });
 }

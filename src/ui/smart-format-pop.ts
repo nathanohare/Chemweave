@@ -14,6 +14,8 @@ export interface FormatPopOptions {
   /** A cycle's arrows go round its loop, so it has no shortest arrow. */
   cycle: boolean;
   apply(fmt: SmartFormat | undefined): void;
+  /** What the scheme has set now: a change that was refused isn't left showing. */
+  now?(): SmartFormat;
 }
 
 const HEADS: { value: Arrow['headType']; label: string }[] = [
@@ -63,7 +65,18 @@ export function toggleSmartFormat(anchor: HTMLElement, o: FormatPopOptions): voi
     pop.append(r);
     return r;
   };
-  const changed = () => o.apply(Object.keys(fmt).length ? { ...fmt } : undefined);
+  const changed = () => {
+    o.apply(Object.keys(fmt).length ? { ...fmt } : undefined);
+    if (o.now) { fmt = { ...o.now() }; show(); }
+  };
+  /** The boxes as the scheme has them (one with a number typed and not yet applied is left). */
+  const show = () => {
+    for (const b of pop.querySelectorAll<HTMLInputElement>('input[data-key]:not([data-pending])')) b.value = String(fmt[b.dataset.key as keyof SmartFormat] ?? '');
+    font.value = fmt.font ?? '';
+    headSel.value = fmt.headType ?? '';
+  };
+  /** The button this hangs from, or the one drawn in its place since. */
+  const at = () => (anchor.isConnected ? anchor : [...document.querySelectorAll<HTMLElement>('.sp-gear')].find((b) => b.dataset.for === anchor.dataset.for) ?? anchor);
 
   /** A labelled number box in points: empty follows the drawing style. */
   const num = (key: Exclude<keyof SmartFormat, 'font' | 'headType'>, label: string, tip: string, disabled = false): HTMLLabelElement => {
@@ -89,6 +102,8 @@ export function toggleSmartFormat(anchor: HTMLElement, o: FormatPopOptions): voi
       if (box.value.trim() === '' || !isFinite(v) || v < 0 || (v === 0 && NONZERO_FORMAT.has(key))) { delete fmt[key]; box.value = ''; } else fmt[key] = Math.min(500, v);
       // (the one arrow-to-text gap set here is for the text above and below: a gap below kept by a resize goes)
       if (key === 'textGap') delete fmt.textGapBelow;
+      // (and the one size for conditions is the Results text's too: a size of its own kept by a resize goes)
+      if (key === 'textSize') delete fmt.resultsSize;
       changed();
     });
     const unit = document.createElement('i');
@@ -163,8 +178,8 @@ export function toggleSmartFormat(anchor: HTMLElement, o: FormatPopOptions): voi
   pop.style.left = `${left}px`;
   pop.style.top = `${top}px`;
 
-  const outside = (e: PointerEvent) => { if (!pop.contains(e.target as Node) && !anchor.contains(e.target as Node)) close(); };
-  const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close(); anchor.focus(); } };
+  const outside = (e: PointerEvent) => { if (!pop.contains(e.target as Node) && !at().contains(e.target as Node)) close(); };
+  const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close(); at().focus(); } };
   setTimeout(() => document.addEventListener('pointerdown', outside, true), 0);
   pop.addEventListener('keydown', key);
   function close() {

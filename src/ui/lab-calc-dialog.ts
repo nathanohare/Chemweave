@@ -9,7 +9,7 @@ import {
   type CalcHistoryItem, type Given,
 } from '../chem/lab-calc';
 import type { LabCalcLook } from '../chem/analysis-prefs';
-import { FloatBox, windowFoot } from './float-box';
+import { FloatBox } from './float-box';
 import { addInfo } from './info-tip';
 import { popupHost } from './popup-host';
 
@@ -284,10 +284,8 @@ export class LabCalculatorPane {
       const w = this.box.el.offsetWidth || 296;
       const x = Math.max(8, Math.min(Math.max(nr.right - w, window.innerWidth - w - 16), window.innerWidth - w - 8));
       const y = Math.max(8, rr.bottom + 8);
-      this.box.el.style.left = `${Math.round(x)}px`;
-      this.box.el.style.top = `${Math.round(y)}px`;
-      // (not over the status bar, as the other floating panes)
-      this.box.el.style.maxHeight = `${Math.max(160, Math.round(windowFoot() - y - 10))}px`;
+      // (through the pane, so it stays here when the window is resized)
+      this.box.moveTo(Math.round(x), Math.round(y));
     }
     if (!wasOpen) this.opts.onOpenChange?.(true);
     this.focusFirst();
@@ -644,6 +642,13 @@ export class LabCalculatorPane {
       }
     };
 
+    /** Calculated equivalents are no longer true once their amount or limiting reagent is gone; typed ones stay. */
+    const dropCalculatedEquiv = () => {
+      if (!equivCalculated) return;
+      write(equiv, undefined);
+      equivCalculated = false;
+    };
+
     const solveAmounts = () => {
       // Guided mode with Equivalents known: the amount is always Limiting × Equiv, so a blank in either leaves no stale amount behind
       if (this.look === 'guided' && guidedKnown === 'equiv') {
@@ -653,10 +658,7 @@ export class LabCalculatorPane {
       }
       // (equivalents calculated from a limiting amount that is now cleared or non-positive are no longer true, whatever
       // the amounts are; equivalents typed stay)
-      if (equivCalculated && !((read(limiting) ?? 0) > 0) && document.activeElement !== equiv.input) {
-        write(equiv, undefined);
-        equivCalculated = false;
-      }
+      if (!((read(limiting) ?? 0) > 0) && document.activeElement !== equiv.input) dropCalculatedEquiv();
       updatePlaceholders();
       syncScaleFold();
       const src = sources.find(([, g]) => g === given)![0];
@@ -671,6 +673,7 @@ export class LabCalculatorPane {
         if (b.tag) b.tag.textContent = isG ? '' : '=';
       }
       if (value === undefined) {
+        dropCalculatedEquiv();
         for (const [b] of sources) if (b !== src) write(b, undefined);
         aNote.textContent = '';
         aNote.hidden = true;
@@ -694,6 +697,7 @@ export class LabCalculatorPane {
         value,
       });
       if (!r) {
+        dropCalculatedEquiv();
         for (const [b] of sources) if (b !== src) write(b, undefined);
         aNote.textContent = !((read(purity) ?? 100) > 0)
           ? 'A purity of 0% or less makes up no amount.'
@@ -724,7 +728,7 @@ export class LabCalculatorPane {
       if (limOk && !equivTyped && document.activeElement !== equiv.input && !(this.look === 'guided' && guidedKnown === 'equiv')) {
         write(equiv, r.mmol / lim);
         equivCalculated = true;
-      }
+      } else if (!lim) dropCalculatedEquiv();
       aNote.textContent = '';
       aNote.hidden = true;
       lastAmountsSolved = { mmol: r.mmol, massMg: massOk, neatMl: r.neatMl, solutionMl: r.solutionMl };
@@ -798,6 +802,8 @@ export class LabCalculatorPane {
         guidedKnown = k;
         if (k === 'equiv') {
           equivTyped = read(equiv) !== undefined;
+          // (a calculated value taken as known is the person's own now: retyping the limiting reagent keeps it)
+          if (equivTyped) equivCalculated = false;
         } else {
           given = k;
           equivTyped = false;
@@ -952,14 +958,14 @@ export class LabCalculatorPane {
       const r = dilution(vals);
       if (!r) {
         if (blank) {
-          if (dBoxes[blank].row.classList.contains('calc-answer')) {
-            write(dBoxes[blank], undefined);
-          }
-          dBoxes[blank].row.classList.remove('calc-answer');
-          if (dBoxes[blank].tag) dBoxes[blank].tag!.textContent = '';
+          if (dBoxes[blank].row.classList.contains('calc-answer')) write(dBoxes[blank], undefined);
           if (this.look !== 'guided') blank = null;
         }
-        for (const b of Object.values(dBoxes)) if (b.tag && !b.row.classList.contains('calc-answer')) b.tag.textContent = '';
+        // (no box is the answer now, also when a value was just typed over the one that was)
+        for (const b of Object.values(dBoxes)) {
+          b.row.classList.remove('calc-answer');
+          if (b.tag) b.tag.textContent = '';
+        }
         dlRecipe.hidden = true;
         lastDilutionSolved = null;
         syncDilutionGuided();
@@ -1060,7 +1066,7 @@ export class LabCalculatorPane {
       this.refreshSaveState();
     };
 
-    this.forgetTyped = () => { density.input.value = ''; molarity.input.value = ''; };
+    this.forgetTyped = () => { density.input.value = ''; molarity.input.value = ''; purity.input.value = '100'; sPurity.input.value = '100'; };
     this.applyMolMw = (val: number, other = false) => {
       const formatted = val.toFixed(2);
       mw.input.value = formatted;

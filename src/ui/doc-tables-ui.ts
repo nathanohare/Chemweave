@@ -14,11 +14,12 @@ import {
   BORDER_PICKS, BORDER_STYLES, BORDER_WIDTHS, DEFAULT_MARGINS, TABLE_STYLES, applyBorders, cellMargins, clearBorders, lookOfTable, resolveTable, strokeOf,
   type BorderPick, type CellBlock, type TableStyleDef,
 } from '../document/table-styles';
-import { SEPARATOR_NAMES, guessSeparator, splitTable, tableToText, textToTable, type Separator } from '../document/table-convert';
+import { MAX_COLUMNS, SEPARATOR_NAMES, guessSeparator, splitTable, tableToText, textToTable, type Separator } from '../document/table-convert';
 import { ask } from './ask';
 import { popupMenu } from './sheet-view';
 import { parseLength, showLength } from './doc-panel';
 import { popupHost } from './popup-host';
+import { keyForWindowOver } from './window-drop';
 
 export interface DocTablesHost {
   file(): DocFile | null;
@@ -182,6 +183,8 @@ export class DocTablesUI {
     const mine = cellMargins(tg.t, tg.r, tg.c);
     const len = (pt: number) => showLength(pt, unit);
     const inCell = this.host.inCell ? this.host.inCell() : !!f?.box?.cell;
+    // (the cell's own boxes are used only when it has margins of its own)
+    const shared = (values: Record<string, string>) => values.own !== 'true';
     const got = await ask('Cell Margins', [
       { name: 'top', label: 'Top', value: len(base.top), unit },
       { name: 'bottom', label: 'Bottom', value: len(base.bottom), unit },
@@ -189,14 +192,14 @@ export class DocTablesUI {
       { name: 'right', label: 'Right', value: len(base.right), unit },
       ...(inCell ? [
         { name: 'own', label: 'This cell has its own margins', type: 'checkbox' as const, value: String(!!own) },
-        { name: 'ctop', label: 'This cell: top', value: len(mine.top), unit },
-        { name: 'cbottom', label: 'This cell: bottom', value: len(mine.bottom), unit },
-        { name: 'cleft', label: 'This cell: left', value: len(mine.left), unit },
-        { name: 'cright', label: 'This cell: right', value: len(mine.right), unit },
+        { name: 'ctop', label: 'This cell: top', value: len(mine.top), unit, disabledWhen: shared },
+        { name: 'cbottom', label: 'This cell: bottom', value: len(mine.bottom), unit, disabledWhen: shared },
+        { name: 'cleft', label: 'This cell: left', value: len(mine.left), unit, disabledWhen: shared },
+        { name: 'cright', label: 'This cell: right', value: len(mine.right), unit, disabledWhen: shared },
       ] : []),
     ], { ok: 'Apply', note: `Room between each cell's edge and its text, for every cell of the table (Word's default cell margins). Any unit can be typed (${unit === 'cm' ? '0.2 cm' : '0.1 in'}, 2 mm, 4 pt).` });
     this.host.focus();
-    if (!got) return;
+    if (!got || this.host.file() !== f) return;
     const t = this.host.target();
     if (!t || t.id !== tg.id) return;
     // (a box left as it was shown keeps the exact value it came from: what is shown is rounded to a hundredth of an inch)
@@ -235,21 +238,24 @@ export class DocTablesUI {
     const text = rt.plainText(f.t.runs);
     const lines = text.split('\n').slice(a, b + 1);
     const guess = guessSeparator(lines);
-    const counts = (sep: string) => Math.max(1, ...lines.map((l) => l.split(sep).length));
+    const counts = (sep: string, other = '') => {
+      const ch = sep === 'tab' ? '\t' : sep === 'comma' ? ',' : sep === 'semicolon' ? ';' : other.slice(0, 1) || '-';
+      return String(sep === 'para' ? 1 : Math.min(MAX_COLUMNS, lines.reduce((most, l) => Math.max(most, l.split(ch).length), 1)));
+    };
     const got = await ask('Convert Text to Table', [
       { name: 'sep', label: 'Separate text at', value: typeof guess === 'string' ? guess : 'other', options: SEPARATOR_NAMES.map(([value, label]) => ({ value, label })) },
       { name: 'other', label: 'Other character', value: '-', help: 'Used when "Other" is chosen.' },
-      { name: 'cols', label: 'Number of columns', value: String(guess === 'para' ? 1 : counts(guess === 'tab' ? '\t' : guess === 'comma' ? ',' : ';')), type: 'number', help: 'With Paragraphs, how many paragraphs go in each row.' },
+      { name: 'cols', label: 'Number of columns', value: counts(typeof guess === 'string' ? guess : 'other'), type: 'number', follow: (values, changed) => (changed === 'sep' || (changed === 'other' && values.sep === 'other') ? counts(values.sep, values.other) : undefined), help: 'With Paragraphs, how many paragraphs go in each row.' },
       { name: 'style', label: 'Style', value: 'grid', options: [{ value: 'grid', label: 'Grid lines (Table Grid)' }, { value: 'acs', label: 'ACS rules' }, { value: 'none', label: 'No lines' }, { value: 'GridTable4-Accent1', label: 'Grid Table 4 - Accent 1' }] },
     ], { ok: 'Convert', note: `${b - a + 1} paragraph${b > a ? 's' : ''}: each becomes a row, cut into cells at the separator.` });
     this.host.focus();
     if (!got || this.host.file() !== f) return;
     const sep: Separator = got.sep === 'other' ? { other: got.other || '-' } : got.sep as Separator;
-    const cols = Math.max(1, Math.min(63, Math.round(Number(got.cols) || 1)));
+    const cols = Math.max(1, Math.min(MAX_COLUMNS, Math.round(Number(got.cols) || 1)));
     const looks = got.style === 'grid' || got.style === 'acs' || got.style === 'none';
     const r = textToTable(f.t, a, b, { sep, cols, width: this.host.textW(), lines: looks ? got.style as TableData['lines'] : 'none', style: looks ? undefined : got.style });
     const at = paraRange(text, a).start;
-    ed.update(r.t, 'Convert Text to Table', at, at + 1);
+    if (!ed.update(r.t, 'Convert Text to Table', at, at + 1)) return;
     this.host.startCell(r.id, 0, 0);
   }
 
@@ -405,7 +411,7 @@ function placePopup(m: HTMLElement, x: number, y: number): () => void {
     document.removeEventListener('keydown', close, true);
   };
   const close = (e: Event) => {
-    if (e instanceof KeyboardEvent && e.key !== 'Escape') return;
+    if (e instanceof KeyboardEvent && (e.key !== 'Escape' || keyForWindowOver(e, m))) return;
     if (e instanceof PointerEvent && m.contains(e.target as Node)) return;
     away();
     if (e instanceof KeyboardEvent) {

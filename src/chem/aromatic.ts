@@ -2,35 +2,31 @@
 // `circle`, so they draw as single lines round a circle; turning the circle off puts alternating
 // single and double bonds back (a Kekulé structure).
 
-import { isMetalAtom, outsideValence, type Atom, type Bond, type Doc } from '../model';
-import { labelOverValent } from './labels';
+import { isMetalAtom, outsideValence, ringCarbonCharge, type Atom, type Bond, type Doc } from '../model';
+import { atomLabelGraph, labelOverValent } from './labels';
 import { AROMATIC_CHALCOGENS, aromaticCarbonIon, implicitHydrogens, lowestValence, maxValence, SYMBOLS } from './elements';
 import { atomCharge } from '../label-charge';
+import { laterJoinValence } from './later-joins';
 import type { Vec } from '../geom';
+import { ringKey as key, ringsThroughBond } from './rings-through-bond';
 
-const key = (ring: number[]) => [...ring].sort((a, b) => a - b).join(',');
+export { ringsThroughBond };
 
 /**
  * Whether an atom can have this many bonds (its own, counted with each one's order, and the one
  * being made): by its element and charge, or, for a labeled atom, by its label ("O", NH and NMe
  * are what they say, not an atom open to any number of bonds; a metal's label takes any number). An
- * atom whose element has no top valence listed takes any number.
+ * atom whose element has no top valence listed takes any number. With the drawing, a bond that meets
+ * a later atom of the label (the CH2 of CCH2) takes that atom's room, not the first one's.
  */
-export function takesBonds(a: Atom, bonds: number): boolean {
-  if (a.label) return !!a.group || isMetalAtom(a) || labelOverValent(a.label, bonds, a.charge).length === 0;
+export function takesBonds(a: Atom, bonds: number, doc?: Doc): boolean {
+  if (a.label) {
+    if (a.group || isMetalAtom(a)) return true;
+    const later = doc ? laterJoinValence(doc, a.id, a.label, bonds) : 0;
+    return labelOverValent(a.label, bonds - later, a.charge).length === 0;
+  }
   const max = maxValence(a.z, a.charge);
   return max === undefined || bonds <= max;
-}
-
-/** The smallest rings through a bond, one on each side, using only accepted bonds if specified. */
-export function ringsThroughBond(doc: Doc, bondId: number, maxSize = 8, accept?: (b: Bond) => boolean): number[][] {
-  const first = doc.ringThroughBond(bondId, maxSize, accept);
-  if (!first) return [];
-  const b = doc.bonds.get(bondId)!;
-  const inner = new Set(first.filter((a) => a !== b.a1 && a !== b.a2));
-  const second = doc.ringThroughBond(bondId, maxSize, (edge) =>
-    !inner.has(edge.a1) && !inner.has(edge.a2) && (!accept || accept(edge)));
-  return second && key(second) !== key(first) ? [first, second] : [first];
 }
 
 /** The bond between two atoms, if there is one. */
@@ -159,9 +155,10 @@ export function ellipseArc(center: Vec, e: { m: [number, number, number, number]
  * Is this ring aromatic as drawn? Every atom round it has a double bond within a ring (its own,
  * or a ring fused to it, as in naphthalene), except that a five-membered ring may have one N, O,
  * S or negatively charged atom without (pyrrole, furan, cyclopentadienide) and a seven-membered
- * ring one positive carbon (tropylium). A double bond out of the ring (a quinone's C=O) doesn't count.
+ * ring one positive carbon (tropylium). A double bond out of the ring (a quinone's C=O) doesn't count,
+ * nor a 1½ bond that can only be single (`single`: drawnAsSingle), as every file is written with it.
  */
-function kekuleAromatic(doc: Doc, ring: number[]): boolean {
+function kekuleAromatic(doc: Doc, ring: number[], single: ReadonlySet<number>): boolean {
   const n = ring.length;
   if (n < 5 || n > 7) return false;
   const bs = ringBonds(doc, ring).map((id) => doc.bonds.get(id)!);
@@ -169,7 +166,7 @@ function kekuleAromatic(doc: Doc, ring: number[]): boolean {
   if (bs.length !== n || bs.some((b) => outsideValence(b) || (b.order !== 1 && b.order !== 2 && b.order !== 1.5))) return false;
   const ringDouble = (id: number) => [...(doc.adj.get(id) ?? [])].some((bid) => {
     const b = doc.bonds.get(bid)!;
-    return (b.order === 2 || b.order === 1.5) && !outsideValence(b) && doc.ringThroughBond(bid, undefined, (e) => !outsideValence(e)) !== null;
+    return (b.order === 2 || (b.order === 1.5 && !single.has(bid))) && !outsideValence(b) && doc.ringThroughBond(bid, undefined, (e) => !outsideValence(e)) !== null;
   });
   const free = ring.filter((id) => !ringDouble(id));
   if (n === 6) return free.length === 0;
@@ -180,11 +177,16 @@ function kekuleAromatic(doc: Doc, ring: number[]): boolean {
   // (an anion's lone pair is in a p orbital only when the atom has three σ bonds at most, its H
   // counted: a four-coordinate B⁻ or Al⁻, as in 1,1-dimethylborol-1-uide, is sp³ and breaks the
   // ring of p orbitals Hückel's rule needs; IUPAC Gold Book, "Hückel (4n + 2) rule")
-  const sigma = (doc.adj.get(free[0]) ?? []).filter((bid) => !outsideValence(doc.bonds.get(bid)!)).length + (a.label ? 0 : implicitHydrogens(a.z, doc.valenceSum(free[0]), a.charge));
-  if (n === 5) return (a.charge < 0 && sigma <= 3) || (donor && a.charge === 0 && doc.valenceSum(free[0]) <= (lowestValence(a.z) ?? 0));
+  // (a label's charge is the ring atom's where the writer puts it there, typed or not, CH−, and its
+  // first atom's own bonds and hydrogens count too)
+  const q = a.z === 6 ? ringCarbonCharge(a) : a.charge;
+  const g = a.label ? atomLabelGraph(a, 3) : null;
+  const own = a.label ? (g ? g.bonds.filter((b) => b.a === 0 || b.b === 0).length + (g.atoms[0]?.hCount ?? 0) : 0) : implicitHydrogens(a.z, doc.valenceSum(free[0]), a.charge);
+  const sigma = (doc.adj.get(free[0]) ?? []).filter((bid) => !outsideValence(doc.bonds.get(bid)!)).length + own;
+  if (n === 5) return (q < 0 && sigma <= 3) || (donor && a.charge === 0 && doc.valenceSum(free[0]) <= (lowestValence(a.z) ?? 0));
   // (a carbocation, tropylium: its empty p orbital makes six π electrons; a quaternary N⁺ has no
   // p orbital free, so its ring has no closed π system; Hückel's 4n + 2 rule, IUPAC Gold Book)
-  return a.z === 6 && a.charge === 1 && doc.valenceSum(free[0]) <= 3;
+  return a.z === 6 && q === 1 && (a.label ? sigma : doc.valenceSum(free[0])) <= 3;
 }
 
 /** Rings that use these bonds (every ring in the drawing when `bonds` is empty), up to `maxSize` atoms. */
@@ -197,7 +199,12 @@ export function ringsAmong(doc: Doc, bonds: Iterable<number>, maxSize = 8, accep
 
 /** Draw the aromatic rings among these bonds (all, when empty) with circles. Returns how many. */
 export function circleRings(doc: Doc, bonds: Iterable<number>): number {
-  const rings = ringsAmong(doc, bonds, 8, (b) => !outsideValence(b)).filter((r) => !isCircleRing(doc, r) && kekuleAromatic(doc, r));
+  const near = ringsAmong(doc, bonds, 8, (b) => !outsideValence(b)).filter((r) => !isCircleRing(doc, r));
+  // (a 1½ bond in no aromatic ring is a single bond to every reader of the drawing, so a ring an old
+  // file draws with every other bond 1½ is cyclohexane: a circle would make it benzene)
+  const drawn15 = new Set(near.flat().flatMap((id) => (doc.adj.get(id) ?? []).filter((bid) => doc.bonds.get(bid)!.order === 1.5)));
+  const single = drawn15.size ? drawnAsSingle(doc, drawn15) : drawn15;
+  const rings = near.filter((r) => kekuleAromatic(doc, r, single));
   // an NH (pyrrole, indole) keeps its H as a written label, which aromatic bonds alone can't show
   const nh = new Set<number>();
   for (const r of rings) {
@@ -264,12 +271,13 @@ export function kekulize(doc: Doc, bonds: Iterable<number>, failed?: { rings: nu
     for (const id of sys) done.add(id);
     for (const id of d) chosen.add(id);
   }
-  const changed = rings.filter((r) => ringBonds(doc, r).every((id) => done.has(id))).length;
-  if (failed) failed.rings = rings.length - changed;
+  // (every ring of the systems tried, not only those among the bonds picked: one ring of a
+  // circled naphthalene picked gives both their double bonds, and says two; one that can't be
+  // changed is counted the same way)
+  const tried = ringsAmong(doc, todo, 8, circledBond).filter((r) => ringBonds(doc, r).every((id) => todo.has(id)));
+  const all = tried.filter((r) => ringBonds(doc, r).every((id) => done.has(id))).length;
+  if (failed) failed.rings = tried.length - all;
   if (!done.size) return -1;
-  // (every ring of the systems changed, not only those among the bonds picked: one ring of a
-  // circled naphthalene picked gives both their double bonds, and says two)
-  const all = Math.max(changed, ringsAmong(doc, done, 8, circledBond).filter((r) => ringBonds(doc, r).every((id) => done.has(id))).length);
   for (const id of [...todo]) if (!done.has(id)) todo.delete(id);
   const paired = new Set([...chosen].flatMap((id) => { const b = doc.bonds.get(id)!; return [b.a1, b.a2]; }));
   const atoms = [...new Set([...todo].flatMap((id) => { const b = doc.bonds.get(id)!; return [b.a1, b.a2]; }))];
@@ -314,7 +322,7 @@ export function kekuleDoubles(doc: Doc, todo: Set<number>, strict = false, writt
       const o = ord(b);
       used += o === 1.5 ? 1 : o;
     }
-    return takesBonds(a, used + 1);
+    return takesBonds(a, used + 1, doc);
   };
   const paired = new Map<number, number>();
   const chosen = new Set<number>();
@@ -421,7 +429,7 @@ function matchedBonds(doc: Doc, todo: Set<number>, part: number[], optional: (id
 }
 
 /** A largest matching of a graph (any graph, odd rings too): each vertex's partner, or −1. Edmonds' blossom method. */
-function maximumMatching(adj: number[][]): number[] {
+export function maximumMatching(adj: number[][]): number[] {
   const n = adj.length;
   const match = new Array<number>(n).fill(-1), p = new Array<number>(n).fill(-1), base = new Array<number>(n).fill(0);
   const used = new Array<boolean>(n).fill(false), blossom = new Array<boolean>(n).fill(false);
@@ -494,15 +502,18 @@ function kekuleRoles(doc: Doc, todo: Set<number>, atoms: number[], written?: Rea
       else if (isMetalAtom(doc.atoms.get(b.a1 === id ? b.a2 : b.a1))) extra = true;
       else { const o = written?.get(bid) ?? b.order; other += o === 1.5 ? 1 : o; if (o >= 2) double = true; }
     }
+    // (a bond at a later atom of a label is that atom's, not the ring atom's)
+    const later = a.label && !a.group ? laterJoinValence(doc, id, a.label, other + k) : 0;
+    if (later) { other -= later; double = other >= 2; }
     let role: KekuleRole = 'free';
     // (an atom with a double bond already, a quinone's C=O or a ring bond drawn double, needs none)
     if (double && a.z === 6) role = 'none';
     else if (a.z === 6 && !a.group) {
       const used = other + k;
-      if (!a.label && aromaticCarbonIon(a.z, a.charge, k)) {
+      if (aromaticCarbonIon(a.z, ringCarbonCharge(a), k)) {
         hasCarbonIon = true;
         // The drawing uses this same donor test to place the charged carbon's H.
-        const room = used + 1 <= (maxValence(a.z, a.charge) ?? 4);
+        const room = a.label ? !labelOverValent(a.label, used + 1, a.charge).length : used + 1 <= (maxValence(a.z, a.charge) ?? 4);
         role = room && !doc.inOddAromaticRing(id) ? 'must' : 'none';
       } else {
         const room = used < 4 && (!a.label || !labelOverValent(a.label, used + 1, a.charge).length);
@@ -531,9 +542,13 @@ function kekuleRoles(doc: Doc, todo: Set<number>, atoms: number[], written?: Rea
   return { roles, hasCarbonIon };
 }
 
-/** The shortest path between two atoms along these bonds, not through `avoid`: its atoms, `from` first (null if none). */
-function ringPath(doc: Doc, todo: Set<number>, from: number, to: number, avoid: number): number[] | null {
-  const prev = new Map<number, number>([[from, -1]]);
+/**
+ * The shortest path of up to four atoms between two atoms along these bonds, not through `avoid`: its atoms,
+ * `from` first (null if none so short). With `avoid` they make a ring of up to five; a longer way
+ * round is not followed, as from each N of a macrocycle in turn that would be the whole ring again.
+ */
+function shortRingPath(doc: Doc, todo: Set<number>, from: number, to: number, avoid: number): number[] | null {
+  const prev = new Map<number, number>([[from, -1]]), steps = new Map<number, number>([[from, 0]]);
   const q = [from];
   for (let h = 0; h < q.length; h++) {
     const x = q[h];
@@ -542,12 +557,14 @@ function ringPath(doc: Doc, todo: Set<number>, from: number, to: number, avoid: 
       for (let c = x; c !== -1; c = prev.get(c)!) path.push(c);
       return path.reverse();
     }
+    const d = steps.get(x)! + 1;
+    if (d > 3) continue;
     for (const bid of doc.adj.get(x) ?? []) {
       if (!todo.has(bid)) continue;
       const b = doc.bonds.get(bid)!;
       const o = b.a1 === x ? b.a2 : b.a1;
       if (o === avoid || prev.has(o)) continue;
-      prev.set(o, x);
+      prev.set(o, x); steps.set(o, d);
       q.push(o);
     }
   }
@@ -656,13 +673,20 @@ function blossomMatcher(adj: number[][]) {
 export function systemKekule(doc: Doc, todo: Set<number>, atoms: number[], written?: ReadonlyMap<number, number>): { doubles: Set<number>; nh: Set<number> } | null | undefined {
   const { roles, hasCarbonIon } = kekuleRoles(doc, todo, atoms, written);
   const near = (id: number) => (doc.adj.get(id) ?? []).filter((bid) => todo.has(bid)).map((bid) => { const b = doc.bonds.get(bid)!; return b.a1 === id ? b.a2 : b.a1; });
-  // an N between two 1½ bonds that are in a ring through it (not O≈N≈O, an open chain)
-  const ring = new Map<number, number[]>();
+  // an N between two 1½ bonds that are in a ring through it (not O≈N≈O, an open chain), with the
+  // other atoms of its ring when that has five or fewer (null for a larger one)
+  const ring = new Map<number, number[] | null>();
+  const inRing = new Map<number, boolean>();
+  const ringBond = (id: number) => {
+    const bid = (doc.adj.get(id) ?? []).find((x) => todo.has(x))!;
+    if (!inRing.has(bid)) for (const [x, is] of systemRingBonds(doc, id, (b) => todo.has(b.id))) inRing.set(x, is);
+    return !!inRing.get(bid);
+  };
   for (const id of atoms) {
     if (roles.get(id) !== 'nh') continue;
     const ends = near(id);
-    const path = ends.length === 2 ? ringPath(doc, todo, ends[0], ends[1], id) : null;
-    if (!path) roles.set(id, 'free');
+    const path = ends.length === 2 ? shortRingPath(doc, todo, ends[0], ends[1], id) : null;
+    if (!path && !(ends.length === 2 && ringBond(id))) roles.set(id, 'free');
     else ring.set(id, path);
   }
   if (!ring.size && !hasCarbonIon) return undefined;
@@ -692,7 +716,7 @@ export function systemKekule(doc: Doc, todo: Set<number>, atoms: number[], writt
     const ns = near(id);
     const z = ns.map((x) => doc.atoms.get(x)!.z);
     const n2 = new Set(ns.flatMap((x) => near(x)).filter((y) => y !== id && !ns.includes(y) && doc.atoms.get(y)!.z === 7)).size;
-    return [ring.get(id)!.length + 1 <= 5 ? 0 : 1, ns.some(fusion) ? 0 : 1, z.includes(7) && z.includes(6) ? 0 : 1, -n2, id];
+    return [ring.get(id) ? 0 : 1, ns.some(fusion) ? 0 : 1, z.includes(7) && z.includes(6) ? 0 : 1, -n2, id];
   };
   const keys = new Map([...ring.keys()].map((id) => [id, key(id)]));
   const suited = [...ring.keys()].sort((x, y) => { const p = keys.get(x)!, q = keys.get(y)!; for (let i = 0; i < p.length; i++) if (p[i] !== q[i]) return p[i] - q[i]; return 0; });
@@ -723,20 +747,24 @@ export function systemKekule(doc: Doc, todo: Set<number>, atoms: number[], writt
   // alternate: one next to a pyrrole that kept its H, two bonds from it, is left to the
   // fewest-NH rule, so porphine has its two NH on opposite rings)
   const kept: number[][] = [];
-  const nextToKept = (members: number[]) => kept.some((k) => members.some((a) => near(a).some((b) => k.includes(b) || near(b).some((c) => c !== a && k.includes(c)))));
+  /** How many of the kept rings each atom is in. */
+  const keptAt = new Map<number, number>();
+  const count = (members: number[], by: 1 | -1) => { for (const a of members) keptAt.set(a, (keptAt.get(a) ?? 0) + by); };
+  const nextToKept = (members: number[]) => members.some((a) => near(a).some((b) => keptAt.get(b) || near(b).some((c) => c !== a && keptAt.get(c))));
   const keeps = (id: number) => {
     if (near(id).some(oxo)) return true;
-    const members = [id, ...ring.get(id)!];
+    const members = [id, ...(ring.get(id) ?? [])];
     if (members.length !== 5 || !members.slice(1).every((x) => doc.atoms.get(x)!.z === 6)) return false;
     if (fusedOnly(members)) return true;
     if (nextToKept(members)) return false;
     kept.push(members);
+    count(members, 1);
     return true;
   };
   for (const id of suited) {
     if (!keeps(id)) continue;
     if (m.drop(index.get(id)!, index.get(id)! + n)) nh.add(id);
-    else if (kept.length && kept[kept.length - 1][0] === id) kept.pop();
+    else if (kept.length && kept[kept.length - 1][0] === id) count(kept.pop()!, -1);
   }
   // 2. the rest take a double bond while one is left, least suited to an H first
   const order = [
@@ -786,8 +814,9 @@ export function aromaticBondInRing(doc: Doc, bondId: number): boolean {
 /**
  * Each counted 1½ bond joined to atom `root` through such bonds, and whether it is in a ring of
  * them: all but the bridges (Tarjan's bridge finding, as ringBondIds, over this system alone).
+ * `counts` says which bonds those are, when not every counted 1½ bond.
  */
-function systemRingBonds(doc: Doc, root: number): Map<number, boolean> {
+function systemRingBonds(doc: Doc, root: number, counts = (b: Bond) => ringAromatic(doc, b)): Map<number, boolean> {
   const out = new Map<number, boolean>();
   const order = new Map<number, number>([[root, 0]]), low = new Map<number, number>([[root, 0]]);
   let t = 1;
@@ -799,7 +828,7 @@ function systemRingBonds(doc: Doc, root: number): Map<number, boolean> {
       const bid = top.bonds[top.k++];
       if (bid === top.via) continue;
       const o = doc.bonds.get(bid);
-      if (!o || !ringAromatic(doc, o)) continue;
+      if (!o || !counts(o)) continue;
       if (!out.has(bid)) out.set(bid, true);
       const w = o.a1 === top.atom ? o.a2 : o.a1;
       if (order.has(w)) { low.set(top.atom, Math.min(low.get(top.atom)!, order.get(w)!)); continue; }
@@ -823,9 +852,10 @@ function systemRingBonds(doc: Doc, root: number): Map<number, boolean> {
  * single when it is in no ring of 1½ bonds, or when its ring system has no Kekulé structure
  * (its carbons can't each get a double bond). The drawing is not changed, so it saves as it came.
  * Bonds in `written` already have their order (the value) and are not part of any ring system
- * here; atoms next to them count them with that order.
+ * here; atoms next to them count them with that order. `keep`: a ring system it holds for is left
+ * aromatic whether or not it has a Kekulé structure.
  */
-export function aromaticAsSingle(doc: Doc, bonds: Iterable<number>, written: ReadonlyMap<number, number> = new Map()): Set<number> {
+export function aromaticAsSingle(doc: Doc, bonds: Iterable<number>, written: ReadonlyMap<number, number> = new Map(), keep?: (system: ReadonlySet<number>) => boolean): Set<number> {
   const out = new Set<number>();
   const ring = new Set<number>();
   for (const id of bonds) {
@@ -847,8 +877,33 @@ export function aromaticAsSingle(doc: Doc, bonds: Iterable<number>, written: Rea
         }
       }
     }
-    if (kekuleDoubles(doc, part, true, written)) for (const bid of part) ring.add(bid);
+    if (keep?.(part) || kekuleDoubles(doc, part, true, written)) for (const bid of part) ring.add(bid);
     else for (const bid of part) out.add(bid);
   }
   return out;
+}
+
+/**
+ * The 1½ bonds among these that are single bonds in the drawing itself: aromaticAsSingle, but not
+ * those of a ring system drawn with a circle or η-bonded to a metal. A neutral five-membered ring
+ * of ferrocene has no Kekulé structure of its own (the molfile writer gives it a charge or a valence
+ * first), and is a π-ligand, not a cyclopentane.
+ */
+export function drawnAsSingle(doc: Doc, bonds: Iterable<number>): Set<number> {
+  return aromaticAsSingle(doc, bonds, undefined, (system) => {
+    // (how many of the system's atoms each metal has a line to: three or more, a π-ligand drawn line by line)
+    const lines = new Map<number, number>();
+    const atoms = new Set<number>();
+    for (const id of system) {
+      const b = doc.bonds.get(id)!;
+      if (b.circle) return true;
+      atoms.add(b.a1); atoms.add(b.a2);
+      for (const c of doc.centresOf.get(b.a1) ?? []) {
+        const centre = doc.atoms.get(c);
+        if (centre?.multi && !centre.variable && centre.multi.includes(b.a2)) return true;
+      }
+    }
+    for (const id of atoms) for (const n of doc.neighbors(id)) if (isMetalAtom(n)) lines.set(n.id, (lines.get(n.id) ?? 0) + 1);
+    return [...lines.values()].some((k) => k >= 3);
+  });
 }

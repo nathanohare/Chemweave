@@ -55,18 +55,22 @@ function tokens(text: string): Token[] {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   const out: Token[] = [];
   let i = 0;
+  /** The line at i is the one whose semicolon closed a text field. */
+  let closed = false;
   while (i < lines.length) {
     const line = lines[i];
-    if (line.startsWith(';')) {
+    let pos = 0;
+    if (line.startsWith(';') && !closed) {
       // a text field, to the next ";" line
       const body = [line.slice(1)];
       i++;
       while (i < lines.length && !lines[i].startsWith(';')) body.push(lines[i++]);
-      i++;
       out.push(['value', body.join('\n').trim()]);
+      // (more values can follow the closing semicolon on its line: CIF 1.1 syntax, a text field ends with <eol>;)
+      closed = true;
       continue;
     }
-    let pos = 0;
+    if (closed) { pos = 1; closed = false; }
     const n = line.length;
     while (pos < n) {
       const ch = line[pos];

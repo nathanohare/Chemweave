@@ -3,7 +3,9 @@
 // Rotate and Flip, Group, Bring Forward and Send Backward, and the Selection Pane's names and
 // hidden figures.
 
-import { floatOf, objectOffsets, type DocObject, type DocText, type Float, type PageSetup } from './document';
+import { isInkObject } from './ink-objects';
+import { cellHolding, floatOf, objectOffsets, withFloat, type DocObject, type DocText, type Float, type PageSetup } from './document';
+import { pushAll } from '../io/min-max';
 
 /** Position's nine places, as Word's gallery has them: row (top, middle, bottom) then column (left, centre, right). */
 export type PositionPlace = `${'top' | 'middle' | 'bottom'}-${'left' | 'center' | 'right'}`;
@@ -105,7 +107,7 @@ export function restackedGroup(t: DocText, ids: number[], how: Restack): DocText
   const members = order.filter((id) => ids.includes(id));
   if (!members.length) return t;
   const rest = order.filter((id) => !members.includes(id));
-  if (how === 'front') rest.push(...members);
+  if (how === 'front') pushAll(rest, members);
   else if (how === 'back') rest.unshift(...members);
   else if (how === 'forward') {
     const above = order[order.lastIndexOf(members[members.length - 1]) + 1];
@@ -134,6 +136,27 @@ export function grouped(t: DocText, ids: number[]): DocText {
   return withFloats(t, all.map((id) => [id, { group: g }]));
 }
 
+/** Why a figure can't float on the page, in words for a message; null when it can. */
+export function staysInLine(t: DocText, id: number): string | null {
+  const o = t.objects[id];
+  if (o?.kind === 'picture' && o.embed) return 'Embedded objects stay in line with the text, as Word keeps them.';
+  if (cellHolding(t, id)) return 'A structure or picture in a table cell stays in its line.';
+  if (!objectOffsets(t.runs).has(id)) return 'A structure or picture in a header, footer, note or text box stays in its line.';
+  return null;
+}
+
+/**
+ * In Line with Text: a floating figure back in its line, with its group (a group's text boxes
+ * always float; one left on its own is in no group).
+ */
+export function inLine(t: DocText, id: number): DocText {
+  const ids = groupOf(t, id);
+  const boxes = ids.filter((x) => t.objects[x]?.kind === 'textbox');
+  const objects = { ...t.objects };
+  for (const x of ids) if (!boxes.includes(x) && floatOf(objects[x])) objects[x] = withFloat(objects[x], undefined);
+  return withFloats({ ...t, objects }, boxes.length === 1 ? [[boxes[0], { group: undefined }]] : []);
+}
+
 /** Ungroup the group a figure is in. */
 export function ungrouped(t: DocText, id: number): DocText {
   return withFloats(t, groupOf(t, id).map((x) => [x, { group: undefined }]));
@@ -160,6 +183,7 @@ export function objectName(t: Pick<DocText, 'objects'>, id: number): string {
   const o = t.objects[id];
   const own = floatOf(o)?.name;
   if (own) return own;
+  if (isInkObject(o)) return `Ink ${id}`;
   if (o?.kind === 'textbox') return `Text Box ${id}`;
   if (o?.kind === 'picture') return o.chart ? `Chart ${id}` : `Picture ${id}`;
   // an icon or shape from Insert, on its own (laptop bench: an icon was listed as "Drawing 1")

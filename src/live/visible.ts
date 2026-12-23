@@ -2,7 +2,7 @@
 // A text box or shape hidden in the Selection Pane or the Layers panel is not drawn or printed, so
 // it is not sent either; the file keeps it, but the person hid it.
 
-import { Doc, DATA_FRAME_KINDS, frozenStereo, type Shape } from '../model';
+import { Doc, DATA_FRAME_KINDS, carryStereo, mapSpeciesAtoms, type Shape } from '../model';
 import { plainText } from '../richtext';
 import { figureHeld } from '../editor/frames';
 import { holdsRef } from '../io/extract-drawing';
@@ -29,6 +29,7 @@ export function withoutHidden(d: Doc): Doc {
   out.loadFrom(d);
   out.textStyles = d.textStyles;
   out.restoreContents({
+    kept: c.kept,
     atoms,
     bonds: c.bonds.filter((b) => kept.has(b.a1) && kept.has(b.a2)),
     captions: c.captions.filter((x) => !isHidden(x) && !held.captions.has(x.id)),
@@ -39,11 +40,20 @@ export function withoutHidden(d: Doc): Doc {
   // (the stereo labels the chemistry engine worked out, and whether only highlights are drawn, as
   // the drawing has them: a picture made from the copy shows what the drawing shows)
   out.onlyHighlights = d.onlyHighlights;
-  out.stereo = frozenStereo(d.stereo, d.atoms.keys(), d.bonds.keys());
+  carryStereo(out, d.stereo);
   // (a kept ChemDraw object, not drawn here, goes only with the shown things it names: one that names something
   // left out is only meaningful with it, and one that names nothing shown here (no names, or only names of things
-  // the drawing hasn't got) can't be told apart from hidden content)
+  // the drawing hasn't got) can't be told apart from hidden content, unless it is of a ChemDraw object from
+  // PowerPoint that shows whole)
+  const partsOf = (doc: Doc) => {
+    const n = new Map<number, number>();
+    for (const list of [doc.atoms, doc.captions, doc.arrows, doc.shapes]) for (const x of list.values()) if (x.ole) n.set(x.ole.id, (n.get(x.ole.id) ?? 0) + 1);
+    return n;
+  };
+  const bare = out.kept.some((k) => k.ole !== undefined && !Object.keys(k.refs).length);
+  const was = bare ? partsOf(d) : new Map<number, number>(), shows = bare ? partsOf(out) : was;
   out.kept = out.kept.filter((k) => {
+    if (k.ole !== undefined && !Object.keys(k.refs).length) return shows.has(k.ole) && shows.get(k.ole) === was.get(k.ole);
     const refs = Object.values(k.refs);
     return refs.some((r) => holdsRef(out, r)) && !refs.some((r) => holdsRef(d, r) && !holdsRef(out, r));
   });
@@ -70,7 +80,7 @@ function framePatch(part: Doc, s: Shape, hiddenCaptions: { id: number; x: number
   if (f) {
     touched = f.captions.some((id) => hiddenCaptions.some((c) => c.id === id)) || f.shapes.some((id) => hiddenShapes.has(id));
     // (a frame that follows its members forgets the ones that are gone)
-    patch.frame = { ...f, atoms: f.atoms.filter((id) => part.atoms.has(id)), captions: f.captions.filter((id) => part.captions.has(id)), arrows: f.arrows.filter((id) => part.arrows.has(id)), shapes: f.shapes.filter((id) => part.shapes.has(id)) };
+    patch.frame = { ...f, atoms: f.atoms.filter((id) => part.atoms.has(id)), ...(f.speciesAtoms ? { speciesAtoms: mapSpeciesAtoms(f.speciesAtoms, (id) => (part.atoms.has(id) ? id : undefined)) } : {}), captions: f.captions.filter((id) => part.captions.has(id)), arrows: f.arrows.filter((id) => part.arrows.has(id)), shapes: f.shapes.filter((id) => part.shapes.has(id)) };
   }
   // (a label the frame drew from its data, hidden by hand: its words are in the frame's labels and data too. A frame
   // with a list of members is told by it alone: another frame's shown label may have the same words. One with no list is

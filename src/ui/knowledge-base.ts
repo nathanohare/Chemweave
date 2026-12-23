@@ -12,7 +12,7 @@ import { addCloseX } from './window-x';
 
 import { BUILT_IN_TABLES, LATER_ROWS, LATER_TABLES } from '../kb/data';
 import { explainPieces, glossaryEntry } from '../kb/glossary';
-import { CANONICAL_ROWS, COL_MAX, COL_MIN, LINKS_COL, PRESENT, filterValues, findRows, groupRows, inlineGroups, isCas, layoutId, looksLikeSmiles, moveColumn, orderColumns, parseUserTable, sortRows, tableTsv, type KbColumn, type KbLayout, type KbTable, type RowMatch } from '../kb/tables';
+import { CANONICAL_ROWS, COL_MAX, COL_MIN, LINKS_COL, PRESENT, filterValues, findRows, groupRows, inlineGroups, isCas, isKbTable, layoutId, looksLikeSmiles, moveColumn, orderColumns, parseUserTable, sortRows, tableTsv, type KbColumn, type KbLayout, type KbTable, type RowMatch } from '../kb/tables';
 import { bestSolventHeading, isNmrSolventName, isSolventHeading, looksDeuterated, matchSolvent, namesSolvent } from '../chem/nmr/known-peaks';
 import { showContextMenu } from './context-menu';
 import { ask } from './ask';
@@ -25,6 +25,7 @@ import type { Contents } from '../model';
 import { ICONS } from '../icons';
 import { dragPress } from './drag-press';
 import { windowOpened } from './window-open';
+import { keepAboveFoot } from './float-box';
 
 /** A structure picture in a table cell, in pixels. */
 const PIC = 48;
@@ -57,7 +58,7 @@ const button = (label: string, title: string, on: () => void, primary = false): 
 export function explained(text: string, nuclei = false): DocumentFragment {
   const f = document.createDocumentFragment();
   // formulas with real subscripts (CDCl₃), nuclei with superscripts (¹H): shown so (tooltips too), searched as typed
-  for (const p of explainPieces(text)) { const t = prettyChem(p.text, nuclei); f.append(p.tip ? el('abbr', { textContent: t, title: prettyChem(p.tip) }) : withSigma(t)); }
+  for (const p of explainPieces(text)) { const t = prettyChem(p.text, nuclei); f.append(p.tip ? el('abbr', { title: prettyChem(p.tip) }, withSigma(t)) : withSigma(t)); }
   return f;
 }
 
@@ -146,6 +147,66 @@ function writeNmrSolvent(v: string): void {
 
 /** Tables imported in this session, to keep their ids apart. */
 let importSeq = 0;
+
+/** The last change to the imported tables still being saved in this window: each change waits for the one before. */
+let savingImported: Promise<unknown> = Promise.resolve();
+
+/** How long one change to the imported tables may take before its write starts (a store that never answers): the next then goes ahead. */
+const SAVE_WAIT_MS = 15000;
+
+/** A write in this window has gone on past SAVE_WAIT_MS and isn't done yet: a change asked for now waits for it, and says so. */
+let writeIsSlow = false;
+
+/** One change's turn: whether it was given up as too slow, and its start of writing. */
+interface SaveTurn {
+  isLate(): boolean;
+  /** Call right before the write: false when the change was given up (write nothing). From here on it is never given up. */
+  startWrite(): boolean;
+}
+
+/**
+ * Run `job` once every change to the imported tables started before it is done: in this window by a
+ * chain of saves, and across windows by a browser lock where the browser has locks (Web Locks API:
+ * same-origin windows and tabs wait their turn). So two imports that both read the kept list before
+ * either writes can't write over each other. A job that hasn't started to write after SAVE_WAIT_MS
+ * gives `late()` (what the caller gets then) and lets the next change go ahead; `job` hears through
+ * its turn that it is late, so it writes nothing after that. Once it has started to write it is
+ * waited for however long it takes, as the write can still land: `slow()` then says it is still
+ * being saved, and the next change waits.
+ */
+function oneAtATime<T>(job: (turn: SaveTurn) => Promise<T>, late: () => T, slow: () => void): Promise<T> {
+  if (writeIsSlow) slow();
+  const locks = typeof navigator !== 'undefined' && 'locks' in navigator ? navigator.locks : null;
+  const timed = (): Promise<T> => {
+    let over = false, writing = false, slowHere = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const wait = new Promise<T>((resolve) => {
+      timer = setTimeout(() => {
+        if (writing) { writeIsSlow = slowHere = true; slow(); return; }
+        over = true;
+        resolve(late());
+      }, SAVE_WAIT_MS);
+    });
+    let work: Promise<T>;
+    try { work = job({ isLate: () => over, startWrite: () => (writing = !over) }); } catch (e) { work = Promise.reject(e); }
+    return Promise.race([work, wait]).finally(() => { clearTimeout(timer); if (slowHere) writeIsSlow = false; });
+  };
+  const run = (): Promise<T> => {
+    if (!locks?.request) return timed();
+    // (no lock to be had, a browser refusing it, at once or later: the save goes ahead, as it did before)
+    let ran = false;
+    let asked: Promise<T>;
+    try {
+      asked = locks.request('chemweave-kb-imported', () => { ran = true; return timed(); }) as Promise<T>;
+    } catch {
+      return timed();
+    }
+    return Promise.resolve(asked).catch((e: unknown) => { if (ran) throw e; return timed(); });
+  };
+  const next = savingImported.then(run, run);
+  savingImported = next.catch(() => {});
+  return next;
+}
 
 export interface KnowledgeBaseHost {
   flash(msg: string, ms?: number): void;
@@ -359,6 +420,7 @@ export class KnowledgeBaseWindow {
     this.showList();
     this.showTable();
     d.show();
+    keepAboveFoot(d);
     windowOpened(d);
     this.search.focus();
     if (query) this.searchChanged();
@@ -394,11 +456,17 @@ export class KnowledgeBaseWindow {
     }
     try {
       const text = await this.host.readImported();
-      if (!text) return;
-      const got = JSON.parse(text) as KbTable[];
-      if (!Array.isArray(got)) return;
-      for (const t of got) if (t && typeof t.id === 'string' && Array.isArray(t.rows) && Array.isArray(t.columns)) this.tables.push({ ...t, personal: true });
-    } catch { /* a damaged file: start without imported tables */ }
+      if (!text?.trim()) return;
+      const got = JSON.parse(text) as unknown;
+      if (!Array.isArray(got)) throw new Error('not a list of tables');
+      const good = got.filter(isKbTable), bad = got.length - good.length;
+      for (const t of good) this.tables.push({ ...t, personal: true });
+      if (bad && got.length === 1) this.host.flash('The table you imported could not be read, so it isn\'t shown. It stays in the file.', 9000);
+      else if (bad) this.host.flash(`${bad} of the ${got.length} tables you imported could not be read, so ${bad === 1 ? 'it isn\'t' : 'they aren\'t'} shown. ${bad === 1 ? 'It stays' : 'They stay'} in the file with the others.`, 9000);
+    } catch {
+      // (tables are kept but can't be read, or are damaged: said, so they don't seem never to have been imported)
+      this.host.flash('The tables you imported could not be read, so they aren\'t shown. If their file is damaged, importing a table keeps a copy of it, then starts a new list.', 9000);
+    }
   }
 
   /**
@@ -408,16 +476,27 @@ export class KnowledgeBaseWindow {
    * couldn't be read, so tables saved elsewhere are never written over. A file that reads but is
    * damaged (cut short, not a list) is copied aside first and the person told where, then replaced.
    * An entry this version doesn't recognize as a table is written back as it was. False when nothing
-   * was saved.
+   * was saved. One change at a time (oneAtATime), so a second import read before the first is written
+   * doesn't write over it.
    */
-  private async saveImported(change: (kept: KbTable[]) => KbTable[]): Promise<boolean> {
+  private saveImported(change: (kept: KbTable[]) => KbTable[]): Promise<boolean> {
+    return oneAtATime((turn) => this.saveImportedNow(change, turn), () => {
+      this.host.flash('Your imported tables couldn\'t be saved: the computer took too long to answer, so the change was not saved. Try again.', 9000);
+      return false;
+    }, () => {
+      this.host.flash('Your imported tables are still being saved: the computer is taking a long time to answer. Changes to them are saved in turn, so don\'t make this one again.', 9000);
+    });
+  }
+
+  private async saveImportedNow(change: (kept: KbTable[]) => KbTable[], turn: SaveTurn): Promise<boolean> {
     let text: string | null;
     try {
       text = await this.host.readImported();
     } catch {
-      this.host.flash('Your imported tables couldn\'t be read, so the change was not saved (the tables kept on this computer are left unchanged). Try again.', 9000);
+      if (!turn.isLate()) this.host.flash('Your imported tables couldn\'t be read, so the change was not saved (the tables kept on this computer are left unchanged). Try again.', 9000);
       return false;
     }
+    if (turn.isLate()) return false;
     let raw: unknown[] = [];
     if (text && text.trim()) {
       let got: unknown = null;
@@ -426,6 +505,8 @@ export class KnowledgeBaseWindow {
       else {
         let copy: string | null = null;
         try { copy = (await this.host.keepDamaged?.(text)) ?? null; } catch { copy = null; }
+        // (given up while the copy was made: the person was told the change was not saved, and no new list is started)
+        if (turn.isLate()) return false;
         if (!copy) {
           this.host.flash('Your imported tables file is damaged and a copy of it couldn\'t be kept, so the change was not saved (the file is left unchanged).', 9000);
           return false;
@@ -433,10 +514,11 @@ export class KnowledgeBaseWindow {
         this.host.flash(`Your imported tables file was damaged: a copy is kept as ${copy}, and a new list of imported tables is started.`, 12000);
       }
     }
-    const isTable = (t: unknown): t is KbTable => !!t && typeof (t as KbTable).id === 'string' && Array.isArray((t as KbTable).rows) && Array.isArray((t as KbTable).columns);
-    const next = change(raw.filter(isTable));
+    const next = change(raw.filter(isKbTable));
+    // (a change given up as too slow writes nothing: a later change may already have been saved)
+    if (!turn.startWrite()) return false;
     // (entries not read as tables, perhaps from a later version, go back as they were)
-    await this.host.writeImported(JSON.stringify([...raw.filter((t) => !isTable(t)), ...next], null, 1));
+    await this.host.writeImported(JSON.stringify([...raw.filter((t) => !isKbTable(t)), ...next], null, 1));
     // (a table this window shows already stays the same table, so what is showing stays put)
     const mine = new Map(this.tables.filter((t) => t.personal).map((t) => [t.id, t]));
     this.tables = [...this.tables.filter((t) => !t.personal), ...next.map((t) => mine.get(t.id) ?? { ...t, personal: true })];
@@ -446,6 +528,7 @@ export class KnowledgeBaseWindow {
   /** The table list on the left, each with how many rows match the search. */
   private showList(): void {
     const q = this.search.value.trim();
+    const had = this.list.contains(document.activeElement);
     this.list.replaceChildren(...this.tables.map((t) => {
       const n = q && !t.noSearch ? this.matches(t, false).length : t.rows.length;
       const b = el('button', { type: 'button', className: `kb-tab${t === this.current ? ' on' : ''}`, title: prettyChem(t.about) },
@@ -457,6 +540,8 @@ export class KnowledgeBaseWindow {
       b.addEventListener('click', () => { this.current = t; this.picked = {}; this.sort = null; this.showList(); this.showTable(); });
       return b;
     }));
+    // (the list is made again: the keys stay on the table picked in it)
+    if (had) this.list.querySelector<HTMLElement>('.on')?.focus({ preventScroll: true });
   }
 
   /** The rows matched for each table and search, so one key typed matches each table once (the counts on the left and the table showing ask for the same). */

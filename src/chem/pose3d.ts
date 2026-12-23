@@ -4,9 +4,9 @@
 // choosePose), and only that one is relaxed with the MMFF94s+ force field, which keeps the
 // wait short. Runs in the 3-D worker (and in tests).
 
-import { Molecule, ConformerGenerator, ForceFieldMMFF94 } from 'openchemlib';
+import { Molecule, ForceFieldMMFF94 } from 'openchemlib';
 import { choosePose, type DepthCues, type PoseProblem, type V3 } from './perspective';
-import { absoluteMolfile, putBackIons, withoutLoneIons } from './model3d-build';
+import { drawnMolecule, putBackIons, shapesOf, withoutLoneIons } from './model3d-build';
 
 export interface Pose {
   /** Every atom (the molfile's first, in its order, then added hydrogens), Å, the 3-D window's frame: x right, y up, z towards the reader. */
@@ -36,14 +36,14 @@ const viewOf = (m: Molecule): V3[] => {
 /** The drawing's shape in 3-D: up to `count` conformers are tried. */
 export function buildPose(molblock: string, cues: DepthCues, L: number, count = 8, seed = 1): PoseResult {
   const fail = (p: PoseProblem | 'build'): PoseResult => ({ problem: p, message: PROBLEM[p] });
-  const mol = Molecule.fromMolfile(absoluteMolfile(molblock));
+  const mol = drawnMolecule(molblock);
   if (!mol.getAllAtoms()) return fail('build');
   const { core, ions } = withoutLoneIons(mol);
-  const gen = new ConformerGenerator(seed);
-  if (!gen.initializeConformers(core)) return fail('build');
+  const next = shapesOf(core, seed);
+  if (!next) return fail('build');
   const confs: Molecule[] = [];
   for (let k = 0; k < count; k++) {
-    const c = gen.getNextConformerAsMolecule();
+    const c = next();
     if (!c) break;
     confs.push(putBackIons(c, mol, ions));
   }

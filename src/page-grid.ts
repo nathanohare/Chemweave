@@ -114,6 +114,32 @@ export function insetWalls(walls: Rect, margin: number, box: Rect): Rect {
   return { x1, y1, x2, y2 };
 }
 
+/** How far in from a page's edge or line things are kept when they are put down (points: a quarter of an inch). */
+export const PASTE_MARGIN = 18;
+
+/** The one page of the grid all of `box` is on, or null when it lies across a page line. */
+export function pageCell(p: PageSetup, box: Rect): Rect | null {
+  const c = cell(box.x1, p.w), r = cell(box.y1, p.h);
+  if (Math.max(c, lastCell(box.x2, p.w)) !== c || Math.max(r, lastCell(box.y2, p.h)) !== r) return null;
+  return { x1: c * p.w, y1: r * p.h, x2: (c + 1) * p.w, y2: (r + 1) * p.h };
+}
+
+/**
+ * The move that takes `box`, something put down with no place chosen for it, onto one page (the one
+ * its middle is on), a little way in from the page's lines, so it doesn't print cut in two. One wider
+ * or taller than a page stays where it is that way.
+ */
+export function ontoOnePage(p: PageSetup, box: Rect): Vec {
+  const w = wallsOf(p);
+  const axis = (a: number, b: number, size: number, first: number | undefined, last: number | undefined) => {
+    if (b - a > size) return 0;
+    const at = Math.min(Math.max(cell((a + b) / 2, size), first ?? -Infinity), last ?? Infinity);
+    const m = Math.min(PASTE_MARGIN, (size - (b - a)) / 2);
+    return Math.min(Math.max(a, at * size + m), (at + 1) * size - m - (b - a)) - a;
+  };
+  return { x: axis(box.x1, box.x2, p.w, w.l, w.r), y: axis(box.y1, box.y2, p.h, w.t, w.b) };
+}
+
 /** Whether a box goes past a fixed edge. */
 export function crossesWalls(box: Rect, walls: Rect, slack = 0.5): boolean {
   return box.x1 < walls.x1 - slack || box.y1 < walls.y1 - slack || box.x2 > walls.x2 + slack || box.y2 > walls.y2 + slack;
@@ -175,6 +201,30 @@ export function pagesToPrint(e: Extent, used: Set<string>, skipEmpty: boolean): 
   }
   for (let r = e.r0; r <= e.r1; r++) for (let c = e.c0; c <= e.c1; c++) if (!skipEmpty || used.has(pageKey(c, r))) out.push({ c, r });
   return out;
+}
+
+/**
+ * What is said when `pagesToPrint` stops at the most pages printed at once: how many of the pages
+ * asked for are printed. Null when every one of them is.
+ */
+export function printLimitNote(e: Extent, used: Set<string>, skipEmpty: boolean): string | null {
+  const grid = (e.r1 - e.r0 + 1) * (e.c1 - e.c0 + 1);
+  if (grid <= MAX_PRINT_PAGES) return null;
+  let n = grid;
+  if (skipEmpty) {
+    n = 0;
+    for (const k of used) {
+      const [c, r] = k.split(',').map(Number);
+      if (r >= e.r0 && r <= e.r1 && c >= e.c0 && c <= e.c1) n++;
+    }
+  }
+  const num = (v: number) => v.toLocaleString('en-US');
+  return n > MAX_PRINT_PAGES ? `Only the first ${num(MAX_PRINT_PAGES)} of the drawing's ${num(n)} ${skipEmpty ? 'pages in use' : 'pages'} are printed` : null;
+}
+
+/** The pages a drawing on pages prints, with what the Print screen says when some of those asked for are left out. */
+export function printedPages(e: Extent, used: Set<string>, skipEmpty: boolean): { list: { c: number; r: number }[]; note: string | null } {
+  return { list: pagesToPrint(e, used, skipEmpty), note: printLimitNote(e, used, skipEmpty) };
 }
 
 /** The fixed edges after ticking or unticking one: a newly fixed edge is fixed where the grid's edge is now. */
@@ -251,11 +301,15 @@ export function atFirstPage<T>(doc: Doc, fn: () => T): T {
   p.down = Math.max(down ?? 1, n.down);
   doc.begin('Save');
   shiftDrawing(doc, d.x, d.y);
+  // (the guides are saved with the drawing, so they move with it)
+  const guides = doc.guides;
+  if (guides) doc.guides = { ...guides, list: guides.list.map((g) => ({ ...g, x: g.x + d.x, y: g.y + d.y })) };
   if (p.grow) p.walls = shiftWalls(wallsOf(p), Math.round(d.x / p.w), Math.round(d.y / p.h));
   try {
     return fn();
   } finally {
     doc.abandon();
+    doc.guides = guides;
     if (was) p.walls = was; else delete p.walls;
     if (across === undefined) delete p.across; else p.across = across;
     if (down === undefined) delete p.down; else p.down = down;

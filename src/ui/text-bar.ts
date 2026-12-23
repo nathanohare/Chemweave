@@ -10,7 +10,9 @@ import type { Justify } from '../model';
 import * as rt from '../richtext';
 import type { TextFormat } from '../text/format';
 import { FONT_LOOK, FONT_SIZE_LIST } from './font-group';
+import { isModal } from './popup-host';
 import { chargeNote } from '../text/charge-digits';
+import { FIRST_HIGHLIGHT, HIGHLIGHT_LOOK, showHighlightMenu } from './highlight-menu';
 
 /** Sizes offered in the size box. */
 export const TEXT_SIZES = [5, 6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48, 72];
@@ -207,7 +209,6 @@ export function buildTextBar(bar: HTMLElement, ops: TextBarOps, opts: TextBarOpt
   // a drop-down whose button goes out of view (another ribbon tab, the File page) or under a window
   // closes with it, so it neither stays over them nor takes the Esc meant for the window
   // (modal-guard marks every window opened with showModal(); a tool window opened with show() is not one)
-  const isModal = (x: Element) => { if (x.classList.contains('is-modal')) return true; try { return x.matches(':modal'); } catch { return false; } };
   const covered = (): boolean => {
     const id = !symbols.hidden ? 'symbols' : !spacing.hidden ? 'spacing' : null;
     const b = id ? buttons.get(id) : undefined;
@@ -222,13 +223,21 @@ export function buildTextBar(bar: HTMLElement, ops: TextBarOps, opts: TextBarOpt
   };
   function watchCover(): void {
     if (cover || typeof MutationObserver === 'undefined') return;
+    // (a ribbon collapsed already drops its buttons down over the work and puts them away again as one is
+    // used, Symbol's too: only collapsing it with the drop-down open closes that)
+    const folded = () => d.body.classList.contains('ribbon-collapsed');
+    let was = folded();
     // (only changes on a button's ribbon or around it, or a window opening, are looked at)
     cover = new MutationObserver((records) => {
       if (symbols.hidden && spacing.hidden) { cover?.disconnect(); cover = null; return; }
+      const now = folded();
+      if (!was && now) { shutPanels(); return; }
+      was = now;
       const mine = [...buttons.values()];
       if (records.some((r) => r.target instanceof HTMLDialogElement || mine.some((b) => r.target.contains(b))) && covered()) shutPanels();
     });
     cover.observe(d.documentElement, { subtree: true, attributes: true, attributeFilter: ['hidden', 'inert', 'open'] });
+    cover.observe(d.body, { attributes: true, attributeFilter: ['class'] });
   }
 
   // the Font group's controls, in the order and with the pictures every mode has (font-group.ts, G5-26):
@@ -304,6 +313,17 @@ export function buildTextBar(bar: HTMLElement, ops: TextBarOps, opts: TextBarOpt
   colorBox.appendChild(color);
   g.appendChild(colorBox);
   inputs.color = color;
+  // Text Highlight Color, as in Document mode: the color under the letters, or off again; ▾ picks another
+  let hlColor = FIRST_HIGHLIGHT;
+  const highlight = (c: string | undefined) => {
+    if (c) { hlColor = c; hl.querySelector<HTMLElement>('.hl-bar')!.style.background = c; }
+    run({ kind: 'style', patch: { highlight: c } });
+  };
+  const hl = button(g, 'highlight', HIGHLIGHT_LOOK, 'Text Highlight Color', () => highlight(ops.state()?.style.highlight === hlColor ? undefined : hlColor));
+  hl.classList.add('rb-hl');
+  const hlMore = button(g, 'highlight-colors', '▾', 'Highlight Colors', () => showHighlightMenu(hlMore, { now: ops.state()?.style.highlight, other: hlColor }, (c) => { highlight(c); after(); }));
+  hlMore.classList.add('rb-drop');
+  hlMore.setAttribute('aria-haspopup', 'menu');
   // (what only the Canvas has, at the end)
   button(g, 'stereo', '(<i>R</i>)', 'Stereodescriptors in italics: (2R,3S)-, (E)-, cis-, tert-, n-Bu, p- (again: back to upright)', () => run({ kind: 'stereo' }));
 
@@ -398,6 +418,7 @@ export function buildTextBar(bar: HTMLElement, ops: TextBarOps, opts: TextBarOpt
     const s = ops.state();
     const st = s?.style ?? {};
     for (const k of ['bold', 'italic', 'underline', 'strike', 'sub', 'sup', 'formula'] as const) press(k, !!st[k]);
+    press('highlight', !!st.highlight);
     press('link', !!s?.link);
     for (const j of ['left', 'center', 'right', 'justify'] as const) press(j, !!s && s.align === j);
     press('bullet', s?.list === 'bullet');

@@ -4,10 +4,10 @@
 
 import { DATA_FRAME_KINDS, isDataFrame, type Doc, type Shape } from '../model';
 import type { Vec } from '../geom';
-import { rectContains, turnedCorners } from '../geom';
+import { inPolygon, rectContains, turnedCorners } from '../geom';
 import { isHidden } from '../live/visible';
 import { arrowMid, boxOf, shapeMid, shapeTurn } from '../objects';
-import { bracketRegions, inRegion } from './polymer';
+import { bracketRegions } from './polymer';
 import { moveItemShape, type Item } from './reaction';
 import { captionSpecies } from './species';
 
@@ -21,8 +21,8 @@ const REACH_BONDS = 3, REACH_PART = 0.25;
  * The shapes drawn round each structure of `items`, by the structure's ref: those with atoms of that
  * structure inside and of no other, not much larger than it, and with no + sign, picture, arrow or
  * text read as a chemical inside (a box round a whole step and a panel behind it stay). A labeled
- * repeat group's brackets always go with its atoms, which they count. A locked shape stays where it is, and so does
- * a hidden one or one grouped with things that stay.
+ * repeat group's brackets are not listed: they go with its atoms, which they count (move-structure.ts). A locked shape
+ * stays where it is, and so does a hidden one or one grouped with things that stay.
  */
 export function shapesRound(doc: Doc, items: readonly Item[]): Map<string, number[]> {
   const out = new Map<string, number[]>();
@@ -50,7 +50,7 @@ export function shapesRound(doc: Doc, items: readonly Item[]): Map<string, numbe
     const box = boxOf(g.poly);
     let owner: Item | undefined, alone = true;
     for (const a of doc.atoms.values()) {
-      if (!rectContains(box, a) || !inRegion(a, g.poly)) continue;
+      if (!rectContains(box, a) || !inPolygon(a, g.poly)) continue;
       const it = ownerOf.get(a.id);
       if (it === undefined || (owner !== undefined && owner !== it)) { alone = false; break; }
       owner = it;
@@ -59,7 +59,7 @@ export function shapesRound(doc: Doc, items: readonly Item[]): Map<string, numbe
     if (!labeled) {
       const b = owner.box, reach = REACH_BONDS * doc.style.bondLength + REACH_PART * Math.max(b.x2 - b.x1, b.y2 - b.y1);
       if (box.x1 < b.x1 - reach || box.y1 < b.y1 - reach || box.x2 > b.x2 + reach || box.y2 > b.y2 + reach) continue;
-      if (others.some((p) => inRegion(p, g.poly)) || texts.some((it) => inRegion(middle(it), g.poly) && chemical(it))) continue;
+      if (others.some((p) => inPolygon(p, g.poly)) || texts.some((it) => inPolygon(middle(it), g.poly) && chemical(it))) continue;
     }
     if (labeled) for (const s of g.shapes) counted.add(s.id);
     for (const s of g.shapes) if (!s.locked && !goes.has(s.id)) goes.set(s.id, owner);
@@ -78,14 +78,14 @@ export function shapesRound(doc: Doc, items: readonly Item[]): Map<string, numbe
   for (const [id, it] of goes) member(doc.shapes.get(id)!.grp, it);
   for (const [id, it] of goes) {
     const s = doc.shapes.get(id)!;
-    if (s.grp !== undefined && stays.has(s.grp) && !counted.has(id)) continue;
+    if (counted.has(id) || (s.grp !== undefined && stays.has(s.grp))) continue;
     const list = out.get(it.ref);
     if (list) list.push(id); else out.set(it.ref, [id]);
   }
   return out;
 }
 
-/** Move the shapes drawn round structure `it` (shapesRound, worked out before anything moved) by `d` with it. Call inside an edit. */
+/** Move the shapes drawn round structure `it` (shapesRound, worked out before anything moved) by `d` with it; its repeat brackets go by structureMover. Call inside an edit. */
 export function moveShapesRound(doc: Doc, round: ReadonlyMap<string, readonly number[]>, it: Item, d: Vec): void {
   const ids = round.get(it.ref);
   if (!it.atoms.length || !ids) return;

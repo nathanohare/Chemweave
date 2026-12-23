@@ -14,10 +14,10 @@
 // file's SVG. The editable drawing a person reopens (Embed Source, ChemDraw's copy, a Word object's
 // data, a Slides file's tag, Chemweave's own clipboard formats) keeps everything, hidden things too.
 
-import { Doc, frozenStereo } from '../model';
+import { Doc, carryStereo } from '../model';
 import type { Selection } from '../editor/editor';
 import { withoutHidden } from '../live/visible';
-import { extractDrawing } from './extract-drawing';
+import { copiedDrawing } from './extract-drawing';
 import { writeCdxml } from './cdxml-write';
 import { fitsInside } from './picture-drawing';
 import { recordPicture, holdsCroppedPicture, type Picture } from '../render/picture';
@@ -33,7 +33,7 @@ export function snapshotOf(doc: Doc): Doc {
   out.textStyles = doc.textStyles;
   out.onlyHighlights = doc.onlyHighlights;
   // (the labels as they are now, not the window's live ones, which change with another tab)
-  out.stereo = frozenStereo(doc.stereo, doc.atoms.keys(), doc.bonds.keys());
+  carryStereo(out, doc.stereo);
   return out;
 }
 
@@ -46,11 +46,11 @@ export function snapshotOf(doc: Doc): Doc {
 export function embedDrawingOf(doc: Doc, sel: Selection | null = null): Doc {
   // (nothing hidden, the usual case: withoutHidden gives the drawing itself, so a copy of it is taken)
   const shown = withoutHidden(doc);
-  if (shown === doc) return sel ? extractDrawing(doc, sel) : snapshotOf(doc);
+  if (shown === doc) return sel ? copiedDrawing(doc, sel) : snapshotOf(doc);
   // (a ChemDraw object from PowerPoint hidden there is left out whole, its structures and arrows too, and so is a kept
   // ChemDraw object that names a hidden thing or names nothing, and what a frame drawn from data remembers of a hidden
   // label: all by withoutHidden, which every Copy As CDXML and Live Link's drawing read use too)
-  return sel ? extractDrawing(shown, sel) : shown;
+  return sel ? copiedDrawing(shown, sel) : shown;
 }
 
 /**

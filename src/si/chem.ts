@@ -28,7 +28,7 @@ export type Counts = Map<string, number>;
 const isoKey = (sym: string, iso: number): string => (iso ? `${iso}${sym}` : sym);
 /** [symbol, mass number (0: natural)] of a counts key. */
 export function splitKey(key: string): [string, number] {
-  const m = /^(\d+)(.+)$/.exec(key);
+  const m = /^(\d+)(\D.*)$/.exec(key);
   return m ? [m[2], Number(m[1])] : [key, 0];
 }
 
@@ -204,7 +204,7 @@ function groupedFormula(text: string): Counts {
   const out: Counts = new Map();
   const addTo = (c: Counts, k: number): void => { for (const [key, n] of c) out.set(key, (out.get(key) ?? 0) + n * k); };
   for (const part of text.split(/[·•.*](?=\d*[A-Z([])/)) {
-    const m = /^(\d*)(.*)$/.exec(part)!;
+    const m = /^(\d*)([^]*)/.exec(part)!;
     if (!m[2]) throw new GroupError(`“${text}” has an empty part after a dot.`);
     if (m[1] && Number(m[1]) === 0) throw new GroupError(`“${text}” has a part with the count 0 after a dot.`);
     addTo(groupBody(m[2], text), m[1] ? Number(m[1]) : 1);
@@ -212,6 +212,8 @@ function groupedFormula(text: string): Counts {
   return out;
 }
 
+/** The messages about a formula's elements and counts, which a hint about its charge would only confuse. */
+const NOT_THE_CHARGE = / has the count 0 |^Unknown (?:element|isotope) /;
 /** One part of a grouped formula: groups in ( ) or [ ] (not an isotope label like [13C]) multiplied out. */
 function groupBody(t: string, whole: string): Counts {
   const out: Counts = new Map();
@@ -238,7 +240,18 @@ function groupBody(t: string, whole: string): Counts {
     for (const [k, n] of inner) out.set(k, (out.get(k) ?? 0) + n * (digits ? Number(digits) : 1));
     i = j + digits.length;
   }
-  if (flat) for (const [k, n] of labeledFormula(flat)) out.set(k, (out.get(k) ?? 0) + n);
+  if (flat) {
+    let own: Counts;
+    // (a count of 0 or an unknown element outside the groups is told with the whole formula typed, not only the part
+    // left once the groups are out, and has nothing to do with a charge)
+    try { own = labeledFormula(flat); } catch (e) {
+      if (!(e instanceof ChemError)) throw e;
+      const part = `“${flat}”`, said = e.message;
+      const message = said.startsWith(`${part} `) ? `“${whole}”${said.slice(part.length)}` : said.endsWith(` in ${part}.`) ? `${said.slice(0, -part.length - 1)}“${whole}”.` : said;
+      throw NOT_THE_CHARGE.test(message) ? new GroupError(message) : new ChemError(message);
+    }
+    for (const [k, n] of own) out.set(k, (out.get(k) ?? 0) + n);
+  }
   return out;
 }
 
@@ -347,10 +360,10 @@ export const ADDUCT_ABBREVIATIONS: Record<string, string> = {
   TFA: 'C2F3O2',
 };
 
-const ADDUCT = /^\[(\d*)M((?:[+\-−][^+\-−\]]+)*)\](\d*)([+\-−])([•·.]?)$/;
+const ADDUCT = /^\[(\d*)M((?:[+\-−][^+\-−\]]+)*)\]([•·.]?)(\d*)([•·.]?)([+\-−])([•·.]?)$/;
 const MOD = new RegExp(`([+\\-−])(\\d*)([A-Za-z0-9${SUPER}]+)`, 'y');
 
-/** Read an adduct such as [M+H]+, [M+Na]⁺, [2M+Na]+, [M+H–H₂O]+, [M+2H]2+, [M]+•. */
+/** Read an adduct such as [M+H]+, [M+Na]⁺, [2M+Na]+, [M+H–H₂O]+, [M+2H]2+, [M]+• or [M]•+, also [M]•2+. */
 export function parseAdduct(label: string): Adduct {
   let text = subToPlain(label.trim()).replace(/[−–‐‑]/g, '-').replace(/ /g, '');
   // (no adduct is this long, as chem/hrms.ts's reader says too: refused before the patterns below read it)
@@ -388,14 +401,14 @@ export function parseAdduct(label: string): Adduct {
     });
     for (const [k, c] of labeledFormula(formula)) delta.set(k, (delta.get(k) ?? 0) + n * c);
   }
-  const z = (m[3] ? Number(m[3]) : 1) * (m[4] === '+' ? 1 : -1);
+  const z = (m[4] ? Number(m[4]) : 1) * (m[6] === '+' ? 1 : -1);
   if (z === 0) throw new ChemError(`“${label}”: the ion's charge can't be 0. Use e.g. “[M+H]+”, “[M-H]-” or “[M+2H]2+”.`);
-  return { label, multimer, delta, charge: z, radical: !!m[5] };
+  return { label, multimer, delta, charge: z, radical: !!(m[3] || m[5] || m[7]) };
 }
 
 /** "[M+NH4]+" → "[M+NH4]⁺" (the charge as superscript, minus signs as −). */
 export function adductDisplay(label: string): string {
-  const m = /^(\[.*\])(\d*[+\-−][•·.]?)$/.exec(label.trim());
+  const m = /^(\[.*\])\s*([•·.]?\d*[•·.]?[+\-−][•·.]?)$/.exec(label.trim());
   if (!m) return label;
   const charge = m[2].replace(/−/g, '-').replace(/[.·]/g, '•');
   return m[1].replace(/-/g, '−') + charge.replace(/[0-9+-]/g, (c) => '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻'['0123456789+-'.indexOf(c)]);

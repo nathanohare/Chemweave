@@ -59,7 +59,7 @@ describe('File ▸ Print with a cropped picture too big to cut', () => {
     expect(await cropPagesForSvg(pages, async () => huge)).toBe(1);
     expect(pages[0].items).toEqual([line]);
     const cut = await cropPicturesForSvg([pic(0)], async () => huge);
-    expect(cut).toEqual({ items: [], missed: 1 });
+    expect(cut).toEqual({ items: [], missed: 1, missedAt: [{ src: 'data:image/png;base64,AAAA', x: 0, y: 0, w: 20, h: 40 }] });
   });
 });
 

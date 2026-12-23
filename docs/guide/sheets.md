@@ -19,7 +19,7 @@ The ribbon has **Home**, **Insert**, **Page Layout**, **Formulas**, **Data**, **
 Cells work as in Excel:
 
 - Type, then Enter or Tab. F2 or a double-click edits a cell. The arrow keys, Ctrl+arrow, Ctrl+Z and Ctrl+Y work as you expect.
-- Drag column and row borders to resize them. The worksheet tabs at the bottom switch sheets; Shift+F11 adds one.
+- Drag column and row borders to resize them. One dragged shut (or given a size of 0) is hidden: select across it and choose **Show Hidden Columns** or **Show Hidden Rows** (Ctrl+Shift+0, Ctrl+Shift+9) to have it back at its size. The worksheet tabs at the bottom switch sheets; Shift+F11 adds one.
 - Drag the small square at the corner of the selection to fill. Compound numbers count on: drag **2a** down for 2b, 2c…, or **S1** for S2, S3. Hold Ctrl while dragging to copy instead. Ctrl+D and Ctrl+R fill down and right.
 - **Home** tab ▸ **Insert** and **Delete** add or remove rows, columns and worksheets.
 - **Find…** (Ctrl+F) searches the text in cells.
@@ -112,7 +112,7 @@ For `ISOMZ` and `ISOABUND`, the compound can also be a formula in quotes (`"C9H8
 
 You can combine them as usual: `=1000*D2/MW(B2)` turns mg into mmol.
 
-`SIGMA(group, position)` gives a Hammett substituent constant (Hansch, Leo and Taft, *Chem. Rev.* 1991, 91, 165): `=SIGMA("NO2","para")` is 0.78. Positions are `"para"`, `"meta"` and `"para-"` (σp⁻, for a lone pair or negative charge the group takes through the ring, as in phenol and anilinium acidities). Groups are written as formulas or abbreviations: NO2, CN, CF3, Cl, Br, OMe, NMe2, CO2Me, Me, H.
+`SIGMA(group, position)` gives a Hammett substituent constant (Hansch, Leo and Taft, *Chem. Rev.* 1991, 91, 165): `=SIGMA("NO2","para")` is 0.78. Positions are `"para"`, `"meta"` and `"para-"` (σp⁻, for a lone pair or negative charge the group takes through the ring, as in phenol and anilinium acidities). Groups are written as formulas or abbreviations: NO2, CN, CF3, Cl, Br, OMe, NMe2, CO2Me, Me, H, and any other group of the Knowledge Base's Hammett table by its name there (i-C3H7, CHF2, OCH=CH2).
 
 `HAMMETT(structure, quantity, reference)` reads the groups off a drawn structure instead. The reference is the position they are counted from: `"wavy"` for a wavy bond on the ring carbon, `"star"`, or a diamond's number. The quantity is `"sigma"` (σm for meta groups, σp for para), `"sm"`, `"sp"`, `"sp+"`, `"sp-"`, `"F"`, `"R"` or `"group"`. Several groups add up. Ortho groups give #N/A, since Hammett σ has no ortho values, unless you add `"ortho=sp"`.
 
@@ -135,7 +135,7 @@ Select some numbers and open **Home** tab ▸ **Conditional Formatting**. Choose
 
 ### Table styles
 
-Click in your data and choose **Home** tab ▸ **Format as Table** (or **Insert** tab ▸ **Table**). The **Table Design** tab then offers the table's name, **Header Row**, **Totals Row**, **Banded Rows**, first and last column, banded columns, the **Table Style**, its colors, and **Convert to Range** to make it plain cells again.
+Click in your data and choose **Home** tab ▸ **Format as Table** (or **Insert** tab ▸ **Table**). The **Table Design** tab then offers the table's name, **Header Row**, **Totals Row**, **Banded Rows**, first and last column, banded columns, the **Table Style**, its colors, and **Convert to Range** to make it plain cells again. A table can't have merged cells, as in Excel: making one unmerges the cells in it, and **Merge** is refused inside one.
 
 ### Sparklines
 
@@ -161,7 +161,7 @@ The **View** tab has **Normal**, **Page Break Preview** (what prints, page by pa
 
 ## Finding and changing data
 
-- **Find & Select ▾** (Home tab): **Find** (Ctrl+F) and **Replace** (Ctrl+H) search the selection, the sheet or the whole workbook, in formulas, values or notes, with `?` and `*` wildcards. **Find All** lists every match. **Go To** (Ctrl+G or F5) jumps to a cell or name, and **Go To Special…** selects blanks, constants, formulas, structures, differences, precedents, dependents and more. With blanks selected, type a value and press Ctrl+Enter to fill them all.
+- **Find & Select ▾** (Home tab): **Find** (Ctrl+F) and **Replace** (Ctrl+H) search the selection, the sheet or the whole workbook, in formulas, values or notes, with `?` and `*` wildcards. **Find** also matches superscripts and subscripts typed plainly (m2 finds m², Cl- finds Cl⁻) and takes a minus sign and a hyphen as the same; **Replace** changes only exactly what you type. **Find All** lists every match. **Go To** (Ctrl+G or F5) jumps to a cell or name, and **Go To Special…** selects blanks, constants, formulas, structures, differences, precedents, dependents and more. With blanks selected, type a value and press Ctrl+Enter to fill them all.
 - **Fill ▾** ▸ **Series…** fills a linear, growth or date series (days, weekdays, months, years), with a step and a stop value. **Flash Fill** (Ctrl+E) learns from one or two examples typed beside a table (initials, a surname, parts joined with punctuation) and fills the rest of the column.
 - **Paste ▾** ▸ **Paste Special…** (Ctrl+Alt+V) pastes values, formulas, formats, notes, validation or column widths only; adds, subtracts, multiplies or divides into the cells below (multiply a column of mmol by 1000 to get µmol); skips blanks; or transposes rows into columns.
 - **Data** tab ▸ **Text to Columns** splits one column by delimiters or fixed widths, with a preview and a format for each new column. **Remove Duplicates** removes rows whose chosen columns repeat.
@@ -183,6 +183,8 @@ Notes and comments move with their cells when you sort, insert or delete rows, a
 - **Settings:** allow a whole number, a decimal, a date or time, a text length (each between limits, or greater than, less than…), a **List**, or a **Custom** formula. A limit can be a number or a formula such as `=B1` or `=TODAY()`. A list is items separated by commas (`Pd(OAc)2, PdCl2, Pd(PPh3)4`) or a reference to cells that hold them (`=$H$2:$H$20`, or on another sheet, `=Reagents!$A$2:$A$40`).
 - **Input Message:** a title and message shown beside the cell while it is selected.
 - **Error Alert:** what happens when something else is typed. **Stop** asks you to type again, **Warning** asks whether to keep it, and **Information** says so and keeps it.
+
+**Applies to** lists the cells the rule goes on: the selected ones and, when they have a rule already, the rest of its cells. A formula is written for the first cell in that box and moves along for the others. **Clear All** takes the rules off the selected cells only, or off the cells typed in the box.
 
 A cell with a list shows a drop-down button beside it while selected; click it or press **Alt+Down** to pick. In any cell, **Pick From Drop-down List…** on the right-click menu (or Alt+Down) lists the entries already above and below it in its column. **Circle Invalid** rings the cells that break their rules in red (pasted values and formulas aren't checked as they go in, as in Excel). The rules are saved as Excel's own, so the drop-downs and alerts work in Excel too.
 
@@ -219,7 +221,7 @@ Click in a table of records with a header row (one row per run: catalyst, solven
 - Click a field in an area for its menu: move it, **Filter Items…** (clear items to leave out), **Sort A to Z** or **Z to A**, **Value Field Settings…** (Sum, Count, Average, Max, Min, Product, StdDev, Var…; show as % of the grand total, of the row or of the column; its name and number format), or **Remove Field**.
 - **Layout**: Compact, Outline or Tabular form; subtotals; grand totals for rows and columns; Σ Values on Rows; text for empty cells; the PivotTable's name.
 
-Click in a report to show the **PivotTable** tab: **Field List**, **Refresh** (after the records change), **Refresh All**, **Change Data Source…**, **Report Layout**, **Subtotals**, **Grand Totals**, **PivotChart**, **Show Details** (the records behind the number in the active cell, on a new sheet), **Select** and **Clear**. The right-click menu on a report has the same, with **Summarize Values By** and **Show Values As**.
+Click in a report to show the **PivotTable** tab: **Field List**, **Refresh** (after the records change), **Refresh All**, **Change Data Source…**, **Report Layout**, **Subtotals**, **Grand Totals**, **PivotChart**, **Show Details** (the records behind the number in the active cell, on a new sheet; when they have changed since the last refresh, it asks you to refresh first), **Select** and **Clear**. The right-click menu on a report has the same, with **Summarize Values By** and **Show Values As**.
 
 A **PivotChart** (Insert tab, or the PivotTable tab) charts the report and changes with it. PivotTables are saved as Excel's own, set to refresh when Excel opens the file.
 
@@ -241,7 +243,11 @@ A **PivotChart** (Insert tab, or the PivotTable tab) charts the report and chang
 Select a block of cells and choose **Insert** tab ▸ **Scatter**, **Line**, **Column**, **Bar**, **Area** or **Pie**. Click a chart to open the **Chart** tab; double-click it, or click **All Settings**, for every setting in the panel on the right.
 
 - **Change Type** and **Add Series…** change what is plotted.
+- A **Bar** chart lists its categories from the bottom up, as Excel does. **Reverse** under **Vertical (Category) Axis** in the panel puts the first one at the top.
 - **Titles…**, **Legend**, **Colors**, **Axes…** (limits, log scale, grid lines, number format) and **Data Labels**. Titles take subscripts and superscripts: `k_{obs}` and `s^{-1}`.
+- Data labels show each number as its cell does; **Label Number Format** in the panel gives them a format of their own. A pie's labels show the percentage, the value or both (**Label Contains**).
+- Formulas in labels, series names and the legend are drawn as their cells show them (KMnO₄), in pictures of the chart too. Excel, Word and PowerPoint show a chart's labels as plain text.
+- **Doughnut** in a pie chart's panel makes it a doughnut, with a ring for each series, and **Doughnut Hole Size** sets its hole.
 - **Error Bars**: a fixed amount, a percentage, standard deviations, or amounts from cells (a column of standard deviations from repeat runs). In the panel, **Direction** draws them both ways, or up (**Plus**) or down (**Minus**) only, as Excel's Direction does; it is saved with the chart for Excel, Word and PowerPoint.
 - **Fit Line**: straight line, polynomial (x² or x³), exponential, logarithmic or power. The equation and R² appear in an empty corner of the chart, and you can drag the label. In the panel, **Put in cells…** writes the slope, intercept, R² and standard error to the sheet as live formulas.
 - **Chemistry fits** (under **Fit Line**, after the line): **First-Order Decay** (y = y₀·e^(−kt), with k and t½; leave the intercept free or set y₀), **Second-Order Decay** (1/y = 1/y₀ + kt), **Arrhenius** (k against T: Eₐ in kJ/mol and A), **Eyring** (k against T: ΔH‡, ΔS‡ and ΔG‡ at 298 K) and **Hammett** (log(k/k₀) against σ: ρ, optionally through the origin). Each is fitted on its straight-line form (ln y against t, 1/y against t, ln k or ln(k/T) against 1/T) and drawn on your axes, with the results under the equation. For Arrhenius and Eyring, choose whether T is in kelvin or °C. Excel has no such trendlines, so a first-order fit is saved as Excel's exponential trendline and a Hammett fit as a straight line; the others keep Chemweave's picture of the chart.
@@ -252,7 +258,7 @@ Select a block of cells and choose **Insert** tab ▸ **Scatter**, **Line**, **C
 The Insert tab also has **Combo**, **Histogram**, **Box**, **Bubble** and **Radar**:
 
 - **Combo** draws columns and lines together. The first series is columns and the rest are lines on a second axis on the right (yield beside turnover number, say). In the panel, each series has **Drawn as** and **Second axis**, and the second axis has its own title, limits and number format.
-- **Histogram** counts the numbers of one column in bins of equal width. Set **Bin width** or the number of bins in the panel, plus an **Overflow** and **Underflow** bin if you want the tails lumped together. Left on automatic, the width follows Scott's rule, as Excel's does.
+- **Histogram** counts the numbers of one column in bins of equal width. Set **Bin width** or the number of bins in the panel, plus an **Overflow** and **Underflow** bin if you want the tails lumped together (the number of bins counts them, as Excel's does). Left on automatic, the width follows Scott's rule, as Excel's does.
 - **Box** (box and whisker) shows the median, quartiles and spread of repeat runs. Put a label in the first column (the catalyst, say) and each different label gets its own box. Whiskers reach the furthest points within 1.5 × the box's height, and points beyond that are drawn as outliers. In the panel you can show or hide the mean (×), a line joining the means, the outliers and all the other points, and choose exclusive or inclusive quartiles (QUARTILE.EXC, Excel's default, or QUARTILE.INC).
 - **Bubble** takes x, y and then a column of bubble sizes. Each bubble's area goes with its number.
 - **Radar** draws one spoke for each row label and one shape for each column of numbers. Check **Filled** in the panel for filled shapes.
@@ -309,6 +315,8 @@ Each new tile asks which table or block of cells to read. For a gallery, the str
 - **Move and resize:** drag a tile, or drag its bottom-right corner. Tiles snap to a grid. With a tile selected, the arrow keys move it, Shift+arrows resize it and Delete removes it.
 - **Settings:** click a tile for its settings in the right-hand panel; click an empty spot, or **Dashboard Settings**, for the dashboard's columns, row height, gap and background.
 - **Slicers:** click more buttons to pick several, and click a selected one again to drop it. Several slicers apply together. The ✕ on a slicer, or **Clear Filters**, shows everything again.
+- **Rows hidden in the table:** rows its filter hides, or hidden by hand, are left out of every tile. A slicer or a click on a chart filters only the tiles that read the same table, even with another table beside it on the sheet.
+- **Dates and other formatted cells** show on slicer buttons and chart labels as their cells show them. **Numbers** in a chart's panel sets another format for its labels.
 - **Clicking a chart:** click a bar, a pie slice, a Sankey node or band, or a treemap box, and every other tile fed by the same table shows only the rows it stands for, just as a slicer would. A band stands for the rows that run between its two nodes. The chart you clicked keeps what you selected and fades the rest. To show everything again, click the same part again or click the chart where it has no bars; **Clear Chart Filter** on the right-click menu and **Clear Filters** work too. The panel lists what each chart is filtering by. A chart made with **Horizontal axis** set to **(1, 2, 3…)** has no label column, so clicking it can't filter the other tiles (a message says so): add the chart again with a column chosen for **Horizontal axis**, or set its **Labels** in the tile's settings.
 - **Treemaps and decomposition trees:** click a treemap box that has categories inside it to drill into it, and click a step of the trail above it to go back up. Click a decomposition tree node to expand it, and click it again to close it. Either way, the other tiles are filtered by the category you opened, as in Power BI.
 
@@ -335,7 +343,7 @@ The **Page Layout** tab sets how a sheet prints, as in Excel: **Margins**, **Ori
 - Open the .xlsx here again and the structures, chemistry formulas and full dashboard come back, even after Excel has saved the file.
 - They come back in the right cells after rows or columns were inserted, deleted or sorted in Excel. A structure whose SMILES was changed in Excel stays as Excel left it, with the SMILES showing.
 - Workbook settings and links made in Excel are kept on save: dates in workbooks that count from 1904 (an old Mac setting) show and save as they did in Excel, formulas that read other workbooks (`[1]Sheet1!A1`) keep their links for Excel to update, and array formulas entered with Ctrl+Shift+Enter keep filling their whole block.
-- **Save As** also writes a CSV file or an SD file (.sdf). These keep only the values of the sheet showing.
+- **Save As** also writes a CSV file or an SD file (.sdf). A CSV file keeps only the values of the sheet showing. An SD file keeps the structures of the sheet showing (those of one column; any others only as SMILES) and its values.
 - **File ▸ Open** reads .xlsx, .xlsm, .xls and .ods workbooks, text files (.csv and tab-separated) and SD files (see [File types](files-and-sharing.md#file-types)). An SD file gives one row per structure, with its data fields as columns.
 - Copy cells here and paste into Excel to get the values, with SMILES for structures. Cells copied in Excel paste here.
 - **File ▸ Print…** (Ctrl+P) prints the sheet, the selected cells or the entire workbook, portrait or landscape, with or without gridlines. Structures print as pictures.

@@ -294,6 +294,9 @@ function sideLevels(a: MoAtom, column: 'left' | 'right'): MoLevel[] {
   return os.map((o, i) => ({ ...lv(column, o.label, os.length === 1 ? 0.5 : 0.3 + (0.4 * i) / (os.length - 1), o.n, o.electrons), auto: true }));
 }
 
+/** The least height between two levels of one column (of the diagram's): the electrons on the lower one stay under the upper one's line. */
+const CLEAR_STEP = 0.085;
+
 /**
  * The diagram for two sides, each an atom or one orbital (MO_ATOMS ids), with `electrons` in the
  * molecule (not given: the sides' own, a neutral molecule). Two atoms with s and p orbitals make
@@ -430,12 +433,30 @@ export function fromAtoms(a: string, b: string, electrons?: number, mixing?: boo
   // would move electrons from one atom to the other, as from argon's 3p to fluorine's lower 2p)
   const levels = unmixed ? ownFill([...sides, ...mid].map((l) => ({ ...l, auto: true })), total) : aufbau([...sides, ...mid].map((l) => ({ ...l, auto: true })), total);
   const spec = toRelative({ titles: [symA, title, symB], axis: true, rich: true, levels, atoms: { left: a, right: b, mixing: mix } });
-  if (pa && pb && a !== b) {
-    // two different atoms spread the diagram out, which can leave the molecule's middle orbitals
-    // too close to tell apart: from the top down, each is kept a clear step below the one above
-    // (moving a bonding orbital down keeps it below its atomic orbitals)
-    const mos = spec.levels.filter((l) => l.column === 'middle').sort((x, y) => y.e - x.e);
-    for (let i = 1; i < mos.length - 1; i++) if (mos[i - 1].e - mos[i].e < 0.085) mos[i].e = Math.round(Math.max(mos[mos.length - 1].e + 0.085 * (mos.length - 1 - i), mos[i - 1].e - 0.085) * 1000) / 1000;
+  if (a !== b) {
+    // two different sides spread the diagram out, which can leave orbitals of one column too close
+    // to tell apart (a pair of electrons drawn through the level above it): from the top down, each
+    // is kept a clear step below the one above, the lowest where it is (moving a bonding orbital
+    // down keeps it below its atomic orbitals); an orbital left as it was on its atom moves with it there
+    const apart = (ls: MoLevel[]) => {
+      ls.sort((x, y) => y.e - x.e);
+      for (let i = 1; i < ls.length - 1; i++) if (ls[i - 1].e - ls[i].e < CLEAR_STEP) ls[i].e = Math.round(Math.max(ls[ls.length - 1].e + CLEAR_STEP * (ls.length - 1 - i), ls[i - 1].e - CLEAR_STEP) * 1000) / 1000;
+      // (what still crowds the lowest one goes up from it)
+      for (let i = ls.length - 2; i > 0; i--) if (ls[i].e - ls[i + 1].e < CLEAR_STEP - 0.0005) ls[i].e = Math.round((ls[i + 1].e + CLEAR_STEP) * 1000) / 1000;
+    };
+    for (const side of ['left', 'right'] as const) {
+      const [s1, p1] = spec.levels.filter((l) => l.column === side).sort((x, y) => x.e - y.e);
+      if (!p1 || p1.e - s1.e >= CLEAR_STEP) continue;
+      // (the upper one has room above it when it is not at the very top; else the lower one goes down)
+      const was = [s1.e, p1.e], up = Math.min(1, s1.e + CLEAR_STEP);
+      const now = [Math.round((up - CLEAR_STEP) * 1000) / 1000, Math.round(up * 1000) / 1000];
+      for (const l of spec.levels) {
+        if (l.column !== side && !(l.column === 'middle' && l.fromSide === side)) continue;
+        const k = was.indexOf(l.e);
+        if (k >= 0) l.e = now[k];
+      }
+    }
+    apart(spec.levels.filter((l) => l.column === 'middle'));
   }
   return spec;
 }
@@ -448,14 +469,15 @@ export const moSides = (spec: MoSpec): { left: string; right: string; mixing: bo
  * With neither side custom it is filled in again from the two, keeping its look and the number
  * of electrons in the molecule when the atoms did not change (only the order did). With a custom
  * side nothing is worked out: that side and the molecule keep their levels, now all set by hand,
- * and the other side, when it changed, gets its atom's orbitals.
+ * and the other side, when it changed, gets its atom's orbitals. `fresh` (a molecule picked from a
+ * list): the usual order and the neutral molecule's electrons, even for the two atoms already there.
  */
-export function setSides(spec0: MoSpec, to: { left?: string; right?: string; mixing?: boolean }): MoSpec {
+export function setSides(spec0: MoSpec, to: { left?: string; right?: string; mixing?: boolean; fresh?: boolean }): MoSpec {
   const spec = toRelative(spec0), was = moSides(spec);
   const left = to.left ?? was.left, right = to.right ?? was.right;
   const A = MO_ATOMS.find((x) => x.id === left), B = MO_ATOMS.find((x) => x.id === right);
   if (A && B) {
-    const same = left === was.left && right === was.right;
+    const same = !to.fresh && left === was.left && right === was.right;
     const filled = fromAtoms(left, right, same ? moCounts(spec.levels).moElectrons : undefined, to.mixing ?? (same ? was.mixing : undefined))!;
     const { levels: _l, titles: _t, atoms: _a, molecule: _m, neutral: _n, ...look } = spec;
     return { ...look, levels: filled.levels, titles: filled.titles, atoms: filled.atoms };
@@ -564,6 +586,9 @@ export const MO_TWO_ATOMS = 'two';
 /** A ready-made molecule by its id (undefined: two atoms, or not one of them). */
 export const moMolecule = (id: string | undefined): MoMolecule | undefined => (id ? MO_MOLECULES.find((m) => m.id === id) : undefined);
 
+/** The least height (points, for bonds of length `L`) that keeps a ready-made molecule's names apart: it has about twice the levels of most two-atom diagrams. */
+export const moleculeHeight = (L: number): number => Math.round(22 * L);
+
 /** The diagram of a ready-made molecule, with `electrons` in it (not given: the neutral molecule's). Null: not one of MO_MOLECULES. */
 export function fromMolecule(id: string, electrons?: number): MoSpec | null {
   const m = moMolecule(id);
@@ -613,12 +638,18 @@ export function fillElectrons(spec: MoSpec, total: number): MoSpec {
   if (A && B && unmixedPair(A, B)) {
     // (each of the molecule's levels from one atom takes that atom's level's electrons, found by its name as written
     // (`from` keeps it plain); one added by hand, from neither, starts empty and is filled with the rest by energy)
-    const own = spec.levels.map((l) => {
-      if (l.column !== 'middle') return l;
-      if (l.fromSide !== 'left' && l.fromSide !== 'right') return { ...l, electrons: 0 };
-      const at = spec.levels.find((x) => x.column === l.fromSide && moPlain(x.label) === moPlain(l.from ?? ''));
-      return { ...l, electrons: at?.electrons ?? 0 };
-    });
+    // (each atom's level given once, to the nearest in energy of those that name it: two levels of one name, or one
+    // with no name, never take the same electrons twice)
+    const given = new Map<MoLevel, number>();
+    const pairs = spec.levels.flatMap((l) => (l.column === 'middle' && (l.fromSide === 'left' || l.fromSide === 'right') && moPlain(l.from ?? '')
+      ? spec.levels.filter((x) => x.column === l.fromSide && moPlain(x.label) === moPlain(l.from ?? '')).map((x) => ({ l, x, far: Math.abs(x.e - l.e) })) : []));
+    const used = new Set<MoLevel>();
+    for (const { l, x } of pairs.sort((p, q) => p.far - q.far)) {
+      if (given.has(l) || used.has(x)) continue;
+      given.set(l, x.electrons);
+      used.add(x);
+    }
+    const own = spec.levels.map((l) => (l.column !== 'middle' ? l : { ...l, electrons: given.get(l) ?? 0 }));
     return { ...spec, levels: ownFill(own, n) };
   }
   return { ...spec, levels: aufbau(spec.levels, n) };
@@ -1022,7 +1053,11 @@ export function withLevel(spec0: MoSpec, index: number, patch: Partial<MoLevel> 
         if (!l.from) return l;
         const parts = l.from.split(',').map((x) => x.trim()).filter(Boolean);
         if (l.fromSide === was.column) return { ...l, from: renamed(l.from) };
-        if (l.fromSide === 'each' && parts.length === 2 && moPlain(parts[mine]) === old[0]) { const q = [...parts]; q[mine] = now[0]; return { ...l, from: q.join(', ') }; }
+        if (l.fromSide === 'each' && parts.length === 2 && moPlain(parts[mine]) === old[0]) {
+          // (this side's new name is the one it is made from on the other side: made from that name of both, as above)
+          if (moPlain(parts[1 - mine]) === now[0]) { const { fromSide: _s, ...rest } = l; return { ...rest, from: parts[1 - mine] }; }
+          const q = [...parts]; q[mine] = now[0]; return { ...l, from: q.join(', ') };
+        }
         if (!l.fromSide && parts.length === 1 && moPlain(parts[0]) === old[0]) return { ...l, from: mine === 0 ? `${now[0]}, ${parts[0]}` : `${parts[0]}, ${now[0]}`, fromSide: 'each' as const };
         return l;
       });

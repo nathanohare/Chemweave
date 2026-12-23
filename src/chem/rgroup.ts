@@ -183,6 +183,8 @@ export function rowMolfiles(doc: Doc, atomIds: readonly number[], labels: readon
   return rows.map((r) => {
     if (!r.values.every((v) => v)) return null;
     const m = substituted(expanded?.doc ?? doc, expanded?.ids ?? atomIds, Object.fromEntries(labels.map((l, k) => [l, r.values[k]])));
+    // (a repeated unit's copies are no atoms of the drawing: -1, as the Analysis panel's export gives them)
+    if (expanded?.copies.size) m.map = m.map.map((id) => (expanded.copies.has(id) ? -1 : id));
     return !m.unknownLabels.length && !m.generic.some(([, l]) => l) ? m : null;
   });
 }

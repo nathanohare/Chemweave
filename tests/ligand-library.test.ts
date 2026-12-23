@@ -341,6 +341,16 @@ describe('searching the library', () => {
     expect(denticity(ligandByAbbr('terpy')!)).toBe('tridentate');
     expect(searchLigands('L2X2').some((l) => l.id === 'salen')).toBe(true);
   });
+
+  it('tells a superscript from a subscript: L²X does not find L₂X, η⁶ and η6 both find η⁶ arenes', () => {
+    const l2x = searchLigands('L₂X');
+    expect(l2x.length).toBeGreaterThan(0);
+    expect(l2x.every((l) => bondingType(l).includes('L₂X'))).toBe(true);
+    expect(searchLigands('L²X')).toEqual([]);
+    const sup = searchLigands('η⁶').map((l) => l.id);
+    expect(sup.length).toBeGreaterThan(0);
+    expect(searchLigands('η6').map((l) => l.id)).toEqual(expect.arrayContaining(sup));
+  });
 });
 
 describe('the Ligand Library window', () => {

@@ -16,3 +16,8 @@ export function cropFraction(first: number, last: number): number {
 export function cropKeeps(first: number, last: number): boolean {
   return 1 - (first + last) >= MIN_CROP_KEPT - 1e-9;
 }
+
+/** How big a picture is with nothing cropped off, in points. */
+export function wholeSize(s: { x1: number; y1: number; x2: number; y2: number; crop?: { l: number; t: number; r: number; b: number } }): { w: number; h: number } {
+  return { w: Math.abs(s.x2 - s.x1) / cropFraction(s.crop?.l ?? 0, s.crop?.r ?? 0), h: Math.abs(s.y2 - s.y1) / cropFraction(s.crop?.t ?? 0, s.crop?.b ?? 0) };
+}

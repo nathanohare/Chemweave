@@ -3,8 +3,13 @@ name: Desktop code checks
 # The desktop app's own code (src-tauri): its tests, on pull requests that change it.
 # Pull requests that only change the web code skip this.
 
+# A draft pull request runs none of this: its jobs are skipped (no machine is taken) until it is
+# marked ready for review, which starts the real run (ready_for_review). Why (2026-12-21): about 300 runs of draft
+# pull requests filled the queue and held up every merge; builders run `npm run precheck` before
+# each push anyway. See tests/ci-workflows.test.ts, "draft pull requests".
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: ['src-tauri/**', '.github/workflows/rust.yml']
 
 permissions:
@@ -16,6 +21,7 @@ concurrency:
 
 jobs:
   cargo-test:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

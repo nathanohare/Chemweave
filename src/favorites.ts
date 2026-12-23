@@ -3,6 +3,7 @@
 import type { ObjectLook, RunLook } from './format-painter';
 import type { Border, CellStyle, Side } from './sheet/workbook';
 import { cutAt } from './feedback';
+import { FADE, tint } from './colours';
 
 /**
  * A favorite's look. One saved from a spreadsheet's cell with borders also keeps the cell's own
@@ -42,13 +43,19 @@ export function parseFavorites(raw: unknown): FormatFavorite[] {
   return out;
 }
 
-/** A favorite added (or one of the same name replaced, keeping its place). */
+/** Why a favorite named `name` can't be added: there are as many as are kept, and none of that name to replace. Null when it can. */
+export function favoritesFull(list: FormatFavorite[], name: string): string | null {
+  if (list.length < FAVORITES_MAX || list.some((x) => x.name === favoriteName(name))) return null;
+  return `There are already ${FAVORITES_MAX} favorites, the most that can be kept, so this one was not saved. Delete one you don't need, or give this one the name of the one to replace.`;
+}
+
+/** A favorite added (or one of the same name replaced, keeping its place). The list as it was when it is full (`favoritesFull` says so). */
 export function withFavorite(list: FormatFavorite[], f0: FormatFavorite): FormatFavorite[] {
   // (named as the settings keep it, so this session's list and the saved one agree)
   const f = { ...f0, name: favoriteName(f0.name) };
   const at = list.findIndex((x) => x.name === f.name);
   if (at >= 0) return list.map((x, i) => (i === at ? f : x));
-  return [...list, f].slice(-FAVORITES_MAX);
+  return list.length >= FAVORITES_MAX ? list : [...list, f];
 }
 
 /**
@@ -65,6 +72,15 @@ export function renamedFavorite(list: FormatFavorite[], from: string, to0: strin
 // ---------------------------------------------------------------- in a spreadsheet's cells
 
 /**
+ * The color a favorite's shape looks filled with: its fill's, or its outline's when the fill has no
+ * color of its own (as the shape is drawn), paled for the Faded fill. Undefined when it isn't filled.
+ */
+export function favoriteFill(sh: FavoriteLook['shape']): string | undefined {
+  const fill = sh?.filled ? sh.fillColor ?? sh.color : undefined;
+  return fill && sh!.fill === 'faded' ? tint(fill, FADE) : fill;
+}
+
+/**
  * A favorite's look as cells take it: the fill of its shape, its text's font, size, color,
  * bold, italics and underline, and the alignment. A favorite saved from cells gives back that
  * cell's borders; one saved from a shape gives the cells thin borders of its outline's color, but
@@ -75,8 +91,7 @@ export function favoriteCellLook(look: FavoriteLook): { patch: CellStyle; border
   const patch: CellStyle = {};
   const sh = look.shape, run = look.text?.run;
   if (sh) {
-    // (a shape's fill with no color of its own is its outline's color, as the shape is drawn)
-    const fill = sh.fillColor ?? sh.color;
+    const fill = favoriteFill(sh);
     if (sh.filled && fill && /^#[0-9a-f]{6}$/i.test(fill)) patch.fill = fill;
     else if (sh.filled === false) patch.fill = undefined;
   }
