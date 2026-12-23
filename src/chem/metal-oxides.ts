@@ -3,7 +3,7 @@
 // one before it, puts every oxygen on the last metal with a bond to spare, which the valence rule fills
 // with hydrogens the formula doesn't have.
 
-import { elementNumber, hasImplicitH, isMetal, tablePosition } from './elements';
+import { SYMBOLS, elementNumber, hasImplicitH, isMetal, tablePosition } from './elements';
 import type { MiniAtom, MiniBond, MiniGraph } from './labels';
 
 /** The most metals whose oxides are drawn: M2O7, M3O4 and M3O8. */
@@ -14,6 +14,18 @@ const PEROXIDES: ReadonlySet<string> = new Set(['Mg', 'Ca', 'Sr', 'Ba', 'Zn', 'C
 const PYRITES: ReadonlySet<string> = new Set(['Mn', 'Fe', 'Co', 'Ni', 'Cu', 'Ru', 'Os']);
 /** The metalloids whose oxides and sulfides are read as the metals' are, B2O3, SiS2, GeSe2 and As2S3. */
 const METALLOIDS: ReadonlySet<number> = new Set([5, 14, 32, 33, 51]);
+/**
+ * The highest oxidation state each metal is known in, for a charge a label's oxygens can
+ * have (N. N. Greenwood and A. Earnshaw, Chemistry of the Elements, 2nd ed., 1997, the table of oxidation
+ * states in each group's chapter). A metal of groups 1 and 2 has only its
+ * oxide's; left out.
+ */
+export const HIGHEST_STATE: Record<string, number> = {
+  Al: 3, Ga: 3, In: 3, Tl: 3, Sn: 4, Pb: 4, Bi: 5,
+  Sc: 3, Ti: 4, V: 5, Cr: 6, Mn: 7, Fe: 6, Co: 5, Ni: 4, Cu: 4, Zn: 2,
+  Y: 3, Zr: 4, Nb: 5, Mo: 6, Tc: 7, Ru: 8, Rh: 6, Pd: 4, Ag: 3, Cd: 2,
+  La: 3, Hf: 4, Ta: 5, W: 6, Re: 7, Os: 8, Ir: 9, Pt: 6, Au: 5, Hg: 2, Ce: 4, Th: 4, Pa: 5, U: 6, Pu: 7,
+};
 /** Metals whose symbol is read as a group in other formulas: acetyl, propyl and naphthyl (NICKNAMES). */
 const GROUPS_TOO: ReadonlySet<string> = new Set(['Ac', 'Pr', 'Np']);
 /** Groups 8 to 12, by the highest state of their simple oxides: RuO4 and OsO4, IrO2, PtO2, Au2O3, HgO. */
@@ -114,6 +126,14 @@ export function metalOxide(label: string): MiniGraph | null | undefined {
     for (let i = 0; i < oxo; i++) join(other, [order[i % metals]], 2);
   }
   for (let i = 0; i < halogens; i++) join(halogen!, [0], 1);
+  // (silver(I,III) oxide, Ag2O2, has one of each, not two silver(II): Greenwood and Earnshaw, 2nd ed., ch. 28)
+  if (z === 47 && metals === 2 && oxygens === 2 && other === 8) {
+    bonds.length = 0;
+    bonds.push({ a: 0, b: 2, order: 1 }, { a: 1, b: 2, order: 1 }, { a: 1, b: 3, order: 2 });
+    return { atoms, bonds };
+  }
+  // (NiO3 and CoO3: no oxide, and no oxo ion has that formula either; left unread, not given a hydrogen)
+  if (metals === 1 && other === 8 && !halogen && oxygens === 3 && group >= 9 && group < 13 && state[0] > HIGHEST_STATE[SYMBOLS[z]]) return null;
   // (MnO3 is manganate with its charge missing)
   // (Pr2O5 is no oxide and no propyl compound either: left unread)
   if (word && metals > 1 && state.some((s) => s > highestState(z))) return null;

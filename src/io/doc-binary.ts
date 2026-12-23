@@ -24,10 +24,15 @@ const ICO = [undefined, '#000000', '#0000ff', '#00ffff', '#00ff00', '#ff00ff', '
 
 /** Automatic text color ([MS-DOC] Ico 0, and cvAuto of COLORREF). */
 const AUTO_COLOR = '#000000';
+/** The kinds of underline ([MS-DOC] 2.9.127 Kul) by Word's name (ECMA-376 Part 1, 17.18.99 ST_Underline); a single line has none. */
+const KUL: Record<number, string> = {
+  0x02: 'words', 0x03: 'double', 0x04: 'dotted', 0x06: 'thick', 0x07: 'dash', 0x09: 'dotDash', 0x0a: 'dotDotDash', 0x0b: 'wave', 0x14: 'dottedHeavy',
+  0x17: 'dashedHeavy', 0x19: 'dashDotHeavy', 0x1a: 'dashDotDotHeavy', 0x1b: 'wavyHeavy', 0x27: 'dashLong', 0x2b: 'wavyDouble', 0x37: 'dashLongHeavy',
+};
 
 /** The toggles a run or style can set to the opposite of its style's ([MS-DOC] ToggleOperand 0x81). */
-type Toggle = 'bold' | 'italic' | 'strike' | 'smallCaps' | 'allCaps' | 'hidden';
-interface Chp { flip?: Toggle[]; bold?: boolean; italic?: boolean; strike?: boolean; underline?: boolean; smallCaps?: boolean; allCaps?: boolean; hidden?: boolean; size?: number; sub?: boolean; sup?: boolean; color?: string; font?: number; highlight?: string; deleted?: boolean; special?: boolean; istd?: number; /** A symbol put in with Insert > Symbol: its font and its character there. */ symbol?: { font: number; ch: number }; /** The paragraph style's font (chpAt sets it): what a Symbol character is shown in. */ plain?: number }
+type Toggle = 'bold' | 'italic' | 'strike' | 'dstrike' | 'smallCaps' | 'allCaps' | 'hidden';
+interface Chp { flip?: Toggle[]; bold?: boolean; italic?: boolean; strike?: boolean; dstrike?: boolean; underline?: boolean; /** The underline's kind by Word's name, '' for a single line. */ ukind?: string; smallCaps?: boolean; allCaps?: boolean; hidden?: boolean; size?: number; sub?: boolean; sup?: boolean; color?: string; font?: number; highlight?: string; deleted?: boolean; special?: boolean; istd?: number; /** A symbol put in with Insert > Symbol: its font and its character there. */ symbol?: { font: number; ch: number }; /** The paragraph style's font (chpAt sets it): what a Symbol character is shown in. */ plain?: number }
 interface Pap { istd?: number; align?: Justify; spaceBefore?: number; spaceAfter?: number; indent?: number; firstLine?: number; indentRight?: number; line?: number; linePt?: number; lineRule?: 'exact' | 'atLeast'; inTable?: boolean; rowEnd?: boolean; pageBreak?: boolean; outline?: number; list?: boolean; ilfo?: number; level?: number; row?: RowDef }
 /** A table row's cells ([MS-DOC] 2.9.321 TDefTableOperand): their edges in twips (one more than there are cells) and how each is merged across and down (2.9.317 TCGRF). */
 interface RowDef { edges: number[]; across: number[]; down: number[] }
@@ -92,13 +97,15 @@ function readChp(b: Uint8Array, from: number, to: number): Chp {
     switch (s) {
       case 0x0835: toggle(c, 'bold', b[at]); break;
       case 0x0836: toggle(c, 'italic', b[at]); break;
-      case 0x0837: case 0x2a53: toggle(c, 'strike', b[at]); break;
+      case 0x0837: toggle(c, 'strike', b[at]); break;
+      case 0x2a53: toggle(c, 'dstrike', b[at]); break;
       case 0x083a: toggle(c, 'smallCaps', b[at]); break;
       case 0x083b: toggle(c, 'allCaps', b[at]); break;
       case 0x083c: toggle(c, 'hidden', b[at]); break;
       case 0x0800: c.deleted = !!b[at]; break;
       case 0x0855: c.special = !!b[at]; break;
-      case 0x2a3e: c.underline = b[at] !== 0; break;
+      // (sprmCKul, [MS-DOC] 2.9.127 Kul: a style's kind goes with a line given again)
+      case 0x2a3e: c.underline = b[at] !== 0; c.ukind = KUL[b[at]] ?? ''; break;
       case 0x4a43: c.size = (b[at] | (b[at + 1] << 8)) / 2; break;
       case 0x2a48: c.sup = b[at] === 1; c.sub = b[at] === 2; break;
       // (Automatic is a color of its own, black here, so it takes the place of a style's; lookOf leaves it out)
@@ -1103,7 +1110,7 @@ class DocReader {
 
   private lookOf(c: Chp): rt.RunStyle {
     return rt.cleanStyle({
-      bold: c.bold || undefined, italic: c.italic || undefined, underline: c.underline || undefined, strike: c.strike || undefined, smallCaps: c.smallCaps || undefined, allCaps: c.allCaps || undefined,
+      bold: c.bold || undefined, italic: c.italic || undefined, underline: c.underline || undefined, ukind: (c.underline && c.ukind) || undefined, strike: c.strike || c.dstrike || undefined, dstrike: c.dstrike || undefined, smallCaps: c.smallCaps || undefined, allCaps: c.allCaps || undefined,
       sub: c.sub || undefined, sup: c.sup || undefined, size: c.size ?? 10, font: (c.font !== undefined ? this.fonts[c.font] : undefined) || (this.defaultFont !== undefined ? this.fonts[this.defaultFont] : undefined) || this.fonts[0] || 'Times New Roman', color: c.color && c.color !== AUTO_COLOR ? c.color : undefined, highlight: c.highlight || undefined,
     });
   }

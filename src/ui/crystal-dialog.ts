@@ -4,6 +4,7 @@
 // the web: drag to turn, Shift+drag to turn in the page, the wheel to magnify, drag a label to move
 // it. Place on Page draws it as ovals, lines and text in a frame; double-click it to come back here.
 
+import { MAX_SIDE_PT } from './size-units';
 import { readCif, type CifBlock } from '../chem/cif';
 import { COVALENT, CrystalError, crystalTable, grow, MAX_ATOMS, marksHtml, marksPlain, siteMain, structureFromCif, type M3 } from '../chem/crystal';
 import { atomPoints, axisRotation, bestRotation, crystalPartialNote, crystalShapes, elementColour, labelled, defaultView, fittingZoom, moveLabelOffset, own, paintShapes, putOwn, shapesBounds, specAtoms, turnView, type CrystalSpec, type XAtom, type LabelPlace, type XShape, type XView } from '../design/xray';
@@ -172,8 +173,9 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
       v.labelPlace = $<HTMLSelectElement>('select[name=labelPlace]').value as LabelPlace;
       v.labelStyle = $<HTMLSelectElement>('select[name=labelStyle]').value as XView['labelStyle'];
       const w = parseFloat(input('w').value), h = parseFloat(input('h').value);
+      // (at most 200 inches, the longest side a PDF page has)
       // (the boxes show whole points: a size left as it was shown stays exactly what it was)
-      const side = (v: number, was: number) => (v === Math.round(was) || !Number.isFinite(v) || (v < 40 && !whole) ? was : Math.max(40, v));
+      const side = (v: number, was: number) => (v === Math.round(was) || !Number.isFinite(v) || (v < 40 && !whole) ? was : Math.min(MAX_SIDE_PT, Math.max(40, v)));
       size = { w: side(w, size.w), h: side(h, size.h) };
       // (and the boxes show what is used)
       if (whole) {
