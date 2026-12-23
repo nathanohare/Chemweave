@@ -29,7 +29,7 @@ import { parseCellRef, keyOf, rowOf, colOf, colName, cellName, parseRange, quote
 import { normalizeFormula, shiftFormula, tokenize, renameSheetInFormula, mapRefs, formulaRefs, renamedSheetPart } from '../sheet/formula';
 import { callsName, fileFormula, legacyFormula, needsDynamic, readFileFormula } from '../sheet/array-formulas';
 import { formulaParts, mapPlain } from '../sheet/formula-parts';
-import { DefinedName, isBuiltInName } from '../sheet/names';
+import { type DefinedName, isBuiltInName, isRelativeName } from '../sheet/names';
 import { FUNCTION_NAMES } from '../sheet/evaluate';
 import { readTyped, isError, CellError, Value } from '../sheet/values';
 import { DAYS_1900_TO_1904, holdsDate, formatValue } from '../sheet/numfmt';
@@ -800,6 +800,8 @@ interface Model {
   queries?: Query[];
   /** Workbook.autoChem: formulas in typed text shown as chemistry (unset in older files: on). */
   autoChem?: boolean;
+  /** Names with references that have no $ stand for other cells in each formula using them, as in Excel (unset in older files, which had them as fixed cells). */
+  relativeNames?: boolean;
 }
 
 // ---------------------------------------------------------------- writing: styles
@@ -1144,7 +1146,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   const themeLinks = book.kept?.theme ? book.kept.theme.look === JSON.stringify(book.theme) : !book.theme;
   const styles = new Styles(book.theme, book.normalStyle, book.excelStyles, themeLinks);
   const strings = new Strings(themeOf(book.theme).minor, themeLinks);
-  const model: Model = { app: 'Chem Illustrator', version: 1, drawingStyle: book.drawingStyle, sheets: [], autoChem: book.autoChem, ...(book.customViews.length ? { customViews: book.customViews } : {}), ...(book.queries.length ? { queries: book.queries } : {}) };
+  const model: Model = { app: 'Chem Illustrator', version: 1, drawingStyle: book.drawingStyle, sheets: [], autoChem: book.autoChem, ...(book.customViews.length ? { customViews: book.customViews } : {}), ...(book.queries.length ? { queries: book.queries } : {}), ...(book.names.some(isRelativeName) ? { relativeNames: true } : {}) };
   const sheetEntries: string[] = [];
   const filterNames: string[] = [];
   const printTitleNames: string[] = [];
@@ -3899,6 +3901,10 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   const oleSaid = oleNote(oleObjects.filter((o) => !keptOver.has(o)));
   for (const n of (oleNotes as ObjectNotes | null)?.texts() ?? []) warnings.push(n);
   if (oleSaid) warnings.push(oleSaid);
+  if (model && model.relativeNames !== true) {
+    const now = book.names.filter((n) => !n.hidden && isRelativeName(n)).map((n) => n.name);
+    if (now.length) warnings.push(`${now.slice(0, 3).join(', ')}${now.length > 3 ? ` and ${now.length - 3} more names` : ''} ${now.length > 1 ? 'have' : 'has'} references without $, which now depend on the cell using the name, as in Excel. For the same cells in every formula, add the $ in Name Manager.`);
+  }
   // (said apart: one the cell's own edit kept over it, and one that can't be read here)
   const typedOver = keptOverTyped.size;
   if (typedOver) warnings.push(`${typedOver} structure${typedOver > 1 ? 's were' : ' was'} changed in ChemDraw from Excel in ${typedOver > 1 ? 'cells' : 'a cell'} also edited in Excel: ${typedOver > 1 ? 'they are' : 'it is'} kept as ${typedOver > 1 ? 'ChemDraw objects' : 'a ChemDraw object'} for Excel, over ${typedOver > 1 ? 'their cells' : 'its cell'}, with what was typed there, and ${typedOver > 1 ? "the cells' own pictures aren't saved under them" : "the cell's own picture isn't saved under it"}.`);

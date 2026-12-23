@@ -4,13 +4,16 @@
 // A name belongs to the whole workbook or to one sheet; a sheet's own name wins on that sheet.
 
 import type { Sheet } from './workbook';
-import { tokenize, untokenize } from './formula';
+import { formulaRefs, isRelativeRef, tokenize, untokenize } from './formula';
 import { Range, parseRange, quoteSheet, colName } from './refs';
 import { boundNameTokens } from './array-formulas';
 
 export interface DefinedName {
   name: string;
-  /** What it stands for, as a formula: =Sheet1!$C$2:$C$40, =0.082057, =LAMBDA(n, m, n*m). */
+  /**
+   * What it stands for, as a formula: =Sheet1!$C$2:$C$40, =0.082057, =LAMBDA(n, m, n*m). Parts of a reference with no $
+   * count from the cell using the name, written here as cell A1 reads them (nameRefAt), as in an .xlsx file.
+   */
   formula: string;
   /** The sheet it belongs to; undefined for the whole workbook. */
   sheet?: Sheet;
@@ -36,6 +39,16 @@ export function nameProblem(name: string): string | null {
   try { toks = tokenize(name); } catch { return `"${name}" can't be a name.`; }
   if (toks.length !== 1 || toks[0].t !== 'name') return `"${name}" reads as a cell, so it can't be a name.`;
   return null;
+}
+
+/** Whether each name stands for other cells in each formula using it, by a reference with a part that has no $. */
+const RELATIVE = new WeakMap<DefinedName, boolean>();
+
+/** Does a name stand for other cells in each formula using it (=Sheet1!A1, not =Sheet1!$A$1)? Solver's own names never do: they keep what was typed in its window. */
+export function isRelativeName(n: DefinedName): boolean {
+  let is = RELATIVE.get(n);
+  if (is === undefined) RELATIVE.set(n, (is = !/^solver_/i.test(n.name) && formulaRefs(n.formula).some(isRelativeRef)));
+  return is;
 }
 
 /** Names that belong to Excel itself (print areas, filters), kept out of the Name Manager. */

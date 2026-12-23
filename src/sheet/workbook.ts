@@ -18,12 +18,12 @@ import type { DocStyle } from '../style';
 import { ACS_1996 } from '../style';
 import { Chart, mapChartRefs } from './chart';
 import { Dashboard, mapDashboardRefs, renameTableInDashboard } from './dashboard';
-import { type RefToken, Node, parseFormula, shiftFormula, shiftTree, adjustFormula, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, tokenize, type Token } from './formula';
+import { type RefToken, Node, parseFormula, shiftFormula, shiftTree, adjustFormula, adjustRef, isRelativeRef, mapRefs, moveNameRef, nameRefAt, nameTreeAt, refText, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, tokenize, type Token } from './formula';
 import { SeveralSheets, evaluate, evaluateArg, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
 import { Arg, isBlock, isMulti, rowsOf } from './args';
 import { BlockCache } from './block-cache';
 import { anyWithin } from '../sorted';
-import { DefinedName } from './names';
+import { type DefinedName, isRelativeName } from './names';
 import { hasWildcards, wildcardRegex, WildcardTooLong } from './fn-criteria';
 import { CellError, ChemistryEngineError, ERR, Value, readTyped, compareValues, isError, percentEntry, percentToEdit } from './values';
 import { unitEntry, formatUnit, numberWithUnit } from './units';
@@ -2274,7 +2274,11 @@ export class Sheet {
     // (a formula that moves to another sheet names the sheet its other references are on)
     const own = (f: string) => (far ? qualifyRefs(follow(f, this.name), this.name) : follow(f, this.name));
     block.cells = block.cells.map((line) => line.map((c) => (c?.input?.startsWith('=') ? { ...c, input: own(c.input) } : c)));
-    this.wb.rewriteAllFormulas(follow, { colDefs: () => true, rules: true });
+    this.wb.rewriteAllFormulas(follow, {
+      colDefs: () => true, rules: true,
+      // (what a name counts from the cell using it stays as far from that cell)
+      relativeName: (f, home) => mapRefs(f, (r) => (isRelativeRef(r) ? r : formulaRefs(follow('=' + refText(r), home))[0] ?? r)),
+    });
     this.wb.moveTemplates(mv, this, whole ? { sheet: dest, onto: { r1: from.r1 + dr, c1: from.c1 + dc, r2: from.r2 + dr, c2: from.c2 + dc } } : null);
     if (whole) this.moveMerges(from, dest, dr, dc);
     return dest.paste(at, { ...block, origin: null, moved: true, from: block.from }, 'all');
@@ -2640,7 +2644,9 @@ export class Sheet {
       const firstRow = m.row(first) ?? d.firstRow, formula = m.formula(shiftFormula(d.formula, first - d.firstRow, 0), this.name, this.name);
       if (firstRow !== d.firstRow || formula !== d.formula) this.setColDef(col, { ...d, firstRow, formula });
     }
-    this.wb.rewriteAllFormulas((f, home) => m.formula(f, home, this.name), { colDefs: (s) => s === this, rules: true });
+    this.wb.rewriteAllFormulas((f, home) => m.formula(f, home, this.name), {
+      colDefs: (s) => s === this, rules: true, relativeName: (f, home) => mapRefs(f, (r) => moveNameRef(r, 'row', (x) => m.ref(x, home, this.name))),
+    });
   }
 
   /** Frozen panes: rows or columns put in above the freeze line, or taken out, move the line with the cells beside it. */
@@ -3200,6 +3206,9 @@ function sumRangesIn(n: Node, named: (name: string) => RefToken | undefined): Re
   walk(n);
   return out;
 }
+
+/** The functions whose sum range is as large as the range they test. */
+const SUMS_IF = /\b(?:SUMIF|AVERAGEIF)\s*\(/i;
 
 /** The functions that leave out hidden rows. */
 const SUBTOTALS = /\b(SUBTOTAL|AGGREGATE)\s*\(/i;
@@ -3811,7 +3820,10 @@ export class Workbook {
   /** Keep every formula in the workbook pointing at the same cells after rows or columns move. */
   adjustAllFormulas(ch: SheetChange): void {
     // (the changed sheet's property columns are done with its rows)
-    this.rewriteAllFormulas((f, home) => adjustFormula(f, home, ch), { colDefs: (s) => s.name === ch.sheet && ch.axis === 'row', rules: true });
+    this.rewriteAllFormulas((f, home) => adjustFormula(f, home, ch), {
+      colDefs: (s) => s.name === ch.sheet && ch.axis === 'row', rules: true,
+      relativeName: (f, home) => mapRefs(f, (r) => moveNameRef(r, ch.axis, (x) => adjustRef(x, home, ch))),
+    });
     this.adjustOtherRules(changeOf(ch));
   }
 
@@ -3872,8 +3884,9 @@ export class Workbook {
    * Pass every formula in the workbook (cells, property columns, conditional formatting rules,
    * charts, dashboards) through `fn`. `skip`: the formulas written once for many cells that the
    * caller changes itself (property columns of some sheets, conditional formatting and validation rules).
+   * `relativeName` takes the place of `fn` for the names that stand for other cells in each formula (isRelativeName).
    */
-  rewriteAllFormulas(fn: (formula: string, home: string) => string, skip: { colDefs?: (s: Sheet) => boolean; rules?: boolean } = {}): void {
+  rewriteAllFormulas(fn: (formula: string, home: string) => string, skip: { colDefs?: (s: Sheet) => boolean; rules?: boolean; relativeName?: (formula: string, home: string) => string } = {}): void {
     for (const s of this.sheets) {
       for (const [k, c] of [...s.cells]) {
         if (!c.input?.startsWith('=')) continue;
@@ -3936,7 +3949,7 @@ export class Workbook {
     // defined names (theirs is the sheet they belong to, or the first)
     if (this.names.length) {
       const next = this.names.map((n) => {
-        const f = fn(n.formula, (n.sheet ?? this.sheets[0]).name);
+        const f = (skip.relativeName && isRelativeName(n) ? skip.relativeName : fn)(n.formula, (n.sheet ?? this.sheets[0]).name);
         return f === n.formula ? n : { ...n, formula: f };
       });
       if (next.some((n, i) => n !== this.names[i])) this.setNames(next);
@@ -4032,12 +4045,47 @@ export class Workbook {
     return refs;
   }
 
-  private nameReference(name: string, home: Sheet): RefToken | undefined {
+  /** The references of a formula in a cell, those of the names it uses as that cell reads them. */
+  private refsAt(text: string, home: Sheet, row: number, col: number): RefToken[] {
+    if (!this.names.some(isRelativeName)) return this.refsIn(text, home);
+    const used: DefinedName[] = [], seen = new Set<DefinedName>();
+    const add = (words: Iterable<string>) => {
+      for (const w of words) { const n = this.nameFor(w, home); if (n && !seen.has(n)) { seen.add(n); used.push(n); } }
+    };
+    add(namesUsed(text));
+    for (let i = 0; i < used.length; i++) add(this.partsOf(used[i]).used);
+    if (!used.some(isRelativeName)) return this.refsIn(text, home);
+    const out = formulaRefs(text);
+    const sums = (tree: Node | CellError) => { if (!isError(tree)) out.push(...sumRangesIn(tree, (name) => this.nameReference(name, home, { row, col }))); };
+    if (SUMS_IF.test(text)) sums(this.parse(text));
+    for (const n of used) {
+      const relative = isRelativeName(n);
+      for (const r of this.partsOf(n).refs) out.push(relative ? nameRefAt(r, row, col) : r);
+      if (SUMS_IF.test(n.formula)) sums(this.nameTree(n, { row, col }));
+    }
+    return out;
+  }
+
+  /** The references each name's formula holds, and the names it uses, read once. */
+  private nameParts = new WeakMap<DefinedName, { refs: RefToken[]; used: Set<string> }>();
+  private partsOf(n: DefinedName): { refs: RefToken[]; used: Set<string> } {
+    let p = this.nameParts.get(n);
+    if (!p) this.nameParts.set(n, (p = { refs: formulaRefs(n.formula), used: namesUsed(n.formula) }));
+    return p;
+  }
+
+  /** A name's formula, as a cell reads it. */
+  private nameTree(n: DefinedName, at: { row: number; col: number } | undefined): Node | CellError {
+    const tree = this.parse(n.formula.startsWith('=') ? n.formula : '=' + n.formula);
+    return at && !isError(tree) && isRelativeName(n) ? nameTreeAt(tree, at.row, at.col) : tree;
+  }
+
+  private nameReference(name: string, home: Sheet, at?: { row: number; col: number }): RefToken | undefined {
     // A chain of aliases can visit at most this many names before repeating one.
     for (let depth = 0; depth < this.names.length; depth++) {
       const d = this.nameFor(name, home);
       if (!d) return undefined;
-      const tree = this.parse(d.formula);
+      const tree = this.nameTree(d, at);
       if (isError(tree)) return undefined;
       if (tree.t !== 'name') return tree.t === 'ref' ? tree.v : undefined;
       name = tree.v;
@@ -4048,7 +4096,7 @@ export class Workbook {
   private namedRefsIn(text: string, home: Sheet): RefToken[] {
     let refs = formulaRefs(text);
     // SUMIF(A1:A10,">0",B1) reads B1:B10
-    if (/\b(?:SUMIF|AVERAGEIF)\s*\(/i.test(text)) {
+    if (SUMS_IF.test(text)) {
       const tree = this.parse(text);
       if (!isError(tree)) refs = [...refs, ...sumRangesIn(tree, (name) => this.nameReference(name, home))];
     }
@@ -4180,7 +4228,7 @@ export class Workbook {
     nodes.forEach((n, i) => {
       if (i >= formulaCount) return;
       const seen = new Set<number>();
-      const refs = this.refsIn(n.text, n.s);
+      const refs = this.refsAt(n.text, n.s, rowOf(n.key), colOf(n.key));
       for (const ref of refs) {
         if (ref.broken) continue;
         const s = ref.sheet !== undefined ? this.sheetNamed(ref.sheet) : n.s;
@@ -5420,7 +5468,7 @@ export class Workbook {
         const memo = this.nameMemo;
         const kept = memo?.get(d);
         if (kept !== undefined) return kept;
-        const tree = this.parse(d.formula.startsWith('=') ? d.formula : '=' + d.formula);
+        const tree = this.nameTree(d, h!.home);
         if (tree instanceof CellError) return tree;
         this.namesBusy.add(d);
         const loops = this.nameLoops;
@@ -5432,7 +5480,7 @@ export class Workbook {
           this.namesBusy.delete(d);
         }
       },
-      nameRef: (nm) => this.nameReference(nm, home),
+      nameRef: (nm) => this.nameReference(nm, home, h!.home),
       spill: (sheet, row, col) => {
         const s = sheetOf(sheet);
         if (!s) return ERR.ref();
