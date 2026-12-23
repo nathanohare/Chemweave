@@ -1,4 +1,4 @@
-// The redraw check on pull requests: drags in a big drawing in the built app of the branch being
+// The redraw check on the pull request into main: drags in a big drawing in the built app of the branch being
 // merged into and of the pull request (each served by `vite preview`), in turns on the same
 // machine, and fails when a redraw is over its budget or got more than 40% slower
 // (bench/redraw.mjs). The fastest of each side's 5 runs is compared, as scripts/bench-gate.mjs does
