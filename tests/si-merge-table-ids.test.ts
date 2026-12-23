@@ -263,24 +263,24 @@ describe('tables where no one column says which row it is', () => {
     }
   });
   it('a value stays under its heading when two columns’ values were exchanged', () => {
-    const two = [['Run', 'Yield', 'Yield'], ['Compound', 'Isolated', 'NMR'], ['A', '50', '60'], ['B', '55', '65'], ['C', '', '']];
+    const two = [['Run', 'Yield', 'Yield'], ['Compound', 'Isolated', 'NMR'], ['A', '50', '60'], ['B', '55', '65'], ['C', '70', '80']];
     const one = [['Run', 'Isolated yield', 'NMR yield'], ...two.slice(2)], same = [['Run', 'Yield', 'Yield'], ...two.slice(2)];
     for (const rows of [two, one, same]) for (const order of [0, 1]) {
       const heads = rows === two ? 2 : 1, base = new Person('x', withTable(...rows)).json(new Person('x', withTable(...rows)).path(TEXT, TABLE), (o) => { o.header_rows = heads; }).files;
       const [a, b, s] = team(base, 'a', 'b', 's');
-      elsewhere(a, (t) => { for (const r of [heads, heads + 1]) [t.rows[r][1], t.rows[r][2]] = [t.rows[r][2], t.rows[r][1]]; }); elsewhere(b, (t) => { t.rows[heads + 2][1].text = '72'; });
+      elsewhere(a, (t) => { for (const r of [heads, heads + 1]) [t.rows[r][1], t.rows[r][2]] = [t.rows[r][2], t.rows[r][1]]; }); edit(b, (t) => { t.rows[heads + 2][1].text = '72'; });
       s.get(...(order ? [b, a] : [a, b]));
       // (under two headings that say the same, nobody can know: there it is only not lost)
-      if (rows === same) expect(JSON.stringify([textsOf(shared(s)), s.open])).toContain('72'); else expect(textsOf(shared(s))[heads + 2]).toEqual(['C', '72', '']);
+      if (rows === same) expect(JSON.stringify([textsOf(shared(s)), s.open])).toContain('72'); else expect(textsOf(shared(s))[heads + 2]).toEqual(['C', '72', '80']);
     }
   });
   it('what two people put in place of one row are two rows, neither with the other’s values', () => {
-    const old = withTable(HEAD, ['Toluene', '1 h', '10', '20'], ['Benzene', '1 h', '', '']);
+    const old = withTable(HEAD, ['Toluene', '1 h', '10', '20'], ['Benzene', '1 h', '30', '40']);
     for (const order of [0, 1]) {
       const [a, b, s] = team(old, 'a', 'b', 's');
       elsewhere(a, (t) => { t.rows[1] = cells(['Furan', '6 h', '75', ''])[0]; }); elsewhere(b, (t) => { t.rows[1] = cells(['Indole', '6 h', '', '85'])[0]; });
       s.get(...(order ? [b, a] : [a, b]));
-      expect(textsOf(shared(s)).slice(1).sort()).toEqual([['Benzene', '1 h', '', ''], ['Furan', '6 h', '75', ''], ['Indole', '6 h', '', '85']]);
+      expect(textsOf(shared(s)).slice(1).sort()).toEqual([['Benzene', '1 h', '30', '40'], ['Furan', '6 h', '75', ''], ['Indole', '6 h', '', '85']]);
     }
   });
 });
@@ -400,12 +400,12 @@ it('what a table’s rows and columns are called is read as it was written, and 
   expect((await p.readTable(s, id))!.chemweave_ids).toEqual(raw().chemweave_ids);
 });
 
-it('a whole row copied leaves the others, and the one it is a copy of, what they were', () => {
+it('a whole row copied leaves the others, and the one it is a copy of, what they were; one with a cell typed over is another', () => {
   const grid = (...r: string[][]) => r.map((x) => x.map((t) => JSON.stringify([{ text: t }])));
   const from = grid(['Base', 'Solvent', 'Yield'], ['K2CO3', 'Water', '64'], ['Na2CO3', 'Water', '71'], ['K2CO3', 'Ethanol', '80']);
   const copied = [...from, from[2]], typed = copied.map((r, i) => (i === 1 ? [r[0], r[1], from[3][2]] : r));
-  expect(rowsOf(from, typed, [0, 1, 2], [1, 1])).toEqual([0, 1, 2, 3, null]);
-  expect(rowsOf(from, [from[0], from[2], ...typed.slice(1, 4)], [0, 1, 2], [1, 1])).toEqual([0, 2, 1, null, 3]);
+  expect(rowsOf(from, typed, [0, 1, 2], [1, 1])).toEqual([0, null, 2, 3, null]);
+  expect(rowsOf(from, [from[0], from[2], ...typed.slice(1, 4)], [0, 1, 2], [1, 1])).toEqual([0, 2, null, null, 3]);
 });
 
 describe('a column that waits for a decision about its deletion', () => {
