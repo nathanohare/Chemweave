@@ -33,7 +33,7 @@ import { undrawnCount } from './undrawn-hydrogens';
 import { joinsLater, laterJoinValence } from './later-joins';
 import { stereoSense } from './stereo';
 import { layerByDepth } from './crossing';
-import { bracketedCopy, followBrackets, heldWith } from './bracket-refit';
+import { bracketedCopy, BRACKETS_UNSETTLED, bracketsUnsettled, followBrackets, heldWith } from './bracket-refit';
 
 /** Something wrong (or worth a second look) with the arrows: what, and the arrows, atoms and bonds it is about. */
 export interface PushIssue {
@@ -482,7 +482,9 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
     // (what came away from a repeat unit goes on until the brackets fit between them)
     for (let k = 0; followBrackets(out, bracketed) && k < 4 && away.length; k++) {
       away.forEach(shift);
+      bracketsUnsettled(out);
     }
+    if (bracketsUnsettled(out)) reading.issues.push({ level: 'warning', text: BRACKETS_UNSETTLED, arrows: [], atoms: [...touched], bonds: [] });
 
     // hydrogens are kept as they were: where the usual valences would now give another number (a
     // carbene, an odd ion), the atom is written out with them

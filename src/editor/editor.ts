@@ -144,7 +144,7 @@ import { atomDrawn, atomPickable, figureHeld, frameAround, frameBox, frameMember
 import { pinnedTo, withCompoundParts } from './compound-parts';
 import { groupsAmong, heldGroups, repeatBracketsOf, structureRemover, layoutWithGroups } from '../chem/move-structure';
 import { refitHybridBrackets } from './hybrid-brackets';
-import { heldWith, relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
+import { BRACKETS_UNSETTLED, bracketsUnsettled, heldWith, relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
 import { copiedIds } from '../io/extract-drawing';
 export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, joinTied, focusOf as focusOfUnit, type Room, clearOffset, roomBox, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, clearOfCopies, rotation, mirrorX, mirrorY, carriesContents } from './arrange';
@@ -1052,6 +1052,8 @@ export class Editor {
   changed(): void {
     this.onChange();
     this.requestScene();
+    // (a 3-D turn, a chair or a straightened chain that left repeat brackets round other atoms says so)
+    if (bracketsUnsettled(this.doc)) this.onNotice(BRACKETS_UNSETTLED, 6000);
   }
 
   setTool(name: string): void {

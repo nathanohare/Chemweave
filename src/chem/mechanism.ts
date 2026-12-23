@@ -15,7 +15,7 @@ import { add, angleOf, arcCenter, crosses, DEG, dist, distToSegment, dot, fromAn
 import type { Measure } from '../editor/arrange';
 import { type ArcSpan, arcSpan, bezPathAt, bezPoints, boxOf, chordLocal, chordPoint, isElbow, padRect, spanArrow } from '../objects';
 import { pairMoves, pairsMissing } from './lone-pairs';
-import { makePin, shapeAxis } from './pins';
+import { makePin, shapeAxis, symbolOwner } from './pins';
 import { pushAll } from '../io/min-max';
 import { SYMBOLS } from './elements';
 import { inkReach, type Ink } from './label-ink';
@@ -815,7 +815,7 @@ function minusStarts(doc: Doc, m: Measure, id: number): ArrowStart[] {
   const a = doc.atoms.get(id)!;
   const L = doc.style.bondLength;
   // (a sign of its own, moved off the label; else the highest part of a label; a bare carbon's stands where symbolSpot puts one)
-  const own = [...doc.shapes.values()].find((s) => (s.symbol === 'Minus' || s.symbol === 'RadicalAnion') && a.hideCharge && !s.hidden && !s.ole?.hidden && s.pin?.on === 'atom' && s.pin.ref[0] === id);
+  const own = [...doc.shapes.values()].find((s) => (s.symbol === 'Minus' || s.symbol === 'RadicalAnion') && a.hideCharge && !s.hidden && !s.ole?.hidden && (s.pin ? s.pin.on === 'atom' && s.pin.ref[0] === id : symbolOwner(doc, s) === id));
   const boxes = m.atomBoxes(a);
   // (a radical anion's symbol has its sign at its second point, past its dot)
   const half = own?.symbol === 'RadicalAnion' ? (4 * dist({ x: own.x1, y: own.y1 }, { x: own.x2, y: own.y2 })) / 9 : 0;

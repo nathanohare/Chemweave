@@ -24,6 +24,7 @@ import { buildVariant, drawCopies, genericSites } from '../src/chem/markush';
 import { placeView } from '../src/chem/place3d';
 import { stepRing, viewRingOf } from '../src/chem/ring-views';
 import { straightenAt } from '../src/chem/chemgeom';
+import * as refit from '../src/chem/bracket-refit';
 import { makeSmart, slotToHolder } from '../src/chem/smart-scheme';
 import { labelInk } from '../src/chem/label-ink';
 import { labelSpec, layoutLabel } from '../src/chem/labels';
@@ -37,10 +38,10 @@ function zigzag(doc: Doc, n: number, x: number, y: number): number[] {
   return ids;
 }
 /** Square brackets with an n round all of a zigzag chain but its end atoms. */
-function bracket(doc: Doc, ids: number[], tall = 8): number[] {
+function bracket(doc: Doc, ids: number[], tall = 8, repeat = 'n', bracketPair = 1): number[] {
   const p = doc.atoms.get(ids[0])!, q = doc.atoms.get(ids[ids.length - 1])!, ys = ids.map((id) => doc.atoms.get(id)!.y);
   const [l, r] = bracketsAround({ x1: p.x + L * 0.43, y1: Math.min(...ys) - tall, x2: q.x - L * 0.43, y2: Math.max(...ys) + tall }, 'square');
-  return [doc.addShape({ ...l, bracketPair: 1 }).id, doc.addShape({ ...r, repeat: 'n', bracketPair: 1 }).id];
+  return [doc.addShape({ ...l, bracketPair }).id, doc.addShape({ ...r, repeat, bracketPair }).id];
 }
 const inside = (doc: Doc) => repeatGroups(doc).map((g) => [...g.inner].sort((a, b) => a - b));
 const spots = (doc: Doc) => [...doc.shapes.values()].filter((s) => s.kind === 'bracket').map((s) => [s.x1, s.y1, s.x2, s.y2]);
@@ -155,6 +156,29 @@ describe('where an arrow drawn by hand starts', () => {
   });
 });
 
+describe('an arrow drawn by hand from a sign not stuck to its atom', () => {
+  it('starts beside the sign, as from one that is', () => {
+    const was = arrowRules.fromMinus;
+    arrowRules.fromMinus = true;
+    try {
+      for (const symbol of ['RadicalAnion', 'Minus'] as const) {
+        const doc = new Doc(), c = { x: L - 6, y: -7 };
+        let o = 0;
+        // (put in as a file's are, stuck to nothing)
+        doc.bulk(() => {
+          const a = doc.addAtom(0, 0).id;
+          o = doc.addAtom(L, 0, 8, { charge: -1, hideCharge: true, ...(symbol === 'Minus' ? {} : { radical: 'doublet' as const }) }).id;
+          doc.addBond(a, o, 1);
+          doc.addShape({ kind: 'symbol', symbol, x1: c.x - 1.5, y1: symbol === 'Minus' ? c.y - 1.5 : c.y, x2: c.x + 1.5, y2: symbol === 'Minus' ? c.y + 1.5 : c.y });
+        });
+        expect([...doc.shapes.values()][0].pin).toBeUndefined();
+        const t = handStart(doc, plainMeasure(doc), { kind: 'atom', id: o }, { x: L + 5, y: -40 }, false)!.tail;
+        expect(dist(t, { x: symbol === 'Minus' ? c.x : c.x + 1.5, y: c.y }), symbol).toBeLessThan(4);
+      }
+    } finally { arrowRules.fromMinus = was; }
+  });
+});
+
 describe('what a stuck arrow is on', () => {
   it('is read without going through the drawing', () => {
     const doc = new Doc();
@@ -241,6 +265,60 @@ describe('repeat brackets', () => {
     }
   });
 
+  /** The mechanism arrows from `nu` to `to` and of the bond to `lg` to `end`, and what they make. */
+  function reacted(doc: Doc, nu: number, to: number, lg: number, end: number) {
+    const push = (from: PushEnd, on: PushEnd) => { const p = pushArrow(doc, plainMeasure(doc), from, on)!; doc.edit('arrow', () => doc.addArrow({ ...LINE, tail: p.tail, head: p.head, sweep: p.sweep, ...(p.bez ? { bez: p.bez } : {}), pin: pushPins(doc, p) })); };
+    push({ kind: 'atom', id: nu }, { kind: 'atom', id: to });
+    push({ kind: 'bond', id: doc.bondBetween(to, lg)!.id }, { kind: 'atom', id: end });
+    const reading = readPushes(doc, plainMeasure(doc), pushArrowsOf(doc, doc.arrows.keys()));
+    return { out: productDrawing(doc, reading)!, said: reading.issues.map((i) => `${i.level}: ${i.text}`).join() };
+  }
+
+  it('of two polymers joined at their repeat units each keep to their own atoms, and are said to need a look', () => {
+    for (const tall of [8, 16]) {
+      const doc = new Doc();
+      let a: number[] = [], b: number[] = [], lg = 0, o = 0;
+      doc.edit('d', () => {
+        a = zigzag(doc, 7, 0, 0);
+        b = zigzag(doc, 7, 0, 6 * L);
+        const p = doc.atoms.get(a[3])!, q = doc.atoms.get(b[3])!;
+        lg = doc.addAtom(p.x, p.y - L, 17).id;
+        doc.addBond(a[3], lg, 1);
+        o = doc.addAtom(q.x, q.y - L, 8, { charge: -1 }).id;
+        doc.addBond(b[3], o, 1);
+        bracket(doc, a, tall + L / 2);
+        bracket(doc, b, tall + L / 2, 'm', 2);
+      });
+      const { out, said } = reacted(doc, o, a[3], lg, lg);
+      expect(out.bondBetween(o, a[3])).toBeDefined();
+      const held = new Map(repeatGroups(out).map((g) => [g.text, [...g.inner].sort((x, y) => x - y)]));
+      expect(held.get('n'), String(tall)).toEqual(a.slice(1, 6));
+      expect(held.get('m'), String(tall)).toEqual([...b.slice(1, 6), o]);
+      expect(said).toContain('warning: Check the repeat brackets');
+    }
+  });
+
+  it('let a leaving group go with the counter-ion it is bonded to', () => {
+    for (const tall of [8, 16]) {
+      const doc = new Doc();
+      let chain: number[] = [], lg = 0, nu = 0, na = 0;
+      doc.edit('d', () => {
+        chain = zigzag(doc, 7, 0, 0);
+        const mid = doc.atoms.get(chain[3])!;
+        lg = doc.addAtom(mid.x, mid.y - L, 17).id;
+        doc.addBond(chain[3], lg, 1);
+        bracket(doc, chain, tall + L / 2);
+        na = doc.addAtom(mid.x + 1.4 * L, mid.y - L, 11, { charge: 1 }).id;
+        nu = doc.addAtom(mid.x, mid.y + 4 * L, 8, { charge: -1 }).id;
+      });
+      expect(inside(doc)[0]).toContain(na);
+      const { out, said } = reacted(doc, nu, chain[3], lg, na);
+      expect(out.bondBetween(lg, na)).toBeDefined();
+      expect(inside(out), String(tall)).toEqual([[...chain.slice(1, 6), nu]]);
+      expect(said).not.toContain('repeat brackets');
+    }
+  });
+
   it('of one structure fit though another, turned on end, has no place for its own', () => {
     const doc = new Doc();
     let a: number[] = [], b: number[] = [];
@@ -294,6 +372,63 @@ describe('repeat brackets', () => {
     }
     doc.edit('turn', () => { turn.apply(doc, about(0)); });
     spots(doc).forEach((p, i) => p.forEach((v, k) => expect(v).toBeCloseTo(places[i][k], 6)));
+  });
+
+  /** Whether the last command left brackets to be checked. */
+  const toCheck = (doc: Doc) => (refit as { bracketsUnsettled?: (d: Doc) => boolean }).bracketsUnsettled?.(doc);
+  /** A chain in brackets stood on end, as a model or as a flat sheet. */
+  const stand = (doc: Doc, chain: number[], how: 'model' | 'sheet') => doc.edit('turn', () => {
+    if (how === 'model') placeView(doc, chain, chain.map((_id, i) => [i % 2 ? 0.7 : 0, i * 1.2, i * 0.2]));
+    else sheetTurn(doc, chain).apply(doc, [0, -1, 0, 1, 0, 0, 0, 0, 1], true);
+  });
+
+  it('keep out another molecule, or another polymer, beside a structure stood on end', () => {
+    for (const how of ['model', 'sheet'] as const) for (const beside of ['molecule', 'polymer'] as const) for (const gap of [0.5, 0.8]) {
+      const doc = new Doc(), name = `${how} ${beside} ${gap}`;
+      let chain: number[] = [];
+      doc.edit('d', () => { chain = zigzag(doc, 6, 0, 0); bracket(doc, chain); });
+      const trial = new Doc();
+      trial.loadFrom(doc);
+      stand(trial, chain, how);
+      const [p, q] = [chain[2], chain[3]].map((id) => trial.atoms.get(id)!);
+      // (beside where the middle of the chain comes to stand, and clear of the brackets as drawn)
+      const x = Math.max(p.x, q.x) + gap * L, y = (p.y + q.y) / 2 - 1.3 * L;
+      doc.edit('beside', () => { if (beside === 'molecule') doc.addAtom(x, y, 8); else bracket(doc, zigzag(doc, 6, x, y), 8, 'm', 2); });
+      const was = inside(doc);
+      expect(was[0], name).toEqual(chain.slice(1, 5));
+      stand(doc, chain, how);
+      expect(inside(doc), name).toEqual(was);
+      expect(toCheck(doc), name).toBe(false);
+    }
+  });
+
+  it('that can\'t keep another molecule out are said to need a look', () => {
+    const doc = new Doc();
+    let chain: number[] = [];
+    doc.edit('d', () => { chain = zigzag(doc, 6, 0, 0); bracket(doc, chain); });
+    const trial = new Doc();
+    trial.loadFrom(doc);
+    stand(trial, chain, 'model');
+    const [p, q] = [chain[1], chain[2]].map((id) => trial.atoms.get(id)!);
+    // (where two atoms of the repeat unit come to stand)
+    doc.edit('beside', () => { doc.addAtom((p.x + q.x) / 2, (p.y + q.y) / 2, 8); });
+    expect(inside(doc)).toEqual([chain.slice(1, 5)]);
+    toCheck(doc);
+    stand(doc, chain, 'model');
+    // (its own atoms are all still in)
+    expect(chain.slice(1, 5).every((id) => inside(doc)[0].includes(id))).toBe(true);
+    expect(toCheck(doc)).toBe(true);
+    expect(toCheck(doc)).toBe(false);
+  });
+
+  it('of a long chain seen from its end are not looked for place by place', () => {
+    const doc = new Doc();
+    let chain: number[] = [];
+    doc.edit('d', () => { chain = zigzag(doc, 100, 0, 0); bracket(doc, chain); });
+    const before = refit.bracketedCopy(doc, new Set(chain)), tried = vi.spyOn(Doc.prototype, 'updateShape');
+    onTestFinished(() => tried.mockRestore());
+    doc.edit('edge-on', () => { for (const id of chain) doc.updateAtom(id, { x: 0 }); refit.followBrackets(doc, before, { turned: true }); });
+    expect(tried.mock.calls.length).toBeLessThan(50);
   });
 
   it('go round the same atoms when a ring is redrawn as a chair', () => {
