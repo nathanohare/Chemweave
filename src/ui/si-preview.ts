@@ -29,7 +29,7 @@ import type { CompiledSi, SiStructureRef, SiTableRef } from '../si/compile-doc';
 import { PT_PER_CM, borderDragRange, borderInsideSpan, borderWidthChange } from '../si/table-format';
 import { paraStyleAt } from '../document/doc-layout';
 import { blockAt, editableSrc, markedPara, fieldOfSrc, pageToFollow, parseSrc, readingLine, spanAt, type SourceBlock, type SourceSpan } from '../si/source-map';
-import { applyPrintedChange, applyToRaw, customIdOf, customSrc, editKind, keptCaptionsOf, locateEdit, isCustomSrc, markupOf, printedOf, shiftSpans, takeOut, type TakenOut } from '../si/preview-edit';
+import { EditLog, applyEdits, applyToRaw, customIdOf, customSrc, editKind, keptCaptionsOf, locateEdit, isCustomSrc, markupOf, printedOf, shiftSpans, type TakenOut } from '../si/preview-edit';
 import { customAnchor, customPiece, customShown, newCustomId, followGone, type CustomText, type PlacedCustom } from '../si/custom-text';
 import { siPreviewPrefs } from './mode-prefs';
 import { pastedLooks } from './si-paste-html';
@@ -127,6 +127,8 @@ const ctrlKeyOf = (e: KeyboardEvent): boolean => e.ctrlKey || e.metaKey || e.alt
 
 /** Waiting this long after the last key before a field is written (a burst of typing is one step of Undo). */
 const WRITE_AFTER = 700;
+/** This many edits of a field in different places are written without waiting for a pause. */
+const MAX_STEPS = 40;
 /** Synchronous Scrolling: waiting this long after the person stops scrolling before the page it rests on is followed. */
 const SCROLL_SETTLE = 450;
 /** Where in the window the page being read is taken to be (a third of the way down), and how far either side of it the page chosen still counts as read (hysteresis). */
@@ -395,7 +397,7 @@ export class SiPreview {
     // (a structure picked stays picked while it is still there)
     if (this.pickedStructure && !this.structures.some((x) => x.key === this.pickedStructure)) this.unpickStructure();
     this.written.clear();
-    this.tookOut.clear();
+    this.edits = new EditLog();
     this.hovered = null;
     v.file = this.file;
     v.resize();
@@ -736,17 +738,18 @@ export class SiPreview {
     this.allowed = k;
     this.pendingEdit = { start, end, typed };
     if (k.kind === 'field' && !isCustomSrc(k.src)) {
-      const had = this.tookOut.get(k.src);
-      if (typed) this.pendingTook = null;
-      else if (had === null) this.pendingTook = null;
-      else { const { at } = printedOf(before, this.spans, k.src); this.pendingTook = takeOut(had, at(start), at(end)); }
+      // (the field's text before is the one the last edit left, but for the place of what is taken out)
+      const known = typed ? this.edits.now(k.src) : undefined;
+      if (known !== undefined) this.pendingFrom = { marked: known, took: { start: 0, end: 0 } };
+      else { const { marked, at } = printedOf(before, this.spans, k.src); this.pendingFrom = { marked, took: { start: at(start), end: at(end) } }; }
     }
     return true;
   }
 
-  /** What was deleted from each field since it was last written, when only that was done to it (null: more was). */
-  private tookOut = new Map<string, TakenOut | null>();
-  private pendingTook: TakenOut | null = null;
+  /** The edits made to each field since it was last written. */
+  private edits = new EditLog();
+  /** The text of the field of `pendingEdit` before it, and what of it the edit takes out. */
+  private pendingFrom: { marked: string; took: TakenOut } | null = null;
   private pendingEdit: { start: number; end: number; typed: string } | null = null;
   /** The name of the next write of custom text's step of Undo (Insert Equation), when it isn't typing. */
   private writeLabel: string | null = null;
@@ -766,12 +769,20 @@ export class SiPreview {
         src = customSrc(id);
         this.fresh.set(id, { id, ...customAnchor(this.file!.ed.text, this.spans, this.blocks, start) });
         this.shift(start, end, delta, null);
+        this.edits.other();
         this.spans.push({ start, end: start + typed.length, src });
         this.spans.sort((a, b) => a.start - b.start || a.end - b.end);
       } else if (this.allowed.kind === 'field') {
         src = this.allowed.src;
         this.shift(start, end, delta, src);
-        if (!isCustomSrc(src)) this.tookOut.set(src, this.pendingTook);
+        if (isCustomSrc(src) || !this.pendingFrom) this.edits.other();
+        else {
+          const from = this.pendingFrom;
+          this.edits.add(src, this.pendingEdit, from.marked, printedOf(this.file!.ed.text, this.spans, src).marked, from.took);
+          // (a long run of edits in different places, with no pause: written as it goes)
+          if ((this.edits.of(src)?.steps.length ?? 0) >= MAX_STEPS) void this.writeNow();
+        }
+        this.pendingFrom = null;
       } else return;
       this.dirty.add(src);
       this.editGen++;
@@ -817,11 +828,11 @@ export class SiPreview {
     const owner = this.owner;
     const srcs = [...this.dirty];
     this.dirty.clear();
-    const took = this.tookOut;
-    this.tookOut = new Map();
+    const edits = this.edits;
+    this.edits = new EditLog();
     this.busy = true;
     let wrote = true;
-    try { wrote = await this.writeEach(text, spans, srcs, owner, doc, took); } finally { this.busy = false; }
+    try { wrote = await this.writeEach(text, spans, srcs, owner, doc, edits); } finally { this.busy = false; }
     this.writtenGen = Math.max(this.writtenGen, gen);
     if (this.bumpPending && !this.dirty.size && !this.fresh.size) { this.bumpPending = false; this.writtenGen = this.editGen; }
     // (nothing to write, as a letter typed and taken out again: no compile follows, and the text
@@ -866,7 +877,7 @@ export class SiPreview {
   private failed = false;
 
   /** Whether anything was written (or a write failed). */
-  private async writeEach(text: string, spans: SourceSpan[], srcs: string[], owner: unknown, doc: DocText, took: ReadonlyMap<string, TakenOut | null>): Promise<boolean> {
+  private async writeEach(text: string, spans: SourceSpan[], srcs: string[], owner: unknown, doc: DocText, edits: EditLog): Promise<boolean> {
     const ownCaptions = this.ownCaptions;
     const customs: { id: string; text: string; math?: string[] }[] = [];
     let failed = false;
@@ -889,8 +900,8 @@ export class SiPreview {
         before = { printed: printedOf(this.base.text, this.base.spans, src).marked, raw: raw ?? '' };
       }
       const now = printedOf(text, spans, src).marked;
-      // (each change on its own: two edits far apart in the field leave what is between them as stored)
-      const next = applyPrintedChange(before.raw, before.printed, now, markupOf(src), took.get(src), keptCaptionsOf(src, ownCaptions));
+      // (each edit on its own: two in one write leave what is between them as stored)
+      const next = applyEdits(before.raw, before.printed, now, markupOf(src), edits.of(src), keptCaptionsOf(src, ownCaptions));
       if (next === null) {
         this.api.flash(`That edit affects auto-generated text, so it was not saved to ${this.api.labelOf(src)}. Edit it on the SI page instead.`, 8000);
         failed = true;

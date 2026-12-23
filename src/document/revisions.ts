@@ -9,7 +9,7 @@
 
 import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
-import { editParas, fitParas, paraAfterDeleted, withMarksOf, withoutMarks, marksOf, paraCount, type HeldMarks } from '../text/paragraphs';
+import { editParas, fitParas, paraAfterDeleted, withMarksOf, withoutMarks, marksOf, paraAt, paraCount, type HeldMarks } from '../text/paragraphs';
 import { pushAll } from '../io/min-max';
 
 export type RevKind = 'ins' | 'del';
@@ -154,11 +154,55 @@ function cut<T extends Revisable>(t: T, start: number, end: number): T {
   return { ...t, runs: rt.replaceRange(t.runs, start, end, []), paras: editParas(t.paras, text, start, end, '') };
 }
 
+/**
+ * Takes out text put in with Track Changes. The paragraph the rest joins gets the marks of that rest (editParas), but not
+ * those another paragraph still has (the text was moved here with Track Changes, and its marks are also where it was moved from)
+ * or that came with a copy, whose start is what goes.
+ */
+function cutInserted<T extends Revisable>(t: T, start: number, end: number): T {
+  const text = rt.plainText(t.runs), a = paraAt(text, start), out = cut(t, start, end), paras = out.paras ?? [];
+  if (paras.length === t.paras?.length || !paras[a]) return out;
+  const elsewhere = marksOf(paras.filter((_p, i) => i !== a)), own = marksOf([t.paras?.[a]]);
+  const joined = withoutMarks(paras[a], { names: new Set([...elsewhere.names].filter((m) => !own.names.has(m))), entries: new Set([...elsewhere.entries, ...[...marksOf([paras[a]]).entries].filter((x) => copiedEntries.has(x))].filter((x) => !own.entries.has(x))) });
+  return joined === paras[a] ? out : { ...out, paras: paras.map((p, i) => (i === a ? joined : p)) };
+}
+
 /** Put runs in at a place for real. */
 function put<T extends Revisable>(t: T, at: number, runs: TextRun[], paras?: ParaStyle[]): T {
   const text = rt.plainText(t.runs);
   return { ...t, runs: rt.replaceRange(t.runs, at, at, runs), paras: editParas(t.paras, text, at, at, rt.plainText(runs), paras) };
 }
+
+/** What each paragraph's start is (its first character, or its line break when it is empty), where its marks are: put in or deleted with Track Changes, or neither. */
+export function paraHeads(runs: TextRun[]): ('ins' | 'del' | null)[] {
+  const heads: ('ins' | 'del' | null)[] = [null];
+  let fresh = true;
+  for (const r of runs) {
+    if (!r.text) continue;
+    const kind = parseRev(r.rev)?.kind ?? null;
+    if (fresh) heads[heads.length - 1] = kind;
+    fresh = false;
+    for (let nl = r.text.indexOf('\n'); nl >= 0; nl = r.text.indexOf('\n', nl + 1)) {
+      heads.push(nl + 1 < r.text.length ? kind : null);
+      fresh = nl + 1 >= r.text.length;
+    }
+  }
+  return heads;
+}
+
+/** The paragraphs with text put in with Track Changes. */
+function insertedIn(runs: TextRun[]): Set<number> {
+  const put = new Set<number>();
+  let para = 0;
+  for (const r of runs) {
+    const ins = parseRev(r.rev)?.kind === 'ins';
+    r.text.split('\n').forEach((s, k) => { if (k) para++; if (ins && s) put.add(para); });
+  }
+  return put;
+}
+
+/** What a decision on every change goes by to leave each mark once (onceEach): what each paragraph's start is, and which have text put in. */
+type Decided = { heads: ReturnType<typeof paraHeads>; put: ReadonlySet<number>; accept: boolean };
 
 /** The pieces of the text between two places, each with its offset. */
 function pieces(runs: TextRun[], start: number, end: number): { start: number; end: number; rev: Revision | null }[] {
@@ -186,7 +230,7 @@ export function trackedReplace<T extends Revisable>(t: T, start: number, end: nu
     if (ps[i].rev?.kind !== 'ins') continue;
     const to = ps[i].end;
     while (i > 0 && ps[i - 1].rev?.kind === 'ins') i--;
-    t = cut(t, ps[i].start, to);
+    t = cutInserted(t, ps[i].start, to);
   }
   const kept = ps.filter((p) => p.rev?.kind !== 'ins').reduce((a, p) => a + p.end - p.start, 0);
   // the rest is marked deleted, keeping the marks of text deleted before
@@ -245,7 +289,7 @@ export function trackedReplaceAll(runs: TextRun[], places: readonly { start: num
  */
 export function decide<T extends Revisable>(t: T, accept: boolean, start = 0, end = Infinity): T {
   const text = rt.plainText(t.runs);
-  const paras = fitParas(t.paras, paraCount(text));
+  let paras = fitParas(t.paras, paraCount(text));
   // formatting changes first (they don't move the text)
   const runs = decideFormatting(t.runs, accept, start, end);
   if (!runs.some((r) => r.rev)) return { ...t, runs, paras };
@@ -266,7 +310,38 @@ export function decide<T extends Revisable>(t: T, accept: boolean, start = 0, en
     if (at + len > b) out.push({ ...r, text: r.text.slice(b - at) });
     at += len;
   }
-  return { ...t, runs: rt.normalizeRuns(out), paras: joinCutParas(paras, text, gone) };
+  const decided = !out.some((r) => r.rev);
+  const heads = decided || accept ? paraHeads(runs) : [];
+  if (accept) paras = copiesKept(paras, text, (i, at) => decided || (heads[i] === 'ins' && at >= lo && at < hi));
+  return { ...t, runs: rt.normalizeRuns(out), paras: joinCutParas(paras, text, gone, decided ? { heads, put: insertedIn(runs), accept } : undefined) };
+}
+
+/** The index entries and marked citations of text copied and pasted with Track Changes on: they go when it is rejected. */
+const copiedEntries = new WeakSet<object>();
+export function noteCopied(paras: ParaStyle[]): ParaStyle[] {
+  for (const x of marksOf(paras).entries) copiedEntries.add(x);
+  return paras;
+}
+
+/** The paragraphs with the entries of copied text the document's own once that text is accepted (Undo has them as they were). `kept`: whether a paragraph, by its number and where it starts, is accepted. */
+function copiesKept(paras: ParaStyle[], text: string, kept: (i: number, at: number) => boolean): ParaStyle[] {
+  if (![...marksOf(paras).entries].some((x) => copiedEntries.has(x))) return paras;
+  const made = new Map<object, object>();
+  let at = 0;
+  paras.forEach((p, i) => {
+    if (kept(i, at)) for (const x of marksOf([p]).entries) if (copiedEntries.has(x)) made.set(x, { ...x });
+    const nl = text.indexOf('\n', at);
+    at = nl < 0 ? text.length : nl + 1;
+  });
+  // (an entry moved since is on both places, the same one)
+  const own = <X extends object>(x: X): X => (made.get(x) as X | undefined) ?? x;
+  return paras.map((p) => (p?.xe?.some((x) => made.has(x)) || p?.ta?.some((x) => made.has(x)) ? { ...p, ...(p.xe ? { xe: p.xe.map(own) } : {}), ...(p.ta ? { ta: p.ta.map(own) } : {}) } : p));
+}
+
+/** A paragraph's style without the entries that came with copied text. */
+function withoutCopied(p: ParaStyle): ParaStyle {
+  const came = [...(p.xe ?? []), ...(p.ta ?? [])].filter((x) => copiedEntries.has(x));
+  return came.length ? withoutMarks(p, { names: new Set(), entries: new Set(came) }) : p;
 }
 
 /** A stretch of text taken away, and whether it was put in with Track Changes (not text the document had). */
@@ -280,7 +355,7 @@ type Cut = [from: number, to: number, put: boolean];
  * were empty or put in (text typed before a marked paragraph, and Enter, leave its marks on the text typed),
  * but not those a paragraph that stays has too (a marked paragraph cut and pasted, then rejected).
  */
-function joinCutParas(paras: ParaStyle[], text: string, gone: Cut[]): ParaStyle[] {
+function joinCutParas(paras: ParaStyle[], text: string, gone: Cut[], all?: Decided): ParaStyle[] {
   if (!gone.length) return paras;
   // (runs side by side, a line and its line break in another look, are one cut)
   gone = gone.reduce<Cut[]>((out, [a, b, put]) => {
@@ -309,28 +384,57 @@ function joinCutParas(paras: ParaStyle[], text: string, gone: Cut[]): ParaStyle[
     const [a, b] = ends[i];
     if (b <= a) continue;
     for (; from > b; from--) marksOf([ps[from]], later);
-    const base = ps[a]!, last = ps[b] && withoutMarks(ps[b], later);
-    const whole = last && (gone[i][0] === 0 || text[gone[i][0] - 1] === '\n') && text[gone[i][1] - 1] === '\n';
-    const marked = whole && (gone[i][2] || b - a === gone[i][1] - gone[i][0]) ? ps.slice(a, b).flatMap((p) => (p && (p.marks || p.xe || p.ta) ? [withoutMarks(p, stay())] : [])) : [];
+    // (what came with a copy put in with Track Changes goes with it)
+    const [x, y, put] = gone[i];
+    const bare = (p: ParaStyle | null): ParaStyle | null => (put && p ? withoutCopied(p) : p);
+    const base = bare(ps[a])!, last = bare(ps[b] && withoutMarks(ps[b], later));
+    const whole = last && (x === 0 || text[x - 1] === '\n') && text[y - 1] === '\n';
+    const marked = whole && (put || b - a === y - x) ? ps.slice(a, b).map(bare).flatMap((p) => (p && (p.marks || p.xe || p.ta) ? [withoutMarks(p, stay())] : [])) : [];
     ps[a] = whole ? withMarksOf(paraAfterDeleted(base, last), ...marked) : withMarksOf(base, last);
     for (let q = a + 1; q <= b; q++) ps[q] = null;
   }
+  if (all) { onceEach(ps, paras, all); return ps.filter((p): p is ParaStyle => p !== null); }
   // text put in after other text gave that paragraph its first one's marks (editParas), and what is left of the paragraphs
   // a cut goes partway into has the marks of both: they stay there only when they are nowhere else, as they are where a
   // tracked cut that is rejected too left them, or where the text cut was pasted
   const hosts = gone.flatMap(([at, to, put], i) => (ends[i][1] > ends[i][0] && ps[ends[i][0]] && (put && at > 0 && text[at - 1] !== '\n' || text[to - 1] !== '\n') ? [ends[i][0]] : []));
   if (hosts.length) {
     const has = new Map<string | object, number>();
-    const all = (p: ParaStyle | null): (string | object)[] => [...(p?.marks ?? []).map((m) => m.toLowerCase()), ...(p?.xe ?? []), ...(p?.ta ?? [])];
-    for (const p of ps) for (const x of all(p)) has.set(x, (has.get(x) ?? 0) + 1);
+    for (const p of ps) for (const x of marksIn(p)) has.set(x, (has.get(x) ?? 0) + 1);
     for (const h of new Set(hosts)) {
-      const twice = all(ps[h]).filter((x) => has.get(x)! > 1);
+      const twice = marksIn(ps[h]).filter((x) => has.get(x)! > 1);
       if (!twice.length) continue;
       for (const x of twice) has.set(x, has.get(x)! - 1);
-      ps[h] = withoutMarks(ps[h]!, { names: new Set(twice.filter((x): x is string => typeof x === 'string')), entries: new Set(twice.filter((x): x is object => typeof x === 'object')) });
+      ps[h] = withoutMarks(ps[h]!, heldOf(twice));
     }
   }
   return ps.filter((p): p is ParaStyle => p !== null);
+}
+
+const marksIn = (p: ParaStyle | null | undefined): (string | object)[] => [...(p?.marks ?? []).map((m) => m.toLowerCase()), ...(p?.xe ?? []), ...(p?.ta ?? [])];
+const heldOf = (marks: (string | object)[]): HeldMarks => ({ names: new Set(marks.filter((x): x is string => typeof x === 'string')), entries: new Set(marks.filter((x): x is object => typeof x === 'object')) });
+
+/**
+ * With every change decided, leaves each mark on one paragraph only. `ps`: the paragraphs left, each in the place of the
+ * first of those it is made of (`was`), the others null. Text moved with Track Changes has its marks where it was cut and
+ * where it was pasted: accepted, they stay on the paragraph whose start was put in, and rejected, on the one whose start was deleted
+ * (of two such, on the one with text put in, or on the one without).
+ */
+function onceEach(ps: (ParaStyle | null)[], was: ParaStyle[], { heads, put, accept }: Decided): void {
+  const on = new Map<string | object, number[]>();
+  ps.forEach((p, i) => { for (const x of marksIn(p)) { const at = on.get(x); if (!at) on.set(x, [i]); else if (at[at.length - 1] !== i) at.push(i); } });
+  const drop = new Map<number, (string | object)[]>();
+  for (const [x, at] of on) {
+    if (at.length < 2) continue;
+    const rank = (i: number): number => {
+      let best = 0;
+      for (let q = i; q < was.length && (q === i || !ps[q]); q++) if (marksIn(was[q]).includes(x)) best = Math.max(best, (heads[q] === null ? 2 : (heads[q] === 'ins') === accept ? 4 : 0) + (put.has(q) === accept ? 1 : 0));
+      return best;
+    };
+    const ranks = at.map(rank), stays = at[ranks.indexOf(Math.max(...ranks))];
+    for (const i of at) if (i !== stays) drop.set(i, [...(drop.get(i) ?? []), x]);
+  }
+  for (const [i, marks] of drop) ps[i] = withoutMarks(ps[i]!, heldOf(marks));
 }
 
 /** Text inside a document's objects: text boxes and table cells. */

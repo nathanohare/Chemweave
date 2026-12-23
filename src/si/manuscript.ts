@@ -12,7 +12,7 @@
 
 import { bookmarksOf } from '../document/bookmarks';
 import { COMPOUND, OBJECT_CHAR, fieldTexts, nextObjectId, usedObjects, type DocObject, type DocText, type SiFieldWhat } from '../document/document';
-import { withoutGone } from '../document/revisions';
+import { parseRev, withoutGone } from '../document/revisions';
 import type { TableCell, TextRun } from '../model';
 import type { SiTarget } from './compile-doc';
 import { fieldKeys, printedName, valuesOf, type SiProject } from './project';
@@ -94,6 +94,29 @@ export function updateSiFields(t: DocText, view: SiView): SiUpdate {
 const ID_TOKEN = notAfter(/(\d{1,3})([a-z]{0,2}[′'″]{0,2})(?![\p{L}\p{N}′'″])/gu, /[\p{L}\p{N}′'″-]/u);
 /** The letters typed after a compound number field (2 + "a"). */
 const LETTERS = /^[a-z]{1,2}[′'″]{0,2}(?![\p{L}\p{N}])/u;
+
+/** Text deleted with Track Changes. */
+const deleted = (r: TextRun): boolean => !!r.rev && parseRev(r.rev)?.kind === 'del';
+
+/**
+ * The letters typed after the compound number field run `i` is, over as many runs as they are in: a prime put in
+ * after 1b with Track Changes is a run of its own. A deleted letter isn't one of a number that stays. Text in
+ * another look (a table's footnote letter after 2a, a word in italics) is no part of them, but for a prime.
+ */
+function lettersAfter(runs: readonly TextRun[], i: number): string {
+  const live = !deleted(runs[i]);
+  let text = '', first: TextRun | null = null;
+  // (two letters, two primes and what follows them say it all)
+  for (let k = i + 1; k < runs.length && text.length < 5; k++) {
+    const r = runs[k];
+    if (r.obj !== undefined) break;
+    if (!r.text || (live && deleted(r))) continue;
+    first ??= r;
+    if (!!r.sup !== !!first.sup || !!r.sub !== !!first.sub || !!r.bold !== !!first.bold || !!r.italic !== !!first.italic) { text += /^[′″]*/.exec(r.text)![0]; break; }
+    text += r.text;
+  }
+  return LETTERS.exec(text)?.[0] ?? '';
+}
 /** Words a bold number after them is a label or an entry, not a compound. */
 const NOT_COMPOUND = /\b(?:tables?|figures?|figs?\.|figs|schemes?|charts?|equations?|eqs?\.|eqs|entry|entries|step|refs?\.?|pages?|sections?)\s*$/i;
 /**
@@ -202,8 +225,7 @@ function mentionsIn(runs: readonly TextRun[], c: Ctx, scope: TypedScope = {}): M
   runs.forEach((r, i) => {
     const seq = numberSeq(r, c.objects);
     if (seq !== null) {
-      const next = runs[i + 1];
-      const letters = next && next.obj === undefined ? LETTERS.exec(next.text)?.[0] ?? '' : '';
+      const letters = lettersAfter(runs, i);
       const id = (c.shown.get(r.obj!) ?? '') + letters;
       const o = c.objects[seq];
       const linked = o?.kind === 'seq' ? o.si?.[letters] : undefined;
@@ -392,6 +414,10 @@ export function nextLetter(t: DocText, seq: number, view: SiView): string {
   // (letters in deleted text too: rejecting the deletion brings them back)
   const c = ctxOf(t, view);
   for (const m of allMentions(c)) if (m.seq === seq && m.letters) used.add(m.letters);
+  for (const runs of allRuns(t)) runs.forEach((r, i) => {
+    const next = runs[i + 1];
+    if (next && deleted(next) && numberSeq(r, t.objects) === seq) { const was = LETTERS.exec(next.text)?.[0]; if (was) used.add(was); }
+  });
   // (past z, aa, ab … as Number Compounds counts letters: never one already used)
   // (one more letter than there are used always has a free one among them)
   let l = letterId(1);
@@ -800,8 +826,7 @@ export function numberKey(t: DocText, obj: number, gone?: Gone): { key: string; 
   if (i < 0) return null;
   const seq = numberSeq(runs[i], t.objects);
   if (seq === null) return null;
-  const next = runs[i + 1];
-  const letters = next && next.obj === undefined ? LETTERS.exec(next.text)?.[0] ?? '' : '';
+  const letters = lettersAfter(runs, i);
   const o = t.objects[seq];
   const key = o?.kind === 'seq' ? o.si?.[letters] : undefined;
   return key ? { key, id: (fieldTexts(t, undefined, undefined, gone).get(obj) ?? '') + letters } : null;

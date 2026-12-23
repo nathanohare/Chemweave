@@ -25,6 +25,7 @@ import { bibliography } from '../document/references';
 import { BOX_PAD, COMPOUND, SHADOWS, emptyContents, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NamedStyle, type NumberPlace, type PageNumFormat, type Float, FLOAT_GAP, floatGaps, withFloat } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { pagesApart, tablesApart } from '../document/split-tables';
+import { pageOfPlace, type InnerPages, type PageOf } from '../document/inner-objects';
 import { sameHf, sectionsOf } from '../document/sections';
 import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { BORDER_SPACE, cleanBorders, joinsBox } from '../document/para-borders';
@@ -1915,6 +1916,8 @@ export interface OdtDeps {
   svgToPng?(svg: string, w: number, h: number): Promise<Uint8Array>;
   /** How each paragraph's page is labelled, and how many pages the text has, as laid out here (what a page count field shows in the saved file; 1 when not laid out). */
   pages?: string[];
+  /** The pages of table rows and text boxes as laid out here, for a page reference to a bookmark in one. */
+  innerPages?: InnerPages;
   pageCount?: number;
   /** Told what was left out of the file (each note once), to say so when it is saved. */
   warn?(note: string): void;
@@ -2138,9 +2141,9 @@ class OdtWriter {
   }
 
   /** The page each paragraph is on as laid out here (what a PAGEREF shows in the saved file); none when not laid out. */
-  private get pageOf(): ((p: number) => string) | undefined {
+  private get pageOf(): PageOf | undefined {
     const pages = this.deps.pages;
-    return pages ? (p) => pages[p] ?? '' : undefined;
+    return pages ? pageOfPlace(pages, this.deps.innerPages) : undefined;
   }
 
   /** The named style (as this file has it) of the paragraph whose text is being written: what a run says nothing of is taken from it. */
