@@ -181,4 +181,4 @@ export async function polymerSmiles(form: PolymerForm, toSmiles: (mol: string) =
 export const isPolymerSmiles = (smiles: string): boolean => / \|[^|]*\bSg:n:/.test(smiles);
 
 /** What is said to an assistant with a polymer's SMILES, which it could read as the molecule before the |…|. */
-export const polymerNote = (p: PolymerSmiles): string => `Note: ${p.smiles} is a polymer, not one molecule. Its repeat unit is ${p.unit} (* is where the chain goes on), repeated an unknown number of times. The SMILES before the | has one unit only, so don't take it for the compound or work out a formula or mass from it.`;
+export const polymerNote = (p: PolymerSmiles): string => `Note: ${p.smiles} is a polymer, not one molecule. Its repeat unit is ${p.unit} (* is where the chain goes on), repeated an unknown number of times. The SMILES before the | has one unit only, so don't take it for the compound or calculate a formula or mass from it.`;

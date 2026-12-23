@@ -11,6 +11,7 @@ import ts from 'typescript';
 import { Doc, type Caption } from '../src/model';
 import { drawnOutMolfile, toMolfile } from '../src/chem/molfile';
 import { REPEAT_LEFT_NAME, repeatGroups } from '../src/chem/polymer';
+import { polymerForm } from '../src/chem/polymer-smiles';
 import { bracketsAround } from '../src/objects';
 import { descriptorSig, nameSig, weighInputs } from '../src/editor/attached';
 import { captionReading, placeSpecies } from '../src/chem/species';
@@ -282,7 +283,7 @@ describe('a recovery note that could not be written is tried again', () => {
 
 describe('the compound library keeps a charged structure\'s counterions', () => {
   const structuresFor = runnable<(d: Doc, parts: { atoms: number[] }[]) => Promise<{ molfile: string; drawing: { captions: Caption[] } }[]>>(body('async function structuresFor('), 'structuresFor', {
-    withSalts, saltMolfile, copiedDrawing, libraryPart, flagOwners, genericNamesOf, numberedLeft, repeatGroups,
+    withSalts, saltMolfile, copiedDrawing, libraryPart, flagOwners, genericNamesOf, numberedLeft, repeatGroups, polymerForm, placeSpecies, polymerFrom: async () => null,
     weighMolfiles: async (mbs: string[]) => mbs.map(() => ({ smiles: 'x', formula: 'x', mw: 1 })),
   });
   const symbols = (mb: string) => readMolfile(mb)!.atoms.map((a) => a.sym).sort().join(' ');

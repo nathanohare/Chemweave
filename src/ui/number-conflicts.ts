@@ -18,7 +18,7 @@ export async function askNumberConflicts(conflicts: readonly NumberConflict[], p
   box.className = 'number-conflicts';
   const table = document.createElement('table');
   const head = table.createTHead().insertRow();
-  for (const text of ['Replace', 'Structure', 'Text now', 'New number']) {
+  for (const text of ['Replace', 'Structure', 'Current Text', 'New Number']) {
     const th = document.createElement('th');
     th.scope = 'col';
     th.textContent = text;
