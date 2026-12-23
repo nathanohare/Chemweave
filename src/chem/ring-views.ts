@@ -2196,7 +2196,9 @@ export function flatUnlessMirrored(doc: Doc, atoms: Iterable<number>, flat: () =
   const ids = new Set(atoms), was = centreFaces(doc, ids);
   const depths = [...ids].map((id) => { const a = doc.atoms.get(id); return { id, depth: a?.depth, xyz: a?.xyz }; });
   flat();
-  if (![...centreFaces(doc, ids)].some(([k, f]) => was.get(k) && f !== was.get(k))) return true;
+  // (a center whose ring is no longer read as one has lost its configuration too)
+  const now = centreFaces(doc, ids);
+  if (![...was].some(([k, f]) => f && now.get(k) !== f)) return true;
   for (const { id, depth, xyz } of depths) if (doc.atoms.has(id)) doc.updateAtom(id, { depth, xyz });
   return false;
 }

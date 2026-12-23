@@ -284,8 +284,9 @@ function eachForwards(label: string): string | null {
  * (linkRead gives nothing for it as typed.) Null for any other label, and where that is no such group either (O2SMe).
  */
 export function linkRetyped(label: string, a = 1, b = 1): string | null {
-  const m = /^(?:O2S|\(O\)C)(?=.)/.exec(label.trim()), text = m && (m[0] === 'O2S' ? 'SO2' : 'CO') + label.trim().slice(m[0].length);
-  return text && linkRead(text, a, b) ? text : null;
+  const m = /^(?:O2Se?|\(O\)C)(?=.)/.exec(label.trim()), text = m && (m[0] === 'O2S' ? 'SO2' : m[0] === 'O2Se' ? 'SeO2' : 'CO') + label.trim().slice(m[0].length);
+  // (whichever end each bond is at)
+  return text && (linkRead(text, a, b) || linkRead(text, b, a)) ? text : null;
 }
 
 function readLink(label: string, a: number, b: number): LinkRead | null {

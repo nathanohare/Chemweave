@@ -53,6 +53,18 @@ function chairAt(id: string, deg: number): { doc: Doc; ed: Editor; said: string[
   ed.sel = all(doc) as typeof ed.sel;
   return { doc, ed, said };
 }
+/** Rotate in Perspective: every atom about the drawing's middle, by degrees round the page's x, y and z. */
+function tip(doc: Doc, ...by: [number, number, number]): void {
+  const [a, b, c] = by.map((d) => (d * Math.PI) / 180), at = [...doc.atoms.values()], mx = at.reduce((s, p) => s + p.x, 0) / at.length, my = at.reduce((s, p) => s + p.y, 0) / at.length;
+  const spin = (p: number, q: number, w: number): [number, number] => [p * Math.cos(w) - q * Math.sin(w), p * Math.sin(w) + q * Math.cos(w)];
+  doc.edit('Rotate in Perspective', () => {
+    for (const p of at) {
+      let x = p.x - mx, y = p.y - my, z = p.depth ?? 0;
+      [y, z] = spin(y, z, a); [z, x] = spin(z, x, b); [x, y] = spin(x, y, c);
+      doc.updateAtom(p.id, { x: mx + x, y: my + y, depth: z, xyz: [mx + x, my + y, -z] });
+    }
+  });
+}
 const deep = (doc: Doc) => [...doc.atoms.values()].some((a) => a.depth !== undefined || a.xyz);
 // β-D-glucopyranose, PubChem CID 64689
 const BETA_GLUCOSE = 'C([C@@H]1[C@H]([C@@H]([C@H]([C@@H](O1)O)O)O)O)O';
@@ -65,6 +77,18 @@ describe('Flatten on a chair rotated on the page', () => {
       expect(deep(doc)).toBe(true);
       ed.flattenSelection();
       if (smilesOf(doc) !== was) got.push(`${id} ${deg}`);
+    }
+    expect(got).toEqual([]);
+  });
+
+  it('never takes a stereocenter away without saying so, in any pose', () => {
+    const got: string[] = [];
+    for (const x of [0, 15, 60, 120]) for (const y of [0, 45, 120]) for (const z of [0, 30]) {
+      const { doc, ed, said } = chairAt('b-glc-chair', 0), was = smilesOf(doc);
+      tip(doc, x, y, z);
+      if (smilesOf(doc) !== was) { got.push(`rotate ${x} ${y} ${z}`); continue; }
+      ed.flattenSelection();
+      if (smilesOf(doc) !== was) got.push(`${x} ${y} ${z} ${said.length}`);
     }
     expect(got).toEqual([]);
   });
@@ -112,9 +136,15 @@ const between = (label: string, x: number, y: number): string[] => { const { doc
 
 describe('a label between two atoms with its oxygens typed first', () => {
   it('says how to type it, between two metals too', () => {
-    for (const [label, better] of [['O2SCH2', 'SO2CH2'], ['O2SNH', 'SO2NH'], ['O2SO', 'SO2O'], ['(O)CCH2', 'COCH2']]) for (const [x, y] of [[78, 46], [78, 6], [6, 6]]) {
+    for (const [label, better] of [['O2SCH2', 'SO2CH2'], ['O2SNH', 'SO2NH'], ['O2SO', 'SO2O'], ['(O)CCH2', 'COCH2'], ['O2SeCH2', 'SeO2CH2']]) for (const [x, y] of [[78, 46], [78, 6], [6, 6]]) {
       expect([label, x, y, between(label, x, y)]).toEqual([label, x, y, [expect.stringContaining(`Type ${better} for`)]]);
       expect([better, between(better, x, y)]).toEqual([better, []]);
+    }
+    // (a double bond at either end)
+    for (const ends of [[2, 1], [1, 2]] as const) {
+      const { doc, id } = joined('(O)CCH', 6, 6);
+      doc.edit('Order', () => { [...doc.bonds.keys()].forEach((k, i) => doc.updateBond(k, { order: ends[i] })); });
+      expect([ends, atomWarnings(doc, doc.atoms.get(id)!)]).toEqual([ends, [expect.stringContaining('Type COCH for')]]);
     }
     // (a bridging sulfinate or carboxylate is on its O, as typed)
     for (const label of ['O2SMe', 'O2SPh', 'O2CMe']) expect([label, between(label, 78, 46)]).toEqual([label, []]);
@@ -150,6 +180,9 @@ describe('the lone pairs of a label between two atoms', () => {
     for (const [label, z, n] of [['OCH2', 8, 2], ['OCH2CH2', 8, 2], ['NHCO', 7, 1], ['SCH2', 16, 2], ['CONH', 6, 0]] as const) {
       const { doc, id } = joined(label, 6, 6, z);
       expect([label, pairCount(doc, id)]).toEqual([label, n]);
+      // (from a file that names no element for the label)
+      const file = joined(label, 6, 6, 6);
+      expect([label, pairCount(file.doc, file.id)]).toEqual([label, n]);
     }
   });
 });
@@ -169,8 +202,13 @@ describe('a Haworth ring', () => {
     doc.undo();
     expect(structureKey(doc, doc.atoms.keys())).toBe(moved);
     // (one saved before the sides counted is met in its own form)
-    const old = moved.replace(/,?\d+[\^_]/g, '');
+    const old = moved.replace(/,?\d+[\^_]/g, '').replace('2;^', '2;');
     expect(structureKey(doc, doc.atoms.keys(), old)).toBe(old);
+  });
+  it('is another structure where no group stated a side when the key was made', () => {
+    const doc = sugar(), now = structureKey(doc, doc.atoms.keys()), none = now.replace(/,?\d+[\^_]/g, '');
+    expect(none.startsWith('2;^')).toBe(true);
+    expect(structureKey(doc, doc.atoms.keys(), none)).toBe(now);
   });
   it('is named as one when Contract Label leaves it drawn', () => {
     const doc = sugar();

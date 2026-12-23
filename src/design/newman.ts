@@ -798,8 +798,10 @@ export function structureKey(doc: Doc, ids: Iterable<number>, like = KEY_2, at: 
   const groups = repeatGroups(doc).filter((g) => g.count !== null && g.count !== 1 && g.inner.some((id) => inSet.has(id)))
     .map((g) => `${g.count}*${[...g.inner].sort((p, q) => p - q).join('+')}`);
   // (a Haworth ring's groups are above or below it, with no wedge or depth: the side each stands on)
-  const sides = like !== KEY_2 && !/\d[\^_](?:[,|]|$)/.test(like) ? [] : haworthFaces(doc, inSet).flatMap((h) => [...h.toward].map(([bond, side]) => `${bond}${side > 0 ? '^' : '_'}`)).sort();
-  return `${KEY_2}${key}|${[...hands, ...sides].join(',')}${groups.length ? '|' + groups.sort().join(',') : ''}`;
+  // (`^` at the start says that they were looked for, also where there are none)
+  const old = like !== KEY_2 && !like.startsWith(`${KEY_2}^`);
+  const sides = old ? [] : haworthFaces(doc, inSet).flatMap((h) => [...h.toward].map(([bond, side]) => `${bond}${side > 0 ? '^' : '_'}`)).sort();
+  return `${KEY_2}${old ? '' : '^'}${key}|${[...hands, ...sides].join(',')}${groups.length ? '|' + groups.sort().join(',') : ''}`;
 }
 
 /**

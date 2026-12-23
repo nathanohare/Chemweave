@@ -256,7 +256,7 @@ function headElectrons(doc: Doc, id: number): Electrons | null {
     : sharedOrders(doc, id, true) ?? { orders: [...(doc.adj.get(id) ?? [])].map((b) => doc.bonds.get(b)!.order), given: 0, taken: 0 };
   const g = link?.graph ?? atomLabelGraph(a, Math.round(orders.reduce<number>((sum, o) => sum + o, 0))), head = g?.atoms[0];
   // (the atom drawn at the label's own place, not the N of a label written from its far end, O2N)
-  if (!g || !head || head.dummy || head.aromatic || head.z !== a.z) return null;
+  if (!g || !head || head.dummy || head.aromatic || (!link && head.z !== a.z)) return null;
   const group = groupNumber(head.z);
   if (group === null || group < 13) return null;
   let bonds = valenceOfBonds(orders, head.z);
