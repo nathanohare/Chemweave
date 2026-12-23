@@ -324,6 +324,14 @@ export function kekuleDoubles(doc: Doc, todo: Set<number>, strict = false, writt
     }
     return takesBonds(a, used + 1, doc);
   };
+  // (a neutral ring S, Se or Te between two of these bonds gives the ring its lone pair, as thiophene's does, though it
+  // has room for a double bond and a hydrogen: it takes one only in a system with no other pattern)
+  const chalcogen = (id: number) => {
+    const a = doc.atoms.get(id)!;
+    return (a.z === 16 || a.z === 34 || a.z === 52) && !a.charge && !a.radical && (!a.label || a.label === SYMBOLS[a.z])
+      && (doc.adj.get(id) ?? []).every((bid) => todo.has(bid) || outsideValence(doc.bonds.get(bid)!)) && (doc.adj.get(id) ?? []).filter((bid) => todo.has(bid)).length === 2;
+  };
+  let resting = new Set<number>();
   const paired = new Map<number, number>();
   const chosen = new Set<number>();
   // Each ring system on its own: a system with no pattern fails at once, without trying every
@@ -363,7 +371,7 @@ export function kekuleDoubles(doc: Doc, todo: Set<number>, strict = false, writt
       if (!todo.has(bid)) continue;
       const b = doc.bonds.get(bid)!;
       const o = b.a1 === a ? b.a2 : b.a1;
-      if (paired.has(o) || !room(a) || !room(o)) continue;
+      if (paired.has(o) || resting.has(a) || resting.has(o) || !room(a) || !room(o)) continue;
       paired.set(a, o); paired.set(o, a); chosen.add(bid);
       const r = solve(i + 1);
       if (r !== false) return r;
@@ -382,14 +390,16 @@ export function kekuleDoubles(doc: Doc, todo: Set<number>, strict = false, writt
       continue;
     }
     steps = 0;
+    resting = new Set(part.filter(chalcogen));
     // (a very large system goes straight to the matching: the search recurses once per atom it pairs)
-    const r = part.length > SEARCH_MAX_ATOMS ? null : solve(0);
+    let r = part.length > SEARCH_MAX_ATOMS ? null : solve(0);
+    if (r === false && resting.size) { resting = new Set(); steps = 0; r = solve(0); }
     if (r === false) return null;
     if (r === true) continue;
     // too many steps: this system's part of the search is undone and a matching is used
     for (const a of part) paired.delete(a);
     for (const bid of [...chosen]) { const b = doc.bonds.get(bid)!; if (comp.get(b.a1) === k) chosen.delete(bid); }
-    const found = matchedBonds(doc, todo, part, optional, room);
+    const found = (resting.size ? matchedBonds(doc, todo, part, optional, (id) => !resting.has(id) && room(id)) : null) ?? matchedBonds(doc, todo, part, optional, room);
     if (!found) return null;
     for (const bid of found) { const b = doc.bonds.get(bid)!; chosen.add(bid); paired.set(b.a1, b.a2); paired.set(b.a2, b.a1); }
   }

@@ -260,7 +260,7 @@ const LEADING_SYMBOL = /^\[?(?:\(?L\)?[nₙ\d₀-₉_]*)?\]?\s*\[?([A-Z][a-z]?)(
 export function metalFormula(label: string): string {
   const t = label.replace(/^RHCL(?=\(COD\))/, 'RhCl');
   if (/^\[Rh(?:Cl\(COD\)|\(COD\)Cl)\]2$/.test(t)) return '(RhCl(COD))2';
-  const lead = /^\((PPh3|Ph3P|PCy3|PMe3|PEt3|PtBu3|Pn-?Bu3|PBu3|Pi-?Pr3|PPh2Me|PMePh2|PMe2Ph|PPhMe2|PCy2Ph|AsPh3|(?:Cy|Me|Et|Bu|n-?Bu|t-?Bu|i-?Pr)3P|NCMe|MeCN|NCCH3|CH3CN|NCPh|PhCN)\)(\d*)([A-Z][a-z]?)(.*)$/.exec(t);
+  const lead = /^\((PPh3|Ph3P|PCy3|PMe3|PEt3|PtBu3|Pn-?Bu3|PBu3|Pi-?Pr3|Pt-?Bu2(?:Me|Et|Ph|Cy)|Pt-?Bu(?:Me|Et|Ph|Cy)2|PPh2Me|PMePh2|PMe2Ph|PPhMe2|PCy2Ph|AsPh3|(?:Cy|Me|Et|Bu|n-?Bu|t-?Bu|i-?Pr)3P|NCMe|MeCN|NCCH3|CH3CN|NCPh|PhCN)\)(\d*)([A-Z][a-z]?)(.*)$/.exec(t);
   if (lead && isMetal(elementNumber(lead[3]) ?? 0) && !GROUP_LIKE.has(lead[3])) {
     // (written without the dash of n-Bu, i-Pr or t-Bu: the same ligand, and Pt-Bu3 would read as platinum)
     const ligand = (lead[1].endsWith('3P') ? `P${lead[1].slice(0, -2)}3` : lead[1]).replace('-', '');
@@ -272,7 +272,26 @@ export function metalFormula(label: string): string {
   }
   const first = /^([A-Z][a-z]?)/.exec(t)?.[1];
   if (!first || !isMetal(elementNumber(first) ?? 0)) return t;
-  return t.replace(/\[P\(Ph\)3\]|\[PPh3\]|\(Ph3P\)/g, '(PPh3)');
+  return t.replace(/\[P\(Ph\)3\]|\[PPh3\]|\(Ph3P\)/g, '(PPh3)').replace(/\([A-Za-z\d-]{2,9}\)/g, metalLigand);
+}
+
+/** A ligand in brackets with its donor atom last: a group and O or S, three groups and P, N or As, and CN and a group (metalLigand). */
+const DONOR_LAST = /^\((?:((?:Me|Et|n-?Pr|i-?Pr|n-?Bu|i-?Bu|t-?Bu|Ph|Cy|Bn|Ac|Bz|Piv|Tf|Ts|Ms))([OS])|(Me|Et|n-?Pr|i-?Pr|n-?Bu|t-?Bu|Ph|Cy|Bn)3(P|N|As))\)$/;
+const ISOCYANIDE_N_LAST = /^\(CN((?:Me|Et|n-?Pr|i-?Pr|n-?Bu|i-?Bu|t-?Bu|Ph|Cy|Bn))\)$/;
+/** Diphosphines written in capitals. */
+const IN_CAPITALS = /^\((?:DPPM|DPPE|DPPP|DPPB|DPPF)\)$/;
+
+/**
+ * One ligand in brackets on a metal, written with its donor atom last or in capitals, as the label reader reads
+ * it: (MeO), (AcO), (PhS), (Et3N), (CNtBu) and (DPPF) as (OMe), (OAc), (SPh), (NEt3), (tBuNC) and (dppf).
+ */
+function metalLigand(g: string): string {
+  if (IN_CAPITALS.test(g)) return g.toLowerCase();
+  const last = DONOR_LAST.exec(g);
+  if (last) return last[1] ? `(${last[2]}${last[1].replace('-', '')})` : `(${last[4]}${last[3].replace('-', '')}3)`;
+  if (g === '(OPPh3)') return '(O=P(Ph)3)';
+  const cn = ISOCYANIDE_N_LAST.exec(g);
+  return cn ? `(${cn[1].replace('-', '')}NC)` : g;
 }
 
 /**
@@ -310,10 +329,10 @@ export function startsAsGroup(label: string): boolean {
 }
 
 /**
- * NiPr2, NiBu2 or PtBu3 alone in its brackets, from after the opening one, with a charge or none:
+ * NiPr2, NiBu2, PtBu3 or PtBu2Me alone in its brackets, from after the opening one, with a charge or none:
  * the amino or phosphine group. With more in the brackets, [NiBu2(PPh3)2], it is the metal.
  */
-export const BRACKETED_GROUP = /^(?:N(?:iPr|iBu)2?|Pt-?Bu\d?)[+\-−]*[)\]]/;
+export const BRACKETED_GROUP = /^(?:N(?:iPr|iBu)2?|Pt-?Bu\d?|Pt-?Bu2(?:Me|Et|Ph|Cy|H)|Pt-?Bu(?:Me|Et|Ph|Cy|H)2)[+\-−]*[)\]]/;
 
 /**
  * The metal written first in a label (past "[", "L" or "Ln"), as its atomic number, or null: a

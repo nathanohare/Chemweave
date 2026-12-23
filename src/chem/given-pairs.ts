@@ -79,6 +79,9 @@ export function headDonations(doc: Doc, a: Atom): Set<number> {
   return out;
 }
 
+/** Is a label's atom a carbene's C, written with no hydrogens and its two bonds off the metal `own` (IMes, a CAAC)? */
+const isCarbene = (a: MiniGraph['atoms'][number], own: number): boolean => a.z === 6 && !a.charge && own === 2 && a.hCount === 0;
+
 /**
  * A formula's graph with each neutral ligand written in it (dppe, en, cod, PPh3) given to its
  * metal as a lone pair, not a shared bond, so the atom giving it has the H it has as a free
@@ -140,7 +143,8 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
     // lowest valence, so the bond to the metal is their lone pair; an NH2 amide's is not)
     if (a.hCount !== undefined) {
       // (only an atom with a lone pair to give: not the C of CH3Pt, CH4 or SiH4, nor B of BH3)
-      if (a.hCount > 0 && LONE_PAIR.has(a.z) && own + a.hCount === lowestValence(a.z, a.charge)) { given.add(i); changed = true; }
+      // (and a carbene's C, IMes or a CAAC, whose pair it is)
+      if ((a.hCount === 0 && isCarbene(a, own)) || (a.hCount > 0 && LONE_PAIR.has(a.z) && own + a.hCount === lowestValence(a.z, a.charge))) { given.add(i); changed = true; }
       return;
     }
     // (or which the bond would take past the most it can have: the N of NMe3, whose fourth bond it would be)
