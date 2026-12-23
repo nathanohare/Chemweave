@@ -68,6 +68,26 @@ describe.each(['a.docx', 'a.rtf'])('%s with tracked changes, opened again', (nam
     expect(lines(decideEverywhere(back, false))).toEqual([`${W}[A|A|A]`, 'Middle[||]', 'End[||]']);
     expect(lines(decideEverywhere(back, true))).toEqual(['Middle[||]', 'End[||]']);
   }, SLOW);
+  it.runIf(name === 'a.rtf').each([
+    ['at the end', [{ text: 'One' }, { text: '\n', rev: rev('ins') }], ['One', ''], ['One']],
+    ['at the end, after spaces', [{ text: 'One  ' }, { text: '\n', rev: rev('del') }], ['One  '], ['One  ', '']],
+    ['at the start', [{ text: '\n', rev: rev('del') }, { text: 'One' }], ['One'], ['', 'One']],
+    ['alone', [{ text: '\n', rev: rev('ins') }], ['', ''], ['']],
+  ] as [string, TextRun[], string[], string[]][])('has a tracked paragraph end %s of a note, a text box, a header and a cell', async (_what, runs, yes, no) => {
+    const paras = rt.plainText(runs).split('\n').map(() => ({}));
+    const back = await reopened(doc({
+      runs: [{ text: 'Text' }, objectRun(1, {}), objectRun(2, {}), { text: '\n' }, objectRun(3, {}), objectRun(4, {}), { text: '\nEnd' }], paras: [{}, {}, {}],
+      objects: { 1: { kind: 'note', runs, paras }, 2: { kind: 'note', end: true, runs, paras }, 3: { kind: 'textbox', runs, paras, w: 100, h: 50, float: { wrap: 'square', x: 0, y: 0 } }, 4: table({ runs, paras }) } as never,
+      hf: { ...newDocument().hf, bodies: { header: { runs, paras } } },
+    }), name);
+    const texts = (t: DocText) => [...Object.values(t.objects).flatMap((o): Cell[] => (o.kind === 'table' ? o.table.rows.flat() : o.kind === 'note' || o.kind === 'textbox' ? [o] : [])), ...Object.values(t.hf.bodies ?? {})].map((x) => rt.plainText(x!.runs).split('\n'));
+    for (const [accept, want] of [[true, yes], [false, no]] as const) {
+      const got = texts(decideEverywhere(back, accept));
+      // (a header with no words in it is none)
+      expect(got).toHaveLength(rt.plainText(runs).trim() ? 5 : 4);
+      for (const x of got) expect(x).toEqual(want);
+    }
+  }, SLOW);
   it('has the marks of text moved into a cell where it is, accepted or rejected', async () => {
     const { f, p, take, paste } = await open({ runs: [objectRun(1, {}), { text: `\n${W}\nMiddle\nEnd` }], paras: [{}, marked('A'), {}, {}], objects: { 1: table({ runs: [{ text: 'Cell' }] }) } });
     f.ed.select(2, W.length + 3);

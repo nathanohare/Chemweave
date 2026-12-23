@@ -2259,7 +2259,7 @@ class RtfReader {
     let text = rt.plainText(runs);
     const paras = [...n.paras];
     // (text after the last \par is a paragraph too)
-    if (text.endsWith('\n')) runs = rt.sliceRuns(runs, 0, text.length - 1);
+    if (endsPara(runs, text)) runs = rt.sliceRuns(runs, 0, text.length - 1);
     else paras.push(this.withOwnMarks(this.paraStyle(this.countIn(n))));
     text = rt.plainText(runs);
     this.ps = n.ps;
@@ -2302,7 +2302,7 @@ class RtfReader {
     const text = rt.plainText(runs);
     const paras = [...n.paras];
     // (text after the last \par is a paragraph too)
-    if (text.endsWith('\n')) runs = rt.sliceRuns(runs, 0, text.length - 1);
+    if (endsPara(runs, text)) runs = rt.sliceRuns(runs, 0, text.length - 1);
     else paras.push(this.withOwnMarks(this.paraStyle(this.countIn(n))));
     this.ps = n.ps;
     this.soft = n.soft;
@@ -2495,15 +2495,16 @@ class RtfReader {
     if (whole) runs = rt.sliceRuns(runs, rt.plainText(runs).indexOf(whole) + whole.length, rt.plainText(runs).length);
     let text = rt.plainText(runs);
     // (text after the last \par is a paragraph too)
-    const all = text.endsWith('\n') ? n.paras : [...n.paras, this.withOwnMarks(this.paraStyle(this.countIn(n)))];
+    const all = endsPara(runs, text) ? n.paras : [...n.paras, this.withOwnMarks(this.paraStyle(this.countIn(n)))];
     // the text's paragraph goes on as it was before the note
     this.ps = n.ps;
     this.soft = n.soft;
     this.marks = n.marks ?? [];
-    const start = /^\s*/.exec(text)?.[0] ?? '', lead = start.length;
+    // (the space after the mark, and blank paragraphs, but for one that is a tracked change)
+    const start = text.slice(0, Math.min(/^\s*/.exec(text)![0].length, trackedEnd(runs))), lead = start.length;
     runs = rt.sliceRuns(runs, lead, text.length);
     text = rt.plainText(runs);
-    if (text.endsWith('\n')) runs = rt.sliceRuns(runs, 0, text.length - 1);
+    if (endsPara(runs, text)) runs = rt.sliceRuns(runs, 0, text.length - 1);
     const count = paraCount(rt.plainText(runs)), from = start.split('\n').length - 1;
     // (the blank paragraphs at its start are cut, so its first is the one after them; one in a note has no style or page of its own)
     const paras = all.slice(from, from + count).map((p, k) => {
@@ -2854,11 +2855,20 @@ function hexLines(bytes: Uint8Array): string {
   return lines.join('\n') + (bytes.length % 64 === 0 && bytes.length ? '\n' : '');
 }
 
+/** Whether the last \\par read ends the last paragraph: one that is a tracked change is kept, with an empty paragraph after it. */
+const endsPara = (runs: TextRun[], text: string): boolean => text.endsWith('\n') && !runs[runs.length - 1].rev;
+/** Where the first paragraph end that is a tracked change is; Infinity with none. */
+function trackedEnd(runs: TextRun[]): number {
+  let at = 0;
+  for (const r of runs) { const k = r.rev ? r.text.indexOf('\n') : -1; if (k >= 0) return at + k; at += r.text.length; }
+  return Infinity;
+}
+
 function finishCell(c: { runs: TextRun[]; paras: ParaStyle[] }, last: ParaStyle): TableCell {
   let runs = rt.normalizeRuns(c.runs);
   const text = rt.plainText(runs);
   // (one that is a tracked change is kept: the cell's last paragraph is empty)
-  const ends = text.endsWith('\n') && !runs[runs.length - 1].rev;
+  const ends = endsPara(runs, text);
   if (ends) runs = rt.sliceRuns(runs, 0, text.length - 1);
   const count = paraCount(rt.plainText(runs));
   // (a cell ending in \par before \cell, as pandoc writes it: that \par's paragraph is the last one, its marks, index entries and citations kept)

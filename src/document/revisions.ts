@@ -423,7 +423,7 @@ export function relinkMoved<T extends WithObjects>(t: T, ends = true): T {
   for (const [says, places] of from) for (const p of places) if (p.del.trim() && p.whole) mapPush(byWords, `${says}\n${p.del}`, p);
   // (a bookmark that is on both says that it is the same text, whatever was typed in it since: a copy has none)
   const named = (a: ParaStyle, b: ParaStyle) => !!a.marks?.some((m) => b.marks?.some((n) => n.toLowerCase() === m.toLowerCase()));
-  const left = put.filter((d) => { const got = byWords.get(`${d.says}\n${d.ins}`); while (got?.length && got[0].used) got.shift(); return !moved(d, got?.find((p) => p.at !== d.at && (d.whole || named(p.at, d.at)))); });
+  const left = put.filter((d) => { const got = byWords.get(`${d.says}\n${d.ins}`); while (got?.length && got[0].used) got.shift(); return !moved(d, got?.find((p) => !p.used && p.at !== d.at && (d.whole || named(p.at, d.at)))); });
   // then a part of them (some deleted before, or typed since), and whole paragraphs copied
   const alike = (a: string, b: string) => enough(a) && enough(b) && (a.includes(b) || b.includes(a));
   for (const d of left) {
