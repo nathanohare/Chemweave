@@ -10,6 +10,7 @@
 import { describe, it, expect } from 'vitest';
 import { captionRuns, documentPlainText, newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
 import { blankRef } from '../src/document/references';
+import { writeDocx } from '../src/io/docx-write';
 import { readRtf, writeRtf } from '../src/io/rtf';
 import type { ParaStyle, TextRun } from '../src/model';
 
@@ -417,7 +418,6 @@ describe('RTF contents, figures, index and authorities as fields', () => {
     const t: DocText = { ...d, runs: [objectRun(1, n)], paras: [paraFromStyle(d.styles.Normal, {})], objects: { 1: { kind: 'tof', name: 'Sch"eme\\' } } };
     const out = text(await writeRtf(t));
     expect(out).toContain('TOC \\\\h \\\\z \\\\c "Scheme" }');
-    const { writeDocx } = await import('../src/io/docx-write');
     const { unzipSync, strFromU8 } = await import('fflate');
     const x = strFromU8(unzipSync(await writeDocx(t, {}))['word/document.xml']);
     expect(x).toMatch(/TOC \\h \\z \\c (?:"|&quot;)Scheme(?:"|&quot;) /);
