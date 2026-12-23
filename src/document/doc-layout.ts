@@ -20,7 +20,7 @@ import * as rt from '../richtext';
 import type { Float, PageBorder } from './document';
 import { pictureScale } from './picture-scale';
 import { isInkId } from '../design/geo';
-import { defaultTabOf, drawingOwnSize, nestedTables, BOX_PAD, LINE_NUMBER_GAP, OBJECT_CHAR, objectOffsets, columnsOf, fieldTexts, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, styleOf, numberStyle, FORM_SHADE, type DocObject, type DocText, type HeaderFooter, type HfKey, type NamedStyle, type PageSetup, type WrapKind } from './document';
+import { defaultTabOf, drawingOwnSize, nestedTables, BOX_PAD, LINE_NUMBER_GAP, OBJECT_CHAR, objectOffsets, columnsOf, fieldTexts, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, styleOf, numberStyle, FORM_SHADE, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageSetup, type WrapKind } from './document';
 import { pageNumText, samePaper, sectionOfParas, sectionsOf } from './sections';
 import { bibliography, type BibEntry } from './references';
 import { emptyTof, tocLevelStyle, tocLines, tocWithLeftOut, tofEntries, type TocEntry } from './toc';
@@ -106,7 +106,10 @@ export interface PageBox {
   num?: string;
 }
 
-/** A page's header or footer with more than plain text, laid out where it goes on the page. */
+/** A bar in the left margin by lines with tracked changes. */
+export interface ChangeBar { page: number; x: number; y1: number; y2: number; simple: boolean }
+
+/** A page's header or footer with more than plain text, laid out where it goes on the page (when it is first asked for: HeldHfs). */
 export interface PlacedHf {
   page: number;
   /** Header or footer, and which of the section's (the first page's, even pages' or the usual one). */
@@ -121,6 +124,47 @@ export interface PlacedHf {
   /** Its pictures and drawings (in its text or its tables' cells). */
   objects: PlacedObject[];
 }
+
+/** What of a header or footer is laid out when it is first asked for. */
+type HfPlaced = Pick<PlacedHf, 'whole' | 'texts' | 'tables' | 'objects'>;
+
+/** The most lines of headers and footers kept laid out, besides those of the last few asked for (a page has its header and its footer). */
+const HF_LINES_HELD = 100_000, HFS_HELD = 4;
+
+/**
+ * The headers and footers of a layout. Every page shows one, from one text for its whole section and those linked to it, so
+ * each is laid out on its page only when something asks for it (the page is drawn, printed or typed in), and those asked for
+ * longest ago are let go: a long header on very many pages takes no more than the pages being looked at.
+ */
+class HeldHfs {
+  private made = new Map<PlacedHf, HfPlaced>();
+  private lines = 0;
+
+  later(page: number, kind: 'header' | 'footer', key: HfKey, make: () => HfPlaced): PlacedHf {
+    const get = (): HfPlaced => {
+      let got = this.made.get(h);
+      if (got) return got;
+      got = make();
+      this.made.set(h, got);
+      this.lines += linesOf(got);
+      for (const [old, was] of this.made) {
+        if (this.lines <= HF_LINES_HELD || this.made.size <= HFS_HELD) break;
+        this.made.delete(old);
+        this.lines -= linesOf(was);
+      }
+      return got;
+    };
+    const h: PlacedHf = {
+      page, kind, key,
+      get whole() { return get().whole; },
+      get texts() { return get().texts; },
+      get tables() { return get().tables; },
+      get objects() { return get().objects; },
+    };
+    return h;
+  }
+}
+const linesOf = (h: HfPlaced): number => h.whole.lines.length + h.tables.reduce((n, { tb }) => n + tb.hs.length * tb.xs.length, 0);
 
 /** A line's number in the margin: its text, right-aligned to end `distance` left of the text (`x` is its left edge), on the line's baseline. */
 export interface LineNumber { page: number; x: number; y: number; text: string; size: number; family: string }
@@ -316,10 +360,12 @@ export interface DocLayout {
   lineNums: LineNumber[];
   /** Paragraph borders and shading (Home > Borders, Shading), page by page. */
   frames: ParaFrame[];
-  /** Headers and footers with pictures, tables or formatted text, page by page. */
+  /** Headers and footers with pictures, tables or formatted text, page by page (each is laid out when it is first asked for: HfPlacer). */
   hfs: PlacedHf[];
   /** Bars in the left margin by lines with tracked changes (All and Simple Markup), page by page; `simple` in Simple Markup's red. */
-  changeBars: { page: number; x: number; y1: number; y2: number; simple: boolean }[];
+  readonly changeBars: ChangeBar[];
+  /** Those of one page (which lays out no other page's header and footer). */
+  barsOn(page: number): ChangeBar[];
 }
 
 /** A page setup's text area: the width between the margins, the columns, and the height. */
@@ -438,6 +484,8 @@ function leftPage(t: DocText, lay: DocLayout, e: TocEntry): string {
 export class DocLayouter {
   private cache = new Map<string, TextLayout>();
   private used = new Set<string>();
+  /** What was used from one layout to the next, headers and footers laid out after it included. */
+  private usedBefore = new Set<string>();
   /** How tracked changes show (Review > Display for Review). */
   review: ReviewView = ALL_MARKUP;
 
@@ -678,13 +726,14 @@ export class DocLayouter {
     for (let pass = 0; pass < AHEAD_PASSES && this.ahead.length; pass++) {
       pushAll(known, this.ahead);
       for (const a of this.ahead) placed.set(a.id, { para: a.para, ...lay.paraTops[a.para] });
-      lay = { ...this.layoutOnce(t, only, known), aheadTops: placed };
+      lay = Object.assign(this.layoutOnce(t, only, known), { aheadTops: placed });
     }
     return lay;
   }
 
   private layoutOnce(t: DocText, only?: ShownParas, known: readonly AheadFloat[] = []): DocLayout {
     this.tabsOf(t);
+    [this.used, this.usedBefore] = [this.usedBefore, this.used];
     this.used.clear();
     const tracked = hasChangesAnywhere(t);
     this.colours = tracked ? documentColours(t) : undefined;
@@ -953,7 +1002,7 @@ export class DocLayouter {
       return lay;
     };
     // forget paragraphs no longer in the document
-    if (this.cache.size > this.used.size * 2 + 200) for (const k of [...this.cache.keys()]) if (!this.used.has(k)) this.cache.delete(k);
+    if (this.cache.size > this.used.size * 2 + 200) for (const k of [...this.cache.keys()]) if (!this.used.has(k) && !this.usedBefore.has(k)) this.cache.delete(k);
 
     // stack the lines onto pages
     const pages: PageBox[] = [];
@@ -1609,11 +1658,11 @@ export class DocLayouter {
     const textLayout: TextLayout = { lines, boxWidth: g0.textW, box, length: text.length, measure: this.deps.measure };
     const hfs = this.hfBodies(t, pages, sizes, inline, objKey, N, extentOf, lines, maths, fields);
     placeInk(objects, t, lines, pages);
-    const changeBars = tracked ? this.changeBars(t, lines, pages, { tables, boxes, notes, objects, hfs }) : [];
+    const barsOn = tracked ? this.changeBars(t, lines, pages, { tables, boxes, notes, objects, hfs }) : () => [];
     stackFloats(objects, t);
     // the structures and pictures in the text boxes and notes, for picking them (each is drawn with its box or note)
     for (const o of objects.slice()) pushAll(objects, boxObjects(t, { boxes, sizes, notes }, o));
-    return { text: textLayout, pages, objects, fields, sizes, rooms, boxes, tables, maths, paraTops, aheadTops: new Map(), pageW: maxW, pageH: maxH, textW: g0.textW, cols: { n: g0.cs.n, w: g0.textW, x: g0.colX }, notes, noteRules, lineNums, frames, hfs, changeBars };
+    return { text: textLayout, pages, objects, fields, sizes, rooms, boxes, tables, maths, paraTops, aheadTops: new Map(), pageW: maxW, pageH: maxH, textW: g0.textW, cols: { n: g0.cs.n, w: g0.textW, x: g0.colX }, notes, noteRules, lineNums, frames, hfs, barsOn, get changeBars() { return pages.flatMap((p) => barsOn(p.index)); } };
   }
 
   /**
@@ -1630,120 +1679,136 @@ export class DocLayouter {
     // a bookmark's page as the text's own fields have it (settled by layout's passes)
     const pageOfPara = pageOfPlace(this.tocPages, this.innerPages);
     // (the words of a bookmarked paragraph as the view shows them: without the text it leaves out, with what the objects in it show)
-    const gone = hasChangesAnywhere(t) ? (r: TextRun) => goneInView(r, this.review) : undefined;
+    // (as this layout is made, whenever they are asked for: what the next one is made with may differ)
+    const { review, colours, cellCtx } = this;
+    const gone = hasChangesAnywhere(t) ? (r: TextRun) => goneInView(r, review) : undefined;
+    const place = (pg: PageBox, kind: 'header' | 'footer', body: HfBody): HfPlaced => {
+      const W = Math.max(36, pg.w - pg.setup.left - pg.setup.right);
+      // fields show this page's number (none on a first page left unnumbered)
+      const num = pg.starts && !pg.hf.onFirst && !pg.hf.firstPage && pg.hf.numbers !== 'none' ? '' : pg.num ?? pg.number;
+      const shown = new Map<number, string>();
+      const fieldShown = (id: number, o: FieldObj): string => {
+        let s = shown.get(id);
+        if (s === undefined) { s = hfFieldText(o, t, num, pages.length + pagesLeftOut(t), pageOfPara, fieldCache, lines[pg.first]?.para ?? 0, bodyFields, gone); shown.set(id, s); }
+        return s;
+      };
+      const own = (id: number, room: number): InlineBox | null => {
+        const o = t.objects[id];
+        if (o?.kind === 'field') return { text: fieldShown(id, o) };
+        return inline(id, room);
+      };
+      const ownKey = (id: number) => { const o = t.objects[id]; return o?.kind === 'field' ? `=${fieldShown(id, o)}` : objKey(id); };
+      const parts: ({ lay: TextLayout } | { id: number; tb: TableBox; align: Justify })[] = [];
+      // (as in the text: what the view leaves out is hidden, and a hidden table has no rows)
+      const shownBody = hasChanges(body.runs) ? showChanges(body.runs, this.review, this.colours) : body.runs;
+      const runsOf = splitParagraphs(shownBody);
+      const hfMarks = paragraphMarks(shownBody);
+      // (a line after a line break, Shift+Enter, has no space above it, as in the text)
+      const ps = laidParas(fitParas(body.paras, runsOf.length));
+      let h = 0;
+      runsOf.forEach((runs, p) => {
+        const solo = runs.filter((r) => r.obj !== undefined || r.text);
+        const tbo = solo.length === 1 && solo[0].obj !== undefined && !solo[0].hide ? t.objects[solo[0].obj] : undefined;
+        if (tbo?.kind === 'table') {
+          const tb = this.tableBox(solo[0].obj!, tbo.table, N, own, ownKey, 0, t.tableStyles);
+          parts.push({ id: solo[0].obj!, tb, align: ps[p].align ?? 'left' });
+          h += sum(tb.hs);
+          return;
+        }
+        const st = styleOf(t, ps[p]);
+        const resolved = runs.map((r) => (r.font && r.size ? r : { ...r, font: r.font ?? st.font, size: r.size ?? st.size }));
+        const mk = hfMarks[p];
+        const lr = resolved.length ? resolved : [{ font: mk?.font ?? st.font, size: mk?.size ?? st.size, text: '' }];
+        const lp = [{ ...ps[p], spaceBefore: ps[p].spaceBefore ?? 0, spaceAfter: ps[p].spaceAfter ?? 0 }];
+        // (laid out once for each look it has: the same on every page but for what its fields show)
+        const objs = runs.filter((r) => r.obj !== undefined).map((r) => `${r.obj}${ownKey(r.obj!)}`);
+        const key = `hf|${JSON.stringify([lr, lp, W, st.size, objs])}`;
+        let lay = this.cache.get(key);
+        if (!lay) {
+          lay = this.laidText({ runs: lr, paras: lp, justify: 'left', wrap: W, boxes: true, inline: own }, st.size, this.deps.measure);
+          this.cache.set(key, lay);
+        }
+        this.used.add(key);
+        parts.push({ lay });
+        h += lay.box.y2 - lay.box.y1 + (ps[p].spaceAfter ?? 0);
+      });
+      const x0 = pg.x + pg.setup.left;
+      let y = kind === 'header' ? pg.top + pg.setup.header : pg.top + pg.h - pg.setup.footer - h;
+      const placed: HfPlaced = { whole: { lines: [], boxWidth: W, box: { x1: x0, y1: y, x2: x0 + W, y2: y }, length: rt.plainText(body.runs).length, measure: this.deps.measure }, texts: [], tables: [], objects: [] };
+      // where each paragraph starts in the whole text
+      const starts: number[] = [];
+      runsOf.reduce((at, runs) => { starts.push(at); return at + rt.plainText(runs).length + 1; }, 0);
+      let p = 0;
+      // (`top`: the paragraph's top from the page's, which the figures floating from it are placed from; in a cell they stay in their line)
+      const picsIn = (lay: TextLayout, dx: number, dy: number, top?: number) => {
+        for (const l of lay.lines) for (const g of l.pieces) {
+          const s = g.obj !== undefined ? sizes.get(g.obj) : undefined;
+          if (!s || g.hidden || t.objects[g.obj!]?.kind === 'field') continue;
+          const fl = floatOf(t.objects[g.obj!]);
+          if (fl?.hidden) continue;
+          if (fl && top !== undefined) {
+            const ext = extentOf(g.obj!);
+            const { bx, by } = floatSpot(fl, s, ext, pg.setup, top, isInk(t.objects[g.obj!]));
+            placed.objects.push({ id: g.obj!, page: pg.index, x: pg.x + bx + ext[0], y: pg.top + by + ext[1], w: s.w, h: s.h, line: -1, wrap: fl.wrap });
+            continue;
+          }
+          placed.objects.push({ id: g.obj!, page: pg.index, x: dx + g.x + (extentOf(g.obj!)[0] ?? 0), y: dy + l.y - s.h + (maths.get(g.obj!)?.descent ?? 0), w: s.w, h: s.h, line: -1 });
+        }
+      };
+      for (const part of parts) {
+        if ('lay' in part) {
+          const moved = movedLayout(part.lay, x0, y - part.lay.box.y1);
+          placed.texts.push(moved);
+          for (const l of moved.lines) placed.whole.lines.push(shiftLine(l, 0, 0, starts[p], p));
+          picsIn(part.lay, x0, y - part.lay.box.y1, y - pg.top);
+          y += part.lay.box.y2 - part.lay.box.y1 + (ps[p].spaceAfter ?? 0);
+          p++;
+          continue;
+        }
+        const { tb } = part;
+        const tw = tb.xs[tb.xs.length - 1];
+        const tx = x0 + (part.align === 'center' ? (W - tw) / 2 : part.align === 'right' ? W - tw : tb.indent ?? 0);
+        const rows = tb.hs.map((_rh, r) => { const at = { page: pg.index, x: tx, y: y + sum(tb.hs.slice(0, r)) }; return at; });
+        const box: TableBox = { ...tb, rows };
+        placed.tables.push({ id: part.id, tb: box });
+        // the table as its one character: the caret goes before or after it
+        const th = sum(tb.hs);
+        placed.whole.lines.push({ para: p, start: starts[p], end: starts[p] + 1, y: y + th, ascent: th, descent: 0, size: N.size, left: x0, room: W, x: tx, width: tw, last: true,
+          pieces: [{ text: OBJECT_CHAR, start: starts[p], x: tx, w: tw, dy: 0, size: N.size, family: withStack(N.font), style: '', obj: part.id }] });
+        p++;
+        tb.cells.forEach((row, r) => row.forEach((cl, c) => {
+          if (!cl) return;
+          const m = tb.pads[r][c];
+          picsIn(cl, rows[r].x + tb.xs[c] + m.left, rows[r].y + m.top + tb.drop[r][c] - cl.box.y1);
+        }));
+        y += sum(tb.hs);
+      }
+      placed.whole.box.y2 = y;
+      stackFloats(placed.objects, t);
+      return placed;
+    };
+    const held = new HeldHfs();
     for (const pg of pages) {
       const bodies = pg.hf.bodies;
       if (!bodies) continue;
       for (const kind of ['header', 'footer'] as const) {
         const key = hfKeyFor(pg.hf, kind, !!pg.starts, pg.n ?? pg.index + 1);
         const body = bodies[key];
-        if (!body) continue;
-        const W = Math.max(36, pg.w - pg.setup.left - pg.setup.right);
-        // fields show this page's number (none on a first page left unnumbered)
-        const num = pg.starts && !pg.hf.onFirst && !pg.hf.firstPage && pg.hf.numbers !== 'none' ? '' : pg.num ?? pg.number;
-        const shown = new Map<number, string>();
-        const fieldShown = (id: number, o: FieldObj): string => {
-          let s = shown.get(id);
-          if (s === undefined) { s = hfFieldText(o, t, num, pages.length + pagesLeftOut(t), pageOfPara, fieldCache, lines[pg.first]?.para ?? 0, bodyFields, gone); shown.set(id, s); }
-          return s;
-        };
-        const own = (id: number, room: number): InlineBox | null => {
-          const o = t.objects[id];
-          if (o?.kind === 'field') return { text: fieldShown(id, o) };
-          return inline(id, room);
-        };
-        const ownKey = (id: number) => { const o = t.objects[id]; return o?.kind === 'field' ? `=${fieldShown(id, o)}` : objKey(id); };
-        const parts: ({ lay: TextLayout } | { id: number; tb: TableBox; align: Justify })[] = [];
-        // (as in the text: what the view leaves out is hidden, and a hidden table has no rows)
-        const shownBody = hasChanges(body.runs) ? showChanges(body.runs, this.review, this.colours) : body.runs;
-        const runsOf = splitParagraphs(shownBody);
-        const hfMarks = paragraphMarks(shownBody);
-        // (a line after a line break, Shift+Enter, has no space above it, as in the text)
-        const ps = laidParas(fitParas(body.paras, runsOf.length));
-        let h = 0;
-        runsOf.forEach((runs, p) => {
-          const solo = runs.filter((r) => r.obj !== undefined || r.text);
-          const tbo = solo.length === 1 && solo[0].obj !== undefined && !solo[0].hide ? t.objects[solo[0].obj] : undefined;
-          if (tbo?.kind === 'table') {
-            const tb = this.tableBox(solo[0].obj!, tbo.table, N, own, ownKey, 0, t.tableStyles);
-            parts.push({ id: solo[0].obj!, tb, align: ps[p].align ?? 'left' });
-            h += sum(tb.hs);
-            return;
-          }
-          const st = styleOf(t, ps[p]);
-          const resolved = runs.map((r) => (r.font && r.size ? r : { ...r, font: r.font ?? st.font, size: r.size ?? st.size }));
-          const mk = hfMarks[p];
-          const lr = resolved.length ? resolved : [{ font: mk?.font ?? st.font, size: mk?.size ?? st.size, text: '' }];
-          const lp = [{ ...ps[p], spaceBefore: ps[p].spaceBefore ?? 0, spaceAfter: ps[p].spaceAfter ?? 0 }];
-          // (laid out once for each look it has: the same on every page but for what its fields show)
-          const objs = runs.filter((r) => r.obj !== undefined).map((r) => `${r.obj}${ownKey(r.obj!)}`);
-          const key = `hf|${JSON.stringify([lr, lp, W, st.size, objs])}`;
-          let lay = this.cache.get(key);
-          if (!lay) {
-            lay = this.laidText({ runs: lr, paras: lp, justify: 'left', wrap: W, boxes: true, inline: own }, st.size, this.deps.measure);
-            this.cache.set(key, lay);
-          }
-          this.used.add(key);
-          parts.push({ lay });
-          h += lay.box.y2 - lay.box.y1 + (ps[p].spaceAfter ?? 0);
-        });
-        const x0 = pg.x + pg.setup.left;
-        let y = kind === 'header' ? pg.top + pg.setup.header : pg.top + pg.h - pg.setup.footer - h;
-        const placed: PlacedHf = { page: pg.index, kind, key, whole: { lines: [], boxWidth: W, box: { x1: x0, y1: y, x2: x0 + W, y2: y }, length: rt.plainText(body.runs).length, measure: this.deps.measure }, texts: [], tables: [], objects: [] };
-        // where each paragraph starts in the whole text
-        const starts: number[] = [];
-        runsOf.reduce((at, runs) => { starts.push(at); return at + rt.plainText(runs).length + 1; }, 0);
-        let p = 0;
-        // (`top`: the paragraph's top from the page's, which the figures floating from it are placed from; in a cell they stay in their line)
-        const picsIn = (lay: TextLayout, dx: number, dy: number, top?: number) => {
-          for (const l of lay.lines) for (const g of l.pieces) {
-            const s = g.obj !== undefined ? sizes.get(g.obj) : undefined;
-            if (!s || g.hidden || t.objects[g.obj!]?.kind === 'field') continue;
-            const fl = floatOf(t.objects[g.obj!]);
-            if (fl?.hidden) continue;
-            if (fl && top !== undefined) {
-              const ext = extentOf(g.obj!);
-              const { bx, by } = floatSpot(fl, s, ext, pg.setup, top, isInk(t.objects[g.obj!]));
-              placed.objects.push({ id: g.obj!, page: pg.index, x: pg.x + bx + ext[0], y: pg.top + by + ext[1], w: s.w, h: s.h, line: -1, wrap: fl.wrap });
-              continue;
-            }
-            placed.objects.push({ id: g.obj!, page: pg.index, x: dx + g.x + (extentOf(g.obj!)[0] ?? 0), y: dy + l.y - s.h + (maths.get(g.obj!)?.descent ?? 0), w: s.w, h: s.h, line: -1 });
-          }
-        };
-        for (const part of parts) {
-          if ('lay' in part) {
-            const moved = movedLayout(part.lay, x0, y - part.lay.box.y1);
-            placed.texts.push(moved);
-            for (const l of moved.lines) placed.whole.lines.push(shiftLine(l, 0, 0, starts[p], p));
-            picsIn(part.lay, x0, y - part.lay.box.y1, y - pg.top);
-            y += part.lay.box.y2 - part.lay.box.y1 + (ps[p].spaceAfter ?? 0);
-            p++;
-            continue;
-          }
-          const { tb } = part;
-          const tw = tb.xs[tb.xs.length - 1];
-          const tx = x0 + (part.align === 'center' ? (W - tw) / 2 : part.align === 'right' ? W - tw : tb.indent ?? 0);
-          const rows = tb.hs.map((_rh, r) => { const at = { page: pg.index, x: tx, y: y + sum(tb.hs.slice(0, r)) }; return at; });
-          const box: TableBox = { ...tb, rows };
-          placed.tables.push({ id: part.id, tb: box });
-          // the table as its one character: the caret goes before or after it
-          const th = sum(tb.hs);
-          placed.whole.lines.push({ para: p, start: starts[p], end: starts[p] + 1, y: y + th, ascent: th, descent: 0, size: N.size, left: x0, room: W, x: tx, width: tw, last: true,
-            pieces: [{ text: OBJECT_CHAR, start: starts[p], x: tx, w: tw, dy: 0, size: N.size, family: withStack(N.font), style: '', obj: part.id }] });
-          p++;
-          tb.cells.forEach((row, r) => row.forEach((cl, c) => {
-            if (!cl) return;
-            const m = tb.pads[r][c];
-            picsIn(cl, rows[r].x + tb.xs[c] + m.left, rows[r].y + m.top + tb.drop[r][c] - cl.box.y1);
-          }));
-          y += sum(tb.hs);
-        }
-        placed.whole.box.y2 = y;
-        stackFloats(placed.objects, t);
-        out.push(placed);
+        if (body) out.push(held.later(pg.index, kind, key, () => this.asWas(t, { review, colours, cellCtx }, () => place(pg, kind, body))));
       }
     }
     return out;
+  }
+
+  /** What `make` lays out, as a layout of `t` made earlier with these did. */
+  private asWas<T>(t: DocText, was: { review: ReviewView; colours: Map<string, string> | undefined; cellCtx: DocLayouter['cellCtx'] }, make: () => T): T {
+    const { review, colours, cellCtx, tab } = this;
+    this.tabsOf(t);
+    Object.assign(this, was);
+    try { return make(); } finally {
+      Object.assign(this, { review, colours, cellCtx });
+      if (tab !== this.tab) { this.tab = tab; this.cache.clear(); }
+    }
   }
 
   /**
@@ -1755,10 +1820,10 @@ export class DocLayouter {
    * A bar in the left margin by each line holding a tracked change (a reviewer's hidden or not), as Word marks them:
    * lines of the text, of table cells, text boxes and notes, and of headers and footers.
    */
-  private changeBars(t: DocText, lines: LaidLine[], pages: PageBox[], at: Pick<DocLayout, 'tables' | 'boxes' | 'notes' | 'objects' | 'hfs'>): DocLayout['changeBars'] {
+  private changeBars(t: DocText, lines: LaidLine[], pages: PageBox[], at: Pick<DocLayout, 'tables' | 'boxes' | 'notes' | 'objects' | 'hfs'>): (page: number) => ChangeBar[] {
     const mode = this.review.mode;
-    if (mode !== 'all' && mode !== 'simple') return [];
-    const raw: { page: number; x: number; y1: number; y2: number }[] = [];
+    if (mode !== 'all' && mode !== 'simple') return () => [];
+    let raw: { page: number; x: number; y1: number; y2: number }[] = [];
     // (each text's changes found once, though a header is on every page)
     const found = new Map<TextRun[], Change[]>();
     const changesOf = (runs: TextRun[]) => { let c = found.get(runs); if (!c) { c = changesIn(runs); found.set(runs, c); } return c; };
@@ -1809,21 +1874,34 @@ export class DocLayouter {
       if (tb?.depth) tb.rows.forEach((_row, r) => inRow(o.id, tb, r, left));
     }
     for (const n of at.notes.values()) { const o = t.objects[n.id]; if (o?.kind === 'note') inText(o.runs, n.lay, 0, n.page, n.x); }
-    for (const h of at.hfs) {
-      const pg = pages[h.page], runs = pg.hf.bodies?.[h.key]?.runs;
-      if (runs) inText(runs, h.whole, 0, h.page, marginOf(pg));
-      for (const { id, tb } of h.tables) tb.rows.forEach((_row, r) => inRow(id, tb, r, marginOf(pg)));
-      for (const o of h.objects) inBox(o, marginOf(pg));
-    }
-    // bars that touch are one
-    raw.sort((a, b) => a.page - b.page || a.x - b.x || a.y1 - b.y1);
-    const out: DocLayout['changeBars'] = [];
-    for (const b of raw) {
-      const prev = out[out.length - 1], x = b.x - CHANGE_BAR_GAP;
-      if (prev && prev.page === b.page && Math.abs(prev.x - x) < 0.5 && b.y1 - prev.y2 < 0.5) prev.y2 = Math.max(prev.y2, b.y2);
-      else out.push({ page: b.page, x, y1: b.y1, y2: b.y2, simple: mode === 'simple' });
-    }
-    return out;
+    /** Bars that touch as one. */
+    const joined = (): ChangeBar[] => {
+      raw.sort((a, b) => a.page - b.page || a.x - b.x || a.y1 - b.y1);
+      const out: ChangeBar[] = [];
+      for (const b of raw) {
+        const prev = out[out.length - 1], x = b.x - CHANGE_BAR_GAP;
+        if (prev && prev.page === b.page && Math.abs(prev.x - x) < 0.5 && b.y1 - prev.y2 < 0.5) prev.y2 = Math.max(prev.y2, b.y2);
+        else out.push({ page: b.page, x, y1: b.y1, y2: b.y2, simple: mode === 'simple' });
+      }
+      return out;
+    };
+    const ofText = new Map<number, typeof raw>(), hfsOn = new Map<number, PlacedHf[]>();
+    for (const b of raw) { const on = ofText.get(b.page); if (on) on.push(b); else ofText.set(b.page, [b]); }
+    for (const h of at.hfs) { const on = hfsOn.get(h.page); if (on) on.push(h); else hfsOn.set(h.page, [h]); }
+    const known = new Map<number, ChangeBar[]>();
+    return (page) => {
+      let bars = known.get(page);
+      if (bars) return bars;
+      raw = ofText.get(page)?.slice() ?? [];
+      for (const h of hfsOn.get(page) ?? []) {
+        const pg = pages[page], runs = pg.hf.bodies?.[h.key]?.runs;
+        if (runs) inText(runs, h.whole, 0, page, marginOf(pg));
+        for (const { id, tb } of h.tables) tb.rows.forEach((_row, r) => inRow(id, tb, r, marginOf(pg)));
+        for (const o of h.objects) inBox(o, marginOf(pg));
+      }
+      known.set(page, (bars = joined()));
+      return bars;
+    };
   }
 
   private lineNumbers(t: DocText, lines: LaidLine[], pages: PageBox[], paras: ParaStyle[], secs: ReturnType<typeof sectionsOf>, secOf: number[]): LineNumber[] {

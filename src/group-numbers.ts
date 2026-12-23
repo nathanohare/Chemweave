@@ -38,3 +38,9 @@ export function groupsInUse(doc: Doc, skip?: (key: string) => boolean): number[]
 export function newGroupNumber(doc: Doc): number {
   return groupNumberSource(groupsInUse(doc))();
 }
+
+/** The most characters read of a name that a file gives to many things at once: a group's, on each of its members, or a figure's kept with our own data. */
+export const MAX_KEPT_NAME = 1000;
+
+/** Such a name, cut to MAX_KEPT_NAME characters (never through the middle of one such as an emoji). */
+export const keptName = (name: string): string => (name.length > MAX_KEPT_NAME ? name.slice(0, MAX_KEPT_NAME).replace(/[\uD800-\uDBFF]$/, '').trimEnd() : name);

@@ -42,7 +42,7 @@ import { dataUrl, fromDataUrl } from '../render/images';
 import { picturePart, sniffPicture } from './picture-parts';
 import { uprightPicture } from '../render/upright';
 import { pngLookHash } from './png-hash';
-import { chemdrawProg, chemdrawObject, embeddedPart, OLE_REL, OLE_TYPE } from './ole-object';
+import { chemdrawProg, chemdrawObject, OLE_REL, OLE_TYPE, WrittenObjects } from './ole-object';
 import { BULLETS, continuesLine, fitParas, listInfo, paraCount, schemeOf, splitParagraphs, type ListInfo } from '../text/paragraphs';
 import { BOX_PAD, COL_GAP, emptyContents, COMPOUND, compoundSeqs, END_FORMAT, FOOT_FORMAT, columnsOf, contentsPrint, OBJECT_CHAR, SHADOWS, charStylesOf, watermarkPlace, savedFieldTexts, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, innerObjects, pruneObjects, EMPTY_FORM, styleOf, runStyleOf, type CharStyle, type DocObject, type DocText, type Embedded, type FigureFrame, type FigureLook, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageBorder, type PageSetup, type TocLook, type Watermark, type WordPane } from '../document/document';
 import { ACS_LINE, GRID_LINE, bibHang, docCellAlign, shownSize } from '../document/doc-layout';
@@ -2066,9 +2066,9 @@ class DocxWriter {
    * in that program on a double-click. Always in line with the text.
    */
   private async embedded(main: string, id: number, o: Extract<DocObject, { kind: 'picture' }>, e: Embedded, rPr: string): Promise<string> {
-    let part: ReturnType<typeof embeddedPart>;
+    let it: ReturnType<WrittenObjects['of']>;
     try {
-      part = embeddedPart(e);
+      it = this.embeds.of(e);
     } catch {
       // (the object's own data can't be read: nothing of it to keep, so it goes in as the picture it shows, said so
       // once that picture is written; one that can't be either is left out, which picture says)
@@ -2091,7 +2091,8 @@ class DocxWriter {
     } catch { shown = null; }
     if (!shown) { this.deps.warn?.(PICTURE_STANDIN_OBJECT_NOTE); shown = { bytes: placeholderPng(), ext: 'png' }; }
     const img = this.media(main, shown.bytes, shown.ext, shown.place);
-    return this.objectXml(main, { bytes: part.bytes, type: part.type, rel: part.rel, path: `${part.base}{n}.${part.ext}` }, e.prog, img, { w: o.w, h: o.h }, size, rPr, !!e.icon, o.alt?.trim(), o);
+    const { part, share, wrote } = it;
+    return this.objectXml(main, { bytes: part.bytes, type: part.type, rel: part.rel, path: `${part.base}{n}.${part.ext}`, share, wrote }, e.prog, img, { w: o.w, h: o.h }, size, rPr, !!e.icon, o.alt?.trim(), o);
   }
 
   /**
@@ -2150,12 +2151,12 @@ class DocxWriter {
    * An object's part and its picture (`img`, a relationship id) as Word writes them: a VML shape
    * `size` big (its own size `own`), and the OLEObject naming the program that opens the part.
    */
-  private objectXml(main: string, part: { bytes: Uint8Array; type: string; rel: string; path: string }, prog: string, img: string, own: { w: number; h: number }, size: { w: number; h: number }, rPr: string, icon: boolean, alt?: string, turn: { rot?: number; flipH?: boolean; flipV?: boolean } = {}): string {
+  private objectXml(main: string, part: { bytes: Uint8Array; type: string; rel: string; path: string; share?: string | null; wrote?: (path: string) => void }, prog: string, img: string, own: { w: number; h: number }, size: { w: number; h: number }, rPr: string, icon: boolean, alt?: string, turn: { rot?: number; flipH?: boolean; flipV?: boolean } = {}): string {
     let n = ++this.oleCount;
     // (past a part already written, such as a chart's data workbook of the same name: coordinators #708)
     while (this.pkg.has(`word/embeddings/${part.path.replace('{n}', String(n))}`)) n = ++this.oleCount;
-    const path = `embeddings/${part.path.replace('{n}', String(n))}`;
-    this.pkg.add(`word/${path}`, part.bytes, part.type);
+    const path = part.share ?? `embeddings/${part.path.replace('{n}', String(n))}`;
+    if (!part.share) { this.pkg.add(`word/${path}`, part.bytes, part.type); part.wrote?.(path); }
     const rel = this.pkg.relate(main, part.rel, path);
     const shape = `_x0000_i${1024 + n}`;
     // the picture frame's shape type, once in each part (the standard one, from the VML part of Office Open XML)
@@ -2351,6 +2352,7 @@ class DocxWriter {
   /** How many characters they come to. */
   private svgKept = 0;
 
+  private embeds = new WrittenObjects();
   private mediaCount = 0;
   private mediaFiles = new MediaFiles();
   /** Each picture's look (png-hash), by its bytes' hash: worked out once a save for pictures used again. */
