@@ -58,9 +58,9 @@ const bookId = (wb: object | null | undefined): number => {
   return bookIds.get(wb)!;
 };
 
-/** Does a column of cells hold a number? */
+/** Does a block of cells hold a number? */
 function numberIn(s: Sheet, R: Range): boolean {
-  for (let r = R.r1; r <= R.r2; r++) if (typeof s.value(r, R.c1) === 'number') return true;
+  for (let c = R.c1; c <= R.c2; c++) for (let r = R.r1; r <= R.r2; r++) if (typeof s.value(r, c) === 'number') return true;
   return false;
 }
 
