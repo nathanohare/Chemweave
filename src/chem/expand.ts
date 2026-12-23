@@ -16,6 +16,7 @@ import { ligandByAbbr } from './ligands';
 import { LIGAND_TEMPLATE, givesLonePair, ligandBonding, moreDonors, sameDonorAtoms } from './ligand-bonding';
 import { haptoBonds } from './hapto';
 import { LONE_PAIR, drawnComplex, givenPairs, labelGivesPair } from './given-pairs';
+import { labelBridge } from './diatomic-bridge';
 import { laterJoinValence, metalEnds } from './later-joins';
 import { joinGroupOf, nameInPlaceOf } from './take-place';
 import { shownValence } from './molfile';
@@ -858,8 +859,9 @@ export function inPlaceSmiles(doc: Doc, a: Atom): string | null {
   if (!a.label || deg < 2) return null;
   // (nor one whose lines to metals meet two atoms of it, a bridging CN)
   if (metalEnds(doc, a.id).size) return null;
-  // (nor N2 or O2, whose two atoms have a bond each, diatomicBridge, or give a metal each a pair)
-  if (!a.group && diatomicOrder(a.label)) return null;
+  // (nor N2 or O2, whose two atoms have a bond each or give a metal each a pair, nor a group with a bond at each
+  // end, CH2CH2 or CONH: its atoms don't all go round one; labelBridge)
+  if (!a.group && (diatomicOrder(a.label) || labelBridge(doc, a))) return null;
   const smi = labelSmiles(a, deg);
   // (nor one drawn as more than one molecule, a side-on ligand left free beside its metal (cod): its
   // free atoms would be placed on the head, review)

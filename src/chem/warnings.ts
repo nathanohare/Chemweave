@@ -15,7 +15,7 @@ import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { electronsOf } from './atom-electrons';
 import { pairCount } from './lone-pairs';
 import { isLonePair, pairOwner, symbolShown } from './mechanism';
-import { chargedBridge, diatomicBridge } from './diatomic-bridge';
+import { chargedBridge, labelBridge } from './diatomic-bridge';
 import { atomLabelGraph, unreadIon, bracketsUnbalanced, isocyanideLabel, labelDonates, labelGraph, labelJoinAt, labelOverValent, tokenize, type OverValent } from './labels';
 import { hapticReading } from './molfile';
 import { labelMarksGoTo } from './label-own-marks';
@@ -233,9 +233,9 @@ export function atomWarnings(doc: Doc, a: Atom, /** How many lone pairs are draw
     if (!a.group && bracketsUnbalanced(a.label)) out.push(`The brackets in “${a.label}” don't pair up.`);
     // (an ion on its own, SO4 with a 2−, HSO4 with a − or typed so, is written as that ion, molfile.ts)
     else if (!a.group && !a.isotope && !a.radical && !doc.adj.get(a.id)?.length && loneIon(a.label, a.charge)) { /* nothing to say */ }
-    // (N2 or O2 between two atoms, one bond on each of its atoms: within their valences)
+    // (N2, O2 or a group such as CH2CH2 between two atoms, one bond on each of its atoms: within their valences)
     else if (chargedBridge(doc, a)) out.push(`The charge on “${a.label}” can't be placed, because it is bonded to two atoms, so its formula may be wrong. Draw its two atoms, with the charge on one of them.`);
-    else if (diatomicBridge(doc, a)) { if (diatomicBridge(doc, a)!.gives !== undefined) out.push('This N2 is read as a neutral diazoalkane ligand, C=N⁺=N⁻, that gives the metal a lone pair. Draw its two atoms if you mean another form.'); }
+    else if (labelBridge(doc, a)) { if (labelBridge(doc, a)!.gives !== undefined) out.push('This N2 is read as a neutral diazoalkane ligand, C=N⁺=N⁻, that gives the metal a lone pair. Draw its two atoms if you mean another form.'); }
     else if (!atomLabelGraph(a, ext) || (!a.group && unreadIon(a.label, ext, a.charge))) out.push(`“${a.label}” can't be read as chemistry, so it's excluded from the formula and mass.`);
     else {
       // (the label's first atom may give the metal a lone pair: THF's O, DMSO's S)
