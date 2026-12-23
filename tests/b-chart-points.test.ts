@@ -100,7 +100,7 @@ describe('a chart made here with more than 100,000 points in a series', () => {
     const LEVELS = 12, head = [...Array.from({ length: LEVELS }, (_, k) => `L${k}`), 'Run', 'A'];
     const cells = [head, ...Array.from({ length: N }, (_, i) => (there(i) ? [...Array.from({ length: LEVELS }, (_, k) => (i % 5000 ? '' : `g${k}-${i}`)), `r${i}`, i ? String(i % 7) : '50%'] : []))];
     const made = newChartBox('column', 360, 216, cells), rows = N + 1;
-    made.chart.series = [{ ...made.chart.series[0], name: '=Sheet1!$N$1', x: `Sheet1!$M$2:$M$${rows}`, xLevels: `Sheet1!$A$2:$M$${rows}`, y: `Sheet1!$N$2:$N$${rows}` }];
+    made.chart.series = [{ ...made.chart.series[0], name: '=Sheet1!$N$1', x: `=Sheet1!$M$2:$M$${rows}`, xLevels: `=Sheet1!$A$2:$M$${rows}`, y: `=Sheet1!$N$2:$N$${rows}` }];
     expect(boxData(made)[0].levels?.some((l) => !l.length)).toBe(true);
     const got = inDeck(await deckOf([made]));
     expect(got.cut).toBe(false);
