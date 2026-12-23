@@ -9,6 +9,7 @@ import { sharedStereoGroups } from '../io/ole-kept';
 import type { StyleMode } from '../drawing-styles';
 import type { GroupAnswer, PasteAnswers } from '../style';
 import { askChoice } from './ask';
+import { isReactionArrow } from '../chem/reaction';
 
 /** What Settings answers, and the file worked in; main.ts fills in the parts about the file. */
 export const pasteQuestions: {
@@ -65,7 +66,8 @@ export async function askStereoGroups(doc: Doc, src: Doc | Iterable<Atom>, what 
   if (!shared.length) return 'renumber';
   const always = groupAnswer();
   if (always !== 'ask') return always;
-  const one = shared.length === 1, whole = what === 'reaction';
+  // (a reaction pasted as a drawing, copied here, is one too)
+  const one = shared.length === 1, whole = what === 'reaction' || (what === 'pasted' && 'arrows' in src && [...src.arrows.values()].some(isReactionArrow));
   // (kept for the file once the answer is known: the box is read as the window closes)
   let keepIt = false;
   const pick = await askChoice<'renumber' | 'keep' | 'cancel'>(
@@ -93,7 +95,7 @@ export async function askLabelClash(texts: string[], what = 'pasted'): Promise<b
     `${one ? `A different compound in this ${here} is already labeled` : `Different compounds in this ${here} already have the labels`} ${listed(texts.map((t) => `“${t}”`))}. ${what === 'pasted' ? 'Paste' : 'Insert'} anyway?`,
     [{ value: 'paste', label: what === 'pasted' ? 'Paste Anyway' : 'Insert Anyway', primary: true }, { value: 'cancel', label: 'Cancel' }],
     'cancel',
-    `The same compound may share a label; different compounds shouldn’t. ${one ? 'The label' : 'Each label'} can be changed afterward by double-clicking it, or the structures numbered again with Number Compounds.`,
+    `The same compound may share a label; different compounds shouldn’t. ${one ? 'The label' : 'Each label'} can be changed afterward ${here === 'drawing' ? 'by double-clicking it, or the structures numbered again with Number Compounds' : 'in the structure: double-click the structure, then its label'}.`,
     forFile((file) => `Don’t ask again for this ${file}`, () => remember({ labels: false })),
   );
   return pick === 'paste';
