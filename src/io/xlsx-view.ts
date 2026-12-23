@@ -107,11 +107,14 @@ export function sparklinesExt(groups: SparklineGroup[], sheet: string): string {
   if (!groups.length) return '';
   const colour = (name: string, c: string | undefined) => (c ? `<x14:${name} rgb="FF${hex6(c)}"/>` : '');
   const body = groups.map((g) => {
+    // (dates whose cells were deleted are none)
+    const dates = g.dates && !g.dates.includes('#REF!') ? g.dates : '';
     const flags = (['markers', 'high', 'low', 'first', 'last', 'negative'] as const).map((k) => (g[k] ? ` ${k}="1"` : '')).join('');
     return `<x14:sparklineGroup${g.weight && g.weight !== 0.75 ? ` lineWeight="${g.weight}"` : ''}${sparkType(g.kind)} displayEmptyCellsAs="${g.empty === 'zero' ? 'zero' : g.empty === 'span' ? 'span' : 'gap'}"${flags}` +
-      `${g.axis ? ' displayXAxis="1"' : ''}${g.hidden ? ' displayHidden="1"' : ''}${axisAttrs('min', g.minAxis)}${axisAttrs('max', g.maxAxis)}${g.rtl ? ' rightToLeft="1"' : ''}>` +
+      `${g.axis ? ' displayXAxis="1"' : ''}${g.hidden ? ' displayHidden="1"' : ''}${axisAttrs('min', g.minAxis)}${axisAttrs('max', g.maxAxis)}${g.rtl ? ' rightToLeft="1"' : ''}${dates ? ' dateAxis="1"' : ''}>` +
       colour('colorSeries', g.color) + colour('colorNegative', g.negColor) + colour('colorAxis', g.axisColor ?? '#000000') + colour('colorMarkers', g.markerColor) +
       colour('colorFirst', g.firstColor) + colour('colorLast', g.lastColor) + colour('colorHigh', g.highColor) + colour('colorLow', g.lowColor) +
+      (dates ? `<xm:f>${xml(qualified(dates, sheet))}</xm:f>` : '') +
       `<x14:sparklines>${g.items.map((it) => `<x14:sparkline><xm:f>${xml(qualified(it.data, sheet))}</xm:f><xm:sqref>${cellName(it.row, it.col)}</xm:sqref></x14:sparkline>`).join('')}</x14:sparklines></x14:sparklineGroup>`;
   }).join('');
   return `<ext uri="${SPARK_EXT}" xmlns:x14="${X14_NS}"><x14:sparklineGroups xmlns:xm="${XM_NS}">${body}</x14:sparklineGroups></ext>`;
@@ -120,6 +123,14 @@ export function sparklinesExt(groups: SparklineGroup[], sheet: string): string {
 /** A worksheet's sparklines, from its extension list. References to its own sheet lose the sheet name. */
 export function readSparklines(ws: Element, sheet: string, theme: (el: Element | null) => string | undefined): SparklineGroup[] {
   const out: SparklineGroup[] = [];
+  /** A block as a sparkline names it here: with no $ signs, and without the sparkline's own sheet. */
+  const refHere = (f: string): string => {
+    const bang = f.lastIndexOf('!');
+    const own = bang > 0 && f.slice(0, bang).replace(/^'(.*)'$/, '$1').replace(/''/g, "'").toLowerCase() === sheet.toLowerCase();
+    // (the $ signs off the cells, not out of another sheet's name: 'Costs ($)'!B2:F2)
+    const cells = f.slice(bang + 1).replace(/\$/g, '');
+    return own || bang <= 0 ? cells : f.slice(0, bang + 1) + cells;
+  };
   for (const el of Array.from(ws.getElementsByTagNameNS(X14_NS, 'sparklineGroup'))) {
     const at = (n: string) => el.getAttribute(n);
     const on = (n: string) => at(n) === '1' || at(n) === 'true';
@@ -139,14 +150,11 @@ export function readSparklines(ws: Element, sheet: string, theme: (el: Element |
       if (!f || !m) return [];
       let c = 0;
       for (const ch of m[1]) c = c * 26 + ch.charCodeAt(0) - 64;
-      // the sparkline's own sheet needs no name
-      const bang = f.lastIndexOf('!');
-      const own = bang > 0 && f.slice(0, bang).replace(/^'(.*)'$/, '$1').replace(/''/g, "'").toLowerCase() === sheet.toLowerCase();
-      // (the $ signs off the cells, not out of another sheet's name: 'Costs ($)'!B2:F2)
-      const cells = f.slice(bang + 1).replace(/\$/g, '');
-      return [{ row: Number(m[2]) - 1, col: c - 1, data: own || bang <= 0 ? cells : f.slice(0, bang + 1) + cells }];
+      return [{ row: Number(m[2]) - 1, col: c - 1, data: refHere(f) }];
     });
     if (!items.length) continue;
+    // the group's own xm:f, beside its sparklines: the dates its points stand at (MS-XLSX CT_SparklineGroup, dateAxis)
+    const dates = on('dateAxis') ? bareFormula(kids(el, 'f').find((x) => x.namespaceURI === XM_NS)?.textContent).trim() : '';
     // (absent, it is zero: the schema's default, [MS-XLSX] 2.6.47 CT_SparklineGroup)
     const empty = at('displayEmptyCellsAs') ?? 'zero';
     const weight = Number(at('lineWeight') ?? 0.75);
@@ -159,6 +167,7 @@ export function readSparklines(ws: Element, sheet: string, theme: (el: Element |
       ...(on('markers') ? { markers: true } : {}), ...(on('high') ? { high: true } : {}), ...(on('low') ? { low: true } : {}),
       ...(on('first') ? { first: true } : {}), ...(on('last') ? { last: true } : {}), ...(on('negative') ? { negative: true } : {}),
       ...(on('displayXAxis') ? { axis: true } : {}), ...(on('displayHidden') ? { hidden: true } : {}), ...(on('rightToLeft') ? { rtl: true } : {}),
+      ...(dates ? { dates: refHere(dates) } : {}),
       ...(empty === 'zero' || empty === 'span' ? { empty } : {}),
       ...(Number.isFinite(weight) && weight !== 0.75 ? { weight } : {}),
       ...(limit('min') !== undefined ? { minAxis: limit('min') } : {}), ...(limit('max') !== undefined ? { maxAxis: limit('max') } : {}),
