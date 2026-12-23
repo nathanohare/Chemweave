@@ -318,7 +318,9 @@ export function numAxis(lo: number, hi: number, a: ChartAxis, zero: 'always' | '
   }
   const reverse = !!a.reverse;
   const frac = (v: number) => {
-    const f = log ? (Math.log10(v) - Math.log10(min)) / (Math.log10(max) - Math.log10(min)) : (v - min) / (max - min);
+    const f = log ? (Math.log10(v) - Math.log10(min)) / (Math.log10(max) - Math.log10(min))
+      // (in halves where the axis runs over more than a number holds)
+      : Number.isFinite(max - min) ? (v - min) / (max - min) : (v / 2 - min / 2) / (max / 2 - min / 2);
     return reverse ? 1 - f : f;
   };
   const decimals = step > 0 && step < 1 ? Math.ceil(-Math.log10(step) - 1e-9) : 0;

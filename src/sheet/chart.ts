@@ -20,6 +20,7 @@ import type { FitKind } from './fit';
 import { pushAll } from '../io/min-max';
 import { chemPieces, showsChem, type Piece } from './cell-text';
 import { runsOf } from './rich-text';
+import { stepped } from './chart-stats';
 
 export type ChartKind =
   | 'scatter' | 'line' | 'column' | 'bar' | 'area' | 'pie' | 'combo' | 'histogram' | 'box' | 'bubble' | 'radar'
@@ -958,14 +959,19 @@ export function niceTicks(lo: number, hi: number, want = 5, step?: number): { mi
   if (lo > hi) [lo, hi] = [hi, lo];
   let s = step;
   if (!s || s <= 0) {
-    const raw = (hi - lo) / want;
+    // (each end divided first: from -1E308 to 1E308 is more than a number holds)
+    const raw = hi / want - lo / want;
     const p = Math.pow(10, Math.floor(Math.log10(raw)));
     const f = raw / p;
     s = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
   }
-  const min = Math.floor(lo / s + 1e-9) * s, max = Math.ceil(hi / s - 1e-9) * s;
+  let min = Math.floor(lo / s + 1e-9) * s, max = Math.ceil(hi / s - 1e-9) * s;
   const ticks: number[] = [];
-  for (let v = min, i = 0; v <= max + s * 1e-9 && i < 1000; v = min + ++i * s) ticks.push(Number(v.toPrecision(12)));
+  // (an end past the largest number stops at the data's own, with no tick there)
+  const from = Number.isFinite(min) ? min : Math.ceil(lo / s) * s;
+  if (!Number.isFinite(min)) min = lo;
+  if (!Number.isFinite(max)) max = hi;
+  for (let v = from, i = 0; v <= max + s * 1e-9 && Number.isFinite(v) && i < 1000; v = stepped(from, ++i, s)) ticks.push(Number(v.toPrecision(12)));
   return { min, max, step: s, ticks };
 }
 

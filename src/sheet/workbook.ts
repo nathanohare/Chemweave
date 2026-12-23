@@ -1159,9 +1159,8 @@ export class Sheet {
 
   /**
    * Change some formatting of every cell in a range, empty ones too (whole columns change the
-   * column's formatting). A block of more than SMALL_BLOCK cells keeps its empty cells' formatting
-   * as one (a RangeStyle), as do whole rows any such block crosses; whole rows otherwise change the
-   * cells in use, and empty ones only for what shows without content.
+   * column's formatting, whole rows the rows'). A block of more than SMALL_BLOCK cells keeps its empty
+   * cells' formatting as one (a RangeStyle), as do whole rows any such block crosses.
    */
   patchStyle(r: Range, patch: Partial<CellStyle>): void {
     const wholeCols = r.r1 === 0 && r.r2 >= MAX_ROWS - 1, wholeRows = r.c1 === 0 && r.c2 >= MAX_COLS - 1;
@@ -1186,14 +1185,14 @@ export class Sheet {
     if (!small) this.layRange(r, (st) => patchStyleWith(st, patch), wholeCols || wholeRows);
     const used = small ? r : this.clip(r);
     if (!used) return;
-    const whole = wholeCols || wholeRows;
     const apply = (row: number, col: number) => {
       const c = this.cell(row, col);
-      if (!c && !small && !(whole && ('fill' in patch || 'borders' in patch)) && !this.defAt(row, col)) return;
+      // (an empty cell shows its block's, row's or column's formatting, changed above)
+      if (!c && !small && !this.defAt(row, col)) return;
       this.setCell(row, col, { ...c, style: this.ownStyle(row, col, patchStyleWith(this.baseStyle(row, col), patch)) });
     };
     const area = (used.r2 - used.r1 + 1) * (used.c2 - used.c1 + 1);
-    if (!small && !(whole && ('fill' in patch || 'borders' in patch)) && area > 4 * (this.cells.size + this.colDefs.size) + 1000) {
+    if (!small && area > 4 * (this.cells.size + this.colDefs.size) + 1000) {
       // a wide block of a sparse sheet: only the places that hold a cell or a property column are visited, not every one
       const cols = new Set<number>();
       for (const c of this.colDefs.keys()) if (c >= used.c1 && c <= used.c2) cols.add(c);
@@ -1705,7 +1704,10 @@ export class Sheet {
     const one = (row: number, col: number) => {
       const sides = sidesAt(row, col);
       if (!Object.keys(sides).length) return;
-      this.setCell(row, col, { ...this.cell(row, col), style: this.ownStyle(row, col, withSides(this.baseStyle(row, col), sides)) });
+      const c = this.cell(row, col), base = this.baseStyle(row, col), next = withSides(base, sides);
+      // (an empty cell whose row, column or block shows these borders already needs no formatting of its own)
+      if (!c && !small && sameStyle(next, base) && !this.defAt(row, col)) return;
+      this.setCell(row, col, { ...c, style: this.ownStyle(row, col, next) });
     };
     if (!small && !wholeCols && !wholeRows) {
       for (const k of this.keysIn(r)) one(rowOf(k), colOf(k));
@@ -2098,6 +2100,9 @@ export class Sheet {
   /** Put a block of copied cells at a place, moving formulas by the distance (Excel's paste). */
   paste(at: { row: number; col: number }, block: CellBlock, what: 'all' | 'values' | 'formats' = 'all'): Range {
     const target: Range = { r1: at.row, c1: at.col, r2: at.row + block.rows - 1, c2: at.col + block.cols - 1 };
+    // (the copied cells' notes take the place of the ones there, and a cell copied without one leaves none, as in Excel;
+    // text from another program has no notes to give)
+    if (what === 'all' && !block.foreign && (block.origin || block.moved)) this.clear(target, 'notes');
     // the copied cells' formatting takes the place of what was kept for the empty cells there
     if (what !== 'values') this.cutLayer(target);
     if (what !== 'values') {
@@ -2462,7 +2467,7 @@ export class Sheet {
 
   /**
    * Would inserting `count` rows or columns at `at` push a cell that holds something (typing, a
-   * structure, a link or a note) off the end of the sheet? Excel refuses such an insert ("To
+   * structure, a link, a note or a sparkline) off the end of the sheet? Excel refuses such an insert ("To
    * prevent possible loss of data, Excel cannot shift nonblank cells off of the worksheet"): the
    * caller asks first. Cells with only a look are not counted, as Excel drops those.
    */
@@ -2470,6 +2475,7 @@ export class Sheet {
     const first = Math.max(at, (axis === 'row' ? MAX_ROWS : MAX_COLS) - count);
     const pos = (k: number) => (axis === 'row' ? rowOf(k) : colOf(k));
     for (const k of this.notes.keys()) if (pos(k) >= first) return true;
+    if (this.sparklines.some((g) => g.items.some((it) => (axis === 'row' ? it.row : it.col) >= first))) return true;
     for (const [k, c] of this.cells) if (pos(k) >= first && (c.input || c.structure || c.link || c.compound || c.rich)) return true;
     return false;
   }
@@ -2993,6 +2999,8 @@ export class Sheet {
           }
           if (v === null || isError(v)) return op === '<>' && v === null ? want !== '' : false;
           if (typeof want === 'number' && typeof v !== 'number') return op === '<>';
+          // (and text sorts only among text, as in COUNTIF and Advanced Filter: 500 is not less than "m", nor TRUE greater)
+          if (typeof want === 'string' && typeof v !== 'string' && op !== '=' && op !== '<>') return false;
           const c = compareValues(v, want);
           switch (op) {
             case '<': return c < 0;
@@ -5153,6 +5161,8 @@ export class Workbook {
         const s = sheetOf(sheet);
         if (!s) return [[ERR.ref()]];
         const r2 = Math.min(r.r2, s.lastRow), c2 = Math.min(r.c2, s.lastCol);
+        // (past the cells in use: nothing to read, or to keep)
+        if (r2 < r.r1 || c2 < r.c1) return [[null]];
         const R: Range = { r1: r.r1, c1: r.c1, r2, c2 };
         const kept = this.blocks.get(s, R);
         if (kept) { this.observeChemistry(kept.failure); return kept.rows; }
@@ -5163,7 +5173,7 @@ export class Workbook {
           out.push(line);
         }
         if (this.blocks.worthKeeping(s, R) && this.onlyTyped(s, R)) this.blocks.keep(s, R, out);
-        return out.length ? out : [[null]];
+        return out;
       },
       hasSheet: (name) => !!this.sheetNamed(name),
       spansSheets: (name) => this.sheetsSpanned(name).length > 0,

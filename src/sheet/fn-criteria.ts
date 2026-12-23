@@ -316,7 +316,7 @@ function total(kind: Total, target: Block, cells: [number, number][]): Value {
 const oneCondition = (kind: Total): FnDef => ({
   min: 2, max: 3,
   fn: (args, host) => {
-    if (!isBlock(args[0])) return ERR.value('The first argument must be a range of cells');
+    if (!isBlock(args[0])) return isError(args[0]) ? args[0] : ERR.value('The first argument must be a range of cells');
     const range = args[0];
     const c = scalar(args[1]);
     // an empty slot, SUMIF(A1:A9,">0",), is left out. A written "" is not: it is read the same way
@@ -349,7 +349,7 @@ export const CRITERIA_FUNCTIONS: Record<string, FnDef> = {
   COUNTIF: {
     min: 2, max: 2,
     fn: (args) => {
-      if (!isBlock(args[0])) return ERR.value('The first argument must be a range of cells');
+      if (!isBlock(args[0])) return isError(args[0]) ? args[0] : ERR.value('The first argument must be a range of cells');
       const m = matching([args[0]], [scalar(args[1])]);
       return m.cells.length + m.blankRest;
     },

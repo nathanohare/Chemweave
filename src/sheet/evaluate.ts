@@ -9,7 +9,7 @@ import { CellError, ERR, Value, compareValues, isError, sigFigs15, toBool, toNum
 import { Arg, Block, FnDef, Fn, LambdaValue, argsFrom, argsLike, array, at, eachNumber, firstError, isBlock, isMulti, lift, markEmptySlots, numArg, numbers, omitted, optNumber, meanOf, pairs, pastHeld, rowsOf, scalar } from './args';
 import { ARRAY_FUNCTIONS } from './fn-array';
 import { DATE_FUNCTIONS, DATE_LIFTED } from './fn-date';
-import { CRITERIA_FUNCTIONS } from './fn-criteria';
+import { CRITERIA_FUNCTIONS, WildcardTooLong } from './fn-criteria';
 import { LOOKUP_FUNCTIONS, chooseIndex, indexPlace } from './fn-lookup';
 import { TEXT_FUNCTIONS } from './fn-text';
 import { STATS_FUNCTIONS } from './fn-stats';
@@ -1012,6 +1012,12 @@ function pickedRef(args: Arg[], r: RefToken): RefToken {
   return isError(one) ? r : one;
 }
 
+/** A function's answer: a wildcard pattern with too many * to match is its error, which IFERROR and ISERROR can test. */
+function worked(def: FnDef, args: Arg[], host: EvalHost): Arg {
+  try { return def.fn(args, host); }
+  catch (e) { if (e instanceof WildcardTooLong) return ERR.value(e.message); throw e; }
+}
+
 function call(name: string, argNodes: Node[], host: EvalHost): Arg {
   // a LAMBDA named by LET
   const local = host.vars?.get(name.toUpperCase());
@@ -1040,7 +1046,7 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
       const R = refRange(a.v);
       if (R.c1 === R.c2) {
         const got = host.sumColumn(a.v.sheet, R.c1, R.r1, R.r2);
-        if (got !== undefined) return got;
+        if (got !== undefined) return tidyValue(got);
       }
     }
   }
@@ -1055,7 +1061,7 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
     // (also when that cell holds an error: SUMIF(A1:A3,">0",B1) still adds B1:B3, an error counting only where it is added)
     // and SUBTOTAL's cell references, so hidden-row/nested-subtotal skipping and text-skipping apply to one cell too
     const ref = a.t === 'ref' || RANGE_FIRST.has(name) ? refNamed(a, host) : undefined;
-    if ((((i === 0 || i === 2) && RANGE_FIRST.has(name)) || (i >= 1 && name === 'SUBTOTAL')) && ref?.kind === 'cell' && !ref.broken && (ref.sheet === undefined || host.hasSheet(ref.sheet)) && !isBlock(v)) {
+    if ((((i === 0 || i === 2) && RANGE_FIRST.has(name)) || (i >= 1 && name === 'SUBTOTAL')) && ref?.kind === 'cell' && !ref.broken && !ref.spill && (ref.sheet === undefined || host.hasSheet(ref.sheet)) && !isBlock(v)) {
       return { block: [[v]], h: 1, w: 1, at: { r: ref.a.row, c: ref.a.col }, ...(ref.sheet !== undefined ? { sheet: ref.sheet } : {}) } as Block;
     }
     return v;
@@ -1075,11 +1081,11 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
     return lift(places.map((i) => args[i]), (vals) => {
       const one = [...args];
       places.forEach((i, j) => { one[i] = vals[j]; });
-      const r = def.fn(markEmptySlots(one, slots), host);
+      const r = worked(def, markEmptySlots(one, slots), host);
       return isMulti(r) ? ERR.calc('Expected a single value, not an array') : tidyValue(scalar(r));
     });
   }
-  const res = def.fn(args, host);
+  const res = worked(def, args, host);
   return isBlock(res) ? res : tidyValue(res);
 }
 
@@ -1091,7 +1097,7 @@ function chemistry(name: string, argNodes: Node[], host: EvalHost): Value {
   }
   const first = argNodes[0];
   let mol: MolProps | CellError | null;
-  if (first.t === 'ref' && first.v.kind === 'cell' && !first.v.broken) {
+  if (first.t === 'ref' && first.v.kind === 'cell' && !first.v.broken && !first.v.spill) {
     if (first.v.sheet !== undefined && !host.hasSheet(first.v.sheet)) return noSheet(first.v.sheet, host);
     mol = host.molecule({ sheet: first.v.sheet, row: first.v.a.row, col: first.v.a.col });
   } else {
@@ -1117,7 +1123,7 @@ function hammett(argNodes: Node[], host: EvalHost): Value {
   if (argNodes.length < 3 || argNodes.length > 4) return ERR.value(usage);
   const first = argNodes[0];
   let src: { sheet: string | undefined; row: number; col: number } | { smiles: string };
-  if (first.t === 'ref' && first.v.kind === 'cell' && !first.v.broken) {
+  if (first.t === 'ref' && first.v.kind === 'cell' && !first.v.broken && !first.v.spill) {
     if (first.v.sheet !== undefined && !host.hasSheet(first.v.sheet)) return noSheet(first.v.sheet, host);
     src = { sheet: first.v.sheet, row: first.v.a.row, col: first.v.a.col };
   } else {
@@ -1153,7 +1159,7 @@ function isotope(name: string, argNodes: Node[], host: EvalHost): Value {
   if (v === null || v === '') return '';
   let src: IsotopeSource;
   // (a drawn structure's value is its SMILES, which can look like a formula, C1NO1: the structure is what counts, #373)
-  const cellRef = first.t === 'ref' && first.v.kind === 'cell' && !first.v.broken ? first.v : null;
+  const cellRef = first.t === 'ref' && first.v.kind === 'cell' && !first.v.broken && !first.v.spill ? first.v : null;
   const drawn = !!cellRef && !!host.hasStructure?.(cellRef.sheet, cellRef.a.row, cellRef.a.col);
   if (!drawn && typeof v === 'string' && noAtoms(v)) return ERR.value(`"${v.trim()}" has no atoms`);
   if (!drawn && typeof v === 'string' && readsAsFormula(v)) src = { formula: v };

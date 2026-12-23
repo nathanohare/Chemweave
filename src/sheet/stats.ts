@@ -233,8 +233,6 @@ export interface Fit {
 export function leastSquares(y: number[], xs: number[][], constant: boolean): Fit | null {
   const n = y.length, k = xs[0]?.length ?? 0;
   const p = k + (constant ? 1 : 0);
-  // design matrix columns: the x's, then a column of ones
-  const col = (j: number, i: number): number => (j < k ? xs[i][j] : 1);
   // centred data when there is a constant keeps the sums well conditioned; the means are taken
   // from the first value on (a sum of values near 1E15 is not exact, their differences are)
   const meanOf = (at: (i: number) => number): number => {
@@ -289,9 +287,10 @@ export function leastSquares(y: number[], xs: number[][], constant: boolean): Fi
   if (df < 0 || n === 0) return null;
   let ssresid = 0, sstot = 0;
   for (let i = 0; i < n; i++) {
-    let fit = intercept;
-    for (let j = 0; j < k; j++) fit += coef[j] * col(j, i);
-    ssresid += (y[i] - fit) ** 2;
+    // (from the means, as the fit was made: far from zero, x near 1E15 say, the intercept and slope · x cancel and leave their rounding)
+    let left = y[i] - my;
+    for (let j = 0; j < k; j++) left -= coef[j] * X(j, i);
+    ssresid += left ** 2;
     sstot += constant ? (y[i] - my) ** 2 : y[i] ** 2;
   }
   const ssreg = sstot - ssresid;

@@ -9,6 +9,7 @@
 
 import type { CellStyle } from './workbook';
 import { ERR, Value, isError, maxOf, minOf } from './values';
+import { stepped } from './chart-stats';
 import { leastSquares, tTail, tInv, normTail, normInv, fTail, fCdf, fInvTail } from './stats';
 
 /** A cell of a tool's results: a value, or a formula (moving averages and smoothing). */
@@ -203,10 +204,11 @@ export function autoBins(xs: number[]): number[] {
   const lo = minOf(xs), hi = maxOf(xs);
   const k = Math.max(1, Math.round(Math.sqrt(xs.length)));
   if (hi === lo) return [lo];
-  const w = (hi - lo) / k;
+  // (each end divided first: from -1E308 to 1E308 is more than a number holds)
+  const w = hi / k - lo / k;
   // the last edge is the largest number itself (lo + k·w can round to just below it, which would
   // put the largest number in More)
-  return Array.from({ length: k + 1 }, (_, i) => (i === k ? hi : lo + i * w));
+  return Array.from({ length: k + 1 }, (_, i) => (i === k ? hi : stepped(lo, i, w)));
 }
 
 export function histogram(data: number[], o: HistogramOptions): ToolOutput | string {
@@ -297,7 +299,7 @@ export function regression(y: (number | null)[], xCols: (number | null)[][], o: 
   out.row(10, 0, ['', 'df', 'SS', 'MS', 'F', 'Significance F']);
   const msReg = fit.ssreg / dfReg, msRes = dfRes > 0 ? fit.ssresid / dfRes : NaN;
   const F = msReg / msRes;
-  out.row(11, 0, ['Regression', dfReg, fit.ssreg, msReg, orNA(F), Number.isFinite(F) ? fTail(F, dfReg, dfRes) : ERR.na()]);
+  out.row(11, 0, ['Regression', dfReg, fit.ssreg, orDiv0(msReg), orNA(F), Number.isFinite(F) ? fTail(F, dfReg, dfRes) : ERR.na()]);
   out.row(12, 0, ['Residual', dfRes, fit.ssresid, orDiv0(msRes)]);
   out.row(13, 0, ['Total', dfReg + dfRes, fit.ssreg + fit.ssresid]);
   out.table(10, 13, 0, 5);
