@@ -26,6 +26,8 @@ import { copyPictureItems, copySvg } from '../io/clipboard';
 import { writeFile, PICTURE, SVG } from '../io/files';
 import { saveCopy } from '../io/save-copy';
 import { canvasPng } from '../render/picture';
+import { inchesShown, inchesText } from './length-unit';
+import { fitEnergyUnit, isEnergyUnit } from '../energy-unit';
 
 export interface ChartHost {
   readonly view: SheetView;
@@ -375,7 +377,7 @@ export class SheetCharts {
         { value: 'svg', label: 'SVG (stays sharp: Illustrator, Inkscape)' },
       ] },
       { name: 'dpi', label: 'Resolution (PNG)', value: '300', type: 'number', unit: 'dpi' },
-    ], { ok: 'Save…', note: `The chart is ${(c.w / 96).toFixed(2)} × ${(c.h / 96).toFixed(2)} inches; resize it on the sheet to change that.` });
+    ], { ok: 'Save…', note: `The chart is ${inchesShown(c.w / 96)} × ${inchesText(c.h / 96)}; resize it on the sheet to change that.` });
     if (!got) return;
     const svg = got.format === 'svg';
     const type = svg ? SVG : PICTURE;
@@ -680,7 +682,8 @@ export class SheetCharts {
           setFit({ intercept: v });
           return true;
         }, 'fitted')));
-        if (isTemperatureFit(f.kind)) out.push(row('x is in', select([['K', 'kelvin (K)'], ['C', 'degrees Celsius (°C)']], f.celsius ? 'C' : 'K', (v) => setFit({ celsius: v === 'C' || undefined }))));
+        if (isTemperatureFit(f.kind)) out.push(row('x is in', select([['K', 'kelvin (K)'], ['C', 'degrees Celsius (°C)']], f.celsius ? 'C' : 'K', (v) => setFit({ celsius: v === 'C' || undefined }))),
+          row('Energies in', select([['', `As in Settings (${fitEnergyUnit()})`], ['kJ/mol', 'kJ/mol'], ['kcal/mol', 'kcal/mol']], isEnergyUnit(f.energy) ? f.energy : '', (v) => setFit({ energy: isEnergyUnit(v) ? v : undefined }))));
         out.push(row('Extend', numberBox(f.backward, (v) => setFit({ backward: v }), '0', 'back', 0), numberBox(f.forward, (v) => setFit({ forward: v }), '0', 'forward', 0)));
         out.push(row('Color', colour(f.color ?? data[i]?.color ?? '#4472c4', (v) => setFit({ color: v })), f.color ? button('Auto', () => setFit({ color: undefined })) : null));
         out.push(row('Legend', check(f.legend !== false, (v) => setFit({ legend: v ? undefined : false }), 'List it')));
@@ -689,11 +692,11 @@ export class SheetCharts {
         if (fit) {
           const box = document.createElement('div');
           box.className = 'cp-fit';
-          box.append(note(`${fitEquation(fit, 6)}`, 'cp-value'), ...fitResults(fit, 5).map((l) => note(l, 'cp-value')), note(`${r2Text(fit, 5)}   (n = ${fit.n})`, 'cp-value'));
+          box.append(note(`${fitEquation(fit, 6)}`, 'cp-value'), ...fitResults(fit, 5, fitEnergyUnit(f.energy)).map((l) => note(l, 'cp-value')), note(`${r2Text(fit, 5)}   (n = ${fit.n})`, 'cp-value'));
           if (fit.kind === 'linear') box.append(note(`Slope ${fitNumber(fit.coef[1], 6)}, intercept ${fitNumber(fit.coef[0], 6)}`, 'muted small'));
           const btns = document.createElement('div');
           btns.className = 'cp-buttons';
-          btns.append(button('Copy Equation', () => void navigator.clipboard?.writeText([fitEquation(fit, 6), ...fitResults(fit, 6), r2Text(fit, 5)].join('\n')).then(() => this.host.flash('Copied the equation.'), () => this.host.flash('This browser would not copy.'))));
+          btns.append(button('Copy Equation', () => void navigator.clipboard?.writeText([fitEquation(fit, 6), ...fitResults(fit, 6, fitEnergyUnit(f.energy)), r2Text(fit, 5)].join('\n')).then(() => this.host.flash('Copied the equation.'), () => this.host.flash('This browser would not copy.'))));
           if (fit.kind === 'linear' && f.intercept === undefined && s.x && c.kind === 'scatter' && !this.target) btns.append(button('Insert into Cells…', () => void this.fitToCells(i)));
           box.append(btns);
           out.push(box);

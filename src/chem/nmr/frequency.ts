@@ -79,22 +79,58 @@ export function withoutFrequencies(text: string, found?: (mhz: number) => void):
   return out + text.slice(from);
 }
 
-/** The two numbers of a solvent ratio written with decimals, "9.5/0.5", "95.0:5.0"; read by withoutDecimalRatios. */
-const DECIMAL_RATIO = /(\d{1,3}(?:\.\d{1,2})?)\s{0,2}[/:]\s{0,2}(\d{1,3}(?:\.\d{1,2})?)(?![\d.]|\s{0,3}\((?!v\/v)|\s{0,3}ppm)/g;
+/** The two or three numbers of a solvent ratio written with decimals, "9.5/0.5", "95.0:5.0", "9.5:0.5:0.1"; read by withoutDecimalRatios. */
+const DECIMAL_RATIO = /(\d{1,3}(?:\.\d{1,2})?)\s{0,2}[/:]\s{0,2}(\d{1,3}(?:\.\d{1,2})?)(?::(\d{1,3}(?:\.\d{1,2})?))?(?![\d.]|\s{0,3}\((?!v\/v)|\s{0,3}ppm)/g;
 /** A mixture at the end of a text, "CDCl3/CD3OD ", "CDCl3–CD3OD (", and at the start of one, " CDCl3/CD3OD": [1] the mixture. (A hyphen
  *  joins no two solvents: it is in a name, "DMSO-d6", or a label, "C-3".) */
-const MIXTURE_BEFORE = /(?:^|[\s,;(])([A-Za-z([][\w()[\]-]{1,24}\s{0,3}(?:[/:+‒–—]|and)\s{0,3}[A-Za-z([][\w()[\]-]{1,24}?)[\s,(=]{0,4}$/;
-const MIXTURE_AFTER = /^\s{0,3}(?:v\/v\s{1,3})?(?:(?:in|of)\s{1,3})?([A-Za-z([][\w()[\]-]{1,24}\s{0,3}(?:[/:+‒–—]|and)\s{0,3}[A-Za-z([][\w()[\]-]{1,24})/;
+const MIXTURE_BEFORE = /(?:^|[\s,;(])([A-Za-z([][\w₀-₉()[\]-]{1,24}\s{0,3}(?:[/:+‒–—]|and)\s{0,3}[A-Za-z([][\w₀-₉()[\]-]{1,24}?(?:\s{0,3}[/:+]\s{0,3}[A-Za-z([][\w₀-₉()[\]-]{1,24}?)?)[\s,(=]{0,4}$/;
+const MIXTURE_AFTER = /^\s{0,3}(?:v\/v\s{1,3})?(?:(?:in|of)\s{1,3})?([A-Za-z([][\w₀-₉()[\]-]{1,24}\s{0,3}(?:[/:+‒–—]|and)\s{0,3}[A-Za-z([][\w₀-₉()[\]-]{1,24})/;
 /** The text with the decimal ratios of its solvents, "CDCl3/CD3OD 9.5/0.5", blanked, its length kept: their numbers are no shifts. Only
- *  a pair that makes a whole number of parts, up to 100, beside a mixture with an NMR solvent in it. One reader for Check NMR Data and the SI Project checks. */
+ *  a pair that makes a whole number of parts, up to 100, or three with colons, beside a mixture with an NMR solvent in it. One reader for Check NMR Data and the SI Project checks. */
 export function withoutDecimalRatios(text: string): string {
-  return text.replace(DECIMAL_RATIO, (w: string, a: string, b: string, at: number) => {
-    const sum = Number(a) + Number(b);
-    if (!/\./.test(a + b) || sum > 100.005 || Math.abs(sum - Math.round(sum)) > 0.005 || /[\w.]/.test(text[at - 1] ?? '')) return w;
+  return text.replace(DECIMAL_RATIO, (w: string, a: string, b: string, c: string | undefined, at: number) => {
+    const sum = Number(a) + Number(b) + Number(c ?? 0);
+    // (three parts need no whole sum, "9.5:0.5:0.1"; the third has no space before it: "9.5:0.5: 77.0" is a ratio and a shift)
+    if (!/\./.test(w) || sum > 100.005 || (c === undefined ? Math.abs(sum - Math.round(sum)) > 0.005 : w.includes('/')) || /[\w.]/.test(text[at - 1] ?? '')) return w;
     const before = text.slice(Math.max(0, at - 60), at), after = text.slice(at + w.length, at + w.length + 60);
     const mixture = MIXTURE_BEFORE.exec(before)?.[1] ?? MIXTURE_AFTER.exec(after)?.[1];
-    return mixture && findSolvent(mixture) ? ' '.repeat(w.length) : w;
+    return mixture && findSolvent(subscriptsPlain(mixture)) ? ' '.repeat(w.length) : w;
   });
+}
+const subscriptsPlain = (t: string): string => t.replace(/[₀-₉]/g, (c) => String(c.charCodeAt(0) - 0x2080));
+
+/** The numbers of a ratio of isomers with its name before it, "dr 3:1", "d.r. = 95:5", "E/Z = 9:1", "er 98.5:1.5". */
+const ISOMER_RATIO = /((?:^|[^A-Za-z./])(?:[der]\.?r\.?|[EZ]\/[EZ]|ratio(?:\s{1,3}of\s[a-z]{1,16})?)\s{0,3}(?:[=:≈~>]|ca\.)?\s{0,3}[>~]?\s{0,2})(\d{1,3}(?:\.\d{1,2})?(?:\s{0,2}:\s{0,2}\d{1,3}(?:\.\d{1,2})?){1,3}|\d{1,2}\/\d{1,2})(?!\d|\.\d|\/)/g;
+/** The two whole numbers of a solvent ratio with a colon and the mixture after it, "9:1 CDCl3/CD3OD". */
+const RATIO_BEFORE_MIXTURE = /(^|[^\w.:/])(\d{1,2}:\d{1,2})(?=\s{1,3}[A-Za-z([])/g;
+/** The text with its ratios, of isomers ("dr 3:1") and of a solvent mixture named after them ("9:1 CDCl3/CD3OD"), blanked, its length
+ *  kept: their numbers are no shifts. One reader for Check NMR Data and the SI Project checks. */
+export function withoutRatios(text: string): string {
+  if (!/\d\s{0,2}[:/]\s{0,2}\d/.test(text)) return text;
+  // (one in a peak's brackets, "(s, 1H, dr = 95:5)", stays in its details; the brackets are counted on from the last ratio, in one pass)
+  let depth = 0, counted = 0;
+  return text.replace(ISOMER_RATIO, (w: string, name: string, n: string, at: number) => {
+    for (; counted < at + 1; counted++) { if (text[counted] === '(') depth++; else if (text[counted] === ')') depth = Math.max(0, depth - 1); }
+    const slash = /^(\d+)\/(\d+)$/.exec(n);
+    return depth || (slash && Number(slash[1]) + Number(slash[2]) > 100) ? w : name + ' '.repeat(n.length);
+  })
+    .replace(RATIO_BEFORE_MIXTURE, (w: string, pre: string, n: string, at: number) => {
+      const mixture = MIXTURE_AFTER.exec(text.slice(at + w.length, at + w.length + 60))?.[1];
+      return mixture && findSolvent(subscriptsPlain(mixture)) ? pre + ' '.repeat(n.length) : w;
+    });
+}
+
+/** Items of a list that each start with an atom's label and its number, "C 1 171, C 2 60" (a space before the number) or "C1, 171.36, C2,
+ *  60.5" (a comma after it): the labels, when two or more of the list's shifts have one. */
+const SPACED_LABELS = /((?:^|[,;])\s{0,3})[CH]\s{1,2}\d{1,2}[a-z'′″]{0,2}\s{1,3}(?=\d{1,3}(?:\.\d{1,3})?\s{0,3}(?:[,;(]|$))/g;
+const COMMA_LABELS = /((?:^|[,;])\s{0,3})[CH]-?\d{1,2}[a-z'′″]{0,2}\s{0,2},\s{0,3}(?=\d{1,3}\.\d{1,3}\s{0,3}(?:[,;(]|$))/g;
+/** A peak list without such labels (SPACED_LABELS, COMMA_LABELS): their numbers are no shifts. One reader for both. */
+export function withoutListLabels(list: string): string {
+  let out = list;
+  for (const re of [SPACED_LABELS, COMMA_LABELS]) {
+    if ((out.match(re)?.length ?? 0) >= 2) out = out.replace(re, '$1');
+  }
+  return out;
 }
 
 /** A decimal that is a shift, not a temperature, concentration, amount, time or frequency ("7.26", not "25.0 °C" or "0.1 M"). */
@@ -102,9 +138,11 @@ export const SHIFT_DECIMAL = /\d+\.\d+(?!\d)(?!\s{0,3}-?\s{0,3}(?:[Mm]?[Hh][Zz]|
 /** The start of a peak's details in brackets (after its "("): a count with its nucleus, a multiplicity (also
  *  spelled out, "quint", "doublet of doublets") or a J, "1H", "s, 3H", "br d", "J = 8"; never a solvent, a temperature or a name, "d6-DMSO",
  *  "298 K", "p-tolyl". */
-export const PEAK_DETAILS_START = /^\s{0,3}(?:(?!(?:2\d|3\d)\s{1,3}C\s{0,3}[,;)])\d{1,3}\s{0,3}(?:H(?![A-Za-z\d])|C(?![a-zF])|[FPBNDS](?![A-Za-z\d]))|(?:(?:br|app)\.?\s{0,3}|(?:broad|apparent)\s{1,3})?(?:(?![a-z]\d{1,2}[-‐]|[a-z][-‐](?!like)|[dm]\.\s?[rp])[sdtqpmh]{1,6}|quin|pent|(?:[Qq]uint|[Ss]ext|[Ss]ept|[Hh]ept|[Oo]ct|[Nn]on)(?:et)?|(?:[Ss]ingl|[Dd]oubl|[Tt]ripl|[Qq]uart|[Pp]ent|[Hh]ext|[Mm]ultipl)ets?)(?![A-Za-z])|br\.?(?=\s{0,3}[,;)])|J(?![a-z]))/;
-/** A bracket that holds only the label of the atom a shift is of: "C=O)", "CH3)", "Cq)", "C-2)", "ArH)", "OCH3)"; not "C2)", which may name anything. */
-export const ATOM_LABEL = /^\s{0,3}(?:(?:Ar-?|[ONS])?C(?:=[ONSC]|H[23]?|q|O|N|F3|-\d{1,2}['′]?)?|Ar-?H|[ON]H2?)\s{0,3}\)/;
+export const PEAK_DETAILS_START = /^\s{0,3}(?:(?!(?:2\d|3\d)\s{1,3}C\s{0,3}[,;)])\d{1,3}\s{0,3}(?:H(?![A-Za-z\d])|C(?![a-zF])|[FPBNDS](?![A-Za-z\d]))|(?:(?:br|app)\.?\s{0,3}|(?:broad|apparent)\s{1,3})?(?:(?![a-z][\d₀-₉]{1,2}[-‐]|[a-z][-‐](?!like)|[dm]\.\s?[rp])[sdtqpmh]{1,6}|quin|pent|(?:[Qq]uint|[Ss]ext|[Ss]ept|[Hh]ept|[Oo]ct|[Nn]on)(?:et)?|(?:[Ss]ingl|[Dd]oubl|[Tt]ripl|[Qq]uart|[Pp]ent|[Hh]ext|[Mm]ultipl)ets?)(?![A-Za-z])|br\.?(?=\s{0,3}[,;)])|J(?![a-z]))/;
+/** A bracket that holds only the label of the atom a shift is of: "C=O)", "CH3)", "Cq)", "C-2)", "ArH)", "OCH3)", "CO2Me)", "Ph)", or one with a word after it, "C=O, ester)"; not "C2)", which may name anything. */
+export const ATOM_LABEL = /^\s{0,3}(?:(?:Ar-?|[ONS])?C(?:=[ONSC]|H[23]?|q|O|N|F3|-\d{1,2}['′]?|O[2₂]?(?:H|Me|Et|R|Bn|t-?Bu)|OO(?:H|Me|Et|R)|ON(?:H[2₂]?|R[2₂]?)|HO)?|Ar(?:-?[CH])?|Ph|[ON]H2?)\s{0,3}(?:,\s{0,3}[a-z][a-z ]{2,20})?\)/;
+/** A note in brackets with a temperature or a time in it, "1H, 298 K", "t, 2 h". */
+const CONDITION_NOTE = /\d\s{0,3}(?:K|°\s?C|h|min)\s{0,3}(?:$|[,;])/;
 /** Where a heading ends: a δ, or a decimal that is no frequency, temperature, concentration, amount or time. */
 const HEADING_END = /δ|\d[.,]\d+(?!\d)(?!\s{0,3}-?\s{0,3}(?:[Mm]?[Hh][Zz]|°|K(?![A-Za-z])|m?M(?![A-Za-z])|m?g(?![A-Za-z])|mL(?![A-Za-z])|%|h(?![A-Za-z])|min(?![A-Za-z])))/;
 
@@ -122,7 +160,10 @@ export function withoutHeadingNote(text: string): string {
   // isomer, 60%)"; not "7 (s, 1H)", a peak of a list with no δ)
   return head.replace(/\b(?:(?:of|for)\s{1,3}(?:(?:compound|product|spectrum|sample|isomer|mixture)\s{1,3}){0,2}|(?:compound|cmpd|product|sample|isomer|entry)\s{1,3})[A-Za-z]{0,2}\d{1,3}[a-z]?\s{0,3}\(([^()]{1,60})\)/gi,
     // (with no "of" before it, "major isomer 7 (ArH, 2H)" is a peak: its brackets hold a count of H)
-    (g: string, note: string) => (!/^(?:of|for)\s/i.test(g) && /[,;]\s{0,3}\d{1,3}\s{0,3}H\s{0,3}$/.test(note) ? g : (/^(?:of|for)\s/i.test(g) && /^[A-Za-z][A-Za-z ,;+/=-]*$/.test(note)) || !PEAK_DETAILS_START.test(note) ? ' ' : g)) + (end < 0 ? '' : text.slice(end));
+    // (and a note with a temperature or a time in it, "of 3 (1H, 298 K)", "of 3 (t, 2 h)", is none of a peak's)
+    (g: string, note: string) => (!/^(?:of|for)\s/i.test(g) && /[,;]\s{0,3}\d{1,3}\s{0,3}H\s{0,3}(?:$|[,;])/.test(note) ? g : (/^(?:of|for)\s/i.test(g) && CONDITION_NOTE.test(note)) || (/^(?:of|for)\s/i.test(g) && /^[A-Za-z][A-Za-z ,;+/=-]*$/.test(note)) || !PEAK_DETAILS_START.test(note) ? ' ' : g))
+    // (nor is a compound's number with only a temperature after it, "3 (298 K) 7.26 (s, 1H)", a peak: no comma follows it)
+    .replace(/((?:^|[\s,)])\s{0,3})\d{1,3}[a-z]?\s{0,3}\(\s{0,3}\d{2,3}(?:\.\d{1,2})?\s{0,3}(?:K|°\s?C)\s{0,3}\)(?=[\s:]{1,4}$)/, '$1') + (end < 0 ? '' : text.slice(end));
 }
 
 /** A report's header, "(400 MHz, CDCl3)" or "(CDCl3, 400MHz)", with one level of brackets inside it ("(400 MHz, (CD3)2SO)"): [1] the text before the frequency, [2] the frequency as written, [3] the text after it. One reader for Check NMR Data and the SI Project checks.
@@ -145,8 +186,19 @@ function shiftAt(text: string, at: number): boolean {
   SHIFT_TOKEN.lastIndex = at;
   if (SHIFT_TOKEN.test(text)) return true;
   WHOLE_BRACKET.lastIndex = at;
-  return WHOLE_BRACKET.test(text) && PEAK_DETAILS_START.test(text.slice(WHOLE_BRACKET.lastIndex, WHOLE_BRACKET.lastIndex + 40));
+  if (!WHOLE_BRACKET.test(text)) return false;
+  const details = text.slice(WHOLE_BRACKET.lastIndex, WHOLE_BRACKET.lastIndex + 40);
+  // (a compound's number, "of 3 (Ph)", also with a note that holds a temperature or a time, "of 3 (1H, 298 K)", is none)
+  const compound = /\b(?:of|for)\s{1,3}$/i.test(text.slice(Math.max(0, at - 8), at));
+  if (PEAK_DETAILS_START.test(details)) return !(compound && CONDITION_NOTE.test(details.split(')')[0]));
+  // (or only its atom's label, with another shift after it: "170 (C=O), 128 (2C)", never "3 (CH3)" alone, nor "3 (Ph), 400 MHz", nor
+  // a small number before a decimal, "12 (Ph), 170.5", a compound's)
+  const label = ATOM_LABEL.exec(details);
+  const next = label && !compound ? /^\s{0,3}[,;]\s{0,3}[-−]?\d{1,3}(?!\d|(?:\.\d{1,4})?\s{0,3}[Mm][Hh][Zz])(\.\d)?/.exec(details.slice(label[0].length)) : null;
+  return !!next && (!next[1] || /^1\d\d(?!\d)|^2\d\d(?!\d)/.test(text.slice(at, at + 4)));
 }
+/** A decimal with a count of H in its brackets, "7.26 (ArH, 2H)": a peak, also after "major isomer". */
+const COUNTED_DECIMAL = /^\d{1,3}\.\d{1,3}\s{0,3}\((?:[^()]{0,40}[,;])?\s{0,3}\d{1,3}\s{0,3}H\s{0,3}[,;)]/;
 /** A frequency at the place (sticky): "400 MHz", "100,6 MHz". */
 const FREQUENCY_AT = /\d{1,5}(?:[.,]\d{1,6})?\s{0,3}(?!mHz)[Mm][Hh][Zz]/y;
 /** Two bare numbers with a comma or semicolon between: the start of a peak list with no δ, "170, 128, 21"; not a name's locants, "1,2-dioxane", "2,2,2-trifluoroethanol", "2,2'-bipyridine". */
@@ -730,7 +782,7 @@ function scanOnce(text: string): Scanned {
       const prev = text[i - 1] ?? '';
       if (/[\w.]/.test(prev) && !gluedToDelta(text, i)) continue;
       // (a compound's number, "compound 1.2", "entry 3": no shift)
-      if (/\d/.test(ch) && NAMES_COMPOUND.test(text.slice(Math.max(0, i - 12), i))) { while (i + 1 < text.length && /[\d.,]/.test(text[i + 1])) i++; continue; }
+      if (/\d/.test(ch) && NAMES_COMPOUND.test(text.slice(Math.max(0, i - 12), i)) && !(/isomer\s{1,3}$/i.test(text.slice(Math.max(0, i - 12), i)) && COUNTED_DECIMAL.test(text.slice(i, i + 60)))) { while (i + 1 < text.length && /[\d.,]/.test(text[i + 1])) i++; continue; }
       if (/\d/.test(ch) && out.delta >= 0 && out.afterDelta < 0) out.afterDelta = i;
       if (/\d/.test(ch)) {
         WEAK_TOKEN.lastIndex = i;

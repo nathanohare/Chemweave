@@ -577,7 +577,7 @@ export class SheetMode {
         this.fitBar();
         return;
       }
-      if (e.key === 'Enter') { e.preventDefault(); this.view.commitEdit(e.ctrlKey ? 0 : e.shiftKey ? -1 : 1, 0, e.ctrlKey || e.metaKey); return; }
+      if (e.key === 'Enter') { e.preventDefault(); this.view.enterEdit(e); return; }
       if (e.key === 'Tab') { e.preventDefault(); this.view.commitEdit(0, e.shiftKey ? -1 : 1); return; }
       if (e.key === 'Escape') { e.preventDefault(); this.view.cancelEdit(); this.escapeCopy(); this.showActive(); this.view.focus(); }
     });
@@ -646,6 +646,13 @@ export class SheetMode {
   showFormulaBar(): void {
     document.querySelector<HTMLElement>('#formula-bar')!.hidden = !!this.view.sheet?.dashboard || !formulaBarPrefs.shown;
     this.view.refresh();
+  }
+
+  /** The unit fits give their energies in changed (Settings ▸ Analysis): the charts and the panel show it. */
+  unitsChanged(): void {
+    if (!this.view.wb) return;
+    this.view.render();
+    this.schedulePanel();
   }
 
   private f3(e: KeyboardEvent): void {
