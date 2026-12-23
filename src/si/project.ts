@@ -25,10 +25,11 @@ import { cloneJson, copyFloats, dumpPyJson, markFloat, parsePyJson } from './pyj
 import { UNDO_HOLDING, isAppFile, type SiFolder } from './folder';
 import { newFilename, newId, safeFilename, slugify } from './ids';
 import { parseMarkup, writeMarkup } from './markup';
-import { MAX_ADDED_CELLS, TOO_WIDE_TABLE, addedCells, squareUp, tableFile } from './tables';
+import { squareUp, tableFile } from './tables';
 import { CAPTION_KEY, captionFromLine, isCaptionTableId, leadMarkerKept, liftCaptions, storedCaption } from './object-captions';
 import { PREVIEW_FORMAT_FILE, parsePreviewFormats, previewFormatVersion, previewFormatsJson } from './preview-format';
 import { DEFAULT_NMR_NUCLEI, DEFAULT_SECTION_FIELDS, emptyValue, fieldDef, isFilled, markAdductTyped, partText, type FieldDef, type FieldEntry } from './fields';
+import { MAX_ADDED_CELLS, TOO_WIDE_TABLE, addedCells } from './tables';
 import { checkIds, type IdReport } from './compound-ids';
 import { NEW_PROJECT_PER_PAGE, defaultsJson, sectionDefaults, type SpectrumLayout } from './spectra';
 import { newProjectStyleLooks, SI_STYLES_FILE, styleLooksJson } from './si-styles';

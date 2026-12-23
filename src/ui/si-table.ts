@@ -8,10 +8,11 @@
 
 import type { Json } from '../si/project';
 import { cloneJson } from '../si/pyjson';
-import { MAX_ADDED_CELLS, MAX_EDITED_CELLS, TOO_WIDE_TABLE, addedCells, blockAround, cellAt, colCount, deleteColumn, deleteRow, footnotesOf, insertColumn, insertRow, merge, ownerOf, pasteCells, pastedCells, rowsOf, setPicture, spans, split, squareUp, tableFileName, type Align, type Span } from '../si/tables';
+import { blockAround, cellAt, colCount, deleteColumn, deleteRow, footnotesOf, insertColumn, insertRow, merge, ownerOf, pasteCells, pastedCells, rowsOf, setPicture, spans, split, squareUp, tableFileName, type Align, type Span } from '../si/tables';
 import { SiRichBox } from './si-rich';
 import { SiPictures, type SiPictureHost } from './si-picture';
 import { addInfo } from './info-tip';
+import { MAX_ADDED_CELLS, MAX_EDITED_CELLS, TOO_WIDE_TABLE, addedCells } from '../si/tables';
 import { captionPart, goToTextButton } from './si-object-parts';
 import { scrollToItem } from './motion';
 import type { BorderLine, TableData } from '../model';
