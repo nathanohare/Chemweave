@@ -19,13 +19,13 @@
 // that waits in an open conflict is kept whatever its size.
 
 import { pushAll } from '../../io/min-max';
-import { differences, newState, State, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put } from './engine';
-import { HISTORY_DIR, HISTORY_FILE, hashOf, isPiece, itemsOf, jsonValue, type Blobs, type BlobValue, type Files, type Item, type Items, type Kind } from './items';
+import { differences, FIRST, newState, State, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put } from './engine';
+import { fileKeyOf, HISTORY_DIR, HISTORY_FILE, hashOf, isPiece, itemsOf, jsonValue, type Blobs, type BlobValue, type Files, type Item, type Items, type Kind } from './items';
 import { lostIn, unreadable } from './check';
 import { missingAfter } from './inputs';
 import { IDS_KEY } from '../ids';
 import { dumpPyJson } from '../pyjson';
-import { holdersOf, changesOf, decisionOn, restoring, type DecisionDraft, type Draft } from './record';
+import { changesOf, decisionOn, drops, holdersOf, restoring, type DecisionDraft, type Draft } from './record';
 import { hashText, isObj, isPlain, isValue, regOf, type Reg } from './registers';
 
 export const HISTORY_VERSION = 1;
@@ -225,13 +225,33 @@ export function recordOutside(s: State, items: Items): { entry: Entry | null; ke
   const draft = changesOf(s, '', items), view = s.view(null);
   const who = `outside-${hashText(JSON.stringify([s.entries.map((e) => e.id), draft, contentHash(items)])).slice(0, 16)}`, me: Author = { who, by: '', at: '' };
   // (what they changed, and the rows, files and folders that is in)
-  const touched = new Set(s.entries.flatMap((e) => e.changes.flatMap((c) => [c.key, ...holdersOf(view, c.key)])));
+  const changed = new Set(s.entries.flatMap((e) => e.changes.map((c) => c.key))), touched = new Set([...changed].flatMap((k) => [k, ...holdersOf(view, k)]));
   const isOurs = (d: Deletion): boolean => [...d.of, ...d.with].some((k) => touched.has(k));
   const stays = draft.deletions.filter(isOurs), back = new Set(stays.flatMap((x) => [...x.of, ...x.with])), isOver = (c: Change): boolean => c.over.some((id) => id !== '');
-  if (!stays.length && !draft.changes.some(isOver)) return { entry: commit(s, me, draft, items), kept: false };
-  const changes = draft.changes.filter((c) => !(c.after === null && back.has(c.key))).map((c) => (isOver(c) ? { ...c, over: [] } : c)), deletions = draft.deletions.filter((x) => !stays.includes(x));
-  return { entry: changes.length || deletions.length ? addEntry(s, me, { changes, deletions }) : null, kept: true };
+  /** Whether it would take out what they changed (a folder moved to the Trash, a file or list that is broken or of another kind now), or can't wait beside it. */
+  const isLeft = (c: Change): boolean => (c.after === null && back.has(c.key)) || (touched.has(c.key) && drops(regOf(c.key)!, view.shown(c.key)?.value ?? null, c.after)) || (isOver(c) && FIRST.has(regOf(c.key)!.type));
+  if (!stays.length && !draft.changes.some((c) => isOver(c) || isLeft(c))) return { entry: commit(s, me, draft, items), kept: false };
+  let changes = draft.changes.filter((c) => !isLeft(c)).map((c) => (isOver(c) ? { ...c, over: [] } : c)), deletions = draft.deletions.filter((x) => !stays.includes(x));
+  // (and tried, whatever the program did: where something they changed would be another now, nothing of that file or folder is taken, or else nothing at all)
+  const others = (): string[] => {
+    const t = stateAt(s, s.entries.length); addEntry(t, me, { changes, deletions });
+    const now = t.view(null);
+    return [...changed].filter((k) => {
+      if (k.endsWith('@pos')) return false;
+      // (as the project then says it too: a value can be there still in a file that is no list of values any more)
+      const was = view.items.get(k), is = now.items.get(k);
+      return (now.shown(k)?.value ?? null) !== (view.shown(k)?.value ?? null) || was?.kind !== is?.kind || (!!was && was.kind !== 'rows' && was.kind !== 'text' && was.value !== is!.value);
+    });
+  };
+  for (const placeIn of [(k: string): string => fileKeyOf(k) || ownerIn(k), ownerIn, (): string => '']) {
+    const off = new Set(changes.length ? others().map(placeIn) : []);
+    if (!off.size) break;
+    changes = changes.filter((c) => !off.has(placeIn(c.key)));
+    deletions = deletions.filter((x) => !x.of.some((k) => off.has(placeIn(k))));
+  }
+  return { entry: changes.length ? addEntry(s, me, { changes, deletions }) : null, kept: true };
 }
+const ownerIn = (key: string): string => regOf(key)!.owner;
 
 /** Give the entries that have none their place in the shared project: done by whoever writes the shared project file, just before. */
 export function rankAll(h: History): History {

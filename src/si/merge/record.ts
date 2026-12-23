@@ -16,7 +16,7 @@ export interface Draft { changes: Change[]; deletions: Deletion[] }
 const refOf = (v: Ver | undefined): string | undefined => (v?.value ? v.value.slice(v.value.indexOf('|') + 1) : undefined);
 const isThere = (r: Reg, v: string | null): boolean => v !== null && (r.type !== 'in' || !inTrash(placeOf(v)));
 /** Whether what a register's parts are in goes when it is `want` instead of `cur`: a folder, a file (or what kind it is), a row or column, a thread, a list. */
-function drops(r: Reg, cur: string | null, want: string | null): boolean {
+export function drops(r: Reg, cur: string | null, want: string | null): boolean {
   if (cur === null || cur === want) return false;
   if (r.type === 'in' || r.type === 'row' || r.type === 'col') return isThere(r, cur) && !isThere(r, want);
   if (r.type === 'file') return want === null || cur === 'text' || cur === 'json';

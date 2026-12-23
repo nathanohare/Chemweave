@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { hashOf, itemsOf, HISTORY_FILE, type Files } from '../src/si/merge/items';
-import { addEntries, newHistory, record, withoutHistory } from '../src/si/merge/history';
+import { addEntries, newHistory, openHistory, record, withoutHistory } from '../src/si/merge/history';
 import { isConflictCopy, KEEP_DAYS, newWho, Session, type Me } from '../src/si/share/session';
 import { madeFrom, openFrom, readChangeFile, startOf, writeChangeFile } from '../src/si/share/change-file';
 import { fixture } from './si-merge-fixture';
@@ -300,7 +300,7 @@ describe('a shared SI project', () => {
 
   it('knows a second version made by the folder from a copy someone named', () => {
     const who = [newWho('Desktop-2', 'x1'), newWho('LAPTOP', 'y')];
-    for (const s of ['-DESKTOP-2', '-LAPTOP', '-LAPTOP-2', ' (A’s conflicted copy 2026-01-01)']) expect(isConflictCopy(s, who), s).toBe(true);
+    for (const s of ['-DESKTOP-2', '-LAPTOP', '-LAPTOP-2', ' (A’s conflicted copy 2026-01-01)', ' (Jo (Lab)’s conflicted copy 2026-01-01)']) expect(isConflictCopy(s, who), s).toBe(true);
     for (const s of ['-v2', '-final', ' (2)', '-OTHERPC', '2', ' - Copy']) expect(isConflictCopy(s, who), s).toBe(false);
   });
 
@@ -443,12 +443,20 @@ describe('a shared SI project', () => {
     const p = new Person('x', fixture()), first = itemsOf(p.files), h = newHistory(first.items), was: Files[] = [new Map(p.files)];
     for (let i = 0, m = 2 + Math.floor(r() * 8); i < m; i++) { change(p); if (record(h.state, { who: pick(['a', 'b']), by: '', at: '' }, itemsOf(p.files).items)) was.push(new Map(p.files)); }
     const copy = new Person('y', pick(was));
-    for (let i = 0, m = 1 + Math.floor(r() * 5); i < m; i++) change(copy);
+    // (also as no version of Chemweave does it: files broken or of another shape, folders moved)
+    const wreck = (): void => {
+      const files = [...copy.files.keys()].filter((k) => k.endsWith('.json') && k !== 'project.json'), f = pick(files), text = dec(copy.files.get(f)!), how = r();
+      if (how < 0.25) { const id = pick([C, C2]), k = files.find((x) => x.includes(`/${id}_`)); if (k) { const dir = k.slice(0, k.indexOf('/', k.indexOf(`/${id}_`) + 1) + 1); for (const [x, b] of [...copy.files]) if (x.startsWith(dir)) { copy.files.delete(x); copy.files.set(`trash/20260101-000000/${dir.split('/').at(-2)}/${x.slice(dir.length)}`, b); } } }
+      else if (how < 0.45) copy.files.set(f, enc(text.slice(0, Math.floor(r() * text.length))));
+      else if (how < 0.9) { let o: any; try { o = JSON.parse(text); } catch { return; } const at = r() < 0.3 && o.values ? o.values : o, k = pick(Object.keys(at)); if (k === undefined) return; at[k] = pick([null, 'broken', 7, [], {}, [null], [['x']]]); copy.files.set(f, enc(JSON.stringify(o))); }
+      else copy.files.set(f, enc(pick(['', 'null', '[]', '"x"', '{}'])));
+    };
+    for (let i = 0, m = 1 + Math.floor(r() * 5); i < m; i++) try { if (r() < 0.35) wreck(); else change(copy); } catch { /* (a file broken before) */ }
     const { history: { state: s } } = openFrom(copy.files, h.id, startOf(h), h.state.entries, h.ranks), from = newHistory(new Map(h.state.start));
     addEntries(from, s.entries.filter((e) => !e.who.startsWith('outside-')));
     const had = from.state.view(null), now = s.view(null), keys = new Set(from.state.entries.flatMap((e) => e.changes.map((c) => c.key)));
     // (where a row, paragraph or list is may change with what is put beside it)
-    expect([...keys].filter((k) => !k.endsWith('@pos') && had.shown(k)?.value && had.shown(k)!.value !== now.shown(k)?.value)).toEqual([]);
+    expect([...keys].filter((k) => !k.endsWith('@pos') && (had.shown(k)?.value ?? null) !== (now.shown(k)?.value ?? null))).toEqual([]);
     for (const [k, it] of from.state.items) if (it.kind !== 'rows' && it.kind !== 'text' && keys.has(k)) expect(s.items.get(k)?.value, k).toBe(it.value);
   });
 
@@ -574,6 +582,36 @@ describe('a shared SI project', () => {
     await a.pc.writeChange(name, writeChangeFile({ ...f, entries: f.entries.map((e) => ({ ...e, changes: e.changes.map((c) => ({ ...c, after: c.after!.replace('60', '61') })) })) }));
     for (let i = 0; i < 2; i++) expect((await a.keep()).problems).toMatchObject([{ what: 'same-entry', where: name }]);
     expect(a.percent(C)).toBe('60');
+  });
+  it('what such a program saved is among the backups when something of it was not taken', async () => {
+    const { cloud, a } = await two();
+    await a.yield(C, '71').save(); settle(cloud);
+    a.pc.put('P.chemsi', plain(inFile(a.pc), (p) => { p.files.set(p.path(C, 'compound.json'), enc('{"broken')); })); const its = inFile(a.pc);
+    await a.save();
+    expect([a.percent(C), read(inFile(a.pc), C).values.yield.percent]).toEqual(['71', '71']);
+    expect(a.backups).toContainEqual(its);
+    a.pc.put('P.chemsi', its);
+    const c = await new User(a.pc, 'C').open();
+    expect([c.percent(C), c.backups]).toEqual(['71', [its]]);
+  });
+  it('a comment opened again stays open when such a program saves it as it was resolved', async () => {
+    const ON = `${C}:yield`, FLAGS = 'chemweave-flags.json', base = new Person('x', fixture());
+    base.compound(C, (o) => { o.flags = { yield: 'ask' }; }).files.set(FLAGS, enc(JSON.stringify({ version: 1, threads: { [ON]: { replies: [{ text: 'first', by: 'a', at: '1' }], resolved: { by: 'A', at: '2' } } } })));
+    const { a } = await two(base.files), isResolved = (f: Files): boolean => !!JSON.parse(dec(f.get(FLAGS)!)).threads[ON].resolved;
+    expect(isResolved(a.files)).toBe(true);
+    a.edit((p) => p.json(FLAGS, (o) => { delete o.threads[ON].resolved; })); await a.save();
+    a.pc.put('P.chemsi', plain(inFile(a.pc), (p) => p.json(FLAGS, (o) => { o.threads[ON].resolved = { by: 'Z', at: '3' }; })));
+    await a.save();
+    expect([isResolved(a.files), isResolved(inFile(a.pc))]).toEqual([false, false]);
+  });
+  it('one change file that says something else does not hide the history of the others', async () => {
+    const { cloud, a, b } = await two();
+    await a.yield(C, '71').save(); settle(cloud); await b.yield(C2, '82').save(); settle(cloud);
+    const f = readChangeFile((await a.pc.readChange(a.session.ownFile))!); if (typeof f === 'string') throw new Error(f);
+    await a.pc.writeChange('z.chemchanges', writeChangeFile({ ...f, entries: f.entries.map((e) => ({ ...e, changes: e.changes.map((c) => ({ ...c, after: c.after!.replace('71', '70') })) })) }));
+    a.pc.put('P.chemsi', withoutHistory(inFile(a.pc)));
+    const c = await new User(a.pc, 'C').open();
+    expect([c.percent(C), c.percent(C2), c.session.state.entries.map((e) => e.by).sort()]).toEqual(['71', '82', ['A', 'B']]);
   });
   it('a change file with another start does not hide the history of the others', async () => {
     for (const at of ['0 first', 'z last']) {
@@ -731,7 +769,11 @@ describe('three computers and a folder that synchronizes as it likes', () => {
     const now = itemsOf(inFile(pcs[0])).items;
     for (const u of left) { sameItems(u.session.state.items, now); expect(u.open_.map((c) => c.id).sort()).toEqual(last.open_.map((c) => c.id).sort()); }
     for (const [v, f] of typed) if (f === 'pdf') expect([...inFile(pcs[2]).keys()].some((p) => p.endsWith(`/spectra/${v}.pdf`)), v).toBe(true);
-    for (const pc of pcs) expect(await pc.copies()).toEqual([]);
+    // (one of a computer that never changed anything can't be told from a file someone named so: it stays, and nothing is in it alone)
+    for (const pc of pcs) for (const name of await pc.copies()) {
+      expect(all.entries.map((e) => e.who).filter((w) => isConflictCopy(name, [w])), name).toEqual([]);
+      expect(openHistory((await pc.readCopy(name))!).history.state.entries.filter((e) => !all.entries.some((x) => x.id === e.id)), name).toEqual([]);
+    }
   });
 });
 

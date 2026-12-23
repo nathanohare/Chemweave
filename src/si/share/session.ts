@@ -93,7 +93,8 @@ const computerOf = (who: string): string => (who.includes('_') ? who.slice(0, wh
  * changed this project; Dropbox's "(… conflicted copy …)". Never one a person named themselves.
  */
 export function isConflictCopy(rest: string, whos: Iterable<string>): boolean {
-  if (/^ \([^()]*conflicted copy[^()]*\)$/i.test(rest)) return true;
+  // (a name in it can have parentheses too)
+  if (rest.startsWith(' (') && rest.endsWith(')') && rest.toLowerCase().includes('conflicted copy')) return true;
   const m = /^-(.+?)(?:-\d+)?$/.exec(rest);
   if (!m) return false;
   const names = new Set([...whos].map(computerOf).filter(Boolean));
@@ -146,21 +147,23 @@ export class Session {
     // (what was in it before and was replaced or taken out is only in the change files)
     if (from) await s.fetch(history.state.entries);
     const got = await s.takeIn(false);
-    if (from?.older) got.problems.push({ what: 'older', where: '' });
+    if (from?.older) { got.problems.push({ what: 'older', where: '' }); await copy.backUp(at.files); }
     return { session: s, files: s.files, got };
   }
 
   /** For a project file with no history: the history it had, as far as the change files know it. */
   private static async origin(store: Store, files: Files, items: Items): Promise<ReturnType<typeof openFrom> | null> {
-    const found = new Map<string, { id: string; start: unknown[]; entries: Entry[]; done: Set<string> }>();
+    const found = new Map<string, { id: string; start: unknown[]; entries: Entry[]; done: Set<string>; by: Map<string, Entry> }>();
     for (const { name } of await store.changeFiles()) {
       if (!name.endsWith(CHANGE_FILE_EXT)) continue;
       const b = await store.readChange(name).catch(() => null), f = b && readChangeFile(b);
       if (!f || typeof f === 'string' || !f.start) continue;
       const key = `${f.history} ${f.start}`;
       let x = found.get(key);
-      if (!x) { const s = await store.readFile(f.start).catch(() => null), start = s && hashOf(s) === f.start ? readStart(s) : null; if (!start) continue; found.set(key, (x = { id: f.history, start, entries: [], done: new Set() })); }
-      pushAll(x.entries, f.entries);
+      if (!x) { const s = await store.readFile(f.start).catch(() => null), start = s && hashOf(s) === f.start ? readStart(s) : null; if (!start) continue; found.set(key, (x = { id: f.history, start, entries: [], done: new Set(), by: new Map() })); }
+      // (one that says something else by a name that is there is left out, and all that its file has after it)
+      const clash = f.entries.findIndex((e) => { const was = x.by.get(e.id); return !!was && !isSameEntry(e, was); });
+      for (const e of clash < 0 ? f.entries : f.entries.slice(0, clash)) if (!x.by.has(e.id)) { x.by.set(e.id, e); x.entries.push(e); }
       for (const id of f.done.keys()) x.done.add(id);
     }
     // the one with the most in it, should there be two
@@ -273,14 +276,14 @@ export class Session {
     // (gone: saved again whole, as it is here)
     if (!at) { this.stamp = null; this.shared = new Set(); return; }
     if (at.stamp === this.stamp) return;
-    const got = this.openShared(at.files, problems);
+    const got = await this.openShared(at.files, problems);
     if (!got || !(got.history.id === this.history.id ? this.merge(got.history, got.blobs, '', problems) : this.adopt(got, problems))) return;
     this.stamp = at.stamp;
     this.shared = new Set(got.history.state.entries.map((e) => e.id));
   }
 
   /** Another version of the project file, read as one of this history. */
-  private openShared(files: Files, problems: Problem[]): ReturnType<typeof openHistory> | null {
+  private async openShared(files: Files, problems: Problem[]): Promise<ReturnType<typeof openHistory> | null> {
     try {
       const got = openHistory(files);
       if (got.history.id === this.history.id) {
@@ -292,7 +295,8 @@ export class Session {
       // (saved by a program that knows of no history: what was in the project file before is what it was made from)
       if (!got.had && isSameProject(got.history.state.items, this.state.items)) {
         const its = openFrom(files, this.history.id, startOf(this.history), this.state.entries, this.history.ranks, this.shared);
-        if (its.older) problems.push({ what: 'older', where: '' });
+        // (not all of it was taken: it can be opened from the backups)
+        if (its.older) { problems.push({ what: 'older', where: '' }); await this.copy.backUp(files); }
         return its;
       }
       problems.push({ what: 'other', where: '' });
