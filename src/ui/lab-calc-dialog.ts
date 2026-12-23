@@ -772,7 +772,7 @@ export class LabCalculatorPane {
           const typedMw = read(mw);
           // (a weight typed over a picked compound's is another compound: what was typed for that one goes)
           if (otherCompound(this.activeMol, { mw: typedMw })) this.forgetTyped();
-          this.activeMol = { ...(typedMw ? { mw: typedMw } : {}), fromCanvas: false };
+          this.activeMol = { ...(typedMw && typedMw > 0 ? { mw: typedMw } : {}), fromCanvas: false };
           this.renderMolBar();
           // (one compound in both tabs: Make a Solution's box follows)
           sMw.input.value = mw.input.value;
@@ -858,7 +858,7 @@ export class LabCalculatorPane {
     let lastSolMg: number | undefined;
     const solveSolution = () => {
       const c = read(sConc), v = read(sVol), m = read(sMw), p = read(sPurity) ?? 100;
-      const mg = c !== undefined && v !== undefined && m ? solutionMass(c, v, m, p) : undefined;
+      const mg = c !== undefined && v !== undefined && m !== undefined ? solutionMass(c, v, m, p) : undefined;
       lastSolMg = mg !== undefined && Number.isFinite(mg) ? mg : undefined;
       write(sMass, lastSolMg);
       if (lastSolMg !== undefined) {
@@ -877,7 +877,7 @@ export class LabCalculatorPane {
         if (b === sMw && document.activeElement === sMw.input) {
           const typedMw = read(sMw);
           if (otherCompound(this.activeMol, { mw: typedMw })) this.forgetTyped();
-          this.activeMol = { ...(typedMw ? { mw: typedMw } : {}), fromCanvas: false };
+          this.activeMol = { ...(typedMw && typedMw > 0 ? { mw: typedMw } : {}), fromCanvas: false };
           this.renderMolBar();
           mw.input.value = sMw.input.value;
           solveAmounts();
@@ -938,9 +938,15 @@ export class LabCalculatorPane {
       }
     };
 
+    /** Whether a box holds a value typed by the person, not a solved one. */
+    const typedDilution = (k: DilutionKey) => read(dBoxes[k]) !== undefined && !dBoxes[k].row.classList.contains('calc-answer');
+
     const solveDilution = (typed?: DilutionKey) => {
+      // (a value typed over the solved one is typed, no longer the answer)
+      if (typed) dBoxes[typed].row.classList.remove('calc-answer');
       if (this.look === 'guided') {
-        blank = dlTarget;
+        // (four typed values and none changed here: all stay, with no answer, until one is typed again or the box to find is picked)
+        blank = !typed && (Object.keys(dBoxes) as DilutionKey[]).every(typedDilution) ? null : dlTarget;
       } else if (typed && blank === typed) {
         blank = null;
       }
@@ -950,7 +956,7 @@ export class LabCalculatorPane {
       const r = dilution(vals);
       if (!r) {
         if (blank) {
-          write(dBoxes[blank], undefined);
+          if (dBoxes[blank].row.classList.contains('calc-answer')) write(dBoxes[blank], undefined);
           if (this.look !== 'guided') blank = null;
         }
         // (no box is the answer now, also when a value was just typed over the one that was)
@@ -1069,6 +1075,12 @@ export class LabCalculatorPane {
     };
 
     this.updateView = () => {
+      if (this.look === 'guided') {
+        if (typedDilution(dlTarget)) {
+          const free = (['v1', 'v2', 'c2', 'c1'] as DilutionKey[]).find((k) => !typedDilution(k));
+          if (free) dlTarget = free;
+        }
+      }
       solveAmounts();
       solveSolution();
       solveDilution();
