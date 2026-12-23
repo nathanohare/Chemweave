@@ -2013,7 +2013,7 @@ export class Workspace {
     if (target.ref.kind === 'handle') {
       const { handle } = target.ref;
       const taken = await this.takeHandle(handle, tab);
-      replaced.push(...taken.replaced);
+      for (const t of taken.replaced) replaced.push(t);
       ends.push(taken.end);
       // (its own file, emptied by now: what the tab holds is unsaved if this save fails or is canceled)
       if (tab.ref.kind === 'handle' && await sameFile(tab.ref.handle, handle)) {
