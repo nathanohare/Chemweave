@@ -81,6 +81,8 @@ const L_LIGANDS: Set<string> = new Set(['CO', 'OC', 'THF', 'DMF', 'DMSO', 'Et2O'
   'phen', 'tmeda', 'TMEDA', 'en', 'IMes', 'SIMes', 'IPr', 'SIPr', 'COD', 'NBD', 'dba', 'p-cymene', 'C6Me6']);
 // and the Ligand Library's neutral ligands (dppf, dtbbpy, IPr*, 18-crown-6)
 for (const lig of LIGANDS) if (!lig.x) for (const a of lig.abbr) L_LIGANDS.add(a);
+// and those written with the two acid hydrogens they would give up (H2salen, H2TPP)
+for (const lig of LIGANDS) if (lig.x === 2 && !lig.hapto) for (const a of lig.abbr) if (/^H2/.test(a)) L_LIGANDS.add(a);
 /** The L-type ligand labels (whole molecules when written on their own). */
 export const L_LIGAND_NAMES = L_LIGANDS;
 
@@ -99,6 +101,8 @@ export function labelDonates(label: string, others = 0, graph?: MiniGraph | null
   // (an isocyanide however it is written, MeNC, H3CNC, Me3SiNC, CNPh, as tBuNC and CyNC from the
   // Ligand Library: its terminal C gives the metal its lone pair, an L ligand)
   if (!graph && isocyanideLabel(label)) return true;
+  // (a phosphine with one or two tert-butyls, PtBu2Et, whose first letters spell platinum)
+  if (!graph && !others && /^P(?:t-?Bu2(?:Me|Et|Ph|Cy|H)|t-?Bu(?:Me|Et|Ph|Cy|H)2)$/.test(label)) return true;
   const g = graph ?? labelHeadGraph(label, others);
   const head = g?.atoms[0];
   if (!g || !head || head.dummy) return false;
@@ -362,6 +366,8 @@ export function anyGroupNames(a: { label: string | null; group?: string }): stri
  * that read as a formula too (PNP, IMe: P–N–P, I–Me), so labels such as PNPh keep their meaning.
  */
 const WHOLE_ONLY = new Set<string>();
+/** The Ligand Library's abbreviations. */
+const LIGAND_NAMES: ReadonlySet<string> = new Set(LIGANDS.flatMap((l) => l.abbr));
 
 // Formula-like entries (CO2Me, NO2, CF3…) are shown as their elements so they can be
 // reversed the ChemDraw way (MeO2C, O2N, F3C); true abbreviations stay whole. Phosphines
@@ -585,9 +591,13 @@ export function tokenize(label: string): Token[] {
     const nick = NICK_NAMES.find((n) => rest.startsWith(n) && !/[a-z]/.test(rest[n.length] ?? '')
       && (i === 0 || !/^[CNOSB]/.test(n) || !DT_FORMULA(n) || !splitsAsFormula(out, hasMetal, n)));
     // (a name alone in brackets that is one abbreviation as a whole label, Ti(BINOL)2, is one there too)
-    const alone = /^[([]$/.test(out[out.length - 1]?.text ?? '') ? /^[A-Za-z]+(?=[)\]])/.exec(rest)?.[0] : undefined;
+    const alone = /^[([]$/.test(out[out.length - 1]?.text ?? '') ? /^(?:H2)?[A-Za-z]+(?=[)\]])/.exec(rest)?.[0] : undefined;
     const whole = alone && WHOLE_ONLY.has(alone) ? tokenize(alone) : [];
-    if (whole.length === 1 && whole[0].kind === 'nick') {
+    if (alone && whole.length && (whole.length > 1 || whole[0].kind !== 'nick') && LIGAND_NAMES.has(alone) && alone !== 'NCN' && isMetal(elementNumber(/^\[?([A-Z][a-z]?)/.exec(label)?.[1] ?? '') ?? 0)) {
+      // (nor is one that spells elements, Pd(PNP)Cl2 or Fe(TPP), those elements on a metal; NCN is cyanamide as often as the pincer)
+      tok = { kind: 'nick', text: alone, count: 1, charge: '' };
+      i += alone.length;
+    } else if (whole.length === 1 && whole[0].kind === 'nick') {
       tok = whole[0];
       i += tok.text.length;
     } else if (nick && (!g || nick.length >= g.length)) {
@@ -2100,6 +2110,12 @@ const signedCharge = (text: string) => {
 
 /** The Ligand Library's diols and oxalate, whose two O both bond a boron or a metal (LabelBuilder.closeDiol). */
 const DIOLS = new Set(['pin', 'cat', 'BINOL', 'binol', 'H8-BINOL', 'ox']);
+/** Its other ligands with two acid hydrogens, both given up on a metal: salens, VANOL and TADDOL, esp, and porphyrins (two N). One written with its two, H2salen, keeps them. */
+const DIANIONS = new Set(LIGANDS.filter((l) => l.x === 2 && !l.hapto).flatMap((l) => l.abbr).filter((n) => !/^H\d/.test(n)));
+/** Does an abbreviation's ligand bond a metal by two atoms that each give up a hydrogen (closeDiol)? */
+export const twoAcidH = (name: string): boolean => DIOLS.has(name) || DIANIONS.has(name);
+/** Metals whose dioxo complexes are written MO2 before their other ligands: MoO2(acac)2, UO2(THF)2. */
+export const DIOXO: ReadonlySet<string> = new Set(['V', 'Cr', 'Mo', 'W', 'Tc', 'Re', 'Ru', 'Os', 'U', 'Np', 'Pu']);
 
 /**
  * Oxyanions in brackets after a metal, each one ligand, not a chain of its atoms: Co(NO3)4 2−, Fe(C2O4)3 3−,
@@ -2418,6 +2434,13 @@ class LabelBuilder {
         // keeping one bond free when more of the label follows (CONH2, SO3H, CO2Me)
         const room = (maxValence(this.g.atoms[b].z, this.g.atoms[b].charge) ?? 4) - this.used(b);
         // (a negative charge after two or more is on one of them, which is no oxo: SO2−, a sulfinate)
+        const then = items[k + 2], oxyanionNext = !!next && 'tok' in next && next.tok.kind === 'el' && !!then && 'tok' in then && then.tok.kind === 'el' && then.tok.text === 'O' && then.tok.count > 1;
+        if (z === 8 && n === 2 && more && !t.charge && this.g.atoms.length === 1 && DIOXO.has(SYMBOLS[this.g.atoms[b].z]) && next && !isH(next) && !oxyanionNext) {
+          // (MoO2(acac)2, UO2(THF)2: two oxo, and what follows is on the metal, not on an O; UO2SO4 without brackets isn't read so)
+          for (let r = 0; r < n; r++) { last = this.add(z, { ...extra }); this.bond(b, last, 2); }
+          made();
+          return;
+        }
         const oxo = Math.max(0, Math.min(n > 1 && !more && t.charge && signedCharge(t.charge) < 0 ? n - 1 : n, Math.floor((room - (more ? 1 : 0)) / 2)));
         for (let r = 0; r < oxo; r++) { last = this.add(z, { ...extra }); this.bond(b, last, 2); }
         if (n - oxo > 1) {
@@ -2513,19 +2536,22 @@ class LabelBuilder {
   /**
    * Bcat, B(pin), (pin)B: a diol's abbreviation on a boron with a bond still free is joined by both its
    * O, the ring Bpin has, not by one with an OH left over (#1503). So is one on a metal, and oxalate:
-   * Fe(ox)3 3−, Ti(cat)3 2−. `head`: its first O.
+   * Fe(ox)3 3−, Ti(cat)3 2−; and a salen or a porphyrin (DIANIONS). `head`: its first O or N.
    */
   private closeDiol(b: number, name: string, head: number, charge = ''): void {
     const metal = b >= 0 && !this.g.atoms[b].dummy && isMetal(this.g.atoms[b].z);
-    if (b < 0 || !DIOLS.has(name) || !(metal || this.g.atoms[b].z === 5) || this.heads.has(b) || this.g.atoms[head].z !== 8) return;
+    const z = this.g.atoms[head].z;
+    if (b < 0 || !(metal ? twoAcidH(name) : DIOLS.has(name) && this.g.atoms[b].z === 5) || this.heads.has(b) || (z !== 8 && !(metal && z === 7))) return;
     // (four bonds on a borate's B, B(cat)2−, its charge written after)
     if (!metal && this.used(b) + 1 > (charge && signedCharge(charge) < 0 ? 4 : 3)) return;
     const ends: number[] = [];
     for (let i = head + 1; i < this.g.atoms.length; i++) {
       const a = this.g.atoms[i], own = this.g.bonds.filter((x) => x.a === i || x.b === i);
-      if (a.z === 8 && !a.charge && !a.iso && own.length === 1 && own[0].order === 1) ends.push(i);
+      if (a.z === z && !a.charge && !a.iso && own.length === (z === 8 ? 1 : 2) && own.every((x) => x.order === 1)) ends.push(i);
     }
-    if (ends.length === 1) this.bond(b, ends[0]);
+    // (of a salt of two alkali metals, Na2(ox) or Li2(BINOL), each has one)
+    const second = metal && ALKALI.has(SYMBOLS[this.g.atoms[b].z]) ? this.g.atoms.findIndex((a, i) => i !== b && i < head && a.z === this.g.atoms[b].z && !this.g.bonds.some((x) => x.a === i || x.b === i)) : -1;
+    if (ends.length === 1) this.bond(second < 0 ? b : second, ends[0]);
   }
 
   /** A counted oxyanion in brackets on a metal (OXYANION_LIGANDS); false for any other group. */
@@ -3451,6 +3477,8 @@ function plainOxo(toks: Token[]): Token[] {
     if (open.kind === 'other' && open.text === '(' && prev?.kind === 'el' && PLAIN_OXO.has(prev.text) && prev.count <= 1 && !prev.charge
       // (not the I of PhI(O)2, whose ligands hypervalentLigands reads)
       && !(oneBond(elementNumber(prev.text) ?? 0) && out.length > 1 && out[out.length - 2].kind !== 'el')
+      // (nor the halide of an oxo metal, whose (O2) is a peroxide on the metal: MoO2Cl(O2))
+      && !(oneBond(elementNumber(prev.text) ?? 0) && out.length > 2 && DIOXO.has(out[0].text) && out[1].text === 'O' && toks[i + 1]?.count === 2)
       && o?.kind === 'el' && o.text === 'O' && !o.charge && !o.mass && close?.kind === 'other' && close.text === ')') {
       const [a, b] = [Math.max(1, o.count), Math.max(1, close.count)];
       if (a * b > 1 && Math.min(a, b) === 1) { out.push({ ...o, count: a * b, explicit: true, charge: close.charge }); i += 2; continue; }

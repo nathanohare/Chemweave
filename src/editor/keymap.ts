@@ -228,6 +228,14 @@ const HOTSPOT_ACTIONS: Record<string, string> = {
   'far-up': 'Move the highlight about 3 bonds up', 'far-down': 'Move the highlight about 3 bonds down',
 };
 
+/** The nudge commands' names say how far they go (Settings ▸ Canvas Page and Navigation ▸ Nudge distance). */
+export function nameNudges(small: number, large: number): void {
+  for (const way of ['Left', 'Right', 'Up', 'Down']) {
+    COMMAND_NAMES[`nudge-${way.toLowerCase()}`] = `Nudge ${way} ${small} pt`;
+    COMMAND_NAMES[`nudge-far-${way.toLowerCase()}`] = `Nudge ${way} ${large} pt`;
+  }
+}
+
 export const COMMAND_NAMES: Record<string, string> = {
   'ink-pen': 'Pen', 'ink-highlighter': 'Highlighter', 'ink-eraser': 'Ink Eraser', 'ink-snap': 'Snap to Text', 'ink-convert': 'Convert Ink with AI', 'pen-draws-ink': 'Pen Always Draws Ink',
   new: 'New Canvas', open: 'Open…', save: 'Save', 'save-as': 'Save As…', 'export-mol': 'Export Molfile…',
