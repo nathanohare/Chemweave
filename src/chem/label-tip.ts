@@ -193,6 +193,8 @@ export function labelTipBonds(doc: Doc, a: Atom): number[] {
   // a lone pair is the whole molecule, with no bond of its own, as the valence check counts it)
   // (an ion such as S2 2−, or one with no structure, Cl2 −, is no group with a bond to give: read with none)
   if (a.label && !a.group && (chargedDiatomic(a.label, 0, a.charge) || unreadIon(a.label, 0, a.charge))) return [];
+  // (and one with a name and several atoms, PO4 3− or SO4 2−: the ion itself, as the file has it)
+  if (!bonds.length && a.charge && aloneGraph(a, (doc.adj.get(a.id) ?? []).length)) return [];
   const outside = (doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid); return !!b && outsideValence(b); });
   if (outside && a.label && labelDonates(a.label, 0, a.group ? atomLabelGraph(a, 0) : undefined)) return [0];
   // (a metal's sulfate with no bond, CuSO4, is the whole compound; SnBu3 or MgBr is a group still)

@@ -394,8 +394,10 @@ export function negativeChargeSite(atoms: readonly { z: number; charge?: number;
   const oxoS = (atoms[head].z === 16 || atoms[head].z === 34) && (u === 4 || (u === 2 && q === -1));
   if ((atoms[head].hCount === undefined && implicitHydrogens(atoms[head].z, u, 0) > 0) || most === undefined || (u <= most && !oxoS)) return head;
   // (an O or S before an N: the acid of CH(NH2)CO2H, not its amine)
+  // (an O with both its bonds has no room for it: the N of ONH2 takes it, but no amine further off, NH2CH2CO2's)
+  const nextTo = (i: number) => (bonds.some((b) => (b.a === head && b.b === i) || (b.a === i && b.b === head)) ? i : -1);
   const open = (z: readonly number[]) => acidSite(atoms, bonds, atoms.flatMap((x, i) => (i !== head && z.includes(x.z) && !x.charge && hasH(i) ? [i] : [])));
-  const acid = open([8, 16, 34]), k = acid >= 0 || u === 2 ? acid : open([7]);
+  const acid = open([8, 16, 34]), k = acid >= 0 ? acid : u === 2 ? (atoms[head].z === 8 ? nextTo(open([7])) : -1) : open([7]);
   return k >= 0 ? k : head;
 }
 

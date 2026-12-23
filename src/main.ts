@@ -19635,7 +19635,7 @@ async function runAnalysis(force: boolean): Promise<void> {
       textBox: !ids.size,
       prefs, bench: benchOf(r), customize: analysisCustomize, ions: COMMON_ADDUCTS,
       stereo: r.error ? '' : stereoSummary(ids), unknown: ex.unknownLabels, rGroups: ex.names,
-      electrons: ids.size ? electronsHtml(countSaltElectrons(doc, ids), genericMetalNotes(doc, ids)) : '',
+      electrons: ids.size ? electronsHtml(countSaltElectrons(doc, ids, extras[i]?.length ?? 0), genericMetalNotes(doc, ids)) : '',
       name: lookup ? nameHtml(nameStates.get(r.smiles) ?? { kind: 'idle' }) : '',
       pubchem: lookup ? pubchemHtml(pubchemStates.get(r.smiles) ?? { kind: 'idle' }, i) : '',
       cas: lookup ? casHtml(casStateOf(r.smiles), i) : undefined,
