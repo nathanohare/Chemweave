@@ -19,7 +19,7 @@ import { ACS_1996 } from '../style';
 import { Chart, mapChartRefs } from './chart';
 import { Dashboard, mapDashboardRefs, renameTableInDashboard } from './dashboard';
 import { type RefToken, Node, parseFormula, shiftFormula, shiftTree, adjustFormula, adjustRef, mapRefs, moveNameRef, moveNameRefWith, nameRefAt, nameTreeAt, refText, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, tokenize, type Token } from './formula';
-import { SeveralSheets, evaluate, evaluateArg, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
+import { SeveralSheets, evaluate, evaluateArg, giveRef, givenRef, type Given, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
 import { Arg, isBlock, isMulti, rowsOf } from './args';
 import { BlockCache } from './block-cache';
 import { anyWithin } from '../sorted';
@@ -633,6 +633,8 @@ export class Sheet {
   spillOwner = new Map<number, number>();
   /** Arrays that couldn't spill (#SPILL!), and the cells they need. */
   spillWanted = new Map<number, Range>();
+  /** The cells whose formula gives an array of one value (=SEQUENCE(1), a FILTER with one match): nothing spills, and A1# is the cell itself. */
+  oneCellArrays = new Set<number>();
 
   constructor(public wb: Workbook, public name: string) {}
 
@@ -3326,7 +3328,7 @@ function spillState(s: Sheet, key: number): string {
   const R = s.spills.get(key);
   if (R) return `spills ${R.r2} ${R.c2}`;
   const W = s.spillWanted.get(key);
-  return W ? `blocked ${W.r2} ${W.c2}` : '';
+  return W ? `blocked ${W.r2} ${W.c2}` : s.oneCellArrays.has(key) ? 'one cell' : '';
 }
 
 /** Two values that show the same (errors of the same kind count as the same). */
@@ -4209,6 +4211,7 @@ export class Workbook {
       s.spills = new Map();
       s.spillOwner = new Map();
       s.spillWanted = new Map();
+      s.oneCellArrays = new Set();
       let lastRow = -1, lastCol = -1, lastData = -1;
       for (const [k, c] of s.cells) {
         const r = rowOf(k), col = colOf(k);
@@ -4716,8 +4719,8 @@ export class Workbook {
       sheets.add(s);
       undo.push(journal(s.values));
       undo.push(journal(s.chemistryFailures));
-      const spills = new Map(s.spills), owner = new Map(s.spillOwner), wanted = new Map(s.spillWanted), { lastRow, lastCol } = s;
-      undo.push(() => { s.spills = spills; s.spillOwner = owner; s.spillWanted = wanted; s.lastRow = lastRow; s.lastCol = lastCol; });
+      const spills = new Map(s.spills), owner = new Map(s.spillOwner), wanted = new Map(s.spillWanted), single = new Set(s.oneCellArrays), { lastRow, lastCol } = s;
+      undo.push(() => { s.spills = spills; s.spillOwner = owner; s.spillWanted = wanted; s.oneCellArrays = single; s.lastRow = lastRow; s.lastCol = lastCol; });
     };
     for (const i of inputs) keep(i.s);
     for (const i of plan) keep(g.nodes[i].s);
@@ -5291,7 +5294,10 @@ export class Workbook {
         const a = this.withNames(() => evaluateArg(tree, host));
         const block = s.cells.get(n.key)?.array;
         if (block && block.rows * block.cols > 1) v = this.spill(s, n.key, fillBlock(a, block.rows, block.cols));
-        else v = isMulti(a) && !block ? this.spill(s, n.key, a) : tidyValue(isBlock(a) ? rowsOf(a)[0][0] : a);
+        else {
+          if (isBlock(a) && a.array && !block && !isMulti(a)) s.oneCellArrays.add(n.key);
+          v = isMulti(a) && !block ? this.spill(s, n.key, a) : tidyValue(isBlock(a) ? rowsOf(a)[0][0] : a);
+        }
       }
     } catch (e) {
       // one formula that fails outright shows an error in its cell rather than stopping every other
@@ -5329,6 +5335,7 @@ export class Workbook {
     }
     s.spills.delete(key);
     s.spillWanted.delete(key);
+    s.oneCellArrays.delete(key);
   }
 
   /**
@@ -5409,7 +5416,7 @@ export class Workbook {
   /** How many times a name was found using itself (a name's answer found inside such a loop isn't kept). */
   private nameLoops = 0;
   /** The names' answers for the formula being worked out now (withNames); null outside one. */
-  private nameMemo: Map<DefinedName, ReturnType<typeof evaluateArg>> | null = null;
+  private nameMemo: Map<DefinedName, { v: ReturnType<typeof evaluateArg>; ref: Given }> | null = null;
   /**
    * Work out one formula (a cell's, or one of conditional formatting, data validation, a dashboard or a preview),
    * each name it uses once: afresh for each formula, as the cells the names read may have changed since the last one.
@@ -5584,14 +5591,15 @@ export class Workbook {
         // each use; one that did, a random number, would have to keep the names that reach it out of this)
         const memo = this.nameMemo;
         const kept = memo?.get(d);
-        if (kept !== undefined) return kept;
+        if (kept) { giveRef(kept.ref); return kept.v; }
         const tree = this.nameTree(d, h!.home);
         if (tree instanceof CellError) return tree;
         this.namesBusy.add(d);
         const loops = this.nameLoops;
         try {
           const v = evaluateArg(tree, h!);
-          if (memo && this.nameLoops === loops) memo.set(d, v);
+          // (what the name is a reference to goes with its value, for ROW, ROWS and SUMIF)
+          if (memo && this.nameLoops === loops) memo.set(d, { v, ref: givenRef() });
           return v;
         } finally {
           this.namesBusy.delete(d);
@@ -5601,7 +5609,8 @@ export class Workbook {
       spill: (sheet, row, col) => {
         const s = sheetOf(sheet);
         if (!s) return ERR.ref();
-        return s.spills.get(keyOf(row, col)) ?? ERR.ref(`${cellName(row, col)} has no array spilling from it`);
+        const k = keyOf(row, col);
+        return s.spills.get(k) ?? (s.oneCellArrays.has(k) ? { r1: row, c1: col, r2: row, c2: col } : undefined) ?? ERR.ref(`${cellName(row, col)} has no array spilling from it`);
       },
       field: (sheet, row, col, name) => {
         const card = sheetOf(sheet)?.cell(row, col)?.compound;
