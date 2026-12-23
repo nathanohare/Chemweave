@@ -11,8 +11,11 @@ import { Doc, type Shape } from '../src/model';
 import { Deck } from '../src/deck/deck';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
+import { chartXml, readChartXml } from '../src/io/xlsx-chart';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
 import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
+import { PackageReader } from '../src/io/ooxml';
+import { readChart } from '../src/io/office-chart';
 import * as rt from '../src/richtext';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 2, 0, 0, 0, 1]);
@@ -115,13 +118,52 @@ describe('a PowerPoint chart shown in several places', () => {
     }
   });
 
-  it('comes back where one place of it is animated', async () => {
-    const was = chartsOf(await shownTimes('column', 3)), d = Deck.design(new Doc(), { w: 960, h: 540 }), doc = d.docOf(0);
-    let id = 0;
-    doc.edit('chart', () => was.forEach((chart, i) => { id = doc.addShape({ kind: 'picture', x1: 40 + 20 * i, y1: 80, x2: 400, y2: 296, src: 'data:image/png;base64,AA==', chart }).id; }));
-    const saved = await writePptx({ size: d.size, master: d.master, slides: [{ layout: 'blank', doc, notes: '', anims: [{ target: { kind: 'shape', id }, effect: 'fade', start: 'click', dur: 0.5, delay: 0 }] as never }] }, opts);
-    expect(partsOf(saved, CHARTS)).toHaveLength(1);
-    expect(chartsOf(saved).map((b) => [b.chart.title, b.chart.kind, boxData(b)])).toEqual(was.map((b) => [b.chart.title, b.chart.kind, boxData(b)]));
+  it('keeps each slide\'s colors in a kind of chart that has them written out', async () => {
+    const theme = (a: string, b: string) => Object.fromEntries(['dk1', 'lt1', 'dk2', 'lt2', ...[1, 2, 3, 4, 5, 6].map((i) => `accent${i}`)].map((k, i) => [k, i === 4 ? a : i === 5 ? b : `1122${i}${i}`]));
+    const made = unzipSync(await shownTimes('histogram', 2)), path = 'ppt/charts/chartEx1.xml';
+    // (its columns in no color of their own, as Excel makes one)
+    made[path] = strToU8(strFromU8(made[path]).replace(/(<cx:series .*?)<cx:spPr>.*?<\/cx:spPr>/s, '$1'));
+    const file = new PackageReader(rezip(made));
+    const charts = [theme('2F6FDF', '9AA5B1'), theme('9AA5B1', '2F6FDF'), theme('2F6FDF', '9AA5B1')].map((t) => readChart(file, path, 360, 216, t)!.box);
+    expect(charts[1].cells).toBe(charts[0].cells);
+    const f = unzipSync(await deckOf(charts)), parts = Object.keys(f).filter((k) => CHARTS.test(k));
+    expect(parts).toHaveLength(2);
+    expect(parts.map((k) => /srgbClr val="([^"]+)"/.exec(strFromU8(f[k]))?.[1].toUpperCase())).toEqual(['2F6FDF', '9AA5B1']);
+  });
+
+  it('keeps the formulas of its data where an arrow is attached to one place of it', async () => {
+    const b = newChartBox('column', 360, 216, [['Catalyst', 'Yield (%)'], ['A', '=40+38'], ['B', '85']]);
+    let was = chartsOf(onSlide(await deckOf([b]), (x) => x.replace(FRAME, (f) => f.repeat(3))));
+    for (let round = 0; round < 2; round++) {
+      const d = Deck.design(new Doc(), { w: 960, h: 540 }), doc = d.docOf(0);
+      doc.edit('chart', () => {
+        const ids = was.map((chart, i) => doc.addShape({ kind: 'picture', x1: 40 + 20 * i, y1: 80, x2: 400, y2: 296, src: 'data:image/png;base64,AA==', chart }).id);
+        doc.addArrow({ tail: { x: 500, y: 188 }, head: { x: 400, y: 188 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5, to: { shape: ids[1], port: 1 } });
+      });
+      const saved = await writePptx({ size: d.size, master: d.master, slides: [{ layout: 'blank', doc, notes: '' }] }, opts);
+      // (the place has a tag of its own: that its arrow is attached to it)
+      expect(Object.entries(unzipSync(saved)).filter(([k, v]) => TAGS.test(k) && strFromU8(v).includes('&quot;cells&quot;'))).toHaveLength(2);
+      expect(partsOf(saved, CHARTS)).toHaveLength(1);
+      was = chartsOf(saved);
+      expect(was.map((c) => [c.cells[1][1], c.autoChem])).toEqual(Array.from({ length: 3 }, () => ['=40+38', undefined]));
+    }
+  });
+});
+
+describe('a chart of many series', () => {
+  it.each(['column', 'combo'] as ChartKind[])('is read without going through all of them for each (%s)', (kind) => {
+    const n = 400, b = newChartBox(kind), s = b.chart.series;
+    const chart = { ...b.chart, series: Array.from({ length: n }, (_, i) => s[i % s.length]) };
+    const doc = new DOMParser().parseFromString(chartXml(chart, boxData({ ...b, chart })), 'application/xml');
+    const next = Object.getOwnPropertyDescriptor(Element.prototype, 'nextElementSibling')!;
+    let steps = 0;
+    Object.defineProperty(Element.prototype, 'nextElementSibling', { ...next, get() { steps++; return next.get!.call(this) as Element | null; } });
+    try {
+      expect(readChartXml(doc, chart.at, 480, 288, 1)!.chart.series).toHaveLength(n);
+    } finally {
+      Object.defineProperty(Element.prototype, 'nextElementSibling', next);
+    }
+    expect(steps).toBeLessThan(n * 200);
   });
 });
 

@@ -822,10 +822,10 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   // (a category axis set to show its labels in one level only: no outer levels, c:noMultiLvlLbl)
   const noLevels = catAxes.some((a) => bool(a, 'noMultiLvlLbl'));
   const series = kind === 'combo'
-    ? found.flatMap((g) => { const labels = kid(g, 'dLbls'); return kids(g, 'ser').map((e) => {
+    ? found.flatMap((g) => { const labels = kid(g, 'dLbls'), right = isRight(g); return kids(g, 'ser').map((e) => {
       const as = g.localName === 'barChart' ? 'column' : 'line';
       const s = readSeries(e, as === 'column' ? 'column' : 'line', lost, labels);
-      return { s, order: numVal(e, 'order') ?? 0, as, right: isRight(g) } as const;
+      return { s, order: numVal(e, 'order') ?? 0, as, right } as const;
     }); }).sort((a, b) => a.order - b.order).map(({ s, as, right }, i): Series => {
       const out: Series = { ...s };
       if (as !== (i === 0 ? 'column' : 'line')) out.as = as;

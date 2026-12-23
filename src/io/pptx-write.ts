@@ -79,6 +79,9 @@ import { splitCanvas, slidePrintXml, type CanvasPart } from '../deck/canvas-expo
 import { fragment, textPrint, spPrPrint, slideTablePrint } from './native-print';
 import { minOf, maxOf, pushAll } from './min-max';
 
+/** The most characters of our own copies of charts shown in several places, all their tags together. */
+const CHART_COPIES = 100_000_000;
+
 /** Tag names (PowerPoint keeps tags when it saves). */
 export const TAG = {
   cdxml: 'CHEMILLUSTRATOR_CDXML',
@@ -1792,6 +1795,8 @@ class Writer {
    * keeps it as made here, used when PowerPoint's copy charts the same numbers.
    */
   private charts = 0;
+  /** The characters of our own copies written for charts shown in several places. */
+  private chartCopies = 0;
   private async chart(path: string, box0: ChartBox, box: Rect, id: number, src?: string, alt?: string, own?: string, hidden?: boolean, s?: Shape): Promise<string> {
     const w = box.x2 - box.x1, h = box.y2 - box.y1;
     const { rid, print, keptBook, copy } = await addChart(this.pkg, path, 'ppt', ++this.charts, box0, w, h, (part) => this.oleParts.has(part.toLowerCase()) || [...(this.deck.oleKept?.values() ?? [])].some((k) => k.part?.toLowerCase() === part.toLowerCase()));
@@ -1800,11 +1805,16 @@ class Writer {
     // (and without its workbook's bytes, which are embedded beside it: only whether they were the chart's original, coordinators #736)
     const kept = () => JSON.stringify({ ...keptCopy(box0, keptBook), chart: { ...box0.chart, id: undefined }, ...(print ? { pr: print } : {}) });
     const thing = this.thingTag(s), alone = !Object.keys(thing).length;
-    // (a chart its file showed in several places has one tag part for them all; a place with tags of its own has only those,
-    // and is read back from the chart part)
-    const tags = copy?.at && alone ? this.pkg.relate(path, REL.tags, fromPpt(path, copy.at))
-      : this.addTags(path, { ...(copy && !alone ? {} : { [TAG.chart]: kept() }), ...thing });
-    if (copy && alone) copy.at ??= `ppt/tags/tag${this.tags}.xml`;
+    let tags: string;
+    // (a chart its file showed in several places has one tag part for all of them without tags of their own)
+    if (copy?.at && alone) tags = this.pkg.relate(path, REL.tags, fromPpt(path, copy.at));
+    else {
+      const text = copy ? (copy.text ??= kept()) : kept();
+      // (and a copy in each one with some, but in a file made to use up memory with them: those are read back from the chart part)
+      if (copy) this.chartCopies += text.length;
+      tags = this.addTags(path, { ...(copy && !alone && this.chartCopies > CHART_COPIES ? {} : { [TAG.chart]: text }), ...thing });
+      if (copy && alone) copy.at = `ppt/tags/tag${this.tags}.xml`;
+    }
     const ex = isChartEx(box0.chart.kind);
     const uri = ex ? CX_NS : C_NS, tag = ex ? 'cx' : 'c';
     // its own name and Selection Pane visibility, as for other shapes (#711)

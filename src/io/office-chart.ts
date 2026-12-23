@@ -7,7 +7,7 @@ import { Package, PackageReader, partKey, kids, rAttr, NS, REL, bareFormula } fr
 import { applyColorMods, systemColorHex, themeColorHex } from './dml-color';
 import { chartXml, readChartXml, levelBlock, exLevels, seriesAcross, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle } from './xlsx-chart';
 import { writeXlsx, textInput, type XlsxPictures } from './xlsx';
-import { ChartBox, boxBook, boxBookKey, chartRefs, boxData, boxFromCaches, PX_PER_PT, sizedBox, noteShared, sharedLook, type SharedChart } from '../sheet/chart-box';
+import { ChartBox, boxBook, boxBookKey, chartRefs, boxData, boxFromCaches, PX_PER_PT, sizedBox, noteShared, sharedLook, type SharedChart, type SharedLook } from '../sheet/chart-box';
 import { newChartId, isChartEx, type Chart } from '../sheet/chart';
 import { chartPrint, chartPrintXml, legacyChartPrint } from './native-print';
 
@@ -35,10 +35,18 @@ function relative(from: string, to: string): string {
  */
 export async function addChart(pkg: Package, from: string, dir: string, n: number, box: ChartBox, w: number, h: number, taken?: (path: string) => boolean): Promise<WrittenChart & { rid: string }> {
   // (a chart its file showed in several places, not changed since, is written once for them all, as it was)
-  const shared = sharedLook(box);
-  const had = shared && sharedParts(pkg).charts.get(shared.chart)?.get(shared.rest);
-  if (had) return { ...had, rid: pkg.relate(from, had.type, relative(from, had.path)) };
+  const shared = sharedLook(box), again = (c: WrittenChart) => ({ ...c, rid: pkg.relate(from, c.type, relative(from, c.path)) });
+  const { charts, books } = sharedParts(pkg);
+  let written = shared && charts.get(shared.chart);
+  if (shared && !written) charts.set(shared.chart, (written = { id: box.chart.id, looks: new Map(), xml: new Map() }));
+  const had = shared && written?.looks.get(shared);
+  if (had) return again(had);
   const ex = isChartEx(box.chart.kind);
+  const sized = { ...box.chart, id: written?.id ?? box.chart.id, w: Math.round(w * PX_PER_PT), h: Math.round(h * PX_PER_PT) };
+  const drawn = chartXml(sized, boxData(box));
+  // (in another theme too, unless that gives it other colors in the file)
+  const same = shared && written?.xml.get(drawn);
+  if (same) { written!.looks.set(shared, same); return again(same); }
   const path = `${dir}/charts/${ex ? 'chartEx' : 'chart'}${n}.xml`;
   // (past any part of that name already written or still to be written, such as an embedded Excel
   // worksheet of the same number, which would otherwise be overwritten: coordinators #708)
@@ -48,38 +56,36 @@ export async function addChart(pkg: Package, from: string, dir: string, n: numbe
   // sheets: coordinators #736; else made afresh from the chart's data: undated, so the same chart
   // saves the same bytes)
   // (charts that came with one workbook part share it: one copy of it is written, not one each)
-  const sameBook = box.book?.xlsx && box.book.part && box.book.key === boxBookKey(box) ? sharedParts(pkg).books.get(box.book.part) : undefined;
+  const sameBook = box.book?.xlsx && box.book.part && box.book.key === boxBookKey(box) ? books.get(box.book.part) : undefined;
   const original = sameBook ? null : keptBookBytes(box);
   if (sameBook) book = sameBook;
   else {
     pkg.add(book, original ?? await writeXlsx(boxBook(box).wb, NO_PICTURES, { undated: true }));
-    if (original && box.book?.part) sharedParts(pkg).books.set(box.book.part, book);
+    if (original && box.book?.part) books.set(box.book.part, book);
   }
   pkg.defaultType('xlsx', CT_XLSX);
   const rid = pkg.relate(path, REL_PACKAGE, relative(path, book));
-  const sized = { ...box.chart, w: Math.round(w * PX_PER_PT), h: Math.round(h * PX_PER_PT) };
   const body = ex
-    ? chartXml(sized, boxData(box)).replace('<cx:chartData>', `<cx:chartData><cx:externalData r:id="${rid}" cx:autoUpdate="0"/>`)
-    : chartXml(sized, boxData(box)).replace(/<\/c:chartSpace>$/, `<c:externalData r:id="${rid}"><c:autoUpdate val="0"/></c:externalData></c:chartSpace>`);
+    ? drawn.replace('<cx:chartData>', `<cx:chartData><cx:externalData r:id="${rid}" cx:autoUpdate="0"/>`)
+    : drawn.replace(/<\/c:chartSpace>$/, `<c:externalData r:id="${rid}"><c:autoUpdate val="0"/></c:externalData></c:chartSpace>`);
   pkg.add(path, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${body}`, ex ? CT_CHARTEX : CT_CHART);
   if (ex) addChartExStyle(pkg, path, n);
   const made: WrittenChart = { path, type: ex ? REL_CHARTEX : REL_CHART, print: chartPrintXml(body, sized.w, sized.h), keptBook: !!original || !!sameBook, ...(shared ? { copy: {} } : {}) };
-  if (shared) {
-    const { charts } = sharedParts(pkg), of = charts.get(shared.chart);
-    if (of) of.set(shared.rest, made); else charts.set(shared.chart, new Map([[shared.rest, made]]));
-  }
-  return { ...made, rid: pkg.relate(from, made.type, relative(from, path)) };
+  if (shared) { written!.looks.set(shared, made); written!.xml.set(drawn, made); }
+  return again(made);
 }
 
-/** A chart part written, its print, and whether its workbook is the one it came with; for one shown in several places, `copy` is where our own copy of it was put, for the caller to use again. */
-interface WrittenChart { path: string; type: string; print: string; keptBook: boolean; copy?: { at?: string } }
+/** A chart part written, its print, and whether its workbook is the one it came with; for one shown in several places, `copy` is our own copy of it and where that was put, for the caller to use again. */
+interface WrittenChart { path: string; type: string; print: string; keptBook: boolean; copy?: { at?: string; text?: string } }
+/** A chart shown in several places as written: the number it goes by, and its parts by the theme they are shown in and by their XML. */
+interface SharedWritten { id: number; looks: Map<SharedLook, WrittenChart>; xml: Map<string, WrittenChart> }
 
 /**
  * What several charts of a package share: the workbook parts written from charts' kept workbooks, by the part each came
  * from (ChartBox.book.part: the file read and the part's path, never the workbook's content, so two separate parts that
  * hold the same bytes stay two), and the chart parts shown in several places.
  */
-const partsShared = new WeakMap<Package, { books: Map<string, string>; charts: Map<SharedChart, Map<string, WrittenChart>> }>();
+const partsShared = new WeakMap<Package, { books: Map<string, string>; charts: Map<SharedChart, SharedWritten> }>();
 function sharedParts(pkg: Package) {
   let m = partsShared.get(pkg);
   if (!m) partsShared.set(pkg, (m = { books: new Map(), charts: new Map() }));

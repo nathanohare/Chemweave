@@ -113,7 +113,7 @@ export interface SharedLook { chart: SharedChart; cells: string[][]; book: Chart
 /** By the list of series the boxes share. */
 const sharedLooks = new WeakMap<Chart['series'], SharedLook>();
 /** All of a box but its cells, series, workbook, size and id. */
-const restOf = ({ cells: _c, book: _b, chart: { id: _i, w: _w, h: _h, series: _s, themePalette, ...look }, ...box }: ChartBox): string => JSON.stringify([box, look, !!themePalette]);
+const restOf = ({ cells: _c, book: _b, chart: { id: _i, w: _w, h: _h, series: _s, ...look }, ...box }: ChartBox): string => JSON.stringify([box, look]);
 
 /** Note that a box was read from a chart of its file. */
 export function noteShared(box: ChartBox, chart: SharedChart): void {

@@ -45,11 +45,11 @@ function canvasAvailable(): boolean {
 export function chartBoxPng(b: ChartBox, w: number, h: number, scale = 3): string {
   // (a chart its file shows in many places: one picture for all of the same size, and past MAX_PICTURES sizes one of those
   // it has, since every place draws the chart itself and this only stands in for it)
-  const shared = sharedLook(b, 1), key = `${Math.round(w * 100)}x${Math.round(h * 100)}x${scale}`;
-  const had = shared && (shared.pictures.get(key) ?? (shared.chart.pictures.length < MAX_PICTURES ? undefined : shared.pictures.values().next().value ?? shared.chart.pictures[0]));
+  const shared = sharedLook(b, 1), many = !!shared && shared.chart.places > 1, key = `${Math.round(w * 100)}x${Math.round(h * 100)}x${scale}`;
+  const had = many && (shared.pictures.get(key) ?? (shared.chart.pictures.length < MAX_PICTURES ? undefined : shared.pictures.values().next().value ?? shared.chart.pictures[0]));
   if (had) return had;
   const url = chartPngOrNull(b, w, h, scale);
-  if (shared && url) { shared.chart.pictures.push(url); shared.pictures.set(key, url); }
+  if (shared && url && (many || !shared.pictures.size)) { shared.chart.pictures.push(url); shared.pictures.set(key, url); }
   return url ?? warningPng(Math.max(1, Math.round(w * PX_PER_PT)), Math.max(1, Math.round(h * PX_PER_PT))) ?? BLANK_PNG;
 }
 
@@ -82,20 +82,21 @@ function chartPngOrNull(b: ChartBox, w: number, h: number, scale = 3): string | 
 export function chartPictureNow(b: ChartBox, w: number, h: number, stored: string): string {
   // (boxes are never changed in place, so a picture drawn once at a size is kept: a painted page asks again at every repaint)
   const key = `${Math.round(w * 100)}x${Math.round(h * 100)}`;
-  let per = drawn.get(b);
+  const of = sharedLook(b) ?? b;
+  let per = drawn.get(of);
   const hit = per?.get(key);
   if (hit) return hit;
   const url = chartPngOrNull(b, w, h);
   // (a chart that can't be drawn keeps the picture stored with it, a better stand-in than a grey box; that is not
   // kept here, so the next ask tries drawing again, and each picture of the chart gets its own stored one)
   if (!url) return stored;
-  if (!per) drawn.set(b, per = new Map());
+  if (!per) drawn.set(of, per = new Map());
   if (per.size > 8) per.clear();
   per.set(key, url);
   return url;
 }
 
-const drawn = new WeakMap<ChartBox, Map<string, string>>();
+const drawn = new WeakMap<object, Map<string, string>>();
 
 /**
  * What chartPictureNow gives, as the fields of the picture it stands in for: the whole chart is drawn
