@@ -7,7 +7,7 @@
 // Formulas from PubChem: 2-butanol C4H10O (CID 6568), hexane C6H14 (CID 8058), propane C3H8 (CID 6334).
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createRequire } from 'node:module';
-import type { RDKitModule } from '@rdkit/rdkit';
+import type RDKitModule from '@rdkit/rdkit';
 import { Doc } from '../../src/model';
 import { addChiralFlag } from '../../src/chem/chiral-flag';
 import { bracketsAround } from '../../src/objects';
