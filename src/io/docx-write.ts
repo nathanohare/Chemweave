@@ -1431,11 +1431,6 @@ class DocxWriter {
     return `<w:p>${pPr.length ? `<w:pPr>${pPr.join('')}</w:pPr>` : ''}${colBreak}${note?.lead ?? ''}${out.join('')}</w:p>`;
   }
 
-  /** A table style's id in the file: TableNormal for the default one (Normal Table) that the file read had under another id. */
-  private tableStyleId(id: string): string {
-    return isNormalTable((this.t.tableStyles?.[id] ?? builtInStyle(id))?.name ?? '') ? 'TableNormal' : id;
-  }
-
   /** The start of a content control kept from the file read: its properties as they were, with a fresh id. */
   private sdtStart(c: ContentControl): string {
     return `<w:sdt><w:sdtPr>${c.head}<w:id w:val="${this.sdtId++}"/>${c.rest}</w:sdtPr>${c.end ? `<w:sdtEndPr>${c.end}</w:sdtEndPr>` : ''}<w:sdtContent>`;
@@ -2573,7 +2568,7 @@ class DocxWriter {
     // a table style: Word's own (written in styles.xml), with the parts it picks out; else the lines themselves
     const styled = !!tab.style && !!(this.t.tableStyles?.[tab.style] ?? builtInStyle(tab.style));
     // (a floating table, its width, indent and AutoFit as Word had them; a table made here has fixed columns)
-    const tblPr = `<w:tblPr>${styled ? `<w:tblStyle w:val="${xml(this.tableStyleId(tab.style!))}"/>` : ''}${tableFloatXml(tab.float)}${tableWidthXml(tab)}<w:jc w:val="${align === 'right' ? 'right' : align === 'center' ? 'center' : 'left'}"/>` +
+    const tblPr = `<w:tblPr>${styled ? `<w:tblStyle w:val="${xml(tab.style!)}"/>` : ''}${tableFloatXml(tab.float)}${tableWidthXml(tab)}<w:jc w:val="${align === 'right' ? 'right' : align === 'center' ? 'center' : 'left'}"/>` +
       `${tab.indent ? `<w:tblInd w:w="${twips(tab.indent)}" w:type="dxa"/>` : ''}${styled ? '' : `<w:tblBorders>${borders}</w:tblBorders>`}${tab.autofit ? '' : '<w:tblLayout w:type="fixed"/>'}` +
       marginsXml('tblCellMar', tab.pad ?? DEFAULT_MARGINS) +
       // (its Table Style Options, kept with a table that has no style for when it gets one)
@@ -2971,11 +2966,8 @@ class DocxWriter {
     for (const id of tstyles) {
       const def = t.tableStyles?.[id] ?? builtInStyle(id);
       // (one with the default table style's id is that style: Word reads a second style with an id as damage)
-      // (and so is one with that style's name and another id, as Word in other languages names it: one style is Normal Table)
-      const normal = this.tableStyleId(id) === 'TableNormal';
-      if (def && normal && ownNormal) continue;
-      if (def) out.push(normal ? tableStyleXml({ ...def, id: 'TableNormal' }).replace('<w:style ', () => '<w:style w:default="1" ') : tableStyleXml(def));
-      if (def && normal) ownNormal = true;
+      if (def) out.push(id === 'TableNormal' ? tableStyleXml(def).replace('<w:style ', () => '<w:style w:default="1" ') : tableStyleXml(def));
+      if (def && id === 'TableNormal') ownNormal = true;
     }
     if (!ownNormal) out.push(`<w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:uiPriority w:val="99"/><w:semiHidden/><w:unhideWhenUsed/>` +
       `<w:tblPr><w:tblInd w:w="0" w:type="dxa"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>`);
@@ -2987,20 +2979,18 @@ class DocxWriter {
     for (const k of t.kept?.styles ?? []) if (k.type === 'paragraph' && !written.has(`paragraph:${k.id}`)) paraIds.add(k.id);
     // (a style id is one style's whatever its kind: Word reads a second style with the id of another as damage)
     const writtenIds = new Set([...written].map((k) => k.slice(k.indexOf(':') + 1)));
-    // (the file's own default table style under another id, "NormaleTabelle": TableNormal, written above, stands for it, also for the styles based on it)
-    const normals = new Set((t.kept?.styles ?? []).filter((k) => k.type === 'table' && k.id !== 'TableNormal' && isNormalTable(/<w:name w:val="([^"]*)"\/>/.exec(k.xml)?.[1] ?? '')).map((k) => k.id));
-    for (const id of tstyles) if (id !== 'TableNormal' && this.tableStyleId(id) === 'TableNormal') normals.add(id);
-    // (and for one that is not kept, as the default one no table uses is not)
-    const tableIds = new Set([...written].filter((k) => k.startsWith('table:')).map((k) => k.slice(6)));
-    for (const k of t.kept?.styles ?? []) if (k.type === 'table' && !normals.has(k.id)) tableIds.add(k.id);
+    // (a file's default table and character styles, which Word in other languages gives ids of its own, are not kept: the default ones written above
+    // stand for them, also for the styles based on them)
+    const known = new Set([...written, ...(t.kept?.styles ?? []).map((k) => `${k.type}:${k.id}`)]);
+    const DEFAULTS: Record<string, string> = { table: 'TableNormal', character: 'DefaultParagraphFont' };
     for (const k of t.kept?.styles ?? []) {
-      if (written.has(`${k.type}:${k.id}`) || writtenIds.has(k.id) || (k.type === 'table' && normals.has(k.id))) continue;
+      if (written.has(`${k.type}:${k.id}`) || writtenIds.has(k.id)) continue;
       // (and two kept styles with one id are one: the first is written)
       writtenIds.add(k.id);
       const lk = k.type === 'character' ? /<w:link w:val="([^"]*)"\/>/.exec(k.xml) : null;
-      const on = k.type === 'table' ? /<w:basedOn w:val="([^"]*)"\/>/.exec(k.xml) : null;
-      const x = lk && !paraIds.has(unxml(lk[1])) ? { ...k, xml: k.xml.replace(lk[0], '') }
-        : on && !tableIds.has(unxml(on[1])) ? { ...k, xml: k.xml.replace(on[0], '<w:basedOn w:val="TableNormal"/>') } : k;
+      let x = lk && !paraIds.has(unxml(lk[1])) ? { ...k, xml: k.xml.replace(lk[0], '') } : k;
+      const on = Object.hasOwn(DEFAULTS, k.type) ? /<w:basedOn w:val="([^"]*)"\/>/.exec(x.xml) : null;
+      if (on && !known.has(`${k.type}:${unxml(on[1])}`)) x = { ...x, xml: x.xml.replace(on[0], `<w:basedOn w:val="${DEFAULTS[k.type]}"/>`) };
       out.push(keptStyleXml(x, this.keptNumIds));
     }
     out.push('</w:styles>');
@@ -3663,9 +3653,6 @@ const unxml = (s: string) => s.replace(/&quot;/g, '"').replace(/&apos;/g, "'").r
  * written as the file had it (`numIds`: the file's list ids to those written), else left out, so
  * it never names a list that isn't there.
  */
-/** Whether a table style's name is Word's default one's, the same in every language (its id is not). */
-const isNormalTable = (name: string): boolean => name.toLowerCase() === 'normal table';
-
 function keptStyleXml(k: { xml: string }, numIds: ReadonlyMap<string, string>): string {
   return k.xml.replace(/<w:numPr\b[^>]*?(?:\/>|>[\s\S]*?<\/w:numPr>)/g, (m) => {
     const id = /<w:numId w:val="([^"]+)"/.exec(m)?.[1];

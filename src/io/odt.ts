@@ -200,7 +200,9 @@ function textProps(el: Element | null, fonts: Map<string, string>): TextProps {
   if (u) { out.underline = u !== 'none'; out.uStyle = u; }
   for (const [k, n] of [['uType', 'type'], ['uWidth', 'width'], ['uMode', 'mode'], ['uColor', 'color']] as const) { const v = st(`text-underline-${n}`); if (v) out[k] = v; }
   const lt = st('text-line-through-style');
-  if (lt) { out.strike = lt !== 'none'; out.dstrike = out.strike && st('text-line-through-type') === 'double'; }
+  if (lt) out.strike = lt !== 'none';
+  const type = st('text-line-through-type');
+  if (type) out.dstrike = type === 'double';
   const pos = st('text-position');
   if (pos) {
     const first = pos.split(/\s+/)[0];
@@ -1874,6 +1876,7 @@ function cleanText(t: TextProps): rt.RunStyle {
 /** `t`'s settings over `look`'s, and the kind and color of underline all of them give. */
 function overText(look: rt.RunStyle, t: TextProps): rt.RunStyle {
   const out = { ...look, ...cleanText(t) } as rt.RunStyle & TextProps, c = out.uColor;
+  if (!out.strike) delete out.dstrike;
   if (out.uStyle === undefined) return out;
   out.ukind = out.underline ? underlineKind(out) : undefined;
   out.ucolor = out.underline && c && /^#[0-9a-f]{6}$/i.test(c) ? c.toLowerCase() : undefined;

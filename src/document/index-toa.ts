@@ -517,7 +517,7 @@ export function parseTa(instr: string): AuthorityMark | null {
 /** The longest separator kept of an INDEX field's: Word's are a few characters. */
 const MAX_SEP = 15;
 /** What stands between an index's entries and their page numbers: a comma, or a separator of its own, on one line. */
-export const indexSep = (o: { sep?: string }): string => (o.sep ? o.sep.slice(0, MAX_SEP).replace(/[\p{Cc}\u2028\u2029]/gu, ' ') : ', ');
+export const indexSep = (o: { sep?: string }): string => (o.sep ? [...o.sep.slice(0, 4 * MAX_SEP)].slice(0, MAX_SEP).join('').replace(/[\p{Cc}\u2028\u2029]/gu, ' ') : ', ');
 
 /** An INDEX field's settings, or null. */
 export function parseIndex(instr: string): { cols?: number; right?: boolean; letters?: boolean; sep?: string } | null {

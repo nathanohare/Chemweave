@@ -72,6 +72,17 @@ describe('RTF line kinds', () => {
   it('still reads a thick line as twice its width, whichever comes first', () => {
     for (const x of ['\\brdrth\\brdrw40', '\\brdrw40\\brdrth']) expect(rtf(`{\\rtf1 \\pard\\brdrb${x} Text\\par}`).doc.paras[0].border?.bottom).toEqual({ style: 'single', w: 4, color: '#000000' });
   });
+  it('goes on with a line after a group, a thick one given another kind, and one with a shadow', () => {
+    const line = (x: string) => rtf(`{\\rtf1 \\pard\\brdrb${x} Text\\par}`).doc.paras[0].border?.bottom;
+    expect(line('\\brdrs{\\brdrcf1}\\brdrw40')).toMatchObject({ style: 'single', w: 2 });
+    expect(line('\\brdrth\\brdrs\\brdrw40')).toMatchObject({ style: 'single', w: 2 });
+    expect(line('\\brdrtriple\\brdrsh\\brdrw10')).toMatchObject({ style: 'double', word: 'triple' });
+    expect(line('\\brdrdashdot\\brdrw10')).toMatchObject({ style: 'dashed', word: 'dotDash' });
+  });
+  it('writes a line too thick for its kind as thick as it is', async () => {
+    const d = doc([{ text: 'Text' }], [{ border: { bottom: { style: 'single', w: 6, color: '#000000', word: 'wave' } } }]);
+    expect(rtf(latin(await writeRtf(d))).doc.paras[0].border?.bottom).toMatchObject({ style: 'single', w: 6 });
+  });
   it('leaves a paragraph\'s line as it is when a group has line words of its own', () => {
     for (const inner of ['{\\brdrw60 x}', '{\\brdrdb x}']) expect(rtf(`{\\rtf1 \\pard\\brdrb\\brdrs\\brdrw10${inner} Text\\par}`).doc.paras[0].border?.bottom).toEqual({ style: 'single', w: 0.5, color: '#000000' });
   });
@@ -90,6 +101,16 @@ describe('double strikethrough', () => {
     expect(struck(d)).toEqual([['two', true], ['one', false]]);
     expect(struck((await readOdt(await writeOdt(d))).doc)).toEqual(struck(d));
   });
+  it('is taken from the style a style is based on, in OpenDocument text', async () => {
+    const st = (n: string, more: string) => `<style:style style:name="${n}" style:family="text"${more}/></style:style>`;
+    const auto = st('A', '><style:text-properties style:text-line-through-style="solid" style:text-line-through-type="double"') + st('B', ' style:parent-style-name="A"><style:text-properties style:text-line-through-style="solid"') + st('C', ' style:parent-style-name="A"><style:text-properties style:text-line-through-style="none"');
+    const { doc: d } = await readOdt(odt('<text:p><text:span text:style-name="B">two</text:span><text:span text:style-name="C">none</text:span></text:p>', auto));
+    expect(struck(d)).toEqual([['two', true]]);
+    expect(d.runs.some((r) => !r.strike && r.dstrike)).toBe(false);
+  });
+  it('is a setting of its own in RTF', () => {
+    expect(struck(rtf('{\\rtf1 \\pard\\striked1\\strike0 two\\par}').doc)).toEqual([['two', true]]);
+  });
   it('is read from a .doc file, with its kinds of underline', () => {
     // (sprmCFDStrike 0x2A53, sprmCFStrike 0x0837, sprmCKul 0x2A3E: [MS-DOC] 2.6.1; the kinds: 2.9.127 Kul)
     const { doc: d } = readDoc(makeDoc([{ text: 'two one wave line\r', runs: [[0, 3, sprm(0x2a53, 1)], [4, 7, sprm(0x0837, 1)], [8, 12, sprm(0x2a3e, 0x0b)], [13, 17, sprm(0x2a3e, 1)]] }]));
@@ -99,20 +120,22 @@ describe('double strikethrough', () => {
 });
 
 describe('a double underline in an OpenDocument spreadsheet', () => {
-  it('is read as Excel\'s, and one line over it as one', () => {
+  it('is read as Excel\'s, also from the style a style is based on', () => {
     const NS = ONS.replace('xmlns:text=', 'xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text=').replace(/ xmlns:table="[^"]*"(?=.* xmlns:table=)/, '');
     const st = (n: string, parent: string, more: string) => `<style:style style:name="${n}" style:family="table-cell"${parent}><style:text-properties style:text-underline-style="solid"${more}/></style:style>`;
     const cell = (n: string) => `<table:table-cell table:style-name="${n}" office:value-type="string"><text:p>x</text:p></table:table-cell>`;
-    const content = `<?xml version="1.0" encoding="UTF-8"?><office:document-content ${NS}><office:automatic-styles>${st('A', '', ' style:text-underline-type="double"')}${st('B', ' style:parent-style-name="A"', '')}</office:automatic-styles><office:body><office:spreadsheet><table:table table:name="Sheet1"><table:table-column/><table:table-row>${cell('A')}${cell('B')}</table:table-row></table:table></office:spreadsheet></office:body></office:document-content>`;
+    const content = `<?xml version="1.0" encoding="UTF-8"?><office:document-content ${NS}><office:automatic-styles>${st('A', '', ' style:text-underline-type="double"')}${st('B', ' style:parent-style-name="A"', '')}${st('C', ' style:parent-style-name="A"', ' style:text-underline-type="single"')}</office:automatic-styles><office:body><office:spreadsheet><table:table table:name="Sheet1"><table:table-column/><table:table-row>${cell('A')}${cell('B')}${cell('C')}</table:table-row></table:table></office:spreadsheet></office:body></office:document-content>`;
     const s = readOds(zipSync({ mimetype: strToU8('application/vnd.oasis.opendocument.spreadsheet'), 'content.xml': strToU8(content) })).book.sheets[0];
-    expect([0, 1].map((c) => [s.cell(0, c)?.style?.underline, s.cell(0, c)?.style?.excel?.u])).toEqual([[true, 'double'], [true, undefined]]);
+    expect([0, 1, 2].map((c) => [s.cell(0, c)?.style?.underline, s.cell(0, c)?.style?.excel?.u])).toEqual([[true, 'double'], [true, 'double'], [true, undefined]]);
   });
 });
 
 describe('a contents field with a switch\'s letters in its quotes', () => {
   // (17.16.5.68 TOC: \t lists styles by name)
   it('is not taken as listing only part of the text', () => {
-    expect(['TOC \\o "1-3" \\h \\t "Note \\b x,2"', 'TOC \\o "1-3" \\t "My \\a,2"'].map(tocIsPart)).toEqual([false, false]);
+    expect(['TOC \\t "Heading \\o 2-3" \\o "1-3"', 'TOC \\o "1-3" \\h \\t "Note \\b x,2"', 'TOC \\o "1-3" \\t "My \\a,2"'].map(tocIsPart)).toEqual([false, false, false]);
+    expect(parseToc('TOC \\t "My \\c x \\o 1-2,2" \\o "1-3" \\h')).toEqual({ kind: 'toc', levels: 3 });
+    expect(parseToc('TOC \\h \\z \\t "Caption,1" \\c "Figure"')).toEqual({ kind: 'tof', name: 'Figure' });
     expect(['TOC \\o "1-3" \\b place', 'TOC \\o "2-3"', 'TOC \\t "Mine,1"', 'TOC \\o "1-3" \\n'].map(tocIsPart)).toEqual([true, true, true, true]);
     expect(parseToc('TOC \\o "1-3" \\t "My \\h,2"')).toMatchObject({ noLinks: true });
   });
@@ -133,6 +156,10 @@ describe('an index with a separator of its own', () => {
     const shown = listLines([{ level: 1, text: 'aspirin', pages: [{ label: '2' }, { label: '5' }], paras: [0] }] as unknown as Parameters<typeof listLines>[0], st, 1, 400, (t: string) => t.length * 5, '', false, undefined, ' - ');
     expect(shown.flatMap((l) => l.pieces.map((p) => p.text)).join('')).toBe('aspirin - 2, 5');
   });
+  it('is found in an .rtf file with page numbers, as Word writes it', () => {
+    const { doc: d } = rtf('{\\rtf1 \\pard Aspirin{\\v{\\xe aspirin}}\\par{\\field{\\*\\fldinst INDEX \\\\e " - "}{\\fldrslt \\pard aspirin - 1, 3\\par}}\\pard End\\par}');
+    expect(objs(d, 'index')).toMatchObject([{ sep: ' - ' }]);
+  });
   it('is kept in Word and RTF files', async () => {
     const d = doc([{ text: 'Aspirin\n' }, { text: '\ufffc', obj: 1 }], [{ xe: [{ main: 'aspirin' }] }, {}], { 1: { kind: 'index', sep: ' - ' } });
     expect(objs(await again(d), 'index')).toMatchObject([{ sep: ' - ' }]);
@@ -151,6 +178,8 @@ describe('a note that begins with a longer word than its mark', () => {
   });
   it('still leaves out the mark itself', async () => {
     expect(await read(T('corresponding author'))).toEqual(['author']);
+    // (in a run of its own, the mark whatever its look)
+    expect(await read(T('corresponding') + T('author'))).toEqual(['author']);
     expect(await read(T('corresponding', '<w:vertAlign w:val="superscript"/>') + T('author'))).toEqual(['author']);
   });
 });
@@ -176,21 +205,32 @@ describe('embedded parts joined to a line before them', () => {
 });
 
 describe('the default table style of Word in another language', () => {
-  const STYLES = `<?xml version="1.0"?><w:styles ${NSS}><w:style w:type="table" w:default="1" w:styleId="NormaleTabelle"><w:name w:val="Normal Table"/><w:tblPr><w:tblBorders><w:top w:val="single" w:sz="4" w:color="FF0000"/></w:tblBorders></w:tblPr></w:style><w:style w:type="table" w:styleId="Tabellenraster"><w:name w:val="Mine"/><w:basedOn w:val="NormaleTabelle"/></w:style></w:styles>`;
+  const STYLES = `<?xml version="1.0"?><w:styles ${NSS}><w:style w:type="table" w:default="1" w:styleId="NormaleTabelle"><w:name w:val="Normal Table"/><w:tblPr><w:tblBorders><w:top w:val="single" w:sz="4" w:color="FF0000"/></w:tblBorders></w:tblPr></w:style><w:style w:type="table" w:styleId="Tabellenraster"><w:name w:val="Mine"/><w:basedOn w:val="NormaleTabelle"/></w:style><w:style w:type="character" w:default="1" w:styleId="Absatz"><w:name w:val="Default Paragraph Font"/></w:style><w:style w:type="character" w:styleId="Zeichen"><w:name w:val="Mine too"/><w:basedOn w:val="Absatz"/></w:style></w:styles>`;
   it.each(['', '<w:tblStyle w:val="NormaleTabelle"/>', '<w:tblStyle w:val="Tabellenraster"/>'])('is one style in the saved file (table style "%s")', async (named) => {
     const { doc: d } = await readDocx(wordFile(`<w:tbl><w:tblPr>${named}</w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc>${P(T('a'))}</w:tc></w:tr></w:tbl>${P(T('End'))}`, [{ id: 'rIdS', path: 'word/styles.xml', type: 'styles', data: STYLES }]));
     const files = unzipSync(await writeDocx(d, deps)), xml = strFromU8(files['word/styles.xml']), text = strFromU8(files['word/document.xml']);
     expect(xml.split('<w:name w:val="Normal Table"/>')).toHaveLength(2);
     const ids = new Set(xml.split('w:styleId="').slice(1).map((x) => x.split('"')[0]));
     // (no style is based on, and no table uses, one that is not in the file)
+    expect([...ids]).toContain('Zeichen');
     for (const at of [...xml.split('<w:basedOn w:val="').slice(1), ...text.split('<w:tblStyle w:val="').slice(1)]) expect([...ids]).toContain(at.split('"')[0]);
+  });
+});
+
+describe('a table style only named as the default one', () => {
+  it('stays a style of its own', async () => {
+    const styles = `<?xml version="1.0"?><w:styles ${NSS}><w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/></w:style><w:style w:type="table" w:styleId="Mine"><w:name w:val="normal table"/><w:tblPr><w:tblBorders><w:top w:val="single" w:sz="24" w:color="FF0000"/></w:tblBorders></w:tblPr></w:style></w:styles>`;
+    const { doc: d } = await readDocx(wordFile(`<w:tbl><w:tblPr><w:tblStyle w:val="Mine"/></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc>${P(T('a'))}</w:tc></w:tr></w:tbl>${P(T('End'))}`, [{ id: 'rIdS', path: 'word/styles.xml', type: 'styles', data: styles }]));
+    const files = unzipSync(await writeDocx(d, deps)), xml = strFromU8(files['word/styles.xml']);
+    expect(strFromU8(files['word/document.xml'])).toContain('<w:tblStyle w:val="Mine"/>');
+    expect(xml.slice(xml.indexOf('w:styleId="TableNormal"')).split('</w:style>')[0]).not.toContain('FF0000');
   });
 });
 
 describe('comments and tables', () => {
   it('Text to Table takes one on the last paragraph\'s end mark, unless it goes on after it', () => {
-    const at = (cmtAfter?: string) => { const { t, id } = textToTable(doc([{ text: 'a\tb' }, { text: '\n', cmt: '3' }, { text: 'After', ...(cmtAfter ? { cmt: cmtAfter } : {}) }], [{}, {}]), 0, 0, { sep: 'tab', width: 400 }); return t.runs.find((r) => r.obj === id)?.cmt; };
-    expect([at(), at('3')]).toEqual(['3', undefined]);
+    const marked = (cmtAfter?: string) => { const { t, id } = textToTable(doc([{ text: 'a\tb' }, { text: '\n', cmt: '3' }, { text: 'After', ...(cmtAfter ? { cmt: cmtAfter } : {}) }], [{}, {}]), 0, 0, { sep: 'tab', width: 400 }); return t.runs.filter((r) => r.cmt).map((r) => (r.obj === id ? 'table' : r.text)); };
+    expect([marked(), marked('3')]).toEqual([['table'], ['\nAfter']]);
   });
   it('Text to Table at the end of the document leaves the new empty paragraph without one', () => {
     const { t: got, id } = textToTable(doc([{ text: 'a\tb', cmt: '3' }], [{}]), 0, 0, { sep: 'tab', width: 400 });

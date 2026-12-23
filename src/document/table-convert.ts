@@ -136,12 +136,15 @@ export function textToTable(t: DocText, first: number, last: number, opts: TextT
   // (one only on the last paragraph's end mark too, unless it goes on into the text after it)
   const idsIn = (a: number, b: number) => rt.sliceRuns(t.runs, a, b).flatMap((r) => cmtIds(r.cmt));
   const beyond = new Set(atEnd ? [] : idsIn(end + 1, end + 2));
-  const cmt = cmtString(new Set([...idsIn(start, end), ...(atEnd ? [] : idsIn(end, end + 1)).filter((c) => !beyond.has(c))]));
+  const moved = new Set([...idsIn(start, end), ...(atEnd ? [] : idsIn(end, end + 1)).filter((c) => !beyond.has(c))]);
+  const cmt = cmtString(moved);
+  const mark = atEnd ? [] : rt.sliceRuns(t.runs, end, end + 1).map((r) => (r.cmt ? { ...r, cmt: cmtString(cmtIds(r.cmt).filter((c) => !moved.has(c) || beyond.has(c))) || undefined } : r));
   const runs = rt.normalizeRuns([
     ...rt.sliceRuns(t.runs, 0, start),
     { ...objectRun(id, cleanStyle(style)), ...(cmt ? { cmt } : {}) },
     ...(atEnd ? [{ ...cleanStyle(style), cmt: undefined, text: '\n' }] : []),
-    ...rt.sliceRuns(t.runs, end, text.length),
+    ...mark,
+    ...rt.sliceRuns(t.runs, atEnd ? end : end + 1, text.length),
   ]);
   // a table's paragraph has no spacing or indent of its own (as in Word)
   // (the bookmarks of the paragraphs it replaces go with it: links to them still find the table)

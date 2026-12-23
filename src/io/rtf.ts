@@ -265,12 +265,12 @@ const BORDER_KINDS: Record<string, BorderLine['style']> = {
 const borderKind = (w: string): BorderLine['style'] | undefined => (Object.hasOwn(BORDER_KINDS, w) ? BORDER_KINDS[w] : /^brdr(tnth|thtn)/.test(w) ? 'double' : undefined);
 /** The kinds of line kept by Word's name for them (BorderLine.word; ECMA-376 Part 1, 17.18.2 ST_Border). */
 const WORD_BORDERS: Record<string, string> = {
-  brdrtriple: 'triple', brdrdashsm: 'dashSmallGap', brdrdashd: 'dotDash', brdrdashdd: 'dotDotDash', brdrdashdotstr: 'dashDotStroked', brdrwavy: 'wave', brdrwavydb: 'doubleWave',
+  brdrdashdot: 'dotDash', brdrdashdotdot: 'dotDotDash', brdrtriple: 'triple', brdrdashsm: 'dashSmallGap', brdrdashd: 'dotDash', brdrdashdd: 'dotDotDash', brdrdashdotstr: 'dashDotStroked', brdrwavy: 'wave', brdrwavydb: 'doubleWave',
   brdremboss: 'threeDEmboss', brdrengrave: 'threeDEngrave', brdrinset: 'inset', brdroutset: 'outset',
   brdrtnthsg: 'thinThickSmallGap', brdrthtnsg: 'thickThinSmallGap', brdrtnthtnsg: 'thinThickThinSmallGap', brdrtnthmg: 'thinThickMediumGap', brdrthtnmg: 'thickThinMediumGap', brdrtnthtnmg: 'thinThickThinMediumGap',
   brdrtnthlg: 'thinThickLargeGap', brdrthtnlg: 'thickThinLargeGap', brdrtnthtnlg: 'thinThickThinLargeGap',
 };
-/** RTF's word for each of those kinds. */
+/** RTF's word for each of those kinds (the last of two that mean one). */
 const BORDER_WORDS = new Map(Object.entries(WORD_BORDERS).map(([w, k]): [string, string] => [k, w]));
 /** Two rows' edges no farther apart than this (points) are one column's, as Word takes them. */
 const EDGE_NEAR = 6;
@@ -569,6 +569,8 @@ class RtfReader {
   /** The definition of the row being read, and the line of it being read (\\clbrdrt...). */
   private def: RowDef = newRowDef();
   private edge: BorderLine | null = null;
+  /** `edge` of each group round the one being read. */
+  private edges: (BorderLine | null)[] = [];
   /** The line last given as a thick one (\\brdrth). */
   private thickEdge: BorderLine | null = null;
   /** The embedded objects being read (\\object), the innermost last, and whether each has shown something, and a picture. */
@@ -650,7 +652,8 @@ class RtfReader {
         this.stack.push({ ...this.st });
         if (this.ps.intbl) this.intblAt.push(this.psStack.length);
         this.psStack.push(clonePs(this.ps));
-        // (a line's words go on no further than the group they are in)
+        // (a line's words in a group are that group's own)
+        this.edges.push(this.edge);
         this.edge = null;
         this.i++;
         this.groupOpened();
@@ -658,7 +661,7 @@ class RtfReader {
       else if (c === '}') {
         this.groupClosing();
         this.st = this.stack.pop() ?? this.st;
-        this.edge = null;
+        this.edge = this.edges.pop() ?? null;
         // (the root group's end keeps the last paragraph's settings, for a last paragraph the file ends without \par)
         const inner = this.ps;
         this.ps = this.psStack.pop() ?? this.ps;
@@ -819,7 +822,10 @@ class RtfReader {
       const key = o.kind === 'toc' ? `toc${o.levels}` : o.kind === 'tof' ? `tof${o.name}` : o.kind === 'toa' ? `toa${o.cat}` : 'index';
       let items = known.get(key);
       if (!items) known.set(key, (items = listItems(itemsOf(o))));
-      if (listsAll(paras.slice(from, to).map((rs) => rt.plainText(rs)), items)) out.add(at);
+      const sep = o.kind === 'index' ? o.sep : undefined;
+      // (an index's own separator before its page numbers, as the comma listsAll knows)
+      const line = (x: string): string => { const i = sep ? x.lastIndexOf(sep) : -1; return i > 0 ? `${x.slice(0, i)}, ${x.slice(i + sep!.length)}` : x; };
+      if (listsAll(paras.slice(from, to).map((rs) => line(rt.plainText(rs))), items)) out.add(at);
     }
     return out;
   }
@@ -1172,7 +1178,7 @@ class RtfReader {
     // (text in the Symbol font is the letters it shows by now, in the document's own font)
     if (rt.isSymbolFont(font)) { font = this.fonts.get(this.normalFont ?? this.defaultFont) ?? ''; if (rt.isSymbolFont(font)) font = ''; }
     return rt.cleanStyle({
-      bold: s.bold, italic: s.italic, underline: s.underline, ukind: s.underline ? s.ukind : undefined, ucolor: s.underline && s.ucolor ? this.colors[s.ucolor] : undefined, strike: s.strike, dstrike: s.dstrike, sub: s.sub, sup: s.sup, smallCaps: s.smallCaps, allCaps: s.allCaps,
+      bold: s.bold, italic: s.italic, underline: s.underline, ukind: s.underline ? s.ukind : undefined, ucolor: s.underline && s.ucolor ? this.colors[s.ucolor] : undefined, strike: s.strike || s.dstrike, dstrike: s.dstrike, sub: s.sub, sup: s.sup, smallCaps: s.smallCaps, allCaps: s.allCaps,
       font: font || 'Times New Roman', size: s.size ?? 12, color: s.color ? this.colors[s.color] : undefined, highlight: s.highlight ? this.colors[s.highlight] : undefined, link: this.fieldLink(),
       // text deleted or inserted while changes were tracked: kept as the tracked change it is, as Word's own files are read (docx-read.ts, w:del and w:ins)
       rev: s.deleted ? revText({ kind: 'del', author: this.authors[s.authDel ?? 0] ?? '', date: dttmDate(s.dttmDel) })
@@ -1740,7 +1746,9 @@ class RtfReader {
         return;
       case 'ulnone': st.underline = st.ukind = undefined; return;
       case 'ulc': st.ucolor = n || undefined; return;
-      case 'strike': case 'striked': st.strike = on || undefined; st.dstrike = (w === 'striked' && on) || undefined; return;
+      // (two settings, the last one on in place of the other)
+      case 'strike': st.strike = on || undefined; if (on) st.dstrike = undefined; return;
+      case 'striked': st.dstrike = on || undefined; if (on) st.strike = undefined; return;
       case 'sub': st.sub = true; st.sup = undefined; return;
       case 'super': st.sup = true; st.sub = undefined; return;
       case 'nosupersub': st.sub = st.sup = undefined; return;
@@ -2003,11 +2011,13 @@ class RtfReader {
     if (w === 'brsp') return true;
     const kind = borderKind(w);
     if (!kind) { this.edge = null; return false; }
+    // (\\brdrsh, a shadow, goes with a line's kind and is not one in its place)
+    if (w === 'brdrsh' && e.style !== 'none') return true;
     e.style = kind;
     // (a kind not drawn here is kept by Word's name, as from a Word file)
     if (Object.hasOwn(WORD_BORDERS, w)) e.word = WORD_BORDERS[w]; else delete e.word;
     // (\\brdrth, a line twice as thick as its width says; the width can come after)
-    if (w === 'brdrth' && this.thickEdge !== e) { this.thickEdge = e; e.w *= 2; }
+    if (w === 'brdrth' && this.thickEdge !== e) { this.thickEdge = e; e.w *= 2; } else if (w !== 'brdrth' && this.thickEdge === e) { this.thickEdge = null; e.w /= 2; }
     return true;
   }
 
@@ -3707,9 +3717,9 @@ class RtfWriter {
     if (!b || b.style === 'none') return '';
     const w = Math.max(5, Math.round(b.w * TWIP) || 0);
     // (\\brdrwN is at most 75: a thicker single line is \\brdrth, twice as thick as its N says)
-    const thick = b.style === 'single' && w > 75 && !BORDER_WORDS.has(wordKind(b));
-    // (its own kind as a Word file or an .rtf had it, while it is still drawn as read)
-    const own = BORDER_WORDS.get(wordKind(b));
+    const thick = b.style === 'single' && w > 75;
+    // (its own kind as a Word file or an .rtf had it, while it is still drawn as read; not a single line too thick to be given with its kind)
+    const own = thick ? undefined : BORDER_WORDS.get(wordKind(b));
     const kind = own ? `\\${own}` : thick ? '\\brdrth' : { single: '\\brdrs', double: '\\brdrdb', dotted: '\\brdrdot', dashed: '\\brdrdash' }[b.style];
     const color = this.color(b.color);
     return `\\${word}${kind}\\brdrw${Math.min(75, thick ? Math.round(w / 2) : w)}${color ? `\\brdrcf${color}` : ''}`;
