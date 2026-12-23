@@ -260,11 +260,11 @@ describe('Find Structure in Files, when some files were left out', () => {
     expect(say('depth')).toContain('nested more than 12 deep');
     expect(say('device')).toContain('a name Windows keeps for a device');
     expect(say('unreadable')).toContain('could not be opened');
-    for (const why of ['depth', 'device', 'unreadable']) expect(say(why)).not.toContain('smaller folder');
+    for (const why of ['depth', 'device', 'link', 'unreadable']) expect(say(why)).not.toContain('smaller folder');
     expect(say('unreadable', 'device')).toMatch(/device.*could not be opened/);
     const rust = readFileSync(join(__dirname, '../src-tauri/src/folders.rs'), 'utf8');
     const given = new Set([...rust.matchAll(/self\.leave_out\("(\w+)"\)/g)].map((m) => m[1]));
-    expect(given.size).toBe(5);
+    expect(given.size).toBe(6);
     for (const why of given) expect(say(why), why).not.toContain('Some files were left out.');
   });
 

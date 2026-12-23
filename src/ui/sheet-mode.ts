@@ -3505,8 +3505,15 @@ export class SheetMode {
   private async askSize(kind: 'row' | 'col'): Promise<void> {
     const v = this.view;
     const R = v.sel.range, areas = v.areas();
-    const cur = kind === 'row' ? v.rowHeight(R.r1) : v.colWidth(R.c1);
-    const ans = await ask(kind === 'row' ? 'Row Height' : 'Column Width', [{ name: 'px', label: kind === 'row' ? 'Height' : 'Width', value: String(Math.round(cur)), type: 'number', unit: 'pixels' }]);
+    const size = (i: number) => (kind === 'row' ? v.rowHeight(i) : v.colWidth(i));
+    const cur = size(kind === 'row' ? R.r1 : R.c1);
+    // (empty where they differ, as Excel shows it: OK with nothing typed changes none)
+    const differ = areas.some((a) => {
+      const end = lastLine(a, kind, kind === 'row' ? v.sheet!.lastRow : v.sheet!.lastCol);
+      for (let i = kind === 'row' ? a.r1 : a.c1; i <= end; i++) if (Math.round(size(i)) !== Math.round(cur)) return true;
+      return false;
+    });
+    const ans = await ask(kind === 'row' ? 'Row Height' : 'Column Width', [{ name: 'px', label: kind === 'row' ? 'Height' : 'Width', value: differ ? '' : String(Math.round(cur)), type: 'number', unit: 'pixels' }]);
     // (a cleared box is no size, not a size of nothing)
     const n = ans && ans.px.trim() !== '' ? Number(ans.px) : NaN;
     if (!ans || !Number.isFinite(n) || n < 0) return;
