@@ -16,6 +16,9 @@ import {
   type LibCompound, type LibraryData, type LibSpectrum,
 } from '../library/library';
 import type { Library } from '../library/library-store';
+import { problemText, repairCompounds, undoRepair, type LibraryCheck, type Repaired } from '../library/repair';
+import type { ImportProgress } from './si-import-dialog';
+import { sayInWindow } from './window-drop';
 import type { Contents } from '../model';
 import { ask } from './ask';
 import { typedChemistryText } from '../chem/text-molfile';
@@ -85,6 +88,8 @@ export interface CompoundLibraryHost {
   saveSdf(name: string, text: string, notes?: string[]): Promise<void>;
   /** The file showing's path or name (to say which file a structure was added from). */
   fileName(): string;
+  /** Looks for entries older versions saved as another compound (library/check.ts); a string says why it can't, null that it was stopped (`progress` gives false). */
+  check?(compounds: readonly LibCompound[], progress: (done: number, total: number) => boolean): Promise<LibraryCheck | string | null>;
   /** Library Location… */
   location(): Promise<void>;
 }
@@ -287,6 +292,8 @@ export class CompoundLibraryWindow {
       ? button('Find in Files…', 'Search a folder for files containing the selected compound', () => { const c = this.current(); if (c) this.host.findInFiles!(c); })
       : null;
     const remove = button('Delete…', 'Delete the compounds selected from your library (the files they are in are not changed)', () => void this.remove());
+    this.undoRepairBtn = button('Undo Repair', 'Save the compounds Check Library repaired as they were before', () => void this.undoRepair());
+    this.undoRepairBtn.hidden = !this.repaired;
     this.selectionButtons = [edit, ...(find ? [find] : []), remove];
     d.append(
       el('div', { className: 'refs-head' }, withInfo(el('h2', { textContent: 'Compound Library' }), 'Your compounds, shared across all files: number, structure, names, notes, and the files each appears in. Insert adds one to the current drawing, slide, document or cell.'), this.search),
@@ -309,6 +316,7 @@ export class CompoundLibraryWindow {
           edit,
           ...(find ? [find] : []),
           remove,
+          ...(this.host.check ? [button('Check Library…', 'Find compounds that older versions saved without their racemic or relative stereo, or without a repeat group\'s count, and choose which to repair', () => void this.check()), this.undoRepairBtn] : []),
           button('Location…', 'Where your library is kept: on this computer, or in a folder such as OneDrive to use it on other computers or share it', () => void this.host.location())),
         el('span', { className: 'refs-insert' }, this.insertBtn)),
     );
@@ -636,6 +644,101 @@ export class CompoundLibraryWindow {
     this.lib.change((l) => ({ ...l, compounds: l.compounds.filter((c) => !ids.has(c.id)), deleted: { ...l.deleted, ...Object.fromEntries([...ids].map((id) => [id, now])) } }));
     this.selected.clear();
     this.fill();
+  }
+
+  private checking = false;
+  /** What Check Library repaired since the app was opened, for Undo Repair. */
+  private repaired: Repaired[] | null = null;
+  private undoRepairBtn: HTMLButtonElement | null = null;
+
+  /** Said in the window, which the app's message line is behind. */
+  private say(text: string): void {
+    if (this.d) sayInWindow(this.d, text, 8000); else this.host.flash(text, 8000);
+  }
+
+  /** Reads the library as it is in its place now, as another computer may have changed it. False (and said why) when it can't be read: a change made then could replace one made there. */
+  private async reread(): Promise<boolean> {
+    await this.lib.reload();
+    if (!this.lib.unreadWhy) return true;
+    this.say(`${this.lib.unreadWhy.replace(/\.$/, '')}. Nothing was changed.`);
+    return false;
+  }
+
+  /** Check Library: lists the entries that older versions may have saved as another compound, and repairs those left checked. */
+  async check(): Promise<void> {
+    if (this.checking || !this.host.check) return;
+    this.checking = true;
+    let busy: ImportProgress | null = null, timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      if (!(await this.reread())) return;
+      const before = new Map(this.lib.now.compounds.map((c) => [c.id, c]));
+      if (!before.size) { this.say('There are no compounds to check.'); return; }
+      const { importProgress } = await import('./si-import-dialog');
+      let at = '';
+      timer = setTimeout(() => { busy = importProgress('Check Library'); if (at) busy.say(at); }, 400);
+      const got = await this.host.check([...before.values()], (done, total) => { busy?.say(at = `Checking the library: ${done} of ${total}…`); return !busy?.cancelled; });
+      clearTimeout(timer);
+      (busy as ImportProgress | null)?.close();
+      if (!got) return;
+      if (typeof got === 'string') { this.say(got); return; }
+      const named = (id: string) => compoundTitle(before.get(id)!);
+      const some = (all: string[]) => `${all.slice(0, 4).join(', ')}${all.length > 4 ? ` and ${all.length - 4} more` : ''}`;
+      const left = [
+        ...(got.unsure.length ? [`${some(got.unsure.map((u) => `${named(u.id)} (${fileOf(u.file)})`))} may be one of several structures: select the right one in the file and add it.`] : []),
+        ...(got.damaged.length ? [`The saved structure of ${some(got.damaged.map(named))} couldn't be read.`] : []),
+        ...(got.unread.length ? [`${got.unread.length} file${got.unread.length === 1 ? '' : 's'} couldn't be read (moved, on another computer, an SI Project, or in a browser), so what was lost can't be seen there.`] : []),
+      ];
+      if (!got.problems.length) { await ask('Check Library', [], { ok: 'Close', noCancel: true, note: ['No compounds to repair were found.', ...left].join(' ') }); return; }
+      const listed = new Set(got.problems.map((p) => p.id));
+      const v = await ask('Check Library', got.problems.map((p) => {
+        const c = before.get(p.id)!;
+        const twins = [...[...before.values()].filter((x) => !listed.has(x.id) && x.smiles === p.now.smiles).map((x) => x.id), ...got.problems.filter((x) => x.id !== p.id && x.now.smiles === p.now.smiles).map((x) => x.id)];
+        return {
+          name: p.id, type: 'checkbox' as const, value: String(!p.doubt), label: `${compoundTitle(c)}: ${problemText(c, p)}${p.doubt ? ' (may be right)' : ''}`,
+          help: [p.doubt ? `Not checked: ${p.doubt}.` : '', p.file ? `Drawn in ${fileOf(p.file)}.` : '', `Now: ${c.smiles}. Repaired: ${p.now.smiles}.`, twins.length ? `Then the same compound as ${some(twins.map(named))}: both stay, to edit or delete as you like.` : ''].filter(Boolean).join(' '),
+        };
+      }), {
+        ok: 'Repair', className: 'library-check', ...(left.length ? { points: left } : {}),
+        note: 'Older versions saved these compounds without part of their structure. The ones checked are saved again as they were drawn, and keep their number, names, notes and tags. Undo Repair in the Compound Library takes it back until the app is closed.',
+      });
+      if (!v) return;
+      const chosen = new Set(got.problems.filter((p) => v[p.id] === 'true').map((p) => p.id));
+      if (!chosen.size || !(await this.reread())) return;
+      let done: Repaired[] = [];
+      this.lib.change((l) => { const r = repairCompounds(l, got.problems, chosen, before); done = r.done; return r.lib; });
+      if (!done.length) { this.say('Nothing was repaired: the library changed meanwhile.'); return; }
+      // (with those before it: one repaired twice goes back to what it was first)
+      const all = new Map((this.repaired ?? []).map((x) => [x.was.id, x]));
+      for (const x of done) all.set(x.was.id, { was: all.get(x.was.id)?.was ?? x.was, now: x.now });
+      this.repaired = [...all.values()];
+      const ids = done.map((x) => x.now.id);
+      this.selected = new Set(ids);
+      this.anchor = ids[0];
+      this.reveal(ids);
+      this.fill();
+      if (this.undoRepairBtn) this.undoRepairBtn.hidden = false;
+      this.say(`Repaired ${done.length} compound${done.length === 1 ? '' : 's'}${done.length < chosen.size ? `; ${chosen.size - done.length} changed meanwhile and left alone` : ''}.`);
+    } catch (e) {
+      this.say(`Could not check the library: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      clearTimeout(timer);
+      (busy as ImportProgress | null)?.close();
+      this.checking = false;
+    }
+  }
+
+  /** Undo Repair: the entries Check Library repaired, as they were. */
+  private async undoRepair(): Promise<void> {
+    if (this.checking || !this.repaired) return;
+    this.checking = true;
+    try { if (!(await this.reread())) return; } finally { this.checking = false; }
+    const done = this.repaired;
+    let left = 0;
+    this.lib.change((l) => { const back = undoRepair(l, done); left = back.left; return back.lib; });
+    this.repaired = null;
+    if (this.undoRepairBtn) this.undoRepairBtn.hidden = true;
+    this.fill();
+    this.say(!left ? 'The repair was undone.' : left === done.length ? 'The repair can\'t be undone: the compounds changed since.' : `The repair was undone, but for ${left} compound${left === 1 ? '' : 's'} changed since.`);
   }
 
   /** Edit one compound: its number, names, CAS number, tags and notes; and the files it is in, to open one. */

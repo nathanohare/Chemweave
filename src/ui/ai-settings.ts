@@ -2,7 +2,7 @@
 
 import { isTauri } from '@tauri-apps/api/core';
 import { ask } from './ask';
-import { PROVIDERS, localOnlyBlock, aiKeyRemembered, aiModel, aiModels, aiAsk, aiName, hasAiKey, rememberAiKey, setAiKey, type AiPrefs, type AiProvider } from '../ai/link';
+import { PROVIDERS, localOnlyBlock, aiKeyRemembered, aiModel, aiModels, aiAsk, aiName, hasAiKey, rememberAiKey, setAiKey, wholeDocumentOf, wholeDocumentPrefs, WHOLE_DOCUMENT, type AiPrefs, type AiProvider } from '../ai/link';
 
 const NOTE = 'Optional. Link an AI model with your API key to use it where the app offers "Use AI model", such as reading hand-drawn structures, and for the Assistant. '
   + 'Nothing is sent anywhere until you link one; after that, only what you choose to send (such as the picture being read) goes to that service, '
@@ -83,8 +83,8 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void,
         { value: 'pane', label: 'A pane on the right' },
         { value: 'window', label: 'A floating window' },
       ], help: 'Edit ▸ Assistant (Ctrl+/), there once a model is linked. It can be changed from the Assistant too.' },
-      { name: 'sendDocument', label: 'Assistant: send the whole document when no text is selected', type: 'checkbox', value: String(cur.sendDocument === true),
-        help: 'In Document mode. Off: only selected text is sent; you can still check the whole-document box for a single question. Long documents make large (and costly) requests.' },
+      { name: 'sendDocument', label: 'Assistant: whole document', value: wholeDocumentOf(cur), options: [...WHOLE_DOCUMENT],
+        help: 'In Document mode, selected text is sent, and the whole document\'s text only when it is on under Will send. This is what new files start with; the Assistant can change it for one file. Long documents make large (and costly) requests.' },
       { name: 'forget', label: 'Remove the saved key for this service', type: 'checkbox', value: 'false' },
       ...(extras?.live ? [
         { name: 'hLive', label: 'Live Link (local MCP server)', value: '', type: 'heading' as const, sec: 'live',
@@ -108,7 +108,7 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void,
     const provider = (r.provider as AiProvider) || 'none';
     const next: AiPrefs = { provider, model: r.model.trim(), base: r.base.trim(), localOnly: r.localOnly === 'true', assistant: cur.assistant,
       ...(r.look === 'pane' || r.look === 'window' ? { assistantLook: r.look } : {}),
-      ...(r.sendDocument === 'true' ? { sendDocument: true } : {}) };
+      ...wholeDocumentPrefs(r.sendDocument) };
     const key = r.key.trim();
     // (taking a key away needs no address: it is removed for whatever address it was kept for)
     const forgetting = r.forget === 'true';
