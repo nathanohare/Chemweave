@@ -591,12 +591,12 @@ function putTitle(on: { title?: string; titleRuns?: TitleRun[] }, t: { title?: s
 }
 
 const colourIn = (sp: Element | null): string | undefined => {
+  // (as RGB, or by its hue, its parts or its name, with its changes: ECMA-376 Part 1, 20.1.2.3.32 srgbClr, .13 hslClr, .30 scrgbClr, .22 prstClr, .33 sysClr; one of the theme's is kept apart, schemeIn)
+  const fill = !sp ? null : sp.localName === 'solidFill' ? sp : sp.getElementsByTagNameNS(A_NS, 'solidFill')[0] ?? null;
+  const own = kids(fill)[0], col = own && own.localName !== 'schemeClr' ? drawingColour(own, []) : undefined;
+  if (col) return col.toLowerCase();
   const c = sp?.getElementsByTagNameNS(A_NS, 'srgbClr')[0]?.getAttribute('val');
-  if (c) return `#${c.toLowerCase()}`;
-  // (given by its hue, by its parts or by name: ECMA-376 Part 1, 20.1.2.3.13 hslClr, .30 scrgbClr, .22 prstClr, .33 sysClr; one of the theme's is kept apart, schemeIn)
-  const fill = !sp ? null : sp.localName === 'solidFill' ? sp : Array.from(sp.getElementsByTagNameNS(A_NS, 'solidFill'))[0] ?? null;
-  const col = kids(fill)[0];
-  return col && col.localName !== 'schemeClr' ? drawingColour(col, []) : undefined;
+  return c && /^[0-9a-f]{6}$/i.test(c) ? `#${c.toLowerCase()}` : undefined;
 };
 
 /** A fill's colour of the theme (its schemeClr, with what is done to it: lumMod and the like), as DrawingML text. */

@@ -95,6 +95,43 @@ describe('a diagram in a group', () => {
   });
 });
 
+describe('a diagram grouped here with Group', () => {
+  it('stays in the group, as does one that is a group by itself', async () => {
+    // (Group gives the group to the diagram's frame alone)
+    const make = (alone: boolean) => (d: Doc) => {
+      putDiagram(d, POINTS, newDiagram('cycle', 'A\nB\nC'), { x: 50, y: 200 });
+      d.updateShape([...d.shapes.values()].find((s) => s.diagram)!.id, g);
+      if (!alone) d.addShape(box(600, g));
+    };
+    let got = readPptx(await saved(make(false)));
+    for (let k = 0; k < 2; k++) {
+      expect(groups(docOf(got)).in, `save ${k}`).toEqual(['Mine:drrrssss']);
+      got = readPptx(await saved(() => {}, got));
+    }
+    expect([...docOf(readPptx(await saved(make(true)))).shapes.values()].find((s) => s.diagram)!.grpName).toBe('Mine');
+  });
+});
+
+describe('a group with a structure saved in one picture with something outside the group', () => {
+  const ethane = (d: Doc, x: number, more = {}) => { const p = d.addAtom(x, 130, 6, more), q = d.addAtom(x + 14, 130, 6, more); d.addBond(p.id, q.id); };
+  it('keeps all its things, saved once and again', async () => {
+    const text = (x: number, more = {}) => ({ x, y: 134, runs: [{ text: 'Label' }], justify: 'left', ...more }) as Omit<Caption, 'id'>;
+    const cases: [string, (d: Doc) => void, object][] = [
+      ['a box', (d) => { ethane(d, 100, g); ethane(d, 130); d.addShape(box(600, g)); }, { none: 'aa', in: ['Mine:aas'] }],
+      ['two boxes', (d) => { ethane(d, 100, g); ethane(d, 130); d.addShape(box(500, g)); d.addShape(box(600, g)); }, { none: 'aa', in: ['Mine:aass'] }],
+      ['text', (d) => { ethane(d, 100, g); d.addCaption(text(120)); d.addCaption({ ...text(600, g), y: 400, wrap: 100 }); }, { none: 'c', in: ['Mine:aac'] }],
+      ['two groups', (d) => { const h = { grp: 2, grpName: 'Other' }; ethane(d, 100, g); ethane(d, 130, h); d.addShape(box(500, g)); d.addShape(box(700, h)); }, { none: '', in: ['Mine:aas', 'Other:aas'] }],
+    ];
+    for (const [name, make, want] of cases) {
+      let got = readPptx(await saved(make));
+      for (let k = 0; k < 2; k++) {
+        expect(groups(docOf(got)), `${name}, save ${k}`).toEqual(want);
+        got = readPptx(await saved(() => {}, got));
+      }
+    }
+  });
+});
+
 describe('a group taken apart in PowerPoint', () => {
   it('is no group here either, though its shapes\' own notes say it', async () => {
     const b = await saved((d) => { d.addShape(box(100, g)); d.addShape(box(300, g)); d.addCaption({ x: 100, y: 300, runs: [{ text: 'Text' }], justify: 'left', ...g } as Omit<Caption, 'id'>); });
@@ -211,9 +248,10 @@ describe('a gradient that fades out', () => {
     const s = [...docOf(readPptx(edited(await file(), (x) => bare(x.replace(/(<a:ln w="38100">)<a:solidFill>.*?<\/a:solidFill>/, `$1${fades}`))))).shapes.values()][0];
     expect(s.color).toBe('#cc0000');
   });
-  it('and a shape\'s fill too', async () => {
-    const s = [...docOf(readPptx(edited(await file(), (x) => bare(x.replace(/<a:solidFill><a:srgbClr val="00FF00"\/><\/a:solidFill>/i, fades))))).shapes.values()][0];
-    expect(s.fillColor).toBe('#cc0000');
+  it('and keeps the last color where that shows, and where a stop says none', async () => {
+    const outline = async (stops: string) => { const s = [...docOf(readPptx(edited(await file(), (x) => bare(x.replace(/(<a:ln w="38100">)<a:solidFill>.*?<\/a:solidFill>/, `$1<a:gradFill><a:gsLst>${stops}</a:gsLst><a:lin ang="0"/></a:gradFill>`))))).shapes.values()][0]; return [s.color, s.lineWidth]; };
+    expect(await outline('<a:gs pos="0"><a:srgbClr val="FFFFFF"/></a:gs><a:gs pos="100000"><a:srgbClr val="CC0000"><a:alpha val="80000"/></a:srgbClr></a:gs>')).toEqual(['#cc0000', 3]);
+    expect(await outline('<a:gs pos="0"/><a:gs pos="100000"><a:srgbClr val="CC0000"><a:alpha val="40000"/></a:srgbClr></a:gs>')).toEqual(['#cc0000', 3]);
   });
 });
 
@@ -232,13 +270,15 @@ describe('a cell of one paragraph with an alignment of its own', () => {
 describe('text that doesn\'t wrap in PowerPoint, made narrower here', () => {
   it('is saved as a box that wide, not one of no width', async () => {
     const b = await saved((d) => { d.addCaption({ x: 100, y: 100, runs: [{ text: 'A line of some length in the middle' }], justify: 'left', wrap: 40 } as Omit<Caption, 'id'>); });
-    const got = readPptx(edited(b, (x) => x.replace('wrap="square"', 'wrap="none"')));
+    const got = readPptx(edited(b, (x) => x.replace('wrap="square"', 'wrap="none"').replace(/ anchor="t"/, ' anchor="b"')));
     const c = [...docOf(got).captions.values()][0];
     expect(c.wrap).toBeGreaterThan(100);
     const again = await saved((d) => { d.updateCaption([...d.captions.keys()][0], { wrap: 100 }); }, got);
     const sp = /<p:sp>.*?<\/p:sp>/s.exec(slideOf(again))![0];
     expect(Number(/<a:ext cx="(\d+)"/.exec(sp)![1])).toBeGreaterThan(90 * E);
     expect(sp).toContain('wrap="square"');
+    expect(sp).toContain('anchor="b"');
+    expect([...docOf(readPptx(again)).captions.values()][0].x).toBeCloseTo(c.x, 0);
     expect([...docOf(readPptx(again)).captions.values()][0].wrap).toBeCloseTo(100, 0);
   });
 });
@@ -257,6 +297,8 @@ describe('a chart series colored by hue, parts or name', () => {
       expect(chart(kind, '<a:solidFill><a:hslClr hue="0" sat="100000" lum="50000"/></a:solidFill>'), kind).toBe('#ff0000');
       expect(chart(kind, '<a:solidFill><a:scrgbClr r="0" g="0" b="100000"/></a:solidFill>'), kind).toBe('#0000ff');
       expect(chart(kind, '<a:solidFill><a:prstClr val="red"/></a:solidFill>'), kind).toBe('#ff0000');
+      // (at half its luminance, 20.1.2.3.20 lumMod: pure red's is a half, so a quarter, which at full saturation is 80 00 00)
+      for (const red of ['srgbClr val="FF0000"', 'hslClr hue="0" sat="100000" lum="50000"']) expect(chart(kind, `<a:solidFill><a:${red}><a:lumMod val="50000"/></a:${red.split(' ')[0]}></a:solidFill>`), red).toBe('#800000');
       expect(chart(kind, '<a:solidFill><a:schemeClr val="accent2"/></a:solidFill>'), kind).toBeUndefined();
     }
   });

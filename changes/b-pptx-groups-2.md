@@ -1,6 +1,7 @@
 Fixed: In PowerPoint files, a diagram grouped with other things stays in its group after saving and opening again.
 Fixed: Things ungrouped in PowerPoint, or dragged out of a group there, are no longer put back in the group when the file is opened.
 Fixed: A group made of one ChemDraw object with two molecules in it is no longer lost when a presentation is saved.
+Fixed: A group whose structure is saved in one picture with something outside the group no longer opens as two groups.
 Fixed: A copy made in PowerPoint of a structure from a group no longer opens as a group of one with the group's name.
 Fixed: A hidden diagram with one of its arrows shown again in PowerPoint opens with the diagram shown.
 Fixed: An outline from PowerPoint whose gradient fades out to clear takes the color it shows, not the color of its clear end.

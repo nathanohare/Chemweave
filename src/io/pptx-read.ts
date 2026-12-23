@@ -590,12 +590,12 @@ const isTitle = (t: string) => t === 'title' || t === 'ctrTitle';
 const isBody = (t: string) => !isTitle(t) && !SKIP_PH.has(t);
 
 /** A gradient's stops in the order of their places. */
-/** The stop of a gradient whose color stands for it where there can be only one: the last of its least see-through ones (gradClear, whose amount goes with it). */
-function mainStop(grad: Element | null): Element | null {
-  const stops = gradStops(grad).map((g) => ({ g, clear: clearOf(clrOf(g)) })), least = minOf(stops.map((x) => x.clear));
-  return stops.filter((x) => x.clear <= least).at(-1)?.g ?? null;
-}
 const gradStops = (grad: Element | null): Element[] => kids(kid(grad, 'gsLst'), 'gs').sort((a, b) => dmlFraction(a.getAttribute('pos'), 0) - dmlFraction(b.getAttribute('pos'), 0));
+/** The stop of a gradient whose color stands for it where there can be only one: its last that shows, not one that is all but clear beside another (a gradient that fades out). */
+function mainStop(grad: Element | null): Element | null {
+  const stops = gradStops(grad).filter((g) => clrOf(g)).map((g) => ({ g, clear: clearOf(clrOf(g)) })), least = minOf(stops.map((x) => x.clear));
+  return stops.filter((x) => x.clear <= least + 0.5).at(-1)?.g ?? null;
+}
 
 /** Whether a box's fill, outline or effects were changed in PowerPoint since it was saved here with this tag (false for a tag that has no print of them). */
 function lookChanged(tag: string, spPr: Element | null): boolean {
@@ -2619,7 +2619,15 @@ class Reader {
     if (now !== made.diagram) doc.updateShape(made.id, { diagram: now });
     // (in a group PowerPoint has in more than one piece: the whole diagram is one of them, its shapes' own tags saying the same)
     const was = groupOfTag(groupTag), piece = was?.apart ? apartPiece(doc, was.g, was.name, was.on, was.n) : undefined;
-    if (!was || piece === undefined) return;
+    if (!was || piece === undefined) {
+      // (in a group that is one there too, or alone in one: its shapes' own tags say theirs)
+      const { grp, grpPath, grpName } = saved?.s ?? {};
+      if (savedGroup(grp)) doc.updateShape(made.id, {
+        grp, ...(Array.isArray(grpPath) && grpPath.length > 1 && grpPath.length <= MAX_GROUP_NESTING && grpPath[0] === grp && grpPath.every(savedGroup) ? { grpPath } : {}),
+        ...(typeof grpName === 'string' && grpName.trim() ? { grpName: grpName.trim() } : {}),
+      });
+      return;
+    }
     const set = piece ? { grp: was.g, ...(was.name ? { grpName: was.name } : {}) } : { grp: undefined, grpPath: undefined, grpName: undefined };
     for (const id of [made.id, ...shapes]) { doc.updateShape(id, set); if (piece) noteApart(doc, id, piece); }
     for (const id of arrows) { doc.updateArrow(id, set); if (piece) noteApart(doc, id, piece); }
@@ -4181,7 +4189,7 @@ class Reader {
     const alignNow = (tb: TableData): TableData => ({ ...tb, rows: tb.rows.map((row, r) => row.map((cell, c) => {
       const now = said[r]?.[c];
       // (one with more than one paragraph stays as saved: `said` is its first's)
-      return now && cell && !cell.runs?.some((x) => x.text?.includes('\n')) && now !== (cell.paras?.[0]?.align ?? cell.align ?? (Array.isArray(tb.align) ? tb.align[c] : undefined) ?? usual(c)) ? { ...cell, align: now, ...(cell.paras?.[0]?.align ? { paras: cell.paras.map(({ align: _, ...p }) => p) } : {}) } : cell;
+      return now && cell && !cell.runs?.some((x) => x.text?.includes('\n')) && now !== (cell.paras?.[0]?.align ?? cell.align ?? (Array.isArray(tb.align) ? tb.align[c] : undefined) ?? usual(c)) ? { ...cell, align: now, ...(cell.paras?.[0]?.align ? { paras: cell.paras.map((p, k) => { if (k || !p) return p; const { align: _, ...rest } = p; return rest; }) } : {}) } : cell;
     })) });
     const withRows = (tb: TableData): TableData => {
       const rowH = resized(tb.rowH);
@@ -4689,7 +4697,7 @@ class Reader {
     let shaded = false;
     if (kid(spPr, 'solidFill')) fill = this.color(kid(spPr, 'solidFill'));
     else if (kid(spPr, 'gradFill')) {
-      // shaded: light to the full colour (the last stop, of those that show most)
+      // shaded: light to the full colour (the last stop that shows)
       fill = this.color(mainStop(kid(spPr, 'gradFill')));
       shaded = true;
     } else if (kid(spPr, 'pattFill')) {
@@ -5855,7 +5863,7 @@ function ungrouped(doc: Doc, tag: string | undefined, groups: OwnGroup[]): void 
   const whole = new Set(Array.isArray(saved) ? saved.filter(savedGroup) : []);
   if (!whole.size) return;
   const still = new Map<number, OwnGroup[]>();
-  for (const g of groups) if (whole.has(g.grp)) still.set(g.grp, [...(still.get(g.grp) ?? []), g]);
+  for (const g of groups) if (whole.has(g.grp)) { const list = still.get(g.grp); if (list) list.push(g); else still.set(g.grp, [g]); }
   const out = (x: { id: number; grp?: number }) => x.grp !== undefined && whole.has(x.grp) && !isApart(doc, x.id)
     && !still.get(x.grp)?.some((g) => (x.id >= g.from && x.id < g.to) || g.tables.some((tb) => tb.made === x.id));
   const none = { grp: undefined, grpPath: undefined, grpName: undefined };

@@ -282,10 +282,10 @@ function selGroup(doc: Doc, sel: Selection): number | undefined {
   return gs.size === 1 ? [...gs][0] : undefined;
 }
 
-/** The group a diagram is in: all of it, its frame, shapes and connectors; undefined for none. */
+/** The group a diagram is in: its frame's (Group gives it to the frame alone), where none of its shapes and connectors is in another; undefined for none. */
 function diagramGroup(g: SlideParts['diagrams'][number]): number | undefined {
   const grp = g.frame.grp;
-  return [...g.shapes, ...g.connectors].every((x) => x.grp === grp) ? grp : undefined;
+  return [...g.shapes, ...g.connectors].every((x) => x.grp === grp || x.grp === undefined) ? grp : undefined;
 }
 
 /** One group the things of a structure's or scheme's picture are in (drawingGroups). */
@@ -1619,9 +1619,14 @@ class Writer {
     const first = out.length, grpOf: (number | undefined)[] = [];
     // (the groups PowerPoint has in more than one piece: with something else stacked among their things, with a
     // placeholder, which PowerPoint can't have in a group, or not written as one)
+    // (and those with a thing in a picture or diagram that also holds something outside the group: PowerPoint can't have it in the group)
+    const mixed = [
+      ...drawings.filter((d) => selGroup(doc, d.sel) === undefined).flatMap((d) => drawingGroups(doc, d.sel, new Set(), 0, false, new Set()).map((x) => x.p[0])),
+      ...parts.diagrams.filter((d) => diagramGroup(d) === undefined).flatMap((d) => [d.frame, ...d.shapes, ...d.connectors].flatMap((x) => (x.grp === undefined ? [] : [x.grp]))),
+    ];
     const pieces = new Map<number, number>();
     for (const j of list) if (j.grp !== undefined) pieces.set(j.grp, (pieces.get(j.grp) ?? 0) + 1);
-    this.splitGroups = new Set([...this.splitGroups, ...brokenGroups(list), ...[...played].filter((g) => (pieces.get(g) ?? 0) > 1)]);
+    this.splitGroups = new Set([...this.splitGroups, ...brokenGroups(list), ...[...played].filter((g) => (pieces.get(g) ?? 0) > 1), ...mixed]);
     this.loneGroups = new Set([...pieces].filter(([g, n]) => n === 1 && !this.splitGroups.has(g)).map(([g]) => g));
     for (const j of list) {
       const n = out.length;
@@ -1641,7 +1646,7 @@ class Writer {
       let e = k + 1;
       while (g !== undefined && e < out.length - first && grpOf[e] === g) e++;
       const box = g !== undefined && e - k > 1 && !animated.has(g) ? (boxes ??= groupBoxes(doc, lostPics)).get(g) : undefined;
-      if (box) { whole.add(g!); wrapped.push(groupXml(id++, groupName(doc, g!) ?? `Group ${id - 2}`, box, out.slice(first + k, first + e).join(''))); } else pushAll(wrapped, out.slice(first + k, first + e));
+      if (box) { if (!this.splitGroups.has(g!)) whole.add(g!); wrapped.push(groupXml(id++, groupName(doc, g!) ?? `Group ${id - 2}`, box, out.slice(first + k, first + e).join(''))); } else pushAll(wrapped, out.slice(first + k, first + e));
       k = e;
     }
     out.splice(first, out.length - first, ...wrapped);
