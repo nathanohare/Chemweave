@@ -200,10 +200,10 @@ export class Session {
     await this.record();
     await this.writeOwn();
     let got = await this.takeIn(true);
-    // (what was wrong with the project file is so until it is read again)
+    // (what was wrong with the project file, or had not arrived, is so until it is read again)
     const add = (more: Got, isRead: boolean): void => {
       const where = new Set(more.problems.map((p) => p.where).filter(Boolean));
-      got = { isChanged: got.isChanged || more.isChanged, brought: [...got.brought, ...more.brought], missing: [...new Set([...got.missing, ...more.missing])], problems: [...got.problems.filter((p) => !where.has(p.where) && (p.where || !isRead || p.what === 'older')), ...more.problems] };
+      got = { isChanged: got.isChanged || more.isChanged, brought: [...got.brought, ...more.brought], missing: [...new Set([...got.missing, ...more.missing])], problems: [...got.problems.filter((p) => !where.has(p.where) && (!isRead || p.what === 'older' || (p.where && p.what !== 'later'))), ...more.problems] };
     };
     for (let i = 0; i < TRIES; i++) {
       const at = await this.store.project();
@@ -278,7 +278,11 @@ export class Session {
   private openShared(files: Files, problems: Problem[]): ReturnType<typeof openHistory> | null {
     try {
       const got = openHistory(files);
-      if (got.history.id === this.history.id) return got;
+      if (got.history.id === this.history.id) {
+        // (the project as it was before anyone's changes, saved again)
+        if (!got.had && this.shared.size) problems.push({ what: 'older', where: '' });
+        return got;
+      }
       if (got.had && isSameProject(got.history.state.items, this.state.items)) return got;
       // (saved by a program that knows of no history: what was in the project file before is what it was made from)
       if (!got.had && isSameProject(got.history.state.items, this.state.items)) {
@@ -305,19 +309,20 @@ export class Session {
       addEntries(from, madeFrom(was, items), history.ranks);
       record(from.state, { who: 'outside-start', by: '', at: '' }, items);
       const all: Blobs = new Map([...theirs.blobs, ...this.blobs]), both = mergeChecked(history, from, all, this.who).state, mine = both.view(this.who).items;
-      const next: History = { id: theirs.history.id, state: newState(items), ranks: new Map() };
-      record(next.state, { who: this.who, by: this.me.by, at: this.now().toISOString() }, mine);
+      const next: History = { id: theirs.history.id, state: newState(items), ranks: new Map() }, at = this.now().toISOString();
       const sides = [{ by: '', items: both.items }, ...both.conflicts.filter((c) => c.state === 'open' && c.kind !== 'check').map((c) => {
         const t = stateAt(both, both.entries.length), who = 'outside-side';
         addEntry(t, { who, by: '', at: '' }, { decisions: [decisionOn(t, c, 'accept')] });
         return { by: c.by, items: t.view(who).items };
-      })];
-      sides.forEach(({ by, items: its }, i) => {
-        if (!differences(its, mine).length) return;
-        const t = newState(items), who = `outside-${hashOf(new TextEncoder().encode(`${this.who} ${next.id} ${i}`)).slice(0, 16)}`;
-        const e = record(t, { who, by, at: this.now().toISOString() }, its);
-        if (e) addEntries(next, [e]);
-      });
+      })].filter((x) => differences(x.items, mine).length).map((x, i) => ({ ...x, who: `outside-${hashOf(new TextEncoder().encode(`${this.who} ${next.id} ${i}`)).slice(0, 16)}` }));
+      const each = [{ by: this.me.by, items: mine, who: this.who }, ...sides];
+      for (const x of each) {
+        const t = newState(items), same = (k: string): boolean => items.get(k)?.value === x.items.get(k)?.value;
+        // (what one side has as the other history starts would be no change of theirs, and the other side would just replace it: said as one, back from the other's)
+        for (const o of each) if (differences(x.items, o.items).some(same)) record(t, { who: x.who, by: x.by, at }, o.items);
+        record(t, { who: x.who, by: x.by, at }, x.items);
+        addEntries(next, t.entries);
+      }
       this.history = next; this.start = startFile(next);
     } catch (e) { problems.push(problemOf(e, '')); return false; }
     if (this.merge(theirs.history, theirs.blobs, '', problems)) return true;
@@ -343,6 +348,8 @@ export class Session {
   private async takeChanges(problems: Problem[]): Promise<void> {
     const sources: { name: string; entries: Entry[] }[] = [], have = new Set(this.state.entries.map((e) => e.id));
     for (const [name, file] of await this.readAll(problems)) {
+      // (its own is written again when this copy went on with another history)
+      if (file.history !== this.history.id && name === this.ownFile) continue;
       if (file.history !== this.history.id) { problems.push({ what: 'other', where: name }); continue; }
       for (const e of file.entries) if (!this.shared.has(e.id)) this.absent.add(e.id);
       const fresh = file.entries.filter((e) => !have.has(e.id));

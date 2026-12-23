@@ -58,22 +58,32 @@ export const startOf = (h: History): unknown[] => [...h.state.start].sort((a, b)
  * value back by hand there, which looks the same; what was saved here then stays.)
  */
 export function madeFrom(h: History, items: Items): Entry[] {
-  const most = (entries: readonly Entry[]): { entries: Entry[]; size: number; over: Set<string> } => {
+  /** What the project has that these entries don't make: how many changes, and for each the entries whose versions it replaces. */
+  interface Fit { entries: Entry[]; size: number; over: Map<string, string[]> }
+  const known = new Map<string, Fit>();
+  const fit = (entries: readonly Entry[]): Fit => {
+    const id = entries.map((e) => e.id).join(' '), was = known.get(id);
+    if (was) return was;
     const t: History = { id: h.id, state: newState(h.state.start), ranks: new Map() };
     addEntries(t, entries, h.ranks);
     const { changes, deletions } = changesOf(t.state, '', items);
-    return { entries: t.state.entries, size: changes.length + (deletions?.length ?? 0), over: new Set([...changes.flatMap((c) => c.over), ...(deletions ?? []).flatMap((d) => [...d.of, ...d.with])]) };
+    const got: Fit = { entries: t.state.entries, size: changes.length + deletions.length, over: new Map([...changes.map((c): [string, string[]] => [c.key, c.over]), ...deletions.map((d): [string, string[]] => [`deleted ${d.ids.join(' ')}`, [...d.of, ...d.with]])]) };
+    known.set(id, got);
+    return got;
   };
-  let now = most(h.state.entries);
-  const tried = new Set<string>();
-  // bounded: each round tries one more of the entries
-  for (;;) {
-    const e = [...now.entries].reverse().find((x) => !tried.has(x.id) && now.over.has(x.id));
-    if (!e) return now.entries;
-    tried.add(e.id);
-    // (what was made after it can't be there without it)
-    const less = most(now.entries.filter((x) => x !== e && !(hasSeen(x, e) && x.n > e.n)));
-    if (less.size < now.size) now = less;
+  /** Without an entry, and what was made after it: that can't be there without it. */
+  const without = (f: Fit, e: Entry): Fit => fit(f.entries.filter((x) => x !== e && !(hasSeen(x, e) && x.n > e.n)));
+  const last = (f: Fit, ids: readonly string[]): Entry | undefined => [...f.entries].reverse().find((x) => ids.includes(x.id));
+  // bounded: each round leaves out at least one of the entries
+  for (let now = fit(h.state.entries); ;) {
+    let less: Fit | null = null;
+    for (const key of now.over.keys()) {
+      // (back through the versions of this one thing, until the project fits better: it may have been saved more than once since)
+      for (let f = now, e = last(f, f.over.get(key)!); e; e = last(f, f.over.get(key) ?? [])) { f = without(f, e); if (f.size < now.size) { less = f; break; } }
+      if (less) break;
+    }
+    if (!less) return now.entries;
+    now = less;
   }
 }
 

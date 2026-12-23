@@ -86,8 +86,10 @@ async function tidy(folder: BackupFolder, made: string, now: Date): Promise<void
   const known = new Set(all.map((b) => b.name));
   for (const n of loose) {
     const bytes = await folder.read(n);
+    // (gone already: another window's tidying took it, and puts it back if it must)
+    if (!bytes) continue;
     await folder.remove(n);
-    for (const b of await backups(folder)) if (!known.has(b.name) && bytes) {
+    for (const b of await backups(folder)) if (!known.has(b.name)) {
       const l = await listed(folder, b.name);
       if (!l || l.some(([, h]) => n === `files/${h}`)) { await folder.write(n, bytes); break; }
     }

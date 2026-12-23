@@ -89,4 +89,21 @@ describe('a person’s own copies of a shared project', () => {
     expect(made).not.toBe(null);
     expect(await openBackup(f, made!.name)).toEqual({ files, damaged: [] });
   });
+  it('a file that a second window took and a third one keeps again stays', async () => {
+    const f = new Folder();
+    for (let i = 0; i < 30; i++) await backUp(f, project(`text ${i}`), at(i * 24 * 3));
+    let made: { name: string } | null = null, isBusy = false, gone = '';
+    const old = (await backups(f)).at(-1)!, files = (await openBackup(f, old.name))!.files, remove = f.remove.bind(f), read = f.read.bind(f);
+    f.remove = async (n) => { if (n === old.name) gone = 'soon'; return remove(n); };
+    // (read here just after the second window took it, and kept by the third before this one goes on)
+    f.read = async (n) => {
+      if (gone !== 'soon' || !n.startsWith('files/') || isBusy) return read(n);
+      isBusy = true; await remove(n);
+      made = await backUp(f, files, at(24 * 200 + 1), 'three');
+      return null;
+    };
+    await backUp(f, project('last'), at(24 * 200), 'one');
+    expect(made).not.toBe(null);
+    expect(await openBackup(f, made!.name)).toEqual({ files, damaged: [] });
+  });
 });

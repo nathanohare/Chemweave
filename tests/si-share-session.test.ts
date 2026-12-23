@@ -360,6 +360,21 @@ describe('a shared SI project', () => {
     expect(new Set([shared, JSON.stringify(c.other).includes('60') ? '60' : '71'])).toEqual(new Set(['60', '71']));
   });
 
+  it('a conflict stays open whichever of its sides the other history starts with', async () => {
+    for (const start of ['71', '60', '50']) for (const other of [false, true]) {
+      const { cloud, a, b } = await two();
+      await a.yield(C, '71').keep(); await b.yield(C, '60').keep(); settle(cloud); await a.keep();
+      if (other) a.edit((p) => p.compound(C2, (o) => { o.values.name = { text: 'Mine' }; }));
+      for (const { name } of await b.pc.changeFiles()) await b.pc.removeChange(name);
+      b.pc.put('P.chemsi', plain(inFile(b.pc), (p) => set(p, C, start)));
+      await (await new User(b.pc, 'C').open()).edit((p) => p.compound(C, (o) => { o.values.name = { text: 'New' }; })).save(); settle(cloud);
+      expect(await a.save(), `${start} ${other}`).toMatchObject({ saved: true, problems: [] });
+      expect([a.percent(C), read(a.files, C).values.name.text, a.open_.length], `${start} ${other}`).toEqual(['71', 'New', start === '50' ? 2 : 1]);
+      // (a third value, that the other program put there, waits too)
+      expect(new Set([read(inFile(a.pc), C).values.yield.percent, ...a.open_.map((c) => JSON.parse(c.other!).yield.percent)]), `${start} ${other}`).toEqual(new Set(['60', '71', ...(start === '50' ? ['50'] : [])]));
+    }
+  });
+
   it('an older copy saved by a program that knows no history takes back nothing', async () => {
     const { cloud, a, b } = await two(), old = inFile(b.pc);
     pdf(a, 'new'); await a.yield(C, '71').save(); settle(cloud); await b.keep();
@@ -371,6 +386,20 @@ describe('a shared SI project', () => {
     b.pc.put('P.chemsi', plain(old, (p) => set(p, C2, '83')));
     const c = await new User(b.pc, 'C').open();
     expect([c.percent(C), c.percent(C2)]).toEqual(['71', '83']);
+  });
+
+  it('an older copy takes back nothing when a field was saved several times since, by one or by two', async () => {
+    for (const names of ['aaa', 'aba', 'abb']) for (const from of [0, 1, 2]) {
+      const { cloud, a, b } = await two(), old: Files[] = [inFile(a.pc)];
+      let v = 70;
+      for (const n of names) { const u = n === 'a' ? a : b; await u.keep(); await u.yield(C, String(++v)).save(); settle(cloud); old.push(inFile(a.pc)); }
+      await b.keep(); a.pc.put('P.chemsi', withoutHistory(old[from])); settle(cloud);
+      expect(await b.save(), `${names} ${from}`).toMatchObject({ saved: true, problems: [{ what: 'older', where: '' }] });
+      settle(cloud); await a.keep();
+      for (const u of [a, b]) expect([u.percent(C), u.open_.length], `${names} ${from}`).toEqual(['73', 0]);
+      a.pc.put('P.chemsi', withoutHistory(old[from]));
+      expect((await new User(a.pc, 'D').open()).percent(C)).toBe('73');
+    }
   });
 
   it('an older copy with the same field changed waits as a conflict, when it is seen to be older', async () => {
@@ -435,6 +464,17 @@ describe('a shared SI project', () => {
     await a.yield(C, '71').save(); settle(cloud); const second = inFile(b.pc);
     expect((await b.save()).saved).toBe(true); expect(inFile(b.pc)).toBe(second);
     expect(b.percent(C)).toBe('71');
+  });
+
+  it('a change file that arrives while the project is saved is not said to be missing afterwards', async () => {
+    const { cloud, a, b } = await two();
+    await b.yield(C2, '82').save(); b.pc.syncAll();
+    const file = a.pc.due.find((p) => p.startsWith('changes/'))!;
+    a.pc.sync(file, true);
+    a.yield(C, '71'); a.pc.between = () => { a.pc.syncAll(); };
+    expect(await a.save()).toMatchObject({ saved: true, problems: [] });
+    expect([a.percent(C), a.percent(C2)]).toEqual(['71', '82']);
+    settle(cloud);
   });
 
   it('says why the project file was not saved, also when a version beside it is damaged', async () => {
@@ -509,9 +549,13 @@ describe('and a program that knows nothing of it', () => {
     if (r() < 0.6) saveOld(pick(pcs));
     for (const u of users) await u.open();
     const typed: string[] = [];
+    // (one field each, that nobody else changes)
+    const own: [id: string, field: string][] = [[C2, 'yield'], [C, 'yield'], [C2, 'name']], lastTyped = new Map<number, string>();
+    const valueOf = (f: Files, [id, field]: [string, string]): string => { const v = read(f, id).values[field]; return field === 'yield' ? v?.percent : v?.text; };
     for (let i = 0; i < 40; i++) {
       const u = pick(users), act = r();
-      if (act < 0.25) { const v = `w${++n}w`; typed.push(v); u.edit((p) => p.files.set(p.path(pick([C, C2]), 'compound.json').replace('compound.json', `spectra/${v}.pdf`), enc(v))); }
+      if (act < 0.15) { const at = users.indexOf(u), [id, field] = own[at], v = `v${++n}`; lastTyped.set(at, v); u.edit((p) => p.compound(id, (o) => { o.values[field] = field === 'yield' ? { percent: v } : { text: v }; })); }
+      else if (act < 0.25) { const v = `w${++n}w`; typed.push(v); u.edit((p) => p.files.set(p.path(pick([C, C2]), 'compound.json').replace('compound.json', `spectra/${v}.pdf`), enc(v))); }
       else if (act < 0.45) await u.keep();
       else if (act < 0.6) await u.save();
       else if (act < 0.65) { old.push(inFile(u.pc)); saveOld(u.pc); }
@@ -519,6 +563,11 @@ describe('and a program that knows nothing of it', () => {
     }
     for (let i = 0; i < 4; i++) for (const u of users) { settle(cloud); const got = await u.save(); if (i === 3) expect([got.saved, got.problems.filter((p) => !p.where)]).toEqual([true, []]); }
     settle(cloud);
+    // (in the project, or waiting there where two copies had begun a history each; always so in their own copy)
+    for (const [at, v] of lastTyped) {
+      expect(valueOf(users[at].files, own[at]), `${own[at].join(' ')} of one's own`).toBe(v);
+      expect([valueOf(inFile(pcs[2]), own[at]), ...users[(at + 1) % 3].open_.map((c) => c.other ?? '')].some((x) => x === v || x?.includes(`"${v}"`)), `${own[at].join(' ')} ${v}`).toBe(true);
+    }
     for (const v of typed) expect([...inFile(pcs[2]).keys()].some((p) => p.endsWith(`/spectra/${v}.pdf`)), v).toBe(true);
   });
 });
