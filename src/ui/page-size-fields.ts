@@ -1,14 +1,15 @@
 import { PAPER } from '../model';
 import type { Field } from './ask';
+import { inchesRead, inchesShown, lengthUnit } from './length-unit';
 
 /**
- * Page Setup displays paper dimensions in inches, including its half-inch margins. `paper` is the
+ * Page Setup displays paper dimensions in inches or centimeters (Settings ▸ Units), including its half-inch margins. `paper` is the
  * Paper choice the window opens with. Choosing Custom Size puts back the size last typed for it, or
  * else the last real size (so the boxes are never left blank after No page). Picking the other
  * Orientation swaps a custom width and height; a size typed by hand is otherwise kept as typed.
  */
 export function pageSizeFields(width: number, height: number, paper?: string): Field[] & { way: NonNullable<Field['follow']> } {
-  const inches = (points: number) => String(Math.round((points + 72) / 72 * 100) / 100);
+  const inches = (points: number) => inchesShown((points + 72) / 72);
   // (the height a swap gives, worked out as the width changes: by then the width's box holds the height)
   let swappedHeight: string | undefined;
   // the custom size last typed
@@ -19,7 +20,7 @@ export function pageSizeFields(width: number, height: number, paper?: string): F
     let custom: string | undefined;
     let prev = paper;
     return {
-      name, label, value: inches(value), type: 'number', unit: 'in',
+      name, label, value: inches(value), type: 'number', unit: lengthUnit(),
       disabledWhen: (v) => v.paper !== 'custom',
       follow: (v, changed) => {
         if (changed !== 'paper' && changed !== 'way') return undefined;
@@ -61,9 +62,15 @@ function wayOf(v: Record<string, string>): 'portrait' | 'landscape' | undefined 
 /** Orientation shows which way up a custom size typed by hand is. */
 export const followTypedSize: NonNullable<Field['follow']> = (v, changed) => (v.paper === 'custom' && (changed === 'w' || changed === 'h') ? wayOf(v) : undefined);
 
-/** The page's width and height in points (inside the half-inch margins) that Page Setup's answers give: a paper size turned to the Orientation picked, a custom size as typed. */
-export function pageSizeOf(got: Record<string, string>): { w: number; h: number; name?: string } {
+/** The page's width and height in points (inside the half-inch margins) that Page Setup's answers give: a paper size turned to the Orientation picked, a custom size as typed. `was`: the page's size before; a side left as it was shown (or swapped with the other) stays exactly that, not the rounded number in its box. */
+export function pageSizeOf(got: Record<string, string>, was?: { w: number; h: number } | null): { w: number; h: number; name?: string } {
   const p = PAPER.find((x) => x.name === got.paper);
-  if (!p) return { w: Math.max(72, (Number(got.w) || 8.5) * 72 - 72), h: Math.max(72, (Number(got.h) || 11) * 72 - 72) };
+  if (!p) {
+    const side = (typed: string, usual: number) => {
+      for (const s of was ? [was.w, was.h] : []) if (typed.trim() === inchesShown((s + 72) / 72)) return s;
+      return Math.max(72, ((inchesRead(typed, NaN) || usual) - 1) * 72);
+    };
+    return { w: side(got.w ?? '', 8.5), h: side(got.h ?? '', 11) };
+  }
   return (got.way === 'landscape') === p.w > p.h ? { w: p.w, h: p.h, name: p.name } : { w: p.h, h: p.w, name: p.name };
 }

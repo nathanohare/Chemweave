@@ -40,7 +40,7 @@ import { hasChangesAnywhere } from './document/revisions';
 import { adoptSaved } from './io/document-file';
 import {
   FileRef, FileHandle, FileType, CDXML, CDX, CDS, MOL, RXN, MRV, KET, CML, CDJSON, CHEM_EXCHANGE, PPTX, SLIDES_OPEN_ONLY, XLSX, XLSM, SHEET_OPEN_ONLY, CSV, SDF, DOCX, RTF, ODT, CHEMSI, TABLE_TEXT_EXTENSIONS, openBytesDialog, readOpenedPath, saveFileDialog, savesAsDownload, writeFile, canSaveInPlace, askSaveChanges, holdSaveQuestion, saveQuestionOpen,
-  showError, withExtension, extensionOf, baseName, readPath, pathExists, stampOf, sameFile,
+  showError, withExtension, extensionOf, baseName, readPath, pathExists, stampOf, sameFile, readRef,
 } from './io/files';
 import type { OpenFiles } from './io/save-copy';
 import type { FileStamp } from './keep/recovery';
@@ -1029,7 +1029,7 @@ export class Workspace {
     const at = (): OpenAt => ({ behind: !!o.behind, into: o.into, listedBy: o.listedBy });
     // (a workspace or an SI project opens others, and makes no tab of its own: not held)
     const ext = extensionOf(file);
-    if (ref.kind === 'handle' && ext !== WORKSPACE.extension && ext !== CHEMSI.extension && ext !== 'zip') return this.openHandle(ref.handle, () => this.openBytesNow(bytes, name, ref, file, stamp, at()));
+    if (ref.kind === 'handle' && ext !== WORKSPACE.extension && ext !== CHEMSI.extension && ext !== 'zip') return this.openHandle(ref.handle, (now) => this.openBytesNow(now ?? bytes, name, ref, file, now ? undefined : stamp, at()));
     if (ref.kind !== 'path' || ext === WORKSPACE.extension || ext === CHEMSI.extension) return this.openBytesNow(bytes, name, ref, file, stamp, at());
     for (const [path, run] of this.opening) {
       if (!samePath(path, ref.path)) continue;
@@ -1047,9 +1047,14 @@ export class Workspace {
   /** The browser's files being opened now (Chrome and Edge), in the order asked, each with when it is done. */
   private openingHandles: { handle: FileHandle; done: Promise<void> }[] = [];
 
-  /** `open` a browser's file once an earlier opening of the same one is done, so it finds that one's tab. */
-  private async openHandle(handle: FileHandle, open: () => Promise<boolean>): Promise<boolean> {
-    const earlier = [...this.openingHandles];
+  /**
+   * `open` a browser's file once an earlier opening of the same one is done, so it finds that one's tab; and once a save
+   * to it is: with what the file holds then, as the browser empties it before it is written.
+   */
+  private async openHandle(handle: FileHandle, open: (now?: Uint8Array) => Promise<boolean>): Promise<boolean> {
+    const saves = [...this.going].map((g) => ({ handle: g.handle, done: g.over, save: true }));
+    const earlier: { handle: FileHandle; done: Promise<void>; save?: boolean }[] = [...this.openingHandles, ...saves];
+    let saved = false;
     let finish = () => {};
     const me = { handle, done: new Promise<void>((r) => { finish = r; }) };
     this.openingHandles.push(me);
@@ -1059,8 +1064,9 @@ export class Workspace {
         let timer: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([o.done, new Promise<void>((r) => { timer = setTimeout(r, OPEN_WAIT_MS); })]);
         clearTimeout(timer);
+        saved ||= !!o.save;
       }
-      return await open();
+      return await open((saved && await readRef({ kind: 'handle', handle })) || undefined);
     } finally {
       finish();
       this.openingHandles.splice(this.openingHandles.indexOf(me), 1);

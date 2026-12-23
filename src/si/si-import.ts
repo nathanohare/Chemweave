@@ -440,11 +440,11 @@ export function parseHrms(textIn: string): [Values, string, string] {
   // a dash that stands apart from the formula with a word after it is the sentence's own ("C10H12NO2 − found")
   const c = search(rx('\\bcalc(?:ulate)?d\\.?\\s*(?:mass\\s*)?(?:for\\s*)?(?P<f>[\\[(]?(?:\\[\\d+[A-Z][a-z]?\\]|[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z])(?:\\[\\d+[A-Z][a-z]?\\]|[A-Za-z0-9⁰¹²³⁴⁵⁶⁷⁸⁹])*[\\])]?(?:\\s*[•·]?[+⁺⁻]|\\s*[•·][\\-−]|[\\-−]|\\s+[\\-−](?!\\s*[A-Za-z])|\\s*[•·])?[•·]?)?', 'i'), text);
   if (c) {
-    // (a charge written as a superscript, C6F6⁻, is read as one written on the line)
+    // (a charge written as a superscript, C6F6⁻, is read as one written on the line; how many charges, C10H16N2²⁺, the adduct says)
     let printed = c.group('f') ?? '';
     // (a dash apart from the formula is the sentence's own when the ion is written as a cation)
     if (a && /^[[(]/.test(a[0]) && /\+[•·]?$/.test(value.adduct)) printed = printed.replace(/\s[-−]$/, '').trimEnd();
-    let f = trimEndChars(printed.replace(/\s/g, ''), '•·').replace(/[•·]([+\-−⁺⁻])$/, '$1').replace(/⁻$/, '−').replace(/⁺$/, '+').replace(/\[(\d+[A-Z][a-z]?)\]/g, '{$1}').replace(/[[\]()]/g, '').replace(/\{(\d+[A-Z][a-z]?)\}/g, '[$1]');
+    let f = trimEndChars(printed.replace(/\s/g, ''), '•·').replace(/[•·]([+\-−⁺⁻])$/, '$1').replace(/⁻$/, '−').replace(/⁺$/, '+').replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2}([+−])$/, '$1').replace(/\[(\d+[A-Z][a-z]?)\]/g, '{$1}').replace(/[[\]()]/g, '').replace(/\{(\d+[A-Z][a-z]?)\}/g, '[$1]');
     // (a formula written with bracketed labels and no counts, "[13C]O", is a formula; labels made from
     // superscripts are not enough on their own: "[¹³C]glucose", "³HPLC")
     const bracketed = /\[\d+[A-Z]/.test(f);

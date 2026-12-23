@@ -1,0 +1,140 @@
+// @vitest-environment jsdom
+//
+// Small leftovers of saves in a browser, recovery copies, units, CSV files and HRMS lines (coordinators #2032).
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Doc } from '../src/model';
+import { newDocument } from '../src/document/document';
+import { Workspace, type WorkspaceHooks } from '../src/workspace';
+import type { FileHandle } from '../src/io/files';
+import { Recovery } from '../src/keep/recovery';
+import { memoryStore } from '../src/keep/store';
+import { bookFromText, csvText } from '../src/io/sheet-files';
+import { parseDelimited } from '../src/sheet/csv';
+import { parseHrms } from '../src/si/si-import';
+import { sizeName } from '../src/deck/deck';
+import { pageSizeFields, pageSizeOf } from '../src/ui/page-size-fields';
+import { setLengthUnit } from '../src/ui/length-unit';
+import { axialStyle } from '../src/chem/stereo';
+import { StylePanel } from '../src/ui/style-panel';
+import type { Selection } from '../src/editor/editor';
+import { askNewman } from '../src/ui/newman-dialog';
+import { analysisPrefs, setAnalysisPrefs } from '../src/chem/analysis-prefs';
+
+const cdxml = (n: number) => `<?xml version="1.0"?><CDXML><page><fragment>${Array.from({ length: n }, (_, i) => `<n p="${i * 14} 0"/>`).join('')}</fragment></page></CDXML>`;
+
+describe('a browser’s file opened while it is being saved', () => {
+  it('opens as the save leaves it, not as the browser emptied it', async () => {
+    const hooks: WorkspaceHooks = {
+      leave: () => {}, enter: () => {}, changed: () => {}, flash: () => {},
+      pptx: { async picture() { return null; }, async svgToPng() { return new Uint8Array(4); } },
+      measure: (t, s) => t.length * s * 0.5,
+      sheets: { read: async () => { throw new Error('no'); }, write: async () => '' },
+      documents: { read: async () => ({ doc: newDocument(), warnings: [] }), write: async () => new Uint8Array() },
+    };
+    const host = new Doc(), ws = new Workspace(host, hooks);
+    let held = '';
+    // (the picker makes a new handle each time)
+    const handle = (): FileHandle => ({
+      name: 'Scheme.cdxml', isSameEntry: async () => true, createWritable: async () => ({ write: async () => {}, close: async () => {} }),
+      getFile: async () => ({ arrayBuffer: async () => new TextEncoder().encode(held).buffer }) as unknown as File,
+    });
+    // (an export to it: the browser has emptied the file as it was chosen, File System Access API, showSaveFilePicker step 8)
+    const saving = await ws.takeHandle(handle());
+    const opened = ws.openBytes(new Uint8Array(), 'Scheme.cdxml', { kind: 'handle', handle: handle() }, 'Scheme.cdxml');
+    await new Promise((r) => setTimeout(r, 10));
+    held = cdxml(3);
+    saving.end();
+    expect(await opened).toBe(true);
+    expect(ws.active.name).toBe('Scheme.cdxml');
+    expect(host.atoms.size).toBe(3);
+  });
+});
+
+describe('the recovery copy of a tab', () => {
+  it('goes as the tab is closed', async () => {
+    const store = memoryStore(), r = new Recovery(store, 'me');
+    const tab = (id: number) => ({ id, name: `${id}.cdxml`, mode: 'drawing' as const, path: null, stamp: null, dirty: true, token: 1, copy: async () => ({ name: 'x.cdxml', data: new TextEncoder().encode(cdxml(id)) }) });
+    await r.copy([tab(1), tab(2)]);
+    const files = async () => (await store.list('recovery/me')).map((f) => f.name).filter((n) => n.startsWith('tab-'));
+    expect(await files()).toHaveLength(2);
+    await r.closed(1);
+    expect(await files()).toEqual(['tab-2.cdxml']);
+    await r.closed(7);
+    expect(await files()).toEqual(['tab-2.cdxml']);
+  });
+});
+
+it('a CSV file with commas is read back in the same columns, whatever its fields hold', () => {
+  for (const text of ['Name\nA; B\nC; D\n', 'x\n1\t2\n3\t4\n', 'a;b;c,d\ne;f;g,h\n']) {
+    const wb = bookFromText('', 'Example');
+    parseDelimited(text, ',').forEach((row, r) => row.forEach((v, c) => { if (v) wb.edit('Type', () => wb.sheet.setInput(r, c, v)); }));
+    const csv = csvText(wb.sheet, ',');
+    expect(parseDelimited(csv)).toEqual(parseDelimited(text, ','));
+  }
+  // (one read back right anyway stays as it was)
+  const plain = bookFromText('Name,Note\nA,b; c\nD,e\n', 'Example');
+  expect(csvText(plain.sheet, ',')).toBe('Name,Note\r\nA,b; c\r\nD,e\r\n');
+});
+
+it('Import SI reads the formula of an ion printed with its charge of two', () => {
+  // (nicotine, C10H14N2, PubChem CID 89594, with two protons)
+  expect(parseHrms('HRMS (ESI) m/z: [M+2H]²⁺ calcd for C10H16N2²⁺ 82.0651; found 82.0650.')[2]).toBe('C10H16N2+');
+  expect(parseHrms('HRMS (ESI) m/z: [M+H]⁺ calcd for C10H15N2⁺ 163.1230; found 163.1231.')[2]).toBe('C10H15N2+');
+});
+
+it('conformers listed in the Newman Projection window follow the energy unit as it changes', async () => {
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.removeAttribute('open'); };
+  const was = analysisPrefs(), use = (energy: 'kJ/mol' | 'kcal/mol') => setAnalysisPrefs({ ...was, units: { ...was.units, energy } });
+  use('kcal/mol');
+  const end = { atom: 2, angle: 0, label: 'H', size: 0 };
+  const conf = { view: { front: [end], back: [{ ...end, atom: 3, angle: 60 }], frontAtom: 0, backAtom: 1, dihedral: 60 }, energy: 1, index: 0 };
+  const got = askNewman(
+    { reversed: false, kind: 'newman', source: 'stable', index: 0, turn: 0, method: 'mmff', mark: false, linked: false, ideal: true, wedges: true, rs: false, text: { auto: true } } as Parameters<typeof askNewman>[0],
+    { xtb: false, hasStereo: () => false, list: async () => [conf], drawn: async () => conf, paint: () => {}, stop: () => {} } as unknown as Parameters<typeof askNewman>[1], false);
+  const table = () => document.querySelector('dialog.newman-dialog .np-list')!.textContent!;
+  await vi.waitFor(() => expect(table()).toContain('1.00'));
+  use('kJ/mol');
+  // (1 kcal is 4.184 kJ, ISO 80000-5)
+  expect(table()).toContain('kJ/mol');
+  expect(table()).toContain('4.18');
+  document.querySelector<HTMLButtonElement>('dialog.newman-dialog [data-act=cancel]')!.click();
+  await got;
+  setAnalysisPrefs(was);
+});
+
+describe('lengths in centimeters', () => {
+  afterEach(() => { setLengthUnit('in'); });
+  it('Page Setup shows and reads its custom size in them, and a side left alone keeps its length', () => {
+    setLengthUnit('cm');
+    // (US Letter inside half-inch margins, 540 by 720 pt, on paper 8.5 by 11 in)
+    const [w, h] = pageSizeFields(540, 720, 'custom');
+    expect([w.value, w.unit, h.value]).toEqual(['21.59', 'cm', '27.94']);
+    // (a page of 541.23 by 720 pt: 21.63 cm is not quite that)
+    const odd = pageSizeFields(541.23, 720, 'custom');
+    expect(pageSizeOf({ paper: 'custom', way: 'portrait', w: odd[0].value!, h: '25.4' }, { w: 541.23, h: 720 })).toEqual({ w: 541.23, h: 648 });
+    expect(pageSizeOf({ paper: 'custom', way: 'landscape', w: odd[1].value!, h: odd[0].value! }, { w: 541.23, h: 720 })).toEqual({ w: 720, h: 541.23 });
+  });
+  it('a slide size with no name is told in them', () => {
+    expect(sizeName({ w: 720, h: 720 }, 'cm')).toBe('25.4 × 25.4 cm');
+    expect(sizeName({ w: 720, h: 720 })).toBe('10 × 10 in');
+  });
+});
+
+describe('what the Style panel says of an axis', () => {
+  afterEach(() => { axialStyle.helicity = false; });
+  it('is P or M when Settings says so, as its label does', () => {
+    const doc = new Doc();
+    const id = doc.edit('make', () => doc.addAtom(0, 0, 6).id);
+    doc.stereo = { atom: () => 'Ra', bond: () => null, settled: true } as unknown as Doc['stereo'];
+    axialStyle.helicity = true;
+    const section = document.createElement('section'), body = document.createElement('div');
+    section.append(Object.assign(document.createElement('h2'), { textContent: 'Style' }));
+    document.body.replaceChildren(section, body);
+    const p = new StylePanel(section, body, doc, () => ({ atoms: new Set([id]), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() }) as Selection, () => {});
+    p.refresh(true);
+    // (Ra is M: IUPAC 2013, P-92.1.2.2.3, for a chirality axis)
+    expect(body.textContent).toContain('Calculated: M');
+  });
+});
