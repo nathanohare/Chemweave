@@ -6,7 +6,7 @@
 
 import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
-import { cleanPara, fitParas, paraCount, paraRange } from '../text/paragraphs';
+import { cleanPara, copiedParas, fitParas, paraCount, paraRange } from '../text/paragraphs';
 import type { FieldCode } from './fields';
 import type { DocObject, DocText } from './document';
 import { decide, parseRev } from './revisions';
@@ -70,7 +70,7 @@ export function partFromSelection(t: Pick<DocText, 'runs' | 'paras'>, start: num
     const { pageBreak: _a, colBreak: _b, section: _s, marks: _m, ...rest } = p;
     return rest;
   });
-  return { name: name.trim() || 'Quick Part', runs: rt.normalizeRuns(runs), paras: ps };
+  return { name: name.trim() || 'Quick Part', runs: rt.normalizeRuns(runs), paras: copiedParas(ps, text, start, end) };
 }
 
 // ---------------------------------------------------------------- cover pages

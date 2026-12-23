@@ -8063,9 +8063,7 @@ export class Editor {
       if (to !== x.display) wedged.push([x.id, to]);
     }
     const name = `Flip ${axis === 'h' ? 'Horizontal' : 'Vertical'}${keep ? ', Keeping Configuration' : ''}`;
-    // atoms drawn in perspective (a chair) show their configuration by their depth too
     const ids = snap.atoms.map((x) => x.id);
-    const deep = ids.filter((id) => doc.atoms.get(id)?.depth);
     // the chiral axes (a biaryl's) of the structures flipped: one ring of BINOL flipped on its own is
     // the other atropisomer, whether or not the wedge is on that ring
     const whole = new Set<number>();
@@ -8086,6 +8084,8 @@ export class Editor {
     });
     this.lastFlipHaworths = haworths.length;
     this.changed();
+    // atoms drawn in perspective (a chair, a flattened one given its depths by the flip) show their configuration by their depth too
+    const deep = ids.filter((id) => doc.atoms.get(id)?.depth);
     // (a plain flip makes the mirror image only where there is a configuration: depth on a plain
     // cyclohexane chair shows none)
     // (an H-Dot or H-Dash shows a configuration too)
