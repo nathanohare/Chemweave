@@ -182,10 +182,10 @@ it('SIGMA takes every group by its name in the Hammett table', () => {
 it('Raise Charge Digits names unsure charges in reading order over several areas', () => {
   const { wb, mode, flashes } = rig();
   // charges written as IUPAC's Red Book 2005 has them (IR-4.4.2.2), before the digits are raised
-  wb.build(() => { [[0, 0, 'O2-'], [0, 1, 'Fe3+'], [2, 0, 'N3-'], [2, 1, 'Ca2+']].forEach(([r, c, v]) => wb.sheet.setInput(r as number, c as number, v as string)); });
+  wb.build(() => { [[0, 0, 'I3-'], [0, 1, 'Fe3+'], [2, 0, 'N3-'], [2, 1, 'Ca2+']].forEach(([r, c, v]) => wb.sheet.setInput(r as number, c as number, v as string)); });
   mode.view.selectAreas([R(2, 0, 2, 1), R(0, 0, 0, 1)]);
   mode.run('cell-raise-charges');
-  expect(flashes.at(-1)).toContain('O2-');
+  expect(flashes.at(-1)).toContain('I3-');
   const raised = () => [wb.sheet.cell(0, 1), wb.sheet.cell(2, 1)].map((c) => !!c?.runs?.some((r) => r.pos === 'sup'));
   expect(raised()).toEqual([true, true]);
   wb.undo();
