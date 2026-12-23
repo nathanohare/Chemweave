@@ -297,7 +297,8 @@ export function fillOf(e: Element): 'dark' | 'pale' | null {
   const css = (styleDecl(e, 'background-color') ?? styleDecl(e, 'background') ?? (old && /^(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(old) ? `#${old}` : old) ?? '').slice(0, 500).replace(/url\([^)]*\)/gi, ' ');
   for (const [word] of css.matchAll(/[a-z]{1,20}\([^)]*\)|[^\s,/]+/gi)) {
     const c = colorChannels(word);
-    if (c) return c[3] === 0 ? null : pale(c) ? 'pale' : 'dark';
+    // (one more see-through than not leaves the page behind it to go by)
+    if (c) return c[3] < 0.5 ? null : pale(c) ? 'pale' : 'dark';
   }
   return null;
 }
@@ -445,7 +446,7 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
     const n: Ctx = { ...c };
     const tag = el.tagName.toUpperCase();
     // (a table with a dark column counts as dark: pale text in its other columns shows on nothing else either)
-    const fill = fillOf(el) ?? (tag === 'TABLE' && [...el.children].some((x) => (x.tagName === 'COL' || x.tagName === 'COLGROUP') && [x, ...x.children].some((y) => fillOf(y) === 'dark')) ? 'dark' : null);
+    const fill = (tag === 'TABLE' && [...el.children].some((x) => (x.tagName === 'COL' || x.tagName === 'COLGROUP') && [x, ...x.children].some((y) => fillOf(y) === 'dark')) ? 'dark' : fillOf(el));
     if (fill) n.behind = fill;
     if (tag === 'PRE') n.pre = true;
     const ws = styleDecl(el, 'white-space');

@@ -41,9 +41,9 @@ export interface IndexedFile {
  * password is told by the password and no longer indexed as empty (one an earlier build indexed as
  * having no structures is read again), 8 since a structure the chemistry engine gave no answer for
  * is asked again (an earlier build kept it as one that can't be read) and a slide's compound numbers
- * are found at the slide's own scale.
+ * are found at the slide's own scale, 9 since a figure flipped in a document is read as it is shown.
  */
-export const INDEX_VERSION = 8;
+export const INDEX_VERSION = 9;
 
 /**
  * The files a search couldn't read, for its status line: each name, with "has a password" for a

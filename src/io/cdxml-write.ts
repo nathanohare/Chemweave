@@ -11,7 +11,7 @@ import { cdxmlRootAt } from './cdxml-sniff';
 import { guidesText } from '../editor/guides';
 import { CdxmlSource, PARTIAL, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, isChartFrame, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, type HighlightStyle, type MorphStep } from '../model';
 import { arrowRoles, interpretArrow, isStepArrow, isStepArrowAmong, isStep, itemsFor, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
-import { SYMBOLS, valenceOfBonds } from '../chem/elements';
+import { hasImplicitH, implicitHydrogens, SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { diatomicBridge } from '../chem/diatomic-bridge';
 import { givenPairs, headDonations } from '../chem/given-pairs';
 import { labelBonds, atomLabelGraph, chargedDiatomic, unreadIon, readingBonds, labelSpec, layoutLabel, labelDir, hydronium, labelGraph, readAsWritten, labelJoinAt, tokenize, isGenericLabel, fileLabelZ, Measure, MiniGraph, kekulize, labelLook, labelPieces, isCarbonylLabel, CARBONYL_LIGAND } from '../chem/labels';
@@ -1628,10 +1628,12 @@ class CdxmlWriter {
       // (the hydrogens the label shows, so ChemDraw reads "N" as N with none, as this program does;
       // left out for a ChemDraw label that gave none, whose hydrogens are the valence rule's)
       if (a.fileLabel && a.hByRule) n.removeAttribute('NumHydrogens');
-      // (H+ and H on its own are the hydrogen itself: none on it)
-      else n.setAttribute('NumHydrogens', String(toks.filter((t) => t.text === 'H').reduce((s, t) => s + Math.max(1, t.count), g.atoms[0].z === 1 ? -1 : 0)));
+      // (H+ and H on its own are the hydrogen itself: none on it; HD has one on its D)
+      else n.setAttribute('NumHydrogens', String(toks.filter((t) => t.text === 'H').reduce((s, t) => s + Math.max(1, t.count), toks.every((t) => t.text === 'H') ? -1 : 0)));
       // (a charge typed in the label, Cl−, Na+ or OH−, is the node's too, as ChemDraw writes it: it reads the charge there, not in the text)
-      if (!a.charge && g.atoms[0].charge) n.setAttribute('Charge', String(g.atoms[0].charge));
+      // (not an O−, C− or N+ on its own with no hydrogens written: with its charge beside it, it is read as hydroxide, methanide or ammonium)
+      const bare = !(this.doc.adj.get(a.id) ?? []).length && !g.atoms[0].hCount && hasImplicitH(g.atoms[0].z) && implicitHydrogens(g.atoms[0].z, 0, g.atoms[0].charge) > 0;
+      if (!a.charge && g.atoms[0].charge && !bare) n.setAttribute('Charge', String(g.atoms[0].charge));
       return;
     }
     // (a CO on a metal is carbon monoxide giving its lone pair, C⁻≡O⁺ with no hydrogen, as the molfile

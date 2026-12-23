@@ -313,13 +313,15 @@ function givesMetalPair(doc: Doc, id: number, ids: ReadonlySet<number>): boolean
 }
 
 /**
- * Whether an atom is an aluminum, gallium, indium or thallium with more bonds in the group than its three and its
+ * Whether an atom is a boron, aluminum, gallium, indium or thallium with more bonds in the group than its three and its
  * charge stand for: one is a lone pair given to it, the chloride's in a ring of two AlMe2 bridged by Cl, and a
- * SMILES with all of them ordinary bonds is one no program reads.
+ * SMILES with all of them ordinary bonds is one no program reads. (Not given-pairs.ts pairsWanted, which counts the
+ * drawing's bonds: here only the group's own count, and a charge typed in the label, AlMe2−, does too.)
  */
 function takesPair(doc: Doc, id: number, ids: ReadonlySet<number>): boolean {
-  const a = doc.atoms.get(id)!, z = metalZ(a);
-  if (z === 5 || !GROUP_13.has(z)) return false;
+  const a = doc.atoms.get(id)!;
+  const z = a.label ? atomLabelGraph(a, 1)?.atoms[0]?.z ?? metalZ(a) : a.z;
+  if (!GROUP_13.has(z)) return false;
   const inside = (doc.adj.get(id) ?? []).filter((bid) => { const b = doc.bonds.get(bid)!; return !outsideValence(b) && ids.has(b.a1 === id ? b.a2 : b.a1); }).length;
   const charge = a.charge + (a.label ? atomLabelGraph(a, inside)?.atoms[0]?.charge ?? 0 : 0);
   return inside > 0 && inside + bondsAt(doc, a) - doc.degree(id) - 3 + Math.min(0, charge) > 0;

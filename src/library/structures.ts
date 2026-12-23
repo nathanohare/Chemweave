@@ -16,12 +16,12 @@ import { chargedWithRepeats, groupedIonFragments, groupedIons, placeSpecies } fr
 import { readCdxml } from '../io/cdxml';
 import { chemDrawText, isCdx } from '../io/cdx';
 import type { Selection } from '../editor/editor';
-import { snapshot, transform } from '../editor/arrange';
 import { extensionOf, SHEET_OPEN_ONLY, SLIDES_OPEN_ONLY } from '../io/files';
 import { DOC_OPEN_ONLY } from '../io/doc-sniff';
 import { addQueryCounts, chemFormatOf, FOREIGN_EXTENSIONS, molfileToKeep, molNoteSentences, readScene, repeatsToWrite, sceneToDoc, type MolNoteSource, type QueryCounts } from '../io/chem-formats';
 import type { DocText } from '../document/document';
-import { usedObjects, type DocObject } from '../document/document';
+import { shownFigure } from '../document/shown-figure';
+import { usedObjects } from '../document/document';
 import type { Workbook } from '../sheet/workbook';
 import { colOf, rowOf } from '../sheet/refs';
 import { structureDoc } from '../sheet/structure-doc';
@@ -242,22 +242,6 @@ export const SEARCHED_EXTENSIONS = ['cdxml', 'cdx', ...WORD_ZIPS, ...SLIDE_ZIPS,
 
 // (a ZIP's whole signature, as opening a file checks: PK\x03\x04, or an empty one's PK\x05\x06)
 const zip = (b: Uint8Array) => b[0] === 0x50 && b[1] === 0x4b && ((b[2] === 3 && b[3] === 4) || (b[2] === 5 && b[3] === 6));
-
-/**
- * A document's figure as a drawing whose structures are the ones shown on the page: a figure flipped
- * one way (Arrange > Rotate) shows the mirror image of the drawing it keeps, so the drawing is
- * turned over, its wedges as they are seen. Both flips together are a half turn, which mirrors nothing. A figure
- * flipped up and down is turned over left for right too: the same structure turned half way round,
- * with its compound number still under it. Ids are the figure's own.
- */
-export function shownFigure(o: Extract<DocObject, { kind: 'drawing' }>, style: DocStyle): Doc {
-  const d = structureDoc(o.contents, style);
-  if (!!o.flipH === !!o.flipV || !d.atoms.size) return d;
-  const all = { atoms: new Set(d.atoms.keys()), bonds: new Set(d.bonds.keys()), captions: new Set(d.captions.keys()), arrows: new Set(d.arrows.keys()), shapes: new Set(d.shapes.keys()) };
-  const snap = snapshot(d, all, plainMeasure(d));
-  d.bulk(() => transform(d, snap, (p) => ({ x: -p.x, y: p.y }), true));
-  return d;
-}
 
 /** The structures in a document's figures, in the order they come in the text. */
 export function foundInDocument(t: DocText): Found[] {
