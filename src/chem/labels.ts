@@ -2120,8 +2120,8 @@ function anionLast(items: Item[], ext: number): Item[] | null {
   // (not HSO4, whose H is the anion's, but the OH of FeOHSO4)
   const hydroxide = n > 4 && isHydroxide(items[n - 4], before);
   if (metal.count > 1 || !OXYANION_LIGANDS[name] || name === 'NO3' || (isH(before) && !hydroxide)) return items;
-  // (an SO3 only after an OH, oxo or halide: after an organic group it is that group's sulfonate, CuMeSO3 and CuCF3SO3)
-  if (name === 'SO3' && !hydroxide && !(/^(?:O|F|Cl|Br|I)\d?$/.test(itemText(before)) && items.slice(0, -3).every((x) => itemText(x) !== 'C'))) return items;
+  // (an SO3 only after an OH, oxo, halide or a ligand in brackets, Pd(OH)SO3: after an organic group it is that group's sulfonate, CuMeSO3 and CuCF3SO3)
+  if (name === 'SO3' && !hydroxide && !(!isBond(before) && 'group' in before) && !(/^(?:O|F|Cl|Br|I)\d?$/.test(itemText(before)) && items.slice(0, -3).every((x) => itemText(x) !== 'C'))) return items;
   return [...items.slice(0, -2), { group: anion, count: 1, charge: '' }];
 }
 
