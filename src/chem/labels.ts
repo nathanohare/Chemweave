@@ -3978,6 +3978,12 @@ function buildLabel(label: string, ext: number, charge = 0, mass = 0): LabelRead
 function readLabel(label: string, ext: number, charge: number, mass = 0): LabelRead {
   const r: LabelRead = { g: null, over: [] };
   if (!NICKNAMES[label]) label = metalFormula(label);
+  // (an ion in square brackets with its charge after them, [Fe(CN)6]3− or [PF6]−, as it is without them: Fe(CN)6³⁻, PF6⁻)
+  const boxed = NICKNAMES[label] ? null : /^\[([^[\]]{1,80})\]([2-8]?[+\-−])$/.exec(plainSigns(label));
+  if (boxed) {
+    const own = readLabel(boxed[1] + [...boxed[2]].map((c) => (c === '+' ? '⁺' : '⁰¹²³⁴⁵⁶⁷⁸⁹'[Number(c)] ?? '⁻')).join(''), ext, charge, mass);
+    return { ...own, ...(own.pos ? { pos: new Map([...own.pos].map(([at, k]) => [at + 1, k])) } : {}) };
+  }
   // (a complex in brackets, (FeOHSO4), or [Cu(NH3)4] with its 2+ beside it, by what is in them)
   const inner = NICKNAMES[label] ? null : bracketedComplex(label);
   if (inner) {
@@ -4668,6 +4674,9 @@ export function atomLabelGraph(a: { label?: string | null; group?: string; charg
     }
     return g.atoms.length ? g : null;
   }
+  // (an ion in square brackets with its charge beside it, [PF6] or [NH4], by what is in them, as a ChemDraw file opens [PF6]−)
+  const inner = a.charge && !NICKNAMES[a.label ?? ''] ? /^\[([^[\]]{1,80})\]$/.exec(a.label?.trim() ?? '')?.[1] : undefined;
+  if (inner) return atomLabelGraph({ label: inner, charge: a.charge }, ext, bonds);
   // (N2 given its + by the charge tool, on one bond, is the diazonium N2+ is: N≡N, whose first N the + goes on)
   if (a.charge === 1 && ext === 1 && a.label?.trim() === 'N2') return labelGraph(a.label, 0);
   // (SO2 with a − beside it, from the charge tool or a file, is a sulfinate, S(=O)O−, not an S− with two oxo)

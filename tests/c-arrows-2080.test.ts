@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+
 // Counts and charges over an arrow, charges of ligand labels, N2 on a metal, and copies of part of a drawing
 // (coordinators #2080 and #2071), read by the real chemistry engine.
 // One describe for each line of changes/c-arrows-2080.md, in its order.
@@ -9,6 +11,8 @@ import { textRuns } from '../src/chem/arrow-text';
 import { labelNumber } from '../src/chem/compound-numbers';
 import { expandLigand } from '../src/chem/expand';
 import { bracketsAround } from '../src/objects';
+import { readCdxml } from '../src/io/cdxml';
+import { writeCdxml } from '../src/io/cdxml-write';
 import { savedMolfile, smilesMolfile } from '../src/chem/molfile';
 import { looksLikeId } from '../src/editor/tied-look';
 import { Doc, type Atom, type Bond } from '../src/model';
@@ -116,5 +120,18 @@ describe('Expand Label on a Cp', () => {
     d.edit('Expand', () => { ids = expandLigand(d, [...d.atoms.values()].find((a) => a.label)!.id); });
     const middle = [...d.atoms.values()].find((a) => a.multi)!;
     expect(ids).toContain(middle.id);
+  });
+});
+
+describe('an ion typed in square brackets with a bond to it', () => {
+  it('is read, and is the same when a ChemDraw file is opened again', async () => {
+    // no source needed: the formulas typed, with the ion on the other end of the bond
+    for (const [label, z, formula] of [['[Fe(CN)6]3-', 26, 'C6FeKN6 2−'], ['[Fe(CN)6]³⁻', 26, 'C6FeKN6 2−'], ['[PF6]-', 15, 'F6KP'], ['[BF4]-', 5, 'BF4K'], ['[Cu(NH3)4]2+', 29, 'ClCuH12N4+'], ['[NMe4]+', 7, 'C4H12ClN']] as const) {
+      const d = new Doc(), minus = label.endsWith('+');
+      d.edit('ion', () => { const a = d.addAtom(0, 0, z, { label }).id, b = d.addAtom(20, 0, minus ? 17 : 19, { charge: minus ? -1 : 1 }).id; d.addBond(a, b, 1, 'ionic'); });
+      const was = await read(d);
+      expect(was.formula, label).toBe(formula);
+      expect(await read(readCdxml(writeCdxml(d)).doc), label).toEqual(was);
+    }
   });
 });
