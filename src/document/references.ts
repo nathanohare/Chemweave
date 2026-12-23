@@ -191,7 +191,8 @@ export function surname(author: string): string {
   const a = author.trim(), group = groupName(a);
   if (group !== null) return group;
   if (a.includes(',')) return a.split(',')[0].trim();
-  if (groupLike(a)) return a;
+  // (U. S. LEE, with a space between, is a person's)
+  if (groupLike(a) && (GROUP_WORD.test(a) || !/^[A-Z]\. [A-Z]\. /.test(a))) return a;
   const parts = a.split(/\s+/);
   return parts[parts.length - 1] ?? '';
 }
@@ -611,7 +612,10 @@ const LATEX_LETTERS: Record<string, string> = { o: 'ø', O: 'Ø', ss: 'ß', ae: 
 const SUPERSCRIPT = /\^\s*(?:\{((?:[^{}]|\{[^{}]*\})*)\}|(\\(?:math(?:rm|it|bf|sf|tt|cal|normal)|text(?:rm|it|bf|sf|tt|up|normal)?|operatorname|boldsymbol)\s*\{[^{}]*\}|\\[A-Za-z]+|[^\s\\{}]))/g;
 
 /** What is raised in LaTeX: the characters its commands stand for (and the dot of a radical, .- or (2.)-), without its other commands, braces, signs of math and signs of more scripts. */
-const raisedText = (s: string): string => superText(s.replace(/\\([A-Za-z]+)\s*/g, (_c, k: string) => latexChar(k) ?? '').replace(/[{}^_$]/g, '').replace(/^(\d*|\(\d*)\.(?=\)?[-+]$)/, '$1•'), '\ue007');
+const raisedText = (s: string): string => superText(s.replace(/\\([A-Za-z]+)\s*/g, (_c, k: string) => latexChar(k) ?? '').replace(/[{}^_$]/g, '').replace(/^(\d*|\(\d*)\.(?=\)?[-+]$)/, '$1•').replace(/^\.$/, '•'), '\ue007');
+
+/** The same in braces where it starts with a letter, or it would run into the name of a command before it (\alpha^{D}). */
+const raisedGroup = (s: string): string => { const r = raisedText(s); return /^[A-Za-z]/.test(r) ? `{${r}}` : r; };
 
 /** Where the brace opened at each place is closed; one that isn't is not there. (\{ and \} are characters.) */
 function closingBraces(t: string): Map<number, number> {
@@ -634,11 +638,11 @@ function ceAsText(t: string): string {
     if (m.index < from || end === undefined) continue;
     out += t.slice(from, m.index);
     let at = start;
-    for (const s of t.slice(start, end).matchAll(/\^\s*(?:((?:\\(?!d?frac)[A-Za-z]+\s*)?\{)|(\\[A-Za-z]+(?:[-+](?![-+>A-Za-z]))?|\d*\.[-+](?![-+>A-Za-z])|\.(?!\d)|\d*[-+]|\d*[mnxyz][-+](?![A-Za-z])|[IVX]+(?![A-Za-z])|\d+))/g)) {
+    for (const s of t.slice(start, end).matchAll(/\^\s*(?:((?:\\(?!d?frac)[A-Za-z]+\s*)?\{)|(\\[A-Za-z]+(?:[-+](?![-+>A-Za-z]))?|\d*\.(?:\+|-(?:(?=->|[A-Z][a-z]?\^?\d?\+)|(?![->A-Za-z])))|\.(?!\d)|\d*[-+]|\d*[mnxyz][-+](?![A-Za-z])|[IVX]+(?![A-Za-z])|\d+))/g)) {
       const i = start + s.index, brace = i + s[0].length - 1;
       if (i < at) continue;
       const to = s[1] ? close.get(brace)! : i + s[0].length;
-      out += t.slice(at, i).replace(/_(?=[\d{])/g, '') + raisedText((s[1] ? s[1].slice(0, -1) + t.slice(brace + 1, to) : s[2]).replace(/^\.$/, '•'));
+      out += t.slice(at, i).replace(/_(?=[\d{])/g, '') + raisedGroup((s[1] ? s[1] + t.slice(brace + 1, to) + '}' : s[2]));
       at = s[1] ? to + 1 : to;
     }
     out += t.slice(at, end).replace(/_(?=[\d{])/g, '');
@@ -668,7 +672,7 @@ export function delatex(text: string): string {
   t = t.replace(/\{?\\(ss|ae|AE|aa|AA|o|O|l|L)\}?(?![A-Za-z])/g, (_m, k: string) => LATEX_LETTERS[k]);
   // math, between two $ signs: they and the signs of its scripts go, and a space only ends a command's name (a lone $ is a dollar sign)
   // (two prices, $5 and $10, are no math: the second sign has a space before it and a digit after)
-  const raised = (_m: string, group?: string, one?: string) => raisedText(group ?? one ?? '');
+  const raised = (_m: string, group?: string, one?: string) => raisedGroup(group ?? one ?? '');
   const math = (all: string, m: string, at: number, whole: string) => (/\s$/.test(m) && /^\d/.test(whole.slice(at + all.length, at + all.length + 1)) ? all : m.replace(/\^\s*(?:\{\s*)?\\circ(?![A-Za-z])\s*\}?/g, '°').replace(SUPERSCRIPT, raised).replace(/[\^_]/g, '')
     .replace(/\\([A-Za-z]+)\s*/g, (cmd, k: string) => latexChar(k) ?? cmd));
   t = t.replace(/\$\$?([^$]*)\$\$?/g, math).replace(/\\textsuperscript\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g, raised);

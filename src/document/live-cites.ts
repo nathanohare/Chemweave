@@ -166,7 +166,9 @@ function cslName(a: string): Json {
 export function withPeople(was: Reference, now: Reference): Reference {
   if (!now.live?.item || now.live.app === 'endnote') return now;
   if (!was.authors.some((a) => groupName(a)?.includes(',') && !now.authors.includes(a) && now.authors.includes(authorShown(a)))) return now;
-  return { ...now, live: { ...now.live, item: { ...now.live.item, author: namedAuthors(now.authors).named.map(cslName) } } };
+  // (the others as the manager has them, with what is not kept here, such as a particle)
+  const had = new Map((Array.isArray(now.live.item.author) ? (now.live.item.author as Json[]) : []).map((a) => [cslAuthors({ author: [a] })[0], a]));
+  return { ...now, live: { ...now.live, item: { ...now.live.item, author: namedAuthors(now.authors).named.map((a) => had.get(a) ?? cslName(a)) } } };
 }
 
 /**
@@ -317,7 +319,9 @@ export function endNoteRecord(r: Reference): string {
     const gone = new Set([...groups.keys()].filter((a) => !here.has(bare(a))).flatMap(words));
     // (a word shared only as the name's last, which was not the group's last, is a family name, "Jane Example" for Example Chemicals, and so is any after an initial)
     const lastGone = new Set([...groups.keys()].filter((a) => !here.has(bare(a))).map((a) => words(a).pop()));
-    const personal = (a: string) => { const w = words(a), all = a.trim().split(/\s+/), last = w[w.length - 1]; return all.length > 1 && (/^\p{Lu}\.?$/u.test(all[0]) || (all.length < 4 && all.every((x) => /^\p{Lu}/u.test(x)) && !w.slice(0, -1).some((x) => gone.has(x)) && !lastGone.has(last))); };
+    /** Whether all the words of a group taken out are among these. */
+    const whole = (w: string[]) => [...groups.keys()].some((g) => !here.has(bare(g)) && words(g).length > 1 && words(g).every((x) => w.includes(x)));
+    const personal = (a: string) => { const w = words(a), all = a.trim().split(/\s+/), last = w[w.length - 1]; return all.length > 1 && !whole(w) && (/^\p{Lu}\.$/u.test(all[0]) || (all.length < 4 && !/^(?:\p{Lu}+|New|Global|National|International|European|American)$/u.test(all[0]) && all.every((x) => /^\p{Lu}/u.test(x)) && !w.slice(0, -1).some((x) => gone.has(x)) && !lastGone.has(last))); };
     renamed = (a) => gone.size > 0 && !/[,{}]/.test(a) && !names.has(a) && (groupLike(a) || (words(a).some((w) => gone.has(w)) && !personal(a)));
     const was = refFromEndNote(rec, r.id);
     // (as in cslFromRef: a title kept with its tags is EndNote's own)

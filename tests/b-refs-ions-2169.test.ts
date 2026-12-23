@@ -10,12 +10,13 @@ import * as cites from '../src/document/live-cites';
 import { editReference } from '../src/ui/references-dialog';
 import { parsePmids } from '../src/library/online';
 import { paraText } from '../src/si/si-import-read';
-import { parseHrms } from '../src/si/si-import';
+import { parseCompound, parseData, parseHrms } from '../src/si/si-import';
 
 describe('LaTeX in references', () => {
   const ce = (x: string) => delatex(`\\ce{${x}}`);
   it('a radical\'s dot straight before an arrow or a bond is no charge', () => {
     expect([ce('NO^.->P'), ce('R^.-X'), ce('O2^.-'), ce('CO2^.- + H+')]).toEqual(['NO•->P', 'R•-X', 'O2•⁻', 'CO2•⁻ + H+']);
+    expect([ce('O2^.-->O2'), ce('O2^.-Na+'), ce('NO^.+->P'), ce('O2^.-+ H+')]).toEqual(['O2•⁻->O2', 'O2•⁻Na+', 'NO•⁺->P', 'O2•⁻+ H+']);
   });
   it('a radical\'s dot before its element or in brackets is a dot', () => {
     expect([ce('^.OH'), ce('H2O + ^.CH3'), ce('NO^{(2.)-}'), ce('NO^{.}')]).toEqual(['•OH', 'H2O + •CH3', 'NO⁽²•⁾⁻', 'NO•']);
@@ -24,11 +25,14 @@ describe('LaTeX in references', () => {
     expect([delatex('Y$^\\mathrm{2+}$'), delatex('SO$_4^\\text{2-}$'), delatex('R$^\\bullet$'), delatex('10$^6$')]).toEqual(['Y²⁺', 'SO4²⁻', 'R•', '10⁶']);
     expect([ce('R^\\bullet{}'), ce('Y^\\mathrm{2+}')]).toEqual(['R•', 'Y²⁺']);
   });
+  it('a raised word stays after a command', () => {
+    expect([delatex('$\\lambda^\\mathrm{max}$'), delatex('$\\alpha^{D}$'), ce('Fe^\\mathrm{III}'), ce('M^\\mathrm{n+}'), ce('^\\text{nat}Cu')]).toEqual(['λmax', 'αD', 'FeIII', 'Mⁿ⁺', 'natCu']);
+  });
 });
 
 describe('Groups as authors', () => {
   it('an acronym of two parts is named whole in lists', () => {
-    expect([surname('U.S. EPA'), surname('J. R. ROE'), surname('Jane Roe'), surname('IUPAC')]).toEqual(['U.S. EPA', 'ROE', 'Roe', 'IUPAC']);
+    expect([surname('U.S. EPA'), surname('J. R. ROE'), surname('Jane Roe'), surname('IUPAC'), surname('U. S. ROE')]).toEqual(['U.S. EPA', 'ROE', 'Roe', 'IUPAC', 'ROE']);
     expect(shortLabel({ authors: ['U.S. EPA'], title: 'T', year: '2020' } as Reference)).toBe('U.S. EPA 2020');
   });
   const endNote = (names: string[], now: string[]) => {
@@ -39,7 +43,7 @@ describe('Groups as authors', () => {
     for (const name of ['Jane Example', 'J. Example', 'Jane A. Example']) expect(endNote(['Example Chemicals,'], [name]), name).toEqual([name]);
   });
   it('a group renamed is still a group in EndNote', () => {
-    for (const [was, name] of [['Example Team', 'Example Crew'], ['Example Team', 'New Team'], ['Example Chemicals', 'Example Society'], ['The Example Team', 'the example group']]) expect(endNote([`${was},`], [name]), name).toEqual([`${name},`]);
+    for (const [was, name] of [['Example Team', 'Example Crew'], ['Example Team', 'New Team'], ['Example Chemicals', 'Example Society'], ['The Example Team', 'the example group'], ['Example Chemicals', 'New Example'], ['Example Chemicals', 'B. Example Chemicals'], ['Example Team', 'A Team']]) expect(endNote([`${was},`], [name]), name).toEqual([`${name},`]);
   });
   it('a group whose braces are taken off in Edit Reference goes to Zotero as a person', async () => {
     HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
@@ -56,6 +60,9 @@ describe('Groups as authors', () => {
     };
     expect(await edit('Example, Jane')).toEqual({ ...item, author: [{ family: 'Example', given: 'Jane' }] });
     expect(await edit('{Example, Jane}')).toEqual(item);
+    const roe = { family: 'Roe', given: 'John', 'non-dropping-particle': 'van' }, two = { ...item, author: [...item.author, roe] };
+    const refOfTwo: Reference = { ...cites.refFromCsl(two), live: { app: 'zotero', id: '1', item: two } };
+    expect(cites.cslFromRef(cites.withPeople(refOfTwo, { ...refOfTwo, authors: ['Example, Jane', refOfTwo.authors[1]] })).author).toEqual([{ family: 'Example', given: 'Jane' }, roe]);
     // (a name kept without its braces by an older file is the group still)
     expect(cites.cslFromRef({ ...ref, authors: ['Example, Jane'] })).toEqual(item);
   });
@@ -65,6 +72,7 @@ describe('PubMed IDs', () => {
   it('a list number with a colon left at the end is no ID after a mark', () => {
     for (const t of ['PMID: 31234567 2:', 'PMID: 31234567 2: Doe J', 'PMID: 31234567\n2:\nPMID: 31234567']) expect(parsePmids(t), t).toEqual(['31234567']);
     expect(parsePmids('PMID: 31234567, 123:')).toEqual(['31234567', '123']);
+    expect(parsePmids('PMIDs: 123 456: notes')).toEqual(['123', '456']);
   });
   it('a list number left at the end without its full stop is no ID', () => {
     expect(parsePmids('1. 31234567 2. 31234568 3')).toEqual(['31234567', '31234568']);
@@ -73,6 +81,7 @@ describe('PubMed IDs', () => {
   });
   it('the numbers of a list of short IDs are none', () => {
     expect(parsePmids('1. 123 2. 456')).toEqual(['123', '456']);
+    expect(parsePmids('1. 123 2. 456 3')).toEqual(['123', '456']);
     expect(parsePmids('1. 123\n2. 456\n3. 789')).toEqual(['123', '456', '789']);
     expect(parsePmids('123 456 789')).toEqual(['123', '456', '789']);
     expect(parsePmids('1. 2. 3.')).toEqual(['1', '2', '3']);
@@ -92,14 +101,25 @@ describe('Charges in Import SI', () => {
   it('of a complex ion with groups in brackets are read', () => {
     expect([f('[Fe(CN)6]4−'), f('[Fe(CN)6]⁴⁻'), f('[Co(NH3)6]3+'), f('[Fe(CN)5(NO)]2-')]).toEqual(['FeC6N6⁴−', 'FeC6N6⁴−', 'CoN6H18³+', 'FeC5N5NO²−']);
     // (letters that are a ligand's name, not elements)
-    expect([f('[Rh(COD)2]+'), f('[Pd(OAc)3]−')]).toEqual(['', '']);
+    expect([f('[Rh(COD)2]+'), f('[Pd(OAc)3]−'), f('[Ru(CO)2(PPh3)]+')]).toEqual(['', '', '']);
+    expect([f('[Zn(OH)4]2–'), f('[Fe(CN)6] 4−'), f('[Pt(Cl)4]2-')]).toEqual(['ZnO4H4²−', 'FeC6N6⁴−', 'PtCl4²−']);
+  });
+  const read1 = (name: string, line: string) => { const c = parseCompound('1', name, []); parseData(line, c); return [c.values.hrms?.adduct, c.values.hrms?.formula]; };
+  it('of a metal\'s complex are its own, with no H added or lost', () => {
+    // (m/z from IUPAC's 2021 atomic masses: ferrocenium C10H10Fe+ 186.0126, as printed with it)
+    expect(read1('Complex 2', 'HRMS (ESI) m/z: calcd for [Fe(C5H5)2]+ 186.0126; found 186.0125.')).toEqual(['[M]+', 'C10H10Fe+']);
+    expect(read1('Complex 2', 'HRMS (ESI) m/z: found 52.9880, calcd for [Fe(CN)6]4−.')).toEqual(['[M]4−', 'C6FeN6⁴⁻']);
+  });
+  it('typed as two hyphens are one where the m/z says so', () => {
+    // (benzoate-like C10H13O2−, m/z 165.0921: the mass only has to fit one charge)
+    expect(read1('Acid 3', 'HRMS (ESI) m/z: calcd for C10H13O2-- 165.0921; found 165.0920.')).toEqual(['[M−H]−', 'C10H14O2']);
   });
   it('of a radical ion are read wherever its dot stands', () => {
-    for (const ion of ['C10H16N2•²⁺', 'C10H16N2² •⁺', 'C10H16N2²••⁺', '[C10H16N2]2•+', 'C10H16N2 2•+', '[C10H16N2]•²⁺']) expect(f(ion), ion).toBe('C10H16N2²+');
+    for (const ion of ['C10H16N2•²⁺', 'C10H16N2² •⁺', 'C10H16N2²••⁺', '[C10H16N2]2•+', 'C10H16N2 2•+', '[C10H16N2]•²⁺', 'C10H16N2•2+', 'C10H16N2⁺⁺']) expect(f(ion), ion).toBe('C10H16N2²+');
     expect(f('C10H16N2•+')).toBe('C10H16N2+');
   });
   it('are not a raised range of citations', () => {
-    expect([f('C10H16N2²–³'), f('C10H16N2¹²–¹⁴')]).toEqual(['C10H16N2', 'C10H16N2']);
+    expect([f('C10H16N2²–³'), f('C10H16N2¹²–¹⁴'), f('C10H16N2²– ³')]).toEqual(['C10H16N2', 'C10H16N2', 'C10H16N2']);
     expect(f('C4H4O4²–')).toBe('C4H4O4²−');
   });
   const run = (text: string, valign?: 'super' | 'sub', bold = false) => ({ text, bold, ...(valign ? { valign } : {}) });
@@ -113,5 +133,7 @@ describe('Charges in Import SI', () => {
     expect(read(run('2•', 'super'), run('+', 'super', true))).toBe('in C10H16N2²•+ now');
     expect(read(run('•', 'super', true), run('2+', 'super'))).toBe('in C10H16N2•²+ now');
     expect(read(run('2+', 'super'), run('3', 'super', true))).toBe('in C10H16N2²+3 now');
+    // (and with a footnote's letter after it)
+    expect(read(run('2−', 'super'), run('a', 'super', true))).toBe('in C10H16N2²−a now');
   });
 });

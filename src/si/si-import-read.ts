@@ -71,7 +71,7 @@ const SUPER_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
  * A raised charge of two or more, its sign last, with a radical's dots before or after the number or the sign. A range of
  * citations, 2–3, is none, also with a space after its dash; a plus makes none: 2+ and then citation 3.
  */
-const CHARGE = /^[•·]{0,2}\s?[2-9]\s?[•·]{0,2}\s?(?:[+⁺][•·]{0,2}|[\-−–⁻][•·]{0,2}(?=\s*(?:$|[,;])))/;
+const CHARGE = /^[•·]{0,2}\s?[2-9]\s?[•·]{0,2}\s?(?:[+⁺][•·]{0,2}|[\-−–⁻][•·]{0,2}(?!\s*\d))/;
 /**
  * The runs' text for matching. A superscript run of up to three digits set right after a letter,
  * digit or bracket and right before a capital letter (inside a formula, "C¹³CH5O2") keeps its
