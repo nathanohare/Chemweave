@@ -298,10 +298,13 @@ function oneGraphPiece(g: MiniGraph): boolean {
  * Does a drawn-out atom of the group give its lone pair to a metal in the group by an ordinary line that
  * the group's SMILES would count as one more bond, giving it a hydrogen (the P of PMe3, the S of SMe2, the
  * carbene C of an NHC)? Not an N with three bonds of its own (pyridine, NMe3): it has room for no
- * hydrogen, and its line to the metal is read back as the lone pair it is.
+ * hydrogen, and its line to the metal is read back as the lone pair it is. So does a diazoalkane's N2 label.
  */
 function givesMetalPair(doc: Doc, id: number, ids: ReadonlySet<number>): boolean {
   const a = doc.atoms.get(id)!;
+  // (a diazoalkane's N2, C=N⁺=N⁻→M)
+  const gives = a.label ? diatomicBridge(doc, a)?.gives : undefined;
+  if (gives !== undefined) { const b = doc.bonds.get(gives)!; return ids.has(b.a1 === id ? b.a2 : b.a1); }
   if (a.label) return false;
   const bonds = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b));
   if (!bonds.some((b) => otherIsMetal(doc, b, id) && ids.has(b.a1 === id ? b.a2 : b.a1))) return false;

@@ -12,7 +12,7 @@ import { plainText } from '../richtext';
 import { drawnOutMolfile } from './molfile';
 import { repeatGroups } from './polymer';
 import { flagOwners } from './chiral-flag';
-import { ionCharge, saltFragment } from './species';
+import { ionCharge } from './species';
 
 /** How compound IDs count: 1, 2, 3; 1a, 1b, 1c; a, b, c; A, B, C; i, ii, iii; I, II, III. */
 export type IdStyle = 'numbers' | 'letters' | 'lower' | 'upper' | 'roman' | 'ROMAN';
@@ -343,8 +343,33 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
 /** What parts the keys of a salt's ions in wholeKey. */
 const ION_JOIN = ' . ';
 
-/** Is `one` the key of an ion drawn alone and `salt` that of a grouped salt of it: the same compound, as far as a label can say? */
-const ionOf = (one: string, salt: string): boolean => one !== salt && !one.includes(ION_JOIN) && salt.split(ION_JOIN).includes(one);
+/**
+ * Can structures with these keys be one compound? The same one, or an ion drawn alone and a grouped salt
+ * of it (the counterion may be left out of a drawing).
+ */
+const mayBeOne = (p: string, q: string): boolean => {
+  const ionOf = (one: string, salt: string) => !one.includes(ION_JOIN) && salt.split(ION_JOIN).includes(one);
+  return p === q || ionOf(p, q) || ionOf(q, p);
+};
+
+/**
+ * The structure each item is part of for comparing labels, as lists of atoms: itself, or every ion of the
+ * grouped salt it is in, by the rule Number Compounds numbers salts by (saltLeaders), so that the salts of a
+ * scheme grouped as one figure stay compounds of their own.
+ */
+export function saltParts(doc: Doc, items: Item[]): Map<Item, number[][]> {
+  const out = new Map<Item, number[][]>();
+  for (const salt of saltLeaders(doc, items.filter((it) => it.atoms.length)).values()) {
+    const parts = salt.map((x) => x.atoms);
+    for (const it of salt) out.set(it, parts);
+  }
+  return out;
+}
+
+/** The key of a structure in these parts (saltParts), from each part's own (structureKeys): those that could be read, or undefined when none could. */
+export function partsKey(keys: ReadonlyMap<number, string>, parts: readonly number[][] | undefined): string | undefined {
+  return (parts ?? []).flatMap((p) => keys.get(p[0]) ?? []).sort().join(ION_JOIN) || undefined;
+}
 
 /**
  * Labels that clash: the same ID under structures that are not the same compound. Takes each
@@ -363,7 +388,7 @@ export function labelClashes(labels: { caption: number; text: string; key?: stri
     // (a structure that couldn't be read has no key, and is left out rather than guessed at)
     const known = ls.filter((l) => l.key);
     const all = [...new Set(known.map((l) => l.key!))];
-    const keys = new Set(all.filter((k) => !all.some((x) => ionOf(k, x))));
+    const keys = new Set(all.filter((k) => all.some((x) => !mayBeOne(k, x))));
     if (keys.size < 2) continue;
     for (const l of known) out.set(l.caption, `The label “${t}” is used for ${keys.size} different structures.`);
   }
@@ -446,15 +471,18 @@ export function nextNumber(doc: Doc, m: Measure): number {
   return max + 1;
 }
 
-/** Each compound label in a drawing with the structures (their atoms) it is under; captions marked to ignore warnings are left out. */
-function labelledStructures(doc: Doc, m: Measure): Map<string, number[][]> {
-  const out = new Map<string, number[][]>();
-  for (const [it, caps] of compoundLabels(schemeItems(doc, m), doc, doc.style.bondLength)) {
+/** Each compound label in a drawing with the structures (the atoms of each of their ions, saltParts) it is under; captions marked to ignore warnings are left out. */
+function labelledStructures(doc: Doc, m: Measure): Map<string, number[][][]> {
+  const out = new Map<string, number[][][]>();
+  const items = schemeItems(doc, m), labels = compoundLabels(items, doc, doc.style.bondLength);
+  if (!labels.size) return out;
+  const parts = saltParts(doc, items);
+  for (const [it, caps] of labels) {
     for (const c of caps) {
       const cap = c.caption === undefined ? undefined : doc.captions.get(c.caption);
       const text = cap && !cap.ignoreWarnings ? plainText(cap.runs).trim() : '';
       // (only labels with a compound number, 2, 2a or (±)-2: a short caption such as "Me" or "rt" is no label to warn about)
-      if (text && labelNumber(text) !== null && it.atoms.length) out.set(text, [...(out.get(text) ?? []), it.atoms]);
+      if (text && labelNumber(text) !== null && it.atoms.length) out.set(text, [...(out.get(text) ?? []), parts.get(it)!]);
     }
   }
   return out;
@@ -474,22 +502,12 @@ export async function pastedLabelClashes(doc: Doc, src: Doc, m: Measure, mSrc: M
   const shared = [...pasted.keys()].filter((t) => here.has(t));
   if (!shared.length) return [];
   // (a salt's grouped ions as one compound, as the label check here has them: each ion keyed, then compared together)
-  const frags = (d: Doc, side: Map<string, number[][]>) => {
-    const out: Set<number>[] = [], seen = new Set<number>();
-    for (const atoms of shared.flatMap((t) => side.get(t)!)) for (const x of saltFragment(d, atoms[0])) {
-      if (seen.has(x)) continue;
-      const f = d.fragmentOf(x);
-      for (const y of f) seen.add(y);
-      out.push(f);
-    }
-    return out;
-  };
+  const frags = (side: Map<string, number[][][]>) => shared.flatMap((t) => side.get(t)!).flat().map((atoms) => new Set(atoms));
   // (one numbering of R groups for both, so R1 here and R1 pasted are the same group)
   const generic = new Map<string, number>();
-  const [hereKeys, pastedKeys] = await Promise.all([structureKeys(doc, frags(doc, here), analyze, generic), structureKeys(src, frags(src, pasted), analyze, generic)]);
+  const [hereKeys, pastedKeys] = await Promise.all([structureKeys(doc, frags(here), analyze, generic), structureKeys(src, frags(pasted), analyze, generic)]);
   return shared.filter((t) => {
-    const known = (d: Doc, keys: ReadonlyMap<number, string>, side: Map<string, number[][]>) => side.get(t)!.flatMap((s) => wholeKey(d, keys, saltFragment(d, s[0])) ?? []);
-    const a = known(doc, hereKeys, here), b = known(src, pastedKeys, pasted);
-    return a.length > 0 && b.some((k) => !a.some((x) => x === k || ionOf(x, k) || ionOf(k, x)));
+    const a = here.get(t)!.flatMap((s) => partsKey(hereKeys, s) ?? []), b = pasted.get(t)!.flatMap((s) => partsKey(pastedKeys, s) ?? []);
+    return a.length > 0 && b.some((k) => !a.some((x) => mayBeOne(x, k)));
   });
 }

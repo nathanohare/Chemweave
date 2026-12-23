@@ -10,11 +10,11 @@ import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { structures } from '../src/cli/ops';
 import { compoundLabels } from '../src/chem/scheme-layout';
-import { labelClashes, pastedLabelClashes, structureKeys, wholeKey } from '../src/chem/compound-numbers';
+import { labelClashes, partsKey, pastedLabelClashes, saltParts, structureKeys } from '../src/chem/compound-numbers';
 import { expandLigand } from '../src/chem/expand';
+import { selectedGroup } from '../src/chem/group-smiles';
 import { labelTip, labelTipBonds, labelTipJoins } from '../src/chem/label-tip';
 import { plainMeasure, schemeItems } from '../src/chem/reaction';
-import { saltFragment } from '../src/chem/species';
 import { atomWarnings } from '../src/chem/warnings';
 import { looksLikeId } from '../src/editor/tied-look';
 import { readCdxml } from '../src/io/cdxml';
@@ -41,6 +41,7 @@ function drawnOut(label: string, charge: number, metal: boolean): Doc {
 describe('Expand Label on a ligand with a charge of two or more', () => {
   it('puts one negative charge on each donor that can take it, on a metal and on its own', async () => {
     const two = [[8, -1], [8, -1]];
+    // (formulas: oxalate CID 71081, catecholate CID 5460998; BINOL CID 11762 and salen's two phenols, less a proton from each)
     for (const [label, free, onFe] of [
       ['salen', 'C16H14N2O2 2−', 'C16H14FeN2O2 2−'],
       ['BINOL', 'C20H12O2 2−', 'C20H12FeO2 2−'],
@@ -55,6 +56,7 @@ describe('Expand Label on a ligand with a charge of two or more', () => {
     }
   });
   it('puts one positive charge on each donor on a metal, and leaves one charge as it was', async () => {
+    // (2,2′-bipyridine, C10H8N2: PubChem CID 1474)
     const d = drawnOut('bpy', 2, true);
     expect(charges(d)).toEqual([[7, 1], [7, 1]]);
     expect(await formula(d)).toBe('C10H8FeN2 2+');
@@ -62,6 +64,8 @@ describe('Expand Label on a ligand with a charge of two or more', () => {
     expect(charges(drawnOut('bpy', 1, true))).toEqual([[7, 1]]);
     // (more than its donors can take: all on one atom, as before)
     expect(charges(drawnOut('acac', -2, true))).toEqual([[8, -2]]);
+    // (a ligand whose donors aren't all neutral keeps its hydrogens, so its charge stays on one atom)
+    expect(charges(drawnOut('salen', 2, true))).toHaveLength(1);
   });
 });
 
@@ -107,6 +111,7 @@ function between(x: number, label: string, order: number, charge = 0, display: B
 
 describe('N2 between a metal and a double-bonded carbon', () => {
   it('is a diazoalkane giving its lone pair, in the drawing and in every file', async () => {
+    // (diazomethane, CH2N2, on nickel: IUPAC Blue Book 2013, P-61.4)
     for (const display of ['solid', 'dative', 'wedge'] as const) {
       const { d, l } = between(28, 'N2', 2, 0, display);
       expect(await formula(d), display).toBe('CH2N2Ni');
@@ -120,7 +125,23 @@ describe('N2 between a metal and a double-bonded carbon', () => {
       expect(labelTip('N2', labelTipBonds(d, a), undefined, labelTipJoins(d, a))!.formula, display).toBe('N2');
     }
   }, 60000);
+  it('is one only with a carbon, whatever element a file keeps with the label', async () => {
+    const { d, l } = between(28, 'N2', 2);
+    const c = [...d.atoms.values()].find((a) => a.id !== l && a.z === 6)!;
+    for (const z of [15, 6]) {
+      d.edit('l', () => d.updateAtom(c.id, { label: 'PPh3', z }));
+      expect(atomWarnings(d, d.atoms.get(l)!).join()).not.toContain('diazoalkane');
+    }
+  });
+  it('is not contracted with its metal into a group, whose SMILES can\'t keep the lone pair', () => {
+    const { d, l } = between(28, 'N2', 2);
+    d.edit('m', () => d.addBond(d.addAtom(85.6, 100).id, [...d.atoms.values()].find((a) => a.z === 28)!.id));
+    const [ni, c] = [28, 6].map((z) => [...d.atoms.values()].find((a) => a.z === z && a.id !== l && a.x >= 100)!.id);
+    expect(selectedGroup(d, [ni, l, c])).toHaveProperty('error');
+    expect(selectedGroup(d, [l, c])).toMatchObject({ smiles: '[N-]=[N+]=C' });
+  });
   it('leaves a diazenido, an azine and N2 on a metal alone as they were', async () => {
+    // (the atoms of Ni–N=N–CH3 and Ni–N≡N: IUPAC Blue Book 2013, P-68.3.1.3.2 for the azo group)
     expect(await formula(between(28, 'N2', 1).d)).toBe('CH3N2Ni');
     const { d, l } = between(28, 'N2', 1);
     expect(atomWarnings(d, d.atoms.get(l)!)).toEqual([]);
@@ -133,17 +154,17 @@ describe('N2 between a metal and a double-bonded carbon', () => {
 describe('a charged N2 or O2 label between two atoms', () => {
   it('has a warning that the charge can\'t be placed', () => {
     const says = (x: number, label: string, order: number, charge = 0) => { const { d, l } = between(x, label, order, charge); return atomWarnings(d, d.atoms.get(l)!).join(' '); };
-    for (const t of [says(28, 'N2', 1, 1), says(28, 'O2', 1, -1), says(6, 'N2', 1, 1), says(28, 'N2', 2, 1), says(28, 'N2+', 1)]) expect(t).toContain('can\'t be placed');
+    for (const t of [says(28, 'N2', 1, 1), says(28, 'O2', 1, -1), says(6, 'N2', 1, 1), says(28, 'N2', 2, 1), says(28, 'N2+', 1), says(28, 'O22-', 1)]) expect(t).toContain('can\'t be placed');
     expect(says(28, 'O2', 1)).toBe('');
   });
 });
 
 /** A grouped salt of these two elements, cation first or anion first, with label `text` under both. */
-function salts(list: { cation: number; anion: number; anionFirst?: boolean; text: string; alone?: boolean }[]): Doc {
+function salts(list: { cation: number; anion: number; anionFirst?: boolean; text: string; alone?: boolean; anionOnly?: boolean }[], oneGroup = false): Doc {
   const d = new Doc();
-  d.edit('salts', () => list.forEach(({ cation, anion, anionFirst, text, alone }, i) => {
-    const x = i * 200, at = (z: number, dx: number, charge: number) => d.addAtom(x + dx, 0, z, { charge, ...(alone ? {} : { grp: i + 1 }) });
-    if (alone) at(cation, 0, 1);
+  d.edit('salts', () => list.forEach(({ cation, anion, anionFirst, text, alone, anionOnly }, i) => {
+    const x = i * 200, at = (z: number, dx: number, charge: number) => d.addAtom(x + dx, 0, z, { charge, ...(alone ? {} : { grp: oneGroup ? 1 : i + 1 }) });
+    if (alone) at(anionOnly ? anion : cation, 0, anionOnly ? -1 : 1);
     else if (anionFirst) { at(anion, 0, -1); at(cation, 20, 1); } else { at(cation, 0, 1); at(anion, 20, -1); }
     d.addCaption({ x: x - 3, y: 18, runs: [{ text }], justify: 'left' });
   }));
@@ -154,11 +175,12 @@ describe('one label under salts', () => {
   // (a stand-in for the engine: a structure's key is its molfile below the header, with no coordinates)
   const analyze = async (mols: { molblock: string }[]) => ({ results: mols.map((x) => ({ smiles: x.molblock.split('\n').slice(4).join('\n').replace(/-?\d+\.\d+/g, '').replace(/ +/g, ' ') })) });
   /** The label check of the app (main.ts), run on a drawing: the number of labels it warns about. */
-  async function warned(doc: Doc): Promise<number> {
+  async function warned(doc: Doc, unread?: string): Promise<number> {
+    const engine: typeof analyze = async (mols) => { const { results } = await analyze(mols); return { results: results.map((r, i) => (unread && mols[i].molblock.includes(` ${unread} `) ? { smiles: '' } : r)) }; };
     const main = readFileSync('src/main.ts', 'utf8'), at = main.indexOf('async function checkLabels(');
     const body = ts.transpileModule(main.slice(at, main.indexOf('\n}\n', at) + 2), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
-    const deps = { doc, editor: { measure: () => plainMeasure(doc) }, refreshChemMarks: () => {}, schemeItems, compoundLabels, chem: { ready: true }, plainText, labelClashes, wholeKey, saltFragment, updateWarnings: () => {}, scheduleLabelCheck: () => {},
-      structureKeys: (ids: Iterable<number>) => structureKeys(doc, [...new Set([...ids].map((id) => [...doc.fragmentOf(id)].sort().join()))].map((k) => new Set(k.split(',').map(Number))), analyze) };
+    const deps = { doc, editor: { measure: () => plainMeasure(doc) }, refreshChemMarks: () => {}, schemeItems, compoundLabels, chem: { ready: true }, plainText, labelClashes, partsKey, saltParts, updateWarnings: () => {}, scheduleLabelCheck: () => {},
+      structureKeys: (ids: Iterable<number>) => structureKeys(doc, [...new Set([...ids].map((id) => [...doc.fragmentOf(id)].sort().join()))].map((k) => new Set(k.split(',').map(Number))), engine) };
     return new Function(...Object.keys(deps), `let labelCheckedAt = -1, labelWarnVersion = 0, labelWarnings = new Map(); ${body}; return checkLabels().then(() => labelWarnings.size);`)(...Object.values(deps)) as Promise<number>;
   }
   it('is no clash for one salt with its ions the other way round, and is one for two salts of one cation', async () => {
@@ -166,6 +188,18 @@ describe('one label under salts', () => {
     expect(await warned(salts([{ cation: 11, anion: 17, text: '1' }, { cation: 11, anion: 35, text: '1' }]))).toBe(2);
     // (the cation drawn alone under the salt's label)
     expect(await warned(salts([{ cation: 11, anion: 17, text: '1' }, { cation: 11, anion: 17, text: '1', alone: true }]))).toBe(0);
+    // (but its cation alone and its anion alone are two structures)
+    expect(await warned(salts([{ cation: 11, anion: 17, text: '1' }, { cation: 11, anion: 17, text: '1', alone: true }, { cation: 11, anion: 17, text: '1', alone: true, anionOnly: true }]))).toBe(3);
+  });
+  it('tells apart the salts of a scheme grouped as one figure', async () => {
+    const scheme = (a: string, b: string) => salts([{ cation: 11, anion: 17, text: a }, { cation: 19, anion: 35, text: b }], true);
+    expect(await warned(scheme('1', '1'))).toBe(2);
+    expect(await warned(scheme('1', '2'))).toBe(0);
+    const here = salts([{ cation: 11, anion: 17, text: '1' }]), figure = scheme('1', '2');
+    expect(await pastedLabelClashes(here, figure, plainMeasure(here), plainMeasure(figure), analyze)).toEqual([]);
+  });
+  it('compares the ions that can be read when one can\'t', async () => {
+    expect(await warned(salts([{ cation: 11, anion: 17, text: '1' }, { cation: 19, anion: 35, text: '1' }]), 'Br')).toBe(2);
   });
   it('is compared by whole salts in a pasted drawing too', async () => {
     const here = salts([{ cation: 11, anion: 17, text: '1' }]);
@@ -177,7 +211,7 @@ describe('one label under salts', () => {
 
 describe('text beside a structure', () => {
   it('is no compound ID when it is a small formula', () => {
-    for (const t of ['NF3', 'CF4', 'CI4', 'PI3', 'BI3', 'UF6']) expect(looksLikeId(t), t).toBe(false);
-    for (const t of ['F2', 'SF2', 'S4', 'TS2', '12a']) expect(looksLikeId(t), t).toBe(true);
+    for (const t of ['NF3', 'CF4', 'CD4', 'CI4', 'UF6']) expect(looksLikeId(t), t).toBe(false);
+    for (const t of ['F2', 'SF2', 'S4', 'TS2', 'PI3', '12a']) expect(looksLikeId(t), t).toBe(true);
   });
 });

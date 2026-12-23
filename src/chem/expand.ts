@@ -412,20 +412,23 @@ function passCharge(doc: Doc, a: Atom, ids: readonly number[], head: number, met
  * The atoms of a drawn ligand that take a charge of two or more, one unit each, or null when there are too
  * few. A negative one goes where a hydrogen, or a bond to the metal in its place, can leave: the most
  * acidic O, S or Se first (acidSite), then N (salen's, BINOL's and oxalate's O, a porphyrin's N). A positive
- * one goes on the N, P, As, O or S bonded to the metal, bpy's two N; off a metal it would add hydrogens, so it stays on one atom.
+ * one goes on the N, P, As, O or S bonded to the metal when each of those is a neutral donor, full without the
+ * metal (bpy's two N, dppe's two P): anywhere else it would change the hydrogens, so it stays on one atom.
  */
 function chargeSites(doc: Doc, atoms: readonly Atom[], bonds: { a: number; b: number; order: number }[], q: number, metal?: number): Atom[] | null {
   const n = Math.abs(q), toMetal = (x: Atom) => (metal === undefined ? null : doc.bondBetween(metal, x.id));
-  if (q > 0) {
-    const on = atoms.filter((x) => !x.charge && !x.multi && [7, 8, 15, 16, 33].includes(x.z) && toMetal(x));
-    return on.length >= n ? on.slice(0, n) : null;
-  }
   const plain = atoms.flatMap((x, i) => (!x.charge && !x.label && !x.multi ? [i] : []));
   // (by its bonds in the ligand alone: an imine's N or a ketone's O is full there)
   const open = (i: number): boolean => {
     const own = bonds.reduce((t, b) => t + (b.a === i || b.b === i ? b.order : 0), 0);
     return (lowestValence(atoms[i].z) ?? 0) - Math.ceil(own - 1e-6) >= 1;
   };
+  if (q > 0) {
+    // (a donor drawn with its hydrogens or groups as a label, NH2 or PPh2, is full as written)
+    const on = atoms.flatMap((x, i) => (toMetal(x) ? [i] : []));
+    const neutral = on.every((i) => !atoms[i].charge && !atoms[i].multi && [7, 8, 15, 16, 33].includes(atoms[i].z) && (!!atoms[i].label || !open(i)));
+    return neutral && on.length >= n ? on.slice(0, n).map((i) => atoms[i]) : null;
+  }
   const out: number[] = [], now = atoms.map((x) => ({ z: x.z, charge: x.charge }));
   while (out.length < n) {
     const left = plain.filter((i) => !out.includes(i) && open(i));
