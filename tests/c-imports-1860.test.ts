@@ -49,7 +49,7 @@ describe('a percentage with brackets over a reaction arrow', () => {
   };
   it('is a reagent when the brackets say what it is a strength of', async () => {
     // (its digits lowered with Subscript, as Chemical Formula sets them)
-    const typed = await rows('', [{ text: '98% (H' }, { text: '2', face: 32 }, { text: 'SO' }, { text: '4', face: 32 }, { text: ')' }]);
+    const typed = await rows('', [{ text: '98% (H' }, { text: '2', sub: true }, { text: 'SO' }, { text: '4', sub: true }, { text: ')' }]);
     expect(typed).toEqual([['Reagent', '98% (H₂SO₄)']]);
     for (const t of ['30% (aq.)', '37% (w/w)', '98% (H2SO4)', '95% (EtOH)', '30% (in water)', '30% (w/w, aq.)', '98% (conc. H2SO4)', '30% (H2O2)', '48% (aq. HBr)', '96% (ethanol)', '98% (H₂SO₄)', '30% (H₂O₂)', '50% (wt./wt.)']) expect(await rows(t), t).toEqual([['Reagent', t]]);
   });
