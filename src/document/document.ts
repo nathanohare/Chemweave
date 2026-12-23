@@ -804,6 +804,24 @@ export function defaultPage(): PageSetup {
   return { ...LETTER, top: INCH, bottom: INCH, left: INCH, right: INCH, header: 0.5 * INCH, footer: 0.5 * INCH };
 }
 
+/**
+ * A page read from a file, with the usual margins in place of ones that meet or cross on its paper, as a damaged file can give (less of
+ * them on paper too small for those). Margins that leave little room, but some, stay as the file has them.
+ */
+export function roomyPage(p: PageSetup): PageSetup {
+  const d = defaultPage(), out = { ...p };
+  // (paper too small to lay out on, on either side: the usual paper as a whole)
+  if (p.w < MIN_PAPER || p.h < MIN_PAPER) { out.w = d.w; out.h = d.h; }
+  if (out.left + out.right >= out.w) out.left = out.right = Math.min(d.left, out.w / 4);
+  if (out.top + out.bottom >= out.h) {
+    out.top = out.bottom = Math.min(d.top, out.h / 4);
+    // (the header and footer stay within them, as the usual page has them)
+    out.header = Math.min(out.header, out.top / 2);
+    out.footer = Math.min(out.footer, out.bottom / 2);
+  }
+  return out;
+}
+
 export function defaultHeaderFooter(): HeaderFooter {
   return { header: ['', '', ''], footer: ['', '', ''], numbers: 'footer-center', prefix: '', start: 1, onFirst: true };
 }
