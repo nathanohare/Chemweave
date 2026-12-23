@@ -127,8 +127,8 @@ export function headerWritten(text: string): string {
   // after it, "CH3OH (0.5 mL)", and as the solvent in its brackets when what is before them names none, "sample (CHCl3)")
   // (split at commas outside brackets only, so a reference's bracket stays with its word: "external reference (TMS, CDCl3)")
   const partsOf = (inside: string) => headerParts(inside.replace(/(\d),(?=\d)/g, '$1\u0001')).map((x) => x.replace(/\u0001/g, ',')).map((x) => cleanPart(x))
-    // (what the TMS is in, "0.03% TMS in CHCl3", "1% TMS/CHCl3")
-    .map((x) => x.replace(/^(?:(?:δ|𝛿)\s{0,3})?(?:[\d.,]{1,8}\s{0,3}(?:vol|wt)?\.?\s{0,3}%\s{0,3}(?:\(?[vw]\/[vw]\)?\s{0,3})?)?TMS\s{0,3}(?:\/\s{0,3}|in\s{1,3})(?=\S)/i, ''))
+    // (what the TMS is in, "0.03% TMS in CHCl3", "0.03% TMS (v/v) in CHCl3", "1% TMS/CHCl3")
+    .map((x) => x.replace(/^(?:(?:δ|𝛿)\s{0,3})?(?:[\d.,]{1,8}\s{0,3}(?:vol|wt)?\.?\s{0,3}%\s{0,3}(?:\(?[vw]\/[vw]\)?\s{0,3})?)?TMS\s{0,3}(?:\(?[vw]\/[vw]\)?\s{0,3})?(?:\/\s{0,3}|in\s{1,3})(?=\S)/i, ''))
     // (a condition written after a δ, "δ 25 °C", is no solvent either)
     .filter((x) => x && !isShiftUnit(x) && !NUMBER_UNIT.test(x) && !NUMBER_UNIT.test(x.replace(/^(?:δ|𝛿)\s{0,3}/, '')) && !ISOTOPE.test(plainDigits(x)) && !/NMR/i.test(x) && !/^(?:(?:(?:δ|𝛿)\s{0,3})?(?:[\d.,]{1,8}\s{0,3}(?:vol|wt)?\.?\s{0,3}%\s{0,3}(?:\(?[vw]\/[vw]\)?\s{0,3})?)?TMS|r\.?t\.?|room\s+temp)(?![a-z])/i.test(x));
   const firstPart = (inside: string): string | undefined => partsOf(inside)[0];
@@ -408,7 +408,8 @@ function inRatio(text: string, at: number, end: number): boolean {
   const right = /^(?:\s{0,3}[:/]\s{0,3}(?:100|\d{1,2})(?!\w|[.,]\d)){1,3}/.exec(text.slice(end, end + 40))?.[0].length ?? 0;
   if (!left && !right) return false;
   // (a longer run of numbers, "1/1/1/1/1", is no ratio)
-  if (!left && /[:/]\s{0,3}$/.test(text.slice(Math.max(0, at - 4), at))) return false;
+  // (but a solvent's colon before it, "CDCl3/CD3OD: 9:1", is none of its numbers')
+  if (!left && /[:/]\s{0,3}$/.test(text.slice(Math.max(0, at - 4), at)) && !(right && endsWithSolvent(text.slice(Math.max(0, at - 60), at).replace(/\s{0,3}:\s{0,3}$/, '')))) return false;
   const after = text.slice(end + right, end + right + 60);
   const details = /^\s{0,3}\(/.exec(after);
   if (details && PEAK_DETAILS_START.test(after.slice(details[0].length))) return false;
@@ -601,6 +602,18 @@ export interface Coupling {
   which: string;
 }
 
+/** Whether a J stands where a peak's coupling does, by the text before it: in an open bracket, "(d, ", or after a comma or semicolon of
+ *  details written without one, "-4500, t, "; never after a closed bracket, "(d, 1H); J 2019", or a word that points to a paper, "see J 2019". */
+function inDetails(before: string): boolean {
+  if (/(?:^|[^A-Za-z])(?:see|cf|lit|ref)\.?\s{0,3}$/i.test(before)) return false;
+  let depth = 0;
+  for (let i = before.length - 1; i >= 0; i--) {
+    if (before[i] === ')') depth++;
+    else if (before[i] === '(' && --depth < 0) return true;
+  }
+  return /[^\s)]\s{0,3}[,;][^(),;]{0,40}$/.test(before);
+}
+
 /** Every coupling constant in a report, in order. */
 export function couplings(text: string): Coupling[] {
   text = withoutUncertainties(text);
@@ -621,7 +634,7 @@ export function couplings(text: string): Coupling[] {
     if (/[()]/.test(bare) || /\d\s*H(?![a-z])/.test(bare)) continue;
     // (a journal's J before a year, "see J 2019, 7 Hz", is no coupling)
     // (but "(s, 1JPtP 2012 Hz)" and "(d, J 2012, 35 Hz)" are: a value with its Hz, or one in a peak's bracket or after a comma)
-    if (m[1] !== undefined && /^(?:19|20)\d\d(?![\d.])(?!\s{0,3}Hz)/i.test(m[4]) && !/[(,;][^()]{0,40}$/.test(text.slice(Math.max(0, m.index - 41), m.index))) continue;
+    if (m[1] !== undefined && /^(?:19|20)\d\d(?![\d.])(?!\s{0,3}Hz)/i.test(m[4]) && !m[1].trim() && !inDetails(text.slice(Math.max(0, m.index - 200), m.index))) continue;
     for (const v of m[4].matchAll(J_VALUE)) out.push({ value: Number(v[0].replace(',', '.')), written: v[0], which });
   }
   return out;

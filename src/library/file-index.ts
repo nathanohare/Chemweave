@@ -47,9 +47,9 @@ export interface IndexedFile {
  * having no structures is read again), 8 since a structure the chemistry engine gave no answer for
  * is asked again (an earlier build kept it as one that can't be read) and a slide's compound numbers
  * are found at the slide's own scale, 9 since a polymer is kept as one, with its repeat unit (an
- * earlier build kept CH3-[CH2CH2]n-CH3 as butane).
+ * earlier build kept CH3-[CH2CH2]n-CH3 as butane), 10 since a figure flipped in a document is read as it is shown.
  */
-export const INDEX_VERSION = 9;
+export const INDEX_VERSION = 10;
 
 /**
  * The files a search couldn't read, for its status line: each name, with "has a password" for a

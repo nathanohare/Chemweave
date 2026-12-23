@@ -241,7 +241,7 @@ function readRoot(root: Element, notes: ReadNotes = { ids: new Map(), wedges: ne
     // (the same as an earlier version wrote it, as a wedge Chem4Word draws)
     else if (own === 'solid' && (stereo === 'W' || stereo === 'H') && order === 1) { wedges.set(next, { display: display as 'wedge' | 'hashWedge', a1 }); display = 'solid'; }
     ids.set(b, next);
-    const unsaid = (b.getAttributeNS(C4W_NS, 'faceGuessed') ?? b.getAttribute('c4w:faceGuessed')) === 'true' && !stereo;
+    const unsaid = (b.getAttributeNS(C4W_NS, 'faceGuessed') ?? b.getAttribute('c4w:faceGuessed')) === 'true' && stereo !== 'W' && stereo !== 'H';
     bonds.push({ id: next++, a1, a2, order, display, dpos: 'auto', ...(unsaid ? { faceGuessed: true } : {}) });
   }
   // an element with the hydrogens the file states, where the valence rule gives another number, is labelled with them (OH, CH)
@@ -927,7 +927,8 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
       const own = w ? ` c4w:display="solid" c4w:shapeWedge="${STEREO_OUT[w.display]}"` : b.display !== plainLook(b) ? ` c4w:display="${b.display}"` : '';
       // (a group a chair or boat placed with no face given, Bond.faceGuessed: said beside it, so the
       // chair doesn't read as a configuration when it is opened again; coordinators #1629)
-      const guessed = b.faceGuessed && !stereo ? ' c4w:faceGuessed="true"' : '';
+      // (on a bond made bold or wavy too: its mark, Thick or S, says no face)
+      const guessed = b.faceGuessed && stereo !== 'W' && stereo !== 'H' ? ' c4w:faceGuessed="true"' : '';
       if (order === '4') warn?.(C4W_QUADRUPLE_NOTE);
       const [p, q] = w ? [w.a1, w.a2] : [b.a1, b.a2];
       return `<cml:bond id="m${m}.b${i + 1}" atomRefs2="${atomId.get(p)} ${atomId.get(q)}" order="${order === '4' ? 'T" c4w:order="4' : order}"${own}${guessed}${stereo ? `><cml:bondStereo>${stereo}</cml:bondStereo></cml:bond>` : '/>'}`;

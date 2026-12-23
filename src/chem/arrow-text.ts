@@ -14,7 +14,7 @@ import type { Measure } from '../editor/arrange';
 import { plainText } from '../richtext';
 import * as rt from '../richtext';
 import { formulaDigits, formulaMatches } from '../text/chemtext';
-import { SYMBOLS, isMetal } from './elements';
+import { dimerUnit } from '../text/charge-digits';
 import { atomsOf, arrowFrame, inFrame, isReactionArrow, isStepArrow, itemFinder, rolesOf, schemeItems, type Frame, type Item } from './reaction';
 import { moveShapesRound, moveTextBeside, shapesRound, textBeside } from './scheme-shapes';
 import { isNumberedList, STEP_MARK } from './step-list';
@@ -194,31 +194,6 @@ export function newTextLook(doc: Doc, side: ArrowSide = 'above'): Partial<TextRu
     ...(size !== doc.style.captionSize ? { size } : {}),
     ...(font && font !== doc.style.captionFont ? { font } : {}),
   };
-}
-
-/** A ligand of anionic complexes with one charge, in brackets: cyanide, thiocyanate, cyanate, azide, nitrite, nitrate, or with two: oxalate,
- *  sulfate, sulfite, carbonate, thiosulfate ([1]); [2] how many. Never a nitrile or isocyanide, "(NCMe)", "(CNtBu)". */
-const ION_LIGAND = /\((?:CN|NC|NCS|SCN|NCSe|SeCN|NCO|OCN|N3|NO2|ONO|NO3|(C2O4|SO4|SO3|CO3|S2O3))\)(\d*)/g;
-/** A halide, OH, alkoxide or carboxylate, a group that bridges two metals: [1] its name, [2] how many; not the carbenes IPr, IMes, ICy and IAd. */
-const BRIDGING = /(Cl|Br|I(?!Pr|Mes|Cy|Ad|[a-z])|O(?:H|Me|Et|iPr|tBu|Ac|Piv|Tf|Bz)(?![a-z]))\)?(\d*)/g;
-/**
- * Whether a bracket's formula is half of a metal dimer rather than a dianion: one or two of the groups that
- * bridge two metals (a halide, OH, an alkoxide, a carboxylate) beside other ligands, as in [Rh(cod)Cl]2 and
- * [Ir(cod)(OMe)]2, or a ring ligand such as Cp. [PtCl4]2- and [Si(cat)3]2- are dianions, and so is a complex whose
- * halides, OH and ligands such as cyanide or oxalate have four charges or more ([Fe(CN)5Cl]3-, [PtCl2(C2O4)]2-,
- * [PtCl2Br2]2-), one with Cp and two of them ([CpFe(CN)2]2-, [Cp2TiCl2]2-), and a ring with no metal ([C5H5]2-).
- */
-function dimerUnit(formula: string): boolean {
-  // (water is no OH, and a fluorine of C6F5, CF3 or PF3 is no fluoride)
-  const f = formula.replace(/\(OH2\)|[CPB]\d{0,2}F\d{0,2}/g, '');
-  const groups = [...f.matchAll(BRIDGING)].map((m) => ({ name: m[1], n: Number(m[2] || 1) }));
-  const ions = [...f.matchAll(ION_LIGAND)].reduce((t, m) => t + Number(m[2] || 1) * (m[1] ? 2 : 1), 0);
-  const halides = groups.filter((g) => !/^O[^H]/.test(g.name)).reduce((t, g) => t + g.n, 0) + [...f.matchAll(/F(?![a-z])\)?(\d*)/g)].reduce((t, m) => t + Number(m[1] || 1), 0);
-  if (/Cp|cymene|allyl|C5H5|C5Me5|C3H5/.test(f)) {
-    if (![...f.matchAll(/[A-Z][a-z]?/g)].some((m) => isMetal(SYMBOLS.indexOf(m[0])))) return false;
-    return ions < 2 && !(halides > 1 && /Cp\*?2|\((?:C5H5|C5Me5|Cp\*?)\)2/.test(f));
-  }
-  return halides + ions < 4 && groups.some((g) => g.n <= 2);
 }
 
 /** Which characters of a text are lowered (formulas' digits) and raised (the charge after a complex ion's bracket, the 2− of [SO4]2-, or typed after a count, SO42-). */

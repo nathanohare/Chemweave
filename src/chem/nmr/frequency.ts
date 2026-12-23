@@ -284,6 +284,26 @@ export const plainHeading = (text: string): string => (/RMN|NMR/.test(text) ? te
 
 /** Two bare numbers with a comma or semicolon between: the start of a peak list with no δ, "170, 128, 21"; not a name's locants, "1,2-dioxane", "2,2,2-trifluoroethanol", "2,2'-bipyridine". */
 const BARE_RUN = /\d{1,5}\s{0,3}[,;]\s{0,3}[-−]?\d{1,5}(?![\d.])(?!\s{0,3}[Mm][Hh][Zz])(?![\d,'′]{0,40}[-‐][A-Za-z])/y;
+/** Whether a text ends with a solvent, "CDCl3/CD3OD", "CDCl3 / TFA-d", what stands before a ratio or its colon; no word or number of its own kind
+ *  does, "compound", "major", "C-1". */
+function endsInSolvent(text: string): boolean {
+  const word = /(?:^|[\s,;(/+])([^\s,;()/+]{2,24})\s{0,3}:?\s{0,3}$/.exec(text.slice(-40))?.[1].replace(/:$/, '');
+  return !!word && (endsInDeuterated(word) || !!findSolvent(word) || /^(?:CHCl3|CH2Cl2|CH3CN|CH3OH|TFA|H2O)$/.test(word));
+}
+/** The first number of a ratio and its sign, "9:", "9 / ", just before its last number: [1] what is before the ratio. */
+const RATIO_PART = /^(.*[^\w.])\d{1,3}\s{0,3}[:/]\s{0,3}$/s;
+/** Whether the number at `at` is the last of a solvents' ratio, "CDCl3/CD3OD 9:1"; never a shift after a label, "compound 3: 171". */
+function endsRatio(text: string, at: number): boolean {
+  const m = RATIO_PART.exec(text.slice(Math.max(0, at - 60), at));
+  return !!m && endsInSolvent(m[1]);
+}
+/** Whether the colon at `at` is a solvents' ratio's with a space on each side, "CDCl3/CD3OD 9 : 1", or stands before their ratio, "CDCl3/CD3OD: 9:1". */
+function ratioColon(text: string, at: number): boolean {
+  const after = text.slice(at + 1, at + 14), before = text.slice(Math.max(0, at - 60), at);
+  if (/^\s{0,2}\d{1,2}\s{0,2}[:/]\s{0,2}\d{1,2}(?!\w|[.,]\d)/.test(after)) return endsInSolvent(before);
+  const m = /^\s\d{1,2}(?!\w|[.,]\d)/.test(after) ? /^(.*[^\w.:])\d{1,2}\s$/s.exec(before) : null;
+  return !!m && endsInSolvent(m[1]);
+}
 /** A bracket that holds one decimal only, a shift written as a label's detail, "C1 (170.5)", "C1 (170.5 ppm, C=O)". */
 const BRACKETED_DECIMAL = /\(\s{0,3}[-−]?\d{1,5}[.,]\d{1,6}\s{0,3}(?:ppm\s{0,3}(?:,[^()]{1,40})?)?\)/y;
 /** A whole number with a bracket after it that holds no frequency: "170 (C=O)", "7 (ArH)", or a compound's number, "3 (major isomer)". */
@@ -670,12 +690,17 @@ function bareCelsius(text: string, start: number, end: number): boolean {
   if (decimal || /[.,]/.test(next[1])) return UNIT_AFTER.test(tail) || MHZ_AFTER.test(tail);
   return !CARBON_LABEL.test(tail);
 }
+/** A shift of the list just before, with its details or none, and the separator after it: "60.5, ", "21.0 (CH3); "; not a solvent's digit, "CDCl3, ". */
+const SHIFT_BEFORE = /(?:^|[^\w.,])[-−]?\d{1,5}(?:[.,]\d{1,6})?\s{0,3}(?:\([^()]{0,40}\)\s{0,3})?[,;]\s{0,3}$/;
 /** Whether the number from `start` to `end` is a temperature with the same one in its bracket, at the end of a heading,
  *  "(δ 25 (298 K)): 171.4", "(δ 20.0 (293.15 K)): 7.26", "δ 298 [25 °C]: 171.4": never a shift with the temperature it was measured at, "25.4 (298 K), 14.1",
  *  "7 (280 K)". `closed`: the heading ends where the text does. */
 export function temperatureTwice(text: string, start: number, end: number, closed = false): boolean {
-  const m = /^\s{0,3}[([]\s{0,3}([-−]?\d{1,3}(?:\.\d{1,2})?)\s{0,3}(K|[°º˚]\s{0,2}C|℃)\s{0,3}[)\]]\s{0,3}([):]|$)/.exec(text.slice(end, end + 32));
+  const m = /^\s{0,3}[([]\s{0,3}([-−]?\d{1,3}(?:\.\d{1,2})?)\s{0,3}(K|[°º˚]\s{0,2}C|℃)\s{0,3}[)\]]\s{0,3}(?:,?\s{0,3}ppm\s{0,3})?([):]|$)/.exec(text.slice(end, end + 32));
   if (!m || (!m[3] && !closed) || !/^[-−]?\d{1,3}(?:\.\d{1,2})?$/.test(text.slice(start, end))) return false;
+  // (after a shift of the same list it is the last shift, with the temperature it was measured at: "(δ 171.4, 60.5, 14 (287 K))")
+  // (never where the list comes after the bracket: "(CDCl3, 101; 25 (298 K)): 171.4")
+  if (m[3] === ')' && SHIFT_BEFORE.test(text.slice(Math.max(0, start - 60), start)) && !/^\s{0,3}:?\s{0,3}[-−]?\d/.test(text.slice(end + m[0].length, end + m[0].length + 12))) return false;
   // (one with decimals is as near as rounding the other to whole degrees leaves it, 20.0 °C and 293 K: 25.4 is not 298 K)
   const decimal = text.slice(start, end).includes('.');
   const own = Number(text.slice(start, end).replace('−', '-')), other = Number(m[1].replace('−', '-'));
@@ -724,16 +749,20 @@ const LITERATURE_BEFORE = /(?:^|[^A-Za-z])(?:(?:cf\.?|compare)(?:\s{0,3}lit\.?)?
  *  as they may as well stand before the report's own, "as reported (400 MHz, CDCl3)", "made as in lit. 12 (400 MHz, CDCl3)":
  *  "reported", and a literature word with the reference's number, "cf. lit.12", "lit.[12]", "literature 12a", "ref. 12". */
 const REPORTED_BEFORE = /(?:^|[^A-Za-z])(?:reported|(?:reported|literature\.?|lit\.|ref\.)\s?(?:[[(]?\d{1,3}[a-z]?(?:[,–-]\s?\d{1,3}[a-z]?){0,3}[\])]?|[⁰¹²³⁴-⁹]{1,4}))\s{0,3}$/i;
+/** Words just before a bracket that say it is the literature's, "literature value (300 MHz, C6D6)", "lit. data (…)": a comparison where
+ *  the report has any other header beside it, one after "as reported" too. */
+const LITERATURE_NOUN = /(?:^|[^A-Za-z])(?:literature|lit\.?)\s{1,3}(?:values?|data|shifts?|spectrum|spectra|report)\s{0,3}$/i;
 /** A bracket, with at most one more inside it at a time. */
 const BRACKET = /\(((?:[^()]|\([^()]{0,40}\)){1,160})\)/g;
 /** The brackets of a text that are a report's own header, in order, [start, end]: a frequency and something named beside it,
- *  "(400 MHz, CDCl3)", not "(recorded at 400 MHz)", with no literature word before it or at its start. */
-function ownHeaders(text: string): [number, number][] {
+ *  "(400 MHz, CDCl3)", not "(recorded at 400 MHz)", with no literature word before it or at its start (`reported`: one after
+ *  "reported" too). */
+function ownHeaders(text: string, reported = false): [number, number][] {
   const out: [number, number][] = [];
   for (const m of text.matchAll(BRACKET)) {
     if (!/\d\s{0,3}MHz/i.test(m[1]) || !/[,;]\s{0,3}[A-Za-z([]|[A-Za-z\d)]\s{0,3}[,;]/.test(m[1])) continue;
     const before = text.slice(Math.max(0, m.index - 32), m.index);
-    if (!REPORTED_BEFORE.test(before) && !QUALIFIED.test(before) && !NOT_HEADER.test(m[1])) out.push([m.index, m.index + m[0].length]);
+    if ((reported || !REPORTED_BEFORE.test(before)) && !LITERATURE_NOUN.test(before) && !QUALIFIED.test(before) && !NOT_HEADER.test(m[1])) out.push([m.index, m.index + m[0].length]);
   }
   return out;
 }
@@ -754,7 +783,7 @@ const LITERATURE_START = /^\s{0,3}(?:cf\b|compare\b|literature\b|lit\.)/i;
  *  that is never closed is no bracket. In one pass. */
 export function withoutLiteratureBrackets(text: string): string {
   if (!/cf|lit|compare|reported|ref\./i.test(text)) return text;
-  let own: [number, number][] | null = null;
+  let own: [number, number][] | null = null, any: [number, number][] | null = null;
   const unclosed = unclosedOpens(text, true);
   const open: number[] = [];
   // (where each blanked bracket starts and ends; an inner one is inside its outer one, so the last outer one found is kept)
@@ -765,7 +794,7 @@ export function withoutLiteratureBrackets(text: string): string {
     else if (CLOSES(ch) && open.length) {
       const at = open.pop()!;
       const before = text.slice(Math.max(0, at - 32), at);
-      if (LITERATURE_BEFORE.test(before) || (REPORTED_BEFORE.test(before) && besideOwn(text, own ??= ownHeaders(text), at, i + 1)) || LITERATURE_START.test(text.slice(at + 1, Math.min(i, at + 40)))) {
+      if (LITERATURE_BEFORE.test(before) || (REPORTED_BEFORE.test(before) && besideOwn(text, own ??= ownHeaders(text), at, i + 1)) || (LITERATURE_NOUN.test(before) && besideOwn(text, any ??= ownHeaders(text, true), at, i + 1)) || LITERATURE_START.test(text.slice(at + 1, Math.min(i, at + 40)))) {
         while (cuts.length && cuts[cuts.length - 1][0] > at) cuts.pop();
         cuts.push([at, i + 1]);
       }
@@ -868,8 +897,8 @@ function scanOnce(text: string): Scanned {
       if (out.delta < 0) out.delta = i;
       continue;
     }
-    // (a ratio's colon, "CDCl3/CD3OD 9:1", ends nothing)
-    if (ch === ':' && label >= 0 && out.end < 0 && !(!/\b(?:of|for|compounds?|cmpds?|products?|isomers?|entry|entries)\s{0,3}\d{1,2}$/i.test(text.slice(Math.max(0, i - 16), i)) && /(?:^|[^\w.:])\d{1,2}$/.test(text.slice(Math.max(0, i - 3), i)) && /^\d{1,2}(?![\w]|[.,]\d)/.test(text.slice(i + 1, i + 5)))) { out.end = i; continue; }
+    // (a ratio's colon, "CDCl3/CD3OD 9:1", "9 : 1" or ": 9:1", ends nothing)
+    if (ch === ':' && label >= 0 && out.end < 0 && !(!/\b(?:of|for|compounds?|cmpds?|products?|isomers?|entry|entries)\s{0,3}\d{1,2}$/i.test(text.slice(Math.max(0, i - 16), i)) && /(?:^|[^\w.:])\d{1,2}$/.test(text.slice(Math.max(0, i - 3), i)) && /^\d{1,2}(?![\w]|[.,]\d)/.test(text.slice(i + 1, i + 5))) && !ratioColon(text, i)) { out.end = i; continue; }
     if (/[\d\-−]/.test(ch)) {
       // (a token starts after no letter, digit or point; or glued to a δH or δC heading, "δH7.26")
       const prev = text[i - 1] ?? '';
@@ -881,7 +910,8 @@ function scanOnce(text: string): Scanned {
         WEAK_TOKEN.lastIndex = i;
         if (out.weak < 0 && WEAK_TOKEN.test(text)) out.weak = i;
         BARE_RUN.lastIndex = i;
-        if (out.end < 0 && BARE_RUN.test(text)) out.end = i;
+        // (not a solvent ratio's last number before the list, "CDCl3/CD3OD 9:1, 171, 60": the run starts after it)
+        if (out.end < 0 && BARE_RUN.test(text) && !endsRatio(text, i)) out.end = i;
       }
       if (shiftAt(text, i)) { if (out.shift < 0) out.shift = i; if (out.end < 0) out.end = i; }
     }
@@ -997,9 +1027,10 @@ export function reportHeaders(text: string): ReportHeader[] {
   }
   // (one after "reported" or a reference's number is a literature comparison's where the report's own header stands beside it)
   const compared = (h: ReportHeader): boolean => REPORTED_BEFORE.test(text.slice(Math.max(0, h.index - 32), h.index));
-  if (out.length > 1 && out.some(compared)) {
-    const own = ownHeaders(text);
-    const kept = out.filter((h) => !compared(h) || !besideOwn(text, own, h.index, h.index + h.length));
+  const noun = (h: ReportHeader): boolean => LITERATURE_NOUN.test(text.slice(Math.max(0, h.index - 32), h.index));
+  if (out.length > 1 && out.some((h) => compared(h) || noun(h))) {
+    const own = ownHeaders(text), any = ownHeaders(text, true);
+    const kept = out.filter((h) => !(compared(h) && besideOwn(text, own, h.index, h.index + h.length)) && !(noun(h) && besideOwn(text, any, h.index, h.index + h.length)));
     if (kept.length) out = kept;
   }
   lastHeaders = { text, out };

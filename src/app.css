@@ -5858,7 +5858,8 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 #si-pane .si-root > .si-ic { color: var(--muted); }
 #si-pane .si-row.on { background: color-mix(in srgb, var(--text) 10%, var(--panel)); box-shadow: inset 2px 0 0 var(--si-ink); }
 :root:not([data-icons='colour']) #si-ribbon .ci-ic { --ic-acc: var(--ic-ink); }
-#si-pane.si-live-off { grid-template-columns: var(--si-tree) minmax(0, 1fr) 22px; }
+/* (the preview folded to its 22px strip: the list keeps the width it was given while the page has its 380px) */
+#si-pane.si-live-off { --si-tree: min(var(--si-tree-w, 260px), max(160px, 100% - 402px)); grid-template-columns: var(--si-tree) minmax(0, 1fr) 22px; }
 /* View ▸ Navigation Pane off: the list of sections and compounds hidden, the page and the preview wider */
 #si-pane.si-tree-off { --si-tree: 0px; grid-template-columns: 0 minmax(0, 1fr) var(--si-live); }
 #si-pane.si-tree-off.si-live-off { grid-template-columns: 0 minmax(0, 1fr) 22px; }

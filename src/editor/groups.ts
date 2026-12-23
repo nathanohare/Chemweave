@@ -87,7 +87,16 @@ export function keepGroupsWhole(doc: Doc, before: ReadonlyMap<string, unknown>):
  * fewer than two things to group.
  */
 export function groupSelection(doc: Doc, sel: Selection): number | null {
-  const all = withGroups(doc, sel);
+  let all = withGroups(doc, sel);
+  // (a structure whose atoms are in several groups joins them: what else is in those comes too)
+  // bounded: it goes round again only when it took in another group
+  for (let had = -1, now = selectedGroups(doc, all).size; now !== had;) {
+    had = now;
+    const whole = new Set(all.atoms), seen = new Set<number>();
+    for (const id of all.atoms) if (doc.atoms.has(id) && !seen.has(id)) for (const x of doc.fragmentOf(id)) { seen.add(x); whole.add(x); }
+    all = withGroups(doc, { ...all, atoms: whole });
+    now = selectedGroups(doc, all).size;
+  }
   const atoms = new Set<number>();
   let things = 0;
   for (const id of all.atoms) {
