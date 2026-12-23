@@ -153,8 +153,6 @@ class Run {
     for (const id of c.ids ?? []) for (const [k, b] of [...p.files, ...shared(p)]) if (isText(k) && k.includes(id)) for (const w of words(dec(b))) out.add(w);
     if (c.kind === 'deleted') { const f = shared(p); for (const [k, b] of f) if (k.endsWith('/content.txt') || k.endsWith('/section.json') || k === 'references.json') for (const line of dec(b).split('\n')) if ((c.ids ?? []).some((id) => line.includes(id))) for (const w of words(line)) out.add(w); }
     if (c.kind === 'deleted') for (const s of [p.h.state.items, viewOf(p.h.state, p.who)]) for (const w of words(s.get(c.key)?.value ?? '')) out.add(w);
-    // (and what others changed in it, which is why it waits)
-    if (c.kind === 'deleted') for (const g of p.h.state.groups) if (g.entry.id === c.entry) for (const v of g.touches) for (const w of words(v.value ?? '')) out.add(w);
     // (and what waits in there)
     if (c.kind === 'deleted') for (const o of p.open) if ((c.ids ?? []).some((id) => o.key.includes(id))) for (const w of this.saidBy(p, JSON.stringify(o))) out.add(w);
     // (and the versions it is between)
@@ -234,6 +232,8 @@ class Run {
       [0.5, () => { if (!JSON.parse(dec(p.files.get(FLAGS))).threads[ON]) return; p.json(FLAGS, (o) => { delete o.threads[ON]; }); return 'deletes the comments'; }],
       // the ID table: a row named, emptied (the last ones are cut off), one put in
       [2, () => { if (!sec) return; const v = this.word(), x = r(); p.json(sec, (o) => { const l = (o.id_table ??= []) as string[], i = Math.floor(r() * (l.length + 1)); if (x < 0.6) l[i] = v; else if (x < 0.8) l[Math.min(i, l.length - 1)] = ''; else l.splice(i, 0, v); while (l.length && !l.at(-1)) l.pop(); }); return `names a row ${v}`; }],
+      // the comment put in other words, also while its deletion waits
+      [1.5, () => { const k = path(C, 'compound.json'); if (!k || !read(p.files, C).flags?.yield) return; const v = this.word(); p.compound(C, (o) => { o.flags.yield.comment = v; }); return `edits the comment ${v}`; }],
       // the comment deleted, with its answers or before there are any
       [1.5, () => { const k = path(C, 'compound.json'); if (!k || !hasComment()) return; if (read(p.files, C).flags?.yield) p.compound(C, (o) => { delete o.flags.yield; }); p.json(FLAGS, (o) => { delete o.threads[ON]; }); return 'deletes the comments'; }],
       // the table pasted again, its columns in another order: with their cells, or still empty

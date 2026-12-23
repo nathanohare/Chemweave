@@ -331,6 +331,24 @@ it('going back on a save that moved values leaves one where it is when its old p
   expect(textsOf(a.files).slice(1)).toEqual([['Toluene', '7', '91'], ['Benzene', '85', '30']]);
 });
 
+it('a value typed where a column and a row go, deleted by two people, is in the question about each, and in none once it was let go', () => {
+  const files = withTable(['Substrate', 'Yield', 'Time'], ['Toluene', '', ''], ['Benzene', '', '']);
+  const row = (t: Table): void => { deleteRow(t, 1); }, column = (t: Table): void => { deleteColumn(t, 2); };
+  for (const [first, then] of [[column, row], [row, column]]) for (const order of orders(0, 1, 2)) for (const choice of ['accept', 'reject'] as const) for (const at of [0, 1]) {
+    const [a, b, c, s] = team(files, 'a', 'b', 'c', 's');
+    edit(b, first); edit(a, type(1, 2, 'VAL')); c.get(b); edit(c, then);
+    for (const i of order) s.get([a, b, c][i]);
+    sync(s, a, b, c);
+    const asked = s.open.filter((x) => x.id.endsWith('|deleted'));
+    expect(asked).toHaveLength(2); for (const x of asked) expect(x.base).toContain('VAL');
+    // (one that asks who typed it asks whether it stays, not whether it goes)
+    const isLetGo = (choice === 'accept') !== asked[at].id.includes('+');
+    s.decide(asked[at], choice); sync(s, a, b, c);
+    if (isLetGo) expect([s.open, JSON.stringify(textsOf(shared(s))).includes('VAL'), lostIn(s.h.state)]).toEqual([[], false, []]);
+    else for (const p of [s, a, b, c]) expect(JSON.stringify([textsOf(shared(p)), p.open])).toContain('VAL');
+  }
+});
+
 it('what was typed in a column or row that two people then delete is all in the question, and there again if it stays', () => {
   const files = withTable(['Substrate', 'Yield', 'Time'], ['Toluene', '', ''], ['Benzene', '', '']);
   for (const [cut, at] of [[(t: Table) => deleteColumn(t, 2), [2, 2]], [(t: Table) => deleteRow(t, 1), [1, 1]]] as const) for (const order of orders(0, 1, 2)) for (const choice of ['accept', 'reject'] as const) {

@@ -393,6 +393,21 @@ describe('rare orders of doing and going back', () => {
     reply('anew')(a); a.save(); sync(s, a, b);
     expect([holds(s, 'unseen'), holds(s, 'anew'), lostIn(s.h.state)]).toEqual([true, true, []]);
   });
+  it('a question about a deleted comment says what the comment and its answers say now', () => {
+    for (const by of ['a', 'b', 's']) for (const turn of [0, 1]) {
+      const [a, b, s] = team('a', 'b', 's');
+      flagged(a, 'ONE'); reply('first')(a); a.save(); sync(s, a, b);
+      a.json(FLAGS, (o) => { delete o.threads[ON]; }).compound(C, (o) => { delete o.flags.yield; }).save(); reply('offline')(b); b.save();
+      sync(s, ...(turn ? [b, a] : [a, b]));
+      b.compound(C, (o) => { o.flags.yield.comment = 'EDITED'; }).save(); sync(s, a, b);
+      const p = [a, b, s].find((x) => x.who === by)!, c = p.open.find((x) => x.kind === 'deleted')!;
+      for (const x of ['EDITED', 'first', 'offline']) expect(c.base, `${by} ${turn}`).toContain(x);
+      // taken without having the edit: that waits
+      const [d] = [b.open.find((x) => x.kind === 'deleted')!]; p.decide(c, 'accept'); b.compound(C, (o) => { if (o.flags?.yield) o.flags.yield.comment = 'LATER'; }).save(); sync(s, a, b);
+      expect(d.id).toBe(c.id);
+      if (by !== 'b') for (const x of [s, a, b]) expect([holds(x, 'LATER'), lostIn(x.h.state)]).toEqual([true, []]);
+    }
+  });
   it('nor the one that a colleague who had the deletion made there', () => {
     for (const choice of ['accept', 'reject'] as const) for (const turn of [0, 1]) {
       const [a, b, c, s] = team('a', 'b', 'c', 's');

@@ -23,7 +23,7 @@ import { normaliseDoi } from '../../document/references';
 import { copyFloats, dumpPyJson, parsePyJson } from '../pyjson';
 import { atKey, dec, define, enc, fileKeyOf, jsonText, jsonValue, ownerOf, pathOf, rowsText, type Items, type Kind } from './items';
 import { Tree, type Side } from './order';
-import { BLANK, commentedOn, flagOf, HOLDERS, hashText, inTrash, isByRow, isObj, kindAt, listFrom, listKey, listsIn, LISTS, NONE, oneText, placeOf, regOf, TREE, type Reg } from './registers';
+import { BLANK, commentedOn, flagOf, threadOn, HOLDERS, hashText, inTrash, isByRow, isObj, kindAt, listFrom, listKey, listsIn, LISTS, NONE, oneText, placeOf, regOf, TREE, type Reg } from './registers';
 import { splitText } from './values';
 import { isOtherHeading, namesIn, saySame, saySameAll } from './tables';
 import { IDS_KEY, idsIn, isByPlace, type FiledIds, type TableIds } from '../ids';
@@ -375,11 +375,13 @@ export class State {
     const back = new Set<Ver>(), of = new Map<string, Group[]>();
     for (let i = this.entries.length - 1; i >= 0; i--) for (const c of this.entries[i].changes) { const v = c.undo === undefined ? undefined : this.version(c.key, this.entries[i].id); if (v?.undo && !back.has(v) && !this.isVoid(v)) back.add(v.undo); }
     for (const g of this.#groups) for (const v of g.of) add(of, v.key, g);
+    // (a cell in a row or column that was let go by someone who had it: whoever deleted the other line it is in needs no answer about it)
+    const letGo = (v: Ver): boolean => v.reg.type === 'cell' && !!v.entry && [`${v.reg.item}@r/${v.reg.part}`, `${v.reg.item}@c/${v.reg.col}`].some((k) => (of.get(k) ?? []).some((h) => !!h.d.decided && hasSeen(h.entry, v.entry!) && h.of.every((d) => !back.has(d) && !this.versions(d.key).some((x) => x.value !== null && !x.undo && replaces(x, d)))));
     for (const g of this.#groups) {
       const none = new Set([...back, ...g.of.flatMap((v) => of.get(v.key)!).flatMap((h) => (h === g ? [] : h.with))]);
       // (someone else who made it what it is now, and what was put in it as that)
       const alike = g.kind === 'file' ? g.of.flatMap((v) => (v.value === null ? [] : this.versions(v.key).filter((x) => x !== v && x.entry && !x.undo && !back.has(x) && x.value === v.value))) : [];
-      const counts = (v: Ver): boolean => !none.has(v) && !alike.some((x) => hasSeen(v.entry!, x.entry!));
+      const counts = (v: Ver): boolean => !none.has(v) && (!!g.d.decided || !letGo(v)) && !alike.some((x) => hasSeen(v.entry!, x.entry!));
       let all = this.#touching(g);
       const touches = new Set(all.filter(counts));
       const stands = new Set(touches);
@@ -1041,7 +1043,7 @@ function conflictsOf(s: State): Conflict[] {
       // (everyone who changed it has their own)
       const theirs = new Map(g.touches.map((v) => [v.entry!.who, v]));
       if (wins) for (const [who, v] of theirs) { if (g.letGo.has(who)) continue; const text = lineText(s.view(who), d.reg, g.touches.filter((t) => t.entry!.who === who)); push({ ...c, id: `${g.entry.id}+${who}|${d.key}|deleted`, ...origin(v), base: text, other: text, accept: [stay], reject: [put(d)] }, v.ord); }
-      else push({ ...c, ...origin(d), base: lineText(all, d.reg), other: null, accept: [put(d)], reject: [stay] }, g.ord);
+      else push({ ...c, ...origin(d), base: lineText(all, d.reg, g.touches), other: null, accept: [put(d)], reject: [stay] }, g.ord);
       continue;
     }
     const mine = s.view(g.entry.who);
@@ -1056,7 +1058,7 @@ function conflictsOf(s: State): Conflict[] {
     const others = g.with.filter((v) => v.undo || v.reg.type !== 'value' || !s.versions(v.key).some((x) => !!x.entry && !x.undo && x.value !== null && !all.isTakenBack(x) && replaces(x, v)));
     const stays = (v: Ver): Put => { const x = all.shown(v.key); return x ? put(x) : [v.key, null, null]; };
     const names = [...new Set([...g.d.ids.filter((id) => all.isIn(id, of)), ...of.flatMap((v) => namesOf(v))])].sort();
-    push({ id: `${g.entry.id}|${d.key}|deleted`, kind: form ? 'value' : 'deleted', key: d.reg.item, ...(({ who, by, id }) => ({ who, by, entry: id }))(g.entry), base: form ? shownText(s, all.shown(d.key)) : null, other: form ? d.value : null, ...(form ? {} : { ids: names }), accept: [...of, ...others].map((v) => (v.undo ? [v.key, null, null] : put(v))), reject: [...of, ...others].map(stays) }, g.ord);
+    push({ id: `${g.entry.id}|${d.key}|deleted`, kind: form ? 'value' : 'deleted', key: d.reg.item, ...(({ who, by, id }) => ({ who, by, entry: id }))(g.entry), base: form ? shownText(s, all.shown(d.key)) : commentText(s, all, d.key), other: form ? d.value : null, ...(form ? {} : { ids: names }), accept: [...of, ...others].map((v) => (v.undo ? [v.key, null, null] : put(v))), reject: [...of, ...others].map(stays) }, g.ord);
   }
   for (const all2 of s.aliases.values()) {
     const got = all.reference(all2);
@@ -1101,6 +1103,14 @@ function keptIn(g: Group): Ver | undefined {
   let best: Ver | undefined;
   for (const left = [...(own?.undo?.over ?? own?.over ?? d.over)]; left.length;) { const v = left.pop()!; if (seen.has(v)) continue; seen.add(v); if (v.value !== null) { if (!best || v.ord > best.ord) best = v; } else pushAll(left, v.over); }
   return best;
+}
+/** What a comment (or the thread of one) and its answers say now, with what waits there: all that goes when it is deleted. Null: not a comment. */
+function commentText(s: State, view: View, key: string): string | null {
+  const thread = key.startsWith(':chemweave-flags.json#/threads/') ? key : threadOn(key);
+  if (!thread) return null;
+  const said = (k: string, read: (t: string) => unknown): unknown[] => view.heads(k).flatMap((v) => (v.value ? [read(v.value)] : [])), first = (t: string): unknown => (parsePyJson(t) as unknown[])[0];
+  const l = [...said(flagOf(thread), (t) => jsonValue(t).v), ...said(`${thread}@resolved`, (t) => { const x = flagIn(t); return x ? first(x) : null; }), ...(s.file(fileKeyOf(thread))?.parts.get(thread)?.reply ?? []).flatMap((k) => said(k, first))];
+  return JSON.stringify([...new Map(l.filter((x) => x !== null).map((x) => [JSON.stringify(x), x])).values()]);
 }
 /** A row's or column's cells as text, with what waits in one of them. */
 function lineText(view: View, r: Reg, typed: readonly Ver[] = []): string {
