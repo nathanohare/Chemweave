@@ -3,7 +3,7 @@
 // "0.9819 g/cu cm at 20 °C", "20.8 mm Hg at 25 °C"), and the lab calculations the Analysis panel
 // shows (the mass and volume of 0.5 mmol, say).
 
-import { SAME_IN_BRACKETS, SLASH_REMARK, anotherSubstance, closedCup, isBulk, ownPart, readVaporPressure, solutionNamed, toCelsius, waterVapor, withLeadingZero } from './source-values';
+import { SAME_IN_BRACKETS, SLASH_REMARK, anotherSubstance, closedCup, isBulk, ownPart, ownPressure, readVaporPressure, solutionNamed, toCelsius, waterVapor, withLeadingZero } from './source-values';
 
 // A number, with its sign; a number written right after a digit, or after a decimal point, is
 // never one (in "0.86-0.88 g/cm3" or "10-12 mm Hg" the hyphen joins a range, it is not a minus
@@ -192,8 +192,8 @@ export function readPressure(texts: string[]): number | null {
  */
 export function readPressureAt(texts: string[], smiles = ''): { kPa: number; at: number | null; q: string } | null {
   let limit: { kPa: number; at: number | null; q: string } | null = null;
-  for (const raw of texts) {
-    if (anotherSubstance(raw) || solutionNamed(raw)) continue;
+  for (const text of texts) {
+    const raw = ownPressure(text);
     const r = readVaporPressure(raw, true);
     if (!r || waterVapor(kPaOf(r.v, r.unit) / 0.133322, smiles)) continue;
     // (a number written negative is kept so, "-5 kPa": it is no pressure, and is not to look like one)
