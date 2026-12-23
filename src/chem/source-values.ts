@@ -34,9 +34,16 @@ export const joinedMinus = (s: string): string => s.replace(/(^|[,;:(=<>~≈])(\
 export type Change = 'decomposes' | 'sublimes' | 'explodes';
 // (a compound that is explosive explodes at no temperature given; "Dec. 1992" is a month)
 const CHANGE = /\b(?:dec(?![a-z]|\.? \d{4})|decomp|subl(?![a-z])|sublim|explod|explosion)/i;
+/** A word that denies what follows it: "does not decompose", "without appreciable decomposition". */
+const DENIED = /\b(?:without|no|not|never) (?:[a-z]{1,14} ){0,2}$/i;
+const denied = (t: string, at: number): boolean => DENIED.test(t.slice(Math.max(0, at - 45), at));
+/** Does the text say it decomposes or explodes ("does not decompose" does not)? */
+export const saysItBreaksDown = (t: string): boolean => [...t.matchAll(/decomp|explodes/gi)].some((m) => !denied(t, m.index));
+/** Does the text say it sublimes ("no sublimation" does not)? */
+export const saysItSublimes = (t: string): boolean => [...t.matchAll(/\bsubl(?:im|\b)/gi)].some((m) => !denied(t, m.index));
 const changeOf = (s: string): Change => (/^s/i.test(s) ? 'sublimes' : /^e/i.test(s) ? 'explodes' : 'decomposes');
 /** Said right after a temperature, past the same value in another unit: "(392 °F) (decomposes)", ", dec.", " with slight decomposition", " /Sublimation temperature/". */
-const CHANGE_AFTER = /^ ?(?:(?:to|-|–) ?\d{1,5}(?:\.\d{1,3})? ?° ?[CFK]\b ?|\([^()]{1,20}\) ?|approximately ?)?[,(/]? ?(?:with |and |under )?(?:slight |some |partial |rapid |gradual )?(dec(?![a-z])|decomp|subl(?![a-z])|sublim|explod|explosion)([^();,]{0,60})/i;
+const CHANGE_AFTER = /^ ?(?:(?:to|-|–) ?\d{1,5}(?:\.\d{1,3})? ?° ?[CFK]\b ?|\([^()]{1,20}\) ?|approximately ?)?[,(/]? ?(?:with |and |under )?(?:slight |some |partial |rapid |gradual )?(dec(?![a-z]|\.? \d{4})|decomp|subl(?![a-z])|sublim|explod|explosion)([^();,]{0,60})/i;
 /** The temperature or vacuum that a change said after another temperature has for itself: "194 °C (sublimes at 135 °C)", "150 °C, decomposes when heated above 200 °C", "(sublimes in vacuo)". */
 const ITS_OWN = /\d ?(?:°|deg|[CFK]\b)|\b(?:room|higher|elevated|vacuum|vacuo)\b/i;
 
@@ -47,7 +54,7 @@ const ITS_OWN = /\d ?(?:°|deg|[CFK]\b)|\b(?:room|higher|elevated|vacuum|vacuo)\
  */
 export function changeAt(before: string, after: string): { how: Change; only: boolean } | null {
   const b = CHANGE.exec(before);
-  if (b && !/\b(?:without|no|not|never) (?:[a-z]{1,14} ){0,2}$/i.test(before.slice(0, b.index))) {
+  if (b && !denied(before, b.index)) {
     return { how: changeOf(b[0]), only: !/melt|boil|distil|\b[mb]\.? ?p\b/i.test(before.replace(/\b(?:without|before|not) (?:melt|boil)\w{0,4}/gi, ' ')) };
   }
   if (/^ ?; ?dec(?:omp[a-z]{0,8})?\.?(?: ?$| (?:slowly )?at (?:its |the )?melting)/i.test(after)) return { how: 'decomposes', only: false };

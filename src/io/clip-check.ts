@@ -137,7 +137,7 @@ const attachment = { atoms: ids, side: oneOf('below', 'above', 'left', 'right'),
 const step = { reactants: [''], products: [''], above: [''], below: [''], plusses: [''], inside: [''], manual: true, reagentArrows: true } satisfies Record<keyof StepRoles, Spec>;
 const morph = { pairs: [[0]], exact: true, shifts: [[0]], slides: [[[0]]] } satisfies Record<keyof MorphStep, Spec>;
 const textLook = { align: { above: '', below: '', results: '' }, guides: true } satisfies Record<keyof ArrowTextLook, Spec>;
-const borderLine = { style: str, w: 0, color: '', word: '' } satisfies Record<keyof BorderLine, Spec>;
+const borderLine = { style: oneOf('none', 'single', 'double', 'dotted', 'dashed'), w: 0, color: '', word: '' } satisfies Record<keyof BorderLine, Spec>;
 const cell = { runs: [run], paras: [para], align: '', span: 0, rowSpan: 0, fill: '', noFill: true, valign: '', textDir: '', fig: { w: 0, h: 0 }, borders: { top: borderLine, bottom: borderLine, left: borderLine, right: borderLine } satisfies Record<BorderSide, Spec>, pad: { top: 0, bottom: 0, left: 0, right: 0 } satisfies Record<keyof CellMargins, Spec> } satisfies Record<keyof TableCell, Spec>;
 const table = { ...(specimenOf(emptyTable(2, 2, 10)) as { [k: string]: Spec }), rows: [[cell]], title: [run], notes: [run], size: length, lineW: length, styleColor: '', edges: [[{ left: 0, top: 0, bottom: 0, right: 0 }]], edgesKey: '',
   align: [orNull(str)], style: '', look: { header: true, total: true, bandRows: true, firstCol: true, lastCol: true, bandCols: true }, pad: { top: 0, bottom: 0, left: 0, right: 0 }, rowH: [orNull((v) => obj(v) && num(v.h))],
@@ -376,6 +376,11 @@ function madeSound(shape: Obj): Obj {
   }
   // a d-orbital splitting diagram's choices (a label that isn't text would stop it drawing)
   if (obj(s.plate)) s = { ...s, plate: soundPlateDSplit(s.plate) };
+  // a crystal's fading and label size, kept to what its window takes (a fade of 100 would write colors that are none)
+  if (obj(s.plate) && obj(s.plate.crystal) && obj(s.plate.crystal.view)) {
+    const c = s.plate.crystal, v = c.view as Obj, within = (n: unknown, lo: number, hi: number) => (typeof n === 'number' ? Math.min(hi, Math.max(lo, n)) : n);
+    s = { ...s, plate: { ...s.plate, crystal: { ...c, view: { ...v, ...(v.fade !== undefined ? { fade: within(v.fade, 0, 1) } : {}), ...(v.labelSize !== undefined ? { labelSize: within(v.labelSize, 4, 30) } : {}) } } } };
+  }
   // an energy diagram's barrier and overall spans kept near the diagram (a span a million widths away would draw a curve of millions of points)
   if (obj(s.energy) && (s.energy.barrierX !== undefined || s.energy.overallX !== undefined)) {
     const e = s.energy, clampSpan = (v: unknown) => (typeof v === 'number' ? Math.max(-1, Math.min(2, v)) : v);
