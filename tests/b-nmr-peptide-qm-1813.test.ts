@@ -70,7 +70,7 @@ describe('frequencies that come after the energy', () => {
     const moved = read(freq, sp(other(stretched(0.3))));
     expect(moved.free).toBeNull();
     expect(moved.note).toMatch(/another geometry.*coordinates differ/);
-    expect(read(freq, sp(other(stretched(0.05)))).note).toMatch(/differ by up to 0\.0\d Å/);
+    expect(read(freq, sp(other(stretched(0.05)))).note).toMatch(/differ by at least 0\.0\d Å/);
   });
   it('are the same geometry with two hydrogens swapped, whichever job is first', () => {
     const a = stretched(0.3), swapped: Atom[] = [a[0], a[2], a[1]];
