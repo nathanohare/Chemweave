@@ -80,7 +80,7 @@ import { endnotePages, goneAsShown, innerPages, pageTotals, paragraphPages } fro
 import { hasChangesAnywhere, reviewAuthor, setReviewAuthor, type ReviewView } from './document/revisions';
 import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
 import { paintCanRun, clearCanRun, cantRun, fullCheckButton, menuAsksLazily } from './ui/can-run';
-import { whyNot, WHY, LOCKED_WHY, LOCKED_FIG_WHY, NOTHING_TO_COPY, NO_STRUCTURE_TO_COPY, SELECT_STRUCTURE_TO_COPY, pastedReactionNote, NEEDS, type Picked } from './editor/can-run';
+import { whyNot, WHY, LOCKED_WHY, LOCKED_FIG_WHY, SCHEME_BRACKETS_WHY, NOTHING_TO_COPY, NO_STRUCTURE_TO_COPY, SELECT_STRUCTURE_TO_COPY, pastedReactionNote, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
 import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, DROP_TAB_LEFT, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, holdPageKeys, keyNotForPage, mayBePicture, modalWindowOpen, fieldPasteNeedsText, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, stopRefusedPaste, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
@@ -5406,11 +5406,12 @@ async function cleanUpStructures(): Promise<void> {
   if (here.left() || picked.changed()) return;
   const r = editor.cleanUp(seeds);
   if (r === 'kept') flash('Left as drawn: no tidy layout keeps the geometry of its ring double bond or chiral axis.', 5000);
-  else if (r === 'brackets') flash(BRACKETS_HELD, 5000);
+  else if (r === 'brackets') flash(editor.schemeHeld ? SCHEME_BRACKETS_WHY : BRACKETS_HELD, 5000);
   else if (!r) flash('Nothing to clean up: the structures are already tidy.');
   else if (r.only) flash(NO_OTHER, 5000);
   else if (r.k > 0) flash(`${r.label} (${r.k + 1} of ${r.of}). ${editor.bracketsHeld ? SOME_HELD : 'Clean Up again for the next, or Clean Up Options… to see them all.'}`, editor.bracketsHeld ? 6000 : 4000);
   else if (editor.bracketsHeld) flash(SOME_HELD, 6000);
+  else if (editor.schemeHeld) flash(SCHEME_BRACKETS_WHY, 6000);
 }
 
 /**
@@ -5434,9 +5435,9 @@ async function smartClean(): Promise<void> {
   const seeds = await engineLayouts();
   if (here.left() || picked.changed()) return;
   const r = editor.smartCleanScheme(seeds);
-  const held = editor.bracketsHeld ? SOME_HELD : '';
+  const held = editor.schemeHeld ? SCHEME_BRACKETS_WHY : editor.bracketsHeld ? SOME_HELD : '';
   if (!r) flash(held || 'Nothing to clean up: the structures and the scheme are already tidy.', held ? 6000 : undefined);
-  else if (r === 'tidied') flash(`Scheme tidied. ${held || 'Smart Clean again to fit each arrow to its own text.'}`, held ? 6000 : 4000);
+  else if (r === 'tidied') flash(`${editor.schemeHeld ? 'Structures' : 'Scheme'} tidied. ${held || 'Smart Clean again to fit each arrow to its own text.'}`, held ? 6000 : 4000);
   else if (r === 'fitted') flash(`Each arrow fitted to its own text. ${held || 'Smart Clean again to make them all the same length.'}`, held ? 6000 : 4000);
   else if (held) flash(held, 6000);
 }
@@ -15799,13 +15800,15 @@ const COMMANDS: Record<string, () => unknown> = {
     const turned = moves.length > 0;
     // turned and tidied in one undo step (review F321)
     const tidied = editor.cleanUpAndOrient(moves);
-    if (!tidied && !turned && m !== 'failed' && editor.reactionHeld) flash(LOCKED_FIG_WHY, 6000);
+    if (!tidied && editor.schemeHeld) flash(SCHEME_BRACKETS_WHY, 6000);
+    else if (!tidied && !turned && m !== 'failed' && editor.reactionHeld) flash(LOCKED_FIG_WHY, 6000);
     else if (!tidied && !turned && m !== 'failed') flash('Nothing to clean up: draw starting materials, an arrow and products, or the scheme is already tidy.', 6000);
     else if (tidied === 'fitted') flash('Each arrow fitted to its own text. Clean Up Reaction again to make them all the same length.', 4000);
   },
   'clean-up-reaction': () => {
     const r = editor.cleanUpReaction();
-    if (!r && editor.reactionHeld) flash(LOCKED_FIG_WHY, 6000);
+    if (!r && editor.schemeHeld) flash(SCHEME_BRACKETS_WHY, 6000);
+    else if (!r && editor.reactionHeld) flash(LOCKED_FIG_WHY, 6000);
     else if (!r) flash('Nothing to clean up: draw starting materials, an arrow and products, or the scheme is already tidy. Click again to fit each arrow to its text.', 6000);
     else if (r === 'fitted') flash('Each arrow fitted to its own text. Clean Up Reaction again to make them all the same length.', 4000);
   },

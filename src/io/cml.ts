@@ -26,7 +26,7 @@
 // again, as Chem4Word writes only the attributes it knows.
 
 import type { Atom, Bond, Contents } from '../model';
-import { drawnHaptoKekule, type HaptoKekule } from '../chem/hapto-kekule';
+import { drawnHaptoKekule, lineLigands, type HaptoKekule } from '../chem/hapto-kekule';
 import { Doc, isMetalAtom, outsideValence, oxideBond, PARTIAL } from '../model';
 import { toMolfile } from '../chem/molfile';
 import { drawnDepthWedges, drawnHand, keepShapeWedges } from '../chem/ring-views';
@@ -1017,7 +1017,11 @@ function ionicHapto(c: Contents): Contents {
   d.restoreContents(c);
   const ex = toMolfile(d, c.atoms.map((a) => a.id), '', { files: true, v3000: true, multicentres: false });
   // the atoms of each ring or chain, and the 1½ bonds joined to them (a fused benzo ring), whose bonds are written as the molfile has them
-  const system = new Set<number>(hapto.flatMap((a) => a.multi!));
+  // (and those of an odd ligand on the same metal with a line to each of its atoms, the other ring of a ferrocene after
+  // Split Hapto Bond, whose charge the metal's counts too)
+  const metals = new Set(hapto.flatMap((h) => c.bonds.filter((b) => b.a1 === h.id || b.a2 === h.id).map((b) => (b.a1 === h.id ? b.a2 : b.a1))));
+  const onLines = lineLigands(d, metals, { has: (id) => !byId.get(id)?.multi }).filter((l) => l.atoms.length % 2 === 1);
+  const system = new Set<number>([...hapto.flatMap((a) => a.multi!), ...onLines.flatMap((l) => l.atoms)]);
   const adj = new Map<number, Bond[]>();
   for (const b of c.bonds) for (const k of [b.a1, b.a2]) { const l = adj.get(k); if (l) l.push(b); else adj.set(k, [b]); }
   const stack = [...system];
@@ -1046,7 +1050,6 @@ function ionicHapto(c: Contents): Contents {
       if (p !== undefined && q !== undefined && p >= 0 && q >= 0 && +f[1] >= 1 && +f[1] <= 3) order.set(key(p, q), +f[1]);
     }
   }
-  const metals = new Set(hapto.flatMap((h) => c.bonds.filter((b) => b.a1 === h.id || b.a2 === h.id).map((b) => (b.a1 === h.id ? b.a2 : b.a1))));
   return {
     ...c,
     // (a ring atom labelled with its bare symbol, C, is written as the molfile writer took it: as unlabelled, with its hydrogens)
