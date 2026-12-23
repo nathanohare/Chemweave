@@ -202,12 +202,12 @@ export function calcOf(p: AnalysisPrefs, key: string): LabCalc | undefined {
   return key.startsWith('calc:') ? p.calcs.find((c) => `calc:${c.id}` === key) : undefined;
 }
 
-/** A free id for a new calculation. */
-export function nextCalcId(p: AnalysisPrefs): string {
-  let n = 1;
-  while (p.calcs.some((c) => c.id === String(n))) n++;
-  return String(n);
-}
+/**
+ * An id for a new calculation, never one used before: labels in drawings name a calculation by it
+ * ('calc:<id>'), so a deleted calculation's id given to a new one would put the new one's amounts in them.
+ * (The time and a random part, so two computers' ids, or two made at once, differ too.)
+ */
+export const nextCalcId = (): string => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
 /** The descriptors a new descriptor caption shows, in order. */
 export function defaultDescriptors(p: AnalysisPrefs = current): DescKey[] {

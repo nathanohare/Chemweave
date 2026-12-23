@@ -55,7 +55,7 @@ import { changeCells, flatText, type OwnText, type CellPlace, type TextPlace } f
 import { askLink, followLink, linkMenuLines, linkTip } from './links-ui';
 import { DocSiPanel, DocSiUI, whyNotInHeader, type SiAccess } from './doc-si';
 import { paintCanRun } from './can-run';
-import { bookmarkName, linkAtPoint, shownLinkAt } from '../links';
+import { bookmarkName, linkAtPoint, shownLinkAt, linkSpans } from '../links';
 import { compareMessage, compareTitle, titlesKeptMessage } from '../document/compare-names';
 import { addBookmark, bookmarkInner, bookmarkPara, bookmarksOf, docPlaces, ownEntries, pastedInnerMarks, pastedMarks, placeLink, placeName, removeBookmark, takenParas, withoutTaken } from '../document/bookmarks';
 import { DocComments } from './doc-comments';
@@ -2296,11 +2296,13 @@ export class DocumentMode {
       item('Ignore', () => { ignored.add(text.toLowerCase()); this.speller?.ignore(text); this.checkCache.clear(); this.checked = null; this.redraw(); }, 'Accept this word until Chemweave is closed');
     }
     // a link here
-    const linkHere = rt.sliceRuns(ed.t.runs, offset, offset + 1)[0]?.link ?? (offset > 0 ? rt.sliceRuns(ed.t.runs, offset - 1, offset)[0]?.link : undefined);
-    if (linkHere) {
+    const links = linkSpans(ed.t.runs), under = links.find((s) => s.start <= offset && s.end > offset) ?? links.find((s) => s.end === offset);
+    const linkHere = under?.link;
+    if (under) {
       if (word || issue) line();
-      if (ed.collapsed || !ed.linkHere()) ed.setCaret(offset);
-      for (const l of linkMenuLines(linkHere, () => void this.editLink(), () => ed.removeLink())) item(l.label, l.run, l.title);
+      const place = { offset, upstream: false }, into = () => ed.goIntoLink(under, place);
+      ed.linkClicked(under, place);
+      for (const l of linkMenuLines(under.link, () => { into(); void this.editLink(); }, () => { into(); ed.removeLink(); })) item(l.label, l.run, l.title);
     }
     // the usual commands, as on the ribbon
     if (word || issue || linkHere) line();
