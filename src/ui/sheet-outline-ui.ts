@@ -63,7 +63,7 @@ export class SheetOutline {
       let ok = true;
       this.host.edit(`Group ${axis === 'row' ? 'Rows' : 'Columns'}`, (s) => { ok = group(s, axis, a, b); });
       if (!ok) this.host.flash('An outline goes seven levels deep at most.');
-      else if (n < deleteCount(R, axis, used)) this.host.flash(`Only the first ${n.toLocaleString('en-US')} ${axis === 'row' ? 'rows' : 'columns'} selected are grouped. Select the rest again to group those too.`, 6000);
+      else if (n < (a > used ? this.span(R, axis)[1] - a + 1 : deleteCount(R, axis, used))) this.host.flash(`Only the first ${n.toLocaleString('en-US')} ${axis === 'row' ? 'rows' : 'columns'} selected are grouped. Select the rest again to group those too.`, 6000);
     };
     this.pickAxis(R, 'Group', run, x, y);
   }
