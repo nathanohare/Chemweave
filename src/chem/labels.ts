@@ -2150,7 +2150,9 @@ class LabelBuilder {
       const q = a.charge + (i === site ? charge0 : 0);
       // (PF6 − and SbF6 −: a negative charge lets a heavier P or Si make six bonds)
       const max = hypervalentAnionMax(a.z, q) ?? maxValence(a.z, q);
-      let used = this.used(i) - (i === site && a.hCount && (i > 0 || (this.ext > 0 && charge0 === -1 && (a.z === 7 || a.z === 8))) && a.z !== 5 && a.z !== 13 ? 1 : 0);
+      // (or typed after it, NH2- and OH-)
+      const typed = i === 0 && !charge0 && this.ext > 0 && a.charge === -1 && !!a.hCount && (a.z === 7 || a.z === 8);
+      let used = this.used(i) - (typed || (i === site && a.hCount && (i > 0 || (this.ext > 0 && charge0 === -1 && (a.z === 7 || a.z === 8))) && a.z !== 5 && a.z !== 13) ? 1 : 0);
       // (the lone pair of a neutral ligand in brackets on the label's metal takes none of its valence: the N of PdCl2(NCMe)2, the O of PdCl2(THF)2)
       if (this.ligands.has(i) && !q && (a.z === 7 || a.z === 8) && used - 1 === max) used--;
       if (max !== undefined && used > max) out.push({ atom: i, z: a.z, used, max, h: a.hCount ?? 0 });
@@ -3667,14 +3669,14 @@ const HIGHEST_STATE: Record<string, number> = {
 /** The most oxygens in the oxoanions of B, Si, Ge, P, As, Sb, Se and Te by oxidation state (Greenwood and Earnshaw, as HIGHEST_STATE), and in the halogens', whose own ions are read elsewhere. */
 const OXOANION_STATES: Record<string, Readonly<Record<number, number>>> = Object.assign(Object.create(null) as Record<string, Readonly<Record<number, number>>>, {
   B: { 3: 3 }, Si: { 4: 4 }, Ge: { 4: 4 }, P: { 3: 3, 5: 4 }, As: { 3: 3, 5: 4 }, Sb: { 3: 3, 5: 4 }, Se: { 4: 3, 6: 4 }, Te: { 4: 3, 6: 6 },
-  Cl: { 7: 4 }, Br: { 7: 4 }, I: { 7: 6 },
+  Cl: { 1: 1, 3: 2, 5: 3, 7: 4 }, Br: { 1: 1, 3: 2, 5: 3, 7: 4 }, I: { 1: 1, 3: 2, 5: 3, 7: 6 },
 });
 
 /**
  * The ion a label that takes no bond is with its charge, where that is one nonmetal's oxygens: orthosilicate SiO4 4−,
  * borate BO3 3−, arsenate AsO4 3−, arsenite AsO3 3−, selenate SeO4 2−, hydrogen arsenate HAsO4 2−, each − and each hydrogen on an oxygen of its own and the rest oxo.
- * `m`: the label as oxoMetalate splits it. Null for four oxygens with a charge of 2− or more that gives it a state it has no such ion in
- * (ClO4 2−, PO4 2−); undefined where it is read elsewhere (a halogen's ion) or is no such label.
+ * `m`: the label as oxoMetalate splits it. Null for three oxygens or more with a charge that gives it a state it has no such ion in
+ * (ClO4 2−, PO4 2−, BO3 −, PO3 2−); undefined where it is read elsewhere (a halogen's ion) or is no such label.
  */
 function oxoanion(m: RegExpExecArray, charge: number): MiniGraph | null | undefined {
   const states = OXOANION_STATES[m[3]], n = /^O(\d?)$/.exec(m[5]);
@@ -3683,7 +3685,7 @@ function oxoanion(m: RegExpExecArray, charge: number): MiniGraph | null | undefi
   const oxo = oxygens + charge - acid, state = 2 * oxygens + charge - acid;
   // (a phosphorus keeps a hydrogen of its own, HPO3 2−, as arsenic, HAsO3 2−, does not)
   if (acid && z === 15) return undefined;
-  if (!(oxygens <= (states[state] ?? 0)) || oxo < 0) return charge < -1 && !acid && oxygens === 4 ? null : undefined;
+  if (!(oxygens <= (states[state] ?? 0)) || oxo < 0) return !acid && oxygens >= 3 ? null : undefined;
   if (HALOGENS.has(z)) return undefined;
   const at = (el: number, q: number, hCount = 0): MiniAtom => ({ z: el, charge: q, aromatic: false, dummy: false, hCount });
   const atoms = [at(z, 0), ...Array.from({ length: oxygens }, (_, i) => (i < oxo ? at(8, 0) : i < oxo + acid ? at(8, 0, 1) : at(8, -1)))];

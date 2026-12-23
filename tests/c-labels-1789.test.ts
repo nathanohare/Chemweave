@@ -13,6 +13,7 @@ import { atomWarnings } from '../src/chem/warnings';
 import { countSaltElectrons } from '../src/chem/electrons';
 import { readSpecies } from '../src/chem/species';
 import { arrowBox, arrowHit } from '../src/objects';
+import { writeCdxml } from '../src/io/cdxml-write';
 import { Renderer } from '../src/render/renderer';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -65,6 +66,11 @@ describe('a nonmetal\'s oxoanion with its charge beside it', () => {
     expect(read(text, charge, false)).toEqual(good(s));
     expect(expanded(text, charge, false)).toBe(canon(s));
   });
+  it('one of three oxygens with a charge it can\'t have is marked as not read too', () => {
+    // (boron and silicon have only +3 and +4 in their oxoanions, P and As +3 and +5, chlorine odd states: the same textbook)
+    for (const [text, q] of [['BO3', -1], ['BO3', -2], ['PO3', -2], ['AsO3', -2], ['SiO3', -3], ['ClO3', -2]] as const) expect(read(text, q, false).warnings.join(), `${text} ${q}`).toMatch(/can't be read as chemistry/);
+    for (const [text, q] of [['BO3', -3], ['PO3', -1], ['SiO3', -2], ['ClO3', -1], ['ClO2', -1]] as const) expect(read(text, q, false).warnings, `${text} ${q}`).toEqual([]);
+  });
   it('one with a charge it can\'t have is marked as not read, and has nothing to expand to', () => {
     // (chlorine has no state higher than +7 nor phosphorus than +5: ClO4 2− and PO4 2− would be radicals; the same textbook, ch. 12 and 17)
     for (const text of ['ClO4', 'PO4']) {
@@ -105,6 +111,17 @@ describe('HSO4 joined to a structure', () => {
 
 describe('a − beside a label whose hydrogen it replaces', () => {
   // (no source needed: methylamide, dimethylamide, and methoxide, by their names)
+  it('nor when the − is typed, and a ChemDraw XML file and the tooltip count the hydrogens that are left', () => {
+    // (no source needed: methylamide CH3NH−, methoxide CH3O−, and N-methylmethanamide's N with no hydrogen)
+    expect(read('NH2-').warnings).toEqual([]);
+    expect(read('OH-').warnings).toEqual([]);
+    for (const [text, q, h] of [['NH2', -1, 1], ['OH', -1, 0], ['OH-', 0, 0], ['NH2', 0, 2]] as const) {
+      const node = writeCdxml(label(text, q).doc).match(/<n [^>]*NumHydrogens="(\d)"/g)!.map((m) => Number(/(\d)"$/.exec(m)![1]));
+      expect(node, `${text} ${q}`).toContain(h);
+      expect(node.filter((x) => x !== 3), `${text} ${q}`).toEqual([h]);
+    }
+    expect(tip('NHMe', -1, true)).toBe('CH3N−');
+  });
   it.each([['NH2', 'C[NH-]'], ['NHMe', 'C[N-]C'], ['OH', 'C[O-]']])('%s has no warning', (text, s) => {
     expect(read(text, -1)).toEqual(good(s));
   });
