@@ -908,6 +908,8 @@ export interface Restored {
   put: PutBack[];
   /** Structures, calculated cells and chemistry formulas changed (or taken out) in Excel: they show what Excel saved. */
   changed: number;
+  /** Structures that could be any of several with the same SMILES, which their cells show instead. */
+  unsure: number;
 }
 
 /**
@@ -924,7 +926,7 @@ export function restoreSheet(
   /** The saved structure whose picture is over a cell now, where it was saved as the text there. */
   drawn: Drawn = () => undefined,
 ): Restored {
-  const out: Restored = { structures: 0, changed: 0, put: [] };
+  const out: Restored = { structures: 0, changed: 0, unsure: 0, put: [] };
   for (const col of ms.chemCols) {
     const c = m.col(col);
     if (c !== null) s.patchColumn(c, { chem: true });
@@ -1104,7 +1106,13 @@ export function restoreSheet(
     const style = x.fix ? tidy({ ...cur?.style, ...x.fix, ...(x.fix.chemOff || 'chem' in x.fix ? { chem: x.fix.chemOff ? false : x.fix.chem ? true : undefined } : {}), chemOff: undefined } as Record<string, unknown>) : cur?.style;
     if (x.structure) {
       // (another structure's cell with the same SMILES, R1's over R2's, copied over this one in Excel: the one whose picture is there)
-      const shows = drawn(p.r, p.c, x.wrote);
+      const shows = drawn(p.r, p.c, x.wrote, x);
+      // (no telling which of several with its SMILES this is, by its picture or its place: its SMILES shows, and that is said)
+      if (shows === null || (shows === undefined && copies && typeof x.wrote === 'string' && copies.get(x.wrote) === null && !(m.row(x.r) === p.r && m.col(x.c) === p.c))) {
+        if (cur) showText(s, p.r, p.c, cur, hidden);
+        out.unsure++;
+        return;
+      }
       s.setCell(p.r, p.c, { structure: savedStructure(shows?.structure ? shows : x)!, style });
       out.structures++;
       // a row grown to fit it here (Excel was given a set height): it keeps fitting (only the height its own row was fitted to)
@@ -1197,15 +1205,27 @@ export function restoreSheet(
     const to = m.row(r);
     if (to !== null && s.rowHeights.get(to) === px) { s.setRowHeight(to, undefined); s.setFittedRow(to, px); }
   }
-  if (copies) out.structures += restoreCopies(s, raw, copies, hidden, inArray, drawn);
+  if (copies) {
+    const got = restoreCopies(s, raw, copies, hidden, inArray, drawn);
+    out.structures += got.structures;
+    out.unsure += got.unsure;
+  }
   // a structure's SMILES that couldn't be put back is shown (its cell's format hid it under the picture)
   const shown = [...s.cells].filter(([k, cell]) => !cell.structure && cell.style?.numFmt === hidden && structureCols.has(colOf(k)) && typeof raw.get(k) === 'string');
   for (const [k, cell] of shown) s.setCell(rowOf(k), colOf(k), { ...cell, style: tidy({ ...cell.style, numFmt: undefined }) });
   return out;
 }
 
-/** The saved structure whose picture is over a cell, if it was saved as this text. */
-export type Drawn = (r: number, c: number, wrote: Wrote) => ModelCell | undefined;
+/**
+ * The saved structure whose picture is over a cell, if it was saved as this text; null where the picture may be that of
+ * either of two different ones. `own`: the structure saved in that cell, where it is one.
+ */
+export type Drawn = (r: number, c: number, wrote: Wrote, own?: ModelCell) => ModelCell | null | undefined;
+
+/** Shows a cell's SMILES, in the format that hides it under its picture. */
+function showText(s: Sheet, r: number, c: number, cell: Cell, hidden: string): void {
+  if (cell.style?.numFmt === hidden) s.setCell(r, c, { ...cell, style: tidy({ ...cell.style, numFmt: undefined }) });
+}
 
 /**
  * A saved cell's structure, with the molfile it was read from, while it is one molfile and nothing more, as an SD file is
@@ -1224,21 +1244,21 @@ function savedStructure(x: ModelCell): Structure | undefined {
 /**
  * Structure cells copied in Excel, to another column or sheet too: each cell with the SMILES a structure was saved as, still
  * in the format that hides it, is that structure again: the one whose picture came with it, where that is known. Where
- * different structures were saved as that SMILES (null) and no picture tells which, the SMILES is shown instead. Gives how many.
+ * different structures were saved as that SMILES (null) and no picture tells which, the SMILES is shown instead. Gives how many are structures again, and how many can't be told (`unsure`).
  */
-export function restoreCopies(s: Sheet, raw: ReadonlyMap<number, Wrote>, copies: ReadonlyMap<string, ModelCell | null>, hidden: string, inArray: (r: number, c: number) => boolean = () => false, drawn: Drawn = () => undefined): number {
-  let n = 0;
+export function restoreCopies(s: Sheet, raw: ReadonlyMap<number, Wrote>, copies: ReadonlyMap<string, ModelCell | null>, hidden: string, inArray: (r: number, c: number) => boolean = () => false, drawn: Drawn = () => undefined): { structures: number; unsure: number } {
+  const out = { structures: 0, unsure: 0 };
   for (const [k, v] of raw) {
     const x = typeof v === 'string' && v !== '' ? copies.get(v) : undefined;
     if (x === undefined) continue;
     const r = rowOf(k), c = colOf(k), cell = s.cell(r, c);
     if (!cell || cell.structure || cell.input?.startsWith('=') || cell.style?.numFmt !== hidden || inArray(r, c)) continue;
-    const from = drawn(r, c, v) ?? x, structure = from && savedStructure(from);
-    if (!structure) { s.setCell(r, c, { ...cell, style: tidy({ ...cell.style, numFmt: undefined }) }); continue; }
+    const shows = drawn(r, c, v), from = shows === undefined ? x : shows, structure = from && savedStructure(from);
+    if (!structure) { showText(s, r, c, cell, hidden); if (!from) out.unsure++; continue; }
     s.setCell(r, c, { structure, style: tidy({ ...cell.style, numFmt: from.fix?.numFmt ?? undefined }) });
-    n++;
+    out.structures++;
   }
-  return n;
+  return out;
 }
 
 /** A style without its unset parts (undefined when nothing is set); Formula Style set off (chem: false) is a setting, and stays. */
