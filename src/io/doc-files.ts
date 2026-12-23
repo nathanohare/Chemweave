@@ -39,8 +39,8 @@ export async function readDocumentFile(bytes: Uint8Array, name: string, deps: Do
 export async function writeDocumentFile(t: DocText, name: string, deps: DocxDeps, notes?: string[]): Promise<Uint8Array> {
   const ext = extOf(name);
   const warn = (n: string) => { if (notes && !notes.includes(n)) notes.push(n); };
-  if (ext === 'rtf') return writeRtf(t, { effectsPicture: deps.effectsPicture, picture: deps.picture, pictureToPng: deps.pictureToPng, svgToPng: deps.svgToPng, cropPicture: deps.cropPicture, pages: deps.pages?.(t), pageCount: deps.pageCount?.(t), gone: deps.gone?.(t), warn });
-  if (ext === 'odt') return writeOdt(t, { effectsPicture: deps.effectsPicture, picture: deps.picture, pictureToPng: deps.pictureToPng, cropPicture: deps.cropPicture, svgToPng: deps.svgToPng, pages: deps.pages?.(t), pageCount: deps.pageCount?.(t), warn });
+  if (ext === 'rtf') return writeRtf(t, { effectsPicture: deps.effectsPicture, picture: deps.picture, pictureToPng: deps.pictureToPng, svgToPng: deps.svgToPng, cropPicture: deps.cropPicture, pages: deps.pages?.(t), innerPages: deps.innerPages?.(t), pageCount: deps.pageCount?.(t), gone: deps.gone?.(t), warn });
+  if (ext === 'odt') return writeOdt(t, { effectsPicture: deps.effectsPicture, picture: deps.picture, pictureToPng: deps.pictureToPng, cropPicture: deps.cropPicture, svgToPng: deps.svgToPng, pages: deps.pages?.(t), innerPages: deps.innerPages?.(t), pageCount: deps.pageCount?.(t), warn });
   return (await import('./docx-write')).writeDocx(t, { ...deps, warn });
 }
 

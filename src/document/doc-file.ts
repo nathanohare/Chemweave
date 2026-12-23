@@ -16,6 +16,7 @@ import { bodyAsZones, hfKeyFor, plainLook, zonesAsBody } from './hf-bodies';
 import { bibliography } from './references';
 import { changeSection, sectionsOf } from './sections';
 import { allowedEdit } from './protect';
+import { pageOfPlace, type InnerPages } from './inner-objects';
 import type { ParaStyle, TextRun } from '../model';
 import { fitParas, paraCount, storedParas } from '../text/paragraphs';
 import { PRINT_VIEW, continuous, hiddenParas, outlineLevel, screenText, type ScreenView } from './doc-views';
@@ -53,6 +54,8 @@ export function goneAsShown(t: DocText): ((r: TextRun) => boolean) | undefined {
 }
 /** Each endnote's page number as last laid out, by document (for the pages of the index entries and citations in it). */
 export const endnotePages = new WeakMap<DocText, Map<number, string>>();
+/** The pages of each document's table rows and text boxes as last laid out (for a Word file's page references to a bookmark in one). */
+export const innerPages = new WeakMap<DocText, InnerPages>();
 
 /**
  * A text box, note or table cell being typed into: its own editing, the object it makes of the
@@ -101,7 +104,7 @@ export class DocFile {
    * Each paragraph's page number and the number of pages, as last laid out on pages, and the text
    * they are of: what the views without pages show in a contents, an index or a page field.
    */
-  private numbers: { t: DocText; numbers: string[]; count: number; ends: Map<number, string> } | null = null;
+  private numbers: { t: DocText; numbers: string[]; count: number; ends: Map<number, string>; inner: InnerPages } | null = null;
   /** Lays the pages out in another markup view than the screen's, for File > Print. */
   private markupPrinter: DocLayouter | null = null;
   /** How the document is shown (View > Views): Print Layout unless another view is chosen. */
@@ -550,23 +553,24 @@ export class DocFile {
     paragraphPages.set(t, numbers);
     pageTotals.set(t, lay.pages.length);
     endnotePages.set(t, layouter.endPages(t, lay));
-    this.numbers = { t, numbers, count: lay.pages.length, ends: endnotePages.get(t)! };
+    innerPages.set(t, layouter.innerPagesOf(t, lay));
+    this.numbers = { t, numbers, count: lay.pages.length, ends: endnotePages.get(t)!, inner: innerPages.get(t)! };
   }
 
   /**
    * The printed page numbers a view without pages shows. The pages aren't laid out again for every
    * key typed: until freshNumbers does it, the last ones are shown, each still at its own paragraph.
    */
-  private shownNumbers(t: DocText): { numbers: string[]; count: number; ends: Map<number, string> } {
+  private shownNumbers(t: DocText): { numbers: string[]; count: number; ends: Map<number, string>; inner: InnerPages } {
     if (!this.numbers) this.printed(t);
-    const { t: was, numbers, count, ends } = this.numbers!;
+    const { t: was, numbers, count, ends, inner } = this.numbers!;
     const more = was === t ? 0 : t.paras.length - numbers.length;
-    if (!more) return { numbers, count, ends };
+    if (!more) return { numbers, count, ends, inner };
     // (paragraphs put in or taken out: the numbers after them move along)
     const a = rt.plainText(was.runs), b = rt.plainText(t.runs);
     let i = 0, p = 0;
     for (; i < a.length && a[i] === b[i]; i++) if (a[i] === '\n') p++;
-    return { numbers: more > 0 ? [...numbers.slice(0, p), ...Array.from({ length: more }, () => numbers[p] ?? ''), ...numbers.slice(p)] : [...numbers.slice(0, p), ...numbers.slice(p - more)], count, ends };
+    return { numbers: more > 0 ? [...numbers.slice(0, p), ...Array.from({ length: more }, () => numbers[p] ?? ''), ...numbers.slice(p)] : [...numbers.slice(0, p), ...numbers.slice(p - more)], count, ends, inner };
   }
 
   /** The view shows page numbers from before the last changes to the text (freshNumbers brings them up to date). */
@@ -592,7 +596,7 @@ export class DocFile {
     l.review = review;
     const whole = this.printLayout(review), numbers = whole.paraTops.map((pt) => whole.pages[pt.page]?.number ?? '');
     const gone = hasChangesAnywhere(this.t) ? (r: TextRun) => goneInView(r, review) : undefined;
-    l.fieldsFrom = fieldTexts(this.t, (p) => numbers[p] ?? '', whole.pages.length, gone);
+    l.fieldsFrom = fieldTexts(this.t, pageOfPlace(numbers, l.innerPagesOf(this.t, whole)), whole.pages.length, gone);
     l.entriesFrom = bibliography(this.t, gone);
     return l.layout(t);
   }

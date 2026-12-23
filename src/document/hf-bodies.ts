@@ -10,6 +10,7 @@ import * as rt from '../richtext';
 import { maxOf } from '../io/min-max';
 import { fieldText, pageNumberAs, type FieldObj } from './fields';
 import { parseRev } from './revisions';
+import type { PageOf } from './inner-objects';
 import { styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from './document';
 
 export const HF_KEYS: HfKey[] = ['header', 'footer', 'firstHeader', 'firstFooter', 'evenHeader', 'evenFooter'];
@@ -165,7 +166,7 @@ export function pageTotalOf(pages: string[] | undefined, pageCount: number | und
   return Math.max(1, pages.filter((x, i) => i === 0 || x !== pages[i - 1]).length, pages.length ? maxOf(pages.map((x) => Number(x) || 0)) : 0);
 }
 
-export function hfFieldText(o: FieldObj, t: Pick<DocText, 'runs' | 'paras' | 'props'> & Partial<Pick<DocText, 'objects'>>, num: string, pages: number, pageOf?: (para: number) => string, cache?: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string> }, para = 0, shown?: Map<number, string>, gone?: (r: TextRun) => boolean): string {
+export function hfFieldText(o: FieldObj, t: Pick<DocText, 'runs' | 'paras' | 'props'> & Partial<Pick<DocText, 'objects'>>, num: string, pages: number, pageOf?: PageOf, cache?: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string> }, para = 0, shown?: Map<number, string>, gone?: (r: TextRun) => boolean): string {
   if (o.code === 'page') return pageNumberAs(o, num);
   if (o.code === 'numpages') return pageNumberAs(o, String(Number.isFinite(pages) ? Math.max(1, pages) : 1));
   // (`para`: the first paragraph on the page, which the header stands above, for "above" or "below")

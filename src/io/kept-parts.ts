@@ -21,7 +21,7 @@
 
 import { strToU8 } from 'fflate';
 import { NS, REL, partKey, partText, kids, xml, type Package, type PackageReader } from './ooxml';
-import { PartRefused } from './xml';
+import { PartTooDeep, declaresEntities } from './xml';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { CUSTOM_PROPS_FMTID, W_NS } from './docx-base';
 import { reviewAuthor } from '../document/revisions';
@@ -177,6 +177,7 @@ export function readKeptParts(pkg: PackageReader, opts: KeptReadOptions): KeptPa
     try { root = pkg.xml(path)?.documentElement ?? null; } catch { damaged(); }
     // (ink's parts hang by the same relationship as custom XML: kept with it, a line of ink erased here would stay in the file)
     if (!root || root.namespaceURI === NS.inkml || opts.ours?.(root)) continue;
+    if (declaresEntities(text)) { damaged(); continue; }
     const propsPath = pkg.relOfType(path, KEPT_REL.customXmlProps);
     const whole = !propsPath || pkg.bytes(propsPath) === null || readableXml(pkg, propsPath);
     if (!whole) damaged();
@@ -200,17 +201,18 @@ export function readKeptParts(pkg: PackageReader, opts: KeptReadOptions): KeptPa
     }
   }
   if (trees.length) out.trees = trees;
-  if (hurt) opts.damaged?.(DAMAGED_KEPT);
   const docProps = readDocProps(pkg);
   if (docProps) out.docProps = docProps;
   if (opts.theme) {
     // (a theme with pictures of its own, which would need their parts too, is made afresh)
     const path = pkg.relOfType(opts.main, REL.theme);
     let ok = false;
-    try { ok = !!path && !!pkg.xml(path) && !pkg.rels(path).size; } catch { ok = false; }
+    try { ok = !!path && !!pkg.xml(path) && !pkg.rels(path).size; } catch { damaged(); }
     const text = ok && path ? pkg.text(path) : null;
-    if (text) out.theme = { xml: text };
+    if (text && declaresEntities(text)) damaged();
+    else if (text) out.theme = { xml: text };
   }
+  if (hurt) opts.damaged?.(DAMAGED_KEPT);
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -315,9 +317,14 @@ function isText(b: Uint8Array): boolean {
   return again.length === b.length - from && again.every((x, i) => x === b[i + from]);
 }
 
-/** Whether a part can be read as XML (one only nested too deep for this app is whole, and is kept). */
+/**
+ * Whether a part can be read as XML, here and in Office (one only nested too deep for this app is whole, and is
+ * kept; one that declares entities is not, used or not: written back, Office would refuse the file).
+ */
 function readableXml(pkg: PackageReader, path: string): boolean {
-  try { return !!pkg.xml(path); } catch (e) { return e instanceof PartRefused && /nested more than/.test(e.message); }
+  if (declaresEntities(pkg.text(path) ?? '')) return false;
+  // (by how it is refused, never by words in the message: that has the part's name in it, which the file chose)
+  try { return !!pkg.xml(path); } catch (e) { return e instanceof PartTooDeep; }
 }
 
 /** A part and the XML parts it leads to, with their relationships; null when the part isn't there. `raw`: every part
@@ -339,7 +346,7 @@ export function readTree(pkg: PackageReader, start: string, raw = false, damaged
     if (!bytes) return true;
     const type = pkg.contentType(path);
     // (its name or type can say XML of a part that isn't: Microsoft's Open XML SDK gives an embedded .docx the type of its main part)
-    const isXml = !raw && (/\.xml$/i.test(path) || /xml$/i.test(type ?? '')) && isText(bytes);
+    const asXml = !raw && (/\.xml$/i.test(path) || /xml$/i.test(type ?? '')), isXml = asXml && isText(bytes);
     // (one named .xml that isn't even text is damaged too)
     if ((isXml || (!raw && /\.xml$/i.test(path))) && damaged && !readableXml(pkg, path)) {
       broken.add(partKey(path));
@@ -347,12 +354,13 @@ export function readTree(pkg: PackageReader, start: string, raw = false, damaged
       return false;
     }
     parts.push({ path, ...(isXml ? { xml: pkg.text(path) ?? '' } : { data: dataUrl(bytes, raw ? 'application/octet-stream' : type ?? 'application/octet-stream') }), ...(type ? { type } : {}) });
-    if (!isXml && !raw) return true;
+    // (XML in another encoding is kept as its bytes, and still leads to its parts)
+    if (!asXml && !raw) return true;
     for (const [id, r] of pkg.rels(path)) {
       rels.push({ from: path, type: r.type, target: r.target, ...(r.external ? { external: true } : {}), ...(id ? { id } : {}) });
       if (r.external || visit(r.target)) continue;
       rels.pop();
-      if (id && isXml) named ||= [`"${id}"`, `'${id}'`].some((x) => (pkg.text(path) ?? '').includes(x));
+      if (id && asXml) named ||= [`"${id}"`, `'${id}'`].some((x) => (pkg.text(path) ?? '').includes(x));
     }
     return true;
   };
