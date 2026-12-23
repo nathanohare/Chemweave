@@ -202,10 +202,16 @@ describe('a curved arrow on a shape', () => {
 describe('alt text', () => {
   const plus = (d: Doc) => { d.addShape({ kind: 'symbol', symbol: 'plus', x1: 100, y1: 100, x2: 110, y2: 110, alt: 'Plus charge' } as unknown as Omit<Shape, 'id'>); };
   it('taken off a ChemDraw object of a lone symbol in PowerPoint stays off', async () => {
-    const b = await saved(plus, undefined, 'blank', { chemdrawObjects: true });
-    const alts = (x: Uint8Array) => [...docOf(readPptx(x)).shapes.values()].map((s) => s.alt);
-    expect(alts(b)).toEqual(['Plus charge']);
-    expect(alts(edited(b, (x) => x.replace(/ descr="Plus charge"/g, '')))).toEqual([undefined]);
+    // (a structure's object, with the symbol's drawing in its tags: such as a ChemDraw file changed to it there)
+    const el = async (make: (d: Doc) => void, o: Partial<PptxOptions> = {}) => unzipSync(await saved(make, undefined, 'blank', o));
+    const files = await el((d) => { const a = d.addAtom(300, 300), b = d.addAtom(330, 300); d.addBond(a.id, b.id); }, { chemdrawObjects: true }), other = await el(plus);
+    const tag = /(<p:tag name="CHEMILLUSTRATOR_CDXML" val=")([^"]*)/, tagsIn = (f: typeof files) => Object.keys(f).find((k) => k.startsWith('ppt/tags/') && tag.test(strFromU8(f[k])))!;
+    const cdxml = tag.exec(strFromU8(other[tagsIn(other)]))![2], at = tagsIn(files);
+    files[at] = strToU8(strFromU8(files[at]).replace(tag, (_, open: string) => open + cdxml));
+    const alts = (descr: string) => [...docOf(readPptx(zipSync({ ...files, [S1]: strToU8(strFromU8(files[S1]).replace(/ descr="[^"]*"/g, descr)) }))).shapes.values()].map((s) => [s.kind, s.alt]);
+    expect(strFromU8(files[S1])).toContain('<p:graphicFrame>');
+    expect(alts(' descr="Plus charge"')).toEqual([['symbol', 'Plus charge']]);
+    expect(alts('')).toEqual([['symbol', undefined]]);
   });
   it('of a drawing that is one shape alone is that shape\'s, in Word too', () => {
     const d = new Doc();
