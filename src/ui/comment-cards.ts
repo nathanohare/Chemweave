@@ -11,7 +11,8 @@ import type { RunLook } from '../sheet/rich-text';
 export interface ThreadActions {
   /** Change the comment's own text, or a reply's (by its place in the replies), with its words' looks (null: none). */
   edit(text: string, reply?: number, runs?: NoteRun[] | null): void;
-  reply(text: string, runs?: NoteRun[] | null): void;
+  /** Add a reply. Gives false (or a promise of it) when none was added, as when the name asked for first was not given: its box stays to try again. */
+  reply(text: string, runs?: NoteRun[] | null): void | boolean | Promise<boolean>;
   /** Take away a reply. */
   removeReply(i: number): void;
   resolve(done: boolean): void;
@@ -68,7 +69,7 @@ export const runsOf = (text: string, looks: RunLook[]): NoteRun[] | null => {
  * use: Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+= and Ctrl+Shift+= set bold, italic, underline, sub- and
  * superscript, and the looks go with the text.
  */
-function noteBox(note: Pick<CommentNote, 'text' | 'runs'>, placeholder: string, save: (text: string, runs: NoteRun[] | null) => void, stop: () => void, rich: boolean, people?: readonly string[]): NoteBox {
+function noteBox(note: Pick<CommentNote, 'text' | 'runs'>, placeholder: string, save: (text: string, runs: NoteRun[] | null) => void | boolean | Promise<boolean>, stop: () => void, rich: boolean, people?: readonly string[]): NoteBox {
   const value = note.text;
   let read: () => { text: string; runs: NoteRun[] | null };
   let box: HTMLElement;
@@ -108,12 +109,16 @@ function noteBox(note: Pick<CommentNote, 'text' | 'runs'>, placeholder: string, 
     focus = () => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); };
   }
   let done = false;
-  const finish = (keep: boolean) => {
-    if (done) return;
+  // (turned away, as when the window asking for a name is canceled: Enter and Escape work again at once, but leaving the box doesn't ask again until more is typed)
+  let refused = false;
+  const finish = (keep: boolean, leaving = false) => {
+    if (done || (leaving && refused)) return;
     done = true;
-    if (keep) { const r = read(); save(r.text, r.runs); }
-    else stop();
+    if (!keep) { stop(); return; }
+    const r = read();
+    void Promise.resolve(save(r.text, r.runs)).then((ok) => { if (ok === false) { done = false; refused = true; } });
   };
+  box.addEventListener('input', () => { refused = false; });
   box.addEventListener('keydown', (e) => {
     e.stopPropagation();
     // (Enter and Escape meant for an input method's word are its own)
@@ -121,9 +126,9 @@ function noteBox(note: Pick<CommentNote, 'text' | 'runs'>, placeholder: string, 
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); finish(true); }
     else if (e.key === 'Escape') { e.preventDefault(); finish(!value && !!read().text.trim()); }
   });
-  box.addEventListener('blur', (e) => { if ((e.relatedTarget as HTMLElement | null)?.closest?.('.cmt-mentions')) return; finish(true); });
+  box.addEventListener('blur', (e) => { if ((e.relatedTarget as HTMLElement | null)?.closest?.('.cmt-mentions')) return; finish(true, true); });
   // (the file keys, Ctrl+S, take what is typed first)
-  box.addEventListener('change', () => finish(true));
+  box.addEventListener('change', () => finish(true, true));
   // keys typed here are the comment's, not the page's
   // (a paste goes on to the window, which leaves it to the box, but in the Windows app types in the SMILES
   // of a drawing copied as an object for Word, whose clipboard has no plain text for the box to paste)
@@ -295,7 +300,7 @@ export function threadCard(c: CommentThread, opts: { active: boolean; editing: b
     reply.title = 'Answer this comment';
     reply.addEventListener('click', () => {
       bar.hidden = true;
-      const ta = noteBox({ text: '' }, 'Reply', (t, runs) => { if (t.trim()) a.reply(t, runs); else { ta.el.remove(); bar.hidden = false; } }, () => { ta.el.remove(); bar.hidden = false; }, rich, people);
+      const ta = noteBox({ text: '' }, 'Reply', (t, runs) => { if (t.trim()) return a.reply(t, runs); ta.el.remove(); bar.hidden = false; return true; }, () => { ta.el.remove(); bar.hidden = false; }, rich, people);
       card.insertBefore(ta.el, bar);
       ta.focus();
     });

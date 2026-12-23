@@ -8,6 +8,7 @@
 import type { RibbonRow } from './analysis-panel';
 import { FloatBox } from './float-box';
 import { problemCount, type FileProblems } from './mode-problems';
+import { keyForWindowOver } from './window-drop';
 
 /** A label's words without its markup (sub/sup tags): every character between < and > goes, and so does any stray bracket. */
 export function plainText(html: string): string {
@@ -72,7 +73,7 @@ class DropBox {
       const at = e.target as Node;
       if (!this.pop.contains(at) && !this.inside(at)) this.close();
     }, true);
-    window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !this.pop.hidden) this.close(); });
+    window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !this.pop.hidden && !keyForWindowOver(e, this.pop)) this.close(); });
     window.addEventListener('resize', () => { if (!this.pop.hidden) this.place(); });
   }
 

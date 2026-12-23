@@ -7,6 +7,7 @@
 // hydrogens (OH for a hydroxyl radical, CH for a methine), the way ChemDraw does, and writes the
 // count back out from that label. A label can always be typed over by hand.
 
+import { chargeDigitAt } from './typed-charge';
 import { hasImplicitH, implicitHydrogens, maxValence, statedH, SYMBOLS } from './elements';
 
 /** Electrons a radical keeps from bonding: 1 for a doublet, 2 for a singlet or a triplet. */
@@ -27,13 +28,13 @@ export function labelHydrogens(label: string, z: number): number | null {
 /**
  * A label without a charge written at its end (NH3+, O−, Fe3+). A digit before the sign is the
  * charge number after an element on its own (Fe3+), else it counts atoms (NH3+ has three hydrogens,
- * NHMe2+ two methyls); of two digits the last is the charge (SO42−, Hg22+), but not where that
- * would leave a count of 1 or a charge of 0 or 1, which nobody writes (C5H11+).
+ * NHMe2+ two methyls); of two digits the last can be the charge (SO42−, Hg22+: chargeDigitAt).
  */
 export function labelWithoutCharge(label: string, z: number): string {
   const t = label.trim(), sign = t.replace(/[+\-−]+\d*$/, '');
   if (labelHydrogens(sign, z) !== null || sign === t) return sign;
-  if (/\d\d$/.test(sign)) return /(^|\D)1\d$|[01]$/.test(sign) ? sign : sign.slice(0, -1);
+  const at = chargeDigitAt(t);
+  if (at !== undefined) return t.slice(0, at);
   return sign.replace(/^([A-Z][a-z]?)\d$/, '$1');
 }
 

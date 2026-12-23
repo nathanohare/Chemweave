@@ -901,6 +901,8 @@ export class TextEditing {
       runs = trackFormattingIn(this.t.runs, runs, places, who);
     }
     let words = edits.filter((x) => x.text !== undefined).sort((a, b) => b.start - a.start);
+    // (ink anchored in a word changed with changes tracked stays, as it does without: not marked deleted with the word)
+    const inkIn = new Set(who ? words.flatMap((e) => this.anchorsIn(e.start, e.end, runs)).filter((r) => !r.rev).map((r) => r.obj) : []);
     // (many words changed with changes tracked, as Change All does: in one pass, not one over the whole text for each)
     if (who && words.length > 1) {
       const text = rt.plainText(runs);
@@ -944,6 +946,7 @@ export class TextEditing {
       focus = moved(focus, e, stay.length + e.text!.length);
       typedTo = moved(typedTo, e, stay.length + e.text!.length);
     }
+    if (inkIn.size) runs = runs.map((r) => (r.rev && r.obj !== undefined && inkIn.has(r.obj) ? { ...r, rev: undefined } : r));
     // (Undo of this change leaves the word as typed: it is not changed again when the box is closed)
     const was = this.t, before = this.typedTo;
     this.typedTo = -1;

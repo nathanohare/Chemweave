@@ -9,7 +9,7 @@
 
 import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
-import { editParas, fitParas, paraAfterDeleted, withMarksOf, paraCount } from '../text/paragraphs';
+import { editParas, fitParas, paraAfterDeleted, withMarksOf, withoutMarks, marksOf, paraCount, type HeldMarks } from '../text/paragraphs';
 import { pushAll } from '../io/min-max';
 
 export type RevKind = 'ins' | 'del';
@@ -277,7 +277,8 @@ type Cut = [from: number, to: number, put: boolean];
  * away, as cutting each from the end back does (text/paragraphs.ts editParas): paragraphs that a
  * cut joins take the style of the first, which also takes the index entries and marked citations
  * of the last; one left whole after paragraphs cut whole keeps its own, with the marks of those that
- * were empty or put in (text typed before a marked paragraph, and Enter, leave its marks on the text typed).
+ * were empty or put in (text typed before a marked paragraph, and Enter, leave its marks on the text typed),
+ * but not those a paragraph that stays has too (a marked paragraph cut and pasted, then rejected).
  */
 function joinCutParas(paras: ParaStyle[], text: string, gone: Cut[]): ParaStyle[] {
   if (!gone.length) return paras;
@@ -293,14 +294,41 @@ function joinCutParas(paras: ParaStyle[], text: string, gone: Cut[]): ParaStyle[
   const paraOf = (x: number) => { while (nl >= 0 && nl < x) { para++; nl = text.indexOf('\n', nl + 1); } return para; };
   for (const [a, b] of gone) { const pa = paraOf(a); ends.push([pa, paraOf(b)]); }
   const ps: (ParaStyle | null)[] = [...paras];
+  // the paragraphs with marks that no cut takes away
+  let staying: HeldMarks | null = null;
+  const stay = (): HeldMarks => {
+    if (staying) return staying;
+    const out = new Set<number>();
+    gone.forEach(([a], i) => { const [x, y] = ends[i], from = a === 0 || text[a - 1] === '\n' ? x : x + 1; for (let q = from; q < y; q++) out.add(q); });
+    return (staying = marksOf(paras.filter((_p, q) => !out.has(q))));
+  };
+  // the marks of the paragraphs after the cut being made, which are as they will be (the start of a paragraph cut and pasted further on has left its marks to that copy)
+  const later = marksOf([]);
+  let from = ps.length - 1;
   for (let i = ends.length - 1; i >= 0; i--) {
     const [a, b] = ends[i];
     if (b <= a) continue;
-    const base = ps[a]!, last = ps[b];
+    for (; from > b; from--) marksOf([ps[from]], later);
+    const base = ps[a]!, last = ps[b] && withoutMarks(ps[b], later);
     const whole = last && (gone[i][0] === 0 || text[gone[i][0] - 1] === '\n') && text[gone[i][1] - 1] === '\n';
-    const marked = whole && (gone[i][2] || b - a === gone[i][1] - gone[i][0]) ? ps.slice(a, b) : [];
+    const marked = whole && (gone[i][2] || b - a === gone[i][1] - gone[i][0]) ? ps.slice(a, b).flatMap((p) => (p && (p.marks || p.xe || p.ta) ? [withoutMarks(p, stay())] : [])) : [];
     ps[a] = whole ? withMarksOf(paraAfterDeleted(base, last), ...marked) : withMarksOf(base, last);
     for (let q = a + 1; q <= b; q++) ps[q] = null;
+  }
+  // text put in after other text gave that paragraph its first one's marks (editParas), and what is left of the paragraphs
+  // a cut goes partway into has the marks of both: they stay there only when they are nowhere else, as they are where a
+  // tracked cut that is rejected too left them, or where the text cut was pasted
+  const hosts = gone.flatMap(([at, to, put], i) => (ends[i][1] > ends[i][0] && ps[ends[i][0]] && (put && at > 0 && text[at - 1] !== '\n' || text[to - 1] !== '\n') ? [ends[i][0]] : []));
+  if (hosts.length) {
+    const has = new Map<string | object, number>();
+    const all = (p: ParaStyle | null): (string | object)[] => [...(p?.marks ?? []).map((m) => m.toLowerCase()), ...(p?.xe ?? []), ...(p?.ta ?? [])];
+    for (const p of ps) for (const x of all(p)) has.set(x, (has.get(x) ?? 0) + 1);
+    for (const h of new Set(hosts)) {
+      const twice = all(ps[h]).filter((x) => has.get(x)! > 1);
+      if (!twice.length) continue;
+      for (const x of twice) has.set(x, has.get(x)! - 1);
+      ps[h] = withoutMarks(ps[h]!, { names: new Set(twice.filter((x): x is string => typeof x === 'string')), entries: new Set(twice.filter((x): x is object => typeof x === 'object')) });
+    }
   }
   return ps.filter((p): p is ParaStyle => p !== null);
 }

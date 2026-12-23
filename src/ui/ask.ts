@@ -352,8 +352,9 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
           const el = inputs.get(f.name);
           if (!el || f.name === changed) continue;
           const v = f.follow!(values(), changed);
-          if (v === undefined || v === el.value || el instanceof HTMLInputElement && el.type === 'checkbox') continue;
-          el.value = v;
+          const box = el instanceof HTMLInputElement && el.type === 'checkbox' ? el : null;
+          if (v === undefined || v === (box ? String(box.checked) : el.value)) continue;
+          if (box) box.checked = v === 'true'; else el.value = v;
           // (the preview and live listeners hear it as a change by the person)
           el.dispatchEvent(new Event('input', { bubbles: true }));
         }

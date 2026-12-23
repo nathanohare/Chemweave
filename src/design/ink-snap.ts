@@ -174,6 +174,8 @@ export function structureUnder(doc: Doc, stroke: Vec[], width: number, bondLengt
   const over = (p: Vec) => p.x >= x1 && p.x <= x2 && p.y >= y1 && p.y <= y2 && lineNear(path, width, p, near);
   const atoms: number[] = [], bonds: number[] = [], ends: [Vec, Vec][] = [], labels: Rect[] = [];
   for (const a of doc.atoms.values()) {
+    // (the middle of a hapto ligand is a point nothing is drawn at)
+    if (a.multi) continue;
     // (a long label, such as OCH2CH2CH3, reaches far from its atom)
     if (a.x < x1 - 20 * bondLength || a.x > x2 + 20 * bondLength || a.y < y1 - 3 * bondLength || a.y > y2 + 3 * bondLength) continue;
     const on = a.label || a.z !== 6 ? boxes(a).filter((b) => some.some((p) => inRect(b, p))) : [];

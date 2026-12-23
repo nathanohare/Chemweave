@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { recolorMarkup } from '../src/print-color';
-import { inkFixes, markLook, type Ground } from '../src/ui/print-ink';
+import { inkFixes } from '../src/ui/print-ink';
 import { recordPicture } from '../src/render/picture';
 import { itemsToSvg } from '../src/render/svg';
 import { Doc } from '../src/model';
@@ -28,19 +28,6 @@ describe('Pure Black and White keeps bonds, arrows and symbols', () => {
   it('still prints a light background white', () => {
     expect(recolorMarkup('<svg><path d="M0 0" fill="#ffff00"/></svg>', 'bw')).toContain('fill="#ffffff"');
   });
-  it('draws each bond in the color that shows on what is under it', () => {
-    const on = (...g: Ground[]) => new Set(g);
-    expect(markLook(on('paper'), false)).toBe('black');
-    expect(markLook(on('dark'), false)).toBe('white');
-    expect(markLook(on('dark'), true)).toBe('white');
-    // white on a light color that prints white; on white it was not to be seen in color either
-    expect(markLook(on('tint', 'paper'), true)).toBe('black');
-    expect(markLook(on('paper'), true)).toBe('white');
-    // across a dark shape's edge, on a picture, and white across a light and a dark one: black with a white edge
-    for (const [g, white] of [[on('dark', 'paper'), false], [on('picture'), false], [on('dark', 'tint'), true]] as const) expect(markLook(g, white)).toBe('edged');
-    // (a white number on a black mark: the mark stays black)
-    expect(markLook(on('dark'), false, true)).toBe('edged');
-  });
   it('never whitens a wedge for words across it, only for ones wholly on it', () => {
     const slab = { order: 1, ink: 'black' as const, x1: 0, y1: 0, x2: 200, y2: 100 }, wedge = { order: 2, ink: 'black' as const, mark: true, x1: 40, y1: 20, x2: 60, y2: 60 };
     const word = (x1: number, x2: number) => ({ order: 3, white: false, x1, x2, y1: 35, y2: 45 });
@@ -49,6 +36,8 @@ describe('Pure Black and White keeps bonds, arrows and symbols', () => {
     // (a white number a little wider than its mark, 100 in an attachment diamond, stays white on it)
     expect([...inkFixes([wedge], [{ ...word(38, 62), white: true }]).blacken]).toEqual([]);
     expect([...inkFixes([wedge], [{ ...word(0, 100), white: true }]).blacken]).toEqual([0]);
+    // (nor is a label three times as wide as a bold bond under its middle)
+    expect([...inkFixes([wedge], [{ ...word(21, 79), white: true }]).blacken]).toEqual([0]);
   });
   it('notes which light colors print white, in attributes and in styles', () => {
     expect(recolorMarkup('<svg><rect fill="#ffcc66"/><rect fill="#ffffff"/></svg>', 'bw')).toBe('<svg><rect data-tint="1" fill="#ffffff"/><rect fill="#ffffff"/></svg>');
@@ -62,34 +51,51 @@ describe('Pure Black and White keeps bonds, arrows and symbols', () => {
     expect(box.length).toBeGreaterThan(0);
     for (const b of box) expect(b).not.toContain('data-ink');
   });
-  it('looks at each bond where it is, not at all the bonds of a page as one', () => {
+  const lines = (n: number, gap: number) => Array.from({ length: n }, (_, i) => [{ k: 'M', x: i * gap, y: 5 }, { k: 'L', x: i * gap + 2, y: 5 }]).flat();
+  const stroked = (segs: unknown[], more = {}) => ({ kind: 'path', segs, stroke: { color: '#000', width: 1, cap: 'butt', join: 'miter' }, ...more }) as never;
+  it('prints joined bold bonds as the one path they are drawn as, with no seams between them', () => {
     const doc = new Doc();
     doc.bulk(() => {
-      for (const x of [20, 220]) for (const display of ['solid', 'wedge'] as const) {
-        const y = display === 'solid' ? 20 : 60, a = doc.addAtom(x, y), b = doc.addAtom(x + 30, y);
-        doc.addBond(a.id, b.id, 1, display);
-      }
+      const [a, b, c] = [20, 50, 80].map((x, i) => doc.addAtom(x, i % 2 ? 40 : 20));
+      doc.addBond(a.id, b.id, 1, 'bold'); doc.addBond(b.id, c.id, 1, 'bold');
     });
-    const pic = recordPicture(doc)!;
-    const printed = itemsToSvg(pic.items, pic.box, true), saved = itemsToSvg(pic.items, pic.box);
-    for (const [, d] of printed.matchAll(/ d="([^"]*)"/g)) expect(d.match(/M/g)).toHaveLength(1);
-    // (a picture saved to a file is as it was: the lines in one path, the wedges in another)
-    expect(saved).toMatch(/ d="M[^"M]*M[^"]*"/);
-    expect(saved).not.toContain('data-ink');
+    const pic = recordPicture(doc)!, paths = (svg: string) => [...svg.matchAll(/ d="([^"]*)"/g)].map((m) => m[1]);
+    expect(paths(itemsToSvg(pic.items, pic.box, true))).toEqual(paths(itemsToSvg(pic.items, pic.box)));
   });
-  it('keeps a hole in a filled mark, and a see-through color in one piece', () => {
-    const ring = (x1: number, x2: number) => [{ k: 'M', x: x1, y: x1 }, { k: 'L', x: x2, y: x1 }, { k: 'L', x: x2, y: x2 }, { k: 'Z' }] as const;
-    const svg = (segs: unknown[], fill: string) => itemsToSvg([{ kind: 'path', segs, fill, ink: true } as never], { x1: 0, y1: 0, x2: 50, y2: 50 }, true).match(/<path/g);
-    expect(svg([...ring(0, 40), ...ring(10, 30)], '#000000')).toHaveLength(1);
-    // (one with a hole keeps the rest apart; and a hostile file's many dashes and long color stay small)
-    expect(svg([...ring(0, 40), ...ring(10, 30), ...ring(60, 70)], '#000000')).toHaveLength(2);
-    expect(svg([...ring(0, 10), ...ring(20, 30)], `rgb(0, 0, 0${' '.repeat(5000)})`)).toHaveLength(1);
-    const dashes = Array.from({ length: 50_000 }, (_, i) => [{ k: 'M', x: i, y: 0 }, { k: 'L', x: i + 0.5, y: 0 }]).flat();
-    const many = itemsToSvg([{ kind: 'path', segs: dashes, stroke: { color: '#000', width: 1, cap: 'butt', join: 'miter' }, ink: true } as never], { x1: 0, y1: 0, x2: 50, y2: 50 }, true);
-    expect(many.match(/<path/g)!.length).toBeLessThanOrEqual(2000);
-    expect(many.match(/M/g)).toHaveLength(50_000);
-    expect(svg([...ring(0, 10), ...ring(20, 30)], 'rgba(0,0,0,0.5)')).toHaveLength(1);
-    expect(svg([...ring(0, 10), ...ring(20, 30)], '#000000')).toHaveLength(2);
+  it('writes only what is on the page, of a drawing over many pages', () => {
+    const page = (k: number) => itemsToSvg([stroked(lines(1000, 10), { ink: true }), stroked(lines(1, 10))], { x1: k * 100, y1: 0, x2: (k + 1) * 100, y2: 100 }, true);
+    // ten dashes to a page, and those whose ends reach onto it
+    expect(page(50).match(/M/g)!.length).toBeLessThan(15);
+    expect(page(50)).toContain('M5000 5L5002 5');
+    expect(page(50).match(/<path/g)).toHaveLength(1);
+    expect(page(0).match(/<path/g)).toHaveLength(2);
+    // a file saved as a picture holds everything, as before
+    expect(itemsToSvg([stroked(lines(1000, 10))], { x1: 0, y1: 0, x2: 100, y2: 100 }).match(/M/g)).toHaveLength(1000);
+  });
+  it('writes a see-through color the same however it is given', () => {
+    const svg = (color: string) => itemsToSvg([{ kind: 'path', segs: lines(1, 10), fill: color } as never], { x1: 0, y1: 0, x2: 50, y2: 50 }, true);
+    // (0x33 of 0xff is 0.2: CSS Color 4, section 5.2)
+    expect(svg('#ff000033')).toBe(svg('rgba(255, 0, 0, 0.2)'));
+    expect(svg('#f003')).toBe(svg('rgba(255, 0, 0, 0.2)'));
+  });
+  it('marks every band of a gradient as part of one background, whatever its angle and the bond\'s', () => {
+    // (a wedge over them is white all along only when each is counted, however thin: print-ink.ts)
+    for (const turn of [0, 30, 45, 60, 90]) for (const length of [14, 110]) for (const gradAngle of [0, 45, 90]) for (const shape of [false, true]) {
+      const doc = new Doc(), t = (turn * Math.PI) / 180, look = shape ? {} : { highlight: '#ff2020', hl: { fill: 'linear' as const, colour2: '#c0407c', gradAngle } };
+      doc.bulk(() => {
+        if (shape) doc.addShape({ kind: 'rect', x1: 0, y1: 0, x2: 150, y2: 150, filled: true, color: '#ff2020', fill: 'gradient', fill2: '#c0407c', gradAngle } as never);
+        const a = doc.addAtom(20, 20, 6, look), b = doc.addAtom(20 + length * Math.cos(t), 20 + length * Math.sin(t), 6, look);
+        doc.addBond(a.id, b.id, 1, 'wedge', look);
+      });
+      const paths = [...itemsToSvg(recordPicture(doc)!.items, { x1: -20, y1: -20, x2: 200, y2: 200 }, true).matchAll(/<path [^>]*>/g)].map((m) => m[0]);
+      const bands = paths.filter((p) => p.includes('data-band'));
+      expect(bands.length).toBeGreaterThan(20);
+      expect(paths.filter((p) => !p.includes('data-band'))).toHaveLength(1);
+      expect(paths[paths.length - 1]).toContain('data-ink');
+      expect(bands.join('')).not.toContain('data-ink');
+      // a file saved as a picture has no marks of the printing
+      expect(itemsToSvg(recordPicture(doc)!.items, { x1: 0, y1: 0, x2: 200, y2: 200 })).not.toContain('data-band');
+    }
   });
   it('marks the line and head of an arrow in a spreadsheet', () => {
     const svg = objectSvg({ id: 1, kind: 'shape', shape: 'arrow', x: 0, y: 0, w: 80, h: 20, line: '#ffff00' } as never);

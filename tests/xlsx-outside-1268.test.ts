@@ -117,13 +117,13 @@ describe('Excel outside ▸ putting back many equal structures', () => {
     const s: Sheet = wb.sheets[0];
     const raw = new Map<number, string>();
     // no source needed: SMILES for ethanol (a stand-in value, compared as text)
-    wb.build(() => { for (let r = 0; r < N; r++) { s.setCell(r, 0, { input: 'CCO' }); raw.set(keyOf(r, 0), 'CCO'); } });
+    wb.build(() => { for (let r = 0; r < N; r++) { s.setCell(r, 0, { input: 'CCO', style: { numFmt: ';;;' } }); raw.set(keyOf(r, 0), 'CCO'); } });
     const empty = { atoms: [], bonds: [], captions: [], arrows: [], shapes: [] };
     // (saved far below, where Excel no longer has them: each is looked for by its value)
     const cells = Array.from({ length: N }, (_, j) => ({ r: 100000 + j, c: 0, wrote: 'CCO', structure: empty }));
     const ms = { name: 'S', id: 1, cells, defs: [], chemCols: [] } as unknown as ModelSheet;
     keyCalls.n = 0; keyCalls.cap = 3_000_000;
-    try { restoreSheet(s, ms, raw, STILL, new Map(), (a, b) => a === b, ''); } finally { keyCalls.cap = Infinity; }
+    try { expect(restoreSheet(s, ms, raw, STILL, new Map(), (a, b) => a === b, ';;;').structures).toBe(N); } finally { keyCalls.cap = Infinity; }
     expect(keyCalls.n).toBeLessThan(60_000);
   });
 });
