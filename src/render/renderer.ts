@@ -24,7 +24,7 @@ import { isGenericLabel } from '../chem/labels';
 import { carbonCharge } from './carbon-charge';
 export { carbonCharge };
 import { besidePath, pathPoints } from '../arrow-path';
-import { bracketPath, drawnLines, isCurved, shaftOffset, shapeOrder, elbowRoute, isElbow, boxOf, boxShadow, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, turnsIn, type PathStep } from '../objects';
+import { bracketPath, drawnLines, isCurved, shaftOffset, waveRoom, shapeOrder, elbowRoute, isElbow, boxOf, boxShadow, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, turnsIn, type PathStep } from '../objects';
 import { atomStereoText, bondStereoText, axialStyle, stereoText, StereoPlacer, PlacedLabel } from '../chem/stereo';
 import { stereoLook } from '../chem/stereo-look';
 import { arialWidth } from '../text-metrics';
@@ -3795,9 +3795,6 @@ function traceWave(ctx: Pick<CanvasRenderingContext2D, 'moveTo' | 'quadraticCurv
     ctx.quadraticCurveTo(c.x, c.y, end.at.x, end.at.y);
   }
 }
-
-/** How high the waves of an equilibrium arrow's two shafts may be, so that they stay a line's width apart, or with a thick line half as far as two straight ones; any height for another arrow. */
-const waveRoom = (r: Arrow, lw: number): number => (r.equilibrium ? Math.max(0, shaftOffset(r) - lw, (shaftOffset(r) - lw / 2) / 2) : Infinity);
 
 /** An arrow's dashes, the same on a straight, bent, curved or double shaft: its own spacing, else by the width of its line. */
 const shaftDash = (r: Pick<Arrow, 'line' | 'hashSpacing'>, lw: number): number[] => (r.line !== 'dashed' ? [] : r.hashSpacing ? hashDash(r.hashSpacing) : [lw * 4, lw * 3]);

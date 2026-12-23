@@ -388,11 +388,16 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, avoid: 
   const x = (k: number) => at.x + (cols[k] ?? (k + 0.5) * (d.w / n));
   const sizeOf = { label: look.labelSize, value: look.valueSize, axis: look.axisSize } as const;
 
+  const runsOf = (text: string, role: keyof typeof sizeOf, rich?: LabelPart[]) =>
+    labelParts(text, rich).map((r) => ({ ...r, ...(look.font ? { font: look.font } : {}), ...(sizeOf[role] ? { size: sizeOf[role] } : {}) }));
+  /** How tall a text of the diagram is when it is drawn. */
+  const tall = (text: string, role: keyof typeof sizeOf, rich?: LabelPart[]): number => {
+    const b = m.captionBox({ id: 0, x: 0, y: 0, runs: runsOf(text, role, rich), justify: 'left' });
+    return b.y2 - b.y1;
+  };
+
   const caption = (text: string, target: Vec, anchor: 'above' | 'below' | 'left' | 'right' | 'centre', color?: string, extra: Partial<Caption> = {}, role: 'label' | 'value' | 'axis' = 'value', rich?: LabelPart[]): Caption => {
-    const size = sizeOf[role];
-    const runs = labelParts(text, rich).map((r) => ({
-      ...r, ...(color && color !== '#000000' ? { color } : {}), ...(look.font ? { font: look.font } : {}), ...(size ? { size } : {}),
-    }));
+    const runs = runsOf(text, role, rich).map((r) => ({ ...r, ...(color && color !== '#000000' ? { color } : {}) }));
     const c = doc.addCaption({ x: 0, y: 0, runs, justify: 'left', ...extra });
     const b = m.captionBox(c);
     const w = b.x2 - b.x1, h = b.y2 - b.y1;
@@ -444,7 +449,7 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, avoid: 
     });
   });
   /** The names written under or over the level at `g` of column `k`, each once. */
-  const namesAt = (k: number, g: number): string[] => [...new Set(d.paths.flatMap((o) => { const q = o.points[k]; return q?.g === g && q.label && nameAt.get(`${k}|${q.label}`)?.g === g ? [q.label] : []; }))];
+  const namesAt = (k: number, g: number): EnergyPoint[] => [...new Map(d.paths.flatMap((o) => { const q = o.points[k]; return q?.g === g && q.label && nameAt.get(`${k}|${q.label}`)?.g === g ? [[q.label, q] as const] : []; }).reverse()).values()];
   /**
    * Which side of each level of a column (by its energy) its energy and its names go, so that none is on another or
    * across a level: the energy over it and the names under it where they fit so. Null where nothing fits, or there are
@@ -453,19 +458,21 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, avoid: 
   const sidesOf = (k: number): Map<number, { under: boolean; over: boolean }> | null => {
     const gs = [...new Set(d.paths.map((o) => o.points[k]?.g).filter((g): g is number => g !== null && g !== undefined && isFinite(g)))].sort((p, q) => q - p);
     if (d.style !== 'levels' || gs.length < 2 || gs.length > 5) return null;
-    const at = gs.map((g) => y(g)), value = d.values ? 1.2 * valueSize : 0;
-    const names = gs.map((g) => namesAt(k, g).reduce((t, x) => t + x.split('\n').length * 1.2 * (look.labelSize ?? doc.style.captionSize), 0));
+    const at = gs.map((g) => y(g)), values = gs.map((g) => (d.values ? tall(fmt(g), 'value') : 0));
+    const names = gs.map((g) => namesAt(k, g).reduce((t, q) => t + tall(q.label, 'label', q.rich), 0));
+    // (a level is a thick line: half of it on each side)
+    const half = Math.max(lw, (look.levelWidth ?? doc.style.boldWidth) / 2);
     let best: number[] | null = null, least = Infinity;
     // (what the levels so far reach down to, the highest first: each one's text and bar must be below it)
     const go = (i: number, floor: number, cost: number, picks: number[]): void => {
       if (cost >= least) return;
       if (i === gs.length) { best = picks; least = cost; return; }
       for (const pick of [0, 1, 2, 3]) {
-        const under = !!(pick & 1), over = !!(pick & 2);
+        const under = !!(pick & 1), over = !!(pick & 2), value = values[i];
         if ((under && !value) || (over && !names[i])) continue;
         const up = (under ? 0 : value + (over ? gap / 2 : 0)) + (over ? names[i] : 0), down = (under ? value : 0) + (over ? 0 : names[i]);
-        if ((up ? at[i] - gap - lw - up : at[i] - lw) < floor) continue;
-        go(i + 1, down ? at[i] + gap + lw + down : at[i] + lw, cost + Number(under) + Number(over), [...picks, pick]);
+        if ((up ? at[i] - gap - lw - up : at[i] - half) < floor) continue;
+        go(i + 1, down ? at[i] + gap + lw + down : at[i] + half, cost + Number(under) + Number(over), [...picks, pick]);
       }
     };
     go(0, -Infinity, 0, []);
