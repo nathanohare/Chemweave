@@ -66,10 +66,12 @@ const RELATIVE_DENSITY = /relative density|specific gravity/i;
 // (a decimal comma, "1,25", is not read; a comma after a number with a decimal point is a separator only when a
 // temperature follows it, "1.25,20 °C": "1.5,3.0" and "0.9,5" are no density; outside review of PR #1250)
 const PLAIN_NUMBER = /^(?:\d+\.\d+(?!\d|\.\d)(?:(?=,\s*[−-]?\d+(?:\.\d+)?\s*(?:°|[Dd]eg|K(?:elvin)?\b))|(?!,\d))|\d+(?!\d|[.,]\d))/;
-/** A degree sign as records write it ("°", "℃", "˚C", "oC", "deg C", "DEG C"; not "1.365 deg 15 C"), or C, F or K alone. */
-const DEGREE_SIGN = String.raw`(?:[°º˚⁰℃℉]|deg(?:rees?)?\b\.?(?!\s?\d)|deg(?=[CF]\b)|o(?=[CF]\b))(?:\s?(?:C(?:elsius|entigrade)?|F(?:ahrenheit)?|K(?:elvin)?)\b)?`;
-const DEGREES = new RegExp(String.raw`^\s?(?:${DEGREE_SIGN}|(?:C|F|K|Celsius|Centigrade|Fahrenheit|Kelvin)\b)`, 'i');
-const SIGNED_DEGREES = new RegExp(String.raw`^\s?${DEGREE_SIGN}`, 'i');
+/** A degree sign as records write it ("°", "℃", "˚C", "oC", "deg C", "DEG C"; not "1.365 deg 15 C"). */
+const SIGNED_DEGREES = /^\s?(?:[°º˚⁰℃℉]|deg(?:rees?)?\b\.?(?!\s?\d)|deg(?=[CF]\b)|o(?=[CF]\b))(?:\s?(?:C(?:elsius|entigrade)?|F(?:ahrenheit)?|K(?:elvin)?)\b)?/i;
+/** The same, or C, F or K alone. */
+function degreesAt(t: string): RegExpExecArray | null {
+  return SIGNED_DEGREES.exec(t) ?? /^\s?(?:C|F|K|Celsius|Centigrade|Fahrenheit|Kelvin)\b/i.exec(t);
+}
 /** A second number after a first: the end of a range, a tolerance, the next of a list ("20-25", "20±5", "20 and 25"), or the temperature of the water it is compared with ("20/4"). */
 const SECOND = /^\s?(\/|±|\+\s?\/?\s?[−-]|[−–—-]|to\b|and\b|or\b|,(?=\s))\s?[−-]?(\d+(?:\.\d+)?)/i;
 /** A number with one of these after it is a pressure. */
@@ -86,12 +88,12 @@ function temperatureEnd(t: string, at: number): number | null {
   let end = at + first[0].length, is = said;
   const rest = (n = 60) => t.slice(end, end + n);
   // (a small number with a decimal point and a letter alone after it, "1.2 C.", is a value; with a degree sign it is a temperature)
-  const degrees = (whole || v >= 5 || said ? DEGREES : SIGNED_DEGREES).exec(rest());
+  const degrees = whole || v >= 5 || said ? degreesAt(rest()) : SIGNED_DEGREES.exec(rest());
   if (degrees) { is = true; end += degrees[0].length; }
   for (let n = 0; n < 4; n++) {
     const m = SECOND.exec(rest());
     if (!m) break;
-    const past = t.slice(end + m[0].length, end + m[0].length + 60), more = DEGREES.exec(past), pair = m[1] === '/', second = !m[2].includes('.');
+    const past = t.slice(end + m[0].length, end + m[0].length + 60), more = degreesAt(past), pair = m[1] === '/', second = !m[2].includes('.');
     // ("20 °C and 760 mm Hg", and a name between slashes, "8 /3,3-Dimethylbutane/", "8 /1-Octene/")
     if (PRESSURE.test(past) || (pair && /^(?:[,'′]\S|-[a-z])/i.test(past))) break;
     if (!is) {
