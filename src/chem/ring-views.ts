@@ -14,6 +14,7 @@
 // drawing and its mirror image differ, as they should. The flat drawing is read from its
 // wedges; a chair or boat is read back by fitting the template to it.
 
+import { haworthRings } from './haworth';
 import { Doc, outsideValence, type Bond, type BondDisplay } from '../model';
 import type { Vec } from '../geom';
 import { templateById } from './templates';
@@ -1845,6 +1846,7 @@ export function puckeredSixRing(doc: Doc, id: number, cache?: Map<number, boolea
 
 /** The chairs of one structure read from their shape on the page alone. */
 export interface ShapedChairs {
+  /** The ones turned. */
   rings: { ring: number[]; depth: number[] }[];
   /** The depth each atom of the structure has as they are read. */
   depths: Map<number, number>;
@@ -1860,7 +1862,9 @@ function shapeRead(doc: Doc, ring: number[]): { sh: Shape; fit: ViewFit; depth: 
 /**
  * The chairs among these atoms that show a configuration by their shape alone, by structure: a single ring
  * with no depths (made with Flatten, or from a file without them) and a stereocentre in it, all of it and the
- * first atom of each of its groups among them. For keepChairs.
+ * first atom of each of its groups among them. The structure's other rings with no depths are read too, as they
+ * are given depths with it: with one depth for all its atoms, a chair left where it is would lose its shape at its
+ * own next turn. For keepChairs.
  */
 export function shapedChairs(doc: Doc, atoms: ReadonlySet<number>): ShapedChairs[] {
   const out: ShapedChairs[] = [];
@@ -1871,18 +1875,26 @@ export function shapedChairs(doc: Doc, atoms: ReadonlySet<number>): ShapedChairs
     for (const x of frag) seen.add(x);
     if (frag.size < 7 || onHexGrid(doc, frag)) continue;
     let centres: Set<number> | null = null;
-    const found: { vr: ViewRing; got: NonNullable<ReturnType<typeof shapeRead>> }[] = [];
+    const found: { vr: ViewRing; got: NonNullable<ReturnType<typeof shapeRead>>; turned: boolean }[] = [];
     for (const r of perspectiveRings(doc, frag)) {
-      if (r.some((x) => !atoms.has(x) || doc.atoms.get(x)!.depth !== undefined)) continue;
+      if (r.some((x) => doc.atoms.get(x)!.depth !== undefined)) continue;
       // (a fused or bridged ring isn't read from its shape alone)
       const vr = viewRingOf(doc, r, { allowVariableAttachment: true });
-      if (!('ring' in vr) || vr.ring.subs.some((s) => !atoms.has(s.first))) continue;
-      centres ??= new Set(possibleStereocentres(doc, frag));
-      const got = r.some((x) => centres!.has(x)) ? shapeRead(doc, vr.ring.ring) : null;
-      if (got) found.push({ vr: vr.ring, got });
+      if (!('ring' in vr)) continue;
+      const got = shapeRead(doc, vr.ring.ring);
+      if (!got) continue;
+      let turned = r.every((x) => atoms.has(x)) && vr.ring.subs.every((s) => atoms.has(s.first));
+      if (turned) {
+        centres ??= new Set(possibleStereocentres(doc, frag));
+        // (with every group on a wavy bond it shows no configuration)
+        const faces = r.some((x) => centres!.has(x)) ? facesOf(doc, vr.ring) : null;
+        turned = !!faces && [...faces.values()].some((f) => f !== 0);
+      }
+      found.push({ vr: vr.ring, got, turned });
     }
-    if (!found.length) continue;
-    const rings = found.map(({ vr, got }) => ({ ring: vr.ring, depth: got.depth }));
+    if (!found.some((x) => x.turned)) continue;
+    const all = found.map(({ vr, got }) => ({ ring: vr.ring, depth: got.depth }));
+    const rings = all.filter((_, k) => found[k].turned);
     const depths = new Map<number, number>();
     if ([...frag].some((x) => doc.atoms.get(x)!.depth !== undefined)) {
       // (a structure with depths elsewhere keeps those)
@@ -1891,9 +1903,9 @@ export function shapedChairs(doc: Doc, atoms: ReadonlySet<number>): ShapedChairs
       // each group in front of or behind its ring atom as the shape has it, and what is on it as deep as its first
       // atom: a turn in 3-D takes the structure as one shape (as layoutRing gives them)
       const step = new Map<string, number>();
-      const ringOf = new Map<number, (typeof rings)[number]>();
+      const ringOf = new Map<number, (typeof all)[number]>();
       found.forEach(({ vr, got: { sh, fit } }, k) => vr.ring.forEach((at, i) => {
-        ringOf.set(at, rings[k]);
+        ringOf.set(at, all[k]);
         const firsts = vr.subs.filter((x) => x.at === at).map((x) => x.first), stubs = sh.stubs[fit.pos[i]];
         stubsOn(doc, at, firsts, stubs, fit).forEach((s, j) => step.set(`${at},${firsts[j]}`, stubs[s].z * fit.scale));
       }));
@@ -1910,6 +1922,13 @@ export function shapedChairs(doc: Doc, atoms: ReadonlySet<number>): ShapedChairs
           const b = doc.bonds.get(bid)!, y = b.a1 === x ? b.a2 : b.a1;
           if (!depths.has(y)) reach(y, depths.get(x)! + (step.get(`${x},${y}`) ?? -(step.get(`${y},${x}`) ?? 0)));
         }
+      }
+      // (a Haworth ring is one with no depths (haworthRings): it stays the depth of the page, the rest in front of it or behind)
+      const haworths = haworthRings(doc, frag);
+      if (haworths.length) {
+        const page = depths.get(haworths[0].ring[0])!;
+        for (const [x, d] of depths) depths.set(x, d - page);
+        for (const { ring } of haworths) for (const x of ring) depths.delete(x);
       }
     }
     out.push({ rings, depths });

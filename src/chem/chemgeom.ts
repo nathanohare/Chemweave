@@ -547,13 +547,15 @@ export function straightenAt(doc: Doc, bondId: number): void {
   if (!straightenLinear.on) return;
   const b = doc.bonds.get(bondId);
   if (!b) return;
-  straightenAtom(doc, b.a1, b.a2);
-  straightenAtom(doc, b.a2, b.a1);
+  // (read before either end swings: a swing can give a chair on it, and all it is joined to, depths: keepChairs)
+  const flat = [b.a1, b.a2].map((id) => doc.atoms.get(id)?.depth === undefined);
+  if (flat[0]) straightenAtom(doc, b.a1, b.a2);
+  if (flat[1]) straightenAtom(doc, b.a2, b.a1);
 }
 
 function straightenAtom(doc: Doc, id: number, via: number): void {
   const x = doc.atoms.get(id);
-  if (!x || x.xyz || x.depth !== undefined) return;
+  if (!x || x.xyz) return;
   const bonds = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!);
   // (a label that is its element with a charge typed in, P+, read as the charge it shows; a group label is left as drawn)
   const el = labelElement(x);
@@ -571,7 +573,8 @@ function straightenAtom(doc: Doc, id: number, via: number): void {
   const side = swingQ ? sq! : sp!;
   const t = swingQ ? turn : -turn;
   const c = Math.cos(t), s = Math.sin(t);
-  keepChairs(doc, new Set(side), () => {
+  // (the atom it swings about turns where it is: a chair joined to it turns whole)
+  keepChairs(doc, new Set(side).add(id), () => {
     for (const aid of side) {
       const a = doc.atoms.get(aid)!;
       if (a.multi) continue; // a ring's middle follows its atoms

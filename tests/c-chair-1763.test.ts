@@ -192,3 +192,131 @@ describe('a chair with no depths swung round with its structure', () => {
     }
   });
 });
+
+describe('two chairs with no depths in one molecule', () => {
+  /** Two glucose chairs joined through O-CH2-O, all of it flat on the page; the atoms of each half. */
+  const pair = () => {
+    const doc = new Doc(), halves: number[][] = [];
+    doc.bulk(() => {
+      for (const x of [200, 500]) {
+        const had = new Set(doc.atoms.keys());
+        placeTemplate(doc, templateById('b-glc-chair')!, freePlacement({ x, y: 200 }, doc.style.bondLength));
+        halves.push([...doc.atoms.keys()].filter((id) => !had.has(id)));
+      }
+      const ends = halves.map((h, k) => h.map((id) => doc.atoms.get(id)!).filter((a) => a.z === 8 && doc.degree(a.id) === 1).sort((p, q) => (k ? p.x - q.x : q.x - p.x))[0]);
+      const mid = doc.addAtom((ends[0].x + ends[1].x) / 2, (ends[0].y + ends[1].y) / 2, 6);
+      for (const e of ends) doc.addBond(e.id, mid.id, 1);
+    });
+    doc.edit('Flatten', () => flatten(doc, doc.atoms.keys()));
+    return { doc, halves };
+  };
+  const turnHalf = (doc: Doc, atoms: number[], deg: number) => {
+    const set = new Set(atoms), snap = snapshot(doc, { ...all(doc), atoms: set, bonds: new Set([...doc.bonds.values()].filter((b) => set.has(b.a1) && set.has(b.a2)).map((b) => b.id)) }, plainMeasure(doc));
+    const c = doc.atoms.get(atoms[0])!, at = { x: c.x, y: c.y };
+    doc.edit('Rotate', () => transform(doc, snap, rotation(at, (deg * Math.PI) / 180), false));
+  };
+
+  it('both stay the same as each is turned, then the whole', () => {
+    const { doc, halves } = pair(), was = smilesOf(doc);
+    // (no source needed: a turn on the page changes no configuration)
+    expect(was.match(/@+/g)!.length).toBe(10);
+    turnHalf(doc, halves[0], 180);
+    expect(smilesOf(doc), 'the first turned').toBe(was);
+    turnHalf(doc, halves[1], 180);
+    expect(smilesOf(doc), 'the second turned').toBe(was);
+    turn(doc, 150);
+    expect(smilesOf(doc), 'all of it turned').toBe(was);
+  });
+
+  it('both stay the same when all of it is turned over after one is turned', () => {
+    const { doc, halves } = pair(), was = smilesOf(doc), ed = editorOn(doc);
+    turnHalf(doc, halves[0], 180);
+    ed.selectAll();
+    ed.flip('h', true);
+    turn(doc, 180);
+    expect(smilesOf(doc)).toBe(was);
+  });
+});
+
+describe('a Haworth ring in one molecule with a chair with no depths', () => {
+  it('keeps its bold front edge when the chair is turned and all of it turned over', () => {
+    const doc = new Doc(), ends: number[] = [];
+    let sugar: number[] = [];
+    doc.bulk(() => {
+      for (const [id, x] of [['b-glc-chair', 200], ['b-glc', 500]] as const) {
+        const had = new Set(doc.atoms.keys());
+        placeTemplate(doc, templateById(id)!, freePlacement({ x, y: 200 }, doc.style.bondLength));
+        if (x === 200) sugar = [...doc.atoms.keys()];
+        ends.push([...doc.atoms.values()].filter((a) => !had.has(a.id) && a.z === 8 && doc.degree(a.id) === 1).sort((p, q) => (x === 200 ? q.x - p.x : p.x - q.x))[0].id);
+      }
+      const [p, q] = ends.map((id) => doc.atoms.get(id)!), L = doc.style.bondLength;
+      const c1 = doc.addAtom(p.x + L, p.y, 6), c2 = doc.addAtom(q.x - L, q.y, 6);
+      doc.addBond(p.id, c1.id, 1); doc.addBond(c1.id, c2.id, 1); doc.addBond(c2.id, q.id, 1);
+    });
+    doc.edit('Flatten', () => flatten(doc, sugar));
+    const looks = () => [...doc.bonds.values()].map((b) => b.display).filter((d) => d !== 'solid').sort();
+    const ed = editorOn(doc), was = looks();
+    expect(was).toContain('bold');
+    turn(doc, 180);
+    ed.selectAll();
+    ed.flip('h', true);
+    expect(looks()).toEqual(was);
+  });
+});
+
+describe('a chair with no depths on a chain made straight', () => {
+  /** A chair turned `deg`, a chain of `n` carbons zigzagging from its group's first atom. */
+  const chained = (deg: number, n: number) => {
+    const doc = chair('b-glc-chair');
+    turn(doc, deg);
+    doc.edit('Undepth', () => { for (const a of doc.atoms.values()) if (a.depth !== undefined) doc.updateAtom(a.id, { depth: undefined }); });
+    const L = doc.style.bondLength, c = { x: 200, y: 200 };
+    // (the ring's own carbon group, CH2OH: its oxygen made the chain's second carbon)
+    const o = [...doc.atoms.values()].find((a) => a.z === 8 && doc.degree(a.id) === 1 && doc.neighbors(a.id)[0].z === 6 && doc.degree(doc.neighbors(a.id)[0].id) === 2)!;
+    const first = doc.neighbors(o.id)[0];
+    const out = Math.atan2(first.y - c.y, first.x - c.x);
+    doc.edit('Chain', () => {
+      doc.updateAtom(o.id, { z: 6, x: first.x + L * Math.cos(out + Math.PI / 3), y: first.y + L * Math.sin(out + Math.PI / 3) });
+      let at = doc.atoms.get(o.id)!;
+      for (let k = 0; k < n; k++) { const r = out + (k % 2 ? Math.PI / 3 : 0), a = doc.addAtom(at.x + L * Math.cos(r), at.y + L * Math.sin(r), 6); doc.addBond(at.id, a.id, 1); at = a; }
+    });
+    return { doc, first: first.id, second: o.id };
+  };
+
+  // (the end that is made straight first is the bond's first atom: drawn from either)
+  for (const from of ['the ring', 'the chain']) it(`stays the same molecule, straight at both ends, when the first bond of the chain, drawn from ${from}, is made triple`, () => {
+    const wrong: string[] = [];
+    let swung = 0;
+    for (let deg = 0; deg < 360; deg += 10) {
+      const { doc, first, second } = chained(deg, 12);
+      const bond = [...doc.bonds.values()].find((b) => (b.a1 === first && b.a2 === second) || (b.a2 === first && b.a1 === second))!;
+      const o = [...doc.atoms.values()].find((a) => a.z === 8)!, at = { x: o.x, y: o.y };
+      doc.edit('Triple', () => doc.updateBond(bond.id, { order: 3, ...(from === 'the ring' ? { a1: first, a2: second } : { a1: second, a2: first }) }));
+      // (the same drawing with the bond triple and nothing swung is what it should stay)
+      const was = smilesOf(doc);
+      doc.edit('Straighten', () => straightenAt(doc, bond.id));
+      const now = doc.atoms.get(o.id)!;
+      if (Math.hypot(now.x - at.x, now.y - at.y) > 1) swung++;
+      if (smilesOf(doc) !== was) wrong.push(`${deg}° mirrored`);
+      // (no source needed: 180° at both carbons of an alkyne)
+      for (const id of [first, second]) {
+        const x = doc.atoms.get(id)!, [p, q] = doc.neighbors(id);
+        const cos = ((p.x - x.x) * (q.x - x.x) + (p.y - x.y) * (q.y - x.y)) / (Math.hypot(p.x - x.x, p.y - x.y) * Math.hypot(q.x - x.x, q.y - x.y));
+        if (cos > -0.999) wrong.push(`${deg}° bent`);
+      }
+    }
+    expect(swung).toBeGreaterThan(0);
+    expect(wrong).toEqual([]);
+  });
+});
+
+describe('a flattened ring with nothing to keep', () => {
+  it('gets no depths when its groups are on wavy bonds', () => {
+    const doc = chair('b-glc-chair'), got = viewRingOf(doc, doc.atoms.keys());
+    if (!('ring' in got)) throw new Error('no ring');
+    const ring = new Set(got.ring.ring);
+    doc.edit('Wavy', () => { for (const b of doc.bonds.values()) if (ring.has(b.a1) !== ring.has(b.a2)) doc.updateBond(b.id, ring.has(b.a1) ? { display: 'wavy' } : { a1: b.a2, a2: b.a1, display: 'wavy' }); });
+    turn(doc, 180);
+    expect([...doc.atoms.values()].some((a) => a.depth !== undefined)).toBe(false);
+  });
+});
