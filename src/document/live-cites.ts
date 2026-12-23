@@ -290,14 +290,19 @@ export function endNoteRecord(r: Reference): string {
   const link = r.live?.app === 'endnote' ? r.live : undefined;
   // (a group's name with no comma of its own, IUPAC, shows as a person's would: EndNote's record says which it is)
   const groups = new Map<string, string>();
+  /** Whether the author at `i` is a new name given to a group with no comma, which has none of its own to say so. */
+  let renamed = (_a: string, _i: number): boolean => false;
   if (link?.record) {
     const rec = parseNoDoctype(link.record).documentElement;
-    for (const a of endNoteAuthors(rec)) if (isGroupInEndNote(a)) groups.set(authorShown(authorOfEndNote(a)), a);
+    const had = endNoteAuthors(rec);
+    for (const a of had) if (isGroupInEndNote(a)) groups.set(authorOfEndNote(a), a);
+    const names = new Set(had.map(authorOfEndNote)), kept = new Set(r.authors);
+    renamed = (a, i) => !a.includes(',') && !names.has(a) && had[i] !== undefined && isGroupInEndNote(had[i]) && !kept.has(authorOfEndNote(had[i]));
     const was = refFromEndNote(rec, r.id);
     // (as in cslFromRef: a title kept with its tags is EndNote's own)
     // (and so is a group's name with EndNote's own commas, by a file saved when they were not read)
-    const bare = (names: string[]) => JSON.stringify(names.map((a) => a.replace(',,', ',').replace(/^([^,]+),$/, '$1')));
-    const now = { ...r, title: plainTitle(r.title), journal: plainTitle(r.journal), authors: bare(was.authors.map(authorShown)) === bare(r.authors) ? was.authors : r.authors };
+    // (one without its braces is a person's now: taken off here)
+    const now = { ...r, title: plainTitle(r.title), journal: plainTitle(r.journal), authors: r.authors.map(authorOfEndNote) };
     const same = (Object.keys(was) as (keyof Reference)[]).every((k) => k === 'typed' || JSON.stringify(was[k]) === JSON.stringify(now[k]));
     if (same) return link.record;
   }
@@ -307,7 +312,7 @@ export function endNoteRecord(r: Reference): string {
   return '<record>' + (num ? `<rec-number>${esc(num)}</rec-number>` : '') +
     (num ? `<foreign-keys><key app="EN"${link?.db ? ` db-id="${esc(link.db)}"` : ''}>${esc(num)}</key></foreign-keys>` : '') +
     `<ref-type name="${tname}">${tn}</ref-type>` +
-    (r.authors.length ? `<contributors><authors>${namedAuthors(r.authors).named.map((a) => tag('author', groups.get(authorShown(a)) ?? endNoteName(a))).join('')}</authors></contributors>` : '') +
+    (r.authors.length ? `<contributors><authors>${namedAuthors(r.authors).named.map((a, i) => tag('author', groups.get(a) ?? (renamed(a, i) ? `${a},` : endNoteName(a)))).join('')}</authors></contributors>` : '') +
     `<titles>${tag('title', r.title)}${tag('secondary-title', r.journal)}</titles>` +
     (r.journal ? `<periodical>${tag('full-title', r.journal)}</periodical>` : '') +
     tag('pages', r.pages.replace(/–/g, '-')) + tag('volume', r.volume) + tag('number', r.issue) +

@@ -162,7 +162,8 @@ export function splitAuthors(text: string): string[] {
     out.push(line.slice(from));
   }
   // (one after a line break or semicolon may still start with its "and")
-  return out.map((a) => a.trim().replace(/^and\s+/, '')).filter(Boolean);
+  // (in capitals too; "And" is a family name, "And M")
+  return out.map((a) => a.trim().replace(/^(?:and|AND)\s+/, '')).filter(Boolean);
 }
 
 /** What stands for the authors a list leaves out, as its last author. */
@@ -600,6 +601,43 @@ const LATEX_LETTERS: Record<string, string> = { o: 'ø', O: 'Ø', ss: 'ß', ae: 
 /** A superscript in LaTeX math: ^ with a group in braces (one more pair may be in it), a command or one character. */
 const SUPERSCRIPT = /\^\s*(?:\{((?:[^{}]|\{[^{}]*\})*)\}|(\\[A-Za-z]+|[^\s\\{}]))/g;
 
+/** What is raised in LaTeX: the characters its commands stand for, without its other commands, braces, signs of math and signs of more scripts. */
+const raisedText = (s: string): string => superText(s.replace(/\\([A-Za-z]+)\s*/g, (_c, k: string) => latexChar(k) ?? '').replace(/[{}^_$]/g, ''), '\ue007');
+
+/** Where the brace opened at each place is closed; one that isn't is not there. (\{ and \} are characters.) */
+function closingBraces(t: string): Map<number, number> {
+  const out = new Map<number, number>(), open: number[] = [];
+  for (let i = 0; i < t.length; i++) {
+    if (t[i] === '\\') i++;
+    else if (t[i] === '{') open.push(i);
+    else if (t[i] === '}' && open.length) out.set(open.pop()!, i);
+  }
+  return out;
+}
+
+/** mhchem's formulas in a text (\ce{SO4^2-}) as plain text, however deep their braces go: a superscript goes on through its number or letter and its sign, and a subscript is on the line. */
+function ceAsText(t: string): string {
+  if (!t.includes('\\ce')) return t;
+  const close = closingBraces(t);
+  let out = '', from = 0;
+  for (const m of t.matchAll(/\\ce\s*\{/g)) {
+    const start = m.index + m[0].length, end = close.get(start - 1);
+    if (m.index < from || end === undefined) continue;
+    out += t.slice(from, m.index);
+    let at = start;
+    for (const s of t.slice(start, end).matchAll(/\^\s*(?:(\{)|(\\[A-Za-z]+|\d*[A-Za-z]?[-+]|\d+))/g)) {
+      const i = start + s.index, brace = i + s[0].length - 1;
+      if (i < at) continue;
+      const to = s[1] ? close.get(brace)! : i + s[0].length;
+      out += t.slice(at, i).replace(/_(?=[\d{])/g, '') + raisedText(s[1] ? t.slice(brace + 1, to) : s[2]);
+      at = s[1] ? to + 1 : to;
+    }
+    out += t.slice(at, end).replace(/_(?=[\d{])/g, '');
+    from = end + 1;
+  }
+  return out + t.slice(from);
+}
+
 /**
  * BibTeX's LaTeX as plain text: {\"o} → ö, {\ss} → ß, -- → –, $\alpha$ → α, \% → %, subscripts
  * on the line ($_2$ → 2) and superscripts raised ($^{13}$C → ¹³C, $10^6$ → 10⁶), other commands, math signs and braces dropped.
@@ -607,8 +645,7 @@ const SUPERSCRIPT = /\^\s*(?:\{((?:[^{}]|\{[^{}]*\})*)\}|(\\[A-Za-z]+|[^\s\\{}])
 export function delatex(text: string): string {
   // (~ is a space where a line doesn't break, 100~°C, but not in a web address, nor in \~n and \~{}, a letter's mark and the sign itself)
   let t = text.replace(/\\url\s*\{[^{}]*\}|(?:https?:\/\/|www\.|\b10\.\d{4,9}\/)[^\s{}]+|\\[^A-Za-z]|~/g, (m) => (m === '~' ? ' ' : m));
-  // (mhchem's formulas: \ce{SO4^2-}, whose superscript goes on through its number and sign)
-  t = t.replace(/\\ce\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g, (_m, f: string) => f.replace(/\^\s*(?:\{([^{}]*)\}|(\d*[-+]|\d+))/g, (_s, group?: string, bare?: string) => superText(group ?? bare ?? '', '\ue007')).replace(/_(?=[\d{])/g, ''));
+  t = ceAsText(t);
   t = t.replace(/\\textendash\b\s?|--/g, '–').replace(/\\textemdash\b\s?/g, '—');
   t = t.replace(/\\~\{\}/g, '~').replace(/\\\\/g, ' ').replace(/\\([%_#$&{}])/g, (_m, c: string) => String.fromCharCode(0xe000 + LATEX_ESCAPED.indexOf(c))).replace(/\\[()]/g, '$');
   const accent = (_m: string, mark: string, a?: string, b?: string) => {
@@ -622,7 +659,7 @@ export function delatex(text: string): string {
   t = t.replace(/\{?\\(ss|ae|AE|aa|AA|o|O|l|L)\}?(?![A-Za-z])/g, (_m, k: string) => LATEX_LETTERS[k]);
   // math, between two $ signs: they and the signs of its scripts go, and a space only ends a command's name (a lone $ is a dollar sign)
   // (two prices, $5 and $10, are no math: the second sign has a space before it and a digit after)
-  const raised = (_m: string, group?: string, one?: string) => superText((group ?? one ?? '').replace(/\\([A-Za-z]+)\s*/g, (_c, k: string) => latexChar(k) ?? '').replace(/[{}^_]/g, ''), '\ue007');
+  const raised = (_m: string, group?: string, one?: string) => raisedText(group ?? one ?? '');
   const math = (all: string, m: string, at: number, whole: string) => (/\s$/.test(m) && /^\d/.test(whole.slice(at + all.length, at + all.length + 1)) ? all : m.replace(/\^\s*(?:\{\s*)?\\circ(?![A-Za-z])\s*\}?/g, '°').replace(SUPERSCRIPT, raised).replace(/[\^_]/g, '')
     .replace(/\\([A-Za-z]+)\s*/g, (cmd, k: string) => latexChar(k) ?? cmd));
   t = t.replace(/\$\$?([^$]*)\$\$?/g, math).replace(/\\textsuperscript\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g, raised);
