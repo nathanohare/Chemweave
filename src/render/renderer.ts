@@ -24,7 +24,7 @@ import { isGenericLabel } from '../chem/labels';
 import { carbonCharge } from './carbon-charge';
 export { carbonCharge };
 import { besidePath, pathPoints } from '../arrow-path';
-import { bracketPath, drawnLines, isCurved, shaftOffset, shapeOrder, elbowRoute, isElbow, boxOf, boxShadow, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, turnsIn, type PathStep } from '../objects';
+import { bracketPath, drawnLines, isCurved, shaftOffset, waveRoom, shapeOrder, elbowRoute, isElbow, boxOf, boxShadow, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, turnsIn, type PathStep } from '../objects';
 import { atomStereoText, bondStereoText, axialStyle, stereoText, StereoPlacer, PlacedLabel } from '../chem/stereo';
 import { stereoLook } from '../chem/stereo-look';
 import { arialWidth } from '../text-metrics';
@@ -45,7 +45,8 @@ import { layoutTable, drawTable, type TableLayout, type TablePart } from '../tab
 import type { StereoLabel, TableData, TextRun } from '../model';
 import { repeatLabelPlace } from '../chem/polymer';
 import { paintChartBox, chartPictureAs } from './chart-box-paint';
-import { paintShapeMath } from '../deck/equation';
+import { paintShapeMath, shapeMathPicture } from '../deck/equation';
+import { wholeSize } from './crop';
 import { stackItems, usesStacking } from '../editor/stacking';
 import { figureHeld, atomDrawn } from '../editor/frames';
 import { pushAll } from '../io/min-max';
@@ -2330,12 +2331,14 @@ export class Renderer {
       if (!live) {
         // (a picture whose effects hide part of it and can't be worked in now is left out, and counted, never given whole)
         const fresh = s.chart && s.src ? chartPictureAs(s.chart, Math.abs(w), Math.abs(h), s.src) : null;
-        const src = fresh ? fresh.src : fxSrcToShare(s);
+        // (an equation in the shape its box has now, whole: its saved picture would be stretched to it)
+        const whole = s.math && !s.fx ? wholeSize(s) : null;
+        const src = fresh ? fresh.src : whole ? shapeMathPicture(s.math!, measureText, whole) : fxSrcToShare(s);
         if (!src && s.src) {
           sink.missed = (sink.missed ?? 0) + 1;
           sink.missedAt?.push({ src: s.src, x, y, w, h });
         }
-        sink.picture({ ...s, ...fresh, src }, r);
+        sink.picture({ ...s, ...fresh, src, ...(whole ? { px: { w: Math.max(1, Math.round(whole.w)), h: Math.max(1, Math.round(whole.h)) } } : {}) }, r);
       }
       edge();
       return;
@@ -3798,9 +3801,6 @@ function traceWave(ctx: Pick<CanvasRenderingContext2D, 'moveTo' | 'quadraticCurv
     ctx.quadraticCurveTo(c.x, c.y, end.at.x, end.at.y);
   }
 }
-
-/** How high the waves of an equilibrium arrow's two shafts may be, so that they stay a line's width apart, or with a thick line half as far as two straight ones; any height for another arrow. */
-const waveRoom = (r: Arrow, lw: number): number => (r.equilibrium ? Math.max(0, shaftOffset(r) - lw, (shaftOffset(r) - lw / 2) / 2) : Infinity);
 
 /** An arrow's dashes, the same on a straight, bent, curved or double shaft: its own spacing, else by the width of its line. */
 const shaftDash = (r: Pick<Arrow, 'line' | 'hashSpacing'>, lw: number): number[] => (r.line !== 'dashed' ? [] : r.hashSpacing ? hashDash(r.hashSpacing) : [lw * 4, lw * 3]);

@@ -330,6 +330,7 @@ const oneCondition = (kind: Total): FnDef => ({
     if (target.at && (target.h !== range.h || target.w !== range.w)) {
       const r1 = target.at.r, c1 = target.at.c;
       const R = { r1, c1, r2: Math.min(MAX_ROWS - 1, r1 + range.h - 1), c2: Math.min(MAX_COLS - 1, c1 + range.w - 1) };
+      host.sizedRef?.(target.sheet, R);
       target = { block: host.block(target.sheet, R), h: R.r2 - r1 + 1, w: R.c2 - c1 + 1, at: { r: r1, c: c1 }, ...(target.sheet !== undefined ? { sheet: target.sheet } : {}) };
     }
     const { cells } = matching([range], [c], target);
