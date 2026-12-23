@@ -217,11 +217,13 @@ export function cachesOf(doc: Document, cut?: { values: number }, file: { values
   // (at most a million cached values in all, counted before each cache's room is made: a damaged
   // file with many huge caches is cut short instead of using up memory)
   // (and at most FILE_TOTAL in all the charts of its file, counted in `file`)
-  let budget = Math.max(0, Math.min(CACHE_TOTAL, FILE_TOTAL - file.values));
-  const room = (n: number): boolean => {
+  let budget = CACHE_TOTAL;
+  // (of those, only the points that are there: a long range with few values in it takes nothing from the file's other charts)
+  const room = (n: number, points: number): boolean => {
     if (n > budget) { budget = 0; if (cut) cut.values += n; return false; }
+    if (file.values + points > FILE_TOTAL) { if (cut) cut.values += points; return false; }
     budget -= n;
-    file.values += n;
+    file.values += points;
     return true;
   };
   const newer = named(doc, CX_NS, ['numDim', 'strDim', 'txData']), older = named(doc, C_NS, ['numRef', 'strRef', 'multiLvlStrRef']);
@@ -235,7 +237,7 @@ export function cachesOf(doc: Document, cut?: { values: number }, file: { values
       if (!f) return;
       const pts = kids(lvl, 'pt');
       const places = placesOf(pts), count = pointCount(lvl.getAttribute('ptCount'), places, cut);
-      if (!room(count)) return;
+      if (!room(count, pts.length)) return;
       const values: string[] = Array(count).fill('');
       for (let k = 0; k < pts.length; k++) {
         const i = places[k];
@@ -258,7 +260,7 @@ export function cachesOf(doc: Document, cut?: { values: number }, file: { values
       if (!f || !cache) continue;
       const pts = kids(cache, 'pt');
       const places = placesOf(pts), count = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), places, cut);
-      if (!room(count)) continue;
+      if (!room(count, pts.length)) continue;
       const values: string[] = Array(count).fill('');
       for (let k = 0; k < pts.length; k++) {
         const i = places[k];
@@ -282,9 +284,10 @@ export function cachesOf(doc: Document, cut?: { values: number }, file: { values
     const block = levelBlock(kids(el, 'f')[0]?.textContent ?? '', lvls.length || Number.MAX_SAFE_INTEGER, given, seriesAcross(el));
     if (!block) continue;
     lvls.forEach((lvl, li) => {
-      if (li >= block.levels || !room(n)) return;
+      const pts = kids(lvl, 'pt');
+      if (li >= block.levels || !room(n, pts.length)) return;
       const values: string[] = Array(n).fill('');
-      for (const pt of kids(lvl, 'pt')) {
+      for (const pt of pts) {
         const i = Number(pt.getAttribute('idx'));
         if (Number.isInteger(i) && i >= 0 && i < values.length) values[i] = textInput(kids(pt, 'v')[0]?.textContent ?? '');
       }
@@ -295,8 +298,11 @@ export function cachesOf(doc: Document, cut?: { values: number }, file: { values
 }
 
 const CACHE_TOTAL = 1_000_000;
-/** The most cached values kept of all the charts of a file together. */
-const FILE_TOTAL = 8_000_000;
+/**
+ * The most cached points kept of all the charts of a file together: more than any file saved here can hold, as one unzips
+ * to no more than a gigabyte and has each point in its chart, in our own copy and in a workbook.
+ */
+export const FILE_TOTAL = 20_000_000;
 
 /** What readChart gives. */
 interface ReadChart { box: ChartBox; partial: boolean; cut: boolean; print: string; legacyPrint: string; clrMap?: Record<string, string>; xlsx?: string; xlsxPart?: string; bookTooBig?: boolean; moved?: boolean; lost?: string[] }

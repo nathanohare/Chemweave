@@ -24,58 +24,71 @@ export function paintChartBox(ctx: CanvasRenderingContext2D, b: ChartBox, x: num
 
 /** A chart of this many numbers and labels or more is slow enough to draw that what was drawn is kept. */
 const SLOW_VALUES = 5000;
-/** The most pixels kept of the slow charts drawn (4 bytes each), and the most of one. */
-const KEPT_PIXELS = 16_000_000, ONE_PIXELS = 8_000_000;
+/** The most pixels kept of the slow charts drawn (4 bytes each), the most of one, and the longest side a canvas can have in every browser. */
+const KEPT_PIXELS = 16_000_000, ONE_PIXELS = 8_000_000, LONGEST = 16_384;
+/** How long a drawing that was just used is kept from giving way to another (ms): the page being painted needs it again. */
+const IN_USE = 1000;
 /** Room round a chart's box for what it draws past it, in its own pixels. */
 const ROUND = 16;
+interface Kept { pic: HTMLCanvasElement; pixels: number; used: number }
 /** The slow charts drawn, by the chart (or what its places share) and then by size and pixels: gone with the chart. */
-let keptCharts = new WeakMap<object, Map<string, HTMLCanvasElement>>();
-let keptOrder: { of: WeakRef<object>; key: string; pixels: number }[] = [];
+let keptCharts = new WeakMap<object, Map<string, Kept>>();
+let keptList: { of: WeakRef<object>; key: string }[] = [];
 /** (a font that came in since they were drawn shows in them too) */
-const forgetKept = (): void => { keptCharts = new WeakMap(); keptOrder = []; };
+const forgetKept = (): void => { keptCharts = new WeakMap(); keptList = []; };
 globalThis.document?.fonts?.addEventListener?.('loadingdone', forgetKept);
+
+/** Make room for a drawing of `pixels`, letting go of those not used just now; false when there is none. */
+function roomFor(pixels: number, now: number): boolean {
+  let sum = pixels;
+  const all = keptList.flatMap((k) => {
+    const of = k.of.deref(), sizes = of && keptCharts.get(of), kept = sizes?.get(k.key);
+    if (!kept) return [];
+    sum += kept.pixels;
+    return [{ k, sizes: sizes!, kept }];
+  });
+  keptList = all.sort((a, b) => a.kept.used - b.kept.used).filter(({ k, sizes, kept }) => {
+    if (sum <= KEPT_PIXELS || now - kept.used < IN_USE) return true;
+    sizes.delete(k.key);
+    sum -= kept.pixels;
+    return false;
+  }).map((x) => x.k);
+  return sum <= KEPT_PIXELS;
+}
 
 /**
  * Paint a chart with a great deal of data from the drawing kept of it, made now if there is none at this size: a page is
  * painted again at every change, and a file may show one such chart in a great many places. The drawing has the canvas's own
  * pixels, so it is as sharp as the chart drawn there. False when there is nothing to gain or it can't be kept
- * (a vector picture, a stretched canvas, a drawing too large): the chart is then drawn.
+ * (a vector picture, a turned or stretched canvas, a drawing too large, or no room beside those in use): the chart is then drawn.
  */
 function paintKept(ctx: CanvasRenderingContext2D, b: ChartBox, cw: number, ch: number): boolean {
   if (typeof CanvasRenderingContext2D === 'undefined' || !(ctx instanceof CanvasRenderingContext2D)) return false;
   const data = boxData(b);
   if (valuesIn(data) < SLOW_VALUES) return false;
-  const m = ctx.getTransform(), scale = Math.hypot(m.a, m.b), straight = Math.abs(m.b) < 1e-9 && Math.abs(m.c) < 1e-9;
-  if (!(scale > 0) || Math.abs(Math.hypot(m.c, m.d) - scale) > 1e-3 * scale || Math.abs(m.a * m.c + m.b * m.d) > 1e-3 * scale * scale) return false;
-  const shared = sharedLook(b), of = shared ?? b, area = (cw + 2 * ROUND) * (ch + 2 * ROUND);
-  // (one shown in many places is kept a little less sharp rather than drawn afresh for each, when zoomed in on very far)
-  let k = scale;
-  if (area * k * k > ONE_PIXELS) { if (!shared) return false; k = Math.sqrt(ONE_PIXELS / area); }
-  const key = `${cw.toFixed(2)}x${ch.toFixed(2)}x${k.toFixed(4)} ${fitEnergyUnit()}`, round = Math.ceil(ROUND * k);
-  let sizes = keptCharts.get(of), pic = sizes?.get(key);
-  if (!pic) {
-    pic = document.createElement('canvas');
-    pic.width = Math.ceil(cw * k) + 2 * round;
-    pic.height = Math.ceil(ch * k) + 2 * round;
+  const m = ctx.getTransform(), k = Math.abs(m.a);
+  if (!(k > 0) || Math.abs(m.b) > 1e-9 || Math.abs(m.c) > 1e-9 || Math.abs(Math.abs(m.d) - k) > 1e-3 * k) return false;
+  const round = Math.ceil(ROUND * k), pw = Math.ceil(cw * k) + 2 * round, ph = Math.ceil(ch * k) + 2 * round;
+  if (!(pw * ph <= ONE_PIXELS) || pw > LONGEST || ph > LONGEST) return false;
+  const of = sharedLook(b) ?? b, key = `${cw.toFixed(2)}x${ch.toFixed(2)}x${k.toFixed(4)} ${fitEnergyUnit()}`, now = performance.now();
+  let sizes = keptCharts.get(of), kept = sizes?.get(key);
+  if (!kept) {
+    if (!roomFor(pw * ph, now)) return false;
+    const pic = document.createElement('canvas');
+    pic.width = pw;
+    pic.height = ph;
     const g = pic.getContext('2d');
     if (!g) return false;
     g.setTransform(k, 0, 0, k, round, round);
     drawChart(g, { ...b.chart, w: cw, h: ch }, data, cw, ch);
     if (!sizes) keptCharts.set(of, (sizes = new Map()));
-    sizes.set(key, pic);
-    keptOrder.push({ of: new WeakRef(of), key, pixels: pic.width * pic.height });
-    let sum = keptOrder.reduce((n, o) => n + o.pixels, 0);
-    while (sum > KEPT_PIXELS && keptOrder.length > 1) { // bounded: one entry fewer each time
-      const old = keptOrder.shift()!, was = old.of.deref();
-      if (was) keptCharts.get(was)?.delete(old.key);
-      sum -= old.pixels;
-    }
+    sizes.set(key, (kept = { pic, pixels: pw * ph, used: now }));
+    keptList.push({ of: new WeakRef(of), key });
   }
+  kept.used = now;
   // (on whole pixels, or its text would blur)
-  const u = 1 / scale, at = (v: number) => (straight ? Math.round(v) : v);
-  ctx.setTransform(m.a * u, m.b * u, m.c * u, m.d * u, at(m.e), at(m.f));
-  const f = scale / k;
-  ctx.drawImage(pic, -round * f, -round * f, pic.width * f, pic.height * f);
+  ctx.setTransform(Math.sign(m.a), 0, 0, Math.sign(m.d), Math.round(m.e), Math.round(m.f));
+  ctx.drawImage(kept.pic, -round, -round);
   return true;
 }
 

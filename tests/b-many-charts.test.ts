@@ -5,13 +5,16 @@
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { apart, boxData, newChartBox, noteShared, sameBoxData, type ChartBox } from '../src/sheet/chart-box';
+import { boxData, newChartBox, noteShared, sameBoxData, type ChartBox } from '../src/sheet/chart-box';
 import { chartItems } from '../src/render/chart-draw';
 import { chartPictureNow, paintChartBox } from '../src/render/chart-box-paint';
 import { Doc, type Shape } from '../src/model';
 import { Deck } from '../src/deck/deck';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
+import { chartXml } from '../src/io/xlsx-chart';
+import { FILE_TOTAL, cachesOf } from '../src/io/office-chart';
+import { bytesHash } from '../src/io/ooxml';
 import { writeRtf, type RtfDeps } from '../src/io/rtf';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
 import { newDocument, objectRun, type DocText } from '../src/document/document';
@@ -62,6 +65,20 @@ describe('a line of a great many points', () => {
     const b = newChartBox('line', 360, 216, rows(40000, (i) => (i > 10000 && i < 30000 ? '' : '5'))), xs = lineOf(b).map((p) => p.x).sort((a, c) => a - c);
     const widest = xs.slice(1).reduce((m, x, i) => Math.max(m, x - xs[i]), 0);
     expect(widest / (xs[xs.length - 1] - xs[0])).toBeCloseTo(0.5, 1);
+  });
+});
+
+describe('an area of a great many points', () => {
+  it('fills as much of each column of pixels, at each height, as all its points do', () => {
+    // (one point in twenty is high: about 100 points to a pixel, so 5% of the upper half is filled)
+    const b = newChartBox('area', 360, 216, rows(50000, (i) => (i % 20 === 7 ? '100' : '10')));
+    const color = 'fill', fills = chartItems(b.chart, boxData(b)).flatMap((it) => (it.kind === 'path' && it[color] ? [it.segs.flatMap((s) => (s.k === 'Z' ? [] : [[s.x, s.y] as const]))] : [])).sort((x, y) => y.length - x.length)[0];
+    expect(fills.length).toBeLessThan(100000);
+    const area = Math.abs(fills.reduce((n, [x, y], i) => { const [u, v] = fills[(i + 1) % fills.length]; return n + x * v - u * y; }, 0)) / 2;
+    const xs = fills.map((p) => p[0]), ys = fills.map((p) => p[1]), tall = Math.max(...ys.slice(0, 1000)) - Math.min(...ys.slice(0, 1000));
+    const wide = Math.max(...xs.slice(0, 40000)) - Math.min(...xs.slice(0, 40000));
+    // (on average 14.5 of the 100 that the highest point stands at)
+    expect(area / (wide * (tall / 0.9))).toBeCloseTo(0.145, 1);
   });
 });
 
@@ -126,6 +143,20 @@ describe('a large chart painted again and again', () => {
     expect(d.images).toHaveLength(0);
   });
 
+  it('is drawn straight on the page when there is no room to keep more', () => {
+    const t = counting(), c = t.page(2), many = Array.from({ length: 12 }, large);
+    // (each about 2.2 million pixels, and room for 16 million)
+    const all = () => many.forEach((b) => paintChartBox(c as unknown as CanvasRenderingContext2D, b, 0, 0, 720, 720));
+    all();
+    const kept = c.images.length, once = t.strokes();
+    expect(kept).toBeGreaterThan(3);
+    expect(kept).toBeLessThan(8);
+    all();
+    // (those are kept while the page is painted over and over, and the rest is drawn)
+    expect(c.images).toHaveLength(2 * kept);
+    expect(t.strokes() - once).toBe((once * (12 - kept)) / 12);
+  });
+
   it('has a stand-in picture in its own colors, when it has more sizes than get a picture each', () => {
     const t = counting(), b = newChartBox('histogram'), shared = { places: 50, pictures: [] as string[] };
     const look = (color: string): ChartBox => { const x = { ...b, chart: { ...b.chart, series: b.chart.series.map((s) => ({ ...s, color })) } }; noteShared(x, shared); return x; };
@@ -140,19 +171,17 @@ describe('a large chart painted again and again', () => {
 });
 
 describe('the charts of a file together', () => {
-  it('have a limit on the numbers kept, and the file says so', async () => {
-    // (each chart says it has 800,000 values, in eight labels and numbers of 100,000, and gives a few)
-    const line = newChartBox('line', 360, 216, [['', ...'ABCD'], ['x', ...'1234'], ['y', ...'2345']]);
-    const full = (x: string) => x.replace(/<c:externalData.*?<\/c:externalData>/s, '').replace(/(<c:(?:cat|val)>.*?<c:ptCount val=")\d+/gs, '$1100000');
-    const few = withCharts(await deckOf(Array.from({ length: 9 }, () => apart(line))), full), many = withCharts(await deckOf(Array.from({ length: 12 }, () => apart(line))), full);
-    const a = readPptx(few), b = readPptx(many);
-    expect(a.warnings.some((w) => LEFT_OUT.test(w))).toBe(false);
-    expect(chartsIn(a).map((c) => boxData(c)[0].ys[0])).toEqual(Array(9).fill(1));
-    expect(b.warnings.some((w) => LEFT_OUT.test(w))).toBe(true);
-    // (the charts are all there, the first ones whole)
-    expect(chartsIn(b)).toHaveLength(12);
-    expect(boxData(chartsIn(b)[0])[3].ys[1]).toBe(5);
-  }, 60000);
+  it('have a limit on the points kept, counted as they are read', () => {
+    const b = newChartBox('column', 360, 216, [['', 'A', 'B'], ['x', '1', '2'], ['y', '3', '4']]);
+    // (a long range with few values in it, as a chart of a mostly empty column has)
+    const doc = new DOMParser().parseFromString(chartXml(b.chart, boxData(b)).replace(/(<c:val>.*?<c:ptCount val=")\d+/s, '$190000'), 'application/xml');
+    const read = (before: number) => { const file = { values: before }, cut = { values: 0 }, got = cachesOf(doc, cut, file).map((c) => c.values.filter(Boolean).length); return { points: got.reduce((n, x) => n + x, 0), cut: cut.values, counted: file.values - before }; };
+    const all = read(0);
+    // (two names, and two labels and two numbers for each series)
+    expect(all).toEqual({ points: 10, cut: 0, counted: 10 });
+    expect(read(FILE_TOTAL - 10)).toEqual(all);
+    expect(read(FILE_TOTAL)).toEqual({ points: 0, cut: 10, counted: 0 });
+  });
 
   it('say again that numbers were left out when the file was saved here', async () => {
     const cut = (x: string) => x.replace(/<c:ptCount val="\d+"\/>/, '<c:ptCount val="100002"/>');
@@ -218,6 +247,20 @@ describe('a large picture shown in many places of an RTF file', () => {
     const got = await written(pictures(6, (i) => big(i + 3)), { room: { again: 13000, all: 20000 } });
     expect(got.sizes.map((s) => s[2])).toEqual([3000, 3000, 3000]);
     expect(got.notes).toEqual([expect.stringMatching(/too large/)]);
+  });
+
+  it('is never given the smaller copy of another one with the same print', async () => {
+    const seen = new Map<string, Uint8Array>();
+    let pair: Uint8Array[] = [];
+    for (let i = 0; i < 1_000_000 && !pair.length; i++) {
+      const b = new Uint8Array(64).fill(1); b.set(PNG); new DataView(b.buffer).setUint32(60, Math.imul(i, 2654435761));
+      const h = bytesHash(b), was = seen.get(h);
+      if (was && was[63] !== b[63]) pair = [was, b]; else seen.set(h, b);
+    }
+    expect(pair).toHaveLength(2);
+    const url = (b: Uint8Array) => `data:image/png;base64,${btoa(String.fromCharCode(...b))}`, asked = new Set<string>();
+    await written(pictures(4, (i) => url(pair[i < 2 ? 0 : 1])), { svgToPng: async (svg) => { asked.add(svg); return PNG; }, room: { again: 0, all: 200 } });
+    expect(asked.size).toBe(2);
   });
 
   it('is whole everywhere in an ordinary file', async () => {

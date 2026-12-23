@@ -2883,7 +2883,7 @@ export interface RtfDeps {
 /** Said when a picture can't be put in the RTF file. */
 export const RTF_PICTURE_NOTE = 'Some pictures in a format RTF can\'t hold were left out: save as .docx to keep them.';
 
-/** The most text written for pictures shown again: RTF has no way to keep a picture once, so each place has all of it, two letters a byte. Past this one goes in smaller. */
+/** The most text written for pictures shown again: RTF has no way to keep a picture once, so each place has all of it, two letters a byte. Past this one goes in smaller, where a smaller copy can be made (not of a metafile). */
 const AGAIN_TEXT = 100_000_000;
 /** The most text written for all pictures (a browser's text can't hold much over 500 million letters, and the save would fail). */
 const PICTURE_TEXT = 400_000_000;
@@ -3618,7 +3618,7 @@ class RtfWriter {
   private written = new Map<string, { bytes: Uint8Array; hex: string }>();
   private pictureText = 0;
   private againText = 0;
-  private smaller = new Map<string, Uint8Array | null>();
+  private smaller = new Map<string, { of: Uint8Array; small: Uint8Array | null }>();
 
   /** A picture's bytes as text, or those of a smaller copy (`px`) when there is no room for it whole; null when there is none for either. */
   private async pictureHex(bytes: Uint8Array, kind: 'png' | 'jpeg' | 'emf' | 'wmf', w: number, h: number): Promise<{ hex: string; px?: { w: number; h: number } } | null> {
@@ -3628,8 +3628,9 @@ class RtfWriter {
     const fits = this.pictureText + size <= room.all;
     if (!fits || (again && this.againText + size > room.again)) {
       const px = { w: Math.max(1, Math.round((w * SMALLER_DPI) / 72)), h: Math.max(1, Math.round((h * SMALLER_DPI) / 72)) }, key = `${print} ${px.w}x${px.h}`;
-      let small = this.smaller.get(key);
-      if (small === undefined) this.smaller.set(key, (small = await this.smallerCopy(bytes, kind, px)));
+      let made = this.smaller.get(key);
+      if (!made || !sameBytes(made.of, bytes)) this.smaller.set(key, (made = { of: bytes, small: await this.smallerCopy(bytes, kind, px) }));
+      const { small } = made;
       if (small && small.length < bytes.length && this.pictureText + small.length * 2.1 <= room.all) {
         this.deps.warn?.(RTF_SMALLER_NOTE);
         this.pictureText += small.length * 2.1;
@@ -3646,7 +3647,7 @@ class RtfWriter {
 
   /** A PNG of a picture at `px` pixels, or null when it can't be made (a metafile, or no page to draw on). */
   private async smallerCopy(bytes: Uint8Array, kind: 'png' | 'jpeg' | 'emf' | 'wmf', px: { w: number; h: number }): Promise<Uint8Array | null> {
-    if (!this.deps.svgToPng || (kind !== 'png' && kind !== 'jpeg') || px.w * px.h > 16e6) return null;
+    if (!this.deps.svgToPng || (kind !== 'png' && kind !== 'jpeg') || px.w * px.h > 12e6 || Math.max(px.w, px.h) > 8000) return null;
     try {
       return await this.deps.svgToPng(`<svg xmlns="http://www.w3.org/2000/svg" width="${px.w}" height="${px.h}" viewBox="0 0 ${px.w} ${px.h}"><image width="${px.w}" height="${px.h}" preserveAspectRatio="none" href="${dataUrl(bytes, `image/${kind}`)}"/></svg>`, px.w, px.h);
     } catch { return null; }
