@@ -25,7 +25,7 @@ import { fillReagentTable } from '../sheet/reagents';
 import { unitPrefs } from '../sheet/template-units';
 import { smilesCandidate, smilesPrefs, writtenAsSmiles } from '../sheet/smiles-cells';
 import { shiftFormula } from '../sheet/formula';
-import { calculatedIn, cellHoldsContent } from '../sheet/cell-holds';
+import { calculatedIn, cellHoldsContent, mergedAcross } from '../sheet/cell-holds';
 import { inTheWay } from '../sheet/placement';
 import { MAX_CELLS, cutShort, deleteCount, lastLine, sizeLines, usedPart } from './sheet-lines';
 import { PROPERTIES, MolProps, propertyValue } from '../sheet/properties';
@@ -2265,6 +2265,13 @@ export class SheetMode {
     return false;
   }
 
+  /** Does a merged block over these rows reach over column `col` and the one before? A column put in there would widen it. Says so. */
+  private refusesColumnInMerge(s: Sheet, r1: number, r2: number, col: number): boolean {
+    if (!mergedAcross(s, col, r1, r2)) return false;
+    this.host.flash('A merged cell is in the way of the new column. Unmerge it, then try again.', 8000);
+    return true;
+  }
+
   /** The array that fills both this cell and the one to its left, if one does: a column put in here would cut it. */
   private spillAcross(s: Sheet, r: number, col: number): ReturnType<Sheet['spillAt']> {
     const spill = s.spillAt(r, col);
@@ -2293,7 +2300,7 @@ export class SheetMode {
     if (texts.length) {
       // (the structures go in a column of their own beside the names: not when that pushes cells off the sheet)
       if (R.c1 + 1 >= MAX_COLS || s.insertLosesData('col', R.c1 + 1, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
-      if (this.refusesColumnInSpill(s, texts, R.c1 + 1)) return;
+      if (this.refusesColumnInSpill(s, texts, R.c1 + 1) || this.refusesColumnInMerge(s, texts[0].r, texts[texts.length - 1].r, R.c1 + 1)) return;
       // a header (a word over names) is left alone when the column has several names
       this.host.flash(`Reading ${texts.length} name${texts.length > 1 ? 's' : ''}…`, 30000);
       const got: { r: number; contents: Contents }[] = [];
@@ -2319,9 +2326,10 @@ export class SheetMode {
       });
       if (moved) { this.host.flash('The names changed while they were being read, so no structures were drawn. Select the names and try again.', 8000); return; }
       // (nor when an array has spilled there meanwhile)
-      if (this.refusesColumnInSpill(s, texts, col)) return;
+      if (this.refusesColumnInSpill(s, texts, col) || this.refusesColumnInMerge(s, texts[0].r, texts[texts.length - 1].r, col)) return;
       // (an array's row over the names is no header, and a word put into it would block the array)
-      const headed = R.r1 > 0 && !this.spillAcross(s, R.r1 - 1, col);
+      // (nor is a title merged over them and the next column)
+      const headed = R.r1 > 0 && !this.spillAcross(s, R.r1 - 1, col) && !mergedAcross(s, col, R.r1 - 1, R.r1 - 1);
       // into the sheet the names were read from, even when another tab or sheet shows by now
       const wrote = this.editSheet(s, 'Structures from Names', (sh) => {
         sh.insertCols(col, 1);
@@ -2686,6 +2694,9 @@ export class SheetMode {
     if (table?.header && first > table.range.r1 + 1) top = table.range.r1 + 1;
     if (top < first && typeof s.values.get(keyOf(top - 1, col)) === 'string') { first = top; header = top - 1; }
     const at = region.c2 + 1;
+    // (a title merged over the block and the next column is no heading of the new one; a table's own must be unmerged first)
+    if (header >= 0 && !table && mergedAcross(s, at, header, header)) header = -1;
+    if (this.refusesColumnInMerge(s, header >= 0 ? header : first, region.r2, at)) return;
     const ref = cellName(first, col);
     const headStyle = header >= 0 ? s.styleAt(header, col) : undefined;
     const hm = hammett?.columns ?? [];

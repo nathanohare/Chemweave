@@ -195,7 +195,8 @@ export class DocView {
     this.scroller.addEventListener('wheel', (e) => {
       if (this.turnPages && !(e.ctrlKey || e.metaKey)) {
         e.preventDefault();
-        this.wheelSum += Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+        const [x, y] = wheelBy(e, this.scroller);
+        this.wheelSum += Math.abs(y) > Math.abs(x) ? y : x;
         if (Math.abs(this.wheelSum) >= 60) { this.turnPages(this.wheelSum > 0 ? 1 : -1); this.wheelSum = 0; }
         return;
       }
@@ -203,7 +204,8 @@ export class DocView {
       // pages side by side: the wheel turns them
       if (this.sideways && does !== 'zoom' && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
         e.preventDefault();
-        this.scroller.scrollLeft += e.deltaY;
+        const [x, y] = wheelBy(e, this.scroller);
+        this.scroller.scrollLeft += y || x;
         return;
       }
       if (!does) return;

@@ -40,6 +40,17 @@ interface SharedParts {
   starts: Map<number, boolean>;
 }
 
+/** Whether the records of a sheet go on after the chart that begins at `at`: the chart is in the sheet, whatever the list of sheets says, and no sheet of its own. */
+function goesOnAfter(b: Uint8Array, at: number): boolean {
+  let depth = 0;
+  for (; at + 4 <= b.length; at += 4 + u16(b, at + 2)) {
+    const id = u16(b, at);
+    if (id === R.BOF) depth++;
+    else if (id === R.EOF && --depth === 0) { at += 4 + u16(b, at + 2); return at + 4 <= b.length && u16(b, at) !== R.BOF && u16(b, at) !== 0; }
+  }
+  return false;
+}
+
 /**
  * The records from `at` to the end of their substream (its EOF), CONTINUE records joined to the one
  * before. A substream nested in it (an embedded chart's BOF ... EOF inside a worksheet) is skipped
@@ -70,7 +81,10 @@ function records(b: Uint8Array, at: number, parts?: SharedParts): Rec[] {
   while (at + 4 <= b.length) {
     const id = b[at] | (b[at + 1] << 8), len = b[at + 2] | (b[at + 3] << 8);
     // (only where a sheet of that kind does begin: a damaged list can name a place in the middle of a good sheet, or a chart in it)
-    if (at !== from && id === R.BOF && parts?.starts.has(at) && parts.starts.get(at) === (at + 8 <= b.length && u16(b, at + 6) === WORKSHEET)) break;
+    if (at !== from && id === R.BOF && parts?.starts.has(at)) {
+      const sheet = at + 8 <= b.length && u16(b, at + 6) === WORKSHEET;
+      if (parts.starts.get(at) === sheet && (sheet || (depth === 0 && !goesOnAfter(b, at)))) break;
+    }
     const data = b.subarray(at + 4, Math.min(b.length, at + 4 + len));
     if (parts) {
       if (parts.bytes <= 0) { parts.cut++; break; }

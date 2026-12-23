@@ -165,13 +165,16 @@ const WHOLE_NUMBER = /^([-−]?\d+(?:\.\d+)?)(?:\s*[×xX]\s*10(?:([⁻⁺]?[⁰�
 /**
  * A cell's text with its numbers written in full: ".5" as "0.5" (a point after a digit, a letter or another point is not
  * a number's first), and an en dash typed as a minus as one: at the start of the cell, or after a sign, a bracket, a comma,
- * a word or a range's own dash ("–78 to –70", "–1.2 – –0.5"). One after a number is a range's. The hyphens that don't
- * break a line, or are as wide as a digit, count as a plain one.
+ * a colon, "to" and the like, or a range's own dash ("–78 to –70", "–1.2 – –0.5"). One after a number or its unit is a
+ * range's ("7.2 ppm–7.3"). The hyphens that don't break a line, or are as wide as a digit, count as a plain one.
  */
 const inFull = (t: string): string => t
   .replace(/[‐‑‒]/g, '-')
   .replace(/(^|[^\d.\p{L}])\.(?=\d)/gu, (_, before: string) => `${before}0.`)
-  .replace(/(^|[(\[,;<>~≤≥≈±=–]|\p{L}\.?)(\s*)–(?=\d)/gu, '$1$2−');
+  .replace(/(^|[(\[,;:<>~≤≥≈±=–]|(?:^|[^\p{L}])(?:to|and|or|ca\.?|about|approx\.?|circa)(?=\s))(\s*)–(?=\d)/giu, '$1$2−');
+
+/** What makes a number a limit, or about right: < 7.09, ≤ −0.5, ~3. */
+const LIMIT = /^[<>~≤≥≈]\s*/;
 
 /** Every number in a cell: "3.76, 1.85" or "7.09 (m), 2.08 (quint)" give each shift. */
 export function cellNumbers(c: Cell): number[] {
@@ -402,7 +405,7 @@ export function tableTsv(t: KbTable, rows: RowMatch[], order?: (columns: KbColum
     // (a shift column's cell with one shift is a number too; one with several peaks goes as it is shown)
     if (!(c.numeric || c.shift) || typeof v !== 'string') return clean(v);
     const t = inFull(v.trim());
-    const limit = /^[<>~≤≥≈]\s*/.exec(t)?.[0] ?? '';
+    const limit = LIMIT.exec(t)?.[0] ?? '';
     const m = WHOLE_NUMBER.exec(t.slice(limit.length));
     return m ? limit.trim() + plainNumber(m) : clean(v);
   };
@@ -572,8 +575,8 @@ export function parseUserTable(text: string, title: string, id: string): KbTable
     return r;
   });
   // (a column of numbers sorts as numbers, those written with a power of ten, 9.8E-11 or 1.5 × 10⁻⁵, too: kept as
-  // typed, read by cellNumbers when sorted; outside review of #1304)
-  for (const c of columns) if (!c.shift && rows.every((r) => { const v = r[c.key]; return v === null || typeof v === 'number' || WHOLE_NUMBER.test(inFull(v.trim())); })) c.numeric = true;
+  // typed, read by cellNumbers when sorted; outside review of #1304; and limits, <3 or ≤ −0.5)
+  for (const c of columns) if (!c.shift && rows.every((r) => { const v = r[c.key]; return v === null || typeof v === 'number' || WHOLE_NUMBER.test(inFull(v.trim()).replace(LIMIT, '')); })) c.numeric = true;
   return { id, title, about: 'A table you imported, kept on this computer.', columns, rows, sources: [{ label: 'Imported by you' }], personal: true };
 }
 
