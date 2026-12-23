@@ -160,8 +160,9 @@ export function readDate(text: string): number | null {
   if (hit) [y, m, d] = [Number(hit[1]), Number(hit[2]), Number(hit[3])];
   else if ((hit = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s))) [m, d, y] = [Number(hit[1]), Number(hit[2]), Number(hit[3])];
   else {
-    // (a day and month with no year are this year's, as in Excel, where a browser says 2001: said first, as Feb 29 is a day of some years only)
-    const bare = /^(?:[a-z]+\.?\s*(\d{1,2})|(\d{1,2})[\s-]*[a-z]+\.?)$/i.exec(s), day = bare ? Number(bare[1] ?? bare[2]) : 0;
+    // a day and month with no year are this year's, as in Excel. The year is put in before the date is read: a browser
+    // takes 2001, which has no Feb 29
+    const bare = /^(?:[a-z]+\.?[\s-]*(\d{1,2})|(\d{1,2})[\s-]*[a-z]+\.?)$/i.exec(s), day = bare ? Number(bare[1] ?? bare[2]) : 0;
     const t = Date.parse(`${day >= 1 && day <= 31 ? `${s} ${new Date().getFullYear()}` : s} UTC`);
     if (!/[a-z]/i.test(s) || isNaN(t)) return null;
     const dt = new Date(t);

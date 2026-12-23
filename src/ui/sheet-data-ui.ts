@@ -149,6 +149,9 @@ const readCell = (t: string): { row: number; col: number } | null => {
 /** A block written with $ signs, as Excel's windows show them. */
 const absName = (r: Range) => rangeName(r).replace(/([A-Z]+)(\d+)/g, '$$$1$$$2');
 
+/** A number of rows, in words. */
+export const rowCount = (n: number): string => `${n} ${n === 1 ? 'row' : 'rows'}`;
+
 /** How many rows a filter shows, as a sentence. */
 export const rowsShow = (shown: number, total: number): string => `${shown} of ${total} ${total === 1 ? 'row shows' : 'rows show'}.`;
 
@@ -905,7 +908,7 @@ export class SheetData {
       const R: Range = byCols ? all : { ...all, r1: header.box.checked ? all.r1 + 1 : all.r1 };
       if (byCols ? R.c2 <= R.c1 : R.r2 <= R.r1) return byCols ? 'There is only one column to sort.' : 'There is only one row to sort.';
       this.host.edit('Sort', (sh) => sh.sort(R, keys, { caseSensitive: caseBox.box.checked, byColumns: byCols }));
-      this.host.flash(`Sorted ${byCols ? `${R.c2 - R.c1 + 1} columns` : `${R.r2 - R.r1 + 1} rows`} by ${keys.length} level${keys.length === 1 ? '' : 's'}.`);
+      this.host.flash(`Sorted ${byCols ? `${R.c2 - R.c1 + 1} columns` : rowCount(R.r2 - R.r1 + 1)} by ${keys.length} level${keys.length === 1 ? '' : 's'}.`);
       return undefined;
     });
     open(w, levels[0].key);
@@ -977,7 +980,7 @@ export class SheetData {
         if (e instanceof WildcardTooLong) return `${e.message}. Use fewer * in the criteria range.`;
         throw e;
       }
-      this.host.flash(copy ? `Copied ${got.shown} of ${got.total} row${got.total === 1 ? '' : 's'}.` : `${rowsShow(got.shown, got.total)} Data ▸ Clear shows them all again.`, 6000);
+      this.host.flash(copy ? `Copied ${got.shown} of ${rowCount(got.total)}.` : `${rowsShow(got.shown, got.total)} Data ▸ Clear shows them all again.`, 6000);
       return undefined;
     };
     w.onOk(() => run(''));

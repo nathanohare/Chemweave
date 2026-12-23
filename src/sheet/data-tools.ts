@@ -733,6 +733,8 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
   const rows = o.transpose ? block.cols : block.rows, cols = o.transpose ? block.rows : block.cols;
   const target: Range = { r1: at.row, c1: at.col, r2: Math.min(MAX_ROWS - 1, at.row + rows - 1), c2: Math.min(MAX_COLS - 1, at.col + cols - 1) };
   const op = o.op && o.op !== 'none' ? o.op : null;
+  // cells that may take their property column's formula from it again (takeColumns)
+  const again: number[] = [];
   // where each row and column of the block came from, as the distance from the copied range's corner (a block of only the rows and columns shown, or of several areas, skips some)
   const rowAt = (i: number) => block.rowFrom?.[i] ?? i, colAt = (j: number) => block.colFrom?.[j] ?? j;
   if (o.what === 'widths') {
@@ -895,10 +897,12 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
         ...(everything && !o.transpose && from?.array && input?.startsWith('=') ? { array: { ...from.array } } : {}),
       };
       s.setCell(r, c, { input: keepStructure ? undefined : input || undefined, structure: keepStructure, style, link, ...kept });
+      if (!op && !valuesOnly && s.pastesColumn(r, c, from, input)) again.push(keyOf(r, c));
       const n = block.notes?.[si]?.[sj];
       if ((o.what === 'all' || o.what === 'no-borders') && n) s.setNote(r, c, copyNote(n));
     }
   }
+  s.takeColumns(again);
   return target;
 }
 

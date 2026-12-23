@@ -2175,7 +2175,7 @@ export class Sheet {
       const asIs = (same || (what === 'values' && input === src?.input && !input?.startsWith('='))) && !block.foreign;
       const rich = asIs && src?.rich && block.from === this.wb ? { rich: { ...src.rich } } : {};
       this.setCell(row, col, { input, structure: src?.structure, style, link: what === 'values' ? old?.link : src?.link, ...(runs ? { runs } : {}), ...compound, ...array, ...rich });
-      if (what === 'all' && src && !block.moved && fromColumn.has(src) && this.isColumnFormula(row, col, input)) given.push(keyOf(row, col));
+      if (what === 'all' && !block.moved && this.pastesColumn(row, col, src, input)) given.push(keyOf(row, col));
       const note = block.notes?.[i]?.[j];
       if (what === 'all' && note) this.setNote(row, col, copyNote(note));
     };
@@ -2495,6 +2495,11 @@ export class Sheet {
       }
     }
     this.takeColumns(again);
+  }
+
+  /** Is `input`, pasted here from the copied cell `from`, the property column's formula here as it was the column's there (so takeColumns may give the cell back)? */
+  pastesColumn(row: number, col: number, from: Cell | undefined, input: string | undefined): boolean {
+    return !!from && fromColumn.has(from) && this.isColumnFormula(row, col, input);
   }
 
   /** Is `input` the formula the cell's property column gives it? */

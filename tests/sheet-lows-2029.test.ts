@@ -13,6 +13,7 @@ import { formulaRefs, normalizeFormula, shiftFormula } from '../src/sheet/formul
 import { makeStructure, Workbook, type Sheet } from '../src/sheet/workbook';
 import { readDate } from '../src/sheet/validation';
 import { dateSerial } from '../src/sheet/dates';
+import { pasteSpecial } from '../src/sheet/data-tools';
 import { movingAverage } from '../src/sheet/analysis-tools';
 import type { KpiTile } from '../src/sheet/dashboard';
 import { newTable } from '../src/sheet/table-styles';
@@ -23,7 +24,7 @@ import { writeCfb } from '../src/io/cfb';
 import { readXlsx, writeXlsx } from '../src/io/xlsx';
 import { DashboardView, type DashHost } from '../src/ui/dashboard-view';
 import { printSheet } from '../src/ui/sheet-print';
-import { rowsShow } from '../src/ui/sheet-data-ui';
+import { rowCount, rowsShow } from '../src/ui/sheet-data-ui';
 
 const R = (r1: number, c1: number, r2 = r1, c2 = c1) => ({ r1, c1, r2, c2 });
 const drawing = () => makeStructure({ atoms: [{ id: 1, x: 0, y: 0, element: 'O' }], bonds: [], arrows: [], shapes: [], captions: [] } as never);
@@ -65,7 +66,16 @@ describe('Spreadsheet formulas', () => {
     }
     expect(of('=ROWS(One)', { name: 'One', formula: '=Sheet1!$A$2' })).toBe(1);
     expect(of('=LET(x,A2,ROWS(x))')).toBe(1);
+    for (const formula of ['=OFFSET(Sheet1!$A$1,1,0)', '=INDEX(Sheet1!$A$1:$A$3,2)', '=IF(TRUE,Sheet1!$A$2)']) expect(of('=ROWS(Dyn)', { name: 'Dyn', formula }), formula).toBe(1);
+    for (const f of ['=LET(x,OFFSET(A1,1,0),ROWS(x))', '=LET(f,LAMBDA(x,ROWS(x)),f(A2))', '=ROWS(@A2)']) expect(of(f), f).toBe(1);
     expect(of('=ROWS(A1:A3)')).toBe(3);
+  });
+  it('a cell that names a missing sheet is a cell for the formulas that read it', () => {
+    const { wb, s } = sheetOf([['=Gone!B2']]);
+    const forms = ['IF(TRUE,A1)', 'INDEX(A1:A2,1)', 'CHOOSE(1,A1)', 'LET(x,A1,x)', 'INDIRECT("A1")'];
+    wb.edit('Formulas', () => forms.forEach((a, r) => { s.setInput(r, 3, `=ROWS(${a})`); s.setInput(r, 4, `=COUNTBLANK(${a})`); }));
+    forms.forEach((a, r) => expect([s.value(r, 3), s.value(r, 4)], a).toEqual([1, 0]));
+    expect(said(s.value(0, 0))).toBe('#REF!');
   });
   it('reads whole rows', () => {
     const { wb, s } = sheetOf([['1', '2'], ['3', '', '4'], [], ['=SUM(1:1)', '=SUM($1:2)', '=ROW(Sheet1!2:2)', '=ROWS(1:2)', '=COLUMNS(2:2)']]);
@@ -95,7 +105,7 @@ describe('Spreadsheet formulas', () => {
   });
   it('February 29 with no year is a date limit in a leap year', () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date(2028, 4, 1) });
-    for (const t of ['Feb 29', '29 Feb', '29-Feb', 'February 29']) expect(readDate(t), t).toBe(dateSerial(2028, 2, 29));
+    for (const t of ['Feb 29', '29 Feb', '29-Feb', 'Feb-29', 'Feb29', 'February 29']) expect(readDate(t), t).toBe(dateSerial(2028, 2, 29));
     expect(readDate('Feb 30')).toBeNull();
     vi.setSystemTime(new Date(2027, 4, 1));
     expect(readDate('Feb 29')).toBeNull();
@@ -109,8 +119,10 @@ describe('Spreadsheet formulas', () => {
     wb.edit('Data Table', () => s.setDataTables([{ id: 1, ref: R(3, 1, 5, 1), colInput: '=$B$1' }]));
     expect(s.value(4, 1)).toBe(20);
     wb.edit('Picture', () => s.setCell(4, 1, { rich: { vm: 1 } } as never));
+    // (the value tried changes while the picture is in the result's place)
+    wb.edit('Type', () => s.setInput(4, 0, '7'));
     wb.edit('Clear', () => s.clear(R(4, 1), 'all'));
-    expect(s.value(4, 1)).toBe(20);
+    expect(s.value(4, 1)).toBe(70);
   });
 });
 
@@ -147,6 +159,14 @@ describe('Property columns', () => {
     wb.edit('Paste', () => s.paste({ row: 6, col: 1 }, s.copy(R(0, 1))));
     expect(s.cell(6, 1)?.input).toBe('=A7*3');
   });
+  it('Paste Special gives the cell back too, but not with an operation or as a value', () => {
+    for (const [o, own] of [[{ what: 'all' }, undefined], [{ what: 'formulas' }, undefined], [{ what: 'values' }, '2'], [{ what: 'all', op: 'add' }, '=99+(A3*2)']] as const) {
+      const { wb, s } = column([['1'], ['2'], ['3']]);
+      wb.edit('Typed', () => { s.setInput(2, 1, '99'); });
+      wb.edit('Paste', () => pasteSpecial(s, { row: 2, col: 1 }, s.copy(R(0, 1)), { op: 'none', skipBlanks: false, transpose: false, ...o } as never));
+      expect(s.cell(2, 1)?.input, JSON.stringify(o)).toBe(own);
+    }
+  });
   it('the same formula typed by hand, or moved, stays the cell\'s own', () => {
     const { wb, s } = column([['1'], ['2'], ['3'], ['4']]);
     wb.edit('Typed', () => { s.setInput(1, 1, '=A2*2'); s.setInput(2, 1, '99'); });
@@ -176,7 +196,7 @@ describe('Spreadsheet windows', () => {
       wb.edit('Type', () => { if (corner) wb.sheet.setCell(0, 0, { link: corner }); wb.sheet.setCell(0, 1, { input: '5', ...(other ? { link: other } : {}) }); });
       mode.view.select(R(0, 0, 0, 1));
       priv.mergeCells();
-      expect(flashes.some((x) => x.includes('keeps only the first value')), `${corner} ${other}`).toBe(warns);
+      expect(flashes.some((x) => x.includes('keeps only one link')), `${corner} ${other}`).toBe(warns);
     }
   });
   it('Home and Ctrl+Home go to the first cell shown', () => {
@@ -208,6 +228,7 @@ describe('Spreadsheet windows', () => {
     expect(status.textContent).toBe('Replaced in A1 on One. 1 found. On Two: B3');
   });
   it('one row is said as one', () => {
+    expect([rowCount(1), rowCount(2)]).toEqual(['1 row', '2 rows']);
     expect([rowsShow(1, 1), rowsShow(0, 1), rowsShow(1, 5)]).toEqual(['1 of 1 row shows.', '0 of 1 row shows.', '1 of 5 rows show.']);
     const wb = new Workbook(['Data', 'Dash']);
     wb.edit('Fill', () => { wb.sheets[0].setInput(0, 0, 'Score'); wb.sheets[0].setInput(1, 0, '4'); wb.sheets[0].setTables([{ ...newTable(R(0, 0, 1, 0), []), name: 'T1' }]); });
@@ -259,6 +280,9 @@ describe('Spreadsheet files', () => {
     // DEFAULTROWHEIGHT ([MS-XLS] 2.4.87): the flags (2: rows hidden unless they say otherwise), then the height
     const s = readXls(xls([...rec(0x0225, [...u16(2), ...u16(300)]), ...ROW(0, 300, 0), ...ROW(3, 300, 0)])).book;
     expect([0, 1, 2, 3].map((r) => s.sheet.hiddenRows.has(r))).toEqual([false, true, true, false]);
+    // (a row whose cells have no record of the row itself shows)
+    const NUMBER = rec(0x0203, [...u16(2), ...u16(0), ...u16(0), 0, 0, 0, 0, 0, 0, 0xf0, 0x3f]);
+    expect([...readXls(xls([...rec(0x0225, [...u16(2), ...u16(300)]), ...ROW(0, 300, 0), ...NUMBER, ...ROW(3, 300, 0)])).book.sheet.hiddenRows.keys()]).toEqual([1]);
     expect(s.sheet.fileRowHeight).toEqual({ pt: 15, zero: true });
     const f = unzipSync(await writeXlsx(s, { box: () => ({ w: 60, h: 40 }), picture: async () => null }));
     expect(strFromU8(f['xl/worksheets/sheet1.xml'])).toContain('zeroHeight="1"');

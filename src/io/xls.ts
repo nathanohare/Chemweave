@@ -540,6 +540,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         // (a column past XFD is from a damaged file: Excel's sheets end there)
         if (c >= MAX_COLS || (input === undefined && !style)) return;
         s.setCell(r, c, { input: input || undefined, style });
+        listed.add(r);
       };
       const blanks = new BlankBlocks(blankRoom);
       const blank = (r: number, c: number, xf: number) => {

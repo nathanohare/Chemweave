@@ -95,13 +95,16 @@ export const tidyValue = (v: Value): Value => (typeof v === 'number' ? (Number.i
 
 /** Work out a formula's tree, to one value. */
 export function evaluate(n: Node, host: EvalHost): Value {
-  return tidyValue(scalar(evalNode(n, host)));
+  return ownError(tidyValue(scalar(evalNode(n, host))));
 }
+
+/** A cell's own answer: its error is not the mark of a missing sheet (missingSheets) for the formulas that read the cell. */
+const ownError = (v: Value): Value => (isError(v) && missingSheets.has(v) ? new CellError(v.code, v.detail) : v);
 
 /** Work out a formula's tree, keeping an array (or block of cells) whole, to spill. */
 export function evaluateArg(n: Node, host: EvalHost): Arg {
   const a = evalNode(n, host);
-  return isBlock(a) ? a : tidyValue(a);
+  return isBlock(a) ? a : ownError(tidyValue(a));
 }
 
 export function refRange(r: RefToken): Range {
@@ -1011,10 +1014,15 @@ const GIVES_CELL = new Set(['IF', 'IFS', 'CHOOSE', 'SWITCH', 'INDEX', 'XLOOKUP',
 /** Is the error `e` an argument gave what a cell it points at holds (rather than what became of the reference)? */
 function cellHoldingError(a: Node, e: CellError, host: EvalHost): boolean {
   const there = (r: RefToken | CellError | undefined) => !!r && !isError(r) && !r.broken && !r.spill && (r.sheet === undefined || host.hasSheet(r.sheet));
-  if (a.t === 'ref' || a.t === 'name') return there(refNamed(a, host));
+  if (a.t === 'at') return cellHoldingError(a.x, e, host);
+  const named = refNamed(a, host);
+  if (a.t === 'ref' || named) return there(named);
+  // (a name for a formula, or a LET or LAMBDA name given one: it may point at a cell as those functions do)
+  if (a.t === 'name') return (!!host.vars?.has(a.v.toUpperCase()) || host.name?.(a.v) !== undefined) && !missingSheets.has(e);
+  if (a.t === 'call') return !missingSheets.has(e);
   if (a.t !== 'fn') return false;
   if (a.name === 'INDIRECT' || a.name === 'OFFSET') return there(refOf(a, host));
-  return GIVES_CELL.has(a.name) && !missingSheets.has(e);
+  return (GIVES_CELL.has(a.name) || !FUNCTIONS[a.name]) && !missingSheets.has(e);
 }
 
 /** The cells of `r` INDEX reads with these arguments: the row, column or cell it picks, or all of them when it can't be told. */

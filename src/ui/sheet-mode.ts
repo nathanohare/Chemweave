@@ -53,7 +53,7 @@ import { pickedCells } from './picked-cells';
 import { DASH_CHART_KINDS } from './dashboard-ui';
 import { SheetNotes } from './sheet-notes-ui';
 import { SheetValidation } from './sheet-validation-ui';
-import { SheetData, rowsShow } from './sheet-data-ui';
+import { rowCount, SheetData, rowsShow } from './sheet-data-ui';
 import { pickBlock } from '../sheet/block-pick';
 import { tableNames } from '../sheet/query-sheet';
 import { nameProblem } from '../sheet/names';
@@ -1473,7 +1473,8 @@ export class SheetMode {
     // (the corner's link too, where the value or link moved in brings another)
     const corner = s.cell(R.r1, R.c1);
     const twoLinks = !!corner?.link && filled.length === 1 && filled[0] !== keyOf(R.r1, R.c1) && !!s.cells.get(filled[0])?.link;
-    if (filled.length > 1 || twoLinks) this.host.flash('Merging keeps only the first value, reading from the upper left (Undo brings the others back).', 6000);
+    if (filled.length > 1) this.host.flash('Merging keeps only the first value, reading from the upper left (Undo brings the others back).', 6000);
+    else if (twoLinks) this.host.flash('Merging keeps only one link, that of the value kept (Undo brings the other back).', 6000);
     this.edit('Merge and Center', (sh) => {
       // (Sheet.merge keeps the first value when the top-left cell is empty, and clears the rest)
       sh.merge(R);
@@ -1911,7 +1912,7 @@ export class SheetMode {
     // (the sheet may have changed meanwhile: the sort is of the sheet it was asked on)
     if (!this.editSheet(s, descending ? 'Sort Largest to Smallest' : 'Sort Smallest to Largest', (sh) => sh.sort(t.data, [{ col, descending }]))) return;
     const what = s.cell(t.data.r1, col)?.structure ? ' (structures by molecular weight)' : '';
-    this.host.flash(`Sorted ${t.data.r2 - t.data.r1 + 1} rows by column ${colName(col)}${what}.`);
+    this.host.flash(`Sorted ${rowCount(t.data.r2 - t.data.r1 + 1)} by column ${colName(col)}${what}.`);
   }
 
   private columnHasStructures(s: Sheet, col: number, R: Range): boolean {
