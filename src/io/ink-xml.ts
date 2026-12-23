@@ -5,6 +5,7 @@
 import type { Vec } from '../geom';
 import { inkSteps, type InkLook } from '../design/ink';
 import { INK_WIDEST, inkId } from '../design/geo';
+import { emuOf } from './ooxml';
 
 const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 const EMU = 12700;
@@ -55,7 +56,7 @@ export function readInkXml(name: string, spPr: Element | null, w: number, h: num
   if (!pts.length || !fill || !c || !/^#[0-9a-f]{6}$/i.test(c)) return null;
   const alpha = child(fill.firstElementChild, 'alpha')?.getAttribute('val');
   const seen = alpha == null ? 1 : Number(alpha.replace('%', '')) / (alpha.endsWith('%') ? 100 : 100000);
-  const wide = Number(ln.getAttribute('w') ?? 9525) / EMU;
+  const wide = emuOf(ln.getAttribute('w') ?? 9525) / EMU;
   const width = Math.max(0.1, Math.min(INK_WIDEST, Number.isFinite(wide) && wide > 0 ? wide : 0.75));
   const transparency = Number.isFinite(seen) ? Math.round((1 - Math.max(0, Math.min(1, seen))) * 100) / 100 : 0;
   return { geo: inkId(width, pts, { x1: 0, y1: 0, x2: w, y2: h }), look: { color: c.toLowerCase(), width, transparency } };

@@ -83,7 +83,8 @@ async function drawPages(bytes: Uint8Array, most?: number, each?: (page: PdfPage
   try {
     const doc = await task.promise;
     const out: PdfPagePicture[] = [];
-    const add = (p: PdfPagePicture) => { out.push(p); each?.(p); };
+    // (one that is told of the page and fails has the page all the same: it is not drawn again, nor marked as one that couldn't be)
+    const add = (p: PdfPagePicture) => { out.push(p); try { each?.(p); } catch { /* its own to say */ } };
     let lost = 0, retry = false;
     const last = most && most > 0 ? Math.min(doc.numPages, most) : doc.numPages;
     for (let n = 1; n <= last; n++) {
@@ -111,7 +112,7 @@ async function drawPages(bytes: Uint8Array, most?: number, each?: (page: PdfPage
         if (incomplete && allWhite(ctx, canvas)) { scan = true; continue; }
         const src = canvas.toDataURL('image/png');
         // (a canvas the browser refused to make a picture of gives "data:,": marked as a page not drawn, and not kept)
-        if (src.startsWith('data:image/png')) { add({ src, w: own.width, h: own.height, px, of: doc.numPages, ...(incomplete ? { incomplete } : {}) }); drawn = true; }
+        if (src.startsWith('data:image/png')) { drawn = true; add({ src, w: own.width, h: own.height, px, of: doc.numPages, ...(incomplete ? { incomplete } : {}) }); }
       } catch {
         // (this page only)
       } finally {

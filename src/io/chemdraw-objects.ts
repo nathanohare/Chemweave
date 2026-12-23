@@ -11,6 +11,7 @@
 
 import { kids, xmlChars } from './xml';
 import { arialWidth } from '../text-metrics';
+import { placesOf } from './far-places';
 
 /** A ChemDraw object kept as it was read, shown as its picture. */
 export interface CdObject {
@@ -34,10 +35,10 @@ export interface CdLook {
 interface Pic { svg: string; x1: number; y1: number; x2: number; y2: number }
 type V = { x: number; y: number };
 
-const nums = (v: string | null): number[] => (v ? v.trim().split(/[\s,]+/).map(Number) : []);
+const nums = placesOf;
 const pt = (el: Element, name: string): V | null => {
   const n = nums(el.getAttribute(name));
-  return n.length >= 2 && Number.isFinite(n[0]) && Number.isFinite(n[1]) ? { x: n[0], y: n[1] } : null;
+  return n.length >= 2 ? { x: n[0], y: n[1] } : null;
 };
 const f = (n: number) => String(+n.toFixed(3));
 const esc = (s: string) => xmlChars(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
