@@ -7,6 +7,8 @@ import type { Master, NotesHF, SlideSize } from './deck';
 import { xmlChars } from '../io/xml';
 import { dateText, notesFooterShown, notesHeaderShown, safeDateFormat } from './deck';
 import { widePieces } from '../text/layout';
+import { NOTE_BULLET, notesCharLooks, type NotesLook } from './notes-look';
+import type { RunLook } from '../sheet/rich-text';
 
 /** Notes Master: the page's way up, how much of it the slide's picture takes, and the notes' type. */
 export interface NotesPageSetup { landscape?: boolean; slide?: number; font?: string; size?: number }
@@ -158,15 +160,115 @@ export function notesLines(text: string, box: Box, size: number, measure: (s: st
   return out;
 }
 
-/** One notes page as SVG: the slide's picture (an SVG of the slide), its notes, and the header and footer. */
-export function notesPageSvg(m: Master, slide: SlideSize, slideSvg: string, notes: string, page: number, measure: (s: string, size: number) => number, place: (svg: string, b: Box) => string): string {
+/** How notes longer than their page print: on as many pages as they need, in smaller type to fit the one, or only as far as the page goes. */
+export type LongNotes = 'pages' | 'shrink' | 'cut';
+/** How a slide's notes print: long ones, and whether with their bold, italic and underlined words and set-in bullets. */
+export interface NotesPrint { long: LongNotes; formatted: boolean }
+
+type StyledMeasure = (s: string, size: number, style?: string) => number;
+type LineStyle = Pick<RunLook, 'bold' | 'italic' | 'underline' | 'strike'>;
+interface NotesLine { x: number; bullet?: boolean; runs: ({ text: string } & LineStyle)[] }
+
+const styleKey = (l: LineStyle) => (l.bold ? 'b' : '') + (l.italic ? 'i' : '') + (l.underline ? 'u' : '') + (l.strike ? 's' : '');
+
+/**
+ * Notes as lines `width` wide, at most `most` of them: with `formatted`, in their own looks (one entry a
+ * character) and a bulleted line's later lines set in under its words. Breaks as notesLines does.
+ */
+function styledLines(text: string, looks: readonly LineStyle[] | null, width: number, size: number, measure: StyledMeasure, most: number): NotesLine[] {
+  const out: NotesLine[] = [];
+  /** The runs from `a` to `b`, split where the look changes. */
+  const runs = (a: number, b: number): NotesLine['runs'] => {
+    const got: NotesLine['runs'] = [];
+    for (let i = a; i < b;) {
+      const l = looks?.[i] ?? {}, k = styleKey(l);
+      let e = i + 1;
+      while (e < b && styleKey(looks?.[e] ?? {}) === k) e++;
+      got.push({ text: text.slice(i, e), ...(l.bold ? { bold: true } : {}), ...(l.italic ? { italic: true } : {}), ...(l.underline ? { underline: true } : {}), ...(l.strike ? { strike: true } : {}) });
+      i = e;
+    }
+    return got;
+  };
+  const wide = (a: number, b: number) => (looks ? runs(a, b).reduce((w, r) => w + measure(r.text, size, [r.italic ? 'italic' : '', r.bold ? 'bold' : ''].filter(Boolean).join(' ')), 0) : measure(text.slice(a, b), size));
+  let at = 0;
+  for (const para of text.split('\n')) {
+    if (out.length >= most) break;
+    const start = at, bullet = !!looks && para.startsWith(NOTE_BULLET);
+    at += para.length + 1;
+    if (!para.trim()) { out.push({ x: 0, runs: [] }); continue; }
+    const first = start + (bullet ? NOTE_BULLET.length : 0), indent = bullet ? size * 1.2 : 0;
+    const room = Math.max(size, width - indent);
+    let from = first, to = first, lead = bullet;
+    const push = (next: number) => {
+      const line = runs(from, from + text.slice(from, to).trimEnd().length);
+      out.push({ x: indent, ...(lead ? { bullet: true } : {}), runs: line });
+      lead = false;
+      from = to = next;
+    };
+    for (const w of text.slice(first, start + para.length).split(/(\s+)/).flatMap(widePieces)) {
+      if (out.length >= most) return out;
+      const blank = !w.trim(), a = to;
+      if (to > from && !blank && wide(from, a + w.length) > room) push(a);
+      let left = w;
+      if (to === from) {
+        // a piece wider than the line (Chinese or Japanese, a long web address) is broken between characters
+        // (no line starts with a space it broke at: a blank piece never starts one but the paragraph's first)
+        for (let n = fitting(left, room, size, (s) => wide(to, to + s.length)); n < left.length && out.length < most; n = fitting(left, room, size, (s) => wide(to, to + s.length))) { left = left.slice(n); to += n; push(to); }
+      }
+      to += left.length;
+    }
+    if (to > from || lead) push(to);
+  }
+  return out;
+}
+
+/** The smallest type long notes are scaled down to, in points (or the Notes Master's own, when that is smaller). */
+const SMALLEST_NOTES = 6;
+const LINE = 1.25;
+/** How many lines of a size a box takes (one at least). */
+const linesIn = (b: Box, size: number) => Math.max(1, Math.floor((b.h - size) / (size * LINE) + 1e-6) + 1);
+
+/**
+ * A slide's notes page as SVG, and the pages its notes go on to when they are longer than it: the slide's picture
+ * (an SVG of the slide), its notes, and the header and footer. Scaled to fit, notes still too long at the smallest
+ * type go on to more pages, so only 'cut' leaves any out.
+ */
+export function notesPagesSvg(m: Master, slide: SlideSize, slideSvg: string, notes: { text: string; look?: NotesLook }, page: number, measure: StyledMeasure, place: (svg: string, b: Box) => string, how: NotesPrint): string[] {
   const setup = m.notesPage;
   const L = notesLayout(slide, setup);
-  const size = setup?.size ?? 12, font = setup?.font || m.bodyFont || 'Arial';
-  const lines = notesLines(notes, L.notes, size, measure).map((l) => `<text x="${L.notes.x}" y="${l.y}" font-family="${esc(font)}" font-size="${size}" fill="#000">${esc(l.text)}</text>`).join('');
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${L.page.w}pt" height="${L.page.h}pt" viewBox="0 0 ${L.page.w} ${L.page.h}"><rect width="${L.page.w}" height="${L.page.h}" fill="#fff"/>` +
-    place(slideSvg, L.slide) + `<rect x="${L.slide.x}" y="${L.slide.y}" width="${L.slide.w}" height="${L.slide.h}" fill="none" stroke="#000" stroke-width="0.75"/>` +
-    lines + frameSvg(L, pageTexts(m.notesHF, page), font) + '</svg>';
+  const font = setup?.font || m.bodyFont || 'Arial';
+  const text = notes.text.trimEnd(), looks = how.formatted ? notesCharLooks(notes.text, notes.look) : null;
+  let size = setup?.size ?? 12;
+  const laid = (at: number, most: number) => styledLines(text, looks, L.notes.w, at, measure, most);
+  if (how.long === 'shrink') {
+    // (each size asks only whether one line more than fits is needed)
+    const fits = (at: number) => { const n = linesIn(L.notes, at); return laid(at, n + 1).length <= n; };
+    // bounded: down in half points to SMALLEST_NOTES
+    while (size > SMALLEST_NOTES && !fits(size)) size = Math.max(SMALLEST_NOTES, size - 0.5);
+  }
+  const first = linesIn(L.notes, size);
+  const lines = text ? laid(size, how.long === 'cut' ? first : Infinity) : [];
+  const head = size * 1.4;
+  // the pages after the first: the notes from the top margin down, under whose they are
+  const rest: Box = { x: L.notes.x, y: 72 + head * 1.5, w: L.notes.w, h: L.page.h - 144 - head * 1.5 }, more = linesIn(rest, size);
+  const line = (l: NotesLine, x: number, y: number) => {
+    const at = (tx: number, inner: string) => `<text x="${tx}" y="${y}" font-family="${esc(font)}" font-size="${size}" fill="#000" xml:space="preserve">${inner}</text>`;
+    const runs = l.runs.map((r) => {
+      const deco = [r.underline ? 'underline' : '', r.strike ? 'line-through' : ''].filter(Boolean).join(' ');
+      const style = (r.bold ? ' font-weight="bold"' : '') + (r.italic ? ' font-style="italic"' : '') + (deco ? ` text-decoration="${deco}"` : '');
+      return style ? `<tspan${style}>${esc(r.text)}</tspan>` : esc(r.text);
+    }).join('');
+    return (l.bullet ? at(x, esc(NOTE_BULLET.trim())) : '') + (runs ? at(x + l.x, runs) : '');
+  };
+  const sheet = (inner: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="${L.page.w}pt" height="${L.page.h}pt" viewBox="0 0 ${L.page.w} ${L.page.h}"><rect width="${L.page.w}" height="${L.page.h}" fill="#fff"/>` +
+    inner + frameSvg(L, pageTexts(m.notesHF, page), font) + '</svg>';
+  const block = (part: NotesLine[], b: Box) => part.map((l, i) => line(l, b.x, b.y + size + i * size * LINE)).join('');
+  const out = [sheet(place(slideSvg, L.slide) + `<rect x="${L.slide.x}" y="${L.slide.y}" width="${L.slide.w}" height="${L.slide.h}" fill="none" stroke="#000" stroke-width="0.75"/>` + block(lines.slice(0, first), L.notes))];
+  // bounded: `more` is at least 1 (linesIn)
+  for (let i = first; i < lines.length; i += more) {
+    out.push(sheet(`<text x="${rest.x}" y="${72 + head}" font-family="${esc(font)}" font-size="${head}" font-weight="bold" fill="#000">Slide ${page} Notes (continued)</text>` + block(lines.slice(i, i + more), rest)));
+  }
+  return out;
 }
 
 /** One handout page as SVG: its slides (SVGs), lines for notes when three to a page, frames, header and footer. */
