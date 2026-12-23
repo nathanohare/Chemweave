@@ -24,7 +24,7 @@ export function dmlFraction(v: string | null | undefined, dflt = 0): number {
 
 /** A DrawingML angle (ST_Angle, 20.1.10.3: 60,000ths of a degree) in degrees; `dflt` where there is none, or none that is a number. */
 export function dmlDegrees(v: string | null | undefined, dflt = 0): number {
-  const n = v === null || v === undefined || v.trim() === '' ? NaN : Number(v) / 60000;
+  const n = /^\s*[+-]?\d+(\.\d+)?\s*$/.test(v ?? '') ? Number(v) / 60000 : NaN;
   return Number.isFinite(n) ? n : dflt;
 }
 
@@ -116,7 +116,7 @@ export function applyColorMods(hex: string, mods: Iterable<Pick<Element, 'localN
     if (k >= 0) {
       // red, green, blue (set), redMod... (scaled), redOff... (moved)
       const op = name.slice(RGB[k].length);
-      c[k] = clamp(op === 'Mod' ? c[k] * f : op === 'Off' ? c[k] + dmlFraction(raw) : f);
+      c[k] = clamp(op === 'Mod' ? c[k] * f : op === 'Off' ? c[k] + dmlFraction(raw) : dmlFraction(raw, c[k]));
       continue;
     }
     switch (name) {

@@ -965,7 +965,7 @@ class DocxReader {
           if (direct && this.keptCharStyle(id)) { out.cstyle = id; this.usedChar.add(id); }
           break;
         }
-        case 'highlight': { const v = this.a(c) ?? 'none'; out.highlight = WORD_HIGHLIGHTS[v] ?? null; break; }
+        case 'highlight': { const v = this.a(c) ?? 'none'; out.highlight = Object.hasOwn(WORD_HIGHLIGHTS, v) ? WORD_HIGHLIGHTS[v] : null; break; }
         case 'shd': {
           // shading behind the text: kept as a highlight unless a real highlight is set too
           const f = this.a(c) === 'nil' ? null : this.shadeFill(c);

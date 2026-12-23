@@ -2210,7 +2210,8 @@ class Reader {
         if (gb && gb.flipH !== gb.flipV) this.mirrored = !this.mirrored;
         // (a hidden group hides each thing in it by itself, as each is saved: nameNew)
         const wasHidden = this.inHidden;
-        if (isOn(kid(el, 'nvGrpSpPr', 'cNvPr')?.getAttribute('hidden') ?? null)) this.inHidden = true;
+        const hides = wasHidden || isOn(kid(el, 'nvGrpSpPr', 'cNvPr')?.getAttribute('hidden') ?? null);
+        this.inHidden = hides;
         this.groupDepth++;
         try {
           if (this.groupDepth > MAX_GROUP_NESTING) this.deepShapes(s, layout, el, inner, doc);
@@ -2223,7 +2224,7 @@ class Reader {
           this.picPending.length = pending;
           for (const id of [...this.oleKept.keys()]) if (id > oles) this.oleKept.delete(id);
         }
-        if (diagramTag && off && ext) this.diagramFrame(diagramTag, off, ext, t, doc, hadShapes, hadArrows);
+        if (diagramTag && off && ext) this.diagramFrame(diagramTag, off, ext, t, doc, hadShapes, hadArrows, hides);
         // a group stays a group (one level deep, as ours are: groups in it join it), with its name
         else {
           // (a group inside it is now part of it)
@@ -2398,10 +2399,10 @@ class Reader {
   private nameNew(el: Element, doc: Doc, mark: number): void {
     const nv = kids(el).find((k) => /^nv/.test(k.localName));
     const c = kid(nv ?? null, 'cNvPr');
-    if (!c) return;
-    const name = c.getAttribute('name')?.trim() ?? '';
     // (or in a hidden group: a group itself hides nothing more, what is in it has been)
-    const hidden = el.localName !== 'grpSp' && (this.inHidden || isOn(c.getAttribute('hidden')));
+    const hidden = el.localName !== 'grpSp' && (this.inHidden || isOn(c?.getAttribute('hidden') ?? null));
+    if (!c) { if (hidden) this.hideNew(doc, mark); return; }
+    const name = c.getAttribute('name')?.trim() ?? '';
     // (what the element made: the ids from `mark` on, looked up one by one rather than by going
     // through all of the slide's things for each element, which made a big slide slow to open)
     const end = doc.idMark;
@@ -2530,7 +2531,7 @@ class Reader {
   private inlineMath: { list: { w: number; h: number; m: Element }[]; at: ({ x: number; y: number } | null)[]; /** The text was read as a design shape's (geoShape), whose text is read across whatever way the box says it runs. */ across?: boolean } | null = null;
 
   /** The invisible frame of a diagram saved here, round the shapes its group brought in, keeping its text (with any words changed in PowerPoint). */
-  private diagramFrame(tag: string, off: Element, ext: Element, t: Xf, doc: Doc, hadShapes: Set<number>, hadArrows: Set<number>): void {
+  private diagramFrame(tag: string, off: Element, ext: Element, t: Xf, doc: Doc, hadShapes: Set<number>, hadArrows: Set<number>, hidden: boolean): void {
     let saved: { s?: Partial<Shape> } | null;
     try { saved = JSON.parse(tag); } catch { return; }
     const diagram = cleanDiagram(saved?.s?.diagram);
@@ -2540,7 +2541,7 @@ class Reader {
     const o = apply(t, fromEmuOr(off.getAttribute('x')), fromEmuOr(off.getAttribute('y')));
     const box = { x1: o.x, y1: o.y, x2: o.x + t.sx * fromEmuOr(ext.getAttribute('cx')), y2: o.y + t.sy * fromEmuOr(ext.getAttribute('cy')) };
     const frame: Frame = { atoms: [], captions: [], arrows, shapes, padX: 0, padY: 0, fit: true };
-    const made = doc.addShape({ kind: 'geo', geo: 'rect', ...box, filled: false, lineWidth: 0, color: '#000000', name: 'Diagram', frame, diagram: regroupedDiagram(diagram, { w: box.x2 - box.x1, h: box.y2 - box.y1 }) });
+    const made = doc.addShape({ kind: 'geo', geo: 'rect', ...box, filled: false, lineWidth: 0, color: '#000000', name: 'Diagram', ...(hidden ? { hidden: true } : {}), frame, diagram: regroupedDiagram(diagram, { w: box.x2 - box.x1, h: box.y2 - box.y1 }) });
     const now = typedInto(doc, made);
     if (now !== made.diagram) doc.updateShape(made.id, { diagram: now });
   }
@@ -3868,11 +3869,11 @@ class Reader {
     const tbl = kid(el, 'graphic', 'graphicData', 'tbl');
     if (!frame || !tbl) return;
     const cols = kids(kid(tbl, 'tblGrid'), 'gridCol').map((g) => fromEmu(g.getAttribute('w')) * t.sx);
-    // (columns whose width is no length share what the others leave of the table's own)
-    const unknown = cols.filter((w) => !Number.isFinite(w)).length;
+    // (columns whose width is no length, or less than none, share what the others leave of the table's own)
+    const known = (w: number) => Number.isFinite(w) && w >= 0, unknown = cols.filter((w) => !known(w)).length;
     if (unknown) {
-      const left = frame.x2 - frame.x1 - cols.reduce((n, w) => n + (Number.isFinite(w) ? w : 0), 0);
-      cols.forEach((w, k) => { if (!Number.isFinite(w)) cols[k] = left > 0 ? left / unknown : 72; });
+      const left = frame.x2 - frame.x1 - cols.reduce((n, w) => n + (known(w) ? w : 0), 0);
+      cols.forEach((w, k) => { if (!known(w)) cols[k] = left > 0 ? left / unknown : 72; });
     }
     // (PowerPoint makes tables of 75 columns at most, and one made here opens as wide as in a document)
     if (cols.length > OWN_MAX_COLS) { cols.length = OWN_MAX_COLS; this.warnings.add(OWN_WIDE_TABLE_NOTE); }
@@ -3897,7 +3898,8 @@ class Reader {
       if (!fill) return 0;
       lines = true;
       color ??= this.color(fill) ?? undefined;
-      return fromEmuOr(e.getAttribute('w'), 1);
+      // (1 point where the line says no width, as before)
+      return fromEmuOr(e.getAttribute('w') ?? 12700, 1);
     };
     // (places covered by a joined cell)
     const covered = new Set<string>();
@@ -3931,7 +3933,7 @@ class Reader {
         // (a cell with no algn is left aligned, PowerPoint's default, ECMA-376 part 1, 21.1.2.2.7;
         // which columns that makes is worked out below)
         if (cap) cell.align = cap.justify;
-        else if (kid(tc, 'txBody')) cell.align = 'left';
+        else if (kid(tc, 'txBody')) { const al = kid(tc, 'txBody', 'p', 'pPr')?.getAttribute('algn'); cell.align = al === 'ctr' ? 'center' : al === 'r' ? 'right' : al === 'just' || al === 'dist' ? 'justify' : 'left'; }
         const span = Number(tc.getAttribute('gridSpan') ?? 1);
         if (span > 1) cell.span = Math.min(span, m - c);
         row.push(cell);
@@ -4793,8 +4795,9 @@ class Reader {
         const lang = get('lang');
         if (lang && lang !== 'en-US') r.lang = lang;
         // (hundredths of a point, or a length with its unit, as Strict files may have it: 20.1.10.74 ST_TextPoint)
-        const spcIs = get('spc') ?? '', spc = /[a-z]$/.test(spcIs.trim()) ? fromEmuOr(spcIs) : Number(spcIs) / 100;
-        if (spc && Number.isFinite(spc)) r.spacing = +spc.toFixed(4);
+        const spcIs = get('spc') ?? '', spc = /[a-z]$/.test(spcIs.trim()) ? fromEmuOr(spcIs) : /^[+-]?\d+(\.\d+)?$/.test(spcIs.trim()) ? Number(spcIs) / 100 : 0;
+        // (its range is 4,000 points each way)
+        if (spc && Math.abs(spc) <= 4000) r.spacing = +spc.toFixed(4);
         if (get('kern') === '0') r.noKern = true;
         const bl = dmlFraction(get('baseline'), 0);
         if (bl < 0) r.sub = true;
@@ -5120,9 +5123,23 @@ function cleanMaster(given: Record<string, unknown>): void {
     arrows: (v) => nums(v, ['id']) && nums(v.tail, ['x', 'y']) && nums(v.head, ['x', 'y']), shapes: (v) => nums(v, ['id', 'x1', 'y1', 'x2', 'y2']),
   };
   const contents = (v: unknown) => thing(v) && Object.entries(parts).every(([k, ok]) => { const list = v[k]; return Array.isArray(list) && list.every((x) => thing(x) && ok(x)); });
-  // (a box's text styles go into the saved master or layout as they are, so only sound ones are kept: the box itself stays)
-  const styled = (v: unknown) => { if (Array.isArray(v)) for (const b of v) if (thing(b) && b.lst !== undefined && !soundLevels(b.lst)) delete b.lst; };
+  // (a box's text styles and margins go into the saved master or layout as they are, so only sound ones are kept: the box itself stays)
+  const styled = (v: unknown) => { if (Array.isArray(v)) for (const b of v) if (thing(b)) {
+    if (b.lst !== undefined && !soundLevels(b.lst)) delete b.lst;
+    const t = b.text;
+    if (t === undefined) continue;
+    if (!thing(t) || !['l', 't', 'r', 'b'].every((k) => typeof t[k] === 'number' && Math.abs(t[k]) < 1e5)) delete b.text;
+    else if (t.anchor !== undefined && t.anchor !== 'ctr' && t.anchor !== 'b') delete t.anchor;
+  } };
   styled(given.phBoxes);
+  // (the template's color maps go into the saved file as they are too: the twelve names, each with one of the theme's colors)
+  const mapped = (v: unknown) => {
+    if (!thing(v) || v.clrMap === undefined) return;
+    const was = v.clrMap;
+    if (thing(was)) v.clrMap = Object.fromEntries(COLOR_MAP_NAMES.filter((k) => typeof was[k] === 'string' && Object.hasOwn(USUAL_COLORS, was[k] as string)).map((k) => [k, was[k]]));
+    else delete v.clrMap;
+  };
+  if (thing(given.art)) { mapped(given.art); if (thing(given.art.layouts)) Object.values(given.art.layouts).forEach(mapped); }
   if (Array.isArray(given.layouts)) for (const l of given.layouts) if (thing(l)) { styled(l.boxes); styled(l.pics); }
   const boxes = (v: unknown) => Array.isArray(v) && v.every((b) => thing(b) && typeof b.ph === 'string' && ['x', 'y', 'w', 'h'].every((k) => typeof b[k] === 'number'));
   const strings = (v: Record<string, unknown>, keys: string[]) => keys.every((k) => typeof v[k] === 'string');
@@ -5237,10 +5254,11 @@ const USUAL_COLORS: Record<string, string> = { dk1: '000000', lt1: 'FFFFFF', dk2
 const USUAL_CLRMAP: Record<string, string> = { bg1: 'lt1', tx1: 'dk1', bg2: 'lt2', tx2: 'dk2', accent1: 'accent1', accent2: 'accent2', accent3: 'accent3', accent4: 'accent4', accent5: 'accent5', accent6: 'accent6', hlink: 'hlink', folHlink: 'folHlink' };
 /** The names a color map gives (ECMA-376 Part 1, 19.3.1.6 clrMap): the only attributes of one that are read, and so written back. */
 const COLOR_MAP_NAMES = ['bg1', 'tx1', 'bg2', 'tx2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6', 'hlink', 'folHlink'];
-/** A color map's names (clrMap, overrideClrMapping), without anything else a program adds to it: its namespace would not be there when it is written. */
+/** A color map's names (clrMap, overrideClrMapping), without anything else a program adds to it: its namespace would not be there when it is written.
+ * A name given a color the theme has none of (20.1.10.1 ST_ColorSchemeIndex) has its usual one. */
 function colorMapOf(el: Element): Record<string, string> {
   const map: Record<string, string> = {};
-  for (const k of COLOR_MAP_NAMES) { const v = el.getAttribute(k); if (v !== null) map[k] = v; }
+  for (const k of COLOR_MAP_NAMES) { const v = el.getAttribute(k); if (v !== null) map[k] = Object.hasOwn(USUAL_COLORS, v) ? v : USUAL_CLRMAP[k]; }
   return map;
 }
 const sameMap = (a: Record<string, string>, b: Record<string, string>) => Object.keys({ ...a, ...b }).every((k) => (a[k] ?? k) === (b[k] ?? k));

@@ -14,6 +14,8 @@ import { readXlsx, writeXlsx } from '../src/io/xlsx';
 import { Workbook } from '../src/sheet/workbook';
 import { Package, NS, REL } from '../src/io/ooxml';
 import { Deck } from '../src/deck/deck';
+import { newDiagram, putDiagram } from '../src/design/diagrams';
+import { POINTS } from '../src/editor/arrange';
 import { applyColorMods, dmlDegrees } from '../src/io/dml-color';
 import { pptUnderline, wordUnderline } from '../src/io/pptx-keep';
 import { MAX_PART_NESTING, setPartNesting } from '../src/io/xml';
@@ -132,6 +134,41 @@ describe('a group hidden in the Selection Pane', () => {
   });
 });
 
+describe('a group hidden in the Selection Pane: a diagram, and shapes with no name', () => {
+  it('hides a diagram\'s own frame with its shapes', async () => {
+    const saved = edited(await savedDeck([(d) => { putDiagram(d, POINTS, newDiagram('process', 'A\nB\nC'), { x: 50, y: 40 }); }]), (p) => p === S1, (x) => x.replace(/(<p:grpSp><p:nvGrpSpPr><p:cNvPr )/, '$1hidden="1" '));
+    const shapes = [...docsOf(readPptx(saved))[0].shapes.values()];
+    expect(shapes.some((s) => s.diagram)).toBe(true);
+    expect(shapes.filter((s) => !s.hidden)).toEqual([]);
+  });
+
+  it('hides a shape that has no name or id', () => {
+    const bare = `<p:sp><p:nvSpPr><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xf(100, 100, 80, 60)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></p:spPr></p:sp>`;
+    expect(only(docsOf(readPptx(powerPointDeck(hiddenGroup(bare))))[0].shapes).hidden).toBe(true);
+  });
+});
+
+describe('a table line, column or empty cell of PowerPoint\'s', () => {
+  const cell = (words: string, more = '') => `<a:tc><a:txBody><a:bodyPr/><a:p>${words}</a:p></a:txBody><a:tcPr>${more}</a:tcPr></a:tc>`;
+  const line = (side: string) => `<a:${side}><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:${side}>`;
+
+  it('is drawn where the line gives no width', () => {
+    const got = only(docsOf(readPptx(powerPointDeck(table(cell('<a:r><a:t>Entry</a:t></a:r>', ['lnL', 'lnR', 'lnT', 'lnB'].map(line).join(''))))))[0].shapes);
+    expect(got.table!.lines).not.toBe('none');
+  });
+
+  it('has no width below none', () => {
+    const got = only(docsOf(readPptx(powerPointDeck(table(cell('<a:r><a:t>Entry</a:t></a:r>')).replace(/gridCol w="\d+"/, 'gridCol w="-2540000"'))))[0].shapes);
+    expect(got.table!.cols).toEqual([200]);
+  });
+
+  it('keeps the alignment of a cell with no words', () => {
+    const file = powerPointDeck(table(cell('<a:pPr algn="r"/>')));
+    const t = only(docsOf(readPptx(file))[0].shapes).table!;
+    expect(cellAlign(t, 0, 0)).toBe('right');
+  });
+});
+
 describe('a table saved here, its columns aligned in PowerPoint', () => {
   const cell = (text: string): { runs: TextRun[] } => ({ runs: text ? [{ text }] : [] });
   const file = (align?: ('left' | 'center' | 'right')[]) => savedDeck([(d) => {
@@ -202,11 +239,12 @@ describe('a picture recolored with a theme color in Word', () => {
 describe('a master tag changed by hand', () => {
   const LST = '<a:lvl1pPr algn="r"><a:defRPr sz="2400"/></a:lvl1pPr>';
   /** A deck saved here whose tag gives a layout's box the text styles `lst`, opened and saved again: its master and layouts. */
-  const through = async (lst: unknown) => {
+  const through = async (lst: unknown, more: object = {}, art: object | null = null) => {
     const bytes = edited(await savedDeck([() => undefined]), (p) => p.startsWith('ppt/tags/'), (x) => x.replace(/(name="CHEMILLUSTRATOR_MASTER" val=")([^"]*)"/, (_, head: string, v: string) => {
       const un = v.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
       const m = JSON.parse(un) as Record<string, unknown>;
-      const b = { x: 0.1, y: 0.1, w: 0.5, h: 0.2, justify: 'left', lst };
+      const b = { x: 0.1, y: 0.1, w: 0.5, h: 0.2, justify: 'left', lst, ...more };
+      if (art) m.art = { size: { w: 960, h: 540 }, ...art };
       m.phBoxes = [{ ph: 'title', ...b }, { ph: 'body', ...b }];
       m.layouts = [{ id: 'own-1', name: 'Mine', boxes: [{ ph: 'title', ...b }], pics: [{ x: 0.1, y: 0.5, w: 0.2, h: 0.2, lst }] }];
       return `${head}${JSON.stringify(m).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}"`;
@@ -226,6 +264,17 @@ describe('a master tag changed by hand', () => {
         expect(x).not.toContain('<a:lstStyle>text');
       }
     }
+  });
+
+  it('nor styles that hold what PowerPoint calls damaged', async () => {
+    for (const bad of ['<a:lvl1pPr marL="wide"/>', '<a:lvl1pPr algn="bogus"/>', '<a:lvl1pPr><a:bogus/></a:lvl1pPr>', '<a:lvl2pPr/><a:lvl1pPr/>', '<a:lvl1pPr/><a:lvl1pPr/>', '<a:lvl1pPr><a:defRPr sz="wide"/></a:lvl1pPr>', '<a:lvl1pPr><a:defRPr/><a:lnSpc><a:spcPct val="100000"/></a:lnSpc></a:lvl1pPr>', '<a:lvl1pPr><a:defRPr><a:solidFill><a:srgbClr val="red"/></a:solidFill></a:defRPr></a:lvl1pPr>'])
+      expect((await through(bad)).xml.join(''), bad).not.toContain(bad);
+  });
+
+  it('nor margins, anchors or color maps of its own', async () => {
+    const { xml } = await through(LST, { text: { l: 'x', t: 0, r: 0, b: 0 } }, { clrMap: { bg1: 'dk1', tx1: 'bogus', 'q="1" bad': 'lt1' } });
+    const more = await through(LST, { text: { l: 0, t: 0, r: 0, b: 0, anchor: 't"/><p:bad/>' } });
+    for (const x of [...xml, ...more.xml]) expect(x).not.toMatch(/NaN|bogus|bad/);
   });
 
   it('keeps sound ones', async () => {
@@ -265,6 +314,16 @@ describe('names in a file that are also JavaScript\'s own', () => {
       expect(unsound({ slides: got.slides.map((s) => ({ ...s, contents: s.contents })), master: got.master }), n).toEqual([]);
       expect(typeof got.slides[0].layout).toBe('string');
       expect(only(docsOf(got)[0].captions).runs[0].ukind, n).toBeUndefined();
+    }
+  });
+
+  it('are no highlight in Word', async () => {
+    const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main', D = 'word/document.xml';
+    for (const n of NAMES) {
+      const pkg = new Package();
+      pkg.relate('', REL.officeDocument, D);
+      pkg.add(D, `${H}<w:document xmlns:w="${W}"><w:body><w:p><w:r><w:rPr><w:highlight w:val="${n}"/></w:rPr><w:t>Text</w:t></w:r></w:p><w:sectPr/></w:body></w:document>`, ct('wordprocessingml.document.main'));
+      expect(unsound((await readDocx(pkg.build())).doc.runs), n).toEqual([]);
     }
   });
 
@@ -309,6 +368,19 @@ describe('lengths with a unit, and damaged ones', () => {
       }
     }
   });
+
+  it('nor write back other settings a text box or its text can\'t have', async () => {
+    const body = '<a:bodyPr wrap="square" rot="abc" numCol="99" spcCol="-5" anchor="bogus" lIns="12700.5" tIns="1in"/>';
+    const words = '<a:p><a:pPr defTabSz="wide"><a:buSzPts val="wide"/></a:pPr><a:r><a:rPr lang="en-US" sz="1800"><a:effectLst><a:outerShdw blurRad="wide" dist="1"><a:srgbClr val="000000"/></a:outerShdw></a:effectLst></a:rPr><a:t>Text</a:t></a:r></a:p>';
+    const xml = slideXml(await resave(readPptx(powerPointDeck(textBox(5, 200, body).replace(/<a:p>.*<\/a:p>/s, () => words)))));
+    expect(xml).toContain('Text');
+    expect(xml).not.toMatch(/"(abc|99|-5|bogus|12700\.5|1in|wide)"/);
+    expect(xml).toContain('tIns="914400"');
+  });
+
+  it('nor take a letter spacing past what one can be', () => {
+    for (const spc of ['0x10', '1e2', '99999999']) expect(only(docsOf(readPptx(powerPointDeck(textBox(5, 200).replace('sz="1800"', `sz="1800" spc="${spc}"`))))[0].captions).runs[0].spacing, spc).toBeUndefined();
+  });
 });
 
 describe('a master color map with another program\'s attribute', () => {
@@ -321,6 +393,11 @@ describe('a master color map with another program\'s attribute', () => {
     expect(map).not.toMatch(/q:extra|other=/);
     expect(map.match(/\w+="/g)).toHaveLength(12);
     expect(new DOMParser().parseFromString(xml, 'application/xml').getElementsByTagName('parsererror')).toHaveLength(0);
+  });
+
+  it('and each with one of the theme\'s colors', async () => {
+    const bytes = edited(file(), (p) => p === M, (x) => x.replace('tx1="lt1"', 'tx1="constructor"'));
+    expect(/<p:clrMap [^>]*>/.exec(strFromU8(unzipSync(await resave(readPptx(bytes)))[M]))![0]).toContain('tx1="dk1"');
   });
 });
 
@@ -351,7 +428,10 @@ describe('a shape filled with a picture that can\'t be read', () => {
       book.sheet.setInput(0, 0, 'kept');
       book.sheet.setObjects([{ id: 1, kind: 'picture', at: { row: 4, col: 4, dx: 0, dy: 0 }, w: 10, h: 10, src: `${src}*` }]);
     });
-    const saved = await writeXlsx(book, { box: () => ({ w: 60, h: 40 }), picture: async () => null });
+    const notes: string[] = [];
+    const saved = await writeXlsx(book, { box: () => ({ w: 60, h: 40 }), picture: async () => null }, { notes });
+    // (the picture left out is said)
+    expect(notes).toEqual(['A picture that could not be drawn was left out.']);
     expect((await readXlsx(saved)).book.sheet.cell(0, 0)?.input).toBe('kept');
   });
 });
@@ -369,6 +449,10 @@ describe('a hue that is no number', () => {
   it('leaves the color as it is', () => {
     for (const name of ['hue', 'hueOff']) for (const bad of ['blue', '', 'NaN']) expect(applyColorMods('4472C4', mod(name, bad)), `${name} ${bad}`).toBe('#4472c4');
     expect(dmlDegrees('blue', 90)).toBe(90);
+  });
+
+  it('nor is a red, green or blue that is no number', () => {
+    for (const name of ['red', 'green', 'blue']) expect(applyColorMods('3366CC', mod(name, 'abc')), name).toBe('#3366cc');
   });
 
   it('and one that is a number still turns it', () => {
