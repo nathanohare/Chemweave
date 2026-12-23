@@ -307,7 +307,7 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
   // (a salt's key is all its ions': the chloride and the bromide of one cation are two compounds)
   const key = (it: Item) => {
     const ks = salts.get(it)!.map((x) => opts.keyOf?.(x.atoms));
-    return ks.every((k) => k) ? ks.sort().join('.') : undefined;
+    return ks.every((k) => k) ? joinKeys(ks as string[]) : undefined;
   };
   // the same structure, the same ID: labels that stay come first (those kept, and those of the
   // structures not numbered now), so a copy elsewhere takes its ID and no new one is given twice
@@ -378,6 +378,64 @@ export function numberConflicts(doc: Doc, plan: NumberPlan, opts: Pick<NumberOpt
   return out;
 }
 
+/** What parts the keys of a salt's ions in wholeKey. */
+const ION_JOIN = ' . ';
+
+/** The charge a piece of SMILES has: the sum of its bracket atoms' (OpenSMILES, 3.1.4: +, -, +2, ++, before an atom map). */
+const smilesCharge = (s: string): number => {
+  let q = 0;
+  for (const [, sign, n] of s.matchAll(/([+-])(\d+|\+*|-*)(?::\d+)?\]/g)) q += (sign === '+' ? 1 : -1) * (/^\d/.test(n) ? Number(n) : 1 + n.length);
+  return q;
+};
+
+/**
+ * A key's ions, when it is of a salt: every piece of it has a charge of its own. Any other key is one: the SMILES
+ * of a metal complex has its ligands as pieces too (ethylene, benzene, PPh3; cyclopentadienide, an ion by its charged
+ * carbon), and the free ligand is another compound than its complex. (A carbanion is an ion like any other with an
+ * alkali metal, NaCp or n-BuLi, and so is cyanide.)
+ */
+const ionsOf = (key: string): string[] => {
+  if (key.includes(' ')) return [key];
+  const parts = key.split('.'), alkali = parts.every((s) => smilesCharge(s) <= 0 || /^\[(?:Li|Na|K|Rb|Cs)\+\]$/.test(s));
+  const ion = (s: string) => smilesCharge(s) !== 0 && (alkali || !/\[(?:\d+)?[cC]H?\d*-\d*\]/.test(s.replace(/^\[C-\]#N$|^N#\[C-\]$/, '')));
+  return parts.length > 1 && parts.every(ion) ? parts : [key];
+};
+
+/**
+ * One key for a structure of these keys, in the same order however it was drawn. A salt drawn with an ionic
+ * bond has one key for all its ions, [Cl-].[Na+], and is the salt of the same ions grouped. (Not one with a
+ * stereo group after its SMILES, whose atom numbers count through all its ions.)
+ */
+const joinKeys = (keys: readonly string[]): string => keys.flatMap(ionsOf).sort().join(ION_JOIN);
+
+/**
+ * Can structures with these keys be one compound? The same one, or an ion drawn alone and a grouped salt
+ * of it (the counterion may be left out of a drawing).
+ */
+const mayBeOne = (p: string, q: string): boolean => {
+  const ionOf = (one: string, salt: string) => !one.includes(ION_JOIN) && salt.split(ION_JOIN).includes(one);
+  return p === q || ionOf(p, q) || ionOf(q, p);
+};
+
+/**
+ * The structure each item is part of for comparing labels, as lists of atoms: itself, or every ion of the
+ * grouped salt it is in, by the rule Number Compounds numbers salts by (saltLeaders), so that the salts of a
+ * scheme grouped as one figure stay compounds of their own.
+ */
+export function saltParts(doc: Doc, items: Item[]): Map<Item, number[][]> {
+  const out = new Map<Item, number[][]>();
+  for (const salt of saltLeaders(doc, items.filter((it) => it.atoms.length)).values()) {
+    const parts = salt.map((x) => x.atoms);
+    for (const it of salt) out.set(it, parts);
+  }
+  return out;
+}
+
+/** The key of a structure in these parts (saltParts), from each part's own (structureKeys): those that could be read, or undefined when none could. */
+export function partsKey(keys: ReadonlyMap<number, string>, parts: readonly number[][] | undefined): string | undefined {
+  return joinKeys((parts ?? []).flatMap((p) => keys.get(p[0]) ?? [])) || undefined;
+}
+
 /**
  * Labels that clash: the same ID under structures that are not the same compound. Takes each
  * label's caption, text and the key of its structure (canonical SMILES; none when it couldn't be read), and
@@ -394,9 +452,12 @@ export function labelClashes(labels: { caption: number; text: string; key?: stri
   for (const [t, ls] of byText) {
     // (a structure that couldn't be read has no key, and is left out rather than guessed at)
     const known = ls.filter((l) => l.key);
-    const keys = new Set(known.map((l) => l.key));
+    const all = [...new Set(known.map((l) => l.key!))];
+    const keys = new Set(all.filter((k) => all.some((x) => !mayBeOne(k, x))));
     if (keys.size < 2) continue;
-    for (const l of known) out.set(l.caption, `The label “${t}” is used for ${keys.size} different structures.`);
+    // (an ion drawn alone and a salt that holds it are one of the structures counted)
+    const count = Math.max(2, all.filter((k) => k.includes(ION_JOIN) || !all.some((x) => x !== k && mayBeOne(k, x))).length);
+    for (const l of known) out.set(l.caption, `The label “${t}” is used for ${count} different structures.`);
   }
   return out;
 }
@@ -455,7 +516,7 @@ export function wholeKey(doc: Doc, keys: ReadonlyMap<number, string>, atoms: Ite
     parts.push(k);
     for (const x of doc.fragmentOf(a)) seen.add(x);
   }
-  return parts.length ? parts.sort().join(' . ') : undefined;
+  return parts.length ? joinKeys(parts) : undefined;
 }
 
 /** The number in a compound label (2 in "2", "2a" or "(±)-2"), if it has one. */
@@ -477,15 +538,18 @@ export function nextNumber(doc: Doc, m: Measure): number {
   return max + 1;
 }
 
-/** Each compound label in a drawing with the structures (their atoms) it is under; captions marked to ignore warnings are left out. */
-function labelledStructures(doc: Doc, m: Measure): Map<string, number[][]> {
-  const out = new Map<string, number[][]>();
-  for (const [it, caps] of compoundLabels(schemeItems(doc, m), doc, doc.style.bondLength)) {
+/** Each compound label in a drawing with the structures (the atoms of each of their ions, saltParts) it is under; captions marked to ignore warnings are left out. */
+function labelledStructures(doc: Doc, m: Measure): Map<string, number[][][]> {
+  const out = new Map<string, number[][][]>();
+  const items = schemeItems(doc, m), labels = compoundLabels(items, doc, doc.style.bondLength);
+  if (!labels.size) return out;
+  const parts = saltParts(doc, items);
+  for (const [it, caps] of labels) {
     for (const c of caps) {
       const cap = c.caption === undefined ? undefined : doc.captions.get(c.caption);
       const text = cap && !cap.ignoreWarnings ? plainText(cap.runs).trim() : '';
       // (only labels with a compound number, 2, 2a or (±)-2: a short caption such as "Me" or "rt" is no label to warn about)
-      if (text && labelNumber(text) !== null && it.atoms.length) out.set(text, [...(out.get(text) ?? []), it.atoms]);
+      if (text && labelNumber(text) !== null && it.atoms.length) out.set(text, [...(out.get(text) ?? []), parts.get(it)!]);
     }
   }
   return out;
@@ -504,13 +568,13 @@ export async function pastedLabelClashes(doc: Doc, src: Doc, m: Measure, mSrc: M
   const here = labelledStructures(doc, m);
   const shared = [...pasted.keys()].filter((t) => here.has(t));
   if (!shared.length) return [];
-  const frags = (side: Map<string, number[][]>) => shared.flatMap((t) => side.get(t)!).map((atoms) => new Set(atoms));
+  // (a salt's grouped ions as one compound, as the label check here has them: each ion keyed, then compared together)
+  const frags = (side: Map<string, number[][][]>) => shared.flatMap((t) => side.get(t)!).flat().map((atoms) => new Set(atoms));
   // (one numbering of R groups for both, so R1 here and R1 pasted are the same group)
   const generic = new Map<string, number>();
   const [hereKeys, pastedKeys] = await Promise.all([structureKeys(doc, frags(here), analyze, generic), structureKeys(src, frags(pasted), analyze, generic)]);
   return shared.filter((t) => {
-    const a = new Set(here.get(t)!.map((s) => hereKeys.get(s[0])).filter(Boolean));
-    const b = pasted.get(t)!.map((s) => pastedKeys.get(s[0])).filter(Boolean);
-    return a.size > 0 && b.some((k) => !a.has(k));
+    const a = here.get(t)!.flatMap((s) => partsKey(hereKeys, s) ?? []), b = pasted.get(t)!.flatMap((s) => partsKey(pastedKeys, s) ?? []);
+    return a.length > 0 && b.some((k) => !a.some((x) => mayBeOne(x, k)));
   });
 }
