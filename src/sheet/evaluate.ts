@@ -107,8 +107,8 @@ export function refRange(r: RefToken): Range {
 }
 
 function resolvedRange(r: RefToken, host: EvalHost): Range | CellError {
+  if (r.sheet !== undefined && !host.hasSheet(r.sheet)) return noSheet(r.sheet, host);
   if (r.spill) {
-    if (r.sheet !== undefined && !host.hasSheet(r.sheet)) return noSheet(r.sheet, host);
     return host.spill ? host.spill(r.sheet, r.a.row, r.a.col) : ERR.ref();
   }
   return refRange(r);

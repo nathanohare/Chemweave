@@ -1765,14 +1765,14 @@ export class Sheet {
   merge(r: Range): void {
     if (r.r1 === r.r2 && r.c1 === r.c2) return;
     // (a lone apostrophe is an empty cell typed as text: nothing to keep)
-    const held = (k: number) => { const c = this.cells.get(k); return !!((c?.input && c.input !== "'") || c?.structure); };
+    const held = (k: number) => { const c = this.cells.get(k); return !!((c?.input && c.input !== "'") || c?.structure || c?.link || c?.rich); };
     if (!held(keyOf(r.r1, r.c1))) {
       const first = this.keysIn(r).filter(held).sort((a, b) => rowOf(a) - rowOf(b) || colOf(a) - colOf(b))[0];
       if (first !== undefined) {
         // moved as Cut and Paste does (formulas that read it follow), in the top-left cell's own
-        // format, with the value's number format when that one has none (a date stays a date); the
+        // format (its column's or row's when it is empty), with the value's number format when that one has none (a date stays a date); the
         // cell it came from keeps its own format
-        const home = this.cells.get(keyOf(r.r1, r.c1))?.style;
+        const corner = this.cells.get(keyOf(r.r1, r.c1)), home = corner ? corner.style : this.emptyStyle(r.r1, r.c1);
         const own = this.cells.get(first)!.style;
         const style = own?.numFmt && !home?.numFmt ? { ...home, numFmt: own.numFmt } : home;
         this.moveCells({ r1: rowOf(first), c1: colOf(first), r2: rowOf(first), c2: colOf(first) }, this, { row: r.r1, col: r.c1 }, false);
@@ -1784,7 +1784,7 @@ export class Sheet {
     for (const k of this.keysIn(r)) {
       if (rowOf(k) === r.r1 && colOf(k) === r.c1) continue;
       const c = this.cells.get(k)!;
-      if (c.input || c.structure) this.setCell(rowOf(k), colOf(k), { style: c.style });
+      if (c.input || c.structure || c.link || c.rich) this.setCell(rowOf(k), colOf(k), { style: c.style });
     }
     this.setMerges([...this.merges.filter((m) => !rangesOverlap(m, r)), { ...r }]);
   }
@@ -2432,6 +2432,21 @@ export class Sheet {
       const textStep = series && !numeric && srcLen > 1 ? textSeriesStep(srcCells.map((s) => s.input)) : null;
       // each target with its place in the run, counted from the first source cell: negative when filling up or left
       const targets: [number, number][] = [...before.map((x, i): [number, number] => [x, i - before.length]), ...after.map((x, i): [number, number] => [x, srcLen + i])];
+      // a cell typed over in a property column, filled with the column's own formula, takes it from the column again
+      // (not where the cell itself is what the column reaches down to)
+      let reach: number | undefined;
+      const takesDef = (r: number, c: number, input: string | undefined): boolean => {
+        const def = this.colDefs.get(c);
+        if (!def || r < def.firstRow || input !== shiftFormula(def.formula, r - def.firstRow, 0)) return false;
+        if (reach === undefined) {
+          reach = -1;
+          for (const [k, x] of this.cells) {
+            const d = this.colDefs.get(colOf(k));
+            if ((x.input || x.structure) && (!d || rowOf(k) < d.firstRow)) reach = Math.max(reach, rowOf(k));
+          }
+        }
+        return r <= reach;
+      };
       for (const [x, pos] of targets) {
         const [r, c] = vertical ? [x, src.c1 + l] : [src.r1 + l, x];
         if (under(r, c)) continue;
@@ -2446,7 +2461,7 @@ export class Sheet {
           // S1, S2 → S3, S4 (the cells go on as one series); otherwise each cell counts on by itself (a1, b7 → a2, b8)
           input = textStep !== null ? countOn(srcCells[0].input!, textStep * pos) : countOn(input, Math.floor(pos / srcLen));
         }
-        const keepsDef = !s.cell?.input && this.defAt(r, c) && input === this.effectiveInput(r, c);
+        const keepsDef = !s.cell?.input && (this.defAt(r, c) ? input === this.effectiveInput(r, c) : takesDef(r, c, input));
         // a cell copied as it is keeps its rich text and its Compound card
         const same = !!s.cell?.input && input === s.cell.input;
         const runs = same ? runsOf(s.cell) : undefined;
@@ -2524,7 +2539,9 @@ export class Sheet {
     change(this.rangeStyles, (x) => { const range = block(x.range); return range === x.range ? x : range ? { ...x, range } : null; }, (l) => this.setRangeStyles(l));
     change(this.tables, (x) => {
       const range = block(x.range), sort = x.sortState && moveSortKept(x.sortState, block);
-      return range === x.range && sort === x.sortState ? x : range ? { ...x, range, sortState: sort } : null;
+      // (its Totals Row went)
+      const untotaled = !!x.totals && m.row(x.range.r2) === null;
+      return range === x.range && sort === x.sortState ? x : range ? { ...x, ...(untotaled ? { totals: false } : {}), range, sortState: sort } : null;
     }, (l) => this.setTables(l));
     if (this.excel) this.assign('excel', moveSheetKept(this.excel, block));
     change(this.charts, cornerOf, (l) => this.setCharts(l));
@@ -4280,7 +4297,8 @@ export class Workbook {
 
   private recalcAfter(changes: Change[], now: 'before' | 'after' = 'after'): void {
     if (!this.recalcChanged(changes, now)) this.recalc();
-    else if (changes.some((c) => c.field === 'cells')) {
+    // (a cell's look alone changes no data table's results)
+    else if (changes.some((c) => c.field === 'cells' && !sameContent(c.before as Cell | undefined, c.after as Cell | undefined))) {
       this.workOutDataTables();
       if (this.spillsMoved) this.recalc();
     }
@@ -4304,7 +4322,7 @@ export class Workbook {
         return false;
       }
       const before = c[now === 'after' ? 'before' : 'after'] as Cell | undefined, after = c[now] as Cell | undefined;
-      if (before?.input === after?.input && before?.structure === after?.structure && before?.compound === after?.compound) continue;
+      if (sameContent(before, after)) continue;
       if (before?.compound !== after?.compound) return false;
       if (before?.structure || after?.structure || isFormulaText(before?.input) || isFormulaText(after?.input)) return false;
       const s = c.sheet!, si = this.sheets.indexOf(s);
@@ -4562,7 +4580,8 @@ export class Workbook {
       try {
         for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) {
           const key = keyOf(r, c);
-          if (s.cells.get(key)?.input) continue;
+          const own = s.cells.get(key);
+          if (own?.input || own?.structure) continue;
           if (rowIn === -1 || colIn === -1 || (rowIn === null && colIn === null)) { results.push({ s, key, v: ERR.ref('The data table\'s input cell is missing') }); continue; }
           const dc = dataTableCell(t, r, c);
           // (a table in the first row or column, as a file can hold, has no room for its formula or values)
@@ -5379,6 +5398,9 @@ function caseOrder(a: string, b: string): number {
   }
   return 0;
 }
+
+/** Do a cell before and after a change hold the same thing, its look aside? */
+const sameContent = (a: Cell | undefined, b: Cell | undefined): boolean => a?.input === b?.input && a?.structure === b?.structure && a?.compound === b?.compound;
 
 /** Whether a recorded change's value before and after are the same (by value; sheets themselves by identity). */
 function sameValue(a: unknown, b: unknown): boolean {

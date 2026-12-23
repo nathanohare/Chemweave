@@ -1289,7 +1289,10 @@ export function criterionTest(crit: string | number | boolean): (v: Value, shown
   if (!op) {
     // plain text: cells beginning with it (with wildcards); a number: equal to it
     if (num !== null) return (v) => typeof v === 'number' && sigFigs15(v) === sigFigs15(num);
-    const re = findPattern({ text: rest + '*', whole: true });
+    // (a ~ at the end is itself, as in COUNTIF, and doesn't take the * added after it)
+    let ends = 0;
+    while (rest[rest.length - 1 - ends] === '~') ends++;
+    const re = findPattern({ text: `${rest}${ends % 2 ? '~' : ''}*`, whole: true });
     return (_v, shown) => re.test(shown);
   }
   if (op === '=' && rest === '') return (v, shown) => v === null || shown === '';

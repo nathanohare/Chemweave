@@ -12,7 +12,7 @@ import { Value, isError, readTyped, sigFigs15, toText } from './values';
 import { extent, type Arg } from './args';
 import { formatValue } from './numfmt';
 import { shiftFormula } from './formula';
-import { dateSerial, daysInMonth } from './dates';
+import { dateSerial, daysInMonth, monthOf } from './dates';
 
 export type ValidationKind = 'any' | 'whole' | 'decimal' | 'list' | 'date' | 'time' | 'length' | 'custom';
 export type ValidationOp = 'between' | 'notBetween' | 'equal' | 'notEqual' | 'greaterThan' | 'lessThan' | 'greaterThanOrEqual' | 'lessThanOrEqual';
@@ -164,6 +164,8 @@ export function readDate(text: string): number | null {
     if (!/[a-z]/i.test(s) || isNaN(t)) return null;
     const dt = new Date(t);
     [y, m, d] = [dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate()];
+    // (Feb 31, 2026 is read as March 3: not the month typed)
+    if (!(s.match(/[a-z]+/gi) ?? []).some((w) => monthOf(w) === m)) return null;
   }
   // (Excel's dates start in 1900: an earlier year, 0050 say, is not a date)
   // a day the month doesn't have (2/31/2026) is not a date, rather than rolling into the next month
