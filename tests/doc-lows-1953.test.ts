@@ -142,7 +142,7 @@ describe('Grayscale: pictures in a style inside an SVG picture', () => {
 
 it('a series named by cells of which the last is empty has no space at the end of its name', () => {
   const wb = new Workbook();
-  wb.edit('fill', () => { wb.sheet.setInput(0, 0, 'Yield'); wb.sheet.setInput(1, 0, '1'); });
+  wb.edit('fill', () => { wb.sheet.setInput(0, 0, 'Yield'); wb.sheet.setInput(1, 0, '1'); wb.sheet.setInput(1, 1, '2'); });
   const chart = chartFromRange(wb.sheet, { r1: 0, c1: 0, r2: 1, c2: 0 }, 'line');
   chart.series = [{ ...chart.series[0], name: '=Sheet1!$A$1:$B$1' }];
   expect(chartData(wb, wb.sheet, chart)[0].name).toBe('Yield');
