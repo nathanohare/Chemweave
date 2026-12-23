@@ -29,7 +29,7 @@ const RETRIED = /node (\S*scripts\/retry\.mjs|"\$retry") --/;
 const NOT_RETRIED: { file: string; match: RegExp; why: string }[] = [
   { file: '*', match: /gh release create\b/, why: 'a create that fails part way can leave the release behind, and creating the same tag again then fails anyway; re-run the job' },
   { file: '*', match: /gh release view\b/, why: 'asks whether a release exists: "no" is a non-zero exit, so trying again would only wait' },
-  { file: 'ci.yml', match: /curl -sf http:\/\/localhost/, why: 'the app served on this runner, not an outside service; the loop already waits for it' },
+  { file: '*', match: /curl -sf http:\/\/localhost/, why: 'the app served on this runner, not an outside service; the loop already waits for it' },
   { file: 'main-from-staging.yml', match: /gh api\b/, why: 'moving a pull request opened into main, and its comment: a failure leaves the check red on the pull request at once, and most failures (a fork\'s read-only token, a pull request into staging that already exists) would only fail again' },
   { file: 'main-from-staging.yml', match: /git push --dry-run\b/, why: 'the deploy key check sends nothing, and a failure shows on the pull request into main at once, to re-run there (the job has no checkout, so no retry.mjs)' },
   { file: 'ci.yml', match: /gh api\b/, why: 'pull-request checks: a failure shows on the pull request at once and is re-run there (the first call runs before the checkout)' },
@@ -530,6 +530,7 @@ describe('draft pull requests', () => {
       .replace(/matrix\.([a-z]+)/g, 'c.matrix.$1')
       .replace(/always\(\)/g, 'true')
       .replace(/cancelled\(\)/g, 'false')
+      .replace(/inputs\.ref/g, '""')
       .replace(/needs\.slow-checks\.outputs\.([a-z]+)/g, '(c.slow ?? {}).$1')
       .replace(/format\(/g, 'fmt(')
       .replace(/!=/g, '!==').replace(/([^=!])==([^=])/g, '$1===$2');
