@@ -36,7 +36,7 @@ import { MolProps, molIdentity } from './properties';
 import { dateToEdit, formatValue } from './numfmt';
 import { MAX_COLS, MAX_ROWS, Range, cellName, colOf, keyOf, normRange, rowOf, inRange, rangesOverlap, rangeName, parseRange, rangeMinus, sameRange } from './refs';
 import { CondFormat, CellLook, workOutLooks, emptyCellLook, marksEmptyCellsPastUse, type CfHost } from './conditional';
-import { TableDef, tableCellLook, type TableCellLook } from './table-styles';
+import { TableDef, tableColumnNames, tableCellLook, type TableCellLook } from './table-styles';
 import { CellNote, copyNote } from './notes';
 import { Validation, ValidationHost, validationAt } from './validation';
 import type { SheetObject } from './sheet-objects';
@@ -699,7 +699,7 @@ export class Sheet {
   }
 
   /** A cell's own formatting, or what it takes when it has none (its block's, its column's, or the Normal style). */
-  private baseStyle(row: number, col: number): CellStyle | undefined {
+  baseStyle(row: number, col: number): CellStyle | undefined {
     return this.cell(row, col)?.style ?? this.rangeStyleAt(row, col) ?? this.lineStyle(row, col) ?? this.wb.normalStyle;
   }
 
@@ -1028,7 +1028,12 @@ export class Sheet {
    */
   foreignEntry(row: number, col: number, input: string, style: CellStyle | undefined): { input: string; style: CellStyle | undefined } {
     if (!input) return { input, style };
-    if (this.keepsText(row, col)) return { input: input.startsWith("'") ? input : `'${input}`, style };
+    // (text with line breaks turns Wrap Text on, as typing one with Alt+Enter does; a molfile becomes a structure)
+    const asText = this.keepsText(row, col);
+    if (input.trimEnd().includes('\n') && (asText || !input.startsWith('=')) && !/^M {2}END/m.test(input) && !(style ?? this.baseStyle(row, col))?.wrap) {
+      style = patchStyleWith(style ?? this.baseStyle(row, col), { wrap: true });
+    }
+    if (asText) return { input: input.startsWith("'") ? input : `'${input}`, style };
     if (!UNIT_START.test(input)) return { input, style };
     const unit = this.unitEntryAt(row, col, input);
     return { input: unit.input, style: unit.numFmt ? patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: unit.numFmt }) : style };
@@ -2592,6 +2597,15 @@ export class Sheet {
       if (p + count >= (axis === 'row' ? MAX_ROWS : MAX_COLS)) return null;
       return axis === 'row' ? keyOf(rowOf(k) + count, colOf(k)) : keyOf(rowOf(k), colOf(k) + count);
     };
+    // the tables whose header row is deleted, with the names it gave their columns
+    const headless = new Map<number, string[]>();
+    if (axis === 'row' && count < 0) for (const t of this.tables) {
+      if (!t.header || t.range.r1 < at || t.range.r1 >= at - count) continue;
+      const names = Array.from({ length: t.range.c2 - t.range.c1 + 1 }, (_, i) => this.shownText(t.range.r1, t.range.c1 + i));
+      headless.set(t.id, tableColumnNames(names));
+    }
+    const F0 = this.filter?.range;
+    const filteredTable = !!F0 && this.tables.some((t) => headless.has(t.id) && t.range.r1 === F0.r1 && rangesOverlap(t.range, F0));
     // the cells: taken out, then put back in their new places (formulas everywhere are fixed below)
     const old = [...this.cells];
     for (const [k] of old) if (moved(k) !== k) this.put('cells', this.cells, k, undefined);
@@ -2662,7 +2676,24 @@ export class Sheet {
     if (this.tables.length) {
       // (the Total Row deleted: the table has none from then on, rather than its last record being taken for it)
       const totalsGone = (t: TableDef) => axis === 'row' && count < 0 && !!t.totals && t.range.r2 >= at && t.range.r2 < at - count;
-      const ts = this.tables.map((t) => ({ ...t, ...(totalsGone(t) ? { totals: false } : {}), range: moveRange(t.range)!, ...(t.sortState ? { sortState: moveSortKept(t.sortState, moveRange) } : {}) })).filter((t) => t.range);
+      // (nor its first record for the header row, once that is deleted: Header Row is off, and the table keeps its columns' names)
+      const headerGone = (t: TableDef): Partial<TableDef> => {
+        const names = headless.get(t.id);
+        if (!names) return {};
+        const calc = (n: string) => t.columns?.find((x) => x.name.toLowerCase() === n.toLowerCase())?.calc;
+        return { header: false, columns: names.map((name) => { const c = calc(name); return c ? { name, calc: c } : { name }; }) };
+      };
+      // (a table without a header row keeps its names by place: they go with their columns, and new columns have none yet)
+      const named = (t: TableDef): Partial<TableDef> => {
+        if (axis === 'row' || t.header || !t.columns?.length) return {};
+        const { c1, c2 } = t.range, list = Array.from({ length: c2 - c1 + 1 }, (_, i) => t.columns![i] ?? { name: '' });
+        if (count < 0) return { columns: list.filter((_, i) => c1 + i < at || c1 + i >= at - count) };
+        if (at <= c1 || at > c2) return {};
+        const fresh = Array.from({ length: count }, () => ({ name: '' })), all = [...list.slice(0, at - c1), ...fresh, ...list.slice(at - c1)];
+        const names = tableColumnNames(all.map((x) => x.name));
+        return { columns: all.map((x, i) => ({ ...x, name: names[i] })) };
+      };
+      const ts = this.tables.map((t) => ({ ...t, ...named(t), ...(totalsGone(t) ? { totals: false } : {}), ...headerGone(t), range: moveRange(t.range)!, ...(t.sortState ? { sortState: moveSortKept(t.sortState, moveRange) } : {}) })).filter((t) => t.range);
       if (JSON.stringify(ts) !== JSON.stringify(this.tables)) this.setTables(ts);
     }
     // the addresses in what is kept for Excel alone (Allow Edit Ranges, the last sort, ignored errors)
@@ -2721,7 +2752,8 @@ export class Sheet {
     }
     let reapplyFilter = false;
     if (this.filter) {
-      const range = moveRange(this.filter.range);
+      // (a table's filter goes with its header row, where its buttons are)
+      const range = filteredTable ? null : moveRange(this.filter.range);
       if (!range) {
         this.assign('filter', null);
         if (oldFilterRows) {
@@ -2981,7 +3013,9 @@ export class Sheet {
       case 'contains': return this.shownText(row, col).toLowerCase().includes(cond.text.toLowerCase());
       case 'compare': {
         const [first, second] = filterWildcards(cond);
-        const one = (op: CompareOp, want: number | string, wildcard: FilterWildcard): boolean => {
+        const one = (op: CompareOp, typed: number | string, wildcard: FilterWildcard): boolean => {
+          // (TRUE or FALSE is the yes/no value where the cell holds one)
+          const want = typeof v === 'boolean' && typeof typed === 'string' && /^(?:true|false)$/i.test(typed) ? typed.toLowerCase() === 'true' : typed;
           // equal to or not equal to text with Excel's wildcards (begins with "ab*", ends with "*ab",
           // doesn't contain "*ab*"): matched against the text the cell shows, as Excel does. Only
           // text matches (Microsoft Support, "Filter by using advanced criteria": wildcards are

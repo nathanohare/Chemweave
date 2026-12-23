@@ -19,6 +19,7 @@ import {
   PRESET_LOOKS, PRESET_SCALES, PRESET_BARS, ICON_SETS, rulesAt, mixColour, ruleHome,
 } from '../sheet/conditional';
 import { CONDITIONAL, ruleOutside } from '../sheet/rule-moves';
+import { textInput } from '../io/xlsx';
 import { TABLE_STYLES, TableDef, newTable, tableCellLook, tableColumnNames, DEFAULT_TABLE_STYLE, tableStyleInfo } from '../sheet/table-styles';
 import { safeColor } from '../render/css-string';
 
@@ -674,6 +675,32 @@ export class SheetFormatting {
 
   /** The tables whose totals row was put in as a whole sheet row since the workbook was opened, so taking it out puts everything back. */
   private rowPutIn = new WeakMap<Sheet, Set<number>>();
+
+  /**
+   * Header Row turned on for a table whose header row was deleted: a row over its first record with
+   * the names the table kept for its columns. It goes in the row above when that is free, else a row
+   * is made for it, unless cells beside the table would move too (a message says so).
+   */
+  addHeaderRow(t: TableDef): void {
+    const s = this.host.view.sheet, was = s?.tables.find((x) => x.id === t.id);
+    if (!s || !was || was.header) return;
+    const R = was.range, above = R.r1 - 1;
+    const free = above >= 0 && !holdsAnything(s, { r1: above, c1: R.c1, r2: above, c2: R.c2 }, t.id, true);
+    if (!free && besideTable(s, R.r1, R.c1, R.c2)) {
+      this.host.flash('The header row has no room: the row above the table is in use, and cells beside the table would move too. Clear that row or move the cells beside the table first.', 6000);
+      return;
+    }
+    if (!free && s.insertLosesData('row', R.r1, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
+    this.host.edit('Header Row', (sh) => {
+      const row = free ? above : R.r1;
+      if (!free) sh.insertRows(row, 1);
+      const range = { ...R, r1: row, r2: free ? R.r2 : R.r2 + 1 };
+      const names = tableColumnNames(Array.from({ length: R.c2 - R.c1 + 1 }, (_, i) => was.columns?.[i]?.name ?? ''));
+      names.forEach((n, i) => sh.setInput(row, R.c1 + i, textInput(n)));
+      sh.setTables(sh.tables.map((x) => (x.id === t.id ? { ...x, header: true, range } : x)));
+      if (!sh.filter && !was.noFilter) sh.setFilter({ range, conditions: {} });
+    });
+  }
 
   /**
    * Turn the totals row on or off: a row under the table with a sum for each column of numbers.
