@@ -409,20 +409,50 @@ export function tableTsv(t: KbTable, rows: RowMatch[], order?: (columns: KbColum
   return block(t.columns, rows);
 }
 
+/** Nuclei other than ¹H and ¹³C an NMR column is headed with; deuterium's ²H is asked for on its own, as it is also written for two protons or an atom H-2. */
+const OTHER_NUCLEI = new Set(('3He 6Li 7Li 9Be 10B 11B 14N 15N 17O 19F 23Na 25Mg 27Al 29Si 31P 33S 35Cl 37Cl 43Ca 45Sc 51V 53Cr 55Mn 57Fe 59Co 63Cu 65Cu 67Zn 71Ga 73Ge 75As 77Se 79Br 81Br 87Rb '
+  + '89Y 91Zr 93Nb 95Mo 99Ru 103Rh 107Ag 109Ag 111Cd 113Cd 115In 115Sn 117Sn 119Sn 121Sb 125Te 127I 129Xe 133Cs 139La 171Yb 183W 187Os 195Pt 197Au 199Hg 203Tl 205Tl 207Pb 209Bi').split(' '));
+/** The same in small letters, but for those that are a compound's letter as often ("compound 11b", "15n"): 19f and 31p, and the elements of two letters. */
+const IN_SMALL_LETTERS = new Set([...OTHER_NUCLEI].filter((n) => /[a-z]$|^19F$|^31P$/.test(n)).map((n) => n.toLowerCase()));
+/** Whether a heading names one of them: in capitals anywhere, or in any case where it starts or right after δ ("19f shift", "δ 31p"). */
+const namesOther = (h: string): boolean => [...h.matchAll(/(?:^|[^\d.])(\d{1,3}[A-Z][a-z]?)(?![A-Za-z0-9])/g)].some((m) => OTHER_NUCLEI.has(m[1]))
+  || IN_SMALL_LETTERS.has(/(?:^|δ[ _]?\(?)(\d{1,3}[a-z]{1,2})(?![a-z0-9])/i.exec(h)?.[1].toLowerCase() ?? '');
+/** Whether the shifts are said to be one of them before anything else is named: "15N shift (1H-15N HMBC)". */
+const startsOther = (h: string): boolean => OTHER_NUCLEI.has(/^(\d{1,3}[A-Z][a-z]?)[- ]{1,3}(?:(?:chemical )?shift|NMR|\(?ppm)/.exec(h)?.[1] ?? '');
+/** Deuterium's; "δ 2H, d" and "δ 2H (m)" are two protons, and "2h shift" compound 2h's. */
+const DEUTERIUM = /^2H[- ]{1,3}(?:NMR|(?:[Cc]hemical )?[Ss]hift)\b|^[δΔ] ?2H(?: ?\(ppm\))?$/;
+/** δ and another element: "δF", "δP1", "δN-1", "δ Si", "δ F1"; not "δ N-H", "δ Si-H" or "δ Si(iPr)3", a proton's, nor "δ P" with a space, whose P can be a product's letter. */
+const OTHER_ELEMENT = /[δΔ](?:_?\(?(?:F|P|N|B|Si|Se|Sn|Li|Pt)|[ _]\(?(?:Si|Se|Sn|Li|Pt|(?:F|P|N|B)(?=[-–]?\d)))(?:[-–]?\d{1,3}[a-z]?)?(?![A-Za-z0-9]|[-–‐‑−]|\(Ph\)| ?\(?(?:[tnis]-?|iso|tert-)?(?:CH|C\d+H|O?(?:Me|Et|Pr|Bu)))/;
+/** An element's name that starts the heading; the second group's are first words of a salt's name too, so only right before a shift. */
+const OTHER_NAMED = /^(?:(?:fluorine|phosphorus|nitrogen|boron|silicon|selenium|tin|lithium|platinum)\b|(?:deuterium|sodium|alumini?um|tellurium|mercury|vanadium|xenon)(?:-\d{1,3})?[- ](?:NMR|(?:chemical )?shift)\b)/i;
+/** What was or wasn't decoupled, which is not whose shifts they are: "(1H-decoupled)", "1H broadband decoupled", "(1H and 13C decoupled)", "(1H dec.)". */
+const DECOUPLED = /(?:^|[^A-Za-z0-9])(?:\d{1,3} ?[A-Z][a-z]?|proton|hydrogen|deuterium|carbon|fluorine|phosphorus|nitrogen|boron)(?:(?: ?[,/&+] ?| and )(?:\d{1,3} ?[A-Z][a-z]?|proton|hydrogen|deuterium|carbon|fluorine|phosphorus|nitrogen|boron)){0,3}[-‐‑– ]{0,3}(?:(?:broad-?band|BB|WALTZ(?:-?\d{1,3})?|GARP|composite[- ]pulse|CPD|(?:inverse[- ])?gated|fully)[- ]){0,2}(?:(?:de)?coupl(?:ed|ing)|dec(?:oup(?:l)?)?(?![a-z]))\.?(?![a-z])/gi;
+/** The same with the nucleus after it: "decoupled from 31P", "(dec. 1H)". */
+const DECOUPLED_FROM = /\b(?:(?:de)?coupl(?:ed|ing) (?:from|to|with|of)|dec\.?) (?:\d{1,3} ?[A-Z][a-z]?|proton|hydrogen|deuterium|carbon|fluorine|phosphorus|nitrogen|boron)(?![A-Za-z0-9])/gi;
+/** The braces of a decoupled spectrum written as other brackets: "31P[1H]", "31P(1H)". */
+const IN_BRACKETS = /(\d{1,3}[A-Z][a-z]?) ?[[(](?:1H|13C|19F|31P)[\])]/g;
+/** Whether a heading names a nucleus at all. */
+const NAMES_ANY = /\d[A-Z]|[δΔ][ _]?\(?[A-Z]|proton|carbon|fluorine|phosphorus|nitrogen|boron|silicon/i;
+
 /**
  * Whose shifts an imported column holds, by its heading, or null when it holds none. The nucleus is
  * looked for first, anywhere in a heading that names a shift ("δ 13C (ppm)", "¹³C (ppm)"); δC and δH
- * count only with no letter after them (a number may: "δC1"), so "δ CDCl3" is a proton column in CDCl₃, not carbon.
+ * count only with no letter after them (an atom's number may: "δC1", "δC4a"), so "δ CDCl3" is a proton column in CDCl₃, not carbon.
  * ppm beside another word is not a shift, "TLV (ppm)" being a concentration; a column named just ppm is.
  */
 function headingShift(heading: string): '1H' | '13C' | null {
   // (¹³C as 13C; what was decoupled, the {1H} of 31P{1H}, is not whose shifts they are)
-  const h = heading.normalize('NFKC').replace(/\{[^{}]{0,20}\}/g, '').trim();
+  const whole = heading.normalize('NFKC').replace(/\{[^{}]{0,20}\}/g, '').replace(IN_BRACKETS, '$1').trim();
+  const rest = whole.replace(DECOUPLED_FROM, ' ').replace(DECOUPLED, ' ').trim();
+  // (a heading that starts with the only nucleus it names, "13C decoupled (ppm)", means a decoupled spectrum of that one)
+  const h = /^[\da-z]/i.test(whole) && whole.search(DECOUPLED) === 0 && !NAMES_ANY.test(rest) ? whole : rest;
   const named = /shift|ppm|δ/i.test(h);
-  const lead = /^(1h|13c)/i.exec(h) ?? (named ? /(?:^|[^\d.])(1H|13C)(?![A-Za-z0-9])/.exec(h) : null) ?? /δ[ _]?\(?([ch])\d{0,3}(?![a-z0-9])/i.exec(h) ?? /^([ch]) shift/i.exec(h) ?? /^([ch])\s*\(ppm\)/i.exec(h);
+  if (named && startsOther(h)) return null;
+  const lead = /^(1h|13c)/i.exec(h) ?? (named ? /(?:^|[^\d.])(1H|13C)(?![A-Za-z0-9])/.exec(h) : null) ?? /δ[ _]?\(?(1h|13c)(?![a-z0-9])/i.exec(h)
+    ?? /[δΔ][ _]?\(?([CcHh])(?:\d{1,3}[a-z]?)?(?![A-Za-z0-9])/.exec(h) ?? /^([ch]) shift/i.exec(h) ?? /^([ch])\s*\(ppm\)/i.exec(h);
   if (lead) return /c$/i.test(lead[1]) ? '13C' : '1H';
-  // (another nucleus's: "19F shift", "δ 31P", "δF", "Fluorine shift"; but "δ N-H" is a proton's, and the P of "δ P" can be a product's letter)
-  if (named && !/\bproton\b/i.test(h) && (/(?:^|[^\d.])(?:6Li|7Li|10B|11B|1[457]N|15N|17O|19F|27Al|29Si|31P|51V|77Se|89Y|103Rh|11[79]Sn|125Te|129Xe|195Pt|199Hg|207Pb)(?![A-Za-z0-9])/.test(h) || /δ_?\(?(?:F|P|N|B|Si|Se|Sn|Li|Pt)\d{0,3}(?![A-Za-z0-9]|[-–])/.test(h) || /^(?:fluorine|phosphorus|nitrogen|boron|silicon|selenium|tin|lithium|platinum)\b/i.test(h))) return null;
+  // (another nucleus's: "19F shift", "δ 31P", "δF", "Fluorine shift")
+  if (named && !/\bproton\b/i.test(h) && (namesOther(h) || DEUTERIUM.test(h) || OTHER_ELEMENT.test(h) || OTHER_NAMED.test(h))) return null;
   // (not carbon monoxide's ppm, a concentration)
   if (named && /\bcarbon\b(?!\s+(?:mon|di|tetra|black))/i.test(h)) return '13C';
   // (ppm beside a deuterated solvent's name, "CDCl3 (ppm)", "(CD3)2SO", "d6-DMSO", "TFA-d", or plain DMSO's, heads a column of an impurity table)
