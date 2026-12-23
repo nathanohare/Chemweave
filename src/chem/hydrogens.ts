@@ -324,7 +324,9 @@ export function addExplicitHydrogens(doc: Doc, ids: Iterable<number>): number {
   };
   const all = [...ids];
   // (a Haworth ring's hydrogens stand above or below it, where its groups leave room: anywhere else it is no Haworth projection)
-  const sugar = new Map(haworthFaces(doc, new Set(all.flatMap((id) => [...(doc.atoms.has(id) ? doc.fragmentOf(id) : [])]))).flatMap((h) => [...h.free]));
+  const whole = new Set<number>();
+  for (const id of all) if (doc.atoms.has(id) && !whole.has(id)) for (const x of doc.fragmentOf(id)) whole.add(x);
+  const sugar = new Map(haworthFaces(doc, whole).flatMap((h) => [...h.free]));
   for (const id of all) {
     const a = doc.atoms.get(id);
     if (!a || a.z === 1 || a.attach || a.multi || a.label) continue;

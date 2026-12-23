@@ -128,6 +128,14 @@ export function redrawWedges(doc: Doc, centres: Set<number>, at: Set<number>, hy
   const P = (id: number) => { const a = doc.atoms.get(id)!; return [a.x, a.y, a.depth ?? 0] as const; };
   const det = (u: readonly number[], v: readonly number[], w: readonly number[]) =>
     u[0] * (v[1] * w[2] - v[2] * w[1]) - u[1] * (v[0] * w[2] - v[2] * w[0]) + u[2] * (v[0] * w[1] - v[1] * w[0]);
+  // whether a centre's bond `n` must be drawn toward the reader to read as its four bonds really lie: with it in front, the
+  // other three go round it on the page the way they do seen from its side (null: they lie in a plane)
+  const goesRound = (o: readonly (readonly number[])[], n: readonly number[]): boolean | null => {
+    const unit = (x: readonly number[]) => { const l = Math.hypot(x[0], x[1], x[2]) || 1; return x.map((t) => t / l); };
+    const m = unit(n), [p, q, r] = o.map((x) => unit(x).map((t, k) => t - m[k])), real = det(p, q, r);
+    const angle = o.map((x) => Math.atan2(x[1], x[0])), from = (k: number) => (angle[k] - angle[0] + 4 * Math.PI) % (2 * Math.PI);
+    return Math.abs(real) < 1e-2 ? null : (from(1) < from(2)) !== real > 0;
+  };
   type Choice = { id: number; score: number; n: number; toward: boolean };
   const choices = new Map<number, Choice[]>();
   for (const c of centres) {
@@ -144,9 +152,14 @@ export function redrawWedges(doc: Doc, centres: Set<number>, at: Set<number>, hy
       let least = Infinity;
       for (let i = 0; i < os.length; i++) for (let j = i + 1; j < os.length; j++) {
         const seen = det(w, v(os[i], true), v(os[j], true)), real = det(v(n, false), v(os[i], false), v(os[j], false));
+        // (two bonds in line, a Haworth ring's group and hydrogen: the other pairs, and goesRound, say)
+        if (os.length === 3 && Math.abs(real) < 1e-3 * L ** 3) continue;
         if (Math.sign(seen) !== Math.sign(real)) return 0;
         least = Math.min(least, Math.abs(seen) / L ** 3);
       }
+      // (two of its bonds one over the other on the page: which comes first can't be seen)
+      if (os.length === 3 && [n, ...os].some((x, i) => [n, ...os].some((y, j) => { const a = v(x, true), b = v(y, true); return j > i && a[0] * b[0] + a[1] * b[1] > 0 && Math.abs(a[0] * b[1] - a[1] * b[0]) < 0.05 * Math.hypot(a[0], a[1]) * Math.hypot(b[0], b[1]); }))) return 0;
+      if (os.length === 3 && goesRound(os.map((id) => v(id, false)), v(n, false)) !== toward) return 0;
       return least;
     };
     const list: Choice[] = [];
@@ -162,14 +175,9 @@ export function redrawWedges(doc: Doc, centres: Set<number>, at: Set<number>, hy
     }
     choices.set(c, list.sort((p, q) => q.score - p.score));
   }
-  // whether a centre's hydrogen must be drawn toward the reader to read as its three other bonds really lie: with the
-  // hydrogen in front, they go round it on the page the way they do seen from its side (null: they can't say)
-  const hydrogenToward = (c: number): boolean | null => {
-    const p = P(c), o = doc.neighbors(c).map((a) => { const q = P(a.id); return [q[0] - p[0], q[1] - p[1], q[2] - p[2]]; });
-    if (o.length !== 3) return null;
-    const real = det(o[0], o[1], o[2]);
-    const angle = o.map((x) => Math.atan2(x[1], x[0])), from = (k: number) => (angle[k] - angle[0] + 4 * Math.PI) % (2 * Math.PI);
-    return Math.abs(real) < 1e-3 * L ** 3 ? null : (from(1) < from(2)) !== real > 0;
+  const hydrogenToward = (c: number, h: readonly number[]): boolean | null => {
+    const p = P(c), from = (q: readonly number[]) => [q[0] - p[0], q[1] - p[1], q[2] - p[2]], o = doc.neighbors(c).map((a) => from(P(a.id)));
+    return o.length === 3 ? goesRound(o, from(h)) : null;
   };
   // the centres with fewest good bonds choose first, so crowded ring fusions all get one
   let unshown = 0;
@@ -181,7 +189,7 @@ export function redrawWedges(doc: Doc, centres: Set<number>, at: Set<number>, hy
       if (!h) { unshown++; continue; }
       const [hx, hy, depth] = h;
       const atom = doc.addAtom(hx, hy, 1, { depth, xyz: [hx, hy, -depth] });
-      doc.addBond(c, atom.id, 1, hydrogenToward(c) ?? depth >= P(c)[2] ? 'wedge' : 'hashWedge');
+      doc.addBond(c, atom.id, 1, hydrogenToward(c, h) ?? depth >= P(c)[2] ? 'wedge' : 'hashWedge');
       continue;
     }
     taken.add(best.id);

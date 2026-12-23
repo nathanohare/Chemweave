@@ -5,7 +5,7 @@
 // Pure Appl. Chem. 1996, 68, 1919: the ring at right angles to the page, its front edge thick,
 // groups above or below it).
 
-import type { Doc } from '../model';
+import { isWedge, type Doc } from '../model';
 import { ringsAmong, ringBonds } from './aromatic';
 
 /** A Haworth ring: its atoms in order round it, its bonds, those of its front edge (bold, or the wedges that taper it), and the groups hanging off each ring atom. */
@@ -47,9 +47,9 @@ function edgeLine(doc: Doc, edge: readonly [number, number]): { x: number; y: nu
  * tell, or drawn other than plain. (A wavy bond, an anomer not said, shows no face to keep, so it
  * may be turned as a plain one is.)
  */
-function sideOf(doc: Doc, at: number, bid: number, u: { x: number; y: number }): 1 | -1 | 0 {
+function sideOf(doc: Doc, at: number, bid: number, u: { x: number; y: number }, asPlain = false): 1 | -1 | 0 {
   const b = doc.bonds.get(bid)!;
-  if (b.display !== 'solid' && b.display !== 'wavy') return 0;
+  if (!asPlain && b.display !== 'solid' && b.display !== 'wavy') return 0;
   const o = doc.atoms.get(at)!, f = doc.atoms.get(b.a1 === at ? b.a2 : b.a1)!;
   const vx = f.x - o.x, vy = f.y - o.y, across = vy * u.x - vx * u.y;
   const lean = Math.atan2(Math.abs(vx * u.x + vy * u.y), Math.abs(across)) * 180 / Math.PI;
@@ -291,6 +291,8 @@ export interface HaworthFaces {
    * groups straight above and below it.
    */
   centres: Map<number, Map<number, [number, number, number]>>;
+  /** For each group bond whose side is told: +1 on the side of the ring facing the reader, −1 on the other. */
+  toward: Map<number, 1 | -1>;
   /** For each ring atom, the ways on the page (unit vectors) above and below the ring where nothing stands yet: where its hydrogens go (2-Carb-5.4). */
   free: Map<number, { x: number; y: number }[]>;
   /** How near the reader each ring atom is, the ring opened out to its full depth (the front edge the nearest). */
@@ -326,11 +328,13 @@ export function haworthFaces(doc: Doc, atoms: ReadonlySet<number>): HaworthFaces
     const mean = (ids: number[]) => ids.reduce((t, id) => t + across(doc.atoms.get(id)!), 0) / ids.length;
     // the side of the page the heavy edge is on, and how much the ring is flattened: opened out, its depth
     const heavy = [...new Set([...bold].flatMap((id) => { const b = doc.bonds.get(id)!; return [b.a1, b.a2]; }))];
-    const front = Math.sign(mean(heavy) - mean(ring)) * near;
-    if (!front) continue;
+    // (a heavy edge round nearly the whole ring says no nearer side)
+    const ahead = mean(heavy) - mean(ring);
+    if (Math.abs(ahead) < 0.02 * Math.hypot(at[1].x - at[0].x, at[1].y - at[0].y)) continue;
+    const front = Math.sign(ahead) * near;
     const span = (f: (p: { x: number; y: number }) => number) => { const v = at.map(f); return Math.max(...v) - Math.min(...v); };
     const open = span(along) / span(across);
-    const centres: HaworthFaces['centres'] = new Map(), free: HaworthFaces['free'] = new Map();
+    const centres: HaworthFaces['centres'] = new Map(), free: HaworthFaces['free'] = new Map(), toward: HaworthFaces['toward'] = new Map();
     let clear = true;
     for (let k = 0; k < n && clear; k++) {
       const id = ring[k], a = at[k], ways = new Map<number, [number, number, number]>();
@@ -346,10 +350,11 @@ export function haworthFaces(doc: Doc, atoms: ReadonlySet<number>): HaworthFaces
         // (a bond across the ring; a carbon with a double bond off it, as haworthRings leaves it)
         if (own.has(to)) { clear = false; break; }
         if (b.order !== 1 && a.z === 6) { told = false; taken.add(1).add(-1); continue; }
-        const side = sideOf(doc, id, bid, u);
+        // (a wedge from the group's own atom describes that atom)
+        const side = sideOf(doc, id, bid, u, b.a1 !== id && isWedge(b.display));
         // (a wedge of its own: the ring's stereo is drawn as on a flat ring. A plain bond drawn level, as some draw
         // a glycosidic link, says no side, and the ring's other atoms say theirs)
-        if (!side && b.display !== 'solid' && b.display !== 'wavy') { clear = false; break; }
+        if (!side && b.display !== 'solid' && b.display !== 'wavy' && !(isWedge(b.display) && b.a1 !== id)) { clear = false; break; }
         if (!side) { told = false; taken.add(1).add(-1); continue; }
         taken.add(side);
         if (b.display === 'wavy') { told = false; continue; }
@@ -359,10 +364,14 @@ export function haworthFaces(doc: Doc, atoms: ReadonlySet<number>): HaworthFaces
       const groups = [...ways.keys()].filter((bid) => !bonds.includes(bid)).map((bid) => ways.get(bid)!);
       if (groups.length === 2 && groups[0][0] * groups[1][0] + groups[0][1] * groups[1][1] > 0) told = false;
       free.set(id, [1, -1].filter((side) => !taken.has(side)).map((side) => ({ x: -u.y * side, y: u.x * side })));
-      if (told && (groups.length === 1 || groups.length === 2)) centres.set(id, ways);
+      if (told && (groups.length === 1 || groups.length === 2)) {
+        centres.set(id, ways);
+        // (the ring seen from above when its near edge is the lower one on the page)
+        for (const [bid, w] of ways) if (!bonds.includes(bid)) toward.set(bid, (w[1] * u.x - w[0] * u.y) * front > 0 ? -1 : 1);
+      }
     }
     const middle = mean(ring), depth = new Map(ring.map((id, k) => [id, (across(at[k]) - middle) * front * open + (k % 2 ? PUCKER : -PUCKER) * span(along)]));
-    if (clear) out.push({ ring, edge: bold, centres, free, depth });
+    if (clear) out.push({ ring, edge: bold, centres, toward, free, depth });
   }
   return out;
 }
@@ -381,7 +390,11 @@ export function haworthDepths(doc: Doc, rings: readonly HaworthFaces[], atoms: R
       for (const x of r ? r.ring : [id]) if (!out.has(x)) { out.set(x, r ? r.depth.get(x)! - r.depth.get(id)! + z : z); queue.push(x); }
     };
     if (!out.has(h.ring[0])) put(h.ring[0], h.depth.get(h.ring[0])!);
-    for (let k = 0; k < queue.length; k++) for (const n of doc.neighbors(queue[k])) if (atoms.has(n.id) && !out.has(n.id)) put(n.id, out.get(queue[k])!);
+    for (let k = 0; k < queue.length; k++) {
+      const z = out.get(queue[k])!, own = doc.atoms.get(queue[k])!.depth;
+      // (a chair or a cage linked to it keeps its own depths)
+      for (const n of doc.neighbors(queue[k])) if (atoms.has(n.id) && !out.has(n.id)) put(n.id, z + (own === undefined || n.depth === undefined ? 0 : n.depth - own));
+    }
   }
   return out;
 }

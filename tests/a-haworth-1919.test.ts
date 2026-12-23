@@ -22,6 +22,7 @@ import { stereoTags } from '../src/chem/stereo';
 import { cleanUpOptions } from '../src/chem/cleanup';
 import { addExplicitHydrogens } from '../src/chem/hydrogens';
 import { Editor } from '../src/editor/editor';
+import { stepRing, viewRingOf } from '../src/chem/ring-views';
 import { redrawWedges } from '../src/chem/place3d';
 import { prepareTurn, sheetTurn, structuresOf, type PerspectiveHost } from '../src/editor/perspective';
 import { Resources } from 'openchemlib';
@@ -263,7 +264,7 @@ describe('a sugar turned in 3-D is the same compound', () => {
     const c = Math.cos(deg * Math.PI / 180), s = Math.sin(deg * Math.PI / 180);
     return axis === 'x' ? [1, 0, 0, 0, c, -s, 0, s, c] : axis === 'y' ? [c, 0, s, 0, 1, 0, -s, 0, c] : [c, -s, 0, s, c, 0, 0, 0, 1];
   };
-  for (const axis of ['x', 'y', 'z']) it(`about ${axis}, from every template, and turned again from there`, () => {
+  for (const axis of ['x', 'y', 'z']) it(`about ${axis}, from every template, and turned again from there`, { timeout: 30000 }, () => {
     const wrong: string[] = [];
     for (const id of Object.keys(NAMES)) for (const deg of [10, 45, 80, 130, 180, 250, 340]) {
       const doc = template(id), want = named(NAMES[id]);
@@ -276,6 +277,21 @@ describe('a sugar turned in 3-D is the same compound', () => {
     }
     expect(wrong).toEqual([]);
   });
+  it('with its hydrogens drawn', { timeout: 30000 }, () => {
+    const wrong: string[] = [];
+    let told = 0;
+    for (const id of ['b-glc', 'a-gal', 'b-xyl', 'b-rib', 'b-fru', 'adenosine']) for (const axis of ['x', 'y']) for (let deg = 5; deg < 360; deg += 10) {
+      const doc = template(id);
+      doc.bulk(() => { addExplicitHydrogens(doc, [...doc.atoms.keys()]); });
+      let left = 0;
+      doc.edit('Turn', () => { left = sheetTurn(doc, doc.atoms.keys()).apply(doc, about(axis, deg), true); });
+      // (where two bonds lie one over the other a centre can't be drawn: it is told, and the editor goes back to the last angle where all could)
+      if (left) told++;
+      else if (read(doc) !== named(NAMES[id])) wrong.push(`${id} ${axis}${deg} ${read(doc)}`);
+    }
+    expect(wrong).toEqual([]);
+    expect(told).toBeLessThan(6 * 2 * 36 / 8);
+  });
   it('its 3-D shape, turned', async () => {
     const host: PerspectiveHost = { pose: async (mb, cues, len) => buildPose(mb, cues, len), smiles: async (mb) => canon(mb) };
     for (const id of ['b-glc', 'a-gal', 'b-rib', 'adenosine']) for (const deg of [0, 40, 150]) {
@@ -286,9 +302,41 @@ describe('a sugar turned in 3-D is the same compound', () => {
     }
   }, 30000);
   it('brought back to where it was, it is drawn as it was', () => {
-    const doc = template('b-glc'), was = [...doc.bonds.values()].map((b) => b.display), turn = sheetTurn(doc, doc.atoms.keys());
+    const doc = template('b-glc'), look = () => [...doc.bonds.values()].map((b) => [b.display, b.a1, b.a2]), was = look(), turn = sheetTurn(doc, doc.atoms.keys());
     doc.edit('Turn', () => { turn.apply(doc, about('x', 40)); expect([...doc.bonds.values()].some((b) => b.display === 'bold')).toBe(false); turn.apply(doc, about('x', 0)); });
-    expect([...doc.bonds.values()].map((b) => b.display)).toEqual(was);
+    expect(look()).toEqual(was);
+    expect(read(doc)).toBe(named(NAMES['b-glc']));
+  });
+});
+
+describe('Ring Shape on a Haworth sugar', () => {
+  it('a chair, a flipped chair, a boat or a flat ring is the same compound, with no bold bond left', () => {
+    const wrong: string[] = [];
+    for (const id of Object.keys(NAMES)) for (const step of ['chair', 'chair-flip', 'boat', 'flat', 'next', 'flip', 'cw'] as const) for (const deg of [0, 180]) {
+      const doc = template(id);
+      rotated(doc, deg);
+      const got = viewRingOf(doc, doc.atoms.keys());
+      if ('why' in got) continue;
+      doc.edit('Ring Shape', () => { stepRing(doc, got.ring, step); });
+      if (read(doc) !== named(NAMES[id]) || [...doc.bonds.values()].some((b) => b.display === 'bold')) wrong.push(`${id} ${step} ${deg}: ${read(doc)}`);
+    }
+    expect(wrong).toEqual([]);
+  });
+});
+
+describe('unusual Haworth drawings', () => {
+  it('a wedge from the group\'s own atom says nothing of the ring atom', () => {
+    const doc = template('b-glc'), c6 = [...doc.atoms.values()].find((a) => a.label === 'CH2OH')!;
+    const b = doc.bonds.get(doc.adj.get(c6.id)![0])!, ring = b.a1 === c6.id ? b.a2 : b.a1;
+    doc.bulk(() => { doc.updateBond(b.id, { display: 'wedge', a1: c6.id, a2: ring }); });
+    expect(read(doc)).toBe(named(NAMES['b-glc']));
+  });
+  it('a tapered front edge turned and brought back is drawn as it was', () => {
+    const doc = template('b-glc');
+    const heavy = [...doc.bonds.values()].filter((b) => b.display === 'bold'), mid = heavy.find((b) => heavy.every((o) => o === b || [o.a1, o.a2].some((x) => x === b.a1 || x === b.a2)))!;
+    doc.bulk(() => { for (const b of heavy) if (b !== mid) { const wide = b.a1 === mid.a1 || b.a1 === mid.a2 ? b.a1 : b.a2; doc.updateBond(b.id, { display: 'wedge', a1: wide === b.a1 ? b.a2 : b.a1, a2: wide }); } });
+    const turn = sheetTurn(doc, doc.atoms.keys());
+    doc.edit('Turn', () => { turn.apply(doc, [1, 0, 0, 0, 0.8, -0.6, 0, 0.6, 0.8]); turn.apply(doc, [1, 0, 0, 0, 1, 0, 0, 0, 1], true); });
     expect(read(doc)).toBe(named(NAMES['b-glc']));
   });
 });

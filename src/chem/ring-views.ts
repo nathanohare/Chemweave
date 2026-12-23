@@ -326,6 +326,13 @@ export type Face = 1 | -1 | 0;
 /** Which face of the ring each substituent is on, by its first atom. */
 export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr)): Map<number, Face> {
   const out = new Map<number, Face>();
+  // (a Haworth projection: each group's side of the ring)
+  const sugar = haworthFaces(doc, new Set([...vr.ring, ...vr.subs.map((x) => x.first)])).find((h) => h.ring.includes(vr.ring[0]));
+  if (sugar) {
+    const nz = Math.sign(normalOf(vr.ring.map((id): V3 => { const a = doc.atoms.get(id)!; return [a.x, a.y, 0]; }))[2]) || 1;
+    for (const x of vr.subs) out.set(x.first, ((sugar.toward.get(x.bond) ?? 0) * nz) as Face);
+    return out;
+  }
   const shape = fit.view !== 'flat' && fit.misfit < FITS ? shapeOf(fit.shape ?? fit.view) : null;
   if (shape) {
     // read each bond as the axial or equatorial bond it lies nearest, and take that bond's face
@@ -1141,8 +1148,13 @@ function joined(out: RingLayout, more: RingLayout | null): RingLayout {
 function haworthWedges(doc: Doc, atoms: Set<number>, rings: readonly HaworthFaces[]): RingLayout {
   const out: RingLayout = { moves: new Map(), bonds: new Map() };
   for (const h of rings) for (const id of h.edge) { const b = doc.bonds.get(id)!; out.bonds.set(id, { display: 'solid', a1: b.a1, a2: b.a2 }); }
-  const real = new Set<number>();
-  for (const h of rings) for (const id of h.centres.keys()) if (!real.has(id)) for (const x of possibleStereocentres(doc, doc.fragmentOf(id))) real.add(x);
+  const real = new Set<number>(), looked = new Set<number>();
+  for (const h of rings) {
+    if (looked.has(h.ring[0])) continue;
+    const all = doc.fragmentOf(h.ring[0]);
+    for (const x of all) looked.add(x);
+    for (const x of possibleStereocentres(doc, all)) real.add(x);
+  }
   const edge = new Set(rings.flatMap((h) => [...h.edge]));
   const choices: { c: number; opts: { bond: Bond; to: number; sign: number }[] }[] = [];
   for (const h of rings) for (const [c, ways] of h.centres) {

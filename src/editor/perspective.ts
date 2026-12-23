@@ -217,7 +217,9 @@ interface Piece {
   /** A Haworth ring's heavy edge, plain once the ring is turned: its stereocentres are wedged instead. */
   edge?: Set<number>;
   /** A Haworth projection's bonds as drawn, for when it is back facing the reader as it was. */
-  asDrawn?: Map<number, BondDisplay>;
+  asDrawn?: Map<number, { display: BondDisplay; a1: number; a2: number }>;
+  /** The depths its atoms had then (a chair linked to it). */
+  depths?: Map<number, number>;
 }
 
 /** A drawing turned as a flat sheet, keeping any depth its atoms have (a chair, a structure turned before). */
@@ -226,8 +228,9 @@ function flatPiece(doc: Doc, ids: number[]): Piece {
   // sheet, its bold edge would no longer say what its groups' sides do)
   const sugar = haworthToTurn(doc, ids, true);
   if (sugar) {
-    const asDrawn = new Map(ids.flatMap((id) => (doc.adj.get(id) ?? []).map((bid) => [bid, doc.bonds.get(bid)!.display] as const)));
-    return { ...flatPiece(sugar.doc, ids), solid: true, edge: sugar.edge, hs: sugar.hs, asDrawn };
+    const asDrawn = new Map(ids.flatMap((id) => (doc.adj.get(id) ?? []).map((bid) => { const { display, a1, a2 } = doc.bonds.get(bid)!; return [bid, { display, a1, a2 }] as const; })));
+    const depths = new Map(ids.flatMap((id) => { const d = doc.atoms.get(id)?.depth; return d === undefined ? [] : [[id, d] as const]; }));
+    return { ...flatPiece(sugar.doc, ids), solid: true, edge: sugar.edge, hs: sugar.hs, asDrawn, depths };
   }
   // (a sheet turned before, as it is read: an atom nudged, or drawn since, turns with it)
   const sheet = ids.some((id) => doc.atoms.get(id)?.depth !== undefined) ? sheetOf(doc, ids) : null;
@@ -389,12 +392,12 @@ export class PerspectiveTurn {
       const upright = !!piece.asDrawn && R[8] > 1 - 1e-9;
       piece.ids.forEach((id, i) => {
         if (!doc.atoms.has(id)) return;
-        const [x, y, depth] = pts[i];
+        const [x, y] = pts[i], depth = upright ? piece.depths?.get(id) : pts[i][2];
         // (ChemDraw's xyz has the reader at −z)
-        doc.updateAtom(id, { x, y, depth: upright ? undefined : depth, xyz: upright ? undefined : [x, y, -depth] });
+        doc.updateAtom(id, { x, y, depth, xyz: depth === undefined ? undefined : [x, y, -depth] });
       });
       if (upright) {
-        for (const [bid, display] of piece.asDrawn!) if (doc.bonds.has(bid)) doc.updateBond(bid, { display });
+        for (const [bid, was] of piece.asDrawn!) if (doc.bonds.has(bid)) doc.updateBond(bid, was);
         continue;
       }
       for (const bid of piece.edge ?? []) if (doc.bonds.has(bid)) doc.updateBond(bid, { display: 'solid' });
