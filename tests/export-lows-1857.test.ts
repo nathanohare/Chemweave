@@ -285,10 +285,13 @@ describe('a drawing copied in a browser, and something else right after', () => 
     expect(await copyDrawing(new Doc(), null)).toMatch(/nothing/i);
     expect(await finish(copy)).toMatch(/^Copied/);
   });
-  it('goes on when a later copy has only hidden things', async () => {
+  it('goes on when a later copy has only hidden things or draws nothing', async () => {
     const copy = start(), d = new Doc();
     d.edit('add', () => d.addShape({ kind: 'line', x1: 0, y1: 0, x2: 40, y2: 20, hidden: true } as never));
     expect(await copyDrawing(d, null)).toMatch(/nothing/i);
+    const empty = new Doc();
+    empty.edit('add', () => empty.addCaption({ x: 0, y: 0, runs: [{ text: '' }] } as never));
+    expect(await copyDrawing(empty, null)).toMatch(/nothing/i);
     expect(await finish(copy)).toMatch(/^Copied/);
   });
   it('text copied with the keyboard stays', async () => {

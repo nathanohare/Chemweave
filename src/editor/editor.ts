@@ -7537,9 +7537,11 @@ export class Editor {
     const all = withCompoundParts(doc, this.sel), kept = this.keptByNotes(this.sel, all);
     // (and the hydrogen a stereocentre that goes is read by, which the copy takes: not left behind on its own)
     const hs = hydrogensReadBy(doc, all.atoms, this.leftOutOf(all)).filter((h) => doc.neighbors(h).some((n) => all.atoms.has(n.id) && !kept.has(n.id)));
-    const took = withTiedText(doc, hs.length ? { ...all, atoms: new Set([...all.atoms, ...hs]) } : all, kept);
+    // (that hydrogen goes with the structure, so what is tied to all of it does too)
+    const stays = new Set([...kept].filter((id) => !hs.includes(id)));
+    const took = withTiedText(doc, hs.length ? { ...all, atoms: new Set([...all.atoms, ...hs]) } : all, stays);
     // (and the repeat brackets of groups that go whole, as Delete takes them)
-    return { took: { ...took, shapes: new Set([...took.shapes, ...this.bracketsGoing(all, kept)]) }, smart: false, ...(hs.length ? { hydrogens: hs } : {}) };
+    return { took: { ...took, shapes: new Set([...took.shapes, ...this.bracketsGoing(all, stays)]) }, smart: false, ...(hs.length ? { hydrogens: hs } : {}) };
   }
 
   private erase(h: NonNullable<Hit>): void {

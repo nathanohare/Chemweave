@@ -1040,13 +1040,14 @@ export class Workspace {
     const ext = extensionOf(file);
     if (ref.kind === 'handle' && ext !== WORKSPACE.extension) {
       const open = async (s: SavedSince | null) => {
-        const how = at();
+        const how = at(), had = new Set(this.tabs);
         const ok = await this.openBytesNow(s?.bytes ?? bytes, name, s?.unsaved ? { kind: 'none' } : ref, file, s ? s.stamp : stamp, how);
-        // (what it held before is in no file now: closing it asks)
-        const t = how.made ?? this.active;
-        if (ok && s?.unsaved && t.ref.kind === 'none' && (how.made || t.mode === 'si')) {
+        // (what it held before is in no file now: closing it asks, and a recovery copy is made at once)
+        const t = s?.unsaved && ok ? how.made ?? this.tabs.find((x) => x.mode === 'si' && !had.has(x)) : undefined;
+        if (t && t.ref.kind === 'none') {
           if (t.mode === 'si') { this.hooks.si?.released?.(t); t.dirty = true; } else this.countUnsaved(t);
           this.hooks.changed();
+          this.hooks.secure?.([t]);
         }
         return ok;
       };

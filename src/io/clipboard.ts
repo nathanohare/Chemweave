@@ -834,6 +834,11 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   const hiddenOut = !isEmpty(part) && holdsHidden(doc) ? embedDrawingOf(doc, sel) : null;
   // (nor by a copy of hidden things alone, which copies nothing)
   if (hiddenOut && isEmpty(hiddenOut)) { taken(false, true); return NOTHING_TO_COPY; }
+  // (in a browser the picture is promised, below, and made once the pictures in it are there)
+  const later = !nativeClipboard && fxDrawingLoading(part, true);
+  let pic = nativeClipboard ? null : recordPicture(part);
+  // (nor by a copy that draws nothing, such as an empty text box)
+  if (!nativeClipboard && !pic && !later) { taken(false, true); return NOTHING_TO_COPY; }
   const turn = ++copyTurn;
   // (text another command copies while this waits counts on the desktop app too)
   watchLaterWrites();
@@ -847,10 +852,8 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
     await fxDrawingReady(part, true);
     labels = await stereoReady([part]);
     if (turn !== copyTurn) { taken(false); return COPIED_SINCE; }
+    pic = recordPicture(part);
   }
-  // (in a browser the picture is promised instead, below, and made once those pictures are there)
-  const later = !nativeClipboard && !isEmpty(part) && fxDrawingLoading(part, true);
-  const pic = isEmpty(part) ? null : recordPicture(part);
   if (!pic && !later) { taken(false, true); return NOTHING_TO_COPY; }
   // our own copy keeps pictures in any format, and their cropping; ChemDraw's gets what it reads
   const own = writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText, own: true });

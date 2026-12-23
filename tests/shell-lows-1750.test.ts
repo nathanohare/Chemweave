@@ -154,7 +154,7 @@ C2 C 0.25 0.1 0.1
   h.dispatchEvent(new Event('input', { bubbles: true }));
   change(h, '');
   expect(h.value).toBe(was);
-  // (200 inches at most, the longest side a PDF page has: ISO 32000-1, Annex C.2)
+  // (200 inches at most, the longest side a PDF page has: ISO 32000-1, Annex C)
   change(w, '99999');
   expect(w.value).toBe('14400');
   change(w, '20');

@@ -12,7 +12,7 @@ import { paraText } from '../src/si/si-import-read';
 window.requestAnimationFrame = () => 0;
 
 it('Page Setup makes no page longer than 200 inches', () => {
-  // (the most a PDF page has: ISO 32000-1, Annex C.2; the size is inside half-inch margins)
+  // (the most a PDF page has: ISO 32000-1, Annex C; the size is inside half-inch margins)
   expect(pageSizeOf({ paper: 'custom', way: 'portrait', w: '1e302', h: '10' })).toEqual({ w: 14328, h: 648 });
 });
 
@@ -38,6 +38,19 @@ describe('copying part of a structure without a hydrogen it is read by', () => {
     expect(took.atoms.size).toBe(5);
     expect([...took.captions]).toEqual([caption]);
   });
+  it('Cut takes the label Delete takes with the structure, though the bond to its hydrogen was clicked out', () => {
+    const doc = new Doc(), ed = Object.create(Editor.prototype) as Editor;
+    const { m, caption } = doc.edit('Draw', () => {
+      const m = halomethane(doc, 100), caption = doc.addCaption({ x: 100, y: 140, runs: [{ text: '1a' }] } as never);
+      caption.attach = { atoms: [...m.all, m.h] } as never;
+      return { m, caption: caption.id };
+    });
+    const sel = { ...NONE(), atoms: new Set(m.all), bonds: new Set([...doc.bonds.keys()].filter((id) => id !== m.ch)) };
+    Object.assign(ed, { doc, sel, smartSpeciesPicked: () => null, keptByNotes: () => new Set([m.h]), leftOutOf: () => new Set(), bracketsGoing: () => [] });
+    const { took, hydrogens } = ed.cutTargets();
+    expect(hydrogens).toEqual([m.h]);
+    expect([...took.captions]).toEqual([caption]);
+  });
   it('writes a hydrogen between two centers once', () => {
     const doc = new Doc();
     const ids = doc.edit('Draw', () => { const a = halomethane(doc, 100), b = halomethane(doc, 130, a.h); return [...a.all, ...b.all]; });
@@ -51,6 +64,7 @@ it('Import SI keeps a raised charge apart from the last count when its sign is a
   const run = (text: string, valign?: 'super' | 'sub', bold?: boolean) => ({ text, ...(valign ? { valign } : {}), ...(bold ? { bold } : {}) });
   const read = (...runs: object[]) => paraText({ runs } as unknown as Parameters<typeof paraText>[0]);
   expect(read(run('C10H16N'), run('2', 'sub'), run('2', 'super'), run('+', 'super', true), run(' 82.0651'))).toBe('C10H16N2²+ 82.0651');
+  expect(read(run('C10H16N'), run('2', 'sub'), run('2+ ', 'super'), run('82.0651'))).toBe('C10H16N2²+ 82.0651');
   // (a citation's number is none)
   expect(read(run('in CHCl3'), run('2', 'super'), run(' + heat'))).toBe('in CHCl32 + heat');
 });
