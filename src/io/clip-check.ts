@@ -228,7 +228,7 @@ const tiles = {
 } satisfies Record<TileKind, Spec>;
 /** What a tile of each kind can't be shown without. */
 const TILE_NEEDS: Record<TileKind, string[]> = { chart: ['chart'], kpi: ['agg'], table: ['source'], slicer: ['source', 'column'], gallery: ['source', 'structure'], text: ['text'] };
-const chartBox = { chart, cells: [['']], sheet: '', autoChem: true, book: { xlsx: '', key: '', part: '' } } satisfies Record<keyof ChartBox, Spec>;
+const chartBox = { chart, cells: [['']], sheet: '', autoChem: true, book: { xlsx: '', key: '', part: '' }, cut: true } satisfies Record<keyof ChartBox, Spec>;
 // (a kind of fill or a pattern this program has none of, a PowerPoint preset carried in a Format Favorite, is filled evenly, and is kept)
 const shape = {
   ...common, ppt: true, kind: oneOf('line', 'rect', 'oval', 'symbol', 'bracket', 'picture', 'table', 'geo', 'ring'), ring: ids, poly: [pt], pin,
