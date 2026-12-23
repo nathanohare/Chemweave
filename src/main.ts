@@ -410,7 +410,7 @@ import { LabelTooltip } from './ui/label-tooltip';
 import { closeResonanceCard, ResonanceTip, resonanceCardOpen, showPracticeCard, showResonanceCard } from './ui/resonance-card';
 import { resonanceOf, type NoResonance, type Resonance } from './chem/resonance';
 import { extent } from './chem/resonance-draw';
-import { drawHint, drawResonance, placePracticeCopy } from './editor/resonance-place';
+import { drawHint, drawResonance, placePracticeCopy, type Hint } from './editor/resonance-place';
 import { ToolTip } from './ui/tool-tip';
 import { toolHelp, allKeys, statusHint, arrowHandleHelp, shapeHandleHelp, splitTitle, withoutKeys } from './ui/tool-help';
 import { labelTipBonds, labelTipJoins, starAtoms } from './chem/label-tip';
@@ -4497,6 +4497,8 @@ function toggleStructureLock(): void {
   editor.structuresLocked = slides && structuresLocked;
   $('#rb-lock-structures').setAttribute('aria-pressed', String(structuresLocked));
   if (structuresLocked) {
+    // (Practice adds copies and arrows to the structures held)
+    closeResonanceCard();
     // let go of any atoms and bonds picked up
     editor.sel.atoms.clear();
     editor.sel.bonds.clear();
@@ -14967,6 +14969,8 @@ function lockedCommand(name: string): boolean {
   if (name === 'clean-up-reaction-orient') return true;
   if (editor.sel.atoms.size) return false;
   if (name === 'smart-clean') return !editor.hasSelection();
+  // (with one structure drawn, these take it without its being selected)
+  if (name === 'draw-resonance' || name === 'practice-resonance') return !editor.sel.bonds.size;
   return name === 'clean-up' || name === 'match-focal-points' || name === 'orient-like' || name === 'next-structure' || name === 'prev-structure';
 }
 
@@ -20444,9 +20448,11 @@ function previewResonance(given?: Resonance): void {
   const at = doc, version = doc.version;
   resonanceWatch = () => { if (editor.doc !== at || at.version !== version) closeResonanceCard(); };
   resonanceTips.hide();
+  // (looking at them is no change; what the card's buttons do is, and Lock Structures holds it)
+  const held = (cmd: string): boolean => { const no = editor.structuresLocked && lockedCommand(cmd); if (no) flash(LOCKED_WHY, 6000); return no; };
   showResonanceCard(r, { measure: measureOf, paint: drawDrawing, beside: box, room }, {
-    draw: (picks, o) => placeResonance(r, picks, o),
-    practice: () => practiceResonance(r),
+    draw: (picks, o) => { if (!held('draw-resonance')) placeResonance(r, picks, o); },
+    practice: () => { if (!held('practice-resonance')) practiceResonance(r); },
     closed: () => { resonanceWatch = null; renderer.overlay.focus?.(); },
   });
 }
@@ -20463,6 +20469,8 @@ function practiceResonance(r: Resonance): void {
     const now = resonanceOf(at, picked), same = (x: Resonance) => JSON.stringify([[...x.base.atoms.values()].map((a) => [a.id, a.z, a.label, a.charge]), x.list.map((c) => [c.nb, c.pi])]);
     return typeof now !== 'string' && same(now) === same(r) ? now : null;
   };
+  // (every hint's: Undo brings back the one before)
+  const hinted: Hint[] = [];
   showPracticeCard(r, {
     room, doc: () => at, fresh,
     changed: () => flash('The structure you started from has changed, so practice has ended. Choose Practice Resonance Structures to start again.', 6000),
@@ -20472,7 +20480,7 @@ function practiceResonance(r: Resonance): void {
       editor.changed();
       return c.map;
     },
-    hint: (flows) => { drawHint(at, flows, measureOf); editor.changed(); },
+    hint: (flows) => { hinted.push(drawHint(at, flows, measureOf, hinted)); editor.changed(); },
     point: (atoms) => { editor.selectThese({ atoms: new Set(atoms), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() }); },
     answers: (now) => previewResonance(now),
     closed: () => { resonanceWatch = null; },

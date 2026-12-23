@@ -1,0 +1,1 @@
+Fixed: Canvas: The charge of a complex ion typed over a reaction arrow is raised when one or two of its ligands are halides or OH beside cyanide, oxalate and the like, such as [PtCl2(C2O4)]2- or [Fe(CN)5Cl]3-. The 2 of a dimer such as [Rh(cod)Cl]2 stays lowered.
