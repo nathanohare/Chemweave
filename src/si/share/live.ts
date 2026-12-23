@@ -1,0 +1,132 @@
+// A shared SI project that is open in the app: its session (session.ts), its working copy
+// (working.ts) and its backups together, and when each thing is done. Nothing here knows of the
+// screen: `Screen` is what the page has to do when others' changes go in.
+//
+// - AutoSave and others' changes: `sync`, which writes this person's own change file. The project
+//   file itself is written by `save` (Ctrl+S, closing), and by `sync` after WHOLE_EVERY of work.
+// - `hasNews` says whether anything came from others since: cheap enough to ask every few seconds.
+
+import type { SiFolder } from '../folder';
+import { hashOf } from '../merge/items';
+import { withoutHistory } from '../merge/history';
+import type { BackupFolder } from './backups';
+import { newWho, Session, type Copy, type Got, type Me, type Problem, type Saved, type Store } from './session';
+import { WorkingCopy, type Beside } from './working';
+
+/** How long changes may be in the change file only before the project file is written too. */
+export const WHOLE_EVERY = 10 * 60_000;
+
+/** The page of the open project. */
+export interface Screen {
+  /** Something is being typed, or is on its way to the files. */
+  isBusy(): boolean;
+  /** Run `put` with nothing else changing the project; when it gives true, the project's files were changed: read and draw it again before anything else changes it. */
+  put(put: () => Promise<boolean>): Promise<void>;
+}
+
+/** Where a project's working copy is, and what it shares. `folder`: the project's folder under its Undo history; `changes`: goes up with each change made in it here. */
+export interface Place { store: Store; folder: SiFolder; beside: Beside; own: BackupFolder; me: Me; changes: () => number; now?: () => Date }
+
+/** The project's backups are kept under this name (disk.ts, DiskBackups): one place for each project file. */
+export const backupKey = (path: string): string => hashOf(new TextEncoder().encode(path.replace(/\\/g, '/').toLowerCase())).slice(0, 32);
+
+export class LiveProject {
+  private screen: Screen | null = null;
+  private wholeAt: number;
+  /** When to try something again, with nothing new in the folder; and how long after that the time after. */
+  private again = Infinity;
+  private wait = 0;
+  /** `changes` when the files were last read for a save or an AutoSave that worked. */
+  private keptAt = -1;
+
+  private constructor(readonly session: Session, private readonly at: Place, /** What opening it brought, or could not. */ readonly first: Got) { this.wholeAt = this.now(); this.after(first); }
+  private now(): number { return (this.at.now?.() ?? new Date()).getTime(); }
+
+  private static copyFor(at: Place, screen: () => Screen | null, make: (o: { changes: () => number; isBusy: () => boolean; now?: () => Date }) => WorkingCopy): Copy {
+    return LiveProject.shown(make({ changes: at.changes, isBusy: () => !!screen()?.isBusy(), now: at.now }), screen);
+  }
+  /** The working copy, with others' changes going in only while nothing else changes it, and shown at once. */
+  private static shown(copy: Copy, screen: () => Screen | null): Copy {
+    return {
+      read: () => copy.read(), backUp: (f) => copy.backUp(f), remember: (h) => copy.remember!(h),
+      apply: async (files, before) => {
+        const s = screen();
+        if (!s) return copy.apply(files, before);
+        let isIn: Awaited<ReturnType<Copy['apply']>> = false;
+        await s.put(async () => (isIn = await copy.apply(files, before)) === true);
+        return isIn;
+      },
+    };
+  }
+
+  /** Open the project file at `at.store`, into its (empty) folder. Null when there is no such file. */
+  static async open(at: Place): Promise<LiveProject | null> {
+    const it: { live: LiveProject | null } = { live: null }, who = newWho(at.me.computer, hashOf(crypto.getRandomValues(new Uint8Array(16))));
+    const copy = LiveProject.copyFor(at, () => it.live?.screen ?? null, (o) => new WorkingCopy(at.folder, at.beside, at.own, who, o));
+    const got = await Session.open(at.store, copy, at.me, { who, now: at.now });
+    if (!got) return null;
+    for (const [path, b] of withoutHistory(got.files)) await at.folder.writeBytes(path, b);
+    // (from here on it can be gone on with after a crash: before, there was nothing in it to lose)
+    await got.session.remember();
+    return (it.live = new LiveProject(got.session, at, got.got));
+  }
+
+  /** Go on with a working copy that a crash left. Null when it was not a shared one, or what it was made from can't be read any more: it is then a project of its own, to be saved elsewhere. */
+  static async recover(at: Place): Promise<LiveProject | null> {
+    const it: { live: LiveProject | null } = { live: null };
+    const left = await WorkingCopy.left(at.folder, at.beside, at.own, { changes: at.changes, isBusy: () => !!it.live?.screen?.isBusy(), now: at.now });
+    if (!left) return null;
+    const { session, got } = await Session.resume(at.store, LiveProject.shown(left.copy, () => it.live?.screen ?? null), at.me, { who: left.who, history: left.history, now: at.now });
+    return (it.live = new LiveProject(session, at, got));
+  }
+
+  /** The project's page, once there is one: until then others' changes go into the files only. */
+  show(screen: Screen | null): void { this.screen = screen; }
+
+  /** Whether all this person changed is in the project file. */
+  get isWhole(): boolean { return this.keptAt === this.at.changes() && this.session.isWhole; }
+
+  /** Whether others changed anything since the last look, or something is to be tried again. */
+  async hasNews(): Promise<boolean> { return this.now() >= this.again || !(await this.session.isCurrent()); }
+
+  /** AutoSave: this person's changes to where the others see them, and the others' into this copy. `saved`: whether the project file has everything now. */
+  async sync(): Promise<Saved> {
+    if (!this.isWhole && this.now() - this.wholeAt >= WHOLE_EVERY) return this.save();
+    const at = this.at.changes(), got = await this.session.keep();
+    this.after(got, at);
+    if (this.isWhole) this.wholeAt = this.now();
+    return { ...got, saved: this.isWhole };
+  }
+
+  /** Save: the project file with everyone's changes in it. */
+  async save(): Promise<Saved> {
+    const at = this.at.changes(), got = await this.session.save();
+    this.after(got, at);
+    // (also when it could not be written: the next try is a while later, not at every AutoSave)
+    this.wholeAt = this.now();
+    return got;
+  }
+
+  private after(got: Got, at?: number): void {
+    const late = got.problems.filter((p) => p.what === 'later');
+    // (something typed here: at the next look; a file that has not all arrived, or never will: less and less often)
+    this.wait = late.some((p) => p.where) ? Math.min(Math.max(this.wait * 2, 5000), 5 * 60_000) : 0;
+    this.again = late.length ? this.now() + (late.some((p) => !p.where) ? 0 : this.wait) : Infinity;
+    if (at !== undefined) this.keptAt = at;
+  }
+}
+
+/** What to tell the person about something that could not be taken in; null for what the next look settles by itself. `name`: the project file's. */
+export function problemText(p: Problem, name: string): string | null {
+  const what = p.where ? `“${p.where}”` : name;
+  switch (p.what) {
+    case 'later': return null;
+    case 'names': return `Someone added a file whose name differs from one here only in capital letters, which this computer can’t keep side by side: ${p.detail ?? ''}. Rename or remove the one here, and the others’ changes come in.`;
+    case 'older': return `${name} was saved by a program that doesn’t keep its history. Its version was kept beside what was saved in Chemweave, and in your backups.`;
+    case 'newer': return `${what} was saved by a newer version of Chemweave. Update Chemweave to get those changes.`;
+    case 'damaged': return `${what} can’t be read, so the changes in it were not brought in. It was left as it is.`;
+    case 'other': return p.where ? `${what} belongs to another project, so it was left as it is.` : `${name} is another project now, so nothing was saved over it. File ▸ Save As keeps yours in a new file.`;
+    case 'same-entry': return `${what} doesn’t agree with what is here about a change already made, so it was left as it is.`;
+    case 'lost': return `Bringing in the changes in ${what} would have lost something, so it was not done. Both versions are as they were.`;
+  }
+}

@@ -23,6 +23,7 @@ mod recognise;
 mod recognise_model;
 mod recognise_native;
 mod si_file;
+mod si_share;
 mod test_copy;
 mod web;
 mod xtb;
@@ -1366,6 +1367,15 @@ pub fn run() {
             si_file::si_pack_cancel,
             si_file::si_discard_working,
             si_file::si_list_working,
+            si_share::si_share_stamp,
+            si_share::si_share_list,
+            si_share::si_share_project,
+            si_share::si_share_replace,
+            si_share::si_share_put_away,
+            si_share::si_share_read,
+            si_share::si_share_write,
+            si_share::si_share_remove,
+            si_share::si_backup_list,
             folders::si_remove_trash,
             file_types::launch_files,
             file_types::file_types_get,

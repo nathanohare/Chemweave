@@ -36,6 +36,8 @@ const TRIES = 5;
 export interface Store {
   /** The project file as it is now: `stamp` changes when it does. */
   project(): Promise<{ files: Files; stamp: string } | null>;
+  /** The project file's stamp alone; null when it isn't there. */
+  stamp(): Promise<string | null>;
   /** Put the project file in the place of the one with this stamp (null: there was none). Null when that is not the one there any more. */
   writeProject(files: Files, over: string | null): Promise<string | null>;
   /** The change files in the Changes folder. (Every file is written whole or not at all.) */
@@ -57,14 +59,14 @@ export interface Store {
   putAway(name: string): Promise<void>;
 }
 
-/** The working copy: `read` gives it as it is, `backUp` keeps it as it was, `apply` writes it as it is to be (false: it was changed since it was read, so not now). */
-export interface Copy { read(): Promise<Files>; backUp(files: Files): Promise<void>; apply(files: Files, before: Files): Promise<boolean> }
+/** The working copy: `read` gives it as it is, `backUp` keeps it as it was, `apply` writes it as it is to be (false: it was changed since it was read, so not now; `clash`: it can't hold two files whose names differ only in capitals). */
+export interface Copy { read(): Promise<Files>; backUp(files: Files): Promise<void>; apply(files: Files, before: Files): Promise<boolean | { clash: string }>; /** Keep the history that goes with the files as they are now, to go on from after a crash (`resume`). */ remember?(history: Files): Promise<void> }
 
 /** `computer`: its name; `device`: an ID of this installation; `by`: the person's name. */
 export interface Me { by: string; computer: string; device: string }
 
-/** `where`: a change file, a copy, or '' for the project file. `other`: it is of another project. `later`: something has not arrived, or can't be put in now; the next time will do. `older`: the project file was saved from an older copy; what had been saved after that copy was opened was kept. The rest: that source was left as it is. */
-export type Problem = { what: 'later' | 'older' | 'newer' | 'damaged' | 'other' | 'same-entry' | 'lost'; where: string; detail?: string };
+/** `where`: a change file, a copy, or '' for the project file. `other`: it is of another project. `later`: something has not arrived, or can't be put in now; the next time will do. `names`: two files' names differ only in capitals, and this computer has room for one of them. `older`: the project file was saved from an older copy; what had been saved after that copy was opened was kept. The rest: that source was left as it is. */
+export type Problem = { what: 'later' | 'names' | 'older' | 'newer' | 'damaged' | 'other' | 'same-entry' | 'lost'; where: string; detail?: string };
 export interface Got {
   /** Whether the working copy was changed. */
   isChanged: boolean;
@@ -151,6 +153,15 @@ export class Session {
     return { session: s, files: s.files, got };
   }
 
+  /** Go on with a working copy that was left by a crash: `history` is what it had kept (`remember`), and `who` it was. What was changed in it since then is this person's. */
+  static async resume(store: Store, copy: Copy, me: Me, o: { who: string; history: Files; now?: () => Date }): Promise<{ session: Session; got: Got }> {
+    const now = o.now ?? (() => new Date()), files = await copy.read(), { history, blobs } = openHistory(new Map([...withoutHistory(files), ...o.history]), o.who, { by: me.by, at: now().toISOString() });
+    const s = new Session(store, copy, me, o.who, history, blobs, files, now);
+    await s.fetch(history.state.entries);
+    await s.remember();
+    return { session: s, got: await s.takeIn(true) };
+  }
+
   /** For a project file with no history: the history it had, as far as the change files know it. */
   private static async origin(store: Store, files: Files, items: Items): Promise<ReturnType<typeof openFrom> | null> {
     const found = new Map<string, { id: string; start: unknown[]; entries: Entry[]; done: Set<string>; by: Map<string, Entry> }>();
@@ -180,11 +191,26 @@ export class Session {
   /** The name of this working copy's own change file. */
   get ownFile(): string { return `${slug(this.me.by)} ${this.who.slice(this.who.lastIndexOf('_') + 1)} (${this.device})${CHANGE_FILE_EXT}`; }
 
+  /** Keep the history beside the working copy (also by whoever opened it, once `files` are written there). What can't be kept now is kept the next time: this person's work never waits for it. */
+  async remember(): Promise<void> { await this.copy.remember?.(this.historyFiles()).catch(() => {}); }
+
   /** One at a time, each after the one before it. */
   private inTurn<T>(f: () => Promise<T>): Promise<T> {
     const next = this.busy.then(f);
     this.busy = next.catch(() => {});
     return next;
+  }
+
+  /** Whether every change that is here is in the project file. */
+  get isWhole(): boolean { return this.stamp !== null && this.state.entries.every((e) => this.shared.has(e.id)); }
+
+  /** The stamps of the project file ('') and the change files as they were last looked at, whether or not they could be used. */
+  private looked = new Map<string, string | null>();
+  /** Whether the project file and the others' change files are as they were at the last look. */
+  async isCurrent(): Promise<boolean> {
+    const now = await this.store.changeFiles(), at = await this.store.stamp(), theirs = now.filter((f) => f.name.endsWith(CHANGE_FILE_EXT) && f.name !== this.ownFile);
+    if (at !== this.stamp && (!this.looked.has('') || this.looked.get('') !== at)) return false;
+    return theirs.length === [...this.looked.keys()].filter((n) => n && n !== this.ownFile).length && theirs.every((f) => this.looked.get(f.name) === f.stamp);
   }
 
   /** Note what this person changed in the working copy. */
@@ -193,6 +219,7 @@ export class Session {
     for (const [h, b] of blobs) if (!this.blobs.has(h)) this.blobs.set(h, b);
     record(this.state, { who: this.who, by: this.me.by, at: this.now().toISOString() }, items);
     this.files = files;
+    await this.remember();
   }
 
   /** AutoSave: this person's changes to their change file, the others' into the working copy. */
@@ -256,9 +283,11 @@ export class Session {
       const old = withoutHistory(this.files), { files, missing } = filesOf(this.state.view(this.who).items, this.blobs, old), isChanged = !isSameFiles(files, old);
       if (isChanged && isOpen) {
         await this.copy.backUp(old);
-        if (!(await this.copy.apply(files, old))) { back(); return { isChanged: false, brought: [], missing: [], problems: [{ what: 'later', where: '' }] }; }
+        const isIn = await this.copy.apply(files, old);
+        if (isIn !== true) { back(); return { isChanged: false, brought: [], missing: [], problems: [isIn ? { what: 'names', where: '', detail: isIn.clash } : { what: 'later', where: '' }] }; }
       }
       this.files = files;
+      if (isOpen) await this.remember();
       return { isChanged, brought, missing, problems };
     } catch (e) { back(); throw e; }
   }
@@ -273,6 +302,7 @@ export class Session {
 
   private async takeProject(problems: Problem[]): Promise<void> {
     const at = await this.store.project();
+    this.looked.set('', at?.stamp ?? null);
     // (gone: saved again whole, as it is here)
     if (!at) { this.stamp = null; this.shared = new Set(); return; }
     if (at.stamp === this.stamp) return;
@@ -343,6 +373,7 @@ export class Session {
   private async readAll(problems: Problem[]): Promise<Map<string, ChangeFile>> {
     const out = new Map<string, ChangeFile>(), all = await this.store.changeFiles(), names = new Set(all.map((f) => f.name));
     for (const n of [...this.read.keys()]) if (!names.has(n)) this.read.delete(n);
+    this.looked = new Map([['', this.looked.get('') ?? null], ...all.filter((f) => f.name.endsWith(CHANGE_FILE_EXT)).map((f): [string, string] => [f.name, f.stamp])]);
     for (const { name, stamp } of all.filter((f) => f.name.endsWith(CHANGE_FILE_EXT)).sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const was = this.read.get(name);
       if (was?.stamp === stamp) { out.set(name, was.file); continue; }

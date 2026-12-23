@@ -27,6 +27,7 @@ export class Computer implements Store {
   put(path: string, value: Value): void { this.here.set(path, { value, rev: this.here.get(path)?.rev ?? 0, isChanged: true, stamp: ++stamps }); }
 
   async project() { const x = this.here.get('P.chemsi'); return x?.value ? { files: x.value as Files, stamp: String(x.stamp) } : null; }
+  async stamp() { return (await this.project())?.stamp ?? null; }
   async writeProject(files: Files, over: string | null) {
     this.between?.(); this.between = null;
     if (((await this.project())?.stamp ?? null) !== over) return null;

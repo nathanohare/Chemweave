@@ -1,0 +1,123 @@
+// A shared SI project open in the app (src/si/share/live.ts): several people's programs, each with
+// the project itself (SiProject) on its working copy, as the page has it.
+import { describe, expect, it } from 'vitest';
+import { MemoryFolder, type SiFolder } from '../src/si/folder';
+import { JournalFolder } from '../src/si/journal';
+import { ChangeCounter } from '../src/si/packed';
+import { SiProject } from '../src/si/project';
+import type { BackupFolder } from '../src/si/share/backups';
+import { backupKey, LiveProject, WHOLE_EVERY, type Place } from '../src/si/share/live';
+import type { Beside } from '../src/si/share/working';
+import { fixture } from './si-merge-fixture';
+import { C, C2, enc } from './si-merge-helpers';
+import { Cloud, Computer, settle } from './si-share-cloud';
+
+const mapFolder = (m: Map<string, Uint8Array>): BackupFolder & Beside => ({ list: async () => [...m.keys()], read: async (n) => m.get(n) ?? null, write: async (n, b) => { m.set(n, b); }, remove: async (n) => { m.delete(n); } });
+
+class Program {
+  disk = new MemoryFolder('copy'); beside = new Map<string, Uint8Array>(); own = new Map<string, Uint8Array>();
+  counter!: ChangeCounter; folder!: SiFolder; project!: SiProject; live!: LiveProject;
+  ms = Date.UTC(2026, 0, 1); isBusy = false; draws = 0;
+  constructor(readonly pc: Computer, readonly by: string) {}
+  private place(): Place {
+    this.counter = new ChangeCounter(this.disk); this.folder = new JournalFolder(this.counter);
+    return { store: this.pc, folder: this.disk, beside: mapFolder(this.beside), own: mapFolder(this.own), me: { by: this.by, computer: this.pc.name, device: `id${this.pc.name}` }, changes: () => this.counter.changes, now: () => new Date(++this.ms) };
+  }
+  private async shown(live: LiveProject | null): Promise<this> {
+    this.live = live!;
+    this.project = await SiProject.open(this.folder);
+    this.live.show({ isBusy: () => this.isBusy, put: async (put) => { if (await put()) { await this.project.reload(); this.draws++; } } });
+    return this;
+  }
+  async open(): Promise<this> { this.disk = new MemoryFolder('copy'); this.beside.clear(); return this.shown(await LiveProject.open(this.place())); }
+  async again(): Promise<this> { return this.shown(await LiveProject.recover(this.place())); }
+  get(id: string, field = 'yield'): unknown { const v = this.project.compound(id).data.values as Record<string, { percent?: string; text?: string }>; return v[field]?.percent ?? v[field]?.text; }
+  async set(id: string, percent: string): Promise<void> { const c = this.project.compound(id); (c.data.values as Record<string, unknown>).yield = { percent }; await this.project.saveCompound(c); }
+}
+async function two() {
+  const cloud = new Cloud(), pcs = ['LAPTOP', 'DESKTOP-2'].map((n) => new Computer(cloud, n));
+  pcs[0].put('P.chemsi', fixture()); settle(cloud);
+  return { cloud, a: await new Program(pcs[0], 'A').open(), b: await new Program(pcs[1], 'B').open() };
+}
+
+describe('a shared project open in the app', () => {
+  it('shows another person’s change after their AutoSave, before the project file is written', async () => {
+    const { cloud, a, b } = await two(), file = await b.pc.stamp();
+    expect(await a.live.hasNews()).toBe(false);
+    await b.set(C, '82');
+    expect((await b.live.sync()).saved).toBe(false);
+    expect([b.live.isWhole, await b.pc.stamp()]).toEqual([false, file]);
+    settle(cloud);
+    expect(await a.live.hasNews()).toBe(true);
+    expect((await a.live.sync()).brought.map((e) => e.by)).toEqual(['B']);
+    expect([a.get(C), a.draws, a.counter.dirty, await a.live.hasNews()]).toEqual(['82', 1, false, false]);
+  });
+
+  it('writes the project file at a save, and by itself once changes have waited long enough', async () => {
+    const { cloud, a, b } = await two();
+    await b.set(C, '82');
+    expect([(await b.live.save()).saved, b.live.isWhole]).toEqual([true, true]);
+    await b.set(C2, '83');
+    expect(b.live.isWhole).toBe(false);
+    await b.live.sync();
+    expect(b.live.isWhole).toBe(false);
+    b.ms += WHOLE_EVERY;
+    expect([(await b.live.sync()).saved, b.live.isWhole]).toEqual([true, true]);
+    settle(cloud); await a.live.sync();
+    expect([a.get(C), a.get(C2)]).toEqual(['82', '83']);
+  });
+
+  it('waits while something is typed, and tries again without anything new', async () => {
+    const { cloud, a, b } = await two();
+    await b.set(C, '82'); await b.live.sync(); settle(cloud);
+    a.isBusy = true;
+    expect(await a.live.sync()).toMatchObject({ isChanged: false, problems: [{ what: 'later' }] });
+    expect([a.draws, await a.live.hasNews()]).toEqual([0, true]);
+    a.isBusy = false;
+    await a.live.sync();
+    expect([a.get(C), a.draws, await a.live.hasNews()]).toEqual(['82', 1, false]);
+  });
+
+  it('is asked once about a change file that can’t be read, not at every look', async () => {
+    const { a } = await two();
+    a.pc.put('changes/x.chemchanges', enc('x'));
+    expect(await a.live.hasNews()).toBe(true);
+    expect((await a.live.sync()).problems).toHaveLength(1);
+    expect(await a.live.hasNews()).toBe(false);
+  });
+
+  it('goes on after a crash with what was typed, and what others changed meanwhile', async () => {
+    const { cloud, a, b } = await two();
+    await a.set(C, '71');
+    await b.set(C2, '83'); await b.live.save(); settle(cloud);
+    await a.again();
+    expect([a.get(C), a.get(C2)]).toEqual(['71', '83']);
+    expect((await a.live.save()).saved).toBe(true);
+    settle(cloud); await b.live.sync();
+    expect([b.get(C), b.get(C2)]).toEqual(['71', '83']);
+  });
+
+  it('says so when a file can’t be kept beside another with the same name in other capitals', async () => {
+    const { cloud, a, b } = await two(), at = `${a.project.compound(C).folder}/spectra`;
+    // (a computer where those are one file)
+    const { exists } = a.disk; a.disk.exists = async (p) => (await exists.call(a.disk, p)) || [...a.disk.files.keys()].some((x) => x.toLowerCase() === p.toLowerCase());
+    await a.folder.writeBytes(`${at}/NMR.pdf`, enc('mine')); await b.folder.writeBytes(`${at}/nmr.pdf`, enc('theirs'));
+    await b.live.save(); settle(cloud);
+    expect(await a.live.sync()).toMatchObject({ isChanged: false, problems: [{ what: 'names', detail: `${at}/NMR.pdf and ${at}/nmr.pdf` }] });
+    await a.folder.move(`${at}/NMR.pdf`, `${at}/NMR 2.pdf`);
+    expect((await a.live.save()).problems).toEqual([]);
+    expect([...a.disk.files.keys()].filter((p) => p.startsWith(at)).map((p) => p.slice(at.length + 1)).filter((n) => /nmr/i.test(n)).sort()).toEqual(['NMR 2.pdf', 'nmr.pdf']);
+  });
+
+  it('gives an old project one Spectra section when two people open it', async () => {
+    const { cloud, a, b } = await two();
+    for (const u of [a, b]) await u.project.ensureSpectraSection();
+    for (let i = 0; i < 2; i++) for (const u of [a, b]) { await u.live.save(); settle(cloud); }
+    for (const u of [a, b]) expect([u.project.sections.filter((s) => s.type === 'spectra').length, u.live.session.state.conflicts.filter((c) => c.state === 'open')]).toEqual([1, []]);
+  });
+
+  it('keeps each project file’s backups in one place, whatever way its path is written', () => {
+    expect(backupKey('C:\\Work\\My SI.chemsi')).toBe(backupKey('c:/work/my si.chemsi'));
+    expect(backupKey('/a/x.chemsi')).toMatch(/^[0-9a-f]{32}$/);
+  });
+});

@@ -395,7 +395,7 @@ export interface OpenedHistory {
  * files are of, as they are then what that one sees (viewOf), its own waiting versions included;
  * without it they are the shared project's.
  */
-export function openHistory(files: Files, who = ''): OpenedHistory {
+export function openHistory(files: Files, who = '', me: { by: string; at: string } = { by: '', at: '' }): OpenedHistory {
   const { items, blobs } = itemsOf(files);
   const raw = files.get(HISTORY_FILE);
   for (const [p, b] of files) if (p.startsWith(FILES_DIR)) { const h = hashOf(b); if (p === FILES_DIR + h) blobs.set(h, b); }
@@ -425,7 +425,7 @@ export function openHistory(files: Files, who = ''): OpenedHistory {
   const { state } = history, draft = changesOf(state, who, items);
   // (the same entry on every computer that opens this file, so it is not one change made twice)
   const name = who || `outside-${hashText(JSON.stringify([state.entries.map((e) => e.id), draft, contentHash(items)])).slice(0, 16)}`;
-  const outside = commit(state, { who: name, by: '', at: '' }, draft, items);
+  const outside = commit(state, { who: name, ...me }, draft, items);
   return { history, blobs, had: true, outside };
 }
 
