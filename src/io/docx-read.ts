@@ -4081,7 +4081,7 @@ class DocxReader {
       const contents = group ? retypedDiagram(structuredClone(m.contents), groupTexts(group)) : structuredClone(m.contents);
       // turned and flipped as a whole (Arrange > Rotate), on the picture or on the group of shapes
       const turn = xfrmTurn(kid(pic ? kid(pic, 'spPr') : kid(group!, 'grpSpPr'), 'xfrm'));
-      this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(m.frame ? { frame: structuredClone(m.frame) } : {}), ...(look ? { look } : {}), ...(float ? { float } : {}), ...wordPr, ...altBeside(contents, alt.alt), ...turn, ...(m.ole ? { ole: m.ole } : {}), ...this.originalOf(m), ...(wordLook ? { wordLook: { ...wordLook, print: contentsPrint(contents) } } : {}) }, r);
+      this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(m.frame ? { frame: structuredClone(m.frame) } : {}), ...(look ? { look } : {}), ...(float ? { float } : {}), ...wordPr, ...altOf(contents, m.alt, descr), ...turn, ...(m.ole ? { ole: m.ole } : {}), ...this.originalOf(m), ...(wordLook ? { wordLook: { ...wordLook, print: contentsPrint(contents) } } : {}) }, r);
       return;
     }
     // Word's own group of pictures (pictures kept together, such as a trace over its table): each picture where the group puts it
@@ -4712,15 +4712,15 @@ class DocxReader {
     if (!drawings) return false;
     const inside = this.chemdrawIn(this.relTarget(rAttr(ole, 'id')));
     if (!inside) return false;
-    const m = Object.values(drawings).find((d) => d?.cdx === inside.print && d.contents);
+    // (the same structure saved twice has one CDX: the one whose alt text this has, where one does)
+    const descr = shape?.getAttribute('alt')?.trim() ?? '', same = Object.values(drawings).filter((d) => d?.cdx === inside.print && d.contents);
+    const m = same.find((d) => d.alt !== undefined && plainAlt(d.alt) === plainAlt(descr)) ?? same[0];
     if (!m) return false;
     if (!this.mayUseDrawing(m)) { this.warn('drawingTooLarge'); return false; }
     const natural = shownSize({ w: m.w, h: m.h }, 1, this.textW);
     const scale = Math.abs(natural.w - shown.w) < 0.75 || m.w <= 0 ? undefined : round(shown.w / m.w, 1e4);
     const contents = structuredClone(m.contents);
-    // alt text: a structure's own, not the description by SMILES written when it has none
-    const descr = shape?.getAttribute('alt')?.trim() ?? '';
-    const alt = altBeside(contents, MADE_ALT.test(descr) ? '' : descr);
+    const alt = altOf(contents, m.alt, descr);
     return this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(m.ole ? { ole: m.ole } : {}), ...this.originalOf(m), ...alt, ...turn }, r) !== null || ctx.cell;
   }
 
@@ -4749,7 +4749,7 @@ class DocxReader {
       const natural = shownSize(own, 1, this.textW);
       if (Math.abs(natural.w - fullW) > 0.01 * fullW) scale = round(fullW / own.w, 1e4);
     }
-    const alt = altBeside(contents, keep.alt);
+    const alt = altOf(contents, undefined, keep.alt ?? '');
     const wordLook = c && own && own.w > 0 && own.h > 0 ? { wordLook: { crop: c, print: contentsPrint(contents), w: own.w, h: own.h } } : {};
     return this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(look ? { look } : {}), ...(float ? { float } : {}), ...(ole ? { ole } : {}), ...turn, ...(keep.wordPr ? { wordPr: keep.wordPr } : {}), ...alt, ...wordLook }, r) !== null || ctx.cell;
   }
@@ -6222,16 +6222,25 @@ export function turnInGroup(inner: Turn, outer: Turn): Turn {
   return turnOf(deg + (h !== v ? -own : own), !!inner.flipH !== h, !!inner.flipV !== v);
 }
 
-/**
- * The alt text a file gives a drawing, as the drawing's own beside what its contents have: none where a structure in it has some; for a
- * lone shape's, the file's where it is another (typed in Word, or set for the drawing here).
- */
-function altBeside(contents: Contents, alt: string | undefined): { alt?: string } {
-  const own = contentsAlt(contents);
-  return alt && (own === undefined || (!contents.atoms.length && own !== alt)) ? { alt } : {};
-}
+/** Alt text as it is compared: its spaces one space each, without the characters no XML file can hold. */
+const plainAlt = (t: string): string => t.replace(/\s+/g, ' ').replace(/\p{Cc}/gu, '').trim();
 /** The alt text written for a structure with none of its own (structureAltText). */
 const MADE_ALT = /^Chemical structure( \(SMILES\): | or scheme$)/;
+/**
+ * The alt text one of our drawings has now, given what Word has for it (`descr`) and what was written (`written`, not in older
+ * files). Its structures' own stays while Word has what was written; one changed or taken off in Word takes its place, so
+ * theirs is taken off `contents`. The description by SMILES written for a structure with none is none.
+ */
+function altOf(contents: Contents, written: string | undefined, descr: string): { alt?: string } {
+  const own = contentsAlt(contents), now = descr && !MADE_ALT.test(descr) ? { alt: descr } : {};
+  if (!own) return now;
+  // (a lone shape's, which older files didn't write: what they have for the drawing is its own)
+  const lone = contents.atoms.length ? undefined : contents.shapes[0];
+  if (written === undefined || plainAlt(written) === plainAlt(descr)) return plainAlt(descr) === plainAlt(own) || (written === undefined && !lone) ? {} : now;
+  for (const a of contents.atoms) delete a.alt;
+  if (lone) delete lone.alt;
+  return now;
+}
 
 /** A picture's line and shadow (Word's Picture Format) as a frame and one of our two shadows. */
 export function readLook(spPr: Element | null, colour?: (ln: Element) => string | null): FigureLook | null {

@@ -229,7 +229,7 @@ describe('alt text', () => {
     const b = await writeDocx(doc(), deps), files = unzipSync(b);
     expect(strFromU8(files[main])).toContain('descr="Plus charge"');
     expect(await altOf(b)).toEqual([undefined, 'Plus charge']);
-    expect(await altOf(zipSync({ ...files, [main]: strToU8(strFromU8(files[main]).replaceAll('descr="Plus charge"', 'descr="Typed in Word"')) }))).toEqual(['Typed in Word', 'Plus charge']);
+    expect(await altOf(zipSync({ ...files, [main]: strToU8(strFromU8(files[main]).replaceAll('descr="Plus charge"', 'descr="Typed in Word"')) }))).toEqual(['Typed in Word', undefined]);
     expect(await altOf(await writeDocx(doc('Of the drawing'), deps))).toEqual(['Of the drawing', 'Plus charge']);
   });
   it('that only a shape\'s own tag has, in a file of an earlier version, is kept', async () => {

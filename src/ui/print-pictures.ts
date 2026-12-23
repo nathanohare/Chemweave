@@ -65,9 +65,9 @@ const unescapeCss = (s: string): string => (s.includes('\\') ? s.replace(/\\(?:(
   const n = parseInt(hex, 16);
   return n && n <= 0x10ffff ? String.fromCodePoint(n) : '\ufffd';
 }) : s);
-/** A picture in a style: where it starts and ends, its quote ('' for none), its address, and whether it is in url(...), not a text of image-set("..."). */
+/** A picture in a style: where it starts and ends, its quote ('' for none), its address, and whether it is in url(...), not a text of image("...") or image-set("..."). */
 interface StylePicture { at: number; end: number; quote: string; url: string; inUrl: boolean }
-/** The pictures inside an SVG given in a style, url(data:…) or image-set("data:…" 1x). */
+/** The pictures inside an SVG given in a style, url(data:…), image("data:…") or image-set("data:…" 1x). */
 function picturesInStyles(svg: string): StylePicture[] {
   const out: StylePicture[] = [];
   const pastSpace = (i: number) => { while (i < svg.length && /\s/.test(svg[i])) i++; return i; };
@@ -98,11 +98,21 @@ function picturesInStyles(svg: string): StylePicture[] {
     if (isPicture(svg.slice(from, from + 80))) out.push({ at, end: end + 1, quote, url: unescapeCss(svg.slice(from, to)), inUrl: true });
     return end + 1;
   };
+  /** The url, image or image-set right before a bracket, also in CSS escapes (u\72l), and where it starts. */
+  const nameAt = (open: number): { kind: string; at: number } | undefined => {
+    const before = svg.slice(Math.max(0, open - 80), open), kind = /(?:url|image-set|image)$/i.exec(unescapeCss(before))?.[0];
+    if (!kind) return undefined;
+    let k = before.length - kind.length;
+    while (k >= 0 && unescapeCss(before.slice(k)) !== kind) k--;
+    // (its first letter can be after a backslash of its own)
+    return k < 0 ? undefined : { kind: kind.toLowerCase(), at: open - before.length + (before[k - 1] === '\\' && before[k - 2] !== '\\' ? k - 1 : k) };
+  };
   let past = 0;
-  for (const m of svg.matchAll(/(url|image-set)\(/gi)) {
-    if (m.index < past) continue;
-    let i = m.index + m[0].length;
-    if (m[1].toLowerCase() === 'url') { past = readUrl(m.index, i); continue; }
+  for (let open = svg.indexOf('('); open >= 0; open = svg.indexOf('(', open + 1)) {
+    const name = open < past ? undefined : nameAt(open);
+    if (!name) continue;
+    let i = open + 1;
+    if (name.kind === 'url') { past = readUrl(name.at, i); continue; }
     // (its pictures, each a text or a url(...), up to its last bracket or the end of the style)
     for (let depth = 0; depth >= 0 && i < svg.length && !/[;<>]/.test(svg[i]);) {
       const quote = quoteAt(i);
@@ -110,11 +120,12 @@ function picturesInStyles(svg: string): StylePicture[] {
       else if (svg.startsWith('/*', i)) { const to = svg.indexOf('*/', i + 2); i = to < 0 ? svg.length : to + 2; }
       else if (quote) {
         const to = closing(i + quote.length, quote);
-        if (to < 0) break;
+        // (an apostrophe in the words of a title, where the text goes on past the next tag)
+        if (to < 0 || (!isPicture(svg.slice(i + quote.length, i + quote.length + 80)) && svg.slice(i, to).includes('<'))) break;
         const url = svg.slice(i + quote.length, to), end = to + quote.length;
         if (isPicture(url)) out.push({ at: i, end, quote, url: unescapeCss(url).trim(), inUrl: false });
         i = end;
-      } else if (/^url\($/i.test(svg.slice(i, i + 4))) i = readUrl(i, i + 4);
+      } else if (svg[i] === '(' && nameAt(i)?.kind === 'url') i = readUrl(nameAt(i)!.at, i + 1);
       else if (svg[i] === '&') { entity.lastIndex = i; i += entity.exec(svg)?.[0].length ?? 1; }
       else { if (svg[i] === '(') depth++; else if (svg[i] === ')') depth--; i++; }
     }
