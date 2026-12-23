@@ -2704,6 +2704,11 @@ class DocxReader {
     if (!Number.isInteger(id) || id < 0) return;
     if (el.localName === 'commentRangeStart') { this.cmtOpen.add(id); this.cmtMet.add(id); } else if (!this.cmtOpen.delete(id)) this.cmtEnds?.add(id);
   }
+  /** The comments that the text ends somewhere: one that never ends does not go on to the end of the document. */
+  private endedComments(): Set<number> {
+    return (this.cmtEnded ??= new Set(Array.from(this.pkg.xml(this.main)?.getElementsByTagNameNS(this.W, 'commentRangeEnd') ?? [], (e) => Number(this.a(e, 'id')))));
+  }
+  private cmtEnded: Set<number> | null = null;
   /** While a text box's text is read: the comments that end in it and began before it. */
   private cmtEnds: Set<number> | null = null;
 
@@ -4036,7 +4041,7 @@ class DocxReader {
       this.emitObject(ctx, o, r);
       for (const id of ends) if (this.cmtOpen.delete(id)) this.cmtSide.delete(id); else this.cmtEnds?.add(id);
       // (one that begins in it and ends further on goes on over the text up to there)
-      for (const id of begun) this.cmtOpen.add(id);
+      for (const id of begun) if (this.endedComments().has(id)) this.cmtOpen.add(id);
       // (and one on a point in a text box with no text; in a table's cell all go on the table)
       if (!ctx.cell) this.cmtOnObject(met, this.piece(ctx).runs, cmtLeft);
       return true;

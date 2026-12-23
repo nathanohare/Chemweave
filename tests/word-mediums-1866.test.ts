@@ -93,6 +93,8 @@ describe('comments and text boxes', () => {
   it('keeps one that begins in the box and ends after it on both', async () => {
     const body = `<w:p><w:r><w:t>Before </w:t></w:r>${box(`<w:p>${start(1)}<w:r><w:t>Yield</w:t></w:r></w:p>`)}<w:r><w:t> after</w:t></w:r>${end(1)}<w:r><w:t> rest</w:t></w:r></w:p>`;
     expect(marked((await readDocx(word(body, '', { 'comments.xml': comments(1) }))).doc)).toEqual(new Map([['Note 1', '[box] after']]));
+    // (one that never ends stays on the box)
+    expect(marked((await readDocx(word(body.replace('<w:commentRangeEnd w:id="1"/>', ''), '', { 'comments.xml': comments(1) }))).doc)).toEqual(new Map([['Note 1', '[box]']]));
   });
 });
 
@@ -206,6 +208,8 @@ describe('Word files, smaller things', () => {
     const blue = await recolored(fill, { color: '#0000ff' });
     expect(blue).toMatch(/<w14:srgbClr w14:val="0000FF"><w14:alpha w14:val="40000"\/>/i);
     expect(blue).not.toMatch(/w14:val="FF0000"/);
+    // (also in a document that does not say what color it was read with)
+    expect(await recolored(fill, { color: '#0000ff', wrx: undefined })).not.toMatch(/w14:val="FF0000"/);
   });
   it('leave a text fill as it is where the text was not given a color, whatever color the text has beside it', async () => {
     const red = '<w14:srgbClr w14:val="FF0000"><w14:alpha w14:val="40000"/></w14:srgbClr>', theme = '<w14:schemeClr w14:val="tx1"/>';

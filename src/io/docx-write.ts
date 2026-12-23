@@ -3216,14 +3216,16 @@ function textEffects(r: TextRun, color: string | undefined): string {
   const same: Partial<Record<(typeof W14_FX)[number], boolean>> = {
     shadow: !!r.shadow === !!was.shadow,
     textOutline: (r.outline ?? '').toLowerCase() === (was.outline ?? '') && r.outlineW === was.outlineW,
-    textFill: !!r.noFill === !!was.noFill && (r.transparency || 0) === (was.transparency || 0) && fillStill(r),
+    textFill: !!r.noFill === !!was.noFill && (r.transparency || 0) === (was.transparency || 0) && fillStill(r, kept.get('textFill')),
   };
   return W14_FX.map((k) => (kept.has(k) && same[k] !== false ? kept.get(k)! : made[k] ?? '')).join('');
 }
 
 /** Whether a run still has the color it was read with beside its kept text fill (docx-read.ts withFillColor): one given to it since wins over the fill, as Word shows the fill, not w:color. */
-function fillStill(r: TextRun): boolean {
-  const was = (keptRPr(r) as { fillBy?: string }).fillBy;
+function fillStill(r: TextRun, fill: string | undefined): boolean {
+  // (not known in a document read before that was kept: the fill's own color stands for it, where it gives one)
+  const own = fill && /<w14:solidFill\b/.test(fill) ? /<w14:srgbClr\b[^>]*?\bw14:val="([0-9a-fA-F]{6})"/.exec(fill)?.[1] : undefined;
+  const was = (keptRPr(r) as { fillBy?: string }).fillBy ?? (own && r.color ? `#${own}` : undefined);
   return was === undefined || (r.color ?? '').toLowerCase() === was.toLowerCase();
 }
 
