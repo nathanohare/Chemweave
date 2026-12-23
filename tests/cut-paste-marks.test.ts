@@ -8,7 +8,7 @@ import { docMode } from './doc-mode-harness';
 import { OBJECT_CHAR, newDocument, type DocText } from '../src/document/document';
 import type { ParaStyle } from '../src/model';
 import { bookmarksOf } from '../src/document/bookmarks';
-import { decideEverywhere } from '../src/document/revisions';
+import { decide, decideEverywhere } from '../src/document/revisions';
 import * as rt from '../src/richtext';
 
 const marked = (n: string): ParaStyle => ({ marks: [n], xe: [{ main: `Entry ${n}` }], ta: [{ short: n, long: `Citation ${n}`, cat: 1 }] });
@@ -280,4 +280,136 @@ describe('thousands of marked paragraphs put in with Track Changes', () => {
     // (a generous limit; about 90 s when each compared itself with all the others)
     expect(performance.now() - start).toBeLessThan(10000);
   }, 200_000);
+});
+
+describe('marks of text moved more than once, or partly put in, with Track Changes on', () => {
+  const all = ['1', '2', '3', '4', '5'];
+  /** Each bookmark, index entry and citation in the document, in order. */
+  const each = (t: Pick<DocText, 'paras'>) => [t.paras.flatMap((p) => p.marks ?? []), t.paras.flatMap((p) => p.xe ?? []).map((x) => x.main.slice(6)), t.paras.flatMap((p) => p.ta ?? []).map((x) => x.short)].map((x) => x.sort());
+  const edit = async (lines: string[], paras: ParaStyle[], steps: (string | [string, number, number, number?])[]) => {
+    const { f, take, paste } = await open(lines, paras, { track: true });
+    const was = shown(f.t);
+    for (const s of steps) {
+      if (typeof s === 'string') { f.ed.update({ ...f.t, track: s === 'on' } as DocText, 'Track Changes'); continue; }
+      take(s[0] as 'cut' | 'copy', s[1], s[2]);
+      await paste(s[3]);
+    }
+    return { f, was, yes: decideEverywhere(f.t, true), no: decideEverywhere(f.t, false) };
+  };
+  it('are there once when text the document had is cut with a paragraph typed after it', async () => {
+    const { f, take, paste } = await open(['Alpha one', 'End'], [marked('A'), bare], { track: true });
+    f.ed.replace(9, 9, [{ text: '\nBeta two' }], [bare, marked('B')]);
+    expect(shown(f.t)).toEqual([`Alpha one${on('A')}`, `Beta two${on('B')}`, 'End[||]']);
+    take('cut', 5, 14);
+    await paste();
+    const once = [['A', 'B'], ['A', 'B'], ['A', 'B']];
+    expect(each(f.t)).toEqual(once);
+    expect(shown(decideEverywhere(f.t, true))).toEqual([`Alpha one${on('A')}`, `Beta two${on('B')}`, 'End[||]']);
+  }, 60000);
+  it('are there once after a second move that takes text moved before', async () => {
+    const { was, yes, no } = await edit(['hij mno hij', 'rst', 'cde ab', 'fg', 'hij cde'], all.map(marked), [['cut', 12, 33, 4], ['cut', 0, 16, 21]]);
+    expect(each(yes)).toEqual([all, all, all]);
+    expect(shown(no)).toEqual(was);
+  }, 60000);
+  it.each([
+    [['abc', 'abc', 'abc'], [['cut', 4, 9, 2], ['cut', 2, 11, 5]]],
+    [['fg', 'fg'], [['cut', 1, 5, 2], ['cut', 2, 9, 5]]],
+    [['', 'cde ab', '', 'cde ab', ''], [['cut', 9, 16, 2], ['cut', 5, 10, 18]]],
+    [['rst', 'rst', 'rst', 'rst'], [['cut', 0, 12, 9], ['cut', 11, 13, 13]]],
+    [['rst', 'rst', 'rst', 'rst'], [['cut', 2, 14, 14], ['cut', 21, 27, 7]]],
+  ] as [string[], [string, number, number, number][]][])('are there once, or as they were, after two moves in %j', async (lines, steps) => {
+    const names = all.slice(0, lines.length);
+    const { was, yes, no } = await edit(lines, names.map(marked), steps);
+    expect(each(yes)).toEqual([names, names, names]);
+    expect(shown(no)).toEqual(was);
+  }, 60000);
+  it('are there once after a move with Track Changes on and one with it off', async () => {
+    const names = all.slice(0, 4);
+    const { yes, no } = await edit(['abc', 'xy z', 'fg', 'rst'], names.map(marked), [['cut', 9, 12, 12], 'off', ['cut', 1, 9, 6]]);
+    expect(each(yes)).toEqual([names, names, names]);
+    expect(each(no)).toEqual([names, names, names]);
+  }, 60000);
+  it.each([undefined, 0, 2, 9, 10, 14, 18])('of a copy across a paragraph break are gone when it is rejected (pasted at %s)', async (at) => {
+    const { was, no } = await edit(['Alpha one', 'Beta two', 'End'], [marked('A'), marked('B'), bare], [['copy', 6, 14, at]]);
+    expect(shown(no)).toEqual(was);
+  }, 60000);
+  it('of a whole paragraph copied stay when the copy is accepted, and are its own from then on', async () => {
+    const { f, take, paste } = await open(['Alpha', 'End'], [marked('A'), bare], { track: true });
+    take('copy', 0, 6);
+    await paste(6);
+    f.ed.update(decideEverywhere(f.t, true), 'Accept All');
+    expect(shown(f.t)).toEqual([`Alpha${on('A')}`, 'Alpha[|A|A]', 'End[||]']);
+    // (typed before it and rejected: the entry is the paragraph's)
+    f.ed.replace(6, 6, [{ text: 'New\n' }]);
+    expect(shown(decideEverywhere(f.t, false))).toEqual([`Alpha${on('A')}`, 'Alpha[|A|A]', 'End[||]']);
+  }, 60000);
+  it('go back to a paragraph moved away when text was typed where it was', async () => {
+    const { f, take, paste } = await open(['xy', 'q', 'abc'], [marked('1'), marked('2'), marked('3')], { track: true });
+    const was = shown(f.t);
+    take('cut', 3, 5);
+    await paste(6);
+    f.ed.replace(3, 3, [{ text: 'Z' }]);
+    expect(shown(decideEverywhere(f.t, false))).toEqual(was);
+  }, 60000);
+  it.each([
+    [['xy', '', 'abc'], [['cut', 3, 4, 5], ['cut', 4, 5, 3]]],
+    [['abc', 'rst'], [['cut', 2, 5, 0], ['cut', 8, 9, 3], ['cut', 1, 8, 4]]],
+    [['', 'rst'], [['cut', 0, 1, 4], ['cut', 3, 4, 0]]],
+  ] as [string[], [string, number, number, number][]][])('are as they were when moves over each other in %j are rejected', async (lines, steps) => {
+    const { was, no } = await edit(lines, all.slice(0, lines.length).map(marked), steps);
+    expect(shown(no)).toEqual(was);
+  }, 60000);
+  it('stay on a paragraph pasted text was cut out of again', async () => {
+    const { was, no } = await edit(['Intro', 'Aaaa', 'Outro'], [bare, marked('A'), bare], [['copy', 0, 8, 6], ['cut', 10, 18, 24]]);
+    expect(shown(no)).toEqual(was);
+  }, 60000);
+  it('stay in the table cell when text is moved out of it and that is rejected', async () => {
+    const cell = { kind: 'table', table: { cols: [200], head: 0, rows: [[{ runs: [{ text: 'Aaaa\nBbbb\nTail' }], paras: [marked('A'), marked('B'), bare] }]] } };
+    const { f, dm, paste } = await open([OBJECT_CHAR, 'End'], [bare, bare], { track: true, runs: [{ text: OBJECT_CHAR, obj: 1 }, { text: '\nEnd' }], objects: { 1: cell } } as never);
+    (dm as never as { startCell(id: number, r: number, c: number): boolean }).startCell(1, 0, 0);
+    f.box!.ed.select(0, 9);
+    const e = new Event('cut', { bubbles: true, cancelable: true });
+    Object.defineProperty(e, 'clipboardData', { value: { setData: () => {}, getData: () => '', types: [], files: [] } });
+    document.querySelector('.doc-input')!.dispatchEvent(e);
+    const inCell = (t: DocText) => shown((t.objects[1] as unknown as { table: { rows: DocText[][] } }).table.rows[0][0]);
+    const own = (dm as never as { clip: { text: string } }).clip;
+    expect(own.text).toBe('Aaaa\nBbbb');
+    (dm as never as { stopBox(): void }).stopBox();
+    await paste(5);
+    expect(inCell(f.t).slice(0, 2)).toEqual([`Aaaa${on('A')}`, `Bbbb${on('B')}`]);
+    expect(inCell(decideEverywhere(f.t, false))).toEqual([`Aaaa${on('A')}`, `Bbbb${on('B')}`, 'Tail[||]']);
+  }, 60000);
+  it('stay on moved text when text typed before it is deleted again', async () => {
+    const { f, take, paste } = await open(['Alpha', 'Beta', 'End'], [marked('A'), marked('B'), bare], { track: true });
+    take('cut', 0, 6);
+    await paste(8);
+    const at = rt.plainText(f.t.runs).indexOf('Alpha', 6);
+    f.ed.replace(at, at, [{ text: 'Q' }]);
+    f.ed.replace(at, at + 1, []);
+    expect(each(decideEverywhere(f.t, true))).toEqual([['A', 'B'], ['A', 'B'], ['A', 'B']]);
+  }, 60000);
+  it('of a copy\'s second paragraph stay when its first is rejected, or deleted with the start of the second', async () => {
+    const { f, take, paste } = await open(['Alpha', 'Beta', 'End'], [marked('A'), marked('B'), bare], { track: true });
+    take('copy', 0, 11);
+    await paste(11);
+    expect(shown(decide(f.t, false, 11, 17))[2]).toBe('Beta[|B|B]');
+    f.ed.replace(11, 19, []);
+    expect(shown(f.t)[2]).toBe('ta[|A+B|A+B]');
+    expect(shown(decideEverywhere(f.t, false))).toEqual([`Alpha${on('A')}`, `Beta${on('B')}`, 'End[||]']);
+  }, 60000);
+  it('of an empty last paragraph are as they were when two moves of its line break are rejected', async () => {
+    const { was, no } = await edit(['cde', ''], [marked('1'), marked('2')], [['cut', 3, 4, 4], ['cut', 2, 5, 3]]);
+    expect(shown(no)).toEqual(was);
+  }, 60000);
+  it('of a copy stay when only text typed inside it is rejected, or part of it is deleted', async () => {
+    const { f, take, paste } = await open(['Alpha one', 'Beta two', 'End'], [marked('A'), marked('B'), bare], { track: true });
+    take('copy', 0, 19);
+    await paste(19);
+    const at = 19 + 3;
+    f.ed.replace(at, at, [{ text: 'X\nY' }]);
+    expect(shown(decide(f.t, false, at, at + 3)).slice(2, 4)).toEqual(['Alpha one[|A|A]', 'Beta two[|B|B]']);
+    f.ed.undo();
+    f.ed.replace(at, at + 9, []);
+    expect(shown(f.t)[2]).toBe('Alpta two[|A+B|A+B]');
+  }, 60000);
 });
