@@ -3,7 +3,7 @@ Fixed: Reaction cycles: deleting a step's arrow no longer leaves its small reage
 Fixed: Canvas: a frame or reaction step no longer keeps naming something that was made and taken away again in the same change.
 Fixed: Reaction steps: a structure drawn at the end of a curved arrow whose only starting material or product was deleted is now read as its new one, as it already was for a straight arrow.
 Fixed: Canvas: a frame whose contents were all deleted now stays empty when the file is opened again, instead of taking in whatever lies inside it; Fit Now in the Style panel fills it again.
-Fixed: ChemDraw files: a bond of order 2.5 or 3.5 kept from a file is now shown as that in the Style panel, and picking the order it is drawn as (Double or Triple) there now changes it.
+Fixed: ChemDraw files: a bond of order 2.5 or 3.5 kept from a file is now shown as that in the Style panel, and choosing the order it is drawn as (Double or Triple) there now changes it.
 Fixed: Design: a flipped shape filled with a picture now keeps its flipped outline in exported pictures and copies.
 Fixed: Slides: a highlight with effects (a glow or shadow) on a ChemDraw object hidden in PowerPoint is no longer drawn.
 Fixed: Analysis panel and Spreadsheet: the isotope pattern of a very large formula now always includes its tallest peak.
