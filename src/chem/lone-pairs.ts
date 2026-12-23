@@ -13,7 +13,7 @@
 // (One drawn for an arrow is placed by pairStarts in mechanism.ts, which may set it at 90° to the bond the arrow goes to.)
 // The atom's charge is placed after its pairs (charge-signs.ts), in a corner they leave.
 
-import { isMetalAtom, outsideValence } from '../model';
+import { isMetalAtom, isOxideBond, outsideValence } from '../model';
 import type { Arrow, Atom, Doc, Shape } from '../model';
 import { plainText } from '../richtext';
 import { angleOf, DEG, dist, fromAngle, normAngle, perp, type Rect, type Vec } from '../geom';
@@ -259,7 +259,9 @@ function headElectrons(doc: Doc, id: number): Electrons | null {
   for (const b of g.bonds) if (b.a === 0 || b.b === 0) bonds += b.order;
   const v = head.z === 2 ? 2 : group - 10, charge = (head.charge ?? 0) || a.charge;
   // (a label that leaves its hydrogens unsaid still has them: the three of Me)
-  const h = head.hCount ?? (hasImplicitH(head.z) ? implicitHydrogens(head.z, bonds, charge) : 0);
+  // (nor has the O of an N-oxide drawn N→O any)
+  const oxide = (doc.adj.get(id) ?? []).some((b) => { const x = doc.bonds.get(b)!; return x.a2 === id && isOxideBond(doc, x); });
+  const h = oxide ? 0 : head.hCount ?? (hasImplicitH(head.z) ? implicitHydrogens(head.z, bonds, charge) : 0);
   // (the N of an NH in a ring drawn with a circle)
   bonds += circledShift(head.z, orders, v - charge - bonds - h - (a.radical === 'doublet' ? 1 : 0));
   return { v, h, bonds, nb: v - charge - bonds - h - given, dative: given + taken };

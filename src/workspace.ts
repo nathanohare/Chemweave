@@ -53,6 +53,15 @@ export type Mode = 'drawing' | 'slides' | 'sheet' | 'document' | 'design' | 'si'
 
 /** How long opening a file waits for the same file's earlier open to finish before opening it anyway. */
 const OPEN_WAIT_MS = 30_000;
+/** Whether `done` came within `ms`. */
+async function within(done: Promise<void>, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const settled = await Promise.race([done.then(() => true), new Promise<boolean>((r) => { timer = setTimeout(() => r(false), Math.max(0, ms)); })]);
+  clearTimeout(timer);
+  return settled;
+}
+/** A browser's file read again after a save to it; `unsaved`: the save left it empty, and these are the bytes from before. */
+type SavedSince = { bytes: Uint8Array; stamp?: FileStamp; unsaved?: boolean };
 
 export interface Tab {
   id: number;
@@ -1029,7 +1038,16 @@ export class Workspace {
     const at = (): OpenAt => ({ behind: !!o.behind, into: o.into, listedBy: o.listedBy });
     // (a workspace or an SI project opens others, and makes no tab of its own: not held)
     const ext = extensionOf(file);
-    if (ref.kind === 'handle' && ext !== WORKSPACE.extension && ext !== CHEMSI.extension && ext !== 'zip') return this.openHandle(ref.handle, () => this.openBytesNow(bytes, name, ref, file, stamp, at()));
+    if (ref.kind === 'handle' && ext !== WORKSPACE.extension) {
+      const open = (s: SavedSince | null) => this.openBytesNow(s?.bytes ?? bytes, name, s?.unsaved ? { kind: 'none' } : ref, file, s ? s.stamp : stamp, at());
+      try {
+        // (a project isn't held for an earlier opening, but its file may be being saved as any other)
+        return await (ext === CHEMSI.extension || ext === 'zip' ? this.savedSince(ref.handle, bytes).then(open) : this.openHandle(ref.handle, bytes, open));
+      } catch (e) {
+        await showError(`Could not open ${name}: ${e instanceof Error ? e.message : String(e)}`);
+        return false;
+      }
+    }
     if (ref.kind !== 'path' || ext === WORKSPACE.extension || ext === CHEMSI.extension) return this.openBytesNow(bytes, name, ref, file, stamp, at());
     for (const [path, run] of this.opening) {
       if (!samePath(path, ref.path)) continue;
@@ -1047,24 +1065,54 @@ export class Workspace {
   /** The browser's files being opened now (Chrome and Edge), in the order asked, each with when it is done. */
   private openingHandles: { handle: FileHandle; done: Promise<void> }[] = [];
 
-  /** `open` a browser's file once an earlier opening of the same one is done, so it finds that one's tab. */
-  private async openHandle(handle: FileHandle, open: () => Promise<boolean>): Promise<boolean> {
+  /**
+   * `open` a browser's file once an earlier opening of the same one is done, so it finds that one's tab; and once every
+   * save to it is (`savedSince`).
+   */
+  private async openHandle(handle: FileHandle, bytes: Uint8Array, open: (since: SavedSince | null) => Promise<boolean>): Promise<boolean> {
     const earlier = [...this.openingHandles];
     let finish = () => {};
     const me = { handle, done: new Promise<void>((r) => { finish = r; }) };
     this.openingHandles.push(me);
     try {
-      for (const o of earlier) {
-        if (!(await sameFile(o.handle, handle))) continue;
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        await Promise.race([o.done, new Promise<void>((r) => { timer = setTimeout(r, OPEN_WAIT_MS); })]);
-        clearTimeout(timer);
-      }
-      return await open();
+      for (const o of earlier) if (await sameFile(o.handle, handle)) await within(o.done, OPEN_WAIT_MS);
+      return await open(await this.savedSince(handle, bytes));
     } finally {
       finish();
       this.openingHandles.splice(this.openingHandles.indexOf(me), 1);
     }
+  }
+
+  /**
+   * What a browser's file holds once the saves to it are done, when `bytes` may have been read during one: the browser
+   * empties a file as it is chosen to be saved over, before it is written. Null when `bytes` are the file's as it stands.
+   */
+  private async savedSince(handle: FileHandle, bytes: Uint8Array): Promise<SavedSince | null> {
+    let waited = false;
+    const until = Date.now() + OPEN_WAIT_MS;
+    for (let again = true; again;) {
+      again = false;
+      // (looked for again after each: a second save may have come meanwhile)
+      for (const g of [...this.going]) {
+        if (!(await sameFile(g.handle, handle))) continue;
+        waited = true;
+        if (!(await within(g.over, until - Date.now()))) {
+          if (bytes.length) return null;
+          throw new Error('It is still being saved. Open it again once that is done.');
+        }
+        again = true;
+        break;
+      }
+    }
+    // (empty bytes: read just before a save that is over by now)
+    if (!waited && bytes.length) return null;
+    // (open already: opening it goes to its tab, whatever the file holds)
+    for (const t of [...this.tabs]) if (t.ref.kind === 'handle' && await sameFile(t.ref.handle, handle)) return null;
+    const file = await handle.getFile();
+    const now = new Uint8Array(await file.arrayBuffer());
+    // (a save that failed left the file empty: what it held before opens as a new file, not lost)
+    if (!now.length && bytes.length) return { bytes, unsaved: true };
+    return { bytes: now, stamp: { modified: file.lastModified, size: file.size } };
   }
 
   /** Whether a file on disk is another tab's own (not one of the windows of this tab's document). */

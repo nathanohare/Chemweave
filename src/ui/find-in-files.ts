@@ -34,11 +34,11 @@ export interface FindInFilesHost {
   pickFolder(start: string): Promise<string | null>;
   listFolder(path: string, extensions: string[], sub: boolean): Promise<Listing>;
   /** The structure selected in the drawing showing, as SMILES; a string says why there is none. */
-  selected(): Promise<{ smiles: string; label?: string } | string>;
+  selected(): Promise<{ smiles: string; label?: string; unit?: string } | string>;
   /** RDKit's SMILES for a name or SMILES typed. */
   toSmiles(text: string): Promise<string | { error: string }>;
   /** How files are read and searched. */
-  deps: Pick<SearchDeps, 'read' | 'found' | 'smiles' | 'contains' | 'since'>;
+  deps: Pick<SearchDeps, 'read' | 'found' | 'smiles' | 'polymer' | 'contains' | 'since'>;
   index: { read(): Promise<FileIndex>; write(ix: FileIndex): Promise<void> };
   /** Open a file found, at the structure. */
   open(h: Hit): Promise<void>;
@@ -77,27 +77,27 @@ export class FindInFilesWindow {
   private running = false;
   private stop = false;
   /** The SMILES searched for, when it came from a drawing (else what is typed is read). */
-  private drawn: { smiles: string; text: string } | null = null;
+  private drawn: { smiles: string; text: string; unit?: string } | null = null;
   /** The name put in front of the structure in the box ("Compound 4" of "Compound 4: c1ccccc1"), kept while the box is edited. */
   private label: string | null = null;
 
   constructor(private host: FindInFilesHost) {}
 
   /** Show the window; `smiles` (a compound from the library, say) starts in the box. */
-  async open(start?: { smiles: string; label?: string }): Promise<void> {
+  async open(start?: { smiles: string; label?: string; unit?: string }): Promise<void> {
     if (!this.d) this.build();
-    if (start) this.setQuery(start.smiles, start.label);
+    if (start) this.setQuery(start.smiles, start.label, start.unit);
     else if (!this.query.value) {
       const sel = await this.host.selected();
-      if (typeof sel !== 'string') this.setQuery(sel.smiles, sel.label);
+      if (typeof sel !== 'string') this.setQuery(sel.smiles, sel.label, sel.unit);
     }
     if (!this.d!.open) this.d!.showModal();
     (this.folder.value ? this.query : this.folder).focus();
   }
 
-  private setQuery(smiles: string, label?: string): void {
+  private setQuery(smiles: string, label?: string, unit?: string): void {
     const text = label ? `${label}: ${smiles}` : smiles;
-    this.drawn = { smiles, text };
+    this.drawn = { smiles, text, ...(unit ? { unit } : {}) };
     this.label = label ?? null;
     this.query.value = text;
   }
@@ -160,7 +160,7 @@ export class FindInFilesWindow {
   private async useSelected(): Promise<void> {
     const sel = await this.host.selected();
     if (typeof sel === 'string') { this.host.flash(sel, 6000); return; }
-    this.setQuery(sel.smiles, sel.label);
+    this.setQuery(sel.smiles, sel.label, sel.unit);
   }
 
   /** The row for a structure found. */
@@ -223,6 +223,8 @@ export class FindInFilesWindow {
 
   private async run(folder: string): Promise<void> {
     let smiles = this.drawn?.text === this.query.value ? this.drawn.smiles : '';
+    // (a polymer's repeat unit, by which files are searched for it)
+    const unit = smiles ? this.drawn?.unit : undefined;
     if (!smiles) {
       if (!this.query.value.trim()) { this.host.flash('Type a name or SMILES, or select a structure and click Use Selected.', 6000); return; }
       const was = this.status.textContent;
@@ -272,7 +274,7 @@ export class FindInFilesWindow {
           this.addRows();
         },
         hit: (h) => { this.hits.push(h); },
-      });
+      }, unit);
       if (r.read && !unread) await this.host.index.write(ix).catch(() => {});
       const files = new Set(r.hits.map((h) => h.path)).size;
       const secs = ((Date.now() - t0) / 1000).toFixed(1);

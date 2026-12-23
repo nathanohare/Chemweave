@@ -163,15 +163,16 @@ export class Ruler {
     return (g.para.list && g.list) || { mark: 0, text: 0 };
   }
 
-  /** Points from the left margin at an x across the ruler. */
+  /** Points from the left margin at an x across the ruler (from the right one in a right-to-left paragraph, whose indents and tab stops are measured from there). */
   private ptAt(x: number, free: boolean): number {
     const g = this.geo!;
-    const pt = (x - g.colLeft) / g.zoom;
+    const pt = (g.para.rtl ? g.colRight - x : x - g.colLeft) / g.zoom;
     return free ? Math.round(pt * 100) / 100 : Math.round((Math.round(pt / scale().snap) * scale().snap) * 1e4) / 1e4;
   }
 
   private xAt(pt: number): number {
-    return this.geo!.colLeft + pt * this.geo!.zoom;
+    const g = this.geo!;
+    return g.para.rtl ? g.colRight - pt * g.zoom : g.colLeft + pt * g.zoom;
   }
 
   private gripAt(x: number, y: number): Grip | null {
@@ -194,8 +195,8 @@ export class Ruler {
     switch (g.kind) {
       case 'first': return 'First Line Indent';
       case 'hang': return 'Hanging Indent';
-      case 'left': return 'Left Indent (moves the first line with it)';
-      case 'right': return 'Right Indent';
+      case 'left': return `${this.geo?.para.rtl ? 'Right' : 'Left'} Indent (moves the first line with it)`;
+      case 'right': return `${this.geo?.para.rtl ? 'Left' : 'Right'} Indent`;
       case 'tab': return `${KIND_NAME[this.marks().tabs[g.i].kind]}: drag to move it, or down off the ruler to remove it`;
     }
   }
@@ -299,9 +300,11 @@ export class Ruler {
     const step = (major / parts) * g.zoom;
     // (zoomed out, only the numbers there is room for)
     const every1 = [1, 2, 5, 10, 20, 50].find((n) => n * major * g.zoom >= 14) ?? 100;
-    const from = Math.ceil((g.pageLeft - g.colLeft) / step), to = Math.floor((g.pageRight - g.colLeft) / step);
+    // (from the right margin in a right-to-left paragraph)
+    const rtl = !!g.para.rtl, zero = rtl ? g.colRight : g.colLeft;
+    const from = Math.ceil((g.pageLeft - zero) / step), to = Math.floor((g.pageRight - zero) / step);
     for (let k = from; k <= to; k++) {
-      const x = Math.round(g.colLeft + k * step) + 0.5;
+      const x = Math.round(zero + k * step) + 0.5;
       // (half a unit has the longest tick, a quarter a shorter one, an eighth the shortest)
       const part = Math.abs(k % parts) / parts;
       if (!part) { if (k && (k / parts) % every1 === 0) ctx.fillText(String(Math.abs(k / parts)), x, 15); }
@@ -327,8 +330,9 @@ export class Ruler {
       ctx.globalAlpha = ghost ? 0.3 : 1;
       ctx.beginPath();
       const y = H - 5;
-      if (t.kind === 'left') { ctx.moveTo(x, y - 7); ctx.lineTo(x, y); ctx.lineTo(x + 5, y); }
-      else if (t.kind === 'right') { ctx.moveTo(x, y - 7); ctx.lineTo(x, y); ctx.lineTo(x - 5, y); }
+      // (a stop that lines text up at its start has it at the left of the stop in a right-to-left paragraph)
+      if (t.kind === (rtl ? 'right' : 'left')) { ctx.moveTo(x, y - 7); ctx.lineTo(x, y); ctx.lineTo(x + 5, y); }
+      else if (t.kind === (rtl ? 'left' : 'right')) { ctx.moveTo(x, y - 7); ctx.lineTo(x, y); ctx.lineTo(x - 5, y); }
       else { ctx.moveTo(x, y - 7); ctx.lineTo(x, y); ctx.moveTo(x - 4, y); ctx.lineTo(x + 4, y); }
       ctx.stroke();
       if (t.kind === 'decimal') ctx.fillRect(x + 2, y - 4, 1.6, 1.6);
