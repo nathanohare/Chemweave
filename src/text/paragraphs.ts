@@ -316,7 +316,7 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
     mid[0] = cleanPara({ ...got, ...keep });
     // (paragraphs pasted over themselves: an entry that comes back with them is not put in a second time; the last one, when
     // none of its text was replaced, keeps its own)
-    const own = !(end > start && b > a) ? base : restWhole && !apart ? withMarksOf(withoutSame(all[a], insertedParas), all[b]) : withoutSame(base, insertedParas);
+    const own = !(end > start && b > a) ? base : (restWhole && !apart) || below ? withMarksOf(withoutSame(all[a], insertedParas), all[b]) : withoutSame(base, insertedParas);
     if (below) mid[breaks] = withPastedMarks(mid[breaks], own, mid[breaks]);
     else mid[0] = withPastedMarks(mid[0], own, got);
   } else if (insertedParas?.[0] && breaks > 0) {
@@ -325,7 +325,8 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
     // (and what follows a last line break has the marks given for it: a line's end cut and put right back)
     if (endsLine && !apart) mid[breaks] = withMarksOf(mid[breaks], insertedParas[breaks]);
   }
-  if (tail) mid[breaks] = withMarksOf(mid[breaks], insertedParas && !restWhole ? withoutSame(all[b], insertedParas) : all[b]);
+  // (less only what the paragraph it ends in brings: one that says the same in another of them is of other text)
+  if (tail) mid[breaks] = withMarksOf(mid[breaks], all[b]);
   // (one list item pasted where a paragraph has no other text: that paragraph is an item now, as in Word)
   const item = insertedParas?.[0];
   if (item?.list && !breaks && inserted && !base.list && atStart && (end === text.length || text[end] === '\n')) {
