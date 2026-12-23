@@ -263,13 +263,13 @@ const TOO_LONG = 'too long';
 class Unreadable {
   constructor(readonly message: string) {}
 }
-/** A name's formula with a relative reference (Sheet1!A1 with no $): another cell for each formula that uses the name. */
+/** A name's formula with a relative reference (Sheet1!A1 with no $) so far from the cell using it that which way it goes can't be told. */
 class RelativeName extends Unreadable {}
 
 /**
  * A formula's parsed tokens (Rgce, BIFF8) as text without its =, for the cell at row, col
  * (shared formulas' relative references are counted from it; null for a defined name's formula, which has no cell of its own:
- * one with a relative reference throws RelativeName, as names here always mean the same cells). Throws Unreadable for parts
+ * its relative references are written as cell A1 reads them, as names keep them, and RelativeName is thrown for one that can't be). Throws Unreadable for parts
  * this program doesn't read (array constants, data tables, add-in functions).
  */
 export function formulaText(d: Uint8Array, at: number, end: number, row: number | null, col: number, world: FormulaWorld, breaks: number[] = []): string {
@@ -277,8 +277,14 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number 
   const pop = () => { const v = st.pop(); if (v === undefined) throw new Unreadable('stack'); return v; };
   const ref = (rw: number, cl: number, rel: boolean) => {
     const rowRel = (cl & 0x8000) !== 0, colRel = (cl & 0x4000) !== 0;
-    if (row === null && (rowRel || colRel)) throw new RelativeName('relative reference in a name');
     let r = rw, c = cl & 0x3fff;
+    if (row === null) {
+      // (a name's: offsets from the cell using it, round the edges of a sheet of 65,536 rows and 256 columns. Here they go round
+      // this program's larger one, so one more than halfway between forward and back can't be told, and the name is left out)
+      if (rowRel) { if (rw >= 0x8000 && rw < 0xc000) throw new RelativeName('far rows'); r = rw < 0x8000 ? rw : rw - 65536 + MAX_ROWS; }
+      if (colRel) { const by = c & 0xff; if (by >= 0x80 && by < 0xc0) throw new RelativeName('far columns'); c = by < 0x80 ? by : by - 256 + MAX_COLS; }
+      return `${colRel ? '' : '$'}${colName(c)}${rowRel ? '' : '$'}${r + 1}`;
+    }
     if (rel) {
       // shared formulas: relative parts are offsets from the cell (rows 16-bit, columns 8-bit)
       if (rowRel) r = (row! + ((rw << 16) >> 16) + 65536) % 65536;
@@ -384,7 +390,7 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number 
 }
 
 /**
- * Take the names with relative references, and those that use them, out of `world` ('': a formula that uses one is
+ * Take the names whose relative references can't be told (RelativeName), and those that use them, out of `world` ('': a formula that uses one is
  * unreadable, and shows the value last calculated). Gives how many.
  */
 function blankRelativeNames(recs: { builtin: boolean; d: Uint8Array; at: number; cce: number; breaks: number[] }[], world: FormulaWorld): number {
@@ -814,7 +820,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   const unread = unreadFormulas - longCells;
   if (!biff8) warnings.push('This is an Excel 5 or 95 workbook: its formulas open as their last calculated values.');
   else if (unread) warnings.push(`${unread} formula${unread > 1 ? 's' : ''} could not be read and ${unread > 1 ? 'show' : 'shows'} the value Excel last calculated.`);
-  if (relativeNames) warnings.push(`${relativeNames} defined name${relativeNames > 1 ? 's' : ''} with relative references ${relativeNames > 1 ? 'were' : 'was'} left out.`);
+  if (relativeNames) warnings.push(`${relativeNames} defined name${relativeNames > 1 ? 's' : ''} with relative references to cells far away ${relativeNames > 1 ? 'were' : 'was'} left out.`);
   if (blanksLeft) warnings.push(`The formatting of ${blanksLeft.toLocaleString('en-US')} empty cell${blanksLeft > 1 ? 's' : ''} was left out (more than ${MAX_BLANK_CELLS.toLocaleString('en-US')} formatted empty cells outside large blocks).`);
   if (longCells) warnings.push(`${longCells.toLocaleString('en-US')} long formula${longCells > 1 ? 's show their last calculated values' : ' shows its last calculated value'}: the workbook has more of them than can be read here.`);
   if (longNames) warnings.push(`${longNames.toLocaleString('en-US')} defined name${longNames > 1 ? 's' : ''} with a long formula ${longNames > 1 ? 'were' : 'was'} left out: the workbook has more long formulas than can be read here.`);
