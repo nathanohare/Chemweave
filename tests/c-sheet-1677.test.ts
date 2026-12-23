@@ -10,7 +10,7 @@ import { Workbook, type CellBlock } from '../src/sheet/workbook';
 import { pasteSpecial } from '../src/sheet/data-tools';
 import { parsePasted } from '../src/sheet/csv';
 import { newTable } from '../src/sheet/table-styles';
-import { writeResult } from '../src/sheet/query-sheet';
+import { wouldTrimAdded, writeResult } from '../src/sheet/query-sheet';
 import type { Query } from '../src/sheet/query';
 import { readXlsx, writeXlsx } from '../src/io/xlsx';
 import { textRun } from '../src/sheet/text-run';
@@ -163,6 +163,43 @@ describe('deleting a table\'s header row', () => {
     expect(s.filter?.range).toEqual(block(0, 0, 2, 1));
     expect(s.shownText(0, 1)).toBe('MW');
     expect(s.shownText(1, 1)).toBe('18');
+  });
+
+  it('refreshing its query keeps the columns added by hand beside their records', () => {
+    const { wb, s } = book([]);
+    const q = { id: 1, name: 'Data', source: { kind: 'text', file: 'data.csv' }, steps: [] } as unknown as Query;
+    const result = { cols: ['Compound', 'MW'], types: ['text', 'number'], rows: [['water', 18], ['ethanol', 46]] } as Parameters<typeof writeResult>[2];
+    const { table } = wb.edit('Load', () => writeResult(s, { row: 0, col: 0 }, result, null, q))!;
+    q.loaded = result.cols;
+    wb.edit('Type', () => {
+      ['Note', 'dry', 'wet'].forEach((v, r) => s.setInput(r, 2, v));
+      ['Double', '=B2*2', '=B3*2'].forEach((v, r) => s.setInput(r, 3, v));
+      s.setNote(1, 2, { text: 'first' });
+      s.setTables(s.tables.map((t) => ({ ...t, range: block(0, 0, 2, 3), columns: undefined })));
+    });
+    wb.edit('Delete Rows', () => s.deleteRows(0, 1));
+    const own = s.tables.find((t) => t.id === table.id)!;
+    expect(own.header).toBe(false);
+    expect(wouldTrimAdded(s, own, result, q)).toBe(false);
+    wb.edit('Refresh', () => writeResult(s, { row: 0, col: 0 }, result, own, q));
+    expect([0, 1, 2].map((r) => [0, 1, 2, 3].map((c) => s.shownText(r, c)))).toEqual([['Compound', 'MW', 'Note', 'Double'], ['water', '18', 'dry', '36'], ['ethanol', '46', 'wet', '92']]);
+    expect([0, 1, 2].map((r) => s.noteAt(r, 2)?.text ?? null)).toEqual([null, 'first', null]);
+    // (and a second refresh moves nothing)
+    wb.edit('Refresh', () => writeResult(s, { row: 0, col: 0 }, result, s.tables[0], q));
+    expect([1, 2].map((r) => [s.shownText(r, 2), s.shownText(r, 3)])).toEqual([['dry', '36'], ['wet', '92']]);
+  });
+
+  it('refreshing its query sums the Total Row over every record', () => {
+    const { wb, s } = book([]);
+    const q = { id: 1, name: 'Data', source: { kind: 'text', file: 'data.csv' }, steps: [] } as unknown as Query;
+    const result = { cols: ['Compound', 'MW'], types: ['text', 'number'], rows: [['water', 18], ['ethanol', 46]] } as Parameters<typeof writeResult>[2];
+    wb.edit('Load', () => writeResult(s, { row: 0, col: 0 }, result, null, q));
+    q.loaded = result.cols;
+    wb.edit('Total', () => { s.setInput(3, 0, 'Total'); s.setInput(3, 1, '=SUM(B2:B3)'); s.setTables(s.tables.map((t) => ({ ...t, totals: true, range: block(0, 0, 3, 1) }))); });
+    wb.edit('Delete Rows', () => s.deleteRows(0, 1));
+    wb.edit('Refresh', () => writeResult(s, { row: 0, col: 0 }, result, s.tables[0], q));
+    expect(s.tables[0]).toMatchObject({ header: true, range: block(0, 0, 3, 1) });
+    expect([0, 1, 2, 3].map((r) => s.shownText(r, 1))).toEqual(['MW', '18', '46', '64']);
   });
 
   it('leaves the header row on when only records are deleted', () => {

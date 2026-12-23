@@ -75,17 +75,21 @@ export function addedColumns(s: Sheet, own: TableDef, t: QTable, q: Query): { co
     // a query column: one it loaded last, or (an older file that can't say) any in the new results; when it
     // knows what it loaded, a header new to the results over a column made by hand is the hand's
     if (fresh.has(h) && h && (!loaded || loaded.has(h))) { after = h; continue; }
-    if (loaded ? loaded.has(h) && h : !madeByHand(s, O, c)) continue;
+    if (loaded ? loaded.has(h) && h : !madeByHand(s, own, c)) continue;
     out.push({ col: c, after });
   }
   return out;
 }
 
+/** A table's first record row: the one under its headers, or its first where the header row was deleted. */
+const firstRecord = (t: TableDef): number => t.range.r1 + (t.header ? 1 : 0);
+
 /** Whether a table column holds something a query never loads: a structure, a formula or a property column. */
-function madeByHand(s: Sheet, O: Range, c: number): boolean {
+function madeByHand(s: Sheet, own: TableDef, c: number): boolean {
+  const O = own.range;
   // a property column (Chemistry ▸ Insert Property Column) is one too
   if (ownDef(s, O, c)) return true;
-  for (let r = O.r1 + 1; r <= Math.min(O.r2, s.lastRow); r++) {
+  for (let r = firstRecord(own); r <= Math.min(O.r2, s.lastRow); r++) {
     const cell = s.cell(r, c);
     if (cell?.structure || cell?.input?.startsWith('=')) return true;
   }
@@ -176,7 +180,7 @@ const within = (a: Range, b: Range): boolean => a.r1 >= b.r1 && a.r2 <= b.r2 && 
 export function wouldTrimAdded(s: Sheet, own: TableDef | null, t: QTable, q: Query): boolean {
   if (!own) return false;
   const oldDataEnd = own.totals ? own.range.r2 - 1 : own.range.r2;
-  const newDataEnd = own.range.r1 + Math.max(1, t.rows.length);
+  const newDataEnd = firstRecord(own) + Math.max(1, t.rows.length) - 1;
   if (newDataEnd >= oldDataEnd) return false;
   const added = addedColumns(s, own, t, q);
   if (!added.length) return false;
@@ -185,7 +189,7 @@ export function wouldTrimAdded(s: Sheet, own: TableDef | null, t: QTable, q: Que
     // a formula filled down the column (the same as the first record's, moved to its row) is
     // worked out again for the rows that stay: only what was typed or drawn there is lost
     let first: { row: number; text: string } | null = null;
-    for (let r = own.range.r1 + 1; r <= newDataEnd && !first; r++) {
+    for (let r = firstRecord(own); r <= newDataEnd && !first; r++) {
       const inp = s.cell(r, col)?.input;
       if (inp?.startsWith('=')) first = { row: r, text: inp };
     }
@@ -242,9 +246,11 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
     }
     for (const m of moves) colTo.set(m.from, m.to);
   }
-  const follow = (input: string): string => (own ? followColumns(input, own.range, colTo, R.r1 - own.range.r1, s.name) : input);
+  // how far down the records go: a table whose header row was deleted has it back above them
+  const down = own ? R.r1 + 1 - firstRecord(own) : 0;
+  const follow = (input: string): string => (own ? followColumns(input, own.range, colTo, down, s.name) : input);
   const kept = moves.map((m) => {
-    const B: Range = { r1: own!.range.r1, c1: m.from, r2: Math.min(own!.totals ? own!.range.r2 - 1 : own!.range.r2, dataEnd), c2: m.from };
+    const B: Range = { r1: own!.range.r1, c1: m.from, r2: Math.min(own!.totals ? own!.range.r2 - 1 : own!.range.r2, dataEnd - down), c2: m.from };
     const block = s.copy(B);
     const def = ownDef(s, own!.range, m.from);
     if (def) {
@@ -259,7 +265,7 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
       const cell = line?.[0];
       if (cell?.input?.startsWith('=')) line[0] = { ...cell, input: follow(cell.input) };
     }
-    return { ...m, head: s.value(own!.range.r1, m.from), block, def: def && { ...def, formula: follow(def.formula) }, width: s.colWidths.get(m.from) };
+    return { ...m, head: own!.header ? s.value(own!.range.r1, m.from) : own!.columns?.[m.from - own!.range.c1]?.name ?? null, block, def: def && { ...def, formula: follow(def.formula) }, width: s.colWidths.get(m.from) };
   });
   // what the old table covered and the new one doesn't is emptied
   if (own) {
@@ -273,11 +279,12 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
   // (the property columns are taken off first: one moving onto another's old place must not lose its own)
   for (const k of kept) if (k.def) s.setColDef(k.from, undefined);
   for (const k of kept) {
-    if (k.from !== k.to) s.clear({ r1: R.r1, c1: k.to, r2: R.r2, c2: k.to }, 'all', true);
-    s.paste({ row: R.r1, col: k.to }, { ...k.block, origin: null, moved: true, from: k.block.from });
+    if (k.from !== k.to || !own!.header) s.clear({ r1: R.r1, c1: k.to, r2: R.r2, c2: k.to }, 'all', true);
+    s.paste({ row: own!.range.r1 + down, col: k.to }, { ...k.block, origin: null, moved: true, from: k.block.from });
+    if (!own!.header) s.setInput(R.r1, k.to, valueInput(k.head));
     if (k.from !== k.to && k.width !== undefined) s.setColWidth(k.to, k.width);
   }
-  for (const k of kept) if (k.def) s.setColDef(k.to, { ...k.def, firstRow: k.def.firstRow + R.r1 - own!.range.r1 });
+  for (const k of kept) if (k.def) s.setColDef(k.to, { ...k.def, firstRow: k.def.firstRow + down });
   // a kept column whose header is now also a query column's gets a numbered one: a table's headers are all different
   // (the names in use are taken first, so only the column that clashes is renamed, and to a name nobody has)
   const heads = new Set(cols.map(headKey));
@@ -354,7 +361,7 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
       if (input?.startsWith('=')) {
         input = mapRefs(input, (x) => {
           const b = x.b ?? x.a;
-          if (x.sheet || x.kind === 'cols' || x.a.col !== b.col || x.a.col !== from || x.a.row !== O.r1 + 1 || b.row !== O.r2 - 1) return x;
+          if (x.sheet || x.kind === 'cols' || x.a.col !== b.col || x.a.col !== from || x.a.row !== firstRecord(own!) || b.row !== O.r2 - 1) return x;
           return { ...x, kind: 'range', a: { ...x.a, col: to, row: R.r1 + 1 }, b: { ...b, col: to, row: Math.max(R.r1 + 1, dataEnd) } };
         });
       }
