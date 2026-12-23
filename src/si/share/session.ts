@@ -22,7 +22,7 @@
 
 import { pushAll } from '../../io/min-max';
 import { differences, newState, type Entry } from '../merge/engine';
-import { addEntries, addEntry, HistoryError, historyFiles, LostError, mergeChecked, openHistory, OtherHistoryError, rankAll, record, SameEntryError, stateAt, withoutHistory, type History } from '../merge/history';
+import { addEntries, addEntry, HistoryError, historyFiles, isSameEntry, LostError, mergeChecked, openHistory, OtherHistoryError, rankAll, record, recordOutside, SameEntryError, stateAt, withoutHistory, type History } from '../merge/history';
 import { filesOf, hashOf, itemsOf, ownerOf, type Blobs, type Files, type Items } from '../merge/items';
 import { decisionOn } from '../merge/record';
 import { arrived, CHANGE_FILE_EXT, filesIn, madeFrom, openFrom, readChangeFile, readStart, startFile, startOf, writeChangeFile, type ChangeFile } from './change-file';
@@ -152,18 +152,19 @@ export class Session {
 
   /** For a project file with no history: the history it had, as far as the change files know it. */
   private static async origin(store: Store, files: Files, items: Items): Promise<ReturnType<typeof openFrom> | null> {
-    const found = new Map<string, { start: unknown[]; entries: Entry[]; done: Set<string> }>();
+    const found = new Map<string, { id: string; start: unknown[]; entries: Entry[]; done: Set<string> }>();
     for (const { name } of await store.changeFiles()) {
       if (!name.endsWith(CHANGE_FILE_EXT)) continue;
       const b = await store.readChange(name).catch(() => null), f = b && readChangeFile(b);
       if (!f || typeof f === 'string' || !f.start) continue;
-      let x = found.get(f.history);
-      if (!x) { const s = await store.readFile(f.start).catch(() => null), start = s && hashOf(s) === f.start ? readStart(s) : null; if (!start) continue; found.set(f.history, (x = { start, entries: [], done: new Set() })); }
+      const key = `${f.history} ${f.start}`;
+      let x = found.get(key);
+      if (!x) { const s = await store.readFile(f.start).catch(() => null), start = s && hashOf(s) === f.start ? readStart(s) : null; if (!start) continue; found.set(key, (x = { id: f.history, start, entries: [], done: new Set() })); }
       pushAll(x.entries, f.entries);
       for (const id of f.done.keys()) x.done.add(id);
     }
     // the one with the most in it, should there be two
-    for (const [id, { start, entries, done }] of [...found].sort((a, b) => b[1].entries.length - a[1].entries.length || (a[0] < b[0] ? -1 : 1))) try {
+    for (const [, { id, start, entries, done }] of [...found].sort((a, b) => b[1].entries.length - a[1].entries.length || (a[0] < b[0] ? -1 : 1))) try {
       const { history: h } = openFrom(new Map(), id, start), was: History = { id, state: newState(h.state.start), ranks: new Map() };
       addEntries(was, entries);
       if (isSameProject(was.state.items, items)) return openFrom(files, id, start, was.state.entries, new Map(), done);
@@ -235,8 +236,9 @@ export class Session {
 
   /** Put in what the project file and the change files have that is not here. */
   private async takeIn(isOpen: boolean): Promise<Got> {
-    const { id } = this.history, got = await this.taking(isOpen, async (problems) => { await this.takeProject(problems); await this.takeChanges(problems); });
-    if (this.history.id !== id) await this.writeOwn();
+    const { id } = this.history, had = this.shared, got = await this.taking(isOpen, async (problems) => { await this.takeProject(problems); await this.takeChanges(problems); });
+    // (also when something is not in the project file any more: it may have left the change file long ago)
+    if (this.history.id !== id || [...had].some((x) => !this.shared.has(x))) await this.writeOwn();
     return got;
   }
 
@@ -310,7 +312,7 @@ export class Session {
       addEntries(was, this.state.entries.filter((e) => this.shared.has(e.id)), history.ranks);
       const from: History = { ...was, state: newState(this.state.start) };
       addEntries(from, madeFrom(was, items), history.ranks);
-      record(from.state, { who: 'outside-start', by: '', at: '' }, items);
+      recordOutside(from.state, items);
       const all: Blobs = new Map([...theirs.blobs, ...this.blobs]), both = mergeChecked(history, from, all, this.who).state, mine = both.view(this.who).items;
       const next: History = { id: theirs.history.id, state: newState(items), ranks: new Map() }, at = this.now().toISOString();
       const sides = [{ by: '', items: both.items }, ...both.conflicts.filter((c) => c.state === 'open' && c.kind !== 'check').map((c) => {
@@ -365,7 +367,12 @@ export class Session {
     // everyone's at once, as one person's may be made after another's; one by one when that can't be done
     const isNew = (l: Entry[]): boolean => { const has = new Set(this.state.entries.map((e) => e.id)); return l.some((e) => !has.has(e.id)); };
     const all = sources.flatMap((s) => s.entries);
-    if (!isNew(all)) return;
+    if (!isNew(all)) {
+      // (nothing new, but one may say something else by a name that is there)
+      const by = new Map(this.state.entries.map((e) => [e.id, e]));
+      for (const s of sources) if (s.entries.some((e) => !isSameEntry(e, by.get(e.id)!))) this.mergeEntries(s.entries, s.name, problems);
+      return;
+    }
     if (!this.mergeEntries(all, '', [])) {
       // bounded: each round takes at least one of them in
       for (let left = sources, more = true; more && left.length;) {

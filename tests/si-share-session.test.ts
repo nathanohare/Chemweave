@@ -417,12 +417,39 @@ describe('a shared SI project', () => {
     const at = Math.floor(r() * was.length), id = pick([C, C2]), f = pick(FIELDS), isEdited = r() < 0.6;
     const files = isEdited ? put(new Person('y', was[at]), id, f, 'EDIT').files : was[at];
     const got = openFrom(files, h.id, startOf(h), h.state.entries, h.ranks), from = got.history.state.entries.filter((e) => !e.who.startsWith('outside-'));
-    sameItems(got.history.state.items, itemsOf(files).items);
+    // (all that the copy says is there for whoever changed it; in a field that someone saved before, what was saved stays and that waits)
+    const s = got.history.state, isTouched = isEdited && from.some((e) => e.changes.some((c) => c.key.startsWith(`${id}:`) && c.key.endsWith(`/${f}`)));
+    if (got.outside) sameItems(s.view(got.outside.who).items, itemsOf(files).items); else sameItems(s.items, itemsOf(files).items);
+    if (!isTouched) sameItems(s.items, itemsOf(files).items); else { const all = newHistory(new Map(h.state.start)); addEntries(all, from); sameItems(s.items, all.state.items); }
+    expect(s.conflicts.filter((c) => c.state === 'open')).toHaveLength(isTouched ? 1 : 0);
     expect(got.history.state.entries.filter((e) => e.who.startsWith('outside-')).flatMap((e) => e.changes).length).toBeLessThanOrEqual(isEdited ? 1 : 0);
     // (what was saved in that field after the copy was made is not said to have been before the one who changed it, unless the copy could as well be from now)
     if (from.length < h.state.entries.length) expect(did.slice(at, from.length).filter((x) => isEdited && x === `${id} ${f}`)).toEqual([]);
     // (and there is nothing of all that was saved that the project then has not)
     if (!isEdited && at < h.state.entries.length) { const all = newHistory(new Map(h.state.start)); addEntries(all, [...from, ...h.state.entries]); sameItems(all.state.items, h.state.items); }
+  });
+
+  for (let seed = FROM; seed < FROM + RUNS; seed++) it(`run ${seed}: whatever a program that knows no history does, all that was saved in Chemweave is still what the project says`, () => {
+    const r = dice(seed + 555), pick = <X>(l: readonly X[]): X => l[Math.floor(r() * l.length)], TEXT = 's-c1aa3466', TABLE = 'tables/t-1ece4eb2.json';
+    let n = 0;
+    const change = (p: Person): void => {
+      const v = `t${++n}`, id = pick([C, C2]), at = (rel: string): string | undefined => [...p.files.keys()].find((k) => k.includes(`/${TEXT}_`) && k.endsWith(`/${rel}`)), text = at('content.txt'), table = at(TABLE), has = [...p.files.keys()].some((k) => k.includes(`/${id}_`) && k.endsWith('/compound.json')), act = r();
+      if (act < 0.35 && has) p.compound(id, (o) => { if (r() < 0.2) delete o.values[pick(['yield', 'name'])]; else o.values[pick(['yield', 'name', 'notes'])] = { text: v }; });
+      else if (act < 0.5 && has) p.files.set(p.path(id, 'compound.json').replace('compound.json', `spectra/${pick(['a', 'b'])}.pdf`), enc(v));
+      else if (act < 0.7 && text) p.text(text, (t) => { const l = t.split('\n'), i = Math.floor(r() * l.length), how = r(); if (how < 0.5) l[i] = `${l[i]} ${v}`; else if (how < 0.8) l.splice(i, 0, `New ${v}`); else l.splice(i, 1); return l.join('\n'); });
+      else if (act < 0.95 && table) p.json(table, (t) => { const i = Math.floor(r() * t.rows.length), how = r(); if (how < 0.5 && t.rows[i]) t.rows[i][pick([0, 1, 2])] = { text: v }; else if (how < 0.75) t.rows.splice(i, 0, t.columns.map(() => ({ text: v }))); else if (t.rows.length > 2) t.rows.splice(i, 1); });
+      else { const files = [...p.files.keys()].filter((k) => k !== 'project.json'), f = pick(files), dir = r() < 0.5 && has ? p.path(id, 'compound.json').replace('compound.json', '') : ''; for (const k of files) if (dir ? k.startsWith(dir) : k === f && !k.endsWith('.json')) p.files.delete(k); }
+    };
+    const p = new Person('x', fixture()), first = itemsOf(p.files), h = newHistory(first.items), was: Files[] = [new Map(p.files)];
+    for (let i = 0, m = 2 + Math.floor(r() * 8); i < m; i++) { change(p); if (record(h.state, { who: pick(['a', 'b']), by: '', at: '' }, itemsOf(p.files).items)) was.push(new Map(p.files)); }
+    const copy = new Person('y', pick(was));
+    for (let i = 0, m = 1 + Math.floor(r() * 5); i < m; i++) change(copy);
+    const { history: { state: s } } = openFrom(copy.files, h.id, startOf(h), h.state.entries, h.ranks), from = newHistory(new Map(h.state.start));
+    addEntries(from, s.entries.filter((e) => !e.who.startsWith('outside-')));
+    const had = from.state.view(null), now = s.view(null), keys = new Set(from.state.entries.flatMap((e) => e.changes.map((c) => c.key)));
+    // (where a row, paragraph or list is may change with what is put beside it)
+    expect([...keys].filter((k) => !k.endsWith('@pos') && had.shown(k)?.value && had.shown(k)!.value !== now.shown(k)?.value)).toEqual([]);
+    for (const [k, it] of from.state.items) if (it.kind !== 'rows' && it.kind !== 'text' && keys.has(k)) expect(s.items.get(k)?.value, k).toBe(it.value);
   });
 
   it('finds the moment an older copy is from among 1,000 saves of two people', () => {
@@ -489,6 +516,75 @@ describe('a shared SI project', () => {
     await a.pc.writeChange(b.session.ownFile, writeChangeFile({ ...theirs, start: theirs.start, done: new Map([...theirs.done, [id, 'May 1 2000']]) }));
     await a.keep(); await a.save();
     expect((await a.pc.changeFiles()).map((f) => f.name)).toContain(own);
+  });
+  it('what a program that knows no history puts in a field someone changed always waits', async () => {
+    // (saved, only AutoSaved or only typed; from a copy made before it, or after)
+    for (const how of ['save', 'keep', 'type']) for (const from of ['before', 'after']) for (const first of [false, true]) {
+      const { cloud, a, b } = await two();
+      if (first) { a.edit((p) => p.compound(C2, (o) => { o.values.name = { text: 'N' }; })); await a.save(); }
+      const before = inFile(a.pc);
+      a.yield(C, '71'); if (how === 'save') await a.save(); else if (how === 'keep') await a.keep();
+      a.pc.put('P.chemsi', plain(from === 'before' ? before : inFile(a.pc), (p) => set(p, C, '60')));
+      await a.keep(); await a.save(); settle(cloud); await b.save(); settle(cloud); await a.save(); settle(cloud);
+      const c = await new User(b.pc, 'C').open(), what = [how, from, first].join(' ');
+      expect([a.percent(C), a.open_.length], what).toEqual(['71', 1]);
+      for (const u of [b, c]) expect([new Set([u.percent(C), JSON.parse(u.open_[0]?.other ?? '{}').yield?.percent]), u.open_.length], what).toEqual([new Set(['60', '71']), 1]);
+    }
+  });
+  it('nor when it lands before one has read what the other saved', async () => {
+    const { cloud, a, b } = await two(), old = inFile(a.pc);
+    await a.yield(C, '71').save(); settle(cloud); await b.yield(C2, '82').save(); settle(cloud);
+    a.pc.put('P.chemsi', plain(old, (p) => set(p, C, '60'))); settle(cloud);
+    for (const u of [a, b, a]) { await u.save(); settle(cloud); }
+    for (const u of [a, b]) expect([u.percent(C), u.percent(C2), u.open_.length]).toEqual(['71', '82', 1]);
+  });
+  it('such a program takes out only what nobody changed, and what it adds and changes elsewhere is there', async () => {
+    const { cloud, a, b } = await two();
+    await pdf(a, 'mine').yield(C, '71').save(); settle(cloud); await b.keep();
+    const TEXT = 's-c1aa3466', TABLE = 'tables/t-1ece4eb2.json', rows = (f: Files): string[] => read(f, TEXT, TABLE).rows.map((r: any[]) => r.map((c) => c?.text ?? '').join('|'));
+    a.edit((p) => p.json(p.path(TEXT, TABLE), (t) => { t.rows[2][1].text = 'typed here'; })); await a.save(); settle(cloud); await b.keep();
+    const was = rows(a.files);
+    a.pc.put('P.chemsi', plain(inFile(a.pc), (p) => {
+      for (const k of [...p.files.keys()]) if (k.includes(`/${C}_`)) p.files.delete(k);
+      p.compound(C2, (o) => { o.values.name = { text: 'Other name' }; delete o.values.yield; });
+      p.json(p.path(TEXT, TABLE), (t) => { t.rows.splice(2, 2); t.rows.push(t.rows[1].map(() => ({ text: 'new row' }))); });
+    }));
+    for (const u of [a, b, a]) { await u.save(); settle(cloud); }
+    for (const u of [a, b]) {
+      expect([u.percent(C), hasPdf(u.files, 'mine'), read(u.files, C2).values.name.text, u.percent(C2)]).toEqual(['71', true, 'Other name', undefined]);
+      expect(rows(u.files).filter((r) => !r.includes('new row'))).toEqual(was.filter((_, i) => i !== 3));
+      expect(rows(u.files).filter((r) => r.includes('new row'))).toHaveLength(1);
+    }
+  });
+  it('a change that is not in the project any more after weeks is in the change file again at once', async () => {
+    const { cloud, a, b } = await two(), old = inFile(a.pc);
+    await a.yield(C, '71').save(); settle(cloud);
+    const own = async (): Promise<number> => { const x = await a.pc.readChange(a.session.ownFile), f = x && readChangeFile(x); return f && typeof f !== 'string' ? f.entries.length : 0; };
+    a.days = KEEP_DAYS + 1; await a.keep();
+    expect(await own()).toBe(0);
+    a.pc.put('P.chemsi', withoutHistory(old)); await a.keep();
+    expect(await own()).toBe(1);
+    void b;
+  });
+  it('a change file that says something else by a name that is known is reported, also with nothing new in it', async () => {
+    const { cloud, a, b } = await two();
+    await b.yield(C, '60').keep(); settle(cloud); await a.keep();
+    const name = b.session.ownFile, f = readChangeFile((await a.pc.readChange(name))!);
+    if (typeof f === 'string') throw new Error(f);
+    await a.pc.writeChange(name, writeChangeFile({ ...f, entries: f.entries.map((e) => ({ ...e, changes: e.changes.map((c) => ({ ...c, after: c.after!.replace('60', '61') })) })) }));
+    for (let i = 0; i < 2; i++) expect((await a.keep()).problems).toMatchObject([{ what: 'same-entry', where: name }]);
+    expect(a.percent(C)).toBe('60');
+  });
+  it('a change file with another start does not hide the history of the others', async () => {
+    for (const at of ['0 first', 'z last']) {
+    const { cloud, a } = await two();
+    await a.yield(C, '71').save(); settle(cloud);
+    const f = readChangeFile((await a.pc.readChange(a.session.ownFile))!); if (typeof f === 'string') throw new Error(f);
+    const wrong = enc('[]\n'), h = hashOf(wrong);
+    await a.pc.writeFile(h, wrong); await a.pc.writeChange(`${at}.chemchanges`, writeChangeFile({ ...f, start: h, entries: [] }));
+    a.pc.put('P.chemsi', withoutHistory(inFile(a.pc)));
+    expect((await new User(a.pc, 'C').open()).session.state.entries.map((e) => e.by)).toEqual(['A']);
+    }
   });
   it('an older copy takes back nothing when a field was changed since and changed back', async () => {
     const name = (u: User, t: string): User => { u.edit((p) => p.compound(C2, (o) => { o.values.name = { text: t }; })); return u; };
@@ -646,7 +742,7 @@ describe('and a program that knows nothing of it', () => {
     const r = dice(seed + 7), pick = <X>(l: readonly X[]): X => l[Math.floor(r() * l.length)];
     const cloud = new Cloud(), pcs = ['LAPTOP', 'DESKTOP-2', 'OFFICE'].map((n) => new Computer(cloud, n)), users = pcs.map((pc, i) => new User(pc, 'ABC'[i])), old: Files[] = [];
     let n = 0;
-    const saveOld = (pc: Computer): void => { const p = Object.assign(Object.create(Person.prototype) as Person, { files: new Map(withoutHistory(pick(old))) }); p.compound(C, (o) => { o.values.name = { text: `old${++n}` }; }); pc.put('P.chemsi', p.files); };
+    const saveOld = (pc: Computer): void => { const p = Object.assign(Object.create(Person.prototype) as Person, { files: new Map(withoutHistory(pick(old))) }); p.compound(C, (o) => { o.values.name = { text: `old${++n}` }; }); if (r() < 0.5) p.compound(pick([C, C2]), (o) => { o.values.yield = { percent: `old${++n}` }; }); pc.put('P.chemsi', p.files); };
     pcs[0].put('P.chemsi', fixture()); settle(cloud); old.push(fixture());
     if (r() < 0.6) saveOld(pick(pcs));
     for (const u of users) await u.open();

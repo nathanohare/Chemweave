@@ -12,7 +12,7 @@
 
 import { HISTORY_FILE, hashOf, itemsOf, type Blobs, type BlobValue, type Files, type Items } from '../merge/items';
 import { hasSeen, newState, type Entry } from '../merge/engine';
-import { addEntries, openHistory, readEntry, type History } from '../merge/history';
+import { addEntries, openHistory, recordOutside, readEntry, type History } from '../merge/history';
 import { changesOf } from '../merge/record';
 import { isObj } from '../merge/registers';
 
@@ -151,12 +151,15 @@ export function openFrom(files: Files, id: string, start: unknown[], entries: re
   if (!entries.length) return { ...open(files, []), older: false };
   const h: History = { id, state: newState(open(new Map(), []).history.state.start), ranks: new Map(ranks) };
   addEntries(h, entries, ranks);
-  const from = madeFrom(h, itemsOf(files).items, had), isIn = new Set(from.map((e) => e.id)), older = h.state.entries.some((e) => !isIn.has(e.id) && (!had || had.has(e.id))), got = open(files, from);
+  const { items, blobs } = itemsOf(files), from = madeFrom(h, items, had), isIn = new Set(from.map((e) => e.id)), older = h.state.entries.some((e) => !isIn.has(e.id) && (!had || had.has(e.id)));
+  const was: History = { id, state: newState(h.state.start), ranks: new Map() };
+  addEntries(was, from, ranks);
+  const { entry: outside, kept } = recordOutside(was.state, items);
   // (what is in the project came there before what isn't yet; what an older copy brings came after all that was there, but when that was is only known with their places)
   let top = 0;
   for (const n of ranks.values()) top = Math.max(top, n);
-  for (const e of got.history.state.entries) if (!got.history.ranks.has(e.id) && (isIn.has(e.id) || !older || ranks.size)) got.history.ranks.set(e.id, ++top);
-  return { ...got, older };
+  for (const e of was.state.entries) if (!was.ranks.has(e.id) && (isIn.has(e.id) || !older || ranks.size)) was.ranks.set(e.id, ++top);
+  return { history: was, blobs, had: true, outside, older: older || kept };
 }
 
 const hashesOf = (v: string | null | undefined): string[] => { if (!v?.startsWith('[')) return []; try { const l = JSON.parse(v) as BlobValue; return l.flatMap((x) => (Array.isArray(x) && isText(x[1]) && isHash(x[1]) ? [x[1]] : [])); } catch { return []; } };

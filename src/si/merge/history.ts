@@ -25,7 +25,7 @@ import { lostIn, unreadable } from './check';
 import { missingAfter } from './inputs';
 import { IDS_KEY } from '../ids';
 import { dumpPyJson } from '../pyjson';
-import { changesOf, decisionOn, restoring, type DecisionDraft, type Draft } from './record';
+import { holdersOf, changesOf, decisionOn, restoring, type DecisionDraft, type Draft } from './record';
 import { hashText, isObj, isPlain, isValue, regOf, type Reg } from './registers';
 
 export const HISTORY_VERSION = 1;
@@ -177,6 +177,15 @@ export function addEntries(h: History, entries: readonly Entry[], ranks: Readonl
 /** An entry as text, whatever the order its fields were read in. */
 const contentOf = (e: Entry): string => JSON.stringify({ ...e, by: '', at: '' }, (_, v: unknown) => (isObj(v) ? Object.fromEntries(Object.entries(v).sort(byKey)) : v));
 
+const alike = new WeakMap<Entry, Entry>();
+/** Whether two by one name say the same (known at once when they were compared before). */
+export function isSameEntry(a: Entry, b: Entry): boolean {
+  if (a === b || alike.get(a) === b) return true;
+  if (contentOf(a) !== contentOf(b)) return false;
+  alike.set(a, b);
+  return true;
+}
+
 /** Two copies of a project put together: the same result whichever of them is `a`, and in whatever order several are. */
 export function combine(a: History, b: History): History {
   if (a.id !== b.id) throw new OtherHistoryError('These two projects do not share a history.');
@@ -203,6 +212,25 @@ export function mergeChecked(a: History, b: History, blobs: Blobs, who: string |
   for (const [x, w] of [[a, null], [b, null], ...(who === null ? [] : [[a, who] as const])] as const) pushAll(lost, missingAfter(h.state, x.state.view(w).items, new Set(x.state.entries.map((e) => e.id)), h.state.view(w), conflicts));
   if (lost.length) throw new LostError([...new Set(lost)]);
   return h;
+}
+
+/**
+ * Record what a program that knows no history has changed (`items`: the project as it saved it),
+ * compared with what `s` makes. What it was made from is only a guess, so it never replaces
+ * anything that was saved in Chemweave: where an entry changed the same thing its version waits
+ * beside it, and what an entry changed is not taken out. `kept`: something was, there.
+ */
+export function recordOutside(s: State, items: Items): { entry: Entry | null; kept: boolean } {
+  mustFit(items);
+  const draft = changesOf(s, '', items), view = s.view(null);
+  const who = `outside-${hashText(JSON.stringify([s.entries.map((e) => e.id), draft, contentHash(items)])).slice(0, 16)}`, me: Author = { who, by: '', at: '' };
+  // (what they changed, and the rows, files and folders that is in)
+  const touched = new Set(s.entries.flatMap((e) => e.changes.flatMap((c) => [c.key, ...holdersOf(view, c.key)])));
+  const isOurs = (d: Deletion): boolean => [...d.of, ...d.with].some((k) => touched.has(k));
+  const stays = draft.deletions.filter(isOurs), back = new Set(stays.flatMap((x) => [...x.of, ...x.with])), isOver = (c: Change): boolean => c.over.some((id) => id !== '');
+  if (!stays.length && !draft.changes.some(isOver)) return { entry: commit(s, me, draft, items), kept: false };
+  const changes = draft.changes.filter((c) => !(c.after === null && back.has(c.key))).map((c) => (isOver(c) ? { ...c, over: [] } : c)), deletions = draft.deletions.filter((x) => !stays.includes(x));
+  return { entry: changes.length || deletions.length ? addEntry(s, me, { changes, deletions }) : null, kept: true };
 }
 
 /** Give the entries that have none their place in the shared project: done by whoever writes the shared project file, just before. */

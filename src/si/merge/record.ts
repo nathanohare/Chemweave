@@ -23,7 +23,7 @@ function drops(r: Reg, cur: string | null, want: string | null): boolean {
   return r.type === 'value' && (WHOLE.has(cur) || (HOLDERS.includes(cur) && want !== null));
 }
 /** What a register is a part of, from the row or list it is in to the folders around it (a folder, file, row or list is one of its own too). */
-function holdersOf(view: View, key: string): Set<string> {
+export function holdersOf(view: View, key: string): Set<string> {
   const r = regOf(key)!, out = new Set<string>();
   if (r.type === 'cell') out.add(`${r.item}@r/${r.part}`).add(`${r.item}@c/${r.col}`);
   if (r.type === 'pos' && r.part) out.add(r.of!);
