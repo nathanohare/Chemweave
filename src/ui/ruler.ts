@@ -1,4 +1,4 @@
-// The ruler above the pages (View > Ruler), as Word's: inches from the left margin, the margins
+// The ruler above the pages (View > Ruler), as Word's: inches (or centimeters, as Settings ▸ Units says) from the left margin, the margins
 // grey, and the paragraph's indents and tab stops to drag. The top triangle is the first line's
 // indent, the bottom one the other lines' (the hanging indent), the box under it moves both, and
 // the triangle at the right is the right indent. Click the ruler to put a tab stop there, of the
@@ -8,9 +8,10 @@
 import type { ParaStyle, TabStop } from '../model';
 import { DEFAULT_TAB, listPlaces } from '../text/layout';
 import type { DocFile } from '../document/doc-file';
-import { defaultTabOf } from '../document/document';
+import { CM, INCH, defaultTabOf } from '../document/document';
 import type { DocView } from './doc-view';
 import { dragPress } from './drag-press';
+import { lengthUnit, onLengthUnit } from './length-unit';
 
 /** Where the paragraph the caret is in sits on screen. */
 export interface RulerGeometry {
@@ -68,8 +69,9 @@ export { docRulerPrefs } from './mode-prefs';
 const KINDS: TabStop['kind'][] = ['left', 'center', 'right', 'decimal'];
 const KIND_MARK: Record<TabStop['kind'], string> = { left: 'L', center: '⊥', right: '⅃', decimal: '⊥.' };
 const KIND_NAME: Record<TabStop['kind'], string> = { left: 'Left Tab', center: 'Center Tab', right: 'Right Tab', decimal: 'Decimal Tab' };
-/** Indents and tab stops land on sixteenths of an inch (hold Alt to place them freely). */
-const SNAP = 72 / 16;
+/** The unit's length in points, the parts its ticks divide it in, and where indents and tab stops land (hold Alt to place them freely): sixteenths of an inch, quarters of a centimeter. */
+const scale = (): { major: number; parts: number; snap: number } =>
+  (lengthUnit() === 'in' ? { major: INCH, parts: 8, snap: INCH / 16 } : { major: CM, parts: 4, snap: CM / 4 });
 const H = 24;
 
 type Grip = { kind: 'first' | 'hang' | 'left' | 'right' } | { kind: 'tab'; i: number };
@@ -101,6 +103,7 @@ export class Ruler {
     this.canvas.addEventListener('pointercancel', () => { this.drag = null; this.update(); });
     this.canvas.addEventListener('mousemove', (e) => { if (!this.drag) this.canvas.title = this.tipAt(e.offsetX, e.offsetY); });
     new ResizeObserver(() => this.paint()).observe(el);
+    onLengthUnit(() => this.update());
   }
 
   get shown(): boolean {
@@ -164,7 +167,7 @@ export class Ruler {
   private ptAt(x: number, free: boolean): number {
     const g = this.geo!;
     const pt = (g.para.rtl ? g.colRight - x : x - g.colLeft) / g.zoom;
-    return free ? Math.round(pt * 100) / 100 : Math.round(pt / SNAP) * SNAP;
+    return free ? Math.round(pt * 100) / 100 : Math.round((Math.round(pt / scale().snap) * scale().snap) * 1e4) / 1e4;
   }
 
   private xAt(pt: number): number {
@@ -289,18 +292,23 @@ export class Ruler {
     ctx.strokeStyle = '#b8bcc4';
     ctx.lineWidth = 1;
     ctx.strokeRect(g.pageLeft + 0.5, 3.5, g.pageRight - g.pageLeft - 1, H - 7);
-    // inches from the left margin, with eighths
+    // inches from the left margin with eighths, or centimeters with quarters
     ctx.fillStyle = css.getPropertyValue('--muted') || '#5f687b';
     ctx.font = '9px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    const step = 9 * g.zoom;
-    // (from the right one in a right-to-left paragraph)
+    const { major, parts } = scale();
+    const step = (major / parts) * g.zoom;
+    // (zoomed out, only the numbers there is room for)
+    const every1 = [1, 2, 5, 10, 20, 50].find((n) => n * major * g.zoom >= 14) ?? 100;
+    // (from the right margin in a right-to-left paragraph)
     const rtl = !!g.para.rtl, zero = rtl ? g.colRight : g.colLeft;
     const from = Math.ceil((g.pageLeft - zero) / step), to = Math.floor((g.pageRight - zero) / step);
     for (let k = from; k <= to; k++) {
       const x = Math.round(zero + k * step) + 0.5;
-      if (k % 8 === 0) { if (k) ctx.fillText(String(Math.abs(k / 8)), x, 15); }
-      else ctx.fillRect(x - 0.5, k % 4 === 0 ? 9 : k % 2 === 0 ? 11 : 12, 1, k % 4 === 0 ? 6 : k % 2 === 0 ? 3 : 1.5);
+      // (half a unit has the longest tick, a quarter a shorter one, an eighth the shortest)
+      const part = Math.abs(k % parts) / parts;
+      if (!part) { if (k && (k / parts) % every1 === 0) ctx.fillText(String(Math.abs(k / parts)), x, 15); }
+      else ctx.fillRect(x - 0.5, part === 0.5 ? 9 : (part * 4) % 1 === 0 ? 11 : 12, 1, part === 0.5 ? 6 : (part * 4) % 1 === 0 ? 3 : 1.5);
     }
     const m = this.marks();
     const width = (g.colRight - g.colLeft) / g.zoom;

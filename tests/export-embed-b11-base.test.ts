@@ -59,7 +59,7 @@ describe('a picture file keeps only what the picture shows', () => {
 describe('the drawing is taken before the Save As window opens', () => {
   it('Export Picture records its picture and writes its drawing before the window, and paints the bitmap after it', () => {
     const src = fnSource('async function exportPicture(');
-    const at = src.indexOf('await saveFileDialog(');
+    const at = src.indexOf('await saveCopy(');
     expect(at).toBeGreaterThan(-1);
     // (read before the window: the drawing's own object is swapped into by whichever tab comes to the front)
     expect(src.slice(0, at)).toMatch(/snapshot|takeForExport|clone/i);
@@ -68,7 +68,7 @@ describe('the drawing is taken before the Save As window opens', () => {
   });
   it('Export PDF writes its attached drawing before the window and does not read the live drawing after it', () => {
     const src = fnSource('async function exportPdf(');
-    const at = src.indexOf('await saveFileDialog(');
+    const at = src.indexOf('await saveCopy(');
     expect(at).toBeGreaterThan(-1);
     expect(src.slice(at)).not.toContain('attach()');
     expect(src.slice(at)).not.toMatch(/\bdoc\b/);
