@@ -1120,7 +1120,7 @@ function lineText(view: View, r: Reg, typed: readonly Ver[] = [], about: readonl
   const others = (key: string): string[] => view.heads(key).filter((v) => !isBlank(v.value) && v.value !== view.val(key)).map((v) => v.value!);
   const waits = (r.type === 'row' ? g.cols : g.rows).flatMap((k) => { const at = regOf(k)!.part!; return others(r.type === 'row' ? `${r.item}@x/${r.part}/${at}` : `${r.item}@x/${at}/${r.part}`); });
   const own = i < 0 ? [] : r.type === 'row' ? g.cells[i] : g.cells.map((x) => x[i]);
-  if (i >= 0) return JSON.stringify(listFrom([...about.filter((t) => !own.includes(t)), ...own, ...more, ...waits].filter((x) => x !== '-')));
+  if (i >= 0) return JSON.stringify(listFrom([...about, ...own, ...more, ...waits].filter((x) => x !== '-')));
   const p = view.s.file(r.file)?.parts.get(r.item)?.cell ?? [];
   return JSON.stringify(listFrom([...about, ...p.filter((k) => { const c = regOf(k)!; return (r.type === 'row' ? c.part : c.col) === r.part; }).flatMap((k) => { const v = view.val(k); return [...(v === null || v === '-' ? [] : [v]), ...others(k)]; })]));
 }
