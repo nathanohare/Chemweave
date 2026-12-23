@@ -1019,9 +1019,18 @@ export class Sheet {
 
   /** The look `style` of a cell with the number format its typing suggests (12.5% a percentage, 2026-12-22 a date), where it has none of its own. */
   private typedLook(row: number, col: number, text: string, style: CellStyle | undefined): CellStyle | undefined {
+    // (only text with a digit, or a formula, can suggest one: words are not read here)
+    if (text[0] !== '=' && !/\d/.test(text)) return style;
     const { format } = readTyped(text);
-    return format && !this.styleAt(row, col)?.numFmt ? patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: format }) : style;
+    if (!format || this.styleAt(row, col)?.numFmt) return style;
+    // (a pasted column of dates shares one look, rather than each cell having a copy)
+    const base = style ?? this.baseStyle(row, col), last = this.lastTypedLook;
+    if (last && last.base === base && last.format === format) return last.look;
+    const look = patchStyleWith(base, { numFmt: format });
+    this.lastTypedLook = { base, format, look };
+    return look;
   }
+  private lastTypedLook: { base: CellStyle | undefined; format: string; look: CellStyle | undefined } | null = null;
 
   /**
    * Text from another program put in a cell (by Paste Special too) is read as typing is: kept as

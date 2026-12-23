@@ -61,6 +61,7 @@ describe('Text pasted from another program', () => {
         expect(g.s.shownText(r, 0), `${how} ${t}`).toBe(typed.shownText(r, 0));
         expect(g.s.shownText(r, 0), `${how} ${t}`).not.toBe(String(v));
       });
+      expect([0, 3, 4, 5].map((r) => g.s.shownText(r, 0)), how).toEqual(['12/22/2026', '10:30 AM', '12.5%', '1,234.50']);
       g.wb.undo();
       expect(g.s.cell(0, 0)?.style?.numFmt).toBeUndefined();
     }
@@ -85,6 +86,14 @@ describe('Text pasted from another program', () => {
   });
 });
 
+it('a pasted column of dates shares one look', async () => {
+  const g = rig(['Sheet1'], { readCells: async () => ({ text: '1/1/2020\n1/2/2020\n1/3/2020', foreign: true }) } as never), s = g.wb.sheet;
+  g.mode.view.selectCell(0, 0);
+  await g.mode.paste(null);
+  expect(s.shownText(2, 0)).toBe('1/3/2020');
+  expect(s.cell(1, 0)?.style).toBe(s.cell(2, 0)?.style);
+});
+
 describe('Structures in cells', () => {
   const host = { toStructure: async () => ({ contents: drawing(), notes: [] }), readCells: async () => ({ drawing: drawing() }) };
 
@@ -102,7 +111,11 @@ describe('Structures in cells', () => {
       expect(s.cell(2, 1)?.structure, `${name}, a row worked out`).toBeUndefined();
       r.priv.view.selectCell(6, 1);
       await way(r);
-      expect(s.cell(6, 1)?.structure, `${name}, below`).toBeTruthy();
+      const first = s.cell(6, 1)?.structure;
+      expect(first, `${name}, below`).toBeTruthy();
+      // (one there already is replaced)
+      await way(r);
+      expect(s.cell(6, 1)?.structure, `${name}, again`).not.toBe(first);
     }
   }, 60_000);
 

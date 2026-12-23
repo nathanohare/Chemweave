@@ -2183,7 +2183,8 @@ export class SheetMode {
 
   /** Is this a cell a structure made elsewhere can't be put into (pasted, inserted or read from a name)? Says why when so. */
   private refusesStructure(s: Sheet, r: number, c: number): boolean {
-    if (inPropertyRows(s, r, c)) { this.host.flash('This column calculates a property: put structures in the column of structures.'); return true; }
+    // (a structure already there can be replaced, as by Draw Structure)
+    if (!s.cell(r, c)?.structure && inPropertyRows(s, r, c)) { this.host.flash('This column calculates a property: put structures in the column of structures.'); return true; }
     return this.refusesInSpill(s, r, c);
   }
 
@@ -2199,8 +2200,8 @@ export class SheetMode {
     const calculated = !cell?.structure && !!s.defAt(r, c);
     if (this.refusesInSpill(s, r, c)) return null;
     if (!cell?.structure && (cell?.input || calculated)) {
-      // (Delete does nothing to a value its column works out)
-      this.host.flash(calculated ? `${cellName(r, c)} holds a calculated value, as its column calculates a property: put structures in the column of structures.`
+      // (Delete does nothing to a value its column works out, and brings one back where something is typed over it)
+      this.host.flash(calculated || inPropertyRows(s, r, c) ? `${cellName(r, c)} holds ${calculated ? 'a calculated value' : 'text or a number'}, and its column calculates a property: put structures in the column of structures.`
         : `${cellName(r, c)} holds text or a number: press Delete first to draw a structure there.`, 6000);
       return null;
     }
