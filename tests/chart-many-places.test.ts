@@ -15,7 +15,7 @@ import { chartXml, readChartXml } from '../src/io/xlsx-chart';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
 import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
 import { PackageReader } from '../src/io/ooxml';
-import { readChart } from '../src/io/office-chart';
+import { ownChart, readChart } from '../src/io/office-chart';
 import * as rt from '../src/richtext';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 2, 0, 0, 0, 1]);
@@ -129,6 +129,29 @@ describe('a PowerPoint chart shown in several places', () => {
     const f = unzipSync(await deckOf(charts)), parts = Object.keys(f).filter((k) => CHARTS.test(k));
     expect(parts).toHaveLength(2);
     expect(parts.map((k) => /srgbClr val="([^"]+)"/.exec(strFromU8(f[k]))?.[1].toUpperCase())).toEqual(['2F6FDF', '9AA5B1']);
+  });
+
+  it('is compared with a few different copies of ours at most, and once with those that differ in size only', async () => {
+    const file = new PackageReader(await shownTimes('column', 1)), path = 'ppt/charts/chart1.xml', theme = { accent1: '#2F6FDF' };
+    const kept = (k: number, title: string): ChartBox => { const b = newChartBox('column'); return { ...b, chart: { ...b.chart, id: `c${k}`, w: 300 + k, title } }; };
+    let made = 0;
+    const own = (k: number, title: string, right: boolean) => ownChart(file, path, `${k} ${title}`, () => kept(k, title), theme, undefined, 360, 216, (b) => { made++; return right ? b : null; });
+    // (three that say another chart, one that is this one, and then no other)
+    expect([own(1, 'a', false), own(2, 'a', false), own(3, 'b', false)]).toEqual([null, null, null]);
+    expect(made).toBe(2);
+    const first = own(4, 'c', true)!;
+    expect(own(5, 'c', true)!.cells).toBe(first.cells);
+    for (let k = 6; k < 40; k++) expect(own(k, `d${k}`, true)).toBe(null);
+    expect(made).toBe(3);
+  });
+
+  it('is a chart of its own on a slide duplicated here', async () => {
+    const was = chartsOf(await shownTimes('column', 2)), d = Deck.design(new Doc(), { w: 960, h: 540 }), doc = d.docOf(0);
+    doc.edit('chart', () => was.forEach((chart) => doc.addShape({ kind: 'picture', x1: 40, y1: 80, x2: 400, y2: 296, src: 'data:image/png;base64,AA==', chart })));
+    d.duplicate([0]);
+    const saved = await writePptx({ size: d.size, master: d.master, slides: d.slides.map((s, i) => ({ id: i + 1, layout: s.layout, doc: d.docOf(i), notes: '' })) }, opts);
+    // (one for the two places its file showed it in, and one for each of the copies)
+    expect(partsOf(saved, CHARTS)).toHaveLength(3);
   });
 
   it('keeps the formulas of its data where an arrow is attached to one place of it', async () => {

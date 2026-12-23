@@ -280,8 +280,10 @@ interface ReadChart { box: ChartBox; partial: boolean; cut: boolean; print: stri
 interface ThemedChart extends SharedChart { box: ChartBox; themed: Map<string, Chart> }
 /** A chart part as read for its file (in no theme yet), with its own color map. */
 interface PartRead extends ThemedChart { got: ReadChart; own?: Record<string, string> }
+/** Our own copies beside one chart part: the chart each is by its text, and those compared with the part (`look` made when it is first needed). */
+interface OwnCopies { byCopy: Map<string, ThemedChart | null>; tried: { kept: ChartBox; look?: string; got: ThemedChart | null }[] }
 /** What was read of each file's chart parts, and the charts taken from our own copies beside them (ownChart). */
-const partsRead = new WeakMap<PackageReader, { parts: Map<string, PartRead | null>; own: Map<string, Map<string, ThemedChart | null>>; themed: number }>();
+const partsRead = new WeakMap<PackageReader, { parts: Map<string, PartRead | null>; own: Map<string, OwnCopies>; themed: number }>();
 function readOf(pkg: PackageReader) {
   let file = partsRead.get(pkg);
   if (!file) partsRead.set(pkg, (file = { parts: new Map(), own: new Map(), themed: 0 }));
@@ -327,23 +329,39 @@ function inTheme(file: ReturnType<typeof readOf>, of: ThemedChart, theme: Record
   return { ...of.box, chart: { ...look, id: newChartId() } };
 }
 
+/** All of our own copy of a chart but its size and id, which are each place's own: two with the same are one chart. */
+const copyLook = ({ chart: { id: _i, w: _w, h: _h, ...chart }, ...box }: ChartBox): string => JSON.stringify([box, chart]);
+
 /**
- * The box for a chart that is still the one our own copy of it says (`copy`: the copy's text or number in the file), made
- * by `make` (null: it isn't) once for all the places that show the same part with the same copy, and shown in the file's theme
- * as it is now (Office may have changed it).
+ * The box for a chart that is still the one our own copy of it says (`copy`: the copy's text or number in the file, `kept`
+ * the copy itself, null when it isn't one), made by `make` (null: the copy says another chart) once for all the places that
+ * show the same part with the same copy, and shown in the file's theme as it is now (Office may have changed it). A part
+ * has one such chart, as a place whose chart was changed here is saved with a part of its own: places with any other copy
+ * are read from the part, and past MAX_COPIES_TRIED no more are compared with it.
  */
-export function ownChart(pkg: PackageReader, path: string, copy: string, theme: Record<string, string> | null | undefined, clrMap: Record<string, string> | undefined, w: number, h: number, make: () => ChartBox | null): ChartBox | null {
+export function ownChart(pkg: PackageReader, path: string, copy: string, kept: () => ChartBox | null, theme: Record<string, string> | null | undefined, clrMap: Record<string, string> | undefined, w: number, h: number, make: (kept: ChartBox) => ChartBox | null): ChartBox | null {
   const file = readOf(pkg), key = partKey(path);
-  let of = file.own.get(copy);
-  if (!of) file.own.set(copy, (of = new Map()));
-  let was = of.get(key);
+  let of = file.own.get(key);
+  if (!of) file.own.set(key, (of = { byCopy: new Map(), tried: [] }));
+  let was = of.byCopy.get(copy);
   if (was === undefined) {
-    const box = make();
-    was = box && { places: 0, pictures: [], themed: new Map(), box };
-    of.set(key, was);
+    was = null;
+    const mine = kept();
+    if (mine) {
+      const look = of.tried.length ? copyLook(mine) : '', same = of.tried.find((t) => (t.look ??= copyLook(t.kept)) === look);
+      if (same) was = same.got;
+      else if (of.tried.length < MAX_COPIES_TRIED && !of.tried.some((t) => t.got)) {
+        const box = make(mine);
+        was = box && { places: 0, pictures: [], themed: new Map(), box };
+        of.tried.push({ kept: mine, got: was });
+      }
+    }
+    of.byCopy.set(copy, was);
   }
   return was && sizedBox(inTheme(file, was, theme, clrMap, (c) => rethemed(c, theme, clrMap)), w, h);
 }
+/** The most different copies of ours compared with one chart part. */
+const MAX_COPIES_TRIED = 4;
 
 /** A chart part, in no theme and at no size of its own (readChart gives it those). */
 function readPart(pkg: PackageReader, path: string): PartRead | null {

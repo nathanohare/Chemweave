@@ -2010,7 +2010,7 @@ class DocxWriter {
     // Word 2016's newer chart, with a picture of it for older programs
     let fallback = '';
     try {
-      const { place, bytes } = await this.wordPicture(fromDataUrl(chartPictureNow(box, size.w, size.h, o.src)));
+      const { place, bytes } = await this.wordPicture(fromDataUrl(chartPictureNow(box, size.w, size.h, o.src, true)));
       if (place && place.ext !== 'svg') {
         const blip = this.media(main, bytes, place.ext, place);
         const cx = emu(size.w), cy = emu(size.h), m = this.docPr++;

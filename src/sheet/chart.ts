@@ -763,19 +763,25 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, mask?: RowMas
     const known = each ? undefined : shared.get(f);
     // (each series' use of them counts, as each is drawn and saved with its own)
     if (known) { take(look, known.cats.length); return known; }
-    const xv = refValues(wb, f, home, chart.showHidden, leaveOut, each, as, look) ?? [];
+    // (the labels as drawn are read with the values, so never further than those: the limit leaves the empty end of a
+    // tall reference out. Needed only where one can be drawn differently: a number or TRUE and FALSE, on a chart of categories)
+    const texts: string[] | null = isXY(chart.kind) || drawn > MAX_LEVEL_CHARS ? null : [];
+    let catFmt: string | undefined, long = 0;
+    const xv = refRead(wb, f, home, !!chart.showHidden, leaveOut, (v, at, row, col) => {
+      each?.(at, row, col);
+      if (texts && drawn + long <= MAX_LEVEL_CHARS) {
+        if (catFmt === undefined && typeof v === 'number') catFmt = at.styleAt(row, col)?.numFmt ?? '';
+        const t = cellText(at, row, col, v, axisFmt);
+        if (typeof v !== 'string') long += t.length;
+        texts.push(t);
+      }
+      return as ? as(v, at, row, col) : v;
+    }, look) ?? [];
     const c: Cats = { xs: xv.map(toNum), cats: xv.map(cellLabel) };
     if (look.over) return c;
-    // (read again only where a label can be drawn differently: a number or TRUE and FALSE, on a chart of categories)
-    if (!isXY(chart.kind) && drawn <= MAX_LEVEL_CHARS && xv.some((v) => typeof v === 'number' || typeof v === 'boolean')) {
-      const texts = refRead(wb, f, home, !!chart.showHidden, leaveOut, (v, at, row, col) => {
-        if (drawn > MAX_LEVEL_CHARS) return '';
-        if (c.catFmt === undefined && typeof v === 'number') c.catFmt = at.styleAt(row, col)?.numFmt ?? '';
-        const t = cellText(at, row, col, v, axisFmt);
-        if (typeof v !== 'string') drawn += t.length;
-        return t;
-      }) ?? c.cats;
-      if (!c.catFmt) delete c.catFmt;
+    if (texts && xv.some((v) => typeof v === 'number' || typeof v === 'boolean')) {
+      drawn += long;
+      if (catFmt) c.catFmt = catFmt;
       if (drawn <= MAX_LEVEL_CHARS && texts.some((t, j) => t !== c.cats[j])) c.texts = texts;
     }
     if (!each) shared.set(f, c);
@@ -797,7 +803,7 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, mask?: RowMas
     look.over = false;
     let ys = (refValues(wb, s.y, home, chart.showHidden, leaveOut, linked && !ofX ? fmtOf : undefined, as, look) ?? []).map(toNum);
     // (not shared where each series notes the formats of its own x cells)
-    let c = s.x ? catsOf(s.x, linked && ofX ? fmtOf : undefined) : null;
+    let c = s.x && !look.over ? catsOf(s.x, linked && ofX ? fmtOf : undefined) : null;
     const sizes = chart.kind === 'bubble' && s.size && !look.over ? (refValues(wb, s.size, home, chart.showHidden, leaveOut, undefined, as, look) ?? []).map(toNum) : [];
     const e = s.errors, byCells = e?.kind === 'cells' && !look.over;
     const plus = byCells ? (refValues(wb, e.plus, home, chart.showHidden, leaveOut, undefined, undefined, look) ?? []).map(toNum) : [];

@@ -3929,7 +3929,7 @@ class DocxReader {
       const print = mine ? this.model?.chartPrints?.[Number(mine[1])] : undefined;
       // (a chart with points past the most read was edited in Word, which our own save never writes: the points past the cut
       // were not compared, so a value there changed with the rest the same would read as unchanged and say nothing about the cut)
-      const own = kept && !got.cut ? ownChart(this.pkg, path!, String(Number(mine![1])), this.themeColors(), undefined, shown.w, shown.h, () => {
+      const own = kept && !got.cut ? ownChart(this.pkg, path!, String(Number(mine![1])), () => ({ ...kept, ...(print !== undefined ? { pr: print } : {}) }), this.themeColors(), undefined, shown.w, shown.h, () => {
         if (!sameBoxData(kept, got.box, true) || (typeof print === 'string' && !chartPrintMatches(print, got))) return null;
         // (ours: with the workbook embedded beside it when that was the chart's original, coordinators #736)
         return withFileBook(freshBox(kept), kept, got);

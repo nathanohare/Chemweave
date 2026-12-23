@@ -75,13 +75,13 @@ export const PX_PER_PT = 96 / 72;
 
 /**
  * Something worked out for each box, once (boxes are never changed in place), or once for all the boxes with the same
- * `keyOf` while `sameAs` is the same. Of all but the small ones only the last few are kept, up to KEPT_CELLS cells in all, and the others are worked out again when they are asked for.
+ * `keyOf` while `sameAs` is the same. Of all but the small ones only the last few are kept, up to `most` in all by `sizeOf`, and the others are worked out again when they are asked for.
  */
 export class BoxCache<T extends object> {
   private made = new WeakMap<object, { got: T; as: string }>();
   private large: { key: WeakRef<object>; got: WeakRef<T>; size: number }[] = [];
   private sum = 0;
-  constructor(private make: (b: ChartBox) => T, private sizeOf: (t: T) => number, private keyOf: (b: ChartBox) => object = (b) => b, private sameAs: (b: ChartBox) => string = () => '') {}
+  constructor(private make: (b: ChartBox) => T, private sizeOf: (t: T) => number, private most = KEPT_CELLS, private keyOf: (b: ChartBox) => object = (b) => b, private sameAs: (b: ChartBox) => string = () => '') {}
   get(b: ChartBox): T {
     const key = this.keyOf(b), as = this.sameAs(b), known = this.made.get(key);
     if (known?.as === as) return known.got;
@@ -91,7 +91,7 @@ export class BoxCache<T extends object> {
     this.large.push({ key: new WeakRef(key), got: new WeakRef(got), size });
     this.sum += size;
     let gone = 0;
-    while (this.sum > KEPT_CELLS && gone < this.large.length - 1) { // bounded: one entry further each time
+    while (this.sum > this.most && gone < this.large.length - 1) { // bounded: one entry further each time
       const old = this.large[gone++], k = old.key.deref();
       if (k && this.made.get(k)?.got === old.got.deref()) this.made.delete(k);
       this.sum -= old.size;
@@ -103,7 +103,7 @@ export class BoxCache<T extends object> {
 const KEPT_CELLS = 4_000_000;
 
 // (the boxes of a chart its file shows in several places share their cells, and so the workbook made of them)
-const books = new BoxCache<{ wb: Workbook; sheet: Sheet }>(makeBook, ({ sheet }) => sheet.values.size, (b) => b.cells, (b) => `${b.autoChem}|${boxSheetName(b)}`);
+const books = new BoxCache<{ wb: Workbook; sheet: Sheet }>(makeBook, ({ sheet }) => sheet.values.size, KEPT_CELLS, (b) => b.cells, (b) => `${b.autoChem}|${boxSheetName(b)}`);
 
 /** A chart its file shows in one or more `places` (office-chart.ts reads it once for them all), and the `pictures` drawn of it. */
 export interface SharedChart { places: number; pictures: string[] }
@@ -125,6 +125,9 @@ export function sharedLook(box: ChartBox, least = 2): SharedLook | undefined {
   const was = sharedLooks.get(box.chart.series);
   return was && was.chart.places >= least && was.cells === box.cells && was.book === box.book && was.rest === restOf(box) ? was : undefined;
 }
+
+/** A copy of a box that shares no look with it (sharedLook): a chart copied here is a chart of its own when it is saved. */
+export const apart = (b: ChartBox): ChartBox => ({ ...b, chart: { ...b.chart, series: [...b.chart.series] } });
 
 /** The chart's data as a workbook. */
 export const boxBook = (b: ChartBox): { wb: Workbook; sheet: Sheet } => books.get(b);
