@@ -3392,7 +3392,7 @@ export class SheetView {
               else {
                 s.typeInput(r, c, raw, runs);
                 // (95% goes in as 95 under a heading that says %: no percentage any more)
-                if (fmt && !s.styleAt(r, c)?.numFmt && s.value(r, c) === s.value(e.r, e.c)) s.patchStyle({ r1: r, c1: c, r2: r, c2: c }, { numFmt: fmt });
+                if (fmt && !s.styleAt(r, c)?.numFmt && s.cell(r, c)?.input === raw) s.patchStyle({ r1: r, c1: c, r2: r, c2: c }, { numFmt: fmt });
               }
               wrapsAt(r, c);
             }
