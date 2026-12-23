@@ -26,7 +26,7 @@ import { GRID_NAME, gridOf, gridNameXml, crossRefs, cutAway, heldCells, readGrid
 import { officeLink, linkFromTarget } from '../links';
 import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side, mergesOffTables, runsIn } from '../sheet/workbook';
 import { parseCellRef, keyOf, rowOf, colOf, colName, cellName, parseRange, quoteSheet, Range, type CellRef, MAX_COLS, rangesOverlap, rangeName, inRange, MAX_ROWS, sheetNameProblem, fixSheetName } from '../sheet/refs';
-import { normalizeFormula, shiftFormula, tokenize, renameSheetInFormula, mapRefs, formulaRefs, renamedSheetPart } from '../sheet/formula';
+import { nameParts, normalizeFormula, shiftFormula, tokenize, renameSheetInFormula, mapRefs, formulaRefs, renamedSheetPart } from '../sheet/formula';
 import { callsName, fileFormula, legacyFormula, needsDynamic, readFileFormula } from '../sheet/array-formulas';
 import { formulaParts, mapPlain } from '../sheet/formula-parts';
 import { type DefinedName, isBuiltInName, isRelativeName } from '../sheet/names';
@@ -294,7 +294,7 @@ function namesUsed(formula: string): { names: string[]; loose: boolean } {
     const used: string[] = [];
     const bare = (v: unknown) => String(v).toUpperCase().replace(/^_XLPM\./, '');
     const local = (n: string) => open.some((f) => { const at = f.own.get(n); return at != null && f.arg > at + (f.fn === 'LET' ? 1 : 0); });
-    let pendingFn = '';
+    let pendingFn = '', loose = false;
     for (let i = 0; i < tokens.length; i++) {
       const t = tokens[i];
       if (t.t === 'ws') continue;
@@ -304,6 +304,9 @@ function namesUsed(formula: string): { names: string[]; loose: boolean } {
       if (t.t === ')' || t.t === '}') { open.pop(); continue; }
       if (t.t === ',') { const top = open[open.length - 1]; if (top) top.arg++; continue; }
       if (t.t !== 'name') continue;
+      // (Data!Loc: any sheet's name of that spelling counts)
+      const own = nameParts(String(t.v));
+      if (own.sheet !== undefined) { used.push(own.name.toUpperCase()); loose = true; continue; }
       const n = bare(t.v);
       const top = open[open.length - 1];
       // (the name alone in its argument: the next token, past spaces, ends the argument)
@@ -316,7 +319,7 @@ function namesUsed(formula: string): { names: string[]; loose: boolean } {
       if (top && alone && ((top.fn === 'LET' && top.arg % 2 === 0) || top.fn === 'LAMBDA')) { top.own.set(n, top.arg); continue; }
       if (!local(n)) used.push(String(t.v).toUpperCase());
     }
-    return { names: used, loose: false };
+    return { names: used, loose };
   } catch {
     // a formula this program can't read (a name with its sheet, Data!Loc): every word outside its
     // text strings, so a chemistry name in it is still found

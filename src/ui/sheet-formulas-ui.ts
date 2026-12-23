@@ -446,7 +446,9 @@ export class SheetFormulas {
         wb.rewriteAllFormulas((f, home) => {
           let mine = means.get(home);
           if (mine === undefined) means.set(home, (mine = resolveName(before, from, wb.sheetNamed(home)) === was));
-          return mine ? renameInFormula(f, from, to, calls) : f;
+          // (Data!Loc is the sheet Data's name, whatever sheet the formula is on)
+          const own = mine;
+          return own || f.includes('!') ? renameInFormula(f, from, to, calls, (sheet) => (sheet === undefined ? own : !!was.sheet && wb.sheetNamed(sheet) === was.sheet)) : f;
         });
       }
     }, v.place());

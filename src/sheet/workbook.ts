@@ -18,7 +18,7 @@ import type { DocStyle, PasteAnswers } from '../style';
 import { ACS_1996, ANSWERS_STEP, keepAnswers } from '../style';
 import { Chart, mapChartRefs } from './chart';
 import { Dashboard, mapDashboardRefs, renameTableInDashboard } from './dashboard';
-import { type RefToken, Node, parseFormula, shiftFormula, adjustFormula, adjustRef, mapRefs, moveNameRef, moveNameRefWith, nameRefAt, nameTreeAt, refText, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, tokenize, type Token } from './formula';
+import { type RefToken, Node, parseFormula, shiftFormula, adjustFormula, adjustRef, mapRefs, moveNameRef, moveNameRefWith, nameRefAt, nameTreeAt, refText, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, nameParts, tokenize, type Token } from './formula';
 import { FUNCTION_NAMES, SeveralSheets, evaluate, evaluateArg, giveRef, givenRef, oneOfArray, type Given, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
 import { Arg, isBlock, isMulti, rowsOf } from './args';
 import { BlockCache } from './block-cache';
@@ -2877,9 +2877,15 @@ export class Sheet {
         const { c1, c2 } = t.range, list = Array.from({ length: c2 - c1 + 1 }, (_, i) => t.columns![i] ?? { name: '' });
         if (count < 0) return { columns: list.filter((_, i) => c1 + i < at || c1 + i >= at - count) };
         if (at <= c1 || at > c2) return {};
-        const fresh = Array.from({ length: count }, () => ({ name: '' })), all = [...list.slice(0, at - c1), ...fresh, ...list.slice(at - c1)];
-        const names = tableColumnNames(all.map((x) => x.name));
-        return { columns: all.map((x, i) => ({ ...x, name: names[i] })) };
+        // (the columns there keep their names: a new one takes the next that is free)
+        const had = tableColumnNames(list.map((x) => x.name)), taken = new Set(had.map((n) => n.toLowerCase()));
+        let n = at - c1 + 1;
+        const fresh = Array.from({ length: count }, () => {
+          while (taken.has(`column${n}`)) n++; // bounded: each number is passed over once, for a column that has it
+          return { name: `Column${n++}` };
+        });
+        const kept = list.map((x, i) => ({ ...x, name: had[i] }));
+        return { columns: [...kept.slice(0, at - c1), ...fresh, ...kept.slice(at - c1)] };
       };
       const ts = this.tables.map((t) => ({ ...t, ...named(t), ...(totalsGone(t) ? { totals: false } : {}), ...headerGone(t), range: moveRange(t.range)!, ...(t.sortState ? { sortState: moveSortKept(t.sortState, moveRange) } : {}) })).filter((t) => t.range);
       if (JSON.stringify(ts) !== JSON.stringify(this.tables)) this.setTables(ts);
@@ -3228,6 +3234,8 @@ export class Sheet {
           }
           if (v === null || isError(v)) return op === '<>' && v === null ? want !== '' : false;
           if (typeof want === 'number' && typeof v !== 'number') return op === '<>';
+          // (nor is text more or less than TRUE or FALSE: only a yes/no value is, as in COUNTIF)
+          if (typeof v === 'string' && typeof typed === 'string' && /^(?:true|false)$/i.test(typed) && op !== '=' && op !== '<>') return false;
           // (and text sorts only among text, as in COUNTIF and Advanced Filter: 500 is not less than "m", nor TRUE greater)
           if (typeof want === 'string' && typeof v !== 'string' && op !== '=' && op !== '<>') return false;
           const c = compareValues(v, want);
@@ -3373,7 +3381,7 @@ const WORDS = /[\p{L}\p{M}\p{Nd}_.]+/gu;
 function usesName(text: string, names: ReadonlySet<string>): boolean {
   // (looked for as words first: reading a formula into its parts takes far longer, and most use none)
   if (!names.size || !(text.toLowerCase().match(WORDS) ?? []).some((w) => names.has(w))) return false;
-  for (const n of namesUsed(text)) if (names.has(n)) return true;
+  for (const n of namesUsed(text)) if (names.has(nameParts(n).name)) return true;
   return false;
 }
 
@@ -3953,7 +3961,9 @@ export class Workbook {
         if (!on.has(low)) on.set(low, n);
       }
     }
-    const low = name.toLowerCase();
+    // (Data!Loc: the name Loc of the sheet Data, and no other)
+    const { sheet, name: own } = nameParts(name), low = own.toLowerCase();
+    if (sheet !== undefined) { const on = this.sheetNamed(sheet); return on && at.by.get(on)?.get(low); }
     return (home && at.by.get(home)?.get(low)) ?? at.by.get(undefined)?.get(low);
   }
 
@@ -4242,7 +4252,7 @@ export class Workbook {
       for (const n of this.names) {
         const low = n.name.toLowerCase();
         if (isRelativeName(n)) todo.push(low);
-        for (const u of this.partsOf(n).used) { const l = users.get(u); if (l) l.push(low); else users.set(u, [low]); }
+        for (const word of this.partsOf(n).used) { const u = nameParts(word).name, l = users.get(u); if (l) l.push(low); else users.set(u, [low]); }
       }
       set = new Set();
       while (todo.length) {
