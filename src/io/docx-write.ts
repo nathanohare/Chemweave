@@ -1186,8 +1186,6 @@ class DocxWriter {
 
   /** The embedded parts of a line joined to the paragraph before it, to go after that paragraph. */
   private afterJoined = '';
-  /** The last paragraph with parts after a page or column break written after it (joined). */
-  private brokenBefore = '';
   /** The paragraph settings of the line last written as runs alone (paragraphXml, bodyOnly), without its page break. */
   private joinedProps = '';
   /** joinTo, with the embedded parts of the line joined after the paragraph. */
@@ -1195,19 +1193,10 @@ class DocxWriter {
     const after = this.afterJoined;
     this.afterJoined = '';
     // (nothing but the parts in the line: no line break for it, but a page or column break it starts with is written before them, as before a table)
-    if (after && !body) {
-      const brk = ps ? breakBefore(ps, false) : '';
-      // (and more parts after such a break go on after it: text joined later still goes after them all)
-      const all = para + brk + after;
-      this.brokenBefore = all;
-      return all;
-    }
-    // (text joined after such a break is a paragraph of its own after the parts, not put back before them, in the line's own style and settings)
-    if (para === this.brokenBefore) return `${para}${ps ? breakBefore(ps, false) : ''}<w:p>${this.joinedProps ? `<w:pPr>${this.joinedProps}</w:pPr>` : ''}${body}</w:p>${after}`;
-    // (and so is text joined after a line that ends with parts)
-    const all = joinTo(para, body, ps) + after;
-    if (after) this.brokenBefore = all;
-    return all;
+    if (after && !body) return para + (ps ? breakBefore(ps, false) : '') + after;
+    // (text joined after a part is a paragraph of its own, not put back before the part, in the line's own style and settings)
+    if (para.endsWith('</w:altChunk>')) return `${para}${ps ? breakBefore(ps, false) : ''}<w:p>${this.joinedProps ? `<w:pPr>${this.joinedProps}</w:pPr>` : ''}${body}</w:p>${after}`;
+    return joinTo(para, body, ps) + after;
   }
 
   /** A paragraph (paragraphXml), with the embedded parts kept that stand in it: each a w:altChunk of its own, in place of a paragraph with nothing else in it, else before it (where it begins the paragraph) or after it. */

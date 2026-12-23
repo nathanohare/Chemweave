@@ -183,6 +183,12 @@ const SYMBOLS: Record<string, string> = {
   emdash: '—', endash: '–', bullet: '•', lquote: '‘', rquote: '’', ldblquote: '“', rdblquote: '”', emspace: '\u2003', enspace: '\u2002', qmspace: '\u2005', '~': '\u00a0', '-': '', _: '‑', zwj: '\u200d', zwnj: '\u200c',
 };
 
+/** Is this only page numbers with commas between them: all with the same letters before them (12, 14-15; S3, S4), or all small Roman ones (a "C" before a 4 is an entry's word, not a page)? */
+const pagesOnly = (s: string): boolean => {
+  const parts = s.split(',').map((x) => x.trim()).filter(Boolean), own = /^[A-Za-z]{0,3}(?=\d)/.exec(parts[0] ?? '')?.[0];
+  return parts.length > 0 && parts.every((p) => (own === undefined ? /^[ivxlcdm]{1,10}(?:[-\u2013][ivxlcdm]{1,10})?$/.test(p) : p.startsWith(own) && /^\d{1,6}(?:[-\u2013][A-Za-z]{0,3}\d{1,6})?$/.test(p.slice(own.length))));
+};
+
 /** Open an RTF file as a document. */
 export function readRtf(bytes: Uint8Array): { doc: DocText; warnings: string[] } {
   // one character per byte, a block at a time (not one string append per byte)
@@ -812,6 +818,8 @@ class RtfReader {
     const out = new Set<number>();
     if (!this.listFields.length) return out;
     const paras = splitParagraphs(doc.runs), inList = new Set<number>();
+    // (how many separators are looked at, in all the lines together: a damaged file can have any number)
+    let tries = 50000;
     for (const l of this.listFields) for (let p = l.from; p < l.to; p++) inList.add(p);
     const shown = fieldTexts(doc), none = () => '', known = new Map<string, ReadonlySet<string>>();
     const itemsOf = (o: ListLines['o']): string[] => {
@@ -826,11 +834,14 @@ class RtfReader {
       const sep = o.kind === 'index' ? o.sep : undefined;
       const have = items;
       // (an index's own separator before its page numbers, as the comma listsAll knows: a space can stand in the entry and between the numbers too,
-      // so each place it stands at is tried, from the last)
+      // so the last place it stands at is tried, then the first with only page numbers after it)
       const listed = (x: string): boolean => {
         if (!sep) return listsAll([x], have);
-        for (let i = x.lastIndexOf(sep), n = 0; i > 0 && n < 50; i = x.lastIndexOf(sep, i - 1), n++) if (listsAll([`${x.slice(0, i)}, ${x.slice(i + sep.length)}`], have)) return true;
-        return listsAll([x], have);
+        const last = x.lastIndexOf(sep), as = (i: number) => i > 0 && listsAll([`${x.slice(0, i)}, ${x.slice(i + sep.length)}`], have);
+        if (as(last)) return true;
+        let first = last;
+        for (let i = last; i > 0 && tries > 0 && pagesOnly(x.slice(i + sep.length)); i = x.lastIndexOf(sep, i - 1)) { first = i; tries--; } // bounded: `tries` for the whole file
+        return as(first) || listsAll([x], have);
       };
       if (paras.slice(from, to).every((rs) => listed(rt.plainText(rs)))) out.add(at);
     }
