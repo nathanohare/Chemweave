@@ -46,8 +46,6 @@ export interface EvalHost {
   name?(name: string): Arg | undefined;
   /** The reference a defined name stands for, when it is one (for OFFSET, ROW and the like). */
   nameRef?(name: string): RefToken | undefined;
-  /** Whether a defined name is a LAMBDA whose calls the recalculation follows (sumRangesIn, workbook.ts): only such a one is told the cells it is called with. */
-  nameLambda?(name: string): boolean;
   /** The block an array spills into from its formula's cell (A1#); #REF! when that cell's formula doesn't spill. */
   spill?(sheet: string | undefined, row: number, col: number): Range | CellError;
   /** The cell the formula is in (for ROW(), COLUMN() and @). */
@@ -56,8 +54,6 @@ export interface EvalHost {
   vars?: Map<string, Arg>;
   /** The cell a LET name was given as a reference to (LET(amt, B1, …)), by name; undefined for one given anything else. */
   varRefs?: Map<string, RefToken | undefined>;
-  /** The LET names set to a LAMBDA written there (or to another such name), whose calls sumRangesIn (workbook.ts) follows. */
-  varLambdas?: Set<string>;
   /**
    * Is a cell left out of SUBTOTAL: one holding SUBTOTAL or AGGREGATE itself (so subtotals
    * aren't counted twice), a row a filter hides, or with `hidden` any hidden row (109 and so on)?
@@ -181,7 +177,6 @@ function withVars(host: EvalHost, add: Map<string, Arg>, refs?: (RefToken | unde
   child.vars = new Map([...(host.vars ?? []), ...add]);
   // (a name given again hides the cell an outer one stood for)
   child.varRefs = new Map([...(host.varRefs ?? []), ...[...add.keys()].map((k, i) => [k, refs?.[i]] as const)]);
-  if (host.varLambdas?.size) child.varLambdas = new Set([...host.varLambdas].filter((k) => !add.has(k)));
   return child;
 }
 
@@ -197,14 +192,6 @@ function refNamed(n: Node, host: EvalHost): RefToken | undefined {
 function cellNamed(n: Node, host: EvalHost): RefToken | undefined {
   const ref = refNamed(n, host);
   return ref?.kind === 'cell' && !ref.broken && !ref.spill ? ref : undefined;
-}
-
-/** Is a name (or the LAMBDA written in its place) one whose calls sumRangesIn (workbook.ts) follows? A LAMBDA picked by a formula, as IF's, is not. */
-function followedLambda(n: Node, host: EvalHost): boolean {
-  if (n.t === 'fn') return n.name === 'LAMBDA';
-  if (n.t !== 'name') return false;
-  const key = n.v.toUpperCase();
-  return host.vars?.has(key) ? !!host.varLambdas?.has(key) : !!host.nameLambda?.(n.v);
 }
 
 let lambdaDepth = 0;
@@ -734,9 +721,7 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
       const value = argNodes[i + 1];
       // (a name for one cell remembers which, so SUMIF(A1:A3,1,amt) sizes its sum range from it as from B1)
       // (and so does one set to another name for a cell: a defined name, or an earlier LET name)
-      const followed = followedLambda(value, h);
       h = withVars(h, new Map([[nm.v.toUpperCase(), slotValue(value, h)]]), [cellNamed(value, h)]);
-      if (followed) h.varLambdas = new Set([...(h.varLambdas ?? []), nm.v.toUpperCase()]);
     }
     return evalNode(argNodes[argNodes.length - 1], h);
   },
@@ -1014,8 +999,7 @@ function pickedRef(args: Arg[], r: RefToken): RefToken {
 function call(name: string, argNodes: Node[], host: EvalHost): Arg {
   // a LAMBDA named by LET
   const local = host.vars?.get(name.toUpperCase());
-  // (told the cells it is called with, as one called where it is written is)
-  if (local instanceof LambdaValue) return applyLambda(local, argNodes.map((a) => evalNode(a, host)), host.varLambdas?.has(name.toUpperCase()) ? argNodes.map((a) => cellNamed(a, host)) : undefined);
+  if (local instanceof LambdaValue) return applyLambda(local, argNodes.map((a) => evalNode(a, host)));
   const lazy = LAZY[name];
   if (lazy) return lazy(argNodes, host);
   if (name === 'DUPLICATE') return duplicate(argNodes, host);
@@ -1027,7 +1011,7 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
   if (!def) {
     // a LAMBDA given a name in the Name Manager
     const named = host.name?.(name);
-    if (named instanceof LambdaValue) return applyLambda(named, argNodes.map((a) => evalNode(a, host)), host.nameLambda?.(name) ? argNodes.map((a) => cellNamed(a, host)) : undefined);
+    if (named instanceof LambdaValue) return applyLambda(named, argNodes.map((a) => evalNode(a, host)));
     return ERR.name(`${name} is not a function Chemweave knows`);
   }
   if (argNodes.length < def.min || argNodes.length > def.max) {

@@ -144,6 +144,20 @@ describe('another part of the file with other headings', () => {
     expect(e.heads()).toEqual(['Run', 'Mass', 'Purity']);
   });
 
+  it('of two files given to Change Source, the last one is shown, though the first takes longer to read', async () => {
+    const old = await xlsx({ Yields: PD });
+    const e = editor({ kind: 'workbook', file: 'a.xlsx', item: 'sheet:Yields' }, old, stepsFor(PD), await bookOf(old));
+    let answer: (() => void) | null = null;
+    e.wb.chem = { structure: () => null, prop: () => null, busy: true, settled: () => (answer ? Promise.resolve() : new Promise<void>((ok) => { answer = ok; })) } as never;
+    await e.change('b.xlsx', await xlsx({ Yields: [['First'], ['1']] }));
+    await until(() => !!answer);
+    await e.change('c.xlsx', await xlsx({ Yields: [['Second'], ['2']] }));
+    await until(() => e.heads().includes('Second'));
+    answer!();
+    await wait(50);
+    expect(e.heads()).toEqual(['Second']);
+  });
+
   it('the same when the item is read again for its chemistry, with nothing to load until it is', async () => {
     const bytes = await xlsx({ Yields: PD, Runs: RUNS });
     const e = editor({ kind: 'workbook', file: 'a.xlsx', item: 'sheet:Yields' }, bytes, stepsFor(PD), await bookOf(bytes));

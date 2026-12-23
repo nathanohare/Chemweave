@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 //
-// Small spreadsheet fixes: SUMIF in a LAMBDA with a name, names that each use many others, a field
-// column beside a table whose neighboring cells an array fills, and a negative shift copied from a
-// table. The numbers are made-up data, not chemistry.
+// Small spreadsheet fixes: names that each use many others, a field column beside a table whose
+// neighboring cells hold something, and a shift copied from a table. The numbers are made-up data, not chemistry.
 
 import { describe, it, expect, vi } from 'vitest';
 import { tableTsv, type KbTable } from '../src/kb/tables';
@@ -11,60 +10,6 @@ import type { CompoundCard } from '../src/sheet/compound';
 import { SheetCompounds } from '../src/ui/sheet-compound-ui';
 
 const fill = (wb: Workbook, rows: (string | null)[][]) => wb.edit('data', () => rows.forEach((row, r) => row.forEach((v, c) => { if (v !== null) wb.sheet.setInput(r, c, v); })));
-
-describe('SUMIF in a LAMBDA that has a name', () => {
-  // A1:A3 are 1, so the sum of B1:B3 is 10 + 20 + 40 = 70 (one cell alone would be 10)
-  const book = (formula: string) => {
-    const wb = new Workbook();
-    wb.edit('names', () => wb.setNames([
-      { name: 'Amt', formula: 'Sheet1!$B$1' },
-      { name: 'Ones', formula: 'LAMBDA(x,SUMIF(Sheet1!$A$1:$A$3,1,x))' },
-      { name: 'Same', formula: 'Ones' },
-      { name: 'Twice', formula: 'LAMBDA(y,2*Ones(y))' },
-      { name: 'Again', formula: 'LAMBDA(n,x,IF(n=0,SUMIF(Sheet1!$A$1:$A$3,1,x),Again(n-1,x)))' },
-      { name: 'Either', formula: 'IF(TRUE,LAMBDA(x,SUMIF(Sheet1!$A$1:$A$3,1,x)),0)' },
-    ]));
-    fill(wb, [['1', '10', formula], ['1', '20'], ['1', '40']]);
-    return wb;
-  };
-  const CASES: [string, string, number][] = [
-    ['a LET name', '=LET(f,LAMBDA(x,SUMIF(A1:A3,1,x)),f(B1))', 1],
-    ['a LET name given a defined name', '=LET(f,LAMBDA(x,SUMIF(A1:A3,1,x)),f(Amt))', 1],
-    ['a LET name for a LET name', '=LET(f,LAMBDA(x,SUMIF(A1:A3,1,x)),g,f,g(B1))', 1],
-    ['one LET name called by another', '=LET(f,LAMBDA(x,SUMIF(A1:A3,1,x)),g,LAMBDA(z,f(z)),g(B1))', 1],
-    ['a LET name written among other LET names', '=LET(y,B1,f,LAMBDA(x,SUMIF(A1:A3,x,y)),y,A1,f(1))', 1],
-    ['a name in the Name Manager', '=Ones(B1)', 1],
-    ['a name for such a name', '=Same(B1)', 1],
-    ['a LET name for such a name', '=LET(f,Ones,f(B1))', 1],
-    ['such a name called by another', '=Twice(B1)', 2],
-    ['such a name that calls itself', '=Again(3,B1)', 1],
-  ];
-  it('adds the whole range', () => {
-    for (const [what, formula, times] of CASES) expect(book(formula).sheet.value(0, 2), what).toBe(70 * times);
-  });
-  it('is worked out again when a cell further down the range changes', () => {
-    for (const [what, formula, times] of CASES) {
-      const wb = book(formula);
-      wb.edit('type', () => wb.sheet.setInput(2, 1, '50'));
-      expect(wb.sheet.value(0, 2), what).toBe(80 * times);
-    }
-  });
-  it('never shows an old sum for a LAMBDA whose calls are not followed', () => {
-    for (const formula of ['=LET(f,IF(TRUE,LAMBDA(x,SUMIF(A1:A3,1,x)),0),f(B1))', '=Either(B1)', '=LET(f,LAMBDA(x,SUMIF(A1:A3,1,x)),LAMBDA(h,h(B1))(f))', '=LET(f,LAMBDA(x,SUMIF(A1:A3,1,x)),f,LAMBDA(x,x),f(B1))']) {
-      const wb = book(formula);
-      wb.edit('type', () => wb.sheet.setInput(2, 1, '50'));
-      const now = wb.sheet.value(0, 2);
-      wb.recalc();
-      expect(now, formula).toBe(wb.sheet.value(0, 2));
-    }
-  });
-  it('follows LET names that each call the one before twice without following every call again', () => {
-    const names = Array.from({ length: 40 }, (_, i) => `f${i + 1}x,LAMBDA(x,IF(FALSE,f${i}x(x)+f${i}x(x),1))`);
-    const t0 = performance.now();
-    expect(book(`=LET(f0x,LAMBDA(x,SUMIF(A1:A3,1,x)),${names.join(',')},f40x(B1))`).sheet.value(0, 2)).toBe(1);
-    expect(performance.now() - t0).toBeLessThan(5000);
-  });
-});
 
 it('lists the cells a formula reads through names once each, however many names lead to them', () => {
   const wb = new Workbook(), N = 12;
@@ -75,28 +20,51 @@ it('lists the cells a formula reads through names once each, however many names 
   expect(refs).toHaveLength(N);
 });
 
-it('puts a field column beside a table in a column of its own when an array fills the cells there', () => {
-  const wb = new Workbook(['Sheet1']), s = wb.sheet;
-  fill(wb, [['Compound', null], ['ethanol', null], ['ethanol', null], ['ethanol', null]]);
+describe('Insert Data beside a table', () => {
   const card = { cid: 702, name: 'ethanol', fields: { Formula: 'C2H6O' } } as unknown as CompoundCard;
-  wb.edit('cards', () => {
-    for (let r = 2; r <= 3; r++) s.setCompound(r, 0, card);
-    s.setTables([{ id: 1, name: 'Table1', range: { r1: 0, c1: 0, r2: 3, c2: 0 }, header: true, totals: false, banded: true } as never]);
-    // (its own cell is in the header row, which the new column leaves alone: the block starts below it)
-    s.setInput(0, 1, '=SEQUENCE(4)');
+  /** A table over A1:A6 with a compound in A3 and A4, and whatever `beside` puts in column B; then Insert Data ▸ Formula. */
+  const inserted = (beside: (s: Workbook['sheet']) => void) => {
+    const wb = new Workbook(['Sheet1']), s = wb.sheet;
+    fill(wb, [['Compound'], ['a'], ['ethanol'], ['ethanol'], ['b'], ['c']]);
+    wb.edit('cards', () => {
+      for (let r = 2; r <= 3; r++) s.setCompound(r, 0, card);
+      s.setTables([{ id: 1, name: 'Table1', range: { r1: 0, c1: 0, r2: 5, c2: 0 }, header: true, totals: false, banded: true } as never]);
+      beside(s);
+    });
+    const ui = new SheetCompounds({ view: { wb, sheet: s, sel: { active: { r: 2, c: 0 }, range: { r1: 2, c1: 0, r2: 2, c2: 0 } } } as never, flash: vi.fn(), edit: (_l, fn) => wb.edit('Insert', () => fn(s)), editSheet: () => true });
+    ui.insertData('Formula');
+    expect([2, 3].map((r) => s.value(r, 1))).toEqual(['C2H6O', 'C2H6O']);
+    return { wb, column: (c: number) => [0, 1, 2, 3, 4, 5].map((r) => s.value(r, c)) };
+  };
+  it('puts in a column of its own when an array fills the cells there', () => {
+    // the array moved one column over, whole
+    expect(inserted((s) => s.setInput(0, 1, '=SEQUENCE(4)')).column(2).slice(0, 4)).toEqual([1, 2, 3, 4]);
   });
-  expect(s.value(3, 1)).toBe(4);
-  const ui = new SheetCompounds({ view: { wb, sheet: s, sel: { active: { r: 2, c: 0 }, range: { r1: 2, c1: 0, r2: 2, c2: 0 } } } as never, flash: vi.fn(), edit: (_l, fn) => wb.edit('Insert', () => fn(s)), editSheet: () => true });
-  ui.insertData('Formula');
-  // the array moved one column over, whole
-  expect([0, 1, 2, 3].map((r) => s.value(r, 2))).toEqual([1, 2, 3, 4]);
-  expect([2, 3].map((r) => s.value(r, 1))).toEqual(['C2H6O', 'C2H6O']);
+  it('also when only cells beside the table’s other rows are taken, as the table grows over them', () => {
+    expect(inserted((s) => s.setInput(4, 1, '=SEQUENCE(2)')).column(2).slice(4)).toEqual([1, 2]);
+    expect(inserted((s) => s.setInput(5, 1, 'kept')).column(2)[5]).toBe('kept');
+  });
+  it('also when the cells hold a calculated column’s values', () => {
+    const { wb } = inserted((s) => s.setColDef(1, { formula: '=1+1', firstRow: 1 } as never));
+    expect([...wb.sheet.colDefs.keys()]).toEqual([2]);
+  });
+  it('uses the column beside the table when it is empty, and is undone in one step', () => {
+    const { wb, column } = inserted(() => {});
+    expect(wb.sheet.tables[0].range.c2).toBe(1);
+    expect(column(2).every((v) => v === undefined || v === null)).toBe(true);
+    wb.undo();
+    expect(wb.sheet.tables[0].range.c2).toBe(0);
+    expect(wb.sheet.cell(2, 1)?.input).toBeUndefined();
+  });
 });
 
-it('copies a negative shift as a number, and a cell of several peaks as it is shown', () => {
+it('copies one shift as a number, also a negative one or one in brackets, and a cell of several peaks as it is shown', () => {
   const t = {
     id: 'x', title: 'X', columns: [{ key: 'n', label: 'Name' }, { key: 'h', label: '1H', shift: '1H' }, { key: 'c', label: '13C', shift: '13C' }],
     rows: [{ n: 'a', h: '−0.5', c: '−2.1, 7.0' }, { n: '−1', h: '0.88 (t)', c: '14.1' }, { n: 'b', h: '3.69−3.46', c: 7 }],
   } as unknown as KbTable;
   expect(tableTsv(t, t.rows.map((row) => ({ row }))).split('\n').slice(1)).toEqual(['a\t-0.5\t−2.1, 7.0', '−1\t0.88 (t)\t14.1', 'b\t3.69−3.46\t7']);
+  // (in brackets, a sheet reads 7.09 as −7.09)
+  const u = { ...t, rows: [{ n: 'a', h: '(7.09)', c: '14.1' }] } as unknown as KbTable;
+  expect(tableTsv(u, u.rows.map((row) => ({ row })))).toBe('Name\t1H\t13C\tUncertain\na\t7.09\t14.1\t1H');
 });
