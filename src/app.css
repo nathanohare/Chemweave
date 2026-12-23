@@ -4105,6 +4105,16 @@ dialog.show-setup { width: min(94vw, 600px); }
 .ask-lines { border-collapse: collapse; margin: 0 0 8px; font-variant-numeric: tabular-nums; max-height: 40vh; }
 .ask-lines td { padding: 1px 16px 1px 0; }
 .ask-lines td:last-child { text-align: right; padding-right: 0; }
+/* Number Compounds: the texts it would replace, each to accept or reject */
+.number-conflicts p { margin: 0 0 8px; }
+.number-conflicts-list { max-height: 50vh; overflow: auto; border: 1px solid var(--line); }
+.number-conflicts table { border-collapse: collapse; width: 100%; }
+.number-conflicts th { position: sticky; top: 0; background: var(--panel); text-align: left; font-weight: 600; }
+.number-conflicts th, .number-conflicts td { padding: 4px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.number-conflicts tbody tr:last-child td { border-bottom: 0; }
+/* (the drawing's own colors, on its own white page) */
+.number-conflicts svg { display: block; width: 120px; height: 72px; background: #fff; }
+.number-conflicts-all { display: flex; gap: 8px; margin-top: 8px; }
 .preflight-pane { width: 360px; }
 .pf-form { display: grid; gap: 4px; margin-bottom: 8px; }
 .preflight-pane .a11y-top { align-items: center; }

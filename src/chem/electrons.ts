@@ -19,7 +19,7 @@
 // Electron Count): a ligand's type, the oxidation state, the complex's charge and the count expected.
 
 import { chargeDigitAt } from './typed-charge';
-import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
+import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, isOxideBond, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
 import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, lowestValence, metalBondRoom, metalFormula, groupNumber, valenceOfBonds } from './elements';
 import { labelBridge } from './diatomic-bridge';
 import { DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize } from './labels';
@@ -144,6 +144,8 @@ const LABEL_CLASS: Record<string, { l: number; x: number; hapto?: number }> = Ob
   BINAP: { l: 2, x: 0 }, Xantphos: { l: 2, x: 0 }, bpy: { l: 2, x: 0 }, bipy: { l: 2, x: 0 }, phen: { l: 2, x: 0 },
   tmeda: { l: 2, x: 0 }, TMEDA: { l: 2, x: 0 }, en: { l: 2, x: 0 }, DME: { l: 2, x: 0 }, dme: { l: 2, x: 0 },
   acac: { l: 1, x: 1 }, hfac: { l: 1, x: 1 },
+  // ethylenediamine written out: both its nitrogens, as en
+  NH2CH2CH2NH2: { l: 2, x: 0 }, H2NCH2CH2NH2: { l: 2, x: 0 },
   // water (L); borohydride bonded by one hydrogen, κ¹-BH₄, and nitrate by one O, κ¹-NO₃, are one X
   // each in Green's covalent bond classification (J. Organomet. Chem. 1995, 500, 127)
   H2O: { l: 1, x: 0 }, BH4: { l: 0, x: 1 }, NO3: { l: 0, x: 1 },
@@ -829,10 +831,10 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   }
 
   // (two joined atoms on partial bonds to the metal, an agostic C–H or an η²-arene split: they give it one pair,
-  // as one bond to their middle does; not two atoms parting in a transition state, on a partial bond themselves)
+  // as one bond to their middle does; not two metals of a cluster, nor two atoms parting in a transition state, on a partial bond themselves)
   for (const m of metals) {
     const partial = new Map<number, number>();
-    for (const bid of doc.adj.get(m) ?? []) { const b = doc.bonds.get(bid)!; if (b.order === PARTIAL && !onLines.has(bid)) partial.set(b.a1 === m ? b.a2 : b.a1, bid); }
+    for (const bid of doc.adj.get(m) ?? []) { const b = doc.bonds.get(bid)!; const o = b.a1 === m ? b.a2 : b.a1; if (b.order === PARTIAL && !onLines.has(bid) && !isMetalId.has(o)) partial.set(o, bid); }
     for (const id of partial.keys()) {
       const mates = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b)).map((b) => (b.a1 === id ? b.a2 : b.a1)).filter((o) => partial.has(o));
       if (mates.length !== 1 || mates[0] < id) continue;
@@ -911,10 +913,14 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       }
     };
 
-    if (a.label) {
+    // (an oxide's O typed as O is that atom)
+    const oxide = all.some((b) => b.a2 === id && isOxideBond(doc, b));
+    if (a.label && !oxide) {
       const others = all.filter((b) => !outsideValence(b) && !toMetal.includes(b)).reduce((s, b) => s + b.order, 0);
       // (a group with a bond at each end, CH2CH2 or CONH: each end shares its electrons, X, as the molfile writer joins it)
-      if (labelBridge(doc, a)) { for (const b of plain) share1(a.label, b.order, [b]); continue; }
+      // (but a diazoalkane's N2 gives the metal a lone pair, L: diatomicBridge)
+      const bridge = labelBridge(doc, a);
+      if (bridge) { for (const b of plain) { if (b.id === bridge.gives) pair(id, metalOf(b), a.label); else share1(a.label, b.order, [b]); } continue; }
       // (a contracted label is read by the group it keeps first: its name stands for a class only
       // when the group is that ligand, or, for a chelate, has the same donor atoms: an iPr pincer
       // under the label PNP is still the three-site pincer; Ind over a propyl group is a σ-alkyl)
@@ -1002,7 +1008,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     }
     // as many bonds as the atom has room for are X (shared), the rest L (a lone pair given)
     let own = 0;
-    for (const b of all) if (!outsideValence(b) && !toMetal.includes(b)) own += b.order;
+    for (const b of all) if (!outsideValence(b) && !toMetal.includes(b)) own += b.order; else if (oxide && b.a2 === id && isOxideBond(doc, b)) own += 2; // (a phosphine oxide's O gives a lone pair)
     const room = Math.max(0, doc.valenceSum(id) - own - radicalElectrons(a));
     share1(SYMBOLS[a.z] ?? '?', room, plain);
   }

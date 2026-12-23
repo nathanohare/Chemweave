@@ -6,11 +6,13 @@ import type { Selection } from '../editor/editor';
 import { turnMorphFor } from '../morph/turn-pairing';
 import { frameMembers } from '../editor/frames';
 import { withCompoundParts } from '../editor/compound-parts';
+import { arrowKind } from '../chem/reaction';
 import { orbitalIdSource, orbitalPartsOf } from '../chem/orbitals';
 import { hybridPartsOf, showLostCharges } from '../editor/hybrid-brackets';
 import { fragSpans, fragAtomsIn } from './kept-refs';
 import { signsOf } from '../chem/pins';
 import { repeatBracketsOf } from '../chem/move-structure';
+import { hydrogensReadBy } from '../chem/ring-views';
 
 /** The same for a copy to be put somewhere else: a resonance hybrid's charge is on its atoms where its brackets, beside which it is written, aren't copied too (only some of its atoms were). */
 export function copiedDrawing(doc: Doc, sel: Selection | null, without?: Pick<Selection, 'captions' | 'arrows' | 'shapes'>): Doc {
@@ -64,7 +66,15 @@ export function extractDrawing(doc: Doc, sel: Selection | null, without?: Pick<S
     }
     for (const id of ids.arrows) {
       const r = doc.arrows.get(id);
-      if (r) { out.addArrow(structuredClone(r)); seen(id); }
+      if (!r) continue;
+      const copy = structuredClone(r);
+      // (a reagent arrow copied without its main arrow stays plain, not a reaction step of its own, as when that arrow is deleted)
+      if (r.reagentFor !== undefined && !ids.arrows.has(r.reagentFor)) {
+        delete copy.reagentFor;
+        if (arrowKind(r) === 'plain' && arrowKind(copy) !== 'plain') copy.kind = 'plain';
+      }
+      out.addArrow(copy);
+      seen(id);
     }
     // (in the drawing's order, not the order they were picked in: a paste numbers them in this
     // order, and an orbital's parts are told apart by their order, coordinators #796)
@@ -145,7 +155,7 @@ export function copiedIds(doc: Doc, sel: Selection | null): Selection {
   // (a compound object's parts as Delete takes them, a diagram's structures and their linked text
   // too, so a cut copies all it deletes; coordinators #796, from #350)
   // (bonds Shift+clicked out of the selection, which Delete leaves: not copied, coordinators #1158)
-  const leftOut = sel?.leftOut;
+  let leftOut = sel?.leftOut;
   if (sel) sel = withFrameMembers(doc, withCompoundParts(doc, sel));
   const atoms = new Set<number>(sel ? sel.atoms : doc.atoms.keys());
   const bonds = new Set<number>(sel ? sel.bonds : doc.bonds.keys());
@@ -153,6 +163,13 @@ export function copiedIds(doc: Doc, sel: Selection | null): Selection {
   for (const id of bonds) {
     const b = doc.bonds.get(id);
     if (b) { atoms.add(b.a1); atoms.add(b.a2); }
+  }
+  // a stereocentre brings the hydrogen it is read by, picked or not (its bond Shift+clicked out too): without it the copy
+  // would lose the configuration (as Hide Hydrogens keeps it)
+  if (sel) {
+    const hs = hydrogensReadBy(doc, atoms, leftOut);
+    for (const h of hs) atoms.add(h);
+    if (hs.length && leftOut?.size) leftOut = new Set([...leftOut].filter((id) => { const b = doc.bonds.get(id); return !b || !hs.includes(b.a1) && !hs.includes(b.a2); }));
   }
   // a ring's middle comes with its atoms; and with the ring and the metal bonded to it, it comes too
   for (const id of [...atoms]) for (const m of doc.atoms.get(id)?.multi ?? []) atoms.add(m);
@@ -180,7 +197,7 @@ export function copiedIds(doc: Doc, sel: Selection | null): Selection {
  * A selection with what its frames hold: an energy diagram (or any framed group) picked by its
  * frame copies as the diagram, not as its invisible frame alone.
  */
-function withFrameMembers(doc: Doc, sel: Selection): Selection {
+export function withFrameMembers(doc: Doc, sel: Selection): Selection {
   if (![...sel.shapes].some((id) => doc.shapes.get(id)?.frame)) return sel;
   const out: Selection = { atoms: new Set(sel.atoms), bonds: new Set(sel.bonds), captions: new Set(sel.captions), arrows: new Set(sel.arrows), shapes: new Set(sel.shapes) };
   const todo = [...sel.shapes];

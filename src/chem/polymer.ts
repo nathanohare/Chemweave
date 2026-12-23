@@ -612,12 +612,16 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
   return { doc: tmp, ids: [...tmp.atoms.keys()], copies, left, moved, movedBond, drawn };
 }
 
+/** The units a copy was made for: each group and which of its units (from 1, the first being the drawing's own), the outermost group first. */
+export type MadeFor = [RepeatGroup, number][];
+
 /**
  * Text boxes read as chemistry (`species`, placed) for a structure with its numbered repeat groups drawn out: one
  * inside the brackets of a group, a Cl⁻ typed beside each unit's cation, is there once for each unit, as a drawn
- * counterion there is. A copy goes where its unit does, and says where the text box itself is (`from`).
+ * counterion there is. A copy goes where its unit does, and says where the text box itself is (`from`) and the units it
+ * was made for (`made`: each group and which of its units, the outermost first, none for a first unit).
  */
-export function speciesDrawnOut<T extends Vec & { from?: Vec }>(species: readonly T[], x: Pick<RepeatExpansion, 'doc' | 'drawn' | 'left'> | null): T[] {
+export function speciesDrawnOut<T extends Vec & { from?: Vec; made?: MadeFor }>(species: readonly T[], x: Pick<RepeatExpansion, 'doc' | 'drawn' | 'left'> | null): T[] {
   if (!x) return [...species];
   const groups = [...x.drawn.map((d) => d.group), ...x.left];
   return species.flatMap((sp) => {
@@ -628,7 +632,7 @@ export function speciesDrawnOut<T extends Vec & { from?: Vec }>(species: readonl
       if (!round.has(group)) continue;
       const at = (k: number) => x.doc.atoms.get(units[k].get(group.inner[0])!)!;
       const from = at(0), one = all;
-      all = units.flatMap((_, k) => one.map((s): T => (k ? { ...s, x: s.x + at(k).x - from.x, y: s.y + at(k).y - from.y, from: sp.from ?? { x: sp.x, y: sp.y } } : s)));
+      all = units.flatMap((_, k) => one.map((s): T => (k ? { ...s, x: s.x + at(k).x - from.x, y: s.y + at(k).y - from.y, from: sp.from ?? { x: sp.x, y: sp.y }, made: [[group, k], ...(s.made ?? [])] } : s)));
     }
     return all;
   });
@@ -640,8 +644,8 @@ export function unitsAt(p: Vec, x: Pick<RepeatExpansion, 'drawn' | 'left'>): num
   return x.drawn.reduce((n, d) => (round.has(d.group) ? n * d.units.length : n), 1);
 }
 
-/** The molfile atoms (0-based) a text box read as chemistry was written as, and where the text box is in the drawing. `copy`: for a later unit of a group drawn out (speciesDrawnOut), after the first unit's. */
-export interface TypedAtoms { x: number; y: number; atoms: number[]; copy?: true }
+/** The molfile atoms (0-based) a text box read as chemistry was written as, and where the text box is in the drawing. `copy`: for a later unit of a group drawn out (speciesDrawnOut), after the first unit's, and `made`, which. */
+export interface TypedAtoms { x: number; y: number; atoms: number[]; copy?: true; made?: MadeFor }
 
 /**
  * The pairs `fragments` is asked to break for each bond the drawing-out moved (`moved`), by the

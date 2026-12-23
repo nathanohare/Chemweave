@@ -34,7 +34,7 @@ import * as rt from '../richtext';
 import { applyFormat, formatWhole, type TextFormat } from '../text/format';
 import { axesDiffer, axisTurns, drawnAxes, type DrawnAxis } from '../chem/axis-keep';
 import { cleanUpOptions, groupCleanUpOptions, type CleanUpOption } from '../chem/cleanup';
-import { mirrorRule, turnedHDot, possibleStereocentres } from '../chem/stereo';
+import { mirrorFileLabels, mirrorRule, turnedHDot, possibleStereocentres } from '../chem/stereo';
 import { haworthGroupAtoms, haworthOwnBonds, haworthRings, turnHaworthRings } from '../chem/haworth';
 import { Renderer, measureText } from '../render/renderer';
 import { captionReading, readSpecies } from '../chem/species';
@@ -115,8 +115,8 @@ import { groupHandles, groupPull, groupSizing, placeGroupText, stretchGroup, typ
 import { bracketPartner, groupMembers, groupSelection, keepGroupsWhole, newBracketPair, selectedGroups, ungroupSelection, withBracketPartners, withGroups } from './groups';
 import { aromaticBondInRing, circleRing, circleRings, kekulize } from '../chem/aromatic';
 import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
-import { RING_VIEW_NAMES, depthCentres, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
-import { nextNumber as nextCompound, planNumbers, ROMAN_MOST, type NumberOptions } from '../chem/compound-numbers';
+import { RING_VIEW_NAMES, depthCentres, hydrogensReadBy, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
+import { nextNumber as nextCompound, numberConflicts, planNumbers, ROMAN_MOST, type NumberConflict, type NumberOptions } from '../chem/compound-numbers';
 import { endAt, startAt } from '../chem/arrow-ends';
 import { acrossWay, drawUndrawnH, givesProton, offUndrawn, onlyBondsToGive, originOf, restsOn, undrawnAt, undrawnCount, undrawnWays, type UndrawnH } from '../chem/undrawn-hydrogens';
 import { arrowClash, arrowPath, bendSide, halfHead, isSBez, cleanUpArrow, drawnEnd, endCentre, endPointToward, handStart, headEnd, isAtomSymbol, PAIR_HALF, PAIR_SIZE, DOT_SIZE, unpairedOn, pairsOn, isLonePair, pairBox, pairOwner, pairWay, pushArrow, pushEndAt, pushPins, sameEnd, symbolAt, symbolDir, symbolPin, symbolSpot, tailEnd, signReach, symbolShown, SMALL_HEAD, type PushArrow, type PushEnd } from '../chem/mechanism';
@@ -146,7 +146,7 @@ import { pinnedTo, withCompoundParts } from './compound-parts';
 import { groupsAmong, heldGroups, repeatBracketsOf, structureRemover, layoutWithGroups } from '../chem/move-structure';
 import { refitHybridBrackets } from './hybrid-brackets';
 import { BRACKETS_UNSETTLED, bracketsUnsettled, heldWith, relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
-import { copiedIds } from '../io/extract-drawing';
+import { copiedIds, withFrameMembers } from '../io/extract-drawing';
 export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, joinTied, focusOf as focusOfUnit, type Room, clearOffset, roomBox, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, clearOfCopies, rotation, mirrorX, mirrorY, carriesContents } from './arrange';
 import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, statedH, SYMBOLS } from '../chem/elements';
@@ -2248,7 +2248,16 @@ export class Editor {
           // a circled charge sign, lone pair or pinned arrow, and the text tied to those structures,
           // a label or caption, as Cut takes it)
           // (a bond Shift+clicked out of the selection is left behind, as Copy leaves it)
-          const ids = copiedIds(doc, this.withCellStructures(this.copySelection())), pinned = pinnedTo(doc, ids.atoms);
+          const ids = copiedIds(doc, this.withCellStructures(this.copySelection()));
+          // (of structures that go whole: what is stuck to one copied in part stays with it, as Copy leaves it)
+          const whole = new Set<number>(), seen = new Set<number>();
+          for (const id of ids.atoms) {
+            if (seen.has(id) || !doc.atoms.has(id)) continue;
+            const all = [...doc.fragmentOf(id)];
+            for (const x of all) seen.add(x);
+            if (all.every((x) => ids.atoms.has(x))) for (const x of all) whole.add(x);
+          }
+          const pinned = pinnedTo(doc, whole);
           for (const id of pinned.shapes) ids.shapes.add(id);
           for (const id of pinned.arrows) ids.arrows.add(id);
           const part = copiedDrawing(this.doc, { ...withTiedText(doc, { ...ids, leftOut: undefined }), leftOut: ids.leftOut });
@@ -7485,13 +7494,14 @@ export class Editor {
 
   /**
    * `sel` with the structures in the cells of its tables, which go with a table when it is moved or copied, and what is
-   * stuck to them (pinnedTo): a circled charge sign, lone pair or pinned arrow.
+   * stuck to them (pinnedTo): a circled charge sign, lone pair or pinned arrow. The tables in a selected frame count too,
+   * and structures that aren't shown (atomDrawn) don't.
    */
   private withCellStructures(sel: Selection): Selection {
     const doc = this.doc, cells = new Set<number>();
-    for (const id of sel.shapes) {
+    for (const id of withFrameMembers(doc, sel).shapes) {
       const sh = doc.shapes.get(id);
-      if (sh?.kind === 'table') for (const a of tableContents(doc, sh, (t) => this.r.tableLayout(t))) cells.add(a);
+      if (sh?.kind === 'table') for (const a of tableContents(doc, sh, (t) => this.r.tableLayout(t))) if (atomDrawn(doc, a)) cells.add(a);
     }
     if (!cells.size) return sel;
     const pinned = pinnedTo(doc, cells);
@@ -7512,9 +7522,10 @@ export class Editor {
    * part of the compound objects in it (withCompoundParts) and the text tied to a structure that goes
    * whole, which Delete takes with it (refitAttached). With whole species of a Smart Scheme selected
    * (`smart`), what Remove Species takes out: the species with their steps' arrows and conditions,
-   * worked out on a copy of the drawing (empty when none of them can go; Delete then says why).
+   * worked out on a copy of the drawing (empty when none of them can go; Delete then says why). `hydrogens`: those not
+   * selected that go with the stereocentre they show.
    */
-  cutTargets(): { took: Selection; smart: boolean } {
+  cutTargets(): { took: Selection; smart: boolean; hydrogens?: number[] } {
     const doc = this.doc;
     const plan = this.smartSpeciesPicked();
     if (plan) {
@@ -7532,9 +7543,11 @@ export class Editor {
     }
     // (text tied to a structure that keeps atoms Delete keeps, of a bond Shift+clicked out, stays with it)
     const all = withCompoundParts(doc, this.sel), kept = this.keptByNotes(this.sel, all);
-    const took = withTiedText(doc, all, kept);
+    // (and the hydrogen a stereocentre that goes is read by, which the copy takes: not left behind on its own)
+    const hs = hydrogensReadBy(doc, all.atoms, this.leftOutOf(all)).filter((h) => doc.neighbors(h).some((n) => all.atoms.has(n.id) && !kept.has(n.id)));
+    const took = withTiedText(doc, hs.length ? { ...all, atoms: new Set([...all.atoms, ...hs]) } : all, kept);
     // (and the repeat brackets of groups that go whole, as Delete takes them)
-    return { took: { ...took, shapes: new Set([...took.shapes, ...this.bracketsGoing(all, kept)]) }, smart: false };
+    return { took: { ...took, shapes: new Set([...took.shapes, ...this.bracketsGoing(all, kept)]) }, smart: false, ...(hs.length ? { hydrogens: hs } : {}) };
   }
 
   private erase(h: NonNullable<Hit>): void {
@@ -8019,17 +8032,21 @@ export class Editor {
   /** Clean Up's arranging was left out, since it would have put atoms inside another structure's repeat brackets. */
   private gridHeld = false;
 
+  /** Whether every pair of repeat brackets, an empty one too, holds the same atoms after `change`, tried on a copy of the drawing. */
+  private keepsRepeats(change: (trial: Doc) => void): boolean {
+    const was = repeatReadings(this.doc);
+    if (!was.size) return true;
+    const trial = new Doc();
+    trial.loadFrom(this.doc);
+    change(trial);
+    return sameRepeats(trial, was);
+  }
+
   /** `keep`: only where every pair of repeat brackets holds the same atoms after it. */
   private applyGrid(us: ReturnType<typeof units>, how: GridHow, label: string, keep = false): boolean {
     const off = this.gridMoves(us, how);
     if (off.every((d) => Math.hypot(d.x, d.y) < 0.05)) return false;
-    const was = keep ? repeatReadings(this.doc) : null;
-    if (was?.size) {
-      const trial = new Doc();
-      trial.loadFrom(this.doc);
-      trial.bulk(() => us.forEach((u, i) => moveUnit(trial, u, off[i])));
-      if (!sameRepeats(trial, was)) { this.gridHeld = true; return false; }
-    }
+    if (keep && !this.keepsRepeats((trial) => trial.bulk(() => us.forEach((u, i) => moveUnit(trial, u, off[i]))))) { this.gridHeld = true; return false; }
     this.doc.edit(label, () => us.forEach((u, i) => moveUnit(this.doc, u, off[i])));
     this.changed();
     return true;
@@ -8080,8 +8097,11 @@ export class Editor {
     for (const id of ids) if (!whole.has(id)) for (const x of doc.fragmentOf(id)) whole.add(x);
     const axes = drawnAxes(doc, whole);
     let axisTurned = false;
+    // atoms drawn in perspective (a chair, a flattened one given its depths by the flip) show their configuration by their depth too
+    let deep: number[] = [];
     doc.edit(name, () => {
       transform(doc, snap, f, true);
+      deep = ids.filter((id) => doc.atoms.get(id)?.depth);
       if (keep) {
         for (const [id, display] of wedged) doc.updateBond(id, { display });
         turnDepthsOver(doc, ids.filter((id) => !turnedGroups.has(id)));
@@ -8090,12 +8110,15 @@ export class Editor {
         for (const [id, display] of turns ?? []) doc.updateBond(id, { display });
         this.lastFlipAxisLost = !turns || !agreeInDepth(doc, whole, new Set(ids), axes);
       // (only of a chiral one: a plain biphenyl's wedge shows no configuration to turn over)
-      } else axisTurned = axisTurns(doc, whole, axes.filter((x) => x.ranked))?.length !== 0;
+      } else {
+        axisTurned = axisTurns(doc, whole, axes.filter((x) => x.ranked))?.length !== 0;
+        // (of the structures that show a configuration, each by itself)
+        const shows = new Set([...wedged.map(([id]) => doc.bonds.get(id)!.a1), ...axes.flatMap((x) => (x.ranked ? x.ends : [])), ...ids.filter((id) => doc.atoms.get(id)?.hDot)]);
+        mirrorFileLabels(doc, new Set(ids), whole, (structure) => [...structure].some((id) => shows.has(id)) || depthShowsStereo(doc, deep.filter((id) => structure.has(id))));
+      }
     });
     this.lastFlipHaworths = haworths.length;
     this.changed();
-    // atoms drawn in perspective (a chair, a flattened one given its depths by the flip) show their configuration by their depth too
-    const deep = ids.filter((id) => doc.atoms.get(id)?.depth);
     // (a plain flip makes the mirror image only where there is a configuration: depth on a plain
     // cyclohexane chair shows none)
     // (an H-Dot or H-Dash shows a configuration too)
@@ -8141,6 +8164,7 @@ export class Editor {
    * returned (false: nothing to tidy).
    */
   cleanUpAndOrient(moves: { atoms: Iterable<number>; f: (p: Vec) => Vec; mirror: boolean }[]): false | 'matched' | 'fitted' {
+    this.schemeHeld = false;
     // (no structure moves through Lock Structures)
     if (this.structuresLocked) return false;
     let tidied = false as false | 'matched' | 'fitted';
@@ -8211,6 +8235,7 @@ export class Editor {
     // stepping through other ways is for picked structures, not a whole drawing's worth
     const picked = this.sel.atoms.size > 0;
     const c = this.cleanCycle;
+    this.schemeHeld = false;
     if (picked && c && c.version === doc.version && c.key === key) return this.nextCleanUp(c);
     this.bracketsHeld = this.gridHeld = false;
     const options = groupCleanUpOptions(frags.map((f) => cleanUpOptions(doc, f, seeds)));
@@ -8228,7 +8253,7 @@ export class Editor {
     if (!did) {
       // already tidy, or left as drawn to keep a ring double bond: as it is (Clean Up Options... still shows the other ways)
       this.cleanCycle = null;
-      return this.bracketsHeld || this.gridHeld ? 'brackets' : options[0].some((o) => o.held) ? 'kept' : false;
+      return this.bracketsHeld || this.gridHeld || this.schemeHeld ? 'brackets' : options[0].some((o) => o.held) ? 'kept' : false;
     }
     // the tidying round them (a scheme, a grid) may have moved whole structures: the other ways
     // go where each structure is now, so stepping through them doesn't undo that
@@ -8278,6 +8303,7 @@ export class Editor {
       const m = this.fullMeasure();
       const plan = planCleanUp(this.doc, m, steps, undefined, locked ? { fixStructures: true } : undefined);
       if (!plan) return false;
+      if (!this.keepsRepeats((trial) => applySchemePlan(trial, m, plan))) { this.schemeHeld = true; return false; }
       applySchemePlan(this.doc, m, plan, 'Clean Up Structure');
       this.changed();
       return true;
@@ -8568,7 +8594,7 @@ export class Editor {
    */
   cleanUpReaction(): false | 'matched' | 'fitted' {
     // (the scheme's layout moves structures: none moves through Lock Structures; a reaction of text alone has none to move)
-    this.reactionHeld = false;
+    this.reactionHeld = this.schemeHeld = false;
     if (this.structuresLocked && this.reactionHoldsStructures()) return false;
     const m = this.fullMeasure();
     const steps = this.selectedSteps();
@@ -8582,6 +8608,8 @@ export class Editor {
     const left: PlanExtra = { held: false };
     const plan = planCleanUp(this.doc, m, steps, fitted ? { sameLength: !same, fit: true } : undefined, left);
     this.reactionHeld = !!left.held;
+    // (never a structure moved inside another one's repeat brackets, or an empty pair: it would be another compound)
+    if (plan && !this.keepsRepeats((trial) => applySchemePlan(trial, m, plan))) { this.schemeHeld = true; return false; }
     if (plan) {
       applySchemePlan(this.doc, m, plan);
       this.changed();
@@ -8602,6 +8630,8 @@ export class Editor {
 
   /** The last Clean Up Reaction left a step as it is because of a locked figure (what it says when nothing else changed). */
   reactionHeld = false;
+  /** The last Clean Up or Clean Up Reaction left the scheme as it is, since a structure would have come to lie inside repeat brackets that aren't its own. */
+  schemeHeld = false;
 
   /** The last Clean Up Reaction: which steps, and whether it fitted each arrow to its own text. */
   private reactionCycle: { version: number; key: string; fitted: boolean } | null = null;
@@ -8854,6 +8884,13 @@ export class Editor {
     r.view.ox = r.width / 2 - ((box.x1 + box.x2) / 2) * s;
     r.view.oy = r.height / 2 - ((box.y1 + box.y2) / 2) * s;
     this.requestScene();
+  }
+
+  /** What Number Compounds would replace that may not be a compound's number, with these choices (numberConflicts): asked about first. */
+  numberConflicts(opts: NumberOptions): NumberConflict[] {
+    const plan = planNumbers(this.doc, this.fullMeasure(), this.sel.atoms, opts);
+    // (roman numerals that would run out number nothing)
+    return (opts.style === 'roman' || opts.style === 'ROMAN') && plan.last > ROMAN_MOST ? [] : numberConflicts(this.doc, plan, opts);
   }
 
   /**

@@ -383,7 +383,7 @@ describe('Settings that change how labels are drawn', () => {
     const doc = new Doc();
     const axialStyle = { helicity: false };
     let scenes = 0;
-    const showHelicity = runnable<(on: boolean) => void>(mainBody('function showHelicity('), 'showHelicity', { axialStyle, doc, editor: { requestScene: () => { scenes++; } } });
+    const showHelicity = runnable<(on: boolean) => void>(mainBody('function showHelicity('), 'showHelicity', { axialStyle, doc, stylePanel: { refresh: () => {} }, editor: { requestScene: () => { scenes++; } } });
     doc.allDirty = false;
     showHelicity(true);
     expect(axialStyle.helicity).toBe(true);

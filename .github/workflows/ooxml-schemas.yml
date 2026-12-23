@@ -3,7 +3,7 @@ name: Schemas cache
 # Keeps the ECMA-376 schemas (scripts/fetch-ooxml-schemas.mjs) in the Actions cache of staging and
 # main. A pull request's run can read the caches of its own branch and of the branch it goes into,
 # but Checks (ci.yml) runs only on pull requests, so without this every new pull request downloaded
-# the schemas again in each of its four test parts, and a part failed whenever its machine was one
+# the schemas again in each of its test parts, and a part failed whenever its machine was one
 # Ecma's site doesn't answer. Runs on each merge into staging or main (a few seconds when the cache
 # is already there), each Monday so main's copy isn't dropped after a quiet week (a schedule runs
 # only on main; pull requests into staging can read main's copy too), by hand, and on a

@@ -329,11 +329,12 @@ export class ResonanceTip {
   private show(at: { atom: number; x: number; y: number }): void {
     const r = this.find(at.atom);
     if (!r) { this.el.hidden = true; return; }
-    const set = layOutResonance(r, r.list.slice(0, 8), { first: true, labels: true, plain: true }, this.host.measure);
+    const most = 8, more = r.list.length - most;
+    const set = layOutResonance(r, r.list.slice(0, most), { first: true, labels: true, plain: true }, this.host.measure);
     const box = extent(set.add, this.host.measure(set.add)), pic = el('canvas');
     const k = Math.min(1.1, 380 / (box.x2 - box.x1));
     paintIn(pic, Math.round((box.x2 - box.x1) * k) + 8, Math.round((box.y2 - box.y1) * k) + 8, box, set.add, this.host, k);
-    this.el.replaceChildren(pic);
+    this.el.replaceChildren(pic, ...(more > 0 ? [el('div', 'reso-count', `${more} more structure${more > 1 ? 's' : ''} in Chemistry ▸ Resonance Structures`)] : []));
     this.el.hidden = false;
     const b = this.el.getBoundingClientRect();
     let x = at.x + 14, y = at.y + 18;

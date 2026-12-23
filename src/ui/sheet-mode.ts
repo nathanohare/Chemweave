@@ -25,6 +25,8 @@ import { fillReagentTable } from '../sheet/reagents';
 import { unitPrefs } from '../sheet/template-units';
 import { smilesCandidate, smilesPrefs, writtenAsSmiles } from '../sheet/smiles-cells';
 import { shiftFormula } from '../sheet/formula';
+import { calculatedIn, cellHoldsContent } from '../sheet/cell-holds';
+import { inTheWay } from '../sheet/placement';
 import { MAX_CELLS, cutShort, deleteCount, lastLine, sizeLines, usedPart } from './sheet-lines';
 import { PROPERTIES, MolProps, propertyValue } from '../sheet/properties';
 import { FORMATS, changeDecimals, describeFormat, formatValue } from '../sheet/numfmt';
@@ -57,7 +59,7 @@ import { SheetData } from './sheet-data-ui';
 import { pickBlock } from '../sheet/block-pick';
 import { tableNames } from '../sheet/query-sheet';
 import { nameProblem } from '../sheet/names';
-import { cellMarks } from '../sheet/print-marks';
+import { cellMarks, type SparkLimitsKept } from '../sheet/print-marks';
 import { blockHasStructure, fillOnSpill, spillText, structureOnSpill, type SpillHit } from '../sheet/spill-guard';
 import { blockHolds, coveredMerges, pasteSpecial, goToSpecial, underMergeText, type PasteSpecialOptions, type SpecialKind } from '../sheet/data-tools';
 import { SheetFormulas } from './sheet-formulas-ui';
@@ -198,6 +200,8 @@ export class SheetMode {
   private panelTitle: HTMLElement;
   private ribbon: HTMLElement;
   private panelQueued = false;
+  private panelPressed = false;
+  private panelLate = false;
   /** Conditional formatting and tables. */
   readonly formatting: SheetFormatting;
   /** Charts on the sheets. */
@@ -254,6 +258,17 @@ export class SheetMode {
     this.nameBox = $('#sh-name');
     this.bar = $('#sh-formula');
     this.panel = $('#cell-body');
+    this.panel.addEventListener('pointerdown', () => {
+      this.panelPressed = true;
+      const up = () => {
+        window.removeEventListener('pointerup', up, true);
+        window.removeEventListener('pointercancel', up, true);
+        // (the click comes after this)
+        setTimeout(() => { this.panelPressed = false; if (this.panelLate) { this.panelLate = false; this.schedulePanel(); } }, 0);
+      };
+      window.addEventListener('pointerup', up, true);
+      window.addEventListener('pointercancel', up, true);
+    }, true);
     this.panelTitle = $('#cell-name');
     this.ribbon = $('#sheet-ribbon');
     // the pointer resting on a ribbon button: a check that needs the whole table is made now (G5-28)
@@ -929,7 +944,7 @@ export class SheetMode {
     const a = v.sheet.styleAt(v.sel.active.r, v.sel.active.c) ?? {};
     // File > Print > Paper Size
     const paper = name.startsWith('sheet-paper-') ? name.slice('sheet-paper-'.length) : '';
-    if (paper && paper in SHEET_PAPERS) { this.page.set('Paper Size', { paper: paper as PaperName }); return true; }
+    if (paper && paper in SHEET_PAPERS) { this.page.set('Paper Size', { paper: paper as PaperName, paperOwn: undefined }); return true; }
     // while typing in a cell, Bold, Italic and Underline are for the selected text (issue #503)
     const typing = name === 'cell-bold' ? 'bold' : name === 'cell-italic' ? 'italic' : name === 'cell-underline' ? 'underline' : name === 'cell-strike' ? 'strike' : null;
     if (typing && v.styleTyping(typing)) { this.showRibbonState(); return true; }
@@ -1236,7 +1251,7 @@ export class SheetMode {
       if (!cell?.input || !canHoldRuns(cell.input)) continue;
       const text = typedText(cell.input);
       const looks = looksOf(text, runsOf(cell));
-      const edits = chargeDigitEdits(text, (i) => looks[i]?.pos === 'sup');
+      const edits = chargeDigitEdits(text, (i) => looks[i]?.pos === 'sup', 0, text.length, (i) => looks[i]?.pos === 'sub');
       if (chargeNote.text) notes.push(chargeNote.text);
       if (!edits.length) continue;
       for (const e of edits) for (let i = e.start; i < e.end; i++) looks[i] = { ...looks[i], pos: 'sup' };
@@ -2522,9 +2537,11 @@ export class SheetMode {
     const width = 3 + (found ? 3 : 0) + (found && got.chart === 'mirror' ? 1 : 0), height = 4 + peaks.length;
     let col = region.c2 + 2;
     const fits = (c0: number) => fitsOnSheet({ r1: region.r1, c1: c0, r2: region.r1 + height - 1, c2: c0 + width - 1 });
+    // (nothing held there, nothing worked out there by a property column or an array, and no table, merge, PivotTable or data table)
     const free = (c0: number) => {
-      for (let rr = region.r1; rr < region.r1 + height; rr++) for (let cc = c0; cc < c0 + width; cc++) if (s.cell(rr, cc)?.input || s.cell(rr, cc)?.structure) return false;
-      return true;
+      const R = { r1: region.r1, c1: c0, r2: region.r1 + height - 1, c2: c0 + width - 1 };
+      // (nor the cells an array that is blocked now would fill)
+      return !inTheWay(s, R) && !calculatedIn(s, R) && ![...s.spillWanted.values()].some((x) => rangesOverlap(x, R)) && !s.keysIn(R).some((k) => cellHoldsContent(s.cells.get(k)));
     };
     while (fits(col) && !free(col)) col++;
     if (!fits(col)) { this.host.flash('The isotope pattern does not fit to the right of these cells: move the structure further up or to the left.', 8000); return; }
@@ -2864,7 +2881,7 @@ export class SheetMode {
   }
 
   /** One cell for an HTML table: its look as the <td>'s attributes, and what it shows (a structure as a picture, for printing). */
-  private cellHtml(s: Sheet, r: number, c: number, pictures: boolean, fit?: { w: number; h: number; /** The width of a merged block's part on the page printed. */ part?: number }): { attrs: string; body: string; look?: string } {
+  private cellHtml(s: Sheet, r: number, c: number, pictures: boolean, fit?: { w: number; h: number; /** The width of a merged block's part on the page printed. */ part?: number; limits?: SparkLimitsKept }): { attrs: string; body: string; look?: string } {
     const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const picture = (): string | null => {
       const st = pictures ? s.cell(r, c)?.structure : undefined;
@@ -2912,7 +2929,7 @@ export class SheetMode {
     if (color) css.push(`color:${color}`);
     if (fill) css.push(`background:${fill}`);
     // a data bar, an icon or a sparkline, as a picture behind the text (printing: the grid draws them itself)
-    const marks = fit ? cellMarks(s, r, c, fit.w, fit.h) : '';
+    const marks = fit ? cellMarks(s, r, c, fit.w, fit.h, fit.limits) : '';
     if (marks) css.push(`background-image:url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${n2(fit!.w)}" height="${n2(fit!.h)}">${marks}</svg>`)}")`, 'background-repeat:no-repeat', 'background-position:0 0');
     if (st?.align && /^(left|center|right|justify)$/.test(st.align)) css.push(`text-align:${st.align}`);
     for (const side of ['top', 'right', 'bottom', 'left'] as const) {
@@ -2991,6 +3008,7 @@ export class SheetMode {
   private printDeps(): SheetPrintDeps {
     // (the sizes of the sheet showing now: its pages are made later, when another may be)
     const at = this.view.sizesNow(), wb = this.book, sheet = this.view.sheet;
+    const limits: SparkLimitsKept = new Map();
     return {
       rowHeight: at.row,
       textWidth: (r, c) => this.view.asSheet(sheet ? wb!.sheets.indexOf(sheet) : -1, () => this.view.runningWidth(r, c)),
@@ -2998,7 +3016,7 @@ export class SheetMode {
         const m = sh.mergeAt(r, c);
         const w = m ? Array.from({ length: m.c2 - m.c1 + 1 }, (_, i) => at.col(m.c1 + i)).reduce((a, b) => a + b, 0) : at.col(c);
         const h = m ? Array.from({ length: m.r2 - m.r1 + 1 }, (_, i) => at.row(m.r1 + i)).reduce((a, b) => a + b, 0) : at.row(r);
-        return this.cellHtml(sh, r, c, true, { w, h, ...(part === undefined ? {} : { part }) });
+        return this.cellHtml(sh, r, c, true, { w, h, limits, ...(part === undefined ? {} : { part }) });
       },
     };
   }
@@ -3549,7 +3567,8 @@ export class SheetMode {
     this.panelQueued = true;
     requestAnimationFrame(() => {
       this.panelQueued = false;
-      this.renderPanel();
+      // (a press on one of its buttons that also put in what was typed: built again once the click is through)
+      if (this.panelPressed) this.panelLate = true; else this.renderPanel();
       this.showRibbonState();
       this.chartGallery.refresh(true);
     });
@@ -3842,18 +3861,28 @@ export class SheetMode {
     fmt.value = st?.numFmt ?? 'General';
     fmt.spellcheck = false;
     fmt.title = 'An Excel number format: 0.00, 0.0%, 0.00E+00, #,##0, or a number with a unit such as 0.0" mg/mL" (General for none)';
+    // (for the cells selected when it was built: a click on another cell may select that one before the box hears it was left)
+    const areas = this.view.areas();
+    let was = fmt.value;
+    const apply = () => {
+      was = fmt.value;
+      const code = fmt.value.trim();
+      this.editSheet(s, 'Number Format', (sh) => { for (const a of areas) sh.patchStyle(growToMerges(sh, a), { numFmt: !code || /^general$/i.test(code) ? undefined : code }); });
+    };
+    fmt.addEventListener('change', () => { if (fmt.value !== was) apply(); });
     fmt.addEventListener('keydown', (e) => {
       e.stopPropagation();
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        const code = fmt.value.trim();
-        this.style('Number Format', { numFmt: !code || /^general$/i.test(code) ? undefined : code });
-        this.view.focus();
-      } else if (e.key === 'Escape') { e.preventDefault(); this.view.focus(); }
+      if (e.key === 'Enter') { e.preventDefault(); apply(); this.view.focus(); }
+      else if (e.key === 'Escape') { e.preventDefault(); fmt.value = was; this.view.focus(); }
     });
     fmtRow.append(Object.assign(document.createElement('span'), { textContent: 'Format' }), fmt);
     parts.push(fmtRow, para(describeFormat(st?.numFmt), 'muted small'));
+    // (Tab from the Format box puts the format in and goes to the next control: that one keeps the focus)
+    const controls = () => [...p.querySelectorAll<HTMLElement>('button, input, select, textarea, [tabindex]')];
+    const at = p.dataset.cell === String(k) ? controls().indexOf(document.activeElement as HTMLElement) : -1;
+    p.dataset.cell = String(k);
     p.replaceChildren(...parts);
+    if (at >= 0) controls()[at]?.focus({ preventScroll: true });
   }
 
   /** A structure's properties, each with a button to add it as a column. */

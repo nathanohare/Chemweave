@@ -15,15 +15,21 @@ import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { electronsOf } from './atom-electrons';
 import { pairCount } from './lone-pairs';
 import { isLonePair, pairOwner, symbolShown } from './mechanism';
-import { labelBridge } from './diatomic-bridge';
-import { atomLabelGraph, chargedDiatomic, unreadIon, bracketsUnbalanced, isocyanideLabel, labelDonates, labelGraph, labelJoinAt, labelOverValent, tokenize, type OverValent } from './labels';
+import { chargedBridge, labelBridge } from './diatomic-bridge';
+import { atomLabelGraph, chargedDiatomic, unreadIon, bracketsUnbalanced, isGenericLabel, isocyanideLabel, labelDonates, labelGraph, labelJoinAt, labelOverValent, tokenize, type OverValent } from './labels';
 import { hapticReading } from './molfile';
 import { labelMarksGoTo } from './label-own-marks';
-import { loneIon } from './species';
+import { loneIon, readSpecies } from './species';
 import { givenPairs } from './given-pairs';
 import { metalEnds } from './later-joins';
 import { unpairedRepeats, unpairedRepeatText } from './polymer';
 import { atomDrawn, figureHeld } from '../editor/frames';
+
+/** Whether a text box with a label's text is a species, as the molfile writer reads a label on its own: a complex in brackets, [Fe(CN)6]3−, or an ion with an en dash for its sign, SO42–, too. */
+function readAsText(label: string): boolean {
+  const sp = readSpecies(label, { fragments: true });
+  return !!sp && !sp.expected && !sp.graph.atoms.some((x) => x.dummy);
+}
 
 /** Atoms closer than this (a fraction of the bond length) look dropped on top of each other. */
 export const TOO_CLOSE_ATOM = 0.2;
@@ -224,7 +230,8 @@ export function atomWarnings(doc: Doc, a: Atom, /** How many lone pairs are draw
   // (and one labeled C, CH, CD or with a group, CMe, as Cp⁻ or fluorenide's C9 may be, with its charge
   // on the atom or typed in the label, CH-: the label names the same carbon)
   const ringCharge = ringCarbonCharge(a);
-  const bonds = valenceOfBonds(orders, z, !ringCharge || !doc.inOddAromaticRing(a.id) ? 0 : ringCharge);
+  // (nor does a singlet carbene in one take a double bond, an imidazol-2-ylidene's C)
+  const bonds = valenceOfBonds(orders, z, a.z === 6 && a.radical === 'singlet' ? 1 : !ringCharge || !doc.inOddAromaticRing(a.id) ? 0 : ringCharge);
   // a label giving a metal a lone pair or π-bond (PPh3, NH3, COD) takes no valence from it
   // (a contracted label stands for the group it keeps, whatever its text says)
   const own = a.group ? atomLabelGraph(a, 0) : undefined;
@@ -233,10 +240,13 @@ export function atomWarnings(doc: Doc, a: Atom, /** How many lone pairs are draw
     if (!a.group && bracketsUnbalanced(a.label)) out.push(`The brackets in “${a.label}” don't pair up.`);
     // (an ion on its own, SO4 with a 2−, HSO4 with a − or typed so, is written as that ion, molfile.ts)
     else if (!a.group && !a.isotope && !a.radical && !doc.adj.get(a.id)?.length && loneIon(a.label, a.charge)) { /* nothing to say */ }
+    // (one the reading of labels can't take in, written as a text box reads it, molfile.ts: [Fe(CN)6]3−, SO42– with an en dash)
+    else if (!a.group && !a.charge && !a.isotope && !a.radical && !doc.adj.get(a.id)?.length && !isGenericLabel(a.label) && (!atomLabelGraph(a, 0) || unreadIon(a.label, 0, 0)) && readAsText(a.label)) { /* nothing to say */ }
     // (nor on an ionic or a dative bond, which takes none of its valence)
     else if (!a.group && chargedDiatomic(a.label, ext, a.charge)) { /* nothing to say */ }
     // (N2, O2 or a group such as CH2CH2 between two atoms, one bond on each of its atoms: within their valences)
-    else if (labelBridge(doc, a)) { /* nothing to say */ }
+    else if (chargedBridge(doc, a)) out.push(`The charge on “${a.label}” can't be placed, because it is bonded to two atoms, so its formula may be wrong. Draw its two atoms, with the charge on one of them.`);
+    else if (labelBridge(doc, a)) { if (labelBridge(doc, a)!.gives !== undefined) out.push('This N2 is read as a neutral diazoalkane ligand, C=N⁺=N⁻, that gives the metal a lone pair. Draw its two atoms if you mean another form.'); }
     else if (!atomLabelGraph(a, ext) || (!a.group && unreadIon(a.label, ext, a.charge))) out.push(`“${a.label}” can't be read as chemistry, so it's excluded from the formula and mass.`);
     else {
       // (the label's first atom may give the metal a lone pair: THF's O, DMSO's S)
@@ -380,12 +390,13 @@ export function partAromatic(doc: Doc, bonds: Iterable<Bond>): Map<number, strin
     }
     // (or with a line from the metal to each of its atoms, lineLigands, an even one too)
     for (const l of lineLigands(doc, onLines, { has: (id) => !doc.atoms.get(id)?.multi })) {
-      const spokes = doc.haptoWritten(l.atoms[0])?.spokes;
-      if (![...l.lines.values()].every((b) => spokes?.has(b.id))) continue;
+      const hapto = doc.haptoWritten(l.atoms[0]);
+      if (![...l.lines.values()].every((b) => hapto?.spokes.has(b.id))) continue;
+      // (only the bonds the ligand has an order written for: a diene's, an even chain, are single as they are alone)
       const at = new Set(l.atoms);
       // (what is wrong there is not that the metal is on lines: its middle would give the same)
       for (const b of l.lines.values()) asMiddle.add(b.id);
-      for (const a of at) for (const n of doc.adj.get(a) ?? []) { const x = doc.bonds.get(n)!; if (x.order === 1.5 && at.has(x.a1) && at.has(x.a2)) written.set(n, 1); }
+      for (const a of at) for (const n of doc.adj.get(a) ?? []) { const x = doc.bonds.get(n)!; if (x.order === 1.5 && at.has(x.a1) && at.has(x.a2) && hapto!.kekule.has(n)) written.set(n, 1); }
     }
   }
   // (with the 1½ bonds next to each: whether one out of a ring can only be single depends on the ring, which an edit

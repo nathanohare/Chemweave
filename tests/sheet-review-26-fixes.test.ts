@@ -243,7 +243,8 @@ describe('10. Formula round-trip: lifted lookups, @ on full operands, LET-scoped
   it('wraps complete operands after @ in fileFormula', () => {
     expect(fileFormula('=@{1,2}', true)).toBe('_xlfn.SINGLE({1,2})');
     expect(fileFormula('=@-A1:A3', true)).toBe('_xlfn.SINGLE(-A1:A3)');
-    expect(fileFormula('=@A1:A3%', true)).toBe('_xlfn.SINGLE(A1:A3%)');
+    // (@ takes the range alone and % is worked out after it: @A1:A3% is one cell of the range, over 100)
+    expect(fileFormula('=@A1:A3%', true)).toBe('_xlfn.SINGLE(A1:A3)%');
   });
 
   it('does not rename LET- or LAMBDA-bound names in renameInFormula', () => {

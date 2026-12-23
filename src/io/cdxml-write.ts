@@ -10,7 +10,7 @@ import { ruleHydrogens } from '../chem/hydrogen-count';
 import { chartPictureNow } from '../render/chart-box-paint';
 import { cdxmlRootAt } from './cdxml-sniff';
 import { guidesText } from '../editor/guides';
-import { CdxmlSource, PARTIAL, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, isChartFrame, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, type HighlightStyle, type MorphStep } from '../model';
+import { CdxmlSource, PARTIAL, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, isChartFrame, isOxideBond, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, oxideStart, type HighlightStyle, type MorphStep } from '../model';
 import { arrowRoles, interpretArrow, isStepArrow, isStepArrowAmong, isStep, itemsFor, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
 import { SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { labelBridge } from '../chem/diatomic-bridge';
@@ -1588,6 +1588,9 @@ class CdxmlWriter {
       for (const bid of this.doc.adj.get(a.id) ?? []) {
         const b = this.doc.bonds.get(bid)!;
         const at = b.a1 === a.id ? b.beginAttach : b.endAttach;
+        // (an oxide's arrow attached to no letter, from the N of Me2NCH2: oxideStart)
+        const start = !at && b.a1 === a.id && isOxideBond(this.doc, b) ? oxideStart(this.doc, b) : 0;
+        if (start) joins.set(b.id, { k: start, dative: false });
         if (!at || !outsideValence(b) || donations.has(b.id)) continue;
         const metal = otherIsMetal(this.doc, b, a.id);
         const { k } = labelJoinAt(label, ext, at, 0, metal);
@@ -1603,7 +1606,7 @@ class CdxmlWriter {
     const later = a.group ? 0 : laterJoinValence(this.doc, a.id, label, ext, (b) => !donations.has(b.id) && !joins.get(b.id)?.dative, laterAt);
     // (N2, O2 or a group such as CH2CH2 between two atoms: a bond at each end, as the molfile writer joins it)
     const bridge = labelBridge(this.doc, a);
-    if (bridge) { joins.clear(); joins.set(bridge.second, { k: bridge.at, dative: false }); }
+    if (bridge) { joins.clear(); joins.set(bridge.second, { k: bridge.at, dative: false }); if (bridge.gives !== undefined) joins.set(bridge.gives, { k: 0, dative: true }); }
     // (a charged N2 or O2 ligand with its charge, as the molfile writer has it)
     const ion = !a.group && !(this.doc.adj.get(a.id) ?? []).length ? loneIon(label, a.charge) : null;
     if (ion) {
@@ -1616,6 +1619,8 @@ class CdxmlWriter {
     const diatomic = chargedDiatomic(label, ext - later, a.charge);
     // (read with the charge beside it, as the molfile writer reads it: an SO2 − is S(=O)O−, an N2 + on a bond N≡N)
     const g = a.group ? atomLabelGraph(a, ext, this.doc.degree(a.id)) : unreadIon(label, ext - later, a.charge) ? undefined : bridge?.graph ?? diatomic ?? (bonds !== ext - later ? labelGraph(label, bonds, this.doc.degree(a.id)) : atomLabelGraph(a, bonds, this.doc.degree(a.id)));
+    // (O₂⁻ or O₃⁻ with its count lowered as a character of its own, which no label reading takes: the ion too)
+    if (!g && this.typedChain(n, a, label, donations)) return;
     if (!g) { if (!this.keptInner(n, a, true)) n.setAttribute('NodeType', 'Unspecified'); return; }
     // (an element with its hydrogens that gives a metal its lone pair, NH3, OH2 or PH3 on Pt, is
     // written as a fragment like a longer ligand label, its line to the metal a dative bond inside it:
@@ -1623,13 +1628,7 @@ class CdxmlWriter {
     // (a stored group that is what the name reads as, NH for NH, is that element too)
     const heavy = (!a.group || readAsWritten(diatomic ?? labelGraph(label, bonds), g)) && g.atoms.length === 1 && !g.atoms[0].dummy && toks.every((t) => t.kind === 'el') && !donations.size && ![...joins.values()].some((j) => j.dative);
     // (O2, O3 or N2 typed with its − on it, with no bonds: every atom of the ion, as with the charge beside it)
-    const chain = heavy && !a.charge && !(this.doc.adj.get(a.id) ?? []).length ? readSpecies(label, { fragments: true }) : null;
-    if (chain?.charge && chain.graph.atoms.length > 1) {
-      n.removeAttribute('Element');
-      n.setAttribute('NodeType', 'Fragment');
-      n.insertBefore(this.innerFragment(a, chain.graph, donations), n.firstChild);
-      return;
-    }
+    if (heavy && this.typedChain(n, a, label, donations)) return;
     if (heavy) {
       // e.g. "NH" typed as a label: an element with its hydrogens
       n.setAttribute('Element', String(g.atoms[0].z));
@@ -1638,8 +1637,8 @@ class CdxmlWriter {
       if (a.fileLabel && a.hByRule) n.removeAttribute('NumHydrogens');
       else {
         const shown = toks.filter((t) => t.text === 'H').reduce((s, t) => s + Math.max(1, t.count), 0), { z, charge } = g.atoms[0], q = a.charge || charge;
-        // (an NH2 or OH joined to the rest with a −: one hydrogen fewer, as the molfile writer has it, shownValence)
-        n.setAttribute('NumHydrogens', String(q === -1 && ext > later && (z === 7 || z === 8) ? Math.min(shown, ruleHydrogens(z, ext - later, q)) : shown));
+        // (an NH2, OH, SH or PH2 joined to the rest with a −: one hydrogen fewer, as the molfile writer has it, shownValence)
+        n.setAttribute('NumHydrogens', String(q === -1 && ext > later && [7, 8, 15, 16, 33, 34].includes(z) ? Math.min(shown, ruleHydrogens(z, ext - later, q)) : shown));
       }
       return;
     }
@@ -1657,6 +1656,17 @@ class CdxmlWriter {
     // (the charge beside the label is on one of the group's atoms, as in a molfile: another program reads the inner atoms)
     const inner = a.group || bridge || diatomic ? read : withLabelCharge(read, label, a.charge, ext - later, labelChargeOnRing(this.doc, a) ? 0 : undefined);
     n.insertBefore(this.innerFragment(a, inner, donations, joins, !!bridge), n.firstChild);
+  }
+
+  /** A lone label that is an ion of several atoms with its charge typed on it (O3-, N2-, O₂⁻), written with every atom of the ion; false for any other. */
+  private typedChain(n: Element, a: Atom, label: string, donations: Parameters<CdxmlWriter['innerFragment']>[2]): boolean {
+    if (a.group || a.charge || (this.doc.adj.get(a.id) ?? []).length) return false;
+    const chain = readSpecies(label, { fragments: true });
+    if (!chain?.charge || chain.graph.atoms.length < 2) return false;
+    n.removeAttribute('Element');
+    n.setAttribute('NodeType', 'Fragment');
+    n.insertBefore(this.innerFragment(a, chain.graph, donations), n.firstChild);
+    return true;
   }
 
   /**
@@ -4578,7 +4588,8 @@ function moveCdObject(e: Element, map: (x: number, y: number) => [number, number
   for (const name of CD_POSITION_ATTRS) {
     const v = e.getAttribute(name);
     if (v === null) continue;
-    const n = nums(v);
+    // (from where it was read, as in shift)
+    const n = nums(v).map((x) => nearPlace(x));
     if (name.endsWith('3D')) {
       const out = n.map((x) => x);
       for (let i = 0; i + 1 < n.length; i += 3) [out[i], out[i + 1]] = map(n[i], n[i + 1]);

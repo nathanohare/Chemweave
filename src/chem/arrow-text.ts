@@ -5,6 +5,7 @@
 // from the drawing style and the scheme settings (Chemistry > Reactions and Schemes > Scheme
 // Settings), and an arrow can have its own alignment (Arrow.textLook).
 
+import { chargeDigitAt } from './typed-charge';
 import type { Arrow, ArrowTextSide, Caption, Doc, Justify, TextRun } from '../model';
 import type { Rect, Vec } from '../geom';
 import { add, mul } from '../geom';
@@ -13,8 +14,9 @@ import type { Measure } from '../editor/arrange';
 import { plainText } from '../richtext';
 import * as rt from '../richtext';
 import { formulaDigits, formulaMatches } from '../text/chemtext';
+import { SYMBOLS, isMetal } from './elements';
 import { atomsOf, arrowFrame, inFrame, isReactionArrow, isStepArrow, itemFinder, rolesOf, schemeItems, type Frame, type Item } from './reaction';
-import { moveShapesRound, shapesRound } from './scheme-shapes';
+import { moveShapesRound, moveTextBeside, shapesRound, textBeside } from './scheme-shapes';
 import { isNumberedList, STEP_MARK } from './step-list';
 import { moveItem, structureMover } from './move-structure';
 
@@ -194,21 +196,42 @@ export function newTextLook(doc: Doc, side: ArrowSide = 'above'): Partial<TextRu
   };
 }
 
+/** A ligand of anionic complexes with one charge, in brackets: cyanide, thiocyanate, cyanate, azide, nitrite, nitrate, or with two: oxalate,
+ *  sulfate, sulfite, carbonate, thiosulfate ([1]); [2] how many. Never a nitrile or isocyanide, "(NCMe)", "(CNtBu)". */
+const ION_LIGAND = /\((?:CN|NC|NCS|SCN|NCSe|SeCN|NCO|OCN|N3|NO2|ONO|NO3|(C2O4|SO4|SO3|CO3|S2O3))\)(\d*)/g;
+/** A halide, OH, alkoxide or carboxylate, a group that bridges two metals: [1] its name, [2] how many; not the carbenes IPr, IMes, ICy and IAd. */
+const BRIDGING = /(Cl|Br|I(?!Pr|Mes|Cy|Ad|[a-z])|O(?:H|Me|Et|iPr|tBu|Ac|Piv|Tf|Bz)(?![a-z]))\)?(\d*)/g;
 /**
  * Whether a bracket's formula is half of a metal dimer rather than a dianion: one or two of the groups that
  * bridge two metals (a halide, OH, an alkoxide, a carboxylate) beside other ligands, as in [Rh(cod)Cl]2 and
- * [Ir(cod)(OMe)]2, or a ring ligand such as Cp. [PtCl4]2- and [Si(cat)3]2- are dianions.
+ * [Ir(cod)(OMe)]2, or a ring ligand such as Cp. [PtCl4]2- and [Si(cat)3]2- are dianions, and so is a complex whose
+ * halides, OH and ligands such as cyanide or oxalate have four charges or more ([Fe(CN)5Cl]3-, [PtCl2(C2O4)]2-,
+ * [PtCl2Br2]2-), one with Cp and two of them ([CpFe(CN)2]2-, [Cp2TiCl2]2-), and a ring with no metal ([C5H5]2-).
  */
 function dimerUnit(formula: string): boolean {
-  if (/Cp|cymene|allyl|C5H5|C5Me5|C3H5/.test(formula)) return true;
-  for (const m of formula.matchAll(/(?:Cl|Br|I(?![a-z])|O(?:H|Me|Et|iPr|tBu|Ac|Piv|Tf|Bz)(?![a-z]))\)?(\d*)/g)) if (Number(m[1] || 1) <= 2) return true;
-  return false;
+  // (water is no OH, and a fluorine of C6F5, CF3 or PF3 is no fluoride)
+  const f = formula.replace(/\(OH2\)|[CPB]\d{0,2}F\d{0,2}/g, '');
+  const groups = [...f.matchAll(BRIDGING)].map((m) => ({ name: m[1], n: Number(m[2] || 1) }));
+  const ions = [...f.matchAll(ION_LIGAND)].reduce((t, m) => t + Number(m[2] || 1) * (m[1] ? 2 : 1), 0);
+  const halides = groups.filter((g) => !/^O[^H]/.test(g.name)).reduce((t, g) => t + g.n, 0) + [...f.matchAll(/F(?![a-z])\)?(\d*)/g)].reduce((t, m) => t + Number(m[1] || 1), 0);
+  if (/Cp|cymene|allyl|C5H5|C5Me5|C3H5/.test(f)) {
+    if (![...f.matchAll(/[A-Z][a-z]?/g)].some((m) => isMetal(SYMBOLS.indexOf(m[0])))) return false;
+    return ions < 2 && !(halides > 1 && /Cp\*?2|\((?:C5H5|C5Me5|Cp\*?)\)2/.test(f));
+  }
+  return halides + ions < 4 && groups.some((g) => g.n <= 2);
 }
 
-/** Which characters of a text are lowered (formulas' digits) and raised (the charge after a complex ion's bracket, the 2− of [SO4]2-). */
+/** Which characters of a text are lowered (formulas' digits) and raised (the charge after a complex ion's bracket, the 2− of [SO4]2-, or typed after a count, SO42-). */
 function scriptsOf(text: string): { sub: Set<number>; sup: Set<number> } {
   const sub = new Set(formulaDigits(text)), sup = new Set<number>();
   for (const m of formulaMatches(text)) {
+    // (an ion's typed straight after its count, CrO42−, by the rule labels are read with)
+    const sign = /[−–]/.test(text[m.end] ?? '') ? '-' : text[m.end];
+    if (!m.text.includes('[') && (sign === '+' || sign === '-') && !/^(?:[A-Za-z0-9[]|\((?!(?:aq|s|l|g)\)))/.test(text.slice(m.end + 1, m.end + 6)) && chargeDigitAt(m.text + sign) !== undefined) {
+      sub.delete(m.end - 1);
+      sup.add(m.end - 1).add(m.end);
+      continue;
+    }
     const n = /\]\d{1,2}$/.exec(m.text)?.[0].length;
     if (!n || !/^[+\-−](?![A-Za-z0-9[(])/.test(text.slice(m.end, m.end + 2))) continue;
     // (a dash after a metal dimer, [Rh(cod)Cl]2- (R)-BINAP, is no charge)
@@ -345,13 +368,14 @@ export function fitArrowToText(doc: Doc, m: Measure, r0: Arrow): void {
     for (const k of ['reactants', 'products', 'above', 'below'] as const) for (const ref of roles[k]) { const it = find(ref); if (it) used.add(it); }
     const labels = labelsOf(items, used, doc, bond);
     // (and so are the boxes and brackets round them: the longer arrow could reach into one)
-    const round = shapesRound(doc, items);
+    const round = shapesRound(doc, items), beside = textBeside(doc, items, round);
     doc.updateArrow(r.id, fwd ? { head: add(r.head, d) } : { tail: add(r.tail, d) });
     const moving = new Set<Item>();
     for (const it of products) { moving.add(it); for (const l of labels.get(it) ?? []) moving.add(l); }
     const together = atomsOf(moving);
     const move = structureMover(doc);
-    for (const it of moving) { moveShapesRound(doc, round, it, d); moveItem(doc, it, d, together, move); }
+    const own = new Set([...moving].map((it) => it.ref));
+    for (const it of moving) { moveShapesRound(doc, round, it, d); moveTextBeside(doc, beside, it, d, (ref) => own.has(ref)); moveItem(doc, it, d, together, move); }
   }
   lineUpText(doc, m, doc.arrows.get(r.id)!, t);
 }
