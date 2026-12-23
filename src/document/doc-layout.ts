@@ -28,6 +28,7 @@ import { EMPTY_INDEX, emptyToa, indexItems, listLines, markedParas, toaItems, ty
 import { ALL_MARKUP, changesIn, documentColours, goneInView, hasChanges, hasChangesAnywhere, showChanges, type Change, type ReviewView } from './revisions';
 import { layoutMath, type MathBox } from './math';
 import { needsPages } from './fields';
+import { innerPageKey, pageOfPlace, type InnerPages } from './inner-objects';
 import { borderRoom, paraFrames, type ParaFrame, type ParaSpan } from './para-borders';
 
 /** A table row is at least one line of Normal text tall. */
@@ -48,8 +49,8 @@ export interface ShownParas {
   firstLine?: Set<number>;
   /** The views without pages: footnotes go after the text, with the endnotes. */
   notesAtEnd?: boolean;
-  /** The views without pages: each paragraph's page number as printed, how many pages there are, and the pages the endnotes are on. */
-  printed?: { numbers: string[]; count: number; ends: Map<number, string> };
+  /** The views without pages: each paragraph's page number as printed, how many pages there are, and the pages the endnotes and the insides of tables and text boxes are on. */
+  printed?: { numbers: string[]; count: number; ends: Map<number, string>; inner: InnerPages };
 }
 
 /** Whether something in a document's text shows page numbers (a contents, an index, a page field), so the views without pages need the printed ones. */
@@ -602,6 +603,8 @@ export class DocLayouter {
   private leftPages = new Map<string, string>();
   /** Each endnote's page number as last laid out (after the text, not where its number is), for the index and the table of authorities. */
   private notePages = new Map<number, string>();
+  /** The pages of table rows and text boxes as last laid out, for a bookmark in one. */
+  private innerPages: InnerPages = new Map();
 
   /** What this view leaves out of the text (deleted text in No Markup), or undefined when nothing was changed. */
   private goneOf(t: DocText): ((r: TextRun) => boolean) | undefined {
@@ -615,6 +618,15 @@ export class DocLayouter {
     return out;
   }
 
+  /** The page number of each table's rows and of each text box in a layout. */
+  innerPagesOf(t: DocText, lay: DocLayout): InnerPages {
+    const out = new Map<string, string>();
+    const number = (page: number): string => lay.pages[page]?.number ?? '';
+    for (const [id, tb] of lay.tables) tb.rows.forEach((row, r) => out.set(innerPageKey(id, r), number(row.page)));
+    for (const o of lay.objects) if (t.objects[o.id]?.kind === 'textbox') out.set(innerPageKey(o.id), number(o.page));
+    return out;
+  }
+
   /**
    * The document laid out on its pages. With a table of contents, its page numbers are those
    * of the layout before; when a heading turns out to be on another page, it is laid out again
@@ -625,6 +637,7 @@ export class DocLayouter {
     if (only?.printed) {
       this.tocPages = only.printed.numbers;
       this.notePages = only.printed.ends;
+      this.innerPages = only.printed.inner;
       this.pageCount = only.printed.count;
       return this.layoutOnce(t, only);
     }
@@ -636,14 +649,15 @@ export class DocLayouter {
     let lay = this.layoutRound(t, only);
     for (let pass = 0; (hasToc || paged) && pass < 3; pass++) {
       const now = lay.paraTops.map((pt) => lay.pages[pt.page]?.number ?? '');
-      const ends = this.endPages(t, lay);
+      const ends = this.endPages(t, lay), inner = paged ? this.innerPagesOf(t, lay) : this.innerPages;
       const heads = Object.values(t.objects).flatMap((o) => (o.kind === 'toc' ? tocWithLeftOut(t, o.levels, lay.fields) : o.kind === 'tof' ? tofEntries(t, o.name, lay.fields) : []));
       const left = new Map(heads.filter((e) => e.left).map((e) => [leftKey(e), leftPage(t, lay, e)]));
-      const settled = heads.every((e) => (e.left ? this.leftPages.get(leftKey(e)) === left.get(leftKey(e)) : this.tocPages[e.para] === now[e.para])) && marked.every((p) => this.tocPages[p] === now[p]) && (!marked.length || [...ends].every(([id, x]) => this.notePages.get(id) === x)) && (!paged || (now.every((x, i) => this.tocPages[i] === x) && this.pageCount === lay.pages.length + pagesLeftOut(t)));
+      const settled = heads.every((e) => (e.left ? this.leftPages.get(leftKey(e)) === left.get(leftKey(e)) : this.tocPages[e.para] === now[e.para])) && marked.every((p) => this.tocPages[p] === now[p]) && (!marked.length || [...ends].every(([id, x]) => this.notePages.get(id) === x)) && (!paged || (now.every((x, i) => this.tocPages[i] === x) && [...inner].every(([k, x]) => this.innerPages.get(k) === x) && this.pageCount === lay.pages.length + pagesLeftOut(t)));
       if (settled) break;
       this.tocPages = now;
       this.leftPages = left;
       this.notePages = ends;
+      this.innerPages = inner;
       this.pageCount = lay.pages.length + pagesLeftOut(t);
       lay = this.layoutRound(t, only);
     }
@@ -691,7 +705,7 @@ export class DocLayouter {
     const n = paraCount(text);
     const paras = laidParas(fitParas(t.paras, n));
     const markers = listMarkers(paras);
-    const fields = this.fieldsFrom ?? fieldTexts(t, (p) => this.tocPages[p] ?? '', this.pageCount, this.goneOf(t));
+    const fields = this.fieldsFrom ?? fieldTexts(t, pageOfPlace(this.tocPages, this.innerPages), this.pageCount, this.goneOf(t));
     const hyph = hyphenation(t.hyphen);
     const paraRuns = splitParagraphs(t.runs);
     const marks = paragraphMarks(t.runs);
@@ -1669,7 +1683,7 @@ export class DocLayouter {
     // (the bookmarks and paragraph texts fields look up, found once for all the pages)
     const fieldCache: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string> } = {};
     // a bookmark's page as the text's own fields have it (settled by layout's passes)
-    const pageOfPara = (p: number) => this.tocPages[p] ?? '';
+    const pageOfPara = pageOfPlace(this.tocPages, this.innerPages);
     // (the words of a bookmarked paragraph as the view shows them: without the text it leaves out, with what the objects in it show)
     const gone = hasChangesAnywhere(t) ? (r: TextRun) => goneInView(r, this.review) : undefined;
     for (const pg of pages) {
