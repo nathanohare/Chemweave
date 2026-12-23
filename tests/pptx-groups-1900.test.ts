@@ -116,6 +116,13 @@ describe('PowerPoint groups that each hold a ChemDraw object and a table', () =>
       got = await resave(got);
     }
   });
+
+  it('are two groups in the saved file for PowerPoint too', async () => {
+    const slide = strFromU8(unzipSync(await save(readPptx(file())))[S]);
+    expect(slide.split('<p:grpSp>').length - 1).toBe(2);
+    expect(slide).toContain('name="First"');
+    expect(slide).toContain('name="Second"');
+  });
 });
 
 describe('groups of ChemDraw objects taken apart in PowerPoint', () => {
@@ -141,16 +148,26 @@ describe('a group with something else stacked among its things', () => {
   const square = (x: number, more: Partial<Shape> = {}): Omit<Shape, 'id'> => ({ kind: 'geo', geo: 'rect', x1: x, y1: 100, x2: x + 80, y2: 160, ...more });
   const plain = (x: number, more: Partial<Shape> = {}): Omit<Shape, 'id'> => ({ kind: 'rect', x1: x, y1: 100, x2: x + 80, y2: 160, ...more });
   const tableShape = (x: number, more: Partial<Shape> = {}): Omit<Shape, 'id'> => ({ kind: 'table', x1: x, y1: 100, x2: x + 100, y2: 140, table: { cols: [100], rows: [[{ runs: [{ text: 'Entry' }] }]], head: 1, lines: 'acs' }, ...more });
+  /** One that is over the group's first thing and under its others, whatever is put next to what. */
+  const wide = (): Omit<Shape, 'id'> => square(120, { x2: 700 });
   const g = { grp: 1, grpName: 'Mine' };
-  const saved = async (make: (d: Doc) => void) => {
-    const base = Deck.blank(new Doc()), d = new Doc();
-    d.bulk(() => make(d));
-    return readPptx(await writePptx({ size: base.size, master: base.master, slides: [{ id: 1, layout: 'blank', doc: d, notes: '' }] } as DeckData, opts));
+  const written = async (...makes: ((d: Doc) => void)[]) => {
+    const base = Deck.blank(new Doc());
+    return writePptx({ size: base.size, master: base.master, slides: makes.map((make, k) => { const d = new Doc(); d.bulk(() => make(d)); return { id: k + 1, layout: 'blank', doc: d, notes: '' }; }) } as DeckData, opts);
   };
+  const saved = async (...makes: ((d: Doc) => void)[]) => readPptx(await written(...makes));
+  /** A file with its slides' shape trees changed, as PowerPoint would. */
+  const changed = (file: Uint8Array, change: (slides: string[]) => string[]) => {
+    const files = unzipSync(file), names = Object.keys(files).filter((f) => /^ppt\/slides\/slide\d+\.xml$/.test(f)).sort();
+    change(names.map((f) => strFromU8(files[f]))).forEach((x, k) => { files[names[k]] = strToU8(x); });
+    return readPptx(zipSync(files));
+  };
+  const SP = /<p:sp>.*?<\/p:sp>/gs;
+  const three = (d: Doc) => { d.addShape(square(100, g)); d.addShape(wide()); d.addShape(square(300, g)); d.addShape(square(450, g)); };
 
   it('stays one group of shapes and a table', async () => {
     for (const make of [square, plain]) {
-      const got = await saved((d) => { d.addShape(make(100, g)); d.addShape(square(150)); d.addShape(tableShape(300, g)); d.addShape(make(450, g)); });
+      const got = await saved((d) => { d.addShape(make(100, g)); d.addShape(wide()); d.addShape(tableShape(300, g)); d.addShape(make(450, g)); });
       expect(groups(docOf(got)), make(0).kind).toEqual({ none: 's', in: ['Mine:sst'] });
       expect(groups(docOf(await resave(got)))).toEqual({ none: 's', in: ['Mine:sst'] });
     }
@@ -159,11 +176,105 @@ describe('a group with something else stacked among its things', () => {
   it('stays one group of a line, shapes and text', async () => {
     const got = await saved((d) => {
       d.addShape(square(100, g));
-      d.addShape(square(150));
+      d.addShape(square(120, { x2: 700, y2: 500 }));
       d.addShape(tableShape(300, g));
-      d.addArrow({ tail: { x: 100, y: 300 }, head: { x: 200, y: 300 }, headStyle: 'full', ...g } as Omit<Arrow, 'id'>);
-      d.addCaption({ x: 100, y: 400, runs: [{ text: 'Text' }], justify: 'left', ...g });
+      d.addArrow({ tail: { x: 130, y: 300 }, head: { x: 200, y: 300 }, headStyle: 'full', ...g } as Omit<Arrow, 'id'>);
+      d.addCaption({ x: 130, y: 400, runs: [{ text: 'Text' }], justify: 'left', ...g });
     });
     expect(groups(docOf(got))).toEqual({ none: 's', in: ['Mine:crst'] });
+  });
+
+  it('is one group in the file when that changes nothing on the slide', async () => {
+    // (the ungrouped one covers only the first: it can stand in front of the whole group)
+    const file = await written((d) => { d.addShape(square(100, g)); d.addShape(square(150, { name: 'Other' })); d.addShape(square(300, g)); d.addShape(square(450, g)); });
+    const slide = strFromU8(unzipSync(file)[S]);
+    const group = /<p:grpSp>.*<\/p:grpSp>/s.exec(slide)![0];
+    expect(group.match(SP)).toHaveLength(3);
+    expect(slide.indexOf('name="Other"')).toBeGreaterThan(slide.indexOf('</p:grpSp>'));
+    expect(groups(docOf(readPptx(file)))).toEqual({ none: 's', in: ['Mine:sss'] });
+  });
+
+  it('is left in pieces, each in its place, where the other thing is between two of them', async () => {
+    const slide = strFromU8(unzipSync(await written(three))[S]);
+    expect(slide.replace(/<p:nvGrpSpPr>.*?<\/p:grpSpPr>|<p:nvGrpSpPr>.*?<p:grpSpPr\/>/gs, '').match(/<p:sp>|<p:grpSp>|<\/p:grpSp>/g)!.slice(0, 6)).toEqual(['<p:sp>', '<p:sp>', '<p:grpSp>', '<p:sp>', '<p:sp>', '</p:grpSp>']);
+  });
+
+  it('keeps a line after the shapes it is stuck to when its group is put together', async () => {
+    const got = await saved((d) => {
+      d.addShape(square(700, g));
+      const a = d.addShape(square(100)), b = d.addShape(square(400));
+      d.addArrow({ tail: { x: 180, y: 130 }, head: { x: 400, y: 130 }, headStyle: 'full', from: { shape: a.id, port: 1 }, to: { shape: b.id, port: 3 }, ...g } as Omit<Arrow, 'id'>);
+    });
+    const d = docOf(got), r = [...d.arrows.values()][0];
+    expect(groups(d)).toEqual({ none: 'ss', in: ['Mine:rs'] });
+    expect([r.from?.shape, r.to?.shape].every((x) => x !== undefined && d.shapes.has(x))).toBe(true);
+  });
+
+  it('does not take in a copy of one of its things, on its slide or another', async () => {
+    const file = await written(three, (d) => { d.addShape(square(100, { grp: 1, grpName: 'Other' })); d.addShape(square(300, { grp: 1, grpName: 'Other' })); });
+    // (a copy keeps the tags: their relationship is copied to the other slide with it)
+    const files = unzipSync(file), rels = (k: number) => `ppt/slides/_rels/slide${k}.xml.rels`;
+    const one = strFromU8(files[S]).match(SP)![0], rids = [...one.matchAll(/r:id="([^"]+)"/g)].map((m) => m[1]);
+    const kept = rids.map((id) => strFromU8(files[rels(1)]).match(/<Relationship [^>]*>/g)!.find((x) => x.includes(`Id="${id}"`))!.replace(`Id="${id}"`, `Id="c${id}"`));
+    files[rels(2)] = strToU8(strFromU8(files[rels(2)]).replace('</Relationships>', `${kept.join('')}</Relationships>`));
+    const got = changed(zipSync(files), ([a, b]) => [a.replace('</p:spTree>', `${one}</p:spTree>`), b.replace('</p:spTree>', `${one.replace(/r:id="/g, 'r:id="c')}</p:spTree>`)]);
+    expect(groups(docOf(got, 0))).toEqual({ none: 'ss', in: ['Mine:sss'] });
+    expect(groups(docOf(got, 1))).toEqual({ none: 's', in: ['Other:ss'] });
+  });
+
+  it('is two groups when PowerPoint made a copy of all of it', async () => {
+    const got = changed(await written(three), ([x]) => {
+      const piece = /<p:grpSp>.*<\/p:grpSp>/s.exec(x)![0];
+      return [x.replace('</p:spTree>', `${piece}</p:spTree>`)];
+    });
+    expect(groups(docOf(got))).toEqual({ none: 's', in: ['Mine:ss', 'Mine:sss'] });
+  });
+
+  it('does not take in a shape PowerPoint grouped with one of its things', async () => {
+    const got = changed(await written(three), ([x]) => {
+      // (the first of the group and the one over it, grouped)
+      const sp = x.match(SP)!;
+      return [x.replace(sp[0] + sp[1], `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="90" name="New"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>${sp[0]}${sp[1]}</p:grpSp>`)];
+    });
+    expect(groups(docOf(got))).toEqual({ none: '', in: ['Mine:ss', 'New:ss'] });
+  });
+
+  it('has the name one of its pieces was given in PowerPoint', async () => {
+    const got = changed(await written(three), ([x]) => [x.replace('name="Mine"', 'name="Renamed"')]);
+    expect(groups(docOf(got))).toEqual({ none: 's', in: ['Renamed:sss'] });
+    expect(groups(docOf(await resave(got)))).toEqual({ none: 's', in: ['Renamed:sss'] });
+  });
+
+  it('is no group when only one of its things is left', async () => {
+    const got = changed(await written(three), ([x]) => [x.replace(/<p:grpSp>.*<\/p:grpSp>/s, '')]);
+    expect(groups(docOf(got))).toEqual({ none: 'ss', in: [] });
+  });
+
+  it('keeps a ChemDraw object in it, also one whose drawing has a group of its own', async () => {
+    const box = (id: number, x: number, w: number) => `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Box ${id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xf(x, 200, w, 60)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="DDDDDD"/></a:solidFill></p:spPr></p:sp>`;
+    const own = strToU8('<?xml version="1.0"?><CDXML><page><group><fragment><n id="1" p="100 100"/><n id="2" p="114 100"/><b id="3" B="1" E="2"/></fragment></group><fragment><n id="4" p="150 100"/><n id="5" p="164 100"/><b id="6" B="4" E="5"/></fragment></page></CDXML>');
+    for (const bytes of [drawing(true), own]) {
+      const got = readPptx(deck(([a, pic]) => box(4, 100, 100) + box(5, 150, 300) + oleFrame(a, pic, 6, 300), [
+        { path: 'ppt/embeddings/oleObject1.bin', rel: OLE_REL, bytes: chemdrawObject(bytes, 'ChemDraw.Document.6.0') },
+        { path: 'ppt/media/image1.png', rel: REL.image, bytes: PNG },
+      ]));
+      const back = await resave(got, (d) => {
+        for (const a of [...d.atoms.values()]) d.updateAtom(a.id, { grp: 9, grpPath: undefined, grpName: 'First' });
+        const first = [...d.shapes.values()].sort((p, q) => p.x1 - q.x1)[0];
+        d.updateShape(first.id, { grp: 9, grpName: 'First' });
+      });
+      expect(groups(docOf(back))).toEqual({ none: 's', in: ['First:aaaas'] });
+      expect(groups(docOf(await resave(back)))).toEqual({ none: 's', in: ['First:aaaas'] });
+    }
+  });
+});
+
+describe('a group with an animated thing in it', () => {
+  it('keeps its ChemDraw object, though it is not a group in PowerPoint', async () => {
+    const got = readPptx(withObjects((a, _b, pic) => group(20, 'First', oleFrame(a, pic, 4, 100) + textBox(5, 400))));
+    const doc = docOf(got), text = [...doc.captions.values()][0];
+    const file = await writePptx({ size: got.size, master: got.master, settings: got.settings, oleKept: got.oleKept, slides: [{ layout: got.slides[0].layout, doc, notes: '', anims: [{ target: { kind: 'caption', id: text.id }, effect: 'fade', start: 'click', dur: 0.5, delay: 0 }] }] } as DeckData, opts);
+    expect(strFromU8(unzipSync(file)[S])).not.toContain('<p:grpSp>');
+    expect(groups(docOf(readPptx(file)))).toEqual({ none: '', in: ['First:aac'] });
   });
 });

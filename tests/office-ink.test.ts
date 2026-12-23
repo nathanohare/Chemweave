@@ -377,6 +377,20 @@ describe('ink made in PowerPoint', () => {
     expect(inkParts(await deckOf([d])).map(traces)).toEqual([traces(ONE)]);
   });
 
+  it('in a group that something is stacked among stays in it, and stays ink', async () => {
+    const d = open(await file()), box = { kind: 'geo', geo: 'rect', x1: 90, y1: 190, x2: 300, y2: 270, filled: true } as const;
+    d.bulk(() => {
+      d.addShape({ ...box, name: 'Between' });
+      const top = d.addShape({ ...box, x2: 200 });
+      for (const s of [...inks(d), top]) d.updateShape(s.id, { grp: 1, grpName: 'Mine' });
+    });
+    const saved = await deckOf([d]);
+    expect(text(unzipSync(saved), 'ppt/slides/slide1.xml')).not.toContain('<p:grpSp>');
+    expect(inkParts(saved).map(traces)).toEqual([traces(INK)]);
+    expect([...open(saved).shapes.values()].map((s) => [s.name === 'Between', s.grpName])).toEqual(expect.arrayContaining([[true, undefined], [false, 'Mine'], [false, 'Mine'], [false, 'Mine']]));
+    expect(open(saved).shapes.size).toBe(4);
+  });
+
   /** The slide with its ink played by an animation, aimed at `spid`; `put` changes the slide. */
   const played = async (ink: string, spid = '77', put = (x: string) => x) => {
     const f = unzipSync(await file(ink)), slide = 'ppt/slides/slide1.xml';
