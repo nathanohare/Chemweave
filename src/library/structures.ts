@@ -16,6 +16,7 @@ import { chargedWithRepeats, groupedIonFragments, groupedIons, placeSpecies } fr
 import { readCdxml } from '../io/cdxml';
 import { chemDrawText, isCdx } from '../io/cdx';
 import type { Selection } from '../editor/editor';
+import { polymerForm, type PolymerForm } from '../chem/polymer-smiles';
 import { extensionOf, SHEET_OPEN_ONLY, SLIDES_OPEN_ONLY } from '../io/files';
 import { DOC_OPEN_ONLY } from '../io/doc-sniff';
 import { addQueryCounts, chemFormatOf, FOREIGN_EXTENSIONS, molfileToKeep, molNoteSentences, readScene, repeatsToWrite, sceneToDoc, type MolNoteSource, type QueryCounts } from '../io/chem-formats';
@@ -48,6 +49,8 @@ export interface Found {
   atoms: number[];
   label?: string;
   molblock: string;
+  /** A polymer (brackets labeled n): what its own SMILES is made from, as `molblock` holds one unit only. */
+  polymer?: PolymerForm;
   /** The drawing it is in, for one that older versions read otherwise (firstVersions): with a numbered repeat group, or racemic or relative stereo. */
   older?: Doc;
   /** It has a numbered repeat group (drawn out in `molblock`). */
@@ -201,7 +204,8 @@ export function foundIn(doc: Doc, spot: Spot): Found[] {
   return withSalts(doc, structuresIn(doc)).filter((s) => !numberedLeft(doc, s.atoms, groups, s.ions)).map((s) => {
     const counted = groups.some((g) => g.count !== null && g.count !== 1 && g.inner.some((id) => s.atoms.includes(id)));
     const marked = s.atoms.some((id) => owners.has(id) || doc.atoms.get(id)?.enhStereo);
-    return { spot, atoms: s.atoms, ...(s.label ? { label: s.label } : {}), molblock: saltMolfile(doc, s, false, undefined, undefined, groups), ...(counted || marked ? { older: doc } : {}), ...(counted ? { counted } : {}) };
+    const polymer = polymerForm(doc, s.atoms, placeSpecies(doc, s.ions), groups, owners);
+    return { spot, atoms: s.atoms, ...(s.label ? { label: s.label } : {}), molblock: saltMolfile(doc, s, false, undefined, undefined, groups), ...(counted || marked ? { older: doc } : {}), ...(counted ? { counted } : {}), ...(polymer ? { polymer } : {}) };
   });
 }
 

@@ -381,7 +381,7 @@ describe('Settings that change how labels are drawn', () => {
     const doc = new Doc();
     const axialStyle = { helicity: false };
     let scenes = 0;
-    const showHelicity = runnable<(on: boolean) => void>(mainBody('function showHelicity('), 'showHelicity', { axialStyle, doc, editor: { requestScene: () => { scenes++; } } });
+    const showHelicity = runnable<(on: boolean) => void>(mainBody('function showHelicity('), 'showHelicity', { axialStyle, doc, stylePanel: { refresh: () => {} }, editor: { requestScene: () => { scenes++; } } });
     doc.allDirty = false;
     showHelicity(true);
     expect(axialStyle.helicity).toBe(true);
@@ -418,13 +418,13 @@ describe('Settings that change how labels are drawn', () => {
   }
   /** The names of the app drawingPreferences and applySettings reach that the tests below need nothing from. */
   const PREF_STAND_INS = [
-    'ALKYL_LOOK_CHOICES', 'ARROW_GAP_MAX', 'BOND_END_CHOICES', 'FOCAL_LOOKS', 'LENGTH_UNITS', 'alkylPrefs', 'arrowGap',
+    'ALKYL_LOOK_CHOICES', 'ARROW_GAP_MAX', 'STEREO_SIZE_MAX', 'STEREO_SIZE_MIN', 'showStereoLook', 'stereoLook', 'BOND_END_CHOICES', 'FOCAL_LOOKS', 'LENGTH_UNITS', 'alkylPrefs', 'arrowGap',
     'arrowGaps', 'arrowRules', 'autoArrowGap', 'axialStyle', 'chiralPrefs', 'labelTips', 'linkLook', 'matchStructure', 'parseAlkylLook', 'resonanceTips',
     'refreshKeys', 'setFocalDefault', 'setWarnLook', 'showArrowProducts', 'showGroupTips', 'showHelicity',
     'storeSettings', 'straightenLinear'
   ];
   const APPLY_STAND_INS = [
-    'withRenamedTools', 'RENAMED_TOOLS',
+    'withRenamedTools', 'RENAMED_TOOLS', 'setNudge', 'showStereoLook', 'wheelPref',
     'showInk',
     '$', 'addNicknames', 'alkylPrefs', 'applyModeColours', 'applyRibbons', 'applySlidePanes', 'applySplitWidth',
     'arrowGaps', 'arrowRules', 'resonanceTips', 'autoFoldRibbon', 'chemPanes', 'chemText', 'chiralPrefs', 'dark', 'docBoxPrefs', 'docMode',

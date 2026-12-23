@@ -25,12 +25,13 @@ import { carbonCharge } from './carbon-charge';
 export { carbonCharge };
 import { besidePath, pathPoints } from '../arrow-path';
 import { bracketPath, drawnLines, isCurved, shaftOffset, shapeOrder, elbowRoute, isElbow, boxOf, boxShadow, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, turnsIn, type PathStep } from '../objects';
-import { atomStereoText, bondStereoText, shownDescriptor, axialStyle, StereoPlacer, PlacedLabel } from '../chem/stereo';
+import { atomStereoText, bondStereoText, axialStyle, stereoText, StereoPlacer, PlacedLabel } from '../chem/stereo';
+import { stereoLook } from '../chem/stereo-look';
 import { arialWidth } from '../text-metrics';
 import { inkCut, labelInk, ownInk, placeInk, roundInk, type Ink } from '../chem/label-ink';
 import { attachBeadSize, attachDiamondSize, attachStarSize, hasAttachDiamond, hDotOver, isMapNumber, mapBox, traceHDot } from './atom-marks';
 import { paintMapBox } from './map-box';
-import { layoutText, FONT_STACK, withStack, PPT_SINGLE, type TextLayout } from '../text/layout';
+import { layoutText, FONT_STACK, withStack, cssFamily, PPT_SINGLE, type TextLayout } from '../text/layout';
 import { drawLayout } from '../text/draw';
 import { geoDef, moveSteps, shapeOutline, shapeTextArea, traceSteps, type GeoStep } from '../design/geo';
 import { inkLine, inkSteps, plainInk } from '../design/ink';
@@ -41,7 +42,7 @@ import { hasShapeFx, shapeFx, type ShapeFxPaints } from './shape-fx';
 import { fxCanvas, fxSideFor, fxSrcToShare, hidesPart, picFillFx, shapeDef, traceShape, type FxPicture } from './picture-fx';
 import type { LeftOutPicture } from './left-out';
 import { layoutTable, drawTable, type TableLayout, type TablePart } from '../table';
-import type { TableData, TextRun } from '../model';
+import type { StereoLabel, TableData, TextRun } from '../model';
 import { repeatLabelPlace } from '../chem/polymer';
 import { paintChartBox, chartPictureAs } from './chart-box-paint';
 import { paintShapeMath } from '../deck/equation';
@@ -88,7 +89,7 @@ interface AtomCache {
   /** All the label's letters (without the charge), for a bond that starts from a letter further along. */
   allInk: Ink[];
   margin: number;
-  /** The charge shown by the label: which of `boxes` it is, where a bond touches it, and where a bond touching it stops; and for a wide end the sign itself, with the room it keeps to each side and past its end. */
+  /** The charge shown by the label: which of `boxes` it is (−1 for one typed in the label's text, which isn't picked up on its own), where a bond touches it, and where a bond touching it stops; and for a wide end the sign itself, with the room it keeps to each side and past its end. */
   charge?: { index: number; hit: Rect[]; cut: Rect[]; ink: Ink[]; near: number; gap: number };
   /** The font list the label is set in: the drawing's, or the atom's own. */
   stack: string;
@@ -131,7 +132,8 @@ const screenMeasure: TextMeasure = (text, size, font, style) => {
   let w = widthCache.get(key);
   if (w === undefined) {
     mctx ??= (typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(8, 8).getContext('2d') : document.createElement('canvas').getContext('2d'))!;
-    mctx.font = `${style} 100px ${font}`;
+    // (quoted: a name such as Source Sans 3 is no CSS without it, and the font set before would be measured)
+    mctx.font = `${style} 100px ${cssFamily(font)}`;
     w = mctx.measureText(text).width / 100;
     // (kept to a size: typing measures every slice of a line, and these build up over a session)
     if (widthCache.size > 50000) widthCache.clear();
@@ -531,7 +533,8 @@ export class Renderer {
       layout = layoutLabel(spec, labelBonds(doc, a), size, (t, s, l) => measureText(t, s, stack, [l?.italic && 'italic', (weight || l?.bold) && 'bold'].filter(Boolean).join(' ')), a.just);
       if (weight) layout.bold = true;
       const m = margin;
-      labelInk(layout).forEach((r, i) => { if (r && i !== layout!.charge) allInk.push(placeInk(r, a)); });
+      const sign = layout.charge ?? layout.typedCharge;
+      labelInk(layout).forEach((r, i) => { if (r && i !== sign) allInk.push(placeInk(r, a)); });
       for (const r of ownInk(layout, m)) ink.push(placeInk(r, a));
       for (const b of layout.boxes) boxes.push({ x1: a.x + b.x1 - m, y1: a.y + b.y1 - m, x2: a.x + b.x2 + m, y2: a.y + b.y2 + m });
     }
@@ -544,15 +547,16 @@ export class Renderer {
       boxes.push({ x1: a.x - h, y1: a.y - h, x2: a.x + h, y2: a.y + h });
     }
     const c: AtomCache = { layout, boxes, ink, allInk, margin, stack };
-    if (layout?.charge !== undefined) {
+    const shown = layout?.charge ?? layout?.typedCharge;
+    if (layout && shown !== undefined) {
       // a bond is cut short at the charge only where it would touch the sign itself
-      const r = layout.runs[layout.charge];
+      const r = layout.runs[shown];
       const ink = chargeInk(r.text, a.x + r.dx, a.y + r.dy, r.size, (t, s) => measureText(t, s, stack, layout!.bold ? 'bold' : ''));
       const grow = (m: number): Rect[] => ink.map((b) => ({ x1: b.x1 - m, y1: b.y1 - m, x2: b.x2 + m, y2: b.y2 + m }));
       // (the signs are small, so three quarters of the label margin keeps the same look of space)
       const near = doc.style.lineWidth * k / 2 + CHARGE_ROOM * size;
       const gap = Math.max(near, atomMargin(doc.style, a) * 0.75);
-      c.charge = { index: layout.charge, hit: grow(near), cut: grow(gap), ink: ink.map(boxInk), near, gap };
+      c.charge = { index: layout.charge ?? -1, hit: grow(near), cut: grow(gap), ink: ink.map(boxInk), near, gap };
     }
     return c;
   }
@@ -894,21 +898,25 @@ export class Renderer {
 
   /**
    * About how far the longest atom label reaches from its atom (a long condensed label, or a
-   * label on a structure scaled up), so a tile draws the atoms whose labels reach into it.
+   * label on a structure scaled up), or a stereo label with a place and size of its own from its
+   * atom or bond, so a tile draws the atoms whose labels reach into it.
    * Counted from the labels' lengths, generously, once for each change to the drawing.
    */
   private labelReach(doc: Doc): number {
     const got = this.reachOf;
     if (got && got.doc === doc && got.version === doc.stamp && got.size === doc.style.labelSize) return got.reach;
-    let most = 0;
+    let most = 0, stereo = 0;
+    const own = (l: StereoLabel | undefined) => { if (l) stereo = Math.max(stereo, Math.hypot(l.dx, l.dy) + Math.max(3, l.text.length) * l.size); };
+    for (const b of doc.bonds.values()) own(b.stereoLabel);
     for (const a of doc.atoms.values()) {
+      own(a.stereoLabel);
       if (a.z === 6 && !a.label && !a.showCarbon && !a.isotope) continue;
       // (an element's own label: its symbol, hydrogens and charge)
       const chars = (a.label?.length ?? 4) + (a.charge || a.isotope ? 3 : 0);
       const reach = chars * (a.s ?? 1);
       if (reach > most) most = reach;
     }
-    const reach = most * 0.75 * doc.style.labelSize;
+    const reach = Math.max(most * 0.75 * doc.style.labelSize, stereo);
     this.reachOf = { doc, version: doc.stamp, size: doc.style.labelSize, reach };
     return reach;
   }
@@ -999,7 +1007,7 @@ export class Renderer {
       if (text) draw(text, place.atom(a, text), '#000');
       else if (this.previewStereo && !a.showStereo && !a.stereoLabel) {
         const d = info?.atom(a.id);
-        if (d) { const t = `(${shownDescriptor(d)})`; draw(t, place.atom(a, t), PREVIEW_COLOR); }
+        if (d) { const t = stereoText(d); draw(t, place.atom(a, t), PREVIEW_COLOR); }
       }
       if (a.enhStereo) { const t = enhancedText(a.enhStereo); draw(t, place.enhanced(a, t), a.color ?? '#000'); }
     }
@@ -1010,7 +1018,7 @@ export class Renderer {
       if (text) draw(text, place.bond(b, text), '#000');
       else if (this.previewStereo && !b.showStereo && !b.stereoLabel) {
         const d = info?.bond(b.id);
-        if (d) { const t = `(${shownDescriptor(d)})`; draw(t, place.bond(b, t), PREVIEW_COLOR); }
+        if (d) { const t = stereoText(d); draw(t, place.bond(b, t), PREVIEW_COLOR); }
       }
     }
     return curFont;
@@ -1101,7 +1109,7 @@ export class Renderer {
    * with Arial's published widths, as when saving, so a label sits in the file where it was seen.
    */
   private stereoPlacer(doc: Doc): StereoPlacer {
-    const key = `${doc.stamp}|${doc.stereo?.version ?? 0}|${this.previewStereo}|${axialStyle.helicity}|${chargePrefs.clear}|${chargePrefs.outside}`;
+    const key = `${doc.stamp}|${doc.stereo?.version ?? 0}|${this.previewStereo}|${axialStyle.helicity}|${stereoLook.parens}|${stereoLook.size}|${chargePrefs.clear}|${chargePrefs.outside}`;
     if (!this.placer || this.placerDoc !== doc || this.placerKey !== key) {
       this.placer = new StereoPlacer(doc, arialWidth, { preview: this.previewStereo });
       this.placerDoc = doc;

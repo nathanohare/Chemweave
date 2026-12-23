@@ -6,7 +6,7 @@ import data from './compounds-data.json';
 import type { Cell, KbSource, KbTable } from './tables';
 import { unitAfterNumber } from '../chem/bench';
 import { ESTIMATE_NOTE, boilingAtOneAtm, nearNormal } from '../chem/boiling-point';
-import { SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherSubstance, closedCup, densityText, hasPowerOfTen, inPowerOfTen, isBulk, isGasDensity, num, ownFlash, ownPart, ownPressure, plainDegrees, qualifier, readVaporPressure, toCelsius, waterBoils, solutionNamed, waterVapor, withoutSolutions } from '../chem/source-values';
+import { SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherSubstance, closedCup, densityText, PER_AMOUNT, hasPowerOfTen, inPowerOfTen, isBulk, isGasDensity, num, ownFlash, ownPart, ownPressure, plainDegrees, qualifier, readVaporPressure, toCelsius, waterBoils, solutionDensity, waterVapor, withoutSolutions } from '../chem/source-values';
 import { oneSpace } from '../text/space-runs';
 
 export { BP_ENTROPY_SLOPE, ESTIMATE_NOTE, boilingAtOneAtm } from '../chem/boiling-point';
@@ -272,7 +272,7 @@ export function densityCell(text: string | undefined, name = ''): ValueNote | nu
     // a number that is part of a name ("4-Aminophenol"), of another quantity (kJ/mol, ml/g, %, ×10³), or a temperature
     if (/^-?[A-Za-z]/.test(after) && !m[3]) continue;
     if (/^\s*(?:-\s*\d+(?:\.\d+)?(?![\d.])\s*)?(?:°|deg\s*[CF]\b|deg(?:ree)?s?\b(?!\s*\d)|mm|kpa|atm|wt|%|ppm|k\b|kj|j\b|j\/|kcal|cal\b|ml\/g|g\/100|kmol|mol\b|[x×]\s*10|e[-+]?\d|\.\d|lb\/gal)/i.test(after) || (/^,\d{3}/.test(after) && !(m[1].includes('.') && /^,\s*[−-]?\d+(?:\.\d+)?\s*(?:°|[Dd]eg|K(?:elvin)?\b)/.test(after)))) continue;
-    if (hasPowerOfTen(after)) continue;
+    if (hasPowerOfTen(after) || PER_AMOUNT.test(after)) continue;
     // a decimal comma ("1,25 g/mL"): a comma and one or two digits, not a group of thousands; a comma after a number
     // that has a decimal point is a separator only when a temperature follows it, "1.25,20 °C", not "1.5,3.0 g/mL" or
     // "1.0,5%" (outside review of PR #1250)
@@ -285,15 +285,15 @@ export function densityCell(text: string | undefined, name = ''): ValueNote | nu
     // (what follows it, up to the end of its sentence: what the next one says is another value's)
     const about = t.slice(end, end + 600).split(/;|\.\s+(?=[A-Z])/)[0];
     const before = t.slice(Math.max(start, at - 60), at).toLowerCase();
-    // "(water = 1)", a degree ("deg 15 C"), a temperature ("at 20/4"), a critical density, or a gas's or vapor's density: not this value
-    if (/(?:water|air|h2|hydrogen)\s*=\s*$|deg\s*$|(?:\bat|@)\s*$|critical/.test(before)) continue;
+    // "(water = 1)", a degree ("deg 15 C"), a temperature ("at 20/4"), a refractive index ("n = 1.42"), a critical density, or a gas's or vapor's density: not this value
+    if (/(?:water|air|h[2₂]o?|hydrogen|\bn(?:\d\d(?:\.\d)?)? ?\/? ?d?(?:\d\d(?:\.\d)?)?)\s*=\s*$|deg\s*$|(?:\bat|@)\s*$|critical/.test(before)) continue;
     // a number with no unit counts only at the start of a part, after a density's label, a colon or
     // an equals sign ("5,6-double bond" is not one)
     if (!m[3] && !/^[\s(]*(?:(?:density|specific gravity|sp\.? ?gr\.?|relative density|liquid|solid)[^0-9]{0,24})?(?:[<>~≈≤≥]|approx\w*\.?|about|greater than|less than)?\s*$/i.test(t.slice(start, at)) && !/(?:^\s*\([^)]*\)|[:=])\s*$/.test(t.slice(start, at))) continue;
-    if (isGasDensity(t.slice(Math.max(start, at - 200), at), about)) continue;
+    if (isGasDensity(t.slice(Math.max(start, at - 200), at), about, !!m[3])) continue;
     if (isBulk(t.slice(start, at), about)) continue;
     // (nor a solution's, "1.26 at 23 °C /TECHNICAL 47% WATER SOLUTION/", or another salt's)
-    if (anotherSubstance(about, name) || solutionNamed(t.slice(start, at))) continue;
+    if (anotherSubstance(about, name) || solutionDensity(t.slice(start, at))) continue;
     // (nor one whose label has another unit than g/mL, "Density (g/L): 1.25", "Density (g/L, 20 °C): 1.25")
     const labelUnit = m[3] ? null : /(?:^|[\s(,])((?:[km]?g|lbs?) ?\/ ?[a-z]{1,3}\^?[3³]?)(?![a-z\d])(?:(?!densit|gravity)[^:=;]){0,30}[:=] ?$/i.exec(before);
     if (labelUnit && unitAfterNumber(` ${labelUnit[1]}`) !== 'g/mL') continue;

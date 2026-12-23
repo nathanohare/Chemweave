@@ -3,9 +3,10 @@
 // anion. One solver for every place that counts such a ligand's hydrogens: the drawing itself
 // (Doc.valenceSum) and the molfile writer (toMolfile), so the two never give different formulas.
 
-import { isMetalAtom, outsideValence, type Atom, type Bond, type Doc } from '../model';
+import { isMetalAtom, outsideValence, ringCarbonCharge, type Atom, type Bond, type Doc } from '../model';
 import { aromaticBondInRing } from './aromatic';
 import { ETA_LIGAND_VALENCE, SYMBOLS } from './elements';
+import { labelCharge } from '../label-charge';
 import { labelHydrogens } from './hydrogen-count';
 import { atomLabelGraph } from './labels';
 
@@ -61,10 +62,15 @@ function degrees(doc: Doc, atoms: readonly number[]): Map<number, number> {
 
 /** The atoms of a ligand without the saturated ones that hang from its ring; all of them when it has no ring. */
 function withoutBesides(doc: Doc, atoms: number[]): number[] {
-  const deg = degrees(doc, atoms);
-  const beside = new Set(atoms.filter((id) => deg.get(id) === 1 && (doc.adj.get(id) ?? []).every((bid) => doc.bonds.get(bid)!.order <= 1)));
-  const ring = atoms.filter((id) => !beside.has(id));
-  return beside.size && ring.length >= 3 && [...degrees(doc, ring).values()].every((d) => d >= 2) ? ring : atoms;
+  const saturated = atoms.filter((id) => (doc.adj.get(id) ?? []).every((bid) => doc.bonds.get(bid)!.order <= 1));
+  // (from the end of a chain on the ring inward, both carbons of a CH2CH2)
+  let ring = atoms;
+  for (let n = 0; saturated.length && n !== ring.length;) {
+    n = ring.length;
+    const deg = degrees(doc, ring), ends = new Set(saturated.filter((id) => deg.get(id) === 1));
+    ring = ring.filter((id) => !ends.has(id));
+  }
+  return ring.length < atoms.length && ring.length >= 3 && [...degrees(doc, ring).values()].every((d) => d >= 2) ? ring : atoms;
 }
 
 /**
@@ -365,7 +371,8 @@ export function haptoKekule(doc: Doc, centres: Iterable<number>, inSet: { has(id
     for (const m of ends) if (bare(m)) bareEnds.add(m);
   }
   // A line to an atom that gives the metal its π electrons or a lone pair takes none of its valence: one
-  // with a double bond, the ligand's anion (its valence is one less already), one with a charge, and one
+  // with a double bond, the ligand's anion (its valence is one less already), one with a charge (its own, or typed in
+  // its label: CH−, O−), and one
   // with no room left. An atom with single bonds only keeps the line as its own bond.
   // (Only in a ligand with such an atom: the borons of an open cage, with single bonds only, give none.)
   const spokes = new Set<number>();
@@ -384,7 +391,7 @@ export function haptoKekule(doc: Doc, centres: Iterable<number>, inSet: { has(id
         if (order > 1) multiple = true;
         used += order;
       }
-      const donor = multiple || anions.has(m) || !!x.charge;
+      const donor = multiple || anions.has(m) || !!x.charge || (!!x.label && (ringCarbonCharge(x) !== 0 || (labelUses({ ...x, label: x.label.replace(/[-−–+⁺⁻]{1,3}$/, '') }) === 0 && labelCharge(x.label) !== 0)));
       if (donor) gives = true;
       if (donor || whole || used >= (VALENCE[x.z] ?? 0)) full.push(b.id);
     }
@@ -393,12 +400,13 @@ export function haptoKekule(doc: Doc, centres: Iterable<number>, inSet: { has(id
   return { kekule, anions, bareEnds, spokes };
 }
 
-/** The η-bonded ligands of a drawing (Doc.valenceSum); null when no atom is in one. */
-export function drawnHaptoKekule(doc: Doc): HaptoKekule | null {
+/** The η-bonded ligands of a drawing, or of whole structures in it (`among` their atoms), for Doc.valenceSum; null when no atom is in one. */
+export function drawnHaptoKekule(doc: Doc, among?: ReadonlySet<number>): HaptoKekule | null {
   const inSet = { has: (id: number) => { const a = doc.atoms.get(id); return !!a && !a.multi; } };
-  const drawnOn = lineLigands(doc, doc.atoms.keys(), inSet);
+  const drawnOn = lineLigands(doc, among ? [...among].sort((a, b) => a - b) : doc.atoms.keys(), inSet);
   if (!doc.centresOf.size && !drawnOn.length) return null;
-  const centres = new Set([...doc.centresOf.keys()].sort((a, b) => a - b).flatMap((id) => doc.centresOf.get(id)!));
+  const held = among ? [...among].filter((id) => doc.centresOf.has(id)) : [...doc.centresOf.keys()];
+  const centres = new Set(held.sort((a, b) => a - b).flatMap((id) => doc.centresOf.get(id)!));
   const got = haptoKekule(doc, centres, inSet, new Set(), true, false, drawnOn);
   return got.kekule.size || got.spokes.size ? got : null;
 }

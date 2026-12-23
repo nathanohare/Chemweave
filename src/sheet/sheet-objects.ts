@@ -257,8 +257,8 @@ export function objectSvg(o: SheetObject): string {
   }
   const shape = o.kind === 'picture' ? 'rect' : o.shape ?? 'rect';
   // mirrored about the center of the box (a:xfrm flipH and flipV, ECMA-376 Part 1 §20.1.7.6), then turned: a picture whole,
-  // its clip shape too; a shape its outline, not its text (drawn over this); a line's ends are the flipped ones already (lineEnds)
-  const flip = !isLine(o) && (o.flipH || o.flipV) ? ` transform="translate(${o.flipH ? o.w : 0} ${o.flipV ? o.h : 0}) scale(${o.flipH ? -1 : 1} ${o.flipV ? -1 : 1})"` : '';
+  // its clip shape too; a shape its outline, not its text (drawn over this); a line's ends, and ink's points, are the flipped ones already (lineEnds, sheetInkLine)
+  const flip = !isLine(o) && !isSheetInk(o) && (o.flipH || o.flipV) ? ` transform="translate(${o.flipH ? o.w : 0} ${o.flipV ? o.h : 0}) scale(${o.flipH ? -1 : 1} ${o.flipV ? -1 : 1})"` : '';
   if (isSheetInk(o)) {
     parts.push(`<path d="${sheetInkPath(o)}" fill="none" stroke="${line}" stroke-width="${n(lw)}" stroke-linecap="round" stroke-linejoin="round"${o.clear ? ` stroke-opacity="${n(1 - o.clear)}"` : ''}/>`);
   } else if (o.kind !== 'picture' || look.line !== 'none') {

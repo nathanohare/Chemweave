@@ -180,4 +180,4 @@ export function quoteSheets(a: string, b: string): string {
 }
 
 /** What a command that inserts rows or columns says when it would push cells with something in them off the sheet (Excel's own refusal, in plain words). */
-export const SHIFT_OFF_SHEET = 'To prevent possible loss of data, Chemweave cannot shift nonblank cells off of the worksheet. Clear or move the cells at the end of the sheet first.';
+export const SHIFT_OFF_SHEET = 'To prevent possible loss of data, Chemweave cannot shift nonblank cells off of the worksheet. Clear or move the cells and sparklines at the end of the sheet first.';

@@ -98,12 +98,17 @@ export function deleteRange(runs: TextRun[], start: number, end: number): TextRu
   return replaceRange(runs, start, end, []);
 }
 
-/** What changed from one text to another: `start` to `end` of the old one, with `tail` characters the same after it in both. */
+/** Whether place `i` of a text is in the middle of a character of two units (an emoji, most of them). */
+const inPair = (s: string, i: number): boolean => /[\uD800-\uDBFF]/.test(s.charAt(i - 1)) && /[\uDC00-\uDFFF]/.test(s.charAt(i));
+
+/** What changed from one text to another: `start` to `end` of the old one, with `tail` characters the same after it in both. A character of two units is changed whole. */
 export function changedRange(was: string, now: string): { start: number; end: number; tail: number } {
   const max = Math.min(was.length, now.length);
   let start = 0, tail = 0;
   while (start < max && was[start] === now[start]) start++;
+  if (inPair(was, start) || inPair(now, start)) start--;
   while (tail < max - start && was[was.length - 1 - tail] === now[now.length - 1 - tail]) tail++;
+  if (tail && (inPair(was, was.length - tail) || inPair(now, now.length - tail))) tail--;
   return { start, end: was.length - tail, tail };
 }
 

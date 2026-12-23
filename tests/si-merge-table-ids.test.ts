@@ -4,6 +4,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Files } from '../src/si/merge/items';
 import { lostIn } from '../src/si/merge/check';
+import { gridOf } from '../src/si/merge/engine';
 import { addEntry } from '../src/si/merge/history';
 import { undoing } from '../src/si/merge/record';
 import { rowsOf } from '../src/si/merge/tables';
@@ -466,4 +467,13 @@ it('a deletion that someone takes instead of their own value, while its maker ha
     c.decide(c.open[0], choice);
     for (const order of orders(a, b, c)) { const [s] = team(files, 's'); s.get(...order); expect(JSON.stringify([textsOf(shared(s)), s.h.state.conflicts])).toContain('95'); }
   }
+});
+
+describe('a table that is much wider than what it holds', () => {
+  it('a table with one very wide row and thousands of short ones is never filled out', () => {
+    const wide = { rows: [Array.from({ length: 2000 }, (_, i) => ({ text: `c${i}` })), ...Array.from({ length: 5000 }, () => [])] };
+    expect(gridOf(JSON.stringify(wide))).toBe(null);
+    // (one with short rows of the ordinary kind is still merged cell by cell)
+    expect(gridOf(JSON.stringify({ rows: [[{ text: 'a' }, { text: 'b' }, { text: 'c' }], [{ text: 'd' }]] }))!.rows).toHaveLength(2);
+  });
 });

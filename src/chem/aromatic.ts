@@ -304,7 +304,7 @@ export function kekuleDoubles(doc: Doc, todo: Set<number>, strict = false, writt
   // an atom already double-bonded outside the rings (a quinone's C=O) needs none inside
   const optional = (id: number) => {
     const a = doc.atoms.get(id)!;
-    if (a.z !== 6 || a.charge !== 0 || (strict && a.label)) return true;
+    if (a.z !== 6 || a.charge !== 0 || a.radical === 'singlet' || (strict && a.label)) return true;
     return [...(doc.adj.get(id) ?? [])].some((bid) => !todo.has(bid) && ord(doc.bonds.get(bid)!) === 2);
   };
   // (strict: only an atom with room for one more bond takes a double bond, so the neutral O of
@@ -312,8 +312,9 @@ export function kekuleDoubles(doc: Doc, todo: Set<number>, strict = false, writt
   // none of that room, as in Doc.valenceSum: a pyridine N on Pd or giving its pair to BF3 keeps
   // its double bond. A labelled atom is checked against its label: "O" is still a divalent O.)
   const room = (id: number) => {
-    if (!strict) return true;
     const a = doc.atoms.get(id)!;
+    if (a.z === 6 && a.radical === 'singlet') return false; // (a ring carbene has none for a third bond)
+    if (!strict) return true;
     if (isMetalAtom(a)) return true;
     let used = 0;
     for (const bid of doc.adj.get(id) ?? []) {
@@ -325,6 +326,14 @@ export function kekuleDoubles(doc: Doc, todo: Set<number>, strict = false, writt
     }
     return takesBonds(a, used + 1, doc);
   };
+  // (a neutral ring S, Se or Te between two of these bonds gives the ring its lone pair, as thiophene's does, though it
+  // has room for a double bond and a hydrogen: it takes one only in a system with no other pattern)
+  const chalcogen = (id: number) => {
+    const a = doc.atoms.get(id)!;
+    return (a.z === 16 || a.z === 34 || a.z === 52) && !a.charge && !a.radical && (!a.label || a.label === SYMBOLS[a.z])
+      && (doc.adj.get(id) ?? []).every((bid) => todo.has(bid) || outsideValence(doc.bonds.get(bid)!)) && (doc.adj.get(id) ?? []).filter((bid) => todo.has(bid)).length === 2;
+  };
+  let resting = new Set<number>();
   const paired = new Map<number, number>();
   const chosen = new Set<number>();
   // Each ring system on its own: a system with no pattern fails at once, without trying every
@@ -364,7 +373,7 @@ export function kekuleDoubles(doc: Doc, todo: Set<number>, strict = false, writt
       if (!todo.has(bid)) continue;
       const b = doc.bonds.get(bid)!;
       const o = b.a1 === a ? b.a2 : b.a1;
-      if (paired.has(o) || !room(a) || !room(o)) continue;
+      if (paired.has(o) || resting.has(a) || resting.has(o) || !room(a) || !room(o)) continue;
       paired.set(a, o); paired.set(o, a); chosen.add(bid);
       const r = solve(i + 1);
       if (r !== false) return r;
@@ -383,14 +392,16 @@ export function kekuleDoubles(doc: Doc, todo: Set<number>, strict = false, writt
       continue;
     }
     steps = 0;
+    resting = new Set(part.filter(chalcogen));
     // (a very large system goes straight to the matching: the search recurses once per atom it pairs)
-    const r = part.length > SEARCH_MAX_ATOMS ? null : solve(0);
+    let r = part.length > SEARCH_MAX_ATOMS ? null : solve(0);
+    if (r === false && resting.size) { resting = new Set(); steps = 0; r = solve(0); }
     if (r === false) return null;
     if (r === true) continue;
     // too many steps: this system's part of the search is undone and a matching is used
     for (const a of part) paired.delete(a);
     for (const bid of [...chosen]) { const b = doc.bonds.get(bid)!; if (comp.get(b.a1) === k) chosen.delete(bid); }
-    const found = matchedBonds(doc, todo, part, optional, room);
+    const found = (resting.size ? matchedBonds(doc, todo, part, optional, (id) => !resting.has(id) && room(id)) : null) ?? matchedBonds(doc, todo, part, optional, room);
     if (!found) return null;
     for (const bid of found) { const b = doc.bonds.get(bid)!; chosen.add(bid); paired.set(b.a1, b.a2); paired.set(b.a2, b.a1); }
   }
@@ -511,6 +522,8 @@ function kekuleRoles(doc: Doc, todo: Set<number>, atoms: number[], written?: Rea
     if (double && a.z === 6) role = 'none';
     else if (a.z === 6 && !a.group) {
       const used = other + k;
+      // (a singlet carbene, an imidazol-2-ylidene's C, keeps its pair and an empty orbital: no double bond)
+      if (a.radical === 'singlet' && used >= 2) { roles.set(id, 'none'); continue; }
       if (aromaticCarbonIon(a.z, ringCarbonCharge(a), k)) {
         hasCarbonIon = true;
         // The drawing uses this same donor test to place the charged carbon's H.
@@ -723,11 +736,12 @@ export function systemKekule(doc: Doc, todo: Set<number>, atoms: number[], writt
   const suited = [...ring.keys()].sort((x, y) => { const p = keys.get(x)!, q = keys.get(y)!; for (let i = 0; i < p.length; i++) if (p[i] !== q[i]) return p[i] - q[i]; return 0; });
   const nh = new Set<number>();
   // 1. a lactam N, or an N in a five-membered ring of carbons, keeps its H while a structure is left
-  const oxo = (id: number) => doc.atoms.get(id)!.z === 6 && (doc.adj.get(id) ?? []).some((bid) => {
+  // (and so do both N beside a singlet carbene: imidazol-2-ylidene is C3H4N2)
+  const oxo = (id: number) => doc.atoms.get(id)!.z === 6 && (doc.atoms.get(id)!.radical === 'singlet' || (doc.adj.get(id) ?? []).some((bid) => {
     const b = doc.bonds.get(bid)!;
     const o = doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!;
     return !todo.has(bid) && (written?.get(bid) ?? b.order) === 2 && (o.z === 8 || o.z === 16) && (!o.label || o.label === SYMBOLS[o.z]);
-  });
+  }));
   // (a five-membered ring of carbons whose other aromatic bonds all lead into rings fused to it, as
   // in indole, carbazole and pyrrolopyrroles)
   const fusedOnly = (members: number[]) => members.every((r) => near(r).every((x) => {

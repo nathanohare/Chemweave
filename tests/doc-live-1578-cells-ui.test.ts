@@ -709,7 +709,8 @@ describe('a block of cells chosen by dragging across them', () => {
     s.ta.dispatchEvent(copy.e);
     expect(copy.set['text/plain'].trim().split(/\r?\n/)).toEqual(['1\ttoluene', '2\tTHF']);
     expect(copy.set['text/html']).toMatch(/<table[^]*toluene[^]*THF/);
-    expect(copy.set['text/html']).not.toMatch(/Solvent|85/);
+    // (without the copy's own stamp, whose random letters and digits can hold an 85)
+    expect(copy.set['text/html'].replace(/ data-chemweave-copy="[^"]*"/, '')).not.toMatch(/Solvent|85/);
     expect(words(s.f)).toEqual(rows);
     press(s.ta, 'Escape'); press(s.ta, 'Escape');
     s.f.ed.setCaret(s.f.ed.text.length);

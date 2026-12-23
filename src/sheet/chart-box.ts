@@ -163,8 +163,7 @@ export function boxSeriesNames(b: ChartBox, seen?: NameCount): string[] {
   }
   const cells = Array.from(typed, (row) => Array.from(row ?? [], (t) => t ?? ''));
   const { wb, sheet } = boxBook({ ...b, cells });
-  // (a cell with nothing to say in a name over several leaves no space at its end)
-  return seriesNames(wb, sheet, b.chart, seen).map((name, i) => (nameIsRef(b.chart.series[i]) ? name.trim() : name));
+  return seriesNames(wb, sheet, b.chart, seen);
 }
 
 /** What is typed in each cell of a sheet, as a box keeps it (trailing empty rows and cells left off). */
@@ -252,6 +251,8 @@ export function newChartBox(kind: ChartKind, w = 360, h = 216, cells: string[][]
   chart.h = Math.round(h * PX_PER_PT);
   if (kind === 'histogram') chart.y = { ...chart.y, title: 'Count' };
   else if (kind === 'combo') { chart.y = { ...chart.y, title: 'Yield (%)' }; chart.y2 = { title: 'TON' }; }
+  // (bars lie along x, their value axis)
+  else if (kind === 'bar') { if (!chart.x.title) chart.x = { ...chart.x, title: '%' }; }
   else if (kind !== 'pie' && kind !== 'radar' && !isXY(kind) && !hasLevels(kind) && !chart.y.title) chart.y = { ...chart.y, title: '%' };
   return { chart, cells };
 }
