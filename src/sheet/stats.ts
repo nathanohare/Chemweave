@@ -267,13 +267,46 @@ export interface Fit {
   ssresid: number;
 }
 
-/** The mean of n values, taken from the first value on: a sum of values near 1E15 is not exact, their differences are. */
-export function centerOf(n: number, at: (i: number) => number): number {
-  if (!n) return 0;
-  const first = at(0);
+/**
+ * The mean of n values and how far each is from it, both taken from the first value on: a sum of values near 1E15
+ * is not exact, and their mean can fall between the numbers that can be held there, but their differences are exact.
+ */
+export function centered(n: number, at: (i: number) => number): { mean: number; off: number[] } {
+  if (!n) return { mean: 0, off: [] };
+  const first = at(0), off = new Array<number>(n);
   let d = 0;
-  for (let i = 1; i < n; i++) d += at(i) - first;
-  return first + d / n;
+  for (let i = 0; i < n; i++) d += off[i] = at(i) - first;
+  const m = d / n;
+  for (let i = 0; i < n; i++) off[i] -= m;
+  return { mean: first + m, off };
+}
+
+/** The step between neighboring numbers of a size. */
+const ulp = (a: number): number => (a > 0 ? 2 ** (Math.floor(Math.log2(a)) - 52) : 0);
+
+/**
+ * Do values that spread this far, the largest of this size, differ by no more than rounding does? A few steps between
+ * neighboring numbers of their size, or, for values that vary by less than a hundredth of their size, 1E-15 (1.0001 - 1
+ * is not 0.0001 to better than that, nor 1.00000001 - 1 1E-8: rounding an operand near 1 leaves about 1E-16 whatever
+ * the size of the result). Tiny values that vary by about their own size (0, 1E-16, 2E-16…) do differ, and so do ones
+ * that vary a little round a large value (1E14 + 0, 1, 2…).
+ */
+const onlyRounding = (spread: number, big: number): boolean => spread <= 8 * ulp(big) || (spread <= 1e-15 && spread < big * 0.01);
+
+/** How many of the values are different, rounding aside (whole numbers up to 2^53 are exact: 1E15 and 1E15 + 1 are two). */
+export function distinctValues(xs: number[]): number {
+  if (!xs.length) return 0;
+  const sorted = [...xs].sort((a, b) => a - b);
+  const big = Math.max(Math.abs(sorted[0]), Math.abs(sorted[sorted.length - 1]));
+  const whole = xs.every(Number.isSafeInteger);
+  const same = (a: number, b: number) => a === b || (!whole && onlyRounding(Math.abs(b - a), big));
+  let count = 0, last = NaN;
+  for (const x of sorted) {
+    if (same(last, x)) continue;
+    last = x;
+    count++;
+  }
+  return count;
 }
 
 /**
@@ -286,12 +319,16 @@ export function leastSquares(y: number[], xs: number[][], constant: boolean): Fi
   const n = y.length, k = xs[0]?.length ?? 0;
   const p = k + (constant ? 1 : 0);
   // centred data when there is a constant keeps the sums well conditioned
-  const my = constant ? centerOf(n, (i) => y[i]) : 0;
-  const mx = Array.from({ length: k }, (_, j) => (constant ? centerOf(n, (i) => xs[i][j]) : 0));
-  const X = (j: number, i: number) => xs[i][j] - mx[j];
+  const about = (at: (i: number) => number) => (constant ? centered(n, at) : { mean: 0, off: Array.from({ length: n }, (_, i) => at(i)) });
+  const { mean: my, off: Y } = about((i) => y[i]);
+  const cols = Array.from({ length: k }, (_, j) => about((i) => xs[i][j]));
+  const mx = cols.map((c) => c.mean);
+  const X = (j: number, i: number) => cols[j].off[i];
   // normal equations of the centred x's (the intercept follows from the means)
   const A: number[][] = Array.from({ length: k }, (_, a) => Array.from({ length: k }, (_, b) => { let s = 0; for (let i = 0; i < n; i++) s += X(a, i) * X(b, i); return s; }));
-  const rhs = Array.from({ length: k }, (_, a) => { let s = 0; for (let i = 0; i < n; i++) s += X(a, i) * (y[i] - my); return s; });
+  const rhs = Array.from({ length: k }, (_, a) => { let s = 0; for (let i = 0; i < n; i++) s += X(a, i) * Y[i]; return s; });
+  // (x too large for its sums of squares, 1E200 say: nothing can be told, and 0 would pass for an answer)
+  const lost = A.some((row) => row.some((v) => !Number.isFinite(v)));
   // invert by Gauss-Jordan, dropping columns whose pivot vanishes (collinear x's)
   const inv: number[][] = A.map((row, a) => row.map((_, b) => (a === b ? 1 : 0)));
   const M = A.map((r) => [...r]);
@@ -300,18 +337,10 @@ export function leastSquares(y: number[], xs: number[][], constant: boolean): Fi
   // a vanishing part of its own sum of squares (judged against itself, not the largest column:
   // time in seconds beside its cube differ by 1e14 in scale and are still independent); and, with
   // an intercept, a column that doesn't vary is one: its values differ by no more than rounding
-  // does: a few steps between neighbouring numbers of its size, or, for a column that varies by
-  // less than a hundredth of its size, 1E-15 (1.0001 - 1 is not 0.0001 to better than that, nor
-  // 1.00000001 - 1 1E-8: rounding an operand near 1 leaves about 1E-16 whatever the size of the
-  // result). A column of tiny values that varies by about their own size (0, 1E-16, 2E-16…) is
-  // still a column, and so is one that varies a little round a large value (1E14 + 0, 1, 2…).
-  const ulp = (a: number): number => (a > 0 ? 2 ** (Math.floor(Math.log2(a)) - 52) : 0);
+  // does (onlyRounding).
   const constantColumn = (j: number): boolean => {
     if (!constant) return false;
-    let lo = Infinity, hi = -Infinity, big = 0;
-    for (let i = 0; i < n; i++) { const v = xs[i][j]; if (v < lo) lo = v; if (v > hi) hi = v; big = Math.max(big, Math.abs(v)); }
-    const spread = hi - lo;
-    return spread <= 8 * ulp(big) || (spread <= 1e-15 && spread < big * 0.01);
+    return distinctValues(xs.map((row) => row[j])) < 2;
   };
   for (let c = 0; c < k; c++) {
     if (!(A[c][c] > 0) || constantColumn(c) || Math.abs(M[c][c]) <= 1e-12 * A[c][c]) { dropped[c] = true; continue; }
@@ -324,7 +353,7 @@ export function leastSquares(y: number[], xs: number[][], constant: boolean): Fi
     }
   }
   for (let c = 0; c < k; c++) if (dropped[c]) for (let j = 0; j < k; j++) { inv[c][j] = 0; inv[j][c] = 0; }
-  const coef = Array.from({ length: k }, (_, a) => (dropped[a] ? 0 : inv[a].reduce((s, v, b) => s + v * rhs[b], 0)));
+  const coef = Array.from({ length: k }, (_, a) => (lost ? NaN : dropped[a] ? 0 : inv[a].reduce((s, v, b) => s + v * rhs[b], 0)));
   const intercept = constant ? my - coef.reduce((s, m, j) => s + m * mx[j], 0) : 0;
   const used = p - dropped.filter(Boolean).length;
   const df = n - used;
@@ -332,10 +361,10 @@ export function leastSquares(y: number[], xs: number[][], constant: boolean): Fi
   let ssresid = 0, sstot = 0;
   for (let i = 0; i < n; i++) {
     // (from the means, as the fit was made: far from zero, x near 1E15 say, the intercept and slope · x cancel and leave their rounding)
-    let left = y[i] - my;
+    let left = Y[i];
     for (let j = 0; j < k; j++) left -= coef[j] * X(j, i);
     ssresid += left ** 2;
-    sstot += constant ? (y[i] - my) ** 2 : y[i] ** 2;
+    sstot += Y[i] ** 2;
   }
   const ssreg = sstot - ssresid;
   const s2 = df > 0 ? ssresid / df : NaN;

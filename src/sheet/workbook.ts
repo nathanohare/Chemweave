@@ -19,7 +19,7 @@ import { ACS_1996 } from '../style';
 import { Chart, mapChartRefs } from './chart';
 import { Dashboard, mapDashboardRefs, renameTableInDashboard } from './dashboard';
 import { type RefToken, Node, parseFormula, shiftFormula, shiftTree, adjustFormula, adjustRef, mapRefs, moveNameRef, moveNameRefWith, nameRefAt, nameTreeAt, refText, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, tokenize, type Token } from './formula';
-import { SeveralSheets, evaluate, evaluateArg, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
+import { FUNCTION_NAMES, SeveralSheets, evaluate, evaluateArg, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
 import { Arg, isBlock, isMulti, rowsOf } from './args';
 import { BlockCache } from './block-cache';
 import { anyWithin } from '../sorted';
@@ -42,7 +42,8 @@ import { Validation, ValidationHost, validationAt } from './validation';
 import type { SheetObject } from './sheet-objects';
 import { adjustRule, adjustRuleElsewhere, adjustTemplate, changeOf, followIn, followParts, moveRules, CONDITIONAL, VALIDATION, type BlockMove, type Kind, type LineMoves } from './rule-moves';
 import { PageSetup, shiftSetup } from './page-setup';
-import { DataTable, dataTableCell } from './what-if';
+import { DataTable, dataTableCell, dataTableTooBig, movedDataTable } from './what-if';
+import { boundNameTokens } from './array-formulas';
 import { PivotTable } from './pivot';
 import { SparklineGroup, moveSparklines } from './sparklines';
 import type { OutlineSettings } from './outline';
@@ -293,6 +294,12 @@ export interface ChemHost {
   /** The Hammett groups on a molecule's ring, counted from the reference (see src/chem/hammett-match.ts); #BUSY! while being worked out. */
   hammett?(mol: Structure | string, ref: string, style?: DocStyle): HammettResult | CellError;
 }
+
+/** The functions there are, in capitals. */
+const BUILT_IN = new Set(FUNCTION_NAMES);
+
+/** The functions that give an answer for an error. */
+const CATCHES_ERRORS = new Set(['IFERROR', 'IFNA', 'ISERROR', 'ISERR', 'ISNA', 'ERROR.TYPE', 'AGGREGATE']);
 
 /** The copied cells whose formula was their property column's, not their own. */
 const fromColumn = new WeakSet<Cell>();
@@ -2657,7 +2664,7 @@ export class Sheet {
     if (this.excel) this.assign('excel', moveSheetKept(this.excel, block));
     change(this.charts, cornerOf, (l) => this.setCharts(l));
     change(this.objects, (o) => (o.placement === 'absolute' ? o : cornerOf(o)), (l) => this.setObjects(l));
-    change(this.dataTables, (x) => { const ref = block(x.ref); return ref === x.ref ? x : ref ? { ...x, ref } : null; }, (l) => this.setDataTables(l));
+    change(this.dataTables, (x) => { const ref = block(x.ref); return ref === x.ref ? x : ref ? movedDataTable(x, ref, place) : null; }, (l) => this.setDataTables(l));
     change(this.pivots, (p) => {
       const last = p.last && (block(p.last) ?? undefined), next = cornerOf(p);
       return last === p.last ? next : { ...next, last };
@@ -2851,8 +2858,8 @@ export class Sheet {
       if (os.some((o, i) => o !== this.ole![i])) this.assign('ole', os);
     }
     if (this.dataTables.length) {
-      const ts = this.dataTables.map((t) => ({ ...t, ref: moveRange(t.ref)! })).filter((t) => t.ref);
-      if (JSON.stringify(ts) !== JSON.stringify(this.dataTables)) this.setDataTables(ts);
+      const ts = this.dataTables.flatMap((t) => { const ref = moveRange(t.ref); return !ref ? [] : sameRange(ref, t.ref) ? [t] : [movedDataTable(t, ref, moved)]; });
+      if (ts.length !== this.dataTables.length || ts.some((t, i) => t !== this.dataTables[i])) this.setDataTables(ts);
     }
     // a PivotTable's report sits where its corner cell goes (its source follows in rewriteAllFormulas)
     if (this.pivots.length) {
@@ -3012,7 +3019,7 @@ export class Sheet {
       const cells: (Cell | undefined)[] = [];
       const notes: (CellNote | undefined)[] = [];
       const looks: (CellStyle | undefined)[] = [];
-      for (let j = 0; j < width; j++) { const [row, col] = at(line, j); cells.push(this.cell(row, col)); looks.push(this.cell(row, col) ? undefined : this.emptyStyle(row, col)); notes.push(this.noteAt(row, col)); }
+      for (let j = 0; j < width; j++) { const [row, col] = at(line, j); cells.push(this.cell(row, col)); looks.push(this.emptyStyle(row, col)); notes.push(this.noteAt(row, col)); }
       return { line, cells, looks, notes };
     });
     // rows (or columns) hidden by a filter or by hand stay hidden as they move
@@ -3035,9 +3042,9 @@ export class Sheet {
       cells.forEach((c, j) => {
         const [row, col] = at(to, j);
         const input = c?.input?.startsWith('=') ? shiftFormula(c.input, across ? 0 : to - from, across ? to - from : 0) : c?.input;
-        // (an empty cell of a row filled whole takes that look with it)
-        const look = looks[j];
-        this.setCell(row, col, c ? { ...c, input } : look && !sameStyle(look, this.emptyStyle(row, col)) ? { style: look } : undefined);
+        // (what a cell shows of its row or column filled whole goes with it, and it takes none of the look of the ones it comes to)
+        const style = c?.style ?? (sameStyle(looks[j], this.emptyStyle(row, col)) ? undefined : looks[j] ?? this.plainLook);
+        this.setCell(row, col, c ? { ...c, input, style } : style ? { style } : undefined);
         // notes move with their rows, as in Excel
         this.setNote(row, col, notes[j]);
       });
@@ -4026,6 +4033,25 @@ export class Workbook {
     return n instanceof CellError ? n.detail : null;
   }
 
+  /**
+   * What a formula that reads well names that isn't in the workbook: a function, a name or a sheet. It could only ever
+   * give an error, so a window where a formula is typed says so. (A cell takes one: its error shows there. So does one
+   * that says what to give for an error, =IFERROR(…), which can be meant for a name that isn't there yet.)
+   */
+  formulaUnknown(text: string, home: Sheet): string | null {
+    let toks: Token[];
+    try { toks = tokenize(text.startsWith('=') ? text.slice(1) : text); } catch { return null; }
+    if (toks.some((t) => t.t === 'fn' && CATCHES_ERRORS.has(t.v.toUpperCase()))) return null;
+    const own = boundNameTokens(toks);
+    for (const [i, t] of toks.entries()) {
+      if (own.has(i)) continue;
+      if (t.t === 'fn' && !BUILT_IN.has(t.v.toUpperCase()) && !this.nameFor(t.v, home)) return `there is no function called ${t.v}`;
+      if (t.t === 'name' && !this.nameFor(t.v, home)) return `there is no name or cell called ${t.v}`;
+      if (t.t === 'ref' && t.v.sheet !== undefined && !this.sheetNamed(t.v.sheet) && !this.sheetsSpanned(t.v.sheet).length) return `there is no sheet called ${t.v.sheet}`;
+    }
+    return null;
+  }
+
   private literal(c: Cell): Value {
     let v = this.literals.get(c);
     if (v === undefined) {
@@ -4675,6 +4701,9 @@ export class Workbook {
     this.forgetRunningSums();
     this.blocks.clear();
     for (const t of typed) {
+      // (something typed or cleared among a table's kept results: they are put in again)
+      const kept = this.keptIn.get(t.s.values);
+      if (kept && [...kept].some((x) => inRange(x.ref, rowOf(t.key), colOf(t.key)))) this.keptIn.delete(t.s.values);
       if (t.cell?.input) t.s.values.set(t.key, this.literal(t.cell));
       else t.s.values.delete(t.key);
     }
@@ -4894,11 +4923,21 @@ export class Workbook {
       };
       const rowIn = input(t.rowInput), colIn = input(t.colInput);
       const R = t.ref;
+      // (its file's results, already in its cells: at a change elsewhere there is nothing to do)
+      const big = dataTableTooBig(t);
+      if (big && this.keptIn.get(s.values)?.has(t)) { triedAt[ti] = clock++; return; }
       const watch = late[ti] && upstream[ti] ? { nodes: upstream[ti]!, tables, behind, read: new Set<number>() } : null;
       const watchBefore = this.tableWatch;
       this.tableWatch = watch;
       try {
-        for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) {
+        if (big) {
+          // (its file's results, where its cells are now; one that was given or lost rows or columns has none that fit)
+          const kept = t.kept?.h === R.r2 - R.r1 + 1 && t.kept.w === R.c2 - R.c1 + 1 ? t.kept.values : null;
+          if (kept) for (const [k, v] of kept) {
+            const key = keyOf(R.r1 + rowOf(k), R.c1 + colOf(k)), own = s.cells.get(key);
+            if (!own?.input && !own?.structure && !own?.rich) results.push({ s, key, v });
+          } else results.push({ s, key: keyOf(R.r1, R.c1), v: ERR.calc('The data table has too many results to calculate here') });
+        } else for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) {
           const key = keyOf(r, c);
           const own = s.cells.get(key);
           if (own?.input || own?.structure || own?.rich) continue;
@@ -4929,6 +4968,7 @@ export class Workbook {
         else x.s.chemistryFailures.delete(x.key);
         touched.add(x.s);
       }
+      if (big) { const had = this.keptIn.get(s.values); if (had) had.add(t); else this.keptIn.set(s.values, new Set([t])); }
       if (!results.length) return;
       // (sums of ranges kept from before are of the old results)
       this.forgetAllIdentities();
@@ -4977,6 +5017,9 @@ export class Workbook {
     }
     for (const s of touched) s.valuesGen++;
   }
+
+  /** The data tables too big to work out whose kept results are among a sheet's values (a full recalculation starts new ones). */
+  private keptIn = new WeakMap<Map<number, Value>, Set<DataTable>>();
 
   /** Data table orders worked out for a formula graph, by the tables they were worked out for. */
   private tableOrders = new WeakMap<Graph, { key: string } & DataTableOrder>();
