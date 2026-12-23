@@ -511,13 +511,15 @@ export function eeValue(textIn: string): [string, number, boolean] | null {
   // (an er with a slash, "97/3 er" or "97/3", is read as 97:3, not as an ee of 97)
   const text = slashErs(oneSpace(textIn), true);
   if (P.isRacemic(text)) return ['', 0, false];
-  const r = ratioOf(text);
+  // (beside a dr, the ratio that is the er's, or the ee: "10:1 dr, 97:3 er", "94% ee, 10:1 dr")
+  const beside = /(?:^|[^A-Za-z])d\.?\s?r(?![A-Za-z])/i.test(text) ? P.parseValues(text) : {};
+  const r = ratioOf(beside.er ?? (beside.ee ? '' : text));
   if (r) {
     const [sign, a, b] = r;
     if (a + b <= 0) return null;
     return [sign, Math.round((Math.abs(a - b) / (a + b)) * 1000) / 10, true];
   }
-  const n = numberOf(text);
+  const n = numberOf(beside.ee ?? text);
   // (an ee below 0, "−95", is of the other enantiomer: never the same as 95)
   return n ? [n[0] || (/^\s?([<>≥≤])/.exec(text)?.[1] ?? ''), /^\s?[<>≥≤]?\s?[-−–]\s?\d/.test(text) ? -n[1] : n[1], false] : null;
 }

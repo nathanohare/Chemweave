@@ -153,6 +153,18 @@ describe('Import SI', () => {
       expect([both, parseValues(`3a, ${both}`)]).toMatchObject([both, { dr: '10:1', er: '97:3' }]);
     }
     expect(I.parseDr('10:1 dr 5:1 rr').value).toBe('10:1');
+    // (with points in the labels, or how it was measured between them)
+    for (const both of ['10:1 d.r., 97:3 e.r.', '10:1 dr (NMR), 97:3 er', '10:1 d.r. (NMR); 97:3 e.r.', '10:1 dr, er 97:3']) {
+      const c = readData(`Colorless oil (45 mg, 90%). ${both}.`);
+      expect([both, c.values.dr.value, c.values.ee.value, c.unrecognised]).toEqual([both, '10:1', '97:3 er', []]);
+    }
+    for (const both of ['10:1 d.r., 94% ee', '10:1 dr (NMR), 94% ee']) expect([both, readData(`${both}.`).values]).toMatchObject([both, { dr: { value: '10:1' }, ee: { value: '94% ee' } }]);
+    // (the dr of what it was made from is not the compound's)
+    for (const text of ['94% ee (from 10:1 dr starting material).', 'Colorless oil (45 mg, 90%). 94% ee (from 10:1 dr starting material).']) {
+      const c = readData(text);
+      expect([text, c.values.dr, c.values.ee.value]).toEqual([text, undefined, '94% ee']);
+      expect(c.unrecognised.join(' ')).toContain('10:1 dr');
+    }
   });
 
   it('keeps the dr of a yield with no colon, how it was measured, and the text after it', () => {
@@ -227,11 +239,13 @@ describe('Manuscript Check, an er with a slash', () => {
     expect([eeValue('95/5'), eeValue('97/3 er'), eeValue('97,5/2,5 er')].map((v) => v?.[1])).toEqual([90, 94, 95]);
     expect(eeValue('95% ee')?.[1]).toBe(95);
     // (the label first)
-    for (const er of ['er 97/3', 'er: 97/3', 'e.r. 97/3', 'er = 97/3', 'er 97/3 (S)']) {
+    for (const er of ['er 97/3', 'er: 97/3', 'e.r. 97/3', 'er = 97/3', 'er 97/3 (S)', 'er (97/3)', 'e.r. (97/3)', 'er (97:3)']) {
       expect([er, eeValue(er)?.[1]]).toEqual([er, 94]);
       expect(parseValues(`3a, ${er}`), er).toMatchObject({ er: '97:3', ee_from_er: 94 });
       expect(rowFields({ Product: '3a', ee: er }), er).toEqual({ product_id: '3a', er: '97:3' });
     }
+    // (beside a dr, the er's own ratio, or the ee)
+    expect(['10:1 dr, 97:3 er', '97:3 er, 10:1 dr', '94% ee, 10:1 dr'].map((v) => eeValue(v)?.[1])).toEqual([94, 94, 94]);
     expect(rowFields({ Product: '3a', '% er': '95/5' })).toMatchObject({ er: '95:5' });
     expect(rowFields({ Product: '3a', 'ee (%)': '95/5' })).toEqual({ product_id: '3a', er: '95:5' });
     expect(parseValues('3a, 97/3 er')).toMatchObject({ er: '97:3', ee_from_er: 94 });

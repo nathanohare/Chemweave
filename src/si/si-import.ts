@@ -228,6 +228,10 @@ const drStarts = (m: RegExpExecArray, t: string): boolean => {
   if (!notFollowing(WORD)(m, t) || !ownAfter(m, t)) return false;
   return !/^\s?\(/.test(t.slice(m.index + m[0].length)) || !/\d\s?:\s?\d{1,3}(?:\.\d{1,3})?\s?$/.test(t.slice(Math.max(0, m.index - 16), m.index));
 };
+/** How a ratio was measured, in brackets after its label ("10:1 dr (NMR)"). */
+const METHOD = '\\([^()]{0,60}\\)\\s?';
+/** An er or ee that goes on from a dr: ", 97:3 er", " (NMR), 97:3 e.r.", ", er 97:3", ", 94% ee". */
+const ER_NEXT = `(?:${METHOD})?,?\\s?(?:(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?\\s?(?::\\s?\\d{1,3}(?:\\.\\d{1,3})?\\s?(?:[er]r\\b|[er]\\.\\s?r\\.)|%\\s?ee\\b)|(?:er|e\\.\\s?r\\.|ee)\\s?[=:]?\\s?[<≤>≥]?\\s?\\d)`;
 export const KEYS: [string, RegExp][] = [
   ['nmr', NMR_HEAD],
   ['hrms', rx('\\b(?:HRMS|HR-?MS|HR\\s?-?(?:ESI|EI|APCI|CI|FAB|MALDI)\\s?-?(?:TOF\\s?-?)?MS|(?:ESI|EI|APCI)-?HRMS)\\b')],
@@ -242,7 +246,7 @@ export const KEYS: [string, RegExp][] = [
     ownEr, false)],
   ['yield', rx('\\b(?:[Ii]solated\\s+)?[Yy]ield\\s*:')],
   // (the ratio first only as a sentence of its own, "10:1 dr.", or after an er, "97:3 er, 10:1 dr": in running text, "the 10:1 dr mixture", it would cut that text in two)
-  ['dr', rx('(?:d\\.\\s?r\\.|dr)(?=\\s*[=:>]|\\s+\\d|\\s*\\()|(?P<v>(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?(?:\\s?:\\s?\\d{1,3}(?:\\.\\d{1,3})?){1,6})\\s?(?:dr\\b\\s?(?=[.;]|$|\\([^()]{0,60}\\)\\s?(?:[.;]|$)|,?\\s?(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?\\s?:\\s?\\d{1,3}(?:\\.\\d{1,3})?\\s?(?:[er]r\\b|[er]\\.\\s?r\\.))|d\\.\\s?r\\.\\s?(?=[.;]|$|[A-Z\\d<>≥≤]|\\([^()]{0,60}\\)\\s?(?:[.;]|$)))', '',
+  ['dr', rx(`(?:d\\.\\s?r\\.|dr)(?=\\s*[=:>]|\\s+\\d|\\s*\\()|(?P<v>(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?(?:\\s?:\\s?\\d{1,3}(?:\\.\\d{1,3})?){1,6})\\s?(?:dr\\b\\s?(?=[.;]|$|${METHOD}(?:[.;]|$)|${ER_NEXT})|d\\.\\s?r\\.\\s?(?=[.;]|$|[A-Z\\d<>≥≤]|${METHOD}(?:[.;]|$)|${ER_NEXT}))`, '',
     (m, t) => (/^\D*r/.test(m[0]) ? drStarts(m, t) : /(?:^|[.;]\s?|\d\s?e\.?\s?r\.?,?\s?)$/.test(t.slice(Math.max(0, m.index - 9), m.index)) && ownDr(m, t)), false)],
   ['xray', rx('\\bCCDC\\b')],
   ['references', rx('(?:[Ss]pectr(?:al|oscopic)\\s+data|[Tt]he\\s+(?:NMR\\s+)?data|[Aa]nalytical\\s+data|[Dd]ata)\\s+(?:\\w+\\s+){0,4}?(?:matched|match|were\\s+(?:consistent|in\\s+(?:good\\s+)?agreement)|(?:are|is)\\s+(?:consistent|in\\s+agreement)|agree|corresponded|correspond)')],
@@ -999,8 +1003,12 @@ function setState(into: ImportedCompound, state: string, inside: string): void {
   selectivity(into, inside);
 }
 
+const OF_ANOTHER = /\((?:(?:made|prepared|obtained|derived|starting)\s)?(?:from|using)\s[^()]{0,200}\)/gi;
+
 /** The ee or er and the dr printed with a yield ("45 mg (90%, 97:3 er, 10:1 dr)"), where there is none yet; gives the ee. */
-function selectivity(into: ImportedCompound, text: string): string {
+function selectivity(into: ImportedCompound, textIn: string): string {
+  // (a dr or er of what it was made from is not its own: "94% ee (from 10:1 dr starting material)")
+  const text = textIn.replace(OF_ANOTHER, (p) => { if (/\d\s?:\s?\d|%/.test(p)) into.unrecognised.push(p); return ''; });
   const values = into.values, unclear = unclearRatios(text);
   if (unclear) into.unrecognised.push(unclear);
   const ee = parseEe(text).value;
@@ -1139,9 +1147,10 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     if (kind === 'dr') { const { left } = readDr(piece); if (left) into.unrecognised.push(left); }
     if (kind === 'mp') { const { left } = readMp(piece); if (left) into.unrecognised.push(left); }
     // (the dr printed after it, "er 97:3, 10:1 dr")
-    const dr = kind === 'ee' ? parseDr(piece) : {};
+    const dr = kind === 'ee' ? parseDr(piece.replace(OF_ANOTHER, '')) : {};
     if (dr.value && !('dr' in values)) values.dr = dr;
     if (unread || (dr.value && dr.value !== values.dr.value)) into.unrecognised.push(piece);
+    else if (kind === 'ee') for (const [other] of piece.matchAll(OF_ANOTHER)) if (/\d\s?:\s?\d|%/.test(other)) into.unrecognised.push(other);
     if (kind === 'rotation') {
       rotationText.set(value, piece);
       const { left } = readRotation(piece);

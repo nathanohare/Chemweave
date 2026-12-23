@@ -101,8 +101,8 @@ export function unclearRatios(text: string): string {
 /** The text with an er written with a slash, "97/3 er", as "97:3 er" (as many characters). `cell`: of a cell or value of its own, where two numbers of 100 together are one without a label. */
 export function slashErs(text: string, cell = false): string {
   if (!text.includes('/')) return text;
-  // (the label first, "er 97/3", "e.r. = 97/3")
-  const first = text.replace(/((?:^|[^A-Za-z])(?:er|e\.\s?r\.?)\s?[=:]?\s?[<>≥≤]?\s?\d{1,3}(?:[.,]\d{1,3})?\s?)\/(?=\s?\d{1,3}(?:[.,]\d{1,3})?(?!\.?\d|\s?\/|[A-Za-z]))/gi, '$1:');
+  // (the label first, "er 97/3", "e.r. = 97/3", "er (97/3)")
+  const first = text.replace(/((?:^|[^A-Za-z])(?:er|e\.\s?r\.?)\s?[=:]?\s?\(?\s?[<>≥≤]?\s?\d{1,3}(?:[.,]\d{1,3})?\s?)\/(?=\s?\d{1,3}(?:[.,]\d{1,3})?(?!\.?\d|\s?\/|[A-Za-z]))/gi, '$1:');
   const own = first.replace(/(\d{1,3}(?:[.,]\d{1,3})?\s?)\/(\s?\d{1,3}(?:[.,]\d{1,3})?\s?)(?=(?:er|e\.\s?r\.?)(?![A-Za-z]))/gi, (m, a: string, b: string, at: number) => (/[\w./]/.test(first[at - 1] ?? '') ? m : `${a}:${b}`));
   if (!cell || own !== text) return own;
   const m = /^(\s?[<>≥≤]?\s?(\d{1,3}(?:[.,]\d{1,3})?)\s?)\/(\s?(\d{1,3}(?:[.,]\d{1,3})?))(?=\s?$|\s?[(,;])/.exec(text);
