@@ -50,6 +50,8 @@ export class ToolboxEditor {
   private shutSet = false;
   /** The list on the left, read once each time the window opens. */
   private cat: { name: string; items: Pickable[] }[] = [];
+  /** Ends the drag under way with nothing changed. */
+  private endDrag: (() => void) | null = null;
   /** What the list was last drawn from. */
   private listShows = '';
   private els!: {
@@ -155,8 +157,8 @@ export class ToolboxEditor {
       e.stopPropagation();
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z' && !(e.target as Element).matches('input[type=text], input[type=search], input[type=number]')) { e.preventDefault(); this.takeBack(); }
     });
-    d.addEventListener('close', () => { this.folder = null; });
-    this.els.pick.addEventListener('change', () => { this.box = this.els.pick.value; this.folder = null; this.draw(); this.say(''); });
+    d.addEventListener('close', () => { this.endDrag?.(); this.folder = null; });
+    this.els.pick.addEventListener('change', () => { this.endDrag?.(); this.box = this.els.pick.value; this.folder = null; this.draw(); this.say(''); });
     this.els.name.addEventListener('change', () => this.change((s) => withTitle(s, this.box, this.els.name.value), true));
     this.els.shown.addEventListener('change', () => this.change((s) => withBoxShown(s, this.box, this.els.shown.checked)));
     q('[data-act=new]').addEventListener('click', () => this.newBox());
@@ -718,6 +720,9 @@ export class ToolboxEditor {
    */
   private press(e: PointerEvent, key: string, from: number | null, el: HTMLElement): void {
     if (!dragPress(e)) return;
+    // (one drag at a time: a second finger changes nothing, and a new first press ends one whose release was never heard)
+    if (this.endDrag && e.isPrimary === false) return;
+    this.endDrag?.();
     const { board } = this.els;
     const d = this.d!;
     const x0 = e.clientX, y0 = e.clientY;
@@ -726,6 +731,7 @@ export class ToolboxEditor {
     let into = false, out = false;
     const light = (on: boolean) => { over?.classList.toggle(into ? 'drop-in' : 'drop-at', on); };
     const move = (m: PointerEvent) => {
+      if (m.pointerId !== e.pointerId) return;
       if (!ghost) {
         if (Math.hypot(m.clientX - x0, m.clientY - y0) < 5) return;
         if (!this.fits(key)) { done(); return; }
@@ -754,16 +760,18 @@ export class ToolboxEditor {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
+      this.endDrag = null;
       d.classList.remove('dragging');
       el.classList.remove('hole');
       light(false);
       ghost?.remove();
     };
-    const up = (ev?: Event) => {
+    const up = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
       const was = ghost;
       done();
-      // (a drag the system cancelled changes nothing)
-      if (ev?.type === 'pointercancel') return;
+      // (a drag the system cancelled changes nothing, nor one whose window was closed meanwhile)
+      if (!d.open || ev.type === 'pointercancel') return;
       if (!was) { if (from !== null && key.startsWith('pal:')) this.openFolder(key.slice(4)); return; }
       if (out) { if (from !== null) this.remove(from); return; }
       if (!over) return;
@@ -771,6 +779,7 @@ export class ToolboxEditor {
       if (into) this.dropInto(key, from, this.grid().cells[at]!.slice(4));
       else if (at !== from) this.putAt(key, at);
     };
+    this.endDrag = done;
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
     window.addEventListener('pointercancel', up);

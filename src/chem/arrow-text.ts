@@ -14,6 +14,7 @@ import { plainText } from '../richtext';
 import * as rt from '../richtext';
 import { formulaDigits } from '../text/chemtext';
 import { atomsOf, arrowFrame, inFrame, isReactionArrow, isStepArrow, itemFinder, rolesOf, schemeItems, type Frame, type Item } from './reaction';
+import { moveShapesRound, shapesRound } from './scheme-shapes';
 import { isNumberedList, STEP_MARK } from './step-list';
 import { moveItem, structureMover } from './move-structure';
 
@@ -206,13 +207,27 @@ export function textRuns(text: string, like?: Partial<TextRun>[]): TextRun[] {
 /**
  * A caption's runs with their text changed to `text`, typed in a plain field: the start and end
  * that stayed keep their formatting (the italic n of n-BuLi), and only what changed between them is
- * new, in the look of the text it replaces (or stands beside), with formulas' digits as subscripts.
+ * new, in the look of the text it replaces (or stands beside), with formulas' digits as subscripts. A number
+ * right after what changed goes by the new text too (the 2 of cat. 2 typed over as CH2Cl2), but one raised or lowered by hand stays as it is.
  */
 function retypedRuns(runs: TextRun[], text: string): TextRun[] {
   const { start, end, tail } = rt.changedRange(plainText(runs), text);
   const like = rt.lookOnly(rt.typingStyle(runs, start, end, {}));
-  const typed = rt.sliceRuns(textRuns(text, [like]), start, text.length - tail);
-  return rt.replaceRange(runs, start, end, typed);
+  const now = textRuns(text, [like]);
+  const out = rt.replaceRange(runs, start, end, rt.sliceRuns(now, start, text.length - tail));
+  const from = text.length - tail;
+  let to = from;
+  while (to < text.length && text[to] >= '0' && text[to] <= '9') to++;
+  if (to === from) return out;
+  // (as the formula rule had it in the old text, or else its look was set by hand)
+  const auto = new Set(formulaDigits(plainText(runs)));
+  for (let i = 0; i < to - from; i++) { const r = rt.sliceRuns(runs, end + i, end + i + 1)[0]; if (r.sup || !!r.sub !== auto.has(end + i)) return out; }
+  const digits: TextRun[] = [];
+  for (let i = from; i < to; i++) {
+    const { sub: _s, ...r } = rt.sliceRuns(out, i, i + 1)[0];
+    digits.push({ ...r, ...(rt.sliceRuns(now, i, i + 1)[0].sub ? { sub: true } : {}) });
+  }
+  return rt.replaceRange(out, from, to, digits);
 }
 
 /**
@@ -287,12 +302,14 @@ export function fitArrowToText(doc: Doc, m: Measure, r0: Arrow): void {
     const used = new Set<Item>();
     for (const k of ['reactants', 'products', 'above', 'below'] as const) for (const ref of roles[k]) { const it = find(ref); if (it) used.add(it); }
     const labels = labelsOf(items, used, doc, bond);
+    // (and so are the boxes and brackets round them: the longer arrow could reach into one)
+    const round = shapesRound(doc, items);
     doc.updateArrow(r.id, fwd ? { head: add(r.head, d) } : { tail: add(r.tail, d) });
     const moving = new Set<Item>();
     for (const it of products) { moving.add(it); for (const l of labels.get(it) ?? []) moving.add(l); }
     const together = atomsOf(moving);
     const move = structureMover(doc);
-    for (const it of moving) moveItem(doc, it, d, together, move);
+    for (const it of moving) { moveShapesRound(doc, round, it, d); moveItem(doc, it, d, together, move); }
   }
   lineUpText(doc, m, doc.arrows.get(r.id)!, t);
 }

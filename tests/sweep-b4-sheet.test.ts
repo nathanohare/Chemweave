@@ -498,15 +498,34 @@ describe('Isotope labels and the peak list', () => {
   });
 
   it('the peak list starts at the first peak of 0.5 % or more, keeping each peak\'s own number', () => {
-    // C3000: M is far below 0.5 % of the tallest, so the list starts at M+1 or later and has at most 12 peaks
-    const list = listedPeaks({ formula: 'C3000+' }, '[M]+', 0.5);
+    // Pt: Pt-190 is 0.012 % of platinum and the tallest, Pt-195, 33.78 % (NIST, "Atomic Weights and Isotopic Compositions"),
+    // so M is below 0.5 % of the tallest and the list starts later; benzene's starts at M
+    for (const [formula, atM] of [['Pt+', false], ['C6H6+', true]] as const) {
+      const list = listedPeaks({ formula }, '[M]+', 0.5), got = ionPeaks({ formula }, '[M]+');
+      if ('code' in list) throw new Error(list.detail);
+      if ('code' in got) throw new Error(got.detail);
+      const rel = Array.from(got.peaks, (p) => p?.rel ?? 0), tall = rel.flatMap((v, k) => (v >= 0.5 ? [k] : []));
+      expect(list[0] === 0, formula).toBe(atM);
+      // (every peak from the first of 0.5 % to the last one)
+      expect([list[0], list.at(-1)], formula).toEqual([tall[0], tall.at(-1)]);
+      expect(list, formula).toEqual(Array.from({ length: list.length }, (_, i) => list[0] + i));
+    }
+  });
+
+  it('a pattern wider than 12 peaks lists the 12 round its tallest one', () => {
+    // (C3000: M is far below 0.5 % of the tallest and more than 12 peaks are above it; the tallest is 100 % by definition,
+    // IUPAC Gold Book, "base peak", doi:10.1351/goldbook.B00602)
+    const list = listedPeaks({ formula: 'C3000+' }, '[M]+', 0.5), got = ionPeaks({ formula: 'C3000+' }, '[M]+');
     if ('code' in list) throw new Error(list.detail);
-    expect(list[0]).toBeGreaterThan(0);
-    expect(list.length).toBeLessThanOrEqual(12);
-    const got = ionPeaks({ formula: 'C3000+' }, '[M]+');
     if ('code' in got) throw new Error(got.detail);
-    expect(got.peaks[list[0]]!.rel).toBeGreaterThanOrEqual(0.5);
-    expect(list[0] === 0 || (got.peaks[list[0] - 1]?.rel ?? 0) < 0.5).toBe(true);
+    const rel = Array.from(got.peaks, (p) => p?.rel ?? 0), top = rel.indexOf(Math.max(...rel));
+    expect(rel.filter((v) => v >= 0.5).length).toBeGreaterThan(12);
+    expect(rel[top]).toBeCloseTo(100, 6);
+    expect(list).toEqual(Array.from({ length: 12 }, (_, i) => list[0] + i));
+    // (with peaks on both sides of it, all of them of 0.5 % or more)
+    expect(top - list[0]).toBeGreaterThanOrEqual(4);
+    expect(list.at(-1)! - top).toBeGreaterThanOrEqual(4);
+    expect(list.every((k) => rel[k] >= 0.5)).toBe(true);
   });
 });
 

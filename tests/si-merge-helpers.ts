@@ -1,9 +1,12 @@
 // People changing one SI project apart, for the tests of src/si/merge.
 
 import { expect } from 'vitest';
-import { decisionOn, viewOf, type Conflict } from '../src/si/merge/engine';
-import { addEntry, combine, historyFiles, openHistory, rankAll, record, withoutHistory, type History } from '../src/si/merge/history';
+import { viewOf, type Conflict } from '../src/si/merge/engine';
+import { addEntry, historyFiles, mergeChecked, openHistory, rankAll, record, withoutHistory, type History } from '../src/si/merge/history';
 import { filesOf, itemsOf, type Blobs, type Files, type Items } from '../src/si/merge/items';
+import { decisionOn } from '../src/si/merge/record';
+import { withOwnIds, markIds } from '../src/si/table-ids';
+import { tableIds } from '../src/si/tables';
 import { fixture } from './si-merge-fixture';
 
 export const enc = (s: string) => new TextEncoder().encode(s);
@@ -28,7 +31,8 @@ export class Person {
     for (const [k, b] of blobs) this.blobs.set(k, b);
     record(this.h.state, this.me, items);
     // what someone saves is what they have before them, whatever waits
-    sameItems(viewOf(this.h.state, this.who), items);
+    // (what a table's rows and columns are called is said in it from now on)
+    sameItems(uncalled(viewOf(this.h.state, this.who)), uncalled(items));
     return this.show();
   }
   show(): this {
@@ -39,12 +43,16 @@ export class Person {
   }
   /** Take what others saved ('s' is the shared project: each entry gets its place there). */
   get(...others: Person[]): this {
-    for (const o of others) { for (const [k, b] of o.blobs) this.blobs.set(k, b); this.h = combine(this.h, o.h); if (this.who === 's') rankAll(this.h); }
+    for (const o of others) { for (const [k, b] of o.blobs) this.blobs.set(k, b); this.h = mergeChecked(this.h, o.h, this.blobs, this.who === 's' ? null : this.who); if (this.who === 's') rankAll(this.h); }
     return this.show();
   }
   decide(c: Conflict, choice: 'accept' | 'reject', note?: string): this { addEntry(this.h.state, this.me, { decisions: [decisionOn(this.h.state, c, choice, note)] }); return this.show(); }
   get open(): Conflict[] { return this.h.state.conflicts.filter((c) => c.state === 'open'); }
 }
+/** Without what the rows and columns of tables are called. */
+const uncalled = (items: Items): Items => new Map([...items].map(([k, it]) => { if (it.kind !== 'rows') return [k, it]; const { chemweave_ids: _, ...o } = JSON.parse(it.value); return [k, { ...it, value: JSON.stringify(o) }]; }));
+/** A table changed in Chemweave: read, changed and written as SiProject does it. */
+export const inApp = (f: (o: any) => void) => (o: any): void => { withOwnIds(o); tableIds(o); f(o); markIds(o); };
 /** The project as the shared file has it. */
 export const shared = (p: Person): Files => filesOf(p.h.state.items, p.blobs, p.files).files;
 export const read = (files: Files, id: string, rel = 'compound.json'): any => JSON.parse(dec([...files].find(([k]) => k.includes(`/${id}_`) && k.endsWith('/' + rel))![1]));
@@ -80,7 +88,7 @@ export const trash = (id: string, entry = `20260101-${id}`) => (p: Person) => {
 /** The shared project's files as they are written, history included. */
 export const reopen = (p: Person): Files => new Map([...withoutHistory(shared(p)), ...historyFiles(p.h, p.blobs)]);
 /** A person's own working copy, history included. */
-export const ownCopy = (p: Person): Files => new Map([...withoutHistory(p.files), ...historyFiles(p.h, p.blobs)]);
+export const ownCopy = (p: Person): Files => new Map([...withoutHistory(p.files), ...historyFiles(p.h, p.blobs, p.who)]);
 /** Empty Trash. */
 export const emptyTrash = (p: Person): void => { for (const k of [...p.files.keys()]) if (k.startsWith('trash/')) p.files.delete(k); };
 /** A generator of numbers that is the same every run (mulberry32). */
