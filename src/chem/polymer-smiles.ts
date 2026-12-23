@@ -63,8 +63,9 @@ const ORDERED_MOST = 4;
 /**
  * A structure's polymer form, or null for one that isn't a polymer (or has a numbered repeat group
  * that can't be drawn out: it has no SMILES at all). `species`: the ions typed as text in its salt, placed.
+ * `genericKeys`: numbers for undefined groups, as structureKeys has them.
  */
-export function polymerForm(doc: Doc, atoms: readonly number[], species: readonly PlacedSpecies[] = [], groups: readonly RepeatGroup[] = repeatGroups(doc), owners?: Map<number, Shape>): PolymerForm | null {
+export function polymerForm(doc: Doc, atoms: readonly number[], species: readonly PlacedSpecies[] = [], groups: readonly RepeatGroup[] = repeatGroups(doc), owners?: Map<number, Shape>, genericKeys?: Map<string, number>): PolymerForm | null {
   if (!isPolymer(atoms, groups)) return null;
   const x = expandNumbered(doc, atoms, groups, undefined, species);
   const mine = new Set(atoms);
@@ -89,7 +90,7 @@ export function polymerForm(doc: Doc, atoms: readonly number[], species: readonl
     return [...copies].map(([key, inside]) => ({ group, inside, holds: (s: Vec & { from?: Vec; made?: MadeFor }) => copyOf(s.made ?? []) === key && groupsRound(left, s.from ?? s).includes(group) }));
   });
   const flags = owners ?? flagOwnersOf(doc);
-  const ex = toMolfile(d, ids, '', { species: typed, enhanced: true, flagOwners: flags });
+  const ex = toMolfile(d, ids, '', { species: typed, enhanced: true, flagOwners: flags, ...(genericKeys ? { genericKeys } : {}) });
   const typedIn = all.map(({ holds }) => new Set((ex.typed ?? []).filter(holds).flatMap((t) => t.atoms)));
   const numbers = new Map<string, number>();
   // (every atom of an abbreviation in the brackets repeats, not only the one it is joined by: all six of Ph's)
@@ -279,6 +280,33 @@ export async function polymerSmiles(form: PolymerForm, toSmiles: (mol: string) =
   return { smiles, unit, parts: ends ? await joined(new Map([...sorted, ...(kinds.has(ends) ? [] : [[ends, form.ends] as const])]), toSmiles) : unit };
 }
 
+/**
+ * The SMILES of atoms of a drawing that are, or hold, a polymer (polymerSmiles); undefined when none of them is one, to be
+ * written as any structure is, and null for a polymer that can't be written. For Copy as SMILES, the clipboard, a picture's
+ * alt text and a SMILES list, where one unit with its ends would be another compound.
+ */
+export async function smilesOfPolymer(doc: Doc, atoms: Iterable<number>, species: readonly PlacedSpecies[] | undefined, toSmiles: (mol: string) => Promise<string | null>): Promise<string | null | undefined> {
+  const form = polymerForm(doc, [...atoms], species ?? []);
+  return form ? (await polymerSmiles(form, toSmiles))?.smiles ?? null : undefined;
+}
+
+/**
+ * The molfiles whose SMILES tell a polymer from any other structure (compound-numbers.ts, structureKeys): each atom's map
+ * number says which repeat groups it is in, with the groups numbered every way round where they are few, and the first
+ * SMILES in order is the key. `labels`: what is told apart besides, a range such as 10-20.
+ */
+export function polymerKeyMols(form: PolymerForm): { mols: string[]; labels: string } {
+  const count = Math.max(0, ...form.sets);
+  const mols = (count <= ORDERED_MOST ? orders(count) : [Array.from({ length: count }, (_, i) => i + 1)]).map((order) => withAtomMaps(form.molblock, form.sets.map((n) => (n ? order[n - 1] : 0))));
+  return { mols, labels: form.groups.map((g) => unitCount(g.label)).sort().join() };
+}
+
+/** How often a unit repeats, as a CXSMILES says it: n for any letter (n, m and x say the same), or a range, 10-20, typed with any dash or spaces. */
+function unitCount(typed: string): string {
+  const label = typed.trim().replace(/ {0,3}[-‐‑‒–—−] {0,3}/g, '-');
+  return /^\d[\d-]{0,20}$/.test(label) ? label : 'n';
+}
+
 /** The polymer's CXSMILES with its sets of atoms numbered in this order. */
 async function markedSmiles(form: PolymerForm, order: readonly number[], toSmiles: (mol: string) => Promise<string | null>): Promise<string | null> {
   const mapped = await toSmiles(withAtomMaps(form.molblock, form.sets.map((n) => (n ? order[n - 1] : 0))));
@@ -296,10 +324,7 @@ async function markedSmiles(form: PolymerForm, order: readonly number[], toSmile
   const same = await Promise.all([bracketed, plain].map(toSmiles));
   const groups = form.groups.map((g) => {
     const its = new Set(g.sets.map((n) => order[n - 1]));
-    // (n, m or x say the same: only a range, 10-20, tells one polymer from another)
-    // (typed with a dash or spaces, 10–20 or 10 - 20, it is the same range)
-    const label = g.label.trim().replace(/ {0,3}[-‐‑‒–—−] {0,3}/g, '-');
-    return `Sg:n:${numbers.flatMap((n, i) => (its.has(n) ? [i] : [])).join(',')}:${/^\d[\d-]{0,20}$/.test(label) ? label : 'n'}:ht`;
+    return `Sg:n:${numbers.flatMap((n, i) => (its.has(n) ? [i] : [])).join(',')}:${unitCount(g.label)}:ht`;
   });
   // (in one order, whatever order the brackets were drawn in)
   return `${same[0] && same[0] === same[1] ? plain : bracketed} |${[...(fields ? [fields] : []), ...groups.sort()].join(',')}|`;

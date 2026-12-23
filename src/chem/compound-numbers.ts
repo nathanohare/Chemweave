@@ -2,6 +2,7 @@
 // following the arrows of a scheme (starting materials before products), else left to right
 // and top to bottom. Structures drawn as reagents over an arrow get none.
 
+import { polymerForm, polymerKeyMols } from './polymer-smiles';
 import type { Doc } from '../model';
 import type { Vec } from '../geom';
 import type { Measure } from '../editor/arrange';
@@ -485,18 +486,26 @@ export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, anal
   const groups = repeatGroups(doc);
   const list: Set<number>[] = [];
   const mols: { molblock: string; map: number[] }[] = [];
+  // (where each structure's molfiles start in `mols`, and for a polymer its labels)
+  const mine: { from: number; labels?: string }[] = [];
   for (const f of frags) {
     if (!f.size) continue;
     const ex = drawnOutMolfile(doc, f, { genericKeys, enhanced: true, flagOwners: owners }, groups);
     if (ex.repeatLeft) continue;
     list.push(f);
-    mols.push({ molblock: ex.molblock, map: ex.map });
+    // (a polymer is keyed with the atoms that repeat, so CH3–[CH2CH2]n–CH3 isn't butane)
+    const form = polymerForm(doc, [...f], [], groups, owners, genericKeys), poly = form && polymerKeyMols(form);
+    mine.push({ from: mols.length, ...(poly ? { labels: poly.labels } : {}) });
+    if (poly) for (const molblock of poly.mols) mols.push({ molblock, map: [] });
+    else mols.push({ molblock: ex.molblock, map: ex.map });
   }
   if (!mols.length) return out;
   const res = await analyze(mols).catch(() => null);
   list.forEach((f, i) => {
-    const r = res?.results[i];
-    if (r && !r.error && r.smiles) for (const a of f) out.set(a, r.smiles);
+    const { from, labels } = mine[i], got = (res?.results ?? []).slice(from, mine[i + 1]?.from).map((r) => (r.error ? '' : r.smiles ?? ''));
+    if (!got.length || got.includes('')) return;
+    const key = labels === undefined ? got[0] : `${got.sort()[0]} |${labels}|`;
+    for (const a of f) out.set(a, key);
   });
   return out;
 }

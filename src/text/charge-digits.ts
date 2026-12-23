@@ -85,6 +85,17 @@ function bracketBefore(text: string, end: number): string {
 }
 
 /**
+ * How many digits before the sign at `sign` (typed just now) are the charge of an ion in square brackets, the 2 of [SO4]2-:
+ * all of them, less those of a metal dimer, [Rh(cod)Cl]2-. 0 where it is no such sign.
+ */
+export function bracketCharge(text: string, sign: number): number {
+  if (!/[+\-−–]/.test(text[sign] ?? '')) return 0;
+  let at = sign;
+  while (at > 0 && /\d/.test(text[at - 1])) at--;
+  return at < sign && text[at - 1] === ']' && !dimerUnit(bracketBefore(text, at)) ? sign - at : 0;
+}
+
+/**
  * The places of the digits and signs of the charges in `text` that are raised without being asked for
  * (labels of schemes and diagrams, converted ink): what Raise Charge Digits raises, less what is as
  * likely something else. Those are a bond or an arrow after a count (Fe2-μ-OH, Co2-(CO)8, [Rh(cod)Cl]2-(BINAP), TS23->INT23),
