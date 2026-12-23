@@ -40,7 +40,7 @@ import { chemPieces, showsChem } from '../sheet/cell-text';
 import { type TextRun, looksOf, lookOver, runsFrom, runsOf } from '../sheet/rich-text';
 import { DEFAULT_COL_W, DEFAULT_ROW_H, MAX_AUTO_ROW, structureHeight } from '../sheet/layout';
 import { structurePrint } from '../sheet/structure-doc';
-import type { Contents } from '../model';
+import { isWedge, type Contents } from '../model';
 import type { ExcelStyles, ExcelLook, NamedCellStyle, Cell } from '../sheet/workbook';
 import { BlankBlocks, planBlocks } from './xlsx-blocks';
 import type { DocStyle } from '../style';
@@ -2009,7 +2009,8 @@ const labelPrints = new WeakMap<ModelCell, string>();
  * same molecule however it was drawn: each atom's label with those round it, out as far as the molecule goes (R1 beside
  * the carbon of CH2-O and R2 beside the oxygen is not the other way round). A label the SMILES gives as * is told by the
  * bonds and charges near it too (R1 on the double bond's end or on the other), and by the sides of double bonds and the
- * wedges it is on, which the SMILES leaves out where * is on both sides of them.
+ * wedges it is on, which the SMILES leaves out where * is on both sides of them. Where those can't be told from the
+ * drawing, only the same drawing is the same.
  */
 function labelsIn(c: ModelCell): string {
   const had = labelPrints.get(c);
@@ -2026,7 +2027,7 @@ function labelsIn(c: ModelCell): string {
     orders[j] += b.order;
   }
   const starred = typeof c.wrote === 'string' && c.wrote.includes('*');
-  let marks = atoms.map((a, i) => `${a.label ?? ''}/${a.z}${starred ? `/${Math.floor(orders[i])}/${a.charge || 0}/${a.isotope || 0}/${a.radical ?? ''}` : ''}`);
+  let marks = atoms.map((a, i) => `${a.label ?? ''}/${a.z}${starred ? `/${Math.floor(orders[i])}/${a.charge || 0}/${a.isotope || 0}/${a.radical ?? ''}/${a.enhStereo ? JSON.stringify(a.enhStereo) : ''}` : ''}`);
   const kinds = (list: string[]) => new Set(list).size;
   // (until a round tells no more atoms apart than the last)
   const spread = () => {
@@ -2041,6 +2042,7 @@ function labelsIn(c: ModelCell): string {
   };
   // (only a structure with labels needs telling apart)
   if (starred || atoms.some((a) => a.label)) spread();
+  let drawing = '';
   if (starred) {
     // (told by the neighbors' marks, so the same however it is turned or sized; '?' where the drawing doesn't say)
     const more = atoms.map((): string[] => []);
@@ -2067,19 +2069,27 @@ function labelsIn(c: ModelCell): string {
     up.forEach((z, i) => {
       if (!z.size) return;
       const l = [...next[i]].sort((x, y) => (marks[x] < marks[y] ? -1 : marks[x] > marks[y] ? 1 : 0));
-      if (l.length < 3 || l.length > 4 || l.some((x, n) => n && marks[x] === marks[l[n - 1]])) { more[i].push(l.length < 3 || l.length > 4 ? [...z.values()].sort().join() : ''); return; }
+      if (l.length < 3 || l.length > 4 || l.some((x, n) => n && marks[x] === marks[l[n - 1]])) { more[i].push('?'); return; }
       const v = l.map((j) => [...way(i, j), z.get(j) ?? 0]);
       const [p, q, r] = v[3] ? v.slice(0, 3).map((x) => x.map((c, n) => c - v[3][n])) : v;
       more[i].push(sign(p[0] * (q[1] * r[2] - q[2] * r[1]) - p[1] * (q[0] * r[2] - q[2] * r[0]) + p[2] * (q[0] * r[1] - q[1] * r[0])));
     });
-    // (an attachment to any of several atoms: to which ones)
-    for (const a of atoms) for (const id of a.multi ?? []) { const i = at.get(id); if (i !== undefined) more[i].push(a.variable ? 'any' : 'of'); }
+    // (where the drawing doesn't say a side, or an attachment is to any of several atoms, only the same drawing is the same)
+    if (more.some((x) => x.includes('?')) || atoms.some((a) => a.multi || a.variable)) {
+      // (where its atoms are from their middle, so the same drawing elsewhere on its page is the same; off the halves, which rounding may take either way)
+      const mid = (v: number[]) => v.reduce((sum, x) => sum + x, 0) / v.length, x = mid(atoms.map((a) => a.x)), y = mid(atoms.map((a) => a.y));
+      const place = atoms.map((a) => `${Math.floor((a.x - x) * 5 + 0.37)},${Math.floor((a.y - y) * 5 + 0.37)}`);
+      drawing = bytesHash(new TextEncoder().encode([
+        ...atoms.map((a, i) => `${place[i]} ${marks[i]} ${(a.multi ?? []).map((id) => place[at.get(id) ?? -1] ?? '').sort().join(' ')}`),
+        ...bonds.map(({ b, i, j }) => `${isWedge(b.display) ? `${place[i]}>${place[j]}` : [place[i], place[j]].sort().join(' ')} ${b.order} ${b.display}`),
+      ].sort().join('|')));
+    }
     if (more.some((x) => x.length)) {
       marks = marks.map((m, i) => `${m} ${more[i].sort().join()}`);
       spread();
     }
   }
-  const out = `${[...marks].sort().join(' ')}|${(c.structure?.captions ?? []).map((x) => JSON.stringify((x.runs ?? []).map((r) => r.text).join(''))).sort().join(' ')}`;
+  const out = `${[...marks].sort().join(' ')}|${(c.structure?.captions ?? []).map((x) => JSON.stringify((x.runs ?? []).map((r) => r.text).join(''))).sort().join(' ')}|${drawing}`;
   labelPrints.set(c, out);
   return out;
 }
@@ -2835,7 +2845,13 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       if (found && labelsIn(found) !== labelsIn(c)) return null;
       found ??= c;
     }
-    return found;
+    // (one whose own picture is gone from its sheet, or its sheet from the file, may be the one moved here)
+    const one = found;
+    if (one && model?.sheets.some((ms) => {
+      const c = structuresOn(ms).get(name);
+      return c?.wrote === wrote && labelsIn(c) !== labelsIn(one) && !images!.get(name)?.has(savedSheets.indexOf(ms));
+    })) return null;
+    return one;
   };
   let images: Map<string, Map<number, Set<string>>> | undefined;
   /** A saved sheet's structures, by the cell each was saved in. */
@@ -3210,9 +3226,11 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         const mine = p && structuresOn(ms).get(p.name), here = mine?.wrote === wrote ? mine : undefined, there = p && savedAt.get(`${p.name} ${wrote}`);
         if (savedStructures.get(wrote) !== null) return here ?? there ?? undefined;
         // (different structures have this SMILES: the one whose object or picture this is)
-        const image = p && pkg.rels(drawingPath!).get(p.embed)?.target, bytes = !object && image ? pkg.bytes(image) : null;
-        const print = object ?? (bytes ? bytesHash(bytes) : undefined), told = print ? savedAs.get(`${print} ${wrote}`) : undefined;
-        if (told) return [home ? own : undefined, here].find((x) => x && (x.cdx ?? x.pic) === print) ?? told;
+        const shown = (print: string) => { const x = savedAs.get(`${print} ${wrote}`); return x && ([home ? own : undefined, here].find((y) => y && (y.cdx === print || y.pic === print)) ?? x); };
+        const image = p && pkg.rels(drawingPath!).get(p.embed)?.target;
+        let told = object ? shown(object) : undefined;
+        if (!told && image) { const bytes = pkg.bytes(image); told = bytes ? shown(bytesHash(bytes)) : undefined; }
+        if (told) return told;
         // (an object changed in ChemDraw from Excel is read into its cell below)
         if (!p) return own && !savedCdx.has(object!) ? own : null;
         // (or by the picture's name, which structures on two sheets may share: then by the image it has with the others of that name)

@@ -159,6 +159,16 @@ describe('a structure copied in Excel to a sheet with another at the same addres
       expect(got.said).toEqual(old ? unsureAt('Sheet2!C5') : []);
     }
   });
+  it('is not the other where the other was deleted and it was cut, in a file of an earlier version', async () => {
+    const f = await two();
+    copy(f, [1, 'A2'], [2, 'C5']);
+    clear(f, 1, 'A2');
+    clear(f, 2, 'A2');
+    earlier(f);
+    const got = await open(f);
+    expect(got.at(2, 4, 2)).toMatch(/^text .*\*/);
+    expect(got.said).toEqual(unsureAt('Sheet2!C5'));
+  });
   it('leaves both as they are in a file nobody copied in', async () => {
     for (const old of [false, true]) {
       const f = await two();
@@ -197,6 +207,12 @@ describe('a structure copied in Excel without its picture', () => {
     const center = (way: Bond['display']) => molecule([{ ...R1, at: [0, 0] }, { at: [17, 10] }, { ...R2, at: [34, 0] }, { at: [17, 30] }], [1, 1], [[1, 3, 1]], [2, way]);
     await unsure(center('wedge'), center('hashWedge'));
   });
+  it('shows the SMILES where another has its wedge the other way, off a straight chain', async () => {
+    const center = (way: Bond['display']) => molecule([{ ...R1, at: [0, 0] }, { at: [20, 0] }, { ...R2, at: [40, 0] }, { at: [20, 20] }], [1, 1], [[1, 3, 1]], [2, way]);
+    await unsure(center('wedge'), center('hashWedge'));
+    const { copy: c, said } = await pictureless(center('wedge'), center('wedge'));
+    expect([!!c?.structure, ...said]).toEqual([true]);
+  });
   it('is the structure where all with its SMILES are the same, turned, sized or mirrored on the page', async () => {
     type P = [number, number];
     const drawn = (to: (p: P) => P, side = 34) => [
@@ -220,6 +236,28 @@ describe('a structure copied in Excel without its picture', () => {
       expect(c?.structure?.contents.atoms.map((x) => x.label).filter(Boolean)).toEqual(['R1', 'R2']);
       expect(said).toEqual([]);
     }
+  });
+  it('shows the SMILES where another has its labels on any atom of the other ring', async () => {
+    const f = await book([[ether(R1, R2), ether(R1, R2)]]);
+    copy(f, [1, 'A3'], [1, 'C3'], false);
+    // (each label attached to any of two atoms of the chain: in the file's own part, the second with the labels the other way round)
+    edit(f, 'customXml/item1.xml', (t) => {
+      const doc = new DOMParser().parseFromString(t, 'text/xml'), root = doc.documentElement;
+      const holder = [root, ...Array.from(root.getElementsByTagName('*'))].find((e) => /^\s*\{/.test(e.textContent ?? '') && !e.children.length)!;
+      const model = JSON.parse(holder.textContent!);
+      model.sheets[0].cells.filter((c: { structure?: unknown }) => c.structure).forEach((c: { structure: Contents }, n: number) => {
+        const a = c.structure.atoms;
+        c.structure.bonds = c.structure.bonds.slice(1, 2);
+        a[2].z = 6;
+        a[0].multi = [a[1 + n].id];
+        a[3].multi = [a[2 - n].id];
+      });
+      holder.textContent = JSON.stringify(model);
+      return new XMLSerializer().serializeToString(doc);
+    });
+    const got = await open(f);
+    expect(got.at(1, 2, 2)).toMatch(/^text .*\*/);
+    expect(got.said).toEqual(unsureAt('Sheet1!C3'));
   });
   it('is not taken for another whose own cell was cleared', async () => {
     const f = await book([[ether(R1, R2), ether(R2, R1)]]);
