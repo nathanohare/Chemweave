@@ -557,7 +557,10 @@ describe('What-If Data Table', () => {
     expect(g.wb.sheet.value(1, 1)).toBe(7);
     expect(g.wb.sheet.dataTables).toHaveLength(0);
     col.value = '$D$1';
+    // (the results would replace the 7: asked first)
+    asked.next = [{}];
     await submit(w.d);
+    asked.next = null;
     expect(g.wb.sheet.dataTables).toHaveLength(1);
     expect(g.wb.sheet.value(2, 1)).toBe(4);
   });

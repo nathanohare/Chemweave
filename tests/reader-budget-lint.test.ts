@@ -31,7 +31,6 @@ export const KNOWN: Record<string, number> = {
   'src/io/xls.ts': 2,
   'src/io/xlsx-chart.ts': 1,
   'src/sheet/numfmt.ts': 1,
-  'src/sheet/solver.ts': 1,
   'src/si/ms-reports.ts': 5,
   'src/si/pyjson.ts': 2,
   'src/si/si-import-refs.ts': 1,
