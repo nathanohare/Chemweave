@@ -3099,7 +3099,7 @@ export class DocumentMode {
     const cf = this.clipFigure;
     if (got.drawing && !plain && got.own && cf && cf.stamp === got.own) { const was = this.file?.t; this.pasteOwn(cf.clip); this.caretAfterPaste(was); return; }
     if (got.drawing && !plain) {
-      if (this.host.labelsAllow && !(await this.host.labelsAllow(got.drawing))) return;
+      if ((await this.host.labelsAllow?.(got.drawing)) === false) return;
       // (another document shown meanwhile: the paste goes nowhere rather than into it)
       if (this.file !== f) return;
       // a pasted figure leaves the caret after it (as pasted text does), so typing doesn't replace it

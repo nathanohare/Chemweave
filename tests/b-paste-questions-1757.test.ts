@@ -282,7 +282,7 @@ describe('a compound label already used in a document or spreadsheet', () => {
     expect(mainBody('function insertCompound(')).toMatch(/insertInDocument\([\s\S]*insertInSheet\(/);
     expect(mainText).toMatch(/setSplitSide\(false\);\n {4}await insertInDocument\(part/);
     expect(mainText).toMatch(/setSplitSide\(false\);\n {4}await insertInSheet\(part/);
-    for (const f of ['doc-mode', 'sheet-mode']) expect(readFileSync(join(__dirname, `../src/ui/${f}.ts`), 'utf8')).toContain('await this.host.labelsAllow(got.drawing');
+    for (const f of ['doc-mode', 'sheet-mode']) expect(readFileSync(join(__dirname, `../src/ui/${f}.ts`), 'utf8')).toMatch(/await this\.host\.labelsAllow(\?\.)?\(got\.drawing/);
   });
 });
 

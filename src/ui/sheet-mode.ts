@@ -3145,7 +3145,7 @@ export class SheetMode {
       if (v.sheet === s) v.commitEdit();
       if (this.refusesStructure(s, rr, cc)) return;
       if (this.host.labelsAllow) {
-        if (!(await this.host.labelsAllow(got.drawing, s.name, cellName(rr, cc)))) return;
+        if ((await this.host.labelsAllow(got.drawing, s.name, cellName(rr, cc))) === false) return;
         // (the cell may have changed meanwhile, or another workbook be showing)
         if (this.book !== wb || this.refusesStructure(s, rr, cc)) return;
       }
