@@ -7,7 +7,7 @@ import type { Vec } from '../geom';
 import type { TextRun } from '../model';
 import * as rt from '../richtext';
 import { coveringCell, partRuns, setPart } from '../table';
-import { turnOf } from './arrange';
+import { inTurned, turnOf } from './arrange';
 import { boxTextTop, type DocLayout } from './doc-layout';
 import { BOX_PAD, type DocObject, type DocText } from './document';
 import { isInkObject } from './ink-objects';
@@ -37,10 +37,7 @@ export function highlightUnder(t: DocText, lay: DocLayout, stroke: Vec[], color:
   const boxes = lay.objects.filter((at) => { const o = t.objects[at.id]; return o && o.kind !== 'table' && o.kind !== 'note' && !isInkObject(o); }).reverse();
   const words = new Map<number, Place | null>();
   // (a turned figure where it is drawn: the point turned back about its middle)
-  const within = (b: (typeof boxes)[number], p: Vec) => {
-    const a = (-(turnOf(t.objects[b.id])?.rot ?? 0) * Math.PI) / 180, dx = p.x - b.x - b.w / 2, dy = p.y - b.y - b.h / 2;
-    return Math.abs(dx * Math.cos(a) - dy * Math.sin(a)) <= b.w / 2 && Math.abs(dx * Math.sin(a) + dy * Math.cos(a)) <= b.h / 2;
-  };
+  const within = (b: (typeof boxes)[number], p: Vec) => inTurned(b, turnOf(t.objects[b.id])?.rot ?? 0, p);
   const boxAt = (p: Vec, behind: boolean): Place | null | undefined => {
     const at = boxes.find((b) => (b.wrap === 'behind') === behind && within(b, p));
     if (!at) return undefined;

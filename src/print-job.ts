@@ -4,6 +4,7 @@
 // the preview and for the printer, so what the preview shows is what prints. Sizes in points.
 
 import { PAPERS, type Rect } from './print-layout';
+import type { LongNotes } from './deck/notes-pages';
 
 export type PrintMode = 'drawing' | 'slides' | 'design' | 'document' | 'sheet';
 export type ColorMode = 'color' | 'gray' | 'bw';
@@ -45,6 +46,10 @@ export interface PrintOptions {
   /** Presentation: full page slides, notes pages, the outline, handouts as the Handout Master sets them, or n slides to a page. */
   slideLayout: '1' | 'notes' | 'outline' | 'master' | '2' | '3' | '4' | '6' | '9';
   frame: boolean;
+  /** Notes pages: what notes longer than their page do (deck/notes-pages.ts). */
+  longNotes: LongNotes;
+  /** Notes pages: the notes with their bold, italic and underlined words. */
+  notesFormatting: boolean;
   /** Hidden slides printed with the others (PowerPoint's default). */
   hiddenSlides: boolean;
   /** Spreadsheet: the print area (or the sheet), the whole sheet ignoring the print area, the selected cells, or every sheet. */
@@ -68,7 +73,7 @@ export function defaultOptions(mode: PrintMode): PrintOptions {
     scaling: canvas ? 'actual' : 'fit', scalePct: 100,
     perSheet: 1,
     canvasLayout: 'pages', skipBlank: true,
-    slideLayout: '1', frame: false, hiddenSlides: true,
+    slideLayout: '1', frame: false, longNotes: 'pages', notesFormatting: true, hiddenSlides: true,
     sheetWhat: 'area',
   };
 }
@@ -106,6 +111,8 @@ export function cleanOptions(mode: PrintMode, raw: unknown): PrintOptions {
     skipBlank: typeof o.skipBlank === 'boolean' ? o.skipBlank : d.skipBlank,
     slideLayout: pick(o.slideLayout, ['1', 'notes', 'outline', 'master', '2', '3', '4', '6', '9'] as const, d.slideLayout),
     frame: typeof o.frame === 'boolean' ? o.frame : d.frame,
+    longNotes: pick(o.longNotes, ['pages', 'shrink', 'cut'] as const, d.longNotes),
+    notesFormatting: typeof o.notesFormatting === 'boolean' ? o.notesFormatting : d.notesFormatting,
     hiddenSlides: typeof o.hiddenSlides === 'boolean' ? o.hiddenSlides : d.hiddenSlides,
     // (what of the workbook to print is never kept: a new printout starts with the active sheet)
     sheetWhat: 'area',

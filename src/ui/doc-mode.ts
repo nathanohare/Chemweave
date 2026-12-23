@@ -57,13 +57,13 @@ import { DocSiPanel, DocSiUI, whyNotInHeader, type SiAccess } from './doc-si';
 import { paintCanRun } from './can-run';
 import { bookmarkName, linkAtPoint, shownLinkAt, linkSpans } from '../links';
 import { compareMessage, compareTitle, titlesKeptMessage } from '../document/compare-names';
-import { addBookmark, bookmarkInner, bookmarkPara, bookmarksOf, docPlaces, ownEntries, pastedInnerMarks, pastedMarks, placeLink, placeName, removeBookmark, takenParas, withoutTaken, liveParas } from '../document/bookmarks';
+import { addBookmark, bareMarks, bookmarkInner, bookmarkPara, bookmarksOf, docPlaces, ownEntries, pastedInnerMarks, pastedMarks, placeLink, placeName, removeBookmark, takenParas, withoutTaken } from '../document/bookmarks';
 import { DocComments } from './doc-comments';
 import { Ruler, docRulerPrefs, rulerGeometryOf, type RulerGeometry } from './ruler';
 import { StylesPane } from './styles-pane';
 import { TOF_NAMES, tocEntries, tofEntries } from '../document/toc';
 import { cellsText, countText, documentText, rangeText, rangesText } from '../document/word-count';
-import { changeName, changesIn, countChanges, decide, decideEverywhere, goneInView, keepDeleted, parseRev, proofedPlace, shownOnly, proofedRuns, readsAs, reviewAuthor, reviewers, setTrackFormatting, trackFormattingIn, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
+import { changeName, changesIn, countChanges, decide, decideEverywhere, goneInView, keepDeleted, noteCopied, ownHeads, parseRev, proofedPlace, shownOnly, proofedRuns, readsAs, reviewAuthor, reviewers, setTrackFormatting, trackFormattingIn, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
 import { highlightUnder } from '../document/ink-highlight';
 import { PageInk, type InkPens } from './page-ink';
 import { drawThings, type InkThing } from '../ai/ink-draw';
@@ -119,9 +119,9 @@ import { DocNav } from './doc-nav';
 import { DocInsertUI } from './doc-insert-ui';
 import { DocParagraphUI } from './doc-paragraph-ui';
 import { DocArrangeUI } from './doc-arrange-ui';
-import { defaultTabOf, type DocDesign, type SiLink } from '../document/document';
+import { defaultTabOf, drawingOwnSize, type DocDesign, type SiLink } from '../document/document';
 import { setParaSpacing, setStyleSet, setTheme, setThemeColors, setThemeFonts, PARA_SPACINGS, STYLE_SETS, THEMES, THEME_COLORS, THEME_FONTS } from '../document/themes';
-import { groupOf, inLine, sameStack, staysInLine, turnOf, unaligned, withFloats } from '../document/arrange';
+import { groupOf, inLine, inTurned, sameStack, staysInLine, turnOf, unaligned, withFloats } from '../document/arrange';
 import { PLACE_MARGIN, type InPlace } from './in-place';
 import { blockCells, blockTable, joinTexts, partTexts } from '../document/cell-block';
 import { FigureOffer } from './doc-figure-offer';
@@ -315,6 +315,9 @@ const TEXT_INSERTS = new Map([['compound-number', 'seq'], ['si-compound', 'seq']
 /** Commands that work on the marks of the paragraph typed in, in a table cell, a text box or a note (not a header or footer, whose marks are not listed). */
 const MARK_COMMANDS = /^mark-(entry|citation)$/;
 
+/** Commands on the whole document that ask first, after which typing goes on where it was (DocSiUI.update puts the text typed into in step). */
+const STAY_COMMANDS = /^si-(link|update|check|renumber)$/;
+
 /** Commands on the structure or picture picked, which work on one picked in a table cell, text box, note or header too (others leave it first). */
 const PICKED_COMMANDS = /^(make-editable(-|$)|revert-to-picture$|compare-original$|convert-to-figure$|trace-original$|make-figure$|figure-fit$|remove-figure$|alt-text$|edit-figure$|edit-chart$|open-object$|picture-format$|pic-(remove-bg|reset)$)/;
 
@@ -491,7 +494,7 @@ export class DocumentMode {
   private dragging:
     | { kind: 'text' }
     | { kind: 'box' }
-    | { kind: 'resize'; id: number; w0: number; h0?: number; scale0: number; x0: number; left?: boolean; top?: boolean; float?: Float; /** Set once the drag has made its undo step (the moves after it join that step). */ recorded?: boolean }
+    | { kind: 'resize'; id: number; w0: number; h0?: number; scale0: number; /** The scale at which it is as wide as it can be shown. */ most?: number; x0: number; left?: boolean; top?: boolean; float?: Float; /** Set once the drag has made its undo step (the moves after it join that step). */ recorded?: boolean }
     | { kind: 'move'; id: number; from: { x: number; y: number }; float: Float; moved: boolean; others: [number, Float][]; boxes?: FloatBoxAt[]; to?: { x: number; y: number } }
     | { kind: 'inline'; id: number; from: { x: number; y: number }; to: number | null }
     | { kind: 'paint'; drag: PaintDrag }
@@ -743,6 +746,7 @@ export class DocumentMode {
       ed: () => this.ed,
       insertObject: (o, kind) => this.insertObject(o, kind),
       stopBox: () => this.stopBox(),
+      typingAgain: () => this.typingAgain(),
       flash: (msg, ms) => this.host.flash(msg, ms),
       focus: () => this.focus(),
       quickParts: () => this.host.quickParts?.() ?? [],
@@ -1192,16 +1196,16 @@ export class DocumentMode {
     return true;
   }
 
-  /** Delete the text of every cell dragged across, in one step of Undo (the cells stay, and stay chosen). */
-  private clearBlock(): boolean {
+  /** Delete the text of every cell dragged across, in one step of Undo (the cells stay, and stay chosen). `cut`: their index entries, citations and bookmarks go with it, as the copy has them (not where Track Changes keeps the text). */
+  private clearBlock(cut = false): boolean {
     const f = this.file, b = f?.box?.cell ? this.rangeNow() : null;
     const o = b ? f!.t.objects[this.cellRange!.id] : undefined;
     if (!f || !b || o?.kind !== 'table') return false;
-    this.putCells(blockCells(o.table, b).filter(({ r, c }) => o.table.rows[r][c].runs.some((x) => x.text)), (x) => {
+    this.putCells(blockCells(o.table, b).filter(({ r, c }) => { const x = o.table.rows[r][c]; return x.runs.some((r) => r.text) || (cut && x.paras?.some((p) => p?.marks || p?.xe || p?.ta)); }), (x) => {
       const ed = f.apart(x);
       ed.selectAll();
       ed.replaceSelection([], undefined, 'delete');
-      return ed.t;
+      return cut && !ed.text ? { ...ed.t, paras: ed.t.paras.map(bareMarks) } : ed.t;
     });
     return true;
   }
@@ -2832,7 +2836,7 @@ export class DocumentMode {
     }
     // cells dragged across
     const block = this.rangeNow();
-    if (f.box?.cell && block) { this.copyBlock(f, block, e.clipboardData); if (cut) this.clearBlock(); return; }
+    if (f.box?.cell && block) { this.copyBlock(f, block, e.clipboardData); if (cut) this.clearBlock(true); return; }
     // the document's text, or a table cell's
     const ed = f.textEd;
     if (ed.collapsed) return;
@@ -2945,23 +2949,26 @@ export class DocumentMode {
     const was = ed.t, { text, start, end } = ed;
     const last = start > 0 && text[start - 1] !== '\n' ? ed.selected().paras.at(-1) : undefined;
     // (an entry that a paragraph not cut has too, as when a tracked cut and paste were decided apart, stays that one's; not one deleted with Track Changes, which this text was moved from)
-    const p1 = paraAt(text, start), p2 = paraAt(text, end), live = liveParas(was.runs);
-    const stays = marksOf(was.paras.filter((_p, k) => (k < p1 || k > p2) && live.has(k))).entries;
+    const p1 = paraAt(text, start), p2 = paraAt(text, end), heads = ownHeads(was.runs);
+    const stays = marksOf(was.paras.filter((_p, k) => (k < p1 || k > p2) && heads[k] !== 'del')).entries;
     if (!ed.replaceSelection([], undefined, 'cut')) return;
     // (with Track Changes, text is only marked deleted, but what was put in with it goes)
     const gone = ed.text.length === text.length - (end - start);
     if (!this.clip) return;
-    if (stays.size) this.clip.paras = this.clip.paras.map((p) => ownEntries(p, stays));
-    this.clip.moved = { gone, on: true, ed, was, now: ed.t, ...(last && gone ? { back: { runs: ed.t.runs, at: ed.start, last: stays.size ? ownEntries(last, stays) : last } } : {}) };
+    // (with Track Changes those are a copy's: they go when it is rejected)
+    const own = (p: ParaStyle): ParaStyle => { const made = ownEntries(p, stays); return made !== p && this.file?.t.track ? noteCopied([made])[0] : made; };
+    if (stays.size) this.clip.paras = this.clip.paras.map(own);
+    this.clip.moved = { gone, on: true, ed, was, now: ed.t, ...(last && gone ? { back: { runs: ed.t.runs, at: ed.start, last: stays.size ? own(last) : last } } : {}) };
   }
 
   /** After Undo or Redo: whether the text cut last is out of the document and not pasted yet, so that the next paste moves it. */
   private stepMoved(): void {
     const m = this.clip?.moved, f = this.file;
-    if (!m) return;
+    // (a step taken in another document changes nothing in the one the text was cut from)
+    if (!m || (f && this.clip!.from !== this.docKey(f))) return;
     const t = f?.ed.t;
-    // (typed in a cell or box, whose steps are its own: a copy from then on)
-    if (!f || f.box || m.ed !== f.ed) m.on = false;
+    // (cut in a cell or box, whose steps are its own: a copy from then on; text cut from the document and pasted in a cell is told by the document's steps, as ever)
+    if (!f || m.ed !== f.ed) m.on = false;
     else if (t === m.was || t === m.pasted?.now) m.on = false;
     else if (t === m.now || t === m.pasted?.was) m.on = true;
   }
@@ -2972,19 +2979,22 @@ export class DocumentMode {
     if (!moved?.on || own.from !== this.docKey(f)) return { own, moved: undefined };
     moved.on = false;
     moved.pasted = { was: f.ed.t };
-    // (once it is in: the text to know Redo of this paste by)
-    queueMicrotask(() => { if (moved.pasted) moved.pasted.now = f.ed.t; });
+    // (once it is in: the text to know Redo of this paste by; a paste the protected document turned away leaves the text still to be moved)
+    const was = f.ed.t, into = ed.t;
+    queueMicrotask(() => {
+      if (f.ed.t === was && ed.t === into) { moved.on = true; moved.pasted = undefined; } else if (moved.pasted) moved.pasted.now = f.ed.t;
+    });
     const there = back && ed.t.runs === back.runs && ed.start === back.at && ed.end === back.at;
     return { own: there ? { ...own, paras: [...own.paras.slice(0, -1), back.last] } : own, moved };
   }
 
   /** The document a cut is pasted back into, without the marks it left there. */
-  private withoutLeft(t: DocText, own: OwnCopy, moved: OwnCopy['moved']): DocText { return moved?.gone && own.paras.length > 1 ? withoutTaken(t, own.paras) : t; }
+  private withoutLeft(t: DocText, own: OwnCopy, moved: OwnCopy['moved']): DocText { return moved && own.paras.length > 1 ? withoutTaken(t, own.paras) : t; }
 
   /** Puts text pasted from this window's own copy in the text typed into, with its marks (`moved`: pasteMoves). */
   private pasteMarked(f: DocFile, ed: TextEditing, runs: TextRun[], paras: ParaStyle[], moved: OwnCopy['moved'], kind: string | null): void {
     if (paras.length < 2) { ed.replace(ed.start, ed.end, runs, undefined, kind); return; }
-    if (moved?.gone && ed !== f.ed) {
+    if (moved && ed !== f.ed) {
       // (the cell or box typed into has its text apart from the document's)
       const held = withoutTaken({ ...f.t, runs: ed.t.runs, paras: ed.t.paras, objects: {} }, paras).paras;
       if (held.some((p, i) => p !== ed.t.paras[i])) ed.update({ ...ed.t, paras: held }, kind);
@@ -4196,7 +4206,7 @@ export class DocumentMode {
       if (o.box !== undefined) return false;
       // (nor does a shape a point or two thin have to be hit to the pixel)
       const ink = t.objects[o.id], m = isInkObject(ink) || (ink?.kind === 'textbox' && ink.geo && Math.min(o.w, o.h) < 2 * near) ? near : 0;
-      if (p.x < o.x - m || p.x > o.x + o.w + m || p.y < o.y - m || p.y > o.y + o.h + m) return false;
+      if (!inTurned(o, turnOf(ink)?.rot ?? 0, p, m)) return false;
       if (!isInkObject(ink)) return true;
       const l = inkObjectLine(ink, o);
       return lineNear(l.pts, l.width, p, near);
@@ -4214,7 +4224,7 @@ export class DocumentMode {
     const f = this.file;
     if (!f?.box) return null;
     const p = this.view.toDoc(clientX, clientY), id = f.box.id;
-    return f.layout().objects.find((o) => o.box === id && p.x >= o.x && p.x <= o.x + o.w && p.y >= o.y && p.y <= o.y + o.h)?.id ?? null;
+    return f.layout().objects.find((o) => o.box === id && inTurned(o, turnOf(f.t.objects[o.id])?.rot ?? 0, p))?.id ?? null;
   }
 
   /** Which of a picked structure's corner handles is under a point (only structures have all four). */
@@ -4336,7 +4346,7 @@ export class DocumentMode {
         if (obj.kind === 'drawing') {
           // (from a left corner the figure's left edge moves: one lined up in the margins moves from where that put it, no longer lined up)
           const fl = obj.float && other.left ? unaligned(obj.float, boxWidth(obj, o.w), this.objectPage(picked)) : obj.float;
-          this.dragging = { kind: 'resize', id: picked, w0: o.w, h0: o.h, scale0: pictureScale(obj.scale), x0: other.left ? o.x + o.w : o.x, ...other, ...(fl ? { float: fl } : {}) };
+          this.dragging = { kind: 'resize', id: picked, w0: o.w, h0: o.h, ...this.scaleShown(picked, o.w), x0: other.left ? o.x + o.w : o.x, ...other, ...(fl ? { float: fl } : {}) };
           s.setPointerCapture(e.pointerId);
           return;
         }
@@ -4360,8 +4370,8 @@ export class DocumentMode {
           s.setPointerCapture(e.pointerId);
           return;
         }
-        const scale0 = obj.kind === 'drawing' || obj.kind === 'picture' ? pictureScale(obj.scale) : obj.kind === 'textbox' ? obj.w : 1;
-        this.dragging = { kind: 'resize', id: picked, w0: o.w, scale0, x0: o.x };
+        const scale = obj.kind === 'drawing' || obj.kind === 'picture' ? this.scaleShown(picked, o.w) : { scale0: obj.kind === 'textbox' ? obj.w : 1 };
+        this.dragging = { kind: 'resize', id: picked, w0: o.w, ...scale, x0: o.x };
         s.setPointerCapture(e.pointerId);
         return;
       }
@@ -4537,12 +4547,15 @@ export class DocumentMode {
       return;
     }
     if (d.kind === 'resize') {
-      const w = Math.max(12, d.left ? d.x0 - p.x : p.x - d.x0);
       const o = f.t.objects[d.id];
+      // (as far as its scale goes and there is room for: past that the size stays, and so does the corner across)
+      const scaleOf = (k: number) => Math.min(d.most ?? SCALE_MOST, Math.max(Math.min(0.05, d.scale0), d.scale0 * k));
+      const drawn = o?.kind === 'drawing' ? (k: number) => scaleOf(k) / d.scale0 : (k: number) => k;
+      const w = d.w0 * drawn(Math.max(12, d.left ? d.x0 - p.x : p.x - d.x0) / d.w0);
       // from a left or top corner: the corner across from it stays put (a floating one moves)
       if ((d.left || d.top) && o?.kind === 'drawing') {
         const k = w / d.w0;
-        const next: DocObject = { ...o, scale: Math.abs(d.scale0 * k - 1) < 1e-6 ? undefined : Math.min(SCALE_MOST, Math.max(0.05, d.scale0 * k)) };
+        const next: DocObject = { ...o, scale: Math.abs(d.scale0 * k - 1) < 1e-6 ? undefined : d.scale0 * k };
         if (d.float) next.float = { ...d.float, x: d.float.x + (d.left ? d.w0 - w : 0), y: d.float.y + (d.top && !this.upDownFixed([d.float]) ? (d.h0 ?? 0) * (1 - k) : 0) };
         // the first change of the drag makes its undo step; the rest join it
         f.ed.update({ ...f.t, objects: { ...f.t.objects, [d.id]: next } } as DocText, d.recorded ? null : 'Resize');
@@ -4551,7 +4564,7 @@ export class DocumentMode {
         return;
       }
       if (o?.kind === 'textbox') this.setBoxWidth(d.id, Math.max(18, d.scale0 + (w - d.w0)), !d.recorded);
-      else this.setScale(d.id, Math.min(SCALE_MOST, Math.max(0.05, d.scale0 * (w / d.w0))), !d.recorded);
+      else this.setScale(d.id, scaleOf(w / d.w0), !d.recorded);
       d.recorded = true;
       return;
     }
@@ -5115,6 +5128,17 @@ export class DocumentMode {
     this.focus();
   }
 
+  /** The scale a figure or picture is shown at, `w` wide (less than its own where that is too wide for the page), and the scale that fills the width there. */
+  private scaleShown(id: number, w: number): { scale0: number; most?: number } {
+    const f = this.file!, o = f.t.objects[id];
+    if (o?.kind !== 'drawing' && o?.kind !== 'picture') return { scale0: 1 };
+    const own = o.kind === 'drawing' ? drawingOwnSize(o, () => figures.size(o.contents, f.t.drawingStyle)).w : o.w;
+    const scale0 = pictureScale(o.scale), room = f.layout().rooms?.get(id);
+    if (!(own > 0) || !(w > 0)) return { scale0 };
+    const shown = own * scale0 > w + 0.01 ? w / own : scale0;
+    return { scale0: shown, ...(room ? { most: Math.min(SCALE_MOST, Math.max(shown, room / own)) } : {}) };
+  }
+
   /** Make a figure or picture bigger or smaller (1 is its own size). */
   setScale(id: number, scale: number, record = true): void {
     const f = this.file!;
@@ -5527,6 +5551,17 @@ export class DocumentMode {
 
   /** Run a command from the ribbon, the menus or a key. False when it doesn't apply here. */
   run(cmd: string): boolean {
+    const f = this.file, b = f?.t.protect && f.box && !f.box.hf ? f.box : null;
+    if (!f || !b) return this.runNow(cmd);
+    const { id, cell } = b, { start, end } = b.ed, was = f.t;
+    f.ed.turnedAway = false;
+    const ran = this.runNow(cmd);
+    // (a protected document turned the command away, which had left the cell, box or note first: back in it, as it was selected)
+    if (this.file === f && !f.box && f.t === was && f.ed.turnedAway && (cell ? this.startCell(id, cell.r, cell.c) : this.startBox(id))) f.box!.ed.select(start, end);
+    return ran;
+  }
+
+  private runNow(cmd: string): boolean {
     const f = this.file;
     if (!f) return false;
     // (said before the header or footer is left: what is typed there goes on)
@@ -5536,7 +5571,7 @@ export class DocumentMode {
     const cite = f.box && /^(insert-citation|zotero-cite)$/.test(cmd) ? this.pickedField('cite')?.id : undefined;
     // in a text box, the text buttons work on its text; other commands leave it first
     if (f.box && !BOX_COMMANDS.test(cmd) && !(f.box.cell && CELL_COMMANDS.test(cmd)) && !(f.box.hf && HF_COMMANDS.test(cmd))
-      && !(!f.box.hf && MARK_COMMANDS.test(cmd)) && !((PICKED_COMMANDS.test(cmd) || (cmd === 'insert-caption' && this.boxTakes(f, 'seq'))) && this.pickedObject() !== null) && !this.boxTakes(f, TEXT_INSERTS.get(cmd))) this.stopBox('beside');
+      && !(!f.box.hf && MARK_COMMANDS.test(cmd)) && !((PICKED_COMMANDS.test(cmd) || (cmd === 'insert-caption' && this.boxTakes(f, 'seq'))) && this.pickedObject() !== null) && !STAY_COMMANDS.test(cmd) && !this.boxTakes(f, TEXT_INSERTS.get(cmd))) this.stopBox('beside');
     if (cmd === 'doc-indent') { this.indentMore(); this.focus(); return true; }
     if (BLOCK_COMMANDS.test(cmd)) {
       let ran = false;
