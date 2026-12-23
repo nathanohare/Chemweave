@@ -2103,7 +2103,7 @@ export const DIOXO: ReadonlySet<string> = new Set(['V', 'Cr', 'Mo', 'W', 'Tc', '
  */
 const OXYANION_LIGANDS: Record<string, { smiles: string; ends: number[] } | undefined> = Object.assign(Object.create(null) as Record<string, { smiles: string; ends: number[] }>, {
   NO3: { smiles: 'O[N+](=O)[O-]', ends: [0] }, CO3: { smiles: 'OC(=O)O', ends: [0, 3] }, SO4: { smiles: 'OS(=O)(=O)O', ends: [0, 4] }, SO3: { smiles: 'OS(=O)O', ends: [0, 3] },
-  // (a peroxide on the metal by both its O, Pt(O2)(PPh3)2 and MoO2Cl(O2), counted as a −2 ligand)
+  // (a peroxide on the metal by both its O, as in Pt(O2)(PPh3)2)
   O2: { smiles: 'OO', ends: [0, 1] },
   C2O4: { smiles: 'OC(=O)C(=O)O', ends: [0, 5] }, S2O3: { smiles: 'SS(=O)(=O)O', ends: [0, 4] },
 });
@@ -2131,16 +2131,23 @@ function metalAnions(items: Item[], ext: number): Item[] | null {
     }
     const rest = items.slice(i), last = rest.findIndex((x) => !isBond(x) && 'group' in x), run = last < 0 ? rest : rest.slice(0, last);
     // (the anion and what is written to the end or the next brackets: SO4, HSO4, SO3Me, MeSO3)
-    const before = items[i - 1], hydroxide = isHydroxide(before, it);
-    // (methyltrioxorhenium, ReO3Me: the methyl on the metal, not on an oxo)
-    const next = items[i + 1];
-    if (plainItem(it, 'O') && it.tok.count > 2 && i + 2 === items.length && next && 'tok' in next && next.tok.kind === 'nick' && !next.tok.charge && Math.max(1, next.tok.count) === 1 && nickGraph(next.tok.text).atoms[0]?.z === 6) {
-      out.push(next, it);
+    const before = items[i - 1], hydroxide = isHydroxide(before, it), next = items[i + 1];
+    // (methyltrioxorhenium, ReO3Me or ReO3CH3: the methyl on the metal, not on an oxo; but VO3Me is a methoxide)
+    if (!ext && i === 1 && ORGANYL_TRIOXO.has(metal.text) && plainItem(it, 'O', 3) && (carbonNick(next) ? items.length === 3 : plainItem(next, 'C', 1) && plainItem(items[3], 'H', 3) && items.length === 4)) {
+      out.push({ group: items.slice(2), count: 1, charge: '' }, it);
       break;
     }
-    const acid = hydroxide ? null : acidAnion(run), sulfonate = acid ? null : sulfonateAnion(run);
+    // (a ligand starts here: straight after the metal, brackets, a halide or a hydroxide, not after a C, N or S its O would be on, PdCOMe)
+    const starts = i === 1 || (!isBond(before) && 'group' in before) || /^(?:F|Cl|Br|I)\d?$/.test(itemText(before)) || (isH(before) && isHydroxide(items[i - 2], before));
+    // (a carboxylate, CuOCOPh: O–C(=O)–Ph, not an oxo and an acyl)
+    if (starts && plainItem(it, 'O', 1) && plainItem(next, 'C', 1) && plainItem(items[i + 2], 'O', 1) && carbonNick(items[i + 3])) {
+      out.push({ group: items.slice(i, i + 4), count: 1, charge: '' });
+      i += 3;
+      continue;
+    }
+    const acid = hydroxide ? null : acidAnion(run), sulfonate = acid || !(starts || carbonNick(it) || plainItem(it, 'C')) ? null : sulfonateAnion(run);
     // (OMs, OTs and OPh, one ligand each, not an oxo with a sulfonyl or aryl on the metal; but VOPc is an oxo's)
-    if (plainItem(it, 'O', 1) && next && 'tok' in next && next.tok.kind === 'nick' && !next.tok.charge && Math.max(1, next.tok.count) === 1 && [6, 16].includes(nickGraph(next.tok.text).atoms[0]?.z) && !/^Cp/.test(next.tok.text) && !twoAcidH(next.tok.text)) {
+    if (starts && plainItem(it, 'O', 1) && (carbonNick(next) || sulfurNick(next))) {
       out.push({ group: [it, next], count: 1, charge: '' });
       i++;
       continue;
@@ -2159,6 +2166,13 @@ function metalAnions(items: Item[], ext: number): Item[] | null {
   }
   return out;
 }
+
+/** Metals whose oxides RMO3 have the organic group on the metal: methyltrioxorhenium and its technetium and manganese kin. */
+const ORGANYL_TRIOXO: ReadonlySet<string> = new Set(['Re', 'Tc', 'Mn']);
+/** Whether an item is one abbreviation joined by an atom of element `z`, not a ligand that bonds a metal some other way (Cp, COD, IPr, salen). */
+const nickOn = (it: Item | undefined, z: number): boolean => !!it && 'tok' in it && it.tok.kind === 'nick' && !it.tok.charge && Math.max(1, it.tok.count) === 1
+  && nickGraph(it.tok.text).atoms[0]?.z === z && !/^Cp/.test(it.tok.text) && !L_LIGAND_NAMES.has(it.tok.text) && !twoAcidH(it.tok.text);
+const carbonNick = (it: Item | undefined): boolean => nickOn(it, 6), sulfurNick = (it: Item | undefined): boolean => nickOn(it, 16);
 
 /** An element of a label with no charge or mass number of its own. */
 const plainItem = (it: Item | undefined, symbol?: string, count?: number): it is { tok: Token } => !!it && 'tok' in it && it.tok.kind === 'el' && !it.tok.charge && !it.tok.mass
@@ -2184,8 +2198,9 @@ function sulfonateAnion(items: Item[]): Item[] | null {
     b.seq(out);
     return b.finish() && b.whole() ? out : null;
   };
-  const carbon = (it: Item | undefined) => !!it && 'tok' in it && ((it.tok.kind === 'nick' && nickGraph(it.tok.text).atoms[0]?.z === 6) || plainItem(it, 'C'));
-  if (n < 3) return null;
+  const carbon = (it: Item | undefined) => carbonNick(it) || plainItem(it, 'C');
+  // (not the sulfonic acid of a phenylene on the metal, PdC6H4SO3)
+  if (n < 3 || itemText(items[0]) === 'C6H4') return null;
   const [a, b] = items, [y, z] = items.slice(-2);
   if (plainItem(a, 'S', 1) && plainItem(b, 'O', 3) && carbon(items[2])) return made(b, a, items.slice(2));
   if (plainItem(a, 'O', 3) && plainItem(b, 'S', 1) && carbon(items[2])) return made(a, b, items.slice(2));
@@ -3641,11 +3656,15 @@ const DONOR_ATOMS = new Set(['N', 'O', 'P', 'S', 'As', 'Se']);
  */
 const FORMULA_GROUPS = ['C6H11', 'C6H5', 'C6F5', 'C10H7', 'C6H4', 'C5H5', 'C2H3', 'C3H5', 'NCO', 'NCS', 'NO2', 'N2+', 'N3', 'CN'];
 /** Those that can stand before the ring they are on, 4-NO2C6H4 and CNC6H4. */
-const ON_RING: ReadonlySet<string> = new Set(['NO2', 'CN', 'N3', 'NCO', 'NCS']);
+const ON_RING: ReadonlySet<string> = new Set(['NO2', 'CN', 'N3']);
 /** Whether the next token starts a label or its brackets, after a ring position at most (4-). */
 const startsGroup = (out: Token[]): boolean => { const k = out.length - (out[out.length - 1]?.text === '-' ? 2 : 0); return k <= 0 || out[k - 1].text === '('; };
 /** Whether a phenylene, C6H4, is written from token `j`. */
-const isC6H4 = (toks: Token[], j: number): boolean => toks[j]?.text === '-' && toks[1]?.text === '-' ? isC6H4(toks, j + 1) : toks[j]?.kind === 'el' && toks[j].text === 'C' && toks[j].count === 6 && toks[j + 1]?.kind === 'el' && toks[j + 1].text === 'H' && toks[j + 1].count === 4;
+const isC6H4 = (toks: Token[], j: number): boolean => {
+  // (after a dash of its own when the position has one: 4-NO2-C6H4)
+  const k = toks[j]?.text === '-' && toks[1]?.text === '-' ? j + 1 : j;
+  return toks[k]?.kind === 'el' && toks[k].text === 'C' && toks[k].count === 6 && toks[k + 1]?.kind === 'el' && toks[k + 1].text === 'H' && toks[k + 1].count === 4;
+};
 /** The rings among them, which more of the label can follow (C6H5CH2, C6H4OMe). */
 const FORMULA_RINGS = /^C(?:6|10)/;
 
@@ -3697,8 +3716,8 @@ export function formulaGroups(written: Token[]): Token[] {
       if (text !== name) continue;
       const next = toks[j], prev = out[out.length - 1];
       // (a chain group only at the end of the label or its brackets: the CN of CNtBu, an isocyanide, is C then N)
-      // (but for one on a phenylene, written first: the NO2 of 4-NO2C6H4)
-      if (!FORMULA_RINGS.test(name) && next && !(next.kind === 'other' && next.text === ')') && !(ON_RING.has(name) && startsGroup(out) && isC6H4(toks, j))
+      // (but for one on a phenylene, written first: the NO2 of 4-NO2C6H4; not an aryl isocyanide's CN on a metal, Ni(CNC6H4Me)4)
+      if (!FORMULA_RINGS.test(name) && next && !(next.kind === 'other' && next.text === ')') && !(ON_RING.has(name) && startsGroup(out) && isC6H4(toks, j) && !(name === 'CN' && isMetal(elementNumber(toks[0].text) ?? 0)))
         && !(next.text === '-' && j + 2 === toks.length && PHENYLENE_AT[toks[j + 1].text] !== undefined)) continue;
       // not an amine (CNH2), nor after a count (the N3 of C3N3Cl3, a ring of three C and three N)
       if (next && next.kind === 'el' && next.text === 'H') continue;
@@ -3769,7 +3788,9 @@ function phenylenePosition(toks: Token[]): Token[] {
   const other = (t: Token | undefined, text: string) => t?.kind === 'other' && t.text === text && !t.charge;
   // (written last too, C6H4Me-4)
   const end = toks.length - 1, last = end > 2 && toks[end].kind === 'other' && other(toks[end - 1], '-') && ring(toks[0]) && !toks[end].charge ? PHENYLENE_AT[toks[end].text] : undefined;
-  if (last !== undefined && !toks.slice(1, end - 1).some((t) => ring(t) || other(t, '-'))) return toks.slice(0, end - 1).map((t, i) => (i ? t : { ...t, far: last }));
+  // (not after an atom with bonds left over, C6H4O-4 and C6H4NC-4, which would be given hydrogens)
+  const [x, w] = [toks[end - 2], toks[end - 3]], open = x?.kind === 'el' && /^(?:C|N|O|P|S|Si|B)$/.test(x.text) && !(x.text === 'O' && w?.kind === 'el' && w.text === 'H');
+  if (last !== undefined && !open && !toks.slice(1, end - 1).some((t) => ring(t) || other(t, '-'))) return toks.slice(0, end - 1).map((t, i) => (i ? t : { ...t, far: last }));
   const at = (k: number) => (toks[k]?.kind === 'other' && !toks[k].charge && other(toks[k + 1], '-') ? PHENYLENE_AT[toks[k].text] : undefined);
   const places = toks.map((_, k) => k).filter((k) => at(k) !== undefined);
   const rings = toks.map((_, k) => k).filter((k) => ring(toks[k]));

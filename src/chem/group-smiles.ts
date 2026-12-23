@@ -319,7 +319,8 @@ const HALIDE = /^(?:F|Cl|Br|I)$/;
  * Whether an atom is a boron, aluminum, gallium, indium or thallium with more bonds in the group than its three and its
  * charge stand for: one is a lone pair given to it, the chloride's in a ring of two AlMe2 bridged by Cl, and a
  * SMILES with all of them ordinary bonds is one no program reads. Its bond to the rest of the drawing counts too, and
- * so does a charge typed in the label, AlMe2−, but not for a halide between two of them, which has a bond too many itself.
+ * so does a charge typed in the label. A halide between two of them has a bond too many itself, so a ring with one is
+ * always refused, whatever charge or bonds the metals have (AlMe2−, AlMe).
  */
 function takesPair(doc: Doc, id: number, ids: ReadonlySet<number>): boolean {
   const a = doc.atoms.get(id)!;

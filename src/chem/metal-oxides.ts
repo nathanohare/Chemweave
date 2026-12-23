@@ -138,8 +138,9 @@ export function metalOxide(label: string): MiniGraph | null | undefined {
   }
   // (NiO3 and CoO3: no oxide, and no oxo ion has that formula either; left unread, not given a hydrogen)
   if (metals === 1 && other === 8 && !halogen && oxygens === 3 && group >= 9 && group < 13 && state[0] > HIGHEST_STATE[SYMBOLS[z]]) return null;
-  // (nor WO4, CrO4, FeO4 or Rh2O6, ions with their charge missing, nor PrO3 and NpO4: left unread too; but MnO4 asks for its −)
-  if (isMetal(z) && z !== 25 && other === 8 && !halogen && (metals > 1 || oxygens > 3 || (word && oxygens > 2)) && state.some((s) => s > highestState(z))) return null;
+  // (nor WO4, CrO4, FeO4 or Rh2O6, ions with their charge missing, nor PrO3 and NpO4: left unread too; but MnO4 asks for its −,
+  // and IrO4 is a molecule: Y. Gong et al., Angew. Chem. Int. Ed. 2009, 48, 7879)
+  if (isMetal(z) && z !== 25 && z !== 77 && other === 8 && !halogen && (metals > 1 || oxygens > 3 || (word && oxygens > 2)) && state.some((s) => s > highestState(z))) return null;
   // (nor Si2O, Ge2S and SiSe3, which no silicon or germanium compound is)
   if ((z === 14 || z === 32) && (metals > 1 ? oxygens < metals : halogen || oxygens > 2)) return null;
   // (MnO3 is manganate with its charge missing)
@@ -163,8 +164,11 @@ const HALIDES: Record<string, readonly number[]> = Object.assign(Object.create(n
  * Undefined for any other label. (Greenwood and Earnshaw, as HIGHEST_STATE, each group's section on its halides.)
  */
 export function metalHalide(label: string): MiniGraph | undefined {
-  const m = /^([A-Z][a-z])(F|Cl|Br|I)(\d?)$/.exec(label.trim()), n = Number(m?.[3] || 1);
+  const m = /^([A-Z][a-z])(F|Cl|Br|I)(\d?)$/.exec(label.trim().replace(/^\(([A-Za-z\d]{2,6})\)$/, '$1')), n = Number(m?.[3] || 1);
   if (!m || !HALIDES[m[1]]?.includes(n)) return undefined;
+  // (praseodymium(IV), neptunium(V) and (VI) only as fluorides, neptunium(IV) not as the iodide)
+  if ((n > 4 || (n === 4 && m[1] === 'Pr')) && m[2] !== 'F') return undefined;
+  if (m[1] === 'Np' && n === 4 && m[2] === 'I') return undefined;
   const atom = (symbol: string): MiniAtom => ({ z: elementNumber(symbol)!, charge: 0, aromatic: false, dummy: false, hCount: 0 });
   return { atoms: [atom(m[1]), ...Array.from({ length: n }, () => atom(m[2]))], bonds: Array.from({ length: n }, (_, i) => ({ a: 0, b: i + 1, order: 1 })) };
 }

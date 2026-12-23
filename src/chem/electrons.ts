@@ -214,7 +214,9 @@ function metalLabelParts(label: string): { z: number; ligands: string[]; orders:
   if (salt) label = salt.ion;
   if (!NICKNAMES[label]) label = metalFormula(roundComplex(label) ?? label);
   // (AgMeSO3, CuSO3Ph and CuCF3SO3: one sulfonate each, a −1 ligand as OMs is; labels.ts, metalAnions)
-  label = label.replace(/^([A-Z][a-z]?(?:\([A-Za-z\d-]{1,12}\)\d?){0,4}(?:OH|Cl|Br|I|F)?)(?:(?:CF3|CH3|Me|Et|Ph|Tol|C6H5)SO3|SO3(?:CF3|CH3|Me|Et|Ph|Tol|C6H5)|O3S(?:CF3|CH3|Me|Et|Ph|Tol|C6H5))(?=$|[([])/, '$1(OMs)').replace(/^([A-Z][a-z]?)SO3(?=\()/, '$1(SO3)');
+  label = label.replace(/^([A-Z][a-z]?(?:\([A-Za-z\d-]{1,12}\)\d?){0,4}(?:OH|Cl|Br|I|F)?)(?:(?:CF3|CH3|Me|Et|Ph|Tol|C6H4(?:Me|CH3)|C6[HF]5|C4F9|(?:[nit]-?)?(?:Pr|Bu)|Bn|Cy|Mes)SO3|SO3(?:CF3|CH3|Me|Et|Ph|Tol|C6H4(?:Me|CH3)|C6[HF]5|C4F9|(?:[nit]-?)?(?:Pr|Bu)|Bn|Cy|Mes)|O3S(?:CF3|CH3|Me|Et|Ph|Tol|C6H4(?:Me|CH3)|C6[HF]5|C4F9|(?:[nit]-?)?(?:Pr|Bu)|Bn|Cy|Mes))(?=$|[([])/, '$1(OMs)').replace(/^([A-Z][a-z]?)SO3(?=\()/, '$1(SO3)')
+    // (and a carboxylate, CuOCOPh, as OAc is)
+    .replace(/^([A-Z][a-z]?(?:\([A-Za-z\d-]{1,12}\)\d?){0,4}(?:OH|Cl|Br|I|F)?)OCO(?:CF3|CH3|Me|Et|Ph|C6H5|(?:[nit]-?)?(?:Pr|Bu)|Bn|Cy|Mes)(?=$|[([])/, '$1(OAc)');
   // L and Ln written before the metal ("LnPd", "L2Pd", "(L)nPd") aren't counted
   const m = /^([A-Z][a-z]?)(.*)$/.exec(label.trim().replace(/^(?:\(L\)|L)[nₙ\d₀-₉_]*\s*(?=[A-Z])/, ''));
   if (!m) return null;

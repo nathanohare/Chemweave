@@ -525,8 +525,8 @@ function labelZ(g: MiniGraph, z: number | undefined): number | undefined {
 }
 
 const STATED_H = statedH;
-/** Elements a label can show with two bonds and no hydrogens: a carbene's C, the Si and Ge of SiF2 and GeCl2. */
-const DIVALENT: ReadonlySet<number> = new Set([6, 14, 32]);
+/** Elements a label can show with two bonds and no hydrogens: a carbene's C, the Si and Ge of SiF2 and GeCl2, the Bi of BiO. */
+const DIVALENT: ReadonlySet<number> = new Set([6, 14, 32, 83]);
 
 /**
  * The valence to write for a label's atom that states its hydrogens (the H4 of PbH4) on an element
