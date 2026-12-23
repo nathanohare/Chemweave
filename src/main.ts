@@ -11654,6 +11654,8 @@ function printSource(tab: Tab): PrintSource | null {
   };
   if (sheetActive()) {
     const page = sheetMode.page;
+    // (as lines and shapes, for Pure Black and White to change one by one)
+    const linesOf = (o: PrintOptions) => o.color === 'bw' && o.structuresBw;
     return {
       mode: 'sheet', title: tab.name,
       sheet: {
@@ -11671,7 +11673,7 @@ function printSource(tab: Tab): PrintSource | null {
         sheets: sheetMode.view.wb?.sheets.length ?? 1,
       },
       pageSetup: () => page.pageSetupWindow(),
-      makeKey: (o) => `${o.sheetWhat}|${JSON.stringify(page.setup ?? {})}`,
+      makeKey: (o) => `${o.sheetWhat}|${linesOf(o)}|${JSON.stringify(page.setup ?? {})}`,
       make: async (o) => {
         if (o.sheetWhat === 'workbook') {
           // every sheet with something on it, each as its own page setup has it
@@ -11683,7 +11685,7 @@ function printSource(tab: Tab): PrintSource | null {
             const objects = await sheetMode.printedObjects(one, imagePixels, printCutProgress).finally(endPrintCutProgress);
             // (the workbook changed meanwhile: a sheet's cells are never printed with another's pictures)
             if (sheetMode.view.wb !== wb || wb.sheets[i] !== objects.sheet) return { error: 'The workbook changed while its pictures were made ready.' };
-            const got = sheetMode.printedSheet({ ...one, file: tab.name, cut: objects, numbers: numbers[i] });
+            const got = sheetMode.printedSheet({ ...one, file: tab.name, cut: objects, numbers: numbers[i], lines: linesOf(o) });
             if (!got) continue;
             missed += objects.missed;
             for (const p of sheetPages(got)) pages.push(p);
@@ -11694,7 +11696,7 @@ function printSource(tab: Tab): PrintSource | null {
         const objects = await sheetMode.printedObjects(how, imagePixels, printCutProgress).finally(endPrintCutProgress);
         // (another sheet of the workbook gone to meanwhile: its cells are never printed with these pictures)
         if (sheetMode.view.sheet !== objects.sheet) return { error: 'The sheet changed while its pictures were made ready.' };
-        const got = sheetMode.printedSheet({ ...how, file: tab.name, cut: objects });
+        const got = sheetMode.printedSheet({ ...how, file: tab.name, lines: linesOf(o), cut: objects });
         if (!got) return { error: how.selection ? 'There are no cells selected to print.' : 'There is nothing in this sheet to print.' };
         return { pages: sheetPages(got), note: missedNote(objects.missed) };
       },

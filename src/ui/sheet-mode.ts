@@ -2913,17 +2913,19 @@ export class SheetMode {
   }
 
   /** One cell for an HTML table: its look as the <td>'s attributes, and what it shows (a structure as a picture, for printing). */
-  private cellHtml(s: Sheet, r: number, c: number, pictures: boolean, fit?: { w: number; h: number; /** The width of a merged block's part on the page printed. */ part?: number; limits?: SparkLimitsKept }): { attrs: string; body: string; look?: string } {
+  private cellHtml(s: Sheet, r: number, c: number, pictures: boolean, fit?: { w: number; h: number; /** The width of a merged block's part on the page printed. */ part?: number; limits?: SparkLimitsKept; /** Structures as lines and shapes, not pictures. */ lines?: boolean }): { attrs: string; body: string; look?: string } {
     const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const picture = (): string | null => {
       const st = pictures ? s.cell(r, c)?.structure : undefined;
       if (!st) return null;
-      const b = this.pictures.box(st), bmp = this.pictures.bitmap(st, 4, true);
+      const b = this.pictures.box(st), svg = fit?.lines ? this.pictures.printSvg(st) : null, bmp = svg ? null : this.pictures.bitmap(st, 4, true);
       const url = bmp && canvasPngUrl(bmp);
-      if (!url) return null;
+      if (!svg && !url) return null;
       // printed pages: shrunk to fit the cell, as the grid shows it (points to pixels: 4/3)
       const k = fit ? Math.min(1, (fit.w - 4) / (b.w * 4 / 3), (fit.h - 4) / (b.h * 4 / 3)) : 1;
-      return `<img src="${url}" style="width:${b.w * k}pt;height:${b.h * k}pt" alt="">`;
+      const size = `style="width:${b.w * k}pt;height:${b.h * k}pt"`;
+      // (its labels are the structure's own, whatever the cell's font is)
+      return svg ? svg.replace('<svg ', () => `<svg ${size.slice(0, -1)};font-weight:400;font-style:normal;direction:ltr" `) : `<img src="${url}" ${size} alt="">`;
     };
     // what the cell shows (its table's look and its conditional formatting too), not only what it was given
     const st = s.shownStyleAt(r, c);
@@ -3019,14 +3021,14 @@ export class SheetMode {
 
   /** File > Print and Print Preview: the sheet's pages, as its page setup lays them out. */
   /** (`sheet`, by its place in the workbook: that one in place of the one showing, for the whole workbook) */
-  printedSheet(opts: { sheet?: number; selection: boolean; ignoreArea: boolean; file: string; cut?: CutObjects; numbers?: { from: number; total: number } }): PrintedSheet | null {
+  printedSheet(opts: { sheet?: number; selection: boolean; ignoreArea: boolean; file: string; cut?: CutObjects; numbers?: { from: number; total: number }; /** Structures in cells as lines and shapes, not pictures. */ lines?: boolean }): PrintedSheet | null {
     if (opts.sheet !== undefined) { this.view.commitEdit(); return this.view.asSheet(opts.sheet, () => this.printedSheet({ ...opts, sheet: undefined })); }
     const v = this.view, s = v.sheet, wb = this.book;
     if (!s || !wb) return null;
     v.commitEdit();
     const sel = opts.selection ? chosenCells(s, growToMerges(s, v.sel.range), (r, c) => v.runningWidth(r, c)) : null;
     if (opts.selection && !sel) return null;
-    return printSheet(wb, s, this.printDeps(), { selection: sel ?? undefined, ignoreArea: opts.ignoreArea, file: opts.file, ...(opts.numbers ? { numbers: opts.numbers } : {}), ...(opts.cut ? { cut: opts.cut } : {}) });
+    return printSheet(wb, s, this.printDeps(opts.lines), { selection: sel ?? undefined, ignoreArea: opts.ignoreArea, file: opts.file, ...(opts.numbers ? { numbers: opts.numbers } : {}), ...(opts.cut ? { cut: opts.cut } : {}) });
   }
 
   /** How many pages a sheet of the workbook prints on (Print Entire Workbook's page numbers). */
@@ -3037,7 +3039,7 @@ export class SheetMode {
   }
 
   /** The cells printed as the grid shows them. */
-  private printDeps(): SheetPrintDeps {
+  private printDeps(lines = false): SheetPrintDeps {
     // (the sizes of the sheet showing now: its pages are made later, when another may be)
     const at = this.view.sizesNow(), wb = this.book, sheet = this.view.sheet;
     const limits: SparkLimitsKept = new Map();
@@ -3048,7 +3050,7 @@ export class SheetMode {
         const m = sh.mergeAt(r, c);
         const w = m ? Array.from({ length: m.c2 - m.c1 + 1 }, (_, i) => at.col(m.c1 + i)).reduce((a, b) => a + b, 0) : at.col(c);
         const h = m ? Array.from({ length: m.r2 - m.r1 + 1 }, (_, i) => at.row(m.r1 + i)).reduce((a, b) => a + b, 0) : at.row(r);
-        return this.cellHtml(sh, r, c, true, { w, h, limits, ...(part === undefined ? {} : { part }) });
+        return this.cellHtml(sh, r, c, true, { w, h, limits, lines, ...(part === undefined ? {} : { part }) });
       },
     };
   }

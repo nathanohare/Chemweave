@@ -44,6 +44,7 @@ import type { LeftOutPicture } from './left-out';
 import { layoutTable, drawTable, type TableLayout, type TablePart } from '../table';
 import type { StereoLabel, TableData, TextRun } from '../model';
 import { repeatLabelPlace } from '../chem/polymer';
+import { isOrbitalPart } from '../chem/orbitals';
 import { paintChartBox, chartPictureAs } from './chart-box-paint';
 import { paintShapeMath, shapeMathPicture } from '../deck/equation';
 import { wholeSize } from './crop';
@@ -213,6 +214,14 @@ const geoLineWidth = (s: Shape, lw: number): number => s.lineWidth ?? (s.bold ? 
 /** Tell a recording (vector.ts) whether what follows are the pieces of one gradient or soft edge. */
 function markBands(ctx: CanvasRenderingContext2D, on: boolean): void {
   if ('band' in ctx) (ctx as { band: boolean }).band = on;
+}
+
+/** Tell a recording (vector.ts) whether what follows is an orbital's own fill, and get how it was. */
+function markEdge(ctx: CanvasRenderingContext2D, on: boolean): boolean {
+  if (!('edge' in ctx)) return false;
+  const c = ctx as { edge: boolean }, was = c.edge;
+  c.edge = on;
+  return was;
 }
 
 /** Tell a recording (vector.ts) whether what follows is ink, not a background, and get how it was; a real canvas has no use for it. */
@@ -1203,7 +1212,9 @@ export class Renderer {
       // (lines and brackets are strokes, but white ones on a colored shape are looked after too)
       const ink = s.kind === 'symbol' || s.kind === 'line' || s.kind === 'bracket';
       if (ink) markInk(ctx, true);
+      markEdge(ctx, isOrbitalPart(s));
       this.drawShape(ctx, s, st.lineWidth, st.labelSize);
+      markEdge(ctx, false);
       if (ink) markInk(ctx, false);
       if (s.kind === 'bracket' && checks?.forShape(s)) warns.push(b);
     }
@@ -2146,10 +2157,12 @@ export class Renderer {
         if (s.shadow) {
           // as a box's: the oval moved down and to the right, showing only where it sticks out
           ctx.save();
+          const edge = markEdge(ctx, false);
           ctx.fillStyle = '#c0c0c0';
           ctx.beginPath();
           ovalShadow(ctx, x + w / 2, y + h / 2, w / 2, h / 2, boxShadow(s, lw));
           ctx.fill();
+          markEdge(ctx, edge);
           ctx.restore();
           ctx.beginPath();
         }

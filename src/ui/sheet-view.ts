@@ -37,7 +37,7 @@ import { lineNear } from '../design/ink';
 import { SheetObject, objectLook, shapePath, arrowHead, lineEnds, isLine, pictureCrop, pictureClip, cropDrawRect, pictureShown, NO_PICTURE } from '../sheet/sheet-objects';
 import { traceShape } from '../render/picture-fx';
 import { printedCells, sheetPages, sheetSizes } from '../sheet/print-range';
-import { breakLines, withSetup, toggleBreak, type PrintPage } from '../sheet/page-setup';
+import { breakLines, pagesWithin, withSetup, toggleBreak, type PageBlock, type PrintPage } from '../sheet/page-setup';
 import { defaultPaper } from '../print-layout';
 import { BRUSH } from '../editor/cursors';
 import { OutlineGroup, outlineGroups, maxLevel, setCollapsed, showLevel } from '../sheet/outline';
@@ -334,7 +334,7 @@ export class SheetView {
   showPageBreaks = false;
   /** Draw the cells and charts only (a template's picture): no selection, pane lines, prompts or drop-down buttons. */
   bare = false;
-  private breakCache: { key: string; rows: Set<number>; cols: Set<number>; manualRows: Set<number>; manualCols: Set<number>; pages: PrintPage[]; innerRows: Set<number>; innerCols: Set<number> } | null = null;
+  private breakCache: { key: string; rows: Set<number>; cols: Set<number>; manualRows: Set<number>; manualCols: Set<number>; blocks: PageBlock[]; innerRows: Set<number>; innerCols: Set<number> } | null = null;
   /** Shows a dashboard sheet in place of the grid. */
   readonly dash: DashboardView;
   private chartCache = new Map<number, { key: string; chart: Chart; canvas: HTMLCanvasElement; hits: ChartHits }>();
@@ -1719,7 +1719,7 @@ export class SheetView {
     if (this.breakCache?.key === key) return this.breakCache;
     const p = sheetPages(s, sheetSizes(s, (r) => this.rowHeight(r)), defaultPaper(navigator.language), (r, c) => this.runningWidth(r, c));
     const { rows, cols, innerRows, innerCols } = breakLines(p);
-    this.breakCache = { key, rows, cols, manualRows: new Set(s.pageSetup?.fit ? [] : s.pageSetup?.rowBreaks ?? []), manualCols: new Set(s.pageSetup?.fit ? [] : s.pageSetup?.colBreaks ?? []), pages: p.pages, innerRows, innerCols };
+    this.breakCache = { key, rows, cols, manualRows: new Set(s.pageSetup?.fit ? [] : s.pageSetup?.rowBreaks ?? []), manualCols: new Set(s.pageSetup?.fit ? [] : s.pageSetup?.colBreaks ?? []), blocks: p.blocks, innerRows, innerCols };
     return this.breakCache;
   }
 
@@ -1736,17 +1736,23 @@ export class SheetView {
     ctx.beginPath();
     ctx.rect(g.x, g.y, g.w, g.h);
     ctx.clip();
-    const box = (p: PrintPage) => ({ x: X(p.cols[0]), y: Y(p.rows[0]), w: X(p.cols[1] + 1) - X(p.cols[0]), h: Y(p.rows[1] + 1) - Y(p.rows[0]) });
+    // (only the pages in view: a print area can be millions)
+    const shown = b.blocks.flatMap((x) => [...pagesWithin(x, [g.r1, g.r2], [g.c1, g.c2])]);
+    const box = (p: Pick<PrintPage, 'rows' | 'cols'>) => ({ x: X(p.cols[0]), y: Y(p.rows[0]), w: X(p.cols[1] + 1) - X(p.cols[0]), h: Y(p.rows[1] + 1) - Y(p.rows[0]) });
     ctx.beginPath();
     ctx.rect(g.x, g.y, g.w, g.h);
-    for (const p of b.pages) { const r = box(p); ctx.rect(r.x, r.y, r.w, r.h); }
+    for (const { rows, cols } of b.blocks) {
+      if (!rows.length || !cols.length) continue;
+      const r = box({ rows: [rows[0][0], rows[rows.length - 1][1]], cols: [cols[0][0], cols[cols.length - 1][1]] });
+      ctx.rect(r.x, r.y, r.w, r.h);
+    }
     ctx.fillStyle = 'rgba(110, 116, 128, 0.32)';
     ctx.fill('evenodd');
     ctx.font = `bold ${Math.round(44 * this.zoom)}px ${CELL_FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = 'rgba(120, 130, 150, 0.3)';
-    for (const p of b.pages) {
+    for (const p of shown) {
       const r = box(p);
       if (r.x > g.x + g.w || r.y > g.y + g.h || r.x + r.w < g.x || r.y + r.h < g.y) continue;
       ctx.fillText(`Page ${p.index}`, r.x + r.w / 2, r.y + r.h / 2);
@@ -1755,7 +1761,7 @@ export class SheetView {
     ctx.textBaseline = 'alphabetic';
     ctx.strokeStyle = '#2f5bd3';
     ctx.lineWidth = 2.5;
-    for (const p of b.pages) {
+    for (const p of shown) {
       const r = box(p);
       const edge = (x1: number, y1: number, x2: number, y2: number, dashed: boolean) => {
         ctx.setLineDash(dashed ? [6, 4] : []);
@@ -2067,7 +2073,9 @@ export class SheetView {
     const used = this.printedNow(s);
     const usedRows = used ? pg.rowStarts.filter((r, k) => k + 1 < pg.rowStarts.length && r <= used.r2).length : 0;
     const usedCols = used ? pg.colStarts.filter((c, k) => k + 1 < pg.colStarts.length && c <= used.c2).length : 0;
-    const pages = usedRows * usedCols;
+    const first = s.pageSetup?.firstPage ?? 1;
+    // (the last page's number, as printed: sheet-print.ts printSheet)
+    const pages = first + usedRows * usedCols - 1;
     const content: { x: number; y: number; w: number; h: number }[] = [];
     for (const [r1] of rowBands) {
       for (const [c1] of colBands) {
@@ -2079,7 +2087,7 @@ export class SheetView {
         content.push({ x: X(c1), y: Y(r1), w: pg.paperW - m.left - m.right, h: pg.paperH - m.top - m.bottom });
         const rb = pg.rowStarts.indexOf(r1), cb = pg.colStarts.indexOf(c1);
         if (rb < usedRows && cb < usedCols) {
-          const index = (s.pageSetup?.order === 'over' ? rb * usedCols + cb : cb * usedRows + rb) + (s.pageSetup?.firstPage ?? 1);
+          const index = (s.pageSetup?.order === 'over' ? rb * usedCols + cb : cb * usedRows + rb) + first;
           this.drawHeaderFooter(s, px, py, pg, index, pages);
         }
       }
