@@ -3257,12 +3257,20 @@ function pictureOf(el: Element, budget: UnpackBudget): { src: string; px: { w: n
 
 /**
  * Where a label's text is without its atom's own charge, written at its end or in front ("N+", "O2−",
- * "Fe+2", "Ca++", "+H3N"): the characters from `from` up to `to`. The whole text when it shows no such charge.
+ * "Fe+2", "Ca++", "+H3N", or typed raised, "SO4²⁻"): the characters from `from` up to `to`. The whole text when it shows no such charge.
  */
 export function chargelessSpan(text: string, charge: number | undefined): { from: number; to: number } {
   const all = { from: 0, to: text.length };
   if (!charge || !Number.isInteger(charge)) return all;
-  const n = Math.abs(charge), signs = charge > 0 ? '+' : '-−';
+  // (its digits, its sign or both raised, SO4²⁻, SO42⁻ or SO4²-: the digit on the line only where the charge is that one)
+  const end = /(?:[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}[-−–+⁺⁻]|[⁺⁻])$/.exec(text)?.[0];
+  if (end) {
+    const digits = end.slice(0, -1).normalize('NFKC'), size = Math.abs(charge), body = text.slice(0, -1);
+    if (/[+⁺]$/.test(end) !== charge > 0) return all;
+    if (digits) return Number(digits) === size ? { from: 0, to: text.length - end.length } : all;
+    return size === 1 ? { from: 0, to: body.length } : body.endsWith(String(size)) ? { from: 0, to: body.length - String(size).length } : all;
+  }
+  const n = Math.abs(charge), signs = charge > 0 ? '+' : '-−–';
   const signAt = (i: number) => i >= 0 && i < text.length && signs.includes(text[i]);
   const num = String(n);
   // the sign as many times as the charge (++), as far as the text goes
