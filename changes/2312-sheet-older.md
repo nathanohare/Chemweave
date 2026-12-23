@@ -8,7 +8,7 @@ Fixed: Spreadsheet: long centered or right-aligned text runs over the empty cell
 Fixed: Spreadsheet: Insert, Delete, Merge, Group, Set Print Area and Delete Notes use every block selected with Ctrl, not only the last.
 Fixed: Spreadsheet: Ctrl+click on a selected cell, row or column takes it out of the selection.
 Fixed: Spreadsheet: formulas can use another sheet's own name, as in =Data!Mass.
-Fixed: Spreadsheet: RANK over thousands of cells is much faster.
+Changed: Spreadsheet: RANK over thousands of cells is much faster.
 Fixed: Excel files: IFERROR, ISERROR and COUNT over a formula Chemweave can't calculate keep the value Excel saved.
 Fixed: Spreadsheet: a folded group is marked open when Row Height, Unhide or deleting a header row shows its rows.
 Fixed: Spreadsheet: rows hidden by a custom view can be shown with Clear Outline and Show Detail.

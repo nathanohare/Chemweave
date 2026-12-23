@@ -21,6 +21,7 @@ import { isError } from '../src/sheet/values';
 import { applyView, captureView } from '../src/sheet/views';
 import { Workbook, type Sheet } from '../src/sheet/workbook';
 import { sizeLines } from '../src/ui/sheet-lines';
+import { sheetsRead } from '../src/ui/sheet-query-ui';
 import { rig, settleFrames, stubBrowser } from './review-batch12-harness';
 
 beforeEach(() => { stubBrowser(); });
@@ -67,9 +68,10 @@ describe('Header Row', () => {
     expect([s.shownText(0, 0), s.hiddenRows.has(1)]).toEqual(['5 g', true]);
   });
   it('turned on again puts a name like 5 g back as text, in a column of masses too', () => {
-    const { wb, s, tick } = made();
-    tick(false);
-    wb.edit('t', () => s.setColStyle(0, { numFmt: '0.0 "mg"' }));
+    const { wb, s, tick, priv } = made();
+    wb.edit('t', () => { s.setFilter(null); s.deleteRows(0, 1); s.setColStyle(0, { numFmt: '0.0 "mg"' }); });
+    priv.view.select(R(0, 0));
+    expect(s.tables[0]).toMatchObject({ header: false, range: R(0, 0, 1, 1) });
     tick(true);
     expect([s.value(0, 0), s.value(0, 1)]).toEqual(['5 g', 'Mass']);
     expect(s.tables[0]).toMatchObject({ header: true, range: R(0, 0, 2, 1) });
@@ -180,6 +182,14 @@ describe('Blocks selected with Ctrl', () => {
     expect([s.shownText(0, 0), s.shownText(0, 1), s.shownText(3, 0), flashes.length]).toEqual(['1', '', '', 1]);
     wb.undo();
     expect([s.merges, s.shownText(3, 0)]).toEqual([[], '4']);
+    // (one laid over another would lose its cells and not be merged)
+    priv.view.select(R(1, 1, 2, 2), undefined, undefined, false, [R(0, 0, 1, 1)]);
+    priv.mergeCells();
+    expect([s.merges, s.shownText(2, 2), flashes.length]).toEqual([[], 'C3', 2]);
+    wb.edit('t', () => { s.merge(R(0, 0, 0, 1)); s.merge(R(2, 0, 3, 0)); });
+    priv.view.select(R(2, 0, 3, 0), undefined, undefined, false, [R(0, 0, 0, 1)]);
+    priv.mergeCells();
+    expect(s.merges).toEqual([]);
   });
   it('are grouped, printed and cleared of their notes together', () => {
     const { s, wb, priv } = made([row(1)], row(4));
@@ -187,6 +197,12 @@ describe('Blocks selected with Ctrl', () => {
     expect([...s.rowLevels].sort()).toEqual([[1, 1], [4, 1]]);
     priv.outline.ungroup();
     expect(s.rowLevels.size).toBe(0);
+    // (two cells of one row: a level, not two)
+    priv.view.select(R(2, 3), undefined, undefined, false, [R(2, 1)]);
+    priv.outline.pickAxis = (_R: Range, _what: string, run: (a: 'row') => void) => run('row');
+    priv.outline.group();
+    expect([...s.rowLevels]).toEqual([[2, 1]]);
+    priv.outline.ungroup();
     priv.view.select(R(4, 0, 5, 1), undefined, undefined, false, [R(0, 0, 1, 1)]);
     priv.page.setPrintArea(false);
     expect(s.pageSetup?.printArea).toEqual([R(0, 0, 1, 1), R(4, 0, 5, 1)]);
@@ -233,6 +249,10 @@ describe('A sheet\'s own name used from another sheet', () => {
     wb.edit('Delete', () => wb.removeSheet(runs));
     expect(out.cell(0, 0)?.input).toBe("='Raw data'!Mass+#REF!");
   });
+  it('is found by a query that reads only the sheets it needs', () => {
+    const { wb } = book();
+    expect(sheetsRead(wb, 'sheet:Out')).toBeNull(); // (null: every sheet is read)
+  });
   it('is renamed only where it is the name meant', () => {
     const on = (sheet: string | undefined) => sheet === 'Data';
     expect(renameInFormula("=Data!Mass+'My runs'!Mass+Mass", 'mass', 'Weight', false, on)).toBe("=Data!Weight+'My runs'!Mass+Mass");
@@ -273,6 +293,17 @@ describe('Excel\'s values for formulas that turn an error into a number', () => 
     expect(saved()).toEqual([40, 40, 80, 2, undefined]);
     wb.edit('t', () => s.setInput(0, 0, '6'));
     expect(saved()).toEqual([undefined, undefined, undefined, undefined, undefined]);
+  });
+  it('are kept down long columns and chains', () => {
+    const wb = new Workbook(), s = wb.sheet, n = 6000, file = new Map<number, FileValue>();
+    wb.build(() => { for (let r = 0; r < n; r++) {
+      s.setInput(r, 1, `=CUBEVALUE("x",A${r + 1})`); s.setInput(r, 2, `=IFERROR(B${r + 1},0)`); if (r < 200) s.setInput(r, 3, r ? `=D${r}+1` : '=C1');
+      file.set(keyOf(r, 1), { v: 40 }); file.set(keyOf(r, 2), { v: 40 }); if (r < 200) file.set(keyOf(r, 3), { v: 40 + r });
+    } });
+    wb.recalc();
+    keepFileValues(wb, new Map([[s, file]]));
+    const saved = fileValues(wb);
+    expect([saved(s, keyOf(n - 1, 2)), saved(s, keyOf(199, 3))]).toEqual([40, 239]);
   });
   it('but not for a formula that is only worked out another way here', () => {
     const wb = new Workbook(), s = wb.sheet;
@@ -316,5 +347,8 @@ describe('Blocks typed in a window', () => {
 describe('Knowledge Base numbers', () => {
   it('a number after a unit and a power of ten isn\'t negative', () => {
     expect(cellNumbers('1.0 ×10⁻³ M–2.0 ×10⁻³')).toEqual([0.001, 0.002]);
+    // (raised digits in a label are no number: these are minus signs)
+    expect(['¹¹⁹Sn –20', 'Zn²⁺/Zn –0.76', '⁷Li –1.2', 'after 10³ cycles –5'].map((t) => cellNumbers(t).at(-1))).toEqual([-20, -0.76, -1.2, -5]);
+    expect(cellNumbers('2 ×10³ M–5').at(-1)).toBe(5);
   });
 });

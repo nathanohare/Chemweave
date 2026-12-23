@@ -160,7 +160,7 @@ export function nameParts(v: string): { sheet?: string; name: string } {
 }
 
 /** A formula with the sheets written before names changed (`to` gives the new name, null for a sheet that is gone, or undefined for one that stays). */
-function mapNameSheets(text: string, to: (sheet: string) => string | null | undefined): string {
+export function mapNameSheets(text: string, to: (sheet: string) => string | null | undefined): string {
   if (!text.startsWith('=') || !text.includes('!')) return text;
   let toks: Token[];
   try { toks = tokenize(text.slice(1)); } catch { return text; }

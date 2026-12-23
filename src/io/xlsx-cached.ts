@@ -521,12 +521,12 @@ function otherValue(now: Value | undefined, was: Value): boolean {
  */
 function keepOver(book: Workbook, values: Map<Sheet, Map<number, FileValue>>, reader: Reader, names: NameReader): void {
   // the cells with a kept value so far, by sheet and column
-  const at = new Map<Sheet, Map<number, number[]>>();
+  const at = new Map<Sheet, Map<number, Set<number>>>();
   const add = (s: Sheet, k: number) => {
     let cols = at.get(s);
     if (!cols) at.set(s, (cols = new Map()));
     const rows = cols.get(colOf(k));
-    if (rows) rows.push(rowOf(k)); else cols.set(colOf(k), [rowOf(k)]);
+    if (rows) rows.add(rowOf(k)); else cols.set(colOf(k), new Set([rowOf(k)]));
   };
   for (const [s, list] of values) for (const k of list.keys()) { const c = s.cells.get(k); if (c && kept.has(c)) add(s, k); }
   if (!at.size) return;
@@ -538,7 +538,8 @@ function keepOver(book: Workbook, values: Map<Sheet, Map<number, FileValue>>, re
     for (const [c, rows] of cols) {
       steps--;
       if (c < c1 || c > c2) continue;
-      for (const r of rows) { steps--; if (r >= r1 && r <= r2) return true; }
+      // (cell by cell through the block, or through the column's kept values, whichever is fewer)
+      if (r2 - r1 < rows.size) { for (let r = r1; r <= r2; r++) { steps--; if (rows.has(r)) return true; } } else for (const r of rows) { steps--; if (r >= r1 && r <= r2) return true; }
     }
     return false;
   };
@@ -555,17 +556,18 @@ function keepOver(book: Workbook, values: Map<Sheet, Map<number, FileValue>>, re
     const reads = names.read(s, cell.input);
     if (reads) left.push({ s, k, cell, value, reads });
   }
+  // (one found counts for those after it at once, so a chain down or across a sheet takes one round; every other round goes backward)
   for (let round = 0; round < MAX_OVER_ROUNDS && left.length && steps > 0; round++) {
-    const rest: typeof left = [], found: typeof left = [];
-    for (const x of left) (readsKept(x.s, x.reads, new Set()) ? found : rest).push(x);
-    if (!found.length) break;
-    for (const { s, k, cell, value, reads } of found) {
-      const sum = reader.all(s, reads);
+    const rest: typeof left = [];
+    for (const x of left) {
+      if (!readsKept(x.s, x.reads, new Set())) { rest.push(x); continue; }
+      const sum = reader.all(x.s, x.reads);
       if (sum === null) continue;
-      kept.set(cell, { value, sig: (sum + reads.used) >>> 0, over: true });
-      add(s, k);
+      kept.set(x.cell, { value: x.value, sig: (sum + x.reads.used) >>> 0, over: true });
+      add(x.s, x.k);
     }
-    left = rest;
+    if (rest.length === left.length) break;
+    left = rest.reverse();
   }
 }
 

@@ -2502,7 +2502,7 @@ export class SheetView {
     let clipX = x, clipW = w;
     // text too long for its cell runs on over empty cells beside it (as in Excel)
     if (tw > w - 2 * pad && typeof v === 'string') {
-      const span = textSpan(s, r, c, (k) => this.cols.size(k), () => tw + 2 * pad, taken);
+      const span = textSpan(s, r, c, (k) => (k === c ? w : this.cols.size(k)), () => tw + 2 * pad, taken);
       last = span.c2;
       // (a compound's mark is before its name: only what is to its right is the text's)
       if (span.c1 < c) clipX = X(span.c1);

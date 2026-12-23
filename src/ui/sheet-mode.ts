@@ -28,7 +28,7 @@ import { shiftFormula } from '../sheet/formula';
 import { calculatedIn, cellHoldsContent, mergedAcross } from '../sheet/cell-holds';
 import { openShownGroups } from '../sheet/outline';
 import { inTheWay } from '../sheet/placement';
-import { MAX_CELLS, cutShort, lastLine, selectedLines, sizeLines, usedPart } from './sheet-lines';
+import { MAX_CELLS, cutShort, deleteCount, lastLine, selectedLines, sizeLines, usedPart } from './sheet-lines';
 import { PROPERTIES, MolProps, propertyValue } from '../sheet/properties';
 import { FORMATS, changeDecimals, describeFormat, formatValue } from '../sheet/numfmt';
 import { filterText, filterValue } from '../sheet/filter-value';
@@ -1479,12 +1479,13 @@ export class SheetMode {
     const R = v.sel.range;
     const m = s.mergeAt(v.sel.active.r, v.sel.active.c);
     if (m && R.r1 >= m.r1 && R.r2 <= m.r2 && R.c1 >= m.c1 && R.c2 <= m.c2) {
-      this.edit('Unmerge', (sh) => sh.unmerge(m));
+      this.edit('Unmerge', (sh) => { sh.unmerge(m); for (const a of v.sel.more ?? []) sh.unmerge(a); });
       return;
     }
     // (every block selected with Ctrl is merged by itself, as in Excel)
     const blocks = v.areas().filter((a) => a.r1 !== a.r2 || a.c1 !== a.c2);
     if (!blocks.length) { this.host.flash('Select two or more cells to merge.'); return; }
+    if (blocks.some((a, i) => blocks.some((b, j) => j < i && rangesOverlap(a, b)))) { this.host.flash('Selected blocks that overlap can\'t be merged. Select them again so that no cell is in two of them.'); return; }
     // (as in Excel, where Merge & Center is off in a table: a file with merged cells in one opens there as damaged)
     if (s.tables.some((t) => blocks.some((a) => rangesOverlap(t.range, a)))) { this.host.flash('Cells in a table can\'t be merged. Use Table Design ▸ Convert to Range first.'); return; }
     if (blocks.some((a) => a.r2 - a.r1 > 5000 || a.c2 - a.c1 > 500)) { this.host.flash('That is too large a block to merge.'); return; }
@@ -1678,7 +1679,7 @@ export class SheetMode {
     kind ??= this.linesPicked();
     if (!kind) { const b = under('insert', this.ribbon.getBoundingClientRect(), { kind: 'sh', gap: 2 }); this.insertMenu(b.left, b.bottom); return; }
     // (above or left of each block selected, as many as it has)
-    const lines = selectedLines(v.areas(), kind, kind === 'row' ? MAX_ROWS - 1 : MAX_COLS - 1);
+    const lines = selectedLines(v.areas(), kind, (a) => (kind === 'row' ? a.r2 - a.r1 : a.c2 - a.c1) + 1);
     // as Excel does, nothing is inserted (and nothing is undone) when it would push something off the sheet
     if (v.sheet?.insertLosesData(kind, lines[lines.length - 1].at, lines.reduce((a, x) => a + x.n, 0))) {
       this.host.flash(SHIFT_OFF_SHEET, 8000);
@@ -1693,7 +1694,7 @@ export class SheetMode {
     kind ??= this.linesPicked();
     if (!kind) { const b = under('delete', this.ribbon.getBoundingClientRect(), { kind: 'sh', gap: 2 }); this.deleteMenu(b.left, b.bottom); return; }
     const s = v.sheet!;
-    const lines = selectedLines(v.areas(), kind, kind === 'row' ? s.lastRow : s.lastCol), blocks = JSON.stringify(v.areas());
+    const lines = selectedLines(v.areas(), kind, (a) => deleteCount(a, kind, kind === 'row' ? s.lastRow : s.lastCol)), blocks = JSON.stringify(v.areas());
     const run = () => this.edit(kind === 'row' ? 'Delete Sheet Rows' : 'Delete Sheet Columns', (sh) => { for (const { at, n } of lines) if (kind === 'row') sh.deleteRows(at, n); else sh.deleteCols(at, n); });
     // a filtered column going shows the rows the other conditions let through: when a condition's
     // column is among those deleted, the matches of the substructure conditions left are found
