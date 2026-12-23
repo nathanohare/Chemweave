@@ -80,7 +80,7 @@ A name stands for cells, a number or a formula, so `=SUM(Yields)` can replace `=
 
 - **Define Name** names the selected cells (it suggests the column's heading). Typing a new name in the name box, left of the formula bar, does the same; typing an existing name there goes to its cells.
 - **Create from Selection** names each column (or row) of the selection by its heading.
-- **Name Manager** (Ctrl+F3) lists the names with their values, and adds, changes or deletes them. A name belongs to the workbook or to one sheet. Renaming one changes the formulas that use it.
+- **Name Manager** (Ctrl+F3) lists the names with their values, and adds, changes or deletes them. A name belongs to the workbook or to one sheet. Renaming one changes the formulas that use it. As in Excel, `$` in what a name refers to keeps the same cells in every formula; without it the cells depend on the cell using the name, counted from the active cell (`=Sheet1!A1`, defined with B1 active, is the cell to the left).
 - **Use in Formula** (or F3 while typing) puts a name into the formula.
 
 Names, spilling formulas and LAMBDAs are saved in .xlsx files the way Excel saves them, and read back from Excel's files.

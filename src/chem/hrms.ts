@@ -107,7 +107,7 @@ export function parseAdduct(text: string): Adduct {
   if (!close && /[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹]/.test(tail) && !head.startsWith('[')) head = `[${head}]`;
   // (a radical's dot next to the sign, [M]•+ or [M].+; one inside the charge, [M+H]1.5+ or 1·5+, is
   // kept, so it is refused rather than read as 15+)
-  tail = plain(tail).replace(/[·•.]+(?=[+-]$)/, '').replace(/([+-])[·•.]+$/, '$1');
+  tail = plain(tail).replace(/[·•.]+(?=[+\-−]$)/, '').replace(/([+\-−])[·•.]+$/, '$1');
   t = head + tail;
   const s = t.replace(/[−–‐‑‒]/g, '-');
   // redos-ok: an adduct is at most MAX_ADDUCT_LENGTH characters (checked above)

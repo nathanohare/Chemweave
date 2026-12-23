@@ -56,6 +56,15 @@ export function labelMarksGoTo(z: number | undefined, firstZ: number | undefined
   return !!MASSES[firstZ]?.includes(mark) && !heavy.some((h) => h.z !== firstZ && (h.z === 0 || MASSES[h.z]?.includes(mark)));
 }
 
+/** The element that has the mass number (above 3) an older version kept on the hydrogen of a label typed hydrogen first: its one heavy
+ *  element (H3Sn), or the only one with that mass, the S of H2SO4 for 34 and the Sn of H2SnBr for 119; 0 where it can't be told. `possible`: whether an element not in MASSES can have it (isotopeOk). */
+export function massOwner(label: string, mass: number, possible: (z: number, mass: number) => boolean): number {
+  const heavy = [...new Set(heavyOf(label).map((h) => h.z))].filter((z) => z > 1);
+  if (heavy.length < 2) return heavy[0] ?? 0;
+  const can = heavy.filter((z) => (MASSES[z] ? MASSES[z].includes(mass) : possible(z, mass)));
+  return can.length === 1 ? can[0] : 0;
+}
+
 /**
  * Puts a label's own charge (kept apart from its text: NH3 with a +) on the atom of its graph that takes it: the
  * first, or for a negative one the atom the molfile writer gives it (CO2 − is the carboxylate's O⁻), in the place of
