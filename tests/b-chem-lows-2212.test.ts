@@ -71,6 +71,12 @@ describe('a substructure search', () => {
 const banner = (n: number) => ['', '$$$$$$$$$$$$$$$$', `          JOB NUMBER  ${n}`, '$$$$$$$$$$$$$$$$', ''];
 const WATER = ['---------------------------------', 'CARTESIAN COORDINATES (ANGSTROEM)', '---------------------------------',
   '  O      0.000000    0.000000    0.117000', '  H      0.000000    0.757000   -0.469000', '  H      0.000000   -0.757000   -0.469000', ''];
+/** The last line of its second hydrogen, and the same with that O-H bond longer by `by` Å. */
+const WATER_H = WATER[5];
+const stretched = (by: number): string => {
+  const k = 1 + by / Math.hypot(0.757, 0.586);
+  return `  H      0.000000   ${(-0.757 * k).toFixed(6)}   ${(0.117 - 0.586 * k).toFixed(6)}`;
+};
 /** An ORCA output of several jobs: each its keyword line, electronic energy and, for a frequency job, its enthalpy and free energy. */
 const orca = (...jobs: { line: string; e: number; h?: number; g?: number }[]) => [
   '                                 * O   R   C   A *', '='.repeat(80), '                                       INPUT FILE', '='.repeat(80),
@@ -112,6 +118,19 @@ describe('thermal values and a geometry that moved', () => {
   });
   it('nor after any other kind of job that moves the atoms', () => {
     for (const w of ['L-Opt', 'OptH', 'CI-Opt', 'GOAT', 'MD', 'NEB-TS']) expect(readQmOutput(orca(freq, { line: `! B3LYP def2-SVP ${w}`, e: -76.41 }), 'a.out')!.free, w).toBeNull();
+  });
+  it('nor with an energy at coordinates that plainly differ, and close ones are said to be approximate', () => {
+    // (the water of the second job with one O-H made longer by 0.3 or 0.05 Å)
+    const text = orca(freq, { line: '! B3LYP def2-TZVP SP', e: -76.395 });
+    const at = text.lastIndexOf(WATER_H);
+    const longer = (by: number) => text.slice(0, at) + stretched(by) + text.slice(at + WATER_H.length);
+    const far = readQmOutput(longer(0.3), 'a.out')!, close = readQmOutput(longer(0.05), 'a.out')!, same = readQmOutput(text, 'a.out')!;
+    expect([far.free, far.enthalpy]).toEqual([null, null]);
+    expect(far.note).toMatch(/job 1 .*another geometry.*coordinates differ/);
+    expect(close.free).toBeCloseTo(-76.385, 9);
+    expect(close.note).toMatch(/differ by up to 0\.0\d Å.*approximate/);
+    expect(same.free).toBeCloseTo(-76.385, 9);
+    expect(same.note ?? '').not.toMatch(/approximate|geometry/);
   });
   it('frequencies after the optimization, or of the same job, are', () => {
     expect(readQmOutput(orca({ line: '! B3LYP def2-SVP Opt', e: -76.4 }, freq, { line: '! B3LYP def2-TZVP SP', e: -76.5 }), 'a.out')!.free).toBeCloseTo(-76.49, 9);
@@ -212,6 +231,9 @@ describe('equivalents written in full', () => {
   it('are read from the brackets after a reagent', () => {
     expect(reagentPieces('NaBH4 (1.1 equivalents), H2O (1 equivalent), NaH (2 equiv.)')).toEqual([{ name: 'NaBH4', equiv: 1.1 }, { name: 'H2O', equiv: 1 }, { name: 'NaH', equiv: 2 }]);
     expect(reagentPieces('K2CO3 (1,5 equivalents), NaH (2,0 equiv), LDA (0.5 M, 1.2 equiv), MeI (1,500 equiv)')).toEqual([{ name: 'K2CO3', equiv: 1.5 }, { name: 'NaH', equiv: 2 }, { name: 'LDA', equiv: 1.2, conc: 0.5 }, { name: 'MeI (1,500 equiv)' }]);
+  });
+  it('keep the comma with no space after it between two amounts', () => {
+    expect(reagentPieces('NaOH (2 M,1.5 equiv), HCl (2.0 equiv,1 M), K2CO3 (10 mol%,2 M)')).toEqual([{ name: 'NaOH', equiv: 1.5, conc: 2 }, { name: 'HCl', equiv: 2, conc: 1 }, { name: 'K2CO3', equiv: 0.1, conc: 2 }]);
   });
 });
 
