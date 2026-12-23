@@ -11,6 +11,7 @@ import { hybridPartsOf, showLostCharges } from '../editor/hybrid-brackets';
 import { fragSpans, fragAtomsIn } from './kept-refs';
 import { signsOf } from '../chem/pins';
 import { repeatBracketsOf } from '../chem/move-structure';
+import { hydrogensReadBy } from '../chem/ring-views';
 
 /** The same for a copy to be put somewhere else: a resonance hybrid's charge is on its atoms where its brackets, beside which it is written, aren't copied too (only some of its atoms were). */
 export function copiedDrawing(doc: Doc, sel: Selection | null, without?: Pick<Selection, 'captions' | 'arrows' | 'shapes'>): Doc {
@@ -154,6 +155,9 @@ export function copiedIds(doc: Doc, sel: Selection | null): Selection {
     const b = doc.bonds.get(id);
     if (b) { atoms.add(b.a1); atoms.add(b.a2); }
   }
+  // a stereocentre brings the hydrogen it is read by, picked or not: without it the copy would lose the configuration
+  // (as Hide Hydrogens keeps it)
+  if (sel) for (const h of hydrogensReadBy(doc, atoms)) if (![...(doc.adj.get(h) ?? [])].some((b) => leftOut?.has(b))) atoms.add(h);
   // a ring's middle comes with its atoms; and with the ring and the metal bonded to it, it comes too
   for (const id of [...atoms]) for (const m of doc.atoms.get(id)?.multi ?? []) atoms.add(m);
   if (sel) for (const id of [...atoms]) for (const c of doc.centresOf.get(id) ?? []) {

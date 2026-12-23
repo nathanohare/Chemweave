@@ -1185,6 +1185,24 @@ export function readByHydrogen(doc: Doc, c: number, h: number): boolean {
   return edgeOn(h) && !edgeOn();
 }
 
+/**
+ * The hydrogens drawn on stereocentres among `atoms`, and not among them, that those centres are read by: taken out alone,
+ * the atoms would lose the configuration without a word. One in the wedge or hashed wedge that is all its centre has, or the
+ * one a centre turned nearly edge-on needs (readByHydrogen); none where another of the centre's groups isn't among them.
+ */
+export function hydrogensReadBy(doc: Doc, atoms: ReadonlySet<number>): number[] {
+  const out: number[] = [];
+  for (const c of atoms) for (const bid of doc.adj.get(c) ?? []) {
+    const b = doc.bonds.get(bid)!, h = b.a1 === c ? b.a2 : b.a1, a = doc.atoms.get(h);
+    if (atoms.has(h) || a?.z !== 1 || a.label || a.multi || doc.degree(h) !== 1) continue;
+    const rest = (doc.adj.get(c) ?? []).filter((x) => x !== bid).map((x) => doc.bonds.get(x)!);
+    if (rest.length < 3 || !rest.every((x) => atoms.has(x.a1 === c ? x.a2 : x.a1))) continue;
+    const shows = wedgeFrom(doc, b, c) !== 0 && !rest.some((x) => wedgeFrom(doc, x, c) !== 0);
+    if (shows || readByHydrogen(doc, c, h)) out.push(h);
+  }
+  return out;
+}
+
 /** A copy of the structures these atoms are in, with a layout applied. */
 function laidOut(doc: Doc, atoms: Set<number>, lay: RingLayout): Doc {
   const copy = new Doc();
