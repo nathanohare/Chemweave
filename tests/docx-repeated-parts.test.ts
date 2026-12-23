@@ -58,6 +58,14 @@ describe('one large structure shown in a great many places of a Word file', () =
     expect(many.drawings).toBeLessThan(55);
   }, 60_000);
 
+  it('that is damaged is tried once, and stays a picture everywhere with nothing said of a limit', async () => {
+    const emf = withDrawing(itemsToEmf([], { x1: 0, y1: 0, x2: 100, y2: 50 }), `<CDXML>${' '.repeat(200_000)}</CDXML>`);
+    let tried = 0;
+    const { doc, warnings } = await readDocx(wordFile(times(60, (k) => inline(k, 'rId1')) + SECT(), [['media/image1.emf', 'image', emf]]), { ...reads, cdxml: () => { tried++; throw new Error('damaged'); } });
+    expect([tried, kinds(doc)]).toEqual([1, { drawings: 0, pictures: 60 }]);
+    expect(warnings.some((w) => MANY.test(w))).toBe(false);
+  }, 60_000);
+
   it('in a ChemDraw object is a structure for the first ones, then the object with its picture', async () => {
     const cdx = new Uint8Array(200);
     cdx.set(strToU8('VjCD0100'));

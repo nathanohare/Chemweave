@@ -2,6 +2,7 @@
 // page or slide. The chart is laid out at the box's size, so resizing it reflows the chart (its
 // text stays the same size) as in Word and PowerPoint, rather than stretching a picture.
 
+import { fitEnergyUnit } from '../energy-unit';
 import type { SeriesData } from '../sheet/chart';
 import { BoxCache, ChartBox, boxData, sharedLook, type SharedLook, PX_PER_PT } from '../sheet/chart-box';
 import { drawChart, chartCanvas } from './chart-draw';
@@ -49,7 +50,7 @@ function canvasAvailable(): boolean {
 export function chartBoxPng(b: ChartBox, w: number, h: number, scale = 3): string {
   // (a chart its file shows in many places: one picture for all of the same size, and past MAX_PICTURES sizes one of those
   // it has, since every place draws the chart itself and this only stands in for it)
-  const shared = sharedLook(b, 1), many = !!shared && shared.chart.places > 1, key = `${Math.round(w * 100)}x${Math.round(h * 100)}x${scale}`;
+  const shared = sharedLook(b, 1), many = !!shared && shared.chart.places > 1, key = `${Math.round(w * 100)}x${Math.round(h * 100)}x${scale} ${fitEnergyUnit()}`;
   const had = many && madeAlready(shared, key);
   if (had) return had;
   const url = chartPngOrNull(b, w, h, scale);
@@ -89,11 +90,13 @@ function chartPngOrNull(b: ChartBox, w: number, h: number, scale = 3): string | 
  * only for programs that can't draw the chart, so one its file shows at a great many sizes needs no picture for each.
  */
 export function chartPictureNow(b: ChartBox, w: number, h: number, stored: string, standIn = false): string {
-  const shared = standIn ? sharedLook(b) : undefined, size = `${Math.round(w * 100)}x${Math.round(h * 100)}x3`;
+  // (`energy`: the unit its fits' energies are in, a setting, so a picture drawn before it changed is not taken)
+  const energy = fitEnergyUnit();
+  const shared = standIn ? sharedLook(b) : undefined, size = `${Math.round(w * 100)}x${Math.round(h * 100)}x3 ${energy}`;
   const made = shared && madeAlready(shared, size);
   if (made) return made;
   // (boxes are never changed in place, so a picture drawn once at a size is kept: a painted page asks again at every repaint)
-  const key = `${Math.round(w * 100)}x${Math.round(h * 100)}`;
+  const key = `${Math.round(w * 100)}x${Math.round(h * 100)} ${energy}`;
   const of = sharedLook(b) ?? b;
   let per = drawn.get(of);
   const hit = per?.get(key);

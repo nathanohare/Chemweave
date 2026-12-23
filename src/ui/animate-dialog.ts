@@ -20,7 +20,8 @@ import { SchemeClip, DEFAULT_CHANGE_COLORS } from '../morph/scheme-clip';
 import { Renderer } from '../render/renderer';
 import { addInfo, infoIcon, withInfo } from './info-tip';
 import { encodeMp4, mp4Codec } from '../morph/mp4';
-import { saveFileDialog, openFileDialog, writeFile, showError, withExtension, type FileType, type FileRef } from '../io/files';
+import { openFileDialog, writeFile, showError, withExtension, type FileType, type FileRef } from '../io/files';
+import { saveCopy } from '../io/save-copy';
 import { zipSync } from 'fflate';
 import { WHY } from '../editor/can-run';
 
@@ -758,15 +759,15 @@ export class AnimateDialog {
 
   private async exportMapping(): Promise<void> {
     const name = withExtension(this.hooks.name(), 'mapping.json');
-    const target = await saveFileDialog(name, MAPPING).catch(async (e) => { await showError(String(e)); return null; });
-    if (!target) return;
-    // the full pairing each step uses, so cdxmorph animates it the same way
-    const full: MorphStep[] = this.steps.map((s, i) => ({
-      ...(this.morphs[i] ?? {}),
-      pairs: [...s.map.nmap].map(([a, b]) => [Number(a), Number(b)] as [number, number]),
-      exact: true,
-    }));
-    if (await this.write(target, writeMapping(this.hooks.doc(), full), MAPPING)) this.say(`Saved ${target.name}.`);
+    await saveCopy(name, MAPPING, async (target) => {
+      // the full pairing each step uses, so cdxmorph animates it the same way
+      const full: MorphStep[] = this.steps.map((s, i) => ({
+        ...(this.morphs[i] ?? {}),
+        pairs: [...s.map.nmap].map(([a, b]) => [Number(a), Number(b)] as [number, number]),
+        exact: true,
+      }));
+      if (await this.write(target, writeMapping(this.hooks.doc(), full), MAPPING)) this.say(`Saved ${target.name}.`);
+    });
   }
 
   /** Frames at the chosen width, one at a time. */
@@ -790,18 +791,18 @@ export class AnimateDialog {
 
   private async saveGif(): Promise<void> {
     this.pause();
-    const target = await saveFileDialog(withExtension(this.hooks.name(), 'gif'), GIF).catch(async (e) => { await showError(String(e)); return null; });
-    if (!target) return;
-    // GIFs keep delays in hundredths of a second: count frames at the rate they will really play at
-    const clip = this.makeClip(true);
-    const keep = this.clip;
-    this.clip = clip;
-    const f = this.frames();
-    this.clip = keep;
-    if (!f) return;
-    this.say('Making the GIF…');
-    const bytes = await encodeGif(f.n, paced((i) => f.at(i), tick), gifDelayMs(this.timing.fps));
-    if (await this.write(target, bytes, GIF)) this.say(`Saved ${target.name} (${f.w} × ${f.h}, ${(bytes.length / 1024).toFixed(0)} KB).`);
+    await saveCopy(withExtension(this.hooks.name(), 'gif'), GIF, async (target) => {
+      // GIFs keep delays in hundredths of a second: count frames at the rate they will really play at
+      const clip = this.makeClip(true);
+      const keep = this.clip;
+      this.clip = clip;
+      const f = this.frames();
+      this.clip = keep;
+      if (!f) return;
+      this.say('Making the GIF…');
+      const bytes = await encodeGif(f.n, paced((i) => f.at(i), tick), gifDelayMs(this.timing.fps));
+      if (await this.write(target, bytes, GIF)) this.say(`Saved ${target.name} (${f.w} × ${f.h}, ${(bytes.length / 1024).toFixed(0)} KB).`);
+    });
   }
 
   /** Write a file; false (after showing why, and saying so in the status line) when it could not be written. */
@@ -855,15 +856,15 @@ export class AnimateDialog {
       this.say('This computer can\'t make MP4 videos (it has no H.264 video encoder). Save a GIF instead; PowerPoint, Keynote and Word play those too.', true);
       return;
     }
-    const target = await saveFileDialog(withExtension(this.hooks.name(), 'mp4'), MP4).catch(async (e) => { await showError(String(e)); return null; });
-    if (!target) return;
-    try {
-      const v = await this.video();
-      if (!v) return;
-      if (await this.write(target, v.mp4, MP4)) this.say(`Saved ${target.name} (${v.w} × ${v.h}, ${this.clip.seconds.toFixed(1)} s, ${(v.mp4.length / 1024).toFixed(0)} KB).`);
-    } catch (e) {
-      this.say(`The video could not be made: ${(e as Error).message}`, true);
-    }
+    await saveCopy(withExtension(this.hooks.name(), 'mp4'), MP4, async (target) => {
+      try {
+        const v = await this.video();
+        if (!v) return;
+        if (await this.write(target, v.mp4, MP4)) this.say(`Saved ${target.name} (${v.w} × ${v.h}, ${this.clip!.seconds.toFixed(1)} s, ${(v.mp4.length / 1024).toFixed(0)} KB).`);
+      } catch (e) {
+        this.say(`The video could not be made: ${(e as Error).message}`, true);
+      }
+    });
   }
 
   /** Run one of the buttons that make a file or a clip, with those buttons off until it is done (a second click would make a second one). */
@@ -916,23 +917,23 @@ export class AnimateDialog {
 
   private async savePngs(): Promise<void> {
     this.pause();
-    const target = await saveFileDialog(withExtension(this.hooks.name(), 'zip'), ZIP).catch(async (e) => { await showError(String(e)); return null; });
-    if (!target) return;
-    const f = this.frames();
-    if (!f) return;
-    this.say('Making the frames…');
-    const files: Record<string, [Uint8Array, { level: 0 }]> = {};
-    const stem = this.hooks.name().replace(/\.[^.]+$/, '') || 'frame';
-    for (let i = 0; i < f.n; i++) {
-      const { canvas } = f.at(i);
-      const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'));
-      if (!blob) continue;
-      files[`${stem}_${String(i).padStart(4, '0')}.png`] = [new Uint8Array(await blob.arrayBuffer()), { level: 0 }];
-    }
-    const saved = Object.keys(files).length;
-    if (!saved) { this.say('None of the frames could be made, so nothing was saved.', true); return; }
-    const bytes = zipSync(files);
-    if (await this.write(target, bytes, ZIP)) this.say(framesSavedText(saved, f.n, target.name), saved < f.n);
+    await saveCopy(withExtension(this.hooks.name(), 'zip'), ZIP, async (target) => {
+      const f = this.frames();
+      if (!f) return;
+      this.say('Making the frames…');
+      const files: Record<string, [Uint8Array, { level: 0 }]> = {};
+      const stem = this.hooks.name().replace(/\.[^.]+$/, '') || 'frame';
+      for (let i = 0; i < f.n; i++) {
+        const { canvas } = f.at(i);
+        const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'));
+        if (!blob) continue;
+        files[`${stem}_${String(i).padStart(4, '0')}.png`] = [new Uint8Array(await blob.arrayBuffer()), { level: 0 }];
+      }
+      const saved = Object.keys(files).length;
+      if (!saved) { this.say('None of the frames could be made, so nothing was saved.', true); return; }
+      const bytes = zipSync(files);
+      if (await this.write(target, bytes, ZIP)) this.say(framesSavedText(saved, f.n, target.name), saved < f.n);
+    });
   }
 
   private say(text: string, bad = false): void {

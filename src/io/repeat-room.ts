@@ -6,6 +6,8 @@
 /** How much may be made again, from parts of a file used in more than one place. The first use of each always goes through. */
 export class RepeatRoom {
   private costs = new Map<string, number>();
+  /** The parts that turned out not to be readable: known, so no other use reads one again. */
+  readonly damaged = new Set<string>();
 
   constructor(private left: number) {}
 

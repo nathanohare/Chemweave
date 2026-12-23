@@ -26,6 +26,7 @@ import { bibliography, type BibEntry } from './references';
 import { emptyTof, tocLevelStyle, tocLines, tocWithLeftOut, tofEntries, type TocEntry } from './toc';
 import { EMPTY_INDEX, emptyToa, indexItems, listLines, markedParas, toaItems, type ListItem } from './index-toa';
 import { ALL_MARKUP, changesIn, documentColours, goneInView, hasChanges, hasChangesAnywhere, showChanges, type Change, type ReviewView } from './revisions';
+import { maxOf } from '../io/min-max';
 import { layoutMath, type MathBox } from './math';
 import { needsPages } from './fields';
 import { innerPageKey, pageOfPlace, type InnerPages } from './inner-objects';
@@ -177,7 +178,7 @@ export const EMPTY_BIBLIOGRAPHY = 'Bibliography: no references are cited yet. Ci
  */
 export function bibHang(labels: string[], size: number, font: string, measure: Measure): number {
   const family = withStack(font);
-  const widest = Math.max(0, ...labels.map((l) => measure(l, size, family, '')));
+  const widest = maxOf([0, ...labels.map((l) => measure(l, size, family, ''))]);
   return Math.max(1.5 * size, widest + 0.5 * size);
 }
 
@@ -614,7 +615,7 @@ export class DocLayouter {
     const resolved = runs.map((r) => (r.font && r.size ? r : { ...r, font: r.font ?? N.font, size: r.size ?? N.size }));
     const ps = fitParas(paras, paraCount(rt.plainText(runs)));
     const lay = this.laidText({ runs: resolved, paras: ps, justify: 'left', boxes: true, markers: listMarkers(ps), markerStyles: ps.map((x) => numberStyle(t, x)), font: N.font, inline }, N.size, this.deps.measure);
-    return Math.max(0, ...lay.lines.map((l) => l.x + l.width)) + 2 * CELL_PAD.x;
+    return maxOf([0, ...lay.lines.map((l) => l.x + l.width)]) + 2 * CELL_PAD.x;
   }
 
   /** naturalWidth with a cell's own margins. */
@@ -1942,7 +1943,7 @@ export class DocLayouter {
     const looks = resolved.text;
     // Word makes room for a row's lines: the line along its top (and, for the last row, along its bottom) adds its width
     const lineW = (e: Edge | null | undefined) => (e && e.style !== 'none' ? e.w : 0);
-    const rowLine = (k: number) => Math.max(0, ...(resolved.h[k] ?? []).map(lineW));
+    const rowLine = (k: number) => maxOf([0, ...(resolved.h[k] ?? []).map(lineW)]);
     // cells merged down several rows: the rows they cover make room for them after
     const merged: { r: number; c: number; down: number }[] = [];
     tb.rows.forEach((row, r) => {

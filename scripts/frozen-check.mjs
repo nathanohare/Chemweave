@@ -33,10 +33,18 @@ export function readFrozen(text) {
   return { values, unread };
 }
 
-/** The frozen values in `before` that `after` no longer has. */
+/**
+ * The frozen values in `before` that `after` no longer has. A value is counted: one that two lists
+ * hold is lost when only one of them still has it.
+ */
 export function lostFrozen(before, after) {
-  const now = new Set(readFrozen(after).values);
-  return readFrozen(before).values.filter((v) => !now.has(v));
+  const left = new Map();
+  for (const v of readFrozen(after).values) left.set(v, (left.get(v) ?? 0) + 1);
+  return readFrozen(before).values.filter((v) => {
+    const n = left.get(v) ?? 0;
+    left.set(v, n - 1);
+    return n <= 0;
+  });
 }
 
 export function main(argv = process.argv.slice(2)) {
