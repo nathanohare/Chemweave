@@ -62,7 +62,7 @@ export function dibInWmf(wmf: Uint8Array): Uint8Array | null {
     if (fn === 0x0f43 || fn === 0x0b41) {
       // (the size and place copied from, and the size drawn at, come after the raster operation and META_STRETCHDIB's color usage)
       const from = at + (fn === 0x0f43 ? 12 : 10), data = from + 16;
-      if (dib || data + 16 > at + size || v.getUint32(at + 6, true) !== SRCCOPY || (fn === 0x0f43 && v.getUint16(at + 10, true) !== 0)) return null;
+      if (dib || data + 16 > at + size || v.getUint8(at + 8) !== (SRCCOPY >>> 16) || (fn === 0x0f43 && v.getUint16(at + 10, true) !== 0)) return null;
       const core = v.getUint32(data, true) === 12;
       const w = core ? v.getUint16(data + 4, true) : v.getInt32(data + 4, true), h = core ? v.getUint16(data + 6, true) : Math.abs(v.getInt32(data + 8, true));
       // (all of it, and neither mirrored nor upside down)

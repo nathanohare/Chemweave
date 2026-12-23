@@ -583,9 +583,10 @@ export type DocObject =
    * An index (References > Insert Index): the entries marked with Mark Entry, A to Z, each with
    * its page numbers (a block of its own, like the contents). `cols` is how many columns it is
    * set in (its own section's), `right` puts the page numbers at the right after dots, and
-   * `letters` puts a letter over each part (A, B, C).
+   * `letters` puts a letter over each part (A, B, C). `sep` is what stands between an entry and its
+   * page numbers where Word had something else than a comma there (INDEX \e " - ").
    */
-  | { kind: 'index'; cols?: number; right?: boolean; letters?: boolean }
+  | { kind: 'index'; cols?: number; right?: boolean; letters?: boolean; sep?: string }
   /**
    * A table of authorities (References > Insert Table of Authorities): the citations marked with
    * Mark Citation in one category (Cases, Statutes…; 0 for every category, each under its

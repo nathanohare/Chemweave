@@ -5,8 +5,9 @@
 export const FIXED_CATIONS: Record<string, number> = { Li: 1, Na: 1, K: 1, Rb: 1, Cs: 1, Ag: 1, Tl: 1, Be: 2, Mg: 2, Ca: 2, Sr: 2, Ba: 2, Zn: 2 };
 
 /** The charges of the metals' ions in their common salts, besides FIXED_CATIONS (textbook: Greenwood and Earnshaw, 2nd ed., each group's chapter; the lanthanides 3+, ch. 30). */
-const SALT_CHARGES: Record<string, readonly number[]> = {
-  Al: [3], Ga: [3], In: [3], Sc: [3], Y: [3], Bi: [3], Sn: [2, 4], Pb: [2], Cd: [2], Hg: [2], Ti: [2, 3, 4], V: [2, 3], Cr: [2, 3], Mn: [2, 3], Fe: [2, 3], Co: [2, 3], Ni: [2], Cu: [2], Zr: [4], Hf: [4],
+export const SALT_CHARGES: Record<string, readonly number[]> = {
+  Al: [3], Ga: [3], In: [3], Sc: [3], Y: [3], Bi: [3], Sn: [2, 4], Pb: [2, 4], Cd: [2], Hg: [2], Ti: [2, 3, 4], V: [2, 3], Cr: [2, 3], Mn: [2, 3], Fe: [2, 3], Co: [2, 3], Ni: [2], Cu: [1, 2], Zr: [4], Hf: [4],
+  Rh: [3], Pd: [2], Ir: [3], Pt: [2, 4],
   La: [3], Ce: [3, 4], Pr: [3], Nd: [3], Sm: [3], Eu: [3], Gd: [3], Tb: [3], Dy: [3], Ho: [3], Er: [3], Tm: [3], Yb: [3], Lu: [3], Th: [4], U: [4],
 };
 

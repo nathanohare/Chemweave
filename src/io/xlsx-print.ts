@@ -324,7 +324,8 @@ export function cellFinder(colPx: (c: number) => number, rowPx: (r: number) => n
       find(at: number) {
         while (from.length <= most && from[from.length - 1] <= at) from.push(from[from.length - 1] + size(from.length - 1)); // bounded: by the sheet's cells
         const i = lastStart(from, Math.max(0, at));
-        return { i, off: hundredth(Math.max(0, at - from[i])) };
+        // (past the sheet's last row or column, as a damaged file can say: at the end of that one)
+        return { i, off: hundredth(Math.min(size(i), Math.max(0, at - from[i]))) };
       },
     };
   };

@@ -84,9 +84,12 @@ export class SeveralSheets extends Error {
  * The error of a reference whose sheet isn't there. One over several sheets that are there stops the formula instead: COUNT,
  * IFERROR or IF would take an error for an answer and give a wrong one, in place of the value Excel worked out.
  */
+const missingSheets = new WeakSet<CellError>();
 function noSheet(name: string, host: EvalHost): CellError {
   if (host.spansSheets?.(name)) throw new SeveralSheets(name);
-  return ERR.ref(`There is no sheet called "${name}"`);
+  const e = ERR.ref(`There is no sheet called "${name}"`);
+  missingSheets.add(e);
+  return e;
 }
 
 /** A number as a cell holds it: −0 is 0, infinities and NaN are #NUM!. */
@@ -94,13 +97,16 @@ export const tidyValue = (v: Value): Value => (typeof v === 'number' ? (Number.i
 
 /** Work out a formula's tree, to one value. */
 export function evaluate(n: Node, host: EvalHost): Value {
-  return tidyValue(scalar(evalNode(n, host)));
+  return ownError(tidyValue(scalar(evalNode(n, host))));
 }
+
+/** A cell's own answer: its error is not the mark of a missing sheet (missingSheets) for the formulas that read the cell. */
+const ownError = (v: Value): Value => (isError(v) && missingSheets.has(v) ? new CellError(v.code, v.detail) : v);
 
 /** Work out a formula's tree, keeping an array (or block of cells) whole, to spill. */
 export function evaluateArg(n: Node, host: EvalHost): Arg {
   const a = evalNode(n, host);
-  return isBlock(a) ? a : tidyValue(a);
+  return isBlock(a) ? a : ownError(tidyValue(a));
 }
 
 export function refRange(r: RefToken): Range {
@@ -905,6 +911,11 @@ function errorOfCell(n: Node, err: CellError, host: EvalHost, inner = false): bo
     return !isError(r) && !r.broken && !r.spill && (r.sheet === undefined || host.hasSheet(r.sheet)) && (!inner || evalNode(n, host) === err);
   }
   if (n.t === 'at') return holdsError(n.x, err, host) || errorOfCell(n.x, err, host, true);
+  // (what a name for a formula, a LET or LAMBDA name given one, LET, IFERROR, or a LAMBDA hands back can't be told by where it came from: only a missing sheet's error is no cell's)
+  const maybe = () => !missingSheets.has(err);
+  // (a name for several cells: its error is of the reference)
+  if (n.t === 'name') return !refNamed(n, host) && (!!host.vars?.has(n.v.toUpperCase()) || host.name?.(n.v) !== undefined) && maybe();
+  if (n.t === 'call') return maybe();
   if (n.t !== 'fn') return false;
   const gives = (x: Node) => evalNode(x, host) === err;
   switch (n.name) {
@@ -912,7 +923,8 @@ function errorOfCell(n: Node, err: CellError, host: EvalHost, inner = false): bo
     case 'XLOOKUP': return n.args.length > 2 && !gives(n.args[0]) && (holdsError(n.args[2], err, host) || errorOfCell(n.args[2], err, host, true));
     // (the first argument decides: its error is the function's own)
     case 'IF': case 'IFS': case 'CHOOSE': case 'SWITCH': return !gives(n.args[0]) && n.args.slice(1).some((x) => errorOfCell(x, err, host, true));
-    default: return false;
+    case 'LET': case 'IFERROR': case 'IFNA': return maybe();
+    default: return !FUNCTIONS[n.name] && !LAZY[n.name] && maybe();
   }
 }
 
@@ -1120,11 +1132,6 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
   // INDEX over cells INDIRECT or OFFSET points at reads only the one it picks: the others are not what the formula waits for
   const made: RefToken[] | null = name === 'INDEX' && host.madeRef && argNodes[0].t === 'fn' && (argNodes[0].name === 'INDIRECT' || argNodes[0].name === 'OFFSET') ? [] : null;
   const quiet = made ? Object.create(host, { madeRef: { value: (r: RefToken) => { made.push(r); } } }) as EvalHost : host;
-  // (each counts cells whatever they hold, so an error in place of a range would pass for one cell)
-  if (name === 'ROWS' || name === 'COLUMNS' || name === 'COUNTBLANK') {
-    const a = argNodes[0];
-    if (a?.t === 'ref' && a.v.sheet !== undefined && !host.hasSheet(a.v.sheet)) return noSheet(a.v.sheet, host);
-  }
   const args = argNodes.map((a, i) => {
     const v = evalNode(a, i === 0 ? quiet : host);
     // text in a single cell that is pointed at is left out of a sum, as in a range (only typed text is read as a number)
@@ -1140,6 +1147,8 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
     if (a.t === 'fn' && isError(v) && rangeSlot(name, i) && !RANGE_FIRST.has(name)) return { block: [[v]], h: 1, w: 1 } as Block;
     return v;
   });
+  // (it counts cells whatever they hold, so an error in place of a range would pass for one cell)
+  if (name === 'COUNTBLANK' && args.length && !isBlock(args[0]) && isError(args[0]) && !errorOfCell(argNodes[0], args[0], host)) return args[0];
   // empty slots (as in ROUND(A1,)) are left out; a written "" is text
   const slots = new Set<number>();
   argNodes.forEach((a, i) => { if (isEmptySlot(a)) slots.add(i); });

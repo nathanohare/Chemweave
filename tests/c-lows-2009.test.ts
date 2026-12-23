@@ -46,7 +46,7 @@ const unread = (text: string, charge = 0) => { const { doc, atom } = label(text,
 
 describe('a cluster or hydride typed with another sign', () => {
   // (ReH9 2−, PtH4 2−, Bi5 3+ and Pb9 4−: Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed.)
-  it.each(['ReH92⁻', 'ReH92 -', 'ReH92 –', 'ReH92^-', 'PtH42⁻', 'PtH42 −', 'Bi53⁺', 'Bi53 +', 'Pb94 -'])('%s is left unread, with a warning', (text) => {
+  it.each(['ReH92⁻', 'ReH92 -', 'ReH92 –', 'ReH92^-', 'PtH42⁻', 'PtH42 −', 'Bi53⁺', 'Bi53 +', 'Bi53 ⁺', 'ReH92 ⁻', 'Bi95⁺', 'Pb94 -'])('%s is left unread, with a warning', (text) => {
     expect(unread(text)).toBe(true);
     expect(readSpecies(text)).toBeNull();
   });
@@ -138,13 +138,33 @@ describe('an ion beside a metal ion, on an ionic or hydrogen bond', () => {
 describe('an ion on its own typed with a raised charge or an en dash', () => {
   it('is the same ion in a ChemDraw XML file', () => {
     // (textbook ions)
-    for (const text of ['SO4²⁻', 'SO42–', 'CO3²⁻', 'PO43–']) {
+    for (const text of ['SO4²⁻', 'SO42–', 'CO3²⁻', 'PO43–', 'SO42⁻', 'SO4²-', 'PO43⁻', 'Fe2(C2O4)32⁻']) {
       const doc = new Doc();
       doc.bulk(() => { doc.addAtom(0, 0, 16, { label: text }); });
       const back = readCdxml(writeCdxml(doc)).doc;
       expect(engine(back), text).toBe(engine(doc));
       expect(engine(doc), text).not.toMatch(/\*/);
+      const beside = label(text, 0, 'ionic').doc;
+      expect(engine(readCdxml(writeCdxml(beside)).doc), text).toBe(engine(beside));
     }
+  });
+  it('is read with only its sign raised as with all of it so', () => {
+    // (sulfate and phosphate; two Fe2+ with three oxalates; and superoxide and the Al13 cluster, whose digits count atoms)
+    for (const [text, q] of [['SO42⁻', -2], ['PO43⁻', -3], ['Fe2(C2O4)32⁻', -2], ['[Fe(CN)6]3⁻', -3], ['O2⁻', -1], ['Al13⁻', -1], ['NO3⁻', -1], ['BF4⁻', -1], ['NH4⁺', 1]] as const) expect(readSpecies(text)?.charge, text).toBe(q);
+  });
+  it('gives a metal its electron count beside it', () => {
+    // (iron(II) has six d electrons)
+    for (const text of ['SO42-', 'SO4²⁻', 'SO42⁻', 'SO42–']) {
+      const { doc, atom } = label(text, 0, 'ionic');
+      expect(countSaltElectrons(doc, [...doc.atoms.keys()]).map((c) => c.dn), text).toEqual([6]);
+      expect(labelTip(text, labelTipBonds(doc, atom), undefined, undefined, 0), text).not.toBeNull();
+    }
+  });
+  it('is not made another ion where its charge is wrong', () => {
+    // (phosphate is 3−: PO4 2− has no structure, in a file either)
+    const { doc, atom } = label('PO42−');
+    expect(atomWarnings(doc, atom)).not.toEqual([]);
+    expect(engine(readCdxml(writeCdxml(doc)).doc)).not.toBe(canon('[O-]P(=O)([O-])[O-]'));
   });
 });
 
@@ -192,7 +212,7 @@ describe('text beside a box in a scheme', () => {
   });
 
   it('takes a ‡ or a charge at its corner, also under another structure', () => {
-    for (const text of ['‡', '2+', '−']) expect(beside(text, 142, -1, { x: 150, y: -25 }), text).toBe(true);
+    for (const text of ['‡', '2+', '−', '++', '−−', '+2', '−2']) expect(beside(text, 142, -1, { x: 150, y: -25 }), text).toBe(true);
     expect(beside('2', 142, -1, { x: 150, y: -25 })).toBe(false);
   });
 });
@@ -270,6 +290,19 @@ describe('Keep with Next beside a floating picture, a footnote or space', () => 
       expect(kept(layouter().layout(doc), above, heads).size, JSON.stringify(doc.paras.slice(above))).toBe(1);
     });
     expect(checked).toBeGreaterThan(700);
+  }, 30000);
+
+  it('does so too in a text that ends with a section in columns or on a shorter page', () => {
+    for (const page of [{ cols: 2 }, { h: 160 }]) {
+      let checked = 0;
+      pages(300, (doc, above, heads, alone) => {
+        if (kept(layouter().layout(alone), 1, heads).size > 1) return;
+        checked++;
+        const last = doc.paras.length - 1, paras = doc.paras.map((p, i) => (i === last ? { ...p, section: { kind: 'nextPage' as const, page: { ...doc.page, ...page } } } : p));
+        expect(kept(layouter().layout({ ...doc, paras }), above, heads).size, JSON.stringify(doc.paras.slice(above))).toBe(1);
+      });
+      expect(checked).toBeGreaterThan(150);
+    }
   }, 30000);
 
   it('leaves a long heading whose last lines are with the text after it as it was', () => {

@@ -178,12 +178,13 @@ describe('list bullets outside the bullet library (#1378)', () => {
 
 describe('RTF files (#1378)', () => {
   // (a Windows metafile of one META_STRETCHDIB record, [MS-WMF] 2.3.1.6, and its META_EOF)
-  function wmf(): Uint8Array {
+  function wmf(flags = 0): Uint8Array {
     const b = new Uint8Array(18 + 28 + 44 + 6);
     b.set([1, 0, 9, 0, 0, 3, 48]);
     b.set([36, 0, 0, 0, 0x43, 0x0f, 0x20, 0, 0xcc, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1], 18);
     b.set(dib(), 46);
     b[90] = 3;
+    b[27] = flags;
     return b;
   }
   // (an enhanced metafile's header record, [MS-EMF] 2.3.4.2: EMR_HEADER, bounds and frame, " EMF")
@@ -201,6 +202,8 @@ describe('RTF files (#1378)', () => {
     const cases: [string, string][] = [
       [`\\emfblip ${hex(emf())}`, 'image/x-emf'],
       [`\\wmetafile8 ${hex(wmf())}`, 'image/bmp'],
+      // (the same copy with CAPTUREBLT, 0x40000000, beside the operation: BitBlt in the Windows API)
+      [`\\wmetafile8 ${hex(wmf(0x40))}`, 'image/bmp'],
       ['\\wbitmap0\\wbmbitspixel24\\wbmplanes1\\wbmwidthbytes80 ' + '0a141e'.repeat(26 * 26).replace(/(.{156})/g, '$10000'), 'image/bmp'],
     ];
     for (const [data, type] of cases) {

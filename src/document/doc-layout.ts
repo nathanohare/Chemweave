@@ -24,7 +24,7 @@ import { defaultTabOf, flatRuns, drawingOwnSize, nestedTables, BOX_PAD, LINE_NUM
 import { pageNumText, samePaper, sectionOfParas, sectionsOf } from './sections';
 import { bibliography, type BibEntry } from './references';
 import { emptyTof, tocLevelStyle, tocLines, tocWithLeftOut, tofEntries, type TocEntry } from './toc';
-import { EMPTY_INDEX, emptyToa, indexItems, listLines, markedPlaces, toaItems, type ListItem } from './index-toa';
+import { EMPTY_INDEX, emptyToa, indexItems, indexSep, listLines, markedPlaces, toaItems, type ListItem } from './index-toa';
 import { ALL_MARKUP, changesIn, documentColours, goneInView, hasChanges, hasChangesAnywhere, showChanges, type Change, type ReviewView } from './revisions';
 import { maxOf } from '../io/min-max';
 import { layoutMath, type MathBox } from './math';
@@ -912,14 +912,14 @@ export class DocLayouter {
     const blockLook = (id: number) => {
       const o = t.objects[id];
       if (o?.kind === 'toc') return [id, o.levels, !!o.noLinks, Array.from({ length: Math.min(9, o.levels) }, (_, i) => tocLevelStyle(t, o, i + 1) ?? null)];
-      return [id, o?.kind === 'index' ? [!!o.right, !!o.letters] : o?.kind === 'toa' ? [o.cat, !!o.passim] : o?.kind === 'tof' ? o.name : 0];
+      return [id, o?.kind === 'index' ? [!!o.right, !!o.letters, o.sep] : o?.kind === 'toa' ? [o.cat, !!o.passim] : o?.kind === 'tof' ? o.name : 0];
     };
     const isBib = (r: { obj?: number }) => r.obj !== undefined && ['bib', 'toc', 'tof', 'index', 'toa'].includes(t.objects[r.obj]?.kind);
     const blockLines = (id: number, st: NamedStyle, ps: ParaStyle, wrap: number): LaidLine[] | null => {
       const o = t.objects[id];
       if (o?.kind === 'toc') return tocLines(tocs.get(o.levels) ?? [], pageOf, st, ps.line, wrap, this.deps.measure, undefined, true, (n) => tocLevelStyle(t, o, n), !o.noLinks, this.tab);
       if (o?.kind === 'tof') return tocLines(tofs.get(o.name) ?? [], pageOf, st, ps.line, wrap, this.deps.measure, emptyTof(o.name), false, undefined, true, this.tab);
-      if (o?.kind === 'index') return listLines(listOf(o), st, ps.line, wrap, this.deps.measure, EMPTY_INDEX, !!o.right, this.tab);
+      if (o?.kind === 'index') return listLines(listOf(o), st, ps.line, wrap, this.deps.measure, EMPTY_INDEX, !!o.right, this.tab, indexSep(o));
       // (a category's heading with nothing marked under it is empty too: its words on what to do)
       if (o?.kind === 'toa') { const items = listOf(o); return listLines(items.some((i) => i.level) ? items : [], st, ps.line, wrap, this.deps.measure, emptyToa(o.cat), true, this.tab); }
       if (o?.kind !== 'bib') return null;
@@ -1699,11 +1699,15 @@ export class DocLayouter {
     pages[pageIdx].end = lines.length;
     this.ahead = found;
     this.parted = [];
+    const lastSec = sec;
     for (let p = 0; p < n; p++) {
       if (!paras[p].keepNext) continue;
       const first = p;
       while (p + 1 < n && paras[p].keepNext && !startsAnew(p + 1)) p++;
-      if (p === first || starts.has(first) || atTop.has(first) || cs.n > 1) continue;
+      if (p === first || starts.has(first) || atTop.has(first)) continue;
+      // (on their own section's page, which can be another size than the last one's)
+      useSection(secOf[first] ?? 0);
+      if (cs.n > 1) continue;
       const chain = Array.from({ length: p - first + 1 }, (_, i) => first + i), reach = chain.map(floatsBelow);
       if (!reach.some(Boolean) || !chain.slice(1).some((q) => endIn[q - 1] !== undefined && setIn[q] !== undefined && endIn[q - 1] !== setIn[q])) continue;
       // (not those no page can hold: the headings, and the start of the text or the figures beside them)
@@ -1715,6 +1719,7 @@ export class DocLayouter {
       });
       if (Math.max(low, at) <= textH) this.parted.push(first);
     }
+    useSection(lastSec);
 
     // where each table's rows went, and the structures and pictures (and tables) in its cells
     for (const tb of tables.values()) tb.rows = [];

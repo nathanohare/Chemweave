@@ -103,7 +103,7 @@ export function moveShapesRound(doc: Doc, round: ReadonlyMap<string, readonly nu
 }
 
 /** Text at a corner that is the bracket's own sign, a ‡ or a charge, and no number or name of the structure next to it. */
-const SIGN = /^(?:[‡†*]{1,2}|\d?[+\-−–⁺⁻]|[⁰¹²³⁴⁵⁶⁷⁸⁹]?[⁺⁻])$/;
+const SIGN = /^(?:[‡†*]{1,2}|\d?[+\-−–⁺⁻]|\+{2,4}|[-−–]{2,4}|[+\-−–]\d|[⁰¹²³⁴⁵⁶⁷⁸⁹]?[⁺⁻])$/;
 
 /** How far apart two boxes are, 0 where they meet. */
 const apart = (a: Item['box'], b: Item['box']): number => Math.hypot(Math.max(0, a.x1 - b.x2, b.x1 - a.x2), Math.max(0, a.y1 - b.y2, b.y1 - a.y2));

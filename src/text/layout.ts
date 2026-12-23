@@ -922,10 +922,9 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
         // (after nothing but the place of a floating figure, a word too long for a line starts on this one)
         const at = f.boxes && !hb && !cur.full && !tabOf(w) ? cutWord(w, lineRoom) : undefined;
         if (at !== undefined) {
-          cutEnd = w.end;
           cur.end = at;
           cur.width = cur.full = widthOf(w.start, at);
-          if (emit()) w = restOf(w, at); else again();
+          if (emit()) { cutEnd = w.end; w = restOf(w, at); } else again();
           continue;
         }
         if (hb) {
@@ -951,11 +950,10 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
           continue;
         }
         if (at !== undefined) {
-          cutEnd = w.end;
           const width = widthOf(w.start, at);
           cur = { start: w.start, end: at, width, full: width, spc: 0 };
           begun = { k, w };
-          if (emit()) w = restOf(w, at); else again();
+          if (emit()) { cutEnd = w.end; w = restOf(w, at); } else again();
           continue;
         }
       }

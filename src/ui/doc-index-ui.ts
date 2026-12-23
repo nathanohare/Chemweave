@@ -10,7 +10,7 @@ import { nextObjectId, objectOffsets, runStyleOf, styleOf, usedObjects, type Doc
 import { sectionAt, sectionsOf } from '../document/sections';
 import { decideEverywhere, parseRev } from '../document/revisions';
 import { PROTECT_NAMES, PROTECT_REFUSED, passwordOpensAsync, protection, type ProtectKind } from '../document/protect';
-import { TOA_CATEGORIES, authorities, categoryName, indexItems, markAuthority, markIndex, setAuthority, toaItems, unmark } from '../document/index-toa';
+import { TOA_CATEGORIES, authorities, categoryName, indexItems, indexSep, markAuthority, markIndex, setAuthority, toaItems, unmark } from '../document/index-toa';
 import { insertTitledBlock } from '../document/insert-block';
 import { itemsFromText } from '../document/form-items';
 import { ask } from './ask';
@@ -286,11 +286,12 @@ export class DocIndexUI {
     const got = await ask('Index', [
       { name: 'cols', label: 'Columns', value: String(now.cols ?? 2), options: ['1', '2', '3', '4'].map((v) => ({ value: v, label: v })) },
       { name: 'right', label: 'Right-align page numbers', type: 'checkbox', value: String(!!now.right), help: 'Uses dots to lead from each entry to its page number.' },
+      { name: 'sep', label: 'Separator before page numbers', value: now.sep ?? ', ', help: 'Used when page numbers are not right-aligned.' },
       { name: 'letters', label: 'Show alphabetical headings', type: 'checkbox', value: String(!!now.letters) },
     ], { ok, note: 'Lists entries marked with References ▸ Mark Entry, A to Z, and updates automatically. In Word, right-click ▸ Update Field after editing there.' });
     if (!got) return null;
     const cols = Math.max(1, Math.min(4, Number(got.cols) || 1));
-    return { kind: 'index', ...(cols > 1 ? { cols } : {}), ...(got.right === 'true' ? { right: true } : {}), ...(got.letters === 'true' ? { letters: true } : {}) };
+    return { kind: 'index', ...(cols > 1 ? { cols } : {}), ...(got.right === 'true' ? { right: true } : got.sep && got.sep !== ', ' ? { sep: indexSep({ sep: got.sep }) } : {}), ...(got.letters === 'true' ? { letters: true } : {}) };
   }
 
   /**
