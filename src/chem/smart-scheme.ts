@@ -18,6 +18,7 @@ import { frameBox, frameMembers } from '../editor/frames';
 import type { Measure, Selection } from '../editor/arrange';
 import { applyArrange, forwardHeads, planArrange, readScheme, schemeNet, schemeTree, type ArrangePlan, type Scope } from './scheme-arrange';
 import { crowdedLinks, type NetJoin } from './cycle-net';
+import { moveShapesRoundAll } from './scheme-shapes';
 import { arrowFrame, atomsOf, moveItemShape, schemeItems, type Item } from './reaction';
 import { arrowTextRefs, labelsOf, prefsOf, spacing } from './scheme-layout';
 import { cleanFormat, formatDefaults, formatPrefs, restyleSmart, SPACING_FORMAT, styledRuns, type SmartFormat } from './smart-format';
@@ -534,7 +535,7 @@ export function arrangeSmart(doc: Doc, m: Measure, frameId: number, patch?: Part
   const mid = was && circleMiddle(doc, steps);
   if (b && was && mid && Math.hypot(was.x - mid.x, was.y - mid.y) > 1e-6) {
     const dx = was.x - mid.x, dy = was.y - mid.y;
-    moveFrameBy(doc, doc.shapes.get(frameId)!.frame!, dx, dy);
+    moveFrameBy(doc, m, doc.shapes.get(frameId)!.frame!, dx, dy);
     doc.updateShape(frameId, { x1: b.x1 + dx, y1: b.y1 + dy, x2: b.x2 + dx, y2: b.y2 + dy });
   } else if (b) doc.updateShape(frameId, b);
   return true;
@@ -593,8 +594,10 @@ function circleMiddle(doc: Doc, arrows: number[]): Vec | null {
 }
 
 /** Move everything in a frame by (dx, dy). Call inside an edit. */
-function moveFrameBy(doc: Doc, f: Frame, dx: number, dy: number): void {
+function moveFrameBy(doc: Doc, m: Measure, f: Frame, dx: number, dy: number): void {
   const mem = frameMembers(doc, f);
+  // (and the boxes and brackets drawn round its structures that aren't in the frame's own list)
+  moveShapesRoundAll(doc, m, mem.atoms, { x: dx, y: dy }, mem.shapes);
   structureMover(doc)(mem.atoms, { x: dx, y: dy }, undefined, mem.shapes);
   for (const id of mem.captions) { const c = doc.captions.get(id); if (c) doc.updateCaption(id, { x: c.x + dx, y: c.y + dy }); }
   for (const id of mem.arrows) { const a = doc.arrows.get(id); if (a) doc.updateArrow(id, { tail: { x: a.tail.x + dx, y: a.tail.y + dy }, head: { x: a.head.x + dx, y: a.head.y + dy } }); }

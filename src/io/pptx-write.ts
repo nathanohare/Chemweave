@@ -22,7 +22,7 @@ import { layoutText, ASCENT, FONT_STACK, PPT_ASCENT, PPT_SINGLE, type Measure } 
 import { fitParas, lineGroups, listInfo, autoNumLabel, splitParagraphs } from '../text/paragraphs';
 import { formulaPartsIn, plainText } from '../richtext';
 import { officeTarget, slideOfLink } from '../links';
-import { arrowPoints, shapeBox, boxOf, shapeOrder, elbowRoute, isElbow } from '../objects';
+import { arrowPoints, shapeBox, boxOf, shapeOrder, elbowRoute, isElbow, turnsIn, type TurnOf } from '../objects';
 import { geoDef, textArea, type GeoStep } from '../design/geo';
 import { inkLine, isPenInk, plainInk } from '../design/ink';
 import { inkGeomXml, inkLnXml } from './ink-xml';
@@ -1412,7 +1412,7 @@ class Writer {
     // (a connector goes after the shapes it is stuck to, which give it their ids)
     parts.connectors.forEach((r, k) => job(rank ? Math.max(rank.of('arrow', r.id), maxOf([r.from, r.to].map((g) => (g ? rank.of('shape', g.shape) + 0.5 : -Infinity)))) : 2e6 + k, async () => {
       mark({ arrows: new Set([r.id]) }, id);
-      out.push(this.connector(path, r, id++, doc.style.lineWidth, site));
+      out.push(this.connector(path, r, id++, doc.style.lineWidth, site, turnsIn(doc.shapes)));
     }, r.grp));
     // diagrams: a group each, which animates as one
     parts.diagrams.forEach((g, k) => job(rank ? Math.min(rank.of('shape', g.frame.id), minOf(g.shapes.map((x) => rank.of('shape', x.id)))) : 3e6 + k, async () => {
@@ -1420,7 +1420,7 @@ class Writer {
       mark({ shapes: new Set([g.frame.id, ...g.shapes.map((x) => x.id)]), arrows: new Set(g.connectors.map((x) => x.id)) }, gid);
       const kids = [
         ...g.shapes.map((sh) => { spOf.set(sh.id, id); return this.geo(path, sh, id++, doc, styles.body?.size ?? doc.style.captionSize); }),
-        ...g.connectors.map((r) => this.connector(path, r, id++, doc.style.lineWidth, site)),
+        ...g.connectors.map((r) => this.connector(path, r, id++, doc.style.lineWidth, site, turnsIn(doc.shapes))),
       ];
       const { id: _, x1: _a, y1: _b, x2: _c, y2: _d, frame: _f, ...look } = g.frame;
       const tag = this.addTags(path, { [TAG.diagram]: JSON.stringify({ v: 1, s: look }) });
@@ -2121,13 +2121,13 @@ class Writer {
    * shapes it joins (stCxn and endCxn, so it stays joined when they move there). A tag keeps the
    * arrow (and which shapes it is stuck to).
    */
-  private connector(path: string, r: Arrow, id: number, lw: number, site: (g: Glue | undefined) => { id: number; idx: number } | null = () => null): string {
-    const sp = connectorSpPr(r, lw, this.clr);
+  private connector(path: string, r: Arrow, id: number, lw: number, site: (g: Glue | undefined) => { id: number; idx: number } | null = () => null, turnOf?: TurnOf): string {
+    const sp = connectorSpPr(r, lw, this.clr, turnOf);
     const { ln } = sp;
     let { frame, geom, curved } = sp;
     let name = curved ? `${isElbow(r) ? 'Elbow Connector' : 'Curved Arrow'} ${id - 1}` : `Straight Arrow Connector ${id - 1}`;
     // an elbow as PowerPoint's bent connector (bentConnector2 to 5) when its route is one
-    const bent = isElbow(r) ? bentConnector(elbowRoute(r)) : null;
+    const bent = isElbow(r) ? bentConnector(elbowRoute(r, turnOf)) : null;
     if (bent) { frame = bent.frame; geom = bent.geom; curved = false; name = `Elbow Connector ${id - 1}`; }
     // (its own name, where it was given one)
     if (typeof r.name === 'string' && r.name.trim()) name = r.name.trim();
@@ -2138,7 +2138,9 @@ class Writer {
     // with a print of its line as written, to tell whether PowerPoint changed it (native-print.ts)
     const lineXml = fragment(`<p:spPr>${geom}${ln}</p:spPr>`);
     const pr = lineXml ? spPrPrint(lineXml, 'look') : '';
-    const tag = this.addTags(path, { [TAG.connector]: JSON.stringify({ v: 1, a: ordered(keep), sid: r.id, ...(pr ? { pr } : {}) }) });
+    // (and how far the shapes an elbow is stuck to were turned as it was routed, for reading its frame back)
+    const turns = r.elbow ? [r.from, r.to].map((g) => (g && turnOf ? turnOf(g.shape) : 0)) : [];
+    const tag = this.addTags(path, { [TAG.connector]: JSON.stringify({ v: 1, a: ordered(keep), sid: r.id, ...(pr ? { pr } : {}), ...(turns.some((x) => x) ? { turns } : {}) }) });
     const nvPr = `<p:nvPr><p:custDataLst><p:tags r:id="${tag}"/></p:custDataLst></p:nvPr>`;
     // a curved arrow is a shape drawn along the curve (programs route a connector afresh, square),
     // and so is an elbow PowerPoint has no bent connector for: PowerPoint repairs a connector
@@ -2623,9 +2625,9 @@ export function savedTableLook(t: TableData): string {
  * A connector's place, path and line with its heads, as PowerPoint and Word (in groups) both write
  * them; `curved` when it is drawn along its path (a curve or an elbow) as a shape, not a connector.
  */
-export function connectorSpPr(r: Arrow, lw: number, clr: ColourXml = srgbXml): { frame: string; geom: string; ln: string; curved: boolean } {
+export function connectorSpPr(r: Arrow, lw: number, clr: ColourXml = srgbXml, turnOf?: TurnOf): { frame: string; geom: string; ln: string; curved: boolean } {
   const curved = !isElbow(r) && !!r.sweep;
-  const pts = isElbow(r) ? elbowRoute(r) : curved ? arrowPoints(r, 32) : [r.tail, r.head];
+  const pts = isElbow(r) ? elbowRoute(r, turnOf) : curved ? arrowPoints(r, 32, turnOf) : [r.tail, r.head];
   const b = boxOf(pts);
   const w = Math.max(b.x2 - b.x1, 0), h = Math.max(b.y2 - b.y1, 0);
   let geom: string, frame: string;

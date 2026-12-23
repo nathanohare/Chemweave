@@ -306,8 +306,28 @@ export const isStep = (s: StepRoles | null | undefined): boolean => !!s && s.rea
  * which also has the other steps worked out, isn't given (otherStepsSpecies, which works them out).
  */
 export function rolesOf(r: Arrow, items: Item[], bond: number, doc?: Doc, within: Doc | undefined = doc): StepRoles {
-  const st = r.step;
-  if (!st) return interpretArrow(r, items, bond);
+  if (!r.step) return interpretArrow(r, items, bond);
+  const find = itemFinder(items);
+  return eachOnce(rolesAsStored(r, r.step, items, find, bond, doc, within), find);
+}
+
+/**
+ * Roles with each thing named once: two starting materials joined by a bond since are one structure,
+ * which both their stored references now name (and one joined to a reagent stays the starting material).
+ */
+function eachOnce(st: StepRoles, find: (ref: string) => Item | undefined): StepRoles {
+  const once = (refs: string[], but: readonly string[] = []) => {
+    const seen = new Set<Item | string>(but.map((ref) => find(ref) ?? ref));
+    const kept = refs.filter((ref) => { const it = find(ref) ?? ref; return !seen.has(it) && !!seen.add(it); });
+    return kept.length === refs.length ? refs : kept;
+  };
+  const reactants = once(st.reactants), products = once(st.products);
+  const above = once(st.above, [...reactants, ...products]), below = once(st.below, [...reactants, ...products, ...above]);
+  return reactants === st.reactants && products === st.products && above === st.above && below === st.below ? st : { ...st, reactants, products, above, below };
+}
+
+/** rolesOf, before things two references name are made one. */
+function rolesAsStored(r: Arrow, st: StepRoles, items: Item[], find: (ref: string) => Item | undefined, bond: number, doc?: Doc, within?: Doc): StepRoles {
   if (st.manual) return st;
   const straight = !r.sweep && !r.bez?.length;
   const hasText = items.some((it) => it.caption !== undefined);
@@ -318,7 +338,6 @@ export function rolesOf(r: Arrow, items: Item[], bond: number, doc?: Doc, within
   let out = st;
   if (open) {
     // (nothing this step or another names already: the next step's product, in line past an empty place, is not this one's)
-    const find = itemFinder(items);
     const named = new Set<Item | string>();
     for (const s of [st, ...[...(within?.arrows.values() ?? [])].flatMap((a) => (a.id !== r.id && a.step ? [a.step] : []))]) {
       for (const ref of [...s.reactants, ...s.products, ...s.above, ...s.below, ...(s.inside ?? [])]) named.add(find(ref) ?? ref);
@@ -333,7 +352,6 @@ export function rolesOf(r: Arrow, items: Item[], bond: number, doc?: Doc, within
     out = { ...st, reactants: at('reactants'), products: at('products') };
   }
   if (straight) {
-    const find = itemFinder(items);
     // (an arrow is never a role; a thing that can't be found, such as an empty caption, is left as it is)
     const real = (refs: string[]) => refs.filter((ref) => ref[0] !== 'r');
     const keep = (refs0: string[], before: boolean) => {
