@@ -174,6 +174,11 @@ describe('OpenDocument texts', () => {
     const { doc } = readOdt(odt(`<text:list text:style-name="L1">${item('a')}${item('b', '<text:soft-page-break/>')}${item('c', '<text:number>3.</text:number>')}${item('d', '<text:bookmark-start text:name="m"/>')}</text:list>`, list));
     expect(plain(doc)).toBe('a\nb\nc\nd');
     expect(listInfo(doc.paras).map((x) => x?.n)).toEqual([1, 2, 3, 4]);
+    // (an item's own number is kept, and an ordinary item after two such ones is the third)
+    const own = item('b', '<text:soft-page-break/>').replace('<text:list-item>', '<text:list-item text:start-value="5">');
+    const numbers = (items: string) => listInfo(readOdt(odt(`<text:list text:style-name="L1">${items}</text:list>`, list)).doc.paras).map((x) => x?.n);
+    expect(numbers(item('a') + own + item('c'))).toEqual([1, 5, 6]);
+    expect(numbers(item('a', '<text:soft-page-break/>') + item('b', '<text:soft-page-break/>') + item('c'))).toEqual([1, 2, 3]);
   });
   it('have a header in its own styles, not the text\'s of the same name', () => {
     const style = (props: string) => `<style:style style:name="P1" style:family="paragraph"><style:paragraph-properties fo:text-align="${props}"/></style:style>`;
