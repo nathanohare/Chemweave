@@ -25,28 +25,30 @@ const counted = (label: string, bond = false) => {
 };
 
 describe('the electron count of a complex typed as one label', () => {
+  // (textbook, as cited at the top)
   it('is read after an ammonium, a phosphonium or an H', () => {
-    for (const label of ['(NH4)2[PtCl6]', '[NH4]2[PtCl6]', 'H2[PtCl6]', '(NBu4)2[PtCl6]']) expect(counted(label), label).toEqual([['Pt', 4, 6, 18, -2]]);
-    for (const label of ['H[AuCl4]', 'NBu4[AuCl4]', '(PPh4)[AuCl4]', 'Bu4N[AuCl4]']) expect(counted(label), label).toEqual([['Au', 3, 8, 16, -1]]);
+    for (const label of ['(NH4)2[PtCl6]', '[NH4]2[PtCl6]', 'H2[PtCl6]', '(NBu4)2[PtCl6]', '(n-Bu4N)2[PtCl6]', '(Et3NH)2[PtCl6]', '(pyH)2[PtCl6]', '(NH4)2[Cl6Pt]']) expect(counted(label), label).toEqual([['Pt', 4, 6, 18, -2]]);
+    for (const label of ['H[AuCl4]', 'NBu4[AuCl4]', '(PPh4)[AuCl4]', 'Bu4N[AuCl4]', '[N(nBu)4][AuCl4]']) expect(counted(label), label).toEqual([['Au', 3, 8, 16, -1]]);
     expect(counted('(NEt4)2[PtCl4]')).toEqual([['Pt', 2, 8, 16, -2]]);
   });
+  // (textbook, as cited at the top)
   it('is read with the metal last in the brackets', () => {
     for (const label of ['[Cp2Fe]PF6', '[Cp2Fe][PF6]', '[Cp2Fe]+']) expect(counted(label), label).toEqual([['Fe', 3, 5, 17, 1]]);
     expect(counted('[Cp2Fe]')).toEqual([['Fe', 2, 6, 18, 0]]);
     expect(counted('[Cp2Co]+')).toEqual([['Co', 3, 6, 18, 1]]);
   });
   it('is not made up for salts with no transition metal, groups and labels with a bond', () => {
-    for (const label of ['[Ph3P]Br', '[Me2Al]Cl', 'NH4[BF4]', 'H[BF4]', '[PtBu2Me]', '[NiPr2]', '[NBu4]Cl', 'PPN[Cl]']) expect(counted(label), label).toEqual([]);
+    for (const label of ['[Ph3P]Br', '[Me2Al]Cl', 'NH4[BF4]', 'H[BF4]', '[PtBu2Me]', '[NiPr2]', '[NBu4]Cl', 'PPN[Cl]', 'H[PtBu3]BF4', 'H[PtBu2Me]', 'H[NiPr2]', '[H2Y]2-', '[H2W]', 'H[AuCl4]Cl', '[(η5-C5H5)2Fe]PF6', '[(NHC)Pd]']) expect(counted(label), label).toEqual([]);
     expect(counted('H[AuCl4]', true)).toEqual([]);
   });
 });
 
 describe('charges in handwriting', () => {
   it('are raised on a dianion with alkyls, aryls or malonate', () => {
-    for (const t of ['[PtMe2Cl2]2-', '[PtPh2Cl2]2-', '[PtCl2(mal)]2-', '[PdMe2Br2]2-', '[PtCl4]2-']) expect([...sureCharges(t)], t).toEqual([t.length - 2, t.length - 1]);
+    for (const t of ['[PtMe2Cl2]2-', '[PtPh2Cl2]2-', '[PtCl2(mal)]2-', '[PdMe2Br2]2-', '[PtMe3Cl2]2-', '[PtCl4]2-']) expect([...sureCharges(t)], t).toEqual([t.length - 2, t.length - 1]);
   });
   it('stay on the line after a dimer or a tetramer', () => {
-    for (const t of ['[Rh(cod)Cl]2-', '[PtCl2(PMe2Ph)]2-', '[PdCl2(PPh3)]2-', '[AuMe2Cl]2-', '[PtMe3I]4-', '[Pd(C6F5)(tht)Cl]2-(BINAP)', '[Ir(dF(CF3)ppy)2Cl]2-']) expect([...sureCharges(t)], t).toEqual([]);
+    for (const t of ['[Rh(cod)Cl]2-', '[PtCl2(PMe2Ph)]2-', '[PdCl2(PPh3)]2-', '[AuMe2Cl]2-', '[RuCl2C6Me6]2-', '[RuCl2(C6Me6)]2-', '[RuCl2C6H4Me2]2-', '[PdCl2Me2NH]2-', '[PdCl2(Me2NH)]2-', '[PtMe3I]4-', '[Pd(C6F5)(tht)Cl]2-(BINAP)', '[Ir(dF(CF3)ppy)2Cl]2-']) expect([...sureCharges(t)], t).toEqual([]);
   });
 });
 
@@ -57,6 +59,8 @@ describe('energies pasted with decimal commas and exponents', () => {
     expect(splitPasteLine('1,5e-3,2,5e-3')).toEqual(['1,5e-3', '2,5e-3']);
   });
   it('are cells of their own beside any other number', () => {
+    expect(splitPasteLine('1,5e-3,')).toEqual(['1', '5e-3', '']);
+    expect(splitPasteLine('2,5e-3,-')).toEqual(['2', '5e-3', '-']);
     expect(splitPasteLine('0,5,1e-3')).toEqual(['0', '5', '1e-3']);
     expect(splitPasteLine('1,2,3e-3')).toEqual(['1', '2', '3e-3']);
     expect(splitPasteLine('1,5,2,5e-3')).toEqual(['1', '5', '2', '5e-3']);
@@ -88,7 +92,9 @@ describe('Ctrl+End with the last cells merged', () => {
     expect(whole).toEqual({ r: 4, c: 3 });
     r.wb.edit('Hide', () => { s.setRowHidden(5, true); });
     expect(end()).toEqual(whole);
-    r.wb.edit('Hide', () => { s.setRowHidden(4, true); });
+    r.wb.edit('Hide', () => { s.setRowHidden(5, false); s.setRowHidden(4, true); });
+    expect(end()).toEqual(whole);
+    r.wb.edit('Hide', () => { s.setRowHidden(5, true); });
     expect(end().r).toBe(3);
   }, 30_000);
 });

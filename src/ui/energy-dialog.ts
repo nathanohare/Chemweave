@@ -228,8 +228,10 @@ function setsEnd(pieces: string[], end: number): number {
 function rejoinExponents(cells: string[]): string[] {
   const pair = (i: number): boolean => cells[i + 1] !== undefined && /^[+\-−–]?[1-9]$/.test(cells[i]) && /^\d+[eE][+\-−–]?\d/.test(cells[i + 1]) && commaValue(`${cells[i]},${cells[i + 1]}`);
   const bare = (i: number): boolean => /^\d+[eE][+\-−–]?\d+$/.test(cells[i + 1]);
+  // (a line that starts with a number is energies alone, "1,5e-3,2,5e-3", or its first is a name, "1,5e-3,")
   let all = true;
-  for (let i = 0; all && i < cells.length; i++) if (pair(i)) i++; else if (energyNumber(cells[i]) !== null) all = false;
+  const named = energyNumber(cells[0]) === null;
+  for (let i = 0; all && i < cells.length; i++) if (pair(i)) i++; else if (!named || energyNumber(cells[i]) !== null) all = false;
   const out: string[] = [];
   for (let i = 0; i < cells.length; i++) {
     if (pair(i) && (all || !bare(i))) { out.push(`${cells[i]},${cells[i + 1]}`); i++; } else out.push(cells[i]);

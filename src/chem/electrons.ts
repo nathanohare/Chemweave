@@ -210,13 +210,15 @@ function metalLabelParts(label: string, charged = false): LabelParts | null {
     return parts?.sealed ? { ...parts, beside } : null;
   }
   // (the metal last in the brackets, [Cp2Fe]PF6: as Cp2Fe is read, with what stands beside them)
-  const turned = label.startsWith('[') ? bracketedComplex(label) : null;
+  // (only of ligands known by name: a (η5-C5H5) or an NHC would be one X; and not the H2Y of an EDTA's [H2Y]2−)
+  const turned = bracketedComplex(label);
   if (turned && leadingMetal(turned.ion) === null) {
     const last = metalLastParts(turned.ion);
-    return last && boxedParts(turned, last);
+    return last?.ligands.every((l) => namedLigand(l) || l === 'CO') && last.ligands.some((l) => l !== 'H') ? boxedParts(turned, last) : null;
   }
   // (a phosphine or an amide whose letters spell a metal, [PtBu2Me], [NiPr2], is no complex)
-  if (label.startsWith('[') && (startsAsGroup(label) || /^\[Pt-?Bu(?:\d?|2(?:Me|Et|Ph|Cy|H)|(?:Me|Et|Ph|Cy|H)2)\]$/.test(label))) return null;
+  const inBrackets = label.slice(ONIUM_BEFORE.exec(label)?.[0].length ?? 0);
+  if (inBrackets.startsWith('[') && (startsAsGroup(inBrackets) || /^\[Pt-?Bu(?:\d?|2(?:Me|Et|Ph|Cy|H)|(?:Me|Et|Ph|Cy|H)2|Bu3)\]/.test(inBrackets))) return null;
   // (a complex in its square brackets, with what stands beside it: [Cu(MeCN)4]BF4, K2[PtCl4], [Fe(CO)5])
   const boxed = bracketedComplex(label);
   if (!boxed) {
@@ -357,7 +359,7 @@ const takesThreeIodides = (z: number, ligands: string[], x: number): boolean => 
   && ([46, 78].includes(z) ? x === 1 : x === 0 && ![28, 29, 47, 30, 48, 80].includes(z));
 
 /** Cations that are no metal, each 1+, before a complex anion in square brackets: ammonium, tetraalkylammonium, phosphonium and an acid's H+ ((NH4)2[PtCl6], NBu4[PtCl4], H2[PtCl6]). */
-const ONIUM_BEFORE = /^(?:H([2-9]?)|(NH4|N(?:Me|Et|Pr|Bu|nBu)4|(?:Me|Et|Pr|Bu|nBu)4N|(?:P|As)Ph4|Ph4(?:P|As)|PPN)|\((NH4|N(?:Me|Et|Pr|Bu|nBu)4|(?:Me|Et|Pr|Bu|nBu)4N|(?:P|As)Ph4|Ph4(?:P|As)|PPN)\)([2-9]?)|\[(NH4|N(?:Me|Et|Pr|Bu|nBu)4|(?:Me|Et|Pr|Bu|nBu)4N|(?:P|As)Ph4|Ph4(?:P|As)|PPN)\]([2-9]?)) ?(?=\[)/;
+const ONIUM_BEFORE = /^(?:H([2-9]?)|(NH4|N\((?:n-?)?Bu\)4|N(?:Me|Et|Pr|n?Bu)4|(?:Me|Et|Pr|(?:n-?)?Bu)4N|HNEt3|(?:Et|Me)3NH|(?:P|As)Ph4|Ph4(?:P|As)|PPN|[Pp]yH)|\((NH4|N\((?:n-?)?Bu\)4|N(?:Me|Et|Pr|n?Bu)4|(?:Me|Et|Pr|(?:n-?)?Bu)4N|HNEt3|(?:Et|Me)3NH|(?:P|As)Ph4|Ph4(?:P|As)|PPN|[Pp]yH)\)([2-9]?)|\[(NH4|N\((?:n-?)?Bu\)4|N(?:Me|Et|Pr|n?Bu)4|(?:Me|Et|Pr|(?:n-?)?Bu)4N|HNEt3|(?:Et|Me)3NH|(?:P|As)Ph4|Ph4(?:P|As)|PPN|[Pp]yH)\]([2-9]?)) ?(?=\[)/;
 
 /** The cations a label starts with (the K2 of K2[PtCl4] or K2PtCl4, or the ammoniums of (NH4)2[PtCl6]), as counterions, and where the complex starts after them. */
 function leadingCations(label: string): { counter: { name: string; minus: number }[]; end: number } {
@@ -450,6 +452,8 @@ function bracketedComplex(label: string): BoxedComplex | null {
   const n = q ? null : /^[2-9](?=[A-Z([])/.exec(m[2])?.[0];
   const after = anionsIn(m[2].slice(q?.[0].length ?? n?.length ?? 0).trim());
   if (!after || charge === 0) return null;
+  // (an ammonium or an H before it and an anion after it, H[AuCl4]Cl, is no salt of one complex)
+  if (after.counter.length && before.counter.some((c) => FIXED_CATIONS[c.name] === undefined)) return null;
   return { ion: m[1], count: Number(n ?? 1), charge, counter: [...before.counter, ...after.counter], iodides: after.iodides };
 }
 
