@@ -20,8 +20,8 @@ import { minOf } from './min-max';
 export function dxfXml(l: CfLook): string {
   // (one set off, over cells that have it on, is said with its value: ECMA-376 part 1, 18.8.2 b, 18.8.26 i, 18.4.13 u)
   const on = (tag: string, v: boolean | undefined, off: string) => (v === undefined ? '' : v ? `<${tag}/>` : `<${tag} val="${off}"/>`);
-  const font = `${on('b', l.bold, '0')}${on('i', l.italic, '0')}${on('u', l.underline, 'none')}${l.color ? `<color rgb="FF${hex6(l.color)}"/>` : ''}`;
-  return `<dxf>${font ? `<font>${font}</font>` : ''}${l.fill ? `<fill><patternFill><bgColor rgb="FF${hex6(l.fill)}"/></patternFill></fill>` : ''}</dxf>`;
+  const font = `${on('b', l.bold, '0')}${on('i', l.italic, '0')}${on('u', l.underline, 'none')}${l.color ? `<color rgb="FF${hex6(l.color)}"/>` : ''}${l.fileLook?.font ?? ''}`;
+  return `<dxf>${font ? `<font>${font}</font>` : ''}${l.fileLook?.numFmt ?? ''}${l.fill ? `<fill><patternFill><bgColor rgb="FF${hex6(l.fill)}"/></patternFill></fill>` : ''}${l.fileLook?.alignment ?? ''}${l.fileLook?.border ?? ''}${l.fileLook?.protection ?? ''}</dxf>`;
 }
 
 const CF_OPS: Record<CfOp, string> = { gt: 'greaterThan', ge: 'greaterThanOrEqual', lt: 'lessThan', le: 'lessThanOrEqual', eq: 'equal', ne: 'notEqual', between: 'between', notBetween: 'notBetween' };
@@ -133,7 +133,7 @@ export function condFormatsXml(rules: CondFormat[], dxf: (l: CfLook) => number, 
         rule = withLook(`type="top10" rank="${r.n}"${r.percent ? ' percent="1"' : ''}${r.bottom ? ' bottom="1"' : ''}`);
         break;
       case 'average':
-        rule = withLook(`type="aboveAverage"${r.below ? ' aboveAverage="0"' : ''}`);
+        rule = withLook(`type="aboveAverage"${r.below ? ' aboveAverage="0"' : ''}${r.equal ? ' equalAverage="1"' : ''}${r.stdDev ? ` stdDev="${r.stdDev}"` : ''}`);
         break;
       case 'duplicates':
         rule = withLook(`type="${r.unique ? 'uniqueValues' : 'duplicateValues'}"`);
@@ -193,6 +193,29 @@ const tableStyleXml = (t: TableDef) =>
 
 // ---------------------------------------------------------------- reading
 
+/** The parts of a dxf's font a look here holds. */
+const FONT_READ = new Set(['b', 'i', 'u', 'color']);
+
+/** A rule with the numbers its test or its limits compare with changed by `fn` (dates counted from another day). */
+export function withRuleNumbers(cf: CondFormat, fn: (v: number) => number): CondFormat {
+  const r = cf.rule;
+  const value = <T extends number | string | undefined>(v: T): T => (typeof v === 'number' ? fn(v) as T : v);
+  const at = <T extends CfValue | undefined>(v: T): T => (v?.type === 'num' && v.value !== undefined ? { ...v, value: fn(v.value) } : v);
+  switch (r.kind) {
+    case 'cells': return { ...cf, rule: { ...r, value: value(r.value), ...(r.value2 !== undefined ? { value2: value(r.value2) } : {}) } };
+    case 'scale': return { ...cf, rule: { ...r, stops: r.stops.map((s) => ({ ...s, at: at(s.at) })) } };
+    case 'bar': return { ...cf, rule: { ...r, ...(r.min ? { min: at(r.min) } : {}), ...(r.max ? { max: at(r.max) } : {}) } };
+    case 'icons': return r.limits ? { ...cf, rule: { ...r, limits: [at(r.limits[0]), at(r.limits[1])] } } : cf;
+    default: return cf;
+  }
+}
+
+/** Whether a look has something shown in Excel and not here (what it only turns off, or old settings for wide text, doesn't count). */
+export function hidesLook(look: CfLook | undefined): boolean {
+  const { font, ...more } = look?.fileLook ?? {};
+  return Object.keys(more).length > 0 || !!font?.replace(/<(?:condense|extend)\b[^>]*>|<\w+ val="(?:0|false|none)"\/>/g, '');
+}
+
 /** The highlight looks (dxfs) of a styles part. `colour` reads a colour element. */
 export function readDxfs(styles: Document | null, colour: (el: Element | null) => string | undefined): CfLook[] {
   if (!styles) return [];
@@ -215,6 +238,12 @@ export function readDxfs(styles: Document | null, colour: (el: Element | null) =
       const c = colour(kid(pf, 'bgColor')) ?? colour(kid(pf, 'fgColor'));
       if (c) look.fill = c;
     }
+    // what a look here can't hold: kept as the file has it
+    const excel: NonNullable<CfLook['fileLook']> = {};
+    const more = kids(font).filter((x) => !FONT_READ.has(x.localName)).map((x) => mainXml(x)).join('');
+    if (more) excel.font = more;
+    for (const name of ['numFmt', 'alignment', 'border', 'protection'] as const) { const el = kid(d, name); if (el) excel[name] = mainXml(el); }
+    if (Object.keys(excel).length) look.fileLook = excel;
     return look;
   });
 }
@@ -325,7 +354,7 @@ export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Elemen
           const min = limit(0), max = limit(1);
           if (min === null || max === null) break;
           rule = { kind: 'bar', color: colour(kid(db, 'color')) ?? '#638ec6', gradient: onOff(db14?.getAttribute('gradient'), true),
-            ...(min && min.type !== 'auto' ? { min } : {}), ...(max && max.type !== 'auto' ? { max } : {}), ...(db?.getAttribute('showValue') === '0' ? { barOnly: true } : {}) };
+            ...(min && min.type !== 'auto' ? { min } : {}), ...(max && max.type !== 'auto' ? { max } : {}), ...(!onOff(db?.getAttribute('showValue'), true) ? { barOnly: true } : {}) };
           break;
         }
         case 'iconSet':
@@ -358,11 +387,13 @@ export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Elemen
           break;
         }
         case 'top10':
-          rule = { kind: 'top', n: Number(c.getAttribute('rank') ?? 10), ...(c.getAttribute('percent') === '1' ? { percent: true } : {}), ...(c.getAttribute('bottom') === '1' ? { bottom: true } : {}), look };
+          rule = { kind: 'top', n: Number(c.getAttribute('rank') ?? 10), ...(onOff(c.getAttribute('percent')) ? { percent: true } : {}), ...(onOff(c.getAttribute('bottom')) ? { bottom: true } : {}), look };
           break;
-        case 'aboveAverage':
-          rule = { kind: 'average', ...(c.getAttribute('aboveAverage') === '0' ? { below: true } : {}), look };
+        case 'aboveAverage': {
+          const sd = Number(c.getAttribute('stdDev') ?? 0);
+          rule = { kind: 'average', ...(!onOff(c.getAttribute('aboveAverage'), true) ? { below: true } : {}), ...(sd > 0 && Number.isInteger(sd) ? { stdDev: sd } : onOff(c.getAttribute('equalAverage')) ? { equal: true } : {}), look };
           break;
+        }
         case 'duplicateValues': case 'uniqueValues':
           rule = { kind: 'duplicates', ...(type === 'uniqueValues' ? { unique: true } : {}), look };
           break;
@@ -374,7 +405,7 @@ export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Elemen
           break;
       }
       if (!rule) { skipped++; continue; }
-      found.push({ priority: Number(c.getAttribute('priority') ?? 9999), cf: newCondFormat(ranges, rule, c.getAttribute('stopIfTrue') === '1') });
+      found.push({ priority: Number(c.getAttribute('priority') ?? 9999), cf: newCondFormat(ranges, rule, onOff(c.getAttribute('stopIfTrue'))) });
     }
   }
   for (const { rule: c, sqref } of only14) {
@@ -382,7 +413,7 @@ export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Elemen
     if (!ranges.length) continue;
     const rule = c.getAttribute('type') === 'iconSet' ? readIconSet(kid(c, 'iconSet')) : null;
     if (!rule) { skipped++; continue; }
-    found.push({ priority: Number(c.getAttribute('priority') ?? 9999), cf: newCondFormat(ranges, rule, c.getAttribute('stopIfTrue') === '1') });
+    found.push({ priority: Number(c.getAttribute('priority') ?? 9999), cf: newCondFormat(ranges, rule, onOff(c.getAttribute('stopIfTrue'))) });
   }
   found.sort((a, b) => a.priority - b.priority);
   return { rules: found.map((f) => f.cf), skipped };

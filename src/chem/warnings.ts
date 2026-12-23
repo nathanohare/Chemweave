@@ -148,7 +148,7 @@ function laterJoins(doc: Doc, a: Atom, ext: number, donated: boolean): { taken: 
   for (const bid of doc.adj.get(a.id) ?? []) {
     const b = doc.bonds.get(bid)!;
     const end = ends.get(bid);
-    if (end) { if (end.gives && !donated) taken += joinValence(b); continue; }
+    if (end) { if (end.gives && !donated && !outsideValence(b)) taken += joinValence(b); continue; }
     const ch = b.a1 === a.id ? b.beginAttach : b.a2 === a.id ? b.endAttach : undefined;
     if (!ch) continue;
     const toMetal = otherIsMetal(doc, b, a.id);

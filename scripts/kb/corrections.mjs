@@ -57,7 +57,7 @@ export const CORRECTIONS = {
   24722: { formula: 'C8H19O3PS2', mw: 258.33, smiles: null }, // Demeton: demeton-O and demeton-S
   24692: { formula: 'C6H15O3PS2', mw: 230.28, smiles: null }, // Metasystox: demeton-O-methyl and demeton-S-methyl
   156614068: { formula: 'C18H24N2O6', mw: 364.40, smiles: null }, // Dinocap: dinitro(octyl)phenyl crotonates
-  9920327: { formula: 'C48H72O14', mw: 873.09, smiles: null }, // Abamectin: by its main component, avermectin B1a (at least 80%), as it is sold and dosed
+  9920327: { name: 'Abamectin (component B1a)', formula: 'C48H72O14', mw: 873.09, smiles: null }, // Abamectin: by its main component, avermectin B1a (at least 80%), as it is sold and dosed
   22833307: { formula: 'C12H24', mw: 168.32, smiles: null }, // Propene tetramer: the dodecenes
   // mixtures of different compounds, a polymer, minerals and an alloy of varying composition: no formula or mass of their own
   73422990: { formula: null, mw: null, smiles: null }, // 1,3-Dichloropropene with 1,2-dichloropropane
@@ -76,8 +76,8 @@ export const CORRECTIONS = {
   53393272: { name: 'Potassium osmate dihydrate', mw: 368.45 }, // K2OsO4·2H2O
   23689119: { name: 'Monosodium glutamate monohydrate', density: null }, // (the density is no density)
   73415808: { name: 'Antimony potassium tartrate trihydrate' },
-  38078: { name: 'Glyphosate isopropylammonium (Roundup)' }, // the salt; Roundup is its solution
-  14817: { name: 'Phosphorus pentasulfide (P4S10)', mw: 444.50 },
+  38078: { name: 'Glyphosate isopropylammonium (Roundup)', smiles: 'CC(C)[NH3+].O=C([O-])CNCP(=O)(O)O' }, // the salt; Roundup is its solution
+  14817: { name: 'Phosphorus pentasulfide (P4S10)', mw: 444.50, also: 'P2S5' },
   8071: { name: '1,2-Dimethoxyethane (ethylene glycol dimethyl ether)' }, // in the table under both names before
   // another compound's formula
   73415800: { formula: 'CaO3Si', mw: 116.16, smiles: 'O=[Si]([O-])[O-].[Ca+2]' }, // Calcium silicate: the values are CaSiO3's; the record was Ca(H3SiO4)2
@@ -111,7 +111,7 @@ export const CORRECTIONS = {
   71586776: { formula: null, mw: null, smiles: null }, // Copper naphthenate
   3467: { formula: null, mw: null, smiles: null }, // Gentamicin: C1, C1a and C2
   131842327: { formula: null, mw: null, smiles: null }, // Mica-group minerals
-  121596494: { formula: null, mw: null, smiles: null }, // Perlite
+  121596494: { formula: null, mw: null, smiles: null, density: { text: '0.05-0.3 (expanded)', source: 'NIOSH' } }, // Perlite, expanded: NIOSH gives the crude mineral's 2.2-2.4 before it
   5284469: { formula: null, mw: null, smiles: null }, // Toxaphene
   131633415: { formula: null, mw: null, smiles: null }, // Amosite asbestos
   3086051: { formula: null, mw: null, smiles: null }, // Bacillomycin
@@ -119,7 +119,7 @@ export const CORRECTIONS = {
   20715017: { formula: null, mw: null, smiles: null }, // Iron sorbitex
   31339: { formula: null, mw: null, smiles: null }, // Sucrose acetate isobutyrate
   // a value of another compound, or of another form
-  46893156: { mw: 886.13, vp: null, mp: null, density: null }, // Emamectin: the benzoate's
+  46893156: { name: 'Emamectin (component B1a)', mw: 886.13, vp: null, mp: null, density: null }, // Emamectin: the benzoate's
   117971: { mp: null, flash: null }, // 1,5-Diisopropylnaphthalene: the 2,6 isomer's
   11192: { mw: 183.47, density: null }, // Zinc acetate: zinc sulfide's
   // molar masses PubChem gives to three figures or fewer

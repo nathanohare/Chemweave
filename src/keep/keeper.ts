@@ -344,8 +344,8 @@ export class Keeper {
   }
 
   /** What a tab's recovery copy says about it besides its contents (recovery.ts Copyable). */
-  private flagsOf(t: Tab): { v3000: boolean; ketJson: boolean; autoSave?: boolean; paused: boolean } {
-    return { v3000: !!t.v3000, ketJson: !!t.ketJson, autoSave: t.autoSave ?? undefined, paused: this.paused.has(t.id) };
+  private flagsOf(t: Tab): { v3000: boolean; ketJson: boolean; wordInside: boolean; autoSave?: boolean; paused: boolean } {
+    return { v3000: !!t.v3000, ketJson: !!t.ketJson, wordInside: !!t.wordInside, autoSave: t.autoSave ?? undefined, paused: this.paused.has(t.id) };
   }
 
   /**
@@ -377,7 +377,7 @@ export class Keeper {
     const tabs: Copyable[] = ws.fileTabs.map((t) => ({
       id: t.id, get name() { return t.name; }, mode: t.mode, get path() { return t.ref.kind === 'path' ? t.ref.path : null; }, get stamp() { return t.stamp; },
       dirty: t.dirty, get token() { return ws.token(t); }, copy: () => ws.copyOf(t), get held() { return !!host.lent?.(t); },
-      get v3000() { return !!t.v3000; }, get ketJson() { return !!t.ketJson; }, get autoSave() { return flags(t).autoSave; }, get paused() { return flags(t).paused; },
+      get v3000() { return !!t.v3000; }, get ketJson() { return !!t.ketJson; }, get wordInside() { return !!t.wordInside; }, get autoSave() { return flags(t).autoSave; }, get paused() { return flags(t).paused; },
     }));
     return this.recovery.copy(tabs).finally(() => this.tellUncopied());
   }
@@ -1135,6 +1135,8 @@ export class Keeper {
             // written as its file was: a V3000 molfile, a Ketcher .json (the copy is a .cdxml, which can't say)
             if (t.v3000) tab.v3000 = true;
             if (t.ketJson) tab.ketJson = true;
+            // (a Word file named .rtf or .odt: Save still asks for a .docx, not written over in that format)
+            if (t.wordInside) tab.wordInside = true;
             if (t.autoSave !== undefined) tab.autoSave = t.autoSave;
             // (a copy says what its tab held some time before the app stopped, and the file may have been left
             // as it was on purpose, by a Save As just after: AutoSave never writes a reopened copy over it. It
