@@ -1,4 +1,4 @@
-// The speed check on pull requests: compares two runs of bench/core.bench.ts (the pull request's
+// The speed check on the pull request into main: compares two runs of bench/core.bench.ts (the pull request's
 // code and the code it would merge into, timed on the same machine, taking turns) and fails when
 // any measure got more than 40% slower (a higher step for measures with two speeds, STEP_LIMITS; two runs of the same code can differ by up to 30%). Each
 // measure's fastest run over all the files for a side is compared, which shakes off most of the

@@ -4,7 +4,7 @@
 
 import type { Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
 import * as rt from '../richtext';
-import { ListCounter, cleanPara, continuesLine, fitParas, listInfo, paraCount, paraRange, splitParagraphs } from '../text/paragraphs';
+import { ListCounter, cleanPara, onceEach, continuesLine, fitParas, listInfo, paraCount, paraRange, splitParagraphs } from '../text/paragraphs';
 import { coveringCell, isCovered, rowHeights, rowSpanOf, spanOf } from '../table';
 import { nextObjectId, objectOffsets, objectRun, paraFromStyle, PARA_KEYS, styleOf, type DocObject, type DocText, type NamedStyle } from './document';
 import type { CellBlock } from './table-styles';
@@ -191,10 +191,10 @@ const cleanStyle = (s: rt.RunStyle): rt.RunStyle => {
 /** A paragraph's index entries and marked citations (References ▸ Mark Entry, Mark Citation), which go with its text. */
 type Marks = Pick<ParaStyle, 'xe' | 'ta'>;
 
-/** `b`'s marks added to `a`'s. */
+/** `b`'s marks added to `a`'s; one that says the same as one there is not put in again, as the index lists them once. */
 function withMarks(a: Marks, b: Marks | undefined): Marks {
   if (!b?.xe?.length && !b?.ta?.length) return a;
-  return { ...(a.xe || b.xe?.length ? { xe: [...(a.xe ?? []), ...(b.xe ?? [])] } : {}), ...(a.ta || b.ta?.length ? { ta: [...(a.ta ?? []), ...(b.ta ?? [])] } : {}) };
+  return { ...(a.xe || b.xe?.length ? { xe: onceEach(a.xe, b.xe) } : {}), ...(a.ta || b.ta?.length ? { ta: onceEach(a.ta, b.ta) } : {}) };
 }
 
 /**
