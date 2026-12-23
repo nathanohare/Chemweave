@@ -857,7 +857,7 @@ function romanValue(s: string): number {
 /** The numbering scheme of a Word list with these levels: the usual 1. a. i. (undefined), one of the library's, or its own. */
 function wordScheme(levels: (SchemeLevel | undefined)[]): string | undefined {
   const fits = LIST_SCHEMES.find((s) => levels.every((l, i) => !l || sameLook(l, s.levels[i])));
-  return (fits ? fits.id : ownSchemeId(LIST_SCHEMES[0].levels.map((l, i) => levels[i] ?? l))) || undefined;
+  return (fits ? fits.id : ownSchemeId(LIST_SCHEMES[0].levels.map((_l, i) => levels[i]))) || undefined;
 }
 
 /** The bullet or number Word writes in front of a list item (null if it has none). */

@@ -132,7 +132,7 @@ export function tokenize(src: string): Token[] {
   return out;
 }
 
-/** A reference starting at position i: [sheet!]A1, A1:B2, A:C. */
+/** A reference starting at position i: [sheet!]A1, A1:B2, A:C, 3:5. */
 function readRef(src: string, i: number): { ref: RefToken; end: number } | null {
   let j = i;
   let sheet: string | undefined;
@@ -177,6 +177,17 @@ function readRef(src: string, i: number): { ref: RefToken; end: number } | null 
       };
     }
   }
+  // whole rows, 3:5: all their cells (the columns never move)
+  m = /^(\$?)(\d{1,7}):(\$?)(\d{1,7})/.exec(s);
+  if (m && ends(m[0].length)) {
+    const r1 = Number(m[2]) - 1, r2 = Number(m[4]) - 1;
+    if (r1 >= 0 && r2 >= 0 && r1 < MAX_ROWS && r2 < MAX_ROWS) {
+      return {
+        ref: { sheet, kind: 'range', a: { row: r1, col: 0, absRow: m[1] === '$', absCol: true }, b: { row: r2, col: MAX_COLS - 1, absRow: m[3] === '$', absCol: true } },
+        end: j + m[0].length,
+      };
+    }
+  }
   m = /^\$?[A-Za-z]{1,3}\$?\d{1,7}/.exec(s);
   if (m && ends(m[0].length)) {
     const a = parseCellRef(m[0]);
@@ -195,12 +206,17 @@ function sheetText(sheet: string): string {
   return at < 0 ? quoteSheet(sheet) : quoteSheets(sheet.slice(0, at), sheet.slice(at + 1));
 }
 
+/** Is a reference whole rows (3:5, or $A3:$XFD5, which is the same)? Columns put in or taken out never change it. */
+export const isWholeRows = (r: RefToken): boolean => r.kind === 'range' && r.a.col === 0 && r.a.absCol && r.b!.col === MAX_COLS - 1 && r.b!.absCol;
+
 /** A reference written out again. */
 export function refText(r: RefToken): string {
   const pre = r.sheet !== undefined ? `${sheetText(r.sheet)}!` : '';
   if (r.broken) return `${pre}#REF!`;
   if (r.kind === 'cell') return pre + formatCellRef(r.a) + (r.spill ? '#' : '');
   if (r.kind === 'cols') return `${pre}${r.a.absCol ? '$' : ''}${colName(r.a.col)}:${r.b!.absCol ? '$' : ''}${colName(r.b!.col)}`;
+  // (as Excel writes them)
+  if (isWholeRows(r)) return `${pre}${r.a.absRow ? '$' : ''}${r.a.row + 1}:${r.b!.absRow ? '$' : ''}${r.b!.row + 1}`;
   return `${pre}${formatCellRef(r.a)}:${formatCellRef(r.b!)}`;
 }
 
@@ -403,6 +419,28 @@ export function shiftRef(r: RefToken, dr: number, dc: number): RefToken {
   return { ...r, a, b: b ?? undefined };
 }
 
+/** Has a reference a part with no $ (whole columns have no rows)? */
+export const isRelativeRef = (r: RefToken): boolean => !r.broken && [r.a, r.b].some((c) => !!c && (!c.absCol || (r.kind !== 'cols' && !c.absRow)));
+
+/**
+ * A defined name's reference as the cell at (row, col) reads it. A name's references are kept as an .xlsx file has them, as
+ * cell A1 reads them: the parts with no $ count from the cell using the name, and go round the sheet's edges as in Excel
+ * (=XFD1 is the cell to the left). Negative numbers turn what a cell reads back into what is kept.
+ */
+export function nameRefAt(r: RefToken, row: number, col: number): RefToken {
+  if (r.broken || (!row && !col)) return r;
+  const round = (n: number, size: number) => ((n % size) + size) % size;
+  const move = (c: CellRef): CellRef => ({
+    ...c,
+    row: c.absRow || r.kind === 'cols' ? c.row : round(c.row + row, MAX_ROWS),
+    col: c.absCol ? c.col : round(c.col + col, MAX_COLS),
+  });
+  return { ...r, a: move(r.a), ...(r.b ? { b: move(r.b) } : {}) };
+}
+
+/** A defined name's formula as the cell at (row, col) reads it (nameRefAt), as Name Manager shows it. */
+export const nameFormulaAt = (text: string, row: number, col: number): string => (row || col ? mapRefs(text, (r) => (isRelativeRef(r) ? nameRefAt(r, row, col) : r)) : text);
+
 /**
  * A formula copied from (fromRow, fromCol) to (toRow, toCol) with Paste Special's Transpose: its
  * relative references turn with the block, so a cell to its left becomes a cell above it.
@@ -430,17 +468,22 @@ export function transposeFormula(text: string, from: { row: number; col: number 
  * A formula's tree as if copied dr rows down and dc columns across: the same as shifting its
  * text and reading it again, without the reading (conditional formatting asks this of every cell).
  */
-export function shiftTree(n: Node, dr: number, dc: number): Node {
-  if (!dr && !dc) return n;
+export const shiftTree = (n: Node, dr: number, dc: number): Node => (dr || dc ? mapTree(n, (r) => shiftRef(r, dr, dc)) : n);
+
+/** A defined name's formula tree as the cell at (row, col) reads it (nameRefAt). */
+export const nameTreeAt = (n: Node, row: number, col: number): Node => (row || col ? mapTree(n, (r) => nameRefAt(r, row, col)) : n);
+
+/** A formula's tree with every reference passed through `fn`. */
+function mapTree(n: Node, fn: (r: RefToken) => RefToken): Node {
   switch (n.t) {
     case 'ref': {
-      const r = shiftRef(n.v, dr, dc);
+      const r = fn(n.v);
       return r.broken ? { t: 'err', v: '#REF!' } : { ...n, v: r };
     }
-    case 'neg': case 'pct': case 'at': return { t: n.t, x: shiftTree(n.x, dr, dc) };
-    case 'bin': return { t: 'bin', op: n.op, l: shiftTree(n.l, dr, dc), r: shiftTree(n.r, dr, dc) };
-    case 'fn': return { t: 'fn', name: n.name, args: n.args.map((x) => shiftTree(x, dr, dc)) };
-    case 'call': return { t: 'call', f: shiftTree(n.f, dr, dc), args: n.args.map((x) => shiftTree(x, dr, dc)) };
+    case 'neg': case 'pct': case 'at': return { t: n.t, x: mapTree(n.x, fn) };
+    case 'bin': return { t: 'bin', op: n.op, l: mapTree(n.l, fn), r: mapTree(n.r, fn) };
+    case 'fn': return { t: 'fn', name: n.name, args: n.args.map((x) => mapTree(x, fn)) };
+    case 'call': return { t: 'call', f: mapTree(n.f, fn), args: n.args.map((x) => mapTree(x, fn)) };
     default: return n;
   }
 }
@@ -470,7 +513,7 @@ const onSheet = (r: RefToken, home: string, sheet: string) => (r.sheet ?? home).
 export function adjustRef(r: RefToken, home: string, ch: SheetChange): RefToken {
   if (r.broken || !onSheet(r, home, ch.sheet)) return r;
   const key = ch.axis === 'row' ? 'row' : 'col';
-  if (r.kind === 'cols' && ch.axis === 'row') return r;
+  if (ch.axis === 'row' ? r.kind === 'cols' : isWholeRows(r)) return r;
   const pos = (c: CellRef) => c[key];
   const set = (c: CellRef, v: number): CellRef => ({ ...c, [key]: v });
   // a block typed backwards (A10:A5) is the same block put in order
@@ -503,6 +546,44 @@ export function adjustRef(r: RefToken, home: string, ch: SheetChange): RefToken 
   const newHi = hi > end ? hi - n : ch.at - 1;
   if (newHi < newLo) return { ...r, broken: true };
   return { ...r, a: set(r.a, newLo), b: set(r.b!, newHi) };
+}
+
+/**
+ * A defined name's reference after rows or columns of a sheet moved (`move`: what becomes of an ordinary reference). As in
+ * Excel, only the parts with a $ follow their cells: the others count from the cell using the name.
+ */
+export function moveNameRef(r: RefToken, axis: 'row' | 'col', move: (r: RefToken) => RefToken): RefToken {
+  const fixed = (c: CellRef) => (axis === 'row' ? c.absRow : c.absCol);
+  if (!isRelativeRef(r) || (r.kind === 'cols' && axis === 'row')) return move(r);
+  if (fixed(r.a) && (!r.b || fixed(r.b))) return move(r);
+  if (!r.b) return r;
+  // (one end of a block: $A$1:A1, the cells from A1 down to the one using the name)
+  const size = axis === 'row' ? MAX_ROWS : MAX_COLS;
+  const end = (c: CellRef, step: 1 | -1): CellRef | null => {
+    if (!fixed(c)) return c;
+    // (its row taken out: the block shrinks, to the first one left inside it)
+    // bounded: at most the sheet's rows or columns
+    for (let at = c[axis]; at >= 0 && at < size; at += step) {
+      const to = move({ ...r, kind: 'cell', a: { ...c, [axis]: at }, b: undefined });
+      if (!to.broken) return { ...c, [axis]: to.a[axis] };
+    }
+    return null;
+  };
+  const a = end(r.a, 1), b = end(r.b, -1);
+  return a && b ? { ...r, a, b } : { ...r, broken: true };
+}
+
+/**
+ * A defined name's reference after a block was cut and pasted (`move`: what becomes of an ordinary reference). A fixed one follows
+ * the block; one with a part that counts from the cell using the name does only where the block holds it for every cell: $B1
+ * when the whole of column B moved.
+ */
+export function moveNameRefWith(r: RefToken, block: { r1: number; c1: number; r2: number; c2: number }, move: (r: RefToken) => RefToken): RefToken {
+  if (!isRelativeRef(r)) return move(r);
+  const ends = r.b ? [r.a, r.b] : [r.a];
+  const cols = ends.every((c) => c.absCol), rows = r.kind !== 'cols' && ends.every((c) => c.absRow);
+  const whole = cols ? block.r1 === 0 && block.r2 >= MAX_ROWS - 1 : rows && block.c1 === 0 && block.c2 >= MAX_COLS - 1;
+  return whole ? move(r) : r;
 }
 
 /**

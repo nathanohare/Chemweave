@@ -24,14 +24,15 @@ export class SheetViews {
 
   private get view(): SheetView { return this.host.view; }
 
-  /** Change the sheet's view settings (kept with the sheet, and undoable as Excel saves them). */
-  private set(label: string, patch: Partial<SheetViewOpts>): void {
-    this.host.edit(label, (s) => {
+  /** Change the sheet's view settings (kept with the sheet, and undoable as Excel saves them). False: held back, as a cell's entry isn't allowed. */
+  private set(label: string, patch: Partial<SheetViewOpts>): boolean {
+    const done = this.host.edit(label, (s) => {
       const o: SheetViewOpts = { ...s.viewOpts, ...patch };
       for (const k of Object.keys(o) as (keyof SheetViewOpts)[]) if (o[k] === undefined) delete o[k];
       s.setViewOpts(Object.keys(o).length ? o : null);
-    });
-    this.view.focus();
+    }) !== false;
+    if (done) this.view.focus();
+    return done;
   }
 
   layout(which: 'normal' | 'pageLayout' | 'pageBreakPreview'): void {
@@ -39,8 +40,8 @@ export class SheetViews {
     if (!s || s.dashboard) return;
     const cur = s.viewOpts?.layout ?? 'normal';
     if (cur === which) return;
-    this.set(which === 'normal' ? 'Normal View' : which === 'pageLayout' ? 'Page Layout View' : 'Page Break Preview', { layout: which === 'normal' ? undefined : which });
-    if (which === 'pageLayout' && (s.frozen.rows || s.frozen.cols)) this.host.flash('Frozen panes are not shown in Page Layout view; they return in Normal view.');
+    const done = this.set(which === 'normal' ? 'Normal View' : which === 'pageLayout' ? 'Page Layout View' : 'Page Break Preview', { layout: which === 'normal' ? undefined : which });
+    if (done && which === 'pageLayout' && (s.frozen.rows || s.frozen.cols)) this.host.flash('Frozen panes are not shown in Page Layout view; they return in Normal view.');
   }
 
   toggle(what: 'gridlines' | 'headings'): void {

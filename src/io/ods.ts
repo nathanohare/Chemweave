@@ -9,7 +9,7 @@ import { xmlPart } from './xml';
 import { Workbook, CellStyle, type CompareOp, type Condition, type Filter, type Sheet } from '../sheet/workbook';
 import type { CellNote } from '../sheet/notes';
 import { fixSheetNames, parseRange, quoteSheet, quoteSheets, rangeName, Range, MAX_COLS, MAX_ROWS } from '../sheet/refs';
-import { formulaRefs, normalizeFormula, parseFormula } from '../sheet/formula';
+import { formulaRefs, nameFormulaAt, normalizeFormula, parseFormula } from '../sheet/formula';
 import { maxOf } from './min-max';
 import { dateSerial } from '../sheet/dates';
 import { isBuiltInName, nameProblem, type DefinedName } from '../sheet/names';
@@ -392,7 +392,9 @@ function readStyles(docs: (Document | null)[]): Styles {
       } else if (family === 'table-row') {
         const p = kid(st, 'table-row-properties');
         const h = lengthPx(p?.getAttributeNS(STYLE, 'row-height') ?? null);
-        if (h !== null && p?.getAttributeNS(STYLE, 'use-optimal-row-height') === 'false') out.rowHeights.set(name, h);
+        // (a row of no height is hidden, unless it says its height is fitted to what it holds)
+        const fits = p?.getAttributeNS(STYLE, 'use-optimal-row-height');
+        if (h !== null && (fits === 'false' || (h === 0 && fits !== 'true'))) out.rowHeights.set(name, h);
       } else if (family === 'table-cell') {
         const s: Record<string, unknown> = {};
         const t = kid(st, 'text-properties');
@@ -496,11 +498,11 @@ const NAME_LIKE = /^[\p{L}_][\p{L}\p{M}\p{N}_.]*$/u;
 function readNames(el: Element, renamed: ReadonlyMap<string, string>, sheets: ReadonlySet<string>, lost: LostNames, sheet?: Sheet): DefinedName[] {
   const out: DefinedName[] = [];
   const seen = new Set<string>();
-  const add = (name: string, text: string, fixed: boolean) => {
+  const add = (name: string, text: string, base: string | null) => {
     if (!name || !text || isBuiltInName(name) || seen.has(name.toLowerCase())) return;
     seen.add(name.toLowerCase());
     if (unusableName(name)) { lost.refused++; return; }
-    const formula = nameFormula(text, renamed, sheets, fixed);
+    const formula = nameFormula(text, renamed, sheets, base);
     if (formula === null) { lost.unread++; return; }
     out.push({ name, formula, ...(sheet ? { sheet } : {}) });
   };
@@ -509,12 +511,12 @@ function readNames(el: Element, renamed: ReadonlyMap<string, string>, sheets: Re
     const at = n.localName === 'named-range' ? tAttr(n, 'cell-range-address')?.trim() : '';
     const text = at ? `[${at}]` : n.localName === 'named-expression' ? tAttr(n, 'expression')?.trim() : '';
     // (with no base cell to count from, its cells are the ones written)
-    add(tAttr(n, 'name') ?? '', text ?? '', !tAttr(n, 'base-cell-address'));
+    add(tAttr(n, 'name') ?? '', text ?? '', tAttr(n, 'base-cell-address')?.trim() || null);
   }
   if (!sheet) for (const list of kids(el, 'database-ranges')) for (const n of kids(list, 'database-range')) {
     const name = tAttr(n, 'name') ?? '', at = tAttr(n, 'target-range-address')?.trim();
     // (LibreOffice's own for a sheet's filter, and one whose name no formula could use, are no names)
-    if (at && !/^__Anonymous_Sheet_DB__/i.test(name) && NAME_LIKE.test(name)) add(name, `[${at}]`, true);
+    if (at && !/^__Anonymous_Sheet_DB__/i.test(name) && NAME_LIKE.test(name)) add(name, `[${at}]`, null);
   }
   return out;
 }
@@ -522,18 +524,22 @@ function readNames(el: Element, renamed: ReadonlyMap<string, string>, sheets: Re
 /**
  * What a name stands for, as Excel's file has it, or null for what would damage that file or mean another thing there:
  * nothing, a cell of another file or of a sheet there isn't, a formula this program can't read, and a reference counted
- * from the name's base cell (table:base-cell-address: "the cell to the left"), as names here stand for fixed cells.
- * `fixed`: its references are fixed ones though written without $.
+ * from a base cell that can't be read. `base`: the name's base cell (table:base-cell-address), which its references with no $
+ * are written for ("the cell to the left"); with none, they are fixed ones though written without $.
  */
-function nameFormula(text: string, renamed: ReadonlyMap<string, string>, sheets: ReadonlySet<string>, fixed: boolean): string | null {
+function nameFormula(text: string, renamed: ReadonlyMap<string, string>, sheets: ReadonlySet<string>, base: string | null): string | null {
+  const fixed = base === null;
   const check = { sheets: new Set<string>(), external: false, relative: false };
   const plain = excelFromOpenFormula(text, renamed, { check });
   for (const r of formulaRefs(plain)) if (r.sheet !== undefined) check.sheets.add(r.sheet);
-  if (check.external || (check.relative && !fixed) || [...check.sheets].some((s) => !sheets.has(s.toLowerCase()))) return null;
+  const from = base !== null && check.relative ? formulaRefs(excelFromOpenFormula(`of:=[${base}]`))[0] : undefined;
+  if (check.external || (check.relative && !fixed && (from?.kind !== 'cell' || from.broken)) || [...check.sheets].some((s) => !sheets.has(s.toLowerCase()))) return null;
   let one = false;
   // (letters past A to Z, which Excel takes in a name and this program's reader doesn't, are no reason to leave it out)
   try { one = parseFormula(plain.replace(/[^\x00-\x7f]/g, 'a')).t === 'ref'; } catch { return null; }
-  const f = normalizeFormula(excelFromOpenFormula(text, renamed, { fixed }));
+  const written = normalizeFormula(excelFromOpenFormula(text, renamed, { fixed }));
+  // (kept as cell A1 reads them)
+  const f = from ? nameFormulaAt(written, -from.a.row, -from.a.col) : written;
   // (several blocks are a name's as Excel writes them, without the brackets round them)
   return one && f.startsWith('=(') && f.endsWith(')') ? `=${f.slice(2, -1)}` : f;
 }

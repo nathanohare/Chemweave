@@ -9,7 +9,7 @@ import { PICTURE_STANDIN_FLAT_NOTE } from './picture-note';
 import { pictureScale, placeholderPicture } from './picture-placeholder';
 import type { PictureWant } from './docx-write';
 import * as rt from '../richtext';
-import { acceptUnkept, parasAfterCuts, parseRev, revText } from '../document/revisions';
+import { acceptUnkept, hasChanges, paraHeads, parasAfterCuts, parseRev, revText } from '../document/revisions';
 import type { AuthorityMark, BorderLine, BorderSide, CellBorders, IndexMark, Justify, ParaBorders, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../document/document';
 import { asLinked, hasFirst, hasTitlePg, linkedHf, linkedInFile, ownFirstPage, sectionsOf, withKeptFirst, type Section } from '../document/sections';
@@ -184,6 +184,16 @@ const MAX_FORM_ITEMS = 25;
 
 const SYMBOLS: Record<string, string> = {
   emdash: '—', endash: '–', bullet: '•', lquote: '‘', rquote: '’', ldblquote: '“', rdblquote: '”', emspace: '\u2003', enspace: '\u2002', qmspace: '\u2005', '~': '\u00a0', '-': '', _: '‑', zwj: '\u200d', zwnj: '\u200c',
+};
+
+/**
+ * The kind of page numbers a piece of an index's line has, with commas between them: the letters before each (none for 12, 14-15; "S" for S3, S4), or
+ * "roman" for small Roman ones; null for anything else (a "C" before a 4 is an entry's word, not a page, and so may a small c, d or m be).
+ */
+const pageKind = (piece: string): string | null => {
+  const parts = piece.split(',').map((x) => x.trim()).filter(Boolean), own = /^[A-Za-z]{0,3}(?=\d)/.exec(parts[0] ?? '')?.[0];
+  if (!parts.length) return null;
+  return parts.every((p) => (own === undefined ? /^[ivxl]{1,10}(?:[-\u2013][ivxl]{1,10})?$/.test(p) : p.startsWith(own) && /^\d{1,6}(?:[-\u2013][A-Za-z]{0,3}\d{1,6})?$/.test(p.slice(own.length)))) ? own ?? 'roman' : null;
 };
 
 /** Open an RTF file as a document. */
@@ -575,7 +585,8 @@ class RtfReader {
   /** `edge` of each group round the one being read. */
   private edges: (BorderLine | null)[] = [];
   /** The line last given as a thick one (\\brdrth). */
-  private thickEdge: BorderLine | null = null;
+  /** The lines \\brdrth has made twice as thick (one can be left for a group inside it and gone on with). */
+  private thickEdges = new WeakSet<BorderLine>();
   /** The embedded objects being read (\\object), the innermost last, and whether each has shown something, and a picture. */
   private objects: { depth: number; shown: boolean; picture: boolean }[] = [];
   /** A nested table's row has just ended (\\nestrow): the {\\nonesttables\\par} after it ends it again. */
@@ -826,9 +837,23 @@ class RtfReader {
       let items = known.get(key);
       if (!items) known.set(key, (items = listItems(itemsOf(o))));
       const sep = o.kind === 'index' ? o.sep : undefined;
-      // (an index's own separator before its page numbers, as the comma listsAll knows)
-      const line = (x: string): string => { const i = sep ? x.lastIndexOf(sep) : -1; return i > 0 ? `${x.slice(0, i)}, ${x.slice(i + sep!.length)}` : x; };
-      if (listsAll(paras.slice(from, to).map((rs) => line(rt.plainText(rs))), items)) out.add(at);
+      const have = items;
+      // (an index's own separator before its page numbers, as the comma listsAll knows: a space can stand in the entry and between the numbers too,
+      // so the last place it stands at is tried, then the first with only page numbers after it)
+      const listed = (x: string): boolean => {
+        if (!sep) return listsAll([x], have);
+        const last = x.lastIndexOf(sep), as = (i: number) => i > 0 && listsAll([`${x.slice(0, i)}, ${x.slice(i + sep.length)}`], have);
+        if (as(last)) return true;
+        // (from the end, each piece between two separators read once)
+        let first = last, end = x.length, kind: string | null = null;
+        for (let i = last; i > 0; i = x.lastIndexOf(sep, i - 1)) { // bounded: each step goes back in the line
+          const k = pageKind(x.slice(i + sep.length, end));
+          if (k === null || (kind !== null && k !== kind)) break;
+          kind = k; first = end = i;
+        }
+        return as(first) || listsAll([x], have);
+      };
+      if (paras.slice(from, to).every((rs) => listed(rt.plainText(rs)))) out.add(at);
     }
     return out;
   }
@@ -2013,7 +2038,7 @@ class RtfReader {
   /** A word of the line being read (RTF 1.9.1, Paragraph Borders: its kind, \\brdrwN, its width in twips, and \\brdrcfN, its color); false, and the line is over, at any other word. */
   private borderWord(w: string, n: number | null): boolean {
     const e = this.edge!;
-    if (w === 'brdrw') { e.w = Math.min(12, Math.max(0.25, (n ?? 0) / TWIP)) * (this.thickEdge === e ? 2 : 1); return true; }
+    if (w === 'brdrw') { e.w = Math.min(12, Math.max(0.25, (n ?? 0) / TWIP)) * (this.thickEdges.has(e) ? 2 : 1); return true; }
     if (w === 'brdrcf') { e.color = (n ? this.colors[n] : undefined) ?? '#000000'; return true; }
     if (w === 'brsp') return true;
     const kind = borderKind(w);
@@ -2024,7 +2049,8 @@ class RtfReader {
     // (a kind not drawn here is kept by Word's name, as from a Word file)
     if (Object.hasOwn(WORD_BORDERS, w)) e.word = WORD_BORDERS[w]; else delete e.word;
     // (\\brdrth, a line twice as thick as its width says; the width can come after)
-    if (w === 'brdrth' && this.thickEdge !== e) { this.thickEdge = e; e.w *= 2; } else if (w !== 'brdrth' && this.thickEdge === e) { this.thickEdge = null; e.w /= 2; }
+    const thick = this.thickEdges.has(e);
+    if (w === 'brdrth' && !thick) { this.thickEdges.add(e); e.w *= 2; } else if (w !== 'brdrth' && thick) { this.thickEdges.delete(e); e.w /= 2; }
     return true;
   }
 
@@ -2087,9 +2113,10 @@ class RtfReader {
     });
     // (a level of bullets, or one the list leaves out, says nothing of the scheme of numbers that show the levels above them: 1.1.1 under two of bullets is the legal one's)
     const silent = (i: number) => !levels[i] || levels[i].nfc === 23 || levels[i].nfc === 255;
-    const showsAbove = levels.some((l, i) => !silent(i) && i > 0 && Array.from({ length: Math.min(i, 9) }, (_, k) => `%${k + 1}`).some((t) => l.text.includes(t)));
+    // (nine levels, as Word's: a damaged file's further ones say nothing)
+    const showsAbove = levels.slice(0, 9).some((l, i) => !silent(i) && i > 0 && Array.from({ length: Math.min(i, 9) }, (_, k) => `%${k + 1}`).some((t) => l.text.includes(t)));
     const known = LIST_SCHEMES.find((sc) => sc.levels.every((d, i) => (showsAbove && silent(i)) || (d.fmt === mine[i].fmt && d.text === mine[i].text)));
-    const id = known ? known.id || undefined : ownSchemeId(mine) ?? undefined;
+    const id = known ? known.id || undefined : ownSchemeId(mine.map((l, i) => (silent(i) ? undefined : l))) ?? undefined;
     this.schemeCache.set(levels, id);
     return id;
   }
@@ -3037,6 +3064,8 @@ class RtfWriter {
   /** Bookmark names a link or a field here goes to (in lower case, as Word compares them), and those written so far: each name once in the file. */
   private usedMarks = new Set<string>();
   private marksWritten = new Set<string>();
+  /** The bookmarks of text moved with Track Changes on: written where it was and where it is, as docx-write does, until that is accepted or rejected. */
+  private readonly movedMarks = new Set<string>();
   /** The caption numbers (SEQ) a cross-reference points at: each is written inside a bookmark, as docx-write.ts does, so the reference can be a REF field. */
   private refTargets = new Set<number>();
   /** Caption numbers whose bookmark paragraph() has started and the number's field has not yet ended, and those done. */
@@ -3061,6 +3090,8 @@ class RtfWriter {
   constructor(private t: DocText, private deps: RtfDeps, private listed: DocText = t) {
     // (a deleted table, box or note isn't in the file, whether deletions are shown or not: nothing in it is listed)
     this.notListed = (r) => !!deps.gone?.(r) || (r.obj !== undefined && parseRev(r.rev)?.kind === 'del');
+    const heads = hasChanges(t.runs) && t.paras.some((p) => p?.marks) ? paraHeads(t.runs) : [], met = new Set<string>(), put = new Set<string>();
+    t.paras.forEach((p, i) => { for (const m of heads.length ? p?.marks ?? [] : []) { const k = m.toLowerCase(); if (met.has(k) && (heads[i] === 'ins' || put.has(k))) this.movedMarks.add(k); met.add(k); if (heads[i] === 'ins') put.add(k); } });
     this.pageTotal = pageTotalOf(deps.pages, deps.pageCount) ?? 1;
     this.fields = savedFieldTexts(t, this.pageOf, this.pageTotal, deps.gone, this.seqCounts);
     for (const o of Object.values(t.objects)) if (o.kind === 'ref' && t.objects[o.target]?.kind === 'seq') this.refTargets.add(o.target);
@@ -3686,10 +3717,10 @@ class RtfWriter {
     return [...(ps.xe ?? []).map((m) => this.field(xeInstr(m), '')), ...(ps.ta ?? []).map((m) => this.field(taInstr(m), ''))].join('');
   }
 
-  /** A paragraph's bookmarks to write: each name once in the file; an old contents' _Toc mark no link goes to, or one now another heading's (not `own`), left out. */
+  /** A paragraph's bookmarks to write: each name once in the file (but movedMarks); an old contents' _Toc mark no link goes to, or one now another heading's (not `own`), left out. */
   private namedMarks(ps: ParaStyle, own?: string): string[] {
     return (ps.marks ?? []).filter((m) => {
-      if (!m || this.marksWritten.has(m.toLowerCase())) return false;
+      if (!m || (this.marksWritten.has(m.toLowerCase()) && !this.movedMarks.has(m.toLowerCase()))) return false;
       // (a caption mark of this program's own naming, read back from an earlier save: written fresh round the caption where one is pointed at, else not at all, unless a link here goes to it)
       // (or its fallback name, with a count before the number, where a link kept the usual one: ownRefName)
       if (this.ownRefName(m) && !this.usedMarks.has(m.toLowerCase())) return false;

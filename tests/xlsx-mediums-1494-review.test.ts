@@ -88,11 +88,12 @@ describe('1494 review ▸ names in .ods files', () => {
     expect(await written(book)).toEqual([['Across', 'SUM(\'Data:Größen\'!$A$1:$A$1)'], ['Größe', '\'Größen\'!$A$1'], ['Doppelt', 'Größe*2']]);
   });
 
-  it('counted from their base cell are left out and said; with no base cell their cells are fixed', async () => {
+  it('counted from their base cell are kept as cell A1 reads them; with no base cell their cells are fixed', async () => {
     // (Part 3, table:base-cell-address: Left1, written for C2, is the cell to the left of the one using it)
     const { book, warnings } = readOds(ods(data + names(range('Left1', '$Data.B2', '$Data.$C$2') + expr('Up', 'of:=[.A$1]*2', '$Data.$C$3') + range('Plain', 'Data.A1:Data.A3', ''))));
-    expect(listed(book)).toEqual([['Plain', '=Data!$A$1:$A$3']]);
-    expect(warnings.join(' ')).toContain('2 names were left out, as what they stand for can\'t be kept');
+    // (Up, written for C3, reads row 1 two columns to the left; both go round the sheet's edge from A1)
+    expect(listed(book)).toEqual([['Left1', '=Data!XFD1'], ['Up', '=XFC$1*2'], ['Plain', '=Data!$A$1:$A$3']]);
+    expect(warnings.some((w) => /name/.test(w))).toBe(false);
   });
 
   it('database ranges work as names; LibreOffice\'s own, and those with a named range of the same name, are passed over', async () => {
