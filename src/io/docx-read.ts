@@ -31,7 +31,7 @@ import { cleanBorders } from '../document/para-borders';
 import { gradFirst, gradientOk } from './docx-write';
 import { ACS_1996, type DocStyle } from '../style';
 import * as rt from '../richtext';
-import { NS, PackageReader, REL, bytesHash, kid, kids, rAttr, fromEmu, fromEmuOr, emuOf, EMU } from './ooxml';
+import { NS, PackageReader, REL, bytesHash, kid, kids, rAttr, fromEmu, fromEmuOr, emuOf, EMU, MAX_KEPT_NAME } from './ooxml';
 import { hashDistance, pngAverageHash, pngLookHash } from './png-hash';
 import { embeddable, obfuscate } from './font-embed';
 import { dataUrl, fromDataUrl, imageSize, pictureDataUrl, pictureMime } from '../render/images';
@@ -1580,6 +1580,7 @@ class DocxReader {
         const m = JSON.parse(d.textContent ?? '') as DocxModel;
         if (m?.app !== 'Chem Illustrator') continue;
         this.model = m;
+        m.floats = soundFloats(m.floats);
         if (Array.isArray(m.references)) this.liveRefs = m.references.map((r) => cleanRef(r));
         if (m.drawingStyle) this.drawingStyle = { ...ACS_1996, ...m.drawingStyle };
         return;
@@ -6120,6 +6121,19 @@ function usedControls(runs: TextRun[], paras: ParaStyle[], all: Record<string, C
   const controls: Record<string, ContentControl> = {};
   for (const id of used) if (all[id]) controls[id] = all[id];
   return { controls };
+}
+
+/**
+ * The names and groups kept for floating figures (DocxModel.floats), each of its own type and a name no longer than
+ * MAX_KEPT_NAME: every figure with that id is given them, and in a damaged file that can be a great many.
+ */
+function soundFloats(floats: unknown): DocxModel['floats'] {
+  if (!floats || typeof floats !== 'object') return undefined;
+  const text = (v: unknown) => (typeof v === 'string' ? v : undefined);
+  return Object.fromEntries(Object.entries(floats as Record<string, { group?: unknown; name?: unknown; was?: unknown } | null>).map(([id, f]) => {
+    const name = text(f?.name)?.slice(0, MAX_KEPT_NAME), was = text(f?.was);
+    return [id, { ...(Number.isSafeInteger(f?.group) ? { group: f!.group as number } : {}), ...(name !== undefined ? { name } : {}), ...(was !== undefined ? { was } : {}) }];
+  }));
 }
 
 /**

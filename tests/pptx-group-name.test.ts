@@ -57,6 +57,11 @@ describe("a group's name", () => {
     expect(renamed('Group 12').some((x) => x.grpName !== undefined)).toBe(false);
   });
 
+  it('is kept up to 1,000 characters, as every member has it', async () => {
+    const names = shapesOf(zipSync(await deck(['x'.repeat(20_000), 'x'.repeat(20_000)]))).filter((x) => x.grp !== undefined).map((x) => x.grpName!.length);
+    expect(names).toEqual([1000, 1000]);
+  });
+
   it("gives way to PowerPoint's own when the group was named there after a save here", async () => {
     const p = await deck(['Old', 'Old']);
     const x = strFromU8(p[SLIDE2]).replace('name="Old"', 'name="Group 12"');

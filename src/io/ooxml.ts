@@ -623,6 +623,9 @@ export function kids(el: Element | null | undefined, name?: string): Element[] {
 /** A formula's or reference's text in a file, without a leading = (Excel writes none; some other programs do: ECMA-376 part 1, 18.3.1.40). */
 export const bareFormula = (text: string | null | undefined): string => (text ?? '').replace(/^\s*=/, '');
 
+/** The most characters of a figure's or group's name kept with our own data in a Word or PowerPoint file, as many things in the file can be given one. */
+export const MAX_KEPT_NAME = 1000;
+
 /** The first child element with a local name, following a path of names. */
 export function kid(el: Element | null | undefined, ...path: string[]): Element | null {
   let cur: Element | null = el ?? null;

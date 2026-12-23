@@ -25,7 +25,7 @@ import { linesFromBorders, commonBorderWidth, tableBorders, tableShapeKey, share
 import { turnAbout, normDegrees, DEG, type Vec, type Rect } from '../geom';
 import { POINTS, rotation, selectionBox, snapshot, transform, mirrorX, mirrorY } from '../editor/arrange';
 import { BULLETS, autoNumLabel, ListCounter } from '../text/paragraphs';
-import { PackageError, PackageReader, NS, REL, kids, kid, rAttr, fromEmu, fromEmuOr, emuOf, bytesHash, sameBytes, runTextOf } from './ooxml';
+import { PackageError, PackageReader, NS, REL, kids, kid, rAttr, fromEmu, fromEmuOr, emuOf, bytesHash, sameBytes, runTextOf, MAX_KEPT_NAME } from './ooxml';
 import { PartRefused } from './xml';
 import { sameData, inBoxDy, putInBox, type BoxText } from '../model';
 import { SLIDE_SIZE_TYPES, FMT_TEXT, FMT_PARA, masterFmt, builtinLayout, isBuiltinLayout, layoutDef, type BuiltinLayout, type PlaceholderFmt } from '../deck/deck';
@@ -2259,7 +2259,7 @@ class Reader {
           if (kept !== null) this.ownGroups.push({ grp: kept, from: before, to: doc.idMark, tables: inGroup });
           const gName = kid(el, 'nvGrpSpPr', 'cNvPr')?.getAttribute('name')?.trim() ?? '';
           // (one PowerPoint names itself, or none: no name, not one saved here before PowerPoint changed the group)
-          const own = gName && !PPT_NAME.test(gName) ? gName : undefined;
+          const own = gName && !PPT_NAME.test(gName) ? gName.slice(0, MAX_KEPT_NAME) : undefined;
           for (const x of inGroup) if (x.grp !== undefined) { if (own) x.grpName = own; else delete x.grpName; }
           for (const m of [doc.atoms, doc.captions, doc.arrows, doc.shapes] as Map<number, { id: number; grp?: number; grpName?: string }>[]) {
             for (const x of m.values()) if (x.id >= before && x.grp !== undefined) { if (own) x.grpName = own; else delete x.grpName; }
@@ -5522,7 +5522,7 @@ function groupOfTag(tag: string | undefined): { g: number; name?: string; apart:
   try {
     const was = JSON.parse(tag ?? 'null') as { g?: unknown; name?: unknown; apart?: unknown } | null;
     if (!savedGroup(was?.g)) return null;
-    const name = typeof was.name === 'string' ? was.name.trim() : '';
+    const name = typeof was.name === 'string' ? was.name.trim().slice(0, MAX_KEPT_NAME) : '';
     return { g: was.g, ...(name ? { name } : {}), apart: was.apart === 1 };
   } catch { return null; }
 }
