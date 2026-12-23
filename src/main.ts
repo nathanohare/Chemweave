@@ -70,7 +70,8 @@ import { readCml } from './io/cml';
 import { ChemClient } from './chem/client';
 import type { FragmentResult } from './worker/chem-worker';
 import { COMMON_ADDUCTS } from './chem/hrms';
-import { pubchemName, pubchemCid, pubchemCompound, compoundPage, pubchemCidForCas } from './chem/pubchem';
+import { addLookups, lookupOf, type LookedUp } from './chem/lookup-smiles';
+import { foundAsText, pubchemName, pubchemFind, pubchemCompound, compoundPage, pubchemCidForCas } from './chem/pubchem';
 import { unreadPart } from './chem/name-error';
 import { CasMemory, readCas, casTypoMessage, structureForCas, casForStructure, type CasDeps, type CasFound } from './chem/cas';
 import { casHtml, casRuns, type CasState } from './ui/cas-panel';
@@ -311,7 +312,7 @@ import { LiveStereo } from './chem/live-stereo';
 import { STEREO_LEFT_OUT, askStereo, onStereoWorkedOut, retryStereo, setStereoEngine, stereoReady, tellStereo } from './chem/off-screen-stereo';
 import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle } from './chem/stereo';
 import { stereoLook, STEREO_SIZE_MAX, STEREO_SIZE_MIN } from './chem/stereo-look';
-import { DEFAULT_NUDGE, NUDGE_MAX, NUDGE_MIN, nudgeStep, type NudgePrefs, type WheelDoes } from './editor/input-prefs';
+import { DEFAULT_NUDGE, NUDGE_MAX, NUDGE_MIN, nudgeStep, setPageInput, type NudgePrefs, type WheelDoes } from './editor/input-prefs';
 import { keymap, COMMAND_NAMES, nameNudges, registerToolNames, displayChord, actionName, chordOf, watchLayout, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
 import { fieldKeepsUndo, fieldKeyHandler, fieldsSaved, fileKeyAction, historyKeyHandler, historyKeys, isTypingField, leaveTypedBox, watchFieldTyping, type FieldKeyMode } from './editor/field-keys';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, flushSettings, settingsLocation, exportText, importSettings, Settings, SLIDE_PANE_MIN, SLIDE_PANE_MAX, NOTES_MIN, NOTES_MAX, structuresAsOptions, toolboxScaleOf, TOOLBOX_SCALE_MIN, TOOLBOX_SCALE_MAX, WEB_LOOK } from './settings';
@@ -326,7 +327,7 @@ import { pageSizeFields, pageSizeOf } from './ui/page-size-fields';
 import { ACTION_LINKS, geoShapeStyle } from './design/geo';
 import { isInk } from './design/ink';
 import { BuildHint } from './ui/build-hint';
-import { alkylSwatch, bondEndSwatch, chargeClearSwatch, chargeOutsideSwatch, chargeSwatch, counterionSwatch, cursorAidSwatch, measureOf, mechanismPreview, methylSwatch, problemSwatch, saltSwatch, navigationPreview, schemePreview, pageGridPreview, stylePreview, SWATCH_W, SWATCH_H } from './ui/settings-previews';
+import { alkylSwatch, bondEndSwatch, chargeClearSwatch, chargeOutsideSwatch, chargeSwatch, counterionSwatch, nudgePreview, stereoSwatch, cursorAidSwatch, measureOf, mechanismPreview, methylSwatch, problemSwatch, saltSwatch, navigationPreview, schemePreview, pageGridPreview, stylePreview, SWATCH_W, SWATCH_H } from './ui/settings-previews';
 import { AUTO_STEPS_DEFAULTS, markPieces, stepAnims, stepClicks, stepPieces, type AutoStepsOptions, type StepPiece } from './deck/auto-steps';
 import { UpdateUI } from './ui/update-ui';
 import { canUpdate, appVersion, portableInfo, STAGE, UPDATE_CHANNELS, type UpdateChannel } from './updates';
@@ -2967,7 +2968,7 @@ async function insertActionButton(): Promise<void> {
   if (!d) { flash('Action buttons work in the slide show: use them in a presentation.'); return; }
   finishTyping();
   const i = d.index;
-  const slides = d.slides.map((s, k) => ({ link: `#slide=${s.id}`, label: `Slide ${k + 1}${slideTitle(d, k) ? `: ${slideTitle(d, k)}` : ''}` }));
+  const slides = d.slides.map((s, k) => ({ link: `#slide=${s.id}`, label: `Slide ${k + firstSlideNumber(d.settings)}${slideTitle(d, k) ? `: ${slideTitle(d, k)}` : ''}` }));
   const regions = (d.slides[i].canvas?.keys ?? []).map((k, n) => ({ link: `#key=${k.id}`, label: k.title?.trim() || `View ${n + 1}` }));
   const { actionLook, actionSet, askActionButton } = await import('./ui/action-button-dialog');
   const got = await askActionButton(slides, regions);
@@ -2998,7 +2999,7 @@ async function actionSettings(): Promise<void> {
   const shapes = [...editor.sel.shapes].map((id) => doc.shapes.get(id)).filter((s): s is Shape => !!s && takesAction(s));
   if (!d || !shapes.length) { flash('Select an action button, a shape or a box on a slide first (Insert ▸ Shapes ▸ Action buttons).'); return; }
   const cur = shapes[0].link ?? '';
-  const slides = d.slides.map((s, i) => ({ value: `#slide=${s.id}`, label: `Slide ${i + 1}${slideTitle(d, i) ? `: ${slideTitle(d, i)}` : ''}` }));
+  const slides = d.slides.map((s, i) => ({ value: `#slide=${s.id}`, label: `Slide ${i + firstSlideNumber(d.settings)}${slideTitle(d, i) ? `: ${slideTitle(d, i)}` : ''}` }));
   const jumps = [...Object.entries(SHOW_JUMPS), ...Object.entries(SHOW_TOOLS)].map(([value, label]) => ({ value, label }));
   const regions = (d.slides[d.index].canvas?.keys ?? []).map((k, n) => ({ value: `#key=${k.id}`, label: `Zoom to ${k.title?.trim() || `view ${n + 1}`}` }));
   const kind = !cur ? 'none' : cur in SHOW_JUMPS || cur in SHOW_TOOLS || keyOfLink(cur) !== null || slideOfLink(cur) !== null ? 'place' : 'url';
@@ -3032,7 +3033,8 @@ function slideTitle(d: Deck, i: number): string {
 function slidePlaces(): { places: LinkPlace[]; title: string } | null {
   const d = deckNow();
   if (!d || ws.active.mode === 'design') return null;
-  const places: LinkPlace[] = d.slides.map((s, i) => ({ link: `#slide=${s.id}`, label: `${i + 1}. ${slideTitle(d, i) || `Slide ${i + 1}`}` }));
+  const first = firstSlideNumber(d.settings);
+  const places: LinkPlace[] = d.slides.map((s, i) => ({ link: `#slide=${s.id}`, label: `${i + first}. ${slideTitle(d, i) || `Slide ${i + first}`}` }));
   places.push({ link: '', label: 'In the slide show' }, ...Object.entries(SHOW_JUMPS).map(([link, label]) => ({ link, label, depth: 1 })));
   return { places, title: 'Slide in this deck' };
 }
@@ -3119,7 +3121,7 @@ setLinkHost({
     const id = slideOfLink(place);
     if (d && id !== null) {
       const i = d.slides.findIndex((s) => s.id === id);
-      return i < 0 ? null : `Slide ${i + 1}${slideTitle(d, i) ? `: ${slideTitle(d, i)}` : ''}`;
+      return i < 0 ? null : `Slide ${i + firstSlideNumber(d.settings)}${slideTitle(d, i) ? `: ${slideTitle(d, i)}` : ''}`;
     }
     if (place in SHOW_JUMPS) return SHOW_JUMPS[place];
     const cell = cellOfLink(place);
@@ -6580,7 +6582,7 @@ async function roundTrip(tab: Tab): Promise<RoundTripResult | string> {
       deck.slides.forEach((s, i) => {
         const r = back.slides[i];
         if (!r) return;
-        const where = `Slide ${i + 1}`;
+        const where = `Slide ${i + firstSlideNumber(deck.settings)}`;
         diffs.push(...rt.compareDrawings(deck.docOf(i), r.contents, where));
         diffs.push(...rt.compareTrees(rest(s), rest(r), where));
       });
@@ -11292,7 +11294,8 @@ async function customShowsCmd(): Promise<void> {
   const names = d.slides.map((s, i) => {
     const t = [...d.docOf(i).captions.values()].find((c) => c.ph === 'title');
     const words = t ? t.runs.map((r) => r.text).join('').replace(/\s+/g, ' ').trim() : '';
-    return { id: s.id, name: `${i + 1}. ${words || 'Slide ' + (i + 1)}${s.hidden ? ' (hidden)' : ''}` };
+    const no = i + firstSlideNumber(d.settings);
+    return { id: s.id, name: `${no}. ${words || 'Slide ' + no}${s.hidden ? ' (hidden)' : ''}` };
   });
   const got = await editCustomShows(d.settings.customShows ?? [], names);
   if (!got || deckNow() !== d) return;
@@ -17831,6 +17834,7 @@ const PASTE_MODES: [StyleMode, string][] = [['drawing', 'Canvas'], ['slides', 'P
 
 /** Settings ▸ Structure Drawing: bond constraints, pointer aids, groups, chemical notation, stereochemistry, warnings and mechanism arrows. */
 async function drawingPreferences(): Promise<void> {
+  const stereoSample = (v: Record<string, string>) => stereoSwatch({ parens: v.stereoParens === 'true', size: Math.min(STEREO_SIZE_MAX, Math.max(STEREO_SIZE_MIN, Number(v.stereoSize) || stereoLook.size)) }, doc.style);
   // (the file showing: its own answers are here too)
   const fileStyle = answersStyle(), fileOwn = fileStyle && (cleanAnswers(fileStyle.pasteAnswers) ?? {});
   const r = await ask('Structure Drawing', [
@@ -17899,9 +17903,10 @@ async function drawingPreferences(): Promise<void> {
     { name: 'axial', label: 'Axial chirality written as', value: axialStyle.helicity ? 'PM' : 'RaSa', short: true,
       options: [{ value: 'RaSa', label: 'Ra / Sa' }, { value: 'PM', label: 'P / M (helicity)' }],
       help: 'Labels on biaryls and allenes update immediately. Ra corresponds to M, and Sa to P.' },
-    { name: 'stereoParens', label: 'Stereo labels in parentheses', type: 'checkbox', value: String(stereoLook.parens),
+    { name: 'stereoParens', label: 'Stereo labels in parentheses', type: 'checkbox', value: String(stereoLook.parens), inline: (_, v) => stereoSample(v),
       help: 'On: (R), (S), (E), (Z). Off: R, S, E, Z. Applies to all automatic labels and those read from files, and drawings are saved that way. Labels typed by hand stay as typed.' },
     { name: 'stereoSize', label: 'Stereo label size', value: String(stereoLook.size), type: 'number', unit: '% of atom labels', min: STEREO_SIZE_MIN, max: STEREO_SIZE_MAX, step: 5,
+      inline: (_, v) => stereoSample(v),
       help: 'For stereo labels (and &1, or1 and abs marks) without a size of their own. Labels read from a file keep theirs: select them and change Label size in the Style panel.' },
     { name: 'unflagged', label: 'Wedges without a chiral flag mean', value: chiralPrefs.unflagged, short: true,
       options: [{ value: 'racemic', label: 'Racemic' }, { value: 'absolute', label: 'One enantiomer' }],
@@ -19327,7 +19332,7 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
 
 let analysisTimer = 0;
 /** The structures last analysed, for the panel's buttons. */
-let lastAnalysis: { results: FragmentResult[]; frags: Set<number>[]; /** The text boxes counted with each: a structure's ions, or, with no structure (an empty set of atoms), the text itself. */ texts: number[][]; molblocks: string[]; /** The drawing it was made in. */ shown: object; /** The drawing's version it was worked out for. */ version: number; /** And its count of restored versions (a restore can set the version back). */ restores: number } | null = null;
+let lastAnalysis: { results: LookedUp[]; frags: Set<number>[]; /** The text boxes counted with each: a structure's ions, or, with no structure (an empty set of atoms), the text itself. */ texts: number[][]; molblocks: string[]; /** The drawing it was made in. */ shown: object; /** The drawing's version it was worked out for. */ version: number; /** And its count of restored versions (a restore can set the version back). */ restores: number } | null = null;
 /** The ion for m/z, the isotope pattern and the HRMS text: picked in the m/z row of the Analysis panel. */
 const adductSel = { value: COMMON_ADDUCTS[0] };
 $('#analysis-body').addEventListener('change', (e) => {
@@ -19337,8 +19342,8 @@ $('#analysis-body').addEventListener('change', (e) => {
   scheduleAnalysis(true);
 });
 /** A structure's bench values: PubChem's measured ones if it has been looked up, else estimates. */
-function benchOf(r: FragmentResult) {
-  const st = r.smiles ? pubchemStates.get(r.smiles) : undefined;
+function benchOf(r: LookedUp) {
+  const st = r.smiles ? pubchemStates.get(lookupOf(r)) : undefined;
   return benchValues(r, st?.kind === 'found' ? st.c : null);
 }
 
@@ -19454,7 +19459,7 @@ function casStateOf(smiles: string): CasState {
   const mine = library.loaded ? library.now.compounds.find((c) => c.smiles === smiles && readCas(c.cas)?.kind === 'cas') : undefined;
   if (mine) return { kind: 'found', cas: [readCas(mine.cas)!.cas], name: mine.name || undefined, from: 'your Compound Library' };
   const kept = casMemory.byKey(smiles);
-  if (kept?.cas.length) return { kind: 'found', cas: kept.cas, name: kept.name, cid: kept.cid, from: kept.source };
+  if (kept?.cas.length) return { kind: 'found', cas: kept.cas, name: kept.name, cid: kept.cid, from: kept.source, ...(foundAsText(kept.as) && { note: foundAsText(kept.as) }) };
   return { kind: 'idle' };
 }
 
@@ -19508,18 +19513,28 @@ function nmrSolventMenu(): void {
   popupMenu(r.left, r.bottom + 2, NMR_SOLVENTS.map((x) => [`${x === nmrPanel.solvent ? '✓ ' : ''}${solventLabel(x)}`, () => nmrRibbon({ solvent: x })] as [string, () => void]));
 }
 
+/** What a structure picked is looked up by, its and/or stereo groups kept; null (said why) when it can't be looked up. */
+async function chosenLookup(f: Set<number>): Promise<string | null> {
+  const { r } = await weighed(f);
+  if (r) {
+    const inp = weighInputs(doc, f, editor.measure());
+    await addLookups(doc, [{ r, atoms: inp.atoms, species: placeSpecies(doc, inp.ions, editor.measure()) }], inp.groups, (mols) => chem.analyze(mols));
+  }
+  const key = r ? lookupOf(r) : '', problem = lookUpProblem(chem, r && { ...r, smiles: key });
+  if (problem) flash(problem, 6000);
+  return problem ? null : key;
+}
+
 /** Chemistry > Look Up > Find CAS RN (and the right-click menu): the structure picked, its CAS RN shown in the Analysis panel. */
 async function findCasChosen(): Promise<void> {
   const f = chosenStructures()[0];
   if (!f) { flash(WHY.structure); return; }
-  const { r: whole } = await weighed(f);
-  const problem = lookUpProblem(chem, whole);
-  if (problem) { flash(problem, 6000); return; }
-  const r = whole!;
+  const key = await chosenLookup(f);
+  if (!key) return;
   showAnalysisList();
-  const got = await findCas(r.smiles, casStates.get(r.smiles)?.kind === 'none' || casStates.get(r.smiles)?.kind === 'error');
+  const got = await findCas(key, casStates.get(key)?.kind === 'none' || casStates.get(key)?.kind === 'error');
   $('#analysis-body .an-cas')?.scrollIntoView({ block: 'nearest' });
-  if (got?.kind === 'found') flash(`CAS RN ${got.cas[0]}${got.name ? ` (${got.name})` : ''}, from ${got.from}. It is in the Analysis panel.`);
+  if (got?.kind === 'found') flash(`CAS RN ${got.cas[0]}${got.name ? ` (${got.name})` : ''}, from ${got.from}. It is in the Analysis panel.${got.note ? ` ${got.note}` : ''}`, got.note ? 10000 : undefined);
   else if (got) flash(got.message, 7000);
 }
 
@@ -19528,13 +19543,14 @@ async function lookUpOnPubChem(smiles: string): Promise<void> {
   pubchemStates.set(smiles, { kind: 'busy' });
   scheduleAnalysis(true);
   try {
-    const cid = await pubchemCid(smiles);
-    const c = cid ? await pubchemCompound(cid) : null;
-    pubchemStates.set(smiles, c ? { kind: 'found', c } : { kind: 'none' });
+    const got = await pubchemFind(smiles);
+    const c = got ? await pubchemCompound(got.cid) : null;
+    const as = got?.as, note = foundAsText(as);
+    pubchemStates.set(smiles, c ? { kind: 'found', c, ...(as && { as }) } : { kind: 'none' });
     // its CAS RNs fill in the CAS RN line too
     if (c?.cas.length && casStateOf(smiles).kind !== 'found') {
-      casStates.set(smiles, { kind: 'found', cas: c.cas, name: c.title || undefined, cid: c.cid, from: 'PubChem' });
-      casMemory.remember(c.cas.map((cas) => ({ cas, smiles, key: smiles, whole: true, name: c.title || undefined, cid: c.cid, source: 'PubChem' as const, found: new Date().toISOString() })));
+      casStates.set(smiles, { kind: 'found', cas: c.cas, name: c.title || undefined, cid: c.cid, from: 'PubChem', ...(note && { note }) });
+      casMemory.remember(c.cas.map((cas) => ({ cas, smiles, key: smiles, whole: true, name: c.title || undefined, cid: c.cid, source: 'PubChem' as const, found: new Date().toISOString(), ...(as && { as }) })));
     }
   } catch (e) {
     pubchemStates.set(smiles, { kind: 'error', message: (e as Error).message });
@@ -19546,12 +19562,10 @@ async function lookUpOnPubChem(smiles: string): Promise<void> {
 async function lookUpChosen(): Promise<void> {
   const f = chosenStructures()[0];
   if (!f) { flash(WHY.structure); return; }
-  const { r: whole } = await weighed(f);
-  const problem = lookUpProblem(chem, whole);
-  if (problem) { flash(problem, 6000); return; }
-  const r = whole!;
+  const key = await chosenLookup(f);
+  if (!key) return;
   showAnalysisList();
-  await lookUpOnPubChem(r.smiles);
+  await lookUpOnPubChem(key);
   $('#analysis-body .pubchem')?.scrollIntoView({ block: 'nearest' });
 }
 
@@ -19569,9 +19583,9 @@ $('#analysis-body').addEventListener('click', (e) => {
   const page = t.closest<HTMLElement>('[data-pubchem-page]');
   if (page) { e.preventDefault(); openWebPage(compoundPage(Number(page.dataset.pubchemPage))); return; }
   const findBtn = t.closest<HTMLButtonElement>('button[data-cas]');
-  if (findBtn && lastAnalysis) { const r = lastAnalysis.results[Number(findBtn.dataset.cas)]; if (r?.smiles) void findCas(r.smiles, casStates.has(r.smiles)); return; }
+  if (findBtn && lastAnalysis) { const r = lastAnalysis.results[Number(findBtn.dataset.cas)]; if (r?.smiles) void findCas(lookupOf(r), casStates.has(lookupOf(r))); return; }
   const look = t.closest<HTMLButtonElement>('button[data-pubchem]');
-  if (look && lastAnalysis) { const r = lastAnalysis.results[Number(look.dataset.pubchem)]; if (r?.smiles) void lookUpOnPubChem(r.smiles); return; }
+  if (look && lastAnalysis) { const r = lastAnalysis.results[Number(look.dataset.pubchem)]; if (r?.smiles) void lookUpOnPubChem(lookupOf(r)); return; }
   const b = t.closest<HTMLButtonElement>('button[data-insert]');
   if (!b || !lastAnalysis) return;
   const [kind, n] = b.dataset.insert!.split(':');
@@ -19589,7 +19603,7 @@ $('#analysis-body').addEventListener('click', (e) => {
   if (!frag || (!frag.size && !texts.length)) return;
   if (kind === 'formula') { if (frag.size) { void attachDescriptors([frag]); return; } }
   if (kind === 'cas') {
-    const st = r?.smiles ? casStateOf(r.smiles) : null;
+    const st = r?.smiles ? casStateOf(lookupOf(r)) : null;
     if (st?.kind !== 'found') return;
     if (texts.length) { underText('CAS Caption', casRuns(st.cas[0])); return; }
     const m = editor.measure();
@@ -19602,7 +19616,7 @@ $('#analysis-body').addEventListener('click', (e) => {
     return;
   }
   if (kind === 'pcname' || kind === 'pccas' || kind === 'pchaz') {
-    const st = r && pubchemStates.get(r.smiles);
+    const st = r && pubchemStates.get(lookupOf(r));
     const runs = st?.kind === 'found' ? pubchemRuns(kind, st.c) : null;
     if (!runs) return;
     const step = kind === 'pcname' ? 'Name Caption' : kind === 'pccas' ? 'CAS Caption' : 'Hazards Caption';
@@ -19944,6 +19958,7 @@ async function runAnalysis(force: boolean): Promise<void> {
     results.push(w.r);
     polymers.push(w.polymer);
   }
+  await addLookups(doc, results.map((r, i) => ({ r, atoms: polymers[i] ? [] : frags[i], species: placeSpecies(doc, extras[i], editor.measure()) })), groups, (mols) => chem.analyze(mols));
   if (stale()) return;
   lastAnalysis = { results, frags, texts: extras.map((l) => l.map((c) => c.id)), molblocks: exports.map((e) => e.molblock), shown: shownKey, version: shownVersion, restores: shownRestores };
   // once the namer is running, every structure analysed gets its name without asking
@@ -19953,7 +19968,7 @@ async function runAnalysis(force: boolean): Promise<void> {
   // measured bench values: looked up by themselves only when Settings ▸ Analysis says so (it sends the SMILES)
   // (a structure with a group that could be anything, written as a wildcard atom, has no one compound to look up or name)
   const anyGroup = (i: number) => !!results[i].partial || !!exports[i].generic.length;
-  if (prefs.autoPubchem) results.forEach((r, i) => { if (!r.error && r.smiles && !polymers[i] && !anyGroup(i) && !pubchemStates.has(r.smiles)) void lookUpOnPubChem(r.smiles); });
+  if (prefs.autoPubchem) results.forEach((r, i) => { if (!r.error && r.smiles && lookupOf(r) && !polymers[i] && !anyGroup(i) && !pubchemStates.has(lookupOf(r))) void lookUpOnPubChem(lookupOf(r)); });
   if (namer.ready && nameShown) results.forEach((r, i) => { if (!r.error && r.smiles && !polymers[i] && !anyGroup(i) && !nameStates.has(r.smiles) && !autoNameFailed.has(r.smiles)) void nameForPanel(r.smiles, exports[i].molblock); });
   saySelection(results);
   // the ribbon's Analysis box: the first structure's formula (and how many more), weight, exact mass and m/z
@@ -19987,8 +20002,8 @@ async function runAnalysis(force: boolean): Promise<void> {
       stereo: r.error ? '' : stereoSummary(ids), unknown: ex.unknownLabels, rGroups: ex.names,
       electrons: ids.size ? electronsHtml(countSaltElectrons(doc, ids, (extras[i] ?? []).filter((c) => (captionSpecies(doc, c, editor.measure())?.charge ?? 0) < 0).length), genericMetalNotes(doc, ids)) : '',
       name: lookup ? nameHtml(nameStates.get(r.smiles) ?? { kind: 'idle' }) : '',
-      pubchem: lookup ? pubchemHtml(pubchemStates.get(r.smiles) ?? { kind: 'idle' }, i) : '',
-      cas: lookup ? casHtml(casStateOf(r.smiles), i) : undefined,
+      pubchem: lookup && lookupOf(r) ? pubchemHtml(pubchemStates.get(lookupOf(r)) ?? { kind: 'idle' }, i) : '',
+      cas: lookup && lookupOf(r) ? casHtml(casStateOf(lookupOf(r)), i) : undefined,
     }), notes);
   }).join('') + (more ? `<p class="muted small">and ${more} more selected (the first ${ANALYZED_AT_ONCE} are analyzed)</p>` : '');
   if (analysisCustomize) { panel.insertAdjacentHTML('afterbegin', CUSTOMIZE_BAR); upgradeInfoIcons(panel); }
@@ -20490,7 +20505,7 @@ function placedDrawings(tab: Tab): PlacedDrawing[] {
     if (!d) checkedDocs.set(c, (d = structureDoc(c, style)));
     return d;
   };
-  if (t.deck) t.deck.slides.forEach((_, i) => out.push({ where: t.mode === 'design' ? 'Design' : `Slide ${i + 1}`, doc: t.deck!.docOf(i) }));
+  if (t.deck) t.deck.slides.forEach((_, i) => out.push({ where: t.mode === 'design' ? 'Design' : `Slide ${i + firstSlideNumber(t.deck!.settings)}`, doc: t.deck!.docOf(i) }));
   else if (t.document) {
     let n = 0;
     for (const id of usedObjects(t.document.t)) {
@@ -22891,6 +22906,7 @@ installScrollbarFade();
 // the wheel stops where the bars end, at the edge of the drawing, rather than going on for ever
 editor.scrollArea = scrollArea;
 // (a slide keeps the scrolling wheel, as PowerPoint; a canvas slide is a drawing)
+setPageInput(() => nudgePrefs, () => wheelPref);
 editor.wheelDoes = () => (ws.active.mode === 'slides' && !ws.active.deck?.current?.canvas ? 'scroll' : wheelPref);
 
 // ---------------------------------------------------------------- finding your way round (Settings ▸ Navigation)
@@ -23136,6 +23152,9 @@ async function canvasViewSettings(): Promise<void> {
     const h2 = document.createElement('h4');
     h2.className = 'ap-prev-sub';
     h2.textContent = 'Dot grid and outside tint';
+    const h3 = document.createElement('h4');
+    h3.className = 'ap-prev-sub';
+    h3.textContent = 'Nudge distances';
     wrap.append(
       h1,
       pageGridPreview(readLook(v)),
@@ -23147,6 +23166,8 @@ async function canvasViewSettings(): Promise<void> {
         tint: v.tint === 'true',
         tintStrength: v.tintStrength as OrientPrefs['tintStrength'],
       }, editor.dark),
+      h3,
+      nudgePreview(nudgeStep(v.nudgeSmall, nudgePrefs.small), nudgeStep(v.nudgeLarge, nudgePrefs.large), editor.dark),
     );
     return wrap;
   };
@@ -23201,10 +23222,12 @@ async function canvasViewSettings(): Promise<void> {
       help: 'F6 fits the drawing and Shift+F6 jumps to the selection regardless of whether the button is shown.' },
     { name: 'hInput', label: 'Mouse wheel and arrow keys', type: 'heading', value: '', sec: 'input' },
     { name: 'wheel', label: 'Mouse wheel', value: wheelPref, options: [
-      { value: 'scroll', label: macKeys('Scrolls (Ctrl+wheel zooms)') }, { value: 'zoom', label: macKeys('Zooms (Ctrl+wheel scrolls)') }],
-      help: 'On the Canvas, designs and canvas slides; other slides always scroll. With Zooms, scrolling up or down with two fingers on a trackpad zooms too. Shift+wheel scrolls sideways and a trackpad pinch zooms either way.' },
+      { value: 'scroll', label: macKeys('Scrolls (Ctrl+wheel zooms)') }, { value: 'zoom', label: macKeys('Zooms (Ctrl+wheel scrolls)') }, { value: 'zoom-all', label: macKeys('Zooms, in documents and spreadsheets too') }],
+      help: 'On the Canvas, designs and canvas slides, and with the last choice in documents and spreadsheets; other slides always scroll, and pages in Read Mode turn. With Zooms, scrolling up or down with two fingers on a trackpad zooms too. Shift+wheel scrolls sideways and a trackpad pinch zooms either way.' },
     { name: 'nudgeSmall', label: 'Nudge distance (arrow keys)', value: String(nudgePrefs.small), type: 'number', unit: 'pt', min: NUDGE_MIN, max: NUDGE_MAX, step: 0.1 },
     { name: 'nudgeLarge', label: 'Nudge distance with Shift', value: String(nudgePrefs.large), type: 'number', unit: 'pt', min: 1, max: NUDGE_MAX, step: 1 },
+    { name: 'nudgePages', label: 'Use these distances in spreadsheets and documents too', type: 'checkbox', value: String(nudgePrefs.pages),
+      help: 'For the charts, pictures and shapes on a sheet and the pen strokes on a page. Off: an arrow key moves them 1 pixel (0.75 pt), and 10 with Shift.' },
     { name: 'slideScroll', label: 'Scroll wheel moves between slides at slide edges', type: 'checkbox', value: String(or.slideScroll),
       help: 'In Presentation mode, scrolling past the bottom or top of a slide advances to the next or previous slide.' },
   ], { ok: 'Save', preview: { title: 'Preview', draw: drawPreview } });
@@ -23241,8 +23264,8 @@ async function canvasViewSettings(): Promise<void> {
     goButtons: r.goButtons === 'true',
     slideScroll: r.slideScroll === 'true',
   }, false);
-  wheelPref = r.wheel === 'zoom' ? 'zoom' : 'scroll';
-  setNudge({ small: nudgeStep(r.nudgeSmall, nudgePrefs.small), large: nudgeStep(r.nudgeLarge, nudgePrefs.large) });
+  wheelPref = r.wheel === 'zoom' || r.wheel === 'zoom-all' ? r.wheel : 'scroll';
+  setNudge({ small: nudgeStep(r.nudgeSmall, nudgePrefs.small), large: nudgeStep(r.nudgeLarge, nudgePrefs.large), pages: r.nudgePages === 'true' });
   storeSettings();
 }
 

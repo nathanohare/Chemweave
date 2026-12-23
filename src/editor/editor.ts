@@ -43,7 +43,7 @@ import { ASCENT, blankRoomAt } from '../text/layout';
 import { cellAlign, insertRow, nextCell, partAt, partRuns, setColumnWidth, scaleTableByHand, setPart, spanOf, NOTE_SCALE, type TablePart } from '../table';
 import { slideCellLook, styledRuns, unstyledRuns } from '../deck/table-styles';
 import { Vec, Rect, add, sub, mul, norm, dist, len, dot, distToSegment, rectContains, angleOf, fromAngle, snapAngle, normAngle, perp, DEG, exitParam, lockAxis, turnAbout, turnedCorners, normDegrees, TINY_BOND, typicalLength } from '../geom';
-import { wheelZooms, type WheelDoes } from './input-prefs';
+import { ctrlIsHeld, trackCtrl, wheelZooms, type WheelDoes } from './input-prefs';
 import { PASTE_MARGIN, clampMove, insetWalls, inWalls, ontoOnePage, pageCell } from '../page-grid';
 
 /** Does this text have a box of a height of its own (a placeholder, or a text box that doesn't grow with its text)? */
@@ -143,7 +143,7 @@ import { fullLook, lookCaption, USUAL } from './tied-look';
 import { shownFragments, isHidden } from '../live/visible';
 import { atomDrawn, atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFrames, refitChangedFrames, defaultPad, holdsNothing, thingsInside } from './frames';
 import { pinnedTo, withCompoundParts } from './compound-parts';
-import { groupsAmong, heldGroups, repeatBracketsOf, structureRemover, layoutWithGroups } from '../chem/move-structure';
+import { groupsAmong, heldGroups, hydrogensOfHeld, repeatBracketsOf, structureRemover, layoutWithGroups } from '../chem/move-structure';
 import { refitHybridBrackets } from './hybrid-brackets';
 import { BRACKETS_UNSETTLED, bracketsUnsettled, heldWith, relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
 import { copiedIds, withFrameMembers } from '../io/extract-drawing';
@@ -933,11 +933,8 @@ export class Editor {
       if (!this.freeAngleKey(e)) this.onKey(e);
     });
     window.addEventListener('keyup', (e) => this.freeAngleKey(e));
-    window.addEventListener('blur', () => { this.spaceHeld = this.ctrlHeld = false; });
-    // (seen before anything can take the key)
-    for (const type of ['keydown', 'keyup'] as const) window.addEventListener(type, (e) => { this.ctrlHeld = e.ctrlKey || (e.key === 'Control' && type === 'keydown'); }, true);
-    // (and one pressed or let go while another window had the keys)
-    for (const type of ['pointermove', 'pointerdown'] as const) window.addEventListener(type, (e) => { this.ctrlHeld = e.ctrlKey; }, { capture: true, passive: true });
+    window.addEventListener('blur', () => { this.spaceHeld = false; });
+    trackCtrl();
     // holding Ctrl over the selection shows that a drag will copy it
     const ctrlKey = (e: KeyboardEvent) => { if (e.key === 'Control' || e.key === 'Meta') this.showPointer(e.type === 'keydown'); };
     window.addEventListener('keydown', ctrlKey);
@@ -2788,14 +2785,11 @@ export class Editor {
 
   /** What the wheel does with no key held (Settings ▸ Canvas Page and Navigation); null: it scrolls. */
   wheelDoes: (() => WheelDoes) | null = null;
-  /** The Ctrl key itself is down: a trackpad's pinch comes as a wheel with Ctrl, and no key. */
-  private ctrlHeld = false;
-
   private onWheel(e: WheelEvent): void {
     e.preventDefault();
     const rect = this.r.overlay.getBoundingClientRect();
     const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
-    if (wheelZooms(this.wheelDoes?.() ?? 'scroll', e, this.ctrlHeld)) {
+    if (wheelZooms(this.wheelDoes?.() ?? 'scroll', e, ctrlIsHeld())) {
       const f = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0025));
       this.zoomAt(sx, sy, f);
     } else {
@@ -7563,13 +7557,14 @@ export class Editor {
     }
     // (text tied to a structure that keeps atoms Delete keeps, of a bond Shift+clicked out, stays with it)
     const all = withCompoundParts(doc, this.sel), kept = this.keptByNotes(this.sel, all);
-    // (and the hydrogen a stereocentre that goes is read by, which the copy takes: not left behind on its own)
-    const hs = hydrogensReadBy(doc, all.atoms, this.leftOutOf(all)).filter((h) => doc.neighbors(h).some((n) => all.atoms.has(n.id) && !kept.has(n.id)));
+    // (and the hydrogen a stereocentre that goes is read by, or a repeat group isn't whole without, which the copy takes: not left behind on its own)
+    const read = hydrogensReadBy(doc, all.atoms, this.leftOutOf(all));
+    const hs = [...read, ...hydrogensOfHeld(doc, new Set([...all.atoms, ...read]))].filter((h) => doc.neighbors(h).some((n) => all.atoms.has(n.id) && !kept.has(n.id)));
     // (that hydrogen goes with the structure, so what is tied to all of it does too)
     const stays = new Set([...kept].filter((id) => !hs.includes(id)));
     const took = withTiedText(doc, hs.length ? { ...all, atoms: new Set([...all.atoms, ...hs]) } : all, stays);
     // (and the repeat brackets of groups that go whole, as Delete takes them)
-    return { took: { ...took, shapes: new Set([...took.shapes, ...this.bracketsGoing(all, stays)]) }, smart: false, ...(hs.length ? { hydrogens: hs } : {}) };
+    return { took: { ...took, shapes: new Set([...took.shapes, ...this.bracketsGoing(hs.length ? { ...all, atoms: new Set([...all.atoms, ...hs]) } : all, stays)]) }, smart: false, ...(hs.length ? { hydrogens: hs } : {}) };
   }
 
   private erase(h: NonNullable<Hit>): void {

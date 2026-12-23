@@ -27,7 +27,9 @@ const bare = (d: Document) => new XMLSerializer().serializeToString(d.documentEl
  * a field's items, a calculated field, or a field with calculated items. (A date column whose
  * groups are fields of their own has a fieldGroup with only `par`: its own items are the column's.)
  */
-function madeInExcel(cache: Element): Set<number> {
+function madeInExcel(cache: Element): ReadonlySet<number> {
+  const had = madeRead.get(cache);
+  if (had) return had;
   const made = new Set<number>();
   const fields = kids(kid(cache, 'cacheFields'), 'cacheField');
   fields.forEach((f, i) => {
@@ -38,8 +40,11 @@ function madeInExcel(cache: Element): Set<number> {
     // (one that doesn't say whose it is may be any field's)
     for (const i of of.length ? of : fields.keys()) made.add(i);
   }
+  madeRead.set(cache, made);
   return made;
 }
+/** Those of the caches read already: many PivotTables may share one. */
+const madeRead = new WeakMap<Element, ReadonlySet<number>>();
 
 /** The numbers of the fields a PivotTable shows: on its rows, columns and filters, and its values. */
 function shownFields(t: Element): Set<number> {
@@ -69,7 +74,7 @@ export function keepPivot(pkg: PackageReader, table: Document, cache: Document, 
   }
   const t = table.documentElement;
   const numFmts: Record<string, string> = {}, dxfs: Record<string, string> = {};
-  for (const el of [...every(t, 'pivotField'), ...every(t, 'dataField'), ...every(cache.documentElement, 'cacheField')]) {
+  for (const el of [...every(t, 'pivotField'), ...every(t, 'dataField'), ...kids(kid(cache.documentElement, 'cacheFields'), 'cacheField')]) {
     const id = el.getAttribute('numFmtId');
     const code = id && Number(id) >= 164 ? formats.numFmts.get(Number(id)) : undefined;
     if (id && code !== undefined) numFmts[id] = code;
@@ -86,15 +91,20 @@ export function keepPivot(pkg: PackageReader, table: Document, cache: Document, 
   };
 }
 
+/** The caches whose records the file doesn't have, or that can't be read. */
+const noRecords = new WeakSet<KeptPivotCache>();
+
 /** Keep a PivotTable's parts with it, now that it is known to need them (with its records, which can be large, only now). */
 export function keepFile(pkg: PackageReader, pt: PivotTable, file: KeptPivot, caches: ReadonlyMap<string, KeptPivotCache>): void {
   const part = [...caches].find(([, c]) => c === file.cache)?.[0];
-  if (part && file.cache.records === undefined) {
+  // (looked for once: records that couldn't be read aren't read again for every PivotTable of theirs)
+  if (part && file.cache.records === undefined && !noRecords.has(file.cache)) {
     const records = [...pkg.rels(part).values()].find((r) => r.type === PIVOT_REL.records && !r.external)?.target;
     // (records that can't be read are left out: Excel makes them again from the source)
     let read: Document | null = null;
     try { read = records ? pkg.xml(records) : null; } catch { /* damaged */ }
     if (read) file.cache.records = HEAD + bare(read);
+    else noRecords.add(file.cache);
   }
   const L = pt.last;
   pt.file = { ...file, print: pivotPrint(pt), ...(L ? { size: reportSize(pt, L) } : {}), toJSON: asPrint };

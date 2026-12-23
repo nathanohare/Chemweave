@@ -5,6 +5,8 @@
 import type { Chart } from './chart';
 import type { Sheet } from './workbook';
 
+/** The widest column and highest row read from a file, in pixels: more is from a damaged one. */
+export const MAX_LINE_PX = 10_000;
 export const DEFAULT_COL_W = 64;
 /**
  * A row's height when nothing sets it: 22 px (16.5 pt), a little taller than Excel's 20 px so
