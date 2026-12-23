@@ -210,8 +210,16 @@ function metalLabelParts(label: string, charged = false): LabelParts | null {
     const parts = metalLabelParts(main, charged);
     return parts?.sealed ? { ...parts, beside } : null;
   }
+  // (the metal last in the brackets, [Cp2Fe]PF6: as Cp2Fe is read, with what stands beside them)
+  // (only of ligands known by name: a (η5-C5H5) or an NHC would be one X; and not the H2Y of an EDTA's [H2Y]2−)
+  const turned = bracketedComplex(label);
+  if (turned && leadingMetal(turned.ion) === null) {
+    const last = metalLastParts(turned.ion);
+    if (last?.ligands.every((l) => namedLigand(l) || l === 'CO') && last.ligands.some((l) => l !== 'H')) return boxedParts(turned, last);
+  }
   // (a phosphine or an amide whose letters spell a metal, [PtBu2Me], [NiPr2], is no complex)
-  if (label.startsWith('[') && (startsAsGroup(label) || /^\[Pt-?Bu(?:\d?|2(?:Me|Et|Ph|Cy|H)|(?:Me|Et|Ph|Cy|H)2)\]$/.test(label))) return null;
+  const inBrackets = label.slice(ONIUM_BEFORE.exec(label)?.[0].length ?? 0);
+  if (inBrackets.startsWith('[') && (startsAsGroup(inBrackets) || /^\[Pt-?Bu(?:\d?|2(?:Me|Et|Ph|Cy|H)|(?:Me|Et|Ph|Cy|H)2|Bu3)\]/.test(inBrackets))) return null;
   // (a complex in its square brackets, with what stands beside it: [Cu(MeCN)4]BF4, K2[PtCl4], [Fe(CO)5])
   const boxed = bracketedComplex(label);
   if (!boxed) {
@@ -351,9 +359,17 @@ const HARD_LIGANDS: ReadonlySet<string> = new Set(['NH3', 'H2O', 'OH2', 'en', 'p
 const takesThreeIodides = (z: number, ligands: string[], x: number): boolean => ligands.every((l) => HARD_LIGANDS.has(l))
   && ([46, 78].includes(z) ? x === 1 : x === 0 && ![28, 29, 47, 30, 48, 80].includes(z));
 
-/** The cations a label starts with (the K2 of K2[PtCl4] or K2PtCl4), as counterions, and where the complex starts after them. */
+/** Cations that are no metal, each 1+, before a complex anion in square brackets: ammonium, tetraalkylammonium, phosphonium and an acid's H+ ((NH4)2[PtCl6], NBu4[PtCl4], H2[PtCl6]). */
+const ONIUM_BEFORE = /^(?:H([2-9]?)|(NH4|N\((?:n-?)?Bu\)4|N(?:Me|Et|Pr|n?Bu)4|(?:Me|Et|Pr|(?:n-?)?Bu)4N|HNEt3|(?:Et|Me)3NH|(?:P|As)Ph4|Ph4(?:P|As)|PPN|[Pp]yH)|\((NH4|N\((?:n-?)?Bu\)4|N(?:Me|Et|Pr|n?Bu)4|(?:Me|Et|Pr|(?:n-?)?Bu)4N|HNEt3|(?:Et|Me)3NH|(?:P|As)Ph4|Ph4(?:P|As)|PPN|[Pp]yH)\)([2-9]?)|\[(NH4|N\((?:n-?)?Bu\)4|N(?:Me|Et|Pr|n?Bu)4|(?:Me|Et|Pr|(?:n-?)?Bu)4N|HNEt3|(?:Et|Me)3NH|(?:P|As)Ph4|Ph4(?:P|As)|PPN|[Pp]yH)\]([2-9]?)) ?(?=\[)/;
+
+/** The cations a label starts with (the K2 of K2[PtCl4] or K2PtCl4, or the ammoniums of (NH4)2[PtCl6]), as counterions, and where the complex starts after them. */
 function leadingCations(label: string): { counter: { name: string; minus: number }[]; end: number } {
   const counter: { name: string; minus: number }[] = [];
+  const onium = ONIUM_BEFORE.exec(label);
+  if (onium) {
+    const [all, protons, bare, round, rounds, square, squares] = onium, name = bare ?? round ?? square ?? 'H';
+    return { counter: Array.from({ length: Number(protons || rounds || squares || 1) }, () => ({ name, minus: -1 })), end: all.length };
+  }
   const re = /([A-Z][a-z]?)([2-9]?)(?=[A-Z[])/y;
   let end = 0;
   for (;;) { // bounded: each pass reads one more symbol of the label, or returns
@@ -437,6 +453,8 @@ function bracketedComplex(label: string): BoxedComplex | null {
   const n = q ? null : /^[2-9](?=[A-Z([])/.exec(m[2])?.[0];
   const after = anionsIn(m[2].slice(q?.[0].length ?? n?.length ?? 0).trim());
   if (!after || charge === 0) return null;
+  // (an ammonium or an H before it and an anion after it, H[AuCl4]Cl, is no salt of one complex)
+  if (after.counter.length && before.counter.some((c) => FIXED_CATIONS[c.name] === undefined)) return null;
   return { ion: m[1], count: Number(n ?? 1), charge, counter: [...before.counter, ...after.counter], iodides: after.iodides };
 }
 
@@ -773,7 +791,7 @@ export function countSaltElectrons(doc: Doc, atoms: Iterable<number>, typedIons 
     // (only a d-block metal: no d0 line for the Na+ of a sodium salt, nor 18 electrons for the aluminum of [AlCl4]-, and one with
     // ligands, as the selected-complex count reads, or a bare ion that has counterions, Fe2+ with two Cl-, which is the complex-like
     // part of its salt; outside review of PR #1269)
-    if ([...frag].some((x) => isMetalAtom(doc.atoms.get(x)))) out.push(...countElectrons(doc, id).filter((c) => isTransitionCount(c) && (c.ligands.length > 0 || structures > 1 || (ionCharge(doc.atoms.get(c.metal)!) > 0 && (ionic || typedIons > 0)))));
+    if ([...frag].some((x) => countedMetal(doc, x))) out.push(...countElectrons(doc, id).filter((c) => isTransitionCount(c) && (c.ligands.length > 0 || structures > 1 || (ionCharge(doc.atoms.get(c.metal)!) > 0 && (ionic || typedIons > 0)))));
   }
   return out;
 }
@@ -866,12 +884,24 @@ function keptAnion(a: Atom): number {
 }
 
 /**
+ * Whether an atom is a metal to count: one isMetalAtom takes for it, or a label on its own of a complex whose metal is not
+ * its first element, after a cation or its ligands in square brackets ((NH4)2[PtCl6], H[AuCl4], [Cp2Fe]PF6).
+ */
+function countedMetal(doc: Doc, id: number): boolean {
+  const a = doc.atoms.get(id);
+  if (isMetalAtom(a)) return true;
+  if (!a?.label?.includes('[') || a.group || a.multi || (doc.adj.get(id) ?? []).some((bid) => !outsideValence(doc.bonds.get(bid)!))) return false;
+  const parts = metalLabelParts(a.label);
+  return !!parts && parts.sealed && isMetal(parts.z) && parts.ligands.length > 0;
+}
+
+/**
  * Count the electrons of every metal in the structure containing `atomId`. Metals of the f-block,
  * and "M" or other labels that don't name one metal, are left out.
  */
 export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   const frag = doc.fragmentOf(atomId);
-  const metals = [...frag].filter((id) => isMetalAtom(doc.atoms.get(id))).sort((a, b) => a - b);
+  const metals = [...frag].filter((id) => countedMetal(doc, id)).sort((a, b) => a - b);
   if (!metals.length) return [];
   const isMetalId = new Set(metals);
 
@@ -1536,7 +1566,7 @@ export function selectedComplex(doc: Doc, atomIds: Iterable<number>): MetalCount
     if (seen.has(id) || !doc.atoms.has(id)) continue;
     const frag = doc.fragmentOf(id);
     for (const x of frag) seen.add(x);
-    if (![...frag].some((x) => isMetalAtom(doc.atoms.get(x)))) continue;
+    if (![...frag].some((x) => countedMetal(doc, x))) continue;
     for (const c of countElectrons(doc, id)) if (isTransitionCount(c) && c.ligands.length) found.push(c);
   }
   if (found.length === 1) return found[0];
