@@ -307,7 +307,7 @@ export class DashboardView {
       const shown = shownRows(res, mask).length;
       const sub = document.createElement('div');
       sub.className = 'dash-sub';
-      sub.textContent = `${shown === res.rows.length ? `All ${shown}` : `${shown} of ${res.rows.length}`} rows of ${sourceName(t.source)}${t.target !== undefined ? ` · target ${t.higherIsBetter === false ? '≤' : '≥'} ${t.target}` : ''}`;
+      sub.textContent = `${shown === res.rows.length ? (shown === 1 ? '1' : `All ${shown}`) : `${shown} of ${res.rows.length}`} row${res.rows.length === 1 ? '' : 's'} of ${sourceName(t.source)}${t.target !== undefined ? ` · target ${t.higherIsBetter === false ? '≤' : '≥'} ${t.target}` : ''}`;
       body.append(sub);
     }
   }

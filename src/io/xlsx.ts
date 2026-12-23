@@ -2451,7 +2451,8 @@ const sameWrote = (a: Wrote, b: Wrote) =>
 
 /** One object's notes added to those of the ones before it. */
 function added(all: ObjectNotes | null, more: ObjectNotes | null): ObjectNotes | null {
-  if (!all || !more) return all ?? more;
+  // (into notes of its own: what reading one object said may be said again for a copy of it)
+  if (!all || !more) return all ?? more?.copy() ?? null;
   all.join(more);
   return all;
 }
@@ -2462,6 +2463,10 @@ const MOST_AGAIN = 100_000;
 const MOST_PIVOTS_AGAIN = 3_000_000;
 /** The most linked cells read from a sheet, and from all the sheets of a workbook together. */
 const MOST_LINKS = 250_000, MOST_BOOK_LINKS = 1_000_000;
+/** The most columns of a workbook given a width because their sheet says one for all it doesn't list: those of 64 whole sheets. */
+const MOST_DEFAULT_COLS = 64 * MAX_COLS;
+/** And of the parts charts keep (their colors, pictures): several charts may well share a large picture. */
+const MOST_CHART_PARTS_AGAIN = 2_000_000;
 /** The most rows of a workbook hidden because their sheets hide every row they don't list: those of two whole sheets. */
 const MOST_UNLISTED = 2 * MAX_ROWS;
 
@@ -2524,7 +2529,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
 
   // (Excel gives each sheet a part of its own, and each sheet its own drawing, tables and notes; a file that names one part
   // again and again has it read again for each place, so what that makes is counted)
-  const again = new RepeatRoom(MOST_AGAIN), pivotsAgain = new RepeatRoom(MOST_PIVOTS_AGAIN), places = new Map<string, boolean>();
+  const again = new RepeatRoom(MOST_AGAIN), pivotsAgain = new RepeatRoom(MOST_PIVOTS_AGAIN), chartPartsAgain = new RepeatRoom(MOST_CHART_PARTS_AGAIN), places = new Map<string, boolean>();
   let repeatsCut = false;
   /** Whether a part may be read for a place of the file (a sheet, a table of it): for its first place always, for others while there is room. A place that asks again gets the same answer. */
   const mayRead = (path: string, place: string | number, room = again, cost = () => xmlCost(pkg.bytes(path))): boolean => {
@@ -2550,12 +2555,14 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   const xmlAt = (path: string | null | undefined, place: string | number, room = again): Document | null => (path && mayRead(path, place, room) ? pkg.xml(path) : null);
   /** The room for the shapes of a sheet's embedded objects. */
   const shapeRoom = (si: number) => (shape: string, place: number, size: () => number): boolean => mayRead(shape, `${si} ${place}`, again, () => size() / 50);
+  /** A chart's own part with those it leads to, kept once however many places show the chart. */
+  const chartTree = once((path: string) => readTree(pkg, path, false, () => { if (!warnings.includes(DAMAGED_KEPT)) warnings.push(DAMAGED_KEPT); }));
   /** What PivotTables say of their records, read once for all that share it. */
   const pivotCacheOf = once((path: string) => pkg.xml(path));
   /** The text of a query table's part. */
   const queryText = once((path: string) => pkg.text(path));
-  /** The linked cells and the unlisted hidden rows there is room for yet in the workbook. */
-  let linksInBook = MOST_BOOK_LINKS, unlistedInBook = MOST_UNLISTED;
+  /** The linked cells, the unlisted hidden rows and the columns of a sheet's default width there is room for yet in the workbook. */
+  let linksInBook = MOST_BOOK_LINKS, unlistedInBook = MOST_UNLISTED, defaultColsInBook = MOST_DEFAULT_COLS;
   /** The ChemDraw data of an embedded object and the cell it was saved for, found once for each part however many objects show it. */
   const cdxOf = once((bin: Uint8Array) => { const cdx = chemdrawCdx(bin); return cdx && { cdx, print: bytesHash(cdx) }; }), cellTagOf = once(oleCellTag);
   /** The structure in ChemDraw data and what reading it had to say, by the data's print: read once however many cells hold it (a structure is replaced when changed, never changed in place). */
@@ -3038,7 +3045,8 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         }
       }
       // (a few letters can say all the columns of a sheet: another sheet of this part costs what they made, and the sheet itself)
-      again.made(path!, 100 + xmlCost(pkg.bytes(path!)) + 4 * MAX_COLS - colBudget);
+      const sheetMade = 100 + xmlCost(pkg.bytes(path!)) + 4 * MAX_COLS - colBudget;
+      again.made(path!, sheetMade);
 
       // cells
       const sharedF = new Map<string, { r: number; c: number; text: string }>();
@@ -3089,7 +3097,14 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         for (const c of kids(row, 'c')) {
           const at = c.getAttribute('r') ? parseRange(c.getAttribute('r')!) : null;
           // (a name that is no cell of the sheet, XFE1 say, is a damaged cell: not one of the next column)
-          if (!at && c.getAttribute('r')) { notKept.add('cells with a damaged name'); continue; }
+          if (!at && c.getAttribute('r')) {
+            notKept.add('cells with a damaged name');
+            // (the first cell of a shared formula, whose block is in one column: the cells after it still take the formula)
+            const f = kid(c, 'f'), si = f?.getAttribute('si'), text = f && f.getAttribute('t') === 'shared' && si ? bareFormula(f.textContent) : '';
+            const block = text ? parseRange(f!.getAttribute('ref') ?? '') : null;
+            if (block && block.c1 === block.c2 && r >= block.r1 && r <= block.r2) sharedF.set(si!, { r, c: block.c1, text });
+            continue;
+          }
           colNo = at ? at.c1 : colNo + 1;
           const col = colNo;
           maxCol = Math.max(maxCol, col);
@@ -3209,7 +3224,14 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       const dr = xmlAt(drawingPath, si);
       if (defW !== DEFAULT_COL_W && dr) maxCol = Math.max(maxCol, lastDrawnCol(dr, (c) => (s.hiddenCols.has(c) ? 0 : widthSet.has(c) ? s.colWidths.get(c) ?? DEFAULT_COL_W : defW)));
       // budget: a cell reference past Excel's last column isn't read (parseCellRef), and a cell with none is one on from the last
-      if (defW !== DEFAULT_COL_W) for (let c = 0; c <= maxCol; c++) if (!widthSet.has(c)) s.setColWidth(c, defW);
+      // budget: the columns of 64 whole sheets in a workbook (defaultColsInBook); a sheet read again from this part costs what they made too
+      let filled = 0;
+      if (defW !== DEFAULT_COL_W) for (let c = 0; c <= maxCol; c++) if (!widthSet.has(c)) {
+        if (defaultColsInBook-- <= 0) { notKept.add('the default column width of some sheets'); break; }
+        s.setColWidth(c, defW);
+        filled++;
+      }
+      if (filled) again.made(path!, sheetMade + filled);
       // (after the cells, which would otherwise take Excel's fit off)
       for (const [r, px] of fitted) s.setFittedRow(r, px);
       if ([...rowPts].some(([px, pt]) => ptFromPx(px) !== pt)) s.excel = { ...s.excel, rowPts };
@@ -3545,11 +3567,13 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         const charts: Chart[] = [];
         // (each one's name in the drawing: on a dashboard's stand-in, its own charts are named for their tiles' charts)
         const frameNames = new Map<Chart, string>();
-        for (const gf of Array.from(dr.getElementsByTagNameNS(XDR, 'graphicFrame'))) {
+        for (const [n, gf] of Array.from(dr.getElementsByTagNameNS(XDR, 'graphicFrame')).entries()) {
           let anchor = gf.parentElement;
           while (anchor && !/Anchor$/.test(anchor.localName)) anchor = anchor.parentElement;
           const cref = gf.getElementsByTagNameNS(C_NS, 'chart')[0] ?? gf.getElementsByTagNameNS(CX_NS, 'chart')[0];
           const target = cref ? pkg.rels(drawingPath!).get(rAttr(cref, 'id') ?? '')?.target : undefined;
+          // (Excel gives each chart a part of its own: one that many frames name is read again while there is room, then left out and said)
+          if (target && !mayRead(target, `${si} chart ${n}`, again, () => 100 + xmlCost(pkg.bytes(target)))) continue;
           const cxml = target ? pkg.xml(target) : null;
           const cdoc = cxml && withChartCells(cxml);
           const from = kid(anchor, 'from'), to = kid(anchor, 'to');
@@ -3581,8 +3605,10 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
           const descr = kid(gf, 'nvGraphicFramePr', 'cNvPr')?.getAttribute('descr')?.trim();
           const alt = descr ? { alt: descr } : {};
           // the file's own chart part, kept to write back while the chart isn't changed here (not a PivotChart's, which follows its PivotTable)
-          const tree = cref?.namespaceURI === C_NS && !kid(cdoc.documentElement, 'pivotSource') ? readTree(pkg, target!, false, () => { if (!warnings.includes(DAMAGED_KEPT)) warnings.push(DAMAGED_KEPT); }) : null;
-          const withFile = (c: Chart): Chart => (tree ? { ...c, file: { print: keptChartPrint(c), path: target!, ...tree } } : c);
+          const tree = cref?.namespaceURI === C_NS && !kid(cdoc.documentElement, 'pivotSource') ? chartTree(target!) : null;
+          const fits = !tree || treeFits(chartPartsAgain, tree);
+          if (!fits) repeatsCut = true;
+          const withFile = (c: Chart): Chart => (tree && fits ? { ...c, file: { print: keptChartPrint(c), path: target!, ...tree } } : c);
           // (where it is and its size as the file has them: moved or resized in Excel)
           for (const l of got.lost ?? []) notKept.add(l);
           // (our copy's id, once in the workbook)
@@ -3746,6 +3772,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       // (no more than 250,000 linked cells in a sheet, all its links together: one cell in use near
       // XFD1048576 makes the "last cell in use" the whole sheet, and a whole-sheet link 17 billion cells;
       // and no more than a million in the workbook)
+      const bookBinds = linksInBook < MOST_LINKS;
       let linksLeft = Math.min(MOST_LINKS, linksInBook);
       for (const h of kids(kid(ws, 'hyperlinks'), 'hyperlink')) {
         const R = parseRange(h.getAttribute('ref') ?? '');
@@ -3759,7 +3786,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         if (r2 < R.r2 || c2 < R.c2) notKept.add('links on cells past the last one in use');
         const width = Math.min(c2 - R.c1 + 1, linksLeft);
         const rows = Math.min(r2 - R.r1 + 1, width > 0 ? Math.floor(linksLeft / width) : 0);
-        if (rows < r2 - R.r1 + 1 || width < c2 - R.c1 + 1) notKept.add(linksInBook < MOST_LINKS ? 'links past the first million linked cells of the workbook' : 'links past the first 250,000 linked cells of a sheet');
+        if (rows < r2 - R.r1 + 1 || width < c2 - R.c1 + 1) notKept.add(bookBinds ? 'links past the first million linked cells of the workbook' : 'links past the first 250,000 linked cells of a sheet');
         if (rows <= 0) continue;
         r2 = R.r1 + rows - 1;
         c2 = R.c1 + width - 1;
@@ -3911,7 +3938,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
       `shown as #VALUE! here, and kept for Excel unless ${richCells > 1 ? 'the cells are' : 'the cell is'} changed.`);
   } else if (richCells) notKept.add(`${richCells} ${what(richCells > 1).replace(/^a /, '')} placed in ${richCells > 1 ? 'cells' : 'a cell'}`);
   for (const item of leftOut.items()) notKept.add(item);
-  if (repeatsCut) warnings.push('This workbook uses the same part (a sheet, drawing, table, PivotTable or list of notes, say) in a great many places. Past a limit, the repeats were left out.');
+  if (repeatsCut) warnings.push('This workbook uses the same part (a sheet, drawing, chart, table, PivotTable or list of notes, say) in a great many places. Past a limit, the repeats were left out.');
   if (reshapedPictures) notKept.add(`the Crop to Shape of ${reshapedPictures} picture${reshapedPictures > 1 ? 's' : ''} (shown as ${reshapedPictures > 1 ? 'rectangles' : 'a rectangle'})`);
   if (foreignPictures) notKept.add(`${foreignPictures} picture${foreignPictures > 1 ? 's' : ''} or chart${foreignPictures > 1 ? 's' : ''}`);
   if (unknownFormulas) warnings.push(`${unknownFormulas} formula${unknownFormulas > 1 ? 's use' : ' uses'} Excel functions Chemweave can't calculate yet.`);

@@ -58,12 +58,66 @@ export function lipDirection(s: Shape): Vec {
   return { x: -d.y, y: d.x };
 }
 
-/** Whether two brackets face each other: each on the side the other's lips point to, and side by side for some of their height. */
-function faceEachOther(a: Shape, b: Shape): boolean {
+/** The bonds a bracket is drawn across, and the structure each is of (by one of its atoms); worked out once for each state of a drawing. */
+interface Across { bonds: ReadonlySet<number>; structures: ReadonlySet<number> }
+const across = new WeakMap<Doc, { stamp: string; of: Map<number, Across>; roots: Map<number, number> }>();
+function bondsAcross(doc: Doc, s: Shape): Across {
+  let memo = across.get(doc);
+  if (memo?.stamp !== doc.stamp) across.set(doc, memo = { stamp: doc.stamp, of: new Map(), roots: new Map() });
+  const known = memo.of.get(s.id);
+  if (known) return known;
+  const [p, q] = spineOf(s), bonds = new Set<number>(), structures = new Set<number>();
+  const x1 = Math.min(p.x, q.x), x2 = Math.max(p.x, q.x), y1 = Math.min(p.y, q.y), y2 = Math.max(p.y, q.y);
+  for (const b of doc.bonds.values()) {
+    const u = doc.atoms.get(b.a1)!, v = doc.atoms.get(b.a2)!;
+    if ((u.x < x1 && v.x < x1) || (u.x > x2 && v.x > x2) || (u.y < y1 && v.y < y1) || (u.y > y2 && v.y > y2) || !crosses(u, v, p, q)) continue;
+    bonds.add(b.id);
+    if (!memo.roots.has(b.a1)) for (const id of doc.fragmentOf(b.a1)) memo.roots.set(id, b.a1);
+    structures.add(memo.roots.get(b.a1)!);
+  }
+  const out = { bonds, structures };
+  memo.of.set(s.id, out);
+  return out;
+}
+
+/** Whether two brackets are drawn across bonds of one structure, or of none in common; undefined where either crosses no bond. */
+function sameStructure(doc: Doc, a: Shape, b: Shape): boolean | undefined {
+  const p = bondsAcross(doc, a).structures, q = bondsAcross(doc, b).structures;
+  return p.size && q.size ? [...p].some((x) => q.has(x)) : undefined;
+}
+
+/** Whether a structure runs from the one bracket to the other, from a bond across the first, on its lips' side, to one across the second, with no bond across either between. */
+function runsBetween(doc: Doc, a: Shape, b: Shape): boolean {
+  const from = bondsAcross(doc, a).bonds, to = bondsAcross(doc, b).bonds;
+  /** The atoms on the side of the bracket its lips point to, of the bonds across it. */
+  const inside = (s: Shape, bonds: ReadonlySet<number>) => {
+    const lip = lipDirection(s), ahead = (id: number) => { const at = doc.atoms.get(id)!; return (at.x - s.x1) * lip.x + (at.y - s.y1) * lip.y; };
+    return [...bonds].map((id) => { const { a1, a2 } = doc.bonds.get(id)!; return ahead(a1) > ahead(a2) ? a1 : a2; });
+  };
+  const ends = new Set(inside(b, to)), queue = inside(a, from), seen = new Set(queue);
+  // bounded: each atom is put in the queue once
+  for (let i = 0; i < queue.length; i++) {
+    if (ends.has(queue[i])) return true;
+    for (const id of doc.adj.get(queue[i]) ?? []) {
+      if (from.has(id) || to.has(id)) continue;
+      const { a1, a2 } = doc.bonds.get(id)!, next = a1 === queue[i] ? a2 : a1;
+      if (!seen.has(next)) { seen.add(next); queue.push(next); }
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether two brackets face each other: each on the side the other's lips point to, and side by side for some of their
+ * height or, on a chain that slopes, with the chain running from the one to the other; never across two structures.
+ */
+function faceEachOther(doc: Doc, a: Shape, b: Shape): boolean {
   const la = lipDirection(a), lb = lipDirection(b);
   const x = (b.x1 + b.x2 - a.x1 - a.x2) / 2, y = (b.y1 + b.y2 - a.y1 - a.y2) / 2;
   const reach = (Math.hypot(a.x2 - a.x1, a.y2 - a.y1) + Math.hypot(b.x2 - b.x1, b.y2 - b.y1)) / 2;
-  return la.x * lb.x + la.y * lb.y <= -0.7 && x * la.x + y * la.y > 0 && x * lb.x + y * lb.y < 0 && Math.abs(x * la.y - y * la.x) < reach;
+  if (!(la.x * lb.x + la.y * lb.y <= -0.7 && x * la.x + y * la.y > 0 && x * lb.x + y * lb.y < 0)) return false;
+  if (sameStructure(doc, a, b) === false) return false;
+  return Math.abs(x * la.y - y * la.x) < reach || runsBetween(doc, a, b);
 }
 
 /**
@@ -77,13 +131,14 @@ function drawnPairs(doc: Doc): Map<number, Shape> {
     const at = byNumber.get(s.bracketPair);
     if (at) at.push(s); else byNumber.set(s.bracketPair, [s]);
   }
-  const pairs = [...byNumber.values()].filter(([a, b, more]) => b && !more && faceEachOther(a, b)).map(([a, b]) => ({ a, b, wide: Math.hypot(a.x1 + a.x2 - b.x1 - b.x2, a.y1 + a.y2 - b.y1 - b.y2) }));
+  const pairs = [...byNumber.values()].filter(([a, b, more]) => b && !more && faceEachOther(doc, a, b)).map(([a, b]) => ({ a, b, wide: Math.hypot(a.x1 + a.x2 - b.x1 - b.x2, a.y1 + a.y2 - b.y1 - b.y2) }));
   const paired = new Set(pairs.flatMap((p) => [p.a.id, p.b.id]));
   const loose = [...doc.shapes.values()].filter((s) => s.kind === 'bracket' && !s.pair && !paired.has(s.id));
   const out = new Map<number, Shape>();
   // (the innermost first: one round a pair that was split has two whole groups in it)
   for (const { a, b } of pairs.sort((p, q) => p.wide - q.wide)) {
-    if (loose.length > 1 && splitBetween(a, b, loose)) { loose.push(a, b); continue; }
+    // (a bracket on another chain, beside this one, splits nothing)
+    if (loose.length > 1 && splitBetween(a, b, loose.filter((s) => sameStructure(doc, a, s) !== false))) { loose.push(a, b); continue; }
     out.set(a.id, b);
     out.set(b.id, a);
   }
