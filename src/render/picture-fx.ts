@@ -5,7 +5,7 @@
 // functions on RGBA pixels (top row first), so it can be tested without a browser.
 
 import type { BackgroundRemoval, PictureFx, Recolor } from '../model';
-import { geoDef, GEO_BY_PRST, moveSteps, traceSteps } from '../design/geo';
+import { geoDef, GEO_BY_PRST, moveSteps, traceSteps, flipSteps } from '../design/geo';
 import { canvasPictureUrl } from './canvas-url';
 import { dataUrl, imageFor, loadImage, paintTurn, picturesDecoded } from './images';
 
@@ -398,11 +398,11 @@ export function pictureShapesWith(now: string | undefined): { prst: string; name
 /** True when a picture can be cut to PowerPoint's preset shape of this name. */
 export const knownShape = (prst: string): boolean => prst === 'rect' || !!shapeDef(prst);
 
-/** The outline of the shape a picture is cut to, on a canvas (or anything drawn like one), filling x, y, w, h. */
-export function traceShape(ctx: Parameters<typeof traceSteps>[0], prst: string, x: number, y: number, w: number, h: number): boolean {
+/** The outline of the shape a picture is cut to, on a canvas (or anything drawn like one), filling x, y, w, h (`flip`: the outline turned over in that box). */
+export function traceShape(ctx: Parameters<typeof traceSteps>[0], prst: string, x: number, y: number, w: number, h: number, flip?: FxPicture['cutFlip']): boolean {
   const def = shapeDef(prst);
   if (!def) return false;
-  traceSteps(ctx, moveSteps(def.draw(w, h).body, x, y));
+  traceSteps(ctx, moveSteps(flipSteps(def.draw(w, h).body, w, h, !!flip?.h, !!flip?.v), x, y));
   return true;
 }
 
@@ -413,6 +413,8 @@ export interface FxPicture {
   src?: string; fx?: PictureFx; crop?: { l: number; t: number; r: number; b: number }; px?: { w: number; h: number };
   /** Where it is shown, in points: a drawing's picture has corners, a Document's a size (`scale` percent of it). The shape it is cut to is drawn at these proportions. */
   x1?: number; y1?: number; x2?: number; y2?: number; w?: number; h?: number; scale?: number;
+  /** Only the outline it is cut to is flipped, not the picture (the picture fill of a flipped design shape). */
+  cutFlip?: { h?: boolean; v?: boolean };
 }
 
 /** The settings a design shape's picture fill is recorded with in a picture, PDF or copy: cut to PowerPoint's shape of that name (a rectangle, or a shape with no such name, isn't cut). */
@@ -466,7 +468,7 @@ const pixelsOf = (m: Made) => m.canvas.width * m.canvas.height;
 /** A version's key: the size it is worked at (not the size asked for: a small picture is the same for any), its settings and crop, and the proportions it is shown at where its shape depends on them. */
 function keyOf(p: FxPicture, fx: PictureFx, size: { w: number; h: number }): string {
   const c = p.crop;
-  return `${size.w}x${size.h}|${JSON.stringify(fx)}|${c ? [c.l, c.t, c.r, c.b].join() : ''}${fx.shape && outlineByRatio(fx.shape) ? `|${shownRatio(p) ?? ''}` : ''}`;
+  return `${size.w}x${size.h}|${JSON.stringify(fx)}|${c ? [c.l, c.t, c.r, c.b].join() : ''}${fx.shape && outlineByRatio(fx.shape) ? `|${shownRatio(p) ?? ''}` : ''}${p.cutFlip ? `|${p.cutFlip.h ? 'h' : ''}${p.cutFlip.v ? 'v' : ''}` : ''}`;
 }
 
 /** Biggest side a picture is worked on at (larger ones are shrunk first). */
@@ -572,7 +574,7 @@ function workOn(img: CanvasImageSource, w: number, h: number, p: FxPicture, fx: 
     g.save();
     if (squeezed) { g.translate(area.x0, area.y0); g.scale(1, ah / th); }
     g.beginPath();
-    if (squeezed) traceShape(g, fx.shape, 0, 0, aw, th); else traceShape(g, fx.shape, area.x0, area.y0, aw, ah);
+    if (squeezed) traceShape(g, fx.shape, 0, 0, aw, th, p.cutFlip); else traceShape(g, fx.shape, area.x0, area.y0, aw, ah, p.cutFlip);
     g.restore();
     g.fill();
     g.globalCompositeOperation = 'source-over';

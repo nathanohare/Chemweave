@@ -129,7 +129,7 @@ import { copyForCut, CUT_KEPT_TEXT } from './editor/cut-guard';
 import { cdxmlToCdx } from './io/cdx';
 import { ObjectNotes, readChemdrawObject } from './io/chemdraw-object';
 import { writeCdxml } from './io/cdxml-write';
-import { WORKSPACE, folderOf, isWorkspaceFile } from './io/workspace-file';
+import { WORKSPACE, folderOf, freeName, isWorkspaceFile } from './io/workspace-file';
 import { dirName, joinPath, trimEndSep } from './io/path-name';
 import { askLink, followLink, setLinkHost, type LinkPlace } from './ui/links-ui';
 import type { LigandLibraryWindow } from './ui/ligand-library';
@@ -299,7 +299,7 @@ import { zipSync } from 'fflate';
 import { moveBelow, placeNumber } from './editor/number-place';
 import { clampSchemeDistance, compoundLabels, SCHEME_LIMITS, schemePrefs, setSchemePrefs, SPACING, textsUnder, type SchemeDistance, type SchemePrefs } from './chem/scheme-layout';
 import { SINGLE } from './text/layout';
-import { plainText, savableChar } from './richtext';
+import { plainText, unsavableNote } from './richtext';
 import { buildTextToolbox, type TextToolboxHooks } from './ui/text-toolbox';
 import { buildTextBar, type TextBar } from './ui/text-bar';
 import { buildGuidesToolbox, editorGuidesHooks, GUIDES_INFO, type GuidesToolboxHooks } from './ui/guides-toolbox';
@@ -317,7 +317,7 @@ import { ModeColours, DEFAULT_MODE_COLOURS, applyModeColours as applyModeColours
 import { typingPrefs, setTypingPrefs, onTypingPrefs } from './text/typing';
 import { NicknameChooser } from './ui/nickname-chooser';
 import { ask, askChoice, type Field } from './ui/ask';
-import { followTypedSize, pageSizeFields, pageSizeOf } from './ui/page-size-fields';
+import { pageSizeFields, pageSizeOf } from './ui/page-size-fields';
 import { ACTION_LINKS, geoShapeStyle } from './design/geo';
 import { isInk } from './design/ink';
 import { BuildHint } from './ui/build-hint';
@@ -432,7 +432,7 @@ import { tableWithStructures } from './ui/pasted-cell-drawings';
 import { Keeper } from './keep/keeper';
 import { WebUpdates } from './ui/web-update';
 import { choose as chooseButtons, notice } from './ui/keep-ui';
-import { notSavedYet, sayWhenClear } from './ui/message-wait';
+import { notSavedYet, sayIfNotSaved, sayWhenClear } from './ui/message-wait';
 import { runZoteroOn, type ZoteroCommand } from './document/zotero-live';
 import { DeckStore, type DeckZoteroHost } from './deck/zotero-deck';
 import { DEFAULT_KEEP, type KeepPrefs } from './keep/prefs';
@@ -466,8 +466,8 @@ import { gate, startAfterReopen } from './keep/startup';
 import { Library, storePlace, folderPlace, placeOnceChosen, readPlaceChoice, moveLibrary, moveLibraryHome, forgetDamagedPlace, DamagedPlaceError, LIBRARY_FILE } from './library/library-store';
 import { finishForUpdate, LIBRARY_CLOSE_MS, libraryMayClose } from './library/closing';
 import { measuredReports } from './library/saved-reports';
-import { compoundBySmiles, newId, noteMentions, type LibCompound, type LibSpectrum } from './library/library';
-import { fetchPubmed, type ZoteroLink } from './library/online';
+import { compoundBySmiles, newId, noteMentions, unreadNote, type LibCompound, type LibSpectrum } from './library/library';
+import { fetchPubmed, parseZoteroLink } from './library/online';
 import { libraryForms, libraryPart, numberedLeft, saltMolfile, slideDrawings, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, type Found, type LibraryForms, type Spot, type FileReaders } from './library/structures';
 import { FileScans } from './library/file-scan';
 import { engineSmiles, parseIndex, indexText } from './library/file-index';
@@ -1765,7 +1765,9 @@ function textSelected(): boolean {
 /** Copy the selection; with nothing selected nothing is copied and the clipboard is left as it was (the maintainer). */
 function copy(): Promise<void> {
   if (!editor.hasSelection()) { flash(WHY.copySelect); return Promise.resolve(); }
-  return copyDrawing(doc, editor.copySelection()).then((m) => { flash(m); }, (err) => { flash('Could not copy: ' + String(err)); });
+  // (with the text and chiral flag tied to a whole structure, and a table's cell structures, as Ctrl+drag copies them)
+  const picked = editor.copySelection();
+  return copyDrawing(doc, editor.copyTargets(picked), undefined, picked).then((m) => { flash(m); }, (err) => { flash('Could not copy: ' + String(err)); });
 }
 
 async function cut(): Promise<void> {
@@ -4208,6 +4210,7 @@ async function saveSpectraToLibrary(mol: LibraryForms, entries: Omit<LibSpectrum
   const extra = (told.length ? ` ${told.join(' ')}` : '') + unsaved;
   flash((kept ? `Saved the ${what} to the Compound Library.` : `The ${what} ${entries.length > 1 ? 'are' : 'is'} already saved in the Compound Library.`) + extra, told.length || unsaved ? 9000 : 5000,
     { label: 'Show', run: () => void openCompoundLibrary([id]) });
+  void sayIfNotSaved(lib, $('#flash'), (text) => flash(text, 9000));
 }
 let namesReady = false;
 
@@ -6314,7 +6317,8 @@ function copyCdxmlText(): Promise<void> | void {
   // that names one, as Copy As Molfile; a selection as a picture's drawing holds it, embedDrawingOf)
   // (with something selected, never null)
   // (a bond Shift+clicked out of the selection left out, as Copy leaves it: editor.copySelection)
-  const sel = chemistrySelection(doc, editor.copySelection(), true)!;
+  // (one right-clicked atom stands for its whole structure, so its label and flag come too)
+  const sel = editor.copyTargets(chemistrySelection(doc, editor.copySelection(), true)!);
   const part = embedDrawingOf(doc, sel);
   if (isEmpty(part)) { flash(NOTHING_TO_COPY); return; }
   return copyText(writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
@@ -6324,7 +6328,7 @@ function copyCdxmlText(): Promise<void> | void {
 async function copySvgOfSelection(): Promise<void> {
   if (!editor.hasSelection()) { flash(WHY.copySelect); return; }
   // (a bond Shift+clicked out of the selection left out, as Copy leaves it)
-  const sel = editor.copySelection();
+  const sel = editor.copyTargets(editor.copySelection());
   // (with the drawing inside, so the SVG pastes back here as the drawing, written before the picture is waited for:
   // another tab can come to the front meanwhile. Only what the picture shows, picture-embed.ts; not with a cropped
   // picture, which the drawing keeps whole)
@@ -6807,7 +6811,7 @@ const ws: Workspace = new Workspace(doc, {
     dirty: (t) => { const st = t.si ? siFileStates.get(t.si) ?? siWebStates.get(t.si) : undefined; return !!st && st.counter.dirty && !(siWebStates.has(t.si!) && t.si!.readOnly && !t.si!.stoppedSaving); },
     changes: (t) => { const st = t.si ? siFileStates.get(t.si) ?? siWebStates.get(t.si) : undefined; return st ? st.counter.changes : 0; },
     save: (t, how) => saveSiFile(t, how),
-    saveAs: (t) => saveSiFileAs(t),
+    saveAs: (t, another) => saveSiFileAs(t, another),
     open: async (path, o) => { await openSiProject(false, path, o); },
     // (the web version: a file opened or dropped is unpacked into memory, and saved back through its handle or as a download)
     ...(isTauri() ? {} : {
@@ -6821,6 +6825,17 @@ const ws: Workspace = new Workspace(doc, {
       // (an AutoSave packing now is stopped before it replaces the file)
       const file = t.si ? siFileStates.get(t.si) : undefined;
       if (file) stopSiAutoSave(file);
+    },
+    saving: (t) => (t.si ? siWebStates.get(t.si)?.saving : null) ?? null,
+    released: (t) => {
+      const st = t.si ? siWebStates.get(t.si) : undefined;
+      if (!st) return;
+      st.ref = { kind: 'none' };
+      st.stamp = null;
+      st.counter.saved = st.counter.changes - 1;
+      st.copied = -1;
+      // (one open read-only has something to save now: what it holds is in no file)
+      if (t.si!.readOnly) t.si!.stoppedSaving = true;
     },
     stopAutoSave: (t) => { const st = t.si ? siFileStates.get(t.si) : undefined; if (st) stopSiAutoSave(st); },
     flush: async (t) => { if (t.si && siMode) await siMode.saved(t.si).catch(() => {}); },
@@ -6910,6 +6925,14 @@ const ws: Workspace = new Workspace(doc, {
     `Some features in your workbook might be lost if you save ${name} as ${kind === 'csv' ? 'CSV' : 'an SD file'}: ${lost} would be left out.`, [
     { value: 'cancel' as const, label: 'Cancel' }, { value: 'keep' as const, label: 'Keep Current Format' }, { value: 'save-as' as const, label: 'Save As…', primary: true },
   ], 'cancel', `${kind === 'csv' ? 'A CSV file keeps only the values' : 'An SD file keeps only the structures and values'} of the sheet showing. Save As saves an Excel workbook (.xlsx), which keeps everything.`),
+  secure: (tabs) => {
+    if (keepPrefs.recoveryMinutes <= 0) return;
+    void keeper.copyNow().catch(() => {});
+    for (const t of tabs) if (t.si) void copySiWeb(t);
+  },
+  replaced: (name) => askChoice('File Replaced', `${name}, the file open in this tab, was just replaced by a Save As. What this tab holds is in no file now: save it under another name, or discard it.`, [
+    { value: 'discard' as const, label: 'Discard', careful: true }, { value: 'save' as const, label: 'Save As…', primary: true },
+  ], '', 'The browser replaces a file as soon as it is chosen in its Save window. Discard closes this tab without saving it.'),
   excelLimit: async (name) => (await askChoice('Shorten Long Text?', `Some text in this sheet is longer than an Excel cell can hold, so saving ${name} shortens it.`, [
     { value: 'cancel' as const, label: 'Cancel', focus: true }, { value: 'save' as const, label: 'Save Anyway', primary: true },
   ], 'cancel', 'An Excel workbook holds at most 32,767 characters in a cell.')) === 'save',
@@ -7247,7 +7270,7 @@ const keyframeCommands = {
   fitToSelection(): void {
     const k = canvasNow();
     if (!k) return;
-    const box = editor.hasSelection() ? editor.selBox() : null;
+    const box = editor.hasSelection() ? editor.selBox(true) : null;
     if (!box) { flash('Select what the keyframe should show, then Fit Keyframe to Selection.'); return; }
     // (only the framing changes: the keyframe keeps its title, zone, spotlight and detour, review F022)
     const key = { ...k.c.keys[k.i], ...keyframeAround(box, k.d.size), id: k.c.keys[k.i].id };
@@ -7333,7 +7356,7 @@ const keyframeCommands = {
     if (!k) return;
     const at = i ?? k.i, key = k.c.keys[at];
     if (!key) return;
-    const box = editor.hasSelection() ? editor.selBox() : null;
+    const box = editor.hasSelection() ? editor.selBox(true) : null;
     if (!box) {
       if (key.spot) keyframeCommands.unspot(at);
       else flash('Select what should stay bright at this keyframe, then Spotlight Selection.');
@@ -7653,7 +7676,7 @@ animUi = new AnimationUI($('#ribbon'), $('#anim-section'), {
 slideCmts = new SlideComments($('#cmt-section'), $('#canvas-host'), {
   deck: () => (ws.active.mode === 'slides' ? deckNow() : null),
   // (beside the selection as drawn: the editor's box, remembered until the drawing or selection changes)
-  anchor: (fit) => commentAnchor(editor.sel, () => editor.selBox(), fit),
+  anchor: (fit) => commentAnchor(editor.sel, () => editor.selBox(true), fit),
   view: () => renderer.view,
   askName: () => askReviewName(() => storeSettings()),
   flash,
@@ -9230,6 +9253,8 @@ function useLibrary(): Promise<Library> {
     await library.load();
     // (said here too: the places that only offer its references or compounds have no line for it, and would seem to say it is empty)
     if (library.problem) sayWhenClear($('#flash'), library.problem, () => { if (library.problem) flash(library.problem, 9000); });
+    const unread = unreadNote(library.now);
+    if (unread) sayWhenClear($('#flash'), unread, () => flash(unread, 9000));
     return library;
   })());
 }
@@ -9302,7 +9327,7 @@ async function libraryLocation(): Promise<void> {
   }
   const where = await lib.place.where().catch(() => '');
   const got = await ask('Library Location', [{
-    name: 'place', label: 'Keep it', value: lib.place.folder ?? choice.folder ? 'folder' : 'here',
+    name: 'place', label: 'Keep it', value: lib.place.folder || (lib.place.unsure && choice.folder) ? 'folder' : 'here',
     options: [{ value: 'here', label: 'On this computer (the app\'s own folder)' }, { value: 'folder', label: 'In a folder I choose (OneDrive, a lab drive)…' }],
   }], { ok: 'Continue', note: `Now: ${where}. In a folder, the library is one file (${LIBRARY_FILE}) with its PDFs in a folder beside it; every computer that keeps it there shares it, and changes made on two at once are merged. What is in the library now goes with it.` });
   if (!got) return;
@@ -9314,7 +9339,7 @@ async function libraryLocation(): Promise<void> {
     flash(note ? `Your library is kept on this computer now. ${note}` : 'Your library is kept on this computer now (what was in the folder came with it).', note ? 15000 : 6000);
     return;
   }
-  const folder = await pickFolder(choice.folder ?? '');
+  const folder = await pickFolder(lib.place.folder ?? choice.folder ?? '');
   if (!folder) return;
   let note: string;
   try { note = await moveLibrary(lib, keepStore(), folderPlace(folder), { folder }); } catch (e) { await showError(e instanceof Error ? e.message : String(e)); return; }
@@ -9332,7 +9357,7 @@ const libraryRefs = libraryHolder(library, {
   openFile: (name, bytes, path) => openLibraryFile(name, bytes, path),
   get: webText,
   zotero: {
-    read: async () => { try { return JSON.parse((await getText(keepStore(), ZOTERO_KEY)) ?? 'null') as ZoteroLink | null; } catch { return null; } },
+    read: async () => { const b = await getChecked(keepStore(), ZOTERO_KEY); return parseZoteroLink(b && new TextDecoder().decode(b)); },
     write: (link) => (link ? putText(keepStore(), ZOTERO_KEY, JSON.stringify(link)) : keepStore().remove(ZOTERO_KEY)),
   },
   styleChanged: () => storeSettings(),
@@ -9642,6 +9667,7 @@ async function addToCompoundLibrary(): Promise<void> {
   const extra = (molNotes.length ? ` ${molNotes.join(' ')}` : '') + unsaved;
   flash((r.added.length ? `Added ${r.added.length} compound${r.added.length === 1 ? '' : 's'} to your library${names ? ` (${names})` : ''}.` : `Already in your library${names ? ` (${names})` : ''}.`) + extra, molNotes.length || unsaved ? 9000 : 5000,
     { label: 'Show', run: () => void openCompoundLibrary([...r.added, ...r.known].map((c) => c.id)) });
+  void sayIfNotSaved(lib, $('#flash'), (text) => flash(text, 9000));
 }
 
 async function openCompoundLibrary(select: string[] = []): Promise<void> {
@@ -10473,7 +10499,7 @@ async function drawingStyleDialog(): Promise<void> {
   finishTyping();
   const deck = tab.deck, book = tab.book, file = tab.document;
   const current = deck ? deck.master.drawing : book ? book.drawingStyle : file ? file.t.drawingStyle : doc.style;
-  const hasStructures = deck ? deck.slides.some((_, i) => deck.docOf(i).atoms.size > 0)
+  const hasStructures = deck ? deck.hasStructures()
     : file ? Object.values(file.t.objects).some((o) => o.kind === 'drawing' && o.contents.atoms.length > 0)
     : book ? book.sheets.some((s) => [...s.cells.values()].some((c) => !!c.structure)) : doc.atoms.size > 0 || doc.captions.size > 0;
   const isDefault = isNewTabStyle(current, modeStyleFor(mode), ownStyles);
@@ -12651,7 +12677,7 @@ function loadSiMode(): Promise<SiMode> {
       copyRefused: copyWasRefused,
       library: async () => {
         const lib = await useLibrary();
-        return { now: lib.now, change: (f) => lib.change(f), problem: lib.problem, unsavedWhy: () => lib.unsavedWhy };
+        return { now: lib.now, change: (f) => lib.change(f), problem: lib.problem, unsavedWhy: () => lib.unsavedWhy, sayIfNotSaved: () => void sayIfNotSaved(lib, $('#flash'), (text) => flash(text, 9000)) };
       },
       pickFiles: (label, exts) => openManyBytesDialog(label, exts).catch(async (e) => { await showError(String(e)); return []; }),
       newSiProject: () => openSiProject(true),
@@ -13342,9 +13368,9 @@ function keepAutoSave(p: SiProjectT | null, autoSave: Tab['autoSave']): void {
 }
 
 /** File ▸ Save As for an SI project: another file, which the project then saves to. */
-async function saveSiFileAs(tab: Tab): Promise<boolean> {
+async function saveSiFileAs(tab: Tab, another = false): Promise<boolean> {
   const p = tab.si;
-  if (p && siWebStates.has(p)) return saveSiWeb(tab, 'saved', true);
+  if (p && siWebStates.has(p)) return saveSiWeb(tab, 'saved', true, another);
   const st = p ? siFileStates.get(p) : undefined;
   if (!p || !st) { flash(siNoSaveWhy(), 6000); return false; }
   const packed = await import('./si/packed');
@@ -13357,9 +13383,8 @@ async function saveSiFileAs(tab: Tab): Promise<boolean> {
   const was = p.file;
   if (p.readOnly) {
     // (a project open read-only stays as it is: the copy is the person's own, to open and edit)
-    const counter = { changes: st.counter.changes, saved: st.counter.saved };
+    // (what was changed before it was made read-only is in the copy: closing the tab no longer asks to save it)
     const ok = await saveSiFile(tab, 'saved', true, file);
-    Object.assign(st.counter, counter);
     if (ok) { rememberFile(file); flash(`Saved a copy as ${baseName(file)}. Open it to edit it (this tab stays read-only).`, 8000); }
     return ok;
   }
@@ -13585,6 +13610,8 @@ async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, c
   holdRecovery(st.recoveryId);
   // (what opening changed, the Spectra section added, is part of what the file holds; a new project or a zip isn't saved yet)
   counter.saved = projectFile && !unsaved ? counter.changes : -1;
+  // (one open read-only, recovered, is in no file: it counts as unsaved, and closing it asks)
+  if (unsaved && project.readOnly) project.stoppedSaving = true;
   siWebStates.set(project, st);
   project.fileName = projectFile ? name : null;
   counter.onChange = () => { const t = siTabOf(project); if (t) ws.noteChange(t); };
@@ -13630,8 +13657,8 @@ function siWebSaveName(tab: Tab, st: SiWebState): string {
   return stem ? `${stem}.${CHEMSI.extension}` : st.name;
 }
 
-/** Save an SI project the web version holds (`as`: File ▸ Save As, asking where first). */
-async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> {
+/** Save an SI project the web version holds (`as`: File ▸ Save As, asking where first, `another`: offering another name than its own). */
+async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): Promise<boolean> {
   const p = tab.si!;
   const st = siWebStates.get(p)!;
   if (p.readOnly && !as) { if (how === 'saved') flash('This SI project is open read-only: File ▸ Save As saves a copy.', 6000); return false; }
@@ -13640,12 +13667,13 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
   let ref = st.ref;
   let name = siWebSaveName(tab, st);
   let asked = false;
+  let replaced: Tab[] = [];
   // (in Chrome and Edge, a file that came without a handle, dropped on the window say, is saved where the person picks, and then back to it)
   if (as || (ref.kind === 'none' && canSaveBack())) {
-    const target = await saveFileDialog(name.replace(/\.[^.]*$/, '') + '.' + CHEMSI.extension, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
+    const target = await saveFileDialog((another ? freeName(name, [name, ...ws.namesOpen]) : name).replace(/\.[^.]*$/, '') + '.' + CHEMSI.extension, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
     if (!target) return false;
-    // (a read-only project's copy can't go over its own file either: that is the file it was opened from)
-    if (target.ref.kind === 'handle' && await siWebTabOf(target.ref.handle, p.readOnly ? undefined : tab)) { await showError(`${target.name} is open in a tab: close it first, or choose another name.`); return false; }
+    // (a file open in another tab: that one keeps its contents, and is asked about after this save. A read-only project saved as a copy over its own file too: the tab doesn't become the copy, so its file is gone)
+    if (target.ref.kind === 'handle') replaced = await ws.releaseHandle(target.ref.handle, p.readOnly ? undefined : tab);
     asked = true;
     ref = target.ref;
     name = /\.chemsi$/i.test(target.name) ? target.name : `${target.name}.${CHEMSI.extension}`;
@@ -13662,6 +13690,8 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
   if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
   // (a save waited for may have been a Save As: a plain save goes where the project saves to now)
   if (!asked) { ref = st.ref; name = siWebSaveName(tab, st); }
+  // (its file was replaced by another tab's Save As meanwhile: that asks what to do with this one)
+  if (!asked && ref.kind === 'none' && canSaveBack()) return false;
   const fresh = asked;
   const run = (async (): Promise<boolean | 'save-as'> => {
     // what is being typed is written to the project first
@@ -13702,7 +13732,16 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
     }
     st.autoPaused = st.untilSaved = false;
     // (a read-only project's copy is the person's own: this tab stays as it is)
-    if (p.readOnly) { flash(`Saved a copy as ${name}. Open it to edit it (this tab stays read-only).`, 8000); return true; }
+    // (what was changed before it was made read-only is in the copy: closing the tab no longer asks to save it)
+    if (p.readOnly) {
+      st.counter.saved = changes;
+      if (!st.counter.dirty) void siWebKept().then((k) => k.remove(`si-recovery/${st.recoveryId}`)).catch(() => {});
+      ws.noteChange(tab);
+      renderTabs();
+      updateTitle();
+      flash(`Saved a copy as ${name}. Open it to edit it (this tab stays read-only).`, 8000);
+      return true;
+    }
     st.counter.saved = changes;
     if (!st.counter.dirty) void siWebKept().then((k) => k.remove(`si-recovery/${st.recoveryId}`)).catch(() => {});
     st.copied = -1;
@@ -13727,7 +13766,10 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
   const plain = run.then((r) => r === true);
   st.saving = plain;
   let got: boolean | 'save-as';
-  try { got = await run; } finally { if (st.saving === plain) st.saving = null; }
+  try { got = await run; } finally {
+    if (st.saving === plain) st.saving = null;
+    if (replaced.length) await ws.askReplaced(replaced);
+  }
   return got === 'save-as' ? saveSiWeb(tab, 'saved', true) : got;
 }
 
@@ -13996,6 +14038,20 @@ function siSignature(p: SiProjectT): Promise<string> {
   }
   return sig;
 }
+/**
+ * A project read again (`p`): what a folder of it that can't be listed just now holds counts as it was
+ * when it was read before (`old`), now and at the next check, so that alone is not a change (knownMarks).
+ */
+async function keepKnownFiles(p: SiProjectT, old: SiProjectT): Promise<void> {
+  const [was, is] = await Promise.all([siSignature(old), siSignature(p)]);
+  if (is === was) return;
+  // (the files' marks come first in the last part, before the structures; a signature that is no list is one that couldn't be made)
+  const [a, b] = [JSON.parse(was), JSON.parse(is)] as [string[], ...string[]][][];
+  if (!Array.isArray(a) || !Array.isArray(b)) return;
+  const before = a.at(-1)![0], now = b.at(-1)!;
+  now[0] = (await import('./si/folder-marks')).knownMarks(before, now[0]);
+  siSignatures.set(p, Promise.resolve(JSON.stringify(b)));
+}
 
 /**
  * A linked SI project that isn't open in a tab, read again from its folder (it may have been
@@ -14024,6 +14080,7 @@ function rereadLinkedSi(path: string, always: boolean): Promise<boolean> {
     if (!fresh) { siLinked.set(path, old); if (copy) siLinkedCopies.set(path, copy); return false; }
     // (the copy read before goes; what was read now is kept)
     discard(copy);
+    await keepKnownFiles(fresh, old);
     if (!always && (await siSignature(fresh)) === (await siSignature(old))) return false;
     siBump(path);
     return true;
@@ -14192,7 +14249,8 @@ async function closeSiProject(si: SiProjectT): Promise<void> {
 
 /** An SI project closed with changes that never reached its file (Don't Save, Reload Project): the documents linked to it follow the file again, not what was thrown away. */
 function siClosed(si: SiProjectT, st: { discarded: boolean; counter: { dirty: boolean } } | undefined): void {
-  if (st && (st.discarded || st.counter.dirty)) siChanged(si.key);
+  // (one that stopped saving may have been saved as a copy: its changes aren't in its own file either)
+  if (st && (st.discarded || st.counter.dirty || si.stoppedSaving)) siChanged(si.key);
 }
 
 /** Every open SI project's changes are in its folder (what is being typed in the one showing too). */
@@ -16659,7 +16717,7 @@ splitInsert.addEventListener('click', async () => {
   if (!pair || cellEdit) return;
   editor.closeCaption();
   const live = ws.pane === pair.drawing || ws.active === pair.drawing;
-  const part = copiedDrawing(ws.docOf(pair.drawing), live && editor.hasSelection() ? editor.copySelection() : null);
+  const part = copiedDrawing(ws.docOf(pair.drawing), live && editor.hasSelection() ? editor.copyTargets(editor.copySelection()) : null);
   if (isEmpty(part)) { flash('Draw something first.'); return; }
   if (ws.active !== pair.target) showTab(pair.target);
   if (pair.target.mode === 'document') {
@@ -19034,7 +19092,7 @@ $('#analysis-body').addEventListener('click', (e) => {
 async function editLabCalc(id: string | null): Promise<void> {
   const p = analysisPrefs();
   const was = id ? calcOf(p, `calc:${id}`) : undefined;
-  const got = await askLabCalc(was ?? newCalc(nextCalcId(p)), analysisSample(), (r) => benchOf(r), p);
+  const got = await askLabCalc(was ?? newCalc(nextCalcId()), analysisSample(), (r) => benchOf(r), p);
   if (!got) return;
   changeAnalysisPrefs((q) => placeCalc(q, got));
 }
@@ -21313,7 +21371,7 @@ const symbolWindow = new SymbolWindow({
   insert: insertSymbol,
   recent: () => recentSymbols,
   used: (ch) => { recentSymbols = addRecentSymbol(recentSymbols, ch); storeSettings(); },
-  warn: (ch) => (keysOnCanvas() && !savableChar(ch) ? 'ChemDraw may not show this character in a ChemDraw file (it isn\'t in its usual fonts or the Symbol font).' : ''),
+  warn: (ch) => (keysOnCanvas() ? unsavableNote(ch) : ''),
 });
 
 stylePanel.highlightLooks = { list: allLooks, apply: (l) => applyHighlightLook(l), save: () => void saveHighlightLook() };
@@ -22972,11 +23030,12 @@ async function pageSetup(): Promise<void> {
   const paper = p ? PAPER.find((x) => (Math.abs(x.w - p.w) < 1 && Math.abs(x.h - p.h) < 1) || (Math.abs(x.w - p.h) < 1 && Math.abs(x.h - p.w) < 1)) : undefined;
   const walls = p ? wallsOf(p) : { l: 0, t: 0 };
   const count = p ? pageCount(pageExtent(p, doc.bounds())) : { across: 1, down: 1 };
+  const size = pageSizeFields(p?.w ?? 540, p?.h ?? 720, !p ? 'none' : paper?.name ?? 'custom');
   const here = sameDrawing('The page setup', 'applied');
   const got = await ask('Page Setup', [
     { name: 'paper', label: 'Paper', value: !p ? 'none' : paper?.name ?? 'custom', options: [...PAPER.map((x) => ({ value: x.name, label: x.label })), { value: 'custom', label: 'Custom Size' }, { value: 'none', label: 'No page (infinite canvas)' }] },
-    { name: 'way', label: 'Orientation', value: land ? 'landscape' : 'portrait', options: [{ value: 'portrait', label: 'Portrait' }, { value: 'landscape', label: 'Landscape' }], follow: followTypedSize },
-    ...pageSizeFields(p?.w ?? 540, p?.h ?? 720, !p ? 'none' : paper?.name ?? 'custom'),
+    { name: 'way', label: 'Orientation', value: land ? 'landscape' : 'portrait', options: [{ value: 'portrait', label: 'Portrait' }, { value: 'landscape', label: 'Landscape' }], follow: size.way },
+    ...size,
     { name: 'grow', label: 'Pages', value: !p || p.grow ? 'grow' : 'keep', options: [{ value: 'grow', label: 'Add pages as the drawing grows' }, { value: 'keep', label: 'Fixed number of pages (as in ChemDraw)' }] },
     { name: 'across', label: 'Pages across', value: String(count.across), type: 'number' },
     { name: 'down', label: 'Pages down', value: String(count.down), type: 'number' },

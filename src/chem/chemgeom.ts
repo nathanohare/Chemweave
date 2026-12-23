@@ -6,6 +6,7 @@ import { Doc, Atom, Bond, BondDisplay, isWedge, outsideValence, radicalElectrons
 import { ringsThroughBond, takesBonds } from './aromatic';
 import { SYMBOLS, tablePosition } from './elements';
 import { keepChairs } from './ring-views';
+import { bracketedCopy, followBrackets } from './bracket-refit';
 import { atomDrawn, atomPickable } from '../editor/frames';
 import { Vec, add, sub, mul, norm, perp, dot, angleOf, fromAngle, dist, normAngle, DEG } from '../geom';
 
@@ -573,6 +574,7 @@ function straightenAtom(doc: Doc, id: number, via: number): void {
   const side = swingQ ? sq! : sp!;
   const t = swingQ ? turn : -turn;
   const c = Math.cos(t), s = Math.sin(t);
+  const bracketed = bracketedCopy(doc, doc.fragmentOf(id));
   // (the atom it swings about turns where it is: a chair joined to it turns whole)
   keepChairs(doc, new Set(side).add(id), () => {
     for (const aid of side) {
@@ -582,6 +584,7 @@ function straightenAtom(doc: Doc, id: number, via: number): void {
       doc.updateAtom(aid, { x: x.x + dx * c - dy * s, y: x.y + dx * s + dy * c });
     }
   });
+  followBrackets(doc, bracketed);
 }
 
 /**

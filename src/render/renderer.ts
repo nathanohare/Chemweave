@@ -24,7 +24,7 @@ import { isGenericLabel } from '../chem/labels';
 import { carbonCharge } from './carbon-charge';
 export { carbonCharge };
 import { besidePath, pathPoints } from '../arrow-path';
-import { bracketPath, drawnLines, isCurved, shaftOffset, shapeOrder, elbowRoute, isElbow, boxOf, boxShadow, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, type PathStep } from '../objects';
+import { bracketPath, drawnLines, isCurved, shaftOffset, shapeOrder, elbowRoute, isElbow, boxOf, boxShadow, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, turnsIn, type PathStep } from '../objects';
 import { atomStereoText, bondStereoText, shownDescriptor, axialStyle, StereoPlacer, PlacedLabel } from '../chem/stereo';
 import { arialWidth } from '../text-metrics';
 import { inkCut, labelInk, ownInk, placeInk, roundInk, type Ink } from '../chem/label-ink';
@@ -38,7 +38,7 @@ import { cutCorners, fillInk, fillShade, flatInk, lineClear, patternClear, patte
 import { placeholderRect, isEmptyText } from '../deck/deck';
 import { imageFor } from './images';
 import { hasShapeFx, shapeFx, type ShapeFxPaints } from './shape-fx';
-import { fxCanvas, fxSideFor, fxSrcToShare, hidesPart, picFillFx, shapeDef, traceShape } from './picture-fx';
+import { fxCanvas, fxSideFor, fxSrcToShare, hidesPart, picFillFx, shapeDef, traceShape, type FxPicture } from './picture-fx';
 import type { LeftOutPicture } from './left-out';
 import { layoutTable, drawTable, type TableLayout, type TablePart } from '../table';
 import type { TableData, TextRun } from '../model';
@@ -46,7 +46,7 @@ import { repeatLabelPlace } from '../chem/polymer';
 import { paintChartBox, chartPictureAs } from './chart-box-paint';
 import { paintShapeMath } from '../deck/equation';
 import { stackItems, usesStacking } from '../editor/stacking';
-import { figureHeld } from '../editor/frames';
+import { figureHeld, atomDrawn } from '../editor/frames';
 import { pushAll } from '../io/min-max';
 
 /** A run of objects of one kind in the drawing order (see editor/stacking.ts). */
@@ -1327,7 +1327,7 @@ export class Renderer {
         const pad = r.sweep ? Math.hypot(hi - lo, bot - top) : isElbow(r) ? 12 + r.headLength : 10;
         if (hi + pad < vis.x1 || lo - pad > vis.x2 || bot + pad < vis.y1 || top - pad > vis.y2) continue;
       }
-      this.drawArrow(ctx, r, r.lineWidth ?? st.lineWidth);
+      this.drawArrow(ctx, r, r.lineWidth ?? st.lineWidth, doc);
     }
     markInk(ctx, false);
   }
@@ -2376,7 +2376,7 @@ export class Renderer {
     edge();
   }
 
-  drawArrow(ctx: CanvasRenderingContext2D, r: Arrow, lw: number): void {
+  drawArrow(ctx: CanvasRenderingContext2D, r: Arrow, lw: number, doc?: Doc): void {
     ctx.strokeStyle = ctx.fillStyle = r.color ?? '#000';
     ctx.lineWidth = r.line === 'bold' ? r.boldWidth ?? lw * 2.5 : lw;
     ctx.lineCap = 'butt';
@@ -2408,7 +2408,7 @@ export class Renderer {
       this.arrowHead(ctx, tail, mul(dir, -1), tailStyle, r, hl);
     };
     if (isElbow(r)) {
-      this.elbowArrow(ctx, r, lw);
+      this.elbowArrow(ctx, r, lw, doc);
     } else if ((r.equilibrium || r.shaftSpacing) && isCurved(r)) {
       // bent: the two shafts run side by side along the curve
       if (len(sub(r.head, r.tail)) >= 0.1) {
@@ -2436,7 +2436,7 @@ export class Renderer {
     const marks = r.noGo || r.dipole;
     const elbowed = isElbow(r);
     const bz = marks && !elbowed && r.bez?.length ? bezPoints(r) : null;
-    const route = !marks ? null : elbowed ? elbowRoute(r) : bz ? sampleBez(bz) : null;
+    const route = !marks ? null : elbowed ? elbowRoute(r, doc && turnsIn(doc.shapes)) : bz ? sampleBez(bz) : null;
     const L = route ? polylineLength(route) : len(d);
     if (marks && L > 0.1) {
       // a point part way along (on the arc of a curved arrow) and the way the arrow runs there
@@ -2480,8 +2480,8 @@ export class Renderer {
   }
 
   /** An elbow connector: square bends, with its heads along its first and last legs. */
-  private elbowArrow(ctx: CanvasRenderingContext2D, r: Arrow, lw: number): void {
-    const pts = elbowRoute(r);
+  private elbowArrow(ctx: CanvasRenderingContext2D, r: Arrow, lw: number, doc?: Doc): void {
+    const pts = elbowRoute(r, doc && turnsIn(doc.shapes));
     if (pts.length < 2) return;
     const n = pts.length;
     const dirEnd = norm(sub(pts[n - 1], pts[n - 2])), dirStart = norm(sub(pts[0], pts[1]));
@@ -2979,14 +2979,11 @@ export class Renderer {
   private wholeHighlights(doc: Doc, layer?: ReadonlySet<number>): Map<string, HighlightGroup> {
     const got = layer ? this.layerCache.get(layer) : this.wholeCache.get(doc);
     if (got && got.version === doc.stamp && got.doc === doc) return got.groups;
-    // (not the structures of a hidden figure, which aren't drawn: figureHeld)
-    const held = figureHeld(doc).hidden.atoms;
-    const groups = layer
-      ? this.highlightGroups(doc, [...layer].flatMap((id) => (held.has(id) ? [] : doc.atoms.get(id) ?? [])), [...doc.bonds.values()].filter((b) => layer.has(b.a1) && layer.has(b.a2) && !held.has(b.a1) && !held.has(b.a2)))
-      : (() => {
-        return held.size ? this.highlightGroups(doc, [...doc.atoms.values()].filter((a) => !held.has(a.id)), [...doc.bonds.values()].filter((b) => !held.has(b.a1) && !held.has(b.a2)))
-          : this.highlightGroups(doc, doc.atoms.values(), doc.bonds.values());
-      })();
+    // (not the structures of a hidden figure or of a ChemDraw object hidden in PowerPoint, which aren't drawn)
+    const shown = (id: number) => (!layer || layer.has(id)) && atomDrawn(doc, id);
+    const all = !layer && ![...doc.atoms.keys()].some((id) => !shown(id));
+    const groups = all ? this.highlightGroups(doc, doc.atoms.values(), doc.bonds.values())
+      : this.highlightGroups(doc, [...(layer ?? doc.atoms.keys())].flatMap((id) => (shown(id) ? doc.atoms.get(id)! : [])), [...doc.bonds.values()].filter((b) => shown(b.a1) && shown(b.a2)));
     const e = { doc, version: doc.stamp, groups };
     if (layer) this.layerCache.set(layer, e);
     else this.wholeCache.set(doc, e);
@@ -3249,7 +3246,7 @@ export class Renderer {
     const clear = Math.max(0, Math.min(1, f.transparency ?? 0));
     const vector = 'picture' in ctx;
     const fx = vector ? picFillFx(s.geo, clear) : clear ? { alpha: clear } : undefined;
-    const pic: Shape = { id: s.id, kind: 'picture', src: f.src, px: f.px, x1: x, y1: y, x2: x + w, y2: y + h, ...(fx ? { fx } : {}) };
+    const pic: Shape & FxPicture = { id: s.id, kind: 'picture', src: f.src, px: f.px, x1: x, y1: y, x2: x + w, y2: y + h, ...(fx ? { fx } : {}), ...(fx?.shape && (s.flipH || s.flipV) ? { cutFlip: { h: s.flipH, v: s.flipV } } : {}) };
     ctx.save();
     if (!vector) {
       ctx.beginPath();

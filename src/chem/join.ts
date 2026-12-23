@@ -362,6 +362,8 @@ function fitDoubles(doc: Doc, bid: number, { order, circle }: { order: number; c
   const ways = (keep: boolean) => (moved.size ? [false, true] : [false]).map((turn) => ({ turn, keep, changed: new Map([...(turn ? moved : none), ...(keep ? stayed : none)]) }));
   const apply = (shared: number, changed: Map<number, number>) => {
     if (shared !== now) doc.updateBond(bid, { order: shared, ...(shared === 1.5 && circle ? { circle: true } : {}), ...(bond.display !== 'solid' ? { display: 'solid' as const } : {}) });
+    // (both drawn aromatic: the moved ring's circle needs the shared bond to be part of it too)
+    else if (shared === 1.5 && circle && !bond.circle) doc.updateBond(bid, { circle: true });
     for (const [id, x] of changed) doc.updateBond(id, { order: x });
   };
   for (const { turn, changed } of ways(false)) {

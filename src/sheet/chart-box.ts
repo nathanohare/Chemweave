@@ -8,7 +8,8 @@ import { Workbook, type Sheet } from './workbook';
 import { Chart, ChartKind, SeriesData, NameCount, chartData, seriesNames, nameIsRef, chartFromRange, newChartId, mapChartRefs, isXY, hasLevels, catTexts } from './chart';
 import { MAX_COLS, MAX_ROWS, keyOf, colName, colIndex, quoteSheet, rangesOverlap, type Range, type CellRef } from './refs';
 import { DEFAULT_COL_W, DEFAULT_ROW_H } from './layout';
-import { mapRefs } from './formula';
+import { refRange } from './evaluate';
+import { formulaRefs, mapRefs } from './formula';
 import { cellHoldsContent } from './cell-holds';
 
 export interface ChartBox {
@@ -101,9 +102,17 @@ export function boxData(b: ChartBox): SeriesData[] {
  * `seen`: one count for all the charts of a drawing.
  */
 export function boxSeriesNames(b: ChartBox, seen?: NameCount): string[] {
-  const typed = b.chart.series.some(nameIsRef) ? b.cells.map((row) => row.map((t) => (t.startsWith('=') ? '' : t))) : [];
-  const { wb, sheet } = boxBook({ ...b, cells: typed });
-  return seriesNames(wb, sheet, b.chart, seen);
+  // (only the cells the names are in are put in a sheet: the data can be far more, and none of it is asked for)
+  const refs = b.chart.series.flatMap((s) => (nameIsRef(s) ? formulaRefs(s.name!) : [])).filter((r) => !r.broken).map(refRange);
+  const typed: string[][] = [];
+  for (const { r1, r2, c1, c2 } of refs) for (let r = r1; r <= r2 && r < b.cells.length; r++) {
+    const from = b.cells[r], row = (typed[r] ??= []);
+    for (let c = c1; c <= c2 && c < from.length; c++) if (from[c] && !from[c].startsWith('=')) row[c] = from[c];
+  }
+  const cells = Array.from(typed, (row) => Array.from(row ?? [], (t) => t ?? ''));
+  const { wb, sheet } = boxBook({ ...b, cells });
+  // (a cell with nothing to say in a name over several leaves no space at its end)
+  return seriesNames(wb, sheet, b.chart, seen).map((name, i) => (nameIsRef(b.chart.series[i]) ? name.trim() : name));
 }
 
 /** What is typed in each cell of a sheet, as a box keeps it (trailing empty rows and cells left off). */
