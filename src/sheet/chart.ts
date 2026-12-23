@@ -436,13 +436,13 @@ function usedRows(look: Look, s: Sheet): Map<number, number> {
 }
 
 /** The cells of a reference as refValues reads them, each as `read` gives it. */
-function refRead<T>(wb: Workbook, text: string | undefined, home: Sheet, showHidden: boolean, leaveOut: Map<Sheet, Set<number>> | undefined, read: (v: Value, s: Sheet, row: number, col: number) => T, /** How many more cells the chart may look at (unset: as many as a reference may have). */ look?: Look): T[] | null {
+function refRead<T>(wb: Workbook, text: string | undefined, home: Sheet, showHidden: boolean, leaveOut: Map<Sheet, Set<number>> | undefined, read: (v: Value, s: Sheet, row: number, col: number) => T, /** How many more cells the chart may look at (unset: as many as a reference may have). */ look?: Look, /** Whether its empty end may be left out: not where another block follows it in a union. */ last = true): T[] | null {
   const parts = unionParts(text);
   if (parts) {
     const out: T[] = [];
-    for (const part of parts) {
+    for (const [i, part] of parts.entries()) {
       if (out.length >= MAX_REF_CELLS || look?.over) break;
-      const got = refRead(wb, part, home, showHidden, leaveOut, read, look);
+      const got = refRead(wb, part, home, showHidden, leaveOut, read, look, i === parts.length - 1);
       if (!got) return null;
       for (const v of got) { if (out.length >= MAX_REF_CELLS) break; out.push(v); }
     }
@@ -452,15 +452,15 @@ function refRead<T>(wb: Workbook, text: string | undefined, home: Sheet, showHid
   if (!got) return null;
   const { sheet: s, range: r } = got;
   const out: T[] = [];
-  let r2 = Math.min(r.r2, Math.max(s.lastRow, r.r1)), c2 = Math.min(r.c2, Math.max(s.lastCol, r.c1));
+  let r2 = Math.min(r.r2, Math.max(s.lastRow, r.r1));
+  const c2 = Math.min(r.c2, Math.max(s.lastCol, r.c1));
   if (look) {
     const cells = () => Math.min(MAX_REF_CELLS, (r2 - r.r1 + 1) * (c2 - r.c1 + 1));
-    if (cells() > look.left) {
-      // (the empty cells past the last filled one add nothing but gaps at the end)
-      let row = r.r1, col = r.c1;
-      for (const [c, last] of usedRows(look, s)) if (c >= r.c1 && c <= c2 && last >= r.r1) { row = Math.max(row, last); col = Math.max(col, c); }
+    if (last && cells() > look.left) {
+      // (the empty cells past the last filled one add nothing but gaps at the end; its columns all count, as each row is read across them)
+      let row = r.r1;
+      for (const [c, filled] of usedRows(look, s)) if (c >= r.c1 && c <= c2) row = Math.max(row, filled);
       r2 = Math.min(r2, row);
-      c2 = col;
     }
     if (!take(look, cells())) return [];
   }

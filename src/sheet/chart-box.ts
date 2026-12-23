@@ -74,12 +74,13 @@ export const boxSheetName = (b: ChartBox): string => b.sheet ?? 'Sheet1';
 export const PX_PER_PT = 96 / 72;
 
 /**
- * Something worked out for each box, once (boxes are never changed in place). Of the large ones only the last
- * few are kept, up to KEPT_CELLS cells in all, and the others are worked out again when they are asked for.
+ * Something worked out for each box, once (boxes are never changed in place). Of all but the small ones only the
+ * last few are kept, up to KEPT_CELLS cells in all, and the others are worked out again when they are asked for.
  */
 export class BoxCache<T extends object> {
   private made = new WeakMap<ChartBox, T>();
   private large: { box: WeakRef<ChartBox>; size: number }[] = [];
+  private sum = 0;
   constructor(private make: (b: ChartBox) => T, private sizeOf: (t: T) => number) {}
   get(b: ChartBox): T {
     let got = this.made.get(b);
@@ -87,14 +88,16 @@ export class BoxCache<T extends object> {
     got = this.make(b);
     this.made.set(b, got);
     const size = this.sizeOf(got);
-    if (size < 50_000) return got;
+    if (size < 1000) return got;
     this.large.push({ box: new WeakRef(b), size });
-    let sum = this.large.reduce((n, x) => n + x.size, 0);
-    while (sum > KEPT_CELLS && this.large.length > 1) { // bounded: one entry fewer each time
-      const old = this.large.shift()!, box = old.box.deref();
+    this.sum += size;
+    let gone = 0;
+    while (this.sum > KEPT_CELLS && gone < this.large.length - 1) { // bounded: one entry further each time
+      const old = this.large[gone++], box = old.box.deref();
       if (box) this.made.delete(box);
-      sum -= old.size;
+      this.sum -= old.size;
     }
+    if (gone) this.large.splice(0, gone);
     return got;
   }
 }

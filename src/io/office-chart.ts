@@ -174,18 +174,14 @@ function pointCount(v: string | null | undefined, pts: Element[], cut?: { values
 const MAX_POINTS = 100_000;
 
 /** The numbers and labels a chart part cached beside each of its references. */
-export function cachesOf(doc: Document, cut?: { values: number }, /** What is left for all the charts of a file. */ file: FileRoom = { left: FILE_TOTAL }): { ref: string; values: string[] }[] {
+export function cachesOf(doc: Document, cut?: { values: number }): { ref: string; values: string[] }[] {
   const out: { ref: string; values: string[] }[] = [];
   // (at most a million cached values in all, counted before each cache's room is made: a damaged
   // file with many huge caches is cut short instead of using up memory)
   let budget = CACHE_TOTAL;
-  const room = (n: number, points: number): boolean => {
+  const room = (n: number): boolean => {
     if (n > budget) { budget = 0; if (cut) cut.values += n; return false; }
-    // (only what the file doesn't write out counts for all its charts: the blanks between points, and a chart shown again)
-    const more = n <= SMALL_CACHE ? 0 : file.again ? n : Math.max(0, n - points);
-    if (more > file.left) { if (cut) cut.values += n; return false; }
     budget -= n;
-    file.left -= more;
     return true;
   };
   // a newer chart: each block of data's numbers and labels, with their references
@@ -198,7 +194,7 @@ export function cachesOf(doc: Document, cut?: { values: number }, /** What is le
       if (!f) return;
       const pts = kids(lvl, 'pt');
       const count = pointCount(lvl.getAttribute('ptCount'), pts, cut);
-      if (!room(count, pts.length)) return;
+      if (!room(count)) return;
       const values: string[] = Array(count).fill('');
       for (const pt of pts) {
         const i = Number(pt.getAttribute('idx'));
@@ -221,7 +217,7 @@ export function cachesOf(doc: Document, cut?: { values: number }, /** What is le
       if (!f || !cache) continue;
       const pts = kids(cache, 'pt');
       const count = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), pts, cut);
-      if (!room(count, pts.length)) continue;
+      if (!room(count)) continue;
       const values: string[] = Array(count).fill('');
       for (const pt of pts) {
         const i = Number(pt.getAttribute('idx'));
@@ -245,10 +241,9 @@ export function cachesOf(doc: Document, cut?: { values: number }, /** What is le
     const block = levelBlock(kids(el, 'f')[0]?.textContent ?? '', lvls.length || Number.MAX_SAFE_INTEGER, given, seriesAcross(el));
     if (!block) continue;
     lvls.forEach((lvl, li) => {
-      const pts = kids(lvl, 'pt');
-      if (li >= block.levels || !room(n, pts.length)) return;
+      if (li >= block.levels || !room(n)) return;
       const values: string[] = Array(n).fill('');
-      for (const pt of pts) {
+      for (const pt of kids(lvl, 'pt')) {
         const i = Number(pt.getAttribute('idx'));
         if (Number.isInteger(i) && i >= 0 && i < values.length) values[i] = textInput(kids(pt, 'v')[0]?.textContent ?? '');
       }
@@ -259,18 +254,6 @@ export function cachesOf(doc: Document, cut?: { values: number }, /** What is le
 }
 
 const CACHE_TOTAL = 1_000_000;
-/** The most cached values all the charts of a file keep past those written out in it, and a cache too small to count. */
-const FILE_TOTAL = 8_000_000, SMALL_CACHE = 1000;
-/** What is left of them for a file's charts still to be read; `again`: this one was read before. */
-export interface FileRoom { left: number; again?: boolean }
-const fileRooms = new WeakMap<PackageReader, { room: FileRoom; read: Set<string> }>();
-function roomOf(pkg: PackageReader, path: string): FileRoom {
-  let got = fileRooms.get(pkg);
-  if (!got) fileRooms.set(pkg, (got = { room: { left: FILE_TOTAL }, read: new Set() }));
-  got.room.again = got.read.has(path);
-  got.read.add(path);
-  return got.room;
-}
 
 /**
  * A chart from a Word or PowerPoint file (shown `w` × `h` points), with its data and its print (to
@@ -296,7 +279,7 @@ export function readChart(pkg: PackageReader, path: string, w: number, h: number
   // (and whether some of its numbers were too many to keep: the reader says so)
   const cut = { values: 0 };
   // (its labels as the file has them: our own chart is shown from our copy of it, with its formulas as chemistry)
-  let box: ChartBox = { ...boxFromCaches(got.chart, cachesOf(doc, cut, roomOf(pkg, path)), cut), autoChem: false };
+  let box: ChartBox = { ...boxFromCaches(got.chart, cachesOf(doc, cut), cut), autoChem: false };
   // (its data workbook as embedded, with its formulas and other sheets, kept to save back while the
   // chart's data is unchanged; not when its references had to be moved to fit the cached values
   // on one sheet, as they no longer name the workbook's cells: coordinators #736; where some of its numbers were

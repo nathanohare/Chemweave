@@ -5,8 +5,6 @@ import { chartData } from '../src/sheet/chart';
 import { BoxCache, ChartBox, boxBook, boxData, newChartBox } from '../src/sheet/chart-box';
 import { Workbook } from '../src/sheet/workbook';
 import { chartSvg } from '../src/render/chart-draw';
-import { cachesOf, type FileRoom } from '../src/io/office-chart';
-import { JSDOM } from 'jsdom';
 
 /** A column chart of `cells`, with the series `of` makes from the first. */
 function box(cells: string[][], of: (first: Series) => Series[]): ChartBox {
@@ -129,6 +127,17 @@ describe('the data of a chart with many series', () => {
     expect(again.value(599_999, 0)).toBe(600_000);
   }, 60_000);
 
+  it('keeps each value on its category in a union after columns read only as far as they are filled', () => {
+    const wb = new Workbook(), s = wb.sheet;
+    s.setInput(1_048_575, 25, '1');
+    s.setInput(0, 0, '3');
+    s.setInput(0, 1, '10');
+    const first = newChartBox('line').chart;
+    const data = chartData(wb, s, { ...first, series: [...Array.from({ length: 17 }, () => '=Sheet1!$H:$H'), '=(Sheet1!$A$1:$A$500,Sheet1!$B$1:$B$5)'].map((y) => ({ ...first.series[0], ...plain, y })) });
+    const { ys } = data[17];
+    expect([ys[0], ys[500]]).toEqual([3, 10]);
+  });
+
   it('is kept for the last few large charts, and read again for the others', () => {
     let made = 0;
     const cache = new BoxCache((b) => ({ of: b, n: ++made }), () => 1_500_000);
@@ -137,25 +146,5 @@ describe('the data of a chart with many series', () => {
     expect(cache.get(boxes[1])).toBe(b);
     expect(cache.get(boxes[2])).toBe(c);
     expect(cache.get(boxes[0])).toMatchObject({ of: a.of, n: 4 });
-  });
-
-  const C = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
-  const points = (n: number, step = 1) => Array.from({ length: Math.ceil(n / step) }, (_, i) => `<c:pt idx="${i * step}"><c:v>5</c:v></c:pt>`).join('');
-  const ref = (n: number, pts: string, col = 'B') => `<c:numRef><c:f>Sheet1!$${col}$1:$${col}$${n}</c:f><c:numCache><c:ptCount val="${n}"/>${pts}</c:numCache></c:numRef>`;
-
-  it('takes the numbers cached in a file, the blanks between them up to a limit for all its charts', () => {
-    const read = (xml: string, file: FileRoom) => {
-      const cut = { values: 0 }, doc = new (new JSDOM('').window.DOMParser)().parseFromString(`<c:chartSpace xmlns:c="${C}">${xml}</c:chartSpace>`, 'text/xml');
-      return [cachesOf(doc, cut, file).map((x) => x.values.length), cut.values];
-    };
-    const file: FileRoom = { left: 3000 };
-    // (2,000 cells with 10 of them filled: 1,990 blanks)
-    expect(read(ref(2000, points(2000, 200)), file)).toEqual([[2000], 0]);
-    expect(read(ref(2000, points(2000, 200)), file)).toEqual([[], 2000]);
-    // a chart whose numbers are in the file is whole after that, and so is a small one, beside a cache that has no room
-    expect(read(ref(1500, points(1500)), file)).toEqual([[1500], 0]);
-    expect(read(ref(2000, points(2000, 200)) + ref(100, points(1), 'C'), file)).toEqual([[100], 2000]);
-    // the same chart once more is all kept again, so it counts
-    expect(read(ref(1500, points(1500)), { left: 1000, again: true })).toEqual([[], 1500]);
   });
 });
