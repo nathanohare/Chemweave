@@ -5,4 +5,5 @@ Fixed: Canvas: a text box with a number before its ion, such as 2 Cl−, counts 
 Fixed: Canvas: Clean Up Reaction and Arrange Scheme no longer move a long name beside the next structure along with a box, and a ‡ at the box's corner goes with the box under another structure too.
 Fixed: Document: a heading with Keep with Next stays with the text after it when a picture floats beside them or there is space before the heading.
 Fixed: Document: a word longer than the line now goes on on the next line, in the text, tables, headers and footers, instead of running past the margin.
+Fixed: Canvas: an ion typed with a raised charge or an en dash, such as SO4²⁻ or SO42–, stays that ion when a ChemDraw XML file it was saved to is opened again.
 Changed: Document: a document with many sections that have long headers of their own is laid out faster.

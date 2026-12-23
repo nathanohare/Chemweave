@@ -135,6 +135,19 @@ describe('an ion beside a metal ion, on an ionic or hydrogen bond', () => {
   });
 });
 
+describe('an ion on its own typed with a raised charge or an en dash', () => {
+  it('is the same ion in a ChemDraw XML file', () => {
+    // (textbook ions)
+    for (const text of ['SO4²⁻', 'SO42–', 'CO3²⁻', 'PO43–']) {
+      const doc = new Doc();
+      doc.bulk(() => { doc.addAtom(0, 0, 16, { label: text }); });
+      const back = readCdxml(writeCdxml(doc)).doc;
+      expect(engine(back), text).toBe(engine(doc));
+      expect(engine(doc), text).not.toMatch(/\*/);
+    }
+  });
+});
+
 describe('a text box with a number before its ion', () => {
   const read = (text: string, chem?: boolean) => {
     const doc = new Doc();
