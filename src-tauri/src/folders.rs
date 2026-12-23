@@ -720,22 +720,23 @@ fn si_list_dir_entries(dir: &Path, skip_devices: bool) -> Result<serde_json::Val
 /// Whether `p` is an SI project's trash folder, or one entry directly inside it, or Chemweave's
 /// undo holding folder (build/chemweave-undo) or one entry inside that (a project folder is one
 /// with a project.json).
-fn is_si_trash(p: &Path) -> bool {
-    is_si_trash_by(p, in_place)
+/// Gives the project it is in.
+fn si_trash_project(p: &Path) -> Option<&Path> {
+    si_trash_project_by(p, in_place)
 }
 
-/// `is_si_trash` by names, with `in_place` asked of each folder on the way down.
-fn is_si_trash_by(p: &Path, in_place: fn(&Path) -> bool) -> bool {
+/// `si_trash_project` by names, with `in_place` asked of each folder on the way down.
+fn si_trash_project_by(p: &Path, in_place: fn(&Path) -> bool) -> Option<&Path> {
     let named = |x: &Path, n: &str| x.file_name().and_then(|f| f.to_str()) == Some(n);
     let project = |x: Option<&Path>| x.is_some_and(|d| d.join("project.json").is_file());
     if p.components().any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::CurDir)) {
-        return false;
+        return None;
     }
     // (each folder on the way down from the project is the real folder of that name in its parent,
     // not a link or junction to somewhere else, so deleting inside it stays inside the project)
     let trash = |x: &Path| named(x, "trash") && project(x.parent()) && in_place(x);
     let holding = |x: &Path| named(x, "chemweave-undo") && in_place(x) && x.parent().is_some_and(|b| named(b, "build") && in_place(b) && project(b.parent()));
-    trash(p) || holding(p) || p.parent().is_some_and(|t| trash(t) || holding(t))
+    [Some(p), p.parent()].into_iter().flatten().find_map(|t| if trash(t) { t.parent() } else if holding(t) { t.parent()?.parent() } else { None })
 }
 
 /// Whether a path the page sent ends in a folder separator ("a/b/"): the last name in it is then
@@ -773,22 +774,20 @@ pub fn si_remove_trash(path: String) -> Result<(), String> {
     }
     // (no save lists the project's files, and nothing is moved, from the checks until it is out of the way: a save
     // would find another file missing each time it tried again, and give up)
-    let held = crate::si_file::hold_files();
+    let mut held = Some(crate::si_file::hold_files());
     // (a trash item that is not there: nothing to delete, as before the folders were checked)
-    if p.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) && is_si_trash_by(&p, |_| true) {
+    if p.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) && si_trash_project_by(&p, |_| true).is_some() {
         return Ok(());
     }
-    if !is_si_trash(&p) {
+    // (the project whose Trash it is, not a folder in the Trash that has a project.json of its own)
+    let Some(project) = si_trash_project(&p) else {
         return Err(format!("not an SI project's Trash: {path}"));
-    }
-    let project = p.ancestors().skip(1).find(|d| d.join("project.json").is_file());
+    };
     // (what is in the undo holding folder already is never saved: nothing waits for it to go)
-    if project.is_some_and(|d| p.starts_with(d.join(UNDO_HOLDING))) {
-        drop(held);
-    } else if let Some(aside) = project.and_then(|d| set_aside(d, &p)) {
-        if let Some(d) = project {
-            crate::si_file::remove_kept_hidden(d, &p);
-        }
+    if p.starts_with(project.join(UNDO_HOLDING)) {
+        held = None;
+    } else if let Some(aside) = set_aside(project, &p) {
+        crate::si_file::remove_kept_hidden(project, &p);
         // (deleting a large one takes a while: other moves and saves go on meanwhile. What can't be deleted
         // now goes when the project closes, or opens again, with the rest of the holding folder)
         drop(held);
@@ -797,9 +796,9 @@ pub fn si_remove_trash(path: String) -> Result<(), String> {
     }
     match std::fs::remove_dir_all(&p) {
         Ok(()) => {
-            if let Some(d) = project {
-                crate::si_file::remove_kept_hidden(d, &p);
-            }
+            // (the list is changed by moves too: one at a time)
+            let _held = held.unwrap_or_else(crate::si_file::hold_files);
+            crate::si_file::remove_kept_hidden(project, &p);
             Ok(())
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -1200,6 +1199,24 @@ mod tests {
         si_remove_trash(held.to_string_lossy().into_owned()).unwrap();
         si_remove_trash(root.join("build").join("chemweave-undo").to_string_lossy().into_owned()).unwrap();
         assert!(root.join("build").exists() && !root.join("build").join("chemweave-undo").exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A trash folder with a project.json of its own is still the project's trash: the hidden files kept for the
+    /// item deleted are taken off the project's own list, and nothing is made inside the trash.
+    #[test]
+    fn a_project_file_in_the_trash_does_not_make_the_trash_a_project() {
+        let root = std::env::temp_dir().join(format!("ci-si-trash-stray-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let entry = root.join("trash").join("t1");
+        std::fs::create_dir_all(&entry).unwrap();
+        std::fs::write(root.join("project.json"), "{}").unwrap();
+        std::fs::write(root.join("trash").join("project.json"), "{}").unwrap();
+        std::fs::write(root.join(".~hidden-kept"), "trash/t1/.a\0sections/.b\0").unwrap();
+        si_remove_trash(entry.to_string_lossy().into_owned()).unwrap();
+        assert!(!entry.exists() && !root.join("trash").join("build").exists());
+        let kept = std::fs::read_to_string(root.join(".~hidden-kept")).unwrap();
+        assert!(kept.contains("sections/.b") && !kept.contains("trash/t1/.a"));
         std::fs::remove_dir_all(&root).unwrap();
     }
 

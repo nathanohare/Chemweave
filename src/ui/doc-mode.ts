@@ -8056,7 +8056,7 @@ export class DocumentMode {
       const el = r.querySelector<HTMLInputElement>(id)!;
       go(el, () => {
         if (!this.file) return;
-        const n = parseLength(el.value, lengthUnit());
+        const n = this.lengthIn(el, (t) => parseLength(t, lengthUnit()));
         const sec = this.pageSection(), pg = sec.page;
         if (n !== null && n >= 0 && Math.abs(n - pg[key]) >= 0.01) this.setSection({ page: { ...pg, [key]: n } }, key === 'header' ? 'Header from Top' : 'Footer from Bottom', sec.index);
       });
@@ -8072,7 +8072,7 @@ export class DocumentMode {
     const para = (id: string, unit: 'in' | 'pt', patch: (n: number) => Partial<ParaStyle>) => {
       const el = r.querySelector<HTMLInputElement>(id)!;
       go(el, () => {
-        const n = fieldLength(el.value, unit === 'in' ? lengthUnit() : unit);
+        const n = this.lengthIn(el, (t) => fieldLength(t, unit === 'in' ? lengthUnit() : unit));
         // (the box goes back to what the paragraph has)
         const back = () => { el.blur(); this.updateRibbon(); };
         if (n === null || !this.file) { back(); return; }
@@ -8102,7 +8102,7 @@ export class DocumentMode {
     const shade = r.querySelector<HTMLInputElement>('#doc-tbl-shade')!;
     shade.addEventListener('change', () => { this.shade(shade.value.toLowerCase() === '#ffffff' ? undefined : shade.value); this.focus(); });
     const width = r.querySelector<HTMLInputElement>('#doc-tbl-width')!;
-    go(width, () => { const n = parseLength(width.value, lengthUnit()); if (n !== null) this.setColumnWidthOf(n); });
+    go(width, () => { const n = this.lengthIn(width, (t) => parseLength(t, lengthUnit())); if (n !== null) this.setColumnWidthOf(n); });
     const lineSel = r.querySelector<HTMLSelectElement>('#doc-line')!;
     lineSel.addEventListener('change', () => {
       if (lineSel.value === 'more') { this.panel.open('para', lineSel, 'p-rule'); this.updateRibbon(); return; }
@@ -8111,6 +8111,20 @@ export class DocumentMode {
       if (this.file && v > 0 && !this.onBlock(set)) set(this.ed);
       this.focus();
     });
+  }
+
+  /** What each of the ribbon's length boxes was last given to show: the text, and the length in points it was rounded from. */
+  private shownLengths = new WeakMap<HTMLInputElement, { text: string; pt: number }>();
+
+  private showLengthIn(el: HTMLInputElement, pt: number, text: string): void {
+    el.value = text;
+    this.shownLengths.set(el, { text, pt });
+  }
+
+  /** The length in a ribbon box, in points: the one shown when its text is as it was (Enter with nothing typed), not that text read back, which is rounded. */
+  private lengthIn(el: HTMLInputElement, read: (text: string) => number | null): number | null {
+    const was = this.shownLengths.get(el);
+    return was?.text === el.value ? was.pt : read(el.value);
   }
 
   /** The Table tab's Borders group: the pen the borders are drawn with. */
@@ -8181,7 +8195,7 @@ export class DocumentMode {
     // Layout > Paragraph: indents and spacing
     for (const [id, v] of [['#doc-ind-left', para.indent ?? 0, 'in'], ['#doc-ind-right', para.indentRight ?? 0, 'in'], ['#doc-sp-before', para.spaceBefore ?? 0, 'pt'], ['#doc-sp-after', para.spaceAfter ?? 0, 'pt']] as const) {
       const el = this.ribbon.querySelector<HTMLInputElement>(id);
-      if (el && el !== active) el.value = showLength(v, id.includes('ind') ? lengthUnit() : 'pt');
+      if (el && el !== active) this.showLengthIn(el, v, showLength(v, id.includes('ind') ? lengthUnit() : 'pt'));
     }
     const pick = (id: string, v: string) => {
       const el = this.ribbon.querySelector<HTMLSelectElement>(id);
@@ -8255,7 +8269,7 @@ export class DocumentMode {
         for (const b of this.ribbon.querySelectorAll<HTMLButtonElement>('[data-doc="hf-link"]')) b.disabled = own === 0;
         for (const [id, v] of [['#doc-hf-top', pg.header], ['#doc-hf-bottom', pg.footer]] as const) {
           const el = this.ribbon.querySelector<HTMLInputElement>(id);
-          if (el && el !== active) el.value = lengthUnit() === 'in' ? `${showLength(v, 'in')}"` : `${showLength(v, 'cm')} cm`;
+          if (el && el !== active) this.showLengthIn(el, v, lengthUnit() === 'in' ? `${showLength(v, 'in')}"` : `${showLength(v, 'cm')} cm`);
         }
       }
     }
@@ -8283,7 +8297,10 @@ export class DocumentMode {
       const head = this.ribbon.querySelector<HTMLInputElement>('#doc-tbl-head');
       if (head && head !== active) head.value = String(tg.t.head);
       const w = this.ribbon.querySelector<HTMLInputElement>('#doc-tbl-width');
-      if (w && w !== active) w.value = showLength(f.box?.cell ? tg.t.cols[tg.c] : tg.t.cols[0], lengthUnit());
+      if (w && w !== active) {
+        const cw = f.box?.cell ? tg.t.cols[tg.c] : tg.t.cols[0];
+        this.showLengthIn(w, cw, showLength(cw, lengthUnit()));
+      }
       const shade = this.ribbon.querySelector<HTMLInputElement>('#doc-tbl-shade');
       if (shade && shade !== active) shade.value = tg.t.rows[tg.r]?.[tg.c]?.fill ?? '#ffffff';
       const al = tg.t.rows[tg.r]?.[tg.c]?.align ?? tg.t.align?.[tg.c] ?? 'left';

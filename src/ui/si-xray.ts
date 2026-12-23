@@ -347,7 +347,7 @@ export class SiXrayPage {
           await writeFile(got.ref, got.name, new Uint8Array(await blob.arrayBuffer()), PICTURE);
         } else await writeFile(got.ref, got.name, svg, SVG);
         this.host.flash(`Saved ${got.name}.`);
-      }, () => {});
+      });
     }
   }
 

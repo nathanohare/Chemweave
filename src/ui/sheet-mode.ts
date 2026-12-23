@@ -3805,14 +3805,19 @@ export class SheetMode {
     fmt.value = st?.numFmt ?? 'General';
     fmt.spellcheck = false;
     fmt.title = 'An Excel number format: 0.00, 0.0%, 0.00E+00, #,##0, or a number with a unit such as 0.0" mg/mL" (General for none)';
+    // (for the cells selected when it was built: a click on another cell may select that one before the box hears it was left)
+    const areas = this.view.areas();
+    let was = fmt.value;
+    const apply = () => {
+      was = fmt.value;
+      const code = fmt.value.trim();
+      this.editSheet(s, 'Number Format', (sh) => { for (const a of areas) sh.patchStyle(growToMerges(sh, a), { numFmt: !code || /^general$/i.test(code) ? undefined : code }); });
+    };
+    fmt.addEventListener('change', () => { if (fmt.value !== was) apply(); });
     fmt.addEventListener('keydown', (e) => {
       e.stopPropagation();
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        const code = fmt.value.trim();
-        this.style('Number Format', { numFmt: !code || /^general$/i.test(code) ? undefined : code });
-        this.view.focus();
-      } else if (e.key === 'Escape') { e.preventDefault(); this.view.focus(); }
+      if (e.key === 'Enter') { e.preventDefault(); apply(); this.view.focus(); }
+      else if (e.key === 'Escape') { e.preventDefault(); fmt.value = was; this.view.focus(); }
     });
     fmtRow.append(Object.assign(document.createElement('span'), { textContent: 'Format' }), fmt);
     parts.push(fmtRow, para(describeFormat(st?.numFmt), 'muted small'));
