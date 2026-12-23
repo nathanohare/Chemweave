@@ -26,7 +26,8 @@ import { DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelDonates, labelG
 import { sameDonorAtoms } from './ligand-bonding';
 import { hapticAllene, metalCarbonyl } from './hapto';
 import { lineLigands, neutralHeteroring } from './hapto-kekule';
-import { FIXED_CATIONS, ionCharge } from './species';
+import { ionCharge, typedIonCharge } from './species';
+import { FIXED_CATIONS } from './metal-charges';
 import { labelWithoutCharge } from './hydrogen-count';
 import { metalEnds } from './later-joins';
 import { drawnAsSingle } from './aromatic';
@@ -767,7 +768,7 @@ export function countSaltElectrons(doc: Doc, atoms: Iterable<number>, typedIons 
     // (a counterion joined by an ionic bond is in the same structure)
     const ionic = [...frag].some((x) => isMetalAtom(doc.atoms.get(x)) && (doc.adj.get(x) ?? []).some((bid) => {
       const b = doc.bonds.get(bid), o = b?.display === 'ionic' ? doc.atoms.get(b.a1 === x ? b.a2 : b.a1) : undefined;
-      return !!o && ionCharge(o) < 0;
+      return !!o && (ionCharge(o) < 0 || (!o.group && typedIonCharge(o) < 0));
     }));
     // (only a d-block metal: no d0 line for the Na+ of a sodium salt, nor 18 electrons for the aluminum of [AlCl4]-, and one with
     // ligands, as the selected-complex count reads, or a bare ion that has counterions, Fe2+ with two Cl-, which is the complex-like
