@@ -340,7 +340,7 @@ describe('The spectra preview’s page numbers', () => {
     show(m, p, { kind: 'project' });
     await tick(20);
     let go = (): void => {};
-    stub.compile = () => new Promise((r) => { go = () => r({ doc: { runs: [], paras: [], objects: {}, styles: {} } }); });
+    stub.compile = () => new Promise((r) => { go = () => r({ doc: { runs: [{ text: 'General Information' }], paras: [], objects: {}, styles: {} } }); });
     const first = call<Promise<number | null>>(m, 'wholeLastPage', p);
     call(m, 'liveSoon', 0);
     go();

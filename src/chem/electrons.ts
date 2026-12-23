@@ -53,7 +53,7 @@ export interface LigandCount {
   /** Its type as letters and digits (L, X, L2X, Z…; M–M for a metal–metal bond), and the type worked out from the drawing. */
   type: string;
   auto: string;
-  /** The type a hand-set one is kept by where that isn't `auto`: files saved when a contracted anion given by an arrow was still read as L. */
+  /** The type a hand-set one is kept by where that isn't `auto`: files saved when a contracted anion was still read as L. */
   setBy?: string;
 }
 
@@ -648,7 +648,9 @@ function knownClass(a: Atom): { l: number; x: number; hapto?: number } | undefin
   const asClass = LABEL_CLASS[a.label];
   const lib = asClass ? undefined : ligandByAbbr(a.label);
   const cls = asClass ?? (lib && { l: lib.l, x: lib.x, ...(lib.hapto ? { hapto: lib.hapto } : {}) });
-  return cls && (nameStandsForGroup(a) || (!cls.hapto && cls.l + cls.x > 1 && sameDonorAtoms(a))) ? cls : undefined;
+  // (one that gives a single X only over its anion, OAc over [O-]C(C)=O: over acetic acid it gives a lone pair)
+  const anion = cls && !cls.l && !!a.group && ionCharge({ ...a, charge: 0 }) < 0;
+  return cls && (nameStandsForGroup(a) || (!cls.hapto && (cls.l + cls.x > 1 || anion) && sameDonorAtoms(a))) ? cls : undefined;
 }
 
 /**
@@ -917,9 +919,10 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         }
         // (a one-X ligand bridging metals, μ-OAc or μ-OTf, is read as a bridging Cl is: X to one metal,
         // the metal with fewest X so far, and its lone pair, L, to the other, LX in all, as each of
-        // its O gives one metal a bond)
-        if (!known.hapto && !known.l && known.x === 1 && metals.length >= 2 && plain.every((b) => b.order === 1)) { share1(a.label, 1, plain); continue; }
-        for (const b of plain) { add(metalOf(b), { name: a.label, ...known, z: 0 }); xSoFar.set(metalOf(b), xSoFar.get(metalOf(b))! + known.x); credit(id, known.x); if (known.x) ownCounted.add(id); }
+        // its O gives one metal a bond; two bonds to one metal are its two O, LX; and one with a dative bond to another metal
+        // has its X, and so its charge, on the metal of the plain bond)
+        if (!known.hapto && !known.l && known.x === 1 && toMetal.length >= 2 && plain.every((b) => b.order === 1)) { share1(a.label, 1, plain); continue; }
+        for (const b of plain) { add(metalOf(b), { name: a.label, ...known, z: 0, ...(known.x === 1 && !known.l && keptAnions.get(id) && !nameStandsForGroup(a) ? { setBy: 'L' } : {}) }); xSoFar.set(metalOf(b), xSoFar.get(metalOf(b))! + known.x); credit(id, known.x); if (known.x) ownCounted.add(id); }
         continue;
       }
       // (a contracted label is read by the group it keeps, not its text; a label written with its
@@ -1221,6 +1224,9 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     // an oxidation state above the group number would leave fewer than no d electrons: not used
     if (settings.ox !== undefined && settings.ox > group) delete settings.ox;
     // a type set by hand for a ligand (ligandKey) takes the place of the one worked out
+    // (one kept by L only where no ligand of its name gives L: a bridging acetate's own type is not a terminal one's)
+    const gives = new Set(rows.get(m)!.flatMap((r) => (r.auto === 'L' ? [r.name] : [])));
+    for (const r of rows.get(m)!) if (r.setBy === 'L' && gives.has(r.name)) delete r.setBy;
     for (const r of rows.get(m)!) {
       const own = r.mm ? null : settings.types?.[ligandKey(r)];
       const t = own ? parseType(own) : null;
