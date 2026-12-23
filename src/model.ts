@@ -94,9 +94,24 @@ export function oxideBond(b: Bond, atom: (id: number) => Atom | undefined, bonds
   if (half && (S_FAMILY.has(z) || used > 3)) used -= half / 2;
   return gives <= pairsToGive(z, used);
 }
-/** Which atom of the label of `from`, read with `ext` other bonds, the arrow `b` of an oxide starts from: 0 is its first. */
-const oxideLabelAtom = (b: Bond, from: Atom, ext: number): number =>
-  (from.label && !from.group && b.beginAttach && labelJoinAt(from.label, ext, b.beginAttach, 0, false).k) || 0;
+/**
+ * Which atom of the label of `from`, read with `ext` other bonds, the arrow `b` of an oxide starts from: 0 is its first.
+ * An arrow attached to no letter of the label whose first atom has no pair to give, the CH2 of Me2NCH2, starts from the
+ * label's only atom of group 15 or 16 but oxygen, its N.
+ */
+function oxideLabelAtom(b: Bond, from: Atom, ext: number): number {
+  if (!from.label || from.group) return 0;
+  if (b.beginAttach) return labelJoinAt(from.label, ext, b.beginAttach, 0, false).k || 0;
+  const atoms = atomLabelGraph(from, ext)?.atoms ?? [], gives = (m: { z: number; dummy?: boolean }) => !m.dummy && (N_FAMILY.has(m.z) || S_FAMILY.has(m.z));
+  if (!atoms.length || atoms[0].z !== 6) return 0;
+  const at = atoms.findIndex(gives);
+  return at > 0 && !atoms.some((m, k) => k > at && gives(m)) ? at : 0;
+}
+/** Which atom of its label an oxide's arrow, one isOxideBond says yes to, starts from (oxideLabelAtom). */
+export function oxideStart(doc: Doc, b: Bond): number {
+  const from = doc.atoms.get(b.a1);
+  return from ? oxideLabelAtom(b, from, Math.round([...(doc.adj.get(b.a1) ?? [])].map((x) => doc.bonds.get(x)!).reduce((t, x) => t + (outsideValence(x) ? 0 : x.order), 0))) : 0;
+}
 /** oxideBond in a drawing. */
 export const isOxideBond = (doc: Doc, b: Bond): boolean =>
   b.display === 'dative' && oxideBond(b, (id) => doc.atoms.get(id), (id) => [...(doc.adj.get(id) ?? [])].map((x) => doc.bonds.get(x)!));

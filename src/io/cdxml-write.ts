@@ -9,7 +9,7 @@
 import { chartPictureNow } from '../render/chart-box-paint';
 import { cdxmlRootAt } from './cdxml-sniff';
 import { guidesText } from '../editor/guides';
-import { CdxmlSource, PARTIAL, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, isChartFrame, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, type HighlightStyle, type MorphStep } from '../model';
+import { CdxmlSource, PARTIAL, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, isChartFrame, isOxideBond, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, oxideStart, type HighlightStyle, type MorphStep } from '../model';
 import { arrowRoles, interpretArrow, isStepArrow, isStepArrowAmong, isStep, itemsFor, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
 import { SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { diatomicBridge } from '../chem/diatomic-bridge';
@@ -1579,6 +1579,9 @@ class CdxmlWriter {
       for (const bid of this.doc.adj.get(a.id) ?? []) {
         const b = this.doc.bonds.get(bid)!;
         const at = b.a1 === a.id ? b.beginAttach : b.endAttach;
+        // (an oxide's arrow attached to no letter, from the N of Me2NCH2: oxideStart)
+        const start = !at && b.a1 === a.id && isOxideBond(this.doc, b) ? oxideStart(this.doc, b) : 0;
+        if (start) joins.set(b.id, { k: start, dative: false });
         if (!at || !outsideValence(b) || donations.has(b.id)) continue;
         const metal = otherIsMetal(this.doc, b, a.id);
         const { k } = labelJoinAt(label, ext, at, 0, metal);

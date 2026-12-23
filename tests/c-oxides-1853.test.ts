@@ -7,6 +7,7 @@
 // amine oxides (IUPAC Red Book 2005, IR-4.6: R3N→O is R3N⁺–O⁻), propane C3H8 (CID 6334), ferrocene C10H10Fe (CID 7611),
 // 1,3-dimethylimidazol-2-ylidene C5H8N2 (no source needed: 1,3-dimethylimidazolium, C5H9N2⁺, without the H⁺ of its C2).
 
+import { writeCdxml } from '../src/io/cdxml-write';
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
 import { createRequire } from 'node:module';
@@ -91,6 +92,19 @@ describe('an oxide drawn with an arrow from an atom inside a label', () => {
     for (const [label, formula] of [['NMe2CH2', 'C4H11NO 1'], ['PPh2CH2', 'C14H15OP 1']] as const) {
       expect(engine(draw([6, [6, { label }], 8], [[0, 1, 1, 'solid', { endAttach: 4 }], [1, 2, 1, 'dative']]).doc), label).toBe(formula);
     }
+  });
+  it('starts from the label\'s nitrogen, phosphorus or sulfur when attached to no letter and the first atom is a carbon', () => {
+    // (no source needed: ethyldimethylamine oxide, ethyldiphenylphosphine oxide and ethyl methyl sulfoxide by their atoms)
+    for (const [label, formula, z] of [['Me2NCH2', 'C4H11NO 1', 7], ['Ph2PCH2', 'C14H15OP 1', 15], ['CH2NMe2', 'C4H11NO 1', 7], ['MeSCH2', 'C3H8OS 1', 16]] as const) {
+      const { doc } = draw([6, [6, { label }], 8], [[0, 1], [1, 2, 1, 'dative']]);
+      expect(engine(doc), label).toBe(formula);
+      // (in a ChemDraw XML file the bond to the outside meets that atom too)
+      const xml = writeCdxml(doc), id = new RegExp(`<n id="(\\d+)"[^>]*Element="${z}"`).exec(xml)?.[1];
+      expect([...xml.matchAll(/<b [^>]*>/g)].filter((b) => b[0].includes(` B="${id}"`) || b[0].includes(` E="${id}"`)).length, label).toBe(z === 16 ? 3 : 4);
+    }
+    // (no pair to give in a methoxycarbonylmethyl: still no oxide)
+    const { doc } = draw([6, [6, { label: 'MeO2CCH2' }], 8], [[0, 1], [1, 2, 1, 'dative']]);
+    expect(engine(doc)).toMatch(/ 2$/);
   });
   it('has its charge on the atom the arrow starts from, not the label\'s first', () => {
     const { doc } = draw([6, [7, { label: 'NHCH2CH2SCH3' }], 8], [[0, 1], [1, 2, 1, 'dative', { beginAttach: 8 }]]);
