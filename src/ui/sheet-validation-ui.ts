@@ -389,6 +389,10 @@ export class SheetValidation {
           if (!f || (!f.startsWith('=') && k !== 'custom')) continue;
           const p = v.wb!.formulaProblem(f.startsWith('=') ? f : '=' + f);
           if (p) return fail(`That formula can't be read: ${p}`);
+          // (one the rule had already is let be: a file's can name what this program hasn't got)
+          const was = [rule?.value1, rule?.value2].some((x) => x?.trim() === f);
+          const unknown = was ? null : v.wb!.formulaUnknown(f, v.sheet!);
+          if (unknown) return fail(`That formula can't be calculated: ${unknown}.`);
         }
       }
       const next: Omit<Validation, 'id' | 'ranges'> = {

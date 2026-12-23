@@ -346,17 +346,20 @@ export function tableToText(t: DocText, id: number, sep: Separator): { t: DocTex
     count.step(ps[i]);
   });
   let before = rt.sliceRuns(t.runs, 0, at), after = rt.sliceRuns(t.runs, at + 1, text.length);
+  let more = 0;
   // (with no text to go on, as an empty table's of one cell: on the paragraph break the table's place ends with, or at the end the one before it)
   if (cmts.length && !runs.length) {
     const on = (r: TextRun): TextRun => ({ ...r, cmt: cmtString(new Set([...cmtIds(r.cmt), ...cmts])) });
     if (text[at + 1] === '\n') after = [...rt.sliceRuns(after, 0, 1).map(on), ...rt.sliceRuns(after, 1, text.length)];
+    // (nor one before it: the table was all there is, and an empty paragraph after it holds the comment)
+    else if (!before.length && !after.length) { after = [on({ text: '\n' })]; more = 1; }
     else if (text[at - 1] === '\n') before = [...rt.sliceRuns(before, 0, at - 1), ...rt.sliceRuns(before, at - 1, at).map(on)];
   }
   const body = rt.normalizeRuns([...before, ...runs, ...after]);
   const objects: Record<number, DocObject> = { ...t.objects };
   delete objects[id];
   const length = rt.plainText(runs).length;
-  return { t: { ...t, runs: body, paras: [...paras.slice(0, p), ...ps, ...paras.slice(p + 1)], objects }, start: at, end: at + length };
+  return { t: { ...t, runs: body, paras: [...paras.slice(0, p), ...ps, ...paras.slice(p + 1), ...(more ? [{}] : [])], objects }, start: at, end: at + length };
 }
 
 /**

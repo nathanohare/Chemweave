@@ -233,8 +233,12 @@ export function captionLabelOf(switches: string): string | null {
   return null;
 }
 
-/** A TOC field code without the style names its \t lists, which can hold any letters (another switch's too). */
-export const tocSwitches = (instr: string): string => instr.replace(/\\t\s*"(?:[^"\\]|\\.)*"|"(?:[^"\\]|\\.)*"/gis, (m) => (m[0] === '"' ? m : '\\t ""'));
+/**
+ * A TOC field code without what its quotes hold where that has a backslash (but a label's, \c): letters there are no switch. The style names \t lists
+ * are left out too, whatever they hold, but with `styles`. A quote right after a letter (\c Figure") only ends a word.
+ */
+export const tocSwitches = (instr: string, styles = false): string => instr.replace(/\\([ct])\s*"(?:[^"\\]|\\.)*"|(^|\s|\\[a-z*#@])"(?:[^"\\]|\\.)*"/gis, (m, sw?: string, before?: string) =>
+  (sw ? (sw.toLowerCase() === 'c' || styles ? m : '\\t ""') : m.slice(before!.length).includes('\\') ? `${before}""` : m));
 
 /**
  * Word's TOC field code as this program's object: a table of figures (the captions of one label, \\c "Figure", or those in
@@ -245,7 +249,7 @@ export function parseToc(instr: string): { kind: 'toc'; levels: number; noLinks?
   if (toc === undefined) return null;
   const plain = tocSwitches(toc), fig = captionLabelOf(plain);
   // (the Caption style on its own, as this program and Word write it: "Caption Title,1" is another style's)
-  if (fig !== null || /\\t\s+"?caption(?:\s*[,;]\s*1)?\s*(?:"|\\|$)/i.test(toc)) return { kind: 'tof', name: fig ?? '' };
+  if (fig !== null || /\\t\s+"?caption(?:\s*[,;]\s*1)?\s*(?:"|\\|$)/i.test(tocSwitches(toc, true))) return { kind: 'tof', name: fig ?? '' };
   const depth = /\\o[\s"]*\d+\s*-\s*(\d+)/i.exec(plain);
   return { kind: 'toc', levels: Math.max(1, Math.min(3, depth ? Number(depth[1]) : 3)), ...(/\\h\b/i.test(outsideQuotes(toc)) ? {} : { noLinks: true }) };
 }
