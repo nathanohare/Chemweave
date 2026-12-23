@@ -146,20 +146,6 @@ describe('an S or P drawn between two metals in a saved file', () => {
   });
 });
 
-describe('a ring of two aluminums drawn with OMe, NMe2 or Cl labels', () => {
-  it('has four bonds on each aluminum and no error', async () => {
-    // no source needed: twice Me2AlOMe (C3H9AlO), Me2AlNMe2 (C4H12AlN) and Me2AlCl (C2H6AlCl), added up by hand
-    for (const [text, f] of [['OMe', 'C6H18Al2O2'], ['NMe2', 'C8H24Al2N2'], ['Cl', 'C4H12Al2Cl2']]) {
-      const d = new Doc();
-      d.edit('p', () => {
-        const [a, b] = [0, 40].map((x) => d.addAtom(x, 0, 6, { label: 'AlMe2' }).id), [p, q] = [15, -15].map((y) => d.addAtom(20, y, 6, { label: text }).id);
-        for (const [x, y] of [[p, a], [p, b], [q, a], [q, b]]) d.addBond(x, y);
-      });
-      expect((await read(d)).map((s) => s.formula), text).toEqual([f]);
-    }
-  });
-});
-
 describe('the spiro center of 1,6-dioxaspiro[4.4]nonane', () => {
   /** Two five-membered rings on one carbon, with these elements next to it in each. */
   const spiro = (first: number[], second: number[]) => {

@@ -3,7 +3,7 @@
 // one before it, puts every oxygen on the last metal with a bond to spare, which the valence rule fills
 // with hydrogens the formula doesn't have.
 
-import { GROUP_LIKE, SYMBOLS, elementNumber, hasImplicitH, isMetal, tablePosition } from './elements';
+import { SYMBOLS, elementNumber, hasImplicitH, isMetal, tablePosition } from './elements';
 import type { MiniAtom, MiniBond, MiniGraph } from './labels';
 
 /** The most metals whose oxides are drawn: M2O7, M3O4 and M3O8. */
@@ -12,8 +12,8 @@ const MOST_METALS = 3;
 const PEROXIDES: ReadonlySet<string> = new Set(['Mg', 'Ca', 'Sr', 'Ba', 'Zn', 'Cd']);
 /** Metals whose MS2 and MSe2 are the metal(II) and a disulfide or diselenide, as in pyrite and marcasite (the same, chapter 15). */
 const PYRITES: ReadonlySet<string> = new Set(['Mn', 'Fe', 'Co', 'Ni', 'Cu', 'Ru', 'Os']);
-/** The metalloids whose oxides and sulfides are read as the metals' are, B2O3, GeSe2 and As2S3. */
-const METALLOIDS: ReadonlySet<number> = new Set([5, 32, 33, 51]);
+/** The metalloids whose oxides and sulfides are read as the metals' are, B2O3, SiS2, GeSe2 and As2S3. */
+const METALLOIDS: ReadonlySet<number> = new Set([5, 14, 32, 33, 51]);
 /**
  * The highest oxidation state each metal is known in, for a charge a label's oxygens can
  * have (N. N. Greenwood and A. Earnshaw, Chemistry of the Elements, 2nd ed., 1997, the table of oxidation
@@ -26,22 +26,24 @@ export const HIGHEST_STATE: Record<string, number> = {
   Y: 3, Zr: 4, Nb: 5, Mo: 6, Tc: 7, Ru: 8, Rh: 6, Pd: 4, Ag: 3, Cd: 2,
   La: 3, Hf: 4, Ta: 5, W: 6, Re: 7, Os: 8, Ir: 9, Pt: 6, Au: 5, Hg: 2, Ce: 4, Th: 4, U: 6,
 };
-
-/** Late metals whose highest simple oxide is below their highest known state: Fe2O3 (FeO4 is a ferrate without its charge), IrO2, PtO2, Au2O3. */
-const HIGHEST_OXIDE: Record<string, number> = { Fe: 3, Co: 4, Rh: 4, Ir: 4, Pt: 4, Cu: 3, Au: 3 };
+/** Metals whose symbol is read as a group in other formulas: acetyl, propyl and naphthyl (NICKNAMES). */
+const GROUPS_TOO: ReadonlySet<string> = new Set(['Ac', 'Pr', 'Np']);
+/** Groups 8 to 12, by the highest state of their simple oxides: RuO4 and OsO4, IrO2, PtO2, Au2O3, HgO. */
+const LATE = [8, 4, 4, 3, 2];
 
 /**
- * The highest oxidation state an element's neutral oxide is read with: HIGHEST_OXIDE's, else HIGHEST_STATE's; for the rest the group number (MgO), that less 10 in the
- * p-block (As2O5), 4 for a lanthanide (PrO2) and 6 for the later actinides (N. N. Greenwood and A. Earnshaw,
- * Chemistry of the Elements, 2nd ed., 1997, each group's section on its oxides).
+ * The highest oxidation state an element's neutral oxide is read with: the group number for groups 2 to 7
+ * (CrO3, Mn2O7), that less 10 in the p-block (Bi2O5), 4 for a lanthanide or thorium (CeO2), 3 for actinium and 6 for
+ * the later actinides (UO3). Iron's is 3, as a neutral FeO4 is a ferrate without its charge, not an oxide. (N. N. Greenwood
+ * and A. Earnshaw, Chemistry of the Elements, 2nd ed., 1997, each group's section on its oxides.)
  */
 function highestState(z: number): number {
   const p = tablePosition(z);
   if (!p) return 0;
-  const known = HIGHEST_OXIDE[SYMBOLS[z]] ?? HIGHEST_STATE[SYMBOLS[z]];
-  if (known) return known;
-  if (p.row > 7) return z <= 71 ? 4 : 6;
-  return p.col < 13 ? p.col : p.col - 10;
+  if (z === 26 || z === 89) return 3;
+  if (p.row > 7) return z <= 71 || z === 90 ? 4 : 6;
+  if (p.col < 8) return p.col;
+  return p.col < 13 ? LATE[p.col - 8] : p.col - 10;
 }
 
 /**
@@ -65,9 +67,10 @@ export function metalOxide(label: string): MiniGraph | null | undefined {
   const count = (n: string | undefined) => (n ? Number(n) : 1);
   const metals = count(m[2]), oxygens = count(m[4]), halogen = m[5] ? elementNumber(m[5]) : undefined;
   const halogens = halogen ? count(m[6]) : 0;
-  // (Pr2O is dipropyl ether, Ac2O2 diacetyl peroxide and Pr2S3 dipropyl trisulfide, but Pr2O3, Ac2O3, Am2O3 and Np2O5,
+  // (Pr2O is dipropyl ether, Ac2O2 diacetyl peroxide and Pr2S3 dipropyl trisulfide, but Pr2O3, PrO2, NpO2 and Np2O5,
   // with more oxygens than metals, are only the metals')
-  if (GROUP_LIKE.has(m[1]) && (other !== 8 || halogen || metals < 2 || oxygens <= metals)) return undefined;
+  const word = GROUPS_TOO.has(m[1]);
+  if (word && (halogen || other !== 8 || oxygens <= metals)) return undefined;
   // (one oxygen and its halogens, VOCl3, POCl3, are read right as they are, and CuOCl may be a hypochlorite)
   if (halogen && (metals !== 1 || oxygens < 2)) return undefined;
   const ion = (el: number, charge: number): MiniAtom => ({ z: el, charge, aromatic: false, dummy: false, hCount: 0 });
@@ -82,7 +85,9 @@ export function metalOxide(label: string): MiniGraph | null | undefined {
   // (nor two oxygens or sulfurs on one metal: TiO2, MnO2 and MoS2 are read O=M=O already, but not CdSe, MoSe2 or
   // GaS, whose metal has a bond to spare)
   const pyrite = PYRITES.has(m[1]) && oxygens === 2 && (other === 16 || other === 34);
-  if (metals === 1 && !halogen && oxygens < 3 && (other === 8 || (other === 16 && tablePosition(z)?.col !== 13)) && !pyrite) return undefined;
+  // (a germanium or silicon with one, GeO or SiS, is the element(II), which would be given two hydrogens)
+  const divalent = (z === 14 || z === 32) && oxygens === 1;
+  if (metals === 1 && !halogen && oxygens < 3 && (other === 8 || (other === 16 && tablePosition(z)?.col !== 13)) && !pyrite && !divalent && !word) return undefined;
   if (metals > MOST_METALS) return isMetal(z) && oxygens > 1 ? null : undefined;
 
   const atom = (el: number): MiniAtom => ({ z: el, charge: 0, aromatic: false, dummy: false, hCount: 0 });
@@ -130,6 +135,8 @@ export function metalOxide(label: string): MiniGraph | null | undefined {
   // (NiO3 and CoO3: no oxide, and no oxo ion has that formula either; left unread, not given a hydrogen)
   if (metals === 1 && other === 8 && !halogen && oxygens === 3 && group >= 9 && group < 13 && state[0] > HIGHEST_STATE[SYMBOLS[z]]) return null;
   // (MnO3 is manganate with its charge missing)
+  // (Pr2O5 is no oxide and no propyl compound either: left unread)
+  if (word && metals > 1 && state.some((s) => s > highestState(z))) return null;
   if (!state.every((s) => s <= highestState(z)) || (z === 25 && metals === 1 && other === 8 && !halogen)) return undefined;
   // (a p-block element's states go by twos: tin is 2 or 4, bismuth 3 or 5; one drawn between would take a hydrogen)
   // (but not lead's or thallium's in Pb2O, whose valence the molfile writer states)

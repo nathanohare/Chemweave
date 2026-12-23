@@ -169,7 +169,7 @@ export function hypervalentAnionMax(z: number, charge: number): number | undefin
   return max === undefined ? undefined : Math.min(6, max - charge);
 }
 
-const GROUP_13 = new Set([5, 13, 31, 49, 81]);
+export const GROUP_13: ReadonlySet<number> = new Set([5, 13, 31, 49, 81]);
 
 /** Highest normal valence: the hydrogen-taking elements above, plus main-group metals. */
 const MAX_VALENCE: Record<number, number> = {

@@ -34,10 +34,11 @@ import { inkSteps } from '../design/ink';
 import { inkObjectLine, isInkObject, type InkObject } from '../document/ink-objects';
 import { TOC_INDENT, listItems, listsAll, tocEntries } from '../document/toc';
 import { kid, kids, unzipPackage, PackageError, xml } from './ooxml';
-import { CaptionRefs, DocBuilder, MAX_NOTE_MARK, headingId, styleIdOf } from './doc-build';
+import { CaptionRefs, DocBuilder, LONG_MARK_NOTE, MAX_NOTE_MARK, headingId, shortMark, styleIdOf } from './doc-build';
 import { isCovered, tableColumnLimit, wideTableNote, CellRoom, TableFit } from '../table';
 import { maxOf, pushAll } from './min-max';
 import { linePoints, lineTimes } from '../text/line-spacing';
+import { chunkLostNote, TURNED_CELLS_NOTE, chunkKey } from './docx-base';
 
 const NS = {
   office: 'urn:oasis:names:tc:opendocument:xmlns:office:1.0',
@@ -54,6 +55,8 @@ const NS = {
   xml: 'http://www.w3.org/XML/1998/namespace',
   /** LibreOffice's formulas, by which a caption number counts (text:formula="ooow:Figure+1"). */
   ooow: 'http://openoffice.org/2004/writer',
+  /** LibreOffice's own additions, such as text from bottom to top. */
+  loext: 'urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0',
 };
 /** The most characters of a paragraph an index entry round some of its text takes. */
 const MAX_ENTRY = 1000;
@@ -153,8 +156,16 @@ const NUM_FORMAT_OF: Record<PageNumFormat, string> = { decimal: '1', lowerRoman:
 const TITLE_STYLE = 'Table_20_Title';
 const NOTES_STYLE = 'Table_20_Notes';
 
-interface OdStyle { name: string; family: string; parent?: string; display?: string; text: TextProps; para: ParaProps; listStyle?: string; /** The master page it starts a page of (style:master-page-name; '' for none, over its parent's). */ master?: string; /** A frame's style (family graphic): its style:graphic-properties. */ graphic?: Element }
+interface OdStyle { name: string; family: string; parent?: string; display?: string; text: TextProps; para: ParaProps; listStyle?: string; /** The master page it starts a page of (style:master-page-name; '' for none, over its parent's). */ master?: string; /** A frame's style (family graphic): its style:graphic-properties. */ graphic?: Element; /** A table cell's style: the way its text runs (TableCell.textDir), null for across. */ dir?: TableCell['textDir'] | null }
 
+/** The way a turned cell's text runs, as style:writing-mode has it (ODF 1.3 Part 3, 20.404; from bottom to top is LibreOffice's own); lrTbV, across, has none. */
+const CELL_FLOWS: Record<NonNullable<TableCell['textDir']>, string> = { tbRl: 'tb-rl', btLr: 'bt-lr', lrTbV: '', tbRlV: 'tb-rl', tbLrV: 'tb-lr' };
+const FLOW_DIRS = new Map<string, TableCell['textDir']>([['tb-rl', 'tbRl'], ['tb', 'tbRl'], ['bt-lr', 'btLr'], ['tb-lr', 'tbLrV']]);
+/** The way the text of a cell of this style runs; null for across, undefined where the style doesn't say. */
+function cellFlow(el: Element | null): TableCell['textDir'] | null | undefined {
+  const v = attr(el, 'loext', 'writing-mode') ?? attr(el, 'style', 'writing-mode');
+  return v === null || v === 'page' ? undefined : FLOW_DIRS.get(v) ?? null;
+}
 const attr = (el: Element | null | undefined, ns: keyof typeof NS, name: string): string | null => el?.getAttributeNS(NS[ns], name) ?? null;
 
 function textProps(el: Element | null, fonts: Map<string, string>): TextProps {
@@ -643,6 +654,7 @@ class OdtReader {
       this.styles.set(styleKey(family, name), {
         name, family, parent: attr(s, 'style', 'parent-style-name') ?? undefined, display: attr(s, 'style', 'display-name') ?? undefined,
         text: textProps(kid(s, 'text-properties'), this.fonts), para: { ...(family === 'table' ? breaks(kid(s, 'table-properties')) : paraProps(kid(s, 'paragraph-properties'))), ...pageStart(s) }, master: attr(s, 'style', 'master-page-name') ?? undefined, listStyle: attr(s, 'style', 'list-style-name') ?? undefined,
+        ...(family === 'table-cell' ? { dir: cellFlow(kid(s, 'table-cell-properties')) } : {}),
         ...(family === 'graphic' && kid(s, 'graphic-properties') ? { graphic: kid(s, 'graphic-properties')! } : {}),
       });
     }
@@ -672,6 +684,13 @@ class OdtReader {
         if (starts.size) this.listStarts.set(name, starts);
       }
     }
+  }
+
+  /** The way the text of a cell in this style runs, from the style or the ones it is based on. */
+  private cellDir(name: string | null): TableCell['textDir'] {
+    let cur = name ? this.styles.get(styleKey('table-cell', name)) : undefined;
+    for (let n = 0; cur && n < 20; n++) { if (cur.dir !== undefined) return cur.dir ?? undefined; cur = cur.parent ? this.styles.get(styleKey('table-cell', cur.parent)) : undefined; }
+    return undefined;
   }
 
   private readPage(d: Document, master: Element | null): void {
@@ -1258,7 +1277,8 @@ class OdtReader {
           if (this.nest >= MAX_NEST) { this.warnings.add(NESTED_NOTE); break; }
           this.nest++;
           try { if (body) this.blocks(kids(body), { list: null }, inner); } finally { this.nest--; }
-          const note: DocObject = { kind: 'note', ...(attr(c, 'text', 'note-class') === 'endnote' ? { end: true } : {}), runs: inner.runs.length ? rt.normalizeRuns(inner.runs) : [{ ...look, text: '' }], paras: inner.paras, ...(mark && mark.length <= MAX_NOTE_MARK ? { mark } : {}) };
+          const note: DocObject = { kind: 'note', ...(attr(c, 'text', 'note-class') === 'endnote' ? { end: true } : {}), runs: inner.runs.length ? rt.normalizeRuns(inner.runs) : [{ ...look, text: '' }], paras: inner.paras, ...(mark ? { mark: shortMark(mark) } : {}) };
+          if (mark && mark.length > MAX_NOTE_MARK) this.warnings.add(LONG_MARK_NOTE);
           this.holdObject(note, out, look, cell);
           break;
         }
@@ -1272,11 +1292,13 @@ class OdtReader {
           const fmt = attr(c, 'style', 'num-format');
           const format = fmt === null || fmt === '1' ? 'decimal' : PAGE_FORMATS.get(fmt);
           const kept = attr(c, 'text', 'fixed') === 'true' || this.inCaption || !format || (c.localName === 'page-number' && ((at && at !== 'current') || (by && Number.isFinite(by))));
-          if (!kept && this.pageFormat === undefined) this.pageFormat = format;
+          // (the page numbers' format is the document's; a number of pages in roman numerals is alone in it)
+          const count = c.localName === 'page-count';
+          if (!kept && this.pageFormat === undefined && !(count && format !== 'decimal')) this.pageFormat = format;
           // (one in a format of its own among numbers written 1, 2, 3 is shown so, as Word's PAGE \\* roman is)
-          const own = !kept && this.pageFormat === 'decimal' && format !== 'decimal';
+          const own = !kept && format !== 'decimal' && (this.pageFormat === 'decimal' || (count && this.pageFormat !== format));
           if (kept || (this.pageFormat !== format && !own)) { this.inline(c, look, out, link, cell); break; }
-          const code = c.localName === 'page-number' ? 'page' as const : 'numpages' as const;
+          const code = count ? 'numpages' as const : 'page' as const;
           this.holdObject({ kind: 'field', code, ...(own ? { instr: `${code === 'page' ? 'PAGE' : 'NUMPAGES'} \\* ${PAGE_SWITCHES[format!]}` } : {}) }, out, look, cell, link);
           break;
         }
@@ -1602,6 +1624,8 @@ class OdtReader {
         const span = Number(attr(c, 'table', 'number-columns-spanned') ?? '1');
         const down = Number(attr(c, 'table', 'number-rows-spanned') ?? '1');
         const cell: TableCell = { runs: inner.runs.length ? rt.normalizeRuns(inner.runs) : [{ text: '' }], ...(inner.paras.some((p) => Object.values(p).some((v) => v !== undefined)) ? { paras: inner.paras } : {}), ...(span > 1 ? { span } : {}), ...(down > 1 ? { rowSpan: down } : {}) };
+        const dir = this.cellDir(attr(c, 'table', 'style-name'));
+        if (dir) { cell.textDir = dir; if (cell.runs.some((x) => x.text)) this.warnings.add(TURNED_CELLS_NOTE); }
         // (the cell's own text counted once; each copy a repeat makes counts its pictures and other objects too, which are copied with it)
         const text = JSON.stringify(cell).length, copy = text + this.objectWeight(cell);
         // (and the objects they copy: a few bytes of text repeating a small picture would otherwise fill memory with objects, however little text it holds)
@@ -2301,6 +2325,8 @@ class OdtWriter {
     // (a header's page number made for the writing has no text worked out: the first page's)
     // (and any other field in a header or footer: what it shows on the first page, as a body's fields show theirs)
     const shown = this.fields.get(r.obj!) ?? (o.kind === 'field' ? hfFieldText(o, this.t, '1', this.pageTotal, this.pageOf, this.fieldCache, 0, this.fields) : undefined);
+    // (the words that stand for an embedded part not shown here, which only a Word file can hold)
+    if (chunkKey(o)) this.deps.warn?.(chunkLostNote(this.t, o));
     if (shown !== undefined && o.kind !== 'note') {
       // the page number and the number of pages stay live fields (text:page-number, text:page-count: ODF 1.3 Part 3, 7.7), with
       // what they show where saved (the first page: the pages aren't laid out here) as their text
@@ -2526,7 +2552,7 @@ class OdtWriter {
         const inner = await this.paragraphs(paras, cellParas, 'Table_20_Contents');
         // (a merge reaches no further than the table: ODF 1.3 Part 3, table:number-columns-spanned and table:number-rows-spanned)
         const across = Math.min(Math.floor(c.span ?? 1), tb.cols.length - k), down = Math.min(Math.floor(c.rowSpan ?? 1), tb.rows.length - r);
-        out += `<table:table-cell table:style-name="${this.prefix}Cell" office:value-type="string"${across > 1 ? ` table:number-columns-spanned="${across}"` : ''}${down > 1 ? ` table:number-rows-spanned="${down}"` : ''}>${inner}</table:table-cell>`;
+        out += `<table:table-cell table:style-name="${this.cellStyle(c.textDir)}" office:value-type="string"${across > 1 ? ` table:number-columns-spanned="${across}"` : ''}${down > 1 ? ` table:number-rows-spanned="${down}"` : ''}>${inner}</table:table-cell>`;
       }
       out += '</table:table-row>';
       if (r === head - 1) out += '</table:table-header-rows>';
@@ -2697,6 +2723,14 @@ class OdtWriter {
     return out + lists.close();
   }
 
+  /** The ways text runs in turned cells so far, each a style of its own. */
+  private cellFlows = new Set<string>();
+  private cellStyle(dir: TableCell['textDir']): string {
+    const flow = dir && Object.hasOwn(CELL_FLOWS, dir) ? CELL_FLOWS[dir] : '';
+    if (flow) this.cellFlows.add(flow);
+    return `${this.prefix}Cell${flow ? `_${flow}` : ''}`;
+  }
+
   autoStyles(cell = true): string {
     let out = '';
     for (const [key, name] of this.autoPara) {
@@ -2710,6 +2744,7 @@ class OdtWriter {
     for (const [name, w] of this.colWidths) out += `<style:style style:name="${name}" style:family="table-column"><style:table-column-properties style:column-width="${pt(w)}"/></style:style>`;
     // (the table cells' style: content.xml's own, or, in styles.xml, its own copy when a header or footer has a table)
     if (cell || this.colWidths.length) out += `<style:style style:name="${this.prefix}Cell" style:family="table-cell"><style:table-cell-properties fo:padding="2pt" fo:border="0.5pt solid #000000"/></style:style>`;
+    for (const flow of this.cellFlows) out += `<style:style style:name="${this.prefix}Cell_${flow}" style:family="table-cell"><style:table-cell-properties fo:padding="2pt" fo:border="0.5pt solid #000000" ${flow === 'bt-lr' ? 'loext' : 'style'}:writing-mode="${flow}"/></style:style>`;
     return out;
   }
 
@@ -2762,7 +2797,7 @@ class OdtWriter {
 }
 
 function nsDecl(): string {
-  return ['office', 'style', 'text', 'table', 'draw', 'fo', 'xlink', 'svg', 'meta', 'ooow'].map((k) => `xmlns:${k}="${NS[k as keyof typeof NS]}"`).join(' ');
+  return ['office', 'style', 'text', 'table', 'draw', 'fo', 'xlink', 'svg', 'meta', 'ooow', 'loext'].map((k) => `xmlns:${k}="${NS[k as keyof typeof NS]}"`).join(' ');
 }
 
 /** The document as an OpenDocument text. */
