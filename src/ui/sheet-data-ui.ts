@@ -22,6 +22,7 @@ import { WildcardTooLong } from '../sheet/fn-criteria';
 import { windowOpened } from './window-open';
 import { pickedCells } from './picked-cells';
 import { keepAboveFoot } from './float-box';
+import { fieldKeepsUndo, historyKeys, isTypingField, settleField } from '../editor/field-keys';
 
 export interface DataUiHost {
   readonly view: SheetView;
@@ -34,6 +35,9 @@ export interface DataUiHost {
   goTo(text: string): void;
   /** Paste the cells copied, with these choices. */
   pasteSpecial(o: PasteSpecialOptions): void;
+  /** Undo and Redo, for the Find and Replace window after a Replace. */
+  undo?(): void;
+  redo?(): void;
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] => {
@@ -233,9 +237,16 @@ export class SheetData {
     findTab.addEventListener('click', () => setMode(false));
     replTab.addEventListener('click', () => setMode(true));
     x.addEventListener('click', close);
+    // after a Replace, Undo and Redo are the sheet's until something else is typed in the box, as in a document's Find and Replace
+    let replaced = false;
     d.addEventListener('keydown', (e) => {
       e.stopPropagation();
-      if (e.key === 'Escape') { e.preventDefault(); close(); }
+      if (e.key === 'Escape') { e.preventDefault(); close(); return; }
+      const history = replaced ? historyKeys.of(e) : null;
+      if (!history || (isTypingField(e.target) && fieldKeepsUndo(e.target, history === 'redo'))) return;
+      e.preventDefault();
+      status.textContent = '';
+      go(() => { if (history === 'undo') this.host.undo?.(); else this.host.redo?.(); })();
     });
     // the window stays open beside the sheet: it works on the workbook (and sheet) it was opened for, not another one shown since
     const book = v.wb, home = s;
@@ -252,8 +263,14 @@ export class SheetData {
     };
     form.addEventListener('submit', (e) => { e.preventDefault(); go(() => this.findNext(status))(); });
     findAll.addEventListener('click', go(() => this.findAll(list, status, away)));
-    replOne.addEventListener('click', go(() => this.replaceOne(status)));
-    replAll.addEventListener('click', go(() => this.replaceAll(status)));
+    const didReplace = (done: boolean) => {
+      if (!done) return;
+      replaced = true;
+      settleField(what);
+      settleField(by);
+    };
+    replOne.addEventListener('click', go(() => didReplace(this.replaceOne(status))));
+    replAll.addEventListener('click', go(() => didReplace(this.replaceAll(status))));
     setMode(replace);
     document.body.append(d);
     // not modal: the sheet can be clicked and typed in while it is open
@@ -349,22 +366,23 @@ export class SheetData {
   }
 
   /** Replace: the active cell, if it matches, then on to the next match. */
-  private replaceOne(status: HTMLElement): void {
+  private replaceOne(status: HTMLElement): boolean {
     const v = this.view;
     const s = v.sheet!, { r, c } = v.sel.active;
     const o = this.lastFind;
-    if (!o.text) return;
+    if (!o.text) return false;
     let done = false;
     this.host.edit('Replace', (sh) => { done = replaceCell(sh, r, c, o, o.replace); });
-    if (!done) { this.findNext(status); return; }
+    if (!done) { this.findNext(status); return false; }
     status.textContent = `Replaced in ${cellName(r, c)}${s !== v.sheet ? ` on ${s.name}` : ''}.`;
     this.findNext(status);
+    return true;
   }
 
   /** Replace All: every match, as one step to undo. */
-  private replaceAll(status: HTMLElement): void {
+  private replaceAll(status: HTMLElement): boolean {
     const o = this.lastFind;
-    if (!o.text) return;
+    if (!o.text) return false;
     const hits = this.matches();
     const wb = this.view.wb!;
     let n = 0;
@@ -376,6 +394,7 @@ export class SheetData {
     this.view.refresh();
     status.textContent = n ? `Done. ${n} replacement${n === 1 ? '' : 's'} made.` : hits.length ? 'The matching cells contain formulas or structures, so nothing was replaced.' : `Nothing found for "${o.text}".`;
     this.host.flash(status.textContent);
+    return n > 0;
   }
 
   // ---------------------------------------------------------------- go to

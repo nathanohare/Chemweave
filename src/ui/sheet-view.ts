@@ -398,7 +398,8 @@ export class SheetView {
     this.scroller.addEventListener('keydown', (e) => this.onKey(e));
     this.input.addEventListener('keydown', (e) => this.onInputKey(e));
     this.input.addEventListener('input', () => { this.pointRef = null; this.fitInput(); this.host.typing(this.input.value); });
-    this.input.addEventListener('pointerdown', (e) => e.stopPropagation());
+    // (a click that moves the caret ends pointing: the next cell clicked goes in there)
+    this.input.addEventListener('pointerdown', (e) => { this.pointRef = null; e.stopPropagation(); });
     new ResizeObserver(() => this.render()).observe(this.scroller);
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const view = this;
@@ -1339,7 +1340,19 @@ export class SheetView {
     return img.complete && img.naturalWidth ? img : null;
   }
 
+  /** The objects the pictures were last looked over for. */
+  private imagesFor: readonly SheetObject[] | null = null;
+  /** Lets go of the pictures no sheet holds any more, when the objects showing have changed (Undo reads one again). */
+  private dropImages(): void {
+    const wb = this.wb, mine = wb && this.objImages.get(wb), now = this.sheet?.objects ?? null;
+    if (!mine || this.imagesFor === now) return;
+    this.imagesFor = now;
+    const held = new Set(wb.sheets.flatMap((s) => s.objects.map((o) => o.src)));
+    for (const was of [...mine.keys()]) if (!held.has(was)) mine.delete(was);
+  }
+
   private drawObjects(g: Region): void {
+    this.dropImages();
     const list = this.objectsShown();
     if (!list.length) return;
     const ctx = this.ctx, z = this.zoom;
@@ -3830,6 +3843,8 @@ export class SheetView {
       this.drag = { kind: 'object', pointer: e.pointerId, id: onObj.o.id, how: onObj.how, x0: x, y0: y, orig: onObj.o, moved: false };
       return;
     }
+    // (a title or another setting typed in the Side Panel goes to the chart or object it was typed for first)
+    if ((this.chartSel !== null || this.objSel !== null) && !this.pointing()) this.scroller.focus({ preventScroll: true });
     if (this.objSel !== null) this.pickObject(null);
     const onChart = this.pointing() ? null : this.chartAt(x, y);
     if (onChart) {
@@ -4321,6 +4336,8 @@ export class SheetView {
     e.preventDefault();
     if (!this.wb) return;
     const { x, y } = this.viewPoint(e);
+    // (as for a press: what was typed in the Side Panel goes to the chart or object it was typed for)
+    if ((this.chartSel !== null || this.objSel !== null) && !this.pointing()) this.scroller.focus({ preventScroll: true });
     const onObj = this.objectAt(x, y);
     if (onObj) {
       this.commitEdit();
