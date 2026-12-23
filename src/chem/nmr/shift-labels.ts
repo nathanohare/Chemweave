@@ -1,7 +1,7 @@
 // The headings and atom labels of a peak list, "δC1: 171.36, C2: 60.5" or "C1 – 171, C2 – 60", read past the same way by Check
 // NMR Data and the SI Project checks, so neither takes a label's number for a shift.
 
-import { PEAK_DETAILS_START, withoutListLabels } from './frequency';
+import { labelsFromFirst, PEAK_DETAILS_START, withoutListLabels } from './frequency';
 
 /** Tells whether a place in a text is outside brackets, the places asked in order from the start of each text. */
 export function outsideBrackets(): (text: string, at: number) => boolean {
@@ -15,8 +15,8 @@ export function outsideBrackets(): (text: string, at: number) => boolean {
 
 /** A carbon's label with a dash between it and its shift, at the start, "C1 – 171.36": [1] the space before it, [2] its number, [3] the shift, whole or not. */
 const DASHED_FIRST = /^(\s*)C-?(\d{1,2})[a-z'′″]{0,2}\s{1,3}[–—-]\s{1,3}(?=(\d{1,3}(?:\.\d{1,6})?)(?![\d.])(?!\s{0,3}[:=]))/;
-/** A later carbon's label in the same list, "…, C2 – 60.5", "…; C2: 60". */
-const LATER_LABEL = /[,;]\s{0,3}C-?\d{1,2}[a-z'′″]{0,2}\s{0,3}(?:[:=,]|[–—-]\s)/;
+/** A later carbon's label in the same list, "…, C2 – 60.5", "…; C2: 60": [1] its number. */
+const LATER_LABEL = /[,;]\s{0,3}C-?(\d{1,2})[a-z'′″]{0,2}\s{0,3}(?:[:=,]|[–—-]\s)/;
 /** The heading "δC" with a space before the first whole-number shifts and a label after them, "δC 170, C2: 128.4", "δC 14, 22, C3: 31": [1] the
  *  numbers, [2] the label's, if a carbon's stands after them. */
 const SPACED_HEADING = /^C(?=(\s{1,3}\d{1,3}(?:\s{0,3}[,;]\s{0,3}\d{1,3}(?![\d.])){0,8})\s{0,3}[,;](?:\s{0,3}C-?(\d{1,2}))?)/;
@@ -29,12 +29,7 @@ const shiftsBefore = (numbers: string, label: string | undefined): boolean => {
 /** The first of two or more labels each with a comma after it, "C1, 171.36, C2, 60.5", "C1, 171.36 (C=O), C2, 60.5": withoutListLabels takes them all. */
 const COMMA_LABELED = /^\s*([CH])-?\d{1,2}[a-z'′″]{0,2}\s{0,2},\s{0,3}\d{1,3}\.\d{1,3}\s{0,3}(?:\([^()]{0,60}\)\s{0,3})?[,;]\s{0,3}\1-?\d{1,2}[a-z'′″]{0,2}\s{0,2},\s{0,3}\d{1,3}\.\d|^\s*([CH])-?\d{1,2}[a-z'′″]{0,2}\s{0,2},\s{0,3}(?:3[1-9]|[4-9]\d|[12]\d\d)\s{0,3}(?:\([^()]{0,60}\)\s{0,3})?[,;]\s{0,3}\2-?\d{1,2}[a-z'′″]{0,2}\s{0,2},\s{0,3}\d{1,3}(?![\d:=])/;
 
-/** The same with any shifts, "C1, 14, C2, 21, C3, 60.5", "C1, 340, C2, 128.4": [2] and [3] the labels' numbers, one after the other from a list's start ("δC14, 22, C15, 128" starts with a shift). */
-const COMMA_LABELED_ANY = /^\s*([CH])-?(\d{1,2})[a-z'′″]{0,2}\s{0,2},\s{0,3}\d{1,3}(?:\.\d{1,3})?\s{0,3}(?:\([^()]{0,60}\)\s{0,3})?[,;]\s{0,3}\1-?(\d{1,2})[a-z'′″]{0,2}\s{0,2},\s{0,3}\d{1,3}(?![\d:=])/;
-function commaLabeled(list: string): boolean {
-  const m = COMMA_LABELED_ANY.exec(list);
-  return COMMA_LABELED.test(list) || (!!m && Number(m[2]) <= 3 && Number(m[2]) + 1 === Number(m[3]));
-}
+const commaLabeled = (list: string): boolean => COMMA_LABELED.test(list) || labelsFromFirst(list);
 
 /** Whether the dash after the number of "δC76 – 77.5" is a range's, the C being the heading's: a number too large for a label; or, with the C
  *  right after the δ, a multiplet's, "δC20 – 30 (m)", or in a list with no other label one of whole numbers or close by, "δC20 – 21.5".
@@ -42,7 +37,17 @@ function commaLabeled(list: string): boolean {
 function isRange(list: string, w: string, spaced: boolean, n: number, shift: string): boolean {
   if (spaced && n <= 30) return false;
   if (Number(shift) <= n || /^\s{0,3}\(\s{0,3}(?:m|br)\b/.test(list.slice(w.length + shift.length))) return true;
-  return !LATER_LABEL.test(list) && (n > 30 || !shift.includes('.') || Number(shift) - n <= 5);
+  const later = LATER_LABEL.exec(list);
+  // (a number over 30 with a much smaller label after it, "δC76 – 77.5, C1: 170.5", starts no labels, which stand in order)
+  if (later) return n > 30 && Number(later[1]) < n - 1 && Number(shift) - n <= 5;
+  return (n > 30 || !shift.includes('.') || Number(shift) - n <= 5);
+}
+
+/** A report with a label that has a space before its number and its shift in brackets, "δ C 1 (170.5), C 2 (128,4, CH)", as "C1 (170.5)", which each
+ *  reader reads as the shift; not a whole-number shift with its coupling, "δ C 163 (245.0 Hz)". */
+export function withJoinedLabels(text: string): string {
+  const outside = outsideBrackets();
+  return text.replace(/(^\s*|[,;:)\]]\s{0,3}|δ[CH]?\s{0,3})([CH])\s{1,3}(?=\d{1,2}[a-z'′″]{0,2}\s{0,3}\(\s{0,3}[−-]?\d{1,3}[.,]\d{1,3}(?!\d|\s{0,3}Hz))/g, (w: string, pre: string, x: string, at: number, all: string) => (outside(all, at + pre.length) ? pre + x : w));
 }
 
 /** A peak list, from just after its δ (`afterDelta`) or with none, without the heading's H or C and without its atom labels before a
@@ -52,6 +57,8 @@ export function withoutShiftLabels(data: string, afterDelta: boolean): string {
   const outside = outsideBrackets();
   const drop = (w: string, pre: string, at: number, all: string): string => (outside(all, at) ? pre : w);
   if (afterDelta) {
+    // (the heading's letter with a label after it, "δC C-1 (170.5)", "δH H 2: 7.26")
+    data = data.replace(/^\s*([HC])\s{1,3}(?=\1[a-z]?[-\s]{0,2}\d{1,2}[a-z'′″]{0,2}\s{0,3}[(:=,–—-])/, ' ');
     data = data.replace(SPACED_HEADING, (w: string, numbers: string, label?: string) => (shiftsBefore(numbers, label) ? '' : w));
     data = data.replace(DASHED_FIRST, (w: string, space: string, n: string, v: string) => (isRange(data, w, !!space, Number(n), v) ? w : ' '));
     if (!commaLabeled(data)) data = data.replace(HEADING_LETTER, '').replace(SPACED_LETTER, '').replace(SPACED_COUNTED, (w: string, n: string, details: string) => (PEAK_DETAILS_START.test(details) ? n : w));
@@ -60,13 +67,13 @@ export function withoutShiftLabels(data: string, afterDelta: boolean): string {
     // (an atom's label with a space before its number and none of ":" or "=" after it, "C 1 171.36")
     .replace(/(^\s*|[,;]\s*)[CH]\s{1,3}\d{1,2}[a-z'′]{0,2}\s{1,3}(?=\d{1,3}\.\d)/g, drop)
     // (an atom's label with a space before its number, or several with a slash or comma, with a ":" or "=" after it: "C 1: 171.36",
-    // "C1/3: 171.36", "C2, 6 = 128.4")
-    .replace(/(^\s*|[,;]\s*)(?:C(?:q|H[23]?)?|H)(?:\s{1,3}\d{1,3}|-?\d{1,3})[a-z'′″]{0,2}(?:\s{0,2}(?:[/,–—-]|and|&)\s{0,2}(?:[CH]\s?)?-?\d{1,3}[a-z'′″]{0,2}){0,4}\s{0,3}[:=]\s{0,3}(?=[−-]?\d)/g, drop)
+    // "C1/3: 171.36", "C2, 6 = 128.4", "CH3-1, CH3-2: 21.0")
+    .replace(/(^\s*|[,;]\s*)(?:C(?:q|H[23]?)?|H)(?:\s{1,3}\d{1,3}|-?\d{1,3})[a-z'′″]{0,2}(?:\s{0,2}(?:[/,–—-]|and|&)\s{0,2}(?:(?:C(?:q|H[23]?)?|H)\s?)?-?\d{1,3}[a-z'′″]{0,2}){0,4}\s{0,3}[:=]\s{0,3}(?=[−-]?\d)/g, drop)
     // (and with a dash between it and its shift, "C1 – 171.36", "C2 – 60": no range)
     .replace(/([,;]\s*)C-?\d{1,2}[a-z'′″]{0,2}\s{1,3}[–—-]\s{1,3}(?=\d{1,3}(?:\.\d|(?![\d.])))/g, drop);
 }
-/** The H or C of a heading glued to its first shift, "δH7.26", "δC170": never a label's, "δC1 (170.5)", "δC1: 171", "δC1–C3: 60", "δC1, C2: 128.4", "δC1 171.36". */
-const HEADING_LETTER = /^[HC](?=[−-]?\d)(?![−-]?\d{1,3}[a-z']*\s*\(\s*[−-]?\d+\.\d)(?![−-]\d+[a-z'′″]*(?:\s|:))(?!\d{1,2}[a-z'′″]{0,2}(?:[–—-]|\s{1,3}(?:and|[–—])\s{1,3})[CH]?\d{1,2}[a-z'′″]{0,2}\s{0,3}:|\d{1,3}[a-z'′″]*\s{0,3}(?:[:=]|\/\s{0,3}(?:[CH]\d|\d{1,3}[a-z'′]{0,2}\s{0,3}[:=]))|\d{1,2}[a-z'′]*\s{1,3}\d{1,3}(?:\.\d|\s{0,3}(?:[,;(]|$))|(?:[12]?\d|30)[a-z'′]{0,2}\s{0,3},\s{0,3}[CH]?\d{1,3}[a-z'′]{0,2}\s{0,3}[:=])/;
+/** The H or C of a heading glued to its first shift, "δH7.26", "δC170": never a label's, "δC1 (170.5)", "δC1: 171", "δC1–C3: 60", "δC1, C2: 128.4", "δC1–C3, C4: 128.4", "δC1 171.36". */
+const HEADING_LETTER = /^[HC](?=[−-]?\d)(?![−-]?\d{1,3}[a-z'′″]*\s*\(\s*[−-]?\d+\.\d)(?!\d{1,2}[a-z'′″]{0,2}\s{0,2}[–—-]\s{0,2}(?:[CH]\d{1,2}[a-z'′″]{0,2}\s{0,2},\s{0,3}[CH]|\d{1,2}[a-z'′″]{0,2}\s{0,2},\s{0,3})\d{1,3}[a-z'′″]{0,2}\s{0,3}[:=])(?![−-]\d+[a-z'′″]*(?:\s|:))(?!\d{1,2}[a-z'′″]{0,2}(?:[–—-]|\s{1,3}(?:and|[–—])\s{1,3})[CH]?\d{1,2}[a-z'′″]{0,2}\s{0,3}:|\d{1,3}[a-z'′″]*\s{0,3}(?:[:=]|\/\s{0,3}(?:[CH]\d|\d{1,3}[a-z'′]{0,2}\s{0,3}[:=]))|\d{1,2}[a-z'′]*\s{1,3}\d{1,3}(?:\.\d|\s{0,3}(?:[,;(]|$))|(?:[12]?\d|30)[a-z'′]{0,2}\s{0,3},\s{0,3}[CH]?\d{1,3}[a-z'′]{0,2}\s{0,3}[:=])/;
 /** The H or C of a heading with a space before it, "δ H7.26", "δ C170": only before a number that is a shift, as "δ C1, 171.36", "δ C7 −5.2"
  *  and "δ C2,6 128.4" start with a label. */
 const SPACED_LETTER = /^\s+[HC](?=[−-]?(?:\d{1,3}\.\d|(?:3[1-9]|[4-9]\d|[12]\d\d)(?!\d)))/;

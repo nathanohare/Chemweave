@@ -23,6 +23,9 @@ const ROTATION = /(?:^|[^\p{L}\d])(?:\d{2}\s{0,3})?D\s{0,3}(?:\d{2}\s{0,3})?(?:=
 /** Only a dash between two numbers, "7,26–7,20", "7,26 ppm – 7,20 ppm", "−0,05–−0,10" or "7,26 to 7,20": they are the ends of one range. */
 const RANGE_DASH = /^\s{0,3}(?:ppm\s{0,3})?(?:[-‐-―−~]|to\s)\s{0,3}[-−–]?$/;
 
+/** The shift at the start of a label's bracket, "(170,5)", "(170,5 ppm, C=O", "(128,4, 2×C", "(7,26–7,20, 2H, m": never one of several, "(170,5, 128,4)". */
+const LABELED_SHIFT = /^\(\s?[-−–]?\d+,\d+(?:\s?[-‒–—−]\s?\d+,\d+)?(?=\s?(?:ppm\s?)?(?:\)|,\s?(?:\d{1,2}\s?(?:[x×]\s?)?(?!Hz)[A-Z]|[^()\s\d])))/;
+
 /** The places inside a pair of brackets of any kind (one never closed doesn't count), but for a label's own shift, "C1 (170,5)" or "C1 (170,5 ppm)". */
 function insideBrackets(t: string): Uint8Array {
   const inside = new Uint8Array(t.length), change = new Int32Array(t.length + 1);
@@ -33,9 +36,10 @@ function insideBrackets(t: string): Uint8Array {
     if (ch === '(' || ch === '[' || ch === '{') { open.push({ at: i, ch }); continue; }
     if (!closes[ch] || open[open.length - 1]?.ch !== closes[ch]) continue;
     const from = open.pop()!.at;
-    // (a label before it, "C1" or "C-1", and nothing but one number in it, or its group or count too, "C1 (170,5 ppm, C=O)", "C-1 (170,5, CH2)", "C2 (128,4, 2C)")
-    if (ch === ')' && i - from < 60 && /[A-Za-z][-‐‑]?\d{0,3}'?\s?$/.test(t.slice(Math.max(0, from - 6), from)) && /^\(\s?-?\d+,\d+\s?(?:ppm\s?)?(?:,[^()\d]{1,40}|,\s?(?:\d{1,2}\s?C(?![A-Za-z])|[A-Za-z][A-Za-z\d=₀-₉'\s-]{0,38}))?$/.test(t.slice(from, i))) continue;
-    change[from]++;
+    // (a label before it, "C1" or "C-1": the shift its bracket starts with is the list's, with nothing, its group, its count or a peak's
+    // details after it, "C1 (170,5 ppm, C=O)", "C2 (128,4, 2×C)", "H-2 (7,26, 2H, d, J = 8,0 Hz)")
+    const head = ch === ')' && /[A-Za-z][-‐‑]?\d{0,3}['′″]?\s?$/.test(t.slice(Math.max(0, from - 6), from)) ? LABELED_SHIFT.exec(t.slice(from, Math.min(i + 1, from + 40))) : null;
+    change[head ? from + head[0].length : from]++;
     change[i + 1]--;
   }
   for (let i = 0, depth = 0; i < t.length; i++) {
@@ -97,6 +101,8 @@ function listCommas(text: string, inside: Uint8Array, from: number, to: number):
     const before = text.slice(Math.max(0, i - 3), i), after = text.slice(end, end + 40);
     // (the solvents' ratio, "CDCl3/CD3OD 9:1")
     if (comma < 0 && (/^\s?:\s?\d{1,3}(?![.,]?\d)/.test(after) || /(?:^|[^\p{L}\d.,-])\d{1,3}\s?:\s?$/u.test(text.slice(Math.max(0, i - 8), i)))) continue;
+    // (nor the number of a label with a space before it, "C 1: 93,70")
+    if (comma < 0 && /(?:^|[^\p{L}])[CH]\s{1,2}$/u.test(text.slice(Math.max(0, i - 4), i)) && /^[a-z'′″]{0,2}\s{0,3}(?:[:=(]|[–—-]\s)/.test(after)) continue;
     const previous = last, start = last.comma >= 0 && RANGE_DASH.test(text.slice(last.end, i)) ? last.comma : -1;
     last = { start: i, end, comma: -1 };
     if ((NO_SHIFT_AFTER.test(after) && !MULTIPLET_AFTER.test(after)) || (LABEL_BEFORE.test(before) && !SHIFT_NAME_BEFORE.test(before))) continue;
