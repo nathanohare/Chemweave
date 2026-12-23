@@ -256,24 +256,36 @@ export function parseLibrary(text: string | null | undefined): LibraryData {
   // (and two of one Zotero item are that item twice, the newer kept: a sync puts right what differs)
   const zoteroOf = (x: object): string => { const z = (x as { zotero?: unknown }).zotero as LibReference['zotero'] | undefined; return z && typeof z === 'object' ? `${z.library}\n${z.key}` : ''; };
   const byId = <T extends { id: string; modified: number }>(xs: (T | null)[]): T[] => {
-    const seen = new Map<string, T>();
+    // (the newest of each Zotero item under each id, the first of those equally new)
+    const newest = new Map<string, T>();
+    const zoteroKey = (x: T): string => { const z = zoteroOf(x); return z && JSON.stringify([x.id, z]); };
+    const ids = new Set<string>();
     for (const x of xs) {
       if (!x) continue;
-      const had = seen.get(x.id);
-      if (!had || (zoteroOf(x) && zoteroOf(x) === zoteroOf(had) && x.modified > had.modified)) seen.set(x.id, x);
+      ids.add(x.id);
+      const z = zoteroKey(x), had = z ? newest.get(z) : undefined;
+      if (z && (!had || x.modified > had.modified)) newest.set(z, x);
     }
     const out: T[] = [];
+    // (the item that keeps each id, and once a second comes under it, what those met so far hold: each is
+    // written out once, however many share the id)
+    const kept = new Map<string, { first: T; held: Set<string> | null }>();
     for (const x of xs) {
       if (!x) continue;
-      const first = seen.get(x.id)!;
-      if (x === first) { out.push(x); continue; }
-      if (holds(x) === holds(first) || (zoteroOf(x) && zoteroOf(x) === zoteroOf(first))) continue;
+      const z = zoteroKey(x);
+      if (z && newest.get(z) !== x) continue;
+      const had = kept.get(x.id);
+      if (!had) { kept.set(x.id, { first: x, held: null }); out.push(x); continue; }
+      const held = had.held ??= new Set([holds(had.first)]);
+      const own = holds(x);
+      if (held.has(own)) continue;
+      held.add(own);
       // (one deleted since under the id it had stays deleted)
       if (Object.hasOwn(deleted, x.id) && deleted[x.id] >= x.modified) continue;
-      const own = { ...x, id: stableId(x.id.slice(0, 1) || 'x', holds(x)) };
-      if (seen.has(own.id)) continue;
-      seen.set(own.id, own);
-      out.push(own);
+      const id = stableId(x.id.slice(0, 1) || 'x', own);
+      if (ids.has(id)) continue;
+      ids.add(id);
+      out.push({ ...x, id });
     }
     return out;
   };

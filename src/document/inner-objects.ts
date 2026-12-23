@@ -31,6 +31,29 @@ export interface InnerMark { name: string; para: number; text: string; at: Inner
 /** Where inside an object a paragraph is: the object holding it (a table inside a cell is the inner table), its cell in a table, and which of the paragraphs there it is. */
 export interface InnerPlace { id: number; cell?: { r: number; c: number }; para: number }
 
+/** The page a paragraph of the text is on, or (`at`) the place inside an object in it: a table's row or a text box can be on a later page than its paragraph starts on. */
+export type PageOf = (para: number, at?: InnerPlace) => string;
+/** The page of each row of the tables and of each text box as laid out, by innerPageKey. */
+export type InnerPages = ReadonlyMap<string, string>;
+export const innerPageKey = (id: number, row?: number): string => (row === undefined ? String(id) : `${id}:${row}`);
+/** PageOf from each paragraph's page and the pages inside objects. */
+export const pageOfPlace = (pages: readonly string[], inner?: InnerPages): PageOf => (p, at) => (at && inner?.get(innerPageKey(at.id, at.cell?.r))) ?? pages[p] ?? '';
+
+/** The paragraph of a table's cell or a text box that an object is in (the innermost), or null for one in the text itself or a note. */
+export function placeInside(objects: Record<number, DocObject>, id: number): InnerPlace | null {
+  const paraOf = (runs: TextRun[]): number => {
+    let para = 0;
+    for (const r of runs) { if (r.obj === id) return para; for (const ch of r.text) if (ch === '\n') para++; }
+    return -1;
+  };
+  for (const [k, o] of Object.entries(objects)) {
+    if (o?.kind === 'textbox') { const para = paraOf(o.runs); if (para >= 0) return { id: Number(k), para }; }
+    if (o?.kind !== 'table') continue;
+    for (const [r, row] of o.table.rows.entries()) for (const [c, cell] of row.entries()) { const para = paraOf(cell.runs); if (para >= 0) return { id: Number(k), cell: { r, c }, para }; }
+  }
+  return null;
+}
+
 /** The bookmarks on paragraphs in table cells, text boxes and notes (also inside each other), in the order of the text. `gone` leaves out of their words the text a view doesn't show, and `shown` is what the objects in them show (a caption number's, a reference's). */
 export function innerMarks(t: { runs: TextRun[]; objects: Record<number, DocObject> }, gone?: (r: TextRun) => boolean, shown?: Map<number, string>): InnerMark[] {
   const out: InnerMark[] = [];

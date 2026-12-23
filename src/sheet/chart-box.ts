@@ -8,7 +8,8 @@ import { Workbook, type Sheet } from './workbook';
 import { Chart, ChartKind, SeriesData, NameCount, chartData, seriesNames, nameIsRef, chartFromRange, newChartId, mapChartRefs, isXY, hasLevels, catTexts } from './chart';
 import { MAX_COLS, MAX_ROWS, keyOf, colName, colIndex, quoteSheet, rangesOverlap, type Range, type CellRef } from './refs';
 import { DEFAULT_COL_W, DEFAULT_ROW_H } from './layout';
-import { mapRefs } from './formula';
+import { refRange } from './evaluate';
+import { formulaRefs, mapRefs } from './formula';
 import { cellHoldsContent } from './cell-holds';
 
 export interface ChartBox {
@@ -73,20 +74,48 @@ export const boxSheetName = (b: ChartBox): string => b.sheet ?? 'Sheet1';
 /** Points to the chart's own pixels (96 to the inch), and back. */
 export const PX_PER_PT = 96 / 72;
 
-const books = new WeakMap<ChartBox, { wb: Workbook; sheet: Sheet }>();
-
-/** The chart's data as a workbook (worked out once for each box: boxes are never changed in place). */
-export function boxBook(b: ChartBox): { wb: Workbook; sheet: Sheet } {
-  let got = books.get(b);
-  if (!got) {
-    const wb = new Workbook([boxSheetName(b)]);
-    if (b.autoChem === false) wb.autoChem = false;
-    const sheet = wb.sheet;
-    wb.build(() => b.cells.forEach((row, r) => row.forEach((t, c) => { if (t !== '') sheet.setInput(r, c, t); })));
-    got = { wb, sheet };
-    books.set(b, got);
+/**
+ * Something worked out for each box, once (boxes are never changed in place). Of all but the small ones only the
+ * last few are kept, up to `most` in all by `sizeOf`, and the others are worked out again when they are asked for.
+ */
+export class BoxCache<T extends object> {
+  private made = new WeakMap<ChartBox, T>();
+  private large: { box: WeakRef<ChartBox>; size: number }[] = [];
+  private sum = 0;
+  constructor(private make: (b: ChartBox) => T, private sizeOf: (t: T) => number, private most = KEPT_CELLS) {}
+  get(b: ChartBox): T {
+    let got = this.made.get(b);
+    if (got) return got;
+    got = this.make(b);
+    this.made.set(b, got);
+    const size = this.sizeOf(got);
+    if (size < 1000) return got;
+    this.large.push({ box: new WeakRef(b), size });
+    this.sum += size;
+    let gone = 0;
+    while (this.sum > this.most && gone < this.large.length - 1) { // bounded: one entry further each time
+      const old = this.large[gone++], box = old.box.deref();
+      if (box) this.made.delete(box);
+      this.sum -= old.size;
+    }
+    if (gone) this.large.splice(0, gone);
+    return got;
   }
-  return got;
+}
+const KEPT_CELLS = 4_000_000;
+
+const books = new BoxCache<{ wb: Workbook; sheet: Sheet }>(makeBook, ({ sheet }) => sheet.values.size);
+
+/** The chart's data as a workbook. */
+export const boxBook = (b: ChartBox): { wb: Workbook; sheet: Sheet } => books.get(b);
+
+function makeBook(b: ChartBox): { wb: Workbook; sheet: Sheet } {
+  const wb = new Workbook([boxSheetName(b)]);
+  if (b.autoChem === false) wb.autoChem = false;
+  wb.forChart = true;
+  const sheet = wb.sheet;
+  wb.build(() => b.cells.forEach((row, r) => row.forEach((t, c) => { if (t !== '') sheet.setInput(r, c, t); })));
+  return { wb, sheet };
 }
 
 /** The series made ready to draw. */
@@ -101,9 +130,17 @@ export function boxData(b: ChartBox): SeriesData[] {
  * `seen`: one count for all the charts of a drawing.
  */
 export function boxSeriesNames(b: ChartBox, seen?: NameCount): string[] {
-  const typed = b.chart.series.some(nameIsRef) ? b.cells.map((row) => row.map((t) => (t.startsWith('=') ? '' : t))) : [];
-  const { wb, sheet } = boxBook({ ...b, cells: typed });
-  return seriesNames(wb, sheet, b.chart, seen);
+  // (only the cells the names are in are put in a sheet: the data can be far more, and none of it is asked for)
+  const refs = b.chart.series.flatMap((s) => (nameIsRef(s) ? formulaRefs(s.name!) : [])).filter((r) => !r.broken).map(refRange);
+  const typed: string[][] = [];
+  for (const { r1, r2, c1, c2 } of refs) for (let r = r1; r <= r2 && r < b.cells.length; r++) {
+    const from = b.cells[r], row = (typed[r] ??= []);
+    for (let c = c1; c <= c2 && c < from.length; c++) if (from[c] && !from[c].startsWith('=')) row[c] = from[c];
+  }
+  const cells = Array.from(typed, (row) => Array.from(row ?? [], (t) => t ?? ''));
+  const { wb, sheet } = boxBook({ ...b, cells });
+  // (a cell with nothing to say in a name over several leaves no space at its end)
+  return seriesNames(wb, sheet, b.chart, seen).map((name, i) => (nameIsRef(b.chart.series[i]) ? name.trim() : name));
 }
 
 /** What is typed in each cell of a sheet, as a box keeps it (trailing empty rows and cells left off). */

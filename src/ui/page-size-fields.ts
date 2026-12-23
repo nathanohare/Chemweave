@@ -13,8 +13,9 @@ export function pageSizeFields(width: number, height: number, paper?: string): F
   let swappedHeight: string | undefined;
   // the custom size last typed
   const typed: Record<string, string> = {};
+  // the last size in the boxes, neither of them blank
+  const last: Record<string, string> = { w: inches(width), h: inches(height) };
   const dimension = (name: 'w' | 'h', label: string, value: number): Field => {
-    let last = inches(value);
     let custom: string | undefined;
     let prev = paper;
     return {
@@ -26,7 +27,7 @@ export function pageSizeFields(width: number, height: number, paper?: string): F
           if (prev === 'custom' && v[name] !== '') custom = typed[name] = v[name];
           prev = v.paper;
         }
-        if (v[name] !== '') last = v[name];
+        if (v[name] !== '') last[name] = v[name];
         if (v.paper === 'none') return '';
         if (v.paper === 'custom' && changed === 'way') {
           if (name === 'h') { const h = swappedHeight; swappedHeight = undefined; return h; }
@@ -35,7 +36,7 @@ export function pageSizeFields(width: number, height: number, paper?: string): F
           swappedHeight = v.w;
           return v.h;
         }
-        if (v.paper === 'custom') return custom ?? (v[name] === '' ? last : undefined);
+        if (v.paper === 'custom') return custom ?? (v[name] === '' ? last[name] : undefined);
         const size = PAPER.find((p) => p.name === v.paper);
         if (!size) return undefined;
         const landscape = v.way === 'landscape';
@@ -45,8 +46,9 @@ export function pageSizeFields(width: number, height: number, paper?: string): F
       },
     };
   };
-  // Orientation, for its own field: the custom size's way up when it is typed or comes back
-  const way: NonNullable<Field['follow']> = (v, changed) => (changed === 'paper' && v.paper === 'custom' && typed.w ? wayOf(typed) : followTypedSize(v, changed));
+  // Orientation, for its own field: the custom size's way up when it is typed or comes back (each side as its own box puts it back)
+  const back = (v: Record<string, string>, name: 'w' | 'h') => typed[name] ?? (v[name] || last[name]);
+  const way: NonNullable<Field['follow']> = (v, changed) => (changed === 'paper' && v.paper === 'custom' ? wayOf({ w: back(v, 'w'), h: back(v, 'h') }) : followTypedSize(v, changed));
   return Object.assign([dimension('w', 'Width', width), dimension('h', 'Height', height)], { way });
 }
 

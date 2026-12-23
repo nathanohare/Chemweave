@@ -30,7 +30,25 @@ export interface AiPrefs {
   assistantLook?: AssistantLook;
   /** In Document mode with nothing selected, the whole document's text starts ticked in "Will send" (off unless chosen). */
   sendDocument?: boolean;
+  /** Or, once checked there, it stays checked for the questions after it (off after each question unless chosen). */
+  keepDocument?: boolean;
 }
+
+/** When a question carries the whole document's text: the one it was checked for, those from then on, or every one with no text selected. */
+export type WholeDocument = 'once' | 'stay' | 'always';
+
+/** The choices, as Settings and the Assistant word them. */
+export const WHOLE_DOCUMENT: readonly { value: WholeDocument; label: string }[] = [
+  { value: 'once', label: 'Off after each question' },
+  { value: 'stay', label: 'Stays on until turned off' },
+  { value: 'always', label: 'On when no text is selected' },
+];
+
+export const wholeDocumentOf = (p: Pick<AiPrefs, 'sendDocument' | 'keepDocument'>): WholeDocument => (p.sendDocument ? 'always' : p.keepDocument ? 'stay' : 'once');
+
+/** The settings that say `v` (any other text: once). */
+export const wholeDocumentPrefs = (v: string | undefined): Pick<AiPrefs, 'sendDocument' | 'keepDocument'> =>
+  (v === 'always' ? { sendDocument: true } : v === 'stay' ? { keepDocument: true } : {});
 
 export type AssistantLook = 'bar' | 'pane' | 'window';
 
@@ -41,7 +59,7 @@ export function parseAiPrefs(v: unknown): AiPrefs {
   const provider = (['none', 'anthropic', 'openai', 'gemini', 'compatible'] as const).find((p) => p === r.provider) ?? 'none';
   return { provider, model: typeof r.model === 'string' ? r.model.trim() : '', base: typeof r.base === 'string' ? r.base.trim() : '', localOnly: r.localOnly === true, assistant: r.assistant === true,
     ...(r.assistantLook === 'pane' || r.assistantLook === 'window' ? { assistantLook: r.assistantLook } : {}),
-    ...(r.sendDocument === true ? { sendDocument: true } : {}) };
+    ...wholeDocumentPrefs(r.sendDocument === true ? 'always' : r.keepDocument === true ? 'stay' : 'once') };
 }
 
 interface ProviderInfo {

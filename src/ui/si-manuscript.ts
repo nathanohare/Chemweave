@@ -268,7 +268,8 @@ export class SiManuscriptPage {
     for (const name of this.names) {
       const ext = extOf(name);
       const src = sources.find((s) => s.file === name);
-      const bad = ext === '.doc' || !!src?.error;
+      // (an old .doc is told when it is read: one that holds a .docx reads like one)
+      const bad = !!src?.error;
       const row = el('div', `si-ms-file${bad ? ' si-bad' : ''}`);
       row.setAttribute('role', 'option');
       row.tabIndex = 0;

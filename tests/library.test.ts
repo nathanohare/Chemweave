@@ -2,7 +2,7 @@
 // computers' copies merged, the References window's edits applied, the files a compound
 // appears in, and saving merged with what another computer wrote meanwhile.
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   applyRefList, cleanCompound, collectionAndInside, collectionPath, emptyLibrary, fileRef, libraryText, mergeLibraries,
   moveMentions, noteMentions, parseLibrary, parseTags, pruneDeleted, tagsOf, toLibRef, type LibCompound, type LibraryData, type LibReference,
@@ -41,6 +41,24 @@ describe('the library file', () => {
     expect(parseLibrary(JSON.stringify({ references: [ref('r-1', 'A', 5), ref('r-1', 'B', 1)], deleted: { 'r-1': 3 } })).references.map((r) => r.title)).toEqual(['A']);
     const z = { zotero: { key: 'K', version: 1, library: 'users/1' } };
     expect(parseLibrary(JSON.stringify({ references: [{ ...ref('r-1', 'A', 1), ...z }, { ...ref('r-1', 'B', 2), ...z }] })).references.map((r) => r.title)).toEqual(['B']);
+  });
+
+  it('keeps the newest copy of a Zotero item, whichever item of its id comes first', () => {
+    const z = { zotero: { key: 'K', version: 1, library: 'users/1' } };
+    const here = ref('r-1', 'Here'), old = { ...ref('r-1', 'Old', 1), ...z }, now = { ...ref('r-1', 'New', 2), ...z };
+    const titles = (references: unknown[]) => parseLibrary(JSON.stringify({ references })).references.map((r) => r.title);
+    expect(titles([here, old, now])).toEqual(['Here', 'New']);
+    expect(titles([old, now, here])).toEqual(['New', 'Here']);
+  });
+
+  it('writes out each item once, however many share an id', () => {
+    const many = [ref('r-1', 'x'.repeat(50_000)), ...Array.from({ length: 200 }, (_, i) => ref('r-1', `No. ${i}`))];
+    const text = JSON.stringify({ references: many });
+    const real = JSON.stringify;
+    let written = 0;
+    const spy = vi.spyOn(JSON, 'stringify').mockImplementation((...a: Parameters<typeof real>) => { const s = real(...a); written += s?.length ?? 0; return s; });
+    try { expect(parseLibrary(text).references).toHaveLength(201); } finally { spy.mockRestore(); }
+    expect(written).toBeLessThan(4 * text.length);
   });
 
   it('round-trips tags with commas, semicolons and quotes through the editing box', async () => {

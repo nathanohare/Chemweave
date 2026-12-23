@@ -89,12 +89,13 @@ export async function followLink(given: string): Promise<void> {
   // still a web page; coordinators #808, from #908)
   // (and past those after it, as allowedLink does, but for the variation selector that belongs to the
   // character before it, as in ❤️, and for spaces alone, which can end a file's name)
+  // (a place in this file is written #name, never with a space before it: ' #notes.cdxml' is a file)
+  const spacedFile = /^[ \u00a0]+#/.test(given.replace(INVISIBLE_START, ''));
   let end = blankEnd(given);
   if (/^[\ufe00-\ufe0f]/.test(given.slice(end))) end++;
-  if (!/^ +$/.test(given.slice(end)) || linkKind(given.replace(BLANK_START, '')) !== 'file') given = given.slice(0, end);
+  if (!/^ +$/.test(given.slice(end)) || (!spacedFile && linkKind(given.replace(BLANK_START, '')) !== 'file')) given = given.slice(0, end);
   const link = given.replace(BLANK_START, '');
-  // (a place in this file is written #name, never with a space before it: ' #notes.cdxml' is a file)
-  const kind = /^[ \u00a0]+#/.test(given.replace(INVISIBLE_START, '')) ? 'file' : linkKind(link);
+  const kind = spacedFile ? 'file' : linkKind(link);
   if (kind === 'place') {
     if (!host.goTo(link)) host.flash(`The place this link goes to (${describeLink(link, (p) => host.placeName?.(p) ?? null)}) isn't in the file any more.`);
     return;

@@ -367,6 +367,7 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
     const hinted = fields.filter((f) => f.placeholderFor);
     if (hinted.length) {
       let asked = 0;
+      const shownFor = new Map<string, number>();
       form.addEventListener('change', (e) => {
         const changed = [...inputs].find(([, el]) => el === e.target)?.[0];
         if (!changed) return;
@@ -374,8 +375,10 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
         for (const f of hinted) {
           void f.placeholderFor!(values(), changed).then((text) => {
             const el = inputs.get(f.name);
-            // (an answer that comes after a later change is for a choice no longer showing)
-            if (text !== undefined && mine === asked && el && 'placeholder' in el) el.placeholder = text;
+            // (an answer that comes after a later change's is for a choice no longer showing; a change with no answer is none)
+            if (text === undefined || mine < (shownFor.get(f.name) ?? 0) || !el || !('placeholder' in el)) return;
+            shownFor.set(f.name, mine);
+            el.placeholder = text;
           }, () => {});
         }
       });

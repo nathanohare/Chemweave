@@ -64,6 +64,11 @@ describe('AI and Online', () => {
     change(field('provider'), 'anthropic');
     await tick();
     expect(field('key').placeholder).toMatch(/^Saved/);
+    // (another field changed before the answer comes: the answer still counts)
+    change(field('provider'), 'openai');
+    change(field('model'), 'example-model');
+    await tick();
+    expect(field('key').placeholder).toBe('Paste your key');
   });
 
   it.each([[false], [true]])('asks about a key for another address only when Other has one (%s)', async (other) => {
@@ -296,6 +301,8 @@ it('a link is followed without the invisible characters after it', async () => {
   expect(openHere).toHaveBeenLastCalledWith('C:/⚠️');
   await followLink('file:///C:/notes ');
   expect(openHere).toHaveBeenLastCalledWith('C:/notes ');
+  await followLink(' #notes.cdxml ');
+  expect(openHere.mock.lastCall![0]).toMatch(/ #notes\.cdxml $/);
 });
 
 describe('two of one style on pasted text', () => {
@@ -309,6 +316,7 @@ describe('two of one style on pasted text', () => {
     expect(run('text-decoration:underline;text-decoration:wrong').underline).toBe(true);
     const size = (style: string) => htmlToRich(`<p><span style="${style}">x</span></p>`, { keepFonts: true })!.runs[0].size;
     expect(size('font-size:12pt;font-size:wrong')).toBe(12);
+    expect(size('font-size:12pt;font-size:12pxx')).toBe(12);
     // (a size of the text around it is a size all the same, though it is not worked out here)
     expect(size('font-size:12pt;font-size:1.5em')).toBeUndefined();
     expect(htmlToRich('<p><span style="font-weight:bold;font-weight:normal">x</span></p>')!.runs[0].bold).toBeFalsy();
