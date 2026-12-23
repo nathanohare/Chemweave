@@ -14666,11 +14666,11 @@ function accessibilityIssues(): Issue[] {
     const titles: (string | null)[] = [];
     deck.slides.forEach((_, i) => {
       const d = deck.docOf(i);
-      out.push(...checkDrawing(d, { slide: i, slideTitle: true, behind: pageFills(deck.page(i)), screens: (deck.slides[i].canvas?.keys ?? []).flatMap((_k, key) => screenFills(deck.page(i, key)) ?? []), ...(d === doc ? { captionBox: (c: Caption) => renderer.captionBox(c) } : i === deck.index ? { captionBox: captionBoxesOn(d) } : {}) }));
+      out.push(...checkDrawing(d, { slide: i, slideNumber: i + firstSlideNumber(deck.settings), slideTitle: true, behind: pageFills(deck.page(i)), screens: (deck.slides[i].canvas?.keys ?? []).flatMap((_k, key) => screenFills(deck.page(i, key)) ?? []), ...(d === doc ? { captionBox: (c: Caption) => renderer.captionBox(c) } : i === deck.index ? { captionBox: captionBoxesOn(d) } : {}) }));
       const t = [...d.captions.values()].find((c) => c.ph === 'title');
       titles.push(t ? t.runs.map((r) => r.text).join('') : null);
     });
-    return [...out, ...repeatedTitles(titles)];
+    return [...out, ...repeatedTitles(titles, firstSlideNumber(deck.settings))];
   }
   return checkDrawing(doc, { captionBox: (c) => renderer.captionBox(c) });
 }

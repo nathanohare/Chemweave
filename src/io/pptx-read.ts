@@ -2584,8 +2584,8 @@ class Reader {
       // (a bracket, symbol or orbital, saved as a picture)
       const own = alt && !isMadeAlt(alt) ? alt : undefined;
       if (shapes[0].alt !== own) doc.updateShape(shapes[0].id, { alt: own });
-    } else if (el.localName === 'pic' && !alt) {
-      // (always written with one, so it was taken off in PowerPoint)
+    } else if (!alt && (el.localName === 'pic' || (el.localName === 'graphicFrame' && !!this.tagsOf(this.curPath, kid(el, 'nvGraphicFramePr', 'nvPr'))[TAG.oleCdx]))) {
+      // (always written with one, as a ChemDraw object saved here whose structures have their own is: it was taken off in PowerPoint)
       for (const a of atoms) if (a.alt) doc.updateAtom(a.id, { alt: undefined });
     } else if ((el.localName === 'pic' || el.localName === 'graphicFrame') && atoms.length && alt && !isMadeAlt(alt)) {
       const own = contentsAlt({ atoms });
@@ -4049,7 +4049,7 @@ class Reader {
       Object.assign(sh, { ...(stack !== undefined ? { stack } : {}), ...(z !== undefined ? { z } : {}), ...(grp !== undefined ? { grp } : {}), ...(grpName !== undefined ? { grpName } : {}), ...(locked ? { locked } : {}) });
     }
     const made = doc.addShape(sh);
-    if (typeof box0?.sid === 'number') this.saveId('s', box0.sid, made.id);
+    if (typeof box0?.sid === 'number') this.thingIs(box0.sid, made.id);
     return true;
   }
 
@@ -4112,7 +4112,7 @@ class Reader {
     if (sh.link && !takesAction(sh as Shape)) delete sh.link;
     if (sh.kind !== 'line') this.ownClick(sh, kid(nv, 'cNvPr'), typeof saved?.pr === 'string');
     const made = doc.addShape(sh);
-    if (typeof saved?.sid === 'number') this.saveId('s', saved.sid, made.id);
+    if (typeof saved?.sid === 'number') this.thingIs(saved.sid, made.id);
     return true;
   }
 

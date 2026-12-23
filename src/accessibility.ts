@@ -209,6 +209,8 @@ const holds = (a: Box, x: number, y: number) => x >= a.x1 && x <= a.x2 && y >= a
 export interface DrawingCheck {
   /** Which slide (for slides), counted from 0. */
   slide?: number;
+  /** The number it shows, when the first slide's isn't 1. */
+  slideNumber?: number;
   /** A caption's box on the page (the renderer's, when it is drawing this one; roughly worked out when not given). */
   captionBox?(c: Caption): Box;
   /** Look for slide titles (slides only). */
@@ -369,8 +371,8 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
   }
   if (opts.slideTitle) {
     const title = [...doc.captions.values()].find((c) => c.ph === 'title');
-    if (!title || isEmptyText(title)) out.push(issue('slide-title', `Slide ${(opts.slide ?? 0) + 1}`, at(title ? { captions: [title.id] } : {})));
-    else if (titleOverlaps(doc, title, captionBox(title))) out.push(issue('reading-order', `Slide ${(opts.slide ?? 0) + 1}`, at({ captions: [title.id] }), 'The title overlaps other things, so it is read after them'));
+    if (!title || isEmptyText(title)) out.push(issue('slide-title', `Slide ${opts.slideNumber ?? (opts.slide ?? 0) + 1}`, at(title ? { captions: [title.id] } : {})));
+    else if (titleOverlaps(doc, title, captionBox(title))) out.push(issue('reading-order', `Slide ${opts.slideNumber ?? (opts.slide ?? 0) + 1}`, at({ captions: [title.id] }), 'The title overlaps other things, so it is read after them'));
   }
   return out;
 }
@@ -392,8 +394,8 @@ export function titleOverlaps(doc: Doc, title: Caption, box: Box): boolean {
   return false;
 }
 
-/** The slide titles that more than one slide has (by their text), for the checker. */
-export function repeatedTitles(titles: (string | null)[]): Issue[] {
+/** The slide titles that more than one slide has (by their text), for the checker; `number`: the first slide's. */
+export function repeatedTitles(titles: (string | null)[], number = 1): Issue[] {
   const out: Issue[] = [];
   const seen = new Map<string, number>();
   titles.forEach((t, i) => {
@@ -401,7 +403,7 @@ export function repeatedTitles(titles: (string | null)[]): Issue[] {
     if (!key) return;
     const first = seen.get(key);
     if (first === undefined) seen.set(key, i);
-    else out.push(issue('title-repeated', `Slide ${i + 1}`, { kind: 'drawing', slide: i }, `Same title as slide ${first + 1}: "${t!.trim()}"`));
+    else out.push(issue('title-repeated', `Slide ${i + number}`, { kind: 'drawing', slide: i }, `Same title as slide ${first + number}: "${t!.trim()}"`));
   });
   return out;
 }
