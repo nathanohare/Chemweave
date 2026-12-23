@@ -30,9 +30,10 @@ const R = {
 /**
  * The records from `at` to the end of their substream (its EOF), CONTINUE records joined to the one
  * before. A substream nested in it (an embedded chart's BOF ... EOF inside a worksheet) is skipped
- * whole, so its records are not taken for the sheet's and reading goes on after it.
+ * whole, so its records are not taken for the sheet's and reading goes on after it. `room`: how many more
+ * bytes may be read, over all the calls it is given to; reading stops when none is left.
  */
-function records(b: Uint8Array, at: number): Rec[] {
+function records(b: Uint8Array, at: number, room = { bytes: Infinity }): Rec[] {
   const out: Rec[] = [];
   // how deep in nested substreams (0: the one asked for), and whether the last record was skipped
   let depth = 0, skipped = false, started = false;
@@ -51,10 +52,11 @@ function records(b: Uint8Array, at: number): Rec[] {
     parts = [];
     partsLength = 0;
   };
-  while (at + 4 <= b.length) {
+  while (at + 4 <= b.length && room.bytes > 0) {
     const id = b[at] | (b[at + 1] << 8), len = b[at + 2] | (b[at + 3] << 8);
     const data = b.subarray(at + 4, Math.min(b.length, at + 4 + len));
     at += 4 + len;
+    room.bytes -= 4 + data.length;
     if (id === R.BOF) { if (started) depth++; started = true; }
     if (depth > 0 || (skipped && id === R.CONTINUE)) {
       if (id === R.EOF) depth--;
@@ -339,13 +341,33 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number,
   return st[0];
 }
 
-/** Open an old Excel workbook. */
 /**
  * The most formatted empty cells (BLANK and MULBLANK records) kept one by one from a workbook, and the most separate
  * runs of them; the rest keep no format. A large block of one format counts as one, however many cells it has (BlankBlocks).
  */
 export const MAX_BLANK_CELLS = 1_000_000;
 
+/** The most merged blocks read from a workbook. */
+export const MAX_XLS_MERGES = 100_000;
+
+/** The most entries EXTERNSHEET's list can have: a formula names one by a 16-bit number (ixti in [MS-XLS]'s PtgRef3d). */
+const MAX_XTI = 65_536;
+
+/** An .xls sheet ends at column IV (Excel 97 to 2003: 65,536 rows by 256 columns). */
+const XLS_COLS = 256;
+
+/**
+ * Long shared formulas are made into text for the cells that name them up to this much in a workbook, in bytes read and
+ * characters made past the first SHARED_FREE of each cell: such a formula is in the file once, however many cells it is
+ * written out for. A cell past it shows its saved value.
+ */
+export const MAX_SHARED_TEXT = 20_000_000;
+const SHARED_FREE = 256;
+
+/** The most shared formulas looked through for one cell (a file Excel wrote has one for each place a cell names). */
+const MAX_SHARED_AT = 16;
+
+/** Open an old Excel workbook. */
 export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[] } {
   let streams: Map<string, Uint8Array>;
   try {
@@ -426,7 +448,8 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         break;
       case R.EXTERNSHEET:
         if (!biff8) break;
-        for (let k = 0, n = u16(d, 0); k < n; k++) {
+        // (as many 6-byte entries as the record holds, whatever number of them it says)
+        for (let k = 0, n = Math.min(u16(d, 0), Math.floor((d.length - 2) / 6), MAX_XTI - xtiRaw.length); k < n; k++) {
           const book = u16(d, 2 + 6 * k), first = i16(d, 4 + 6 * k), last = i16(d, 6 + 6 * k);
           xtiRaw.push({ book, first, last });
         }
@@ -462,12 +485,20 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   // formatted empty cells (BLANK and MULBLANK) read, and those left out past the limit
   const blankRoom = { pieces: MAX_BLANK_CELLS, cells: MAX_BLANK_CELLS };
   let blanksLeft = 0;
+  let mergeRoom = MAX_XLS_MERGES, mergesLeft = 0, sharedRoom = MAX_SHARED_TEXT;
+  // each sheet has its own part of the stream, so all of them together are no longer than it; several sheets of a
+  // damaged file can name the same part, which is read again for each, up to this much in all
+  const room = { bytes: 4 * stream.length };
+  let sheetsCut = 0;
+  /** The shared strings as cells take them, each made once, however many cells have it. */
+  const sstInput: (string | undefined)[] = [];
   const fileVals = new Map<Sheet, Map<number, FileValue>>();
   const defined: DefinedName[] = [];
   book.build(() => {
     sheets.forEach((sh, si) => {
       const s = book.sheets[si];
-      const recs = records(stream, sh.at);
+      const recs = records(stream, sh.at, room);
+      if (room.bytes <= 0) sheetsCut++;
       const merges: Range[] = [];
       const shared: { r1: number; r2: number; c1: number; c2: number; d: Uint8Array; at: number; end: number; breaks: number[]; home: string }[] = [];
       /** The cell of the last FORMULA record: the one a SHRFMLA record goes with. */
@@ -504,7 +535,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         const d = rec.data;
         const r = u16(d, 0), c = u16(d, 2), xf = u16(d, 4);
         switch (rec.id) {
-          case R.LABELSST: if (d.length >= 10) put(r, c, xf, textInput(sst[u32(d, 6)] ?? '')); break;
+          case R.LABELSST: if (d.length >= 10) { const i = u32(d, 6); put(r, c, xf, i < sst.length ? (sstInput[i] ??= textInput(sst[i])) : ''); } break;
           case R.LABEL: case R.RSTRING: put(r, c, xf, textInput(xlString(d, 6, biff8, ansi, rec.breaks))); break;
           // (a record too short for its value is from a damaged file: skipped, not read from the bytes after it)
           case R.NUMBER: if (d.length >= 14) put(r, c, xf, num(f64(d, 6), xf)); break;
@@ -586,7 +617,13 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
             break;
           }
           case R.MERGECELLS:
-            for (let k = 0, n = u16(d, 0); k < n; k++) merges.push({ r1: u16(d, 2 + 8 * k), r2: u16(d, 4 + 8 * k), c1: u16(d, 6 + 8 * k), c2: u16(d, 8 + 8 * k) });
+            // (as many 8-byte blocks as the record holds, whatever number of them it says)
+            for (let k = 0, n = Math.min(u16(d, 0), Math.floor((d.length - 2) / 8)); k < n; k++) {
+              const m = { r1: u16(d, 2 + 8 * k), r2: u16(d, 4 + 8 * k), c1: u16(d, 6 + 8 * k), c2: u16(d, 8 + 8 * k) };
+              // (one with its corners the wrong way round or off the sheet is from a damaged file, and one cell is no merge)
+              if (m.r2 < m.r1 || m.c2 < m.c1 || m.c2 >= XLS_COLS || (m.r1 === m.r2 && m.c1 === m.c2)) continue;
+              if (mergeRoom > 0) { mergeRoom--; merges.push(m); } else mergesLeft++;
+            }
             break;
           case R.COLINFO: {
             const first = u16(d, 0), last = Math.min(u16(d, 2), 255), w = u16(d, 4), opts = u16(d, 8);
@@ -612,13 +649,14 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       for (const at of [(x: (typeof shared)[number]) => x.home, (x: (typeof shared)[number]) => `${x.r1},${x.c1}`]) for (const x of shared) {
         if (x.r1 < 0) continue;
         const list = sharedAt.get(at(x));
-        if (list) list.push(x); else sharedAt.set(at(x), [x]);
+        if (!list) sharedAt.set(at(x), [x]); else if (list.length < MAX_SHARED_AT) list.push(x);
       }
       for (const p of pending) {
         const def = sharedAt.get(`${p.anchor[0]},${p.anchor[1]}`)?.find((x) => p.r >= x.r1 && p.r <= x.r2 && p.c >= x.c1 && p.c <= x.c2);
         let input: string | undefined;
-        if (def) {
+        if (def && sharedRoom > 0) {
           try { input = normalizeFormula('=' + formulaText(def.d, def.at, def.end, p.r, p.c, world, def.breaks)); } catch { input = undefined; }
+          sharedRoom -= Math.max(0, def.end - def.at + (input?.length ?? 0) - SHARED_FREE);
         }
         if (input !== undefined) keepValue(p.r, p.c, input, p.fv);
         if (input === undefined) unreadFormulas++;
@@ -644,6 +682,8 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   if (!biff8) warnings.push('This is an Excel 5 or 95 workbook: its formulas open as their last calculated values.');
   else if (unreadFormulas) warnings.push(`${unreadFormulas} formula${unreadFormulas > 1 ? 's' : ''} could not be read and ${unreadFormulas > 1 ? 'show' : 'shows'} the value Excel last calculated.`);
   if (blanksLeft) warnings.push(`The formatting of ${blanksLeft.toLocaleString('en-US')} empty cells was left out (more than ${MAX_BLANK_CELLS.toLocaleString('en-US')} formatted empty cells outside large blocks).`);
+  if (mergesLeft) warnings.push(`${mergesLeft.toLocaleString('en-US')} merged block${mergesLeft > 1 ? 's were' : ' was'} left out (more than ${MAX_XLS_MERGES.toLocaleString('en-US')} in the workbook).`);
+  if (sheetsCut) warnings.push(`This workbook is damaged: several sheets share the same part of the file. ${sheetsCut} of them ${sheetsCut > 1 ? 'are' : 'is'} empty or cut short here.`);
   if (otherSheets) warnings.push(`${otherSheets} chart or macro sheet${otherSheets > 1 ? 's were' : ' was'} left out.`);
   warnings.push('Old .xls files open here but save as .xlsx (charts, pictures and macros in the .xls are not kept).');
   return { book, warnings };

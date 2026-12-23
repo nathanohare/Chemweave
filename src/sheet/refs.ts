@@ -122,9 +122,12 @@ export function fixSheetName(name: string, others: readonly string[] = []): stri
   let b = cut(name.replace(/[\\/?*[\]:]/g, '_')) || 'Sheet1';
   if (b.toLowerCase() === 'history') b += '_';
   if (!sheetNameProblem(b, others)) return b;
+  // (a numbered name is one Excel takes, so only whether another sheet has it is left to ask: from a set, as a file with
+  // many sheets of one name would otherwise be read through once for each number tried for each of them)
+  const taken = new Set(others.map((o) => o.toLowerCase()));
   for (let n = 2; ; n++) {
     const t = `${cut(b, 31 - String(n).length - 3)} (${n})`;
-    if (!sheetNameProblem(t, others)) return t;
+    if (!taken.has(t.toLowerCase())) return t;
   }
 }
 
