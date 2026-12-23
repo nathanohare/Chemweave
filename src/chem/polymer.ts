@@ -272,11 +272,12 @@ export const REPEAT_LEFT_SHAPE = 'The structure has a numbered repeat group that
  * Whether a structure has a numbered repeat group that can't be drawn out (a count too big, or a
  * group with no one way to repeat): its molfile is then one unit of it, so no formula or weight
  * is given for it rather than a wrong one. (A polymer's n is a repeat unit, kept as it is.)
- * `groups`: every repeat group in the drawing, to look them up once for many structures.
+ * `groups`: every repeat group in the drawing, to look them up once for many structures; `species`:
+ * the ions typed as text that are written with it (expandNumbered).
  */
-export function numberedLeft(doc: Doc, atoms: number[], groups: readonly RepeatGroup[] = repeatGroups(doc)): boolean {
+export function numberedLeft(doc: Doc, atoms: number[], groups: readonly RepeatGroup[] = repeatGroups(doc), species: Parameters<typeof expandNumbered>[4] = []): boolean {
   if (!groups.length) return false;
-  const x = expandNumbered(doc, atoms, groups);
+  const x = expandNumbered(doc, atoms, groups, undefined, species);
   const ids = new Set(atoms);
   const left = x ? x.left : groups.filter((g) => g.inner.some((id) => ids.has(id)));
   return left.some((g) => g.count !== null && g.count !== 1);
@@ -295,9 +296,10 @@ export function numberedLeft(doc: Doc, atoms: number[], groups: readonly RepeatG
  * drawn out. Two chain groups side by side share the bond between them ([CH2]3-[CF2]3): each is
  * drawn out, that bond then joining the end units. The drawing itself is not changed. A chain's copies go toward its far bracket, and
  * the rest of the structure beyond it moves along with them (farSideAlong), so the stereo there
- * reads as drawn.
+ * reads as drawn. `species`: the ions typed as text to be written with it, once for each unit of a
+ * group they are in (speciesDrawnOut); a group whose ions would come to too many atoms is left as it is, too.
  */
-export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: readonly RepeatGroup[], budget?: { left: number }): RepeatExpansion | null {
+export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: readonly RepeatGroup[], budget?: { left: number }, species: readonly (Vec & { graph: { atoms: readonly unknown[] } })[] = []): RepeatExpansion | null {
   const ids = new Set([...atomIds].filter((id) => doc.atoms.has(id)));
   // (each atom by the atoms it is written as: a label such as (CH2)19CH3 is twenty atoms in the
   // file, so the cap counts what is written, never the drawn atoms alone; outside review of #1285)
@@ -311,6 +313,15 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
   };
   const weigh = (list: Iterable<number>) => { let t = 0; for (const id of list) t += weight(id); return t; };
   const mine = groups.filter((g) => g.inner.some((id) => ids.has(id)));
+  // (the ions typed as text inside each group, copied with its unit (speciesDrawnOut), and the text boxes they are: with a
+  // cap of their own, so a structure that can be drawn out still is with the ion each unit needs)
+  const typedIn = new Map<RepeatGroup, number>(), typedUnit = new Map<RepeatGroup, number>();
+  let typed = 0;
+  if (mine.length) for (const sp of species) {
+    const round = groupsRound(mine, sp);
+    if (round.length) typed += sp.graph.atoms.length;
+    for (const g of round) typedIn.set(g, (typedIn.get(g) ?? 0) + sp.graph.atoms.length);
+  }
   const todo: RepeatGroup[] = [];
   const left: RepeatGroup[] = mine.filter((g) => g.count === null);
   // (the groups to be drawn out that each crossing bond crosses)
@@ -337,15 +348,18 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
     const n = g.count!;
     const nested = todo.filter((h) => within(h, g));
     const unit = weigh(g.inner) + nested.filter((h) => !nested.some((o) => within(h, o))).reduce((t, h) => t + (unitSize.get(h)! - weigh(h.inner)), 0);
+    const ions = (typedIn.get(g) ?? 0) + nested.filter((h) => !nested.some((o) => within(h, o))).reduce((t, h) => t + (typedUnit.get(h)! - (typedIn.get(h) ?? 0)), 0);
     const ok = n > 0 && (g.crossing.length === 1 || g.crossing.length === 2)
       && g.inner.every((id) => ids.has(id) && !doc.atoms.get(id)!.multi && (!takenBy.has(id) || within(takenBy.get(id)!, g)))
       && g.crossing.every((c) => (used.get(c.bond) ?? []).every((h) => beside(g, h)) && ids.has(doc.bonds.get(c.bond)!.a1) && ids.has(doc.bonds.get(c.bond)!.a2))
-      && size + (n - 1) * unit <= REPEAT_ATOM_CAP
+      && size + (n - 1) * unit <= REPEAT_ATOM_CAP && (!ions || typed + (n - 1) * ions <= REPEAT_ATOM_CAP)
       // (and what a whole file draws out, over all its structures, given a budget: many structures
       // each just under the cap would still make millions of atoms)
       && (!budget || (n - 1) * unit <= budget.left);
     if (!ok) { left.push(g); continue; }
     size += (n - 1) * unit;
+    typed += (n - 1) * ions;
+    typedUnit.set(g, ions * n);
     if (budget) budget.left -= (n - 1) * unit;
     unitSize.set(g, unit * n);
     g.inner.forEach((id) => takenBy.set(id, g));
@@ -485,6 +499,12 @@ export function speciesDrawnOut<T extends Vec & { from?: Vec }>(species: readonl
     }
     return all;
   });
+}
+
+/** How many of a text box with its middle at `p` a structure drawn out has: one for each unit of the groups it is in (speciesDrawnOut). */
+export function unitsAt(p: Vec, x: Pick<RepeatExpansion, 'drawn' | 'left'>): number {
+  const round = new Set(groupsRound([...x.drawn.map((d) => d.group), ...x.left], p));
+  return x.drawn.reduce((n, d) => (round.has(d.group) ? n * d.units.length : n), 1);
 }
 
 /** The molfile atoms (0-based) a text box read as chemistry was written as, and where the text box is in the drawing. `copy`: for a later unit of a group drawn out (speciesDrawnOut), after the first unit's. */

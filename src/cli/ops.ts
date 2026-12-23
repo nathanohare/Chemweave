@@ -942,9 +942,6 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
   // (each grouped ion counts once, with a charged structure: never again with every other structure in its group)
   const usedIons = new Set<number>();
   for (const ids of sets) {
-    // (the molfile every SMILES export makes: atom maps and and/or stereo groups kept), with each
-    // numbered repeat group drawn out as the Analysis panel does, so CH3-[CH2CH2]3-CH3 is octane
-    const x = groups.length ? expandNumbered(doc, ids, groups) : null;
     // (with any ion written as text and grouped with it, BF4- beside a cation, as the Analysis panel's analysisExport has it)
     // (asked for any structure made of a charged fragment, even when the drawn ions merged here sum
     // to none: a drawn cation and anion grouped with typed K+ and Cl- still take them. A neutral
@@ -963,6 +960,9 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     const ions = charged ? groupedIons(doc, ids).filter((c) => !usedIons.has(c.id)) : [];
     for (const c of ions) usedIons.add(c.id);
     const species = ions.length ? placeSpecies(doc, ions) : undefined;
+    // (the molfile every SMILES export makes: atom maps and and/or stereo groups kept), with each
+    // numbered repeat group drawn out as the Analysis panel does, so CH3-[CH2CH2]3-CH3 is octane
+    const x = groups.length ? expandNumbered(doc, ids, groups, undefined, species) : null;
     const raw = x ? smilesMolfile(x.doc, x.ids, species && speciesDrawnOut(species, x), doc) : smilesMolfile(doc, ids, species);
     // (an atom made for a drawn-out unit is not in the drawing; a crossing bond the drawing-out
     // moved is cut where it now is, by the molfile's atoms, as the Analysis panel's analysisExport does)

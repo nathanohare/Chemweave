@@ -296,13 +296,40 @@ describe('picking from a list, after the first version', () => {
     // (its own format stays there too)
     o.wb.edit('Grams', () => { o.s.setInput(2, 0, ''); o.s.patchStyle(block(2, 0), { numFmt: '0.0" g"' }); });
     expect(o.pick(2, 1)).toBe('500.0 g');
-    // a cell's own format stays, also when the list has an item with the same one
+    // a cell's own format stays; one the list has too can't be told from what an earlier pick left there, so the
+    // item is shown as the list shows it (12 as 1200% would be another amount)
+    o.wb.edit('Own', () => { o.s.patchStyle(block(1, 0), { numFmt: '0.000' }); o.s.setInput(0, 3, '0.12'); });
+    expect(o.pick(1, 0)).toBe('0.120');
     o.wb.edit('Percent', () => o.s.patchStyle(block(1, 0), { numFmt: '0%' }));
-    o.wb.edit('Plain', () => { o.s.setInput(0, 3, '0.12'); });
-    expect(o.pick(1, 0)).toBe('12%');
+    expect(o.pick(1, 0)).toBe('0.12');
     // (a list typed in the rule, too: 12 after 5% is not 1200%)
     o.wb.edit('Rule', () => o.s.setValidations([newValidation([block(0, 0, 3, 0)], { kind: 'list', value1: '5%,12,2024-01-01' })]));
     expect([o.pick(3, 0), o.pick(3, 1), o.pick(3, 2), o.pick(3, 1)]).toEqual(['5%', '12', '2024-01-01', '12']);
+  }, SLOW);
+  it('the unit goes in a cell emptied or typed over, also after Undo and in a file opened again', () => {
+    const o = list(['1', '500', '12'], ['0.0" mL"', '0" µL"']);
+    const clear = () => o.wb.edit('Clear Contents', () => o.s.setInput(0, 0, ''));
+    // (mL, Delete, µL, Undo, µL)
+    expect(o.pick(0, 0)).toBe('1.0 mL');
+    clear();
+    expect(o.pick(0, 1)).toBe('500 µL');
+    o.priv.undo();
+    expect(o.s.value(0, 0)).toBeNull();
+    expect(o.pick(0, 1)).toBe('500 µL');
+    // (µL, Delete, mL, Undo, mL)
+    clear();
+    expect(o.pick(0, 0)).toBe('1.0 mL');
+    o.priv.undo();
+    expect(o.pick(0, 0)).toBe('1.0 mL');
+    // (typed over with another amount)
+    o.wb.edit('Type', () => o.s.setInput(0, 0, '3'));
+    expect(o.pick(0, 1)).toBe('500 µL');
+    // (as a file opened again has them: the format is there, and nothing is remembered of what was chosen)
+    const again = list(['1', '500', '12'], ['0.0" mL"', '0" µL"']);
+    again.wb.edit('As saved', () => { again.s.patchStyle(block(0, 0, 1, 0), { numFmt: '0.0" mL"' }); });
+    expect([again.pick(0, 1), again.pick(1, 2)]).toEqual(['500 µL', '12']);
+    again.wb.edit('Rule', () => { again.s.setValidations([newValidation([block(0, 0, 3, 0)], { kind: 'list', value1: '5%,12' })]); again.s.patchStyle(block(2, 0), { numFmt: '0%' }); });
+    expect(again.pick(2, 1)).toBe('12');
   }, SLOW);
   it('a date chosen widens its column as a typed one does', () => {
     const o = list(['2024-01-01', '2', '3']), typed = open();

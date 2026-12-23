@@ -10,7 +10,7 @@ import { plainMeasure, schemeItems } from '../chem/reaction';
 import { labelsOf } from '../chem/scheme-layout';
 import { plainText } from '../richtext';
 import { toMolfile } from '../chem/molfile';
-import { expandNumbered, numberedLeft, repeatGroups, speciesDrawnOut, type RepeatExpansion, type RepeatGroup } from '../chem/polymer';
+import { expandNumbered, numberedLeft, repeatGroups, speciesDrawnOut, type RepeatGroup } from '../chem/polymer';
 import { flagOwners as flagOwnersOf } from '../chem/chiral-flag';
 export { numberedLeft } from '../chem/polymer';
 import { chargedWithRepeats, groupedIonFragments, groupedIons, placeSpecies } from '../chem/species';
@@ -137,8 +137,9 @@ export function saltMolfile(doc: Doc, s: { atoms: number[]; ions: Caption[] }, f
   // hexane, never the propane its drawn atoms alone are. The kept molfile holds the whole molecule
   // with the group as a multiple group (read back here as its brackets and the unit drawn); the
   // drawing kept beside it (libraryPart) keeps the brackets as drawn)
-  const x = drawnOut(doc, s.atoms, groups);
-  const species = speciesDrawnOut(placeSpecies(doc, s.ions), x);
+  const ions = placeSpecies(doc, s.ions);
+  const x = groups.length ? expandNumbered(doc, s.atoms, groups, undefined, ions) : null;
+  const species = speciesDrawnOut(ions, x);
   const d = x?.doc ?? doc, ids = x?.ids ?? s.atoms;
   // (the engine's with the drawn and/or stereo groups and the Rac or Rel flag, as an SI compound's
   // (engineMolfileOf): a racemate is the same library entry whichever way it was added)
@@ -173,18 +174,13 @@ export function libraryPart(doc: Doc, part: { atoms: number[]; ions: Caption[] }
   return { atoms, bonds, captions: new Set(part.ions.map((c) => c.id)), arrows: new Set(), shapes };
 }
 
-/** A structure with its numbered repeat groups drawn out (null when it has none to draw out). */
-function drawnOut(doc: Doc, atoms: number[], groups: readonly RepeatGroup[]): RepeatExpansion | null {
-  return groups.length ? expandNumbered(doc, atoms, groups) : null;
-}
-
 
 /** The structures in a drawing, each with the counterions drawn or typed beside it, as the library keeps them. */
 export function foundIn(doc: Doc, spot: Spot): Found[] {
   // (not one with a numbered repeat group that can't be drawn out: its molfile is one unit of it,
   // another compound, which would be found for that one)
   const groups = repeatGroups(doc);
-  return withSalts(doc, structuresIn(doc)).filter((s) => !numberedLeft(doc, s.atoms, groups)).map((s) => ({ spot, atoms: s.atoms, ...(s.label ? { label: s.label } : {}), molblock: saltMolfile(doc, s, false, undefined, undefined, groups) }));
+  return withSalts(doc, structuresIn(doc)).filter((s) => !numberedLeft(doc, s.atoms, groups, placeSpecies(doc, s.ions))).map((s) => ({ spot, atoms: s.atoms, ...(s.label ? { label: s.label } : {}), molblock: saltMolfile(doc, s, false, undefined, undefined, groups) }));
 }
 
 /** The structures in a drawing's contents (a slide, a figure, a cell). */

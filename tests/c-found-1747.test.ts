@@ -14,11 +14,12 @@ import { DocLayouter } from '../src/document/doc-layout';
 import { newDocument, type DocText } from '../src/document/document';
 import { compileSi, type CompileHost } from '../src/si/compile-doc';
 import { unbalancedIons } from '../src/chem/counterion';
-import { expandNumbered, repeatGroups, speciesDrawnOut } from '../src/chem/polymer';
+import { expandNumbered, numberedLeft, repeatGroups, speciesDrawnOut } from '../src/chem/polymer';
 import { inPolygon } from '../src/geom';
-import { chargedWithRepeats } from '../src/chem/species';
+import { drawnOutMolfile } from '../src/chem/molfile';
+import { chargedWithRepeats, placeSpecies } from '../src/chem/species';
 import { plainMeasure } from '../src/chem/reaction';
-import { drawingMolfileToKeep, engineMolfileOf, keptMolfileDoc, molfileToSave, readMolfile } from '../src/io/chem-formats';
+import { drawingMolfileToKeep, engineMolfileOf, keptMolfileDoc, keptNumberedLeft, molfileToSave, readMolfile } from '../src/io/chem-formats';
 import { insertText } from '../src/si/custom-text';
 import { MemoryFolder } from '../src/si/folder';
 import { rowFields } from '../src/si/ms-parse';
@@ -121,6 +122,27 @@ describe('a counterion typed inside repeat brackets, in the harder cases', () =>
     // no source needed: atoms counted by hand (600 units of C2, N and Cl, and two CH3)
     expect(count(engineMolfileOf(drawingMolfileToKeep(amine('600', 'Cl')), new Doc().style))).toEqual({ C: 1202, N: 600, Cl: 600 });
   });
+
+  it('is not copied for every unit when that comes to more than 2,000 atoms: the group stays as it is drawn', async () => {
+    // no source needed: atoms counted by hand (one C2, N and BF4 in the unit, and two CH3; 600 units have 3,000 atoms of BF4)
+    const drawn = (n: string, ion: string) => { const d = amine(n, ion); return { d, ids: [...d.atoms.keys()], ions: placeSpecies(d, [...d.captions.values()]) }; };
+    const big = drawn('600', 'BF4'), one = { C: 4, N: 1, B: 1, F: 4 };
+    expect(count(molfileToSave(big.d, big.ids).molblock)).toEqual(one);
+    expect(count(drawingMolfileToKeep(big.d))).toEqual(one);
+    expect(keptNumberedLeft(drawingMolfileToKeep(big.d), new Doc().style)).toBe(true);
+    // (so no SMILES or weight of one unit is given for it, and the formula is counted from one unit)
+    expect(drawnOutMolfile(big.d, big.ids, { species: big.ions }).repeatLeft).toBe(true);
+    expect(numberedLeft(big.d, big.ids, repeatGroups(big.d), big.ions)).toBe(true);
+    expect((await structures(big.d))[0].formula).toBe('C1202H3606B600F2400N600');
+    // (400 units have 2,000 atoms of BF4)
+    const fits = drawn('400', 'BF4');
+    expect(count(molfileToSave(fits.d, fits.ids).molblock)).toEqual({ C: 802, N: 400, B: 400, F: 1600 });
+    expect(drawnOutMolfile(fits.d, fits.ids, { species: fits.ions }).repeatLeft).toBeUndefined();
+    // (and many ions typed in one unit count together)
+    const many = drawn('400', 'Cl');
+    many.d.edit('Type', () => { for (let i = 0; i < 9; i++) many.d.addCaption({ x: 26, y: 18, runs: [{ text: 'Cl' }, { text: '−', script: 'super' }], grp: 1 } as never); });
+    expect(count(molfileToSave(many.d, many.ids).molblock)).toEqual({ C: 4, N: 1, Cl: 10 });
+  }, 60_000);
 
   it('is counted, with the others, beside a charged end that balances the one unit drawn', async () => {
     // no source needed: atoms counted by hand (CH3, three C2H4NH2 and Cl, CH2, CO2 and Na)
