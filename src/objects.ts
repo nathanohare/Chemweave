@@ -584,7 +584,16 @@ export function shapeRect(s: Shape): Rect {
 export function shapeBox(s: Shape): Rect {
   const rot = shapeTurn(s);
   const r = flatBox(s);
-  return rot ? boxOf(turnedCorners(r, shapeMid(s), rot)) : r;
+  return withPictureShadow(s, rot ? boxOf(turnedCorners(r, shapeMid(s), rot)) : r);
+}
+
+/** `r`, a picture's box as it shows, with its shadow, which falls down and to the right of the page however the picture is turned (renderer.ts). */
+function withPictureShadow(s: Shape, r: Rect): Rect {
+  const sh = s.kind === 'picture' && s.look?.shadow ? PICTURE_SHADOWS[s.look.shadow] : null;
+  if (!sh) return r;
+  // (counted from the picture's own edge, as its frame is: half the line sits outside it)
+  const past = Math.max(0, sh.off + sh.blur - (s.look!.line ?? 0) / 2);
+  return { ...r, x2: r.x2 + past, y2: r.y2 + past };
 }
 
 /**
@@ -609,22 +618,20 @@ export function paintedBox(s: Shape, lineWidth: number): Rect {
   const below = s.reflection ? h * s.reflection.size + (s.reflection.dist ?? 0) : 0;
   r = { x1: r.x1 - pad, y1: r.y1 - pad, x2: r.x2 + pad, y2: r.y2 + pad + below };
   const rot = shapeTurn(s);
-  return rot ? boxOf(turnedCorners(r, shapeMid(s), rot)) : r;
+  return withPictureShadow(s, rot ? boxOf(turnedCorners(r, shapeMid(s), rot)) : r);
 }
 
 /** How far a box's or an oval's shadow sticks out, as drawn: its own size, else four of the drawing's line widths (ChemDraw's). */
 export const boxShadow = (s: Pick<Shape, 'shadowSize'>, lineWidth: number): number => Math.max(0, s.shadowSize ?? 4 * lineWidth);
 
-/** A shape's box before it is turned (with its shadow and frame). */
+/** A shape's box before it is turned (with its shadow and frame; not a picture's shadow, which doesn't turn with it: withPictureShadow). */
 function flatBox(s: Shape, lineWidth = 0.6): Rect {
   const r = { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) };
   if (s.kind === 'bracket') return padRect(r, bracketReach(s));
   if ((s.kind === 'rect' || s.kind === 'oval') && s.shadow) return { ...r, x2: r.x2 + boxShadow(s, lineWidth), y2: r.y2 + boxShadow(s, lineWidth) };
   if (s.kind === 'picture' && s.look) {
-    // half the frame's line sits outside the picture; the shadow reaches down and right
-    const f = (s.look.line ?? 0) / 2, sh = s.look.shadow ? PICTURE_SHADOWS[s.look.shadow] : null;
-    const d = Math.max(f, sh ? sh.off + sh.blur : 0);
-    return { x1: r.x1 - f, y1: r.y1 - f, x2: r.x2 + d, y2: r.y2 + d };
+    // half the frame's line sits outside the picture
+    return padRect(r, (s.look.line ?? 0) / 2);
   }
   return r;
 }

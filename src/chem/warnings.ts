@@ -15,7 +15,7 @@ import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { electronsOf } from './atom-electrons';
 import { pairCount } from './lone-pairs';
 import { isLonePair, pairOwner, symbolShown } from './mechanism';
-import { diatomicBridge } from './diatomic-bridge';
+import { labelBridge } from './diatomic-bridge';
 import { atomLabelGraph, chargedDiatomic, unreadIon, bracketsUnbalanced, isGenericLabel, isocyanideLabel, labelDonates, labelGraph, labelJoinAt, labelOverValent, tokenize, type OverValent } from './labels';
 import { hapticReading } from './molfile';
 import { labelMarksGoTo } from './label-own-marks';
@@ -243,8 +243,8 @@ export function atomWarnings(doc: Doc, a: Atom, /** How many lone pairs are draw
     else if (!a.group && !a.charge && !a.isotope && !a.radical && !doc.adj.get(a.id)?.length && !isGenericLabel(a.label) && (!atomLabelGraph(a, 0) || unreadIon(a.label, 0, 0)) && readAsText(a.label)) { /* nothing to say */ }
     // (nor on an ionic or a dative bond, which takes none of its valence)
     else if (!a.group && chargedDiatomic(a.label, ext, a.charge)) { /* nothing to say */ }
-    // (N2 or O2 between two atoms, one bond on each of its atoms: within their valences)
-    else if (diatomicBridge(doc, a)) { /* nothing to say */ }
+    // (N2, O2 or a group such as CH2CH2 between two atoms, one bond on each of its atoms: within their valences)
+    else if (labelBridge(doc, a)) { /* nothing to say */ }
     else if (!atomLabelGraph(a, ext) || (!a.group && unreadIon(a.label, ext, a.charge))) out.push(`“${a.label}” can't be read as chemistry, so it's excluded from the formula and mass.`);
     else {
       // (the label's first atom may give the metal a lone pair: THF's O, DMSO's S)
