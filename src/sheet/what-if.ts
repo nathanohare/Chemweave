@@ -6,6 +6,7 @@
 
 import type { Sheet } from './workbook';
 import { MAX_COLS, MAX_ROWS, type Range } from './refs';
+import type { Value } from './values';
 
 /**
  * A data table (Excel's {=TABLE(row_input, col_input)}): the block of results it fills. Its
@@ -21,10 +22,15 @@ export interface DataTable {
   rowInput?: string;
   /** Where the values down the left column are put in. */
   colInput?: string;
+  /** The results a file held for a table too big to be worked out here, by their place from its first result (keyOf), and how many rows and columns they were for. */
+  kept?: { h: number; w: number; values: ReadonlyMap<number, Value> };
 }
 
-/** The most result cells a data table made here has: each is a trial of the workbook, worked out again at every change. */
+/** The most result cells a data table worked out here has: each is a trial of the workbook, worked out again at every change. */
 export const MAX_DATA_TABLE_CELLS = 100000;
+
+/** Has a table, from a file, more results than are worked out here? It shows the ones the file held. */
+export const dataTableTooBig = (t: Pick<DataTable, 'ref'>): boolean => (t.ref.r2 - t.ref.r1 + 1) * (t.ref.c2 - t.ref.c1 + 1) > MAX_DATA_TABLE_CELLS;
 
 let nextId = 1;
 export const newDataTableId = (): number => nextId++;
@@ -67,7 +73,7 @@ export function dataTableOn(s: Sheet, sel: Range): Range | string {
   const rows = sel.r2 >= MAX_ROWS - 1, cols = sel.c2 >= MAX_COLS - 1;
   const used = rows || cols ? s.clipToValues(sel) : null;
   const ref = dataTableRef({ ...sel, ...(rows ? { r2: used?.r2 ?? sel.r1 } : {}), ...(cols ? { c2: used?.c2 ?? sel.c1 } : {}) });
-  if (typeof ref !== 'string' && (ref.r2 - ref.r1 + 1) * (ref.c2 - ref.c1 + 1) > MAX_DATA_TABLE_CELLS) return `A data table can have up to ${MAX_DATA_TABLE_CELLS.toLocaleString('en-US')} result cells. Select fewer cells.`;
+  if (typeof ref !== 'string' && dataTableTooBig({ ref })) return `A data table can have up to ${MAX_DATA_TABLE_CELLS.toLocaleString('en-US')} result cells. Select fewer cells.`;
   return ref;
 }
 
@@ -119,6 +125,9 @@ export function goalSeek(f: (x: number) => number, target: number, x0: number, m
   let lo: number | null = null, hi: number | null = null, glo = 0;
   // (tries in a row inside a bracket where the formula gave no number)
   let failed = 0;
+  // no number at any of them: the gap reaches from near one end to near the other, and the answer is between an end and
+  // the gap. Each end in turn is taken halfway to the nearest place known to give no number.
+  let gap: { byLo: number; byHi: number; atLo: boolean } | null = null;
   const bracket = (x1: number, g1: number, x2: number, g2: number) => {
     if (Number.isFinite(g1) && Number.isFinite(g2) && Math.sign(g1) !== Math.sign(g2)) { lo = x1; glo = g1; hi = x2; }
   };
@@ -131,7 +140,7 @@ export function goalSeek(f: (x: number) => number, target: number, x0: number, m
       const s = Number.isFinite(ga) && gb !== ga ? b - (gb * (b - a)) / (gb - ga) : NaN;
       const L = Math.min(lo, hi), H = Math.max(lo, hi);
       // (where the last try gave no number, another place between the two ends: neither end is given up for it)
-      next = failed ? lo + (hi - lo) * BRACKET_TRIES[failed - 1] : s > L && s < H ? s : (lo + hi) / 2;
+      next = gap ? (gap.atLo ? (lo + gap.byLo) / 2 : (hi + gap.byHi) / 2) : failed ? lo + (hi - lo) * BRACKET_TRIES[failed - 1] : s > L && s < H ? s : (lo + hi) / 2;
     } else if (Number.isFinite(ga) && Number.isFinite(gb) && gb !== ga) {
       next = b - (gb * (b - a)) / (gb - ga);
       // don't leap too far at once
@@ -146,9 +155,15 @@ export function goalSeek(f: (x: number) => number, target: number, x0: number, m
     steps++;
     better(next, gn + target);
     if (lo !== null && hi !== null) {
-      if (Number.isFinite(gn)) { failed = 0; if (Math.sign(gn) === Math.sign(glo)) { lo = next; glo = gn; } else hi = next; }
-      // (no number anywhere tried: the gap reaches far, and the answer is nearer the other end)
-      else if (++failed > BRACKET_TRIES.length) { hi = lo + (hi - lo) * BRACKET_TRIES[0]; failed = 0; }
+      if (Number.isFinite(gn)) {
+        const like = Math.sign(gn) === Math.sign(glo);
+        // (past the answer, seen from the end it was reached from: the gap is left behind)
+        if (gap && like !== gap.atLo) gap = null;
+        failed = 0;
+        if (like) { lo = next; glo = gn; } else hi = next;
+      } else if (gap) { if (gap.atLo) gap.byLo = next; else gap.byHi = next; }
+      else if (++failed > BRACKET_TRIES.length) gap = { byLo: lo + (hi - lo) * 0.01, byHi: lo + (hi - lo) * 0.99, atLo: false };
+      if (gap) gap.atLo = !gap.atLo;
     } else bracket(b, gb, next, gn);
     a = b; ga = gb; b = next; gb = gn;
     if (lo !== null && hi !== null && Math.abs(hi - lo) <= 1e-15 * Math.max(1, Math.abs(hi))) break;

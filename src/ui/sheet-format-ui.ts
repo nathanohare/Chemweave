@@ -237,22 +237,24 @@ export class SheetFormatting {
         const rule = !on || g.look === 'custom' || (g.a ?? '') === '' ? null : ruleOf(g, PRESET_LOOKS[Number(g.look)].look, on);
         this.tryOut(rule && this.problem(rule) ? null : rule, on);
       },
+      check: (g) => { const on = parseRanges(g.range); return on ? this.problem(ruleOf(g, {}, on)) : NOT_A_RANGE; },
     });
     this.tryOut(null);
     if (!got) return;
     const ranges = parseRanges(got.range);
     if (!ranges) { this.host.flash(NOT_A_RANGE); return; }
-    const bad = this.problem(ruleOf(got, {}, ranges));
-    if (bad) { this.host.flash(bad, 6000); return; }
     const l = await this.pickLook(got);
     if (!l) return;
     this.add(ruleOf(got, l, ranges), 'Highlight Cells', ranges);
   }
 
-  /** What is wrong with a rule's formula, when it can't be read (`change`: a rule there already is being changed). */
-  private problem(rule: CfRule, change = false): string | null {
-    const p = rule.kind === 'formula' ? this.sheet.wb.formulaProblem(rule.formula) : null;
-    return p === null ? null : `The rule wasn't ${change ? 'changed' : 'made'}: its formula can't be read (${p}).`;
+  /** What is wrong with a rule's formula: it can't be read, or names something the workbook hasn't got (`was`: the rule being changed, whose own formula may, as one from a file can). */
+  private problem(rule: CfRule, was?: CfRule): string | null {
+    if (rule.kind !== 'formula') return null;
+    const s = this.sheet, p = s.wb.formulaProblem(rule.formula);
+    if (p !== null) return `The formula can't be read: ${p}`;
+    const unknown = was?.kind === 'formula' && was.formula === rule.formula ? null : s.wb.formulaUnknown(rule.formula, s);
+    return unknown && `The formula can't be worked out: ${unknown}.`;
   }
 
   private async topBottom(bottom: boolean, percent: boolean): Promise<void> {
@@ -446,16 +448,15 @@ export class SheetFormatting {
         const on = parseRanges(g.range);
         let rule: CfRule | null = null;
         try { rule = on && build(g, on); } catch { rule = null; }
-        this.tryOut(rule && this.problem(rule) ? null : rule, on, existing?.id);
+        this.tryOut(rule && this.problem(rule, existing?.rule) ? null : rule, on, existing?.id);
       },
+      check: (g) => { const on = parseRanges(g.range); return on ? this.problem(build(g, on), existing?.rule) : NOT_A_RANGE; },
     });
     this.tryOut(null);
     if (!got) return;
     const ranges = parseRanges(got.range);
     if (!ranges) { this.host.flash(NOT_A_RANGE); return; }
     const rule = build(got, ranges);
-    const bad = this.problem(rule, !!existing);
-    if (bad) { this.host.flash(bad, 6000); return; }
     const stop = got.stop === 'true';
     this.host.edit(existing ? 'Change Rule' : 'New Rule', (s) => {
       if (existing) s.setCondFormats(s.condFormats.map((cf) => (cf.id === existing.id ? { ...cf, rule, ranges, stop: stop || undefined } : cf)));

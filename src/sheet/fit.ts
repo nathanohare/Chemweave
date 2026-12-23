@@ -11,6 +11,7 @@
 // - Hammett:      log(kX/kH) = ρ·σ (+ c)          (against the substituent constant σ)
 
 import { J_PER_CAL, type EnergyUnit } from '../energy-unit';
+import { distinctValues } from './stats';
 
 export type FitKind = 'linear' | PolyKind | 'exp' | 'log' | 'power' | ChemFitKind;
 /** Polynomials of order 2 to 6 (Excel's range for a polynomial trendline). */
@@ -110,9 +111,7 @@ function centredPolyFit(xs: number[], ys: number[], degree: number, intercept?: 
   const terms = degree + 1 - start;
   // too few different x values for the terms (every x 0.1, say) has no fit: rounding would
   // otherwise leave a tiny pivot and a huge, meaningless line instead of a singular system
-  const distinct = new Set(xs.map((x) => Number(x.toPrecision(12))));
-  if (intercept !== undefined) distinct.delete(0);
-  if (distinct.size < terms) return null;
+  if (distinctValues(xs, intercept !== undefined) < terms) return null;
   const m = intercept === undefined && xs.length ? xs.reduce((a, x) => a + x, 0) / xs.length : 0;
   // (a loop, not Math.max(...xs): a spread of 130 000 points overflows the stack)
   let s = 0;
@@ -169,6 +168,8 @@ export function fitPoints(kind: FitKind, xs: number[], ys: number[], intercept?:
     if ((kind === 'exp' || kind === 'power' || kind === 'order1' || kind === 'order2' || isTemperatureFit(kind)) && y <= 0) continue;
     px.push(x); py.push(y);
   }
+  // (a curve through e^… never reaches 0 or below: a file can ask for that value at x = 0, and no such curve has it)
+  if ((kind === 'exp' || kind === 'order1') && intercept !== undefined && !(intercept > 0)) return null;
   if (isChemFit(kind)) return chemFit(kind, px, py, intercept, celsius);
   const degree = polyOrder(kind) || 1;
   if (px.length < degree + 1 - (intercept !== undefined && (kind === 'linear' || kind.startsWith('poly')) ? 1 : 0) || px.length < 2) return null;
@@ -182,7 +183,7 @@ export function fitPoints(kind: FitKind, xs: number[], ys: number[], intercept?:
     }
     case 'exp': {
       const ly = py.map(Math.log);
-      const got = centredPolyFit(px, ly, 1, intercept !== undefined && intercept > 0 ? Math.log(intercept) : undefined);
+      const got = centredPolyFit(px, ly, 1, intercept !== undefined ? Math.log(intercept) : undefined);
       if (!got) return null;
       return { kind, coef: [Math.exp(got.coef[0]), got.coef[1]], centred: got.centred, r2: rSquared(ly, px.map((x) => centredAt(got.centred, x))), n: px.length };
     }
@@ -214,7 +215,7 @@ function chemFit(kind: ChemFitKind, px: number[], py: number[], intercept: numbe
   switch (kind) {
     case 'order1': {
       // ln y = ln y₀ − k·x; a fixed y₀ fixes the intercept
-      const l = line(px, py.map(Math.log), intercept !== undefined && intercept > 0 ? Math.log(intercept) : undefined);
+      const l = line(px, py.map(Math.log), intercept !== undefined ? Math.log(intercept) : undefined);
       return l ? { kind, coef: [Math.exp(l.c[0]), -l.c[1]], centred: l.centred, r2: l.r2, n: px.length } : null;
     }
     case 'order2': {

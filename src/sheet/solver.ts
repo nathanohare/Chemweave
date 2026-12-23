@@ -884,6 +884,8 @@ function evolutionary(p: Problem, ctr: Counter): SolveResult {
     still = improved ? 0 : still + 1;
     if (still >= 50) break;
   }
+  // (no try at all gave every constraint a number: that is what is wrong, not the limits or the time)
+  if (!best.g.every(Number.isFinite)) return { status: 'error', x: p.x0, f: best.f, g: best.g, evaluations: ctr.evaluations };
   if (best.v > p.precision) return { status: status === 'limit' ? 'limit' : 'infeasible', x: best.x, f: best.f, g: best.g, evaluations: ctr.evaluations };
   return { status, x: best.x, f: best.f, g: best.g, evaluations: ctr.evaluations };
 }

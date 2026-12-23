@@ -4,7 +4,7 @@
 // properties of a structure cell, or of SMILES text.
 
 import { tokenize, type Node, type RefToken } from './formula';
-import { MAX_COLS, MAX_ROWS, cellName, type Range } from './refs';
+import { MAX_COLS, MAX_ROWS, cellName, colOf, keyOf, rowOf, type Range } from './refs';
 import { CellError, ERR, Value, compareValues, isError, sigFigs15, toBool, toNumber, toText } from './values';
 import { Arg, Block, FnDef, Fn, LambdaValue, argsFrom, argsLike, array, at, eachNumber, firstError, isBlock, isMulti, lift, markEmptySlots, numArg, numbers, omitted, optNumber, meanOf, pairs, pastHeld, rowsOf, scalar } from './args';
 import { ARRAY_FUNCTIONS } from './fn-array';
@@ -660,6 +660,8 @@ function byLine(args: Arg[], byRow: boolean): Arg {
 
 /** Does argument k (from 0) of a function take one value (rather than a block of cells)? */
 export function takesOneValue(name: string, k: number): boolean {
+  // (the chemistry functions: a compound, then what to give of it)
+  if (Object.hasOwn(PROPERTIES, name) || Object.hasOwn(ISOTOPE_FUNCTIONS, name) || name === 'HAMMETT') return true;
   const which = Object.hasOwn(LIFTED, name) ? LIFTED[name] : 0;
   return typeof which === 'number' ? k < which : which(k);
 }
@@ -1164,91 +1166,114 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
 }
 
 /** MW(B2), FORMULA("CCO"), HRMS(B2,"[M+Na]+")…: the first argument is a structure cell or SMILES. */
-function chemistry(name: string, argNodes: Node[], host: EvalHost): Value {
+function chemistry(name: string, argNodes: Node[], host: EvalHost): Arg {
   const def = PROPERTIES[name];
   if (argNodes.length < 1 || argNodes.length > 1 + def.extra) {
     return ERR.value(def.extra ? `${name} needs a structure and up to ${def.extra} more argument${def.extra === 1 ? '' : 's'}` : `${name} needs one structure: ${name}(B2)`);
   }
+  return eachCompound(argNodes, host, (from, extra) => {
+    const src = moleculeOf(name, from);
+    if (typeof src === 'string' || isError(src)) return src;
+    const mol = host.molecule(src);
+    if (mol === null) return '';
+    if (isError(mol)) return mol;
+    for (const x of extra) if (isError(x)) return x;
+    return propertyValue(name, mol, extra);
+  });
+}
+
+/** What a chemistry function's first argument gives: a cell (its drawn structure, or the SMILES or formula in it), or a value. */
+type CompoundSource = { sheet: string | undefined; row: number; col: number } | { value: Value };
+
+/**
+ * A chemistry function worked out for its compound, or, given several (A2:A9, a spilled range A2#, an array), for each
+ * of them, one answer per cell; so with several values for its other arguments (HRMS(A2:A9,C2:C9)).
+ */
+function eachCompound(argNodes: Node[], host: EvalHost, one: (from: CompoundSource, extra: Value[]) => Value): Arg {
   const first = argNodes[0];
-  let mol: MolProps | CellError | null;
+  let from: CompoundSource | Block;
   if (first.t === 'ref' && first.v.kind === 'cell' && !first.v.broken && !first.v.spill) {
     if (first.v.sheet !== undefined && !host.hasSheet(first.v.sheet)) return noSheet(first.v.sheet, host);
-    mol = host.molecule({ sheet: first.v.sheet, row: first.v.a.row, col: first.v.a.col });
+    from = { sheet: first.v.sheet, row: first.v.a.row, col: first.v.a.col };
   } else {
-    const v = scalar(evalNode(first, host));
+    const v = evalNode(first, host);
     if (isError(v)) return v;
-    if (v === null || v === '') return '';
-    if (typeof v !== 'string') return ERR.value(`${name} needs a structure or SMILES, not ${typeof v === 'boolean' ? 'TRUE or FALSE' : 'a number'}`);
-    mol = host.molecule({ smiles: v });
+    from = isMulti(v) ? v : { value: scalar(v) };
   }
-  if (mol === null) return '';
-  if (isError(mol)) return mol;
-  const extra: Value[] = argNodes.slice(1).map((a) => scalar(evalNode(a, host)));
-  for (const x of extra) if (isError(x)) return x;
-  return propertyValue(name, mol, extra);
+  const extra = argNodes.slice(1).map((a) => { const v = evalNode(a, host); return isMulti(v) ? v : scalar(v); });
+  if (!('block' in from) && !extra.some(isMulti)) return one(from, extra as Value[]);
+  // (cells are given by their places, as a drawn structure is read from its cell)
+  const block = 'block' in from ? from : null, at = block && !block.array ? block.at : undefined;
+  const places: Arg = !block ? null : at ? { ...block, block: block.block.map((row, i) => row.map((_, j) => keyOf(at.r + i, at.c + j))) } : block;
+  return lift([places, ...extra], ([p, ...xs]) => tidyValue(one(
+    !block ? from as CompoundSource : at && typeof p === 'number' ? { sheet: block.sheet, row: rowOf(p), col: colOf(p) } : { value: p }, xs)));
+}
+
+/** Where the engine finds the molecule a chemistry function (`name`) is given; '' for nothing there, or an error. */
+function moleculeOf(name: string, from: CompoundSource): { sheet: string | undefined; row: number; col: number } | { smiles: string } | '' | CellError {
+  if (!('value' in from)) return from;
+  const v = from.value;
+  if (isError(v)) return v;
+  if (v === null || v === '') return '';
+  if (typeof v !== 'string') return ERR.value(`${name} needs a structure or SMILES, not ${typeof v === 'boolean' ? 'TRUE or FALSE' : 'a number'}`);
+  return { smiles: v };
 }
 
 /**
  * HAMMETT(B2,"sigma","wavy",["ortho=sp"]): a Hammett constant of the groups on a structure's
  * benzene ring, counted from its reference position (see src/sheet/hammett-fn.ts).
  */
-function hammett(argNodes: Node[], host: EvalHost): Value {
+function hammett(argNodes: Node[], host: EvalHost): Arg {
   const usage = 'HAMMETT needs a structure, what to give ("sigma", "sm", "sp", "sp+", "sp-", "F", "R" or "group") and the reference position, an attachment point ("wavy", "star", "bead" or a diamond\'s number): HAMMETT(B2,"sigma","wavy")';
   if (argNodes.length < 3 || argNodes.length > 4) return ERR.value(usage);
-  const first = argNodes[0];
-  let src: { sheet: string | undefined; row: number; col: number } | { smiles: string };
-  if (first.t === 'ref' && first.v.kind === 'cell' && !first.v.broken && !first.v.spill) {
-    if (first.v.sheet !== undefined && !host.hasSheet(first.v.sheet)) return noSheet(first.v.sheet, host);
-    src = { sheet: first.v.sheet, row: first.v.a.row, col: first.v.a.col };
-  } else {
-    const v = scalar(evalNode(first, host));
-    if (isError(v)) return v;
-    if (v === null || v === '') return '';
-    if (typeof v !== 'string') return ERR.value(`HAMMETT needs a structure or SMILES, not ${typeof v === 'boolean' ? 'TRUE or FALSE' : 'a number'}`);
-    src = { smiles: v };
-  }
-  const [w, r, o] = argNodes.slice(1).map((a) => scalar(evalNode(a, host)));
-  for (const x of [w, r, o]) if (isError(x)) return x;
-  const what = hammettWhat(String(w ?? ''));
-  if (!what) return ERR.value(`HAMMETT gives "sigma", "sm", "sp", "sp+", "sp-", "F", "R" or "group", not "${String(w ?? '')}"`);
-  const ref = String(r ?? '').trim();
-  if (!ref) return ERR.value(usage);
-  // an empty cell gives nothing, and one that isn't a structure says why (as MW does)
-  const mol = host.molecule(src);
-  if (mol === null) return '';
-  if (isError(mol)) return mol;
-  if (!host.hammett) return ERR.na('Hammett constants need the chemistry engine');
-  return hammettValue(host.hammett(src, ref), what, o !== undefined && o !== null && orthoAsPara(String(o)));
+  return eachCompound(argNodes, host, (from, [w, r, o]) => {
+    const src = moleculeOf('HAMMETT', from);
+    if (typeof src === 'string' || isError(src)) return src;
+    for (const x of [w, r, o]) if (isError(x)) return x;
+    const what = hammettWhat(String(w ?? ''));
+    if (!what) return ERR.value(`HAMMETT gives "sigma", "sm", "sp", "sp+", "sp-", "F", "R" or "group", not "${String(w ?? '')}"`);
+    const ref = String(r ?? '').trim();
+    if (!ref) return ERR.value(usage);
+    // an empty cell gives nothing, and one that isn't a structure says why (as MW does)
+    const mol = host.molecule(src);
+    if (mol === null) return '';
+    if (isError(mol)) return mol;
+    if (!host.hammett) return ERR.na('Hammett constants need the chemistry engine');
+    return hammettValue(host.hammett(src, ref), what, o !== undefined && o !== null && orthoAsPara(String(o)));
+  });
 }
 
 /**
  * ISOMZ(B2,"[M+H]+",2) and ISOABUND(B2,"[M+H]+",2): a peak of the isotope pattern of an ion. B2
  * can hold a structure, SMILES or a formula (C10H12N2O); text can be given in place of B2.
  */
-function isotope(name: string, argNodes: Node[], host: EvalHost): Value {
+function isotope(name: string, argNodes: Node[], host: EvalHost): Arg {
   if (argNodes.length < 1 || argNodes.length > 3) return ERR.value(`${name} needs a structure, then the ion and the peak: ${name}(B2,"[M+H]+",2)`);
-  const first = argNodes[0];
-  const v = scalar(evalNode(first, host));
+  return eachCompound(argNodes, host, (from, extra) => isotopeOf(name, from, extra, host));
+}
+
+/** A peak of one compound's ion. */
+function isotopeOf(name: string, from: CompoundSource, extra: Value[], host: EvalHost): Value {
+  const cellRef = 'value' in from ? null : from;
+  const v = 'value' in from ? from.value : host.value(from.sheet, from.row, from.col);
   if (isError(v)) return v;
   if (v === null || v === '') return '';
   let src: IsotopeSource;
   // (a drawn structure's value is its SMILES, which can look like a formula, C1NO1: the structure is what counts, #373)
-  const cellRef = first.t === 'ref' && first.v.kind === 'cell' && !first.v.broken && !first.v.spill ? first.v : null;
-  const drawn = !!cellRef && !!host.hasStructure?.(cellRef.sheet, cellRef.a.row, cellRef.a.col);
+  const drawn = !!cellRef && !!host.hasStructure?.(cellRef.sheet, cellRef.row, cellRef.col);
   if (!drawn && typeof v === 'string' && noAtoms(v)) return ERR.value(`"${v.trim()}" has no atoms`);
   if (!drawn && typeof v === 'string' && readsAsFormula(v)) src = { formula: v };
   else {
     let mol: MolProps | CellError | null;
-    if (cellRef) mol = host.molecule({ sheet: cellRef.sheet, row: cellRef.a.row, col: cellRef.a.col });
+    if (cellRef) mol = host.molecule(cellRef);
     else if (typeof v === 'string') mol = host.molecule({ smiles: v });
     else return ERR.value(`${name} needs a structure, SMILES or formula, not ${typeof v === 'boolean' ? 'TRUE or FALSE' : 'a number'}`);
     if (mol === null) return '';
     if (isError(mol)) return mol;
     src = { mol };
   }
-  const ion = argNodes[1] ? scalar(evalNode(argNodes[1], host)) : '';
+  const [ion = '', k = 0] = extra;
   if (isError(ion)) return ion;
-  const k = argNodes[2] ? scalar(evalNode(argNodes[2], host)) : 0;
   if (isError(k)) return k;
   const n = k === null || k === '' ? 0 : toNumber(k);
   if (isError(n)) return n;

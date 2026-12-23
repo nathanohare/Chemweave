@@ -19,7 +19,7 @@ import { ACS_1996 } from '../style';
 import { Chart, mapChartRefs } from './chart';
 import { Dashboard, mapDashboardRefs, renameTableInDashboard } from './dashboard';
 import { type RefToken, Node, parseFormula, shiftFormula, shiftTree, adjustFormula, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, tokenize, type Token } from './formula';
-import { SeveralSheets, evaluate, evaluateArg, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
+import { FUNCTION_NAMES, SeveralSheets, evaluate, evaluateArg, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
 import { Arg, isBlock, isMulti, rowsOf } from './args';
 import { BlockCache } from './block-cache';
 import { anyWithin } from '../sorted';
@@ -42,7 +42,8 @@ import { Validation, ValidationHost, validationAt } from './validation';
 import type { SheetObject } from './sheet-objects';
 import { adjustRule, adjustRuleElsewhere, adjustTemplate, changeOf, followIn, followParts, moveRules, CONDITIONAL, VALIDATION, type BlockMove, type Kind, type LineMoves } from './rule-moves';
 import { PageSetup, shiftSetup } from './page-setup';
-import { DataTable, dataTableCell } from './what-if';
+import { DataTable, dataTableCell, dataTableTooBig } from './what-if';
+import { boundNameTokens } from './array-formulas';
 import { PivotTable } from './pivot';
 import { SparklineGroup, moveSparklines } from './sparklines';
 import type { OutlineSettings } from './outline';
@@ -293,6 +294,9 @@ export interface ChemHost {
   /** The Hammett groups on a molecule's ring, counted from the reference (see src/chem/hammett-match.ts); #BUSY! while being worked out. */
   hammett?(mol: Structure | string, ref: string, style?: DocStyle): HammettResult | CellError;
 }
+
+/** The functions there are, in capitals. */
+const BUILT_IN = new Set(FUNCTION_NAMES);
 
 /** A block of cells taken by Copy, to paste elsewhere. */
 export interface CellBlock {
@@ -2974,9 +2978,16 @@ export class Sheet {
       const cells: (Cell | undefined)[] = [];
       const notes: (CellNote | undefined)[] = [];
       const looks: (CellStyle | undefined)[] = [];
-      for (let j = 0; j < width; j++) { const [row, col] = at(line, j); cells.push(this.cell(row, col)); looks.push(this.cell(row, col) ? undefined : this.emptyStyle(row, col)); notes.push(this.noteAt(row, col)); }
+      for (let j = 0; j < width; j++) { const [row, col] = at(line, j); cells.push(this.cell(row, col)); looks.push(this.emptyStyle(row, col)); notes.push(this.noteAt(row, col)); }
       return { line, cells, looks, notes };
     });
+    // whole rows (or columns) sorted take their own formatting with them, all the way across
+    if (across ? r.r1 === 0 && r.r2 >= MAX_ROWS - 1 : r.c1 === 0 && r.c2 >= MAX_COLS - 1) {
+      const own = across ? this.colStyles : this.rowStyles, set = (line: number, st: CellStyle | undefined) => (across ? this.setColStyle(line, st) : this.setRowStyle(line, st));
+      const was = blocks.map(({ line }) => own.get(line));
+      for (const { line } of blocks) if (own.has(line)) set(line, undefined);
+      was.forEach((st, i) => { if (st) set(dest[i], st); });
+    }
     // rows (or columns) hidden by a filter or by hand stay hidden as they move
     const isHidden = (line: number) => (across ? this.hiddenCols.has(line) : this.hiddenRows.has(line));
     const hidden = keyed.map(({ line }) => isHidden(line));
@@ -2997,9 +3008,9 @@ export class Sheet {
       cells.forEach((c, j) => {
         const [row, col] = at(to, j);
         const input = c?.input?.startsWith('=') ? shiftFormula(c.input, across ? 0 : to - from, across ? to - from : 0) : c?.input;
-        // (an empty cell of a row filled whole takes that look with it)
-        const look = looks[j];
-        this.setCell(row, col, c ? { ...c, input } : look && !sameStyle(look, this.emptyStyle(row, col)) ? { style: look } : undefined);
+        // (what a cell shows of its row or column filled whole goes with it, and it takes none of the look of the ones it comes to)
+        const style = c?.style ?? (sameStyle(looks[j], this.emptyStyle(row, col)) ? undefined : looks[j] ?? this.plainLook);
+        this.setCell(row, col, c ? { ...c, input, style } : style ? { style } : undefined);
         // notes move with their rows, as in Excel
         this.setNote(row, col, notes[j]);
       });
@@ -3981,6 +3992,23 @@ export class Workbook {
     return n instanceof CellError ? n.detail : null;
   }
 
+  /**
+   * What a formula that reads well names that isn't in the workbook: a function, a name or a sheet. It could only ever
+   * give an error, so a window where a formula is typed says so. (A cell takes one: its error shows there.)
+   */
+  formulaUnknown(text: string, home: Sheet): string | null {
+    let toks: Token[];
+    try { toks = tokenize(text.startsWith('=') ? text.slice(1) : text); } catch { return null; }
+    const own = boundNameTokens(toks);
+    for (const [i, t] of toks.entries()) {
+      if (own.has(i)) continue;
+      if (t.t === 'fn' && !BUILT_IN.has(t.v.toUpperCase()) && !this.nameFor(t.v, home)) return `there is no function called ${t.v}`;
+      if (t.t === 'name' && !this.nameFor(t.v, home)) return `there is no name or cell called ${t.v}`;
+      if (t.t === 'ref' && t.v.sheet !== undefined && !this.sheetNamed(t.v.sheet) && !this.sheetsSpanned(t.v.sheet).length) return `there is no sheet called ${t.v.sheet}`;
+    }
+    return null;
+  }
+
   private literal(c: Cell): Value {
     let v = this.literals.get(c);
     if (v === undefined) {
@@ -4794,7 +4822,14 @@ export class Workbook {
       const watchBefore = this.tableWatch;
       this.tableWatch = watch;
       try {
-        for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) {
+        if (dataTableTooBig(t)) {
+          // (its file's results, where its cells are now; one that was given or lost rows or columns has none that fit)
+          const kept = t.kept?.h === R.r2 - R.r1 + 1 && t.kept.w === R.c2 - R.c1 + 1 ? t.kept.values : null;
+          if (kept) for (const [k, v] of kept) {
+            const key = keyOf(R.r1 + rowOf(k), R.c1 + colOf(k)), own = s.cells.get(key);
+            if (!own?.input && !own?.structure && !own?.rich) results.push({ s, key, v });
+          } else results.push({ s, key: keyOf(R.r1, R.c1), v: ERR.calc('The data table has too many cells to be worked out here') });
+        } else for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) {
           const key = keyOf(r, c);
           const own = s.cells.get(key);
           if (own?.input || own?.structure || own?.rich) continue;
@@ -4825,7 +4860,8 @@ export class Workbook {
         else x.s.chemistryFailures.delete(x.key);
         touched.add(x.s);
       }
-      if (!results.length) return;
+      // (a table that keeps its file's results changes nothing at an edit elsewhere)
+      if (!results.length || (dataTableTooBig(t) && changedAt[ti] !== triedAt[ti])) return;
       // (sums of ranges kept from before are of the old results)
       this.forgetAllIdentities();
       this.forgetRunningSums();

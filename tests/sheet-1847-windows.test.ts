@@ -11,13 +11,16 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 /** What each question is answered with (null: Cancel), and what was asked. */
-const asked = vi.hoisted(() => ({ answers: [] as (Record<string, string> | null)[], seen: [] as { title: string; note?: string }[] }));
+const asked = vi.hoisted(() => ({ answers: [] as (Record<string, string> | null)[], seen: [] as { title: string; note?: string }[], refused: [] as string[] }));
 vi.mock('../src/ui/ask', async (orig) => ({
   ...(await orig<typeof import('../src/ui/ask')>()),
-  ask: async (title: string, fields: { name: string; value: string }[], o?: { note?: string }) => {
+  ask: async (title: string, fields: { name: string; value: string }[], o?: { note?: string; check?: (values: Record<string, string>) => string | null }) => {
     asked.seen.push({ title, note: o?.note });
-    const a = asked.answers.shift();
-    return a ? { ...Object.fromEntries(fields.map((f) => [f.name, f.value])), ...a } : null;
+    const a = asked.answers.shift(), got = a ? { ...Object.fromEntries(fields.map((f) => [f.name, f.value])), ...a } : null;
+    // (an entry the window refuses keeps it open: said there, and then canceled here)
+    const wrong = got && o?.check?.(got);
+    if (wrong) asked.refused.push(wrong);
+    return wrong ? null : got;
   },
 }));
 
@@ -47,7 +50,7 @@ const fill = (wb: Workbook, rows: string[][], r0 = 0, c0 = 0) => wb.edit('fill',
 const errorIn = (d: HTMLElement) => d.querySelector('.tool-error')?.textContent ?? '';
 const drawing = (tag: string): Contents => ({ atoms: [], bonds: [], arrows: [], shapes: [], captions: [{ id: 1, x: 0, y: 0, justify: 'left', runs: [{ text: tag }] }] }) as unknown as Contents;
 
-beforeEach(() => { stubBrowser(); asked.answers = []; asked.seen = []; });
+beforeEach(() => { stubBrowser(); asked.answers = []; asked.seen = []; asked.refused = []; });
 afterEach(() => { ToolWindow.open?.close(); document.body.replaceChildren(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('Data Table', () => {
@@ -154,7 +157,7 @@ describe('Conditional formatting: Use a Formula', () => {
     asked.answers = [{ formula: '=A1>(' }, { formula: '=A1>1' }];
     await fmt.ruleDialog(start);
     expect(wb.sheet.condFormats).toHaveLength(0);
-    expect(flashes.join(' ')).toContain('can\'t be read');
+    expect(asked.refused.join(' ')).toContain('can\'t be read');
     await fmt.ruleDialog(start);
     expect(wb.sheet.condFormats.map((x) => x.rule)).toEqual([expect.objectContaining({ kind: 'formula', formula: '=A1>1' })]);
   });
