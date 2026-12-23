@@ -1628,7 +1628,10 @@ class CdxmlWriter {
       // (the hydrogens the label shows, so ChemDraw reads "N" as N with none, as this program does;
       // left out for a ChemDraw label that gave none, whose hydrogens are the valence rule's)
       if (a.fileLabel && a.hByRule) n.removeAttribute('NumHydrogens');
-      else n.setAttribute('NumHydrogens', String(toks.filter((t) => t.text === 'H').reduce((s, t) => s + Math.max(1, t.count), 0)));
+      // (H+ and H on its own are the hydrogen itself: none on it)
+      else n.setAttribute('NumHydrogens', String(toks.filter((t) => t.text === 'H').reduce((s, t) => s + Math.max(1, t.count), g.atoms[0].z === 1 ? -1 : 0)));
+      // (a charge typed in the label, Cl−, Na+ or OH−, is the node's too, as ChemDraw writes it: it reads the charge there, not in the text)
+      if (!a.charge && g.atoms[0].charge) n.setAttribute('Charge', String(g.atoms[0].charge));
       return;
     }
     // (a CO on a metal is carbon monoxide giving its lone pair, C⁻≡O⁺ with no hydrogen, as the molfile

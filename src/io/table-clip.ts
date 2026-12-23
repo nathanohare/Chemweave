@@ -4,12 +4,11 @@
 
 import type { Contents, TableCell, TableData, TextRun } from '../model';
 import type { DocStyle } from '../style';
-import { htmlToRich, leftOutNote, parasHtml, runsHtml, styleDecl } from '../text/html';
+import { fillOf, htmlToRich, leftOutNote, paleColor, parasHtml, runsHtml, styleDecl } from '../text/html';
 import { fitParas, lineGroups, listMarkers, splitParagraphs } from '../text/paragraphs';
 import { parseDelimited, toDelimited } from '../sheet/csv';
 import { cxSmiles, isReactionSmiles } from '../chem/reaction-io';
 import { safeColor } from '../render/css-string';
-import { colorChannels } from '../render/css-color';
 
 /**
  * A pasted cell: its text (with bold, italic, subscripts and so on), how many columns it spans and
@@ -123,18 +122,6 @@ function filled(td: Element, cols: Element[]): boolean {
   return cols.some((col) => (fillOf(col) ?? (col.parentElement?.tagName === 'COLGROUP' ? fillOf(col.parentElement) : null)) === 'dark');
 }
 
-/** The fill something has of its own, dark or pale; null for none, a see-through one, or one whose color can't be read (a picture). */
-function fillOf(e: Element): 'dark' | 'pale' | null {
-  const old = e.getAttribute('bgcolor')?.trim();
-  // (bgcolor's color may be written without its #)
-  const css = (styleDecl(e, 'background-color') ?? styleDecl(e, 'background') ?? (old && /^(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(old) ? `#${old}` : old) ?? '').slice(0, 500).replace(/url\([^)]*\)/gi, ' ');
-  for (const [word] of css.matchAll(/[a-z]{1,20}\([^)]*\)|[^\s,/]+/gi)) {
-    const c = colorChannels(word);
-    if (c) return c[3] === 0 ? null : pale(c) ? 'pale' : 'dark';
-  }
-  return null;
-}
-
 /** The <col> or <colgroup> each column of a table is under, by column. */
 function columnsOf(table: Element): Element[] {
   const out: Element[] = [];
@@ -149,10 +136,6 @@ function columnsOf(table: Element): Element[] {
   }
   return out;
 }
-
-/** Text pale enough to be lost on white. */
-const pale = ([r, g, b]: readonly number[]): boolean => 0.299 * r + 0.587 * g + 0.114 * b > 200;
-const paleColor = (c: string): boolean => pale(colorChannels(c) ?? [0, 0, 0]);
 
 /** A filled cell's text, the pale of it in the text's usual color: the fill is not pasted, and the text would not show without it. */
 const readable = (runs: TextRun[]): TextRun[] => runs.map((t) => {
