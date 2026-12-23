@@ -24,8 +24,14 @@ export const J_LABEL = /(?:[₀-₉]{1,3}(?:,[₀-₉]{1,3})*|_?\{?\d{1,2}(?:,\d
  */
 export const J_VALUE = /\d+(?:[.,]\d+(?!\d)|(?![.,]?\d))(?![ \t\u00a0]{0,3}[HCFP](?![a-zA-Z]))/g;
 
+/** Couplings with one Hz for them all, each given its own: with a semicolon between, "J = 8.0; 2.0 Hz", "J = 245.0 Hz; 21.0; 8.5 Hz", or the
+ *  next J, "2JHH = 11.0(1), 3JHH = 4.5(1) Hz". */
+const withOwnHz = (t: string): string => (/J/.test(t) && /[Hh][Zz]/.test(t) ? t
+  .replace(/(J(?:\([^()\n]{0,15}\)|[^=;()\n]{0,8})\s?=\s{0,3}\d{1,4}(?:[.,]\d{1,3})?)(?:\(\d{1,2}\))?(?=\s{0,3}[,;]\s{0,3}(?:\d|[²³⁴])?J(?:\([^()\n]{0,15}\)|[^=;()\n]{0,8})\s?=\s{0,3}\d{1,4}(?:[.,]\d{1,3})?(?:\(\d{1,2}\))?\s{0,3}(?:[Hh][Zz]|[,;]\s{0,3}(?:\d|[²³⁴])?J))/g, '$1 Hz')
+  .replace(/(\d(?:[.,]\d{1,3})?)(?:\(\d{1,2}\))?\s{0,3}(?:[Hh][Zz]\s{0,3})?;(?=\s{0,3}\d{1,3}(?:[.,]\d{1,3})?(?:\(\d{1,2}\))?\s{0,3}(?:;\s{0,3}\d{1,3}(?:[.,]\d{1,3})?(?:\(\d{1,2}\))?\s{0,3}){0,4}[Hh][Zz])/g, '$1 Hz,') : t);
+
 /** A text without the uncertainties of its couplings, "J = 8.0(2) Hz", "J = 8.0(2), 3.1(1) Hz", "J = 8.0(2), 2.0, 1.5 Hz", "J = 8,0(2), 3,1(1) Hz": the value alone. */
-export const withoutUncertainties = (t: string): string => t.replace(/(\d)\s?\(\d{1,2}\)(?=(?:\s{0,3}(?:,|and|&)\s{0,3}\d{1,4}(?:[.,]\d{1,3})?(?!\d)\s?(?:\(\d{1,2}\))?){0,6}\s{0,3}[Hh][Zz])/g, '$1');
+export const withoutUncertainties = (t: string): string => withOwnHz(t.replace(/(\d)\s?\(\d{1,2}\)(?=(?:\s{0,3}(?:,|and|&)\s{0,3}\d{1,4}(?:[.,]\d{1,3})?(?!\d)\s?(?:\(\d{1,2}\))?){0,6}\s{0,3}[Hh][Zz])/g, '$1'));
 
 /**
  * A coupling in a peak's details, [1] its values: "J = 15.9, 7.1 Hz", "JC–F: 245 Hz",

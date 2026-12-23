@@ -107,7 +107,9 @@ export function withoutDecimalRatios(text: string): string {
 const subscriptsPlain = (t: string): string => t.replace(/[₀-₉]/g, (c) => String(c.charCodeAt(0) - 0x2080));
 
 /** The numbers of a ratio of isomers with its name before it, "dr 3:1", "d.r. = 95:5", "E/Z = 9:1", "er 98.5:1.5". */
-const ISOMER_RATIO = /((?:^|[^A-Za-z./])(?:[der]\.?r\.?|[EZ]\/[EZ]|ratio(?:\s{1,3}of(?:\s[a-z]{1,16})?)?)\s{0,3}(?:[=:≈~>]|ca\.)?\s{0,3}[>~]?\s{0,2})(\d{1,3}(?:\.\d{1,2})?(?:(?::\d{1,3}(?:\.\d{1,2})?){1,3}|(?:\s{1,2}:\s{1,2}\d{1,3}(?:\.\d{1,2})?){1,3}|\s{0,2}:\s{0,2}\d{1,3}(?:\.\d{1,2})?)|\d{1,2}\/\d{1,2})(?!\d|\.\d|\/)/g;
+const ISOMER_RATIO = /((?:^|[^A-Za-z./])(?:[der]\.?r\.?|[EZ]\/[EZ]|(?:cis|trans|syn|anti|exo|endo)\/(?:cis|trans|syn|anti|exo|endo)|ratio(?:\s{1,3}of(?:\s[a-z]{1,16})?)?)\s{0,3}(?:[=:≈~>]|ca\.)?\s{0,3}[>~]?\s{0,2})(\d{1,3}(?:\.\d{1,2})?(?:(?::\d{1,3}(?:\.\d{1,2})?){1,3}|(?:\s{1,2}:\s{1,2}\d{1,3}(?:\.\d{1,2})?){1,3}|\s{0,2}:\s{0,2}\d{1,3}(?:\.\d{1,2})?)|\d{1,2}\/\d{1,2})(?!\d|\.\d|\/)/g;
+/** The same with its name after it, "3:1 dr", "95:5 e.r.", "4:1 cis/trans", "2:1 mixture of rotamers". */
+const RATIO_BEFORE_NAME = /(^|[^\w.:/])(\d{1,3}(?:\.\d{1,2})?(?:\s{0,2}:\s{0,2}\d{1,3}(?:\.\d{1,2})?){1,3})(?=\s{1,3}(?:[der]\.?r\.?|[EZ]\/[EZ]|(?:cis|trans|syn|anti|exo|endo)\/(?:cis|trans|syn|anti|exo|endo)|(?:diastereomeric\s{1,3}|isomer\s{1,3})?(?:mixture|ratio))(?![A-Za-z]))/g;
 /** The two whole numbers of a solvent ratio with a colon and the mixture after it, "9:1 CDCl3/CD3OD", "100:1 CDCl3/CD3OD". */
 const RATIO_BEFORE_MIXTURE = /(^|[^\w.:/])((?:100|\d{1,2}):(?:100|\d{1,2}))(?=\s{1,3}[A-Za-z([])/g;
 /** The text with its ratios, of isomers ("dr 3:1") and of a solvent mixture named after them ("9:1 CDCl3/CD3OD"), blanked, its length
@@ -115,12 +117,19 @@ const RATIO_BEFORE_MIXTURE = /(^|[^\w.:/])((?:100|\d{1,2}):(?:100|\d{1,2}))(?=\s
 export function withoutRatios(text: string): string {
   if (!/\d\s{0,2}[:/]\s{0,2}\d/.test(text)) return text;
   // (one in a peak's brackets, "(s, 1H, dr = 95:5)", stays in its details; the brackets are counted on from the last ratio, in one pass)
-  let depth = 0, counted = 0;
+  const inBracket = () => {
+    let depth = 0, counted = 0;
+    return (at: number): boolean => {
+      for (; counted < at + 1; counted++) { if (text[counted] === '(') depth++; else if (text[counted] === ')') depth = Math.max(0, depth - 1); }
+      return depth > 0;
+    };
+  };
+  const named = inBracket(), before = inBracket();
   return text.replace(ISOMER_RATIO, (w: string, name: string, n: string, at: number) => {
-    for (; counted < at + 1; counted++) { if (text[counted] === '(') depth++; else if (text[counted] === ')') depth = Math.max(0, depth - 1); }
     const slash = /^(\d+)\/(\d+)$/.exec(n);
-    return depth || (slash && Number(slash[1]) + Number(slash[2]) > 100) ? w : name + ' '.repeat(n.length);
+    return named(at) || (slash && Number(slash[1]) + Number(slash[2]) > 100) ? w : name + ' '.repeat(n.length);
   })
+    .replace(RATIO_BEFORE_NAME, (w: string, pre: string, n: string, at: number) => (before(at) ? w : pre + ' '.repeat(n.length)))
     .replace(RATIO_BEFORE_MIXTURE, (w: string, pre: string, n: string, at: number) => {
       const mixture = MIXTURE_AFTER.exec(text.slice(at + w.length, at + w.length + 60))?.[1];
       return mixture && findSolvent(subscriptsPlain(mixture)) ? pre + ' '.repeat(n.length) : w;
@@ -130,6 +139,8 @@ export function withoutRatios(text: string): string {
 /** Items of a list that each start with an atom's label and its number, "C 1 171, C 2 60" (a space before the number) or "C1, 171.36, C2,
  *  60.5" (a comma after it): the labels, when two or more of the list's shifts have one. */
 const SPACED_LABELS = /((?:^|[,;])\s{0,3})[CH]\s{1,2}\d{1,2}[a-z'′″]{0,2}\s{1,3}(?=\d{1,3}(?:\.\d{1,3})?\s{0,3}(?:[,;(]|$))/g;
+/** The same with whole-number shifts among them, "C1, 171, C2, 60": every shift has a label, and one is too large for a label's number. */
+const WHOLE_COMMA_LABELS = /((?:^|[,;])\s{0,3})[CH]-?\d{1,2}[a-z'′″]{0,2}\s{0,2},\s{0,3}(?=(\d{1,3})(?:\.\d{1,3})?\s{0,3}(?:\([^()]{0,60}\)\s{0,3})?(?:[,;]\s{0,3}[CH]-?\d{1,2}[a-z'′″]{0,2}\s{0,2},|\.?\s{0,3}$))/g;
 const COMMA_LABELS = /((?:^|[,;])\s{0,3})[CH]-?\d{1,2}[a-z'′″]{0,2}\s{0,2},\s{0,3}(?=\d{1,3}\.\d{1,3}\s{0,3}(?:[,;(]|$))/g;
 /** A peak list without such labels (SPACED_LABELS, COMMA_LABELS): their numbers are no shifts. One reader for both. */
 export function withoutListLabels(list: string): string {
@@ -137,11 +148,52 @@ export function withoutListLabels(list: string): string {
   for (const re of [SPACED_LABELS, COMMA_LABELS]) {
     if ((out.match(re)?.length ?? 0) >= 2) out = out.replace(re, '$1');
   }
+  const whole = [...out.matchAll(WHOLE_COMMA_LABELS)];
+  if (whole.length >= 2 && whole.some((m) => Number(m[2]) > 30)) out = out.replace(WHOLE_COMMA_LABELS, '$1');
   return out;
 }
 
 /** A decimal that is a shift, not a temperature, concentration, amount, time or frequency ("7.26", not "25.0 °C" or "0.1 M"). */
 export const SHIFT_DECIMAL = /\d+\.\d+(?!\d)(?!\s{0,3}-?\s{0,3}(?:[Mm]?[Hh][Zz]|°|K(?![A-Za-z])|m?M(?![A-Za-z])|m?g(?![A-Za-z])|mL(?![A-Za-z])|%|h(?![A-Za-z])|min(?![A-Za-z])))/;
+/** A name's locants, "1,2,3-trichlorobenzene", "2,2'-bipyridine", from their first number to the hyphen. */
+const LOCANTS = /^\d{1,2}['′]?(?:,\d{1,2}['′]?){1,8}[-‐](?=[a-z([])/;
+/** Where the locants of a name that start at `at` end, else -1: in a peak list they are no shifts. One reader for Check NMR Data and the SI Project. */
+export const locantsEnd = (text: string, at: number): number => { const m = LOCANTS.exec(text.slice(at, at + 40)); return m ? at + m[0].length : -1; };
+/** Literature shifts after the measured ones, "cf. lit. CDCl3: δ 7.30, 2.10", "lit. δ 171.3", up to their δ. */
+const LATER_LITERATURE = /(?:^|[^A-Za-z])(?:cf\.?(?:\s{0,3}lit(?:erature|\.)?)?|lit\.|[Ll]iterature)\s{0,3}(?:values?\s{1,3})?(?:in\s{1,3})?(?:\([^()]{0,60}\)|[^\s,;:δ𝛿()]{1,20})?\s{0,3}[:,]?\s{0,3}(?:δ|𝛿)/giu;
+/** A peak list without the literature's shifts after its own, up to the next NMR heading, if any. One reader for both. */
+export function withoutLaterLiterature(list: string): string {
+  const first = list.search(/\d/);
+  if (first < 0 || !/cf|lit/i.test(list)) return list;
+  let depth = 0, counted = 0;
+  for (const m of list.matchAll(LATER_LITERATURE)) {
+    for (; counted <= m.index; counted++) { if (list[counted] === '(') depth++; else if (list[counted] === ')') depth = Math.max(0, depth - 1); }
+    if (m.index <= first || depth) continue;
+    const next = list.slice(m.index).search(/\d{1,3}[A-Z][a-z]?(?:\{[^{}]{0,40}\})?[\s-]{0,3}NMR/);
+    return list.slice(0, m.index + 1) + (next < 0 ? '' : list.slice(m.index + next));
+  }
+  return list;
+}
+/** The largest shift of a carbon either reader takes: a Fischer carbene's is near 300 to 360. */
+export const MAX_CARBON = 400;
+/** A mass spectrum's note on a peak, "310 (M+)", "310 ([M+H]+)", "310 (M+, 12%)", "105 (100%)". */
+const MASS_NOTE = /^\s{0,3}\(\s{0,3}(?:\[?M(?:[+\-−⁺•·)\]]|\s?[+−-])|\d{1,3}\s?%)/;
+/** What a whole number over 260 in a 13C list is: such a shift is a carbene's or a metal carbonyl's. 'end': the first of a mass spectrum's
+ *  fragments, "171, 128, 21; 310 (M+), 105, 77", after a semicolon or stop, or where a list going down goes up again after it too; 'skip': no
+ *  shift, as the list goes on below it, "14, 22, 280, 128, 170"; 'shift' otherwise. `gap` stands before it, `rest` after it; `first` and
+ *  `last` are the shifts read so far. One reader for Check NMR Data and the SI Project. */
+export function largeWhole(value: number, gap: string, rest: string, first: number | undefined, last: number | undefined): 'shift' | 'skip' | 'end' {
+  if (value <= 260 || first === undefined || last === undefined) return 'shift';
+  if (MASS_NOTE.test(rest)) return 'end';
+  if (/^\s{0,3}\(/.test(rest)) return 'shift';
+  const m = /^\s{0,3},\s{0,3}(\d{1,3})(?![\d.])/.exec(rest), next = m ? Number(m[1]) : null;
+  // (after a number too large for a shift, "60.5, 1234, 310, 105", too)
+  if (value > MAX_CARBON && next !== null && next > 260) return 'end';
+  if (value < 1000 && /[;.]\s{0,3}$/.test(gap) && (next !== null || !rest.trim())) return 'end';
+  if (next === null) return 'shift';
+  if (value < 1000 && last < first && next > last + 20) return 'end';
+  return value > last && next < value ? 'skip' : 'shift';
+}
 /** The start of a peak's details in brackets (after its "("): a count with its nucleus, a multiplicity (also
  *  spelled out, "quint", "doublet of doublets") or a J, "1H", "s, 3H", "br d", "J = 8"; never a solvent, a temperature or a name, "d6-DMSO",
  *  "298 K", "p-tolyl". */
@@ -208,10 +260,15 @@ function shiftAt(text: string, at: number): boolean {
 const COUNTED_DECIMAL = /^\d{1,3}\.\d{1,3}\s{0,3}\((?:[^()]{0,40}[,;])?\s{0,3}\d{1,3}\s{0,3}H\s{0,3}[,;)]/;
 /** A frequency at the place (sticky): "400 MHz", "100,6 MHz". */
 const FREQUENCY_AT = /\d{1,5}(?:[.,]\d{1,6})?\s{0,3}(?!mHz)[Mm][Hh][Zz]/y;
+/** A heading written the Romance way, "NMR 13C", "RMN de ¹³C {1H}", or with RMN for NMR, "13C RMN", as "13C{1H} NMR". One reader for Check NMR Data and
+ *  the SI Project (its mass number in plain digits). */
+export const plainHeading = (text: string): string => (/RMN|NMR/.test(text) ? text.replace(/\bRMN\b/g, 'NMR')
+  .replace(/(^|[^\w}\s\-‐-―−]\s{0,3}|\n\s{0,3})NMR[\s\-‐-―−]{1,3}(?:d[eo]\s{1,3})?(\d{1,3}[A-Z][a-z]?)(?![A-Za-z\d])\s{0,2}(\{[^{}]{0,30}\})?(?![\s\-‐-―−]{0,3}NMR)/g, (_w, pre: string, nucleus: string, dec?: string) => `${pre}${nucleus}${dec ?? ''} NMR`) : text);
+
 /** Two bare numbers with a comma or semicolon between: the start of a peak list with no δ, "170, 128, 21"; not a name's locants, "1,2-dioxane", "2,2,2-trifluoroethanol", "2,2'-bipyridine". */
 const BARE_RUN = /\d{1,5}\s{0,3}[,;]\s{0,3}[-−]?\d{1,5}(?![\d.])(?!\s{0,3}[Mm][Hh][Zz])(?![\d,'′]{0,40}[-‐][A-Za-z])/y;
-/** A bracket that holds one decimal only, a shift written as a label's detail, "C1 (170.5)". */
-const BRACKETED_DECIMAL = /\(\s{0,3}[-−]?\d{1,5}[.,]\d{1,6}\s{0,3}\)/y;
+/** A bracket that holds one decimal only, a shift written as a label's detail, "C1 (170.5)", "C1 (170.5 ppm, C=O)". */
+const BRACKETED_DECIMAL = /\(\s{0,3}[-−]?\d{1,5}[.,]\d{1,6}\s{0,3}(?:ppm\s{0,3}(?:,[^()]{1,40})?)?\)/y;
 /** A whole number with a bracket after it that holds no frequency: "170 (C=O)", "7 (ArH)", or a compound's number, "3 (major isomer)". */
 const WEAK_TOKEN = /\d{1,5}\s{0,3}\((?!\s{0,3}\d{2,4}(?:[.,]\d{1,6})?\s{0,3}[Mm][Hh][Zz])/y;
 /** The end of a sentence: a full stop with a capital letter, a bracket or the end of the text after it. */
@@ -839,7 +896,7 @@ export const lastNumberEnd = (text: string): number => scan(text).lastNumber;
  *  shift in brackets ("C1 (170.5)"). Not a year, "2019, 2020", nor a number with a unit
  *  ("25 °C, 170.5": the separator follows the number at once), nor a name's locants, "1,2-dichloroethane", "2,2'-bipyridine"; a semicolon
  *  may stand before the list, "(101 MHz, CDCl3); 170, 128.4" (outside review of PR #1282). (sticky, every gap bounded) */
-const LIST_START = /[\s,;]{0,6}(?:[A-Z][A-Za-z0-9=]{0,5}\s{1,3})?([-−]?\d{1,5}(?:[.,]\d{1,6})?)(?![\d,'′]{0,40}[-‐][A-Za-z])\s{0,3}(?:[,;]|\n)\s{0,3}(?:[A-Z][A-Za-z0-9=]{0,5}\s{1,3})?[-−]?\d|[\s,;]{0,6}[-−]?\d{1,5}(?:[.,]\d{1,6})?\s{1,3}C(?:q|[HD][23₂₃]?)?\s{0,3}[,;\n]\s{0,3}[-−]?\d{1,5}(?:[.,]\d{1,6})?\s{1,3}C(?:q|[HD][23₂₃]?)?(?![A-Za-z\d{=(-])|[\s,;]{0,6}[-−]?\d{1,5}\s{1,3}C(?:q|[HD][23₂₃]?)?\s{0,3}[,;\n]\s{0,3}[-−]?\d{1,5}[.,]\d{1,6}(?!\d)|[\s,;]{0,6}[A-Z][a-z]?-?\d{1,3}[a-z']{0,3}\s{0,3}\(\s{0,3}[-−]?\d{1,5}[.,]\d{1,6}\s{0,3}\)/y;
+const LIST_START = /[\s,;]{0,6}(?:[A-Z][A-Za-z0-9=]{0,5}\s{1,3})?([-−]?\d{1,5}(?:[.,]\d{1,6})?)(?![\d,'′]{0,40}[-‐][A-Za-z])\s{0,3}(?:[,;]|\n)\s{0,3}(?:[A-Z][A-Za-z0-9=]{0,5}\s{1,3})?[-−]?\d|[\s,;]{0,6}[-−]?\d{1,5}(?:[.,]\d{1,6})?\s{1,3}C(?:q|[HD][23₂₃]?)?\s{0,3}[,;\n]\s{0,3}[-−]?\d{1,5}(?:[.,]\d{1,6})?\s{1,3}C(?:q|[HD][23₂₃]?)?(?![A-Za-z\d{=(-])|[\s,;]{0,6}[-−]?\d{1,5}\s{1,3}C(?:q|[HD][23₂₃]?)?\s{0,3}[,;\n]\s{0,3}[-−]?\d{1,5}[.,]\d{1,6}(?!\d)|[\s,;]{0,6}[A-Z][a-z]?-?\d{1,3}[a-z']{0,3}\s{0,3}\(\s{0,3}[-−]?\d{1,5}[.,]\d{1,6}\s{0,3}(?:ppm\s{0,3})?(?:,[^()]{1,40})?\)/y;
 export function listStartsAt(text: string, at: number): boolean {
   LIST_START.lastIndex = at;
   let m = LIST_START.exec(text);

@@ -1,0 +1,77 @@
+// no source needed: the shifts, couplings and solvents below are made-up numbers in the shape of a report's text; the tests are of how the text is read
+import { describe, expect, it } from 'vitest';
+import { parsePeakLists } from '../src/chem/nmr/check';
+import { couplings, peaks } from '../src/si/nmr';
+
+const H = '1H NMR (400 MHz, CDCl3) δ ', C = '13C NMR (101 MHz, CDCl3) δ ';
+/** The shifts Check NMR Data and the SI Project read, list by list for the first. */
+const checked = (t: string) => parsePeakLists(t).map((l) => l.peaks.map((p) => p.value));
+const listed = (t: string) => peaks(t).map((p) => p.shift);
+const both = (t: string, shifts: number[]) => { expect(checked(t), t).toEqual([shifts]); expect(listed(t), t).toEqual(shifts); };
+
+describe('how NMR reports are read, third part', () => {
+  it('an m/z, an exact mass and an αD after the list are no shifts', () => {
+    for (const after of ['m/z 123.0443', 'exact mass 123.0443', 'Exact mass: 123.0443', 'αD 25.3', 'αD = +25.3']) both(`${C}171.4, 60.5; ${after}`, [171.4, 60.5]);
+  });
+  it('a label with its shift, unit and group in brackets gives the shift', () => {
+    both(`${C}C1 (170.5 ppm, C=O), C2 (128.4 ppm, CH)`, [170.5, 128.4]);
+    expect(peaks(`${C}C1 (170.5 ppm, C=O)`)[0].details).toBe('C=O');
+    both('13C NMR (101 MHz, CDCl3): C1 (170.5 ppm), C2 (128.4 ppm)', [170.5, 128.4]);
+    both(`${C}C-1 (170,5 ppm), C-2 (128,4 ppm)`, [170.5, 128.4]);
+  });
+  it('the atoms of another nucleus give their shifts in its own list only', () => {
+    expect(listed('29Si NMR (79 MHz, CDCl3) δ Si1 (−5.2 ppm), Si2 (7.1 ppm)')).toEqual([-5.2, 7.1]);
+    expect(listed(`${C}C1 (170.5), T1 (2.50)`)).toEqual([170.5]);
+  });
+  it('a proton range with decimal commas and no brackets is one range', () => {
+    expect(peaks(`${H}7,26–7,20, 2.10 (s, 3H)`)).toMatchObject([{ shift: 7.26, end: 7.2 }, { shift: 2.1 }]);
+    expect(peaks(`${H}7,26–7,20 m (5H)`)).toMatchObject([{ shift: 7.26, end: 7.2 }]);
+    // (whole numbers stay as they are)
+    both(`${C}171,60,21`, [171, 60, 21]);
+  });
+  it('a heading written NMR 13C or RMN de 13C starts the list', () => {
+    both('Rf = 0,35; 1,25 g. RMN 13C (101 MHz, CDCl3) δ 171, 60, 21', [171, 60, 21]);
+    both('Rf = 0.35. RMN de ¹³C (101 MHz, CDCl3): 171.4, 60.5', [171.4, 60.5]);
+    both('Rf = 0,35. NMR 13C (101 MHz, CDCl3): 171,4, 60,5', [171.4, 60.5]);
+  });
+  it('the fragments of a mass spectrum after a 13C list are no shifts in the SI Project', () => {
+    both(`${C}196.0, 137.1, 132.4; 310, 105, 77`, [196, 137.1, 132.4]);
+    both(`${C}196.0, 137.1, 132.4, 310, 205, 77`, [196, 137.1, 132.4]);
+    both(`${C}196.0, 137.1, 132.4, 1234, 310, 105, 77`, [196, 137.1, 132.4]);
+  });
+  it('Check NMR Data reads the shifts of carbenes up to 400', () => {
+    both(`${C}340.4 (C=Cr), 216.0, 60.5`, [340.4, 216, 60.5]);
+    both(`${C}350, 216, 60, 21`, [350, 216, 60, 21]);
+    both(`${C}171.4, 60.5, 401.2`, [171.4, 60.5]);
+  });
+  it('a heading Carbon-13 NMR has the limits of a 13C list', () => {
+    expect(listed('Carbon-13 NMR (101 MHz, CDCl3) δ 171.4, 60.5, 1234')).toEqual([171.4, 60.5]);
+  });
+  it('literature shifts after the measured ones are left out', () => {
+    both(`${H}7.26 (s, 1H), 2.10 (s, 3H); cf. lit. CDCl3: δ 7.30 (s, 1H), 2.15 (s, 3H)`, [7.26, 2.1]);
+    both(`${H}7.26 (s, 1H). In agreement with literature values δ 7.27 (s, 1H)`, [7.26]);
+    // (up to the next list, and never a list's own shifts)
+    expect(listed(`${C}171.4, 60.5, lit. δ 171.5, 60.6. 13C NMR δ 20.1`)).toEqual([171.4, 60.5, 20.1]);
+    both(`${H.replace('δ ', '')}cf. lit. CDCl3: δ 7.26 (s, 1H)`, [7.26]);
+  });
+  it('a ratio of isomers beside the list is no shift', () => {
+    for (const ratio of ['3:1 dr', '95:5 e.r.', '2:1 mixture of rotamers', 'cis/trans = 4:1', '4:1 cis/trans']) both(`${C}171.4, 60.5, ${ratio}`, [171.4, 60.5]);
+  });
+  it('whole-number shifts between ones with a label in brackets are read', () => {
+    both(`${C}14 (C2), 21, 128.4 (C3), 130`, [14, 21, 128.4, 130]);
+  });
+  it('the locants of a name in the list are no shifts', () => {
+    both(`${C}21.0, 1,2,3-trichlorobenzene, 60.5`, [21, 60.5]);
+  });
+  it('whole-number shifts after labels with commas are read', () => {
+    both('13C NMR (101 MHz, CDCl3) δC1, 171, C2, 60', [171, 60]);
+    both('13C NMR (101 MHz, CDCl3) δC 171, 128, 60', [171, 128, 60]);
+  });
+  it('every coupling is read with a semicolon or another J between', () => {
+    const js = (t: string) => [parsePeakLists(t)[0].peaks[0].j, couplings(t).map((c) => c.value)];
+    expect(js(`${H}7.26 (dd, J = 8,0(2); 2,0(1) Hz, 1H)`)).toEqual([[8, 2], [8, 2]]);
+    expect(js(`${H}7.26 (ddd, J = 9.0 Hz; 8.0; 2.0 Hz, 1H)`)).toEqual([[9, 8, 2], [9, 8, 2]]);
+    expect(js(`${H}7.26 (dd, 2JHH = 11.0(1), 3JHH = 4.5(1) Hz, 1H)`)).toEqual([[11, 4.5], [11, 4.5]]);
+    expect(js(`${H}7.26 (ddd, J1 = 11.0, J2 = 4.5, J3 = 2.0 Hz, 1H)`)).toEqual([[11, 4.5, 2], [11, 4.5, 2]]);
+  });
+});
