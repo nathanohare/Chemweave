@@ -356,7 +356,7 @@ function paintedRect(doc: Doc, it: StackItem): Rect | null {
     }
     case 'arrow': {
       const x = doc.arrows.get(it.ids[0]);
-      return x ? padRect(arrowBox(x, turnsIn(doc.shapes)), 1 + 5 * (x.lineWidth ?? doc.style.lineWidth)) : null;
+      return x ? padRect(arrowBox(x, turnsIn(doc.shapes), doc.style.lineWidth), 1 + 5 * (x.lineWidth ?? doc.style.lineWidth)) : null;
     }
     case 'caption': {
       const x = doc.captions.get(it.ids[0]), box = roughBox(doc, it);

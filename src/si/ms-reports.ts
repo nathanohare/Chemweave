@@ -1172,7 +1172,9 @@ const NO_MASS_CELL = /\b(?:rt|retention|time|yield|intensity|abundance|height|ar
 function cellKinds(row: string[], comma: boolean): (string | null)[] {
   return row.map((cell) => {
     if (cellNumber(cell, comma) !== null) return null;
-    const names = massNames(String(cell));
+    let names = massNames(String(cell));
+    // (a cell of its own: "m/z exp." is one column, as "m/z (exp.)" is, of the kind its second word says)
+    if (names.length === 2 && names[0][2] === 'plain' && names[1][2] !== 'plain' && /^[\s,:_-]*$/.test(String(cell).slice(names[0][1], names[1][0]))) names = [[names[0][0], names[1][1], names[1][2] === 'exp' ? 'meas' : names[1][2]]];
     return names.length === 1 && !NO_MASS_CELL.test(String(cell).slice(names[0][1])) ? names[0][2] : null;
   });
 }

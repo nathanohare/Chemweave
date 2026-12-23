@@ -2405,7 +2405,7 @@ export class Renderer {
       ctx.setLineDash(shaftDash(r, lw));
       ctx.beginPath();
       const s = add(tail, mul(dir, tback)), e = sub(head, mul(dir, back));
-      if (r.line === 'wavy') traceWave(ctx, [s, e], lw);
+      if (r.line === 'wavy') traceWave(ctx, [s, e], lw, waveRoom(r, lw));
       else { ctx.moveTo(s.x, s.y); ctx.lineTo(e.x, e.y); }
       ctx.stroke();
       ctx.setLineDash([]);
@@ -2630,7 +2630,7 @@ export class Renderer {
     ctx.lineJoin = 'round';
     ctx.setLineDash(shaftDash(r, ctx.lineWidth));
     ctx.beginPath();
-    if (r.line === 'wavy') traceWave(ctx, [start, ...(path.length ? sampleBez(path, 24) : []), end], ctx.lineWidth);
+    if (r.line === 'wavy') traceWave(ctx, [start, ...(path.length ? sampleBez(path, 24) : []), end], ctx.lineWidth, waveRoom(r, ctx.lineWidth));
     else {
       ctx.moveTo(start.x, start.y);
       if (path.length) {
@@ -3770,14 +3770,15 @@ export function turnAt(ctx: CanvasRenderingContext2D, at: Vec, deg: number): voi
 
 /**
  * A wavy arrow's shaft added to the current path: waves along the line through `pts`, in proportion to the
- * line's width `lw` as a wavy bond's are, starting and ending on the line so the head sits on its end.
+ * line's width `lw` as a wavy bond's are, starting and ending on the line so the head sits on its end. `crest`: the
+ * highest a wave may reach (waveRoom).
  */
-function traceWave(ctx: Pick<CanvasRenderingContext2D, 'moveTo' | 'quadraticCurveTo'>, pts: Vec[], lw: number): void {
+function traceWave(ctx: Pick<CanvasRenderingContext2D, 'moveTo' | 'quadraticCurveTo'>, pts: Vec[], lw: number, crest = Infinity): void {
   const total = polylineLength(pts);
   if (total < 1e-6) return;
   const waves = Math.min(MAX_HASHES, Math.max(2, Math.round(total / (lw * 3.5)))), half = total / waves / 2;
   // (lower on a line too short for whole waves)
-  const high = Math.min(lw * 4, half * 2.5);
+  const high = Math.min(lw * 4, half * 2.5, crest * 2);
   // (walked once along the line: every other stop is a wave's middle)
   let i = 1, gone = 0;
   const next = (want: number): { at: Vec; n: Vec } => {
@@ -3792,6 +3793,9 @@ function traceWave(ctx: Pick<CanvasRenderingContext2D, 'moveTo' | 'quadraticCurv
     ctx.quadraticCurveTo(c.x, c.y, end.at.x, end.at.y);
   }
 }
+
+/** How high the waves of an equilibrium arrow's two shafts may be, so that they stay a line's width apart, or with a thick line half as far as two straight ones; any height for another arrow. */
+const waveRoom = (r: Arrow, lw: number): number => (r.equilibrium ? Math.max(0, shaftOffset(r) - lw, (shaftOffset(r) - lw / 2) / 2) : Infinity);
 
 /** An arrow's dashes, the same on a straight, bent, curved or double shaft: its own spacing, else by the width of its line. */
 const shaftDash = (r: Pick<Arrow, 'line' | 'hashSpacing'>, lw: number): number[] => (r.line !== 'dashed' ? [] : r.hashSpacing ? hashDash(r.hashSpacing) : [lw * 4, lw * 3]);

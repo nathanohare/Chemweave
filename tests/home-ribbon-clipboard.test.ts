@@ -43,20 +43,21 @@ describe('Home ▸ Clipboard and Format Favorites in every mode', () => {
 
 // review R04: Presentation's Paste ▾ offers PowerPoint's paste options, as far as they apply here
 describe('Paste ▾ choices', () => {
-  it('Presentation: Use Destination Theme, Keep Source Formatting (for copied slides), Keep Text Only, then Paste SMILES', async () => {
+  it('Presentation: Use Destination Theme, Keep Source Formatting (for copied slides, and for text), Keep Text Only, then Paste SMILES', async () => {
     const { pasteChoices } = await import('../src/ui/paste-options');
     expect(pasteChoices('slides', true).map((c) => c && [c.label, c.cmd, c.enabled])).toEqual([
-      ['Use Destination Theme', 'paste-slides', true], ['Keep Source Formatting', 'paste-slides-keep', true], ['Keep Text Only', 'paste-text-only', true], null, ['Paste SMILES', 'paste-smiles', true],
+      ['Use Destination Theme', 'paste-slides', true], ['Keep Source Formatting', 'paste-slides-keep', true], ['Paste Text (Keep Source Formatting)', 'paste-keep', true], ['Keep Text Only', 'paste-text-only', true], null, ['Paste SMILES', 'paste-smiles', true],
     ]);
     // with no slides copied, the first choice is the plain Paste, named so (review F8b2-R02)
     const none = pasteChoices('slides', false);
     expect([none[0]?.label, none[0]?.cmd]).toEqual(['Paste', 'paste']);
-    expect(none[1]?.enabled).toBe(false);
+    // (Keep Source Formatting then keeps the fonts and sizes of copied text)
+    expect([none[1]?.label, none[1]?.cmd, none[1]?.enabled]).toEqual(['Keep Source Formatting', 'paste-keep', true]);
   });
 
-  it('Canvas and Design: Paste, Keep Text Only, then Paste SMILES', async () => {
+  it('Canvas and Design: Paste, Keep Source Formatting, Keep Text Only, then Paste SMILES', async () => {
     const { pasteChoices } = await import('../src/ui/paste-options');
-    for (const m of ['drawing', 'design'] as const) expect(pasteChoices(m).map((c) => c?.label ?? null)).toEqual(['Paste', 'Keep Text Only', null, 'Paste SMILES']);
+    for (const m of ['drawing', 'design'] as const) expect(pasteChoices(m).map((c) => c?.label ?? null)).toEqual(['Paste', 'Keep Source Formatting', 'Keep Text Only', null, 'Paste SMILES']);
   });
 
   it('Document: Paste SMILES after a separator, below Word\'s own options', async () => {

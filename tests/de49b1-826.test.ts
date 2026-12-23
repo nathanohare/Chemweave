@@ -461,12 +461,11 @@ describe('Delete Table on a table inside a text box', () => {
 });
 
 describe('the equation check', () => {
-  it('knows \\langle and \\rangle after \\left and \\right', () => {
+  it('knows \\langle and \\rangle, after \\left and \\right and on their own', () => {
     expect(mathProblems('\\left\\langle x \\right\\rangle').unknown).toEqual([]);
-    // (alone they are still not known: the reader shows them as typed)
-    expect(mathProblems('\\langle x').unknown).toEqual(['\\langle']);
-    // (after a \right that closes no \left, the reader shows \rangle as typed, so it is still not known)
-    expect(mathProblems('x \\right\\rangle').unknown).toEqual(['\\rangle']);
+    expect(mathProblems('\\langle x').unknown).toEqual([]);
+    // (after a \right that closes no \left, what follows is read as on its own)
+    expect(mathProblems('x \\right\\foo').unknown).toEqual(['\\foo']);
   });
 });
 

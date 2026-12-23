@@ -5,6 +5,7 @@
 import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import { ask, Field } from './ask';
+import { inchesRead, inchesShown, inchesText, lengthUnit } from './length-unit';
 import type { Sheet } from '../sheet/workbook';
 import { Range, MAX_ROWS, MAX_COLS, colName, rangeName } from '../sheet/refs';
 import {
@@ -57,7 +58,7 @@ export class SheetPage {
     popupMenu(x, y, [
       ...(Object.keys(MARGIN_PRESETS) as (keyof typeof MARGIN_PRESETS)[]).map((k) => {
         const p = MARGIN_PRESETS[k];
-        return [`${same(p.m) ? '✓ ' : ''}${p.name}: ${p.m.left}″ sides, ${p.m.top}″ top and bottom`, () => this.set('Margins', { margins: k === 'normal' ? undefined : p.m })] as [string, () => void];
+        return [`${same(p.m) ? '✓ ' : ''}${p.name}: ${inchesText(p.m.left)} sides, ${inchesText(p.m.top)} top and bottom`, () => this.set('Margins', { margins: k === 'normal' ? undefined : p.m })] as [string, () => void];
       }),
       null,
       ['Custom Margins…', () => void this.pageSetupWindow('margins')],
@@ -212,6 +213,7 @@ export class SheetPage {
   async pageSetupWindow(focus?: 'margins'): Promise<void> {
     const ps = this.setup ?? {};
     const m = ps.margins ?? DEFAULT_MARGINS;
+    const unit = lengthUnit();
     const fields: Field[] = [
       { name: 'paper', label: 'Paper size', value: ps.paper ?? (ps.paperCode ? 'file' : defaultPaper(navigator.language)),
         options: [...(ps.paperCode ? [{ value: 'file', label: 'From the Excel file' }] : []), ...PAPER_KEYS.map((k) => ({ value: k as string, label: SHEET_PAPERS[k].name }))] },
@@ -221,12 +223,12 @@ export class SheetPage {
       { name: 'wide', label: 'Fit to: pages wide', value: String(ps.fit?.wide ?? 1), type: 'number', help: '0 uses as many pages as needed.' },
       { name: 'tall', label: 'Fit to: pages tall', value: String(ps.fit?.tall ?? 0), type: 'number' },
       { name: 'firstPage', label: 'First page number', value: ps.firstPage ? String(ps.firstPage) : '', type: 'number', placeholder: 'Auto' },
-      { name: 'top', label: 'Top margin', value: String(m.top), type: 'number', unit: 'in' },
-      { name: 'bottom', label: 'Bottom margin', value: String(m.bottom), type: 'number', unit: 'in' },
-      { name: 'left', label: 'Left margin', value: String(m.left), type: 'number', unit: 'in' },
-      { name: 'right', label: 'Right margin', value: String(m.right), type: 'number', unit: 'in' },
-      { name: 'header', label: 'Header (from the top)', value: String(m.header), type: 'number', unit: 'in' },
-      { name: 'footer', label: 'Footer (from the bottom)', value: String(m.footer), type: 'number', unit: 'in' },
+      { name: 'top', label: 'Top margin', value: inchesShown(m.top), type: 'number', unit },
+      { name: 'bottom', label: 'Bottom margin', value: inchesShown(m.bottom), type: 'number', unit },
+      { name: 'left', label: 'Left margin', value: inchesShown(m.left), type: 'number', unit },
+      { name: 'right', label: 'Right margin', value: inchesShown(m.right), type: 'number', unit },
+      { name: 'header', label: 'Header (from the top)', value: inchesShown(m.header), type: 'number', unit },
+      { name: 'footer', label: 'Footer (from the bottom)', value: inchesShown(m.footer), type: 'number', unit },
       { name: 'centerH', label: 'Center on page horizontally', value: String(!!ps.centerH), type: 'checkbox' },
       { name: 'centerV', label: 'Center on page vertically', value: String(!!ps.centerV), type: 'checkbox' },
       { name: 'area', label: 'Print area', value: (ps.printArea ?? []).map(rangeName).join(','), placeholder: 'Everything in use', help: 'Ranges such as A1:F40; multiple ranges separated by commas print on separate pages.' },
@@ -250,7 +252,8 @@ export class SheetPage {
     const rows = got.rows.trim() ? readRanges(got.rows, 'rows') : [];
     const cols = got.cols.trim() ? readRanges(got.cols, 'cols') : [];
     if (!area || !rows || !cols) { this.host.flash('Type blocks like A1:F40, rows like $1:$2 and columns like $A:$B.'); return; }
-    const margins = { left: num('left', m.left, 0, 10), right: num('right', m.right, 0, 10), top: num('top', m.top, 0, 10), bottom: num('bottom', m.bottom, 0, 10), header: num('header', m.header, 0, 10), footer: num('footer', m.footer, 0, 10) };
+    const side = (k: keyof typeof m) => Math.min(10, Math.max(0, inchesRead(got[k], m[k]) ?? m[k]));
+    const margins = { left: side('left'), right: side('right'), top: side('top'), bottom: side('bottom'), header: side('header'), footer: side('footer') };
     const sameMargins = (Object.keys(margins) as (keyof typeof margins)[]).every((k) => Math.abs(margins[k] - DEFAULT_MARGINS[k]) < 1e-6);
     const fit = got.scaling === 'fit' ? { wide: Math.round(num('wide', 1, 0, 100)), tall: Math.round(num('tall', 0, 0, 100)) } : undefined;
     const scale = Math.round(num('scale', 100, 10, 400));
