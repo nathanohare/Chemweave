@@ -7,7 +7,7 @@ import { implicitHydrogens } from './elements';
 import { bondLength, lookFrom, MERGE_FRACTION, sproutDir } from './chemgeom';
 import { det3, type V3 } from './perspective';
 import { haworthFaces } from './haworth';
-import { sheetOf } from './ring-views';
+import { readByHydrogen, sheetOf } from './ring-views';
 import { stereoAnchor, stereoSense } from './stereo';
 
 /** The atoms to work on: the ones given, or every atom when none are. */
@@ -177,6 +177,8 @@ export function removableHydrogens(doc: Doc, ids: Iterable<number>): number[] {
       if (b.order !== 1 || b.display !== 'solid') continue;
       const c = doc.atoms.get(b.a1 === h ? b.a2 : b.a1)!;
       if (c.z !== 6 || c.label) continue;
+      // (nor the one a stereocentre turned nearly edge-on is read by)
+      if (readByHydrogen(doc, c.id, h)) continue;
       out.add(h);
     }
   }
@@ -236,10 +238,22 @@ function clearPlace(doc: Doc, id: number, L: number): { x: number; y: number; de
   return best;
 }
 
-/** A hydrogen's place in a given way: a bond length off, or nearer where another atom is there. */
+/** A hydrogen's place in a given way: a bond length off, or where another atom is there, nearer or leaning a little, wherever it is clear. */
 function roomAlong(doc: Doc, a: Atom, way: Vec, L: number): { x: number; y: number; depth?: number } {
-  const at = (l: number) => ({ x: a.x + l * way.x, y: a.y + l * way.y }), far = at(L);
-  return [...doc.atomsNear(far, 1.5 * MERGE_FRACTION * L)].some((o) => o.id !== a.id && !o.multi) ? at(0.65 * L) : far;
+  const at = (l: number, deg = 0) => {
+    const c = Math.cos((deg * Math.PI) / 180), s = Math.sin((deg * Math.PI) / 180);
+    return { x: a.x + l * (c * way.x - s * way.y), y: a.y + l * (s * way.x + c * way.y) };
+  };
+  const near = 1.5 * MERGE_FRACTION * L;
+  // (how far the nearest other atom is, up to the distance wanted)
+  const room = (p: Vec) => Math.min(near, ...[...doc.atomsNear(p, near)].filter((o) => o.id !== a.id && !o.multi).map((o) => Math.hypot(o.x - p.x, o.y - p.y)));
+  let best = at(L), most = room(best);
+  for (const [l, deg] of [[0.65, 0], [0.5, 0], [0.65, 25], [0.65, -25], [1, 25], [1, -25], [0.65, 45], [0.65, -45]]) {
+    if (most >= near) break;
+    const p = at(l * L, deg), r = room(p);
+    if (r > most + 1e-6) { best = p; most = r; }
+  }
+  return best;
 }
 
 /** The same on a drawing turned in 3-D: in its own plane (unit normal `n`), in the widest gap between the atom's bonds. */

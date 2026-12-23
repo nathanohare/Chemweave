@@ -20,7 +20,7 @@ import { addMolfile, molfileToSave, readScene, sceneToDoc, writeCmlFile, writeKe
 import { LiveStereo } from '../src/chem/live-stereo';
 import { stereoTags } from '../src/chem/stereo';
 import { cleanUpOptions } from '../src/chem/cleanup';
-import { addExplicitHydrogens } from '../src/chem/hydrogens';
+import { addExplicitHydrogens, toggleExplicitHydrogens } from '../src/chem/hydrogens';
 import { Editor } from '../src/editor/editor';
 import { stepRing, viewRingOf } from '../src/chem/ring-views';
 import { placeView, redrawWedges } from '../src/chem/place3d';
@@ -254,6 +254,16 @@ describe('what else reads a Haworth ring', () => {
       const doc = template(id);
       doc.bulk(() => { addExplicitHydrogens(doc, [...doc.atoms.keys()]); });
       expect([id, read(doc)]).toEqual([id, named(NAMES[id])]);
+      // (none on top of another atom)
+      const all = [...doc.atoms.values()], l = doc.style.bondLength;
+      expect([id, all.filter((h) => h.z === 1 && all.some((o) => o !== h && Math.hypot(o.x - h.x, o.y - h.y) < 0.3 * l)).length]).toEqual([id, 0]);
+    }
+  });
+  it('a copy without its drawn hydrogens is the same compound', () => {
+    for (const id of Object.keys(NAMES)) {
+      const doc = template(id);
+      doc.bulk(() => { addExplicitHydrogens(doc, [...doc.atoms.keys()]); });
+      expect([id, canon(toMolfile(doc, [...doc.atoms.values()].filter((a) => a.z !== 1).map((a) => a.id)).molblock)]).toEqual([id, named(NAMES[id])]);
     }
   });
 });
@@ -408,6 +418,60 @@ describe('Ring Shape beside or on an unusual Haworth ring', () => {
       if (left) continue;
       shape(doc, r, step);
       if (read(doc) !== named(NAMES[id])) wrong.push(`${id}${hs ? ' H' : ''} ${axis} ${deg} ${step}`);
+    }
+    expect(wrong).toEqual([]);
+  });
+});
+
+describe('a Haworth sugar turned in 3-D, then changed', () => {
+  const mul = (p: M3, q: M3) => p.map((_, k) => [0, 1, 2].reduce((t, j) => t + p[3 * Math.floor(k / 3) + j] * q[3 * j + (k % 3)], 0)) as M3;
+  it('Ring Shape gives no configuration that was not drawn', async () => {
+    const host: PerspectiveHost = { pose: async (mb, cues, len) => buildPose(mb, cues, len), smiles: async (mb) => canon(mb) };
+    // C1 drawn level: D-glucopyranose, its anomer not said
+    for (const step of STEPS) for (const [x, y] of [[25, 20], [40, 0], [-30, 35]]) {
+      let r: number[] = [];
+      const doc = drawn((d) => { r = ring(d, 'pyranose', GLC); const a = d.atoms.get(r[1])!; d.addBond(r[1], d.addAtom(a.x + L, a.y, 8).id, 1); });
+      const { turn } = await prepareTurn(doc, structuresOf(doc, doc.atoms.keys()), true, host);
+      let left = 0;
+      doc.edit('Turn', () => { left = turn.apply(doc, mul(about('x', x), about('y', y)), true); });
+      expect([step, x, left, read(doc)]).toEqual([step, x, 0, named('D-glucopyranose')]);
+      shape(doc, r, step);
+      expect([step, x, read(doc)]).toEqual([step, x, named('D-glucopyranose')]);
+    }
+    // glucose drawn flat with no wedge at all
+    const flat = drawn((d) => {
+      const r = [0, 1, 2, 3, 4, 5].map((k) => d.addAtom(Math.cos(k * Math.PI / 3) * L, Math.sin(k * Math.PI / 3) * L, k ? 6 : 8).id);
+      r.forEach((id, i) => d.addBond(id, r[(i + 1) % 6], 1));
+      for (let k = 1; k < 6; k++) d.addBond(r[k], d.addAtom(2 * Math.cos(k * Math.PI / 3) * L, 2 * Math.sin(k * Math.PI / 3) * L, k === 5 ? 6 : 8, k === 5 ? { label: 'CH2OH' } : {}).id, 1);
+    });
+    const was = read(flat), { turn } = await prepareTurn(flat, structuresOf(flat, flat.atoms.keys()), true, host);
+    flat.edit('Turn', () => { turn.apply(flat, mul(about('x', 25), about('y', 20)), true); });
+    shape(flat, [...flat.atoms.keys()].slice(0, 6), 'chair');
+    expect(read(flat)).toBe(was);
+  }, 60000);
+  it('Ring Shape keeps a wedge turned over since', () => {
+    // (the anomeric wedge the other way: the other anomer, by name)
+    for (const [id, other] of [['b-glc', 'a-glc'], ['b-gal', 'a-gal']]) for (const step of STEPS) {
+      const doc = template(id), r = [...haworthRings(doc, new Set(doc.atoms.keys()))[0].ring];
+      doc.edit('Turn', () => { sheetTurn(doc, doc.atoms.keys()).apply(doc, about('x', 30), true); });
+      const o = r.find((x) => doc.atoms.get(x)!.z === 8)!, c1 = doc.neighbors(o).find((a) => doc.neighbors(a.id).filter((n) => n.z === 8).length === 2)!.id;
+      const b = doc.adj.get(c1)!.map((x) => doc.bonds.get(x)!).find((x) => x.a1 === c1 && (x.display === 'wedge' || x.display === 'hashWedge'))!;
+      doc.edit('Wedge', () => { doc.updateBond(b.id, { display: b.display === 'wedge' ? 'hashWedge' : 'wedge' }); });
+      expect([id, 'turned over', read(doc)]).toEqual([id, 'turned over', named(NAMES[other])]);
+      shape(doc, r, step);
+      expect([id, step, read(doc)]).toEqual([id, step, named(NAMES[other])]);
+    }
+  });
+  it('hiding its hydrogens keeps the compound', () => {
+    const wrong: string[] = [];
+    for (const id of ['b-glc', 'b-rib', 'b-fru', 'a-ara', 'adenosine']) for (const axis of ['x', 'y'] as const) for (const deg of [20, 45, 70, 110, 220]) {
+      const doc = template(id);
+      doc.bulk(() => { addExplicitHydrogens(doc, [...doc.atoms.keys()]); });
+      let left = 0;
+      doc.edit('Turn', () => { left = sheetTurn(doc, doc.atoms.keys()).apply(doc, about(axis, deg), true); });
+      if (left) continue;
+      doc.edit('Hide', () => { toggleExplicitHydrogens(doc, doc.atoms.keys()); });
+      if (read(doc) !== named(NAMES[id])) wrong.push(`${id} ${axis} ${deg}: ${[...doc.atoms.values()].filter((a) => a.z === 1).length} H`);
     }
     expect(wrong).toEqual([]);
   });
