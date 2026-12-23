@@ -106,14 +106,16 @@ describe('a value stays under its heading', () => {
     sync(s, [a, b]);
     expect([tableOf(shared(s)), s.open.length]).toEqual([[['Substrate', 'Yield'], ['Benz', 'TYPED']], 0]);
   });
-  it('one whose heading is written another way is another column: what was typed in it waits', () => {
+  it('one whose heading alone was changed is the one it was; with anything else changed too it is another, and what was typed in it waits', () => {
     const full = withTable(['left', 'right', 'right'], ['Substrate', 'Yield', 'Temp'], ['Benz', '', ''], ['Tolu', '65', '']);
-    for (const is of ['Yield (%)', 'yield', 'Conversion']) for (const first of [0, 1]) {
+    for (const is of ['Yield (%)', 'yield', 'Conversion']) for (const more of [false, true]) for (const first of [0, 1]) {
       const [a, b, s] = team(full, 'a', 'b', 's');
-      table(a, (o) => { o.rows[0][1].text = is; }).save(); table(b, (o) => { o.rows[1][1].text = 'TYPED'; }).save();
+      table(a, (o) => { o.rows[0][1].text = is; if (more) o.rows[2][2].text = '80'; }).save(); table(b, (o) => { o.rows[1][1].text = 'TYPED'; }).save();
       sync(s, both(a, b)[first]);
-      expect(s.open.length).toBeGreaterThan(0);
       kept(s, 'TYPED');
+      // (under a heading that says another thing: whether it belongs there is asked)
+      if (!more) { expect([tableOf(shared(s))[1], s.open.map((c) => c.kind)]).toEqual([['Benz', 'TYPED', ''], is === 'Conversion' ? ['check'] : []]); continue; }
+      expect(s.open.length).toBeGreaterThan(0);
       expect(tableOf(shared(s)).slice(1).some((r) => r[tableOf(shared(s))[0].indexOf(is)] === 'TYPED')).toBe(false);
     }
   });

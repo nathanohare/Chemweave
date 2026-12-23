@@ -132,9 +132,13 @@ export function columnsOf(from: Cells, to: Cells, n: number, m: number, heads: r
   const was = headings(a, heads[0], n), is = headings(b, heads[1], m), wasAt = allPlaces(was), isAt = allPlaces(is);
   is.forEach((t, j) => { if (t && isAt.get(t)!.length === 1 && wasAt.get(t)?.length === 1) out[j] = wasAt.get(t)![0]; });
   if (n !== m) return out;
-  // (the only column without a heading got one, and nothing else is another now)
-  const other = was.flatMap((t, i) => (t !== is[i] ? [i] : [])), [c] = other;
-  if (other.length === 1 && !was[c] && wasAt.get('')!.length === 1 && isAt.get(is[c])!.length === 1 && a.own.length === b.own.length && a.own.slice(heads[0]).every((r, i) => !r[c] || r[c] === b.own[heads[1] + i]?.[c])) { out[c] = c; return out; }
+  // one heading was changed, and nothing else: the cells under it are the ones they were
+  const other = was.flatMap((t, i) => (t !== is[i] ? [i] : [])), [c] = other, said = (l: Read, h: number, k: number): string => JSON.stringify(l.own.slice(h).map((r) => r[k]));
+  if (other.length === 1 && is[c] && wasAt.get(was[c])!.length === 1 && isAt.get(is[c])!.length === 1 && a.own.length === b.own.length) {
+    const isAsIs = was.every((_, k) => said(a, heads[0], k) === said(b, heads[1], k)), isSaid = a.own.slice(heads[0]).some((r) => r[c]);
+    // (or it had none, and its cells were at most filled in. An empty column under another heading can be another one)
+    if (was[c] ? isAsIs && isSaid : a.own.slice(heads[0]).every((r, i) => !r[c] || r[c] === b.own[heads[1] + i][c])) { out[c] = c; return out; }
+  }
   if (other.length) return out;
   const bodyOf = (l: Read, h: number, c: number): string => JSON.stringify(l.own.slice(h).map((r) => r[c]));
   // (rows that are there as they were, or only filled in where they were)
@@ -183,14 +187,14 @@ export function rowsOf(from: Cells, to: Cells, cols: readonly (number | null)[],
     for (const l of fits) for (const j of l) times.set(j, (times.get(j) ?? 0) + 1);
     olds.forEach((l, k) => { if (fits[k].length === l.length && fits[k].every((j) => times.get(j) === 1)) l.forEach((i, x) => pair(i, fits[k][x])); });
   }
-  // the blank ones between two that are there, when there are as many as there were
+  // the blank ones between two that are there, when there are as many as there were, under what they were under
   const isGap = (i: number): boolean => a.own[i].every((t, c) => !t || isCount[c]);
   for (let j = heads[1]; j < to.length; j++) if (out[j] === null) {
     let end = j;
     while (end < to.length && out[end] === null) end++;
     const before = j > heads[1] ? out[j - 1]! : heads[0] - 1, after = end < to.length ? out[end]! : from.length;
     const x = body.filter((i) => i > before && i < after && left.has(i) && isGap(i)), y = bodyNow.filter((k) => k >= j && k < end && !isSaidNow(k));
-    if (x.length === y.length) x.forEach((i, k) => pair(i, y[k]));
+    if (x.length === y.length) x.forEach((i, k) => { if (isKnown(i) && at.every((c) => a.read[i][c] === b.read[y[k]][nowAt[c]])) pair(i, y[k]); });
     j = end;
   }
   return out;
