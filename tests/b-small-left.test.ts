@@ -77,7 +77,7 @@ describe('PubChem ▸ a racemate', () => {
     for (const g of ['&1:1,o1:3', '&1:1,&2:3,99,&2:1']) expect(askedAs(`C[C@@H](O)[C@H](N)C(=O)O |${g}|`)).toEqual([{ smiles: 'C[C@@H](O)[C@H](N)C(=O)O', as: 'drawn' }]);
     // (a group with no configuration drawn: no source needed)
     expect(askedAs('CC(N)C(=O)O |&1:1|')).toEqual([{ smiles: 'CC(N)C(=O)O' }]);
-    // (one enantiomer, which one unknown)
+    // (one enantiomer, which one unknown; no source needed: the SMILES given, as it is)
     expect(askedAs('C[C@H](N)C(=O)O |o1:1|')).toEqual([{ smiles: 'C[C@H](N)C(=O)O', as: 'drawn' }]);
     // (extras with no group in them are left off)
     expect(askedAs('C[C@H](N)C(=O)O |(0,0,;1,0,;1,1,;2,0,;3,0,;2,1,)|')).toEqual([{ smiles: 'C[C@H](N)C(=O)O' }]);
