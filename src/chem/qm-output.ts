@@ -477,17 +477,21 @@ const MAX_REORDERED = 1000;
 /** The most a distance between two atoms differs between two jobs, Å (turning or moving the whole molecule changes none). With the
  *  atoms listed in another order, also when only like atoms are swapped, the least it can be however they are matched
  *  (reorderedChange). 0 when a job printed no atoms, as
- *  nothing can be said, and null when the order differs in a molecule too large to match. */
-function geometryChange(a: QmAtom[], b: QmAtom[]): number | null {
+ *  nothing can be said, and null when the order differs in a molecule too large to match. `bound.least` is set when the number is only
+ *  the least the change can be. */
+function geometryChange(a: QmAtom[], b: QmAtom[], bound?: { least: boolean }): number | null {
   if (!a.length || a.length !== b.length) return 0;
-  if (a.some((x, i) => x.el !== b[i].el)) return a.length > MAX_REORDERED ? null : reorderedChange(a, b);
+  if (a.some((x, i) => x.el !== b[i].el)) {
+    if (bound) bound.least = true;
+    return a.length > MAX_REORDERED ? null : reorderedChange(a, b);
+  }
   let most = 0;
   for (let i = 0; i < a.length; i++) for (let j = 0; j < i; j++) most = Math.max(most, Math.abs(far(a, i, j) - far(b, i, j)));
   // (two hydrogens swapped, at one geometry otherwise or one close to it)
   if (most > SAME_GEOMETRY && a.length <= MAX_REORDERED) {
     const swapped = reorderedChange(a, b);
     if (swapped <= SAME_GEOMETRY) return 0;
-    if (swapped <= OTHER_GEOMETRY) return Math.min(most, swapped);
+    if (swapped <= OTHER_GEOMETRY && swapped < most) { if (bound) bound.least = true; return swapped; }
   }
   return most;
 }
@@ -665,8 +669,12 @@ function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinis
   const rootNote = rootLeft >= 0 ? [`The enthalpy and free energy of job ${no(rootLeft)} are on excited state ${stateName(parts[rootLeft])}, so they are not used with the energy of excited state ${stateName(e)} in job ${no(eIdx)}: the free energy needs a frequency job on that state.`] : [];
   const movedNote = movedLeft >= 0 ? [`The enthalpy and free energy of job ${no(movedLeft)} are at another geometry than the energy of job ${no(eIdx)} (${moveBetween(movedLeft) >= 0 ? `job ${no(moveBetween(movedLeft))} moved the atoms` : change[movedLeft] === null ? 'or may be: they list the atoms in another order, and are too large to compare' : 'their coordinates differ'}), so they are not used with it: the free energy needs a frequency job at the energy's geometry.`] : [];
   const near = tAt >= 0 ? change[tAt] ?? 0 : 0;
+  // (with the atoms in another order the change is the least it can be, so the note says so)
+  const nearBound = { least: false };
+  if (near > SAME_GEOMETRY) geometryChange(parts[tAt].atoms, e.atoms, nearBound);
+  const nearLeast = nearBound.least;
   const nearNote = out.free === null && out.enthalpy === null ? []
-    : near > SAME_GEOMETRY ? [`The coordinates of job ${no(tAt)} (frequencies) and job ${no(eIdx)} (energy) differ by up to ${near.toFixed(2)} Å, so the enthalpy and free energy are approximate.`] : [];
+    : near > SAME_GEOMETRY ? [`The coordinates of job ${no(tAt)} (frequencies) and job ${no(eIdx)} (energy) differ by ${nearLeast ? 'at least' : 'up to'} ${near.toFixed(2)} Å, so the enthalpy and free energy are approximate.`] : [];
   const others = other.length ? [`${other.length > 1 ? 'Jobs' : 'Job'} ${other.join(', ')} of the log ${other.length > 1 ? 'are' : 'is'} on another molecule: not used.`] : [];
   const notes = [out.note, ...later, ...unused, ...movedNote, ...nearNote, ...stateNote, ...ground, ...rootNote, ...others, ...parts.filter((p) => p !== e).map((p) => p.note)].filter(Boolean);
   if (notes.length) out.note = [...new Set(notes)].join(' ');

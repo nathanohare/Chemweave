@@ -27,7 +27,7 @@ const shiftsBefore = (numbers: string, label: string | undefined): boolean => {
   return most > 30 || (label !== undefined && most > Number(label));
 };
 /** The first of two or more labels each with a comma after it, "C1, 171.36, C2, 60.5", "C1, 171.36 (C=O), C2, 60.5": withoutListLabels takes them all. */
-const COMMA_LABELED = /^\s*([CH])-?\d{1,2}[a-z'′″]{0,2}\s{0,2},\s{0,3}\d{1,3}\.\d{1,3}\s{0,3}(?:\([^()]{0,60}\)\s{0,3})?[,;]\s{0,3}\1-?\d{1,2}[a-z'′″]{0,2}\s{0,2},\s{0,3}\d{1,3}\.\d/;
+const COMMA_LABELED = /^\s*([CH])-?\d{1,2}[a-z'′″]{0,2}\s{0,2},\s{0,3}\d{1,3}\.\d{1,3}\s{0,3}(?:\([^()]{0,60}\)\s{0,3})?[,;]\s{0,3}\1-?\d{1,2}[a-z'′″]{0,2}\s{0,2},\s{0,3}\d{1,3}\.\d|^\s*([CH])-?\d{1,2}[a-z'′″]{0,2}\s{0,2},\s{0,3}(?:3[1-9]|[4-9]\d|[12]\d\d)\s{0,3}(?:\([^()]{0,60}\)\s{0,3})?[,;]\s{0,3}\2-?\d{1,2}[a-z'′″]{0,2}\s{0,2},\s{0,3}\d{1,3}(?![\d:=])/;
 
 /** Whether the dash after the number of "δC76 – 77.5" is a range's, the C being the heading's: a number too large for a label; or, with the C
  *  right after the δ, a multiplet's, "δC20 – 30 (m)", or in a list with no other label one of whole numbers or close by, "δC20 – 21.5".

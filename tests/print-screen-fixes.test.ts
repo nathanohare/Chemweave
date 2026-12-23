@@ -300,11 +300,13 @@ describe('printing a spreadsheet', () => {
   });
   it('says so rather than freeze when the titles to repeat are a page of a million cells', () => {
     const wb = new Workbook(['Sheet1']);
-    wb.sheet.pageSetup = { printArea: [{ r1: 0, c1: 0, r2: 50_000, c2: 20 }], titleRows: [0, 400_000] } as never;
+    wb.sheet.pageSetup = { printArea: [{ r1: 0, c1: 0, r2: 450_000, c2: 9 }], titleRows: [0, 400_000] } as never;
     const got = printSheet(wb, wb.sheet, deps, { file: 'a.xlsx' })!;
     const pages = Array.from({ length: got.count }, (_, i) => ({ get html() { return got.page(i); }, get cells() { return got.cells(i); }, w: got.w, h: got.h }));
-    const said = sheetsOf({ pages }, { ...defaultOptions('sheet'), which: 'custom', range: '1' }, { sheet: {} as PrintSource['sheet'] });
+    const said = sheetsOf({ pages }, { ...defaultOptions('sheet'), which: 'custom', range: String(got.count) }, { sheet: {} as PrintSource['sheet'] });
+    // (the last page repeats them; the first, which they are on, doesn't, and prints)
     expect(said).toMatchObject({ error: expect.stringContaining('Print Titles') });
+    expect(got.cells(0)).toBeLessThan(1000);
     expect(deps.cellHtml).not.toHaveBeenCalled();
   });
   it('refuses a print area of millions of pages without listing them', () => {

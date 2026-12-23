@@ -22,11 +22,11 @@ import { chargeDigitAt } from './typed-charge';
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, isOxideBond, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
 import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, lowestValence, metalBondRoom, metalFormula, roundComplex, groupNumber, valenceOfBonds } from './elements';
 import { labelBridge } from './diatomic-bridge';
-import { DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize } from './labels';
+import { DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize, type MiniGraph } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
 import { hapticAllene, metalCarbonyl } from './hapto';
 import { lineLigands, neutralHeteroring } from './hapto-kekule';
-import { ionCharge } from './species';
+import { FIXED_CATIONS, ionCharge } from './species';
 import { labelWithoutCharge } from './hydrogen-count';
 import { metalEnds } from './later-joins';
 import { drawnAsSingle } from './aromatic';
@@ -200,20 +200,30 @@ const MAX_LABEL_LIGANDS = 24;
  * metal and its ligands, or null when the label isn't one metal followed by ligands. (A charge typed at
  * its end, PdCl3−, is the metal's charge, not a ligand: countElectrons.)
  */
-function metalLabelParts(label: string): { z: number; ligands: string[]; orders: number[]; /** The anions beside the complex: BF4. */ counter: { name: string; minus: number }[] } | null {
+function metalLabelParts(label: string, charged = false): LabelParts | null {
   label = label.trim();
-  if (/[+\-−]$/.test(label)) {
+  // (solvent after a raised dot: read only where the label says what is on the metal, as [Cu(NH3)4]SO4·H2O does
+  // and CuSO4·5H2O, with four of its waters on the copper, doesn't)
+  const { main, beside } = splitBeside(label);
+  if (beside.length) {
+    const parts = metalLabelParts(main, charged);
+    return parts?.sealed ? { ...parts, beside } : null;
+  }
+  // (a phosphine or an amide whose letters spell a metal, [PtBu2Me], [NiPr2], is no complex)
+  if (label.startsWith('[') && (startsAsGroup(label) || /^\[Pt-?Bu(?:\d?|2(?:Me|Et|Ph|Cy|H)|(?:Me|Et|Ph|Cy|H)2)\]$/.test(label))) return null;
+  // (a complex in its square brackets, with what stands beside it: [Cu(MeCN)4]BF4, K2[PtCl4], [Fe(CO)5])
+  const boxed = bracketedComplex(label);
+  if (!boxed) {
+    const salt = alkaliSaltParts(label);
+    if (salt) return salt;
+  }
+  if (boxed) label = boxed.ion;
+  else if (/[+\-−]$/.test(label)) {
     // (Pd(PPh3)22+ is two phosphines and 2+; of two digits that can't be told apart, Fe(CO)12−, neither is read)
     if (/\D\d{2,}[+\-−]$/.test(label) && chargeDigitAt(label) === undefined) return null;
     label = label.slice(0, tokenize(label).at(-1)?.chargeAt);
-    // (an ion in brackets of its own, [PtCl4]2−; not [Pd]+, a metal whose ligands aren't said)
-    label = /^\[([A-Z][a-z]?[^a-z[\]][^[\]]*)\]$/.exec(label)?.[1] ?? label;
+    charged = true;
   }
-  // (a neutral complex in square brackets, [Pd(OAc)2]; not a phosphine whose letters spell platinum, [PtBu2Me])
-  else if (!startsAsGroup(label) && !/^\[Pt-?Bu(?:\d?|2(?:Me|Et|Ph|Cy|H)|(?:Me|Et|Ph|Cy|H)2)\]$/.test(label)) label = /^\[([A-Z][a-z]?[^a-z[\]][^[\]]*)\]$/.exec(label)?.[1] ?? label;
-  // (a complex ion in its square brackets, [Cu(MeCN)4]BF4, with its counterions after it)
-  const salt = saltLabel(label), counter = salt?.counter ?? [];
-  if (salt) label = salt.ion;
   if (!NICKNAMES[label]) label = metalFormula(roundComplex(label) ?? label);
   // (AgMeSO3, CuSO3Ph and CuCF3SO3: one sulfonate each, a −1 ligand as OMs is; labels.ts, metalAnions)
   label = label.replace(/^([A-Z][a-z]?(?:\([A-Za-z\d-]{1,12}\)\d?){0,4}(?:OH|Cl|Br|I|F)?)(?:(?:CF3|CH3|Me|Et|Ph|Tol|C6H4(?:Me|CH3)|C6[HF]5|C4F9|(?:[nit]-?)?(?:Pr|Bu)|Bn|Cy|Mes)SO3|SO3(?:CF3|CH3|Me|Et|Ph|Tol|C6H4(?:Me|CH3)|C6[HF]5|C4F9|(?:[nit]-?)?(?:Pr|Bu)|Bn|Cy|Mes)|O3S(?:CF3|CH3|Me|Et|Ph|Tol|C6H4(?:Me|CH3)|C6[HF]5|C4F9|(?:[nit]-?)?(?:Pr|Bu)|Bn|Cy|Mes))(?=$|[([])/, '$1(OMs)').replace(/^([A-Z][a-z]?)SO3(?=\()/, '$1(SO3)')
@@ -269,12 +279,107 @@ function metalLabelParts(label: string): { z: number; ligands: string[]; orders:
     for (let k = 0; k < n; k++) { ligands.push(name); orders.push(order); }
     rest = rest.slice(used);
   }
-  // (a BF4 or PF6 written after the ligands, Cu(MeCN)4BF4, is a counterion too)
-  const inner = ligands.map((l) => !COUNTER_ANIONS.has(l));
+  // (an N and an O with no bracket between them may be a nitrosyl, the NO of [Fe(CN)5NO]2−, or a nitride and
+  // oxides: not read)
+  if (ligands.includes('N') && ligands.includes('O')) return null;
+  if (boxed) return boxedParts(boxed, { z, ligands, orders });
+  // (a BF4 or PF6 written after the ligands, Cu(MeCN)4BF4, is a counterion too, and so is every anion
+  // of a metal whose places are taken, Co(NH3)6Cl3)
+  // (not where a charge is given: the 2+ of Pt(NH3)4Cl2 is what its other counterions leave, and the chlorides are on it)
+  const full = !charged && placesTaken(z, ligands, orders);
+  const inner = ligands.map((l) => !COUNTER_ANIONS.has(l) && !(full && SALT_ANIONS.has(l)));
   return {
     z, ligands: ligands.filter((_l, k) => inner[k]), orders: orders.filter((_o, k) => inner[k]),
-    counter: [...counter, ...ligands.filter((_l, k) => !inner[k]).map((name) => ({ name, minus: 1 }))],
+    counter: ligands.filter((_l, k) => !inner[k]).map((name) => ({ name, minus: SALT_ANIONS.get(name) ?? 1 })), beside: [], sealed: full,
   };
+}
+
+/** What a metal's label is read as (metalLabelParts). */
+interface LabelParts {
+  z: number;
+  ligands: string[];
+  /** How many bonds to the metal each ligand makes. */
+  orders: number[];
+  /** The ions beside the complex, each with the charge it takes (BF4 1, a K+ −1). */
+  counter: { name: string; minus: number }[];
+  /** What else stands beside it, after a raised dot: the H2O of [Ru(bpy)3]Cl2·6H2O. */
+  beside: string[];
+  /** Whether the label says which ligands are on the metal: by brackets, a cation before it, or places all taken. */
+  sealed: boolean;
+  /** The complex's own charge, where the label says it or its counterions do; otherwise the counterions' sum or the atom's. */
+  charge?: number;
+}
+
+/** The L and X the ligands of a label give, each as countElectrons reads it. */
+const labelSum = (ligands: string[], orders: number[]) => ligands.reduce((t, name, k) => {
+  const c = labelClass(name, orders[k], 0);
+  return { l: t.l + c.l, x: t.x + c.x };
+}, { l: 0, x: 0 });
+
+/**
+ * Whether the neutral donors written on a metal take all its places, so that the anions written with them
+ * are counterions though no brackets say so: six pairs, where the anions would take it past 18 electrons
+ * (Co(NH3)6Cl3 is hexaamminecobalt(III) chloride, Ru(bpy)3Cl2 tris(bipyridine)ruthenium(II) chloride; not
+ * a seven-coordinate TaCl(CO)3(PMe3)3, with 18), or four on Pd(II) or Pt(II), which is square
+ * planar (Pt(NH3)4Cl2) (Housecroft and Sharpe, Inorganic Chemistry, 5th ed., 2018, chapters 7 and 20 to 22).
+ */
+function placesTaken(z: number, ligands: string[], orders: number[]): boolean {
+  const anion = ligands.map((l) => SALT_ANIONS.has(l));
+  if (!anion.includes(true)) return false;
+  const { l, x } = labelSum(ligands.filter((_l, k) => !anion[k]), orders.filter((_o, k) => !anion[k]));
+  if (x) return false;
+  const minus = ligands.reduce((t, name) => t + (SALT_ANIONS.get(name) ?? 0), 0);
+  // (an anion on the metal gives one electron for each charge, counted neutral)
+  return (l === 6 && (groupNumber(z) ?? 0) + 2 * l + minus > 18) || (l === 4 && minus === 2 && (z === 46 || z === 78));
+}
+
+/** A bracketed complex's own ligands and what stands beside it, or null where they can't be told apart. */
+function boxedParts(boxed: BoxedComplex, read: { z: number; ligands: string[]; orders: number[] }): LabelParts | null {
+  let { counter } = boxed;
+  const { x } = labelSum(read.ligands, read.orders);
+  // (two of an ion with a halide or another X on it, [Cp*RhCl]2(PF6)2, may be a dimer it bridges)
+  if (boxed.count > 1 && x) return null;
+  // (I3 with no brackets of its own is three iodides on an ammine, [Co(NH3)6]I3, as Cl3 is, and one triiodide
+  // otherwise: [FeCp2]I3, [Cu(bpy)2]I3, [Rh(COD)2]I3)
+  if (boxed.iodides && !(boxed.count === 1 && takesThreeIodides(read.z, read.ligands, x))) counter = [{ name: 'I3', minus: 1 }];
+  const sum = counter.reduce((t, c) => t + c.minus, 0);
+  if (sum % boxed.count) return null;
+  return { ...read, counter, beside: [], sealed: true, charge: boxed.charge ?? (counter.length ? sum / boxed.count : undefined) };
+}
+
+/** The ligands of the classical ammine, aqua and halide complexes, whose metals are commonly 3+ (Housecroft and Sharpe, 5th ed., 2018, chapter 21). */
+const HARD_LIGANDS: ReadonlySet<string> = new Set(['NH3', 'H2O', 'OH2', 'en', 'py', 'bpy', 'bipy', 'phen', 'MeCN', 'NCMe', 'F', 'Cl', 'Br', 'I', 'OH']);
+
+/** Whether a complex of these ligands, with `x` X among them, takes three iodides: metal(III), or Pt(IV) and Pd(IV); not Ni, Cu, Ag or the zinc group, seldom 3+. */
+const takesThreeIodides = (z: number, ligands: string[], x: number): boolean => ligands.every((l) => HARD_LIGANDS.has(l))
+  && ([46, 78].includes(z) ? x === 1 : x === 0 && ![28, 29, 47, 30, 48, 80].includes(z));
+
+/** The cations a label starts with (the K2 of K2[PtCl4] or K2PtCl4), as counterions, and where the complex starts after them. */
+function leadingCations(label: string): { counter: { name: string; minus: number }[]; end: number } {
+  const counter: { name: string; minus: number }[] = [];
+  const re = /([A-Z][a-z]?)([2-9]?)(?=[A-Z[])/y;
+  let end = 0;
+  for (;;) { // bounded: each pass reads one more symbol of the label, or returns
+    re.lastIndex = end;
+    const t = re.exec(label), plus = t ? FIXED_CATIONS[t[1]] : undefined;
+    if (!t || !plus) return { counter, end };
+    for (let k = 0; k < Number(t[2] || 1); k++) counter.push({ name: t[1], minus: -plus });
+    end = re.lastIndex;
+  }
+}
+
+/**
+ * A complex anion of a d-block metal written after its cation with no brackets, K2PtCl4 or KMnO4; null for any
+ * other label: LiNiPr2, K2CO3, LiAlH4, or a solid with no such ion in it (BaTiO3, LiCoO2, LiFePO4).
+ */
+function alkaliSaltParts(label: string): LabelParts | null {
+  const { counter, end } = leadingCations(label);
+  const rest = label.slice(end), z = counter.length && !/^\[|[+\-−]$/.test(rest) ? leadingMetal(rest) : null, g = z === null ? null : groupNumber(z);
+  if (g === null || g < 3 || g > 12) return null;
+  const parts = metalLabelParts(rest);
+  if (!parts || parts.z !== z || parts.ligands.length < 2 || parts.counter.length) return null;
+  if (parts.ligands.length !== 4 && parts.ligands.every((l) => BARE_ION[elementNumber(l) ?? 0])) return null;
+  return { ...parts, counter, sealed: true, charge: counter.reduce((t, c) => t + c.minus, 0) };
 }
 
 /**
@@ -300,28 +405,82 @@ const SPELLED_ANIONS: Record<string, number> = Object.assign(Object.create(null)
  * tetrakis(acetonitrile)copper(I) hexafluorophosphate, [Cu(MeCN)4]PF6 (Inorg. Synth. 1990, 28, 68):
  * one written in a metal's label is its counterion, with a charge of 1− each, not a ligand.
  */
-const COUNTER_ANIONS = new Set(['BF4', 'PF6', 'SbF6', 'AsF6', 'BPh4', 'BArF', 'BArF4']);
+const COUNTER_ANIONS = new Set(['BF4', 'PF6', 'SbF6', 'AsF6', 'BPh4', 'BAr4', 'B(C6F5)4', 'BArF', 'BArF4', 'BArF20', 'BArF24']);
 
 /** Other anions written after a complex ion in its square brackets, [Co(NH3)6]Cl3 or [Cu(MeCN)4]OTf, and their charges: in the label's text these are ligands. */
 const SALT_ANIONS = new Map<string, number>([...[...COUNTER_ANIONS].map((x) => [x, 1] as const),
-  ...['F', 'Cl', 'Br', 'I', 'OTf', 'TfO', 'NTf2', 'Tf2N', 'ClO4', 'NO3', 'OAc', 'OMs', 'OTs', 'CF3SO3', 'BPh4', 'OH', 'CN', 'SCN', 'N3', 'I3'].map((x) => [x, 1] as const), ['SO4', 2], ['CO3', 2], ['S2O8', 2], ['PO4', 3]]);
+  ...['F', 'Cl', 'Br', 'I', 'OTf', 'TfO', 'NTf2', 'Tf2N', 'ClO4', 'NO3', 'OAc', 'OMs', 'OTs', 'CF3SO3', 'OH', 'CN', 'SCN', 'N3', 'HSO4', 'HCO3', 'ReO4'].map((x) => [x, 1] as const),
+  ['SO4', 2], ['CO3', 2], ['S2O8', 2], ['PO4', 3]]);
 
-/** A complex ion in square brackets with its counterions after it, in brackets of their own or not ([Cu(MeCN)4]BF4, [Pd(MeCN)4][BF4]2, [Co(NH3)6]Cl3); null for any other label ([RhCl(COD)]2, [Pd]Cl). */
-function saltLabel(label: string): { ion: string; counter: { name: string; minus: number }[] } | null {
-  const m = /^\[([^[\]]{3,80})\](?:\(([A-Za-z0-9]+)\)(\d?)|\[([A-Za-z0-9]+)\](\d?)|([A-Za-z0-9]+))$/.exec(label);
-  // (a metal alone in the brackets, [Pd]Cl, is one with ligands left out: what follows is on it)
+/** A complex in square brackets and what stands beside it (bracketedComplex). */
+interface BoxedComplex {
+  ion: string;
+  /** How many of it there are for its counterions: the 2 of [Co(NH3)6]2(SO4)3. */
+  count: number;
+  /** The charge written on it. */
+  charge?: number;
+  counter: { name: string; minus: number }[];
+  /** Its counterions are written I3, with no brackets: three iodides or a triiodide. */
+  iodides: boolean;
+}
+
+/**
+ * A complex in square brackets, neutral ([Fe(CO)5]) or an ion with its charge or its counterions, before it
+ * (K2[PtCl4]) or after it, in brackets of their own or not ([Cu(MeCN)4]BF4, [Pd(MeCN)4][BF4]2,
+ * [Co(NH3)6]Cl3, [Cu(MeCN)4]+PF6−). Null for any other label ([RhCl(COD)]2, a dimer; [Pd]Cl, a metal alone, with
+ * ligands left out, which what follows is on).
+ */
+function bracketedComplex(label: string): BoxedComplex | null {
+  const before = leadingCations(label);
+  const m = /^\[([^[\]]{3,80})\](.{0,40})$/.exec(label.slice(before.end).trim());
   if (!m || !/[(A-Z]/.test(m[1].slice(1))) return null;
-  let name = m[2] ?? m[4] ?? m[6], n = Number(m[3] || m[5] || 1);
-  // (Cl3 of [Co(NH3)6]Cl3: three chlorides; NO3 or ClO4 is one)
-  const counted = m[6] && !SALT_ANIONS.has(name) ? /^(F|Cl|Br|I)([2-9])$/.exec(name) : null;
-  if (counted) [name, n] = [counted[1], Number(counted[2])];
-  const minus = SALT_ANIONS.get(name);
-  return minus && n ? { ion: m[1], counter: Array.from({ length: n }, () => ({ name, minus })) } : null;
+  // (its charge, 2+ or ++)
+  const q = /^(?:(\d)([+\-−])|\++|[-−]+)/.exec(m[2]);
+  const charge = q ? Number(q[1] ?? q[0].length) * (q[0].includes('+') ? 1 : -1) : undefined;
+  const n = q ? null : /^[2-9](?=[A-Z([])/.exec(m[2])?.[0];
+  const after = anionsIn(m[2].slice(q?.[0].length ?? n?.length ?? 0).trim());
+  if (!after || charge === 0) return null;
+  return { ion: m[1], count: Number(n ?? 1), charge, counter: [...before.counter, ...after.counter], iodides: after.iodides };
+}
+
+/** A label and the solvent of crystallization written after it, each after a raised dot (the H2O of [Ru(bpy)3]Cl2·6H2O): none where what follows a dot is an anion or a halogen. */
+function splitBeside(label: string): { main: string; beside: string[] } {
+  const [main, ...rest] = label.split(/[·•∙⋅]/);
+  const beside: string[] = [];
+  for (const text of rest) {
+    const name = /^(?:\d{1,2}(?:\.\d{1,2})?|\d\/\d|[nx])? ?([A-Za-z][A-Za-z0-9()]{1,19})$/.exec(text.trim())?.[1];
+    if (!name || SALT_ANIONS.has(name) || /^(?:F|Cl|Br|I)\d?$/.test(name)) return { main: label, beside: [] };
+    beside.push(name);
+  }
+  return { main: main.trim(), beside };
+}
+
+/** The anions written after a complex ion, one name and its count (Cl3, ClO4, (SO4)3, [BF4]2, 2PF6−), with a minus or none; null for any other text. */
+function anionsIn(text: string): { counter: { name: string; minus: number }[]; iodides: boolean } | null {
+  if (!text) return { counter: [], iodides: false };
+  // (a charge typed on the anion is its own: PF6−, SO42−)
+  const minusOf = (name: string): [string, number] | null => {
+    for (const bare of [name, name.replace(/[\-−]$/, ''), name.replace(/[2-9][\-−]$/, '')]) { const minus = SALT_ANIONS.get(bare); if (minus) return [bare, minus]; }
+    return null;
+  };
+  const boxed = /^(?:\((.{1,20})\)|\[(.{1,20})\])([2-9]?)$/.exec(text), inside = boxed?.[1] ?? boxed?.[2];
+  // (a triiodide: I3 in brackets or with its one minus)
+  const triiodide = (name: string | undefined) => (name === 'I3−' || name === 'I3-' || (name === 'I3' && !!boxed) ? ['I3', 1] as [string, number] : null);
+  let found = triiodide(inside ?? text) ?? minusOf(inside ?? text), n = Number(boxed?.[3] || 1);
+  let iodides = false;
+  if (!found) {
+    // (Cl3 of [Co(NH3)6]Cl3: three chlorides; NO3 or ClO4 is one; 2PF6−, two)
+    const counted = /^(F|Cl|Br|I)([2-9])$/.exec(text), ahead = /^([2-9])\s?(.+)$/.exec(text);
+    if (counted) { found = [counted[1], 1]; n = Number(counted[2]); iodides = text === 'I3'; }
+    else if (ahead) { found = triiodide(ahead[2]) ?? minusOf(ahead[2]); n = Number(ahead[1]); }
+  }
+  const [name, minus] = found ?? [];
+  return name !== undefined && minus ? { counter: Array.from({ length: n }, () => ({ name, minus })), iodides } : null;
 }
 
 /** The longest of SPELLED_ANIONS and COUNTER_ANIONS that `text` starts with, ending where a capital, a bracket or the end follows. */
 function spelledAnionAt(text: string): string | null {
-  for (let len = Math.min(text.length, 7); len >= 3; len--) {
+  for (let len = Math.min(text.length, 8); len >= 3; len--) {
     const head = text.slice(0, len);
     // (a sulfite only as the last of them: PdSO3Me is a methanesulfonate)
     if (head === 'SO3' && text.length > len && text[len] !== ')') continue;
@@ -561,8 +720,9 @@ function labelOxo(z: number, ligands: string[], charge = 0): boolean {
   // (every bare one is the same element, so each other ligand is checked against the first; an
   // alkyl or aryl, one X joined by its carbon, may be beside them as a halide may: ReO3Me,
   // methyltrioxorhenium, is Re(VII); and an anion written out, SPELLED_ANIONS: VOSO4, vanadyl
-  // sulfate, is V(IV) (Greenwood & Earnshaw, 2nd ed., 1997, ch. 22))
-  if (!oxoMetal && ligands.some((l) => l !== bare[0] && SPELLED_ANIONS[l] === undefined && !HALOGENS.has(elementNumber(l) ?? 0) && !carbonX(l))) return false;
+  // sulfate, is V(IV) (Greenwood & Earnshaw, 2nd ed., 1997, ch. 22); and a hydroxide: K2[OsO2(OH)4], potassium
+  // osmate, is Os(VI) (ibid., ch. 25))
+  if (!oxoMetal && ligands.some((l) => l !== bare[0] && SPELLED_ANIONS[l] === undefined && l !== 'OH' && !HALOGENS.has(elementNumber(l) ?? 0) && !carbonX(l))) return false;
   const e = elementNumber(bare[0])!;
   if (e !== 8 && e !== 7 && e !== 15 && bare.length === 2 && !besides && g >= 7 && g <= 10 && z !== 43 && z !== 75 && z !== 78) return false;
   // (Cu(III)/Au(III); Zn, Cd, Hg(II); and no more than the metal is known in, nickel's 4, not its group's 10)
@@ -662,18 +822,24 @@ export function genericMetalNotes(doc: Doc, atoms: Iterable<number>): string[] {
     // (not a group that starts with M, MOM, MEM, MMTr, MPM, MTBE, MIDA, MVK (isMetalLabel), one
     // whose name starts the label (MOMO, MOMCl), molecular sieves (MS) or the like)
     if (!isMetalLabel(label) || nicknameAt(label) || NOT_GENERIC_M.has(label)) continue;
-    const m = /^(?:\[M\]|M)(?![a-z])(.+)$/.exec(label);
+    const m = /^(?:\[M\]|(\[?)M)(?![a-z\]])(.+)$/.exec(label);
     // (read for its ligands as if a real metal stood there: only a label that is M and ligands,
     // each an abbreviation or non-metal atoms, so MCPBA, with an "A", and MW, M and W, are none)
-    const parts = m ? metalLabelParts('Pd' + m[1]) : null;
+    const parts = m ? metalLabelParts((m[1] ?? '') + 'Pd' + m[2]) : null;
     if (!parts?.ligands.length || !parts.ligands.every(readsAsLigand)) continue;
     // (and written as ligands are, with brackets or counts, or each a ligand's name: letters that only
     // happen to be non-metal symbols, MOPS or MPS, are another abbreviation)
-    if (!/[([\d]/.test(m![1]) && !parts.ligands.every(namedLigand)) continue;
+    if (!/[([\d]/.test(m![2]) && !parts.ligands.every(namedLigand)) continue;
     const note = `The label ${label} names no one metal (M), so its electrons aren't counted. Type the metal's symbol in its place to count them.`;
     if (!out.includes(note)) out.push(note);
   }
   return out;
+}
+
+/** Whether two groups have the same heavy atoms, whatever their charges and hydrogens. */
+function sameHeavyAtoms(p: MiniGraph | null, q: MiniGraph): boolean {
+  const list = (g: MiniGraph) => g.atoms.map((x) => x.z).filter((z) => z !== 1).sort((x, y) => x - y).join();
+  return !!p && list(p) === list(q);
 }
 
 /** The class a ligand's label stands for (acac LX), when its name is that ligand's: undefined for a name over some other group (countElectrons). */
@@ -682,9 +848,15 @@ function knownClass(a: Atom): { l: number; x: number; hapto?: number } | undefin
   const asClass = LABEL_CLASS[a.label];
   const lib = asClass ? undefined : ligandByAbbr(a.label);
   const cls = asClass ?? (lib && { l: lib.l, x: lib.x, ...(lib.hapto ? { hapto: lib.hapto } : {}) });
+  const minus = a.group ? -ionCharge({ ...a, charge: 0 }) : 0;
   // (one that gives a single X only over its anion, OAc over [O-]C(C)=O: over acetic acid it gives a lone pair)
-  const anion = cls && !cls.l && !!a.group && ionCharge({ ...a, charge: 0 }) < 0;
-  return cls && (nameStandsForGroup(a) || (!cls.hapto && (cls.l + cls.x > 1 || anion) && sameDonorAtoms(a))) ? cls : undefined;
+  if (cls && (nameStandsForGroup(a) || (!cls.hapto && (cls.l + cls.x > 1 || (!cls.l && minus > 0)) && sameDonorAtoms(a)))) return cls;
+  const kept = minus > 0 ? atomLabelGraph(a, 0) : null;
+  if (!kept) return undefined;
+  // (a ligand kept as its anion, Cp over [CH-]1C=CC=C1, is that ligand, L₂X)
+  if (cls && cls.x === minus && sameHeavyAtoms(labelGraph(a.label), kept)) return cls;
+  // (any other anion joined by its charged atom, O2CMe, OMs, CN or NMe2, gives the one X it gives drawn out on the same bond)
+  return minus === 1 && kept.atoms[0]?.charge === -1 && !cls?.hapto ? { l: 0, x: 1 } : undefined;
 }
 
 /**
@@ -776,7 +948,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     if (a.label) {
       // (only a label that starts with a metal: ClPd or ClAlEt2 is the metal written last, below, not a
       // chlorine with a Pd or Al ligand; outside review of PR #1318)
-      const read = metalLabelParts(a.label);
+      const read = metalLabelParts(a.label, !!a.charge || sanitizeEcount(a.ecount)?.charge !== undefined);
       const parts = read && isMetal(read.z) ? read : metalLastParts(a.label);
       if (parts) z = parts.z;
       else {
@@ -785,6 +957,9 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         // (or written with the metal last, Me2Al or Et2AlCl: the metal it is bonded by, as isMetalAtom and
         // the molfile writer read it)
         const head = NICKNAMES[a.label] ? undefined : labelGraph(a.label, 1)?.atoms[0];
+        // (nor the potassium of an unread complex anion's salt, K2Cr2O7 or K2[Pd2Cl6])
+        const text = a.label.trim(), { end } = leadingCations(text);
+        if (end && leadingMetal(text.slice(end)) !== null) continue;
         const lead = leadingMetal(a.label) ?? (head && !head.dummy && isMetal(head.z) ? head.z : null);
         if (lead === null) continue;
         z = lead;
@@ -792,10 +967,17 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       }
       metalZ.set(m, z);
       // (the complex has the charge opposite to its counterions', unless one is given beside the label)
+      // (typed on the complex itself: the minus at the end of [Cu(MeCN)4]+PF6− is the counterion's)
+      const q = parts?.charge ?? (parts?.counter.length ? parts.counter.reduce((t, c) => t + c.minus, 0) : undefined), typed = chargeAt(m);
+      if (q !== undefined && (!typed || (parts?.charge !== undefined && !a.charge))) { metalCharge.set(m, q); count(drawn, m, q - typed); }
       if (parts?.counter.length) {
-        const q = parts.counter.reduce((t, c) => t + c.minus, 0);
-        if (!chargeAt(m)) { metalCharge.set(m, q); count(drawn, m, q); }
-        notes.get(m)!.push(`${[...new Set(parts.counter.map((c) => c.name))].join(' and ')} is counted as a counterion, not as a ligand.`);
+        const names = [...new Set(parts.counter.map((c) => c.name))].map(typeText);
+        notes.get(m)!.push(`${names.join(' and ')} ${names.length > 1 ? 'are counted as counterions, not as ligands' : 'is counted as a counterion, not as a ligand'}.`);
+        if (/\]I3(?![\d+\-−])/.test(a.label)) notes.get(m)!.push(parts.counter.some((c) => c.name === 'I3') ? 'I₃ is read as one triiodide.' : 'I₃ is read as three iodides. Type it as (I3) for one triiodide.');
+      }
+      if (parts?.beside.length) {
+        const names = [...new Set(parts.beside)].map(typeText);
+        notes.get(m)!.push(`${names.join(' and ')} after the dot ${names.length > 1 ? 'are' : 'is'} left out of the count.`);
       }
       const oxo = parts ? labelOxo(z, parts.ligands, chargeAt(m)) : false;
       const beside = (parts?.ligands ?? []).map((l) => (l === 'O2' || elementNumber(l) === 8 ? 2 : labelClass(l, 1, 0).x)).reduce((t, x) => t + x, 0);
@@ -968,7 +1150,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         // its O gives one metal a bond; two bonds to one metal are its two O, LX; and one with a dative bond to another metal
         // has its X, and so its charge, on the metal of the plain bond)
         if (!known.hapto && !known.l && known.x === 1 && toMetal.length >= 2 && plain.every((b) => b.order === 1)) { share1(a.label, 1, plain); continue; }
-        for (const b of plain) { add(metalOf(b), { name: a.label, ...known, z: 0, ...(known.x === 1 && !known.l && keptAnions.get(id) && !nameStandsForGroup(a) ? { setBy: 'L' } : {}) }); xSoFar.set(metalOf(b), xSoFar.get(metalOf(b))! + known.x); credit(id, known.x); if (known.x) ownCounted.add(id); }
+        for (const b of plain) { add(metalOf(b), { name: a.label, ...known, z: 0, ...(known.x === 1 && !known.l && keptAnions.get(id) && (!nameStandsForGroup(a) || !(LABEL_CLASS[a.label!] ?? ligandByAbbr(a.label!))) ? { setBy: 'L' } : {}) }); xSoFar.set(metalOf(b), xSoFar.get(metalOf(b))! + known.x); credit(id, known.x); if (known.x) ownCounted.add(id); }
         continue;
       }
       // (a contracted label is read by the group it keeps, not its text; a label written with its
@@ -1272,7 +1454,8 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     // a type set by hand for a ligand (ligandKey) takes the place of the one worked out
     // (one kept by L only where no ligand of its name gives L: a bridging acetate's own type is not a terminal one's)
     const gives = new Set(rows.get(m)!.flatMap((r) => (r.auto === 'L' ? [r.name] : [])));
-    for (const r of rows.get(m)!) if (r.setBy === 'L' && gives.has(r.name)) delete r.setBy;
+    // (nor one whose type was set as an X's, while an acetate that gave L was there)
+    for (const r of rows.get(m)!) if (r.setBy === 'L' && (gives.has(r.name) || (settings.types && settings.types[typeKey(r.name, 'L')] === undefined && settings.types[typeKey(r.name, r.auto)] !== undefined))) delete r.setBy;
     for (const r of rows.get(m)!) {
       const own = r.mm ? null : settings.types?.[ligandKey(r)];
       const t = own ? parseType(own) : null;
