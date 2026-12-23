@@ -17,6 +17,7 @@ import type { Value } from './values';
 import { isError } from './values';
 import { dateKind, formatValue } from './numfmt';
 import type { FitKind } from './fit';
+import type { EnergyUnit } from '../energy-unit';
 import { pushAll } from '../io/min-max';
 import { chemPieces, showsChem, type Piece } from './cell-text';
 import { runsOf } from './rich-text';
@@ -34,6 +35,8 @@ export interface SeriesFit {
   intercept?: number;
   /** Arrhenius and Eyring fits: the x values are temperatures in °C (else kelvin). */
   celsius?: boolean;
+  /** Arrhenius and Eyring fits: the unit of the energies worked out; unset: as Settings ▸ Analysis says. */
+  energy?: EnergyUnit;
   /** Extend the line beyond the data, in x units. */
   forward?: number;
   backward?: number;
@@ -732,8 +735,8 @@ export function seriesNames(wb: Workbook, home: Sheet, chart: Chart, seen: NameC
         seen.chars += t.length;
         return t;
       });
-      name = past() ? '' : (got ?? []).join(' ');
-      if (!name.trim()) name = '';
+      // (an empty cell of a name over several leaves no space at its end)
+      name = past() || !got ? '' : got.length > 1 ? got.join(' ').trim() : got.join('');
     }
     return name || `Series ${i + 1}`;
   });

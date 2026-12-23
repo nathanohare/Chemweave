@@ -67,9 +67,7 @@ export function deckHolder(key: string, name: string, deck: Deck, design: boolea
     citeStyle: () => deck.settings.refs?.style,
     citeOptions: () => deck.settings.refs?.options,
     setStyle: (style, options) => {
-      const next = { ...cur(), style, ...(Object.keys(options).length ? { options } : {}) };
-      if (!Object.keys(options).length) delete next.options;
-      deck.setRefs(next, 'Citation Style');
+      deck.setCiteStyle(style, options);
       changed();
     },
     uses: () => slideUses(deck),

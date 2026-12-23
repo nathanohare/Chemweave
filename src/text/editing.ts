@@ -8,8 +8,9 @@
 import type { Justify, ParaStyle, TextRun } from '../model';
 import type { Rect } from '../geom';
 import * as rt from '../richtext';
+import { charAfter, charBefore } from './clusters';
 import { caretPos, layoutText, lineEndCaret, lineOf, offsetAt, placeAt, placeInLine, selectionRects, wordAt, type Measure, type Place, type TextFrame, type TextLayout } from './layout';
-import { cleanPara, editParas, fitParas, goesOn, indentPatch, itemPatches, listPatch, paraAt, paraCount, paraRange, storedParas } from './paragraphs';
+import { copiedParas, cleanPara, editParas, fitParas, goesOn, indentPatch, itemPatches, listPatch, paraAt, paraCount, paraRange, storedParas } from './paragraphs';
 import type { CharLook, FixEdit } from './chemtext';
 import { parseRev, revText, trackFormatting, trackFormattingIn, trackedReplace, trackedReplaceAll, trackingFormatting } from '../document/revisions';
 import { LINK_LOOK, linkAt, removeLink as removeLinkRuns, setLink as setLinkRuns, type LinkSpan } from '../links';
@@ -41,7 +42,23 @@ export type Move = 'left' | 'right' | 'wordLeft' | 'wordRight' | 'up' | 'down' |
 /** What changed, for whoever is listening (the screen redraws, the bar updates). */
 export type ChangeKind = 'text' | 'selection';
 
-const isWordChar = (ch: string | undefined) => !!ch && /[\p{L}\p{N}_'’]/u.test(ch);
+/** Is the unit at a place part of a word? A half of a letter beyond the basic plane (𝑥) is, and an accent when its letter is (not the mark that makes ❤ an emoji). */
+function isWordChar(text: string, i: number): boolean {
+  // (from the first half of a mark beyond the basic plane, a variation selector's, to its second)
+  if (isLow(text[i + 1]) && /^\p{M}/u.test(text.slice(i, i + 2))) i++;
+  // (a run of marks longer than any letter has is not walked back over)
+  for (let k = 0; k < 32 && i > 0; k++) {
+    if (!(/\p{M}/u.test(text[i]) || (isLow(text[i]) && /\p{M}/u.test(text.slice(i - 1, i + 1))))) break;
+    i -= isLow(text[i]) ? 2 : 1;
+  }
+  if (i > 0 && isLow(text[i])) i--;
+  return i >= 0 && i < text.length && /^[\p{L}\p{N}_'’]/u.test(text.slice(i, i + 2));
+}
+/** How far Backspace takes the caret back: over a whole emoji, but over an accent typed after its letter alone, as in Word. */
+const backspaceTo = (text: string, at: number): number => {
+  const from = charBefore(text, at);
+  return /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(text.slice(from, at)) ? from : at - (isLow(text[at - 1]) ? 2 : 1);
+};
 const isLow = (ch: string | undefined) => !!ch && ch.charCodeAt(0) >= 0xdc00 && ch.charCodeAt(0) <= 0xdfff;
 
 export class TextEditing {
@@ -418,7 +435,7 @@ export class TextEditing {
       }
       if (!at) return;
     }
-    const from = Math.max(0, word ? wordStart(text, at) : at - (isLow(text[at - 1]) ? 2 : 1));
+    const from = Math.max(0, word ? wordStart(text, at) : backspaceTo(text, at));
     this.keptLast = 0;
     this.replace(from, at, [], undefined, 'delete');
     // tracked: the deleted text stays, struck through, and the caret goes before it
@@ -431,7 +448,7 @@ export class TextEditing {
     const text = this.text;
     const at = this.pastAnchors(this.focus, 1);
     if (at >= text.length) return;
-    const to = word ? wordEnd(text, at) : at + (isLow(text[at + 1]) ? 2 : 1);
+    const to = word ? wordEnd(text, at) : charAfter(text, at);
     this.keptLast = 0;
     this.replace(at, Math.min(text.length, to), [], undefined, 'delete');
     // tracked: the deleted text stays, struck through, and the caret goes past it
@@ -499,8 +516,8 @@ export class TextEditing {
     let to: number | Place = at;
     let keepGoal = false;
     switch (how) {
-      case 'left': { const a = this.pastAnchors(at, -1); to = a - (isLow(text[a - 1]) ? 2 : 1); break; }
-      case 'right': { const a = this.pastAnchors(at, 1); to = a + (isLow(text[a + 1]) ? 2 : 1); break; }
+      case 'left': { const a = this.pastAnchors(at, -1); to = charBefore(text, a); break; }
+      case 'right': { const a = this.pastAnchors(at, 1); to = charAfter(text, a); break; }
       case 'wordLeft': to = wordStart(text, at); break;
       case 'wordRight': to = nextWord(text, at); break;
       case 'textStart': to = 0; break;
@@ -696,9 +713,13 @@ export class TextEditing {
     this.commit('link', t, this.collapsed ? got.end : start, got.end);
   }
 
-  /** Link start..end to `link`, leaving the selection as it is (a link made as it is typed, so Undo puts the caret back where it was, not around the address). */
-  linkRange(start: number, end: number, link: string): void {
+  /** Link start..end to `link`, leaving the selection as it is (a link made as it is typed, so Undo puts the caret back where it was, not around the address). `level`: figures of it set lower as those of a formula (Fe3O4@SiO2, before the rest was typed) go back on the line; an address wholly lowered stays so, and a raised reference mark against it stays raised. */
+  linkRange(start: number, end: number, link: string, level = false): void {
     const got = setLinkRuns(this.t.runs, start, end, link);
+    if (level) {
+      const all = rt.sliceRuns(got.runs, start, end).every((r) => r.sub);
+      got.runs = rt.applyStyle(got.runs, start, end, { formula: undefined, ...(all ? {} : { sub: undefined }) });
+    }
     this.commit('link', { ...this.t, runs: got.runs }, this.anchor, this.focus);
   }
 
@@ -1085,7 +1106,7 @@ export class TextEditing {
     const a = paraAt(text, this.start), b = paraAt(text, this.end);
     return {
       runs: rt.sliceRuns(this.t.runs, this.start, this.end),
-      paras: fitParas(this.t.paras, paraCount(this.text)).slice(a, b + 1),
+      paras: copiedParas(fitParas(this.t.paras, paraCount(this.text)).slice(a, b + 1), text, this.start, this.end),
     };
   }
 }
@@ -1095,9 +1116,9 @@ export class TextEditing {
 /** Start of the word before a place (Ctrl+Left, Ctrl+Backspace): back over spaces, then the word. */
 export function wordStart(text: string, at: number): number {
   let i = at;
-  while (i > 0 && !isWordChar(text[i - 1]) && text[i - 1] !== '\n') i--;
+  while (i > 0 && !isWordChar(text, i - 1) && text[i - 1] !== '\n') i--;
   if (i === at && text[i - 1] === '\n') return i - 1;
-  while (i > 0 && isWordChar(text[i - 1])) i--;
+  while (i > 0 && isWordChar(text, i - 1)) i--;
   return i;
 }
 
@@ -1105,8 +1126,8 @@ export function wordStart(text: string, at: number): number {
 export function wordEnd(text: string, at: number): number {
   let i = at;
   if (text[i] === '\n') return i + 1;
-  while (i < text.length && isWordChar(text[i])) i++;
-  if (i === at) while (i < text.length && !isWordChar(text[i]) && text[i] !== '\n' && text[i] !== ' ') i++;
+  while (i < text.length && isWordChar(text, i)) i++;
+  if (i === at) while (i < text.length && !isWordChar(text, i) && text[i] !== '\n' && text[i] !== ' ') i++;
   while (i < text.length && text[i] === ' ') i++;
   return i;
 }

@@ -11,6 +11,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { pageSizeCss } from '../print-layout';
 import { ask } from './ask';
 import { showError } from '../io/files';
+import { inchesShown, lengthUnit } from './length-unit';
 import type { PrintDevice } from './print-screen';
 
 let root: HTMLDivElement | null = null;
@@ -87,7 +88,7 @@ async function printHere(what: { pages: string[]; w: number; h: number }): Promi
     { name: 'printer', label: 'Printer', value: printer, options: list.names.map((p) => ({ value: p, label: p })) },
     { name: 'copies', label: 'Copies', value: '1', type: 'number' },
     ...(n > 1 ? [{ name: 'pages', label: 'Pages', value: '', placeholder: `All ${n}`, help: 'Such as 1-3, 5' }] : []),
-  ], { ok: 'Print', note: `${n} page${n > 1 ? 's' : ''}, ${inches(what.w)} × ${inches(what.h)} in, ${what.w > what.h ? 'landscape' : 'portrait'}. Microsoft Print to PDF saves a PDF.` });
+  ], { ok: 'Print', note: `${n} page${n > 1 ? 's' : ''}, ${inchesShown(what.w / 72)} × ${inchesShown(what.h / 72)} ${lengthUnit()}, ${what.w > what.h ? 'landscape' : 'portrait'}. Microsoft Print to PDF saves a PDF.` });
   if (!v) { clear(); return; }
   lastPrinter = v.printer;
   // (a range backward or past the last page is refused here, so the printer and copies picked aren't lost to the system's Print window)
@@ -104,8 +105,6 @@ async function printHere(what: { pages: string[]; w: number; h: number }): Promi
     await showError(`Could not print to ${v.printer}: ${String(e)}`);
   }
 }
-
-const inches = (pt: number) => String(+(pt / 72).toFixed(2));
 
 /**
  * The Windows app, from the Print screen: the printer, copies, collation, sides and color chosen
