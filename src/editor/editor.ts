@@ -7006,8 +7006,8 @@ export class Editor {
     this.flattenHeld = kept ? { version: this.doc.version, key } : null;
     if (kept) {
       const one = kept === 1;
-      this.onNotice(`${one ? 'A structure keeps its' : `${kept} structures keep their`} depth, because flat ${one ? 'it' : 'they'} would not show the same configuration. Rotate ${one ? 'it' : 'them'} back first, or choose Flatten again to flatten ${one ? 'it' : 'them'} anyway.`, 9000);
-    } else if (anyway && n) this.onNotice('Flattened. The selected structures no longer all show the same configuration. Undo brings their depth back.', 9000);
+      this.onNotice(`${one ? 'A structure keeps its' : `${kept} structures keep their`} depth, because flat ${one ? 'it' : 'they'} may not show the same configuration. Rotate ${one ? 'it' : 'them'} back first, or choose Flatten again to flatten ${one ? 'it' : 'them'} anyway.`, 9000);
+    } else if (anyway && n) this.onNotice('Flattened. The selected structures may no longer show the same configuration. Undo brings their depth back.', 9000);
     else if (!n) this.onNotice('The selected structures are already flat drawings.');
     this.changed();
     return true;

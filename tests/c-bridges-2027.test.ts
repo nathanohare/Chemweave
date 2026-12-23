@@ -114,7 +114,7 @@ describe('Flatten on a chair rotated on the page', () => {
     expect(said).toEqual([expect.stringMatching(/^A structure keeps its depth.*choose Flatten again/)]);
     ed.flattenSelection();
     expect(deep(doc)).toBe(false);
-    expect(said[1]).toMatch(/no longer all show the same configuration/);
+    expect(said[1]).toMatch(/may no longer show the same configuration/);
     doc.undo();
     expect(smilesOf(doc)).toBe(canonical(BETA_GLUCOSE));
   });

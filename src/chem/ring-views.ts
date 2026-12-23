@@ -811,13 +811,6 @@ function sameGroup(doc: Doc, x: ViewRing['subs'][number], y: ViewRing['subs'][nu
   if (x.branch.length !== y.branch.length) return false;
   const ids = [...x.branch, ...y.branch];
   if (ids.length > GROUP_ATOMS) return false;
-  // (the first atom of each group is marked: it is the one on the ring)
-  const cls = atomClasses(doc, ids, new Set([x.first, y.first]));
-  return cls.get(x.first) === cls.get(y.first);
-}
-
-/** The class of each of these atoms, alike for two with the same groups all round (possibleStereocentres' refining); `marked` ones apart. */
-export function atomClasses(doc: Doc, ids: readonly number[], marked?: ReadonlySet<number>): Map<number, number> {
   const index = new Map(ids.map((id, i) => [id, i]));
   const nb: [number, number][][] = ids.map((id) => {
     const out: [number, number][] = [];
@@ -833,15 +826,16 @@ export function atomClasses(doc: Doc, ids: readonly number[], marked?: ReadonlyS
     const a = doc.atoms.get(id)!;
     // (an H typed as the label H is the same as one drawn bare)
     const label = plainH(doc, id) ? '' : a.label ?? '';
-    return `${marked?.has(id) ? 'f' : ''}|${a.z}|${a.isotope ?? 0}|${label}|${a.charge ?? 0}|${a.radical ?? ''}`;
+    // (the first atom of each group is marked: it is the one on the ring)
+    return `${id === x.first || id === y.first ? 'f' : ''}|${a.z}|${a.isotope ?? 0}|${label}|${a.charge ?? 0}|${a.radical ?? ''}`;
   }));
   for (let round = 0; round <= ids.length; round++) {
     const next = relabel(cls.map((c, i) => `${c}|${nb[i].map(([j, o]) => `${o}:${cls[j]}`).sort().join(';')}`));
     const was = new Set(cls).size, now = new Set(next).size;
     cls = next;
-    if (now === was) break;
+    if (now === was) return cls[index.get(x.first)!] === cls[index.get(y.first)!];
   }
-  return new Map(ids.map((id, i) => [id, cls[i]]));
+  return false;
 }
 
 /**
