@@ -238,8 +238,8 @@ export function wholeLabel(label: string, ext: 0 | 1): MiniGraph | null {
 /** A label joined by a bond at each end, read as its text says: its atoms and the one the bond at the end of its text meets. */
 export interface LinkRead { graph: MiniGraph; /** The atom the text's left end is. */ left: number; /** The atom the text's right end is. */ right: number }
 
-/** The elements whose hydrogens the valence rule gives in a saved structure: B, C, N, O, Si, P, S. */
-const LINKED = new Set([5, 6, 7, 8, 14, 15, 16]);
+/** The elements whose hydrogens the valence rule gives in a saved structure: B, C, N, O, Si, P, S, Se. */
+const LINKED = new Set([5, 6, 7, 8, 14, 15, 16, 34]);
 
 /**
  * A label with a bond at its left end and one at its right, read as a group with two free valences on
@@ -252,13 +252,27 @@ export function linkRead(label: string, a = 1, b = 1): LinkRead | null {
   if (a < 1 || b < 1) return null;
   const key = `${a}|${b}|${label}`, known = linkReads.get(key);
   if (known !== undefined) return known;
-  const read = readLink(label, a, b);
+  let read = readLink(label, a, b);
+  // (typed as a label is shown on the left of a structure, each group back to front: HNOC is –NH–C(=O)–, OOC –O–C(=O)–, OH2C –O–CH2–)
+  if (!read && label.length <= 60) {
+    const text = label.trim(), forwards = text.replace(/H2C/g, 'CH2').replace(/O2S$/, 'SO2').replace(/OC$/, 'CO');
+    if (forwards !== text) read = readLink(forwards, a, b);
+  }
   if (linkReads.size > 2000) linkReads.clear();
   linkReads.set(key, read);
   return read;
 }
 
 const linkReads = new Map<string, LinkRead | null>();
+
+/**
+ * How to type a label that linkRead leaves alone as its oxygens come first, O2SCH2 or (O)CCH2, so that it is read with
+ * a bond at each end: SO2CH2, COCH2. Null for any other label, and one that is no such group so either (O2SMe).
+ */
+export function linkRetyped(label: string, a = 1, b = 1): string | null {
+  const m = /^(?:O2S|\(O\)C)(?=.)/.exec(label.trim()), text = m && (m[0] === 'O2S' ? 'SO2' : 'CO') + label.trim().slice(m[0].length);
+  return text && linkRead(text, a, b) ? text : null;
+}
 
 function readLink(label: string, a: number, b: number): LinkRead | null {
   const text = label.trim();

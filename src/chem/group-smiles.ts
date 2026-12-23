@@ -10,7 +10,8 @@ import { chargedMetal, joinsLater, laterJoinValence } from './later-joins';
 import { shownValence } from './molfile';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { inCisRing } from './stereo-ring';
-import { stereoAnchor, stereoSense } from './stereo';
+import { possibleStereocentres, stereoAnchor, stereoSense } from './stereo';
+import { haworthFaces } from './haworth';
 import { aromaticBondInRing } from './aromatic';
 import { givenPairs, headDonations } from './given-pairs';
 import { groupFormula } from './group-formula';
@@ -521,6 +522,9 @@ export function groupStereoLoss(doc: Doc, ids: Iterable<number>): string | null 
   }
   // ring-fusion hydrogens shown as a dot or a dash (cis- or trans-decalin): the label would lose them
   for (const id of set) if (doc.atoms.get(id)?.hDot) return 'The group has hydrogens shown as H-Dot or H-Dash, and a label can\'t keep their stereochemistry. Contracting it would lose them: keep the group drawn out.';
+  // (a Haworth ring's bold edge is no wedge: its groups show their configuration by standing above or below it)
+  const sugars = haworthFaces(doc, set), centres = sugars.length ? possibleStereocentres(doc, set) : null;
+  if (sugars.some((h) => [...h.centres.keys()].some((id) => centres!.has(id)))) return 'The group has a ring drawn as a Haworth projection, and a label can\'t keep its stereochemistry. Contracting it would lose it: keep the group drawn out.';
   const checked = new Set<number>();
   for (const id of set) {
     for (const bid of doc.adj.get(id) ?? []) {

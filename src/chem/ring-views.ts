@@ -2172,6 +2172,35 @@ export function dropChairDepths(doc: Doc, chairs: readonly ShapedChairs[]): void
   }
 }
 
+/** The faces of the groups on the stereocentres of these atoms' chairs and other single rings, by ring atom and first atom. */
+function centreFaces(doc: Doc, atoms: Set<number>): Map<string, Face> {
+  const out = new Map<string, Face>();
+  let centres: Set<number> | null = null;
+  for (const r of perspectiveRings(doc, atoms)) {
+    const vr = viewRingOf(doc, r, { allowVariableAttachment: true });
+    if (!('ring' in vr)) continue;
+    centres ??= possibleStereocentres(doc, atoms);
+    if (!r.some((x) => centres!.has(x))) continue;
+    const faces = facesOf(doc, vr.ring);
+    for (const s of vr.ring.subs) if (centres.has(s.at)) out.set(`${s.at},${s.first}`, faces.get(s.first) ?? 0);
+  }
+  return out;
+}
+
+/**
+ * Take a structure's depths away (`flat`), unless a ring would read as another configuration without them: a chair
+ * rotated by more than about a quarter turn looks as its mirror image does (coordinators #1815). False: it
+ * keeps them. Call inside an edit.
+ */
+export function flatUnlessMirrored(doc: Doc, atoms: Iterable<number>, flat: () => void): boolean {
+  const ids = new Set(atoms), was = centreFaces(doc, ids);
+  const depths = [...ids].map((id) => { const a = doc.atoms.get(id); return { id, depth: a?.depth, xyz: a?.xyz }; });
+  flat();
+  if (![...centreFaces(doc, ids)].some(([k, f]) => f * (was.get(k) ?? 0) < 0)) return true;
+  for (const { id, depth, xyz } of depths) if (doc.atoms.has(id)) doc.updateAtom(id, { depth, xyz });
+  return false;
+}
+
 /** Turn atoms on the page (`turn`), their chairs staying the molecules they are read as (coordinators #1763). Call inside an edit. */
 export function keepChairs(doc: Doc, atoms: ReadonlySet<number>, turn: () => void): void {
   const chairs = shapedChairs(doc, atoms);

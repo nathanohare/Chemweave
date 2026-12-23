@@ -12,6 +12,7 @@ import { chemRuns } from '../text/chemtext';
 import { frameBox, frameMembers, keepHideLock } from '../editor/frames';
 import { labelSpec, layoutLabel, massHead, tokenize, type Token } from '../chem/labels';
 import { repeatCount, repeatGroups } from '../chem/polymer';
+import { haworthFaces } from '../chem/haworth';
 import { idealGroups, sizeRanks, type NewmanGroup } from '../chem/newman';
 import { elementNumber, GROUP_LIKE, SYMBOLS } from '../chem/elements';
 import { writeMark } from '../chem/label-marks';
@@ -772,7 +773,7 @@ const KEY_2 = '2;';
 /**
  * The structure as far as its projection cares: its atoms (ids, elements, labels, charges,
  * isotopes, radicals, ring-fusion hydrogens, points of attachment), bonds (orders and wedges, which way round), which
- * way round each stereocenter is, and its numbered repeat groups, whose units the projection is worked out with (no
+ * way round each stereocenter is (on a Haworth ring, the side each group is on), and its numbered repeat groups, whose units the projection is worked out with (no
  * groups, no more key), not where they are drawn. `like`: a key to write it in the form of
  * (one saved by an earlier version has no radicals, stereocenters or repeat groups). `at`: its atoms as they
  * were before an edit.
@@ -794,7 +795,9 @@ export function structureKey(doc: Doc, ids: Iterable<number>, like = KEY_2, at: 
   const hands = set.map((id) => { const h = handOf(doc, id, at, !!deep?.has(id)); return h ? `${id}${h > 0 ? '+' : '-'}` : ''; }).filter(Boolean);
   const groups = repeatGroups(doc).filter((g) => g.count !== null && g.count !== 1 && g.inner.some((id) => inSet.has(id)))
     .map((g) => `${g.count}*${[...g.inner].sort((p, q) => p - q).join('+')}`);
-  return `${KEY_2}${key}|${hands.join(',')}${groups.length ? '|' + groups.sort().join(',') : ''}`;
+  // (a Haworth ring's groups are above or below it, with no wedge or depth: the side each stands on)
+  const sides = haworthFaces(doc, inSet).flatMap((h) => [...h.toward].map(([bond, side]) => `${bond}${side > 0 ? '^' : '_'}`)).sort();
+  return `${KEY_2}${key}|${[...hands, ...sides].join(',')}${groups.length ? '|' + groups.sort().join(',') : ''}`;
 }
 
 /**
