@@ -66,6 +66,12 @@ function area2(pts: Vec[]): number {
   return s;
 }
 
+/**
+ * The largest ring picked by pointing inside it: nine atoms, the largest
+ * ring a metal is drawn bonded to the middle of (η⁹-cyclononatetraenyl).
+ */
+export const PICK_MAX_RING = 9;
+
 /** The smallest ring drawn round a point (its atoms in order), or null. */
 export function ringAround(doc: Doc, p: Vec, ok?: (atomId: number) => boolean): number[] | null {
   const L = doc.style.bondLength || 14.4;
@@ -78,7 +84,7 @@ export function ringAround(doc: Doc, p: Vec, ok?: (atomId: number) => boolean): 
       seen.add(bid);
       // (a ring of bonds: not one closed by a hydrogen, dative or ionic bond, nor through an atom that can't be picked: a hidden
       // shortcut atom inside a ring would otherwise make every shortest ring pass through it)
-      for (const ring of ringsThroughBond(doc, bid, 8, (e) => !outsideValence(e) && (!ok || (ok(e.a1) && ok(e.a2))))) {
+      for (const ring of ringsThroughBond(doc, bid, PICK_MAX_RING, (e) => !outsideValence(e) && (!ok || (ok(e.a1) && ok(e.a2))))) {
         if (ring.some((id) => doc.atoms.get(id)?.multi)) continue;
         // (a ring with an atom that can't be picked is no ring to pick: the next one out may be)
         if (ok && !ring.every(ok)) continue;

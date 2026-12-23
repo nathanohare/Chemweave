@@ -385,7 +385,7 @@ describe('Linked SI: read again once for two spellings of its path', () => {
     const siProjectAt = vi.fn(async () => ({}));
     const deps: Record<string, unknown> = {
       ws: { tabs: [] }, siLinked, siLinkedCopies, samePath, PathMap, sameStamp: () => false, stampOf: async () => 2,
-      siProjectAt, siFiles: async () => ({ discard: async () => {} }), dropLinkedCopy: () => {}, siSignature: async () => 'x', siBump: () => {},
+      siProjectAt, siFiles: async () => ({ discard: async () => {} }), dropLinkedCopy: () => {}, siSignature: async () => 'x', keepKnownFiles: async () => {}, siBump: () => {},
     };
     const reread = new Function(...Object.keys(deps), `${js}; return rereadLinkedSi;`)(...Object.values(deps)) as (p: string, a: boolean) => Promise<boolean>;
     await Promise.all([reread('C:\\SI\\Project.chemsi', false), reread('c:/si/project.chemsi', false)]);
