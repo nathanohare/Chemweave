@@ -16,7 +16,7 @@ import { diatomicBridge } from '../chem/diatomic-bridge';
 import { givenPairs, headDonations } from '../chem/given-pairs';
 import { labelBonds, atomLabelGraph, chargedDiatomic, unreadIon, readingBonds, labelSpec, layoutLabel, labelDir, hydronium, labelGraph, readAsWritten, labelJoinAt, tokenize, isGenericLabel, fileLabelZ, Measure, MiniGraph, kekulize, labelLook, labelPieces, isCarbonylLabel, CARBONYL_LIGAND } from '../chem/labels';
 import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '../geom';
-import { arrowEllipse, bezPoints, boxOf, elbowRoute, isElbow, shapeTurn, shapeMid } from '../objects';
+import { arrowEllipse, bezPoints, boxOf, elbowRoute, isElbow, shapeTurn, shapeMid, turnsIn, type TurnOf } from '../objects';
 import { kids, descendants, wellFormed, withoutDoctype, MAX_OBJECT_ID } from './xml';
 import { CD_OBJECTS, type CdObject } from './chemdraw-objects';
 import { fitObjectIds, renameObjectRefs, withoutCdxOnly } from './cdx';
@@ -2506,7 +2506,7 @@ class CdxmlWriter {
     // still the arc of an ellipse ChemDraw drew (moved, turned or scaled whole): its arc arrow again,
     // whose head and line ChemDraw draws its own way, not a curve
     const ell = isElbow(r) ? null : arrowEllipse(r);
-    const pts = ell ? null : isElbow(r) ? elbowBez(r) : bezPoints(r);
+    const pts = ell ? null : isElbow(r) ? elbowBez(r, turnsIn(this.doc.shapes)) : bezPoints(r);
     const el = this.el(pts ? 'curve' : 'arrow', { id: (e?.nodeName === 'graphic' && e.getAttribute('id')) || r.id });
     if (ell) {
       this.fillArrow(el, { ...r, sweep: 0, bez: undefined });
@@ -4634,8 +4634,8 @@ function turnedBox(r: Rect, at: Vec, deg: number): Rect {
 }
 
 /** An elbow connector's bends as a Bézier path of straight pieces (each handle on its own point), for ChemDraw. */
-function elbowBez(r: Arrow): Vec[] | null {
-  const route = elbowRoute(r);
+function elbowBez(r: Arrow, turnOf?: TurnOf): Vec[] | null {
+  const route = elbowRoute(r, turnOf);
   if (route.length < 2) return null;
   const out: Vec[] = [route[0]];
   for (let i = 1; i < route.length; i++) out.push(route[i - 1], route[i], route[i]);

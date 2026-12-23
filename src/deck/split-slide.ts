@@ -6,7 +6,7 @@ import { applyBase, takesAction, type Doc, type Caption, type Shape, type Arrow,
 import type { Rect } from '../geom';
 import { layoutText, PPT_SINGLE, type Measure } from '../text/layout';
 import { arialWidth } from '../text-metrics';
-import { arrowPoints, shapeBox, boxOf, shapeOrder, isElbow } from '../objects';
+import { arrowPoints, shapeBox, boxOf, shapeOrder, isElbow, turnsIn } from '../objects';
 import { figureHeld } from '../editor/frames';
 import type { Selection } from '../editor/editor';
 import type { StackItem } from '../editor/stacking';
@@ -115,7 +115,7 @@ export function splitSlide(doc: Doc, measure: Measure = arialMeasure): SlidePart
   // (and one with a wavy line that joins no shapes goes in a picture: PowerPoint has no wavy line)
   const own = (r: Arrow) => !inPicture(r.ole) && (!!(r.from || r.to || (isElbow(r) && r.line !== 'wavy')) || pptLine(r));
   for (const r of doc.arrows.values()) if (!dia.arrows.has(r.id) && own(r)) connectors.push(held.arrows.has(r.id) && !r.hidden ? { ...r, hidden: true } : r);
-  for (const r of doc.arrows.values()) if (!dia.arrows.has(r.id) && !own(r)) items.push({ box: boxOf(arrowPoints(r, 12)), chem: true, add: (s) => s.arrows.add(r.id), ...(r.piece !== undefined ? { piece: r.piece } : {}), ...(hiddenArrow(r, held.arrows.has(r.id)) ? { ole: hiddenArrow(r, held.arrows.has(r.id)) } : {}) });
+  for (const r of doc.arrows.values()) if (!dia.arrows.has(r.id) && !own(r)) items.push({ box: boxOf(arrowPoints(r, 12, turnsIn(doc.shapes))), chem: true, add: (s) => s.arrows.add(r.id), ...(r.piece !== undefined ? { piece: r.piece } : {}), ...(hiddenArrow(r, held.arrows.has(r.id)) ? { ole: hiddenArrow(r, held.arrows.has(r.id)) } : {}) });
   for (const sh of doc.shapes.values()) {
     if (sh.picture) continue; // a stand-in for a picture from a ChemDraw file
     if (dia.shapes.has(sh.id)) continue;
@@ -205,7 +205,7 @@ export function splitSlide(doc: Doc, measure: Measure = arialMeasure): SlidePart
 export function roughBox(doc: Doc, it: StackItem): Rect | null {
   switch (it.kind) {
     case 'shape': { const s = doc.shapes.get(it.ids[0]); return s ? shapeBox(s) : null; }
-    case 'arrow': { const r = doc.arrows.get(it.ids[0]); return r ? boxOf(arrowPoints(r, 12)) : null; }
+    case 'arrow': { const r = doc.arrows.get(it.ids[0]); return r ? boxOf(arrowPoints(r, 12, turnsIn(doc.shapes))) : null; }
     case 'caption': {
       const c = doc.captions.get(it.ids[0]);
       if (!c) return null;
