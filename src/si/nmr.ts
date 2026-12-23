@@ -20,7 +20,7 @@ import { after, notAfter } from '../regex-behind';
 import { LIST_END, decimalCommas } from '../chem/nmr/decimal-comma';
 import { bracketCloses, bracketStop, peakCount, peakMultiplicity, plainDelta, plainDigits, plainJSpaces, plainMinus } from '../chem/nmr/peak-details';
 import { J_LABEL, J_SPACE, J_VALUE, withoutUncertainties } from '../chem/nmr/j-label';
-import { LABEL_JUST_BEFORE, MAX_CARBON, plainHeading, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, conditionsToColon, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, temperatureTwice, withoutDecimalRatios, withoutRatios } from '../chem/nmr/frequency';
+import { LABEL_JUST_BEFORE, LITERATURE_SQUARE, MAX_CARBON, plainHeading, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, conditionsToColon, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, temperatureTwice, withoutDecimalRatios, withoutRatios } from '../chem/nmr/frequency';
 import { outsideBrackets, withJoinedLabels, withoutShiftLabels } from '../chem/nmr/shift-labels';
 import { namesProtiated, nmrSolventOf, reportSolvent, samplesOf, withoutExchange, withoutLock, withoutLockParts, withoutLocks } from '../chem/nmr/known-peaks';
 import { ALIASES, SOLVENT_NAMES, plainChars, findSolvent, plainSolvent, preferredSolvent } from '../chem/nmr/solvents';
@@ -506,6 +506,8 @@ function unlabelled(data: string, afterDelta: boolean, element = ''): string {
   data = data.replace(LATER_NUCLEUS, ' ');
   // (δF and δP too, whose shifts are often negative: "δF-63 (s, 3F)", "δP–12"; not a label's number, "δF-1 -63.2", "δF-1 (-63.2)")
   if (afterDelta) data = data.replace(/^\s*[FP][−–-](?=\d+(?:\.\d+)?\s{0,3}(?:$|[,;]|ppm|\((?!\s{0,3}[−-]?\d+\.\d)))/, '-');
+  // (and a later list's heading with a label after it, "…. 13C NMR (101 MHz, CDCl3) δC C-1 (170.5)")
+  data = data.replace(/δ\s{0,3}[HC]\s{1,3}(?=[HC]-?\d)/g, ', ');
   return withoutShiftLabels(data, afterDelta)
     // (a whole-number shift with its count, "δC128 (2C)", "δH0 (s, 9H)", too: only a label has a
     // decimal shift in its brackets, "δC1 (170.5)")
@@ -517,7 +519,7 @@ function unlabelled(data: string, afterDelta: boolean, element = ''): string {
     // (what follows the shift in its brackets stays as its details, "C2 (128.4 ppm, CH)", "H-2 (7.26, 2H, d)", "C2 (128.4, 2C)", and so
     // does the other end of a multiplet's range, "H-2 (7.26–7.20, 2H, m)"; and an atom of the list's own nucleus, "Si1
     // (−5.2)" of 29Si, gives its shift too)
-    .replace(/(^\s*|[,;]\s*)([A-Z][a-z]?)-?\d+[a-z'′″]*\s*\(\s*([−-]?\d+(?:\.\d{1,3})?(?:\s?[‒–—−-]\s?[−-]?\d+\.\d{1,3})?)\s*(?:ppm\s*)?(?:\)|(,\s*(?:\d{1,2}\s?(?:[x×]\s?)?(?!Hz)[A-Z]|[^()\s\d])(?:[^()]|\([^()]{0,40}\)){0,120})\))/g, (w, pre: string, label: string, v: string, more: string | undefined, at: number, all: string) => (!outside(all, at) ? w : /^(?:[CH][a-z]?|Ar|Ph)$/.test(label) || label === element ? pre + v + (more ? ` (${more.slice(1).trim()})` : '') : pre))
+    .replace(/(^\s*|[,;]\s*)(C(?:H[23]?)|NH2?|OH|[A-Z][a-z]?)-?\d+[a-z'′″]*\s*\(\s*([−-]?\d+(?:\.\d{1,3})?(?:\s?[‒–—−-]\s?[−-]?\d+\.\d{1,3})?)\s*(?:ppm\s*)?(?:\)|(,\s*(?:\d{1,2}\s?(?:[x×]\s?)?(?!Hz)[A-Z]|[^()\s\d])(?:[^()]|\([^()]{0,40}\)){0,120})\))/g, (w, pre: string, label: string, v: string, more: string | undefined, at: number, all: string) => (!outside(all, at) ? w : /^(?:[CH][a-z]?|CH[23]?|Ar|Ph)$/.test(label) || label === element || (more && /\d\s?H(?![A-Za-z])/.test(more)) ? pre + v + (more ? ` (${more.slice(1).trim()})` : '') : pre))
     .replace(/(^\s*|[,;]\s*)[A-Z][a-z]?-\d+[a-z']*(?=\s+[−-]?\d)/g, (w, pre: string, at: number, all: string) => (outside(all, at) ? pre : w))
     .replace(/(\d)\s*ppm\s*(?=\()/g, '$1 ');
 }
@@ -627,8 +629,8 @@ function inDetails(before: string): boolean {
 export function couplings(text: string): Coupling[] {
   // (nor a literature peak's, "; lit. δ 7.30 (d, J = 8.1 Hz)", as `peaks` leaves it out)
   // (read through the same steps where the literature is named, so its couplings go with an italic 𝛿, a decimal comma or square brackets too)
-  if (/lit/i.test(text)) {
-    const read = withoutLiteratureShifts(decimalCommas(withoutLiteratureBrackets(withoutLiteratureShifts(plainHeading(plainDelta(text))))));
+  if (/(?:^|[^A-Za-z])(?:lit|literature|cf|reported)(?![A-Za-z])/i.test(text)) {
+    const read = withoutLiteratureShifts(decimalCommas(withoutLiteratureBrackets(withoutLiteratureShifts(plainHeading(plainDelta(text)).replace(LITERATURE_SQUARE, ' ')))));
     // (each list from its own δ on, so "in agreement with lit.: δ 7.26 (d, J = 8.0 Hz)" keeps its coupling)
     text = read.split(/(?=NMR)/).map((list) => { const at = list.indexOf('δ') + 1; return at ? list.slice(0, at) + withoutLaterLiterature(list.slice(at)) : list; }).join('');
   }

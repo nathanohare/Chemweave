@@ -24,7 +24,7 @@ const ROTATION = /(?:^|[^\p{L}\d])(?:\d{2}\s{0,3})?D\s{0,3}(?:\d{2}\s{0,3})?(?:=
 const RANGE_DASH = /^\s{0,3}(?:ppm\s{0,3})?(?:[-‐-―−~]|to\s)\s{0,3}[-−–]?$/;
 
 /** The shift at the start of a label's bracket, "(170,5)", "(170,5 ppm, C=O", "(128,4, 2×C", "(7,26–7,20, 2H, m": never one of several, "(170,5, 128,4)". */
-const LABELED_SHIFT = /^\(\s?[-−–]?\d+,\d+(?:\s?[-‒–—−]\s?\d+,\d+)?(?=\s?(?:ppm\s?)?(?:\)|,\s?(?:\d{1,2}\s?(?:[x×]\s?)?(?!Hz)[A-Z]|[^()\s\d])))/;
+const LABELED_SHIFT = /^\(\s?[-−–]?\d+,\d+(?:\s?[-‒–—−]\s?\d+,\d+)?(?=\s{0,3}(?:ppm\s{0,3})?(?:\)|,\s{0,3}(?:\d{1,2}\s?(?:[x×]\s?)?(?!Hz)[A-Z]|[^()\s\d])))/;
 
 /** The places inside a pair of brackets of any kind (one never closed doesn't count), but for a label's own shift, "C1 (170,5)" or "C1 (170,5 ppm)". */
 function insideBrackets(t: string): Uint8Array {
@@ -127,6 +127,8 @@ function listCommas(text: string, inside: Uint8Array, from: number, to: number):
     if (comma > 3 || digits > 3 || (digits === 3 && !proton)) { whole += 2; continue; }
     at.push(i + comma);
     last.comma = i + comma;
+    // (the shift a numbered label's bracket starts with, "H-2 (7,26, 2H, d)", "C-1 (140,2)": insideBrackets leaves only that one of it outside)
+    if (/[A-Za-z][-‐‑]?\d{1,3}['′″]{0,2}\s?\(\s?$/.test(text.slice(Math.max(0, i - 12), i))) certain.push(i + comma);
     if (proton && peakDetails(after)) { if (start >= 0) certain.push(start); certain.push(i + comma); }
     sure ||= (!proton && digits === 1) || /^\s{0,3}ppm/.test(after) || /^\s{0,3}[-‒–—−]\s{0,3}-?\d/.test(after);
   }

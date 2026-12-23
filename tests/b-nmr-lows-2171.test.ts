@@ -30,7 +30,7 @@ describe('Typed NMR reports ▸ labels with their shift in brackets', () => {
     expect(si(`${H}H-2 (7.26–7.20, 2H, m), H-3 (6.85, 2H, d)`)).toEqual([7.26, 6.85]);
   });
   it('with a space before the number, or a heading\'s letter before the label', () => {
-    for (const start of ['δ ', 'δC ', '']) both(`${C}${start}C 1 (170.5, CO), C 2 (128.4), C 3 (21,0)`.replace('21,0', '21.0'), [170.5, 128.4, 21]);
+    for (const start of ['δ ', 'δC ', '']) both(`${C}${start}C 1 (170.5, CO), C 2 (128.4), C 3 (21.0)`, [170.5, 128.4, 21]);
     both(`${C}δ C 1 (170,5), C 2 (128,4)`, [170.5, 128.4]);
     both(`${C}δC C-1 (170.5); C-2 (60.5)`, [170.5, 60.5]);
     // (a shift with its coupling is no label)
@@ -41,6 +41,29 @@ describe('Typed NMR reports ▸ labels with their shift in brackets', () => {
     both(`${C}δC1″ (170.5), C2″ (60.5)`, [170.5, 60.5]);
     both(`${C}C1″ (127.06), C2′ (46.39)`, [127.06, 46.39]);
     both(`${H}δ H1″ (4.91, 6H, d, J = 10.5 Hz), H2″ (3.58, m, 5H)`, [4.91, 3.58]);
+  });
+});
+
+describe('Typed NMR reports ▸ more labels with their shift in brackets', () => {
+  it('with large numbers', () => {
+    for (const start of ['δ ', 'δC ']) both(`${C}${start}C-33 (170.5), C-1 (165.2)`, [170.5, 165.2]);
+    both(`${C}δC C-33: 170.5, C-1: 165.2`, [170.5, 165.2]);
+    both(`${H}δH H-31 (0.88, 3H, t, J = 7.0 Hz), H-2 (2.30, 2H, t)`, [0.88, 2.3]);
+  });
+  it('after a colon, "=" or "ppm"', () => {
+    for (const start of ['δ: C', 'δ = C', 'δ (ppm): C', 'δ ppm: C ', 'δ: C ', 'δ = C ']) both(`${C}${start}1 (170.5), C2 (128.4)`, [170.5, 128.4]);
+  });
+  it('of several atoms, of groups and of other elements', () => {
+    both(`${H}δ H-2/H-6 (7.26, 2H, d, J = 8.0 Hz), H-3,5 (6.85, 2H, d, J = 8.0 Hz), CH3-7 (2.31, 3H, s)`, [7.26, 6.85, 2.31]);
+    both(`${H}δ H-1 (4.91, 1H, d, J = 3.7 Hz), Me-6 (1.25, 3H, d, J = 6.2 Hz), N-1 (8.05, 1H, br s)`, [4.91, 1.25, 8.05]);
+    both(`${C}δ CH-2 (128.4), CH3-3 (21.0)`, [128.4, 21]);
+  });
+  it('with more spaces in them, or alone with a decimal comma', () => {
+    both(`${C}δ C1 (170,5,  C=O), C2 (128,4, \nCH), C3 (21,0)`, [170.5, 128.4, 21]);
+    both(`${H}δ H 1 (3,19, t, J = 8,6 Hz, 1H)`, [3.19]);
+  });
+  it('in a second list of one text', () => {
+    expect(si(`${H}δ 4.91 (d, J = 3.7 Hz, 1H). ${C}δC C-1 (170.5), C-2 (128.4)`)).toEqual([4.91, 170.5, 128.4]);
   });
 });
 
@@ -75,6 +98,9 @@ describe('Typed NMR reports ▸ lists with labels', () => {
     const t = `${C}δC76 – 77.5, C1: 170.5`;
     expect(peaks(t).map((p) => [p.shift, p.end])).toEqual([[76, 77.5], [170.5, null]]);
     expect(parsePeakLists(t)[0].peaks.map((p) => [p.lo, p.hi])).toEqual([[76, 77.5], [170.5, 170.5]]);
+    // (a number a label may have is one)
+    both(`${C}δC32 – 33.1, C1: 38.2, C2: 27.4`, [33.1, 38.2, 27.4]);
+    both(`${C}δC C1 – 142.1; C 2 – 22.4`, [142.1, 22.4]);
     // (labels in order are labels, however large)
     both(`${C}δC45 – 171.3, C46 – 60.5`, [171.3, 60.5]);
   });
@@ -84,6 +110,7 @@ describe('Typed NMR reports ▸ lists with labels', () => {
   it('go on after a name with a digit at its end', () => {
     both(`${C}δ 170, 128, 1,2-Dichloroethane-d4 43, 21`, [170, 128, 43, 21]);
     both(`${C}δ 170, 128, 1,2-Dichloroethane 43, 21`, [170, 128, 43, 21]);
+    expect(check(`${C}δ 170, 128, 1,2-Dichloroethane(43), 21`)[0]).toContain(43);
   });
 });
 
@@ -114,6 +141,8 @@ describe('Typed NMR reports ▸ couplings', () => {
       ['δ ', '7.26 (d, J = 8.0 Hz, 1H)', ', lit. δ 7.30 (d, J(H,H) = 88.1 Hz)'], ['δ ', '7,26 (d, J = 8,0 Hz, 1H)', ', lit. δ 7,30 (d, J = 88,1 Hz)']])
       expect([lit, js(`${H}${start}${own}${lit}, 2.10 (s, 3H)`)]).toEqual([lit, [8]]);
     expect(js('𝛿 7.26 (d, J = 8.0 Hz, 1H), 2.10 (s, 3H); lit. 𝛿 7.30 (d, J = 88.1 Hz), 2.12 (s)')).toEqual([8]);
+    expect(js(`${H}δ 7.26 (d, J = 8.0 Hz, 1H) [reported δ 7.30 (d, J = 88.1 Hz)]`)).toEqual([8]);
+    expect(js(`${H}δ 7.26 (d, J = 8.0 Hz, 1H); cf. δ 7.30 (d, J = 88.1 Hz)`)).toEqual([8]);
     // (those after the comparison are still the report's own)
     expect(js(`${H}δ 7.26 (d, J = 8.0 Hz, 1H) [lit. δ 7.30 (d, J = 88.1 Hz)], 2.10 (d, J = 6.5 Hz, 3H)`)).toEqual([8, 6.5]);
   });
@@ -122,6 +151,19 @@ describe('Typed NMR reports ▸ couplings', () => {
 describe('Typed NMR reports ▸ literature values after labeled shifts', () => {
   it('do not take the place of the measured ones', () => {
     both(`${C}C-1 (155.55), C-2 (124.99); lit. δ 155.57, 125.01`, [155.55, 124.99]);
+    both(`${C}δ C1 (155.55), C2 (124.99), C3 (60.10), lit. δ 155.57, 125.01, 60.12`, [155.55, 124.99, 60.1]);
+    // (a coupling in the last label's bracket is no shift of the list, whichever way the list goes)
+    both(`${C}δ 30.1, 160.1, C-3 (60.2, d, J = 21.3 Hz), lit. δ 30.2, 160.2, 60.3`, [30.1, 160.1, 60.2]);
     both(`${C}C 1 (155.55), C 2 (124.99); lit. δ 155.57, 125.01`, [155.55, 124.99]);
+  });
+});
+
+describe('Typed NMR reports ▸ long texts', () => {
+  it('of repeated labels are read in one pass', () => {
+    for (const part of ['C 1 (', 'C-1/C-2,', 'C-1 (170,5, ', 'δ C C1: ', '8.0 Hz, ', 'J = 8.0 Hz, 2.0 Hz; ', 'lit. δ 7.30 (C1 (', '1,2-Dichloroethane-d4 ', 'C1, 14, ']) {
+      const t = `${C}δ ${part.repeat(3000)}`, t0 = performance.now();
+      check(t); si(t); js(t);
+      expect([part, performance.now() - t0 < 4000]).toEqual([part, true]);
+    }
   });
 });

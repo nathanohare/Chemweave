@@ -13,3 +13,6 @@ Fixed: Check NMR Data and SI Project: a third solvent's small part, such as 80.0
 Fixed: Check NMR Data: couplings that mix commas, semicolons and Hz, such as J = 8.0 Hz, 2.0 Hz; 1.0 Hz, and two equal ones, such as J = 13.1 Hz, 13.1 Hz, are all read.
 Fixed: SI Project: couplings of literature values in square brackets, with decimal commas or with a coupling label in brackets are not taken for the report's own.
 Fixed: Check NMR Data and SI Project: literature values after a list of labels with their shifts in brackets no longer take the place of the measured ones.
+Fixed: Check NMR Data and SI Project: a label numbered over 30 with its shift in brackets, such as C-33 (170.5), is not read as a shift.
+Fixed: Check NMR Data and SI Project: several atoms with one shift in brackets, such as H-2/H-6 (7.26, 2H, d) or H-3,5 (6.85, 2H, d), are read.
+Fixed: SI Project: labels with their shift in brackets after "δ:" or "δ =", and those of groups, such as CH3-7 (21.0) or Me-6 (1.25, 3H, d), are read.
