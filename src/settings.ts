@@ -17,11 +17,12 @@ import type { UpdateChannel } from './updates';
 import { parseLooks, type HighlightLookPreset } from './ui/highlight-looks';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { KeyOverrides } from './editor/keymap';
+import { isCsvSeparator, isEnterMove, type CsvSeparator, type EnterMove } from './sheet/sheet-prefs';
 import { DEFAULT_TYPING } from './text/typing';
 import { DEFAULT_AUTO_CHEM_RULES, DEFAULT_CHEM_CHECK_RULES, ISSUE_KINDS, type AutoChemRules, type ChemCheckRules } from './text/chemtext';
 import { ModeColours, DEFAULT_MODE_COLOURS, parseModeColours } from './ui/mode-colours';
 import { parseOwnTemplates, type Template } from './chem/templates';
-import { parsePalettes, type Palette } from './palettes';
+import { palettesCut, parsePalettes, type Palette } from './palettes';
 import { parseFavorites, type FormatFavorite } from './favorites';
 import { defaultToolboxes, parseToolboxes, type ToolboxState } from './ui/toolboxes';
 import { parseRibbons, type RibbonsPrefs } from './ui/ribbon-custom';
@@ -173,6 +174,10 @@ export interface Settings {
   sheetTemplateUnits: 'header' | 'cell' | 'both';
   /** Settings ▸ Preferences ▸ Spreadsheets: SMILES typed or pasted into a cell is drawn there as the structure. */
   sheetSmilesStructures: boolean;
+  /** Settings ▸ Documents, Sheets and Export: what separates the fields of a CSV file as it is saved. */
+  csvSeparator: CsvSeparator;
+  /** Settings ▸ Documents, Sheets and Export: which way Enter moves in a spreadsheet (Shift+Enter the other way). */
+  sheetEnter: EnterMove;
   /** Resting the mouse on an abbreviation shows the group written out (View > Group Tooltips). */
   groupTips: boolean;
   /** Tooltips that show what a tool does and its keys (off: the plain one-line tip). */
@@ -289,7 +294,7 @@ export interface Settings {
   siPreview: SiPreviewLook;
   /** Sheet mode's formula bar shown (View > Formula Bar). */
   sheetFormulaBar: boolean;
-  /** Slides' View > Ruler and Gridlines, and how the rulers measure. */
+  /** Slides' View > Ruler and Gridlines; the unit of the rulers and every length box (Settings ▸ Canvas Page and Navigation ▸ Units), and where slide rulers count from. */
   slideRuler: boolean;
   /** Presentation and Design: the side panel's Warnings and Analysis shown (hidden at first). */
   slidePanes: { warnings: boolean; analysis: boolean };
@@ -384,7 +389,7 @@ function webDefaults(): boolean {
 export const DEFAULT_SETTINGS: Settings = {
   hotkeys: {}, keepHotspotOnBond: true, stickyHotspot: false, fixedLength: true, fixedAngles: true, snapAngleStep: 15, devTools: false, showRoles: true, showAllRoles: false,
   chemTyping: true, autoChemRules: { ...DEFAULT_AUTO_CHEM_RULES }, stereoItalic: true, boldNumbers: false, autoLinks: true, linkCtrlClick: true, spellCheck: true, chemCheck: true, chemCheckRules: { ...DEFAULT_CHEM_CHECK_RULES }, replacements: DEFAULT_TYPING.replacements, dictionary: [],
-  modeColours: DEFAULT_MODE_COLOURS, nicknames: {}, templates: [], splitWidth: 0.5, slidePaneWidth: 160, notesHeight: 32, slideNotes: true, scrollBars: true, ribbonCollapsed: false, ribbonAutoFold: false, tabsInMenu: true, menusInFile: webDefaults(), uiScale: 1, titleBar: typeof navigator !== 'undefined' && /Mac/.test(navigator.platform || navigator.userAgent) ? 'system' : 'app', page: { name: 'letter', w: 540, h: 720, grow: true }, welcomed: false, welcomeOff: false, textBar: 'docked', appTheme: 'darkgray', density: 'cozy', shadows: 'light', iconLook: 'mode', iconSet: 'new', shapeInk: 'neutral', oneColumnTools: false, toolCells: 'off', canvasRibbon: webDefaults() ? 'simple' : 'classic', startView: true, enterFinishesText: false, offerFigures: true, templatesOnNew: { document: true, sheet: true, slides: true }, sheetTemplateUnits: 'both', sheetSmilesStructures: true, groupTips: true, toolTips: true, touchMode: 'auto', penInk: false, inkLooks: defaultInkLooks(), inkSnap: false,
+  modeColours: DEFAULT_MODE_COLOURS, nicknames: {}, templates: [], splitWidth: 0.5, slidePaneWidth: 160, notesHeight: 32, slideNotes: true, scrollBars: true, ribbonCollapsed: false, ribbonAutoFold: false, tabsInMenu: true, menusInFile: webDefaults(), uiScale: 1, titleBar: typeof navigator !== 'undefined' && /Mac/.test(navigator.platform || navigator.userAgent) ? 'system' : 'app', page: { name: 'letter', w: 540, h: 720, grow: true }, welcomed: false, welcomeOff: false, textBar: 'docked', appTheme: 'darkgray', density: 'cozy', shadows: 'light', iconLook: 'mode', iconSet: 'new', shapeInk: 'neutral', oneColumnTools: false, toolCells: 'off', canvasRibbon: webDefaults() ? 'simple' : 'classic', startView: true, enterFinishesText: false, offerFigures: true, templatesOnNew: { document: true, sheet: true, slides: true }, sheetTemplateUnits: 'both', sheetSmilesStructures: true, csvSeparator: 'comma', sheetEnter: 'down', groupTips: true, toolTips: true, touchMode: 'auto', penInk: false, inkLooks: defaultInkLooks(), inkSnap: false,
   citeStyle: DEFAULT_STYLE, citeOptions: {}, methylStyle: 'Me', axialStyle: 'RaSa', stereoParens: true, stereoSize: 75, circledCharges: false, chargesClear: false, chargesOutside: false, ionCharges: false, unflaggedWedges: 'racemic', saltGroups: false, groupClick: 'group', groupOutline: true, rerouteArrows: true, arrowProducts: true, arrowFromMinus: false, resonanceTips: false, arrowStartGap: null, arrowEndGap: null, superscriptR: true, superscriptRText: false, alkylLook: 'typed', warnLook: 'box', bondEnds: DEFAULT_BOND_ENDS, mapLook: 'grey', mapBox: { ...DEFAULT_MAP_BOX }, depthShade: { ...DEFAULT_DEPTH_SHADE }, linkLook: 'style', slideTemplate: null, slideThemes: [], askWholeDrawing: true, palettes: [], toolboxes: defaultToolboxes(), ribbons: {}, quickBar: null,
   myStyles: [], modeStyles: {}, darkPage: false, darkPalette: 'Graphite', darkPalettes: [],
   guides: { slides: true, design: true },
@@ -507,6 +512,8 @@ export function parseSettings(text: string | null | undefined): Settings {
   }
   if (r.sheetTemplateUnits === 'header' || r.sheetTemplateUnits === 'cell' || r.sheetTemplateUnits === 'both') s.sheetTemplateUnits = r.sheetTemplateUnits;
   if (typeof r.sheetSmilesStructures === 'boolean') s.sheetSmilesStructures = r.sheetSmilesStructures;
+  if (isCsvSeparator(r.csvSeparator)) s.csvSeparator = r.csvSeparator;
+  if (isEnterMove(r.sheetEnter)) s.sheetEnter = r.sheetEnter;
   if (r.linkLook === 'style' || r.linkLook === 'keep') s.linkLook = r.linkLook;
   if (Array.isArray(r.replacements)) {
     s.replacements = r.replacements.filter((x): x is [string, string] => Array.isArray(x) && typeof x[0] === 'string' && typeof x[1] === 'string' && x[0] !== '').map(([a, b]) => [a, b]);
@@ -621,7 +628,7 @@ export function exportText(s: Settings, date = new Date()): string {
  * use now: what the file leaves out stays as it is, and so does what belongs to this computer.
  * A file saved from the Hotkeys window changes the keys only. Null when the file is neither.
  */
-export function importSettings(text: string, now: Settings): { settings: Settings; only?: 'hotkeys' } | null {
+export function importSettings(text: string, now: Settings): { settings: Settings; only?: 'hotkeys'; /** What of the file there was no room for, as a sentence. */ cut?: string } | null {
   let raw: unknown;
   try { raw = JSON.parse(text); } catch { return null; }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
@@ -641,7 +648,8 @@ export function importSettings(text: string, now: Settings): { settings: Setting
   const kept: AiPrefs = { ...now.ai };
   delete kept.assistantLook;
   merged.ai = fileAi ? { ...kept, ...(fileAi.assistantLook ? { assistantLook: fileAi.assistantLook } : {}) } : now.ai;
-  return { settings: parseSettings(JSON.stringify(merged)) };
+  const cut = palettesCut(r.palettes);
+  return { settings: parseSettings(JSON.stringify(merged)), ...(cut ? { cut } : {}) };
 }
 
 /** The settings couldn't be read this time: saving would write over them, so it doesn't. */

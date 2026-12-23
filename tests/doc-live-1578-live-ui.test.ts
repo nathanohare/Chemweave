@@ -220,9 +220,9 @@ describe('the check in a text box on a drawing', () => {
 describe("the spelling check in an SI project's text", () => {
   it("reads a word without the author's mark against it", async () => {
     setTypingPrefs({ spelling: true });
-    const shown = new Map<string, Range[]>();
+    const shown = new Map<string, Set<Range>>();
     vi.stubGlobal('CSS', { highlights: shown });
-    vi.stubGlobal('Highlight', class { constructor(...r: Range[]) { return r as never; } });
+    vi.stubGlobal('Highlight', class extends Set<Range> {});
     const { checkSpelling } = await import('../src/ui/si-spell');
     const box = document.createElement('div');
     box.className = 'si-rich';
@@ -231,7 +231,8 @@ describe("the spelling check in an SI project's text", () => {
     checkSpelling(box);
     await settle();
     checkSpelling(box);
-    expect(shown.get('si-misspelled')!.map(String)).toEqual(['Chemsitry']);
+    await settle();
+    expect([...shown.get('si-misspelled')!].map(String)).toEqual(['Chemsitry']);
     vi.unstubAllGlobals();
   }, 60000);
 });

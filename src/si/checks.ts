@@ -102,7 +102,7 @@ export const monoisotopic = (r: HrmsResult): chem.Peak => r.peaks.find((p) => p.
 /** Whether a found mass is outside the tolerance: one whose error couldn't be calculated (not a number) is a problem too, never a check mark. */
 export const outOfTolerance = (r: HrmsResult): boolean => r.ppm !== null && !(Math.abs(r.ppm) <= r.tolerance);
 /** An HRMS error as a compound's card and the SI dashboard show it ("+1.2 ppm"); one that isn't a number says so in words. */
-export const ppmText = (ppm: number): string => (Number.isFinite(ppm) ? `${ppm >= 0 ? '+' : '−'}${Math.abs(ppm).toFixed(1)} ppm` : 'error not calculated');
+export const ppmText = (ppm: number): string => (Number.isFinite(ppm) ? `${ppm > -0.05 ? '+' : '−'}${Math.abs(ppm).toFixed(1)} ppm` : 'error not calculated');
 
 /** A number typed in a box ("145,0625", "−3" and "–25.3" with an en dash too); null when it isn't one ("120–122", a range). */
 export function parseNumber(text: unknown): number | null {

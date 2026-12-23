@@ -10,6 +10,8 @@
 //    0000FF is 000080).
 // Alpha changes are not colours and are read where see-through amounts are.
 
+import { presetColorHex } from '../css-colors';
+
 /**
  * A DrawingML percentage as a fraction (1 is 100%): thousandths of a percent as Office writes
  * them ("50000"), or with a percent sign as Strict files and the standard's examples write them
@@ -100,6 +102,25 @@ export function linearHex(r: number, g: number, b: number): string {
 /** An HSL colour (hslClr: hue in 60,000ths of a degree, saturation and luminance as fractions) as "RRGGBB". */
 export function hslHex(hue: number, sat: number, lum: number): string {
   return hexOf(fromHsl(clamp(hue / 21600000), clamp(sat), clamp(lum)));
+}
+
+/**
+ * The color of an a:scrgbClr or a:hslClr as "RRGGBB" (ECMA-376 Part 1, 20.1.2.3.30 and 20.1.2.3.13); null for another element. A part
+ * that is no number is taken as the middle (a full saturation, a hue of 0), not as none, which could make a damaged color black.
+ */
+export function partsColorHex(c: Pick<Element, 'localName' | 'getAttribute'>): string | null {
+  const part = (k: string, dflt = 0.5) => dmlFraction(c.getAttribute(k), dflt);
+  if (c.localName === 'scrgbClr') return linearHex(part('r'), part('g'), part('b'));
+  return c.localName === 'hslClr' ? hslHex(dmlDegrees(c.getAttribute('hue')) * 60000, part('sat', 1), part('lum')) : null;
+}
+
+/**
+ * A theme color's RRGGBB from its slot's color element (CT_Color, ECMA-376 Part 1, 20.1.6.2 clrScheme): a system color's last color,
+ * a color given by its parts or its name as the color it is, else its value; null where it has none.
+ */
+export function themeSlotHex(c: Element): string | null {
+  if (c.localName === 'sysClr') return systemColorHex(c);
+  return partsColorHex(c) ?? (c.localName === 'prstClr' ? presetColorHex(c.getAttribute('val') ?? '') : c.getAttribute('val'));
 }
 
 /** A colour ("RRGGBB") with the changes in `mods` (the colour element's children) applied, as "#rrggbb". */
