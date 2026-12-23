@@ -4,9 +4,9 @@
 
 import data from './compounds-data.json';
 import type { Cell, KbSource, KbTable } from './tables';
-import { GAS_TAG, unitAfterNumber } from '../chem/bench';
+import { GAS_TAG, gasAfterTemperature, unitAfterNumber } from '../chem/bench';
 import { ESTIMATE_NOTE, boilingAtOneAtm, nearNormal } from '../chem/boiling-point';
-import { SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherSubstance, closedCup, isBulk, num, ownFlash, ownPart, qualifier, readVaporPressure, toCelsius, waterBoils, solutionNamed, waterVapor, withoutSolutions } from '../chem/source-values';
+import { SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherSubstance, closedCup, isBulk, num, ownFlash, ownPart, ownPressure, qualifier, readVaporPressure, toCelsius, waterBoils, solutionNamed, waterVapor, withoutSolutions } from '../chem/source-values';
 import { oneSpace } from '../text/space-runs';
 
 export { BP_ENTROPY_SLOPE, ESTIMATE_NOTE, boilingAtOneAtm } from '../chem/boiling-point';
@@ -28,6 +28,8 @@ export interface CompoundRecord {
   flash: Sourced | null;
   /** pKa in water, as the source gives it. */
   pka?: Sourced | null;
+  /** Another formula it is known by, found by a search but not shown (P2S5 for P4S10). */
+  also?: string;
 }
 
 export const COMPOUND_RECORDS = (data as unknown as { compounds: CompoundRecord[] }).compounds;
@@ -193,6 +195,8 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
     if (PRESSURE_AFTER.test(p.slice(at + m[1].length))) continue;
     const unitRaw = (m[3] ?? '').replace(/\s+/g, '');
     const unit = /F$/.test(unitRaw) ? 'F' : unitRaw === 'K' ? 'K' : unitRaw ? 'C' : '';
+    // (a product's number before a colon, "Grade 22K: 46 °C")
+    if (unit === 'K' && /\dK$/.test(m[0]) && p[end] === ':') continue;
     if (!unit && hits.length) continue;
     // a bare number counts only when the text starts with it ("173.5", "112.5-113.5 @ 8 mm Hg")
     if (!unit && !/^(?:[<>~≈≤≥=/]\s*)*$/.test(p.slice(0, at).replace(/^(?:mp|bp|fp|melting point|boiling point|flash point)\s*[:=]?\s*/i, ''))) continue;
@@ -211,10 +215,12 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
     hits.push({ at, end: normal ? end + pr!.length : end, a: m[1], b: m[2], unit, mmHg: pr?.mmHg ?? null, closed: kind === 'flash' && closedCup(ownPart(seg.replace(SAME_IN_BRACKETS, ' '), unit || 'C', toCelsius(m[1], unit || 'C')), since), unread });
   }
   if (!hits.length) return { value: null, note: noteText(t) };
-  // at normal pressure first, then one with no pressure given, then the one at the highest pressure
+  // at normal pressure first, then one with no pressure given, then the one at the pressure nearest it
+  // (as the Analysis panel's readBoilingPoint takes it: 380 mmHg before 10 atm)
+  const off = (x: Hit) => (x.mmHg ? Math.abs(Math.log(x.mmHg / 760)) : Infinity);
   let h = boiling
     ? hits.find((x) => x.mmHg !== null && nearNormal(x.mmHg)) ?? hits.find((x) => x.mmHg === null && !x.unread)
-      ?? hits.reduce((x, y) => ((y.mmHg ?? 0) > (x.mmHg ?? 0) ? y : x))
+      ?? hits.reduce((x, y) => (off(y) < off(x) ? y : x))
     : kind === 'flash' ? hits.find((x) => x.closed) ?? hits[0] : hits[0];
   if (h.unread) return { value: null, note: noteText(t) };
   // the qualifier goes with the reading, even when the source's own °C is taken below
@@ -271,13 +277,16 @@ export function densityCell(text: string | undefined, name = ''): ValueNote | nu
     if (m[2] !== undefined && commaFirst(t.slice(end), m[2])) continue;
     const start = Math.max(t.lastIndexOf(';', at), t.lastIndexOf('.', at - 2) > 0 && /\.\s[A-Z]/.test(t.slice(t.lastIndexOf('.', at - 2), t.lastIndexOf('.', at - 2) + 3)) ? t.lastIndexOf('.', at - 2) : -1) + 1;
     const segEnd = t.indexOf(';', end) < 0 ? t.length : t.indexOf(';', end);
-    const before = t.slice(Math.max(start, at - 60), at).toLowerCase(), seg = t.slice(start, segEnd).toLowerCase();
+    // (a vapor's density with its own number, after a comma, is another value: "1.05 g/mL, 20 °C, vapor density: 3.2")
+    const behind = t.slice(end, segEnd), vapor = behind.search(/,\s{0,4}(?:gas|vapou?r) density[\s:]{0,8}\d/i);
+    const own = t.slice(start, end) + (vapor < 0 ? behind : behind.slice(0, vapor));
+    const before = t.slice(Math.max(start, at - 60), at).toLowerCase(), seg = own.toLowerCase();
     // "(water = 1)", a degree ("deg 15 C"), a temperature ("at 20/4"), a critical density, or a gas's or vapor's density: not this value
     if (/(?:water|air)\s*=\s*$|deg\s*$|(?:\bat|@)\s*$|critical/.test(before)) continue;
     // a number with no unit counts only at the start of a part, after a density's label, a colon or
     // an equals sign ("5,6-double bond" is not one)
     if (!m[3] && !/^[\s(]*(?:(?:density|specific gravity|sp\.? ?gr\.?|relative density|liquid|solid)[^0-9]{0,24})?(?:[<>~≈≤≥]|approx\w*\.?|about|greater than|less than)?\s*$/i.test(t.slice(start, at)) && !/(?:^\s*\([^)]*\)|[:=])\s*$/.test(t.slice(start, at))) continue;
-    if (/air\s*=|relative gas density|vapou?r density|\(gas\b|\bgas:|\bgas\)|\/\s*(?:gas|vapou?r)\b/.test(seg) || GAS_TAG.test(seg)) continue;
+    if (/air\s*=|relative gas density|vapou?r density|\(gas\b|\bgas:|\bgas\)|\/\s*(?:gas|vapou?r)\b/.test(seg) || GAS_TAG.test(seg) || gasAfterTemperature(behind)) continue;
     // (up to the end of its sentence: a bulk density in the next one is another value)
     const about = t.slice(end, segEnd).split(/\.\s+(?=[A-Z])/)[0];
     if (isBulk(t.slice(start, at), about)) continue;
@@ -303,10 +312,27 @@ export function densityCell(text: string | undefined, name = ''): ValueNote | nu
   return { value: null, note: noteText(t) };
 }
 
+const bareName = (name: string): string => name.replace(/ \([^()]*\)$/, '');
+/** A name for a search elsewhere: without the note in brackets at its end, unless another record has the same name without it (copper oxide, Cu2O and CuO). */
+function searchName(r: CompoundRecord): string {
+  if (sharedNames.size !== byCid.size) {
+    sharedNames.clear();
+    for (const x of byCid.values()) sharedNames.set(x.cid, bareName(x.name).toLowerCase());
+    const seen = new Map<string, number>();
+    for (const n of sharedNames.values()) seen.set(n, (seen.get(n) ?? 0) + 1);
+    shared = new Set([...seen].filter(([, n]) => n > 1).map(([n]) => n));
+  }
+  const bare = bareName(r.name);
+  return shared.has(bare.toLowerCase()) ? r.name : bare;
+}
+/** Each record's name without its note, and those that more than one record has (made again when more records are registered). */
+const sharedNames = new Map<number, string>();
+let shared: ReadonlySet<string> = new Set();
+
 function links(r: CompoundRecord): KbSource[] {
   return [
     { label: 'PubChem', url: `https://pubchem.ncbi.nlm.nih.gov/compound/${r.cid}` },
-    { label: 'EROS', url: `https://onlinelibrary.wiley.com/action/doSearch?AllField=${encodeURIComponent(r.name.replace(/ \([^()]*\)$/, ''))}&SeriesKey=10.1002%2F047084289X` },
+    { label: 'EROS', url: `https://onlinelibrary.wiley.com/action/doSearch?AllField=${encodeURIComponent(searchName(r))}&SeriesKey=10.1002%2F047084289X` },
   ];
 }
 
@@ -324,7 +350,7 @@ const rowLinks = (row: Record<string, Cell>): KbSource[] => {
 export function constantsRow(r: CompoundRecord): Record<string, Cell> {
   const mp = tempCell(r.mp?.text), bp = tempCell(r.bp?.text, 'bp'), density = densityCell(r.density?.text, r.name), flash = tempCell(r.flash?.text, 'flash');
   if (bp && waterBoils(Number.parseFloat(String(bp.value)), r.bp!.text, r.smiles)) { bp.value = null; bp.note = noteText(r.bp!.text.replace(/\s+/g, ' ').trim()); }
-  const own = r.vp && !anotherSubstance(r.vp.text, r.name) && !solutionNamed(r.vp.text) ? vpRead(r.vp.text) : null;
+  const own = r.vp ? vpRead(ownPressure(r.vp.text, r.name)) : null;
   const vr = own && !waterVapor(own.mmHg, r.smiles) ? own : null;
   // a pressure over 1 atm, or given only as more than 1 atm (">1 atm"), is a gas's; so is just 1 atm,
   // with no temperature, for a compound that boils below room temperature (ethane's "760 [mm Hg]")
@@ -337,7 +363,7 @@ export function constantsRow(r: CompoundRecord): Record<string, Cell> {
     mp: mp?.value ?? null, bp: bp?.value ?? null, density: density?.value ?? null, flash: flash?.value ?? null,
     mpNote: mp?.note ?? null, bpNote: bp?.note ?? null, densityNote: density?.note ?? null, flashNote: flash?.note ?? null,
     bpEstimate: bp?.estimate ? 1 : null,
-    vp: vr === null ? null : gas ? 'gas' : vr.q + sig(vr.mmHg), vpAt: vpAt === null ? null : Math.round(vpAt), smiles: r.smiles, sources: src || null,
+    vp: vr === null ? null : gas ? 'gas' : vr.q + sig(vr.mmHg), vpAt: vpAt === null ? null : Math.round(vpAt), smiles: r.smiles, sources: src || null, ...(r.also ? { also: r.also } : {}),
   };
 }
 

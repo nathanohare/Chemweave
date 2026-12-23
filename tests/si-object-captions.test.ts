@@ -49,6 +49,18 @@ async function compiledText(p: SiProject): Promise<string> {
   return plainText(doc.runs);
 }
 
+describe('the compiled SI', () => {
+  it('says which figures and tables printed the caption kept with them', async () => {
+    const p = await SiProject.open(folder());
+    const host = { contentsOf: () => null, sizeOf: () => null, facts: async (m: (string | null)[]) => m.map(() => null) };
+    const src = captionSrc(TEXT, 'table', TABLE);
+    expect((await compileSi(p, host)).ownCaptions!.has(src)).toBe(false);
+    const s = p.section(TEXT)!, t = (await p.readTable(s, TABLE))!;
+    await p.writeTable(s, { ...t, caption: 'Kept' });
+    expect((await compileSi(p, host)).ownCaptions!.has(src)).toBe(true);
+  });
+});
+
 describe('liftCaptions', () => {
   it('takes captions off figure and table lines, keeping alignment, and leaves other lines', () => {
     const text = 'Some **text**.\n!align{right} !figure{f-1} The *plot*.\n!table{t-1} Yields^{a}\n# Heading\n!table{t-1} Yields^{a}\n!figure{f-2}';

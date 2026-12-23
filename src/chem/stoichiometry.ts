@@ -175,8 +175,12 @@ export function isCondition(text: string): boolean {
  * and "5% Pd/C" are species.
  */
 export function isStepResult(text: string): boolean {
-  const whole = oneSpace(text).trim();
-  const t = whole.replace(/\s*\([^()]*\)/g, '').trim() || whole.replace(/^\(|\)$/g, '').trim();
+  // (a decimal comma, "85,5%", and "e.e." and "d.e." read as "ee" and "de")
+  const whole = oneSpace(text).trim().replace(/(\d),(?=\d)/g, '$1.').replace(/\b([ed])\. ?e\.?(?![A-Za-z])/gi, '$1e');
+  // (a ratio with its name in brackets, "95:5 (dr)", "dr (95:5)")
+  const t = whole.replace(/^([<>≥≤~]? ?\d+(?:\.\d+)? ?: ?\d+(?:\.\d+)?) ?\((e\.?r\.?|d\.?r\.?|r\.?r\.?|E[/:]Z|Z[/:]E)\)$/i, '$1 $2')
+    .replace(/^(e\.?r\.?|d\.?r\.?|r\.?r\.?|E[/:]Z|Z[/:]E) ?\(([<>≥≤~]? ?\d+(?:\.\d+)? ?: ?\d+(?:\.\d+)?)\)$/i, '$1 $2')
+    .replace(/\s*\([^()]*\)/g, '').trim() || whole.replace(/^\(|\)$/g, '').trim();
   return /^[<>≥≤~]? ?\d+(?:\.\d+)? ?%(?: ?(?:(?:isolated |NMR |GC |HPLC )?yield|ee|de|brsm|conv(?:ersion|\.)?))?(?:,? (?:over|for|in) (?:\d+|two|three|four|five|six) steps)?$/i.test(t)
     || /^(?:(?:isolated |NMR |GC |HPLC )?yield|ee|de|conv(?:ersion|\.)?) ?[:=]? ?[<>≥≤~]? ?\d+(?:\.\d+)? ?%$/i.test(t)
     || /^[<>≥≤~]? ?\d+(?:\.\d+)? ?: ?\d+(?:\.\d+)? ?(?:e\.?r\.?|d\.?r\.?|r\.?r\.?|E[/:]Z|Z[/:]E)$/i.test(t)

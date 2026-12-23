@@ -196,8 +196,8 @@ function readBack(scene: FScene, groups: Placed[]): Placed[] {
   doc.bulk(() => {
     // (the drawing's y goes down, the file's up)
     for (const m of scene.mols) idsOf.set(m, m.atoms.map((a) => doc.addAtom(a.x, -a.y).id));
-    for (const g of groups) g.brackets!.forEach(([x1, y1, x2, y2], k) => {
-      const s = doc.addShape({ kind: 'bracket', bracket: 'square', x1, y1: -y1, x2, y2: -y2, ...(k ? { repeat: g.label } : {}) });
+    for (const [i, g] of groups.entries()) g.brackets!.forEach(([x1, y1, x2, y2], k) => {
+      const s = doc.addShape({ kind: 'bracket', bracket: 'square', x1, y1: -y1, x2, y2: -y2, bracketPair: i + 1, ...(k ? { repeat: g.label } : {}) });
       if (k) shapeOf.set(g, s.id);
     });
   });
