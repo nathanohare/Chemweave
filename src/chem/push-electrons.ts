@@ -33,6 +33,7 @@ import { undrawnCount } from './undrawn-hydrogens';
 import { joinsLater, laterJoinValence } from './later-joins';
 import { stereoSense } from './stereo';
 import { layerByDepth } from './crossing';
+import { bracketedCopy, BRACKETS_UNSETTLED, bracketsUnsettled, followBrackets, heldWith } from './bracket-refit';
 
 /** Something wrong (or worth a second look) with the arrows: what, and the arrows, atoms and bonds it is about. */
 export interface PushIssue {
@@ -74,6 +75,9 @@ export function isPushArrow(r: Arrow): boolean {
 
 /** What an arrow's end is on: what it is stuck to, else what lies under it. */
 export function arrowEnd(doc: Doc, m: Measure, r: Arrow, which: 'tail' | 'head'): PushEnd {
+  // (stuck to an atom, it is on that atom, whichever of its lone pairs it stands beside: nothing need be looked for)
+  const pin = r.pin?.[which];
+  if (pin?.on === 'atom' && doc.atoms.has(pin.ref[0])) return { kind: 'atom', id: pin.ref[0] };
   const t = drawnEnd(doc, m, r, which);
   if (t.kind !== 'pair') return t;
   const o = pairOwner(doc, doc.shapes.get(t.id)!);
@@ -345,6 +349,8 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
   if (!touched.size) return null;
   const atoms = new Set<number>();
   for (const id of touched) if (!atoms.has(id)) for (const x of doc.fragmentOf(id)) atoms.add(x);
+  // (and what shares their repeat brackets, a polymer's counter-ions, or the brackets would no longer say the same)
+  for (const id of heldWith(doc, atoms)) atoms.add(id);
   const out = new Drawing();
   out.style = { ...doc.style };
   const L = doc.style.bondLength;
@@ -373,6 +379,8 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
   const turned = new Map<number, Lin>();
   const formed: [number, number][] = [];
   const broken: [number, number][] = [];
+  // (the repeat brackets come too, ids kept: without them a polymer's product would be one short molecule)
+  const bracketed = bracketedCopy(doc, atoms);
   out.bulk(() => {
     for (const id of atoms) {
       const a = doc.atoms.get(id)!;
@@ -454,14 +462,29 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       out.addBond(p, q, order);
     }
     // a structure that came away moves off a little, so it looks apart
+    const away: { moving: Set<number>; d: Vec }[] = [];
+    const shift = ({ moving, d }: (typeof away)[number]) => { for (const id of moving) { const a = out.atoms.get(id)!; out.updateAtom(id, { x: a.x + d.x, y: a.y + d.y }); } };
     for (const [p, q] of broken) {
       const sideP = out.fragmentOf(p);
       if (sideP.has(q)) continue;
       const sideQ = out.fragmentOf(q);
       const [from, off, moving] = sideQ.size <= sideP.size ? [p, q, sideQ] : [q, p, sideP];
       const d = mul(norm(sub(out.atoms.get(off)!, out.atoms.get(from)!)), 0.6 * L);
-      for (const id of moving) { const a = out.atoms.get(id)!; out.updateAtom(id, { x: a.x + d.x, y: a.y + d.y }); }
+      away.push({ moving, d });
+      shift({ moving, d });
     }
+
+    for (const s of bracketed?.shapes.values() ?? []) {
+      const copy = structuredClone(s);
+      for (const f of ['grp', 'grpPath', 'grpName', 'piece', 'ole', 'stack', 'pin'] as const) delete copy[f];
+      out.addShape(copy);
+    }
+    // (what came away from a repeat unit goes on until the brackets fit between them)
+    for (let k = 0; followBrackets(out, bracketed) && k < 4 && away.length; k++) {
+      away.forEach(shift);
+      bracketsUnsettled(out);
+    }
+    if (bracketsUnsettled(out)) reading.issues.push({ level: 'warning', text: BRACKETS_UNSETTLED, arrows: [], atoms: [...touched], bonds: [] });
 
     // hydrogens are kept as they were: where the usual valences would now give another number (a
     // carbene, an odd ion), the atom is written out with them
