@@ -20,7 +20,7 @@ import { Doc } from '../model';
 import { chiralShown } from '../chem/shown-configuration';
 import { groupNumberSource } from '../group-numbers';
 import type { Arrow, AuthorityMark, CellBorders, Contents, IndexMark, Justify, ParaBorders, ParaStyle, PictureFx, RowHeight, TabStop, TableCell, TableData, TextRun } from '../model';
-import { parseIndex, parseTa, parseToa, parseXe } from '../document/index-toa';
+import { listsPart, parseIndex, parseTa, parseToa, parseXe } from '../document/index-toa';
 import { listItems, listsAll, parseToc, tocEntries, tocIsPart, tofEntries } from '../document/toc';
 import { ALG_SIDS, type ProtectKind, type Protection } from '../document/protect';
 import { tidyFx } from '../render/picture-fx';
@@ -1727,7 +1727,7 @@ class DocxReader {
    * A footnote's or endnote's number in the text: a note here, with the note's text (read as a
    * text box's is, its paragraphs in their own look), less Word's number mark and the space after it.
    */
-  private noteRef(el: Element, r: RProps, ctx: Ctx, end: boolean, mark?: string): boolean {
+  private noteRef(el: Element, r: RProps, ctx: Ctx, end: boolean, own?: { text: string; whole: string } | null): boolean {
     if (this.swallowing()) return false;
     if (ctx.cell) { this.warn('notes'); return false; }
     // (a note's number inside a note, which Word does not make: left out, as a note inside a note's
@@ -1779,7 +1779,9 @@ class DocxReader {
       return false;
     }).map(({ cmt: _c, ...x }) => x);
     // (a mark of its own is typed at the start of the note too, where the number would be)
-    if (mark && rt.plainText(runs).startsWith(mark)) runs = rt.sliceRuns(runs, mark.length, rt.plainText(runs).length);
+    // (all of a long one, though only its first characters are kept as the mark)
+    const mark = own?.text, typed = own && rt.plainText(runs).startsWith(own.whole) ? own.whole.length : 0;
+    if (typed) runs = rt.sliceRuns(runs, typed, rt.plainText(runs).length);
     // (what comes between the number and the text: kept when it isn't Word's one space)
     const lead = /^[ \t]*/.exec(runs.map((x) => x.text).join(''))![0];
     while (runs.length && /^[ \t]/.test(runs[0].text)) {
@@ -1794,8 +1796,8 @@ class DocxReader {
     return true;
   }
 
-  /** A note's own mark (Custom mark: 17.11.14 customMarkFollows), the text after its reference in the run: the elements it is in, and it. */
-  private customMark(ref: Element): { els: Set<Element>; text: string } | null {
+  /** A note's own mark (Custom mark: 17.11.14 customMarkFollows), the text after its reference in the run: the elements it is in, the mark kept, and all of it as the file has it. */
+  private customMark(ref: Element): { els: Set<Element>; text: string; whole: string } | null {
     if (!yes(this.a(ref, 'customMarkFollows'))) return null;
     const els = new Set<Element>();
     let text = '';
@@ -1808,7 +1810,7 @@ class DocxReader {
       els.add(c);
     }
     if (text.trim().length > MAX_NOTE_MARK) this.warnings.add(LONG_MARK_NOTE);
-    return text.trim() ? { els, text: text.length <= MAX_NOTE_MARK ? text : shortMark(text.trim()) } : null;
+    return text.trim() ? { els, ...(text.length <= MAX_NOTE_MARK ? { text, whole: text } : { text: shortMark(text.trim()), whole: text.trim() }) } : null;
   }
 
   /** Whether a footnote's or endnote's text is being read (noteRef). */
@@ -2739,11 +2741,19 @@ class DocxReader {
     if (!Number.isInteger(id) || id < 0) return;
     if (el.localName === 'commentRangeStart') { this.cmtOpen.add(id); this.cmtMet.add(id); } else if (!this.cmtOpen.delete(id)) this.cmtEnds?.add(id);
   }
-  /** The comments that the text ends somewhere: one that never ends does not go on to the end of the document. */
-  private endedComments(): Set<number> {
-    return (this.cmtEnded ??= new Set(Array.from(this.pkg.xml(this.main)?.getElementsByTagNameNS(this.W, 'commentRangeEnd') ?? [], (e) => Number(this.a(e, 'id')))));
+  /** Whether the text after `at` ends a comment: one that never ends, or only before it or in a part not read (mc:Fallback), does not go on to the end of the document. */
+  private endsAfter(id: number, at: Element): boolean {
+    const doc = at.ownerDocument;
+    if (this.cmtEnded?.doc !== doc) {
+      // (the last end of each)
+      const ends = new Map<number, Element>();
+      for (const e of Array.from(doc.getElementsByTagNameNS(this.W, 'commentRangeEnd'))) if (!e.closest('Fallback')) ends.set(Number(this.a(e, 'id')), e);
+      this.cmtEnded = { doc, ends };
+    }
+    const end = this.cmtEnded.ends.get(id);
+    return !!end && (at.compareDocumentPosition(end) & at.DOCUMENT_POSITION_FOLLOWING) !== 0;
   }
-  private cmtEnded: Set<number> | null = null;
+  private cmtEnded: { doc: Document; ends: Map<number, Element> } | null = null;
   /** While a text box's text is read: the comments that end in it and began before it. */
   private cmtEnds: Set<number> | null = null;
 
@@ -3262,7 +3272,7 @@ class DocxReader {
         case 'object': if (!this.swallowing() && !this.c4wInstead(c, r, ctx)) this.vml(c, r, ctx, c); break;
         case 'footnoteReference': case 'endnoteReference': {
           const own = this.customMark(c);
-          if (this.noteRef(c, r, ctx, c.localName === 'endnoteReference', own?.text) && own) mark = own.els;
+          if (this.noteRef(c, r, ctx, c.localName === 'endnoteReference', own) && own) mark = own.els;
           break;
         }
         case 'commentReference': this.cmtPoint(c, ctx); break;
@@ -3392,11 +3402,12 @@ class DocxReader {
 
   /**
    * Whether a field shows some text of its own (its result, after the separator, up to its end in
-   * the same paragraph): a field with no result, or an empty one, has none (review).
+   * the same paragraph): a field with no result, or an empty one, has none (review). `hidden`: whether it has hidden text
+   * there instead, spaces too.
    */
-  private hasResultText(f: Field, simple?: Element): boolean {
-    const shown = (r: Element) => !this.vanished(r);
-    if (simple) return kids(simple, 'r').some((r) => shown(r) && kids(r).some((t) => t.localName === 'sym' || (t.localName === 't' && t.textContent?.trim())));
+  private hasResultText(f: Field, simple?: Element, hidden = false): boolean {
+    const shown = (r: Element) => this.vanished(r) === hidden, says = (t: Element) => !!(hidden ? t.textContent : t.textContent?.trim());
+    if (simple) return kids(simple, 'r').some((r) => shown(r) && kids(r).some((t) => t.localName === 'sym' || (t.localName === 't' && says(t))));
     const sep = f.sep, own = sep?.parentElement;
     if (!sep || !own) return false;
     for (let el: Element | null = own; el; el = el.nextElementSibling) {
@@ -3404,7 +3415,7 @@ class DocxReader {
       for (let i = el === own ? ks.indexOf(sep) + 1 : 0; i < ks.length; i++) {
         if (ks[i].localName === 'fldChar' && this.a(ks[i], 'fldCharType') === 'end') return false;
         // (hidden text isn't what the field shows: it isn't kept as its result)
-        if (((ks[i].localName === 't' && ks[i].textContent?.trim()) || ks[i].localName === 'sym') && shown(el)) return true;
+        if (((ks[i].localName === 't' && says(ks[i])) || ks[i].localName === 'sym') && shown(el)) return true;
       }
     }
     return false;
@@ -3530,7 +3541,7 @@ class DocxReader {
     }
     // an index or a table of authorities: ours again, its lines (Word's last update) left out, as they are worked out here
     // (one of only some entries or part of the text, INDEX \\f, \\b or \\p and TOA \\b, would list others here: the lines it showed, as rtf.ts keeps them)
-    const index = parseIndex(ins), toa = index ? null : parseToa(ins), some = (index ? /\\[bfp]\b/i : /\\b\b/i).test(ins);
+    const index = parseIndex(ins), toa = index ? null : parseToa(ins), some = listsPart(ins);
     if ((index || toa) && !some && !ctx.cell) {
       const id = this.emitObject(ctx, index ? { kind: 'index', ...index } : { kind: 'toa', ...toa! }, f.props);
       if (id !== null) { f.swallow = true; f.toc = true; }
@@ -3645,7 +3656,7 @@ class DocxReader {
     if (/^ADDIN\s+(EN\.CITE|ZOTERO|CSL|Mendeley|RW)/i.test(ins) && !/^ADDIN\s+EN\.CITE\.DATA/i.test(ins)) this.warn('citations');
     if (!ins || /^ADDIN\b/i.test(ins)) return;
     // a SYMBOL field with no result, or a blank one: the character its instruction gives, in its font, as Word shows it
-    const signed = !f.inner && !f.props.hidden && !f.shown?.hidden && !this.hasResultText(f, simple) && this.plainResult(f, simple) ? symbolSign(ins, (f.shown ?? f.props).font ?? '') : null;
+    const signed = !f.inner && !f.props.hidden && !f.shown?.hidden && !this.hasResultText(f, simple) && !this.hasResultText(f, simple, true) && this.plainResult(f, simple) ? symbolSign(ins, (f.shown ?? f.props).font ?? '') : null;
     if (signed) {
       const at = f.shown ?? f.props, font = signed.font ?? at.font, greek = rt.isSymbolFont(font);
       const look: RProps = { ...at, ...(greek ? { font: ctx.base.font } : signed.font ? { font: signed.font } : {}), ...(signed.size ? { size: signed.size } : {}) };
@@ -4091,7 +4102,7 @@ class DocxReader {
       this.emitObject(ctx, o, r);
       for (const id of ends) if (this.cmtOpen.delete(id)) this.cmtSide.delete(id); else this.cmtEnds?.add(id);
       // (one that begins in it and ends further on goes on over the text up to there)
-      for (const id of begun) if (this.endedComments().has(id)) this.cmtOpen.add(id);
+      for (const id of begun) if (this.endsAfter(id, wsp)) this.cmtOpen.add(id);
       // (and one on a point in a text box with no text; in a table's cell all go on the table)
       if (!ctx.cell) this.cmtOnObject(met, this.piece(ctx).runs, cmtLeft);
       return true;

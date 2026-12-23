@@ -104,7 +104,7 @@ const within = (v: number | null): number | null => (v === null ? null : boxLen(
 
 // ---------------------------------------------------------------- reading
 
-interface TextProps { bold?: boolean; italic?: boolean; underline?: boolean; strike?: boolean; sub?: boolean; sup?: boolean; size?: number; font?: string; color?: string; highlight?: string; smallCaps?: boolean; allCaps?: boolean }
+interface TextProps { bold?: boolean; italic?: boolean; underline?: boolean; /** The underline's kind by Word's name (none for a single line), and its color when not the text's. */ ukind?: string; ucolor?: string; strike?: boolean; sub?: boolean; sup?: boolean; size?: number; font?: string; color?: string; highlight?: string; smallCaps?: boolean; allCaps?: boolean }
 interface ParaProps { align?: Justify; spaceBefore?: number; spaceAfter?: number; indent?: number; firstLine?: number; indentRight?: number; line?: number; linePt?: number; lineRule?: 'exact' | 'atLeast'; pageBreak?: boolean; keepNext?: boolean; /** A new page after the paragraph (fo:break-after). */ breakAfter?: boolean; keepLines?: boolean; rtl?: boolean; /** Its alignment was given as start or end, not left or right. */ byEnd?: boolean; shade?: string; /** Tab stops, from the paragraph's indent (style:position). */ tabs?: TabStop[];
   // (each side's border and the room inside it a setting of its own, as a style can set one side alone; null for none)
   bTop?: BorderLine | null; bBottom?: BorderLine | null; bLeft?: BorderLine | null; bRight?: BorderLine | null; padLeft?: number; padRight?: number; /** False: paragraphs with the same borders each have their own (style:join-border). */ join?: boolean; /** Page numbers start again here, from this (style:page-number on a style that names a master page). */ restart?: number }
@@ -169,6 +169,21 @@ function cellFlow(el: Element | null): TableCell['textDir'] | null | undefined {
 }
 const attr = (el: Element | null | undefined, ns: keyof typeof NS, name: string): string | null => el?.getAttributeNS(NS[ns], name) ?? null;
 
+/** Word's kinds of underline (ECMA-376 Part 1, 17.18.99 ST_Underline) as ODF gives them: the line's style, whether it is thick, and whether it is double (ODF 1.3 Part 3, 20.387 to 20.391 style:text-underline-...). */
+const ODF_UNDERLINES: Record<string, { style: string; bold?: boolean; double?: boolean; words?: boolean }> = {
+  double: { style: 'solid', double: true }, doubleAccounting: { style: 'solid', double: true }, thick: { style: 'solid', bold: true }, words: { style: 'solid', words: true },
+  dotted: { style: 'dotted' }, dottedHeavy: { style: 'dotted', bold: true }, dash: { style: 'dash' }, dashedHeavy: { style: 'dash', bold: true }, dashLong: { style: 'long-dash' }, dashLongHeavy: { style: 'long-dash', bold: true },
+  dotDash: { style: 'dot-dash' }, dashDotHeavy: { style: 'dot-dash', bold: true }, dotDotDash: { style: 'dot-dot-dash' }, dashDotDotHeavy: { style: 'dot-dot-dash', bold: true },
+  wave: { style: 'wave' }, wavyHeavy: { style: 'wave', bold: true }, wavyDouble: { style: 'wave', double: true },
+};
+/** An underline's kind by Word's name, from ODF's; undefined for a single line. */
+function underlineKind(style: string, type: string | null, width: string | null, mode: string | null): string | undefined {
+  const bold = width === 'bold' || width === 'thick', double = type === 'double', words = mode === 'skip-white-space';
+  const of = (k: (typeof ODF_UNDERLINES)[string]) => k.style === style && !!k.double === double && (double || !!k.bold === bold);
+  const found = Object.entries(ODF_UNDERLINES).find(([, k]) => of(k) && !k.words)?.[0];
+  return found ?? (words ? 'words' : undefined);
+}
+
 function textProps(el: Element | null, fonts: Map<string, string>): TextProps {
   if (!el) return {};
   const fo = (n: string) => attr(el, 'fo', n), st = (n: string) => attr(el, 'style', n);
@@ -178,7 +193,12 @@ function textProps(el: Element | null, fonts: Map<string, string>): TextProps {
   const s = fo('font-style');
   if (s) out.italic = s === 'italic' || s === 'oblique';
   const u = st('text-underline-style');
-  if (u) out.underline = u !== 'none';
+  if (u) {
+    out.underline = u !== 'none';
+    out.ukind = out.underline ? underlineKind(u, st('text-underline-type'), st('text-underline-width'), st('text-underline-mode')) : undefined;
+    const uc = st('text-underline-color');
+    out.ucolor = out.underline && uc && /^#[0-9a-f]{6}$/i.test(uc) ? uc.toLowerCase() : undefined;
+  }
   const lt = st('text-line-through-style');
   if (lt) out.strike = lt !== 'none';
   const pos = st('text-position');
@@ -2210,7 +2230,10 @@ class OdtWriter {
     // (bold, italic and a color the paragraph's style has and the text doesn't are set back: left out, they would be taken from the style)
     if (r.bold) p.push('fo:font-weight="bold"'); else if (u?.bold) p.push('fo:font-weight="normal"');
     if (r.italic) p.push('fo:font-style="italic"'); else if (u?.italic) p.push('fo:font-style="normal"');
-    if (r.underline) p.push('style:text-underline-style="solid" style:text-underline-width="auto" style:text-underline-color="font-color"');
+    if (r.underline) {
+      const k = r.ukind && Object.hasOwn(ODF_UNDERLINES, r.ukind) ? ODF_UNDERLINES[r.ukind] : undefined;
+      p.push(`style:text-underline-style="${k?.style ?? 'solid'}"${k?.double ? ' style:text-underline-type="double"' : ''} style:text-underline-width="${k?.bold ? 'bold' : 'auto'}" style:text-underline-color="${r.ucolor && /^#[0-9a-f]{6}$/i.test(r.ucolor) ? r.ucolor.toLowerCase() : 'font-color'}"${k?.words ? ' style:text-underline-mode="skip-white-space"' : ''}`);
+    }
     if (r.strike) p.push('style:text-line-through-style="solid"');
     if (r.sub) p.push('style:text-position="sub 58%"');
     if (r.sup) p.push('style:text-position="super 58%"');

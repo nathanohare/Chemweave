@@ -501,6 +501,12 @@ export function parseIndex(instr: string): { cols?: number; right?: boolean; let
   return { ...(cols > 1 ? { cols } : {}), ...(typeof e === 'string' && e.includes('\t') ? { right: true } : {}), ...(h !== undefined ? { letters: true } : {}) };
 }
 
+/** Whether an INDEX or TOA field lists only some entries or part of the text (INDEX \\b, \\f and \\p, TOA \\b): a switch, not such letters in a quoted argument. */
+export function listsPart(instr: string): boolean {
+  const w = fieldWords(instr), only = w[0]?.text.toUpperCase() === 'INDEX' ? /^\\[bfp](?!\w)/i : /^\\b(?!\w)/i;
+  return w.some((x) => !x.quoted && only.test(x.text));
+}
+
 /** A TOA field's category and passim switch, or null. */
 export function parseToa(instr: string): { cat: number; passim?: boolean } | null {
   const w = fieldWords(instr);

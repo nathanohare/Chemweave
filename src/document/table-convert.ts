@@ -4,6 +4,7 @@
 
 import type { Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
 import * as rt from '../richtext';
+import { cmtIds, cmtString } from './comments';
 import { ListCounter, cleanPara, onceEach, continuesLine, fitParas, listInfo, paraCount, paraRange, splitParagraphs } from '../text/paragraphs';
 import { coveringCell, isCovered, rowHeights, rowSpanOf, spanOf } from '../table';
 import { nextObjectId, objectOffsets, objectRun, paraFromStyle, PARA_KEYS, styleOf, type DocObject, type DocText, type NamedStyle } from './document';
@@ -131,9 +132,11 @@ export function textToTable(t: DocText, first: number, last: number, opts: TextT
   const start = paraRange(text, first).start, end = paraRange(text, last).end;
   const style = rt.styleOf(rt.sliceRuns(t.runs, start, Math.max(start + 1, end))[0] ?? { text: '' });
   const atEnd = end >= text.length;
+  // (the comments on any of its text go on the table, as a comment on part of a cell does when a file is read: docx-read.ts cmtOnObject)
+  const cmt = cmtString(new Set(rt.sliceRuns(t.runs, start, end).flatMap((r) => cmtIds(r.cmt))));
   const runs = rt.normalizeRuns([
     ...rt.sliceRuns(t.runs, 0, start),
-    objectRun(id, cleanStyle(style)),
+    { ...objectRun(id, cleanStyle(style)), ...(cmt ? { cmt } : {}) },
     ...(atEnd ? [{ ...cleanStyle(style), text: '\n' }] : []),
     ...rt.sliceRuns(t.runs, end, text.length),
   ]);

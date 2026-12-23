@@ -1186,8 +1186,8 @@ class DocxWriter {
   private joined(para: string, body: string, ps?: ParaStyle): string {
     const after = this.afterJoined;
     this.afterJoined = '';
-    // (nothing but the parts in the line: no line break for it)
-    return (after && !body ? para : joinTo(para, body, ps)) + after;
+    // (nothing but the parts in the line: no line break for it, but a page or column break it starts with)
+    return (after && !body && !ps?.pageBreak && !ps?.colBreak ? para : joinTo(para, body, ps)) + after;
   }
 
   /** A paragraph (paragraphXml), with the embedded parts kept that stand in it: each a w:altChunk of its own, in place of a paragraph with nothing else in it, else before it (where it begins the paragraph) or after it. */
