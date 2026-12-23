@@ -18,14 +18,15 @@ import { restoreSteps } from './step-tag';
 import { fromDataUrl } from '../render/images';
 import type { PinnedComment } from '../document/comments';
 import { COMMENT_REL, readCommentAuthors, readLegacyComments, readModernComments } from './pptx-comments';
-import { Doc, Caption, Shape, TextRun, ParaStyle, Arrow, Contents, Placeholder, Justify, enhancedGroupsFrom, usedStereoGroups, stripBase, takesAction, type TableCell, type TableData, type Pin, type PictureFx, type BackgroundRemoval, type PictureLook, type Frame, type ShapeMath, type Media, type OleMark, type OrbitalTag } from '../model';
+import { Doc, Caption, Shape, TextRun, ParaStyle, Arrow, Contents, Placeholder, Justify, enhancedGroupsFrom, usedStereoGroups, stripBase, takesAction, type TableCell, type TableData, type Pin, type PictureFx, type BackgroundRemoval, type PictureLook, type Frame, type ShapeMath, type Media, type OleMark, type OrbitalTag, type Atom } from '../model';
 import { layoutTable, NOTE_SCALE, OWN_MAX_COLS, OWN_WIDE_TABLE_NOTE } from '../table';
 import { PPT_STYLE_IDS, slideCellLook, themeStyleColor, unstyledRuns } from '../deck/table-styles';
 import { linesFromBorders, commonBorderWidth, tableBorders, tableShapeKey, sharedBorders, type Borders } from './cdxml-table';
 import { turnAbout, normDegrees, DEG, type Vec, type Rect } from '../geom';
 import { POINTS, rotation, selectionBox, snapshot, transform, mirrorX, mirrorY } from '../editor/arrange';
 import { BULLETS, autoNumLabel, ListCounter } from '../text/paragraphs';
-import { partKey, PackageError, PackageReader, NS, REL, kids, kid, rAttr, fromEmu, fromEmuOr, emuOf, bytesHash, sameBytes, runTextOf } from './ooxml';
+import { partKey, PackageError, PackageReader, NS, REL, kids, kid, rAttr, fromEmu, fromEmuOr, emuOf, bytesHash, sameBytes, runTextOf, isMadeAlt } from './ooxml';
+import { contentsAlt } from '../accessibility';
 import { PartRefused } from './xml';
 import { sameData, inBoxDy, putInBox, type BoxText } from '../model';
 import { SLIDE_SIZE_TYPES, FMT_TEXT, FMT_PARA, masterFmt, builtinLayout, isBuiltinLayout, layoutDef, type BuiltinLayout, type PlaceholderFmt } from '../deck/deck';
@@ -1591,6 +1592,7 @@ class Reader {
     this.tableParts.clear();
     this.tableSeq.clear();
     this.geoIds.clear();
+    this.geoCopies.clear();
     for (const m of Object.values(this.savedIds)) m.clear();
     this.placed = [];
     this.drawn = [];
@@ -1809,7 +1811,7 @@ class Reader {
       // picture): its steps are joined up again, and its frame finds what it surrounds
       ['steps', null, () => { if (tags[TAG.steps]) restoreSteps(doc, tags[TAG.steps]); }],
       // what things name by id across the slide's pictures, shapes and text (a caption tied to a structure, a pin, a frame's members…)
-      ['links', null, () => { if (tags[TAG.links]) restoreLinks(doc, tags[TAG.links], this.savedIds, this.drawn); gluedEnds(doc, this.savedIds.r.values(), this.movedEnds); }],
+      ['links', null, () => { if (tags[TAG.links]) restoreLinks(doc, tags[TAG.links], this.savedIds, this.drawn); gluedEnds(doc, this.savedIds.r.values(), this.movedEnds, this.geoCopies); }],
       // (text measured as laid out: a caption is inside a frame only if all its text is; placeholder
       // text at its layout's sizes, as it was read)
       ['frames', null, () => { fillFrameMembers(doc, this.slideMeasure(doc)); figureParts(doc); }],
@@ -1879,6 +1881,7 @@ class Reader {
     this.tables = [];
     this.tableParts.clear();
     this.geoIds.clear();
+    this.geoCopies.clear();
     for (const m of Object.values(this.savedIds)) m.clear();
     const root = s.doc.documentElement;
     this.spidTargets = kids(root, 'timing').length ? new Map() : null;
@@ -2344,6 +2347,8 @@ class Reader {
           if (kb && fromKids.y) { gb.y1 = kb.y1; gb.y2 = kb.y2; }
         }
         if (gb) this.poseDrawing(doc, before, gb);
+        // (the connectors in a flipped one are on the other sides of its shapes now: gluedEnds)
+        if (gb && (gb.flipH || gb.flipV)) for (const [id, m] of this.movedEnds) if (id >= before) (m.flips ??= []).push({ from: before, to: doc.idMark, h: gb.flipH, v: gb.flipV });
         break;
       }
       case 'graphicFrame': this.frame(s, el, t, doc); break;
@@ -2467,7 +2472,7 @@ class Reader {
 
   /** Notes what the picture, table or other thing saved with this id became, for the connectors stuck to it too. */
   private thingIs(sid: number, id: number): void {
-    if (!this.geoIds.has(sid)) this.geoIds.set(sid, id);
+    this.geoIs(sid, id);
     this.saveId('s', sid, id);
   }
 
@@ -2525,12 +2530,31 @@ class Reader {
     const caps = made(doc.captions);
     const arrows = made(doc.arrows);
     if (hidden) this.hideNew(doc, mark);
+    this.altNew(el, c, doc, shapes, made(doc.atoms));
     // (ink is known here by its own name)
     if (!name || el.localName === 'grpSp' || el.localName === 'contentPart' || PPT_NAME.test(name)) return;
     if (shapes.length === 1) doc.updateShape(shapes[0].id, { name });
     else if (!shapes.length && caps.length === 1) doc.updateCaption(caps[0].id, { name });
     // (a line or connector: an arrow here; not a drawing's arrow, whose picture or object the name is of)
     else if ((el.localName === 'cxnSp' || el.localName === 'sp') && !shapes.length && !caps.length && arrows.length === 1 && !made(doc.atoms).length) doc.updateArrow(arrows[0].id, { name });
+  }
+
+  /**
+   * The alt text PowerPoint now has for a shape or line, or for a structure (its picture or ChemDraw object), given to what
+   * it became here: on the shape, or on the structures' first atom unless they have the same one of their own already.
+   * A description made from a structure's SMILES is none. (Pictures, charts, equations and objects take theirs where they are read.)
+   */
+  private altNew(el: Element, c: Element, doc: Doc, shapes: Shape[], atoms: Atom[]): void {
+    const alt = c.getAttribute('descr')?.trim() || undefined;
+    if (el.localName === 'sp' || el.localName === 'cxnSp') {
+      const sh = shapes.find((x) => x.kind !== 'picture' && x.kind !== 'table');
+      if (sh && sh.alt !== alt) doc.updateShape(sh.id, { alt });
+    } else if ((el.localName === 'pic' || el.localName === 'graphicFrame') && atoms.length && alt && !isMadeAlt(alt)) {
+      const words = (t: string | undefined) => (t ?? '').split(/\s+/).sort().join(' ');
+      if (words(contentsAlt({ atoms })) === words(alt)) return;
+      for (const a of atoms) if (a.alt) doc.updateAtom(a.id, { alt: undefined });
+      doc.updateAtom(minOf(atoms.map((a) => a.id)), { alt });
+    }
   }
 
   /**
@@ -3692,6 +3716,16 @@ class Reader {
    */
   /** The design shapes read on this slide: their number when saved → their number now (for connectors). */
   private geoIds = new Map<number, number>();
+  /** Those a number was saved for that PowerPoint has more than once now (copies made there, with the tags), all of them. */
+  private geoCopies = new Map<number, number[]>();
+  /** Notes what the shape saved with this number became; the first of PowerPoint's copies is it. */
+  private geoIs(sid: number, id: number): void {
+    const first = this.geoIds.get(sid);
+    if (first === undefined) { this.geoIds.set(sid, id); return; }
+    const all = this.geoCopies.get(first) ?? [first];
+    all.push(id);
+    this.geoCopies.set(first, all);
+  }
   /**
    * What each thing saved here became on this slide, by kind: its id when saved (in its tag, or as
    * its element's id in its picture's drawing) → its id now. The slide's references (TAG.links)
@@ -3706,7 +3740,7 @@ class Reader {
     if (!this.savedIds[kind].has(sid)) this.savedIds[kind].set(sid, id);
   }
   /** Which ends of the connectors saved here are not where they were saved: moved in PowerPoint. */
-  private movedEnds = new Map<number, { tail: boolean; head: boolean }>();
+  private movedEnds: MovedEnds = new Map();
   /** Reading a zoom PowerPoint made: whether the show comes back from it (null: not a zoom). */
   private zoomBack: boolean | null = null;
   /** Reading a Summary Zoom PowerPoint made. */
@@ -3804,7 +3838,7 @@ class Reader {
     const far = (p: Vec, q: Vec) => Math.hypot(p.x - q.x, p.y - q.y) > 1;
     this.movedEnds.set(r.id, { tail: far(r.tail, a.tail), head: far(r.head, a.head) });
     // stuck ends sit on their shapes' connection points
-    gluedEnds(doc, [r.id], this.movedEnds);
+    gluedEnds(doc, [r.id], this.movedEnds, this.geoCopies);
     return true;
   }
 
@@ -3940,7 +3974,7 @@ class Reader {
         this.ownClick(sh, kid(sp, 'nvSpPr', 'cNvPr'), !!pr);
       }
       const made = doc.addShape(sh);
-      if (typeof sid === 'number') { if (!this.geoIds.has(sid)) this.geoIds.set(sid, made.id); this.saveId('s', sid, made.id); }
+      if (typeof sid === 'number') { this.geoIs(sid, made.id); this.saveId('s', sid, made.id); }
       return true;
     }
     const sh = native();
@@ -4228,7 +4262,7 @@ class Reader {
     const cNvPr = kid(el, 'nvGraphicFramePr', 'cNvPr');
     const name = cNvPr?.getAttribute('name')?.trim() ?? '';
     // (a name like PowerPoint's own that was given here, "Table 3", is kept in the tag: PowerPoint's own are not names)
-    const shown = { ...(name && (!PPT_NAME.test(name) || saved?.nm === name) ? { name } : {}), ...(this.inHidden || ['1', 'true'].includes(cNvPr?.getAttribute('hidden') ?? '') ? { hidden: true } : {}) };
+    const shown = { ...(name && (!PPT_NAME.test(name) || saved?.nm === name) ? { name } : {}), ...(cNvPr?.getAttribute('descr')?.trim() ? { alt: cNvPr.getAttribute('descr')!.trim() } : {}), ...(this.inHidden || ['1', 'true'].includes(cNvPr?.getAttribute('hidden') ?? '') ? { hidden: true } : {}) };
     // rows made taller or shorter in PowerPoint (a:tr h, a row's least height, 21.1.3.18): that
     // height, where the row was written at another (rh: each row's height as written, in EMU)
     // (a row without a height, or one of none, is as tall as its text; a difference of up to 2 pt
@@ -4493,6 +4527,7 @@ class Reader {
       if (slideCellLook(table, 0, 0)) { if (tb.own) sh.color = tb.own; }
       else if (tb.color && tb.color.toLowerCase() !== '#000000') sh.color = tb.color;
       if (tb.name) sh.name = tb.name;
+      if (tb.alt) sh.alt = tb.alt;
       if (tb.hidden) sh.hidden = true;
       if (tb.grp !== undefined) { sh.grp = tb.grp; if (tb.grpName) sh.grpName = tb.grpName; }
       const made = doc.addShape(sh);
@@ -5628,7 +5663,7 @@ function bulletChar(ch: string, font: string): string {
 const FRESH_GROUP = GROUP_LIMIT;
 /** A slide's table as read, put on the slide once the rest of it is (placeTables): `made`, the shape it became. */
 interface QueuedTable {
-  key: string | null; table: TableData; frame: Rect; color?: string; own?: string; seq?: number; name?: string; hidden?: boolean;
+  key: string | null; table: TableData; frame: Rect; color?: string; own?: string; seq?: number; name?: string; alt?: string; hidden?: boolean;
   /** Its group, and its id when it was saved (TAG.thing). */
   grp?: number; grpName?: string; sid?: number; made?: number;
   /** Saved outside PowerPoint's group of its things, as something else is stacked among them: no sign that it was dragged out there. Which of those pieces it is (apartPiece). */
@@ -6165,21 +6200,40 @@ function restoreLinks(doc: Doc, tag: string, saved: Record<RefKind, Map<number, 
   }
 }
 
+/** Which ends of each connector read are not where they were saved, and the groups it is in that are flipped in PowerPoint, with the ids of what each holds. */
+type MovedEnds = Map<number, { tail: boolean; head: boolean; flips?: { from: number; to: number; h: boolean; v: boolean }[] }>;
+
 /**
  * The connectors read back (`arrows`), each end stuck to a thing put on that thing's connection point, where the thing now
  * is. An end `moved` in PowerPoint and now away from that point was taken off the thing there: it stays where it was put.
+ * An end on the same point of a copy PowerPoint made of the thing (`copies`, by the first of them) is stuck to that one, and
+ * one moved to another side of it to that side; in a group flipped there, each is on the side it shows on.
  */
-function gluedEnds(doc: Doc, arrows: Iterable<number>, moved: ReadonlyMap<number, { tail: boolean; head: boolean }>): void {
+function gluedEnds(doc: Doc, arrows: Iterable<number>, moved: MovedEnds, copies: ReadonlyMap<number, number[]>): void {
   for (const id of arrows) {
     const r = doc.arrows.get(id);
     if (!r || r.pin) continue;
-    const at = (g: Arrow['from'], p: Vec, away: boolean | undefined): Vec | 'off' | null => {
+    const at = (g: Arrow['from'], p: Vec, away: boolean | undefined): { g?: Arrow['from']; p?: Vec } | null => {
       const sh = g && doc.shapes.get(g.shape);
-      const q = sh ? gluePoint(sh, g!.port) : null, d = q ? Math.hypot(q.x - p.x, q.y - p.y) : 0;
-      return d > 1 && away ? 'off' : d > 0.01 ? q : null;
+      if (!sh) return null;
+      // (in a flipped group a shape's right side is its left one, or its top its bottom)
+      let port = g.port;
+      for (const f of moved.get(id)?.flips ?? []) if (g.shape >= f.from && g.shape < f.to && (port % 2 ? f.h : f.v)) port = (port + 2) % 4;
+      if (port !== g.port) return { g: { shape: g.shape, port }, p: gluePoint(sh, port) };
+      const off = (x: Shape, port: number) => { const q = gluePoint(x, port); return Math.hypot(q.x - p.x, q.y - p.y); };
+      if (off(sh, g.port) > 1) {
+        const all = (copies.get(g.shape) ?? [g.shape]).flatMap((id) => { const x = doc.shapes.get(id); return x ? [x] : []; });
+        const other = all.find((x) => off(x, g.port) <= 1);
+        if (other) return { g: { shape: other.id, port: g.port }, p: gluePoint(other, g.port) };
+        if (away) {
+          for (const x of all) for (const side of [0, 1, 2, 3]) if (off(x, side) <= 1) return { g: { shape: x.id, port: side }, p: gluePoint(x, side) };
+          return { g: undefined };
+        }
+      }
+      return off(sh, g.port) > 0.01 ? { g, p: gluePoint(sh, g.port) } : null;
     };
     const tail = at(r.from, r.tail, moved.get(id)?.tail), head = at(r.to, r.head, moved.get(id)?.head);
-    if (tail || head) doc.updateArrow(id, { ...(tail === 'off' ? { from: undefined } : tail ? { tail } : {}), ...(head === 'off' ? { to: undefined } : head ? { head } : {}) });
+    if (tail || head) doc.updateArrow(id, { ...(tail ? { from: tail.g, ...(tail.p ? { tail: tail.p } : {}) } : {}), ...(head ? { to: head.g, ...(head.p ? { head: head.p } : {}) } : {}) });
   }
 }
 
