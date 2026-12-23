@@ -72,11 +72,13 @@ describe('Errors in place of cells', () => {
     expect(answers(['=ROWS(Off)', '=COLUMNS(LET(x,A8,x))', '=ROWS(IFERROR(A1,A8))', '=ROWS(LAMBDA(x,x)(A8))'], { Off: '=OFFSET(Sheet1!$A$8,0,0)' })).toEqual([1, 1, 1, 1]);
   });
 
-  it('an error of the formula itself is no cell, and COUNTIFS and SUMIFS give it', () => {
-    expect(answers([
-      '=ROWS(LET(y,SQRT(-1),y))', '=ROWS(IFNA(1/0,2))', '=ROWS(Bad)', '=ROWS(LET(y,INDIRECT("Gone!A1"),y))', '=COUNTBLANK(IF(TRUE,Gone!A1))',
-      '=COUNTIFS(INDIRECT("B3#"),10)', '=SUMIFS(IF(TRUE,B3#),A1,1)', '=COUNTIFS(IF(TRUE,Gone!A1),1)', '=SUMIFS(B1,IF(TRUE,B3#),1)',
-    ], { Bad: '=1/0' })).toEqual(['#NUM!', '#DIV/0!', '#DIV/0!', '#REF!', '#REF!', '#REF!', '#REF!', '#REF!', '#REF!']);
+  it('an error of the formula itself is no cell', () => {
+    expect(answers(['=ROWS(LET(y,SQRT(-1),y))', '=ROWS(IFNA(1/0,2))', '=ROWS(Bad)', '=ROWS(LET(y,INDIRECT("Gone!A1"),y))', '=COUNTBLANK(IF(TRUE,Gone!A1))'], { Bad: '=1/0' }))
+      .toEqual(['#NUM!', '#DIV/0!', '#DIV/0!', '#REF!', '#REF!']);
+  });
+
+  it('COUNTIFS and SUMIFS give the error of a range that is not there', () => {
+    expect(answers(['=COUNTIFS(INDIRECT("B3#"),10)', '=SUMIFS(IF(TRUE,B3#),A1,1)', '=COUNTIFS(IF(TRUE,Gone!A1),1)', '=SUMIFS(B1,IF(TRUE,B3#),1)'])).toEqual(['#REF!', '#REF!', '#REF!', '#REF!']);
   });
 
   it('an error a cell holds is still only a value in it for COUNTIFS and SUMIFS', () => {
