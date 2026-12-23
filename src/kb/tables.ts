@@ -170,7 +170,7 @@ const LEAD_WORDS = new Set(['to', 'and', 'or', 'at', 'from', 'between', 'below',
  * (a unit after a number) and "Table–1" (joined to a word) don't. A nucleus is no unit: "1H –0.5".
  */
 function minusAfterWord(before: string, spaced: boolean): boolean {
-  const [, digit, gap, word] = /(\d?)(\s*)([^\s\d(\[,;:<>~≤≥≈±=–]+)$/u.exec(before) ?? [];
+  const [, digit, gap, word] = /([\d⁰¹²³⁴-⁹]?)(\s*)([^\s\d⁰¹²³⁴-⁹(\[,;:<>~≤≥≈±=–]+)$/u.exec(before) ?? [];
   if (word === undefined) return true;
   const bare = word.replace(/\.$/, '');
   if (LEAD_WORDS.has(bare.toLowerCase())) return true;

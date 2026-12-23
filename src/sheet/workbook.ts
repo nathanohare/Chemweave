@@ -2959,6 +2959,7 @@ export class Sheet {
         if (oldFilterRows) {
           const movedRows = axis === 'row' ? moveRange({ r1: oldFilterRows.r1, c1: 0, r2: oldFilterRows.r2, c2: 0 }) : oldFilterRows;
           if (movedRows) for (const r of [...this.hiddenRows.keys()]) if (r >= movedRows.r1 && r <= movedRows.r2) this.setRowHidden(r, false);
+          openShownGroups(this, 'row');
         }
       } else {
         const conditions: Record<number, Condition> = {};
@@ -3298,7 +3299,10 @@ function startsIn(n: Node): RefToken[] | null {
 export function sumRangesFrom(criteria: RefToken | Node, sum: Node): RefToken[] | null {
   const from = 't' in criteria ? null : startsIn(sum);
   if (!from || from.some((x) => x.broken || x.spill)) return null;
-  const R = refRange(criteria as RefToken);
+  const tested = criteria as RefToken;
+  // (how many cells # stands for isn't written)
+  if (tested.broken || tested.spill) return null;
+  const R = refRange(tested);
   return from.map((x) => {
     const T = refRange(x), b = { ...x.a, row: Math.min(MAX_ROWS - 1, T.r2 + R.r2 - R.r1), col: Math.min(MAX_COLS - 1, T.c2 + R.c2 - R.c1) };
     return { ...x, kind: 'range', a: { ...x.a, row: T.r1, col: T.c1 }, b };

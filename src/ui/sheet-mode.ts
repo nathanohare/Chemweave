@@ -796,9 +796,8 @@ export class SheetMode {
           // (no room for the row, or the change refused: the box says what the table has)
           box.checked = !!table()?.totals;
         }
-        else if (opt === 'header' && !box.checked) { box.checked = true; this.host.flash('A table keeps its header row here (Excel needs one to save it as a table). Use Convert to Range for plain cells.'); }
         else if (opt === 'header') {
-          this.formatting.addHeaderRow(t);
+          if (box.checked) this.formatting.addHeaderRow(t); else this.formatting.removeHeaderRow(t);
           box.checked = !!table()?.header;
         }
         else this.formatting.setTable(t, { [opt]: box.checked || undefined } as Partial<TableDef>, 'Table Options');
@@ -1734,6 +1733,7 @@ export class SheetMode {
         if (hide) for (let c = R.c1, end = this.reachOf(R, 'col'); c <= end; c++) sh.setColHidden(c, true);
         else {
           for (const c of [...sh.hiddenCols.keys()]) if (c >= R.c1 && c <= R.c2) sh.setColHidden(c, false);
+          openShownGroups(sh, 'col');
           for (const [c, px] of [...sh.colWidths]) if (px === 0 && c >= R.c1 && c <= R.c2) sh.setColWidth(c, undefined);
         }
       }

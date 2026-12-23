@@ -4,6 +4,7 @@
 // where it lies below or right of the data.
 
 import { MAX_COLS, MAX_ROWS, type Range } from '../sheet/refs';
+import { openShownGroups } from '../sheet/outline';
 import type { Sheet } from '../sheet/workbook';
 
 /** The most rows or columns one command sets a size on, hides or shows. */
@@ -85,4 +86,6 @@ export function sizeLines(s: Sheet, kind: 'col' | 'row', lines: [number, number]
       if (s.hiddenRows.has(i) !== shut && !out?.(i)) s.setRowHidden(i, shut);
     }
   }
+  // (a folded group whose rows show now isn't folded any more)
+  if (!shut) openShownGroups(s, kind);
 }
