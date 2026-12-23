@@ -20,6 +20,7 @@ import { drawThings, unsureCharges, type InkThing } from '../src/ai/ink-draw';
 import { parseAnswer } from '../src/ai/assistant';
 import { chemRuns, findIssues, typingFormats } from '../src/text/chemtext';
 import { formatChemistry } from '../src/si/format';
+import { textRuns } from '../src/chem/arrow-text';
 import { plainMeasure } from '../src/chem/reaction';
 import { shapeMathPicture, shapeMathSize } from '../src/deck/equation';
 import { fromDataUrl } from '../src/render/images';
@@ -169,6 +170,17 @@ describe('ions and deuterated solvents in converted text', () => {
     for (const t of ['SO42-(H2O)', 'CO32-(H2O)', 'SO42-(DMSO)']) expect(raised(t), t).toEqual(['2-']);
     expect([raised('Fe2+(H2O)6'), raised('Cu2+(NH3)4'), raised('Cl-(aq.)'), raised('SO4 2-(aq.)'), raised('2Fe 3+'), raised('Fe 2+ / Fe 3+')]).toEqual([['2+'], ['2+'], ['-'], ['2-'], ['3+'], ['2+', '3+']]);
     expect([raised('[Rh(cod)Cl]2->2Rh(cod)Cl'), raised('K2CO3 2- (3 equiv)'), raised('Co2-(CO)8')]).toEqual([[], [], []]);
+  });
+  // no source needed: which formulas are written as ions and which as dimers, not a value
+  it('tells a dianion with one or two halides from half of a metal dimer, in ink, labels and text over arrows', () => {
+    const ink = (t: string) => [...drawn(words(t)).captions.values()].flatMap((c) => c.runs).filter((r) => r.sup).map((r) => r.text).join('');
+    const label = (t: string) => chemRuns(t).filter((r) => r.sup).map((r) => r.text).join(''), arrow = (t: string) => textRuns(t).filter((r) => r.sup).map((r) => r.text).join('');
+    for (const t of ['[PtCl2Br2]', '[CuBr2Cl2]', '[TiCl2F4]', '[B12H11OH]', '[Cp2TiCl2]', '[PtCl2(CN)2]', '[Pt(CN)4Cl2]', '[PtCl4]', '[PtCl6]', '[CuCl2I]', '[Fe(SPh)2Cl2]', '[Zn(OH)2Cl2]', '[Pt(NCS)2Cl2]', '[SiF4Cl2]'])
+      expect([ink(`${t}2-`), label(`${t}2-`), arrow(`${t}2-`)], t).toEqual(['2-', '2-', '2-']);
+    // (text over arrows doesn't read (ox) as part of a formula)
+    expect([ink('[PtCl2(ox)]2-'), label('[PtCl2(ox)]2-')]).toEqual(['2-', '2-']);
+    for (const t of ['[Rh(cod)Cl]', '[Rh(CO)2Cl]', '[Ir(cod)(OMe)]', '[Cp*RhCl2]', '[RuCl2(p-cymene)]', '[Pd(allyl)Cl]', '[Pd(OAc)2]', '[Cp*Fe]', '[Cp2Zr]', '[Cp2TiCl]', '[Ir(ppy)2Cl]', '[Pd(MeCN)2Cl]', '[Pt(NCN)Cl]', '[Rh(OAc)2]', '[Cu(OtBu)]', '[Rh(cod)(OH)]', '[Pd(PPh3)Cl2]'])
+      expect([ink(`${t}2-`), label(`${t}2-`), arrow(`${t}2-`)], t).toEqual(['', '', '']);
   });
   it('leaves the 2 of a metal dimer with a ligand after it, and raises a charge before a solvent in brackets', () => {
     const up = (t: string) => [...drawn(words(t)).captions.values()].flatMap((c) => c.runs).filter((r) => r.sup).map((r) => r.text);

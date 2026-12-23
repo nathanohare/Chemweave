@@ -46,17 +46,30 @@ export const chargeNote = { text: '' };
 /** Atoms of which a formula has many, as an organic one does: the 25 of C12F25- counts them all. */
 const MANY: ReadonlySet<string> = new Set(['H', 'D', 'F', 'Cl', 'Br', 'I']);
 
+/** Ligands that take a negative charge each, with their count: a ring such as Cp, those that bridge two metals, others of one charge, and those of two. */
+const RINGS = /(?:Cp|C5H5|C5Me5|allyl|C3H5)\*?\)?(\d*)/g;
+const BRIDGES = /(?:Cl|Br|I(?![a-z])|O(?:H|Me|Et|iPr|tBu|Ac|Piv|Tf|Bz)(?![a-z]))\)?(\d*)/g;
+const SINGLY = /(?:F(?![a-z])|N3|NO2|NCS|SCN|CN(?![A-Za-z])|S(?:H|Me|Et|Ph|tBu)(?![a-z])|\((?:acac|ppy)(?=\)))\)?(\d*)/g;
+const DOUBLY = /(?:C2O4|SO4|CO3|CrO4|\((?:ox|cat|mnt)(?=\)))\)?(\d*)/g;
+/** Symbols that are most often part of a group's name in a formula (OAc, iPr, OTs). */
+const IN_GROUPS: ReadonlySet<string> = new Set(['Ac', 'Pr', 'Ts']);
+
 /**
- * Whether a bracket's formula is half of a metal dimer rather than a dianion: one or two of the groups that
- * bridge two metals (a halide, OH, an alkoxide, a carboxylate) beside other ligands, as in [Rh(cod)Cl]2 and
- * [Ir(cod)(OMe)]2, or a ring ligand such as Cp. [PtCl4]2-, [Si(cat)3]2- and the cyanide [Pt(CN)4Cl2]2- are dianions.
+ * Whether a bracket's formula is half of a metal dimer rather than a dianion, as in [Rh(cod)Cl]2, [Ir(cod)(OMe)]2 and
+ * [Cp*RhCl2]2: a metal with one ring ligand, or with one or two of a group that bridges two metals. The charges of its
+ * ligands tell it from a dianion: with four or more ([PtCl2Br2]2-, [PtCl2(ox)]2-, [Cp2TiCl2]2-), or three and no other ligand
+ * ([CuCl2I]2-), it is the ion of a metal in a usual oxidation state, and with fewer the ion's metal would be at +1 or less.
  */
 export function dimerUnit(formula: string): boolean {
-  if (/Cp|cymene|allyl|C5H5|C5Me5|C3H5/.test(formula)) return true;
-  // (cyanide, not the MeCN of [Pd(MeCN)2Cl]2)
-  if (/[^a-z]CN(?![A-Za-z])/.test(formula)) return false;
-  for (const m of formula.matchAll(/(?:Cl|Br|I(?![a-z])|O(?:H|Me|Et|iPr|tBu|Ac|Piv|Tf|Bz)(?![a-z]))\)?(\d*)/g)) if (Number(m[1] || 1) <= 2) return true;
-  return false;
+  if (![...formula.matchAll(/[A-Z][a-z]?/g)].some(([x]) => elementNumber(x) !== undefined && !NON_METALS.has(x) && !IN_GROUPS.has(x))) return false;
+  const counts = (re: RegExp) => [...formula.matchAll(re)].map((m) => Number(m[1] || 1)), sum = (l: number[]) => l.reduce((a, b) => a + b, 0);
+  const rings = sum(counts(RINGS)), bridges = counts(BRIDGES);
+  if (rings === 1 || formula.includes('cymene')) return true;
+  if (!rings && !bridges.some((n) => n <= 2)) return false;
+  const charges = rings + sum(bridges) + sum(counts(SINGLY)) + 2 * sum(counts(DOUBLY));
+  if (charges !== 3) return charges < 3;
+  // (what is left is the metal alone, with no other ligand; [Ir(ppy)2Cl]2 is a dimer)
+  return /\((?:acac|ppy)\)/.test(formula) || !/^\[?[A-Z][a-z]?\d?[\](]*\d*$/.test([BRIDGES, SINGLY, DOUBLY].reduce((t, re) => t.replace(re, ''), formula));
 }
 
 /** The bracket that closes just before `end` in `text`, whole: the [Cp*Fe] of [Cp*Fe]2- (looked for 200 characters back at most). */
