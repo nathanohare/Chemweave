@@ -465,7 +465,7 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
   OrbitalTag: { colours: { v: ['#ff0000', '#0000ff'] }, up: { v: [0, -0.6, 0.8] }, right: { v: [1, 0, 0], with: { up: [0, -0.6, 0.8] } }, pi: { v: { level: 1, c: 0.5 } } },
   // (nothing of a π system is kept without its energy level and the atom's coefficient)
   PiTag: {
-    level: { v: 2, with: { c: 0.5 } }, c: { v: -0.3718, with: { level: 1 } }, side: { v: true, with: { level: 1, c: 0.5 } }, equal: { v: true, with: { level: 1, c: 0.5 } }, part: { v: true, with: { level: 1, c: 0.5 } },
+    level: { v: 2, with: { c: 0.5 } }, c: { v: -0.3718, with: { level: 1 } }, side: { v: true, with: { level: 1, c: 0.5 } }, equal: { v: true, with: { level: 1, c: 0.5 } }, part: { v: true, with: { level: 1, c: 0.5 } }, off: { v: true, with: { level: 1, c: 0.5 } },
     e: { v: 2, with: { level: 1, c: 0.5 } }, h: { v: 1.5, with: { level: 1, c: 0.5 } }, k: { v: [[0, 1, 0.8]], with: { level: 1, c: 0.5 } }, electrons: { v: 6, with: { level: 1, c: 0.5 } }, set: { v: 'streitwieser', with: { level: 1, c: 0.5 } },
   },
   ParaStyle: {
