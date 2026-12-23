@@ -6,7 +6,11 @@ import type { SeriesData } from '../sheet/chart';
 import { BoxCache, ChartBox, boxData, PX_PER_PT } from '../sheet/chart-box';
 import { drawChart, chartCanvas } from './chart-draw';
 
-const data = new BoxCache<SeriesData[]>(boxData, (d) => d.reduce((n, s) => n + s.ys.length + s.cats.length, 0));
+/** The most numbers and labels kept of the large charts' series, so that a page of them is not worked out again each time it is drawn. */
+const KEPT_VALUES = 20_000_000;
+/** The numbers and labels held by a chart's series: labels that several of them share count once. */
+export const valuesIn = (d: SeriesData[]): number => d.reduce((n, s) => n + s.ys.length, 0) + [...new Set(d.map((s) => s.cats))].reduce((n, c) => n + c.length, 0);
+const data = new BoxCache<SeriesData[]>(boxData, valuesIn, KEPT_VALUES);
 
 /** The box's series. */
 export const chartBoxData = (b: ChartBox): SeriesData[] => data.get(b);

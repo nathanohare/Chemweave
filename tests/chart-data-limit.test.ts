@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Series } from '../src/sheet/chart';
 import { chartData } from '../src/sheet/chart';
+import { chartBoxData, valuesIn } from '../src/render/chart-box-paint';
 import { BoxCache, ChartBox, boxBook, boxData, newChartBox } from '../src/sheet/chart-box';
 import { Workbook } from '../src/sheet/workbook';
 import { chartSvg } from '../src/render/chart-draw';
@@ -147,4 +148,15 @@ describe('the data of a chart with many series', () => {
     expect(cache.get(boxes[2])).toBe(c);
     expect(cache.get(boxes[0])).toMatchObject({ of: a.of, n: 4 });
   });
+
+  it('is kept for a page of the same large chart many times, its shared labels counted once', () => {
+    const rows = 200, series = 500, cells = Array.from({ length: rows }, (_, r) => [`p${r}`, ...Array.from({ length: series }, (_, k) => String(r + k))]);
+    const col = (n: number): string => (n < 26 ? '' : col(Math.floor(n / 26) - 1)) + String.fromCharCode(65 + (n % 26));
+    const one = box(cells, (s) => Array.from({ length: series }, (_, k) => ({ ...s, x: `=Sheet1!$A$1:$A$${rows}`, y: `=Sheet1!$${col(k + 1)}$1:$${col(k + 1)}$${rows}` })));
+    const first = chartBoxData(one);
+    expect(valuesIn(first)).toBe(rows * series + rows);
+    // (as are twenty more like it on the slide)
+    for (let i = 0; i < 21; i++) chartBoxData({ ...one, chart: { ...one.chart } });
+    expect(chartBoxData(one)).toBe(first);
+  }, 60_000);
 });

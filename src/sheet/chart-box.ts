@@ -75,13 +75,13 @@ export const PX_PER_PT = 96 / 72;
 
 /**
  * Something worked out for each box, once (boxes are never changed in place). Of all but the small ones only the
- * last few are kept, up to KEPT_CELLS cells in all, and the others are worked out again when they are asked for.
+ * last few are kept, up to `most` in all by `sizeOf`, and the others are worked out again when they are asked for.
  */
 export class BoxCache<T extends object> {
   private made = new WeakMap<ChartBox, T>();
   private large: { box: WeakRef<ChartBox>; size: number }[] = [];
   private sum = 0;
-  constructor(private make: (b: ChartBox) => T, private sizeOf: (t: T) => number) {}
+  constructor(private make: (b: ChartBox) => T, private sizeOf: (t: T) => number, private most = KEPT_CELLS) {}
   get(b: ChartBox): T {
     let got = this.made.get(b);
     if (got) return got;
@@ -92,7 +92,7 @@ export class BoxCache<T extends object> {
     this.large.push({ box: new WeakRef(b), size });
     this.sum += size;
     let gone = 0;
-    while (this.sum > KEPT_CELLS && gone < this.large.length - 1) { // bounded: one entry further each time
+    while (this.sum > this.most && gone < this.large.length - 1) { // bounded: one entry further each time
       const old = this.large[gone++], box = old.box.deref();
       if (box) this.made.delete(box);
       this.sum -= old.size;
