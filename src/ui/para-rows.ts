@@ -7,6 +7,7 @@
 
 import type { Justify, ParaStyle } from '../model';
 import { CM, INCH, MIN_TEXT } from '../document/document';
+import { lengthUnit, unitLabel } from './length-unit';
 
 /**
  * A length typed by the person, in points: "1", "1 in", '1"', "2.5 cm", "20 mm", "12 pt".
@@ -69,7 +70,7 @@ export class PanelFields {
     const l = document.createElement('label');
     l.className = 'style-row';
     const s = document.createElement('span');
-    s.textContent = label;
+    s.append(...unitLabel(label));
     l.append(s, el);
     if (title) l.title = title;
     sec.append(l);
@@ -191,9 +192,9 @@ export function buildParaRows(sec: HTMLElement, kit: PanelFields, hooks: ParaRow
   };
   kit.row(sec, 'Alignment', kit.select('p-align', ALIGNS, (v) => paras({ align: v === 'left' ? undefined : (v as Justify) }, 'align')));
   heading('Indentation');
-  kit.row(sec, 'Left indent (in)', field('p-indent', (v) => { const n = fieldLength(v, 'in'); if (n !== null) indent({ indent: n || undefined }); }), 'From the left margin; less than 0 goes into it');
-  kit.row(sec, 'First line (in)', field('p-first', (v) => { const n = fieldLength(v, 'in'); if (n !== null) indent({ firstLine: n || undefined }); }), 'The first line\'s indent from the rest; less than 0 hangs it out to the left');
-  kit.row(sec, 'Right indent (in)', field('p-right', (v) => { const n = fieldLength(v, 'in'); if (n !== null) indent({ indentRight: n || undefined }); }), 'From the right margin; less than 0 goes into it');
+  kit.row(sec, 'Left indent (in)', field('p-indent', (v) => { const n = fieldLength(v, lengthUnit()); if (n !== null) indent({ indent: n || undefined }); }), 'From the left margin; less than 0 goes into it');
+  kit.row(sec, 'First line (in)', field('p-first', (v) => { const n = fieldLength(v, lengthUnit()); if (n !== null) indent({ firstLine: n || undefined }); }), 'The first line\'s indent from the rest; less than 0 hangs it out to the left');
+  kit.row(sec, 'Right indent (in)', field('p-right', (v) => { const n = fieldLength(v, lengthUnit()); if (n !== null) indent({ indentRight: n || undefined }); }), 'From the right margin; less than 0 goes into it');
   heading('Paragraph Spacing');
   kit.row(sec, 'Space before (pt)', field('p-before', (v) => { const n = fieldLength(v, 'pt'); if (n !== null) paras({ spaceBefore: atLeast0(n) }, 'spacing'); }));
   kit.row(sec, 'Space after (pt)', field('p-after', (v) => { const n = fieldLength(v, 'pt'); if (n !== null) paras({ spaceAfter: atLeast0(n) }, 'spacing'); }));
@@ -223,11 +224,11 @@ export function buildParaRows(sec: HTMLElement, kit: PanelFields, hooks: ParaRow
     for (const el of kit.fields.values()) if (sec.contains(el)) el.disabled = !p;
     if (!p) return;
     kit.put('p-align', p.align ?? 'left');
-    kit.put('p-indent', showLength(p.indent ?? 0, 'in'));
-    kit.put('p-first', showLength(p.firstLine ?? 0, 'in'));
+    kit.put('p-indent', showLength(p.indent ?? 0, lengthUnit()));
+    kit.put('p-first', showLength(p.firstLine ?? 0, lengthUnit()));
     kit.put('p-before', showLength(p.spaceBefore ?? 0, 'pt'));
     kit.put('p-after', showLength(p.spaceAfter ?? 0, 'pt'));
-    kit.put('p-right', showLength(p.indentRight ?? 0, 'in'));
+    kit.put('p-right', showLength(p.indentRight ?? 0, lengthUnit()));
     kit.put('p-rule', p.linePt ? p.lineRule ?? 'atLeast' : 'multiple');
     kit.put('p-line', p.linePt ? showLength(p.linePt, 'pt') : String(p.line ?? 1));
     kit.put('p-break', !!p.pageBreak);

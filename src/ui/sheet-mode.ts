@@ -576,7 +576,7 @@ export class SheetMode {
         this.fitBar();
         return;
       }
-      if (e.key === 'Enter') { e.preventDefault(); this.view.commitEdit(e.ctrlKey ? 0 : e.shiftKey ? -1 : 1, 0, e.ctrlKey || e.metaKey); return; }
+      if (e.key === 'Enter') { e.preventDefault(); this.view.enterEdit(e); return; }
       if (e.key === 'Tab') { e.preventDefault(); this.view.commitEdit(0, e.shiftKey ? -1 : 1); return; }
       if (e.key === 'Escape') { e.preventDefault(); this.view.cancelEdit(); this.escapeCopy(); this.showActive(); this.view.focus(); }
     });
