@@ -742,17 +742,20 @@ export function withStacking(c: Chart, stacked: boolean, percent: boolean): Char
  * A chart made another kind, stacked and 100% stacked only where the new kind stacks (columns, bars, areas and lines). A 100% stacked chart's value axis is set again (withStacking) where
  * 100% goes, on the axis it was on (a bar chart's value axis is its x axis), and where it moves to
  * the other axis (bars made columns, or columns bars). The titles, limits and gridlines go with the values and the categories (turnedAxes).
+ * Another kind made lines is plain lines, as Excel's Line is a type apart from Stacked Line: stacked lines read as if each
+ * were its own values. Stacked turns it on again.
  */
 export function withKind(was: Chart, k: ChartKind): Chart {
   // (Pie is a pie, and a doughnut's hole is no setting of the others)
   const { hole: _hole, ...c } = was;
+  const stacks = canStack(k) && (k !== 'line' || c.kind === 'line');
   if ((c.kind === 'bar') !== (k === 'bar') && !isXY(c.kind) && !isXY(k)) {
     // (a 100% chart's limits are set again: they go before the axes change places)
     const pct = !!c.stacked && !!c.percent;
     const turned = turnedAxes(pct ? withStacking(c, true, false) : c, k);
-    return canStack(k) ? withStacking(turned, !!c.stacked, pct) : withStacking(turned, false, false);
+    return stacks ? withStacking(turned, !!c.stacked, pct) : withStacking(turned, false, false);
   }
-  return canStack(k) ? { ...c, kind: k } : { ...withStacking(c, false, false), kind: k };
+  return stacks ? { ...c, kind: k } : { ...withStacking(c, false, false), kind: k };
 }
 
 /**
