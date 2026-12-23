@@ -95,6 +95,42 @@ describe('different molecules with one SMILES are told apart', () => {
     ['hydrogen bonds to other atoms', () => [beside(2, 1, 'hydrogen'), beside(1, 1, 'hydrogen')]],
     ['ionic bonds to other atoms', () => [beside(2, 1, 'ionic'), beside(1, 1, 'ionic')]],
   ];
+  // an axis beside a stereocenter whose own @ in the SMILES no bond of the drawing explains
+  const withCenter = (c: Contents, add: (from: number) => [At[], Join[]]): Contents => {
+    const d = new Doc();
+    d.restoreContents(c);
+    d.begin('Add');
+    const ids = [...d.atoms.keys()], [atoms, joins] = add(ids.length);
+    for (const [x, y, z = 6, rest = {}] of atoms) { const a = d.addAtom(x, y); d.updateAtom(a.id, { z, ...rest }); ids.push(a.id); }
+    for (const [i, j, order = 1, display = 'solid'] of joins) d.addBond(ids[i], ids[j], order, display);
+    d.commit();
+    return JSON.parse(JSON.stringify({ ...c, atoms: [...d.atoms.values()], bonds: [...d.bonds.values()] })) as Contents;
+  };
+  const fused = (n: number): [At[], Join[]] => [[[100, 0, 6, { hDot: 'dot' }], [120, 10], [120, -10, 8], [140, 20]], [[9, n], [n, n + 1], [n, n + 2], [n + 1, n + 3]]];
+  pairs.push(['the enantiomers of a biaryl with a stereocenter shown by its hydrogen dot', () => [withCenter(biaryl([[1, 12, 1, 'bold']]), fused), withCenter(biaryl([[1, 12, 1, 'hash']]), fused)]]);
+  pairs.push(['the enantiomers of a biaryl with a stereocenter shown by a wedge', () => {
+    const add = (n: number): [At[], Join[]] => { const [a, j] = fused(n); return [a.map(([x, y, z]): At => [x, y, z]), j.map((k, i) => (i === 2 ? [k[0], k[1], 1, 'wedge'] : k))]; };
+    return [withCenter(biaryl([[1, 12, 1, 'bold']]), add), withCenter(biaryl([[1, 12, 1, 'hash']]), add)];
+  }]);
+  // four ligands and a lone pair or two: not a tetrahedron (VSEPR; polyhedral symbols SS-4 and SP-4, Red Book 2005, IR-9.3.2.1)
+  for (const [name, z, charge] of [['xenon', 54, 0], ['iodine', 53, -1], ['selenium', 34, 0], ['tellurium', 52, 0], ['sulfur', 16, 0]] as const) {
+    const four = (l: number[]) => drawn([[0, 0, z, { charge }], ...l.map((q, i): At => [...SQUARE[i], q])], l.map((_, i): Join => [0, i + 1]));
+    pairs.push([`cis and trans round four-coordinate ${name}`, () => [four([9, 9, 17, 17]), four([9, 17, 9, 17])]]);
+  }
+  pairs.push(['two pairs of brackets of one size round other atoms of a ring', () => {
+    const around = (x1: number, y1: number, x2: number, y2: number, n: number): Partial<Shape>[] => (x2 - x1 > y2 - y1
+      ? [{ x1, y1, x2: x1, y2 }, { x1: x2, y1: y2, x2, y2: y1 }] : [{ x1, y1, x2: x1, y2 }, { x1: x2, y1: y2, x2, y2: y1 }]).map((s, i) => ({ ...s, bracketPair: 1000 + 2 * n + (i ? 0 : 1), ...(i ? { repeat: 'n' } : {}) }));
+    const ring = (shapes: Partial<Shape>[]) => drawn([[0, 0], [40, 0], [40, 40], [0, 40], [-15, -5, 9], [55, -5, 17], [55, 45, 35]], [[0, 1], [1, 2], [2, 3], [3, 0], [0, 4], [1, 5], [2, 6]], shapes);
+    return [ring([...around(-5, -10, 45, 10, 0), ...around(-5, 30, 45, 42, 1)]), ring([...around(-5, -10, 10, 42, 0), ...around(30, -10, 45, 42, 1)])];
+  }]);
+  pairs.push(['a chlorine that may be on either of two places of a ring, other places in the other', () => {
+    const on = (to: number[]) => {
+      const c = drawn([...six(0, 0).map(([x, y]): At => [x, y]), [-40, 0, 9], [30, 30], [50, 45, 17]], [...benzene(0), [3, 6], [7, 8]]);
+      Object.assign(c.atoms[7], { multi: to.map((i) => c.atoms[i].id), variable: true });
+      return c;
+    };
+    return [on([1, 2]), on([0, 1])];
+  }]);
   for (const [name, two] of pairs) it(name, () => { const [a, b] = two(); expect(same(a, b)).toBe(false); });
 
   // selenoxides and arsine oxides: the SMILES has no stereocenter there
@@ -127,6 +163,16 @@ describe('one molecule drawn another way is the same', () => {
       for (const turn of [0, 0.4, Math.PI / 2, 2.5]) for (const size of [0.5, 1, 2.2]) for (const flip of [false, true]) expect(same(a, moved(a, turn, size, flip, 0.05)), `${turn} ${size} ${flip}`).toBe(true);
     });
   }
+  it('cisplatin with one plain bond drawn from its other end', () => {
+    const a = square([7, 7, 17, 17]), b = square([7, 7, 17, 17]), bond = b.bonds.find((x) => b.atoms.find((q) => q.id === x.a2)?.z === 17)!;
+    [bond.a1, bond.a2] = [bond.a2, bond.a1];
+    expect(same(a, b)).toBe(true);
+  });
+  it('a sulfone and a perchlorate ester, tetrahedral, with their groups in another order', () => {
+    const four = (z: number, l: [number, number][]) => drawn([[0, 0, z], ...l.map(([q], i): At => [...SQUARE[i], q])], l.map(([, order], i): Join => [0, i + 1, order]));
+    expect(same(four(16, [[8, 2], [8, 2], [6, 1], [6, 1]]), four(16, [[8, 2], [6, 1], [8, 2], [6, 1]]))).toBe(true);
+    expect(same(four(17, [[8, 2], [8, 2], [8, 2], [8, 1]]), four(17, [[8, 2], [8, 1], [8, 2], [8, 2]]))).toBe(true);
+  });
   it('cisplatin with its ligands on a cross or a rectangle', () => {
     const a = square([7, 7, 17, 17]);
     expect(same(a, square([7, 7, 17, 17], 'solid', [[-20, 0], [0, -20], [20, 0], [0, 20]]))).toBe(true);

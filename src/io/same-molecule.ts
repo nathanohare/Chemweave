@@ -83,6 +83,15 @@ function ringThrough(center: number, next: readonly number[][]): boolean {
   return false;
 }
 
+/**
+ * Has a main group atom with these bonds a lone pair? Four ligands round one are then not a tetrahedron: SeF2Cl2 is a seesaw and
+ * XeF2Cl2 a square, so which ligands are beside each other tells isomers apart (VSEPR; polyhedral symbols SS-4 and SP-4, IUPAC Red Book 2005, IR-9.3.2.1).
+ */
+function lonePair(z: number, charge: number, orders: number): boolean {
+  const group = [[15, 33, 51], [16, 34, 52], [17, 35, 53], [18, 36, 54]].findIndex((g) => g.includes(z));
+  return group >= 0 && 5 + group - charge - orders >= 2;
+}
+
 function toldBy(c: Contents, smiles: string): Told {
   const atoms = list(c.atoms), at = new Map(atoms.map((a, i) => [a.id, i]));
   const next: number[][] = atoms.map(() => []), own: Bond[][] = atoms.map(() => []);
@@ -113,20 +122,23 @@ function toldBy(c: Contents, smiles: string): Told {
   // the atoms each pair of brackets is round (a pair round the whole structure with no label, as round an ion, says nothing of it)
   const brackets = list(c.shapes).filter((x) => x.kind === 'bracket');
   let draw = false;
+  const units: { inside: number[]; text: string }[] = [];
   if (brackets.length > 100) draw = true;
   else if (brackets.length) {
     const d = new Doc();
     d.restoreContents({ atoms: [], bonds: [], captions: [], arrows: [], shapes: brackets });
     for (const { shapes, poly } of bracketRegions(d)) {
       const inside = atoms.flatMap((a, i) => (inPolygon(a, poly) ? [i] : [])), text = shapes.map((x) => x.repeat ?? '').join('');
-      if (text || inside.length < atoms.length) for (const i of inside) extra[i].push(`in ${inside.length} ${text}`);
+      if (!text && inside.length >= atoms.length) continue;
+      for (const i of inside) extra[i].push(`in ${inside.length} ${text}`);
+      units.push({ inside, text });
     }
   }
   // the wedges and bold or hashed bonds the SMILES leaves out: those at an atom with a double bond (an allene's or a hindered
   // biaryl's), and any where more are drawn than it has stereocenters
   const starred = smiles.includes('*');
   const doubled = new Set(bonds.flatMap(({ b, i, j }) => (b.order === 2 || b.order === 1.5 ? [i, j] : [])));
-  const centers = atoms.flatMap((a, i) => (next[i].length > (isMetalAtom(a) ? 3 : 4) ? [i] : []));
+  const centers = atoms.flatMap((a, i) => (next[i].length > (isMetalAtom(a) || (next[i].length === 4 && lonePair(a.z, charges[i], orders[i])) ? 3 : 4) ? [i] : []));
   const ordered = centers.length <= MAX_CENTERS && centers.every((i) => next[i].length <= MAX_LIGANDS && !ringThrough(i, next)) ? new Set(centers) : null;
   if (!ordered) draw = true;
   const kindOf = (i: number) => `${atoms[i].label ?? ''}/${atoms[i].z}/${charges[i]}/${atoms[i].isotope || 0}/${extra[i].join()}`;
@@ -135,16 +147,27 @@ function toldBy(c: Contents, smiles: string): Told {
     const ends = next[i].filter((j) => next[j].length === 1).map(kindOf);
     return !doubled.has(i) && new Set(ends).size < ends.length;
   };
-  const shown = new Set<string>();
+  /** Could it be a stereocenter: three or more bonds, none of them double (a sulfoxide's sulfur and the like may have one). */
+  const central = (i: number) => next[i].length > 2 && !plain(i) && (!doubled.has(i) || [15, 16].includes(atoms[i].z));
+  const shown = new Set<string>(), hidden = new Set<number>(atoms.flatMap((a, i) => (a.hDot ? [i] : [])));
   bonds.forEach(({ i, j }, n) => {
     const code = codes[n];
-    if (!BEHIND[code] || ordered?.has(i) || ordered?.has(j)) return;
+    if (!BEHIND[code]) return;
+    if (ordered?.has(i) || ordered?.has(j)) {
+      // (a stereocenter on a metal may have only this bond to show it: the SMILES has an @ for it that no other bond explains)
+      for (const x of [i, j]) if (!ordered.has(x) && central(x)) hidden.add(x);
+      return;
+    }
     if ((plain(i) && next[j].length === 1) || (plain(j) && next[i].length === 1)) return;
     const wedge = code === 'u' || code === 'd', sulfur = [15, 16].includes(atoms[i].z);
     if (wedge ? doubled.has(i) && !sulfur : starred) draw = true;
+    // (nor can it be a stereocenter's where neither end could be one: a biaryl's or an allene's, whatever other stereocenters the SMILES has)
+    if ((doubled.has(i) || doubled.has(j)) && !central(i) && !central(j)) draw = true;
+    if (central(i)) hidden.delete(i);
+    if (!wedge && central(j)) hidden.delete(j);
     shown.add(wedge ? `${i}` : `${i}-${j}`);
   });
-  if (!starred && shown.size > (smiles.match(/@+/g)?.length ?? 0)) draw = true;
+  if (!starred && shown.size + hidden.size > (smiles.match(/@+/g)?.length ?? 0)) draw = true;
 
   const detailed = starred || draw || extra.some((x) => x.length > 0);
   let marks = atoms.map((a, i) => `${a.label ?? ''}/${a.z}${detailed ? `/${Math.floor(orders[i])}/${charges[i]}/${a.isotope || 0}/${a.radical ?? ''}/${a.enhStereo?.type ?? ''}/${a.multi ? (a.variable ? 'any' : 'all') : ''}/${extra[i].sort().join()}` : ''}`);
@@ -164,7 +187,7 @@ function toldBy(c: Contents, smiles: string): Told {
     }
   };
   // (only a structure with something the SMILES may leave out needs telling apart)
-  if (detailed || centers.length || atoms.some((a) => a.label)) spread();
+  if (detailed || centers.length || units.length || atoms.some((a) => a.label || a.multi)) spread();
   /** What the drawing says of each atom, told by its neighbors' marks, so the same however it is turned or sized; '?' where the drawing doesn't say. */
   const more = atoms.map((): string[] => []);
   const order = (x: number, y: number) => (marks[x] < marks[y] ? -1 : marks[x] > marks[y] ? 1 : 0);
@@ -173,9 +196,14 @@ function toldBy(c: Contents, smiles: string): Told {
   for (const i of ordered ?? []) {
     const round = bonds.flatMap(({ i: p, j: q }, n) => (p === i || q === i ? [{ j: p === i ? q : p, code: codes[n], far: p !== i }] : []))
       .map((l) => ({ ...l, turn: Math.atan2(atoms[l.j].y - atoms[i].y, atoms[l.j].x - atoms[i].x) })).sort((x, y) => x.turn - y.turn);
-    const front = round.map((l) => `${marks[l.j]}${l.code}${l.far ? '<' : ''}`), back = round.map((l) => `${marks[l.j]}${behind(l.code)}${l.far ? '<' : ''}`).reverse();
+    // (which end a bond was drawn from says something only of a narrow wedge or a dative bond)
+    const from = (l: { code: string; far: boolean }) => (l.far && ['u', 'd', 'dative'].includes(l.code) ? '<' : '');
+    const front = round.map((l) => `${marks[l.j]}${l.code}${from(l)}`), back = round.map((l) => `${marks[l.j]}${behind(l.code)}${from(l)}`).reverse();
     more[i].push([front, back].flatMap((l) => l.map((_, n) => [...l.slice(n), ...l.slice(0, n)].join())).sort()[0]);
   }
+  // the atoms in the same brackets, and those a bond to several goes to, by their marks: which they are, not only how many
+  for (const { inside, text } of units) { const all = short(`${text} ${inside.map((i) => marks[i]).sort().join()}`); for (const i of inside) more[i].push(`with ${all}`); }
+  atoms.forEach((a, i) => { const to = Array.isArray(a.multi) ? a.multi.flatMap((id) => at.get(id) ?? []) : []; if (to.length) more[i].push(`to ${short(to.map((j) => marks[j]).sort().join())}`); });
   if (starred) {
     const way = (i: number, j: number) => { const x = atoms[j].x - atoms[i].x, y = atoms[j].y - atoms[i].y, l = Math.hypot(x, y) || 1; return [x / l, y / l]; };
     const sign = (v: number) => (Math.abs(v) < 0.05 ? '?' : v > 0 ? '+' : '-');
