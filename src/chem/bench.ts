@@ -127,7 +127,7 @@ function temperatureEnd(t: string, at: number): number | null {
 
 /** Whether the brackets before a value name a unit that is not g/mL, whatever words stand before it: "(g/L)", "(20 °C, kg/m3)", "(in units of g/L)". A number's own unit is that number's. */
 const otherLabel = (remarks: string): boolean => (remarks.slice(0, 400).match(/\([^)]*\)|\[[^\]]*\]/g) ?? [])
-  .some((r) => [r, ...[...r.matchAll(/(?<![\w./·⋅-]|\d\s)[a-zµμ]/gi)].map((m) => r.slice(m.index))].some((u) => /^(?:kg|other)/.test(unitAfterNumber(u) ?? '')));
+  .some((r) => [r, ...[...r.matchAll(/[a-zµμ]+/gi)].filter((m) => !/[\d./·⋅-]$|\d\s$/.test(r.slice(Math.max(0, m.index - 2), m.index))).map((m) => r.slice(m.index))].some((u) => /^(?:kg|other)/.test(unitAfterNumber(u) ?? '')));
 
 /** The density after a name that ends at `from`, past the temperatures, pressures and remarks before it: where it begins and ends; null where the text has none that is sure. */
 function valueAfter(t: string, from: number, first = /^[^:\d([]*:?\s*/): { at: number; end: number; remarks: string } | null {
