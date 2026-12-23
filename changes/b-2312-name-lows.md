@@ -6,5 +6,5 @@ Fixed: Spreadsheet: A1# is the cell itself when the formula in A1 gives an array
 Fixed: Spreadsheet: in an old .xls file, a formula using a defined name that can't be read (one for another workbook's cells) keeps the value Excel last calculated.
 Changed: Spreadsheet: SUM, COUNT, MAX and the like leave out text and TRUE or FALSE in a cell that IF, CHOOSE, INDEX, XLOOKUP or LET gives them, as they do for the cell itself and as in Excel. =SUM(IF(TRUE,A1)) with the text 5 in A1 is 0, not 5.
 Fixed: Spreadsheet: text pasted from another program into a large block of cells formatted as Text stays text, so 12.5%, dates and codes such as 00123 keep their characters; other formatting of a large block stays too.
-Fixed: Spreadsheet: SUMIF and AVERAGEIF take a range to add up written with @, such as @B1:B1 or @B1:B3, from the cell the @ picks on, instead of adding only that cell.
+Fixed: Spreadsheet: SUMIF and AVERAGEIF take a range to add up written with @, such as @B1:B1 or @B1:B3, starting at the cell the @ gives, instead of adding only that cell.
 Fixed: Spreadsheet: ROWS, COLUMNS and COUNTBLANK show the error of a formula part with too many or too few arguments when it comes through LET, such as =ROWS(LET(x,INDEX(B1,1,1,2),x)), instead of 1 or 0.
