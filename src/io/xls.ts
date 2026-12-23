@@ -292,6 +292,16 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number 
     }
     return `${colRel ? '' : '$'}${colName(c)}${rowRel ? '' : '$'}${r + 1}`;
   };
+  // (every column of the sheet is whole rows, 5:5, and every row whole columns, A:A, as Excel shows them: written out, they would stop at IV
+  // and 65,536 here. A name keeps its block, which the windows know it by)
+  const area = (r1: number, r2: number, c1: number, c2: number, rel: boolean) => {
+    const a = ref(r1, c1, rel), b = ref(r2, c2, rel), p = row === null ? null : /^(\$?[A-Z]+)(\$?\d+):(\$?[A-Z]+)(\$?\d+)$/.exec(`${a}:${b}`);
+    const bare = (t: string) => t.replace('$', '');
+    const last = (t: string) => t.replace('65536', String(MAX_ROWS));
+    if (p && bare(p[1]) === 'A' && bare(p[3]) === colName(XLS_COLS - 1)) return `${p[2]}:${last(p[4])}`;
+    if (p && bare(p[2]) === '1' && bare(p[4]) === '65536') return `${p[1]}:${p[3]}`;
+    return `${a}:${b}`;
+  };
   const sheetPrefix = (ixti: number) => {
     const x = world.xti[ixti];
     if (!x || x.first < 0 || x.last < 0 || x.first >= world.sheetNames.length) throw new Unreadable('external sheet');
@@ -367,15 +377,15 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number 
         break;
       }
       case 0x24: st.push(ref(u16(d, i), u16(d, i + 2), false)); i += 4; break;
-      case 0x25: st.push(`${ref(u16(d, i), u16(d, i + 4), false)}:${ref(u16(d, i + 2), u16(d, i + 6), false)}`); i += 8; break;
+      case 0x25: st.push(area(u16(d, i), u16(d, i + 2), u16(d, i + 4), u16(d, i + 6), false)); i += 8; break;
       case 0x26: case 0x27: case 0x28: i += 6; break;
       case 0x29: i += 2; break;
       case 0x2a: st.push('#REF!'); i += 4; break;
       case 0x2b: st.push('#REF!'); i += 8; break;
       case 0x2c: st.push(ref(u16(d, i), u16(d, i + 2), true)); i += 4; break;
-      case 0x2d: st.push(`${ref(u16(d, i), u16(d, i + 4), true)}:${ref(u16(d, i + 2), u16(d, i + 6), true)}`); i += 8; break;
+      case 0x2d: st.push(area(u16(d, i), u16(d, i + 2), u16(d, i + 4), u16(d, i + 6), true)); i += 8; break;
       case 0x3a: st.push(sheetPrefix(u16(d, i)) + ref(u16(d, i + 2), u16(d, i + 4), false)); i += 6; break;
-      case 0x3b: st.push(sheetPrefix(u16(d, i)) + `${ref(u16(d, i + 2), u16(d, i + 6), false)}:${ref(u16(d, i + 4), u16(d, i + 8), false)}`); i += 10; break;
+      case 0x3b: st.push(sheetPrefix(u16(d, i)) + area(u16(d, i + 2), u16(d, i + 4), u16(d, i + 6), u16(d, i + 8), false)); i += 10; break;
       case 0x3c: st.push('#REF!'); i += 6; break;
       case 0x3d: st.push('#REF!'); i += 10; break;
       default: throw new Unreadable(`token ${p.toString(16)}`);

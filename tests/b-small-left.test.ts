@@ -14,6 +14,7 @@ vi.mock('../src/ui/keep-ui', async (orig) => ({
 const fields = vi.hoisted(() => [] as { value: string }[][]);
 vi.mock('../src/ui/ask', async (orig) => ({ ...await orig<typeof import('../src/ui/ask')>(), ask: async (_t: string, f: { value: string }[]) => { fields.push(f); return { px: f[0].value }; } }));
 
+import { readFileSync } from 'node:fs';
 import { rig, stubBrowser } from './review-batch12-harness';
 import { docMode } from './doc-mode-harness';
 import { askedAs, pubchemCard, pubchemCasOf, pubchemFind, type Fetch } from '../src/chem/pubchem';
@@ -102,6 +103,11 @@ describe('PubChem ▸ a racemate', () => {
     const c = { cid: 5950, title: 'L-alanine', iupac: '', cas: [], hazards: { signal: null, pictograms: [], statements: [] }, meltingPoint: [], boilingPoint: [], density: [] };
     expect(pubchemHtml({ kind: 'found', c, as: 'drawn' }, 0)).toContain('enantiomer drawn');
     expect(pubchemHtml({ kind: 'found', c, as: 'without' }, 0)).not.toContain('enantiomer drawn');
+  });
+
+  it('is not looked up by its SMILES alone anywhere in the Analysis panel', () => {
+    const main = readFileSync('src/main.ts', 'utf8');
+    for (const by of ['lookUpOnPubChem(r.smiles', 'findCas(r.smiles', 'pubchemStates.get(r.smiles', 'casStateOf(r.smiles', 'casStates.has(r.smiles', 'pubchemStates.has(r.smiles']) expect(main).not.toContain(by);
   });
 
   it('gets no enantiomer’s name in an SI Project without asking', async () => {

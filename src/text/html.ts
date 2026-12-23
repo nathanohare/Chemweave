@@ -627,6 +627,28 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
     return !!up && !BLOCKS.has(up.tagName.toUpperCase()) && textAfter(up);
   };
 
+  /** A comment, spaces, or a tag round nothing (one inside another too), but not a picture or a line break. */
+  const nothing = (n: Node): boolean => {
+    let k = n;
+    // bounded: one step down the tree each time
+    while (k.nodeType === 1 && k.firstChild && !k.firstChild.nextSibling && !BLOCKS.has(k.nodeName.toUpperCase())) k = k.firstChild;
+    if (k.nodeType === 1) return !k.firstChild && !BLOCKS.has(k.nodeName.toUpperCase()) && !/^(TD|TH|BR|HR|IMG|SVG|INPUT|CANVAS|OBJECT|EMBED|VIDEO|IFRAME)$/i.test(k.nodeName);
+    return k.nodeType === 8 || !(k.nodeValue ?? '').trim();
+  };
+
+  /** Does the block this node is in end right after it, or another block start there? */
+  const blockEnds = (n: Node): boolean => {
+    const block = (x: Node | null) => x?.nodeType === 1 && (BLOCKS.has(x.nodeName.toUpperCase()) || /^(TD|TH|BODY)$/i.test(x.nodeName));
+    for (let at: Node | null = n; at; at = at.parentNode) {
+      if (at !== n && block(at)) return true;
+      let s = at.nextSibling;
+      // (past spaces, a comment, as the clipboard's EndFragment, and tags with nothing in them; not past more than a page has, as a made-up one could)
+      for (let k = 0; s && k < 200 && nothing(s); k++) s = s.nextSibling;
+      if (s) return block(s);
+    }
+    return true;
+  };
+
   /** Is a block (a paragraph, a list) the next thing with something in it after this node, or does the block it is in end there? */
   const blockNext = (n: Node): boolean => {
     for (let at: Node | null = n; at; at = at.parentNode) {
@@ -690,7 +712,8 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
           const block = (n: Node | null) => !!n && n.nodeType === 1 && BLOCKS.has((n as Element).tagName.toUpperCase());
           const beside = block(ch.previousSibling) || block(ch.nextSibling);
           if (beside && !raw.trim() && raw.includes('\n')) continue;
-          if (!ch.nextSibling || block(ch.nextSibling)) raw = raw.replace(/\n$/, '');
+          // (the end of the text's own tag is not: <pre><span>a\n</span><span>b</span></pre>, as colored code is)
+          if (raw.endsWith('\n') && blockEnds(ch)) raw = raw.replace(/\n$/, '');
           if (block(ch.previousSibling)) raw = raw.replace(/^\n/, '');
           if (c.font && rt.isSymbolFont(c.font)) raw = rt.fromSymbolFont(raw);
           raw.split('\n').forEach((line, i) => { if (i > 0) lineBreak(); addText(line, c); });
