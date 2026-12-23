@@ -58,8 +58,12 @@ export const OWN_MAX_COLS = 1024;
 export const OWN_WIDE_TABLE_NOTE = 'Tables wider than 1024 columns were cut to their first 1024 columns.';
 /** The most cells a wide table from a file saved here opens with; rows past it are left out. */
 export const MAX_TABLE_CELLS = 1_000_000;
+/** The most cells all the tables of one opened file hold together, the empty ones that fill out short rows counted. */
+export const MAX_FILE_CELLS = 2_000_000;
 /** Said when a table's rows past MAX_TABLE_CELLS were left out. */
 export const LONG_TABLE_NOTE = 'Tables with more than a million cells were cut to their first rows.';
+/** Said when rows past MAX_FILE_CELLS were left out. */
+export const MANY_CELLS_NOTE = 'The tables in this file have more than two million cells in all. The ones past that were cut to their first rows.';
 
 /**
  * How wide a table read from a file may be: Word's 63 columns, or for a file saved here as wide as
@@ -74,6 +78,45 @@ export const wideTableNote = (most: number): string => (most > WORD_MAX_COLS ? O
 
 /** How many rows a table `width` columns wide may have within MAX_TABLE_CELLS. */
 export const rowsWithin = (width: number): number => Math.max(1, Math.floor(MAX_TABLE_CELLS / Math.max(1, width)));
+
+/** The cells still allowed in the tables of a file being read, and where to say that some were left out. */
+export class CellRoom {
+  private left = MAX_FILE_CELLS;
+  constructor(private warnings: Set<string>) {}
+
+  /** Whether a table `width` columns wide that has `rows` rows takes no more (it always takes its first): said, too. */
+  full(width: number, rows: number): boolean {
+    if (!rows || rows < this.most(width)) return false;
+    this.say(width);
+    return true;
+  }
+
+  /**
+   * A table's size once it is read: `rows` rows of `width` columns, every row filled out to the
+   * width, cut to what one table and the whole file may have. Where not even a row of it fits, its
+   * first cell stands for it, so the text round it stays in its place.
+   */
+  take(width: number, rows: number): { width: number; rows: number } {
+    const most = this.most(width);
+    let size = { width, rows };
+    if (rows > most) {
+      this.say(width);
+      size = most ? { width, rows: most } : { width: 1, rows: 1 };
+    }
+    this.left -= size.width * size.rows;
+    return size;
+  }
+
+  /** How many rows of `width` columns fit in one table now. */
+  most(width: number): number {
+    return Math.min(rowsWithin(width), Math.max(0, Math.floor(this.left / Math.max(1, width))));
+  }
+
+  /** Say that a table `width` columns wide was cut. */
+  say(width: number): void {
+    this.warnings.add(this.most(width) < rowsWithin(width) ? MANY_CELLS_NOTE : LONG_TABLE_NOTE);
+  }
+}
 
 export const PAD_X = 0.4;
 export const PAD_Y = 0.25;

@@ -1,0 +1,1 @@
+Fixed: Document: a Word, RTF or OpenDocument file whose tables have a very large number of mostly empty rows opens with a million cells in each table and two million in all, and a message says that rows were left out. Before, only tables wider than 63 columns had a limit.

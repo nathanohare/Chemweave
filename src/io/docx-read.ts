@@ -55,7 +55,7 @@ import { asLinked, linkedHf, linkedInFile, withKeptFirst } from '../document/sec
 import { OneSize, onlyWithoutNumber, sizeKind } from '../document/hf-bodies';
 import { parseFieldInstr, seqShowsOther, type DocProps } from '../document/fields';
 import { shownSize } from '../document/doc-layout';
-import { NOTE_SCALE, coveringCell, layoutTable, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE, WORD_MAX_COLS } from '../table';
+import { NOTE_SCALE, coveringCell, layoutTable, tableColumnLimit, wideTableNote, CellRoom, WORD_MAX_COLS } from '../table';
 import { chemdrawCdx, isChemDraw, readEmbedded } from './ole-object';
 import { ObjectNotes } from './chemdraw-object';
 import { cleanNoteRuns, cmtIds, cmtString, type CommentNote, type CommentThread, type NoteRun } from '../document/comments';
@@ -469,6 +469,7 @@ class DocxReader {
   private W = W_NS;
   private main = 'word/document.xml';
   private warnings = new Set<string>();
+  private tableCells = new CellRoom(this.warnings);
   /** What the document's ChemDraw objects had to say when they were read, added up and said once. */
   private oleNotes = new ObjectNotes();
   private theme = { major: '', minor: '' };
@@ -4623,8 +4624,11 @@ class DocxReader {
     // the cells, each with how many grid columns it spans
     type Cell = { cell: TableCell; span: number; vmerge: boolean; restart?: boolean; borders: Element | null; fill?: string };
     const grid: Cell[][] = [];
+    // (the widest row so far, or the grid where that is wider: every row is filled out to it)
+    let across = Math.max(1, Math.min(most, cols.length));
     let head = 0, counting = true;
     for (const tr of rows) {
+      if (this.tableCells.full(across, grid.length)) break;
       const trPr = kid(tr, 'trPr');
       if (counting && kid(trPr, 'tblHeader') && this.on(kid(trPr, 'tblHeader'))) head++;
       else counting = false;
@@ -4641,14 +4645,15 @@ class DocxReader {
         row.push({ cell: vmerge ? { runs: [] } : revs.table ? this.cellInRev(this.cellText(tc), revs.rows[grid.length]) : this.cellText(tc), span, vmerge, restart: !!vm && !vmerge, borders: kid(tcPr, 'tcBorders'), ...(shd ? { fill: `#${shd}` } : {}) });
       }
       grid.push(row);
+      across = Math.max(across, Math.min(most, row.reduce((n, c) => n + c.span, 0)));
     }
     // (no wider than it was made, whatever a damaged or sparse file says: every row is filled out to it)
     const widest = Math.max(1, maxOf(grid.map((row) => row.reduce((n, c) => n + c.span, 0))));
-    const width = Math.min(most, widest);
     if (widest > most) this.warnings.add(wideTableNote(most));
-    // (a wide table: no more than a million cells, every row filled out to the width)
-    if (width > WORD_MAX_COLS && grid.length > rowsWithin(width)) { grid.length = rowsWithin(width); this.warnings.add(LONG_TABLE_NOTE); }
-    if (cols.length > most) cols = cols.slice(0, most);
+    const { width, rows: kept } = this.tableCells.take(across, grid.length);
+    grid.length = kept;
+    head = Math.min(head, kept);
+    if (cols.length > width) cols = cols.slice(0, width);
     if (cols.length < width) {
       // no grid given: the first row's cell widths
       const first = rows[0] ? this.cellsOf(rows[0]).map((tc) => this.cellWidth(kid(kid(tc, 'tcPr'), 'tcW')) ?? 72) : [];
@@ -4905,10 +4910,13 @@ class DocxReader {
     const paraLook = this.cellLookOf(style, !!styleId);
     // each row's height, as Word sets it
     const heights: (RowHeight | null)[] = [];
+    // (the widest row so far, or the grid where that is wider: every row is filled out to it)
+    let across = Math.max(1, Math.min(most, cols.length));
     const was = this.inCell;
     this.inCell = true;
     try {
       for (const tr of rows) {
+        if (this.tableCells.full(across, grid.length)) break;
         const trPr = kid(tr, 'trPr');
         heights.push(readRowHeight(trPr, this.a.bind(this)));
         // (Repeat Header Rows: a row with it off is not a heading row, ECMA-376 Part 1, 17.4.49)
@@ -4957,15 +4965,17 @@ class DocxReader {
           row.push({ cell, span, borders: kid(tcPr, 'tcBorders'), vm, ...(tableFill && vm !== 'continue' && (tableFill !== 'ffffff' || styleShades || outerShaded) ? { tfill: tableFill } : {}) });
         }
         grid.push(row);
+        across = Math.max(across, Math.min(most, at));
       }
     } finally { this.inCell = was; }
     // (no wider than that, whatever a damaged or sparse file says: every row is filled out to it)
     const widest = Math.max(1, maxOf(grid.map((row) => row.reduce((n, c) => n + c.span, 0))));
-    const width = Math.min(most, widest);
     if (widest > most) this.warnings.add(wideTableNote(most));
-    // (a wide table: no more than a million cells, every row filled out to the width)
-    if (width > WORD_MAX_COLS && grid.length > rowsWithin(width)) { grid.length = rowsWithin(width); heights.length = Math.min(heights.length, grid.length); this.warnings.add(LONG_TABLE_NOTE); }
-    if (cols.length > most) cols = cols.slice(0, most);
+    const { width, rows: kept } = this.tableCells.take(across, grid.length);
+    grid.length = kept;
+    head = Math.min(head, kept);
+    heights.length = Math.min(heights.length, kept);
+    if (cols.length > width) cols = cols.slice(0, width);
     if (cols.length < width) {
       const first = rows[0] ? this.cellsOf(rows[0]).map((tc) => this.cellWidth(kid(kid(tc, 'tcPr'), 'tcW')) ?? 72) : [];
       cols = Array.from({ length: width }, (_, i) => cols[i] ?? first[i] ?? 72);

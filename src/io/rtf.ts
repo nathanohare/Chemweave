@@ -21,7 +21,7 @@ import type { Contents } from '../model';
 import type { DocStyle } from '../style';
 import { maxOf } from './min-max';
 import { defaultTabTwips } from './docx-settings';
-import { coveringCell, isCovered, rowSpanOf, spanOf, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE, NOTE_SCALE, WORD_MAX_COLS } from '../table';
+import { coveringCell, isCovered, rowSpanOf, spanOf, tableColumnLimit, wideTableNote, CellRoom, NOTE_SCALE } from '../table';
 import { dataUrl, fromDataUrl, imageSize, pictureMime, turnedSize } from '../render/images';
 import { dibInWmf, emfInWmf } from '../render/wmf-read';
 import { uprightPicture } from '../render/upright';
@@ -443,6 +443,7 @@ class RtfReader {
   private i = 0;
   private b = new DocBuilder();
   private warnings = new Set<string>();
+  private tableCells = new CellRoom(this.warnings);
   private fonts = new Map<number, string>();
   /** Each font's code page, from its character set (\fcharset). */
   private fontCp = new Map<number, number>();
@@ -2402,10 +2403,10 @@ class RtfReader {
     const plan = columnsOf(got, most);
     if (plan.n > most) this.warnings.add(wideTableNote(most));
     else if (plan.jagged) this.warnings.add(JAGGED_TABLE_NOTE);
-    const n = Math.min(most, plan.n);
+    // (every row is filled out to the width, so a few bytes for each row's end could ask for any number of cells)
+    const { width: n, rows: kept } = this.tableCells.take(Math.min(most, plan.n), got.length);
+    got.length = kept;
     const cols = Array.from({ length: n }, (_, i) => plan.cols[i] ?? 72);
-    // (a wide table: no more than a million cells, every row filled out to the width)
-    if (n > WORD_MAX_COLS && got.length > rowsWithin(n)) { got.length = rowsWithin(n); this.warnings.add(LONG_TABLE_NOTE); }
     const rows: TableCell[][] = got.map(() => Array.from({ length: n }, () => ({ runs: [{ text: '' }] })));
     // the cell of its row's definition that is at each place, and the places where one begins
     const defs: (CellDef | undefined)[][] = got.map(() => new Array<CellDef | undefined>(n));

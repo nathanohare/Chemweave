@@ -35,7 +35,7 @@ import { inkObjectLine, isInkObject, type InkObject } from '../document/ink-obje
 import { TOC_INDENT, listItems, listsAll, tocEntries } from '../document/toc';
 import { kid, kids, unzipPackage, PackageError, xml } from './ooxml';
 import { CaptionRefs, DocBuilder, MAX_NOTE_MARK, headingId, styleIdOf } from './doc-build';
-import { isCovered, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE } from '../table';
+import { isCovered, tableColumnLimit, wideTableNote, CellRoom } from '../table';
 import { maxOf, pushAll } from './min-max';
 import { linePoints, lineTimes } from '../text/line-spacing';
 
@@ -368,6 +368,7 @@ class OdtReader {
   /** Numbered items of the body counted as the reader's own counting does, to tell where the standard's numbers differ. */
   private counter = new ListCounter();
   private warnings = new Set<string>();
+  private tableCells = new CellRoom(this.warnings);
   /** Text (with repeated copies) still allowed in tables, across the whole document: MAX_TABLE_TEXT in all. */
   private tableRoom = MAX_TABLE_TEXT;
   /** Pictures and other objects still allowed as copies of a repeated cell or row, across the whole document: MAX_TABLE_OBJECTS in all. */
@@ -1573,7 +1574,7 @@ class OdtReader {
     // long cell a million times would otherwise fill memory)
     // (the budget is the whole document's, so many tables each repeating a big cell stay bounded too)
     for (const r of rowEls.slice(0, last + 1)) {
-      if (rows.length >= rowsWithin(widest)) { this.warnings.add(LONG_TABLE_NOTE); break; }
+      if (this.tableCells.full(widest, rows.length)) break;
       // (each table keeps its first row, as a later table met after the budget is spent would otherwise be left empty)
       if (this.tableRoom <= 0 && rows.length) { this.warnings.add(LONG_TEXT_TABLE_NOTE); break; }
       const row: TableCell[] = [];
@@ -1608,8 +1609,12 @@ class OdtReader {
       const weight = Math.max(1, rowWeight);
       const byText = 1 + Math.max(0, Math.floor(this.tableRoom / weight));
       const byObjects = rowObjects ? 1 + Math.floor(this.objectRoom / rowObjects) : Infinity;
-      const times = Math.max(0, Math.min(repeat(r.el, 'rows'), rowsWithin(widest) - rows.length, byText, byObjects));
-      if (times < repeat(r.el, 'rows')) this.warnings.add(times === byObjects && byObjects < byText ? LONG_OBJECT_TABLE_NOTE : times === byText ? LONG_TEXT_TABLE_NOTE : LONG_TABLE_NOTE);
+      const times = Math.max(0, Math.min(repeat(r.el, 'rows'), Math.max(1, this.tableCells.most(widest)) - rows.length, byText, byObjects));
+      if (times < repeat(r.el, 'rows')) {
+        if (times === byObjects && byObjects < byText) this.warnings.add(LONG_OBJECT_TABLE_NOTE);
+        else if (times === byText) this.warnings.add(LONG_TEXT_TABLE_NOTE);
+        else this.tableCells.say(widest);
+      }
       this.tableRoom -= Math.max(0, times - 1) * weight;
       this.objectRoom -= Math.max(0, times - 1) * rowObjects;
       for (let i = 0; i < times; i++) {
@@ -1617,7 +1622,11 @@ class OdtReader {
         rows.push(i ? row.map((c) => this.cloneCell(c)) : row);
       }
     }
-    const n = Math.max(cols.length, maxOf(rows.map((r) => r.length)));
+    // (a wide row after many narrow ones widens them all)
+    const { width: n, rows: kept } = this.tableCells.take(Math.max(cols.length, maxOf(rows.map((r) => r.length))), rows.length);
+    rows.length = kept;
+    head = Math.min(head, kept);
+    cols.length = Math.min(cols.length, n);
     while (cols.length < n) cols.push(72);
     // (a merged cell reaches no further than the table, table:number-columns-spanned and table:number-rows-spanned, ODF 1.3 Part 3: a damaged file can give any)
     for (let r = 0; r < rows.length; r++) {
