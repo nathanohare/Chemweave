@@ -1814,7 +1814,7 @@ export class DocLayouter {
     // (the words of a bookmarked paragraph as the view shows them: without the text it leaves out, with what the objects in it show)
     // (as this layout is made, whenever they are asked for: what the next one is made with may differ)
     const { review, colours, cellCtx } = this;
-    const gone = hasChangesAnywhere(t) ? (r: TextRun) => goneInView(r, review) : undefined;
+    const goneFrom = (x: DocText) => (hasChangesAnywhere(x) ? (r: TextRun) => goneInView(r, review) : undefined), gone = goneFrom(t), goneWhole = whole && goneFrom(whole);
     const place = (pg: PageBox, kind: 'header' | 'footer', body: HfBody): HfPlaced => {
       const W = Math.max(36, pg.w - pg.setup.left - pg.setup.right);
       // fields show this page's number (none on a first page left unnumbered)
@@ -1822,7 +1822,7 @@ export class DocLayouter {
       const shown = new Map<number, string>();
       const fieldShown = (id: number, o: FieldObj): string => {
         let s = shown.get(id);
-        if (s === undefined) { const far = whole && o.target !== undefined && o.code !== 'abovebelow'; s = hfFieldText(o, far ? whole : t, num, pages.length + pagesLeftOut(t), pageOfPara, far ? wholeCache : fieldCache, lines[pg.first]?.para ?? 0, bodyFields, gone); shown.set(id, s); }
+        if (s === undefined) { const far = whole && o.target !== undefined && o.code !== 'abovebelow'; s = hfFieldText(o, far ? whole : t, num, pages.length + pagesLeftOut(t), pageOfPara, far ? wholeCache : fieldCache, lines[pg.first]?.para ?? 0, bodyFields, far ? goneWhole : gone); shown.set(id, s); }
         return s;
       };
       const own = (id: number, room: number): InlineBox | null => {

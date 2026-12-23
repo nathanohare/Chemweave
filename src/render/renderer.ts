@@ -3329,6 +3329,8 @@ export class Renderer {
     const out = shapeOutline(s, w, h);
     const body = moveSteps(out.body, x, y);
     const width = geoLineWidth(s, lw);
+    // (an orbital's shadow and effects are not its phase)
+    const edge = markEdge(ctx, false);
     if (s.shadow) {
       const d = s.shadowSize ?? Math.max(2, 0.04 * Math.min(w, h));
       const look = shadowLook(s, d);
@@ -3366,6 +3368,7 @@ export class Renderer {
       this.paintRegions(ctx, fx.under);
       ctx.beginPath();
     }
+    if (!fx?.fill) markEdge(ctx, edge);
     traceSteps(ctx, body);
     if (s.picFill) {
       if (fx?.fill && !('picture' in ctx)) {
@@ -3388,6 +3391,7 @@ export class Renderer {
       else { ctx.fillStyle = clear ? withAlpha(c, 1 - clear) : c; ctx.fill(); }
     }
     if (s.pattern) this.paintFill(ctx, { ...s, filled: false }, x, y, w, h, undefined, s);
+    markEdge(ctx, false);
     if (fx?.over.length) {
       this.paintRegions(ctx, fx.over);
       ctx.beginPath();
