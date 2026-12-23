@@ -307,7 +307,7 @@ export function soundStyle(style: Obj, fresh: Obj): Obj {
   return out;
 }
 
-/** A shape whose fields fit, with the settings that are made sound rather than refused: */
+/** A shape whose fields fit, with the settings that are put right rather than refused. */
 function madeSound(shape: Obj): Obj {
   let s = shape;
   // an orbital's number that is no whole number within the size ids have is left off its tag: the tag stays, its parts told apart by their order
