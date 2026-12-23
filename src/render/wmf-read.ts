@@ -1,7 +1,10 @@
 // Windows Metafiles (WMF), as ChemDraw keeps pictures pasted into it. Windows writes the picture's
 // enhanced metafile inside the WMF too, cut into comment records, so the picture can be read from
 // there at full quality ([MS-WMF] META_ESCAPE_ENHANCED_METAFILE). One without those comments that
-// only copies one bitmap to the page is read as that bitmap (dibInWmf); any other isn't read here (null).
+// only copies bitmaps to one place on the page is read as the bitmap they make (dibInWmf); any other isn't read here (null).
+
+import { decodeDib, dibPixels } from './emf-read';
+import { combineAt, noBrush, rasterOp, shownPixels, type Ground } from './raster-op';
 
 const META_ESCAPE = 0x0626;
 const MFCOMMENT = 0x000f;
@@ -44,8 +47,9 @@ const SETUP = new Set([0x0103, 0x020b, 0x020c, 0x020d, 0x020e, 0x0102, 0x0201, 0
 const SRCCOPY = 0x00cc0020;
 
 /**
- * The packed DIB of a WMF that holds a picture: one bitmap copied whole to the page (META_STRETCHDIB, [MS-WMF] 2.3.1.6, or
- * META_DIBSTRETCHBLT, 2.3.1.3) and nothing else drawn. Null for any other, so no drawing is shown with a part missing.
+ * The packed DIB of a WMF that holds a picture: a bitmap copied whole to the page (META_STRETCHDIB, [MS-WMF] 2.3.1.6, or
+ * META_DIBSTRETCHBLT, 2.3.1.3) and nothing else drawn, or several of one size put on one place, or one put there with
+ * another raster operation, worked out on the white page. Null for any other, so no drawing is shown with a part missing.
  */
 export function dibInWmf(wmf: Uint8Array): Uint8Array | null {
   const v = new DataView(wmf.buffer, wmf.byteOffset, wmf.byteLength);
@@ -53,25 +57,56 @@ export function dibInWmf(wmf: Uint8Array): Uint8Array | null {
   let at = v.getUint32(0, true) === PLACEABLE ? 22 : 0;
   if (at + 18 > wmf.length || v.getUint16(at + 2, true) !== 9) return null;
   at += 18;
-  let dib: Uint8Array | null = null;
+  const drawn: { op: number; dib: Uint8Array; place: string }[] = [];
   // bounded: every record is at least 6 bytes (checked), and the loop ends at the file's end
   while (at + 6 <= wmf.length) {
     const size = v.getUint32(at, true) * 2, fn = v.getUint16(at + 4, true);
     if (size < 6 || at + size > wmf.length) return null;
-    if (fn === 0) return dib;
+    if (fn === 0) return drawn.length === 1 && drawn[0].op === SRCCOPY >>> 16 ? drawn[0].dib : together(drawn);
     if (fn === 0x0f43 || fn === 0x0b41) {
       // (the size and place copied from, and the size drawn at, come after the raster operation and META_STRETCHDIB's color usage)
       const from = at + (fn === 0x0f43 ? 12 : 10), data = from + 16;
-      if (dib || data + 16 > at + size || v.getUint8(at + 8) !== (SRCCOPY >>> 16) || (fn === 0x0f43 && v.getUint16(at + 10, true) !== 0)) return null;
+      const op = v.getUint8(at + 8);
+      // (one that takes the brush, or leaves the page as it is, isn't a picture's)
+      if (data + 16 > at + size || !noBrush(op) || op === 0xaa || (fn === 0x0f43 && v.getUint16(at + 10, true) !== 0)) return null;
       const core = v.getUint32(data, true) === 12;
       const w = core ? v.getUint16(data + 4, true) : v.getInt32(data + 4, true), h = core ? v.getUint16(data + 6, true) : Math.abs(v.getInt32(data + 8, true));
       // (all of it, and neither mirrored nor upside down)
       if (v.getInt16(from, true) !== h || v.getInt16(from + 2, true) !== w || v.getUint32(from + 4, true) !== 0 || v.getInt16(from + 8, true) <= 0 || v.getInt16(from + 10, true) <= 0) return null;
-      dib = wmf.subarray(data, at + size);
+      drawn.push({ op, dib: wmf.subarray(data, at + size), place: [8, 10, 12, 14].map((k) => v.getInt16(from + k, true)).join() });
     } else if (!SETUP.has(fn)) return null;
     // (a window or viewport measured the other way turns the picture over)
     else if ((fn === 0x020c || fn === 0x020e) && size >= 10 && (v.getInt16(at + 6, true) < 0 || v.getInt16(at + 8, true) < 0)) return null;
     at += size;
   }
-  return dib;
+  return null;
+}
+
+/** Bitmaps of one size drawn on one place of the white page, one after another, as one packed DIB (24 bits a pixel); null when they aren't, or one can't be read. */
+function together(drawn: readonly { op: number; dib: Uint8Array; place: string }[]): Uint8Array | null {
+  let on: Ground | null = null, w = 0, h = 0, pixels = 0;
+  for (const { op, dib, place } of drawn) {
+    const v = new DataView(dib.buffer, dib.byteOffset, dib.byteLength), head = v.getUint32(0, true), core = head === 12;
+    if (place !== drawn[0].place || (!core && (head < 40 || dib.length < 40))) return null;
+    // (the header, its masks and its colors, then the pixels)
+    const bpp = v.getUint16(core ? 10 : 14, true), used = core ? 0 : v.getUint32(32, true);
+    const at = head + (head === 40 && v.getUint32(16, true) === 3 ? 12 : 0) + (core ? 3 : 4) * (used || (bpp <= 8 ? 1 << bpp : 0));
+    if (at > dib.length) return null;
+    const bmi = dib.subarray(0, at), bits = dib.subarray(at), n = dibPixels(bmi, bits);
+    if (n === null || (pixels += n) > 50e6) return null;
+    const got = decodeDib(bmi, bits);
+    if (got?.kind !== 'rgba') return null;
+    if (!on) { ({ w, h } = got); on = { rgba: new Uint8Array(w * h * 4), blank: true }; }
+    if (got.w !== w || got.h !== h) return null;
+    const r = rasterOp(op, null);
+    for (let i = 0; i < got.rgba.length; i += 4) combineAt(on, i, r, got.rgba);
+  }
+  if (!on) return null;
+  const rgba = shownPixels(on), row = (w * 3 + 3) & ~3, out = new Uint8Array(40 + row * h), dv = new DataView(out.buffer);
+  dv.setUint32(0, 40, true); dv.setInt32(4, w, true); dv.setInt32(8, h, true); dv.setUint16(12, 1, true); dv.setUint16(14, 24, true); dv.setUint32(20, row * h, true);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4, o = 40 + (h - 1 - y) * row + x * 3, white = !rgba[i + 3];
+    for (let k = 0; k < 3; k++) out[o + k] = white ? 255 : rgba[i + 2 - k];
+  }
+  return out;
 }

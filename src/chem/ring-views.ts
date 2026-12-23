@@ -794,7 +794,7 @@ function nextToDouble(doc: Doc, id: number): boolean {
 const GROUP_ATOMS = 5000;
 
 /** An explicit hydrogen with nothing to tell it from the atom's own (drawn H or typed as the label H, no isotope). */
-function plainH(doc: Doc, id: number): boolean {
+export function plainH(doc: Doc, id: number): boolean {
   const a = doc.atoms.get(id)!;
   return a.z === 1 && (!a.label || a.label === 'H') && !a.isotope && !a.charge && !a.radical;
 }

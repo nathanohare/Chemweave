@@ -398,10 +398,16 @@ function watchLaterWrites(): void {
     const later = (...a: unknown[]): Promise<unknown> => {
       const own = ownWriting;
       // (a drawing still waiting for its pictures isn't put over it)
+      const before = copyTurn;
       if (!own) copyTurn++;
+      const mine = copyTurn;
       // (called at once, as the browser wants it while the key press still counts; a throw or a plain value is taken as a promise's)
       return new Promise<unknown>((ok) => ok((f as (...b: unknown[]) => unknown).apply(c, a)))
-        .then((r) => { if (!own) { writeRefused = false; lastText = null; lastTableText = null; } return r; });
+        .then((r) => { if (!own) { writeRefused = false; lastText = null; lastTableText = null; } return r; }, (e) => {
+          // (refused, so the clipboard is as it was: a drawing still being made hasn't been copied over)
+          if (!own && copyTurn === mine) copyTurn = before;
+          throw e;
+        });
     };
     try { Object.defineProperty(c, k, { configurable: true, writable: true, value: later }); } catch { /* left as it is */ }
   }

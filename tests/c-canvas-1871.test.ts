@@ -135,6 +135,25 @@ describe('Ctrl+drag of part of a structure', () => {
     expect(doc.shapes.size).toBe(1);
   });
 
+  it('leaves the label of a ring copied without one of its bonds, as Copy does', () => {
+    for (const cut of [false, true]) {
+      const doc = new Doc(), { ed } = makeEditor(doc);
+      let ids: number[] = [];
+      doc.edit('Draw', () => {
+        ids = [[100, 100], [114, 100], [107, 88]].map(([x, y]) => doc.addAtom(x, y, 6).id);
+        ids.forEach((id, i) => doc.addBond(id, ids[(i + 1) % 3], 1));
+        doc.addCaption({ x: 107, y: 120, runs: [{ text: '1' }], justify: 'center', attach: { atoms: ids, side: 'below', gap: 5, shift: 0, role: 'label' } });
+      });
+      const open = doc.bondBetween(ids[0], ids[2])!.id, bonds = [...doc.bonds.keys()].filter((b) => !cut || b !== open);
+      ed.sel = { ...NONE(), atoms: new Set(ids), bonds: new Set(bonds), ...(cut ? { leftOut: new Set([open]) } : {}) } as never;
+      ed.leftOutOf = () => new Set(cut ? [open] : []);
+      const copied = ed.copyTargets(ed.copySelection()).captions.size;
+      ctrlDrag(ed, ids[1]);
+      expect([doc.atoms.size, doc.captions.size - 1]).toEqual([6, copied]);
+      expect(copied).toBe(cut ? 0 : 1);
+    }
+  });
+
   it('still takes it with the whole structure', () => {
     const { doc, ed, ids } = charged();
     ed.sel = { ...NONE(), atoms: new Set(ids), bonds: new Set(doc.bonds.keys()) };

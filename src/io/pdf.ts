@@ -385,17 +385,25 @@ function uriString(uri: string): string {
   return pdfString([...ascii].map((ch) => ch.charCodeAt(0)));
 }
 
+/** The longest side of a page in its own units (ISO 32000-1, Annex C): 200 inches in points. */
+const MAX_PAGE = 14400;
+/** How many points each of a page's units is (its UserUnit, ISO 32000-1 §7.7.3.3, table 30): 1, and more for a page over 200 inches, which would be cut off or refused. */
+export const pageUnit = (page: { w: number; h: number }): number => {
+  const over = Math.max(page.w, page.h) / MAX_PAGE;
+  return over > 1 && Number.isFinite(over) ? Math.ceil(over * 100) / 100 : 1;
+};
+
 /** Where a place in the file is, as a destination: the page, scrolled to `y` points down from its top (ISO 32000-1 §12.3.2.2, /XYZ). */
 function destination(pages: PdfPage[], pageIds: number[], to: { page: number; y: number }): string | null {
   const target = pages[to.page];
   if (!target) return null;
-  return `[${pageIds[to.page]} 0 R /XYZ null ${num(Math.max(0, Math.min(target.h, target.h - to.y)))} null]`;
+  return `[${pageIds[to.page]} 0 R /XYZ null ${num(Math.max(0, Math.min(target.h, target.h - to.y)) / pageUnit(target))} null]`;
 }
 
 /** A page's links as link annotations (§12.5.6.5), with no border drawn: their numbers. */
 function linkAnnots(o: Objects, page: PdfPage, pages: PdfPage[], pageIds: number[]): number[] {
   const out: number[] = [];
-  const ox = page.origin?.x ?? 0, oy = page.origin?.y ?? 0;
+  const ox = page.origin?.x ?? 0, oy = page.origin?.y ?? 0, u = pageUnit(page);
   for (const l of page.links ?? []) {
     if (!(l.w > 0) || !(l.h > 0)) continue;
     let action: string | null = null;
@@ -403,7 +411,7 @@ function linkAnnots(o: Objects, page: PdfPage, pages: PdfPage[], pageIds: number
     else if (l.uri) action = `/A << /S /URI /URI ${uriString(l.uri)} >>`;
     if (!action) continue;
     const x1 = l.x - ox, x2 = x1 + l.w, y2 = page.h - (l.y - oy), y1 = y2 - l.h;
-    out.push(o.put(`<< /Type /Annot /Subtype /Link /Rect [${num(x1)} ${num(y1)} ${num(x2)} ${num(y2)}] /Border [0 0 0] ${action} >>`));
+    out.push(o.put(`<< /Type /Annot /Subtype /Link /Rect [${[x1, y1, x2, y2].map((v) => num(v / u)).join(' ')}] /Border [0 0 0] ${action} >>`));
   }
   return out;
 }
@@ -568,6 +576,8 @@ export async function writePdf(pages: PdfPage[], opts: PdfOptions): Promise<Uint
     if (opts.progress) await opts.progress(kids.length, pages.length);
     const ops: string[] = [];
     const usedFonts = new Set<string>(), usedImages = new Set<number>(), usedStates = new Set<string>();
+    const unit = pageUnit(page);
+    if (unit !== 1) ops.push(`${1 / unit} 0 0 ${1 / unit} 0 0 cm`);
     // points from the top left, as recorded: flip the page's y axis
     ops.push(`1 0 0 -1 0 ${num(page.h)} cm`);
     if (page.origin) ops.push(`1 0 0 1 ${num(-page.origin.x)} ${num(-page.origin.y)} cm`);
@@ -684,7 +694,7 @@ export async function writePdf(pages: PdfPage[], opts: PdfOptions): Promise<Uint
       usedStates.size ? `/ExtGState << ${[...usedStates].map((g) => `/${g} ${g.slice(1)} 0 R`).join(' ')} >>` : '',
     ].filter(Boolean).join(' ');
     const annots = linkAnnots(o, page, pages, pageIds);
-    kids.push(o.put(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${num(page.w)} ${num(page.h)}] /Resources << ${res} >> /Contents ${content} 0 R${annots.length ? ` /Annots [${annots.map((n) => `${n} 0 R`).join(' ')}]` : ''} >>`, pageIds[pageNo]));
+    kids.push(o.put(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${num(page.w / unit)} ${num(page.h / unit)}]${unit === 1 ? '' : ` /UserUnit ${num(unit)}`} /Resources << ${res} >> /Contents ${content} 0 R${annots.length ? ` /Annots [${annots.map((n) => `${n} 0 R`).join(' ')}]` : ''} >>`, pageIds[pageNo]));
   }
   // (a font file that stands in for two families, or is a face's and a fallback too, is written once:
   // each font keeps its own widths and character map)
