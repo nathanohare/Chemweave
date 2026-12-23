@@ -78,7 +78,7 @@ import { readPrintPr } from '../deck/print-settings';
 import { NARRATION_NAME } from '../deck/narration';
 import { readTransition, readTiming, readMediaTiming, type Transition, type Anim, type AnimTarget } from '../deck/animation';
 import { mediaMime } from '../deck/media';
-import { chartLostWarning, ownChart, readChart, rethemed, withFileBook } from './office-chart';
+import { chartLostWarning, ownChart, readChart, withFileBook } from './office-chart';
 import { freshBox, sameBoxData, sizedBox, type ChartBox } from '../sheet/chart-box';
 import { cleanLook, type RunLook } from '../sheet/rich-text';
 import { NOTE_BULLET, notesCharLooks, notesLookOf, notesLookKey, type NotesLook } from '../deck/notes-look';
@@ -2769,17 +2769,14 @@ class Reader {
     // (a chart with points past the most read was edited in PowerPoint, whose own save here never writes them: the points past the cut
     // were not compared, so it must not read as unchanged and hide the note about the cut)
     const tag = got.cut ? undefined : this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'))[TAG.chart];
-    const mine = tag ? ownChart(this.r, path, tag, JSON.stringify([this.theme.colors, got.clrMap]), w, h, () => {
+    const mine = tag ? ownChart(this.r, path, tag, this.theme.colors, got.clrMap, w, h, () => {
       let kept: (ChartBox & { pr?: unknown }) | null;
       try { kept = JSON.parse(tag) as ChartBox; } catch { return null; }
       const pr = kept?.pr;
       if (kept) delete kept.pr;
       if (!kept?.chart || !Array.isArray(kept.cells) || !sameBoxData(kept, got.box, true) || (typeof pr === 'string' && !chartPrintMatches(pr, got))) return null;
       // (ours: with the workbook embedded beside it when that was the chart's original, coordinators #736)
-      const box = withFileBook(freshBox(kept), kept, got);
-      // (a kept copy in the theme the file has now: PowerPoint may have changed it, review)
-      rethemed(box.chart, this.theme.colors, got.clrMap);
-      return box;
+      return withFileBook(freshBox(kept), kept, got);
     }) : null;
     const ours = !!mine, chosen = mine ?? sizedBox(got.box, w, h);
     // (PowerPoint's own chart, at whatever size it is shown: what of it can't be kept is said)

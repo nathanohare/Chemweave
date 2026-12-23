@@ -92,16 +92,36 @@ describe('a PowerPoint chart shown in several places', () => {
   });
 
   it('is saved once where slides show it in colors of their own', async () => {
-    const f = unzipSync(await shownTimes('column', 2)), k = 'ppt/slides/slide1.xml';
-    const map = (accent1: string) => `<p:clrMapOvr><a:overrideClrMapping bg1="dk1" tx1="lt1" bg2="dk2" tx2="lt2" accent1="${accent1}" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/></p:clrMapOvr>`;
-    const x = strFromU8(f[k]);
-    const dark = (s: string) => (s.includes('<p:clrMapOvr>') ? s.replace(/<p:clrMapOvr>.*?<\/p:clrMapOvr>/s, map('accent3')) : s.replace('</p:cSld>', `</p:cSld>${map('accent3')}`));
-    const plain = chartsOf(rezip(f));
-    f[k] = strToU8(dark(x));
-    const over = chartsOf(rezip(f));
-    expect(over).toHaveLength(2);
-    expect(partsOf(await deckOf(over), CHARTS)).toHaveLength(1);
-    expect(plain[0].cells).toEqual(over[0].cells);
+    const d = Deck.design(new Doc(), { w: 960, h: 540 });
+    const slidesOf = (charts: ChartBox[]) => writePptx({ size: d.size, master: d.master, slides: charts.map((chart) => {
+      const doc = new Doc();
+      doc.edit('chart', () => doc.addShape({ kind: 'picture', x1: 40, y1: 80, x2: 400, y2: 296, src: 'data:image/png;base64,AA==', chart }));
+      return { layout: 'blank' as const, doc, notes: '' };
+    }) }, opts);
+    for (const own of [false, true]) {
+      const b = newChartBox('column');
+      b.chart.series = b.chart.series.map((x) => ({ ...x, color: undefined, scheme: '<a:schemeClr val="accent1"/>' }));
+      const f = unzipSync(await slidesOf([b, b]));
+      // (the second slide shows the first's chart, with the first two accents the other way round)
+      const rel = 'ppt/slides/_rels/slide2.xml.rels', two = 'ppt/slides/slide2.xml', x = strFromU8(f[two]);
+      f[rel] = strToU8(strFromU8(f[rel]).replace(/charts\/chart\d+\.xml/, 'charts/chart1.xml'));
+      const map = '<p:clrMapOvr><a:overrideClrMapping bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent2" accent2="accent1" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/></p:clrMapOvr>';
+      f[two] = strToU8(x.includes('<p:clrMapOvr>') ? x.replace(/<p:clrMapOvr>.*?<\/p:clrMapOvr>/s, map) : x.replace('</p:cSld>', `</p:cSld>${map}`));
+      if (!own) for (const k of ['ppt/slides/slide1.xml', two]) f[k] = strToU8(strFromU8(f[k]).replace(/<p:custDataLst>.*?<\/p:custDataLst>/gs, ''));
+      const charts = readPptx(rezip(f)).slides.map((s) => s.contents.shapes.find((c) => c.chart)!.chart!);
+      expect(charts[1].cells, `own: ${own}`).toBe(charts[0].cells);
+      if (!own) expect(charts[1].chart.series[0].themeColor).not.toBe(charts[0].chart.series[0].themeColor);
+      expect(partsOf(await slidesOf(charts), CHARTS)).toHaveLength(1);
+    }
+  });
+
+  it('comes back where one place of it is animated', async () => {
+    const was = chartsOf(await shownTimes('column', 3)), d = Deck.design(new Doc(), { w: 960, h: 540 }), doc = d.docOf(0);
+    let id = 0;
+    doc.edit('chart', () => was.forEach((chart, i) => { id = doc.addShape({ kind: 'picture', x1: 40 + 20 * i, y1: 80, x2: 400, y2: 296, src: 'data:image/png;base64,AA==', chart }).id; }));
+    const saved = await writePptx({ size: d.size, master: d.master, slides: [{ layout: 'blank', doc, notes: '', anims: [{ target: { kind: 'shape', id }, effect: 'fade', start: 'click', dur: 0.5, delay: 0 }] as never }] }, opts);
+    expect(partsOf(saved, CHARTS)).toHaveLength(1);
+    expect(chartsOf(saved).map((b) => [b.chart.title, b.chart.kind, boxData(b)])).toEqual(was.map((b) => [b.chart.title, b.chart.kind, boxData(b)]));
   });
 });
 

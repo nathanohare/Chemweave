@@ -270,10 +270,12 @@ const CACHE_TOTAL = 1_000_000;
 
 /** What readChart gives. */
 interface ReadChart { box: ChartBox; partial: boolean; cut: boolean; print: string; legacyPrint: string; clrMap?: Record<string, string>; xlsx?: string; xlsxPart?: string; bookTooBig?: boolean; moved?: boolean; lost?: string[] }
-/** A chart part as read for its file, in no theme yet, with its own color map, and the chart in each theme it is shown in. */
-interface PartRead extends SharedChart { themed: Map<string, Chart>; got: ReadChart; own?: Record<string, string> }
+/** A chart read once for its file, and what it is in each theme it is shown in. */
+interface ThemedChart extends SharedChart { box: ChartBox; themed: Map<string, Chart> }
+/** A chart part as read for its file (in no theme yet), with its own color map. */
+interface PartRead extends ThemedChart { got: ReadChart; own?: Record<string, string> }
 /** What was read of each file's chart parts, and the charts taken from our own copies beside them (ownChart). */
-const partsRead = new WeakMap<PackageReader, { parts: Map<string, PartRead | null>; own: Map<string, Map<string, (SharedChart & { box: ChartBox }) | null>>; themed: number }>();
+const partsRead = new WeakMap<PackageReader, { parts: Map<string, PartRead | null>; own: Map<string, Map<string, ThemedChart | null>>; themed: number }>();
 function readOf(pkg: PackageReader) {
   let file = partsRead.get(pkg);
   if (!file) partsRead.set(pkg, (file = { parts: new Map(), own: new Map(), themed: 0 }));
@@ -292,47 +294,49 @@ export function readChart(pkg: PackageReader, path: string, w: number, h: number
   let part = file.parts.get(name);
   if (part === undefined) file.parts.set(name, (part = readPart(pkg, path)));
   if (!part) return null;
-  part.places++;
-  const { got, own, themed } = part;
+  const { got, own } = part;
   // (the chart's own color map, c:clrMapOvr in its chart space, wins over its slide's)
   const map = own ? { ...clrMap, ...own } : clrMap;
-  const key = theme ? JSON.stringify([theme, map]) : '';
-  let look = themed.get(key);
-  if (!look) {
-    look = got.box.chart;
-    if (theme && (!themed.size || file.themed + look.series.length <= THEMED_SERIES)) {
-      file.themed += look.series.length;
-      // (themeLook changes only the palette and each series' own colors)
-      look = { ...look, series: look.series.map((s) => ({ ...s })) };
-      themeLook(look, theme, map);
-    }
-    themed.set(key, look);
-    noteShared({ ...got.box, chart: look }, part);
-  }
-  return { ...got, box: placed({ ...got.box, chart: look }, w, h), clrMap: map };
+  const box = inTheme(file, part, theme, map, (c) => { if (theme) themeLook(c, theme, map); });
+  // (its size as readChartXml gives one)
+  return { ...got, box: { ...box, chart: { ...box.chart, w: Math.max(80, Math.round(w * PX_PER_PT)), h: Math.max(80, Math.round(h * PX_PER_PT)) } }, clrMap: map };
 }
 
-/** A box for one place a chart is shown at, with an id of its own and its size as readChartXml gives one. */
-const placed = (box: ChartBox, w: number, h: number): ChartBox => ({ ...box, chart: { ...box.chart, id: newChartId(), w: Math.max(80, Math.round(w * PX_PER_PT)), h: Math.max(80, Math.round(h * PX_PER_PT)) } });
+/** The box for one more place a chart is shown at, with an id of its own, in that place's theme: `color` gives it the theme's colors, once for each theme. */
+function inTheme(file: ReturnType<typeof readOf>, of: ThemedChart, theme: Record<string, string> | null | undefined, map: Record<string, string> | undefined, color: (c: Chart) => void): ChartBox {
+  of.places++;
+  const key = JSON.stringify([theme, map]);
+  let look = of.themed.get(key);
+  if (!look) {
+    look = of.box.chart;
+    if (!of.themed.size || file.themed + look.series.length <= THEMED_SERIES) {
+      file.themed += look.series.length;
+      // (themeLook and rethemed change only the palette and each series' own colors)
+      look = { ...look, series: look.series.map((s) => ({ ...s })) };
+      color(look);
+    }
+    of.themed.set(key, look);
+    noteShared({ ...of.box, chart: look }, of);
+  }
+  return { ...of.box, chart: { ...look, id: newChartId() } };
+}
 
 /**
  * The box for a chart that is still the one our own copy of it says (`copy`: the copy's text or number in the file), made
- * by `make` (null: it isn't) once for all the places that show the same part with the same copy and theme.
+ * by `make` (null: it isn't) once for all the places that show the same part with the same copy, and shown in the file's theme
+ * as it is now (Office may have changed it).
  */
-export function ownChart(pkg: PackageReader, path: string, copy: string, theme: string, w: number, h: number, make: () => ChartBox | null): ChartBox | null {
-  const { own } = readOf(pkg), key = JSON.stringify([partKey(path), theme]);
-  let of = own.get(copy);
-  if (!of) own.set(copy, (of = new Map()));
+export function ownChart(pkg: PackageReader, path: string, copy: string, theme: Record<string, string> | null | undefined, clrMap: Record<string, string> | undefined, w: number, h: number, make: () => ChartBox | null): ChartBox | null {
+  const file = readOf(pkg), key = partKey(path);
+  let of = file.own.get(copy);
+  if (!of) file.own.set(copy, (of = new Map()));
   let was = of.get(key);
   if (was === undefined) {
     const box = make();
-    was = box && { places: 0, pictures: [], box };
+    was = box && { places: 0, pictures: [], themed: new Map(), box };
     of.set(key, was);
-    if (was) noteShared(was.box, was);
   }
-  if (!was) return null;
-  was.places++;
-  return sizedBox({ ...was.box, chart: { ...was.box.chart, id: newChartId() } }, w, h);
+  return was && sizedBox(inTheme(file, was, theme, clrMap, (c) => rethemed(c, theme, clrMap)), w, h);
 }
 
 /** A chart part, in no theme and at no size of its own (readChart gives it those). */
@@ -360,7 +364,7 @@ function readPart(pkg: PackageReader, path: string): PartRead | null {
   const { xlsx, part, tooBig } = embeddedBook(pkg, path, doc);
   const moved = JSON.stringify(chartRefs(box.chart)) !== JSON.stringify(chartRefs(got.chart));
   if (xlsx && !moved) box = { ...box, book: { xlsx, key: boxBookKey(box), ...(part ? { part } : {}) } };
-  return { places: 0, pictures: [], themed: new Map(), own: chartColorMap(doc), got: { box, partial: got.partial, cut: cut.values > 0, print, legacyPrint, ...(xlsx ? { xlsx, ...(part ? { xlsxPart: part } : {}) } : {}), ...(tooBig ? { bookTooBig: true } : {}), ...(moved ? { moved } : {}), ...(got.lost ? { lost: got.lost } : {}) } };
+  return { places: 0, pictures: [], themed: new Map(), box, own: chartColorMap(doc), got: { box, partial: got.partial, cut: cut.values > 0, print, legacyPrint, ...(xlsx ? { xlsx, ...(part ? { xlsxPart: part } : {}) } : {}), ...(tooBig ? { bookTooBig: true } : {}), ...(moved ? { moved } : {}), ...(got.lost ? { lost: got.lost } : {}) } };
 }
 
 /**
