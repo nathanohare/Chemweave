@@ -30,14 +30,18 @@ export function plan(event, last, { cwd = process.cwd(), main = 'origin/main' } 
   return { base, head, count, run: count >= (event === 'push' ? BATCH : 1) };
 }
 
+/** The most merges a report lists (GitHub refuses an issue over 65,536 characters). */
+const MOST_LISTED = 200;
+
 /** What failed and the merges it covered, as Markdown. */
 export function report(base, head, results, { cwd = process.cwd() } = {}) {
-  const failed = results.map((r) => r.split('=')).filter(([, result]) => result !== 'success').map(([job, result]) => `- ${job} (${result})`);
-  const merges = git(cwd, 'log', '--first-parent', '--format=%h %s', `${base}..${head}`);
+  const failed = results.map((r) => r.split('=')).filter(([, result]) => result !== 'success').map(([job, result]) => `- ${job} (${result === 'cancelled' ? 'ran out of time' : result})`);
+  const all = git(cwd, 'log', '--first-parent', '--format=%h %<(200,trunc)%s', `${base}..${head}`).split('\n').map((l) => l.trimEnd()).filter(Boolean);
+  const merges = all.slice(0, MOST_LISTED).join('\n') + (all.length > MOST_LISTED ? `\n... and ${all.length - MOST_LISTED} earlier ones` : '');
   // the titles go in a code block, longer than any run of backquotes in them, so nothing in one is a link, a mention or markup
   const fence = '`'.repeat(Math.max(3, ...(merges.match(/`+/g) ?? []).map((s) => s.length + 1)));
   return ['These checks failed on staging:', '', ...failed, '',
-    `The cause is in one of the ${merges ? merges.split('\n').length : 0} merges from ${base.slice(0, 8)} (checked before) to ${head.slice(0, 8)}, newest first:`, '',
+    `The cause is in one of the ${all.length} merges from ${base.slice(0, 8)} (checked before) to ${head.slice(0, 8)}, newest first, unless the check already failed on an earlier batch and that isn't fixed yet:`, '',
     fence, merges, fence, '',
     'How to run each check on a commit in between: docs/developers.md, Checks for the standing rules.', ''].join('\n');
 }

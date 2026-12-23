@@ -64,10 +64,18 @@ describe('which merges make a batch', () => {
     commit('Fix ```x``` for @someone');
     commit('Second');
     const head = git('rev-parse', 'HEAD');
-    const text = report(base, head, ['speed=failure', 'essentials=success', 'KWin window check=failure'], { cwd });
-    expect(text).toContain('- speed (failure)\n- KWin window check (failure)');
+    const text = report(base, head, ['speed=failure', 'essentials=success', 'KWin window check=cancelled'], { cwd });
+    expect(text).toContain('- speed (failure)\n- KWin window check (ran out of time)');
     expect(text).not.toContain('essentials');
     expect(text).toContain(`one of the 2 merges from ${base.slice(0, 8)} (checked before) to ${head.slice(0, 8)}`);
+    // a range too long for an issue is cut
+    const many = git('commit-tree', '-m', 'x', 'HEAD^{tree}');
+    let tip = many;
+    for (let i = 0; i < 203; i++) tip = git('commit-tree', '-p', tip, '-m', 'y'.repeat(900), 'HEAD^{tree}');
+    const long = report(many, tip, ['speed=failure'], { cwd });
+    expect(long).toContain('the 203 merges');
+    expect(long).toContain('... and 3 earlier ones');
+    expect(long.length).toBeLessThan(60_000);
     expect(text).toMatch(/\n````\n\w+ Second\n\w+ Fix ```x``` for @someone\n````\n/);
   });
 });
@@ -96,10 +104,16 @@ describe('the workflow', () => {
     }
   });
 
-  it('records a batch once every check has finished, never from a pull request or a cancelled run', () => {
+  it('records a batch once every check has finished, never from a pull request or a run stopped by hand', () => {
     const j = job('staging-checks.yml', 'finish').join('\n');
     expect(j).toContain('needs: [batch, speed, speed-startup, essentials, kwin]');
-    expect(j).toContain("if: github.event_name != 'pull_request' && !cancelled() && needs.batch.outputs.run == 'true' && !contains(needs.*.result, 'cancelled')");
+    // (a job over its time limit is "cancelled": reported like a failure, not left out)
+    expect(j).toContain("\n    if: github.event_name != 'pull_request' && !cancelled() && needs.batch.outputs.run == 'true'\n".trimStart());
+    expect(j.match(/if: contains\(needs\.\*\.result, 'failure'\) \|\| contains\(needs\.\*\.result, 'cancelled'\)/g)).toHaveLength(2);
+    // recorded only once a failure has its issue
+    expect(j.indexOf('name: staging-checked')).toBeGreaterThan(j.indexOf('staging-batch.mjs report'));
+    // staging itself, also when run by hand or at night (both from main)
+    expect(text('staging-checks.yml')).toContain("ref: ${{ github.event_name == 'pull_request' && github.sha || 'staging' }}");
   });
 
   it('gives no job the name of a check a pull request into main has', () => {

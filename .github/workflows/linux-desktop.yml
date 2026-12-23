@@ -7,7 +7,8 @@ name: Linux desktop
 # was only seen on a real desktop, because nothing in CI ever showed a window.
 #
 # It runs on the pull request from staging into main (each release), and on a push to staging that
-# changes the Linux window code, so a break shows right after its merge; that run alone saves the
+# changes the Linux window code, so a break shows right after its merge (staging-checks.yml also runs
+# it on each batch of merges, whatever they change); the push's run alone saves the
 # Rust build to the cache, which pull requests (whose own saves only they can read) then start from.
 # A pull request into staging runs it only when it changes this check itself: on the window code's
 # pull requests it never failed in its first three weeks (about 200 runs; maintainer, 2026-12-23).

@@ -6,12 +6,14 @@ name: Staging checks
 # into main, among every merge since the last release. They run here once 15 merges have landed
 # since the last commit checked, and once a night on whatever is left (GitHub runs a schedule only
 # from main's copy of this file). scripts/staging-batch.mjs decides; both speed checks compare the
-# batch's last commit with the commit before its first. A failure opens an issue (or adds to the one
-# still open) that names the merges it covered.
+# batch's last commit with the commit before its first. A failure, a check that ran out of time
+# included, opens an issue (or adds to the one still open) that names the merges it covered.
 #
 # The last commit checked is kept in this workflow's newest "staging-checked" artifact, written once
-# every check has finished, failed ones included: each batch is judged once, and the next starts
-# after it. A batch that was cancelled leaves no artifact, so the next one covers its merges too.
+# every check has finished and any failure has its issue: each batch is judged once, and the next
+# starts after it. A run stopped by hand, or an issue that could not be written, leaves no artifact,
+# so the next batch covers its merges too. (Start-up has no "slower start-up expected" label here: a
+# slowdown made on purpose is reported once.)
 # A pull request that changes this file tries it on itself, and records and reports nothing.
 on:
   push:
@@ -21,16 +23,18 @@ on:
   workflow_dispatch:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths: ['.github/workflows/staging-checks.yml', 'scripts/staging-batch.mjs']
+    branches: [staging]
+    paths: ['.github/workflows/staging-checks.yml', '.github/workflows/linux-desktop.yml', 'scripts/staging-batch.mjs']
 
 permissions:
   contents: read
   actions: read
 
-# One batch at a time: a merge that lands meanwhile waits, then counts from the batch just checked
-# (only the newest waiting run is kept, which is the one that sees every merge)
+# One batch at a time: a merge that lands meanwhile waits, then counts from the batch just checked.
+# GitHub keeps only the newest waiting run, so the nightly run and one by hand have groups of their
+# own: a push, which may find too few merges to run, must not take their place.
 concurrency:
-  group: staging-checks-${{ github.event.pull_request.number || 'staging' }}
+  group: staging-checks-${{ github.event.pull_request.number || github.event_name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -49,7 +53,7 @@ jobs:
       # all commits, without the files of the old ones
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event_name == 'schedule' && 'staging' || github.sha }}
+          ref: ${{ github.event_name == 'pull_request' && github.sha || 'staging' }}
           fetch-depth: 0
           filter: blob:none
       - id: plan
@@ -58,9 +62,10 @@ jobs:
         run: |
           last=
           # (only one this workflow made on staging or main: a pull request, a fork's too, can upload one of any name)
-          id=$(node scripts/retry.mjs -- gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=staging-checked&per_page=100" --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id and (.workflow_run.head_branch == "staging" or .workflow_run.head_branch == "main"))][0].id // empty')
+          id=$(node scripts/retry.mjs -- gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=staging-checked&per_page=100" --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id and (.workflow_run.head_branch == "staging" or .workflow_run.head_branch == "main"))] | sort_by(.created_at) | last | .id // empty')
           if [ -n "$id" ]; then
-            node scripts/retry.mjs -- gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/checked.zip"
+            # (written inside the retry, so a try cut off part way is started over)
+            ID="$id" node scripts/retry.mjs -- bash -c 'gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ID/zip" > "$RUNNER_TEMP/checked.zip"'
             last=$(unzip -p "$RUNNER_TEMP/checked.zip" checked.txt)
           fi
           node scripts/staging-batch.mjs plan "$GITHUB_EVENT_NAME" "$last" >> "$GITHUB_OUTPUT"
@@ -158,8 +163,8 @@ jobs:
   finish:
     name: batch result
     needs: [batch, speed, speed-startup, essentials, kwin]
-    # (a cancelled batch records nothing: the next one covers its merges)
-    if: github.event_name != 'pull_request' && !cancelled() && needs.batch.outputs.run == 'true' && !contains(needs.*.result, 'cancelled')
+    # (a job that ran out of time counts as cancelled, and is reported; a run stopped by hand is not)
+    if: github.event_name != 'pull_request' && !cancelled() && needs.batch.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -169,21 +174,14 @@ jobs:
       BASE: ${{ needs.batch.outputs.base }}
       HEAD: ${{ needs.batch.outputs.head }}
     steps:
-      - run: echo "$HEAD" > checked.txt
-      - uses: actions/upload-artifact@v7
-        with:
-          name: staging-checked
-          path: checked.txt
-          if-no-files-found: error
-          retention-days: 90
-      - if: contains(needs.*.result, 'failure')
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         uses: actions/checkout@v7
         with:
           ref: ${{ needs.batch.outputs.head }}
           fetch-depth: 0
           filter: blob:none
-      - name: Open an issue that names the merges
-        if: contains(needs.*.result, 'failure')
+      - name: Report the failure in an issue that names the merges
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         env:
           GH_TOKEN: ${{ github.token }}
           SPEED: ${{ needs.speed.result }}
@@ -191,10 +189,18 @@ jobs:
           ESSENTIALS: ${{ needs.essentials.result }}
           KWIN: ${{ needs.kwin.result }}
         run: |
-          node scripts/staging-batch.mjs report "$BASE" "$HEAD" "speed=$SPEED" "speed: start-up and redraw=$STARTUP" "essentials=$ESSENTIALS" "KWin window check=$KWIN" > report.md
-          echo "The run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >> report.md
-          cat report.md >> "$GITHUB_STEP_SUMMARY"
-          title='Staging checks failed'
-          open=$(gh issue list --state open --author app/github-actions --limit 100 --json number,title --jq "map(select(.title == \"$title\"))[0].number // empty")
-          if [ -n "$open" ]; then gh issue comment "$open" --body-file report.md
-          else gh issue create --title "$title" --body-file report.md; fi
+          node scripts/staging-batch.mjs report "$BASE" "$HEAD" "speed=$SPEED" "speed: start-up and redraw=$STARTUP" "essentials=$ESSENTIALS" "KWin window check=$KWIN" > "$RUNNER_TEMP/report.md"
+          echo "The run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >> "$RUNNER_TEMP/report.md"
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+          open=$(node scripts/retry.mjs -- gh api "repos/$GITHUB_REPOSITORY/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" --jq 'map(select(.title == "Staging checks failed"))[0].number // empty')
+          if [ -n "$open" ]; then gh api "repos/$GITHUB_REPOSITORY/issues/$open/comments" -F body=@"$RUNNER_TEMP/report.md" --silent
+          else gh api "repos/$GITHUB_REPOSITORY/issues" -f title='Staging checks failed' -F body=@"$RUNNER_TEMP/report.md" --silent; fi
+      # last, so a batch whose failure could not be reported is checked again
+      - run: echo "$HEAD" > checked.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: staging-checked
+          path: checked.txt
+          if-no-files-found: error
+          overwrite: true # a re-run of the failed jobs writes it again
+          retention-days: 90
