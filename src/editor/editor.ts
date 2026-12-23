@@ -140,7 +140,7 @@ import {
 import { attachWhereItIs, placeAttached, refitAttached, withTiedText } from './attached';
 import { fullLook, lookCaption, USUAL } from './tied-look';
 import { shownFragments, isHidden } from '../live/visible';
-import { atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFrames, refitChangedFrames, defaultPad, thingsInside } from './frames';
+import { atomDrawn, atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFrames, refitChangedFrames, defaultPad, thingsInside } from './frames';
 import { pinnedTo, withCompoundParts } from './compound-parts';
 import { repeatBracketsOf, structureRemover } from '../chem/move-structure';
 import { refitHybridBrackets } from './hybrid-brackets';
@@ -150,6 +150,7 @@ export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, joinTied, focusOf as focusOfUnit, type Room, clearOffset, roomBox, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, clearOfCopies, rotation, mirrorX, mirrorY } from './arrange';
 import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, statedH, SYMBOLS } from '../chem/elements';
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
+import { isotopeOk } from '../chem/warnings';
 import { tokenize, addNicknames, isBuiltInNickname, labelGraph, labelKeepsNH, labelLessOneH, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
 import {
   Handle, type HandleId, arcSpan, arrowEllipse, arcShoulder, arcRatio, arrowHit, shapeHit, arrowHandles, shapeHandles, textBoxHandles, dragArrowHandle, dragShapeHandle, dragCropHandle, shapeBox, shapeMid, shapeTurn,
@@ -2227,22 +2228,18 @@ export class Editor {
         }
         // Ctrl+drag: a copy goes with the pointer and the original stays where it was
         if (d.ctrl) {
-          // (a table copied with the structures in its cells, which go with it as it moves; the originals
+          // (a table is copied with the structures in its cells, which go with it as it moves; the originals
           // stay in the table left behind, not pulled into the copy lying over them as it starts to move)
-          const doc = this.doc, what: Selection = this.copySelection();
-          // (a bond Shift+clicked out of the selection is left behind, as Copy leaves it)
-          for (const id of this.sel.shapes) {
-            const sh = doc.shapes.get(id);
-            if (sh?.kind === 'table') for (const a of tableContents(doc, sh, (t) => this.r.tableLayout(t))) what.atoms.add(a);
-          }
+          const doc = this.doc;
           d.stay = new Set(doc.atoms.keys());
           // (with everything the copy takes, a frame's members too, and what is stuck to those atoms:
           // a circled charge sign, lone pair or pinned arrow, and the text tied to those structures,
           // a label or caption, as Cut takes it)
-          const ids = copiedIds(doc, what), pinned = pinnedTo(doc, ids.atoms);
+          // (a bond Shift+clicked out of the selection is left behind, as Copy leaves it)
+          const ids = copiedIds(doc, this.withCellStructures(this.copySelection())), pinned = pinnedTo(doc, ids.atoms);
           for (const id of pinned.shapes) ids.shapes.add(id);
           for (const id of pinned.arrows) ids.arrows.add(id);
-          const part = copiedDrawing(this.doc, withTiedText(doc, ids));
+          const part = copiedDrawing(this.doc, { ...withTiedText(doc, { ...ids, leftOut: undefined }), leftOut: ids.leftOut });
           const pb = part.bounds();
           if (pb) this.sel = insertDrawing(this.doc, part, { x: (pb.x1 + pb.x2) / 2, y: (pb.y1 + pb.y2) / 2 }, 'Copy');
         }
@@ -3019,7 +3016,8 @@ export class Editor {
       case 'fragment': {
         // clicking a bond breaks just that one
         const line = h?.kind === 'bond' ? lineAcross(doc, h.id) : null;
-        if (line) this.onFragment(line.p, line.q, [h!.id]);
+        // (not a hydrogen, ionic, dative or partial bond, as for a line dragged across it)
+        if (line && crossedBonds(doc, line.p, line.q).includes(h!.id)) this.onFragment(line.p, line.q, [h!.id]);
         return;
       }
       case 'text': {
@@ -4917,9 +4915,9 @@ export class Editor {
         const b = doc.bonds.get(id)!;
         const p1 = doc.atoms.get(b.a1)!, p2 = doc.atoms.get(b.a2)!;
         const u = norm(sub(p2, p1)), mid = mul(add(p1, p2), 0.5);
-        // both fishhooks on the open side of the bond (away from the rest of the structure), curling out to each atom
+        // both fishhooks on the open side of the bond (away from the rest of what is drawn), curling out to each atom
         let n = perp(u);
-        const others = [...doc.atomsNear(mid, 1.8 * doc.style.bondLength)].filter((a) => a.id !== b.a1 && a.id !== b.a2);
+        const others = [...doc.atomsNear(mid, 1.8 * doc.style.bondLength)].filter((a) => a.id !== b.a1 && a.id !== b.a2 && atomDrawn(doc, a.id));
         const pull = others.reduce((t, a) => t + dot(sub(a, mid), n), 0);
         if (others.length ? pull > 0 : n.y > 0) n = mul(n, -1);
         for (const atom of [b.a1, b.a2]) {
@@ -6962,10 +6960,14 @@ export class Editor {
   }
 
   private selectFragment(atomId: number, add: boolean): void {
+    const doc = this.doc;
     if (!add) this.sel = emptySel();
-    for (const id of this.doc.fragmentOf(atomId)) {
+    // (what of the structure can't be picked, atoms of a hidden ChemDraw object bonded to shown ones,
+    // isn't picked through the rest, so Delete and a move never reach what isn't drawn)
+    for (const id of doc.fragmentOf(atomId)) {
+      if (!atomPickable(doc, id)) continue;
       this.sel.atoms.add(id);
-      for (const bid of this.doc.adj.get(id) ?? []) this.sel.bonds.add(bid);
+      for (const bid of doc.adj.get(id) ?? []) { const b = doc.bonds.get(bid)!; if (atomPickable(doc, b.a1) && atomPickable(doc, b.a2)) this.sel.bonds.add(bid); }
     }
     this.requestOverlay();
     this.onChange();
@@ -7447,6 +7449,30 @@ export class Editor {
       else kept = now.slots.length <= 2 ? 'A Smart Scheme keeps at least two species. To remove it all, select the whole scheme and press Delete.' : 'Other steps join at that species. Remove its branches first, or use Ungroup to edit it freely.';
     }
     return { done, kept };
+  }
+
+  /**
+   * `sel` with the structures in the cells of its tables, which go with a table when it is moved or copied, and what is
+   * stuck to them (pinnedTo): a circled charge sign, lone pair or pinned arrow.
+   */
+  private withCellStructures(sel: Selection): Selection {
+    const doc = this.doc, cells = new Set<number>();
+    for (const id of sel.shapes) {
+      const sh = doc.shapes.get(id);
+      if (sh?.kind === 'table') for (const a of tableContents(doc, sh, (t) => this.r.tableLayout(t))) cells.add(a);
+    }
+    if (!cells.size) return sel;
+    const pinned = pinnedTo(doc, cells);
+    return { ...sel, atoms: new Set([...sel.atoms, ...cells]), arrows: new Set([...sel.arrows, ...pinned.arrows]), shapes: new Set([...sel.shapes, ...pinned.shapes]) };
+  }
+
+  /**
+   * What the Copy commands take of `sel`: with a table, the structures in its cells (a table still goes out as
+   * cells for Word and Excel: copyDrawing's `picked`); with a whole
+   * structure, the text and chiral flag tied to it, as Cut takes them (withTiedText).
+   */
+  copyTargets(sel: Selection): Selection {
+    return withTiedText(this.doc, { ...sel, ...copiedIds(this.doc, this.withCellStructures(sel)) });
   }
 
   /**
@@ -10172,8 +10198,13 @@ export class Editor {
     // (an attachment point labeled is that atom or group, a point no more, which would hide the label)
     if (was?.attach) this.doc.updateAtom(id, { attach: undefined, attachNum: undefined });
     // (a mass number is the element's own: a deuterium typed over with NH2 or HN is a plain N, not ²N, and
-    // a ¹³C a plain N, not ¹³N. Not one kept on a hydrogen by an older version, the 119 of an H3Sn)
-    if (was?.isotope && now?.isotope && was.z !== now.z && !(was.z === 1 && was.isotope > 3)) this.doc.updateAtom(id, { isotope: 0 });
+    // a ¹³C a plain N, not ¹³N. One kept on a hydrogen by an older version, the 119 of an H3Sn, is
+    // the tin's: it stays where the new label has a tin too (SnH3, Bu3Sn))
+    const elements = (a: Atom) => (a.label && labelGraph(a.label)?.atoms.map((x) => x.z)) || [a.z];
+    const same = (from: Atom, to: Atom) => (from.z === 1 && from.isotope > 3
+      ? elements(from).some((z) => z > 1 && isotopeOk(z, from.isotope) && elements(to).includes(z))
+      : from.z === to.z || (to.z === 1 && from.isotope > 3 && elements(to)[0] === from.z));
+    if (was?.isotope && now?.isotope && !same(was, now)) this.doc.updateAtom(id, { isotope: 0 });
     const a = this.doc.atoms.get(id);
     if (keepText && text.trim() && a && a.label === null) this.doc.updateAtom(id, { label: text.trim(), fileLabel: false, hByRule: undefined });
   }
@@ -11729,9 +11760,14 @@ export class Editor {
     for (const id of s.atoms) if (!frag.has(id)) return null;
     for (const bid of s.bonds) { const b = this.doc.bonds.get(bid); if (!b || !frag.has(b.a1)) return null; }
     // already whole: nothing to grow
-    let bonds = 0;
-    for (const id of frag) bonds += (this.doc.adj.get(id) ?? []).length;
-    return s.atoms.size === frag.size && s.bonds.size === bonds / 2 ? null : first;
+    // (counting what selectFragment picks: its atoms that show, and the bonds between them)
+    let atoms = 0, ends = 0;
+    for (const id of frag) {
+      if (!atomPickable(this.doc, id)) continue;
+      atoms++;
+      for (const bid of this.doc.adj.get(id) ?? []) { const b = this.doc.bonds.get(bid)!; if (atomPickable(this.doc, b.a1) && atomPickable(this.doc, b.a2)) ends++; }
+    }
+    return s.atoms.size === atoms && s.bonds.size === ends / 2 ? null : first;
   }
 
   /** What the modifier keys care about right now (see modifierHints). */

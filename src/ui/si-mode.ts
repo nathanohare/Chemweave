@@ -7,8 +7,10 @@
 // Structures are drawn with the drawing tools (Edit Structure); compounds go to and come from
 // the Compound Library; references come from My Library.
 
+import { savingField } from '../editor/field-keys';
 import { twoD } from '../si/spectrum-2d';
 import { textBlockName } from '../si/front-layout';
+import { lastPageBeforeSpectra, pagesTo, siPageCount, withPageCount, writesPageCount, type Laid, type LaidDoc } from '../si/spectra-pages';
 import { dropFailureReason, keyForWindowOver, markFilesTaken } from './window-drop';
 import { chargeDigitEdits, chargeNote } from '../text/charge-digits';
 import { fieldLabelNodes } from './field-label';
@@ -34,7 +36,7 @@ import type { Tab } from '../workspace';
 import type { Contents, Doc } from '../model';
 import type { DocStyle } from '../style';
 import { defaultStyles, defaultWatermark, WATERMARKS, type DocText, type Watermark } from '../document/document';
-import { compileSi, compoundBookmark, siMark, labelKey, objectLabelSets, sectionLandscape, setNewPage, spectraPagesBefore, startsNewPage, type SiPreviewTarget, type SiTableRef } from '../si/compile-doc';
+import { compileSi, compoundBookmark, siMark, labelKey, objectLabelSets, sectionLandscape, setNewPage, spectraPagesBefore, startsNewPage, type CompileHost, type SiPreviewTarget, type SiTableRef } from '../si/compile-doc';
 import type { FlagChange, SiPreview } from './si-preview';
 import { addFlagComments, fieldNameOn } from '../si/flag-comments';
 import { mentionPicker, threadCard } from './comment-cards';
@@ -166,7 +168,7 @@ export interface SiModeHost {
   /** Whether Paste gives a drawing copied here that the browser would not put on the clipboard (copyWasRefused). */
   copyRefused?(): boolean;
   /** The library (loaded): what it holds now, and a change to it. */
-  library(): Promise<{ now: LibraryData; change(f: (lib: LibraryData) => LibraryData): void; /** Why it couldn't be read or saved, or ''. */ problem?: string; /** Why changes to it aren't saved now, or ''. */ unsavedWhy?(): string }>;
+  library(): Promise<{ now: LibraryData; change(f: (lib: LibraryData) => LibraryData): void; /** Why it couldn't be read or saved, or ''. */ problem?: string; /** Why changes to it aren't saved now, or ''. */ unsavedWhy?(): string; /** Say it when the save of what was just added fails. */ sayIfNotSaved?(): void }>;
   /** Files chosen to add (spectra, other files). */
   pickFiles(label: string, exts: string[]): Promise<{ name: string; bytes: Uint8Array }[]>;
   /** File ▸ New ▸ SI Project: a new project, opened in its tab (null: none made; absent: can't be made here). */
@@ -1519,6 +1521,7 @@ export class SiMode {
     const tab = this.ribbon.querySelector<HTMLElement>('[data-si-tab="table"]')!;
     const design = this.ribbon.querySelector<HTMLElement>('[data-si-tab="tabledesign"]')!;
     if (t === this.activeTable && !tab.hidden === !!t) { if (t) this.tableState(t); return; }
+    if (t !== this.activeTable) this.leaveField((x) => x !== 'fig-width');
     this.activeTable = t;
     tab.hidden = !t;
     design.hidden = !t;
@@ -1856,9 +1859,16 @@ export class SiMode {
     ], { run: () => {} });
   }
 
+  /** A value typed in a ribbon box for the table or figure picked so far goes to that one before another is picked. */
+  private leaveField(mine: (field: string) => boolean): void {
+    const typing = document.activeElement;
+    if (typing instanceof HTMLInputElement && typing.dataset.siField && mine(typing.dataset.siField)) typing.blur();
+  }
+
   /** A figure picked (or none): the Picture Format tab shows (or goes), with that figure's width. */
   private figureChosen(f: SiFigureEditor | null): void {
     const tab = this.ribbon.querySelector<HTMLElement>('[data-si-tab="figure"]')!;
+    if (f !== this.activeFigure) this.leaveField((x) => x === 'fig-width');
     // (a structure picked in the Live Preview lets go: one Picture Format at a time)
     if (f && this.placedStructure) this.preview?.letGo();
     this.activeFigure = f;
@@ -4951,6 +4961,8 @@ export class SiMode {
   private liveStay = false;
   /** The number of the last page before the Spectra section, as last laid out (null: not since a change): the spectra's go on from it. */
   private wholeLast: number | null = null;
+  /** How many pages the whole SI prints, as last counted (null: not since a change). */
+  private wholeCount: number | null = null;
   /** Changes the preview had to show so far (a page number worked out before the last one isn't kept). */
   private liveChanges = 0;
   /** The pages of each PDF spectrum, by its bytes' fingerprint (counted once). */
@@ -4958,7 +4970,7 @@ export class SiMode {
 
   /** Update the live preview in `ms` (edits close together make one update); `dirty`: something changed, compile again. */
   private liveSoon(ms = 1000, dirty = true): void {
-    if (dirty) { this.liveDirty = true; this.wholeLast = null; this.liveChanges++; }
+    if (dirty) { this.liveDirty = true; this.wholeLast = this.wholeCount = null; this.liveChanges++; }
     // (every spectrum read again: changes close together wait for one another a little longer)
     if (dirty && this.spectraAllFor && ms > 0) ms = Math.max(ms, 2500);
     if (!this.liveOn || !this.project) return;
@@ -4978,7 +4990,7 @@ export class SiMode {
       cellWidths: (d, t) => import('../document/fit-columns').then((m) => m.measuredCellWidths(d, t)),
       counts: {
         pages: (b) => import('../render/pdf-page').then((m) => m.pdfPageStandIns(b)),
-        laid: async (d) => { const { DocFile } = await import('../document/doc-file'); return new DocFile({ ...d, drawingStyle: { ...this.host.siStyle() } }).layout().pages.length; },
+        laid: async (d, para) => pagesTo(await this.laidPages(d), para),
       },
     };
   }
@@ -5036,9 +5048,15 @@ export class SiMode {
       if (spectra) {
         // (their page numbers go on from the SI's last page, and from the spectra before them)
         const last = await this.wholeLastPage(p);
-        const before = target.kind === 'spectra' ? await spectraPagesBefore(p, this.liveHost(1), target.id, (_f, b) => this.pdfCount(b)) : 0;
+        const before = target.kind === 'spectra' ? await spectraPagesBefore(p, this.liveHost(1), target.id, (_f, b) => this.pdfCount(b), last === 0) : 0;
         if (this.project !== p) return;
         if (last !== null) doc = { ...doc, hf: { ...doc.hf, start: last + 1 + before } };
+        // ("S4 of S12": the whole SI's pages, not only the ones shown)
+        if (writesPageCount(doc)) {
+          const total = await this.wholePages(p);
+          doc = withPageCount(doc, total, (await this.laidPages(doc)).pages.length);
+          if (this.project !== p) return;
+        }
       }
       // (for the page still chosen: one chosen while this compiled has its own update coming)
       if (JSON.stringify(this.liveTarget()) === key) this.spectraNotice(target, got.spectraShown);
@@ -5115,15 +5133,26 @@ export class SiMode {
 
   /** The number of the last page before the Spectra section (laid out again when the SI changed since). */
   private async wholeLastPage(p: SiProject): Promise<number | null> {
-    if (this.wholeLast !== null) return this.wholeLast;
-    // (what prints before the Spectra section: the sections after it and the references print after its pages)
+    return this.wholeLast ?? this.counted(p, lastPageBeforeSpectra, (n) => { this.wholeLast = n; });
+  }
+
+  /** How many pages the whole SI prints (counted again when the SI changed since). */
+  private async wholePages(p: SiProject): Promise<number> {
+    return this.wholeCount ?? this.counted(p, siPageCount, (n) => { this.wholeCount = n; });
+  }
+
+  /** What `count` finds in the SI laid out, kept (`keep`) when nothing changed meanwhile. */
+  private async counted<T>(p: SiProject, count: (p: SiProject, host: CompileHost, laid: Laid) => Promise<T>, keep: (n: T) => void): Promise<T> {
     const changes = this.liveChanges;
-    const got = await compileSi(p, this.liveHost(0), { kind: 'whole', beforeSpectra: true });
+    const n = await count(p, this.liveHost(0), (d) => this.laidPages(d));
+    if (changes === this.liveChanges && this.project === p) keep(n);
+    return n;
+  }
+
+  /** A compiled document laid out in the SI's drawing style. */
+  private async laidPages(d: DocText): Promise<LaidDoc> {
     const { DocFile } = await import('../document/doc-file');
-    const lay = new DocFile({ ...got.doc, drawingStyle: { ...this.host.siStyle() } }).layout();
-    const last = lay.pages[lay.pages.length - 1]?.n ?? null;
-    if (changes === this.liveChanges && this.project === p) this.wholeLast = last;
-    return last;
+    return new DocFile({ ...d, drawingStyle: { ...this.host.siStyle() } }).layout();
   }
 
   /** A PDF's number of pages (counted once for each file's bytes). */
@@ -6715,6 +6744,7 @@ export class SiMode {
       timer = 0;
       if (input.value === last) return;
       last = input.value;
+      savingField(input);
       this.boxSaving = { input, value: input.value };
       try { save(); } finally { this.boxSaving = null; }
     };
@@ -8199,6 +8229,7 @@ export class SiMode {
     const { notSavedYet } = await import('./message-wait');
     const unsaved = notSavedYet(lib.unsavedWhy?.() ?? '');
     this.host.flash(`Compound Library: ${added} added${known ? `, ${known} already there` : ''}. Each lists this SI project as where it appears.${unsaved}`, unsaved ? 9000 : 6000);
+    lib.sayIfNotSaved?.();
   }
 
   /** A new compound page with a compound from the Compound Library. */

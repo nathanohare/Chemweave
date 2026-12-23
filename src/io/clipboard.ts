@@ -110,6 +110,13 @@ export function soleTable(doc: Doc): TableData | null {
   return s.kind === 'table' && s.table ? s.table : null;
 }
 
+/** The table in the copy `part` when a table is all that was picked (a copy keeps the ids), whatever was copied with it. */
+function pickedTable(part: Doc, picked: Selection | null): TableData | null {
+  if (!picked || picked.shapes.size !== 1 || picked.atoms.size || picked.bonds.size || picked.captions.size || picked.arrows.size) return null;
+  const s = part.shapes.get([...picked.shapes][0]);
+  return s?.kind === 'table' ? s.table ?? null : null;
+}
+
 /**
  * Add everything in `src` to `doc` as one undoable step, centred on `center`, and return the
  * new things (to select them).
@@ -782,9 +789,13 @@ export async function copyDrawingTold(doc: Doc, sel: Selection | null): Promise<
  * message for the user; `taken` hears whether the system clipboard took it (copyDrawingTold).
  * Call it straight from the key press or menu click: browsers only let a page use the clipboard
  * right after the user does something.
+ * `picked`: what was selected, when `sel` is that with what goes with it added: a table picked on its own goes out as
+ * cells for Word and Excel, though the structures in its cells are copied with it.
  */
-export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onClipboard: boolean, nothing?: boolean) => void = () => {}): Promise<string> {
+export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onClipboard: boolean, nothing?: boolean) => void = () => {}, picked: Selection | null = sel): Promise<string> {
   const part = copiedDrawing(doc, sel), turn = ++copyTurn;
+  // (found now: the selection can change while the pictures are waited for)
+  const table = soleTable(part) ?? pickedTable(part, picked);
   // (a browser's clipboard cannot wait: labels still being worked out are left out, and that is said)
   let labels = part.stereo?.settled !== false;
   // (what the picture may hold is taken before the wait, as `part` was: a change made meanwhile is not in it)
@@ -822,7 +833,6 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   const what = sel ? 'Copied' : 'Copied the whole drawing';
   // a table on its own also goes out as cells, so Word and Excel paste a table they can edit
   // (Paste Special still offers the picture)
-  const table = soleTable(part);
   const tsv = table ? tableTsv(table) : null;
   lastTableText = tsv;
   if (nativeClipboard && pic) {

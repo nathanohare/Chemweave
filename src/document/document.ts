@@ -18,7 +18,7 @@ import type { RichText } from '../text/editing';
 import { DEFAULT_TAB, type Measure } from '../text/layout';
 import { ACS_1996, type DocStyle } from '../style';
 import * as rt from '../richtext';
-import { cleanPara, fitParas, paraCount, paraRange } from '../text/paragraphs';
+import { cleanPara, fitParas, paraCount, paraRange, wholeParas } from '../text/paragraphs';
 import { cleanBorders } from './para-borders';
 import { citationTexts, type CiteStyle, type Reference } from './references';
 import type { CiteFormat } from './cite-styles';
@@ -925,6 +925,13 @@ function mapParagraphRuns(runs: TextRun[], f: (r: TextRun, para: number) => Text
   return rt.normalizeRuns(out);
 }
 
+/** The paragraphs from `first` to `last` out to the whole of those with line breaks in them (Shift+Enter): what a style is given to. A table, contents or reference list in the text is one of its own. */
+export function wholeLines(t: DocText, first: number, last: number): [number, number] {
+  const own = new Set<number>();
+  for (const [id, p] of objectParas(t)) if (['table', 'bib', 'toc', 'tof', 'index', 'toa'].includes(t.objects[id]?.kind)) own.add(p);
+  return wholeParas(t.paras, first, last, (p) => own.has(p));
+}
+
 /** Give paragraphs `first` to `last` a named style (Normal, Heading 1…). */
 export function setParaStyle(t: DocText, first: number, last: number, id: string): DocText {
   if (!t.styles[id]) return t;
@@ -1074,10 +1081,12 @@ export function newParaStyle(t: DocText, name: string, para: number, look: rt.Ru
     // (the paragraph's lines and shading, as it shows)
     border: cleanBorders(p.border), shade: p.shade,
   };
-  const made = setParaStyle({ ...t, styles: { ...t.styles, [id]: s } }, para, para, id);
+  // (the whole paragraph, its lines after line breaks too)
+  const [first, last] = wholeLines(t, para, para);
+  const made = setParaStyle({ ...t, styles: { ...t.styles, [id]: s } }, first, last, id);
   // (its right indent and its spacing in points, which a style here doesn't hold, stay its own)
   const { indentRight, linePt, lineRule } = p;
-  return { t: { ...made, paras: made.paras.map((q, i) => (i === para ? cleanPara({ ...q, indentRight, linePt, lineRule }) : q)) }, id };
+  return { t: { ...made, paras: made.paras.map((q, i) => (i >= first && i <= last ? cleanPara({ ...q, indentRight, linePt, lineRule }) : q)) }, id };
 }
 
 /** Delete a style made here: its paragraphs go back to Normal (and its text to the paragraph's look). */
