@@ -271,7 +271,8 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
   const over = atStart && restWhole && !breaks;
   let base = over ? kept() : all[a];
   // bookmarks, index entries and citations marked in the paragraph joined on keep their place (those of paragraphs deleted whole go with them)
-  if (b > a && !apart && !over) base = withMarksOf(base, all[b]);
+  // (less those that come back in paragraphs pasted after text before them, as when they are copied and pasted over themselves)
+  if (b > a && !apart && !over) base = withMarksOf(base, insertedParas && breaks > 0 && !atStart && !restWhole ? withoutSame(all[b], insertedParas) : all[b]);
   const carry = (): ParaStyle => cleanPara(carriedPara(base));
   const mid: ParaStyle[] = [base];
   for (let k = 1; k <= breaks; k++) mid.push(insertedParas?.[k] ? cleanPara(insertedParas[k]) : carry());
@@ -303,8 +304,9 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
     if (base.leftOut) keep.leftOut = base.leftOut;
     const below = !apart && end < text.length && text[end] !== '\n';
     mid[0] = cleanPara({ ...got, ...keep });
-    // (paragraphs pasted over themselves: an entry that comes back with them is not put in a second time)
-    const own = end > start && b > a ? withoutSame(base, insertedParas) : base;
+    // (paragraphs pasted over themselves: an entry that comes back with them is not put in a second time; the last one, when
+    // none of its text was replaced, keeps its own)
+    const own = !(end > start && b > a) ? base : restWhole && !apart ? withMarksOf(withoutSame(all[a], insertedParas), all[b]) : withoutSame(base, insertedParas);
     if (below) mid[breaks] = withPastedMarks(mid[breaks], own, mid[breaks]);
     else mid[0] = withPastedMarks(mid[0], own, got);
   } else if (insertedParas?.[0] && breaks > 0) {

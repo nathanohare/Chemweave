@@ -7,6 +7,7 @@ import type { Sheet, Cell, CellBlock, CellStyle } from './workbook';
 import { valueInput } from './workbook';
 import { Range, keyOf, rangeName, rowOf, colOf, inRange, rangesOverlap, MAX_ROWS, MAX_COLS } from './refs';
 import { shiftFormula, transposeFormula, formulaRefs, mapRefs, type RefToken } from './formula';
+import { dateKind } from './numfmt';
 import { Value, isError, isPercent, readTyped, compareValues, sigFigs15, CellError } from './values';
 import { serialParts, dateSerial, daysInMonth } from './dates';
 import { copyNote } from './notes';
@@ -219,6 +220,9 @@ export function replaceIn(text: string, o: FindOptions, by: string): string {
   return findMatcher(o).replace(text, by);
 }
 
+/** A number with nothing round it: 90, 1,200, .5, 1e-2 (not 5 equiv, $5 or 5%). */
+const PLAIN_NUMBER = /^[-+\u2212]?(?:\d[\d,]*(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?$/i;
+
 /**
  * Replace in one cell: what was typed (a formula's text, or a constant) changes, as Excel's
  * Replace does. Structures and cells worked out by a property column are left alone. True when
@@ -236,6 +240,12 @@ export function replaceCell(s: Sheet, r: number, c: number, o: FindOptions, by: 
   if (typed === was && /[\d.]\s*%$/.test(typed) && isPercent(s.styleAt(r, c)?.numFmt) && typeof readTyped(next).value === 'number') {
     const pct = `${next.trim().replace(/,/g, '')}%`;
     if (typeof readTyped(pct).value === 'number') next = pct;
+  }
+  // (and with only its number replaced, by one written with commas or as 1e-2, it is that number of percent: 1200%, 0.01%)
+  else if (typed === was && /[\d.]\s*%$/.test(typed) && /%\s*$/.test(next) && typeof readTyped(next).value !== 'number') {
+    const number = next.replace(/%\s*$/, '').trim(), { value, format } = readTyped(number);
+    // (one that is a percentage itself, 5% in 95%, is no number of percent: 5%% is text, as in Excel; nor is one with a unit: 5 equiv% and -78 °C% are text)
+    if (typeof value === 'number' && Number.isFinite(value) && PLAIN_NUMBER.test(number) && !dateKind(format)) next = /e/i.test(String(value)) ? String(+(value / 100).toPrecision(15)) : `${value}%`;
   }
   if (next === typed) return false;
   s.setInput(r, c, next && typed !== was ? `'${next}` : next);
