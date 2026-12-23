@@ -787,6 +787,13 @@ const sameList = (a: number[], b: Set<number>) => a.length === b.size && a.every
 export function refitAttached(doc: Doc, before: ReadonlyMap<string, Entity | null>, m: Measure): void {
   const tied = [...doc.captions.values()].filter((c) => c.attach).sort(nearer);
   if (!tied.length) return;
+  /** The ends of the bonds drawn or taken away. */
+  const rejoined = new Set<number>();
+  for (const [k, was] of before) {
+    if (k[0] !== 'b') continue;
+    const now = doc.bonds.get(Number(k.slice(1)));
+    if (!was !== !now) for (const id of [(was as Bond | null ?? now)!.a1, (was as Bond | null ?? now)!.a2]) rejoined.add(id);
+  }
   // structures (by an atom) with a tied caption that changed
   const touched = new Set<number>();
   for (const c of tied) if (before.has('c' + c.id)) for (const a of c.attach!.atoms) touched.add(a);
@@ -817,7 +824,11 @@ export function refitAttached(doc: Doc, before: ReadonlyMap<string, Entity | nul
     const structure = a.atoms.some((id) => before.has('a' + id)) || [...atoms].some((id) => before.has('a' + id));
     const old = before.get('c' + c.id) as Caption | null | undefined;
     const neighbour = [...atoms].some((id) => touched.has(id));
-    if (!structure && !old && !neighbour) continue;
+    if (!structure && !old && !neighbour) {
+      // (a bond that joins two structures, or parts them, changes no atom: the list keeps up with it, and the label stays where it is)
+      if (rejoined.size && [...rejoined].some((id) => atoms.has(id)) && !sameList(a.atoms, atoms)) doc.updateCaption(c.id, { attach: { ...a, atoms: [...atoms] } });
+      continue;
+    }
     // keep the list of atoms up to date (atoms added to or erased from the structure)
     let at: Attachment = a;
     if (!sameList(a.atoms, atoms)) at = { ...a, atoms: [...atoms] };
