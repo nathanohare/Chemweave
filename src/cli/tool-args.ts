@@ -76,7 +76,7 @@ export async function view(d: Drawing, strict = false): Promise<Content[]> {
 /** What the automatic R, S, E and Z labels are drawn like, for the tools that write or show a drawing (setStereoLook, before each call). */
 export const STEREO_PROPS = {
   stereo_labels: { type: 'string', enum: ['parentheses', 'plain'], description: 'Automatic R, S, E and Z labels in parentheses (default) or plain.' },
-  stereo_size: { type: ['number', 'string'], minimum: STEREO_SIZE_MIN, maximum: STEREO_SIZE_MAX, description: 'Their size in percent of the atom labels\' (default 75). Labels a file has a size for keep it.' },
+  stereo_size: { type: ['number', 'string'], minimum: STEREO_SIZE_MIN, maximum: STEREO_SIZE_MAX, description: 'Their size in percent of the atom labels\' (default 75). Labels a file has a size for keep it. draw_structures shows these labels only when one of these two is given.' },
 };
 
 /** dpi and background for PNG files, from a tool's arguments (a number given as text is taken too). */

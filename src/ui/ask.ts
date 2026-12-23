@@ -44,8 +44,8 @@ export interface Field {
   suggestions?: string[];
   /** Help for the field, behind an "i" beside its name. */
   help?: string;
-  /** A small picture of the choice beside the box, drawn again as it changes. */
-  inline?: (value: string) => Node;
+  /** A small picture of the choice beside the box, drawn again as it or another field changes. */
+  inline?: (value: string, values: Record<string, string>) => Node;
   /** A drop-down list only as wide as its choices, with its picture (`inline`) right beside it. */
   short?: boolean;
   /** A drop-down list of its own on the same row, after the label (a checkbox's units, say); its value comes back under its own name. */
@@ -261,7 +261,7 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
         } else row.append(slot);
         if (f.type === 'checkbox') row.classList.add('ask-has-inline');
         const el = input;
-        inlines.push(() => slot.replaceChildren(f.inline!(valueOf(el))));
+        inlines.push(() => slot.replaceChildren(f.inline!(valueOf(el), values())));
       }
       if (f.exampleHtml) {
         const ex = document.createElement('span');

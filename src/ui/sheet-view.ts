@@ -31,7 +31,7 @@ import { followLink, linkTip } from './links-ui';
 import { linkOfFormula } from '../links';
 import { typingPrefs } from '../text/typing';
 import type { InkPreview } from './page-ink';
-import { pageNudge, pageWheel, wheelBy, wheelZoomsPages } from '../editor/input-prefs';
+import { pageNudge, pageWheel, wheelBy, wheelFactor, wheelZoomsPages } from '../editor/input-prefs';
 import { isSheetInk, sheetInkLine, sheetInkPath, turnedInk } from '../sheet/sheet-ink';
 import { lineNear } from '../design/ink';
 import { SheetObject, objectLook, shapePath, arrowHead, lineEnds, isLine, pictureCrop, pictureClip, cropDrawRect, pictureShown, NO_PICTURE } from '../sheet/sheet-objects';
@@ -4445,8 +4445,13 @@ export class SheetView {
     this.host.contextMenu(e.clientX, e.clientY, h.where === 'col' ? 'col' : h.where === 'row' ? 'row' : 'cell');
   }
 
+  /** The mouse wheel goes by Settings (off for a small grid in a pane, where it scrolls). */
+  wheelBySettings = true;
+  /** The zoom the wheel has come to before rounding, for the zoom shown then. */
+  private wheelZoom: { shown: number; exact: number } | null = null;
+
   private onWheel(e: WheelEvent): void {
-    const does = pageWheel(e);
+    const does = pageWheel(e, this.wheelBySettings);
     if (does !== 'zoom') {
       this.wheelPane(e);
       // (scrolled by hand with Ctrl held, where no pane has taken it)
@@ -4456,8 +4461,12 @@ export class SheetView {
       return;
     }
     e.preventDefault();
-    // (by how far it turned where the wheel alone zooms: two fingers on a trackpad send many small turns)
-    this.setZoom(this.zoom * (wheelZoomsPages() ? Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.03 : 0.001)) : e.deltaY < 0 ? 1.1 : 1 / 1.1));
+    if (!this.wheelBySettings || !wheelZoomsPages()) { this.setZoom(this.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1)); return; }
+    // (by how far it turned where the wheel alone zooms: two fingers on a trackpad send many turns, each too small for the whole percent a sheet zooms by, so they add up)
+    const from = this.wheelZoom?.shown === this.zoom ? this.wheelZoom.exact : this.zoom;
+    const exact = Math.max(0.25, Math.min(4, from * wheelFactor(e)));
+    if (Math.round(exact * 100) !== Math.round(this.zoom * 100)) this.setZoom(exact);
+    this.wheelZoom = { shown: this.zoom, exact };
   }
 
   /** The wheel over a split window's upper or left pane scrolls that pane. */

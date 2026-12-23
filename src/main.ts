@@ -17746,6 +17746,7 @@ const arrowGap = (v: string | undefined): number | null => { const n = Number(v)
 
 /** Settings ▸ Structure Drawing: bond constraints, pointer aids, groups, chemical notation, stereochemistry, warnings and mechanism arrows. */
 async function drawingPreferences(): Promise<void> {
+  const stereoSample = (v: Record<string, string>) => stereoSwatch({ parens: v.stereoParens === 'true', size: Math.min(STEREO_SIZE_MAX, Math.max(STEREO_SIZE_MIN, Number(v.stereoSize) || stereoLook.size)) }, doc.style);
   const r = await ask('Structure Drawing', [
     { name: 'hConstraints', label: 'Bond constraints and pointer aids', type: 'heading', value: '', sec: 'constraints' },
     { name: 'fixedLength', label: 'Fixed bond lengths while dragging', type: 'checkbox', value: String(editor.options.fixedLength),
@@ -17812,10 +17813,10 @@ async function drawingPreferences(): Promise<void> {
     { name: 'axial', label: 'Axial chirality written as', value: axialStyle.helicity ? 'PM' : 'RaSa', short: true,
       options: [{ value: 'RaSa', label: 'Ra / Sa' }, { value: 'PM', label: 'P / M (helicity)' }],
       help: 'Labels on biaryls and allenes update immediately. Ra corresponds to M, and Sa to P.' },
-    { name: 'stereoParens', label: 'Stereo labels in parentheses', type: 'checkbox', value: String(stereoLook.parens), inline: (v) => stereoSwatch({ parens: v === 'true' }, doc.style),
+    { name: 'stereoParens', label: 'Stereo labels in parentheses', type: 'checkbox', value: String(stereoLook.parens), inline: (_, v) => stereoSample(v),
       help: 'On: (R), (S), (E), (Z). Off: R, S, E, Z. Applies to all automatic labels and those read from files, and drawings are saved that way. Labels typed by hand stay as typed.' },
     { name: 'stereoSize', label: 'Stereo label size', value: String(stereoLook.size), type: 'number', unit: '% of atom labels', min: STEREO_SIZE_MIN, max: STEREO_SIZE_MAX, step: 5,
-      inline: (v) => stereoSwatch({ size: Math.min(STEREO_SIZE_MAX, Math.max(STEREO_SIZE_MIN, Number(v) || stereoLook.size)) }, doc.style),
+      inline: (_, v) => stereoSample(v),
       help: 'For stereo labels (and &1, or1 and abs marks) without a size of their own. Labels read from a file keep theirs: select them and change Label size in the Style panel.' },
     { name: 'unflagged', label: 'Wedges without a chiral flag mean', value: chiralPrefs.unflagged, short: true,
       options: [{ value: 'racemic', label: 'Racemic' }, { value: 'absolute', label: 'One enantiomer' }],

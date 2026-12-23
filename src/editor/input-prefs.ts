@@ -43,14 +43,27 @@ export function wheelZooms(does: WheelDoes, e: { ctrlKey: boolean; metaKey: bool
 }
 
 /** What documents and sheets ask of these settings; the app sets it, and without it they are as they come. */
-const pageInput: { nudge: () => NudgePrefs; wheel: () => WheelDoes; ctrlHeld: boolean } = { nudge: () => DEFAULT_NUDGE, wheel: () => 'scroll', ctrlHeld: false };
+const pageInput: { nudge: () => NudgePrefs; wheel: () => WheelDoes } = { nudge: () => DEFAULT_NUDGE, wheel: () => 'scroll' };
 
-/** Documents and sheets go by these settings from now on, and know the Ctrl key held from a trackpad's pinch. */
+/** The Ctrl key itself is down: a trackpad's pinch comes as a wheel with Ctrl, and no key. */
+let ctrlHeld = false, tracking = false;
+export function ctrlIsHeld(): boolean { return ctrlHeld; }
+
+/** Follow the Ctrl key from now on (asked for once or often). */
+export function trackCtrl(): void {
+  if (tracking) return;
+  tracking = true;
+  // (seen before anything can take the key)
+  for (const type of ['keydown', 'keyup'] as const) window.addEventListener(type, (e) => { ctrlHeld = e.ctrlKey || (e.key === 'Control' && type === 'keydown'); }, true);
+  // (and one pressed or let go while another window had the keys)
+  for (const type of ['pointermove', 'pointerdown'] as const) window.addEventListener(type, (e) => { ctrlHeld = e.ctrlKey; }, { capture: true, passive: true });
+  window.addEventListener('blur', () => { ctrlHeld = false; });
+}
+
+/** Documents and sheets go by these settings from now on. */
 export function setPageInput(nudge: () => NudgePrefs, wheel: () => WheelDoes): void {
   Object.assign(pageInput, { nudge, wheel });
-  for (const type of ['keydown', 'keyup'] as const) window.addEventListener(type, (e) => { pageInput.ctrlHeld = e.ctrlKey || (e.key === 'Control' && type === 'keydown'); }, true);
-  for (const type of ['pointermove', 'pointerdown'] as const) window.addEventListener(type, (e) => { pageInput.ctrlHeld = e.ctrlKey; }, { capture: true, passive: true });
-  window.addEventListener('blur', () => { pageInput.ctrlHeld = false; });
+  trackCtrl();
 }
 
 /** An arrow key's step on a sheet or a page, in pixels at 100% (0.75 pt each). */
@@ -59,15 +72,22 @@ export function pageNudge(shift: boolean): number {
   return n.pages ? ((shift ? n.large : n.small) * 96) / 72 : shift ? 10 : 1;
 }
 
-/** What a turn of the wheel over a document or a sheet does: zoom, scroll it by hand (Ctrl held, which a browser would zoom its own page for), or null to leave it to the browser. */
-export function pageWheel(e: WheelEvent): 'zoom' | 'scroll' | null {
+/**
+ * What a turn of the wheel over a document or a sheet does: zoom, scroll it by hand (Ctrl held, which a browser would
+ * zoom its own page for), or null to leave it to the browser. `follows` false for a view that keeps the scrolling wheel
+ * whatever the setting: a preview, or pages the wheel turns.
+ */
+export function pageWheel(e: WheelEvent, follows = true): 'zoom' | 'scroll' | null {
   const key = e.ctrlKey || e.metaKey;
-  if (pageInput.wheel() !== 'zoom-all') return key ? 'zoom' : null;
-  return wheelZooms('zoom', e, pageInput.ctrlHeld) ? 'zoom' : key ? 'scroll' : null;
+  if (!follows || pageInput.wheel() !== 'zoom-all') return key ? 'zoom' : null;
+  return wheelZooms('zoom', e, ctrlHeld) ? 'zoom' : key ? 'scroll' : null;
 }
 
 /** Whether the wheel alone zooms documents and sheets. */
 export const wheelZoomsPages = (): boolean => pageInput.wheel() === 'zoom-all';
+
+/** How much bigger a turn of the wheel makes a document or a sheet: by how far it turned, a line of it as 16 pixels. */
+export const wheelFactor = (e: WheelEvent): number => Math.exp(-e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1) * 0.0015);
 
 /** How far a turn of the wheel scrolls an element, across and down, in pixels (Shift: across). */
 export function wheelBy(e: WheelEvent, el: { clientWidth: number; clientHeight: number }): [number, number] {

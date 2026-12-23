@@ -41,7 +41,7 @@ chemweave draw "CC(=O)Oc1ccccc1C(=O)O" "ethyl acetate" -o compounds.cdxml
 chemweave info scheme.cdxml
 ```
 
-The automatic R, S, E and Z labels are in parentheses at 75% of the atom labels' size, as in a new installation of the app. `--stereo-labels plain` writes them without parentheses and `--stereo-size <percent>` (40 to 150) sets their size, for every command that writes a drawing; the MCP tools take `stereo_labels` and `stereo_size`. Labels a file has a size for keep it.
+The automatic R, S, E and Z labels are in parentheses at 75% of the atom labels' size, as in a new installation of the app. `--stereo-labels plain` writes them without parentheses and `--stereo-size <percent>` (40 to 150) sets their size, for `convert`, `draw`, `save`, `figure` and `stereo`; the MCP tools that write or show a drawing take `stereo_labels` and `stereo_size`. Labels a file has a size for keep it. `draw` shows these labels only when one of the two is given.
 
 ### Figure objects
 

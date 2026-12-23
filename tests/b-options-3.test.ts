@@ -125,6 +125,43 @@ describe('the mouse wheel over a sheet or a page', () => {
     });
   }
 
+  it('adds up on a sheet: many turns too small for a whole percent zoom as far as one large one', () => {
+    wheel = 'zoom-all';
+    const zoomed = (dy: number, times: number, more: WheelEventInit = {}) => {
+      const { view, scroller } = sheet();
+      for (let i = 0; i < times; i++) scroller.dispatchEvent(turn({ deltaY: dy, ...more }));
+      return (view as unknown as { zoom: number }).zoom;
+    };
+    for (const sign of [-1, 1]) {
+      expect(zoomed(sign * 2, 50)).toBeCloseTo(zoomed(sign * 100, 1), 1);
+      expect(zoomed(sign * 2, 50, { ctrlKey: true })).toBeCloseTo(zoomed(sign * 100, 1), 1);
+      // (three lines, as some browsers count a notch: 48 pixels)
+      expect(zoomed(sign * 3, 1, { deltaMode: 1 })).toBe(zoomed(sign * 48, 1));
+    }
+    expect(zoomed(-2, 50)).toBeGreaterThan(1.1);
+    // from a zoom chosen another way, it goes on from there
+    const { view, scroller } = sheet();
+    scroller.dispatchEvent(turn({ deltaY: -2 }));
+    view.setZoom(2);
+    scroller.dispatchEvent(turn({ deltaY: -2 }));
+    expect((view as unknown as { zoom: number }).zoom).toBeCloseTo(2.01, 6);
+  });
+
+  it('leaves a preview, a grid in a pane and Read Mode as they were', () => {
+    wheel = 'zoom-all';
+    for (const [name, open] of [['sheet', () => sheet()], ['page', doc], ['reading', doc]] as const) {
+      const { view, scroller } = open();
+      const zoom = vi.fn(), turned = vi.fn();
+      Object.assign(view, { setZoom: zoom }, name === 'reading' ? { turnPages: turned } : { wheelBySettings: false });
+      scroller.dispatchEvent(turn({ deltaY: 100 }));
+      expect([zoom.mock.calls.length, turned.mock.calls.length], name).toEqual([0, name === 'reading' ? 1 : 0]);
+      hold(true);
+      scroller.dispatchEvent(turn({ deltaY: 100, ctrlKey: true }));
+      hold(false);
+      expect(zoom, name).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it('scrolls by lines, by windows and across', () => {
     const el = { clientWidth: 300, clientHeight: 200 };
     expect(wheelBy(turn({ deltaY: 3, deltaMode: 1 }), el)).toEqual([0, 48]);
@@ -147,7 +184,7 @@ describe('stereo labels on the command line', () => {
     expect({ ...stereoLook }).toEqual({ parens: false, size: 90 });
     setStereoLook(undefined, undefined, names);
     expect({ ...stereoLook }).toEqual({ parens: true, size: 75 });
-    for (const [l, z] of [['round', undefined], [undefined, 'big'], [undefined, 39], [undefined, 151], [undefined, NaN], [undefined, true], [undefined, [90]]]) expect(() => setStereoLook(l, z, names), String([l, z])).toThrow();
+    for (const [l, z] of [['round', undefined], ['', undefined], [undefined, ''], [undefined, '0x50'], [undefined, 'big'], [undefined, 39], [undefined, 151], [undefined, NaN], [undefined, true], [undefined, [90]]]) expect(() => setStereoLook(l, z, names), String([l, z])).toThrow();
     expect(await run(['draw', LACTIC, '--smiles', '-o', join(dir, 'a.svg'), '--stereo-labels', 'round'])).not.toBe(0);
   });
 
@@ -168,6 +205,15 @@ describe('stereo labels on the command line', () => {
     expect(new Set([usual, plain, large]).size).toBe(3);
     // (and the next command is as usual again)
     expect(await svg()).toBe(usual);
+  });
+
+  it('are shown by draw once one of the options is given', async () => {
+    const to = join(dir, 'd.svg');
+    const svg = async (...more: string[]) => { expect(await run(['draw', LACTIC, '--smiles', '-o', to, '--force', ...more])).toBe(0); return readFileSync(to, 'utf8'); };
+    const none = await svg(), usual = await svg('--stereo-size', '75'), plain = await svg('--stereo-labels', 'plain');
+    expect(new Set([none, usual, plain]).size).toBe(3);
+    expect(usual.length).toBeGreaterThan(plain.length);
+    expect(plain.length).toBeGreaterThan(none.length);
   });
 
   it('are the look of one MCP call, not of the next', async () => {

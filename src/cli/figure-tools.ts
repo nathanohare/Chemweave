@@ -457,7 +457,7 @@ export const FIGURE_HELP = `  chemweave figure <type> [<settings JSON or .json f
       "atoms": [2, 5]}]; atom numbers from 1 in the file's atom order;
       a 3-D molfile's hydrogen atoms are not counted).
   chemweave save <file> -o <file> [--to <format>] [--index <n>] [--v3000] [--chemdraw-objects]
-      [--dpi <number>] [--background <color>] [--stereo-labels <look>] [--stereo-size <percent>]
+      [--dpi <number>] [--background <color>] [--stereo-labels <style>] [--stereo-size <percent>]
       [--force]
       Save one drawing in any format written here (pptx and docx too), V3000 on request.
   chemweave objects <file> [--index <n>] [--json]

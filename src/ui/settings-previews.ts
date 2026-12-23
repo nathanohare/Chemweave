@@ -506,17 +506,19 @@ function chargesThumb(build: (doc: Doc, L: number) => void, prefs: Partial<typeo
   try { return thumb(doc, SWATCH_W, h, SWATCH_SCALE); } finally { Object.assign(chargePrefs, was); }
 }
 
-/** A stereocenter with its label as these settings write it. */
+/** (R)-Butan-2-ol with its label as these settings write it. */
 export function stereoSwatch(look: Partial<typeof stereoLook>, style?: DocStyle): HTMLElement {
   const doc = new Doc();
   if (style) doc.style = { ...style };
   const L = doc.style.bondLength;
   doc.bulk(() => {
     const c = doc.addAtom(0, 0, 6, { showStereo: true }).id;
+    const ch2 = doc.addAtom(L * 0.866, L / 2).id;
     doc.addBond(c, doc.addAtom(-L * 0.866, L / 2).id, 1);
-    doc.addBond(c, doc.addAtom(L * 0.866, L / 2).id, 1);
+    doc.addBond(c, ch2, 1);
+    doc.addBond(ch2, doc.addAtom(L * 1.732, 0).id, 1);
     doc.addBond(c, doc.addAtom(0, -L, 8).id, 1, 'wedge');
-    // (the letter is only an example: no rules are asked)
+    // (butan-2-ol: O, then ethyl, then methyl go clockwise, with H behind)
     doc.stereo = { atom: (id) => (id === c ? 'R' : null), bond: () => null };
   });
   const was = { ...stereoLook };

@@ -5,7 +5,7 @@
 // Nothing is written to standard output except protocol messages; notes go to standard error.
 
 import { resolve } from 'node:path';
-import { OUT_FORMATS, IN_EXTENSIONS, NAME_NOTE, readDrawings, writeDrawing, describe, captionTexts, drawingOfMany, structures, unreadNote, type Drawing } from './ops';
+import { OUT_FORMATS, IN_EXTENSIONS, NAME_NOTE, readDrawings, writeDrawing, describe, captionTexts, drawingOfMany, showStereo, structures, unreadNote, type Drawing } from './ops';
 import { writeNew, FileExists, extensionNote, convertFile } from './files';
 import { callApp } from './live';
 import { setStereoLook } from '../chem/stereo-look';
@@ -152,6 +152,7 @@ const TOOLS: Tool[] = [
       const output = resolve(str(args, 'output'));
       const format = outFormat(args, output);
       const d = await drawingOfMany(list.map((text) => ({ text, kind: kindOf(args) })), 'structures');
+      if ((args.stereo_labels ?? args.stereo_size) != null) showStereo(d);
       const written = await writeDrawing(d, format, await pngArgs(args));
       try {
         await writeNew(output, written.data, { overwrite: args.overwrite === true, inputs: [] });
@@ -189,6 +190,7 @@ const TOOLS: Tool[] = [
       properties: {
         path: { type: 'string', description: 'The file to look at.' },
         index: { type: ['integer', 'string'], minimum: 0, description: 'For a file of several structures: which one, counting from 0 (default 0).' },
+        ...STEREO_PROPS,
       },
       required: ['path'],
     },

@@ -43,7 +43,7 @@ import { ASCENT, blankRoomAt } from '../text/layout';
 import { cellAlign, insertRow, nextCell, partAt, partRuns, setColumnWidth, scaleTableByHand, setPart, spanOf, NOTE_SCALE, type TablePart } from '../table';
 import { slideCellLook, styledRuns, unstyledRuns } from '../deck/table-styles';
 import { Vec, Rect, add, sub, mul, norm, dist, len, dot, distToSegment, rectContains, angleOf, fromAngle, snapAngle, normAngle, perp, DEG, exitParam, lockAxis, turnAbout, turnedCorners, normDegrees, TINY_BOND, typicalLength } from '../geom';
-import { wheelZooms, type WheelDoes } from './input-prefs';
+import { ctrlIsHeld, trackCtrl, wheelZooms, type WheelDoes } from './input-prefs';
 import { PASTE_MARGIN, clampMove, insetWalls, inWalls, ontoOnePage, pageCell } from '../page-grid';
 
 /** Does this text have a box of a height of its own (a placeholder, or a text box that doesn't grow with its text)? */
@@ -932,11 +932,8 @@ export class Editor {
       if (!this.freeAngleKey(e)) this.onKey(e);
     });
     window.addEventListener('keyup', (e) => this.freeAngleKey(e));
-    window.addEventListener('blur', () => { this.spaceHeld = this.ctrlHeld = false; });
-    // (seen before anything can take the key)
-    for (const type of ['keydown', 'keyup'] as const) window.addEventListener(type, (e) => { this.ctrlHeld = e.ctrlKey || (e.key === 'Control' && type === 'keydown'); }, true);
-    // (and one pressed or let go while another window had the keys)
-    for (const type of ['pointermove', 'pointerdown'] as const) window.addEventListener(type, (e) => { this.ctrlHeld = e.ctrlKey; }, { capture: true, passive: true });
+    window.addEventListener('blur', () => { this.spaceHeld = false; });
+    trackCtrl();
     // holding Ctrl over the selection shows that a drag will copy it
     const ctrlKey = (e: KeyboardEvent) => { if (e.key === 'Control' || e.key === 'Meta') this.showPointer(e.type === 'keydown'); };
     window.addEventListener('keydown', ctrlKey);
@@ -2787,14 +2784,11 @@ export class Editor {
 
   /** What the wheel does with no key held (Settings ▸ Canvas Page and Navigation); null: it scrolls. */
   wheelDoes: (() => WheelDoes) | null = null;
-  /** The Ctrl key itself is down: a trackpad's pinch comes as a wheel with Ctrl, and no key. */
-  private ctrlHeld = false;
-
   private onWheel(e: WheelEvent): void {
     e.preventDefault();
     const rect = this.r.overlay.getBoundingClientRect();
     const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
-    if (wheelZooms(this.wheelDoes?.() ?? 'scroll', e, this.ctrlHeld)) {
+    if (wheelZooms(this.wheelDoes?.() ?? 'scroll', e, ctrlIsHeld())) {
       const f = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0025));
       this.zoomAt(sx, sy, f);
     } else {
