@@ -107,6 +107,19 @@ describe('physical size units (in / mm / pt)', () => {
     const box = bindSizeInputs(wIn, hIn, document.createElement('select'), 300, 180, { w: 60, h: 40 }, () => {});
     for (const [el, v] of [[wIn, '1e308'], [hIn, '201']] as const) { el.value = v; fire(el, 'input'); }
     expect(box.getPt()).toEqual({ w: 14400, h: 14400 });
+    // (and shows the size used, once typed; the least size too)
+    fire(wIn, 'change');
+    expect(wIn.value).toBe('200');
+    wIn.value = '0.1';
+    fire(wIn, 'input');
+    fire(wIn, 'change');
+    expect([wIn.value, box.getPt().w]).toEqual(['0.83', 60]);
+    for (const typed of ['0', '-5', '']) {
+      wIn.value = typed;
+      fire(wIn, 'input');
+      fire(wIn, 'change');
+      expect([wIn.value, box.getPt().w]).toEqual(['0.83', 60]);
+    }
   });
 
   it('converts CSS pixels (96 DPI: 1 px = 0.75 pt) and exposes px only when opted in', () => {

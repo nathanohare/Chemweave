@@ -492,24 +492,31 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
   // (each atom by the atoms it is written as: a label such as (CH2)19CH3 is twenty atoms in the
   // file, so the cap counts what is written, never the drawn atoms alone; outside review of #1285)
   const labelAtoms = new Map<string, number>();
-  const weight = (id: number) => {
+  const written = (id: number) => {
     const label = doc.atoms.get(id)?.label;
     if (!label) return 1;
     let n = labelAtoms.get(label);
     if (n === undefined) labelAtoms.set(label, (n = Math.max(1, labelGraph(label)?.atoms.length ?? 1)));
     return n;
   };
-  const weigh = (list: Iterable<number>) => { let t = 0; for (const id of list) t += weight(id); return t; };
   const mine = groups.filter((g) => unitOf(g, ids));
   // (the ions typed as text inside each group, copied with its unit (speciesDrawnOut), and the text boxes they are: with a
-  // cap of their own, so a structure that can be drawn out still is with the ion each unit needs)
-  const typedIn = new Map<RepeatGroup, number>(), typedUnit = new Map<RepeatGroup, number>();
+  // cap of their own, so a structure that can be drawn out still is with the ion each unit needs. So have the ions drawn there with no
+  // bond, which the typed ones are once a file written here is opened. A group marked 1 is the drawing as it is, and has none)
+  const typedIn = new Map<RepeatGroup, number>(), typedUnit = new Map<RepeatGroup, number>(), loose = new Set<number>();
   let typed = 0;
-  if (mine.length) for (const sp of species) {
-    const round = groupsRound(mine, sp);
+  const repeated = mine.filter((g) => g.count !== 1);
+  if (repeated.length) for (const sp of species) {
+    const round = groupsRound(repeated, sp);
     if (round.length) typed += sp.graph.atoms.length;
     for (const g of round) typedIn.set(g, (typedIn.get(g) ?? 0) + sp.graph.atoms.length);
   }
+  for (const g of repeated) if (g.crossing.length) for (const id of g.inner) {
+    if (!ids.has(id) || doc.adj.get(id)?.length) continue;
+    if (!loose.has(id)) { loose.add(id); typed += written(id); }
+    typedIn.set(g, (typedIn.get(g) ?? 0) + written(id));
+  }
+  const weigh = (list: Iterable<number>) => { let t = 0; for (const id of list) if (!loose.has(id)) t += written(id); return t; };
   const todo: RepeatGroup[] = [];
   const left: RepeatGroup[] = mine.filter((g) => g.count === null);
   // (the groups to be drawn out that each crossing bond crosses)
@@ -543,12 +550,12 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
       && size + (n - 1) * unit <= REPEAT_ATOM_CAP && (!ions || typed + (n - 1) * ions <= REPEAT_ATOM_CAP)
       // (and what a whole file draws out, over all its structures, given a budget: many structures
       // each just under the cap would still make millions of atoms)
-      && (!budget || (n - 1) * unit <= budget.left);
+      && (!budget || (n - 1) * (unit + ions) <= budget.left);
     if (!ok) { left.push(g); continue; }
     size += (n - 1) * unit;
     typed += (n - 1) * ions;
     typedUnit.set(g, ions * n);
-    if (budget) budget.left -= (n - 1) * unit;
+    if (budget) budget.left -= (n - 1) * (unit + ions);
     unitSize.set(g, unit * n);
     g.inner.forEach((id) => takenBy.set(id, g));
     g.crossing.forEach((c) => used.set(c.bond, [...(used.get(c.bond) ?? []), g]));

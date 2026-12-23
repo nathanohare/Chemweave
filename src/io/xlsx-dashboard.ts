@@ -14,7 +14,7 @@ import { Chart, Series, SeriesData, chartData, refText, isXY } from '../sheet/ch
 import {
   Dashboard, Tile, groupSeries, tileMask, kpiValue, kpiName, resolveSource, shownRows, columnOf, sourceName, slicerWords,
 } from '../sheet/dashboard';
-import { textSize, tileGap } from '../sheet/tile-sizes';
+import { textSize, tileGrid } from '../sheet/tile-sizes';
 import { maxOf } from './min-max';
 
 /** How wide the dashboard is laid out for Excel, in pixels (about a laptop screen). */
@@ -22,13 +22,12 @@ export const EXCEL_DASH_WIDTH = 1200;
 
 /** A tile's box in pixels on a page EXCEL_DASH_WIDTH wide. */
 export function tileBox(d: Dashboard, t: Tile, width = EXCEL_DASH_WIDTH): { x: number; y: number; w: number; h: number } {
-  const gap = tileGap(d.gap);
-  const colW = (width - gap * (d.cols + 1)) / d.cols;
+  const { colW, rowH, gap } = tileGrid(d, width);
   return {
     x: gap + t.x * (colW + gap),
-    y: gap + t.y * (d.rowH + gap),
+    y: gap + t.y * (rowH + gap),
     w: t.w * colW + (t.w - 1) * gap,
-    h: t.h * d.rowH + (t.h - 1) * gap,
+    h: t.h * rowH + (t.h - 1) * gap,
   };
 }
 
