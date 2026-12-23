@@ -30,7 +30,7 @@ import { dumpPyJson, parsePyJson } from './pyjson';
 import { fp } from './pyrepr';
 import { allBoxes } from './scheme-edit';
 import { compoundsOf, printedName, fieldKeys, valuesOf, type Json, type SiCompound, type SiProject } from './project';
-import { drPattern } from './dr';
+import { drPattern, slashErs } from './dr';
 import { charBefore, GuardedRegExp } from '../regex-behind';
 import { oneSpace, trimEndChars } from '../text/space-runs';
 import { withoutBom } from '../text/bom';
@@ -508,15 +508,18 @@ const pct = (value: string): string => (/\d/.test(String(value)) ? `${value}%` :
 /** (sign, ee, converted) from "94% ee", "94", ">99% ee" or "97:3 er" (converted); "rac" is 0% ee. */
 export function eeValue(textIn: string): [string, number, boolean] | null {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
-  const text = oneSpace(textIn);
+  // (an er with a slash, "97/3 er" or "97/3", is read as 97:3, not as an ee of 97)
+  const text = slashErs(oneSpace(textIn), true);
   if (P.isRacemic(text)) return ['', 0, false];
-  const r = ratioOf(text);
+  // (beside a dr, the ratio that is the er's, or the ee: "10:1 dr, 97:3 er", "94% ee, 10:1 dr")
+  const beside = /(?:^|[^A-Za-z])d\.?\s?r(?![A-Za-z])/i.test(text) ? P.parseValues(text) : {};
+  const r = ratioOf(str(beside.er ?? (beside.ee ? '' : text)));
   if (r) {
     const [sign, a, b] = r;
     if (a + b <= 0) return null;
     return [sign, Math.round((Math.abs(a - b) / (a + b)) * 1000) / 10, true];
   }
-  const n = numberOf(text);
+  const n = numberOf(str(beside.ee ?? text));
   // (an ee below 0, "−95", is of the other enantiomer: never the same as 95)
   return n ? [n[0] || (/^\s?([<>≥≤])/.exec(text)?.[1] ?? ''), /^\s?[<>≥≤]?\s?[-−–]\s?\d/.test(text) ? -n[1] : n[1], false] : null;
 }

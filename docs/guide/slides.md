@@ -71,7 +71,7 @@ The **View** tab's **Show** group has check boxes for these:
 - **Ruler** puts rulers along the top and left of the slide, measured from its middle. Drag out of a ruler to make a guide.
 - **Gridlines** shows a grid over the slide, on screen only.
 - **Guides** shows the drawing guides. Drag one to move it, Ctrl+drag to copy it, and drag it off the slide to remove it. **Add Vertical Guide** and **Add Horizontal Guide** put a new one through the middle of the slide. Guides are saved with the file.
-- **Grid Settings…** sets the grid's spacing and whether things snap to it, the rulers' units, and the smart guides that show while you drag.
+- **Grid Settings…** sets the grid's spacing and whether things snap to it, the units of lengths (**Units**, also in Settings), and the smart guides that show while you drag.
 
 The same group's **Notes** button shows or hides the speaker notes under the slide, and **Warnings** and **Analysis** add those sections to the side panel.
 
@@ -449,7 +449,7 @@ When the show ends, a window lists each slide's time (🎙 marks the ones with n
 
 - **Rehearse from This Slide** and **Record from This Slide…** (**View ▸ Slide Show**, or the **Clear** button's menu) start at the slide showing; the slides before it keep what they had.
 - **Clear** takes the timing or the narration off the slides selected, or off every slide. Clearing narration leaves the times.
-- **Set Up Show** can play the show without narration or without timings, without clearing them.
+- **Set Up Show** can play the show without narration or without timings, without clearing them. With **End with black slide** off, the show stays on its last slide until Esc. The option is saved in the .pptx file for Chemweave; PowerPoint uses its own **End with black slide** option, and may drop this one when it saves the file.
 
 ## Printing handouts
 

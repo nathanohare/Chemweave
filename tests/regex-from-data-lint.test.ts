@@ -39,7 +39,7 @@ const BASELINE: Record<string, number> = {
   'src/sheet/data-tools.ts': 1,
   'src/sheet/fn-criteria.ts': 1,
   'src/sheet/fn-text.ts': 1,
-  'src/sheet/workbook.ts': 2,
+  'src/sheet/workbook.ts': 1,
   'src/si/chem-names.ts': 1,
   'src/si/chem.ts': 8,
   'src/si/chemtext.ts': 4,

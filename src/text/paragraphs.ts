@@ -198,16 +198,24 @@ export function paraAfterDeleted(first: ParaStyle, left: ParaStyle): ParaStyle {
 export function withMarksOf(p: ParaStyle, ...others: (ParaStyle | null | undefined)[]): ParaStyle {
   const from = others.filter((o): o is ParaStyle => !!(o?.marks || o?.xe || o?.ta));
   if (!from.length) return p;
-  return cleanPara({ ...p, marks: [...new Set([...(p.marks ?? []), ...from.flatMap((o) => o.marks ?? [])])], xe: [...new Set([...(p.xe ?? []), ...from.flatMap((o) => o.xe ?? [])])], ta: [...new Set([...(p.ta ?? []), ...from.flatMap((o) => o.ta ?? [])])] });
+  return cleanPara({ ...p, marks: [...new Set([...(p.marks ?? []), ...from.flatMap((o) => o.marks ?? [])])], xe: onceEach(p.xe, from.flatMap((o) => o.xe ?? [])), ta: onceEach(p.ta, from.flatMap((o) => o.ta ?? [])) });
 }
 
-/** What an index entry or marked citation says, to tell two that say the same, in whatever order each was written. */
-const saysOf = (x: object): string => JSON.stringify(Object.entries(x).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)));
+/** The index entries and marked citations of text copied and pasted with Track Changes on: they go when it is rejected. */
+export const copiedEntries = new WeakSet<object>();
 
-/** Index entries or marked citations with others put after them, less those that say the same as one there. */
+/** What an index entry or marked citation says, to tell two that say the same, in whatever order each was written. */
+const saysOf = (x: object): string => JSON.stringify(Object.entries(x).filter(([, v]) => v !== undefined && v !== false).sort(([a], [b]) => (a < b ? -1 : 1)));
+
+/** Index entries or marked citations with others put after them, less those that say the same as one there (of one the document had and one copied with Track Changes on, the document's stays, for when the copy is rejected). */
 export function onceEach<T extends object>(own: readonly T[] | undefined, more: readonly T[] | undefined): T[] {
-  const out = [...(own ?? [])], said = new Set(out.map(saysOf));
-  for (const x of more ?? []) { const k = saysOf(x); if (!said.has(k)) { said.add(k); out.push(x); } }
+  const out = [...(own ?? [])], said = new Map<string, number>();
+  out.forEach((x, i) => { const k = saysOf(x); if (!said.has(k)) said.set(k, i); });
+  for (const x of more ?? []) {
+    const k = saysOf(x), at = said.get(k);
+    if (at === undefined) said.set(k, out.push(x) - 1);
+    else if (copiedEntries.has(out[at]) && !copiedEntries.has(x)) out[at] = x;
+  }
   return out;
 }
 
@@ -315,8 +323,26 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
     // (and what follows a last line break has the marks given for it: a line's end cut and put right back)
     if (endsLine && !apart) mid[breaks] = withMarksOf(mid[breaks], insertedParas[breaks]);
   }
+  // (one list item pasted where a paragraph has no other text: that paragraph is an item now, as in Word)
+  const item = insertedParas?.[0];
+  if (item?.list && !breaks && inserted && !base.list && atStart && (end === text.length || text[end] === '\n')) {
+    const { list, level, bullet, scheme, numType, startAt, restart } = item;
+    mid[0] = cleanPara({ ...mid[0], list, level, bullet, scheme, numType, startAt, restart });
+  }
   return [...all.slice(0, a), ...mid, ...all.slice(b + 1)];
 }
+
+/** The change that makes a list item an ordinary paragraph, whatever else it has. */
+export const NO_LIST: Partial<ParaStyle> = { list: undefined, level: undefined, bullet: undefined, scheme: undefined, numType: undefined, startAt: undefined, restart: undefined, cont: undefined, soft: undefined };
+
+/** The styles that go with a copied stretch of text: words out of one list item are words, not an item (as in Word, where the item's own paragraph mark holds its bullet). */
+export function copiedParas(paras: ParaStyle[], text: string, start: number, end: number): ParaStyle[] {
+  const whole = (start === 0 || text[start - 1] === '\n') && (end === text.length || text[end] === '\n');
+  return paras.length === 1 && paras[0].list && !whole ? [cleanPara({ ...paras[0], ...NO_LIST })] : paras;
+}
+
+/** The paragraphs of pasted text that go with it: those of several, or of one that is a list item (one of other text takes the look of where it goes). */
+export const parasToPaste = (paras: ParaStyle[]): ParaStyle[] | undefined => (paras.length > 1 || paras[0]?.list ? paras : undefined);
 
 /** Change the style of the paragraphs from `first` to `last`. */
 export function patchParas(paras: ParaStyle[], first: number, last: number, patch: Partial<ParaStyle>): ParaStyle[] {
