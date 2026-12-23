@@ -54,9 +54,6 @@ describe('SLOPE and the others near 1E15', () => {
     expect(gives(s, '=VAR.S(A1:A3)')).toBeCloseTo(7 / 3, 12);
     s.wb.edit('t', () => [0, 1, 3, 9].forEach((x, i) => { s.setInput(i, 3, String(x)); s.setInput(i, 4, String(1.7e15 + x)); }));
     for (const f of ['SKEW', 'KURT', 'STDEV.P']) expect(gives(s, `=${f}(E1:E4)`), f).toBeCloseTo(gives(s, `=${f}(D1:D4)`) as number, 10);
-    // the same points a million billion higher fit as well: y = 1, 2, 2 at x = 0, 1, 2 has R² = 3/4
-    expect(fitPoints('linear', [0, 1, 2], [1, 2, 2], undefined)!.r2).toBeCloseTo(0.75, 12);
-    expect(fitPoints('linear', [0, 1, 2], [1e15 + 1, 1e15 + 2, 1e15 + 2], undefined)!.r2).toBeCloseTo(0.75, 1);
     // (and a spread past the largest number has its covariance: ((1E308)(1E-300) + (−1E308)(−1E-300))/2)
     s.wb.edit('t', () => { s.setInput(0, 5, '1E308'); s.setInput(1, 5, '-1E308'); s.setInput(0, 6, '1E-300'); s.setInput(1, 6, '-1E-300'); });
     expect(gives(s, '=COVARIANCE.P(F1:F2,G1:G2)')).toBeCloseTo(1e8, -1);

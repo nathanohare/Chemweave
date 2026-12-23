@@ -1,4 +1,4 @@
-Fixed: Spreadsheet: SLOPE, RSQ, CORREL, FORECAST, the variance, standard deviation and covariance functions, SKEW, KURT and the R² of a fitted line keep their precision for numbers near 1E15 and above, such as times in microseconds.
+Fixed: Spreadsheet: SLOPE, RSQ, CORREL, FORECAST, the variance, standard deviation and covariance functions, SKEW and KURT keep their precision for numbers near 1E15 and above, such as times in microseconds.
 Fixed: Spreadsheet: LINEST and Regression no longer give a standard error of 0 and wrong degrees of freedom for x values too large for their squares, near 1E155 and above.
 Fixed: Spreadsheet: Remove Duplicates keeps the formatting of a row that moves up into a row formatted as a whole, and leaves none of it behind.
 Fixed: Spreadsheet: sorting whole columns no longer leaves a moved row's formatting on its old place too.
