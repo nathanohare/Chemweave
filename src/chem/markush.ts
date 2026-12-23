@@ -4,7 +4,7 @@
 // (reshiki.com/developer/generic-structures); no code from it.
 
 import { Doc, copyCrossing, outsideValence, type Atom, type Bond, type Shape } from '../model';
-import { minOf } from '../io/min-max';
+import { maxOf, minOf } from '../io/min-max';
 import { rGroupsOf } from './rgroup';
 import { toMolfile, type MolExport } from './molfile';
 import { anyGroupNames, isElementList } from './labels';
@@ -14,6 +14,8 @@ import { structureBox } from '../editor/attached';
 import type { Measure } from '../editor/arrange';
 import { addChiralFlag, isChiralFlag, structureFlag, type ChiralFlag } from './chiral-flag';
 import { makePin, pointShape, repinned, shapeAxis } from './pins';
+import { bracketedCopy, bracketsAt } from './bracket-refit';
+import { newBracketPair } from '../editor/groups';
 
 /** A variable part of a generic structure, and what it can be. */
 export type GenericSite =
@@ -582,10 +584,17 @@ export function drawCopies(doc: Doc, srcAtoms: Iterable<number>, variants: reado
   const flag = structureFlag(doc, src);
   // what is stuck to the source, taken before the copies add their own
   const stuck = [...doc.shapes.values()].filter((s) => s !== flag && !isChiralFlag(s) && (s.pin ? s.pin.ref.length > 0 && s.pin.ref.every((a) => src.has(a)) || (s.pin.on === 'atom' && src.has(s.pin.ref[0])) : !!s.ring?.length && s.ring.every((a) => src.has(a))));
+  const bracketed = bracketedCopy(doc, src);
   const maps = variants.map(() => new Map<number, number>());
   const made = variants.map((v, k) => copyVariant(doc, v, 0, 0, maps[k]));
   const m = measure();
-  const boxes = made.map((atoms) => structureBox(doc, new Set(atoms), m)!);
+  // (with the room its repeat brackets take, or the ones of the next copy would go round its atoms)
+  const brackets = made.map((atoms, k) => (bracketed ? copyBrackets(doc, bracketed, atoms, maps[k]) : []));
+  const boxes = made.map((atoms, k) => {
+    const b = { ...structureBox(doc, new Set(atoms), m)! };
+    for (const { ends: e } of brackets[k]) { b.x1 = Math.min(b.x1, e.x1, e.x2); b.y1 = Math.min(b.y1, e.y1, e.y2); b.x2 = Math.max(b.x2, e.x1, e.x2); b.y2 = Math.max(b.y2, e.y1, e.y2); }
+    return b;
+  });
   const w = Math.max(...boxes.map((b) => b.x2 - b.x1)), h = Math.max(...boxes.map((b) => b.y2 - b.y1));
   const places = gridPlaces(made.length, w, h + L * 1.5, L * 2.5);
   // (each copy's row with the room below it for its number)
@@ -649,9 +658,45 @@ export function drawCopies(doc: Doc, srcAtoms: Iterable<number>, variants: reado
       // (stuck to atoms the variant moved, as a group turned onto another ring atom: it goes where they are)
       if (copy.pin) doc.updateShape(copy.id, repinned(doc, copy));
     }
+    const pairs = new Map<number, number>();
+    for (const { shape, ends: e } of brackets[k]) {
+      const { id: _id, bracketPair: pair, ...rest } = structuredClone(shape);
+      for (const f of ['grp', 'grpPath', 'grpName', 'piece', 'ole', 'stack', 'pin'] as const) delete (rest as Record<string, unknown>)[f];
+      if (pair !== undefined && !pairs.has(pair)) pairs.set(pair, newBracketPair(doc));
+      doc.addShape({ ...rest, x1: e.x1 + dx, y1: e.y1 + dy, x2: e.x2 + dx, y2: e.y2 + dy, ...(pair !== undefined ? { bracketPair: pairs.get(pair)! } : {}) });
+    }
     if (flag && flag.symbol) addChiralFlag(doc, atoms, flag.symbol as ChiralFlag, flagWidth);
   });
   return made;
+}
+
+/**
+ * Where the source's repeat brackets go round a copy's own atoms (`atoms`; `ids`: the source's atoms to the copy's). A pair
+ * none of whose atoms are in the copy is left out.
+ */
+function copyBrackets(doc: Doc, source: Doc, atoms: readonly number[], ids: ReadonlyMap<number, number>): { shape: Shape; ends: Pick<Shape, 'x1' | 'y1' | 'x2' | 'y2'> }[] {
+  // the copy, its atoms named as the source's are; the group put in for an R group is named for it by the atom it is bonded by
+  const name = new Map<number, number>();
+  for (const [from, to] of ids) if (source.atoms.has(from)) name.set(to, from);
+  for (const a of source.atoms.values()) {
+    if (ids.has(a.id)) continue;
+    for (const n of source.neighbors(a.id)) {
+      const to = ids.get(n.id), first = to === undefined ? undefined : doc.neighbors(to).find((x) => !name.has(x.id));
+      if (first) { name.set(first.id, a.id); break; }
+    }
+  }
+  const copy = new Doc();
+  copy.style = { ...source.style };
+  copy.reserveIds(maxOf(source.atoms.keys()));
+  copy.bulk(() => {
+    for (const id of atoms) {
+      const a = doc.atoms.get(id)!, { id: _id, ...rest } = structuredClone(a), own = name.get(id);
+      name.set(id, copy.addAtom(a.x, a.y, a.z, { ...rest, ...(own !== undefined ? { id: own } : {}) }).id);
+    }
+    for (const bid of new Set(atoms.flatMap((id) => doc.adj.get(id) ?? []))) { const b = doc.bonds.get(bid)!; copy.addBond(name.get(b.a1)!, name.get(b.a2)!, b.order, b.display); }
+  });
+  const { ends } = bracketsAt(source, copy);
+  return [...ends].map(([id, e]) => ({ shape: source.shapes.get(id)!, ends: e }));
 }
 
 /** The choices typed for an element list that aren't elements (Me in [Cl, Me]). */
