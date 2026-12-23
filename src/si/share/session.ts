@@ -217,7 +217,8 @@ export class Session {
       const history = rankAll({ ...this.history, ranks: new Map(this.history.ranks) });
       const before = withoutHistory(at?.files ?? this.files), { files: whole } = filesOf(this.state.items, this.blobs, before);
       for (const [p, b] of historyFiles(history, this.blobs)) whole.set(p, b);
-      const stamp = await this.store.writeProject(whole, this.stamp);
+      // (nothing new in it: not written, so the folder has nothing to send, nor to make a second version of)
+      const stamp = at && (!this.state.entries.length || isSameFiles(whole, at.files)) ? at.stamp : await this.store.writeProject(whole, this.stamp);
       if (stamp === null) continue;
       this.stamp = stamp; this.history = history;
       this.shared = new Set(this.state.entries.map((e) => e.id));

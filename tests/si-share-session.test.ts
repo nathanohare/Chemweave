@@ -429,6 +429,14 @@ describe('a shared SI project', () => {
     expect((await a.pc.files()).length).toBe(files);
   });
 
+  it('a save with nothing new does not write the project file', async () => {
+    const { cloud, a, b } = await two(), first = inFile(a.pc);
+    expect((await a.save()).saved).toBe(true); expect(inFile(a.pc)).toBe(first);
+    await a.yield(C, '71').save(); settle(cloud); const second = inFile(b.pc);
+    expect((await b.save()).saved).toBe(true); expect(inFile(b.pc)).toBe(second);
+    expect(b.percent(C)).toBe('71');
+  });
+
   it('says why the project file was not saved, also when a version beside it is damaged', async () => {
     const { a } = await two();
     await a.yield(C, '71').save();
