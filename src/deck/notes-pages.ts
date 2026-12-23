@@ -60,17 +60,20 @@ function frame(page: SlideSize): PageFrame {
   };
 }
 
+/** The least height of the notes under the slide: with it they end above the footer, however large the slide's picture. */
+const LEAST_NOTES = 36;
+
 /** A notes page's layout: its frame, the slide's picture (keeping the slide's shape) and the notes under it. */
 export function notesLayout(slide: SlideSize, setup?: NotesPageSetup): PageFrame & { slide: Box; notes: Box } {
   const page = notesPageSize(setup);
   const f = frame(page);
   const share = Math.max(0.2, Math.min(0.75, setup?.slide ?? 0.42));
-  const top = 72, room = { w: page.w - 2 * 72, h: page.h * share - top + 24 };
+  const top = 72, room = { w: page.w - 2 * 72, h: Math.min(page.h * share - top + 24, page.h - 72 - LEAST_NOTES - 24 - top) };
   const k = Math.min(room.w / slide.w, room.h / slide.h);
   const sw = slide.w * k, sh = slide.h * k;
   const pic = { x: (page.w - sw) / 2, y: top, w: sw, h: sh };
   const notesTop = pic.y + pic.h + 24;
-  return { ...f, slide: pic, notes: { x: 72, y: notesTop, w: page.w - 144, h: Math.max(36, page.h - 72 - notesTop) } };
+  return { ...f, slide: pic, notes: { x: 72, y: notesTop, w: page.w - 144, h: Math.max(LEAST_NOTES, page.h - 72 - notesTop) } };
 }
 
 /** A handout page's layout: its frame and the cells the slides go in (with lines for notes beside three to a page). */
