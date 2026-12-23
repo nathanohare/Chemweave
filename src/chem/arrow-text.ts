@@ -206,13 +206,27 @@ export function textRuns(text: string, like?: Partial<TextRun>[]): TextRun[] {
 /**
  * A caption's runs with their text changed to `text`, typed in a plain field: the start and end
  * that stayed keep their formatting (the italic n of n-BuLi), and only what changed between them is
- * new, in the look of the text it replaces (or stands beside), with formulas' digits as subscripts.
+ * new, in the look of the text it replaces (or stands beside), with formulas' digits as subscripts. A number
+ * right after what changed goes by the new text too (the 2 of cat. 2 typed over as CH2Cl2), but one raised or lowered by hand stays as it is.
  */
 function retypedRuns(runs: TextRun[], text: string): TextRun[] {
   const { start, end, tail } = rt.changedRange(plainText(runs), text);
   const like = rt.lookOnly(rt.typingStyle(runs, start, end, {}));
-  const typed = rt.sliceRuns(textRuns(text, [like]), start, text.length - tail);
-  return rt.replaceRange(runs, start, end, typed);
+  const now = textRuns(text, [like]);
+  const out = rt.replaceRange(runs, start, end, rt.sliceRuns(now, start, text.length - tail));
+  const from = text.length - tail;
+  let to = from;
+  while (to < text.length && text[to] >= '0' && text[to] <= '9') to++;
+  if (to === from) return out;
+  // (as the formula rule had it in the old text, or else its look was set by hand)
+  const auto = new Set(formulaDigits(plainText(runs)));
+  for (let i = 0; i < to - from; i++) { const r = rt.sliceRuns(runs, end + i, end + i + 1)[0]; if (r.sup || !!r.sub !== auto.has(end + i)) return out; }
+  const digits: TextRun[] = [];
+  for (let i = from; i < to; i++) {
+    const { sub: _s, ...r } = rt.sliceRuns(out, i, i + 1)[0];
+    digits.push({ ...r, ...(rt.sliceRuns(now, i, i + 1)[0].sub ? { sub: true } : {}) });
+  }
+  return rt.replaceRange(out, from, to, digits);
 }
 
 /**
