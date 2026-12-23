@@ -133,6 +133,8 @@ export const TAG = {
   zoom: 'CHEMILLUSTRATOR_ZOOM',
   /** The id a picture, table, chart, equation, video or zoom had here, when something else on the slide names it (a connector stuck to it). */
   thing: 'CHEMILLUSTRATOR_THING_ID',
+  /** Beside `thing`: its element's own number on the slide, so a copy PowerPoint makes of it, which keeps the tags, can be told from it. */
+  thingEl: 'CHEMILLUSTRATOR_THING_ELEMENT',
   /** A picture that is a lab figure (a crystal structure): its data, so it opens in its window again. */
   plate: 'CHEMILLUSTRATOR_PLATE',
   /** A video's or sound's settings PowerPoint has no place for (its length, Rewind after Playing, a narration), and a video's sound settings. */
@@ -1616,7 +1618,7 @@ class Writer {
         run: async () => {
           const own = id++;
           mark({ shapes: new Set(lines.map((p) => p.id)) }, own);
-          out.push(inkPartXml(own, addInkPart(this.pkg, 'ppt', path, ink.ink), ink, this.inkTags(path, lines[0]), lines.map((p) => this.geo(path, p, id++, doc, doc.style.captionSize)).join('')));
+          out.push(inkPartXml(own, addInkPart(this.pkg, 'ppt', path, ink.ink), ink, this.inkTags(path, lines[0], own), lines.map((p) => this.geo(path, p, id++, doc, doc.style.captionSize)).join('')));
         },
       });
       i += ink.lines.length - 1;
@@ -1748,7 +1750,7 @@ class Writer {
       if (now.print === keptOle.print) {
         const id = next();
         mark(sel, id);
-        out.push(this.keptChemdraw(path, keptOle, obj.prog, id, now.x - keptOle.x, now.y - keptOle.y, contentsAlt(part.contents()) ?? (part.atoms.size && !isMadeAlt(keptOle.descr) ? '' : undefined), oleIds(d, sel), obj.hidden, this.drawingGroupsTag(d, sel, id, true)));
+        out.push(this.keptChemdraw(path, keptOle, obj.prog, id, now.x - keptOle.x, now.y - keptOle.y, contentsAlt(part.contents()) ?? ((part.atoms.size || part.shapes.size === 1) && !isMadeAlt(keptOle.descr) ? '' : undefined), oleIds(d, sel), obj.hidden, this.drawingGroupsTag(d, sel, id, true)));
         return;
       }
     }
@@ -2222,7 +2224,7 @@ class Writer {
       ...(m.length !== undefined ? { length: m.length } : {}), ...(m.rewind ? { rewind: true } : {}), ...(m.narration ? { narration: true } : {}),
       ...(!m.audio && m.across ? { across: true } : {}), ...(!m.audio && m.hide ? { hide: true } : {}),
     };
-    const ownTags = { ...(Object.keys(own).length ? { [TAG.media]: JSON.stringify({ v: 1, ...own }) } : {}), ...this.thingTag(s) };
+    const ownTags = { ...(Object.keys(own).length ? { [TAG.media]: JSON.stringify({ v: 1, ...own }) } : {}), ...this.thingTag(s, id) };
     const tags = Object.keys(ownTags).length ? `<p:custDataLst><p:tags r:id="${this.addTags(from, ownTags)}"/></p:custDataLst>` : '';
     // (its crop, outline, Picture Format settings and alt text as a picture's: picXml; a video is not flipped, flipsFreely, and
     // the shape's one click is the media's, so a link has no place on it)
@@ -2365,7 +2367,7 @@ class Writer {
   private thingTag(s: Shape | undefined, el?: number): Record<string, string> {
     if (!s) return {};
     return {
-      ...(this.named.has(s.id) ? { [TAG.thing]: String(s.id) } : {}),
+      ...(this.named.has(s.id) ? { [TAG.thing]: String(s.id), ...(el !== undefined ? { [TAG.thingEl]: String(el) } : {}) } : {}),
       ...(s.kind !== 'table' ? this.apartTag(s, el) : {}),
     };
   }
@@ -2374,8 +2376,8 @@ class Writer {
     return x.grp !== undefined && this.splitGroups.has(x.grp) ? { [TAG.tableGroup]: this.groupTag(x, x.grp, el) } : {};
   }
   /** The tags of an ink object in such a group, by the first of its lines, as they go in its properties; '' for none. */
-  private inkTags(from: string, line: Shape): string {
-    const tags = this.apartTag(line);
+  private inkTags(from: string, line: Shape, el: number): string {
+    const tags = this.apartTag(line, el);
     return Object.keys(tags).length ? `<p:custDataLst><p:tags r:id="${this.addTags(from, tags)}"/></p:custDataLst>` : '';
   }
   /**
@@ -2403,15 +2405,15 @@ class Writer {
 
   /** A picture from image data, cropped as given, with its Picture Format settings (`pic`) as PowerPoint's, and its alt text. */
   private async picture(from: string, src: string, box: Rect, name: string, id: number, crop: Shape['crop'] | null, look?: PictureLook, pic?: Shape, alt = pic?.alt): Promise<string> {
-    const p = await this.pictureParts(from, src, box, crop, look, pic, alt);
+    const p = await this.pictureParts(from, src, box, crop, look, pic, alt, undefined, id);
     return p ? picXml(id, name, p.blip, p.svg, box, p.crop, p.tags, p.look, p.descr, p.fx, p.more) : '';
   }
 
   /**
    * What `picture` puts in the file for a picture (its media, its tags) and says of it; null for one that can't be
-   * written (said so). For a zoom (`zoom`) with the zoom's tag beside the picture's own, and its SVG drawn already.
+   * written (said so). For a zoom (`zoom`) with the zoom's tag beside the picture's own, and its SVG drawn already. `el`: its element's number.
    */
-  private async pictureParts(from: string, src: string, box: Rect, crop: Shape['crop'] | null, look?: PictureLook, pic?: Shape, alt = pic?.alt, zoom?: { tag: string; drawn?: Uint8Array }): Promise<PicParts | null> {
+  private async pictureParts(from: string, src: string, box: Rect, crop: Shape['crop'] | null, look?: PictureLook, pic?: Shape, alt = pic?.alt, zoom?: { tag: string; drawn?: Uint8Array }, el?: number): Promise<PicParts | null> {
     let mime: string, bytes: Uint8Array, came: string | undefined;
     try {
       ({ mime, bytes, ext: came } = fromDataUrl(src));
@@ -2453,7 +2455,7 @@ class Writer {
       }
       // a crystal structure keeps its data, so it opens in its window again
       const plate = pic?.plate ? { [TAG.plate]: JSON.stringify(pic.plate) } : {};
-      const thing = this.thingTag(pic);
+      const thing = this.thingTag(pic, el);
       return Object.keys(t).length || pic?.plate || zoom || Object.keys(thing).length ? this.addTags(from, { ...(Object.keys(t).length ? { [TAG.picture]: JSON.stringify({ v: 1, ...t }) } : {}), ...(orig ? { [TAG.pictureOrig]: dataUrl(orig.bytes, orig.mime) } : {}), ...plate, ...thing, ...(zoom ? { [TAG.zoom]: zoom.tag } : {}) }) : null;
     };
     if (baked) {

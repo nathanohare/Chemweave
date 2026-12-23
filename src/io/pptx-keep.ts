@@ -149,6 +149,8 @@ function badValues(el: Element): boolean {
 export function withoutBadNumbers(level: Element): Element | null {
   const el = level.cloneNode(true) as Element;
   for (const e of [el, ...Array.from(el.children).filter((k) => k.localName === 'defRPr')]) for (const a of Array.from(e.attributes)) if (badNumber(a)) e.removeAttributeNode(a);
+  // (what still holds one goes by itself: a tab, a fill or effects of the text's, a space, a bullet's color)
+  for (const e of [...kids(kid(el, 'tabLst')), ...kids(kid(el, 'defRPr')), ...kids(el)]) if (badValues(e)) e.remove();
   return badValues(el) ? null : el;
 }
 const attrText = (el: Element, skip: Set<string>) => Array.from(el.attributes).filter((x) => !x.prefix && !skip.has(x.name) && !badNumber(x)).map((x) => ` ${x.name}="${x.value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}"`).join('');
@@ -222,7 +224,7 @@ function onlyFitting<T extends object>(k: T, want: { [K in keyof T]?: Parameters
 
 /**
  * A text's effects (a:effectLst, 20.1.8.25) with a value they can't have, without what holds it: a shadow without that setting,
- * which is then the usual one, any other effect whole. Undefined when nothing is left, or for a shadow of a color that is none.
+ * which is then the usual one (its color the usual one too, for a color that is none), any other effect whole. Undefined when nothing is left.
  */
 function soundEffects(xml: unknown): string | undefined {
   if (typeof xml !== 'string') return undefined;
@@ -232,7 +234,10 @@ function soundEffects(xml: unknown): string | undefined {
     if (!badValues(e)) continue;
     const shadow = /Shdw$/.test(e.localName);
     if (shadow) for (const a of Array.from(e.attributes)) if (badNumber(a)) e.removeAttributeNode(a);
-    if (!shadow) e.remove(); else if (badValues(e)) return undefined;
+    if (!shadow) e.remove(); else if (badValues(e)) {
+      const usual = parseNoDoctype(`<x xmlns:a="${NS_DML}"><a:prstClr val="black"><a:alpha val="40000"/></a:prstClr></x>`).documentElement.firstElementChild!;
+      e.replaceChildren(e.ownerDocument.importNode(usual, true));
+    }
   }
   const got = list.childElementCount ? xmlOf(list) : '';
   return got && fits(got, RUN_XML.fx!) ? got : undefined;

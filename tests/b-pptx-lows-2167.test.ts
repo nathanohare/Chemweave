@@ -9,9 +9,11 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { Doc, type Arrow, type Shape, type TextRun } from '../src/model';
 import { writePptx, type DeckData, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx, type PptxRead } from '../src/io/pptx-read';
-import { runKept, soundLevels } from '../src/io/pptx-keep';
+import { runKept, soundLevels, withoutBadNumbers } from '../src/io/pptx-keep';
 import { badW14, W14_NS } from '../src/io/docx-base';
 import { contentsAlt } from '../src/accessibility';
+import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
+import { newDocument, objectRun, type DocObject, type DocText } from '../src/document/document';
 import { Deck } from '../src/deck/deck';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]);
@@ -19,6 +21,7 @@ const opts: PptxOptions = {
   async picture(d) { const b = d.bounds(); return b ? { png: PNG, svg: '<svg xmlns="http://www.w3.org/2000/svg"/>', box: { x1: b.x1 - 1, y1: b.y1 - 1, x2: b.x2 + 1, y2: b.y2 + 1 } } : null; },
   async svgToPng() { return PNG; },
 };
+const PIC = `data:image/png;base64,${btoa(String.fromCharCode(...PNG))}`;
 const S1 = 'ppt/slides/slide1.xml', E = 12700;
 const docOf = (got: PptxRead): Doc => { const d = new Doc(); d.style = { ...got.master.drawing }; d.restoreContents(got.slides[0].contents); return d; };
 /** A deck of one slide made by `make`, saved here (`from`: of the file it was opened from). */
@@ -43,7 +46,7 @@ const copyOf = (el: string, id: number, by = 0) => el.replace(/<p:cNvPr id="\d+"
 
 describe('text settings kept from PowerPoint with values they can\'t have', () => {
   const kept = (k: object) => runKept({ text: 'x', pfx: JSON.stringify(k) } as TextRun);
-  const color = '<a:srgbClr val="FF0000"/>';
+  const color = '<a:srgbClr val="FF0000"/>', grad500 = `<a:gradFill><a:gsLst><a:gs pos="500%">${color}</a:gs></a:gsLst></a:gradFill>`;
   it('a gradient\'s stop is a share of it, a tab a length', () => {
     const grad = (pos: string) => `<a:gradFill><a:gsLst><a:gs pos="${pos}">${color}</a:gs><a:gs pos="100000">${color}</a:gs></a:gsLst><a:lin ang="0"/></a:gradFill>`;
     for (const [pos, ok] of [['0', true], ['50%', true], ['100000', true], ['500%', false], ['-50%', false], ['100001', false], ['1in', false]] as const) expect(!!kept({ fill: grad(pos) })?.fill, pos).toBe(ok);
@@ -54,8 +57,12 @@ describe('text settings kept from PowerPoint with values they can\'t have', () =
     expect(kept({ fx: `<a:effectLst><a:glow rad="-5">${color}</a:glow>${shadow}</a:effectLst>` })?.fx).toBe(`<a:effectLst>${shadow}</a:effectLst>`);
     expect(kept({ fx: `<a:effectLst><a:glow rad="63500">${color}</a:glow>${shadow.replace('38100"', '5pt"')}</a:effectLst>` })?.fx).toBe(`<a:effectLst><a:glow rad="63500">${color}</a:glow>${shadow.replace(' blurRad="38100"', '')}</a:effectLst>`);
     expect(kept({ fx: `<a:effectLst><a:softEdge rad="x"/></a:effectLst>` })?.fx).toBeUndefined();
-    // (a shadow of a color that is none is written as the usual one: nothing is kept)
-    expect(kept({ fx: `<a:effectLst><a:glow rad="63500">${color}</a:glow>${shadow.replace('000000', 'red')}</a:effectLst>` })?.fx).toBeUndefined();
+    // (a shadow of a color that is none has the usual one)
+    const fx = kept({ fx: `<a:effectLst><a:glow rad="63500">${color}</a:glow>${shadow.replace('000000', 'red')}</a:effectLst>` })?.fx;
+    expect(fx).toContain(`<a:glow rad="63500">${color}</a:glow><a:outerShdw blurRad="38100"`);
+    expect(fx).toContain('<a:prstClr val="black"><a:alpha val="40000"/></a:prstClr></a:outerShdw>');
+    const level = withoutBadNumbers(new DOMParser().parseFromString(`<a:lvl1pPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" marL="100"><a:tabLst><a:tab pos="50%" algn="l"/><a:tab pos="914400" algn="r"/></a:tabLst><a:defRPr sz="1800">${grad500}<a:latin typeface="Arial"/></a:defRPr></a:lvl1pPr>`, 'application/xml').documentElement)!;
+    expect([level.getAttribute('marL'), ...Array.from(level.getElementsByTagName('*')).map((e) => e.localName)]).toEqual(['100', 'tabLst', 'tab', 'defRPr', 'latin']);
   });
   it('a see-through edge may grow by less than nothing, or by a length with a unit', () => {
     const fx = (rad: string) => `<a:effectDag><a:alphaOutset rad="${rad}"/></a:effectDag>`;
@@ -71,6 +78,8 @@ describe('Word 2010\'s text effects with values they can\'t have', () => {
     for (const a of ['w14:blurRad="50800" w14:dist="38100" w14:dir="2700000" w14:sx="100000" w14:sy="-100000" w14:kx="0" w14:ky="-1200000" w14:algn="tl"', '']) expect(bad(shadow(a)), a).toBe(false);
     for (const a of ['w14:blurRad="-5"', 'w14:blurRad="5pt"', 'w14:dist="99999999999999"', 'w14:dir="21600000"', 'w14:kx="5400000"', 'w14:sx="big"']) expect(bad(shadow(a)), a).toBe(true);
     expect(bad('<w14:scene3d><w14:camera w14:prst="orthographicFront"/><w14:lightRig w14:rig="threePt" w14:dir="t"/></w14:scene3d>')).toBe(false);
+    for (const x of ['<w14:alpha w14:val="500000"/>', '<w14:alpha w14:val="wide"/>', '<w14:lumMod w14:val="x"/>']) expect(bad(`<w14:textFill><w14:solidFill><w14:srgbClr w14:val="000000">${x}</w14:srgbClr></w14:solidFill></w14:textFill>`), x).toBe(true);
+    expect(bad('<w14:glow w14:rad="100"><w14:srgbClr w14:val="red"/></w14:glow>')).toBe(true);
     expect(bad('<w14:textOutline w14:w="9525"/>')).toBe(false);
     expect(bad('<w14:textOutline w14:w="20116801"/>')).toBe(true);
     expect(bad('<w14:textFill><w14:gradFill><w14:gsLst><w14:gs w14:pos="100001"/></w14:gsLst></w14:gradFill></w14:textFill>')).toBe(true);
@@ -114,12 +123,40 @@ describe('a group with something else stacked among its things', () => {
     const moved = docOf(readPptx(edited(b, (x) => { const e = spOf(x, 'C'); return x.replace(e, copyOf(e, 90, 200)); })));
     expect(inGroup(moved)).toEqual(['A', 'B', 'C']);
   });
+  it('keeps a picture itself, not a copy behind it', async () => {
+    const b = await saved((d) => {
+      d.addShape(box(100, { ...g, name: 'A', stack: 1 }));
+      d.addShape(box(90, { x2: 700, name: 'Between', stack: 2 }));
+      d.addShape({ kind: 'picture', x1: 300, y1: 100, x2: 340, y2: 130, src: PIC, name: 'Pic', ...g, stack: 3 });
+    });
+    const got = docOf(readPptx(edited(b, (x) => { const pic = /<p:pic>.*?<\/p:pic>/s.exec(x)![0], a = spOf(x, 'A'); return x.replace(a, copyOf(pic, 90, 200) + a); })));
+    expect(named(got, 'Pic').filter((s) => s.grp !== undefined).map((s) => Math.round(s.y1))).toEqual([100]);
+    expect(inGroup(got)).toEqual(['A', 'Pic']);
+  });
+  it('takes in a copy made inside it, and keeps the things outside the PowerPoint group', async () => {
+    const b = await saved(three);
+    for (const after of [true, false]) {
+      const got = docOf(readPptx(edited(b, (x) => { const e = spOf(x, 'B'), c = copyOf(e, 90, 20); return x.replace(e, after ? e + c : c + e); })));
+      expect(inGroup(got), String(after)).toEqual(['A', 'B', 'B', 'C']);
+      expect(new Set([...got.shapes.values()].flatMap((s) => s.grp ?? [])).size).toBe(1);
+    }
+  });
+  it('stays one of the things left when some of it is grouped with something else', async () => {
+    const b = await saved((d) => { three(d); d.addShape(box(95, { x2: 710, name: 'Between 2', stack: 4 })); d.addShape(box(800, { ...g, name: 'D', stack: 5 })); });
+    const got = docOf(readPptx(edited(b, (x) => {
+      const grp = /<p:grpSp>.*?<\/p:grpSp>/s.exec(x)![0], other = spOf(x, 'Between'), props = '<p:nvGrpSpPr><p:cNvPr id="95" name="New"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>';
+      return x.replace(other, '').replace(grp, `<p:grpSp>${props}${grp}${other}</p:grpSp>`);
+    })));
+    const of = (n: string) => named(got, n)[0].grp;
+    expect(of('C')).toBeDefined();
+    expect(of('D')).toBe(of('C'));
+  });
   it('keeps the group inside it that a table, picture or structure is in', async () => {
-    const src = `data:image/png;base64,${btoa(String.fromCharCode(...PNG))}`, path = { grp: 1, grpPath: [1, 2], grpName: 'Mine' };
+    const path = { grp: 1, grpPath: [1, 2], grpName: 'Mine' };
     const make = (d: Doc) => {
       d.addShape(box(100, { ...path, name: 'A', stack: 1 }));
       d.addShape(box(90, { x2: 700, name: 'Between', stack: 2 }));
-      d.addShape({ kind: 'picture', x1: 300, y1: 100, x2: 340, y2: 130, src, name: 'Pic', ...path, stack: 3 });
+      d.addShape({ kind: 'picture', x1: 300, y1: 100, x2: 340, y2: 130, src: PIC, name: 'Pic', ...path, stack: 3 });
       d.addShape({ kind: 'table', x1: 400, y1: 100, x2: 500, y2: 140, name: 'Tab', table: { rows: [[{ runs: [{ text: 'a' }] }, { runs: [{ text: 'b' }] }]], cols: [50, 50], lines: 'grid' }, ...path, stack: 4 } as unknown as Omit<Shape, 'id'>);
     };
     let b = await saved(make);
@@ -146,6 +183,15 @@ describe('a curved arrow on a shape', () => {
     expect([Math.round(r.head.x), Math.round(r.head.y)]).toEqual([400, 130]);
     expect(r.from).toBeDefined();
   });
+  it('stays where it is when a picture is deleted and only a copy of it is left', async () => {
+    const b = await saved((d) => {
+      const a = d.addShape(box(100, { name: 'From' })), p = d.addShape({ kind: 'picture', x1: 400, y1: 100, x2: 440, y2: 130, src: PIC, name: 'Pic' });
+      d.addArrow({ tail: { x: 180, y: 130 }, head: { x: 400, y: 115 }, sweep: 60, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', from: { shape: a.id, port: 1 }, to: { shape: p.id, port: 3 }, name: 'Curve' } as unknown as Omit<Arrow, 'id'>);
+    });
+    expect(arrow(b).r.to).toBeDefined();
+    const { r } = arrow(edited(b, (x) => { const pic = /<p:pic>.*?<\/p:pic>/s.exec(x)![0]; return x.replace(pic, copyOf(pic, 90, 200)); }));
+    expect([r.to, Math.round(r.head.y)]).toEqual([undefined, 115]);
+  });
   it('goes with the shape itself, moved, not with a copy behind it', async () => {
     const { r, d } = arrow(edited(await file(), (x) => { const to = spOf(x, 'To'); return x.replace(to, copyOf(to, 90, 200) + copyOf(to, Number(/id="(\d+)"/.exec(to)![1]), 50)); }));
     expect(Math.round(d.shapes.get(r.to!.shape)!.y1)).toBe(150);
@@ -167,6 +213,18 @@ describe('alt text', () => {
     expect(contentsAlt(d.contents())).toBe('Plus charge');
     d.bulk(() => { d.addShape(box(200)); });
     expect(contentsAlt(d.contents())).toBeUndefined();
+  });
+  it('typed in Word on a drawing of one shape is the drawing\'s', async () => {
+    const o = (alt?: string) => ({ kind: 'drawing', ...(alt ? { alt } : {}), contents: (() => { const d = new Doc(); d.bulk(() => plus(d)); return d.contents(); })() }) as unknown as DocObject;
+    const doc = (alt?: string) => { const d = newDocument(); return { ...d, runs: [objectRun(1, d.runs[0] ?? {})], objects: { 1: o(alt) } } as DocText; };
+    const deps = { picture: async () => ({ png: PNG, w: 40, h: 30, scale: 1 }) } as unknown as DocxDeps;
+    const altOf = async (b: Uint8Array) => { const got = Object.values((await readDocx(b)).doc.objects)[0]; return got.kind === 'drawing' ? [got.alt, got.contents.shapes[0].alt] : got.kind; };
+    const main = 'word/document.xml';
+    const b = await writeDocx(doc(), deps), files = unzipSync(b);
+    expect(strFromU8(files[main])).toContain('descr="Plus charge"');
+    expect(await altOf(b)).toEqual([undefined, 'Plus charge']);
+    expect(await altOf(zipSync({ ...files, [main]: strToU8(strFromU8(files[main]).replaceAll('descr="Plus charge"', 'descr="Typed in Word"')) }))).toEqual(['Typed in Word', 'Plus charge']);
+    expect(await altOf(await writeDocx(doc('Of the drawing'), deps))).toEqual(['Of the drawing', 'Plus charge']);
   });
   it('that only a shape\'s own tag has, in a file of an earlier version, is kept', async () => {
     const files = unzipSync(await saved((d) => { d.addShape(box(100, { alt: 'A box' })); }));

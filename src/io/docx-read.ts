@@ -1080,7 +1080,7 @@ class DocxReader {
           if (c.getElementsByTagNameNS('*', 'noFill').length) { out.noFill = true; break; }
           const al = c.getElementsByTagNameNS('*', 'alpha')[0];
           const v = al ? Number(al.getAttributeNS(al.namespaceURI, 'val') || al.getAttribute('w14:val') || 0) : 0;
-          if (v > 0) out.transparency = Math.round((v / 100000) * 100) / 100;
+          if (v > 0 && v <= 100000) out.transparency = Math.round((v / 100000) * 100) / 100;
           break;
         }
       }
@@ -4081,7 +4081,7 @@ class DocxReader {
       const contents = group ? retypedDiagram(structuredClone(m.contents), groupTexts(group)) : structuredClone(m.contents);
       // turned and flipped as a whole (Arrange > Rotate), on the picture or on the group of shapes
       const turn = xfrmTurn(kid(pic ? kid(pic, 'spPr') : kid(group!, 'grpSpPr'), 'xfrm'));
-      this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(m.frame ? { frame: structuredClone(m.frame) } : {}), ...(look ? { look } : {}), ...(float ? { float } : {}), ...wordPr, ...(contentsAlt(contents) ? {} : alt), ...turn, ...(m.ole ? { ole: m.ole } : {}), ...this.originalOf(m), ...(wordLook ? { wordLook: { ...wordLook, print: contentsPrint(contents) } } : {}) }, r);
+      this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(m.frame ? { frame: structuredClone(m.frame) } : {}), ...(look ? { look } : {}), ...(float ? { float } : {}), ...wordPr, ...altBeside(contents, alt.alt), ...turn, ...(m.ole ? { ole: m.ole } : {}), ...this.originalOf(m), ...(wordLook ? { wordLook: { ...wordLook, print: contentsPrint(contents) } } : {}) }, r);
       return;
     }
     // Word's own group of pictures (pictures kept together, such as a trace over its table): each picture where the group puts it
@@ -4720,7 +4720,7 @@ class DocxReader {
     const contents = structuredClone(m.contents);
     // alt text: a structure's own, not the description by SMILES written when it has none
     const descr = shape?.getAttribute('alt')?.trim() ?? '';
-    const alt = descr && !MADE_ALT.test(descr) && !contentsAlt(contents) ? { alt: descr } : {};
+    const alt = altBeside(contents, MADE_ALT.test(descr) ? '' : descr);
     return this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(m.ole ? { ole: m.ole } : {}), ...this.originalOf(m), ...alt, ...turn }, r) !== null || ctx.cell;
   }
 
@@ -4749,7 +4749,7 @@ class DocxReader {
       const natural = shownSize(own, 1, this.textW);
       if (Math.abs(natural.w - fullW) > 0.01 * fullW) scale = round(fullW / own.w, 1e4);
     }
-    const alt = keep.alt && !contentsAlt(contents) ? { alt: keep.alt } : {};
+    const alt = altBeside(contents, keep.alt);
     const wordLook = c && own && own.w > 0 && own.h > 0 ? { wordLook: { crop: c, print: contentsPrint(contents), w: own.w, h: own.h } } : {};
     return this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(look ? { look } : {}), ...(float ? { float } : {}), ...(ole ? { ole } : {}), ...turn, ...(keep.wordPr ? { wordPr: keep.wordPr } : {}), ...alt, ...wordLook }, r) !== null || ctx.cell;
   }
@@ -6222,6 +6222,14 @@ export function turnInGroup(inner: Turn, outer: Turn): Turn {
   return turnOf(deg + (h !== v ? -own : own), !!inner.flipH !== h, !!inner.flipV !== v);
 }
 
+/**
+ * The alt text a file gives a drawing, as the drawing's own beside what its contents have: none where a structure in it has some; for a
+ * lone shape's, the file's where it is another (typed in Word, or set for the drawing here).
+ */
+function altBeside(contents: Contents, alt: string | undefined): { alt?: string } {
+  const own = contentsAlt(contents);
+  return alt && (own === undefined || (!contents.atoms.length && own !== alt)) ? { alt } : {};
+}
 /** The alt text written for a structure with none of its own (structureAltText). */
 const MADE_ALT = /^Chemical structure( \(SMILES\): | or scheme$)/;
 
