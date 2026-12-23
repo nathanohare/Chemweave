@@ -116,7 +116,7 @@ import { bracketPartner, groupMembers, groupSelection, keepGroupsWhole, newBrack
 import { aromaticBondInRing, circleRing, circleRings, kekulize } from '../chem/aromatic';
 import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
 import { RING_VIEW_NAMES, depthCentres, hydrogensReadBy, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
-import { nextNumber as nextCompound, planNumbers, ROMAN_MOST, type NumberOptions } from '../chem/compound-numbers';
+import { nextNumber as nextCompound, numberConflicts, planNumbers, ROMAN_MOST, type NumberConflict, type NumberOptions } from '../chem/compound-numbers';
 import { endAt, startAt } from '../chem/arrow-ends';
 import { acrossWay, drawUndrawnH, givesProton, offUndrawn, onlyBondsToGive, originOf, restsOn, undrawnAt, undrawnCount, undrawnWays, type UndrawnH } from '../chem/undrawn-hydrogens';
 import { arrowClash, arrowPath, bendSide, halfHead, isSBez, cleanUpArrow, drawnEnd, endCentre, endPointToward, handStart, headEnd, isAtomSymbol, PAIR_HALF, PAIR_SIZE, DOT_SIZE, unpairedOn, pairsOn, isLonePair, pairBox, pairOwner, pairWay, pushArrow, pushEndAt, pushPins, sameEnd, symbolAt, symbolDir, symbolPin, symbolSpot, tailEnd, signReach, symbolShown, SMALL_HEAD, type PushArrow, type PushEnd } from '../chem/mechanism';
@@ -8857,6 +8857,13 @@ export class Editor {
     r.view.ox = r.width / 2 - ((box.x1 + box.x2) / 2) * s;
     r.view.oy = r.height / 2 - ((box.y1 + box.y2) / 2) * s;
     this.requestScene();
+  }
+
+  /** What Number Compounds would replace that may not be a compound's number, with these choices (numberConflicts): asked about first. */
+  numberConflicts(opts: NumberOptions): NumberConflict[] {
+    const plan = planNumbers(this.doc, this.fullMeasure(), this.sel.atoms, opts);
+    // (roman numerals that would run out number nothing)
+    return (opts.style === 'roman' || opts.style === 'ROMAN') && plan.last > ROMAN_MOST ? [] : numberConflicts(this.doc, plan, opts);
   }
 
   /**
