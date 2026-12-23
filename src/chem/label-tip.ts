@@ -12,7 +12,7 @@ import { aloneGraph, ionCharge } from './species';
 import { joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { graphSmilesOf } from './group-smiles';
 import { hapticReading } from './molfile';
-import { metalOxide } from './metal-oxides';
+import { metalCompound } from './metal-oxides';
 import { metalEnds } from './later-joins';
 
 import { ligandByAbbr } from './ligands';
@@ -100,7 +100,7 @@ export function labelTip(label: string, ext: number[] = [1], group?: string, joi
   const given = givenPairs(g, text, { ext: Math.round(sum) });
   const formula = groupFormula(given ?? g, ion ? 0 : sum);
   // (nor has a metal's oxide a place to join)
-  if ((ion && !ext.length) || (!own && !charge && taken === 0 && metalOxide(text))) return { smiles: graphSmilesOf(g), formula, name: undefined };
+  if ((ion && !ext.length) || (!own && !charge && taken === 0 && metalCompound(text))) return { smiles: graphSmilesOf(g), formula, name: undefined };
   // (drawn with each such ligand's bond to the metal dative, N->[Pt], so the picture shows the same
   // hydrogens as the formula; review of PR #1083; read as Expand Label draws it (drawnComplex), so a
   // cod or nbd, bonded side-on, is beside its metal, never on it by one carbon)
@@ -205,6 +205,6 @@ export function labelTipBonds(doc: Doc, a: Atom): number[] {
   // (a metal's sulfate or carbonate with no bond, CuSO4 or Fe2(CO3)3, is the whole compound; SnBu3 or MgBr is a group still)
   if (!bonds.length && a.label && !a.group && /^[A-Z][a-z]?[23]?(?:SO[34]|CO3|PO4|\((?:SO[34]|CO3|PO4)\)[2-4])$/.test(a.label.trim()) && isMetalLabel(a.label)) return [];
   // (a metal's oxide on its own, Mn2O7, is a whole compound, with no bond to give; one that isn't read, V6O13, has no tooltip)
-  if (a.label && !a.group && metalOxide(a.label) !== undefined) return [0];
+  if (a.label && !a.group && metalCompound(a.label) !== undefined) return [0];
   return [1];
 }

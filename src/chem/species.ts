@@ -19,7 +19,7 @@ import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
 import { atomLabelGraph, chargedDiatomic, digitsCountAtoms, isGenericLabel, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, withoutRingPlace, type MiniGraph } from './labels';
 import { labelCharge } from '../label-charge';
-import { metalOxide } from './metal-oxides';
+import { metalCompound } from './metal-oxides';
 import { SPECIES_BY_NAME, type SpeciesEntry, type SpeciesKind } from './species-list';
 import { arrowTexts } from './arrow-text';
 import { reagentPieces } from './stoichiometry';
@@ -569,7 +569,7 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
     const metals = readMetalSalt(body);
     if (metals) return metals;
     // (Mn2O7, Fe3O4, CrO2Cl2; not an abbreviation someone defined under that name)
-    const oxide = NICKNAMES[body] ? undefined : metalOxide(body);
+    const oxide = NICKNAMES[body] ? undefined : metalCompound(body);
     if (oxide !== undefined) return oxide && { body, written: 0, charge: 0, graph: oxide, kind: 'formula' };
   }
   return readFormula(body, written) ?? (opts.fragments && !written ? readFragment(body) : null);

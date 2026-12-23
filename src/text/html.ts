@@ -348,8 +348,9 @@ export const paleColor = (c: string): boolean => pale(colorChannels(c) ?? [0, 0,
 export function fillOf(e: Element): 'dark' | 'pale' | null {
   const old = e.getAttribute('bgcolor')?.trim();
   // (bgcolor's color may be written without its #)
-  // (of background and background-color, the one written last: each sets the color over the other)
-  const last = declarations(e.getAttribute('style') ?? '').map((d) => d.slice(0, Math.max(0, d.indexOf(':'))).trim().toLowerCase()).filter((p) => p === 'background' || p === 'background-color').pop();
+  // (of background and background-color, the one marked !important or else written last: each sets the color over the other)
+  const set = declarations(e.getAttribute('style') ?? '').map((d) => ({ name: d.slice(0, Math.max(0, d.indexOf(':'))).trim().toLowerCase(), important: /!\s{0,20}important\s{0,20}$/i.test(d) })).filter((d) => d.name === 'background' || d.name === 'background-color');
+  const last = (set.filter((d) => d.important).pop() ?? set.pop())?.name;
   const color = styleDecl(e, 'background-color'), short = styleDecl(e, 'background');
   const css = ((last === 'background' ? short ?? color : color ?? short) ?? (old && /^(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(old) ? `#${old}` : old) ?? '')
     // (a picture written in the style, however long, is no color)

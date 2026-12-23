@@ -1628,7 +1628,7 @@ class CdxmlWriter {
     // (O2, O3 or N2 typed with its − on it, with no bonds: every atom of the ion, as with the charge beside it)
     if (heavy && this.typedChain(n, a, label, donations)) return;
     // (H2+, H2− and H3+ are more than one atom: not one hydrogen with that charge)
-    if (heavy && /^H\d[+\-−]$/.test(label.trim())) { n.removeAttribute('Element'); n.setAttribute('NodeType', 'Unspecified'); return; }
+    if (heavy && /^[HDT]\d[+\-−]$/.test(label.trim())) { n.removeAttribute('Element'); n.setAttribute('NodeType', 'Unspecified'); return; }
     if (heavy) {
       // e.g. "NH" typed as a label: an element with its hydrogens
       n.setAttribute('Element', String(g.atoms[0].z));

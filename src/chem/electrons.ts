@@ -195,6 +195,40 @@ export function roman(n: number): string {
 /** The most ligands a metal's label is read for (coordination numbers above 12 are rare; 24 leaves room for bridging counts). */
 const MAX_LABEL_LIGANDS = 24;
 
+/** The metal and the ligands before a sulfonate, carboxylate or aryloxide of its label: PdCl2, Pd(PPh3)2Cl, CuOH. */
+const BEFORE_ANION = /^[A-Z][a-z]?(?:(?:\([A-Za-z\d-]{1,12}\)|OH|Cl|Br|I|F)\d?){0,6}/;
+/** An organic group, bare or in brackets, to the end of its label, the next brackets or the SO3 it is on. */
+const ORGANIC = /(?:CF3|CH3|C2H5|C3H7|Me|Et|Ph|Tol|(?:[234omp]-)?(?:Me|CH3|MeO|NO2|Cl|Br|F)?C6H4(?:Me|CH3|OMe|NO2|Cl|Br|F)?|C6[HF]5|C4F9|(?:[nit]-?)?(?:Pr|Bu)|Bn|Cy|Mes)(?=$|[([)]|SO3)/y;
+/**
+ * A metal's label with a sulfonate, carboxylate or aryloxide written out, AgMeSO3, PdCl2SO3Ph, CuOCOCF3 or PdOC6H4Me, as
+ * one −1 ligand, (OMs), (OAc) or (OPh), as the label reader joins it (labels.ts, metalAnions); and a sulfite before
+ * other ligands, PdSO3(PPh3)2, in brackets.
+ */
+function organicAnions(label: string): string {
+  const start = BEFORE_ANION.exec(label)?.[0].length;
+  if (!start) return label;
+  /** Where an organic group from `at` ends, with its brackets; -1 for none. */
+  const organic = (at: number): number => {
+    const open = label[at] === '(' ? 1 : 0;
+    ORGANIC.lastIndex = at + open;
+    const m = ORGANIC.exec(label), end = m ? at + open + m[0].length : -1;
+    return end < 0 || !open ? end : label[end] === ')' && !/\d/.test(label[end + 1] ?? '') ? end + 1 : -1;
+  };
+  const ends = (at: number): boolean => at > 0 && (at === label.length || /[([]/.test(label[at]));
+  const as = (name: string, end: number) => `${label.slice(0, start)}(${name})${label.slice(end)}`;
+  const first = organic(start);
+  if (first > 0 && label.startsWith('SO3', first) && ends(first + 3)) return as('OMs', first + 3);
+  if (/^(?:SO3|O3S|OCO)/.test(label.slice(start))) {
+    const end = organic(start + 3);
+    if (ends(end)) return as(label.startsWith('OCO', start) ? 'OAc' : 'OMs', end);
+  }
+  let aryl = label[start] === 'O' && /C6H4/.test(label.slice(start + 1, start + 12)) ? organic(start + 1) : -1;
+  // (with a sulfonate on the ring, PdOC6H4SO3Me)
+  if (aryl > 0 && label.startsWith('SO3', aryl)) aryl = organic(aryl + 3);
+  if (ends(aryl)) return as('OPh', aryl);
+  return label.replace(/^([A-Z][a-z]?)SO3(?=\()/, '$1(SO3)');
+}
+
 /**
  * Formula-style metal labels with their ligands written in (PdCl2, Pd(PPh3)4, RhCl(PPh3)3): the
  * metal and its ligands, or null when the label isn't one metal followed by ligands. (A charge typed at
@@ -225,10 +259,7 @@ function metalLabelParts(label: string, charged = false): LabelParts | null {
     charged = true;
   }
   if (!NICKNAMES[label]) label = metalFormula(wholeComplex(label) ?? label);
-  // (AgMeSO3, CuSO3Ph and CuCF3SO3: one sulfonate each, a −1 ligand as OMs is; labels.ts, metalAnions)
-  label = label.replace(/^([A-Z][a-z]?(?:\([A-Za-z\d-]{1,12}\)\d?){0,4}(?:OH|Cl|Br|I|F)?)(?:(?:CF3|CH3|Me|Et|Ph|Tol|C6H4(?:Me|CH3)|C6[HF]5|C4F9|(?:[nit]-?)?(?:Pr|Bu)|Bn|Cy|Mes)SO3|SO3(?:CF3|CH3|Me|Et|Ph|Tol|C6H4(?:Me|CH3)|C6[HF]5|C4F9|(?:[nit]-?)?(?:Pr|Bu)|Bn|Cy|Mes)|O3S(?:CF3|CH3|Me|Et|Ph|Tol|C6H4(?:Me|CH3)|C6[HF]5|C4F9|(?:[nit]-?)?(?:Pr|Bu)|Bn|Cy|Mes))(?=$|[([])/, '$1(OMs)').replace(/^([A-Z][a-z]?)SO3(?=\()/, '$1(SO3)')
-    // (and a carboxylate, CuOCOPh, as OAc is)
-    .replace(/^([A-Z][a-z]?(?:\([A-Za-z\d-]{1,12}\)\d?){0,4}(?:OH|Cl|Br|I|F)?)OCO(?:CF3|CH3|Me|Et|Ph|C6H5|(?:[nit]-?)?(?:Pr|Bu)|Bn|Cy|Mes)(?=$|[([])/, '$1(OAc)');
+  label = organicAnions(label);
   // L and Ln written before the metal ("LnPd", "L2Pd", "(L)nPd") aren't counted
   const m = /^([A-Z][a-z]?)(.*)$/.exec(label.trim().replace(/^(?:\(L\)|L)[nₙ\d₀-₉_]*\s*(?=[A-Z])/, ''));
   if (!m) return null;
@@ -987,7 +1018,8 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         const lz = elementNumber(lig);
         const c = (oxo || (trisulfide && !k)) && lz !== undefined && BARE_ION[lz] ? { l: 0, x: lowestValence(lz)!, hapto: undefined }
           // (an O2 beside an oxide is a peroxide, X₂: CrO(O2)2 is Cr(VI) (Greenwood & Earnshaw, 2nd ed., 1997, ch. 23))
-          : peroxo && lig === 'O2' ? { l: 0, x: 2, hapto: undefined } : labelClass(lig, parts!.orders[k], 0);
+          // (and so is one in a neutral complex, Ti(O2) or Pt(O2)(PPh3)2, as the label is drawn)
+          : lig === 'O2' && (peroxo || !chargeAt(m)) ? { l: 0, x: 2, hapto: undefined } : labelClass(lig, parts!.orders[k], 0);
         add(m, { name: lig, l: c.l, x: c.x, z: 0, hapto: c.hapto });
         xSoFar.set(m, xSoFar.get(m)! + c.x);
       }

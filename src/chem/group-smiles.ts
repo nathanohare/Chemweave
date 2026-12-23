@@ -332,7 +332,7 @@ function takesPair(doc: Doc, id: number, ids: ReadonlySet<number>): boolean {
   if (!GROUP_13.has(z)) return false;
   const lines = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b)), far = lines.map((b) => (b.a1 === id ? b.a2 : b.a1));
   if (!far.some((k) => ids.has(k))) return false;
-  const bridging = far.some((k) => { const x = doc.atoms.get(k)!; return ids.has(k) && !x.charge && HALIDE.test(x.label || SYMBOLS[x.z]) && (doc.adj.get(k) ?? []).filter((bid) => !outsideValence(doc.bonds.get(bid)!)).length > 1; });
+  const bridging = far.some((k) => { const x = doc.atoms.get(k)!; return ids.has(k) && x.charge !== 1 && HALIDE.test(x.label || SYMBOLS[x.z]) && (doc.adj.get(k) ?? []).filter((bid) => !outsideValence(doc.bonds.get(bid)!)).length > 1; });
   const charge = a.charge + (a.label ? atomLabelGraph(a, lines.length)?.atoms[0]?.charge ?? 0 : 0);
   return bridging || lines.length + bondsAt(doc, a) - doc.degree(id) - 3 + Math.min(0, charge) > 0;
 }
