@@ -287,6 +287,8 @@ export interface DocLayout {
   fields: Map<number, string>;
   /** Size each figure, picture and text box is shown at. */
   sizes: Map<number, { w: number; h: number }>;
+  /** The width each figure and picture has to fit in (one wider is shown smaller). */
+  rooms?: Map<number, number>;
   /** Each text box's text, laid out from the top left of the inside of the box. */
   boxes: Map<number, TextLayout>;
   /** The tables in the text. */
@@ -702,9 +704,10 @@ export class DocLayouter {
     // sizes of figures and pictures (fitting the width of the section each is in)
     const objWidth = new Map<number, number>();
     paraRuns.forEach((runs, p) => { for (const r of runs) if (r.obj !== undefined) objWidth.set(r.obj, widthOf(p)); });
-    const sizes = new Map<number, { w: number; h: number }>();
+    const sizes = new Map<number, { w: number; h: number }>(), rooms = new Map<number, number>();
     for (const [k, o] of Object.entries(t.objects)) {
       const room = objWidth.get(Number(k)) ?? textW;
+      if (o.kind === 'drawing' || o.kind === 'picture') rooms.set(Number(k), room);
       if (o.kind === 'drawing') sizes.set(Number(k), shownSize(drawingOwnSize(o, () => this.deps.drawingSize(o.contents, t.drawingStyle)), o.scale ?? 1, room));
       else if (o.kind === 'picture') sizes.set(Number(k), shownSize({ w: o.w, h: o.h }, o.scale ?? 1, room));
     }
@@ -743,7 +746,9 @@ export class DocLayouter {
         if (n?.kind !== 'drawing' && n?.kind !== 'picture') continue;
         const [l, , r] = lookExtent(lookOf(n));
         const own = n.kind === 'drawing' ? drawingOwnSize(n, () => this.deps.drawingSize(n.contents, t.drawingStyle)) : { w: n.w, h: n.h };
-        sizes.set(x.obj!, shownSize(own, n.scale ?? 1, Math.max(6, room - l - r)));
+        const most = Math.max(6, room - l - r);
+        rooms.set(x.obj!, most);
+        sizes.set(x.obj!, shownSize(own, n.scale ?? 1, most));
       }
     };
     // (in a text box, between its inner margins)
@@ -1592,7 +1597,7 @@ export class DocLayouter {
     stackFloats(objects, t);
     // the structures and pictures in the text boxes and notes, for picking them (each is drawn with its box or note)
     for (const o of objects.slice()) pushAll(objects, boxObjects(t, { boxes, sizes, notes }, o));
-    return { text: textLayout, pages, objects, fields, sizes, boxes, tables, maths, paraTops, aheadTops: new Map(), pageW: maxW, pageH: maxH, textW: g0.textW, cols: { n: g0.cs.n, w: g0.textW, x: g0.colX }, notes, noteRules, lineNums, frames, hfs, changeBars };
+    return { text: textLayout, pages, objects, fields, sizes, rooms, boxes, tables, maths, paraTops, aheadTops: new Map(), pageW: maxW, pageH: maxH, textW: g0.textW, cols: { n: g0.cs.n, w: g0.textW, x: g0.colX }, notes, noteRules, lineNums, frames, hfs, changeBars };
   }
 
   /**

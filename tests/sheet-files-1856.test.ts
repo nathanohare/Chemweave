@@ -291,5 +291,6 @@ describe('Spreadsheet .xlsx files', () => {
     };
     const out = pruneRichValues(rich, new Set([2]))!;
     expect(out.rich.trees[2].parts.map((p) => p.path)).toEqual([rel, media(2)]);
+    expect(out.rich.trees[2].rels.map((r) => r.id)).toEqual(['rId2']);
   });
 });

@@ -272,7 +272,7 @@ export function pruneRichValues(rich: RichValues, used: Set<number>): { rich: Ri
       grew = false;
       for (const r of rels) if (!r.external && reach.has(partKey(r.from)) && !reach.has(partKey(r.target))) { reach.add(partKey(r.target)); grew = true; }
     }
-    return { ...tree, parts: parts.filter((p) => reach.has(partKey(p.path))), rels: rels.filter((r) => reach.has(r.from)) };
+    return { ...tree, parts: parts.filter((p) => reach.has(partKey(p.path))), rels: rels.filter((r) => reach.has(partKey(r.from))) };
   });
   const types = rich.metadata.types.filter((t) => futures.has(t.name)).map((t) => ({ ...t, future: elementXml(futures.get(t.name)!.documentElement) }));
   const remapped = blocks.map((b) => b.map(([name, v]): [string, number] => [name, keptV.get(name)!.get(v)!]));
