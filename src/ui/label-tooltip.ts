@@ -112,7 +112,7 @@ export class LabelTooltip {
 }
 
 /** Elements whose symbol and a digit is a molecule, not an ion. */
-const DIATOMIC = new Set(['H', 'N', 'O', 'F', 'Cl', 'Br', 'I', 'P', 'S', 'C', 'Se', 'Te', 'B']);
+const DIATOMIC = new Set(['H', 'N', 'O', 'F', 'Cl', 'Br', 'I', 'P', 'S', 'C', 'Se', 'Te', 'B']); // duplicate-ok: elements that make E2 molecules and ions, not the light nonmetals of an NMR rule
 
 /** A formula with its counts as subscripts and the charge as a superscript (a charge of more than one is the number after a space, C4H12N2 2+, or after a closing bracket, [Cu(NH3)4]2+). */
 export function formulaHtml(formula: string): string {
