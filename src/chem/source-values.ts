@@ -204,7 +204,7 @@ export function pastConditions(text: string): string {
 /** The word gas or vapor as the state a density is of, not the start of another word ("gas-free", "vapor-tight"). */
 const STATE = /^(?:(?:as|in|for|of|the|an?|cold|dry|relative|saturated) ){0,3}(?:gas(?:eous|es)?|vapou?rs?)(?:[ -]phase| state)?( density| specific gravity)?(?![-\w])/i;
 /** What a gas's density is compared with, at the start of a text. */
-const AGAINST_AIR = /^(?:(?:vs\.?|versus|against|(?:relative|rel\.?|compared|referred|with respect) (?:to|with)) ?(?:(?:dry|atmospheric) )?air\b|(?:taking )?air ?(?:[=:]|equals|as|is)? ?1(?:\.0{1,6})?(?!\d|\.\d)|air ?[)\]]|(?:times )?that of air\b|times (?:(?:lighter|heavier|denser) than|as (?:heavy|dense|light) as) (?:dry )?air\b|(?:H2|hydrogen) ?= ?1(?:\.0{1,6})?(?!\d|\.\d))/i;
+const AGAINST_AIR = /^(?:(?:vs\.?|versus|against|(?:relative|rel\.?|compared|referred|with respect) (?:to|with)) ?(?:(?:dry|atmospheric) )?air\b(?!-free)|(?:taking )?air ?(?:[=:]|equals|as|is)? ?1(?:\.0{1,6})?(?!\d|\.\d)|air ?[)\]]|(?:times )?that of air\b(?!-free)|times (?:(?:lighter|heavier|denser) than|as (?:heavy|dense|light) as) (?:dry )?air\b(?!-free)|(?:H2|hydrogen) ?= ?1(?:\.0{1,6})?(?!\d|\.\d))/i;
 /** Whether the text after "vapor density" gives something of its own, a number or words ("(air = 1): 3.2", ": approx. 1.6", ": no data"): not only what it was measured at or against. */
 function saysItsOwn(rest: string): boolean {
   // (up to the next part, or the bracket that closes round it; "vapor density, air = 1: 1.6" goes on)
@@ -238,7 +238,7 @@ function nextValue(after: string): number {
   return cuts.find((at, i) => hasNumber(after.slice(at + 1, cuts[i + 1] ?? after.length))) ?? after.length;
 }
 /** A gas's or vapor's tag further on in a density's own text: "(cold gas)", "(colorless, flammable gas)", "(relative gas density)", "(air = 1)", "/Gas/". */
-const GAS_TAGGED = /\( ?(?:[a-z]+ ){0,2}(?:gas(?:eous|es)?|vapou?rs?) ?(?:[),]|at\b|@)|\((?![^()]{0,60}\bliq)[a-z][a-z ,-]{0,60}[ -](?:gas|vapou?r) ?\)|, ?(?:(?:colou?rless|odou?rless|(?:non)?flammable|toxic|pale|yellow|green|brown|red|[a-z]{3,9}ish)(?:, ?|[ -])){1,4}(?:gas|vapou?r) ?(?=$|[,;.)])|\b(?:gas|vapou?r) (?:density|phase) ?(?=$|[,;.)\]])|\bair ?= ?1(?:\.0{1,6})?(?!\d|\.\d)|\b(?:vs\.?|relative to|compared (?:to|with)) ?air\b|\/ ?(?:gas(?:eous)?|vapou?r) ?\//i;
+const GAS_TAGGED = /\( ?(?:[a-z]+ ){0,2}(?:gas(?:eous|es)?|vapou?rs?) ?(?:[),]|at\b|@)|\((?![^()]{0,60}\b(?:liq|(?:under|in|with|by|to|into|from|an|the|releases?|evolves?|forms?) ))[a-z][a-z ,-]{0,60}[ -](?:gas|vapou?r) ?\)|, ?(?:(?:colou?rless|odou?rless|(?:non)?flammable|toxic|pale|yellow|green|brown|red|[a-z]{3,9}ish)(?:, ?|[ -])){1,4}gas ?(?=$|[,;.)])|\b(?:gas|vapou?r) (?:density|phase) ?(?=$|[,;.)\]])|\bair ?= ?1(?:\.0{1,6})?(?!\d|\.\d)|\b(?:vs\.?|relative to|compared (?:to|with)) ?air\b(?!-free)|\/ ?(?:gas(?:eous)?|vapou?r) ?\//i;
 /** Whether what follows a density says straight away that it is a gas's or vapor's: "0.637, 20 C, GAS", "1.25 (20 °C) (gas)", "1.59, 20 °C, vs. air". */
 function gasFollows(after: string): boolean {
   // (a range's second number first)
@@ -264,7 +264,7 @@ function labelBefore(before: string): string {
 /** A gas or vapor named before a value as what it is of: "Vapor density:", "Gas-phase density:", "Gas: 1.2", "RVD: 2.5"; not "vapor pressure", "gas oil" or "evaporates". */
 const GAS_LABEL = /\b(?:gas(?:eous|es)?|vapou?rs?|vap\.)(?![\w]|-(?!phase)| ?(?:pressure|chromatogra|oil|evolution|constant|pycnomet|cylinder))|\bR?VD ?[:=]/i;
 /** Air named before a value as what it is compared with: "Density relative to air:", "Relative density (Air):", "Density, air = 1:"; not "density in air" or "(air-dried)". */
-const AIR_LABEL = /(?:\bto|\bthan|\bvs\.?|\bagainst|\bcompared with) ?air\b|[([] ?air ?[)\]:,]|\bair ?=/i;
+const AIR_LABEL = /(?:\bto|\bthan|\bvs\.?|\bagainst|\bcompared with) ?air\b(?!-free)|[([] ?air ?[)\]:,]|\bair ?=/i;
 
 /**
  * Whether a density is a gas's or a vapor's, from the text before it and after it in its clause: named
@@ -302,14 +302,17 @@ export const plainDegrees = (text: string): string => text
  * A density's text as both readers take it apart: degrees written plainly, a
  * semicolon inside brackets as a comma ("(20 °C; 1 atm)"), "gL-1" and "g.dm-3" as "g L-1" and "g dm-3", and a part that only
  * names the state joined to the value before it ("0.637, 20 °C; gas", "0.637 at 20 °C. Gas"), unless
- * the part after it is a value of the gas's own ("; vapor; 3.4"), not the liquid's ("; gas; 1.27 (liquid)").
+ * the part after it is a value of the gas's own ("; vapor; 3.4"), not a temperature or pressure ("; gas; 20 °C") or the liquid's value ("; gas; 1.27 (liquid)").
  */
 export const densityText = (text: string): string => plainDegrees(text)
   .replace(/[⁄∕]/g, '/')
   .replace(/\([^()]{0,200}\)/g, (m) => m.replaceAll(';', ','))
   .replace(/(\d ?)(k?g)[.·⋅]?(?=(?:L|[cd]?m) ?[-−⁻] ?[13¹³])/gi, '$1$2 ')
   .replace(/\bsat(?:d|urated)?\.\s?(?=vapou?rs?\b|gas\b)/gi, 'saturated ')
-  .replace(/[;.]\s{0,9}(?=\(?(?:gas(?:eous)?|vapou?r)(?:[ -]phase)?\)?\s{0,9}(?:\.?$|[;.](?!\s{0,9}[<>~≈]?\s?\d(?![^;]{0,60}\bliq))(?![^;]{0,40}(?:\bair\b|g\s?\/\s?L))))/gi, ', ');
+  .replace(/[;.]\s{0,9}(?=(\(?(?:gas(?:eous)?|vapou?r)(?:[ -]phase)?\)?\s{0,9})(?:\.?$|[;.](?!\d)))/gi, (m, state: string, at: number, all: string) => {
+    const next = all.slice(at + m.length + state.length + 1, at + m.length + state.length + 200).split(';')[0];
+    return (hasNumber(next) && !/\bliq/i.test(next)) || /\bair\b|g\s?\/\s?L/i.test(next.slice(0, 40)) ? m : ', ';
+  });
 
 /**
  * A remark between slashes after a density ("1.77 /Sodium hypophosphite monohydrate/"), as HSDB writes

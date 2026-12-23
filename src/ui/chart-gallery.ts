@@ -44,7 +44,7 @@ export function chartTip(k: ChartKind): string {
 /** What the "i" by the pane's title says; `example`: nothing selected can be charted, so the pictures show example numbers; `words`: only the charts of names can be drawn from it. */
 function galleryTip(example: boolean, words = false): string {
   const from = words
-    ? 'The cells selected hold no numbers: the charts that count names are drawn from them, and the others use example numbers.'
+    ? 'The pictures are drawn from cells with no numbers: the charts that count names show those cells, and the others use example numbers.'
     : example
     ? 'These charts use example numbers: select cells with numbers, with their header row, to chart those.'
     : 'These charts are drawn from the cells selected, with their header row.';

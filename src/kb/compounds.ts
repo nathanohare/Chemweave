@@ -295,12 +295,12 @@ export function densityCell(text: string | undefined, name = ''): ValueNote | nu
     // (nor a solution's, "1.26 at 23 °C /TECHNICAL 47% WATER SOLUTION/", or another salt's)
     if (anotherSubstance(about, name) || solutionNamed(t.slice(start, at))) continue;
     // (nor one whose label has another unit than g/mL, "Density (g/L): 1.25", "Density (g/L, 20 °C): 1.25")
-    const labelUnit = m[3] ? null : /(?:^|[\s(,])((?:[km]?g|lbs?) ?\/ ?[a-z]{1,3}\^?[3³]?)(?![a-z\d])[^:=;]{0,30}[:=] ?$/i.exec(before);
+    const labelUnit = m[3] ? null : /(?:^|[\s(,])((?:[km]?g|lbs?) ?\/ ?[a-z]{1,3}\^?[3³]?)(?![a-z\d])(?:(?!densit|gravity)[^:=;]){0,30}[:=] ?$/i.exec(before);
     if (labelUnit && unitAfterNumber(` ${labelUnit[1]}`) !== 'g/mL') continue;
     // (a number with no unit read and a unit of mass per volume after it that this reading doesn't
     // take, "1.2 g/dL", "1.2 (g/L)": that is the number's unit, not g/mL; "1050 (kg/m3)" is kg/m³)
     const after3 = m[3] ? null : unitAfterNumber(t.slice(end).replace(SLASH_REMARK, ' '));
-    if (after3 === 'other') { otherUnit = true; continue; }
+    if (after3 === 'other') { otherUnit ||= /^[^;]{0,40}\bk?g ?(?:\/ ?|)(?:l|m\^?[3³])\b/i.test(t.slice(end, end + 60)); continue; }
     const unit = (m[3] ?? '').toLowerCase().replace(/\s+/g, '');
     // g/L is a gas's unit, but sources also write it for a liquid's g/mL ("1.368 g/L at 242 °C"):
     // which one can't be told, so that value is left to the note ("1.977 g/L at 0 °C; 0.789 g/mL" gives the second)

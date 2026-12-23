@@ -89,7 +89,7 @@ describe('a gas\'s density with other things said of it', () => {
   });
   it('is told by a remark that ends in gas', () => {
     none(['1.25 (colorless, flammable gas)', '1.25 (colorless, odorless gas)', '1.25 (pale yellow-green gas)', '1.25, 20 °C, colorless gas', '1.25 g/cm3 (sat. vapor)', '14.4 times lighter than air', '2.5 times heavier than air']);
-    both(0.98, ['0.98 (liquid under its own vapor)', '0.98 (colorless liquid)']);
+    both(0.98, ['0.98 (stored under inert gas)', '0.98 at 25 °C, reddish vapor', '0.98 (liquid under its own vapor)', '0.98 (colorless liquid)']);
   });
   it('is told by its label, with a remark or a temperature in it', () => {
     none(['Vapor density, lit.: 1.2', 'Gas density, est.: 1.2', 'Density (air, 20 °C): 1.5', 'Density compared with air: 1.5', 'Density (g/L, 20 °C): 1.25', 'Density (lb/gal): 8.3', 'Density (kg/m^3): 1.2', 'Relative density (g/L): 1.25', '1.25 at 1.013e5 Pa (g/L)', '1.25 at 760 mm. Hg (g/L)', '1.25 deg. C']);
@@ -99,8 +99,11 @@ describe('a gas\'s density with other things said of it', () => {
   it('is not the value before it, where the gas has one of its own', () => {
     both(0.637, ['0.637 at 20 °C; vapor; 3.4', '0.637 g/mL at 20 °C; gas; 1.2 (20 °C)', '0.637 g/mL; vapor; 2.1', '0.637 g/mL; vapor; 1.6 (air = 1)']);
     both(1.27, ['0.637 at 20 °C; gas; 1.27 (liquid)']);
-    none(['0.637 at 20 °C; gas;', '0.637 at 20 °C; gas; odorless']);
+    both(0.637, ['0.637; vapor; density 3.4', '0.637 at 20 °C; vapor; about 3.4']);
+    none(['0.637 at 20 °C; gas;', '0.637 at 20 °C; gas; odorless', '1.25; gas; 20 °C', '0.637 at 20 °C; vapor; 101.3 kPa', '1.25. Gas. 20 °C', '1.25; gas; 760 mm Hg']);
     both(0.79, ['1.25 g/L at 0 °C; 0.79 (water = 1)']);
+    expect(kb('1.2 (g/100 mL); 0.98 at 20 °C')).toBe(0.98);
+    expect(kb('Solubility (g/L) low, density: 1.05')).toBe(1.05);
   });
 });
 
