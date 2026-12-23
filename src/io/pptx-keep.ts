@@ -100,8 +100,8 @@ const LIMITS: Record<string, [least: number, most: number]> = {
 };
 /** Whether a value is a whole number in what LIMITS allows it. */
 const inLimits = (name: string, v: string): boolean => /^\s*[+-]?\d{1,12}\s*$/.test(v) && Number(v) >= LIMITS[name][0] && Number(v) <= LIMITS[name][1];
-/** Whether an attribute of DrawingML's that must be a number isn't one ("wide", "NaN", hundreds of digits), which PowerPoint calls damaged (a light's dir is a word, 20.1.5.9 lightRig). */
-const badNumber = (a: Attr): boolean => !a.prefix && NUMBER_ATTRS.has(a.name) && !(a.name === 'dir' && a.ownerElement?.localName === 'lightRig') && (Object.hasOwn(LIMITS, a.name) ? !inLimits(a.name, a.value) : !/^\s*[+-]?\d{1,12}(\.\d{1,12})?(%|mm|cm|in|pt|pc|pi)?\s*$/.test(a.value));
+/** Whether an attribute of DrawingML's that must be a number isn't one ("wide", "NaN", hundreds of digits), which PowerPoint calls damaged (a light's dir is a word, 20.1.5.9 lightRig, and so is an arrowhead's w, 20.1.8.38 headEnd). */
+const badNumber = (a: Attr): boolean => !a.prefix && NUMBER_ATTRS.has(a.name) && !(a.name === 'dir' && a.ownerElement?.localName === 'lightRig') && !(a.name === 'w' && /^(head|tail)End$/.test(a.ownerElement?.localName ?? '')) && (Object.hasOwn(LIMITS, a.name) ? !inLimits(a.name, a.value) : !/^\s*[+-]?\d{1,12}(\.\d{1,12})?(%|mm|cm|in|pt|pc|pi)?\s*$/.test(a.value));
 /** Whether an element of DrawingML's, or one inside it, holds a value it can't have: such a number, a color that is none, a size of a bullet or a space that is none. */
 function badValues(el: Element): boolean {
   return [el, ...Array.from(el.getElementsByTagName('*'))].some((e) => {
@@ -113,6 +113,15 @@ function badValues(el: Element): boolean {
     const pct = /^(buSzPct|spcPct)$/.test(e.localName) ? /^\s*(\d{1,9}(\.\d{1,12})?)%\s*$/.exec(v ?? '') : null;
     return /^(buSzPts|buSzPct|spcPts|spcPct)$/.test(e.localName) && !inLimits(e.localName, pct ? String(Math.round(Number(pct[1]) * 1000)) : v ?? '');
   });
+}
+/**
+ * A level of a file's text styles (a:lvl1pPr...) without the numbers a paragraph's or its text's settings can't have; null when it still
+ * holds a value that it can't.
+ */
+export function withoutBadNumbers(level: Element): Element | null {
+  const el = level.cloneNode(true) as Element;
+  for (const e of [el, ...Array.from(el.children).filter((k) => k.localName === 'defRPr')]) for (const a of Array.from(e.attributes)) if (badNumber(a)) e.removeAttributeNode(a);
+  return badValues(el) ? null : el;
 }
 const attrText = (el: Element, skip: Set<string>) => Array.from(el.attributes).filter((x) => !x.prefix && !skip.has(x.name) && !badNumber(x)).map((x) => ` ${x.name}="${x.value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}"`).join('');
 

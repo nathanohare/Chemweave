@@ -55,7 +55,7 @@ import { FADE, SHADE, tint } from '../colours';
 import { transitionXml, readTransition, timingXml, highlightParts, partHolds, expandParas, targetKey, mainAnims, triggerSeqs, type Transition, type Anim, type AnimTarget, type LinesOf, type MediaTiming } from '../deck/animation';
 import { MEDIA_EXT } from '../deck/media';
 import { effectsXml } from './pptx-effects';
-import { applyColorMods, systemColorHex } from './dml-color';
+import { applyColorMods, themeSlotHex } from './dml-color';
 import { viewPropsXml, slideGuidesExt } from '../deck/guides';
 import { handoutMasterXml, notesMasterXml } from '../deck/notes-pages';
 import { showPrXml, custShowsXml } from '../deck/show-setup';
@@ -974,7 +974,7 @@ class Writer {
       const scheme = doc.getElementsByTagName('parsererror').length ? null : doc.getElementsByTagNameNS(NS.a, 'clrScheme')[0];
       for (const slot of Array.from(scheme?.children ?? [])) {
         const v = slot.firstElementChild;
-        if (v) this.themeSlots[slot.localName] = v.localName === 'sysClr' ? systemColorHex(v) : v.getAttribute('val') ?? '';
+        if (v) this.themeSlots[slot.localName] = themeSlotHex(v) ?? '';
       }
     }
     const slots = this.themeSlots;

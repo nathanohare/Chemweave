@@ -47,7 +47,7 @@ import { placedSrc } from '../render/upright';
 import { PICTURE_EXT, EXT_PICTURE, canonicalPicture, cleanExt, sniffPicture } from './picture-parts';
 import { cropKeeps, wholeSize } from '../render/crop';
 import { tidyFx } from '../render/picture-fx';
-import { applyColorMods, dmlDegrees, dmlFraction, opacityOf, partsColorHex, systemColorHex, themeColorHex } from './dml-color';
+import { applyColorMods, dmlDegrees, dmlFraction, opacityOf, partsColorHex, systemColorHex, themeColorHex, themeSlotHex } from './dml-color';
 import { readAdjustGd, readPictureFx, withLayerFx } from './picture-xml';
 import { layoutText, caretPos, ASCENT, PPT_SINGLE } from '../text/layout';
 import { Master, SlideSize, LayoutId, firstSlideNumber, type TemplateArt, type ArtLayer, type KeptRel, type KeptXmlPart, type NotesKept, defaultMaster, textStyles, slideDrawingStyle, slideBackground, slideColours, hasLayout, newLayoutId, deckLayouts, type LayoutDef, type PlaceholderBox, type PicturePlaceholder, type ThemeColor, type SectionCount, type DeckSettings, type SlideHF, type DateFormat, safeDateFormat, showsNumber, showsFooter, showsDate } from '../deck/deck';
@@ -70,7 +70,7 @@ import { stackAsRead, type StackItem } from '../editor/stacking';
 import { roughBox } from '../deck/split-slide';
 import { readEffects } from './pptx-effects';
 import { isPlaceholderPng } from './picture-placeholder';
-import { soundLevels, readRunKept, finishRunKept, readParaKept, finishParaKept, keptFrame, keptBox, wordUnderline, runKept, keptNow } from './pptx-keep';
+import { soundLevels, withoutBadNumbers, readRunKept, finishRunKept, readParaKept, finishParaKept, keptFrame, keptBox, wordUnderline, runKept, keptNow } from './pptx-keep';
 import { readViewProps, readSlideGuides } from '../deck/guides';
 import { handoutSetup, readMasterHF } from '../deck/notes-pages';
 import { readShowPr, readCustShows } from '../deck/show-setup';
@@ -254,7 +254,7 @@ const MASTER_WARNING = 'Some of the slide master could not be read, so the usual
 const THEME_WARNING = 'Some of the presentation\'s theme could not be read, so the usual colors and fonts were used for it.';
 const ART_WARNING = 'Some of the template\'s artwork could not be read, so it isn\'t shown here.';
 const ART_LOST_WARNING = 'Some of the template\'s artwork could not be read and was left out.';
-const LINE_GRADIENT_WARNING = 'Gradient outlines and lines came in as one color.';
+const LINE_GRADIENT_WARNING = 'Gradient outlines came in as one color.';
 const STYLE_FILL_WARNING = 'Gradient, pattern and picture fills from table styles came in as plain colors or were left out.';
 const THEME_FILL_WARNING = 'Gradient, pattern and picture fills that shapes take from the theme came in as plain colors.';
 const GROUP_FILL_WARNING = 'Fills that shapes take from their group came in as plain colors or were left out.';
@@ -587,9 +587,20 @@ const phOf = (sp: Element): PhInfo | null => {
 const isTitle = (t: string) => t === 'title' || t === 'ctrTitle';
 const isBody = (t: string) => !isTitle(t) && !SKIP_PH.has(t);
 
-/** A placeholder's text styles (its lstStyle's levels) as XML to keep; none when it has none, or they point at other parts. */
+/** A gradient's stops in the order of their places. */
+const gradStops = (grad: Element | null): Element[] => kids(kid(grad, 'gsLst'), 'gs').sort((a, b) => dmlFraction(a.getAttribute('pos'), 0) - dmlFraction(b.getAttribute('pos'), 0));
+
+/** Whether a box's fill, outline or effects were changed in PowerPoint since it was saved here with this tag (false for a tag that has no print of them). */
+function lookChanged(tag: string, spPr: Element | null): boolean {
+  try {
+    const pr = (JSON.parse(tag) as { pr?: unknown } | null)?.pr;
+    return typeof pr === 'string' && pr !== spPrPrint(spPr, 'look');
+  } catch { return false; }
+}
+
+/** A placeholder's text styles (its lstStyle's levels) as XML to keep, without numbers out of their range; none when it has none, or they point at other parts. */
 function lstXml(sp: Element): string | undefined {
-  const levels = kids(kid(sp, 'txBody', 'lstStyle')).filter((k) => /^lvl\dpPr$/.test(k.localName));
+  const levels = kids(kid(sp, 'txBody', 'lstStyle')).filter((k) => /^lvl\dpPr$/.test(k.localName)).map(withoutBadNumbers).filter((k) => k !== null);
   if (!levels.length) return undefined;
   const ser = new XMLSerializer();
   // (without the a: namespace each level is given on its own, as the part it goes in has it)
@@ -900,8 +911,7 @@ class Reader {
     for (const c of some(() => kids(kid(el, 'clrScheme')), [])) {
       const v = kids(c)[0];
       if (!v) continue;
-      // (a system color without the color it last was: the window's is white, the rest black, as colorIn reads one)
-      const hex = some(() => (v.localName === 'sysClr' ? systemColorHex(v) : v.getAttribute('val') ?? '000000'), USUAL_COLORS[c.localName] ?? '000000');
+      const hex = some(() => themeSlotHex(v) ?? '000000', USUAL_COLORS[c.localName] ?? '000000');
       colors[c.localName] = hex;
     }
     // (none at all, a theme whose colors could not be read: Office's own, so what is filled with one is still filled)
@@ -3135,9 +3145,9 @@ class Reader {
     // (one cut to a shape not drawn here is said by pictureFx)
     const ln = kid(spPr, 'ln');
     if (ln && !kid(ln, 'noFill')) {
-      const c = this.color(kid(ln, 'solidFill'));
+      const c = this.lineColor(ln);
       if (c) {
-        look.line = +fromEmuOr(ln.getAttribute('w') ?? 9525, 0.75).toFixed(2);
+        look.line = +fromEmuOr(ln.getAttribute('w')?.trim() || 9525, 0.75).toFixed(2);
         look.lineColor = c;
       }
     }
@@ -3465,8 +3475,8 @@ class Reader {
       // another color, so in one saved here too it is PowerPoint's; not a text box, which stays one)
       // (with a plain fill: a gradient's last color is not all of it, and its outline is drawn here too)
       // (a gradient's first color is the box's own here, which it draws no outline in, see-through or not: one in it given to a box
-      // saved here is PowerPoint's too)
-      const ownGrad = ownTags[TAG.shape] && kid(spPr, 'ln', 'solidFill') ? this.gradient(spPr) : null;
+      // saved here is PowerPoint's too, where its look is no longer the one saved)
+      const ownGrad = ownTags[TAG.shape] && kid(spPr, 'ln', 'solidFill') && kid(spPr, 'gradFill') && lookChanged(ownTags[TAG.shape], spPr) ? this.gradient(spPr) : null;
       const gradLine = !!ownGrad?.fillColor && ownGrad.fillColor.toLowerCase() === this.color(kid(spPr, 'ln', 'solidFill'))?.toLowerCase();
       const seen = !(ownTags[TAG.shape] && !kid(spPr, 'solidFill')) && !ownTags[TAG.text] && !ownTags[TAG.tablePart] && !isOn(kid(sp, 'nvSpPr', 'cNvSpPr')?.getAttribute('txBox') ?? null) && fillClear(kid(spPr, 'ln')) > 0 ? this.look(sp, spPr) : null;
       const seeLine = gradLine || !!seen?.fill && seen.fill.toLowerCase() === seen.line?.toLowerCase();
@@ -3901,7 +3911,7 @@ class Reader {
   /** A gradient fill of two or more stops: its first and last colours, across at its angle or out from the middle; null for any other fill. */
   private gradient(spPr: Element | null): Pick<Shape, 'fill' | 'fillColor' | 'fill2' | 'gradAngle' | 'gradRadial'> | null {
     const grad = kid(spPr, 'gradFill');
-    const stops = grad ? kids(kid(grad, 'gsLst'), 'gs').sort((a, b) => dmlFraction(a.getAttribute('pos'), 0) - dmlFraction(b.getAttribute('pos'), 0)) : [];
+    const stops = gradStops(grad);
     if (!grad || stops.length < 2) return null;
     if (gradFades(spPr)) this.warnings.add(FADE_WARNING);
     const out: Pick<Shape, 'fill' | 'fillColor' | 'fill2' | 'gradAngle' | 'gradRadial'> = { fill: 'gradient', fill2: this.color(stops[stops.length - 1]) ?? '#ffffff' };
@@ -3966,10 +3976,10 @@ class Reader {
     const width = (tcPr: Element | null, side: string): number => {
       const e = kid(tcPr, side);
       if (!e || kid(e, 'noFill')) return 0;
-      const fill = kid(e, 'solidFill');
-      if (!fill) return 0;
+      const fill = this.lineColor(e);
+      if (!fill && !kid(e, 'solidFill')) return 0;
       lines = true;
-      color ??= this.color(fill) ?? undefined;
+      color ??= fill ?? undefined;
       // (1 point where the line says no width, as before)
       return fromEmuOr(e.getAttribute('w')?.trim() || 12700, 1);
     };
@@ -4141,7 +4151,8 @@ class Reader {
     // one whose text is as saved: only the alignments PowerPoint wrote others for (the text's print leaves out empty cells, and older files have none)
     const alignNow = (tb: TableData): TableData => ({ ...tb, rows: tb.rows.map((row, r) => row.map((cell, c) => {
       const now = said[r]?.[c];
-      return now && cell && now !== (cell.paras?.[0]?.align ?? cell.align ?? (Array.isArray(tb.align) ? tb.align[c] : undefined) ?? usual(c)) ? { ...cell, align: now } : cell;
+      // (one with more than one paragraph stays as saved: `said` is its first's)
+      return now && cell && !cell.runs?.some((x) => x.text?.includes('\n')) && now !== (cell.paras?.[0]?.align ?? cell.align ?? (Array.isArray(tb.align) ? tb.align[c] : undefined) ?? usual(c)) ? { ...cell, align: now } : cell;
     })) });
     const withRows = (tb: TableData): TableData => {
       const rowH = resized(tb.rowH);
@@ -4205,16 +4216,24 @@ class Reader {
     this.tables.push({ key: saved ? String(saved.key) : null, table: least ? { ...read, rowH: least } : read, frame, color, ...lineOwn, ...shown });
   }
 
+  /** The file's table styles, once asked for: null when it has none, 'refused' when they can't be read. */
+  private tableStyles: Element | null | 'refused' | undefined;
+
   /**
    * A table in a PowerPoint style not kept here: the style's fills and text colours (from the
    * file's table styles) written onto the cells, and its inside lines as a grid. `filled`: the cells
    * ("row,column") that show none of the style's fill.
    */
   private bakeStyle(t: TableData, id: string, on: Record<string, boolean>, filled: ReadonlySet<string>): { table: TableData; line?: string } {
-    // (a table styles part that can't be read, damaged or nested too deep, costs the table its style, not the table)
-    let styles: Element | null = null;
-    try { styles = this.r.xml(this.r.relOfType(this.r.relOfType('', REL.officeDocument) ?? '', REL.tableStyles) ?? '')?.documentElement ?? null; } catch (e) { if (!(e instanceof PartRefused)) throw e; }
-    const def = kids(styles, 'tblStyle').find((e) => e.getAttribute('styleId') === id);
+    // (a table styles part that can't be read, damaged or nested too deep, costs the table its style, not the table; it is read once)
+    if (this.tableStyles === undefined) {
+      try { this.tableStyles = this.r.xml(this.r.relOfType(this.r.relOfType('', REL.officeDocument) ?? '', REL.tableStyles) ?? '')?.documentElement ?? null; } catch (e) { if (!(e instanceof PartRefused)) throw e; this.tableStyles = 'refused'; }
+    }
+    if (this.tableStyles === 'refused') {
+      this.warnings.add('The file\'s table styles could not be read, so the colors they give its tables were left out (choose a style in the Style panel).');
+      return { table: t };
+    }
+    const def = kids(this.tableStyles, 'tblStyle').find((e) => e.getAttribute('styleId') === id);
     if (!def) {
       this.warnings.add('A table\'s PowerPoint style wasn\'t in the file, so its colors were left out (choose a style in the Style panel).');
       return { table: t };
@@ -4302,7 +4321,7 @@ class Reader {
   /** A table style's line (a border side): the colour of its own line or of the theme line it refers to; null for none. */
   private styleLine(side: Element | null): string | null {
     const ln = kid(side, 'ln');
-    if (ln) return kid(ln, 'noFill') ? null : this.color(kid(ln, 'solidFill'));
+    if (ln) return kid(ln, 'noFill') ? null : this.lineColor(ln);
     const ref = kid(side, 'lnRef');
     if (!ref || !Number(ref.getAttribute('idx') ?? 0)) return null;
     return this.color(ref);
@@ -4588,9 +4607,6 @@ class Reader {
     const c: Omit<Caption, 'id'> & { id?: number } = { ...saved.c };
     delete c.id;
     const high = c.boxH, wide = c.wrap;
-    // set not to wrap in PowerPoint: as wide as its box, or as its text where that is wider
-    const loose = this.unwrapped(c, sp, box);
-    if (loose && saved.at?.length === 4 && saved.o?.length === 2) saved.o[0] = loose.x - box.x1;
     // (its name and Hide as PowerPoint now has them: unhidden or renamed there stays so)
     paneNow(c, sp);
     this.savedCaptions.add(c);
@@ -4606,8 +4622,7 @@ class Reader {
       if (rot) c.rot = rot; else delete c.rot;
       const nw = box.x2 - box.x1, nh = box.y2 - box.y1;
       // (a kept frame's text is narrower than the frame by its insets: widened by as much as the frame)
-      if (loose) c.wrap = loose.wrap;
-      else if (c.wrap !== undefined && Math.abs(nw - w) > 0.5) c.wrap = c.pbox || c.inBox ? Math.max(1, c.wrap + nw - w) : nw;
+      if (c.wrap !== undefined && Math.abs(nw - w) > 0.5) c.wrap = c.pbox || c.inBox ? Math.max(1, c.wrap + nw - w) : nw;
       if ((c.ph || c.fit) && Math.abs(nh - h) > 0.5) c.boxH = (c.pbox || c.inBox) && c.boxH !== undefined ? c.boxH + nh - h : nh;
       // (text in the middle or at the bottom of a box made taller or shorter there, or narrower or wider, whose lines are then others)
       if (c.inBox && (c.boxH !== high || c.wrap !== wide)) return this.reAnchored(c, ph);
@@ -4622,22 +4637,20 @@ class Reader {
     return c;
   }
 
-  /** How wide a text saved here is, and where it starts in `box`, when its box in PowerPoint doesn't wrap it (Format Shape ▸ Wrap text in shape); null when it does. */
-  private unwrapped(c: Omit<Caption, 'id'>, sp: Element, box: Rect): { wrap: number; x: number } | null {
-    const bodyPr = kid(sp, 'txBody', 'bodyPr');
-    if (bodyPr?.getAttribute('wrap') !== 'none' || c.wrap === undefined || c.ph || c.dir || c.cols || !Array.isArray(c.runs)) return null;
-    // (a margin not given is 0.1 inch: ECMA-376 Part 1, 21.1.2.1.1 bodyPr)
-    const l = fromEmuOr(bodyPr.getAttribute('lIns') ?? 91440, 7.2), r = fromEmuOr(bodyPr.getAttribute('rIns') ?? 91440, 7.2);
-    const w = Math.max(1, box.x2 - box.x1 - l - r);
-    const wrap = Math.max(w, layoutText({ ...c, wrap: undefined, single: PPT_SINGLE }, this.masterOut.drawing.captionSize, arialMeasure).boxWidth);
-    return { wrap, x: box.x1 + l - (wrap - w) * (OUT_LEFT[c.justify] ?? 0) };
-  }
-
   /** Text saved here put in its box again, the box resized in PowerPoint since. */
   private reAnchored(c: Omit<Caption, 'id'>, ph: PhInfo | null): Omit<Caption, 'id'> {
     const next = putInBox(c, ph ? textStyles(this.masterOut, this.curLayout)[phKind(ph.type)] : undefined, this.masterOut.drawing.captionSize);
     if (next !== c && this.savedCaptions.has(c)) this.savedCaptions.add(next);
     return next;
+  }
+
+  /** The color of an outline, a picture's border or a table's line: its own, or, as a line here has one color, a gradient's last (said so); null for another kind. */
+  private lineColor(ln: Element | null): string | null {
+    const solid = kid(ln, 'solidFill');
+    if (solid) return this.color(solid);
+    const last = this.color(gradStops(kid(ln, 'gradFill')).at(-1) ?? null);
+    if (last) this.warnings.add(LINE_GRADIENT_WARNING);
+    return last;
   }
 
   /** How a shape is filled and outlined (its own settings, else its theme style). */
@@ -4668,13 +4681,10 @@ class Reader {
     // lnRef, idx counted from 1; and a line's width is 9525 EMU, 0.75 pt, where nothing gives one, 20.1.2.2.24 ln)
     const themed = kids(kid(this.themeFills, 'lnStyleLst'), 'ln')[Number(kid(style, 'lnRef')?.getAttribute('idx') ?? 0) - 1] ?? null;
     let line: string | null = null, lineClear = 0;
-    if (kid(ln, 'solidFill')) { line = this.color(kid(ln, 'solidFill')); lineClear = fillClear(ln); }
-    else if (kid(ln, 'gradFill')) {
-      // (an outline here has one color: a gradient's last, as a shaded fill's, no more see-through than its least see-through stop)
-      line = this.color(kids(kid(ln, 'gradFill', 'gsLst'), 'gs').at(-1) ?? null);
-      lineClear = gradClear(ln);
-      if (line) this.warnings.add(LINE_GRADIENT_WARNING);
-    } else if (!kid(ln, 'noFill')) {
+    if (kid(ln, 'solidFill')) { line = this.lineColor(ln); lineClear = fillClear(ln); }
+    // (no more see-through than its least see-through stop)
+    else if (kid(ln, 'gradFill')) { line = this.lineColor(ln); lineClear = gradClear(ln); }
+    else if (!kid(ln, 'noFill')) {
       const ref = kid(style, 'lnRef');
       if (ref && ref.getAttribute('idx') !== '0') { line = this.color(ref); lineClear = clearOf(clrOf(ref)) || fillClear(themed); }
     }
