@@ -14,6 +14,7 @@ import { alignPoint, focalDefault, focalPoint, type AlignBy } from '../chem/foca
 import { diagramContents } from '../design/diagrams';
 import { addStructureParts } from './compound-parts';
 import type { Ink } from '../chem/label-ink';
+import { dropChairDepths, giveChairDepths, shapedChairs, type ShapedChairs } from '../chem/ring-views';
 import { joinedByBrackets, repeatBracketsOf } from '../chem/move-structure';
 
 export interface Selection {
@@ -502,6 +503,9 @@ export function snapshot(doc: Doc, sel: Selection, m: Measure, bracketsOf = repe
   };
 }
 
+/** The chairs of a snapshot whose configuration only their shape on the page shows (shapedChairs), found at its first turn. */
+const chairsOf = new WeakMap<Snapshot, ShapedChairs[]>();
+
 /**
  * Put everything in a snapshot through a rotation or a mirror. Text stays upright: captions
  * and boxes move with their centres. Things that point a way turn with it: a lone pair's two
@@ -510,6 +514,11 @@ export function snapshot(doc: Doc, sel: Selection, m: Measure, bracketsOf = repe
  * facing in. Call inside an edit.
  */
 export function transform(doc: Doc, snap: Snapshot, f: (p: Vec) => Vec, mirror: boolean, turn?: TurnText): void {
+  // (a chair read from its shape alone, as it is before its first turn: a drag turns the same snapshot again and again)
+  // (turned over, they keep the depths they are given: the caller turns those over too where it keeps the configuration)
+  let chairs = chairsOf.get(snap);
+  if (!chairs) chairsOf.set(snap, (chairs = shapedChairs(doc, new Set(snap.atoms.map((a) => a.id)))));
+  giveChairDepths(doc, chairs);
   for (const a of snap.atoms) {
     const p = f(a);
     // a 3-D place kept from a file or a 3-D turn is turned (or mirrored) in the page's plane with
@@ -517,6 +526,7 @@ export function transform(doc: Doc, snap: Snapshot, f: (p: Vec) => Vec, mirror: 
     const q = a.xyz && f({ x: a.xyz[0], y: a.xyz[1] });
     doc.updateAtom(a.id, { x: p.x, y: p.y, ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2]] as [number, number, number] } : {}) });
   }
+  if (!mirror) dropChairDepths(doc, chairs);
   if (mirror) {
     const side: Record<Bond['dpos'], Bond['dpos']> = { auto: 'auto', center: 'center', left: 'right', right: 'left' };
     // (the dashed line of a triple bond is on the left unless it says otherwise)

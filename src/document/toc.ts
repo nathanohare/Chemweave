@@ -72,7 +72,7 @@ export const EMPTY_TOC = 'Table of contents: no headings yet. Give paragraphs th
 const anythingShown = (s: string): boolean => s.replace(/[\p{Cf}\s]/gu, '') !== '';
 
 /** What the fields in a line of the contents show: figures, and the marks of its notes and raised citations (which would read as part of the words), are left out, and a hidden caption number is nothing. */
-const fieldsShown = (t: DocText, r: TextRun, shown: Map<number, string>): string =>
+export const fieldsShown = (t: DocText, r: TextRun, shown: Map<number, string>): string =>
   (t.objects[r.obj!]?.kind === 'note' || (r.sup && t.objects[r.obj!]?.kind === 'cite') ? '' : (shown.get(r.obj!) ?? '').split(SEQ_HIDDEN_TEXT).join('').repeat(r.text.length));
 
 /** The headings down to `levels` (1 to 3) deep, in order, as plain text. `shown`: what each field shows, worked out here when a heading has one and it isn't given. */

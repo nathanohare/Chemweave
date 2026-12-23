@@ -199,6 +199,7 @@ function innerParas(objects: DocText['objects'], f: (p: ParaStyle, i: number, ru
   return out;
 }
 
+/** A paragraph's style without what is marked at its start: its bookmarks, index entries and citations. */
 export const bareMarks = (p: ParaStyle): ParaStyle => (p && (p.marks || p.xe || p.ta) ? cleanPara({ ...p, marks: undefined, xe: undefined, ta: undefined }) : p);
 
 /**

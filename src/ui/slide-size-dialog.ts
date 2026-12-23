@@ -4,6 +4,7 @@
 // or as big as the slide allows (Maximize).
 
 import { addInfo, foldIntoInfo } from './info-tip';
+import { lengthUnit } from './length-unit';
 import type { SlideSize, SizeFit } from '../deck/deck';
 
 /** The usual slide sizes, in points (PowerPoint's own list, from its published page sizes). */
@@ -55,6 +56,7 @@ export function pickSlideSize(now: SlideSize): Promise<SlideSizeChoice | null> {
     const unit = document.createElement('select');
     unit.add(new Option('inches', 'in'));
     unit.add(new Option('cm', 'cm'));
+    unit.value = lengthUnit();
     const num = () => {
       const i = document.createElement('input');
       i.type = 'number';
@@ -78,7 +80,7 @@ export function pickSlideSize(now: SlideSize): Promise<SlideSizeChoice | null> {
     addInfo(fitRow.querySelector('span'), 'Choose how slide content fits the new slide size. Placeholders move to their layouts’ positions.');
     const note = document.createElement('p');
     note.className = 'muted';
-    note.textContent = 'Placeholders always move to their layouts\' places. Sizes from 1 to 56 inches, as in PowerPoint.';
+    note.textContent = 'Placeholders always move to their layouts\' places. Sizes from 1 to 56 inches (2.54 to 142 cm), as in PowerPoint.';
     foldIntoInfo(note, h);
     form.append(note);
 
