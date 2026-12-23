@@ -522,7 +522,7 @@ class ChartPane {
   private box(): ChartBox | null {
     if (!this.chart || !this.sheet) return null;
     const cells = sheetCells(this.sheet);
-    return { chart: this.chart, cells, ...(this.sheet.name !== 'Sheet1' ? { sheet: this.sheet.name } : {}), ...(this.sheet.wb.autoChem ? {} : { autoChem: false as const }), ...(this.cut !== null && (!this.cut || cellCount(cells) * 2 > this.cut) ? { cut: true as const } : {}), ...(this.book ? { book: this.book } : {}) };
+    return { chart: this.chart, cells, ...(this.sheet.name !== 'Sheet1' ? { sheet: this.sheet.name } : {}), ...(this.sheet.wb.autoChem ? {} : { autoChem: false as const }), ...(this.cut !== null && (this.cut ? cellCount(cells) * 2 > this.cut : !cellCount(cells)) ? { cut: true as const } : {}), ...(this.book ? { book: this.book } : {}) };
   }
 
   /** Something changed here: the panel is drawn again, and the page's chart follows a moment later. */

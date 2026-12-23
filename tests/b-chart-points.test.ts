@@ -84,6 +84,9 @@ describe('a chart made here with more than 100,000 points in a series', () => {
     const bare = changed(await deckOf([long()]), /slides\/slide1\.xml$/, (x) => x.replace(frame, (f) => (first ? f.replace(tags, '') + f : f + f.replace(tags, ''))));
     const got = inDeck(bare);
     expect(got.charts.map((c) => c.cells.length)).toEqual([N + 1, N + 1]);
+    // (both are our own copy, with all it says)
+    const [a, b] = got.charts.map(({ chart: { id: _id, ...chart }, ...box }) => ({ ...box, chart }));
+    expect(a).toEqual(b);
   }, 120_000);
 
   it('keeps them all in a Canvas file and in a spreadsheet', async () => {
@@ -142,9 +145,13 @@ describe('the points a chart part has beside its references', () => {
   it('are all kept, past 100,000 of them too', () => {
     expect(read([[250_001, every(1000, 251)], [250_001, every(500, 501)]])).toMatchObject({ lengths: [250_001, 250_001], cut: false, file: { values: 752 } });
   });
-  it('are the first 100,000 of each where the chart has more than a million, so that no series is left out', () => {
-    const got = read(Array.from({ length: 5 }, () => [250_001, every(1000, 251)] as [number, number[]]));
-    expect(got).toMatchObject({ lengths: Array(5).fill(100_000), cut: true, file: { values: 5 * 251 } });
+  it('are cut to one length where the chart has more than a million, so that no series is left out and the room is used', () => {
+    expect(read(Array.from({ length: 5 }, () => [250_001, every(1000, 251)] as [number, number[]]))).toMatchObject({ lengths: Array(5).fill(200_000), cut: true, file: { values: 5 * 251 } });
+    expect(read([[900_001, every(1000, 901)], [60_000, every(1000, 60)], [60_000, every(1000, 60)]])).toMatchObject({ lengths: [880_000, 60_000, 60_000], cut: true });
+    expect(read(Array.from({ length: 20 }, () => [150_001, every(1000, 151)] as [number, number[]])).lengths).toEqual(Array(10).fill(100_000));
+  });
+  it('are not said to be cut where the file counts empty places after the last of them', () => {
+    expect(read([[120_000, every(9, 13_000)]])).toMatchObject({ lengths: [120_000], cut: false });
   });
   it('are no more than 100,000 where the file only says it has them', () => {
     expect(read([[4_000_000_000, [0, 1, 2]]])).toMatchObject({ lengths: [100_000], cut: true });

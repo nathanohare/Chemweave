@@ -82,7 +82,7 @@ import { readPrintPr } from '../deck/print-settings';
 import { NARRATION_NAME } from '../deck/narration';
 import { readTransition, readTiming, readMediaTiming, type Transition, type Anim, type AnimTarget } from '../deck/animation';
 import { mediaMime } from '../deck/media';
-import { chartLostWarning, ownChart, readChart, sameAsPart, withFileBook } from './office-chart';
+import { chartLostWarning, MAX_POINTS, ownChart, readChart, sameAsPart, withFileBook } from './office-chart';
 import { freshBox, sizedBox, type ChartBox } from '../sheet/chart-box';
 import { cleanLook, type RunLook } from '../sheet/rich-text';
 import { NOTE_BULLET, notesCharLooks, notesLookOf, notesLookKey, type NotesLook } from '../deck/notes-look';
@@ -3008,9 +3008,9 @@ class Reader {
     const ovr = { ...((layout && this.overrideOf(layout)) ?? {}), ...(this.overrideOf(s) ?? {}) };
     const got = readChart(this.r, path, w, h, this.theme.colors, Object.keys(ovr).length ? ovr : undefined);
     if (!got) { this.warnings.add('Some charts could not be read and were left out.'); return; }
-    // (one with more points than are read of a chart is compared with our copy whole: sameAsPart)
+    // (one with more points than are read of a chart is compared with our copy whole: sameAsPart; a deck with many copies of long ones has none beside the last of them)
     // (our copy is read once for all the places that show the same part with it, so they count as one)
-    const tag = this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'), partKey(path))[TAG.chart] ?? (got.cut ? this.copyElsewhere(path) : undefined);
+    const tag = this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'), partKey(path))[TAG.chart] ?? (got.cut || got.box.cells.length > MAX_POINTS ? this.copyElsewhere(path) : undefined);
     const mine = tag ? ownChart(this.r, path, tag, () => {
       let kept: (ChartBox & { pr?: unknown }) | null;
       try { kept = JSON.parse(tag) as ChartBox; } catch { return null; }

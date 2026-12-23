@@ -47,13 +47,22 @@ describe('a chart of a great many points', () => {
     const got = drawnOf('radar', wave);
     expect(got.texts).toBeLessThan(200);
     expect(longest(got.lines.filter((p) => p.stroke!.color === '#bfbfbf')).segs.length).toBeLessThan(2500);
+    // (nor does one lie over much of the next, however long they are)
+    for (const n of [150, 500, 40_000]) {
+      const names = drawnOf('radar', wave.slice(0, n), { data: { cats: wave.slice(0, n).map((_, i) => `Sample ${i}`) } }).items.flatMap((i) => (i.kind === 'text' && i.text.startsWith('Sample') ? [i] : []));
+      expect(names.length).toBeGreaterThan(20);
+      const box = (t: (typeof names)[number]) => { const w = t.text.length * t.size * 0.5; return { x: t.anchor === 'middle' ? t.x - w / 2 : t.anchor === 'end' ? t.x - w : t.x, y: t.y, w }; };
+      names.map(box).forEach((b, i, all) => { const a = all[(i || all.length) - 1]; expect(Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 6 && Math.abs(a.y - b.y) < 4).toBe(false); });
+    }
     // (all of them on an ordinary one)
     expect(drawnOf('radar', wave.slice(0, 40)).texts).toBeGreaterThanOrEqual(40);
   });
 
   it('has a dashed line of no more points than show', () => {
     // (nearly level, so that its dashes add few pieces)
-    expect(longest(drawnOf('line', wave.map((_, i) => 50 + (i % 2) / 100), { series: { dash: 'dash' } }).lines).segs.length).toBeLessThan(25_000);
+    expect(longest(drawnOf('line', wave.map((_, i) => 50 + i / N), { series: { dash: 'dash' } }).lines).segs.length).toBeLessThan(25_000);
+    // (one that goes up and down has the dashes it had: they go by its whole length)
+    expect(longest(drawnOf('line', wave, { series: { dash: 'dash' } }).lines).segs.length).toBeGreaterThan(N);
   });
 
   it('has one marker where many would hide one another, and all of them when they are few', () => {
@@ -70,7 +79,9 @@ describe('a chart of a great many points', () => {
 
   it('has the longest of the sticks that stand in one place, each way', () => {
     const ys = wave.map((v, i) => (i % 2 ? -v : v)), chart = { y: { min: -100, max: 100 } }, series = { sticks: true };
-    const line = longest(drawnOf('scatter', ys, { chart, series }).lines.filter((p) => p.stroke!.color === COLOR));
+    const sticks = drawnOf('scatter', ys, { chart, series: { ...series, lineWidth: 0.01 } }).lines.filter((p) => p.stroke!.color === COLOR), line = longest(sticks);
+    // (as wide as the place they fill together: a tenth of a pixel, 0.075 points)
+    expect(line.stroke!.width).toBeCloseTo(0.075, 3);
     expect(line.segs.length).toBeLessThan(25_000);
     const few = longest(drawnOf('scatter', [95, -5, 5, -60], { chart, series }).lines.filter((p) => p.stroke!.color === COLOR));
     expect(spread(line)[2]).toBeCloseTo(spread(few)[2], 1);
@@ -114,6 +125,7 @@ describe('a radar chart\'s series filled', () => {
     expect(read('radar', pattern + border, '', FILLED).series[0].color).toBe('#ff0000');
   });
   it('has its line\'s color in a chart that is not filled', () => {
+    expect(read('radar', gradient + `<a:ln w="38100">${rgb('00FF00')}<a:prstDash val="dash"/></a:ln>`, '', '<c:radarStyle val="marker"/>').series[0]).toMatchObject({ color: '#00ff00', lineWidth: 4, dash: 'dash' });
     expect(read('radar', border, '', '<c:radarStyle val="marker"/>').series[0].color).toBe('#00ff00');
     expect(read('radar', `<a:solidFill>${accent2}</a:solidFill>${border}`, '', '<c:radarStyle val="marker"/>').series[0].color).toBe('#00ff00');
   });
@@ -124,9 +136,11 @@ describe('a gradient or a pattern on another part of a chart', () => {
     const fit = (f: string) => read('line', '', `<c:trendline><c:spPr><a:ln w="19050">${f}</a:ln></c:spPr><c:trendlineType val="linear"/></c:trendline>`).series[0].fit?.color;
     expect([gradient, pattern, rgb('123456')].map(fit)).toEqual(['#cc0000', '#ff0000', '#123456']);
   });
-  it('gives the chart its background', () => {
+  it('gives the chart a background of its colors mixed, which its text shows on', () => {
     const back = (f: string) => read('line', '', '', '', f).background;
-    expect([gradient, pattern, rgb('123456'), rgb('FFFFFF'), '<a:noFill/>'].map(back)).toEqual(['#cc0000', '#ff0000', '#123456', undefined, 'none']);
+    expect([gradient, pattern, rgb('123456'), rgb('FFFFFF'), '<a:noFill/>'].map(back)).toEqual(['#660080', '#808000', '#123456', undefined, 'none']);
+    // (black dots on white, one in twenty)
+    expect(back('<a:pattFill prst="pct5"><a:fgClr><a:srgbClr val="000000"/></a:fgClr><a:bgClr><a:srgbClr val="FFFFFF"/></a:bgClr></a:pattFill>')).toBe('#f2f2f2');
   });
 });
 

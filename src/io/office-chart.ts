@@ -211,7 +211,7 @@ function emptyValues(count: number, sparse: boolean): string[] {
 const gapsIn = (places: number[], count: number): number => places.reduce((m, i) => (Number.isInteger(i) && i >= m && i < count ? i + 1 : m), 0);
 
 /** The most points a cache keeps that are not in the file, only in the count it gives. */
-const MAX_POINTS = 100_000;
+export const MAX_POINTS = 100_000;
 
 /** A chart part's elements of these names, in the file's order, found in one walk (a list from the document is slow to go through outside a browser). */
 function named<K extends string>(doc: Document, ns: string, names: readonly K[]): Record<K, Element[]> {
@@ -228,24 +228,36 @@ function named<K extends string>(doc: Document, ns: string, names: readonly K[])
 
 /**
  * The numbers and labels a chart part cached beside each of its references. Of one reference, all the points that are in the
- * file; where the chart has more than CACHE_TOTAL of them, the first MAX_POINTS of each, so that no series is left without.
+ * file; where the chart has more than CACHE_TOTAL of them, the longest ones are cut to one length, so that no series is left without.
  * `most`: the most points of one, and of them all, where they are to be others than a file's usual.
  */
 export function cachesOf(doc: Document, cut?: { values: number }, file: { values: number; empty?: number } = { values: 0 }, most?: { points: number; all: number }): ChartCache[] {
   if (most) return cachesUpTo(doc, cut, file, most);
-  const lost = { values: 0 }, counted = { ...file }, state = { long: false, over: false };
+  const lost = { values: 0 }, counted = { ...file }, state = { long: false, over: false, sizes: [] as number[] };
   const all = cachesUpTo(doc, lost, counted, { all: CACHE_TOTAL }, state);
-  if (state.long && state.over) return cachesUpTo(doc, cut, file, { points: MAX_POINTS, all: CACHE_TOTAL });
+  if (state.long && state.over) {
+    // (the length that uses all of the chart's room: the short ones whole, and the rest shared evenly by the others; MAX_POINTS where it is the file that has no more)
+    let left = CACHE_TOTAL, points = MAX_POINTS;
+    state.sizes.sort((a, b) => a - b).some((n, i, sizes) => {
+      const each = Math.floor(left / (sizes.length - i));
+      left -= n;
+      if (n > each) points = Math.max(points, each);
+      return n > each;
+    });
+    return cachesUpTo(doc, cut, file, { points, all: CACHE_TOTAL });
+  }
   Object.assign(file, counted);
   if (cut) cut.values += lost.values;
   return all;
 }
 
-/** cachesOf, with at most `most.points` of each (all that are in the file without it); `state`: whether one had more than MAX_POINTS, and whether one was left out for room. */
-function cachesUpTo(doc: Document, cut: { values: number } | undefined, file: { values: number; empty?: number }, most: { points?: number; all: number }, state?: { long: boolean; over: boolean }): ChartCache[] {
+/** cachesOf, with at most `most.points` of each (all that are in the file without it); `state`: whether one had more than MAX_POINTS, whether one was left out for room, and how long each is. */
+function cachesUpTo(doc: Document, cut: { values: number } | undefined, file: { values: number; empty?: number }, most: { points?: number; all: number }, state?: { long: boolean; over: boolean; sizes: number[] }): ChartCache[] {
   const out: ChartCache[] = [];
-  const pointsOf = (places: number[]): number => {
-    const n = most.points ?? Math.max(MAX_POINTS, gapsIn(places, MAX_ROWS));
+  const pointsOf = (places: number[], count: string | null | undefined): number => {
+    // (and the empty places after the last point, where most of those the file counts have one)
+    const said = Number(count), last = gapsIn(places, MAX_ROWS), whole = said > last && said <= MAX_ROWS && !isSparse(said, places.length) ? said : last;
+    const n = most.points ?? Math.max(MAX_POINTS, whole);
     if (state && n > MAX_POINTS) state.long = true;
     return n;
   };
@@ -255,6 +267,7 @@ function cachesUpTo(doc: Document, cut: { values: number } | undefined, file: { 
   let budget = most.all;
   // (of those, only the points that are there: a long range with few values in it takes nothing from the file's other charts)
   const room = (n: number, points: number, gaps: number): boolean => {
+    state?.sizes.push(n);
     if (n > budget) { budget = 0; if (state) state.over = true; if (cut) cut.values += n; return false; }
     const empty = (file.empty ?? 0) + Math.max(0, gaps - points);
     if (file.values + points > FILE_TOTAL || empty > FILE_EMPTY) { if (state) state.over = true; if (cut) cut.values += points; return false; }
@@ -273,7 +286,7 @@ function cachesUpTo(doc: Document, cut: { values: number } | undefined, file: { 
     kids(dim, 'lvl').slice(0, block?.levels ?? 1).forEach((lvl, li) => {
       if (!f) return;
       const pts = kids(lvl, 'pt');
-      const places = placesOf(pts), count = pointCount(lvl.getAttribute('ptCount'), places, cut, pointsOf(places)), sparse = isSparse(count, pts.length);
+      const places = placesOf(pts), count = pointCount(lvl.getAttribute('ptCount'), places, cut, pointsOf(places, lvl.getAttribute('ptCount'))), sparse = isSparse(count, pts.length);
       if (!room(count, pts.length, sparse ? gapsIn(places, count) : 0)) return;
       const values: string[] = emptyValues(count, sparse);
       for (let k = 0; k < pts.length; k++) {
@@ -296,7 +309,7 @@ function cachesUpTo(doc: Document, cut: { values: number } | undefined, file: { 
       const cache = kids(el, tag === 'numRef' ? 'numCache' : 'strCache')[0];
       if (!f || !cache) continue;
       const pts = kids(cache, 'pt');
-      const places = placesOf(pts), count = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), places, cut, pointsOf(places)), sparse = isSparse(count, pts.length);
+      const places = placesOf(pts), said = kids(cache, 'ptCount')[0]?.getAttribute('val'), count = pointCount(said, places, cut, pointsOf(places, said)), sparse = isSparse(count, pts.length);
       if (!room(count, pts.length, sparse ? gapsIn(places, count) : 0)) continue;
       const values: string[] = emptyValues(count, sparse);
       for (let k = 0; k < pts.length; k++) {
@@ -315,7 +328,7 @@ function cachesUpTo(doc: Document, cut: { values: number } | undefined, file: { 
     const cache = kids(el, 'multiLvlStrCache')[0];
     const lvls = kids(cache, 'lvl');
     const places = lvls.flatMap((l) => placesOf(kids(l, 'pt')));
-    const n = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), places, cut, pointsOf(places));
+    const said = kids(cache, 'ptCount')[0]?.getAttribute('val'), n = pointCount(said, places, cut, pointsOf(places, said));
     // (a reference with no cache covers every level its block has, as the Excel reader counts them)
     // (which way the block runs is told by the count the file gives, as the Excel reader tells it: none when it gives none)
     const given = Number(kids(cache, 'ptCount')[0]?.getAttribute('val') ?? 0) || 0;

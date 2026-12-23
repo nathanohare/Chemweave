@@ -629,6 +629,23 @@ const paintIn = (el: Element | null): { color?: string; scheme?: string } | null
   return color ? { color } : { scheme: schemeOf(kid(of, 'schemeClr')) };
 };
 
+/** The one color that stands for a chart's background, which its text has to show on: a gradient's or a pattern's colors mixed (a pattern's foreground by its share, pct20: 20.1.10.33 ST_PresetPatternVal). */
+const groundIn = (sp: Element | null): string | undefined => {
+  const gradient = kid(sp, 'gradFill'), pattern = kid(sp, 'pattFill');
+  if (!gradient && !pattern) return paintIn(sp)?.color;
+  const share = Number(/^pct(\d+)$/.exec(pattern?.getAttribute('prst') ?? '')?.[1] ?? 30) / 100;
+  const parts = gradient ? kids(kid(gradient, 'gsLst'), 'gs').map((of) => ({ of, much: 1 })) : [{ of: kid(pattern, 'fgClr'), much: share }, { of: kid(pattern, 'bgClr'), much: 1 - share }];
+  const sum = [0, 0, 0];
+  let all = 0;
+  for (const { of, much } of parts) {
+    const hex = of && colourIn(of);
+    if (!hex) return undefined;
+    sum.forEach((_, i) => { sum[i] += much * parseInt(hex.slice(1 + 2 * i, 3 + 2 * i), 16); });
+    all += much;
+  }
+  return all ? `#${sum.map((x) => Math.round(x / all).toString(16).padStart(2, '0')).join('')}` : undefined;
+};
+
 function readAxis(ax: Element | null): ChartAxis {
   if (!ax) return {};
   const sc = kid(ax, 'scaling');
@@ -685,8 +702,8 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
   const sp = kid(ser, 'spPr');
   const ln = kid(sp, 'ln');
   const line = paintIn(ln);
-  // (a radar chart's series is a shape where it has a fill's color: any in a filled chart, or an RGB one)
-  const inside = kind === 'radar' ? paintIn(sp) : null, shape = !!inside?.color || (groupStyle === 'filled' && !!inside?.scheme);
+  // (a filled radar chart's series is a shape where its fill has a color)
+  const inside = kind === 'radar' && groupStyle === 'filled' ? paintIn(sp) : null, shape = !!(inside?.color || inside?.scheme);
   if (kind === 'scatter' || kind === 'line' || (kind === 'radar' && !shape)) {
     const noLine = !!kid(ln, 'noFill');
     // a scatter series with no line of its own has the chart's: lines between the markers but in
@@ -736,7 +753,7 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
       if (icpt !== undefined) f.intercept = icpt;
       if (fw) f.forward = fw;
       if (bw) f.backward = bw;
-      const tc = paintIn(kid(tl, 'spPr', 'ln'))?.color;
+      const tc = (paintIn(kid(tl, 'spPr', 'ln')) ?? paintIn(kid(tl, 'spPr')))?.color;
       if (tc && tc !== s.color) f.color = tc;
       s.fit = f;
     }
@@ -748,7 +765,7 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
     if (kind === 'scatter' && t === 'percentage' && numVal(eb, 'val') === 100 && dir === 'minus' && bool(eb, 'noEndCap')) {
       // sticks to zero: a mass spectrum (a plus bar runs away from zero, to twice the value: an error bar)
       s.sticks = true;
-      const ebc = paintIn(kid(eb, 'spPr', 'ln'))?.color;
+      const ebc = (paintIn(kid(eb, 'spPr', 'ln')) ?? paintIn(kid(eb, 'spPr')))?.color;
       if (ebc) s.color = ebc;
       const w = emuOf(kid(kid(eb, 'spPr'), 'ln')?.getAttribute('w'));
       if (w && Math.abs(w / 9525 - 1.5) > 0.2) s.lineWidth = Math.round((w / 9525) * 10) / 10;
@@ -879,7 +896,7 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   const pos = val(legendEl, 'legendPos');
   const chartSp = kid(root, 'spPr');
   const bgNone = !!kid(chartSp, 'noFill');
-  const bg = paintIn(chartSp)?.color;
+  const bg = groundIn(chartSp);
   // the chart's own text size (chartSpace/txPr), not an axis title's or the legend's
   const sz = Number(kid(root, 'txPr', 'p', 'pPr', 'defRPr')?.getAttribute('sz') ?? 0);
   const chart: Chart = {
