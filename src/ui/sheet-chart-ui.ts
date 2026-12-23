@@ -23,7 +23,8 @@ import { histogram } from '../sheet/chart-stats';
 import { chartCanvas, chartItems, chartFits, markupRuns, percentData, percentStacked } from '../render/chart-draw';
 import { itemsToSvg } from '../render/svg';
 import { copyPictureItems, copySvg } from '../io/clipboard';
-import { saveFileDialog, writeFile, PICTURE, SVG } from '../io/files';
+import { writeFile, PICTURE, SVG } from '../io/files';
+import { saveCopy } from '../io/save-copy';
 import { canvasPng } from '../render/picture';
 
 export interface ChartHost {
@@ -379,12 +380,12 @@ export class SheetCharts {
     const svg = got.format === 'svg';
     const type = svg ? SVG : PICTURE;
     const name = `${(c.title || 'Chart').replace(/[\\/:*?"<>|_^{}]+/g, ' ').trim() || 'Chart'}.${type.extension}`;
-    const where = await saveFileDialog(name, type);
-    if (!where) return;
-    const p = this.pictureOf(c, Math.max(72, Math.min(1200, Number(got.dpi) || 300)));
-    const data = svg ? itemsToSvg(p.items, { x1: 0, y1: 0, x2: c.w * 0.75, y2: c.h * 0.75 }) : new Uint8Array(await (await canvasPng(p.canvas)).arrayBuffer());
-    await writeFile(where.ref, where.name, data, type);
-    this.host.flash(`Saved ${where.name}.`);
+    await saveCopy(name, type, async (where) => {
+      const p = this.pictureOf(c, Math.max(72, Math.min(1200, Number(got.dpi) || 300)));
+      const data = svg ? itemsToSvg(p.items, { x1: 0, y1: 0, x2: c.w * 0.75, y2: c.h * 0.75 }) : new Uint8Array(await (await canvasPng(p.canvas)).arrayBuffer());
+      await writeFile(where.ref, where.name, data, type);
+      this.host.flash(`Saved ${where.name}.`);
+    }, (e) => { throw e; });
   }
 
   /** Put SLOPE, INTERCEPT and RSQ formulas for a series' straight line into cells, so they follow the data. */

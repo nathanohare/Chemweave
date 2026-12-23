@@ -201,13 +201,13 @@ describe('Save As in a browser onto a file open in another tab', () => {
     const save = run<(tab: unknown, how: string, as: boolean, another?: boolean) => Promise<boolean>>(body('async function saveSiWeb('), {
       siWebStates: new Map([[p, st]]), flash: (m: string) => said.push(m), siWebSaveName: () => st.name, canSaveBack: () => true, canKeepHandles: () => false, mayWrite: async () => true, saveQuestionOpen: () => false, CHEMSI: { extension: 'chemsi' },
       freeName, saveFileDialog: async (n: string) => { offered.push(n); return { name: 'Other.chemsi', ref: { kind: 'handle', handle: 'h' } }; }, siMode: { saved: async () => {} }, packWeb: async () => new Uint8Array(1), writeFile: async () => {}, stampOf: async () => null,
-      ws: { tabs: [tab, { name: 'example (2).chemsi' }], noteChange: () => {}, releaseHandle: async (...a: unknown[]) => { released.push(a); return ['the other tab']; }, askReplaced: async (t: unknown) => { asked.push(t, st.counter.dirty); } }, renderTabs: () => {}, updateTitle: () => {}, siWebKept: async () => ({ remove: async () => {} }),
+      ws: { tabs: [tab, { name: 'example (2).chemsi' }], noteChange: () => {}, releaseHandle: async (...a: unknown[]) => { released.push(a); return ['the other tab']; }, goingTo: () => () => { asked.push('over'); }, askReplaced: async (t: unknown) => { asked.push(t, st.counter.dirty); } }, sameFile: async (x: unknown, y: unknown) => x === y, renderTabs: () => {}, updateTitle: () => {}, siWebKept: async () => ({ remove: async () => {} }),
     });
     expect(await save(tab, 'saved', true)).toBe(true);
     // (whatever kind of tab has it, this one apart)
     expect(released).toEqual([['h', tab]]);
     // (asked about once this one is saved)
-    expect(asked).toEqual([['the other tab'], false]);
+    expect(asked).toEqual(['over', ['the other tab'], false]);
     expect(said).toEqual(['Saved Other.chemsi']);
     expect(await save(tab, 'saved', true, true)).toBe(true);
     expect(offered).toEqual(['Example.chemsi', 'Other (2).chemsi']);
