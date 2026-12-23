@@ -115,7 +115,7 @@ import { groupHandles, groupPull, groupSizing, placeGroupText, stretchGroup, typ
 import { bracketPartner, groupMembers, groupSelection, keepGroupsWhole, newBracketPair, selectedGroups, ungroupSelection, withBracketPartners, withGroups } from './groups';
 import { aromaticBondInRing, circleRing, circleRings, kekulize } from '../chem/aromatic';
 import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
-import { RING_VIEW_NAMES, depthCentres, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
+import { RING_VIEW_NAMES, depthCentres, hydrogensReadBy, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
 import { nextNumber as nextCompound, planNumbers, ROMAN_MOST, type NumberOptions } from '../chem/compound-numbers';
 import { endAt, startAt } from '../chem/arrow-ends';
 import { acrossWay, drawUndrawnH, givesProton, offUndrawn, onlyBondsToGive, originOf, restsOn, undrawnAt, undrawnCount, undrawnWays, type UndrawnH } from '../chem/undrawn-hydrogens';
@@ -7529,9 +7529,10 @@ export class Editor {
    * part of the compound objects in it (withCompoundParts) and the text tied to a structure that goes
    * whole, which Delete takes with it (refitAttached). With whole species of a Smart Scheme selected
    * (`smart`), what Remove Species takes out: the species with their steps' arrows and conditions,
-   * worked out on a copy of the drawing (empty when none of them can go; Delete then says why).
+   * worked out on a copy of the drawing (empty when none of them can go; Delete then says why). `hydrogens`: those not
+   * selected that go with the stereocentre they show.
    */
-  cutTargets(): { took: Selection; smart: boolean } {
+  cutTargets(): { took: Selection; smart: boolean; hydrogens?: number[] } {
     const doc = this.doc;
     const plan = this.smartSpeciesPicked();
     if (plan) {
@@ -7549,9 +7550,11 @@ export class Editor {
     }
     // (text tied to a structure that keeps atoms Delete keeps, of a bond Shift+clicked out, stays with it)
     const all = withCompoundParts(doc, this.sel), kept = this.keptByNotes(this.sel, all);
-    const took = withTiedText(doc, all, kept);
+    // (and the hydrogen a stereocentre that goes is read by, which the copy takes: not left behind on its own)
+    const hs = hydrogensReadBy(doc, all.atoms, this.leftOutOf(all)).filter((h) => doc.neighbors(h).some((n) => all.atoms.has(n.id) && !kept.has(n.id)));
+    const took = withTiedText(doc, hs.length ? { ...all, atoms: new Set([...all.atoms, ...hs]) } : all, kept);
     // (and the repeat brackets of groups that go whole, as Delete takes them)
-    return { took: { ...took, shapes: new Set([...took.shapes, ...this.bracketsGoing(all, kept)]) }, smart: false };
+    return { took: { ...took, shapes: new Set([...took.shapes, ...this.bracketsGoing(all, kept)]) }, smart: false, ...(hs.length ? { hydrogens: hs } : {}) };
   }
 
   private erase(h: NonNullable<Hit>): void {
