@@ -73,7 +73,7 @@ async function dropRestoredTrash(p: SiProject, folder: string, restored: Iterabl
 export const KIND_NAMES: Record<string, string> = {
   section: 'Section', compound: 'Compound', scheme: 'Scheme page', gp: 'General procedure', figure: 'Figure', table: 'Table',
   file: 'Section file', compound_file: 'Compound file', scheme_box: 'Scheme structure', scheme_file: 'Scheme picture',
-  manuscript_file: 'Manuscript file', edited_picture: 'Edited picture copy', incomplete: 'Unfinished deletion',
+  manuscript_file: 'Manuscript file', edited_picture: 'Edited picture copy', incomplete: 'Unfinished deletion', loose: 'File',
 };
 
 /** Kinds Chemweave puts back; the others are restored in SI Assistant. */
@@ -90,7 +90,12 @@ export async function listTrash(p: SiProject): Promise<TrashEntry[]> {
   if (top.some((e) => e.link && (e.name === TRASH_DIR || (!own && e.name.toLowerCase() === TRASH_DIR.toLowerCase())))) return out;
   for (const e of (await p.folder.entries(TRASH_DIR)).reverse()) {
     // (a link in the trash, to a folder elsewhere, is no entry of the project's: not read or listed; coordinators #808)
-    if (!e.folder || e.link) continue;
+    if (e.link) continue;
+    // (a file put there by hand: listed, so that it can be deleted)
+    if (!e.folder) {
+      if (!isAppFile(e.name)) out.push({ id: e.name, kind: 'loose', name: e.name, deletedAt: '', deletedBy: '', pending: false, info: { item: '' } });
+      continue;
+    }
     let info: unknown = null;
     const text = await p.folder.readText(join(TRASH_DIR, e.name, 'entry.json')).catch(() => null);
     if (text !== null) { try { info = parsePyJson(text); } catch { info = null; } }

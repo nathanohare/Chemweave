@@ -1387,7 +1387,8 @@ class CdxmlWriter {
     const showNow = e.getAttribute(showAttr) === 'yes';
     if (same && !patched && showNow === show) return false;
     // (the format has no value for a chiral axis or plane, Ra, M or Rp: AS is R, S, r or s, BS is E or Z; CDX SDK, Atom_CIPStereochemistry
-    // and Bond_CIPStereochemistry. The label says it, and a value ChemDraw gave stays while the label says the same)
+    // and Bond_CIPStereochemistry. The label says it, and what the file
+    // itself has there stays while the label says the same: it is not Chemweave's to judge)
     const has = descAttr === 'AS' ? ['R', 'S', 'r', 's'] : ['E', 'Z'];
     if (desc && !has.includes(desc)) desc = undefined;
     // not worked out (no chemistry engine): the descriptor the label states, or the file's own while its label says the same
