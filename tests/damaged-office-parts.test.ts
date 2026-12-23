@@ -60,6 +60,16 @@ describe('PowerPoint: parts beside the slides', () => {
     expect(got.slides.map((s) => s.notes)).toEqual(['Note 1', 'Note 2', 'Note 3']);
     expect(got.warnings).toEqual(['Some notes pages were damaged in this file: their text was read, but the pictures and links on them were left out.']);
   });
+  it('a damaged notes page that many slides name is read once', async () => {
+    const f = await deck(), size = 400_000;
+    f['ppt/notesSlides/notesSlide1.xml'] = strToU8(`<p>${'<a/>'.repeat(size / 4)}`);
+    for (const n of [2, 3]) f[`ppt/slides/_rels/slide${n}.xml.rels`] = strToU8(strFromU8(f[`ppt/slides/_rels/slide${n}.xml.rels`]).replace(/notesSlide\d/, 'notesSlide1'));
+    const real = DOMParser.prototype.parseFromString;
+    let read = 0;
+    DOMParser.prototype.parseFromString = function (text, type) { if (text.length >= size) read++; return real.call(this, text, type); };
+    try { expect(open(f).slides.map((s) => s.notes)).toEqual(['', '', '']); } finally { DOMParser.prototype.parseFromString = real; }
+    expect(read).toBe(1);
+  });
   it('slides and notes missing from the file are said', async () => {
     const one = open(hurt(await deck(), /^ppt\/slides\/slide2\.xml$/, true));
     expect(one.slides.map((s) => s.notes)).toEqual(['Note 1', 'Note 3']);
@@ -83,6 +93,7 @@ describe('Excel: links to other workbooks, rich values and sheets', () => {
   }));
   const pictures: XlsxPictures = { box: () => ({ w: 60, h: 40 }), picture: async () => null };
   const LINK = 'A link to another workbook was damaged in this file or missing from it. The link was kept, without the values Excel saved with it.';
+  const LOST = 'A link to another workbook was damaged in this file or missing from it, with the name of that workbook. It was kept as a link to "Missing workbook.xlsx", so that the formulas after it still read the right ones.';
   /** The files a saved workbook links to, in the order its formulas number them. */
   const linksOf = (saved: Uint8Array): string[] => {
     const f = unzipSync(saved), book = strFromU8(f['xl/workbook.xml']), wb = strFromU8(f['xl/_rels/workbook.xml.rels']);
@@ -105,7 +116,7 @@ describe('Excel: links to other workbooks, rich values and sheets', () => {
     ['without its relationships', /externalLink1\.xml\.rels$/, true, 'Missing workbook.xlsx'],
   ] as const)('%s: a link keeps its place, so formulas still read the right workbook', async (_, which, gone, first) => {
     const got = await readXlsx(zip(hurt(linked(), which, gone)));
-    expect(got.warnings).toContain(LINK);
+    expect(got.warnings.filter((w) => w.startsWith('A link to'))).toEqual([first === 'Stock.xlsx' ? LINK : LOST]);
     const saved = await writeXlsx(got.book, pictures);
     expect(linksOf(saved)).toEqual([first, 'Prices.xlsx']);
     expect(strFromU8(unzipSync(saved)['xl/worksheets/sheet1.xml'])).toContain('[2]Sheet1!A1');
@@ -117,12 +128,29 @@ describe('Excel: links to other workbooks, rich values and sheets', () => {
     expect(linksOf(zipSync(saved))).toEqual(['Stock.xlsx', 'Prices.xlsx']);
     expect(strFromU8(saved['[Content_Types].xml']).split('externalLink+xml')).toHaveLength(3);
   });
+  it('content types nested too deep are refused, as any part is', async () => {
+    const f = linked();
+    f['[Content_Types].xml'] = strToU8(`${'<a>'.repeat(6000)}${'</a>'.repeat(6000)}`);
+    await expect(readXlsx(zip(f))).rejects.toThrow('nested more than');
+  });
+  it('a link listed twice, or to a part that is no link, keeps its place', async () => {
+    const list = async (more: string, id: string, target: string, type = 'externalLink') => {
+      const f = linked();
+      f['xl/workbook.xml'] = strToU8(strFromU8(f['xl/workbook.xml']).replace('<externalReferences>', `<externalReferences>${more}`));
+      f['xl/_rels/workbook.xml.rels'] = strToU8(strFromU8(f['xl/_rels/workbook.xml.rels']).replace('</Relationships>', `<Relationship Id="${id}" Type="${R}/${type}" Target="${target}"/></Relationships>`));
+      return linksOf(await writeXlsx((await readXlsx(zip(f))).book, pictures));
+    };
+    const one = '<externalReference r:id="zz"/>';
+    expect(await list(one, 'zz', 'externalLinks/externalLink1.xml')).toEqual(['Stock.xlsx', 'Stock.xlsx', 'Prices.xlsx']);
+    expect(await list(one, 'zz', 'styles.xml')).toEqual(['Missing workbook.xlsx', 'Stock.xlsx', 'Prices.xlsx']);
+    expect(await list(`<externalReference/>${one}`, 'zz', 'externalLinks/externalLink3.xml')).toEqual(['Missing workbook.xlsx', 'Missing workbook.xlsx', 'Stock.xlsx', 'Prices.xlsx']);
+  });
   it('a great many links that name no part are cut, and said', async () => {
     const f = linked();
     f['xl/workbook.xml'] = strToU8(strFromU8(f['xl/workbook.xml']).replace('</externalReferences>', `${'<externalReference/>'.repeat(20_000)}</externalReferences>`));
     const got = await readXlsx(zip(f));
     expect(got.book.externalLinks).toHaveLength(1002);
-    expect(got.warnings.some((w) => w.includes('the repeats were left out'))).toBe(true);
+    expect(got.warnings).toContain('This workbook lists more links to other workbooks that are not in the file than can be kept. The links after those were left out.');
   });
   it('a sheet missing from the file is said', async () => {
     const got = await readXlsx(zip(hurt(linked(), /sheet2\.xml$/, true)));
@@ -164,10 +192,12 @@ describe('Word: parts missing from the file', () => {
     const footer = await readDocx(word([['f', 'footer', 'footer1.xml']], footed));
     expect(footer.warnings).toEqual([FOOTER]);
     expect((await readDocx(word([['f', 'footer', 'footer1.xml']], footed, { 'word/footer1.xml': `<w:ftr xmlns:w="${W}">${text}</w:ftr>` }))).warnings).toEqual([]);
+    // (one for a first page the section has none of is no loss)
+    expect((await readDocx(word([['f', 'footer', 'footer1.xml']], footed.replace('default', 'first')))).warnings).toEqual([]);
     // (a damaged one two sections name is damaged both times, not missing)
     const twice = `<w:p><w:pPr><w:sectPr><w:footerReference w:type="default" r:id="f"/></w:sectPr></w:pPr></w:p>${footed}`;
     expect((await readDocx(word([['f', 'footer', 'footer1.xml']], twice, { 'word/footer1.xml': '<broken>' }))).warnings).toEqual(['A header or footer of this file was damaged and was left out; the text was read.']);
     const noted = await readDocx(word([['n', 'footnotes', 'footnotes.xml']], '<w:p><w:r><w:t>Text</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r></w:p>'));
-    expect(noted.warnings).toContain('The footnotes or endnotes of this file were damaged and were left out; the text was read.');
+    expect(noted.warnings).toContain('The footnotes or endnotes of this file were damaged or missing and were left out; the text was read.');
   });
 });

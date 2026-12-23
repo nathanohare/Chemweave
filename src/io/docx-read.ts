@@ -178,11 +178,11 @@ const WARN = {
   links: 'Links were kept as plain text.',
   damagedSettings: 'The settings of this file were damaged and were left out, with any editing restriction (Restrict Editing) the document had; the text was read.',
   damagedPart: 'A part of this file that holds its properties or settings was damaged and was left out; the text was read.',
-  damagedStyles: 'The styles of this file were damaged and were left out; the text was read.',
-  damagedNumbering: 'The list numbering of this file was damaged and was left out; the text was read.',
+  damagedStyles: 'The styles of this file were damaged or missing and were left out; the text was read.',
+  damagedNumbering: 'The list numbering of this file was damaged or missing and was left out; the text was read.',
   damagedTheme: 'The theme of this file (its theme fonts and colors) was damaged and was left out; the text was read.',
-  damagedNotes: 'The footnotes or endnotes of this file were damaged and were left out; the text was read.',
-  damagedComments: 'The comments of this file (or their replies and Resolved marks) were damaged and were left out; the text was read.',
+  damagedNotes: 'The footnotes or endnotes of this file were damaged or missing and were left out; the text was read.',
+  damagedComments: 'The comments of this file (or their replies and Resolved marks) were damaged or missing and were left out; the text was read.',
   damagedCommentTimes: 'The exact (UTC) times and lasting IDs of this file\'s comments were damaged and were left out; the comments, their replies and Resolved marks were read.',
   damagedHeaders: 'A header or footer of this file was damaged and was left out; the text was read.',
   missingHeaders: 'A header or footer is missing from this file and was left out; the text was read.',
@@ -5553,7 +5553,8 @@ class DocxReader {
       const key = `${kind} ${type}`;
       if (refEl(kind, type)) {
         const path = this.relTarget(rAttr(refEl(kind, type), 'id'));
-        if (!path || (!this.pkg.has(path) && !this.damaged.has(path))) this.warn('missingHeaders');
+        // (a first page's own that the section doesn't use is no loss)
+        if ((type !== 'first' || titlePg) && (!path || (!this.pkg.has(path) && !this.damaged.has(path)))) this.warn('missingHeaders');
         if (path) this.hfFrom.set(key, { path, part: this.hfPart(path) });
         else this.hfFrom.delete(key);
       }

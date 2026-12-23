@@ -4,7 +4,7 @@
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { cfbPeek, isCfb } from './cfb';
 import { odfMimetype } from './odf-mime';
-import { withoutDoctype, nestedDeeperThan, partNestingLimit, partTooDeep, PartRefused } from './xml';
+import { withoutDoctype, nestedDeeperThan, partNestingLimit, partTooDeep, PartRefused, PartTooDeep } from './xml';
 import { cxStereoGroups, stereoAtoms } from '../chem/namer';
 import { colorChannels } from '../render/css-color';
 
@@ -607,14 +607,19 @@ export class PackageReader {
     return h;
   }
 
+  /** Was the list of the parts' types found damaged? */
+  typesDamaged = false;
   private types: { overrides: Map<string, string>; defaults: Map<string, string> } | null = null;
 
   /** A part's content type, from [Content_Types].xml (its own entry, else its extension's); null when none is given. */
   contentType(path: string): string | null {
     if (!this.types) {
-      this.types = { overrides: new Map(), defaults: new Map() };
       let doc: Document | null = null;
-      try { doc = this.xml('[Content_Types].xml'); } catch { /* damaged: no part's type is known */ }
+      try { doc = this.xml('[Content_Types].xml'); } catch (e) {
+        if (e instanceof PartTooDeep) throw e;
+        this.typesDamaged = true; // no part's type is known
+      }
+      this.types = { overrides: new Map(), defaults: new Map() };
       for (const el of Array.from(doc?.documentElement.children ?? [])) {
         const type = el.getAttribute('ContentType') ?? '';
         if (el.localName === 'Override') this.types.overrides.set(partKey((el.getAttribute('PartName') ?? '').replace(/^\//, '')), type);

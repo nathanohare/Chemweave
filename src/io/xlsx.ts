@@ -45,7 +45,7 @@ import type { ExcelStyles, ExcelLook, NamedCellStyle, Cell } from '../sheet/work
 import { BlankBlocks, planBlocks } from './xlsx-blocks';
 import type { DocStyle } from '../style';
 import { applyTint } from '../colours';
-import { PartRefused, parseNoDoctype } from './xml';
+import { PartRefused, PartTooDeep, parseNoDoctype } from './xml';
 import { chartXml, chartAnchorXml, readChartXml, excelFitKind, CT_CHART, REL_CHART, C_NS, CX_NS, CT_CHARTEX, REL_CHARTEX, addChartExStyle, refreshChartCaches } from './xlsx-chart';
 import { Chart, chartData, mapChartRefs, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, nameIsRef, MAX_LEVEL_LABELS, type Series, type ErrorBars, type ChartAxis, type TitleRun } from '../sheet/chart';
 import { dashboardStandIn, datesAsFiled } from './xlsx-dashboard';
@@ -272,6 +272,11 @@ function readsOtherWorkbook(text: string): boolean {
 /** What is said of a link to another workbook that can't be read. */
 const DAMAGED_LINK = 'A link to another workbook was damaged in this file or missing from it. The link was kept, without the values Excel saved with it.';
 
+/** And of one whose workbook isn't known either. */
+const LOST_WORKBOOK = 'Missing workbook.xlsx';
+const LOST_LINK = `A link to another workbook was damaged in this file or missing from it, with the name of that workbook. It was kept as a link to "${LOST_WORKBOOK}", so that the formulas after it still read the right ones.`;
+const LINKS_CUT = 'This workbook lists more links to other workbooks that are not in the file than can be kept. The links after those were left out.';
+
 const LINK_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.externalLink+xml';
 /** Links whose part the file doesn't name, kept in their place, at most: a file of nothing but those would take minutes to save. */
 const MOST_LOST_LINKS = 1000;
@@ -280,15 +285,16 @@ const MOST_LOST_LINKS = 1000;
 const toWorkbook = (type: string): boolean => type.endsWith('/externalLinkPath') || type.includes('/xlExternalLinkPath/');
 
 /** A link to another workbook with nothing but the workbook it is to, as its relationships say (ECMA-376 part 1, 18.14.7), or a name for one they don't. */
-function bareLink(pkg: PackageReader, path: string): Pick<KeptTree, 'parts' | 'rels'> {
+function bareLink(pkg: PackageReader, path: string): Pick<KeptTree, 'parts' | 'rels'> & { known: boolean } {
   let to: { type: string; target: string } | undefined;
   try {
-    const out = [...pkg.rels(path).values()].filter((r) => r.external);
+    const out = !path ? [] : [...pkg.rels(path).values()].filter((r) => r.external);
     to = out.find((r) => toWorkbook(r.type)) ?? out[0];
   } catch { /* damaged too */ }
   return {
+    known: !!to,
     parts: [{ path, xml: `${HEAD}<externalLink xmlns="${MAIN}"><externalBook xmlns:r="${RNS}" r:id="rId1"/></externalLink>`, type: LINK_TYPE }],
-    rels: [{ from: path, type: to && toWorkbook(to.type) ? to.type : `${RNS}/externalLinkPath`, target: to?.target ?? 'Missing workbook.xlsx', external: true, id: 'rId1' }],
+    rels: [{ from: path, type: to && toWorkbook(to.type) ? to.type : `${RNS}/externalLinkPath`, target: to?.target ?? LOST_WORKBOOK, external: true, id: 'rId1' }],
   };
 }
 
@@ -2814,26 +2820,45 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   book.kept = readKeptParts(pkg, { main: wbPath, damaged: (note) => { if (!warnings.includes(note)) warnings.push(note); }, ours: (r) => r.namespaceURI === MODEL_NS, theme: true, ...(keepConnections ? { trees: [KEPT_FEATURE_REL.connections] } : {}) });
   if (book.kept?.theme) book.kept.theme.look = JSON.stringify(workbookTheme);
   // links to other workbooks (formulas reading [1]Sheet1!A1), kept as they are to save back in the same order
-  const linkTree = once((path: string) => {
+  // (formulas name each link by its place in the list, so each keeps one: a damaged or missing one as a link to the same workbook without its saved values)
+  const linkTree = once((path: string): Pick<KeptTree, 'parts' | 'rels'> | null => {
     let damaged = false;
     try {
-      const tree = readTree(pkg, path, false, () => { damaged = true; });
-      // (its XML names the workbook by a relationship, which may be the part that is missing)
-      const id = rAttr(kid(pkg.xml(path)?.documentElement ?? null, 'externalBook'), 'id');
-      if (tree && !damaged && (!id || pkg.rels(path).has(id))) return { ...tree, parts: tree.parts.map((p) => (p.type || p.path !== path ? p : { ...p, type: LINK_TYPE })) };
-    } catch { /* its relationships are damaged */ }
-    // (formulas name each link by its place in the list, so a damaged one is kept as a link to the same workbook without its saved values)
-    if (!warnings.includes(DAMAGED_LINK)) warnings.push(DAMAGED_LINK);
-    return bareLink(pkg, path);
+      const tree = pkg.has(path) ? readTree(pkg, path, false, () => { damaged = true; }) : null;
+      if (!tree || damaged) return null;
+      // (its XML names the workbook by a relationship, which may be what is missing; read from the text, as the part can be tens of megabytes)
+      const text = tree.parts.find((p) => p.path === path)?.xml;
+      if (text !== undefined && !/[<:]externalLink[\s>]/.test(text)) return null; // (another kind of part)
+      const book = /[<:]externalBook\s([^<>]*)/.exec((text ?? '').slice(0, 10_000))?.[1] ?? '', id = /:id\s*=\s*["']([^"']*)["']/.exec(book)?.[1];
+      if (id && !pkg.rels(path).has(id)) return null;
+      return { ...tree, parts: tree.parts.map((p) => (p.type || p.path !== path ? p : { ...p, type: LINK_TYPE })) };
+    } catch (e) {
+      if (e instanceof PartTooDeep) throw e;
+      return null; // its relationships are damaged
+    }
   });
+  const say = (note: string) => { if (!warnings.includes(note)) warnings.push(note); };
+  const usedLinks = new Set<string>();
   let lost = 0;
-  for (const [n, ref] of kids(kid(root, 'externalReferences'), 'externalReference').entries()) {
-    const named = rels.get(rAttr(ref, 'id') ?? ''), r = named?.external ? undefined : named;
-    if (!(r && pkg.has(r.target)) && ++lost > MOST_LOST_LINKS) { repeatsCut = true; break; }
-    const path = r?.target ?? `xl/externalLinks/lost${n + 1}.xml`, tree = linkTree(path);
+  for (const ref of kids(kid(root, 'externalReferences'), 'externalReference')) {
+    const named = rels.get(rAttr(ref, 'id') ?? ''), r = named && !named.external && named.type.endsWith('/externalLink') ? named : undefined;
+    const got = r ? linkTree(r.target) : null, bare = got ? null : bareLink(pkg, r?.target ?? '');
+    if (bare) {
+      if (++lost > MOST_LOST_LINKS) { say(LINKS_CUT); break; }
+      say(bare.known ? DAMAGED_LINK : LOST_LINK);
+    }
+    let tree: Pick<KeptTree, 'parts' | 'rels'> = got ?? bare!, path = r?.target ?? '';
     if (!treeFits(again, tree)) { repeatsCut = true; break; }
-    book.externalLinks.push({ from: 'main', type: r?.type ?? `${RNS}/externalLink`, path, ...tree });
+    // (each is saved as a part of its own: one the list names twice, or that isn't in the file, gets a name nothing has)
+    if (bare || usedLinks.has(partKey(path))) {
+      const from = path;
+      for (let n = usedLinks.size + 1; path === from || pkg.has(path) || usedLinks.has(partKey(path)); n++) path = `xl/externalLinks/externalLink${n}.xml`;
+      tree = { parts: tree.parts.map((p) => (p.path === from ? { ...p, path } : p)), rels: tree.rels.map((x) => (x.from === from ? { ...x, from: path } : x)) };
+    }
+    usedLinks.add(partKey(path));
+    book.externalLinks.push({ from: 'main', type: r?.type ?? `${RNS}/externalLink`, path, parts: tree.parts, rels: tree.rels });
   }
+  if (pkg.typesDamaged) say(DAMAGED_KEPT);
   // another program's text is shown as it wrote it (Q1 stays Q1); ours as it was made here
   book.autoChem = !!model && model.autoChem !== false;
 

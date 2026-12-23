@@ -981,6 +981,9 @@ class Reader {
     }
   }
 
+  /** The notes parts found damaged. */
+  private readonly badNotes = new Set<string>();
+
   /** A part beside the slides as XML: a damaged one costs what it holds, said with `note`, not the deck; null when there is none. */
   private sidePart(path: string | null, note: string): Document | null {
     return this.orElse(note, () => (path ? this.r.xml(path) : null), () => null, sideRefusal);
@@ -2142,7 +2145,8 @@ class Reader {
   private notes(path: string): { notes: string; notesKept?: NotesKept; notesLook?: NotesLook } {
     const np = this.r.relOfType(path, REL.notesSlide);
     if (np && !this.r.has(np)) this.warnings.add(NOTES_WARNING);
-    const n = this.orElse(NOTES_WARNING, () => this.part(np), () => null, sideRefusal);
+    // (a damaged one that many slides name is read once)
+    const n = np && this.badNotes.has(np) ? null : this.orElse(NOTES_WARNING, () => this.part(np), () => { this.badNotes.add(np!); return null; }, sideRefusal);
     if (!n || !np || !this.mayReadAgain(np)) return { notes: '' };
     const body = kids(n.tree, 'sp').find((sp) => phOf(sp)?.type === 'body');
     const tx = kid(body, 'txBody');
