@@ -31,11 +31,13 @@ vi.mock('../src/si/ms-check', async (orig) => {
     ...actual,
     manuscriptFiles: vi.fn(async () => { await new Promise((r) => setTimeout(r, 30)); return ['a.pdf']; }),
     readAll: vi.fn(async () => {
-      readAllRuns.now++;
-      readAllRuns.most = Math.max(readAllRuns.most, readAllRuns.now);
+      // (the counts of the test it began in: one still reading when the next test starts would take 1 from that one's)
+      const runs = readAllRuns;
+      runs.now++;
+      runs.most = Math.max(runs.most, runs.now);
       await new Promise((r) => setTimeout(r, 50));
-      readAllRuns.now--;
-      if (readAllRuns.fail) throw new Error(readAllRuns.fail);
+      runs.now--;
+      if (runs.fail) throw new Error(runs.fail);
       return [];
     }),
   };
