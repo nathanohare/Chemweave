@@ -402,6 +402,9 @@ function readStyles(docs: (Document | null)[]): Styles {
         if (fs === 'italic') s.italic = true; else if (fs === 'normal') s.italic = false;
         const ul = t?.getAttributeNS(STYLE, 'text-underline-style');
         if (ul) s.underline = ul !== 'none';
+        // (a double line as Excel's own; the other kinds have none there. A setting of its own, which a style can have from its parent)
+        const type = t?.getAttributeNS(STYLE, 'text-underline-type');
+        if (type) s.excel = type === 'double' ? { u: 'double' } : null;
         const col = t?.getAttributeNS(FO, 'color');
         if (col && /^#[0-9a-f]{6}$/i.test(col)) s.color = col.toLowerCase() !== '#000000' ? col.toLowerCase() : null;
         const c = kid(st, 'table-cell-properties');
@@ -436,6 +439,7 @@ function readStyles(docs: (Document | null)[]): Styles {
     const all = resolved(name);
     const s: CellStyle = {};
     for (const [k, v] of Object.entries(all)) if (v !== false && v !== null) (s as Record<string, unknown>)[k] = v;
+    if (!s.underline) delete s.excel;
     out.cells.set(name, s);
   }
   return out;

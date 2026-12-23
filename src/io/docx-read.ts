@@ -20,8 +20,8 @@ import { Doc } from '../model';
 import { chiralShown } from '../chem/shown-configuration';
 import { groupNumberSource, keptName, MAX_KEPT_NAME } from '../group-numbers';
 import type { Arrow, AuthorityMark, CellBorders, Contents, IndexMark, Justify, ParaBorders, ParaStyle, PictureFx, RowHeight, TabStop, TableCell, TableData, TextRun } from '../model';
-import { listsPart, parseIndex, parseTa, parseToa, parseXe } from '../document/index-toa';
-import { listItems, listsAll, parseToc, tocEntries, tocIsPart, tofEntries } from '../document/toc';
+import { listsPart, outsideQuotes, parseIndex, parseTa, parseToa, parseXe } from '../document/index-toa';
+import { listItems, listsAll, parseToc, tocEntries, tocIsPart, tocSwitches, tofEntries } from '../document/toc';
 import { ALG_SIDS, type ProtectKind, type Protection } from '../document/protect';
 import { tidyFx } from '../render/picture-fx';
 import { readPictureFx, withLayerFx } from './picture-xml';
@@ -1818,7 +1818,12 @@ class DocxReader {
     // (a mark of its own is typed at the start of the note too, where the number would be)
     // (all of a long one, though only its first characters are kept as the mark)
     const mark = own?.text, said = rt.plainText(runs), first = said.length - said.trimStart().length, whole = own?.whole.trim() ?? '';
-    const typed = own && said.startsWith(own.whole) ? own.whole.length : whole && said.startsWith(whole, first) ? first + whole.length : 0;
+    const meant = own && said.startsWith(own.whole) ? own.whole.length : whole && said.startsWith(whole, first) ? first + whole.length : 0;
+    // (not the start of a longer word of the note's own, in one run and look: "correspondingly" where the mark is "corresponding"; in writing
+    // that puts no spaces between words nothing tells the two apart, and it is the mark)
+    const alone = note.getElementsByTagNameNS(this.W, 't')[0]?.textContent?.trim() === whole;
+    const inWord = meant > 0 && !alone && WORD_END.test(said[meant - 1]) && WORD_END.test(said[meant] ?? '') && rt.normalizeRuns(rt.sliceRuns(runs, meant - 1, meant + 1)).length === 1;
+    const typed = inWord ? 0 : meant;
     if (typed) runs = rt.sliceRuns(runs, typed, rt.plainText(runs).length);
     // (what comes between the number and the text: kept when it isn't Word's one space)
     const lead = /^[ \t]*/.exec(runs.map((x) => x.text).join(''))![0];
@@ -3689,7 +3694,7 @@ class DocxReader {
         else {
           f.tocId = id;
           // (with no range of levels Word lists every one)
-          const others = /\\[ft]\b/i.test(ins), deepest = Number(/\\o[\s"]*\d+\s*-\s*(\d+)/i.exec(ins)?.[1] ?? 9);
+          const others = /\\[ft]\b/i.test(outsideQuotes(ins)), deepest = Number(/\\o[\s"]*\d+\s*-\s*(\d+)/i.exec(tocSwitches(ins))?.[1] ?? 9);
           if (part || others || deepest > 3) this.contents.push((f.list = { at, levels: toc.levels, part, others, styled: false, deep: false, lines: [''] }));
         }
       }
@@ -5099,6 +5104,8 @@ class DocxReader {
     if (!chain.length) return ours && styleIsRich(ours) ? id : null;
     const def = readTableStyle(id, name, chain, this.a.bind(this), this.on.bind(this), (shd) => this.shadeFill(shd));
     if (!styleIsRich(def) && !Object.values(def.parts.whole?.borders ?? {}).some((b) => b && b.style !== 'none')) return null;
+    // (the file's default table style, whose id Word in other languages writes its own way: TableNormal here, so it is saved as the one default style)
+    if (id === this.defaultTable && id !== 'TableNormal' && name.toLowerCase() === 'normal table' && !this.wstyles.has('table:TableNormal')) { this.tableStyles.TableNormal = { ...def, id: 'TableNormal' }; return 'TableNormal'; }
     if (!(ours && sameStyle(ours, def))) this.tableStyles[id] = def;
     return id;
   }
@@ -6601,6 +6608,9 @@ function runsText(el: Element | null, breaks = false): string {
 
 /** OMML's structures (ECMA-376 Part 1, 22.1.2), as the writer marks them. */
 const STRUCTURES = new Set(MATH_STRUCTURES);
+
+/** A letter or digit of writing that puts spaces between its words. */
+const WORD_END = /[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Devanagari}\p{N}]/u;
 
 /** The elements inside one, in document order (a walk: jsdom's lists of every element are slow to read whole). */
 function elementsIn(root: Element): Element[] {
