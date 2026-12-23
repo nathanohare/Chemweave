@@ -11,7 +11,7 @@ import type { PictureWant } from './docx-write';
 import { strFromU8, strToU8, zipSync } from 'fflate';
 import { xmlPart } from './xml';
 import * as rt from '../richtext';
-import { countChanges, decideEverywhere } from '../document/revisions';
+import { countChanges, decideEverywhere, parasAfterCuts } from '../document/revisions';
 import { BOX_MAX, CROP_PICTURE_NOTE, NO_CROP, boxLen, TURN_PICTURE_NOTE, croppedPart, cuts, shownSrc } from './rtf';
 import { fromDataUrl, imageSize, pictureMime as sniffPicture, turnedSize } from '../render/images';
 import { uprightPicture } from '../render/upright';
@@ -22,7 +22,7 @@ import type { BorderLine, Contents, Justify, ParaBorders, ParaStyle, PictureFx, 
 import type { DocStyle } from '../style';
 import { PAGE_SWITCHES, fieldText, pageSwitchFormat } from '../document/fields';
 import { bibliography } from '../document/references';
-import { BOX_PAD, COMPOUND, SHADOWS, emptyContents, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NamedStyle, type NumberPlace, type PageNumFormat, type Float, FLOAT_GAP, floatGaps, withFloat } from '../document/document';
+import { BOX_PAD, COMPOUND, SHADOWS, emptyContents, promoteCompoundMentions, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NamedStyle, type NumberPlace, type PageNumFormat, type Float, FLOAT_GAP, floatGaps, withFloat } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { sameHf, sectionsOf } from '../document/sections';
@@ -482,6 +482,17 @@ class OdtReader {
    * paragraphs. A file with none has no page numbers either.
    */
   private masterHf(stylesDoc: Document | null, content: Document, body: Element): HeaderFooter {
+    if (!stylesDoc) return this.masterParts(null, content, body);
+    // (its paragraphs name styles of styles.xml, whose automatic ones can have the names that the text's own in content.xml have)
+    const { styles, columnWidths, resolvedCache, listKinds, levelKinds, levels, schemes, listStarts } = this;
+    Object.assign(this, { styles: new Map(), columnWidths: new Map(), resolvedCache: new Map(), listKinds: new Map(), levelKinds: new Map(), levels: new Map(), schemes: new Map(), listStarts: new Map() });
+    try {
+      this.readStyles(stylesDoc);
+      return this.masterParts(stylesDoc, content, body);
+    } finally { Object.assign(this, { styles, columnWidths, resolvedCache, listKinds, levelKinds, levels, schemes, listStarts }); }
+  }
+
+  private masterParts(stylesDoc: Document | null, content: Document, body: Element): HeaderFooter {
     const hf = defaultHeaderFooter();
     hf.numbers = 'none';
     const master = this.startMaster(stylesDoc, content, body);
@@ -563,8 +574,8 @@ class OdtReader {
   private plainHf(b: HfBody, size1: OneSize): { zones: [string, string, string]; page: { zone: number; prefix: string } | null } | null {
     if (rt.plainText(b.runs).includes('\n')) return null;
     const ps = b.paras?.[0] ?? {};
-    // (a list item keeps its marker: only its paragraphs say so)
-    if (ps.list) return null;
+    // (a list item keeps its marker, and a paragraph the lines round it, the shading behind it and its indents: only its paragraphs say so)
+    if (ps.list || ps.border || (ps.shade && ps.shade !== '#ffffff') || ps.indent || ps.indentRight || ps.firstLine) return null;
     let zone = ps.align === 'center' ? 1 : ps.align === 'right' ? 2 : 0;
     const texts: [string, string, string] = ['', '', ''];
     let page: { zone: number; prefix: string } | null = null;
@@ -827,7 +838,7 @@ class OdtReader {
             // with, has no paragraph to number: it is not counted, nor is a header, whose paragraphs have no number)
             const header = item.localName === 'list-header';
             let want: number | undefined;
-            if (kind === 'number' && !none && !header && isPara(kids(item)[0] ?? el)) {
+            if (kind === 'number' && !none && !header && isPara(kids(item).find((k) => ITEM_TEXT.has(k.localName)) ?? el)) {
               const given = attr(item, 'text', 'start-value'), sv = Math.round(Number(given));
               want = given !== null && Number.isFinite(sv) && sv >= 0 ? Math.min(MAX_START, sv) : run.n[level] === undefined ? first : run.n[level]! + 1;
               run.n[level] = want;
@@ -1780,6 +1791,8 @@ function bordersOf(p: ParaProps): { border?: ParaBorders } {
   return border ? { border } : {};
 }
 
+/** What a list item's text is made of: a page's end (text:soft-page-break), the number it showed (text:number) and marks of bookmarks and changes can stand before it. */
+const ITEM_TEXT = new Set(['p', 'h', 'list', 'numbered-paragraph', 'table', 'section']);
 /** A paragraph or heading. */
 const isPara = (e: Element): boolean => e.localName === 'p' || e.localName === 'h';
 
@@ -2769,13 +2782,17 @@ function nsDecl(): string {
 /** The document as an OpenDocument text. */
 export async function writeOdt(t: DocText, deps: OdtDeps = {}): Promise<Uint8Array> {
   // (tracked changes saved as the text will read, every one accepted: no revision marks are written here, and said so)
-  if (countChanges(t)) { deps.warn?.(ODT_CHANGES_NOTE); t = decideEverywhere(t, true); }
+  // (the pages were found with the deleted text there: each paragraph left is on the page it was on)
+  let pages = deps.pages;
+  if (countChanges(t)) { deps.warn?.(ODT_CHANGES_NOTE); pages = pagesApart(pages, parasAfterCuts(t.runs)); t = decideEverywhere(t, true); }
+  // (a compound number whose own mention was deleted made real in the first one left, as docx-write and rtf do: the numbers after it stay fields)
+  t = promoteCompoundMentions(t);
   // (the objects copied: a plain header's page number is made a field object here, for the writing)
   t = { ...t, objects: { ...t.objects } };
   // (a table sharing its paragraph with text is split from it: a text:p can't hold a table)
   const apart = tablesApart(t, false);
   t = apart.t;
-  const w = new OdtWriter(t, { ...deps, pages: pagesApart(deps.pages, apart.from) });
+  const w = new OdtWriter(t, { ...deps, pages: pagesApart(pages, apart.from) });
   const body = await w.body();
   // the headers and footers, on the master page (a later section's own are not written here: said so)
   const master = await w.masterParts();
