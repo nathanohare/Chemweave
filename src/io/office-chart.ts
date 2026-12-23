@@ -195,6 +195,11 @@ function pointCount(v: string | null | undefined, places: number[], cut?: { valu
   return Math.min(most, counted);
 }
 
+/** The places made for a cache of `count` points: past SHORT of them, only as far as its last point, as the empty ones after it hold nothing. */
+const madeFor = (places: number[], count: number): number => (count <= SHORT ? count : places.reduce((m, i) => (Number.isInteger(i) && i >= m && i < count ? i + 1 : m), 0));
+/** A cache this short is made as long as it says. */
+const SHORT = 1000;
+
 /** The most points a cache keeps. */
 const MAX_POINTS = 100_000;
 
@@ -212,18 +217,20 @@ function named<K extends string>(doc: Document, ns: string, names: readonly K[])
 }
 
 /** The numbers and labels a chart part cached beside each of its references (`most`: the most points of one, and of them all, where they are to be other than a file's usual). */
-export function cachesOf(doc: Document, cut?: { values: number }, file: { values: number } = { values: 0 }, most: { points: number; all: number } = { points: MAX_POINTS, all: CACHE_TOTAL }): { ref: string; values: string[] }[] {
+export function cachesOf(doc: Document, cut?: { values: number }, file: { values: number; empty?: number } = { values: 0 }, most: { points: number; all: number } = { points: MAX_POINTS, all: CACHE_TOTAL }): { ref: string; values: string[] }[] {
   const out: { ref: string; values: string[] }[] = [];
   // (at most a million cached values in all, counted before each cache's room is made: a damaged
   // file with many huge caches is cut short instead of using up memory)
   // (and at most FILE_TOTAL in all the charts of its file, counted in `file`)
   let budget = most.all;
   // (of those, only the points that are there: a long range with few values in it takes nothing from the file's other charts)
-  const room = (n: number, points: number): boolean => {
+  const room = (n: number, points: number, made: number): boolean => {
     if (n > budget) { budget = 0; if (cut) cut.values += n; return false; }
-    if (file.values + points > FILE_TOTAL) { if (cut) cut.values += points; return false; }
+    const empty = (file.empty ?? 0) + Math.max(0, made - points);
+    if (file.values + points > FILE_TOTAL || empty > FILE_EMPTY) { if (cut) cut.values += points; return false; }
     budget -= n;
     file.values += points;
+    file.empty = empty;
     return true;
   };
   const newer = named(doc, CX_NS, ['numDim', 'strDim', 'txData']), older = named(doc, C_NS, ['numRef', 'strRef', 'multiLvlStrRef']);
@@ -236,9 +243,9 @@ export function cachesOf(doc: Document, cut?: { values: number }, file: { values
     kids(dim, 'lvl').slice(0, block?.levels ?? 1).forEach((lvl, li) => {
       if (!f) return;
       const pts = kids(lvl, 'pt');
-      const places = placesOf(pts), count = pointCount(lvl.getAttribute('ptCount'), places, cut, most.points);
-      if (!room(count, pts.length)) return;
-      const values: string[] = Array(count).fill('');
+      const places = placesOf(pts), count = pointCount(lvl.getAttribute('ptCount'), places, cut, most.points), made = madeFor(places, count);
+      if (!room(count, pts.length, made)) return;
+      const values: string[] = Array(made).fill('');
       for (let k = 0; k < pts.length; k++) {
         const i = places[k];
         const v = pts[k].textContent ?? '';
@@ -259,9 +266,9 @@ export function cachesOf(doc: Document, cut?: { values: number }, file: { values
       const cache = kids(el, tag === 'numRef' ? 'numCache' : 'strCache')[0];
       if (!f || !cache) continue;
       const pts = kids(cache, 'pt');
-      const places = placesOf(pts), count = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), places, cut, most.points);
-      if (!room(count, pts.length)) continue;
-      const values: string[] = Array(count).fill('');
+      const places = placesOf(pts), count = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), places, cut, most.points), made = madeFor(places, count);
+      if (!room(count, pts.length, made)) continue;
+      const values: string[] = Array(made).fill('');
       for (let k = 0; k < pts.length; k++) {
         const i = places[k];
         const v = kids(pts[k], 'v')[0]?.textContent ?? '';
@@ -277,7 +284,8 @@ export function cachesOf(doc: Document, cut?: { values: number }, file: { values
   for (const el of older.multiLvlStrRef) {
     const cache = kids(el, 'multiLvlStrCache')[0];
     const lvls = kids(cache, 'lvl');
-    const n = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), lvls.flatMap((l) => placesOf(kids(l, 'pt'))), cut, most.points);
+    const places = lvls.flatMap((l) => placesOf(kids(l, 'pt')));
+    const n = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), places, cut, most.points), made = madeFor(places, n);
     // (a reference with no cache covers every level its block has, as the Excel reader counts them)
     // (which way the block runs is told by the count the file gives, as the Excel reader tells it: none when it gives none)
     const given = Number(kids(cache, 'ptCount')[0]?.getAttribute('val') ?? 0) || 0;
@@ -285,8 +293,8 @@ export function cachesOf(doc: Document, cut?: { values: number }, file: { values
     if (!block) continue;
     lvls.forEach((lvl, li) => {
       const pts = kids(lvl, 'pt');
-      if (li >= block.levels || !room(n, pts.length)) return;
-      const values: string[] = Array(n).fill('');
+      if (li >= block.levels || !room(n, pts.length, made)) return;
+      const values: string[] = Array(made).fill('');
       for (const pt of pts) {
         const i = Number(pt.getAttribute('idx'));
         if (Number.isInteger(i) && i >= 0 && i < values.length) values[i] = textInput(kids(pt, 'v')[0]?.textContent ?? '');
@@ -303,6 +311,8 @@ const CACHE_TOTAL = 1_000_000;
  * to no more than a gigabyte and has each point in its chart, in our own copy and in a workbook.
  */
 export const FILE_TOTAL = 20_000_000;
+/** And the most empty places before their points: a small file can say a great many, each with room to be made and gone through. */
+export const FILE_EMPTY = 20_000_000;
 
 /** What readChart gives. */
 interface ReadChart { box: ChartBox; partial: boolean; cut: boolean; print: string; legacyPrint: string; clrMap?: Record<string, string>; xlsx?: string; xlsxPart?: string; bookTooBig?: boolean; moved?: boolean; lost?: string[] }
@@ -313,7 +323,7 @@ interface PartRead extends ThemedChart { got: ReadChart; own?: Record<string, st
 /** Our own copies beside one chart part: the chart each is by its text, and those compared with the part (`look` made when it is first needed). */
 interface OwnCopies { byCopy: Map<string, ThemedChart | null>; tried: { kept: ChartBox; look?: string; got: ThemedChart | null }[] }
 /** What was read of each file's chart parts, and the charts taken from our own copies beside them (ownChart). */
-const partsRead = new WeakMap<PackageReader, { parts: Map<string, PartRead | null>; own: Map<string, OwnCopies>; themed: number; cached: { values: number } }>();
+const partsRead = new WeakMap<PackageReader, { parts: Map<string, PartRead | null>; own: Map<string, OwnCopies>; themed: number; cached: { values: number; empty?: number } }>();
 function readOf(pkg: PackageReader) {
   let file = partsRead.get(pkg);
   if (!file) partsRead.set(pkg, (file = { parts: new Map(), own: new Map(), themed: 0, cached: { values: 0 } }));
@@ -405,7 +415,7 @@ function sameWhole(pkg: PackageReader, path: string, kept: ChartBox): boolean {
   // (its labels as they are saved: past a number of letters, empty)
   const data = cappedLabels(boxData(kept));
   const lists = data.flatMap((s): number[] => [s.ys.length, s.xs.length, s.cats.length, s.sizes?.length ?? 0, s.plus?.length ?? 0, s.minus?.length ?? 0, ...(s.levels ?? []).map((l) => l.length), 1]);
-  const all = Math.max(CACHE_TOTAL, lists.reduce((n, x) => n + x, 0)), cut = { values: 0 };
+  const all = lists.reduce((n, x) => n + x, 0), cut = { values: 0 };
   const caches = cachesOf(doc, cut, undefined, { points: lists.reduce((m, x) => Math.max(m, x), MAX_POINTS), all });
   if (cut.values) return false;
   // (and as many empty cells as the copy has, so that far apart numbers stay in their rows)

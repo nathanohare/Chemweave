@@ -13,7 +13,7 @@ import { Deck } from '../src/deck/deck';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
 import { chartXml } from '../src/io/xlsx-chart';
-import { FILE_TOTAL, cachesOf } from '../src/io/office-chart';
+import { FILE_EMPTY, FILE_TOTAL, cachesOf } from '../src/io/office-chart';
 import { bytesHash } from '../src/io/ooxml';
 import { writeRtf, type RtfDeps } from '../src/io/rtf';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
@@ -181,6 +181,18 @@ describe('the charts of a file together', () => {
     expect(all).toEqual({ points: 10, cut: 0, counted: 10 });
     expect(read(FILE_TOTAL - 10)).toEqual(all);
     expect(read(FILE_TOTAL)).toEqual({ points: 0, cut: 10, counted: 0 });
+  });
+
+  it('have no room made for points they only say they have, and a limit on the empty places before their points', () => {
+    const b = newChartBox('line', 360, 216, [['', 'A'], ['x', '1'], ['y', '2']]);
+    const doc = (change: (x: string) => string) => new DOMParser().parseFromString(change(chartXml(b.chart, boxData(b))), 'application/xml');
+    const said = (x: string) => x.replace(/<c:ptCount val="2"\/>/g, '<c:ptCount val="100000"/>');
+    const read = (d: Document, before: number) => { const file = { values: 0, empty: before }, cut = { values: 0 }; return { lengths: cachesOf(d, cut, file).map((c) => c.values.length), cut: cut.values, empty: file.empty - before }; };
+    expect(read(doc(said), 0)).toEqual({ lengths: [2, 1, 2], cut: 0, empty: 0 });
+    // (the last point of each list moved to its end)
+    const far = doc((x) => said(x).replace(/<c:pt idx="1"/g, '<c:pt idx="99999"'));
+    expect(read(far, 0)).toEqual({ lengths: [100000, 1, 100000], cut: 0, empty: 2 * 99998 });
+    expect(read(far, FILE_EMPTY - 99998)).toEqual({ lengths: [100000, 1], cut: 2, empty: 99998 });
   });
 
   it('say again that numbers were left out when the file was saved here', async () => {
