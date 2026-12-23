@@ -42,6 +42,15 @@ describe('Copy of a drawing with something hidden, changed while the copy waits'
     expect(during.waits).toBeGreaterThan(0);
     expect(held).toEqual([['Shown']]);
   });
+  it('goes on when an empty text box is copied meanwhile', async () => {
+    const empty = new Doc();
+    empty.edit('make', () => empty.addCaption({ x: 0, y: 0, runs: [{ text: '' }], justify: 'left' }));
+    let later: Promise<string> | null = null;
+    during.edit = () => { during.edit = null; later = copyDrawing(empty, null); };
+    const said = await copyDrawing(drawing().d, null).catch(() => 'went on to the bitmap, which jsdom draws none of');
+    expect(await later).toMatch(/nothing/i);
+    expect(said).not.toMatch(/something else was copied/i);
+  });
   it('copies nothing from an empty drawing', async () => {
     held.length = 0;
     const said = await copyDrawing(new Doc(), null);
