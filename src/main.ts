@@ -432,7 +432,7 @@ import { unitPrefs } from './sheet/template-units';
 import { smilesPrefs } from './sheet/smiles-cells';
 import { isCsvSeparator, isEnterMove, sheetPrefs } from './sheet/sheet-prefs';
 import { fitEnergyUnit } from './energy-unit';
-import { lengthUnit, onLengthUnit, setLengthUnit } from './ui/length-unit';
+import { inchesText, lengthUnit, onLengthUnit, setLengthUnit } from './ui/length-unit';
 import { showTemplateWindow, closeTemplateWindow } from './ui/template-window';
 import { rowsLeftOutNote, copiedCellsHtml, copyMarkIn, type PastedRows } from './io/table-clip';
 import { tableWithStructures } from './ui/pasted-cell-drawings';
@@ -1194,7 +1194,7 @@ function showChemPanes(): void {
 }
 const rulerPrefs: RulerPrefs = { get units() { return lengthUnit(); }, set units(u) { setLengthUnit(u); }, from: 'centre' };
 // (what shows a length shows it again in the new unit)
-onLengthUnit(() => { docMode?.unitsChanged(); });
+onLengthUnit(() => { docMode?.unitsChanged(); showSlideState(); });
 /** A guide being dragged: which, and the guides as they are while it moves. */
 let guideDrag: { which: { axis: 'x' | 'y'; i: number }; view: SlideView } | null = null;
 /**
@@ -7623,7 +7623,7 @@ function showSlideState(): void {
   let custom = sizeSel.querySelector<HTMLOptionElement>('option[value="custom"]');
   if (named === 'custom') {
     if (!custom) { custom = new Option('', 'custom'); sizeSel.add(custom); }
-    custom.text = sizeName(deck.size);
+    custom.text = sizeName(deck.size, lengthUnit());
   } else custom?.remove();
   sizeSel.value = named;
   for (const b of document.querySelectorAll<HTMLElement>('[data-cmd^="layout-"]')) if (layoutPickId(b.dataset.cmd ?? '') !== null) b.setAttribute('aria-checked', String(b.dataset.cmd === `layout-${deck.current.layout}`));
@@ -17164,6 +17164,8 @@ async function toggleTerminalMethyls(): Promise<void> {
 function showHelicity(on: boolean): void {
   if (axialStyle.helicity === on) return;
   axialStyle.helicity = on;
+  // (its Calculated line and hints say the label as it is shown)
+  stylePanel.refresh(true);
   // (painted tiles keep the old labels until they are dropped)
   doc.allDirty = true;
   editor.requestScene();
@@ -17175,7 +17177,7 @@ function showStereoLook(parens: boolean, size: number): void {
   stereoLook.parens = parens;
   stereoLook.size = size;
   doc.allDirty = true;
-  stylePanel.refresh();
+  stylePanel.refresh(true);
   editor.requestScene();
 }
 
@@ -23178,13 +23180,13 @@ async function pageSetup(): Promise<void> {
     { name: 'down', label: 'Pages down', value: String(count.down), type: 'number' },
     ...SIDES.map((sd) => ({ name: `fix-${sd}`, label: `Fixed ${SIDE_NAMES[sd]} edge`, type: 'checkbox' as const, value: String(walls[sd] !== undefined) })),
     { name: 'dflt', label: 'Use this for new canvases', type: 'checkbox', value: 'false' },
-  ], { ok: 'Apply', note: 'Paper sizes; the drawing area is inset 0.5 in from each edge, as in ChemDraw. When pages grow with the drawing, up to three edges can be fixed (a new canvas fixes top and left). Right-click the drawing ▸ Page Edges to change them.' });
+  ], { ok: 'Apply', note: `Paper sizes; the drawing area is inset ${inchesText(0.5)} from each edge, as in ChemDraw. When pages grow with the drawing, up to three edges can be fixed (a new canvas fixes top and left). Right-click the drawing ▸ Page Edges to change them.` });
   if (!got || here.left()) return;
   let next: PageSetup | null = null;
   if (got.paper !== 'none') {
     const grow = got.grow !== 'keep';
     const pages = (v: string) => Math.max(1, Math.min(200, Math.round(Number(v) || 1)));
-    next = { ...pageSizeOf(got), grow };
+    next = { ...pageSizeOf(got, p), grow };
     if (!grow) {
       next.across = pages(got.across);
       next.down = pages(got.down);

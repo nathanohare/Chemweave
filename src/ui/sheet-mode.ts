@@ -59,7 +59,7 @@ import { SheetData } from './sheet-data-ui';
 import { pickBlock } from '../sheet/block-pick';
 import { tableNames } from '../sheet/query-sheet';
 import { nameProblem } from '../sheet/names';
-import { cellMarks } from '../sheet/print-marks';
+import { cellMarks, type SparkLimitsKept } from '../sheet/print-marks';
 import { blockHasStructure, fillOnSpill, spillText, structureOnSpill, type SpillHit } from '../sheet/spill-guard';
 import { blockHolds, coveredMerges, pasteSpecial, goToSpecial, underMergeText, type PasteSpecialOptions, type SpecialKind } from '../sheet/data-tools';
 import { SheetFormulas } from './sheet-formulas-ui';
@@ -942,7 +942,7 @@ export class SheetMode {
     const a = v.sheet.styleAt(v.sel.active.r, v.sel.active.c) ?? {};
     // File > Print > Paper Size
     const paper = name.startsWith('sheet-paper-') ? name.slice('sheet-paper-'.length) : '';
-    if (paper && paper in SHEET_PAPERS) { this.page.set('Paper Size', { paper: paper as PaperName }); return true; }
+    if (paper && paper in SHEET_PAPERS) { this.page.set('Paper Size', { paper: paper as PaperName, paperOwn: undefined }); return true; }
     // while typing in a cell, Bold, Italic and Underline are for the selected text (issue #503)
     const typing = name === 'cell-bold' ? 'bold' : name === 'cell-italic' ? 'italic' : name === 'cell-underline' ? 'underline' : name === 'cell-strike' ? 'strike' : null;
     if (typing && v.styleTyping(typing)) { this.showRibbonState(); return true; }
@@ -2879,7 +2879,7 @@ export class SheetMode {
   }
 
   /** One cell for an HTML table: its look as the <td>'s attributes, and what it shows (a structure as a picture, for printing). */
-  private cellHtml(s: Sheet, r: number, c: number, pictures: boolean, fit?: { w: number; h: number; /** The width of a merged block's part on the page printed. */ part?: number }): { attrs: string; body: string; look?: string } {
+  private cellHtml(s: Sheet, r: number, c: number, pictures: boolean, fit?: { w: number; h: number; /** The width of a merged block's part on the page printed. */ part?: number; limits?: SparkLimitsKept }): { attrs: string; body: string; look?: string } {
     const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const picture = (): string | null => {
       const st = pictures ? s.cell(r, c)?.structure : undefined;
@@ -2927,7 +2927,7 @@ export class SheetMode {
     if (color) css.push(`color:${color}`);
     if (fill) css.push(`background:${fill}`);
     // a data bar, an icon or a sparkline, as a picture behind the text (printing: the grid draws them itself)
-    const marks = fit ? cellMarks(s, r, c, fit.w, fit.h) : '';
+    const marks = fit ? cellMarks(s, r, c, fit.w, fit.h, fit.limits) : '';
     if (marks) css.push(`background-image:url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${n2(fit!.w)}" height="${n2(fit!.h)}">${marks}</svg>`)}")`, 'background-repeat:no-repeat', 'background-position:0 0');
     if (st?.align && /^(left|center|right|justify)$/.test(st.align)) css.push(`text-align:${st.align}`);
     for (const side of ['top', 'right', 'bottom', 'left'] as const) {
@@ -3006,6 +3006,7 @@ export class SheetMode {
   private printDeps(): SheetPrintDeps {
     // (the sizes of the sheet showing now: its pages are made later, when another may be)
     const at = this.view.sizesNow(), wb = this.book, sheet = this.view.sheet;
+    const limits: SparkLimitsKept = new Map();
     return {
       rowHeight: at.row,
       textWidth: (r, c) => this.view.asSheet(sheet ? wb!.sheets.indexOf(sheet) : -1, () => this.view.runningWidth(r, c)),
@@ -3013,7 +3014,7 @@ export class SheetMode {
         const m = sh.mergeAt(r, c);
         const w = m ? Array.from({ length: m.c2 - m.c1 + 1 }, (_, i) => at.col(m.c1 + i)).reduce((a, b) => a + b, 0) : at.col(c);
         const h = m ? Array.from({ length: m.r2 - m.r1 + 1 }, (_, i) => at.row(m.r1 + i)).reduce((a, b) => a + b, 0) : at.row(r);
-        return this.cellHtml(sh, r, c, true, { w, h, ...(part === undefined ? {} : { part }) });
+        return this.cellHtml(sh, r, c, true, { w, h, limits, ...(part === undefined ? {} : { part }) });
       },
     };
   }

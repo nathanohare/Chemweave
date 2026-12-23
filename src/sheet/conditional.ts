@@ -28,6 +28,8 @@ export interface CfLook {
    * dxf's elements by name, not shown here and written back as it was.
    */
   fileLook?: Partial<Record<'font' | 'numFmt' | 'alignment' | 'border' | 'protection', string>>;
+  /** From an Excel file: a fill that isn't one plain color (a pattern, a gradient), as its XML, written back while `fill` is the color it came in as (unset: none). */
+  fileFill?: { xml: string; fill?: string };
 }
 
 export type CfOp = 'gt' | 'ge' | 'lt' | 'le' | 'eq' | 'ne' | 'between' | 'notBetween';
@@ -359,7 +361,7 @@ export function workOutLooks(rules: CondFormat[], host: CfHost, lastRow: number,
         // (of all the cells, so the population's: the standard, ECMA-376 Part 1, 18.3.1.10 stdDev, doesn't say which)
         const sd = rule.stdDev ? Math.sqrt(sorted.reduce((s, x) => s + (x - mean) ** 2, 0) / (sorted.length || 1)) * rule.stdDev : 0;
         const cut = rule.below ? mean - sd : mean + sd;
-        lookFor = (i) => (nums[i] !== null && ((rule.below ? nums[i]! < cut : nums[i]! > cut) || (!!rule.equal && nums[i] === cut)) ? rule.look : null);
+        lookFor = (i) => (nums[i] !== null && ((rule.below ? nums[i]! < cut : nums[i]! > cut) || (!!rule.equal && !rule.stdDev && nums[i] === cut)) ? rule.look : null);
         break;
       }
       case 'duplicates': {
