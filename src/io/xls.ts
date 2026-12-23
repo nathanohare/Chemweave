@@ -361,7 +361,7 @@ function blankRelativeNames(recs: { builtin: boolean; d: Uint8Array; at: number;
     try { formulaText(n.d, n.at, n.at + n.cce, null, 0, { ...world, used }, n.breaks); } catch (e) { if (e instanceof RelativeName) gone.push(i); }
     for (const u of used) { const l = uses.get(u); if (l) l.push(i); else uses.set(u, [i]); }
   });
-  while (gone.length) { const i = gone.pop()!; if (blank(i)) gone.push(...(uses.get(i) ?? [])); }
+  while (gone.length) { const i = gone.pop()!; if (blank(i)) for (const u of uses.get(i) ?? []) gone.push(u); }
   return out;
 }
 
