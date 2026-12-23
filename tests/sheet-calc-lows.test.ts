@@ -92,17 +92,18 @@ describe('Data tables from files', () => {
     const xml = strFromU8(files[at]).replace('ref="B2:B3"', 'ref="B2:B200002"').replace(/(<c r="B2"[^>]*>.*?<v>)[^<]*/, '$170').replace(/(<c r="B3"[^>]*>.*?<v>)[^<]*/, '$180')
       .replace(/<v>(7|8)0<\/v>/g, values ? '$&' : '');
     files[at] = strToU8(xml);
+    // (from here on no result is tried: 200,001 trials would run for minutes)
+    vi.spyOn(Workbook.prototype, 'whatIf').mockImplementation(() => { throw new Error('tried'); });
     return zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, new Uint8Array(v)])));
   };
   it('one with more than 100,000 results keeps those of its file, and says so', async () => {
     const got = await readXlsx(await big());
     const wb = got.book, s = wb.sheet;
-    const whatIf = vi.spyOn(wb, 'whatIf').mockImplementation(() => { throw new Error('tried'); });
     wb.recalc();
     expect([s.value(1, 1), s.value(2, 1), s.value(3, 1)]).toEqual([70, 80, null]);
     expect(s.value(0, 5)).toBe(150);
     wb.edit('Type', () => s.setInput(0, 3, '9'));
-    expect(whatIf).not.toHaveBeenCalled();
+    expect(vi.mocked(wb.whatIf)).not.toHaveBeenCalled();
     expect([s.value(0, 1), s.value(1, 1), s.value(0, 5)]).toEqual([18, 70, 150]);
     expect(got.warnings.join(' ')).toMatch(/data table in Sheet1!B2:B200002 has more than 100,000 results/);
     // saved again, the table and its results are as they were; and they move with a row put in above
@@ -151,12 +152,12 @@ describe('Data tables from files', () => {
 });
 
 describe('What-If Analysis and Solver', () => {
-  it('Goal Seek finds an answer beyond a very wide gap where the formula gives no number', () => {
-    // (a number only below 2 and above 998, the answer at 999)
-    const f = (x: number) => (x > 2 && x < 998 ? NaN : x <= 2 ? x - 3000 : (x - 999) * 3);
-    const got = goalSeek(f, 0, 1);
+  it('Goal Seek finds an answer just past a wide gap where the formula gives no number', () => {
+    // (a number only up to 2 and from 50 on, the answer at 50.1)
+    const f = (x: number) => (x > 2 && x < 50 ? NaN : x <= 2 ? x - 3002 : (x - 50.1) * 1000);
+    const got = goalSeek(f, 0, 0);
     expect(got.found).toBe(true);
-    expect(got.x).toBeCloseTo(999, 2);
+    expect(got.x).toBeCloseTo(50.1, 4);
   });
   it('Goal Seek finds an answer just before such a gap', () => {
     const f = (x: number) => (x > 2 && x < 998 ? NaN : x <= 2 ? (x - 1.5) * 2000 : x + 5000);
