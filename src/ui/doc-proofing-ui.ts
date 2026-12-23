@@ -485,10 +485,10 @@ export class DocProofingUI {
     if (ed.start === ed.end) {
       // (a whole character at a time: some letters are two units long, and an accent can be a character of its own)
       const back = (i: number) => (i > 1 && /^[\ud800-\udbff][\udc00-\udfff]$/.test(text.slice(i - 2, i)) ? 2 : 1);
-      for (let n; a > 0 && LETTER.test(text.slice(a - (n = back(a)), a)); a -= n);
-      for (let c; b < text.length && LETTER.test(c = String.fromCodePoint(text.codePointAt(b)!)); b += c.length);
+      for (let n; a > 0 && LETTER.test(text.slice(a - (n = back(a)), a)); a -= n); // bounded: a or b moves a character each time, within the text
+      for (let c; b < text.length && LETTER.test(c = String.fromCodePoint(text.codePointAt(b)!)); b += c.length); // bounded: a or b moves a character each time, within the text
       // (a word starts with a letter: a mark before it belongs to what is there, as an emoji's)
-      while (a < b && /^\p{M}/u.test(text.slice(a, a + 2))) a += text.codePointAt(a)! > 0xffff ? 2 : 1;
+      while (a < b && /^\p{M}/u.test(text.slice(a, a + 2))) a += text.codePointAt(a)! > 0xffff ? 2 : 1; // bounded: a moves a character each time, up to b
     } else {
       // a selection with a space at either end: the word is what is between, and that is what is replaced (the spaces stay)
       while (a < b && /\s/.test(text[a])) a++;
