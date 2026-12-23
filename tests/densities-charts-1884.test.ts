@@ -3,11 +3,12 @@
 // Base (densityCell), and what Insert ▸ All Charts is drawn from. The densities are made up to test
 // how a text is read, not data: each is a number with the words round it.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { readDensity } from '../src/chem/bench';
-import { densityText, gasDensityAside, gasFollows } from '../src/chem/source-values';
-import { densityCell } from '../src/kb/compounds';
+import { readDensity, readFlashPoint, readTemperature } from '../src/chem/bench';
+import { densityText, isGasDensity } from '../src/chem/source-values';
+import { densityCell, tempCell } from '../src/kb/compounds';
+import { CHART_NAMES } from '../src/sheet/chart';
 import { Workbook } from '../src/sheet/workbook';
-import { ChartGallery, numberIn } from '../src/ui/chart-gallery';
+import { ChartGallery, holds } from '../src/ui/chart-gallery';
 import type { SheetView } from '../src/ui/sheet-view';
 
 const lab = (t: string) => readDensity([t]);
@@ -49,7 +50,58 @@ describe('a density with the word gas or vapor after its temperature', () => {
   });
 });
 
+describe('a gas\'s density', () => {
+  it('is told by its label, its unit, its state or what it is compared with, whatever stands between', () => {
+    none([
+    '0.5547 /Gas/', '0.5547 at 0 °C /Gas/', '1.25, 20 °C /vapor/', 'Gas-phase density: 1.2', 'Gas phase: 1.2', 'Gas density, 20 °C: 1.2', 'Gas at 20 °C: 1.2', 'Density of gas at 20 °C: 1.2',
+    '1.25, 20 °C, gas at standard conditions', '1.25, 20 °C, vapor at normal conditions', '1.25 at 25 °C/1 atm, gas', '1.25 (25 °C/760 mm Hg) gas', '1.25, 20 °C, 1,013 hPa, gas',
+    '1.25 at STP (g/L)', '1.25 (NTP) g/L', '1.25, 20 °C. (g/L)', '1.25, 20 °C; (gas)', '1.25, 20±1 °C, gas', '1.25, 20-25 °C, gas', '1.25 at 15.6/15.6 °C, gas', '1.25, 20 °C - gas',
+    '1.25, 20 °C: gas', '1.25 at 101.3 kPa (g/L)', '1.25 at 1 atm (g/L)', '1.25 at 760 mm Hg (g/L)', '1.25 @ 101.325 kPa g/L', '1.25 at 101 kPa (kg/m3)', '1.25 at 20 °C/1 atm (g/L)',
+    '1.25 at room temperature (g/L)', '1.25 at 0 °C, 1 atmosphere (g/L)', '1.25 at 0 °C, 760 mm of Hg (g/L)', '1.25 (0 °C, 100 kPa abs) g/L', '1.25 (0 °C, 1.013 x 10^5 Pa) g/L',
+    '1.25 at 1 atm. (g/L)', '1.25 at 20 °C (lit.) g/L', '1.25 at 20 °C (USCG, 1999) g/L', '1.25 at 20 deg. C. (g/L)', '1.25 at 20 deg . C (g/L)', '1.25 at 20 degs. C (g/L)',
+    '1.25 at 20 deg. centigrade (g/L)', '1.25 at 68 deg. Fahr. (g/L)', '1.25 at 20 ºC (g/L)', '1.25 at 20 ℃ (g/L)', '0.637, 20 oC, GAS', '1.25 at 20 deg. C. Gas', '0.637, 20 C. GAS',
+    '0.637 at 20 °C. Gas', '1.25 at 20 °C (lit.) Gas', '1.25 (20 °C; 1 atm) g/L', '1.25 (20 °C; g/L)', '0.637, -20 to 25 °C, gas', '0.637, t = 20 °C, gas', '0.637 at 68 °F (USCG, 1999) (gas)',
+    '0.637 at 20 °C (NTP, 1992), gas', '0.637 at boiling point, gas', '0.637 at its boiling point (vapor)', '0.637 at normal conditions (gas)', '1.2 (vapor at boiling point)',
+    '0.637 at 15 °C, 1 atm, dry gas', '0.637, 20 °C {GAS}', '0.637, 20 °C, \'gas\'', '0.637 g/mL /gas/', '0.637, 20 °C, Gas*', '1.2 (vapors)', '1.2 (gases)', '1.2, vapors',
+    '1.6 (air equals 1)', '1.2 (air: 1)', '1.2 (air)', '1.2 (referred to air)', 'Relative density 2.5 against air', '1.59, 20 °C, rel. to air', '1.59, 20 °C, taking air as 1',
+    '1.2 (H2 = 1)', '35.5 (H2 = 1)', '1.6 times that of air', '1.2 with respect to air', '1.59 vs. atmospheric air', 'Heavier than air: 1.6', 'Density in the gas phase: 2.5',
+    'Density [gas]: 2.5', 'Density: gas 2.5', 'Density gas 2.5', 'Density relative to air: 2.5', 'Relative density (Air): 2.5', 'Sp gr (air): 2.5', 'Vap. density: 1.2', 'VD: 1.2',
+    'RVD: 2.5', 'Density (g/L): 1.25', 'Density, g/L: 1.25', 'g/L: 1.25', '1.25 gL-1', '1.25 g.L-1', '1.25 kg.m-3', '1.25 g⁄L', '1.25 g∕L', '1.977 g/L; 1.53 (air = 1)', '1.59, 20 °C, vapor density',
+    '1.5 g/mL; gas phase', '1.2 g/L', '1.2 g/100 mL', '1.2/100 mL', '1.2 (GAS), 25 °C',
+    ]);
+  });
+});
+
+describe('a density with a power of ten', () => {
+  it('is not read as the range "10-3"', () => {
+    none(['1.2X10-3 g/cu cm at 25 °C', '1.2×10−3 g/cm3', '1.25 x 10-3 g/cm3', 'Specific gravity: 1.2X10-3', '1.54X10+3 g/cu cm @ 22 °C',]);
+    // (a real range still is)
+    expect(lab('0.8-0.9 g/mL')).toBe(0.8);
+  });
+});
+
 describe('a liquid\'s density', () => {
+  it('stays one whatever is said of the vapor beside it', () => {
+    both(1.05, [
+    '1.05', '1.05 g/mL, vapor density at 25 °C: 3.2', '1.05 g/mL, gas density at 25 °C: 3.2', '1.05 g/mL, relative vapor density (air = 1) at 20 °C: 3.2', '1.05 g/mL, vapor density relative to air: 3.2',
+    '1.05 g/mL, vapor density approximately 3.2', '1.05 g/mL, vapor density - 3.2', '1.05 g/mL, gas density at STP: 3.2 g/L', '1.05 g/mL at 20 °C, vapor density at 25 °C = 1.59',
+    'Evaporates quickly. 1.05 g/mL', 'Vaporizes readily. 1.05 g/mL', 'Low vapor pressure. 1.05 g/mL', 'Vapor pressure >1 atm. 1.05 g/mL at -33 °C', 'Vapor-degreasing grade: 1.05 g/mL',
+    'Density at saturation vapor pressure: 1.05 g/mL', '1.92 g/L; 1.05 g/mL', '2.849 g/L at 25 °C; 1.05 g/cu cm (liquid)', 'Liquid density (174 K): 1.05 g/cu cm. Vapor density (25 °C, 1 atm): 2.849 g/L',
+    '1.05 (water = 1), 3.2 (air = 1)', '1.05 g/mL (liquid), 3.2 (vapor)', '1.05 g/mL, 20 °C, gas-free', '1.05 g/mL, 20 °C, vapor tight', '1.05 g/mL, 20 °C, gas evolution',
+    '1.05 g/mL at 25 °C; vapour; 3.4 (air = 1)', '0.637 g/L at 0 °C; 1.05 g/mL at 20 °C', '1.05 g/cm3 at 20 °C. Vapor (air = 1): 3.5', '1.05 g/mL. Gas: 2.1', 'Density 1.05 g/mL. Vapor: 2.4 (air = 1)',
+    '1.05 g/mL, vapor 2.1 (air = 1)', '1.05 g/mL at 20 °C, vapor/air mixtures are explosive', '1.05 g/mL, vapor (air = 1): 1.6', '1.05 g/mL, gas (air = 1) 1.6', '1.05 g/mL, vapor density (air=1) approximately 3.2',
+    '1.05 g/mL, vapor density: approx. 1.6', '1.05 g/mL, vapor density, air = 1: 1.6', '1.05 g/mL, vapor density [air = 1]: 1.6', '1.05 g/mL, vapor density relative to air 1.6',
+    '1.05 g/mL, vapor density greater than 1', '1.05 g/mL, vapor density heavier than air', '1.05 g/mL, vapor density: no data', 'Vapor pressure 5 mm Hg at 20 °C and density 1.05 g/mL',
+    'Evaporates readily: density 1.05 g/mL', 'Evaporation residue: 1.05 g/mL', 'Density (vapor-deposited film): 1.05 g/cm3', '1.05 g/mL at 20 °C, gas (liquefied)', '1.05 g/mL;gas;2.0 g/L',
+    '1.977 mg/mL; 1.05 g/mL', '1.05 g/mL and vapor density 3.2', '1.05 g/mL, vapor density is 3.2', '1.05 g/cu cm at 20 °C, vapor 3.66 (air=1)', '1.05 g/cu cm at 20 °C (gas chromatography)',
+    '1.05 g/mL (gas pycnometer)', '1.05 g/mL at -42 °C (liquid), 2.0 g/L (gas)', 'Liquid: 1.05 g/mL at -42 °C, gas: 1.8 g/L', '1.05 g/mL (vapor density (air = 1): 3.2)', '0.637, 20 C, GAS, 1.05 g/mL (liquid)',
+    '1.05 to 1.05 g/mL', '1.05 kg/L', 'Density in air: 1.05 g/mL', 'Gas oil: 1.05 g/mL', '1.05 g/mL, 20 °C, vapor at 25 °C: 3.2',
+    ]);
+  });
+  it('is read with a source\'s name in it that ends in "Pa"', () => {
+    both(1.345, ['1.345 at 68 °F (EPA, 1998) - Denser than water; will sink']);
+  });
+
   it('stays one beside other words that start with gas or vapor', () => {
     for (const w of ['vapor pressure: 3 mmHg', 'vapor pressure 6 kPa', 'Gas Chromatography grade']) both(1.05, [`1.05 g/mL, 20 °C, ${w}`]);
     for (const w of ['gas-free', 'vapor-tight container', 'gas evolution on contact with water']) expect(kb(`1.05 g/mL, 20 °C, ${w}`), w).toBe(1.05);
@@ -63,10 +115,22 @@ describe('a liquid\'s density', () => {
   });
   it('is read quickly from a very long text', () => {
     const t0 = performance.now();
-    for (const x of ['1', ' ', ' 1', '1 °C ', '(', '1,', 'gas ', 'at 1 atm, ', 'deg. ', '; ', 'vapor density (']) {
-      for (const f of [lab, kb, gasFollows, gasDensityAside, densityText]) f(`1.05 g/mL, 20 °C, vapor density: ${x.repeat(20_000 / x.length)}`);
+    for (const x of ['1', ' ', ' 1', '1 °C ', '(', '1,', 'gas ', 'at 1 atm, ', '1.2 g/mL vs air, ', 'vapor 1.2 g/mL, ', '1.2 g/L, ', '99 g/mL, ', '20 °C (NTP, 1992) ', 'deg. ', '; ', 'vapor density (']) {
+      for (const f of [lab, kb, densityText, (t: string) => isGasDensity(t, t)]) f(`1.05 g/mL, 20 °C, vapor density: ${x.repeat(20_000 / x.length)}`);
     }
     expect(performance.now() - t0).toBeLessThan(8000);
+  });
+});
+
+describe('a temperature written "deg. C"', () => {
+  it('is read, not passed over for a later one', () => {
+    const flash = 'Flash point 25 deg. C (closed cup), 40 °C (open cup)';
+    expect(readFlashPoint([flash])).toBe(25);
+    expect(tempCell(flash, 'flash')?.value).toBe(25);
+    for (const t of ['80 deg. C at 760 mm Hg; 120 °C at 1 atm', '80 degs. C', '80 deg.C', '80 deg. centigrade', '80 ºC', '80 ℃']) {
+      expect(readTemperature([t]), t).toBe(80);
+      expect(tempCell(t, 'bp')?.value, t).toBe(80);
+    }
   });
 });
 
@@ -77,7 +141,7 @@ describe('Insert ▸ All Charts', () => {
   const source = (wb: Workbook, range: { r1: number; c1: number; r2: number; c2: number }) => {
     const g = new ChartGallery(() => ({ wb, sheet: wb.sheet, sel: { range } }) as unknown as SheetView, () => {});
     galleries.push(g);
-    return (g as unknown as { source(): { range: unknown } | null }).source();
+    return (g as unknown as { source(): { range: unknown; words: boolean } | null }).source();
   };
   const FAR = 999_999;
 
@@ -87,11 +151,15 @@ describe('Insert ▸ All Charts', () => {
     s.setInput(0, 0, 'first');
     s.setInput(FAR, 25, 'last');
     const looked = vi.spyOn(s, 'value');
-    expect(source(wb, { r1: 0, c1: 0, r2: FAR, c2: 25 })).toBeNull();
+    expect(source(wb, { r1: 0, c1: 0, r2: FAR, c2: 25 })?.words).toBe(true);
     expect(looked.mock.calls.length).toBeLessThan(100);
     looked.mockRestore();
     s.setInput(FAR, 25, '5');
     expect(source(wb, { r1: 0, c1: 0, r2: FAR, c2: 25 })?.range).toEqual({ r1: 0, c1: 0, r2: FAR, c2: 25 });
+    // (a number past the rows a picture shows: no picture of empty axes)
+    expect(source(wb, { r1: 0, c1: 0, r2: FAR, c2: 25 })?.words).toBe(true);
+    s.setInput(1, 1, '5');
+    expect(source(wb, { r1: 0, c1: 0, r2: FAR, c2: 25 })?.words).toBe(false);
   });
 
   it('finds a number wherever it comes from: typed, spilled or a formula\'s, and only inside the block', () => {
@@ -100,20 +168,37 @@ describe('Insert ▸ All Charts', () => {
     s.setInput(0, 0, 'text');
     s.setInput(0, 3, '=SEQUENCE(3)');
     const big = { r1: 1, r2: 500_000 };
-    expect(numberIn(s, { ...big, c1: 0, c2: 2 })).toBe(false);
-    expect(numberIn(s, { ...big, c1: 0, c2: 3 })).toBe(true);
-    expect(numberIn(s, { r1: 0, r2: 0, c1: 0, c2: 0 })).toBe(false);
-    expect(numberIn(s, { r1: 2, r2: 2, c1: 3, c2: 3 })).toBe(true);
+    expect(holds(s, { ...big, c1: 0, c2: 2 }, 'number')).toBe(false);
+    expect(holds(s, { ...big, c1: 0, c2: 3 }, 'number')).toBe(true);
+    expect(holds(s, { r1: 0, r2: 0, c1: 0, c2: 0 }, 'number')).toBe(false);
+    expect(holds(s, { r1: 2, r2: 2, c1: 3, c2: 3 }, 'number')).toBe(true);
   });
 
-  it('shows the example numbers for one cell of a table of nothing but text', () => {
-    const wb = new Workbook(['S']);
-    const s = wb.sheet;
-    [['Name', 'Color'], ['Water', 'none'], ['Bromine', 'red']].forEach((row, r) => row.forEach((t, c) => s.setInput(r, c, t)));
-    const one = { r1: 1, c1: 1, r2: 1, c2: 1 };
-    expect(source(wb, one)).toBeNull();
-    expect(source(wb, { r1: 0, c1: 0, r2: 2, c2: 1 })).toBeNull();
-    s.setInput(2, 1, '7');
-    expect(source(wb, one)?.range).toEqual({ r1: 0, c1: 0, r2: 2, c2: 1 });
+  it('draws example numbers for one cell of a table of nothing but text, but its own names where a chart can show them', () => {
+    vi.useFakeTimers();
+    // (a stand-in for the canvas, which jsdom has none of: everything drawn is let go, text is 6 a letter)
+    const ctx = new Proxy({}, { get: (_t, k) => (k === 'measureText' ? (t: string) => ({ width: t.length * 6 }) : k === 'canvas' ? document.createElement('canvas') : () => ctx), set: () => true });
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as never);
+    try {
+      const wb = new Workbook(['S']);
+      const s = wb.sheet;
+      [['Class', 'Solvent'], ['Alcohol', 'Ethanol'], ['Alcohol', 'Methanol'], ['Ether', 'THF']].forEach((row, r) => row.forEach((t, c) => s.setInput(r, c, t)));
+      const examples = (range: object) => {
+        const g = new ChartGallery(() => ({ wb, sheet: s, sel: { range } }) as unknown as SheetView, () => {});
+        g.toggle();
+        vi.runAllTimers();
+        const out = [...document.querySelectorAll<HTMLElement>('.chart-gallery .cg-item')].filter((b) => /example numbers/.test(b.title)).map((b) => b.textContent);
+        g.close();
+        document.body.replaceChildren();
+        return out;
+      };
+      for (const range of [{ r1: 1, c1: 1, r2: 1, c2: 1 }, { r1: 0, c1: 0, r2: 3, c2: 1 }]) {
+        const of = examples(range);
+        expect(of).toContain(CHART_NAMES.column);
+        for (const k of ['treemap', 'sankey', 'decomp'] as const) expect(of, k).not.toContain(CHART_NAMES[k]);
+      }
+      s.setInput(2, 1, '7');
+      expect(examples({ r1: 1, c1: 1, r2: 1, c2: 1 })).not.toContain(CHART_NAMES.column);
+    } finally { vi.restoreAllMocks(); vi.useRealTimers(); }
   });
 });

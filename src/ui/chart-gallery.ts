@@ -7,7 +7,7 @@ import { FloatBox } from './float-box';
 import { addInfo, setInfo } from './info-tip';
 import type { SheetView } from './sheet-view';
 import type { Sheet } from '../sheet/workbook';
-import { CHART_NAMES, chartData, chartFromRange, type ChartKind } from '../sheet/chart';
+import { CHART_NAMES, chartData, chartFromRange, hasLevels, type ChartKind } from '../sheet/chart';
 import { newChartBox, boxData, CHART_PRESETS, type ChartPreset } from '../sheet/chart-box';
 import { chartCanvas } from '../render/chart-draw';
 import { colOf, inRange, rowOf, type Range } from '../sheet/refs';
@@ -59,16 +59,16 @@ const bookId = (wb: object | null | undefined): number => {
 };
 
 /**
- * Does a block of cells hold a number? Goes through the cells with a value where they are fewer than
- * the block's: two cells far apart (A1 and Z1000000) span millions of empty ones, and this is asked
- * at each change of the selection.
+ * Does a block of cells hold a value of a type? Goes through the cells with a value where they are
+ * fewer than the block's: two cells far apart (A1 and Z1000000) span millions of empty ones, and
+ * this is asked at each change of the selection.
  */
-export function numberIn(s: Sheet, R: Range): boolean {
+export function holds(s: Sheet, R: Range, type: 'number' | 'string'): boolean {
   if ((R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1) > s.values.size) {
-    for (const [k, v] of s.values) if (typeof v === 'number' && inRange(R, rowOf(k), colOf(k))) return true;
+    for (const [k, v] of s.values) if (typeof v === type && v !== '' && inRange(R, rowOf(k), colOf(k))) return true;
     return false;
   }
-  for (let c = R.c1; c <= R.c2; c++) for (let r = R.r1; r <= R.r2; r++) if (typeof s.value(r, c) === 'number') return true;
+  for (let c = R.c1; c <= R.c2; c++) for (let r = R.r1; r <= R.r2; r++) { const v = s.value(r, c); if (typeof v === type && v !== '') return true; }
   return false;
 }
 
@@ -100,8 +100,11 @@ export class ChartGallery {
     this.refresh();
   }
 
-  /** The cells a chart would be made from, as Insert takes them (null: nothing to chart). */
-  private source(): { sheet: Sheet; range: Range } | null {
+  /**
+   * The cells a chart would be made from, as Insert takes them (null: nothing to chart). `words`: the
+   * cells its picture is drawn from hold no number, which only a chart of levels can show (a treemap counts the rows of each name).
+   */
+  private source(): { sheet: Sheet; range: Range; words: boolean } | null {
     const v = this.view();
     const s = v.sheet;
     if (!s || s.dashboard) return null;
@@ -110,17 +113,17 @@ export class ChartGallery {
       // (an empty cell beside numbers charts those, as Insert does)
       const t = s.tableAt(R.r1, R.c1);
       R = t ? t.range : s.currentRegion(R.r1, R.c1);
-      // (a table of nothing but text, of one column or several: nothing to chart, example numbers)
-      if (!numberIn(s, R)) return null;
     } else {
       // (nothing in the selection, a blank sheet with everything selected say: example numbers,
       // never a chart of every row and column)
       const used = s.chartableIn(R);
-      // (nor cells of nothing but text)
-      if (!used || !numberIn(s, used)) return null;
+      if (!used) return null;
       R = used;
     }
-    return R.r1 === R.r2 && R.c1 === R.c2 ? null : { sheet: s, range: R };
+    if (R.r1 === R.r2 && R.c1 === R.c2) return null;
+    const seen = previewRange(R), words = !holds(s, seen, 'number');
+    // (one column of nothing but text, or cells with no text either, have nothing to chart: example numbers)
+    return words && (R.c1 === R.c2 || !holds(s, seen, 'string')) ? null : { sheet: s, range: R, words };
   }
 
   private drawnFor = '';
@@ -179,7 +182,7 @@ export class ChartGallery {
         todo.push(() => {
           let pic: HTMLCanvasElement | null = null;
           try {
-            if (src && v.wb) {
+            if (src && v.wb && (!src.words || hasLevels(k))) {
               const c = { ...chartFromRange(src.sheet, previewRange(src.range), k), w: W, h: H };
               pic = chartCanvas(c, chartData(v.wb, src.sheet, c), 1);
             }
