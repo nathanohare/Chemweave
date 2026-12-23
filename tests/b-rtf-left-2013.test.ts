@@ -10,6 +10,7 @@ import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
 import { readRtf, writeRtf } from '../src/io/rtf';
 import { readOdt, writeOdt, zipFiles } from '../src/io/odt';
 import { OBJECT_CHAR, defaultPage, newDocument, roomyPage, type DocObject, type DocText, type PageSetup } from '../src/document/document';
+import { srcTurn } from '../src/render/upright';
 import { htmlToRich } from '../src/text/html';
 import * as rt from '../src/richtext';
 import type { ParaStyle, TableData, TextRun } from '../src/model';
@@ -68,10 +69,10 @@ describe('Margins that leave no room on the paper', () => {
     expect(await page('20in', '0.01in')).toEqual([612, 792]);
     expect(await page('5in', '20in')).toEqual([360, 1440]);
   });
-  it('and so is an RTF page or section', () => {
+  it('and so is an RTF page; a section with one keeps the paper before it', () => {
     expect(sides(rtf('\\paperw10\\paperh28800 Text\\par').page)).toEqual([612, 792, 72, 72, 72, 72]);
     const d = rtf('\\paperw15840\\paperh12240 One\\par\\sect\\sectd\\pgwsxn10\\pghsxn28800 Two\\par');
-    expect([d.page.w, d.page.h, d.paras[1].section?.page?.w, d.paras[1].section?.page?.h]).toEqual([792, 612, 612, 792]);
+    expect([d.page.w, d.page.h, d.paras[1].section?.page]).toEqual([792, 612, undefined]);
   });
   it('do not place an OpenDocument picture either', async () => {
     const x = async (right: string) => {
@@ -135,6 +136,7 @@ describe('Saved lists, photos and names, further', () => {
     for (const mime of ['image/jpeg', 'image/pjpeg']) {
       const d = doc([{ text: OBJECT_CHAR, obj: 1 }], [{}], { 1: { kind: 'picture', src: `data:${mime};base64,${btoa(String.fromCharCode(...jpeg))}`, w: 20, h: 40 } as DocObject });
       const out = latin(await writeRtf(d, { svgToPng: async () => Uint8Array.from(PNG.match(/../g)!, (x) => parseInt(x, 16)) }));
+      expect(srcTurn((d.objects[1] as { src: string }).src)).toBe(6);
       expect([mime, out.includes('\\pngblip')]).toEqual([mime, true]);
     }
   });
@@ -174,6 +176,6 @@ describe('Pasted code', () => {
   });
   it('and adds none at the end of the code, whatever empty tag or comment stands there', () => {
     expect(text('<!--StartFragment--><span style="white-space:pre">a\n</span><!--EndFragment-->')).toBe('a');
-    for (const x of ['<!-- c -->', '<span></span>', '<b></b><!-- c -->']) expect(text(`<pre><span>a\n</span>${x}</pre><p>c</p>`), x).toBe('a\nc');
+    for (const x of ['<!-- c -->', '<span></span>', '<b></b><!-- c -->', '<samp><i></i></samp>', '<wbr>', '\n']) expect(text(`<pre><span>a\n</span>${x}</pre><p>c</p>`), x).toBe('a\nc');
   });
 });

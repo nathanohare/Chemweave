@@ -58,8 +58,10 @@ const pageTwips = (n: number | null, dflt: number): number => Math.min(Math.abs(
 /** The byte that two hex digits give (\'hh); NaN when they are not two hex digits. hexLen: how many characters it takes (a brace or a backslash is not part of a damaged one). */
 const hexLen = (s: string, at: number): number => (/[\\{}]/.test(s[at] ?? '') ? 0 : /[\\{}]/.test(s[at + 1] ?? '') ? 1 : 2);
 const hexByte = (s: string, at: number): number => (/^[0-9a-f]{2}$/i.test(s.slice(at, at + 2)) ? parseInt(s.slice(at, at + 2), 16) : NaN);
-/** A paper's width or height in points, 3 m at most (a poster is wider than 22 inches; a damaged file can give any): 0 when it is smaller than the least paper, on which nothing can be laid out (roomyPage then takes the usual paper). */
+/** A paper's width or height in points, 3 m at most (a poster is wider than 22 inches; a damaged file can give any): 0 when it is smaller than the least paper, on which nothing can be laid out (see onPaper). */
 const paperTwips = (n: number | null, dflt: number): number => { const v = Math.min(MOST_PAPER, Math.abs(n ?? dflt) / TWIP); return v < MIN_PAPER ? 0 : v; };
+/** A page with settings of its own put on it; but where one gives a side no paper can have, neither side of it: the page's paper as a whole. */
+const onPaper = (page: PageSetup, own: Partial<PageSetup>): PageSetup => ({ ...page, ...own, ...(own.w === 0 || own.h === 0 ? { w: page.w, h: page.h } : {}) });
 
 /** Page number formats, as RTF's section words give them (RTF 1.9.1, Section Formatting Properties: \\pgndec, \\pgnucrm...). */
 const PGN_FORMATS: Record<string, PageNumFormat> = { pgndec: 'decimal', pgnucrm: 'upperRoman', pgnlcrm: 'lowerRoman', pgnucltr: 'upperLetter', pgnlcltr: 'lowerLetter' };
@@ -683,8 +685,8 @@ class RtfReader {
     if (this.cellHasContent() || this.row.length) { if (!this.cellHasContent()) this.cell = { runs: [], paras: [] }; this.endRow(); }
     this.flushTable();
     // (the document's paper, \\paperw and the like, that \\sectd puts back; the first section's own on it)
-    const paper = { ...this.b.doc.page, ...this.page };
-    const page = roomyPage({ ...paper, ...this.first.page });
+    const paper = onPaper(this.b.doc.page, this.page);
+    const page = roomyPage(onPaper(paper, this.first.page));
     const hf = this.headerFooter(this.first);
     const numFormat = this.first.pgnFormat ?? this.first.pageSwitch;
     const doc = this.b.finish({ page, hf, ...(numFormat && numFormat !== 'decimal' ? { numFormat } : {}), ...(this.defaultTab !== undefined ? { defaultTab: this.defaultTab } : {}) });
@@ -733,7 +735,7 @@ class RtfReader {
       if (!as) owner = hf;
       // (its paper and margins: the document's with its own on them; kept on the section only where
       // they differ from the section before's, which a section without its own takes)
-      const pg = roomyPage({ ...page, ...s.page });
+      const pg = roomyPage(onPaper(page, s.page));
       const differs = (Object.keys(pg) as (keyof PageSetup)[]).some((k) => pg[k] !== was[k]);
       was = pg;
       const format = s.pgnFormat ?? s.pageSwitch;
