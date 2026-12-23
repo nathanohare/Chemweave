@@ -145,3 +145,12 @@ describe('typing a scheme in the Smart Scheme pane', () => {
     expect(t.hot[t.hot.length - 1]).toBe(2);
   });
 });
+
+describe('the symbols of the Smart Scheme pane', () => {
+  it('say so where a ChemDraw file may not show them, and only there', () => {
+    setup(['A', 'B']);
+    const title = (c: string) => [...document.querySelectorAll<HTMLElement>('.smart-pane .sp-symbols .sp-sym')].find((b) => b.textContent === c)!.title;
+    for (const c of ['⇌', '⊖', 'ħ', 'ν̃']) expect(title(c), c).toMatch(/^Insert .+\. ChemDraw may not show this character/);
+    for (const c of ['ψ', '→', '⊕', '±', '°C', '×']) expect(title(c), c).not.toContain('ChemDraw');
+  });
+});
