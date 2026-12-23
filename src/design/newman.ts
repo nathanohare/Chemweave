@@ -810,7 +810,7 @@ export function fragmentKey(doc: Doc, atom: number, like?: string): string {
 
 /** Draw a projection's viewing mark at the bond as it is now drawn, with its look's eye (the old one goes). Returns the mark. Call inside an edit. */
 export function putMark(doc: Doc, d: NewmanData, color: string): NewmanData['mark'] {
-  const was = (d.mark?.shapes ?? []).flatMap((x) => doc.shapes.get(x) ?? []);
+  const was = (d.mark?.shapes ?? []).flatMap((x) => doc.shapes.get(x) ?? []), wasArrows = (d.mark?.arrows ?? []).flatMap((x) => doc.arrows.get(x) ?? []);
   if (d.mark) {
     for (const x of d.mark.arrows) doc.removeArrow(x);
     for (const x of d.mark.shapes) doc.removeShape(x);
@@ -824,6 +824,9 @@ export function putMark(doc: Doc, d: NewmanData, color: string): NewmanData['mar
   // line by line, or all of them where another eye has other lines
   const all = was.length ? { ...was[0], hidden: was.every((s) => s.hidden), locked: was.every((s) => s.locked) } : undefined;
   drawn.shapes.forEach((x, i) => keepHideLock(doc, was.length === drawn.shapes.length ? was[i] : all, [x]));
+  // (its arrows too, which the panel lists and hides by themselves)
+  const allArrows = wasArrows.length > 0 && wasArrows.every((r) => r.hidden);
+  drawn.arrows.forEach((x, i) => { if (wasArrows.length === drawn.arrows.length ? wasArrows[i].hidden : allArrows) doc.updateArrow(x, { hidden: true }); });
   return { ...drawn, color, at: [f.x, f.y, b.x, b.y], ...(eye !== 'plain' ? { eye } : {}) };
 }
 
