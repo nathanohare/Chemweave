@@ -40,6 +40,9 @@ export function emuOf(v: string | number | null | undefined): number {
   return t === '' || /^[+-]?\d+(?:\.\d+)?$/.test(t) ? fin(Number(t)) : NaN;
 }
 
+/** A coordinate or length in pixels at 96 to the inch, as sheets are measured in; 0 for one that is none. */
+export const emuPx = (v: string | null | undefined): number => { const n = emuOf(v); return Number.isFinite(n) ? n / 9525 : 0; };
+
 export const NS = {
   a: 'http://schemas.openxmlformats.org/drawingml/2006/main',
   r: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships',
