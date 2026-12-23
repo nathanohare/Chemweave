@@ -66,6 +66,7 @@ export function madeFrom(h: History, items: Items): Entry[] {
   };
   let now = most(h.state.entries);
   const tried = new Set<string>();
+  // bounded: each round tries one more of the entries
   for (;;) {
     const e = [...now.entries].reverse().find((x) => !tried.has(x.id) && now.over.has(x.id));
     if (!e) return now.entries;
