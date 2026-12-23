@@ -1331,7 +1331,8 @@ class DocxWriter {
     // (not one a legacy form field in it writes round itself, under the same name, as Word has it: that
     // bookmark comes back on the paragraph when the file is read, and is written once, round the field)
     const formMarks = new Set(runs.flatMap((r) => { const o = r.obj !== undefined ? this.t.objects[r.obj] : undefined; return o?.kind === 'form' ? [formName(o).toLowerCase()] : []; }).filter((n) => n && !this.formNames.has(n)));
-    const marks = (ps.marks ?? []).filter((name) => !formMarks.has(name.toLowerCase())).map((name) => ({ name, id: this.bookmarkId++ }));
+    // (Word takes names that differ only in capitals as one: the first is written)
+    const marks = (ps.marks ?? []).filter((name) => { const key = name.toLowerCase(), fresh = !formMarks.has(key); formMarks.add(key); return fresh; }).map((name) => ({ name, id: this.bookmarkId++ }));
     for (const m of marks) out.push(`<w:bookmarkStart w:id="${m.id}" w:name="${xml(this.wordMark(m.name))}"/>`);
     // index entries and marked citations (Word's XE and TA fields, hidden text with no result)
     for (const m of ps.xe ?? []) out.push(markField(xeInstr(m)));
@@ -2503,14 +2504,16 @@ class DocxWriter {
         if (walked.has(id)) continue;
         walked.add(id);
         const o = this.t.objects[id];
-        if (o?.kind === 'form') { const n = formName(o); if (n && !this.formNames.has(n.toLowerCase())) forms.add(n); }
+        if (o?.kind === 'form') { const n = formName(o); if (n && !this.formNames.has(n.toLowerCase())) forms.add(n.toLowerCase()); }
         else for (const inner of innerObjects(o)) todo.push(inner);
       }
     }
     const seen = new Set<string>();
     for (const name of ps?.marks ?? []) {
-      if (!name || forms.has(name) || seen.has(name)) continue;
-      seen.add(name);
+      // (Word takes names that differ only in capitals as one)
+      const key = name.toLowerCase();
+      if (!name || forms.has(key) || seen.has(key)) continue;
+      seen.add(key);
       const id = this.bookmarkId++;
       out += `<w:bookmarkStart w:id="${id}" w:name="${xml(this.wordMark(name))}"/><w:bookmarkEnd w:id="${id}"/>`;
     }
