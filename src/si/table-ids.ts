@@ -30,7 +30,8 @@ export const markOf = (cells: readonly (readonly string[])[], ids?: TableIds): s
 export const cellTexts = (rows: readonly unknown[][], n: number): string[][] => rows.map((r) => Array.from({ length: n }, (_, i) => (i < r.length ? oneText(r, i) : '-')));
 function cellsOf(t: Record<string, unknown>): { cells: string[][]; n: number } {
   const rows = (Array.isArray(t.rows) ? t.rows : []).map((r: unknown): unknown[] => (Array.isArray(r) ? r : [])), n = rows.reduce((m, r) => Math.max(m, r.length), Array.isArray(t.columns) ? t.columns.length : 0);
-  return { cells: cellTexts(rows, n), n };
+  // (each row as long as it is: a mark says the same of the empty cells that would fill it out, which can be far more than the table holds)
+  return { cells: rows.map((r) => cellTexts([r], r.length)[0]), n };
 }
 
 /** The IDs a table has, to be kept as it is changed: numbered now if it has none (null: they don't fit it). */

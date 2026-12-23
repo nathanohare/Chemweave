@@ -8,6 +8,7 @@
 
 import type { SiFolder } from './folder';
 import { safeFilename } from './ids';
+import { maxOf } from '../io/min-max';
 import { parsePyJson } from './pyjson';
 import type { Json } from './project';
 import type { Paragraph, Run } from './markup';
@@ -120,7 +121,7 @@ export function rowsOf(t: Json): unknown[][] {
 }
 
 export function colCount(t: Json): number {
-  return Math.max(0, ...rowsOf(t).map((r) => r.length), Array.isArray(t.columns) ? t.columns.length : 0);
+  return Math.max(0, maxOf(rowsOf(t).map((r) => r.length)), Array.isArray(t.columns) ? t.columns.length : 0);
 }
 
 /** The IDs of its rows and columns, to be kept as it is changed (null: they don't fit it). */
@@ -135,10 +136,19 @@ export function squareUp(t: Json): void {
   if (cols.length > n) cols.length = n;
 }
 
+/** The most cells the tables open on one page together may have, the empty ones that fill out short rows counted: each is a text box. (Larger ones still print.) */
+export const MAX_EDITED_CELLS = 20_000;
+/** The same for the tables of a compiled SI, one shown twice counted twice. */
+export const MAX_PRINTED_CELLS = 500_000;
+
+/** How many cells a table has once its short rows are filled out (a row or column with none counts too). */
+export const tableSize = (t: Json): number => Math.max(1, rowsOf(t).length) * Math.max(1, colCount(t));
+
 /** A cell as an object (a plain string becomes {text}); null for a covered cell. */
 export function cellAt(t: Json, r: number, c: number): Json | null {
-  const row = rowsOf(t)[r];
-  if (!row) return null;
+  // (looked up on its own: this is asked for each cell in turn, and rowsOf goes through every row)
+  const row = Array.isArray(t.rows) ? (t.rows as unknown[])[r] : null;
+  if (!Array.isArray(row)) return null;
   const v = row[c];
   if (v === null || v === undefined) return null;
   if (typeof v === 'string') { row[c] = { text: v }; return row[c] as Json; }
@@ -370,7 +380,7 @@ export function pastedCells(rows: { runs: { text: string; bold?: boolean; italic
 export function pasteCells(t: Json, r: number, c: number, cells: Json[][]): void {
   squareUp(t);
   const rows = rowsOf(t);
-  const width = Math.max(0, ...cells.map((x) => x.length));
+  const width = Math.max(0, maxOf(cells.map((x) => x.length)));
   if (!cells.length || !width) return;   // (nothing pasted: no merged cell is split)
   const had = tableIds(t), ids = had && { rows: [...had.rows], cols: [...had.cols] }, before = ids && cellTexts(rows, ids.cols.length);
   while (colCount(t) < c + width) insertColumn(t, colCount(t));
