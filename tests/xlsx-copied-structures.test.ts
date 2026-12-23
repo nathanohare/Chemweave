@@ -169,6 +169,17 @@ describe('a structure copied in Excel to a sheet with another at the same addres
     expect(got.at(2, 4, 2)).toMatch(/^text .*\*/);
     expect(got.said).toEqual(unsureAt('Sheet2!C5'));
   });
+  it('is not the other where each was cut to the other sheet, in a file of an earlier version', async () => {
+    const f = await two();
+    copy(f, [1, 'A2'], [2, 'C5']);
+    copy(f, [2, 'A2'], [1, 'C5']);
+    clear(f, 1, 'A2');
+    clear(f, 2, 'A2');
+    earlier(f);
+    const got = await open(f);
+    expect(got.at(2, 4, 2)).toMatch(/^text .*\*/);
+    expect(got.at(1, 4, 2)).toMatch(/^text .*\*/);
+  });
   it('leaves both as they are in a file nobody copied in', async () => {
     for (const old of [false, true]) {
       const f = await two();
@@ -237,7 +248,7 @@ describe('a structure copied in Excel without its picture', () => {
       expect(said).toEqual([]);
     }
   });
-  it('shows the SMILES where another has its labels on any atom of the other ring', async () => {
+  it.each([['its labels on any atom of the other ring', false], ['a label on all the atoms, not on any of them', true]] as const)('shows the SMILES where another has %s', async (_, kinds) => {
     const f = await book([[ether(R1, R2), ether(R1, R2)]]);
     copy(f, [1, 'A3'], [1, 'C3'], false);
     // (each label attached to any of two atoms of the chain: in the file's own part, the second with the labels the other way round)
@@ -249,8 +260,9 @@ describe('a structure copied in Excel without its picture', () => {
         const a = c.structure.atoms;
         c.structure.bonds = c.structure.bonds.slice(1, 2);
         a[2].z = 6;
-        a[0].multi = [a[1 + n].id];
-        a[3].multi = [a[2 - n].id];
+        a[0].multi = [a[1 + (kinds ? 0 : n)].id];
+        a[3].multi = [a[2 - (kinds ? 0 : n)].id];
+        if (!kinds || n) a[0].variable = true;
       });
       holder.textContent = JSON.stringify(model);
       return new XMLSerializer().serializeToString(doc);

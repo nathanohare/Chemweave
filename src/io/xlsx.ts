@@ -2027,7 +2027,7 @@ function labelsIn(c: ModelCell): string {
     orders[j] += b.order;
   }
   const starred = typeof c.wrote === 'string' && c.wrote.includes('*');
-  let marks = atoms.map((a, i) => `${a.label ?? ''}/${a.z}${starred ? `/${Math.floor(orders[i])}/${a.charge || 0}/${a.isotope || 0}/${a.radical ?? ''}/${a.enhStereo ? JSON.stringify(a.enhStereo) : ''}` : ''}`);
+  let marks = atoms.map((a, i) => `${a.label ?? ''}/${a.z}${starred ? `/${Math.floor(orders[i])}/${a.charge || 0}/${a.isotope || 0}/${a.radical ?? ''}/${a.enhStereo?.type ?? ''}/${a.multi ? (a.variable ? 'any' : 'all') : ''}` : ''}`);
   const kinds = (list: string[]) => new Set(list).size;
   // (until a round tells no more atoms apart than the last)
   const spread = () => {
@@ -2075,12 +2075,12 @@ function labelsIn(c: ModelCell): string {
       more[i].push(sign(p[0] * (q[1] * r[2] - q[2] * r[1]) - p[1] * (q[0] * r[2] - q[2] * r[0]) + p[2] * (q[0] * r[1] - q[1] * r[0])));
     });
     // (where the drawing doesn't say a side, or an attachment is to any of several atoms, only the same drawing is the same)
-    if (more.some((x) => x.includes('?')) || atoms.some((a) => a.multi || a.variable)) {
+    if (more.some((x) => x.includes('?')) || atoms.some((a) => a.multi || a.variable || a.ringOf)) {
       // (where its atoms are from their middle, so the same drawing elsewhere on its page is the same; off the halves, which rounding may take either way)
       const mid = (v: number[]) => v.reduce((sum, x) => sum + x, 0) / v.length, x = mid(atoms.map((a) => a.x)), y = mid(atoms.map((a) => a.y));
       const place = atoms.map((a) => `${Math.floor((a.x - x) * 5 + 0.37)},${Math.floor((a.y - y) * 5 + 0.37)}`);
       drawing = bytesHash(new TextEncoder().encode([
-        ...atoms.map((a, i) => `${place[i]} ${marks[i]} ${(a.multi ?? []).map((id) => place[at.get(id) ?? -1] ?? '').sort().join(' ')}`),
+        ...atoms.map((a, i) => `${place[i]} ${marks[i]} ${[a.multi, a.ringOf].map((ids) => (ids ?? []).map((id) => place[at.get(id) ?? -1] ?? '').sort().join(' ')).join('/')}`),
         ...bonds.map(({ b, i, j }) => `${isWedge(b.display) ? `${place[i]}>${place[j]}` : [place[i], place[j]].sort().join(' ')} ${b.order} ${b.display}`),
       ].sort().join('|')));
     }
@@ -2832,14 +2832,18 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         for (const p of structureAnchors(doc)) {
           const target = pkg.rels(drawing!).get(p.embed)?.target;
           if (!target) continue;
-          const bySheet = images!.get(p.name) ?? new Map<number, Set<string>>();
-          images!.set(p.name, bySheet.set(si, (bySheet.get(si) ?? new Set()).add(target)));
+          const bySheet = images!.get(p.name) ?? new Map<number, { all: Set<string>; own: boolean }>(), had = bySheet.get(si) ?? { all: new Set<string>(), own: false };
+          // (a sort keeps a picture in its column: one of the sheet's own is there, and one only elsewhere may have been cut from another sheet)
+          const from = kid(p.anchor, 'from');
+          had.own ||= !!from && anchorPos(from).col === structuresOn(savedSheets[si]).get(p.name)?.c;
+          had.all.add(target);
+          images!.set(p.name, bySheet.set(si, had));
         }
       });
     }
     let found: ModelCell | null = null;
-    for (const [si, all] of images.get(name) ?? []) {
-      if (all.size !== 1 || !all.has(image)) continue;
+    for (const [si, { all, own }] of images.get(name) ?? []) {
+      if (!own || all.size !== 1 || !all.has(image)) continue;
       const c = structuresOn(savedSheets[si]).get(name);
       if (c?.wrote !== wrote) continue;
       if (found && labelsIn(found) !== labelsIn(c)) return null;
@@ -2849,11 +2853,11 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
     const one = found;
     if (one && model?.sheets.some((ms) => {
       const c = structuresOn(ms).get(name);
-      return c?.wrote === wrote && labelsIn(c) !== labelsIn(one) && !images!.get(name)?.has(savedSheets.indexOf(ms));
+      return c?.wrote === wrote && labelsIn(c) !== labelsIn(one) && !images!.get(name)?.get(savedSheets.indexOf(ms))?.own;
     })) return null;
     return one;
   };
-  let images: Map<string, Map<number, Set<string>>> | undefined;
+  let images: Map<string, Map<number, { all: Set<string>; own: boolean }>> | undefined;
   /** A saved sheet's structures, by the cell each was saved in. */
   const structuresOn = (ms: ModelSheet | undefined): Map<string, ModelCell> => {
     let got = ms && onSheet.get(ms);
