@@ -190,6 +190,20 @@ function endsOf(bs: Element[]): Map<string, string[]> {
   return ends;
 }
 
+/**
+ * How a structure's bonds and atoms are drawn: each bond's look and ends, and where each atom is from
+ * the first one, in the hundredths of a point a file has. A wedge changed, or the structure turned or
+ * redrawn, in another program no longer matches.
+ */
+export function drawnPrint(f: Element): string {
+  const { ns, bs } = fragParts(f);
+  const at = new Map(ns.map((n, i) => [n.getAttribute('id') ?? '', i]));
+  const places = ns.map((n) => (n.getAttribute('p') ?? '').trim().split(/\s+/).map((v) => Math.round(Number(v) * 100)));
+  const [x0, y0] = places[0] ?? [0, 0];
+  return hash(places.map(([x, y]) => `${x - x0},${y - y0}`).join(';') + '|'
+    + bs.map((b) => `${at.get(b.getAttribute('B') ?? '') ?? '?'}-${at.get(b.getAttribute('E') ?? '') ?? '?'}:${b.getAttribute('Display') ?? ''}`).join(';'));
+}
+
 /** A bond's own place among crossing bonds to keep, and its print (zPrint), or null. */
 export type BondZ = { z: number; at: string | null } | null;
 
@@ -204,9 +218,11 @@ export type BondZ = { z: number; at: string | null } | null;
  * - while the structure's print holds, the values go back by place (ids renumbered, atoms moved);
  * - otherwise each goes back to the element with its id while that atom's own print holds, so an
  *   atom added, deleted or changed in ChemDraw drops only its own value (review F8a-R06).
+ * `asDrawn`: a chair or other ring in perspective has a wedge drawn by hand on it, which says nothing of
+ * which way round the ring is; the tag says so while the structure is drawn as it is (drawnPrint).
  * Null when no atom or bond needs anything.
  */
-export function fragMore(f: Element, depths: (number | null)[], zs: BondZ[]): Record<string, unknown> | null {
+export function fragMore(f: Element, depths: (number | null)[], zs: BondZ[], asDrawn = false): Record<string, unknown> | null {
   const { ns, bs } = fragParts(f);
   const ends = endsOf(bs);
   const v: Record<string, unknown> = {};
@@ -216,6 +232,7 @@ export function fragMore(f: Element, depths: (number | null)[], zs: BondZ[]): Re
   zs.forEach((z, i) => { if (z && bs[i]) bz.push([i, bs[i].getAttribute('id') ?? '', z.z, z.at]); });
   if (ad.length) v.depth = ad;
   if (bz.length) v.z = bz;
+  if (asDrawn) v.asDrawn = drawnPrint(f);
   if (!Object.keys(v).length) return null;
   v.at = fragPrint(f);
   return v;
