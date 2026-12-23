@@ -38,6 +38,11 @@ export function followOrbitals(doc: Doc, before?: Before): void {
         // (its lobes changed by a command, put back by an undo or read from a file: as they are)
         if (lost || near(changed!.moved)) refitPi(doc, parts, lost || near(changed!.other));
         else if (parts.some((p) => before.has('s' + p.id))) clearNodes(doc, parts);
+        // (a lobe left over on an atom that was deleted goes with it)
+        if (lost) for (const p of parts) {
+          const was = (before.get('s' + p.id) as Shape | null | undefined)?.pin?.ref[0];
+          if (was !== undefined && !doc.atoms.has(was) && doc.shapes.has(p.id) && !doc.shapes.get(p.id)!.pin) doc.removeShape(p.id);
+        }
       }
     } else refit(doc, parts, before, changed?.moved);
   }

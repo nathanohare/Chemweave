@@ -23,6 +23,9 @@ import { makePin, shapeAxis } from './pins';
 export const PI_KIND = 'pi';
 export const isPiPart = (s: Pick<Shape, 'orb'>): boolean => s.orb?.kind === PI_KIND && !!s.orb.pi;
 
+/** The place in the system of the atom a part is on. */
+const half = (s: Pick<Shape, 'orb'>): number => Math.floor(s.orb!.part / 2);
+
 /** How the orbitals of a π system are shown. */
 export interface PiLook {
   look: OrbitalLook;
@@ -56,13 +59,13 @@ const share = (c: number, top: number, equal: boolean | undefined): number => (M
 export function readPi(parts: Shape[]): PiObject | null {
   const own = parts.filter(isPiPart);
   if (!own.length) return null;
-  const n = Math.max(...own.map((s) => s.orb!.part >> 1)) + 1;
+  const n = Math.max(...own.map((s) => half(s))) + 1;
   // (a damaged tag's huge part number is no list of that many atoms)
   if (n > own.length * 2 + 8) return null;
   const atoms: (number | undefined)[] = Array(n).fill(undefined), c: number[] = Array(n).fill(0);
   const set = new Map<number, { e?: number; h?: number }>(), t = own[0].orb!, p0 = t.pi!;
   for (const s of own) {
-    const i = s.orb!.part >> 1, p = s.orb!.pi!;
+    const i = half(s), p = s.orb!.pi!;
     c[i] = p.c;
     if (s.pin?.on !== 'atom') continue;
     atoms[i] = s.pin.ref[0];
@@ -210,7 +213,7 @@ function put(doc: Doc, m: Made, was: Shape[] = [], repaint = false): number[] {
   const old = was.length ? readPi(was) : null, hand = new Map<string, Partial<Shape>>(), there = new Set<string>();
   const lobe = (s: Pick<Shape, 'orb'>, atom: number) => `${atom}|${s.orb!.part % 2}`;
   if (old) for (const s of old.parts) {
-    const atom = s.pin?.on === 'atom' ? s.pin.ref[0] : old.atoms[s.orb!.part >> 1];
+    const atom = s.pin?.on === 'atom' ? s.pin.ref[0] : old.atoms[half(s)];
     if (atom === undefined) continue;
     there.add(lobe(s, atom));
     if (!shows(s)) continue;
@@ -326,7 +329,7 @@ export function refitPi(doc: Doc, parts: Shape[], changed: boolean): void {
     return;
   }
   const up = upNow(doc, o, ids);
-  const still = o.parts.every((s) => { const u = s.orb!.up, i = s.orb!.part >> 1; return !!u && Math.hypot(u[0] - up[i][0], u[1] - up[i][1], u[2] - up[i][2]) < 1e-4; });
+  const still = o.parts.every((s) => { const u = s.orb!.up, i = half(s); return !!u && Math.hypot(u[0] - up[i][0], u[1] - up[i][1], u[2] - up[i][2]) < 1e-4; });
   if (still && !(o.look.side && deep)) return;
   put(doc, { atoms: ids, c: o.c, look: o.look, up, settings: o.settings, part: o.part, id: o.parts[0].orb!.id ?? newOrbitalId(doc) }, parts);
 }

@@ -1,8 +1,17 @@
 // An orbital's own settings as a file or the clipboard has them (Shape.orb), made sound.
 
 import { MAX_PI_ATOMS } from '../chem/huckel';
-import type { OrbitalTag, PiTag } from '../model';
+import type { OrbitalTag, Pin, PiTag } from '../model';
 import { MAX_OBJECT_ID } from './xml';
+
+/** A direction in space as a file has it: three numbers of a vector of length one, or nothing. */
+const unitAxis = (a: unknown): number[] | undefined => (Array.isArray(a) && a.length === 3 && a.every((n) => typeof n === 'number' && Math.abs(n) <= 1.001) && Math.abs(Math.hypot(a[0], a[1], a[2]) - 1) < 0.01 ? [a[0], a[1], a[2]] : undefined);
+
+/** The directions in space a pin holds an orbital in, where a file has sound ones. */
+export function pinAxes(p: { dir3?: unknown; right3?: unknown }): Pick<Pin, 'dir3' | 'right3'> {
+  const dir3 = unitAxis(p.dir3), right3 = dir3 && unitAxis(p.right3);
+  return { ...(dir3 ? { dir3 } : {}), ...(right3 ? { right3 } : {}) };
+}
 
 /** An orbital part's tag made sound (whatever a file or script put in it): undefined when it isn't one. */
 export function soundOrbitalTag(value: unknown): OrbitalTag | undefined {
@@ -11,8 +20,7 @@ export function soundOrbitalTag(value: unknown): OrbitalTag | undefined {
   const colours = Array.isArray(v.colours) && v.colours.length === 2 && v.colours.every((c) => typeof c === 'string') ? { colours: v.colours as [string, string] } : {};
   // (an orbital's number is held to the size a file's ids have: a larger or non-integer one is left off, the part read by its order)
   const id = typeof v.id === 'number' && Number.isInteger(v.id) && v.id > 0 && v.id <= MAX_OBJECT_ID ? { id: v.id } : {};
-  const axis = (a: unknown): number[] | undefined => (Array.isArray(a) && a.length === 3 && a.every((n) => typeof n === 'number' && Math.abs(n) <= 1.001) && Math.abs(Math.hypot(a[0], a[1], a[2]) - 1) < 0.01 ? a as number[] : undefined);
-  const up = axis(v.up), right = axis(v.right), pi = soundPiTag(v.pi);
+  const up = unitAxis(v.up), right = unitAxis(v.right), pi = soundPiTag(v.pi);
   // (a π system's part with nothing sound about the system is no orbital any more)
   if (v.kind === 'pi' && !pi) return undefined;
   return { kind: v.kind, look: v.look, ...(v.flip === true ? { flip: true } : {}), ...colours, part: v.part, ...id, ...(up ? { up } : {}), ...(up && right ? { right } : {}), ...(v.fixed === true ? { fixed: true } : {}), ...(v.front === true ? { front: true } : {}), ...(v.behind === true ? { behind: true } : {}), ...(pi ? { pi } : {}) };

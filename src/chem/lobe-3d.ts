@@ -57,7 +57,9 @@ function outline(sin: number, cos: number): { u: number; w: number }[] {
     if (i > 0 && i < N && cos > 0.5) w = Math.max(w, halfWidth(u / cos));
     out.push({ u, w });
   }
-  return out;
+  // (the widest place falls between two steps: brought to the lobe's true width, so its length, read back from its width, stays the same however often it is redrawn)
+  const k = LOBE_WIDTH / 2 / Math.max(...out.map((p) => p.w));
+  return out.map((p) => ({ u: p.u, w: p.w * k }));
 }
 
 const shapes = new Map<number, { geo: string; lo: number; hi: number; half: number }>();

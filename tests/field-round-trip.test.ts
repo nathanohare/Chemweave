@@ -461,7 +461,13 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
   StereoLabel: { typedOver: { v: { text: '(S)', fromFile: true } } },
   MadeLabel: { runs: { v: [{ text: 'OMe', bold: true }] } },
   MorphStep: { pairs: { v: (i) => [[i.a1, i.a3]] }, shifts: { v: (i) => [[i.a1, i.a2, i.a3]] }, slides: { v: (i) => [[[i.a1, i.a2], [i.a3, i.a2]]] } },
-  OrbitalTag: { colours: { v: ['#ff0000', '#0000ff'] } },
+  // (directions are unit vectors; the second axis means something only beside the first)
+  OrbitalTag: { colours: { v: ['#ff0000', '#0000ff'] }, up: { v: [0, -0.6, 0.8] }, right: { v: [1, 0, 0], with: { up: [0, -0.6, 0.8] } }, pi: { v: { level: 1, c: 0.5 } } },
+  // (nothing of a π system is kept without its energy level and the atom's coefficient)
+  PiTag: {
+    level: { v: 2, with: { c: 0.5 } }, c: { v: -0.3718, with: { level: 1 } }, side: { v: true, with: { level: 1, c: 0.5 } }, equal: { v: true, with: { level: 1, c: 0.5 } }, part: { v: true, with: { level: 1, c: 0.5 } },
+    e: { v: 2, with: { level: 1, c: 0.5 } }, h: { v: 1.5, with: { level: 1, c: 0.5 } }, k: { v: [[0, 1, 0.8]], with: { level: 1, c: 0.5 } }, electrons: { v: 6, with: { level: 1, c: 0.5 } }, set: { v: 'streitwieser', with: { level: 1, c: 0.5 } },
+  },
   ParaStyle: {
     bullet: { v: '–', with: { list: 'bullet' } },
     cont: { v: true, with: { list: 'bullet' } },
@@ -492,7 +498,7 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
   // (a plain mark is kept only to carry a Selection Pane name or Hide: set with a name)
   OleMark: { id: { v: 3, label: true }, prog: { v: 'ChemDraw.Document.6.0' }, plain: { v: true, with: { name: 'Reactant' } } },
   Media: { src: { v: 'data:video/mp4;base64,AAAA' } },
-  Pin: { hand: { v: -1 }, at: { v: { x: 0.2, y: 0.1 } }, dir: { v: { x: 1, y: 0 } }, turn: { v: { x: 0.6, y: 0.8 } }, ref: { v: (i) => [i.a1, i.a2] }, was: { v: { x: 100, y: 200 } } },
+  Pin: { dir3: { v: [0, -0.6, 0.8] }, right3: { v: [1, 0, 0], with: { dir3: [0, -0.6, 0.8] } }, hand: { v: -1 }, at: { v: { x: 0.2, y: 0.1 } }, dir: { v: { x: 1, y: 0 } }, turn: { v: { x: 0.6, y: 0.8 } }, ref: { v: (i) => [i.a1, i.a2] }, was: { v: { x: 100, y: 200 } } },
   TableCell: {
     align: { v: 'right' },
     span: { v: 2 },
