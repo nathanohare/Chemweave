@@ -383,6 +383,10 @@ export function removeSubtotals(s: Sheet, R: Range): Range {
     if (!g.collapsed || g.to < R.r1 || g.from > R.r2 + 1) continue;
     for (let r = g.from; r <= g.to; r++) folded.add(r);
   }
+  // (those a filter's conditions leave out stay hidden: with the outline gone, only those have a way back. Asked
+  // before any row goes, as the values shown are worked out again only after the whole edit)
+  const list = s.filter && s.filterRows(), conds = Object.entries(s.filter?.conditions ?? {});
+  if (list) for (const r of folded) if (r >= list.r1 && r <= list.r2 && conds.some(([c, cond]) => s.passes(r, Number(c), cond) === false)) folded.delete(r);
   // (found before any goes: each is known by the rows it adds up)
   const gone: number[] = [], rows = subtotalRows(s, R);
   for (let r = R.r1 + 1; r <= R.r2; r++) if (rows.has(r)) gone.push(r);
@@ -400,8 +404,6 @@ export function removeSubtotals(s: Sheet, R: Range): Range {
     s.setRowLevel(r, 0);
     if (folded.has(r) && s.hiddenRows.has(r)) s.setRowHidden(r, false);
   }
-  // (the rows that a filter's conditions leave out are hidden again: with the outline gone, only those have a way back)
-  if (folded.size) s.applyFilter();
   tidyFolded(s, 'row');
   return out;
 }

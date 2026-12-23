@@ -178,6 +178,9 @@ describe('Which files are on another computer than the workspace', () => {
     agent('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)');
     far.of = (p) => /^\/+Volumes\//.test(p);
     expect(await onOtherComputerThan('//Volumes/Lab/P.ciworkspace', ['//Volumes/Other/a.cdxml', '//Volumes/Lab/b.cdxml'])).toEqual(['//Volumes/Other/a.cdxml']);
+    // (on Windows it is a server's, as with backslashes)
+    agent('Mozilla/5.0 (Windows NT 10.0; Win64; x64)');
+    expect(await onOtherComputerThan('//server/share/w/P.ciworkspace', ['//server/other/a.cdxml', '//elsewhere/share/b.cdxml'])).toEqual(['//elsewhere/share/b.cdxml']);
   });
 
   it('keeps the latest 40 workspaces, and forgets a damaged list', () => {

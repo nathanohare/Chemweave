@@ -13,7 +13,7 @@ import { formulaBarPrefs } from './mode-prefs';
 
 export interface ViewsHost {
   readonly view: SheetView;
-  edit(label: string, fn: (s: Sheet) => void): void;
+  edit(label: string, fn: (s: Sheet) => void): boolean | void;
   flash(msg: string, ms?: number): void;
   /** The formula bar was shown or hidden. */
   formulaBar(): void;
@@ -78,7 +78,7 @@ export class SheetViews {
       if (!v) return;
       let to: Sheet | undefined;
       let active = new Map<Sheet, [number, number]>();
-      this.host.edit(`Show View: ${v.name}`, () => { ({ sheet: to, active } = applyView(wb, v)); });
+      if (this.host.edit(`Show View: ${v.name}`, () => { ({ sheet: to, active } = applyView(wb, v)); }) === false) return;
       w.close();
       if (to) this.view.goSheet(wb.sheets.indexOf(to));
       const a = active.get(this.view.sheet!);
@@ -129,7 +129,7 @@ export class SheetViews {
         // the active cell of the sheet showing (others keep theirs)
         active: (s) => (s === active ? [this.view.sel.active.r, this.view.sel.active.c] : undefined),
       }, was?.guid);
-      this.host.edit('Add View', () => wb.setCustomViews(was ? wb.customViews.map((x) => (x === was ? v : x)) : [...wb.customViews, v]));
+      if (this.host.edit('Add View', () => wb.setCustomViews(was ? wb.customViews.map((x) => (x === was ? v : x)) : [...wb.customViews, v])) === false) return;
       this.host.flash(`Saved the view "${n}". View ▸ Custom Views shows it again.`);
       return undefined;
     });

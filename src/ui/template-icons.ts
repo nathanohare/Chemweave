@@ -201,7 +201,7 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
   });
   // (past the charge too where it would touch the sign, as the drawing's bonds are)
   const signInk = t.atoms.map((_, i) => {
-    const lay = layouts[i], run = lay?.charge !== undefined ? lay.runs[lay.charge] : undefined, p = P(i);
+    const lay = layouts[i], run = lay?.runs[lay.charge ?? lay.typedCharge ?? -1], p = P(i);
     if (!run) return null;
     const boxes = chargeInk(run.text, run.dx, run.dy, run.size, (s, sz) => arialWidth(s, sz));
     const grow = (m: number) => boxes.map((b) => ({ x1: p.x + (b.x1 - m) * k, y1: p.y + (b.y1 - m) * k, x2: p.x + (b.x2 + m) * k, y2: p.y + (b.y2 + m) * k }));

@@ -515,7 +515,8 @@ describe('a structure put into a cell an array formula spilled into', () => {
   it('is refused by Structure from Name in a property column, as by Paste SMILES', async () => {
     for (const name of ['Structure from Name', 'Paste SMILES', 'Insert Structure', 'Paste Structure']) {
       const r = setUp(), s = r.wb.sheet;
-      r.wb.edit('property', () => s.setColDef(3, { formula: '=MW(C2)', firstRow: 1 } as never));
+      // (data beside the column down to row 3: below its last row of data it works nothing out)
+      r.wb.edit('property', () => { s.setInput(2, 1, 'x'); s.setColDef(3, { formula: '=MW(C2)', firstRow: 1 } as never); });
       r.priv.view.selectCell(2, 3);
       await ways[name](r);
       expect(s.cell(2, 3)?.structure, name).toBeUndefined();

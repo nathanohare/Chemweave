@@ -399,7 +399,7 @@ function forgetAtoms(doc: Doc, before: ReadonlyMap<string, Entity | null>, chang
       }
       if (atoms.length !== f.atoms.length || atoms.some((id, i) => id !== f.atoms[i]) || f.captions.some((id) => goneLabels.has(id))) {
         const frame: Frame = { ...f, atoms, ...(f.speciesAtoms ? { speciesAtoms: mapSpeciesAtoms(f.speciesAtoms, (id) => (gone.has(id) ? undefined : id)) } : {}), captions: s.plate?.mo ? f.captions : f.captions.filter((id) => !goneLabels.has(id)) };
-        doc.updateShape(s.id, { frame: emptied(s, frame) });
+        doc.updateShape(s.id, { frame: emptied(s, !atoms.length && !isDataFrame(s) ? { ...frame, atoms: madeInside(doc, (before.get('s' + s.id) as Shape | null | undefined) ?? s, before) } : frame) });
         changed.add(s.id);
       }
     }
@@ -443,6 +443,29 @@ function forgetAtoms(doc: Doc, before: ReadonlyMap<string, Entity | null>, chang
 function emptied(s: Shape, f: Frame): Frame {
   const none = [f.atoms, f.captions, f.arrows, f.shapes].every((l) => !l?.length);
   return none && !isDataFrame(s) ? { ...f, empty: true } : f;
+}
+
+/**
+ * The atoms this change made whose whole structure is new, with its middle in the shape's box: what the
+ * structures of a frame that lost them all were swapped for (a larger one reaches out of the box, which is
+ * fitted to it afterwards). `s`: the shape as it was before the change, as the editor has by now fitted a
+ * frame that holds a caption too to the caption alone.
+ */
+function madeInside(doc: Doc, s: Shape, before: ReadonlyMap<string, Entity | null>): number[] {
+  const out: number[] = [], seen = new Set<number>();
+  const x1 = Math.min(s.x1, s.x2), x2 = Math.max(s.x1, s.x2), y1 = Math.min(s.y1, s.y2), y2 = Math.max(s.y1, s.y2);
+  for (const [key, was] of before) {
+    if (key[0] !== 'a' || was) continue;
+    const id = Number(key.slice(1));
+    if (seen.has(id) || !doc.atoms.has(id)) continue;
+    const whole = [...doc.fragmentOf(id)];
+    for (const x of whole) seen.add(x);
+    if (!whole.every((x) => before.get('a' + x) === null)) continue;
+    let l = Infinity, r = -Infinity, t = Infinity, b = -Infinity;
+    for (const x of whole) { const a = doc.atoms.get(x)!; l = Math.min(l, a.x); r = Math.max(r, a.x); t = Math.min(t, a.y); b = Math.max(b, a.y); }
+    if ((l + r) / 2 >= x1 && (l + r) / 2 <= x2 && (t + b) / 2 >= y1 && (t + b) / 2 <= y2) for (const x of whole) out.push(x);
+  }
+  return out;
 }
 
 /**
