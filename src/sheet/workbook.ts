@@ -400,6 +400,11 @@ function patchStyleWith(s: CellStyle | undefined, patch: Partial<CellStyle>): Ce
     else (out as Record<string, unknown>)[k] = v;
   }
   for (const k of Object.keys(out) as (keyof CellStyle)[]) if (out[k] === undefined) delete out[k];
+  // (a kind of underline kept from a file goes with the underline that is set or taken off here)
+  if (out.excel?.u && 'underline' in patch && !('excel' in patch)) {
+    const { u: _u, ...kept } = out.excel;
+    if (Object.keys(kept).length) out.excel = kept; else delete out.excel;
+  }
   // (struck through, lowered or raised, set or taken off here: what was kept of it from an Excel file goes)
   if (out.excel && (('strike' in patch && out.excel.strike) || ('pos' in patch && out.excel.vertAlign))) {
     const { strike, vertAlign, ...kept } = out.excel;

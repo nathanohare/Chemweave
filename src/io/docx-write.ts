@@ -1199,12 +1199,15 @@ class DocxWriter {
       const brk = ps ? breakBefore(ps, false) : '';
       // (and more parts after such a break go on after it: text joined later still goes after them all)
       const all = para + brk + after;
-      if (brk || para === this.brokenBefore) this.brokenBefore = all;
+      this.brokenBefore = all;
       return all;
     }
     // (text joined after such a break is a paragraph of its own after the parts, not put back before them, in the line's own style and settings)
     if (para === this.brokenBefore) return `${para}${ps ? breakBefore(ps, false) : ''}<w:p>${this.joinedProps ? `<w:pPr>${this.joinedProps}</w:pPr>` : ''}${body}</w:p>${after}`;
-    return joinTo(para, body, ps) + after;
+    // (and so is text joined after a line that ends with parts)
+    const all = joinTo(para, body, ps) + after;
+    if (after) this.brokenBefore = all;
+    return all;
   }
 
   /** A paragraph (paragraphXml), with the embedded parts kept that stand in it: each a w:altChunk of its own, in place of a paragraph with nothing else in it, else before it (where it begins the paragraph) or after it. */
@@ -2983,12 +2986,15 @@ class DocxWriter {
     const writtenIds = new Set([...written].map((k) => k.slice(k.indexOf(':') + 1)));
     // (a file's default table and character styles, which Word in other languages gives ids of its own, are not kept: the default ones written above
     // stand for them, also for the styles based on them)
-    const known = new Set([...written, ...(t.kept?.styles ?? []).map((k) => `${k.type}:${k.id}`)]);
     const DEFAULTS: Record<string, string> = { table: 'TableNormal', character: 'DefaultParagraphFont' };
-    for (const k of t.kept?.styles ?? []) {
-      if (written.has(`${k.type}:${k.id}`) || writtenIds.has(k.id)) continue;
+    const keep = (t.kept?.styles ?? []).filter((k) => {
+      if (written.has(`${k.type}:${k.id}`) || writtenIds.has(k.id)) return false;
       // (and two kept styles with one id are one: the first is written)
       writtenIds.add(k.id);
+      return true;
+    });
+    const known = new Set([...written, ...keep.map((k) => `${k.type}:${k.id}`)]);
+    for (const k of keep) {
       const lk = k.type === 'character' ? /<w:link w:val="([^"]*)"\/>/.exec(k.xml) : null;
       let x = lk && !paraIds.has(unxml(lk[1])) ? { ...k, xml: k.xml.replace(lk[0], '') } : k;
       const on = Object.hasOwn(DEFAULTS, k.type) ? /<w:basedOn w:val="([^"]*)"\/>/.exec(x.xml) : null;

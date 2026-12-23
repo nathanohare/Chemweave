@@ -233,8 +233,8 @@ export function captionLabelOf(switches: string): string | null {
   return null;
 }
 
-/** A TOC field code without the style names its \t lists, which can hold any letters (another switch's too). */
-export const tocSwitches = (instr: string): string => instr.replace(/\\t\s*"(?:[^"\\]|\\.)*"|"(?:[^"\\]|\\.)*"/gis, (m) => (m[0] === '"' ? m : '\\t ""'));
+/** A TOC field code without the style names its \t lists, and without what other quotes hold where that has a backslash (but a label's, \c): letters there are no switch. */
+export const tocSwitches = (instr: string): string => instr.replace(/\\[ct]\s*"(?:[^"\\]|\\.)*"|"(?:[^"\\]|\\.)*"/gis, (m) => (m[0] === '"' ? (m.includes('\\') ? '""' : m) : /^\\c/i.test(m) ? m : '\\t ""'));
 
 /**
  * Word's TOC field code as this program's object: a table of figures (the captions of one label, \\c "Figure", or those in

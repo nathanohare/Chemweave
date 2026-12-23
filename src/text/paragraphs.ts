@@ -419,10 +419,16 @@ const FMT_CODE: Record<NumFormat, string> = { decimal: '1', lowerLetter: 'a', up
 const CODE_FMT = Object.fromEntries(Object.entries(FMT_CODE).map(([f, c]) => [c, f])) as Record<string, NumFormat>;
 const owns = new Map<string, ListScheme>();
 
-/** The id of a list's own scheme with these levels (up to nine; the library's 1. a. i. below them); null when a label can't be kept in one (it has a tab or a | in it). */
-export function ownSchemeId(levels: SchemeLevel[]): string | null {
+/**
+ * The id of a list's own scheme with these levels (up to nine; the library's 1. a. i. below them); null when a label can't be kept in one (it has a tab
+ * or a | in it). A level given as undefined has no number of its own (one of bullets, or left out): the library's, but plain numbers where a level below
+ * shows it, so 1-1-1 under two levels of bullets isn't 1-a-1.
+ */
+export function ownSchemeId(given: (SchemeLevel | undefined)[]): string | null {
+  const levels = given.slice(0, 9).map((l, i): SchemeLevel => l
+    ?? (given.slice(i + 1, 9).some((d) => d?.text.includes(`%${i + 1}`)) ? { fmt: 'decimal', text: `%${i + 1}.` } : LIST_SCHEMES[0].levels[i]));
   if (levels.some((l) => /[\t|]/.test(l.text))) return null;
-  return OWN + levels.slice(0, 9).map((l) => FMT_CODE[l.fmt] + l.text).join('\t');
+  return OWN + levels.map((l) => FMT_CODE[l.fmt] + l.text).join('\t');
 }
 
 function ownScheme(id: string): ListScheme | null {

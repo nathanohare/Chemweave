@@ -572,7 +572,8 @@ class RtfReader {
   /** `edge` of each group round the one being read. */
   private edges: (BorderLine | null)[] = [];
   /** The line last given as a thick one (\\brdrth). */
-  private thickEdge: BorderLine | null = null;
+  /** The lines \\brdrth has made twice as thick (one can be left for a group inside it and gone on with). */
+  private thickEdges = new WeakSet<BorderLine>();
   /** The embedded objects being read (\\object), the innermost last, and whether each has shown something, and a picture. */
   private objects: { depth: number; shown: boolean; picture: boolean }[] = [];
   /** A nested table's row has just ended (\\nestrow): the {\\nonesttables\\par} after it ends it again. */
@@ -823,9 +824,15 @@ class RtfReader {
       let items = known.get(key);
       if (!items) known.set(key, (items = listItems(itemsOf(o))));
       const sep = o.kind === 'index' ? o.sep : undefined;
-      // (an index's own separator before its page numbers, as the comma listsAll knows)
-      const line = (x: string): string => { const i = sep ? x.lastIndexOf(sep) : -1; return i > 0 ? `${x.slice(0, i)}, ${x.slice(i + sep!.length)}` : x; };
-      if (listsAll(paras.slice(from, to).map((rs) => line(rt.plainText(rs))), items)) out.add(at);
+      const have = items;
+      // (an index's own separator before its page numbers, as the comma listsAll knows: a space can stand in the entry and between the numbers too,
+      // so each place it stands at is tried, from the last)
+      const listed = (x: string): boolean => {
+        if (!sep) return listsAll([x], have);
+        for (let i = x.lastIndexOf(sep), n = 0; i > 0 && n < 50; i = x.lastIndexOf(sep, i - 1), n++) if (listsAll([`${x.slice(0, i)}, ${x.slice(i + sep.length)}`], have)) return true;
+        return listsAll([x], have);
+      };
+      if (paras.slice(from, to).every((rs) => listed(rt.plainText(rs)))) out.add(at);
     }
     return out;
   }
@@ -2009,7 +2016,7 @@ class RtfReader {
   /** A word of the line being read (RTF 1.9.1, Paragraph Borders: its kind, \\brdrwN, its width in twips, and \\brdrcfN, its color); false, and the line is over, at any other word. */
   private borderWord(w: string, n: number | null): boolean {
     const e = this.edge!;
-    if (w === 'brdrw') { e.w = Math.min(12, Math.max(0.25, (n ?? 0) / TWIP)) * (this.thickEdge === e ? 2 : 1); return true; }
+    if (w === 'brdrw') { e.w = Math.min(12, Math.max(0.25, (n ?? 0) / TWIP)) * (this.thickEdges.has(e) ? 2 : 1); return true; }
     if (w === 'brdrcf') { e.color = (n ? this.colors[n] : undefined) ?? '#000000'; return true; }
     if (w === 'brsp') return true;
     const kind = borderKind(w);
@@ -2020,7 +2027,8 @@ class RtfReader {
     // (a kind not drawn here is kept by Word's name, as from a Word file)
     if (Object.hasOwn(WORD_BORDERS, w)) e.word = WORD_BORDERS[w]; else delete e.word;
     // (\\brdrth, a line twice as thick as its width says; the width can come after)
-    if (w === 'brdrth' && this.thickEdge !== e) { this.thickEdge = e; e.w *= 2; } else if (w !== 'brdrth' && this.thickEdge === e) { this.thickEdge = null; e.w /= 2; }
+    const thick = this.thickEdges.has(e);
+    if (w === 'brdrth' && !thick) { this.thickEdges.add(e); e.w *= 2; } else if (w !== 'brdrth' && thick) { this.thickEdges.delete(e); e.w /= 2; }
     return true;
   }
 
@@ -2083,9 +2091,10 @@ class RtfReader {
     });
     // (a level of bullets, or one the list leaves out, says nothing of the scheme of numbers that show the levels above them: 1.1.1 under two of bullets is the legal one's)
     const silent = (i: number) => !levels[i] || levels[i].nfc === 23 || levels[i].nfc === 255;
-    const showsAbove = levels.some((l, i) => !silent(i) && i > 0 && Array.from({ length: Math.min(i, 9) }, (_, k) => `%${k + 1}`).some((t) => l.text.includes(t)));
+    // (nine levels, as Word's: a damaged file's further ones say nothing)
+    const showsAbove = levels.slice(0, 9).some((l, i) => !silent(i) && i > 0 && Array.from({ length: Math.min(i, 9) }, (_, k) => `%${k + 1}`).some((t) => l.text.includes(t)));
     const known = LIST_SCHEMES.find((sc) => sc.levels.every((d, i) => (showsAbove && silent(i)) || (d.fmt === mine[i].fmt && d.text === mine[i].text)));
-    const id = known ? known.id || undefined : ownSchemeId(mine) ?? undefined;
+    const id = known ? known.id || undefined : ownSchemeId(mine.map((l, i) => (silent(i) ? undefined : l))) ?? undefined;
     this.schemeCache.set(levels, id);
     return id;
   }
