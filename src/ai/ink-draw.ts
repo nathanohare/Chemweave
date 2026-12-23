@@ -10,7 +10,7 @@ import { plainMeasure } from '../chem/reaction';
 import { structureMover } from '../chem/move-structure';
 import { addMolfile } from '../io/chem-formats';
 import { insertDrawing } from '../io/clipboard';
-import { chargeDigitEdits, chargeNote, sureCharges } from '../text/charge-digits';
+import { chargeDigitEdits, chargeNote, dimerUnit, sureCharges } from '../text/charge-digits';
 import { drawnFormulas } from '../text/chemtext';
 import type { InkItem } from './ink-read';
 
@@ -22,8 +22,8 @@ const ANION = /^(?:[inst]-?)?(?:F|Cl|Br|I|X|H|Nu|LG|CN|NC|SCN|NCS|OCN|NCO|TFSI|N
 
 /** Words that are element symbols too: "In 2+ steps" is no indium ion. */
 const WORDS: ReadonlySet<string> = new Set(['I', 'In', 'As', 'At', 'He', 'Be', 'No', 'Am']);
-/** A charge written after a space (Hg2 2+, Fe 3+), with the end of the writing, a mark, a state or another ion after it: "K2CO3 2+ equiv" is an amount, and "K2CO3 2-MeTHF" and "Et3N 4-DMAP" are two reagents. */
-const APART = /(^|[\s(,·/])\d?([A-Z][A-Za-z0-9()[\]]*) ([1-9][+\-−])(?=$|[),;·/]|\n(?!\d)| (?:[+/→]|->|\((?:aq|s|l|g)\b|and [A-Z]|[A-Z][A-Za-z0-9()[\]]* ?\d?[+\-−](?![A-Za-z0-9]))|\((?:aq\.?|s|l|g)\)(?![\-−A-Za-z0-9]))/g;
+/** A charge written after a space (Hg2 2+, Fe 3+), with the end of the writing, a mark, a state, a solvent in brackets or another ion after it: "K2CO3 2+ equiv" is an amount, and "K2CO3 2-MeTHF" and "Et3N 4-DMAP" are two reagents. */
+const APART = /(^|[\s(,·/])\d?([A-Z][A-Za-z0-9()[\]]*) ([1-9][+\-−])(?=$|[),;·/]|\n(?!\d)| (?:[+/→]|->|\((?:aq|s|l|g)\b|and [A-Z]|\([A-Z][A-Za-z0-9]*\)(?![\-−A-Za-z0-9])|[A-Z][A-Za-z0-9()[\]]* ?\d?[+\-−](?![A-Za-z0-9]))|\((?:aq\.?|s|l|g)\)(?![\-−A-Za-z0-9]))/g;
 
 /** Why a charge in an item's writing is left as it was written (O2-: a count or a charge?), or ''. */
 export function unsureCharges(item: InkItem): string {
@@ -39,7 +39,8 @@ const runsOf = (text: string, look: Partial<TextRun> = {}): TextRun[] => {
     // (the d6 of DMSO-d6: an italic d, its count lowered)
     if (f.text[0] === 'd') { how[f.start] = isotope; how.fill(count, f.start + 1, f.end); continue; }
     how.fill(formula, f.start, f.end);
-    // (the sign after it, NH4+ and BF4-, but not the hyphen of K2CO3-mediated or a bond of CH3-(CH2)4-CH3)
+    // (the sign after it, NH4+ and BF4-, but not the hyphen of K2CO3-mediated, a bond of CH3-(CH2)4-CH3 or the dash after a metal dimer, [Rh(cod)Cl]2- BINAP)
+    if (/\][24]$/.test(f.text) && text[f.end] !== '+' && dimerUnit(f.text)) continue;
     if (/^(?:\+(?![A-Za-z0-9])|[\-−](?:(?![A-Za-z0-9([>])|(?=\((?:aq\.?|s|l|g)\)(?![\-−A-Za-z0-9]))))/.test(text.slice(f.end))) how[f.end] = sup;
   }
   // (an ion of one element or a group with no count, Na+, Cl- and TfO-, and the second of Na+/K+)

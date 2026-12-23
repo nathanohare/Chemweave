@@ -47,9 +47,29 @@ export const chargeNote = { text: '' };
 const MANY: ReadonlySet<string> = new Set(['H', 'D', 'F', 'Cl', 'Br', 'I']);
 
 /**
+ * Whether a bracket's formula is half of a metal dimer rather than a dianion: one or two of the groups that
+ * bridge two metals (a halide, OH, an alkoxide, a carboxylate) beside other ligands, as in [Rh(cod)Cl]2 and
+ * [Ir(cod)(OMe)]2, or a ring ligand such as Cp. [PtCl4]2-, [Si(cat)3]2- and the cyanide [Pt(CN)4Cl2]2- are dianions.
+ */
+export function dimerUnit(formula: string): boolean {
+  if (/Cp|cymene|allyl|C5H5|C5Me5|C3H5/.test(formula)) return true;
+  // (cyanide, not the MeCN of [Pd(MeCN)2Cl]2)
+  if (/[^a-z]CN(?![A-Za-z])/.test(formula)) return false;
+  for (const m of formula.matchAll(/(?:Cl|Br|I(?![a-z])|O(?:H|Me|Et|iPr|tBu|Ac|Piv|Tf|Bz)(?![a-z]))\)?(\d*)/g)) if (Number(m[1] || 1) <= 2) return true;
+  return false;
+}
+
+/** The bracket that closes just before `end` in `text`, whole: the [Cp*Fe] of [Cp*Fe]2- (looked for 200 characters back at most). */
+function bracketBefore(text: string, end: number): string {
+  let i = end - 1, depth = 0;
+  do { if (text[i] === ']') depth++; else if (text[i] === '[') depth--; } while (depth > 0 && --i > end - 200 && i >= 0);
+  return text.slice(Math.max(0, i), end);
+}
+
+/**
  * The places of the digits and signs of the charges in `text` that are raised without being asked for
  * (labels of schemes and diagrams, converted ink): what Raise Charge Digits raises, less what is as
- * likely something else. Those are a bond or an arrow after a count (Fe2-μ-OH, Co2-(CO)8, TS23->INT23),
+ * likely something else. Those are a bond or an arrow after a count (Fe2-μ-OH, Co2-(CO)8, [Rh(cod)Cl]2-(BINAP), TS23->INT23),
  * and a count of two digits of a cluster or an organic group (Au25-, Au38(SR)24-, C12F25-). What is in
  * brackets after a whole ion, (aq.), (0.1 M) or (H2O), is no bond: only a lone metal's count and a hyphen has one there.
  */
@@ -74,6 +94,8 @@ export function sureCharges(text: string): Set<number> {
     // (a plus is never a bond)
     const next = t.slice(i + 1, i + 3);
     if (t[i] !== '+' && (/^(?:>|\(?[\u0370-\u03ff\u00b5])/.test(next) || (count.length === 1 && !formula.endsWith(']') && /^(?:\[|\([A-Z[])/.test(next)))) continue;
+    // (nor is the 2 of a metal dimer with a dash after it, [Rh(cod)Cl]2-(BINAP), as in the text over arrows)
+    if (t[i] !== '+' && /^[24]$/.test(count) && t[from - 1] === ']' && dimerUnit(bracketBefore(t, from))) continue;
     if (count.length >= 2 && !formula.endsWith(']')) {
       // (of one element, only what is always written so: Hg22+, and the likes of O22-, S42- and C22-; Au25-, Bi95+ and P25- can't be told)
       if (elementNumber(formula) !== undefined && !(formula === 'Hg' ? count === '22' : NON_METALS.has(formula) && formula !== 'B' && count.length === 2 && count[1] === '2')) continue;

@@ -2053,6 +2053,11 @@ function placeProps(f: Float): string[] {
 /** How far down from where it is measured a figure is placed (points): ink and drawings on a page with no text of its own are so many page heights down, so a long way is allowed; a damaged file's farther still is kept near, and its NaN is 0. */
 const DOWN_MAX = BOX_MAX * 1000;
 const downLen = (v: number | null | undefined): number => (typeof v === 'number' && Math.abs(v) <= DOWN_MAX ? v : boxLen(v, -BOX_MAX, 0));
+/**
+ * A picture placed past its page's bottom that isn't on a page further on (Float.past), as a Word file can have it: at the
+ * bottom of its page, where it is shown here and in Word. As it is, it would be read back as one that is further on.
+ */
+const onOwnPage = (f: Float, h: number, pageH: number): Float => (!f.past && f.yFrom === 'page' && (f.wrap === 'front' || f.wrap === 'behind') && f.y >= pageH ? { ...f, y: Math.max(0, pageH - h) } : f);
 /** A floating frame's own attributes: anchored to its paragraph, at its place. */
 const placeAttrs = (f: Float): string => `text:anchor-type="paragraph" svg:x="${pt(boxLen(f.x, -BOX_MAX, 0))}" svg:y="${pt(downLen(f.y))}"`;
 
@@ -2373,6 +2378,7 @@ class OdtWriter {
       return `<text:note text:id="ftn${r.obj}" text:note-class="${o.end ? 'endnote' : 'footnote'}"><text:note-citation${o.mark ? ` text:label="${esc(o.mark)}">${esc(o.mark)}</text:note-citation>` : '/>'}<text:note-body>${body}</text:note-body></text:note>`;
     }
     if (o.kind === 'picture') {
+      const float = o.float && onOwnPage(o.float, o.h * pictureScale(o.scale), this.t.page.h);
       // base64 or not, with or without parameters such as ;charset=utf-8 (a failed PDF page's stand-in has both)
       let got: { mime: string; bytes: Uint8Array };
       // (a chart's picture drawn from its data now, not the one kept with it, which is old once the chart was changed another way)
@@ -2392,7 +2398,7 @@ class OdtWriter {
       const turn = turnOf(o);
       if (turn) {
         const part = await croppedPart(bytes, `image/${m[1].toLowerCase()}`, crop ?? NO_CROP, o.w * pictureScale(o.scale), o.h * pictureScale(o.scale), this.deps, turn);
-        if (part) { const box = turnedSize(o.w * pictureScale(o.scale), o.h * pictureScale(o.scale), turn.rot); return this.image(part, 'png', box.w, box.h, o.alt, r.link, o.float, z); }
+        if (part) { const box = turnedSize(o.w * pictureScale(o.scale), o.h * pictureScale(o.scale), turn.rot); return this.image(part, 'png', box.w, box.h, o.alt, r.link, float, z); }
         // (a crop that can't be made leaves the picture out, as below; a turn that can't be made leaves it upright)
         if (cuts(crop)) { this.deps.warn?.(CROP_PICTURE_NOTE); return ''; }
         this.deps.warn?.(TURN_PICTURE_NOTE);
@@ -2401,7 +2407,7 @@ class OdtWriter {
       if (cuts(crop)) {
         const part = await croppedPart(bytes, `image/${m[1].toLowerCase()}`, crop, o.w * pictureScale(o.scale), o.h * pictureScale(o.scale), this.deps);
         if (!part) { this.deps.warn?.(CROP_PICTURE_NOTE); return ''; }
-        return this.image(part, 'png', o.w * pictureScale(o.scale), o.h * pictureScale(o.scale), o.alt, r.link, o.float, z);
+        return this.image(part, 'png', o.w * pictureScale(o.scale), o.h * pictureScale(o.scale), o.alt, r.link, float, z);
       }
       // WebP as PNG, which Word and older versions of LibreOffice show (as the Word files do); where it can't be made one, it is saved as it is
       if (ext === 'webp' && this.deps.pictureToPng) {
@@ -2414,7 +2420,7 @@ class OdtWriter {
         bytes = up.bytes;
         if (up.mime === 'image/png') ext = 'png';
       }
-      return this.image(bytes, ext, o.w * pictureScale(o.scale), o.h * pictureScale(o.scale), o.alt, r.link, o.float, z);
+      return this.image(bytes, ext, o.w * pictureScale(o.scale), o.h * pictureScale(o.scale), o.alt, r.link, float, z);
     }
     // (a turned or flipped drawing goes upright: said so)
     if (o.kind === 'drawing' && turnOf(o) && !emptyContents(o.contents)) this.deps.warn?.(TURN_PICTURE_NOTE);

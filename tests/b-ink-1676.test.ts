@@ -170,6 +170,12 @@ describe('ions and deuterated solvents in converted text', () => {
     expect([raised('Fe2+(H2O)6'), raised('Cu2+(NH3)4'), raised('Cl-(aq.)'), raised('SO4 2-(aq.)'), raised('2Fe 3+'), raised('Fe 2+ / Fe 3+')]).toEqual([['2+'], ['2+'], ['-'], ['2-'], ['3+'], ['2+', '3+']]);
     expect([raised('[Rh(cod)Cl]2->2Rh(cod)Cl'), raised('K2CO3 2- (3 equiv)'), raised('Co2-(CO)8')]).toEqual([[], [], []]);
   });
+  it('leaves the 2 of a metal dimer with a ligand after it, and raises a charge before a solvent in brackets', () => {
+    const up = (t: string) => [...drawn(words(t)).captions.values()].flatMap((c) => c.runs).filter((r) => r.sup).map((r) => r.text);
+    expect(['[Rh(cod)Cl]2-(BINAP)', '[Cp*Fe]2-(N2)', '[Cp2Zr]2-(N2)', '[Rh(cod)Cl]2- BINAP'].map(up)).toEqual([[], [], [], []]);
+    expect(['SO4 2- (H2O)', 'Fe 3+ (DMSO)', '[PtCl4]2-(H2O)'].map(up)).toEqual([['2-'], ['3+'], ['2-']]);
+    expect(['NaBH4 2- (Boc)aminopyridine', 'K2CO3 2- (3 equiv)', 'NaBH4 2- (S)-BINAP'].map(up)).toEqual([[], [], []]);
+  });
   it.each(['Cl-(CH2)3-Cl', 'In 2+ steps', 'over 2- 3 h', 'K2CO3 2+ equiv', 'Ph-(s)', 'step (d6)', '[D6]compound', 'EtOH-d', 'A 2+'])('leaves %s as written', (t) => {
     expect(shown(t).replace(/\{([^}]*)\}/g, '$1')).toBe(t);
   });
@@ -205,6 +211,9 @@ describe('ions in the labels of schemes, cycles and diagrams', () => {
     ['Fe2(SO4)3', 'Fe_2(SO_4)_3'], ['ROB(OH)2', 'ROB(OH)_2'], ['ArPd^{II}X', 'ArPd^IIX'], ['TS1-', 'TS1-'], ['Co2-(CO)8', 'Co2-(CO)_8'], ['SO42-(aq)', 'SO_4^2-(aq)'], ['SO42-(aq.)', 'SO_4^2-(aq.)'], ['SO42-(0.1 M)', 'SO_4^2-(0.1 M)'], ['PO43-(pH 7)', 'PO_4^3-(pH 7)'],
     ['SO42-(H2O)', 'SO_4^2-(H_2O)'], ['CO32-(DMSO)', 'CO_3^2-(DMSO)'], ['[Cu(NH3)4]2+(H2O)2', '[Cu(NH_3)_4]^2+(H_2O)_2'], ['Fe2+(H2O)6', 'Fe^2+(H_2O)_6'], ['Fe3+[Fe(CN)6]4-', 'Fe^3+[Fe(CN)_6]^4-'],
     ['(SO4)2-(aq)', '(SO_4)2-(aq)'], ['2(SO4)2-', '2(SO_4)2-'], ['P25-', 'P25-'], ['Au22-', 'Au22-'], ['S42-', 'S_4^2-'],
+    // (a metal dimer, and dianions with the same ligands)
+    ['[Rh(cod)Cl]2-(BINAP)', '[Rh(cod)Cl]_2-(BINAP)'], ['[Cp*Fe]2-(N2)', '[Cp*Fe]_2-(N2)'], ['[Cp2Zr]2-(N2)', '[Cp_2Zr]_2-(N2)'], ['[Rh(cod)Cl]2- BINAP', '[Rh(cod)Cl]_2- BINAP'], ['[Pd(MeCN)2Cl]2-', '[Pd(MeCN)_2Cl]_2-'],
+    ['[PtCl4]2-(H2O)', '[PtCl_4]^2-(H_2O)'], ['[Pt(CN)4Cl2]2-', '[Pt(CN)_4Cl_2]^2-'], ['[Fe(CN)6]4-(H2O)', '[Fe(CN)_6]^4-(H_2O)'], ['[Rh(cod)Cl]2+', '[Rh(cod)Cl]^2+'],
     ['(Fe3+)', '(Fe^3+)'], ['(Fe3+/Fe2+)', '(Fe^3+/Fe^2+)'], ['2Fe3+ + 2I-', '2Fe^3+ + 2I-'], ['2Cr2O72-', '2Cr_2O_7^2-'], ['SO42−', 'SO_4^2−'], ['B12H122-', 'B_12H_12^2-'], ['Fe(CN)63-', 'Fe(CN)_6^3-'],
     // (a count, a bond and an arrow are no charge)
     ['C12F25-', 'C_12F_25-'], ['Au25-', 'Au25-'], ['Au144-', 'Au144-'], ['Au38(SR)24-', 'Au38(SR)_24-'], ['Fe2-μ-OH', 'Fe2-μ-OH'], ['Co2−(CO)8', 'Co2−(CO)_8'], ['TS23->INT23', 'TS23->INT23'], ['INT23-', 'INT23-'], ['[Rh(cod)Cl]2->2Rh(cod)Cl', '[Rh(cod)Cl]_2->2Rh(cod)Cl'], ['INT2-3', 'INT2-3'], ['C6H12-based', 'C_6H_12-based'], ['Pd(PPh3)4', 'Pd(PPh_3)_4'],
@@ -234,6 +243,15 @@ describe('ink converted on the pages of a document', () => {
     // (a picture that doesn't say so, as from a Word file, is on its own page)
     const word = { ...back, objects: Object.fromEntries(Object.entries(back.objects).map(([k, o]) => { const { past: _, ...float } = (o as InkObject).float; return [k, { ...o, float }]; })) } as DocText;
     expect(lay(word).objects.map((o) => o.page)).toEqual([0, 0, 0, 0, 0]);
+    // (saved as a Word file after that: still there, on their own and grouped)
+    const pages5 = (t: DocText) => lay(t).objects.map((o) => o.page).sort();
+    expect(pages5((await readDocx(await writeDocx(back, {}))).doc)).toEqual([0, 1, 2, 3, 4]);
+    const joined = { ...back, objects: Object.fromEntries(Object.entries(back.objects).map(([k, o]) => [k, { ...o, float: { ...(o as InkObject).float, group: 1 } }])) } as DocText;
+    const grouped = (await readDocx(await writeDocx(joined, {}))).doc;
+    expect(pages5(grouped)).toEqual([0, 1, 2, 3, 4]);
+    expect(new Set(Object.values(grouped.objects).map((o) => (o as InkObject).float.group)).size).toBe(1);
+    // (and a Word file's picture that is on its own page stays there through an OpenDocument file)
+    expect(pages5(readOdt(await writeOdt(word, {})).doc)).toEqual([0, 0, 0, 0, 0]);
     // (and a copy of one keeps saying so)
     expect(Object.values(back.objects).map((o) => (ownObject(JSON.parse(JSON.stringify(o))) as InkObject).float.past ?? false)).toEqual([false, true, true, true, true]);
   }, 30_000);

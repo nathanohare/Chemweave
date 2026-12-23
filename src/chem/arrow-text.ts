@@ -13,6 +13,7 @@ import type { Measure } from '../editor/arrange';
 import { plainText } from '../richtext';
 import * as rt from '../richtext';
 import { formulaDigits, formulaMatches } from '../text/chemtext';
+import { dimerUnit } from '../text/charge-digits';
 import { atomsOf, arrowFrame, inFrame, isReactionArrow, isStepArrow, itemFinder, rolesOf, schemeItems, type Frame, type Item } from './reaction';
 import { moveShapesRound, shapesRound } from './scheme-shapes';
 import { isNumberedList, STEP_MARK } from './step-list';
@@ -192,17 +193,6 @@ export function newTextLook(doc: Doc, side: ArrowSide = 'above'): Partial<TextRu
     ...(size !== doc.style.captionSize ? { size } : {}),
     ...(font && font !== doc.style.captionFont ? { font } : {}),
   };
-}
-
-/**
- * Whether a bracket's formula is half of a metal dimer rather than a dianion: one or two of the groups that
- * bridge two metals (a halide, OH, an alkoxide, a carboxylate) beside other ligands, as in [Rh(cod)Cl]2 and
- * [Ir(cod)(OMe)]2, or a ring ligand such as Cp. [PtCl4]2- and [Si(cat)3]2- are dianions.
- */
-function dimerUnit(formula: string): boolean {
-  if (/Cp|cymene|allyl|C5H5|C5Me5|C3H5/.test(formula)) return true;
-  for (const m of formula.matchAll(/(?:Cl|Br|I(?![a-z])|O(?:H|Me|Et|iPr|tBu|Ac|Piv|Tf|Bz)(?![a-z]))\)?(\d*)/g)) if (Number(m[1] || 1) <= 2) return true;
-  return false;
 }
 
 /** Which characters of a text are lowered (formulas' digits) and raised (the charge after a complex ion's bracket, the 2− of [SO4]2-). */

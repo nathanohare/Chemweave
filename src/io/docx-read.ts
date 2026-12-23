@@ -2185,6 +2185,8 @@ class DocxReader {
     Object.assign(fl, this.paneOf(pr, anchor));
     const kept = this.model?.floats?.[Number(pr?.getAttribute('id'))];
     if (kept?.group !== undefined) fl.group = kept.group;
+    // (still on a page further on, unless it was moved in Word: Float.past)
+    if (kept?.past && fl.yFrom === 'page' && (wrap === 'front' || wrap === 'behind') && fl.y >= pg.h) fl.past = true;
     // which is drawn over which: worked out once every figure is read
     const rh = Number(anchor.getAttribute('relativeHeight'));
     if (Number.isFinite(rh)) this.stack.push({ fl, rh, seq: this.stackSeq++, sub: 0 });

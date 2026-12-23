@@ -1748,7 +1748,7 @@ class DocxWriter {
       fl.gap === undefined && fl.gapTop === undefined && fl.gapBottom === undefined && fl.gapRight === undefined;
     // hidden in the Selection Pane (Word's own mark); its group and name kept with our data, by its id
     // (a figure in the line: its own, on the object)
-    const pane: (WordPane & { group?: number }) | undefined = fl ?? (o.kind === 'picture' || o.kind === 'drawing' ? o.wordPr : undefined);
+    const pane: (WordPane & { group?: number; past?: boolean }) | undefined = fl ?? (o.kind === 'picture' || o.kind === 'drawing' ? o.wordPr : undefined);
     const pr = /<wp:docPr id="(\d+)"/.exec(inner);
     if (pane?.hidden) inner = inner.replace(/<wp:docPr ([^>]*?)(\/?)>/, '<wp:docPr $1 hidden="1"$2>');
     // a name from the Selection Pane goes on wp:docPr, where Word's Selection Pane reads it (laptop bench)
@@ -1756,7 +1756,7 @@ class DocxWriter {
     const name = pane?.name;
     const was = name ? /<wp:docPr [^>]*?name="([^"]*)"/.exec(inner)?.[1] : undefined;
     if (name && was !== undefined) inner = inner.replace(/(<wp:docPr [^>]*?name=")[^"]*"/, (_, a: string) => `${a}${xmlAttr(name)}"`);
-    if (pr && pane && (pane.group !== undefined || name)) (this.model.floats ??= {})[Number(pr[1])] = { ...(pane.group !== undefined ? { group: pane.group } : {}), ...(name ? { name } : {}), ...(was !== undefined ? { was } : {}) };
+    if (pr && pane && (pane.group !== undefined || name || pane.past)) (this.model.floats ??= {})[Number(pr[1])] = { ...(pane.group !== undefined ? { group: pane.group } : {}), ...(name ? { name } : {}), ...(was !== undefined ? { was } : {}), ...(pane.past ? { past: true } : {}) };
     if (!fl || asRead) return `<wp:inline distT="0" distB="0" distL="0" distR="0">${ext}${inner}</wp:inline>`;
     const [l, t] = lookExtent(lookOf(o));
     return this.anchor(fl, emu(fl.x + l), emu(fl.y + t), ext, inner);
@@ -1826,7 +1826,8 @@ class DocxWriter {
       const all = Object.values(this.t.objects).filter((o) => floatOf(o)?.group === g);
       const fls = ids.map((id) => floatOf(this.t.objects[id])!);
       // (a picture lined up on the page, centered or on the right, is placed by that, not by where it is in the group)
-      const same = fls.every((f) => !f.align && f.wrap === fls[0].wrap && f.side === fls[0].side && (f.xFrom ?? 'margin') === (fls[0].xFrom ?? 'margin') && (f.yFrom ?? 'para') === (fls[0].yFrom ?? 'para'));
+      // (nor one on a page further on: written by itself, so that it is still there when read)
+      const same = fls.every((f) => !f.align && !f.past && f.wrap === fls[0].wrap && f.side === fls[0].side && (f.xFrom ?? 'margin') === (fls[0].xFrom ?? 'margin') && (f.yFrom ?? 'para') === (fls[0].yFrom ?? 'para'));
       if (all.length === ids.length && same) for (const id of ids) out.set(id, ids);
     }
     return out;
