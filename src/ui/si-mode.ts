@@ -3576,6 +3576,7 @@ export class SiMode {
     return {
       project: p,
       section: s,
+      cellsBeside: (t) => this.tables.reduce((n, e) => n + (e === t ? 0 : e.size), 0),
       flash: (m) => this.host.flash(m),
       label: this.label,
       mentionable: this.mentionable,
