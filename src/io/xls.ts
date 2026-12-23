@@ -24,6 +24,7 @@ const R = {
   LABELSST: 0x00fd, LABEL: 0x0204, RSTRING: 0x00d6, NUMBER: 0x0203, RK: 0x027e, MULRK: 0x00bd, BOOLERR: 0x0205,
   BLANK: 0x0201, MULBLANK: 0x00be,
   FORMULA: 0x0006, STRING: 0x0207, SHRFMLA: 0x04bc, ARRAY: 0x0221, MERGECELLS: 0x00e5, COLINFO: 0x007d, ROW: 0x0208,
+  NOTE: 0x001c, FILTERMODE: 0x009b, AUTOFILTERINFO: 0x009d,
 } as const;
 
 /**
@@ -516,6 +517,9 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   // formatted empty cells (BLANK and MULBLANK) read, and those left out past the limit
   const blankRoom = { pieces: MAX_BLANK_CELLS, cells: MAX_BLANK_CELLS };
   let blanksLeft = 0;
+  /** Comments, which aren't read, and the sheets whose filter (not read either) hides rows. */
+  let comments = 0;
+  const filteredSheets: string[] = [], filterOnly: string[] = [];
   let formulaRoom = MAX_FORMULA_TEXT + FORMULA_TEXT_PER_BYTE * stream.length, longLeft = 0, longCells = 0;
   /** A formula's text, while there is room for it. */
   const formulaOf = (d: Uint8Array, at: number, end: number, r: number | null, c: number, breaks: number[]): string => {
@@ -537,6 +541,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       const recs = records(stream, sh.at, room);
       if (room.bytes <= 0) sheetsCut++;
       const merges: Range[] = [];
+      let filtering = false;
       const shared: { r1: number; r2: number; c1: number; c2: number; d: Uint8Array; at: number; end: number; breaks: number[]; home: string }[] = [];
       /** The cell of the last FORMULA record: the one a SHRFMLA record goes with. */
       let lastFormula = '';
@@ -670,10 +675,15 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
             }
             break;
           }
+          // (in Excel 5 and 95 a long comment goes on in records of no cell)
+          case R.NOTE: if (d.length >= 4 && (biff8 || r !== 0xffff)) comments++; break;
+          case R.FILTERMODE: case R.AUTOFILTERINFO: filtering = true; break;
           case R.ROW: {
-            const h = u16(d, 6) & 0x7fff, flags = biff8 ? u32(d, 12) : 0;
-            if (flags & 0x20) s.setRowHidden(r, true);
-            else if (flags & 0x40) s.setRowHeight(r, Math.round((h / 20) * (4 / 3)));
+            // (Excel 5 and 95 have the same flags there; a hidden row keeps the height it has once shown again)
+            const h = u16(d, 6) & 0x7fff, flags = d.length >= 14 ? u16(d, 12) : 0;
+            // (one dragged shut, of no height, is hidden too)
+            if (flags & 0x20 || (flags & 0x40 && !h)) s.setRowHidden(r, true);
+            if (flags & 0x40 && h) s.setRowHeight(r, Math.round((h / 20) * (4 / 3)));
             break;
           }
         }
@@ -699,6 +709,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         put(p.r, p.c, p.xf, input ?? p.cached);
       }
       if (merges.length) s.setMerges(merges);
+      if (filtering) (s.hiddenRows.size ? filteredSheets : filterOnly).push(`"${names[si]}"`);
       if (sh.hidden) warnings.push(`The sheet "${names[si]}" was hidden; it shows here.`);
     });
     longCells = longLeft;
@@ -720,10 +731,13 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   if (!biff8) warnings.push('This is an Excel 5 or 95 workbook: its formulas open as their last calculated values.');
   else if (unread) warnings.push(`${unread} formula${unread > 1 ? 's' : ''} could not be read and ${unread > 1 ? 'show' : 'shows'} the value Excel last calculated.`);
   if (relativeNames) warnings.push(`${relativeNames} defined name${relativeNames > 1 ? 's' : ''} with relative references ${relativeNames > 1 ? 'were' : 'was'} left out.`);
-  if (blanksLeft) warnings.push(`The formatting of ${blanksLeft.toLocaleString('en-US')} empty cells was left out (more than ${MAX_BLANK_CELLS.toLocaleString('en-US')} formatted empty cells outside large blocks).`);
+  if (blanksLeft) warnings.push(`The formatting of ${blanksLeft.toLocaleString('en-US')} empty cell${blanksLeft > 1 ? 's' : ''} was left out (more than ${MAX_BLANK_CELLS.toLocaleString('en-US')} formatted empty cells outside large blocks).`);
   if (longCells) warnings.push(`${longCells.toLocaleString('en-US')} long formula${longCells > 1 ? 's show their last calculated values' : ' shows its last calculated value'}: the workbook has more of them than can be read here.`);
   if (sheetsPast) warnings.push(`${sheetsPast.toLocaleString('en-US')} sheet${sheetsPast > 1 ? 's were' : ' was'} left out (more than ${MAX_XLS_SHEETS.toLocaleString('en-US')} in the workbook).`);
   if (sheetsCut) warnings.push(`This workbook is damaged: several sheets share the same part of the file. ${sheetsCut} of them ${sheetsCut > 1 ? 'are' : 'is'} empty or cut short here.`);
+  if (comments) warnings.push(`${comments.toLocaleString('en-US')} comment${comments > 1 ? 's were' : ' was'} left out.`);
+  if (filteredSheets.length) warnings.push(`Rows hidden by a filter on ${filteredSheets.join(', ')} stay hidden, but the filter was left out: show them with Show Hidden Rows.`);
+  if (filterOnly.length) warnings.push(`The filter on ${filterOnly.join(', ')} was left out.`);
   if (otherSheets) warnings.push(`${otherSheets} chart or macro sheet${otherSheets > 1 ? 's were' : ' was'} left out.`);
   warnings.push('Old .xls files open here but save as .xlsx (charts, pictures and macros in the .xls are not kept).');
   return { book, warnings };

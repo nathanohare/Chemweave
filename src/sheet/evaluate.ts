@@ -689,6 +689,7 @@ const LIFTED: Record<string, number | ((k: number) => boolean)> = {
   'NORM.DIST': 4, NORMDIST: 4, 'NORM.S.DIST': 2, NORMSDIST: 1, 'NORM.INV': 3, NORMINV: 3, 'NORM.S.INV': 1, NORMSINV: 1,
   'T.DIST': 3, 'T.DIST.2T': 2, 'T.DIST.RT': 2, TDIST: 3, 'T.INV': 2, 'T.INV.2T': 2, TINV: 2,
   'F.DIST': 4, 'F.DIST.RT': 3, FDIST: 3, 'F.INV': 3, 'F.INV.RT': 3, FINV: 3,
+  'CHISQ.DIST': 3, 'CHISQ.DIST.RT': 2, CHIDIST: 2, 'CHISQ.INV': 2, 'CHISQ.INV.RT': 2, CHIINV: 2,
   CONFIDENCE: 3, 'CONFIDENCE.NORM': 3, 'CONFIDENCE.T': 3, PMT: 5, SIGMA: 2,
   ...DATE_LIFTED,
 };
