@@ -3007,7 +3007,7 @@ class Reader {
     const ours = !!mine, chosen = mine ?? sizedBox(got.box, w, h);
     // (PowerPoint's own chart, at whatever size it is shown: what of it can't be kept is said)
     if (!ours && got.partial) this.warnings.add('Some charts mix chart types (a line over columns, a second axis): they show as one type.');
-    if (!ours && got.cut) this.warnings.add('Some charts have more data than can be kept here, so some of their numbers were left out.');
+    if (chosen.cut) this.warnings.add('Some charts have more data than can be kept here, so some of their numbers were left out.');
     for (const l of got.lost ?? []) this.warnings.add(chartLostWarning(l));
     if (got.bookTooBig) this.warnings.add("Some charts have a data workbook over 32 MB, which is not kept, so saving writes a new one made from the chart's numbers.");
     const alt = kid(el, 'nvGraphicFramePr', 'cNvPr')?.getAttribute('descr')?.trim();
