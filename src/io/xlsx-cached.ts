@@ -496,7 +496,7 @@ export function keepFileValues(book: Workbook, values: Map<Sheet, Map<number, Fi
     }
   }
   if (unreadable) bookSigs.set(book, inputsSig(book));
-  keepOver(book, values, reader, names);
+  keepOver(values, reader, names);
   for (const s of book.sheets) for (const [k, v] of s.values) {
     const cell = isError(v) ? s.cells.get(k) : undefined;
     if (cell) errorsRead.add(cell);
@@ -519,7 +519,7 @@ function otherValue(now: Value | undefined, was: Value): boolean {
  * (=IFERROR(A1,0), =ISERROR(A1), =COUNT(A1:A9) over a formula this program can't work out): the file's values are kept for them too, and for
  * those that read them.
  */
-function keepOver(book: Workbook, values: Map<Sheet, Map<number, FileValue>>, reader: Reader, names: NameReader): void {
+function keepOver(values: Map<Sheet, Map<number, FileValue>>, reader: Reader, names: NameReader): void {
   // the cells with a kept value so far, by sheet and column
   const at = new Map<Sheet, Map<number, Set<number>>>();
   const add = (s: Sheet, k: number) => {

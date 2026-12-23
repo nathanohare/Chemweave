@@ -171,7 +171,7 @@ const LEAD_WORDS = new Set(['to', 'and', 'or', 'at', 'from', 'between', 'below',
  * A power of ten is a number ("10⁻³ M–2.0"); other raised digits are a label's ("¹¹⁹Sn –20", "Zn²⁺/Zn –0.76").
  */
 function minusAfterWord(before: string, spaced: boolean): boolean {
-  const [, digit, gap, word] = /(\d|10⁻[⁰¹²³⁴-⁹]+|[×·]\s?10[⁰¹²³⁴-⁹]+)?(\s*)([^\s\d(\[,;:<>~≤≥≈±=–]+)$/u.exec(before) ?? [];
+  const [, digit, gap, word] = /(\d|10⁻[⁰¹²³⁴-⁹]+|[×·]\s?10[⁰¹²³⁴-⁹]+)?(\s*)([^\s\d(\[,;:<>~≤≥≈±=–]+)$/u.exec(before) ?? []; // redos-ok: `before` is at most 25 characters (inFull cuts it)
   if (word === undefined) return true;
   const bare = word.replace(/\.$/, '');
   if (LEAD_WORDS.has(bare.toLowerCase())) return true;
