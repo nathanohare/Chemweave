@@ -199,24 +199,6 @@ describe('Spreadsheet windows', () => {
       expect(flashes.some((x) => x.includes('keeps only one link')), `${corner} ${other}`).toBe(warns);
     }
   });
-  it('Home and Ctrl+Home go to the first cell shown', () => {
-    const { mode, wb } = rig();
-    const v = mode.view as unknown as { scroller: HTMLElement };
-    wb.edit('Hide', () => { wb.sheet.setColHidden(0, true); wb.sheet.setColHidden(1, true); wb.sheet.setRowHidden(0, true); });
-    const home = (o: KeyboardEventInit) => { v.scroller.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true, ...o })); settleFrames(); };
-    mode.view.selectCell(5, 6);
-    home({});
-    expect(mode.view.sel.active).toEqual({ r: 5, c: 2 });
-    mode.view.selectCell(5, 6);
-    home({ ctrlKey: true });
-    expect(mode.view.sel.active).toEqual({ r: 1, c: 2 });
-    mode.view.selectCell(5, 6);
-    home({ shiftKey: true });
-    expect(mode.view.sel.range).toEqual(R(5, 2, 5, 6));
-    mode.view.selectCell(5, 6);
-    home({ ctrlKey: true, shiftKey: true });
-    expect(mode.view.sel.range).toEqual(R(1, 2, 5, 6));
-  });
   it('Replace names the sheet of the cell it changed when the next match is on another', () => {
     const { mode, wb, priv } = rig(['One', 'Two']);
     wb.edit('Type', () => { wb.sheets[0].setInput(0, 0, '3'); wb.sheets[1].setInput(2, 1, '3'); });

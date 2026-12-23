@@ -212,9 +212,9 @@ export interface DocxModel {
   /**
    * Floating figures' groups and Selection Pane names, by their wp:docPr id. A named figure's
    * wp:docPr carries its name (Word's Selection Pane shows it); `was` is the name it would have
-   * had ("Chemweave drawing 3"), which says which of ours it is.
+   * had ("Chemweave drawing 3"), which says which of ours it is. `past`: a picture on a page further on (Float.past).
    */
-  floats?: Record<number, { group?: number; name?: string; was?: string }>;
+  floats?: Record<number, { group?: number; name?: string; was?: string; past?: true }>;
   /** Don't Ask for This File on the Convert to Figures offer (see DocText.noFigureOffer). */
   noFigureOffer?: true;
 }

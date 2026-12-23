@@ -2,12 +2,13 @@
 // glued to their units and hyphens in number ranges. Used to format chemistry as it is typed
 // and by the formatting check (blue underlines). Rewritten from SI Assistant's chemtext.py.
 
+import { pushAll } from '../io/min-max';
 import { trimEndWhere } from './space-runs';
 import { ALKYL_MARKS, MARKS, PIN_MARK, markFormulaLetters } from './formula-marks';
 import { guardedAt, notAfter, guarded } from '../regex-behind';
 import { AFTER_NUCLEUS, NUCLEUS } from './nucleus';
 import { formulaUnits } from '../chem/r-numbers';
-import { chargeDigitEdits, chargeNote } from './charge-digits';
+import { chargeDigitEdits, chargeNote, sureCharges } from './charge-digits';
 import { descriptorLetters } from '../chem/stereo-descriptors';
 
 // Element symbols: IUPAC Periodic Table of the Elements (https://iupac.org/what-we-do/periodic-table-of-elements/),
@@ -77,15 +78,25 @@ const FORMULA = notAfter(new RegExp(
 /** A word in any capitals, as a regex (JavaScript has no inline (?i:) everywhere yet). */
 const anyCase = (w: string) => w.replace(/[A-Za-z]/g, (c) => `[${c.toLowerCase()}${c.toUpperCase()}]`);
 const DEUTERATED_NAMES = 'DMSO|DMF|acetone|THF|toluene|benzene|methanol|MeOH|MeOD|MeCN|acetonitrile|pyridine|DCM|'
-  + 'dichloromethane|chloroform|dioxane|cyclohexane|nitromethane';
+  + 'dichloromethane|chloroform|dioxane|cyclohexane|nitromethane|EtOH|ethanol|AcOH|acetic acid';
 const NAMES_ANY_CASE = DEUTERATED_NAMES.split('|').map(anyCase).join('|');
 // "DMSO-d6", "methanol-d4", "chloroform-d" (no digits): group 1 the name, group 2 the digits
-// (no digits only for chloroform-d); the hyphen may be Word's non-breaking hyphen (U+2011) or U+2010
-const CHLOROFORM_D = /[cC][hH][lL][oO][rR][oO][fF][oO][rR][mM][-\u2010\u2011]d$/;
-const DEUTERATED = guarded(new RegExp(`\\b(${NAMES_ANY_CASE})[-\u2010\u2011]d(\\d+|)(?![A-Za-z0-9])`, 'g'),
+// (no digits only for chloroform-d); the hyphen may be Word's non-breaking hyphen (U+2011), U+2010 or an en dash
+const CHLOROFORM_D = /[cC][hH][lL][oO][rR][oO][fF][oO][rR][mM][-\u2010\u2011\u2013]d$/;
+const DEUTERATED = guarded(new RegExp(`\\b(${NAMES_ANY_CASE})[-\u2010\u2011\u2013]d(\\d+|)(?![A-Za-z0-9])`, 'g'),
   (m) => m[2] !== '' || CHLOROFORM_D.test(m[0]));
 // the same the other way round: "d6-DMSO"
-const DEUTERATED_PREFIX = notAfter(new RegExp(`d(\\d+)[-\u2010\u2011](?=(?:${NAMES_ANY_CASE})\\b)`, 'g'), /[A-Za-z0-9]/);
+const DEUTERATED_PREFIX = notAfter(new RegExp(`d(\\d+)[-\u2010\u2011\u2013](?=(?:${NAMES_ANY_CASE})\\b)`, 'g'), /[A-Za-z0-9]/);
+/** The D or d and its count in "[D6]DMSO" and "DMSO(d6)", as other journals and people write them. */
+const DEUTERATED_NAME_SET: ReadonlySet<string> = new Set(DEUTERATED_NAMES.toLowerCase().split('|'));
+function deuteratedBrackets(text: string): Found[] {
+  const out: Found[] = [];
+  for (const m of text.matchAll(/\[(D\d{1,3})\]([A-Za-z]{1,20}(?: acid)?)(?![A-Za-z0-9])|\b([A-Za-z]{1,20}(?: acid)?)\((d\d{1,3})\)/g)) {
+    const label = m[1] ?? m[4], start = m.index! + (m[1] ? 1 : m[3].length + 1);
+    if (DEUTERATED_NAME_SET.has((m[2] ?? m[3]).toLowerCase())) out.push({ start, end: start + label.length, text: label });
+  }
+  return out;
+}
 export const SOLVENT_FORMULAS = ['CDCl3', 'CD2Cl2', 'CD3OD', 'CD3CN', 'C6D6', 'D2O', 'CD3SOCD3'];
 const RANGE_CHAIN = /\d[\d.]*(?:-\d[\d.]*)+/g;
 
@@ -158,6 +169,7 @@ export function drawnFormulas(text: string): Found[] {
     const d = /d\d+/.exec(m[0]);
     return d ? [{ start: m.index! + d.index, end: m.index! + d.index + d[0].length, text: d[0] }] : [];
   });
+  pushAll(labels, deuteratedBrackets(t));
   const apart = (all: Found[]) => (g: Found) => !all.some((f) => f.start < g.end && g.start < f.end);
   // (the longer of two at one place: (COCl)2 rather than its COCl, (NH4)2[PtCl6] rather than its (NH4)2)
   const words = formulaMatches(t), groups = counted.filter((g) => !words.some((f) => f.start <= g.start && f.end >= g.end));
@@ -330,7 +342,7 @@ export function findIssues(text: string, look: (i: number) => CharLook, leave: R
   }
   // the same written the other way round, "d6-DMSO" (as typingFormats formats it)
   for (const m of text.matchAll(DEUTERATED_PREFIX)) {
-    const nameEnd = m.index! + m[0].length + (/^[A-Za-z]+/.exec(text.slice(m.index! + m[0].length))?.[0].length ?? 0);
+    const nameEnd = m.index! + m[0].length + (/^(?:acetic acid|[A-Za-z]+)/i.exec(text.slice(m.index! + m[0].length))?.[0].length ?? 0);
     const edits: FixEdit[] = [];
     if (!look(m.index!).italic) edits.push({ start: m.index!, end: m.index! + 1, italic: true });
     for (let i = m.index! + 1; i <= m.index! + m[1].length; i++) if (look(i).pos !== 'sub') edits.push({ start: i, end: i + 1, pos: 'sub' });
@@ -418,7 +430,7 @@ export function typingFormats(text: string, end: number, look: (i: number) => Ch
       for (let i = s2; i < s2 + m[2].length; i++) if (look(i).pos === 'base') out.push({ start: i, end: i + 1, pos: 'sub' });
     }
     for (const m of upto.matchAll(DEUTERATED_PREFIX)) {
-      const nameEnd = /^[A-Za-z]+/.exec(upto.slice(m.index! + m[0].length));
+      const nameEnd = /^(?:acetic acid|[A-Za-z]+)/i.exec(upto.slice(m.index! + m[0].length));
       if (!nameEnd || m.index! + m[0].length + nameEnd[0].length !== end) continue;
       if (!look(m.index!).italic) out.push({ start: m.index!, end: m.index! + 1, italic: true });
       for (let i = m.index! + 1; i <= m.index! + m[1].length; i++) if (look(i).pos === 'base') out.push({ start: i, end: i + 1, pos: 'sub' });
@@ -580,15 +592,23 @@ export function chemRuns(text: string): { text: string; sub?: boolean; sup?: boo
     out.push({ text: t, ...(pos ? { [pos]: true } : {}) });
   };
   const plain = (t: string) => {
-    const digits = new Set(formulaDigits(t));
+    // (a number before a formula counts it: the first 2 of 2Cr2O72-)
+    const digits = new Set(formulaDigits(t.replace(/(^|[\s(+])(\d+)(?=[A-Z[(])/g, (_, before: string, n: string) => before + ' '.repeat(n.length))));
+    // an ion's charge written on the line (SO42-, Hg22+, [Fe(CN)6]4-): raised, its count alone lowered
+    const up = sureCharges(t);
     // a count after a bracket is a subscript even where the rest isn't a known formula (ROB(OH)2)
     for (let i = 1; i < t.length; i++) if (/\d/.test(t[i]) && (/[)\]]/.test(t[i - 1]) || digits.has(i - 1))) digits.add(i);
+    // (the count before a charge: the first 2 of Hg22+)
+    for (const i of up) { for (let k = i - 1; !up.has(k) && /\d/.test(t[k] ?? ''); k--) digits.add(k); }
+    // (the 2 of (SO4)2-, 2(SO4)2- and (SO4)2-(aq) may be its charge: as it was typed)
+    for (const m of t.matchAll(/(?:^|[^A-Za-z0-9)\]])\d{0,3}\((?:[A-Z][a-z]?\d*){2,}\)\d[+\-−](?![A-Za-z0-9[]|\([A-Z])/g)) digits.delete(m.index! + m[0].length - 2);
+    const pos = (i: number) => (up.has(i) ? 'sup' : digits.has(i) ? 'sub' : undefined);
     let run = '';
     for (let i = 0; i < t.length; i++) {
-      if (digits.has(i) !== digits.has(i - 1) && run) { put(run, digits.has(i - 1) ? 'sub' : undefined); run = ''; }
+      if (pos(i) !== pos(i - 1) && run) { put(run, pos(i - 1)); run = ''; }
       run += t[i];
     }
-    put(run, digits.has(t.length - 1) ? 'sub' : undefined);
+    put(run, pos(t.length - 1));
   };
   const re = /([_^])(?:\{([^}]*)\}|(\S))/g;
   let at = 0;

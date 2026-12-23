@@ -268,11 +268,18 @@ function cutPieces(pieces: ReturnType<typeof chemPieces>, from: number, len: num
 /** Is a row (or column) not shown: hidden, or of height 0 in the file it came from? The arrow keys, Enter and Tab pass it over. */
 export const rowShut = (s: Sheet, r: number): boolean => s.hiddenRows.has(r) || s.rowHeights.get(r) === 0;
 export const colShut = (s: Sheet, c: number): boolean => s.hiddenCols.has(c) || s.colWidths.get(c) === 0;
-/** The first row (or column) from `from` that shows; `from` itself when none after it does. */
-const firstOpen = (from: number, end: number, shut: (i: number) => boolean): number => {
-  for (let i = from; i < end; i++) if (!shut(i)) return i;
-  return from;
-};
+/** The first row (column) from `from` on that is shown; `from` itself when every one after it is hidden. `n`: how many a sheet has. */
+function shownFrom(n: number, from: number, shut: (i: number) => boolean): number {
+  let i = from;
+  while (i < n && shut(i)) i++; // bounded: the rows or columns of a sheet
+  return i < n ? i : from;
+}
+/** The last row (column) up to `to` that is shown; the first shown after it when every one before it is hidden. */
+function shownUpTo(n: number, to: number, shut: (i: number) => boolean): number {
+  let i = to;
+  while (i >= 0 && shut(i)) i--; // bounded: the rows or columns up to `to`
+  return i >= 0 ? i : shownFrom(n, to, shut);
+}
 
 export class SheetView {
   wb: Workbook | null = null;
@@ -3745,16 +3752,16 @@ export class SheetView {
     if (k === 'Tab' && !ctrl && !e.altKey) { e.preventDefault(); this.moveWithin(0, e.shiftKey ? -1 : 1); return; }
     if (k === 'Home' && !e.altKey) {
       e.preventDefault();
-      const s = this.sheet!, { fr, fc } = this.frozen();
-      // (to the first cell shown there, as in Excel)
-      const firstCol = firstOpen(fc && ctrl ? fc : 0, MAX_COLS, (c) => colShut(s, c));
-      if (ctrl) { const r = firstOpen(fr, MAX_ROWS, (x) => rowShut(s, x)); if (e.shiftKey) this.extendTo(r, firstCol); else this.selectCell(r, firstCol); }
+      const { fr, fc } = this.frozen();
+      // (the first cell shown when one is chosen, not added to the selection, past hidden rows and columns, as Enter, Tab and the arrow keys pass over them)
+      const s = this.sheet!, c0 = shownFrom(MAX_COLS, 0, (c) => colShut(s, c));
+      if (ctrl) { if (e.shiftKey) this.extendTo(fr, fc); else this.selectCell(shownFrom(MAX_ROWS, fr, (x) => rowShut(s, x)), shownFrom(MAX_COLS, fc, (x) => colShut(s, x))); }
       else if (e.shiftKey) {
         // (the row of the corner that moves, so the rows selected stay; a whole column stays in view where it is)
         const r = this.movingCorner().r;
-        this.extendTo(r, firstCol, false);
-        this.reveal(r >= MAX_ROWS - 1 ? this.sel.active.r : r, firstCol);
-      } else this.selectCell(this.sel.active.r, firstCol);
+        this.extendTo(r, 0, false);
+        this.reveal(r >= MAX_ROWS - 1 ? this.sel.active.r : r, 0);
+      } else this.selectCell(this.sel.active.r, c0);
       return;
     }
     if (k === 'End' && ctrl) {
@@ -3762,7 +3769,9 @@ export class SheetView {
       const s = this.sheet!;
       const r = Math.max(0, s.lastRow), c = Math.max(0, s.lastCol);
       if (e.shiftKey) this.extendTo(r, c);
-      else this.selectCell(r, c);
+      // (the last cell shown, before hidden rows and columns; a merged one with a part shown is itself)
+      else if (s.mergeAt(r, c)) this.selectCell(r, c);
+      else this.selectCell(shownUpTo(MAX_ROWS, r, (x) => rowShut(s, x)), shownUpTo(MAX_COLS, c, (x) => colShut(s, x)));
       return;
     }
     if ((k === 'PageDown' || k === 'PageUp') && !e.altKey) {
