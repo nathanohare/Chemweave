@@ -11,7 +11,7 @@ import { fitsOnSheet, colName, cellName, keyOf, rowOf, colOf, sameRange, inRange
 import { isError } from '../sheet/values';
 import { calculatedIn, cellHoldsContent } from '../sheet/cell-holds';
 import { type CompoundCard, COMPOUND_FIELDS, cardFields } from '../sheet/compound';
-import { pubchemCard, PubChemError } from '../chem/pubchem';
+import { foundAsText, pubchemCard, PubChemError, type FoundAs } from '../chem/pubchem';
 import { followLink } from './links-ui';
 
 export interface CompoundUiHost {
@@ -119,8 +119,10 @@ export class SheetCompounds {
     if (!list.length && wildNote) { this.host.flash(wildNote.trim(), 8000); return; }
     if (!list.length) { this.host.flash(onlyCards ? 'Select cells holding compounds first.' : 'Select cells with names (Aspirin, DMAP, THF), CAS numbers or drawn structures first.', 6000); return; }
     this.busy = true;
-    const found: { r: number; c: number; card: CompoundCard; shown: string; was: unknown; sid?: number }[] = [];
+    const found: { r: number; c: number; card: CompoundCard; shown: string; was: unknown; sid?: number; drawn?: boolean }[] = [];
     const missed: string[] = [];
+    /** Racemates and relative configurations PubChem has only as the enantiomer drawn. */
+    let drawn = 0;
     /** Why the lookup stopped partway, and how many it left (empty when it reached the end). */
     let stopped = '';
     try {
@@ -130,15 +132,16 @@ export class SheetCompounds {
         // a card looked up again keeps its measured fields if it had them
         const want = onlyCards ? measured || COMPOUND_FIELDS.some((f) => f.slow && s.cell(t.r, t.c)?.compound?.fields[f.name] !== undefined) : measured;
         let card: CompoundCard | null;
+        const said = { as: undefined as FoundAs | undefined };
         try {
-          card = await pubchemCard(t.q, want);
+          card = await pubchemCard(t.q, want, undefined, (as) => { said.as = as; });
         } catch (e) {
           const left = list.length - i;
           stopped = `${e instanceof PubChemError ? e.message : 'Could not reach PubChem.'}${list.length > 1 ? ` ${left} of ${list.length} cells ${left === 1 ? 'was' : 'were'} not looked up.` : ''}`;
           if (!found.length) { this.host.flash(stopped, 8000); return; }
           break;
         }
-        if (card) found.push({ ...t, card: { ...card, name: t.shown } });
+        if (card) found.push({ ...t, card: { ...card, name: t.shown }, drawn: said.as === 'drawn' });
         else missed.push(t.shown);
       }
     } finally {
@@ -162,12 +165,14 @@ export class SheetCompounds {
             : cell?.structure || sh.spillOwner.has(k) || sh.effectiveInput(f.r, f.c)?.startsWith('=') || sh.values.get(k) !== f.was) continue;
         sh.setCompound(f.r, f.c, f.card);
         made++;
+        if (f.drawn) drawn++;
       }
     });
     if (!wrote) return;
     if (!made) { this.host.flash('The cells changed during the PubChem lookup, so they were left unchanged. Try again.' + (stopped && ` ${stopped}`), stopped ? 9000 : 6000); return; }
+    const drawnNote = !drawn ? '' : list.length === 1 ? ` ${foundAsText('drawn')}` : ` ${drawn} ${drawn === 1 ? 'is a racemate or has a relative configuration' : 'are racemates or have relative configurations'}: ${drawn === 1 ? 'its record is' : 'their records are'} of the enantiomer drawn.`;
     const header = missed.length === 1 && list[0].shown === missed[0];
-    this.host.flash(`${onlyCards ? 'Refreshed' : 'Converted'} ${made} compound${made > 1 ? 's' : ''}.${stopped && ` ${stopped}`}${missed.length && !header ? ` No PubChem match for: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : ''}` : ''} Their cards are in the side panel; Insert Data adds a property column.${wildNote}`, (missed.length && !header) || wildNote || stopped ? 9000 : 5000);
+    this.host.flash(`${onlyCards ? 'Refreshed' : 'Converted'} ${made} compound${made > 1 ? 's' : ''}.${stopped && ` ${stopped}`}${missed.length && !header ? ` No PubChem match for: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : ''}` : ''} Their cards are in the side panel; Insert Data adds a property column.${wildNote}${drawnNote}`, (missed.length && !header) || wildNote || drawnNote || stopped ? 9000 : 5000);
   }
 
   refreshCards(): Promise<void> {

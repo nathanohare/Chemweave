@@ -11,7 +11,7 @@ import { orbitalIdSource, orbitalPartsOf } from '../chem/orbitals';
 import { hybridPartsOf, showLostCharges } from '../editor/hybrid-brackets';
 import { fragSpans, fragAtomsIn } from './kept-refs';
 import { signsOf } from '../chem/pins';
-import { repeatBracketsOf } from '../chem/move-structure';
+import { hydrogensOfHeld, repeatBracketsOf } from '../chem/move-structure';
 import { hydrogensReadBy } from '../chem/ring-views';
 
 /** The same for a copy to be put somewhere else: a resonance hybrid's charge is on its atoms where its brackets, beside which it is written, aren't copied too (only some of its atoms were). */
@@ -165,10 +165,12 @@ export function copiedIds(doc: Doc, sel: Selection | null): Selection {
     if (b) { atoms.add(b.a1); atoms.add(b.a2); }
   }
   // a stereocentre brings the hydrogen it is read by, picked or not (its bond Shift+clicked out too): without it the copy
-  // would lose the configuration (as Hide Hydrogens keeps it)
+  // would lose the configuration (as Hide Hydrogens keeps it). So does a repeat group the plain hydrogens inside it: without
+  // them it isn't whole, and its brackets would stay behind
   if (sel) {
     const hs = hydrogensReadBy(doc, atoms, leftOut);
     for (const h of hs) atoms.add(h);
+    for (const h of hydrogensOfHeld(doc, atoms)) { atoms.add(h); hs.push(h); }
     if (hs.length && leftOut?.size) leftOut = new Set([...leftOut].filter((id) => { const b = doc.bonds.get(id); return !b || !hs.includes(b.a1) && !hs.includes(b.a2); }));
   }
   // a ring's middle comes with its atoms; and with the ring and the metal bonded to it, it comes too

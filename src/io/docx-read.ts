@@ -4091,7 +4091,7 @@ class DocxReader {
       const contents = group ? retypedDiagram(structuredClone(m.contents), groupTexts(group)) : structuredClone(m.contents);
       // turned and flipped as a whole (Arrange > Rotate), on the picture or on the group of shapes
       const turn = xfrmTurn(kid(pic ? kid(pic, 'spPr') : kid(group!, 'grpSpPr'), 'xfrm'));
-      this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(m.frame ? { frame: structuredClone(m.frame) } : {}), ...(look ? { look } : {}), ...(float ? { float } : {}), ...wordPr, ...(contentsAlt(contents) ? {} : alt), ...turn, ...(m.ole ? { ole: m.ole } : {}), ...this.originalOf(m), ...(wordLook ? { wordLook: { ...wordLook, print: contentsPrint(contents) } } : {}) }, r);
+      this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(m.frame ? { frame: structuredClone(m.frame) } : {}), ...(look ? { look } : {}), ...(float ? { float } : {}), ...wordPr, ...altOf(contents, m.alt, descr), ...turn, ...(m.ole ? { ole: m.ole } : {}), ...this.originalOf(m), ...(wordLook ? { wordLook: { ...wordLook, print: contentsPrint(contents) } } : {}) }, r);
       return;
     }
     // Word's own group of pictures (pictures kept together, such as a trace over its table): each picture where the group puts it
@@ -4722,15 +4722,15 @@ class DocxReader {
     if (!drawings) return false;
     const inside = this.chemdrawIn(this.relTarget(rAttr(ole, 'id')));
     if (!inside) return false;
-    const m = Object.values(drawings).find((d) => d?.cdx === inside.print && d.contents);
+    // (the same structure saved twice has one CDX: the one whose alt text this has, where one does)
+    const descr = shape?.getAttribute('alt')?.trim() ?? '', same = Object.values(drawings).filter((d) => d?.cdx === inside.print && d.contents);
+    const m = same.find((d) => d.alt !== undefined && plainAlt(d.alt) === plainAlt(descr)) ?? same[0];
     if (!m) return false;
     if (!this.mayUseDrawing(m)) { this.warn('drawingTooLarge'); return false; }
     const natural = shownSize({ w: m.w, h: m.h }, 1, this.textW);
     const scale = Math.abs(natural.w - shown.w) < 0.75 || m.w <= 0 ? undefined : round(shown.w / m.w, 1e4);
     const contents = structuredClone(m.contents);
-    // alt text: a structure's own, not the description by SMILES written when it has none
-    const descr = shape?.getAttribute('alt')?.trim() ?? '';
-    const alt = descr && !MADE_ALT.test(descr) && !contentsAlt(contents) ? { alt: descr } : {};
+    const alt = altOf(contents, m.alt, descr);
     return this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(m.ole ? { ole: m.ole } : {}), ...this.originalOf(m), ...alt, ...turn }, r) !== null || ctx.cell;
   }
 
@@ -6235,7 +6235,21 @@ export function turnInGroup(inner: Turn, outer: Turn): Turn {
 }
 
 /** The alt text written for a structure with none of its own (structureAltText). */
+/** Alt text as it is compared: its spaces one space each, without the characters no XML file can hold. */
+const plainAlt = (t: string): string => t.replace(/\s+/g, ' ').replace(/\p{Cc}/gu, '').trim();
 const MADE_ALT = /^Chemical structure( \(SMILES\): | or scheme$)/;
+/**
+ * The alt text one of our drawings has now, given what Word has for it (`descr`) and what was written (`written`, not in older
+ * files). Its structures' own stays while Word has what was written; one changed or taken off in Word takes its place, so
+ * theirs is taken off `contents`. The description by SMILES written for a structure with none is none.
+ */
+function altOf(contents: Contents, written: string | undefined, descr: string): { alt?: string } {
+  const own = contentsAlt(contents), now = descr && !MADE_ALT.test(descr) ? { alt: descr } : {};
+  if (!own) return now;
+  if (written === undefined || plainAlt(written) === plainAlt(descr)) return plainAlt(descr) === plainAlt(own) || written === undefined ? {} : now;
+  for (const a of contents.atoms) delete a.alt;
+  return now;
+}
 
 /** A picture's line and shadow (Word's Picture Format) as a frame and one of our two shadows. */
 export function readLook(spPr: Element | null, colour?: (ln: Element) => string | null): FigureLook | null {
