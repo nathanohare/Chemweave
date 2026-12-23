@@ -6,7 +6,7 @@
 // aromatic ring systems.
 
 import { isMetalAtom, isOxideBond, joinValence, LONG_BOND, otherIsMetal, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type AtomWatch, type Bond, type Doc } from '../model';
-import { metalCarbonyl } from './hapto';
+import { metalCarbonyl, ringAround } from './hapto';
 import { aromaticAsSingle, aromaticBondInRing, drawnAsSingle } from './aromatic';
 import { lineLigands } from './hapto-kekule';
 import { stereoDisagrees } from './stereo';
@@ -28,6 +28,16 @@ import { atomDrawn, figureHeld } from '../editor/frames';
 export const TOO_CLOSE_ATOM = 0.2;
 /** An atom closer than this to a bond it isn't part of looks as if it sits on the bond. */
 export const TOO_CLOSE_BOND = 0.1;
+/**
+ * The end of a structure closer than this (a fraction of the bond length) to an atom of another one
+ * looks as if the two were meant to be joined. Lock Structures refuses nothing drawn there: it is
+ * marked like any other likely slip (the maintainer's choice, 2026-12-23).
+ */
+export const NEAR_OTHER = 0.8;
+/** Settings ▸ Structure Drawing: whether structures that nearly touch and loose atoms in rings are marked. */
+export const nearWarnings = { on: true };
+/** The largest ring a loose atom is marked in: a crown ether or another macrocycle holds a guest on purpose. */
+const LOOSE_IN_RING = 8;
 
 function chargeText(charge: number): string {
   if (!charge) return '';
@@ -439,6 +449,33 @@ export function partAromatic(doc: Doc, bonds: Iterable<Bond>): Map<number, strin
 
 const ON_ATOM = 'This atom is almost on top of another one, and the two are not joined.';
 const ON_BOND = 'This atom sits on a bond it is not part of.';
+const BY_OTHER = 'This atom is very close to another structure, and the two are not joined.';
+const IN_RING = 'This atom is inside a ring and not joined to it.';
+
+/** Black, or the drawing's own color: a structure in another color may be a note drawn over it. */
+const plainInk = (color: string | undefined): boolean => !color || /^#0{3}(?:0{3})?$|^black$/i.test(color);
+
+/** An atom whose place says something about what it is joined to: not a metal, an ion, a radical or an attachment point, nor one drawn in color. */
+function placed(doc: Doc, a: Atom): boolean {
+  return !a.multi && !a.attach && !a.charge && !a.radical && !isMetalAtom(a) && plainInk(a.color)
+    && (doc.adj.get(a.id) ?? []).every((bid) => plainInk(doc.bonds.get(bid)!.color));
+}
+
+/** Are two atoms in one structure (the usual case, a few bonds apart, told without walking all of it). */
+function sameStructure(doc: Doc, a: number, b: number): boolean {
+  const near = new Set([a]);
+  let front = [a];
+  for (let k = 0; k < 6 && front.length; k++) {
+    const next: number[] = [];
+    for (const id of front) for (const n of doc.neighbors(id)) {
+      if (n.id === b) return true;
+      if (!near.has(n.id)) { near.add(n.id); next.push(n.id); }
+    }
+    front = next;
+  }
+  // (a ring held through a metal's multicenter point is in the metal's structure though no bond of its own leads there)
+  return doc.fragmentOf(a).has(b);
+}
 
 function segDist(p: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }): { d: number; t: number } {
   const dx = b.x - a.x, dy = b.y - a.y;
@@ -462,6 +499,8 @@ export class StructureChecks {
   private links = new Map<number, Set<number>>();
   /** Atoms of figures hidden at the last update: hiding or showing a figure changes no atom, but what is close to them. */
   private held: ReadonlySet<number> = new Set();
+  /** nearWarnings at the last update: turning it on or off looks at every atom again. */
+  private near = nearWarnings.on;
   /** The atoms each multicenter point stood for when last looked at. */
   private centres = new Map<number, number[]>();
 
@@ -502,6 +541,7 @@ export class StructureChecks {
     const held = figureHeld(doc).hidden.atoms;
     for (const [from, other] of [[held, this.held], [this.held, held]]) for (const id of from) if (!other.has(id)) w.ids.add(id);
     this.held = held;
+    if (this.near !== nearWarnings.on) { this.near = nearWarnings.on; w.all = true; }
     this.countPairs();
     if (w.all) {
       w.all = false;
@@ -538,6 +578,8 @@ export class StructureChecks {
       else this.centres.delete(id);
       // and so do atoms that a changed atom's bonds now run over
       if (!a) continue;
+      // (a loose atom may now be inside the ring, or outside it: ringAround looks as far)
+      if (this.near && doc.adj.get(id)?.length) for (const o of doc.atomsNear(a, 2.2 * doc.style.bondLength)) if (!doc.adj.get(o.id)?.length) add(o.id);
       const r = TOO_CLOSE_BOND * doc.style.bondLength * (a.s ?? 1);
       for (const n of doc.neighbors(id)) {
         aromatic.add(n.id);
@@ -671,6 +713,24 @@ export class StructureChecks {
       this.link(a.id, q.id);
     }
     if (onBond && !onAtom) list.push(ON_BOND);
+    if (this.near && !onAtom && !onBond && atomDrawn(doc, a.id) && placed(doc, a)) {
+      if (!doc.adj.get(a.id)?.length) {
+        const ring = ringAround(doc, a, (id) => atomDrawn(doc, id));
+        if (ring && ring.length <= LOOSE_IN_RING) {
+          list.push(IN_RING);
+          for (const id of ring) this.link(a.id, id);
+        }
+      } else {
+        let by = false;
+        for (const o of doc.atomsNear(a, NEAR_OTHER * L)) {
+          if (o.id === a.id || !doc.adj.get(o.id)?.length || behind(o.depth) || !placed(doc, o) || !atomDrawn(doc, o.id) || sameStructure(doc, a.id, o.id)) continue;
+          by = true;
+          this.link(a.id, o.id);
+          found?.(o.id);
+        }
+        if (by) list.push(BY_OTHER);
+      }
+    }
     if (list.length) this.atoms.set(a.id, list);
     else this.atoms.delete(a.id);
   }

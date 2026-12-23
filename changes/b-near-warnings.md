@@ -1,0 +1,1 @@
+Added: Canvas and slides: a warning marks atoms very close to a structure they are not joined to, and a single atom loose inside a ring. Nothing stops you from drawing there, also with Lock Structures on. Ions, metals and anything drawn in color are not marked, and Settings ▸ Structure Drawing turns it off.
