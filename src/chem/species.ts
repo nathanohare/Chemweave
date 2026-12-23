@@ -249,12 +249,16 @@ function counterAnion(text: string): { graph: MiniGraph; count: number; charge: 
  * brackets, [NBu4][PF6]. Null for any other formula.
  */
 function readComplexSalt(body: string): Species | null {
-  const pair = /^\[([^[\]]+)\]\[([^[\]]+)\]$/.exec(body);
-  if (pair && CATION_ENTRIES.includes(pair[1])) return readSalt(pair[1] + pair[2]);
+  // (a cation in square brackets of its own, [NBu4][PF6] or [NBu4]2[PtCl4], as in round ones)
+  const own = /^\[([^[\]]+)\]([2-4]?)(?=\[)/.exec(body), as = body;
+  if (own && CATION_ENTRIES.includes(own[1])) body = `(${own[1]})${own[2]}${body.slice(own[0].length)}`;
   const m = /^([A-Za-z\d()]*)\[([^[\]]+)\]([2-4]?)([A-Za-z\d()[\]]*)$/.exec(body);
   if (!m || !m[1] === !m[4]) return null;
   // (no metal's: [NH4]Cl, Na[BH4], K[PF6])
-  if (!m[3] && (m[4] ? CATION_ENTRIES.includes(m[2]) : lookUp(m[2], -1)?.kind === 'anion')) return readSalt(m[1] + m[2] + m[4]);
+  if (!m[3] && (m[4] ? CATION_ENTRIES.includes(m[2]) : lookUp(m[2], -1)?.kind === 'anion')) {
+    const salt = readSalt(m[1].replace(/^\(([^()]+)\)/, '$1') + m[2] + m[4]);
+    return salt && { ...salt, body: as };
+  }
   const n = Number(m[3] || 1);
   let beside: MiniGraph[] = [], q = 0;
   if (m[4]) {
@@ -274,7 +278,7 @@ function readComplexSalt(body: string): Species | null {
   const complex = readFormula(m[2], q / n, true);
   if (!complex || complex.charge !== q / n) return null;
   const all = (g: MiniGraph) => joined(m[4] ? [...Array<MiniGraph>(n).fill(g), ...beside] : [...beside, ...Array<MiniGraph>(n).fill(g)]);
-  return { body, written: 0, charge: 0, graph: all(complex.graph), kind: 'reagent', ...(complex.drawn ? { drawn: all(complex.drawn) } : {}) };
+  return { body: as, written: 0, charge: 0, graph: all(complex.graph), kind: 'reagent', ...(complex.drawn ? { drawn: all(complex.drawn) } : {}) };
 }
 
 const ELEMENT_NAMES: Record<string, string> = {
@@ -382,7 +386,10 @@ function readFormula(body: string, written: number, complex = false): Species | 
   let g = labelGraph(label, 0);
   if (!g || g.atoms.some((a) => a.dummy)) return null;
   // (a complex ion's metal has the bonds its charge gives it, Zn(OH)4 2−)
-  const center = complex ? Math.max(0, g.atoms.findIndex((a) => isMetal(a.z))) : 0;
+  // (not the iron of a dppf, which has its own charge; and one metal only: which of two has the charge isn't said)
+  const metals = complex ? g.atoms.flatMap((a, i) => (isMetal(a.z) && !a.charge ? [i] : [])) : [0];
+  if (metals.length !== 1) return null;
+  const center = metals[0];
   const over = labelOverValent(label, 0).filter((o) => !ion || o.atom !== center);
   let dative: MiniGraph | null = null;
   let drawn: MiniGraph | undefined;
@@ -422,13 +429,14 @@ function readFormula(body: string, written: number, complex = false): Species | 
   return { body: original, written, charge: netCharge(g), graph: g, kind: 'formula', ...(drawn ? { drawn } : {}) };
 }
 
-/** Whether a neutral ligand's name is written in the formula outside any brackets (PdCl2MeCN, not PdCl2(MeCN)2, nor one in small letters, Pd(OMe)2py). */
+/** Whether a neutral ligand's name is written in the formula outside any brackets (PdCl2MeCN, not PdCl2(MeCN)2, nor one in small letters after another ligand, Pd(OMe)2py; the Copy of a word is no cobalt). */
 function bareDonor(body: string): boolean {
-  let depth = 0;
+  let depth = 0, before = false;
   for (const t of tokenize(body)) {
     if (t.kind === 'other' && t.text === '(') depth++;
-    else if (t.kind === 'other' && t.text === ')') depth = Math.max(0, depth - 1);
-    else if (depth === 0 && t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) && !/^[a-z]/.test(t.text)) return true;
+    else if (t.kind === 'other' && t.text === ')') { depth = Math.max(0, depth - 1); before = true; }
+    else if (depth === 0 && t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) && !(before && /^[a-z]/.test(t.text))) return true;
+    else if (depth === 0 && !(t.kind === 'el' && isMetal(elementNumber(t.text) ?? 0))) before = true;
   }
   return false;
 }

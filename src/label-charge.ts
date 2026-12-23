@@ -7,6 +7,9 @@ export const MAX_CHARGE = 15;
 /** The net charge written at the end of a label ("CO2-" -1, "NH3+" +1, "Fe3+" +3, "S2-" -2); 0 when it writes none. */
 export function labelCharge(label: string | null | undefined): number {
   if (!label) return 0;
+  // (set apart by a space, Fe(CN)6 3-: the digit is the charge's)
+  const apart = /\S\s{1,3}([2-8])([+\-−])$/.exec(label);
+  if (apart) return (apart[2] === '+' ? 1 : -1) * Number(apart[1]);
   const toks = tokenize(label);
   const text = toks[toks.length - 1]?.charge ?? '';
   const m = /^(\d*)([+\-−]+)$/.exec(text);

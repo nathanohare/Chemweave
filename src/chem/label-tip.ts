@@ -9,7 +9,7 @@ import { DIAZOALKANE, bridgeOrder, labelBridge } from './diatomic-bridge';
 import { atomLabelGraph, chargedDiatomic, unreadIon, isGenericLabel, labelDonates, labelGraph, linkRead, labelJoinAt, nameStandsForGroup, type MiniGraph } from './labels';
 import { withLabelCharge } from './label-own-marks';
 import { onContactsOnly } from './stereo';
-import { aloneGraph, ionCharge } from './species';
+import { aloneGraph, ionCharge, readSpecies } from './species';
 import { joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { graphSmilesOf } from './group-smiles';
 import { hapticReading } from './molfile';
@@ -90,7 +90,9 @@ export function labelTip(label: string, ext: number[] = [1], group?: string, joi
   const alone = ext.length || own ? null : aloneGraph({ label: text, charge, isotope: 0 }, 0);
   if (!own && !alone && unreadIon(text, taken, charge)) return null;
   const ion = !own && taken === 0 ? chargedDiatomic(text, 0, charge) : undefined;
-  const read = ion ?? alone ?? (ends?.graph ?? (plain && withLabelCharge(plain, text, charge, sum)));
+  // (a complex salt, [Cu(MeCN)4]BF4, whose label has no structure read as one molecule)
+  const salt = !ext.length && !own && !charge && !plain && !alone && text.startsWith('[') ? readSpecies(text)?.graph : undefined;
+  const read = ion ?? alone ?? salt ?? (ends?.graph ?? (plain && withLabelCharge(plain, text, charge, sum)));
   // (N2 as a diazoalkane's between a metal and a C, N or O, C=N⁺=N⁻→M: that atom's double bond on its second atom)
   const diazo = !own && !charge && text === 'N2' && ext.includes(2) && ext.every((o, i) => (o === 0 && joins?.[i] === 0) || (o === 2 && joins?.[i] === 1));
   const g = own ? atomLabelGraph({ label: text, group }, 0) : diazo ? { atoms: DIAZOALKANE.atoms.map((x) => ({ ...x, hCount: 0 })), bonds: DIAZOALKANE.bonds } : pair && read ? { atoms: read.atoms.map((x) => ({ ...x, hCount: 0 })), bonds: [{ a: 0, b: 1, order: pair }] } : read;

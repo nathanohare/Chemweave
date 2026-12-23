@@ -274,7 +274,7 @@ function metalLabelParts(label: string, charged = false): LabelParts | null {
   }
   if (!NICKNAMES[label]) label = metalFormula(wholeComplex(label) ?? label);
   // (a halide before the metal, ClFe(TPP): after it, as the same complex is written Fe(TPP)Cl)
-  const halide = /^(Cl|Br|I|F)([A-Z][a-z]?\(.+)$/.exec(label);
+  const halide = /^((?:Cl|Br|I|F)\d?)([A-Z][a-z]?\(.+)$/.exec(label);
   if (halide && leadingMetal(halide[2]) !== null) label = halide[2] + halide[1];
   label = organicAnions(label);
   // L and Ln written before the metal ("LnPd", "L2Pd", "(L)nPd") aren't counted
