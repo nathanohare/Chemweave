@@ -25,7 +25,7 @@ describe('a person’s own copies of a shared project', () => {
     const f = new Folder();
     await backUp(f, project('a'), at(0));
     expect(await backUp(f, project('a'), at(1))).toBe(null);
-    await backUp(f, project('b'), at(2)); await backUp(f, project('c'), at(2));
+    await backUp(f, project('b'), at(2), 'x'); await backUp(f, project('c'), at(2), 'y');
     const all = await backups(f);
     expect(await Promise.all(all.map(async (b) => new TextDecoder().decode((await openBackup(f, b.name))!.files.get('f0.txt'))))).toEqual(['c', 'b', 'a']);
   });
@@ -54,6 +54,25 @@ describe('a person’s own copies of a shared project', () => {
     const n = f.files.size;
     await backUp(f, project('new'), at(100));
     expect(f.files.size).toBe(n + 2);
+  });
+  it('writes a file again that was only half written when the disk was full', async () => {
+    const f = new Folder(), write = f.write.bind(f);
+    f.write = async (n, b) => { await write(n, b.slice(0, 1)); throw new Error('disk full'); };
+    await expect(backUp(f, project('long text'), at(0))).rejects.toThrow('disk full');
+    f.write = write;
+    const b = await backUp(f, project('long text'), at(1));
+    expect((await openBackup(f, b!.name))!.damaged).toEqual([]);
+  });
+  it('two windows that keep one at the same moment keep both, whole', async () => {
+    const f = new Folder();
+    for (let i = 0; i < 25; i++) await backUp(f, project(`t${i}`), at(i * 0.01));
+    const made = await Promise.all([backUp(f, project('one'), at(9)), backUp(f, project('two'), at(9)), backUp(f, project('t2'), at(9))]);
+    for (const b of made) expect(await openBackup(f, b!.name)).toMatchObject({ damaged: [] });
+  });
+  it('a copy that names a file outside the folder is not read', async () => {
+    const f = new Folder();
+    f.files.set('2026-01-01T00-00-00-000Z-a.json', enc('{"version": 1, "files": [["x", "../../secret"]]}'));
+    expect(await openBackup(f, '2026-01-01T00-00-00-000Z-a.json')).toBe(null);
   });
   it('the newest 20 stay however old', () => {
     const all = Array.from({ length: 30 }, (_, i) => ({ name: `${i}`, at: at(-i).toISOString() }));

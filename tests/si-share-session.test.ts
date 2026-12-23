@@ -10,19 +10,19 @@ import { Cloud, Computer, settle } from './si-share-cloud';
 let opened = 0;
 /** Someone at a computer, with the project open. */
 class User {
-  session!: Session; files!: Files; backups: Files[] = []; days = 0; isBusy = (): boolean => false;
+  session!: Session; files!: Files; backups: Files[] = []; days = 0; isBusy = (): boolean => false; full?: () => unknown; slow?: () => Promise<unknown>;
   me: Me;
   constructor(readonly pc: Computer, readonly by: string) { this.me = { by, computer: pc.name, device: `id${pc.name}` }; }
   now = () => new Date(Date.UTC(2026, 0, 1 + this.days));
   async open(): Promise<this> {
-    const got = await Session.open(this.pc, this.me, { who: newWho(this.pc.name, String(++opened)), now: this.now, backUp: async (f) => { this.backups.push(f); }, apply: async () => !this.isBusy() });
-    this.session = got!.session; this.files = got!.got.files!;
+    const got = await Session.open(this.pc, { read: async () => this.files, backUp: async (f) => { await this.full?.(); this.backups.push(f); }, apply: async (f) => { await this.slow?.(); if (this.isBusy()) return false; this.files = f; return true; } }, this.me, { who: newWho(this.pc.name, String(++opened)), now: this.now });
+    this.session = got!.session; this.files = got!.files;
     return this;
   }
   edit(f: (p: Person) => unknown): this { const p = Object.assign(Object.create(Person.prototype) as Person, { files: new Map(this.files) }); f(p); this.files = p.files; return this; }
   yield(id: string, v: string): this { return this.edit((p) => p.compound(id, (o) => { o.values.yield = { percent: v }; })); }
-  async keep() { const got = await this.session.keep(this.files); this.files = got.files ?? this.files; return got; }
-  async save() { const got = await this.session.save(this.files); this.files = got.files ?? this.files; return got; }
+  keep() { return this.session.keep(); }
+  save() { return this.session.save(); }
   percent(id: string): string { return read(this.files, id).values.yield?.percent; }
   get open_() { return this.session.state.conflicts.filter((c) => c.state === 'open'); }
 }
@@ -55,16 +55,13 @@ describe('a shared SI project', () => {
 
   it('takes nothing in when the working copy can’t be kept or written now, and the next save undoes nothing', async () => {
     const { cloud, a, b } = await two();
-    const got = await Session.open(a.pc, a.me, { who: newWho('LAPTOP', 'z'), backUp: async () => { if (full) throw new Error('disk full'); }, apply: async () => !busy });
-    let full = true, busy = false;
-    const s = got!.session, files = got!.got.files!;
     await b.yield(C2, '82').save(); settle(cloud);
-    await expect(s.keep(files)).rejects.toThrow('disk full');
-    full = false; busy = true;
-    expect(await s.save(files)).toMatchObject({ saved: false, files: null, brought: [], problems: [{ what: 'later', where: '' }] });
-    busy = false;
-    const last = await s.save(files);
-    expect([last.saved, read(last.files!, C2).values.yield.percent, s.state.entries.length]).toEqual([true, '82', 1]);
+    a.full = () => { throw new Error('disk full'); };
+    await expect(a.keep()).rejects.toThrow('disk full');
+    a.full = undefined; a.isBusy = () => true;
+    expect(await a.save()).toMatchObject({ saved: false, isChanged: false, brought: [], problems: [{ what: 'later', where: '' }] });
+    a.isBusy = () => false;
+    expect([(await a.save()).saved, a.percent(C2), a.session.state.entries.length]).toEqual([true, '82', 1]);
     settle(cloud);
   });
 
@@ -117,13 +114,13 @@ describe('a shared SI project', () => {
   it('a change file or a spectrum that has not all arrived waits for the next time', async () => {
     const { cloud, a, b } = await two();
     a.edit((p) => p.files.set(p.path(C, 'compound.json').replace('compound.json', 'spectra/new.pdf'), enc('%PDF new'))); await a.keep(); a.pc.syncAll();
-    const file = b.pc.due.find((p) => p.startsWith('changes/'))!, bytes = b.pc.due.find((p) => p.startsWith('files/'))!;
+    const file = b.pc.due.find((p) => p.startsWith('changes/'))!, bytes = b.pc.due.filter((p) => p.startsWith('files/'));
     b.pc.sync(file, true);
     expect((await b.keep()).problems).toEqual([{ what: 'later', where: file.slice(8) }]);
     b.pc.sync(file);
     const got = await b.keep();
     expect([got.brought.length, got.problems[0].what]).toEqual([0, 'later']);
-    b.pc.sync(bytes);
+    for (const p of bytes) b.pc.sync(p);
     expect((await b.keep()).problems).toEqual([]);
     expect(dec([...b.files].find(([p]) => p.endsWith('/spectra/new.pdf'))![1])).toBe('%PDF new');
     settle(cloud);
@@ -180,12 +177,118 @@ describe('a shared SI project', () => {
     expect(typeof f === 'object' && f.entries.length).toBe(1);
   });
 
-  it('leaves no change file behind for someone who works alone, but does once two have', async () => {
+  it('two save at once and one of them never comes back: what they saved is taken in', async () => {
     const { cloud, a, b } = await two();
-    await a.yield(C, '71').save(); await a.session.close();
-    expect(await a.pc.changeFiles()).toEqual([]);
-    settle(cloud); await b.yield(C2, '82').save(); await b.session.close();
-    expect((await b.pc.changeFiles()).length).toBe(1);
+    await a.yield(C, '71').save(); await b.yield(C2, '82').save(); b.pc.syncAll(); settle(cloud);
+    // (their change file is lost, too: only the version the folder put aside has it, of a computer not heard of before)
+    for (const { name } of await b.pc.changeFiles()) if (name.includes('LAPTOP')) await b.pc.removeChange(name);
+    expect(await b.pc.copies()).toEqual(['-LAPTOP']);
+    await b.save();
+    expect([b.percent(C), b.percent(C2), await b.pc.copies()]).toEqual(['71', '82', []]);
+  });
+
+  it('a version put aside stays there while the working copy can’t take it in', async () => {
+    const { cloud, a, b } = await two();
+    await a.yield(C, '71').save(); await b.yield(C2, '82').save(); b.pc.syncAll(); settle(cloud);
+    for (const { name } of await b.pc.changeFiles()) if (name.includes('LAPTOP')) await b.pc.removeChange(name);
+    b.isBusy = () => true;
+    expect((await b.save()).saved).toBe(false);
+    expect(await b.pc.copies()).toEqual(['-LAPTOP']);
+    b.isBusy = () => false; await b.save();
+    expect(b.percent(C)).toBe('71');
+  });
+
+  it('two saves at once wait for each other, so neither takes back what a colleague changed', async () => {
+    const { cloud, a, b } = await two();
+    await b.yield(C2, '82').save(); settle(cloud);
+    a.slow = () => new Promise((f) => setTimeout(f, 5)); a.yield(C, '71');
+    await Promise.all([a.keep(), a.keep(), a.save()]);
+    expect([a.percent(C), a.percent(C2), a.open_.length]).toEqual(['71', '82', 0]);
+    settle(cloud);
+  });
+
+  it('the value that was in the project file first stays when a save has to start again', async () => {
+    for (const names of [['DESK', 'LAPTOP'], ['LAPTOP', 'DESK']]) {
+      const cloud = new Cloud(), [one, other] = names.map((n) => new Computer(cloud, n));
+      one.put('P.chemsi', fixture()); settle(cloud);
+      const a = await new User(one, 'A').open(), b = await new User(other, 'B').open();
+      await a.yield(C, '71').save(); one.syncAll();
+      b.yield(C, '82'); other.between = () => other.sync('P.chemsi');
+      expect((await b.save()).saved).toBe(true);
+      expect(read(inFile(other), C).values.yield.percent, names[0]).toBe('71');
+    }
+  });
+
+  it('a project with nothing in it is another project, not everything deleted', async () => {
+    const { a } = await two(), empty: Files = new Map([['project.json', enc('{\n  "title": "New",\n  "section_tree": []\n}\n')]]);
+    a.pc.put('P.chemsi', empty);
+    expect(await a.save()).toMatchObject({ saved: false, problems: [{ what: 'other', where: '' }] });
+    expect(inFile(a.pc)).toBe(empty);
+    expect(a.percent(C)).toBeTruthy();
+  });
+
+  it('someone who opens the project after its history was lost goes on with the same one', async () => {
+    const { cloud, a, b } = await two();
+    await a.yield(C, '71').save(); settle(cloud);
+    b.pc.put('P.chemsi', withoutHistory(inFile(b.pc))); settle(cloud);
+    const c = await new User(b.pc, 'C').open();
+    await c.yield(C2, '82').keep(); settle(cloud);
+    await a.save(); settle(cloud);
+    expect((await a.keep()).problems).toEqual([]);
+    expect([a.percent(C), a.percent(C2), a.open_.length]).toEqual(['71', '82', 0]);
+    expect((await c.save()).saved).toBe(true);
+  });
+
+  it('a change made after one by another program is never left waiting for it', async () => {
+    const { cloud, a, b } = await two();
+    await a.yield(C, '71').save(); settle(cloud);
+    const other = (v: string): void => { const p = Object.assign(Object.create(Person.prototype) as Person, { files: new Map(inFile(b.pc)) }); p.compound(C, (o) => { o.values.name = { text: v }; }); b.pc.put('P.chemsi', p.files); };
+    other('One');
+    const c = await new User(b.pc, 'C').open();
+    await c.yield(C2, '82').keep();
+    other('Two'); settle(cloud);
+    expect(await a.save()).toMatchObject({ saved: true, problems: [] });
+    expect(a.percent(C2)).toBe('82');
+  });
+
+  it('a file in the Changes folder that can’t be read stops nobody', async () => {
+    const { a } = await two(), read = a.pc.readChange.bind(a.pc);
+    await a.pc.writeChange('x.chemchanges', enc('not one'));
+    a.pc.readChange = async (n) => { if (n.startsWith('x')) throw new Error('locked'); return read(n); };
+    expect(await a.yield(C, '71').save()).toMatchObject({ saved: true, problems: [{ what: 'later', where: 'x.chemchanges' }] });
+  });
+
+  it('two entries by one name: said, and neither replaces the other', async () => {
+    const { cloud, a, b } = await two();
+    await a.yield(C, '71').keep(); settle(cloud);
+    const f = readChangeFile((await b.pc.readChange(a.session.ownFile))!);
+    if (typeof f === 'string') throw new Error(f);
+    const text = JSON.stringify(f.entries).replace(/71/g, '99');
+    await b.pc.writeChange('forged.chemchanges', writeChangeFile({ ...f, entries: JSON.parse(text) }));
+    await a.yield(C2, '82').keep(); settle(cloud);
+    const got = await b.keep();
+    expect([b.percent(C), b.percent(C2)]).toEqual(['71', '82']);
+    expect(got.problems).toEqual([expect.objectContaining({ what: 'same-entry', where: 'forged.chemchanges' })]);
+  });
+
+  it('a computer clears its own old change files and their pictures, and never what another still names', async () => {
+    const { cloud, a, b } = await two();
+    a.edit((p) => p.files.set(p.path(C, 'compound.json').replace('compound.json', 'spectra/new.pdf'), enc('%PDF new'))); await a.save(); settle(cloud);
+    await b.yield(C2, '82').save(); settle(cloud);
+    const again = await new User(a.pc, 'A').open(); again.days = 1;
+    await again.yield(C, '72').save();
+    expect((await a.pc.changeFiles()).length).toBe(3);
+    again.days = KEEP_DAYS + 2; await again.save(); await again.save();
+    expect((await a.pc.changeFiles()).map((f) => f.name)).toEqual([b.session.ownFile]);
+    // (how the project started is still named by the other's)
+    expect([...a.pc.here].filter(([p, x]) => p.startsWith('files/') && x.value).length).toBe(1);
+  });
+
+  it('a long computer’s name and a long random part still make an ID that can be saved', async () => {
+    const pc = new Computer(new Cloud(), 'A very long name for a computer in an office'); pc.put('P.chemsi', fixture());
+    const u = new User(pc, 'A'); opened = 1; await u.open();
+    expect(newWho(pc.name, '123e4567-e89b-12d3-a456-426614174000').length).toBeLessThanOrEqual(64);
+    expect((await u.yield(C, '71').save()).saved).toBe(true);
   });
 
   it('two windows on one computer do not write over each other’s changes', async () => {
@@ -201,7 +304,7 @@ describe('a shared SI project', () => {
   });
 
   it('a change file that was changed on the way is not read', () => {
-    const b = writeChangeFile({ history: 'h', by: 'A', computer: 'X', start: null, done: new Map(), entries: [] });
+    const b = writeChangeFile({ history: 'h', by: 'A', computer: 'X', start: '', done: new Map(), entries: [] });
     expect(readChangeFile(b)).toMatchObject({ history: 'h', entries: [] });
     expect(readChangeFile(b.slice(0, -1))).toBe('partly');
     b[80] ^= 1;
@@ -226,16 +329,18 @@ describe('three computers and a folder that synchronizes as it likes', () => {
       if (act < 0.3) { const v = `w${++n}w`, id = pick([C, C2]), f = pick(['yield', 'name', 'pdf']); typed.set(v, f); u.edit((p) => { if (f === 'pdf') p.files.set(p.path(id, 'compound.json').replace('compound.json', `spectra/${v}.pdf`), enc(v)); else p.compound(id, (o) => { o.values[f] = f === 'yield' ? { percent: v } : { text: v }; }); }); }
       else if (act < 0.5) { await u.keep(); note(u); }
       else if (act < 0.62) { await u.save(); note(u); }
-      else if (act < 0.68) { await u.save(); note(u); await u.session.close(); u.days += pick([0, 1, 20]); await u.open(); }
+      else if (act < 0.68) { await u.save(); note(u); u.days += pick([0, 1, 20]); await u.open(); }
       else if (u.pc.due.length) u.pc.sync(pick(u.pc.due), r() < 0.15);
     }
     for (const u of users) { u.isBusy = () => false; await u.keep(); note(u); }
-    for (let i = 0; i < 4; i++) for (const u of users) { settle(cloud); const got = await u.save(); note(u); if (i === 3) expect([got.saved, got.problems, got.missing]).toEqual([true, [], []]); }
+    // (in every other run only one of them ever comes back: what the others had only sent is taken in all the same)
+    const left = seed % 2 ? [pick(users)] : users;
+    for (let i = 0; i < 4; i++) for (const u of left) { settle(cloud); const got = await u.save(); note(u); if (i === 3) expect([got.saved, got.problems, got.missing]).toEqual([true, [], []]); }
     settle(cloud);
     const last = await new User(pcs[1], 'D').open(), all = last.session.state;
     expect([...made].filter((id) => !all.entries.some((e) => e.id === id))).toEqual([]);
     const now = itemsOf(inFile(pcs[0])).items;
-    for (const u of users) { sameItems(u.session.state.items, now); expect(u.open_.map((c) => c.id).sort()).toEqual(last.open_.map((c) => c.id).sort()); }
+    for (const u of left) { sameItems(u.session.state.items, now); expect(u.open_.map((c) => c.id).sort()).toEqual(last.open_.map((c) => c.id).sort()); }
     for (const [v, f] of typed) if (f === 'pdf') expect([...inFile(pcs[2]).keys()].some((p) => p.endsWith(`/spectra/${v}.pdf`)), v).toBe(true);
     for (const pc of pcs) expect(await pc.copies()).toEqual([]);
   });

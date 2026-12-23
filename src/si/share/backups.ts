@@ -2,12 +2,14 @@
 // changes went in, so that they can always open or put back what they had, whatever happens to
 // the shared folder. Files are kept once each, by their SHA-256, so a copy costs only what changed.
 //
-//   "2026-01-31T09-05-10-123Z.json"   one copy: when, and its files' names and SHA-256
+//   "2026-01-31T09-05-10-123Z-4f2a.json"   one copy: when, and its files' names and SHA-256
 //   "files/<SHA-256>"                 the files
 
 import { hashOf, type Files } from '../merge/items';
 import { isObj } from '../merge/registers';
+import { isHash } from './change-file';
 
+/** (Every file is written whole or not at all.) */
 export interface BackupFolder {
   list(): Promise<string[]>;
   read(name: string): Promise<Uint8Array | null>;
@@ -17,12 +19,12 @@ export interface BackupFolder {
 export interface Backup { name: string; at: string }
 type Listed = [path: string, hash: string][];
 
-const NAME = /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z(-\d+)?\.json$/, HOUR = 3600e3, DAY = 24 * HOUR;
+const NAME = /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z-\w+\.json$/, HOUR = 3600e3, DAY = 24 * HOUR;
 const timeOf = (name: string): string => name.replace(/^(.{10}T\d\d)-(\d\d)-(\d\d)-(\d{3}Z).*$/, '$1:$2:$3.$4');
 
 /** The copies there are, the newest first. */
 export async function backups(folder: BackupFolder): Promise<Backup[]> {
-  return (await folder.list()).filter((n) => NAME.test(n)).sort((a, b) => timeOf(b).localeCompare(timeOf(a)) || b.length - a.length || b.localeCompare(a)).map((name) => ({ name, at: timeOf(name) }));
+  return (await folder.list()).filter((n) => NAME.test(n)).sort((a, b) => timeOf(b).localeCompare(timeOf(a)) || (a < b ? 1 : -1)).map((name) => ({ name, at: timeOf(name) }));
 }
 
 async function listed(folder: BackupFolder, name: string): Promise<Listed | null> {
@@ -30,7 +32,7 @@ async function listed(folder: BackupFolder, name: string): Promise<Listed | null
   if (!b) return null;
   try {
     const v: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(b));
-    if (!isObj(v) || !Array.isArray(v.files) || !v.files.every((f) => Array.isArray(f) && typeof f[0] === 'string' && typeof f[1] === 'string')) return null;
+    if (!isObj(v) || !Array.isArray(v.files) || !v.files.every((f) => Array.isArray(f) && typeof f[0] === 'string' && typeof f[1] === 'string' && isHash(f[1]))) return null;
     return v.files as Listed;
   } catch { return null; }
 }
@@ -46,17 +48,22 @@ export function kept(all: readonly Backup[], now: Date): Backup[] {
 }
 
 /** Keep a copy, unless the newest is the same. The older ones that are no longer needed go. */
-export async function backUp(folder: BackupFolder, files: Files, now: Date): Promise<Backup | null> {
+export async function backUp(folder: BackupFolder, files: Files, now: Date, tag = Math.random().toString(36).slice(2, 8)): Promise<Backup | null> {
   const list: Listed = [...files].map(([p, b]): [string, string] => [p, hashOf(b)]).sort((a, b) => (a[0] < b[0] ? -1 : 1));
   const all = await backups(folder), last = all.length ? await listed(folder, all[0].name) : null;
-  const there = new Set((await folder.list()).filter((n) => n.startsWith('files/')));
+  // (a file counts as there once a copy names it: one that was being written when the disk was full may be only half there)
+  const named = new Set(last?.map(([, h]) => h)), there = new Set((await folder.list()).filter((n) => named.has(n.slice(6))));
   if (last && JSON.stringify(last) === JSON.stringify(list) && list.every(([, h]) => there.has(`files/${h}`))) return null;
   // (the files first: a copy never names one that was not written)
-  for (const [p, h] of list) if (!there.has(`files/${h}`)) { await folder.write(`files/${h}`, files.get(p)!); there.add(`files/${h}`); }
-  const stem = now.toISOString().replace(/[:.]/g, '-'), taken = new Set(all.map((b) => b.name));
-  let name = `${stem}.json`;
-  for (let i = 2; taken.has(name); i++) name = `${stem}-${i}.json`;
+  const write = async (): Promise<void> => { for (const [p, h] of list) if (!there.has(`files/${h}`)) { await folder.write(`files/${h}`, files.get(p)!); there.add(`files/${h}`); } };
+  await write();
+  // (two windows may keep one at the same moment)
+  const name = `${now.toISOString().replace(/[:.]/g, '-')}-${tag}.json`;
   await folder.write(name, new TextEncoder().encode(JSON.stringify({ version: 1, at: now.toISOString(), files: list }) + '\n'));
+  // (what another window's tidying took away just before this copy named it)
+  const still = new Set(await folder.list());
+  for (const n of [...there]) if (!still.has(n)) there.delete(n);
+  await write();
   await tidy(folder, name, now);
   return { name, at: now.toISOString() };
 }
@@ -71,8 +78,11 @@ async function tidy(folder: BackupFolder, made: string, now: Date): Promise<void
     if (!l) return;
     for (const [, h] of l) used.add(`files/${h}`);
   }
+  // (only files that a copy going away named: others may be of one being made now)
+  const loose = new Set<string>();
+  for (const b of old) for (const [, h] of (await listed(folder, b.name)) ?? []) if (!used.has(`files/${h}`)) loose.add(`files/${h}`);
   for (const b of old) await folder.remove(b.name);
-  for (const n of await folder.list()) if (n.startsWith('files/') && !used.has(n)) await folder.remove(n);
+  for (const n of loose) await folder.remove(n);
 }
 
 /** A copy's files; `damaged`: those that can't be read any more, or are not what was kept. Null when there is no such copy. */

@@ -33,12 +33,13 @@ export class Computer implements Store {
     this.put('P.chemsi', new Map(files));
     return String(this.here.get('P.chemsi')!.stamp);
   }
-  async changeFiles() { return [...this.here].filter(([p, x]) => p.startsWith('changes/') && x.value).map(([p]) => p.slice(8)); }
+  async changeFiles() { return [...this.here].filter(([p, x]) => p.startsWith('changes/') && x.value).map(([p, x]) => ({ name: p.slice(8), stamp: String(x.stamp) })); }
   async readChange(n: string) { return this.get(`changes/${n}`) as Uint8Array | null; }
   async writeChange(n: string, b: Uint8Array) { this.put(`changes/${n}`, b); }
   async removeChange(n: string) { this.put(`changes/${n}`, null); }
   async readFile(h: string) { return this.get(`files/${h}`) as Uint8Array | null; }
   async writeFile(h: string, b: Uint8Array) { this.put(`files/${h}`, b); }
+  async removeFile(h: string) { this.put(`files/${h}`, null); }
   async copies() { return [...this.here].filter(([p, x]) => /^P.+\.chemsi$/.test(p) && x.value).map(([p]) => p.slice(1, -7)); }
   async readCopy(n: string) { return this.get(`P${n}.chemsi`) as Files | null; }
   async putAway(n: string) { this.put(`put away/P${n}.chemsi`, this.get(`P${n}.chemsi`)); this.put(`P${n}.chemsi`, null); }
