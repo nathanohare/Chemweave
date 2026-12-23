@@ -55,10 +55,8 @@ function drawnSize(el: Element, page: Element): Drawn {
   return { w, h, fill: fit === 'contain' || fit === 'scale-down' ? 'meet' : fit === 'cover' || fit === 'none' ? 'slice' : 'stretch' };
 }
 
-/** A picture inside an SVG: its attribute's name, the equals sign, the quote and the address. */
-const PICTURE_INSIDE = /((?:xlink:)?href|\bsrc)(\s*=\s*)(["'])\s*(data:image\/[\s\S]*?)\3/gi;
-/** The quotes an address in a style can be in, also as an attribute writes them. */
-const STYLE_QUOTES = ['"', "'", '&quot;', '&apos;', '&#34;', '&#39;', '&#x22;', '&#x27;'];
+/** The attributes of an SVG, and of HTML in one, that hold a picture's address. */
+const PICTURE_ATTRS = new Set(['href', 'xlink:href', 'src', 'poster', 'data']);
 /** Characters of a style's address written as CSS escapes (\3a or \: for a colon; a line broken after a \ goes on). */
 const unescapeCss = (s: string): string => (s.includes('\\') ? s.replace(/\\(?:([\da-f]{1,6})\s?|\r\n?|\n|\f|(.))/gisu, (_all, hex?: string, ch?: string) => {
   if (!hex) return ch ?? '';
@@ -67,13 +65,12 @@ const unescapeCss = (s: string): string => (s.includes('\\') ? s.replace(/\\(?:(
 }) : s);
 /** A picture in a style: where it starts and ends, its quote ('' for none), its address, and whether it is in url(...), not a text of image("...") or image-set("..."). */
 interface StylePicture { at: number; end: number; quote: string; url: string; inUrl: boolean }
-/** The pictures inside an SVG given in a style, url(data:…), image("data:…") or image-set("data:…" 1x). */
+/** The pictures given in a style, url(data:…), image("data:…") or image-set("data:…" 1x). */
 function picturesInStyles(svg: string): StylePicture[] {
   const out: StylePicture[] = [];
   const pastSpace = (i: number) => { while (i < svg.length && /\s/.test(svg[i])) i++; return i; };
-  const quoteAt = (i: number) => STYLE_QUOTES.find((q) => svg.startsWith(q, i)) ?? '';
+  const quoteAt = (i: number) => (svg[i] === '"' || svg[i] === "'" ? svg[i] : '');
   const bare = /[^\s"'()<>\\]*(?:\\(?:[\da-f]{1,6}\s?|[^\n])[^\s"'()<>\\]*)*/iy;
-  const entity = /&#?\w{1,8};/y;
   /** Where a text in quotes ends, from after its first one (a quote after a backslash is part of it). */
   const closing = (from: number, quote: string): number => {
     let to = svg.indexOf(quote, from);
@@ -114,33 +111,44 @@ function picturesInStyles(svg: string): StylePicture[] {
     let i = open + 1;
     if (name.kind === 'url') { past = readUrl(name.at, i); continue; }
     // (its pictures, each a text or a url(...), up to its last bracket or the end of the style)
-    for (let depth = 0; depth >= 0 && i < svg.length && !/[;<>]/.test(svg[i]);) {
+    for (let depth = 0; depth >= 0 && i < svg.length && !/[;{}]/.test(svg[i]);) {
       const quote = quoteAt(i);
       if (svg[i] === '\\') i += 2;
       else if (svg.startsWith('/*', i)) { const to = svg.indexOf('*/', i + 2); i = to < 0 ? svg.length : to + 2; }
       else if (quote) {
         const to = closing(i + quote.length, quote);
-        // (an apostrophe in the words of a title, where the text goes on past the next tag)
-        if (to < 0 || (!isPicture(svg.slice(i + quote.length, i + quote.length + 80)) && svg.slice(i, to).includes('<'))) break;
-        const url = svg.slice(i + quote.length, to), end = to + quote.length;
+        if (to < 0) break;
+        const url = svg.slice(pastSpace(i + quote.length), to), end = to + quote.length;
         if (isPicture(url)) out.push({ at: i, end, quote, url: unescapeCss(url).trim(), inUrl: false });
         i = end;
       } else if (svg[i] === '(' && nameAt(i)?.kind === 'url') i = readUrl(nameAt(i)!.at, i + 1);
-      else if (svg[i] === '&') { entity.lastIndex = i; i += entity.exec(svg)?.[0].length ?? 1; }
       else { if (svg[i] === '(') depth++; else if (svg[i] === ')') depth--; i++; }
     }
     past = i;
   }
   return out;
 }
-const NAMED: Record<string, string> = { quot: '"', apos: "'", lt: '<', gt: '>', amp: '&' };
-/** An attribute's value as XML reads it (the line breaks of a long address are often written "&#10;"). */
-const unescapeAttr = (s: string) => s.replace(/&(?:(quot|apos|lt|gt|amp)|#(\d{1,7})|#x([\da-f]{1,6}));/gi, (all, name?: string, dec?: string, hex?: string) => {
-  if (name) return NAMED[name] ?? all;
-  const n = dec ? Number(dec) : parseInt(hex!, 16);
-  return n <= 0x10ffff ? String.fromCodePoint(n) : all;
-});
-const escapeAttr = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+/** A style's text with its pictures as `grayOf` gives them. */
+async function grayStyle(css: string, grayOf: (url: string) => Promise<string>): Promise<string> {
+  let out = '', done = 0;
+  for (const { at, end, quote, url, inUrl } of picturesInStyles(css)) {
+    // (a quote or bracket in the address would end it early)
+    const text = `${quote}${(await grayOf(url)).replace(/['"()\\]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}${quote}`;
+    out += `${css.slice(done, at)}${inUrl ? `url(${text})` : text}`;
+    done = end;
+  }
+  return out + css.slice(done);
+}
+
+/** An image's srcset with its pictures as `grayOf` gives them: each address up to a space, or to a comma at its end. */
+async function graySrcset(set: string, grayOf: (url: string) => Promise<string>): Promise<string> {
+  let out = '', done = 0;
+  for (const m of set.matchAll(/(?<=^|\s|,)data:image\/\S*[^\s,]/gi)) {
+    out += set.slice(done, m.index) + (await grayOf(m[0])).replace(/\s/g, (c) => encodeURIComponent(c));
+    done = m.index + m[0].length;
+  }
+  return out + set.slice(done);
+}
 
 /** An SVG picture's own markup in gray (pictures print gray in black and white too), still an SVG; `raster` makes the pictures inside it gray. */
 export async function graySvgUrl(src: string, raster: (src: string) => Promise<string> = async (s) => s): Promise<string> {
@@ -151,18 +159,22 @@ export async function graySvgUrl(src: string, raster: (src: string) => Promise<s
     const text = /;base64$/i.test(m[1]) ? new TextDecoder().decode(Uint8Array.from(atob(body), (c) => c.charCodeAt(0))) : decodeURIComponent(body);
     let gray = recolorMarkup(text, 'gray');
     // (a photo or a bitmap inside it, as a Windows metafile's copy often is, has its colors in its pixels)
-    const inside = new Map<string, string>();
-    for (const [, , , , url] of gray.matchAll(PICTURE_INSIDE)) if (!inside.has(url)) inside.set(url, /^data:image\/svg/i.test(url) ? await graySvgUrl(unescapeAttr(url), raster) : await raster(unescapeAttr(url)));
-    if (inside.size) gray = gray.replace(PICTURE_INSIDE, (_all, name: string, eq: string, _quote: string, url: string) => `${name}${eq}"${escapeAttr(inside.get(url)!)}"`);
-    let styled = '', done = 0;
-    for (const { at, end, quote, url, inUrl } of picturesInStyles(gray)) {
-      if (!inside.has(url)) inside.set(url, /^data:image\/svg/i.test(url) ? await graySvgUrl(unescapeAttr(url), raster) : await raster(unescapeAttr(url)));
-      // (in the quotes it has: the style may be an attribute's, in quotes of its own; a quote or bracket in the address would end it early)
-      const text = `${quote}${escapeAttr(inside.get(url)!.replace(/['()\\]/g, (c) => `%${c.charCodeAt(0).toString(16)}`))}${quote}`;
-      styled += `${gray.slice(done, at)}${inUrl ? `url(${text})` : text}`;
-      done = end;
+    // (read as the browser reads it, so an address written in any way is found, and words that only look like one are left)
+    const svg = /data|&#|\\/i.test(gray) ? new DOMParser().parseFromString(gray, 'image/svg+xml') : null;
+    if (svg && !svg.querySelector('parsererror')) {
+      const inside = new Map<string, Promise<string>>();
+      const grayOf = (url: string): Promise<string> => { let got = inside.get(url); if (!got) inside.set(url, (got = /^data:image\/svg/i.test(url) ? graySvgUrl(url, raster) : raster(url))); return got; };
+      let changed = false;
+      for (const el of svg.querySelectorAll('*')) {
+        for (const a of [...el.attributes]) {
+          const v = a.value, name = a.name.toLowerCase();
+          const now = PICTURE_ATTRS.has(name) ? (/^\s*data:image\//i.test(v) ? await grayOf(v.trim()) : v) : name === 'srcset' ? await graySrcset(v, grayOf) : v.includes('(') ? await grayStyle(v, grayOf) : v;
+          if (now !== v) { a.value = now; changed = true; }
+        }
+        if (el.localName === 'style' && el.textContent) { const now = await grayStyle(el.textContent, grayOf); if (now !== el.textContent) { el.textContent = now; changed = true; } }
+      }
+      if (changed) gray = new XMLSerializer().serializeToString(svg);
     }
-    gray = styled + gray.slice(done);
     return `data:image/svg+xml,${encodeURIComponent(gray)}`;
   } catch { return src; }
 }
