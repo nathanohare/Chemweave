@@ -283,13 +283,14 @@ describe('.xls names with relative references', () => {
   const FORMULA = (r: number, c: number, v: number, rgce: number[]) => rec(0x0006, [...u16(r), ...u16(c), ...u16(0), ...f64(v), ...u16(0), ...u32(0), ...u16(rgce.length), ...rgce]);
   const PtgName = (n: number) => [0x23, ...u16(n), 0, 0];
   // PtgRefN (0x2c): one row up and one column left; PtgRef (0x24): $B$2; PtgAreaN (0x2d): rows relative, $A
-  const REF_N = [0x2c, ...u16(0xffff), ...u16(0xc0ff)], FIXED = [0x24, ...u16(1), ...u16(1)], AREA_N = [0x2d, ...u16(0xfffe), ...u16(0xffff), ...u16(0x8000), ...u16(0x8000)];
-  it('are left out, not read as fixed cells, and a formula using one keeps its last value', () => {
+  const REF_N = [0x2c, ...u16(0xffff), ...u16(0xc0ff)], FIXED = [0x24, ...u16(1), ...u16(1)], AREA_N = [0x2d, ...u16(0xfffe), ...u16(0xffff), ...u16(0x8000), ...u16(0x8000)], FAR = [0x2c, ...u16(0x9000), ...u16(0x8000)];
+  it('are read as cell A1 reads them; one too far away to tell is left out, and a formula using it keeps its last value', () => {
     const sheet = [...BOF(0x0010), ...FORMULA(4, 4, 12, PtgName(1)), ...FORMULA(5, 4, 8, PtgName(2)), ...FORMULA(6, 4, 9, PtgName(4)), ...EOF];
-    const globals = (at: number) => [...BOF(0x0005), ...NAME('Above', REF_N), ...NAME('Rate', FIXED), ...NAME('Rows', AREA_N), ...NAME('Twice', [...PtgName(1), 0x1e, 2, 0, 0x05]), ...rec(0x0085, [...u32(at), 0, 0, 4, 0, ...latin('Data')]), ...EOF];
+    const globals = (at: number) => [...BOF(0x0005), ...NAME('Above', REF_N), ...NAME('Rate', FIXED), ...NAME('Rows', AREA_N), ...NAME('Twice', [...PtgName(5), 0x1e, 2, 0, 0x05]), ...NAME('Far', FAR), ...rec(0x0085, [...u32(at), 0, 0, 4, 0, ...latin('Data')]), ...EOF];
     const { book, warnings } = readXls(writeCfb([['Workbook', new Uint8Array([...globals(globals(0).length), ...sheet])]]));
-    expect(book.names).toEqual([{ name: 'Rate', formula: '=$B$2' }]);
-    expect([4, 5, 6].map((r) => book.sheet.cells.get(keyOf(r, 4))?.input)).toEqual(['12', '=Rate', '9']);
-    expect(warnings.join(' ')).toContain('3 defined names with relative references were left out.');
+    // (one row up and one column left of A1 are the sheet's last ones)
+    expect(book.names).toEqual([{ name: 'Above', formula: '=XFD1048576' }, { name: 'Rate', formula: '=$B$2' }, { name: 'Rows', formula: '=$A1048575:$A1048576' }]);
+    expect([4, 5, 6].map((r) => book.sheet.cells.get(keyOf(r, 4))?.input)).toEqual(['=Above', '=Rate', '9']);
+    expect(warnings.join(' ')).toContain('2 defined names with relative references to cells far away were left out.');
   });
 });

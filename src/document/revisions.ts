@@ -9,7 +9,7 @@
 
 import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
-import { copiedEntries, cleanPara, editParas, fitParas, paraAfterDeleted, withMarksOf, withoutMarks, marksOf, paraAt, paraCount, type HeldMarks } from '../text/paragraphs';
+import { copiedEntries, cleanPara, editParas, fitParas, paraAfterDeleted, saysOf, withMarksOf, withoutMarks, marksOf, paraAt, paraCount, type HeldMarks } from '../text/paragraphs';
 import { pushAll } from '../io/min-max';
 
 export type RevKind = 'ins' | 'del';
@@ -364,6 +364,95 @@ export function noteCut(paras: ParaStyle[]): ParaStyle[] {
   return paras.map((p) => markLists(p, (l) => { const own = [...l]; cutLists.add(own); return own; }));
 }
 
+/** The words of each paragraph put in, deleted and neither. `led`: those deleted at its start, before any other. */
+function changedLines(runs: TextRun[]): { ins: string; del: string; stays: string; led: string }[] {
+  const lines = [{ ins: '', del: '', stays: '', led: '' }];
+  for (const r of runs) {
+    const kind = parseRev(r.rev)?.kind ?? 'stays';
+    r.text.split('\n').forEach((part, k) => {
+      if (k) lines.push({ ins: '', del: '', stays: '', led: '' });
+      const line = lines[lines.length - 1];
+      if (kind === 'del' && !line.ins && !line.stays) line.led += part;
+      line[kind] += part;
+    });
+  }
+  return lines;
+}
+
+/** At most this many paragraphs with the same entry are compared for a part of their words. */
+const MOST_ALIKE = 200;
+/** Enough words to know a part of a text by. */
+const enough = (s: string): boolean => s.trim().length >= 12 && /\s/.test(s.trim());
+
+/**
+ * A document just opened, with what its tracked changes mean for index entries and marked citations known again as when they were
+ * made. A file has each entry where it is, but not that the one on text put in is the one on text deleted elsewhere (a move, which
+ * leaves it once) or came with a copy of text that is still there (it goes when the copy is rejected). They are told by the text:
+ * a paragraph put in whole and one deleted whole with the same words, or enough of them, and an entry that says the same. Anything less
+ * sure is left as it is in the file, since an entry there twice is better than one lost (Mark All gives many paragraphs the same entry). Table cells whose text was cut, and is in a table put in,
+ * are known as cut too (noteCut). `ends`: whether the file says that a paragraph's end was deleted (an RTF file doesn't: a paragraph
+ * deleted whole is then the start of the next one).
+ */
+export function relinkMoved<T extends WithObjects>(t: T, ends = true): T {
+  if (!hasChangesAnywhere(t)) return t;
+  type Place = { x: object; at: ParaStyle; del: string; stays: string; whole: boolean; used: boolean };
+  type Put = { x: object; at: ParaStyle; says: string; ins: string };
+  const from = new Map<string, Place[]>(), put: Put[] = [], tablesPut = new Set<number>();
+  for (const { runs, paras } of allTexts(t)) {
+    for (const r of runs) if (r.obj !== undefined && parseRev(r.rev)?.kind === 'ins') tablesPut.add(r.obj);
+    if (!paras?.some((p) => p?.xe || p?.ta)) continue;
+    const lines = changedLines(runs);
+    paras.forEach((p, i) => {
+      const line = lines[i];
+      if (!line) return;
+      for (const x of [...(p?.xe ?? []), ...(p?.ta ?? [])]) {
+        const says = saysOf(x);
+        const whole = !line.del && !line.stays;
+        if (line.ins.trim() && whole) put.push({ x, at: p, says, ins: line.ins });
+        // (cut and pasted next to where it was, in one paragraph: it is there still)
+        const here = !!line.del && line.ins.includes(line.del);
+        if (line.del.trim() || line.stays.trim()) mapPush(from, says, { x, at: p, del: here ? '' : line.del, stays: here ? line.stays + line.del : line.stays, whole: !line.stays.trim() || (!ends && line.led === line.del), used: false });
+      }
+    });
+  }
+  const same = new Map<object, object>();
+  const moved = (d: Put, s: Place | undefined): boolean => { if (s) { s.used = true; same.set(d.x, s.x); } return !!s; };
+  // the same words first
+  const byWords = new Map<string, Place[]>();
+  for (const [says, places] of from) for (const p of places) if (p.del.trim() && p.whole) mapPush(byWords, `${says}\n${p.del}`, p);
+  const left = put.filter((d) => { const got = byWords.get(`${d.says}\n${d.ins}`); while (got?.length && got[0].used) got.shift(); return !moved(d, got?.find((p) => p.at !== d.at)); });
+  // then a part of them (some deleted before, or typed since), and whole paragraphs copied
+  const alike = (a: string, b: string) => enough(a) && enough(b) && (a.includes(b) || b.includes(a));
+  for (const d of left) {
+    const places = (from.get(d.says) ?? []).slice(0, MOST_ALIKE).filter((p) => p.at !== d.at);
+    if (!moved(d, places.find((p) => !p.used && !p.stays.trim() && alike(p.del, d.ins))) && places.some((p) => p.stays + p.del === d.ins)) copiedEntries.add(d.x);
+  }
+  // the cells cut: the same text and marks are in a table put in
+  const marked = (p: ParaStyle | undefined) => !!(p?.marks || p?.xe || p?.ta);
+  const says = (c: InnerText) => JSON.stringify([rt.plainText(c.runs), (c.paras ?? []).map((p) => marksIn(p).map((x) => (typeof x === 'string' ? x : saysOf(x))))]);
+  const cellsPut = new Set<string>();
+  const cameIn = (c: InnerText): boolean => c.runs.some((r) => r.text) && c.runs.every((r) => !r.text || parseRev(r.rev)?.kind === 'ins');
+  // (a table put in, or cells put into one that was there)
+  for (const [id, o] of Object.entries(t.objects)) for (const row of o?.table?.rows ?? []) for (const c of row) if (c.paras?.some(marked) && (tablesPut.has(Number(id)) || cameIn(c))) cellsPut.add(says(c));
+  if (!same.size && !cellsPut.size) return t;
+  const own = <X extends object>(x: X): X => (same.get(x) as X | undefined) ?? x;
+  const relink = (p: ParaStyle): ParaStyle => (p?.xe?.some((x) => same.has(x)) || p?.ta?.some((x) => same.has(x)) ? markLists(p, (l) => l.map((x) => (typeof x === 'object' ? own(x as object) : x) as typeof x)) : p);
+  const cut = (c: InnerText): boolean => cellsPut.size > 0 && !!c.paras?.some(marked) && c.runs.some((r) => r.text) && c.runs.every((r) => !r.text || parseRev(r.rev)?.kind === 'del') && cellsPut.has(says(c));
+  const out = innerMapped(t, (x, cell) => {
+    if (!x.paras?.some(marked)) return x;
+    const paras = x.paras.map(relink);
+    return { ...x, paras: cell && cut(x) ? noteCut(paras) : paras };
+  });
+  return { ...out, paras: out.paras?.map(relink) };
+}
+
+const mapPush = <K, V>(m: Map<K, V[]>, k: K, v: V): void => { const got = m.get(k); if (got) got.push(v); else m.set(k, [v]); };
+
+/** A cut cell's bookmarks, index entries or citations after one is added or taken away: still those of a cut cell. */
+export function stillCut<L extends object>(was: ParaStyle | undefined, marks: L): L {
+  if ([was?.marks, was?.xe, was?.ta].some((l) => l && cutLists.has(l))) cutLists.add(marks);
+  return marks;
+}
 /** Whether a paragraph is of a cell cut so: its bookmarks are the pasted copy's now. */
 export const isCutCell = (p: ParaStyle): boolean => !!p?.marks && cutLists.has(p.marks);
 
@@ -433,7 +522,9 @@ function joinCutParas(paras: ParaStyle[], text: string, gone: Cut[], heads: Retu
     // (but not from a copy it is in the middle of, which is still there)
     const within = !all && heads[a] === 'ins' && x > 0 && text[x - 1] !== '\n';
     const bare = (p: ParaStyle | null): ParaStyle | null => (put && p && !within ? withoutCopied(p) : p);
-    const base = bare(ps[a])!, after = ps[b] && withoutMarks(ps[b], later);
+    // (one whose start is still marked deleted keeps them, for when that is rejected)
+    const waits = !all && heads[b] === 'del' && text[y - 1] === '\n';
+    const base = bare(ps[a])!, after = ps[b] && (waits ? ps[b] : withoutMarks(ps[b], later));
     // (a paragraph after it, whose own start stays, keeps its entries)
     const last = text[y - 1] === '\n' ? after : bare(after);
     const whole = last && (x === 0 || text[x - 1] === '\n') && text[y - 1] === '\n';
@@ -522,7 +613,44 @@ export function countChanges(t: WithObjects): number {
 
 /** Accept (or reject) every change in the document, in text boxes, notes, table cells, headers and footers too. */
 export function decideEverywhere<T extends WithObjects>(t: T, accept: boolean): T {
-  return everywhere(t, (x) => decide(x, accept));
+  return movedApart(t, everywhere(t, (x) => decide(x, accept)), accept);
+}
+
+/** Every text of a document: its own, those in its objects and its headers and footers. */
+const allTexts = (t: WithObjects): InnerText[] => [t as InnerText, ...innerTexts(t), ...hfTexts(t)];
+
+/**
+ * `out` (`t` with every change decided) with the marks of text moved from one of its texts to another (from a paragraph into a table
+ * cell) in one place, as each text was decided on its own: accepted, where it was put in, and rejected, where it was cut.
+ */
+function movedApart<T extends WithObjects>(t: T, out: T, accept: boolean): T {
+  const texts = allTexts(t);
+  if (texts.filter((x) => x.paras?.some((p) => p?.marks || p?.xe || p?.ta)).length < 2) return out;
+  // each mark's texts: 1 where it is on words put in, 2 where it is on words deleted, 3 where it is on both or neither
+  const on = new Map<string | object, Map<number, number>>();
+  texts.forEach(({ runs, paras }, k) => {
+    if (!paras?.some((p) => p?.marks || p?.xe || p?.ta)) return;
+    const lines = changedLines(runs);
+    paras.forEach((p, i) => {
+      const { ins, del } = lines[i] ?? { ins: '', del: '' }, kind = !!ins === !!del ? 3 : ins ? 1 : 2;
+      for (const x of marksIn(p)) { let at = on.get(x); if (!at) on.set(x, (at = new Map())); at.set(k, (at.get(k) ?? 0) | kind); }
+    });
+  });
+  const stays = accept ? 1 : 2, goes = accept ? 2 : 1;
+  const after = allTexts(out).map((x) => marksOf(x.paras ?? []));
+  const has = (k: number, x: string | object) => (typeof x === 'string' ? after[k]?.names.has(x) : after[k]?.entries.has(x));
+  const drop = new Map<InnerText, (string | object)[]>(), now = allTexts(out);
+  const known = now.length === texts.length ? texts.length : texts.length - hfTexts(t).length;
+  for (const [x, at] of on) {
+    // (a section break decided away takes its headers along, and those after it have another place then)
+    if ([...at.keys()].some((k) => k >= known)) continue;
+    if (at.size < 2 || ![...at].some(([k, kind]) => kind === stays && has(k, x))) continue;
+    for (const [k, kind] of at) if (kind === goes && has(k, x)) mapPush(drop, now[k], x);
+  }
+  if (!drop.size) return out;
+  const bared = <X extends InnerText>(x: X): X => { const marks = drop.get(x), held = marks && heldOf(marks); return held ? { ...x, paras: x.paras!.map((p) => withoutMarks(p, held)) } : x; };
+  const own = drop.get(out as InnerText), next = innerMapped(out, bared);
+  return own ? { ...next, paras: next.paras!.map((p) => withoutMarks(p, heldOf(own))) } : next;
 }
 
 /**
@@ -582,15 +710,19 @@ export function parasAfterCuts(runs: readonly TextRun[], kept: (r: TextRun, ch: 
 
 /** The document with `f` made of each of its texts that has changes (its text boxes', notes', table cells', headers' and footers'), and of its own text. */
 function everywhere<T extends WithObjects>(t: T, f: (x: Revisable) => Revisable): T {
-  const inner = <X extends InnerText>(x: X): X => {
+  return f(innerMapped(t, (x) => {
     if (!changesIn(x.runs).length) return x;
     const d = f({ runs: x.runs, paras: x.paras ?? [] });
     return { ...x, runs: d.runs, ...(x.paras ? { paras: d.paras } : {}) };
-  };
+  })) as T;
+}
+
+/** The document with `inner` made of each of its texts but its own: its text boxes', notes', table cells' (`cell`), headers' and footers'. */
+function innerMapped<T extends WithObjects>(t: T, inner: <X extends InnerText>(x: X, cell?: boolean) => X): T {
   const objects: WithObjects['objects'] = {};
   for (const [k, o] of Object.entries(t.objects)) {
     if ((o.kind === 'textbox' || o.kind === 'note') && o.runs) objects[+k] = inner(o as typeof o & InnerText);
-    else if (o.kind === 'table' && o.table) objects[+k] = { ...o, table: { ...o.table, rows: o.table.rows.map((row) => row.map(inner)) } };
+    else if (o.kind === 'table' && o.table) objects[+k] = { ...o, table: { ...o.table, rows: o.table.rows.map((row) => row.map((c) => inner(c, true))) } };
     else objects[+k] = o;
   }
   // headers and footers: the document's own and each section's
@@ -614,7 +746,7 @@ function everywhere<T extends WithObjects>(t: T, f: (x: Revisable) => Revisable)
       return nh === h || !sec ? p : { ...p, section: { ...sec, hf: nh as typeof sec.hf } };
     })
     : t.paras;
-  return f({ ...t, objects, ...(t.hf ? { hf } : {}), paras }) as T;
+  return { ...t, objects, ...(t.hf ? { hf } : {}), paras };
 }
 
 /** Does the document have tracked changes anywhere: its text, text boxes, notes, tables, headers or footers? */

@@ -1124,11 +1124,11 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
   }
   // SUM down part of one column: from a running total, so that SUM(A$1:An) in every row stays quick
   if (name === 'SUM' && host.sumColumn && argNodes.length === 1) {
-    const a = argNodes[0];
-    if (a.t === 'ref' && !a.v.broken && !a.v.spill && a.v.kind !== 'cell' && (a.v.sheet === undefined || host.hasSheet(a.v.sheet))) {
-      const R = refRange(a.v);
+    const a = refNamed(argNodes[0], host);
+    if (a && !a.broken && !a.spill && a.kind !== 'cell' && (a.sheet === undefined || host.hasSheet(a.sheet))) {
+      const R = refRange(a);
       if (R.c1 === R.c2) {
-        const got = host.sumColumn(a.v.sheet, R.c1, R.r1, R.r2);
+        const got = host.sumColumn(a.sheet, R.c1, R.r1, R.r2);
         if (got !== undefined) return tidyValue(got);
       }
     }
