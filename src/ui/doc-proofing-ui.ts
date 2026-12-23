@@ -113,9 +113,9 @@ export async function lookUpWord(word: string, fetcher: typeof fetch = fetch): P
 }
 
 /** A character of a word, as the Thesaurus takes the word at the cursor: also a nonbreaking hyphen, and an optional hyphen or a joiner, which show nothing there. */
-const LETTER = /^(?:[\p{L}\p{M}'’-]|[\u2010\u2011\u00ad\u200c\u200d])$/u;
+const LETTER = /^(?:[\p{L}\p{M}'’-]|[\u2010\u2011\u00ad\u200c\u200d\u2060\ufeff])$/u;
 /** A word as it is looked up: with plain hyphens, and nothing that doesn't show. */
-const plainWord = (s: string): string => s.replace(/[\u00ad\u200c\u200d]/g, '').replace(/[\u2010\u2011]/g, '-').trim();
+const plainWord = (s: string): string => s.replace(/[\u00ad\u200c\u200d\u2060\ufeff]/g, '').replace(/[\u2010\u2011]/g, '-').trim();
 
 /** A ribbon button to open a box under, if it is showing (else the box opens at the right). */
 const shown = (el: HTMLElement | null | undefined) => (el && el.offsetParent !== null ? el : null);

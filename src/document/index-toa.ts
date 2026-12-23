@@ -131,7 +131,11 @@ interface Mark extends MarkedAt { bold?: boolean; italic?: boolean }
 /** Pages in the order of the text, each once (a bold or italic mark makes its page so); endnotes, set after the text, last. */
 function pagesFor(marks: Mark[], pageOf: PageOf): PageRef[] {
   const out = new Map<string, PageRef>();
-  for (const m of [...marks].sort((a, b) => Number(a.end !== undefined) - Number(b.end !== undefined) || a.para - b.para)) {
+  // (a table's rows in their order: its cells are read before the tables inside them)
+  const objects = new Map<number, number>();
+  for (const { at } of marks) if (at && !objects.has(at.id)) objects.set(at.id, objects.size);
+  const object = ({ at }: Mark) => (at ? objects.get(at.id)! : -1), row = ({ at }: Mark) => at?.cell?.r ?? 0;
+  for (const m of [...marks].sort((a, b) => Number(a.end !== undefined) - Number(b.end !== undefined) || a.para - b.para || object(a) - object(b) || row(a) - row(b))) {
     const label = pageOf(m.para, m.end, m.at);
     if (!label) continue;
     const got = out.get(label) ?? { label };
@@ -389,12 +393,13 @@ function clean(m: IndexMark): IndexMark {
   return { main: m.main.trim(), ...(m.sub?.trim() ? { sub: m.sub.trim() } : {}), ...(m.see?.trim() ? { see: m.see.trim() } : {}), ...(m.bold ? { bold: true } : {}), ...(m.italic ? { italic: true } : {}) };
 }
 
-/** The paragraphs whose text has `find` as a whole word or phrase (ignoring case), in order. */
+/** The paragraphs whose text has `find` as a whole word or phrase (ignoring case), in order. An accent typed as its own character is part of its word, as for Find. */
 export function paragraphsWith(t: Pick<DocText, 'runs'>, find: string): number[] {
   const f = find.trim();
   if (!f) return [];
+  const edge = '(?:[\\ufe00-\\ufe0f]|[^\\p{L}\\p{N}\\p{Mn}\\p{Mc}])';
   const esc = f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
-  const re = new RegExp(`(^|[^\\p{L}\\p{N}])${esc}(?=$|[^\\p{L}\\p{N}])`, 'iu');
+  const re = new RegExp(`(^|${edge})${esc}(?=$|${edge})`, 'iu');
   return rt.plainText(t.runs).split('\n').flatMap((p, i) => (re.test(p) ? [i] : []));
 }
 

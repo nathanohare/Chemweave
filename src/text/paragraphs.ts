@@ -201,13 +201,21 @@ export function withMarksOf(p: ParaStyle, ...others: (ParaStyle | null | undefin
   return cleanPara({ ...p, marks: [...new Set([...(p.marks ?? []), ...from.flatMap((o) => o.marks ?? [])])], xe: onceEach(p.xe, from.flatMap((o) => o.xe ?? [])), ta: onceEach(p.ta, from.flatMap((o) => o.ta ?? [])) });
 }
 
-/** What an index entry or marked citation says, to tell two that say the same, in whatever order each was written. */
-const saysOf = (x: object): string => JSON.stringify(Object.entries(x).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)));
+/** The index entries and marked citations of text copied and pasted with Track Changes on: they go when it is rejected. */
+export const copiedEntries = new WeakSet<object>();
 
-/** Index entries or marked citations with others put after them, less those that say the same as one there. */
+/** What an index entry or marked citation says, to tell two that say the same, in whatever order each was written. */
+const saysOf = (x: object): string => JSON.stringify(Object.entries(x).filter(([, v]) => v !== undefined && v !== false).sort(([a], [b]) => (a < b ? -1 : 1)));
+
+/** Index entries or marked citations with others put after them, less those that say the same as one there (of one the document had and one copied with Track Changes on, the document's stays, for when the copy is rejected). */
 export function onceEach<T extends object>(own: readonly T[] | undefined, more: readonly T[] | undefined): T[] {
-  const out = [...(own ?? [])], said = new Set(out.map(saysOf));
-  for (const x of more ?? []) { const k = saysOf(x); if (!said.has(k)) { said.add(k); out.push(x); } }
+  const out = [...(own ?? [])], said = new Map<string, number>();
+  out.forEach((x, i) => { const k = saysOf(x); if (!said.has(k)) said.set(k, i); });
+  for (const x of more ?? []) {
+    const k = saysOf(x), at = said.get(k);
+    if (at === undefined) said.set(k, out.push(x) - 1);
+    else if (copiedEntries.has(out[at]) && !copiedEntries.has(x)) out[at] = x;
+  }
   return out;
 }
 

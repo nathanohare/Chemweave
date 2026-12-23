@@ -38,8 +38,9 @@ export type InnerPages = ReadonlyMap<string, string>;
 export const innerPageKey = (id: number, row?: number): string => (row === undefined ? String(id) : `${id}:${row}`);
 /** PageOf from each paragraph's page and the pages inside objects. */
 export const pageOfPlace = (pages: readonly string[], inner?: InnerPages): PageOf => (p, at) => {
-  const on = at?.outer ?? at;
-  return (on && inner?.get(innerPageKey(on.id, on.cell?.r))) ?? pages[p] ?? '';
+  const of = (on?: InnerPlace) => on && inner?.get(innerPageKey(on.id, on.cell?.r));
+  // (a note has no page there: a table in one has its own)
+  return of(at?.outer) ?? of(at) ?? pages[p] ?? '';
 };
 
 /** The paragraph of a table's cell or a text box that an object is in (the innermost), or null for one in the text itself or a note. */

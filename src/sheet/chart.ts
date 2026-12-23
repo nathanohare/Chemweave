@@ -733,7 +733,7 @@ export function seriesNames(wb: Workbook, home: Sheet, chart: Chart, seen: NameC
         return t;
       });
       // (an empty cell of a name over several leaves no space at its end)
-      name = past() ? '' : (got ?? []).join(' ').trim();
+      name = past() || !got ? '' : got.length > 1 ? got.join(' ').trim() : got.join('');
     }
     return name || `Series ${i + 1}`;
   });

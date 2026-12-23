@@ -37,7 +37,11 @@ function cellBookmarks(t: Marked): Bookmark[] {
   const kept = cellMarked.get(t.objects);
   if (kept && kept.runs === t.runs) return kept.found;
   // (a text box's or a note's paragraphs too: a link to one goes to the paragraph the box or the note's mark is in)
-  const out: Bookmark[] = innerMarks({ runs: t.runs, objects: t.objects }).map((m) => ({ name: m.name, para: m.para, inner: m.at }));
+  const marks = innerMarks({ runs: t.runs, objects: t.objects });
+  // (a cell cut with Track Changes on and pasted: the bookmark is where it was pasted)
+  const cut = marks.map(({ at }) => { const o = t.objects![at.id]; return o?.kind === 'table' && !!at.cell && isCutCell(o.table.rows[at.cell.r][at.cell.c].paras?.[at.para] ?? {}); });
+  const live = new Set(cut.includes(true) ? marks.flatMap((m, i) => (cut[i] ? [] : [m.name.toLowerCase()])) : []);
+  const out: Bookmark[] = marks.filter((m, i) => !cut[i] || !live.has(m.name.toLowerCase())).map((m) => ({ name: m.name, para: m.para, inner: m.at }));
   cellMarked.set(t.objects, { runs: t.runs, found: out });
   return out;
 }

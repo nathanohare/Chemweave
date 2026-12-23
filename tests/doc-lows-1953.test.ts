@@ -10,7 +10,10 @@ import { newDocument, objectRun, type DocObject, type DocText } from '../src/doc
 import { bookmarkInner, bookmarksOf } from '../src/document/bookmarks';
 import { DocFile } from '../src/document/doc-file';
 import { findAll } from '../src/document/find';
-import { decideEverywhere } from '../src/document/revisions';
+import { decide, decideEverywhere, noteCopied, revText } from '../src/document/revisions';
+import { innerPageKey, pageOfPlace } from '../src/document/inner-objects';
+import { indexItems, paragraphsWith } from '../src/document/index-toa';
+import { withMarksOf } from '../src/text/paragraphs';
 import { writeCfb } from '../src/io/cfb';
 import { writeDocx } from '../src/io/docx';
 import type { ParaStyle, TextRun } from '../src/model';
@@ -55,15 +58,33 @@ describe('the page of what is in the last row of a long table', () => {
   }, SLOW);
 });
 
+describe('pages in lists', () => {
+  const cellTable = (rows: { runs: TextRun[]; paras?: ParaStyle[] }[]): DocObject => ({ kind: 'table', table: { cols: [100], head: 0, rows: rows.map((c) => [c]) } }) as never;
+  it('are in the order of a table\'s rows, with a table inside one of them', () => {
+    const t = doc({ runs: [objectRun(1, {}), { text: '\n' }], paras: [{}, {}], objects: { 1: cellTable([{ runs: [objectRun(2, {})] }, { runs: [{ text: 'B' }], paras: [xe('Alkene')] }]), 2: cellTable([{ runs: [{ text: 'A' }], paras: [xe('Alkene')] }]) } });
+    const inner = new Map([[innerPageKey(1, 0), '1'], [innerPageKey(1, 1), '3']]);
+    expect(indexItems(t, (p, _end, at) => pageOfPlace(['1', '3'], inner)(p, at))[0].pages.map((p) => p.label)).toEqual(['1', '3']);
+  });
+  it('for a table in a note are its own rows\'', () => {
+    expect(pageOfPlace(['1'], new Map([[innerPageKey(5, 2), '9']]))(0, { id: 5, cell: { r: 2, c: 0 }, para: 0, outer: { id: 4, para: 0 } })).toBe('9');
+  });
+});
+
 describe('words', () => {
   it('that end in an accent typed as its own character are whole for Find', () => {
     const text = 'cafe\u0301 cafe';
     expect(findAll(text, 'cafe', { wholeWord: true })).toEqual([[6, 10]]);
+    expect(paragraphsWith({ runs: [{ text: 'cafe\u0301 au lait\nthe cafe' }] }, 'cafe')).toEqual([1]);
+    // (an emoji's variation selector and a keycap's mark are no part of a word; characters that show nothing don't end one)
+    expect(findAll('\u2764\ufe0flove 1\ufe0f\u20e3step', 'love', { wholeWord: true })).toHaveLength(1);
+    expect(findAll('\u2764\ufe0flove 1\ufe0f\u20e3step', 'step', { wholeWord: true })).toHaveLength(1);
+    expect(paragraphsWith({ runs: [{ text: '\u2764\ufe0flove' }] }, 'love')).toEqual([0]);
+    for (const c of ['\u00ad', '\u200d']) expect(findAll(`co${c}operate`, 'co', { wholeWord: true })).toEqual([]);
   });
   it('with a nonbreaking hyphen, an optional hyphen or a joiner are looked up whole in the Thesaurus', async () => {
     const asked: string[] = [];
     vi.stubGlobal('fetch', async (url: string) => { asked.push(new URL(url).searchParams.get('rel_syn') ?? ''); return { ok: true, json: async () => [{ word: 'fresh' }] }; });
-    const f = new DocFile(doc({ runs: [{ text: 'a well\u2011known co\u00adop\u200cerate.' }], paras: [{}] }));
+    const f = new DocFile(doc({ runs: [{ text: 'a well\u2011known co\u00adop\u200cer\u2060ate.' }], paras: [{}] }));
     const said: string[] = [];
     const pane = new DocProofingUI({ file: () => f, speller: () => null, checks: () => ({ spell: [], issues: [] }), addWord() {}, ignoreWord() {}, show() {}, flash: (s: string) => { said.push(s); }, focus() {} } as never);
     f.ed.setCaret(17);
@@ -87,6 +108,12 @@ describe('index entries', () => {
     expect(f.ed.text).toBe('OneTwo');
     expect(mains(f.t.paras)).toEqual(['Alkene', 'Arene']);
   }, SLOW);
+  it('of the document stay when a copy joined to them is rejected', () => {
+    const own = { main: 'Alkene' }, copy = noteCopied([xe('Alkene')])[0];
+    expect(withMarksOf(copy, { xe: [own] }).xe![0]).toBe(own);
+    expect(withMarksOf({ xe: [own] }, copy).xe).toEqual([own]);
+    expect(withMarksOf({ xe: [own] }, copy).xe![0]).toBe(own);
+  });
   it('and bookmarks of cells cut with Track Changes on go when that is accepted, and stay when it is rejected', async () => {
     let clip: { text?: string; html?: string } = {};
     const cell = (text: string, main: string) => ({ runs: [{ text }], paras: [{ ...xe(main), marks: [main] }] });
@@ -105,6 +132,9 @@ describe('index entries', () => {
     f.ed.setCaret(f.ed.text.length);
     await dm.paste(null);
     const inTables = (t: DocText) => Object.values(t.objects).flatMap((o) => (o.kind === 'table' ? o.table.rows.flat().map((c) => [rt.plainText(c.runs), ...mains(c.paras)].join(' ')) : []));
+    // (each bookmark is where it was pasted, also before that)
+    expect(bookmarksOf(f.t).map((b) => b.name)).toEqual(['Alkene', 'Arene']);
+    expect(bookmarkInner(f.t, 'Alkene')!.id).not.toBe(1);
     const yes = decideEverywhere(f.t, true), no = decideEverywhere(f.t, false);
     expect(inTables(yes)).toEqual(['', '', 'One Alkene', 'Two Arene']);
     expect(bookmarksOf(yes).map((b) => b.name)).toEqual(['Alkene', 'Arene']);
@@ -112,6 +142,12 @@ describe('index entries', () => {
     const o = f.t.objects[1] as { table: { rows: { runs: TextRun[] }[][] } } & DocObject;
     const typed = { ...o, table: { ...o.table, rows: [o.table.rows[0].map((c) => ({ ...c, runs: [...c.runs, { text: 'New' }] }))] } } as DocObject;
     expect(inTables(decideEverywhere({ ...f.t, objects: { ...f.t.objects, 1: typed } }, true))).toEqual(['New', 'New', 'One Alkene', 'Two Arene']);
+    // (rejecting only what was typed there leaves the cut as it is)
+    const c = (f.t.objects[1] as typeof o).table.rows[0][0] as unknown as { runs: TextRun[]; paras: ParaStyle[] };
+    const more = decide({ ...c, runs: [...c.runs, { text: 'New', rev: revText({ kind: 'ins', author: 'Researcher', date: '2026-01-01T00:00:00Z' }) }] }, false, 3, 6);
+    expect(rt.plainText(more.runs)).toBe('One');
+    expect(decide(more, true).paras).toEqual([{}]);
+    expect(mains(decide(decide(c, false), true).paras)).toEqual(['Alkene']);
     expect(inTables({ ...no, objects: { 1: no.objects[1] } })).toEqual(['One Alkene', 'Two Arene']);
     expect(bookmarksOf(no).map((b) => b.name)).toEqual(['Alkene', 'Arene']);
   }, SLOW);
@@ -131,9 +167,15 @@ describe('Grayscale: pictures in a style inside an SVG picture', () => {
       expect(await gray(`<style>.a{background-image:url("${url}")}</style>`)).toContain(`url(&quot;${png}GRAY&quot;)`.replaceAll('&quot;', '"'));
     }
   });
+  it('are found after an address of another kind, a comment and an entity', async () => {
+    for (const before of ['url("a.png") 1x, ', "/* it's */ ", '&#10; ']) {
+      expect(await gray(`<style>.a{background:image-set(${before}url("${png}") 2x)} .b{background:url("${png}")}</style>`)).toBe(`<svg xmlns="http://www.w3.org/2000/svg"><style>.a{background:image-set(${before}url("${png}GRAY") 2x)} .b{background:url("${png}GRAY")}</style></svg>`);
+    }
+  });
   it('that never end are left, at once', async () => {
     const t0 = performance.now();
     await gray(`<style>${"image-set('data:image/".repeat(20000)}</style>`);
+    await gray(`<style>${"image-set(\\'".repeat(40000)}</style>`);
     await gray(`<style>${'image-set( '.repeat(20000)}</style>`);
     await gray(`<style>.a{background:url(${'\\3a '.repeat(500000)}</style>`);
     expect(performance.now() - t0).toBeLessThan(8000);
@@ -146,6 +188,10 @@ it('a series named by cells of which the last is empty has no space at the end o
   const chart = chartFromRange(wb.sheet, { r1: 0, c1: 0, r2: 1, c2: 0 }, 'line');
   chart.series = [{ ...chart.series[0], name: '=Sheet1!$A$1:$B$1' }];
   expect(chartData(wb, wb.sheet, chart)[0].name).toBe('Yield');
+  // (a name of one cell is that cell's text)
+  wb.edit('fill', () => { wb.sheet.setInput(0, 0, "' Yield "); });
+  chart.series = [{ ...chart.series[0], name: '=Sheet1!$A$1' }];
+  expect(chartData(wb, wb.sheet, chart)[0].name).toBe(' Yield ');
 });
 
 it('a Word file with a password named .doc is said to have a password, not to be an old one', async () => {

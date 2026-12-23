@@ -73,6 +73,7 @@ function picturesInStyles(svg: string): StylePicture[] {
   const pastSpace = (i: number) => { while (i < svg.length && /\s/.test(svg[i])) i++; return i; };
   const quoteAt = (i: number) => STYLE_QUOTES.find((q) => svg.startsWith(q, i)) ?? '';
   const bare = /[^\s"'()<>\\]*(?:\\(?:[\da-f]{1,6}\s?|[^\n])[^\s"'()<>\\]*)*/iy;
+  const entity = /&#?\w{1,8};/y;
   /** Where a text in quotes ends, from after its first one (a quote after a backslash is part of it). */
   const closing = (from: number, quote: string): number => {
     let to = svg.indexOf(quote, from);
@@ -89,13 +90,12 @@ function picturesInStyles(svg: string): StylePicture[] {
     let from = pastSpace(open);
     const quote = quoteAt(from);
     from = pastSpace(from + quote.length);
-    if (!isPicture(svg.slice(from, from + 80))) return from;
     bare.lastIndex = from;
     const to = quote ? closing(from, quote) : from + bare.exec(svg)![0].length;
     if (to < 0) return from;
     const end = pastSpace(to + quote.length);
     if (svg[end] !== ')') return from;
-    out.push({ at, end: end + 1, quote, url: unescapeCss(svg.slice(from, to)), inUrl: true });
+    if (isPicture(svg.slice(from, from + 80))) out.push({ at, end: end + 1, quote, url: unescapeCss(svg.slice(from, to)), inUrl: true });
     return end + 1;
   };
   let past = 0;
@@ -106,13 +106,16 @@ function picturesInStyles(svg: string): StylePicture[] {
     // (its pictures, each a text or a url(...), up to its last bracket or the end of the style)
     for (let depth = 0; depth >= 0 && i < svg.length && !/[;<>]/.test(svg[i]);) {
       const quote = quoteAt(i);
-      if (quote) {
+      if (svg[i] === '\\') i += 2;
+      else if (svg.startsWith('/*', i)) { const to = svg.indexOf('*/', i + 2); i = to < 0 ? svg.length : to + 2; }
+      else if (quote) {
         const to = closing(i + quote.length, quote);
         if (to < 0) break;
         const url = svg.slice(i + quote.length, to), end = to + quote.length;
         if (isPicture(url)) out.push({ at: i, end, quote, url: unescapeCss(url), inUrl: false });
         i = end;
       } else if (/^url\($/i.test(svg.slice(i, i + 4))) i = readUrl(i, i + 4);
+      else if (svg[i] === '&') { entity.lastIndex = i; i += entity.exec(svg)?.[0].length ?? 1; }
       else { if (svg[i] === '(') depth++; else if (svg[i] === ')') depth--; i++; }
     }
     past = i;
