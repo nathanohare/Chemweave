@@ -9716,18 +9716,23 @@ async function openCompoundLibrary(select: string[] = []): Promise<void> {
   void markOldPolymers().catch(() => {});
 }
 
+/** The entries markOldPolymers could give no unit, as they were (their `modified`). */
+const polymersTried = new Map<string, number>();
+
 /** Marks the polymers an earlier version kept in the library as one unit with its ends (polymersToMark), so a search for butane doesn't find CH3–[CH2CH2]n–CH3. */
 async function markOldPolymers(): Promise<void> {
-  if (!chem.ready) return;
   const lib = await useLibrary();
   const { polymersToMark } = await import('./ui/compound-library');
-  const old = polymersToMark(lib.now);
+  const old = polymersToMark(lib.now).filter((c) => polymersTried.get(c.id) !== c.modified);
   if (!old.length) return;
+  // (asked before the engine has loaded, this waits for it; one that can't load rejects)
+  if (!chem.ready) await chem.canonical('C');
   const marked = new Map<string, StructureIn>();
   for (const c of old) {
     const d = structureDoc(c.drawing!, ACS_1996);
     const [s] = await structuresFor(d, [{ atoms: [...d.atoms.keys()] }]);
-    if (s?.unit) marked.set(c.id, s);
+    // (one with no unit to be had isn't tried again each time the library opens, unless it is changed)
+    if (s?.unit) marked.set(c.id, s); else polymersTried.set(c.id, c.modified);
   }
   // (dated just after the entry it marks, so notes written on another computer since aren't taken for older)
   // (only one still as it was read: not one edited, or marked, meanwhile)
@@ -12693,7 +12698,8 @@ function loadSiMode(): Promise<SiMode> {
       smiles: async (mol) => (keptNumberedLeft(mol, siStyleNow()) ? null : chem.molToSmiles(engineMolfileOf(mol, siStyleNow()))),
       polymer: async (mol) => {
         const d = /\bSRU\b/.test(mol) ? keptMolfileDoc(mol, siStyleNow()) : null;
-        return d ? polymerFrom(polymerForm(d, [...d.atoms.keys()])) : null;
+        const form = d ? polymerForm(d, [...d.atoms.keys()]) : null;
+        return form ? polymerFrom(form) : undefined;
       },
       editStructure: (contents, title, done, style) => editCellStructure(contents, title, done, style ?? siStyleNow()),
       chooseDrawingStyle: async (current, note) => {

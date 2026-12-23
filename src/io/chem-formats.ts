@@ -523,7 +523,8 @@ function molAt(lines: string[], start: number, keepSup = false, allUnits = false
   const mol: FMol = { atoms, bonds, ...(lines[start]?.trim() ? { name: lines[start].trim() } : {}), ...(chiral ? { chiral } : {}) };
   for (const a of atoms) fixHydrogenIsotopes(a);
   if (keepSup) return { mol: withSup(mol, [...sup.values()]), end: i };
-  const shown = ours && mul.size ? shownUnits(mol, [...sup.values()], [...mul.values()], allUnits) : { mol, sup: [...sup.values()] };
+  if (!ours && mul.size) return { mol: othersUnits(mol, [...sup.values()], [...mul.values()]), end: i };
+  const shown = mul.size ? shownUnits(mol, [...sup.values()], [...mul.values()], allUnits) : { mol, sup: [...sup.values()] };
   return { mol: contract(shown.mol, shown.sup, ours), end: i };
 }
 
@@ -750,7 +751,21 @@ function v3000At(lines: string[], from: number, name?: string, keepSup = false, 
   const mol: FMol = { atoms, bonds, ...(name ? { name } : {}), ...(chiral ? { chiral } : {}), ...(ours && !chiral ? { absAsFlags: true } : {}) };
   // (stopped at the next record's $$$$, not an M  END: that line is the record's end, not skipped)
   const shown = !keepSup && ours && mul.length ? shownUnits(mol, sup, mul, allUnits) : { mol, sup };
-  return { mol: keepSup ? { ...withSup(mol, sup), ...keptUnits(mul) } : contract(shown.mol, shown.sup, ours), end: lines[end]?.startsWith('$$$$') ? end : end + 1 };
+  return { mol: keepSup ? { ...withSup(mol, sup), ...keptUnits(mul) } : !ours && mul.length ? othersUnits(mol, sup, mul) : contract(shown.mol, shown.sup, ours), end: lines[end]?.startsWith('$$$$') ? end : end + 1 };
+}
+
+/**
+ * Another program's molfile with its polymer repeat units (SRU S-groups) given brackets here, as a
+ * Marvin or Ketcher file's are: read without them, CH3-[CH2CH2]n-CH3 would be butane. Its multiple
+ * groups list every unit's atoms, so they stay the whole molecule they are.
+ */
+function othersUnits(mol: FMol, sup: SupGroup[], mul: MulGroup[]): FMol {
+  const all = mul.filter((g) => g.kind === 'SRU' && g.atoms.length).map((g): RepeatUnit => ({ atoms: g.atoms, label: g.label }));
+  if (!all.length) return contract(mol, sup);
+  const units = all.slice(0, MAX_REPEAT_UNITS), over = all.length - units.length;
+  const read = contract({ ...mol, units, ...(over ? { unitsLeft: over } : {}) }, clearOfUnits(sup, units));
+  placeRepeatUnits({ mols: [read], arrows: [], pluses: [], texts: [], unit: 1.5 });
+  return read;
 }
 
 /** The repeat units a drawing's own molfile holds, not drawn out (repeatsToWrite), for a writer whose file keeps them. */

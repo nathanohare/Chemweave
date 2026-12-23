@@ -39,6 +39,8 @@ export interface MolExport {
    * the molfile leaves out (a dative or ionic bond, for the engine; one to a multicentre point) is not here.
    */
   bondAt: Map<number, [number, number]>;
+  /** The drawn atom each molfile atom (0-based) belongs to, every atom of a label with the one the label is on; −1 for a text box's. */
+  owners: number[];
   /** The atoms (0-based) each text box given (`species`) was written as, with where it is in the drawing. */
   typed?: TypedAtoms[];
   /** Labels that could not be interpreted (shown as warnings). */
@@ -195,6 +197,8 @@ export interface MAtom {
   enh?: EnhancedStereo;
   /** A later atom of a label with stereo of its own: the drawn atom the label is on, whose structure's chiral flag it goes by. */
   own?: number;
+  /** A later atom of a label: the drawn atom the label is on. */
+  on?: number;
 }
 /**
  * A molfile bond between atoms counted from 0, with V2000's bond type and stereo numbers (1 up, 6
@@ -982,7 +986,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const hapticKekule = new Map(kekule);
   if (opts.onHaptic) {
     opts.onHaptic({ kekule: hapticKekule, charged });
-    return { molblock: '', map: [], unknownLabels: [], inLabel: [], bondAt: new Map(), generic: [], sgroups: [] };
+    return { molblock: '', map: [], owners: [], unknownLabels: [], inLabel: [], bondAt: new Map(), generic: [], sgroups: [] };
   }
   // 1½ bonds where no aromatic ring can be (in no ring, or a ring with no Kekulé structure, such
   // as a pyranose from an old file) are single bonds, as ChemDraw draws them
@@ -1188,7 +1192,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const sym = ga.dummy ? generic : SYMBOLS[ga.z] || generic;
       atoms.push({
         sym, x: laid ? laid[k].x : x0 + r * Math.cos(ang), y: laid ? laid[k].y : y0 + r * Math.sin(ang), charge: ga.charge, iso: ga.iso ?? 0, rad: missing === 1 ? 2 : missing === 2 ? 1 : 0,
-        ...(missing > 0 ? { val: Math.round(used[k]) + ga.hCount! } : stated !== undefined ? { val: stated } : {}), ...(k === 0 && map0 ? { map: map0 } : {}), ...(marked && k > 0 && owner >= 0 ? { own: owner } : {}),
+        ...(missing > 0 ? { val: Math.round(used[k]) + ga.hCount! } : stated !== undefined ? { val: stated } : {}), ...(k === 0 && map0 ? { map: map0 } : {}), ...(k > 0 && owner >= 0 ? { on: owner, ...(marked ? { own: owner } : {}) } : {}),
       });
       map.push(k === 0 ? owner : -1);
       if (owner < 0 || g.atoms.length > 1) inLabel.push(base + k);
@@ -1426,7 +1430,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const sym = ga.dummy ? generic : SYMBOLS[ga.z] || generic;
       // (named by the group it stands for, R1 of OR1 or R1, so the same group matches in any label)
       if (sym === generic) genericAt.push([atoms.length, ga.generic ?? (g.atoms.length === 1 ? a.label!.trim() : `${a.label}/${k}`)]);
-      atoms.push({ sym, x: laid ? laid[k].x : x + r * Math.cos(ang), y: laid ? laid[k].y : y + r * Math.sin(ang), charge: ga.charge + (k === qAt ? q : 0) + (laterPlus.get(k) ?? 0), iso: k === isoAt && ownIso ? ownIso : ga.iso ?? 0, ...(k === 0 && ownRad ? { rad: ownRad } : ga.rad ? { rad: ga.rad } : {}), ...(k === 0 && opts.maps && a.mapNo ? { map: a.mapNo } : {}), ...(k === 0 && val !== undefined ? { val } : {}), ...(k === 0 && (files || opts.enhanced) && a.enhStereo ? { enh: a.enhStereo } : {}), ...(marked && k > 0 ? { own: id } : {}) });
+      atoms.push({ sym, x: laid ? laid[k].x : x + r * Math.cos(ang), y: laid ? laid[k].y : y + r * Math.sin(ang), charge: ga.charge + (k === qAt ? q : 0) + (laterPlus.get(k) ?? 0), iso: k === isoAt && ownIso ? ownIso : ga.iso ?? 0, ...(k === 0 && ownRad ? { rad: ownRad } : ga.rad ? { rad: ga.rad } : {}), ...(k === 0 && opts.maps && a.mapNo ? { map: a.mapNo } : {}), ...(k === 0 && val !== undefined ? { val } : {}), ...(k === 0 && (files || opts.enhanced) && a.enhStereo ? { enh: a.enhStereo } : {}), ...(k > 0 ? { on: id, ...(marked ? { own: id } : {}) } : {}) });
       const fx = fixed.get(k);
       if (fx && atoms[atoms.length - 1].val === undefined) atoms[atoms.length - 1] = { ...atoms[atoms.length - 1], val: fx.val, ...(fx.rad && !atoms[atoms.length - 1].rad ? { rad: fx.rad } : {}) };
       map.push(k === 0 ? id : -1);
@@ -1741,7 +1745,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const chiral = hasAbs && (v3 || !racRel) && !(v3 && mixedAbs);
   const repeats = files && opts.repeats?.length ? multipleGroups(opts.repeats, map, sgroups, atoms.length, L, first, typed) : [];
   const extra = files ? { sgroups, chiral, ...(repeats.length ? { repeats } : {}) } : {};
-  const out = { map, bondAt, ...(typed.length ? { typed } : {}), unknownLabels: unknown, inLabel, generic: genericAt, sgroups, ...(because ? { v3000Because: because } : {}), ...(multicentreLeft ? { multicentreLeft } : {}), ...(quadruple ? { quadrupleAsSingle: quadruple } : {}), ...(ionicLeft ? { ionicLeft } : {}), ...(partialLeft ? { partialLeft } : {}) };
+  const out = { map, owners: map.map((id, k) => (id >= 0 ? id : atoms[k].on ?? -1)), bondAt, ...(typed.length ? { typed } : {}), unknownLabels: unknown, inLabel, generic: genericAt, sgroups, ...(because ? { v3000Because: because } : {}), ...(multicentreLeft ? { multicentreLeft } : {}), ...(quadruple ? { quadrupleAsSingle: quadruple } : {}), ...(ionicLeft ? { ionicLeft } : {}), ...(partialLeft ? { partialLeft } : {}) };
   if (opts.v3000 || because) return { molblock: v3000Molfile(head, atoms, bonds, extra), ...out };
   return { molblock: v2000Molfile(head, atoms, bonds, extra), ...out };
 }

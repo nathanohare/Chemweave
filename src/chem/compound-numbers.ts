@@ -136,8 +136,8 @@ function idStart(t: string, style: IdStyle): number | null {
 }
 
 export interface NumberPlan {
-  /** For each structure, in order: its number, and the caption that already holds one (to change), or where a new one goes (its top centre), with the texts standing `under` the structure already, a yield say. `drop`: the other numbers of a salt whose ions had one each. */
-  labels: { item: Item; text: string; caption?: number; at: Vec; under?: TextsUnder; drop?: number[] }[];
+  /** For each structure, in order: its number, and the caption that already holds one (to change), or where a new one goes (its top centre), with the texts standing `under` the structure already, a yield say. `drop`: the other numbers of a salt whose ions had one each. `salt`: the atoms of all its ions. */
+  labels: { item: Item; text: string; caption?: number; at: Vec; under?: TextsUnder; drop?: number[]; salt?: number[] }[];
   /** The last number counted to (start, plus one for each new ID after the first). */
   last: number;
 }
@@ -287,14 +287,16 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
   const standing = textsUnder(items, doc, bond);
   const numbers = new Map<Item, Item>();
   const texts = new Map([...salts.keys()].map((it) => [it, textsOf(it).map((l) => plainText(doc.captions.get(l.caption!)!.runs).trim())]));
+  // (a text kept as it is, though it reads as a number: the salt's other numbers go all the same)
+  const keptText = new Map<Item, Item>();
   for (const it of salts.keys()) {
     const n = numberOf(doc, textsOf(it), opts, [...texts].flatMap(([x, ts]) => (x === it ? [] : ts)), salts.size);
-    if (n && !opts.notNumbers?.has(n.caption!)) numbers.set(it, n);
+    if (n) (opts.notNumbers?.has(n.caption!) ? keptText : numbers).set(it, n);
   }
   // (ions numbered one by one before they were grouped: the salt keeps one of their numbers, the rest go)
   const more = new Map<Item, Item[]>();
   for (const [it, ions] of salts) {
-    const one = numbers.get(it);
+    const one = numbers.get(it) ?? (opts.keep ? undefined : keptText.get(it));
     if (!one || ions.length < 2) continue;
     const others = [...texts].flatMap(([x, ts]) => (x === it ? [] : ts));
     const rest = ions.map((x) => numberOf(doc, under.get(x) ?? [], opts, others, salts.size)).filter((l): l is Item => !!l && l !== one && !opts.notNumbers?.has(l.caption!));
@@ -338,7 +340,7 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
     // (under a number that stays, the texts below it make room if the row's numbers are lined up lower)
     const all = standing(it, new Set([...(had ? [had.caption!] : []), ...(more.get(it)?.map((l) => l.caption!) ?? [])]));
     const stack = !had || (all && all.box.y1 >= had.box.y2) ? all : undefined;
-    out.push({ item: it, text, caption: had?.caption, at: { x: (it.box.x1 + it.box.x2) / 2, y: ((had ? undefined : stack)?.box.y2 ?? it.box.y2) + 0.3 * bond }, ...(stack ? { under: stack } : {}), ...(more.has(it) ? { drop: more.get(it)!.map((l) => l.caption!) } : {}) });
+    out.push({ item: it, text, caption: had?.caption, at: { x: (it.box.x1 + it.box.x2) / 2, y: ((had ? undefined : stack)?.box.y2 ?? it.box.y2) + 0.3 * bond }, ...(stack ? { under: stack } : {}), ...(more.has(it) ? { drop: more.get(it)!.map((l) => l.caption!) } : {}), ...(salts.get(it)!.length > 1 ? { salt: salts.get(it)!.flatMap((x) => x.atoms) } : {}) });
   }
   return { labels: out, last: opts.start + Math.max(0, next - 1) };
 }
@@ -346,7 +348,7 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
 /** A text that Number Compounds would replace, or remove (`to` empty), though it may be something else than a compound's number. */
 export interface NumberConflict {
   caption: number;
-  /** The atoms of the structure it stands under. */
+  /** The atoms of the structure it stands under (of a salt, all its ions'). */
   atoms: number[];
   from: string;
   to: string;
@@ -370,8 +372,8 @@ export function numberConflicts(doc: Doc, plan: NumberPlan, opts: Pick<NumberOpt
     out.push({ caption, atoms, from, to, maybeYield });
   };
   for (const l of plan.labels) {
-    if (l.caption !== undefined) look(l.caption, l.item.atoms, l.text);
-    for (const id of l.drop ?? []) look(id, l.item.atoms, '');
+    if (l.caption !== undefined) look(l.caption, l.salt ?? l.item.atoms, l.text);
+    for (const id of l.drop ?? []) look(id, l.salt ?? l.item.atoms, '');
   }
   return out;
 }

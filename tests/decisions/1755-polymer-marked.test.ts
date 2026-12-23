@@ -10,7 +10,9 @@ import { substructureMatches } from '../../src/chem/props';
 import * as index from '../../src/library/file-index';
 import { compoundText, emptyLibrary, parseLibrary } from '../../src/library/library';
 import * as structures from '../../src/library/structures';
+import { addMolfile } from '../../src/io/chem-formats';
 import { bracketsAround } from '../../src/objects';
+import { addChiralFlag } from '../../src/chem/chiral-flag';
 import { Doc } from '../../src/model';
 import type { PolymerSmiles } from '../../src/chem/polymer-smiles';
 import * as window_ from '../../src/ui/compound-library';
@@ -65,6 +67,44 @@ describe('decision: a polymer in the Compound Library and in files', () => {
     expect(await polymerOf(chain([null, null, null, null], []))).toBeNull();
     // (no source needed: the unit written out by hand)
     expect((await polymerOf(chain([null, 'O', null, null, null, null], [[1, 4, 'n'], [2, 3, '3']])))?.unit).toBe('*CCCCCCCO*');
+  });
+
+  it('has every atom of an abbreviation in the brackets marked, not only its first', async () => {
+    // (no source needed: polystyrene's unit, eight carbons, and a CF2 unit, written out by hand)
+    const styrene = chain([null, null, null, null], [[1, 2, 'n']]);
+    styrene.edit('d', () => { const at = [...styrene.atoms.values()][2]; styrene.addBond(at.id, styrene.addAtom(at.x, at.y - 9, 6, { label: 'Ph' }).id, 1); });
+    const marked = (s: string) => /Sg:n:([\d,]+):/.exec(s)![1].split(',').length;
+    expect(marked((await polymerOf(styrene))!.smiles)).toBe(8);
+    expect(marked((await polymerOf(chain([null, 'CF2', null], [[1, 1, 'n']])))!.smiles)).toBe(3);
+  });
+
+  it('that is racemic has a racemic repeat unit, also with several units', async () => {
+    const racemic = (d: Doc) => {
+      const at = [...d.atoms.values()][2];
+      d.edit('d', () => { d.addBond(at.id, d.addAtom(at.x, at.y - 14, 8).id, 1, 'wedge'); addChiralFlag(d, d.atoms.keys(), 'Racemic'); });
+      return polymerOf(d);
+    };
+    // (no source needed: & marks a racemate's stereocenters, ChemAxon Extended SMILES; one center a unit)
+    const one = await racemic(chain([null, null, null, null, null, null, null], [[1, 2, 'n']]));
+    expect(one!.smiles).toMatch(/&1:\d+/);
+    expect(one!.unit).toMatch(/@.* \|&1:\d+\|$/);
+    const two = await racemic(chain([null, null, null, null, 'O', null], [[1, 2, 'n'], [3, 4, 'm']]));
+    const [, body, center] = /^(\S+) \|&1:(\d+)\|$/.exec(two!.unit)!;
+    expect(body.match(/\[[^\]]*\]|[A-Z*]/g)![Number(center)]).toContain('@');
+  });
+
+  it('keeps its range however its dash is typed', async () => {
+    for (const label of ['10-20', '10–20', '10 - 20']) expect((await polymerOf(chain([null, null, null, null], [[1, 2, label]])))!.smiles, label).toContain(':10-20:');
+  });
+
+  it('in another program\'s molfile is read as one', async () => {
+    // (BIOVIA CTfile Formats: an SRU S-group, its atoms (SAL), crossing bonds (SBL) and label (SMT))
+    const file = (sgroup: string[]) => ['', '  Mrv0541 01012600002D', '', '  4  3  0  0  0  0            999 V2000',
+      ...[0, 1, 2, 3].map((i) => `${(i * 0.7145).toFixed(4).padStart(10)}${(i % 2 ? 0.4125 : 0).toFixed(4).padStart(10)}    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0`),
+      '  1  2  1  0  0  0  0', '  2  3  1  0  0  0  0', '  3  4  1  0  0  0  0', ...sgroup, 'M  END', ''].join('\n');
+    const read = async (mb: string) => { const d = new Doc(); d.edit('d', () => { addMolfile(d, mb, 100, 100, { fromFile: true }); }); return polymerOf(d); };
+    expect(await read(file(['M  STY  1   1 SRU', 'M  SAL   1  2   2   3', 'M  SBL   1  2   1   3', 'M  SMT   1 n']))).toMatchObject({ smiles: 'CCCC |Sg:n:1,2:n:ht|', unit: '*CC*' });
+    expect(await read(file([]))).toBeNull();
   });
 
   it('with several repeat groups is the same however it is drawn, each copy of one its own group', async () => {

@@ -1223,7 +1223,7 @@ export class SheetMode {
       if (!cell?.input || !canHoldRuns(cell.input)) continue;
       const text = typedText(cell.input);
       const looks = looksOf(text, runsOf(cell));
-      const edits = chargeDigitEdits(text, (i) => looks[i]?.pos === 'sup');
+      const edits = chargeDigitEdits(text, (i) => looks[i]?.pos === 'sup', 0, text.length, (i) => looks[i]?.pos === 'sub');
       if (chargeNote.text) notes.push(chargeNote.text);
       if (!edits.length) continue;
       for (const e of edits) for (let i = e.start; i < e.end; i++) looks[i] = { ...looks[i], pos: 'sup' };

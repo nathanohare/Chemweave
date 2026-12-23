@@ -72,6 +72,24 @@ describe('decision: Number Compounds and a text that may not be a number', () =>
     expect(ed.numberConflicts({ start: 1 }).map((c) => [c.from, c.maybeYield])).toEqual([['3a, 85%', true], ['catalyst', false]]);
   });
 
+  it('of two numbers under a salt, removes the one ticked though the other is kept, and shows both ions', () => {
+    const { doc, ed, ids, text } = numbered([{ text: '3a' }, { text: '4a' }]);
+    const [a, b, c, d] = [...doc.atoms.keys()];
+    doc.edit('ions', () => {
+      doc.updateAtom(a, { label: 'NH3', charge: 1 });
+      doc.updateAtom(c, { label: 'O', charge: -1 });
+      for (const id of [a, b, c, d]) doc.updateAtom(id, { grp: 1 });
+      // (clear of the lowered 3 of NH3)
+      for (const id of ids) doc.updateCaption(id, { y: 20 });
+    });
+    const asked = ed.numberConflicts({ start: 1 });
+    expect(asked.map((x) => [x.caption, x.from, x.to])).toEqual([[ids[0], '3a', '1'], [ids[1], '4a', '']]);
+    for (const x of asked) expect([...x.atoms].sort()).toEqual([a, b, c, d].sort());
+    ed.numberCompounds({ start: 1, notNumbers: new Set([ids[0]]) });
+    expect(ids.map(text)).toEqual(['3a', undefined]);
+    expect([...doc.captions.values()].map((x) => plainText(x.runs)).sort()).toEqual(['1', '3a']);
+  });
+
   it('a text kept is not given out again as a new number', () => {
     const { doc, ed, ids } = numbered([{ text: '2' }, { text: '1a' }]);
     expect(ed.numberCompounds({ start: 1, notNumbers: new Set([ids[0]]) })).toBe(2);

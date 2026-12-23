@@ -5,6 +5,7 @@
 
 import { Doc, type Shape } from '../model';
 import type { Vec } from '../geom';
+import { minOf } from '../io/min-max';
 import { flagOwners as flagOwnersOf } from './chiral-flag';
 import { toMolfile } from './molfile';
 import { expandNumbered, groupsRound, repeatGroups, speciesDrawnOut, type RepeatExpansion, type RepeatGroup, type TypedAtoms } from './polymer';
@@ -85,10 +86,12 @@ export function polymerForm(doc: Doc, atoms: readonly number[], species: readonl
     }
     return [...copies.values()].map((inside) => ({ group, inside }));
   });
-  const ex = toMolfile(d, ids, '', { species: typed, enhanced: true, flagOwners: owners ?? flagOwnersOf(doc) });
+  const flags = owners ?? flagOwnersOf(doc);
+  const ex = toMolfile(d, ids, '', { species: typed, enhanced: true, flagOwners: flags });
   const typedIn = typedGroups(left, ex.typed ?? []);
   const numbers = new Map<string, number>();
-  const sets = ex.map.map((id, k) => {
+  // (every atom of an abbreviation in the brackets repeats, not only the one it is joined by: all six of Ph's)
+  const sets = ex.owners.map((id, k) => {
     const at = all.flatMap(({ group, inside }, i) => (inside.has(id) || typedIn.get(group)!.has(k) ? [i] : []));
     if (!at.length) return 0;
     const key = at.join();
@@ -100,8 +103,8 @@ export function polymerForm(doc: Doc, atoms: readonly number[], species: readonl
   return {
     molblock: ex.molblock, sets,
     groups: all.map(({ group }, i) => ({ label: group.text, sets: [...numbers].filter(([key]) => key.split(',').includes(String(i))).map(([, n]) => n) })),
-    units: all.map(({ group, inside }) => cutMolfile(d, inside, typed.filter((s) => groupsRound(left, s.from ?? s).includes(group)))),
-    ends: outside.size ? cutMolfile(d, outside, typed.filter((s) => !groupsRound(left, s.from ?? s).length)) : '',
+    units: all.map(({ group, inside }) => cutMolfile(d, inside, typed.filter((s) => groupsRound(left, s.from ?? s).includes(group)), flags)),
+    ends: outside.size ? cutMolfile(d, outside, typed.filter((s) => !groupsRound(left, s.from ?? s).length), flags) : '',
   };
 }
 
@@ -130,8 +133,8 @@ function typedGroups(left: readonly RepeatGroup[], typed: readonly TypedAtoms[])
   return out;
 }
 
-/** The molfile of the atoms on one side of the brackets, with a * in place of the atom each bond crossing them goes to. */
-function cutMolfile(doc: Doc, inside: ReadonlySet<number>, species: PlacedSpecies[]): string {
+/** The molfile of the atoms on one side of the brackets, with a * in place of the atom each bond crossing them goes to. `flags`: each whole structure's chiral flag (flagOwners), which every piece of it keeps. */
+function cutMolfile(doc: Doc, inside: ReadonlySet<number>, species: PlacedSpecies[], flags: ReadonlyMap<number, Shape>): string {
   const d = new Doc();
   d.loadFrom(doc);
   const ids = [...inside];
@@ -145,7 +148,16 @@ function cutMolfile(doc: Doc, inside: ReadonlySet<number>, species: PlacedSpecie
       ids.push(star);
     }
   });
-  return toMolfile(d, ids, '', { species, enhanced: true }).molblock;
+  // (a racemic polymer's unit is racemic too: the flag beside the drawing is each piece's, not the nearest one's)
+  const flagOwners = new Map<number, Shape>(), done = new Set<number>();
+  if (flags.size) for (const id of ids) {
+    if (done.has(id)) continue;
+    const piece = d.fragmentOf(id), from = [...piece].find((k) => doc.atoms.has(k));
+    for (const k of piece) done.add(k);
+    const flag = from === undefined ? undefined : flags.get(minOf(doc.fragmentOf(from)));
+    if (flag) flagOwners.set(minOf(piece), flag);
+  }
+  return toMolfile(d, ids, '', { species, enhanced: true, flagOwners }).molblock;
 }
 
 /** One atom of a SMILES: in brackets, or one of those written without. */
@@ -158,6 +170,22 @@ const plainAtom = (sym: string): string => (/^(?:B|C|N|O|P|S|F|Cl|Br|I)H?\d?$/.t
 function splitFields(smiles: string): [string, string] {
   const at = smiles.indexOf(' |');
   return at < 0 ? [smiles, ''] : [smiles.slice(0, at), smiles.slice(at + 2).replace(/\|\s*$/, '')];
+}
+
+/** Several SMILES from the engine as one, with a dot between them, and the and/or stereo groups of each, their atoms counted on. */
+function joinSmiles(list: readonly string[]): string {
+  const bodies: string[] = [], stereo = new Map<string, number[]>();
+  let at = 0;
+  for (const s of list) {
+    const [body, fields] = splitFields(s);
+    for (const [, tag, atoms] of fields.matchAll(/(?:^|,)(a|[&o]\d{1,4}):(\d{1,6}(?:,\d{1,6})*)(?=,|$)/g)) {
+      stereo.set(tag, [...(stereo.get(tag) ?? []), ...atoms.split(',').map((n) => Number(n) + at)]);
+    }
+    at += body.match(SMILES_ATOM)?.length ?? 0;
+    bodies.push(body);
+  }
+  const fields = [...stereo].map(([tag, atoms]) => `${tag}:${atoms.join(',')}`).sort();
+  return `${bodies.join('.')}${fields.length ? ` |${fields.join(',')}|` : ''}`;
 }
 
 /** Every order of the numbers 1 to n. */
@@ -184,9 +212,9 @@ export async function polymerSmiles(form: PolymerForm, toSmiles: (mol: string) =
     if (s === null) return null;
     if (smiles === null || s < smiles) smiles = s;
   }
-  // (one unit keeps its and/or stereo groups: a racemic one isn't one enantiomer's)
+  // (each unit keeps its and/or stereo groups: a racemic one isn't one enantiomer's)
   const kinds = [...new Set(units as string[])].sort();
-  const bare = (list: string[]) => (list.length === 1 ? list[0] : list.map((u) => splitFields(u)[0]).join('.'));
+  const bare = (list: string[]) => (list.length === 1 ? list[0] : joinSmiles(list));
   return smiles === null ? null : { smiles, unit: bare(kinds), parts: bare([...kinds, ...(ends ? [ends] : [])]) };
 }
 
@@ -208,7 +236,8 @@ async function markedSmiles(form: PolymerForm, order: readonly number[], toSmile
   const groups = form.groups.map((g) => {
     const its = new Set(g.sets.map((n) => order[n - 1]));
     // (n, m or x say the same: only a range, 10-20, tells one polymer from another)
-    const label = g.label.trim();
+    // (typed with a dash or spaces, 10–20 or 10 - 20, it is the same range)
+    const label = g.label.trim().replace(/ {0,3}[-‐‑‒–—−] {0,3}/g, '-');
     return `Sg:n:${numbers.flatMap((n, i) => (its.has(n) ? [i] : [])).join(',')}:${/^\d[\d-]{0,20}$/.test(label) ? label : 'n'}:ht`;
   });
   // (in one order, whatever order the brackets were drawn in)

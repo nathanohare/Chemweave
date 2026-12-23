@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { readSpecies } from '../../src/chem/species';
 import { toMolfile } from '../../src/chem/molfile';
 import { chargeDigitEdits } from '../../src/text/charge-digits';
+import { formatWhole } from '../../src/text/format';
 import { Doc } from '../../src/model';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -36,5 +37,11 @@ describe('decision: O2- typed on the line', () => {
   });
   it('has its charge raised by Raise Charge Digits', () => {
     expect(chargeDigitEdits('O2-', () => false).map((e) => [e.start, e.pos])).toEqual([[1, 'sup'], [2, 'sup']]);
+    // (with its 2 lowered by hand it is superoxide, and stays so)
+    const run = (text: string, look: object) => ({ text, ...look });
+    const raised = (runs: { text: string }[]) => formatWhole({ runs } as never, { kind: 'charges' }, {}, 10).runs.map((r) => `${r.sup ? '^' : r.sub ? '_' : ''}${r.text}`).join('');
+    expect(raised([run('O', {}), run('2', { sub: true }), run('−', { sup: true })])).toBe('O_2^−');
+    expect(raised([run('O', {}), run('2', { sub: true }), run('-', {})])).toBe('O_2-');
+    expect(raised([run('O2-', {})])).toBe('O^2-');
   });
 });
