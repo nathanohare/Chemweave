@@ -1,25 +1,27 @@
 // @vitest-environment jsdom
 //
-// The Chain tool's angle steps, repeat brackets with no partner, the R-Group Table's formula for a
-// polymer, and an impurity table without the NMR solvent chosen.
+// Decision (#1750): the Chain tool takes its angle steps from Settings, with 15° while Alt is held; a
+// labeled repeat bracket with no partner is said not to count, in the Analysis panel and as a warning; the
+// R-Group Table shows ? for brackets with no number or letter and a formula such as (C2H4)n for a letter; an
+// impurity table without the NMR solvent chosen shows no shifts and names the solvents it has.
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createRequire } from 'node:module';
-import { Doc, type Shape } from '../src/model';
-import { Editor } from '../src/editor/editor';
-import { Renderer } from '../src/render/renderer';
-import { modifierHints } from '../src/editor/cursor-aids';
-import { StructureChecks } from '../src/chem/warnings';
-import { shownProblems } from '../src/live/visible';
-import { checkDrawings } from '../src/ui/mode-problems';
-import { unpairedRepeatAtom, unpairedRepeats } from '../src/chem/polymer';
-import { analysisHtml, countedRow, withNotes } from '../src/ui/analysis-panel';
-import { rGroupCells, rowMasses, rowMolfiles, type RowExport, type RowMass } from '../src/chem/rgroup';
-import { bracketsAround } from '../src/objects';
-import { respond } from '../src/worker/chem-respond';
-import type { FragmentResult } from '../src/worker/chem-worker';
-import { readCdxml } from '../src/io/cdxml';
-import { writeCdxml } from '../src/io/cdxml-write';
-import { KnowledgeBaseWindow, type KnowledgeBaseHost } from '../src/ui/knowledge-base';
+import { Doc, type Shape } from '../../src/model';
+import { Editor } from '../../src/editor/editor';
+import { Renderer } from '../../src/render/renderer';
+import { modifierHints } from '../../src/editor/cursor-aids';
+import { StructureChecks } from '../../src/chem/warnings';
+import { shownProblems } from '../../src/live/visible';
+import { checkDrawings } from '../../src/ui/mode-problems';
+import { unpairedRepeatAtom, unpairedRepeats } from '../../src/chem/polymer';
+import { analysisHtml, countedRow, withNotes } from '../../src/ui/analysis-panel';
+import { rGroupCells, rowMasses, rowMolfiles, type RowExport, type RowMass } from '../../src/chem/rgroup';
+import { bracketsAround } from '../../src/objects';
+import { respond } from '../../src/worker/chem-respond';
+import type { FragmentResult } from '../../src/worker/chem-worker';
+import { readCdxml } from '../../src/io/cdxml';
+import { writeCdxml } from '../../src/io/cdxml-write';
+import { KnowledgeBaseWindow, type KnowledgeBaseHost } from '../../src/ui/knowledge-base';
 
 const D = HTMLDialogElement.prototype as unknown as Record<string, unknown>;
 D.show ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
@@ -33,7 +35,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
-describe('Chain tool', () => {
+describe('decision: Chain tool', () => {
   /** An editor with the chain tool, `drag` from (100, 100) and the chain's own direction, start to second-next atom. */
   function chainEditor(step: 10 | 15 | 30) {
     vi.stubGlobal('requestAnimationFrame', () => 0);
@@ -209,6 +211,11 @@ describe('R-Group Table with repeat brackets', () => {
     // diethylene glycol, HOCH2CH2OCH2CH2OH: C4H10O3, 106.12 g/mol (PubChem CID 8117)
     expect(text([['H', 'H']], await masses(glycol('2').doc, [['H', 'H']]))[0].slice(0, 2)).toEqual(['C4H10O3', '106.12']);
     for (const d of [glycol(undefined), glycol('n', 'right'), glycol('2', 'left')]) expect(await masses(d.doc, [['H', 'H']])).toEqual([null]);
+    // (a labeled bracket drawn elsewhere on the page, or one hidden or whose warning is ignored, says nothing of this structure)
+    for (const [d, change] of [[glycol('2', 'left').doc, { x1: 900, x2: 900 }], [glycol('2', 'left').doc, { hidden: true }], [glycol('2', 'left').doc, { ignoreWarnings: true }]] as [Doc, Partial<Shape>][]) {
+      d.edit('Change', () => { for (const s of d.shapes.values()) d.updateShape(s.id, change); });
+      expect((await masses(d, [['H', 'H']]))[0]?.formula, JSON.stringify(change)).toBe('C2H6O2');
+    }
     // (brackets round the whole structure, an ion's or a transition state's, repeat nothing: ethylene glycol, C2H6O2, 62.07 g/mol, PubChem CID 174)
     const whole = glycol(undefined, 'left').doc;
     whole.edit('Draw', () => {
@@ -241,7 +248,7 @@ describe('Knowledge Base impurity table without the solvent chosen', () => {
     expect(rows()).toBe(1);
     openTab('Other Table');
     expect(rows()).toBe(0);
-    expect(document.querySelector('.kb-empty')!.textContent).toBe('Other Table has no shifts in C₆D₆. It has them in CDCl₃, DMSO-d₆: pick one under NMR taken in.');
+    expect(document.querySelector('.kb-empty')!.textContent).toBe('Other Table has no shifts in C₆D₆. It has them in CDCl₃, DMSO-d₆: choose one under NMR taken in.');
     expect(pick().selectedOptions[0].textContent).toBe('C₆D₆ (not in this table)');
     pick().value = 'CDCl3';
     pick().dispatchEvent(new Event('change'));
@@ -250,6 +257,39 @@ describe('Knowledge Base impurity table without the solvent chosen', () => {
     pick().value = '';
     pick().dispatchEvent(new Event('change'));
     expect(rows()).toBe(2);
+    kb.close();
+  }, 60000);
+
+  it('keeps the rows where the column says nothing of the solvent, and a search goes to a table that has it', async () => {
+    const col = (first: string) => [{ key: 'c', label: first }, { key: 's', label: 'Solvent' }, { key: 'h', label: '1H', shift: '1H' }];
+    // shifts in CDCl3 and DMSO-d6 from J. Org. Chem. 1997, 62, 7512-7515, Table 1
+    const tables = [
+      { id: 'user-a', title: 'Impurities', columns: [{ key: 's', label: 'Solvent' }, { key: 'h', label: '1H', shift: '1H' }], about: '', sources: [], rows: [{ s: 'Acetone', h: '2.17' }, { s: 'Ethyl acetate', h: '2.05' }] },
+      { id: 'user-b', title: 'Blank', columns: col('Compound'), about: '', sources: [], rows: [{ c: 'Acetone', h: '2.17' }] },
+      { id: 'user-c', title: 'In DMSO', columns: col('Compound'), about: '', sources: [], rows: [{ c: 'Examplane', s: 'DMSO-d6', h: '2.09' }] },
+      { id: 'user-d', title: 'In Chloroform', columns: col('Compound'), about: '', sources: [], rows: [{ c: 'Examplane', s: 'CDCl3', h: '2.17' }] },
+    ];
+    localStorage.setItem('chem-illustrator.kb.nmrSolvent', 'CDCl3');
+    const copied: string[] = [], said: string[] = [];
+    const kb = new KnowledgeBaseWindow({
+      flash: (m: string) => { said.push(m); }, readImported: async () => JSON.stringify(tables), writeImported: async () => {}, pickTable: async () => null, copyText: async (t: string) => { copied.push(t); }, openUrl: () => {},
+      canonical: async () => null, layout: { get: () => undefined, set: () => {} },
+    } as KnowledgeBaseHost);
+    await kb.open();
+    const openTab = (title: string) => [...document.querySelectorAll<HTMLButtonElement>('.kb-tab')].find((b) => b.firstElementChild?.textContent === title)!.click();
+    const rows = () => document.querySelectorAll('.kb-table tbody tr').length;
+    openTab('Impurities');
+    expect(rows()).toBe(2);
+    openTab('Blank');
+    expect(rows()).toBe(1);
+    const search = document.querySelector<HTMLInputElement>('dialog input[type="search"], .kb-search')!;
+    search.value = 'Examplane';
+    search.dispatchEvent(new Event('input'));
+    await vi.waitFor(() => expect(document.querySelector('.kb-tab.on')!.firstElementChild!.textContent).toBe('In Chloroform'));
+    openTab('In DMSO');
+    [...document.querySelectorAll('button')].find((b) => /^Copy/.test(b.textContent ?? ''))!.click();
+    await vi.waitFor(() => expect(said.at(-1)).toContain('has no shifts in CDCl₃'));
+    expect(copied).toEqual([]);
     kb.close();
   }, 60000);
 });

@@ -40,7 +40,7 @@ const BY_NAME: Record<string, ToolHelp> = {
   chain: {
     what: 'Drag from empty space or an atom; the number shows how many bonds. Click to type how many atoms; Alt+click repeats the last number, and Alt while dragging points it in 15° steps.',
     steps: ['Drag from an atom or empty space', 'Let go at the length you want'],
-    keys: [['Alt', 'Repeat last length']],
+    keys: [['Alt', 'Repeat last length'], ['Alt+Drag', '15° steps']],
   },
   text: { what: 'Click an atom to type a label (OMe, CO₂Et, NHBoc…), or click empty space for a caption.', steps: ['Click an atom or empty space', 'Type; Esc to finish'], keys: [['Ctrl', 'Follow a link']] },
   element: { what: 'Click atoms to change them to the element selected in the periodic table, or empty space to add one.', steps: ['Choose an element', 'Click atoms'], keys: [] },

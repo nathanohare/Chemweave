@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 //
-// A workspace asks before it reads files on a computer other than its own, unless the person saved
-// it here. Every file here is built in the test; the disk is a map.
+// Decision (#1750): a workspace asks before it reads files on a computer other than its own, unless the
+// person saved it here. Every file here is built in the test; the disk is a map.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const disk = new Map<string, Uint8Array>();
 const reads: string[] = [];
+/** The text files written. */
+const written: string[] = [];
 /** Paths on another computer though not written as a share's: a mapped drive, a mounted share, a link to one. */
 const far = vi.hoisted(() => ({ of: (_p: string): boolean => false }));
 vi.mock('@tauri-apps/api/core', () => ({
@@ -22,21 +24,22 @@ vi.mock('@tauri-apps/api/core', () => ({
     if (cmd === 'path_on_network') return far.of(a.path);
     if (cmd === 'who_am_i') return { user: 'jdoe', host: 'EXAMPLE-PC' };
     if (cmd === 'file_held') return false;
+    if (cmd === 'write_text_file') written.push(a.contents);
     if (cmd === 'file_stamp' || opts) return null;
     return null;
   },
 }));
 const dialog = vi.hoisted(() => ({ ask: vi.fn(async (_title: string, _message: string) => 'cancel') }));
-vi.mock('../src/ui/ask', () => ({ ask: async () => null, askChoice: dialog.ask }));
+vi.mock('../../src/ui/ask', () => ({ ask: async () => null, askChoice: dialog.ask }));
 
-import { Doc } from '../src/model';
-import { newDocument } from '../src/document/document';
-import { Workspace, type WorkspaceHooks } from '../src/workspace';
-import { writeCdxml } from '../src/io/cdxml-write';
-import { workspaceText } from '../src/io/workspace-file';
-import { mountOf, shareHost } from '../src/io/path-name';
-import { onOtherComputerThan } from '../src/io/network-place';
-import { isOwnWorkspace, rememberOwnWorkspace } from '../src/io/own-workspaces';
+import { Doc } from '../../src/model';
+import { newDocument } from '../../src/document/document';
+import { Workspace, type WorkspaceHooks } from '../../src/workspace';
+import { writeCdxml } from '../../src/io/cdxml-write';
+import { workspaceText } from '../../src/io/workspace-file';
+import { foldDots, mountOf, shareHost } from '../../src/io/path-name';
+import { onOtherComputerThan } from '../../src/io/network-place';
+import { isOwnWorkspace, rememberOwnWorkspace } from '../../src/io/own-workspaces';
 
 const measure = (t: string, s: number) => t.length * s * 0.5;
 const realAgent = navigator.userAgent;
@@ -78,7 +81,7 @@ async function open(path: string, files: string[], link = false): Promise<string
   return [...reads];
 }
 
-describe('A workspace the person opens ▸ files on another computer', () => {
+describe('decision: a workspace the person opens ▸ files on another computer', () => {
   const SHARE = '\\\\server\\share\\b.cdxml';
 
   it('received: asks before it reads one, and reads none of them on No', async () => {
@@ -105,6 +108,11 @@ describe('A workspace the person opens ▸ files on another computer', () => {
   it('opened from a link: asks for files on its own shared drive too', async () => {
     expect(await open('\\\\server\\share\\P.ciworkspace', [SHARE], true)).toEqual([]);
     expect(dialog.ask).toHaveBeenCalledTimes(1);
+    // (a yes is for that link alone)
+    dialog.ask.mockResolvedValue('open');
+    expect(await open('C:\\Downloads\\P.ciworkspace', [SHARE], true)).toEqual([SHARE]);
+    dialog.ask.mockResolvedValue('cancel');
+    expect(await open('C:\\Downloads\\P.ciworkspace', [SHARE])).toEqual([]);
   });
 
   it('asks once for a workspace said yes to, and again when it lists something else', async () => {
@@ -124,11 +132,12 @@ describe('A workspace the person opens ▸ files on another computer', () => {
     const ws = workspace();
     await ws.openWorkspace(workspaceText({ tabs: [{ file: SHARE }], active: 0 }), '\\\\server\\share\\P.ciworkspace');
     expect(await ws.saveWorkspace('C:\\Work\\Mine.ciworkspace', { copyIn: false, saveChanges: false })).toBe(true);
-    const kept = JSON.parse(localStorage.getItem('chem-illustrator.workspaces.own')!) as [string, string][];
-    expect(kept[0][1]).toContain('server');
+    const text = written.find((t) => t.includes('b.cdxml'))!;
+    expect(text).toContain('server');
+    expect(localStorage.getItem('chem-illustrator.workspaces.own')).not.toContain('b.cdxml');
     dialog.ask.mockClear();
     reads.length = 0;
-    await workspace().openWorkspace(kept[0][1], 'C:\\Work\\Mine.ciworkspace');
+    await workspace().openWorkspace(text, 'C:\\Work\\Mine.ciworkspace');
     expect(reads).toContain(SHARE);
     expect(dialog.ask).not.toHaveBeenCalled();
   });
@@ -143,6 +152,10 @@ describe('Which files are on another computer than the workspace', () => {
     for (const p of ['/home/jdoe/a', '\\\\server\\share\\a', 'a']) expect(mountOf(p), p).toBeNull();
   });
 
+  it('follows the .. parts of a path', () => {
+    for (const [p, q] of [['/Volumes/A/../B/./f', '/Volumes/B/f'], ['C:\\a\\..\\b\\f', 'C:\\b\\f'], ['\\\\server\\share\\a\\..\\f', '\\\\server\\share\\f'], ['/../../f', '/f']]) expect(foldDots(p), p).toBe(q);
+  });
+
   it('does not take two links on this computer\'s own drive for one place, nor a way out of the folder for the folder', async () => {
     // C:\LinkA and C:\LinkB lead to shares; the drive itself is this computer's
     far.of = (p) => /^c:\\link/i.test(p);
@@ -150,7 +163,8 @@ describe('Which files are on another computer than the workspace', () => {
       .toEqual(['C:\\LinkB\\b.cdxml', 'C:\\LinkAB\\c.cdxml', 'C:\\LinkA\\..\\LinkB\\d.cdxml']);
     agent('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)');
     far.of = (p) => p.startsWith('/Volumes/');
-    expect(await onOtherComputerThan('/Volumes/Lab/w/P.ciworkspace', ['/Volumes/Lab/a.cdxml', '/Volumes/Other/b.cdxml', '/Users/jdoe/c.cdxml'])).toEqual(['/Volumes/Other/b.cdxml']);
+    expect(await onOtherComputerThan('/Volumes/Lab/w/P.ciworkspace', ['/Volumes/Lab/a.cdxml', '/Volumes/Other/b.cdxml', '/Users/jdoe/c.cdxml', '/Volumes/Lab/w/../d.cdxml', '/Volumes/Lab/../Other/e.cdxml', '/Volumes/Lab/w/../../Other/f.cdxml']))
+      .toEqual(['/Volumes/Other/b.cdxml', '/Volumes/Lab/../Other/e.cdxml', '/Volumes/Lab/w/../../Other/f.cdxml']);
   });
 
   it('keeps the latest 40 workspaces, and forgets a damaged list', () => {

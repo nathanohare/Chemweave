@@ -625,7 +625,9 @@ export class KnowledgeBaseWindow {
     if (!this.search.value.trim() || (!this.current.noSearch && this.matches(this.current).length)) return;
     // (one that has it, only not for the NMR solvent chosen: it stays, saying which solvents it has)
     if (!this.current.noSearch && this.absentSolvent(this.current) && this.matches(this.current, false).length) return;
-    const other = this.tables.find((t) => !t.noSearch && this.matches(t, false).length);
+    // (first one with rows to show, then one that has it for another NMR solvent)
+    const searched = this.tables.filter((t) => !t.noSearch);
+    const other = searched.find((t) => this.matches(t).length) ?? searched.find((t) => this.matches(t, false).length);
     if (other) { this.current = other; this.picked = {}; }
   }
 
@@ -794,8 +796,11 @@ export class KnowledgeBaseWindow {
   private filtersFor(t: KbTable): Record<string, string> {
     const col = solventColumn(t);
     if (!col || this.picked[col.key] !== undefined || !this.nmrSolvent) return this.picked;
+    const has = filterValues(t, col.key), here = matchSolvent(has, this.nmrSolvent);
+    // (a column with nothing in it, or one that lists the impurities under "Solvent", acetone and ethyl acetate, says nothing of the solvent a shift was taken in)
+    if (here === null && (!has.length || (col === t.columns[0] && !has.some(looksDeuterated)))) return this.picked;
     // (a table without that solvent shows no rows, as another solvent's shifts could pass for a match: showTable says which it has)
-    return { ...this.picked, [col.key]: matchSolvent(filterValues(t, col.key), this.nmrSolvent) ?? this.nmrSolvent };
+    return { ...this.picked, [col.key]: here ?? this.nmrSolvent };
   }
 
   /** What to say in place of the rows of an impurity table without the NMR solvent chosen: the solvents it has. */
@@ -805,7 +810,7 @@ export class KnowledgeBaseWindow {
     const has = filterValues(t, col.key);
     if (!has.length || has.includes(v) || matchSolvent(has, v)) return null;
     const names = has.slice(0, 12).map((x) => prettyChem(x)).join(', ');
-    return `${prettyChem(t.title)} has no shifts in ${prettyChem(v)}. It has them in ${names}${has.length > 12 ? ` and ${has.length - 12} more` : ''}: pick one under NMR taken in.`;
+    return `${prettyChem(t.title)} has no shifts in ${prettyChem(v)}. It has them in ${names}${has.length > 12 ? ` and ${has.length - 12} more` : ''}: choose one under NMR taken in.`;
   }
 
   /** A table's layout of its columns (widths, order) as the user left it. */
@@ -1296,6 +1301,9 @@ export class KnowledgeBaseWindow {
 
   private async copy(): Promise<void> {
     const t = this.current;
+    // (nothing to copy: why the table shows no rows is said instead)
+    const none = this.matches(t).length ? null : this.absentSolvent(t);
+    if (none) { this.host.flash(none); return; }
     // the rows in the order shown and the columns in the order the user put them (Look up left out)
     const sorted = this.sortedMatches(t);
     // (a table in groups is copied group by group, as the window shows it: the rows of a folded

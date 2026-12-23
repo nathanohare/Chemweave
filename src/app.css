@@ -4822,7 +4822,7 @@ dialog.crystal-dialog .crystal-canvas:not([tabindex='0']) { cursor: default; }
 /* Insert > Cover Page: each design's first page, as a sheet of paper */
 .gal-cover { display: block; height: auto; border: 1px solid var(--line); background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
 .rb-gal-menu .gal-grid { display: grid; grid-template-columns: repeat(3, auto); gap: 4px; padding: 2px; }
-.ribbon .rb-gal-menu button.gal-it { display: flex; align-items: center; gap: 10px; padding: 4px 8px 4px 4px; border: 1px solid transparent; border-radius: var(--r-control); text-align: left; line-height: 1.25; }
+.ribbon .rb-gal-menu button.gal-it { display: flex; align-items: center; gap: 10px; padding: 4px 8px 4px 4px; border: 1px solid transparent; border-radius: var(--r-ctl, 3px); text-align: left; line-height: 1.25; }
 .ribbon .rb-gal-menu .gal-grid button.gal-it { flex-direction: column; gap: 3px; padding: 5px 6px; text-align: center; min-width: 76px; }
 .ribbon .rb-gal-menu button.gal-it.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .ribbon .rb-gal-menu button.gal-plain { padding-left: 10px; }

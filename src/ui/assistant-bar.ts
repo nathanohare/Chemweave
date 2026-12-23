@@ -315,7 +315,10 @@ export class AssistantBar {
     s.value = this.wholeFor(tab);
     s.addEventListener('change', () => {
       if (this.host.tab() !== tab) { void this.reread(); return; }
+      const on = this.items.some((i) => i.id === 'document' && i.on);
       this.whole.set(tab, s.value as WholeDocument);
+      // (stays on: on now, it isn't turned off by choosing so)
+      if (s.value === 'stay' && on) this.choices.set(tab, (this.choices.get(tab) ?? new Map<SendItem['id'], boolean>()).set('document', true));
       // (on from now on: whatever it was turned off for before)
       if (s.value === 'always') this.choices.get(tab)?.delete('document');
       void this.reread();
@@ -343,6 +346,8 @@ export class AssistantBar {
 
   private drawChips(): void {
     const c = this.chips;
+    // (made again: the keys stay on the list of when the whole document is sent)
+    const had = document.activeElement instanceof HTMLSelectElement && c.contains(document.activeElement);
     c.replaceChildren(h('span', 'ai-muted', 'Will send:'));
     for (const it of this.items) {
       const b = button(it.label, () => {
@@ -356,7 +361,11 @@ export class AssistantBar {
       }, 'ai-chip' + (it.on ? '' : ' off'), (it.on ? 'Sent with your question. Click to leave it out.' : 'Left out. Click to send it.') + '\n\n' + it.text.slice(0, 600) + (it.text.length > 600 ? '…' : ''));
       b.setAttribute('aria-pressed', String(it.on));
       c.append(b);
-      if (it.id === 'document' && this.itemsTab) c.append(this.wholeSelect(this.itemsTab));
+      if (it.id === 'document' && this.itemsTab) {
+        const s = this.wholeSelect(this.itemsTab);
+        c.append(s);
+        if (had) s.focus({ preventScroll: true });
+      }
     }
     c.append(h('span', 'ai-chip fixed', 'your question'));
     const p = this.host.prefs();

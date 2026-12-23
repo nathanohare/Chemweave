@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 //
-// The Assistant's whole document: off after each question, on until turned off, or on whenever no text
+// Decision (#1750): the Assistant's whole document is off after each question unless Settings, or the list
+// beside it for the file in front, says otherwise: off after each question, on until turned off, or on whenever no text
 // is selected, as Settings has it or as set in the Assistant for the file in front.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AssistantBar, type AssistantHost } from '../src/ui/assistant-bar';
-import { clearRequestLog, type SendItem } from '../src/ai/assistant';
-import { DEFAULT_AI, parseAiPrefs, wholeDocumentOf, wholeDocumentPrefs, type AiPrefs, type WholeDocument } from '../src/ai/link';
+import { AssistantBar, type AssistantHost } from '../../src/ui/assistant-bar';
+import { clearRequestLog, type SendItem } from '../../src/ai/assistant';
+import { DEFAULT_AI, parseAiPrefs, wholeDocumentOf, wholeDocumentPrefs, type AiPrefs, type WholeDocument } from '../../src/ai/link';
 
 afterEach(() => { vi.unstubAllGlobals(); clearRequestLog(); document.body.replaceChildren(); });
 
@@ -45,7 +46,7 @@ function setup(whole: WholeDocument) {
   return { bar, at, sent, chip, on, list, ask, choose };
 }
 
-describe('Assistant ▸ whole document', () => {
+describe('decision: Assistant ▸ whole document', () => {
   it('off after each question: sent with the one it was turned on for only', async () => {
     const s = setup('once');
     await s.bar.show();
@@ -96,6 +97,17 @@ describe('Assistant ▸ whole document', () => {
     await s.ask();
     expect(s.list().value).toBe('always');
     expect(s.sent).toEqual(['whole', 'no', 'whole']);
+  });
+
+  it('is not turned off by choosing that it stays on, and the list keeps the keys', async () => {
+    const s = setup('always');
+    document.body.append(s.bar.el);
+    await s.bar.show();
+    s.list().focus();
+    await s.choose('stay');
+    expect(document.activeElement).toBe(s.list());
+    await s.ask();
+    expect(s.sent).toEqual(['whole']);
   });
 
   it('is kept in the settings, one that sent it with every question still doing so', () => {

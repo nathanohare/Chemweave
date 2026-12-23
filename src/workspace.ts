@@ -2138,7 +2138,8 @@ export class Workspace {
     const farSet = new Set(far);
     const one = far.length === 1;
     const farOk = !far.length || await askOpen(one ? 'Open This File?' : 'Open These Files?', `${shownPath(baseName(path))} lists ${one ? 'a file' : 'files'} on another computer on the network:\n\n${far.slice(0, 5).map(shownPath).join('\n')}${far.length > 5 ? `\n…and ${far.length - 5} more` : ''}\n\nOpen ${one ? 'it' : 'them'}? Only open files you trust, from computers you trust.`);
-    if (far.length && farOk) rememberOwnWorkspace(path, text);
+    // (not one a link opened: a yes there is for that link alone)
+    if (far.length && farOk && this.fromLink === 0) rememberOwnWorkspace(path, text);
     const leftClosed: string[] = [], failed: string[] = [], copies: string[] = [];
     // Each file opens behind the tab showing, never coming to the front, so none is drawn,
     // recalculated or analyzed as it opens: only the tab the workspace was showing is, at the end. Each
