@@ -9,7 +9,9 @@
 // only to the service it is for; in a browser it stays in this tab, or in this browser's storage
 // if the person asks for it to be remembered.
 
+import { trimEndChars } from '../text/space-runs';
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { shownUrl, webHost } from '../web-error';
 
 export type AiProvider = 'none' | 'anthropic' | 'openai' | 'gemini' | 'compatible';
 
@@ -83,7 +85,7 @@ export interface AiQuestion {
 /** The address requests go to (no trailing slash). */
 export function aiBase(p: AiPrefs): string {
   if (p.provider === 'none') return '';
-  return (p.provider === 'compatible' ? p.base : PROVIDERS[p.provider].base).replace(/\/+$/, '');
+  return trimEndChars((p.provider === 'compatible' ? p.base : PROVIDERS[p.provider].base), '/');
 }
 
 export function aiModel(p: AiPrefs): string {
@@ -93,7 +95,7 @@ export function aiModel(p: AiPrefs): string {
 /** "Claude (Anthropic), claude-sonnet-5-5", for messages. */
 export function aiName(p: AiPrefs): string {
   if (p.provider === 'none') return 'No AI model';
-  const name = p.provider === 'compatible' ? (safeHost(p.base) || 'Other') : PROVIDERS[p.provider].name;
+  const name = p.provider === 'compatible' ? (webHost(p.base) || 'Other') : PROVIDERS[p.provider].name;
   return `${name}, ${aiModel(p)}`;
 }
 
@@ -112,11 +114,7 @@ export function localOnlyBlock(p: AiPrefs): string | null {
   if (!p.localOnly || p.provider === 'none') return null;
   const base = aiBase(p);
   return isLocalAddress(base) ? null
-    : `Local only is on, so nothing is sent to ${safeHost(base) || 'that service'}. Link a model on this computer (Ollama or LM Studio, under Other) in Edit ▸ Settings ▸ AI and Online, or turn Local only off there.`;
-}
-
-function safeHost(url: string): string {
-  try { return new URL(url).host; } catch { return ''; }
+    : `Local only is on, so nothing is sent to ${webHost(base) || 'that service'}. Link a model on this computer (Ollama or LM Studio, under Other) in Edit ▸ Settings ▸ AI and Online, or turn Local only off there.`;
 }
 
 /** A request to the service, before the key is added: the path after the base, and the body. */
@@ -196,9 +194,30 @@ function errorText(reply: unknown): string | null {
   return null;
 }
 
-/** The request listing the models this key can use. */
-export function modelsRequest(p: AiPrefs): AiRequest {
-  return { method: 'GET', path: p.provider === 'anthropic' ? '/v1/models?limit=100' : '/models' };
+/**
+ * The request listing the models this key can use: the first page, or the one `after` names
+ * (nextModels). Gemini gives 50 a page unless asked for more, at most 1000
+ * (https://ai.google.dev/api/models#v1beta.models.list), and Claude 20, at most 1000
+ * (https://platform.claude.com/docs/en/api/http/models/list). OpenAI gives the whole list at once
+ * (https://developers.openai.com/api/reference/resources/models/methods/list), and the services
+ * that copy it are asked the same.
+ */
+export function modelsRequest(p: AiPrefs, after = ''): AiRequest {
+  const next = encodeURIComponent(after);
+  if (p.provider === 'anthropic') return { method: 'GET', path: `/v1/models?limit=1000${after ? `&after_id=${next}` : ''}` };
+  if (p.provider === 'gemini') return { method: 'GET', path: `/models?pageSize=1000${after ? `&pageToken=${next}` : ''}` };
+  return { method: 'GET', path: '/models' };
+}
+
+/**
+ * What names the next page of the list of models, '' when this was the last, or null when the reply
+ * says there is another but doesn't name it (the same pages as modelsRequest).
+ */
+export function nextModels(p: AiPrefs, reply: unknown): string | null {
+  const r = reply as any;
+  if (p.provider === 'gemini') return typeof (r?.nextPageToken ?? '') === 'string' ? r?.nextPageToken ?? '' : null;
+  if (p.provider !== 'anthropic' || r?.has_more !== true) return '';
+  return (typeof r.last_id === 'string' && r.last_id) || null;
 }
 
 export function modelNames(p: AiPrefs, reply: unknown): string[] {
@@ -419,7 +438,7 @@ async function send(p: AiPrefs, req: AiRequest): Promise<unknown> {
       // fetch says only "Failed to fetch": nothing there, no network, or the service refused this page
       if (e instanceof TypeError) {
         const here = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(base);
-        throw new Error(`Could not reach the AI service at ${base}. Check that it is running and the address is right` +
+        throw new Error(`Could not reach the AI service at ${shownUrl(base)}. Check that it is running and the address is right` +
           (here ? '; a model on this computer (Ollama, LM Studio) must also allow requests from this page (for Ollama, its OLLAMA_ORIGINS setting).' : ', and that this computer is online.') +
           (p.localOnly ? ' Local only does not follow a redirect to another address.' : ''));
       }
@@ -446,7 +465,27 @@ export async function aiAsk(p: AiPrefs, q: AiQuestion): Promise<string> {
   return answerText(p, await send(p, questionRequest(p, q)));
 }
 
-/** The models this key can use, for the list in Settings (empty when the service doesn't say). */
+/** The most pages of models read (of 1000 each), so a service that never says "last page" is given up on. */
+const MODEL_PAGES = 20;
+
+/**
+ * The models this key can use, from every page of the service's list (empty when it doesn't say).
+ * Throws when a page can't be read: part of a list never passes for all of it, as a model on the
+ * missing page would seem not to be offered.
+ */
 export async function aiModels(p: AiPrefs): Promise<string[]> {
-  return modelNames(p, await send(p, modelsRequest(p)));
+  const names = new Set<string>();
+  const asked = new Set<string>();
+  let after = '';
+  for (let i = 0; i < MODEL_PAGES; i++) {
+    const reply = await send(p, modelsRequest(p, after));
+    for (const n of modelNames(p, reply)) names.add(n);
+    const next = nextModels(p, reply);
+    if (next === '') return [...names];
+    // (no name for the page after, or one asked for already: a list going around in circles)
+    if (next === null || asked.has(next)) break;
+    asked.add(next);
+    after = next;
+  }
+  throw new Error('The AI service’s list of models could not be read to its end.');
 }

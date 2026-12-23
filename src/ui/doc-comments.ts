@@ -18,6 +18,8 @@ export interface DocCommentsHost {
   flash(msg: string, ms?: number): void;
   /** Make sure there is a name to put on comments (asks the first time). */
   askName(): Promise<boolean>;
+  /** A comment was changed, as a step of Undo (a table cell or box may be typed into meanwhile). */
+  changed?(): void;
   /** What a card's buttons do, when not the file's own comments (an SI project's flags): null for the usual. */
   actions?(id: number): ThreadActions | null;
   /** A card's label, its class, and who can be @mentioned (an SI project's flags). */
@@ -64,6 +66,8 @@ export class DocComments {
   private layer: HTMLDivElement;
   private built: { sig: string; active: number | null; editing: number | null; shown: boolean; narrow: boolean } | null = null;
   private cards = new Map<number, HTMLElement>();
+  /** How far down each stretch of commented text starts in this layout: worked out once, not at every scroll (each looks through all the lines). */
+  private tops: { lay: object | null; y: Map<string, number> } = { lay: null, y: new Map() };
   /** The other cards in the column (set by the original pictures beside figures). */
   extras: () => ColumnCard[] = () => [];
 
@@ -180,11 +184,15 @@ export class DocComments {
       if (active) col.active = col.cards.length;
       col.cards.push(card);
     };
+    const lay = this.view.file?.layout() ?? null;
+    if (this.tops.lay !== lay) this.tops = { lay, y: new Map() };
     for (const p of list) {
       const card = this.cards.get(p.id);
       if (!card) continue;
-      const r = this.view.rangeRects(p.start, p.end)[0];
-      add(card, r?.y1 ?? 0, p.id === this.active);
+      const key = `${p.start},${p.end}`;
+      let y = this.tops.y.get(key);
+      if (y === undefined) this.tops.y.set(key, y = this.view.rangeRects(p.start, p.end)[0]?.y1 ?? 0);
+      add(card, y, p.id === this.active);
     }
     const extras = new Set<HTMLElement>();
     for (const e of extra) { extras.add(e.el); add(e.el, e.y, false); }
@@ -231,8 +239,10 @@ export class DocComments {
 
   // ---------------------------------------------------------------- changes
 
-  private change(t: DocText, kind: string | null): void {
-    this.file!.ed.update(t, kind);
+  private change(t: DocText, kind: string | null): boolean {
+    const made = this.file!.ed.update(t, kind);
+    if (made && kind !== null) this.h.changed?.();
+    return made;
   }
 
   private withComments(t: DocText, comments: Record<number, CommentThread>): DocText {
@@ -275,6 +285,8 @@ export class DocComments {
         if (this.file !== f) return;
         this.setThread(id, (c) => ({ ...c, replies: [...(c.replies ?? []), note(text, runs)] }), 'Reply to Comment');
         this.active = id;
+        // (built again even when the reply was refused, in a protected document: its box is done with)
+        this.built = null;
         this.update();
       },
       removeReply: (i) => this.setThread(id, (c) => ({ ...c, replies: (c.replies ?? []).filter((_, k) => k !== i) }), 'Delete Reply'),
@@ -299,10 +311,13 @@ export class DocComments {
     const id = nextCommentId(f.t.comments);
     const c: CommentThread = { author: reviewAuthor() || 'Author', date: revisionDate(), text: '' };
     const t = this.withComments({ ...f.t, runs: markComment(f.t.runs, span[0], span[1], id) }, { ...f.t.comments, [id]: c });
+    // (set first: making the change shows the cards)
+    const was = { shown: this.shown, active: this.active, editing: this.editing };
     this.shown = true;
     this.active = id;
     this.editing = id;
-    this.change(t, 'New Comment');
+    // refused (a protected document): there is no such comment to look at or type in
+    if (!this.change(t, 'New Comment')) Object.assign(this, was);
     this.update();
   }
 
@@ -311,8 +326,9 @@ export class DocComments {
     const f = this.file;
     if (!f || id === null || !f.t.comments?.[id]) { if (id === null) this.h.flash('Click in commented text, or on a comment card, first.'); return; }
     const { [id]: _, ...rest } = f.t.comments;
+    const was = this.active;
     if (this.active === id) this.active = null;
-    this.change(this.withComments({ ...f.t, runs: unmarkComment(f.t.runs, id) }, rest), kind);
+    if (!this.change(this.withComments({ ...f.t, runs: unmarkComment(f.t.runs, id) }, rest), kind)) this.active = was;
     this.update();
   }
 
@@ -322,8 +338,9 @@ export class DocComments {
     if (!f || !f.t.comments) { this.h.flash('There are no comments.'); return; }
     let runs = f.t.runs;
     for (const id of Object.keys(f.t.comments)) runs = unmarkComment(runs, Number(id));
+    const was = this.active;
     this.active = null;
-    this.change({ ...f.t, runs, comments: undefined }, 'Delete All Comments');
+    if (!this.change({ ...f.t, runs, comments: undefined }, 'Delete All Comments')) this.active = was;
     this.update();
   }
 

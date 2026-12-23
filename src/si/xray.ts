@@ -4,6 +4,7 @@
 // compiler, which prints the drawing as a live crystal structure (double-click it to turn it,
 // change its style or labels) with its caption, and the table when the section prints it.
 
+import { trimEndChars } from '../text/space-runs';
 import { readCif, type CifBlock } from '../chem/cif';
 import { CrystalError, crystalTable, grow, MAX_ATOMS, structureFromCif, type M3 } from '../chem/crystal';
 import { bestRotation, crystalShapes, defaultView, shapesBounds, specAtoms, type CrystalSpec, type LabelPlace, type XView } from '../design/xray';
@@ -121,7 +122,7 @@ export function xrayDrawing(block: CifBlock, stored: Json, maxW: number): { spec
     return { spec, w: Math.round(w * 10) / 10, h: Math.round(h * 10) / 10 };
   } catch (e) {
     // (a fragment, as xrayBlock's: the callers end the sentence, so a message's own full stop is left off)
-    return { error: e instanceof CrystalError ? e.message.trim().replace(/\.+$/, '') : 'its CIF could not be read' };
+    return { error: e instanceof CrystalError ? trimEndChars(e.message.trim(), '.') : 'its CIF could not be read' };
   }
 }
 

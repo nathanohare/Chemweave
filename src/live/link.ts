@@ -53,6 +53,19 @@ export interface LiveDrawing {
   cdxml: string;
   /** The front tab only: the selected structures as SMILES. */
   selected: string[];
+  /** What the SMILES can't say of the selected structures (structuresSmiles). */
+  selectedNote?: string;
+}
+
+/**
+ * The open tab with a name (else the same name without the spaces round it, or in other letter
+ * cases); of several, the one in front (`front`), else the first. No name at all: the one in front.
+ */
+export function tabNamed<T extends { name: string }>(name: string, tabs: readonly T[], front: T | undefined): T | undefined {
+  const pick = (is: (t: T) => boolean) => (front && is(front) ? front : tabs.find(is));
+  const want = name.trim();
+  if (!want) return front;
+  return pick((t) => t.name === name) ?? pick((t) => t.name.trim() === want) ?? pick((t) => t.name.trim().toLowerCase() === want.toLowerCase());
 }
 
 /**
@@ -63,7 +76,7 @@ export interface LiveDrawing {
 export function siTabProblem(which: unknown, tabs: LiveTab[]): string | null {
   const front = tabs.find((t) => t.front);
   const named = typeof which === 'number' ? tabs.find((t) => t.index === which)
-    : typeof which === 'string' && which.trim() ? tabs.find((t) => t.name === which.trim()) ?? tabs.find((t) => t.name.toLowerCase() === which.trim().toLowerCase())
+    : typeof which === 'string' ? tabNamed(which, tabs, front)
     : front;
   if (!named) return `No tab ${typeof which === 'number' ? `number ${which}` : `named "${String(which)}"`} is open. Open tabs: ${tabs.map((t) => `${t.index}. ${t.name}`).join('; ')}.`;
   if (named.kind !== 'SI Project') return `${named === front ? 'The tab in front' : 'The tab'}, "${named.name}", is a ${named.kind}, not an SI Project${named === front ? ': ask the person to bring the SI Project to the front' : ''}. Nothing was saved.`;
@@ -159,7 +172,7 @@ export interface LiveHost {
   /** An open SI Project (`tab` as for read; null: the one in front, or the only one open), or one compound or section of it (src/si/live-si.ts). */
   siRead(tab: string | number | null, what: SiReadWhat): Promise<Record<string, unknown>>;
   /** A change to the SI Project in front, as one step of Undo: what was done. `args` as the request gave them, checked there. */
-  siChange(op: SiChange, args: Record<string, unknown>, who: string): Promise<string>;
+  siChange(op: SiChange, args: Record<string, unknown>, who: string, stopped?: () => string | null): Promise<string>;
   /**
    * Ask the person whether this assistant may use the link; without `canRemember`, no Always Allow
    * (an assistant that gave no name). `stop` is aborted when the answer is no longer wanted (the
@@ -268,6 +281,15 @@ export function admit(call: unknown, host: LiveHost, s: LiveSession, now = Date.
   return { answer: { error: waitingFor(who), waiting: true } };
 }
 
+/** Why a request admit() let through may no longer be carried out, as its answer, or null when it may. */
+function stopped(a: Admitted, host: LiveHost, s: LiveSession, arrived: number): { error: string; refused?: true } | null {
+  if (!host.prefs().on || s.round !== a.round) return { error: OFF };
+  // (Always Allow unchecked in settings meanwhile)
+  if (!allowedNow(a.who, host, s)) return { error: `${a.who} is no longer allowed to use the open window in Chemweave, so nothing was done.`, refused: true };
+  if (Date.now() - arrived > REQUEST_LIFE_MS) return { error: 'This request waited too long in Chemweave, so it was not carried out. Send it again.' };
+  return null;
+}
+
 /**
  * Carry out a request admit() let through: { ...result } or { error }. `arrived` is when it came
  * (Date.now()); one that waited behind others for more than REQUEST_LIFE_MS is not done, since the
@@ -275,10 +297,8 @@ export function admit(call: unknown, host: LiveHost, s: LiveSession, now = Date.
  */
 export async function carryOut(a: Admitted, host: LiveHost, s: LiveSession, arrived = Date.now()): Promise<Record<string, unknown>> {
   const { call, who } = a;
-  if (!host.prefs().on || s.round !== a.round) return { error: OFF };
-  // (Always Allow unchecked in settings meanwhile)
-  if (!allowedNow(who, host, s)) return { error: `${who} is no longer allowed to use the open window in Chemweave, so nothing was done.`, refused: true };
-  if (Date.now() - arrived > REQUEST_LIFE_MS) return { error: 'This request waited too long in Chemweave, so it was not carried out. Send it again.' };
+  const stop = stopped(a, host, s, arrived);
+  if (stop) return stop;
   try {
     switch (call.op) {
       case 'tabs': return { tabs: host.tabs() };
@@ -302,7 +322,8 @@ export async function carryOut(a: Admitted, host: LiveHost, s: LiveSession, arri
       }
       case 'si-set-field': case 'si-add-nmr': case 'si-flag': {
         const { op, client: _client, ...args } = call;
-        return { done: await host.siChange(op as SiChange, args, who) };
+        // (asked again when its turn comes in the project's own queue, just before anything is written)
+        return { done: await host.siChange(op as SiChange, args, who, () => stopped(a, host, s, arrived)?.error ?? null) };
       }
       default: return { error: 'The request was not understood.' };
     }

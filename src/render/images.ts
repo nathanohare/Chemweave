@@ -3,9 +3,10 @@
 // a redraw is asked for when it arrives. Windows metafiles (EMF, from MestReNova, Excel and
 // Office) are kept as they are, and shown through an SVG copy so they stay sharp.
 
+import { canvasPngUrl } from './canvas-url';
 import { emfToSvg, emfSize } from './emf-read';
 import { startsAsSvg } from '../io/cdxml-sniff';
-import { rasterSize } from './image-header';
+import { dibAsBmp, rasterSize, shownJpegSize } from './image-header';
 
 interface Entry { img: HTMLImageElement; ready: boolean; failed: boolean; /** The turn it was last asked for in (see `paintTurn`). */ used?: number }
 
@@ -99,9 +100,12 @@ export function picturesMissed(): number { return missed; }
 
 const shown = new Map<string, string | null>();
 
-/** What a browser can show for a picture: EMF pictures become SVG (null when that can't be done). */
+/**
+ * What a browser can show for a picture: EMF pictures become SVG (null when that can't be done). A
+ * picture is its own data here (or a blob made from it), so any other text is no picture: null.
+ */
 export function showableSrc(src: string): string | null {
-  if (!src.startsWith('data:image/x-emf')) return src;
+  if (!src.startsWith('data:image/x-emf')) return /^(?:data|blob):/i.test(src) ? src : null;
   let s = shown.get(src);
   if (s === undefined) {
     try {
@@ -183,9 +187,8 @@ export function rasterPng(src: string, w: number, h: number, background?: string
     if (ctx) {
       if (background) { ctx.fillStyle = background; ctx.fillRect(0, 0, c.width, c.height); }
       ctx.drawImage(img, 0, 0, c.width, c.height);
-      out = c.toDataURL('image/png');
+      out = canvasPngUrl(c);
     }
-    if (!out?.startsWith('data:image/png')) out = null;
   } catch {
     out = null;
   }
@@ -248,10 +251,11 @@ export function fromDataUrl(src: string): { mime: string; bytes: Uint8Array; ext
 
 /**
  * A picture's data URL that also names the extension it had in the file it came from (a kind
- * Office's usual list lacks, such as HEIC or HD Photo), so it is saved back under that name.
+ * Office's usual list lacks, such as HEIC or HD Photo), so it is saved back under that name. A packed
+ * DIB (no file header, as Office files save a .dib) gets one, as a page shows no other.
  */
 export function pictureDataUrl(bytes: Uint8Array, mime: string, ext: string | undefined): string {
-  const url = dataUrl(bytes, mime);
+  const url = dataUrl(mime === 'image/bmp' && !(bytes[0] === 0x42 && bytes[1] === 0x4d) ? dibAsBmp(bytes) ?? bytes : bytes, mime);
   return ext && /^[a-z0-9]{1,12}$/i.test(ext) ? url.replace(';base64,', `;ext=${ext.toLowerCase()};base64,`) : url;
 }
 
@@ -341,15 +345,27 @@ export function pictureMime(name: string, b: Uint8Array): string | null {
   // a Windows enhanced metafile: record type 1, then " EMF" 40 bytes in
   if (at(0, 1, 0, 0, 0) && at(40, 0x20, 0x45, 0x4d, 0x46)) return 'image/x-emf';
   const head = new TextDecoder().decode(b.subarray(0, 65536));
-  if (/<svg[\s>]/i.test(head.slice(0, 2000)) || startsAsSvg(head)) return 'image/svg+xml';
+  // (<svg as its root: a web page or text with a drawing in it is no picture; a damaged .svg goes by its name)
+  if (startsAsSvg(head)) return 'image/svg+xml';
   return BY_EXTENSION[name.toLowerCase().split('.').pop() ?? ''] ?? null;
 }
 
-/** A picture's size in pixels, from its header. */
+/** The resolutions a picture's file is believed at, in dots per inch: from a coarse banner's to well above a film or drum scan's (6400, 9600, 12,000). */
+const DPI_LEAST = 10, DPI_MOST = 30_000;
+/**
+ * A resolution a picture's file gives (a PNG's pHYs chunk, a JPEG's JFIF density), or null when it can't be one:
+ * a density of 1 a meter, or billions, is a mistake of the program that wrote it, or the scale of what
+ * is pictured (a microscope's), and would size the picture miles wide or too small to see.
+ */
+export function believableDpi(dpi: number): number | null {
+  return dpi >= DPI_LEAST && dpi <= DPI_MOST ? dpi : null;
+}
+
+/** A picture's size in pixels as it is shown, from its header (a photo turned by its Exif orientation: its size upright). */
 export function imageSize(b: Uint8Array, mime: string): { w: number; h: number } | null {
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   try {
-    const raster = rasterSize(b, mime);
+    const raster = mime === 'image/jpeg' ? shownJpegSize(b) : rasterSize(b, mime);
     if (raster) return raster;
     if (mime === 'image/x-emf' && b.length > 40) {
       // its intended size (the frame, in hundredths of a millimetre), as pixels at 96 per inch
@@ -358,15 +374,71 @@ export function imageSize(b: Uint8Array, mime: string): { w: number; h: number }
       const w = dv.getInt32(16, true) - dv.getInt32(8, true), h = dv.getInt32(20, true) - dv.getInt32(12, true);
       if (w > 0 && h > 0) return { w, h };
     }
-    if (mime === 'image/svg+xml') return svgSize(new TextDecoder().decode(b.subarray(0, 65536)));
+    if (mime === 'image/svg+xml') {
+      // (the root of a file with a long comment or DOCTYPE before it is past the first 64 KB: read on only then)
+      const size = svgSize(new TextDecoder().decode(b.subarray(0, 65536)));
+      return size || b.length <= 65536 ? size : svgSize(new TextDecoder().decode(b.subarray(0, 8 * 1024 * 1024)));
+    }
   } catch {
     return null;
   }
   return null;
 }
 
+/**
+ * The size in points a picture is placed at: `own`, the size it was copied at here, else 96 of its
+ * pixels to the inch; made smaller to fit `room`, keeping its shape.
+ */
+export function placedSize(px: { w: number; h: number }, room: { w: number; h: number }, own?: { w: number; h: number }): { w: number; h: number } {
+  const w = own?.w ?? px.w * 0.75, h = own?.h ?? px.h * 0.75;
+  const k = Math.min(1, room.w / w, room.h / h);
+  return { w: w * k, h: h * k };
+}
+
 /** CSS pixels in one of each unit an SVG's width and height may be given in (CSS Values and Units, 96 px to the inch). */
 const PX_PER: Record<string, number> = { '': 1, px: 1, pt: 96 / 72, pc: 16, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6 };
+
+/**
+ * An SVG's root start tag, or null when the text ends before it. What may stand before the root (XML
+ * 1.0, section 2.8: the declaration, comments, processing instructions and the DOCTYPE) is stepped
+ * over, so an `<svg` written in a comment there isn't taken for it.
+ */
+function svgRootTag(t: string): string | null {
+  let at = 0;
+  // bounded: each turn moves `at` past what it stepped over, up to the end of the text
+  for (;;) {
+    at = t.indexOf('<', at);
+    if (at < 0) return null;
+    let end: number;
+    if (t.startsWith('<!--', at)) { end = t.indexOf('-->', at + 4); if (end < 0) return null; at = end + 3; }
+    else if (t.startsWith('<?', at)) { end = t.indexOf('?>', at + 2); if (end < 0) return null; at = end + 2; }
+    else if (t.startsWith('<!', at)) {
+      // the DOCTYPE, with what its [ ] holds: quoted text and comments there may hold any character
+      let deep = 0, i = at + 2;
+      for (; i < t.length; i++) {
+        const c = t[i];
+        if (c === '"' || c === "'") { i = t.indexOf(c, i + 1); if (i < 0) return null; }
+        else if (t.startsWith('<!--', i)) { i = t.indexOf('-->', i + 4); if (i < 0) return null; i += 2; }
+        else if (c === '[') deep++;
+        else if (c === ']') deep--;
+        else if (c === '>' && deep <= 0) break;
+      }
+      if (i >= t.length) return null;
+      at = i + 1;
+    } else break;
+  }
+  // (from the first element on: a file whose root isn't svg has the first svg in it measured, as before)
+  const rest = t.slice(at), start = rest.search(/<svg\b/i);
+  if (start < 0) return null;
+  // (an attribute's quoted text may hold a ">". Gone through once: a file of thousands of "<svg" with no ">" is not
+  // looked through again from each of them)
+  for (let i = start; i < rest.length; i++) {
+    const c = rest[i];
+    if (c === '>') return rest.slice(start, i + 1);
+    if (c === '"' || c === "'") { i = rest.indexOf(c, i + 1); if (i < 0) return null; }
+  }
+  return null;
+}
 
 /**
  * An SVG's size in pixels, from its root's start tag: its width and height, in their units, as
@@ -375,7 +447,8 @@ const PX_PER: Record<string, number> = { '': 1, px: 1, pt: 96 / 72, pc: 16, in: 
  * percentages, which need a page to mean anything).
  */
 export function svgSize(t: string): { w: number; h: number } | null {
-  const tag = /<svg\b[^>]*>/i.exec(t)?.[0] ?? t;
+  const tag = svgRootTag(t);
+  if (!tag) return null;
   const length = (m: RegExpExecArray | null): number | null => {
     if (!m) return null;
     const k = PX_PER[m[2].toLowerCase()];
@@ -394,19 +467,30 @@ export function svgSize(t: string): { w: number; h: number } | null {
   return null;
 }
 
-/** A picture's pixels read through the browser, at most 16 million of them (for a PDF, an EPS or an EMF); null when it can't be read. */
-export async function imagePixels(src: string): Promise<{ w: number; h: number; rgba: Uint8ClampedArray } | null> {
+/**
+ * A picture's pixels read through the browser, at most 16 million of them (for a PDF, an EPS or an EMF);
+ * null when it can't be read. `reduced`: it has more, so these are made from them. `part`: only what
+ * a crop (fractions cut off each side) leaves, so a small part of a large photo keeps its own pixels
+ * (`part` in what comes back).
+ */
+export async function imagePixels(src: string, part?: { l: number; t: number; r: number; b: number }): Promise<{ w: number; h: number; rgba: Uint8ClampedArray; reduced?: boolean; part?: boolean } | null> {
   const { mime } = fromDataUrl(src);
   if (mime === 'image/x-wmf' || mime === 'image/tiff') return null;
   let img: HTMLImageElement;
   try {
-    img = await loadImage(src);
+    // (a part is read after the whole picture was: from the image loaded then, not decoded again for each crop)
+    const kept = part ? cache.get(src) : undefined;
+    img = kept?.ready && !kept.failed ? kept.img : await loadImage(src);
   } catch {
     return null;
   }
   let w = img.naturalWidth || 300, h = img.naturalHeight || 150;
   // a drawing in SVG (or a Windows metafile, shown as SVG) has no pixels of its own: make plenty so it prints sharply
-  if (mime === 'image/svg+xml' || mime === 'image/x-emf') { const k = 3000 / Math.max(w, h); w *= k; h *= k; }
+  const vector = mime === 'image/svg+xml' || mime === 'image/x-emf';
+  if (vector) { const k = 3000 / Math.max(w, h); w *= k; h *= k; }
+  // (a part only of a picture with pixels of its own, which the part is measured in: a vector one is read whole)
+  const from = part && !vector ? croppedPixels(w, h, part) : null;
+  if (from) ({ w, h } = from);
   const k = Math.min(1, Math.sqrt(16e6 / (w * h)));
   w = Math.max(1, Math.round(w * k));
   h = Math.max(1, Math.round(h * k));
@@ -414,10 +498,10 @@ export async function imagePixels(src: string): Promise<{ w: number; h: number; 
   c.width = w;
   c.height = h;
   const g = c.getContext('2d')!;
-  g.drawImage(img, 0, 0, w, h);
+  if (from) g.drawImage(img, from.x, from.y, from.w, from.h, 0, 0, w, h); else g.drawImage(img, 0, 0, w, h);
   const rgba = g.getImageData(0, 0, w, h).data;
   c.width = c.height = 0;   // (its memory freed now)
-  return { w, h, rgba };
+  return { w, h, rgba, ...(k < 1 ? { reduced: true } : {}), ...(from ? { part: true } : {}) };
 }
 
 /** The cosine and sine of a turn in degrees, exact at right angles (so a quarter turn's picture is not a pixel too big). */

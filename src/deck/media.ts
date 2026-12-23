@@ -5,6 +5,7 @@
 // browser's own video and audio players (deck/playback.ts).
 
 import type { Media } from '../model';
+import { canvasPngUrl } from '../render/canvas-url';
 
 /** The files Insert > Slides > Video takes, by extension, with their types. */
 export const VIDEO_TYPES: Record<string, string> = { mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm' };
@@ -79,7 +80,7 @@ export function speakerPng(): string {
     g.arc(72, 64, r, -Math.PI / 4, Math.PI / 4);
     g.stroke();
   }
-  try { return c.toDataURL('image/png'); } catch { return ''; }
+  return canvasPngUrl(c) ?? '';
 }
 
 /**
@@ -125,7 +126,7 @@ export function filmPng(w = 640, h = 360): string {
   g.moveTo(cx - r * 0.6, cy - r); g.lineTo(cx + r, cy); g.lineTo(cx - r * 0.6, cy + r);
   g.closePath();
   g.fill();
-  try { return c.toDataURL('image/png'); } catch { return ''; }
+  return canvasPngUrl(c) ?? '';
 }
 
 /**
@@ -151,7 +152,7 @@ export function probeVideo(src: string): Promise<{ w: number; h: number; length:
       const c = document.createElement('canvas');
       c.width = w; c.height = h;
       let poster = '';
-      try { c.getContext('2d')?.drawImage(v, 0, 0, w, h); poster = c.toDataURL('image/png'); } catch { /* no picture: grey */ }
+      try { c.getContext('2d')?.drawImage(v, 0, 0, w, h); poster = canvasPngUrl(c) ?? ''; } catch { /* no picture: grey */ }
       finish({ w, h, length: Number.isFinite(v.duration) ? v.duration : 0, poster });
     });
     v.src = url;

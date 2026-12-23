@@ -6,6 +6,7 @@
 
 import { addInfo, foldIntoInfo } from './info-tip';
 import { keepInRange } from './num-range';
+import { mixColour } from '../sheet/conditional';
 import type { Image } from '../deck/deck';
 import {
   type Background, type GradientStop, type PatternId, type TileAlign, type TileMirror,
@@ -221,13 +222,16 @@ export function formatBackground(o: BackgroundDialogOptions): Promise<Background
       const add = document.createElement('button');
       add.type = 'button';
       add.textContent = 'Add Stop';
-      add.title = 'A new color stop between the two farthest apart';
+      add.title = 'A new color stop between the two farthest apart, with a color and transparency between theirs';
       add.addEventListener('click', () => {
         const st = sortedStops(gradient.stops);
         let best = 0;
         for (let i = 1; i < st.length - 1; i++) if (st[i + 1].pos - st[i].pos > st[best + 1].pos - st[best].pos) best = i;
         const a = st[best], b = st[best + 1];
-        gradient = { ...gradient, stops: [...st.slice(0, best + 1), { pos: (a.pos + b.pos) / 2, color: a.color }, ...st.slice(best + 1)] };
+        // (halfway between its neighbors in color and transparency, so the gradient looks as it did until the stop is changed)
+        const clearness = ((a.transparency ?? 0) + (b.transparency ?? 0)) / 2;
+        const mid: GradientStop = { pos: (a.pos + b.pos) / 2, color: mixColour(hex(a.color), hex(b.color), 0.5), ...(clearness ? { transparency: clearness } : {}) };
+        gradient = { ...gradient, stops: [...st.slice(0, best + 1), mid, ...st.slice(best + 1)] };
         buildGradient();
         draw();
       });
@@ -246,8 +250,8 @@ export function formatBackground(o: BackgroundDialogOptions): Promise<Background
     const choose = async () => {
       const got = await o.pickPicture();
       if (got) {
-        // (another picture: the old one's crop, a part of that picture, is not put on it)
-        if (picture) { const { crop: _, ...rest } = picture; picture = { ...rest, src: got.src, px: got.px }; } else picture = { kind: 'picture', src: got.src, px: got.px, fit: 'stretch' };
+        // (another picture: the old one's crop, a part of that picture, and its corrections and color are not put on it)
+        if (picture) { const { crop: _, fx: _fx, ...rest } = picture; picture = { ...rest, src: got.src, px: got.px }; } else picture = { kind: 'picture', src: got.src, px: got.px, fit: 'stretch' };
         buildPicture();
       }
       draw();

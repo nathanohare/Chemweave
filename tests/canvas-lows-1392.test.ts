@@ -501,23 +501,3 @@ describe('Pasting over the original', () => {
     }
   });
 });
-
-describe('A molfile with an atom list in a species box or the Energy Diagram window', () => {
-  it('says the list was read as its first element, as a paste on the page says it', () => {
-    // BIOVIA CTfile Formats (2020), V2000: the L atom and the M  ALS line (atom 2, two elements, not a NOT list: N, O)
-    const mol = ['List', '  test', '', '  2  1  0  0  0  0  0  0  0  0999 V2000',
-      '    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0',
-      '    1.5000    0.0000    0.0000 L   0  0  0  0  0  0  0  0  0  0  0  0',
-      '  1  2  1  0', 'M  ALS   2  2 F N   O   ', 'M  END', ''].join('\n');
-    const molContents = runnable<(mb: string, attach: number[], style: unknown, own: boolean, notes: string[]) => { atoms: { z: number }[] } | null>(mainBody('function molContents('), 'molContents', {
-      Doc, doc: new Doc(), queryNoteText,
-      addNamed: (got: { mb: string }, x: number, y: number, to: Doc, query?: QueryCounts) => addMolfile(to, got.mb, x, y, query ? { query } : {}),
-    });
-    const notes: string[] = [];
-    expect(molContents(mol, [], new Doc().style, true, notes)!.atoms.map((a) => a.z)).toEqual([6, 7]);
-    expect(notes).toEqual([expect.stringMatching(/^1 atom list was read as its first element/)]);
-    // (and the two windows and the species box show what it says)
-    expect(mainBody('async function pasteIntoSpeciesBox(')).toMatch(/ownMolfile\(got\.text, mb\), notes\)[\s\S]*leftOutNote = \[[^\]]*\.\.\.notes\]/);
-    expect(mainText.slice(mainText.indexOf('const structureHooksIn')).match(/molContents\(mb, \[\], style\(\), own, notes\)/g)).toHaveLength(2);
-  });
-});

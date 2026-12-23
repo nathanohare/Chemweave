@@ -15,7 +15,9 @@
 
 import { clockText } from '../deck/show-link';
 import { EASE_OUT, fadeContent, motionMs, moving } from './motion';
+import type { Doc } from '../model';
 import type { Deck } from '../deck/deck';
+import { keptHash } from '../long-hash';
 import { paintSlide } from '../deck/slide-view';
 import { MASTER_PAGE } from '../deck/master-view';
 
@@ -66,24 +68,6 @@ export interface SlideListOptions {
 const ids = new WeakMap<object, number>();
 let lastId = 0;
 /**
- * Each long text's hash, kept on the object that holds it (a background, a picture) under its key,
- * so a text is hashed once while its object lasts, however many rebuilds stamp it, and is let go
- * with it.
- */
-const longHashes = new WeakMap<object, Map<string, { text: string; hash: string }>>();
-
-/** Two 32-bit hashes of every character (FNV-1a and multiply-by-31), with the length. */
-function hashLong(v: string): string {
-  let a = 0x811c9dc5, b = 0;
-  for (let k = 0; k < v.length; k++) {
-    const c = v.charCodeAt(k);
-    a = Math.imul(a ^ c, 0x01000193);
-    b = (Math.imul(b, 31) + c) | 0;
-  }
-  return `${v.length}:${(a >>> 0).toString(36)}:${(b >>> 0).toString(36)}`;
-}
-
-/**
  * JSON.stringify's replacer for a stamp: a long text (a picture background's data URL) stands for
  * itself by its length and a hash of every character, not whole (a stamp is made for every slide
  * on every rebuild). Two hashes of the whole text, so two pictures alike in their ends and most
@@ -91,16 +75,7 @@ function hashLong(v: string): string {
  */
 function shortLong(this: unknown, key: string, v: unknown): unknown {
   if (typeof v !== 'string' || v.length <= 200) return v;
-  const holder = typeof this === 'object' && this !== null ? this : null;
-  const kept = holder ? longHashes.get(holder)?.get(key) : undefined;
-  if (kept && kept.text === v) return kept.hash;
-  const hash = hashLong(v);
-  if (holder) {
-    let m = longHashes.get(holder);
-    if (!m) longHashes.set(holder, (m = new Map()));
-    m.set(key, { text: v, hash });
-  }
-  return hash;
+  return keptHash(typeof this === 'object' && this !== null ? this : null, key, v);
 }
 
 function identity(o: object): number {
@@ -120,11 +95,16 @@ function copyPicture(from: HTMLCanvasElement, to: HTMLCanvasElement): boolean {
   return true;
 }
 
+/** Changes when more of a slide's R/S and E/Z labels are known. */
+const labelsOf = (doc: Doc): number => doc.stereo?.version ?? 0;
+
 export class SlideList {
   private deck: Deck | null = null;
   /** Picked slides (by index), for deleting, duplicating or moving several. */
   picked = new Set<number>();
   private anchor = 0;
+  /** The ids of the slides as last listed: what `picked` and `anchor` number. */
+  private pickedIds: number[] = [];
   private list: HTMLDivElement;
   /** Each slide's item (by index); slides in folded sections have none. */
   private items: (HTMLDivElement | undefined)[] = [];
@@ -139,13 +119,13 @@ export class SlideList {
   private paintQueue: number[] = [];
   private paintTimer = 0;
   /** What each slide's picture shows (by slide id), so a rebuild paints only the slides that changed (F185). */
-  private painted = new Map<number, { stamp: string; thumb: HTMLCanvasElement; keys: Map<number, HTMLCanvasElement> }>();
+  private painted = new Map<number, { stamp: string; labels: number; thumb: HTMLCanvasElement; keys: Map<number, HTMLCanvasElement> }>();
   /** The slide whose section was last opened for it (a folded section opens when its slide is gone to). */
   private openedFor: { deck: Deck | null; slide: object | null } = { deck: null, slide: null };
   private grid: boolean;
   thumbW: number;
-  /** Canvas slides (by id) whose keyframes are folded away in the list. */
-  private keysFolded = new Set<number>();
+  /** Each presentation's canvas slides (by id, which every presentation counts from 1) whose keyframes are folded away in the list. */
+  private keysFolded = new WeakMap<Deck, Set<number>>();
   /** Each canvas slide's keyframe pictures (by slide index), when open. */
   private keyLists = new Map<number, HTMLDivElement>();
 
@@ -208,6 +188,11 @@ export class SlideList {
   show(deck: Deck | null): void {
     this.deck = deck;
     this.painted.clear();
+    this.thumbPending.clear();
+    this.paintQueue = [];
+    clearTimeout(this.thumbTimer);
+    if (this.paintTimer) { this.cancelFrame(this.paintTimer); this.paintTimer = 0; }
+    this.pickedIds = deck?.slides.map((s) => s.id) ?? [];
     this.picked = new Set(deck ? [deck.index] : []);
     this.anchor = deck?.index ?? 0;
     this.rebuild();
@@ -216,13 +201,25 @@ export class SlideList {
   /** The slides were added, removed, reordered or switched. */
   rebuild(): void {
     const deck = this.deck;
-    if (!deck) { this.list.replaceChildren(); this.items = []; this.heads = []; return; }
+    if (!deck) {
+      this.list.replaceChildren(); this.items = []; this.heads = [];
+      // (nothing here keeps the deck last shown, or its pictures)
+      this.shownDeck = null; this.shownAt.clear(); this.keyLists.clear();
+      this.openedFor = { deck: null, slide: null };
+      this.pickedIds = [];
+      return;
+    }
     const add = this.el.querySelector<HTMLButtonElement>('.sl-add');
     if (add) add.textContent = deck.inMasterView ? '+ Insert Layout' : '+ New Slide';
     this.list.setAttribute('aria-label', deck.inMasterView ? 'Slide Master and layouts' : this.grid ? 'Slide Sorter' : 'Slides');
-    // keep picked slides that still exist, and always the one being edited
-    this.picked = new Set([...this.picked].filter((i) => i < deck.slides.length));
+    // the picked slides that still exist stay picked (by id: deleting one renumbers those after it), and always the one being edited
+    const ids = new Set([...this.picked].map((i) => this.pickedIds[i]));
+    const anchorId = this.pickedIds[this.anchor];
+    this.pickedIds = deck.slides.map((s) => s.id);
+    this.picked = new Set(this.pickedIds.flatMap((id, i) => ids.has(id) ? [i] : []));
     if (!this.picked.has(deck.index)) this.picked = new Set([deck.index]);
+    const anchor = this.pickedIds.indexOf(anchorId);
+    this.anchor = anchor >= 0 ? anchor : deck.index;
     // going to a slide that sits in a folded section opens the section, but only then: the
     // section holding the slide being edited can be folded like any other (F838)
     // (the slide itself is remembered, not its number: deleting a slide before it moves its number)
@@ -356,7 +353,7 @@ export class SlideList {
     canvas.style.height = `${h}px`;
     item.append(num, canvas);
     if (s.canvas && this.hooks.keyframe && !this.grid) {
-      const open = !this.keysFolded.has(s.id);
+      const open = !this.keysFolded.get(deck)?.has(s.id);
       const fold = document.createElement('button');
       fold.type = 'button';
       fold.className = 'sl-keys-fold';
@@ -365,7 +362,9 @@ export class SlideList {
       fold.setAttribute('aria-expanded', String(open));
       fold.addEventListener('click', (e) => {
         e.stopPropagation();
-        if (open) this.keysFolded.add(s.id); else this.keysFolded.delete(s.id);
+        const folded = this.keysFolded.get(deck) ?? new Set<number>();
+        if (open) folded.add(s.id); else folded.delete(s.id);
+        this.keysFolded.set(deck, folded);
         this.rebuild();
       });
       item.classList.add('is-canvas');
@@ -398,7 +397,7 @@ export class SlideList {
   /** A canvas slide's keyframe pictures under its entry (none when folded, or not a canvas slide). */
   private keyList(deck: Deck, i: number): HTMLDivElement | null {
     const s = deck.slides[i], kf = this.hooks.keyframe;
-    if (!s.canvas || !kf || this.grid || this.keysFolded.has(s.id)) return null;
+    if (!s.canvas || !kf || this.grid || this.keysFolded.get(deck)?.has(s.id)) return null;
     const list = document.createElement('div');
     list.className = 'sl-keys';
     list.setAttribute('role', 'group');
@@ -535,6 +534,18 @@ export class SlideList {
     this.paintAll(true);
   }
 
+  /** R/S and E/Z labels have come: the slides painted without theirs are painted again, after those still waiting their turn. */
+  labelsCame(): void {
+    const deck = this.deck;
+    if (!deck) return;
+    const waiting = new Set(this.paintQueue);
+    deck.slides.forEach((s, i) => {
+      const was = this.painted.get(s.id);
+      if (was && !waiting.has(i) && was.labels !== labelsOf(deck.docOf(i))) this.paintQueue.push(i);
+    });
+    if (this.paintQueue.length && !this.paintTimer) this.paintTimer = this.nextFrame(() => { this.paintTimer = 0; this.runQueue(); });
+  }
+
   /** Paint the slides again: the one being edited at once, the others a few at a time so the list stays quick. */
   private paintAll(force: boolean): void {
     const deck = this.deck;
@@ -581,7 +592,7 @@ export class SlideList {
     const page = deck.page(i);
     const doc = deck.docOf(i);
     const { size: _size, master, ...rest } = page;
-    return [identity(doc), doc.version, identity(master), deck.size.w, deck.size.h, this.wOf(i), this.keyW(), window.devicePixelRatio || 1, JSON.stringify(rest, shortLong), deck.slides[i].layout].join('|');
+    return [identity(doc), doc.version, labelsOf(doc), identity(master), deck.size.w, deck.size.h, this.wOf(i), this.keyW(), window.devicePixelRatio || 1, JSON.stringify(rest, shortLong), deck.slides[i].layout].join('|');
   }
 
   private paint(i: number, force = false): void {
@@ -592,7 +603,7 @@ export class SlideList {
     const tw = this.wOf(i), h = Math.round((tw * deck.size.h) / deck.size.w);
     const dpr = window.devicePixelRatio || 1;
     const id = deck.slides[i].id;
-    const stamp = this.stampOf(i);
+    const stamp = this.stampOf(i), labels = labelsOf(deck.docOf(i));
     const was = this.painted.get(id);
     const keys = this.keyLists.get(i);
     const keyCanvases = new Map<number, HTMLCanvasElement>();
@@ -602,7 +613,7 @@ export class SlideList {
       const old = was.keys.get(k);
       return !!old && (old === c || copyPicture(old, c));
     })) {
-      this.painted.set(id, { stamp, thumb: canvas, keys: keyCanvases });
+      this.painted.set(id, { stamp, labels, thumb: canvas, keys: keyCanvases });
       return;
     }
     paintSlide(canvas, tw, h, dpr, deck.page(i), deck.docOf(i));
@@ -614,7 +625,7 @@ export class SlideList {
         paintSlide(c, w, kh, dpr, deck.page(i, k), deck.docOf(i));
       }
     }
-    this.painted.set(id, { stamp, thumb: canvas, keys: keyCanvases });
+    this.painted.set(id, { stamp, labels, thumb: canvas, keys: keyCanvases });
   }
 
   // ---------------------------------------------------------------- picking
@@ -629,6 +640,11 @@ export class SlideList {
       if (this.picked.has(i) && this.picked.size > 1) this.picked.delete(i);
       else this.picked.add(i);
       this.anchor = i;
+      // the slide showing taken out of the picks: the next one picked shows instead (else the one before), so the one showing is always among them
+      if (i === deck.index && !this.picked.has(i)) {
+        const left = this.pickedList();
+        this.hooks.go(left.find((x) => x > i) ?? left[left.length - 1]);
+      }
     } else {
       this.picked = new Set([i]);
       this.anchor = i;
@@ -840,10 +856,13 @@ export class SlideList {
     const to = d.at - from!.filter((i) => i < d.at).length;
     const slides = from!.map((i) => deck.slides[i]);
     deck.move(from!, to, d.section ?? d.into);
-    // the moved slides stay picked, in their new places
+    // the moved slides are the ones picked, in their new places, and the slide showing is one of them,
+    // as in PowerPoint (another slide left picked would be the one Delete takes)
     const moved = new Set(slides.map((s) => deck.slides.indexOf(s)));
     // (a Shift-click next ranges from where they are now, not from where they were)
     this.anchor = Math.min(...moved);
-    if (moved.has(deck.index)) { this.picked = moved; this.mark(); }
+    this.picked = moved;
+    if (!moved.has(deck.index)) this.hooks.go(this.anchor);
+    this.mark();
   }
 }

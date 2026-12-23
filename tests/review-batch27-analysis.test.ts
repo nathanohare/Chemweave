@@ -42,7 +42,7 @@ function setup(sheets: string[], n = 5) {
     commitEdit() {}, goSheet(i: number) { state.cur = i; }, select() {}, refresh() {}, focus() {}, place: () => undefined,
   };
   const flash = vi.fn();
-  const ui = new SheetAnalysis({ view: view as never, edit: (l, fn) => wb.edit(l, () => fn(view.sheet)), flash });
+  const ui = new SheetAnalysis({ view: view as never, edit: (l, fn) => wb.edit(l, () => fn(view.sheet)), editSheet: (s, l, fn) => { wb.edit(l, () => fn(s)); return true; }, flash });
   return { wb, state, view, ui, flash };
 }
 
@@ -165,6 +165,34 @@ describe('F243: Goal Seek and Solver take one undo step, and Cancel leaves none'
     w.wb.build(() => {});
     return w;
   };
+
+  it('Goal Seek refuses a changing cell in a spilled array', async () => {
+    const { wb, ui, state } = setup(['Sheet1'], 0);
+    wb.build(() => {
+      wb.sheet.setInput(0, 0, '=SEQUENCE(2)');
+      wb.sheet.setInput(0, 1, '=A2*2');
+    });
+    const d = goalSeekOn(ui, state);
+    refBoxes(d)[1].value = '$A$2';
+    await submit(d);
+    expect(d.querySelector('.tool-error')?.textContent).toContain('changing cell');
+    expect(wb.sheet.cell(1, 0)).toBeUndefined();
+    expect(wb.sheet.value(1, 0)).toBe(2);
+    ToolWindow.open?.close();
+  });
+
+  it('Data Table refuses an input cell in a spilled array', async () => {
+    const { wb, ui, state } = setup(['Sheet1'], 0);
+    wb.build(() => { wb.sheet.setInput(0, 3, '=SEQUENCE(2)'); });
+    state.sel = { r1: 0, c1: 0, r2: 2, c2: 1 };
+    ui.dataTableWindow();
+    const d = open();
+    refBoxes(d)[1].value = '$D$2';
+    await submit(d);
+    expect(d.querySelector('.tool-error')?.textContent).toContain('input cell');
+    expect(wb.sheet.dataTables).toHaveLength(0);
+    ToolWindow.open?.close();
+  });
 
   it('Cancel puts the cell back and leaves nothing to undo or redo', async () => {
     const { wb, ui, state } = model();
@@ -330,6 +358,18 @@ describe('F243: Goal Seek and Solver take one undo step, and Cancel leaves none'
     expect(wb.canUndo()).toBe(false);
   });
 
+  it('Solver: Cancel gives back what could be redone, and the window still has the model the next time', async () => {
+    const w = solveModel();
+    w.wb.edit('Note', () => w.wb.sheets[0].setInput(5, 3, 'note'));
+    w.wb.undo();
+    button(await solveAgain(w), 'Cancel').click();
+    expect(w.wb.redoLabel).toBe('Note');
+    w.ui.solverWindow();
+    expect(refBoxes(open()).slice(0, 2).map((b) => b.value)).toEqual(['$B$1', '$A$1']);
+    button(open(), 'Close (Keep Model)').click();
+    expect(w.wb.undoLabel).toBe('Solver Model');
+  });
+
   it('Solver: something else edited while the results show: OK still keeps the answer and Undo reaches every step', async () => {
     const { wb, results } = await solve();
     wb.edit('Type', () => wb.sheets[0].setInput(5, 3, 'note'));
@@ -483,6 +523,42 @@ describe('Solver: a Max Time of 0 seconds', () => {
     button(d, 'Close (Keep Model)').click();
     const { modelFromNames } = await import('../src/sheet/solver');
     expect(modelFromNames(wb.names, wb.sheets[0])!.maxTime).toBe(12);
+  });
+});
+
+describe('Solver: a Max Time of 0 seconds read from a file', () => {
+  it('shows the saved 0 with a message, not quietly 30', async () => {
+    const { wb, ui } = setup(['Sheet1'], 0);
+    wb.edit('fill', () => { wb.sheets[0].setInput(0, 0, '1'); wb.sheets[0].setInput(0, 1, '=10-(A1-3)^2'); });
+    const { modelNames, defaultModel } = await import('../src/sheet/solver');
+    // a model as a file keeps it (solver_tim 0), put in the sheet's names as the reader does
+    wb.names = modelNames({ ...defaultModel(), objective: '=$B$1', vars: '=$A$1', maxTime: 0 }, wb.sheets[0]);
+    expect(wb.names.find((n) => n.name === 'solver_tim')!.formula.replace(/^=/, '')).toBe('0');
+    expect((await import('../src/sheet/solver')).modelFromNames(wb.names, wb.sheets[0])!.maxTime).toBe(0);
+    ui.solverWindow();
+    const d = open();
+    const box = (label: string) => [...d.querySelectorAll('label')].find((l) => l.textContent?.startsWith(label))!.querySelector('input')!;
+    expect(box('Max Time').value).toBe('0');
+    const err = d.querySelector<HTMLElement>('.tool-error')!;
+    expect(err.hidden).toBe(false);
+    expect(err.textContent).toContain('Max Time');
+    ToolWindow.open!.close();
+  });
+
+  it('shows this program\'s own 30 seconds, without a message, where Excel\'s file has no limit', async () => {
+    // (Excel writes 2147483647 for a Max Time left empty; a limit of a million seconds or more is not kept here either)
+    const { modelNames, modelFromNames, defaultModel } = await import('../src/sheet/solver');
+    for (const maxTime of [2147483647, 1000000]) {
+      const { wb, ui } = setup(['Sheet1'], 0);
+      wb.edit('fill', () => { wb.sheets[0].setInput(0, 0, '1'); wb.sheets[0].setInput(0, 1, '=10-(A1-3)^2'); });
+      wb.names = modelNames({ ...defaultModel(), objective: '=$B$1', vars: '=$A$1', maxTime }, wb.sheets[0]);
+      expect(modelFromNames(wb.names, wb.sheets[0])!.maxTime).toBe(maxTime);
+      ui.solverWindow();
+      const d = open();
+      expect([...d.querySelectorAll('label')].find((l) => l.textContent?.startsWith('Max Time'))!.querySelector('input')!.value).toBe('30');
+      expect(d.querySelector<HTMLElement>('.tool-error')!.hidden).toBe(true);
+      ToolWindow.open!.close();
+    }
   });
 });
 

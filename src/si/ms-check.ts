@@ -18,7 +18,7 @@
 // (manuscript/dismissed.json, readable) and comes back when the values change. What was read is
 // kept in manuscript/check.json, file by file, and read again when a file changes.
 
-import { avoidDeviceName, newId } from './ids';
+import { avoidDeviceName, newFilename, newId } from './ids';
 import { genericAtoms, type MolFacts } from './chem';
 import { parseSmiles } from '../chem/labels';
 import { eeWithUnit, partText } from './fields';
@@ -30,8 +30,11 @@ import { dumpPyJson, parsePyJson } from './pyjson';
 import { fp } from './pyrepr';
 import { allBoxes } from './scheme-edit';
 import { compoundsOf, printedName, fieldKeys, valuesOf, type Json, type SiCompound, type SiProject } from './project';
-import { oneSpace } from '../text/space-runs';
+import { drPattern } from './dr';
+import { charBefore, GuardedRegExp } from '../regex-behind';
+import { oneSpace, trimEndChars } from '../text/space-runs';
 import { withoutBom } from '../text/bom';
+import { pushAll } from '../io/min-max';
 
 export const MANUSCRIPT_DIR = 'manuscript';
 export const CACHE_FILE = 'check.json';
@@ -137,7 +140,7 @@ export async function manuscriptFiles(p: SiProject): Promise<string[]> {
 }
 
 const safeName = (name: string): string => {
-  const n = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/[. ]+$/, '').trim();
+  const n = trimEndChars(name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_'), '. ').trim();
   // (a device's name, aux.docx, as the project's other files: aux_.docx)
   return avoidDeviceName(n || 'file');
 };
@@ -152,9 +155,14 @@ export async function addManuscriptFile(p: SiProject, name: string, bytes: Uint8
   if (p.readOnly) throw new Error('This SI project is open read-only.');
   let base = safeName(name);
   if (damagedCopy(base)) base = base.replace(/^dismissed\./i, 'dismissed_');
-  const dot = base.lastIndexOf('.');
-  const stem = dot > 0 ? base.slice(0, dot) : base, ext = dot > 0 ? base.slice(dot) : '';
-  let pick = base;
+  const named = (n: number): string => { const { stem, ext } = newFilename(base, n); return stem + ext; };
+  // (a file already there under its whole name, longer than a new file's is made, is the one replaced)
+  // (by the folder's own list: a folder can find a name too long for it under a shorter one)
+  const whole = replace && !OWN_FILES.includes(base) && (await manuscriptFiles(p)).includes(base);
+  const first = whole ? base : named(1);
+  // (a name cut to fit may be another document's, alike to where it was cut: that one stays, and this one gets " (2)")
+  if (!whole && first !== base) replace = false;
+  let pick = first;
   let trashed: string | null = null;
   if (replace && !OWN_FILES.includes(pick) && (await p.folder.exists(join(MANUSCRIPT_DIR, pick)))) {
     // (the new one is written first, under a hidden name the check never reads: when it can't be,
@@ -175,12 +183,12 @@ export async function addManuscriptFile(p: SiProject, name: string, bytes: Uint8
       await p.setAside(passing).catch(() => {});
     }
   }
-  for (let n = 2; OWN_FILES.includes(pick) || (await p.folder.exists(join(MANUSCRIPT_DIR, pick))); n++) pick = `${stem} (${n})${ext}`;
+  for (let n = 2; OWN_FILES.includes(pick) || (await p.folder.exists(join(MANUSCRIPT_DIR, pick))); n++) pick = named(n);
   try {
     await p.folder.writeBytes(join(MANUSCRIPT_DIR, pick), bytes);
   } catch (e) {
     // (the old one, sent to the Trash for it, comes back: the manuscript keeps the file it had)
-    if (trashed) await p.untrash(trashed, join(MANUSCRIPT_DIR, base)).catch(() => false);
+    if (trashed) await p.untrash(trashed, join(MANUSCRIPT_DIR, first)).catch(() => false);
     throw e;
   }
   return pick;
@@ -243,16 +251,32 @@ async function currentStamps(p: SiProject, names: string[]): Promise<{ stamps: R
   return { stamps, bytes };
 }
 
+/** What was read last time, with the files that can't be opened now (they have no stamp then or now, and aren't written down) said to be so. */
+async function withUnopened(sources: Source[], names: string[], stamps: Record<string, unknown>): Promise<Source[]> {
+  const known = new Map(sources.map((s) => [s.file, s]));
+  const out: Source[] = [];
+  for (const n of names) {
+    const s = known.get(n) ?? (stamps[n] ? undefined : await readFile(n, null));
+    if (s) out.push(s);
+  }
+  return out;
+}
+
 /** What was read last time, if the files haven't changed since (else null). */
 export async function cachedSources(p: SiProject): Promise<Source[] | null> {
   const names = await manuscriptFiles(p);
   const { stamps } = await currentStamps(p, names);
   const hit = memory.get(p);
-  if (hit && sameStamp(hit.stamps, stamps)) return hit.sources;
+  if (hit && sameStamp(hit.stamps, stamps)) {
+    // (a file that can't be opened has no stamp: one added or taken away since)
+    if (hit.sources.length !== names.length || hit.sources.some((s) => !names.includes(s.file))) hit.sources = await withUnopened(hit.sources, names, stamps);
+    return hit.sources;
+  }
   const st = await stored(p);
   if (!st || !sameStamp(st.stamps, stamps)) return null;
-  memory.set(p, { stamps, sources: st.sources });
-  return st.sources;
+  const sources = await withUnopened(st.sources, names, stamps);
+  memory.set(p, { stamps, sources });
+  return sources;
 }
 
 export interface ReadAllOptions { force?: boolean; progress?: Progress; smiles?: (molblock: string) => Promise<string | null> }
@@ -265,7 +289,7 @@ export async function readAll(p: SiProject, opts: ReadAllOptions = {}): Promise<
   const names = await manuscriptFiles(p);
   const { stamps: now, bytes } = await currentStamps(p, names);
   const hit = memory.get(p) ?? (await stored(p));
-  if (!opts.force && hit && sameStamp(hit.stamps, now) && !hit.sources.some((s) => s.transient)) {
+  if (!opts.force && hit && sameStamp(hit.stamps, now) && !hit.sources.some((s) => s.transient) && names.every((n) => now[n])) {
     memory.set(p, { stamps: now, sources: hit.sources });
     return hit.sources;
   }
@@ -451,9 +475,19 @@ function numberOf(text: string): [string, number] | null {
   return m ? [m[1], parseFloat(m[2].replace(',', '.'))] : null;
 }
 
+/** The first ratio in a text: its sign and all its parts as written. (Tried only where a number begins: from inside a long one it would be read to its end again from each digit.) */
+const RATIO_PARTS = new GuardedRegExp(String.raw`([<>≥≤]?)\s*(${drPattern(String.raw`\d+(?:[.,]\d+)?`, true)})`, '', (m, t) => !/\d/.test(t[m.index]) || !/\d/.test(charBefore(t, m.index)), true);
+/** A value that is one ratio and nothing else, however its colons are spaced ("90 :5:5"). */
+const ONLY_RATIO = /^\s?[<>≥≤]?\s?\d+(?:[.,]\d+)?(?:\s?:\s?\d+(?:[.,]\d+)?)+\s?$/;
+function ratioText(text: unknown): [sign: string, ...parts: string[]] | null {
+  const t = oneSpace(P.normalize(str(text)));
+  const m = RATIO_PARTS.exec(ONLY_RATIO.test(t) ? t.replace(/ /g, '') : t);
+  return m ? [m[1], ...m[2].split(':').map((x) => x.trim().replace(',', '.'))] : null;
+}
+
 function ratioOf(text: string): [string, number, number] | null {
-  const m = /([<>≥≤]?)\s*(\d+(?:[.,]\d+)?)\s*:\s*(\d+(?:[.,]\d+)?)/.exec(oneSpace(P.normalize(str(text))));
-  return m ? [m[1], parseFloat(m[2].replace(',', '.')), parseFloat(m[3].replace(',', '.'))] : null;
+  const r = ratioText(text);
+  return r && [r[0], parseFloat(r[1]), parseFloat(r[2])];
 }
 
 const sameTuple = (a: unknown[] | null, b: unknown[] | null): boolean => JSON.stringify(a) === JSON.stringify(b);
@@ -483,7 +517,8 @@ export function eeValue(textIn: string): [string, number, boolean] | null {
     return [sign, Math.round((Math.abs(a - b) / (a + b)) * 1000) / 10, true];
   }
   const n = numberOf(text);
-  return n ? [n[0], n[1], false] : null;
+  // (an ee below 0, "−95", is of the other enantiomer: never the same as 95)
+  return n ? [n[0] || (/^\s?([<>≥≤])/.exec(text)?.[1] ?? ''), /^\s?[<>≥≤]?\s?[-−–]\s?\d/.test(text) ? -n[1] : n[1], false] : null;
 }
 
 export function sameEe(a: [string, number, boolean], b: [string, number, boolean]): boolean {
@@ -495,18 +530,46 @@ export function sameEe(a: [string, number, boolean], b: [string, number, boolean
   return a[0] === b[0] && a[1] === b[1];
 }
 
+/** Half of the last figure a number is printed to. */
+const half = (s: string): number => 0.5 * 10 ** -(s.includes('.') ? s.split('.')[1].length : 0);
+
 /** The range of major:minor ratios a printed dr stands for, at the precision printed. */
 function drRange(text: string): [number, number] {
-  const m = /(\d+(?:[.,]\d+)?)\s*:\s*(\d+(?:[.,]\d+)?)/.exec(oneSpace(P.normalize(text)))!;
-  const as = m[1].replace(',', '.'), bs = m[2].replace(',', '.');
-  const half = (s: string): number => 0.5 * 10 ** -(s.includes('.') ? s.split('.')[1].length : 0);
+  const [, as, bs] = ratioText(text)!;
   const a = parseFloat(as), b = parseFloat(bs), ha = half(as), hb = half(bs);
   if (b === 1) return [a - ha, a + ha];
   return [(a - ha) / (b + hb), (a + ha) / Math.max(b - hb, 1e-9)];
 }
 
+/** The share of the whole that each part of a dr is, with its range at the precision printed (in a ratio to 1, "10:1:1", the 1 is exact, as in drRange). */
+function drShares(parts: readonly string[], toOne: boolean): { share: number; lo: number; hi: number }[] {
+  const n = parts.map(Number), h = parts.map((p, i) => (toOne && n[i] === 1 ? 0 : half(p)));
+  const sum = n.reduce((a, b) => a + b, 0), slack = h.reduce((a, b) => a + b, 0);
+  return n.map((x, i) => ({
+    share: x / sum,
+    lo: (x - h[i]) / (sum - h[i] + (slack - h[i])),
+    hi: (x + h[i]) / Math.max(sum + h[i] - (slack - h[i]), 1e-9),
+  }));
+}
+
+/** sameDr for a ratio of three or more: as many parts, each the same share of the whole by the rules two parts have. */
+function sameShares([sa, ...pa]: string[], [sb, ...pb]: string[]): boolean {
+  if (sa !== sb || pa.length !== pb.length) return false;
+  const na = pa.map(Number), nb = pb.map(Number);
+  if (na.every((x, i) => x === nb[i])) return true;
+  if (na.includes(0) || nb.includes(0)) return false;
+  const oneA = Math.min(...na) === 1, oneB = Math.min(...nb) === 1;
+  const A = drShares(pa, oneA), B = drShares(pb, oneB);
+  // the same format: must be the same ratio
+  if (oneA === oneB) return A.every((x, i) => Math.abs(x.share - B[i].share) <= 1e-9);
+  return A.every((x, i) => Math.abs(x.share - B[i].share) <= 0.02 * Math.max(x.share, B[i].share) || (x.lo <= B[i].hi && B[i].lo <= x.hi));
+}
+
 /** Two dr values agree when written the same; written two ways they agree within 2 %, or at the precision printed. */
 export function sameDr(a: string, b: string): boolean {
+  // (a ratio of three or more diastereomers agrees only with one of as many)
+  const ta = ratioText(a), tb = ratioText(b);
+  if (ta && tb && (ta.length > 3 || tb.length > 3)) return sameShares(ta, tb);
   const ra = ratioOf(a), rb = ratioOf(b);
   if (!ra || !rb) return P.normalize(a).replace(/ /g, '') === P.normalize(b).replace(/ /g, '');
   if (ra[0] !== rb[0] || ra[2] === 0 || rb[2] === 0) return sameTuple(ra, rb);
@@ -522,7 +585,7 @@ export function sameDr(a: string, b: string): boolean {
 /** Names are compared ignoring spacing, capitals, kinds of hyphens and quotes and a final full stop. */
 export function nameKey(name: string): string {
   const text = P.normalize(name).replace(/`/g, "'").replace(/″/g, "''").replace(/"/g, "''");
-  return text.replace(/\s+/g, '').toLowerCase().replace(/ß/g, 'ss').replace(/\.+$/, '');
+  return trimEndChars(text.replace(/\s+/g, '').toLowerCase().replace(/ß/g, 'ss'), '.');
 }
 
 /** Names agree as nameKey() says, or once hyphens are left out too. */
@@ -681,8 +744,8 @@ function besides(k: Keys, main: PieceKeys): { ions: string; solvents: string; mi
     if (p === main) continue;
     // a counter-ion (a salt is an assembly of cations and anions: IUPAC Gold Book, "salt"), the
     // acid of an acid addition salt, or the amine of an acid's ammonium salt, drawn neutral
-    if (p.listed || p.charged || p.acid || (main.acid && p.amine)) ions.push(...p.copies);
-    else if (p.solvent) solvents.push(...p.copies);
+    if (p.listed || p.charged || p.acid || (main.acid && p.amine)) pushAll(ions, p.copies);
+    else if (p.solvent) pushAll(solvents, p.copies);
     else mixture = true;
   }
   return { ions: ions.sort().join('.'), solvents: solvents.sort().join('.'), mixture };
@@ -841,7 +904,7 @@ export async function checkManuscript(p: SiProject, sources: Source[] | null, op
   if (!sources?.length) return result;
   for (const src of sources) {
     if (src.error) result.notes.push(src.error);
-    result.notes.push(...src.notes);
+    pushAll(result.notes, src.notes);
   }
   const [si, extra] = siCompounds(p);
   const ms = merge(sources, resolver([...si.keys(), ...extra.keys()]));
@@ -864,7 +927,7 @@ export async function checkManuscript(p: SiProject, sources: Source[] | null, op
       continue;
     }
     result.checked++;
-    out.push(...(await compareOne(p, mc, sc, gpTexts, opts.facts)));
+    pushAll(out, await compareOne(p, mc, sc, gpTexts, opts.facts));
   }
   for (const f of out) {
     if (!f.key) f.key = `${f.kind}:${P.idKey(f.label)}`;
@@ -966,7 +1029,7 @@ async function compareOne(p: SiProject, mc: MsCompound, sc: SiEntry, gpTexts: Ma
   const yields = mc.values('yield');
   const siY = siYield(c);
   if (yields.length) {
-    out.push(...internal(label, c.id, 'yield', yields, pct, sameYield));
+    pushAll(out, internal(label, c.id, 'yield', yields, pct, sameYield));
     const printed = [...new Set(yields.map(([v]) => v))].map(pct).join(', ');
     if (!siY) add('yield', `${label}: the manuscript gives ${printed} yield; the SI's Yield field is empty.`, PROBLEM, printed, '—', yields[0][1]);
     else if (yields.some(([v]) => sameYield(v, siY))) add('yield', `${label}: the yield agrees (${pct(siY)}).`, OK, printed, pct(siY));
@@ -974,7 +1037,7 @@ async function compareOne(p: SiProject, mc: MsCompound, sc: SiEntry, gpTexts: Ma
   }
   const nmr = mc.values('yield_nmr');
   if (nmr.length && !yields.length) {
-    add('yield', `${label}: the manuscript gives only an NMR/GC yield (${nmr[0][0]}%); it is not compared with the SI's isolated yield.`, NOTE, `${nmr[0][0]}% (NMR)`, siY ? `${siY}%` : '—', nmr[0][1]);
+    add('yield', `${label}: the manuscript gives only an NMR/GC yield (${pct(nmr[0][0])}); it is not compared with the SI's isolated yield.`, NOTE, `${pct(nmr[0][0])} (NMR)`, siY ? pct(siY) : '—', nmr[0][1]);
   }
 
   // --- ee / er
@@ -982,7 +1045,7 @@ async function compareOne(p: SiProject, mc: MsCompound, sc: SiEntry, gpTexts: Ma
   const siEeText = siPart(c, 'ee');
   if (eeRecs.length) {
     const vals: [string, string][] = eeRecs.map(([r, t]) => [t, str(r.place)]);
-    out.push(...internal(label, c.id, 'ee', vals, (v) => v, sameEeText));
+    pushAll(out, internal(label, c.id, 'ee', vals, (v) => v, sameEeText));
     const printed = [...new Set(vals.map(([t]) => t))].join(', ');
     if (!siEeText) {
       // (a racemic product with no ee in the SI is as expected)
@@ -1005,7 +1068,7 @@ async function compareOne(p: SiProject, mc: MsCompound, sc: SiEntry, gpTexts: Ma
   const drs = mc.values('dr');
   const siDr = siPart(c, 'dr');
   if (drs.length) {
-    out.push(...internal(label, c.id, 'dr', drs, (v) => `${v} dr`, sameDr));
+    pushAll(out, internal(label, c.id, 'dr', drs, (v) => `${v} dr`, sameDr));
     const printed = [...new Set(drs.map(([v]) => v))].join(', ');
     if (!siDr) add('dr', `${label}: the manuscript gives ${printed} dr; the SI has no dr.`, PROBLEM, printed, '—', drs[0][1]);
     else if (drs.some(([v]) => sameDr(v, siDr))) add('dr', `${label}: the dr agrees (${siDr}).`, OK, printed, siDr);
@@ -1013,7 +1076,7 @@ async function compareOne(p: SiProject, mc: MsCompound, sc: SiEntry, gpTexts: Ma
   }
 
   // --- values in running text: notes only
-  out.push(...textNotes(label, c, mc));
+  pushAll(out, textNotes(label, c, mc));
 
   // --- names
   if (mc.names.length) {
@@ -1050,7 +1113,7 @@ async function compareOne(p: SiProject, mc: MsCompound, sc: SiEntry, gpTexts: Ma
     }
   }
   const gp = p.compoundGp(c);
-  if (!markers.length && gp) out.push(...deviations(label, c, mc, own, `${gpText}\n${partText(gp.sentence)}`, partText(gp.name) || 'its general procedure'));
+  if (!markers.length && gp) pushAll(out, deviations(label, c, mc, own, `${gpText}\n${partText(gp.sentence)}`, partText(gp.name) || 'its general procedure'));
   return out;
 }
 
@@ -1061,7 +1124,7 @@ const DEVIATION_KINDS: [string, string][] = [['time', 'time'], ['temperature', '
 function reactionQuantities(text: string): P.Quantity[] {
   const part = P.reactionPart(text);
   const out = P.quantities(part, false).filter((q) => ['time', 'temperature', 'loading', 'equiv'].includes(q.kind));
-  out.push(...P.reagents(part).filter((q) => P.SOLVENTS.has(String(q.value))).map((q) => ({ kind: 'solvent', value: q.value, text: q.text })));
+  pushAll(out, P.reagents(part).filter((q) => P.SOLVENTS.has(String(q.value))).map((q) => ({ kind: 'solvent', value: q.value, text: q.text })));
   return out;
 }
 

@@ -85,8 +85,8 @@ export function molProps(RDKit: any, input: string): MolProps | { error: string 
  * (Hg, Hf, Ho, He) are kept as they are.
  */
 export function querySmarts(smiles: string): string {
-  return smiles.replace(/\[(\d*)([A-Z][a-z]?|[a-z]{1,2}|\*)(@*)(H\d*)?([^\]]*)\]/g, (all, iso: string, sym: string, chir: string, h: string | undefined, rest: string) =>
-    h === undefined || sym === 'H' ? all : `[${iso}${sym}${chir}${rest}]`);
+  return smiles.replace(/\[(\d*)([A-Z][a-z]?|[a-z]{1,2}|\*)(@*)H\d*((?:[^\]\d][^\]]*)?)\]/g, (all, iso: string, sym: string, chir: string, rest: string) =>
+    sym === 'H' ? all : `[${iso}${sym}${chir}${rest}]`);
 }
 
 /**
@@ -307,10 +307,14 @@ export interface MassFragment {
  * atoms) are broken, each with its formula and masses. Every atom keeps the hydrogens it has in the
  * whole molecule, so the pieces are the radicals a bond's breaking leaves, as in ChemDraw's tool.
  * Only pieces next to a broken bond are returned. `joins` are pairs held together though the
- * molfile has no bond between them (a hapto ring and its metal: molfile.ts haptoJoins).
+ * molfile has no bond between them (a hapto ring and its metal: molfile.ts haptoJoins). A cut that is
+ * no bond of the molfile is an error, never passed over (the pieces would not be the ones asked for);
+ * one of an atom with itself breaks nothing and only starts a piece there (polymer.ts fragmentCuts).
  */
 export function massFragments(RDKit: any, molblock: string, cuts: [number, number][], joins: [number, number][] = []): MassFragment[] | { error: string } {
-  const mol = RDKit.get_mol(molblock);
+  // (each drawn hydrogen atom kept as an atom: the engine would take it into the atom it is on, and a
+  // cut at its bond would find none)
+  const mol = RDKit.get_mol(molblock, JSON.stringify({ removeHs: false }));
   if (!mol || !mol.is_valid()) { mol?.delete?.(); return { error: 'Could not read this structure (check valences).' }; }
   let j: any;
   try {
@@ -321,14 +325,17 @@ export function massFragments(RDKit: any, molblock: string, cuts: [number, numbe
   const defs = j.defaults ?? {};
   const atoms: any[] = j.molecules[0].atoms;
   const n = atoms.length;
-  const cut = new Set(cuts.map(([a, b]) => (a < b ? `${a},${b}` : `${b},${a}`)));
+  const cut = new Set(cuts.filter(([a, b]) => a !== b).map(([a, b]) => (a < b ? `${a},${b}` : `${b},${a}`)));
+  const uncut = new Set(cut);
   const adj: number[][] = Array.from({ length: n }, () => []);
   for (const b of j.molecules[0].bonds) {
     const [p, q] = b.atoms as [number, number];
-    if (cut.has(p < q ? `${p},${q}` : `${q},${p}`)) continue;
+    const pair = p < q ? `${p},${q}` : `${q},${p}`;
+    if (cut.has(pair)) { uncut.delete(pair); continue; }
     adj[p].push(q);
     adj[q].push(p);
   }
+  if (uncut.size) return { error: 'Could not find the bond to break in this structure.' };
   // (what the molfile leaves out but holds the pieces together: a hapto ring and its metal)
   for (const [p, q] of joins) {
     if (p >= n || q >= n) continue;

@@ -4,8 +4,6 @@
 // schemes and Energy Diagram windows are built here; each test fails on the code before its fix. Energies
 // in the windows are made-up numbers for the drawing, not chemistry.
 
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
@@ -67,14 +65,7 @@ describe('a template\'s preview at a full atom', () => {
     // (the template's 8 atoms, one of them the N already there, less the three left out)
     expect(doc.atoms.size - before).toBe(8 - 1 - out.size);
   });
-  it('is drawn without them in the editor', () => {
-    const src = readFileSync(join(__dirname, '..', 'src/editor/editor.ts'), 'utf8');
-    const at = src.indexOf("} else if (t.kind === 'template') {\n      const tp = templateById(t.id);");
-    expect(at).toBeGreaterThan(-1);
-    const preview = src.slice(at, src.indexOf('ctx.stroke();', at));
-    expect(preview).toContain('templateBondEndsLeftOut(doc, tp, place.pl');
-    expect(preview).toMatch(/bonds\(shown\.map\(/);
-  });
+  // (drawn without them in the editor: tests/a-canvas-1445.test.ts draws the preview into a recording context)
 });
 
 describe('a saved template\'s picture', () => {
@@ -458,7 +449,7 @@ describe('the Analysis panel with a repeat group whose unit isn\'t weighed', () 
       return { a: a.id, b: b.id, c: c.id, ab: ab.id, bc: bc.id };
     });
     const g = { text: '3', count: 3, inner: [ids.b], crossing: [{ bond: ids.ab, inner: ids.b, outer: ids.a }, { bond: ids.bc, inner: ids.b, outer: ids.c }], spines: [], poly: [] } as unknown as RepeatGroup;
-    return { doc, g, ex: { molblock: '', map: [ids.a, ids.b, ids.c], left: [g] } };
+    return { doc, g, ex: { molblock: '', map: [ids.a, ids.b, ids.c], bondAt: new Map<number, [number, number]>([[ids.ab, [0, 1]], [ids.bc, [1, 2]]]), left: [g] } };
   };
   it('says the chemistry engine gave no answer when it didn\'t, not that the brackets are wrong', async () => {
     const { doc, g, ex } = propane();

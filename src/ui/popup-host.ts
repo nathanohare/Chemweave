@@ -12,6 +12,19 @@ export function popupHost(from?: Element | null): HTMLElement {
   return modal ?? document.body;
 }
 
-function isModal(d: HTMLDialogElement): boolean {
+/**
+ * A window opened with showModal(): modal-guard marks every one (is-modal), and :modal says so where
+ * the browser knows it (Safari before 15.6 doesn't, and throws). A tool window opened with show() is not one.
+ */
+export function isModal(d: Element): boolean {
+  if (d.classList.contains('is-modal')) return true;
   try { return d.matches(':modal'); } catch { return false; }
+}
+
+/**
+ * How far down a fixed pop-up `h` pixels high goes: under its button (`r`), or over it when it would
+ * run off the bottom of the window, never past the top.
+ */
+export function popTop(r: { top: number; bottom: number }, h: number, gap = 4): number {
+  return r.bottom + gap + h > innerHeight - 8 ? Math.max(8, r.top - h - gap) : r.bottom + gap;
 }

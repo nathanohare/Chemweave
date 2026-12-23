@@ -5,8 +5,10 @@
 // out as a floating window, moved anywhere and pinned at the right. Whatever is borrowed goes
 // back to the side panel when it is put away.
 
+import type { RibbonRow } from './analysis-panel';
 import { FloatBox } from './float-box';
 import { problemCount, type FileProblems } from './mode-problems';
+import { keyForWindowOver } from './window-drop';
 
 /** A label's words without its markup (sub/sup tags): every character between < and > goes, and so does any stray bracket. */
 export function plainText(html: string): string {
@@ -71,7 +73,7 @@ class DropBox {
       const at = e.target as Node;
       if (!this.pop.contains(at) && !this.inside(at)) this.close();
     }, true);
-    window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !this.pop.hidden) this.close(); });
+    window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !this.pop.hidden && !keyForWindowOver(e, this.pop)) this.close(); });
     window.addEventListener('resize', () => { if (!this.pop.hidden) this.place(); });
   }
 
@@ -119,9 +121,9 @@ export interface AnalysisLine {
   /** The formula, as HTML with subscripts. */
   formula: string;
   /** The three lines under it (full-size ribbon), as Settings ▸ Analysis chose them; null leaves a line empty. */
-  rows: ({ label: string; short: string; value: string } | null)[];
+  rows: (RibbonRow | null)[];
   /** The one value beside it on the Simplified ribbon. */
-  simple: { label: string; short: string; value: string } | null;
+  simple: RibbonRow | null;
 }
 
 /**
@@ -138,7 +140,7 @@ export class AnalysisBox extends DropBox {
 
   constructor(section: HTMLElement) {
     super(section, 'cr-analysis', 'Analysis: formula, masses, m/z, elemental analysis, name. Click for the full analysis');
-    this.button.innerHTML = `<span class="cr-an-f muted">No structure</span><span class="cr-an-row cr-an-r0"></span><span class="cr-an-row cr-an-r1"></span><span class="cr-an-row cr-an-r2"></span><span class="cr-an-row cr-an-s"></span><span class="cr-chev">${CHEVRON}</span>`;
+    this.button.innerHTML = `<span class="cr-an-f muted">No structure selected</span><span class="cr-an-row cr-an-r0"></span><span class="cr-an-row cr-an-r1"></span><span class="cr-an-row cr-an-r2"></span><span class="cr-an-row cr-an-s"></span><span class="cr-chev">${CHEVRON}</span>`;
     this.popOut = document.createElement('button');
     this.popOut.type = 'button';
     this.popOut.className = 'cr-popout';
@@ -205,7 +207,7 @@ export class AnalysisBox extends DropBox {
   set(line: AnalysisLine | null): void {
     const f = this.button.querySelector<HTMLElement>('.cr-an-f')!;
     f.classList.toggle('muted', !line);
-    f.innerHTML = line?.formula ?? 'No structure';
+    f.innerHTML = line?.formula ?? 'No structure selected';
     const row = (cls: string, x: AnalysisLine['simple'] | undefined) => {
       const el = this.button.querySelector<HTMLElement>(cls)!;
       el.replaceChildren();
@@ -217,7 +219,8 @@ export class AnalysisBox extends DropBox {
       const n = document.createElement('span');
       n.className = 'cr-an-v';
       n.textContent = x.value;
-      n.title = x.value;
+      n.title = x.title ? `${x.value}. ${x.title}` : x.value;
+      n.style.fontStyle = x.italic ? 'italic' : '';
       el.append(k, n);
     };
     for (let i = 0; i < 3; i++) row(`.cr-an-r${i}`, line?.rows[i]);

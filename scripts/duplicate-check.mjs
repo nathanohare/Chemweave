@@ -33,18 +33,44 @@ export const SAME_WORDS = 0.6;
 export const MIN_SHARED = 8;
 const OK = /\/\/\s*duplicate-ok:\s*\S/;
 
-/** A function's body as tokens: names, strings and numbers made alike, keywords and punctuation kept. */
-export function tokens(text) {
-  const sc = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard, text);
-  const out = [];
+/**
+ * A parsed file's tokens, each with where it starts: names, strings and numbers made alike,
+ * keywords and punctuation kept. The scanner alone can't tell the "}" that goes on with a template
+ * string, or the "/" that starts a regular expression, from the plain ones; the parsed tree says
+ * where those are.
+ */
+function fileTokens(sf) {
+  const again = new Map();
+  const visit = (node) => {
+    if (node.kind === ts.SyntaxKind.RegularExpressionLiteral || node.kind === ts.SyntaxKind.TemplateMiddle || node.kind === ts.SyntaxKind.TemplateTail) again.set(node.getStart(sf), node.kind);
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  const sc = ts.createScanner(ts.ScriptTarget.Latest, true, sf.languageVariant, sf.text);
+  const toks = [], starts = [];
   for (let k = sc.scan(); k !== ts.SyntaxKind.EndOfFileToken; k = sc.scan()) {
-    if (k === ts.SyntaxKind.Identifier || k === ts.SyntaxKind.PrivateIdentifier) out.push('I');
-    else if (k === ts.SyntaxKind.StringLiteral || k === ts.SyntaxKind.NoSubstitutionTemplateLiteral || (k >= ts.SyntaxKind.TemplateHead && k <= ts.SyntaxKind.TemplateTail)) out.push('S');
-    else if (k === ts.SyntaxKind.NumericLiteral || k === ts.SyntaxKind.BigIntLiteral) out.push('N');
-    else if (k === ts.SyntaxKind.RegularExpressionLiteral) out.push('R');
-    else out.push(String(k));
+    const start = sc.getTokenStart(), as = again.get(start);
+    if (as !== undefined) k = as === ts.SyntaxKind.RegularExpressionLiteral ? sc.reScanSlashToken() : sc.reScanTemplateToken(false);
+    starts.push(start);
+    if (k === ts.SyntaxKind.Identifier || k === ts.SyntaxKind.PrivateIdentifier) toks.push('I');
+    else if (k === ts.SyntaxKind.StringLiteral || k === ts.SyntaxKind.NoSubstitutionTemplateLiteral || (k >= ts.SyntaxKind.TemplateHead && k <= ts.SyntaxKind.TemplateTail)) toks.push('S');
+    else if (k === ts.SyntaxKind.NumericLiteral || k === ts.SyntaxKind.BigIntLiteral) toks.push('N');
+    else if (k === ts.SyntaxKind.RegularExpressionLiteral) toks.push('R');
+    else toks.push(String(k));
   }
-  return out;
+  return { toks, starts };
+}
+
+/** How many of `starts` (in order) come before `pos`. */
+function before(starts, pos) {
+  let lo = 0, hi = starts.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (starts[mid] < pos) lo = mid + 1; else hi = mid; }
+  return lo;
+}
+
+/** A piece of code as tokens (fileTokens). */
+export function tokens(text) {
+  return fileTokens(ts.createSourceFile('a.ts', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)).toks;
 }
 
 /** The set of SHINGLE-token runs of a token list, as strings. */
@@ -68,9 +94,10 @@ export function pieces(path, code) {
   const lineOf = (pos) => sf.getLineAndCharacterOfPosition(pos).line + 1;
   const okAt = (line) => OK.test(lines[line - 1] ?? '') || OK.test(lines[line - 2] ?? '');
   const fns = [], lists = [];
+  const { toks: all, starts } = fileTokens(sf);
   const visit = (node) => {
     if ((ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node)) && node.body) {
-      const toks = tokens(node.body.getText(sf));
+      const toks = all.slice(before(starts, node.body.getStart(sf)), before(starts, node.body.end));
       if (toks.length >= MIN_TOKENS) {
         const line = lineOf(node.getStart(sf));
         // (a declaration's own line, or the line of the statement an arrow function is assigned in)

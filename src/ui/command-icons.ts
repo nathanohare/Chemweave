@@ -22,6 +22,10 @@ const txt = (x: number, y: number, s: string, size = 8, weight = 600) =>
   `<text x="${x}" y="${y}" font-size="${size}" font-weight="${weight}" font-family="system-ui, sans-serif" fill="currentColor" stroke="none" text-anchor="middle">${s}</text>`;
 
 export const COMMAND_ICONS: Record<string, string> = {
+  // ---- the Draw tab (the same tools as in the toolboxes)
+  'draw-select': ICONS.select, 'draw-lasso': ICONS.lasso, 'ink-pen': ICONS['ink-pen'], 'ink-highlighter': ICONS['ink-highlighter'], 'ink-convert': ICONS['ink-convert'], 'ink-eraser': ICONS['ink-eraser'],
+  'toolbox-ink': svg('<rect x="2.5" y="13" width="19" height="8" rx="2"/><path d="M6 17h.01M10 17h.01M14 17h4"/><path d="M9 9l.6-2.4 4.6-4.6 1.8 1.8-4.6 4.6z"/>'),
+  'pen-draws-ink': svg('<path d="M9 17l.8-3.2 8-8a1.3 1.3 0 0 1 1.9 0l.5.5a1.3 1.3 0 0 1 0 1.9l-8 8z"/><path d="M7 21a8 8 0 0 1-3-13M4 4v4h4"/>'),
   // ---- the Canvas ribbon (drawn for this app)
   'smart-scheme': svg('<rect x="2" y="8" width="6" height="8" stroke-dasharray="2 1.6"/><rect x="16" y="8" width="6" height="8" stroke-dasharray="2 1.6"/><path d="M9.5 12h5"/><path d="M13 10l2 2-2 2"/>'),
   'convert-smart-scheme': svg('<rect x="2.5" y="8.5" width="5" height="7" stroke-dasharray="2 1.6"/><rect x="16.5" y="8.5" width="5" height="7" stroke-dasharray="2 1.6"/><path d="M9 12h6M13 10l2 2-2 2"/><path d="M19 2.5l.7 1.6 1.6.7-1.6.7-.7 1.6-.7-1.6-1.6-.7 1.6-.7z" fill="currentColor" stroke="none"/>'),
@@ -34,6 +38,9 @@ export const COMMAND_ICONS: Record<string, string> = {
   'ts-brackets': svg('<path d="M7 5H4v15h3M14 5h3v15h-3"/><path d="M20.5 1.5v8M18.3 3.6h4.4M18.3 6.8h4.4" stroke-width="1.3"/>'),
   'check-arrows': svg('<path d="M3 15A7 7 0 0 1 16 11"/><path d="M16 14l.4-3.6-3.4.6"/><path d="M14 18l2.5 2.5 5-5"/>'),
   'draw-from-arrows': svg('<path d="M3 9A6 6 0 0 1 14 7"/><path d="M14 10l.3-3.3-3.2.6"/><polyline points="8,20 11,15 15,20 18,15"/>'),
+  'resonance-structures': svg('<path d="M5 5H2.5v14H5M19 5h2.5v14H19"/><path d="M7 12h10M9 10l-2 2 2 2M15 10l2 2-2 2"/>'),
+  'draw-resonance': svg('<path d="M5 5H2.5v14H5M19 5h2.5v14H19"/><path d="M7 9h10M9 7L7 9l2 2M15 7l2 2-2 2M8 17h8"/>'),
+  'practice-resonance': svg('<path d="M5 5H2.5v14H5"/><path d="M7 9h10M9 7L7 9l2 2M15 7l2 2-2 2M12.5 17.5l2.5 2.5 5-5.5"/>'),
   'homolysis-arrows': svg('<path d="M8 12h8" stroke-width="2"/><path d="M12 12a5 5 0 0 0-8-4"/><path d="M12 12a5 5 0 0 1 8-4"/><path d="M4 8.2l2.4-.2M20 8.2l-2.4-.2" />'),
   'model-3d': svg('<circle cx="7" cy="15" r="3.2"/><circle cx="17" cy="7" r="2.6" fill="currentColor" fill-opacity=".35"/><circle cx="17.5" cy="17.5" r="2"/><path d="M9.6 13.2l5.3-4.2M10 16l5.6 1"/>'),
   'tlc-plate': svg('<rect x="6" y="2.5" width="12" height="19"/><path d="M6 18h12" stroke-dasharray="1.5 1.3"/><circle cx="10" cy="13" r="1.4" fill="currentColor"/><circle cx="14" cy="7" r="1.4" fill="currentColor"/>'),
@@ -128,6 +135,7 @@ export const COMMAND_ICONS: Record<string, string> = {
   highlight: svg('<path d="M3 15.5L13 5.5" stroke-width="7" stroke-opacity="0.35"/><path d="M3 15.5L13 5.5"/><path d="M13 5.5l7 4"/>'),
   'remove-highlight': svg('<path d="M3 15.5L13 5.5" stroke-width="7" stroke-opacity="0.35"/><path d="M3 15.5L13 5.5"/><path d="M15 15l6 6M21 15l-6 6"/>'),
   'chain-ends': svg('<polyline points="2,16 6,12 10,16"/>' + txt(17, 15.5, 'Me', 8.5)),
+  'lone-pairs': svg(txt(12, 13, 'O', 11) + '<circle cx="9.5" cy="4.5" r="1.3" fill="currentColor" stroke="none"/><circle cx="14.5" cy="4.5" r="1.3" fill="currentColor" stroke="none"/><circle cx="9.5" cy="20.5" r="1.3" fill="currentColor" stroke="none"/><circle cx="14.5" cy="20.5" r="1.3" fill="currentColor" stroke="none"/>'),
   'explicit-h': svg('<line x1="3" y1="18" x2="10" y2="11"/>' + txt(15, 11, 'H', 10)),
   'aromatic-circles': svg(hex(12, 12.5, 8.5) + '<circle cx="12" cy="12.5" r="4.6"/>'),
   'stereo-labels': svg(txt(12, 15.5, 'R/S', 9, 700)),

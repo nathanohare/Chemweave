@@ -4,8 +4,10 @@
 // the same folder (OneDrive, a lab drive) can both change it: each save merges what is on disk
 // with what changed here, item by item, the newer change winning (see mergeLibraries).
 
+import { withoutBom } from '../text/bom';
 import { cleanRef, findDuplicate, newRefId, type Reference } from '../document/references';
 import type { Contents } from '../model';
+import { formulaCharacters } from '../chem/formula';
 
 /** A reference in the library: a file's reference plus what only the library keeps. */
 export interface LibReference extends Reference {
@@ -230,12 +232,12 @@ function cleanCollection(raw: unknown, now = Date.now()): LibCollection | null {
   return out;
 }
 
-/** The library from its file's text (an empty library when there is none or it can't be read). */
+/** The library from its file's text (an empty library when there is none or it can't be read: check libraryTextProblem first, or a damaged file is taken for an empty library). */
 export function parseLibrary(text: string | null | undefined): LibraryData {
   if (!text) return emptyLibrary();
   let raw: Record<string, unknown>;
   try {
-    raw = JSON.parse(text) as Record<string, unknown>;
+    raw = JSON.parse(withoutBom(text)) as Record<string, unknown>;
   } catch {
     return emptyLibrary();
   }
@@ -262,13 +264,13 @@ export function parseLibrary(text: string | null | undefined): LibraryData {
 const LIBRARY_VERSION = 1;
 
 /**
- * Why a library file's text can't be saved over (merged with this computer's library and written
+ * Why a library file's text can't be read or saved over (merged with this computer's library and written
  * again), or null when it can: it must be JSON holding a library of a version this app knows, as
  * reading anything else would drop what it holds that the app doesn't know.
  */
 export function libraryTextProblem(text: string): string | null {
   let raw: unknown;
-  try { raw = JSON.parse(text); } catch { return 'the file there is damaged, so it was left as it is'; }
+  try { raw = JSON.parse(withoutBom(text)); } catch { return 'the file there is damaged, so it was left as it is'; }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'the file there is damaged, so it was left as it is';
   const o = raw as Record<string, unknown>;
   // (a version that isn't a number, "1" or null, is a damaged file, not a newer one)
@@ -355,7 +357,7 @@ export function pruneDeleted(lib: LibraryData, now = Date.now()): LibraryData {
 
 /** A library reference for one from a file (a copy: the file keeps its own). */
 export function toLibRef(r: Reference, taken: Iterable<string>, now = Date.now()): LibReference {
-  const ids = new Set(taken);
+  const ids = taken instanceof Set ? (taken as Set<string>) : new Set(taken);
   const out = cleanLibRef({ ...r, added: now, modified: now }, now);
   if (ids.has(out.id)) out.id = newRefId(ids);
   // the manager link belongs to the file it came from
@@ -376,11 +378,21 @@ export function fileRef(r: LibReference): Reference {
 export function applyRefList(lib: LibraryData, refs: Reference[], now = Date.now()): LibraryData {
   const old = new Map(lib.references.map((r) => [r.id, r]));
   const same = (a: Reference, b: Reference) => JSON.stringify(cleanRef(a)) === JSON.stringify(cleanRef(b));
+  const taken = new Set(old.keys());
+  /** Ids given to a reference of the new list: a second one with it is a new reference. */
+  const used = new Set<string>();
   const next: LibReference[] = refs.map((r) => {
-    const had = old.get(r.id);
-    if (!had) return toLibRef(r, old.keys(), now);
+    const had = used.has(r.id) ? undefined : old.get(r.id);
+    used.add(r.id);
+    if (!had) {
+      const made = toLibRef(r, taken, now);
+      taken.add(made.id);
+      return made;
+    }
     if (same(had, r)) return had;
-    return { ...had, ...cleanRef(r), modified: now };
+    // (the fields a reference need not have, its typed-over text and its manager's link, are only the changed one's: one taken away stays away)
+    const { typed: _t, live: _l, ...own } = had;
+    return { ...own, ...cleanRef(r), modified: now };
   });
   const kept = new Set(next.map((r) => r.id));
   const deleted = { ...lib.deleted };
@@ -415,7 +427,7 @@ export function compoundText(c: LibCompound): string {
 
 /** A compound's name for lists: "12a · ethyl acetate". */
 export function compoundTitle(c: LibCompound): string {
-  return [c.label, c.name || c.synonyms[0] || c.formula].filter(Boolean).join(' · ') || 'Unnamed compound';
+  return [c.label, c.name || c.synonyms[0] || formulaCharacters(c.formula)].filter(Boolean).join(' · ') || 'Unnamed compound';
 }
 
 /** The compound with this structure (the same SMILES), if the library has one. */

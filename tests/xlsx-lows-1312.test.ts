@@ -12,7 +12,7 @@ import { readOds, excelFromOpenFormula } from '../src/io/ods';
 import { formulaText, readXls } from '../src/io/xls';
 import { writeCfb } from '../src/io/cfb';
 import { Workbook, type Sheet } from '../src/sheet/workbook';
-import { writeXlsx, readXlsx, movedCondFormat, movedValidation, type XlsxPictures, type ModelSheet } from '../src/io/xlsx';
+import { writeXlsx, readXlsx, movedCondFormats, movedValidations, type XlsxPictures, type ModelSheet } from '../src/io/xlsx';
 import { moveFormula, readGridName, restoreSheet, STILL, type Mover } from '../src/io/xlsx-relocate';
 import { newCondFormat } from '../src/sheet/conditional';
 import { newValidation } from '../src/sheet/validation';
@@ -294,13 +294,13 @@ describe('Excel lows ▸ rules reading a row of another sheet that is not known'
 
   it('keeps a conditional format rule unmoved rather than dropping it', () => {
     const cf = newCondFormat([{ r1: 0, c1: 1, r2: 4, c2: 1 }], { kind: 'formula', formula: '=MW(Samples!A2)>100', look: { fill: '#ffff00' } });
-    const back = movedCondFormat(cf, 'Calc', here);
+    const [back] = movedCondFormats(cf, 'Calc', here);
     expect(back?.rule.kind === 'formula' && back.rule.formula).toBe('=MW(Samples!A2)>100');
   });
 
   it('keeps a validation rule unmoved rather than dropping it', () => {
     const v = newValidation([{ r1: 0, c1: 2, r2: 4, c2: 2 }], { kind: 'custom', value1: '=MW(Samples!A2)>100' });
-    expect(movedValidation(v, 'Calc', here)?.value1).toBe('=MW(Samples!A2)>100');
+    expect(movedValidations(v, 'Calc', here)[0]?.value1).toBe('=MW(Samples!A2)>100');
   });
 });
 

@@ -3,7 +3,7 @@
 // the end of every change, inside the same undo step, as frames are. Moving one by hand keeps
 // the new place (as a gap and a shift from the middle of its side), so it follows from there.
 
-import { minOf } from '../io/min-max';
+import { maxOf, minOf } from '../io/min-max';
 import type { AttachSide, Attachment, Bond, Caption, Doc, Entity } from '../model';
 import type { Rect, Vec } from '../geom';
 import { POINTS, rememberingMeasure, selectionBox, type Measure, type Selection } from './arrange';
@@ -31,18 +31,16 @@ export function defaultGap(doc: Doc): number {
 
 /** The structure a caption is tied to, as it is now (empty when it is gone). */
 export function attachedAtoms(doc: Doc, a: Attachment): Set<number> {
-  // (descriptors are worked out for the whole salt, its ions grouped together: the text sits by all of it and is not tied to one ion, which may be the counterion)
-  if (a.role === 'descriptors') {
-    const id = a.atoms.find((x) => doc.atoms.has(x));
-    return id === undefined ? new Set() : saltFragment(doc, id);
-  }
   // (the largest piece the listed atoms are in now, as the Eraser and Delete choose it: a structure cut in two, or
   // with an atom erased from its middle, keeps its label on the larger piece; the one with the lowest atom id on a tie, as the reaction step names it)
+  // (descriptors are worked out for the whole salt, its ions grouped together: the text sits by all of it and is not tied to one ion, which may
+  // be the counterion, so whole salts are compared)
+  const piece = (x: number) => (a.role === 'descriptors' ? saltFragment(doc, x) : doc.fragmentOf(x));
   let best: Set<number> | undefined, bestLow = Infinity;
   const seen = new Set<number>();
   for (const x of a.atoms) {
     if (!doc.atoms.has(x) || seen.has(x)) continue;
-    const f = doc.fragmentOf(x);
+    const f = piece(x);
     for (const y of f) seen.add(y);
     const low = minOf(f);
     if (!best || f.size > best.size || (f.size === best.size && low < bestLow)) { best = f; bestLow = low; }
@@ -192,7 +190,7 @@ function distanceSig(doc: Doc, atoms: Set<number>): string {
   const tok: string[] = [];
   for (const id of atoms) { const t = atomToken(doc, id); if (t !== undefined) { ids.push(id); tok.push(t); } }
   if (ids.length > DISTANCE_MAX_ATOMS) return 'big';
-  const key = `${doc.version}|${ids.join(',')}`;
+  const key = `${doc.stamp}|${ids.join(',')}`;
   const kept = distanceKept.get(doc) ?? distanceKept.set(doc, new Map()).get(doc)!;
   const hit = kept.get(key);
   if (hit !== undefined) { kept.delete(key); kept.set(key, hit); return hit; }
@@ -277,7 +275,7 @@ function distanceSigV1(doc: Doc, atoms: Set<number>): string {
   const ids: number[] = [];
   const tok: string[] = [];
   for (const id of atoms) { const t = atomToken(doc, id); if (t !== undefined) { ids.push(id); tok.push(t); } }
-  const key = `${doc.version}|${ids.join(',')}`;
+  const key = `${doc.stamp}|${ids.join(',')}`;
   const kept = distanceKeptV1.get(doc);
   if (kept?.key === key) return kept.sig;
   const n = ids.length;
@@ -702,9 +700,10 @@ function hashText(s: string): string {
 
 const RANK: Record<Attachment['role'], number> = { label: 0, caption: 1, descriptors: 2 };
 
-/** Which of two tied captions on one side sits nearer the structure: ID label, then caption, then descriptors. */
+/** Which of two tied captions on one side sits nearer the structure: ID label, then caption, then descriptors (an outer ID label, last). */
 function nearer(x: Caption, y: Caption): number {
-  return RANK[x.attach!.role] - RANK[y.attach!.role] || x.id - y.id;
+  const rank = (a: Attachment) => (a.outer && a.role === 'label' ? 3 : RANK[a.role]);
+  return rank(x.attach!) - rank(y.attach!) || x.id - y.id;
 }
 
 /**
@@ -728,6 +727,14 @@ export function placeBox(doc: Doc, c: Caption, atoms: Set<number>, m: Measure): 
   return out;
 }
 
+/** Whether an ID label stands below every other caption tied under its structure (Attachment.outer), so it is to stay there. */
+function standsOuter(doc: Doc, c: Caption, a: Attachment, atoms: Set<number>, m: Measure): boolean {
+  if (a.role !== 'label' || a.side !== 'below') return false;
+  const y = m.captionBox(c).y1;
+  const others = [...doc.captions.values()].filter((o) => o.id !== c.id && o.attach?.side === 'below' && o.attach.role !== 'label' && o.attach.atoms.some((x) => atoms.has(x)));
+  return others.length > 0 && others.every((o) => m.captionBox(o).y1 < y);
+}
+
 /** The structure's middle (its own box, not grown past other captions), or undefined when that is its box's. */
 function middleFor(doc: Doc, atoms: Set<number>, m: Measure): Vec | undefined {
   const box = structureBox(doc, atoms, m);
@@ -746,6 +753,23 @@ export function placeAttached(doc: Doc, c: Caption, m: Measure): void {
   if (Math.abs(d.x) > 1e-6 || Math.abs(d.y) > 1e-6) doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y });
 }
 
+/**
+ * Puts a new text box under other text (the Analysis panel's captions for a text box read as
+ * chemistry, which has no atoms to tie one to), lined up with its left edge and below any text
+ * already there.
+ */
+export function placeUnderText(doc: Doc, c: Caption, texts: readonly Caption[], m: Measure): void {
+  const boxes = texts.map((t) => m.captionBox(t));
+  if (!boxes.length) return;
+  const own = m.captionBox(c), gap = doc.style.bondLength * 0.3;
+  const x1 = minOf(boxes.map((b) => b.x1)), w = own.x2 - own.x1, h = own.y2 - own.y1;
+  let y1 = maxOf(boxes.map((b) => b.y2)) + gap;
+  // (down past each text in the way, from the top: once through them is enough)
+  const others = [...doc.captions.values()].filter((o) => o.id !== c.id).map((o) => m.captionBox(o)).sort((p, q) => p.y1 - q.y1);
+  for (const o of others) if (o.x1 < x1 + w && o.x2 > x1 && o.y1 < y1 + h && o.y2 > y1) y1 = o.y2 + gap;
+  doc.updateCaption(c.id, { x: c.x + x1 - own.x1, y: c.y + y1 - own.y1 });
+}
+
 const sameList = (a: number[], b: Set<number>) => a.length === b.size && a.every((x) => b.has(x));
 
 /**
@@ -760,7 +784,21 @@ export function refitAttached(doc: Doc, before: ReadonlyMap<string, Entity | nul
   // structures (by an atom) with a tied caption that changed
   const touched = new Set<number>();
   for (const c of tied) if (before.has('c' + c.id)) for (const a of c.attach!.atoms) touched.add(a);
-  for (const c0 of tied) {
+  // (and one that had a caption taken away: the rest close up where it was. One only unlinked is there still, so they stay)
+  for (const [k, was] of before) {
+    if (k[0] !== 'c') continue;
+    const now = doc.captions.get(Number(k.slice(1)));
+    if (!now || now.attach) for (const a of (was as Caption | null)?.attach?.atoms ?? []) touched.add(a);
+  }
+  // (an ID label dragged back up over the others stands nearest the structure again: said before they are placed in
+  // their order, so they make room for it now, not at the next change)
+  for (const c of tied) {
+    const a = c.attach!, old = before.get('c' + c.id) as Caption | null | undefined;
+    if (!a.outer || !old || (old.x === c.x && old.y === c.y) || !sameAttach(old.attach, a) || a.atoms.some((id) => before.has('a' + id))) continue;
+    const atoms = attachedAtoms(doc, a);
+    if (atoms.size && !standsOuter(doc, c, a, atoms, m)) { const at = { ...a }; delete at.outer; doc.updateCaption(c.id, { attach: at }); }
+  }
+  for (const c0 of tied.map((c) => doc.captions.get(c.id)!).sort(nearer)) {
     const c = doc.captions.get(c0.id);
     const a = c?.attach;
     if (!c || !a) continue;
@@ -780,7 +818,9 @@ export function refitAttached(doc: Doc, before: ReadonlyMap<string, Entity | nul
     const moved = !!old && !structure && (old.x !== c.x || old.y !== c.y) && sameAttach(old.attach, a);
     if (moved) {
       // moved by hand: it stays there, and follows the structure from there on
-      const box = placeBox(doc, c, atoms, m);
+      // (an ID label moved below the others, or back up over them, keeps that order)
+      if (standsOuter(doc, c, a, atoms, m)) at = { ...at, outer: true }; else if (at.outer) { at = { ...at }; delete at.outer; }
+      const box = placeBox(doc, { ...c, attach: at }, atoms, m);
       if (!box) continue;
       at = { ...at, ...readPlace(box, m.captionBox(c), a.side, a.align, middleFor(doc, atoms, m)) };
       doc.updateCaption(c.id, { attach: at });
@@ -811,6 +851,9 @@ export function attachWhereItIs(doc: Doc, c: Caption, atoms: Set<number>, m: Mea
   if (!box) return null;
   const cap = m.captionBox(c);
   const side = extra.side ?? sideOf(box, cap);
+  // (a number typed below a yield tied to the structure stays below it; a file says itself)
+  const outer: Attachment = { atoms: [...atoms], side, gap: 0, shift: 0, role, outer: true };
+  if (extra.gap === undefined && standsOuter(doc, c, outer, atoms, m)) return { ...outer, ...readPlace(placeBox(doc, { ...c, attach: outer }, atoms, m)!, cap, side, extra.align, middleFor(doc, atoms, m)), ...extra };
   return { atoms: [...atoms], side, ...readPlace(box, cap, side, extra.align, middleFor(doc, atoms, m)), role, ...extra };
 }
 
@@ -841,11 +884,25 @@ export function nearestStructure(doc: Doc, cap: Rect, m: Measure, maxDist = Infi
  * Descriptors keep the signature of the structure they were worked out for, so a structure
  * changed in ChemDraw since gets them worked out again when the file is opened.
  */
-export function attachTag(a: Attachment, on?: string): string {
+export function attachTag(a: Attachment, on?: string, by?: Vec): string {
   const { atoms: _atoms, ...rest } = a;
   // `on`: an atom of the structure (its id in the file), so the tie is found again as it was
   // instead of guessed from where the caption sits (issue #573)
-  return JSON.stringify(on ? { ...rest, on } : rest);
+  // `by`: how far the text is from that atom, so text moved in ChemDraw since is told from text
+  // left where it was, however far from its structure that is
+  const r = (v: number) => Math.round(v * 100) / 100;
+  return JSON.stringify(on ? { ...rest, on, ...(by ? { by: [r(by.x), r(by.y)] } : {}) } : rest);
+}
+
+/** How far from the atom it names a saved tie's text was, if the file says (attachTag). */
+export function attachedBy(text: string | null): Vec | undefined {
+  if (!text) return undefined;
+  try {
+    const by = (JSON.parse(text) as { by?: unknown } | null)?.by;
+    return Array.isArray(by) && by.length === 2 && by.every((v) => typeof v === 'number' && Number.isFinite(v)) ? { x: by[0], y: by[1] } : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The atom (its id in the file) a saved tie names, if any. */
@@ -872,6 +929,7 @@ export function attachFromTag(text: string | null): Attachment | undefined {
     // (a lab calculation is kept by its id: one this computer hasn't got is left out of the text)
     if (Array.isArray(v.show)) out.show = v.show.filter((k) => KEYS.includes(k) || (typeof k === 'string' && /^calc:[\w-]{1,20}$/.test(k)));
     if (typeof v.adduct === 'string') out.adduct = v.adduct;
+    if (v.outer === true && role === 'label') out.outer = true;
     if (v.keepText === true) out.keepText = true;
     if (v.formulaFallback === true) out.formulaFallback = true;
     if ((v.align === 'left' || v.align === 'right') && (out.side === 'below' || out.side === 'above')) out.align = v.align;
@@ -882,9 +940,10 @@ export function attachFromTag(text: string | null): Attachment | undefined {
   }
 }
 
-/** What a file says about a saved tie: the atom it names, and the caption's box as the file has it. */
+/** What a file says about a saved tie: the atom it names, how far from it the caption was, and the caption's box as the file has it. */
 export interface AttachHint {
   atom?: number;
+  by?: Vec;
   box?: Rect;
 }
 
@@ -911,37 +970,67 @@ function fittingStructure(cap: Rect, a: Attachment, boxes: StructureBoxes, reach
 
 /**
  * After reading a file: tie each saved attached caption to its structure. That is the structure
- * the file names, while the caption is still beside it (it may have been moved in ChemDraw); else
- * the structure nearest the caption's whole box, not only its anchor point, which could sit
- * nearer the next structure along and tie the label to that one (issue #573).
+ * the file names, while the caption is where it was saved or still beside it (it may have been moved in
+ * ChemDraw); else the structure nearest the caption's whole box, not only its anchor point, which could sit
+ * nearer the next structure along and tie the label to that one (issue #573). One moved since it was
+ * saved, or tied to another structure now, is tied where it is, not put back at the next change.
  */
 export function fillAttachments(doc: Doc, m: Measure = POINTS, hints?: ReadonlyMap<number, AttachHint>): void {
-  const reach = doc.style.bondLength * 6;
+  const L = doc.style.bondLength, reach = L * 6;
   // (each structure's box worked out once, when first needed, not again for each caption: only captions change here)
   m = rememberingMeasure(m);
   let boxes: StructureBoxes | null = null;
   const all = () => (boxes ??= structureBoxes(doc, m));
+  /** How far a caption is from its saved place beside a structure. */
+  const miss = (c: Caption, box: Rect, cap: Rect, atoms: Set<number>) => { const d = attachOffset(box, cap, c.attach!, middleFor(doc, atoms, m)); return Math.hypot(d.x, d.y); };
+  const moved: number[] = [];
+  // those of a file that doesn't say how far they were from their atom: moved when they are not in their saved place
+  const unsaid = new Set<number>();
   for (const c of [...doc.captions.values()]) {
     if (!c.attach || c.attach.atoms.length) continue;
     const hint = hints?.get(c.id);
     const cap = hint?.box ?? m.captionBox(c);
     let f: Set<number> | null = null;
     let named: Set<number> | null = null;
+    // (where it was saved, from the atom the file names: true or false when the file says how far that was)
+    let still: boolean | undefined;
     if (hint?.atom !== undefined && doc.atoms.has(hint.atom)) {
       named = doc.fragmentOf(hint.atom);
+      const at = doc.atoms.get(hint.atom)!;
+      if (hint.by) still = Math.hypot(c.x - at.x - hint.by.x, c.y - at.y - hint.by.y) <= 0.1 * L;
       const b = structureBox(doc, named, m);
-      if (b && boxGap(b, cap) <= reach) f = named;
+      // (a file that doesn't say: still in its place when about a bond from it at most, text measured here and there apart)
+      if (still || (b && (boxGap(b, cap) <= reach || (still === undefined && miss(c, b, cap, named) <= L)))) f = named;
     }
     f ??= hint?.box ? fittingStructure(cap, c.attach, all(), reach) : nearestStructure(doc, cap, m, reach, all());
     // (a caption moved far from the structure the file names, with no other one near it, stays tied to the one named: a
     // tied caption can be moved anywhere here and still follows its structure)
     f ??= named;
+    if (f && (still === undefined || still === false || (named && f !== named))) moved.push(c.id);
+    if (still === undefined && !(named && f !== named)) unsaid.add(c.id);
     // (descriptors are tied to the whole salt, as attachedAtoms has them)
     if (f && c.attach.role === 'descriptors') f = saltFragment(doc, [...f][0]);
     // descriptors saved with a signature keep it, so they are redone if the structure no longer
     // matches it (changed in ChemDraw); older files had none, so theirs are taken to match
     if (f) doc.updateCaption(c.id, { attach: { ...c.attach, atoms: [...f], ...(c.attach.role === 'descriptors' ? { sig: c.attach.sig ?? descriptorSig(doc, f, m, undefined, showsName(c.attach)) } : {}) } });
     else doc.updateCaption(c.id, { attach: undefined });
+  }
+  // moved since it was saved: its side, gap and shift are read where it is now (the text nearest the structure first,
+  // as the rest are placed past it)
+  for (const c of moved.map((id) => doc.captions.get(id)!).sort(nearer)) {
+    const atoms = attachedAtoms(doc, c.attach!), box = structureBox(doc, atoms, m), cap = m.captionBox(c);
+    if (!box) continue;
+    if (unsaid.has(c.id)) {
+      // (half a bond of leeway: text measured here and there apart)
+      const d = attachOffset(placeBox(doc, c, atoms, m) ?? box, hints?.get(c.id)?.box ?? cap, c.attach!, middleFor(doc, atoms, m));
+      if (Math.hypot(d.x, d.y) <= 0.5 * L) continue;
+    }
+    const side = sideOf(box, cap);
+    const { align: was, ...rest } = c.attach!;
+    const align = side === 'below' || side === 'above' ? was : undefined;
+    doc.updateCaption(c.id, { attach: { ...rest, side, ...(align ? { align } : {}) } });
+    const at = doc.captions.get(c.id)!;
+    doc.updateCaption(c.id, { attach: { ...at.attach!, ...readPlace(placeBox(doc, at, atoms, m) ?? box, cap, side, align, middleFor(doc, atoms, m)) } });
   }
 }
 
@@ -955,6 +1044,7 @@ export function fillAttachments(doc: Doc, m: Measure = POINTS, hints?: ReadonlyM
 export function withTiedText(doc: Doc, sel: Selection, kept?: ReadonlySet<number>): Selection {
   if (!sel.atoms.size) return sel;
   let out: Selection | null = null;
+  // (with whatever else the selection says, the bonds a copy leaves out: the editor's Selection.leftOut)
   const taking = (): Selection => (out ??= { ...sel, captions: new Set(sel.captions), shapes: new Set(sel.shapes) });
   for (const c of doc.captions.values()) {
     if (!c.attach || sel.captions.has(c.id)) continue;

@@ -12,8 +12,10 @@
 import { dmlFraction } from './dml-color';
 import { elementXml } from './kept-parts';
 import { kid, kids, emuOf } from './ooxml';
+import { parseNoDoctype } from './xml';
 import { turnAbout } from '../geom';
-import type { Caption, ParaStyle, TextRun } from '../model';
+import type { BoxText, Caption, ParaStyle, TextRun } from '../model';
+import { inBoxDy } from '../model';
 
 /** What a run kept (see TextRun.pfx). */
 export interface RunKept {
@@ -115,10 +117,52 @@ export function readRunKept(rPr: Element | null): RunKept | null {
     else if (n === 'rtl' || n === 'extLst') k.end = (k.end ?? '') + xmlOf(ch);
   }
   if (k.cs === undefined) k.cs = '';
-  if (kid(rPr, 'hlinkClick') && !hasFill && !rPr.hasAttribute('u')) k.pl = 1;
+  // (a link in its text's color, hlinkClr val="tx", doesn't follow the theme's)
+  const click = kid(rPr, 'hlinkClick');
+  if (click && !hasFill && !rPr.hasAttribute('u') && !Array.from(click.getElementsByTagNameNS('*', 'hlinkClr')).some((e) => e.getAttribute('val') === 'tx')) k.pl = 1;
   // (a run whose only note is that it has no complex script font: nothing to keep)
   return Object.keys(k).some((x) => x !== 'cs') || k.cs ? k : null;
 }
+
+/** Texts checked by `fits`, so a deck's many runs with the same fonts are checked once (emptied when it grows long). */
+const checked = new Map<string, boolean>();
+
+/**
+ * Whether XML kept in one of our tags (which a damaged or changed file may hold anything in) can be written back:
+ * attributes that say none of those the writer writes itself (`not`), or elements of DrawingML's with these names
+ * (`names`) and nothing else, naming no other part.
+ */
+function fits(text: unknown, want: { not: ReadonlySet<string> } | { names: ReadonlySet<string> }): boolean {
+  if (typeof text !== 'string') return false;
+  if (!text) return true;
+  const attrs = 'not' in want;
+  const key = `${[...(attrs ? want.not : want.names)].join()}|${attrs}|${text}`;
+  const had = checked.get(key);
+  if (had !== undefined) return had;
+  const root = parseNoDoctype(`<x xmlns:a="${NS_DML}" xmlns:r="${NS_R}"${attrs ? ` ${text}/>` : `>${text}</x>`}`).documentElement;
+  const ok = root.localName === 'x' && (attrs
+    ? !root.childNodes.length && Array.from(root.attributes).every((a) => a.name === 'xmlns:a' || a.name === 'xmlns:r' || (!a.prefix && !want.not.has(a.name)))
+    : Array.from(root.childNodes).every((n) => (n.nodeType === 1 ? (n as Element).namespaceURI === NS_DML && want.names.has((n as Element).localName) && !usesRels(n as Element) : !n.textContent?.trim())));
+  // (long ones, a picture's worth of gradient stops, are checked each time rather than all held on to)
+  if (key.length > 4000) return ok;
+  if (checked.size > 2000) checked.clear();
+  checked.set(key, ok);
+  return ok;
+}
+
+/** A kept object with the fields that don't fit what `want` says of each left out. */
+function onlyFitting<T extends object>(k: T, want: { [K in keyof T]?: Parameters<typeof fits>[1] }): T {
+  const out = { ...k };
+  for (const f of Object.keys(want) as (keyof T)[]) if (out[f] !== undefined && !fits(out[f], want[f]!)) delete out[f];
+  return out;
+}
+
+const RUN_XML: Parameters<typeof onlyFitting<RunKept>>[1] = {
+  a: { not: RUN_ATTRS }, fill: { names: FILLS }, fx: { names: new Set(['effectLst', 'effectDag']) }, ul: { names: new Set(['uLnTx', 'uLn', 'uFillTx', 'uFill']) },
+  lat: { names: new Set(['latin']) }, ea: { names: new Set(['ea']) }, cs: { names: new Set(['cs']) }, sym: { names: new Set(['sym']) }, end: { names: new Set(['rtl', 'extLst']) },
+};
+
+const XFRM = new Set(['xfrm']), BODY_PR = new Set(['bodyPr']);
 
 /** The run's looks as read, set on what it kept once the run's own values are final. */
 export function finishRunKept(r: TextRun): TextRun {
@@ -130,7 +174,12 @@ export function finishRunKept(r: TextRun): TextRun {
 
 export function runKept(r: TextRun): RunKept | null {
   if (!r.pfx) return null;
-  try { return JSON.parse(r.pfx) as RunKept; } catch { return null; }
+  try {
+    const k = JSON.parse(r.pfx) as RunKept | null;
+    if (!k || typeof k !== 'object') return null;
+    if (typeof k.c !== 'string') k.c = null;
+    return onlyFitting(k, RUN_XML);
+  } catch { return null; }
 }
 
 const sameColour = (a: string | null | undefined, b: string | null | undefined) => (a ?? '').toLowerCase() === (b ?? '').toLowerCase();
@@ -187,6 +236,8 @@ export interface ParaKept {
 }
 
 const PARA_ATTRS = new Set(['algn', 'lvl', 'marL', 'indent']);
+const PARA_XML: Parameters<typeof onlyFitting<ParaKept>>[1] = { a: { not: PARA_ATTRS }, bu: { names: new Set(['buClr', 'buClrTx', 'buSzPct', 'buSzPts', 'buSzTx']) } };
+const wholeText = (v: unknown) => typeof v === 'string' && /^-?\d{1,11}$/.test(v);
 
 /**
  * What a paragraph's own a:pPr has that isn't read here, with the margins it sets itself (those it
@@ -245,7 +296,12 @@ export function finishParaKept(ps: ParaStyle, justify: string): ParaStyle {
 export function paraKept(ps: ParaStyle, justify: string): { k: ParaKept | null; same: boolean } {
   if (!ps.ppx) return { k: null, same: false };
   try {
-    const k = JSON.parse(ps.ppx) as ParaKept;
+    const got = JSON.parse(ps.ppx) as ParaKept | null;
+    if (!got || typeof got !== 'object') return { k: null, same: false };
+    const k = onlyFitting(got, PARA_XML);
+    if (!wholeText(k.marL)) delete k.marL;
+    if (!wholeText(k.indent)) delete k.indent;
+    if (!Number.isInteger(k.lvl) || k.lvl! < 0 || k.lvl! > 8) delete k.lvl;
     return { k, same: sameSig(k.sig, paraSig(ps, justify)) };
   } catch { return { k: null, same: false }; }
 }
@@ -272,7 +328,13 @@ interface FrameKept {
   /** The text's columns and the space between them as read (left out in frames kept before they were). */
   cols?: number | null;
   colGap?: number | null;
+  /** How far down its box the text started (inside the margins, for one at the top with no InBox), and the box's margins and anchor as read (InBox; left out in frames kept before they were). */
+  d?: number;
+  in?: string;
 }
+
+/** The margins and anchor of a caption's box, to tell when they changed. */
+const inBoxSig = (b: Caption['inBox']): string | undefined => b && JSON.stringify([b.l, b.t, b.r, b.b, b.anchor ?? 't']);
 
 /**
  * What a text box's size depends on in its text: each stretch of characters with one size, font,
@@ -298,6 +360,10 @@ function withColumns(bp: string, c: Pick<Caption, 'cols' | 'colGap' | 'wrap'>, e
   return bp.replace(/^<a:bodyPr\b([^>]*?)(\/?)>/, (_, at: string, end: string) => `<a:bodyPr${at.replace(/\s(?:numCol|spcCol)="[^"]*"/g, '')}${cols}${end}>`);
 }
 
+/** Whether a kept frame's numbers are ones a slide can have (a damaged tag may hold anything): its text's place, and its width and height, none for a box with none. */
+const placed = (k: FrameKept): boolean => [k.x, k.y].every(onSlide) && [k.wrap, k.boxH].every((v) => v === null || v === undefined || onSlide(v));
+const onSlide = (v: unknown): boolean => typeof v === 'number' && Math.abs(v) < 1e5;
+
 /**
  * Where a text box's kept frame (keptFrame) was on the slide when read, in points, and where its
  * text was then (`tx`, `ty`: the frame moves with the text, frameNow); null without one.
@@ -306,7 +372,8 @@ export function keptBox(pbox: string | undefined): { x: number; y: number; w: nu
   if (!pbox) return null;
   let k: FrameKept;
   try { k = JSON.parse(pbox) as FrameKept; } catch { return null; }
-  const m = /<a:off x="(-?\d+)" y="(-?\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"/.exec(canonicalXfrm(k.xf ?? ''));
+  if (!k || typeof k.xf !== 'string' || !placed(k)) return null;
+  const m = /<a:off x="(-?\d+)" y="(-?\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"/.exec(canonicalXfrm(k.xf));
   if (!m) return null;
   const [x, y, w, h] = m.slice(1).map((v) => Number(v) / 12700);
   return { x, y, w, h, tx: k.x, ty: k.y, wrap: k.wrap, boxH: k.boxH };
@@ -333,7 +400,7 @@ export function keptFrame(sp: Element, c: Omit<Caption, 'id'>, t?: { sx: number;
   const rot = Math.round(Number(xf.getAttribute('rot') ?? 0)) || 0;
   const on = (a: string) => ['1', 'true'].includes(xf.getAttribute(a) ?? '');
   // (its bodyPr with a: too, so a box that grows with its text, a:spAutoFit, is still found to)
-  const k: FrameKept = { xf: xfrmXml(x, y, cx, cy, rot, on('flipH'), on('flipV')), bp: xmlAsA(bp), ...(c.ph ? { ph: c.ph } : {}), x: c.x, y: c.y, wrap: c.wrap ?? null, boxH: c.boxH ?? null, fit: c.fit ?? null, dir: c.dir ?? null, rot: c.rot ?? null, t: textSig(c), cols: c.cols ?? null, colGap: c.colGap ?? null };
+  const k: FrameKept = { xf: xfrmXml(x, y, cx, cy, rot, on('flipH'), on('flipV')), bp: xmlAsA(bp), ...(c.ph ? { ph: c.ph } : {}), x: c.x, y: c.y, wrap: c.wrap ?? null, boxH: c.boxH ?? null, fit: c.fit ?? null, dir: c.dir ?? null, rot: c.rot ?? null, t: textSig(c), cols: c.cols ?? null, colGap: c.colGap ?? null, ...(c.inBox ? { d: c.inBox.dy, in: inBoxSig(c.inBox) } : !c.ph && c.boxH !== undefined ? { d: inBoxDy(c, { l: 0, t: 0, r: 0, b: 0 }, undefined, 18) } : {}) };
   return JSON.stringify(k);
 }
 
@@ -341,6 +408,42 @@ const near = (a: number | null | undefined, b: number | null | undefined) => (a 
 
 /** A text box's size from its text, in points: the height of its lines, its widest line and where its first line's top is. */
 export type TextFit = { h: number; w: number; top: number; free?: () => { h: number; w: number } };
+
+/** Do two boxes' texts have the same margins? */
+const sameRoom = (a: BoxText, b: BoxText): boolean => near(a.l, b.l) && near(a.t, b.t) && near(a.r, b.r) && near(a.b, b.b);
+
+/**
+ * A text box whose text was only put at the top, in the middle or at the bottom of it here (Align
+ * Text) since its frame was kept: the frame with that anchor, its margins and the rest as they were.
+ * Null when more than that changed.
+ */
+function alignedHere(c: Caption, k: FrameKept): { c: Caption; k: FrameKept } | null {
+  const now = c.inBox;
+  if (!now) return null;
+  const bp = k.bp.replace(/^<a:bodyPr\b([^>]*?)(\/?)>/, (_, at: string, end: string) => `<a:bodyPr${at.replace(/\sanchor="[^"]*"/g, '')} anchor="${now.anchor ?? 't'}"${end}>`);
+  if (k.in !== undefined) {
+    let room: unknown;
+    try { room = JSON.parse(k.in); } catch { return null; }
+    if (!Array.isArray(room)) return null;
+    const [l, t, r, b] = room as [number, number, number, number];
+    return sameRoom(now, { l, t, r, b }) ? { c, k: { ...k, bp, in: inBoxSig(now) } } : null;
+  }
+  // (one read at the top of its box, inside the margins its frame has: where the box's top left corner,
+  // inside them, was and is, in place of where the text starts)
+  if (c.ph || !sameRoom(now, { l: 0, t: 0, r: 0, b: 0 })) return null;
+  // (how far down it its text started is kept: frameNow takes the move off along the box's own side)
+  if (k.d !== undefined) return { c, k: { ...k, bp } };
+  // (a frame kept by an earlier version: from the frame and its margins)
+  if (c.dir) return null;
+  const m = /<a:off x="(-?\d+)" y="(-?\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"/.exec(k.xf);
+  if (!m || /\sflip[HV]="(1|true)"/.test(k.xf)) return null;
+  const [x, y, w, h] = m.slice(1).map((v) => Number(v) / 12700);
+  const ins = (n: 'lIns' | 'tIns', d: number) => Number((n === 'lIns' ? /\slIns="(-?\d+)"/ : /\stIns="(-?\d+)"/).exec(k.bp)?.[1] ?? d) / 12700;
+  const rot = c.rot ?? 0, a = (rot * Math.PI) / 180;
+  const top = y + ins('tIns', 45720);
+  const was = rot ? turnAbout({ x: x + ins('lIns', 91440), y: top }, { x: x + w / 2, y: y + h / 2 }, rot) : { x: k.x, y: top };
+  return { c: { ...c, x: c.x + now.dy * Math.sin(a), y: c.y - now.dy * Math.cos(a) }, k: { ...k, bp, x: was.x, y: was.y } };
+}
 
 /**
  * The frame kept for a text box, moved as far as its text was moved here (in EMU, `emu` turning
@@ -362,9 +465,22 @@ export function frameNow(c: Caption, emu: (pt: number) => number, fit?: TextFit)
   if (!c.pbox) return null;
   let k: FrameKept;
   try { k = JSON.parse(c.pbox) as FrameKept; } catch { return null; }
+  // (a damaged tag's frame, that can't be written back as it is: placed afresh)
+  if (!k || !fits(k.xf, { names: XFRM }) || !fits(k.bp, { names: BODY_PR }) || !k.xf || !k.bp || !placed(k)) return null;
   // (a placeholder's frame only for the same placeholder: pasted as a text box, or the other way, it is placed afresh)
   if ((c.ph ?? null) !== (k.ph ?? null)) return null;
   if ((c.fit ?? null) !== k.fit || (c.dir ?? null) !== k.dir || !near(c.rot, k.rot)) return null;
+  // (its layout's margins or anchor since, not the frame's own: placed afresh; one kept before these were is as it was)
+  if (inBoxSig(c.inBox) !== k.in) {
+    const got = alignedHere(c, k);
+    if (!got) return null;
+    ({ c, k } = got);
+  }
+  if (c.inBox && k.d !== undefined && Math.abs(c.inBox.dy - k.d) > 1e-6) {
+    // (its text put further down or up in its box since it was read: the box hasn't moved by that)
+    const a = ((c.rot ?? 0) * Math.PI) / 180, by = c.inBox.dy - k.d;
+    c = { ...c, x: c.x + by * Math.sin(a), y: c.y - by * Math.cos(a) };
+  }
   // (a move under a hundredth of a point is the rounding of where the text was saved, read back: none)
   const still = (d: number) => (Math.abs(d) < 0.01 ? 0 : d);
   const dx = still(c.x - k.x), dy = still(c.y - k.y);
@@ -381,7 +497,10 @@ export function frameNow(c: Caption, emu: (pt: number) => number, fit?: TextFit)
   const m = /<a:off x="(-?\d+)" y="(-?\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"/.exec(xfrm);
   if (!m) return { xfrm, bodyPr: k.bp, dx, dy };
   const [x, y, cx, cy] = m.slice(1).map(Number);
-  const ins = (n: string, d: number) => Number(new RegExp(` ${n}="(\\d+)"`).exec(k.bp)?.[1] ?? d);
+  const ins = (n: string, d: number) => {
+    const v = emuOf(new RegExp(` ${n}="([^"]+)"`).exec(k.bp)?.[1] ?? d);
+    return Number.isFinite(v) ? v : d;
+  };
   const tIns = ins('tIns', 45720), bIns = ins('bIns', 45720), lr = ins('lIns', 91440) + ins('rIns', 91440);
   // the text's frame: the file's, the other way round for vertical text, about the same middle
   const vertical = !!c.dir, rot = c.rot ?? 0;

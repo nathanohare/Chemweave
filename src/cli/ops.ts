@@ -4,35 +4,38 @@
 // made here is the same as one saved from the app.
 
 import { sdTitle } from '../io/sd-text';
-import { Doc, type Atom, type Contents } from '../model';
+import { Doc, isWedge, type Atom, type Contents, type Shape } from '../model';
 import { addChiralFlag, flagOwners, isChiralFlag, removeStructureFlags, type ChiralFlag } from '../chem/chiral-flag';
-import { minOf } from '../io/min-max';
+import { minOf, pushAll } from '../io/min-max';
 import { ACS_1996, type DocStyle } from '../style';
-import { readCdxml } from '../io/cdxml';
+import { chemDrawNotes, readCdxml } from '../io/cdxml';
 import { nestedDeeperThan, partNestingLimit, partTooDeep } from '../io/xml';
 import { writeCdxml } from '../io/cdxml-write';
-import { cdxToCdxml, cdxmlToCdx } from '../io/cdx';
-import { addMolfile, chemFormatOf, queryNotes, quadrupleNote, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat } from '../io/chem-formats';
-import { splitSmilesList, molblockEnd } from '../io/batch-convert';
+import { cdxmlToCdx, chemDrawText } from '../io/cdx';
+import { addMolfile, chemFormatOf, drawnLeftOut, queryNotes, quadrupleNote, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat } from '../io/chem-formats';
+import { fileLines, splitSmilesList, molblockEnd } from '../io/batch-convert';
 import { haptoJoins, smilesMolfile } from '../chem/molfile';
 import { genericNamesOf } from '../chem/markush';
 import { groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
 import { isElementList } from '../chem/labels';
-import { repeatGroups, expandNumbered, weighLeftUnits, leftUnitsProblem, unitMissText, type UnitMiss } from '../chem/polymer';
+import { repeatGroups, expandNumbered, movedCuts, weighLeftUnits, leftUnitsProblem, unitMissText, type UnitMiss } from '../chem/polymer';
 import { withRepeats } from '../ui/analysis-panel';
 import { hasWildcard, smilesHasWildcard } from '../chem/formula';
 import { recordPicture, pictureEmf, type Picture } from '../render/picture';
 import { cropPicturesForSvg, itemsToSvg } from '../render/svg';
-import { fxSrc, fxSrcToShare, hasFx } from '../render/picture-fx';
+import { fxSrc, fxSrcToShare, showsFx } from '../render/picture-fx';
 import { writePdf } from '../io/pdf';
 import { parseReply, cleanName, attachmentAtoms, cxNotes } from '../chem/names';
-import { cxSmiles, cxLeftOutNote } from '../chem/reaction-io';
-import { picturePng, type PngOptions } from './png';
+import { cxSmiles } from '../chem/reaction-io';
+import { picturePng, svgPng, type PngOptions } from './png';
+import { dataUrl, fromDataUrl } from '../render/images';
 import { cliMeasure } from './png-fonts';
 import { basename } from 'node:path';
 import { flatten3D as flatten3DWith, hasDataFields, is3D, molfileAtomCount } from '../io/molfile-3d';
-import { installDom, smilesToMol, molToSmiles, flattenMol, inchiOf, parseName, ask, EngineBrokeError } from './engine';
+import { installDom, smilesToMol, molToSmiles, flattenMol, inchiOf, parseName, ask, labelsReady, EngineBrokeError } from './engine';
 import { OFFICE_FORMATS, OFFICE_READ_ONLY, OFFICE_OUT_FORMATS, officeKindOf, readOffice, writeOffice, type OfficeFormat } from './office';
+import { markupRuns } from '../render/chart-draw';
+import { boxSeriesNames } from '../sheet/chart-box';
 import { figuresIn, figureKind, figureAtoms, structureSets } from './figure-kind';
 import { structureDoc } from '../sheet/structure-doc';
 
@@ -225,7 +228,7 @@ export async function readStructureText(text: string, kind?: 'smiles' | 'name'):
   if (kind === 'smiles' || (kind !== 'name' && (!/\s/.test(t) || cxSmiles(t)))) {
     // (only a SMILES the engine can't read falls through; an engine that broke is told, so a valid SMILES isn't taken for a name)
     const mb = await smilesToMol(t).catch((e) => { if (e instanceof EngineBrokeError || e instanceof WebAssembly.RuntimeError) throw e; return null; });
-    if (mb) { const note = cxLeftOutNote(t); return { molblock: mb, smiles: t, warnings: note ? [note] : [], attach: [] }; }
+    if (mb) return { molblock: mb, smiles: t, warnings: drawnLeftOut(t, mb), attach: [] };
     if (kind === 'smiles') throw new Error(`The SMILES "${t}" could not be read (check valences, ring closures and brackets).`);
   }
   const r = parseReply(await parseName(cleanName(t)));
@@ -323,7 +326,7 @@ export async function readDrawings(file: string, input: Uint8Array | PagedInput,
   if (officeKindOf(ext)) {
     // (each drawing of a PowerPoint or Word file is a record: one per slide, one per figure; an empty slide keeps its place)
     const warnings: string[] = [];
-    const all = await readOffice(file, bytes, stem, warnings);
+    const all = await readOffice(file, bytes, stem, warnings, inPage);
     // (what the Office reader noted, such as macros or hidden text, as opening the file in the app says: notes,
     // not unread drawings, since most are about the file's own text; at most 10, with how many more)
     const seen = [...new Set(warnings)].map((w) => `${file}: ${w.replace(/\.$/, '')}`);
@@ -332,7 +335,11 @@ export async function readDrawings(file: string, input: Uint8Array | PagedInput,
     for (const [i, d] of all.entries()) if (inPage(i)) { if (d) drawings.push({ ...d, index: i }); else empty.push(i); }
   }
   // (a file that is one drawing has only record 0)
-  else if (ext === 'cdx' || ext === 'cdxml') { if (inPage(0)) drawings.push({ name: stem, doc: readCdxml(ext === 'cdx' ? cdxToCdxml(bytes) : text()).doc, index: 0 }); }
+  else if (ext === 'cdx' || ext === 'cdxml') { if (inPage(0)) {
+    const { doc, stats } = readCdxml(chemDrawText(bytes, ext));
+    drawings.push({ name: stem, doc, index: 0 });
+    notes.push(...chemDrawNotes(stats).map((n) => `${file}: ${n}`));
+  } }
   else if (ext === 'sdf' || ext === 'sd') {
     const sd = records(() => sdRecords(text()));
     let flatFailed = 0;
@@ -369,14 +376,14 @@ export async function readDrawings(file: string, input: Uint8Array | PagedInput,
           };
         }
       }
-      if (d) partial.push(...(narrowedOf.get(d) ?? []).map((n) => `record ${i + 1}: ${n}`));
+      if (d) pushAll(partial, (narrowedOf.get(d) ?? []).map((n) => `record ${i + 1}: ${n}`));
       if (d) drawings.push({ name: r.name || `${stem}_${i + 1}`, doc: d, record: true, index: i, ...(r.fields ? { fields: r.fields } : {}), ...(numbered ? { numbered } : {}), ...(numbering ? { numbering } : {}) });
       else which.push(`record ${i + 1}${r.name ? ` (${r.name})` : ''}`);
     }
     if (flatFailed) notes.push(flatFailedNote(flatFailed, file));
   } else if (ext === 'smi' || ext === 'smiles') {
     // (line numbers counted in the file, blank and # lines too, so a message points at the right line)
-    const smilesRecords = () => text().split(/\r?\n/).flatMap((line, n) => { const [r] = splitSmilesList(line); return r ? [{ n, r }] : []; });
+    const smilesRecords = () => fileLines(text()).flatMap((line, n) => { const [r] = splitSmilesList(line); return r ? [{ n, r }] : []; });
     const lines = records(smilesRecords);
     const warnings: string[] = [];
     let extraWarnings = 0;
@@ -411,7 +418,7 @@ export async function readDrawings(file: string, input: Uint8Array | PagedInput,
     if (lost) partial.push(`${lost} atom${lost === 1 ? '' : 's'} with no place in the file (no coordinates) ${lost === 1 ? 'was' : 'were'} left out`);
     if (d) {
       drawings.push({ name: stem, doc: d, record: fmt === 'mol', index: 0 });
-      partial.push(...(narrowedOf.get(d) ?? []));
+      pushAll(partial, narrowedOf.get(d) ?? []);
     } else which.push('its structure');
   }
   return { drawings, failed: which.length, unread: { count: which.length, which, ...(partial.length ? { partial } : {}) }, total, ...(empty.length ? { empty } : {}), ...(notes.length ? { notes } : {}) };
@@ -682,15 +689,34 @@ export interface WriteOptions {
 /** The formats that hold structures (and some arrows and text) only. */
 const CHEMISTRY_ONLY = new Set<OutFormat>(['mol', 'sdf', 'rxn', 'mrv', 'cml', 'ket', 'smi']);
 
+/**
+ * What a drawing read from a Word file loses of how Word shows it, as a note: the drawing is written as it
+ * was drawn. (Only a Word file can hold how Word shows a whole figure.)
+ */
+export function figureTransformNote(d: Drawing, format: OutFormat): string[] {
+  if (format === 'docx') return [];
+  const { scale = 1, rot: turn = 0, flipH, flipV } = d.figureTransform ?? {};
+  const rot = (((Math.round(turn * 10) / 10) % 360) + 360) % 360;
+  const how = [
+    ...(Math.abs(scale - 1) > 0.005 ? [`scaled to ${Math.round(scale * 100)}%`] : []), ...(rot ? [`rotated by ${Math.round(rot * 10) / 10}°`] : []),
+    ...(flipH ? ['flipped horizontally'] : []), ...(flipV ? ['flipped vertically'] : []),
+  ];
+  // (flipped once, a drawing shows its mirror image: its wedges stand for the other enantiomer in Word)
+  const mirrored = !!flipH !== !!flipV && [...d.doc.bonds.values()].some((b) => isWedge(b.display));
+  return how.length ? [`Word shows this figure ${how.join(', ')}; it is written here as it was drawn, without that${mirrored ? ', so its stereocenters are those drawn and not the mirror image Word shows' : ''}`] : [];
+}
+
 /** One drawing in a format. Throws with why when the drawing has nothing that format can hold. */
 export async function writeDrawing(d: Drawing, format: OutFormat, png: PngOptions = {}, o: WriteOptions = {}): Promise<Written> {
   // (a figure object, such as a TLC plate, has no place in a chemistry file: said, as Save As says it)
   const figs = CHEMISTRY_ONLY.has(format) ? figuresIn(d.doc) : '';
   const out = figs ? withoutFigureAtoms(d) : d;
+  const labels = CHEMISTRY_ONLY.has(format) ? [] : await labelsReady(out.doc);
   const w = await writeDrawingAs(out, format, png, o);
   // (a numbered repeat group is drawn out in these files, or kept with its brackets in a molfile;
   // one the writer couldn't draw out is in its own notes)
-  const notes = [...w.notes, ...(figs ? [`figure objects left out (${figs}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] : [])];
+  const turned = figureTransformNote(d, format);
+  const notes = [...w.notes, ...labels, ...turned, ...(figs ? [`figure objects left out (${figs}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] : [])];
   return notes.length !== w.notes.length ? { ...w, notes } : w;
 }
 
@@ -715,18 +741,27 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
   // (pictures measure text in the fonts the PNG is drawn in, whatever the format: Node has no browser to measure with; png-fonts.ts)
   // (pictures with picture corrections, which the command line can't work in, having no browser to
   // draw them with: one whose settings hide part of it is left out, as picture-fx.ts fxSrcToShare
-  // keeps the part hidden out of any file; the others are drawn as they are, without the corrections)
-  const fxPics = [...doc.shapes.values()].filter((s) => s.kind === 'picture' && hasFx(s.fx));
+  // keeps the part hidden out of any file; the others are drawn as they are, without the corrections.
+  // A hidden picture isn't drawn at all, so nothing of it is missing: as the renderer's sortedShapes)
+  const fxPics = [...doc.shapes.values()].filter((s) => s.kind === 'picture' && showsFx(s) && !s.hidden && !s.ole?.hidden);
   const fxHidden = fxPics.filter((s) => fxSrcToShare(s) === undefined).length;
   const fxPlain = fxPics.filter((s) => fxSrcToShare(s) !== undefined && fxSrc(s) === s.src).length;
+  // (shapes filled with a picture, which is cut to the shape: left out the same way, counted as the picture is made)
+  let fillsLeft = 0;
   const plural = (n: number, one: string, many: string) => `${n} picture${n === 1 ? ` ${one}` : `s ${many}`}`;
+  // (for every format drawn from recordPicture; the note on the corrections only where a picture is really drawn)
+  const fxLeftOut = (): string[] => [
+    ...(fillsLeft ? [`the picture filling ${fillsLeft === 1 ? 'a shape' : `${fillsLeft} shapes`} was left out, as the command line can't cut it to the shape: export it from the app`] : []),
+    ...(fxHidden ? [`${plural(fxHidden, 'with Crop to Shape, a Transparent Color or a removed background was', 'with Crop to Shape, a Transparent Color or a removed background were')} left out, as the command line can't work that in: export it from the app`] : []),
+  ];
   const fxNotes = (): string[] => [
-    ...(fxHidden ? [`${plural(fxHidden, 'cut to a shape, with a color made see-through or its background removed was', 'cut to a shape, with a color made see-through or their background removed were')} left out, as the command line can't work that in: export it from the app`] : []),
+    ...fxLeftOut(),
     ...(fxPlain ? [`${plural(fxPlain, 'was', 'were')} drawn without ${fxPlain === 1 ? 'its' : 'their'} picture corrections (brightness, contrast, recoloring), which the command line can't work in: export it from the app`] : []),
   ];
   const picture = () => {
     const p = recordPicture(doc, 4, undefined, cliMeasure);
     if (!p) throw new Error(fxHidden ? `${d.name}: ${fxNotes()[0]}.` : `${d.name}: the drawing is empty.`);
+    fillsLeft = Math.max(0, (p.missed ?? 0) - fxHidden);
     return p;
   };
   /** A note for pictures in the drawing that a format here can't hold. */
@@ -741,8 +776,12 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
   };
   const needAtoms = () => { if (!doc.atoms.size) throw new Error(`${d.name}: the drawing has no structure for a ${format} file.`); };
   switch (format) {
-    case 'cdxml': return { data: writeCdxml(doc), notes: [] };
-    case 'cdx': { const notes: string[] = []; return { data: cdxmlToCdx(writeCdxml(doc, { cdx: true }), notes), notes }; }
+    case 'cdxml': case 'cdx': {
+      const { raster, left } = await pngsForChemDraw(doc);
+      const notes = left ? [`${left} picture${left === 1 ? ' was' : 's were'} left out of the ${format.toUpperCase()} file, which can't hold ${left === 1 ? 'its' : 'their'} kind of picture`] : [];
+      if (format === 'cdxml') return { data: writeCdxml(doc, { raster, notes }), notes };
+      return { data: cdxmlToCdx(writeCdxml(doc, { cdx: true, raster }), notes), notes };
+    }
     case 'mol': needAtoms(); return chem(writeMolFile(doc, d.name, { v3000 }));
     case 'sdf': needAtoms(); return holds(await sdFile(d.each ?? [d], v3000));
     case 'rxn': return chem(writeRxnFile(doc, d.name, { v3000 }));
@@ -763,8 +802,8 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
       // (a dpi with decimals is made to the nearest whole one: that is not "too big")
       return { data: r.png, notes: [...fxNotes(), ...(r.dpi < Math.round(want) ? [`made at ${r.dpi} dpi, since the drawing is too big for ${want} dpi`] : []), ...r.notes] };
     }
-    case 'emf': { const p = picture(); return { data: pictureEmf(p), notes: pictureNote(p, 'left out of the EMF file, which holds the lines and text only') }; }
-    case 'pdf': { const p = picture(); return { data: await pdfOf(p, d.name), notes: pictureNote(p, 'drawn as gray boxes in the PDF file') }; }
+    case 'emf': { const p = picture(); return { data: pictureEmf(p), notes: [...fxLeftOut(), ...pictureNote(p, 'left out of the EMF file, which holds the lines and text only')] }; }
+    case 'pdf': { const p = picture(); return { data: await pdfOf(p, d.name), notes: [...fxLeftOut(), ...pictureNote(p, 'drawn as gray boxes in the PDF file')] }; }
     case 'pptx': case 'docx': return writeOffice(d, format, { chemdrawObjects: o.chemdrawObjects });
   }
 }
@@ -784,7 +823,7 @@ export async function writeAll(drawings: Drawing[], format: OutFormat, png: PngO
     const note = figs.size ? [`figure objects left out (${[...figs].map(([k, c]) => `${c} ${k}`).join(', ')}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] : [];
     // (nothing to write is said, not written as an empty file)
     if (w.data === '') throw new Error([...w.notes, ...note].join('; ') || 'no structure to write.');
-    return { ...w, notes: [...w.notes, ...note] };
+    return { ...w, notes: [...w.notes, ...drawings.flatMap((d) => figureTransformNote(d, format).map((x) => (drawings.length > 1 ? `${d.name}: ${x}` : x))), ...note] };
   }
   if (drawings.length !== 1) throw new Error(`a ${format} file holds one drawing, not ${drawings.length}`);
   return writeDrawing(drawings[0], format, png, o);
@@ -801,7 +840,8 @@ export interface StructureInfo {
   mw: number | null;
   /** Monoisotopic mass; null as for `mw`. */
   exactMass: number | null;
-  charge: number;
+  /** Net charge; null for a polymer with a charged repeat unit, there n times (`polymer` gives each part's). */
+  charge: number | null;
   inchi: string | null;
   inchiKey: string | null;
   atoms: number;
@@ -816,6 +856,13 @@ export interface StructureInfo {
   /** Labels the chemistry engine can't read (abbreviations it doesn't know), so the numbers leave them out. */
   unreadLabels: string[];
   error?: string;
+  /**
+   * For a polymer (a repeat group whose label is not a whole number of 1 or more, such as n): the end
+   * groups and each repeat unit, with the masses of each, as the app's Analysis panel shows them; `mw`
+   * and `exactMass` are then null. The end groups' masses are null when they hold a wildcard atom (*).
+   * With a charged unit, each charged unit's `charge` and the end groups' (`endsCharge`).
+   */
+  polymer?: { units: { text: string; formula: string; mw: number; exactMass: number; charge?: number }[]; ends: string; endsMw: number | null; endsExactMass: number | null; endsCharge?: number };
   /** Why some facts are missing though the formula and masses are given (a numbered repeat group counted unit by unit),
    *  or what its SMILES holds differently from the drawing (quadruple bonds read as single). */
   note?: string;
@@ -823,6 +870,9 @@ export interface StructureInfo {
 
 /** Said for a structure with a wildcard atom, which has no masses. */
 export const WILDCARD_NOTE = 'It has atoms that can\'t be weighed (a wildcard atom, *, or an R group, which stand for any atom or group), so no molecular weight or exact mass is given, as in the Analysis panel.';
+
+/** What the generic atoms of a structure stand for: R groups, or an element list such as [Cl, Br, I]. */
+const couldBe = (names: readonly string[]) => `${names.join(', ')} could be ${names.every((g) => isElementList(g)) ? 'more than one element' : 'anything'}.`;
 
 /** A number to `places` decimals (so JSON shows 180.159, not 180.15900000000002). */
 const round = (x: number, places: number) => Number(x.toFixed(places));
@@ -847,7 +897,8 @@ function mergeGroupedIons(doc: Doc, sets: Set<number>[]): Set<number>[] {
 /**
  * For each structure set (structureSets, as describe_objects and Compare Drawings list them), the
  * index of its entry in `structures(doc)`, or -1 for a counterion grouped into a salt listed with
- * another structure (the salt's facts are given once, on the structure that starts it). Pairing
+ * another structure (the salt's facts are given once, on its largest structure, the cation of two
+ * the same size and the heavier of two cations, whichever of them comes first in the file). Pairing
  * the two lists by position instead would give a structure after a grouped salt the facts of the
  * next one.
  */
@@ -855,14 +906,23 @@ export function factIndexOfSets(doc: Doc, sets: Set<number>[] = structureSets(do
   const merged = mergeGroupedIons(doc, sets);
   const of = new Map<number, number>();
   merged.forEach((m, k) => { for (const id of m) of.set(id, k); });
-  const given = new Set<number>();
-  return sets.map((ids) => {
-    const first = ids.values().next().value;
-    const k = first === undefined ? undefined : of.get(first);
-    if (k === undefined || given.has(k)) return -1;
-    given.add(k);
-    return k;
+  const charge = (ids: Set<number>) => { let q = 0; for (const id of ids) { const a = doc.atoms.get(id); if (a) q += ionCharge(a); } return q; };
+  // (two still alike, the Na⁺ and K⁺ of one oxide: the heavier, then by their atoms, never by which was drawn first)
+  const mass = (ids: Set<number>) => { let z = 0; for (const id of ids) z += doc.atoms.get(id)?.z ?? 0; return z; };
+  const atomsOf = (ids: Set<number>) => [...ids].map((id) => { const a = doc.atoms.get(id); return a ? `${a.z}${a.label ?? ''}${a.charge}` : ''; }).sort().join(' ');
+  const before = (a: Set<number>, b: Set<number>): boolean => {
+    const d = a.size - b.size || Number(charge(a) > 0) - Number(charge(b) > 0) || mass(a) - mass(b);
+    return d ? d > 0 : atomsOf(a) > atomsOf(b);
+  };
+  const entry = sets.map((ids) => { const first = ids.values().next().value; return first === undefined ? undefined : of.get(first); });
+  const holder = new Map<number, number>();
+  sets.forEach((ids, i) => {
+    const k = entry[i];
+    if (k === undefined) return;
+    const had = holder.get(k);
+    if (had === undefined || before(ids, sets[had])) holder.set(k, i);
   });
+  return entry.map((k, i) => (k !== undefined && holder.get(k) === i ? k : -1));
 }
 
 /**
@@ -908,18 +968,18 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     const ions = charged ? groupedIons(doc, ids).filter((c) => !usedIons.has(c.id)) : [];
     for (const c of ions) usedIons.add(c.id);
     const species = ions.length ? placeSpecies(doc, ions) : undefined;
-    const raw = x ? smilesMolfile(x.doc, x.ids, species) : smilesMolfile(doc, ids, species);
+    const raw = x ? smilesMolfile(x.doc, x.ids, species, doc) : smilesMolfile(doc, ids, species);
     // (an atom made for a drawn-out unit is not in the drawing; a crossing bond the drawing-out
     // moved is cut where it now is, by the molfile's atoms, as the Analysis panel's analysisExport does)
-    const at = new Map(raw.map.map((id, k) => [id, k]));
-    const moved = new Map<number, [number, number]>();
-    for (const [bond, [p, q]] of x?.moved ?? []) { const i = at.get(p), j = at.get(q); if (i !== undefined && j !== undefined) moved.set(bond, [i, j]); }
+    const moved = movedCuts(x, raw);
     const ex = x ? { ...raw, map: raw.map.map((id) => (x.copies.has(id) ? -1 : id)) } : raw;
     const base = { atoms: ids.size, ...numbersIn(ids), unreadLabels: ex.unknownLabels };
     // a numbered group that can't be drawn out (too big, or not one way to repeat) is counted by
     // arithmetic, as the Analysis panel's withUnits counts it: its unit cut out and weighed, and
     // added that many times; its SMILES and InChI would be of one unit, so none are given
-    const left = (x ? x.left : groups).filter((g) => g.count !== null && g.count !== 1 && g.inner.some((id) => ids.has(id)));
+    // (and a polymer's n is a repeat unit, counted as the Analysis panel's withLeftUnits counts
+    // it: the end groups and each unit with its letter, never the one unit drawn as the molecule)
+    const left = (x ? x.left : groups).filter((g) => g.count !== 1 && g.inner.some((id) => ids.has(id)));
     // (a generic structure, with R groups or an element list such as [Cl, Br, I], stands for several
     // compounds: its core formula only and no masses, as the Analysis panel gives, coordinators #656)
     const names = genericNamesOf(doc, ids);
@@ -928,12 +988,10 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     // (also an atom the engine can't weigh, a * or a label such as Alk or Hal, as the Analysis panel's "undefined")
     // (a numbered group left undrawn is counted unit by unit below, which says the same of such atoms)
     if (!left.length && (names.length || r0.partial || ex.generic.length || (r0.smiles ?? '').includes('*'))) {
-      const lists = names.some((g) => isElementList(g)), every = names.every((g) => isElementList(g));
-      const what = names.length ? `${names.join(', ')} could be ${lists && every ? 'more than one element' : 'anything'}` : 'Part of this structure is undefined';
       // (its SMILES, with * for each such atom, is still given: only the numbers would be wrong)
       // (and its charge, as the SMILES shows it, R-N+(CH3)3, with a generic atom's own, X- or M+)
       const expand = names.length ? 'Expand it in the app (Chemistry ▸ Polymers and R-Groups) to weigh each compound.' : '';
-      out.push({ smiles: ex.unknownLabels.length ? null : r0.smiles || null, formula: r0.formula ?? '', mw: null, exactMass: null, charge: r0.charge ?? 0, inchi: null, inchiKey: null, ...base, note: [names.length ? `${what}.` : '', WILDCARD_NOTE, expand].filter(Boolean).join(' ') });
+      out.push({ smiles: ex.unknownLabels.length ? null : r0.smiles || null, formula: r0.formula ?? '', mw: null, exactMass: null, charge: r0.charge ?? 0, inchi: null, inchiKey: null, ...base, note: [names.length ? couldBe(names) : '', WILDCARD_NOTE, expand].filter(Boolean).join(' ') });
       continue;
     }
     if (left.length) {
@@ -946,13 +1004,39 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
       const joins = haptoJoins(x ? x.doc : doc, raw);
       const misses: (UnitMiss | null)[] = [];
       const units = await weighLeftUnits(doc, { ...ex, moved, joins }, left, async (molblock, cuts, j) => (await ask<'fragments'>({ type: 'fragments', molblock, cuts, joins: j })).results, undefined, misses);
-      // (saying why a unit wasn't weighed, in the Analysis panel's words: `left` holds numbered groups only)
+      // (saying why a unit wasn't weighed, in the Analysis panel's words)
       const lostAt = units ? units.findIndex((u) => !u) : 0;
       if (!units || lostAt >= 0) {
-        out.push({ smiles: null, formula: '', mw: null, exactMass: null, charge: 0, inchi: null, inchiKey: null, ...base, error: unitMissText(misses[lostAt] ?? 'engine', true) });
+        out.push({ smiles: null, formula: '', mw: null, exactMass: null, charge: 0, inchi: null, inchiKey: null, ...base, error: unitMissText(misses[lostAt] ?? 'engine', left[lostAt].count !== null) });
         continue;
       }
-      const r = withRepeats(r0, units.filter((u): u is NonNullable<typeof u> => !!u)).r;
+      const w = withRepeats(r0, units.filter((u): u is NonNullable<typeof u> => !!u));
+      const r = w.r;
+      if (w.polymer) {
+        // a polymer: its formula is the end groups and each unit with its label, (C2H4)n, and its
+        // masses are per unit, as the Analysis panel shows them; one unit's SMILES is another compound
+        const p = w.polymer;
+        // (an R group, or a wildcard in a unit: the core formula only. A wildcard outside every unit, in
+        // the end groups, leaves the units' masses known: only the end groups have none)
+        const core = !!p.partial || names.length > 0;
+        const wildEnds = hasWildcard(r0);
+        const chargedUnit = p.units.some((u) => u.charge);
+        const why = 'and no SMILES or InChI is given (one unit\'s would be another compound).';
+        out.push({
+          // (a charged unit is there n times, so the polymer has no one net charge)
+          smiles: null, formula: r.formula, mw: null, exactMass: null, charge: chargedUnit ? null : r.charge, inchi: null, inchiKey: null, ...base,
+          ...(core ? {} : { polymer: {
+            units: p.units.map((u) => ({ text: u.text, formula: u.formula, mw: round(u.mw, 3), exactMass: round(u.exact, 5), ...(u.charge ? { charge: u.charge } : {}) })),
+            ends: p.ends, endsMw: wildEnds ? null : round(p.endMw, 3), endsExactMass: wildEnds ? null : round(p.endExact, 5), ...(chargedUnit ? { endsCharge: r.charge } : {}),
+          } }),
+          note: core
+            ? `A polymer: its formula is the end groups and each repeat unit with its label (core only), and no masses, SMILES or InChI are given. ${names.length ? couldBe(names) : WILDCARD_NOTE}`
+            : wildEnds
+              ? `A polymer: its formula is the end groups and each repeat unit with its label, its masses are given for each repeat unit but not for the end groups, which have a wildcard atom (*) that stands for any atom, ${why}`
+              : `A polymer: its formula is the end groups and each repeat unit with its label, its masses are given for each repeat unit and for the end groups, ${why}`,
+        });
+        continue;
+      }
       // (a wildcard atom stands for any atom, and a unit with an R group in it for any group: no masses,
       // as the Analysis panel gives none for such a structure, showing its formula as "core only")
       if (hasWildcard(r0) || hasWildcard(r) || r.partial) {
@@ -976,6 +1060,37 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
   return out;
 }
 
+/** The kinds of picture a ChemDraw file holds as they are (cdxml-write.ts fillPicture). */
+const CHEMDRAW_PICTURES = /^data:image\/(?:png|jpeg|gif|bmp|x-emf)[;,]/;
+
+/**
+ * PNGs of a drawing's SVG pictures (an equation's too), which a ChemDraw file can't hold, made here as the
+ * app's canvas makes them: on white, for writeCdxml's `raster`. `left`: how many pictures there was no PNG for
+ * (WebP ones, which the rasterizer here doesn't read, damaged ones, and those of a kind not known or not in the drawing).
+ */
+export async function pngsForChemDraw(doc: Doc): Promise<{ raster: (src: string) => string | null; left: number }> {
+  const made = new Map<string, string | null>();
+  let left = 0;
+  // (one PNG for each picture, as big as the biggest place it is shown at needs)
+  const biggest = new Map<string, Shape>();
+  const across = (s: Shape) => Math.max(Math.abs(s.x2 - s.x1), Math.abs(s.y2 - s.y1));
+  for (const s of doc.shapes.values()) if (s.src && across(s) > across(biggest.get(s.src) ?? { ...s, x2: s.x1, y2: s.y1 })) biggest.set(s.src, s);
+  for (const s of doc.shapes.values()) {
+    if (s.kind !== 'picture' || !s.src || s.plate?.crystal || CHEMDRAW_PICTURES.test(s.src)) continue;
+    if (!made.has(s.src)) {
+      const at = biggest.get(s.src) ?? s;
+      const w = Math.abs(at.x2 - at.x1), h = Math.abs(at.y2 - at.y1), k = Math.min(300 / 72, 4000 / Math.max(w, h, 1));
+      let png: string | null = null;
+      if (/^data:image\/svg\+xml[;,]/i.test(s.src)) try {
+        png = dataUrl(await svgPng(new TextDecoder().decode(fromDataUrl(s.src).bytes), Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)), '#ffffff'), 'image/png');
+      } catch { /* left out, and said */ }
+      made.set(s.src, png);
+    }
+    if (!made.get(s.src)) left++;
+  }
+  return { raster: (src) => made.get(src) ?? null, left };
+}
+
 /** A short account of a drawing: what objects it has and each structure's facts. */
 export async function describe(d: Drawing): Promise<{ name: string; counts: Record<string, number>; structures: StructureInfo[] }> {
   const doc = d.doc;
@@ -984,9 +1099,33 @@ export async function describe(d: Drawing): Promise<{ name: string; counts: Reco
   return { name: d.name, counts, structures: await structures(d) };
 }
 
-/** All the text of a drawing's captions, in order (for reading conditions, labels and notes). */
+/** "slide 2 is empty", for the slides of a PowerPoint file (their records, counting from 0) with no drawing. */
+export function emptyNote(file: string, empty: readonly number[] | undefined): string {
+  return empty?.length ? `${file}: ${empty.length === 1 ? `slide ${empty[0] + 1} is` : `slides ${empty.map((i) => i + 1).join(', ')} are`} empty.` : '';
+}
+
+/** All the text of a drawing, in order (for reading conditions, labels and notes): its captions, then what is typed in its shapes, tables (a table's title, each cell and its notes), TLC plates and gels (lane names and the line under them) and charts (titles and series names). */
 export function captionTexts(doc: Doc): string[] {
-  return [...doc.captions.values()].map((c) => c.runs.map((r) => r.text).join('')).filter((t) => t.trim());
+  const texts = [...doc.captions.values()].map((c) => c.runs);
+  const seen = { cells: 0, chars: 0 };
+  for (const { text, table, plate, chart } of doc.shapes.values()) {
+    if (text) texts.push(text.runs);
+    // (lane names only where the plate shows them)
+    if (plate) for (const t of [...(plate.labels ? plate.lanes.map((l) => l.label) : []), plate.note]) texts.push([{ text: t ?? '' }]);
+    // (a damaged chart, with no axes or cells that aren't text, only loses its own text)
+    if (chart) try {
+      const c = chart.chart, plain = (t: string | undefined) => markupRuns(t ?? '').map((r) => r.text).join('');
+      for (const t of [plain(c.title), plain(c.x?.title), plain(c.y?.title), plain(c.y2?.title)]) texts.push([{ text: t }]);
+      // (the names alone: the data they are of is not text, and can be far more of it than the file has)
+      for (const name of boxSeriesNames(chart, seen)) texts.push([{ text: name }]);
+    } catch { /* what was read of it */ }
+    if (!table) continue;
+    // (one by one: a big table's cells are more than one call takes)
+    texts.push(table.title ?? []);
+    for (const r of table.rows) for (const c of r) texts.push(c.runs);
+    texts.push(table.notes ?? []);
+  }
+  return texts.map((runs) => runs.map((r) => r.text).join('')).filter((t) => t.trim());
 }
 
 /** A file name stem safe to write: one starting with a dot (a hidden file on Mac and Linux) gets a _ before it. */

@@ -630,7 +630,7 @@ function actionButtons(): GeoDef[] {
     def('actReturn', 'Return', 'actionButtonReturn', 'return back last viewed', [[[0.15, 0.25], [0.45, 0], [0.45, 0.15], [0.75, 0.15], [0.95, 0.35], [0.95, 0.8], [0.75, 1], [0.35, 1], [0.35, 0.82], [0.72, 0.82], [0.78, 0.76], [0.78, 0.4], [0.72, 0.33], [0.45, 0.33], [0.45, 0.5]]]),
     def('actInfo', 'Information', 'actionButtonInformation', 'information info about', [[[0.42, 0.02], [0.58, 0.02], [0.58, 0.2], [0.42, 0.2]], [[0.42, 0.32], [0.58, 0.32], [0.58, 0.98], [0.42, 0.98]]]),
     def('actDoc', 'Document', 'actionButtonDocument', 'document file open', [[[0.18, 0], [0.62, 0], [0.82, 0.2], [0.82, 1], [0.18, 1]], [[0.62, 0], [0.62, 0.2], [0.82, 0.2]]]),
-    def('actBlank', 'Blank action button', 'actionButtonBlank', 'blank custom', []),
+    def('actBlank', 'Blank', 'actionButtonBlank', 'blank custom', []),
     // the show's own (no PowerPoint button looks like these: they go to PowerPoint drawn as they are)
     def('actJump', 'Go to slide', undefined, 'jump go to slide number', [
       [[0, 0.12], [1, 0.12], [1, 0.22], [0, 0.22]], [[0, 0.78], [1, 0.78], [1, 0.88], [0, 0.88]], [[0, 0.12], [0.1, 0.12], [0.1, 0.88], [0, 0.88]], [[0.9, 0.12], [1, 0.12], [1, 0.88], [0.9, 0.88]],
@@ -651,7 +651,7 @@ function actionButtons(): GeoDef[] {
 
 /**
  * Ink drawn with the pen or highlighter in the slide show and kept: a design shape whose id holds
- * its line, `ink:<width in points>:<x,y,x,y…>` with the points as ten-thousandths of the box, so it
+ * its line, `ink:<width in points>:<x,y,x,y…>` (and, for ink from an Office file, `:` and which object's line it is: io/inkml.ts) with the points as ten-thousandths of the box, so it
  * moves and stretches with its box like any shape, and goes to PowerPoint as a freeform.
  */
 export const isInkId = (id: string | undefined): id is string => !!id && id.startsWith('ink:');
@@ -663,30 +663,78 @@ export function inkId(width: number, pts: Vec[], box: Rect): string {
   return `ink:${+width.toFixed(2)}:${pts.map((p) => `${q((p.x - box.x1) / w)},${q((p.y - box.y1) / h)}`).join(',')}`;
 }
 
-/** A line `width` wide along points, as an outline to fill: round at its ends and turns. */
-export function inkOutline(pts: Vec[], width: number): GeoStep[] {
+/**
+ * A line `width` wide along points, as one outline to fill (by winding): round at its ends and
+ * round its sharp turns. The programs' own way of outlining a stroke: down one side and back up the
+ * other, the inside of a turn going through the point itself where the line is too short to miter.
+ */
+export function inkOutline(line: Vec[], width: number): GeoStep[] {
   const r = width / 2;
+  const pts = line.filter((p, i) => !i || Math.hypot(p.x - line[i - 1].x, p.y - line[i - 1].y) > 1e-6);
   if (!pts.length) return [];
-  const disc = (c: Vec): GeoStep[] => ellipse(c.x, c.y, r, r);
-  if (pts.length === 1) return disc(pts[0]);
-  const left: Vec[] = [], right: Vec[] = [];
-  for (let i = 0; i < pts.length; i++) {
-    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
-    const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1;
-    const nx = -dy / len, ny = dx / len;
-    left.push({ x: pts[i].x + nx * r, y: pts[i].y + ny * r });
-    right.push({ x: pts[i].x - nx * r, y: pts[i].y - ny * r });
+  if (pts.length === 1) return ellipse(pts[0].x, pts[0].y, r, r);
+  const n = pts.length;
+  const dir: Vec[] = [], len: number[] = [];
+  for (let i = 0; i + 1 < n; i++) {
+    const dx = pts[i + 1].x - pts[i].x, dy = pts[i + 1].y - pts[i].y, l = Math.hypot(dx, dy);
+    dir.push({ x: dx / l, y: dy / l });
+    len.push(l);
   }
-  // (wound the same way as the discs, so where they overlap stays filled: a canvas fills by winding)
-  const band = poly([...right, ...left.reverse()].map((p) => [p.x, p.y] as [number, number]));
-  // round ends (and round over its own turns: a disc at each sharp corner)
-  const sharp: GeoStep[] = [];
-  for (let i = 1; i < pts.length - 1; i++) {
-    const u = { x: pts[i].x - pts[i - 1].x, y: pts[i].y - pts[i - 1].y }, v = { x: pts[i + 1].x - pts[i].x, y: pts[i + 1].y - pts[i].y };
-    const cos = (u.x * v.x + u.y * v.y) / ((Math.hypot(u.x, u.y) * Math.hypot(v.x, v.y)) || 1);
-    if (cos < 0.5) sharp.push(...disc(pts[i]));
-  }
-  return [...band, ...disc(pts[0]), ...disc(pts[pts.length - 1]), ...sharp];
+  const out: GeoStep[] = [];
+  const to = (x: number, y: number) => out.push([out.length ? 'L' : 'M', x, y]);
+  // round a point from one angle through `turn`, a quarter turn or less at a time
+  const arc = (c: Vec, from: number, turn: number) => {
+    const parts = Math.max(1, Math.ceil(Math.abs(turn) / (Math.PI / 2) - 1e-9)), d = turn / parts, k = (4 / 3) * Math.tan(d / 4) * r;
+    for (let i = 0; i < parts; i++) {
+      const a = from + d * i, b = a + d;
+      const ax = c.x + r * Math.cos(a), ay = c.y + r * Math.sin(a), bx = c.x + r * Math.cos(b), by = c.y + r * Math.sin(b);
+      out.push(['C', ax - k * Math.sin(a), ay + k * Math.cos(a), bx + k * Math.sin(b), by - k * Math.cos(b), bx, by]);
+    }
+  };
+  // one side of the line, on the right of the way it runs (y down): u into the point, v out of it
+  const turnAt = (p: Vec, u: Vec, v: Vec, room: number) => {
+    const cross = u.x * v.y - u.y * v.x, dot = u.x * v.x + u.y * v.y, turn = Math.atan2(cross, dot);
+    const reach = r * Math.abs(Math.tan(turn / 2));
+    // (the side at -90 degrees from the line's direction: outside a turn to the right)
+    const outside = turn > 0;
+    if (Math.abs(turn) < 0.35 && (outside || reach < room)) {
+      const m = r / (1 + dot);
+      to(p.x + (u.y + v.y) * m, p.y - (u.x + v.x) * m);
+    } else if (outside) {
+      to(p.x + u.y * r, p.y - u.x * r);
+      arc(p, Math.atan2(-u.x, u.y), turn);
+    } else if (reach < room) {
+      const m = r / (1 + dot);
+      to(p.x + (u.y + v.y) * m, p.y - (u.x + v.x) * m);
+    } else {
+      to(p.x + u.y * r, p.y - u.x * r);
+      to(p.x, p.y);
+      to(p.x + v.y * r, p.y - v.x * r);
+    }
+  };
+  const back = (v: Vec): Vec => ({ x: -v.x, y: -v.y });
+  to(pts[0].x + dir[0].y * r, pts[0].y - dir[0].x * r);
+  for (let i = 1; i < n - 1; i++) turnAt(pts[i], dir[i - 1], dir[i], Math.min(len[i - 1], len[i]));
+  const last = dir[n - 2];
+  to(pts[n - 1].x + last.y * r, pts[n - 1].y - last.x * r);
+  arc(pts[n - 1], Math.atan2(-last.x, last.y), Math.PI);
+  for (let i = n - 2; i > 0; i--) turnAt(pts[i], back(dir[i]), back(dir[i - 1]), Math.min(len[i - 1], len[i]));
+  to(pts[0].x - dir[0].y * r, pts[0].y + dir[0].x * r);
+  arc(pts[0], Math.atan2(dir[0].x, -dir[0].y), Math.PI);
+  out.push(['Z']);
+  return out;
+}
+
+/** The widest a line of ink is drawn, whatever a file says. */
+export const INK_WIDEST = 100;
+
+/** What an ink id says: its width, and its points as fractions of its box (kept in the box, whatever a file says). */
+export function inkIdParts(id: string): { width: number; rel: Vec[] } {
+  const [, w = '', list = ''] = id.split(':');
+  const n = list.split(',').map(Number), rel: Vec[] = [];
+  const in01 = (v: number) => Math.max(0, Math.min(1, v / 10000));
+  for (let i = 0; i + 1 < n.length; i += 2) if (Number.isFinite(n[i]) && Number.isFinite(n[i + 1])) rel.push({ x: in01(n[i]), y: in01(n[i + 1]) });
+  return { width: Math.max(0.1, Math.min(INK_WIDEST, Number(w) || 2)), rel };
 }
 
 const inkDefs = new Map<string, GeoDef>();
@@ -695,13 +743,9 @@ const inkDefs = new Map<string, GeoDef>();
 export function inkDef(id: string): GeoDef {
   let d = inkDefs.get(id);
   if (d) return d;
-  const [, wTxt = '2', ptsTxt = ''] = id.split(':');
-  const width = Math.max(0.1, Number(wTxt) || 2);
-  const n = ptsTxt.split(',').map(Number);
-  const rel: Vec[] = [];
-  for (let i = 0; i + 1 < n.length; i += 2) if (Number.isFinite(n[i]) && Number.isFinite(n[i + 1])) rel.push({ x: n[i] / 10000, y: n[i + 1] / 10000 });
+  const { width, rel } = inkIdParts(id);
   d = { id, name: 'Ink', group: 'Ink', size: [72, 72], draw: (w, h) => ({ body: inkOutline(rel.map((p) => ({ x: p.x * w, y: p.y * h })), width) }) };
-  if (inkDefs.size > 500) inkDefs.clear();
+  if (inkDefs.size > 5000) inkDefs.clear();
   inkDefs.set(id, d);
   return d;
 }
@@ -711,7 +755,8 @@ export function inkDef(id: string): GeoDef {
 /**
  * A closed curve from ChemDraw (a perspective ring's ellipse, a hand-drawn outline): a design
  * shape whose id holds its Bézier path, `path:<x,y,x,y…>` as ten-thousandths of its box: the start
- * point, then two handles and a point for each segment, the last ending back at the start.
+ * point, then two handles and a point for each segment, the last ending back at the start. A
+ * shape of several closed curves (a ring: its outer edge and its hole) has them all, `;` between.
  */
 export const isPathId = (id: string | undefined): id is string => !!id && id.startsWith('path:');
 
@@ -722,22 +767,64 @@ export function pathId(pts: Vec[], box: Rect): string {
   return `path:${pts.map((p) => `${q((p.x - box.x1) / w)},${q((p.y - box.y1) / h)}`).join(',')}`;
 }
 
+/** Whether an id is of a shape of several closed curves (compoundPathId). */
+export const isCompoundPathId = (id: string | undefined): id is string => isPathId(id) && id.includes(';');
+
+/** The most closed curves in one shape whose holes are worked out (past it, each keeps the direction it came with): each is compared with the others. */
+const MAX_HOLE_PARTS = 1000;
+
+/** A closed Bézier path (3n + 1 points) run the other way round. */
+const backwards = (pts: Vec[]): Vec[] => [...pts].reverse();
+
+/** Twice the area inside a polygon, negative for one that runs the other way round. */
+const areaOf = (poly: Vec[]): number => poly.reduce((sum, p, i) => { const q = poly[(i + 1) % poly.length]; return sum + p.x * q.y - q.x * p.y; }, 0);
+
+/**
+ * The id for several closed Bézier paths that are one shape, filled together, within its box: a path inside another is a
+ * hole in it, one inside that is filled again. A hole runs the other way round from what it is in, so it is one by either
+ * fill rule (this program's canvas fills by the winding rule).
+ */
+export function compoundPathId(paths: Vec[][], box: Rect): string {
+  let set = paths;
+  if (paths.length > 1 && paths.length <= MAX_HOLE_PARTS) {
+    const parts = paths.map((pts) => {
+      const steps: GeoStep[] = [['M', pts[0].x, pts[0].y]];
+      for (let i = 1; i + 2 < pts.length; i += 3) steps.push(['C', pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y, pts[i + 2].x, pts[i + 2].y]);
+      return { poly: flatten(steps, 6)[0], at: stepsBox(steps) };
+    });
+    set = paths.map((pts, i) => {
+      const p = parts[i].poly[0];
+      const inside = (at: Rect) => p.x >= at.x1 && p.x <= at.x2 && p.y >= at.y1 && p.y <= at.y2;
+      const depth = parts.filter((o, j) => j !== i && inside(o.at) && insideOutline([o.poly], p)).length;
+      return areaOf(parts[i].poly) < 0 === (depth % 2 === 1) ? pts : backwards(pts);
+    });
+  }
+  return `path:${set.map((pts) => pathId(pts, box).slice(5)).join(';')}`;
+}
+
 const pathDefs = new Map<string, GeoDef>();
 
 /** The library shape for a closed curve. */
 export function pathDef(id: string): GeoDef {
   let d = pathDefs.get(id);
   if (d) return d;
-  const n = id.slice(5).split(',').map(Number);
-  const rel: Vec[] = [];
-  for (let i = 0; i + 1 < n.length; i += 2) if (Number.isFinite(n[i]) && Number.isFinite(n[i + 1])) rel.push({ x: n[i] / 10000, y: n[i + 1] / 10000 });
+  const curves = id.slice(5).split(';').map((one) => {
+    const n = one.split(',').map(Number);
+    const rel: Vec[] = [];
+    for (let i = 0; i + 1 < n.length; i += 2) if (Number.isFinite(n[i]) && Number.isFinite(n[i + 1])) rel.push({ x: n[i] / 10000, y: n[i + 1] / 10000 });
+    return rel;
+  });
   d = {
     id, name: 'Freeform', group: 'Ink', size: [72, 72], outline: true,
     draw: (w, h) => {
       const at = (p: Vec) => [p.x * w, p.y * h] as const;
-      const body: GeoStep[] = rel.length ? [['M', ...at(rel[0])]] : [];
-      for (let i = 1; i + 2 < rel.length; i += 3) body.push(['C', ...at(rel[i]), ...at(rel[i + 1]), ...at(rel[i + 2])]);
-      if (body.length) body.push(['Z']);
+      const body: GeoStep[] = [];
+      for (const rel of curves) {
+        if (!rel.length) continue;
+        body.push(['M', ...at(rel[0])]);
+        for (let i = 1; i + 2 < rel.length; i += 3) body.push(['C', ...at(rel[i]), ...at(rel[i + 1]), ...at(rel[i + 2])]);
+        body.push(['Z']);
+      }
       return { body };
     },
   };
@@ -757,10 +844,10 @@ export function freeformId(pts: Vec[], box: Rect, closed: boolean): string {
   return closed ? pathId(pts, box) : `pen:${pathId(pts, box).slice(5)}`;
 }
 
-/** A freeform's Bézier points on the page (start, then two handles and a point for each segment) and whether it is closed; null for other shapes. */
+/** A freeform's Bézier points on the page (start, then two handles and a point for each segment) and whether it is closed; null for other shapes, and for one of several curves, which is no one line of points. */
 export function freeformPoints(s: { geo?: string; x1: number; y1: number; x2: number; y2: number }): { pts: Vec[]; closed: boolean } | null {
   const closed = isPathId(s.geo);
-  if (!closed && !isPenId(s.geo)) return null;
+  if ((!closed && !isPenId(s.geo)) || isCompoundPathId(s.geo)) return null;
   const n = s.geo!.slice(closed ? 5 : 4).split(',').map(Number);
   const x1 = Math.min(s.x1, s.x2), y1 = Math.min(s.y1, s.y2), w = Math.abs(s.x2 - s.x1), h = Math.abs(s.y2 - s.y1);
   const pts: Vec[] = [];

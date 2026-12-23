@@ -16,7 +16,8 @@ import { speciesMolfiles } from '../src/chem/molfile';
 import { rxnBlock, parseRxn, isRxn, rxnWrittenHere, reactionGroupNames, splitReactionSmiles } from '../src/chem/reaction-io';
 import { bracketsAround } from '../src/objects';
 import { repeatGroups, expandNumbered } from '../src/chem/polymer';
-import { moveItemShape, plainMeasure } from '../src/chem/reaction';
+import { plainMeasure } from '../src/chem/reaction';
+import { moveStructure } from '../src/chem/move-structure';
 import { atomsBox } from '../src/editor/arrange';
 import { applySchemePlan } from '../src/chem/scheme-layout';
 import { pastedReactionNote } from '../src/editor/can-run';
@@ -62,10 +63,9 @@ describe('Paste Reaction keeps a pasted species\' repeat brackets round its atom
     doc.style = { ...ACS_1996 };
     const m = plainMeasure(doc);
     let selected: number[] = [];
-    const moveWithBrackets = runnable<(a: number[], s: number[], dx: number, dy: number) => void>(mainBody('function moveWithBrackets('), 'moveWithBrackets', { doc, moveItemShape });
     const editor = { measure: () => m, cleanUpReaction: () => false, placeClear: () => {}, structuresLocked: false, sel: null as unknown };
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }, quiet?: boolean) => Promise<boolean>>(mainBody('async function pasteReaction('), 'pasteReaction', {
-      isRxn, parseRxn, splitReactionSmiles, readMolfile, countQueries, queryNotes, addMolfile, doc, moveWithBrackets, rxnWrittenHere, reactionGroupNames,
+      isRxn, parseRxn, splitReactionSmiles, readMolfile, countQueries, queryNotes, addMolfile, doc, moveStructure, rxnWrittenHere, reactionGroupNames,
       usedStereoGroups, enhancedGroupsFor, enhancedGroupsFrom, atomsBox, pastedReactionNote, isReactionSmiles: () => false,
       chem: { smilesToMol: async () => null }, sameDrawing: () => ({ left: () => false }), flash: () => {},
       finishTyping: () => {}, renderer: { useStyle: () => {}, captionFrame: () => ({ x1: 0, y1: 0, x2: 5, y2: 5 }) }, editor, placingPage: () => null,
@@ -224,7 +224,11 @@ describe('drawing out repeat groups for a file has one budget, label atoms and e
     doc.style = { ...ACS_1996 };
     butaneAt(doc, 300, 100, '20', '(CH2)99CH3');
     expect(expandNumbered(doc, doc.atoms.keys(), repeatGroups(doc))).toBeNull();
-    expect((writeMrvFile(doc).notes ?? []).join(' ')).toMatch(/1 numbered repeat group written as one unit/);
+    expect((writeCmlFile(doc).notes ?? []).join(' ')).toMatch(/1 numbered repeat group written as one unit/);
+    // (a Marvin file keeps the one not drawn out as a multiple group with its count: nothing lost, nothing said)
+    const mrv = writeMrvFile(doc);
+    expect(mrv.text.match(/role="MultipleSgroup"[^>]*/g)).toEqual([expect.stringContaining('title="20"')]);
+    expect(mrv.notes ?? []).toEqual([]);
   });
   it('stops drawing groups out once the whole file has drawn out its budget', () => {
     // twelve structures of CH3–[CH2–CH2]900–CH3, each under the cap of one structure (1,802 atoms),
@@ -232,7 +236,11 @@ describe('drawing out repeat groups for a file has one budget, label atoms and e
     const doc = new Doc();
     doc.style = { ...ACS_1996 };
     for (let k = 0; k < 12; k++) butaneAt(doc, 300, 100 + k * 60, '900');
-    expect((writeMrvFile(doc).notes ?? []).join(' ')).toMatch(/1 numbered repeat group written as one unit/);
+    expect((writeCmlFile(doc).notes ?? []).join(' ')).toMatch(/1 numbered repeat group written as one unit/);
+    // (a Marvin file keeps the one not drawn out as a multiple group with its count: nothing lost, nothing said)
+    const mrv = writeMrvFile(doc);
+    expect(mrv.text.match(/role="MultipleSgroup"[^>]*/g)).toEqual([expect.stringContaining('title="900"')]);
+    expect(mrv.notes ?? []).toEqual([]);
   });
 });
 
@@ -263,8 +271,12 @@ describe('the save note on numbered repeat groups left undrawn counts each group
       doc.addArrow({ tail: { x: 125, y: 100 }, head: { x: 190, y: 100 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 });
     });
     expect((writeRxnFile(doc).notes ?? []).join(' ')).not.toMatch(/numbered repeat group/);
-    // (the Marvin document holds every structure, the chain too, and says so)
-    expect((writeMrvFile(doc).notes ?? []).join(' ')).toMatch(/1 numbered repeat group written as one unit/);
+    // (a CML or Marvin document holds every structure, the chain too: the CML file says so)
+    expect((writeCmlFile(doc).notes ?? []).join(' ')).toMatch(/1 numbered repeat group written as one unit/);
+    // (a Marvin file keeps the one not drawn out as a multiple group with its count: nothing lost, nothing said)
+    const mrv = writeMrvFile(doc);
+    expect(mrv.text.match(/role="MultipleSgroup"[^>]*/g)).toEqual([expect.stringContaining('title="5000"')]);
+    expect(mrv.notes ?? []).toEqual([]);
   });
   it('counts one group round two separate structures once', () => {
     // (no source needed: a count of groups) two methane carbons in one pair of brackets ×3

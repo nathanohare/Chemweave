@@ -1,3 +1,4 @@
+import { CONVERT_TIP, SNAP_TIP } from '../design/ink';
 // The program's commands in one place: each one's id (what command() runs), its name, what it
 // does (the tooltip) and the kinds of tab it works in, and the menus built from them. The first
 // step of moving every command here (design critique #18): the Insert menu is made from this
@@ -115,8 +116,18 @@ export const INSERT_MENU: MenuEntry[] = [
   { id: 'action-settings', label: 'Action…', modes: 'slides', title: 'What a click on the selected shape or action button does in the slide show' },
   { id: 'insert-bookmark', label: 'Bookmark…', modes: 'document', title: 'Name the paragraph the cursor is in, so links can go to it (Ctrl+Shift+F5)' },
   { id: 'alt-text', label: 'Alt Text…', title: 'Describe the selected picture, chart or structure for screen readers. Saved as alt text in Word, PowerPoint and Excel' },
-  { id: 'new-comment', label: 'New Comment', modes: 'slides sheet' },
+  { id: 'new-comment', label: 'New Comment', modes: 'slides sheet document' },
   { id: 'new-note', label: 'New Note', modes: 'sheet' },
+  '-',
+  { submenu: 'Ink', modes: 'drawing slides design document sheet', items: [
+    { id: 'ink-pen', label: 'Pen', modes: 'drawing slides design document sheet', title: 'Write or draw freehand with a stylus, a mouse, or a finger until a stylus is used' },
+    { id: 'ink-highlighter', label: 'Highlighter', modes: 'drawing slides design document sheet', title: 'Mark over anything with see-through ink' },
+    { id: 'ink-eraser', label: 'Ink Eraser', modes: 'drawing slides design document sheet', title: 'Click or drag over ink to remove it, a stroke at a time' },
+    '-',
+    { id: 'ink-snap', label: 'Snap to Text', modes: 'drawing slides design document sheet', title: SNAP_TIP },
+    { id: 'ink-convert', label: 'Convert Ink with AI…', modes: 'drawing slides design document sheet', title: CONVERT_TIP },
+    { id: 'pen-draws-ink', label: 'Pen Always Draws Ink', modes: 'drawing slides design document sheet', title: 'A stylus draws ink whatever tool is selected, except the Eraser and Lasso Select. The mouse and fingers keep the tool' },
+  ] },
   '-',
   { submenu: 'References', modes: 'drawing slides design document', items: [
     { id: 'insert-reference', label: 'Formatted Reference…', modes: 'drawing slides design', title: 'Insert references from any open file, or by DOI, as formatted text (full or short) in the citation style you choose' },

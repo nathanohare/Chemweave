@@ -146,7 +146,7 @@ describe('the Attachment page’s drawn pages of a large PDF (F960)', () => {
     return { p, host, shownSrc, sec };
   };
 
-  it('does not read the whole file at each draw, and still tells a file with a changed end from the old one', async () => {
+  it('shows the pages drawn before at once, and tells a file with a changed end from the old one', async () => {
     const { p, sec, shownSrc } = await setup();
     await p.attachSectionFile(sec, 'big.pdf', big(66, 99_990));
     const first = await shownSrc();
@@ -473,6 +473,18 @@ describe('Import SI window', () => {
     expect(two.title).toBe('My own title');
     expect(two.journal).toBe('Crossref journal');
     expect(one.title).toBe('Crossref title');
+    cancel(d);
+    await asked;
+  });
+
+  it('a figure’s caption is shown whole when it holds a line separator (coordinators #1546)', async () => {
+    const plan = I.analyse([para('**1. General Information**'), para('All reactions were run under nitrogen in flame-dried glassware with magnetic stirring unless stated otherwise in the text.')]);
+    const fig = { key: 'f1', kind: 'cut', label: 'Figure 1', caption: '', keep: true };
+    plan.sections = [{ key: 's1', name: 'General', kind: 'text', parent: '', keep: true, compounds: [], text: '!figure{f1} Setup\u2028used here', figures: new Map([['f1', fig]]) } as never];
+    const asked = askImport(plan, read, host);
+    const d = document.querySelector('dialog.si-import')!;
+    label(d, 'General')!.click();
+    expect([...d.querySelectorAll('textarea')].map((t) => t.value)).toContain('[Figure 1: Setup\u2028used here]');
     cancel(d);
     await asked;
   });

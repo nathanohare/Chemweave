@@ -92,18 +92,36 @@ export function fitFrom(SA: MScene, SB: MScene, pairs: NodeMap): Fit {
   const n = P.length;
   if (n < 3) return { axis: [0, 0, 1], angle: 0, rmsd: 0, reflected: false, n };
   const { axis, angle, det, pc, qc } = hornFit(P, Q);
+  const rmsd = missOf(P, Q, axis, angle, pc, qc);
+  // The poses are mirror images only when the mirror image of the first fits clearly better: for a
+  // flat molecule the two fit equally well, and the determinant is zero but for rounding, of either sign.
+  let reflected = false;
+  if (det < 0) {
+    const size = Math.sqrt(Q.reduce((s, q) => s + (q[0] - qc[0]) ** 2 + (q[1] - qc[1]) ** 2 + (q[2] - qc[2]) ** 2, 0) / n);
+    if (rmsd > 0.01 * size) {
+      const M = P.map(([x, y, z]): V3 => [x, y, -z]);
+      const m = hornFit(M, Q);
+      reflected = missOf(M, Q, m.axis, m.angle, m.pc, m.qc) < 0.75 * rmsd;
+    }
+  }
+  return { axis, angle, rmsd, reflected, n };
+}
+
+/** How far points P, turned about their centre, sit from points Q, on average. */
+function missOf(P: V3[], Q: V3[], axis: V3, angle: number, pc: V3, qc: V3): number {
   const R = rotation(axis, angle);
   let e = 0;
-  for (let i = 0; i < n; i++) {
+  for (let i = 0; i < P.length; i++) {
     const v = mul(R, [P[i][0] - pc[0], P[i][1] - pc[1], P[i][2] - pc[2]]);
     e += (v[0] - Q[i][0] + qc[0]) ** 2 + (v[1] - Q[i][1] + qc[1]) ** 2 + (v[2] - Q[i][2] + qc[2]) ** 2;
   }
-  return { axis, angle, rmsd: Math.sqrt(e / n), reflected: det < 0, n };
+  return Math.sqrt(e / P.length);
 }
 
 /**
  * The turn (axis and angle) that best carries points P onto points Q about their centres (Horn's
- * quaternion fit), and the determinant of their cross-covariance (negative: a mirror fits better).
+ * quaternion fit), and the determinant of their cross-covariance (negative: a mirror image fits better, unless
+ * the points are flat, when it is zero but for rounding).
  */
 export function hornFit(P: V3[], Q: V3[]): { axis: V3; angle: number; det: number; pc: V3; qc: V3 } {
   const n = P.length;
@@ -181,9 +199,18 @@ export function pairSolid(SA: MScene, SB: MScene): [NodeMap, string] {
   const small = 0.8 * Math.min(SA.nodes.size, SB.nodes.size);
   const na = [...SA.nodes].filter(([, n]) => n.anum), nb = [...SB.nodes].filter(([, n]) => n.anum);
   if (na.length && nb.length) {
-    const inv = new Map(nb.map(([k, n]) => [n.anum!, k]));
+    // (a number two atoms have names neither, and one on another element in the other pose is not that atom)
+    const unique = (nodes: typeof na) => {
+      const byNum = new Map<string, string | null>();
+      for (const [k, n] of nodes) byNum.set(n.anum!, byNum.has(n.anum!) ? null : k);
+      return byNum;
+    };
+    const from = unique(na), inv = unique(nb);
     const nm: NodeMap = new Map();
-    for (const [k, n] of na) { const b = inv.get(n.anum!); if (b !== undefined) nm.set(k, b); }
+    for (const [k, n] of na) {
+      const b = inv.get(n.anum!);
+      if (from.get(n.anum!) === k && b != null && SB.nodes.get(b)!.el === n.el) nm.set(k, b);
+    }
     if (nm.size >= small) return [nm, 'ChemDraw atom numbering'];
   }
   const ka = [...SA.nodes.keys()].filter((k) => SA.nodes.get(k)!.xyz), kb = [...SB.nodes.keys()].filter((k) => SB.nodes.get(k)!.xyz);

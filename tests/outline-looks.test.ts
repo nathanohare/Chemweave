@@ -7,7 +7,7 @@
 import { describe, it, expect } from 'vitest';
 import { Doc } from '../src/model';
 import { Deck } from '../src/deck/deck';
-import { applyOutline, outlineLooks, slideOutline } from '../src/deck/outline';
+import { applyOutline, outlineLooks, slideOutline, parseOutline } from '../src/deck/outline';
 import { OutlineView } from '../src/ui/outline-view';
 
 /** A title-and-content slide: "The E isomer" (E in italics) over "CH3OH" (3 lowered) and "Boron" a level in. */
@@ -233,5 +233,30 @@ describe('Outline View: a title with a line break', () => {
     // and with it: " one" typed at the end of the first line
     doc.edit('Outline', () => applyOutline(doc, 'Alpha one Beta two', null, undefined, { head: 5, tail: 9 }));
     expect(capOf(doc, 'title').runs.map((r) => r.text).join('')).toBe('Alpha one\nBeta two');
+  });
+});
+
+describe('Outline View: a body line that starts with spaces', () => {
+  const open = (runs: string, levels: number[]) => {
+    const { d, doc } = deck();
+    const c = capOf(doc, 'body');
+    doc.edit('text', () => doc.updateCaption(c.id, { runs: [{ text: runs }], paras: levels.map((level) => ({ list: 'bullet' as const, ...(level ? { level } : {}) })) }));
+    const parent = document.createElement('div');
+    document.body.append(parent);
+    const view = new OutlineView(parent, { deck: () => d, go: () => undefined, focusSlide: () => undefined });
+    view.show(true);
+    return { doc, body: parent.querySelector<HTMLElement>('.ol-body')!, parent };
+  };
+
+  it('keeps its spaces and level when the box is left untouched', () => {
+    const { doc, body, parent } = open('    Example', [0]);
+    body.dispatchEvent(new Event('blur'));
+    expect(slideOutline(doc).body).toEqual([{ text: '    Example', level: 0 }]);
+    parent.remove();
+  });
+
+  it('keeps them when another line is edited', () => {
+    expect(parseOutline('    One\n\tTwo more\n    New', [{ text: '    One', level: 0 }, { text: 'Two', level: 1 }]))
+      .toEqual([{ text: '    One', level: 0 }, { text: 'Two more', level: 1 }, { text: 'New', level: 1 }]);
   });
 });

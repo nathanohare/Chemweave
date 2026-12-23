@@ -5,19 +5,23 @@
 import { flatten3D, flattenEach } from './molfile-3d';
 import { Doc } from '../model';
 import type { DocStyle } from '../style';
-import { readCdxml } from './cdxml';
+import { chemDrawNotes, readCdxml } from './cdxml';
 import { writeCdxml } from './cdxml-write';
 import { fitsInside, pngWithDrawing, svgWithDrawing } from './picture-drawing';
 import { embedDrawingOf, snapshotOf } from './picture-embed';
-import { cdxToCdxml, cdxmlToCdx } from './cdx';
+import { STEREO_LEFT_OUT, stereoReady } from '../chem/off-screen-stereo';
+import { cdxmlToCdx, chemDrawText } from './cdx';
 import { smilesMolfile } from '../chem/molfile';
 import { isDeviceName } from '../si/ids';
 import { pathKey } from './same-path';
-import { cxLeftOutNote } from '../chem/reaction-io';
+import { cxLeftOutNote, cxMatch } from '../chem/reaction-io';
 import { addQueryCounts, chemFormatOf, drawingSpecies, molfileToSave, molNoteSentences, queryNotes, readScene, sceneToDoc, type MolNoteSource, type QueryCounts } from './chem-formats';
 import { recordPicture, pictureCanvas, canvasPng, pictureSvgToShare, holdsCroppedPicture, dropUnreadFx, unreadFxPictures, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from '../render/picture';
 import { pngWithDpi } from '../render/emf-read';
 import { fxPicturesReady } from '../render/picture-fx';
+import { decodedPictures, unreadFills } from '../render/fx-ready';
+import { picturesDecoded, rasterPng } from '../render/images';
+import { trimEndChars } from '../text/space-runs';
 
 export type BatchFormat = 'cdxml' | 'cdx' | 'mol' | 'svg' | 'png' | 'smi';
 
@@ -78,11 +82,22 @@ export function splitSdf(text: string): { name: string; molblock: string }[] {
   return out;
 }
 
+/** A text file's lines, whichever way they end: \r\n (Windows), \n, or \r alone (old Mac programs). */
+export const fileLines = (text: string): string[] => text.split(/\r\n?|\n/);
+
 /** The lines of a SMILES file: the SMILES, then an optional name after a space or tab. */
 export function splitSmilesList(text: string): { name: string; smiles: string }[] {
-  return text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
+  return fileLines(text).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
     // (a CXSMILES's |…| block, after a space, is part of the SMILES, as RDKit's SMILES reader takes it)
-    .map((l) => { const m = /^(\S+)(?:\s+(\|[^|]*\|))?(?:\s+(.*))?$/.exec(l)!; return { smiles: m[2] ? `${m[1]} ${m[2]}` : m[1], name: (m[3] ?? '').trim() }; })
+    .map((l) => {
+      const cx = cxMatch(l);
+      // (a field of a block has a colon, or is $atom labels$, (coordinates), r or abs: ChemAxon Extended SMILES: bars round
+      // anything else, "| 5 g |", are a remark, kept with the name)
+      const block = cx && (!cx[2].trim() || /:|(?:^|,)\s*(?:\(|\$[^$]*\$|(?:r|abs)\s*(?:,|$))/.test(cx[2]));
+      if (cx && block && !/^\S/.test(cx[3])) return { smiles: `${cx[1]} |${cx[2]}|`, name: cx[3].trim() };
+      const m = /^(\S+)(?:\s+(\S[^]*))?$/.exec(l)!;
+      return { smiles: m[1], name: (m[2] ?? '').trim() };
+    })
     .filter((x) => !/^smiles$/i.test(x.smiles));
 }
 
@@ -92,7 +107,7 @@ const nextNumber = new WeakMap<Set<string>, Map<string, number>>();
 /** A file name safe on Windows and Mac, made different from the ones used already. */
 export function uniqueName(stem: string, ext: string, used: Set<string>): string {
   // (cut to length first, so no dot or space is left at the end; a device name gets a _ before it; review F534)
-  let clean = stem.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').slice(0, 120).replace(/[. ]+$/, '') || 'structure';
+  let clean = trimEndChars(stem.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').slice(0, 120), '. ') || 'structure';
   // (Windows' device names, as an SI project's: CLOCK$, CONIN$, COM¹ and the rest, si/ids.ts)
   if (isDeviceName(clean.trimStart())) clean = `_${clean}`;
   let name = `${clean}.${ext}`;
@@ -124,6 +139,29 @@ export async function freeBatchName(stem: string, ext: string, used: Set<string>
     try { free = !(await taken(name)); } catch (e) { if (key !== null) claimed.delete(key); throw e; }
     if (free) return name;
     if (key !== null) claimed.delete(key);
+  }
+  throw new Error(`every name for ${stem}.${ext} is taken in the folder`);
+}
+
+/**
+ * Write one converted file into `folder` under a free name (freeBatchName's), only as a new file
+ * (`write` saves with createNew): when the file system says one of that name is there already,
+ * which the name hold can't know when the folder is reached by two paths (a mapped drive and its
+ * network path, a symbolic link) or another window writes into it, the next name is tried.
+ * Returns the name written.
+ */
+export async function writeNewBatchFile(stem: string, ext: string, used: Set<string>, taken: (name: string) => Promise<boolean>, folder: string, write: (name: string) => Promise<void>, thereAlready: (e: unknown) => boolean): Promise<string> {
+  // bounded: 10000 names, as freeBatchName tries
+  for (let tries = 0; tries < 10000; tries++) {
+    const name = await freeBatchName(stem, ext, used, taken, folder);
+    try {
+      await write(name);
+      return name;
+    } catch (e) {
+      if (!thereAlready(e)) throw e;
+    } finally {
+      releaseBatchName(folder, name);
+    }
   }
   throw new Error(`every name for ${stem}.${ext} is taken in the folder`);
 }
@@ -176,7 +214,7 @@ const flat = async (molblock: string, deps: BatchDeps): Promise<{ molblock: stri
  * The drawings in one file: one for a drawing or molfile, one per record of an SD file or line of
  * a SMILES file. Records that can't be read are counted in `failed`.
  */
-export async function readBatchFile(file: string, bytes: Uint8Array, deps: BatchDeps): Promise<{ items: BatchItem[]; failed: number; flatFailed: number; query: QueryCounts; leftOut: number; cxLeftOut?: number }> {
+export async function readBatchFile(file: string, bytes: Uint8Array, deps: BatchDeps): Promise<{ items: BatchItem[]; failed: number; flatFailed: number; query: QueryCounts; leftOut: number; cxLeftOut?: number; notes?: string[] }> {
   let cxLeftOut = 0;
   const ext = extensionOf(file), stem = stemOf(file);
   const text = () => new TextDecoder().decode(bytes);
@@ -188,8 +226,12 @@ export async function readBatchFile(file: string, bytes: Uint8Array, deps: Batch
   const query: QueryCounts = {};
   // (atoms with no place in the file, left out of the drawings)
   const lost = { atoms: 0 };
-  if (ext === 'cdx') items.push({ name: stem, doc: readCdxml(cdxToCdxml(bytes)).doc });
-  else if (ext === 'cdxml') items.push({ name: stem, doc: readCdxml(text()).doc });
+  let notes: string[] | undefined;
+  if (ext === 'cdx' || ext === 'cdxml') {
+    const { doc, stats } = readCdxml(chemDrawText(bytes, ext));
+    items.push({ name: stem, doc });
+    notes = chemDrawNotes(stats);
+  }
   else if (['mol', 'rxn', 'mrv', 'ket', 'cml', 'json'].includes(ext)) {
     // (a 3-D molfile is laid out flat with its stereochemistry kept, as opening it does)
     const f = ext === 'mol' ? await flat(text(), deps) : { molblock: text(), failed: false };
@@ -211,13 +253,13 @@ export async function readBatchFile(file: string, bytes: Uint8Array, deps: Batch
     for (const r of splitSmilesList(text())) {
       i++;
       const mb = await deps.smilesToMol(r.smiles).catch(() => null);
-      const d = mb ? molDoc(mb, deps.style) : null;
+      const d = mb ? molDoc(mb, deps.style, false, query) : null;
       if (d) items.push({ name: r.name || `${stem}_${i}`, doc: d }); else failed++;
       // (a CXSMILES whose S-groups or link nodes a drawing has no place for: counted, and said after)
       if (d && cxLeftOutNote(r.smiles)) cxLeftOut++;
     }
   } else failed++;
-  return { items, failed, flatFailed: flatFailed.n, query, leftOut: lost.atoms, cxLeftOut };
+  return { items, failed, flatFailed: flatFailed.n, query, leftOut: lost.atoms, cxLeftOut, ...(notes?.length ? { notes } : {}) };
 }
 
 /**
@@ -233,10 +275,19 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
   // (a drawing with a cropped picture is left out of the picture: it keeps the picture whole)
   const own = () => { const part = embedDrawingOf(d); if (holdsCroppedPicture(part)) return null; const t = writeCdxml(part, { name: `${it.name}.cdxml`, own: true }); return fitsInside(t) ? t : null; };
   // (pictures with effects still loading would go into a picture plain)
-  if (format === 'svg' || format === 'png') await fxPicturesReady([...d.shapes.values()].filter((s) => s.kind === 'picture'));
+  if (format === 'svg' || format === 'png') await fxPicturesReady(decodedPictures(d, true));
+  if (format !== 'mol' && !await stereoReady([d])) notes?.push(STEREO_LEFT_OUT);
   switch (format) {
-    case 'cdxml': return writeCdxml(d);
-    case 'cdx': return cdxmlToCdx(writeCdxml(d, { cdx: true }), notes);
+    case 'cdxml': case 'cdx': {
+      // (an SVG or WebP picture goes in as a PNG of it, made once it has loaded, as Save As waits for it; one that can't be made is said)
+      await picturesDecoded([...d.shapes.values()].map((s) => s.src ?? '').filter((u) => /^data:image\/(?:svg\+xml|webp)[;,]/i.test(u)));
+      let unmade = 0;
+      const raster = (src: string, w: number, h: number) => { const png = rasterPng(src, w, h, '#ffffff'); if (!png) unmade++; return png; };
+      const xml = writeCdxml(d, { ...(format === 'cdx' ? { cdx: true } : { notes }), raster });
+      const data = format === 'cdx' ? cdxmlToCdx(xml, notes) : xml;
+      if (unmade) missed?.(unmade);
+      return data;
+    }
     // (as Save As MOL writes it)
     case 'mol': {
       // (a drawing whose chemistry is only in its captions, as Export Molfile writes it)
@@ -251,11 +302,13 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
       // would be the whole original: left out, from a copy, and said with the ones that couldn't be read)
       const shown = unreadFxPictures(d).length ? snapshotOf(d) : d;
       const unmade = shown === d ? 0 : dropUnreadFx(shown);
-      const p = recordPicture(shown, 4); if (!p) { if (unmade) missed?.(unmade); return null; }
+      const p = recordPicture(shown, 4); if (!p) { const n = unmade + unreadFills(shown); if (n) missed?.(n); return null; }
       const inside = keep ? own() : null;
       // (cropped pictures cut down to the part shown)
-      const { svg, missed: n } = await pictureSvgToShare(p);
+      const { svg, missed: n, empty } = await pictureSvgToShare(p);
       if (n + unmade) missed?.(n + unmade);
+      // (every picture in it left out: a blank file would be counted as converted)
+      if (empty) return null;
       return inside ? svgWithDrawing(svg, inside) : svg; }
     case 'png': {
       const p = recordPicture(d, 4);
@@ -295,6 +348,8 @@ export interface BatchTally {
   leftOut: number;
   /** What had to change for the format to hold a drawing, with how many structures it happened to. */
   changed: Map<string, number>;
+  /** What the files read have that can't be shown (BatchRead's notes), with how many files each is said of. */
+  unshown?: Map<string, number>;
   /** Each molfile written (format 'mol'). */
   mols: MolNoteSource[];
   query: QueryCounts;
@@ -305,7 +360,7 @@ export function batchSummary(t: BatchTally): { text: string; notes: boolean } {
   const { failed, empty, flatFailed, missedPictures, leftOut } = t;
   const notes = [failed ? `${failed} could not be read` : '', empty ? `${empty} had no structure${t.format === 'smi' ? ' SMILES can show' : ''}` : '', flatFailed ? `${flatFailed} 3-D structure${flatFailed === 1 ? '' : 's'} could not be laid out flat, so ${flatFailed === 1 ? 'its' : 'their'} stereochemistry may be lost` : '', missedPictures ? `${missedPictures} picture${missedPictures === 1 ? '' : 's'} could not be read and ${missedPictures === 1 ? 'was' : 'were'} omitted` : '',
     leftOut ? `${leftOut} atom${leftOut === 1 ? '' : 's'} with no place in the file (no coordinates) ${leftOut === 1 ? 'was' : 'were'} left out` : '',
-    ...[...t.changed].map(([c, n]) => (n > 1 ? `${c} (in ${n} structures)` : c)), ...queryNotes(t.query)].filter(Boolean).join('; ');
+    ...[...t.changed].map(([c, n]) => (n > 1 ? `${c} (in ${n} structures)` : c)), ...[...t.unshown ?? []].map(([c, n]) => c.replace(/\.$/, '') + (n > 1 ? ` (in ${n} files)` : '')), ...queryNotes(t.query)].filter(Boolean).join('; ');
   // (nothing converted: nothing is written, so the file chosen isn't replaced by an empty one)
   if (!t.done) return { text: `Nothing was converted${notes ? ` (${notes})` : ''}, so no file was saved.`, notes: true };
   // (what the molfiles hold differently from the drawings: sentences after it, counted in structures as the first one is)

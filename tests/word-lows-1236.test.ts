@@ -428,16 +428,21 @@ describe('Word groups: a Word group that is not ours is read from its shapes', (
 describe('Word groups: turns', () => {
   const grpXf = (more: string) => `<a:xfrm${more}><a:off x="0" y="0"/><a:ext cx="3810000" cy="1270000"/><a:chOff x="0" y="0"/><a:chExt cx="3810000" cy="1270000"/></a:xfrm>`;
 
-  it('says a group inside a group that is turned on its own came in unturned', async () => {
+  it('places what is in a group inside a group by the inner group\'s own turn, and says the box came in upright', async () => {
     const innerGrp = `<wpg:grpSp><wpg:nvGrpSpPr><wpg:cNvPr id="7" name="Inner"/><wpg:cNvGrpSpPr/></wpg:nvGrpSpPr><wpg:grpSpPr>${grpXf(' rot="5400000"')}</wpg:grpSpPr>${box(1, 'Inside', 'rect')}</wpg:grpSp>`;
-    const { warnings } = await readDocx(wordFile(para(drawing(groupXml('', grpXf(''), innerGrp)))), deps);
-    // (its own note: the group's shapes aren't moved by the turn either, not only upright)
-    expect(warnings.some((w) => w.includes('A group inside a Word group has its own turn or flip'))).toBe(true);
+    const { doc, warnings } = await readDocx(wordFile(para(drawing(groupXml('', grpXf(''), innerGrp)))), deps);
+    // (the 100 x 40 box at the top left of the 300 x 100 group: its middle, 100 left of and 30 above the group's, is 30 right of and 100 above it
+    // after a quarter turn clockwise, so at (180, -50), and its top left at (130, -70))
+    const b = boxes(doc.objects);
+    expect(b).toHaveLength(1);
+    expect(b[0].float.x).toBeCloseTo(130, 0);
+    expect(b[0].float.y).toBeCloseTo(-70, 0);
+    expect(warnings.some((w) => w.includes('automatically aligned upright'))).toBe(true);
   });
   it('does not say it for a nested group that is not turned', async () => {
     const innerGrp = `<wpg:grpSp><wpg:nvGrpSpPr><wpg:cNvPr id="7" name="Inner"/><wpg:cNvGrpSpPr/></wpg:nvGrpSpPr><wpg:grpSpPr>${grpXf('')}</wpg:grpSpPr>${box(1, 'Inside', 'rect')}</wpg:grpSp>`;
     const { warnings } = await readDocx(wordFile(para(drawing(groupXml('', grpXf(''), innerGrp)))), deps);
-    expect(warnings.some((w) => w.includes('automatically aligned upright') || w.includes('A group inside a Word group'))).toBe(false);
+    expect(warnings.some((w) => w.includes('automatically aligned upright'))).toBe(false);
   });
   it('says an arrow or triangle in a flipped group, and a box in a quarter-turned one, came in upright', async () => {
     const flipped = await readDocx(wordFile(inGroup(box(1, 'Arrow', 'rightArrow'), grpXf(' flipH="1"'))), deps);
@@ -498,25 +503,25 @@ describe('Word groups: a group with no height of its own', () => {
   // ECMA-376 Part 1, 20.1.7.6 xfrm: a group's children are drawn in chOff/chExt's space and mapped to off/ext
   const noHeight = `<a:xfrm rot="5400000"><a:off x="0" y="0"/><a:ext cx="3810000" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="3810000" cy="1270000"/></a:xfrm>`;
   const none = '<a:xfrm><a:off x="0" y="0"/><a:chOff x="0" y="0"/><a:chExt cx="3810000" cy="1270000"/></a:xfrm>';
-  it('keeps the children\'s height where the group has none', async () => {
+  // (measured in Word 16 with a file built for it: a group of a:ext cy="0" with a:chExt cy above 0 shows its shapes with no height)
+  it('gives the children no height where the group\'s own is written as 0, as Word 16 does', async () => {
     const { doc } = await readDocx(wordFile(inGroup(box(1, 'Tall', 'rect', 0, 0), noHeight)), deps);
     const b = boxes(doc.objects);
     expect(b).toHaveLength(1);
-    expect(b[0].h).toBeCloseTo(40, 0);
+    expect(b[0].h).toBeCloseTo(0, 0);
     expect(b[0].w).toBeCloseTo(100, 0);
   });
-  it('turns a group with no height about the middle of the size it is drawn at, its children\'s', async () => {
-    // a 300 x 100 pt group of its children's space shown with no height (wp:extent cy 0), turned 90 degrees: a 100 x 40 box at its top left
-    // (middle 50, 20) is 100 left of and 30 above the group's middle (150, 50); turned a quarter, that is 30 right and 100 above it: the
-    // box's middle at (180, -50), so its top left at (130, -70)
+  it('turns a group with no height about the middle of the line it is', async () => {
+    // a 300 pt wide group with no height, turned 90 degrees: a box 100 wide at its left end (middle 50, 0) is 100 left of the group's
+    // middle (150, 0); turned a quarter, that is 100 above it: the box's middle at (150, -100), so its top left at (100, -100)
     const flat = para(drawing(groupXml(box(1, 'Tall', 'rect', 0, 0), noHeight)).replace(`<wp:extent cx="${300 * EMU}" cy="${100 * EMU}"/>`, `<wp:extent cx="${300 * EMU}" cy="0"/>`));
     const { doc } = await readDocx(wordFile(flat), deps);
     const b = boxes(doc.objects);
     expect(b).toHaveLength(1);
-    expect(b[0].float.x).toBeCloseTo(130, 0);
-    expect(b[0].float.y).toBeCloseTo(-70, 0);
+    expect(b[0].float.x).toBeCloseTo(100, 0);
+    expect(b[0].float.y).toBeCloseTo(-100, 0);
   });
-  it('keeps its shapes where the group has neither width nor height', async () => {
+  it('keeps its shapes where the group says neither width nor height', async () => {
     const { doc } = await readDocx(wordFile(inGroup(box(1, 'Kept', 'rect', 0, 0), none)), deps);
     const b = boxes(doc.objects);
     expect(b).toHaveLength(1);

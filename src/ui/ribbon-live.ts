@@ -6,9 +6,10 @@
 // tabs offers Reset to Default, Export and Import of the layout, the full Customize window, and
 // Done. The changes are the same RibbonPrefs the Customize window makes, kept with the settings.
 
-import { buttonTip, ITEM_BUTTONS, itemKey, parseRibbons, RIBBON_IDS, type RibbonInfo, type RibbonPrefs, type RibbonsPrefs } from './ribbon-custom';
+import { ADDED_ITEMS_FULL, ADDED_ITEMS_MAX, buttonTip, ITEM_BUTTONS, itemKey, OWN_GROUP_FULL, ownGroupRoom, parseRibbons, RIBBON_IDS, type RibbonInfo, type RibbonPrefs, type RibbonsPrefs } from './ribbon-custom';
 import type { Pickable } from './toolboxes';
 import { addInfo } from './info-tip';
+import { keyNotForPage } from './window-drop';
 
 export interface RibbonLiveHooks {
   ribbons(): RibbonInfo[];
@@ -216,11 +217,24 @@ export class RibbonLive {
     return q;
   }
 
+  /** What to say when a group has no room for another command ('' when it has). */
+  private fullFor(p: RibbonPrefs, group: string): string {
+    if (group.startsWith('own:')) return ownGroupRoom(p.own?.[group.slice(4)]?.items ?? []) ? '' : OWN_GROUP_FULL;
+    return (p.extra?.[group]?.length ?? 0) < ADDED_ITEMS_MAX ? '' : ADDED_ITEMS_FULL;
+  }
+
   private moveItem(item: ItemDrag, to: string | null): void {
     let p = this.prefs();
     if (to && to === item.from) return;
     if (item.from) p = this.without(p, item.from, item.key);
-    if (to) p = this.withItem(p, to, item.key);
+    if (to) {
+      const full = this.fullFor(p, to);
+      const q = this.withItem(p, to, item.key);
+      // (more than a group keeps would be gone at the next start: the command stays where it was)
+      const count = (x: RibbonPrefs) => (to.startsWith('own:') ? x.own?.[to.slice(4)]?.items.length : x.extra?.[to]?.length) ?? 0;
+      if (full && count(q) > count(p)) { this.hooks.flash(full); return; }
+      p = q;
+    }
     this.save(p);
   }
 
@@ -299,6 +313,8 @@ export class RibbonLive {
     // (fixed, so the ribbon's own scrolling doesn't clip it)
     const r = this.bar!.getBoundingClientRect();
     pal.style.top = `${r.bottom + 2}px`;
+    // (its list scrolls: no taller than the room left under the ribbon)
+    pal.style.maxHeight = `${Math.max(120, Math.min(360, innerHeight - r.bottom - 10))}px`;
     document.body.append(pal);
     this.palette = pal;
     find.focus();
@@ -330,7 +346,8 @@ export class RibbonLive {
   private ribbonShown(): boolean {
     const el = this.editing?.el;
     if (!el?.isConnected || el.closest('[hidden]')) return false;
-    return typeof el.checkVisibility !== 'function' || el.checkVisibility();
+    // (the File page leaves the ribbon in its place with visibility: hidden, which counts only when asked for)
+    return typeof el.checkVisibility !== 'function' || el.checkVisibility({ checkVisibilityCSS: true, visibilityProperty: true } as CheckVisibilityOptions);
   }
 
   private clearMarks(): void {
@@ -443,6 +460,10 @@ export class RibbonLive {
 
   private onKey = (e: KeyboardEvent): void => {
     if (e.key !== 'Escape' || !this.editing) return;
+    // (one pressed in a window over the ribbon, or on the page behind a window that blocks it, is that window's)
+    if (keyNotForPage(e)) return;
+    // (left customizing when the mode or tab changed: ended, and the key goes where it was meant for)
+    if (!this.ribbonShown()) { this.stop(); return; }
     e.preventDefault();
     e.stopPropagation();
     // (the Commands list first, as a drop-down list takes Esc before its window)

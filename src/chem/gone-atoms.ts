@@ -1,6 +1,6 @@
 // What names atoms by id (a ring fill's corners, a frame's atoms, an attached caption's structure, a
 // reaction step's 'a<id>' roles, an arrow's animation pairing) after a change has taken some of those
-// atoms away: Delete, the Eraser, erasing in the Sketch tool, a structure replaced by the Assistant or
+// atoms away: Delete, the Eraser, a structure replaced by the Assistant or
 // the live link, Contract Label. Run as each change finishes (Doc.commit, Doc.amend), after the
 // editor's own tidying, so it only lets go of the ids nothing else has seen to (Join names the atom
 // kept itself: chem/join.ts).
@@ -12,7 +12,7 @@
 // written. A Smart Scheme's species frames name one atom of each structure in them (chem/smart-scheme.ts),
 // so a gone one is swapped for what is left of its structure, as attached labels are.
 
-import type { Arrow, Bond, Doc, Entity, Frame, MorphStep, StepRoles } from '../model';
+import { mapSpeciesAtoms, type Arrow, type Bond, type Doc, type Entity, type Frame, type MorphStep, type StepRoles } from '../model';
 import { turnMorphFor } from '../morph/turn-pairing';
 import { moCaptionRoles } from '../design/mo';
 
@@ -396,7 +396,7 @@ function forgetAtoms(doc: Doc, before: ReadonlyMap<string, Entity | null>, chang
         }
       }
       if (atoms.length !== f.atoms.length || atoms.some((id, i) => id !== f.atoms[i]) || f.captions.some((id) => goneLabels.has(id))) {
-        const frame: Frame = { ...f, atoms, captions: s.plate?.mo ? f.captions : f.captions.filter((id) => !goneLabels.has(id)) };
+        const frame: Frame = { ...f, atoms, ...(f.speciesAtoms ? { speciesAtoms: mapSpeciesAtoms(f.speciesAtoms, (id) => (gone.has(id) ? undefined : id)) } : {}), captions: s.plate?.mo ? f.captions : f.captions.filter((id) => !goneLabels.has(id)) };
         doc.updateShape(s.id, { frame });
         changed.add(s.id);
       }

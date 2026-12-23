@@ -17,7 +17,7 @@ const ROOT = join(__dirname, '..');
 
 /** Patterns per file that could backtrack when the check began. */
 export const KNOWN: Record<string, number> = {
-  'src/chem/bench.ts': 7,
+  'src/chem/bench.ts': 5,
   'src/chem/cif.ts': 1,
   'src/chem/crystal.ts': 1,
   'src/chem/nmr/check.ts': 1,
@@ -26,15 +26,11 @@ export const KNOWN: Record<string, number> = {
   'src/chem/stereo.ts': 2,
   'src/chem/stoichiometry.ts': 3,
   'src/editor/guides.ts': 1,
-  'src/io/docx-read.ts': 1,
-  'src/io/picture-drawing.ts': 1,
   'src/io/sd-text.ts': 2,
   'src/io/table-clip.ts': 1,
   'src/io/xlsx-ole.ts': 1,
-  'src/io/xlsx-relocate.ts': 1,
-  'src/kb/compounds.ts': 6,
+  'src/kb/compounds.ts': 4,
   'src/kb/tables.ts': 1,
-  'src/library/online.ts': 1,
   'src/model.ts': 1,
   'src/render/images.ts': 3,
   'src/si/blocks.ts': 1,
@@ -42,10 +38,9 @@ export const KNOWN: Record<string, number> = {
   'src/si/chem.ts': 1,
   'src/si/chemtext.ts': 1,
   'src/si/manuscript.ts': 3,
-  'src/si/ms-parse.ts': 2,
+  'src/si/ms-parse.ts': 1,
   'src/si/ms-reports.ts': 1,
   'src/si/picture-edit.ts': 1,
-  'src/si/si-import-spectra.ts': 1,
   'src/si/si-import.ts': 1,
   'src/text/chemtext.ts': 1,
   'src/ui/para-rows.ts': 1,
@@ -257,12 +252,45 @@ function ambiguousPass(seq: Item[], rest: Item[]): boolean {
   return false;
 }
 
+/**
+ * Whether an item can still stop the match once a repeat before it has taken its text: a character
+ * it needs, a $ or \b, a lookahead.
+ */
+const fails = (it: Item): boolean => !canBeEmpty(it) || it.kind === 'empty' || (it.kind === 'group' && it.look);
+
+/** A group whose own items stand beside its neighbours': (\s*)\s* is \s*\s* with brackets. (A lookahead takes no text; a group repeated without bound is compared whole.) */
+const opens = (it: Item): it is Item & { kind: 'group' } => it.kind === 'group' && !it.look && !unbounded(it);
+
+/** The characters of each repeat a sequence can end with, inside groups too. */
+function lastRepeats(seq: Item[]): CharSet[] {
+  const out: CharSet[] = [];
+  for (let k = seq.length - 1; k >= 0; k--) {
+    const it = seq[k];
+    if (unbounded(it)) out.push(charsOf(it));
+    else if (opens(it)) for (const a of it.alts) out.push(...lastRepeats(a));
+    if (!canBeEmpty(it)) break;
+  }
+  return out;
+}
+
+/** The characters each repeat a sequence can start with starts with, inside groups too, and whether it or something after it in the sequence can fail. */
+function firstRepeats(seq: Item[]): { set: CharSet; fails: boolean }[] {
+  const out: { set: CharSet; fails: boolean }[] = [];
+  for (let k = 0; k < seq.length; k++) {
+    const it = seq[k];
+    const after = seq.slice(k + 1).some(fails);
+    if (unbounded(it)) out.push({ set: firstOf(it), fails: after || fails(it) });
+    else if (opens(it)) for (const a of it.alts) out.push(...firstRepeats(a).map((r) => ({ set: r.set, fails: r.fails || after })));
+    if (!canBeEmpty(it)) break;
+  }
+  return out;
+}
+
 /** What makes a pattern backtrack, or null when nothing does. */
 export function backtracks(alts: Item[][]): string | null {
   let found: string | null = null;
   // (a pattern only backtracks when something after the repeats can still fail: a character it
   // needs, a $ or \b, a lookahead; `tail` says whether what follows the sequence can)
-  const fails = (it: Item) => !canBeEmpty(it) || it.kind === 'empty' || (it.kind === 'group' && it.look);
   const failsAfter = (items: Item[], k: number, tail: boolean) => tail || items.slice(k + 1).some(fails);
   const seq = (items: Item[], tail: boolean): void => {
     for (let k = 0; k < items.length && !found; k++) {
@@ -288,19 +316,33 @@ export function backtracks(alts: Item[][]): string | null {
         }
         for (const a of it.alts) seq(a, failsAfter(items, k, tail));
       }
-      // two repeats side by side that can take the same characters: \s*,?\s*, \d+\d*
-      if (!found && unbounded(it)) {
-        const set = charsOf(it);
-        for (let j = k + 1; j < items.length; j++) {
-          const next = items[j];
-          if (unbounded(next) && overlaps(firstOf(next), set) && (fails(next) || failsAfter(items, j, tail))) { found = 'two repeats side by side that can take the same characters'; break; }
-          if (!canBeEmpty(next)) break;
-        }
+      // two repeats side by side that can take the same characters: \s*,?\s*, \d+\d*, and in groups: (\s*)\s*, (.*)(.*)
+      const sets = found ? [] : lastRepeats([it]);
+      for (let j = k + 1; sets.length && j < items.length; j++) {
+        const next = items[j];
+        if (firstRepeats([next]).some((r) => (r.fails || failsAfter(items, j, tail)) && sets.some((c) => overlaps(r.set, c)))) { found = 'two repeats side by side that can take the same characters'; break; }
+        if (!canBeEmpty(next)) break;
       }
     }
   };
   for (const a of alts) seq(a, false);
   return found;
+}
+
+/**
+ * Whether a pattern used on every match (the g flag) begins with a group that may take a long run and
+ * something after it can still fail: (\\*)x tries the run again from each of its characters, a time
+ * that grows with the square of its length. Find the x and look back from it instead. Only this form
+ * is found: \\*x, (\\+)x and (\s*,)x, or a pattern without g searched for in a long text, can take as long.
+ */
+export function rescansRun(alts: Item[][], flags: string): boolean {
+  if (!flags.includes('g')) return false;
+  return alts.some((seq) => {
+    const [head, ...after] = seq;
+    if (head?.kind !== 'group' || head.look) return false;
+    const starred = head.alts.some((a) => a.length === 1 && a[0].kind === 'char' && a[0].q.min === 0 && unbounded(a[0]));
+    return starred && after.some((x) => !canBeEmpty(x) || x.kind === 'empty' || (x.kind === 'group' && x.look));
+  });
 }
 
 /** The regular-expression literals in `code` that can backtrack and don't say why that's fine, as line numbers. */
@@ -315,7 +357,10 @@ export function backtrackingPatterns(path: string, code: string): number[] {
       const end = text.lastIndexOf('/');
       let why: string | null;
       // (a pattern this reader can't read is counted too, so a new one is looked at)
-      try { why = backtracks(parsePattern(text.slice(1, end), text.slice(end + 1))); } catch { why = 'a pattern this check cannot read'; }
+      try {
+        const alts = parsePattern(text.slice(1, end), text.slice(end + 1));
+        why = backtracks(alts) ?? (rescansRun(alts, text.slice(end + 1)) ? 'a run tried again from each of its characters' : null);
+      } catch { why = 'a pattern this check cannot read'; }
       if (why) {
         const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line;
         const said = /\/\/.*\bredos-ok:/.test(lines[line]) || /\/\/.*\bredos-ok:/.test(lines[line - 1] ?? '');
@@ -382,6 +427,33 @@ describe('regular expressions that can backtrack on a long line say why that is 
     expect(flagged(/[^]+[^]*x/)).toBe(true);
     expect(flagged(/\s*\u00a0+x/)).toBe(true);
     expect(flagged(/^\s*<[\w:]+[^>]*?\sid=/)).toBe(true);
+  });
+
+  it('finds a pattern used on every match that begins with a starred group', () => {
+    const lines = (code: string) => backtrackingPatterns('a.ts', code);
+    expect(lines('t.replace(/(\\\\*)x/g, "")')).toEqual([1]);
+    expect(lines('t.matchAll(/(?:\\s*),/g)')).toEqual([1]);
+    // (nothing after it can fail, the text's start holds it, or the run must be there and is taken whole)
+    expect(lines('t.replace(/(\\\\*)/g, "")')).toEqual([]);
+    expect(lines('t.replace(/^(\\\\*)x/g, "")')).toEqual([]);
+    expect(lines('t.replace(/x(\\\\*)/g, "")')).toEqual([]);
+    expect(lines('/(\\\\*)x/.exec(short)')).toEqual([]);
+  });
+
+  it('finds repeats side by side when one or both are in a group', () => {
+    expect(flagged(/(.*)(.*)=/)).toBe(true);
+    expect(flagged(/(\s*)\s*x/)).toBe(true);
+    expect(flagged(/\s*(\s*)x/)).toBe(true);
+    expect(flagged(/\s*(?:\s*x)/)).toBe(true);
+    expect(flagged(/(?<a>\d+)((?:\d*))x/)).toBe(true);
+    expect(flagged(/(,\s*)?\s*x/)).toBe(true);
+    expect(flagged(/(?:a|b\s*)(?:\s*c|d)/)).toBe(true);
+    expect(flagged(/(\s*),?(\s*)$/)).toBe(true);
+    // (something between them that must match, characters that differ, or nothing after that can fail)
+    expect(flagged(/(\s*),(\s*)x/)).toBe(false);
+    expect(flagged(/(\s*x)\s*y/)).toBe(false);
+    expect(flagged(/([a-z]+)(\d+)x/)).toBe(false);
+    expect(flagged(/(.*)(.*)/)).toBe(false);
   });
 
   it('passes repeats that cannot take the same characters, and a stated reason', () => {

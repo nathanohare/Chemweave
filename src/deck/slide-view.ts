@@ -3,16 +3,24 @@
 // the slide show and PDF pages, so they all look the same.
 
 import { cssFamily, ASCENT } from '../text/layout';
-import { Doc, type Contents } from '../model';
+import { Doc, type Caption, type Contents } from '../model';
 import { Renderer, withMeasure, pictureMeasure, pictureCharWidth } from '../render/renderer';
 import { imageFor } from '../render/images';
 import { VectorContext, VecPath, Item } from '../render/vector';
+import type { LeftOutPicture } from '../render/left-out';
 import { Master, SlideSize, LayoutId, type ArtLayer, decorFrames, showsNumber, showsFooter, footerText, showsDate, dateText, slideDate, type SlideHF, slideColours, slideBackground, decorShapes, layoutFrames, placeRefs, type DecorShape, layoutDef, textStyles, refsBoxRect } from './deck';
 import { lineGap, type RefBlock } from './slide-refs';
 import { backgroundColour, paintBackground, type Background } from './background';
 import type { Rect } from '../geom';
 import { shownRect, slidePlace, type CanvasData } from './canvas';
 import { canvasBackgroundPicture, drawCanvasBackground, hasLook } from './canvas-look';
+
+/** Where a slide's texts are, measured as they are drawn: for a slide not on the screen. */
+export function captionBoxesOn(doc: Doc): (c: Caption) => Rect {
+  const r = new Renderer(noCanvas, noCanvas);
+  r.useStyle(doc);
+  return (c) => r.captionBox(c);
+}
 
 /** Grey around the slide while editing, as in PowerPoint. */
 export const SURROUND = '#d5d8de';
@@ -294,10 +302,21 @@ export function drawSlide(ctx: CanvasRenderingContext2D, p: SlidePage, doc: Doc)
   drawDrawing(ctx, doc);
 }
 
-/** Just the slide's drawing, without its page (for animated objects, drawn on their own). */
-export function drawDrawing(ctx: CanvasRenderingContext2D, doc: Doc): void {
-  const r = new Renderer(noCanvas, noCanvas);
-  r.showWarnings = false;
+const banded = new WeakMap<Doc, Renderer>();
+
+/**
+ * Just the slide's drawing, without its page (for animated objects, drawn on their own). With `band`
+ * (a text box's paragraphs one after another, each cut to its own band): only the lines of text whose
+ * ink can reach it are drawn, and the text is laid out once for all the calls with that `doc`.
+ */
+export function drawDrawing(ctx: CanvasRenderingContext2D, doc: Doc, band?: { y1: number; y2: number }): void {
+  let r = band && banded.get(doc);
+  if (!r) {
+    r = new Renderer(noCanvas, noCanvas);
+    r.showWarnings = false;
+    if (band) banded.set(doc, r);
+  }
+  r.lineBand = band ?? null;
   r.drawDocument(ctx, doc);
 }
 
@@ -312,8 +331,10 @@ let layerDoc: ((doc: Doc) => Doc) | null = null;
  * with the same widths as the pictures for PowerPoint (pictureMeasure). `layers`, when given, is
  * the drawing to record for each drawing behind the slide (the master's and layout's things and a
  * template's artwork), such as a copy without some pictures for an SVG to give away.
+ * `missed`, when given, is told of pictures left out because the settings that hide part of them couldn't be worked in:
+ * how many, and which, for a count over several slides that share a layout's picture (LeftOutPictures).
  */
-export function recordSlide(p: SlidePage, doc: Doc, layers?: (doc: Doc) => Doc): Item[] {
+export function recordSlide(p: SlidePage, doc: Doc, layers?: (doc: Doc) => Doc, missed?: (n: number, which: LeftOutPicture[]) => void): Item[] {
   const ctx = new VectorContext(pictureCharWidth);
   const r = new Renderer(noCanvas, noCanvas);
   r.showWarnings = false;
@@ -329,6 +350,7 @@ export function recordSlide(p: SlidePage, doc: Doc, layers?: (doc: Doc) => Doc):
   } finally {
     layerDoc = was;
   }
+  if (ctx.missed) missed?.(ctx.missed, ctx.missedAt);
   return ctx.items;
 }
 

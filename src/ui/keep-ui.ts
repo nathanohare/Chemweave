@@ -56,6 +56,12 @@ export function notice(key: string, title: string, text: string, buttons: Notice
   notices.set(key, box);
 }
 
+/** The words of a notice that is showing, changed where it is (its buttons keep the focus). */
+export function setNoticeText(key: string, text: string): void {
+  const p = notices.get(key)?.querySelector('p');
+  if (p && p.textContent !== text) p.textContent = text;
+}
+
 export function closeNotice(key: string): void {
   notices.get(key)?.remove();
   notices.delete(key);

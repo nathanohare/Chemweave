@@ -2,25 +2,50 @@
 // species joined by dots) and MDL RXN files (V2000: a $RXN header, the counts of reactants and
 // products, then each species as a $MOL molfile). Agents are what is written over the arrow.
 
+import { sdRecords } from '../io/molfile-3d';
+
 export interface ReactionParts<T> {
   reactants: T[];
   agents: T[];
   products: T[];
 }
 
+/** A reaction SMILES at its two arrows: the > of a dative bond, N->[Cu], is a bond's. */
+const splitArrows = (t: string): string[] => t.replace(/->/g, '-\u0001').split('>').map((p) => p.replace(/\u0001/g, '>'));
+/**
+ * A line starting with a CXSMILES, in the way of a pattern's match: the text, the SMILES, what is
+ * between the bars, and what comes after the closing bar (nothing, or a list's name); null for any
+ * other text. The block ends at its first bar outside $…$ atom labels, whose text may hold one, so a
+ * second |…| on the line, another structure's or a remark's, is never part of it. The one place that
+ * finds a block: typed and pasted text, reactions and SMILES lists all read it here.
+ */
+export function cxMatch(text: string): [text: string, smiles: string, extras: string, after: string] | null {
+  const head = /^(\S+)\s+\|/.exec(text);
+  if (!head) return null;
+  const from = head[0].length;
+  // (labels are a whole field, from its first $ to a $ before the next comma or the closing bar: a
+  // $ anywhere else, a remark's price, is only a character)
+  const labels = /\$[^$\n\r\u2028\u2029]*\$(?=[,|])/y;
+  let end = text.indexOf('|', from);
+  for (let i = from; i < end;) {
+    labels.lastIndex = i;
+    if (text[i] === '$' && labels.test(text)) { i = labels.lastIndex; if (i > end) end = text.indexOf('|', i); }
+    const comma = text.indexOf(',', i);
+    if (comma < 0) break;
+    i = comma + 1;
+  }
+  if (end < 0 || /[\n\r\u2028\u2029]/.test(text.slice(from, end))) return null;
+  return [text, head[1], text.slice(from, end), text.slice(end + 1)];
+}
+
 /** Is this text a reaction SMILES (two '>' and SMILES characters, nothing else)? */
 export function isReactionSmiles(text: string): boolean {
-  // (CXSMILES extras, " |…|", taken off the end: found from the first white space, not by a pattern
-  // ending in \|$, which is tried again from each space before a bar, " | | | …")
-  let t = text.trim();
-  const sp = t.search(/\s/);
-  if (sp >= 0) {
-    const extras = t.slice(sp).trimStart();
-    if (!(extras.length >= 2 && extras.startsWith('|') && extras.endsWith('|') && !/[\n\r\u2028\u2029]/.test(extras))) return false;
-    t = t.slice(0, sp);
-  }
+  // (CXSMILES extras, " |…|", taken off the end)
+  const cx = cxMatch(text.trim());
+  if (cx?.[3]) return false;
+  const t = cx ? cx[1] : text.trim();
   if (!t) return false;
-  const parts = t.split('>');
+  const parts = splitArrows(t).map((p) => p.replace(/->|<-/g, '-'));
   return parts.length === 3 && (parts[0] !== '' || parts[2] !== '') && parts.every((p) => /^[A-Za-z0-9@+\-[\]()=#$%/\\.:*~]*$/.test(p));
 }
 
@@ -32,9 +57,9 @@ const SMILES_CHARS = /^[A-Za-z0-9@+\-[\]()=#$%/\\.:*~]+$/;
  * anything else. From ChemAxon's "ChemAxon Extended SMILES and SMARTS" documentation.
  */
 export function cxSmiles(text: string): { smiles: string; extras: string } | null {
-  const m = /^(\S+)\s+\|(.*)\|$/.exec(text.trim());
+  const m = cxMatch(text.trim());
   // (a dative bond, N->[Cu] or [Cu]<-N, is a bond, not a reaction's arrow)
-  const plain = m ? m[1].replace(/->|<-/g, '-') : '';
+  const plain = m && !m[3] ? m[1].replace(/->|<-/g, '-') : '';
   return m && SMILES_CHARS.test(plain) && !plain.includes('>') ? { smiles: m[1], extras: m[2] } : null;
 }
 
@@ -87,30 +112,118 @@ export function reactionGroupNames(species: readonly string[], atoms: readonly (
   return maps;
 }
 
+/** A CXSMILES field that starts with a name and a colon (Sg:, &1:, atomProp:). */
+const CX_NAMED = /^[A-Za-z&^][\w&^]*:/;
+
+/**
+ * The fields of a CXSMILES block (what is between the bars), each as written. A comma inside
+ * coordinates (…) or atom labels and values $…$ doesn't end a field, and an index list after a comma
+ * (&1:1,7; Sg:n:3,4::ht) stays with the field it belongs to: a new field starts with a name, never
+ * a digit (ChemAxon, "ChemAxon Extended SMILES and SMARTS"). Nor does a comma in the text of an atom
+ * property or of S-group data (atomProp:0.note.a,b; SgD::note:hello, world) before a piece with no
+ * name and colon of its own. A $ or ( never closed is read as though it weren't there: split at
+ * every comma.
+ */
+export function cxFields(extras: string): string[] {
+  let parts: string[] = [];
+  let depth = 0, dollar = false, cur = '';
+  for (const ch of extras) {
+    if (ch === '$') dollar = !dollar;
+    else if (!dollar && ch === '(') depth++;
+    else if (!dollar && ch === ')') depth = Math.max(0, depth - 1);
+    if (ch === ',' && !depth && !dollar) { parts.push(cur); cur = ''; } else cur += ch;
+  }
+  parts.push(cur);
+  // (a $ or ( left open, text cut short or mistyped: split at every comma instead, so the fields
+  // after it, LO: or Sg:, are still found by their names)
+  if (depth || dollar) parts = extras.split(',');
+  const fields: string[] = [];
+  for (const t of parts.map((x) => x.trim())) {
+    if (!t) continue;
+    const last = fields[fields.length - 1];
+    if (last !== undefined && (/^\d/.test(t) || (/^(?:atomProp|SgD):/.test(last) && !/^[($]/.test(t) && !CX_NAMED.test(t)))) fields[fields.length - 1] += ',' + t;
+    else fields.push(t);
+  }
+  return fields;
+}
+
+/** A CXSMILES field's name: "(" for coordinates, "$" for atom labels, "$_AV" for atom values, else what is before its first colon (Sg, LN, m, &1). */
+export const cxFieldName = (f: string): string => (f.startsWith('(') ? '(' : f.startsWith('$_AV:') ? '$_AV' : f.startsWith('$') ? '$' : /^[^:]*/.exec(f)![0]);
+
+/** A field's name for a note, a long one shortened, so a pasted text can't fill the note. */
+const shortName = (n: string) => (n.length > 20 ? `${n.slice(0, 20)}…` : n);
+
+/** A CXSMILES field in words, by its name (ChemAxon's field list), for saying what was left out. */
+export function cxFieldWords(name: string): string {
+  if (/^Sg[DH]?$/.test(name)) return 'S-groups (polymer brackets, data)';
+  const known: Record<string, string> = {
+    'LN': 'link nodes', 'LO': 'ligand orders', '$_AV': 'atom values', 'atomProp': 'atom properties', '(': 'coordinates', '$': 'atom labels',
+    'm': 'multicenter or variable attachment bonds', 'C': 'coordination bonds', 'H': 'hydrogen bonds', 'f': 'fragment groups',
+    'r': 'relative stereo', 'a': 'stereo groups', 'c': 'double-bond stereo', 't': 'double-bond stereo', 'ctu': 'double-bond stereo',
+    'w': 'wavy bonds', 'wU': 'wedge bonds', 'wD': 'wedge bonds', 'rb': 'query features', 'u': 'query features', 's': 'query features',
+  };
+  if (known[name]) return known[name];
+  if (/^[&o]\d+$/.test(name)) return 'stereo groups';
+  if (/^\^\d+$/.test(name)) return 'radicals';
+  return `"${shortName(name)}"`;
+}
+
 /**
  * The CXSMILES extras a drawing has no place for, by name: polymer and other S-groups (Sg, SgD,
  * SgH), link nodes (LN), and atom values and lists that are query features (LO, $_AV:). Enhanced
- * stereo, coordinates, atom labels (R1, aliases), radicals and coordination bonds are kept.
+ * stereo, coordinates, atom labels (R1, aliases), radicals, coordination bonds and multicenter bonds
+ * (m:, a hapto bond to a ring, read as one) are kept. Atom properties (atomProp) and any field the
+ * chemistry engine's reader doesn't know (CX_KNOWN) are left out too. Read field by field (cxFields), so a name
+ * inside coordinates or a label is not taken for a field.
  */
 export function cxSmilesLeftOut(extras: string): string[] {
+  const fields = cxFields(extras), names = new Set(fields.map(cxFieldName));
   const out: string[] = [];
-  // (a field may follow a space: "| Sg:n:1|", "|a:1, Sg:…|")
-  if (/(^|,)\s*Sg[DH]?:/.test(extras)) out.push('S-groups (polymer brackets, data)');
-  if (/(^|,)\s*LN:/.test(extras)) out.push('link nodes');
-  if (/(^|,)\s*LO:/.test(extras)) out.push('ligand orders');
-  if (/\$_AV:/.test(extras)) out.push('atom values');
+  if ([...names].some((n) => /^Sg[DH]?$/.test(n))) out.push('S-groups (polymer brackets, data)');
+  if (names.has('LN')) out.push('link nodes');
+  if (names.has('LO')) out.push('ligand orders');
+  if (names.has('$_AV')) out.push('atom values');
+  if (names.has('atomProp')) out.push('atom properties');
+  // (a field the chemistry engine's CXSMILES reader doesn't know is left out too: named, so it is seen)
+  const unread = [...new Set(fields.filter((f) => CX_NAMED.test(f)).map(cxFieldName))].filter((n) => !CX_KNOWN.test(n));
+  if (unread.length) out.push(`${unread.length > 1 ? 'fields' : 'field'} ${unread.slice(0, 3).map(shortName).join(', ')}${unread.length > 3 ? ' and more' : ''}`);
   return out;
 }
 
 /**
+ * The CXSMILES field names the chemistry engine's reader knows (RDKit's CXSMILES support, after the
+ * ChemAxon CXSMILES documentation): enhanced stereo (a, &n, on, r), radicals (^n), coordination and
+ * hydrogen bonds (C, H), wedges and double-bond marks (wU, wD, w, c, t, ctu), variable attachments
+ * (m), S-groups (Sg, SgD, SgH), link nodes (LN), ligand orders (LO), fragment groups (f), R-group
+ * definitions (RG) and atom properties (atomProp).
+ */
+const CX_KNOWN = /^(?:a|&\d+|o\d+|r|\^\d|C|H|wU|wD|w|c|t|ctu|m|Sg|SgD|SgH|LN|LO|f|RG|atomProp)$/;
+
+/** A SMILES from an AI model without the spaces it may have round the dots of a salt ("[NH4+] .[Cl-]"): the engine reads one only up to its first space. */
+export function closedSmiles(text: string): string {
+  const t = text.trim(), at = t.indexOf('|'), smiles = at < 0 ? t : t.slice(0, at);
+  return smiles.replace(/\s*\.\s+|\s+\./g, '.') + (at < 0 ? '' : t.slice(at));
+}
+/** What stands after a SMILES's first space, which the engine doesn't read ('' for nothing, or a CXSMILES's |…|). */
+export const afterSmiles = (text: string): string => /^\S+\s+([^|\s][\s\S]*)$/.exec(text.trim())?.[1] ?? '';
+
+/**
  * What a SMILES or CXSMILES typed or pasted has that a drawing leaves out, as a sentence ("Its CXSMILES
  * link nodes were left out, ..."); empty when nothing is. Every path that draws a SMILES says it, as
- * pasting one does.
+ * pasting one does. An SD file's text put where one structure goes has its first record drawn: the
+ * others are said here too, so each of those paths says them. `before`: said before it is drawn (the
+ * Assistant's card), as what will be left out.
  */
-export function cxLeftOutNote(text: string): string {
+export function cxLeftOutNote(text: string, before = false): string {
+  if (text.includes('$$$$')) {
+    const n = sdRecords(text.replace(/\r\n?/g, '\n')).filter((r) => r.includes('M  END')).length;
+    return n > 1 ? `Only the first of ${n.toLocaleString('en-US')} structures ${before ? 'will be' : 'was'} used.` : '';
+  }
   const cx = cxSmiles(text.trim());
   const out = cx ? cxSmilesLeftOut(cx.extras) : [];
-  return out.length ? `Its CXSMILES ${out.join(', ')} were left out, as a drawing cannot show them, so check that the structure drawn is the one meant.` : '';
+  const one = out.length === 1 && out[0].startsWith('field ');
+  if (before) return out.length ? `Its CXSMILES ${out.join(', ')} will be left out, as a drawing cannot show ${one ? 'it' : 'them'}.` : '';
+  return out.length ? `Its CXSMILES ${out.join(', ')} ${one ? 'was' : 'were'} left out, as a drawing cannot show ${one ? 'it' : 'them'}, so check that the structure drawn is the one meant.` : '';
 }
 
 /**
@@ -124,8 +237,8 @@ export function cxLeftOutNote(text: string): string {
  * is given.
  */
 export function splitReactionSmiles(text: string, leftOut?: string[]): ReactionParts<string> {
-  const m = /^(\S+)\s+\|(.*)\|$/.exec(text.trim());
-  const [r, a, p] = (m ? m[1] : text.trim()).split('>');
+  const cx = cxMatch(text.trim()), m = cx?.[3] ? null : cx;
+  const [r, a, p] = splitArrows(m ? m[1] : text.trim());
   const each = (s: string | undefined) => (s ?? '').split('.').filter(Boolean);
   const parts = { reactants: each(r), agents: each(a), products: each(p) };
   if (!m) return parts;
@@ -140,19 +253,17 @@ export function splitReactionSmiles(text: string, leftOut?: string[]): ReactionP
   const unmapped = new Set<string>();
   const add = (name: string, i: number) => {
     const k = speciesOf(i);
-    if (k < 0 || i >= total) { unmapped.add(name === 'a' ? 'a' : name[0]); return; }
+    if (k < 0 || i >= total) { unmapped.add('stereo groups'); return; }
     let f = own[k].find((x) => x.name === name);
     if (!f) own[k].push(f = { name, ids: [] });
     f.ids.push(i - starts[k]);
   };
-  // a:i,j  &n:i,j  on:i,j: a field's name and first index, then its other indices, joined by commas
-  let field: string | null = null;
-  for (const tok of m[2].split(',')) {
-    const f = /^(a|&\d+|o\d+):(\d+)$/.exec(tok);
-    if (f) { field = f[1]; add(field, +f[2]); continue; }
-    if (field && /^\d+$/.test(tok)) { add(field, +tok); continue; }
-    field = null;
-    if (tok) unmapped.add(/^[^:]*/.exec(tok)![0] || tok);
+  // a:i,j  &n:i,j  on:i,j: a field's name and its indices, joined by commas; any other field (a
+  // multicenter bond m:, whose ring and metal are species of their own here, coordinates, labels) is named
+  for (const fld of cxFields(m[2])) {
+    const f = /^(a|&\d+|o\d+):(\d+(?:,\d+)*)$/.exec(fld);
+    if (f) { for (const i of f[2].split(',')) add(f[1], +i); continue; }
+    unmapped.add(cxFieldWords(cxFieldName(fld)));
   }
   let k = 0;
   const back = (xs: string[]) => xs.map((x) => { const fs = own[k++]; return fs.length ? `${x} |${fs.map((f) => `${f.name}:${f.ids.join(',')}`).join(',')}|` : x; });
@@ -190,6 +301,8 @@ export function groupsAsInMolblock(cx: string, withCoords: string, molblock: str
   const v30Raw = molblock.replace(/\r\n?/g, '\n').split('\n').filter((l) => l.startsWith('M  V30 '));
   const indent = v30Indent(v30Raw);
   const v30 = v30Raw
+    // (spaces after a "-" don't stop it going on, as v30Indent has it)
+    .map((l) => l.trimEnd())
     .reduce<string[]>((out, l) => { if (out.length && out[out.length - 1].endsWith('-')) out[out.length - 1] = out[out.length - 1].slice(0, -1) + v30Continued(l, indent); else out.push(l.slice(7)); return out; }, [])
     .map((l) => l.trim());
   const xy: [number, number][] = [];
@@ -368,12 +481,13 @@ function parseRxnV3000(lines: string[], at: number): ReactionParts<string> | nul
   const counts = v30Words(lines[at + 4] ?? '');
   if (!counts?.startsWith('COUNTS ')) return null;
   const n = counts.slice('COUNTS '.length).split(' ').map((x) => parseInt(x, 10));
+  // (no agent count: any agents are kept, as readRxnFile has it)
   if (n.length < 2 || n.slice(0, 3).some((x) => !Number.isFinite(x) || x < 0)) return null;
   const parts: ReactionParts<string> = { reactants: [], products: [], agents: [] };
   const ours = lines[at + 2]?.trim() === 'Chemweave';
   const blocks: Record<string, string[]> = { REACTANT: parts.reactants, PRODUCT: parts.products, AGENT: parts.agents };
   let into: string[] | null = null;
-  for (let i = at + 5; i < lines.length; i++) {
+  for (let i = at + 5; i < lines.length && !RD_RECORD.test(lines[i]); i++) {
     const w = v30Words(lines[i]);
     if (w === null) continue;
     const [verb, what] = w.split(' ');
@@ -401,17 +515,24 @@ function parseRxnV3000(lines: string[], at: number): ReactionParts<string> | nul
     }
   }
   // (every species the counts line names: a file cut short is not read as a smaller reaction)
-  if (parts.reactants.length !== n[0] || parts.products.length !== n[1] || parts.agents.length !== (n[2] || 0)) return null;
+  if (parts.reactants.length !== n[0] || parts.products.length !== n[1] || (n[2] !== undefined && parts.agents.length !== n[2])) return null;
   return parts;
 }
 
-/** The fixed-width molecule counts of a V2000 RXN file. The agent count is optional. */
-export function rxnV2000Counts(counts: string): { nr: number; np: number; na: number } | null {
+/**
+ * The fixed-width molecule counts of a V2000 RXN file. The agent count is optional: `na` is null when it
+ * is blank or not a number, and the molecules past the reactants and products are then the agents.
+ */
+export function rxnV2000Counts(counts: string): { nr: number; np: number; na: number | null } | null {
   const nr = parseInt(counts.slice(0, 3), 10), np = parseInt(counts.slice(3, 6), 10);
-  const na = parseInt(counts.slice(6, 9), 10) || 0;
-  if (!Number.isFinite(nr) || !Number.isFinite(np) || nr < 0 || np < 0 || na < 0) return null;
+  const agents = parseInt(counts.slice(6, 9), 10);
+  const na = Number.isFinite(agents) ? agents : null;
+  if (!Number.isFinite(nr) || !Number.isFinite(np) || nr < 0 || np < 0 || (na ?? 0) < 0) return null;
   return { nr, np, na };
 }
+
+/** Where the next record of an RD file starts (a reaction, or a field of data): the lines from here on are not this reaction's molecules. */
+export const RD_RECORD = /^\s*\$(?:RXN|RFMT|MFMT|DTYPE)\b/;
 
 /** The molfiles of an RXN file (V2000, or V3000 as rxnBlockV3000 writes it), or null when it can't be read. */
 export function parseRxn(text: string): ReactionParts<string> | null {
@@ -424,15 +545,18 @@ export function parseRxn(text: string): ReactionParts<string> | null {
   const { nr, np, na } = counts;
   i += 5;
   const mols: string[] = [];
-  while (i < lines.length) {
+  while (i < lines.length && !RD_RECORD.test(lines[i])) {
     if (!lines[i].startsWith('$MOL')) { i++; continue; }
     const start = ++i;
+    // (past its title, program and comment lines and its counts: a title can say M  END)
+    i += 4;
     while (i < lines.length && !lines[i].startsWith('M  END')) i++;
     if (i >= lines.length) return null;
     mols.push(lines.slice(start, i + 1).join('\n') + '\n');
     i++;
   }
-  // (every species the counts line names, agents too: a file cut short is not read as a smaller reaction)
-  if (mols.length < nr + np + na) return null;
-  return { reactants: mols.slice(0, nr), products: mols.slice(nr, nr + np), agents: mols.slice(nr + np, nr + np + na) };
+  // (every species the counts line names, agents too, and none besides: a file cut short is not read as a
+  // smaller reaction, nor a molecule left out without a word, as the V3000 reader has it)
+  if (mols.length < nr + np + (na ?? 0) || (na !== null && mols.length > nr + np + na)) return null;
+  return { reactants: mols.slice(0, nr), products: mols.slice(nr, nr + np), agents: mols.slice(nr + np) };
 }

@@ -82,16 +82,32 @@ export function ringFillsOn(doc: Doc, atoms: ReadonlySet<number>): number[] {
 export function attachRingFills(doc: Doc, tol = 0.5): void {
   for (const s of [...doc.shapes.values()]) {
     if (s.kind !== 'ring' || s.ring?.length || !s.poly || s.poly.length < 3) continue;
+    // Coincident atoms can belong to different structures. Choose a bonded path round
+    // the corners, trying the nearest candidates first and checking the closing edge.
+    const choices = s.poly.map((p) => {
+      const near = doc.atomsIn({ x1: p.x - tol, y1: p.y - tol, x2: p.x + tol, y2: p.y + tol });
+      return [...near].filter((a) => doc.degree(a.id) >= 2)
+        .map((a) => ({ id: a.id, d: Math.hypot(a.x - p.x, a.y - p.y) }))
+        .filter((a) => a.d <= tol).sort((a, b) => a.d - b.d).map((a) => a.id);
+    });
+    if (choices.some((c) => !c.length)) continue;
     const ids: number[] = [];
-    for (const p of s.poly) {
-      let best: number | undefined, bd = tol;
-      for (const a of doc.atomsIn({ x1: p.x - tol, y1: p.y - tol, x2: p.x + tol, y2: p.y + tol })) {
-        const d = Math.hypot(a.x - p.x, a.y - p.y);
-        if (d <= bd) { bd = d; best = a.id; }
+    const used = new Set<number>(), next = choices.map(() => 0);
+    // Bound the search for a damaged file with many overlapping copies of a drawing.
+    let budget = 64 * choices.reduce((n, c) => n + c.length, 0);
+    while (ids.length < choices.length && budget-- > 0) {
+      const k = ids.length, id = choices[k][next[k]++];
+      if (id === undefined) {
+        if (!k) break;
+        next[k] = 0;
+        used.delete(ids.pop()!);
+        continue;
       }
-      if (best === undefined) break;
-      ids.push(best);
+      if (used.has(id) || (k && !doc.bondBetween(ids[k - 1], id))) continue;
+      if (k === choices.length - 1 && !doc.bondBetween(id, ids[0])) continue;
+      ids.push(id);
+      used.add(id);
     }
-    if (ids.length === s.poly.length && new Set(ids).size === ids.length && closed(doc, ids)) doc.updateShape(s.id, { ring: ids });
+    if (ids.length === choices.length && closed(doc, ids)) doc.updateShape(s.id, { ring: ids });
   }
 }

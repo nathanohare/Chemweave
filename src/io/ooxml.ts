@@ -3,8 +3,10 @@
 
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { cfbPeek, isCfb } from './cfb';
+import { odfMimetype } from './odf-mime';
 import { withoutDoctype, nestedDeeperThan, partNestingLimit, partTooDeep, PartRefused } from './xml';
 import { cxStereoGroups, stereoAtoms } from '../chem/namer';
+import { colorChannels } from '../render/css-color';
 
 /** Points to English Metric Units, Office's measure (12,700 to the point). */
 export const EMU = 12700;
@@ -33,7 +35,9 @@ export function emuOf(v: string | number | null | undefined): number {
   const t = (v ?? '0').trim();
   // (a leading plus is allowed: xsd:long and xsd:decimal, which these lengths are of, take one)
   const m = /^([+-]?\d+(?:\.\d+)?)(mm|cm|in|pt|pc|pi)$/.exec(t);
-  return fin(m ? Math.round(Number(m[1]) * PER_UNIT[m[2]]) : Number(t));
+  if (m) return fin(Math.round(Number(m[1]) * PER_UNIT[m[2]]));
+  // (not every way JavaScript writes a number: 0x1F and 1e5 are no xsd:long; a decimal one, which some programs write, is still read)
+  return t === '' || /^[+-]?\d+(?:\.\d+)?$/.test(t) ? fin(Number(t)) : NaN;
 }
 
 export const NS = {
@@ -42,6 +46,7 @@ export const NS = {
   p: 'http://schemas.openxmlformats.org/presentationml/2006/main',
   rels: 'http://schemas.openxmlformats.org/package/2006/relationships',
   ct: 'http://schemas.openxmlformats.org/package/2006/content-types',
+  inkml: 'http://www.w3.org/2003/InkML',
 };
 
 /** Relationship types. */
@@ -111,16 +116,16 @@ export function xmlAttr(s: string): string {
 export function hex6(color: string | undefined): string {
   if (!color) return '000000';
   const c = color.trim();
-  let m = /^#?([0-9a-f]{6})/i.exec(c);
+  // (an opacity after the six, #rrggbbaa, is left off)
+  let m = /^#?([0-9a-f]{6})(?:[0-9a-f]{2})?$/i.exec(c);
   if (m) return m[1].toUpperCase();
   m = /^#?([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(c);
   if (m) return (m[1] + m[1] + m[2] + m[2] + m[3] + m[3]).toUpperCase();
-  const rgb = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/i.exec(c);
-  // (each part 0 to 255, as CSS clamps one: rgb(999, 0, 0) is red, not seven digits)
-  if (rgb) return [rgb[1], rgb[2], rgb[3]].map((v) => Math.min(255, Number(v)).toString(16).padStart(2, '0')).join('').toUpperCase();
-  const named: Record<string, string> = { black: '000000', white: 'FFFFFF', red: 'FF0000', blue: '0000FF', green: '008000' };
-  // (only its own names: not "constructor" or another name every object has)
-  return Object.hasOwn(named, c.toLowerCase()) ? named[c.toLowerCase()] : '000000';
+  // (rgb(), hsl() or a color name, read as CSS reads one (css-color.ts colorChannels): each part
+  // 0 to 255, as CSS clamps one, so rgb(999, 0, 0) is red, not seven digits; one written in a way
+  // CSS doesn't take, or a name of no color ("constructor"), is black)
+  const k = colorChannels(c);
+  return k ? k.slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, '0')).join('').toUpperCase() : '000000';
 }
 
 /**
@@ -327,17 +332,21 @@ const BIFF_LOOK = 64 * 1024;
  */
 export function odfWithPassword(bytes: Uint8Array): boolean {
   if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) return false;
-  const head = new TextDecoder('latin1').decode(bytes.subarray(30, 120));
-  if (!head.startsWith('mimetypeapplication/vnd.oasis.opendocument.')) return false;
+  // (the first entry's media type, found past its name and any extra field; a file whose `mimetype` is not its first
+  // entry, as a zip program may rewrite it, has it looked up by name below)
+  const first = odfMimetype(bytes);
+  if (first !== null && !first.startsWith('application/vnd.oasis.opendocument.')) return false;
   try {
-    // (a manifest is a few kilobytes: one stated as more than 4 MB is not unpacked; and only the first one listed,
-    // as a damaged zip can list the same name many times)
-    let seen = false;
+    // (a manifest is a few kilobytes: one stated as more than 4 MB is not unpacked, nor a `mimetype` of more than 1 KB;
+    // and only the first one listed of each, as a damaged zip can list the same name many times)
+    const seen = new Set<string>();
     const files = unzipSync(bytes, { filter: (f) => {
-      if (seen || f.name !== 'META-INF/manifest.xml') return false;
-      seen = true;
-      return zipEntryBytes(f) < 4 * 1024 * 1024;
+      const wanted = f.name === 'META-INF/manifest.xml' ? 4 * 1024 * 1024 : f.name === 'mimetype' && first === null ? 1024 : 0;
+      if (!wanted || seen.has(f.name)) return false;
+      seen.add(f.name);
+      return zipEntryBytes(f) < wanted;
     } });
+    if (first === null && !(files.mimetype && strFromU8(files.mimetype).startsWith('application/vnd.oasis.opendocument.'))) return false;
     const m = files['META-INF/manifest.xml'];
     return !!m && strFromU8(m).includes('encryption-data');
   } catch { return false; /* a damaged zip: its own reader says so */ }
@@ -586,12 +595,12 @@ export class PackageReader {
       const doc = this.xml('[Content_Types].xml');
       for (const el of Array.from(doc?.documentElement.children ?? [])) {
         const type = el.getAttribute('ContentType') ?? '';
-        if (el.localName === 'Override') this.types.overrides.set((el.getAttribute('PartName') ?? '').replace(/^\//, '').toLowerCase(), type);
+        if (el.localName === 'Override') this.types.overrides.set(partKey((el.getAttribute('PartName') ?? '').replace(/^\//, '')), type);
         else if (el.localName === 'Default') this.types.defaults.set((el.getAttribute('Extension') ?? '').toLowerCase(), type);
       }
     }
     const ext = /\.([^./]+)$/.exec(path)?.[1]?.toLowerCase() ?? '';
-    return this.types.overrides.get(path.toLowerCase()) ?? this.types.defaults.get(ext) ?? null;
+    return this.types.overrides.get(partKey(path)) ?? this.types.defaults.get(ext) ?? null;
   }
 
   /** The first relationship of a type from a part. */
@@ -610,6 +619,9 @@ export function kids(el: Element | null | undefined, name?: string): Element[] {
   for (let c = el.firstElementChild; c; c = c.nextElementSibling) if (!name || c.localName === name) out.push(c);
   return out;
 }
+
+/** A formula's or reference's text in a file, without a leading = (Excel writes none; some other programs do: ECMA-376 part 1, 18.3.1.40). */
+export const bareFormula = (text: string | null | undefined): string => (text ?? '').replace(/^\s*=/, '');
 
 /** The first child element with a local name, following a path of names. */
 export function kid(el: Element | null | undefined, ...path: string[]): Element | null {
@@ -644,11 +656,13 @@ export function zipHas(bytes: Uint8Array, entry: string): boolean {
   if (end < 0) return false;
   let at = u32(end + 16);
   const count = u16(end + 10);
+  // budget: each entry takes 46 bytes or more of the file
   for (let k = 0; k < count && at + 46 <= bytes.length; k++) {
     if (u32(at) !== 0x02014b50) return false;
     const n = u16(at + 28);
     if (n === want.length) {
       let same = true;
+      // budget: n is the wanted name's own length here
       for (let j = 0; j < n && same; j++) if (bytes[at + 46 + j] !== want[j]) same = false;
       if (same) return true;
     }

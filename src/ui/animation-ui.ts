@@ -7,21 +7,47 @@
 // and a delay, and the pane lists them in the order they play.
 
 import { foldIntoInfo } from './info-tip';
-import type { Doc } from '../model';
+import type { Doc, HighlightStyle } from '../model';
 import type { Deck } from '../deck/deck';
 import type { Selection } from '../editor/editor';
 import { selectionBox } from '../editor/arrange';
+import { padRect, paintedBox } from '../objects';
 import { plainMeasure } from '../chem/reaction';
-import type { Rect } from '../geom';
+import type { Rect, Vec } from '../geom';
+import { pushAll } from '../io/min-max';
+import { fullStyle, highlightSizes } from '../render/highlight';
 import {
-  TRANSITIONS, DIRS, SPEEDS, EFFECTS, SIDES, PATHS, DEFAULT_TRANSITION_DUR, EMPH_DEFAULTS, isEmphasis, newAnim, animName, slideParts, partOf, partName, targetOf, buildSteps,
-  mainAnims, targetKey, presetPath, pathPoints, reversePath, pathThrough, MOVES,
+  TRANSITIONS, DIRS, SPEEDS, EFFECTS, SIDES, PATHS, DEFAULT_TRANSITION_DUR, EMPH_DEFAULTS, isEmphasis, newAnim, animName, slideParts, partOf, partName, targetOf, buildSteps, expandParas, splitParas, wholeOnParas, targetKey, presetPath, pathPoints, reversePath, pathThrough, MOVES, paraKey, wholeOfParas,
   type Anim, type CameraMove, type AnimTarget, type Effect, type Part, type PathKind, type Transition, type TransitionKind,
 } from '../deck/animation';
 import type { View } from '../render/renderer';
-import { Player } from '../deck/playback';
-import { isCamera, timedCamera } from '../deck/canvas';
+import { captionGroups, captionParas, paraBands, Player } from '../deck/playback';
+import { isCamera, timedCamera, unionRect } from '../deck/canvas';
 import { onImageReady } from '../render/images';
+import { modalWindowOpen } from './window-drop';
+import { onStereoWorkedOut } from '../chem/off-screen-stereo';
+
+/** Click numbers by the original animation row, using the same paragraph expansion as playback. */
+function clickNumbers(doc: Doc, anims: Anim[], parts: Part[]): Map<number, number[]> {
+  const paras = (id: number) => captionParas(doc, id);
+  const expanded = anims.flatMap((a, i) => expandParas([a], paras, undefined, (id) => captionGroups(doc, id)).map((anim) => ({ anim, i })));
+  const split = splitParas(parts, expanded.map((x) => x.anim), (id) => paras(id)?.length ?? 1);
+  // (an effect on the whole of a text box played by paragraph goes on each of its paragraphs, as the show has it)
+  const played = expanded.flatMap(({ anim, i }) => wholeOnParas([anim], split).map((one) => ({ anim: one, i })));
+  const main = played.filter(({ anim }) => !anim.trigger && (isCamera(anim) || partOf(split, anim.target)));
+  const out = new Map<number, number[]>();
+  let n = 0;
+  for (const st of buildSteps(main.map((x) => x.anim))) {
+    if (!st.auto) n++;
+    for (const it of st.items) {
+      const i = main[it.index].i;
+      const clicks = out.get(i) ?? [];
+      if (!clicks.includes(n)) clicks.push(n);
+      out.set(i, clicks);
+    }
+  }
+  return out;
+}
 
 export interface AnimationHooks {
   /** The deck showing in Slides mode (null in other modes). */
@@ -42,9 +68,10 @@ export interface AnimationHooks {
   keyframe?(id: number): void;
   /**
    * Turn in 3-D: the Key Views window for a structure on the slide (named by one of its atoms),
-   * starting from the views it turns to now. Null: cancelled.
+   * starting from the views it turns to now. Null: canceled. `since`: the deck's newest step before
+   * the structure was given its real 3-D shape for it, when it was, which the views join as one step.
    */
-  keyViews?(atom: number, views: number[][], dur: number): Promise<{ views: number[][]; dur: number } | null>;
+  keyViews?(atom: number, views: number[][], dur: number): Promise<{ views: number[][]; from?: (number | null)[]; dur: number; since?: { step: object | undefined } } | null>;
 }
 
 const svg = (body: string, size = 22) => `<svg viewBox="0 0 22 22" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
@@ -129,8 +156,34 @@ export function markerBox(doc: Doc, p: Part): Rect | null {
   if (!memo || memo.version !== doc.version || memo.restores !== doc.restores) markerBoxes.set(doc, (memo = { version: doc.version, restores: doc.restores, boxes: new Map() }));
   const ids = (x: Set<number>) => [...x].join(',');
   const key = `${p.kind}|${p.para ?? ''}|${ids(p.sel.atoms)}|${ids(p.sel.bonds)}|${ids(p.sel.captions)}|${ids(p.sel.arrows)}|${ids(p.sel.shapes)}`;
-  if (!memo.boxes.has(key)) memo.boxes.set(key, selectionBox(doc, p.sel, plainMeasure(doc)));
+  // (one paragraph of a text box: its own band)
+  if (!memo.boxes.has(key)) memo.boxes.set(key, p.para !== undefined && p.sel.captions.size ? paraBands(doc, Math.min(...p.sel.captions))[p.para] ?? null : selectionBox(doc, p.sel, plainMeasure(doc)));
   return memo.boxes.get(key)!;
+}
+
+/**
+ * Where all that a part of the slide paints is: its box with its shapes' glow, shadow and reflection,
+ * and the highlights on its structures with theirs. (Text itself has no glow here.) Null for a part
+ * with no box.
+ */
+function paintedMarkerBox(doc: Doc, p: Part): Rect | null {
+  const own = markerBox(doc, p);
+  if (!own) return null;
+  let b = own;
+  for (const id of p.sel.shapes) { const s = doc.shapes.get(id); if (s) b = unionRect(b, paintedBox(s, doc.style.lineWidth)); }
+  const L = doc.style.bondLength;
+  const lit = (o: { highlight?: string; hl?: HighlightStyle; s?: number }, ends: (Vec | undefined)[], labeled: boolean) => {
+    if (!o.highlight) return;
+    const st = fullStyle(o.hl), unit = L * (o.s ?? 1) * st.size;
+    const reach = Math.max(st.glow ? st.glowSize * unit : 0, st.line === 'none' ? 0 : st.lineWidth / 2, st.shadow ? (st.shadowDistance + st.shadowBlur / 2) * unit : 0);
+    const { disc } = highlightSizes(L * (o.s ?? 1), st.size);
+    for (const q of ends) if (q) b = unionRect(b, padRect({ x1: q.x, y1: q.y, x2: q.x, y2: q.y }, disc + reach));
+    // (grown round a label)
+    if (labeled && st.fit) b = unionRect(b, padRect(own, 0.04 * unit + reach));
+  };
+  for (const id of p.sel.atoms) { const a = doc.atoms.get(id); if (a) lit(a, [a], a.z !== 6 || !!a.label); }
+  for (const id of p.sel.bonds) { const d = doc.bonds.get(id); if (d) lit(d, [doc.atoms.get(d.a1), doc.atoms.get(d.a2)], false); }
+  return b;
 }
 
 export class AnimationUI {
@@ -263,7 +316,7 @@ export class AnimationUI {
     ribbon.querySelector('[data-an="reverse-path"]')!.addEventListener('click', () => this.reversePaths());
     // by paragraph, and triggers
     const seq = this.$<HTMLSelectElement>('#an-seq');
-    seq.addEventListener('change', () => this.changePicked({ byPara: seq.value === 'para' ? true : undefined }, seq.value === 'para' ? 'Animate by paragraph' : 'Animate as one object'));
+    seq.addEventListener('change', () => this.changePicked({ byPara: seq.value === 'para' ? true : undefined, lastFirst: undefined }, seq.value === 'para' ? 'Animate by paragraph' : 'Animate as one object'));
     const trig = this.$<HTMLSelectElement>('#an-trigger');
     trig.addEventListener('change', () => {
       const t = this.triggerChoices.get(trig.value);
@@ -339,9 +392,9 @@ export class AnimationUI {
   private highlights!: HTMLDivElement;
   /** The objects a trigger can be (the slide's parts), by key, as the Trigger list offers them. */
   private triggerChoices = new Map<string, AnimTarget>();
-  /** The Animation Painter's animations (copied from an object), and whether it keeps painting. */
-  private painter: { anims: Anim[]; from: Part; sticky: boolean } | null = null;
-  private painterKeys = (e: KeyboardEvent) => { if (e.key === 'Escape' && this.painter) { e.preventDefault(); e.stopPropagation(); this.stopPainter(); } };
+  /** The Animation Painter's animations (copied from an object on a slide), and whether it keeps painting. */
+  private painter: { anims: Anim[]; from: Part; slide?: object | null; sticky: boolean } | null = null;
+  private painterKeys = (e: KeyboardEvent) => { if (e.key === 'Escape' && this.painter && !modalWindowOpen()) { e.preventDefault(); e.stopPropagation(); this.stopPainter(); } };
 
   /** Pick up the selected object's animations, to give to the next object clicked. */
   private startPainter(sticky: boolean): void {
@@ -351,7 +404,7 @@ export class AnimationUI {
     const from = chosen[0];
     const anims = from ? this.anims().filter((a) => partOf(parts, a.target) === from) : [];
     if (!from || !anims.length) { this.hooks.flash('Select an object that has animations first, then click Animation Painter.'); return; }
-    this.painter = { anims: anims.map((a) => structuredClone(a)), from, sticky };
+    this.painter = { anims: wholeOfParas(anims).map((a) => structuredClone(a)), from, slide: this.hooks.deck()?.current, sticky };
     this.ribbon.querySelector('[data-an="painter"]')?.setAttribute('aria-pressed', 'true');
     window.addEventListener('keydown', this.painterKeys, true);
     this.hooks.flash(sticky ? 'Animation Painter: click each object to give it these animations; Esc when done.' : 'Animation Painter: click an object to give it these animations.');
@@ -370,16 +423,19 @@ export class AnimationUI {
     const doc = this.hooks.doc();
     const parts = slideParts(doc);
     // not the object the animations came from: its Part is a new object on every call, so it is told by its target
-    const fromKey = targetKey(targetOf(pt.from));
+    // (only on the slide they came from: a duplicated slide's objects have the same ids as the original's)
+    const fromKey = pt.slide && this.hooks.deck()?.current !== pt.slide ? null : targetKey(targetOf(pt.from));
     const to = selectedParts(parts, this.hooks.selection()).filter((p) => targetKey(targetOf(p)) !== fromKey);
     if (!to.length) return false;
     const kept = this.anims().filter((a) => !to.includes(partOf(parts, a.target)!));
     const added = to.flatMap((p, k) => pt.anims.map((a, j) => {
       const t = targetOf(p);
       const copy: Anim = { ...structuredClone(a), target: t, ...(k && !j ? { start: 'with' as const } : {}) };
-      if (t.kind !== 'caption') delete copy.byPara;
+      if (t.kind !== 'caption') { delete copy.byPara; delete copy.lastFirst; }
       return copy;
     }));
+    // the ribbon and Remove go on with what was just painted, not the animation picked before
+    this.picked = kept.length;
     this.setAnims([...kept, ...added], 'Animation Painter');
     if (!pt.sticky) this.stopPainter();
     return true;
@@ -452,7 +508,7 @@ export class AnimationUI {
     const added = chosen.map((p, k) => ({ ...newAnim(targetOf(p), effect), ...extra, ...(k ? { start: 'with' as const } : {}) }));
     anims = [...anims, ...added];
     this.picked = anims.length - added.length;
-    this.setAnims(anims, `${animName(added[0])} animation`);
+    this.setAnims(anims, `${animName(added[0])} Animation`);
   }
 
   /** The slide's highlights as buttons: one selects that highlight, ready for an effect. */
@@ -638,7 +694,7 @@ export class AnimationUI {
     (this.ribbon.querySelector('[data-an="reverse-path"]') as HTMLButtonElement).disabled = !cur.some((i) => anims[i]?.effect === 'path');
     const seq = this.$<HTMLSelectElement>('#an-seq');
     seq.disabled = !a || a.target.kind !== 'caption';
-    seq.value = a?.byPara ? 'para' : 'one';
+    seq.value = a?.byPara || a?.target.para !== undefined ? 'para' : 'one';
     const trig = this.$<HTMLSelectElement>('#an-trigger');
     const doc = this.hooks.doc();
     const parts = slideParts(doc).filter((p) => p.kind !== 'highlight');
@@ -693,9 +749,9 @@ export class AnimationUI {
       anims[this.picked!] = {
         ...fresh, start: picked.start, delay: picked.delay, dur: effect === 'appear' ? 0 : picked.dur || fresh.dur, ...(fresh.from ? { from: picked.from ?? fresh.from } : {}),
         // what sets it off and (for text) whether it comes in a paragraph at a time stay as they were
-        ...(picked.trigger ? { trigger: picked.trigger } : {}), ...(picked.byPara && picked.target.kind === 'caption' ? { byPara: true } : {}),
+        ...(picked.trigger ? { trigger: picked.trigger } : {}), ...(picked.byPara && picked.target.kind === 'caption' ? { byPara: true, ...(picked.lastFirst ? { lastFirst: true } : {}) } : {}),
       };
-      this.setAnims(anims, `${animName(anims[this.picked!])} animation`);
+      this.setAnims(anims, `${animName(anims[this.picked!])} Animation`);
       return;
     }
     if (!chosen.length) {
@@ -706,7 +762,7 @@ export class AnimationUI {
     const added = chosen.map((p, k) => ({ ...newAnim(targetOf(p), effect, exit), ...(k ? { start: 'with' as const } : {}) }));
     anims = [...anims, ...added];
     this.picked = anims.length - added.length;
-    this.setAnims(anims, `${animName(added[0])} animation`);
+    this.setAnims(anims, `${animName(added[0])} Animation`);
   }
 
   /**
@@ -725,19 +781,38 @@ export class AnimationUI {
       return;
     }
     const mine = (a: Anim) => a.effect === 'turn3d' && partOf(parts, a.target) === part;
-    const had = this.anims().filter(mine);
-    const got = await this.hooks.keyViews(Math.min(...part.sel.atoms), had.map((a) => a.view ?? [1, 0, 0, 0, 1, 0, 0, 0, 1]), had[0]?.dur ?? 1.5);
-    if (!got) return;
-    // the new views take the place of the first it had (or go at the end)
+    const deck = this.hooks.deck(), slide = deck?.current;
     const all = this.anims();
-    const at = all.findIndex(mine);
-    const rest = all.filter((a) => !mine(a));
+    const had = all.filter(mine);
+    const dur = had[0]?.dur ?? 1.5;
+    const got = await this.hooks.keyViews(Math.min(...part.sel.atoms), had.map((a) => a.view ?? [1, 0, 0, 0, 1, 0, 0, 0, 1]), dur);
+    // (the slide or its animations changed while the window was open: the views were made for others)
+    if (!got || this.hooks.deck() !== deck || deck?.current !== slide || this.hooks.doc() !== doc || this.anims().some((a, i) => a !== all[i]) || this.anims().length !== all.length) return;
     const target = had[0]?.target ?? targetOf(part);
-    const fresh = got.views.map((view): Anim => ({ target, effect: 'turn3d', start: 'click', dur: got.dur, delay: 0, view }));
-    const where = at < 0 ? rest.length : all.slice(0, at).filter((a) => !mine(a)).length;
-    const anims = [...rest.slice(0, where), ...fresh, ...rest.slice(where)];
-    this.picked = fresh.length ? where : null;
+    // (which of the views it had each one is: one removed or moved doesn't pass its timing on to another)
+    const old = (i: number) => { const k = got.from ? got.from[i] : i; return k === null || k === undefined ? undefined : had[k]; };
+    // (each view keeps what starts it and when; one added comes on a click, of the same trigger as the last)
+    const lastTrigger = had[had.length - 1]?.trigger;
+    const fresh = got.views.map((view, i): Anim => ({
+      ...(old(i) ?? { target, effect: 'turn3d', start: 'click', delay: 0, ...(lastTrigger ? { trigger: lastTrigger } : {}) }),
+      dur: got.dur === dur ? old(i)?.dur ?? dur : got.dur, view,
+    }));
+    // each view in the place of the one it was, new ones after the one before them; views put in another order take
+    // the places there were, in turn (new ones after the last)
+    const from = fresh.map((_, i) => { const k = got.from ? got.from[i] : i; return k !== null && k !== undefined && k < had.length ? k : null; });
+    const kept = from.filter((k): k is number => k !== null);
+    const inOrder = kept.length > 0 && kept.every((k, i) => !i || k > kept[i - 1]);
+    const place = had.map((): Anim[] => []);
+    let at = kept[0] ?? 0;
+    fresh.forEach((a, i) => { if (inOrder) at = from[i] ?? at; else at = Math.min(i, had.length - 1); place[at]?.push(a); });
+    const last = all.lastIndexOf(had[had.length - 1]);
+    let n = 0;
+    const anims = all.flatMap((a) => (mine(a) ? place[n++] : [a]));
+    if (last < 0) pushAll(anims, fresh);
+    this.picked = fresh.length ? anims.indexOf(fresh[0]) : null;
     this.setAnims(anims, fresh.length ? '3-D Rotation' : 'Remove 3-D Rotation');
+    // (with the real shape made for it, one step: Undo puts the structure back as it was too)
+    if (got.since) this.hooks.deck()?.joinSlideSteps(got.since.step, '3-D Rotation');
   }
 
   /** Reverse Path Direction: each selected motion path turned round on its own (not the first one's copied to all). One undo step. */
@@ -745,13 +820,30 @@ export class AnimationUI {
     const cur = this.current();
     if (!cur.some((i) => this.anims()[i]?.effect === 'path')) return;
     const anims = this.anims().map((a, i) => (cur.includes(i) && a.effect === 'path' ? { ...a, path: reversePath(a.path ?? 'M 0 0 E') } : a));
-    this.setAnims(anims, 'Reverse path direction');
+    this.setAnims(anims, 'Reverse Path Direction');
   }
 
   private changePicked(change: Partial<Anim>, label: string): void {
-    const cur = this.current();
+    let cur = this.current();
     if (!cur.length) return;
-    const anims = this.anims().map((a, i) => {
+    let all = this.anims();
+    // (By Paragraph and As One Object are of the whole text box: the animations of its single paragraphs become one)
+    if ('byPara' in change) {
+      const ofBox = new Set(cur.map((i) => all[i]).filter((a) => a.target.para !== undefined).map(paraKey));
+      const picked = cur.map((i) => all[i]);
+      const whole = wholeOfParas(all.filter((a) => a.target.para !== undefined && ofBox.has(paraKey(a))));
+      const seen = new Set<string>();
+      all = all.flatMap((a) => {
+        const key = paraKey(a);
+        if (a.target.para === undefined || !ofBox.has(key)) return [a];
+        if (seen.has(key)) return [];
+        seen.add(key);
+        return [whole[seen.size - 1]];
+      });
+      cur = all.flatMap((a, i) => (picked.includes(a) || whole.includes(a) ? [i] : []));
+      this.picked = this.picked === null ? null : cur[0] ?? null;
+    }
+    const anims = all.map((a, i) => {
       if (!cur.includes(i)) return a;
       const b: Anim = { ...a, ...change };
       // a keyframe move given its own time no longer takes its time from the distance
@@ -786,7 +878,7 @@ export class AnimationUI {
     const [a] = anims.splice(from, 1);
     anims.splice(to, 0, a);
     this.picked = to;
-    this.setAnims(anims, 'Reorder animations');
+    this.setAnims(anims, 'Reorder Animations');
   }
 
   private pick(i: number): void {
@@ -834,14 +926,7 @@ export class AnimationUI {
       return;
     }
     const parts = slideParts(doc);
-    const steps = buildSteps(mainAnims(anims));
-    const mainIndex = anims.map((a, i) => (a.trigger ? -1 : i)).filter((i) => i >= 0);
-    const clickOf = new Map<number, number>();
-    let n = 0;
-    for (const st of steps) {
-      if (!st.auto) n++;
-      for (const it of st.items) clickOf.set(mainIndex[it.index], st.auto ? 0 : n);
-    }
+    const clickOf = clickNumbers(doc, anims, parts);
     this.list.replaceChildren(...anims.map((a, i) => {
       const part = partOf(parts, a.target);
       const row = document.createElement('div');
@@ -855,7 +940,9 @@ export class AnimationUI {
       row.draggable = true;
       const num = document.createElement('span');
       num.className = 'an-num';
-      num.textContent = a.trigger ? '⚡' : a.start === 'click' ? String(clickOf.get(i)) : '';
+      const clicks = clickOf.get(i) ?? [];
+      num.textContent = a.trigger ? '⚡' : a.start === 'click' && clicks.length ? String(clicks[0]) : '';
+      if (clicks.length > 1) num.title = `Clicks ${clicks.join(', ')}, a paragraph each`;
       if (a.trigger) num.title = `Trigger: plays when ${partName(doc, partOf(parts, a.trigger))} is clicked in the show`;
       const when = document.createElement('span');
       when.className = 'an-when';
@@ -867,7 +954,7 @@ export class AnimationUI {
       icon.innerHTML = EFFECT_ICONS[a.effect].replace(/width="22" height="22"/, 'width="16" height="16"');
       const name = document.createElement('span');
       name.className = 'an-name';
-      name.textContent = cam ? this.moveName(a) : partName(doc, part) + (a.byPara ? ' (by paragraph)' : '');
+      name.textContent = cam ? this.moveName(a) : partName(doc, part, a.target.para) + (a.byPara ? (a.lastFirst ? ' (by paragraph, reverse order)' : ' (by paragraph)') : '');
       name.title = cam ? `${animName(a)} ${this.moveName(a).replace(/^(Back to keyframe|Keyframe) /, '').replace(/ \(.*/, '')}, ${this.timed(i).dur} s${a.byDistance ? ' (by distance)' : ''}${a.delay ? `, after a ${a.delay} s delay` : ''}. It is tied to its keyframe` : `${animName(a)}${a.trigger ? `, when ${partName(doc, partOf(parts, a.trigger))} is clicked` : ''}${a.effect !== 'appear' ? `, ${a.dur} s` : ''}${a.delay ? `, after a ${a.delay} s delay` : ''}${part ? '' : '. Its object has been deleted: this animation is omitted when saving'}`;
       const del = document.createElement('button');
       del.type = 'button';
@@ -907,22 +994,20 @@ export class AnimationUI {
     if (!anims.length) return;
     const doc = this.hooks.doc();
     const parts = slideParts(doc);
-    const steps = buildSteps(mainAnims(anims));
+    // (an animation of one paragraph is marked at that paragraph, as it plays there; a turned text box plays whole)
+    const paras = splitParas(parts, anims.filter((a) => captionParas(doc, a.target.id)), (id) => captionParas(doc, id)?.length ?? 1);
+    const partFor = (t: AnimTarget) => (t.para === undefined ? undefined : partOf(paras, t)) ?? partOf(parts, t);
+    const clicks = clickNumbers(doc, anims, parts);
     const labels = new Map<Part, string[]>();
-    let n = 0;
-    for (const st of steps) {
-      if (!st.auto) n++;
-      for (const it of st.items) {
-        const p = partOf(parts, it.anim.target);
-        if (!p) continue;
-        const l = labels.get(p) ?? [];
-        const s = String(st.auto ? 0 : n);
-        if (!l.includes(s)) l.push(s);
-        labels.set(p, l);
-      }
+    for (const [i, numbers] of clicks) {
+      const p = partFor(anims[i].target);
+      if (!p) continue;
+      const l = labels.get(p) ?? [];
+      for (const n of numbers) if (!l.includes(String(n))) l.push(String(n));
+      labels.set(p, l);
     }
     for (const a of anims) {
-      const p = a.trigger ? partOf(parts, a.target) : undefined;
+      const p = a.trigger ? partFor(a.target) : undefined;
       if (!p) continue;
       const l = labels.get(p) ?? [];
       if (!l.includes('⚡')) l.push('⚡');
@@ -940,7 +1025,7 @@ export class AnimationUI {
     ctx.save();
     for (const [ai, a] of anims.entries()) {
       if (a.effect !== 'path') continue;
-      const p = partOf(parts, a.target);
+      const p = partFor(a.target);
       const b = p && box(p);
       if (!p || !b) continue;
       const o = held.get(p) ?? { x: 0, y: 0 };
@@ -967,7 +1052,8 @@ export class AnimationUI {
     ctx.save();
     ctx.font = `${11 * k}px system-ui, sans-serif`;
     for (const [p, l] of labels) {
-      const b = box(p);
+      // (beside all the object paints: its glow, shadow and reflection too)
+      const b = paintedMarkerBox(doc, p);
       if (!b) continue;
       const text = l.join(', ');
       const w = ctx.measureText(text).width + 8 * k, h = 15 * k;
@@ -1033,7 +1119,8 @@ export class AnimationUI {
       if (withTransition && i > 0) player.show(i - 1, { atEnd: true });
       player.show(i, { transition: withTransition });
     };
-    const unwatch = onImageReady(() => { if (!player.busy) player.refresh(); });
+    const pictures = onImageReady(() => { if (!player.busy) player.refresh(); }), labels = onStereoWorkedOut(() => player.labelsCame());
+    const unwatch = () => { pictures(); labels(); };
     again.addEventListener('click', play);
     close.addEventListener('click', () => d.close());
     d.addEventListener('close', () => { clearTimeout(wait); player.stop(); unwatch(); d.remove(); });

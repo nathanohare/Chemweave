@@ -4,11 +4,13 @@
 // in the file's own program when the object is double-clicked). Written from Microsoft's
 // published descriptions ([MS-CFB], [MS-OLEDS]) and the Office Open XML standard.
 
+import { trimEndChars } from '../text/space-runs';
 import { cfbAllStreams, cfbClass, cfbStreams, isCfb, writeCfb } from './cfb';
 import { isCdx } from './cdx';
 import { zipHas } from './ooxml';
 import { dataUrl, fromDataUrl } from '../render/images';
 import type { Embedded } from '../document/document';
+import { pushAll } from './min-max';
 
 export type { Embedded };
 
@@ -68,7 +70,7 @@ export function embedFile(name: string, bytes: Uint8Array, icon = false): Embedd
 export function readEmbedded(prog: string, bytes: Uint8Array, path: string, relType: string, icon: boolean): Embedded {
   const ext = extOf(path) || 'bin';
   const pkg = /\/package$/.test(relType);
-  const e: Embedded = { prog: prog || (pkg ? OFFICE[ext]?.prog ?? '' : ''), part: pkg ? 'package' : 'ole', ext, data: dataUrl(bytes, pkg ? OFFICE[ext]?.type ?? OCTET : OCTET) };
+  const e: Embedded = { prog: prog || (pkg ? OFFICE[ext]?.prog ?? '' : progIdOf(bytes) ?? ''), part: pkg ? 'package' : 'ole', ext, data: dataUrl(bytes, pkg ? OFFICE[ext]?.type ?? OCTET : OCTET) };
   const inside = pkg ? null : fileInside(e);
   if (inside && e.prog === 'Package') e.name = inside.name;
   return icon ? { ...e, icon: true } : e;
@@ -262,10 +264,10 @@ const OLE_STREAM = Uint8Array.from([1, 0, 0, 2, ...new Array(16).fill(0)]);
 function compObj(userType: string, prog: string, clsid = PACKAGE_CLASS, format?: string): Uint8Array {
   const out: number[] = [];
   const u32 = (n: number) => out.push(n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255);
-  const str = (t: string) => { const b = ansi(t); u32(b.length); out.push(...b); };
+  const str = (t: string) => { const b = ansi(t); u32(b.length); pushAll(out, b); };
   u32(0xfffe0001); u32(0x00000a03); u32(0xffffffff);
   // the class id again, as programs write it
-  out.push(...clsidBytes(clsid));
+  pushAll(out, clsidBytes(clsid));
   str(userType);
   if (format) str(format); else u32(0);
   str(prog);
@@ -293,7 +295,7 @@ export function progIdOf(cfb: Uint8Array): string | null {
     if (skipStr() && skipStr() && at + 4 <= c.length) {
       const n = dv.getUint32(at, true);
       if (n > 1 && n < 256 && at + 4 + n <= c.length) {
-        const prog = String.fromCharCode(...c.subarray(at + 4, at + 4 + n - 1)).replace(/\0+$/, '');
+        const prog = trimEndChars(String.fromCharCode(...c.subarray(at + 4, at + 4 + n - 1)), '\0');
         if (/^[A-Za-z][\w.-]*$/.test(prog)) return prog;
       }
     }

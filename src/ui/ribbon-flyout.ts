@@ -9,6 +9,8 @@
 //   </div>                                                                          button, then a
 //                                                                                   .rb-fly-btn arrow)
 
+import { keyForWindowOver } from './window-drop';
+
 let openMenu: HTMLElement | null = null;
 
 /** Put away the ribbon list that is open, if one is. */
@@ -32,7 +34,10 @@ function show(menu: HTMLElement, by: HTMLElement): void {
   menu.style.top = `${r.bottom + 2}px`;
   by.setAttribute('aria-expanded', 'true');
   openMenu = menu;
-  menu.querySelector<HTMLElement>('button:not([disabled])')?.focus({ preventScroll: true });
+  // (the list itself takes the focus when no button in it can, and from a click on a heading or a
+  // grayed button in it: left on the ribbon button or the page, Delete would reach the drawing)
+  if (!menu.hasAttribute('tabindex')) menu.tabIndex = -1;
+  (menu.querySelector<HTMLElement>('button:not([disabled])') ?? menu).focus({ preventScroll: true });
 }
 
 /**
@@ -102,7 +107,7 @@ export function installRibbonFlyouts(): void {
     }
   });
   document.addEventListener('keydown', (e) => {
-    if (!openMenu) return;
+    if (!openMenu || keyForWindowOver(e, openMenu)) return;
     // (a list with a box to type in, Page Color's custom color, keeps Tab, Home, End and the side arrows for it)
     const field = !!openMenu.querySelector('input, select, textarea');
     if (e.key === 'Escape' || (e.key === 'Tab' && !field)) {

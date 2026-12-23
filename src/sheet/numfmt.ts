@@ -5,7 +5,8 @@
 import { CellError, Value, isError } from './values';
 import { roundTo } from './evaluate';
 import { unitOfFormat } from './units';
-import { serialParts } from './dates';
+import { readDateTime, serialParts } from './dates';
+import { widePieces } from '../text/layout';
 
 export interface Shown {
   text: string;
@@ -39,6 +40,51 @@ export function generalNumber(n: number): string {
   return s === '-0' ? '0' : s;
 }
 
+/** A cell whose text is turned, in pixels: its size, a line's height, the font's size, the space at the sides, how the text is aligned, and how far in from the right and bottom it is cut. */
+export interface TurnedCell { w: number; h: number; line: number; size?: number; pad?: number; align?: string; valign?: string; cut?: number }
+
+/** Where text turned `rotate` degrees (255: its letters stacked) and `tw` wide on `rows` lines sits in its cell: the middle of the text, from the cell's top left corner. The grid, the printed page and the picture of an embedded workbook all use it. */
+export function turnedPlace(rotate: number, tw: number, rows: number, cell: TurnedCell): { x: number; y: number } {
+  const a = rotate === 255 ? 0 : (rotate * Math.PI) / 180, th = rows * cell.line, pad = cell.pad ?? 3;
+  const bw = Math.abs(tw * Math.cos(a)) + Math.abs(th * Math.sin(a)), bh = Math.abs(tw * Math.sin(a)) + Math.abs(th * Math.cos(a));
+  return {
+    x: cell.align === 'left' ? pad + bw / 2 : cell.align === 'center' ? cell.w / 2 : cell.w - pad - bw / 2,
+    y: cell.valign === 'top' ? 2 + bh / 2 : cell.valign === 'middle' ? cell.h / 2 : cell.h - 2 - bh / 2,
+  };
+}
+
+/** Whether all of a turned text's letters are inside its cell where turnedPlace puts it (the empty room over and under the letters of a line may reach past the edge). */
+export function turnedInside(text: string, rotate: number, cell: TurnedCell, widthOf: (text: string) => number): boolean {
+  const right = cell.w - (cell.cut ?? 0) + 1e-6, bottom = cell.h - (cell.cut ?? 0) + 1e-6, size = cell.size ?? cell.line / 1.22;
+  const chars = [...text], stacked = rotate === 255, at = turnedPlace(rotate, stacked ? cell.line : widthOf(text), stacked ? chars.length : 1, cell);
+  // from the middle of a line: digits and signs reach 0.45 of the font's size up and 0.35 down, brackets, commas and the like 0.55 down
+  const up = 0.45 * size, down = (/^[\d.+\-−–%E#: ]*$/.test(text) ? 0.35 : 0.55) * size;
+  if (stacked) {
+    const half = Math.max(0, ...chars.map(widthOf)) / 2, mid = ((chars.length - 1) / 2) * cell.line;
+    return at.x - half >= -1e-6 && at.x + half <= right && at.y - mid - up >= -1e-6 && at.y + mid + down <= bottom;
+  }
+  const a = (rotate * Math.PI) / 180, cs = Math.cos(a), sn = Math.sin(a), half = widthOf(text) / 2;
+  return [[-half, -up], [half, -up], [half, down], [-half, down]].every(([u, v]) => {
+    const x = at.x + u * cs + v * sn, y = at.y - u * sn + v * cs;
+    return x >= -1e-6 && x <= right && y >= -1e-6 && y <= bottom;
+  });
+}
+
+/**
+ * A number in a cell whose text is turned (`rotate` in degrees, 255 for stacked letters): as it is shown where all of it is
+ * inside the cell, else shortened (General) or ### as in a narrow column, so a sign or a digit is never cut off.
+ */
+export function turnedNumber(n: number, text: string, fmt: string | undefined, rotate: number, cell: TurnedCell, widthOf: (text: string) => number): string {
+  const inside = (t: string) => turnedInside(t, rotate, cell, widthOf);
+  if (inside(text)) return text;
+  const less = !fmt || /^general$/i.test(fmt) ? generalFitting(n, inside) : null;
+  if (less !== null) return less;
+  // (as many # as go in: a longer row of them never fits where a shorter one doesn't, and none is longer than the cell's two sides)
+  let k = 1, over = 2 + Math.floor((Math.max(0, cell.w) + Math.max(0, cell.h)) / Math.max(1, rotate === 255 ? cell.line : widthOf('#')));
+  while (over - k > 1) { const m = (k + over) >> 1; if (inside('#'.repeat(m))) k = m; else over = m; }
+  return '#'.repeat(k);
+}
+
 /**
  * A number in the General format, shortened to fit its column as Excel does: fewer decimals
  * first, then a power of ten. Null when even that doesn't fit (the cell then shows ###).
@@ -69,6 +115,55 @@ export function generalFitting(n: number, fits: (text: string) => boolean): stri
     if (fits(t)) return t;
   }
   return coarse;
+}
+
+/**
+ * What a cell shows for a number whose text may be too wide for `room`, as in Excel: fewer decimals
+ * or a power of ten in the General format, else ####, never part of its digits. The grid, the
+ * printed page and the picture of an embedded workbook all use it.
+ */
+export function numberFitting(n: number, text: string, numFmt: string | undefined, room: number, widthOf: (t: string) => number): string {
+  if (widthOf(text) <= room) return text;
+  const general = !numFmt || /^general$/i.test(numFmt);
+  return (general ? generalFitting(n, (t) => widthOf(t) <= room) : null) ?? '#'.repeat(Math.max(1, Math.floor(room / Math.max(1, widthOf('#')))));
+}
+
+/**
+ * The same in a cell with Wrap Text on: a date or time can break between its words, so it stays as it
+ * is when each line of it fits; any other number is never broken (12 345 678 would read as two).
+ */
+export function numberWrapping(n: number, text: string, numFmt: string | undefined, room: number, widthOf: (t: string) => number): string {
+  const lines = dateKind(numFmt) ? wrapWords(text, room, widthOf) : text.split('\n');
+  return lines.every((l) => widthOf(l) <= room) ? text : numberFitting(n, text, numFmt, room, widthOf);
+}
+
+/** How many of a word's letters fit a width: at least one (looking no further than the line is long). */
+function lettersFit(word: string, width: number, widthOf: (t: string) => number): number {
+  let fits = 0, over = 1;
+  while (over <= word.length && widthOf(word.slice(0, over)) <= width) { fits = over; over = Math.min(over * 2, Math.max(over + 1, word.length)); }
+  if (fits >= word.length) return word.length;
+  while (over - fits > 1) { const k = (fits + over) >> 1; if (widthOf(word.slice(0, k)) <= width) fits = k; else over = k; }
+  fits = Math.max(1, fits);
+  // (never between the two halves of one character)
+  if (/[\uD800-\uDBFF]/.test(word[fits - 1])) fits += fits > 1 ? -1 : 1;
+  return fits;
+}
+
+/** Text broken between its words (Chinese and Japanese between their characters), and at its own line breaks, into lines that fit a width; `inWords`: inside a word longer than a line too, as Excel breaks text. */
+export function wrapWords(text: string, width: number, widthOf: (t: string) => number, inWords = false): string[] {
+  const out: string[] = [];
+  for (const para of text.split(/\r\n|\r|\n/)) {
+    let line = '';
+    // (the space after a word may hang past the edge)
+    for (const word of (para.match(/\S+\s?|\s/g) ?? [para]).flatMap(widePieces)) {
+      if (line && widthOf((line + word).trimEnd()) <= width) { line += word; continue; }
+      if (line) out.push(line.trimEnd());
+      line = word;
+      if (inWords) for (let n = lettersFit(line, width, widthOf); n < line.trimEnd().length; n = lettersFit(line, width, widthOf)) { out.push(line.slice(0, n)); line = line.slice(n); }
+    }
+    out.push(line.trimEnd());
+  }
+  return out;
 }
 
 interface Section {
@@ -252,6 +347,26 @@ export function holdsDate(code: string | undefined, v: number): boolean {
   return k === 'date' || (k === 'time' && v >= DAYS_1900_TO_1904 + 1);
 }
 
+/**
+ * A date or time as it is edited (the formula bar, the box in the cell, Find), as Excel writes
+ * it: 1/5/2025, 2:30:00 PM or 1/5/2025 2:30:00 PM whatever its format, or, where its format puts
+ * the year first, 2025-01-05. Always text that typing reads back as the same date (`readDateTime`),
+ * to the second. Null for a format that shows no date, and a number that is no date.
+ */
+export function dateToEdit(v: number, code: string | undefined): string | null {
+  const kind = dateKind(code);
+  if (!kind || !(v >= 0)) return null;
+  const p = serialParts(v), n2 = (n: number) => String(n).padStart(2, '0');
+  const yearFirst = kind === 'date' && /^\s*y/i.test(code!.replace(/"[^"]*"|\\.|\[[^\]]*\]/g, ''));
+  const h = Math.floor(p.secs / 3600), rest = `${n2(Math.floor(p.secs / 60) % 60)}:${n2(p.secs % 60)}`;
+  const time = yearFirst ? `${n2(h)}:${rest}` : `${h % 12 || 12}:${rest} ${h < 12 ? 'AM' : 'PM'}`;
+  const date = yearFirst ? `${p.y}-${n2(p.m)}-${n2(p.d)}` : `${p.m}/${p.d}/${p.y}`;
+  // (under one day there is a time and no date: Excel's 0 January 1900 can't be typed)
+  const text = v < 1 && p.d === 0 ? time : p.secs ? `${date} ${time}` : date;
+  const back = readDateTime(text, true);
+  return back && Math.abs(back.value - v) < 0.6 / 86400 ? text : null;
+}
+
 /** Show a value in a format. Undefined or "General" shows it as Excel's General does. */
 export function formatValue(v: Value, code?: string): Shown {
   if (v === null) return { text: '', align: 'left' };
@@ -410,7 +525,7 @@ function formatNumber(v: number, sec: Section): string {
       if (p.s.includes('%')) out += '%'.repeat((p.s.match(/%/g) ?? []).length);
       out += p.s.replace(/[0#?.,%Ee+-]/g, '');
     });
-    const neg = v < 0 && (sci ? x !== 0 : roundTo(Math.abs(v) * Math.pow(100, pct), fracCode.length) !== 0);
+    const neg = v < 0 && (sci ? x : r) !== 0;
     return (neg ? '-' : '') + out;
   }
   // put the number where its code was, literals around it
@@ -427,7 +542,8 @@ function formatNumber(v: number, sec: Section): string {
   }
   // (in scientific form any number but zero shows a nonzero mantissa, so it keeps its sign however small,
   // down to the smallest denormal, #376)
-  const negative = v < 0 && (sci ? x !== 0 : roundTo(Math.abs(v) * Math.pow(100, pct), fracCode.length) !== 0);
+  // (otherwise by the number as shown: percent and thousands taken in, then rounded)
+  const negative = v < 0 && (sci ? x : r) !== 0;
   return (negative ? '-' : '') + out;
 }
 
@@ -513,6 +629,8 @@ export function changeDecimals(code: string | undefined, delta: 1 | -1, shown = 
     const masked = sec.replace(/"[^"]*"|\[[^\]]*\]|\\.|[_*]./g, (q) => '\u0000'.repeat(q.length));
     const m = /([0#?](?:[0#?,]*))(\.([0#?]*))?/.exec(masked);
     if (!m) return sec;
+    // (only spaces kept for lining up, as the ?? after the "-" Excel's Accounting format shows for zero: no number is shown there)
+    if (m[2] === undefined && !/[0#]/.test(m[1])) return sec;
     const start = m.index, end = start + m[0].length;
     const ip = m[1], fp = m[3] ?? '';
     const nf = delta > 0 ? fp + '0' : fp.slice(0, -1);

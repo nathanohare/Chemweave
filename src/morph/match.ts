@@ -264,6 +264,109 @@ export function matchFragments(A: MScene, B: MScene, forced: NodeMap = new Map()
   return out;
 }
 
+/** Changes keepWhole tries on one step, at most. */
+const SWAPS = 4000;
+
+/**
+ * A pairing with the atoms left over on both sides joined up where one exchange of partners does it.
+ * Fitting the biggest molecule first gives its every atom a partner, also the one that leaves: in an acid
+ * and methanol going to the methyl ester and water, the acid's OH takes the ester oxygen, methanol's OH is left
+ * the water (or nothing), and its methyl has no partner. So the small molecule's oxygen takes that place and what
+ * had it goes to the water instead. The new pairing is kept when the small molecule then stays whole and it
+ * carries more bonds, or as many with more atoms: the labeled oxygen of methanol does end up in the ester
+ * (Roberts and Urey, J. Am. Chem. Soc. 1938, 60, 2391).
+ * Pairs chosen by hand (`forced`) stay as they are.
+ */
+export function keepWhole(A: MScene, B: MScene, m0: NodeMap, forced: NodeMap = new Map()): NodeMap {
+  let m: NodeMap = new Map(m0), n = matchBonds(A, B, m).size, tries = 0;
+  const alike = (a: string, b: string) => massOf(A.nodes.get(a)!) === massOf(B.nodes.get(b)!);
+  const same = (a: string, b: string) => alike(a, b) && lab(A.nodes.get(a)!) === lab(B.nodes.get(b)!);
+  const onPorS = (sc: MScene, k: string) => sc.nbr.get(k)!.some((q) => ['15', '16'].includes(massOf(sc.nodes.get(q)!).split('^')[0]));
+  /** The C=O oxygen and the other one (the OH) of the acid group A's oxygen `k` is in; null when it is in none. */
+  const acid = (k: string): { double: string; single: string } | null => {
+    for (const c of A.nbr.get(k)!) {
+      if (massOf(A.nodes.get(c)!).split('^')[0] !== '6') continue;
+      const os = A.nbr.get(c)!.filter((o) => massOf(A.nodes.get(o)!).split('^')[0] === '8'), isDouble = (o: string) => A.bonds.get(A.bondBetween(c, o)!)?.order === 2;
+      const double = os.find(isDouble), single = os.find((o) => !isDouble(o));
+      if (os.length === 2 && double && single && A.nbr.get(single)!.length === 1) return { double, single };
+    }
+    return null;
+  };
+  const members = new Map<string, string[]>();
+  for (const [k, x] of A.nodes) members.set(x.frag, [...(members.get(x.frag) ?? []), k]);
+  const frag = (k: string) => A.nodes.get(k)!.frag;
+  const better = (): NodeMap | null => {
+    const inv = new Map([...m].map(([a, b]) => [b, a]));
+    const freeB = [...B.nodes.keys()].filter((b) => !inv.has(b));
+    /** The pairing with atom `x` going to `y` and what had `y` going to where `x` went, to a left-over atom of its element, or nowhere; `more` too. Null: no better. */
+    const exchange = (x: string, y: string, more?: [string, string]): NodeMap | null => {
+      const x2 = inv.get(y);
+      // (between two molecules, at an oxygen, a nitrogen or the like: within one, or at a carbon, the fit knows better)
+      if (x2 === undefined || x2 === x || !alike(x, y) || forced.has(x) || forced.has(x2) || frag(x2) === frag(x) || massOf(A.nodes.get(x)!).split('^')[0] === '6') return null;
+      const y2 = m.get(x) ?? freeB.filter((b) => b !== more?.[1] && alike(x2, b)).sort((p, q) => B.nbr.get(p)!.length - B.nbr.get(q)!.length)[0];
+      // (none left: the water isn't drawn. The acid's OH then has no partner, as an acid gives its C–O bond up; a
+      // phenol keeps its own, its methyl ether's oxygen)
+      if (y2 === undefined ? !acid(x2) || !!acid(x) || forced.has(acid(x2)!.single) : !alike(x2, y2)) return null;
+      // (an oxygen that ends up on phosphorus or sulfur is the alcohol's, its C–O bond broken, as in the Mitsunobu
+      // reaction: the acid's oxygen has no reason to go there)
+      if (y2 !== undefined && onPorS(B, y2) && !onPorS(A, x2)) return null;
+      // (nor does an acid's OH take the ester's oxygen from a phenol or an alcohol, which would then go as the water)
+      else if (acid(x)?.single === x && !acid(x2)) return null;
+      const next: NodeMap = new Map(m);
+      if (more) next.set(...more);
+      next.set(x, y);
+      // (the fit may have the acid's two oxygens the other way round: it is the OH that goes)
+      const group = acid(x2);
+      let out = x2;
+      if (group && x2 === group.double && !forced.has(group.single) && same(group.single, y)) {
+        out = group.single;
+        const at = next.get(out);
+        next.delete(x2);
+        if (at !== undefined && at !== y2) next.set(x2, at);
+      }
+      if (y2 === undefined) next.delete(out); else next.set(out, y2);
+      // the rest of the small molecule follows along its bonds
+      const had = new Set(next.values()), queue = [x, ...(more ? [more[0]] : [])];
+      for (const p of queue) for (const q of A.nbr.get(p)!) {
+        if (next.has(q)) continue;
+        const to = B.nbr.get(next.get(p)!)!.find((v) => !had.has(v) && same(q, v));
+        if (to !== undefined) { next.set(q, to); had.add(to); queue.push(q); }
+      }
+      if (!members.get(frag(x))!.every((k) => next.has(k))) return null;
+      const k = matchBonds(A, B, next).size;
+      // (as good a pairing is enough for one that takes an acid's own oxygen off the ester)
+      if (k < n || (k === n && next.size < m.size + (group && !acid(x) ? 0 : 1))) return null;
+      n = k;
+      return next;
+    };
+    for (const a of A.nodes.keys()) if (!m.has(a)) {
+      // its neighbor's partner joined to a left-over atom like it (methanol's carbon, the ester's methyl)
+      for (const b of freeB) if (same(a, b)) for (const x of A.nbr.get(a)!) for (const y of B.nbr.get(b)!) {
+        if (++tries > SWAPS) return null;
+        const next = exchange(x, y, [a, b]);
+        if (next) return next;
+      }
+      // or itself, left over beside a neighbor that has its partner (ethanol's oxygen, its ethyl group in the ester)
+      for (const x of A.nbr.get(a)!) for (const y of m.has(x) ? B.nbr.get(m.get(x)!)! : []) {
+        if (++tries > SWAPS) return null;
+        const next = exchange(a, y);
+        if (next) return next;
+      }
+    }
+    // every atom paired, but the phenol's oxygen with the water and the acid's OH with the ester's: as good a fit, the other way round
+    for (const a of A.nodes.keys()) if (m.has(a) && !acid(a)) for (const x of A.nbr.get(a)!) for (const y of m.has(x) ? B.nbr.get(m.get(x)!)! : []) {
+      const x2 = inv.get(y);
+      if (x2 === undefined || x2 === a || y === m.get(a) || !acid(x2) || B.nbr.get(m.get(x)!)!.includes(m.get(a)!)) continue;
+      if (++tries > SWAPS) return null;
+      const next = exchange(a, y);
+      if (next) return next;
+    }
+    return null;
+  };
+  for (let next = better(); next; next = better()) m = next; // bounded: each round carries more bonds, pairs more atoms or takes an acid's OH off an ester for good
+  return m;
+}
+
 /** Partial pairings matchEquivalent tries before it gives up (the caller then pairs by position). */
 export const EQUIV_BUDGET = 200_000;
 

@@ -9,6 +9,7 @@ import type { TextFormat } from '../text/format';
 import type { TextBoxChange } from '../editor/editor';
 import { ask } from './ask';
 import { FontBox } from './font-box';
+import { FIRST_HIGHLIGHT, showHighlightMenu } from './highlight-menu';
 
 
 export interface TextLook {
@@ -32,9 +33,11 @@ export interface SlideTextHooks {
   nothing(): void;
   /** Tell the person something in the status bar (an ion Raise Charge Digits left as typed, and why). */
   say(msg: string): void;
-  /** Text Direction, Columns or AutoFit on the picked text boxes; false when none is picked. */
+  /** Text Direction, Align Text, Columns or AutoFit on the picked text boxes; false when none is picked. */
   box(change: TextBoxChange): boolean;
-  boxLook(): { dir: 'horz' | 'vert' | 'vert270'; cols: number; fit: 'grow' | 'shrink' | 'fixed'; ph: boolean } | null;
+  boxLook(): { dir: 'horz' | 'vert' | 'vert270'; cols: number; gap?: number; fit: 'grow' | 'shrink' | 'fixed'; ph: boolean } | null;
+  /** Where the picked text box's or shape's text is, up and down in it. */
+  alignLook?(): { at: 'top' | 'middle' | 'bottom'; grows?: boolean } | null;
 }
 
 const FORMATS: Record<string, TextFormat> = {
@@ -59,6 +62,9 @@ const FORMATS: Record<string, TextFormat> = {
   justify: { kind: 'align', j: 'justify' },
 };
 
+const ALIGN_TIP = 'Align Text: the text at the top, in the middle or at the bottom of the selected text boxes and shapes';
+const ALIGN_GROWS = 'This text box is as tall as its text. Set AutoFit to Shrink text on overflow or Do Not AutoFit to align its text';
+
 const r2 = (v: number) => String(Math.round(v * 100) / 100);
 
 export class SlideTextRibbon {
@@ -68,9 +74,11 @@ export class SlideTextRibbon {
   private line: HTMLSelectElement;
   private spacing: HTMLSelectElement;
   private dir: HTMLSelectElement;
+  private valign: HTMLSelectElement | null;
   private cols: HTMLSelectElement;
   private fit: HTMLSelectElement;
   private fontBox: FontBox | null = null;
+  private highlighter = FIRST_HIGHLIGHT;
   /** The controls marked unavailable here while no text is selected (and only those are unmarked again). */
   private idleOff = new WeakSet<HTMLElement>();
   /** The Font or Size box that Esc was pressed in, until it is typed in or entered again. */
@@ -84,6 +92,7 @@ export class SlideTextRibbon {
     this.line = q('[data-tx="line"]');
     this.spacing = q('[data-tx="spacing"]');
     this.dir = q('[data-tx="dir"]');
+    this.valign = root.querySelector<HTMLSelectElement>('[data-tx="valign"]');
     this.cols = q('[data-tx="cols"]');
     this.fit = q('[data-tx="fit"]');
     const run = (f: TextFormat) => {
@@ -128,6 +137,21 @@ export class SlideTextRibbon {
       const black = this.colour.value.toLowerCase() === '#000000';
       run({ kind: 'style', patch: { color: black && (!base || base.toLowerCase() === '#000000') ? undefined : this.colour.value } });
     });
+    // Text Highlight Color: the color under the letters, or off again; ▾ picks another (heard on the ribbon too)
+    const hlButton = (e: Event) => (e.target as Element | null)?.closest?.<HTMLElement>('button[data-tx="highlight"], button[data-tx="highlight-menu"]') ?? null;
+    const highlight = (c: string | undefined) => {
+      if (c) {
+        this.highlighter = c;
+        for (const bar of root.querySelectorAll<HTMLElement>('[data-tx="highlight"] .hl-bar')) bar.style.background = c;
+      }
+      run({ kind: 'style', patch: { highlight: c } });
+    };
+    root.addEventListener('mousedown', (e) => { if (hlButton(e)) e.preventDefault(); });
+    root.addEventListener('click', (e) => {
+      const b = hlButton(e), now = hooks.look()?.style.highlight;
+      if (b?.dataset.tx === 'highlight') highlight(now === this.highlighter ? undefined : this.highlighter);
+      else if (b) showHighlightMenu(b, { now, other: this.highlighter }, highlight);
+    });
     this.line.addEventListener('change', () => { const v = parseFloat(this.line.value); if (v > 0) run({ kind: 'line', v }); });
     // the Font group's corner button: Change Case, spacing and kerning, and text effects
     const launch = root.querySelector<HTMLButtonElement>('[data-tx="font-box"]');
@@ -157,11 +181,12 @@ export class SlideTextRibbon {
       this.refresh();
     };
     this.dir.addEventListener('change', () => boxRun({ kind: 'dir', dir: this.dir.value === 'horz' ? undefined : this.dir.value as 'vert' | 'vert270' }));
+    this.valign?.addEventListener('change', () => boxRun({ kind: 'align', at: this.valign!.value as 'top' | 'middle' | 'bottom' }));
     this.cols.addEventListener('change', async () => {
       if (this.cols.value !== 'more') { boxRun({ kind: 'cols', cols: Number(this.cols.value) || 1 }); return; }
       const got = await ask('Columns', [
         { name: 'n', label: 'Number', value: String(hooks.boxLook()?.cols ?? 2), type: 'number' },
-        { name: 'gap', label: 'Spacing', value: '18', type: 'number', unit: 'pt' },
+        { name: 'gap', label: 'Spacing', value: String(hooks.boxLook()?.gap ?? 18), type: 'number', unit: 'pt' },
       ], { ok: 'Apply' });
       if (!got) { this.refresh(); return; }
       boxRun({ kind: 'cols', cols: Number(got.n) || 1, gap: Math.max(0, Number(got.gap) || 0) });
@@ -199,6 +224,7 @@ export class SlideTextRibbon {
     for (const k of ['bold', 'italic', 'underline', 'sub', 'sup', 'formula', 'strike'] as const) press(k, !!look && !!s[k]);
     for (const j of ['left', 'center', 'right'] as const) press(`align-${j}`, look?.align === j);
     press('justify', look?.align === 'justify');
+    for (const b of this.root.querySelectorAll('[data-tx="highlight"]')) b.setAttribute('aria-pressed', String(!!s.highlight));
     press('bullets', look?.list === 'bullet');
     press('numbering', look?.list === 'number');
     const active = this.root.ownerDocument.activeElement;
@@ -210,6 +236,13 @@ export class SlideTextRibbon {
     this.spacing.value = [...this.spacing.options].some((o) => o.value === sp) ? sp : '';
     const box = this.hooks.boxLook();
     this.dir.value = box?.dir ?? 'horz';
+    if (this.valign) {
+      const at = this.hooks.alignLook?.() ?? null;
+      this.valign.value = at?.at ?? 'top';
+      // a box as tall as its text has no room to put it lower
+      this.valign.disabled = !!at?.grows;
+      this.valign.title = at?.grows ? ALIGN_GROWS : ALIGN_TIP;
+    }
     const cols = String(box?.cols ?? 1);
     this.cols.value = [...this.cols.options].some((o) => o.value === cols) ? cols : '';
     this.fit.value = box?.fit ?? 'grow';

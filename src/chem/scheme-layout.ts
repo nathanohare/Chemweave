@@ -18,7 +18,7 @@ import { clampSchemeDistance, SCHEME_LIMITS, type SchemeDistance } from '../styl
 import type { ArrowTextSide, Caption } from '../model';
 import { isNumberedList } from './step-list';
 import { SINGLE } from '../text/layout';
-import { repeatGroups } from './polymer';
+import { structureMover } from './move-structure';
 
 export { clampSchemeDistance, SCHEME_LIMITS, type SchemeDistance };
 
@@ -88,9 +88,11 @@ export interface SchemePrefs {
   roleReach?: number | null;
   /** How far either side of the line an arrow points along such a structure can be, in bond lengths; null for 1. */
   roleLane?: number | null;
+  /** Number Compounds puts a new number above a yield or other text already under the structure, which moves down (else below it). */
+  numberAbove: boolean;
 }
 
-export const DEFAULT_SCHEME_PREFS: SchemePrefs = { structGap: null, plusGap: null, textGap: null, textGapBelow: null, textSize: null, textAlign: 'center', textAlignBelow: null, textAlignResults: null, resultsGap: null, resultsMin: null, listLeft: true, helpers: true, fit: true, lead: null, headGap: null, sameLength: true, roleReach: null, roleLane: null };
+export const DEFAULT_SCHEME_PREFS: SchemePrefs = { structGap: null, plusGap: null, textGap: null, textGapBelow: null, textSize: null, textAlign: 'center', textAlignBelow: null, textAlignResults: null, resultsGap: null, resultsMin: null, listLeft: true, helpers: true, fit: true, lead: null, headGap: null, sameLength: true, roleReach: null, roleLane: null, numberAbove: false };
 
 export const schemePrefs: SchemePrefs = { ...DEFAULT_SCHEME_PREFS };
 
@@ -145,6 +147,7 @@ export function parseSchemePrefs(raw: unknown): SchemePrefs {
   if (typeof r.helpers === 'boolean') out.helpers = r.helpers;
   if (typeof r.fit === 'boolean') out.fit = r.fit;
   if (typeof r.sameLength === 'boolean') out.sameLength = r.sameLength;
+  if (typeof r.numberAbove === 'boolean') out.numberAbove = r.numberAbove;
   const bonds = (v: unknown) => (typeof v === 'number' && isFinite(v) && v > 0 ? Math.min(20, Math.max(0.2, v)) : null);
   out.roleReach = bonds(r.roleReach);
   out.roleLane = bonds(r.roleLane);
@@ -289,6 +292,7 @@ function arrowTexts(items: Item[], doc: Doc, bond: number): Map<string, Set<stri
     for (const o of over) if (o !== ref) s.add(o);
   };
   for (const r of doc.arrows.values()) {
+    if (isHidden(r) || figureHeld(doc).hidden.arrows.has(r.id)) continue;
     if (r.step) {
       const over = [...r.step.above, ...r.step.below];
       for (const refs of [r.step.reactants, r.step.products, r.step.above, r.step.below, r.step.inside ?? []]) {
@@ -306,6 +310,9 @@ function arrowTexts(items: Item[], doc: Doc, bond: number): Map<string, Set<stri
   return stored;
 }
 
+/** The words Resonance Structures writes under the structures it draws: their grade, not a compound's number. */
+export const RESONANCE_WORDS: ReadonlySet<string> = new Set(['Major', 'Equivalent', 'Minor', 'Contributor', 'Hybrid']);
+
 /**
  * The compound numbers under each structure (labelsOf), less the short captions an arrow holds or
  * reads as its text (a condition such as H2, a yield): those are the arrow's, not a structure's
@@ -314,6 +321,11 @@ function arrowTexts(items: Item[], doc: Doc, bond: number): Map<string, Set<stri
  */
 export function compoundLabels(items: Item[], doc: Doc, bond: number): Map<Item, Item[]> {
   const labels = labelsOf(items, new Set(), doc, bond);
+  // (nor what Resonance Structures writes under its own: Major, Minor, Hybrid)
+  for (const [s, ls] of labels) {
+    const kept = ls.filter((l) => l.caption === undefined || !RESONANCE_WORDS.has(plainText(doc.captions.get(l.caption)!.runs).trim()));
+    if (kept.length < ls.length) { if (kept.length) labels.set(s, kept); else labels.delete(s); }
+  }
   const away = arrowTexts(items, doc, bond);
   if (!away.size) return labels;
   for (const [s, ls] of labels) {
@@ -321,6 +333,51 @@ export function compoundLabels(items: Item[], doc: Doc, bond: number): Map<Item,
     if (kept.length) labels.set(s, kept); else labels.delete(s);
   }
   return labels;
+}
+
+/** The texts standing under a structure, top first. */
+export interface TextsUnder { ids: number[]; box: Rect; /** Whether some are tied below it (Add Caption, the Analysis panel's descriptors). */ tied: boolean; /** Whether one is an arrow's text, which stays where it is: the conditions under a structure drawn over that arrow. */ fixed?: boolean }
+
+/**
+ * The yields and other text standing under a structure (its number left out, `skip`), whatever their length:
+ * each under the one before, no more than 1.4 bonds on, its middle under the structure or the text where
+ * a number would go. A text longer
+ * than a yield line (a legend) counts only when a number under the structure would run into it. Text
+ * an arrow reads as its own isn't the structure's, as in compoundLabels, nor is text nearer the middle of another structure
+ * beside this one. Undefined when there is none.
+ */
+export function textsUnder(items: Item[], doc: Doc, bond: number): (it: Item, skip?: ReadonlySet<number>) => TextsUnder | undefined {
+  const away = arrowTexts(items, doc, bond);
+  const texts = items.filter((t) => t.caption !== undefined && !t.plus).sort((a, b) => a.box.y1 - b.box.y1);
+  const structures = items.filter((s) => s.atoms.length), middle = (s: Item) => (s.box.x1 + s.box.x2) / 2;
+  // (the ions of a grouped salt share its text)
+  const group = (s: Item) => doc.atoms.get(s.atoms[0])?.grp;
+  const nearer = (t: Item, it: Item) => structures.some((s) => s !== it && t.box.y1 >= s.box.y2 - 2 && t.box.y1 - s.box.y2 <= 1.4 * bond && !(group(s) !== undefined && group(s) === group(it))
+    && Math.abs(middle(s) - middle(t)) < Math.abs(middle(it) - middle(t)) - 1e-6);
+  return (it, skip) => {
+    const own = new Set(it.atoms), ids: number[] = [], mid = (it.box.x1 + it.box.x2) / 2;
+    let box: Rect | undefined, tied = false, fixed = false;
+    for (const t of texts) {
+      const id = t.caption!, c = doc.captions.get(id)!, cx = (t.box.x1 + t.box.x2) / 2;
+      if (skip?.has(id) || t.box.y1 < it.box.y2 - 2) continue;
+      if ((cx < it.box.x1 || cx > it.box.x2) && (t.box.x1 > mid + 0.5 * bond || t.box.x2 < mid - 0.5 * bond)) continue;
+      const gap = t.box.y1 - (box?.y2 ?? it.box.y2);
+      if (gap > 1.4 * bond) break;
+      if (c.attach) {
+        if (c.attach.role === 'label' || c.attach.side !== 'below' || !c.attach.atoms.some((a) => own.has(a))) continue;
+        tied = true;
+      } else {
+        const reads = away.get(t.ref);
+        if (reads && !reads.has(it.ref)) continue;
+        if (nearer(t, it)) continue;
+        if (reads) fixed = true;
+        if (plainText(c.runs).trim().length > 40 && gap > bond) continue;
+      }
+      ids.push(id);
+      box = box ? { x1: Math.min(box.x1, t.box.x1), y1: box.y1, x2: Math.max(box.x2, t.box.x2), y2: Math.max(box.y2, t.box.y2) } : { ...t.box };
+    }
+    return box && { ids, box, tied, ...(fixed ? { fixed } : {}) };
+  };
 }
 
 /** Point at (t, s) in a frame. */
@@ -336,6 +393,10 @@ function straighten(f: Frame): Frame {
   if (n.y > 1e-9) n = { x: -n.x, y: -n.y };
   return { ...f, u, n };
 }
+
+/** Whether a scheme item is locked: in a locked figure (`held`: figureHeld's locked parts), or a locked picture. */
+export const isLockedItem = (doc: Doc, held: ReturnType<typeof figureHeld>['locked'], it: Item): boolean =>
+  it.atoms.some((id) => held.atoms.has(id)) || (it.caption !== undefined && held.captions.has(it.caption)) || (it.shape !== undefined && !!doc.shapes.get(it.shape)?.locked);
 
 /**
  * Clean Up Reaction: a plan for tidying the steps of these arrows (all reaction arrows when none
@@ -376,7 +437,7 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
   const held = figureHeld(doc).locked;
   const touchesLocked = (ref: string): boolean => {
     const it = find(ref);
-    return !!it && (it.atoms.some((id) => held.atoms.has(id)) || (it.caption !== undefined && held.captions.has(it.caption)) || (it.shape !== undefined && !!doc.shapes.get(it.shape)?.locked));
+    return !!it && isLockedItem(doc, held, it);
   };
   const PARTS = ['reactants', 'products', 'above', 'below', 'plusses'] as const;
   const partsOf = (roles: StepRoles, ks: readonly (typeof PARTS)[number][] = PARTS): Item[] => ks.flatMap((k) => (roles[k] ?? []).map((r) => find(r)).filter((it): it is Item => !!it));
@@ -468,8 +529,10 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
     own.set(s, len);
     longest.set(way(f, s), Math.max(longest.get(way(f, s)) ?? 0, len));
   }
-  /** Where the first row of a scheme starts across the page: later rows start there too. */
-  let rowStart: number | null = null;
+  /** Where the first row of each scheme starts across the page (by its first step): its later rows start there too. */
+  const rowStart = new Map<Step, number>();
+  /** The first step of the scheme each step laid out so far is in. */
+  const firstOf = new Map<Step, Step>();
 
   for (const st of order) {
     const { arrow, roles } = st;
@@ -493,6 +556,11 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
     // the starting material nearest the arrow (or one already placed by an earlier step) stays put
     const groupsR = clusters(R.sort((a, b) => inFrame(f, boxOf(b)).t2 - inFrame(f, boxOf(a)).t2), boxOf, f, 0.6 * bond);
     const anchor = groupsR.find((gr) => gr.some((it) => placed.has(it))) ?? groupsR[0];
+    // (a step goes on from the scheme that made its starting material)
+    const from = (anchor ?? R).map((it) => producedBy.get(it)).find((s) => s && firstOf.has(s));
+    const first = from ? firstOf.get(from)! : st;
+    firstOf.set(st, first);
+    const start0 = rowStart.get(first);
     // a step that goes on from the end of the row above starts a new row: it stays on its own line
     let wrapped = false;
     if (anchor) {
@@ -510,7 +578,7 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
         }
       }
       if (!wrapped) f = { ...f, tail: at(f, q.t2 + ahead + g, focalS(anchor, f) ?? (q.s1 + q.s2) / 2) };
-      else if (rowStart !== null && f.u.x === 1 && f.u.y === 0) f = { ...f, tail: { x: rowStart, y: f.tail.y } };
+      else if (start0 !== undefined && f.u.x === 1 && f.u.y === 0) f = { ...f, tail: { x: start0, y: f.tail.y } };
     }
     // (between structures that stay: the arrow runs from the first to the last of them, as far as its text allows, else it stays as drawn)
     let pinnedL: number | null = null;
@@ -562,9 +630,9 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
 
     lineUp(wrapped ? groupsR.filter((gr) => gr !== anchor) : groupsR, -g, -1, 'reactants');
     // (the row's own starting materials: a wrapped step's anchor is the end of the row above, not where this row starts)
-    if (rowStart === null && f.u.x === 1 && f.u.y === 0) {
+    if (start0 === undefined && f.u.x === 1 && f.u.y === 0) {
       const here = wrapped && anchor ? R.filter((it) => !anchor.includes(it)) : R;
-      rowStart = here.length ? minOf(here.map((it) => boxOf(it).x1)) : f.tail.x;
+      rowStart.set(first, here.length ? minOf(here.map((it) => boxOf(it).x1)) : f.tail.x);
     }
     const groupsP = clusters(P.sort((a, b) => inFrame(f, boxOf(a)).t1 - inFrame(f, boxOf(b)).t1), boxOf, f, 0.6 * bond);
     lineUp(groupsP, L + g, 1, 'products');
@@ -657,23 +725,14 @@ export function applySchemePlan(doc: Doc, m: Measure, plan: SchemePlan, label = 
     const find = itemFinder(items);
     // (a locked figure's structures, text and arrows stay where they are, whatever the plan makes of the rest)
     const locked = figureHeld(doc).locked;
-    // (a structure's repeat brackets move with it: a repeat group is the atoms its brackets enclose,
-    // so brackets left behind would leave the group with fewer atoms, or none; outside review of #1285)
-    const groups = [...doc.shapes.values()].some((s) => s.kind === 'bracket' && s.repeat) ? repeatGroups(doc) : [];
-    const movedBrackets = new Set<number>();
+    // (a structure's repeat brackets move with it; outside review of #1285)
+    const move = structureMover(doc);
     for (const [ref, d] of plan.shifts) {
       if (Math.hypot(d.x, d.y) < 1e-9) continue;
       const it = find(ref);
       if (!it) continue;
       if (it.atoms.some((id) => locked.atoms.has(id)) || (it.caption !== undefined && locked.captions.has(it.caption)) || (it.shape !== undefined && doc.shapes.get(it.shape)?.locked)) continue;
-      if (it.atoms.length && groups.length) {
-        const mine = new Set(it.atoms);
-        for (const g of groups) {
-          if (!g.inner.length || !g.inner.every((id) => mine.has(id))) continue;
-          for (const sh of new Set([g.label, g.other])) if (!movedBrackets.has(sh.id) && !sh.locked) { movedBrackets.add(sh.id); moveItemShape(doc, sh.id, d, mine); }
-        }
-      }
-      if (it.atoms.length) doc.moveAtoms(it.atoms, d.x, d.y);
+      if (it.atoms.length) move(it.atoms, d, () => atomsShiftedBy(find, plan.shifts, d));
       else if (it.caption !== undefined) { const c = doc.captions.get(it.caption)!; doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y }); }
       else if (it.shape !== undefined) moveItemShape(doc, it.shape, d, atomsShiftedBy(find, plan.shifts, d));
     }

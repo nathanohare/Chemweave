@@ -40,7 +40,7 @@ import { chiralPrefs } from '../src/chem/chiral-flag';
 import { toMolfile } from '../src/chem/molfile';
 import { addMolfile } from '../src/io/chem-formats';
 import { labelGraph } from '../src/chem/labels';
-import { repeatGroups, expandNumbered } from '../src/chem/polymer';
+import { repeatGroups, expandNumbered, movedCuts } from '../src/chem/polymer';
 import { withLeftUnits, withRepeats } from '../src/ui/analysis-panel';
 import type { FragmentResult } from '../src/worker/chem-worker';
 
@@ -106,7 +106,7 @@ describe('the command line with a numbered repeat group (chemweavecoordinators #
     expect(s.formula).toBe('');
     expect(s.error).toMatch(/numbered repeat group/);
   }, 30000);
-  it('says why a structure is left out of a SMILES file, and that a Marvin document holds one unit of a group too big to draw out', async () => {
+  it('says why a structure is left out of a SMILES file, and that a CML file holds one unit of a group too big to draw out', async () => {
     const big = await smilesLines([{ name: 'Long', doc: butane('5000') }]);
     expect(big.data).toBe('');
     expect(big.notes.join('\n')).toMatch(/^Long: left out: .*numbered repeat group/);
@@ -116,8 +116,11 @@ describe('the command line with a numbered repeat group (chemweavecoordinators #
     expect(mol.notes.join('\n')).not.toMatch(/numbered repeat group/);
     expect((await writeDrawing({ name: 'Long', doc: butane('5000') }, 'mol')).notes.join('\n')).not.toMatch(/numbered repeat group/);
     expect((await writeDrawing({ name: 'Octane', doc: butane('3') }, 'mrv')).notes.join('\n')).not.toMatch(/numbered repeat group/);
-    // (a Marvin document from here has no brackets: the unit alone, which is said)
-    expect((await writeDrawing({ name: 'Long', doc: butane('5000') }, 'mrv')).notes.join('\n')).toMatch(/1 numbered repeat group written as one unit/);
+    // (a Marvin document keeps the unit with its count, a multiple group; a CML file has none: the unit alone, which is said)
+    const mrv = await writeDrawing({ name: 'Long', doc: butane('5000') }, 'mrv');
+    expect(mrv.notes.join('\n')).not.toMatch(/numbered repeat group/);
+    expect(String(mrv.data)).toMatch(/role="MultipleSgroup" atomRefs="a2 a3" title="5000"/);
+    expect((await writeDrawing({ name: 'Long', doc: butane('5000') }, 'cml')).notes.join('\n')).toMatch(/1 numbered repeat group written as one unit/);
     expect((await writeDrawing({ name: 'Butane', doc: butane('n') }, 'mol')).notes.join('\n')).not.toMatch(/numbered repeat group/);
   }, 30000);
   it('refuses a count too big to give a formula of whole numbers, rather than C2e+25 or Infinity', async () => {
@@ -174,14 +177,23 @@ describe('the command line with a numbered repeat group (chemweavecoordinators #
     three.edit('n', () => { const n = [...three.atoms.values()][2]; three.updateAtom(n.id, { z: 7, charge: 1 }); });
     expect((await structures(three))[0].charge).toBe(3);
   }, 30000);
-  it('counts only the numbered groups a Marvin document holds: none for empty brackets', async () => {
+  it('counts only the numbered groups a Marvin or CML file holds: none for empty brackets', async () => {
     const empty = butane('5000');
     // (a second pair of brackets labeled 4 round nothing, far from the structure)
     empty.edit('e', () => { const [l, r] = bracketsAround({ x1: 500, y1: 84, x2: 525, y2: 108 }, 'square'); empty.addShape(l); empty.addShape({ ...r, repeat: '4' }); });
-    expect((await writeDrawing({ name: 'Long', doc: empty }, 'mrv')).notes.join('\n')).toMatch(/^1 numbered repeat group written/m);
+    expect((await writeDrawing({ name: 'Long', doc: empty }, 'cml')).notes.join('\n')).toMatch(/^1 numbered repeat group written/m);
+    // (a Marvin document keeps the one round atoms, so nothing is said, and has no group for the empty brackets)
+    const mrv = await writeDrawing({ name: 'Long', doc: empty }, 'mrv');
+    expect(String(mrv.data).match(/role="MultipleSgroup"[^>]*/g)).toEqual(['role="MultipleSgroup" atomRefs="a2 a3" title="5000"/']);
+    expect(mrv.notes).toEqual([]);
   }, 30000);
-  it('leaves a count of 1 and a polymer\'s n as drawn', async () => {
-    for (const label of ['1', 'n']) expect((await structures(butane(label)))[0].formula, label).toBe('C4H10');
+  it('leaves a count of 1 as drawn, and gives a polymer\'s n as its repeat unit, not drawn out', async () => {
+    // n-butane, C4H10 (PubChem CID 7843)
+    expect((await structures(butane('1')))[0].formula).toBe('C4H10');
+    // (a polymer, as the Analysis panel gives it: the end groups and the unit with its letter, never
+    // butane, the one unit drawn; changed with the coordinators' structure-chemistry batch of 2026-12-21)
+    // polyethylene with methyl ends: C2H6 end groups, C2H4 unit (no source needed: CH3 + CH3 and CH2CH2 as drawn)
+    expect((await structures(butane('n')))[0].formula).toBe('C2H6(C2H4)n');
   }, 30000);
 });
 
@@ -195,9 +207,7 @@ async function panelNumbers(doc: Doc, props = true) {
   const ids = [...doc.atoms.keys()];
   const x = expandNumbered(doc, ids, groups);
   const raw = x ? toMolfile(x.doc, x.ids) : toMolfile(doc, ids);
-  const at = new Map(raw.map.map((id, k) => [id, k]));
-  const moved = new Map<number, [number, number]>();
-  for (const [bond, [p, q]] of x?.moved ?? []) { const i = at.get(p), j = at.get(q); if (i !== undefined && j !== undefined) moved.set(bond, [i, j]); }
+  const moved = movedCuts(x, raw);
   const ex = { ...raw, map: x ? raw.map.map((id) => (x.copies.has(id) ? -1 : id)) : raw.map, moved, left: x ? x.left : groups };
   const [r] = (await ask<'analyze'>({ type: 'analyze', mols: [{ molblock: ex.molblock, map: ex.map }] })).results;
   return withLeftUnits(doc, groups, ex, props ? r : { ...r, props: undefined }, async (molblock, cuts) => (await ask<'fragments'>({ type: 'fragments', molblock, cuts })).results);

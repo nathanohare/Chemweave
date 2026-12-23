@@ -4,6 +4,7 @@
 import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import { ToolWindow } from './tool-window';
+import { deleteCount, groupCount } from './sheet-lines';
 import type { Sheet } from '../sheet/workbook';
 import { Range, MAX_ROWS, MAX_COLS, colName } from '../sheet/refs';
 import {
@@ -14,6 +15,8 @@ import {
 export interface OutlineHost {
   readonly view: SheetView;
   edit(label: string, fn: (s: Sheet) => void, after?: () => Range): void;
+  /** One undoable change to a given sheet, showing or not; false when it (or its workbook) is gone. */
+  editSheet(s: Sheet, label: string, fn: (s: Sheet) => void, sel?: Range): boolean;
   flash(msg: string, ms?: number): void;
   /** The table around the selection: its cells and header row. */
   table(at?: { range: Range; active: { r: number; c: number } }): { data: Range; header: number | null } | null;
@@ -53,10 +56,14 @@ export class SheetOutline {
   group(x?: number, y?: number): void {
     const R = this.view.sel.range;
     const run = (axis: Axis) => {
-      const [a, b] = this.span(R, axis);
+      const sheet = this.view.sheet;
+      if (!sheet) return;
+      const used = axis === 'row' ? sheet.lastRow : sheet.lastCol;
+      const a = this.span(R, axis)[0], n = groupCount(R, axis, used), b = a + n - 1;
       let ok = true;
       this.host.edit(`Group ${axis === 'row' ? 'Rows' : 'Columns'}`, (s) => { ok = group(s, axis, a, b); });
       if (!ok) this.host.flash('An outline goes seven levels deep at most.');
+      else if (n < deleteCount(R, axis, used)) this.host.flash(`Only the first ${n.toLocaleString('en-US')} ${axis === 'row' ? 'rows' : 'columns'} selected are grouped. Select the rest again to group those too.`, 6000);
     };
     this.pickAxis(R, 'Group', run, x, y);
   }
@@ -123,20 +130,24 @@ export class SheetOutline {
   }
 
   settings(): void {
-    const s = this.view.sheet;
-    if (!s) return;
+    const s = this.view.sheet, wb = this.view.wb;
+    if (!s || !wb) return;
+    const sel = { ...this.view.sel.range };
     const w = new ToolWindow('Outline Settings');
+    w.bind(() => this.view.wb, wb, s);
     w.info('Where the summary rows and columns (the totals) are, beside their details.');
     const below = w.check('Summary rows below detail', !s.outline?.summaryAbove);
     const right = w.check('Summary columns to right of detail', !s.outline?.summaryLeft);
     const symbols = w.check('Show outline symbols', s.viewOpts?.outlineSymbols !== false);
     w.actions('Apply', () => {
-      this.host.edit('Outline Settings', (sh) => {
+      this.view.commitEdit();
+      // on the sheet the window was opened on, whichever sheet is showing now
+      this.host.editSheet(s, 'Outline Settings', () => {
         const o = { summaryAbove: below.checked ? undefined : true, summaryLeft: right.checked ? undefined : true };
-        setSummaryPlaces(sh, o.summaryAbove || o.summaryLeft ? o : null);
-        const v = { ...sh.viewOpts, outlineSymbols: symbols.checked ? undefined : false as const };
-        sh.setViewOpts(v);
-      });
+        setSummaryPlaces(s, o.summaryAbove || o.summaryLeft ? o : null);
+        const v = { ...s.viewOpts, outlineSymbols: symbols.checked ? undefined : false as const };
+        s.setViewOpts(v);
+      }, sel);
     });
     w.show();
   }

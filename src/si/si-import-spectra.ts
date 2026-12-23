@@ -14,21 +14,23 @@
 //
 // What can't be matched is listed (cid "") for the user to assign in the review window.
 
-import { cdxToCdxml } from '../io/cdx';
+import { readChemdrawObject } from '../io/chemdraw-object';
 import type { MolFacts } from './chem';
 import { peaks as reportPeaks } from './nmr';
+import { plainMinus } from '../chem/nmr/peak-details';
 import { reportNucleus } from './fields';
+import { headerEnd } from './blocks';
 import { type ImportedCompound, type ImportPlan } from './si-import';
 import type { ImportedSpectrum } from './si-import-apply';
 import { drawingLabels, drawingStructures, type StructureTools } from './si-import-structures';
-import { linePlain, toLines, type DocObject } from './si-import-read';
+import { isAxis, linePlain, numberLine, PAGE_NUMBER, stripDigits, toLines, type DocObject, type Line } from './si-import-read';
 import type { PdfPages } from './si-import-pdf';
 import { guarded, notAfter } from '../regex-behind';
 import { twoD } from './spectrum-2d';
 
 // a nucleus or another spectrum type named in a header or title
-// (the mass number in plain or superscript digits: "1H NMR" or "¹H NMR")
-const NUCLEUS_SRC = String.raw`(?<mass>[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\s*(?<el>[A-Z][a-z]?)(?:\s*\{\s*[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*[A-Z][a-z]?\s*\})?\s*-?\s*NMR\b`;
+// (the mass number in plain or superscript digits: "1H NMR" or "¹H NMR"; decoupled nuclei and dashes as si-import.ts NMR_HEAD)
+const NUCLEUS_SRC = String.raw`(?<mass>[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\s*(?<el>[A-Z][a-z]?)(?:\s*\{\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*)?[A-Z][a-z]?(?:\s*,\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*)?[A-Z][a-z]?)*\s*\})?(?:\s*(?:[-‐‑−]\s*)?|[–—]\s?|\s[–—]\s?(?=NMR\s?[(:]))NMR\b`;
 const TWO_D_SRC = String.raw`\b(?:2D\s+NMR|COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY)\b`;
 const HPLC_SRC = String.raw`\b(?:HPLC|SFC|chromatogram)\b`;
 const IR_SRC = String.raw`\bIR\s+spectrum\b|\bFT-?IR\b`;
@@ -72,13 +74,16 @@ export function typeFromText(text: string): string {
   return '';
 }
 
-/** ¹H or ¹³C (or ¹⁹F) from the numbers on a ppm axis: their range. */
+/**
+ * ¹H, ¹³C or ¹⁹F from the numbers on a ppm axis: their range, where it is one that only spectra of that
+ * nucleus are drawn over; '' where another's are too (−20 to 120 can be ³¹P or ¹³C, −100 to 0 ¹¹B or ²⁹Si).
+ */
 export function typeFromAxis(numbers: number[]): string {
   if (numbers.length < 3) return '';
   const lo = Math.min(...numbers), hi = Math.max(...numbers);
   if (lo >= -3 && hi <= 16) return '1H';
-  if (lo >= -20 && hi >= 90 && hi <= 260) return '13C';
-  if (lo <= -40 && hi <= 20) return '19F';
+  if (lo >= -20 && hi >= 160 && hi <= 260) return '13C';
+  if (lo <= -150 && hi <= 20) return '19F';
   return '';
 }
 
@@ -145,7 +150,7 @@ export function emfPeaks(data: Uint8Array): number[] {
   for (const col of columns) {
     const upward = col[0][2] === 900;
     const text = [...col].sort((a, b) => (upward ? b[1] - a[1] : a[1] - b[1])).map((c) => c[3]).join('');
-    const m = /^\s*(-?\d{1,3}\.\d{1,3})/.exec(text.replace(/−/g, '-'));
+    const m = /^\s*(-?\d{1,3}\.\d{1,3})/.exec(plainMinus(text.trim()));
     if (m) out.push(Number(m[1]));
   }
   return out;
@@ -201,7 +206,7 @@ export function bestByPeaks(peaks: number[], kind: string, compounds: ImportedCo
 function axisNumbers(texts: string[]): number[] {
   const out: number[] = [];
   for (let t of texts) {
-    t = t.trim().replace(/−/g, '-');
+    t = plainMinus(t.trim());
     if (/^-?\d{1,3}(?:\.\d{1,2})?$/.test(t)) out.push(Number(t));
   }
   return out;
@@ -283,7 +288,7 @@ export async function wordSpectra(plan: ImportPlan, tools: StructureTools): Prom
     for (const d of members) {
       if (d.kind !== 'chemdraw' || !d.cdx) continue;
       let cdxml: string;
-      try { cdxml = cdxToCdxml(d.cdx); } catch { continue; }
+      try { cdxml = readChemdrawObject(d.cdx, undefined, { pictures: false }).text; } catch { continue; }
       for (const l of drawingLabels(cdxml)) if (known.has(l)) labels.add(l);
       for (const s of drawingStructures(cdxml, tools)) if (s.atoms > 1 && !s.listed) mols.push(s.molblock);
     }
@@ -380,8 +385,12 @@ function pairedHeaders(objects: DocObject[], known: Set<string>): Map<DocObject,
 
 /** "1H NMR (CDCl3, 500 MHz)" from a header's pieces of text (as drawn: their own spaces kept). */
 function titleOf(texts: string[]): string {
-  const m = /[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*[A-Z][a-z]?(?:\{[^}]*\})?\s*NMR\s*\([^)]*\)/.exec(texts.join(''));
-  return m ? m[0].replace(/\s+/g, ' ').trim() : '';
+  const all = texts.join('');
+  const m = /[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*[A-Z][a-z]?(?:\{[^}]*\})?[\s\-‐‑–—−]*NMR\s*\([^)]*\)/.exec(all);
+  if (!m) return '';
+  // (to the bracket that closes the header's, after a solvent with brackets of its own: "((CD3)2SO, 500 MHz)")
+  const from = m[0].indexOf('('), header = all.slice(m.index, m.index + from + 200), close = headerEnd(header, from);
+  return (close >= 0 ? header.slice(0, close + 1) : m[0]).replace(/\s+/g, ' ').trim();
 }
 
 /**
@@ -409,7 +418,7 @@ const ID_THEN_NUCLEUS = /^\d{1,3}[A-Z]/;
 // a figure's, scheme's, table's or page's number written before the place ("Figure S1", "Fig. 2", "page S5"): not an ID
 const NUMBERED_BEFORE = /(?:^|[^\w])(?:Figures?|Figs?\.?|Schemes?|Tables?|Charts?|Pages?|pp?\.)\s*$/i;
 // a nucleus after a number ID, perhaps with a space ("1H NMR", "1 H NMR", "13 C{1H} NMR"): the number is its mass, not an ID
-const NUCLEUS_AFTER = /^\s?[A-Z][a-z]?(?:\s*\{[^}]*\})?\s*-?\s*NMR\b/;
+const NUCLEUS_AFTER = /^\s?[A-Z][a-z]?(?:\s*\{[^}]*\})?[\s\-‐‑–—−]*NMR\b/;
 
 /**
  * Where compound ID `cid` is written in `text` on its own (found by a plain text search, not a
@@ -443,10 +452,55 @@ export function findId(text: string, ids: string[]): string {
   return best ? best[1] : '';
 }
 
+/** A line of a spectrum's axis: its numbers, or the name of what they are ("f1 (ppm)", "min"). */
+const isAxisLine = (text: string): boolean => numberLine(text).length > 1 || AXIS_WORDS.has(text.toLowerCase()) || /\bppm\b/.test(text);
+
+/** The compound a short line of a spectrum's page names ("2a", "(S)-3", "3 in CDCl3"), '' for none: a plain number only on its own, and never in an axis. */
+function idOfLine(L: Line, ids: string[]): string {
+  const text = linePlain(L);
+  if (!/^[\w′'\-\s()±+−,]{1,40}$/.test(text) || isAxisLine(text)) return '';
+  const cid = findId(text, ids);
+  // (a number with anything but a stereo prefix or a solvent beside it is an integral, a coupling constant or an atom's number)
+  const beside = /^\d+$/.test(cid) ? text.replace(cid, '').replace(/\b(?:rac|ent|compound|product|in|CDCl3|CD2Cl2|CD3OD|CD3CN|D2O|C6D6|THF|DMSO|acetone|d\d{1,2}|[RSEZ])\b/gi, '') : '';
+  return /[\p{L}\p{N}]/u.test(beside) ? '' : cid;
+}
+
+interface PageLines { lines: Line[]; height: number }
+
+/**
+ * A page's number among its lines: at the foot (with no axis below it, as a tick of the other axis can have), or
+ * near the head or the foot when it goes up with the pages before and after it. "S3" at the head of a page can be
+ * a compound: with a page number at the foot, or no page to compare with, it is.
+ */
+function pageNumbers({ lines, height }: PageLines, prev: PageLines | null, next: PageLines | null): Set<Line> {
+  const plain = (L: Line): string => linePlain(L);
+  const isNumber = (t: string): boolean => PAGE_NUMBER.test(t) || /^(?=[ivxl])x{0,3}(?:ix|iv|v?i{0,3})$/.test(t);
+  const lowestAxis = Math.max(0, ...lines.filter((L) => isAxisLine(plain(L))).map((L) => L.base));
+  const foot = lines.filter((L) => L.base > 0.9 * height && L.base > lowestAxis && isNumber(plain(L)));
+  if (foot.length) return new Set(foot);
+  const value = (t: string): number => Number(/\d+/.exec(t)?.[0] ?? NaN);
+  const inStep = (L: Line, page: PageLines | null, by: number): boolean => !!page && page.lines.some((o) => Math.abs(o.base / page.height - L.base / height) < 0.02
+    && stripDigits(plain(o)) === stripDigits(plain(L)) && value(plain(o)) === value(plain(L)) + by);
+  return new Set(lines.filter((L) => (L.base < 0.12 * height || L.base > 0.85 * height) && PAGE_NUMBER.test(plain(L)) && (inStep(L, prev, -1) || inStep(L, next, 1))));
+}
+
+/** The type the ppm axis between `top` and `end` of a page tells ('' when there is none, or it is no axis in ppm). */
+function typeOnPage(lines: Line[], top: number, end: number): string {
+  const under = lines.filter((L) => L.base > top && L.base < end), own = under.map(linePlain);
+  // (a second axis, f2: a 2D spectrum's, which the numbers of one axis don't tell)
+  if (!own.some((t) => /\bppm\b/i.test(t)) || own.some((t) => /\bf2\b/i.test(t))) return '';
+  // (the lowest evenly spaced numbers: not the peaks' own above the spectrum, however many)
+  const axis = under.filter((L) => isAxis(linePlain(L))).reduce<Line | null>((a, b) => (a && a.base > b.base ? a : b), null);
+  return axis ? typeFromAxis(numberLine(linePlain(axis))) : '';
+}
+
 /** The spectra on a PDF SI's spectrum pages: each page cut at its headers (one picture per spectrum, trimmed to its ink), with the compound the header names. */
 export async function pdfSpectra(pdf: PdfPages, plan: ImportPlan, pages: number[], progress?: (done: number, total: number) => boolean | void): Promise<ImportedSpectrum[]> {
   const ids = plan.compounds.map((c) => c.cid).sort((a, b) => b.length - a.length);
   const out: ImportedSpectrum[] = [];
+  // the lines and height of a page, a spectrum's or not (null: there is none, or it can't be read)
+  const read = async (n: number): Promise<PageLines | null> => { try { return n < 1 ? null : { lines: toLines(await pdf.spans(n)), height: (await pdf.size(n))[1] }; } catch { return null; } };
+  let last: [number, PageLines | null] = [-1, null];
   for (let k = 0; k < pages.length; k++) {
     const n = pages[k];
     if (progress?.(k, pages.length) === false) return out;      // (stopped)
@@ -455,12 +509,20 @@ export async function pdfSpectra(pdf: PdfPages, plan: ImportPlan, pages: number[
     const [width, height] = size;
     const lines = toLines(spans);
     const headers = lines.filter((L) => { const t = linePlain(L); return HEADER.test(t) && t.length < 160; });
-    // (each different short line once)
-    const pageIds = new Set([...new Set(lines.map((L) => linePlain(L)))].filter((t) => /^[\w′'\-\s()±+−,]{1,40}$/.test(t)).map((t) => findId(t, ids)).filter(Boolean));
+    // (the pages before and after it in the SI tell its page number and its running foot)
+    const before = last[0] === n - 1 ? last[1] : await read(n - 1);
+    const after = await read(n + 1);
+    last = [n, { lines, height }];
+    const numbers = pageNumbers({ lines, height }, before, after);
+    const pageIds = new Set(lines.filter((L) => !numbers.has(L)).map((L) => idOfLine(L, ids)).filter(Boolean));
     const left = spans.length ? Math.min(...spans.map((s) => s.x0)) : 36;
     const right = spans.length ? Math.max(...spans.map((s) => s.x1)) : 576;
-    const bottomText = lines.filter((L) => L.base > 0.9 * height);    // (page numbers, footers)
-    const pageBottom = bottomText.length ? Math.min(...bottomText.map((L) => L.base - L.size)) : height - 20;
+    // (page numbers and footers, not the spectrum's own axis, which on a full-page spectrum is as low)
+    const around = new Set([before, after].flatMap((p) => (p ? p.lines.filter((L) => L.base > 0.9 * p.height).map((L) => stripDigits(linePlain(L))) : [])));
+    const bottomText = lines.filter((L) => L.base > 0.9 * height);
+    const footers = bottomText.filter((L) => { const t = linePlain(L); return numbers.has(L) || (!isAxisLine(t) && !PAGE_NUMBER.test(t) && around.has(stripDigits(t))); });
+    const own = bottomText.filter((L) => !footers.includes(L)).map((L) => Math.min(height, L.base + 0.4 * L.size + 2));
+    const pageBottom = footers.length ? Math.min(...footers.map((L) => L.base - L.size)) : Math.max(height - 20, ...own);
     const heads = headers.length ? headers : [null];
     for (let h = 0; h < heads.length; h++) {
       const head = heads[h];
@@ -475,7 +537,7 @@ export async function pdfSpectra(pdf: PdfPages, plan: ImportPlan, pages: number[
       let cid = title ? findId(title, ids) : '';
       let how = cid ? 'by the ID in its header' : '';
       if (!cid && pageIds.size === 1) [cid, how] = [[...pageIds][0], 'by the compound label on its page'];
-      out.push(newSpectrum('pdf', cut.data, typeFromText(title) || 'Other NMR', { cid, where: `page ${n}`, title, how, shows_structure: true, ext: cut.ext }));
+      out.push(newSpectrum('pdf', cut.data, typeFromText(title) || typeOnPage(lines, top, end) || 'Other NMR', { cid, where: `page ${n}`, title, how, shows_structure: true, ext: cut.ext }));
     }
   }
   progress?.(pages.length, pages.length);

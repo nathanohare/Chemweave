@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 //
 // Chairs that show their configuration by their shape alone (no depths, as another program's file
-// gives them) are given wedges in a CDXML or CDX file for other programs and read back plain
-// (the maintainer's choice). A structure with several chairs linked in a chain, a sugar chain
+// gives them) were given wedges in a CDXML or CDX file for other programs by earlier versions, and
+// such a file is read back plain (the maintainer's choice). A structure with several chairs linked in a chain, a sugar chain
 // drawn as chairs, read one of its chairs as its mirror image depending on which atom the reading started
 // from: the chair further along was read where the first chair's redrawing had turned it, and a
 // chair turned on the page can read as its mirror image. So the file's wedges didn't match the
@@ -29,6 +29,7 @@ import { cdxmlToCdx, cdxToCdxml } from '../src/io/cdx';
 import { cdxmlDrawing } from '../src/io/clipboard';
 import { drawnDepthWedges } from '../src/chem/ring-views';
 import { toMolfile } from '../src/chem/molfile';
+import { wedgedChairCdxml } from './chair-wedge-files';
 import { templateById, placeTemplate, freePlacement } from '../src/chem/templates';
 
 const BETA_GLUCOSE = 'C([C@@H]1[C@H]([C@@H]([C@H]([C@@H](O1)O)O)O)O)O';
@@ -154,7 +155,11 @@ describe('a chain of sugars drawn as chairs', () => {
     const doc = sugarChain(TURNS);
     expect(stereoBonds(doc)).toBe(0);
     const xml = writeCdxml(doc);
-    expect(xml).toMatch(/Display="Wedge/);
+    expect(xml).not.toMatch(/Display="(Wedge|WedgedHash)/);
+    const old = wedgedChairCdxml(doc);
+    expect(old).toMatch(/Display="Wedge/);
+    expect(stereoBonds(readCdxml(old).doc)).toBe(0);
+    expect(looks(readCdxml(old).doc)).toBe(looks(doc));
     const back = readCdxml(xml).doc;
     expect(stereoBonds(back)).toBe(0);
     expect(looks(back)).toBe(looks(doc));

@@ -5,7 +5,7 @@
 // extension of a worksheet), so they come back in either program.
 
 import type { Range } from './refs';
-import { parseRange, rangeName, quoteSheet, keyOf } from './refs';
+import { parseRange, rangeName, quoteSheet, keyOf, MAX_ROWS, MAX_COLS } from './refs';
 import { maxOf, minOf } from './values';
 
 export type SparkKind = 'line' | 'column' | 'winloss';
@@ -74,8 +74,28 @@ let nextId = 1;
 export function newSparkId(): number { return nextId++; }
 export function seenSparkId(id: number): void { if (id >= nextId) nextId = id + 1; }
 
-/** A group made from one block of data and the cells to put the sparklines in (one each along its rows or columns). */
-export function makeSparklines(kind: SparkKind, data: Range, place: Range, sheet?: string): SparklineGroup | string {
+/** The most sparklines one group is made with (each is drawn and saved on its own). */
+export const MAX_SPARKLINES = 100000;
+
+/**
+ * A group made from one block of data and the cells to put the sparklines in (one each along its rows or columns).
+ * `used`: the last row and column in use on the data's sheet. Whole columns of both (data in C:F, sparklines
+ * in G:G) get one for each row down to the last in use, not one for each of the sheet's million rows; whole rows likewise.
+ */
+export function makeSparklines(kind: SparkKind, data: Range, place: Range, sheet?: string, used?: { row: number; col: number }): SparklineGroup | string {
+  if (place.r1 !== place.r2 && place.c1 !== place.c2) return 'Put the sparklines in one row or one column of cells.';
+  if (used && place.c1 === place.c2 && place.r2 === MAX_ROWS - 1 && data.r2 === MAX_ROWS - 1 && place.r1 === data.r1) {
+    const r2 = Math.max(data.r1, Math.min(data.r2, used.row));
+    data = { ...data, r2 }; place = { ...place, r2 };
+  }
+  if (used && place.r1 === place.r2 && place.c2 === MAX_COLS - 1 && data.c2 === MAX_COLS - 1 && place.c1 === data.c1) {
+    const c2 = Math.max(data.c1, Math.min(data.c2, used.col));
+    data = { ...data, c2 }; place = { ...place, c2 };
+  }
+  // (counted before any cell is listed: a whole column, B:B, for a few rows of data is a million cells)
+  const count = (place.r2 - place.r1 + 1) * (place.c2 - place.c1 + 1);
+  if (count > 1 && count !== data.r2 - data.r1 + 1 && count !== data.c2 - data.c1 + 1) return 'The place for the sparklines needs one cell for each row (or column) of the data.';
+  if (count > MAX_SPARKLINES) return `Choose at most ${MAX_SPARKLINES.toLocaleString('en-US')} cells for one group of sparklines.`;
   const cells: { row: number; col: number }[] = [];
   for (let r = place.r1; r <= place.r2; r++) for (let c = place.c1; c <= place.c2; c++) cells.push({ row: r, col: c });
   const rows = data.r2 - data.r1 + 1, cols = data.c2 - data.c1 + 1;
@@ -88,9 +108,7 @@ export function makeSparklines(kind: SparkKind, data: Range, place: Range, sheet
   else if (place.c1 === place.c2 && cells.length === rows) pieces = cells.map((_, i) => ({ r1: data.r1 + i, c1: data.c1, r2: data.r1 + i, c2: data.c2 }));
   else if (place.r1 === place.r2 && cells.length === cols) pieces = cells.map((_, i) => ({ r1: data.r1, c1: data.c1 + i, r2: data.r2, c2: data.c1 + i }));
   else if (cells.length === rows) pieces = cells.map((_, i) => ({ r1: data.r1 + i, c1: data.c1, r2: data.r1 + i, c2: data.c2 }));
-  else if (cells.length === cols) pieces = cells.map((_, i) => ({ r1: data.r1, c1: data.c1 + i, r2: data.r2, c2: data.c1 + i }));
-  else return 'The place for the sparklines needs one cell for each row (or column) of the data.';
-  if (place.r1 !== place.r2 && place.c1 !== place.c2) return 'Put the sparklines in one row or one column of cells.';
+  else pieces = cells.map((_, i) => ({ r1: data.r1, c1: data.c1 + i, r2: data.r2, c2: data.c1 + i }));
   return { id: newSparkId(), kind, items: cells.map((c, i) => ({ ...c, data: ref(pieces[i]) })), ...SPARK_DEFAULTS };
 }
 

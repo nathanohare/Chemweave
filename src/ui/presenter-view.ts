@@ -10,13 +10,17 @@ import { isTauri } from '@tauri-apps/api/core';
 import type { Deck } from '../deck/deck';
 import { Player } from '../deck/playback';
 import { paintSlide } from '../deck/slide-view';
-import { ShowLink, AUDIENCE, deckData, clockText, type ShowMessage } from '../deck/show-link';
+import { ShowLink, AUDIENCE, deckData, newLabels, clockText, type ShowMessage } from '../deck/show-link';
 import { onImageReady } from '../render/images';
+import { onStereoWorkedOut } from '../chem/off-screen-stereo';
+import { labelledPaint, repaintWhenLabels, type LabelledPaint } from './labelled-paint';
 import { followLink } from './links-ui';
 import { ShowActions } from './show-actions';
+import { ShowGrid } from './show-grid';
 import { ShowInk, type Stroke } from './show-ink';
 import { askKeepInk, systemShortcut, type ShowOptions } from './present';
 import { shownDeck, type ShownDeck } from '../deck/shown-deck';
+import { modalWindowOpen } from './window-drop';
 
 /** Where the audience's slides went. */
 type Audience = 'other-screen' | 'window' | 'none';
@@ -68,6 +72,13 @@ export class PresenterView {
 
   private actions: ShowActions | null = null;
   private ink: ShowInk | null = null;
+  /** Every slide to pick from, over this window alone (the audience goes on seeing its slide). */
+  private grid: ShowGrid | null = null;
+  /** The audience's window was last told to look round a canvas slide. */
+  private looked = false;
+  /** A drag looking round: where the pointer was, and whether it has moved yet. */
+  private drag: { x: number; y: number; moved: boolean } | null = null;
+  private dragged = false;
 
   /** Called when the show ends (with the slide it ended on, to edit next, and the presentation it showed). */
   onEnd: (index: number, shown: ShownDeck | null) => void = () => {};
@@ -76,6 +87,13 @@ export class PresenterView {
 
   constructor() {
     onImageReady(() => { if (this.root) { this.player?.refresh(); this.paintNext(); } });
+    repaintWhenLabels(() => true, () => (this.root && this.nextPicture ? [this.nextPicture] : []));
+    onStereoWorkedOut(() => {
+      if (!this.root) return;
+      this.player?.labelsCame();
+      // (they come in many answers for a large presentation: sent on together)
+      this.labelsTimer ??= setTimeout(() => { this.labelsTimer = null; this.sendLabels(); }, 100);
+    });
   }
 
   get running(): boolean {
@@ -86,6 +104,7 @@ export class PresenterView {
   async start(deck: Deck, from = 0, opts: ShowOptions = {}): Promise<void> {
     if (this.root) return;
     this.deck = deck;
+    this.sentLabels = null;
     this.showId = Math.random().toString(36).slice(2, 10);
     this.blank = null;
     this.typed = '';
@@ -138,6 +157,7 @@ export class PresenterView {
       if (kb) { if (!this.blank) this.actions?.fly(Number(kb.dataset.pvKey), true); return; }
       if ((e.target as HTMLElement).closest('.show-tools')) return;
       if ((e.target as HTMLElement).closest('.pv-cur')) {
+        if (this.dragged) { this.dragged = false; return; }
         const r = this.els.canvas.getBoundingClientRect();
         if (!this.blank && this.actions?.click(e.clientX - r.left, e.clientY - r.top)) return;
         this.next();
@@ -147,6 +167,7 @@ export class PresenterView {
       const r = this.els.canvas.getBoundingClientRect();
       this.els.canvas.style.cursor = !this.blank && this.actions?.clickable(e.clientX - r.left, e.clientY - r.top) ? 'pointer' : '';
     });
+    this.lookByHand();
     this.els.cur.addEventListener('contextmenu', (e) => { e.preventDefault(); this.prev(); });
     const player = (this.player = new Player(this.els.canvas, deck, '#111317'));
     player.order = opts.order ?? null;
@@ -154,25 +175,27 @@ export class PresenterView {
     player.noAnimation = !!opts.noAnimation;
     player.noNarration = !!opts.noNarration;
     player.useTimings = !opts.manual;
-    player.onAuto = (i, done) => this.link?.send({ kind: 'go', i, done, transition: true });
-    player.onPastEnd = () => { if (opts.loop) { player.show(player.first, { transition: true }); this.link?.send({ kind: 'go', i: player.first }); } else this.setBlank('end'); };
-    // (a zoom's box goes to the audience in slide points, as taps do: its window may be another shape)
-    const inSlide = (r: { x1: number; y1: number; x2: number; y2: number }) => {
-      const at = player.slidePlace, k = at.k || 1;
+    player.onAuto = (i, done) => this.link?.send({ kind: 'go', i, done, transition: true, ...(player.position >= 0 ? { pos: player.position } : {}) });
+    player.onPastEnd = () => { if (opts.loop || opts.kiosk) { player.show(player.first, { transition: true }); this.link?.send({ kind: 'go', i: player.first, transition: true, ...(player.order ? { pos: 0 } : {}) }); } else this.setBlank('end'); };
+    // (a zoom's box goes to the audience in points on the slide it was played from, as taps do: its window may be another shape)
+    const inSlide = (r: { x1: number; y1: number; x2: number; y2: number }, at: { x: number; y: number; k: number }) => {
+      const k = at.k || 1;
       return { x1: (r.x1 - at.x) / k, y1: (r.y1 - at.y) / k, x2: (r.x2 - at.x) / k, y2: (r.y2 - at.y) / k };
     };
     const actions = (this.actions = new ShowActions(deck, player, this.els.canvas, {
-      go: (i) => this.go(i, false), next: () => this.next(), prev: () => this.prev(), end: () => this.stop(), open: (link) => void followLink(link),
-      zoomed: (i, rect, out) => this.link?.send({ kind: 'zoom', i, rect: inSlide(rect), out }),
+      go: (i, pos) => this.go(i, false, pos), next: () => this.next(), prev: () => this.prev(), end: () => this.stop(), open: (link) => void followLink(link),
+      zoomed: (i, rect, out, at, id) => this.link?.send({ kind: 'zoom', i, rect: inSlide(rect, at), out, ...(id !== undefined ? { id } : {}) }),
       tapped: (x, y) => this.link?.send({ kind: 'tap', x, y }),
       flew: (key, go) => this.link?.send({ kind: 'fly', key, go }),
+      grid: () => this.openGrid(),
+      look: () => this.sendLook(),
     }));
     const ink = (this.ink = new ShowInk(this.els.cur, this.els.canvas, {
       slide: () => player.i, place: () => player.slidePlace,
       changed: (i, strokes) => this.link?.send({ kind: 'ink', i, strokes }),
       laser: (p) => this.link?.send({ kind: 'laser', p }),
     }));
-    player.onChange = () => { actions.noteSlide(player.i); ink.paint(); this.update(); };
+    player.onChange = () => { actions.noteSlide(player.i); ink.paint(); this.sendLook(); this.update(); };
     window.addEventListener('keydown', this.keyHandler, true);
     this.sizer.observe(this.els.cur);
     this.sizer.observe(this.els.nextBox);
@@ -207,6 +230,10 @@ export class PresenterView {
     const ink = this.ink?.any ? this.ink.all() : null;
     this.ink = null;
     this.actions = null;
+    this.grid?.remove();
+    this.grid = null;
+    this.drag = null;
+    this.looked = this.dragged = false;
     window.removeEventListener('keydown', this.keyHandler, true);
     this.sizer.disconnect();
     clearInterval(this.tick);
@@ -253,6 +280,16 @@ export class PresenterView {
     this.update();
   }
 
+  /** The labels each slide was last sent to the audience's window with (its stereo.version); null: no presentation sent yet. */
+  private sentLabels: Map<number, number> | null = null;
+  private labelsTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The labels that came after the presentation was sent, to the audience's window: it has no chemistry engine of its own. */
+  private sendLabels(): void {
+    if (!this.root || !this.deck || !this.sentLabels) return;
+    const slides = newLabels(this.deck, this.sentLabels);
+    if (slides.length) this.link?.send({ kind: 'labels', slides });
+  }
+
   /** A message from the audience's window. */
   private heard(m: ShowMessage): void {
     if (!this.deck || !this.player) return;
@@ -261,8 +298,12 @@ export class PresenterView {
       // shown as open again, where it was)
       this.player.quiet = true;
       if (this.audience === 'none') { this.audience = this.audienceWhere; this.update(); }
+      // (it opens with nothing moving, so this one stops moving too: one click then does the same in both)
+      this.player.settle();
+      newLabels(this.deck, (this.sentLabels = new Map()));
       this.link?.send({ kind: 'deck', deck: deckData(this.deck, { order: this.player.order, noAnimation: this.player.noAnimation, useTimings: this.player.useTimings, noNarration: this.player.noNarration }), i: this.player.i, done: this.player.reached, ...(this.player.showPos >= 0 ? { pos: this.player.showPos } : {}) });
       if (this.blank) this.link?.send({ kind: 'blank', how: this.blank });
+      if (this.player.lookingRound) this.link?.send({ kind: 'look', view: { ...this.player.freeView! } });
       for (const [i, strokes] of this.ink?.all() ?? []) this.link?.send({ kind: 'ink', i, strokes });
     } else if (m.kind === 'key') {
       if (m.key === 'click') this.next();
@@ -334,16 +375,69 @@ export class PresenterView {
     this.player?.show(i, pos !== undefined ? { pos } : {});
   }
 
+  /** Tell the audience's window what a canvas slide is being looked round at here, or (once) that the show is back. */
+  private sendLook(): void {
+    const view = this.player?.lookingRound ? this.player.freeView : null;
+    if (!view && !this.looked) return;
+    this.looked = !!view;
+    this.link?.send({ kind: 'look', view: view ? { ...view } : null });
+  }
+
+  /** While looking round a canvas slide (a Look Around button): a drag moves the view and the wheel zooms, as in the slide show. */
+  private lookByHand(): void {
+    const cur = this.els.cur;
+    cur.addEventListener('pointerdown', (e) => {
+      this.dragged = false;
+      if (e.button !== 0 || this.blank || !this.player?.lookingRound || (e.target as HTMLElement).closest('.show-tools')) return;
+      if (this.ink && this.ink.tool !== 'arrow' && this.ink.tool !== 'laser') return;
+      this.drag = { x: e.clientX, y: e.clientY, moved: false };
+    });
+    cur.addEventListener('pointermove', (e) => {
+      const d = this.drag;
+      if (!d || !(e.buttons & 1)) return;
+      const dx = e.clientX - d.x, dy = e.clientY - d.y;
+      if (!d.moved && Math.hypot(dx, dy) < 5) return;
+      this.drag = { x: e.clientX, y: e.clientY, moved: true };
+      this.player?.panBy(dx, dy);
+    });
+    const end = () => { if (this.drag?.moved) this.dragged = true; this.drag = null; };
+    cur.addEventListener('pointerup', end);
+    cur.addEventListener('pointercancel', end);
+    cur.addEventListener('wheel', (e) => {
+      if (this.blank || !this.player?.lookingRound) return;
+      e.preventDefault();
+      const r = this.els.canvas.getBoundingClientRect();
+      this.player.zoomAt(Math.exp(-(e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY) * 0.0015), e.clientX - r.left, e.clientY - r.top);
+    }, { passive: false });
+  }
+
+  /** Every slide in the show as a picture to pick (a Slide Picker button, G), over this window: the audience sees the slide picked. */
+  private openGrid(): void {
+    if (!this.root || !this.deck || !this.player || this.grid) return;
+    this.grid = new ShowGrid(this.root, this.deck, this.player, (i, pos) => {
+      this.go(i, true, pos);
+      // (a Canvas slide picked opens to look round it freely, as in the slide show)
+      this.player?.startLookRound();
+    }, () => { this.grid = null; this.root?.focus(); });
+  }
+
   private onKey(e: KeyboardEvent): void {
     if (!this.root || systemShortcut(e)) return;
+    // (but a question over the show, whether to open a link's file, has the keys until it is answered;
+    // a tool window left open behind the show has none of them)
+    if (modalWindowOpen()) return;
     e.preventDefault();
     e.stopPropagation();
+    if (this.grid) { this.grid.key(e); return; }
     if (this.ink?.key(e)) return;
     const k = e.key;
     if (/^[0-9]$/.test(k)) { this.typed += k; return; }
     if (k === 'Enter' && this.typed) { this.go(Number(this.typed) - 1); this.typed = ''; return; }
     this.typed = '';
-    if (k === 'Escape') this.stop();
+    if (k === 'Escape') {
+      // (looking round a canvas slide: back to the show first, as in the slide show; the audience's window glides back with this one)
+      if (this.player?.lookBack()) this.sendLook(); else this.stop();
+    }
     else if (['ArrowRight', 'ArrowDown', ' ', 'Enter', 'PageDown', 'n', 'N'].includes(k)) this.next();
     else if (['ArrowLeft', 'ArrowUp', 'Backspace', 'PageUp', 'p', 'P'].includes(k)) this.prev();
     else if (k === 'Home') this.go(this.player!.first);
@@ -352,6 +446,11 @@ export class PresenterView {
     else if (k === 'End') this.go(this.player!.last, true, this.player!.lastPos);
     else if (k === 'b' || k === 'B' || k === '.') this.setBlank(this.blank === 'black' ? null : 'black');
     else if (k === 'w' || k === 'W' || k === ',') this.setBlank(this.blank === 'white' ? null : 'white');
+    else if (k === 'g' || k === 'G') this.openGrid();
+    else if (this.blank) return;
+    else if (k === 'l' || k === 'L') this.player?.startLookRound();
+    else if (k === '+' || k === '=') this.player?.zoomAt(1.25);
+    else if (k === '-' || k === '_') this.player?.zoomAt(0.8);
   }
 
   private clock(): void {
@@ -415,7 +514,11 @@ export class PresenterView {
     this.paintNext();
   }
 
+  /** The next slide's picture as last painted (none past the last slide). */
+  private nextPicture: LabelledPaint | null = null;
+
   private paintNext(): void {
+    this.nextPicture = null;
     if (!this.root || !this.deck || !this.player) return;
     // the next slide the show plays (hidden slides are skipped)
     const d = this.deck, now = this.player.i;
@@ -442,7 +545,8 @@ export class PresenterView {
       ctx.fillText('End of slide show', 12, 24);
       return;
     }
-    paintSlide(c, w, h, window.devicePixelRatio || 1, d.page(i, Math.max(0, nextKey)), d.docOf(i), '#111317');
+    this.nextPicture = labelledPaint(() => d.slides[i] && d.docOf(i), () => paintSlide(c, w, h, window.devicePixelRatio || 1, d.page(i, Math.max(0, nextKey)), d.docOf(i), '#111317'));
+    this.nextPicture();
   }
 
   private async fullscreen(on: boolean): Promise<void> {

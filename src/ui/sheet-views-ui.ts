@@ -3,6 +3,7 @@
 
 import type { SheetView } from './sheet-view';
 import { ToolWindow } from './tool-window';
+import { askConfirm } from './confirm';
 import type { Sheet } from '../sheet/workbook';
 import { captureView, applyView, type SheetViewOpts } from '../sheet/views';
 
@@ -46,7 +47,7 @@ export class SheetViews {
     const s = this.view.sheet;
     if (!s) return;
     const shown = s.viewOpts?.[what] !== false;
-    this.set(what === 'gridlines' ? (shown ? 'Hide gridlines' : 'Show gridlines') : (shown ? 'Hide headings' : 'Show headings'), { [what]: shown ? false : undefined });
+    this.set(what === 'gridlines' ? (shown ? 'Hide Gridlines' : 'Show Gridlines') : (shown ? 'Hide Headings' : 'Show Headings'), { [what]: shown ? false : undefined });
   }
 
   toggleFormulaBar(): void {
@@ -60,6 +61,7 @@ export class SheetViews {
     const wb = this.view.wb, s = this.view.sheet;
     if (!wb || !s) return;
     const w = new ToolWindow('Custom Views', 'custom-views');
+    w.bind(() => this.view.wb, wb);
     const list = document.createElement('select');
     list.size = 8;
     list.className = 'cv-list';
@@ -71,7 +73,7 @@ export class SheetViews {
     };
     w.body.append(list);
     w.info('A view saves the visible sheet and view mode (Normal, Page Layout, Page Break Preview), and optionally hidden rows and columns, filters and print settings.');
-    const show = w.button('Show', () => {
+    const show = w.button('Show', w.guarded(() => {
       const v = wb.customViews[list.selectedIndex];
       if (!v) return;
       let to: Sheet | undefined;
@@ -83,15 +85,22 @@ export class SheetViews {
       if (a) this.view.selectCell(a[0], a[1]);
       this.view.refresh();
       this.view.focus();
-    }, 'primary');
+    }), 'primary');
     list.addEventListener('dblclick', () => show.click());
-    w.button('Add…', () => { w.close(); this.addView(); });
-    const del = w.button('Delete', () => {
+    w.button('Add…', w.guarded(() => { w.close(); this.addView(); }));
+    let asking = false;
+    const del = w.button('Delete', w.guarded(() => void (async () => {
       const v = wb.customViews[list.selectedIndex];
-      if (!v || !confirm(`Delete the view "${v.name}"?`)) return;
+      if (!v || asking) return;
+      asking = true;
+      const yes = await askConfirm(`Delete the view "${v.name}"?`, 'Delete');
+      asking = false;
+      if (!yes) return;
+      // (another file may be showing by the time the answer comes)
+      if (this.view.wb !== wb || !wb.customViews.includes(v)) return;
       this.host.edit('Delete View', () => wb.setCustomViews(wb.customViews.filter((x) => x !== v)));
       fill();
-    });
+    })()));
     w.button('Close', () => w.close());
     fill();
     w.show();
@@ -102,15 +111,18 @@ export class SheetViews {
     const wb = this.view.wb;
     if (!wb) return;
     const w = new ToolWindow('Add View');
+    w.bind(() => this.view.wb, wb);
     const name = w.text('Name', '');
     const g = w.group('Include in view');
     const print = w.check('Print settings', true, g);
     const hidden = w.check('Hidden rows, columns and filter settings', true, g);
-    w.actions('Save View', () => {
+    w.actions('Save View', async () => {
       const n = name.value.trim();
       if (!n) return 'Give the view a name.';
       const was = wb.customViews.find((v) => v.name.toLowerCase() === n.toLowerCase());
-      if (was && !confirm(`A view named "${was.name}" exists. Replace it?`)) return false;
+      if (was && !await askConfirm(`A view named "${was.name}" exists. Replace it?`, 'Replace')) return false;
+      // (another file may be showing by the time the answer comes)
+      if (this.view.wb !== wb || (was && !wb.customViews.includes(was))) return undefined;
       const active = this.view.sheet!;
       const v = captureView(wb, n, {
         printSettings: print.checked, hiddenAndFilters: hidden.checked,

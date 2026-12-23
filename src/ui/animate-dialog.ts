@@ -7,7 +7,7 @@
 
 import type { Doc, MorphStep } from '../model';
 import type { Rect, Vec } from '../geom';
-import { planOf, buildSteps, keepsMorph, savedMorph, setTurnMorph, stepSummary, Clip, DEFAULT_TIMING, gifDelayMs, type Plan, type Step, type Timing } from '../morph/clip';
+import { planOf, buildSteps, keepsMorph, savedMorph, turnedAtoms, setTurnMorph, stepSummary, Clip, DEFAULT_TIMING, gifDelayMs, type Plan, type Step, type Timing } from '../morph/clip';
 import { frame, framesSavedText, type FrameOptions } from '../morph/frame';
 import { paintFrame, framesBox } from '../morph/paint';
 import type { MScene } from '../morph/scene';
@@ -33,9 +33,12 @@ export function keepMorph(hooks: AnimateHooks, plan: Plan, i: number, m: MorphSt
   if (arrow !== null) { hooks.setMorph(arrow, m); return; }
   if (!keepsMorph(plan, i)) return;
   const doc = hooks.doc();
+  // (an atom of a structure beside the redrawn one is itself in both groups: its pair with itself is not one to keep)
+  const pairs = m?.pairs?.filter(([a, b]) => a !== b);
+  const kept = m && pairs ? { ...m, pairs } : m;
   // (the structure before the sign holds the step before's pairing when that was a turn step too: not taken off)
   const holdsEarlier = i > 0 && plan.arrows[i - 1] === null && keepsMorph(plan, i - 1);
-  doc.edit('Animation Pairing', () => setTurnMorph(doc, plan.groups[i + 1], m, holdsEarlier ? [] : plan.groups[i]));
+  doc.edit('Animation Pairing', () => setTurnMorph(doc, turnedAtoms(plan, i), kept, holdsEarlier ? [] : plan.groups[i].filter((id) => !plan.groups[i + 1].includes(id))));
 }
 
 /**
@@ -62,6 +65,8 @@ export interface AnimateHooks {
   flash(msg: string): void;
   /** The drawing is a slide, so the clip can go on it. */
   onSlide(): boolean;
+  /** The slide being edited (null off a presentation): one slide, or one presentation's, is told from another by it. */
+  slide(): object | null;
   /** Put a video (MP4, with its first frame as a PNG) or, failing that, an animated GIF on the slide. */
   putOnSlide(clip: { mp4?: Uint8Array; still: Uint8Array; gif?: Uint8Array; w: number; h: number }): void;
 }
@@ -120,6 +125,11 @@ function piText(sm: { piLost: [string, string][]; piGained: [string, string][] }
   return ` π bonds lost: ${sm.piLost.length ? list(sm.piLost) : 'none'}. Gained: ${sm.piGained.length ? list(sm.piGained) : 'none'}.`;
 }
 
+/** A clip on a slide shows its first frame until it plays: with no picture of it, it can't go there. */
+function noFrame(): never {
+  throw new Error('no picture of its first frame could be made. Try a smaller width.');
+}
+
 export class AnimateDialog {
   private d: HTMLDialogElement | null = null;
   private plan: Plan = { groups: [], arrows: [], kinds: [], poses: [] };
@@ -147,6 +157,8 @@ export class AnimateDialog {
   private previewPane!: HTMLDivElement;
   private pairPane!: HTMLDivElement;
   private side!: HTMLDivElement;
+  /** The buttons that make a file or a clip: off while one of them is at work. */
+  private makers: HTMLButtonElement[] = [];
 
   constructor(private hooks: AnimateHooks) {}
 
@@ -301,15 +313,16 @@ export class AnimateDialog {
     const exp = button('Export Pairing…', 'Save the pairing as a cdxmorph .mapping.json');
     exp.addEventListener('click', () => void this.exportMapping());
     const png = button('Save PNG Frames…', 'Every frame as a PNG picture, in one zip');
-    png.addEventListener('click', () => void this.savePngs());
+    png.addEventListener('click', () => void this.making(() => this.savePngs()));
     const mp4 = button('Save MP4…', 'A video, for PowerPoint, Keynote, Word or the web');
-    mp4.addEventListener('click', () => void this.saveMp4());
+    mp4.addEventListener('click', () => void this.making(() => this.saveMp4()));
     const gif = button('Save GIF…');
-    gif.addEventListener('click', () => void this.saveGif());
+    gif.addEventListener('click', () => void this.making(() => this.saveGif()));
     const slide = button('Insert on Slide', 'Add the clip to this slide as a video that plays in the slide show (and in PowerPoint)');
-    slide.addEventListener('click', () => void this.putOnSlide());
+    slide.addEventListener('click', () => void this.making(() => this.putOnSlide()));
     slide.hidden = !this.hooks.onSlide();
     (this.hooks.onSlide() ? slide : gif).classList.add('primary');
+    this.makers = [png, mp4, gif, slide];
     const close = button('Close');
     close.addEventListener('click', () => this.close());
     actions.append(imp, exp, el('span', 'spacer'), png, mp4, gif, slide, close);
@@ -543,6 +556,8 @@ export class AnimateDialog {
       const sh = parseList(shiftIn.value, 3);
       if (sh.length) mm.shifts = sh as [number, number, number][];
       const sl = parseList(slideIn.value, 4);
+      // (as a mapping file's is refused: a bond slid onto itself moves nothing)
+      for (const [a, b, c, d] of sl) if ((a === c && b === d) || (a === d && b === c)) throw new MappingError(`Bond ${nn(a)}-${nn(b)} can't slide onto itself.`);
       if (sl.length) mm.slides = sl.map(([a, b, c, d]) => [[a, b], [c, d]]);
       return mm;
     };
@@ -602,6 +617,7 @@ export class AnimateDialog {
       const unA = new Set(sm.unpairedStart), unB = new Set(sm.unpairedProduct);
       const mine = forced();
       const mineB = new Set(mine.values());
+      const pairedB = new Set(map.nmap.values());
       for (const side of ['A', 'B'] as const) {
         const v = views[side];
         const sc = side === 'A' ? A : B;
@@ -638,14 +654,14 @@ export class AnimateDialog {
         ctx.textBaseline = 'middle';
         for (const [key, node] of sc.nodes) {
           const p = node.p;
-          const partner = side === 'A' ? map.nmap.get(key) : [...map.nmap].find(([, b]) => b === key)?.[0];
+          const paired = side === 'A' ? map.nmap.has(key) : pairedB.has(key);
           const lit = hover && ((hover.side === side && hover.key === key) || (hover.side !== side && (hover.side === 'A' ? map.nmap.get(hover.key) === key : map.nmap.get(key) === hover.key)));
           const r = sc.style.bondLength * 0.22;
           if ((side === 'A' ? unA : unB).has(key)) ring(ctx, p, r, 'rgba(235, 130, 0, 0.9)');
           if (pending === key && side === 'A') ring(ctx, p, r * 1.5, 'rgba(40, 90, 220, 1)');
           if (lit) ring(ctx, p, r * 1.5, 'rgba(120, 60, 200, 0.9)');
           // numbers: orange with no partner, blue for a pair you chose, grey for one matched automatically
-          ctx.fillStyle = partner === undefined ? 'rgba(235, 130, 0, 1)' : (side === 'A' ? mine.has(key) : mineB.has(key)) ? 'rgba(40, 90, 220, 1)' : 'rgba(110, 110, 110, 1)';
+          ctx.fillStyle = !paired ? 'rgba(235, 130, 0, 1)' : (side === 'A' ? mine.has(key) : mineB.has(key)) ? 'rgba(40, 90, 220, 1)' : 'rgba(110, 110, 110, 1)';
           ctx.fillText(nn(Number(key)), p.x + r * 0.9, p.y - r * 1.1);
         }
       }
@@ -800,8 +816,12 @@ export class AnimateDialog {
     }
   }
 
-  /** The clip as an MP4 at the chosen width (even sizes, as video needs), with its first frame; null when this system can't encode video. */
-  private async video(): Promise<{ mp4: Uint8Array; still: Uint8Array; w: number; h: number } | null> {
+  /**
+   * The clip as an MP4 at the chosen width (even sizes, as video needs), with its first frame (null when no picture of it could be
+   * made: a saved video needs none); null when this system can't encode video. `live`: the window it was asked for in is still open
+   * (a later one isn't told how far it has got). `needStill`: refuses at once, before the video is made, without that picture.
+   */
+  private async video(live: () => boolean = () => true, needStill = false): Promise<{ mp4: Uint8Array; still: Uint8Array | null; w: number; h: number } | null> {
     const clip = this.clip;
     if (!clip) return null;
     const scale = this.timing.width / (clip.box.x2 - clip.box.x1);
@@ -820,9 +840,10 @@ export class AnimateDialog {
     };
     draw(0);
     const still = await new Promise<Blob | null>((r) => c.toBlob(r, 'image/png'));
-    this.say('Making the video…');
-    const mp4 = await encodeMp4(clip.length, c, draw, clip.rate, (n) => { if (n % 12 === 0) this.say(`Making the video… ${Math.round((100 * n) / clip.length)}%`); });
-    return { mp4, still: new Uint8Array(await still!.arrayBuffer()), w, h };
+    if (!still && needStill) noFrame();
+    if (live()) this.say('Making the video…');
+    const mp4 = await encodeMp4(clip.length, c, draw, clip.rate, (n) => { if (n % 12 === 0 && live()) this.say(`Making the video… ${Math.round((100 * n) / clip.length)}%`); });
+    return { mp4, still: still ? new Uint8Array(await still.arrayBuffer()) : null, w, h };
   }
 
   private async saveMp4(): Promise<void> {
@@ -845,12 +866,29 @@ export class AnimateDialog {
     }
   }
 
+  /** Run one of the buttons that make a file or a clip, with those buttons off until it is done (a second click would make a second one). */
+  private async making(run: () => Promise<void>): Promise<void> {
+    const mine = this.makers;
+    if (mine.some((b) => b.disabled)) return;
+    for (const b of mine) b.disabled = true;
+    try { await run(); } finally { for (const b of mine) b.disabled = false; }
+  }
+
   private async putOnSlide(): Promise<void> {
     this.pause();
+    // (the clip takes a while to make: it goes only on the slide it was asked for on, and only while this window is open)
+    const d = this.d, slide = this.hooks.slide();
+    const left = (): boolean => {
+      if (this.d !== d) return true;
+      if (this.hooks.slide() === slide) return false;
+      this.say('The clip was not inserted: another slide is showing now. Go back to its slide and try again.', true);
+      return true;
+    };
     try {
-      const v = await this.video();
+      const v = await this.video(() => this.d === d, true);
+      if (left()) return;
       if (v) {
-        this.hooks.putOnSlide(v);
+        this.hooks.putOnSlide({ ...v, still: v.still ?? noFrame() });
         this.close();
         this.hooks.flash('The clip is on the slide. It plays automatically in the slide show, and in PowerPoint once saved as .pptx.');
         return;
@@ -863,14 +901,16 @@ export class AnimateDialog {
       this.clip = keep;
       if (!f) return;
       this.say('This computer can\'t create videos, so the clip is being made as an animated GIF…');
-      const gif = await encodeGif(f.n, async (i) => { if (i % 8 === 0) await tick(); return f.at(i); }, gifDelayMs(this.timing.fps));
       const first = f.at(0).canvas;
-      const still = await new Promise<Blob | null>((r) => first.toBlob(r, 'image/png'));
-      this.hooks.putOnSlide({ gif, still: new Uint8Array(await still!.arrayBuffer()), w: f.w, h: f.h });
+      const still = await new Promise<Blob | null>((r) => first.toBlob(r, 'image/png')) ?? noFrame();
+      const gif = await encodeGif(f.n, async (i) => { if (i % 8 === 0) await tick(); return f.at(i); }, gifDelayMs(this.timing.fps));
+      const picture = await still.arrayBuffer();
+      if (left()) return;
+      this.hooks.putOnSlide({ gif, still: new Uint8Array(picture), w: f.w, h: f.h });
       this.close();
       this.hooks.flash('This computer can\'t make videos, so the clip is on the slide as an animated GIF. It plays in PowerPoint and in the slide show.');
     } catch (e) {
-      this.say(`The clip could not be made: ${(e as Error).message}`, true);
+      if (this.d === d) this.say(`The clip could not be made: ${(e as Error).message}`, true);
     }
   }
 
