@@ -1198,7 +1198,13 @@ export class Workspace {
       // (the tab worked in is not always the one in front: a canvas beside it may be)
       const from = this.mainOf(this.hooks.focused?.() ?? this.active);
       if (this.openElsewhere(from, ref.path)) return null;
+      const before = await stampOf(ref);
       return async () => {
+        // (an export that failed or was given up leaves the file as it was, and the tab too. Compared to the
+        // millisecond, not as sameStamp, so that an export soon after a save is seen; a drive that keeps whole
+        // seconds only can't tell, and the file counts as written)
+        const now = await stampOf(ref);
+        if (before && now && before.modified === now.modified && before.size === now.size && now.modified % 1000) return;
         if (from.ref.kind !== 'path' || !samePath(from.ref.path, ref.path) || !this.tabs.includes(from)) return;
         // (its own file holds the export now, perhaps only what was selected)
         this.countUnsaved(from);
@@ -2070,22 +2076,24 @@ export class Workspace {
       await showError(`${target.name} is open in another tab: close it first, or choose another name.`);
       return this.tellUnsaved(said);
     }
+    let end: (() => void) | undefined;
     if (target.ref.kind === 'handle') {
       const { handle } = target.ref;
       const taken = await this.takeHandle(handle, tab);
       for (const t of taken.replaced) replaced.push(t);
-      ends.push(taken.end);
+      ends.push(end = taken.end);
       // (its own file, emptied by now: what the tab holds is unsaved if this save fails or is canceled)
       if (tab.ref.kind === 'handle' && await sameFile(tab.ref.handle, handle)) {
         this.countUnsaved(tab);
         tab.stamp = await stampOf(tab.ref);
+        tab.stampUnknown = !tab.stamp;
         this.syncWindows(tab);
         this.hooks.changed();
         this.hooks.secure?.([tab]);
       }
     }
     const more = (await this.hooks.beforeSaveAs?.(tab, target.name)) ?? [];
-    return this.writeTo(tab, target.ref, target.name, 'saved', [...said, ...more], asked);
+    return this.writeTo(tab, target.ref, target.name, 'saved', [...said, ...more], asked, false, end);
   }
 
   /** The picture note AutoSave last said for each tab (said once for each note, again when a different one comes). */
@@ -2103,8 +2111,8 @@ export class Workspace {
     return this.writing.has(tab) || this.savingAs.has(tab);
   }
 
-  /** Write the tab to `ref` as `name`; null for both: to the tab's own file, as it is when this save's turn comes. `asked`: keeping its CSV or SD format was asked about already. `own`: the app made the name up (io/files.ts writeFile). */
-  private async writeTo(tab: Tab, ref: FileRef | null, name: string | null, how: SaveHow = 'saved', said: string[] = [], asked = false, own = false): Promise<boolean> {
+  /** Write the tab to `ref` as `name`; null for both: to the tab's own file, as it is when this save's turn comes. `asked`: keeping its CSV or SD format was asked about already. `own`: the app made the name up (io/files.ts writeFile). `end`: lets go of the file this save took (takeHandle), when another place is asked for instead. */
+  private async writeTo(tab: Tab, ref: FileRef | null, name: string | null, how: SaveHow = 'saved', said: string[] = [], asked = false, own = false, end?: () => void): Promise<boolean> {
     // one save of a tab at a time, in the order they were asked for: an earlier save (AutoSave)
     // finishing after a later one would put the older contents back in the file
     const before = this.writing.get(tab);
@@ -2127,8 +2135,8 @@ export class Workspace {
       if (going.on) this.hooks.written?.(tab);
     }
     // (Save As, asked once this save is over)
-    // (this one is over then: that Save As may choose the same file)
-    if (got === 'save-as') for (const g of [...this.going]) if (g.tab === tab) g.end();
+    // (this one is over then: that Save As may choose the same file. Another Save As of the tab still waiting keeps its own)
+    if (got === 'save-as') end?.();
     if (got === 'save-as') return said.length ? this.saveAsTelling(tab, said, this.workbookChosen.delete(tab)) : this.saveAs(tab);
     return got || this.tellUnsaved(said);
   }
