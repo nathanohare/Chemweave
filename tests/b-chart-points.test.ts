@@ -85,6 +85,29 @@ describe('a chart made here with more than 100,000 points in a series', () => {
     expect(got.charts.map((c) => c.cells.length)).toEqual([N + 1, N + 1]);
   }, 120_000);
 
+  it('keeps them all where the labels its series share are more letters than are saved', async () => {
+    // (2,000 labels of 5,000 letters, for each of two series; a number typed as a percentage, so that the cells are not all as the file has them)
+    const cells = [['Run', 'A', 'B'], ...Array.from({ length: N }, (_, i) => (there(i) ? [`${i} `.padEnd(5000, 'x'), i ? String(i % 7) : '50%', String(i % 5)] : ['', '', '']))];
+    const made = newChartBox('line', 360, 216, cells), bytes = await deckOf([made]), got = inDeck(bytes);
+    expect(got.cut).toBe(false);
+    expect(got.charts[0].cells).toEqual(made.cells);
+    // (a label changed in Office is the file's own)
+    const other = inDeck(changed(bytes, CHART, (x) => x.replace('<c:v>50 xxx', '<c:v>50 yyy')));
+    expect(other.charts[0].cells).not.toEqual(made.cells);
+  }, 240_000);
+
+  it('keeps them all with outer levels of labels past those that are kept', async () => {
+    const LEVELS = 12, head = [...Array.from({ length: LEVELS }, (_, k) => `L${k}`), 'Run', 'A'];
+    const cells = [head, ...Array.from({ length: N }, (_, i) => (there(i) ? [...Array.from({ length: LEVELS }, (_, k) => (i % 5000 ? '' : `g${k}-${i}`)), `r${i}`, i ? String(i % 7) : '50%'] : []))];
+    const made = newChartBox('column', 360, 216, cells), rows = N + 1;
+    made.chart.series = [{ ...made.chart.series[0], name: '=Sheet1!$N$1', x: `Sheet1!$M$2:$M$${rows}`, xLevels: `Sheet1!$A$2:$M$${rows}`, y: `Sheet1!$N$2:$N$${rows}` }];
+    expect(boxData(made)[0].levels?.some((l) => !l.length)).toBe(true);
+    const got = inDeck(await deckOf([made]));
+    expect(got.cut).toBe(false);
+    expect(boxData(got.charts[0])[0].ys.length).toBe(N);
+    expect(got.charts[0].cells[rows - 1]).toEqual(made.cells[rows - 1]);
+  }, 240_000);
+
   it('keeps them all in a Canvas file and in a spreadsheet', async () => {
     const made = long(), doc = new Doc();
     doc.edit('chart', () => doc.addShape({ kind: 'picture', x1: 40, y1: 80, x2: 400, y2: 296, src: PICTURE, px: { w: 1, h: 1 }, chart: made }));
