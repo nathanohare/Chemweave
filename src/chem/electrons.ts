@@ -890,7 +890,9 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       }
     };
 
-    if (a.label) {
+    // (an oxide's O typed as O is that atom)
+    const oxide = all.some((b) => b.a2 === id && isOxideBond(doc, b));
+    if (a.label && !oxide) {
       const others = all.filter((b) => !outsideValence(b) && !toMetal.includes(b)).reduce((s, b) => s + b.order, 0);
       // (a contracted label is read by the group it keeps first: its name stands for a class only
       // when the group is that ligand, or, for a chelate, has the same donor atoms: an iPr pincer
@@ -979,7 +981,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     }
     // as many bonds as the atom has room for are X (shared), the rest L (a lone pair given)
     let own = 0;
-    for (const b of all) if (!outsideValence(b) && !toMetal.includes(b)) own += b.order; else if (b.a2 === id && isOxideBond(doc, b)) own += 2; // (a phosphine oxide's O gives a lone pair)
+    for (const b of all) if (!outsideValence(b) && !toMetal.includes(b)) own += b.order; else if (oxide && b.a2 === id && isOxideBond(doc, b)) own += 2; // (a phosphine oxide's O gives a lone pair)
     const room = Math.max(0, doc.valenceSum(id) - own - radicalElectrons(a));
     share1(SYMBOLS[a.z] ?? '?', room, plain);
   }

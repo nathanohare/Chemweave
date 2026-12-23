@@ -86,6 +86,12 @@ describe('an oxide drawn with an arrow from an atom inside a label', () => {
       expect(engine(doc), label).toBe(formula);
     }
   });
+  it('is read when the label\'s other bond is at its CH2, not at the atom of the arrow', () => {
+    // (no source needed: ethyldimethylamine oxide by its atoms, and ethyldiphenylphosphine oxide)
+    for (const [label, formula] of [['NMe2CH2', 'C4H11NO 1'], ['PPh2CH2', 'C14H15OP 1']] as const) {
+      expect(engine(draw([6, [6, { label }], 8], [[0, 1, 1, 'solid', { endAttach: 4 }], [1, 2, 1, 'dative']]).doc), label).toBe(formula);
+    }
+  });
   it('has its charge on the atom the arrow starts from, not the label\'s first', () => {
     const { doc } = draw([6, [7, { label: 'NHCH2CH2SCH3' }], 8], [[0, 1], [1, 2, 1, 'dative', { beginAttach: 8 }]]);
     const m = RDKit.get_mol(toMolfile(doc, doc.atoms.keys()).molblock);
@@ -118,6 +124,15 @@ describe('a phosphine oxide drawn with an arrow, its oxygen on a metal by a plai
     expect(engine(arrow.doc)).toBe(engine(double.doc));
     expect(ligands(arrow.doc, arrow.ids[5])).toEqual(['O L']);
     expect([...checks(arrow.doc).atoms.values()].flat()).toEqual([]);
+  });
+  it('is that with its oxygen or sulfur typed as a label too, on nickel and on aluminum', () => {
+    // (no source needed: the same drawing with the letter typed has the same formula and count)
+    const on = (more: Partial<Atom>, z: number) => draw([15, 6, 6, 6, [8, more], z, ...(z === 13 ? [17, 17, 17] : [])], [[0, 1], [0, 2], [0, 3], [0, 4, 1, 'dative'], [4, 5], ...(z === 13 ? [[5, 6], [5, 7], [5, 8]] as BondSpec[] : [])]);
+    for (const z of [28, 13]) expect(engine(on({ label: 'O' }, z).doc)).toBe(engine(on({}, z).doc));
+    expect(engine(on({ label: 'O' }, 13).doc)).toBe('C3H9AlCl3OP 1');
+    const { doc, ids } = on({ label: 'O' }, 28);
+    expect(ligands(doc, ids[5])).toEqual(['O L']);
+    expect(countElectrons(doc, ids[5])[0].oxidation).toBe(0);
   });
 });
 

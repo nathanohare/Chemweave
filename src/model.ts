@@ -82,8 +82,11 @@ export function oxideBond(b: Bond, atom: (id: number) => Atom | undefined, bonds
     z = head.z;
     // (another atom of the label can have an oxide of its own, the two N of a diamine)
     gives = given.filter((x) => oxideLabelAtom(x, from, Math.round(used)) === at).length;
-    // (its other bonds are on the first atom, but those attached where the arrow is)
-    if (at) used = own.filter((x) => (x.a1 === b.a1 ? x.beginAttach : x.endAttach) === b.beginAttach).reduce((t, x) => t + x.order, 0);
+    // (its other bonds are on the first atom, but those attached to another: the CH2 of NMe2CH2)
+    if (at || !from.group) used = own.filter((x) => {
+      const meets = x.a1 === b.a1 ? x.beginAttach : x.endAttach;
+      return (from.group || !meets ? 0 : labelJoinAt(from.label!, Math.round(used), meets, joinValence(x), false).k || 0) === at;
+    }).reduce((t, x) => t + x.order, 0);
     used += (head.hCount ?? 0) + g.bonds.reduce((t, x) => t + (x.a === at || x.b === at ? x.order : 0), 0);
   }
   // (in a ring drawn with a circle a thiophene's S has two single bonds, and so has an N with a group on it; a
@@ -3466,10 +3469,10 @@ export class Doc {
     // allyl's end, the O of a formate), so the drawing's formula is the file's.
     // One drawn with a line from the metal to each of its atoms counts the same (lineLigands).
     const hapto = this.haptoWritten(atomId);
-    let own = hapto?.anions.has(atomId) ? 1 : 0, toMetal = 0, aromatic = 0;
+    let own = hapto?.anions.has(atomId) ? 1 : 0, toMetal = 0, aromatic = 0, oxide = false;
     for (const bid of this.adj.get(atomId) ?? []) {
       const b = this.bonds.get(bid)!;
-      if (outsideValence(b)) { if (b.a2 === atomId && isOxideBond(this, b)) own += 2; continue; }
+      if (outsideValence(b)) { if (b.a2 === atomId && isOxideBond(this, b)) { own += 2; oxide = true; } continue; }
       if (hapto?.spokes.has(bid)) continue;
       const order = hapto?.kekule.get(bid) ?? b.order;
       if (isMetalAtom(this.atoms.get(b.a1 === atomId ? b.a2 : b.a1))) toMetal += order;
@@ -3486,7 +3489,8 @@ export class Doc {
     // and a ring N between two aromatic bonds that has an H in a Kekulé structure of its ring
     // system (pyrrole's, indole's), not one that has a double bond (pyridine's, imidazole's N3)
     else if (a && aromatic === 2 && own === 3 && !toMetal && !rad && !a.label && !a.charge && (a.z === 7 || a.z === 15) && this.hasRingNH(atomId)) own -= 1;
-    if (toMetal && a && !a.label && !isMetalAtom(a)) {
+    // (an oxide's O typed as O is that atom)
+    if (toMetal && a && (!a.label || oxide) && !isMetalAtom(a)) {
       const room = metalBondRoom(a.z, own, a.charge, rad);
       if (room !== undefined) toMetal = Math.min(toMetal, room);
       // an anion next to a saturated onium (the C⁻ of a phosphonium ylide, Pd–CH₂⁻–P⁺Me₃, or the N⁻ of

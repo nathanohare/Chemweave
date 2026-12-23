@@ -1077,7 +1077,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (in a file too, a label's donor bond is a coordination bond, type 9: as an ordinary bond, a
     // reader gives PPh3's P or NH3's N one hydrogen more or less, and CO's carbon can't be read;
     // review of the #1300 fix. An unlabelled atom's bonds go to a file as drawn)
-    if (a.label) {
+    // (an oxide's O typed as O is that atom)
+    if (a.label && !(doc.adj.get(id) ?? []).some((bid) => oxides.has(bid) && doc.bonds.get(bid)!.a2 === id)) {
       // (a label whose first atom gives its lone pair, NH3 or PPh3 on a metal: the bonds that meet
       // that atom, by the rule the CDXML writer, the tooltip and Contract share, labelGivesPair: not a
       // label with a + charge of its own, nor in a file a wedged, hashed or wavy line; outside review of PR #1232)
