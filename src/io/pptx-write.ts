@@ -22,7 +22,7 @@ import { layoutText, ASCENT, FONT_STACK, PPT_ASCENT, PPT_SINGLE, type Measure } 
 import { fitParas, lineGroups, listInfo, autoNumLabel, splitParagraphs } from '../text/paragraphs';
 import { formulaPartsIn, plainText } from '../richtext';
 import { officeTarget, slideOfLink } from '../links';
-import { arrowPoints, arrowBox, shapeBox, paintedBox, boxOf, shapeOrder, elbowRoute, isElbow, turnsIn, type TurnOf } from '../objects';
+import { arrowPoints, arrowBox, shapeBox, paintedBox, boxOf, shapeOrder, elbowRoute, isElbow, padRect, unionRect, turnsIn, type TurnOf } from '../objects';
 import { geoDef, textArea, type GeoStep } from '../design/geo';
 import { inkLine, isPenInk, plainInk } from '../design/ink';
 import { inkGeomXml, inkLnXml } from './ink-xml';
@@ -327,13 +327,10 @@ function groupBoxes(doc: Doc, left: ReadonlySet<number>): Map<number, Rect> {
     // (a picture that could not be written is no part of what the group is round)
     if (g === undefined || it.kind === 'shape' && left.has(id)) continue;
     const b = roughBox(doc, it), box = out.get(g);
-    if (b) out.set(g, box ? around(box, b) : b);
+    if (b) out.set(g, unionRect(box ?? null, b));
   }
   return out;
 }
-
-/** The box round two boxes. */
-const around = (a: Rect, b: Rect): Rect => ({ x1: Math.min(a.x1, b.x1), y1: Math.min(a.y1, b.y1), x2: Math.max(a.x2, b.x2), y2: Math.max(a.y2, b.y2) });
 
 /**
  * Everything one thing on the slide may paint, rather too much than too little: with its line's width, its heads, effects,
@@ -341,7 +338,6 @@ const around = (a: Rect, b: Rect): Rect => ({ x1: Math.min(a.x1, b.x1), y1: Math
  * (roughBox, which says about where a thing is, is smaller). Null for one with no size.
  */
 function paintedRect(doc: Doc, it: StackItem): Rect | null {
-  const by = (r: Rect, d: number): Rect => ({ x1: r.x1 - d, y1: r.y1 - d, x2: r.x2 + d, y2: r.y2 + d });
   switch (it.kind) {
     case 'shape': {
       const x = doc.shapes.get(it.ids[0]);
@@ -353,22 +349,22 @@ function paintedRect(doc: Doc, it: StackItem): Rect | null {
         past = Math.max(0, lay.box.y2 - lay.box.y1 - Math.abs(x.y2 - x.y1) * 0.7, lay.box.x2 - lay.box.x1 - Math.abs(x.x2 - x.x1) * 0.7);
       }
       // (a line's heads are up to five of its widths across; a symbol is drawn at the text's size)
-      return by(paintedBox(x, doc.style.lineWidth), 1 + line * (x.kind === 'line' ? 5 : 1) + (x.look?.line ?? 0) + (x.reflection?.blur ?? 0) + (x.kind === 'symbol' ? doc.style.labelSize : 0) + past);
+      return padRect(paintedBox(x, doc.style.lineWidth), 1 + line * (x.kind === 'line' ? 5 : 1) + (x.look?.line ?? 0) + (x.reflection?.blur ?? 0) + (x.kind === 'symbol' ? doc.style.labelSize : 0) + past);
     }
     case 'arrow': {
       const x = doc.arrows.get(it.ids[0]);
-      return x ? by(arrowBox(x, turnsIn(doc.shapes)), 1 + 5 * (x.lineWidth ?? doc.style.lineWidth)) : null;
+      return x ? padRect(arrowBox(x, turnsIn(doc.shapes)), 1 + 5 * (x.lineWidth ?? doc.style.lineWidth)) : null;
     }
     case 'caption': {
       const x = doc.captions.get(it.ids[0]), box = roughBox(doc, it);
       if (!x || !box) return null;
-      const r = by({ ...box, y2: Math.max(box.y2, box.y1 + (x.boxH ?? 0)) }, 4 + 0.05 * (box.x2 - box.x1));
+      const r = padRect({ ...box, y2: Math.max(box.y2, box.y1 + (x.boxH ?? 0)) }, 4 + 0.05 * (box.x2 - box.x1));
       return x.rot ? boxOf(turnedCorners(r, { x: x.x, y: x.y }, x.rot)) : r;
     }
     case 'structure': {
       // (its labels run out from its atoms, and stereo labels and highlights go round it)
       const r = roughBox(doc, it), label = it.ids.reduce((n, id) => Math.max(n, doc.atoms.get(id)?.label?.length ?? 0), 2);
-      return r && by(r, doc.style.labelSize * label);
+      return r && padRect(r, doc.style.labelSize * label);
     }
   }
 }
@@ -452,7 +448,7 @@ function selBox(doc: Doc, sel: Selection): Rect | null {
   for (const it of items) {
     const b = paintedRect(doc, it);
     if (!b) return null;
-    box = box ? around(box, b) : b;
+    box = unionRect(box, b);
   }
   return box;
 }
@@ -1562,7 +1558,7 @@ class Writer {
       const { id: _, x1: _a, y1: _b, x2: _c, y2: _d, frame: _f, ...look } = g.frame;
       const tag = this.addTags(path, { [TAG.diagram]: JSON.stringify({ v: 1, s: look }) });
       out.push(groupXml(gid, `Diagram ${gid - 1}`, shapeBox(g.frame), kids.join(''), `<p:custDataLst><p:tags r:id="${tag}"/></p:custDataLst>`));
-    }, () => [...g.shapes.map((x) => paintedRect(doc, { kind: 'shape', ids: [x.id] })), ...g.connectors.map((x) => paintedRect(doc, { kind: 'arrow', ids: [x.id] }))].reduce<Rect>((box, x) => (x ? around(box, x) : box), shapeBox(g.frame)), { holds: g.shapes.map((x) => x.id) }));
+    }, () => [...g.shapes.map((x) => paintedRect(doc, { kind: 'shape', ids: [x.id] })), ...g.connectors.map((x) => paintedRect(doc, { kind: 'arrow', ids: [x.id] }))].reduce<Rect>((box, x) => (x ? unionRect(box, x) : box), shapeBox(g.frame)), { holds: g.shapes.map((x) => x.id) }));
     parts.tables.forEach((tb, k) => job(rank ? rank.of('shape', tb.id) : 4e6 + k, async () => {
       const used: number[] = [];
       out.push(this.table(path, tb, () => { used.push(id); return id++; }, s.layout, styles, phCount, doc));
