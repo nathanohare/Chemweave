@@ -142,9 +142,9 @@ import { fullLook, lookCaption, USUAL } from './tied-look';
 import { shownFragments, isHidden } from '../live/visible';
 import { atomDrawn, atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFrames, refitChangedFrames, defaultPad, holdsNothing, thingsInside } from './frames';
 import { pinnedTo, withCompoundParts } from './compound-parts';
-import { repeatBracketsOf, structureRemover } from '../chem/move-structure';
+import { groupsAmong, heldGroups, repeatBracketsOf, structureRemover, layoutWithGroups } from '../chem/move-structure';
 import { refitHybridBrackets } from './hybrid-brackets';
-import { relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
+import { BRACKETS_UNSETTLED, bracketsUnsettled, heldWith, relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
 import { copiedIds } from '../io/extract-drawing';
 export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, joinTied, focusOf as focusOfUnit, type Room, clearOffset, roomBox, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, clearOfCopies, rotation, mirrorX, mirrorY, carriesContents } from './arrange';
@@ -1052,6 +1052,8 @@ export class Editor {
   changed(): void {
     this.onChange();
     this.requestScene();
+    // (a 3-D turn, a chair or a straightened chain that left repeat brackets round other atoms says so)
+    if (bracketsUnsettled(this.doc)) this.onNotice(BRACKETS_UNSETTLED, 6000);
   }
 
   setTool(name: string): void {
@@ -5024,6 +5026,7 @@ export class Editor {
     const atoms = new Set<number>();
     for (const id of changed) if (!atoms.has(id)) for (const x of doc.fragmentOf(id)) atoms.add(x);
     const from = boxOf(doc, atoms, arrows.map((r) => r.id))!;
+    for (const id of repeatBracketsOf(doc)(heldWith(doc, atoms))) { const b = shapeBox(doc.shapes.get(id)!); from.x1 = Math.min(from.x1, b.x1); from.y1 = Math.min(from.y1, b.y1); from.x2 = Math.max(from.x2, b.x2); from.y2 = Math.max(from.y2, b.y2); }
     // (past the end of a label at its right, and clear of one at the product's left: OCOCH₃, HO)
     for (const id of atoms) for (const b of m.atomBoxes(doc.atoms.get(id)!)) from.x2 = Math.max(from.x2, b.x2 - 0.25 * doc.style.bondLength);
     const main = out.fragments().filter((f) => [...f].some((id) => changed.has(id))).sort((p, q) => q.size - p.size)[0] ?? new Set<number>();
@@ -5795,8 +5798,9 @@ export class Editor {
     if (this.boxHeld(holder)) { this.onSmartLocked(); return false; }
     let ok = false;
     this.doc.edit('Paste into Species', () => {
+      const groups = heldGroups(this.doc);
       const sel = insertDrawing(this.doc, drawing, { x: (sh.x1 + sh.x2) / 2, y: (sh.y1 + sh.y2) / 2 }, 'Paste', keepGroups);
-      ok = fillHolder(this.doc, this.fullMeasure(), holder, [...sel.atoms], [...sel.captions]);
+      ok = layoutWithGroups(this.doc, [...groups, ...groupsAmong(this.doc, sel)], () => fillHolder(this.doc, this.fullMeasure(), holder, [...sel.atoms], [...sel.captions]));
     });
     if (this.doc.shapes.has(frame)) this.selectOnly({ kind: 'shape', id: frame });
     this.changed();
@@ -5831,9 +5835,9 @@ export class Editor {
       const read = readSmart(this.doc, m, id);
       const sl = read?.slots[k];
       if (!sl) return false;
-      const take = structureRemover(this.doc);
+      const take = structureRemover(this.doc), groups = heldGroups(this.doc);
       const sel = insertDrawing(this.doc, drawing, { x: (sl.box.x1 + sl.box.x2) / 2, y: (sl.box.y1 + sl.box.y2) / 2 }, 'Draw');
-      return setSlotStructure(this.doc, m, id, k, [...sel.atoms], [...sel.captions], take);
+      return layoutWithGroups(this.doc, [...groups, ...groupsAmong(this.doc, sel)], () => setSlotStructure(this.doc, m, id, k, [...sel.atoms], [...sel.captions], take));
     });
   }
   /** Place a drawn 2-D structure directly into step k's reagent slot (above or below) in one atomic step. */
@@ -5854,9 +5858,9 @@ export class Editor {
             x: (l.arrow.tail.x + l.arrow.head.x) / 2,
             y: (l.arrow.tail.y + l.arrow.head.y) / 2 + (part === 'above' ? -L : L),
           };
-      const take = structureRemover(this.doc);
+      const take = structureRemover(this.doc), groups = heldGroups(this.doc);
       const sel = insertDrawing(this.doc, drawing, at, 'Draw');
-      return setStepStructure(this.doc, m, id, k, part, [...sel.atoms], [...sel.captions], take);
+      return layoutWithGroups(this.doc, [...groups, ...groupsAmong(this.doc, sel)], () => setStepStructure(this.doc, m, id, k, part, [...sel.atoms], [...sel.captions], take));
     });
   }
   smartSlotRuns(id: number, k: number, parts: TextPart[]): boolean { return this.smartEdit(id, 'Type Species', (m) => setSlotRuns(this.doc, m, id, k, parts), true); }
