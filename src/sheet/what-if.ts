@@ -5,7 +5,7 @@
 // Workbook.whatIf). Solver, which tries many cells at once, is in solver.ts.
 
 import type { Sheet } from './workbook';
-import { MAX_COLS, MAX_ROWS, type Range } from './refs';
+import { MAX_COLS, MAX_ROWS, colOf, keyOf, rowOf, type Range } from './refs';
 import type { Value } from './values';
 
 /**
@@ -31,6 +31,17 @@ export const MAX_DATA_TABLE_CELLS = 100000;
 
 /** Has a table, from a file, more results than are worked out here? It shows the ones the file held. */
 export const dataTableTooBig = (t: Pick<DataTable, 'ref'>): boolean => (t.ref.r2 - t.ref.r1 + 1) * (t.ref.c2 - t.ref.c1 + 1) > MAX_DATA_TABLE_CELLS;
+
+/** A data table whose cells go elsewhere, some of them perhaps out or with new ones between: the results kept from its file go with them. */
+export function movedDataTable(t: DataTable, ref: Range, to: (key: number) => number | null): DataTable {
+  if (!t.kept) return { ...t, ref };
+  const values = new Map<number, Value>();
+  for (const [k, v] of t.kept.values) {
+    const at = to(keyOf(t.ref.r1 + rowOf(k), t.ref.c1 + colOf(k)));
+    if (at !== null) values.set(keyOf(rowOf(at) - ref.r1, colOf(at) - ref.c1), v);
+  }
+  return { ...t, ref, kept: { h: ref.r2 - ref.r1 + 1, w: ref.c2 - ref.c1 + 1, values } };
+}
 
 let nextId = 1;
 export const newDataTableId = (): number => nextId++;

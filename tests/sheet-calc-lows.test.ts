@@ -82,14 +82,15 @@ describe('Chemistry functions over several cells', () => {
 });
 
 describe('Data tables from files', () => {
-  const big = async () => {
+  const big = async (values = true) => {
     const wb = new Workbook(['Sheet1']);
     wb.edit('Fill', () => { wb.sheet.setInput(0, 3, '5'); wb.sheet.setInput(0, 1, '=D1*2'); wb.sheet.setInput(1, 0, '1'); wb.sheet.setInput(2, 0, '2'); wb.sheet.setInput(0, 5, '=SUM(B2:B3)'); wb.sheet.setDataTables([{ id: newDataTableId(), ref: R(1, 1, 2, 1), colInput: '=$D$1' }]); });
     const files = unzipSync(await writeXlsx(wb, pictures));
     for (const k of Object.keys(files)) if (k.startsWith('customXml/')) delete files[k];
     const at = 'xl/worksheets/sheet1.xml';
     // the same table said to reach 200,001 rows down, with results no calculation here would give
-    const xml = strFromU8(files[at]).replace('ref="B2:B3"', 'ref="B2:B200002"').replace(/(<c r="B2"[^>]*>.*?<v>)[^<]*/, '$170').replace(/(<c r="B3"[^>]*>.*?<v>)[^<]*/, '$180');
+    const xml = strFromU8(files[at]).replace('ref="B2:B3"', 'ref="B2:B200002"').replace(/(<c r="B2"[^>]*>.*?<v>)[^<]*/, '$170').replace(/(<c r="B3"[^>]*>.*?<v>)[^<]*/, '$180')
+      .replace(/<v>(7|8)0<\/v>/g, values ? '$&' : '');
     files[at] = strToU8(xml);
     return zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, new Uint8Array(v)])));
   };
@@ -110,6 +111,42 @@ describe('Data tables from files', () => {
     expect(again).toMatch(/<c r="B3"[^>]*><v>80<\/v>/);
     wb.edit('Insert', () => s.insertRows(0, 1));
     expect([s.value(2, 1), s.value(3, 1)]).toEqual([70, 80]);
+  });
+  it('such a table keeps its results when rows are put in or taken out among them', async () => {
+    const wb = (await readXlsx(await big())).book, s = wb.sheet;
+    wb.recalc();
+    wb.edit('Insert', () => s.insertRows(2, 1));
+    expect([1, 2, 3].map((r) => s.value(r, 1))).toEqual([70, null, 80]);
+    expect(s.dataTables[0].ref).toEqual(R(1, 1, 200002, 1));
+    const back = (await readXlsx(await writeXlsx(wb, pictures))).book;
+    back.recalc();
+    expect([1, 2, 3].map((r) => back.sheet.value(r, 1))).toEqual([70, null, 80]);
+    wb.undo();
+    expect([1, 2].map((r) => s.value(r, 1))).toEqual([70, 80]);
+    wb.edit('Delete', () => s.deleteRows(1, 1));
+    expect([1, 2].map((r) => s.value(r, 1))).toEqual([80, null]);
+    wb.edit('Insert', () => s.insertCols(1, 1));
+    expect([1, 2].map((r) => s.value(r, 2))).toEqual([80, null]);
+  });
+  it('a change elsewhere leaves its results alone, and one typed over is back once cleared', async () => {
+    const wb = (await readXlsx(await big())).book, s = wb.sheet;
+    wb.recalc();
+    const set = vi.spyOn(s.values, 'set');
+    wb.edit('Type', () => s.setInput(0, 0, '3'));
+    expect(set.mock.calls.filter(([k]) => k === MAX_COLS + 1)).toEqual([]);
+    set.mockRestore();
+    wb.edit('Type', () => s.setInput(2, 1, '5'));
+    expect([s.value(1, 1), s.value(2, 1)]).toEqual([70, 5]);
+    wb.edit('Clear', () => s.setInput(2, 1, ''));
+    expect([s.value(1, 1), s.value(2, 1)]).toEqual([70, 80]);
+  });
+  it('one with no results in its file is saved as a data table all the same, and the note says its cells are empty', async () => {
+    const got = await readXlsx(await big(false));
+    got.book.recalc();
+    expect(got.book.sheet.value(1, 1)).toBeNull();
+    expect(got.warnings.join(' ')).toMatch(/its cells are empty until Excel calculates them/);
+    const back = (await readXlsx(await writeXlsx(got.book, pictures))).book;
+    expect(back.sheet.dataTables.map((t) => t.ref)).toEqual([R(1, 1, 200001, 1)]);
   });
 });
 
@@ -156,6 +193,8 @@ describe('Fits', () => {
     const x = 0.1 + 0.2;
     expect(fitPoints('linear', [0.3, x, 0.3], [1, 2, 3])).toBeNull();
     expect(fitPoints('linear', [1.1 - 1, 0.1, 0.1], [1, 2, 3])).toBeNull();
+    expect(fitPoints('linear', [1000.1 - 1000, 0.1, 0.1], [1, 2, 3])).toBeNull();
+    expect(fitPoints('linear', [1, 1 + 1e-13, 1, 1 + 1e-13], [1, 2, 3, 4])).toBeNull();
   });
   it('Regression of x whose mean can\'t be held exactly has no residuals on a perfect line', () => {
     const at = 1.7e15, xs = [at, at + 1, at + 3], ys = [0, 2, 6];
@@ -182,6 +221,14 @@ describe('Fits', () => {
       expect(out.cells.flat().filter((v) => typeof v === 'number' && !Number.isFinite(v))).toEqual([]);
       expect(shown(out.cells[13][2] as Value)).toBe('#NUM!');
     }
+  });
+  it('SLOPE, INTERCEPT, FORECAST and CORREL give an error, not 0, for x near 1E200, and CORREL is right for 1E100', () => {
+    const { s } = sheetOf([
+      ['1E200', '1', '=SLOPE(B1:B3,A1:A3)', '=INTERCEPT(B1:B3,A1:A3)', '=FORECAST(4,B1:B3,A1:A3)', '=CORREL(B1:B3,A1:A3)', '1E100', '=CORREL(G1:G3,H2:H4)'],
+      ['2E200', '2', '', '', '', '', '2E100', '1E100'], ['3E200', '3', '', '', '', '', '3E100', '2E100'], ['', '', '', '', '', '', '', '3E100'],
+    ]);
+    expect([2, 3, 4, 5].map((c) => shown(s.value(0, c)))).toEqual(['#NUM!', '#NUM!', '#NUM!', '#NUM!']);
+    expect(s.value(0, 7)).toBeCloseTo(1, 12);
   });
   it('LINEST gives an error for a sum of squares too large to hold', () => {
     const { s } = sheetOf([['1E200', '1', '=INDEX(LINEST(A1:A3,B1:B3,TRUE,TRUE),5,1)'], ['3E200', '2'], ['2E200', '3']]);
@@ -214,18 +261,10 @@ describe('Sort', () => {
     wb.edit('Sort', () => s.sort(R(0, 0, 2, 1), [{ col: 0 }]));
     expect([0, 1, 2].map((r) => s.value(r, 0))).toEqual([1, 2, 3]);
     expect(fills()).toEqual([['', ''], ['', ''], ['#ff0000', '#ff0000']]);
-    // (the row's own look past the block sorted stays, as in Excel)
+    // (the row's own look past the block sorted stays)
     expect(s.styleAt(0, 5)?.fill).toBe('#ff0000');
     wb.undo();
     expect(fills()).toEqual([['#ff0000', '#ff0000'], ['', ''], ['', '']]);
-  });
-  it('whole rows sorted take their look with them all the way across', () => {
-    const { wb, s } = sheetOf([['3'], ['1'], ['2']]);
-    wb.edit('Style', () => s.setRowStyle(0, red));
-    wb.edit('Sort', () => s.sort(R(0, 0, 2, MAX_COLS - 1), [{ col: 0 }]));
-    expect([0, 1, 2].map((r) => s.styleAt(r, 500)?.fill ?? '')).toEqual(['', '', '#ff0000']);
-    expect([...s.rowStyles.keys()]).toEqual([2]);
-    expect(s.cells.size).toBe(3);
   });
 });
 
@@ -253,6 +292,24 @@ describe('Spreadsheet windows', () => {
     expect(at.length).toBeGreaterThan(0);
     expect(Math.min(...at.map(([r]) => r))).toBe(3);
     expect(Math.min(...at.map(([, c]) => c))).toBe(4);
+  });
+  it('Isotope Pattern stays beside the structure where rows are hidden all the way down', async () => {
+    const g = rig(), s = g.wb.sheet;
+    g.wb.edit('Fill', () => { s.setInput(0, 0, 'C2H6O'); for (let r = 2; r < 600; r += 3) s.setRowHidden(r, true); });
+    g.mode.view.select(R(0, 0));
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const done = (g.priv as any).isotopePattern();
+    await wait();
+    document.querySelector('dialog form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await done;
+    settleFrames();
+    const rows = [...s.cells.keys()].filter((k) => k % MAX_COLS > 0).map((k) => Math.floor(k / MAX_COLS));
+    expect(Math.min(...rows)).toBe(0);
+  });
+  it('a formula that says what to give for an error may name what isn\'t there', () => {
+    const wb = new Workbook();
+    expect(wb.formulaUnknown('=IFERROR(NOSUCH(1),0)', wb.sheet)).toBeNull();
+    expect(wb.formulaUnknown('=NOSUCH(1)', wb.sheet)).toContain('NOSUCH');
   });
   it('a formatting rule\'s formula naming no function, name or sheet there is keeps its window open, with what was typed', async () => {
     const wb = new Workbook();

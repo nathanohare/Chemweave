@@ -42,7 +42,7 @@ import { Validation, ValidationHost, validationAt } from './validation';
 import type { SheetObject } from './sheet-objects';
 import { adjustRule, adjustRuleElsewhere, adjustTemplate, changeOf, followIn, followParts, moveRules, CONDITIONAL, VALIDATION, type BlockMove, type Kind, type LineMoves } from './rule-moves';
 import { PageSetup, shiftSetup } from './page-setup';
-import { DataTable, dataTableCell, dataTableTooBig } from './what-if';
+import { DataTable, dataTableCell, dataTableTooBig, movedDataTable } from './what-if';
 import { boundNameTokens } from './array-formulas';
 import { PivotTable } from './pivot';
 import { SparklineGroup, moveSparklines } from './sparklines';
@@ -297,6 +297,9 @@ export interface ChemHost {
 
 /** The functions there are, in capitals. */
 const BUILT_IN = new Set(FUNCTION_NAMES);
+
+/** The functions that give an answer for an error. */
+const CATCHES_ERRORS = new Set(['IFERROR', 'IFNA', 'ISERROR', 'ISERR', 'ISNA', 'ERROR.TYPE', 'AGGREGATE']);
 
 /** A block of cells taken by Copy, to paste elsewhere. */
 export interface CellBlock {
@@ -2625,7 +2628,7 @@ export class Sheet {
     if (this.excel) this.assign('excel', moveSheetKept(this.excel, block));
     change(this.charts, cornerOf, (l) => this.setCharts(l));
     change(this.objects, (o) => (o.placement === 'absolute' ? o : cornerOf(o)), (l) => this.setObjects(l));
-    change(this.dataTables, (x) => { const ref = block(x.ref); return ref === x.ref ? x : ref ? { ...x, ref } : null; }, (l) => this.setDataTables(l));
+    change(this.dataTables, (x) => { const ref = block(x.ref); return ref === x.ref ? x : ref ? movedDataTable(x, ref, place) : null; }, (l) => this.setDataTables(l));
     change(this.pivots, (p) => {
       const last = p.last && (block(p.last) ?? undefined), next = cornerOf(p);
       return last === p.last ? next : { ...next, last };
@@ -2817,8 +2820,8 @@ export class Sheet {
       if (os.some((o, i) => o !== this.ole![i])) this.assign('ole', os);
     }
     if (this.dataTables.length) {
-      const ts = this.dataTables.map((t) => ({ ...t, ref: moveRange(t.ref)! })).filter((t) => t.ref);
-      if (JSON.stringify(ts) !== JSON.stringify(this.dataTables)) this.setDataTables(ts);
+      const ts = this.dataTables.flatMap((t) => { const ref = moveRange(t.ref); return !ref ? [] : sameRange(ref, t.ref) ? [t] : [movedDataTable(t, ref, moved)]; });
+      if (ts.length !== this.dataTables.length || ts.some((t, i) => t !== this.dataTables[i])) this.setDataTables(ts);
     }
     // a PivotTable's report sits where its corner cell goes (its source follows in rewriteAllFormulas)
     if (this.pivots.length) {
@@ -2981,13 +2984,6 @@ export class Sheet {
       for (let j = 0; j < width; j++) { const [row, col] = at(line, j); cells.push(this.cell(row, col)); looks.push(this.emptyStyle(row, col)); notes.push(this.noteAt(row, col)); }
       return { line, cells, looks, notes };
     });
-    // whole rows (or columns) sorted take their own formatting with them, all the way across
-    if (across ? r.r1 === 0 && r.r2 >= MAX_ROWS - 1 : r.c1 === 0 && r.c2 >= MAX_COLS - 1) {
-      const own = across ? this.colStyles : this.rowStyles, set = (line: number, st: CellStyle | undefined) => (across ? this.setColStyle(line, st) : this.setRowStyle(line, st));
-      const was = blocks.map(({ line }) => own.get(line));
-      for (const { line } of blocks) if (own.has(line)) set(line, undefined);
-      was.forEach((st, i) => { if (st) set(dest[i], st); });
-    }
     // rows (or columns) hidden by a filter or by hand stay hidden as they move
     const isHidden = (line: number) => (across ? this.hiddenCols.has(line) : this.hiddenRows.has(line));
     const hidden = keyed.map(({ line }) => isHidden(line));
@@ -3994,11 +3990,13 @@ export class Workbook {
 
   /**
    * What a formula that reads well names that isn't in the workbook: a function, a name or a sheet. It could only ever
-   * give an error, so a window where a formula is typed says so. (A cell takes one: its error shows there.)
+   * give an error, so a window where a formula is typed says so. (A cell takes one: its error shows there. So does one
+   * that says what to give for an error, =IFERROR(…), which can be meant for a name that isn't there yet.)
    */
   formulaUnknown(text: string, home: Sheet): string | null {
     let toks: Token[];
     try { toks = tokenize(text.startsWith('=') ? text.slice(1) : text); } catch { return null; }
+    if (toks.some((t) => t.t === 'fn' && CATCHES_ERRORS.has(t.v.toUpperCase()))) return null;
     const own = boundNameTokens(toks);
     for (const [i, t] of toks.entries()) {
       if (own.has(i)) continue;
@@ -4599,6 +4597,9 @@ export class Workbook {
     this.forgetRunningSums();
     this.blocks.clear();
     for (const t of typed) {
+      // (something typed or cleared among a table's kept results: they are put in again)
+      const kept = this.keptIn.get(t.s.values);
+      if (kept && [...kept].some((x) => inRange(x.ref, rowOf(t.key), colOf(t.key)))) this.keptIn.delete(t.s.values);
       if (t.cell?.input) t.s.values.set(t.key, this.literal(t.cell));
       else t.s.values.delete(t.key);
     }
@@ -4818,17 +4819,20 @@ export class Workbook {
       };
       const rowIn = input(t.rowInput), colIn = input(t.colInput);
       const R = t.ref;
+      // (its file's results, already in its cells: at a change elsewhere there is nothing to do)
+      const big = dataTableTooBig(t);
+      if (big && this.keptIn.get(s.values)?.has(t)) { triedAt[ti] = clock++; return; }
       const watch = late[ti] && upstream[ti] ? { nodes: upstream[ti]!, tables, behind, read: new Set<number>() } : null;
       const watchBefore = this.tableWatch;
       this.tableWatch = watch;
       try {
-        if (dataTableTooBig(t)) {
+        if (big) {
           // (its file's results, where its cells are now; one that was given or lost rows or columns has none that fit)
           const kept = t.kept?.h === R.r2 - R.r1 + 1 && t.kept.w === R.c2 - R.c1 + 1 ? t.kept.values : null;
           if (kept) for (const [k, v] of kept) {
             const key = keyOf(R.r1 + rowOf(k), R.c1 + colOf(k)), own = s.cells.get(key);
             if (!own?.input && !own?.structure && !own?.rich) results.push({ s, key, v });
-          } else results.push({ s, key: keyOf(R.r1, R.c1), v: ERR.calc('The data table has too many cells to be worked out here') });
+          } else results.push({ s, key: keyOf(R.r1, R.c1), v: ERR.calc('The data table has too many results to calculate here') });
         } else for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) {
           const key = keyOf(r, c);
           const own = s.cells.get(key);
@@ -4860,8 +4864,8 @@ export class Workbook {
         else x.s.chemistryFailures.delete(x.key);
         touched.add(x.s);
       }
-      // (a table that keeps its file's results changes nothing at an edit elsewhere)
-      if (!results.length || (dataTableTooBig(t) && changedAt[ti] !== triedAt[ti])) return;
+      if (big) { const had = this.keptIn.get(s.values); if (had) had.add(t); else this.keptIn.set(s.values, new Set([t])); }
+      if (!results.length) return;
       // (sums of ranges kept from before are of the old results)
       this.forgetAllIdentities();
       this.forgetRunningSums();
@@ -4909,6 +4913,9 @@ export class Workbook {
     }
     for (const s of touched) s.valuesGen++;
   }
+
+  /** The data tables too big to work out whose kept results are among a sheet's values (a full recalculation starts new ones). */
+  private keptIn = new WeakMap<Map<number, Value>, Set<DataTable>>();
 
   /** Data table orders worked out for a formula graph, by the tables they were worked out for. */
   private tableOrders = new WeakMap<Graph, { key: string } & DataTableOrder>();

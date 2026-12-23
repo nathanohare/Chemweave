@@ -293,18 +293,18 @@ const ulp = (a: number): number => (a > 0 ? 2 ** (Math.floor(Math.log2(a)) - 52)
  */
 const onlyRounding = (spread: number, big: number): boolean => spread <= 8 * ulp(big) || (spread <= 1e-15 && spread < big * 0.01);
 
-/** How many of the values are different, rounding aside (whole numbers are exact: 1E15 and 1E15 + 1 are two). `not0`: 0 isn't counted. */
-export function distinctValues(xs: number[], not0 = false): number {
+/** How many of the values are different, rounding aside (whole numbers up to 2^53 are exact: 1E15 and 1E15 + 1 are two). */
+export function distinctValues(xs: number[]): number {
   if (!xs.length) return 0;
   const sorted = [...xs].sort((a, b) => a - b);
   const big = Math.max(Math.abs(sorted[0]), Math.abs(sorted[sorted.length - 1]));
-  const whole = xs.every(Number.isInteger);
+  const whole = xs.every(Number.isSafeInteger);
   const same = (a: number, b: number) => a === b || (!whole && onlyRounding(Math.abs(b - a), big));
   let count = 0, last = NaN;
   for (const x of sorted) {
     if (same(last, x)) continue;
     last = x;
-    if (!(not0 && same(0, x))) count++;
+    count++;
   }
   return count;
 }

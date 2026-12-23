@@ -356,6 +356,8 @@ const lineStat = (f: (p: { n: number; slope: number; intercept: number; sxx: num
     sxx += k * x ** 2; syy += k * y ** 2; sxy += k * x * y;
   }
   if (sxx === 0) return ERR.div0('The x values are all the same');
+  // (values near 1E200: their squares are past the largest number, and 0 would pass for a slope)
+  if (!Number.isFinite(sxx) || !Number.isFinite(sxy)) return ERR.num();
   const slope = sxy / sxx;
   return f({ n, slope, intercept: my - slope * mx, sxx, syy, sxy });
 };
@@ -383,7 +385,7 @@ const FUNCTIONS: Record<string, FnDef> = {
   SLOPE: { min: 2, max: 2, fn: lineStat((p) => p.slope) },
   INTERCEPT: { min: 2, max: 2, fn: lineStat((p) => p.intercept) },
   RSQ: { min: 2, max: 2, fn: lineStat((p) => (p.syy === 0 ? ERR.div0() : (p.sxy * p.sxy) / (p.sxx * p.syy))) },
-  CORREL: { min: 2, max: 2, fn: lineStat((p) => (p.syy === 0 ? ERR.div0() : p.sxy / Math.sqrt(p.sxx * p.syy))) },
+  CORREL: { min: 2, max: 2, fn: lineStat((p) => (p.syy === 0 ? ERR.div0() : !Number.isFinite(p.syy) ? ERR.num() : !Number.isFinite(p.sxx * p.syy) ? p.sxy / Math.sqrt(p.sxx) / Math.sqrt(p.syy) : p.sxy / Math.sqrt(p.sxx * p.syy))) },
   STEYX: { min: 2, max: 2, fn: lineStat((p) => (p.n < 3 ? ERR.div0() : Math.sqrt(Math.max(0, p.syy - (p.sxy * p.sxy) / p.sxx) / (p.n - 2)))) },
   // FORECAST(x, known y's, known x's): the line's value at x
   FORECAST: {

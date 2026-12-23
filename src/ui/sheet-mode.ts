@@ -2547,6 +2547,9 @@ export class SheetMode {
     // (from the first row on with none hidden for the height of the table)
     let top = region.r1;
     for (let rr = top; rr < Math.min(MAX_ROWS, top + height); rr++) if (rowShut(s, rr)) top = rr + 1;
+    // (but beside the structure all the same where rows are hidden all over, as by a filter: showing them shows the table)
+    const partHidden = top > region.r1 + 100 || top + height > MAX_ROWS;
+    if (partHidden) top = region.r1;
     const fits = (c0: number) => fitsOnSheet({ r1: top, c1: c0, r2: top + height - 1, c2: c0 + width - 1 });
     // (nothing held there, nothing worked out there by a property column or an array, and no table, merge, PivotTable or data table)
     const free = (c0: number) => {
@@ -2576,7 +2579,7 @@ export class SheetMode {
     };
     if (!(shown ? this.edit('Insert Isotope Pattern', fill, () => range) : this.editSheet(s, 'Insert Isotope Pattern', fill, range))) return;
     if (chart && shown) v.pickChart(chart.id);
-    this.host.flash(found ? 'Enter your measured m/z and intensity values in the Found columns; the chart and ppm errors update automatically. The listed peaks remain fixed if the structure changes.' : 'You can edit the ion in its cell; the masses and abundances update automatically. The listed peaks remain fixed if the structure changes.', 8000);
+    this.host.flash((partHidden ? 'Some rows of the table are hidden. ' : '') + (found ? 'Enter your measured m/z and intensity values in the Found columns; the chart and ppm errors update automatically. The listed peaks remain fixed if the structure changes.' : 'You can edit the ion in its cell; the masses and abundances update automatically. The listed peaks remain fixed if the structure changes.'), 8000);
   }
 
   /** Chemistry > Insert Property Column…: pick properties to work out from a column of structures. */

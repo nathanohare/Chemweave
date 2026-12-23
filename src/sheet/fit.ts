@@ -11,7 +11,6 @@
 // - Hammett:      log(kX/kH) = ρ·σ (+ c)          (against the substituent constant σ)
 
 import { J_PER_CAL, type EnergyUnit } from '../energy-unit';
-import { distinctValues } from './stats';
 
 export type FitKind = 'linear' | PolyKind | 'exp' | 'log' | 'power' | ChemFitKind;
 /** Polynomials of order 2 to 6 (Excel's range for a polynomial trendline). */
@@ -111,7 +110,10 @@ function centredPolyFit(xs: number[], ys: number[], degree: number, intercept?: 
   const terms = degree + 1 - start;
   // too few different x values for the terms (every x 0.1, say) has no fit: rounding would
   // otherwise leave a tiny pivot and a huge, meaningless line instead of a singular system
-  if (distinctValues(xs, intercept !== undefined) < terms) return null;
+  // (whole numbers up to 2^53 are exact, 1E15 and 1E15 + 1 are two; of others the 12th digit on may be rounding)
+  const distinct = new Set(xs.every(Number.isSafeInteger) ? xs : xs.map((x) => Number(x.toPrecision(12))));
+  if (intercept !== undefined) distinct.delete(0);
+  if (distinct.size < terms) return null;
   const m = intercept === undefined && xs.length ? xs.reduce((a, x) => a + x, 0) / xs.length : 0;
   // (a loop, not Math.max(...xs): a spread of 130 000 points overflows the stack)
   let s = 0;

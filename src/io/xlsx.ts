@@ -1297,7 +1297,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     };
 
     // every cell in use: typed, formatted, or worked out by a property column
-    const keys = new Set<number>([...s.cells.keys(), ...s.values.keys(), ...headerName.keys()]);
+    // (a data table's first cell always: its formula is written there, also where it shows nothing)
+    const keys = new Set<number>([...s.cells.keys(), ...s.values.keys(), ...headerName.keys(), ...dataTableAt.keys()]);
     // (and the other cells of an array formula's block that holds no array here, with the
     // file's values kept for them)
     for (const k of s.cells.keys()) {
@@ -3423,7 +3424,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
         if (free.length < s.merges.length) { s.setMerges(free); notKept.add('merged cells in tables (Excel allows none there)'); }
       }
       // data tables and PivotTables: our own copy where it says the same as Excel's
-      for (const { R } of bigTables) warnings.push(`The data table in ${s.name}!${rangeName(R)} has more than ${MAX_DATA_TABLE_CELLS.toLocaleString('en-US')} results, too many to calculate here: it keeps the results saved in the file, which don't change with its input cells until Excel calculates them.`);
+      for (const { R, values } of bigTables) warnings.push(`The data table in ${s.name}!${rangeName(R)} has more than ${MAX_DATA_TABLE_CELLS.toLocaleString('en-US')} results, too many to calculate here: ${values.size ? 'it keeps the results saved in the file, which don\'t change with its input cells until Excel calculates them.' : 'its cells are empty until Excel calculates them, because the file has no results for them.'}`);
       if (dataTables.length) {
         const saved = new Map<string, DataTable>();
         for (const t of ms?.dataTables ?? []) {

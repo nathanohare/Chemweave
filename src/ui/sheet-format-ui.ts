@@ -254,7 +254,7 @@ export class SheetFormatting {
     const s = this.sheet, p = s.wb.formulaProblem(rule.formula);
     if (p !== null) return `The formula can't be read: ${p}`;
     const unknown = was?.kind === 'formula' && was.formula === rule.formula ? null : s.wb.formulaUnknown(rule.formula, s);
-    return unknown && `The formula can't be worked out: ${unknown}.`;
+    return unknown && `The formula can't be calculated: ${unknown}.`;
   }
 
   private async topBottom(bottom: boolean, percent: boolean): Promise<void> {

@@ -333,7 +333,7 @@ export function regression(y: (number | null)[], xCols: (number | null)[][], o: 
     out.put(r, 0, 'RESIDUAL OUTPUT');
     const head = ['Observation', `Predicted ${o.yLabel || 'Y'}`, 'Residuals', ...(o.standardResiduals ? ['Standard Residuals'] : [])];
     out.row(r + 2, 0, head);
-    res.forEach((e, i) => out.row(r + 3 + i, 0, [i + 1, predicted[i], e, ...(o.standardResiduals ? [orDiv0(e / sdRes)] : [])]));
+    res.forEach((e, i) => out.row(r + 3 + i, 0, [i + 1, predicted[i], e, ...(o.standardResiduals ? [Number.isFinite(sdRes) ? orDiv0(e / sdRes) : ERR.num()] : [])]));
     out.table(r + 2, r + 2 + n, 0, head.length - 1);
   }
   if (o.normalProbability) {
