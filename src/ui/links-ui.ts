@@ -109,7 +109,10 @@ export async function followLink(given: string): Promise<void> {
     if (/^[a-z][a-z0-9+.-]+:/i.test(filePath(link).replace(BLANK_START, ''))) { refuse(); return; }
     // (nor a path that is nothing but characters that show as nothing: read as a path it would be
     // the document's own folder)
-    if (!filePath(link).replace(BLANK_START, '')) { refuse(); return; }
+    if (!filePath(link).replace(BLANK_START, '')) {
+      if (link) refuse(); else host.flash('This link is empty, so there is nothing to open.');
+      return;
+    }
     // (the path as written: a file whose name starts with a space keeps it; only the characters
     // before it that show as nothing and are no space are dropped, invisible.ts INVISIBLE_START)
     // (and without the place in the file, Book2.xlsx#Sheet1!A1: the file is what opens)
