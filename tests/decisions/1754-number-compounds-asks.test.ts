@@ -44,7 +44,7 @@ function numbered(texts: { text: string; bold?: boolean; tied?: boolean }[]) {
   return { doc, ed, ids, text };
 }
 
-describe('Number Compounds and a text that may not be a number', () => {
+describe('decision: Number Compounds and a text that may not be a number', () => {
   it('lists each one with its suggested number, and leaves the ones kept', () => {
     const { doc, ed, ids, text } = numbered([{ text: '95' }, { text: '94' }, { text: '7', bold: true, tied: true }]);
     expect(ed.numberConflicts({ start: 1 }).map((c) => [c.caption, c.from, c.to, c.maybeYield])).toEqual([[ids[0], '95', '1', true], [ids[1], '94', '2', true]]);

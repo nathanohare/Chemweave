@@ -19,7 +19,7 @@ const toSmiles = async (mb: string): Promise<string | null> => {
 };
 const same = (a: string | null, b: string) => { const m = RDKit.get_mol(b), s = m.get_smiles(); m.delete(); expect(a).toBe(s); };
 
-describe('O2- typed on the line', () => {
+describe('decision: O2- typed on the line', () => {
   const label = (text: string) => {
     const doc = new Doc();
     doc.edit('d', () => { doc.addAtom(0, 0, 6, { label: text }); });

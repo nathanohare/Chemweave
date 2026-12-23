@@ -46,7 +46,7 @@ async function polymerOf(doc: Doc) {
   return f.polymer ? polymerSmiles(f.polymer, toSmiles) : null;
 }
 
-describe('a polymer in the Compound Library and in files', () => {
+describe('decision: a polymer in the Compound Library and in files', () => {
   it('is written with its repeat unit marked, the same whichever way round it is drawn', async () => {
     // (CXSMILES "Sg:n:<atoms>:<label>:ht", a structural repeat unit: ChemAxon Extended SMILES. Expected values:
     // no source needed: each is the drawing written out by hand)
