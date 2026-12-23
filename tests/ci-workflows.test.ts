@@ -618,7 +618,7 @@ describe('draft pull requests', () => {
   });
 
   it.skipIf(process.platform === 'win32')('tries a change to one of those checks on its own pull request into staging', () => {
-    for (const f of ['bench/core.bench.ts', 'bench/startup.mjs', 'bench/redraw.mjs', 'scripts/bench-gate.mjs', 'scripts/startup-gate.mjs', 'scripts/redraw-gate.mjs']) {
+    for (const f of ['bench/core.bench.ts', 'bench/startup.mjs', 'bench/redraw.mjs', 'scripts/bench-gate.mjs', 'scripts/startup-gate.mjs', 'scripts/redraw-gate.mjs', 'scripts/is-main.mjs']) {
       expect(slowRun('staging', slowChecks('staging', ['src/main.ts', f])), f).toEqual(SPEED);
     }
     for (const f of ['scripts/essentials-check.mjs', 'scripts/smoke-essentials.mjs']) {
@@ -627,9 +627,17 @@ describe('draft pull requests', () => {
     for (const f of ['.github/workflows/ci.yml', 'bench/browser.mjs']) expect(slowRun('staging', slowChecks('staging', [f])), f).toEqual(SLOW);
   });
 
-  it('runs them all when the job that decides failed, and passes none of them on a draft', () => {
-    // (a skipped check counts as passed, so neither may leave one skipped under its own name)
+  it('runs them all when the job that decides failed, and passes none of them on a draft, by hand or after a merge', () => {
+    // (a skipped check counts as passed, so none of these may leave one skipped under its own name)
     expect(slowRun('main', {})).toEqual(SLOW);
+    // without !cancelled(), GitHub skips a job whose needs: failed whatever else its if: says
+    for (const id of ['essentials', 'speed', 'speed-startup']) {
+      expect(text('ci.yml'), id).toMatch(new RegExp(`\\n  ${id}:\\n    name: .*\\n    needs: slow-checks\\n(?:    #.*\\n)*    if: .*!cancelled\\(\\) && needs\\.slow-checks\\.outputs\\.`));
+    }
+    const byHand = checks('ci.yml', { event: 'workflow_dispatch', draft: null, base: '', head: '', action: '' }).map((x) => x.name);
+    for (const n of SLOW) expect(byHand, n).not.toContain(n);
+    const merged = checks('linux-desktop.yml', { event: 'push', draft: null, base: '', head: '', action: '' });
+    expect(merged).toEqual([{ name: 'KWin window check (after a merge)', runs: true }]);
     const onDraft = [...checks('ci.yml', { ...pr(true), base: 'main', head: 'staging' }), ...checks('linux-desktop.yml', { ...pr(true), base: 'main', head: 'staging' })].map((x) => x.name);
     for (const n of [...SLOW, 'KWin window check']) expect(onDraft, n).not.toContain(n);
   });

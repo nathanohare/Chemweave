@@ -37,7 +37,9 @@ concurrency:
 
 jobs:
   kwin:
-    name: ${{ github.event.pull_request.draft && 'KWin window check (draft, runs when marked ready)' || 'KWin window check' }}
+    # (after a merge into staging it has another name: that commit is also the head of the pull request
+    # into main, and a run that found nothing to check must not stand in for that pull request's own)
+    name: ${{ github.event.pull_request.draft && 'KWin window check (draft, runs when marked ready)' || github.event_name == 'push' && 'KWin window check (after a merge)' || 'KWin window check' }}
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -54,9 +56,9 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] || [ "$BASE" = "main" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          git diff --name-only HEAD^1 HEAD > files.txt
+          git -c core.quotepath=false diff --name-only --no-renames HEAD^1 HEAD > files.txt
           # this check itself: tried on its own pull request, before the merge
-          check='^(scripts/kwin-(smoke\.mjs|probe\.js)|\.github/workflows/linux-desktop\.yml)$'
+          check='^(scripts/(kwin-smoke\.mjs|kwin-probe\.js|is-main\.mjs)|\.github/workflows/linux-desktop\.yml)$'
           # the Linux window code: the desktop app's own code, settings, permissions and Linux files,
           # its libraries, the page's title bar and its setting (src/main.ts, which changes in most
           # pull requests, waits for the release's run)

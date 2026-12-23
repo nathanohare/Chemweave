@@ -125,7 +125,7 @@ describe.skipIf(process.platform === 'win32')('when CI runs it (.github/workflow
   const WINDOW_CODE = ['src-tauri/src/lib.rs', 'src-tauri/src/main.rs', 'src-tauri/tauri.conf.json', 'src-tauri/tauri.linux.conf.json',
     'src-tauri/capabilities/default.json', 'src-tauri/build.rs', 'src-tauri/linux/chemweave-mime.xml', 'src/settings.ts',
     'src-tauri/Cargo.toml', 'src-tauri/Cargo.lock', 'src/ui/title-bar.ts'];
-  const THE_CHECK = ['scripts/kwin-smoke.mjs', 'scripts/kwin-probe.js', '.github/workflows/linux-desktop.yml'];
+  const THE_CHECK = ['scripts/kwin-smoke.mjs', 'scripts/kwin-probe.js', 'scripts/is-main.mjs', '.github/workflows/linux-desktop.yml'];
   const OTHER = ['src/main.ts', 'docs/release-checks.md', 'src-tauri/icons/icon.png', 'tests/kwin-smoke.test.ts', 'src-tauri/build.rsx'];
 
   it('runs on every pull request into main, after a merge into staging that changes the Linux window code, and on a pull request into staging only when it changes the check', () => {

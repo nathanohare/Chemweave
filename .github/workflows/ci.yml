@@ -1,7 +1,7 @@
 name: Checks
 
-# Runs on every pull request (the speed checks and the browser checks only on the one into main:
-# see slow-checks and build below). Not on pushes to main: everything reaches main through a pull
+# Runs on every pull request (the speed and browser checks on the one into main, and on one
+# that changes them: see slow-checks and build below). Not on pushes to main: everything reaches main through a pull
 # request (feature -> staging -> main), and that pull request's checks already ran on the merged
 # code. The Desktop app and Web version workflows still build each merge into main.
 # A draft pull request runs none of this: its jobs are skipped (no machine is taken) until it is
@@ -223,14 +223,14 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           BASE: ${{ github.base_ref }}
         run: |
-          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename' > files.txt
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)' > files.txt
           speed=false
           essentials=false
           if [ "$BASE" = main ]; then
             # everything but the guide, tests and other text, which can't change the timings or the layout
             if grep -qvE '^(docs/|tests/|[^/]+\.md$|\.github/ISSUE_TEMPLATE/|\.github/pull_request_template\.md$)' files.txt; then speed=true; essentials=true; fi
           else
-            if grep -qE '^(bench/(core\.bench\.ts|startup\.mjs|redraw\.mjs|browser\.mjs)|scripts/(bench|startup|redraw)-gate\.mjs|\.github/workflows/ci\.yml)$' files.txt; then speed=true; fi
+            if grep -qE '^(bench/(core\.bench\.ts|startup\.mjs|redraw\.mjs|browser\.mjs)|scripts/((bench|startup|redraw)-gate|is-main)\.mjs|\.github/workflows/ci\.yml)$' files.txt; then speed=true; fi
             if grep -qE '^(scripts/(essentials-check|smoke-essentials)\.mjs|bench/browser\.mjs|\.github/workflows/ci\.yml)$' files.txt; then essentials=true; fi
           fi
           echo "speed=$speed" >> "$GITHUB_OUTPUT"
@@ -243,7 +243,7 @@ jobs:
   # last release: `npm run smoke:essentials` finds which (#1091's was found so, among 88). To check a
   # change to the layout before that, run it on the branch. About 7 min (a tab of each kind at every size).
   essentials:
-    name: ${{ github.event.pull_request.draft && 'essentials (draft, runs when marked ready)' || 'essentials' }}
+    name: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft) && 'essentials (runs on a ready pull request)' || 'essentials' }}
     needs: slow-checks
     # (not "== 'true'": if the job above fails, this runs rather than being skipped, which counts as passed)
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft && !cancelled() && needs.slow-checks.outputs.essentials != 'false'
@@ -267,7 +267,7 @@ jobs:
   # Start-up and redraw are timed by the speed-startup job below, on a machine of its own, side by
   # side with this one; each compares both versions on its own machine.
   speed:
-    name: ${{ github.event.pull_request.draft && 'speed (draft, runs when marked ready)' || 'speed' }}
+    name: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft) && 'speed (runs on a ready pull request)' || 'speed' }}
     needs: slow-checks
     # (not "== 'true'": if the job above fails, this runs rather than being skipped, which counts as passed)
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft && !cancelled() && needs.slow-checks.outputs.speed != 'false'
@@ -300,7 +300,7 @@ jobs:
   # start-up and redraw, for this pull request and the branch it merges into, on the same machine
   # (the speed job above times bench/core.bench.ts); skipped as that one is
   speed-startup:
-    name: "${{ github.event.pull_request.draft && 'speed: start-up and redraw (draft, runs when marked ready)' || 'speed: start-up and redraw' }}"
+    name: "${{ (github.event_name != 'pull_request' || github.event.pull_request.draft) && 'speed: start-up and redraw (runs on a ready pull request)' || 'speed: start-up and redraw' }}"
     needs: slow-checks
     # (not "== 'true'": if the job above fails, this runs rather than being skipped, which counts as passed)
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft && !cancelled() && needs.slow-checks.outputs.speed != 'false'
