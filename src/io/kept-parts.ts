@@ -339,7 +339,7 @@ export function readTree(pkg: PackageReader, start: string, raw = false, damaged
     if (!bytes) return true;
     const type = pkg.contentType(path);
     // (its name or type can say XML of a part that isn't: Microsoft's Open XML SDK gives an embedded .docx the type of its main part)
-    const isXml = !raw && (/\.xml$/i.test(path) || /xml$/i.test(type ?? '')) && isText(bytes);
+    const asXml = !raw && (/\.xml$/i.test(path) || /xml$/i.test(type ?? '')), isXml = asXml && isText(bytes);
     // (one named .xml that isn't even text is damaged too)
     if ((isXml || (!raw && /\.xml$/i.test(path))) && damaged && !readableXml(pkg, path)) {
       broken.add(partKey(path));
@@ -347,12 +347,13 @@ export function readTree(pkg: PackageReader, start: string, raw = false, damaged
       return false;
     }
     parts.push({ path, ...(isXml ? { xml: pkg.text(path) ?? '' } : { data: dataUrl(bytes, raw ? 'application/octet-stream' : type ?? 'application/octet-stream') }), ...(type ? { type } : {}) });
-    if (!isXml && !raw) return true;
+    // (XML in another encoding is kept as its bytes, and still leads to its parts)
+    if (!asXml && !raw) return true;
     for (const [id, r] of pkg.rels(path)) {
       rels.push({ from: path, type: r.type, target: r.target, ...(r.external ? { external: true } : {}), ...(id ? { id } : {}) });
       if (r.external || visit(r.target)) continue;
       rels.pop();
-      if (id && isXml) named ||= [`"${id}"`, `'${id}'`].some((x) => (pkg.text(path) ?? '').includes(x));
+      if (id && asXml) named ||= [`"${id}"`, `'${id}'`].some((x) => (pkg.text(path) ?? '').includes(x));
     }
     return true;
   };
