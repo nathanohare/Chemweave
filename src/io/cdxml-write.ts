@@ -1631,8 +1631,8 @@ class CdxmlWriter {
       if (a.fileLabel && a.hByRule) n.removeAttribute('NumHydrogens');
       else {
         const shown = toks.filter((t) => t.text === 'H').reduce((s, t) => s + Math.max(1, t.count), 0), { z, charge } = g.atoms[0], q = a.charge || charge;
-        // (an NH2 or OH joined to the rest with a −: one hydrogen fewer, as the molfile writer has it, shownValence)
-        n.setAttribute('NumHydrogens', String(q === -1 && ext > later && (z === 7 || z === 8) ? Math.min(shown, ruleHydrogens(z, ext - later, q)) : shown));
+        // (an NH2, OH, SH or PH2 joined to the rest with a −: one hydrogen fewer, as the molfile writer has it, shownValence)
+        n.setAttribute('NumHydrogens', String(q === -1 && ext > later && [7, 8, 15, 16, 33, 34].includes(z) ? Math.min(shown, ruleHydrogens(z, ext - later, q)) : shown));
       }
       return;
     }

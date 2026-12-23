@@ -12,6 +12,7 @@ import { expandSmiles, expandWithMolblock, oneBondSmiles } from '../src/chem/exp
 import { countElectrons } from '../src/chem/electrons';
 import { captionChemWarning, readSpecies, speciesFormula, speciesSmiles } from '../src/chem/species';
 import { textRuns } from '../src/chem/arrow-text';
+import { writeCdxml } from '../src/io/cdxml-write';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
@@ -209,5 +210,22 @@ describe('ethylenediamine written out on a metal', () => {
     const count = (d: Doc, a: number) => { const m = countElectrons(d, a)[0]; return [m.oxidation, m.dn, m.ligands.map((l) => `${l.count}${l.auto}`)]; };
     expect(count(doc, id)).toEqual(count(en.doc, en.id));
     expect(count(doc, id)).toEqual([3, 6, ['3L2']]);
+  });
+});
+
+describe('SH-, SeH- or PH2- joined to a structure', () => {
+  // (no source needed: methanethiolate CH3S−, methaneselenolate CH3Se−, methylphosphanide CH3PH−)
+  it.each([['SH-', 0, 0], ['SH', -1, 0], ['SeH-', 0, 0], ['PH2-', 0, 1], ['PH2', -1, 1], ['PH2', 0, 2]] as const)('%s with %i is saved to a ChemDraw XML file with the hydrogens left', (text, charge, h) => {
+    const nodes = [...writeCdxml(label(text, charge, true).doc).matchAll(/<n [^>]*Element="(?:15|16|34)"[^>]*>/g)].map((m) => /NumHydrogens="(\d)"/.exec(m[0])?.[1]);
+    expect(nodes).toEqual([String(h)]);
+  });
+});
+
+describe('an NHMe- joined to a structure', () => {
+  it('has no hydrogen in its tooltip, nor drawn out', () => {
+    // (no source needed: N-methylmethanamine less its N–H, CH3–N−–CH3)
+    const { doc, atom } = label('NHMe-', 0, true);
+    expect(labelTip('NHMe-', labelTipBonds(doc, atom))?.formula).toBe('CH3N−');
+    expect(canon(`C${oneBondSmiles(doc, atom)}`)).toBe(canon('C[N-]C'));
   });
 });

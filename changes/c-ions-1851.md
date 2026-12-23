@@ -10,3 +10,5 @@ Fixed: Canvas: PuO22+ is no longer given hydrogens.
 Fixed: Canvas: the tooltip of an ion typed as a label, such as CrO42-, shows the ion's own formula, without extra hydrogens.
 Fixed: Canvas: an ion typed above or below a reaction arrow, such as CrO42-, has its charge raised, so the Stoichiometry Table reads it.
 Fixed: Canvas: the electron count of a metal with ethylenediamine written out, NH2CH2CH2NH2, counts both of its nitrogens.
+Fixed: ChemDraw files: SH-, SeH- and PH2- joined to a structure are saved without the hydrogen the − replaces.
+Fixed: Canvas: NHMe- and similar labels joined to a structure no longer show a hydrogen too many in their tooltip, and Expand Label draws them.
