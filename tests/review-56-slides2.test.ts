@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import ts from 'typescript';
 import { Doc, type Caption } from '../src/model';
-import { Deck, pageFills } from '../src/deck/deck';
+import { Deck, pageFills, firstSlideNumber } from '../src/deck/deck';
 import { splitCanvas } from '../src/deck/canvas-export';
 import * as slideView from '../src/deck/slide-view';
 import { Renderer } from '../src/render/renderer';
@@ -447,7 +447,7 @@ describe('Check Accessibility in Slide Master view', () => {
     const screen = new Renderer(nothing, nothing);
     const check = runnable<() => Issue[]>(mainBody('function accessibilityIssues('), 'accessibilityIssues', {
       siActive: () => false, NO_SI_ACCESSIBILITY: '', pageFills, sheetActive: () => false, docActive: () => false, deckNow: () => d, ws: { active: { mode: 'slides' } }, doc: d.host,
-      checkDrawing, repeatedTitles, renderer: { captionBox: (c: Caption) => { screen.useStyle(d.host); return screen.captionBox(c); } }, captionBoxesOn,
+      checkDrawing, repeatedTitles, firstSlideNumber, renderer: { captionBox: (c: Caption) => { screen.useStyle(d.host); return screen.captionBox(c); } }, captionBoxesOn,
     });
     return () => check().map((x) => [x.rule, x.where, x.detail]);
   }
