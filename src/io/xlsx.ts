@@ -2529,7 +2529,17 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   /** The room for the shapes of a sheet's embedded objects. */
   const shapeRoom = (si: number) => (shape: string, place: number, size: () => number): boolean => mayRead(shape, `${si} ${place}`, again, () => size() / 50);
   /** A chart's own part with those it leads to, kept once however many places show the chart. */
-  const chartTree = once((path: string) => readTree(pkg, path, false, () => { if (!warnings.includes(DAMAGED_KEPT)) warnings.push(DAMAGED_KEPT); }));
+  const chartTrees = new Map<string, ReturnType<typeof readTree>>();
+  let chartsFull = false;
+  /** The same for one more place, or null when there is no room: then no more are read, for any chart. */
+  const chartTree = (path: string): ReturnType<typeof readTree> => {
+    if (chartsFull) return null;
+    let tree = chartTrees.get(path);
+    if (tree === undefined) tree = readTree(pkg, path, false, () => { if (!warnings.includes(DAMAGED_KEPT)) warnings.push(DAMAGED_KEPT); });
+    if (tree && !treeFits(chartPartsAgain, tree)) { chartsFull = repeatsCut = true; chartTrees.clear(); return null; }
+    chartTrees.set(path, tree);
+    return tree;
+  };
   /** What PivotTables say of their records, read once for all that share it. */
   const pivotCacheOf = once((path: string) => pkg.xml(path));
   /** The text of a query table's part. */
@@ -3555,9 +3565,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
           const alt = descr ? { alt: descr } : {};
           // the file's own chart part, kept to write back while the chart isn't changed here (not a PivotChart's, which follows its PivotTable)
           const tree = cref?.namespaceURI === C_NS && !kid(cdoc.documentElement, 'pivotSource') ? chartTree(target!) : null;
-          const fits = !tree || treeFits(chartPartsAgain, tree);
-          if (!fits) repeatsCut = true;
-          const withFile = (c: Chart): Chart => (tree && fits ? { ...c, file: { print: keptChartPrint(c), path: target!, ...tree } } : c);
+          const withFile = (c: Chart): Chart => (tree ? { ...c, file: { print: keptChartPrint(c), path: target!, ...tree } } : c);
           // (where it is and its size as the file has them: moved or resized in Excel)
           for (const l of got.lost ?? []) notKept.add(l);
           // (our copy's id, once in the workbook)
