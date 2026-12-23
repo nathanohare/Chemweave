@@ -271,19 +271,71 @@ function cssSize(v: string): number | null {
   return m[2] === 'px' ? n * 0.75 : m[2] === 'em' || m[2] === '%' ? null : n;
 }
 
-/** One property of a tag's own style, without an "!important" at its end (CSS Cascade 4 §8.1: it is no part of the value). */
+/** Values that CSS takes for any property (CSS Cascade 5 §7.3). */
+const CSS_WIDE = /^(?:inherit|initial|unset|revert|revert-layer)$/i;
+const LENGTH = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:%|r?em|ex|ch|cap|ic|r?lh|px|pt|pc|in|cm|mm|q|(?:[sld]?v|cq)(?:w|h|i|b|min|max))?$|^(?:calc|min|max|clamp|var)\(/i;
+/** The values each property can have, as far as pasted text uses them: a browser passes over any other. */
+const CSS_VALUES: Record<string, RegExp> = {
+  'font-weight': /^(?:normal|bold|bolder|lighter|\d{1,4}(?:\.\d+)?)$/i,
+  'font-style': /^(?:normal|italic|oblique(?:\s.*)?)$/i,
+  'text-decoration': /(?:^|\s)(?:none|underline|overline|line-through|blink)(?:\s|$)/i,
+  'text-decoration-line': /^(?:none|(?:(?:underline|overline|line-through|blink)\s*)+)$/i,
+  'white-space': /^(?:normal|nowrap|pre|pre-wrap|pre-line|break-spaces|collapse|preserve)(?:\s.*)?$/i,
+  'text-align': /^(?:left|right|center|justify|start|end|match-parent|justify-all|-webkit-[a-z]+|-moz-[a-z]+)$/i,
+};
+const VERTICAL = /^(?:baseline|sub|super|top|text-top|middle|bottom|text-bottom)$/i;
+const SIZE_WORD = /^(?:(?:xx?-|xxx-)?(?:small|large)|medium|larger|smaller)$/i;
+
+/** Whether a property can have a value (true for a property not known here). */
+function cssTakes(prop: string, v: string): boolean {
+  if (!v) return false;
+  if (CSS_WIDE.test(v) || /^var\(/i.test(v)) return true;
+  if (prop === 'color' || prop === 'background-color') return isCssColor(v);
+  if (prop === 'vertical-align') return VERTICAL.test(v) || LENGTH.test(v);
+  if (prop === 'font-size') return SIZE_WORD.test(v) || (LENGTH.test(v) && !v.startsWith('-'));
+  if (prop === 'margin-top' || prop === 'margin-bottom') return v.toLowerCase() === 'auto' || LENGTH.test(v);
+  return CSS_VALUES[prop]?.test(v) ?? true;
+}
+
+/** A style's declarations: parted at each ";" that is in no quotes and no brackets (CSS Syntax 3 §5). */
+function declarations(style: string): string[] {
+  const out: string[] = [];
+  let from = 0, quote = '', deep = 0;
+  for (let i = 0; i < style.length; i++) {
+    const c = style[i];
+    if (c === '\\') i++;
+    else if (quote) { if (c === quote || c === '\n') quote = ''; }
+    else if (c === '"' || c === "'") quote = c;
+    else if (c === '(') deep++;
+    else if (c === ')') deep = Math.max(0, deep - 1);
+    else if (c === ';' && !deep) { out.push(style.slice(from, i)); from = i + 1; }
+  }
+  out.push(style.slice(from));
+  return out;
+}
+
+/**
+ * One property of a tag's own style, without an "!important" at its end (CSS Cascade 4 §8.1: it is
+ * no part of the value). Of two, the later one, or the one marked important (§6.1); one the
+ * property can't have is passed over, as CSS passes over a declaration it can't read.
+ */
 export function styleDecl(el: Element, prop: string): string | null {
   const s = el.getAttribute('style');
   if (!s) return null;
-  for (const part of s.split(';')) {
+  let got: string | null = null, strong = false;
+  for (const part of declarations(s)) {
     const i = part.indexOf(':');
     if (i > 0 && part.slice(0, i).trim().toLowerCase() === prop) {
       const v = part.slice(i + 1).trim();
       const mark = v.lastIndexOf('!');
-      return mark >= 0 && v.slice(mark + 1).trim().toLowerCase() === 'important' ? v.slice(0, mark).trim() : v;
+      const important = mark >= 0 && v.slice(mark + 1).trim().toLowerCase() === 'important';
+      const value = important ? v.slice(0, mark).trim() : v;
+      if ((strong && !important) || !cssTakes(prop, value)) continue;
+      got = value;
+      strong = important;
     }
   }
-  return null;
+  return got;
 }
 
 /** How many tags deep htmlToRich follows a page's tags. */
