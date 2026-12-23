@@ -59,7 +59,9 @@ const MOMENTS = 24, STEPS = 200;
  * some moment, saved again by a program that knows of no history, maybe with changes: the moment
  * that leaves the fewest changes to explain. As good as with all of them, it is taken to be made
  * from all; of older moments that are as good the earliest is, so that a value it may not have had
- * waits beside the one it brings. What was saved here since then stays. (Someone may have put old values back by hand there, which looks the same.)
+ * waits beside the one it brings. What was saved here since then stays. (Someone may have put old
+ * values back by hand there, which looks the same.) It is only a guess, to tell what that program
+ * changed: a wrong one replaces nothing that was saved here (recordOutside).
  * `had`: the entries known to have been in the project; one that is not is only taken to be in it
  * when that explains more.
  */
@@ -144,7 +146,8 @@ function moments(h: History, after: ReadonlyMap<string, string | null>): Entry[]
  * A project's files read as having come from a project that started as `start` says, with those
  * of the entries they were made from: what else they have is one change by someone unknown. For a
  * project file with no history of its own (it had none yet, or a program that knows of none saved
- * it). `had`: as madeFrom has it. `older`: whether it was made before some of the entries.
+ * it). `had`: as madeFrom has it. `older`: whether it was made before some of the
+ * entries, or says otherwise of something they changed, and that stayed.
  */
 export function openFrom(files: Files, id: string, start: unknown[], entries: readonly Entry[] = [], ranks: ReadonlyMap<string, number> = new Map(), had: ReadonlySet<string> | null = null): ReturnType<typeof openHistory> & { older: boolean } {
   const open = (f: Files, l: readonly Entry[]): ReturnType<typeof openHistory> => openHistory(new Map(f).set(HISTORY_FILE, new TextEncoder().encode(JSON.stringify({ version: 1, id, start, entries: l, ranks: l.map((e) => ranks.get(e.id) ?? null) }))));
