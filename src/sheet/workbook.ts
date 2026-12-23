@@ -3991,7 +3991,8 @@ export class Workbook {
         if (n && n.formula !== text) refs = [...refs, ...this.refsIn(n.formula, home)];
       }
     }
-    return refs;
+    // (each once: names that each use all of the next ones' would otherwise come to a number growing with every level)
+    return this.names.length ? [...new Set(refs)] : refs;
   }
 
   private recalcOnce(): void {

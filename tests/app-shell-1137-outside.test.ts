@@ -179,7 +179,7 @@ describe('Settings import and the welcome card (source)', () => {
     const at = src.indexOf('async function importSettingsFile(');
     const b = src.slice(at, src.indexOf('\n}\n', at));
     expect(b).toMatch(/settingsWindow\.reloadPage\(\['hotkeys'\], \['hotkeys'\]\)/);
-    expect(b).toMatch(/sayInTopWindow\(m\)/);
+    expect(b).toMatch(/sayInTopWindow\(m[,)]/);
     const sw = readFileSync('src/ui/settings-window.ts', 'utf8');
     expect(sw).toMatch(/if \(pages && !pages\.includes\(this\.page\)\) \{/);
     expect(sw).toMatch(/for \(const k of keys\) settings\[k\] = now\[k\];/);
