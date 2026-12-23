@@ -81,6 +81,20 @@ export const hrmsFormulaStyle = (settings: Record<string, unknown> | null | unde
   const v = settings?.[HRMS_FORMULA_KEY];
   return v === 'charge' || v === 'brackets' ? v : 'plain';
 };
+/** How the whole HRMS line is laid out (Project Settings ▸ Output ▸ HRMS line): key → what the choice shows. */
+export const HRMS_LINE_KEY = 'hrms_line_format';
+export const HRMS_LINE_FORMATS = {
+  'ion-first': 'm/z: [M+Na]⁺ calcd for C₈H₁₀NaO 145.0624; found 145.0625.',
+  'formula-first': 'm/z: calcd for C₈H₁₀NaO [M+Na]⁺ 145.0624; found 145.0625.',
+  'ion-last': 'm/z: calcd for C₈H₁₀NaO 145.0624 [M+Na]⁺; found 145.0625.',
+  'with-error': 'm/z: [M+Na]⁺ calcd for C₈H₁₀NaO 145.0624; found 145.0625 (+0.7 ppm).',
+} as const;
+export type HrmsLineFormat = keyof typeof HRMS_LINE_FORMATS;
+/** The project's HRMS line ("ion-first" unless it says otherwise). */
+export const hrmsLineFormat = (settings: Record<string, unknown> | null | undefined): HrmsLineFormat => {
+  const v = settings?.[HRMS_LINE_KEY];
+  return v === 'formula-first' || v === 'ion-last' || v === 'with-error' ? v : 'ion-first';
+};
 /** The 1D nucleus a report's nucleus field names: "13C" for "13C", "13C{1H}" and "¹³C" (an isotope, with a decoupling in
  *  braces or none, and nothing after it); else the field as written ("1H-13C HSQC", "13C DEPT-135", "Other NMR"). */
 export function reportNucleus(nucleus: string): string {
@@ -270,11 +284,17 @@ const EI_SMALL = /(?:^|[^a-z])(?:hr)?ei(?:ms)?(?![a-z])/i;
 const EI_SPELLED = /\belectron[\s-]+(?:ioni[sz]ation|impact)\b/i;
 /** Whether an HRMS ionization is electron ionization (EI). */
 export const eiIonization = (ion: string): boolean => EI_WORD.test(ion) || EI_SMALL.test(ion) || EI_SPELLED.test(ion);
-// (a sign right after EI, EIMS or HREIMS that ends the words or is put in brackets: "EI−", "EI-, 70 eV",
-// "HREIMS-", "EI (−)"; a dash between words is no sign: "EI-70 eV", "EI - 70 eV", "EI – TOF"; read with each run of spaces as one)
-const EI_MINUS = /(?:^|[^a-z]|hr)ei(?:ms)? ?(?:,? ?\( ?[-−–⁻] ?\)|,? ?[-−–](?= ?(?:$|[),;/]))|⁻(?![a-z\d]))/i;
-/** Whether an electron ionization says its ion is negative: "EI−", "HREIMS-", "EI (−)", "negative", "NI" (for ESI: negativeEsi). */
-export const negativeIonization = (ion: string): boolean => EI_MINUS.test(ion.replace(/\s+/g, ' ')) || /\b(?:negative|neg\.?)(?![A-Za-z])/i.test(ion.replace(/\bnon[-‐‑\s]?negative\b/gi, '')) || /(?:^|[^A-Za-z])NI(?![A-Za-z])/.test(ion);
+// (a minus that is the ion's in an electron ionization: one with nothing after it, or a comma or the end of its bracket,
+// wherever it stands, "EI−", "EI-, 70 eV", "EI (−)", "EI (70 eV, −)", "(EI)−", "EI-TOF (−)"; "−ve"; "EI− mode"; a raised one,
+// "EI⁻". A dash between words is no sign: "EI-70 eV", "EI - 70 eV", "EI- TOF", "EI – TOF"; read with each run of spaces as one)
+const EI_MINUS = /[-‐‑‒−–—﹣－] ?(?:ve(?![a-z])|$|[),;/\]])|(?:−|(?:ei|ms|[\s(,])[-‐‑–](?= )|[\s(,][-‐‑]) ?(?:ion )?mode(?![a-z])|⁻(?![a-z\d])/i;
+/** Whether an electron ionization says its ion is negative: "EI−", "HREIMS-", "EI (−)", "EI (70 eV, −)", "EI −ve", "negative", "NI" (for ESI: negativeEsi). */
+export const negativeIonization = (ion: string): boolean => {
+  const t = ion.slice(0, 200).replace(/\s+/g, ' ').trim();
+  return (eiIonization(t) && EI_MINUS.test(t) && !EI_PLUS.test(t)) || /\b(?:negative|neg\.?)(?![A-Za-z])/i.test(t.replace(/\bnon[-‐‑\s]?negative\b/gi, '')) || /(?:^|[^A-Za-z])NI(?![A-Za-z])/.test(t);
+};
+// (positive mode said too: "EI- positive", "EI (+)")
+const EI_PLUS = /[+⁺±]|(?:^|[^a-z])pos(?:itive)?(?![a-z])/i;
 
 /** The wavelengths a rotation is measured at, in nm. */
 export const ROTATION_NM: readonly [number, number] = [200, 1100];

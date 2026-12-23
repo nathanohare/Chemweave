@@ -6,6 +6,7 @@
 // deleted ones are removed and new ones are added. A new drawing is written from scratch in
 // the same form ChemDraw uses, so ChemDraw opens both.
 
+import { ruleHydrogens } from '../chem/hydrogen-count';
 import { chartPictureNow } from '../render/chart-box-paint';
 import { cdxmlRootAt } from './cdxml-sniff';
 import { guidesText } from '../editor/guides';
@@ -1628,7 +1629,11 @@ class CdxmlWriter {
       // (the hydrogens the label shows, so ChemDraw reads "N" as N with none, as this program does;
       // left out for a ChemDraw label that gave none, whose hydrogens are the valence rule's)
       if (a.fileLabel && a.hByRule) n.removeAttribute('NumHydrogens');
-      else n.setAttribute('NumHydrogens', String(toks.filter((t) => t.text === 'H').reduce((s, t) => s + Math.max(1, t.count), 0)));
+      else {
+        const shown = toks.filter((t) => t.text === 'H').reduce((s, t) => s + Math.max(1, t.count), 0), { z, charge } = g.atoms[0], q = a.charge || charge;
+        // (an NH2 or OH joined to the rest with a −: one hydrogen fewer, as the molfile writer has it, shownValence)
+        n.setAttribute('NumHydrogens', String(q === -1 && ext > later && (z === 7 || z === 8) ? Math.min(shown, ruleHydrogens(z, ext - later, q)) : shown));
+      }
       return;
     }
     // (a CO on a metal is carbon monoxide giving its lone pair, C⁻≡O⁺ with no hydrogen, as the molfile

@@ -5,6 +5,7 @@ import { outsideValence, radicalElectrons, type Doc, type MorphStep, type Pin, t
 import { takesBonds } from './aromatic';
 import { lowestValence, valenceOfBonds } from './elements';
 import { Vec, add, sub, mul, dot, perp, angleOf, len } from '../geom';
+import { keepChairs } from './ring-views';
 import { CHARGE_SIGNS, RADICAL_IONS, makePin, pinPoint, shapeAxis } from './pins';
 
 /**
@@ -277,7 +278,7 @@ export function joinBonds(doc: Doc, b1: number, b2: number): boolean {
     }
   }
   const { turn, pairs } = best!;
-  moveRigid(doc, moveF, mMid, turn, sub(kMid, mMid));
+  keepChairs(doc, moveF, () => moveRigid(doc, moveF, mMid, turn, sub(kMid, mMid)));
   // either ring with its double bonds the other way round, for where they would not fit
   const shifted = shiftDoubles(doc, moveB.id), keepShifted = shiftDoubles(doc, keepB.id);
   const order = moveB.order, circle = !!moveB.circle;

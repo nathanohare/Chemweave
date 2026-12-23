@@ -16,7 +16,7 @@ import { electronsOf } from './atom-electrons';
 import { pairCount } from './lone-pairs';
 import { isLonePair, pairOwner, symbolShown } from './mechanism';
 import { chargedBridge, labelBridge } from './diatomic-bridge';
-import { atomLabelGraph, unreadIon, bracketsUnbalanced, isocyanideLabel, labelDonates, labelGraph, labelJoinAt, labelOverValent, tokenize, type OverValent } from './labels';
+import { atomLabelGraph, chargedDiatomic, unreadIon, bracketsUnbalanced, isocyanideLabel, labelDonates, labelGraph, labelJoinAt, labelOverValent, tokenize, type OverValent } from './labels';
 import { hapticReading } from './molfile';
 import { labelMarksGoTo } from './label-own-marks';
 import { loneIon } from './species';
@@ -233,6 +233,8 @@ export function atomWarnings(doc: Doc, a: Atom, /** How many lone pairs are draw
     if (!a.group && bracketsUnbalanced(a.label)) out.push(`The brackets in “${a.label}” don't pair up.`);
     // (an ion on its own, SO4 with a 2−, HSO4 with a − or typed so, is written as that ion, molfile.ts)
     else if (!a.group && !a.isotope && !a.radical && !doc.adj.get(a.id)?.length && loneIon(a.label, a.charge)) { /* nothing to say */ }
+    // (nor on an ionic or a dative bond, which takes none of its valence)
+    else if (!a.group && chargedDiatomic(a.label, ext, a.charge)) { /* nothing to say */ }
     // (N2, O2 or a group such as CH2CH2 between two atoms, one bond on each of its atoms: within their valences)
     else if (chargedBridge(doc, a)) out.push(`The charge on “${a.label}” can't be placed, because it is bonded to two atoms, so its formula may be wrong. Draw its two atoms, with the charge on one of them.`);
     else if (labelBridge(doc, a)) { if (labelBridge(doc, a)!.gives !== undefined) out.push('This N2 is read as a neutral diazoalkane ligand, C=N⁺=N⁻, that gives the metal a lone pair. Draw its two atoms if you mean another form.'); }

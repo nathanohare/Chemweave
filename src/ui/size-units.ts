@@ -2,6 +2,8 @@
 // (1 in = 72 pt = 25.4 mm = 96 px; 1 px = 0.75 pt),
 // shared across the Energy Diagram, Diagram, TLC Plate, Gel, and Smart Scheme controls.
 
+import { lengthUnit } from './length-unit';
+
 export type SizeUnit = 'in' | 'mm' | 'pt' | 'px';
 
 const PT_PER_IN = 72;
@@ -9,13 +11,14 @@ const MM_PER_IN = 25.4;
 const PX_PER_IN = 96;
 const STORAGE_KEY = 'chemweave.diagramSizeUnit';
 
-let memUnit: SizeUnit = 'in';
+/** As last picked in one of these windows (none yet: the unit of Settings ▸ Canvas Page and Navigation). */
+let memUnit: SizeUnit | null = null;
 
 function isSizeUnit(v: string | null | undefined): v is SizeUnit {
   return v === 'in' || v === 'mm' || v === 'pt' || v === 'px';
 }
 
-/** Preferred physical unit remembered across diagram dialogs (defaults to inches). */
+/** Preferred physical unit remembered across diagram dialogs (until one is picked, inches or millimeters as the Units setting says). */
 export function getSizeUnit(): SizeUnit {
   try {
     const stored = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
@@ -26,7 +29,7 @@ export function getSizeUnit(): SizeUnit {
   } catch {
     // localStorage may be unavailable in restricted contexts
   }
-  return memUnit;
+  return memUnit ?? (lengthUnit() === 'cm' ? 'mm' : 'in');
 }
 
 /** Save the preferred physical unit in module state and localStorage. */
