@@ -4,12 +4,13 @@ import type { Rect, Vec } from '../geom';
 import { rectsOverlap } from '../geom';
 import { Doc, type Contents, type TextRun } from '../model';
 import { arrowTextFontOf, arrowTextSizeOf } from '../drawing-styles';
+import { elementNumber } from '../chem/elements';
 import { atomsBox, type Selection } from '../editor/arrange';
 import { plainMeasure } from '../chem/reaction';
 import { structureMover } from '../chem/move-structure';
 import { addMolfile } from '../io/chem-formats';
 import { insertDrawing } from '../io/clipboard';
-import { chargeDigitEdits, chargeNote } from '../text/charge-digits';
+import { chargeDigitEdits, chargeNote, dimerUnit, sureCharges } from '../text/charge-digits';
 import { drawnFormulas } from '../text/chemtext';
 import type { InkItem } from './ink-read';
 
@@ -17,7 +18,12 @@ import type { InkItem } from './ink-read';
 export interface InkThing { item: InkItem; box: Rect; molblock?: string | null; line?: { tail: Vec; head: Vec; sweep: number }; contents?: Contents }
 
 /** What is an anion with a minus after it, where another word (Ph-, TBS-, E/Z-, N-) has a bond or a hyphen. */
-const ANION = /^(?:[inst]-?)?(?:F|Cl|Br|I|X|H|Nu|LG|CN|NC|SCN|NCS|OCN|NCO|TFSI|NTf|TFA|TCA|HMDS|BArF|OH|SH|HS|Cp|(?:Tf|Ts|Ms|Ac|Bz|Bn|Me|Et|Pr|Bu|Ph|Ar|R|H|Cl)[OS]|O(?:Tf|Ts|Ms|Ac|Bz|Bn|Me|Et|Pr|Bu|Ph|Ar|R))$/;
+const ANION = /^(?:[inst]-?)?(?:F|Cl|Br|I|X|H|Nu|LG|CN|NC|SCN|NCS|OCN|NCO|TFSI|NTf|TFA|TCA|HMDS|BArF|OH|SH|HS|HOO|HCOO|OCl|ClO|OBr|BrO|Cp|(?:Tf|Ts|Ms|Ac|Bz|Bn|Me|Et|Pr|Bu|Ph|Ar|R|H|Cl)[OS]|O(?:Tf|Ts|Ms|Ac|Bz|Bn|Me|Et|Pr|Bu|Ph|Ar|R))$/;
+
+/** Words that are element symbols too: "In 2+ steps" is no indium ion. */
+const WORDS: ReadonlySet<string> = new Set(['I', 'In', 'As', 'At', 'He', 'Be', 'No', 'Am']);
+/** A charge written after a space (Hg2 2+, Fe 3+), with the end of the writing, a mark, a state, a solvent in brackets or another ion after it: "K2CO3 2+ equiv" is an amount, and "K2CO3 2-MeTHF" and "Et3N 4-DMAP" are two reagents. */
+const APART = /(^|[\s(,·/])\d?([A-Z][A-Za-z0-9()[\]]*) ([1-9][+\-−])(?=$|[),;·/]|\n(?!\d)| (?:[+/→]|->|\((?:aq|s|l|g)\b|and [A-Z]|\([A-Z][A-Za-z0-9]*\)(?![\-−A-Za-z0-9])|[A-Z][A-Za-z0-9()[\]]* ?\d?[+\-−](?![A-Za-z0-9]))|\((?:aq\.?|s|l|g)\)(?![\-−A-Za-z0-9]))/g;
 
 /** Why a charge in an item's writing is left as it was written (O2-: a count or a charge?), or ''. */
 export function unsureCharges(item: InkItem): string {
@@ -27,24 +33,55 @@ export function unsureCharges(item: InkItem): string {
 /** A text's runs as it is written in a drawing: its formulas set as formulas, and nothing else (80-90 °C, 2-3 h and 10/22/2026 have no charges or counts). */
 const runsOf = (text: string, look: Partial<TextRun> = {}): TextRun[] => {
   // (a charge written on the line, as in Fe3+, is raised with its digits)
-  const up = new Set(chargeDigitEdits(text, () => false).flatMap((e) => Array.from({ length: e.end - e.start }, (_, i) => e.start + i)));
+  const up = sureCharges(text);
   const how: (Partial<TextRun> | undefined)[] = Array.from({ length: text.length }), formula = { formula: true }, sup = { sup: true }, isotope = { italic: true }, count = { sub: true };
   for (const f of drawnFormulas(text)) {
     // (the d6 of DMSO-d6: an italic d, its count lowered)
     if (f.text[0] === 'd') { how[f.start] = isotope; how.fill(count, f.start + 1, f.end); continue; }
     how.fill(formula, f.start, f.end);
-    // (the sign after it, NH4+ and BF4-, but not the hyphen of K2CO3-mediated or a bond of CH3-(CH2)4-CH3)
-    if (/^(?:\+(?![A-Za-z0-9])|[\-−](?![A-Za-z0-9([]))/.test(text.slice(f.end))) how[f.end] = sup;
+    // (the sign after it, NH4+ and BF4-, but not the hyphen of K2CO3-mediated, a bond of CH3-(CH2)4-CH3 or the dash after a metal dimer, [Rh(cod)Cl]2- BINAP)
+    if (/\][24]$/.test(f.text) && text[f.end] !== '+' && dimerUnit(f.text)) continue;
+    if (/^(?:\+(?![A-Za-z0-9])|[\-−](?:(?![A-Za-z0-9([>])|(?=\((?:aq\.?|s|l|g)\)(?![\-−A-Za-z0-9]))))/.test(text.slice(f.end))) how[f.end] = sup;
   }
   // (an ion of one element or a group with no count, Na+, Cl- and TfO-, and the second of Na+/K+)
-  for (const m of text.matchAll(/(^|[\s(,·/])((?:[inst]-?)?(?:[A-Z][a-z]?)+)(\+(?![A-Za-z0-9+−]|-(?![A-Za-z]))|[\-−](?![A-Za-z0-9+\-−([]))/g)) if ((m[3] === '+' ? m[2].length <= 6 : ANION.test(m[2])) && (m[1] !== '/' || /[+\-−]/.test(text[m.index! - 1]))) how[m.index! + m[0].length - 1] = sup;
+  for (const m of text.matchAll(/(^|[\s(,·/])\d?((?:[inst]-?)?(?:[A-Z][a-z]?)+)(\+(?![A-Za-z0-9+−]|-(?![A-Za-z]))|[\-−](?:(?![A-Za-z0-9+\-−([>])|(?=\((?:aq\.?|s|l|g)\)(?![\-−A-Za-z0-9]))))/g)) if ((m[3] === '+' ? m[2].length <= 6 : ANION.test(m[2])) && (m[1] !== '/' || /[+\-−]/.test(text[m.index! - 1]))) how[m.index! + m[0].length - 1] = sup;
   for (const i of up) how[i] = sup;
+  for (const m of text.matchAll(APART)) {
+    const end = m.index! + m[0].length;
+    // (one element with a count, the Hg2 of Hg2 2+, is a formula by its charge)
+    const pair = /^([A-Z][a-z]?)\d$/.exec(m[2]), counted = !!pair && elementNumber(pair[1]) !== undefined;
+    if (!counted && how[end - 4] !== formula && (elementNumber(m[2]) === undefined || WORDS.has(m[2]))) continue;
+    if (counted) how.fill(formula, end - 3 - m[2].length, end - 3);
+    how.fill(sup, end - 2, end);
+  }
   // (the count before a charge that was told from it: Hg22+, O22-, (SO4)2- has none)
   for (const m of text.matchAll(/[A-Z][a-z]?\d+(?=\d[+\-−])/g)) if (up.has(m.index! + m[0].length) && !up.has(m.index! + m[0].length - 1)) how.fill(formula, m.index!, m.index! + m[0].length);
   const out: TextRun[] = [];
   for (let i = 0, from = 0; i < text.length; i++) if (i + 1 === text.length || how[i + 1] !== how[i]) { out.push({ text: text.slice(from, i + 1), ...how[i], ...look }); from = i + 1; }
   return out;
 };
+
+/** Where to break a line of reagents and conditions at most about `most` characters long: at spaces, after a comma or semicolon where one is far enough along, and never between a number and its unit, or before a % or a charge. */
+function lineBreaks(text: string, most: number): number[] {
+  const out: number[] = [], spaces = [...text.matchAll(/ /g)].map((m) => m.index!).filter((i) => text[i + 1] !== '%' && !/^[1-9][+\-−](?![A-Za-z0-9])/.test(text.slice(i + 1, i + 4)) && !(/\d$/.test(text.slice(Math.max(0, i - 1), i)) && /^[A-Za-zµμ°%]/.test(text.slice(i + 1, i + 2))));
+  for (let from = 0, k = 0; text.length - from > most;) {
+    let last = -1, mark = -1;
+    for (; k < spaces.length && spaces[k] - from <= most; k++) { last = spaces[k]; if (/[,;]/.test(text[last - 1] ?? '') && last - from >= most * 0.4) mark = last; }
+    const at = mark >= 0 ? mark : last >= 0 ? last : spaces[k];
+    if (at === undefined) break;
+    out.push(at);
+    from = at + 1;
+    while (k > 0 && spaces[k - 1] > at) k--;
+    if (spaces[k] === at) k++;
+  }
+  return out;
+}
+
+/** Runs with a new line in place of the character at each of these places. */
+function brokenAt(runs: TextRun[], places: ReadonlySet<number>): TextRun[] {
+  let at = 0;
+  return runs.map((r) => ({ ...r, text: r.text.replace(/[\s\S]/g, (c) => (places.has(at++) ? '\n' : c)) }));
+}
 
 interface Drawn { item: InkItem; /** Its ink's box, and the middle of it. */ ink: Rect; mid: Vec; /** The box it takes, round its own middle. */ box: Rect; to(at: Vec, ends?: [Vec, Vec]): void; /** An electron-pushing arrow's ends, where they were drawn. */ ends?: readonly [Vec, Vec]; /** Curved arrows alone: they may lie over the rest. */ over?: boolean; /** Has atoms, for a curved arrow to run between. */ atoms?: boolean }
 
@@ -107,7 +144,21 @@ export function drawThings(doc: Doc, things: InkThing[], within: Partial<Rect> =
     }
     if (item.kind === 'arrow' && line) {
       const look = { size: arrowTextSizeOf(doc.style), font: arrowTextFontOf(doc.style) };
-      const [above, below] = [item.above, item.below].map((t) => (t ? caption(runsOf(t, look), 'center') : null));
+      const reach = Math.hypot(line.head.x - line.tail.x, line.head.y - line.tail.y);
+      const [above, below] = [item.above, item.below].map((t) => {
+        if (!t) return null;
+        const runs = runsOf(t, look), id = caption(runs, 'center'), b = box(id), w = b.x2 - b.x1;
+        // (text much longer than the arrow goes on several lines, more broad than high however long it is)
+        const room = Math.max(reach, L * 10, Math.sqrt(w * look.size * 3.6));
+        if (w > room) {
+          // (each line it was written on by itself)
+          const lines = t.split('\n'), most = Math.floor((Math.max(...lines.map((l) => l.length)) * room) / w), places = new Set<number>();
+          let from = 0;
+          for (const l of lines) { for (const p of lineBreaks(l, most)) places.add(from + p); from += l.length + 1; }
+          doc.updateCaption(id, { runs: brokenAt(runs, places) });
+        }
+        return id;
+      });
       const wide = Math.max(0, ...[above, below].flatMap((id) => (id === null ? [] : [box(id).x2 - box(id).x1])));
       const tall = (id: number | null) => (id === null ? 0 : box(id).y2 - box(id).y1);
       const arc = item.arrow === 'curved' || item.arrow === 'fishhook', d = { x: line.head.x - line.tail.x, y: line.head.y - line.tail.y }, long = Math.hypot(d.x, d.y) || 1;

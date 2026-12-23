@@ -37,14 +37,14 @@ import { hyperlinkParts } from './field-link';
 import { bibliography } from '../document/references';
 import { bulletIn, defaultBullet, LIST_SCHEMES, ListCounter, formatNumber, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
 import { TOC_INDENT, captionSwitch, entryRuns, listItems, listsAll, parseToc, tocEntries, tocIsPart, tocMark, tofEntries } from '../document/toc';
-import { INDEX_INDENT, authorities, indexInstr, indexItems, indexMark, listsPart, parseIndex, parseTa, parseToa, parseXe, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
+import { INDEX_INDENT, authorities, indexInstr, indexItems, indexMark, indexSep, listsPart, outsideQuotes, parseIndex, parseTa, parseToa, parseXe, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { pageOfPlace, type InnerPages, type PageOf } from '../document/inner-objects';
 import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, onlyWithoutNumber, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { MIN_PAPER, MOST_PAPER, MOST_SIZE, columnsOf as pageColumns, defaultHeaderFooter, roomyPage, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { ACS_LINE, GRID_LINE, line as ruleLine, resolveTable, type CellText, type StyleEdge } from '../document/table-styles';
-import { keepDirectBorders } from './docx-table-styles';
+import { keepDirectBorders, wordKind } from './docx-table-styles';
 import { PAGE_SWITCHES, pageNumberAs, pageSwitchFormat, seqShowsOther, type FieldObj } from '../document/fields';
 import { lookBudget, rowAheadIn } from './rtf-look';
 import { linePoints } from '../text/line-spacing';
@@ -72,7 +72,7 @@ const refMark = (id: number): string => `_Ref${100000000 + id}`;
 // ---------------------------------------------------------------- reading
 
 interface CharState {
-  bold?: boolean; italic?: boolean; underline?: boolean; strike?: boolean; sub?: boolean; sup?: boolean;
+  bold?: boolean; italic?: boolean; underline?: boolean; strike?: boolean; dstrike?: boolean; sub?: boolean; sup?: boolean;
   /** The underline's kind by Word's name (none for a single line), and its color by number (\\ulcN). */
   ukind?: string; ucolor?: number;
   font?: number; size?: number; color?: number; highlight?: number; smallCaps?: boolean; allCaps?: boolean; hidden?: boolean;
@@ -114,7 +114,7 @@ const UNDERLINE_WORDS = new Map([...Object.entries(UNDERLINES).map(([w, k]): [st
 /** The lines of a paragraph read, each its own object, as the row's are used (withLines): those that are drawn, or none. */
 function paraLines(b: ParaBorders | undefined): ParaBorders | undefined {
   const out: ParaBorders = {};
-  for (const side of Object.values(PARA_SIDES)) { const x = b?.[side]; if (x && x.style !== 'none') out[side] = { style: x.style, w: x.w, color: x.color }; }
+  for (const side of Object.values(PARA_SIDES)) { const x = b?.[side]; if (x && x.style !== 'none') out[side] = { ...x }; }
   return Object.keys(out).length ? out : undefined;
 }
 const clonePs = (p: ParaState): ParaState => (p.tabs ? { ...p, tabs: [...p.tabs] } : { ...p });
@@ -266,6 +266,15 @@ const BORDER_KINDS: Record<string, BorderLine['style']> = {
   brdrnone: 'none', brdrnil: 'none', brdrtbl: 'none',
 };
 const borderKind = (w: string): BorderLine['style'] | undefined => (Object.hasOwn(BORDER_KINDS, w) ? BORDER_KINDS[w] : /^brdr(tnth|thtn)/.test(w) ? 'double' : undefined);
+/** The kinds of line kept by Word's name for them (BorderLine.word; ECMA-376 Part 1, 17.18.2 ST_Border). */
+const WORD_BORDERS: Record<string, string> = {
+  brdrdashdot: 'dotDash', brdrdashdotdot: 'dotDotDash', brdrtriple: 'triple', brdrdashsm: 'dashSmallGap', brdrdashd: 'dotDash', brdrdashdd: 'dotDotDash', brdrdashdotstr: 'dashDotStroked', brdrwavy: 'wave', brdrwavydb: 'doubleWave',
+  brdremboss: 'threeDEmboss', brdrengrave: 'threeDEngrave', brdrinset: 'inset', brdroutset: 'outset',
+  brdrtnthsg: 'thinThickSmallGap', brdrthtnsg: 'thickThinSmallGap', brdrtnthtnsg: 'thinThickThinSmallGap', brdrtnthmg: 'thinThickMediumGap', brdrthtnmg: 'thickThinMediumGap', brdrtnthtnmg: 'thinThickThinMediumGap',
+  brdrtnthlg: 'thinThickLargeGap', brdrthtnlg: 'thickThinLargeGap', brdrtnthtnlg: 'thinThickThinLargeGap',
+};
+/** RTF's word for each of those kinds (the last of two that mean one). */
+const BORDER_WORDS = new Map(Object.entries(WORD_BORDERS).map(([w, k]): [string, string] => [k, w]));
 /** Two rows' edges no farther apart than this (points) are one column's, as Word takes them. */
 const EDGE_NEAR = 6;
 /** The width a cell is given where the file gives it none (its edge is not past the one before). */
@@ -460,8 +469,8 @@ export function hyperlinkOf(inst: string): string | undefined {
 interface SectState { at: number; kind: BreakKind; hfs: Map<HfKey, HfBody>; titlePg: boolean; pgnStart?: number; restart?: boolean; pgnFormat?: PageNumFormat; pageSwitch?: PageNumFormat; page: Partial<PageSetup> }
 /** A section's properties (RTF 1.9.1, Section Formatting Properties) that are read here. */
 const SECT_WORDS = new Set(['sectd', 'sbknone', 'sbkcol', 'sbkpage', 'sbkeven', 'sbkodd', 'titlepg', 'pgnstarts', 'pgnrestart', 'pgncont', ...Object.values(PGN_WORDS), 'pgwsxn', 'pghsxn', 'marglsxn', 'margrsxn', 'margtsxn', 'margbsxn', 'headery', 'footery']);
-/** What says that the properties of a section are over: a paragraph's or a row's own. */
-const SECT_ENDS = new Set(['pard', 'par', 'cell', 'row', 'trowd', 'sect']);
+/** What says that the properties of a section are over: a paragraph's end or a row's own. */
+const SECT_ENDS = new Set(['par', 'cell', 'row', 'trowd', 'sect']);
 const newSect = (at: number): SectState => ({ at, kind: 'nextPage', hfs: new Map(), titlePg: false, page: {} });
 
 /**
@@ -563,6 +572,10 @@ class RtfReader {
   /** The definition of the row being read, and the line of it being read (\\clbrdrt...). */
   private def: RowDef = newRowDef();
   private edge: BorderLine | null = null;
+  /** `edge` of each group round the one being read. */
+  private edges: (BorderLine | null)[] = [];
+  /** The line last given as a thick one (\\brdrth). */
+  private thickEdge: BorderLine | null = null;
   /** The embedded objects being read (\\object), the innermost last, and whether each has shown something, and a picture. */
   private objects: { depth: number; shown: boolean; picture: boolean }[] = [];
   /** A nested table's row has just ended (\\nestrow): the {\\nonesttables\\par} after it ends it again. */
@@ -642,12 +655,16 @@ class RtfReader {
         this.stack.push({ ...this.st });
         if (this.ps.intbl) this.intblAt.push(this.psStack.length);
         this.psStack.push(clonePs(this.ps));
+        // (a line's words in a group are that group's own)
+        this.edges.push(this.edge);
+        this.edge = null;
         this.i++;
         this.groupOpened();
       }
       else if (c === '}') {
         this.groupClosing();
         this.st = this.stack.pop() ?? this.st;
+        this.edge = this.edges.pop() ?? null;
         // (the root group's end keeps the last paragraph's settings, for a last paragraph the file ends without \par)
         const inner = this.ps;
         this.ps = this.psStack.pop() ?? this.ps;
@@ -764,7 +781,7 @@ class RtfReader {
     const o: ListLines['o'] | null = index ? { kind: 'index', ...index } : toa ? { kind: 'toa', ...toa } : parseToc(ins);
     // (one that lists something else than every heading, caption or entry: marked items (TOC \f), part of the text (\b), captions without
     // their numbers (TOC \a), some headings only (tocIsPart), some entries only (INDEX \f and \p))
-    if (!o || (index || toa ? listsPart(ins) : /\\f\b/i.test(ins)) || (!index && !toa && tocIsPart(ins))) return false;
+    if (!o || (index || toa ? listsPart(ins) : /\\f\b/i.test(outsideQuotes(ins))) || (!index && !toa && tocIsPart(ins))) return false;
     // (a table before it is over: the list's paragraphs are counted from here)
     this.flushTable();
     if (!this.live.has(f.at)) {
@@ -808,7 +825,10 @@ class RtfReader {
       const key = o.kind === 'toc' ? `toc${o.levels}` : o.kind === 'tof' ? `tof${o.name}` : o.kind === 'toa' ? `toa${o.cat}` : 'index';
       let items = known.get(key);
       if (!items) known.set(key, (items = listItems(itemsOf(o))));
-      if (listsAll(paras.slice(from, to).map((rs) => rt.plainText(rs)), items)) out.add(at);
+      const sep = o.kind === 'index' ? o.sep : undefined;
+      // (an index's own separator before its page numbers, as the comma listsAll knows)
+      const line = (x: string): string => { const i = sep ? x.lastIndexOf(sep) : -1; return i > 0 ? `${x.slice(0, i)}, ${x.slice(i + sep!.length)}` : x; };
+      if (listsAll(paras.slice(from, to).map((rs) => line(rt.plainText(rs))), items)) out.add(at);
     }
     return out;
   }
@@ -1162,7 +1182,7 @@ class RtfReader {
     // (text in the Symbol font is the letters it shows by now, in the document's own font)
     if (rt.isSymbolFont(font)) { font = this.fonts.get(this.normalFont ?? this.defaultFont) ?? ''; if (rt.isSymbolFont(font)) font = ''; }
     return rt.cleanStyle({
-      bold: s.bold, italic: s.italic, underline: s.underline, ukind: s.underline ? s.ukind : undefined, ucolor: s.underline && s.ucolor ? this.colors[s.ucolor] : undefined, strike: s.strike, sub: s.sub, sup: s.sup, smallCaps: s.smallCaps, allCaps: s.allCaps,
+      bold: s.bold, italic: s.italic, underline: s.underline, ukind: s.underline ? s.ukind : undefined, ucolor: s.underline && s.ucolor ? this.colors[s.ucolor] : undefined, strike: s.strike || s.dstrike, dstrike: s.dstrike, sub: s.sub, sup: s.sup, smallCaps: s.smallCaps, allCaps: s.allCaps,
       font: font || 'Times New Roman', size: s.size ?? 12, color: s.color ? this.colors[s.color] : undefined, highlight: s.highlight ? this.colors[s.highlight] : undefined, link: this.fieldLink(),
       // text deleted or inserted while changes were tracked: kept as the tracked change it is, as Word's own files are read (docx-read.ts, w:del and w:ins)
       rev: s.deleted ? revText({ kind: 'del', author: this.authors[s.authDel ?? 0] ?? '', date: dttmDate(s.dttmDel) })
@@ -1442,8 +1462,7 @@ class RtfReader {
     if (kind === 'sect') {
       // (the section it begins, its paper and margins as the one before's: \\sectd and the words after it are about this one)
       m.was ??= { sec: this.sec, later: this.laterSect };
-      sec = newSect(-1);
-      sec.page = { ...this.sec.page };
+      sec = this.nextSect(-1);
       this.sec = sec;
       this.laterSect = true;
     }
@@ -1451,13 +1470,16 @@ class RtfReader {
     return true;
   }
 
+  /** The section after the one being read, with its properties until a \\sectd puts the document's back (its headers and footers are Link to Previous's). */
+  private nextSect(at: number): SectState {
+    const { kind, titlePg, pgnStart, restart, pgnFormat, page } = this.sec;
+    return { ...newSect(at), kind, titlePg, pgnStart, restart, pgnFormat, page: { ...page } };
+  }
+
   /** A section of the body begins at the next paragraph, on a new page unless it says otherwise. */
   private newSection(): void {
     this.laterSect = true;
-    // (its paper and margins as the section before's until \\sectd puts the document's back)
-    const was = this.sec.page;
-    this.sec = newSect(this.b.paraCount);
-    this.sec.page = { ...was };
+    this.sec = this.nextSect(this.b.paraCount);
     this.later.push(this.sec);
   }
 
@@ -1582,7 +1604,8 @@ class RtfReader {
     // (the picture property's value: its picture, and nothing else)
     if (st.dest === 'pib' && w !== 'pict') { if (w === 'bin') this.skipBin(n); else if (w === 'uc') st.uc = n ?? 1; else if (w === 'u') this.skipFallback(st.uc); else if (SKIP.has(w)) st.dest = 'skip'; return; }
     if (this.noSect && st.dest === 'text') {
-      if (SECT_WORDS.has(w)) return;
+      // (a \\pard may come between them, with the \\intbl after it that says the text is the cell's still)
+      if (SECT_WORDS.has(w) && (this.note || this.ps.intbl)) return;
       if (SECT_ENDS.has(w)) this.noSect = false;
     }
     switch (w) {
@@ -1730,7 +1753,9 @@ class RtfReader {
         return;
       case 'ulnone': st.underline = st.ukind = undefined; return;
       case 'ulc': st.ucolor = n || undefined; return;
-      case 'strike': case 'striked': st.strike = on || undefined; return;
+      // (two settings, the last one on in place of the other)
+      case 'strike': st.strike = on || undefined; if (on) st.dstrike = undefined; return;
+      case 'striked': st.dstrike = on || undefined; if (on) st.strike = undefined; return;
       case 'sub': st.sub = true; st.sup = undefined; return;
       case 'super': st.sup = true; st.sub = undefined; return;
       case 'nosupersub': st.sub = st.sup = undefined; return;
@@ -1747,7 +1772,7 @@ class RtfReader {
       case 'fs': st.size = n !== null && n > 0 ? Math.min(MOST_SIZE, n / 2) : 12; return;
       case 'cf': st.color = n ?? 0; return;
       case 'highlight': case 'cb': case 'chcbpat': st.highlight = n || undefined; return;
-      case 'plain': Object.assign(st, { bold: undefined, italic: undefined, underline: undefined, ukind: undefined, ucolor: undefined, strike: undefined, sub: undefined, sup: undefined, font: undefined, size: undefined, color: undefined, highlight: undefined, smallCaps: undefined, allCaps: undefined, hidden: undefined, deleted: undefined, revised: undefined, authDel: undefined, auth: undefined, dttmDel: undefined, dttm: undefined }); return;
+      case 'plain': Object.assign(st, { bold: undefined, italic: undefined, underline: undefined, ukind: undefined, ucolor: undefined, strike: undefined, dstrike: undefined, sub: undefined, sup: undefined, font: undefined, size: undefined, color: undefined, highlight: undefined, smallCaps: undefined, allCaps: undefined, hidden: undefined, deleted: undefined, revised: undefined, authDel: undefined, auth: undefined, dttmDel: undefined, dttm: undefined }); return;
       case 'uc': st.uc = n ?? 1; return;
       case 'u': {
         const code = (n ?? 0) < 0 ? (n ?? 0) + 65536 : n ?? 0;
@@ -1780,10 +1805,10 @@ class RtfReader {
           this.newSection();
         }
         return;
-      // the section's properties back to their defaults (RTF 1.9.1, Section Formatting Properties): Different First Page, the first number and its format
+      // the section's properties back to their defaults (RTF 1.9.1, Section Formatting Properties): how it starts, Different First Page, the first number and its format
       case 'sectd':
-        this.sec.titlePg = false; this.sec.pgnStart = undefined; this.sec.pgnFormat = undefined;
-        if (this.laterSect) this.sec.page = {};
+        this.sec.titlePg = false; this.sec.pgnStart = undefined; this.sec.restart = undefined; this.sec.pgnFormat = undefined;
+        if (this.laterSect) { this.sec.page = {}; this.sec.kind = 'nextPage'; }
         return;
       // how a later section starts (RTF 1.9.1: \\sbknone on the same page, \\sbkeven and \\sbkodd on the next even or odd one)
       case 'sbknone': if (this.laterSect) this.sec.kind = 'continuous'; return;
@@ -1826,8 +1851,8 @@ class RtfReader {
         // (paragraphs read before it with no cell ended are not this row's, nor is a break in an empty one)
         if (this.maybe && !this.maybe.cells && !this.note && (this.cell.runs.length || this.maybe.breaks)) {
           // (the paragraph being read, with no text yet, is still the row's, in the groups round it too: a \\trowd is often in a group of its own)
-          // (so is it where that group's \\pard put off the \\intbl, {\\pard\\trowd ...}: the paragraph round the group is still in the cell)
-          const here = !!this.ps.intbl, round = this.intblAt.length > 0 && this.intblAt[this.intblAt.length - 1] === this.psStack.length - 1;
+          // (so is it where that group's \\pard, or one round it, put off the \\intbl, {\\pard{\\trowd ...}}: the paragraph round the groups is still in the cell)
+          const here = !!this.ps.intbl, round = this.intblAt.length > 0;
           const inRow = (here || round) && !this.paraHasText(true), saved = inRow ? [...this.intblAt] : [];
           this.settleMaybe();
           if (inRow) {
@@ -1988,14 +2013,18 @@ class RtfReader {
   /** A word of the line being read (RTF 1.9.1, Paragraph Borders: its kind, \\brdrwN, its width in twips, and \\brdrcfN, its color); false, and the line is over, at any other word. */
   private borderWord(w: string, n: number | null): boolean {
     const e = this.edge!;
-    if (w === 'brdrw') { e.w = Math.min(12, Math.max(0.25, (n ?? 0) / TWIP)) * (e.word ? 2 : 1); return true; }
+    if (w === 'brdrw') { e.w = Math.min(12, Math.max(0.25, (n ?? 0) / TWIP)) * (this.thickEdge === e ? 2 : 1); return true; }
     if (w === 'brdrcf') { e.color = (n ? this.colors[n] : undefined) ?? '#000000'; return true; }
     if (w === 'brsp') return true;
     const kind = borderKind(w);
     if (!kind) { this.edge = null; return false; }
+    // (\\brdrsh, a shadow, goes with a line's kind and is not one in its place)
+    if (w === 'brdrsh' && e.style !== 'none') return true;
     e.style = kind;
-    // (\\brdrth, a line twice as thick as its width says; noted in `word` until the row's lines are used, as the width can come after)
-    if (w === 'brdrth' && !e.word) { e.word = 'thick'; e.w *= 2; }
+    // (a kind not drawn here is kept by Word's name, as from a Word file)
+    if (Object.hasOwn(WORD_BORDERS, w)) e.word = WORD_BORDERS[w]; else delete e.word;
+    // (\\brdrth, a line twice as thick as its width says; the width can come after)
+    if (w === 'brdrth' && this.thickEdge !== e) { this.thickEdge = e; e.w *= 2; } else if (w !== 'brdrth' && this.thickEdge === e) { this.thickEdge = null; e.w /= 2; }
     return true;
   }
 
@@ -2056,7 +2085,10 @@ class RtfReader {
       const l = levels[i];
       return l && NFC_FORMAT[l.nfc] ? { fmt: NFC_FORMAT[l.nfc], text: l.text || d.text } : d;
     });
-    const known = LIST_SCHEMES.find((sc) => sc.levels.every((d, i) => d.fmt === mine[i].fmt && d.text === mine[i].text));
+    // (a level of bullets, or one the list leaves out, says nothing of the scheme of numbers that show the levels above them: 1.1.1 under two of bullets is the legal one's)
+    const silent = (i: number) => !levels[i] || levels[i].nfc === 23 || levels[i].nfc === 255;
+    const showsAbove = levels.some((l, i) => !silent(i) && i > 0 && Array.from({ length: Math.min(i, 9) }, (_, k) => `%${k + 1}`).some((t) => l.text.includes(t)));
+    const known = LIST_SCHEMES.find((sc) => sc.levels.every((d, i) => (showsAbove && silent(i)) || (d.fmt === mine[i].fmt && d.text === mine[i].text)));
     const id = known ? known.id || undefined : ownSchemeId(mine) ?? undefined;
     this.schemeCache.set(levels, id);
     return id;
@@ -2703,7 +2735,7 @@ function withLines(t: TableData, defs: (CellDef | undefined)[][], rowLines: Part
       const own: CellBorders = {};
       const put = (side: BorderSide, d: CellDef | undefined, row: BorderLine | undefined) => {
         const x = d?.borders?.[side] ?? row;
-        if (x && x.style !== 'none') own[side] = { style: x.style, w: x.w, color: x.color };
+        if (x && x.style !== 'none') own[side] = { ...x };
       };
       put('top', defs[r][c], rowLines[r][r === 0 ? 'top' : 'insideH']);
       put('left', defs[r][c], rowLines[r][c === 0 ? 'left' : 'insideV']);
@@ -3300,7 +3332,7 @@ class RtfWriter {
     if (r.bold) out.push('\\b');
     if (r.italic) out.push('\\i');
     if (r.underline) out.push(`\\${UNDERLINE_WORDS.get(r.ukind ?? '') ?? 'ul'}`);
-    if (r.strike) out.push('\\strike');
+    if (r.strike) out.push(r.dstrike ? '\\striked1' : '\\strike');
     if (r.sub) out.push('\\sub');
     if (r.sup) out.push('\\super');
     if (r.smallCaps) out.push('\\scaps');
@@ -3402,15 +3434,15 @@ class RtfWriter {
         return { indent: o.kind === 'toc' ? (e.level - 1) * TOC_INDENT : 0, right: true, body: links ? this.hyperlink(`#${tocMark(e.para)}`, shown) : shown };
       })));
     }
-    const item = (it: ListItem, right: boolean): { indent: number; right: boolean; body: string } => {
+    const item = (it: ListItem, right: boolean, sep = ', '): { indent: number; right: boolean; body: string } => {
       let body = this.run({ ...base, bold: it.level === 0 || base.bold, text: it.text });
       if (it.level) {
-        it.pages.forEach((pg, k) => { body += this.run({ ...base, text: k === 0 ? (right ? '\t' : ', ') : ', ' }) + this.run({ ...base, bold: pg.bold || base.bold, italic: pg.italic || base.italic, text: pg.label }); });
+        it.pages.forEach((pg, k) => { body += this.run({ ...base, text: k === 0 ? (right ? '\t' : sep) : ', ' }) + this.run({ ...base, bold: pg.bold || base.bold, italic: pg.italic || base.italic, text: pg.label }); });
         if (it.see) { const w = it.see.split(/\s+/)[0]; body += this.run({ ...base, text: it.pages.length || !right ? '. ' : '\t' }) + this.run({ ...base, italic: true, text: w }) + this.run({ ...base, text: it.see.slice(w.length) }); }
       }
       return { indent: it.level > 1 ? INDEX_INDENT * (it.level - 1) : 0, right: right && it.level > 0, body };
     };
-    if (o.kind === 'index') return fieldAt(indexInstr(o), lines(indexItems(this.listed, () => '', o.letters, this.notListed).map((it) => item(it, !!o.right))));
+    if (o.kind === 'index') return fieldAt(indexInstr(o), lines(indexItems(this.listed, () => '', o.letters, this.notListed).map((it) => item(it, !!o.right, indexSep(o)))));
     const cats = o.cat ? [o.cat] : [...new Set(authorities(this.listed, this.notListed).map((a) => a.cat))].sort((a, b) => a - b);
     if (!cats.length) cats.push(1);
     return cats.map((c, k) => (k ? '\\par ' : '') + fieldAt(toaInstr(c, o.passim), lines(toaItems(this.listed, c, () => '', o.passim, this.notListed).map((it) => item(it, true))))).join('');
@@ -3702,7 +3734,9 @@ class RtfWriter {
     const w = Math.max(5, Math.round(b.w * TWIP) || 0);
     // (\\brdrwN is at most 75: a thicker single line is \\brdrth, twice as thick as its N says)
     const thick = b.style === 'single' && w > 75;
-    const kind = thick ? '\\brdrth' : { single: '\\brdrs', double: '\\brdrdb', dotted: '\\brdrdot', dashed: '\\brdrdash' }[b.style];
+    // (its own kind as a Word file or an .rtf had it, while it is still drawn as read; not a single line too thick to be given with its kind)
+    const own = thick ? undefined : BORDER_WORDS.get(wordKind(b));
+    const kind = own ? `\\${own}` : thick ? '\\brdrth' : { single: '\\brdrs', double: '\\brdrdb', dotted: '\\brdrdot', dashed: '\\brdrdash' }[b.style];
     const color = this.color(b.color);
     return `\\${word}${kind}\\brdrw${Math.min(75, thick ? Math.round(w / 2) : w)}${color ? `\\brdrcf${color}` : ''}`;
   }

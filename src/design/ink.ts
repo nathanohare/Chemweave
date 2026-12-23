@@ -31,6 +31,26 @@ export const defaultInkLooks = (): InkLooks => ({
   highlighter: { color: HIGHLIGHT_COLORS[0], width: 12, transparency: HIGHLIGHT_CLEAR },
 });
 
+/** Ink kept on a document's pages or a sheet: the pen it was drawn with, where that isn't what its transparency (`clear`) says. */
+export interface PageInkPen { clear?: number; pen?: InkPen }
+const penByLook = (clear: number | undefined): InkPen => (Math.round((clear ?? 0) * 100) ? 'highlighter' : 'pen');
+/** The pen such ink was drawn with: see-through ink is the Highlighter's unless it says otherwise. */
+export const pagePenOf = (o: PageInkPen): InkPen => o.pen ?? penByLook(o.clear);
+/** What such ink is given to say its pen: nothing where its transparency says it already. */
+export const pagePenField = (pen: InkPen, clear: number | undefined): Pick<PageInkPen, 'pen'> => (pen === penByLook(clear) ? {} : { pen });
+/** Its transparency changed, its pen as it was. */
+export function pageInkClear<T extends PageInkPen>(o: T, clear: number): T {
+  const { clear: _c, pen: _p, ...rest } = o;
+  return { ...rest, ...(clear ? { clear } : {}), ...pagePenField(pagePenOf(o), clear) } as T;
+}
+/** The name such ink has in a file, which tells it from a line drawn in Office ("Ink 4", or "Highlighter ink 4" where its look doesn't say its pen). */
+export const inkFileName = (o: PageInkPen, n: number): string => (o.pen ? `${o.pen === 'pen' ? 'Pen' : 'Highlighter'} ink ${n}` : `Ink ${n}`);
+/** The pen a line of ink's name in a file says (undefined: its look says it); null for a name ink is never given. */
+export function penOfFileName(name: string): InkPen | null | undefined {
+  const m = /^(?:Ink|(Pen|Highlighter) ink) \d+$/.exec(name);
+  return m ? (m[1] === 'Pen' ? 'pen' : m[1] ? 'highlighter' : undefined) : null;
+}
+
 const HEX = /^#[0-9a-f]{6}$/i;
 /** Saved pens read back: anything missing or out of range is the usual. */
 export function parseInkLooks(raw: unknown): InkLooks {
@@ -56,8 +76,10 @@ export const isHighlighterInk = (s: Shape): boolean => isInk(s) && (s.name === '
 /** Whether a line of ink was drawn by hand (a crystal structure's or a diagram's own lines are ink too, under other names). */
 export const isPenInk = (s: Shape | undefined): boolean => isInk(s) && (s!.name === 'Ink' || s!.name === 'Highlighter ink');
 
-/** Whether a shape is handwriting: pen ink drawn here, or read from an Office file ("Ink 4"). */
-export const isHandwriting = (s: Shape): boolean => isInk(s) && !isHighlighterInk(s) && /^Ink\b/.test(s.name ?? 'Ink');
+/** The names a crystal structure's own lines have (xray.ts): kept when it is ungrouped. */
+const DRAWN_NAMES: ReadonlySet<string> = new Set(['Bond', 'Bond outline', 'Principal ellipse']);
+/** Whether a shape is handwriting: pen ink drawn here or read from an Office file, whatever it was renamed to since. (The lines a diagram holds are left out where it is known: Editor.handwriting.) */
+export const isHandwriting = (s: Shape): boolean => isInk(s) && !isHighlighterInk(s) && !DRAWN_NAMES.has(s.name ?? '');
 
 /**
  * Where new ink goes in the drawing order (Shape.stack, editor/stacking.ts, whose addInk places it

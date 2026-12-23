@@ -1238,7 +1238,8 @@ export function hydrogensReadBy(doc: Doc, atoms: ReadonlySet<number>, leftOut?: 
     if (!hs?.length) continue;
     // (an H and a D are two of its groups: with neither copied, both say what it is)
     const needed = hs.length === 1 ? needsHydrogen(doc, c, hs[0]) : centreRank(doc, c) === 2 && adj.some((bid) => wedgeFrom(doc, doc.bonds.get(bid)!, c) !== 0);
-    if (needed) for (const h of hs) out.push(h);
+    // (one between two centers that both read it, a bridging hydride, once)
+    if (needed) for (const h of hs) if (!out.includes(h)) out.push(h);
   }
   return out;
 }

@@ -20,8 +20,8 @@ import { Doc } from '../model';
 import { chiralShown } from '../chem/shown-configuration';
 import { groupNumberSource, keptName, MAX_KEPT_NAME } from '../group-numbers';
 import type { Arrow, AuthorityMark, CellBorders, Contents, IndexMark, Justify, ParaBorders, ParaStyle, PictureFx, RowHeight, TabStop, TableCell, TableData, TextRun } from '../model';
-import { listsPart, parseIndex, parseTa, parseToa, parseXe } from '../document/index-toa';
-import { listItems, listsAll, parseToc, tocEntries, tocIsPart, tofEntries } from '../document/toc';
+import { listsPart, outsideQuotes, parseIndex, parseTa, parseToa, parseXe } from '../document/index-toa';
+import { listItems, listsAll, parseToc, tocEntries, tocIsPart, tocSwitches, tofEntries } from '../document/toc';
 import { ALG_SIDS, type ProtectKind, type Protection } from '../document/protect';
 import { tidyFx } from '../render/picture-fx';
 import { readPictureFx, withLayerFx } from './picture-xml';
@@ -85,6 +85,7 @@ import { contentsAlt } from '../accessibility';
 import { DAMAGED_KEPT, elementXml, readKeptParts, readTree, type ContentControl, type KeptParts } from './kept-parts';
 import { cmlGuid, contentsSig } from './cml';
 import { GEOS, GEO_BY_ID, compoundPathId, freeformId } from '../design/geo';
+import { pagePenField } from '../design/ink';
 import { wordOutlines, wordShapePaths } from './word-shape-path';
 import { chordLocal } from '../objects';
 import { maxOf, minOf, pushAll } from './min-max';
@@ -1818,7 +1819,12 @@ class DocxReader {
     // (a mark of its own is typed at the start of the note too, where the number would be)
     // (all of a long one, though only its first characters are kept as the mark)
     const mark = own?.text, said = rt.plainText(runs), first = said.length - said.trimStart().length, whole = own?.whole.trim() ?? '';
-    const typed = own && said.startsWith(own.whole) ? own.whole.length : whole && said.startsWith(whole, first) ? first + whole.length : 0;
+    const meant = own && said.startsWith(own.whole) ? own.whole.length : whole && said.startsWith(whole, first) ? first + whole.length : 0;
+    // (not the start of a longer word of the note's own, in one run and look: "correspondingly" where the mark is "corresponding"; in writing
+    // that puts no spaces between words nothing tells the two apart, and it is the mark)
+    const alone = note.getElementsByTagNameNS(this.W, 't')[0]?.textContent?.trim() === whole;
+    const inWord = meant > 0 && !alone && WORD_END.test(said[meant - 1]) && WORD_END.test(said[meant] ?? '') && rt.normalizeRuns(rt.sliceRuns(runs, meant - 1, meant + 1)).length === 1;
+    const typed = inWord ? 0 : meant;
     if (typed) runs = rt.sliceRuns(runs, typed, rt.plainText(runs).length);
     // (what comes between the number and the text: kept when it isn't Word's one space)
     const lead = /^[ \t]*/.exec(runs.map((x) => x.text).join(''))![0];
@@ -2218,6 +2224,8 @@ class DocxReader {
     Object.assign(fl, this.paneOf(pr, anchor));
     const kept = this.model?.floats?.[Number(pr?.getAttribute('id'))];
     if (kept?.group !== undefined) fl.group = kept.group;
+    // (still on a page further on, unless it was moved in Word: Float.past)
+    if (kept?.past && fl.yFrom === 'page' && (wrap === 'front' || wrap === 'behind') && fl.y >= pg.h) fl.past = true;
     // which is drawn over which: worked out once every figure is read
     const rh = Number(anchor.getAttribute('relativeHeight'));
     if (Number.isFinite(rh)) this.stack.push({ fl, rh, seq: this.stackSeq++, sub: 0 });
@@ -3687,7 +3695,7 @@ class DocxReader {
         else {
           f.tocId = id;
           // (with no range of levels Word lists every one)
-          const others = /\\[ft]\b/i.test(ins), deepest = Number(/\\o[\s"]*\d+\s*-\s*(\d+)/i.exec(ins)?.[1] ?? 9);
+          const others = /\\[ft]\b/i.test(outsideQuotes(ins)), deepest = Number(/\\o[\s"]*\d+\s*-\s*(\d+)/i.exec(tocSwitches(ins))?.[1] ?? 9);
           if (part || others || deepest > 3) this.contents.push((f.list = { at, levels: toc.levels, part, others, styled: false, deep: false, lines: [''] }));
         }
       }
@@ -4010,7 +4018,7 @@ class DocxReader {
       ink.pieces.forEach((p, k) => {
         const fl: Float = { ...float, x: round(float.x + p.x), y: round(float.y + p.y) };
         if (own) this.stack.push({ ...own, fl, sub: k });
-        this.emitObject(ctx, { kind: 'textbox', geo: p.geo, runs: [], w: round(p.w), h: round(p.h), float: fl, fill: p.color, ...(p.transparency ? { clear: p.transparency } : {}) }, r);
+        this.emitObject(ctx, { kind: 'textbox', geo: p.geo, runs: [], w: round(p.w), h: round(p.h), float: fl, fill: p.color, ...(p.transparency ? { clear: p.transparency } : {}), ...pagePenField(p.highlighter ? 'highlighter' : 'pen', p.transparency) }, r);
       });
       return;
     }
@@ -4098,7 +4106,7 @@ class DocxReader {
     // ink drawn here: ink again, as Word has it now (one turned in Word, or with text put in it, is read as Word's own shape)
     const ink = content || groupTurn || Number(kid(spPr, 'xfrm')?.getAttribute('rot')) ? null : readInkXml(name, spPr, shown.w, shown.h, (f) => this.colourOf(kids(f)[0]), xfrmTurn(kid(spPr, 'xfrm')));
     if (ink) {
-      this.emitObject(ctx, { kind: 'textbox', geo: ink.geo, runs: [], w: round(shown.w), h: round(shown.h), float: place(null), fill: ink.look.color, ...(ink.look.transparency ? { clear: ink.look.transparency } : {}) }, r);
+      this.emitObject(ctx, { kind: 'textbox', geo: ink.geo, runs: [], w: round(shown.w), h: round(shown.h), float: place(null), fill: ink.look.color, ...(ink.look.transparency ? { clear: ink.look.transparency } : {}), ...(ink.pen ? { pen: ink.pen } : {}) }, r);
       return true;
     }
     // (its own turn and flips, with its group's round them: what a preset shape or its text would have to be turned by)
@@ -5097,6 +5105,8 @@ class DocxReader {
     if (!chain.length) return ours && styleIsRich(ours) ? id : null;
     const def = readTableStyle(id, name, chain, this.a.bind(this), this.on.bind(this), (shd) => this.shadeFill(shd));
     if (!styleIsRich(def) && !Object.values(def.parts.whole?.borders ?? {}).some((b) => b && b.style !== 'none')) return null;
+    // (the file's default table style, whose id Word in other languages writes its own way: TableNormal here, so it is saved as the one default style)
+    if (id === this.defaultTable && id !== 'TableNormal' && name.toLowerCase() === 'normal table' && !this.wstyles.has('table:TableNormal')) { this.tableStyles.TableNormal = { ...def, id: 'TableNormal' }; return 'TableNormal'; }
     if (!(ours && sameStyle(ours, def))) this.tableStyles[id] = def;
     return id;
   }
@@ -6364,9 +6374,9 @@ function usedControls(runs: TextRun[], paras: ParaStyle[], all: Record<string, C
 function soundFloats(floats: unknown): DocxModel['floats'] {
   if (!floats || typeof floats !== 'object') return undefined;
   const text = (v: unknown) => (typeof v === 'string' ? v : undefined);
-  return Object.fromEntries(Object.entries(floats as Record<string, { group?: unknown; name?: unknown; was?: unknown } | null>).map(([id, f]) => {
+  return Object.fromEntries(Object.entries(floats as Record<string, { group?: unknown; name?: unknown; was?: unknown; past?: unknown } | null>).map(([id, f]) => {
     const name = text(f?.name), was = text(f?.was);
-    return [id, { ...(Number.isSafeInteger(f?.group) ? { group: f!.group as number } : {}), ...(name !== undefined ? { name: keptName(name) } : {}), ...(was !== undefined && was.length <= MAX_KEPT_NAME ? { was } : {}) }];
+    return [id, { ...(Number.isSafeInteger(f?.group) ? { group: f!.group as number } : {}), ...(name !== undefined ? { name: keptName(name) } : {}), ...(was !== undefined && was.length <= MAX_KEPT_NAME ? { was } : {}), ...(f?.past === true ? { past: true as const } : {}) }];
   }));
 }
 
@@ -6599,6 +6609,9 @@ function runsText(el: Element | null, breaks = false): string {
 
 /** OMML's structures (ECMA-376 Part 1, 22.1.2), as the writer marks them. */
 const STRUCTURES = new Set(MATH_STRUCTURES);
+
+/** A letter or digit of writing that puts spaces between its words. */
+const WORD_END = /[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Devanagari}\p{N}]/u;
 
 /** The elements inside one, in document order (a walk: jsdom's lists of every element are slow to read whole). */
 function elementsIn(root: Element): Element[] {

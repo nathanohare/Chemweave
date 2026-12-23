@@ -32,7 +32,7 @@ import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook,
 import { BORDER_SPACE, cleanBorders, joinsBox } from '../document/para-borders';
 import { autoNumLabel, bulletIn, defaultBullet, fitParas, formatNumber, laidParas, lineGroups, LIST_SCHEMES, ListCounter, listInfo, ownSchemeId, paraCount, schemeOf, splitParagraphs, type ListInfo, type NumFormat, type SchemeLevel } from '../text/paragraphs';
 import { INK_WIDEST, inkId } from '../design/geo';
-import { inkSteps } from '../design/ink';
+import { inkFileName, inkSteps, pagePenField, penOfFileName } from '../design/ink';
 import { inkObjectLine, isInkObject, type InkObject } from '../document/ink-objects';
 import { TOC_INDENT, listItems, listsAll, tocEntries } from '../document/toc';
 import { kid, kids, unzipPackage, MediaFiles, PackageError, xml } from './ooxml';
@@ -108,7 +108,7 @@ const within = (v: number | null): number | null => (v === null ? null : boxLen(
 
 // ---------------------------------------------------------------- reading
 
-interface TextProps { bold?: boolean; italic?: boolean; underline?: boolean; /** The underline as ODF gives it, each setting its own, as a style can set one alone (cleanText puts them together). */ uStyle?: string; uType?: string; uWidth?: string; uMode?: string; uColor?: string; strike?: boolean; sub?: boolean; sup?: boolean; size?: number; font?: string; color?: string; highlight?: string; smallCaps?: boolean; allCaps?: boolean }
+interface TextProps { bold?: boolean; italic?: boolean; underline?: boolean; /** The underline as ODF gives it, each setting its own, as a style can set one alone (cleanText puts them together). */ uStyle?: string; uType?: string; uWidth?: string; uMode?: string; uColor?: string; strike?: boolean; dstrike?: boolean; sub?: boolean; sup?: boolean; size?: number; font?: string; color?: string; highlight?: string; smallCaps?: boolean; allCaps?: boolean }
 interface ParaProps { align?: Justify; spaceBefore?: number; spaceAfter?: number; indent?: number; firstLine?: number; indentRight?: number; line?: number; linePt?: number; lineRule?: 'exact' | 'atLeast'; pageBreak?: boolean; keepNext?: boolean; /** A new page after the paragraph (fo:break-after). */ breakAfter?: boolean; keepLines?: boolean; rtl?: boolean; /** Its alignment was given as start or end, not left or right. */ byEnd?: boolean; shade?: string; /** Tab stops, from the paragraph's indent (style:position). */ tabs?: TabStop[];
   // (each side's border and the room inside it a setting of its own, as a style can set one side alone; null for none)
   bTop?: BorderLine | null; bBottom?: BorderLine | null; bLeft?: BorderLine | null; bRight?: BorderLine | null; padLeft?: number; padRight?: number; /** False: paragraphs with the same borders each have their own (style:join-border). */ join?: boolean; /** Page numbers start again here, from this (style:page-number on a style that names a master page). */ restart?: number }
@@ -202,6 +202,8 @@ function textProps(el: Element | null, fonts: Map<string, string>): TextProps {
   for (const [k, n] of [['uType', 'type'], ['uWidth', 'width'], ['uMode', 'mode'], ['uColor', 'color']] as const) { const v = st(`text-underline-${n}`); if (v) out[k] = v; }
   const lt = st('text-line-through-style');
   if (lt) out.strike = lt !== 'none';
+  const type = st('text-line-through-type');
+  if (type) out.dstrike = type === 'double';
   const pos = st('text-position');
   if (pos) {
     const first = pos.split(/\s+/)[0];
@@ -339,7 +341,9 @@ function odLevel(el: Element, level: number): OdLevel {
 /** The multilevel scheme a list style's levels make: undefined for the usual 1. a. i., one of the library's, else the list's own (as docx-read's). */
 function schemeOfStyle(levels: Map<number, OdLevel>): string | undefined {
   const all = LIST_SCHEMES[0].levels.map((l, i) => levels.get(i + 1)?.number ?? l);
-  const whole = LIST_SCHEMES.find((sc) => all.every((l, i) => l.fmt === sc.levels[i].fmt && l.text === sc.levels[i].text));
+  // (a level with no number of its own says nothing of the scheme of numbers that show the levels above them, as in rtf's schemeOf)
+  const showsAbove = all.some((l, i) => i > 0 && !!levels.get(i + 1)?.number && Array.from({ length: i }, (_, k) => `%${k + 1}`).some((t) => l.text.includes(t)));
+  const whole = LIST_SCHEMES.find((sc) => all.every((l, i) => (showsAbove && !levels.get(i + 1)?.number) || (l.fmt === sc.levels[i].fmt && l.text === sc.levels[i].text)));
   return (whole ? whole.id : ownSchemeId(all)) || undefined;
 }
 
@@ -1395,7 +1399,9 @@ class OdtReader {
   private ink(c: Element, look: rt.RunStyle, out: TextRun[], cell: boolean, link?: string): boolean {
     const w = points(attr(c, 'svg', 'width')), h = points(attr(c, 'svg', 'height'));
     const view = (attr(c, 'svg', 'viewBox') ?? '').trim().split(/[\s,]+/).map(Number);
-    if (!/^Ink \d+( \d+)?$/.test(attr(c, 'draw', 'name') ?? '') || attr(c, 'draw', 'transform') || !w || !h || w <= 0 || h <= 0 || view.length !== 4 || !view.every(Number.isFinite) || !(view[2] > 0) || !(view[3] > 0)) return false;
+    // (a name already taken has a number after it: ownName)
+    const said = penOfFileName((attr(c, 'draw', 'name') ?? '').replace(/^(.* \d+) \d+$/, '$1'));
+    if (said === null || attr(c, 'draw', 'transform') || !w || !h || w <= 0 || h <= 0 || view.length !== 4 || !view.every(Number.isFinite) || !(view[2] > 0) || !(view[3] > 0)) return false;
     const g = this.graphicProps(attr(c, 'draw', 'style-name'));
     const get = (ns: keyof typeof NS, n: string) => { for (const e of g) { const v = attr(e, ns, n); if (v !== null) return v; } return null; };
     const color = get('svg', 'stroke-color') ?? '', wide = points(get('svg', 'stroke-width'));
@@ -1412,9 +1418,9 @@ class OdtReader {
     const clear = Number.isFinite(part) ? Math.round((1 - Math.max(0, Math.min(1, part))) * 100) / 100 : 0;
     const hRel = get('style', 'horizontal-rel'), vRel = get('style', 'vertical-rel');
     const o: InkObject = {
-      kind: 'textbox', geo: inkId(width, pts, { x1: 0, y1: 0, x2: bw, y2: bh }), runs: [], w: bw, h: bh, fill: color.toLowerCase(), ...(clear ? { clear } : {}),
+      kind: 'textbox', geo: inkId(width, pts, { x1: 0, y1: 0, x2: bw, y2: bh }), runs: [], w: bw, h: bh, fill: color.toLowerCase(), ...(clear ? { clear } : {}), ...(said ? pagePenField(said, clear) : {}),
       float: {
-        wrap: get('style', 'run-through') === 'background' ? 'behind' : 'front', x: boxLen(points(attr(c, 'svg', 'x')), -BOX_MAX, 0), y: boxLen(points(attr(c, 'svg', 'y')), -BOX_MAX, 0),
+        wrap: get('style', 'run-through') === 'background' ? 'behind' : 'front', x: boxLen(points(attr(c, 'svg', 'x')), -BOX_MAX, 0), y: downLen(points(attr(c, 'svg', 'y'))),
         ...(hRel === 'page' ? { xFrom: 'page' as const } : {}), ...(vRel === 'page' ? { yFrom: 'page' as const } : vRel === 'page-content' ? { yFrom: 'margin' as const } : {}),
       },
     };
@@ -1481,7 +1487,7 @@ class OdtReader {
     // (one with no anchor type said stays in the line, as before; one in the line of text, as-char, is)
     const anchor = attr(c, 'text', 'anchor-type');
     const name = attr(c, 'draw', 'name');
-    const float = anchor && anchor !== 'as-char' ? { ...this.placeOf(c, w, h), ...(name && !/^(Image|Picture|Graphics?|Object|Figure) ?\d+$/i.test(name) ? { name } : {}) } : null;
+    const float = anchor && anchor !== 'as-char' ? { ...this.pastPage(this.placeOf(c, w, h)), ...(name && !/^(Image|Picture|Graphics?|Object|Figure) ?\d+$/i.test(name) ? { name } : {}) } : null;
     this.holdFloat({ kind: 'picture', src: this.pictureSrc(path!, bytes, mime), w, h, ...(float ? { float } : {}), ...(alt ? { alt } : {}), ...(crop ? { crop } : {}), ...(px && mime !== 'image/svg+xml' ? { px } : {}) }, c, out, look, cell, link);
   }
 
@@ -1532,6 +1538,12 @@ class OdtReader {
     this.holdFloat(o, frame, out, look, cell, link);
   }
 
+  /** A picture's place, said to be past its page's bottom where it is: a drawing saved here on a later page than its anchor's. */
+  private pastPage(f: Float): Float {
+    const h = { ...this.b.doc.page, ...this.page }.h;
+    return f.yFrom === 'page' && (f.wrap === 'front' || f.wrap === 'behind') && f.y >= h ? { ...f, past: true } : f;
+  }
+
   /**
    * Where a frame that isn't in the line of text floats, `w` by `h` points: its place (svg:x and svg:y, or lined up as
    * style:horizontal-pos and style:vertical-pos say, ODF 1.3 Part 3, 20.299 and 20.397) from the page, the margins or its
@@ -1550,7 +1562,7 @@ class OdtReader {
     const xFrom = hRel === 'page' || hRel === 'page-start-margin' || hRel === 'page-end-margin' || (hRel === null && onPage) ? 'page' : 'margin';
     const yFrom = vRel === 'page' || (vRel === null && onPage) ? 'page' : vRel === 'page-content' ? 'margin' : 'para';
     // (its place within a page's size either way of where it is measured from: a damaged file can give any)
-    let x = boxLen(points(attr(frame, 'svg', 'x')), -BOX_MAX, 0), y = boxLen(points(attr(frame, 'svg', 'y')), -BOX_MAX, 0);
+    let x = boxLen(points(attr(frame, 'svg', 'x')), -BOX_MAX, 0), y = downLen(points(attr(frame, 'svg', 'y')));
     let align: Float['align'];
     const side = hPos === 'inside' || hPos === 'left' ? 'left' : hPos === 'outside' || hPos === 'right' ? 'right' : hPos === 'center' ? 'center' : null;
     if (side) {
@@ -1878,6 +1890,7 @@ function cleanText(t: TextProps): rt.RunStyle {
 /** `t`'s settings over `look`'s, and the kind and color of underline all of them give. */
 function overText(look: rt.RunStyle, t: TextProps): rt.RunStyle {
   const out = { ...look, ...cleanText(t) } as rt.RunStyle & TextProps, c = out.uColor;
+  if (!out.strike) delete out.dstrike;
   if (out.uStyle === undefined) return out;
   out.ukind = out.underline ? underlineKind(out) : undefined;
   out.ucolor = out.underline && c && /^#[0-9a-f]{6}$/i.test(c) ? c.toLowerCase() : undefined;
@@ -2086,8 +2099,16 @@ function placeProps(f: Float): string[] {
     `fo:margin-left="${len(g.l)}" fo:margin-right="${len(g.r)}" fo:margin-top="${len(g.t)}" fo:margin-bottom="${len(g.b)}"`,
   ];
 }
+/** How far down from where it is measured a figure is placed (points): ink and drawings on a page with no text of its own are so many page heights down, so a long way is allowed; a damaged file's farther still is kept near, and its NaN is 0. */
+const DOWN_MAX = BOX_MAX * 1000;
+const downLen = (v: number | null | undefined): number => (typeof v === 'number' && Math.abs(v) <= DOWN_MAX ? v : boxLen(v, -BOX_MAX, 0));
+/**
+ * A picture placed past its page's bottom that isn't on a page further on (Float.past), as a Word file can have it: at the
+ * bottom of its page, where it is shown here and in Word. As it is, it would be read back as one that is further on.
+ */
+const onOwnPage = (f: Float, h: number, pageH: number): Float => (!f.past && f.yFrom === 'page' && (f.wrap === 'front' || f.wrap === 'behind') && f.y >= pageH ? { ...f, y: Math.max(0, pageH - h) } : f);
 /** A floating frame's own attributes: anchored to its paragraph, at its place. */
-const placeAttrs = (f: Float): string => `text:anchor-type="paragraph" svg:x="${pt(boxLen(f.x, -BOX_MAX, 0))}" svg:y="${pt(boxLen(f.y, -BOX_MAX, 0))}"`;
+const placeAttrs = (f: Float): string => `text:anchor-type="paragraph" svg:x="${pt(boxLen(f.x, -BOX_MAX, 0))}" svg:y="${pt(downLen(f.y))}"`;
 
 /** Paragraphs in one box with a line between them but none above or below it, which ODF has no border for: the line above each one after the first. */
 const linesBetween = (paras: ParaStyle[]): ParaStyle[] => paras.map((p, i) => {
@@ -2259,7 +2280,7 @@ class OdtWriter {
       const k = r.ukind && Object.hasOwn(ODF_UNDERLINES, r.ukind) ? ODF_UNDERLINES[r.ukind] : undefined;
       p.push(`style:text-underline-style="${k?.style ?? 'solid'}"${k?.double ? ' style:text-underline-type="double"' : ''} style:text-underline-width="${k?.bold ? 'bold' : 'auto'}" style:text-underline-color="${r.ucolor && /^#[0-9a-f]{6}$/i.test(r.ucolor) ? r.ucolor.toLowerCase() : 'font-color'}"${k?.words ? ' style:text-underline-mode="skip-white-space"' : ''}`);
     }
-    if (r.strike) p.push('style:text-line-through-style="solid"');
+    if (r.strike) p.push(`style:text-line-through-style="solid"${r.dstrike ? ' style:text-line-through-type="double"' : ''}`);
     if (r.sub) p.push('style:text-position="sub 58%"');
     if (r.sup) p.push('style:text-position="super 58%"');
     if (r.color) p.push(`fo:color="${esc(r.color)}"`); else if (u?.color) p.push('style:use-window-font-color="true"');
@@ -2410,6 +2431,7 @@ class OdtWriter {
       return `<text:note text:id="ftn${r.obj}" text:note-class="${o.end ? 'endnote' : 'footnote'}"><text:note-citation${o.mark ? ` text:label="${esc(o.mark)}">${esc(o.mark)}</text:note-citation>` : '/>'}<text:note-body>${body}</text:note-body></text:note>`;
     }
     if (o.kind === 'picture') {
+      const float = o.float && onOwnPage(o.float, o.h * pictureScale(o.scale), this.t.page.h);
       // base64 or not, with or without parameters such as ;charset=utf-8 (a failed PDF page's stand-in has both)
       let got: { mime: string; bytes: Uint8Array };
       // (a chart's picture drawn from its data now, not the one kept with it, which is old once the chart was changed another way)
@@ -2430,7 +2452,7 @@ class OdtWriter {
       const turn = turnOf(o);
       if (turn) {
         const part = await croppedPart(bytes, `image/${m[1].toLowerCase()}`, crop ?? NO_CROP, o.w * pictureScale(o.scale), o.h * pictureScale(o.scale), this.deps, turn);
-        if (part) { const box = turnedSize(o.w * pictureScale(o.scale), o.h * pictureScale(o.scale), turn.rot); return this.image(part, 'png', box.w, box.h, o.alt, r.link, o.float, z); }
+        if (part) { const box = turnedSize(o.w * pictureScale(o.scale), o.h * pictureScale(o.scale), turn.rot); return this.image(part, 'png', box.w, box.h, o.alt, r.link, float, z); }
         // (a crop that can't be made leaves the picture out, as below; a turn that can't be made leaves it upright)
         if (cuts(crop)) { this.deps.warn?.(CROP_PICTURE_NOTE); return ''; }
         this.deps.warn?.(TURN_PICTURE_NOTE);
@@ -2439,7 +2461,7 @@ class OdtWriter {
       if (cuts(crop)) {
         const part = await croppedPart(bytes, `image/${m[1].toLowerCase()}`, crop, o.w * pictureScale(o.scale), o.h * pictureScale(o.scale), this.deps);
         if (!part) { this.deps.warn?.(CROP_PICTURE_NOTE); return ''; }
-        return this.image(part, 'png', o.w * pictureScale(o.scale), o.h * pictureScale(o.scale), o.alt, r.link, o.float, z);
+        return this.image(part, 'png', o.w * pictureScale(o.scale), o.h * pictureScale(o.scale), o.alt, r.link, float, z);
       }
       // WebP as PNG, which Word and older versions of LibreOffice show (as the Word files do); where it can't be made one, it is saved as it is
       if (ext === 'webp' && this.deps.pictureToPng) {
@@ -2452,7 +2474,7 @@ class OdtWriter {
         bytes = up.bytes;
         if (up.mime === 'image/png') ext = 'png';
       }
-      return this.image(bytes, ext, o.w * pictureScale(o.scale), o.h * pictureScale(o.scale), o.alt, r.link, o.float, z);
+      return this.image(bytes, ext, o.w * pictureScale(o.scale), o.h * pictureScale(o.scale), o.alt, r.link, float, z);
     }
     // (a turned or flipped drawing goes upright: said so)
     if (o.kind === 'drawing' && turnOf(o) && !emptyContents(o.contents)) this.deps.warn?.(TURN_PICTURE_NOTE);
@@ -2540,7 +2562,7 @@ class OdtWriter {
     // (the points in hundredths of a point: draw:points and svg:viewBox are whole numbers, 19.202 and 19.570)
     const line = inkSteps(pts).map((s) => `${Math.round((s[1] as number) * 100)},${Math.round((s[2] as number) * 100)}`).join(' ');
     const n = ++this.frame;
-    return `<draw:polyline draw:style-name="${style}" draw:name="${esc(this.ownName(`Ink ${n}`))}" text:anchor-type="paragraph" svg:x="${pt(boxLen(o.float.x, -BOX_MAX, 0))}" svg:y="${pt(boxLen(o.float.y, -BOX_MAX, 0))}" svg:width="${pt(w)}" svg:height="${pt(h)}" svg:viewBox="0 0 ${Math.round(w * 100)} ${Math.round(h * 100)}" draw:points="${line}" draw:z-index="${z ?? n}"/>`;
+    return `<draw:polyline draw:style-name="${style}" draw:name="${esc(this.ownName(inkFileName(o, n)))}" text:anchor-type="paragraph" svg:x="${pt(boxLen(o.float.x, -BOX_MAX, 0))}" svg:y="${pt(downLen(o.float.y))}" svg:width="${pt(w)}" svg:height="${pt(h)}" svg:viewBox="0 0 ${Math.round(w * 100)} ${Math.round(h * 100)}" draw:points="${line}" draw:z-index="${z ?? n}"/>`;
   }
 
   /** A frame's name not yet used (draw:name, each its own: ODF 1.3 Part 3, 19.197): the name wanted, else it with a number after it. */

@@ -389,6 +389,11 @@ export interface Float {
    */
   inline?: boolean;
   /**
+   * A picture over or behind the text whose `y` is past its page's bottom is on the page that far on, as ink and
+   * drawings are: so a drawing comes back from an OpenDocument file (Word keeps such a picture on its own page).
+   */
+  past?: boolean;
+  /**
    * Room Word's own effects take round the figure (a border or shadow Word drew, wp:effectExtent),
    * beyond what its look here takes, in points: text keeps clear of it too, as in Word.
    */
@@ -530,7 +535,7 @@ export type DocObject =
    * A text box: text of its own (typed into in place), `w` wide; it grows to fit its text, and is
    * at least `h` tall when that is set. Always placed on the page. `fill` is its background.
    */
-  | { kind: 'textbox'; runs: TextRun[]; paras?: ParaStyle[]; w: number; h?: number; fill?: string; look?: FigureLook; float: Float; /** Word's gradient fill as the file had it (its a:gradFill), shown as `fill` (its first colour) and written back while that is unchanged. */ wfill?: string; /** A shape (Insert > Shapes): the library's outline (design/geo.ts) instead of a plain box, `w` × `h` (it doesn't grow down), its text in the middle; a click picks it and drags it, typing or a double-click goes into its text, as in PowerPoint. */ geo?: string; /** A line of ink's transparency, 0 to 1 (its `geo` holds its points: ink-objects.ts). */ clear?: number }
+  | { kind: 'textbox'; runs: TextRun[]; paras?: ParaStyle[]; w: number; h?: number; fill?: string; look?: FigureLook; float: Float; /** Word's gradient fill as the file had it (its a:gradFill), shown as `fill` (its first colour) and written back while that is unchanged. */ wfill?: string; /** A shape (Insert > Shapes): the library's outline (design/geo.ts) instead of a plain box, `w` × `h` (it doesn't grow down), its text in the middle; a click picks it and drags it, typing or a double-click goes into its text, as in PowerPoint. */ geo?: string; /** A line of ink's transparency, 0 to 1 (its `geo` holds its points: ink-objects.ts). */ clear?: number; /** The pen it was drawn with, where its transparency doesn't say it (design/ink.ts, pagePenOf). */ pen?: 'pen' | 'highlighter' }
   /**
    * A table in the text, typed into in place as in Word: its own paragraph, cells of text that
    * can hold structures and pictures (objects of the document, like those in the text), and
@@ -578,9 +583,10 @@ export type DocObject =
    * An index (References > Insert Index): the entries marked with Mark Entry, A to Z, each with
    * its page numbers (a block of its own, like the contents). `cols` is how many columns it is
    * set in (its own section's), `right` puts the page numbers at the right after dots, and
-   * `letters` puts a letter over each part (A, B, C).
+   * `letters` puts a letter over each part (A, B, C). `sep` is what stands between an entry and its
+   * page numbers where Word had something else than a comma there (INDEX \e " - ").
    */
-  | { kind: 'index'; cols?: number; right?: boolean; letters?: boolean }
+  | { kind: 'index'; cols?: number; right?: boolean; letters?: boolean; sep?: string }
   /**
    * A table of authorities (References > Insert Table of Authorities): the citations marked with
    * Mark Citation in one category (Cases, Statutes…; 0 for every category, each under its

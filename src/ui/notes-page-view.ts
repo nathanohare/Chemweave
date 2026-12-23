@@ -74,7 +74,8 @@ export class NotesPageView {
       page.style.width = `${W}px`;
       page.style.height = `${L.page.h * k}px`;
       if (i === d.index) page.classList.add('np-current');
-      const t = pageTexts(m.notesHF, i + firstSlideNumber(d.settings));
+      const n = i + firstSlideNumber(d.settings);
+      const t = pageTexts(m.notesHF, n);
       for (const [key, align] of [['header', 'left'], ['date', 'right'], ['footer', 'left'], ['number', 'right']] as const) {
         if (!t[key]) continue;
         const span = document.createElement('div');
@@ -87,7 +88,7 @@ export class NotesPageView {
       }
       const canvas = document.createElement('canvas');
       canvas.className = 'np-slide';
-      canvas.title = `Slide ${i + 1}: click to edit it`;
+      canvas.title = `Slide ${n}: click to edit it`;
       at(canvas, L.slide);
       todo.push(labelledPaint(() => d.slides[i] && d.docOf(i), () => paintSlide(canvas, L.slide.w * k, L.slide.h * k, window.devicePixelRatio || 1, d.page(i), d.docOf(i))));
       canvas.addEventListener('click', () => this.hooks.open(i));
@@ -95,7 +96,7 @@ export class NotesPageView {
       ta.className = 'np-notes';
       ta.value = s.notes;
       ta.placeholder = 'Click to add notes';
-      ta.setAttribute('aria-label', `Notes for slide ${i + 1}`);
+      ta.setAttribute('aria-label', `Notes for slide ${n}`);
       ta.style.fontFamily = `"${font}", sans-serif`;
       ta.style.fontSize = `${size}px`;
       at(ta, L.notes);
@@ -130,7 +131,7 @@ export class NotesPageView {
       ta.addEventListener('blur', typed);
       const label = document.createElement('div');
       label.className = 'np-label';
-      label.textContent = `Slide ${i + 1}`;
+      label.textContent = `Slide ${n}`;
       page.append(canvas, ta);
       this.el.append(label, page);
     });

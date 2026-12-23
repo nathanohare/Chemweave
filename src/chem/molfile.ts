@@ -1195,7 +1195,18 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       }
       continue;
     }
-    if (files) continue;
+    if (files) {
+      // (an S or P drawn without a label that bridges two metals, CH3–S between two Pd: the same as a label's, so the
+      // file gives it no hydrogen the drawing doesn't have; every other atom's bonds go to a file as drawn)
+      for (const b of bridgingPairs(doc, a, mb, (x) => ({ ...x, ...stand?.bonds.get(x.id) }), took)) {
+        const m = b.a1 === id ? b.a2 : b.a1;
+        dative.add(b.id);
+        bridging.add(b.id);
+        took.set(m, (took.get(m) ?? 0) + 1);
+        fileDonor.add(b.id);
+      }
+      continue;
+    }
     // as many as the atom's hydrogens were worked out with stay ordinary (see Doc.valenceSum)
     let own = 0;
     for (const bid of doc.adj.get(id) ?? []) { const b = doc.bonds.get(bid)!; if (!outsideValence(b) && !mb.includes(b) && !spokes.has(bid)) own += kekule.get(bid) ?? b.order; else if (oxides.has(bid) && b.a2 === id) own += 2; }
