@@ -263,7 +263,7 @@ export function metalFormula(label: string): string {
   // (a complex in square brackets of its own, [Pd(CNtBu)2Cl2], by what is in them)
   const own = /^\[([A-Z][^[\]]*)\]([+\-−\d]*)$/.exec(t);
   if (own) return `[${metalFormula(own[1])}]${own[2]}`;
-  const lead = /^\((PPh3|Ph3P|PCy3|PMe3|PEt3|PtBu3|Pn-?Bu3|PBu3|Pi-?Pr3|Pt-?Bu2(?:Me|Et|Ph|Cy|H)|Pt-?Bu(?:Me|Et|Ph|Cy|H)2|PPh2Me|PMePh2|PMe2Ph|PPhMe2|PCy2Ph|AsPh3|(?:Cy|Me|Et|Bu|n-?Bu|t-?Bu|i-?Pr)3P|NCMe|MeCN|NCCH3|CH3CN|NCPh|PhCN|NCEt|NC(?:t-?Bu|i-?Pr)|NCCD3|(?:Et|t-?Bu|i-?Pr|CD3)CN|P\((?:OMe|OEt|OPh|Oi-?Pr|On-?Bu)\)3|\((?:MeO|EtO|PhO|i-?PrO|n-?BuO)\)3P)\)(\d*)([A-Z][a-z]?)(.*)$/.exec(t);
+  const lead = /^\((PPh3|Ph3P|PCy3|PMe3|PEt3|PtBu3|Pn-?Bu3|PBu3|Pi-?Pr3|Pt-?Bu2(?:Me|Et|Ph|Cy|H)|Pt-?Bu(?:Me|Et|Ph|Cy|H)2|PPh2Me|PMePh2|PMe2Ph|PPhMe2|PCy2Ph|AsPh3|(?:Cy|Me|Et|Bu|n-?Bu|t-?Bu|i-?Pr)3P|NCMe|MeCN|NCCH3|CH3CN|NCPh|PhCN|salen|salophen|TPP|OEP|Pc|TADDOL|VANOL|BINOL|cat|ox|NCEt|NC(?:t-?Bu|i-?Pr)|NCCD3|(?:Et|t-?Bu|i-?Pr|CD3)CN|P\((?:OMe|OEt|OPh|Oi-?Pr|On-?Bu)\)3|\((?:MeO|EtO|PhO|i-?PrO|n-?BuO)\)3P)\)(\d*)([A-Z][a-z]?)(.*)$/.exec(t);
   if (lead && isMetal(elementNumber(lead[3]) ?? 0) && !GROUP_LIKE.has(lead[3])) {
     // (written without the dash of n-Bu, i-Pr or t-Bu: the same ligand, and Pt-Bu3 would read as platinum)
     // (a phosphite written P last, ((MeO)3P)2PdCl2, too: P(OMe)3)
@@ -280,11 +280,14 @@ export function metalFormula(label: string): string {
   return t.replace(/\[P\(Ph\)3\]|\[PPh3\]|\(Ph3P\)/g, '(PPh3)').replace(/\([A-Za-z\d-]{2,9}\)/g, (g, at: number, whole: string) => (ligandOfItsOwn(whole, at, at + g.length) ? metalLigand(g) : g));
 }
 
+/** A ligand's name in small letters right after another in brackets, a ligand of its own: the py of Pd(iPrS)2py, the acac of Pd(MeO)2acac. */
+const SMALL_LETTERS = /^\d?(?:py|acac|en|dpp[mepbf]|cod|nbd|dme|thf|tmeda)(?![a-z])/;
+
 /** Whether the brackets from `at` to `end` of a metal's label are a ligand of its own, not a part of one's name: the (MeO)2 of Pd(4,4'-(MeO)2bpy)Cl2. */
 function ligandOfItsOwn(label: string, at: number, end: number): boolean {
   let depth = 0;
   for (let i = 0; i < at; i++) { if (label[i] === '(' || label[i] === '[') depth++; else if (label[i] === ')' || label[i] === ']') depth--; }
-  return depth === 0 && /[A-Za-z\d)\]]/.test(label[at - 1] ?? '') && !/^\d*[a-z]/.test(label.slice(end, end + 6));
+  return depth === 0 && /[A-Za-z\d)\]]/.test(label[at - 1] ?? '') && (!/^\d*[a-z]/.test(label.slice(end, end + 6)) || SMALL_LETTERS.test(label.slice(end, end + 7)));
 }
 
 /** A ligand in brackets with its donor atom last: a group and O or S, three groups and P, N or As, and CN and a group (metalLigand). */

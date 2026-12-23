@@ -2,7 +2,9 @@
 // written in a metal's label (coordinators #1849 and #1843), read by the real chemistry engine. One describe for each
 // line of changes/c-rings-1849.md, in its order.
 
+import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
+import { savedMolfile } from '../src/chem/molfile';
 import { drawingOfMany, structures } from '../src/cli/ops';
 import { circleRings, kekulize } from '../src/chem/aromatic';
 import { countElectrons } from '../src/chem/electrons';
@@ -16,6 +18,7 @@ import { readSpecies } from '../src/chem/species';
 type Read = { smiles: string; formula: string };
 const read = async (d: Doc) => (await structures(d)) as unknown as Read[];
 const smiles = async (d: Doc) => (await read(d)).map((s) => s.smiles).sort().join('.');
+const labeled = (label: string) => { const d = new Doc(); d.edit('label', () => d.addAtom(0, 0, 6, { label })); return d; };
 /** The formula of a label standing alone, its unbonded parts added up by the engine. */
 const formula = async (label: string) => {
   const d = new Doc();
@@ -65,6 +68,10 @@ describe('an oxygen drawn on an arrow from chlorine, bromine or iodine', () => {
     // no source needed: perchlorate is ClO4−, and iodosylbenzene C6H5IO, one molecule each
     expect((await read(oxide(17, 3, { z: 8, charge: -1 }))).map((s) => s.formula)).toEqual(['ClO4−']);
     expect((await read(oxide(53, 1, { z: 6, label: 'Ph' }))).map((s) => s.formula)).toEqual(['C6H5IO']);
+    // (with an even number of bonds the chlorine has an electron alone, no pair for the arrow: O=Cl→O isn't chlorous acid)
+    const d = oxide(17, 1, { z: 8 });
+    d.edit('x', () => { const b = [...d.bonds.values()].find((x) => x.display !== 'dative')!; d.updateBond(b.id, { order: 2 }); });
+    expect((await read(d)).map((s) => s.formula)).not.toEqual(['ClHO2']);
   });
 });
 
@@ -128,6 +135,9 @@ describe('a ligand in brackets on a metal', () => {
       'Pd(iPrS)2': 'C6H14PdS2', 'Pd(SiPr)2': 'C6H14PdS2', 'Pd(iBuS)2': 'C8H18PdS2', 'Pd(nPrS)2': 'C6H14PdS2', 'Pd(nBuS)2': 'C8H18PdS2', 'Pd(iPr3N)2Cl2': 'C18H42Cl2N2Pd', 'Pd(iBu3N)2Cl2': 'C24H54Cl2N2Pd',
       'Pd(iBu3P)2Cl2': 'C24H54Cl2P2Pd', 'Pd(O2CMe)2': 'C4H6O4Pd', 'MoO2(O2CMe)2': 'C4H6MoO6', 'Pd(SiMe3)2': 'C6H18PdSi2', 'Pd(SiPr3)2': 'C18H42PdSi2',
     });
+    // (another ligand in small letters after it: pyridine C5H5N, acetylacetonate C5H7O2)
+    await each({ 'Pd(iPrS)2py': 'C11H19NPdS2', 'Pd(MeO)2acac': 'C7H13O4Pd' });
+    expect(await smiles(labeled('Pd(MeO)2acac'))).toMatch(/^C\[O\]\[Pd\]/);
     expect(expanded('Pd(iPrS)2')).not.toMatch(/Si|Sn/);
     expect([typed('Pd(iPrS)2'), typed('Pd(iPr3N)2Cl2')]).toEqual(['C6H14PdS2', 'C18H42Cl2N2Pd']);
     // (two phosphine oxides and two chlorides: palladium(II), d⁸, 16 electrons: Crabtree, chapter 2)
@@ -172,6 +182,11 @@ describe('a ligand that bonds a metal by two bonds', () => {
     await each({ 'Cu(H2salen)Cl2': 'C16H16Cl2CuN2O2', 'Fe(H2TPP)Cl2': 'C44H30Cl2FeN4', 'Zn(H2OEP)Cl2': 'C36H46Cl2N4Zn' });
     expect(count('Cu(H2salen)Cl2')).toMatch(/^2 9 /);
   });
+  it('and so written before the metal', async () => {
+    // no source needed: the same sums
+    await each({ '(salen)FeCl': 'C16H14ClFeN2O2', '(salen)MnCl': 'C16H14ClMnN2O2', '(TPP)FeCl': 'C44H28ClFeN4', '(ox)Ca': 'C2CaO4' });
+    expect([typed('(salen)FeCl'), count('(salen)FeCl')]).toEqual(['C16H14ClFeN2O2', count('Fe(salen)Cl')]);
+  });
   it('and one of two alkali metals, one on each', async () => {
     // no source needed: sodium oxalate, disodium catecholate and dilithium BINOLate, both acid hydrogens replaced
     await each({ 'Na2(ox)': 'C2Na2O4', 'K2(ox)': 'C2K2O4', 'Na2(cat)': 'C6H4Na2O2', 'Li2(BINOL)': 'C20H12Li2O2', 'Ca(ox)': 'C2CaO4' });
@@ -185,6 +200,16 @@ describe('a ligand that bonds a metal by two bonds', () => {
 describe('a carbene in a metal\'s label', () => {
   it('gains no hydrogen', async () => {
     await each({ 'Pd(IMes)Cl2': 'C21H24Cl2N2Pd', 'Pd(SIMes)Cl2': 'C21H26Cl2N2Pd', 'Ni(IPr)Cl2': 'C27H36Cl2N2Ni', 'Ni(CAAC)2': 'C40H62N2Ni' });
+  });
+  it('nor in a saved file', async () => {
+    const RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')();
+    for (const [label, n] of [['Pd(IMes)Cl2', 1], ['Ni(CAAC)2', 2]] as const) {
+      const d = labeled(label), m = RDKit.get_mol(savedMolfile(d, [...d.atoms.keys()], '').molblock);
+      // (the carbene carbon as [C], with no hydrogen, giving the metal its pair)
+      expect(m.get_smiles().match(/\[CH2?\]/g), label).toBeNull();
+      expect(m.get_smiles().match(/\[C\]/g), label).toHaveLength(n);
+      m.delete();
+    }
   });
   it('stays bonded to the metal in Expand Label', () => {
     for (const [label, n] of [['Pd(IMes)Cl2', 1], ['Ni(CAAC)2', 2]] as const) {
@@ -220,5 +245,7 @@ describe('the electron count of a label', () => {
     for (const label of ['Pd(OAc)2', 'PdCl2(PPh3)2', 'Pd(CNtBu)2Cl2', 'Pd(DPPF)Cl2', 'Pd(Et3N)2Cl2']) expect(count(`[${label}]`), label).toBe(count(label));
     // (palladium(II), d⁸, 16 electrons, with two phosphines and two chlorides: Crabtree, chapter 2)
     for (const label of ['[PdCl2(PPh3)2]', 'Pd(PtBu2Et)2Cl2', 'Pd(PtBu2H)2Cl2', 'Pd(PtBuPh2)2Cl2', 'Pd(P(tBu)2Et)2Cl2']) expect(count(label), label).toBe('2 8 16');
+    // (platinum(IV), d⁶, with four alkyls or halides, each two of its 14 electrons)
+    for (const label of ['[PtBu2Cl2]', '[PtBu2Me2]']) expect(count(label), label).toBe('4 6 14');
   });
 });
