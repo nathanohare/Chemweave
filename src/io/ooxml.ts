@@ -579,11 +579,29 @@ export class PackageReader {
       for (const r of Array.from(doc.getElementsByTagNameNS(NS.rels, 'Relationship'))) {
         const external = r.getAttribute('TargetMode') === 'External';
         const target = r.getAttribute('Target') ?? '';
-        m.set(r.getAttribute('Id') ?? '', { type: r.getAttribute('Type') ?? '', target: external ? target : resolvePath(from || 'x', target), external });
+        m.set(r.getAttribute('Id') ?? '', { type: r.getAttribute('Type') ?? '', target: external ? target : this.named(resolvePath(from || 'x', target)), external });
       }
     }
     this.relCache.set(from, m);
     return m;
+  }
+
+  /** A part's own name in the file, however a relationship spells it, so what is kept by name is kept once; one that isn't there as it is given. */
+  private named(path: string): string {
+    return this.entry(path) ?? path;
+  }
+
+  private hashes = new Map<string, string>();
+
+  /** A part's print (bytesHash), worked out once however many places ask; null for one that isn't there. */
+  hash(path: string): string | null {
+    let h = this.hashes.get(path);
+    if (h === undefined) {
+      const b = this.bytes(path);
+      if (!b) return null;
+      this.hashes.set(path, (h = bytesHash(b)));
+    }
+    return h;
   }
 
   private types: { overrides: Map<string, string>; defaults: Map<string, string> } | null = null;

@@ -35,6 +35,7 @@ import { readCdxml, soundOrbitalTag, type ReadStats } from './cdxml';
 import { ObjectNotes, readChemdrawObject } from './chemdraw-object';
 import { orbitalIdSource } from '../chem/orbitals';
 import { chemdrawInObject, isChemDraw, readEmbedded, CHEMDRAW_PROG } from './ole-object';
+import { RepeatRoom, xmlCost } from './repeat-room';
 import type { Embedded } from '../document/document';
 import { scalePasted } from './fit-drawing';
 import { recordPicture } from '../render/picture';
@@ -42,7 +43,7 @@ import { iconPicture } from '../render/object-picture';
 import { mapPin, mapArrowPins } from '../chem/pins';
 import type { DocStyle } from '../style';
 import { drawingInEmf } from '../render/emf';
-import { dataUrl, imageSize, pictureMime, pictureDataUrl } from '../render/images';
+import { imageSize, pictureMime, pictureDataUrl } from '../render/images';
 import { placedSrc } from '../render/upright';
 import { PICTURE_EXT, EXT_PICTURE, canonicalPicture, cleanExt, sniffPicture } from './picture-parts';
 import { cropKeeps, wholeSize } from '../render/crop';
@@ -566,8 +567,14 @@ function inheritEl(own: Element | null, chain: Chain, lvl: number, names: string
 
 // ---------------------------------------------------------------- the reader
 
-/** The most characters of the tags parts given to more than one shape, all those after the first together. */
-const SHARED_TAG_CHARS = 100_000_000;
+/** The most characters of the tags parts given to more than one shape, all those after the first together (each tag counts as TAG_COST more). */
+const SHARED_TAG_CHARS = 20_000_000, TAG_COST = 100;
+/** The most things (atoms, bonds, shapes...) made from parts used in more than one place, all those after each part's first together. */
+const MOST_AGAIN = 100_000;
+/** Said when there is no more room for a drawing or an object used again. */
+const AGAIN_WARNING = 'Some large structures or objects are shown many times in this file. Past a limit, they came in as pictures, or were left out where they had none.';
+/** Said when slides, notes or comments a file lists again and again are left out. */
+const PARTS_AGAIN_WARNING = 'This file uses the same slides, notes or comments in many places. Past a limit, the repeats were left out.';
 /** Said when there is no more room for them. */
 const SHARED_TAG_WARNING = 'Many shapes in this file use one large piece of Chemweave data. Past a limit, they came in as PowerPoint shows them.';
 /** Said when some of Chemweave's data kept in the file's tags was cut short by PowerPoint, or a piece of it is missing. */
@@ -686,13 +693,24 @@ class Reader {
   /** What has each tags part, and the characters that may still be given to more than the first of them. */
   private tagHolders = new Map<string, Set<Element | null>>();
   private tagRoom = SHARED_TAG_CHARS;
+  /** The tags part that a shape's drawing came from. */
+  private drawingPart = new WeakMap<Record<string, string>, string>();
+  /** What is made again from parts used in more than one place. */
+  private again = new RepeatRoom(MOST_AGAIN);
+
+  /** Whether a slide's, notes page's or comments' part may be read for one more place. */
+  private mayReadAgain(path: string): boolean {
+    if (this.again.may(path, () => xmlCost(this.r.bytes(path)))) return true;
+    this.warnings.add(PARTS_AGAIN_WARNING);
+    return false;
+  }
 
   /** Whether `holder` may have a part's tags: the first always, then others while there is room (each makes objects of its own of them). */
   private mayHaveTags(part: string, holder: Element | null, tags: Record<string, string>): boolean {
     const has = this.tagHolders.get(part);
     if (!has) { this.tagHolders.set(part, new Set([holder])); return true; }
     if (has.has(holder)) return true;
-    const size = Object.values(tags).reduce((n, v) => n + v.length, 0);
+    const size = Object.entries(tags).reduce((n, [k, v]) => n + TAG_COST + k.length + v.length, 0);
     if (size > this.tagRoom) { this.warnings.add(SHARED_TAG_WARNING); return false; }
     this.tagRoom -= size;
     has.add(holder);
@@ -700,10 +718,11 @@ class Reader {
   }
 
   private tagsOf(from: string, holder: Element | null): Record<string, string> {
-    const out: Record<string, string> = {};
+    const out: Record<string, string> = {}, met = new Set<string>();
     for (const t of kids(kid(holder, 'custDataLst'), 'tags')) {
       const rel = this.r.rels(from).get(rAttr(t, 'id') ?? '');
-      if (!rel) continue;
+      if (!rel || met.has(rel.target)) continue;
+      met.add(rel.target);
       let got = this.tagParts.get(rel.target);
       if (got === undefined) {
         const doc = this.r.xml(rel.target);
@@ -715,7 +734,9 @@ class Reader {
         } else got = null;
         this.tagParts.set(rel.target, got);
       }
-      if (got && this.mayHaveTags(rel.target, holder, got)) Object.assign(out, got);
+      if (!got || !this.mayHaveTags(rel.target, holder, got)) continue;
+      Object.assign(out, got);
+      if (got[TAG.cdxml] !== undefined) this.drawingPart.set(out, rel.target);
     }
     // a value PowerPoint cut short (one written whole by an older version, before long ones were written in pieces)
     if (Object.values(out).some(tagLooksCut)) this.warnings.add(CUT_TAG_WARNING);
@@ -775,7 +796,7 @@ class Reader {
       } catch { /* use PowerPoint's master */ }
     }
     const rels = this.r.rels(main);
-    const slidePaths = kids(kid(root, 'sldIdLst'), 'sldId').map((s) => rels.get(rAttr(s, 'id') ?? '')?.target).filter((p): p is string => !!p && this.r.has(p));
+    const slidePaths = kids(kid(root, 'sldIdLst'), 'sldId').map((s) => rels.get(rAttr(s, 'id') ?? '')?.target).filter((p): p is string => !!p && this.r.has(p) && this.mayReadAgain(p));
     // the master of the first slide (PowerPoint files can have several; the first one sets the look)
     const firstLayout = slidePaths[0] ? this.r.relOfType(slidePaths[0], REL.slideLayout) : null;
     const masterPath = (firstLayout && this.r.relOfType(firstLayout, REL.slideMaster)) ?? kids(kid(root, 'sldMasterIdLst'), 'sldMasterId').map((m) => rels.get(rAttr(m, 'id') ?? '')?.target)[0] ?? null;
@@ -1811,8 +1832,7 @@ class Reader {
     this.curPath = path;
     this.partsRead[this.slidePaths.indexOf(path)] = readPart(tags[TAG.canvasPart], tags[TAG.canvasKeep], s.tree, (legacy) => slideSettingsPrint(s.doc.documentElement, (x) => readTransition(x, () => undefined), (rid) => {
       const t = this.r.rels(path).get(rid)?.target;
-      const b = t ? this.r.bytes(t) : null;
-      return b ? bytesHash(b) : '';
+      return (t && this.r.hash(t)) || '';
     }, undefined, legacy));
     if (tags[TAG.slideId]) this.slideIds.set(Number(tags[TAG.slideId]), this.slidePaths.indexOf(path));
     doc.style = { ...this.masterOut.drawing };
@@ -1964,8 +1984,8 @@ class Reader {
       } catch (e) { if (sideRefusal(e)) throw e; /* else names left blank */ }
     }
     try {
-      const legacy = this.r.relOfType(path, COMMENT_REL.comments);
-      const modern = this.r.relOfType(path, COMMENT_REL.modernComments);
+      const part = (type: string) => { const p = this.r.relOfType(path, type); return p && this.r.has(p) && this.mayReadAgain(p) ? p : null; };
+      const legacy = part(COMMENT_REL.comments), modern = part(COMMENT_REL.modernComments);
       const out = readLegacyComments(legacy ? this.r.xml(legacy) : null, this.authors);
       return [...out, ...readModernComments(modern ? this.r.xml(modern) : null, this.authors, out.length)];
     } catch (e) {
@@ -2060,7 +2080,7 @@ class Reader {
   private notes(path: string): { notes: string; notesKept?: NotesKept; notesLook?: NotesLook } {
     const np = this.r.relOfType(path, REL.notesSlide);
     const n = this.part(np);
-    if (!n || !np) return { notes: '' };
+    if (!n || !np || !this.mayReadAgain(np)) return { notes: '' };
     const body = kids(n.tree, 'sp').find((sp) => phOf(sp)?.type === 'body');
     const tx = kid(body, 'txBody');
     const { text, looks } = this.notesText(tx);
@@ -2638,8 +2658,10 @@ class Reader {
     const rel = this.r.rels(from).get(rAttr(ole, 'id') ?? '');
     const bytes = rel?.target ? this.r.bytes(rel.target) : null;
     if (!rel?.target || !bytes) return null;
-    return readEmbedded(ole.getAttribute('progId') ?? '', bytes, rel.target, rel.type ?? '', isOn(ole.getAttribute('showAsIcon')));
+    return readEmbedded(ole.getAttribute('progId') ?? '', bytes, rel.target, rel.type ?? '', isOn(ole.getAttribute('showAsIcon')), this.embeds);
   }
+  /** Each object's part as read. */
+  private embeds = new Map<string, Embedded>();
 
   /**
    * SmartArt: the shapes and text PowerPoint last drew it with (its diagram drawing part), in the
@@ -2652,28 +2674,40 @@ class Reader {
     // the drawing: named from the diagram's data part, else the slide's only one
     const dm = rAttr(kid(data, 'relIds'), 'dm');
     const dataPath = dm ? rels.get(dm)?.target : undefined;
-    let dataDoc: Document | null = null;
-    try { dataDoc = dataPath ? this.r.xml(dataPath) : null; } catch (e) { if (sideRefusal(e)) throw e; dataDoc = null; }
-    const relId = dataDoc?.getElementsByTagNameNS('*', 'dataModelExt')[0]?.getAttribute('relId') ?? '';
+    const dataOf = (p: string): string => {
+      let dataDoc: Document | null = null;
+      try { dataDoc = this.r.xml(p); } catch (e) { if (sideRefusal(e)) throw e; }
+      return dataDoc?.getElementsByTagNameNS('*', 'dataModelExt')[0]?.getAttribute('relId') ?? '';
+    };
+    let relId = dataPath ? this.diagramData.get(dataPath) : '';
+    if (relId === undefined) this.diagramData.set(dataPath!, (relId = dataOf(dataPath!)));
     const drawings = [...rels.values()].filter((r) => /\/diagramDrawing$/.test(r.type ?? ''));
     const path = rels.get(relId)?.target ?? (drawings.length === 1 ? drawings[0].target : undefined);
+    // (one that shows itself, which only a damaged file has, is not read inside itself)
+    if (!path || this.inDiagram.has(path)) return false;
+    if (!this.again.may(path, () => xmlCost(this.r.bytes(path)))) { this.warnings.add(AGAIN_WARNING); return false; }
     let drawing: Document | null = null;
-    try { drawing = path ? this.r.xml(path) : null; } catch (e) { if (sideRefusal(e)) throw e; drawing = null; }
+    try { drawing = this.r.xml(path); } catch (e) { if (sideRefusal(e)) throw e; drawing = null; }
     const tree = drawing?.getElementsByTagNameNS('*', 'spTree')[0];
-    if (!path || !drawing || !tree) return false;
+    if (!drawing || !tree) return false;
     // its shapes are placed from the frame's corner
     const o = apply(t, fromEmuOr(off.getAttribute('x')), fromEmuOr(off.getAttribute('y')));
     // (its shapes' and text's links are the drawing part's relationships, not the slide's)
     const was = this.curPath;
     this.curPath = path;
+    this.inDiagram.add(path);
     try {
       this.tree({ path, doc: drawing, tree }, null, tree, { sx: t.sx, sy: t.sy, tx: o.x, ty: o.y }, doc);
     } finally {
       this.curPath = was;
+      this.inDiagram.delete(path);
     }
     this.warnings.add('SmartArt came in as shapes and text.');
     return true;
   }
+  /** Which drawing each diagram's data part names, and the diagrams' drawings being read. */
+  private diagramData = new Map<string, string>();
+  private inDiagram = new Set<string>();
 
   /**
    * A ChemDraw object (an OLE object whose CONTENTS stream is ChemDraw's CDX): its drawing, sized
@@ -2688,8 +2722,15 @@ class Reader {
     const box = boxOf(kid(el, 'xfrm'), t, () => { badBox = true; });
     const target = this.r.rels(s.path).get(rAttr(ole, 'id') ?? '')?.target;
     const bin = target ? this.r.bytes(target) : null;
-    const cdx = bin ? chemdrawInObject(bin, ole.getAttribute('progId') ?? '') : null;
-    if (!box || !cdx) return false;
+    // (looked for once for each part and kind of program name)
+    const key = `${isChemDraw(ole.getAttribute('progId') ?? '')}|${target}`;
+    let inside = this.cdxOf.get(key);
+    if (inside === undefined) {
+      const found = bin ? chemdrawInObject(bin, ole.getAttribute('progId') ?? '') : null;
+      this.cdxOf.set(key, (inside = found && { cdx: found, print: bytesHash(found) }));
+    }
+    if (!box || !inside) return false;
+    const { cdx, print } = inside;
     if (badBox) this.warnings.add(BOX_WARNING);
     // (an object whose program name isn't ChemDraw's goes back under ChemDraw's, so it opens in ChemDraw)
     const prog = isChemDraw(ole.getAttribute('progId') ?? '') ? ole.getAttribute('progId')! : CHEMDRAW_PROG;
@@ -2699,8 +2740,8 @@ class Reader {
     const nv = kid(el, 'nvGraphicFramePr', 'cNvPr');
     // (its name and Show/Hide in the Selection Pane stay with it, so they are kept when the structure is changed here)
     const pane = paneOf(nv);
-    if (tags[TAG.cdxml] && tags[TAG.oleCdx] === bytesHash(cdx)) {
-      if (!this.drawing(tags[TAG.cdxml], tags[TAG.box], box, doc, 'tag', tags[TAG.drawingGroups])) return false;
+    if (tags[TAG.cdxml] && tags[TAG.oleCdx] === print) {
+      if (!this.drawing(tags[TAG.cdxml], tags[TAG.box], box, doc, 'tag', this.drawingPart.get(tags) ?? '', tags[TAG.drawingGroups])) return false;
       // one of ours saved as a ChemDraw object by the setting: a plain structure again (marked only for its name and Hide)
       if (tags[TAG.oleOwn] === '1') {
         if ((pane.name || pane.hidden) && !hideArrows(doc, from, pane)) markOle(doc, from, { id: ++this.oleCount, prog, plain: true, ...pane });
@@ -2708,6 +2749,7 @@ class Reader {
         return true;
       }
     } else {
+      if (!this.again.may(target!, () => cdx.length / 64)) { this.warnings.add(AGAIN_WARNING); return false; }
       let text: string, src: Doc, stats: ReadStats;
       try {
         ({ text, doc: src, stats } = readChemdrawObject(cdx));
@@ -2717,6 +2759,7 @@ class Reader {
       const placed = placeChemdraw(src, text, box, { w: fromEmu(ole.getAttribute('imgW')), h: fromEmu(ole.getAttribute('imgH')) }, doc.style);
       if (!placed) return false;
       const made = this.mergeIndependentDrawing(doc, src, placed);
+      this.again.made(target!, doc.idMark - from + cdx.length / 64);
       // what reading the object's drawing has to say (an abbreviation whose stereochemistry isn't
       // kept, an element list kept as a label, something not shown yet...), added up over the deck's
       // objects and said once on opening, as for a ChemDraw file (coordinators #1332)
@@ -2724,7 +2767,7 @@ class Reader {
       mine.add(stats);
       this.oleNotes.set(this.slideAt, mine);
       // (kept as the file had it when saved here: its things get the ids they had)
-      const ids = tags[TAG.oleIds] && tags[TAG.oleCdx] === bytesHash(cdx) ? readOleIds(tags[TAG.oleIds], { a: made.a.size, b: made.b.size, c: made.c.size, r: made.r.size, s: made.s.size }) : null;
+      const ids = tags[TAG.oleIds] && tags[TAG.oleCdx] === print ? readOleIds(tags[TAG.oleIds], { a: made.a.size, b: made.b.size, c: made.c.size, r: made.r.size, s: made.s.size }) : null;
       const now = new Map<string, number>();
       if (ids) oleIdsBack(made, ids, (k, saved, id) => { this.saveId(k, saved, id); now.set(k + saved, id); });
       drawingGroupsBack(doc, made, ids ? tags[TAG.drawingGroups] : undefined, (k, id) => now.get(k + id));
@@ -2745,11 +2788,13 @@ class Reader {
         bin, ...(target ? { part: target } : {}), ...preview, print: '', x: 0, y: 0, frame: { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2 },
         imgW: ole.getAttribute('imgW') ?? '', imgH: ole.getAttribute('imgH') ?? '', objectName: ole.getAttribute('name') ?? '',
         name: nv?.getAttribute('name') ?? '', descr: nv?.getAttribute('descr') ?? '',
-        ...(tags[TAG.cdxml] && tags[TAG.oleCdx] === bytesHash(cdx) ? { cdxmlTag: tags[TAG.cdxml], boxTag: tags[TAG.box] ?? '' } : {}),
+        ...(tags[TAG.cdxml] && tags[TAG.oleCdx] === print ? { cdxmlTag: tags[TAG.cdxml], boxTag: tags[TAG.box] ?? '' } : {}),
       });
     }
     return true;
   }
+  /** The ChemDraw drawing in each object's part, with its print (null: none). */
+  private cdxOf = new Map<string, { cdx: Uint8Array; print: string } | null>();
   /** The slide's groups read so far that kept the number they were saved with (groupNew), and what each holds (ids from, to). */
   private ownGroups: OwnGroup[] = [];
   /** Relative stereo centers by imported drawing, for each slide or artwork layer being read. */
@@ -2861,6 +2906,13 @@ class Reader {
     return src;
   }
   private mediaSrcs = new Map<string, string>();
+  /** The same for a video, a sound, or the original of a picture with effects worked in, whatever its extension says. */
+  private dataOf(target: string, bytes: Uint8Array, mime: string): string {
+    const key = `plain|${mime}|${target}`;
+    let src = this.mediaSrcs.get(key);
+    if (src === undefined) this.mediaSrcs.set(key, (src = pictureDataUrl(bytes, mime, undefined)));
+    return src;
+  }
 
   /** The picture of a blipFill (a picture's, or a background's). */
   private blipImage(from: string, fill: Element): BlipImage | null {
@@ -2892,10 +2944,18 @@ class Reader {
     return { src: this.mediaSrc(target, bytes, mime), px: imageSize(bytes, mime) ?? { w: 100, h: 100 }, crop: keeps ? crop : null, mime, ...(inset ? { inset } : {}) };
   }
 
+  /** The drawing in each picture's file looked in (null: none), looked for once however many places show the picture. */
+  private drawingsIn = new Map<string, { cdxml: string; box: string } | null>();
+  private drawingIn(target: string | undefined, find: (target: string) => { cdxml: string; box: string } | null): { cdxml: string; box: string } | null {
+    if (!target) return null;
+    let got = this.drawingsIn.get(target);
+    if (got === undefined) this.drawingsIn.set(target, (got = find(target)));
+    return got;
+  }
+
   /** The drawing inside a picture (a metafile) copied from Chemweave, with the area it covered. */
-  private emfDrawing(from: string, pic: Element): { cdxml: string; box: string } | null {
-    const target = this.r.rels(from).get(rAttr(kid(pic, 'blipFill', 'blip'), 'embed') ?? '')?.target;
-    if (!target || !/\.emf$/i.test(target)) return null;
+  private emfDrawing(target: string): { cdxml: string; box: string } | null {
+    if (!/\.emf$/i.test(target)) return null;
     const bytes = this.r.bytes(target);
     const cdxml = bytes ? drawingInEmf(bytes) : null;
     if (!cdxml) return null;
@@ -2950,7 +3010,7 @@ class Reader {
       // (after Change Picture there, the new picture comes in); turned and flipped as PowerPoint shows it
       if (this.showsOurPicture(s.path, el, tags[TAG.picPrint])) {
         const mark = doc.idMark;
-        if (this.drawing(tags[TAG.cdxml], tags[TAG.box], box, doc, 'tag', tags[TAG.drawingGroups])) {
+        if (this.drawing(tags[TAG.cdxml], tags[TAG.box], box, doc, 'tag', this.drawingPart.get(tags) ?? '', tags[TAG.drawingGroups])) {
           this.poseDrawing(doc, mark, box);
           this.noteMirror(doc, mark, box);
           this.paneMark(doc, mark, kid(el, 'nvPicPr', 'cNvPr'));
@@ -2961,10 +3021,10 @@ class Reader {
       } else this.warnings.add('Structures whose picture was changed in PowerPoint came in as that picture.');
     } else {
       // a structure whose tags another program's save dropped (LibreOffice's): the drawing rides inside its SVG too
-      const svg = this.svgBytes(s.path, el);
-      const inside = svg ? drawingInSvg(svg) : null;
+      const svg = this.svgPart(s.path, el);
+      const inside = this.drawingIn(svg, (t) => { const b = this.r.bytes(t); return b ? drawingInSvg(b) : null; });
       const mark = doc.idMark;
-      if (inside && this.drawing(inside.cdxml, inside.box, box, doc, 'svg')) {
+      if (inside && this.drawing(inside.cdxml, inside.box, box, doc, 'svg', svg!)) {
         this.poseDrawing(doc, mark, box);
         this.noteMirror(doc, mark, box);
         this.paneMark(doc, mark, kid(el, 'nvPicPr', 'cNvPr'));
@@ -2976,9 +3036,10 @@ class Reader {
     // a picture pasted into PowerPoint from Chemweave: the drawing rides inside it
     // (its enhanced stereo groups are made independent after reading the slide, and it is
     // turned and flipped as PowerPoint shows it)
-    const inside = this.emfDrawing(s.path, el);
+    const emf = this.r.rels(s.path).get(rAttr(kid(el, 'blipFill', 'blip'), 'embed') ?? '')?.target;
+    const inside = this.drawingIn(emf, (t) => this.emfDrawing(t));
     const pasted = doc.idMark;
-    if (inside && this.drawing(inside.cdxml, inside.box, box, doc, 'emf')) { this.poseDrawing(doc, pasted, box); this.noteMirror(doc, pasted, box); return; }
+    if (inside && this.drawing(inside.cdxml, inside.box, box, doc, 'emf', emf!)) { this.poseDrawing(doc, pasted, box); this.noteMirror(doc, pasted, box); return; }
     const img = this.image(s.path, el);
     if (!img) return;
     const placed = placedSrc(img.src, turn(box).rot);
@@ -3035,8 +3096,7 @@ class Reader {
     // the original kept for another picture (changed in PowerPoint since): this one has its own look
     if (typeof t.print === 'string') {
       const target = this.r.rels(from).get(rAttr(blip, 'embed') ?? '')?.target;
-      const bytes = target ? this.r.bytes(target) : null;
-      if (!bytes || bytesHash(bytes) !== t.print) t = {};
+      if (!target || this.r.hash(target) !== t.print) t = {};
     }
     // (`whole`: the settings when the original comes in; without it, only the live ones, as the
     // layer's are worked into the picture already)
@@ -3061,7 +3121,7 @@ class Reader {
     if (!fx && !whole) return undefined;
     // the original: in our tag (files saved since), or a picture beside it (older files; PowerPoint
     // drops it when it saves, and gives its id to some other part)
-    let bytes: Uint8Array | null = null, mime: string | undefined;
+    let bytes: Uint8Array | null = null, mime: string | undefined, original: string | undefined;
     if (layer === 'tag') {
       // (not one PowerPoint cut short: the picture then stays as PowerPoint shows it)
       try { if (origTag && !tagLooksCut(origTag)) ({ bytes, mime } = fromDataUrl(origTag)); } catch { /* lost */ }
@@ -3070,10 +3130,11 @@ class Reader {
       const target = rel && /\/image$/.test(rel.type ?? '') ? rel.target : undefined;
       bytes = target ? this.r.bytes(target) : null;
       mime = target && bytes ? this.mediaMime(target, bytes) : undefined;
+      original = target;
     }
     if (whole && bytes && mime && SHOWABLE.has(mime) && !img.mime.includes('svg')) {
       fx = whole;
-      img.src = pictureDataUrl(bytes, mime, undefined);
+      img.src = original ? this.dataOf(original, bytes, mime) : pictureDataUrl(bytes, mime, undefined);
       img.px = imageSize(bytes, mime) ?? img.px;
       img.mime = mime;
     }
@@ -3102,7 +3163,7 @@ class Reader {
       return undefined;
     }
     // (a sound in a file of a video's type, an MP4 holding only sound, is a sound by PowerPoint's audioFile)
-    const m: Media = { src: dataUrl(bytes, type.mime), ...(type.audio || audio ? { audio: true } : {}), start: 'click', once: true };
+    const m: Media = { src: this.dataOf(target, bytes, type.mime), ...(type.audio || audio ? { audio: true } : {}), start: 'click', once: true };
     const P14 = 'http://schemas.microsoft.com/office/powerpoint/2010/main';
     const trim = media?.getElementsByTagNameNS(P14, 'trim')[0], fade = media?.getElementsByTagNameNS(P14, 'fade')[0];
     // times as MS-PPTX writes them (ST_UniversalTimeOffset): a number and a unit, milliseconds when there is none
@@ -3154,10 +3215,13 @@ class Reader {
    */
   /** A picture's SVG (PowerPoint 2016's svgBlip), if it has one. */
   private svgBytes(from: string, pic: Element): Uint8Array | null {
+    const target = this.svgPart(from, pic);
+    return target ? this.r.bytes(target) : null;
+  }
+  private svgPart(from: string, pic: Element): string | undefined {
     const blip = kid(pic, 'blipFill', 'blip');
     const svg = blip?.getElementsByTagNameNS('http://schemas.microsoft.com/office/drawing/2016/SVG/main', 'svgBlip')[0];
-    const target = svg ? this.r.rels(from).get(rAttr(svg, 'embed') ?? '')?.target : undefined;
-    return target ? this.r.bytes(target) : null;
+    return svg ? this.r.rels(from).get(rAttr(svg, 'embed') ?? '')?.target : undefined;
   }
 
   /**
@@ -3184,9 +3248,8 @@ class Reader {
     const rels = this.r.rels(from);
     const svg = blip.getElementsByTagNameNS('http://schemas.microsoft.com/office/drawing/2016/SVG/main', 'svgBlip')[0];
     return [svg ? rAttr(svg, 'embed') : null, rAttr(blip, 'embed')].some((id) => {
-      const target = id ? rels.get(id)?.target : undefined;
-      const bytes = target ? this.r.bytes(target) : null;
-      return !!bytes && prints.has(bytesHash(bytes));
+      const target = id ? rels.get(id)?.target : undefined, now = target ? this.r.hash(target) : null;
+      return now !== null && prints.has(now);
     });
   }
 
@@ -3225,9 +3288,11 @@ class Reader {
   }
 
   /** A structure or scheme carried by a picture or tag, moved and sized as the picture now is. */
-  private drawing(cdxml: string, boxTag: string | undefined, now: Rect, doc: Doc, source: 'tag' | 'svg' | 'emf', groups?: string): boolean {
+  private drawing(cdxml: string, boxTag: string | undefined, now: Rect, doc: Doc, source: 'tag' | 'svg' | 'emf', part: string, groups?: string): boolean {
     // (kept text is held to the cap packed data has)
     if (cdxml.length > MOST_UNPACKED) return false;
+    // (`part`, the part it is kept in, may be named by any number of shapes, each of which makes the drawing again)
+    if (!this.again.may(part, () => cdxml.length / 64)) { this.warnings.add(AGAIN_WARNING); return false; }
     let src: Doc, fileIds: Map<string, { kind: RefKind; id: number }>;
     try {
       ({ doc: src, fileIds } = readCdxml(cdxml));
@@ -3256,6 +3321,7 @@ class Reader {
     }
     const from = doc.idMark;
     const merged = source === 'emf' ? this.mergeIndependentDrawing(doc, src, place) : mergeDrawing(doc, src, place);
+    this.again.made(part, doc.idMark - from + cdxml.length / 64);
     // (a picture saved here from the slide: its elements have the ids its things had on the slide)
     if (source === 'tag') for (const [fid, { kind, id }] of fileIds) { const now = merged[kind].get(id); if (now !== undefined && /^\d+$/.test(fid)) this.saveId(kind, Number(fid), now); }
     // (a drawing saved here before its groups were kept in a tag keeps the numbers it has)
@@ -5128,6 +5194,8 @@ function paneOf(nv: Element | null | undefined): { name?: string; hidden?: true 
 }
 
 function markOle(doc: Doc, from: number, ole: OleMark): void {
+  // (every part of it has the name)
+  if (ole.name !== undefined) ole.name = keptName(ole.name);
   const to = doc.idMark;
   const mine = (id: number) => id >= from && id < to;
   for (const a of [...doc.atoms.values()]) if (mine(a.id)) doc.updateAtom(a.id, { ole });

@@ -33,7 +33,7 @@ import { INK_WIDEST, inkId } from '../design/geo';
 import { inkSteps } from '../design/ink';
 import { inkObjectLine, isInkObject, type InkObject } from '../document/ink-objects';
 import { TOC_INDENT, listItems, listsAll, tocEntries } from '../document/toc';
-import { kid, kids, unzipPackage, PackageError, xml } from './ooxml';
+import { kid, kids, unzipPackage, MediaFiles, PackageError, xml } from './ooxml';
 import { CaptionRefs, DocBuilder, MAX_NOTE_MARK, headingId, styleIdOf } from './doc-build';
 import { isCovered, tableColumnLimit, wideTableNote, CellRoom, TableFit } from '../table';
 import { maxOf, pushAll } from './min-max';
@@ -1386,6 +1386,14 @@ class OdtReader {
     return Object.hasOwn(this.files, name) ? this.files[name] : undefined;
   }
 
+  /** Each picture file's data, once however many frames show it. */
+  private srcs = new Map<string, string>();
+  private pictureSrc(path: string, bytes: Uint8Array, mime: string): string {
+    let src = this.srcs.get(path);
+    if (src === undefined) this.srcs.set(path, (src = `data:${mime};base64,${base64(bytes)}`));
+    return src;
+  }
+
   /** A frame (draw:frame, ODF 1.3 Part 3, 10.4.2): a picture (draw:image) or a text box (draw:text-box). */
   private frame(c: Element, look: rt.RunStyle, out: TextRun[], cell: boolean, link?: string, onPage = false): void {
     const img = kid(c, 'image');
@@ -1413,7 +1421,7 @@ class OdtReader {
     const anchor = attr(c, 'text', 'anchor-type');
     const name = attr(c, 'draw', 'name');
     const float = anchor && anchor !== 'as-char' ? { ...this.placeOf(c, w, h), ...(name && !/^(Image|Picture|Graphics?|Object|Figure) ?\d+$/i.test(name) ? { name } : {}) } : null;
-    this.holdFloat({ kind: 'picture', src: `data:${mime};base64,${base64(bytes)}`, w, h, ...(float ? { float } : {}), ...(alt ? { alt } : {}), ...(crop ? { crop } : {}), ...(px && mime !== 'image/svg+xml' ? { px } : {}) }, c, out, look, cell, link);
+    this.holdFloat({ kind: 'picture', src: this.pictureSrc(path!, bytes, mime), w, h, ...(float ? { float } : {}), ...(alt ? { alt } : {}), ...(crop ? { crop } : {}), ...(px && mime !== 'image/svg+xml' ? { px } : {}) }, c, out, look, cell, link);
   }
 
   /**
@@ -2122,6 +2130,7 @@ class OdtWriter {
   private autoPara = new Map<string, string>();
   private fonts = new Set<string>();
   private pictures: Record<string, Uint8Array> = {};
+  private pictureFiles = new MediaFiles();
   /** The text boxes' frame styles (family graphic), by what they set. */
   private autoGraphic = new Map<string, string>();
   private fields: Map<number, string>;
@@ -2463,8 +2472,13 @@ class OdtWriter {
   /** A picture as a frame (draw:frame, ODF 1.3 Part 3, 10.4.2): in the line of text, or where `float` places it. */
   private image(bytes: Uint8Array, ext: string, w: number, h: number, alt?: string, link?: string, float?: Float, z?: number): string {
     const n = ++this.frame;
-    const path = `Pictures/image${n}.${ext}`;
-    this.pictures[path] = bytes;
+    // (a picture shown in many places is stored once, as in Word files)
+    let path = this.pictureFiles.find(bytes, ext);
+    if (!path) {
+      path = `Pictures/image${n}.${ext}`;
+      this.pictures[path] = bytes;
+      this.pictureFiles.note(bytes, ext, path);
+    }
     const name = esc(this.ownName(float?.name || `Image${n}`));
     const style = float ? this.graphicStyle([...placeProps(float), 'fo:border="none" fo:padding="0pt"']) : '';
     const frame = `<draw:frame ${float ? `draw:style-name="${style}" ` : ''}draw:name="${name}" ${float ? placeAttrs(float) : 'text:anchor-type="as-char"'} svg:width="${pt(w)}" svg:height="${pt(h)}" draw:z-index="${z ?? n}"><draw:image xlink:href="${path}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>${alt ? `<svg:desc>${esc(alt)}</svg:desc>` : ''}</draw:frame>`;
