@@ -1707,7 +1707,6 @@ export class DocLayouter {
       if (p === first || starts.has(first) || atTop.has(first)) continue;
       // (on their own section's page, which can be another size than the last one's)
       useSection(secOf[first] ?? 0);
-      if (cs.n > 1) continue;
       const chain = Array.from({ length: p - first + 1 }, (_, i) => first + i), reach = chain.map(floatsBelow);
       if (!reach.some(Boolean) || !chain.slice(1).some((q) => endIn[q - 1] !== undefined && setIn[q] !== undefined && endIn[q - 1] !== setIn[q])) continue;
       // (not those no page can hold: the headings, and the start of the text or the figures beside them)

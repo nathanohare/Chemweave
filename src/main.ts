@@ -5888,9 +5888,11 @@ async function checkLabels(): Promise<void> {
 }
 
 editor.askChainLength = async (last) => {
+  const here = sameDrawing('The chain');
   const got = await ask('Chain', [{ name: 'n', label: 'Number of atoms', value: String(last), type: 'number' }],
     { ok: 'Draw', note: 'Clicking an atom adds a chain of this many atoms. Alt+click draws the same number again without asking.' });
-  const n = got ? Math.round(Number(got.n)) : NaN;
+  if (!got || here.left()) return null;
+  const n = Math.round(Number(got.n));
   return n >= 1 ? n : null;
 };
 
@@ -5913,10 +5915,11 @@ async function saveTemplate(): Promise<void> {
   // a lone atom (one right-clicked) stands for its whole structure
   const ids = editor.sel.atoms.size === 1 && !editor.sel.bonds.size ? chosenStructures().flatMap((f) => [...f]) : [...editor.sel.atoms];
   if (!ids.length) { flash('Select a structure first, then save it as a template.'); return; }
+  const here = sameDrawing('The template', 'saved');
   const got = await ask('Save as Template', [{ name: 'name', label: 'Name', value: '' }],
     { ok: 'Save', note: 'The selected structure goes into My templates on the toolbar (the last template palette). It is kept in your settings file, so it is there every time.' });
   const name = got?.name.trim();
-  if (!name) return;
+  if (!name || here.left()) return;
   const t = templateFromAtoms(doc, ids, name, `own-${Date.now().toString(36)}`);
   if (!t) { flash('Nothing to save: select atoms and bonds.'); return; }
   useOwnTemplates([...ownTemplates(), t]);
@@ -17193,13 +17196,13 @@ function applyHighlightLook(look: HighlightLookPreset): void {
 
 /** Chemistry > Highlight and Fill > Highlight Look…: pick a look for the selection. */
 async function chooseHighlightLook(): Promise<void> {
-  const looks = allLooks();
+  const looks = allLooks(), here = sameDrawing('The highlight style', 'applied');
   const got = await ask('Highlight Style', [
     { name: 'look', label: 'Style', value: '0', options: looks.map((l, i) => ({ value: String(i), label: i >= BUILT_IN_LOOKS.length ? `${l.name} (custom)` : l.name })),
       help: 'The ready-made styles keep the highlight\'s color; custom styles have their color too. Save the style of a highlight you have set up with Chemistry ▸ Highlight and Fill ▸ Save Highlight Style.' },
   ], { ok: 'Apply', preview: { title: 'Preview', draw: (v) => { const l = looks[Number(v.look)] ?? looks[0]; return highlightSample(l.colour ?? highlightColour, l.style); } } });
   const look = got && looks[Number(got.look)];
-  if (look) applyHighlightLook(look);
+  if (look && !here.left()) applyHighlightLook(look);
 }
 
 /** A small structure (a benzene ring and a short chain) with a highlight in `colour` and `style`, for the Highlight Style window's preview. */

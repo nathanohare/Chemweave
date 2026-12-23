@@ -305,6 +305,13 @@ describe('Keep with Next beside a floating picture, a footnote or space', () => 
     }
   }, 30000);
 
+  it('does so too in columns: a heading whose picture takes the text after it to the next column goes there with it', () => {
+    const heading = `#1${words(14)}`, objects = { 1: picture(92, 76, { float: float({ x: 100, y: 4, wrap: 'topBottom' }) }) };
+    const lay = layouter().layout(docOf([...many(14), [heading, { keepNext: true, keepLines: true }], ['word', { spaceBefore: 52 }], ...many(150)], objects, { cols: 2, w: 616 }));
+    const at = (para: number) => lay.text.lines.flatMap((l, i) => (l.para === para ? [`${lay.pages.findIndex((p) => i >= p.first && i < p.end)} ${l.band?.[0]}`] : []));
+    expect(new Set([...at(14), ...at(15)]).size).toBe(1);
+  });
+
   it('leaves a long heading whose last lines are with the text after it as it was', () => {
     const lay = layouter().layout(docOf([[`${words(23)}#1`], [`#2${words(29)}`, { keepNext: true }], [words(23)], [words(28)]], { 1: note(words(22)), 2: picture(180, 160, { float: float({ x: 0, y: 1, wrap: 'topBottom' }) }) }));
     expect(lay.pages).toHaveLength(2);
