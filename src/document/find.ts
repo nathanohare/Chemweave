@@ -146,9 +146,9 @@ export function matchingScripts(text: readonly TextRun[], query: string, hits: [
     for (let j = 0; j < qs.length; t += qs[j].length, j++) {
       const w = want[j];
       if (!w) { digitOnLine = false; continue; }
-      const c = full[t] ?? '', letter = /[a-z]/iu.test(c), sign = /[+\-−\u2011–⁺⁻₊₋]/.test(c);
+      const c = full[t] ?? '', letter = /[a-z]/iu.test(c), sign = /[+\-−\u2010\u2011–⁺⁻₊₋]/.test(c);
       // (a subscript or superscript character in the text is already the right one: findAll saw to that)
-      const place = letter || /[0-9+\-−\u2011–]/.test(c) ? placeOf(t) : w;
+      const place = letter || /[0-9+\-−\u2010\u2011–]/.test(c) ? placeOf(t) : w;
       if (place !== 'base' && place !== w) return false;
       // (plain digits and signs are found, as O2- typed on a keyboard is; a plain letter would be found in
       // every word, and an en dash on the line is a range)

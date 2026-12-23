@@ -27,6 +27,8 @@ export interface Copyable {
   /** How the tab's own file is written, which its copy (a .cdxml) doesn't say: a molfile as V3000, a .json as Ketcher's (workspace.ts Tab). */
   v3000?: boolean;
   ketJson?: boolean;
+  /** A Word file under an RTF or OpenDocument name, which Save doesn't write over in that format (workspace.ts Tab). */
+  wordInside?: boolean;
   /** Its own AutoSave switch (left out: it follows the option), and whether AutoSave is holding it off until it is saved by hand. */
   autoSave?: boolean;
   paused?: boolean;
@@ -53,6 +55,7 @@ export interface CopiedTab {
   /** As Copyable has them: put back on the tab when it is reopened, so Save writes its file as it was. */
   v3000?: boolean;
   ketJson?: boolean;
+  wordInside?: boolean;
   /** As Copyable has them: put back too, so AutoSave doesn't write recovered changes over a file it was off for. */
   autoSave?: boolean;
   paused?: boolean;
@@ -148,14 +151,14 @@ export function parseSession(text: string | null): Session | null {
   return { session: o.session, started: typeof o.started === 'number' ? o.started : o.beat, beat: o.beat, offered: o.offered === true, tabs, ...(locks.length ? { locks } : {}), ...(o.held === true ? { held: true } : {}), ...(o.stopped === true ? { stopped: true } : {}) };
 }
 
-type Flags = Pick<CopiedTab, 'v3000' | 'ketJson' | 'autoSave' | 'paused'>;
+type Flags = Pick<CopiedTab, 'v3000' | 'ketJson' | 'wordInside' | 'autoSave' | 'paused'>;
 /** How a tab's file is written and its AutoSave switch (Copyable's flags) as its list keeps them: only those set. */
 const flagsOf = (t: Flags): Flags => ({
-  ...(t.v3000 === true ? { v3000: true } : {}), ...(t.ketJson === true ? { ketJson: true } : {}),
+  ...(t.v3000 === true ? { v3000: true } : {}), ...(t.ketJson === true ? { ketJson: true } : {}), ...(t.wordInside === true ? { wordInside: true } : {}),
   ...(typeof t.autoSave === 'boolean' ? { autoSave: t.autoSave } : {}), ...(t.paused === true ? { paused: true } : {}),
 });
 const setFlags = (had: CopiedTab, t: Flags): void => {
-  delete had.v3000; delete had.ketJson; delete had.autoSave; delete had.paused;
+  delete had.v3000; delete had.ketJson; delete had.wordInside; delete had.autoSave; delete had.paused;
   Object.assign(had, flagsOf(t));
 };
 
