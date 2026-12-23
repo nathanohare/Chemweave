@@ -1572,7 +1572,8 @@ function followLayout(d: Doc, size: SlideSize, was: { master: Master; layout: La
   }
 }
 
-const sameStyle = (a: DocStyle, b: DocStyle) => JSON.stringify({ ...a, name: '' }) === JSON.stringify({ ...b, name: '' });
+// (the file's paste answers are no look: a change of them redraws nothing)
+const sameStyle = (a: DocStyle, b: DocStyle) => JSON.stringify({ ...a, name: '', pasteAnswers: undefined }) === JSON.stringify({ ...b, name: '', pasteAnswers: undefined });
 
 /**
  * Slide Master view while it is open: the deck's own slides, place and history put aside, and
@@ -2802,7 +2803,8 @@ export class Deck {
   /** Start a new deck with this master (your template for new decks). Not undoable. */
   useMaster(m: Master): void {
     const band = titleOnBand(this.master) !== titleOnBand(m);
-    this.master = m;
+    // (the template's own paste answers are that file's, not this one's)
+    this.master = { ...m, drawing: keepAnswers(m.drawing, this.master.drawing) };
     this.restyleAll();
     if (band) this.slides.forEach((s, i) => { if (!s.canvas) this.titlesOnBand(this.docOf(i), s.layout, m); });
   }

@@ -5272,46 +5272,63 @@ const numbering = { style: 'numbers' as IdStyle, prefix: '', suffix: '', same: t
  * this drawing already has is said (askLabelClash), and the person can cancel. Without the chemistry
  * engine no structure can be told from another, so nothing is asked (the label check marks it later).
  */
-async function labelsAllowPaste(src: Doc, what = 'pasted'): Promise<boolean> {
+async function labelsAllowPaste(src: Doc, what: 'pasted' | 'inserted' = 'pasted'): Promise<boolean> {
   if (!chem.ready || !labelsWarned()) return true;
-  // (the pasted drawing measured on its own: the editor's measure is the drawing here's, by atom id;
-  // an engine that doesn't answer within a few seconds doesn't hold up the paste)
-  const timeout = new Promise<string[]>((resolve) => window.setTimeout(() => resolve([]), 5000));
-  const clashes = await Promise.race([pastedLabelClashes(doc, src, editor.measure(), plainMeasure(src), (mols) => chem.analyze(mols)), timeout]).catch(() => [] as string[]);
-  return askLabelClash(clashes, what);
+  // (the pasted drawing measured on its own: the editor's measure is the drawing here's, by atom id)
+  const found = new Set<string>();
+  await withinSeconds(5, async (over) => {
+    for (const t of await pastedLabelClashes(doc, src, editor.measure(), plainMeasure(src), (mols) => chem.analyze(mols))) found.add(t);
+    // (drawn for a cell or figure: the file's other drawings count too, but not this one as it was)
+    if (cellEdit) await clashesInFile(ws.active, [src], (p) => p.doc === checkedDocs.get(cellEdit?.from ?? p), found, over);
+  });
+  return askLabelClash([...found], what);
+}
+
+/** Wait for `work`, but no longer than this many seconds: an engine that doesn't answer doesn't hold up a paste. `over()` says that the time is up. */
+async function withinSeconds(s: number, work: (over: () => boolean) => Promise<void>): Promise<void> {
+  let over = false;
+  await Promise.race([work(() => over).catch(() => {}), new Promise<void>((resolve) => window.setTimeout(resolve, s * 1000))]);
+  over = true;
+}
+
+/** Adds to `found` each compound label of `srcs` that a different compound in the document or spreadsheet has (every drawing showing in it, but those `skip` names). */
+async function clashesInFile(tab: Tab, srcs: Doc[], skip: (p: PlacedDrawing) => boolean, found: Set<string>, over: () => boolean): Promise<void> {
+  const words = (d: Doc) => [...d.captions.values()].map((c) => plainText(c.runs).trim()).filter(Boolean);
+  const wanted = srcs.map((src) => ({ src, labels: new Set(words(src)) })).filter((x) => x.labels.size);
+  if (!wanted.length || (!tab.book && !tab.document)) return;
+  for (const p of placedDrawings(tab)) {
+    // (only the drawings with one of its texts are read: a sheet can hold thousands)
+    const here = words(p.doc);
+    if (!here.length || skip(p)) continue;
+    for (const { src, labels } of wanted) {
+      if (!here.some((t) => labels.has(t) && !found.has(t))) continue;
+      for (const t of await pastedLabelClashes(p.doc, src, plainMeasure(p.doc), plainMeasure(src), (mols) => chem.analyze(mols))) found.add(t);
+      if (over()) return;
+    }
+  }
 }
 
 /**
- * The same for a structure about to go into the document or spreadsheet worked in: every drawing in
- * it is looked at (the ones showing), but not the one it takes the place of (`instead`: a document's
- * drawing by its id, a cell by its place). False when the person cancels, or has gone to another tab.
+ * The same for structures about to go into the document or spreadsheet worked in: every drawing in it
+ * is looked at, but not those they take the place of (`replaced`: a document's drawings by id, a
+ * sheet's by cell). False when the person cancels, or has gone to another tab.
  */
-async function labelsAllowInFile(contents: Contents, what: 'pasted' | 'inserted', instead?: number | string | null): Promise<boolean> {
+async function labelsAllowInFile(contents: Contents[], what: 'pasted' | 'inserted', replaced: ReadonlySet<number | string>): Promise<boolean> {
   const tab = focusTab(), style = tab.book?.drawingStyle ?? tab.document?.t.drawingStyle;
   if (!style || !chem.ready || !labelsWarned()) return true;
-  const src = structureDoc(contents, style);
-  const words = (d: Doc) => [...d.captions.values()].map((c) => plainText(c.runs).trim()).filter(Boolean);
-  const labels = new Set(words(src));
-  if (!labels.size) return true;
-  // (only the drawings with one of its texts are read: a sheet can hold thousands)
-  const near = placedDrawings(tab).filter((p) => (instead === undefined || instead === null || (p.id ?? p.where) !== instead) && words(p.doc).some((t) => labels.has(t)));
   const found = new Set<string>();
-  const look = (async () => {
-    for (const p of near) for (const t of await pastedLabelClashes(p.doc, src, plainMeasure(p.doc), plainMeasure(src), (mols) => chem.analyze(mols))) found.add(t);
-  })().catch(() => {});
-  // (an engine that doesn't answer within a few seconds doesn't hold up the paste)
-  await Promise.race([look, new Promise<void>((resolve) => window.setTimeout(resolve, 5000))]);
+  const srcs = contents.filter((c) => c.captions.length).map((c) => structureDoc(c, style));
+  await withinSeconds(5, (over) => clashesInFile(tab, srcs, (p) => replaced.has(p.id ?? p.where), found, over));
   const ok = await askLabelClash([...found], what);
   if (ok && focusTab() !== tab) { flash(`The structure was not ${what}: another tab is showing now. Go back to it and try again.`, 6000); return false; }
   return ok;
 }
 
-/** The drawing style of the file worked in, which keeps its own answers when something is pasted; null while a structure is drawn for a cell or figure, and in an SI project. */
+/** The drawing style of the file worked in, which keeps its own answers when something is pasted (also into a structure drawn for its cell or figure); null in an SI project. */
 function answersStyle(): DocStyle | null {
-  if (cellEdit) return null;
   const tab = focusTab();
   if (tab.mode === 'si') return null;
-  return tab.deck?.master.drawing ?? tab.book?.drawingStyle ?? tab.document?.t.drawingStyle ?? doc.style;
+  return tab.deck?.master.drawing ?? tab.book?.drawingStyle ?? tab.document?.t.drawingStyle ?? (cellEdit ? null : doc.style);
 }
 
 /** Keep the file's own answers with it, as one step of its own. */
@@ -5327,8 +5344,7 @@ function setFileAnswers(own: PasteAnswers | undefined): void {
   } else { doc.edit(ANSWERS_STEP, () => doc.setStyle(keepAnswers(style, { ...style, pasteAnswers: own }))); editor.changed(); }
 }
 
-// (a structure drawn for a cell or figure is pasted into as a canvas is)
-pasteQuestions.mode = () => { const m = focusTab().mode; return cellEdit || m === 'si' ? 'drawing' : m; };
+pasteQuestions.mode = () => { const m = focusTab().mode; return m === 'si' ? 'drawing' : m; };
 pasteQuestions.at = () => focusTab();
 pasteQuestions.file = () => { const st = answersStyle(); return st && (cleanAnswers(st.pasteAnswers) ?? {}); };
 pasteQuestions.remember = setFileAnswers;
@@ -9535,20 +9551,9 @@ function compoundInsertsInto(): string | null {
   return t.deck ? (t.mode === 'design' ? 'the design' : 'the slide') : 'the drawing';
 }
 
-/** A structure into the document worked in, at the cursor, once its compound labels are looked at. */
-async function insertInDocument(contents: Contents): Promise<void> {
-  if (await labelsAllowInFile(contents, 'inserted', docMode.pickedObject())) docMode.insertDrawing(contents);
-}
-
-/** A structure into the selected cell, once its compound labels are looked at. */
-async function insertInSheet(contents: Contents): Promise<void> {
-  const at = sheetMode.insertCell();
-  if (await labelsAllowInFile(contents, 'inserted', at && `${at.sheet}!${at.cell}`)) sheetMode.putStructure(contents);
-}
-
 function insertCompound(c: LibCompound): string {
-  if (docActive()) { void insertInDocument(compoundDrawing(c, docStyle(), true).contents()); return ''; }
-  if (sheetActive()) { void insertInSheet(compoundDrawing(c, ws.active.book?.drawingStyle ?? ACS_1996, false).contents()); return ''; }
+  if (docActive()) { void docMode.insertChecked(compoundDrawing(c, docStyle(), true).contents()); return ''; }
+  if (sheetActive()) { void sheetMode.insertChecked(compoundDrawing(c, ws.active.book?.drawingStyle ?? ACS_1996, false).contents()); return ''; }
   if (cellEdit) return 'Finish the structure being drawn first.';
   const d = compoundDrawing(c, doc.style, true);
   if (!d.atoms.size) return 'This compound\'s structure couldn\'t be drawn.';
@@ -11908,7 +11913,7 @@ function loadSheetMode(): Promise<SheetMode> {
       writeCells: (own, text, html) => writeCells(own, text, html),
       copyStructure: async (contents, style) => (await copyDrawing(structureDoc(contents, style), null)).replace(/^Copied the whole drawing/, 'Copied the structure'),
       readCells: (e, markNeeded) => readCells(e, markNeeded),
-      labelsAllow: (c, sheet, cell) => labelsAllowInFile(c, 'pasted', `${sheet}!${cell}`),
+      labelsAllow: labelsAllowInFile,
       askName: () => askReviewName(() => storeSettings()),
       pickPicture: () => pickPicture(),
       print: () => void printNow(),
@@ -12102,7 +12107,7 @@ function activeStructureDoc(): Doc | null {
 // Drawing a structure for a cell: the drawing area floats over the sheet, with Done and Cancel.
 // The cell's drawing is swapped into the editor's document while it's drawn (the sheet's tab
 // leaves that document empty), so every drawing tool, key and check works on it as usual.
-let cellEdit: { done: (c: Contents | null) => void; saved: Doc; view: typeof renderer.view } | null = null;
+let cellEdit: { done: (c: Contents | null) => void; /** What it is drawn from, as the cell or figure has it. */ from: Contents | null; saved: Doc; view: typeof renderer.view } | null = null;
 
 /** The drawing area holds a structure drawn for something else, not this tab's drawing (a save would write that structure to the file). */
 function drawingLent(tab: Tab): boolean {
@@ -12202,7 +12207,7 @@ function editCellStructure(contents: Contents | null, title: string, done: (c: C
   editor.finishUnfinished();
   doc.swap(drawing);
   // the drawing beside (split view) waits in `drawing`, its zoom kept for after
-  cellEdit = { done, saved: drawing, view: { ...renderer.view } };
+  cellEdit = { done, from: contents, saved: drawing, view: { ...renderer.view } };
   ws.aside = ws.pane ? drawing : null;
   // (the tab showing has the keys again while the structure is drawn: File ▸ AutoSave shows its own)
   tickAutoSave();
@@ -12543,7 +12548,7 @@ function loadDocMode(): Promise<DocumentMode> {
       copyPicture: (src, crop, turn, shown, sized) => copyImage(src, crop, turn, shown, sized),
       pastedThumb: (bytes, mime) => pastedPictureThumb(bytes, mime),
       readPaste: (e, html) => readDocPaste(e, html),
-      labelsAllow: (c) => labelsAllowInFile(c, 'pasted', docMode.pickedObject()),
+      labelsAllow: labelsAllowInFile,
       copyRefused: copyWasRefused,
       toStructure: (text, style) => textToStructure(text, style),
       pickPicture: () => pickPicture(),
@@ -16771,10 +16776,10 @@ splitInsert.addEventListener('click', async () => {
   if (ws.active !== pair.target) showTab(pair.target);
   if (pair.target.mode === 'document') {
     setSplitSide(false);
-    await insertInDocument(part.contents());
+    await docMode?.insertChecked(part.contents());
   } else if (pair.target.mode === 'sheet') {
     setSplitSide(false);
-    await insertInSheet(part.contents());
+    await sheetMode?.insertChecked(part.contents());
   } else {
     const deck = deckNow();
     fitPasted(part, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined, doc.textStyles);

@@ -104,6 +104,7 @@ import { showsContents, type ObjectPicture } from '../render/object-picture';
 import { newChartBox, sizedBox, withoutBook } from '../sheet/chart-box';
 import { chartBoxPng, chartPictureAs } from '../render/chart-box-paint';
 import { figures, type DocFile } from '../document/doc-file';
+import { fitted } from './pasted-cell-drawings';
 import { cellsForDocument } from '../document/pasted-cells';
 import { outgrownFrame } from '../document/figures';
 import { docObjectLook, withObjectLook } from '../document/object-look';
@@ -215,8 +216,8 @@ export interface DocModeHost {
   chemdrawDrawing?(cdx: Uint8Array, style: DocStyle): { contents: Contents; w: number; notes?: ObjectNotes } | null;
   /** Another program's object copied to the clipboard (Excel cells, for one), with its picture (the Windows app). */
   clipboardObject?(): Promise<{ embed: Embedded; picture: { bytes: Uint8Array; mime: string } | null } | null>;
-  /** Before a drawing from elsewhere goes in: whether its compound labels are free, or the person goes on all the same. */
-  labelsAllow?(contents: Contents): Promise<boolean>;
+  /** Before drawings from elsewhere go in, taking the place of the figures `replaced`: whether their compound labels are free, or the person goes on all the same. */
+  labelsAllow?(contents: Contents[], what: 'pasted' | 'inserted', replaced: ReadonlySet<number>): Promise<boolean>;
   /** An empty ACS-style table as a drawing. */
   newTable(rows: number, cols: number, style: DocStyle): Contents;
   /** Choose a BibTeX or RIS file and read its text (References > Manage References > Import). */
@@ -3075,13 +3076,13 @@ export class DocumentMode {
     // (Keep Text Only after a drawing copied here that the browser would not take: that drawing is what
     // the clipboard means now, and it has no text; the older text still there is not pasted in its place)
     if (plain && refusedCopy) { this.host.flash(NO_TEXT_IN_DRAWING); return; }
-    if (own && !plain) { this.pasteOwn(own); return; }
+    if (own && !plain) { if (await this.ownLabelsFree(own)) this.pasteOwn(own); return; }
     // (from a menu, with the HTML the mark of this window's last copy is in: another copy of the same text isn't it)
     const got = await this.host.readPaste(e, !e && !plain && !refused && !!this.clip?.stamp);
     // (another document shown while the clipboard was read: the paste goes nowhere rather than into it)
     if (this.file !== f) return;
     // from a menu (no paste event): the clipboard's text is still what was copied here last
-    if (!e && !plain && !refused && this.clip && (got.text || (this.clip.stamp && (got.mark ?? got.html))) && this.isClip(this.clip, got.text ?? '', got.mark ?? got.html)) { this.pasteOwn(this.clip); return; }
+    if (!e && !plain && !refused && this.clip && (got.text || (this.clip.stamp && (got.mark ?? got.html))) && this.isClip(this.clip, got.text ?? '', got.mark ?? got.html)) { const copy = this.clip; if (await this.ownLabelsFree(copy)) this.pasteOwn(copy); return; }
     const ed = f.textEd;
     // the picture copied here last (copied as a PNG): the copy, with its crop, look and chart
     const cp = this.clipPicture, gp = got.picture;
@@ -3092,16 +3093,14 @@ export class DocumentMode {
       // (another document shown while the picture was read: the paste goes nowhere rather than into it)
       if (this.file !== f) return;
       // (the copy as it was when the paste began, not one made while the picture was read)
-      if (same && this.clipPicture === cp) { const was = this.file?.t; this.pasteOwn(clip); this.caretAfterPaste(was); return; }
+      if (same && this.clipPicture === cp) { if (!(await this.ownLabelsFree(clip))) return; const was = this.file?.t; this.pasteOwn(clip); this.caretAfterPaste(was); return; }
     }
     // (Keep Text Only: a structure or picture copied with its text pastes as the text)
     // a figure copied or cut here on its own, still what the clipboard holds: the figure itself, with its frame, picture and look
     const cf = this.clipFigure;
-    if (got.drawing && !plain && got.own && cf && cf.stamp === got.own) { const was = this.file?.t; this.pasteOwn(cf.clip); this.caretAfterPaste(was); return; }
+    if (got.drawing && !plain && got.own && cf && cf.stamp === got.own) { if (!(await this.ownLabelsFree(cf.clip))) return; const was = this.file?.t; this.pasteOwn(cf.clip); this.caretAfterPaste(was); return; }
     if (got.drawing && !plain) {
-      if ((await this.host.labelsAllow?.(got.drawing)) === false) return;
-      // (another document shown meanwhile: the paste goes nowhere rather than into it)
-      if (this.file !== f) return;
+      if (!(await this.labelsFree([got.drawing], 'pasted'))) return;
       // a pasted figure leaves the caret after it (as pasted text does), so typing doesn't replace it
       const id = this.insertObject({ kind: 'drawing', contents: got.drawing }, 'Paste Structure');
       if (!usedObjects(f.t).has(id)) return;
@@ -3116,6 +3115,8 @@ export class DocumentMode {
     // (HTML of several tables and nothing else: each of them, one after another, as one paste)
     const grids = plain || f.box ? null : h ? (onlyTable(h) ? tablesIn(h).map((x) => pastedTable(x, null)) : null) : [tsvTable(text0 || got.text || '')];
     if (grids?.length && grids.every((g) => g)) {
+      const inCells = grids.flatMap((g) => g!.flatMap((row) => row.flatMap((c) => (c.drawing ? [fitted(c.drawing, f.t.drawingStyle).contents()] : []))));
+      if (!(await this.labelsFree(inCells, 'pasted'))) return;
       const N = styleOf(f.t, {});
       const room = f.layout().textW;
       let last = -1;
@@ -3275,6 +3276,30 @@ export class DocumentMode {
     f.goBack(was);
     if (f.box && recorded !== undefined) f.box.recorded = recorded;
     return false;
+  }
+
+  /**
+   * Whether drawings from elsewhere may go in where the caret is, as far as their compound labels go
+   * (the host asks). False, too, when another document shows or the caret has moved by the answer:
+   * what was looked at would not be what is replaced.
+   */
+  private async labelsFree(contents: Contents[], what: 'pasted' | 'inserted'): Promise<boolean> {
+    const f = this.file;
+    if (!f || !contents.length || !this.host.labelsAllow) return !!f;
+    const place = () => { const ed = f.textEd; return [f.box?.id, f.box?.cell?.r, f.box?.cell?.c, ed.anchor, ed.focus].join(); };
+    const at = place(), ed = f.textEd, picked = this.pickedObject();
+    const replaced = new Set(usedObjects({ objects: f.t.objects, runs: rt.sliceRuns(ed.t.runs, ed.start, ed.end) }));
+    if (picked !== null) replaced.add(picked);
+    if ((await this.host.labelsAllow(contents, what, replaced)) === false) return false;
+    if (this.file !== f) return false;
+    if (place() !== at) { this.host.flash(`The structure was not ${what}: the cursor moved while its label was checked. Try again.`, 6000); return false; }
+    return true;
+  }
+
+  /** The same for a copy made here: only one from another document brings compounds this one may not have. */
+  private async ownLabelsFree(own: OwnCopy): Promise<boolean> {
+    if (own.from === this.docKey(this.file!)) return true;
+    return this.labelsFree(Object.values(own.objects).flatMap((o) => (o.kind === 'drawing' ? [o.contents] : [])), 'pasted');
   }
 
   /** Paste text copied in a document here, with new ids for its figures and fields. */
@@ -4769,6 +4794,11 @@ export class DocumentMode {
       ed.select(sameOffset(text, ed.text, start), sameOffset(text, ed.text, end));
       this.changed('selection');
     });
+  }
+
+  /** insertDrawing, once the drawing's compound labels are looked at (split view's Insert, the Compound Library). */
+  async insertChecked(contents: Contents): Promise<void> {
+    if (await this.labelsFree([contents], 'inserted')) this.insertDrawing(contents);
   }
 
   /** Split view's Insert: a drawing as a figure at the caret, with the caret after it so typing carries on. */

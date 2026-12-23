@@ -35,6 +35,7 @@ import { readPptx } from '../src/io/pptx-read';
 import { Deck, defaultMaster, WIDE } from '../src/deck/deck';
 import { Workbook } from '../src/sheet/workbook';
 import { structureDoc } from '../src/sheet/structure-doc';
+import { docMode } from './doc-mode-harness';
 import { newDocument } from '../src/document/document';
 import * as reactionIo from '../src/chem/reaction-io';
 import * as chemFormats from '../src/io/chem-formats';
@@ -193,6 +194,20 @@ describe('a file\'s own answers', () => {
   });
 });
 
+it('answers kept in Slide Master view redraw no slide', () => {
+  const doc = new Doc(), deck = Deck.blank(doc);
+  deck.attach();
+  // (a bond three times the style's length, as a structure kept in its own look has)
+  const L = deck.master.drawing.bondLength * 3;
+  doc.edit('draw', () => { const a = doc.addAtom(100, 100), b = doc.addAtom(100 + L, 100); doc.addBond(a.id, b.id); });
+  const lengthNow = () => { const [a, b] = [...deck.docOf(deck.index).atoms.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+  deck.openMasterView();
+  deck.setPasteAnswers(OWN);
+  deck.closeMasterView();
+  expect(lengthNow()).toBeCloseTo(L, 6);
+  expect(deck.master.drawing.pasteAnswers).toEqual(OWN);
+});
+
 describe('a pasted reaction whose stereo group number the drawing uses', () => {
   // BIOVIA CTfile Formats 2020, V3000: MDLV30/STERACn is AND group n of its connection table
   const ctab = (x: string) => ['M  V30 BEGIN CTAB', 'M  V30 COUNTS 5 4 0 0 0', 'M  V30 BEGIN ATOM', 'M  V30 1 C 0 0 0 0', 'M  V30 2 C 0.866 0.5 0 0',
@@ -252,10 +267,13 @@ describe('a compound label already used in a document or spreadsheet', () => {
   // (a stand-in for the engine: a structure's key is its molfile below the header)
   let looked = 0;
   const analyze = async (mols: { molblock: string }[]) => { looked++; return { results: mols.map((x) => ({ smiles: x.molblock.split('\n').slice(3).join('\n') })) }; };
-  const check = (placed: { where: string; id?: number; doc: Doc }[], front: () => object = () => tab) => runnable<(c: Contents, what: string, instead?: number | string | null) => Promise<boolean>>(
-    mainBody('async function labelsAllowInFile('), 'labelsAllowInFile', {
-      focusTab: front, chem: { ready: true, analyze }, labelsWarned, askLabelClash, plainText, plainMeasure, pastedLabelClashes, placedDrawings: () => placed, window, flash: () => {}, structureDoc,
-    });
+  const check = (placed: { where: string; id?: number; doc: Doc }[], front: () => object = () => tab) => {
+    const run = runnable<(c: Contents[], what: string, replaced: Set<number | string>) => Promise<boolean>>(
+      `${mainBody('async function withinSeconds(')}\n${mainBody('async function clashesInFile(')}\n${mainBody('async function labelsAllowInFile(')}`, 'labelsAllowInFile', {
+        focusTab: front, chem: { ready: true, analyze }, labelsWarned, askLabelClash, plainText, plainMeasure, pastedLabelClashes, placedDrawings: () => placed, window, flash: () => {}, structureDoc,
+      });
+    return (c: Contents, what: string, replaced?: number | string) => run([c], what, new Set(replaced === undefined ? [] : [replaced]));
+  };
   const tab = { book: { drawingStyle: ACS_1996 } };
 
   it('is warned about for a different compound, and not for the same one or the drawing replaced', async () => {
@@ -278,11 +296,43 @@ describe('a compound label already used in a document or spreadsheet', () => {
     answers.push({ pick: 'paste' });
     expect(await check([{ where: 'Sheet1!B2', doc: labelled(6) }], () => (n++ ? {} : tab))(labelled(8).contents(), 'pasted')).toBe(false);
   });
-  it('is looked for by split view, the Compound Library and paste alike', () => {
-    expect(mainBody('function insertCompound(')).toMatch(/insertInDocument\([\s\S]*insertInSheet\(/);
-    expect(mainText).toMatch(/setSplitSide\(false\);\n {4}await insertInDocument\(part/);
-    expect(mainText).toMatch(/setSplitSide\(false\);\n {4}await insertInSheet\(part/);
-    for (const f of ['doc-mode', 'sheet-mode']) expect(readFileSync(join(__dirname, `../src/ui/${f}.ts`), 'utf8')).toMatch(/await this\.host\.labelsAllow(\?\.)?\(got\.drawing/);
+  it('is looked for by split view and the Compound Library alike', () => {
+    expect(mainBody('function insertCompound(')).toMatch(/docMode\.insertChecked\([\s\S]*sheetMode\.insertChecked\(/);
+    expect(mainText).toMatch(/setSplitSide\(false\);\n {4}await docMode\?\.insertChecked\(part/);
+    expect(mainText).toMatch(/setSplitSide\(false\);\n {4}await sheetMode\?\.insertChecked\(part/);
+  });
+  it('counts the file\'s other drawings while a structure is drawn for one of its cells', async () => {
+    const was = labelled(6).contents(), wasDoc = structureDoc(was, ACS_1996), here = labelled(6);
+    const run = (placed: { where: string; doc: Doc }[]) => runnable<(d: Doc) => Promise<boolean>>(
+      `${mainBody('async function withinSeconds(')}\n${mainBody('async function clashesInFile(')}\n${mainBody('async function labelsAllowPaste(')}`, 'labelsAllowPaste', {
+        chem: { ready: true, analyze }, labelsWarned, askLabelClash, plainText, plainMeasure, pastedLabelClashes, placedDrawings: () => placed, window, structureDoc,
+        doc: new Doc(), editor: { measure: () => plainMeasure(new Doc()) }, ws: { active: tab }, cellEdit: { from: was }, checkedDocs: new WeakMap([[was, wasDoc]]),
+      })(labelled(8));
+    expect(await run([{ where: 'Sheet1!A1', doc: wasDoc }])).toBe(true);
+    expect(await run([{ where: 'Sheet1!A1', doc: wasDoc }, { where: 'Sheet1!A2', doc: here }])).toBe(false);
+    expect(asked).toHaveLength(1);
+  });
+  it('is asked about for a figure copied in another document, not for one copied in the same', async () => {
+    const seen: { n: number; replaced: number[] }[] = [];
+    const { dm, f } = await docMode({}, { labelsAllow: async (c: Contents[], _w: string, r: Set<number>) => { seen.push({ n: c.length, replaced: [...r] }); return false; } });
+    const own = (from: string) => ({ text: '\uFFFC', runs: [{ text: '\uFFFC', obj: 1 }], paras: undefined, objects: { 1: { kind: 'drawing', contents: labelled(8).contents() } }, references: undefined, from });
+    const free = (o: unknown) => (dm as unknown as { ownLabelsFree(o: unknown): Promise<boolean> }).ownLabelsFree(o);
+    expect(await free(own('another'))).toBe(false);
+    expect(seen).toEqual([{ n: 1, replaced: [] }]);
+    expect(await free(own((dm as unknown as { docKey(f: unknown): string }).docKey(f)))).toBe(true);
+    expect(seen).toHaveLength(1);
+  });
+  it('puts nothing in where the cursor moved while the label was looked at', async () => {
+    const at: { move: () => void } = { move: () => {} };
+    const { dm, f } = await docMode({}, { labelsAllow: async () => { at.move(); return true; } });
+    f.ed.type('ab');
+    at.move = () => f.ed.setCaret(f.ed.focus ? 0 : f.ed.end, false);
+    const n = Object.keys(f.t.objects).length;
+    await dm.insertChecked(labelled(8).contents());
+    expect(Object.keys(f.t.objects)).toHaveLength(n);
+    at.move = () => {};
+    await dm.insertChecked(labelled(8).contents());
+    expect(Object.keys(f.t.objects)).toHaveLength(n + 1);
   });
 });
 

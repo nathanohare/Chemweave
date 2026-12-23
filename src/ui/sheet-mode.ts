@@ -158,8 +158,8 @@ export interface SheetModeHost {
   copyStructure(contents: Contents, style: DocStyle): Promise<string>;
   /** Read the clipboard for a paste (from the paste event in a browser). */
   readCells(e: ClipboardEvent | null, markNeeded?: boolean): Promise<ClipboardCells>;
-  /** Before a drawing from elsewhere goes into a cell (`cell` as in "B4"; what it holds is replaced): whether its compound labels are free, or the person goes on all the same. */
-  labelsAllow?(contents: Contents, sheet: string, cell: string): Promise<boolean>;
+  /** Before drawings from elsewhere go into cells, taking the place of those in the cells `replaced` ("Sheet1!B4"): whether their compound labels are free, or the person goes on all the same. */
+  labelsAllow?(contents: Contents[], what: 'pasted' | 'inserted', replaced: ReadonlySet<string>): Promise<boolean>;
   /** Ask for the name put on notes and comments (true when one was given). */
   askName(): Promise<boolean>;
   /** Ask for a picture file (Insert > Pictures). */
@@ -3003,12 +3003,14 @@ export class SheetMode {
     return cropSheetPictures(on, pixels, s, progress, printed);
   }
 
-  /** The cell Insert puts a structure into (its sheet's name, and "B4"). */
-  insertCell(): { sheet: string; cell: string } | null {
-    const s = this.view.sheet, at = this.view.sel.active;
-    if (!s) return null;
-    const m = s.mergeAt(at.r, at.c);
-    return { sheet: s.name, cell: cellName(m?.r1 ?? at.r, m?.c1 ?? at.c) };
+  /** putStructure, once the drawing's compound labels are looked at; the cell is the one selected when Insert was picked. */
+  async insertChecked(contents: Contents): Promise<void> {
+    const v = this.view, s = v.sheet, wb = this.book, at = { ...v.sel.active };
+    if (!s || !wb) return;
+    const m = s.mergeAt(at.r, at.c), r = m?.r1 ?? at.r, c = m?.c1 ?? at.c;
+    if (!(await this.labelsFree([contents], 'inserted', wb, s, { r1: r, c1: c, r2: r, c2: c }))) return;
+    if (v.sheet !== s || v.sel.active.r !== at.r || v.sel.active.c !== at.c) { this.host.flash('The structure was not inserted: another cell was selected while its label was checked. Try again.', 6000); return; }
+    this.putStructure(contents);
   }
 
   /** Split view's Insert: a drawing into the selected cell, as pasting one would. */
@@ -3109,6 +3111,7 @@ export class SheetMode {
     // (a structure is pasted by all but these, and by none that combines)
     const drawn = cells && (!o.op || o.op === 'none') && blockHasStructure(block);
     const put = (r: number, c: number) => (o.transpose ? block.cells[c - at.col]?.[r - at.row] : block.cells[r - at.row]?.[c - at.col]);
+    if (drawn && !(await this.blockLabelsFree(block, fromClip, wb, s, area))) return;
     if (drawn && this.refusesSpill(structureOnSpill(s, area, (r, c) => !!put(r, c)?.structure,
       (r, c) => inRange(area, r, c) && (!o.skipBlanks || (o.transpose ? blockHolds(block, c - at.col, r - at.row) : blockHolds(block, r - at.row, c - at.col)))))) return;
     const src = fromClip && this.clip ? { sheet: this.clip.sheet, range: this.clip.range } : null;
@@ -3118,6 +3121,25 @@ export class SheetMode {
       target = pasteSpecial(sh, at, block, o, src);
     }, R, false, () => target)) return;
     if (this.book === wb && v.sheet === s) v.select(target, { r: target.r1, c: target.c1 });
+  }
+
+  /**
+   * Whether structures from elsewhere may go into the cells `to`, as far as their compound labels go
+   * (the host asks); false, too, when the sheet or its workbook is no longer there by the answer.
+   */
+  private async labelsFree(contents: Contents[], what: 'pasted' | 'inserted', wb: Workbook, s: Sheet, to: Range): Promise<boolean> {
+    if (!contents.length || !this.host.labelsAllow) return true;
+    const replaced = new Set<string>();
+    for (const [key, c] of s.cells) if (c.structure && inRange(to, rowOf(key), colOf(key))) replaced.add(`${s.name}!${cellName(rowOf(key), colOf(key))}`);
+    if ((await this.host.labelsAllow(contents, what, replaced)) === false) return false;
+    return this.book === wb && wb.sheets.includes(s);
+  }
+
+  /** The same for a block of cells: only one from elsewhere than this workbook brings compounds it may not have. */
+  private blockLabelsFree(block: CellBlock, fromClip: boolean, wb: Workbook, s: Sheet, to: Range): Promise<boolean> {
+    if (fromClip && this.clip?.sheet.wb === wb) return Promise.resolve(true);
+    const drawings = block.cells.flatMap((line) => (line ?? []).flatMap((c) => (c?.structure ? [c.structure.contents] : [])));
+    return this.labelsFree(drawings, 'pasted', wb, s, { r1: to.r1, c1: to.c1, r2: Math.max(to.r2, to.r1 + block.rows - 1), c2: Math.max(to.c2, to.c1 + block.cols - 1) });
   }
 
   /** Paste at the selection: cells copied here, a drawing (into the active cell), or text from Excel and elsewhere. */
@@ -3144,15 +3166,14 @@ export class SheetMode {
       // (a formula typed while the clipboard was read goes in first: it may spill into this very cell)
       if (v.sheet === s) v.commitEdit();
       if (this.refusesStructure(s, rr, cc)) return;
-      if (this.host.labelsAllow) {
-        if ((await this.host.labelsAllow(got.drawing, s.name, cellName(rr, cc))) === false) return;
-        // (the cell may have changed meanwhile, or another workbook be showing)
-        if (this.book !== wb || this.refusesStructure(s, rr, cc)) return;
-      }
+      if (!(await this.labelsFree([got.drawing], 'pasted', wb, s, { r1: rr, c1: cc, r2: rr, c2: cc }))) return;
+      // (the cell may have changed meanwhile)
+      if (this.refusesStructure(s, rr, cc)) return;
       if (!this.editSheet(s, 'Paste Structure', (sh) => sh.setStructure(rr, cc, got.drawing!), { r1: rr, c1: cc, r2: rr, c2: cc })) return;
       this.host.flash(`Pasted the structure into ${cellName(rr, cc)}. Double-click it to change it.${got.drawingNote ? ` ${got.drawingNote}` : ''}`, got.drawingNote ? 8000 : undefined);
       return;
     }
+    if (block && what !== 'formats' && !(await this.blockLabelsFree(block, fromClip, wb, s, R))) return;
     if (!block) { this.host.flash(got.picture ? 'Pictures can\'t go in a cell yet: paste structures, or text from Excel.' : 'There is nothing to paste.'); return; }
     // cells cut here move, onto this sheet or another of the workbook (onto one of another workbook they are copied there, and emptied where they were)
     const cutClip = fromClip && this.clip!.cut ? this.clip! : null;
