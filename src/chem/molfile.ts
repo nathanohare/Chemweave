@@ -15,7 +15,7 @@ import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, chargedDiatomic, isCarbonyl
 import { hasStereoMarks, writeLabelStereo, type LabelAtoms } from './label-stereo';
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticAsSingle, kekuleDoubles } from './aromatic';
-import { flatStandIn, puckeredSixRing } from './ring-views';
+import { flatStandIn, puckeredSixRing, hydrogensReadBy } from './ring-views';
 import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
 import { loneIon, readSpecies } from './species';
 import { labelBridge, type LabelBridge } from './diatomic-bridge';
@@ -692,6 +692,12 @@ export function repeatsToWrite(doc: Doc, ids: Iterable<number>, x: RepeatExpansi
   return out;
 }
 
+/** These atoms, with the hydrogens their stereocentres are read by where those were left out (hydrogensReadBy). */
+function withHydrogensReadBy(doc: Doc, atomIds: Iterable<number>): number[] {
+  const ids = [...atomIds];
+  return [...ids, ...hydrogensReadBy(doc, new Set(ids))];
+}
+
 /**
  * A structure's molfile for a file other programs open (Save As MOL, Copy as Molfile Text, each
  * species of Copy Reaction as RXN): written as drawn (`files`: R1 and R2 as numbered R# atoms,
@@ -704,6 +710,8 @@ export function repeatsToWrite(doc: Doc, ids: Iterable<number>, x: RepeatExpansi
  */
 export function savedMolfile(doc: Doc, ids: number[], name: string, o: Pick<MolfileOptions, 'species' | 'maps' | 'v3000' | 'keepOrder' | 'groupsAcross'> = {}): MolExport {
   const groups = ids.length ? repeatGroups(doc) : [];
+  // (before its repeat groups are looked at: one with a hydrogen left out isn't whole)
+  if (groups.length) ids = withHydrogensReadBy(doc, ids);
   const x = groups.length ? expandNumbered(doc, ids, groups, undefined, o.species) : null;
   const dropped: RepeatGroup[] = [];
   const reps = groups.length ? repeatsToWrite(doc, ids, x, dropped, groups) : [];
@@ -740,8 +748,8 @@ export function smilesMolfile(doc: Doc, atomIds: Iterable<number>, species?: Mol
  * in the drawing, to look them up once for many structures.
  */
 export function drawnOutMolfile(doc: Doc, atomIds: Iterable<number>, opts: MolfileOptions = {}, groups: readonly RepeatGroup[] = repeatGroups(doc)): MolExport {
-  const ids = [...atomIds];
-  if (!groups.length) return toMolfile(doc, ids, '', opts);
+  if (!groups.length) return toMolfile(doc, atomIds, '', opts);
+  const ids = withHydrogensReadBy(doc, atomIds);
   const x = expandNumbered(doc, ids, groups, undefined, opts.species);
   const mine = new Set(ids);
   const left = (x ? x.left : groups.filter((g) => g.inner.some((id) => mine.has(id)))).some((g) => g.count !== null && g.count !== 1);
@@ -937,6 +945,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // a ring's middle, where a metal is bonded (η⁵), is not an atom: it and its bonds are left out
   const ids = [...atomIds].filter((id) => doc.atoms.has(id) && !doc.atoms.get(id)!.multi);
   const inSet = new Set(ids);
+  // (a stereocentre's hydrogen that it is read by, left out of the atoms given: written too)
+  for (const h of hydrogensReadBy(doc, inSet)) { ids.push(h); inSet.add(h); }
   // rings drawn as chairs or boats show their stereo by their shape: the engine is shown them flat, with wedges
   const stand = flatStandIn(doc, inSet);
   const L = doc.style.bondLength || 14.4;
@@ -1333,7 +1343,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // SMILES can only join by an ordinary bond: else it would lose a hydrogen. Written as a drawn line from such a
       // ligand is, a coordination bond, for the engine too; #1503)
       if (g && !carbonyl) g = (a.group ? givenPairs(g, '', { files: true, ext: own }) : givenPairs(g, a.label, { files: files || opts.coordination, ext: own - later, later: laterAt })) ?? g;
-      const bridge = charged.has(id) ? null : labelBridge(doc, a);
+      // (a diazoalkane's lone pair given to aluminum, gallium or indium is an ate complex's bond: its +
+      // charge, added below, goes on the end N, which has none left, C=N⁺=N–Al⁻)
+      const between = labelBridge(doc, a), bridge = charged.has(id) && between?.gives === undefined ? null : between;
       if (bridge) { g = bridge.graph; bridgeEnd.set(id, bridge); }
       if (!g) unknown.push(a.label);
     }
@@ -1460,7 +1472,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const fixed = new Map<number, { val: number; rad: number }>();
     const abbreviation = !!(a.group || NICKNAMES[a.label!]);
     // (one atom too, a CH2 radical contracted under a name of its own: [CH2] keeps its two hydrogens)
-    if ((g.atoms.length > 1 || (abbreviation && val === undefined)) && (abbreviation || g.atoms.some((ga) => ga.hCount && STATED_H(ga.z)))) {
+    if ((g.atoms.length > 1 || (abbreviation && val === undefined)) && (abbreviation || g.atoms.some((ga) => (ga.hCount && STATED_H(ga.z)) || (ga.hCount === 0 && ga.z === 6 && !ga.charge)))) {
       const used = g.atoms.map((_, k) => (k === 0 ? own : 0));
       // (a bond that meets another atom of the label, by its BeginAttach or EndAttach, counts on
       // that atom, not the first: F–CH2SiH2–Cl keeps both of the SiH2's hydrogens)
@@ -1481,9 +1493,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
           if (v !== undefined) { fixed.set(k, { val: v, rad: 0 }); return; }
           if (!hasImplicitH(ga.z)) return;
         }
-        if (!abbreviation) return;
-        const missing = implicitHydrogens(ga.z, used[k], ga.charge + (k === qAt ? q : 0)) - ga.hCount;
-        if (missing > 0) fixed.set(k, { val: Math.round(used[k]) + ga.hCount, rad: files ? 0 : missing === 1 ? 2 : missing === 2 ? 1 : 0 });
+        // (and the C of a carbene written in a metal's label, Pd(IMes)Cl2, its pair given to the metal)
+        if (!abbreviation && !(ga.z === 6 && ga.hCount === 0 && !ga.charge && used[k] - coordAt[k] === 2)) return;
+        const v = used[k] - coordAt[k], missing = implicitHydrogens(ga.z, v, ga.charge + (k === qAt ? q : 0)) - ga.hCount;
+        if (missing > 0) fixed.set(k, { val: Math.round(v) + ga.hCount, rad: files ? 0 : missing === 1 ? 2 : missing === 2 ? 1 : 0 });
       });
     }
     // (the + of an ate complex's donor on the later atom of this label that its bond meets, N⁺ of CH2NH2 on AlCl3)

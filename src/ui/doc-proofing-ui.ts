@@ -112,8 +112,10 @@ export async function lookUpWord(word: string, fetcher: typeof fetch = fetch): P
   }
 }
 
-/** A character of a word, as the Thesaurus takes the word at the cursor. */
-const LETTER = /^[\p{L}\p{M}'’-]$/u;
+/** A character of a word, as the Thesaurus takes the word at the cursor: also a nonbreaking hyphen, and an optional hyphen or a joiner, which show nothing there. */
+const LETTER = /^(?:[\p{L}\p{M}'’-]|[\u2010\u2011\u00ad\u200c\u200d\u2060\ufeff])$/u;
+/** A word as it is looked up: with plain hyphens, and nothing that doesn't show. */
+const plainWord = (s: string): string => s.replace(/[\u00ad\u200c\u200d\u2060\ufeff]/g, '').replace(/[\u2010\u2011]/g, '-').trim();
 
 /** A ribbon button to open a box under, if it is showing (else the box opens at the right). */
 const shown = (el: HTMLElement | null | undefined) => (el && el.offsetParent !== null ? el : null);
@@ -495,9 +497,9 @@ export class DocProofingUI {
       while (b > a && /\s/.test(text[b - 1])) b--;
     }
     // (a quotation mark or hyphen at either end is not the word's: ‘active’, dogs’)
-    while (a < b && /['‘’-]/.test(text[a])) a++;
-    while (b > a && /['‘’-]/.test(text[b - 1])) b--;
-    const word = text.slice(a, b).trim();
+    while (a < b && /['‘’\u2010\u2011\u00ad\u200c\u200d-]/.test(text[a])) a++;
+    while (b > a && /['‘’\u2010\u2011\u00ad\u200c\u200d-]/.test(text[b - 1])) b--;
+    const word = plainWord(text.slice(a, b));
     const [start, end] = proofedPlace(read.at, a, b);
     if (!word || word.includes('\n')) { this.host.flash('Put the cursor in a word (or select one) to look it up.'); return; }
     // (the word is what goes to the thesaurus's server: never a selected sentence)
@@ -533,7 +535,7 @@ export class DocProofingUI {
         btn.title = `Put “${w}” in place of “${word}”`;
         btn.addEventListener('mousedown', (e) => e.preventDefault());
         btn.addEventListener('click', () => {
-          if (this.host.file() !== f || f.textEd !== ed || readRuns(ed.t.runs, start, end, ed.isAnchor).trim() !== word) { this.host.flash('The text has changed: look the word up again.'); return; }
+          if (this.host.file() !== f || f.textEd !== ed || plainWord(readRuns(ed.t.runs, start, end, ed.isAnchor)) !== word) { this.host.flash('The text has changed: look the word up again.'); return; }
           // (letters tracked as deleted in it stay so, to be accepted or rejected)
           ed.fix(keepDeleted(ed.t.runs, [{ start, end, text: w }]), 'Thesaurus');
           box.close();
