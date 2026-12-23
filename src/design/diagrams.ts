@@ -12,6 +12,7 @@
 // Structures can sit in items, as they can in a table's cells: see "Structures held in items".
 
 import { maxOf, minOf } from '../io/min-max';
+import { MAX_PLACE } from '../io/far-places';
 import { Doc, isDataFrame, type Arrow, type Contents, type Entity, type Frame, type MadeLabel, type ParaStyle, type Shape, type TextRun } from '../model';
 import { POINTS, selectionBox, type Measure, type Selection } from '../editor/arrange';
 import { plainMeasure } from '../chem/reaction';
@@ -2298,7 +2299,7 @@ export function cleanDiagram(v: unknown): DiagramData | null {
   if (!v || typeof v !== 'object') return null;
   const o = v as Partial<DiagramData>;
   if (typeof o.layout !== 'string' || typeof o.text !== 'string') return null;
-  const num = (x: unknown, dflt: number) => (typeof x === 'number' && isFinite(x) && x > 0 ? x : dflt);
+  const num = (x: unknown, dflt: number) => (typeof x === 'number' && x > 0 && x <= MAX_PLACE ? x : dflt);
   const drawn = readDrawn(o.drawn);
   return {
     layout: DIAGRAM_BY_ID.has(o.layout) ? o.layout : 'blocks',
@@ -2307,7 +2308,7 @@ export function cleanDiagram(v: unknown): DiagramData | null {
     accent: typeof o.accent === 'string' && /^#[0-9a-f]{6}$/i.test(o.accent) ? o.accent : DIAGRAM_DEFAULTS.accent,
     rounded: o.rounded !== false,
     shadow: !!o.shadow,
-    ...(typeof o.size === 'number' && isFinite(o.size) && o.size > 0 ? { size: o.size } : {}),
+    ...(typeof o.size === 'number' && o.size > 0 && o.size <= MAX_PLACE ? { size: o.size } : {}),
     w: num(o.w, 400), h: num(o.h, 300),
     ...readSpaces(o.figs),
     ...readRich(o.rich),

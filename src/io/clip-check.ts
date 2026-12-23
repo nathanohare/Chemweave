@@ -136,7 +136,9 @@ const step = { reactants: [''], products: [''], above: [''], below: [''], plusse
 const morph = { pairs: [[0]], exact: true, shifts: [[0]], slides: [[[0]]] } satisfies Record<keyof MorphStep, Spec>;
 const textLook = { align: { above: '', below: '', results: '' }, guides: true } satisfies Record<keyof ArrowTextLook, Spec>;
 const cell = { runs: [run], paras: [para], align: '', span: 0, rowSpan: 0, fill: '', noFill: true, valign: '', textDir: '', fig: { w: 0, h: 0 }, borders: null, pad: null } satisfies Record<keyof TableCell, Spec>;
-const table = { ...(specimenOf(emptyTable(2, 2, 10)) as { [k: string]: Spec }), rows: [[cell]], title: [run], notes: [run], size: length, lineW: length, styleColor: '', edges: [[{ left: 0, top: 0, bottom: 0, right: 0 }]], edgesKey: '' } satisfies Partial<Record<keyof TableData, Spec>>;
+const table = { ...(specimenOf(emptyTable(2, 2, 10)) as { [k: string]: Spec }), rows: [[cell]], title: [run], notes: [run], size: length, lineW: length, styleColor: '', edges: [[{ left: 0, top: 0, bottom: 0, right: 0 }]], edgesKey: '',
+  align: [orNull(str)], style: '', look: { header: true, total: true, bandRows: true, firstCol: true, lastCol: true, bandCols: true }, pad: { top: 0, bottom: 0, left: 0, right: 0 }, rowH: [orNull((v) => obj(v) && num(v.h))],
+  noRepeat: true, width: (v) => v === 'auto' || (obj(v) && num(v.pct)), indent: 0, autofit: true, float: { hFrom: '', vFrom: '', x: 0, y: 0, xAlign: '', yAlign: '', left: 0, right: 0, top: 0, bottom: 0, noOverlap: true } } satisfies Partial<Record<keyof TableData, Spec>>;
 const look = { line: 0, lineColor: '', round: 0, shadow: '' } satisfies Record<keyof PictureLook, Spec>;
 // (recolor and bg are objects whose colors are text: a number there would stop the picture being drawn)
 const recolor = { kind: oneOf('grey', 'sepia', 'washout', 'bw', 'tint'), level: 0, dark: '', light: '' } satisfies Record<string, Spec>;
@@ -210,11 +212,12 @@ const chart = {
   x: axis, y: axis, y2: axis, legend: '', stacked: true, percent: true, palette: '', themePalette: [''], font: '', fontSize: length, background: '', border: true, showHidden: true, oneLevel: true,
   bins: { width: amount, count: amount, overflow: amount, underflow: amount } satisfies Record<keyof Bins, Spec>,
   boxes: { mean: true, meanLine: true, outliers: true, points: true, quartiles: '' } satisfies Record<keyof BoxOptions, Spec>,
-  hole: orNull(num), filled: true, path: [''], pivot: 0, at: { row: amount, col: amount, dx: amount, dy: amount }, placement: '', w: length, h: length, file: null,
+  hole: orNull(num), filled: true, path: [''], pivot: amount, at: { row: amount, col: amount, dx: amount, dy: amount }, placement: '', w: length, h: length, file: null,
 } satisfies Record<keyof Chart, Spec>;
 const pick = [{ level: 0, value: '' }] satisfies Record<keyof CategoryPick[number], Spec>[];
 const source = { table: '', range: '' } satisfies Record<keyof Source, Spec>;
-const tileBase = { id: 0, x: 0, y: 0, w: 0, h: 0, title: '', fill: '' };
+// (a tile's place and size are in grid squares, with no most)
+const tileBase = { id: 0, x: amount, y: amount, w: amount, h: amount, title: '', fill: '' };
 const tiles = {
   chart: { ...tileBase, kind: str, chart, group: '', pick } satisfies Record<keyof ChartTile, Spec>,
   kpi: { ...tileBase, kind: str, source, column: '', agg: str, formula: '', numFmt: '', target: amount, higherIsBetter: true, suffix: '' } satisfies Record<keyof KpiTile, Spec>,
@@ -405,7 +408,7 @@ export function storedContents(c: unknown): Contents | null {
     return { atoms: [], bonds: [], captions: [], arrows: [], shapes: [], ...(kept.length ? { kept } : {}) };
   }
   const plain = (list: unknown) => (!hybridsOnPage.allowed && Array.isArray(list) && list.some((o) => obj(o) && o.hybrid !== undefined)
-    ? list.map((o: unknown) => { if (!obj(o) || o.hybrid === undefined) return o; const { hybrid: _, ...rest } = o; return rest; }) : list);
+    ? list.map((o: unknown) => { if (!obj(o) || o.hybrid === undefined) return o; const { hybrid: _, hideCharge: _h, ...rest } = o; return 'a1' in o ? { ...rest, dpos: 'auto' } : rest; }) : list);
   return soundContents({ ...c, atoms: plain(c.atoms), bonds: plain(c.bonds) });
 }
 
@@ -434,11 +437,11 @@ const wholeChart = (c: unknown): boolean => obj(c) && typeof c.kind === 'string'
 
 /** Whether a dashboard stored in a workbook saved here is sound: its grid, and each tile with what its kind can't be shown without, every value of the kind a new one's is. */
 export function soundDashboard(v: unknown): v is Dashboard {
-  if (!obj(v) || !['cols', 'rowH', 'gap'].every((k) => num(v[k])) || (v.background !== undefined && !str(v.background)) || !Array.isArray(v.tiles)) return false;
+  if (!obj(v) || !['cols', 'rowH', 'gap'].every((k) => amount(v[k])) || (v.cols as number) < 1 || (v.rowH as number) <= 0 || (v.background !== undefined && !str(v.background)) || !Array.isArray(v.tiles)) return false;
   return v.tiles.every((t) => {
     if (!obj(t) || typeof t.kind !== 'string' || !own(tiles, t.kind)) return false;
     const kind = t.kind as TileKind;
-    return ['id', 'x', 'y', 'w', 'h', ...TILE_NEEDS[kind]].every((k) => t[k] !== undefined) && (kind !== 'chart' || wholeChart(t.chart)) && fits(t, tiles[kind], 'tile', 0);
+    return ['id', 'x', 'y', 'w', 'h', ...TILE_NEEDS[kind]].every((k) => t[k] !== undefined) && (kind !== 'chart' || wholeChart(t.chart)) && (t.w as number) > 0 && (t.h as number) > 0 && fits(t, tiles[kind], 'tile', 0);
   });
 }
 

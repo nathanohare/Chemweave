@@ -33,6 +33,7 @@ import { readKeptParts, elementXml, relativeTarget, type KeptParts } from './kep
 import { linkFromTarget, linkOnceSaved, officeTarget, slideOfLink, relinkValues } from '../links';
 import { readCdxml, soundOrbitalTag, type ReadStats } from './cdxml';
 import { soundChart, soundStyle, soundTable, storedContents, storedFields } from './clip-check';
+import { MAX_PLACE } from './far-places';
 import { ObjectNotes, readChemdrawObject } from './chemdraw-object';
 import { orbitalIdSource } from '../chem/orbitals';
 import { chemdrawInObject, isChemDraw, readEmbedded, CHEMDRAW_PROG } from './ole-object';
@@ -4620,7 +4621,8 @@ class Reader {
     if (!saved || typeof saved !== 'object' || typeof saved.plain !== 'string' || !saved.c || typeof saved.c !== 'object') return null;
     // (only what is sound of it, each field checked as a pasted caption's; without its place or its text it is read as PowerPoint has it)
     saved.c = storedFields('captions', saved.c) as Caption;
-    if (saved.c.x === undefined || saved.c.y === undefined || !saved.c.runs) { this.warnings.add(DAMAGED_WARNING); return null; }
+    const places = (v: unknown, n: number) => v === undefined || (Array.isArray(v) && v.length === n && v.every((x) => typeof x === 'number' && Math.abs(x) <= MAX_PLACE));
+    if (saved.c.x === undefined || saved.c.y === undefined || !saved.c.runs || !places(saved.at, 4) || !places(saved.o, 2)) { this.warnings.add(DAMAGED_WARNING); return null; }
     const now = this.plainAs(sp, saved.plain);
     if (now !== saved.plain) return null;
     if (typeof saved.pr === 'string' && saved.pr !== textPrint(kid(sp, 'txBody'))) {

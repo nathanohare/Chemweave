@@ -4616,7 +4616,8 @@ class DocxReader {
     if (!cdx) return false;
     const print = bytesHash(cdx);
     const m = Object.values(drawings).find((d) => d?.cdx === print && d.contents);
-    if (!m || !this.mayUseDrawing(m)) return false;
+    if (!m) return false;
+    if (!this.mayUseDrawing(m)) { this.warn('drawingTooLarge'); return false; }
     const natural = shownSize({ w: m.w, h: m.h }, 1, this.textW);
     const scale = Math.abs(natural.w - shown.w) < 0.75 || m.w <= 0 ? undefined : round(shown.w / m.w, 1e4);
     const contents = structuredClone(m.contents);
@@ -4736,6 +4737,8 @@ class DocxReader {
     const length = (v: unknown) => typeof v === 'number' && v >= 0 && v <= MAX_PLACE, place = (v: unknown) => typeof v === 'number' && Math.abs(v) <= MAX_PLACE;
     const contents = length(m.w) && length(m.h) && (!m.frame || (place(m.frame.x) && place(m.frame.y) && length(m.frame.w) && length(m.frame.h))) ? storedContents(m.contents) : null;
     if (contents) m.contents = contents;
+    // (its alt text and the program it is saved for as an object are words, or left off)
+    for (const k of ['alt', 'ole'] as const) if (m[k] !== undefined && typeof m[k] !== 'string') delete m[k];
     this.soundDrawings.set(m, !!contents);
     return !!contents;
   }

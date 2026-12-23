@@ -120,6 +120,17 @@ describe('Word: drawings, tables and charts stored in the file', () => {
     expect(got.style.lineWidth).toBe(ACS_1996.lineWidth);
   });
 
+  it('alt text that is no text is left off, as is the program it is saved for', async () => {
+    const got = await reopened({ kind: 'drawing', contents: drawing() }, (m) => { const d = first(m); Object.assign(d, { alt: 5, ole: { a: 1 }, png: 'other' }); delete d.svg; delete d.ahash; });
+    expect(got.text).toContain('Before');
+    expect(got.o.ole).toBeUndefined();
+  });
+
+  it('what else the file keeps that is of the wrong kind doesn\'t stop it from opening', async () => {
+    const got = await reopened({ kind: 'drawing', contents: drawing() }, (m) => { Object.assign(m, { siNumbers: 5, bibliographies: 5, pictureTol: 'x', citeStyle: 7, geos: 4 }); });
+    expect(got.text).toContain('Before');
+  });
+
   it('so does one whose size, or whose figure\'s area, is no size', async () => {
     for (const spoil of [(d: Any) => { d.w = 'wide'; }, (d: Any) => { d.h = -4; }, (d: Any) => { d.frame = { x: 0, y: 0, w: 1e12, h: 5 }; }]) {
       const got = await reopened({ kind: 'drawing', contents: drawing() }, (m) => spoil(first(m)));
@@ -155,7 +166,7 @@ describe('Word: drawings, tables and charts stored in the file', () => {
   it('a drawn table with a damaged setting is read from Word\'s own table', async () => {
     const table = { ...emptyTable(2, 2, 10), rows: [[{ runs: [{ text: 'Entry' }] }, { runs: [{ text: 'Yield' }] }], [{ runs: [{ text: '1' }] }, { runs: [{ text: '95%' }] }]] } as TableData;
     const o: DocObject = { kind: 'drawing', contents: { atoms: [], bonds: [], captions: [], arrows: [], shapes: [{ id: 1, kind: 'table', x1: 0, y1: 0, x2: 100, y2: 40, table }] } };
-    const spoil: ((t: Any) => void)[] = [(t) => { t.cols[0] = 'wide'; }, (t) => { t.size = 1e300; }, (t) => { t.rows[0][0].span = 40; }, (t) => { t.rows[1][1].runs[0].color = 7; }];
+    const spoil: ((t: Any) => void)[] = [(t) => { t.cols[0] = 'wide'; }, (t) => { t.size = 1e300; }, (t) => { t.rows[0][0].span = 40; }, (t) => { t.rows[1][1].runs[0].color = 7; }, (t) => { t.rowH = ['tall']; }, (t) => { t.align = 5; }, (t) => { t.pad = 'x'; }];
     for (const f of spoil) {
       const got = await reopened(o, (m) => f((Object.values(m.tables)[0] as Any).table));
       const t = got.o.contents.shapes[0].table as TableData;
@@ -224,7 +235,7 @@ describe('Excel: structures and charts stored in the file', () => {
 
 describe('Excel: a dashboard stored in the file', () => {
   const at = { x: 0, y: 0, w: 4, h: 3 }, source = { range: '=Data!$A$1:$B$3' };
-  const reopened = async (edit: (sheet: Any) => void = () => {}) => {
+  const reopened = async (edit: (sheet: Any) => void = () => {}, book: (xml: string) => string = (x) => x) => {
     const wb = new Workbook(['Data']), s = wb.sheet;
     wb.build(() => {
       [['Run', 'Yield'], ['1', '72'], ['2', '81']].forEach((row, r) => row.forEach((t, c) => s.setInput(r, c, t)));
@@ -244,6 +255,7 @@ describe('Excel: a dashboard stored in the file', () => {
     edit(stored);
     xml.documentElement.textContent = JSON.stringify(stored);
     files[part] = strToU8(new XMLSerializer().serializeToString(xml));
+    files['xl/workbook.xml'] = strToU8(book(strFromU8(files['xl/workbook.xml'])));
     return readXlsx(zipSync(files));
   };
 
@@ -264,8 +276,23 @@ describe('Excel: a dashboard stored in the file', () => {
     }
   });
 
+  it('a workbook with other damage that can\'t be read past opens as Excel shows it, and that is said', async () => {
+    const view = '<customWorkbookViews><customWorkbookView name="All" guid="{6B29FC40-CA47-1067-B31D-00DD010662DA}" windowWidth="100" windowHeight="100" activeSheetId="1"/></customWorkbookViews>';
+    const got = await reopened((m) => { m.customViews = [{ guid: 5, name: 'All' }]; }, (xml) => xml.replace(/(<\/definedNames>|<\/sheets>)(?!.*<\/definedNames>)/s, `$1${view}`));
+    expect(got.warnings[0]).toBe('What Chemweave saved in this workbook for itself is damaged, so everything came in as Excel shows it.');
+    expect(got.book.sheets[0].value(1, 1)).toBe(72);
+  });
+
   it('a list of sheets, cells or stand-in charts that is none doesn\'t stop the file from opening', async () => {
-    const spoil: ((m: Any) => void)[] = [(m) => { m.sheets = 5; }, (m) => { m.sheets[0] = null; }, (m) => { m.sheets[0].cells = 5; }, (m) => { m.sheets[0].cells.push(null); }, (m) => { m.sheets[1].tileCharts = [5, { series: 5 }]; }];
+    const board = (over: object) => (m: Any) => { Object.assign(m.sheets[1], over); }, data = (over: object) => (m: Any) => { Object.assign(m.sheets[0], over); };
+    const spoil: ((m: Any) => void)[] = [
+      ...[5, 'x', [null], {}, [5]].map((standIn) => board({ standIn })), ...[5, null, undefined].map((name) => data({ name })),
+      ...[null, 'x', [null], [{ col: 1, def: null }]].map((defs) => data({ defs })), ...[null, 'x'].map((chemCols) => data({ chemCols })),
+      ...[5, {}, { range: 5 }].map((filter) => data({ filter })), ...[5, [null], [5], [{}]].map((autoRows) => data({ autoRows })), ...[5, { cols: null }, { cols: [], rows: null }].map((grid) => data({ grid })),
+      ...[5, [null]].flatMap((v) => ['tables', 'condFormats', 'dataTables', 'pivots', 'held', 'validationsLeftOut', 'fitRows', 'pivotEnds', 'cfLeftOut'].map((k) => data({ [k]: v }))),
+      ...[5, [null], 'x'].flatMap((v) => ['lists', 'customViews', 'queries'].map((k) => (m: Any) => { m[k] = v; })),
+      (m) => { m.sheets[0].cells.push({ r: 1, c: 1, wrote: 72, fix: 5 }); },
+      (m) => { m.sheets = 5; }, (m) => { m.sheets[0] = null; }, (m) => { m.sheets[0].cells = 5; }, (m) => { m.sheets[0].cells.push(null); }, (m) => { m.sheets[1].tileCharts = [5, { series: 5 }]; }];
     for (const f of spoil) {
       const got = await reopened(f);
       expect(got.book.sheets[0].value(1, 1)).toBe(72);
@@ -356,6 +383,15 @@ describe('PowerPoint: what the tags of a slide keep', () => {
     const got = await open((c) => { c.captions[0].x = 'left'; });
     expect(got.warnings).toEqual([DAMAGED]);
     expect(got.slides.map((s) => s.contents.captions.map((c) => rt.plainText(c.runs)))).toEqual([['One'], ['Two']]);
+  });
+
+  it('a text placed in its box by words, or nowhere near, is read from PowerPoint', async () => {
+    const draw = (d: Doc) => { d.addCaption({ x: 100, y: 100, runs: [{ text: 'Yield 95%' }], justify: 'left' }); };
+    for (const over of [{ o: ['left', 'top'] }, { o: [1e300, 1e300] }, { o: undefined, at: ['a', 'b', 'c', 'd'] }, { o: undefined, at: 'abcd' }, { o: undefined, at: [-1e300, 0, 10, 10] }]) {
+      const got = await reopened(draw, 'CHEMILLUSTRATOR_TEXT', (t) => Object.assign(t, over));
+      expect(rt.plainText(got.captions[0].runs)).toBe('Yield 95%');
+      expect([got.captions[0].x, got.captions[0].y].every((v) => Number.isFinite(v) && Math.abs(v) < 1000)).toBe(true);
+    }
   });
 
   it('a chart with a damaged setting is read from PowerPoint\'s own', async () => {

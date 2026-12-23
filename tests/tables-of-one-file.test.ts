@@ -173,8 +173,8 @@ describe('the tables of one file', { timeout: 30_000 }, () => {
     const shown = (n: number) => (xml: string) => xml.replace(/<w:drawing>.*?<\/w:drawing>/s, (d) => d.repeat(n));
     const withOriginal = (more: object) => (m: Parameters<Parameters<typeof savedWith>[1]>[0]) => { for (const e of Object.values(m.drawings)) Object.assign(e, { fromPicture: { picture: { kind: 'picture', src: 'data:image/png;base64,', w: 1, h: 1 }, at: { x: 0, y: 0, w: 1, h: 1 }, style: 'match', ...more } }); };
     const originals = (d: DocText) => Object.values(d.objects).filter((o) => o.kind === 'drawing' && o.fromPicture).length;
-    // (the first, and as many copies as there is room for: 16 of 3 MB of text, 8 of 50,000 short entries)
-    for (const [more, most] of [[{ picture: { kind: 'picture', src: `data:image/png;base64,${'x'.repeat(3_000_000)}`, w: 1, h: 1 } }, 17], [{ texts: new Array(5).fill({ base: 0, words: new Array(10_000).fill({ t: '', box: [], c: 0 }) }) }, 9]] as const) {
+    // (the first, and as many copies as there is room for: 16 of 3 MB of text, 7 of 50,000 short entries)
+    for (const [more, most] of [[{ picture: { kind: 'picture', src: `data:image/png;base64,${'x'.repeat(3_000_000)}`, w: 1, h: 1 } }, 17], [{ texts: new Array(5).fill({ base: 0, words: new Array(10_000).fill({ t: '', box: [], c: 0 }) }) }, 8]] as const) {
       const got = await readDocx(await savedWith(emptyTable(2, 3, 10), withOriginal(more), shown(40), [cross]));
       expect(drawn(got.doc)).toHaveLength(40);
       expect(originals(got.doc)).toBe(most);
