@@ -36,6 +36,17 @@ describe('Typed NMR reports ▸ literature values', () => {
     both('13C NMR (101 MHz, CDCl3) 171.4, 60.5; lit. δC 171.5, 60.7', [171.4, 60.5]);
     both('13C NMR (101 MHz, CDCl3): 62.7. Lit. 63.0', [62.7]);
   });
+  it('never take the next list of the text with them', () => {
+    const list = `${H}δ 7.26 (m, 5H), 3.70 (s, 3H), 2.10 (s, 3H)`, next = '13C NMR (101 MHz, CDCl3) δ 171.5, 128.4, 21.0';
+    for (const between of ['; mp 120–121 °C; lit. 119.5–121 °C, ', '; Rf 0.35 (hexanes/EtOAc 4:1); lit. 0.40, ', '; lit. δH 7.25, 3.71, 2.11 ', ', in agreement with the lit. in CDCl3 7.25, 3.71, 2.11 ', ', lit. δH 7.25, '])
+      expect([between, check(`${list}${between}${next}`)]).toEqual([between, [[7.26, 3.7, 2.1], [171.5, 128.4, 21]]]);
+    expect(couplings(`${list}; mp 120 °C; lit. 119.5–121 °C, 13C NMR (101 MHz, CDCl3) δ 162.5 (d, J = 245.0 Hz)`).map((c) => c.value)).toEqual([245]);
+  });
+  it('compared with one shift in the list leave the shifts after it', () => {
+    both(`${H}δ 7.30 (m, 2H), 7.26 (m, 3H), lit. δ 7.29, 3.70 (s, 3H), 2.10 (s, 3H)`, [7.3, 7.26, 3.7, 2.1]);
+    both(`${H}δ 7.30 (m, 2H), 7.26 (m, 3H), lit. δH 7.29, 3.70 (s, 3H), 2.10 (s, 3H)`, [7.3, 7.26, 3.7, 2.1]);
+    both(`${H}δ 4.15 (q, J = 7.1 Hz, 2H), cf. lit. δ 4.12 and 4.05 (t, J = 6.7 Hz, 2H), 1.25 (t, J = 7.1 Hz, 3H)`, [4.15, 4.05, 1.25]);
+  });
   it('in square brackets are left out', () => {
     both(`${C}δ 171.4 [lit. δ 171.5], 60.5`, [171.4, 60.5]);
     both(`${H}δ 5.30 (s, 1H) [lit. δ 5.32 (s, 1H)], 2.10 (s, 3H)`, [5.3, 2.1]);

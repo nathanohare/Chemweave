@@ -29,11 +29,11 @@ const shiftsBefore = (numbers: string, label: string | undefined): boolean => {
 /** The first of two or more labels each with a comma after it, "C1, 171.36, C2, 60.5", "C1, 171.36 (C=O), C2, 60.5": withoutListLabels takes them all. */
 const COMMA_LABELED = /^\s*([CH])-?\d{1,2}[a-z'′″]{0,2}\s{0,2},\s{0,3}\d{1,3}\.\d{1,3}\s{0,3}(?:\([^()]{0,60}\)\s{0,3})?[,;]\s{0,3}\1-?\d{1,2}[a-z'′″]{0,2}\s{0,2},\s{0,3}\d{1,3}\.\d|^\s*([CH])-?\d{1,2}[a-z'′″]{0,2}\s{0,2},\s{0,3}(?:3[1-9]|[4-9]\d|[12]\d\d)\s{0,3}(?:\([^()]{0,60}\)\s{0,3})?[,;]\s{0,3}\2-?\d{1,2}[a-z'′″]{0,2}\s{0,2},\s{0,3}\d{1,3}(?![\d:=])/;
 
-/** The same with any shifts, "C1, 14, C2, 21, C3, 60.5", "C1, 340, C2, 128.4": [2] and [3] the labels' numbers, one after the other ("δC14, 22, C31, 128" starts with a shift). */
+/** The same with any shifts, "C1, 14, C2, 21, C3, 60.5", "C1, 340, C2, 128.4": [2] and [3] the labels' numbers, one after the other from a list's start ("δC14, 22, C15, 128" starts with a shift). */
 const COMMA_LABELED_ANY = /^\s*([CH])-?(\d{1,2})[a-z'′″]{0,2}\s{0,2},\s{0,3}\d{1,3}(?:\.\d{1,3})?\s{0,3}(?:\([^()]{0,60}\)\s{0,3})?[,;]\s{0,3}\1-?(\d{1,2})[a-z'′″]{0,2}\s{0,2},\s{0,3}\d{1,3}(?![\d:=])/;
 function commaLabeled(list: string): boolean {
   const m = COMMA_LABELED_ANY.exec(list);
-  return COMMA_LABELED.test(list) || (!!m && Number(m[2]) + 1 === Number(m[3]));
+  return COMMA_LABELED.test(list) || (!!m && Number(m[2]) <= 3 && Number(m[2]) + 1 === Number(m[3]));
 }
 
 /** Whether the dash after the number of "δC76 – 77.5" is a range's, the C being the heading's: a number too large for a label; or, with the C

@@ -156,42 +156,45 @@ export function withoutListLabels(list: string): string {
 /** A decimal that is a shift, not a temperature, concentration, amount, time or frequency ("7.26", not "25.0 °C" or "0.1 M"). */
 export const SHIFT_DECIMAL = /\d+\.\d+(?!\d)(?!\s{0,3}-?\s{0,3}(?:[Mm]?[Hh][Zz]|°|K(?![A-Za-z])|m?M(?![A-Za-z])|m?g(?![A-Za-z])|mL(?![A-Za-z])|%|h(?![A-Za-z])|min(?![A-Za-z])))/;
 /** A name's locants, "1,2,3-trichlorobenzene", "2,2'-bipyridine", from their first number to the hyphen. */
-const LOCANTS = /^\d{1,2}['′]?(?:,\d{1,2}['′]?){1,8}[-‐](?=[a-z([]|([A-Z](?:[a-z]{2}|[A-Z]{2}|[a-z]-)))/;
+const LOCANTS = /^\d{1,2}['′]?(?:,\d{1,2}['′]?){1,8}[-‐](?=[a-z([]|((?!Ar)[A-Z](?:[a-z]{2}|[A-Z]{1,4}(?![A-Za-z\d])|[a-z]-)))/;
 /** Where the locants of a name that start at `at` end, else -1: in a peak list they are no shifts. One reader for Check NMR Data and the SI Project. */
-export const locantsEnd = (text: string, at: number): number => { 
+export const locantsEnd = (text: string, at: number): number => {
   const m = LOCANTS.exec(text.slice(at, at + 40));
   // (before a capital only numbers that go up, "1,2-Dichloroethane", "2,6-Di-tert-butylphenol", "1,2-DCE"; "43,21-Bis" is two shifts)
-  return m && (!m[1] || (m[0].match(/\d+/g) ?? []).every((n, i, all) => !i || Number(n) >= Number(all[i - 1]))) ? at + m[0].length : -1;
+  return m && (!m[1] || (m[0].match(/\d+/g) ?? []).every((n, i, all) => Number(n) <= 20 && (!i || Number(n) >= Number(all[i - 1])))) ? at + m[0].length : -1;
 };
 /** One shift of the literature's from the start of a text, or a range of them, with their details: [1] its first number, [2] what joins the ends,
  *  [3] its last, [4] the details. */
 const LITERATURE_SHIFT = /^\s{0,3}([-−]?\d{1,3}(?:\.\d{1,4})?)(?:\s{0,3}ppm(?![A-Za-z]))?(?:\s{0,3}([-−–—‐‑~]|(?:to|and)\s)\s{0,3}(?:(?:δ|𝛿)\s{0,3})?([-−]?\d{1,3}(?:\.\d{1,4})?)(?![\d.]))?(?:\s{0,3}ppm(?![A-Za-z]))?(?:\s{0,3}\(([^()]{0,80})\))?/u;
-/** How long that shift is. A second number is the list's own next shift, not the range's end, after an "and" when it is far from the first, "5.32 and
- *  2.10", and after a dash when it is far and no multiplet, "5.32 – 4.50 (s, 1H)"; "7.80–6.50 (m, 5H)" is a range. */
+/** How long that shift is. A second number is the list's own next shift, not the range's end, after an "and" but for a multiplet's close one, "5.32 and
+ *  5.35 (m, 1H)", and after a dash when it is far and no multiplet, "5.32 – 4.50 (s, 1H)"; "7.80–6.50 (m, 5H)" is a range. */
 function literatureShift(text: string): number {
   const m = LITERATURE_SHIFT.exec(text);
   if (!m) return 0;
   if (m[3] === undefined) return m[0].length;
   const [a, b] = [m[1], m[3]].map((x) => Number(x.replace('−', '-'))), apart = Math.abs(a - b);
-  if (apart <= 0.3 || (!/^and/.test(m[2]) && !/^\s{0,3}(?:s|d|t|q)\b/.test(m[4] ?? ''))) return m[0].length;
+  const multiplet = /^\s{0,3}m\b/.test(m[4] ?? '');
+  if (/^and/.test(m[2]) ? multiplet && apart <= 0.3 : apart <= 0.3 || multiplet || !/^\s{0,3}(?:s|d|t|q)\b/.test(m[4] ?? '')) return m[0].length;
   return m[0].indexOf(m[1]) + m[1].length;
 }
-/** Where a list of the literature's shifts that goes on at `at` ends: at the next semicolon, the end of the sentence or a δH or δC, outside brackets. */
+/** The heading of another list, "13C NMR", "¹³C{¹H} NMR", "RMN de 13C". */
+const NEXT_HEADING = /^(?:(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})\s?[A-Z][a-z]?(?:\s{0,3}\{[^{}]{0,30}\})?[\s\-‐-―−]{0,3}(?:APT[\s-]{0,3})?(?:NMR|RMN)|(?:Carbon|Proton|NMR|RMN)(?![A-Za-z]))/i;
+/** Where a list of the literature's shifts that goes on at `at` ends: at the next semicolon, the end of the sentence, a δH or δC or another list's
+ *  heading, outside brackets. */
 function literatureListEnd(text: string, at: number): number {
   let depth = 0;
   for (let end = at; end < text.length; end++) {
     const ch = text[end];
     if (ch === '(' || ch === '[' || ch === '{') depth++;
     else if (ch === ')' || ch === ']' || ch === '}') { if (!depth) return end; depth--; }
-    else if (!depth && (ch === ';' || ch === '\n' || (ch === '.' && /\s/.test(text[end + 1] ?? '')) || (ch === 'δ' && /^δ\s{0,3}[HC]/.test(text.slice(end, end + 6))))) return end;
+    else if (!depth && (ch === ';' || ch === '\n' || (ch === '.' && /\s/.test(text[end + 1] ?? '')) || (ch === 'δ' && /^δ\s{0,3}[HC]/.test(text.slice(end, end + 6)))
+      || (/[\dcprn⁰¹²³⁴-⁹]/i.test(ch) && !/[A-Za-z\d.⁰¹²³⁴-⁹]/.test(text[end - 1] ?? '') && NEXT_HEADING.test(text.slice(end, end + 50))))) return end;
   }
   return text.length;
 }
-/** A literature's word with its first shift after it, "lit. δH 7.30", "lit δ = 7.30", "Lit: 7.30", "cf. lit. in CDCl3: δ 7.30", or "lit. 7.30" with a decimal only: [1] what is
- *  before it, [2] the H or C of its own heading. */
-const LITERATURE_FIRST = /(^|[^A-Za-z\d-])(?:[Cc]f\.?\s{0,3})?(?:[Ll]it(?:\.:?|:|(?=\s))|[Ll]iterature(?![A-Za-z.]):?)\s{0,3}(?:values?:?\s{1,3}|data:?\s{1,3})?(?:in\s{1,3}[^\s,;:δ𝛿()]{1,20}\s{0,3}[:,]?\s{0,3})?(?:[:,]\s{0,3})?(?:(?:δ|𝛿)\s{0,3}(?:([HC])(?=[\s:=]|\d{1,3}\.\d))?\s{0,3}[:=]?\s{0,3}(?=[-−]?\d{1,3}(?!\d|\.?\d{0,3}\s{0,3}[Mm][Hh][Zz]))|(?=[-−]?\d{1,3}\.\d{1,4}(?!\d|\s{0,3}(?:[Mm][Hh][Zz]|°|%|K\b|m?g\b))))/gu;
-/** What stands before a literature's word that says the list agrees with it. */
-const AGREES = /(?:agreement|accord|accordance|consistent|compared?|comparison|agrees?|match(?:es)?)\s{1,3}(?:(?:with|to)\s{1,3})?(?:the\s{1,3}|those\s{1,3}(?:in|of)\s{1,3}(?:the\s{1,3})?)?$/;
+/** A literature's word with its first shift after it, "lit. δH 7.30", "lit δ = 7.30", "Lit: 7.30", "cf. lit. in CDCl3: δ 7.30",
+ *  or "lit. 7.30" with a decimal only: [1] what is before it. */
+const LITERATURE_FIRST = /(^|[^A-Za-z\d-])(?:[Cc]f\.?\s{0,3})?(?:[Ll]it(?:\.:?|:|(?=\s))|[Ll]iterature(?![A-Za-z.]):?)\s{0,3}(?:values?:?\s{1,3}|data:?\s{1,3})?(?:in\s{1,3}[^\s,;:δ𝛿()]{1,20}\s{0,3}[:,]?\s{0,3})?(?:[:,]\s{0,3})?(?:(?:δ|𝛿)\s{0,3}(?:[HC](?=[\s:=]|\d{1,3}\.\d))?\s{0,3}[:=]?\s{0,3}(?=[-−]?\d{1,3}(?!\d|\.?\d{0,3}\s{0,3}[Mm][Hh][Zz]))|(?=[-−]?\d{1,3}\.\d{1,4}(?!\d|\s{0,3}(?:[Mm][Hh][Zz]|°|%|K\b|m?g\b))))/gu;
 /** The first and the last shift of a stretch of a list, its brackets read past, or null: a decimal, or a number after a δ. */
 function shiftsAround(text: string): [number, number] | null {
   const bare = withoutFrequencies(text.replace(/\((?:[^()]|\([^()]{0,300}\)){0,300}\)/g, ' '));
@@ -200,8 +203,8 @@ function shiftsAround(text: string): [number, number] | null {
 }
 /**
  * A report without the literature's shifts written after its own, "7.26 (s, 1H), lit. δH 7.30, 2.10 (s, 3H)", also where its own list has no δ. A whole list goes
- * after a semicolon, a stop or a line break, and after a heading of its own, "lit. δC 171.5, 60.7", or "in agreement with the lit." when it starts at
- * the list's first shift again; one that compares the shift just before it goes alone. Those in brackets stay, and so does a list with a header of
+ * after a semicolon, a stop or a line break, and after a comma, "in agreement with the lit. δ 7.30, 2.12", when it starts at the list's first shift
+ * again; one that compares the shift just before it goes alone. Those in brackets stay, and so does a list with a header of
  * its own, "as in the lit. δH (400 MHz, CDCl3) 5.30". One reader for Check NMR Data and the SI Project.
  */
 export function withoutLiteratureShifts(text: string): string {
@@ -221,8 +224,11 @@ export function withoutLiteratureShifts(text: string): string {
     if (first === null) continue;
     const before = text.slice(Math.max(at, start - 60), start), last = shiftsAround(text.slice(Math.max(at, from, start - 200), start))?.[1] ?? first;
     const end = m.index + m[0].length, value = Number(/[-−]?\d{1,3}(?:\.\d{1,4})?/.exec(text.slice(end, end + 12))![0].replace('−', '-'));
-    const again = first !== last && Math.abs(value - first) < Math.abs(value - last);
-    const whole = /[;.\n]\s{0,3}$/.test(before) || (again && (!!m[2] || AGREES.test(before)));
+    // (it starts there again only when its next shift is still one of the list's, not one below its last: "7.30, 7.26, lit. δH 7.29, 3.70, 2.10")
+    const next = /^[-−]?\d{1,3}(?:\.\d{1,4})?\s{0,3}(?:\([^()]{0,80}\)\s{0,3})?(?:,|and\s)\s{0,3}(\d{1,3}(?:\.\d{1,4})?)(?!\d|\s?[A-Z])/.exec(text.slice(end, end + 110));
+    const near = Math.max(Math.max(first, last) > 15 ? 0.5 : 0.1, Math.abs(last) * 0.02), inside = !!next && Number(next[1]) >= Math.min(first, last) - near && Number(next[1]) <= Math.max(first, last) + near;
+    const again = first !== last && inside && Math.abs(value - first) < Math.abs(value - last);
+    const whole = /[;.\n]\s{0,3}$/.test(before) || again;
     // (one with a decimal comma waits for withoutLaterLiterature, after the commas are read)
     if (!whole && /^[-−]?\d{1,3},\d/.test(text.slice(end, end + 6))) continue;
     out += `${text.slice(from, start)} `;
@@ -257,7 +263,7 @@ export function withoutLaterLiterature(list: string): string {
 /** The largest shift of a carbon either reader takes: a Fischer carbene's is near 300 to 360. */
 export const MAX_CARBON = 400;
 /** A mass spectrum's note on a peak, "310 (M+)", "311.2 [M+H]+", "310 (M+, 12%)", "105 (100%)", "310 (100)". */
-const MASS_NOTE = /^\s{0,3}[([]\s{0,3}(?:\[?M(?:[+\-−⁺•·)\]]|\s?[+−-])|\d{1,3}\s?[%)])/;
+const MASS_NOTE = /^\s{0,3}[([]\s{0,3}(?:(?:[Ff]ound|[Cc]alcd)\b|\[?M(?:[+\-−⁺•·)\]]|\s?[+−-])|\d{1,3}\s?[%)])/;
 /** Words before a number that make it no shift of the list, "LCMS: 311.2", "MW = 310.4", "λ 365.5"; a carbon's label is none, "C=Cr 340.4", "NHC
  *  280.3", nor is the "and" before the last shift. */
 const OTHER_WORDS = /[A-Za-z]{2,}|[=:λ]/;
