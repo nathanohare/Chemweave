@@ -198,8 +198,8 @@ export function newTextLook(doc: Doc, side: ArrowSide = 'above'): Partial<TextRu
 /** A ligand of anionic complexes with one charge, in brackets: cyanide, thiocyanate, cyanate, azide, nitrite, nitrate, or with two: oxalate,
  *  sulfate, sulfite, carbonate, thiosulfate ([1]); [2] how many. Never a nitrile or isocyanide, "(NCMe)", "(CNtBu)". */
 const ION_LIGAND = /\((?:CN|NC|NCS|SCN|NCSe|SeCN|NCO|OCN|N3|NO2|ONO|NO3|(C2O4|SO4|SO3|CO3|S2O3))\)(\d*)/g;
-/** A halide, OH, alkoxide or carboxylate, a group that bridges two metals: [1] its name, [2] how many; not the carbene IPr or IMes. */
-const BRIDGING = /(Cl|Br|I(?!Pr|Mes|[a-z])|O(?:H|Me|Et|iPr|tBu|Ac|Piv|Tf|Bz)(?![a-z]))\)?(\d*)/g;
+/** A halide, OH, alkoxide or carboxylate, a group that bridges two metals: [1] its name, [2] how many; not the carbenes IPr, IMes, ICy and IAd. */
+const BRIDGING = /(Cl|Br|I(?!Pr|Mes|Cy|Ad|[a-z])|O(?:H|Me|Et|iPr|tBu|Ac|Piv|Tf|Bz)(?![a-z]))\)?(\d*)/g;
 /**
  * Whether a bracket's formula is half of a metal dimer rather than a dianion: one or two of the groups that
  * bridge two metals (a halide, OH, an alkoxide, a carboxylate) beside other ligands, as in [Rh(cod)Cl]2 and
@@ -212,7 +212,7 @@ function dimerUnit(formula: string): boolean {
   const f = formula.replace(/\(OH2\)|[CPB]\d{0,2}F\d{0,2}/g, '');
   const groups = [...f.matchAll(BRIDGING)].map((m) => ({ name: m[1], n: Number(m[2] || 1) }));
   const ions = [...f.matchAll(ION_LIGAND)].reduce((t, m) => t + Number(m[2] || 1) * (m[1] ? 2 : 1), 0);
-  const halides = groups.filter((g) => !/^O[^H]/.test(g.name)).reduce((t, g) => t + g.n, 0) + [...f.matchAll(/F(?![a-z])(\d*)/g)].reduce((t, m) => t + Number(m[1] || 1), 0);
+  const halides = groups.filter((g) => !/^O[^H]/.test(g.name)).reduce((t, g) => t + g.n, 0) + [...f.matchAll(/F(?![a-z])\)?(\d*)/g)].reduce((t, m) => t + Number(m[1] || 1), 0);
   if (/Cp|cymene|allyl|C5H5|C5Me5|C3H5/.test(f)) {
     if (![...f.matchAll(/[A-Z][a-z]?/g)].some((m) => isMetal(SYMBOLS.indexOf(m[0])))) return false;
     return ions < 2 && !(halides > 1 && /Cp\*?2|\((?:C5H5|C5Me5|Cp\*?)\)2/.test(f));

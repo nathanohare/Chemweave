@@ -195,8 +195,9 @@ function buildFrame(doc: Doc, /** Take atoms past an octet too (a student's draw
     sites[j].nbrs.push({ b: k, to: i });
   }
   // (what an atom has on it that takes no part tells it apart too: urea's ND from its NH2)
+  // (a drawn H that a file gave the label H is one of its hydrogens)
   for (const x of sites) {
-    const off = doc.neighbors(x.id).filter((n) => !at.has(n.id) && (n.z !== 1 || n.isotope || n.label)).map((n) => `${n.z}/${n.label ?? ''}/${n.isotope}`).sort();
+    const off = doc.neighbors(x.id).filter((n) => !at.has(n.id) && (n.z !== 1 || n.isotope || (n.label && n.label !== 'H'))).map((n) => `${n.z}/${n.label ?? ''}/${n.isotope}`).sort();
     if (off.length) x.kind += `/${off.join('/')}`;
   }
   const frame: Frame = { whole: { sites: [...sites.keys()], links: [...links.keys()] }, sites, links, at, rings: ringsOf(sites, links), drawn: { nb, pi }, charge: 0, part: [] };
@@ -608,6 +609,19 @@ function within(f: Frame, s: Lewis, sys: Set<number>): boolean {
 
 const bondsMoved = (a: Lewis, b: Lewis): number => a.pi.reduce((t, n, k) => t + Math.abs(n - b.pi[k]), 0);
 
+/** Write a drawing's 1½ bonds as alternating single and double ones; false, with nothing changed, where they can't be. */
+function writeAlternating(d: Doc): boolean {
+  const half = new Set([...d.bonds.values()].filter((b) => b.order === 1.5).map((b) => b.id));
+  if (!half.size) return true;
+  // (a ring's 1½ bond with none beside it is no part of one that alternates: which it stands for can't be told)
+  const alone = [...half].some((id) => { const b = d.bonds.get(id)!; return !!d.ringThroughBond(id) && ![b.a1, b.a2].some((a) => d.adj.get(a)!.some((x) => x !== id && half.has(x))); });
+  const doubles = alone ? null : kekuleDoubles(d, half, true);
+  if (!doubles) return false;
+  // (an NH the circle hid is written by the ring's own valence rule once its bonds are single)
+  d.bulk(() => { for (const id of half) d.updateBond(id, { order: doubles.has(id) ? 2 : 1, circle: undefined, plain: undefined }); });
+  return true;
+}
+
 /** The structure `atoms` are in, ready to look for its resonance structures: a copy, its rings written with alternating bonds. */
 export function resonanceFrame(doc: Doc, atoms: Iterable<number>): { base: Doc; frame: Frame } | NoResonance {
   const all = new Set<number>();
@@ -615,15 +629,7 @@ export function resonanceFrame(doc: Doc, atoms: Iterable<number>): { base: Doc; 
   if (!all.size) return 'none';
   const base = structureCopy(doc, all);
   base.bulk(() => hybridsPlain(base));
-  const half = new Set([...base.bonds.values()].filter((b) => b.order === 1.5).map((b) => b.id));
-  if (half.size) {
-    // (a ring's 1½ bond with none beside it is no part of one that alternates: which it stands for can't be told)
-    const alone = [...half].some((id) => { const b = base.bonds.get(id)!; return !!base.ringThroughBond(id) && ![b.a1, b.a2].some((a) => base.adj.get(a)!.some((x) => x !== id && half.has(x))); });
-    const doubles = alone ? null : kekuleDoubles(base, half, true);
-    if (!doubles) return 'aromatic';
-    // (an NH the circle hid is written by the ring's own valence rule once its bonds are single)
-    base.bulk(() => { for (const id of half) base.updateBond(id, { order: doubles.has(id) ? 2 : 1, circle: undefined, plain: undefined }); });
-  }
+  if (!writeAlternating(base)) return 'aromatic';
   const frame = buildFrame(base);
   return typeof frame === 'string' ? frame : { base, frame };
 }
@@ -898,12 +904,7 @@ export function readLewis(r: Pick<Resonance, 'base' | 'frame'>, attempt: Doc, ma
   const f = r.frame;
   const part = structureCopy(attempt, new Set(map.values()));
   part.bulk(() => hybridsPlain(part));
-  if ([...part.bonds.values()].some((b) => b.order === 1.5)) {
-    const half = new Set([...part.bonds.values()].filter((b) => b.order === 1.5).map((b) => b.id));
-    const doubles = kekuleDoubles(part, half, true);
-    if (!doubles) return null;
-    part.bulk(() => { for (const id of half) part.updateBond(id, { order: doubles.has(id) ? 2 : 1, circle: undefined, plain: undefined }); });
-  }
+  if (!writeAlternating(part)) return null;
   // (a carbon that had no hydrogens has none in its answer either: carbon monoxide's C=O, which would read as CH2 on the page)
   part.bulk(() => { for (const x of f.sites) { const a = part.atoms.get(map.get(x.id)!); if (a && x.z === 6 && x.hydrogens === 0 && !a.label && lonelyDouble(part, a)) part.updateAtom(a.id, { label: 'C' }); } });
   const g = buildFrame(part, true);

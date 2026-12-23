@@ -98,6 +98,9 @@ describe('which structures are listed', () => {
     // (an ordinary hydrogen drawn out changes nothing)
     const shown = build([[0, 0], [0, 1, 8], [C30, -0.5, 7], [-C30, -0.5, 7], [2 * C30, 0, 1]], [[0, 1, 2], [0, 2], [0, 3], [2, 4]]).doc;
     expect(onN(res(shown))).toBe(1);
+    // (nor with the label H, as a CDXML file gives it)
+    shown.edit('label', () => { for (const a of shown.atoms.values()) if (a.z === 1) shown.updateAtom(a.id, { label: 'H' }); });
+    expect(onN(res(shown))).toBe(1);
   });
 
   // no source needed: a bond of order 1½ with single bonds on both sides doesn't say whether it is single or double
@@ -106,6 +109,11 @@ describe('which structures are listed', () => {
     expect(resonanceOf(half, half.atoms.keys())).toBe('aromatic');
     const all = build(ring, [[0, 1, 1.5], [1, 2, 1.5], [2, 3, 1.5], [3, 4, 1.5], [4, 5, 1.5], [5, 0, 1.5]]).doc;
     expect(res(all).list).toHaveLength(2); // (benzene's two Kekulé structures: Clayden, as above)
+    // nor is it taken for the right answer in Practice
+    const { doc: benzene, ids } = build(ring, [[0, 1], [1, 2, 2], [2, 3], [3, 4, 2], [4, 5], [5, 0, 2]]), r = res(benzene);
+    const answer = (orders: number[]) => { benzene.edit('answer', () => { orders.forEach((order, k) => benzene.updateBond(benzene.bondBetween(ids[k], ids[(k + 1) % 6])!.id, { order })); }); return checkAttempt(r, benzene, self(benzene)).ok; };
+    expect(answer([1.5, 1, 1.5, 1, 1.5, 1])).toBe(false);
+    expect(answer([2, 1, 2, 1, 2, 1])).toBe(true);
     // (one partial bond in a chain is read as before)
     const chain = build([[0, 0], [C30, 0.5], [C30, 1.5, 8], [2 * C30, 0]], [[0, 1], [1, 2, 1.5], [1, 3]]).doc;
     expect(res(chain).list).toHaveLength(2);
@@ -180,8 +188,7 @@ describe('practice', () => {
   // no source needed: the arrows on the page are counted
   it('a second hint takes the place of the first, and leaves an arrow changed by hand', () => {
     const { doc } = acetate(), r = res(doc), flows = arrowsBetween(r.frame, r.list[0], r.list[1])!;
-    const hint = place.drawHint as unknown as (d: Doc, f: typeof flows, m: typeof plainMeasure, old?: unknown[]) => { id: number }[];
-    const old = hint(doc, flows, plainMeasure, []), again = () => { const made = hint(doc, flows, plainMeasure, old); old.push(...made); return made; };
+    const old: place.Hint[] = [], again = () => { const made = place.drawHint(doc, flows, plainMeasure, old); old.push(made); return made.arrows; };
     for (let k = 0; k < 3; k++) again();
     expect(doc.arrows.size).toBe(2);
     // (after Undo, and once the structure has moved)
@@ -192,10 +199,25 @@ describe('practice', () => {
     const last = again();
     expect(doc.arrows.size).toBe(2);
     doc.edit('bend', () => { doc.updateArrow(last[0].id, { sweep: 33 }); });
-    hint(doc, flows, plainMeasure, old);
+    place.drawHint(doc, flows, plainMeasure, old);
     expect(doc.arrows.size).toBe(3);
     doc.undo();
     expect(doc.arrows.size).toBe(2);
+  });
+
+  it('a hint takes the lone pair the last one drew with it, but not one drawn by hand', () => {
+    // (a guanidinium: each other structure has its arrow from another nitrogen's pair)
+    const { doc } = star(6, 0, [[0, 1, 7, plus], [C30, -0.5, 7], [-C30, -0.5, 7]], [2, 1, 1]), r = res(doc);
+    const pairs = () => [...doc.shapes.values()].filter((x) => x.symbol === 'LonePair').length;
+    const old: place.Hint[] = [], to = (k: number) => { old.push(place.drawHint(doc, arrowsBetween(r.frame, r.list[0], r.list[k])!, plainMeasure, old)); };
+    to(1);
+    expect([doc.arrows.size, pairs()]).toEqual([2, 1]);
+    to(2);
+    expect([doc.arrows.size, pairs()]).toEqual([2, 1]);
+    // (an arrow bent by hand stays, with its pair)
+    doc.edit('bend', () => { for (const a of old[1].arrows) doc.updateArrow(a.id, { sweep: 33, bez: undefined }); });
+    to(1);
+    expect([doc.arrows.size, pairs()]).toEqual([4, 2]);
   });
 });
 

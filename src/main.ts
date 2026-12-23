@@ -404,7 +404,7 @@ import { LabelTooltip } from './ui/label-tooltip';
 import { closeResonanceCard, ResonanceTip, resonanceCardOpen, showPracticeCard, showResonanceCard } from './ui/resonance-card';
 import { resonanceOf, type NoResonance, type Resonance } from './chem/resonance';
 import { extent } from './chem/resonance-draw';
-import { drawHint, drawResonance, placePracticeCopy } from './editor/resonance-place';
+import { drawHint, drawResonance, placePracticeCopy, type Hint } from './editor/resonance-place';
 import { ToolTip } from './ui/tool-tip';
 import { toolHelp, allKeys, statusHint, arrowHandleHelp, shapeHandleHelp, splitTitle, withoutKeys } from './ui/tool-help';
 import { labelTipBonds, labelTipJoins, starAtoms } from './chem/label-tip';
@@ -20301,7 +20301,7 @@ function practiceResonance(r: Resonance): void {
     return typeof now !== 'string' && same(now) === same(r) ? now : null;
   };
   // (every hint's: Undo brings back the one before)
-  let hinted: Arrow[] = [];
+  const hinted: Hint[] = [];
   showPracticeCard(r, {
     room, doc: () => at, fresh,
     changed: () => flash('The structure you started from has changed, so practice has ended. Choose Practice Resonance Structures to start again.', 6000),
@@ -20311,7 +20311,7 @@ function practiceResonance(r: Resonance): void {
       editor.changed();
       return c.map;
     },
-    hint: (flows) => { hinted = [...hinted, ...drawHint(at, flows, measureOf, hinted)]; editor.changed(); },
+    hint: (flows) => { hinted.push(drawHint(at, flows, measureOf, hinted)); editor.changed(); },
     point: (atoms) => { editor.selectThese({ atoms: new Set(atoms), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() }); },
     answers: (now) => previewResonance(now),
     closed: () => { resonanceWatch = null; },
