@@ -123,7 +123,7 @@ import { arrowClash, arrowPath, bendSide, halfHead, isSBez, cleanUpArrow, drawnE
 import { electronsOf } from '../chem/atom-electrons';
 import { arrowFromPair, drawPairs, loosePairs, makeRoomForPair, morePairs, pairCount, pairDirs, pairLook, pairMoves, pairsClearOf, pairsMissing } from '../chem/lone-pairs';
 import { chargesByAtoms, chargeSpot, signSize } from '../chem/charge-signs';
-import { CHARGE_SIGNS, RADICAL_IONS, followPins, hasPins, makePin, mapArrowPins, mapCurve, shapeAxis, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
+import { CHARGE_SIGNS, RADICAL_IONS, chargeShown, signsOf, followPins, hasPins, makePin, mapArrowPins, mapCurve, shapeAxis, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
 import { applyArrange, planArrange, readScheme, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
 import { buildCycle, type CycleLook, type CycleSpec } from '../chem/cycles';
 import { cellExtras, putInCells, refitTableFigures, tableCells, tableContents } from './table-figs';
@@ -7394,7 +7394,8 @@ export class Editor {
         if (a && !a.label && a.z === 6 && (doc.adj.get(id) ?? []).every((x) => s.bonds.has(x))) gone.add(id);
       }
     }
-    return repeatBracketsOf(doc)(gone);
+    // (and the signs of charges that go, moved away from their atoms and not picked: the copy of a Cut has them)
+    return [...repeatBracketsOf(doc)(gone), ...signsOf(doc, gone)];
   }
 
   /** The atoms Delete keeps of `s` (`picked` with its compound parts): those of a bond Shift+clicked out of the selection, unless picked on their own. */
@@ -7529,8 +7530,11 @@ export class Editor {
 
   private erase(h: NonNullable<Hit>): void {
     const doc = this.doc;
-    if (h.kind === 'atom') doc.removeAtom(h.id);
-    else if (h.kind === 'bond') this.removeBondAndOrphans(h.id);
+    if (h.kind === 'atom') {
+      // (with the signs that show its charge, as Delete takes them)
+      for (const id of signsOf(doc, new Set([h.id]))) doc.removeShape(id);
+      doc.removeAtom(h.id);
+    } else if (h.kind === 'bond') this.removeBondAndOrphans(h.id);
     else if (h.kind === 'caption') doc.removeCaption(h.id);
     else if (h.kind === 'arrow') doc.removeArrow(h.id);
     else {
@@ -7561,7 +7565,10 @@ export class Editor {
     for (const aid of [b.a1, b.a2]) {
       const a = doc.atoms.get(aid);
       if (point && !a?.multi) continue;
-      if (a && doc.degree(aid) === 0 && !a.label && a.z === 6) doc.removeAtom(aid);
+      if (!a || doc.degree(aid) !== 0 || a.label || a.z !== 6) continue;
+      // (with its charge sign, wherever that was moved to)
+      for (const s of signsOf(doc, new Set([aid]))) doc.removeShape(s);
+      doc.removeAtom(aid);
     }
   }
 
@@ -12976,7 +12983,8 @@ export function removeShapeAndCharge(doc: Doc, id: number, going?: ReadonlySet<n
   const near = [...doc.atomsNear(c, 0.8 * doc.style.bondLength)].filter((a) => atomPickable(doc, a.id)).sort((p, q) => dist(p, c) - dist(q, c));
   // (a sign stuck to an atom that is gone takes no charge from another atom nearby)
   const owner = s.pin?.on === 'atom' ? (pinned && (showsCharge(pinned) || leftNeutral(pinned)) ? pinned : undefined)
-    : near.find((a) => showsCharge(a) && (!ion || !!a.radical)) ?? near.find(leftNeutral);
+    // (nor an atom whose own signs, stuck to it, show its charge: a spare sign put beside it is none of them)
+    : near.find((a) => showsCharge(a) && !chargeShown(doc, a, s) && (!ion || !!a.radical)) ?? near.find(leftNeutral);
   if (!owner) {
     // (its charge already taken by a sign deleted with it: its radical goes when nothing staying shows one)
     if (going && ion && pinned?.radical && pinned.charge === 0 && ownSymbols(doc, pinned, [...RADICAL_IONS, 'Electron']).every((x) => going.has(x.id))) doc.updateAtom(pinned.id, { radical: undefined });
