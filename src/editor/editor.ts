@@ -171,7 +171,7 @@ import { imageFor } from '../render/images';
 import { cropFraction } from '../render/crop';
 import { gridOffsets, inferGrid, sharedAnchors, usualGap, withLabels, type GridHow } from './grid-arrange';
 import { BEND, BRUSH, ROTATE, inkCursor, handleCursor, turnedHandleCursor, arcHandleCursor, pointerFor } from './cursors';
-import { flatten, prepareTurn, stillMeans, structuresOf, type PerspectiveHost, type Prepared } from './perspective';
+import { flatten, flattenSafely, prepareTurn, stillMeans, structuresOf, type PerspectiveHost, type Prepared } from './perspective';
 import { anglesTurn, dragTurn, DEG_PER_PX, IDENT as IDENT_TURN, type M3 } from '../chem/perspective';
 import type { TextEditing } from '../text/editing';
 import { WHY, LOCKED_WHY } from './can-run';
@@ -6985,13 +6985,30 @@ export class Editor {
     return null;
   }
 
-  /** Flatten: the selected structures become ordinary flat drawings, looking as they do now. False when nothing is selected. */
+  /** The drawing as Flatten left it when it last kept a chair's depth, and which structures it was asked for. */
+  private flattenHeld: { version: number; key: string } | null = null;
+
+  /**
+   * Flatten: the selected structures become ordinary flat drawings, looking as they do now. A chair that
+   * would show another configuration (its mirror image) keeps its depth; chosen again straight away, it is flattened
+   * too. False when nothing is selected.
+   */
   flattenSelection(): boolean {
     const structures = structuresOf(this.doc, this.sel.atoms);
     if (!structures.length) return false;
-    let n = 0;
-    this.doc.edit('Flatten', () => { n = flatten(this.doc, structures.flat()); });
-    if (!n) this.onNotice('The selected structures are already flat drawings.');
+    const key = structures.flat().sort((a, b) => a - b).join(), held = this.flattenHeld;
+    const anyway = held?.version === this.doc.version && held.key === key;
+    let n = 0, kept = 0;
+    this.doc.edit('Flatten', () => {
+      if (anyway) n = flatten(this.doc, structures.flat());
+      else ({ flattened: n, kept } = flattenSafely(this.doc, structures));
+    });
+    this.flattenHeld = kept ? { version: this.doc.version, key } : null;
+    if (kept) {
+      const one = kept === 1;
+      this.onNotice(`${one ? 'A chair keeps its' : `${kept} chairs keep their`} depth, because flat ${one ? 'it' : 'they'} would show another configuration. Rotate ${one ? 'it' : 'them'} back first, or choose Flatten again to flatten ${one ? 'it' : 'them'} anyway.`, 9000);
+    } else if (anyway && n) this.onNotice('Flattened. A chair among the selected structures now shows another configuration. Undo brings its depth back.', 9000);
+    else if (!n) this.onNotice('The selected structures are already flat drawings.');
     this.changed();
     return true;
   }
