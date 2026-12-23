@@ -2,10 +2,11 @@
  * Old Excel workbooks (.xls, BIFF8) whose records say more, or point elsewhere, than the file holds, built here record by
  * record as [MS-XLS] lays them out: BOUNDSHEET, EXTERNSHEET, SUPBOOK, MERGECELLS, FORMULA with PtgRef3d and PtgExp, SHRFMLA.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { readXls } from '../src/io/xls';
 import { writeCfb } from '../src/io/cfb';
 import { fixSheetName, fixSheetNames } from '../src/sheet/refs';
+import { Workbook } from '../src/sheet/workbook';
 
 const u16 = (v: number) => [v & 0xff, (v >> 8) & 0xff];
 const u32 = (v: number) => [v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, (v >>> 24) & 0xff];
@@ -110,6 +111,70 @@ describe('An .xls file whose records say more than it holds', () => {
     const { book, warnings } = readXls(workbook((at) => [...BOF(5), ...Array.from({ length: 5003 }, (_, i) => BOUNDSHEET(at[0], `S${i}`)).flat(), ...EOF], [[...BOF(0x10), ...EOF]]));
     expect(book.sheets).toHaveLength(5000);
     expect(warnings.some((w) => w.startsWith('3 sheets were left out'))).toBe(true);
+  });
+
+  it('reads a small part that thousands of sheets name for a few of them, however small it is', () => {
+    // (one cell that reads all the sheets)
+    const SUM_ALL = [0x5a, ...u16(0), ...u16(1), ...u16(0), 0x42, 1, ...u16(4)];
+    const { book, warnings } = readXls(workbook((at) => [
+      ...BOF(5), ...Array.from({ length: 5000 }, (_, i) => BOUNDSHEET(at[0], `S${i}`)).flat(), ...SUPBOOK_SELF,
+      ...rec(0x0017, [...u16(1), ...u16(0), ...u16(0), ...u16(4999)]), ...EOF,
+    ], [[...BOF(0x10), ...FORMULA(0, 0, 5, SUM_ALL), ...EOF]]));
+    expect(book.sheets).toHaveLength(5000);
+    expect(book.sheets[0].cell(0, 0)?.input).toBe("=SUM('S0:S4999'!$A$2)");
+    expect(book.sheets.filter((s) => s.cells.size).length).toBe(9);
+    expect(warnings).toContain('This workbook is damaged: several sheets share the same part of the file. 4,991 of them are empty or cut short here.');
+  });
+
+  // 30 texts of 250 quotation marks and then a token no program writes, shared by 2,000 cells
+  const unreadable = () => {
+    const bad = [...Array.from({ length: 30 }, () => [0x17, 250, 0, ...Array<number>(250).fill(34)]).flat(), 0x7f];
+    const cell = (r: number) => FORMULA(r, 0, 5, [0x01, ...u16(0), ...u16(0)]);
+    return [...cell(0), ...rec(0x04bc, [...u16(0), ...u16(1999), 0, 0, 0, 0, ...u16(bad.length), ...bad]), ...Array.from({ length: 1999 }, (_, r) => cell(r + 1)).flat()];
+  };
+
+  it('counts the text made for formulas that turn out unreadable', () => {
+    const { book, warnings } = readXls(one(unreadable()));
+    expect(book.sheet.cell(1999, 0)?.input).toBe('5');
+    expect(warnings.some((w) => w.includes('long formulas show their last calculated values'))).toBe(true);
+  }, 60_000);
+
+  it('still reads short formulas and names once there is no room for long ones', () => {
+    // (names are read after the cells)
+    const ones = (n: number) => [0x1e, 1, 0, ...Array.from({ length: n }, () => [0x1e, 1, 0, 0x03]).flat()];
+    const NAME = (name: string, rgce: number[]) => rec(0x0018, [...u16(0), 0, name.length, ...u16(rgce.length), ...u16(0), ...u16(0), 0, 0, 0, 0, 0, ...latin(name), ...rgce]);
+    const { book } = readXls(workbook((at) => [...BOF(5), ...BOUNDSHEET(at[0], 'Data'), ...NAME('Long_one', ones(300)), ...NAME('Short_one', ones(20)), ...EOF],
+      [[...BOF(0x10), ...unreadable(), ...FORMULA(0, 1, 5, ones(20)), ...EOF]]));
+    expect(book.names.map((n) => n.name)).toEqual(['Short_one']);
+    expect(book.sheet.value(0, 1)).toBe(21);
+  }, 60_000);
+
+  it('finds the name a formula means without looking through every name for each', () => {
+    // (200 sheets, each with its own Rate, and a formula reading it)
+    const NAME = (name: string, rgce: number[], itab: number) => rec(0x0018, [...u16(0), 0, name.length, ...u16(rgce.length), ...u16(0), ...u16(itab), 0, 0, 0, 0, 0, ...latin(name), ...rgce]);
+    const looks = vi.spyOn(Workbook.prototype, 'liveNames');
+    try {
+      const { book } = readXls(workbook((at) => [
+        ...BOF(5), ...at.flatMap((a, i) => BOUNDSHEET(a, `S${i}`)), ...at.flatMap((_, i) => NAME('Rate', [0x1e, ...u16(i)], i + 1)), ...NAME('Rate', [0x1e, ...u16(999)], 0), ...EOF,
+      ], Array.from({ length: 200 }, (_, i) => [...BOF(0x10), ...FORMULA(0, 0, 0, [0x43, ...u16(i + 1), 0, 0]), ...EOF])));
+      expect(looks.mock.calls.length).toBeLessThan(10);
+      expect(book.sheets.map((s) => s.value(0, 0))).toEqual(Array.from({ length: 200 }, (_, i) => i));
+      // (a sheet with no name of its own takes the workbook's; so does one whose name is taken away, and Undo brings it back)
+      const own = book.names;
+      book.edit('Names', () => book.setNames(own.filter((n) => n.sheet !== book.sheets[3])));
+      expect(book.sheets[3].value(0, 0)).toBe(999);
+      expect(book.sheets[4].value(0, 0)).toBe(4);
+      book.undo();
+      expect(book.sheets[3].value(0, 0)).toBe(3);
+    } finally {
+      looks.mockRestore();
+    }
+  });
+
+  it('leaves a column its width when its record ends before one', () => {
+    const { book } = readXls(one([...NUMBER(0, 0, 7), ...rec(0x007d, [...u16(0), ...u16(1)]), ...rec(0x007d, [...u16(2), ...u16(2), ...u16(5120)])]));
+    expect(book.sheet.colWidths.has(0)).toBe(false);
+    expect(book.sheet.colWidths.get(2)).toBeGreaterThan(100);
   });
 
   it('numbers sheet names as before, those cut to 31 characters too', () => {

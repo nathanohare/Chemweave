@@ -26,36 +26,53 @@ const R = {
   FORMULA: 0x0006, STRING: 0x0207, SHRFMLA: 0x04bc, ARRAY: 0x0221, MERGECELLS: 0x00e5, COLINFO: 0x007d, ROW: 0x0208,
 } as const;
 
+/** The parts of a stream read so far for its sheets. Each sheet has its own, so only a damaged file has several name the same. */
+interface SharedParts {
+  /** 1 for each byte read. */
+  read: Uint8Array;
+  /** How many more sheets may read a part that another has read, and how many bytes in all. */
+  sheets: number;
+  bytes: number;
+  /** The sheets left empty or cut short past that. */
+  cut: number;
+}
+
 /**
  * The records from `at` to the end of their substream (its EOF), CONTINUE records joined to the one
  * before. A substream nested in it (an embedded chart's BOF ... EOF inside a worksheet) is skipped
- * whole, so its records are not taken for the sheet's and reading goes on after it. `room`: how many more
- * bytes may be read, over all the calls it is given to; reading stops when none is left.
+ * whole, so its records are not taken for the sheet's and reading goes on after it. `parts`: what the calls it is
+ * given to have read, and how much more of the same they may read; reading stops when none is left.
  */
-function records(b: Uint8Array, at: number, room = { bytes: Infinity }): Rec[] {
+function records(b: Uint8Array, at: number, parts?: SharedParts): Rec[] {
   const out: Rec[] = [];
   // how deep in nested substreams (0: the one asked for), and whether the last record was skipped
   let depth = 0, skipped = false, started = false;
   // the CONTINUE parts of the last record, joined once when the next record starts (not once per part)
-  let parts: Uint8Array[] = [];
-  let partsLength = 0;
+  let pieces: Uint8Array[] = [];
+  let piecesLength = 0;
   const join = () => {
     const last = out[out.length - 1];
-    if (!last || parts.length < 2) { parts = []; partsLength = 0; return; }
+    if (!last || pieces.length < 2) { pieces = []; piecesLength = 0; return; }
     let n = 0;
-    for (const p of parts) n += p.length;
+    for (const p of pieces) n += p.length;
     const joined = new Uint8Array(n);
     let k = 0;
-    for (const p of parts) { joined.set(p, k); k += p.length; }
+    for (const p of pieces) { joined.set(p, k); k += p.length; }
     last.data = joined;
-    parts = [];
-    partsLength = 0;
+    pieces = [];
+    piecesLength = 0;
   };
-  while (at + 4 <= b.length && room.bytes > 0) {
+  let again = false;
+  while (at + 4 <= b.length) {
     const id = b[at] | (b[at + 1] << 8), len = b[at + 2] | (b[at + 3] << 8);
     const data = b.subarray(at + 4, Math.min(b.length, at + 4 + len));
+    if (parts) {
+      if (!again && parts.read[at]) { again = true; parts.sheets--; }
+      if (again && (parts.sheets < 0 || parts.bytes <= 0)) { parts.cut++; break; }
+      if (again) parts.bytes -= 4 + data.length;
+      parts.read.fill(1, at, at + 4 + data.length);
+    }
     at += 4 + len;
-    room.bytes -= 4 + data.length;
     if (id === R.BOF) { if (started) depth++; started = true; }
     if (depth > 0 || (skipped && id === R.CONTINUE)) {
       if (id === R.EOF) depth--;
@@ -66,15 +83,15 @@ function records(b: Uint8Array, at: number, room = { bytes: Infinity }): Rec[] {
     const last = out[out.length - 1];
     if (id === R.CONTINUE && last) {
       // (the bytes so far kept as they come, not summed again each time: coordinators #780)
-      last.breaks.push(partsLength);
-      parts.push(data);
-      partsLength += data.length;
+      last.breaks.push(piecesLength);
+      pieces.push(data);
+      piecesLength += data.length;
       continue;
     }
     join();
     out.push({ id, data, breaks: [] });
-    parts = [data];
-    partsLength = data.length;
+    pieces = [data];
+    piecesLength = data.length;
     if (id === R.EOF) break;
   }
   join();
@@ -232,10 +249,10 @@ class Unreadable extends Error {}
 
 /**
  * A formula's parsed tokens (Rgce, BIFF8) as text without its =, for the cell at row, col
- * (shared formulas' relative references are counted from it). Throws Unreadable for parts
+ * (shared formulas' relative references are counted from it). `made` counts the characters of its strings, made one by one. Throws Unreadable for parts
  * this program doesn't read (array constants, data tables, add-in functions).
  */
-export function formulaText(d: Uint8Array, at: number, end: number, row: number, col: number, world: FormulaWorld, breaks: number[] = []): string {
+export function formulaText(d: Uint8Array, at: number, end: number, row: number, col: number, world: FormulaWorld, breaks: number[] = [], made?: { text: number }): string {
   const st: string[] = [];
   const pop = () => { const v = st.pop(); if (v === undefined) throw new Unreadable('stack'); return v; };
   const ref = (rw: number, cl: number, rel: boolean) => {
@@ -258,9 +275,11 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number,
   const call = (name: string, n: number) => {
     // (TRUE() and FALSE(), functions 34 and 35, are the plain values here)
     if (n === 0 && (name === 'TRUE' || name === 'FALSE')) { st.push(name); return; }
-    const args: string[] = [];
-    for (let i = 0; i < n; i++) args.unshift(pop());
-    st.push(`${name}(${args.join(',')})`);
+    if (st.length < n) throw new Unreadable('stack');
+    // (added up, not joined: a join would write a long argument out again for each call around it)
+    let args = '';
+    st.splice(st.length - n, n).forEach((a, i) => { args += i ? ',' + a : a; });
+    st.push(name + '(' + args + ')');
   };
   // (a record cut short is unreadable, so its cached value is used, never part of the formula)
   if (end > d.length) throw new Unreadable('formula cut short');
@@ -280,6 +299,8 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number,
         const cch = d[i], wide = (d[i + 1] & 1) === 1;
         const r = new StringReader(d, i + 2, breaks);
         st.push(`"${r.chars(cch, wide).replace(/"/g, '""')}"`);
+        // (the text made so far, also when the formula turns out to be unreadable)
+        if (made) made.text += st[st.length - 1].length;
         // (CONTINUE flags bytes inside PtgStr sit in the joined bytes past cce)
         if (r.skipped) end += r.skipped;
         if (end > d.length || r.at > end) throw new Unreadable('formula string past its end');
@@ -352,6 +373,12 @@ const MAX_XTI = 65_536;
 
 /** The most worksheets opened from a workbook. */
 export const MAX_XLS_SHEETS = 5_000;
+
+/**
+ * The most sheets read from a part of the file that another sheet was read from (only in a damaged file). A small part
+ * named by thousands of sheets could otherwise hold a formula over all of them, worked out once for each.
+ */
+const MAX_SHARED_SHEETS = 8;
 
 /** An .xls sheet ends at column IV (Excel 97 to 2003: 65,536 rows by 256 columns). */
 const XLS_COLS = 256;
@@ -492,14 +519,20 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   let formulaRoom = MAX_FORMULA_TEXT + FORMULA_TEXT_PER_BYTE * stream.length, longLeft = 0, longCells = 0;
   /** A formula's text, while there is room for it. */
   const formulaOf = (d: Uint8Array, at: number, end: number, r: number, c: number, breaks: number[]): string => {
-    if (formulaRoom <= 0 && end - at > FORMULA_FREE / 8) { longLeft++; throw new Unreadable('no more room'); }
-    let input = '';
-    try { return (input = normalizeFormula('=' + formulaText(d, at, end, r, c, world, breaks))); } finally { formulaRoom -= Math.max(0, (end - at) / 4 + input.length - FORMULA_FREE); }
+    // (with no room left, the ones that would take none are still made)
+    const full = formulaRoom <= 0, made = { text: 0 };
+    if (full && (end - at) / 4 > FORMULA_FREE) { longLeft++; throw new Unreadable('no more room'); }
+    let length = 0;
+    try {
+      const text = '=' + formulaText(d, at, end, r, c, world, breaks, made);
+      length = text.length;
+      if (full && (end - at) / 4 + length > FORMULA_FREE) { longLeft++; throw new Unreadable('no more room'); }
+      return normalizeFormula(text);
+    } finally {
+      formulaRoom -= Math.max(0, (end - at) / 4 + Math.max(length, made.text) - FORMULA_FREE);
+    }
   };
-  // each sheet has its own part of the stream, so all of them together are no longer than it; several sheets of a
-  // damaged file can name the same part, which is read again for each, up to this much in all
-  const room = { bytes: 4 * stream.length };
-  let sheetsCut = 0;
+  const parts: SharedParts = { read: new Uint8Array(stream.length), sheets: MAX_SHARED_SHEETS, bytes: 4 * stream.length, cut: 0 };
   /** The shared strings as cells take them, each made once, however many cells have it. */
   const sstInput: (string | undefined)[] = [];
   const fileVals = new Map<Sheet, Map<number, FileValue>>();
@@ -507,8 +540,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   book.build(() => {
     sheets.forEach((sh, si) => {
       const s = book.sheets[si];
-      const recs = records(stream, sh.at, room);
-      if (room.bytes <= 0) sheetsCut++;
+      const recs = records(stream, sh.at, parts);
       const merges: Range[] = [];
       const shared: { r1: number; r2: number; c1: number; c2: number; d: Uint8Array; at: number; end: number; breaks: number[]; home: string }[] = [];
       /** The cell of the last FORMULA record: the one a SHRFMLA record goes with. */
@@ -636,7 +668,9 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
             }
             break;
           case R.COLINFO: {
-            const first = u16(d, 0), last = Math.min(u16(d, 2), 255), w = u16(d, 4), opts = u16(d, 8);
+            // (one that ends before its width is from a damaged file)
+            if (d.length < 6) break;
+            const first = u16(d, 0), last = Math.min(u16(d, 2), 255), w = u16(d, 4), opts = d.length >= 10 ? u16(d, 8) : 0;
             for (let k = first; k <= last; k++) {
               s.setColWidth(k, pxFromWidth(w / 256));
               if (opts & 1) s.setColHidden(k, true);
@@ -695,7 +729,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   if (blanksLeft) warnings.push(`The formatting of ${blanksLeft.toLocaleString('en-US')} empty cells was left out (more than ${MAX_BLANK_CELLS.toLocaleString('en-US')} formatted empty cells outside large blocks).`);
   if (longCells) warnings.push(`${longCells.toLocaleString('en-US')} long formula${longCells > 1 ? 's show their last calculated values' : ' shows its last calculated value'}: the workbook has more of them than can be read here.`);
   if (sheetsPast) warnings.push(`${sheetsPast.toLocaleString('en-US')} sheet${sheetsPast > 1 ? 's were' : ' was'} left out (more than ${MAX_XLS_SHEETS.toLocaleString('en-US')} in the workbook).`);
-  if (sheetsCut) warnings.push(`This workbook is damaged: several sheets share the same part of the file. ${sheetsCut} of them ${sheetsCut > 1 ? 'are' : 'is'} empty or cut short here.`);
+  if (parts.cut) warnings.push(`This workbook is damaged: several sheets share the same part of the file. ${parts.cut.toLocaleString('en-US')} of them ${parts.cut > 1 ? 'are' : 'is'} empty or cut short here.`);
   if (otherSheets) warnings.push(`${otherSheets} chart or macro sheet${otherSheets > 1 ? 's were' : ' was'} left out.`);
   warnings.push('Old .xls files open here but save as .xlsx (charts, pictures and macros in the .xls are not kept).');
   return { book, warnings };
