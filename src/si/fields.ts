@@ -81,6 +81,20 @@ export const hrmsFormulaStyle = (settings: Record<string, unknown> | null | unde
   const v = settings?.[HRMS_FORMULA_KEY];
   return v === 'charge' || v === 'brackets' ? v : 'plain';
 };
+/** How the whole HRMS line is laid out (Project Settings ▸ Output ▸ HRMS line): key → what the choice shows. */
+export const HRMS_LINE_KEY = 'hrms_line_format';
+export const HRMS_LINE_FORMATS = {
+  'ion-first': 'm/z: [M+Na]⁺ calcd for C₈H₁₀NaO 145.0624; found 145.0625.',
+  'formula-first': 'm/z: calcd for C₈H₁₀NaO [M+Na]⁺ 145.0624; found 145.0625.',
+  'ion-last': 'm/z: calcd for C₈H₁₀NaO 145.0624 [M+Na]⁺; found 145.0625.',
+  'with-error': 'm/z: [M+Na]⁺ calcd for C₈H₁₀NaO 145.0624; found 145.0625 (+0.7 ppm).',
+} as const;
+export type HrmsLineFormat = keyof typeof HRMS_LINE_FORMATS;
+/** The project's HRMS line ("ion-first" unless it says otherwise). */
+export const hrmsLineFormat = (settings: Record<string, unknown> | null | undefined): HrmsLineFormat => {
+  const v = settings?.[HRMS_LINE_KEY];
+  return v === 'formula-first' || v === 'ion-last' || v === 'with-error' ? v : 'ion-first';
+};
 /** The 1D nucleus a report's nucleus field names: "13C" for "13C", "13C{1H}" and "¹³C" (an isotope, with a decoupling in
  *  braces or none, and nothing after it); else the field as written ("1H-13C HSQC", "13C DEPT-135", "Other NMR"). */
 export function reportNucleus(nucleus: string): string {

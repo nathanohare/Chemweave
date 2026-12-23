@@ -44,6 +44,8 @@ import { SparklineGroup, sparkShape, sparkSource, sparkValues, sparklineAt, grou
 import { headerRuns, paperSize, DEFAULT_MARGINS } from '../sheet/page-setup';
 import { themeOf } from '../sheet/themes';
 import { MAX_CELLS, lastLine, sizeLines } from './sheet-lines';
+import { fitEnergyUnit } from '../energy-unit';
+import { enterStep } from '../sheet/sheet-prefs';
 
 /** The row numbers' width and the column letters' height (when shown). */
 const HEAD_W = 44;
@@ -1157,7 +1159,8 @@ export class SheetView {
     const dpr = window.devicePixelRatio || 1;
     const scale = this.zoom * dpr;
     // (the values of every sheet, as worked out: chemistry answers arriving change them without an edit)
-    const key = `${s.uid}|${this.wb!.edits}|${scale}|${this.wb!.sheets.map((x) => `${x.values.size}.${x.valuesGen}`).join(',')}`;
+    // (and the unit fits give their energies in, a setting)
+    const key = `${s.uid}|${this.wb!.edits}|${scale}|${fitEnergyUnit()}|${this.wb!.sheets.map((x) => `${x.values.size}.${x.valuesGen}`).join(',')}`;
     const got = this.chartCache.get(c.id);
     // (moved, by dragging or an arrow key, it is the same picture somewhere else)
     if (got && got.key === key && got.hits && samePicture(got.chart, c)) { got.chart = c; return got; }
@@ -3356,7 +3359,7 @@ export class SheetView {
    * cell's data validation rule stays in the cell while its alert asks what to do (`force` puts
    * it in anyway).
    */
-  commitEdit(dr = 0, dc = 0, allSelected = false, force = false): boolean {
+  commitEdit(dr = 0, dc = 0, allSelected = false, force = false, byEnter = false): boolean {
     const e = this.editing;
     const wb = this.wb;
     if (!e || !wb) return false;
@@ -3371,7 +3374,7 @@ export class SheetView {
       void this.host.invalid!(rule, text).then((what) => {
         this.alerting = false;
         if (this.editing !== e) return;
-        if (what === 'keep') this.commitEdit(dr, dc, allSelected, true);
+        if (what === 'keep') this.commitEdit(dr, dc, allSelected, true, byEnter);
         else if (what === 'cancel') this.cancelEdit();
         else { this.input.focus(); this.input.select(); }
       });
@@ -3413,7 +3416,7 @@ export class SheetView {
           // (a date left as it was goes in whole, with the part of a second its text leaves out)
           // (and a percentage as the box shows it: the 1.5 a percent cell holds would be 1.5% in another)
           const held = changed ? text : s.effectiveInput(e.r, e.c) ?? '';
-          const raw = text.endsWith('%') ? text : held, fmt = held !== text ? s.styleAt(e.r, e.c)?.numFmt : undefined;
+          const raw = text.endsWith('%') ? text : held, fmt = changed ? undefined : s.styleAt(e.r, e.c)?.numFmt;
           const block = { rows: 1, cols: 1, cells: [[{ input: text }]], origin: { row: e.r, col: e.c } };
           // (records the filter hides are left as they are, as in Excel)
           const out = s.filteredOut();
@@ -3432,9 +3435,11 @@ export class SheetView {
               if (def && text.startsWith('=') && normalizeFormula(shiftFormula(text, r - e.r, c - e.c)) === normalizeFormula(shiftFormula(def.formula, r - def.firstRow, 0))) continue;
               if (text.startsWith('=') && s.styleAt(r, c)?.numFmt !== '@') s.paste({ row: r, col: c }, block, 'values');
               else {
+                const own = s.styleAt(r, c)?.numFmt;
                 s.typeInput(r, c, raw, runs);
+                // (the format of the cell it comes from, not the one the typing alone suggests: 95.0%, not 95%)
                 // (95% goes in as 95 under a heading that says %: no percentage any more)
-                if (fmt && !s.styleAt(r, c)?.numFmt && s.cell(r, c)?.input === raw) s.patchStyle({ r1: r, c1: c, r2: r, c2: c }, { numFmt: fmt });
+                if (fmt && !own && (s.styleAt(r, c)?.numFmt || held !== text && s.cell(r, c)?.input === raw)) s.patchStyle({ r1: r, c1: c, r2: r, c2: c }, { numFmt: fmt });
               }
               wrapsAt(r, c);
             }
@@ -3451,7 +3456,7 @@ export class SheetView {
     }
     this.host.typing(null);
     this.scroller.focus({ preventScroll: true });
-    if (dr || dc) this.moveWithin(dr, dc);
+    if (dr || dc) this.moveWithin(dr, dc, byEnter);
     else this.render();
     this.host.changed();
     return true;
@@ -3543,8 +3548,15 @@ export class SheetView {
     this.render();
   }
 
-  /** Enter and Tab move within a selected block, as in Excel; otherwise one cell on. */
-  private moveWithin(dr: number, dc: number): void {
+  /** Enter while typing (here or in the formula bar): what was typed goes in, and the selection moves as Settings says; with Ctrl it goes in every selected cell and stays. */
+  enterEdit(e: KeyboardEvent): void {
+    const all = e.ctrlKey || e.metaKey;
+    const [dr, dc] = all ? [0, 0] : enterStep(e.shiftKey);
+    this.commitEdit(dr, dc, all, false, true);
+  }
+
+  /** Enter and Tab move within a selected block, as in Excel; otherwise one cell on (`byEnter`: across a row by Enter isn't Tab's run of cells, which Enter ends). */
+  private moveWithin(dr: number, dc: number, byEnter = false): void {
     const sel = this.sel;
     const R = sel.range;
     if (sel.more?.length) { this.moveAcrossAreas(dr || dc); return; }
@@ -3553,7 +3565,7 @@ export class SheetView {
       const a = sel.active, t = this.tabStart;
       const carry = t && t.sheet === this.sheet && t.at.r === a.r && t.at.c === a.c;
       this.tabStart = null;
-      if (dc && !dr) {
+      if (dc && !dr && !byEnter) {
         const start = carry ? t.c : a.c;
         this.move(0, dc);
         this.tabStart = { sheet: this.sheet!, c: start, at: { ...this.sel.active } };
@@ -3682,7 +3694,7 @@ export class SheetView {
       this.host.typing(inp.value);
       return;
     }
-    if (k === 'Enter') { e.preventDefault(); this.commitEdit(e.ctrlKey || e.metaKey ? 0 : e.shiftKey ? -1 : 1, 0, e.ctrlKey || e.metaKey); return; }
+    if (k === 'Enter') { e.preventDefault(); this.enterEdit(e); return; }
     if (k === 'Tab') { e.preventDefault(); this.commitEdit(0, e.shiftKey ? -1 : 1); return; }
     if (k === 'Escape') { e.preventDefault(); this.cancelEdit(); return; }
     if (k === 'F2') { e.preventDefault(); ed.mode = ed.mode === 'enter' ? 'edit' : 'enter'; return; }
@@ -3716,7 +3728,7 @@ export class SheetView {
       this.move(arrows[k][0], arrows[k][1], e.shiftKey, ctrl);
       return;
     }
-    if (k === 'Enter' && !ctrl && !e.altKey) { e.preventDefault(); this.moveWithin(e.shiftKey ? -1 : 1, 0); return; }
+    if (k === 'Enter' && !ctrl && !e.altKey) { e.preventDefault(); const [dr, dc] = enterStep(e.shiftKey); if (dr || dc) this.moveWithin(dr, dc, true); return; }
     if (k === 'Tab' && !ctrl && !e.altKey) { e.preventDefault(); this.moveWithin(0, e.shiftKey ? -1 : 1); return; }
     if (k === 'Home' && !e.altKey) {
       e.preventDefault();

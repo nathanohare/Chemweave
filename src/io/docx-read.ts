@@ -473,8 +473,8 @@ const gridCount = (v: string | null, least: number, most = WORD_MAX_COLS): numbe
 
 type KeptDrawing = DocxModel['drawings'][number];
 
-/** What a copy of a value read from JSON costs: the characters of its texts, and some for each value, list and object in it (a short one takes far more memory than its text). */
-function copyCost(value: unknown): number {
+/** What a copy of a value read from JSON costs: the characters of its texts and names, and some for each value, list and object in it (a short one takes far more memory than its text). */
+export function copyCost(value: unknown): number {
   const todo: unknown[] = [value];
   let cost = 0;
   // bounded: each value inside once
@@ -482,10 +482,16 @@ function copyCost(value: unknown): number {
     const x = todo.pop();
     cost += 10;
     if (typeof x === 'string') cost += x.length;
-    else if (x && typeof x === 'object') { cost += 40; for (const v of Object.values(x)) todo.push(v); }
+    else if (x && typeof x === 'object') { cost += 40; for (const [k, v] of Object.entries(x)) { if (!Array.isArray(x)) cost += k.length; todo.push(v); } }
   }
   return cost;
 }
+
+/** What a plain row of text is made of (plainRow): gone into, or of its own cell's look only. A paragraph with a style is none (it may be in a list). */
+const PLAIN_ROW = new Map<string, 'in' | 'whole'>([
+  ...['tc', 'p', 'r', 'pPr'].map((n) => [n, 'in'] as const),
+  ...['trPr', 'tblPrEx', 'tcPr', 'rPr', 't', 'tab', 'jc', 'spacing', 'ind', 'keepNext', 'keepLines', 'widowControl', 'contextualSpacing', 'lastRenderedPageBreak', 'proofErr'].map((n) => [n, 'whole'] as const),
+]);
 
 class DocxReader {
   private pkg: PackageReader;
@@ -4740,16 +4746,17 @@ class DocxReader {
     // the cells, each with how many grid columns it spans
     type Cell = { cell: TableCell; span: number; vmerge: boolean; restart?: boolean; borders: Element | null; fill?: string };
     const grid: Cell[][] = [];
-    // (rows past what is kept are read all the same, so a field that ends in them ends)
+    // (rows past what is kept are read all the same, but for plain ones, so a field that ends in them ends)
     const fit = new TableFit(this.tableCells);
     let head = 0, counting = true;
     for (const [ri, tr] of rows.entries()) {
+      if (fit.full && this.plainRow(tr)) continue;
       const trPr = kid(tr, 'trPr');
       if (counting && kid(trPr, 'tblHeader') && this.on(kid(trPr, 'tblHeader'))) head++;
       else counting = false;
       const row: Cell[] = [];
       const before = gridCount(this.a(kid(trPr, 'gridBefore')), 0, most);
-      for (let i = 0; i < before; i++) row.push({ cell: { runs: [] }, span: 1, vmerge: false, borders: null });
+      for (let i = 0; i < before && !fit.full; i++) row.push({ cell: { runs: [] }, span: 1, vmerge: false, borders: null });
       for (const tc of this.cellsOf(tr)) {
         const tcPr = kid(tc, 'tcPr');
         const span = gridCount(this.a(kid(tcPr, 'gridSpan')), 1, most);
@@ -5028,12 +5035,13 @@ class DocxReader {
     const paraLook = this.cellLookOf(style, !!styleId);
     // each row's height, as Word sets it
     const heights: (RowHeight | null)[] = [];
-    // (rows past what is kept are read all the same, so a field that ends in them ends)
+    // (rows past what is kept are read all the same, but for plain ones, so a field that ends in them ends)
     const fit = new TableFit(this.tableCells);
     const was = this.inCell, cellsLeft = this.tableCells;
     this.inCell = true;
     try {
       for (const [ri, tr] of rows.entries()) {
+        if (fit.full && this.plainRow(tr)) continue;
         if (fit.full) this.tableCells = this.leftOutCells;
         const trPr = kid(tr, 'trPr');
         // (Repeat Header Rows: a row with it off is not a heading row, ECMA-376 Part 1, 17.4.49)
@@ -5042,7 +5050,7 @@ class DocxReader {
         else counting = false;
         const row: Cell[] = [];
         const before = gridCount(this.a(kid(trPr, 'gridBefore')), 0, most);
-        for (let i = 0; i < before; i++) row.push({ cell: { runs: [] }, span: 1, borders: null, vm: null });
+        for (let i = 0; i < before && !fit.full; i++) row.push({ cell: { runs: [] }, span: 1, borders: null, vm: null });
         // (the column the next cell starts in, counted as they come: summed again for each cell, a
         // hostile row of 100,000 cells took time growing with the square of their number)
         let at = before;
@@ -5275,6 +5283,24 @@ class DocxReader {
     const lay = layoutTable(t, this.drawingStyle.captionSize, this.measure);
     return { atoms: [], bonds: [], captions: [], arrows: [], shapes: [{ id: 1, kind: 'table', x1: 0, y1: 0, x2: lay.width, y2: lay.height, table: t }] };
   }
+
+  /**
+   * Whether a row left out of its table (past the most cells one opens with) holds nothing but plain text, so nothing outside it
+   * depends on it and it need not be read: no field, bookmark, comment, note, list item, change or control. Files have hundreds
+   * of thousands of such rows.
+   */
+  private plainRow(tr: Element): boolean {
+    // (each element in order, without calling itself: a hostile file nests thousands of them)
+    for (let el: Element | null = tr.firstElementChild; el;) {
+      const known: 'in' | 'whole' | undefined = el.namespaceURI === this.W ? PLAIN_ROW.get(el.localName) : undefined;
+      if (!known) return false;
+      let on: Element | null = known === 'in' ? el.firstElementChild : null;
+      for (let up: Element | null = el; !on && up && up !== tr; up = up.parentElement) on = up.nextElementSibling;
+      el = on;
+    }
+    return this.plainDefault ??= !this.chain('paragraph', this.defaultPara).p.numId;
+  }
+  private plainDefault: boolean | undefined;
 
   /** A table's rows (some sit inside content controls or custom XML, ECMA-376 17.5.2.30 and 17.5.1.5). */
   private rowsOf(tbl: Element): Element[] {

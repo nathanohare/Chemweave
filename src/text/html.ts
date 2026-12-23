@@ -143,12 +143,14 @@ interface ParasHtmlOpts { justify?: Justify; defaultSize?: number | null; font?:
 export const hasOwnText = (html: string): boolean => html.includes(`${OWN_ATTR}=`);
 
 /** HTML for a styled text, for Word and other programs (and for pasting back here exactly). */
-export function richToHtml(text: ClipText, opts: { justify?: Justify; defaultSize?: number; font?: string; objectHtml?: (r: TextRun) => string | null; ownParas?: ParaStyle[] } = {}): string {
+export function richToHtml(text: ClipText, opts: { justify?: Justify; defaultSize?: number; font?: string; objectHtml?: (r: TextRun) => string | null; ownParas?: ParaStyle[]; looks?: rt.RunStyle[] } = {}): string {
   const html = parasHtml(text, opts);
   // (an object written as a block is not in our own copy, as before: the document pastes its objects from its own clipboard)
   const ownRuns = opts.objectHtml ? text.runs.map((r) => (r.obj !== undefined && opts.objectHtml!(r) !== null ? { ...r, obj: undefined, text: '' } : r)) : text.runs;
   // (`ownParas`: the paragraphs as Chemweave keeps them, when the numbers written for other programs differ)
-  const own = esc(JSON.stringify({ runs: ownRuns, paras: fitParas(opts.ownParas ?? text.paras, paraCount(rt.plainText(text.runs))) }));
+  // (`looks`: what the runs of each paragraph, or of all, are shown in where they name nothing else, for a paste that keeps it)
+  const looks = opts.looks?.every((l) => JSON.stringify(l) === JSON.stringify(opts.looks![0])) ? opts.looks.slice(0, 1) : opts.looks;
+  const own = esc(JSON.stringify({ runs: ownRuns, paras: fitParas(opts.ownParas ?? text.paras, paraCount(rt.plainText(text.runs))), ...(looks?.length ? { looks } : {}) }));
   return `<div ${OWN_ATTR}="${own}">${html}</div>`;
 }
 
@@ -271,19 +273,71 @@ function cssSize(v: string): number | null {
   return m[2] === 'px' ? n * 0.75 : m[2] === 'em' || m[2] === '%' ? null : n;
 }
 
-/** One property of a tag's own style, without an "!important" at its end (CSS Cascade 4 §8.1: it is no part of the value). */
+/** Values that CSS takes for any property (CSS Cascade 5 §7.3). */
+const CSS_WIDE = /^(?:inherit|initial|unset|revert|revert-layer)$/i;
+const LENGTH = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:%|r?em|ex|ch|cap|ic|r?lh|px|pt|pc|in|cm|mm|q|(?:[sld]?v|cq)(?:w|h|i|b|min|max))?$|^(?:calc|min|max|clamp|var)\(/i;
+/** The values each property can have, as far as pasted text uses them: a browser passes over any other. */
+const CSS_VALUES: Record<string, RegExp> = {
+  'font-weight': /^(?:normal|bold|bolder|lighter|\d{1,4}(?:\.\d+)?)$/i,
+  'font-style': /^(?:normal|italic|oblique(?:\s.*)?)$/i,
+  'text-decoration': /(?:^|\s)(?:none|underline|overline|line-through|blink)(?:\s|$)/i,
+  'text-decoration-line': /^(?:none|(?:(?:underline|overline|line-through|blink)\s*)+)$/i,
+  'white-space': /^(?:normal|nowrap|pre|pre-wrap|pre-line|break-spaces|collapse|preserve)(?:\s.*)?$/i,
+  'text-align': /^(?:left|right|center|justify|start|end|match-parent|justify-all|-webkit-[a-z]+|-moz-[a-z]+)$/i,
+};
+const VERTICAL = /^(?:baseline|sub|super|top|text-top|middle|bottom|text-bottom)$/i;
+const SIZE_WORD = /^(?:(?:xx?-|xxx-)?(?:small|large)|medium|larger|smaller)$/i;
+
+/** Whether a property can have a value (true for a property not known here). */
+function cssTakes(prop: string, v: string): boolean {
+  if (!v) return false;
+  if (CSS_WIDE.test(v) || /^var\(/i.test(v)) return true;
+  if (prop === 'color' || prop === 'background-color') return isCssColor(v);
+  if (prop === 'vertical-align') return VERTICAL.test(v) || LENGTH.test(v);
+  if (prop === 'font-size') return SIZE_WORD.test(v) || (LENGTH.test(v) && !v.startsWith('-'));
+  if (prop === 'margin-top' || prop === 'margin-bottom') return v.toLowerCase() === 'auto' || LENGTH.test(v);
+  return CSS_VALUES[prop]?.test(v) ?? true;
+}
+
+/** A style's declarations: parted at each ";" that is in no quotes and no brackets (CSS Syntax 3 §5). */
+function declarations(style: string): string[] {
+  const out: string[] = [];
+  let from = 0, quote = '', deep = 0;
+  for (let i = 0; i < style.length; i++) {
+    const c = style[i];
+    if (c === '\\') i++;
+    else if (quote) { if (c === quote || c === '\n') quote = ''; }
+    else if (c === '"' || c === "'") quote = c;
+    else if (c === '(') deep++;
+    else if (c === ')') deep = Math.max(0, deep - 1);
+    else if (c === ';' && !deep) { out.push(style.slice(from, i)); from = i + 1; }
+  }
+  out.push(style.slice(from));
+  return out;
+}
+
+/**
+ * One property of a tag's own style, without an "!important" at its end (CSS Cascade 4 §8.1: it is
+ * no part of the value). Of two, the later one, or the one marked important (§6.1); one the
+ * property can't have is passed over, as CSS passes over a declaration it can't read.
+ */
 export function styleDecl(el: Element, prop: string): string | null {
   const s = el.getAttribute('style');
   if (!s) return null;
-  for (const part of s.split(';')) {
+  let got: string | null = null, strong = false;
+  for (const part of declarations(s)) {
     const i = part.indexOf(':');
     if (i > 0 && part.slice(0, i).trim().toLowerCase() === prop) {
       const v = part.slice(i + 1).trim();
       const mark = v.lastIndexOf('!');
-      return mark >= 0 && v.slice(mark + 1).trim().toLowerCase() === 'important' ? v.slice(0, mark).trim() : v;
+      const important = mark >= 0 && v.slice(mark + 1).trim().toLowerCase() === 'important';
+      const value = important ? v.slice(0, mark).trim() : v;
+      if ((strong && !important) || !cssTakes(prop, value)) continue;
+      got = value;
+      strong = important;
     }
   }
-  return null;
+  return got;
 }
 
 /** How many tags deep htmlToRich follows a page's tags. */
@@ -343,7 +397,21 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
     try {
       // (anything on the clipboard can carry the attribute: an own copy that doesn't read as one is
       // left out, and the HTML is read as any other program's)
-      const v = ownCopy(JSON.parse(own.getAttribute(OWN_ATTR)!), 'html');
+      const raw: unknown = JSON.parse(own.getAttribute(OWN_ATTR)!);
+      const v = ownCopy(raw, 'html');
+      if (v && opts.keepFonts) {
+        // (read as runs are, so a size or font that isn't one is left out)
+        const given = (raw as { looks?: unknown }).looks;
+        const looks = Array.isArray(given) ? ownCopy({ runs: given.map((l: unknown) => ({ ...(l as object), text: 'x' })) }, 'html')?.runs.map(({ text: _t, ...l }) => l) : undefined;
+        if (looks?.length) {
+          let p = 0;
+          v.runs = v.runs.flatMap((r) => (r.text.match(/[^\n]*\n|[^\n]+/g) ?? []).map((text) => {
+            const run = { ...looks[Math.min(p, looks.length - 1)], ...r, text };
+            if (text.endsWith('\n')) p++;
+            return run;
+          }));
+        }
+      }
       if (v) return { runs: rt.normalizeRuns(v.runs), paras: fitParas(v.paras, paraCount(rt.plainText(v.runs))) };
     } catch { /* read it as HTML */ }
   }
@@ -405,7 +473,7 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
     if (c.pos === 'sup') r.sup = true;
     if (c.link) r.link = c.link;
     if (opts.keepFonts) {
-      if (c.size) r.size = c.size;
+      if (c.size) r.size = Math.min(4000, Math.max(0.5, c.size));
       if (c.font && !rt.isSymbolFont(c.font)) r.font = c.font;
     }
     runs.push(r);
