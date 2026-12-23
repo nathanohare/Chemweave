@@ -96,6 +96,8 @@ describe('saved Analysis settings', () => {
 });
 
 describe('what the settings show', () => {
+  // (loaded before the tests: on a busy computer that alone can take a test's 5 seconds)
+  beforeAll(() => import('../src/ui/analysis-panel'), 30000);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let r: any;
   beforeAll(async () => {
