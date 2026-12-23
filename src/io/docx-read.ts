@@ -49,7 +49,7 @@ import {
   OBJECT_CHAR, COMPOUND, compoundSeqs, fieldTexts, defaultCharStyles, defaultHeaderFooter, defaultPage, defaultStyles,
   COL_GAP, FLOAT_GAP, columnsOf, contentsPrint, lookExtent, usedObjects,
   type WordLook, type BreakKind, type CharStyle, type DocObject, type DocText, type Embedded, type TocLook, type PageBorder, type Watermark, type FigureLook, type Float, type HeaderFooter, type HfBody, type HfZones, type LineNumbers, type NamedStyle, type NoteFormat, type NoteFormats, type NumberPlace, type PageNumFormat, type PageSetup, type SectionBreak,
-  samePageBorder, MIN_PAPER, MOST_PAPER, MOST_SIZE,
+  samePageBorder, roomyPage, MIN_PAPER, MOST_PAPER, MOST_SIZE,
   type WordPane, withFloat,
   type FromPicture,
 } from '../document/document';
@@ -1654,6 +1654,7 @@ class DocxReader {
     };
     // (a page smaller than Word's least paper can't be laid out)
     if (page.w < MIN_PAPER || page.h < MIN_PAPER) page = d;
+    page = roomyPage(page);
     // columns (Word's equal columns; columns of their own widths are read as equal ones)
     const cols = kid(sect, 'cols');
     const n = Number(this.a(cols, 'num') ?? 1);
@@ -4047,7 +4048,7 @@ class DocxReader {
       const ours = !!own, chosen = own ?? sizedBox(got.box, shown.w, shown.h);
       // (Word's own chart, at whatever size it is shown: what of it can't be kept is said)
       if (!ours && got.partial) this.warn('chartParts');
-      if (!ours && got.cut) this.warn('chartCut');
+      if (chosen.cut) this.warn('chartCut');
       for (const l of got.lost ?? []) this.warnings.add(chartLostWarning(l));
       if (got.bookTooBig) this.warn('chartBook');
       const float = box.localName === 'anchor' ? this.floatOf(box, null, shown.w, shown.h) : null;

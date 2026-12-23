@@ -177,34 +177,58 @@ function embeddedBook(pkg: PackageReader, path: string, doc: Document): { xlsx?:
   return got === 'big' ? { tooBig: true } : got ? { xlsx: got, part: `${readerId(pkg)}|${rel.target}` } : {};
 }
 
+/** The places a cache's points say they have (c:pt idx), read once: a cache can hold a great many. */
+const placesOf = (pts: Element[]): number[] => pts.map((p) => Number(p.getAttribute('idx')));
+
 /** A cache's point count: a whole number from 0 to 100000 (the points past that left out, and counted in `cut`). */
-function pointCount(v: string | null | undefined, pts: Element[], cut?: { values: number }): number {
+function pointCount(v: string | null | undefined, places: number[], cut?: { values: number }): number {
   const n = Math.floor(Number(v));
   // (at least as many as the points' own places say: a count missing, damaged or too small loses none)
-  const counted = Math.max(v !== null && v !== undefined && v.trim() !== '' && Number.isFinite(n) ? n : 0, pts.reduce((m, p) => { const i = Number(p.getAttribute('idx')); return Number.isInteger(i) && i >= 0 && i < MAX_POINTS ? Math.max(m, i + 1) : m; }, 0));
+  let counted = v !== null && v !== undefined && v.trim() !== '' && Number.isFinite(n) ? Math.max(0, n) : 0, past = 0;
+  for (const i of places) {
+    if (!Number.isInteger(i) || i < 0) continue;
+    if (i >= MAX_POINTS) past++; else if (i >= counted) counted = i + 1;
+  }
   // (a count past the most kept: the points there are left out, so the reader can say so; and so are points placed past
   // it where the count is missing or smaller)
-  const past = pts.reduce((k, p) => { const i = Number(p.getAttribute('idx')); return Number.isInteger(i) && i >= MAX_POINTS ? k + 1 : k; }, 0);
   if (cut) cut.values += counted > MAX_POINTS ? counted - MAX_POINTS : past;
-  return Math.max(0, Math.min(MAX_POINTS, counted));
+  return Math.min(MAX_POINTS, counted);
 }
 
 /** The most points a cache keeps. */
 const MAX_POINTS = 100_000;
 
+/** A chart part's elements of these names, in the file's order, found in one walk (a list from the document is slow to go through outside a browser). */
+function named<K extends string>(doc: Document, ns: string, names: readonly K[]): Record<K, Element[]> {
+  const out = Object.fromEntries(names.map((n) => [n, []])) as unknown as Record<K, Element[]>;
+  const root = doc.documentElement;
+  for (let at: Element | null = root; at;) { // bounded: each element once
+    if (at.namespaceURI === ns && Object.hasOwn(out, at.localName)) out[at.localName as K].push(at);
+    let next: Element | null = at.firstElementChild;
+    while (!next && at && at !== root) { next = at.nextElementSibling; if (!next) at = at.parentElement; }
+    at = next;
+  }
+  return out;
+}
+
 /** The numbers and labels a chart part cached beside each of its references. */
-export function cachesOf(doc: Document, cut?: { values: number }): { ref: string; values: string[] }[] {
+export function cachesOf(doc: Document, cut?: { values: number }, file: { values: number } = { values: 0 }): { ref: string; values: string[] }[] {
   const out: { ref: string; values: string[] }[] = [];
   // (at most a million cached values in all, counted before each cache's room is made: a damaged
   // file with many huge caches is cut short instead of using up memory)
+  // (and at most FILE_TOTAL in all the charts of its file, counted in `file`)
   let budget = CACHE_TOTAL;
-  const room = (n: number): boolean => {
+  // (of those, only the points that are there: a long range with few values in it takes nothing from the file's other charts)
+  const room = (n: number, points: number): boolean => {
     if (n > budget) { budget = 0; if (cut) cut.values += n; return false; }
+    if (file.values + points > FILE_TOTAL) { if (cut) cut.values += points; return false; }
     budget -= n;
+    file.values += points;
     return true;
   };
+  const newer = named(doc, CX_NS, ['numDim', 'strDim', 'txData']), older = named(doc, C_NS, ['numRef', 'strRef', 'multiLvlStrRef']);
   // a newer chart: each block of data's numbers and labels, with their references
-  for (const dim of Array.from(doc.getElementsByTagNameNS(CX_NS, 'numDim')).concat(Array.from(doc.getElementsByTagNameNS(CX_NS, 'strDim')))) {
+  for (const dim of [...newer.numDim, ...newer.strDim]) {
     const f = bareFormula(kids(dim, 'f')[0]?.textContent).trim();
     // (labels in several levels: each its own column or row of the reference, the innermost first)
     const block = dim.localName === 'strDim' ? exLevels(dim) : null;
@@ -212,12 +236,12 @@ export function cachesOf(doc: Document, cut?: { values: number }): { ref: string
     kids(dim, 'lvl').slice(0, block?.levels ?? 1).forEach((lvl, li) => {
       if (!f) return;
       const pts = kids(lvl, 'pt');
-      const count = pointCount(lvl.getAttribute('ptCount'), pts, cut);
-      if (!room(count)) return;
+      const places = placesOf(pts), count = pointCount(lvl.getAttribute('ptCount'), places, cut);
+      if (!room(count, pts.length)) return;
       const values: string[] = Array(count).fill('');
-      for (const pt of pts) {
-        const i = Number(pt.getAttribute('idx'));
-        const v = pt.textContent ?? '';
+      for (let k = 0; k < pts.length; k++) {
+        const i = places[k];
+        const v = pts[k].textContent ?? '';
         // (labels stay labels: one that reads as a number or starts with = is not made one)
         if (Number.isInteger(i) && i >= 0 && i < values.length) values[i] = text || !Number.isFinite(Number(v)) ? textInput(v) : v;
       }
@@ -225,22 +249,22 @@ export function cachesOf(doc: Document, cut?: { values: number }): { ref: string
     });
   }
   // a name given by reference
-  for (const td of Array.from(doc.getElementsByTagNameNS(CX_NS, 'txData'))) {
+  for (const td of newer.txData) {
     const f = bareFormula(kids(td, 'f')[0]?.textContent).trim();
     if (f) out.push({ ref: f, values: [textInput(kids(td, 'v')[0]?.textContent ?? '')] });
   }
-  for (const tag of ['numRef', 'strRef']) {
-    for (const el of Array.from(doc.getElementsByTagNameNS(C_NS, tag))) {
+  for (const tag of ['numRef', 'strRef'] as const) {
+    for (const el of older[tag]) {
       const f = bareFormula(kids(el, 'f')[0]?.textContent).trim();
       const cache = kids(el, tag === 'numRef' ? 'numCache' : 'strCache')[0];
       if (!f || !cache) continue;
       const pts = kids(cache, 'pt');
-      const count = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), pts, cut);
-      if (!room(count)) continue;
+      const places = placesOf(pts), count = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), places, cut);
+      if (!room(count, pts.length)) continue;
       const values: string[] = Array(count).fill('');
-      for (const pt of pts) {
-        const i = Number(pt.getAttribute('idx'));
-        const v = kids(pt, 'v')[0]?.textContent ?? '';
+      for (let k = 0; k < pts.length; k++) {
+        const i = places[k];
+        const v = kids(pts[k], 'v')[0]?.textContent ?? '';
         // labels stay labels: one that reads as a number or starts with = is not made one
         if (Number.isInteger(i) && i >= 0 && i < values.length) values[i] = tag === 'strRef' || !Number.isFinite(Number(v)) ? textInput(v) : v;
       }
@@ -250,19 +274,20 @@ export function cachesOf(doc: Document, cut?: { values: number }): { ref: string
   // labels in several levels (categories from two or more columns or rows): each level is its own
   // column or row of the reference, the first level the innermost, the last column or row
   // (c:multiLvlStrRef, ECMA-376 part 1, 21.2.2.115 and 21.2.2.116)
-  for (const el of Array.from(doc.getElementsByTagNameNS(C_NS, 'multiLvlStrRef'))) {
+  for (const el of older.multiLvlStrRef) {
     const cache = kids(el, 'multiLvlStrCache')[0];
     const lvls = kids(cache, 'lvl');
-    const n = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), lvls.flatMap((l) => kids(l, 'pt')), cut);
+    const n = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), lvls.flatMap((l) => placesOf(kids(l, 'pt'))), cut);
     // (a reference with no cache covers every level its block has, as the Excel reader counts them)
     // (which way the block runs is told by the count the file gives, as the Excel reader tells it: none when it gives none)
     const given = Number(kids(cache, 'ptCount')[0]?.getAttribute('val') ?? 0) || 0;
     const block = levelBlock(kids(el, 'f')[0]?.textContent ?? '', lvls.length || Number.MAX_SAFE_INTEGER, given, seriesAcross(el));
     if (!block) continue;
     lvls.forEach((lvl, li) => {
-      if (li >= block.levels || !room(n)) return;
+      const pts = kids(lvl, 'pt');
+      if (li >= block.levels || !room(n, pts.length)) return;
       const values: string[] = Array(n).fill('');
-      for (const pt of kids(lvl, 'pt')) {
+      for (const pt of pts) {
         const i = Number(pt.getAttribute('idx'));
         if (Number.isInteger(i) && i >= 0 && i < values.length) values[i] = textInput(kids(pt, 'v')[0]?.textContent ?? '');
       }
@@ -273,6 +298,11 @@ export function cachesOf(doc: Document, cut?: { values: number }): { ref: string
 }
 
 const CACHE_TOTAL = 1_000_000;
+/**
+ * The most cached points kept of all the charts of a file together: more than any file saved here can hold, as one unzips
+ * to no more than a gigabyte and has each point in its chart, in our own copy and in a workbook.
+ */
+export const FILE_TOTAL = 20_000_000;
 
 /** What readChart gives. */
 interface ReadChart { box: ChartBox; partial: boolean; cut: boolean; print: string; legacyPrint: string; clrMap?: Record<string, string>; xlsx?: string; xlsxPart?: string; bookTooBig?: boolean; moved?: boolean; lost?: string[] }
@@ -283,10 +313,10 @@ interface PartRead extends ThemedChart { got: ReadChart; own?: Record<string, st
 /** Our own copies beside one chart part: the chart each is by its text, and those compared with the part (`look` made when it is first needed). */
 interface OwnCopies { byCopy: Map<string, ThemedChart | null>; tried: { kept: ChartBox; look?: string; got: ThemedChart | null }[] }
 /** What was read of each file's chart parts, and the charts taken from our own copies beside them (ownChart). */
-const partsRead = new WeakMap<PackageReader, { parts: Map<string, PartRead | null>; own: Map<string, OwnCopies>; themed: number }>();
+const partsRead = new WeakMap<PackageReader, { parts: Map<string, PartRead | null>; own: Map<string, OwnCopies>; themed: number; cached: { values: number } }>();
 function readOf(pkg: PackageReader) {
   let file = partsRead.get(pkg);
-  if (!file) partsRead.set(pkg, (file = { parts: new Map(), own: new Map(), themed: 0 }));
+  if (!file) partsRead.set(pkg, (file = { parts: new Map(), own: new Map(), themed: 0, cached: { values: 0 } }));
   return file;
 }
 /** The most series the charts of a file have copied for its themes: a chart past them is shown in its automatic colors. */
@@ -380,7 +410,8 @@ function readPart(pkg: PackageReader, path: string): PartRead | null {
   // (and whether some of its numbers were too many to keep: the reader says so)
   const cut = { values: 0 };
   // (its labels as the file has them: our own chart is shown from our copy of it, with its formulas as chemistry)
-  let box: ChartBox = { ...boxFromCaches(got.chart, cachesOf(doc, cut), cut), autoChem: false };
+  let box: ChartBox = { ...boxFromCaches(got.chart, cachesOf(doc, cut, readOf(pkg).cached), cut), autoChem: false };
+  if (cut.values) box = { ...box, cut: true };
   // (its data workbook as embedded, with its formulas and other sheets, kept to save back while the
   // chart's data is unchanged; not when its references had to be moved to fit the cached values
   // on one sheet, as they no longer name the workbook's cells: coordinators #736; where some of its numbers were
@@ -399,7 +430,7 @@ function sourceFormats(chart: Chart, doc: Document): void {
   const linked = chart.series.filter((s) => s.labels && !s.labelFmt);
   if (!linked.length) return;
   const codes = new Map<string, string>();
-  for (const el of Array.from(doc.getElementsByTagNameNS(C_NS, 'numRef'))) {
+  for (const el of named(doc, C_NS, ['numRef']).numRef) {
     const f = kids(el, 'f')[0]?.textContent?.trim().replace(/^=/, ''), code = kids(kids(el, 'numCache')[0] ?? null, 'formatCode')[0]?.textContent;
     if (f && code && code !== 'General') codes.set(f, code);
   }

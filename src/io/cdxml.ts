@@ -30,7 +30,7 @@ import { fragRef } from './kept-refs';
 import { renameOldTorsionCharts, Doc, Atom, Bond, BondDisplay, TextRun, Arrow, Shape, Entity, Kind, StereoLabel, Caption, StepRoles, MorphStep, CHIRAL_FLAGS, keptKey, keptElementId, PARTIAL, PAPER, fileOrderShown, type Pin, type ArrowTextLook, type ArrowKind, type OrbitalTag, type PictureFx, type ShapeMath, type Media, type HighlightStyle } from '../model';
 import { TEXT_TAG, parseTextTag, runsFromChemDraw } from '../text/chemdraw-text';
 import { readPageTag } from '../page-grid';
-import { DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
+import { cleanAnswers, DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
 import { elementNumber, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
 import { addFileNicknames, atomLabelGraph, fileLabelZ, smilesHasStereo, hydronium, labelBonds, labelDir, labelLook, labelSpec, layoutLabel, loneHydrogenFirst } from '../chem/labels';
 import { signIsTheTexts } from '../chem/label-own-marks';
@@ -416,6 +416,13 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       const v = JSON.parse(mapLook) as { look?: unknown; box?: unknown };
       if (MAP_LOOKS.some((l) => l.value === v.look)) doc.style.mapLook = v.look as MapLook;
       if (v.box !== undefined) doc.style.mapBox = mapBoxStyle(v.box);
+    } catch { /* not ours to read */ }
+  }
+  const answers = pg && kids(pg).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === ANSWERS_TAG)?.getAttribute('Value');
+  if (answers) {
+    try {
+      const own = cleanAnswers(JSON.parse(answers));
+      if (own) doc.style.pasteAnswers = own;
     } catch { /* not ours to read */ }
   }
   const pb = pts(pg?.getAttribute('BoundingBox') ?? null);
@@ -2800,6 +2807,8 @@ export const STACK_TAG = 'Chem Illustrator order';
 export const ARROW_TEXT_TAG = 'Chem Illustrator arrows';
 /** The drawing's map-number box look and its own box format, as JSON on the page (ChemDraw draws its own gray boxes). */
 export const MAP_LOOK_TAG = 'Chem Illustrator map numbers';
+/** The file's own answers when a structure is pasted (PasteAnswers), as JSON on the page: only this program reads it. */
+export const ANSWERS_TAG = 'Chem Illustrator paste answers';
 /** On a MultiAttachment node: its π-system drawn in Kekulé form rather than delocalized (only this program reads it). */
 export const KEKULE_TAG = 'Chem Illustrator Kekule';
 /** A variable attachment's ring, whose middle it sits at: {ring: node ids, seen: {attachments: the Attachments written beside it}}. */
@@ -2998,7 +3007,7 @@ export function encodeTags(root: Element): void {
 }
 
 /** This program's tags for the whole page (ChemDraw drops tags kept on the page itself). */
-const PAGE_LEVEL_TAGS = (): string[] => [PAGE_TAG, GUIDES_TAG, STACK_TAG, ARROW_TEXT_TAG, MAP_LOOK_TAG];
+const PAGE_LEVEL_TAGS = (): string[] => [PAGE_TAG, GUIDES_TAG, STACK_TAG, ARROW_TEXT_TAG, MAP_LOOK_TAG, ANSWERS_TAG];
 
 /** An element's own tag of a name. */
 const ownTagOf = (e: Element, name: string) => kids(e).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === name) ?? null;

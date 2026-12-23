@@ -2,10 +2,10 @@
 // Data Analysis output, a fitted line's cells). Cells that merely hold something are the caller's to ask about.
 
 import type { Sheet } from './workbook';
-import { Range, rangesOverlap } from './refs';
+import { Range, colOf, inRange, rangesOverlap, rowOf } from './refs';
 
-/** What can't be written over: a dashboard sheet, or a table, PivotTable, merged block or What-If data table meeting the block. */
-export interface InTheWay { what: 'dashboard' | 'merge' | 'table' | 'pivot' | 'dataTable'; name?: string; at?: Range }
+/** What can't be written over: a dashboard sheet, or a table, PivotTable, merged block, What-If data table or array spilled from outside meeting the block. */
+export interface InTheWay { what: 'dashboard' | 'merge' | 'table' | 'pivot' | 'dataTable' | 'array'; name?: string; at?: Range }
 
 /** The first thing in the way of a block, or null. `own`: what the results replace (their own table or PivotTable, and the cells it filled last). */
 export function inTheWay(s: Sheet, R: Range, own: { table?: number; pivot?: number; last?: Range } = {}): InTheWay | null {
@@ -22,12 +22,15 @@ export function inTheWay(s: Sheet, R: Range, own: { table?: number; pivot?: numb
   const merge = s.merges.find(meets);
   if (merge) return { what: 'merge', at: merge };
   const data = s.dataTables.find((t) => meets(t.ref));
-  return data ? { what: 'dataTable', at: data.ref } : null;
+  if (data) return { what: 'dataTable', at: data.ref };
+  // (an array whose own formula the block doesn't replace would only show #SPILL! afterward)
+  for (const [k, a] of s.spills) if (!inRange(R, rowOf(k), colOf(k)) && meets(a)) return { what: 'array', at: a };
+  return null;
 }
 
 /** A problem for the person: what (`subject`: "The output") would overlap, and what to do. */
 export function inTheWayText(w: InTheWay, subject: string): string {
   if (w.what === 'dashboard') return `${subject} can't go on a dashboard sheet. Choose another sheet.`;
-  const thing = w.what === 'table' ? `a table (${w.name})` : w.what === 'pivot' ? 'a PivotTable' : w.what === 'merge' ? 'merged cells' : 'a data table';
+  const thing = w.what === 'table' ? `a table (${w.name})` : w.what === 'pivot' ? 'a PivotTable' : w.what === 'merge' ? 'merged cells' : w.what === 'array' ? 'the cells of a spilled array' : 'a data table';
   return `${subject} would overlap ${thing}. Choose an empty location.`;
 }

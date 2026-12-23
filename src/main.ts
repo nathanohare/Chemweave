@@ -284,13 +284,13 @@ import { addNicknames, removeNickname, chargePrefs, isBuiltInNickname, builtInNi
 import { restyleAlkyl } from './text/alkyl-restyle';
 import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
-import { partAromatic, StructureChecks } from './chem/warnings';
+import { nearWarnings, onlyPlace, partAromatic, StructureChecks } from './chem/warnings';
 import { labelClashes, newIds, parseIdStart, partsKey, saltParts, startText, pastedLabelClashes, structureKeys as structureKeysOf, wholeKey, type IdStyle } from './chem/compound-numbers';
 import { arrowKind, schemeItems, isStepArrow, reactionSteps, plainMeasure, type Item as SchemeItem, type Role } from './chem/reaction';
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
 import { stoichiometryBook, type StoichRole } from './chem/stoichiometry';
 import { stoichRows } from './chem/stoich-rows';
-import { cxSmiles, cxSmilesLeftOut, cxLeftOutNote, isReactionSmiles, isRxn, parseRxn, reactionGroupNames, reactionSmiles, rxnBlock, rxnBlockV3000, rxnWrittenHere, splitReactionSmiles } from './chem/reaction-io';
+import { cxSmiles, cxSmilesLeftOut, cxLeftOutNote, isReactionSmiles, isRxn, parseRxn, reactionFileGroups, reactionGroupNames, reactionSmiles, rxnBlock, rxnBlockV3000, rxnWrittenHere, splitReactionSmiles } from './chem/reaction-io';
 import { showBalance } from './ui/balance-dialog';
 import { formulaCharacters, hasWildcard, withoutCharge } from './chem/formula';
 import { NO_PI, piSystems, solvePi, type PiSettings } from './chem/pi-system';
@@ -403,7 +403,7 @@ import type { SiFiles as SiFilesT, SiWorking as SiWorkingT, SiSource as SiSource
 import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
 import type { SiAccess } from './ui/doc-si';
 import { addMolfile, addQueryCounts, countQueries, drawnLeftOut, drawingMolfileToKeep, drawingSpecies, engineMolfileOf, keptMolfileDoc, keptNumberedLeft, NUMBERED_LEFT_NOTE, molfileNote, molfileToSave, molNoteSentences, queryNotes, queryNoteText, readMolfile, type MolNoteSource, type QueryCounts } from './io/chem-formats';
-import { askLabelClash, askStereoGroups } from './ui/stereo-group-ask';
+import { askLabelClash, askStereoGroups, labelsWarned, pasteQuestions } from './ui/stereo-group-ask';
 import { askNumberConflicts } from './ui/number-conflicts';
 import { cellName, colOf, rowOf } from './sheet/refs';
 import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
@@ -422,7 +422,7 @@ import { structurePlace } from './sheet/layout';
 import type { SheetFileDeps } from './io/sheet-files';
 import { fromEmbedSource, setInstalledChemdrawProg, type Embedded } from './io/ole-object';
 import { objectPicture, type ObjectPicture } from './render/object-picture';
-import { ACS_1996, BOND_END_CHOICES, bondEndPrefs, DocStyle, docMapLook, MAP_LOOKS, mapLookPrefs, type MapBoxStyle, type MapLook } from './style';
+import { ACS_1996, ANSWERS_STEP, BOND_END_CHOICES, bondEndPrefs, cleanAnswers, DocStyle, docMapLook, GROUP_ANSWERS, keepAnswers, MAP_LOOKS, mapLookPrefs, type GroupAnswer, type MapBoxStyle, type PasteAnswers, type MapLook } from './style';
 import { depthShadePrefs, type DepthShade } from './render/depth-shade';
 import { depthShadeFields } from './ui/depth-shade-fields';
 import { emptyTable, tableFromCells } from './table';
@@ -5247,24 +5247,33 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
   const made: number[] = [], arrows: number[] = [], caps: number[] = [], brackets: number[] = [];
   // (with the atoms' labels, so HO at the end of one structure doesn't run into the next)
   const boxOf = (ids: number[]) => atomsBox(doc, ids, editor.measure());
-  const stepBefore = doc.topStep;
   let placed = false;
   // (a reaction CXSMILES names its and/or groups across the reaction, so one group spanning two
   // species stays one group and two groups stay two, numbered once for the whole paste: each
   // species' molfile numbers its groups from 1, so they are matched to the reaction's by atom; an
   // RXN V2000 file's species have none)
+  // (a number the drawing already uses: renumbered or kept, as the person picks once for the whole reaction)
+  const allSpecies = [...mols.reactants, ...mols.agents, ...mols.products];
+  const local = split ? reactionGroupNames([...split.reactants, ...split.agents, ...split.products], allSpecies.map((mb) => readMolfile(mb)?.atoms ?? [])) : [];
+  const own = split ? local.flatMap((l) => [...l.entries()].map(([k, n]) => ({ type: k.startsWith('and') ? 'and' as const : 'or' as const, group: n })))
+    : reactionFileGroups(text, allSpecies.map((mb) => readMolfile(mb)?.atoms ?? []));
+  const here = sameDrawing('The reaction');
+  const pick = await askStereoGroups(doc, own.map((enhStereo) => ({ enhStereo }) as Atom), 'reaction').catch(() => 'renumber' as const);
+  // (Esc: nothing pasted, and the paste counts as done, so the text isn't pasted instead)
+  if (pick === 'cancel' || here.left()) return true;
   const byPlace: ((type: 'and' | 'or', group: number) => number)[] = [];
-  if (split) {
-    const local = reactionGroupNames([...split.reactants, ...split.agents, ...split.products],
-      [...mols.reactants, ...mols.agents, ...mols.products].map((mb) => readMolfile(mb)?.atoms ?? []));
-    const shared = enhancedGroupsFor(doc, local.flatMap((m) => [...m.entries()].map(([k, n]) => ({ type: k.startsWith('and') ? 'and' as const : 'or' as const, group: n }))));
+  if (pick === 'keep') {
+    if (split) for (const l of local) byPlace.push((t, g) => l.get(t + g) ?? g);
+    else for (const _ of allSpecies) byPlace.push((_t, g) => g);
+  } else if (split) {
+    const shared = enhancedGroupsFor(doc, own);
     for (const m of local) byPlace.push((t, g) => shared(t, m.get(t + g) ?? g));
   } else if (rxnFile && /^\s*\$RXN V3000/.test(text)) {
     // (an RXN V3000 file from one drawing, as Copy Reaction as RXN writes, numbers its and/or groups across the
     // reaction: a group spanning two species stays one group, numbered once for the whole paste)
     // (one from another program numbers each species' groups from 1 on its own, as a molfile does: each species
     // keeps its groups apart, &1 of a reactant and &1 of a product two groups, not one)
-    const species = [...mols.reactants, ...mols.agents, ...mols.products];
+    const species = allSpecies;
     if (rxnWrittenHere(text)) {
       const shared = enhancedGroupsFor(doc, species.flatMap((mb) => (readMolfile(mb)?.atoms ?? []).map((a) => a.enh)));
       for (const _ of species) byPlace.push(shared);
@@ -5277,6 +5286,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
       }
     }
   }
+  const stepBefore = doc.topStep;
   // (the species are placed in the order read: reactants, agents, products)
   let placing = 0;
   const groupsNext = () => byPlace[placing++];
@@ -5365,14 +5375,82 @@ const numbering = { style: 'numbers' as IdStyle, prefix: '', suffix: '', same: t
  * this drawing already has is said (askLabelClash), and the person can cancel. Without the chemistry
  * engine no structure can be told from another, so nothing is asked (the label check marks it later).
  */
-async function labelsAllowPaste(src: Doc, what = 'pasted'): Promise<boolean> {
-  if (!chem.ready) return true;
-  // (the pasted drawing measured on its own: the editor's measure is the drawing here's, by atom id;
-  // an engine that doesn't answer within a few seconds doesn't hold up the paste)
-  const timeout = new Promise<string[]>((resolve) => window.setTimeout(() => resolve([]), 5000));
-  const clashes = await Promise.race([pastedLabelClashes(doc, src, editor.measure(), plainMeasure(src), (mols) => chem.analyze(mols)), timeout]).catch(() => [] as string[]);
-  return askLabelClash(clashes, what);
+async function labelsAllowPaste(src: Doc, what: 'pasted' | 'inserted' = 'pasted'): Promise<boolean> {
+  if (!chem.ready || !labelsWarned()) return true;
+  // (the pasted drawing measured on its own: the editor's measure is the drawing here's, by atom id)
+  const found = new Set<string>();
+  await withinSeconds(5, async (over) => {
+    for (const t of await pastedLabelClashes(doc, src, editor.measure(), plainMeasure(src), (mols) => chem.analyze(mols))) found.add(t);
+    // (drawn for a cell or figure: the file's other drawings count too, but not this one as it was)
+    if (cellEdit) await clashesInFile(ws.active, [src], (p) => p.doc === checkedDocs.get(cellEdit?.from ?? p), found, over);
+  });
+  return askLabelClash([...found], what);
 }
+
+/** Wait for `work`, but no longer than this many seconds: an engine that doesn't answer doesn't hold up a paste. `over()` says that the time is up. */
+async function withinSeconds(s: number, work: (over: () => boolean) => Promise<void>): Promise<void> {
+  let over = false;
+  await Promise.race([work(() => over).catch(() => {}), new Promise<void>((resolve) => window.setTimeout(resolve, s * 1000))]);
+  over = true;
+}
+
+/** Adds to `found` each compound label of `srcs` that a different compound in the document or spreadsheet has (every drawing showing in it, but those `skip` names). */
+async function clashesInFile(tab: Tab, srcs: Doc[], skip: (p: PlacedDrawing) => boolean, found: Set<string>, over: () => boolean): Promise<void> {
+  const words = (d: Doc) => [...d.captions.values()].map((c) => plainText(c.runs).trim()).filter(Boolean);
+  const wanted = srcs.map((src) => ({ src, labels: new Set(words(src)) })).filter((x) => x.labels.size);
+  if (!wanted.length || (!tab.book && !tab.document)) return;
+  for (const p of placedDrawings(tab)) {
+    // (only the drawings with one of its texts are read: a sheet can hold thousands)
+    const here = words(p.doc);
+    if (!here.length || skip(p)) continue;
+    for (const { src, labels } of wanted) {
+      if (!here.some((t) => labels.has(t) && !found.has(t))) continue;
+      for (const t of await pastedLabelClashes(p.doc, src, plainMeasure(p.doc), plainMeasure(src), (mols) => chem.analyze(mols))) found.add(t);
+      if (over()) return;
+    }
+  }
+}
+
+/**
+ * The same for structures about to go into the document or spreadsheet worked in: every drawing in it
+ * is looked at, but not those they take the place of (`replaced`: a document's drawings by id, a
+ * sheet's by cell). False when the person cancels, or has gone to another tab.
+ */
+async function labelsAllowInFile(contents: Contents[], what: 'pasted' | 'inserted', replaced: ReadonlySet<number | string>): Promise<boolean> {
+  const tab = focusTab(), style = tab.book?.drawingStyle ?? tab.document?.t.drawingStyle;
+  if (!style || !chem.ready || !labelsWarned()) return true;
+  const found = new Set<string>();
+  const srcs = contents.filter((c) => c.captions.length).map((c) => structureDoc(c, style));
+  await withinSeconds(5, (over) => clashesInFile(tab, srcs, (p) => replaced.has(p.id ?? p.where), found, over));
+  const ok = await askLabelClash([...found], what);
+  if (ok && focusTab() !== tab) { flash(`The structure was not ${what}: another tab is showing now. Go back to it and try again.`, 6000); return false; }
+  return ok;
+}
+
+/** The drawing style of the file worked in, which keeps its own answers when something is pasted (also into a structure drawn for its cell or figure); null in an SI project. */
+function answersStyle(): DocStyle | null {
+  const tab = focusTab();
+  if (tab.mode === 'si') return null;
+  return tab.deck?.master.drawing ?? tab.book?.drawingStyle ?? tab.document?.t.drawingStyle ?? (cellEdit ? null : doc.style);
+}
+
+/** Keep the file's own answers with it, as one step of its own. */
+function setFileAnswers(own: PasteAnswers | undefined): void {
+  const style = answersStyle(), tab = focusTab();
+  if (!style || JSON.stringify(cleanAnswers(style.pasteAnswers)) === JSON.stringify(cleanAnswers(own))) return;
+  if (tab.deck) tab.deck.setPasteAnswers(own);
+  else if (tab.book) tab.book.setPasteAnswers(own);
+  else if (tab.document) {
+    const changed: DocText = { ...tab.document.t, drawingStyle: keepAnswers(style, { ...style, pasteAnswers: own }) };
+    // (typing in a cell or box goes on in a step of its own, not added to this one)
+    if (tab.document.ed.update(changed, ANSWERS_STEP) && tab.document.box) tab.document.box.recorded = false;
+  } else { doc.edit(ANSWERS_STEP, () => doc.setStyle(keepAnswers(style, { ...style, pasteAnswers: own }))); editor.changed(); }
+}
+
+pasteQuestions.mode = () => { const m = focusTab().mode; return m === 'si' ? 'drawing' : m; };
+pasteQuestions.at = () => focusTab();
+pasteQuestions.file = () => { const st = answersStyle(); return st && (cleanAnswers(st.pasteAnswers) ?? {}); };
+pasteQuestions.remember = setFileAnswers;
 
 /** Each structure's key for "the same structure, the same ID" (compound-numbers.ts, structureKeys), by atom. */
 async function structureKeys(only?: Iterable<number>): Promise<Map<number, string>> {
@@ -6345,7 +6423,7 @@ async function copySmiles(): Promise<void> {
   const smiles = await smilesForCopy(molblock, {
     problem: () => {
       const ids = new Set(atoms);
-      const bad = checks.list().find((w) => w.kind === 'atom' && ids.has(w.id));
+      const bad = checks.list().find((w) => w.kind === 'atom' && ids.has(w.id) && !onlyPlace(w.text));
       if (!bad) return null;
       editor.reveal('atom', bad.id);
       return bad.text;
@@ -9624,8 +9702,8 @@ function compoundInsertsInto(): string | null {
 }
 
 function insertCompound(c: LibCompound): string {
-  if (docActive()) { docMode.insertDrawing(compoundDrawing(c, docStyle(), true).contents()); return ''; }
-  if (sheetActive()) { sheetMode.putStructure(compoundDrawing(c, ws.active.book?.drawingStyle ?? ACS_1996, false).contents()); return ''; }
+  if (docActive()) { void docMode.insertChecked(compoundDrawing(c, docStyle(), true).contents()); return ''; }
+  if (sheetActive()) { void sheetMode.insertChecked(compoundDrawing(c, ws.active.book?.drawingStyle ?? ACS_1996, false).contents()); return ''; }
   if (cellEdit) return 'Finish the structure being drawn first.';
   const d = compoundDrawing(c, doc.style, true);
   if (!d.atoms.size) return 'This compound\'s structure couldn\'t be drawn.';
@@ -10693,8 +10771,9 @@ async function drawingStyleDialog(): Promise<void> {
     : file ? Object.values(file.t.objects).some((o) => o.kind === 'drawing' && o.contents.atoms.length > 0)
     : book ? book.sheets.some((s) => [...s.cells.values()].some((c) => !!c.structure)) : doc.atoms.size > 0 || doc.captions.size > 0;
   const isDefault = isNewTabStyle(current, modeStyleFor(mode), ownStyles);
+  const { pasteAnswers: _file, ...look } = current;
   const got = await editDrawingStyle({
-    current, own: ownStyles, kindPlural: STYLE_KINDS[mode].plural, where: STYLE_KINDS[mode].where,
+    current: look, own: ownStyles, kindPlural: STYLE_KINDS[mode].plural, where: STYLE_KINDS[mode].where,
     isDefault, hasStructures,
     preview: (st, focus) => stylePreview(st, undefined, undefined, focus),
     // a style saved in the window is kept even when the window is cancelled
@@ -10711,7 +10790,7 @@ async function drawingStyleDialog(): Promise<void> {
   ownStyles = kept.own;
   modeStyles = kept.modeStyles;
   storeSettings();
-  const next = kept.style;
+  const next = keepAnswers(kept.style, current);
   if (deck) deck.setDrawingStyle(next, got.how);
   else if (book) {
     book.setDrawingStyle(next, (c, old) => restyleContents(c, old, next, got.how));
@@ -12045,6 +12124,7 @@ function loadSheetMode(): Promise<SheetMode> {
       writeCells: (own, text, html) => writeCells(own, text, html),
       copyStructure: async (contents, style) => (await copyDrawing(structureDoc(contents, style), null)).replace(/^Copied the whole drawing/, 'Copied the structure'),
       readCells: (e, markNeeded) => readCells(e, markNeeded),
+      labelsAllow: labelsAllowInFile,
       askName: () => askReviewName(() => storeSettings()),
       pickPicture: () => pickPicture(),
       print: () => void printNow(),
@@ -12238,7 +12318,7 @@ function activeStructureDoc(): Doc | null {
 // Drawing a structure for a cell: the drawing area floats over the sheet, with Done and Cancel.
 // The cell's drawing is swapped into the editor's document while it's drawn (the sheet's tab
 // leaves that document empty), so every drawing tool, key and check works on it as usual.
-let cellEdit: { done: (c: Contents | null) => void; saved: Doc; view: typeof renderer.view } | null = null;
+let cellEdit: { done: (c: Contents | null) => void; /** What it is drawn from, as the cell or figure has it. */ from: Contents | null; saved: Doc; view: typeof renderer.view } | null = null;
 
 /** The drawing area holds a structure drawn for something else, not this tab's drawing (a save would write that structure to the file). */
 function drawingLent(tab: Tab): boolean {
@@ -12338,7 +12418,7 @@ function editCellStructure(contents: Contents | null, title: string, done: (c: C
   editor.finishUnfinished();
   doc.swap(drawing);
   // the drawing beside (split view) waits in `drawing`, its zoom kept for after
-  cellEdit = { done, saved: drawing, view: { ...renderer.view } };
+  cellEdit = { done, from: contents, saved: drawing, view: { ...renderer.view } };
   ws.aside = ws.pane ? drawing : null;
   // (the tab showing has the keys again while the structure is drawn: File ▸ AutoSave shows its own)
   tickAutoSave();
@@ -12679,6 +12759,7 @@ function loadDocMode(): Promise<DocumentMode> {
       copyPicture: (src, crop, turn, shown, sized) => copyImage(src, crop, turn, shown, sized),
       pastedThumb: (bytes, mime) => pastedPictureThumb(bytes, mime),
       readPaste: (e, html) => readDocPaste(e, html),
+      labelsAllow: labelsAllowInFile,
       copyRefused: copyWasRefused,
       toStructure: (text, style) => textToStructure(text, style),
       pickPicture: () => pickPicture(),
@@ -14622,7 +14703,7 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
       problem: () => {
         const c = new StructureChecks(d);
         c.update();
-        return c.list().find((w) => w.kind === 'atom')?.text ?? null;
+        return c.list().find((w) => w.kind === 'atom' && !onlyPlace(w.text))?.text ?? null;
       },
       left: () => {
         if (ws.active === tab && docMode?.pickedObject() === picked) return false;
@@ -14724,11 +14805,11 @@ function accessibilityIssues(): Issue[] {
     const titles: (string | null)[] = [];
     deck.slides.forEach((_, i) => {
       const d = deck.docOf(i);
-      out.push(...checkDrawing(d, { slide: i, slideTitle: true, behind: pageFills(deck.page(i)), screens: (deck.slides[i].canvas?.keys ?? []).flatMap((_k, key) => screenFills(deck.page(i, key)) ?? []), ...(d === doc ? { captionBox: (c: Caption) => renderer.captionBox(c) } : i === deck.index ? { captionBox: captionBoxesOn(d) } : {}) }));
+      out.push(...checkDrawing(d, { slide: i, slideNumber: i + firstSlideNumber(deck.settings), slideTitle: true, behind: pageFills(deck.page(i)), screens: (deck.slides[i].canvas?.keys ?? []).flatMap((_k, key) => screenFills(deck.page(i, key)) ?? []), ...(d === doc ? { captionBox: (c: Caption) => renderer.captionBox(c) } : i === deck.index ? { captionBox: captionBoxesOn(d) } : {}) }));
       const t = [...d.captions.values()].find((c) => c.ph === 'title');
       titles.push(t ? t.runs.map((r) => r.text).join('') : null);
     });
-    return [...out, ...repeatedTitles(titles)];
+    return [...out, ...repeatedTitles(titles, firstSlideNumber(deck.settings))];
   }
   return checkDrawing(doc, { captionBox: (c) => renderer.captionBox(c) });
 }
@@ -16939,10 +17020,10 @@ splitInsert.addEventListener('click', async () => {
   if (ws.active !== pair.target) showTab(pair.target);
   if (pair.target.mode === 'document') {
     setSplitSide(false);
-    docMode?.insertDrawing(part.contents());
+    await docMode?.insertChecked(part.contents());
   } else if (pair.target.mode === 'sheet') {
     setSplitSide(false);
-    sheetMode?.putStructure(part.contents());
+    await sheetMode?.insertChecked(part.contents());
   } else {
     const deck = deckNow();
     fitPasted(part, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined, doc.textStyles);
@@ -17803,8 +17884,14 @@ let exportBgPref: Settings['exportBackground'] = DEFAULT_SETTINGS.exportBackgrou
 /** The most a mechanism arrow's gap at either end may be, in points. */
 const arrowGap = (v: string | undefined): number | null => { const n = Number(v); return !v || v.trim() === '' || !isFinite(n) ? null : Math.min(ARROW_GAP_MAX, Math.max(0, n)); };
 
+/** The answers to a stereo group number already used, as Settings lists them. */
+const GROUP_CHOICES: { value: GroupAnswer; label: string }[] = [{ value: 'ask', label: 'Ask' }, { value: 'renumber', label: 'Renumber' }, { value: 'keep', label: 'Keep Same Number' }];
+const PASTE_MODES: [StyleMode, string][] = [['drawing', 'Canvas'], ['slides', 'Presentation'], ['design', 'Design'], ['document', 'Document'], ['sheet', 'Spreadsheet']];
+
 /** Settings ▸ Structure Drawing: bond constraints, pointer aids, groups, chemical notation, stereochemistry, warnings and mechanism arrows. */
 async function drawingPreferences(): Promise<void> {
+  // (the file showing: its own answers are here too)
+  const fileStyle = answersStyle(), fileOwn = fileStyle && (cleanAnswers(fileStyle.pasteAnswers) ?? {});
   const r = await ask('Structure Drawing', [
     { name: 'hConstraints', label: 'Bond constraints and pointer aids', type: 'heading', value: '', sec: 'constraints' },
     { name: 'fixedLength', label: 'Fixed bond lengths while dragging', type: 'checkbox', value: String(editor.options.fixedLength),
@@ -17883,6 +17970,8 @@ async function drawingPreferences(): Promise<void> {
         { value: 'box', label: 'A thin red box' }, { value: 'soft', label: 'A soft red disc' }, { value: 'circle', label: 'A red circle' },
         { value: 'dashed', label: 'A dashed red circle' }, { value: 'corners', label: 'Red corner marks' }],
       help: 'Highlights valence errors, unreadable labels, isolated bonds and other issues listed in the Warnings box.' },
+    { name: 'nearWarnings', label: 'Mark atoms very close to another structure or loose in a ring', type: 'checkbox', value: String(nearWarnings.on),
+      help: 'Structures closer than 0.8 of a bond length that are not joined, and single atoms inside a ring of up to 8 atoms. Ions, metals and anything drawn in color are left out.' },
     { name: 'groupTips', label: 'Show expanded structure tooltips when hovering abbreviations', type: 'checkbox', value: String(labelTips.enabled),
       help: 'Hovering an abbreviated group label (such as Boc, Ts or OTBS) previews its full chemical structure.' },
     { name: 'mapLook', label: 'Default atom-map number style', value: mapLookPrefs.look, short: true, options: MAP_LOOKS,
@@ -17890,6 +17979,14 @@ async function drawingPreferences(): Promise<void> {
     { name: 'depthShade', label: 'Shade 3-D structures from front to back by depth', type: 'checkbox', value: String(depthShadePrefs.on),
       help: 'Fades back bonds on structures rotated in 3-D or placed from the 3-D Model window (Format ▸ Rotate and Flip ▸ Depth Shading Settings customizes colors and fade).' },
 
+    { name: 'pasting', label: 'Pasting and inserting', type: 'heading', value: '', sec: 'pasting' },
+    { name: 'pasteGroups', label: 'When a pasted stereo group number (&1, or1) is already used', value: pasteQuestions.groups, options: GROUP_CHOICES,
+      help: 'For a structure or a whole reaction pasted or inserted into a drawing, slide or design. Renumber keeps its groups apart from those already drawn; Keep Same Number makes them one group.' },
+    ...PASTE_MODES.map(([mode, label]) => ({ name: `pasteLabels-${mode}`, group: 'Warn about repeated labels in', label, type: 'checkbox' as const, value: String(pasteQuestions.labels[mode]) })),
+    ...(fileOwn ? [
+      { name: 'fileGroups', label: 'Stereo group numbers in this file', value: fileOwn.groups ?? '', options: [{ value: '', label: 'As set above' }, ...GROUP_CHOICES], help: 'Saved with the file showing now, and used instead of the setting above.' },
+      { name: 'fileLabels', label: 'Warn about repeated labels in this file', type: 'checkbox' as const, value: String(fileOwn.labels !== false), help: 'Saved with the file showing now. “Don’t ask again” in the warning turns it off.' },
+    ] : []),
     { name: 'mechanism', label: 'Mechanism arrows', type: 'heading', value: '', sec: 'mechanism' },
     { name: 'reroute', label: 'Route mechanism arrows around structures in their path', type: 'checkbox', value: String(editor.options.rerouteArrows),
       help: 'Manually curved arrows remain unchanged.' },
@@ -17944,6 +18041,11 @@ async function drawingPreferences(): Promise<void> {
   showStereoLook(r.stereoParens === 'true', Number(r.stereoSize) > 0 ? Math.min(STEREO_SIZE_MAX, Math.max(STEREO_SIZE_MIN, Number(r.stereoSize))) : stereoLook.size);
   chiralPrefs.unflagged = r.unflagged === 'absolute' ? 'absolute' : 'racemic';
   setWarnLook(r.warnLook as Settings['warnLook']);
+  if (GROUP_ANSWERS.includes(r.pasteGroups as GroupAnswer)) pasteQuestions.groups = r.pasteGroups as GroupAnswer;
+  for (const [mode] of PASTE_MODES) pasteQuestions.labels[mode] = r[`pasteLabels-${mode}`] === 'true';
+  // (the file the window was opened over: not another one showing by now)
+  if (fileOwn && answersStyle() === fileStyle) setFileAnswers(cleanAnswers({ groups: r.fileGroups, labels: r.fileLabels === 'true' ? undefined : false }));
+  setNearWarnings(r.nearWarnings === 'true');
   showGroupTips(r.groupTips === 'true');
   if (MAP_LOOKS.some((m) => m.value === r.mapLook) && mapLookPrefs.look !== r.mapLook) {
     mapLookPrefs.look = r.mapLook as MapLook;
@@ -18309,6 +18411,14 @@ function setWarnLook(look: Settings['warnLook']): void {
   editor.requestScene?.();
 }
 
+/** Mark atoms very close to another structure, and loose atoms in rings, or not (Settings ▸ Structure Drawing). */
+function setNearWarnings(on: boolean): void {
+  if (on === nearWarnings.on) return;
+  nearWarnings.on = on;
+  doc.allDirty = true;
+  editor.requestScene?.();
+}
+
 /** Settings ▸ NMR Prediction (desktop app only). */
 /** Settings ▸ NMR Prediction's preview (G5-11): a sample ¹H spectrum labeled as the boxes say, at the
  *  chosen frequency, and the same list as a pasted report in the chosen comparison layout. */
@@ -18579,6 +18689,9 @@ function currentSettings(): Settings {
     superscriptRText: labelPrefs.plainText,
     alkylLook: alkylPrefs.look,
     warnLook: renderer.warnLook,
+    pasteGroups: pasteQuestions.groups,
+    pasteLabels: { ...pasteQuestions.labels },
+    nearWarnings: nearWarnings.on,
     bondEnds: bondEndPrefs.round,
     mapLook: mapLookPrefs.look,
     mapBox: { ...mapLookPrefs.custom },
@@ -18896,6 +19009,9 @@ function applySettings(s: Settings): void {
   labelPrefs.plainText = s.superscriptRText;
   alkylPrefs.look = s.alkylLook;
   setWarnLook(s.warnLook);
+  pasteQuestions.groups = s.pasteGroups;
+  pasteQuestions.labels = { ...s.pasteLabels };
+  setNearWarnings(s.nearWarnings);
   bondEndPrefs.round = s.bondEnds;
   mapLookPrefs.look = s.mapLook;
   mapLookPrefs.custom = { ...s.mapBox };
@@ -20441,7 +20557,7 @@ function placedDrawings(tab: Tab): PlacedDrawing[] {
       // (not a drawing hidden in the Selection Pane: the person can't see it; the others keep their numbers)
       if (o?.kind !== 'drawing' || !o.contents.atoms.length) continue;
       const k = ++n;
-      if (!o.float?.hidden) out.push({ where: `Drawing ${k}`, doc: docFor(o.contents, t.document.t.drawingStyle) });
+      if (!o.float?.hidden) out.push({ where: `Drawing ${k}`, id, doc: docFor(o.contents, t.document.t.drawingStyle) });
     }
   } else if (t.book) {
     // (walked again only once the workbook has changed: this runs every few seconds on an idle sheet)
@@ -22699,9 +22815,9 @@ const SETTINGS_PAGES: SettingsPage[] = [
   // Group 3: Chemistry and Drawing
   {
     id: 'drawing', group: 'Chemistry and Drawing', title: 'Structure Drawing',
-    words: 'fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled out of the way of bonds outside rings pyridinium counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity stereochemistry stereo labels parentheses brackets label size wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading mechanism arrows curved reroute gap tail head minus charge lone pair intermediate check arrows resonance structures hover',
+    words: 'paste pasting insert duplicate compound label already used stereo group number renumber keep ask again fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled out of the way of bonds outside rings pyridinium counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity stereochemistry stereo labels parentheses brackets label size wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading mechanism arrows curved reroute gap tail head minus charge lone pair intermediate check arrows resonance structures hover',
     open: drawingPreferences,
-    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'chargesClear', 'chargesOutside', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'stereoParens', 'stereoSize', 'unflaggedWedges', 'warnLook', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowFromMinus', 'resonanceTips', 'arrowStartGap', 'arrowEndGap'],
+    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'chargesClear', 'chargesOutside', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'stereoParens', 'stereoSize', 'unflaggedWedges', 'warnLook', 'pasteGroups', 'pasteLabels', 'nearWarnings', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowFromMinus', 'resonanceTips', 'arrowStartGap', 'arrowEndGap'],
       // (the page shows only these: the depth shading colors are set in their own dialog, and the Distribute choice on its button)
       { focal: ['look', 'dflt'], depthShade: ['on'] }),
   },

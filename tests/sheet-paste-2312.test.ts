@@ -9,12 +9,14 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 /** What each question is answered with (null: Cancel). */
-const asked = vi.hoisted(() => ({ answers: [] as (Record<string, string> | null)[] }));
+const asked = vi.hoisted(() => ({ answers: [] as (Record<string, string> | null)[], refused: '' }));
 vi.mock('../src/ui/ask', async (orig) => ({
   ...(await orig<typeof import('../src/ui/ask')>()),
-  ask: async (_title: string, fields: { name: string; value: string }[]) => {
-    const a = asked.answers.shift();
-    return a ? { ...Object.fromEntries(fields.map((f) => [f.name, f.value])), ...a } : null;
+  ask: async (_title: string, fields: { name: string; value: string }[], o?: { check?: (values: Record<string, string>) => string | null }) => {
+    const a = asked.answers.shift(), got = a ? { ...Object.fromEntries(fields.map((f) => [f.name, f.value])), ...a } : null;
+    // (an entry the window refuses keeps it open: said there, and then canceled here)
+    asked.refused = (got && o?.check?.(got)) || '';
+    return asked.refused ? null : got;
   },
 }));
 
@@ -193,7 +195,8 @@ describe('What windows say', () => {
     wb.edit('rule', () => wb.sheet.setCondFormats([rule]));
     asked.answers = [{ formula: '=A1>(' }];
     await fmt.ruleDialog(rule.rule, rule);
-    expect(flashes.join(' ')).toContain('The rule wasn\'t changed');
+    expect(asked.refused).toContain('can\'t be read');
+    expect(asked.refused + flashes.join(' ')).not.toContain('wasn\'t made');
     expect(wb.sheet.condFormats[0].rule).toMatchObject({ formula: '=A1>0' });
   });
 });
