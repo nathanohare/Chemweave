@@ -17,7 +17,7 @@ import { elementNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, 
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
-import { atomLabelGraph, chargedDiatomic, digitsCountAtoms, isGenericLabel, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, unreadIon, type MiniGraph } from './labels';
+import { atomLabelGraph, chargedDiatomic, digitsCountAtoms, isGenericLabel, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, twoAcidH, unreadIon, type MiniGraph } from './labels';
 import { labelCharge } from '../label-charge';
 import { metalOxide } from './metal-oxides';
 import { SPECIES_BY_NAME, type SpeciesEntry, type SpeciesKind } from './species-list';
@@ -240,10 +240,13 @@ const hydrogens = (f: string) => { const m = /H(?![a-z])(\d*)/.exec(f); return m
 /**
  * H in a written formula, counting each abbreviation's own (so MeOH has 4, OMe 3). `freeL`: a
  * neutral ligand (PPh3, dppe, en) keeps every H it has as a free molecule, as its bond to a metal
- * is a lone pair given, not a shared electron.
+ * is a lone pair given, not a shared electron. A ligand that gives a metal two hydrogens (cat, salen, a
+ * porphyrin) has both taken off.
  */
 function writtenH(body: string, freeL = false): number | null {
   const toks = tokenize(body);
+  // (wherever the metal is written, ClFe(salen) too)
+  const onMetal = toks.some((t) => t.kind === 'el' && isMetal(elementNumber(t.text) ?? 0));
   const stack: number[] = [0];
   for (const t of toks) {
     if (t.kind === 'other' && t.text === '(') { stack.push(0); continue; }
@@ -257,7 +260,7 @@ function writtenH(body: string, freeL = false): number | null {
     let h = 0;
     if (t.kind === 'el') h = t.text === 'H' ? 1 : 0;
     else {
-      h = hydrogens(groupFormula(parseSmiles(NICKNAMES[t.text]), freeL && L_LIGAND_NAMES.has(t.text) ? 0 : 1));
+      h = hydrogens(groupFormula(parseSmiles(NICKNAMES[t.text]), freeL && L_LIGAND_NAMES.has(t.text) ? 0 : 1)) - (onMetal && twoAcidH(t.text) ? 1 : 0);
     }
     stack[stack.length - 1] += h * Math.max(1, t.count);
   }

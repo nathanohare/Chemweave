@@ -16,6 +16,8 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEl
 
 /** How the last structure was drawn (its style, not its turn), so the next starts the same way. */
 let lastLook: Partial<XView> = {};
+/** The formulas under Shown give deuterium as D (off: counted with the hydrogens, H). Kept for the next structure. */
+let deuteriumAsD = true;
 
 export interface CrystalOptions {
   /** Ask for a CIF file: its name and text, or null when cancelled. */
@@ -206,12 +208,21 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
         if (note) l.append(infoIcon(note));
         box.append(l);
       };
+      let withD = false;
       if (mols.length > 1) for (const m of mols) {
         const notes: string[] = [];
-        const formula = moleculeFormula(s.atoms.filter((a) => a.mol === m), s.sharedSites, notes);
+        const atoms = s.atoms.filter((a) => a.mol === m);
+        const formula = moleculeFormula(atoms, s.sharedSites, notes, deuteriumAsD);
+        // (as counted, whichever way it is written now: a site shared by H and D can give it too)
+        withD ||= /D(?![a-z])/.test(deuteriumAsD ? formula : moleculeFormula(atoms, s.sharedSites));
         row(`Molecule ${m + 1}: `, !s.view.hiddenMolecules.includes(m), (on) => {
           s.view.hiddenMolecules = on ? s.view.hiddenMolecules.filter((x) => x !== m) : [...s.view.hiddenMolecules, m];
         }, notes.join(' ') || undefined, formula);
+      }
+      // (only where a formula with deuterium in it is listed)
+      if (withD) {
+        row('Deuterium as D in formulas', deuteriumAsD, (on) => { deuteriumAsD = on; fillParts(); $<HTMLInputElement>('.crystal-deuterium').focus(); }, 'Off: deuterium is counted as H.');
+        box.lastElementChild!.querySelector('input')!.classList.add('crystal-deuterium');
       }
       for (const p of parts) {
         row(`Disorder part ${p}`, !s.view.hiddenParts.includes(p), (on) => {
@@ -591,7 +602,7 @@ function mixedSites<A extends { el: string; xyz?: readonly number[] }>(atoms: re
  * its largest share: crystal.ts oneAtomPerSite) counted with every element's share there, so a 40/30/30 site
  * still holds one atom.
  */
-export function moleculeFormula(atoms: readonly XAtom[], sharedSites: CrystalSpec['sharedSites'], notes?: string[]): string {
+export function moleculeFormula(atoms: readonly XAtom[], sharedSites: CrystalSpec['sharedSites'], notes?: string[], deuterium = true): string {
   const sites = new Map((sharedSites ?? []).map((s) => [s.label, s]));
   return formulaOf(atoms.flatMap((a) => {
     const s = sites.get(a.label);
@@ -601,7 +612,7 @@ export function moleculeFormula(atoms: readonly XAtom[], sharedSites: CrystalSpe
     const total = s.shares.reduce((t, x) => t + x.occupancy, 0);
     if (!(total <= 1 + 0.02) || s.shares.some((x) => x.occupancy >= 1 - 1e-6)) return [{ ...a, occ: Math.min(1, total) || 1 }];
     return s.shares.map((x) => ({ ...a, el: x.element, occ: x.occupancy }));
-  }), notes);
+  }), notes, deuterium);
 }
 
 /**
@@ -637,7 +648,7 @@ function oneOrientation<A extends { label?: string; part?: string }>(atoms: read
   return (a) => { const k = Number(a.part); return k < 0 ? (whole(sites.get(a.part!)?.get(a.label!) ?? 0) ? 1 : 1 / sum) : k > 0 && mixed ? 1 / sum : 1; };
 }
 
-export function formulaOf(atoms: { el: string; label?: string; part?: string; occ?: number; xyz?: readonly number[] }[], notes?: string[]): string {
+export function formulaOf(atoms: { el: string; label?: string; part?: string; occ?: number; xyz?: readonly number[] }[], notes?: string[], deuterium = true): string {
   const grouped = (p: string | undefined): p is string => !!p && p !== '0';
   const old = atoms.some((a) => grouped(a.part) && a.occ === undefined);
   const firstPart = Math.min(...atoms.map((a) => (grouped(a.part) ? Number(a.part) : NaN)).filter((x) => Number.isFinite(x) && x > 0));
@@ -788,8 +799,8 @@ export function formulaOf(atoms: { el: string; label?: string; part?: string; oc
     const h = hd.H, dd = hd.D;
     const all = Math.round(h + dd + 1e-6);
     const d = Math.min(all, Math.ceil(dd - 0.5 - 1e-6));
-    if (d > 0) n.set('D', d); else n.delete('D');
-    if (all - d > 0) n.set('H', all - d); else n.delete('H');
+    if (d > 0 && deuterium) n.set('D', d); else n.delete('D');
+    if (all - (deuterium ? d : 0) > 0) n.set('H', all - (deuterium ? d : 0)); else n.delete('H');
   }
   // (with carbon: C, then H, then D next to it, as in CDCl₃, then the rest by symbol)
   const rank = (e: string) => (n.has('C') ? ['C', 'H', 'D'].indexOf(e) + 1 || 4 : 0);
