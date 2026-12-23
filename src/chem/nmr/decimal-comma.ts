@@ -13,7 +13,15 @@ const SHIFT_NAME_BEFORE = /δ[HC]?$/;
 /** A proton peak's details: those of PEAK_DETAILS_START but a count of carbons, "(2C)". */
 const PROTON_DETAILS = { test: (s: string): boolean => PEAK_DETAILS_START.test(s) && !/^\s{0,3}\d{1,3}\s{0,3}C/.test(s) };
 
-/** The places inside a pair of brackets of any kind (one never closed doesn't count), but for a label's own shift, "C1 (170,5)". */
+/** Mass numbers written raised, "¹³C NMR", as plain digits. */
+const RAISED = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+const plainRaised = (t: string): string => t.replace(/[⁰¹²³⁴-⁹]/g, (c) => String(RAISED.indexOf(c)));
+/** An optical rotation whose [α] the SI Project's reader has blanked: "D = +12.5", "20 D −8.1". */
+const ROTATION = /(?:^|[^\p{L}\d])(?:\d{2}\s{0,3})?D\s{0,3}(?:\d{2}\s{0,3})?[=:]?\s{0,3}[+\-−–]\s?\d/gu;
+/** Only a dash between two numbers, "7,26–7,20" or "7,26 ppm – 7,20 ppm": they are the ends of one range. */
+const RANGE_DASH = /^\s{0,3}(?:ppm\s{0,3})?[-‐-―−]\s{0,3}$/;
+
+/** The places inside a pair of brackets of any kind (one never closed doesn't count), but for a label's own shift, "C1 (170,5)" or "C1 (170,5 ppm)". */
 function insideBrackets(t: string): Uint8Array {
   const inside = new Uint8Array(t.length), change = new Int32Array(t.length + 1);
   const open: { at: number; ch: string }[] = [];
@@ -24,7 +32,7 @@ function insideBrackets(t: string): Uint8Array {
     if (!closes[ch] || open[open.length - 1]?.ch !== closes[ch]) continue;
     const from = open.pop()!.at;
     // (a label before it, and nothing but one number in it)
-    if (ch === ')' && i - from < 16 && /[A-Za-z]\d{0,3}'?\s?$/.test(t.slice(Math.max(0, from - 6), from)) && /^\(\s?-?\d+,\d+\s?$/.test(t.slice(from, i))) continue;
+    if (ch === ')' && i - from < 20 && /[A-Za-z]\d{0,3}'?\s?$/.test(t.slice(Math.max(0, from - 6), from)) && /^\(\s?-?\d+,\d+\s?(?:ppm\s?)?$/.test(t.slice(from, i))) continue;
     change[from]++;
     change[i + 1]--;
   }
@@ -41,13 +49,13 @@ function insideBrackets(t: string): Uint8Array {
  */
 // (Anal. and Rƒ end in a character that is no word character, so no \b after them: "Anal. Calcd";
 // an elemental analysis also starts "anal. calcd", "Elemental analysis", "EA calcd" or a bare "Calcd for")
-export const LIST_END = /\b(\d{1,3}[A-Z][a-z]?)(?:\s{0,8}\{[^{}]{0,40}\})?\s{0,8}NMR\b|\b(?:HRMS|HR-?MS|LRMS|ESI-?MS|MS|FT-?IR|IR|UV|Rf|R_f)\b|\b(?:[Aa]nal\.|Rƒ)|\b[Ee]lemental\s+[Aa]nalysis\b|\bEA\s+[Cc]alc|\b[Cc]alcd\.?\s+for\b|\b[Mm]\.?[Pp]\.?\s{0,8}(?:[:=]\s{0,8})?-?\d|\[α\]/g;
+export const LIST_END = /\b(\d{1,3}[A-Z][a-z]?)(?:\s{0,8}\{[^{}]{0,40}\})?\s{0,8}(?:[-‐-―]\s{0,3})?NMR\b|\b(?:HRMS|HR-?MS|LRMS|ESI-?MS|MS|FT-?IR|IR|UV|Rf|R_f)\b|\b(?:[Aa]nal\.|Rƒ)|\b[Ee]lemental\s+[Aa]nalysis\b|\bEA\s+[Cc]alc|\b[Cc]alcd\.?\s+for\b|\b[Ff]ound\s{0,3}[:=]\s{0,3}(?:C\b|\d{2})|\b[Mm]\.?[Pp]\.?\s{0,8}(?:[:=]\s{0,8})?-?\d|\[α\]/g;
 
 /**
- * A report with the decimal commas of its shifts as points, of the same length, each of its lists on its own: what comes before or after a
+ * A report with the decimal commas of its shifts as points (and an italic δ as a plain one), each of its lists on its own: what comes before or after a
  * list ("Rf = 0.35", "HRMS … 137.0961", another nucleus's list) says nothing about how its shifts are written. A list is unchanged when its
  * commas are not plainly decimal ones: when a run such as "171,60,21" is a list of whole numbers, or when the numbers with one
- * comma don't outnumber the whole ones. One with a proton shift's size and a peak's details, "7,26 (s, 1H)", is a decimal in any list; a
+ * comma don't outnumber the whole ones. One with a proton shift's size and a peak's details, "7,26 (s, 1H)", is a decimal in any list, and so is the other end of its range, "7,26–7,20 (m, 5H)"; a
  * single one of a carbon's size needs one decimal, "ppm" or a range, as "171,60" may be two carbons. Couplings, frequencies and what is in
  * brackets are left as written.
  */
@@ -55,7 +63,10 @@ export function decimalCommas(textIn: string): string {
   if (!/\d,\d/.test(textIn)) return textIn;
   const text = plainDelta(textIn);
   const inside = insideBrackets(text);
-  const cuts = [0, ...[...text.matchAll(LIST_END)].map((m) => m.index).filter((i) => i > 0 && !inside[i]), text.length];
+  // ([α]D is a bracket itself: it counts when what stands before it is outside one)
+  const ends = [...plainRaised(text).matchAll(LIST_END)].filter((m) => !(m[0] === '[α]' ? inside[m.index - 1] && !/[)\]}]/.test(text[m.index - 1]) : inside[m.index])).map((m) => m.index);
+  for (const m of text.matchAll(ROTATION)) if (!inside[m.index]) ends.push(m.index);
+  const cuts = [0, ...ends.filter((i) => i > 0).sort((x, y) => x - y), text.length];
   const at: number[] = [];
   for (let k = 0; k + 1 < cuts.length; k++) pushAll(at, listCommas(text, inside, cuts[k], cuts[k + 1]));
   if (!at.length) return textIn;
@@ -63,18 +74,35 @@ export function decimalCommas(textIn: string): string {
   return `${out.join('.')}.${text.slice(at[at.length - 1] + 1)}`;
 }
 
+/** Whether what follows a number is a proton peak's details in brackets, "(s, 1H)" or "ppm (s, 1H)". */
+const peakDetails = (after: string): boolean => {
+  const open = /^\s{0,3}(?:ppm\s{0,3})?\(/.exec(after);
+  return !!open && PROTON_DETAILS.test(after.slice(open[0].length));
+};
+
 /** The places of the decimal commas of the list from `from` to `to`. */
 function listCommas(text: string, inside: Uint8Array, from: number, to: number): number[] {
   const at: number[] = [], certain: number[] = [];
   let whole = 0, sure = false, points = false;
+  // the number before this one, when it may be a shift: where it ends, and its comma (-1 for none)
+  let last = { end: -1, comma: -1 };
   for (const m of text.slice(from, to).matchAll(/\d+(?:[.,]\d+)*/g)) {
     const i = from + m.index, end = i + m[0].length;
     if (inside[i]) continue;
     const before = text.slice(Math.max(0, i - 3), i), after = text.slice(end, end + 40);
+    // (the solvents' ratio, "CDCl3/CD3OD 9:1")
+    if (/^\s?:\s?\d/.test(after) || /\d\s?:\s?$/.test(before)) continue;
+    const start = last.comma >= 0 && RANGE_DASH.test(text.slice(last.end, i)) ? last.comma : -1;
+    last = { end, comma: -1 };
     if (NO_SHIFT_AFTER.test(after) || (LABEL_BEFORE.test(before) && !SHIFT_NAME_BEFORE.test(before))) continue;
     const comma = m[0].indexOf(',');
     // (a number with a point, and a run with a second comma, "171,60,21")
-    if (m[0].includes('.') || (comma >= 0 && m[0].includes(',', comma + 1))) { points = true; continue; }
+    if (m[0].includes('.') || (comma >= 0 && m[0].includes(',', comma + 1))) {
+      points = true;
+      // (a range whose other end has a point, "7,26–7.20 (m, 5H)", is one of decimals)
+      if (start >= 0 && Number.parseFloat(m[0]) <= 20 && peakDetails(after)) certain.push(start);
+      continue;
+    }
     if (comma < 0) {
       if (!/^[A-Za-z]/.test(after)) whole++;
       continue;
@@ -85,8 +113,8 @@ function listCommas(text: string, inside: Uint8Array, from: number, to: number):
     // (three decimals only on a 1H shift, "7,263": "128,127" is two carbons)
     if (comma > 3 || digits > 3 || (digits === 3 && !proton)) { whole += 2; continue; }
     at.push(i + comma);
-    const details = /^\s{0,3}\(/.exec(after);
-    if (proton && details && PROTON_DETAILS.test(after.slice(details[0].length))) certain.push(i + comma);
+    last.comma = i + comma;
+    if (proton && peakDetails(after)) { if (start >= 0) certain.push(start); certain.push(i + comma); }
     sure ||= (!proton && digits === 1) || /^\s{0,3}ppm/.test(after) || /^\s{0,3}[-‒–—−]\s{0,3}-?\d/.test(after);
   }
   return !points && at.length > whole && (at.length > 1 || sure) ? at : certain;

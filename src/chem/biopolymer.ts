@@ -82,7 +82,7 @@ export function parsePeptide(text: string, lowercaseD = true): ParsedPeptide {
   const bad = new Map<string, number[]>();
   let pos = 0;
   for (const ch of body) {
-    if (/[\s\d\-\u2010-\u2015\u2212·*.,;]/.test(ch)) continue;
+    if (/[\s\d\-\u2010-\u2015\u2212\uFF0D·*.,;…，、；]/.test(ch)) continue;
     pos++;
     const up = ch.toUpperCase();
     if (AMINO.has(up)) {
@@ -110,16 +110,18 @@ const C_WORDS: Record<string, CTerminus> = { oh: 'OH', nh2: 'NH2', ome: 'OMe', o
  */
 function threeLetterWords(body: string): string[] | null {
   if (!/^[A-Za-z0-9()\s\-\u2010-\u2015\u2212\uFF0D·,.;/*…，、；]+$/.test(body)) return null;
-  const words = body.replace(/\b([DLdl])[-\u2010-\u2015\u2212]\s*(?=[A-Za-z]{3}\b)/g, '$1~').split(/[\s\-\u2010-\u2015\u2212\uFF0D·,.;/*…，、；]+/).filter(Boolean)
-    // (a residue's number, Ala1-Gly2)
-    .map((w) => (/^[A-Za-z]{3}\d/.test(w) && THREE.has(w.slice(0, 3).toLowerCase()) && !/\D/.test(w.slice(3)) ? w.slice(0, 3) : w));
+  const words = body.replace(/\b([DLdl])[-\u2010-\u2015\u2212\uFF0D]\s*(?=[A-Za-z]{3}\d{0,4}\b)/g, '$1~').split(/[\s\-\u2010-\u2015\u2212\uFF0D·,.;/*…，、；]+/).filter(Boolean)
+    // (a residue's number, Ala1-Gly2, D-Ala1-Gly2)
+    .map((w) => { const m = /^((?:[DLdl]~)?([A-Za-z]{3}))\d+$/.exec(w); return m && THREE.has(m[2].toLowerCase()) ? m[1] : w; });
   const isCode = (w: string) => THREE.has(w.toLowerCase().replace(/^[dl]~/, ''));
   const codes = words.filter(isCode).length;
-  const ends = (N_WORDS[words[0]?.toLowerCase()] ? 1 : 0) + (C_WORDS[words[words.length - 1]?.toLowerCase()] ? 1 : 0);
-  // (two codes written Ala, with small letters, make the text a three-letter sequence, so a word that is none, "Ala, G, Phe", is said to be wrong
-  // rather than the whole read letter by letter)
-  const small = words.filter((w) => isCode(w) && /^(?:[DLdl]~)?[A-Z][a-z]{2}$/.test(w)).length;
-  const others = Math.max(words.length > 3 ? 1 : 0, small > 1 ? Math.floor(words.length / 2) : 0);
+  const nEnd = N_WORDS[words[0]?.toLowerCase()] ? 1 : 0, cEnd = C_WORDS[words[words.length - 1]?.toLowerCase()] ? 1 : 0, ends = nEnd + cEnd;
+  // (two codes, Ala or ALA, make the text a three-letter sequence, so a word that is none, "Ala, G, Phe", is said to be wrong
+  // rather than the whole read letter by letter. So does one beside a single letter, "ALA-G", and one written Ala, which is no run of
+  // one-letter codes, beside any word, "Ala-Hyp")
+  const inner = words.slice(nEnd, words.length - cEnd), one = codes === 1 && inner.length === 2;
+  const pair = one && (inner.some((w) => w.length === 1) || inner.some((w) => isCode(w) && /^(?:[DLdl]~)?[A-Z][a-z]{2}$/.test(w)));
+  const others = Math.max(words.length > 3 ? 1 : 0, codes > 1 ? Math.floor(words.length / 2) : 0, pair ? 1 : 0);
   return codes > 0 && codes + ends >= words.length - others && words.every((w) => w.length <= 6) ? words : null;
 }
 
