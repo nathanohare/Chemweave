@@ -68,7 +68,7 @@ import { changeName, changesIn, countChanges, decide, decideEverywhere, goneInVi
 import { highlightUnder } from '../document/ink-highlight';
 import { PageInk, type InkPens } from './page-ink';
 import { drawThings, type InkThing } from '../ai/ink-draw';
-import { addInk, drawingForInk, inkObjectLine, inkObjectLook, inkOnPages, isInkObject, moveInk, recolorInk, removeInk, type WithCaret } from '../document/ink-objects';
+import { addInk, byPage, drawingsForInk, inkObjectLine, inkObjectLook, inkOnPages, isInkObject, moveInk, ontoPage, recolorInk, removeInk, type WithCaret } from '../document/ink-objects';
 import { lineNear } from '../design/ink';
 import { PROTECT_REFUSED } from '../document/protect';
 import { combineDocuments, compareDocuments } from '../document/compare';
@@ -142,6 +142,7 @@ import { coverPic } from './cover-thumbs';
 import { COVER_ACCENTS } from './doc-insert-ui';
 import { GO_TO_KINDS, goToOffset, similarRanges, type GoToKind } from '../document/goto';
 import { DocIndexUI } from './doc-index-ui';
+import { shownFigure } from '../document/shown-figure';
 import { lookOfTable } from '../document/table-styles';
 import type { TableLook } from '../model';
 import { BREAK_NAMES, changeSection, differentFirstPage, firstPageOf, hasOddEven, newBreak, pageNumText, sectionAt, sectionsOf, setOddEven, type Section, type SectionPatch } from '../document/sections';
@@ -2868,7 +2869,9 @@ export class DocumentMode {
         const clip: OwnCopy = { runs: sel.runs.map((r) => { if (!r.cmt) return r; const { cmt: _, ...rest } = r; return rest; }), paras: sel.paras, objects, references: [], from: this.docKey(f) };
         this.clipFigure = null;
         const host = this.host;
-        const told = host.copyDrawingTold ? host.copyDrawingTold(o.contents, f.t.drawingStyle) : host.copyDrawing(o.contents, f.t.drawingStyle).then((message) => ({ message, onClipboard: true }));
+        // (a flipped one as it is shown: another program, or the Canvas, gets no flip with it)
+        const shown = !!o.flipH === !!o.flipV ? o.contents : shownFigure(o, f.t.drawingStyle).contents();
+        const told = host.copyDrawingTold ? host.copyDrawingTold(shown, f.t.drawingStyle) : host.copyDrawing(shown, f.t.drawingStyle).then((message) => ({ message, onClipboard: true }));
         void told.then(({ message, onClipboard }) => {
           const stamp = host.lastCopyStamp?.() ?? 0;
           if (stamp) this.clipFigure = { stamp, clip };
@@ -3425,19 +3428,23 @@ export class DocumentMode {
     }, pens);
   }
 
-  /** Convert Ink with AI: what was read from ink as one drawing in its place, in front of the text. */
+  /** Convert Ink with AI: what was read from ink as a drawing in its place, one for each page it is on, in front of the text. */
   convertInk(things: InkThing[], ink: number[]): boolean {
     const f = this.file;
     if (!f || !this.canInk()) return false;
-    const doc = new Doc();
-    doc.style = { ...f.t.drawingStyle };
-    doc.edit('Convert Ink', () => { drawThings(doc, things); });
-    const contents = doc.contents(), box = figures.record(contents, f.t.drawingStyle).pic?.box, ed = f.ed, lay = f.layout(), was = f.t;
-    if (!box) return false;
-    // (one wider than the text is shown as wide as that: its middle stays where the ink's was)
-    const k = Math.min(1, lay.textW / (box.x2 - box.x1)), x = (box.x1 + box.x2) / 2, y = (box.y1 + box.y2) / 2;
-    const at = { x1: x + (box.x1 - x) * k, y1: y + (box.y1 - y) * k, x2: x + (box.x2 - x) * k, y2: y + (box.y2 - y) * k };
-    const d = drawingForInk({ t: was, anchor: ed.anchor, focus: ed.focus }, lay, ink, contents, at);
+    const ed = f.ed, lay = f.layout(), was = f.t;
+    const drawings = byPage(lay, things).flatMap(({ page, things: its }) => {
+      const doc = new Doc();
+      doc.style = { ...f.t.drawingStyle };
+      doc.edit('Convert Ink', () => { drawThings(doc, its); });
+      const contents = doc.contents(), box = figures.record(contents, f.t.drawingStyle).pic?.box;
+      if (!box) return [];
+      // (one wider than the text is shown as wide as that: its middle stays where the ink's was, unless it would pass the edge of the page there)
+      const k = Math.min(1, lay.textW / (box.x2 - box.x1)), x = (box.x1 + box.x2) / 2, y = (box.y1 + box.y2) / 2;
+      return [{ contents, box: ontoPage({ x1: x + (box.x1 - x) * k, y1: y + (box.y1 - y) * k, x2: x + (box.x2 - x) * k, y2: y + (box.y2 - y) * k }, page) }];
+    });
+    if (!drawings.length) return false;
+    const d = drawingsForInk({ t: was, anchor: ed.anchor, focus: ed.focus }, lay, ink, drawings);
     this.stayPut(() => ed.update(d.t, 'Convert Ink', d.anchor, d.focus));
     // (a protected document turned it away, and said so)
     if (f.t === was) return false;

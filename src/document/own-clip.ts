@@ -111,7 +111,7 @@ const float = obj({
   wrap: oneOf('square', 'topBottom', 'behind', 'front'), side: oneOf('bothSides', 'left', 'right'), x: num(), y: num(),
   xFrom: oneOf('margin', 'page'), yFrom: oneOf('para', 'margin', 'page'), align: oneOf('left', 'center', 'right'),
   gap: num(0, 1000), gapTop: num(0, 1000), gapBottom: num(0, 1000), gapRight: num(0, 1000), z: int(-FAR, FAR), group: int(0, FAR),
-  name: 'str', hidden: 'bool', inline: 'bool', effect: sides,
+  name: 'str', hidden: 'bool', inline: 'bool', past: 'bool', effect: sides,
 }, 'wrap', 'x', 'y');
 const crop = obj({ l: num(0, 1), t: num(0, 1), r: num(0, 1), b: num(0, 1) }, 'l', 't', 'r', 'b');
 const point = list(num(), 2);
@@ -150,7 +150,7 @@ const drawing = obj({
   frame: box, rot: num(-360, 360), flipH: 'bool', flipV: 'bool', fromPicture,
 }, 'kind', 'contents');
 const textbox = obj({
-  kind: oneOf('textbox'), runs, paras, w: num(1), h: num(1), fill: 'str', look: figureLook, wfill: 'str', geo: geoId, clear: num(0, 1),
+  kind: oneOf('textbox'), runs, paras, w: num(1), h: num(1), fill: 'str', look: figureLook, wfill: 'str', geo: geoId, clear: num(0, 1), pen: oneOf('pen', 'highlighter'),
   // (a text box floats: one whose place doesn't read goes at the left of the paragraph it is pasted into)
   float: { make: (v) => rebuild(v, float) ?? { wrap: 'square', x: 0, y: 0 } },
 }, 'kind', 'runs', 'w', 'float');
@@ -195,7 +195,7 @@ const KINDS: Record<string, Spec> = {
   tof: obj({ kind: oneOf('tof'), name: 'str' }, 'kind', 'name'),
   math: obj({ kind: oneOf('math'), tex: 'str', revs: { list: 'str', max: 100_000 } }, 'kind', 'tex'),
   field: obj({ kind: oneOf('field'), code: oneOf('date', 'time', 'createdate', 'savedate', 'printdate', 'author', 'title', 'subject', 'keywords', 'company', 'filename', 'page', 'numpages', 'ref', 'pageref', 'abovebelow', 'word', 'hidden'), format: 'str', target: 'str', instr: 'str', text: 'str' }, 'kind', 'code'),
-  index: obj({ kind: oneOf('index'), cols: int(1, 4), right: 'bool', letters: 'bool' }, 'kind'),
+  index: obj({ kind: oneOf('index'), cols: int(1, 4), right: 'bool', letters: 'bool', sep: 'str' }, 'kind'),
   toa: obj({ kind: oneOf('toa'), cat: int(0, 1000), passim: 'bool' }, 'kind', 'cat'),
   form: obj({ kind: oneOf('form'), type: oneOf('text', 'check', 'drop'), name: 'str', value: 'str', checked: 'bool', items: list('str', 1000), help: 'str' }, 'kind', 'type'),
   si: obj({ kind: oneOf('si'), what: oneOf('id', 'label', 'page'), key: 'str', text: 'str' }, 'kind', 'what', 'key', 'text'),
