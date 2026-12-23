@@ -613,8 +613,10 @@ export function changeCase(runs: TextRun[], start: number, end: number, mode: Ca
   const text = plainText(runs);
   // where a sentence or a word starts (looking back before the selection, so a word half selected isn't capitalised in the middle)
   const isLetter = (ch: string | undefined) => !!ch && /[\p{L}\p{N}]/u.test(ch);
+  // (the character before an offset, past accents typed as characters of their own: at most 32, so a long run of them is read once)
+  const before = (g: number): number => { let k = g - 1; while (k > g - 33 && /\p{M}/u.test(text[k] ?? '')) k--; return k; };
   // inside a word: after a letter, or after an apostrophe that follows a letter (don't), but not after an opening quote ('hello')
-  const inWord = (g: number): boolean => isLetter(text[g - 1]) || (/['’]/.test(text[g - 1] ?? '') && isLetter(text[g - 2]));
+  const inWord = (g: number): boolean => isLetter(text[before(g)]) || (/['’]/.test(text[g - 1] ?? '') && isLetter(text[before(g - 1)]));
   const sentenceStart = (i: number): boolean => {
     let k = i - 1;
     while (k >= 0 && /[ \t"“'‘(]/.test(text[k])) k--;
