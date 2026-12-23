@@ -12,6 +12,7 @@ import { compoundText, emptyLibrary, parseLibrary } from '../../src/library/libr
 import * as structures from '../../src/library/structures';
 import { bracketsAround } from '../../src/objects';
 import { Doc } from '../../src/model';
+import type { PolymerSmiles } from '../../src/chem/polymer-smiles';
 import * as window_ from '../../src/ui/compound-library';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -39,9 +40,12 @@ function chain(labels: (string | null)[], brackets: [from: number, to: number, l
 }
 const PE: [(string | null)[], [number, number, string][]] = [[null, null, null, null], [[1, 2, 'n']]];
 
+/** The polymer writer (found by name, so this file also runs on code from before it was there, and fails there for what that code does). */
+const written = import.meta.glob<typeof import('../../src/chem/polymer-smiles')>('../../src/chem/polymer-smiles.ts');
+const polymerSmiles = async (form: Parameters<typeof import('../../src/chem/polymer-smiles').polymerSmiles>[0], engine: (mol: string) => Promise<string | null>): Promise<PolymerSmiles | null> => (await Object.values(written)[0]!()).polymerSmiles(form, engine);
+
 /** What the library and the file index make of a drawing's one structure. */
 async function polymerOf(doc: Doc) {
-  const { polymerSmiles } = await import('../../src/chem/polymer-smiles');
   const [f] = structures.foundIn(doc, { kind: 'drawing' });
   return f.polymer ? polymerSmiles(f.polymer, toSmiles) : null;
 }
@@ -81,8 +85,7 @@ describe('decision: a polymer in the Compound Library and in files', () => {
   it('is not butane: a search finds it by its repeat unit only', async () => {
     const file = (doc: Doc, path: string) => ({ path, size: 1, modified: 1, doc });
     const files = [file(chain(...PE), '/polyethylene.cdxml'), file(chain([null, null, null, null], []), '/butane.cdxml'), file(chain([null, null, null, 'OH'], [[1, 2, 'n']]), '/other ends.cdxml')];
-      const { polymerSmiles } = await import('../../src/chem/polymer-smiles');
-    const search = async (query: string, mode: index.SearchMode, unit?: string) => (await index.searchFiles(files, query, mode, index.emptyIndex(), {
+      const search = async (query: string, mode: index.SearchMode, unit?: string) => (await index.searchFiles(files, query, mode, index.emptyIndex(), {
       read: async (p) => new TextEncoder().encode(p),
       found: async (_, p) => structures.foundIn(files.find((f) => f.path === p)!.doc, { kind: 'drawing' }),
       smiles: (mbs) => Promise.all(mbs.map(toSmiles)),
