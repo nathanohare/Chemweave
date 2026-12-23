@@ -5,6 +5,7 @@
 // Offsets count characters of the plain text, with each line break (between paragraphs)
 // counting as one. `anchor` is where a selection started and `focus` where it ends (the caret).
 
+import { UNSEEN } from './graphemes';
 import type { Justify, ParaStyle, TextRun } from '../model';
 import type { Rect } from '../geom';
 import * as rt from '../richtext';
@@ -42,8 +43,6 @@ export type Move = 'left' | 'right' | 'wordLeft' | 'wordRight' | 'up' | 'down' |
 /** What changed, for whoever is listening (the screen redraws, the bar updates). */
 export type ChangeKind = 'text' | 'selection';
 
-/** Characters with no width that don't end a word: a soft hyphen, the joiners, word joiner and byte order mark (a zero width space does: it is where a line may break). */
-const UNSEEN = /[\u00ad\u200c\u200d\u2060\ufeff]/;
 /** Is the unit at a place part of a word? A half of a letter beyond the basic plane (𝑥) is, and an accent or a character with no width when its letter is (not the mark that makes ❤ an emoji). */
 function isWordChar(text: string, i: number): boolean {
   // (from the first half of a mark beyond the basic plane, a variation selector's, to its second)

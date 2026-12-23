@@ -705,7 +705,7 @@ export class DocLayouter {
       const heads = Object.values(t.objects).flatMap((o) => (o.kind === 'toc' ? tocWithLeftOut(t, o.levels, lay.fields) : o.kind === 'tof' ? tofEntries(t, o.name, lay.fields) : []));
       const left = new Map(heads.filter((e) => e.left).map((e) => [leftKey(e), leftPage(t, lay, e)]));
       const listed = pageOfPlace(this.tocPages, this.innerPages), found = pageOfPlace(now, inner);
-      const settled = heads.every((e) => (e.left ? this.leftPages.get(leftKey(e)) === left.get(leftKey(e)) : listed(e.para, e.at) === found(e.para, e.at))) && marked.every((m) => listed(m.para, m.at) === found(m.para, m.at)) && (!marked.length || [...ends].every(([id, x]) => this.notePages.get(id) === x)) && (!paged || (now.every((x, i) => this.tocPages[i] === x) && [...inner].every(([k, x]) => this.innerPages.get(k) === x) && this.pageCount === lay.pages.length + pagesLeftOut(t)));
+      const settled = heads.every((e) => (e.left ? this.leftPages.get(leftKey(e)) === left.get(leftKey(e)) : listed(e.para, e.at) === found(e.para, e.at))) && marked.every((m) => listed(m.para, m.at) === found(m.para, m.at) && listed.sheet?.(m.para, m.at) === found.sheet?.(m.para, m.at)) && (!marked.length || [...ends].every(([id, x]) => this.notePages.get(id) === x)) && (!paged || (now.every((x, i) => this.tocPages[i] === x) && [...inner].every(([k, x]) => this.innerPages.get(k) === x) && this.pageCount === lay.pages.length + pagesLeftOut(t)));
       if (settled) break;
       this.tocPages = now;
       this.leftPages = left;

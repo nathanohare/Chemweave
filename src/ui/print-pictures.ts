@@ -104,9 +104,12 @@ function picturesInStyles(svg: string): StylePicture[] {
     // (its first letter can be after a backslash of its own)
     return k < 0 ? undefined : { kind: kind.toLowerCase(), at: open - before.length + (before[k - 1] === '\\' && before[k - 2] !== '\\' ? k - 1 : k) };
   };
-  let past = 0;
+  // (a name or an apostrophe in a comment is nothing; "/*" in a text or an address starts none)
+  const comments = [...svg.matchAll(/"(?:[^"\\\n]|\\[^])*"|'(?:[^'\\\n]|\\[^])*'|url\([^)\s"'(]*|\/\*[^]*?(?:\*\/|$)/gi)].filter((m) => m[0].startsWith('/*')).map((m) => [m.index, m.index + m[0].length]);
+  let past = 0, told = 0;
   for (let open = svg.indexOf('('); open >= 0; open = svg.indexOf('(', open + 1)) {
-    const name = open < past ? undefined : nameAt(open);
+    while (told < comments.length && comments[told][1] <= open) told++;
+    const name = open < past || comments[told]?.[0] < open ? undefined : nameAt(open);
     if (!name) continue;
     let i = open + 1;
     if (name.kind === 'url') { past = readUrl(name.at, i); continue; }

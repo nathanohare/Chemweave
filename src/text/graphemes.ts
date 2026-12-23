@@ -14,3 +14,6 @@ export function charactersOf(s: string): string[] {
   const g = graphemes();
   return g ? Array.from(g.segment(s), (x) => x.segment) : [...s];
 }
+
+/** Characters that show nothing inside a word and don't end it: an optional hyphen, the joiners and a zero width no-break space (a zero width space does end it: a line may break there). */
+export const UNSEEN = /^[\u00ad\u200c\u200d\u2060\ufeff]/;
