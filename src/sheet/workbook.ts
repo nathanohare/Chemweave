@@ -772,8 +772,13 @@ export class Sheet {
   }
 
   /** What a cell typed into an empty one starts with: its block's formatting, else its row's, else its column's. */
-  private emptyStyle(row: number, col: number): CellStyle | undefined {
+  emptyStyle(row: number, col: number): CellStyle | undefined {
     return this.rangeStyleAt(row, col) ?? this.lineStyle(row, col);
+  }
+
+  /** The style a cell without one of its own needs to look at (row, col) as it did where it was, given what an empty cell there starts with (`look`); undefined where it needs none. */
+  lookMoved(look: CellStyle | undefined, row: number, col: number): CellStyle | undefined {
+    return sameStyle(look, this.emptyStyle(row, col)) ? undefined : look ?? this.plainLook;
   }
 
   /** Show a temporary conditional-format preview without mutating `condFormats` (null clears it). */
@@ -3031,10 +3036,18 @@ export class Sheet {
     // (a line that stays where it is is left alone: rewriting it would drop the row height Excel fitted it to)
     const stays = (i: number) => blocks[i].line === dest[i];
     if (sparse) {
+      const dests = new Set(dest);
       for (const [i, { line }] of blocks.entries()) {
         if (stays(i)) continue;
         if (isHidden(line)) { if (across) this.setColHidden(line, false); else this.setRowHidden(line, false); }
-        for (let j = 0; j < width; j++) { const [row, col] = at(line, j); if (this.cell(row, col)) this.setCell(row, col, undefined); if (this.noteAt(row, col)) this.setNote(row, col, undefined); }
+        for (let j = 0; j < width; j++) {
+          const [row, col] = at(line, j);
+          // (an empty line comes here: its cells have the look of the column they stay in, or none, not that of the row filled whole here)
+          const filled = across ? this.colStyles.has(col) && !this.rowStyles.has(row) : this.rowStyles.has(row);
+          const look = filled && !this.rangeStyleAt(row, col) && !dests.has(line) ? (across ? undefined : this.colStyles.get(col)) ?? this.plainLook : undefined;
+          if (this.cell(row, col) || look) this.setCell(row, col, look ? { style: look } : undefined);
+          if (this.noteAt(row, col)) this.setNote(row, col, undefined);
+        }
       }
     }
     blocks.forEach(({ line: from, cells, looks, notes }, i) => {
@@ -3045,7 +3058,7 @@ export class Sheet {
         const [row, col] = at(to, j);
         const input = c?.input?.startsWith('=') ? shiftFormula(c.input, across ? 0 : to - from, across ? to - from : 0) : c?.input;
         // (what a cell shows of its row or column filled whole goes with it, and it takes none of the look of the ones it comes to)
-        const style = c?.style ?? (sameStyle(looks[j], this.emptyStyle(row, col)) ? undefined : looks[j] ?? this.plainLook);
+        const style = c?.style ?? this.lookMoved(looks[j], row, col);
         this.setCell(row, col, c ? { ...c, input, style } : style ? { style } : undefined);
         // notes move with their rows, as in Excel
         this.setNote(row, col, notes[j]);
@@ -3548,6 +3561,14 @@ export class Workbook {
     if (at < 0 || this.sheetNamed(name)) return [];
     const i = this.sheets.indexOf(this.sheetNamed(name.slice(0, at)) as Sheet), j = this.sheets.indexOf(this.sheetNamed(name.slice(at + 1)) as Sheet);
     return i < 0 || j < 0 ? [] : this.sheets.slice(Math.min(i, j), Math.max(i, j) + 1);
+  }
+
+  /** What a reference's sheet part that names no sheet lacks: the end of a span (Jan:Mar) that isn't there, or the whole of it. */
+  private missingSheet(name: string): string {
+    const at = name.indexOf(':');
+    if (at < 0) return name;
+    const [a, b] = [name.slice(0, at), name.slice(at + 1)];
+    return this.sheetNamed(a) ? b : this.sheetNamed(b) ? a : name;
   }
 
   /** "Sheet2", "Sheet3"… not yet used. */
@@ -4069,7 +4090,7 @@ export class Workbook {
       if (own.has(i)) continue;
       if (t.t === 'fn' && !BUILT_IN.has(t.v.toUpperCase()) && !this.nameFor(t.v, home)) return `there is no function called ${t.v}`;
       if (t.t === 'name' && !this.nameFor(t.v, home)) return `there is no name or cell called ${t.v}`;
-      if (t.t === 'ref' && t.v.sheet !== undefined && !this.sheetNamed(t.v.sheet) && !this.sheetsSpanned(t.v.sheet).length) return `there is no sheet called ${t.v.sheet}`;
+      if (t.t === 'ref' && t.v.sheet !== undefined && !this.sheetNamed(t.v.sheet) && !this.sheetsSpanned(t.v.sheet).length) return `there is no sheet called ${this.missingSheet(t.v.sheet)}`;
     }
     return null;
   }

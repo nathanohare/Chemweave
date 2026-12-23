@@ -343,6 +343,8 @@ export function leastSquares(y: number[], xs: number[][], constant: boolean): Fi
     return distinctValues(xs.map((row) => row[j])) < 2;
   };
   for (let c = 0; c < k; c++) {
+    // (with x too large for its sums, no column can be told from another)
+    if (lost) break;
     if (!(A[c][c] > 0) || constantColumn(c) || Math.abs(M[c][c]) <= 1e-12 * A[c][c]) { dropped[c] = true; continue; }
     const piv = M[c][c];
     for (let j = 0; j < k; j++) { M[c][j] /= piv; inv[c][j] /= piv; }
@@ -368,7 +370,7 @@ export function leastSquares(y: number[], xs: number[][], constant: boolean): Fi
   }
   const ssreg = sstot - ssresid;
   const s2 = df > 0 ? ssresid / df : NaN;
-  const se = coef.map((_, a) => (dropped[a] ? 0 : Math.sqrt(s2 * inv[a][a])));
+  const se = coef.map((_, a) => (lost ? NaN : dropped[a] ? 0 : Math.sqrt(s2 * inv[a][a])));
   let seIntercept = NaN;
   if (constant) {
     // var(b) = s²(1/n + mx' (X'X)⁻¹ mx)

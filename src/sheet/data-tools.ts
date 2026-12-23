@@ -1277,6 +1277,7 @@ function moveRowsUp(s: Sheet, R: Range, keep: number[]): void {
   const lines = keep.map((row) => ({
     row,
     cells: Array.from({ length: width }, (_, j) => s.cell(row, R.c1 + j)),
+    looks: Array.from({ length: width }, (_, j) => s.emptyStyle(row, R.c1 + j)),
     notes: Array.from({ length: width }, (_, j) => s.noteAt(row, R.c1 + j)),
   }));
   for (let r = R.r1; r <= R.r2; r++) {
@@ -1292,7 +1293,9 @@ function moveRowsUp(s: Sheet, R: Range, keep: number[]): void {
       }
       const c = line.cells[j];
       const input = c?.input?.startsWith('=') ? shiftFormula(c.input, r - line.row, 0) : c?.input;
-      s.setCell(r, col, c ? { ...c, input } : undefined);
+      // (with the look it had from its row or column filled whole, and none of that of the row it comes to)
+      const style = c?.style ?? s.lookMoved(line.looks[j], r, col);
+      s.setCell(r, col, c ? { ...c, input, style } : style ? { style } : undefined);
       s.setNote(r, col, line.notes[j]);
     }
   }

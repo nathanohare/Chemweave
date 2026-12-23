@@ -3,7 +3,7 @@
 // differences (which moving-average and smoothing reports use for their standard errors) and
 // percent rank.
 
-import { Arg, FnDef, asBlock, numArg, numbers, omitted, meanOf, pairs, scalar } from './args';
+import { Arg, FnDef, asBlock, numArg, numbers, omitted, offMean, pairs, scalar } from './args';
 import { chiCdf, chiInv, chiPdf, chiTail, fCdf, fPdf, fTail, fInvTail } from './stats';
 import { kurtOf, modeOf, skewOf } from './analysis-tools';
 import { CellError, ERR, Value, isError, toBool } from './values';
@@ -112,9 +112,9 @@ const covariance = (sample: boolean): FnDef => ({
     if (isError(p)) return p;
     const n = p.n;
     if (n < (sample ? 2 : 1)) return ERR.div0('Needs more pairs of numbers');
-    const mx = meanOf(p.xs, p.ns), my = meanOf(p.ys, p.ns);
+    const X = offMean(p.xs, p.ns).off, Y = offMean(p.ys, p.ns).off;
     let s = 0;
-    for (let i = 0; i < p.ns.length; i++) s += p.ns[i] * (p.xs[i] - mx) * (p.ys[i] - my);
+    for (let i = 0; i < p.ns.length; i++) s += p.ns[i] * X[i] * Y[i];
     return s / (sample ? n - 1 : n);
   },
 });

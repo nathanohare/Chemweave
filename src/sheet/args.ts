@@ -250,6 +250,16 @@ export function meanOf(xs: number[], ns: number[]): number {
   return s / n;
 }
 
+/**
+ * How far each number is from the mean of them all (`ns` of each), and that mean, both taken from the first number on: the mean of
+ * numbers near 1E15 can fall between those that can be held, but their differences are exact.
+ */
+export function offMean(xs: number[], ns: number[]): { mean: number; off: number[] } {
+  if (!xs.length) return { mean: NaN, off: [] };
+  const first = xs[0], from = xs.map((x) => x - first), m = meanOf(from, ns);
+  return { mean: first + m, off: from.map((d) => d - m) };
+}
+
 /** Every value of an argument, row by row (only the cells a block holds). */
 export function flat(a: Arg): Value[] {
   return isBlock(a) ? a.block.flat() : [a];

@@ -6,8 +6,8 @@
 import { tokenize, type Node, type RefToken } from './formula';
 import { MAX_COLS, MAX_ROWS, cellName, colOf, keyOf, rowOf, type Range } from './refs';
 import { CellError, ERR, Value, compareValues, isError, sigFigs15, toBool, toNumber, toText } from './values';
-import { Arg, Block, FnDef, Fn, LambdaValue, argsFrom, argsLike, array, at, eachNumber, firstError, isBlock, isMulti, lift, markEmptySlots, numArg, numbers, omitted, optNumber, meanOf, pairs, pastHeld, rowsOf, scalar } from './args';
-import { ARRAY_FUNCTIONS } from './fn-array';
+import { Arg, Block, FnDef, Fn, LambdaValue, argsFrom, argsLike, array, at, eachNumber, firstError, isBlock, isMulti, lift, markEmptySlots, numArg, numbers, omitted, optNumber, offMean, pairs, pastHeld, rowsOf, scalar } from './args';
+import { ARRAY_FUNCTIONS, partOf } from './fn-array';
 import { DATE_FUNCTIONS, DATE_LIFTED } from './fn-date';
 import { CRITERIA_FUNCTIONS, WildcardTooLong } from './fn-criteria';
 import { LOOKUP_FUNCTIONS, chooseIndex, indexPlace, xlookupPlace } from './fn-lookup';
@@ -397,10 +397,10 @@ const lineStat = (f: (p: { n: number; slope: number; intercept: number; sxx: num
   if (isError(p)) return p;
   const { xs: ys, ys: xs, ns, n } = p;
   if (n < 2) return ERR.div0('Needs at least two pairs of numbers');
-  const mx = meanOf(xs, ns), my = meanOf(ys, ns);
+  const { mean: mx, off: X } = offMean(xs, ns), { mean: my, off: Y } = offMean(ys, ns);
   let sxx = 0, syy = 0, sxy = 0;
   for (let i = 0; i < ns.length; i++) {
-    const k = ns[i], x = xs[i] - mx, y = ys[i] - my;
+    const k = ns[i], x = X[i], y = Y[i];
     sxx += k * x ** 2; syy += k * y ** 2; sxy += k * x * y;
   }
   if (sxx === 0) return ERR.div0('The x values are all the same');
@@ -726,6 +726,8 @@ function byLine(args: Arg[], byRow: boolean): Arg {
 
 /** Does argument k (from 0) of a function take one value (rather than a block of cells)? */
 export function takesOneValue(name: string, k: number): boolean {
+  // (DUPLICATE's second is the cells to look in)
+  if (name === 'DUPLICATE') return k === 0;
   // (the chemistry functions: a compound, then what to give of it)
   if (Object.hasOwn(PROPERTIES, name) || Object.hasOwn(ISOTOPE_FUNCTIONS, name) || name === 'HAMMETT') return true;
   const which = Object.hasOwn(LIFTED, name) ? LIFTED[name] : 0;
@@ -1090,6 +1092,13 @@ function pickedRef(args: Arg[], r: RefToken): RefToken | undefined {
   return rangeRef(r.sheet, { r1: place.r ? row : R.r1, c1: place.c ? col : R.c1, r2: place.r ? row : R.r2, c2: place.c ? col : R.c2 });
 }
 
+/** The cells TAKE or DROP gives of the block `r` with these arguments. */
+function partRef(take: boolean, args: Arg[], r: RefToken): RefToken | undefined {
+  if (r.broken || r.spill || args.some((a, i) => i > 0 && isMulti(a))) return undefined;
+  const R = refRange(r), of = partOf(take, args, R.r2 - R.r1 + 1, R.c2 - R.c1 + 1);
+  return isError(of) ? undefined : rangeRef(r.sheet, { r1: R.r1 + of.r1, c1: R.c1 + of.c1, r2: R.r1 + of.r2 - 1, c2: R.c1 + of.c2 - 1 });
+}
+
 /** The cells of the range it returns from that XLOOKUP gives with these arguments, or what its "if not found" is a reference to. */
 function lookedUpRef(args: Arg[], refs: Given[]): RefToken | undefined {
   // (looking for several values gives an array)
@@ -1127,10 +1136,12 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
     if (named instanceof LambdaValue) return callLambda(named, argNodes, host);
     return plain(ERR.name(`${name} is not a function Chemweave knows`));
   }
-  // INDEX and XLOOKUP give back a reference to the cells they pick (found only if something asks for it)
-  const kept: Kept | undefined = name === 'INDEX' || name === 'XLOOKUP' ? { args: [], refs: [] } : undefined;
+  // INDEX, XLOOKUP, TAKE and DROP give back a reference to the cells they pick (found only if something asks for it)
+  const part = name === 'TAKE' || name === 'DROP';
+  const kept: Kept | undefined = part || name === 'INDEX' || name === 'XLOOKUP' ? { args: [], refs: [] } : undefined;
   const single = { of: false }, v = plain(callEager(name, def, argNodes, host, single, kept));
   if (single.of && !isMulti(v)) given = 'array';
+  else if (part && kept?.args.length) given = () => { const r = known(kept.refs[0]); return r && partRef(name === 'TAKE', kept.args, r); };
   else if (kept?.args.length) given = name === 'INDEX' ? () => { const r = known(kept.refs[0]); return r && pickedRef(kept.args, r); } : () => lookedUpRef(kept.args, kept.refs);
   return v;
 }
@@ -1235,9 +1246,10 @@ function eachCompound(argNodes: Node[], host: EvalHost, one: (from: CompoundSour
     if (first.v.sheet !== undefined && !host.hasSheet(first.v.sheet)) return noSheet(first.v.sheet, host);
     from = { sheet: first.v.sheet, row: first.v.a.row, col: first.v.a.col };
   } else {
-    const v = evalNode(first, host);
+    const v = evalNode(first, host), cell = isMulti(v) ? undefined : oneCell(given);
     if (isError(v)) return v;
-    from = isMulti(v) ? v : { value: scalar(v) };
+    // (a cell INDEX, IF or a name of MAP's hands on is read as the cell it is: it may hold a drawn structure)
+    from = isMulti(v) ? v : cell ? { sheet: cell.sheet, row: cell.a.row, col: cell.a.col } : { value: scalar(v) };
   }
   const extra = argNodes.slice(1).map((a) => { const v = evalNode(a, host); return isMulti(v) ? v : scalar(v); });
   if (!('block' in from) && !extra.some(isMulti)) return one(from, extra as Value[]);
