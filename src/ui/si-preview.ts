@@ -219,6 +219,8 @@ export class SiPreview {
 
   constructor(readonly host: HTMLElement, private readonly api: SiPreviewHost) {
     this.view = new DocView(host);
+    // (beside the project: it fits its width, and Synchronous Scrolling follows the wheel)
+    this.view.wheelBySettings = false;
     this.view.overlay = () => this.overlay();
     // the flags and comments, as cards beside the pages (as Word's comments)
     this.comments = new DocComments(host, this.view, {

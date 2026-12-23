@@ -16,7 +16,7 @@ import { isBuiltInName, nameProblem, type DefinedName } from '../sheet/names';
 import { kids, kid, unzipPackage, PackageError } from './ooxml';
 import { textInput } from './xlsx';
 import { readTyped } from '../sheet/values';
-import { DEFAULT_COL_W } from '../sheet/layout';
+import { DEFAULT_COL_W, MAX_LINE_PX } from '../sheet/layout';
 import { LINK_COLOUR, linkFromTarget } from '../links';
 import { allowedLink } from '../text/own-copy';
 
@@ -35,7 +35,7 @@ export function lengthPx(v: string | null): number | null {
   if (!m) return null;
   const n = Number(m[1]);
   const perInch = { cm: 2.54, mm: 25.4, in: 1, pt: 72, pc: 6, px: 96 }[m[2] as 'cm']!;
-  return Math.round((n / perInch) * 96);
+  return Math.min(Math.round((n / perInch) * 96), MAX_LINE_PX);
 }
 
 /**

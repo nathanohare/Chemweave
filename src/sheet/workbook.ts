@@ -14,12 +14,12 @@ import type { KeptSheetOle } from '../io/xlsx-ole';
 import { shiftOle } from './ole-anchor';
 import type { RowMoves } from './row-moves';
 import type { Contents } from '../model';
-import type { DocStyle } from '../style';
-import { ACS_1996 } from '../style';
+import type { DocStyle, PasteAnswers } from '../style';
+import { ACS_1996, ANSWERS_STEP, keepAnswers } from '../style';
 import { Chart, mapChartRefs } from './chart';
 import { Dashboard, mapDashboardRefs, renameTableInDashboard } from './dashboard';
 import { type RefToken, Node, parseFormula, shiftFormula, shiftTree, adjustFormula, adjustRef, mapRefs, moveNameRef, moveNameRefWith, nameRefAt, nameTreeAt, refText, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, tokenize, type Token } from './formula';
-import { FUNCTION_NAMES, SeveralSheets, evaluate, evaluateArg, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
+import { FUNCTION_NAMES, SeveralSheets, evaluate, evaluateArg, giveRef, givenRef, oneOfArray, type Given, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
 import { Arg, isBlock, isMulti, rowsOf } from './args';
 import { BlockCache } from './block-cache';
 import { anyWithin } from '../sorted';
@@ -645,6 +645,8 @@ export class Sheet {
   spillOwner = new Map<number, number>();
   /** Arrays that couldn't spill (#SPILL!), and the cells they need. */
   spillWanted = new Map<number, Range>();
+  /** The cells whose formula gives an array of one value (=SEQUENCE(1), a FILTER with one match): nothing spills, and A1# is the cell itself. */
+  oneCellArrays = new Set<number>();
 
   constructor(public wb: Workbook, public name: string) {}
 
@@ -2188,11 +2190,11 @@ export class Sheet {
     // (the copied cells' notes take the place of the ones there, and a cell copied without one leaves none, as in Excel;
     // text from another program has no notes to give)
     if (what === 'all' && !block.foreign && (block.origin || block.moved)) this.clear(target, 'notes');
-    // the copied cells' formatting takes the place of what was kept for the empty cells there
-    if (what !== 'values') this.cutLayer(target);
-    if (what !== 'values') {
+    // the copied cells' formatting takes the place of what was kept for the empty cells there (text from another program has none to give)
+    if (what !== 'values' && !block.foreign) {
+      this.cutLayer(target);
       this.pasteLines(at, block);
-      if (!block.foreign) this.layPastedPlain(at, block);
+      this.layPastedPlain(at, block);
     }
     /** The copied cell's formatting (a cell past the ones read has none to give). */
     const look = (i: number, j: number, row: number, col: number, st: CellStyle | undefined) => {
@@ -2213,7 +2215,7 @@ export class Sheet {
       if (what === 'values' && (input === undefined || input.startsWith('=')) && block.shown?.[i]?.[j] !== undefined) input = block.shown[i][j];
       else if (input?.startsWith('=') && block.origin) input = shiftFormula(input, row - (block.origin.row + (block.rowFrom?.[i] ?? i)), col - (block.origin.col + (block.colFrom?.[j] ?? j)));
       // (text from another program has no formatting: the cells keep theirs)
-      let style = what === 'values' || block.foreign ? old?.style : look(i, j, row, col, src?.style);
+      let style = what === 'values' || block.foreign ? (old || !input ? old?.style : this.emptyStyle(row, col)) : look(i, j, row, col, src?.style);
       // text pasted from another program is typing (foreignEntry, as Paste Special does): kept as
       // text in a cell formatted as Text, a number with another unit converted or kept as text
       if (block.foreign && input) ({ input, style } = this.foreignEntry(row, col, input, style));
@@ -3342,7 +3344,7 @@ function spillState(s: Sheet, key: number): string {
   const R = s.spills.get(key);
   if (R) return `spills ${R.r2} ${R.c2}`;
   const W = s.spillWanted.get(key);
-  return W ? `blocked ${W.r2} ${W.c2}` : '';
+  return W ? `blocked ${W.r2} ${W.c2}` : s.oneCellArrays.has(key) ? 'one cell' : '';
 }
 
 /** Two values that show the same (errors of the same kind count as the same). */
@@ -3528,9 +3530,16 @@ export class Workbook {
     return this.sheets[this.active];
   }
 
+  /** The place of each sheet as it was last found, by its name in lower case (not taken without a look at the sheet there). */
+  private sheetPlaces = new Map<string, number>();
+
   sheetNamed(name: string): Sheet | undefined {
-    const low = name.toLowerCase();
-    return this.sheets.find((s) => s.name.toLowerCase() === low);
+    const low = name.toLowerCase(), at = this.sheetPlaces.get(low), had = at === undefined ? undefined : this.sheets[at];
+    if (had?.name.toLowerCase() === low) return had;
+    const i = this.sheets.findIndex((s) => s.name.toLowerCase() === low);
+    if (i < 0) { this.sheetPlaces.delete(low); return undefined; }
+    this.sheetPlaces.set(low, i);
+    return this.sheets[i];
   }
 
   /** The sheets a 3-D reference's sheet part (Jan:Mar) names, from first to last; none when it names a sheet of its own, or either end is no sheet. */
@@ -3780,8 +3789,17 @@ export class Workbook {
           if (c.structure) sh.setCell(rowOf(k), colOf(k), { ...c, structure: makeStructure(restyle(c.structure.contents, old)) });
         }
       }
-      this.drawingStyle = { ...next };
+      this.drawingStyle = keepAnswers(next, old);
       this.record({ sheet: null, field: 'drawingStyle', key: 0, before: old, after: this.drawingStyle });
+    });
+  }
+
+  /** The workbook's own answers when a structure is inserted (Settings, or "don't ask again" in the window that asks), as one step. */
+  setPasteAnswers(own: PasteAnswers | undefined): void {
+    const before = this.drawingStyle;
+    this.edit(ANSWERS_STEP, () => {
+      this.drawingStyle = keepAnswers(before, { ...before, pasteAnswers: own });
+      this.record({ sheet: null, field: 'drawingStyle', key: 0, before, after: this.drawingStyle });
     });
   }
 
@@ -4244,6 +4262,7 @@ export class Workbook {
       s.spills = new Map();
       s.spillOwner = new Map();
       s.spillWanted = new Map();
+      s.oneCellArrays = new Set();
       let lastRow = -1, lastCol = -1, lastData = -1;
       for (const [k, c] of s.cells) {
         const r = rowOf(k), col = colOf(k);
@@ -4756,8 +4775,8 @@ export class Workbook {
       sheets.add(s);
       undo.push(journal(s.values));
       undo.push(journal(s.chemistryFailures));
-      const spills = new Map(s.spills), owner = new Map(s.spillOwner), wanted = new Map(s.spillWanted), { lastRow, lastCol } = s;
-      undo.push(() => { s.spills = spills; s.spillOwner = owner; s.spillWanted = wanted; s.lastRow = lastRow; s.lastCol = lastCol; });
+      const spills = new Map(s.spills), owner = new Map(s.spillOwner), wanted = new Map(s.spillWanted), single = new Set(s.oneCellArrays), { lastRow, lastCol } = s;
+      undo.push(() => { s.spills = spills; s.spillOwner = owner; s.spillWanted = wanted; s.oneCellArrays = single; s.lastRow = lastRow; s.lastCol = lastCol; });
     };
     for (const i of inputs) keep(i.s);
     for (const i of plan) keep(g.nodes[i].s);
@@ -5345,7 +5364,10 @@ export class Workbook {
         const a = this.withNames(() => evaluateArg(tree, host));
         const block = s.cells.get(n.key)?.array;
         if (block && block.rows * block.cols > 1) v = this.spill(s, n.key, fillBlock(a, block.rows, block.cols));
-        else v = isMulti(a) && !block ? this.spill(s, n.key, a) : tidyValue(isBlock(a) ? rowsOf(a)[0][0] : a);
+        else {
+          if (!block && !isMulti(a) && oneOfArray(a)) s.oneCellArrays.add(n.key);
+          v = isMulti(a) && !block ? this.spill(s, n.key, a) : tidyValue(isBlock(a) ? rowsOf(a)[0][0] : a);
+        }
       }
     } catch (e) {
       // one formula that fails outright shows an error in its cell rather than stopping every other
@@ -5383,6 +5405,7 @@ export class Workbook {
     }
     s.spills.delete(key);
     s.spillWanted.delete(key);
+    s.oneCellArrays.delete(key);
   }
 
   /**
@@ -5463,7 +5486,7 @@ export class Workbook {
   /** How many times a name was found using itself (a name's answer found inside such a loop isn't kept). */
   private nameLoops = 0;
   /** The names' answers for the formula being worked out now (withNames); null outside one. */
-  private nameMemo: Map<DefinedName, ReturnType<typeof evaluateArg>> | null = null;
+  private nameMemo: Map<DefinedName, { v: ReturnType<typeof evaluateArg>; ref: Given }> | null = null;
   /**
    * Work out one formula (a cell's, or one of conditional formatting, data validation, a dashboard or a preview),
    * each name it uses once: afresh for each formula, as the cells the names read may have changed since the last one.
@@ -5638,14 +5661,15 @@ export class Workbook {
         // each use; one that did, a random number, would have to keep the names that reach it out of this)
         const memo = this.nameMemo;
         const kept = memo?.get(d);
-        if (kept !== undefined) return kept;
+        if (kept) { giveRef(kept.ref); return kept.v; }
         const tree = this.nameTree(d, h!.home);
         if (tree instanceof CellError) return tree;
         this.namesBusy.add(d);
         const loops = this.nameLoops;
         try {
-          const v = evaluateArg(tree, h!, true);
-          if (memo && this.nameLoops === loops) memo.set(d, v);
+          const v = evaluateArg(tree, h!);
+          // (what the name is a reference to goes with its value, for ROW, ROWS and SUMIF)
+          if (memo && this.nameLoops === loops) memo.set(d, { v, ref: givenRef() });
           return v;
         } finally {
           this.namesBusy.delete(d);
@@ -5655,7 +5679,8 @@ export class Workbook {
       spill: (sheet, row, col) => {
         const s = sheetOf(sheet);
         if (!s) return ERR.ref();
-        return s.spills.get(keyOf(row, col)) ?? ERR.ref(`${cellName(row, col)} has no array spilling from it`);
+        const k = keyOf(row, col);
+        return s.spills.get(k) ?? (s.oneCellArrays.has(k) ? { r1: row, c1: col, r2: row, c2: col } : undefined) ?? ERR.ref(`${cellName(row, col)} has no array spilling from it`);
       },
       field: (sheet, row, col, name) => {
         const card = sheetOf(sheet)?.cell(row, col)?.compound;

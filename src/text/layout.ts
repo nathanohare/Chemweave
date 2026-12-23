@@ -853,15 +853,51 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
       }
       return null;
     };
+    // (no line of the paragraph is wider than this)
+    const widest = room + Math.max(0, -firstLine) + 1;
+    /**
+     * In a document, where a word wider than the whole line is cut to go on on the next one, as Word cuts it: after the
+     * last character that fits, one at least, and with no hyphen. Undefined where it isn't cut: a figure, a field or a tab.
+     */
+    const cutWord = (w: Word, room: number): number | undefined => {
+      let be = w.end;
+      while (be > w.start && pText[be - 1] === ' ') be--;
+      let at = w.start, wide = 0;
+      for (let i = segFrom(w.start); i < pSegs.length; i++) {
+        const s = pSegs[i], from = Math.max(w.start, s.start - paraStart), to = Math.min(be, s.start - paraStart + s.text.length);
+        if (from >= be) return undefined;
+        const whole = s.obj !== undefined || s.tab || s.hide;
+        // (a long piece is measured only as far as a line can reach)
+        let end = to;
+        if (!whole) for (let far = 64; from + far < to; far *= 2) if (wide + widthOf(from, from + far) > room + 1e-6) { end = from + far; break; }
+        const all = widthOf(from, end);
+        if (end === to && wide + all <= room + 1e-6) { wide += all; at = to; continue; }
+        if (whole) return at > w.start ? at : undefined;
+        let lo = from, hi = end;
+        while (hi - lo > 1) { const m = (lo + hi) >> 1; if (wide + widthOf(from, m) <= room + 1e-6) lo = m; else hi = m; }
+        // (never within a letter and its accents, or a pair)
+        const inOne = (k: number) => k < be && /^(?:[\uDC00-\uDFFF\u200D\uFE0F]|\p{M})/u.test(pText.slice(k, k + 2)) || pText[k - 1] === '\u200D';
+        while (lo > w.start && inOne(lo)) lo--;
+        if (lo > w.start) return lo;
+        lo = w.start + 1;
+        while (lo < be && inOne(lo)) lo++;
+        return lo < be ? lo : undefined;
+      }
+      return undefined;
+    };
     /** The rest of a word after a break at `at`. */
     const restOf = (w: Word, at: number): Word => {
       let be = w.end;
       while (be > at && pText[be - 1] === ' ') be--;
+      // (of one still far longer than a line, only that it is)
+      for (let far = 256; f.boxes && !hasTabs && at + far < be; far *= 2) { const body = widthOf(at, at + far); if (body > widest) return { start: at, end: w.end, body, spaces: w.spaces }; }
       return { start: at, end: w.end, body: widthOf(at, be), spaces: w.spaces };
     };
     // (a tab is as wide as where it starts on its line makes it: from each new line's start on, they are fitted again)
     let fitted = 0;
     const tabOf = (w: Word): boolean => hasTabs && pText.slice(w.start, w.end).includes('\t');
+    // (the end of the word cut last)
+    let cutEnd = -1;
     let k = 0, w = words[0];
     const again = () => { k = begun!.k; w = begun!.w; fitted = -1; };
     // bounded: each turn takes a word or part of one, or ends a line; a line is begun again only for a greater height of its own
@@ -883,6 +919,14 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
       const give = cur ? squeeze * cur.spc : 0;
       if (cur && cur.full + w.body + trailing(w) - give > lineRoom + 1e-6) {
         const hb = hyphenBreak(w, lineRoom - cur.full + give, lineRoom - cur.full);
+        // (after nothing but the place of a floating figure, a word too long for a line starts on this one)
+        const at = f.boxes && !hb && !cur.full && !tabOf(w) ? cutWord(w, lineRoom) : undefined;
+        if (at !== undefined) {
+          cur.end = at;
+          cur.width = cur.full = widthOf(w.start, at);
+          if (emit()) { cutEnd = w.end; w = restOf(w, at); } else again();
+          continue;
+        }
         if (hb) {
           // the start of the word, and a hyphen, end this line; the rest starts the next
           cur.end = hb.at;
@@ -896,11 +940,20 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
         // a word wider than the whole line (the rest of a broken word, the first word of the
         // paragraph, or a word moved whole to a new line): broken at the last soft hyphen or
         // hyphenation point that fits there, so it doesn't run past the edge
-        const hb = hyphenBreak(w, lineRoom);
+        // (the rest of a word cut before has no hyphenation points of its own, only its writer's hyphens)
+        const at = f.boxes ? cutWord(w, lineRoom) : undefined;
+        const hb = w.end !== cutEnd || at === undefined ? hyphenBreak(w, lineRoom) : pText.slice(w.start, at).includes(SHY) ? softBreak({ ...w, end: at }, lineRoom) ?? null : null;
         if (hb) {
           cur = { start: w.start, end: hb.at, width: hb.width, full: hb.width, spc: 0 };
           begun = { k, w };
           if (emit(hb.hyphen)) w = restOf(w, hb.at); else again();
+          continue;
+        }
+        if (at !== undefined) {
+          const width = widthOf(w.start, at);
+          cur = { start: w.start, end: at, width, full: width, spc: 0 };
+          begun = { k, w };
+          if (emit()) { cutEnd = w.end; w = restOf(w, at); } else again();
           continue;
         }
       }

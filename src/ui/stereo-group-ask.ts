@@ -1,10 +1,52 @@
 // Before a structure is pasted or inserted: when its AND or OR group number is already used in the
 // drawing, ask whether to renumber it or keep the number; and when its compound label is already
 // used there by a different compound, say so (the maintainer's choices, 2026-12-01 and 2026-12-02).
+// Each window can be told not to ask again for the file, and Settings has the answers for the app
+// and for the file (2026-12-23).
 
 import type { Atom, Doc } from '../model';
 import { sharedStereoGroups } from '../io/ole-kept';
+import type { StyleMode } from '../drawing-styles';
+import type { GroupAnswer, PasteAnswers } from '../style';
 import { askChoice } from './ask';
+
+/** What Settings answers, and the file worked in; main.ts fills in the parts about the file. */
+export const pasteQuestions: {
+  groups: GroupAnswer;
+  labels: Record<StyleMode, boolean>;
+  /** The kind of file worked in. */
+  mode: () => StyleMode;
+  /** The file itself: an answer isn't kept in another one brought to the front while the window was open. */
+  at: () => object | null;
+  /** Its own answers; null where a file can't keep any (a structure being drawn for a cell or figure). */
+  file: () => PasteAnswers | null;
+  remember: (own: PasteAnswers) => void;
+} = {
+  groups: 'ask',
+  labels: { drawing: true, slides: true, design: true, document: true, sheet: true },
+  mode: () => 'drawing',
+  at: () => null,
+  file: () => null,
+  remember: () => {},
+};
+
+/** What each kind of file is called in these windows. */
+const FILE_WORD: Record<StyleMode, string> = { drawing: 'drawing', slides: 'presentation', design: 'design', document: 'document', sheet: 'spreadsheet' };
+
+/** The answer to a stereo group number already used: the file's own, else the one in Settings. */
+export const groupAnswer = (): GroupAnswer => pasteQuestions.file()?.groups ?? pasteQuestions.groups;
+
+/** Whether a compound label already used is warned about in this kind of file and this file. */
+export const labelsWarned = (): boolean => pasteQuestions.labels[pasteQuestions.mode()] && pasteQuestions.file()?.labels !== false;
+
+/** The checkbox that keeps an answer for the file, where it can keep one; `ticked` is called when it was on as a choice was picked. */
+function forFile(label: (file: string) => string, ticked: () => void): { label: string; set: (on: boolean) => void } | undefined {
+  const at = pasteQuestions.at();
+  return pasteQuestions.file() ? { label: label(FILE_WORD[pasteQuestions.mode()]), set: (on) => { if (on && pasteQuestions.at() === at) ticked(); } } : undefined;
+}
+
+/** Keep one more answer with the file. */
+const remember = (own: PasteAnswers): void => pasteQuestions.remember({ ...pasteQuestions.file(), ...own });
 
 /** "x", "x and y", "x, y and z" (a long list cut short: the window stays a window). */
 function listed(items: string[]): string {
@@ -21,14 +63,21 @@ function listed(items: string[]): string {
 export async function askStereoGroups(doc: Doc, src: Doc | Iterable<Atom>, what = 'pasted'): Promise<'renumber' | 'keep' | 'cancel'> {
   const shared = sharedStereoGroups(doc, src);
   if (!shared.length) return 'renumber';
-  const one = shared.length === 1;
-  return askChoice<'renumber' | 'keep' | 'cancel'>(
+  const always = groupAnswer();
+  if (always !== 'ask') return always;
+  const one = shared.length === 1, whole = what === 'reaction';
+  // (kept for the file once the answer is known: the box is read as the window closes)
+  let keepIt = false;
+  const pick = await askChoice<'renumber' | 'keep' | 'cancel'>(
     'Stereo Group Already Used',
-    `A structure in this drawing already uses stereo ${one ? 'group' : 'groups'} ${listed(shared)}. Renumber the ${what} structure’s ${one ? 'group' : 'groups'}, or keep the same ${one ? 'number' : 'numbers'}?`,
+    `A structure in this drawing already uses stereo ${one ? 'group' : 'groups'} ${listed(shared)}. Renumber the ${whole ? 'pasted reaction’s' : `${what} structure’s`} ${one ? 'group' : 'groups'}, or keep the same ${one ? 'number' : 'numbers'}?`,
     [{ value: 'renumber', label: 'Renumber', primary: true }, { value: 'keep', label: 'Keep Same Number' }, { value: 'cancel', label: 'Cancel' }],
     'cancel',
-    'AND (&) and OR groups with the same number are one group, whatever structure they are in: Renumber keeps the two structures’ groups apart (each its own mixture); Keep Same Number makes them one group. Either can be changed afterward with Chemistry ▸ Stereo ▸ Stereo Group (abs, &, or)….',
+    'AND (&) and OR groups with the same number are one group, whatever structure they are in: Renumber keeps the two apart (each its own mixture); Keep Same Number makes them one group. Either can be changed afterward with Chemistry ▸ Stereo ▸ Stereo Group (abs, &, or)….',
+    forFile((file) => `Always do this in this ${file}, without asking`, () => { keepIt = true; }),
   );
+  if (keepIt && pick !== 'cancel') remember({ groups: pick });
+  return pick;
 }
 
 /**
@@ -37,13 +86,15 @@ export async function askStereoGroups(doc: Doc, src: Doc | Iterable<Atom>, what 
  */
 export async function askLabelClash(texts: string[], what = 'pasted'): Promise<boolean> {
   if (!texts.length) return true;
-  const one = texts.length === 1;
+  if (!labelsWarned()) return true;
+  const one = texts.length === 1, mode = pasteQuestions.mode(), here = mode === 'document' || mode === 'sheet' ? FILE_WORD[mode] : 'drawing';
   const pick = await askChoice<'paste' | 'cancel'>(
     'Compound Label Already Used',
-    `${one ? 'A different compound in this drawing is already labeled' : 'Different compounds in this drawing already have the labels'} ${listed(texts.map((t) => `“${t}”`))}. ${what === 'pasted' ? 'Paste' : 'Insert'} anyway?`,
+    `${one ? `A different compound in this ${here} is already labeled` : `Different compounds in this ${here} already have the labels`} ${listed(texts.map((t) => `“${t}”`))}. ${what === 'pasted' ? 'Paste' : 'Insert'} anyway?`,
     [{ value: 'paste', label: what === 'pasted' ? 'Paste Anyway' : 'Insert Anyway', primary: true }, { value: 'cancel', label: 'Cancel' }],
     'cancel',
     `The same compound may share a label; different compounds shouldn’t. ${one ? 'The label' : 'Each label'} can be changed afterward by double-clicking it, or the structures numbered again with Number Compounds.`,
+    forFile((file) => `Don’t ask again for this ${file}`, () => remember({ labels: false })),
   );
   return pick === 'paste';
 }
