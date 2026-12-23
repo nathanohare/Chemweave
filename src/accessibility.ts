@@ -252,7 +252,7 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
   const shapeSize = doc.textStyles?.body?.size ?? doc.style.captionSize;
   const textColor = (c: Caption) => base(c)?.color ?? '#000000';
   const captionBox = (c: Caption) => opts.captionBox?.(c) ?? roughCaptionBox(c, base(c)?.size ?? c.runs[0]?.size ?? sizeOf(c));
-  const on = opts.slide !== undefined ? ` on slide ${opts.slide + 1}` : '';
+  const on = opts.slide !== undefined ? ` on slide ${opts.slideNumber ?? opts.slide + 1}` : '';
   const at = (p: Omit<Extract<IssuePlace, { kind: 'drawing' }>, 'kind'>): IssuePlace => ({ kind: 'drawing', ...(opts.slide !== undefined ? { slide: opts.slide } : {}), ...p });
   // pictures and charts without alt text
   let n = 0;

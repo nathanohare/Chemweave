@@ -58,7 +58,7 @@ import { Master, SlideSize, LayoutId, firstSlideNumber, type TemplateArt, type A
 import { templateName } from '../deck/templates';
 import { backgroundColour, isPlain, sameBackground, type Background } from '../deck/background';
 import { holderOf, readFill, readOneFill, slideSettingsPrint, type FillContext } from './pptx-background';
-import { TAG, paraLines, PPT_NAME, PPT_ASCENT, slideEmuOk, arialMeasure, NS_A14, NS_M, swapBox, tableLookKey, savedTableLook, joinTagPieces, tagLooksCut, bentConnector } from './pptx-write';
+import { TAG, paraLines, PPT_NAME, PPT_ASCENT, slideEmuOk, arialMeasure, NS_A14, NS_M, swapBox, tableLookKey, savedTableLook, joinTagPieces, tagLooksCut, bentConnector, connectionSite } from './pptx-write';
 import { mathText, ommlToTex, toOmml } from '../document/math';
 import { shapeMathPicture, shapeMathSize } from '../deck/equation';
 import { GEOS } from '../design/geo';
@@ -2585,7 +2585,7 @@ class Reader {
       const own = alt && !isMadeAlt(alt) ? alt : undefined;
       if (shapes[0].alt !== own) doc.updateShape(shapes[0].id, { alt: own });
     } else if (!alt && (el.localName === 'pic' || (el.localName === 'graphicFrame' && !!this.tagsOf(this.curPath, kid(el, 'nvGraphicFramePr', 'nvPr'))[TAG.oleCdx]))) {
-      // (always written with one, as a ChemDraw object saved here whose structures have their own is: it was taken off in PowerPoint)
+      // (always written with one when its structures have their own, as a ChemDraw object saved here is: it was taken off in PowerPoint)
       for (const a of atoms) if (a.alt) doc.updateAtom(a.id, { alt: undefined });
     } else if ((el.localName === 'pic' || el.localName === 'graphicFrame') && atoms.length && alt && !isMadeAlt(alt)) {
       const own = contentsAlt({ atoms });
@@ -3894,9 +3894,13 @@ class Reader {
     if (typeof (saved as { sid?: unknown }).sid === 'number') this.saveId('r', (saved as { sid: number }).sid, r.id);
     const far = (p: Vec, q: Vec) => Math.hypot(p.x - q.x, p.y - q.y) > 1;
     // (put on their shapes' connection points once the whole slide is read, with every copy PowerPoint made: gluedEnds)
+    // (PowerPoint takes stCxn or endCxn off an end whose shape is deleted, or whose connector is pasted on another slide)
+    const cxn = kid(el, 'nvCxnSpPr', 'cNvCxnSpPr');
+    const joined = (saved as { joined?: unknown }).joined;
+    const loose = (end: number) => el.localName === 'cxnSp' && !kid(cxn, end ? 'endCxn' : 'stCxn') && (Array.isArray(joined) ? joined[end] === true : undefined);
     this.readEnds.set(r.id, {
-      tail: { at: { x: r.tail.x, y: r.tail.y }, moved: far(r.tail, a.tail), glue: a.from },
-      head: { at: { x: r.head.x, y: r.head.y }, moved: far(r.head, a.head), glue: a.to },
+      tail: { at: { x: r.tail.x, y: r.tail.y }, moved: far(r.tail, a.tail), loose: loose(0), glue: a.from },
+      head: { at: { x: r.head.x, y: r.head.y }, moved: far(r.head, a.head), loose: loose(1), glue: a.to },
     });
     return true;
   }
@@ -4035,7 +4039,7 @@ class Reader {
         this.ownClick(sh, kid(sp, 'nvSpPr', 'cNvPr'), !!pr);
       }
       const made = doc.addShape(sh);
-      if (typeof sid === 'number') { this.geoIs(sid, made.id); this.saveId('s', sid, made.id); }
+      if (typeof sid === 'number') this.thingIs(sid, made.id);
       return true;
     }
     const sh = native();
@@ -6321,8 +6325,8 @@ function restoreLinks(doc: Doc, tag: string, saved: Record<RefKind, Map<number, 
   }
 }
 
-/** The ends of a connector read back: where PowerPoint has each, whether that is not where it was saved, and what it was saved stuck to. */
-interface ReadEnd { at: Vec; moved: boolean; glue: Arrow['from'] }
+/** The ends of a connector read back: where PowerPoint has each, whether that is not where it was saved, whether PowerPoint took it off the shape it joined it to (undefined: joined to nothing, in a file that doesn't say whether it was), and what it was saved stuck to. */
+interface ReadEnd { at: Vec; moved: boolean; loose: boolean | undefined; glue: Arrow['from'] }
 interface ReadEnds { tail: ReadEnd; head: ReadEnd }
 /** A group flipped in PowerPoint: the ids of what it holds (`from` up to, not including, `to`), and which way it is flipped. */
 interface FlippedGroup { from: number; to: number; h: boolean; v: boolean }
@@ -6335,7 +6339,7 @@ function gluedTo(g: Arrow['from'], ids: ReadonlyMap<number, number>): Arrow['fro
 
 /**
  * The connectors read back, each end stuck to a thing put on that thing's connection point, where the thing now is. An end
- * moved in PowerPoint and now away from that point was taken off the thing there: it stays where it was put. An end on the
+ * moved in PowerPoint and now away from that point, or that PowerPoint no longer joins to it, was taken off the thing: it stays where it was put. An end on the
  * same point of a copy PowerPoint made of the thing (`copies`, by the first of them) is stuck to that one, and one moved to
  * another side of it to that side. A shape in a flipped group has its right side on the left, or its top at the bottom, so
  * an end on it is on the side it shows on.
@@ -6345,7 +6349,7 @@ function gluedEnds(doc: Doc, ends: ReadonlyMap<number, ReadEnds>, ids: ReadonlyM
   for (const [id, read] of ends) {
     const r = doc.arrows.get(id);
     if (!r || r.pin) continue;
-    const at = (now: Arrow['from'], { at: p, moved, glue }: ReadEnd): { g: Arrow['from']; p: Vec } | null => {
+    const at = (now: Arrow['from'], { at: p, moved, loose, glue }: ReadEnd): { g: Arrow['from']; p: Vec } | null => {
       const g = gluedTo(glue, ids) ?? now;
       const sh = g && doc.shapes.get(g.shape);
       if (!sh) return null;
@@ -6356,7 +6360,7 @@ function gluedEnds(doc: Doc, ends: ReadonlyMap<number, ReadEnds>, ids: ReadonlyM
       const all = (copies.get(g.shape) ?? [g.shape]).flatMap((k) => { const x = doc.shapes.get(k); return x ? [x] : []; });
       const other = all.find((x) => near(x, sideNow(x.id, g.port)));
       if (other) return on(other, sideNow(other.id, g.port));
-      if (!moved) return own;
+      if (!moved) return loose ?? !!connectionSite(sh, g.port, 1) ? { g: undefined, p } : own;
       for (const x of all) for (const side of [0, 1, 2, 3]) if (near(x, side)) return on(x, side);
       return { g: undefined, p };
     };

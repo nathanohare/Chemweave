@@ -109,11 +109,28 @@ describe('PowerPoint ▸ left from the alt text and connector fixes', () => {
       expect(d.shapes.get(r.to!.shape)!.x1).toBeCloseTo(400, 1);
     }
   });
+  it('an arrow joined to nothing there stays where it is, by a copy of its deleted box or by another slide\'s boxes', async () => {
+    const box = (x: number, y: number): Omit<Shape, 'id'> => ({ kind: 'rect', x1: x, y1: y, x2: x + 80, y2: y + 60 });
+    const make = (x1: number, x2: number, y: number) => savedDeck([(d) => { const a = d.addShape(box(x1, y)), b = d.addShape(box(x2, y)); join2(d, a.id, b.id); }]);
+    const ends = (b: Uint8Array) => { const [r] = [...docsOf(readPptx(b))[0].arrows.values()]; return [r.from, r.to, ...[r.tail.x, r.tail.y, r.head.x, r.head.y].map(Math.round)]; };
+    const joins = /<a:(?:st|end)Cxn [^>]*\/>/g;
+    // (the first box deleted, and a copy of it left elsewhere)
+    const gone = changed(await make(100, 400, 100), (x) => x.replace(/(<p:sp>.*?)<a:off x="\d+" y="\d+"/, `$1<a:off x="${50 * E}" y="${400 * E}"`).replace(/<a:stCxn [^>]*\/>/, ''));
+    expect(ends(gone)).toEqual([undefined, expect.objectContaining({ port: 3 }), 180, 130, 400, 130]);
+    // (pasted on a slide whose boxes, elsewhere, have the same numbers)
+    const line = /<p:cxnSp>.*?<\/p:cxnSp>/.exec(slideXml(await make(100, 400, 100)))![0].replace(joins, '');
+    const at = /<a:xfrm.*?<\/a:xfrm>/.exec(line)![0];
+    const pasted = changed(await make(600, 800, 300), (x) => x.replace(joins, '').replace(/(<p:cxnSp>.*?)<a:xfrm.*?<\/a:xfrm>/, `$1${at}`));
+    expect(ends(pasted)).toEqual([undefined, undefined, 180, 130, 400, 130]);
+  });
 });
 
 describe('Check Accessibility ▸ slide numbers', () => {
   it('are the ones the slides show', () => {
     expect(checkDrawing(new Doc(), { slide: 1, slideNumber: 6, slideTitle: true }).map((i) => i.where)).toEqual(['Slide 6']);
+    const d = new Doc();
+    d.bulk(() => d.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 40, y2: 30, src: PNG_SRC, px: { w: 40, h: 30 } }));
+    expect(checkDrawing(d, { slide: 1, slideNumber: 6 }).map((i) => i.where)).toEqual(['Picture 1 on slide 6']);
     expect(repeatedTitles(['Results', 'Methods', 'Results'], 5).map((i) => [i.where, i.detail])).toEqual([['Slide 7', 'Same title as slide 5: "Results"']]);
   });
 });
