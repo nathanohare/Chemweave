@@ -22,7 +22,8 @@ import { soundPlateDSplit } from '../design/dsplit';
 import { cleanSmart } from '../chem/smart-scheme';
 import { sanitizeEcount } from '../chem/ecount-settings';
 import { newDiagram } from '../design/diagrams';
-import { newChartBox } from '../sheet/chart-box';
+import type { ChartBox } from '../sheet/chart-box';
+import type { Bins, BoxOptions, Chart, ChartAxis, ErrorBars, Series, SeriesFit, TitleRun } from '../sheet/chart';
 
 /** How far from the origin (in points) a pasted drawing's places, and any length, may be: far beyond any page. */
 export const MAX_PLACE = 1e6;
@@ -192,18 +193,35 @@ function energySpec(): Spec {
   const value: Check = soundEnergyValue, energies: Spec = { G: value, H: value, E: value };
   return { ...s, barrierX: 0, overallX: 0, yLabel: true, xLabel: true, paths: [{ ...path, zero: energies, points: [{ ...point, g: orNull(value), eh: value, ehs: energies }] }] };
 }
+// a chart's settings (its axes' ends and steps, bins and fits are values of its data, of any size)
+const titleRuns = [{ text: str, bold: true, italic: true, underline: true, sub: true, sup: true } satisfies Record<keyof TitleRun, Spec>];
+const amount: Check = (v) => typeof v === 'number' && Number.isFinite(v);
+const axis = { title: '', titleRuns, min: amount, max: amount, step: amount, log: true, grid: true, numFmt: '', reverse: true } satisfies Record<keyof ChartAxis, Spec>;
+const fit = { kind: str, showEq: true, showR2: true, intercept: amount, celsius: true, forward: amount, backward: amount, color: '', legend: true, labelAt: { x: amount, y: amount } } satisfies Record<keyof SeriesFit, Spec>;
+const errors = { kind: str, value: amount, plus: '', minus: '', dir: '' } satisfies Record<keyof ErrorBars, Spec>;
+const series = { name: '', nameText: true, x: '', xLevels: '', y: '', color: '', marker: '', markerSize: 0, line: true, smooth: true, dash: '', lineWidth: 0, fit, errors, labels: true, labelX: true,
+  labelFmt: '', sourceFmt: '', pieLabels: '', sticks: true, as: '', secondary: true, size: '', scheme: '', themeColor: '' } satisfies Record<keyof Series, Spec>;
+const chart = {
+  id: 0, kind: oneOf('scatter', 'line', 'column', 'bar', 'area', 'pie', 'combo', 'histogram', 'box', 'bubble', 'radar', 'sankey', 'treemap', 'decomp'), title: '', titleRuns, titleSize: length, autoTitle: '', alt: '', series: [series],
+  x: axis, y: axis, y2: axis, legend: '', stacked: true, percent: true, palette: '', themePalette: [''], font: '', fontSize: length, background: '', border: true, showHidden: true, oneLevel: true,
+  bins: { width: amount, count: amount, overflow: amount, underflow: amount } satisfies Record<keyof Bins, Spec>,
+  boxes: { mean: true, meanLine: true, outliers: true, points: true, quartiles: '' } satisfies Record<keyof BoxOptions, Spec>,
+  hole: orNull(num), filled: true, path: [''], pivot: 0, at: { row: amount, col: amount, dx: amount, dy: amount }, placement: '', w: length, h: length, file: null,
+} satisfies Record<keyof Chart, Spec>;
+const chartBox = { chart, cells: [['']], sheet: '', autoChem: true, book: { xlsx: '', key: '', part: '' } } satisfies Record<keyof ChartBox, Spec>;
+// (a kind of fill or a pattern this program has none of, a PowerPoint preset carried in a Format Favorite, is filled evenly, and is kept)
 const shape = {
   ...common, ppt: true, kind: oneOf('line', 'rect', 'oval', 'symbol', 'bracket', 'picture', 'table', 'geo', 'ring'), ring: ids, poly: [pt], pin,
   geo: '', adjust: { prst: '', gd: '' }, orbital: '', orb, text: orNull((v) => fits(v, { runs: [run], paras: [para] }, 'text', 1) && obj(v) && Array.isArray(v.runs)),
   textAlign: oneOf('left', 'center', 'right', 'justify'), textValign: oneOf('top', 'middle', 'bottom'), lineWidth: 0, transparency: 0,
-  x1: 0, y1: 0, x2: 0, y2: 0, rot: 0, flipH: true, flipV: true, dashed: true, hashSpacing: length, dotted: true, filled: true, fill: oneOf('faded', 'shaded', 'gradient'),
-  fill2: '', gradAngle: 0, gradRadial: true, pattern: oneOf('hatch', 'backhatch', 'crosshatch', 'horizontal', 'vertical', 'grid', 'dots', 'dense-dots'),
+  x1: 0, y1: 0, x2: 0, y2: 0, rot: 0, flipH: true, flipV: true, dashed: true, hashSpacing: length, dotted: true, filled: true, fill: str,
+  fill2: '', gradAngle: 0, gradRadial: true, pattern: str,
   patternColor: '', patternSize: 0, patternTransparency: 0, patternClear: true, lineTransparency: 0, fillColor: '', fade: 0, rounded: true, radius: 0, shadow: true,
   shadowBetween: true, shadowSize: 0, shadowColor: '', shadowOpacity: 0, shadowAngle: 0, shadowBlur: 0, glow, softEdge: 0, bevel, reflection,
   picFill, bold: true, symbol: '', bracket: oneOf('square', 'round', 'curly'), pair: true, bracketPair: 0, repeat: '',
   repeatLook: { color: '', face: 0, size: 0 }, picture: true, src: '', px: { w: 0, h: 0 }, video: media, link: '',
   zoom: { back: true, to: '', summary: true }, crop: { l: 0, t: 0, r: 0, b: 0 }, phPic: 0, look, fx, color: '', z: 0, alt: '', name: '',
-  hidden: true, locked: true, table, chart: specimenOf(newChartBox('bar'), newChartBox('line'), newChartBox('pie'), { chart: { hole: 0, series: [{ xLevels: '', pieLabels: '', labelFmt: '', sourceFmt: '' }] }, autoChem: true }), math, frame,
+  hidden: true, locked: true, table, chart: chartBox, math, frame,
   editedOutside: true, madeLabels: null, cdObject: { kind: '', xml: '', box: [0] },
   embed: { prog: '', part: oneOf('ole', 'package'), ext: (v) => typeof v === 'string' && /^[A-Za-z0-9]{0,10}$/.test(v), data: '', name: '', icon: true },
   energy: energySpec(),
@@ -289,6 +307,29 @@ export function soundStyle(style: Obj, fresh: Obj): Obj {
   return out;
 }
 
+/** A shape whose fields fit, with the settings that are made sound rather than refused: */
+function madeSound(shape: Obj): Obj {
+  let s = shape;
+  // an orbital's number that is no whole number within the size ids have is left off its tag: the tag stays, its parts told apart by their order
+  if (obj(s.orb) && s.orb.id !== undefined && !(typeof s.orb.id === 'number' && Number.isInteger(s.orb.id) && s.orb.id > 0 && s.orb.id <= MAX_OBJECT_ID)) {
+    const { id: _id, ...orb } = s.orb;
+    s = { ...s, orb };
+  }
+  // a d-orbital splitting diagram's choices (a label that isn't text would stop it drawing)
+  if (obj(s.plate)) s = { ...s, plate: soundPlateDSplit(s.plate) };
+  // an energy diagram's barrier and overall spans kept near the diagram (a span a million widths away would draw a curve of millions of points)
+  if (obj(s.energy) && (s.energy.barrierX !== undefined || s.energy.overallX !== undefined)) {
+    const e = s.energy, clampSpan = (v: unknown) => (typeof v === 'number' ? Math.max(-1, Math.min(2, v)) : v);
+    s = { ...s, energy: { ...e, ...(e.barrierX !== undefined ? { barrierX: clampSpan(e.barrierX) } : {}), ...(e.overallX !== undefined ? { overallX: clampSpan(e.overallX) } : {}) } };
+  }
+  // a Smart Scheme's settings (a text size or line width of 0 would draw nothing)
+  if (s.smart !== undefined) {
+    const { smart, ...rest } = s, sound = cleanSmart(smart);
+    s = sound ? { ...rest, smart: sound } : rest;
+  }
+  return s;
+}
+
 /**
  * The contents of a whole-drawing copy when every object in it is sound (see above), with bonds
  * to atoms that aren't there left out; null when anything isn't, so the CDXML beside it is pasted.
@@ -323,36 +364,7 @@ export function soundContents(c: unknown): Contents | null {
     const sound = sanitizeEcount(ecount);
     return sound ? { ...rest, ecount: sound } : rest;
   });
-  // an orbital's number that is no whole number within the size ids have is left off its tag: the tag stays, its parts told apart by their order
-  got.shapes = got.shapes.map((s) => {
-    if (!obj(s.orb) || s.orb.id === undefined || (typeof s.orb.id === 'number' && Number.isInteger(s.orb.id) && s.orb.id > 0 && s.orb.id <= MAX_OBJECT_ID)) return s;
-    const { id: _id, ...orb } = s.orb as Obj;
-    return { ...s, orb: orb as unknown as OrbitalTag };
-  });
-  // a d-orbital splitting diagram's choices made sound (a label that isn't text would stop it drawing)
-  got.shapes = got.shapes.map((s) => (obj(s.plate) ? { ...s, plate: soundPlateDSplit(s.plate) } : s));
-  // an energy diagram's barrier and overall spans kept near the diagram (a span a million widths away would draw a curve of millions of points)
-  const clampSpan = (v: unknown) => (typeof v === 'number' ? Math.max(-1, Math.min(2, v)) : v);
-  got.shapes = got.shapes.map((s) => {
-    if (!obj(s.energy)) return s;
-    const e = s.energy;
-    if (e.barrierX === undefined && e.overallX === undefined) return s;
-    return {
-      ...s,
-      energy: {
-        ...e,
-        ...(e.barrierX !== undefined ? { barrierX: clampSpan(e.barrierX) } : {}),
-        ...(e.overallX !== undefined ? { overallX: clampSpan(e.overallX) } : {}),
-      },
-    };
-  });
-  // a Smart Scheme's settings made sound (a text size or line width of 0 would draw nothing)
-  got.shapes = got.shapes.map((s) => {
-    if (s.smart === undefined) return s;
-    const { smart, ...rest } = s;
-    const sound = cleanSmart(smart);
-    return sound ? { ...rest, smart: sound } : rest;
-  });
+  got.shapes = got.shapes.map(madeSound);
   const have = new Set(got.atoms.map((a) => a.id));
   // (a bond to an atom that isn't there is left out)
   got.bonds = got.bonds.filter((b) => have.has(b.a1) && have.has(b.a2) && b.a1 !== b.a2);
@@ -360,6 +372,50 @@ export function soundContents(c: unknown): Contents | null {
   const kept = soundKept(c.kept);
   if (kept.length) contents.kept = kept;
   return contents;
+}
+
+/**
+ * A drawing stored in a file saved here (the .docx and .xlsx files' own part, a canvas kept in a .pptx file), checked as a
+ * pasted one is (soundContents): null when anything in it isn't sound, so what the file itself shows is read instead. Unlike a
+ * copy it may be empty, and a hybrid's look, where hybrids aren't on the page, is left off rather than a reason to refuse it.
+ */
+export function storedContents(c: unknown): Contents | null {
+  if (!obj(c)) return null;
+  if (Object.keys(KINDS).every((k) => Array.isArray(c[k]) && !(c[k] as unknown[]).length)) {
+    const kept = soundKept(c.kept);
+    return { atoms: [], bonds: [], captions: [], arrows: [], shapes: [], ...(kept.length ? { kept } : {}) };
+  }
+  const plain = (list: unknown) => (!hybridsOnPage.allowed && Array.isArray(list) && list.some((o) => obj(o) && o.hybrid !== undefined)
+    ? list.map((o: unknown) => { if (!obj(o) || o.hybrid === undefined) return o; const { hybrid: _, ...rest } = o; return rest; }) : list);
+  return soundContents({ ...c, atoms: plain(c.atoms), bonds: plain(c.bonds) });
+}
+
+/**
+ * One object stored in a file saved here (a slide's text, arrow or shape in its PowerPoint tag) without the fields that aren't
+ * sound, each checked as a pasted drawing's are. What PowerPoint has of the object (its place, its fill) is read from the file.
+ */
+export function storedFields<T extends object>(kind: 'captions' | 'arrows' | 'shapes', o: T): Partial<T> {
+  const [spec] = KINDS[kind], out: Obj = {};
+  // (an arrow's ends are looked for with any of its fields)
+  const ends = kind === 'arrows' ? { tail: { x: 0, y: 0 }, head: { x: 0, y: 0 } } : {};
+  for (const [k, v] of Object.entries(o)) {
+    const one = k === 'energy' && obj(v) ? { energy: soundEnergyZeros(v) } : { [k]: v };
+    if (k !== '__proto__' && v !== undefined && fits(one, spec, k, 0) && inner({ ...ends, ...one }, kind)) Object.assign(out, one);
+  }
+  return (kind === 'shapes' ? madeSound(out) : out) as Partial<T>;
+}
+
+/** Whether a table stored in a file saved here is sound: its rows and columns make a table, and every value is of the kind a new table's is. */
+export function soundTable(t: unknown): boolean {
+  return obj(t) && inner({ table: t }, 'shapes') && fits(t, table, 'table', 0);
+}
+
+/** A chart with what it can't be drawn without: its kind, its axes, and its series, each with the cells it charts. */
+const wholeChart = (c: unknown): boolean => obj(c) && typeof c.kind === 'string' && obj(c.x) && obj(c.y) && Array.isArray(c.series) && c.series.every((s) => obj(s) && typeof s.y === 'string');
+
+/** Whether a sheet's chart stored in a file saved here is sound: every value of the kind a new chart's is, and what it can't be drawn without there. */
+export function soundSheetChart(v: unknown): boolean {
+  return wholeChart(v) && fits(v, chart, 'chart', 0);
 }
 
 /** The parts of a shape's effect fields that must be there to draw it (a glow without its colour would stop the drawing painting); the others may be left out, as the drawing code takes a missing size or opacity as none. */
@@ -391,5 +447,5 @@ export function soundShapeField(key: string, v: unknown): boolean {
  * sheet's cells there, and every value of the kind a new chart's is, as a canvas chart is checked.
  */
 export function soundChart(v: unknown): boolean {
-  return obj(v) && obj(v.chart) && Array.isArray(v.cells) && v.cells.every((r) => Array.isArray(r) && r.every(str)) && fits(v, shape.chart, 'chart', 0);
+  return obj(v) && wholeChart(v.chart) && Array.isArray(v.cells) && v.cells.every((r) => Array.isArray(r) && r.every(str)) && fits(v, chartBox, 'chart', 0);
 }

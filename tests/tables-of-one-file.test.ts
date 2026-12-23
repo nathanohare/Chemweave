@@ -131,7 +131,7 @@ describe('the tables of one file', { timeout: 30_000 }, () => {
     return zipSync(files);
   };
   const drawn = (d: DocText): TableData[] => Object.values(d.objects).flatMap((o) => (o.kind === 'drawing' ? o.contents.shapes.flatMap((s) => (s.table ? [s.table] : [])) : []));
-  const TOO_LARGE = 'Some drawings or tables saved in this file are too large or damaged to open as they were made, so they came in as Word shows them.';
+  const TOO_LARGE = 'Some drawings, tables or charts saved in this file are too large or damaged to open as they were made, so they came in as Word shows them.';
   const cross = { id: 2, kind: 'rect', x1: 0, y1: 60, x2: 20, y2: 80 };
 
   it('Word: a drawn table saved here opens as made, its title with it', async () => {
@@ -162,7 +162,7 @@ describe('the tables of one file', { timeout: 30_000 }, () => {
 
   it('Word: a stored drawing shown many times is copied only while there is room', async () => {
     const long = 'x'.repeat(3_000_000);
-    const file = await savedWith(emptyTable(2, 3, 10), (m) => { for (const e of Object.values(m.drawings)) e.contents.shapes.push({ note: long } as never); }, (xml) => xml.replace(/<w:drawing>.*?<\/w:drawing>/s, (d) => d.repeat(30)), [cross]);
+    const file = await savedWith(emptyTable(2, 3, 10), (m) => { for (const e of Object.values(m.drawings)) e.contents.shapes.push({ id: 9, kind: 'rect', x1: 0, y1: 60, x2: 20, y2: 80, note: long } as never); }, (xml) => xml.replace(/<w:drawing>.*?<\/w:drawing>/s, (d) => d.repeat(30)), [cross]);
     const got = await readDocx(file);
     // (the first, and as many 3 MB copies as 50 MB holds)
     expect(drawn(got.doc)).toHaveLength(17);
@@ -171,24 +171,24 @@ describe('the tables of one file', { timeout: 30_000 }, () => {
 
   it('Word: the picture a stored drawing was made from is copied only while there is room, and the drawing without it', async () => {
     const shown = (n: number) => (xml: string) => xml.replace(/<w:drawing>.*?<\/w:drawing>/s, (d) => d.repeat(n));
-    const withOriginal = (more: object) => (m: Parameters<Parameters<typeof savedWith>[1]>[0]) => { for (const e of Object.values(m.drawings)) Object.assign(e, { fromPicture: { picture: { kind: 'picture', src: '', w: 1, h: 1 }, at: { x: 0, y: 0, w: 1, h: 1 }, style: 'match', ...more } }); };
+    const withOriginal = (more: object) => (m: Parameters<Parameters<typeof savedWith>[1]>[0]) => { for (const e of Object.values(m.drawings)) Object.assign(e, { fromPicture: { picture: { kind: 'picture', src: 'data:image/png;base64,', w: 1, h: 1 }, at: { x: 0, y: 0, w: 1, h: 1 }, style: 'match', ...more } }); };
     const originals = (d: DocText) => Object.values(d.objects).filter((o) => o.kind === 'drawing' && o.fromPicture).length;
-    // (the first, and as many copies as there is room for: 16 of 3 MB of text, 9 of 100,000 short entries)
-    for (const [more, most] of [[{ picture: { kind: 'picture', src: 'x'.repeat(3_000_000), w: 1, h: 1 } }, 17], [{ parts: new Array(100_000).fill({}) }, 10]] as const) {
+    // (the first, and as many copies as there is room for: 16 of 3 MB of text, 8 of 50,000 short entries)
+    for (const [more, most] of [[{ picture: { kind: 'picture', src: `data:image/png;base64,${'x'.repeat(3_000_000)}`, w: 1, h: 1 } }, 17], [{ texts: new Array(5).fill({ base: 0, words: new Array(10_000).fill({ t: '', box: [], c: 0 }) }) }, 9]] as const) {
       const got = await readDocx(await savedWith(emptyTable(2, 3, 10), withOriginal(more), shown(40), [cross]));
       expect(drawn(got.doc)).toHaveLength(40);
       expect(originals(got.doc)).toBe(most);
       expect(got.warnings).toEqual(['Some drawings made from a picture are shown many times in this file. Their last copies came in without the picture they were made from.']);
     }
     // (one of an ordinary size keeps it everywhere)
-    const small = await readDocx(await savedWith(emptyTable(2, 3, 10), withOriginal({ picture: { kind: 'picture', src: 'x'.repeat(200_000), w: 1, h: 1 } }), shown(200), [cross]));
+    const small = await readDocx(await savedWith(emptyTable(2, 3, 10), withOriginal({ picture: { kind: 'picture', src: `data:image/png;base64,${'x'.repeat(200_000)}`, w: 1, h: 1 } }), shown(200), [cross]));
     expect(originals(small.doc)).toBe(200);
     expect(small.warnings).toEqual([]);
   });
 
   it('Word: a stored drawing of many short entries, or with a long frame, is copied only while there is room', async () => {
     const many = new Array(100_000).fill({});
-    for (const add of [(e: object) => Object.assign((e as { contents: object }).contents, { list: many }), (e: object) => Object.assign(e, { frame: { x: 0, y: 0, w: 10, h: 10, list: many } })]) {
+    for (const add of [(e: object) => Object.assign((e as { contents: { shapes: object[] } }).contents.shapes[0], { list: many }), (e: object) => Object.assign(e, { frame: { x: 0, y: 0, w: 10, h: 10, list: many } })]) {
       const got = await readDocx(await savedWith(emptyTable(2, 3, 10), (m) => { for (const e of Object.values(m.drawings)) add(e); }, (xml) => xml.replace(/<w:drawing>.*?<\/w:drawing>/s, (d) => d.repeat(30)), [cross]));
       expect(drawn(got.doc)).toHaveLength(10);
       expect(got.warnings).toEqual([TOO_LARGE]);

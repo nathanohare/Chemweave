@@ -32,6 +32,7 @@ import { SLIDE_SIZE_TYPES, FMT_TEXT, FMT_PARA, masterFmt, builtinLayout, isBuilt
 import { readKeptParts, elementXml, relativeTarget, type KeptParts } from './kept-parts';
 import { linkFromTarget, linkOnceSaved, officeTarget, slideOfLink, relinkValues } from '../links';
 import { readCdxml, soundOrbitalTag, type ReadStats } from './cdxml';
+import { soundChart, soundStyle, soundTable, storedContents, storedFields } from './clip-check';
 import { ObjectNotes, readChemdrawObject } from './chemdraw-object';
 import { orbitalIdSource } from '../chem/orbitals';
 import { chemdrawInObject, isChemDraw, readEmbedded, CHEMDRAW_PROG } from './ole-object';
@@ -1794,7 +1795,7 @@ class Reader {
       const t = this.r.rels(path).get(rid)?.target;
       const b = t ? this.r.bytes(t) : null;
       return b ? bytesHash(b) : '';
-    }, undefined, legacy));
+    }, undefined, legacy), () => this.warnings.add(DAMAGED_WARNING));
     if (tags[TAG.slideId]) this.slideIds.set(Number(tags[TAG.slideId]), this.slidePaths.indexOf(path));
     doc.style = { ...this.masterOut.drawing };
     // a slide saved here: read with ids of its own, each thing given the id it was saved with
@@ -2484,7 +2485,7 @@ class Reader {
     let ours: ShapeMath | null = null;
     try {
       const tag = this.tagsOf(s.path, kid(sp, 'nvSpPr', 'nvPr'))[TAG.math];
-      ours = tag ? JSON.parse(tag) as ShapeMath : null;
+      ours = tag ? storedFields<Partial<Shape>>('shapes', { math: JSON.parse(tag) as ShapeMath }).math ?? null : null;
     } catch { ours = null; }
     const one = eqs.length === 1;
     const made = eqs.map(({ m, tex: fromFile }) => {
@@ -2807,6 +2808,8 @@ class Reader {
     } catch { kept = null; }
     const pr = kept?.pr;
     if (kept) delete kept.pr;
+    // (checked as a pasted chart is: with anything in it that isn't sound, the chart is read as PowerPoint has it)
+    if (kept && !soundChart(kept)) { kept = null; this.warnings.add(DAMAGED_WARNING); }
     // (a chart with points past the most read was edited in PowerPoint, whose own save here never writes them: the points past the cut
     // were not compared, so it must not read as unchanged and hide the note about the cut)
     const ours = kept?.chart && Array.isArray(kept.cells) && !got.cut && sameBoxData(kept, got.box, true) && (typeof pr !== 'string' || chartPrintMatches(pr, got));
@@ -2997,7 +3000,7 @@ class Reader {
     // a crystal structure: drawn again from its data, at the size it has on the slide (the whole of it, where a part is cropped off)
     let plate: PlateData | undefined;
     try {
-      const got = tags[TAG.plate] ? JSON.parse(tags[TAG.plate]) as PlateData : undefined;
+      const got = tags[TAG.plate] ? storedFields<Partial<Shape>>('shapes', { plate: JSON.parse(tags[TAG.plate]) as PlateData }).plate : undefined;
       if (got?.kind === 'crystal' && got.crystal && Array.isArray(got.crystal.atoms)) plate = { ...got, ...wholeSize({ ...at, crop: img.crop ?? undefined }) };
     } catch { plate = undefined; }
     if (plate) { img.src = crystalSrc(plate.crystal!, plate.w, plate.h); img.px = { w: Math.round(plate.w), h: Math.round(plate.h) }; }
@@ -3584,7 +3587,7 @@ class Reader {
     if (!tag) return false;
     let saved: { a?: Omit<Arrow, 'id'>; pr?: unknown; turns?: unknown } | null;
     try { saved = JSON.parse(tag); } catch { return false; }
-    const a = saved?.a;
+    const a = saved?.a && typeof saved.a === 'object' ? storedFields('arrows', saved.a) as Omit<Arrow, 'id'> : undefined;
     if (!a || !a.tail || !a.head) return false;
     const arrow: Omit<Arrow, 'id'> = { ...a };
     // (as for a design shape's: an id in the tag is not the arrow's id here)
@@ -3677,6 +3680,8 @@ class Reader {
   private geoShape(sp: Element, spPr: Element | null, prst: string, box: Rect & { rot: number; flipH: boolean; flipV: boolean }, tag: string | undefined, doc: Doc, from: string): boolean {
     let saved: { s: Partial<Shape>; plain: string; sid?: unknown; pr?: { g?: unknown; l?: unknown; t?: unknown } } | null = null;
     try { saved = tag ? JSON.parse(tag) : null; } catch { saved = null; }
+    // (only what is sound of it, each field checked as a pasted shape's)
+    if (saved?.s && typeof saved.s === 'object') saved.s = storedFields('shapes', saved.s);
     const where = { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, rot: turn(box).rot };
     const now = this.plainAs(sp, saved?.plain);
     const theirText = () => {
@@ -4028,6 +4033,9 @@ class Reader {
     if (saved && (typeof saved !== 'object' || !saved.table || !Array.isArray(saved.table.rows) || !Array.isArray(saved.table.cols) || !saved.table.rows.every(Array.isArray))) saved = null;
     // (nor is a style's color that is none)
     if (saved && !/^#[0-9a-f]{6}$/i.test(String(saved.table.styleColor))) delete saved.table.styleColor;
+    const key = saved ? String(saved.key) : null;
+    // (a table with anything in it that isn't sound is read as PowerPoint has it, and keeps its title and notes)
+    if (saved && !soundTable(saved.table)) { saved = null; this.warnings.add(DAMAGED_WARNING); }
     const ours = Object.hasOwn(PPT_STYLE_IDS, style) ? PPT_STYLE_IDS[style] : undefined;
     // (its color is the deck's theme's, unless it was saved here in that style, whose cells carry the fills it had here)
     const allFilled = () => kids(tbl, 'tr').every((tr) => kids(tr, 'tc').every((tc) => kid(tc, 'tcPr', 'solidFill') ?? kid(tc, 'tcPr', 'noFill')));
@@ -4179,7 +4187,7 @@ class Reader {
       }));
     }
     const least = trH.length === read.rows.length && trH.some((h) => h !== null) ? trH.map((h) => (h !== null ? { h: fromEmu(h) * t.sy } : null)) : null;
-    this.tables.push({ key: saved ? String(saved.key) : null, table: least ? { ...read, rowH: least } : read, frame, color, ...lineOwn, ...shown });
+    this.tables.push({ key, table: least ? { ...read, rowH: least } : read, frame, color, ...lineOwn, ...shown });
   }
 
   /**
@@ -4550,6 +4558,9 @@ class Reader {
     }
     // (a tag that is JSON but not one of ours, null or a number, is no text of ours: never a failed open)
     if (!saved || typeof saved !== 'object' || typeof saved.plain !== 'string' || !saved.c || typeof saved.c !== 'object') return null;
+    // (only what is sound of it, each field checked as a pasted caption's; without its place or its text it is read as PowerPoint has it)
+    saved.c = storedFields('captions', saved.c) as Caption;
+    if (saved.c.x === undefined || saved.c.y === undefined || !saved.c.runs) { this.warnings.add(DAMAGED_WARNING); return null; }
     const now = this.plainAs(sp, saved.plain);
     if (now !== saved.plain) return null;
     if (typeof saved.pr === 'string' && saved.pr !== textPrint(kid(sp, 'txBody'))) {
@@ -5203,12 +5214,17 @@ function cleanMaster(given: Record<string, unknown>): void {
     else delete v.clrMap;
   };
   if (thing(given.art)) { mapped(given.art); if (thing(given.art.layouts)) Object.values(given.art.layouts).forEach(mapped); }
-  if (Array.isArray(given.layouts)) for (const l of given.layouts) if (thing(l)) { styled(l.boxes); styled(l.pics); }
+  if (Array.isArray(given.layouts)) for (const l of given.layouts) if (thing(l)) {
+    styled(l.boxes); styled(l.pics);
+    // (a layout's own drawing with anything in it that isn't sound is left out: the layout stays)
+    if (l.items !== undefined && contents(l.items) && !storedContents(l.items)) delete l.items;
+  }
+  if (thing(given.drawing)) given.drawing = soundStyle(given.drawing, { ...slideDrawingStyle() });
   const boxes = (v: unknown) => Array.isArray(v) && v.every((b) => thing(b) && typeof b.ph === 'string' && ['x', 'y', 'w', 'h'].every((k) => typeof b[k] === 'number'));
   const strings = (v: Record<string, unknown>, keys: string[]) => keys.every((k) => typeof v[k] === 'string');
   const sound: Record<string, (v: unknown) => boolean> = {
     dateFixed: (v) => typeof v === 'string', template: (v) => typeof v === 'string',
-    items: contents, phBoxes: boxes,
+    items: (v) => contents(v) && storedContents(v) !== null, phBoxes: boxes,
     notesHF: (v) => thing(v) && strings(v, ['header', 'footer']) && (v.dateFixed === undefined || typeof v.dateFixed === 'string'),
     titleSlide: (v) => thing(v) && strings(v, ['background', 'titleColor', 'textColor']) && (v.footerColor === undefined || typeof v.footerColor === 'string'),
     layouts: (v) => Array.isArray(v) && v.every((l) => thing(l) && typeof l.id === 'string' && typeof l.name === 'string' && boxes(l.boxes) && (l.pics === undefined || (Array.isArray(l.pics) && l.pics.every((x) => nums(x, ['x', 'y', 'w', 'h'])))) && (l.items === undefined || contents(l.items))),
@@ -5219,8 +5235,10 @@ function cleanMaster(given: Record<string, unknown>): void {
   for (const [key, ok] of Object.entries(sound)) if (given[key] !== undefined && !ok(given[key])) delete given[key];
 }
 
+const DAMAGED_WARNING = 'Some charts, tables, text or canvas slides saved in this file are damaged, so they came in as PowerPoint shows them.';
+
 /** A slide's mark as a keyframe's slide (its tags), with the print of what it holds now. */
-function readPart(tag: string | undefined, keep: string | undefined, tree: Element | null, lookNow: (legacy: boolean) => string): PartRead | null {
+function readPart(tag: string | undefined, keep: string | undefined, tree: Element | null, lookNow: (legacy: boolean) => string, damaged: () => void): PartRead | null {
   if (!tag) return null;
   try {
     const o = JSON.parse(tag) as Partial<PartRead>;
@@ -5230,11 +5248,14 @@ function readPart(tag: string | undefined, keep: string | undefined, tree: Eleme
       const c = JSON.parse(keep) as CanvasKeep;
       // the canvas's keyframes as a tag gives them, so only sound ones come back
       const canvas = c?.canvas ? readCanvasTag(canvasTag(c.canvas)) : null;
-      if (canvas && c.contents && Array.isArray(c.contents.atoms)) {
+      // (its drawing checked as a pasted one is: with anything in it that isn't sound, the slides come in as they are)
+      const contents = canvas ? storedContents(c.contents) : null;
+      if (canvas && !contents) damaged();
+      if (canvas && contents) {
         const { notesLook: nl, ...rest } = c;
         const notes = typeof c.notes === 'string' ? c.notes : '';
         // (the notes' formatting only while it is for these notes)
-        k = { ...rest, canvas, notes, ...(nl && nl.text === notes && Array.isArray(nl.runs) && nl.runs.every((r) => typeof r?.text === 'string') && nl.runs.reduce((n, r) => n + r.text.length, 0) === notes.length ? { notesLook: nl } : {}) };
+        k = { ...rest, contents, canvas, notes, ...(nl && nl.text === notes && Array.isArray(nl.runs) && nl.runs.every((r) => typeof r?.text === 'string') && nl.runs.reduce((n, r) => n + r.text.length, 0) === notes.length ? { notesLook: nl } : {}) };
       }
     }
     const look = typeof o.look === 'string' ? { look: o.look, lookNow: lookNow(!o.look.startsWith('v2.')) } : {};
@@ -5881,7 +5902,7 @@ function soundOrbital(orb: unknown): OrbitalTag | undefined {
 /** The tag's fields that a box, oval or line may have, each of the right type (others are left out). */
 function plainShapeFields(s: Record<string, unknown>): Partial<Shape> {
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(s)) {
+  for (const [k, v] of Object.entries(storedFields('shapes', s))) {
     const want = (PLAIN_SHAPE_FIELDS as Record<string, string | undefined>)[k];
     if (!want || v === null || typeof v !== want || (want === 'number' && !Number.isFinite(v))) continue;
     out[k] = v;

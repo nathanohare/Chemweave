@@ -139,6 +139,8 @@ const fromPicture = obj({
   texts: list(obj({ words: list(obj({ t: 'str', box: list(num(), 4), c: num() }, 't', 'box', 'c')), base: num() }, 'words', 'base')),
   trace: obj({ on: 'bool', opacity: num(0, 1), tint: oneOf('original', 'gray', 'blue', 'red') }, 'on', 'opacity', 'tint'),
 }, 'picture', 'at', 'style');
+/** Whether what a structure keeps of the picture it was made from, stored in a file saved here, reads as one. */
+export const soundFromPicture = (v: unknown): boolean => rebuild(v, fromPicture) !== undefined;
 const drawing = obj({
   kind: oneOf('drawing'), contents: { make: (v) => soundContents(v) }, scale: num(0.01, 100), look: figureLook, float, alt: 'str',
   frame: box, rot: num(-360, 360), flipH: 'bool', flipV: 'bool', fromPicture,

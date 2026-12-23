@@ -87,6 +87,7 @@ import { maxOf, minOf, pushAll } from './min-max';
 import { splitDigits } from '../text/digits';
 import { notAfter } from '../regex-behind';
 import { settleFolded, FOLDED_ANY } from '../sheet/outline';
+import { soundSheetChart, soundStyle, storedContents } from './clip-check';
 export { applyTint };
 
 /** Pictures of structures for Excel (the app draws them; tests use stand-ins). */
@@ -2600,14 +2601,17 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   const shared = sharedDoc ? kids(sharedDoc.documentElement, 'si').map((si) => stringItem(si, theme)) : [];
 
   // our own part, if this file was saved here (found by name: programs that keep it don't all keep its link)
-  let model: Model | null = null;
+  let model: Model | null = null, damagedKept = { structures: 0, charts: 0 };
   const custom = pkg.names().filter((n) => /^customXml\/item\d*\.xml$/i.test(n)).map((n) => {
     try { return pkg.xml(n); } catch { return null; }
   }).find((d) => d?.documentElement.namespaceURI === MODEL_NS);
   if (custom) {
     try {
       const m = JSON.parse(custom.documentElement.textContent ?? '');
-      if (m?.app === 'Chem Illustrator' && m.version === 1) model = m as Model;
+      if (m?.app === 'Chem Illustrator' && m.version === 1) {
+        model = m as Model;
+        damagedKept = soundModel(model);
+      }
     } catch {
       model = null;
     }
@@ -2691,7 +2695,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   const nameSet = new Set(definedNames.map((d) => (d.getAttribute('name') ?? '').toUpperCase()));
   const nameCase = new Map(definedNames.map((d) => [(d.getAttribute('name') ?? '').toUpperCase(), d.getAttribute('name') ?? '']));
 
-  if (model?.drawingStyle) book.drawingStyle = { ...book.drawingStyle, ...model.drawingStyle };
+  if (model?.drawingStyle && typeof model.drawingStyle === 'object') book.drawingStyle = { ...book.drawingStyle, ...soundStyle({ ...model.drawingStyle }, { ...book.drawingStyle }) };
   // other programs' data (custom XML, custom properties, add-ins' settings), to save back
   book.kept = readKeptParts(pkg, { main: wbPath, damaged: (note) => { if (!warnings.includes(note)) warnings.push(note); }, ours: (r) => r.namespaceURI === MODEL_NS, theme: true, ...(keepConnections ? { trees: [KEPT_FEATURE_REL.connections] } : {}) });
   if (book.kept?.theme) book.kept.theme.look = JSON.stringify(workbookTheme);
@@ -3855,6 +3859,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
     warnings.push(`${linkedFormulas} formula${linkedFormulas > 1 ? 's read' : ' reads'} values from other workbooks${files.length ? ` (${files.join(', ')})` : ''}. ` +
       `${linkedFormulas > 1 ? 'They are' : 'It is'} kept for Excel, which updates ${linkedFormulas > 1 ? 'them' : 'it'} from those files, but can't be calculated here.`);
   }
+  if (damagedKept.structures) warnings.push(`${damagedKept.structures} structure${damagedKept.structures > 1 ? 's' : ''} saved in this workbook ${damagedKept.structures > 1 ? 'are' : 'is'} damaged: ${damagedKept.structures > 1 ? 'their cells show' : 'its cell shows'} the SMILES instead.`);
+  if (damagedKept.charts) warnings.push(`${damagedKept.charts} chart${damagedKept.charts > 1 ? 's' : ''} saved in this workbook ${damagedKept.charts > 1 ? 'are' : 'is'} damaged here and came in as Excel has ${damagedKept.charts > 1 ? 'them' : 'it'}.`);
   if (restored.changed) warnings.push(`${restored.changed} structure or calculated cell${restored.changed > 1 ? 's were' : ' was'} changed in another program: ${restored.changed > 1 ? 'they show' : 'it shows'} what that program saved.`);
   if (unsureCells.length) {
     const many = unsureCells.length > 1, first = unsureCells.slice(0, 5).join(', '), rest = unsureCells.length - 5;
@@ -3908,6 +3914,27 @@ function standInChart(k: Chart | undefined, tile: Chart, refNow: (f: string) => 
   if (!k.series.every(fine)) return null;
   const read = asExcelReads(k);
   return read && mapChartRefs(read, refNow);
+}
+
+/**
+ * Our own part with only what is sound of its sheets' structures and charts, each checked field by field as a pasted
+ * one is (clip-check.ts): a cell whose structure isn't is read as Excel has it, and a chart from its own part. How many were left out.
+ */
+function soundModel(model: Model): { structures: number; charts: number } {
+  let structures = 0, charts = 0;
+  for (const ms of Array.isArray(model.sheets) ? model.sheets : []) {
+    if (Array.isArray(ms?.cells)) for (const c of ms.cells) {
+      if (!c?.structure) continue;
+      const sound = storedContents(c.structure);
+      if (sound) c.structure = sound; else { delete c.structure; structures++; }
+    }
+    if (Array.isArray(ms?.charts)) {
+      const sound = ms.charts.filter(soundSheetChart);
+      charts += ms.charts.length - sound.length;
+      ms.charts = sound;
+    }
+  }
+  return { structures, charts };
 }
 
 /**
