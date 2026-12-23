@@ -76,7 +76,7 @@ import { CasMemory, readCas, casTypoMessage, structureForCas, casForStructure, t
 import { casHtml, casRuns, type CasState } from './ui/cas-panel';
 import { pubchemHtml, pubchemRuns, type PubChemState } from './ui/pubchem-panel';
 import { NMR_DESKTOP_ONLY, NmrCommandNotes, nmrCommandBlock, nmrCommandTitle } from './ui/nmr-command';
-import { endnotePages, goneAsShown, pageTotals, paragraphPages } from './document/doc-file';
+import { endnotePages, goneAsShown, innerPages, pageTotals, paragraphPages } from './document/doc-file';
 import { hasChangesAnywhere, reviewAuthor, setReviewAuthor, type ReviewView } from './document/revisions';
 import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
 import { paintCanRun, clearCanRun, cantRun, fullCheckButton, menuAsksLazily } from './ui/can-run';
@@ -92,10 +92,10 @@ import { analysisPrefs, setAnalysisPrefs, onAnalysisPrefs, parseAnalysisPrefs, c
 import { newCalc } from './chem/bench';
 import { dragRow } from './ui/row-drag';
 import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type AnalysisSettingsHost } from './ui/analysis-settings';
-import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
+import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, withNotes, countedRow, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, placeUnderText, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
-import { repeatGroups, expandNumbered, speciesDrawnOut, hasNumbered, movedCuts, labelBrackets, pairsOf, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, REPEAT_LEFT_SMILES, type RepeatGroup } from './chem/polymer';
+import { repeatGroups, expandNumbered, speciesDrawnOut, hasNumbered, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup } from './chem/polymer';
 import { rGroupsOf, rowMolfiles, rowNumbers, rGroupCells, rowsForLabels, rowMasses, type RowMass } from './chem/rgroup';
 import { genericSites, genericNamesOf, combinations, buildVariant, variantMolfile, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
 import { rGroupGrid, type RGroupRow } from './ui/rgroup-grid';
@@ -135,13 +135,13 @@ import { askLink, followLink, setLinkHost, type LinkPlace } from './ui/links-ui'
 import type { LigandLibraryWindow } from './ui/ligand-library';
 import { SHOW_JUMPS, jumpOutsideShow, SHOW_TOOLS, cellOfLink, keyOfLink, linkSpans, removeLink, retypedLink, setLink, slideOfLink } from './links';
 import { mayOpenObject } from './ui/confirm';
-import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, sameFile, readStamped, readRef, saveFileDialog, writeFile, fileThereAlready, showError, baseName, readPath, withExtension, setEmbeddedWriter, fileMissing, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, SLIDES_PICK, WORD_PICK, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, saveQuestionOpen, type FileType } from './io/files';
+import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, sameFile, readStamped, readRef, saveFileDialog, writeFile, fileThereAlready, showError, baseName, extensionOf as fileExtension, readPath, withExtension, setEmbeddedWriter, fileMissing, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, SLIDES_PICK, WORD_PICK, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, saveQuestionOpen, type FileType } from './io/files';
 import { writeTiff } from './render/tiff';
 import { itemsToEps } from './render/eps';
 import { GLOW_TRANSPARENCY } from './render/shape-fx';
 import { Workspace, Tab, masterLabelsReady, MODE_NAMES, counted, drawingCounts, type SaveHow } from './workspace';
 import { LiveLink, siTabProblem, tabNamed, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
-import { shownFragments, shownProblems, withoutHidden } from './live/visible';
+import { isHidden, shownFragments, shownProblems, withoutHidden } from './live/visible';
 import { assistantIonsEach, structuresSmiles } from './chem/assistant-smiles';
 import { edgeTargets, paintedObjects, rightOfEverything } from './live/painted';
 import { drawnAtomIds } from './editor/frames';
@@ -222,7 +222,7 @@ import { Backstage, addFileTabs } from './ui/backstage';
 import { fileViewSections, MNEMONIC_SECTIONS, renderFileSection, sectionShows, type FileSectionSpec } from './ui/file-view-pages';
 import { SmartPane } from './ui/smart-pane';
 import { commandDef } from './commands/registry';
-import { commentPagesSvg, handoutLayout, handoutSetup, handoutPageSvg, notesPageSize, notesPageSvg, outlinePagesSvg, type HandoutSetup } from './deck/notes-pages';
+import { commentPagesSvg, handoutLayout, handoutSetup, handoutPageSvg, notesPageSize, notesPagesSvg, outlinePagesSvg, type HandoutSetup } from './deck/notes-pages';
 import { OutlineView } from './ui/outline-view';
 import { pasteChoices } from './ui/paste-options';
 import { NotesPageView, editHandoutMaster, editNotesMaster } from './ui/notes-page-view';
@@ -344,7 +344,7 @@ import { installTouchUi, keypadShowing, setTouchMode, showKeypad, touchMode, tou
 import { FeedbackDialog } from './ui/feedback-dialog';
 import { addRecent, removeRecent, recentLabel } from './recent';
 import { canKeepHandles, forgetHandles, handleFor, isHandleEntry, keepHandle } from './recent-handles';
-import { groupWarnings } from './ui/warning-groups';
+import { groupWarnings, type WarningItem } from './ui/warning-groups';
 import { NameReader, captionName, attachmentAtoms, cxNotes } from './chem/names';
 import { Model3dBuilder } from './chem/model3d';
 import { StructureNamer, confirmedName, nameRuns, namedWithStereoGroups, type NameTools } from './chem/namer';
@@ -468,8 +468,9 @@ import { finishForUpdate, LIBRARY_CLOSE_MS, libraryMayClose } from './library/cl
 import { measuredReports } from './library/saved-reports';
 import { compoundBySmiles, newId, noteMentions, unreadNote, type LibCompound, type LibSpectrum } from './library/library';
 import { fetchPubmed, parseZoteroLink } from './library/online';
-import { libraryForms, libraryPart, numberedLeft, saltMolfile, slideDrawings, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, type Found, type LibraryForms, type Spot, type FileReaders } from './library/structures';
+import { libraryForms, libraryPart, numberedLeft, saltMolfile, slideDrawings, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, SEARCHED_EXTENSIONS, type Found, type LibraryForms, type Spot, type FileReaders } from './library/structures';
 import { FileScans } from './library/file-scan';
+import { onAnotherComputer } from './io/network-place';
 import { engineSmiles, parseIndex, indexText } from './library/file-index';
 import { libraryHolder } from './ui/library-refs';
 import type { CompoundLibraryWindow, CompoundLibraryHost, StructureIn } from './ui/compound-library';
@@ -903,7 +904,7 @@ const TOOL_GROUPS: ToolbarItem[][] = [
     WEDGES,
     DASHES,
     HAPTO_TOOLS,
-    { name: 'chain', title: 'Chain: drag to draw a zig-zag chain, or click to type how many atoms (Alt+click: the same number again)' },
+    { name: 'chain', title: 'Chain: drag to draw a zig-zag chain, or click to type how many atoms (Alt+click: the same number again; Alt+drag: 15° steps)' },
   ],
   // the everyday tools next, where they show without scrolling
   [
@@ -4683,8 +4684,8 @@ async function assistantItems(): Promise<SendItem[] | null> {
     const sel = docMode.selectedText().trim();
     if (sel) items.push({ id: 'text', ...cappedText('the selected text', sel, TEXT_CAP.selection), on: true });
     const all = docMode.documentText();
-    // (ticked only when chosen in Settings > AI Model: a whole document is a large request)
-    if (all.trim()) items.push({ id: 'document', ...cappedText('the whole document\'s text', all, TEXT_CAP.document), on: !sel && aiPrefs.sendDocument === true });
+    // (on only when chosen, in Settings > AI Model or for this file in the Assistant, which decides it: a whole document is a large request)
+    if (all.trim()) items.push({ id: 'document', ...cappedText('the whole document\'s text', all, TEXT_CAP.document), on: false });
     return items;
   }
   if (mode === 'sheet') {
@@ -6167,7 +6168,7 @@ async function nameToStructure(): Promise<void> {
   const found: { cap: Caption; name: string; mb: string; attach: number[] }[] = [];
   const problems: { name: string; why: string }[] = [], notes: string[] = [];
   // (the name reader may load first, or PubChem be asked: up to 10 s, while another tab can come up)
-  const here = sameDrawing(caps.length > 1 ? 'The structures' : 'The structure');
+  const here = sameDrawing(`Adding the structure${caps.length > 1 ? 's' : ''}`, 'done');
   for (const cap of caps) {
     const name = captionName(cap.runs.map((r) => r.text).join(''));
     const got = await nameToMolfile(name);
@@ -6744,7 +6745,7 @@ const sheetFiles: SheetFileDeps = {
 };
 
 /** Pictures of a document's drawings for Word files (300 dots to the inch), as the command line makes them too (src/io/office-options.ts). */
-const docFiles: DocxDeps = docxDepsWith(officePictures('docx'), (t) => paragraphPages.get(t), (t) => pageTotals.get(t), (t) => endnotePages.get(t), goneAsShown);
+const docFiles: DocxDeps = docxDepsWith(officePictures('docx'), (t) => paragraphPages.get(t), (t) => pageTotals.get(t), (t) => endnotePages.get(t), goneAsShown, (t) => innerPages.get(t));
 
 /**
  * A Word file written outside File ▸ Save (an open document taken into an SI project, an SI
@@ -9642,6 +9643,22 @@ const compoundHost = {
     flash([`Saved ${target.name}.`, ...notes].join(' '), notes.length ? 8000 : 3500);
   },
   fileName: () => { const t = ws.mainOf(focusTab()); return t.ref.kind === 'path' ? t.ref.path : ''; },
+  check: async (compounds, progress) => {
+    if (!chem.ready) return engineDownText();
+    const { checkCompounds } = await import('./library/check');
+    return checkCompounds(compounds, {
+      // (one the engine can't read is left as it is; rejects when it answers none)
+      smiles: async (mbs) => (await engineSmiles(mbs, (mols) => chem.analyze(mols))).map((x) => x || null),
+      structure: async (d, part) => (await structuresFor(d, [part]))[0] ?? null,
+      file: async (path) => {
+        // (a file named by a library that others use too is not read from another computer without being asked for)
+        // (nor one of a kind no structures are looked for in, an SI Project: said, not taken to have none)
+        if (!isTauri() || !SEARCHED_EXTENSIONS.includes(fileExtension(path)) || await onAnotherComputer(path)) throw new Error('not read');
+        return foundInFile(await readPath(path), path, folderReaders);
+      },
+      progress,
+    });
+  },
   location: () => libraryLocation(),
 } satisfies CompoundLibraryHost;
 const compoundWindow = madeLater(async (): Promise<CompoundLibraryWindow> => new (await import('./ui/compound-library')).CompoundLibraryWindow(library, compoundHost));
@@ -9670,6 +9687,12 @@ async function addToCompoundLibrary(): Promise<void> {
   flash((r.added.length ? `Added ${r.added.length} compound${r.added.length === 1 ? '' : 's'} to your library${names ? ` (${names})` : ''}.` : `Already in your library${names ? ` (${names})` : ''}.`) + extra, molNotes.length || unsaved ? 9000 : 5000,
     { label: 'Show', run: () => void openCompoundLibrary([...r.added, ...r.known].map((c) => c.id)) });
   void sayIfNotSaved(lib, $('#flash'), (text) => flash(text, 9000));
+}
+
+/** Chemistry > Compound Library > Check Library. */
+async function checkLibrary(): Promise<void> {
+  await openCompoundLibrary();
+  await (await compoundWindow.get()).check();
 }
 
 async function openCompoundLibrary(select: string[] = []): Promise<void> {
@@ -11544,7 +11567,7 @@ function printSource(tab: Tab): PrintSource | null {
       };
     }
     const m = deck.master;
-    const measure = (t: string, k: number) => measureText(t, k, m.notesPage?.font || m.bodyFont || 'Arial');
+    const measure = (t: string, k: number, style = '') => measureText(t, k, m.notesPage?.font || m.bodyFont || 'Arial', style);
     // (comments and the outline are in the body font, whatever the notes are in)
     const bodyFont = m.bodyFont || 'Arial', measureBody = (t: string, k: number) => measureText(t, k, bodyFont);
     const handout = handoutSetup(m.handout);
@@ -11560,7 +11583,7 @@ function printSource(tab: Tab): PrintSource | null {
         // (nothing saved, and nothing changed from PowerPoint's own: the presentation isn't marked changed for it)
         if (deck.settings.print || JSON.stringify(print) !== JSON.stringify(deckPrintOf(defaultOptions('slides'), 6))) deck.setSettings({ ...deck.settings, print }, 'Print Settings');
       },
-      makeKey: (o) => `${o.slideLayout}|${o.frame}|${o.hiddenSlides}|${o.markup}|${o.paper}|${o.which}|${printedWay(o)}`,
+      makeKey: (o) => `${o.slideLayout}|${o.frame}|${o.hiddenSlides}|${o.markup}|${o.longNotes}|${o.notesFormatting}|${o.paper}|${o.which}|${printedWay(o)}`,
       make: async (o, picked = []) => {
         // hidden slides only when asked for (or the current slide, printed by itself)
         const list = o.which === 'current' || o.hiddenSlides ? picked : picked.filter((i) => !deck.slides[i]?.hidden);
@@ -11590,7 +11613,8 @@ function printSource(tab: Tab): PrintSource | null {
           const size = notesPageSize(m.notesPage);
           const pages: { html: string; w: number; h: number }[] = [];
           list.forEach((i, j) => {
-            pages.push({ html: notesPageSvg(m, deck.size, firsts[j], deck.slides[i].notes, i + firstSlideNumber(deck.settings), measure, placeSvg), w: size.w, h: size.h });
+            const s = deck.slides[i];
+            for (const html of notesPagesSvg(m, deck.size, firsts[j], { text: s.notes, look: s.notesLook }, i + firstSlideNumber(deck.settings), measure, placeSvg, { long: o.longNotes, formatted: o.notesFormatting })) pages.push({ html, w: size.w, h: size.h });
             if (withComments && commentsOf(i).length) for (const html of commentPagesSvg(size, i + firstSlideNumber(deck.settings), commentsOf(i), measureBody, bodyFont)) pages.push({ html, w: size.w, h: size.h });
           });
           return { pages, note: missedNote(got.missed, got.unmade) };
@@ -14495,7 +14519,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 /** Menu commands that work the same whatever shows. */
-const ANY_TAB = new Set(['menu-bar', 'tabs-in-menu', 'references', 'compound-library', 'knowledge-base', 'ligand-library', 'toolbox-text', 'toolbox-guides', 'toolbox-ink', 'insert-compound', 'add-to-compound-library', 'library-location', 'find-structure-files', 'new-from-template', 'check-accessibility', 'format-painter', 'insert-symbol', 'edit-palettes', 'preferences', 'export-settings', 'import-settings', 'customize-ribbon', 'toolbox-main', 'toolbox-structure', 'toolbox-arrange', 'toolbox-templates', 'toolbox-colours', 'toolbox-highlight', 'toolbox-custom', 'toolbox-schemes', 'toolbox-diagrams', 'toolbox-tables', 'toolbox-biopolymers', 'toolbox-perspective', 'fold-side', 'customize-toolbox', 'customize-quick-bar', 'lock-toolboxes', 'reset-toolboxes', 'new', 'new-slides', 'new-design', 'new-sheet', 'new-document', 'new-si-project', 'open', 'open-si-project', 'open-si-folder', 'open-workspace', 'save-workspace', 'save-workspace-as', 'batch-convert', 'save', 'save-as', 'autosave', 'version-history', 'recover-work', 'keep-options', 'close-tab', 'next-tab', 'prev-tab', 'undo', 'redo',
+const ANY_TAB = new Set(['menu-bar', 'tabs-in-menu', 'references', 'compound-library', 'knowledge-base', 'ligand-library', 'toolbox-text', 'toolbox-guides', 'toolbox-ink', 'insert-compound', 'add-to-compound-library', 'library-location', 'check-library', 'find-structure-files', 'new-from-template', 'check-accessibility', 'format-painter', 'insert-symbol', 'edit-palettes', 'preferences', 'export-settings', 'import-settings', 'customize-ribbon', 'toolbox-main', 'toolbox-structure', 'toolbox-arrange', 'toolbox-templates', 'toolbox-colours', 'toolbox-highlight', 'toolbox-custom', 'toolbox-schemes', 'toolbox-diagrams', 'toolbox-tables', 'toolbox-biopolymers', 'toolbox-perspective', 'fold-side', 'customize-toolbox', 'customize-quick-bar', 'lock-toolboxes', 'reset-toolboxes', 'new', 'new-slides', 'new-design', 'new-sheet', 'new-document', 'new-si-project', 'open', 'open-si-project', 'open-si-folder', 'open-workspace', 'save-workspace', 'save-workspace-as', 'batch-convert', 'save', 'save-as', 'autosave', 'version-history', 'recover-work', 'keep-options', 'close-tab', 'next-tab', 'prev-tab', 'undo', 'redo',
   'drawing-style', 'navigation-settings', 'dark-page', 'dark-colours', 'hotkeys', 'typing-spelling', 'mode-colours', 'dev-tools', 'inspect-element', 'annotate-window', 'style-check', 'round-trip-check', 'command-log', 'window-size', ...STRESS_SIZES.map((n) => `stress-${n}`), 'scroll-bars', 'ribbon-auto-fold', 'title-bar-in-menu', 'collapse-ribbon', 'ui-scale-in', 'ui-scale-out', 'ui-scale-reset', ...UI_SCALES.map((v) => `ui-scale-${Math.round(v * 100)}`), 'text-bar-docked', 'text-bar-floating', 'text-bar-hidden', 'theme-system', 'theme-light', 'theme-dark', 'theme-darkgray', 'density-snug', 'density-cozy', 'density-normal', 'density-standard', 'density-large', 'shadows-light', 'shadows-strong', 'shadows-off', 'icons-mode', 'icons-kind', 'shape-ink-accent', 'focus-view', 'one-column-tools', 'group-tips', 'tool-tips', 'touch-mode-auto', 'touch-mode-on', 'touch-mode-off', 'atom-keypad', 'show-stereo', 'clipboard-formats', 'close-split', 'command-search', 'next-region', 'prev-region', 'print',
   'assistant', 'help', 'about', 'user-guide', 'help-here', 'send-feedback', 'report-problem', 'support-project', 'copy-diagnostics', 'copy-ai-guide', 'save-ai-guide', 'open-log-folder', 'open-inspector', 'check-updates', 'whats-new']);
 
@@ -15337,6 +15361,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'insert-compound': () => void openCompoundLibrary(),
   'add-to-compound-library': () => void addToCompoundLibrary(),
   'library-location': () => void libraryLocation(),
+  'check-library': () => void checkLibrary(),
   'find-structure-files': () => findStructureInFiles(),
   'insert-date-time': () => void headerFooter('slide', true),
   'insert-slide-number': () => void headerFooter('slide', false, true),
@@ -15600,7 +15625,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'arrow-shape-loop': () => { if (!pickedCurved()) flash(WHY.curved); else if (!editor.setArrowShape('loop')) flash('The selected arrows are loops already.'); },
   'arrow-reverse': async () => {
     if (!editor.reverseNeedsPairs) { if (!editor.reverseArrows()) flash(WHY.curved); return; }
-    const here = sameDrawing('Reverse Direction');
+    const here = sameDrawing('Reverse Direction', 'done');
     const { stepPairs } = await import('./morph/step-pairs');
     if (here.left()) return;
     editor.reverseArrows((id) => stepPairs(doc, id, renderer));
@@ -17229,7 +17254,7 @@ const restartHooks: RestartHooks = {
     // and only one of the app's own, in its working folder: the list is only trusted so far)
     const files = si.working ? await siFiles() : null;
     const ours = files ? await files.leftOver().catch(() => []) : [];
-    const working = si.working && ours.some((l) => samePath(l.working, si.working!.working)) && folderKey(si.working.root).startsWith(`${folderKey(si.working.working)}/`) && !/(^|[\\/])\.\.([\\/]|$)/.test(si.working.root) ? si.working : null;
+    const working = si.working && ours.some((l) => !l.deleting && samePath(l.working, si.working!.working)) && folderKey(si.working.root).startsWith(`${folderKey(si.working.working)}/`) && !/(^|[\\/])\.\.([\\/]|$)/.test(si.working.root) ? si.working : null;
     const src = working && files ? await files.source(working.working) : null;
     const withRenamed = working && src?.renamed?.length ? { ...working, renamed: src.renamed } : working;
     // (unsaved changes to a project open already, or open elsewhere now: they open apart from its file, and Save As keeps them)
@@ -17588,7 +17613,7 @@ async function drawingPreferences(): Promise<void> {
       { value: '15', label: '15° (standard: 30°, 45°, 60°, 90°)' },
       { value: '30', label: '30° (coarse: 30°, 60°, 90°, 120°)' },
       { value: '10', label: '10° (fine increments)' },
-    ], help: 'Angle increment used when Fixed bond angles is on (or while holding Shift when Fixed bond angles is off).' },
+    ], help: 'Angle increment used when Fixed bond angles is on (or while holding Shift when Fixed bond angles is off), and by the Chain tool (hold Alt for 15°).' },
     { name: 'matchStructure', label: 'New bonds match the structure they\'re added to', type: 'checkbox', value: String(matchStructure.on),
       help: 'Bonds, rings and chains added to an existing structure inherit its bond length, line widths and colors rather than the document defaults.' },
     { name: 'straightenLinear', label: 'Straighten alkynes and allenes when a bond becomes triple', type: 'checkbox', value: String(straightenLinear.on),
@@ -18193,7 +18218,7 @@ async function offerAlkylRestyle(look: AlkylLook): Promise<void> {
   const n = restyleAlkyl(doc, look, false);
   if (!n.labels && !n.texts) return;
   const parts = [n.labels && `${n.labels} atom label${n.labels > 1 ? 's' : ''}`, n.texts && `${n.texts} text box${n.texts > 1 ? 'es' : ''}`].filter(Boolean).join(' and ');
-  const here = sameDrawing('The alkyl groups', 'changed');
+  const here = sameDrawing('The change to the alkyl groups', 'made');
   const yes = await ask('Change Existing Alkyl Groups?', [], { ok: 'Change Them', note: `${parts} in this drawing ${n.labels + n.texts > 1 ? 'are' : 'is'} written another way. Change ${n.labels + n.texts > 1 ? 'them' : 'it'} to the new style? Cancel leaves ${n.labels + n.texts > 1 ? 'them' : 'it'} as ${n.labels + n.texts > 1 ? 'they are' : 'it is'}; new labels and text take the new style either way.` });
   if (!yes || here.left()) return;
   restyleAlkyl(doc, look, true);
@@ -18979,7 +19004,7 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
   const { ex, cuts, broken } = src;
   // (a line across only hapto bonds, to a ring's or allyl's middle, which aren't broken here, draws nothing)
   if (!cuts.length) { flash('Hapto bonds (to the middle of a ring or allyl) aren’t broken by Mass Fragmentation. Draw the line across bonds between atoms.', 6000); return; }
-  const here = sameDrawing('The fragments');
+  const here = sameDrawing('Adding the fragments', 'done');
   // (where the broken bonds' atoms are: the dashed line is drawn where they were)
   const cutPlaces = () => bonds.map((b) => [b.a1, b.a2].map((id) => { const a = doc.atoms.get(id); return a ? `${a.x},${a.y}` : ''; }).join(';')).join('|');
   const cutWas = cutPlaces();
@@ -19367,7 +19392,7 @@ function analysisExport(f: Set<number>, ions: Caption[], groups: RepeatGroup[]):
   const x = expandNumbered(doc, f, groups, undefined, species.species);
   // (with what holds each hapto complex together, from the drawing the molfile was written from, so
   // a metal copied by a drawn-out unit is joined to its own rings: molfile.ts haptoJoins)
-  if (!x) { const e0 = toMolfile(doc, f, '', species); return { ...e0, left: groups.filter((g) => g.inner.some((id) => f.has(id))), names, groups, joins: haptoJoins(doc, e0) }; }
+  if (!x) { const e0 = toMolfile(doc, f, '', species); return { ...e0, left: groups.filter((g) => unitOf(g, f)), names, groups, joins: haptoJoins(doc, e0) }; }
   const ex = toMolfile(x.doc, x.ids, '', { species: speciesDrawnOut(species.species, x) });
   // a crossing bond the drawing-out moved (a chain's far end, now from its last unit), by the
   // molfile's atom indices, so a bracket beside it is cut where the bond now is
@@ -19408,7 +19433,7 @@ async function attachDescriptors(chosen = chosenStructures()): Promise<void> {
   if (!frags.length) { flash(WHY.structure); return; }
   if (!chem.ready) { flash(engineDownText()); return; }
   const made: number[] = [];
-  const here = sameDrawing('The formula and masses');
+  const here = sameDrawing('Adding the formula and masses', 'done');
   const groups = repeatGroups(doc);
   const show = newDescriptors();
   // each structure's signature as it is weighed: one edited while the masses are worked out keeps
@@ -19656,11 +19681,14 @@ async function runAnalysis(force: boolean): Promise<void> {
     const pic = usable ? fragmentPicture(frags[firstAt], exports[firstAt]?.molblock) : undefined;
     labCalcPane.setStructure(usable ? { mw: first.mw, label: first.formula, ...(pic ? { picture: pic } : {}), ...(first.smiles ? { key: first.smiles } : {}) } : null);
   }
+  const lone = unpairedRepeats(doc).filter((s) => !s.ignoreWarnings && !isHidden(s)).map((s) => ({ atoms: unpairedRepeatAtoms(doc, s), text: unpairedRepeatText(s) }));
   panel.innerHTML = results.map((r, i) => {
     const p = polymers[i], ex = exports[i], ids = frags[i];
-    if (p) return polymerHtml(p, ex.names);
+    // (a repeat label with no partner is left out of what is shown, so the panel says so)
+    const notes = lone.filter((x) => x.atoms.some((a) => ids.has(a))).map((x) => x.text);
+    if (p) return withNotes(polymerHtml(p, ex.names), notes);
     const lookup = !r.error && !!r.smiles && !r.partial;
-    return analysisHtml(r, i, adductSel.value, {
+    return withNotes(analysisHtml(r, i, adductSel.value, {
       textBox: !ids.size,
       prefs, bench: benchOf(r), customize: analysisCustomize, ions: COMMON_ADDUCTS,
       stereo: r.error ? '' : stereoSummary(ids), unknown: ex.unknownLabels, rGroups: ex.names,
@@ -19668,7 +19696,7 @@ async function runAnalysis(force: boolean): Promise<void> {
       name: lookup ? nameHtml(nameStates.get(r.smiles) ?? { kind: 'idle' }) : '',
       pubchem: lookup ? pubchemHtml(pubchemStates.get(r.smiles) ?? { kind: 'idle' }, i) : '',
       cas: lookup ? casHtml(casStateOf(r.smiles), i) : undefined,
-    });
+    }), notes);
   }).join('') + (more ? `<p class="muted small">and ${more} more selected (the first ${ANALYZED_AT_ONCE} are analyzed)</p>` : '');
   if (analysisCustomize) { panel.insertAdjacentHTML('afterbegin', CUSTOMIZE_BAR); upgradeInfoIcons(panel); }
   infoFromAttrs(panel);
@@ -19792,7 +19820,8 @@ async function rGroupTable(): Promise<void> {
   if (cols.formula) {
     // (null for a row that gets no formula: a group left empty, or one that could be anything, #366)
     const mols = rowMolfiles(doc, ids, labels, rows);
-    masses = await rowMasses(mols, mols.map((m) => !!m), (sent) => chem.analyze(sent.flatMap((m) => (m ? [{ molblock: m.molblock, map: m.map }] : []))));
+    masses = await rowMasses(mols, mols.map((m) => !!m), (sent) => chem.analyze(sent.flatMap((m) => (m ? [{ molblock: m.molblock, map: m.map }] : []))),
+      (m, r) => (m?.left.length ? countedRow(doc, m, r, (mb, cuts, joins) => chem.fragments(mb, cuts, joins)) : undefined));
     if (here.left()) return;
   }
   if (gone()) { flash('The R-group table was not made: the structure was changed while it was being calculated. Try again.', 6000); return; }
@@ -19805,6 +19834,8 @@ async function rGroupTable(): Promise<void> {
     ? (bad === 1
       ? 'Table created. 1 compound’s formula couldn’t be determined (an empty or unrecognized group, or a repeat group that can’t be counted) and shows ?. Double-click the cell to enter it.'
       : `Table created. ${bad} compounds’ formulas couldn’t be determined (empty or unrecognized groups, or repeat groups that can’t be counted) and show ?. Double-click a cell to enter one.`)
+    : cols.mw && masses.some((m) => m?.units)
+      ? 'Table created. A polymer’s formula is given per repeat unit; its mass depends on the chain length, so it shows ?. Double-click a cell to change it.'
     : 'Made the table. Double-click any cell to change it; the Style panel has its rows, columns and lines.';
   flash(note, 8000);
   await keepPasteInside(false, false, note);
@@ -19826,7 +19857,7 @@ async function expandGeneric(): Promise<void> {
   const ids = [...doc.fragmentOf(root)];
   const sites = genericSites(doc, ids);
   if (!sites.length) { flash('This structure has nothing to expand. Give it R groups (R1, R2…), an element list such as [Cl, Br, I], or a variable attachment.'); return; }
-  const here = sameDrawing('The structures', 'drawn');
+  const here = sameDrawing('Drawing the structures', 'done');
   const step = doc.topStep;
   const rLabels = sites.flatMap((s) => (s.kind === 'rgroup' ? [s.label] : []));
   // the R-Group Table's compounds, when it was last made for these same R groups
@@ -20034,9 +20065,9 @@ warnBox.addEventListener('change', () => {
 const warnTip = $<HTMLDivElement>('#warn-tip');
 let warnKey = '';
 
-/** Every problem in the drawing, as the Warnings panel lists them and Check Structure steps through them: atoms and bonds, then text boxes. */
-function drawingProblems(): { kind: 'atom' | 'bond' | 'caption'; id: number; text: string[] }[] {
-  const list: { kind: 'atom' | 'bond' | 'caption'; id: number; text: string[] }[] = checks.list();
+/** Every problem in the drawing, as the Warnings panel lists them and Check Structure steps through them: atoms, bonds and repeat brackets, then text boxes. */
+function drawingProblems(): WarningItem[] {
+  const list: WarningItem[] = checks.list();
   for (const [id, text] of labelWarnings) if (doc.captions.has(id)) list.push({ kind: 'caption', id, text: [text] });
   // text boxes read as chemistry: an ion without its charge or that leaves its salt with one, text set to Chemical that can't be read
   for (const c of doc.captions.values()) {
@@ -20062,7 +20093,7 @@ const ignoredProblems = (): number => ignoredShown().length;
 
 /** The Warnings panel and the tip shown when pointing at a problem. Runs after each paint. */
 function updateWarnings(): void {
-  // tip for the atom or bond under the pointer
+  // tip for the atom, bond, text box or bracket under the pointer
   const h = editor.hover;
   let tip: string[] | undefined;
   let at: { x: number; y: number } | null = null;
@@ -20080,6 +20111,9 @@ function updateWarnings(): void {
       const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
       at = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
     }
+  } else if (h?.kind === 'shape') {
+    const s = doc.shapes.get(h.id);
+    if (s) { tip = checks.forShape(s); at = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }; }
   }
   if (tip && at && renderer.showWarnings) {
     const s = renderer.toScreen(at);
@@ -20127,6 +20161,7 @@ function updateWarnings(): void {
         for (const w of g.items) {
           if (w.kind === 'atom') doc.updateAtom(w.id, { ignoreWarnings: true });
           else if (w.kind === 'bond') doc.updateBond(w.id, { ignoreWarnings: true });
+          else if (w.kind === 'shape') doc.updateShape(w.id, { ignoreWarnings: true });
           else doc.updateCaption(w.id, { ignoreWarnings: true });
         }
       });
@@ -20140,6 +20175,7 @@ function updateWarnings(): void {
       for (const w of which) {
         if (w.kind === 'atom') doc.updateAtom(w.id, { ignoreWarnings: false });
         else if (w.kind === 'bond') doc.updateBond(w.id, { ignoreWarnings: false });
+        else if (w.kind === 'shape') doc.updateShape(w.id, { ignoreWarnings: undefined });
         else doc.updateCaption(w.id, { ignoreWarnings: undefined });
       }
     });
@@ -20306,7 +20342,7 @@ function checkStructure(): void {
     flash(ignoredProblems() ? 'No problems found (apart from the ones you chose to ignore).' : 'No problems found.');
     return;
   }
-  const cur = list.findIndex((w) => (w.kind === 'atom' ? editor.sel.atoms : w.kind === 'bond' ? editor.sel.bonds : editor.sel.captions).has(w.id));
+  const cur = list.findIndex((w) => (w.kind === 'atom' ? editor.sel.atoms : w.kind === 'bond' ? editor.sel.bonds : w.kind === 'shape' ? editor.sel.shapes : editor.sel.captions).has(w.id));
   const w = list[(cur + 1) % list.length];
   editor.reveal(w.kind, w.id);
   flash(`${(cur + 1) % list.length + 1} of ${list.length}: ${w.text.join(' ')}`);
@@ -22478,7 +22514,7 @@ const SETTINGS_PAGES: SettingsPage[] = [
     words: 'ai artificial intelligence claude anthropic chatgpt gpt openai gemini google ollama openrouter api key llm model assistant local only online pubchem cas rn lookup internet live link mcp server desktop allow',
     open: aiAndOnlineSettings,
     // (the Assistant is switched on and off from Edit ▸ Assistant, not on this page)
-    reset: () => resetSettingsKeys(['pubchemNames', 'live'], { ai: ['provider', 'model', 'base', 'localOnly', 'assistantLook', 'sendDocument'] }),
+    reset: () => resetSettingsKeys(['pubchemNames', 'live'], { ai: ['provider', 'model', 'base', 'localOnly', 'assistantLook', 'sendDocument', 'keepDocument'] }),
   },
 ];
 // Apply on a Settings page uses its settings and keeps them. Pages about the open file (Drawing
