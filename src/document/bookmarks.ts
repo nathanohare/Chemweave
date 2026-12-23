@@ -6,7 +6,7 @@
 import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
 import { cleanPara, fitParas, marksOf, paraCount, withoutMarks } from '../text/paragraphs';
-import { isCutCell, noteCopied, ownHeads } from './revisions';
+import { isCutCell, stillCut, noteCopied, ownHeads } from './revisions';
 import type { LinkPlace } from '../links';
 import type { DocObject, DocText, HeaderFooter, HfKey } from './document';
 import { innerMarks, type InnerPlace } from './inner-objects';
@@ -28,21 +28,22 @@ export interface Bookmark {
 /** What the bookmark search needs: the paragraphs, and (to look in table cells) the runs and objects. */
 type Marked = Pick<DocText, 'paras'> & Partial<Pick<DocText, 'runs' | 'objects' | 'hf'>>;
 
-/** The bookmarks on paragraphs inside table cells, text boxes and notes, as last found for these runs and objects (a link is looked up often: see bookmarkPara). */
-const cellMarked = new WeakMap<object, { runs: unknown; found: Bookmark[] }>();
+/** The bookmarks on paragraphs inside table cells, text boxes and notes, as last found for these runs and objects, and for this text where a cut cell's depend on it (a link is looked up often: see bookmarkPara). */
+const cellMarked = new WeakMap<object, { runs: unknown; paras: unknown; hf: unknown; found: Bookmark[] }>();
 
 /** The bookmarks on paragraphs inside table cells, text boxes and notes (a table's own, as .doc and OpenDocument files keep them, also in a table inside a cell), each at the paragraph the table is in. */
 function cellBookmarks(t: Marked): Bookmark[] {
   if (!t.runs || !t.objects) return [];
   const kept = cellMarked.get(t.objects);
-  if (kept && kept.runs === t.runs) return kept.found;
+  if (kept && kept.runs === t.runs && (kept.paras === undefined || (kept.paras === t.paras && kept.hf === t.hf))) return kept.found;
   // (a text box's or a note's paragraphs too: a link to one goes to the paragraph the box or the note's mark is in)
   const marks = innerMarks({ runs: t.runs, objects: t.objects });
   // (a cell cut with Track Changes on and pasted: the bookmark is where it was pasted)
   const cut = marks.map(({ at }) => { const o = t.objects![at.id]; return o?.kind === 'table' && !!at.cell && isCutCell(o.table.rows[at.cell.r][at.cell.c].paras?.[at.para] ?? {}); });
-  const live = new Set(cut.includes(true) ? marks.flatMap((m, i) => (cut[i] ? [] : [m.name.toLowerCase()])) : []);
+  const some = cut.includes(true);
+  const live = new Set(some ? [...marks.filter((_m, i) => !cut[i]).map((m) => m.name), ...t.paras.flatMap((p) => p?.marks ?? []), ...hfBookmarks(t).map((b) => b.name)].map((n) => n.toLowerCase()) : []);
   const out: Bookmark[] = marks.filter((m, i) => !cut[i] || !live.has(m.name.toLowerCase())).map((m) => ({ name: m.name, para: m.para, inner: m.at }));
-  cellMarked.set(t.objects, { runs: t.runs, found: out });
+  cellMarked.set(t.objects, { runs: t.runs, paras: some ? t.paras : undefined, hf: t.hf, found: out });
   return out;
 }
 
@@ -138,7 +139,7 @@ export function addBookmark(t: DocText, para: number, name: string): DocText {
 /** Add a bookmark to a paragraph inside a table's cell or a text box (one of the same name elsewhere moves here). */
 export function addInnerBookmark(t: DocText, at: InnerPlace, name: string): DocText {
   const t2 = removeBookmark(t, name), o = t2.objects[at.id];
-  const marked = (b: { runs: TextRun[]; paras?: ParaStyle[] }): ParaStyle[] => fitParas(b.paras, paraCount(rt.plainText(b.runs))).map((p, i) => (i === at.para ? { ...p, marks: [...(p.marks ?? []), name] } : p));
+  const marked = (b: { runs: TextRun[]; paras?: ParaStyle[] }): ParaStyle[] => fitParas(b.paras, paraCount(rt.plainText(b.runs))).map((p, i) => (i === at.para ? { ...p, marks: stillCut(p, [...(p.marks ?? []), name]) } : p));
   let made: DocObject;
   if (o?.kind === 'textbox') made = { ...o, paras: marked(o) };
   else if (o?.kind === 'table' && at.cell) made = { ...o, table: { ...o.table, rows: o.table.rows.map((row, r) => (r === at.cell!.r ? row.map((cell, c) => (c === at.cell!.c ? { ...cell, paras: marked(cell) } : cell)) : row)) } };
@@ -152,7 +153,7 @@ export function removeBookmark(t: DocText, name: string): DocText {
   const without = (p: ParaStyle): ParaStyle => {
     const marks = p.marks!.filter((m) => m.toLowerCase() !== low);
     const { marks: _m, ...rest } = p;
-    return marks.length ? { ...rest, marks } : rest;
+    return marks.length ? { ...rest, marks: stillCut(p, marks) } : rest;
   };
   let out = t;
   if (t.paras.some(has)) out = { ...out, paras: t.paras.map((p) => (has(p) ? without(p) : p)) };

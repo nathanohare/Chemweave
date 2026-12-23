@@ -59,9 +59,9 @@ function drawnSize(el: Element, page: Element): Drawn {
 const PICTURE_INSIDE = /((?:xlink:)?href)(\s*=\s*)(["'])\s*(data:image\/[\s\S]*?)\3/gi;
 /** The quotes an address in a style can be in, also as an attribute writes them. */
 const STYLE_QUOTES = ['"', "'", '&quot;', '&apos;', '&#34;', '&#39;', '&#x22;', '&#x27;'];
-/** Characters of a style's address written as CSS escapes (\3a or \: for a colon). */
-const unescapeCss = (s: string): string => (s.includes('\\') ? s.replace(/\\(?:([\da-f]{1,6})\s?|([^\n]))/gi, (_all, hex?: string, ch?: string) => {
-  if (!hex) return ch!;
+/** Characters of a style's address written as CSS escapes (\3a or \: for a colon; a line broken after a \ goes on). */
+const unescapeCss = (s: string): string => (s.includes('\\') ? s.replace(/\\(?:([\da-f]{1,6})\s?|\r\n?|\n|\f|(.))/gisu, (_all, hex?: string, ch?: string) => {
+  if (!hex) return ch ?? '';
   const n = parseInt(hex, 16);
   return n && n <= 0x10ffff ? String.fromCodePoint(n) : '\ufffd';
 }) : s);
@@ -84,7 +84,7 @@ function picturesInStyles(svg: string): StylePicture[] {
     }
     return to;
   };
-  const isPicture = (url: string) => unescapeCss(url.slice(0, 80)).slice(0, 11).toLowerCase() === 'data:image/';
+  const isPicture = (url: string) => unescapeCss(url.slice(0, 80)).trimStart().slice(0, 11).toLowerCase() === 'data:image/';
   /** Reads url(...) from after its bracket: its picture, if it is one, is kept. Where what is read ends. */
   const readUrl = (at: number, open: number): number => {
     let from = pastSpace(open);
@@ -112,7 +112,7 @@ function picturesInStyles(svg: string): StylePicture[] {
         const to = closing(i + quote.length, quote);
         if (to < 0) break;
         const url = svg.slice(i + quote.length, to), end = to + quote.length;
-        if (isPicture(url)) out.push({ at: i, end, quote, url: unescapeCss(url), inUrl: false });
+        if (isPicture(url)) out.push({ at: i, end, quote, url: unescapeCss(url).trim(), inUrl: false });
         i = end;
       } else if (/^url\($/i.test(svg.slice(i, i + 4))) i = readUrl(i, i + 4);
       else if (svg[i] === '&') { entity.lastIndex = i; i += entity.exec(svg)?.[0].length ?? 1; }

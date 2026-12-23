@@ -16,7 +16,8 @@ import { bodyAsZones, hfKeyFor, plainLook, zonesAsBody } from './hf-bodies';
 import { bibliography } from './references';
 import { changeSection, sectionsOf } from './sections';
 import { allowedEdit } from './protect';
-import { pageOfPlace, type InnerPages } from './inner-objects';
+import { pageOfPlace, type InnerPages, type PageOf } from './inner-objects';
+import { needsPages } from './fields';
 import type { ParaStyle, TextRun } from '../model';
 import { fitParas, paraCount, storedParas } from '../text/paragraphs';
 import { PRINT_VIEW, continuous, hiddenParas, outlineLevel, screenText, type ScreenView } from './doc-views';
@@ -532,6 +533,14 @@ export class DocFile {
     // (and what the screen shows is brought up to date with them)
     this.freshNumbers();
     return this.printed(this.t);
+  }
+
+  /** The page of each place in the text and how many pages there are, for text that shows page numbers elsewhere (a copy, for another program): none, and nothing laid out, when no field shows any. */
+  pagesForFields(): { pages?: PageOf; count?: number } {
+    if (!Object.values(this.t.objects).some((o) => o.kind === 'field' && needsPages(o))) return {};
+    const lay = this.printLayout(), t = this.t;
+    if (this.numbers?.t !== t) return { pages: pageOfPlace(lay.paraTops.map((pt) => lay.pages[pt.page]?.number ?? '')), count: lay.pages.length };
+    return { pages: pageOfPlace(this.numbers.numbers, this.numbers.inner), count: this.numbers.count };
   }
 
   /** Text laid out on the pages it prints on, while a view without pages shows. */
