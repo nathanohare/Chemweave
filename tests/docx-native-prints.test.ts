@@ -210,8 +210,8 @@ describe('charts in Word', () => {
 
 describe('our part of a Word file', () => {
   it('keeps numbers to nine significant figures', async () => {
-    const atoms = [{ id: 1, x: 39.42107070546791, y: 12.000000000000002, el: 'C' }, { id: 2, x: 64.42107070546791, y: 26.433756729740646, el: 'O' }];
-    const contents = { ...DRAWING, captions: [], atoms, bonds: [{ id: 3, a: 1, b: 2, order: 1 }] } as unknown as Contents;
+    const atoms = [{ id: 1, x: 39.42107070546791, y: 12.000000000000002, z: 6 }, { id: 2, x: 64.42107070546791, y: 26.433756729740646, z: 8 }];
+    const contents = { ...DRAWING, captions: [], atoms, bonds: [{ id: 3, a1: 1, a2: 2, order: 1 }] } as unknown as Contents;
     const p = unzipSync(await writeDocx(docOf({ kind: 'drawing', contents }), deps));
     const part = Object.keys(p).filter((n) => /^customXml\/item\d+\.xml$/.test(n)).map((n) => strFromU8(p[n])).find((x) => x.includes('chemIllustrator'))!;
     expect(part).toContain('39.4210707');

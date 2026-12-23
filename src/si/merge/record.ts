@@ -16,14 +16,14 @@ export interface Draft { changes: Change[]; deletions: Deletion[] }
 const refOf = (v: Ver | undefined): string | undefined => (v?.value ? v.value.slice(v.value.indexOf('|') + 1) : undefined);
 const isThere = (r: Reg, v: string | null): boolean => v !== null && (r.type !== 'in' || !inTrash(placeOf(v)));
 /** Whether what a register's parts are in goes when it is `want` instead of `cur`: a folder, a file (or what kind it is), a row or column, a thread, a list. */
-function drops(r: Reg, cur: string | null, want: string | null): boolean {
+export function drops(r: Reg, cur: string | null, want: string | null): boolean {
   if (cur === null || cur === want) return false;
   if (r.type === 'in' || r.type === 'row' || r.type === 'col') return isThere(r, cur) && !isThere(r, want);
   if (r.type === 'file') return want === null || cur === 'text' || cur === 'json';
   return r.type === 'value' && (WHOLE.has(cur) || (HOLDERS.includes(cur) && want !== null));
 }
 /** What a register is a part of, from the row or list it is in to the folders around it (a folder, file, row or list is one of its own too). */
-function holdersOf(view: View, key: string): Set<string> {
+export function holdersOf(view: View, key: string): Set<string> {
   const r = regOf(key)!, out = new Set<string>();
   if (r.type === 'cell') out.add(`${r.item}@r/${r.part}`).add(`${r.item}@c/${r.col}`);
   if (r.type === 'pos' && r.part) out.add(r.of!);
