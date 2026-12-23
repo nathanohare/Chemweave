@@ -43,9 +43,9 @@ describe('PowerPoint: parts beside the slides', () => {
   });
   it.each([
     ['speaker notes', /^ppt\/notesSlides\/notesSlide2\.xml$/, 'The speaker notes of some slides were damaged or missing from this file, and were left out.', ['Note 1', '', 'Note 3']],
-    ['show settings', /^ppt\/presProps\.xml$/, 'The Set Up Show and print settings of this file were damaged, so the usual ones are used.', undefined],
-    ['view settings', /^ppt\/viewProps\.xml$/, 'The view settings of this file (its guides and grid) were damaged, so the usual ones are used.', undefined],
-    ['tags', /^ppt\/tags\/[^/]*\.xml$/, 'Some of the data Chemweave and other programs keep beside the slides was damaged and was left out; what it belongs to came in as PowerPoint shows it.', undefined],
+    ['show settings', /^ppt\/presProps\.xml$/, 'The Set Up Show and print settings of this file were damaged or missing, so the usual ones are used.', undefined],
+    ['view settings', /^ppt\/viewProps\.xml$/, 'The view settings of this file (its guides and grid) were damaged or missing, so the usual ones are used.', undefined],
+    ['tags', /^ppt\/tags\/[^/]*\.xml$/, 'Some of the data Chemweave and other programs keep beside the slides was damaged or missing and was left out; what it belongs to came in as PowerPoint shows it.', undefined],
   ])('damaged %s cost only themselves', async (_, which, said, notes) => {
     const got = open(hurt(await deck(), which));
     expect(got.slides).toHaveLength(3);

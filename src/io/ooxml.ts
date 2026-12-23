@@ -609,6 +609,11 @@ export class PackageReader {
 
   /** Was the list of the parts' types found damaged? */
   typesDamaged = false;
+  /** Whether the list of the parts' types can be read (and is no deeper nested than a part may be), for a reader that asks it for few parts or none. */
+  typesSound(): boolean {
+    try { this.contentType(''); } catch { return false; }
+    return !this.typesDamaged;
+  }
   private types: { overrides: Map<string, string>; defaults: Map<string, string> } | null = null;
 
   /** A part's content type, from [Content_Types].xml (its own entry, else its extension's); null when none is given. */

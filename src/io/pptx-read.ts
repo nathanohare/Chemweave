@@ -30,11 +30,11 @@ import { contentsAlt } from '../accessibility';
 import { PartRefused } from './xml';
 import { sameData, inBoxDy, putInBox, type BoxText } from '../model';
 import { SLIDE_SIZE_TYPES, FMT_TEXT, FMT_PARA, masterFmt, builtinLayout, isBuiltinLayout, layoutDef, type BuiltinLayout, type PlaceholderFmt } from '../deck/deck';
-import { readKeptParts, elementXml, relativeTarget, type KeptParts } from './kept-parts';
+import { DAMAGED_KEPT, readKeptParts, elementXml, relativeTarget, type KeptParts } from './kept-parts';
 import { linkFromTarget, linkOnceSaved, officeTarget, slideOfLink, relinkValues } from '../links';
 import { readCdxml, soundOrbitalTag, type ReadStats } from './cdxml';
 import { soundChart, soundStyle, soundTable, storedContents, storedFields } from './clip-check';
-import { MAX_PLACE, nearPlace } from './far-places';
+import { FAR_NOTE, MAX_PLACE, nearPlace } from './far-places';
 import { ObjectNotes, readChemdrawObject } from './chemdraw-object';
 import { orbitalIdSource } from '../chem/orbitals';
 import { chemdrawInObject, isChemDraw, readEmbedded, CHEMDRAW_PROG } from './ole-object';
@@ -256,11 +256,12 @@ const refusal = (e: unknown): boolean => !(e instanceof Error) || e instanceof P
 /** The same for a part beside the slides (comments, a notes master, a SmartArt drawing): one that is only damaged XML costs just itself. */
 const sideRefusal = (e: unknown): boolean => refusal(e) && !(e instanceof PartRefused && e.message.endsWith(' is not readable XML'));
 /** What is said of parts beside the slides that are damaged, or not in the file at all. */
-const TAGS_WARNING = 'Some of the data Chemweave and other programs keep beside the slides was damaged and was left out; what it belongs to came in as PowerPoint shows it.';
+const TAGS_WARNING = 'Some of the data Chemweave and other programs keep beside the slides was damaged or missing and was left out; what it belongs to came in as PowerPoint shows it.';
 const NOTES_WARNING = 'The speaker notes of some slides were damaged or missing from this file, and were left out.';
 const NOTES_ART_WARNING = 'Some notes pages were damaged in this file: their text was read, but the pictures and links on them were left out.';
-const SHOW_WARNING = 'The Set Up Show and print settings of this file were damaged, so the usual ones are used.';
-const VIEW_WARNING = 'The view settings of this file (its guides and grid) were damaged, so the usual ones are used.';
+const SHOW_WARNING = 'The Set Up Show and print settings of this file were damaged or missing, so the usual ones are used.';
+const VIEW_WARNING = 'The view settings of this file (its guides and grid) were damaged or missing, so the usual ones are used.';
+const AUTHORS_WARNING = 'The list of people who wrote this file\'s comments was damaged or missing and was left out; the comments were read without their authors\' names.';
 const LAYOUT_WARNING = 'A slide layout could not be read and was left out; its slides use the nearest usual layout.';
 const MASTER_WARNING = 'Some of the slide master could not be read, so the usual title and text settings were used for the rest of it.';
 const THEME_WARNING = 'Some of the presentation\'s theme could not be read, so the usual colors and fonts were used for it.';
@@ -933,6 +934,7 @@ class Reader {
     // (PowerPoint's co-authoring history, ppt/changesInfos and ppt/revisionInfo.xml, is left out:
     // it is out of date once the deck is changed here, and PowerPoint starts it again)
     const kept = readKeptParts(this.r, { main, damaged: (note) => this.warnings.add(note) });
+    if (!this.r.typesSound()) this.warnings.add(DAMAGED_KEPT);
     if (!ours && !this.warnings.has(TAGS_WARNING) && this.tagsLost()) {
       this.warnings.add(this.recovered
         ? 'This file was saved by a program that leaves out Chemweave\'s own data (LibreOffice, for one): its structures were read from their pictures, and some text and shapes may look a little different.'
@@ -992,8 +994,9 @@ class Reader {
   /** The notes parts found damaged. */
   private readonly badNotes = new Set<string>();
 
-  /** A part beside the slides as XML: a damaged one costs what it holds, said with `note`, not the deck; null when there is none. */
+  /** A part beside the slides as XML: a damaged one, or one the file names but doesn't have, costs what it holds, said with `note`, not the deck; null when there is none. */
   private sidePart(path: string | null, note: string): Document | null {
+    if (path && !this.r.has(path)) this.warnings.add(note);
     return this.orElse(note, () => (path ? this.r.xml(path) : null), () => null, sideRefusal);
   }
 
@@ -2058,11 +2061,9 @@ class Reader {
   private comments(path: string): PinnedComment[] {
     const main = this.r.relOfType('', REL.officeDocument) ?? '';
     if (!this.authors) {
-      this.authors = new Map();
-      try {
-        this.authors = readCommentAuthors(this.r.xml(this.r.relOfType(main, COMMENT_REL.authors) ?? ''));
-        for (const [k, v] of readCommentAuthors(this.r.xml(this.r.relOfType(main, COMMENT_REL.modernAuthors) ?? ''))) this.authors.set(k, v);
-      } catch (e) { if (sideRefusal(e)) throw e; /* else names left blank */ }
+      // (where a list can't be read, its names are left blank)
+      this.authors = readCommentAuthors(this.sidePart(this.r.relOfType(main, COMMENT_REL.authors), AUTHORS_WARNING));
+      for (const [k, v] of readCommentAuthors(this.sidePart(this.r.relOfType(main, COMMENT_REL.modernAuthors), AUTHORS_WARNING))) this.authors.set(k, v);
     }
     try {
       const part = (type: string) => { const p = this.r.relOfType(path, type); return p && this.r.has(p) && this.mayReadAgain(p) ? p : null; };
@@ -3161,7 +3162,11 @@ class Reader {
       const spid = Number(kid(el, 'nvPicPr', 'cNvPr')?.getAttribute('id'));
       try {
         const h = JSON.parse(tags[TAG.highlight]);
-        if (Number.isFinite(spid) && Number.isFinite(h.x) && Number.isFinite(h.y)) this.highlightPics.push({ spid, x: nearPlace(h.x), y: nearPlace(h.y), bond: !!h.bond, box: String(h.box ?? '') });
+        if (Number.isFinite(spid) && Number.isFinite(h.x) && Number.isFinite(h.y)) {
+          const x = nearPlace(h.x), y = nearPlace(h.y);
+          if (x !== h.x || y !== h.y) this.warnings.add(`A highlight on a slide was ${FAR_NOTE}.`);
+          this.highlightPics.push({ spid, x, y, bond: !!h.bond, box: String(h.box ?? '') });
+        }
         return;
       } catch { /* not ours after all: read it as a picture */ }
     }
