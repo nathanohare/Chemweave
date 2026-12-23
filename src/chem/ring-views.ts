@@ -800,6 +800,19 @@ function plainH(doc: Doc, id: number): boolean {
 }
 
 /**
+ * The plain hydrogens left out of repeat groups (`inner`: the atoms inside the brackets) that are otherwise whole among
+ * `atoms`: the group is there all the same, and a hydrogen not taken is on its atom either way.
+ */
+export function hydrogensOfGroups(doc: Doc, atoms: ReadonlySet<number>, groups: readonly { inner: readonly number[] }[]): number[] {
+  const out = new Set<number>();
+  for (const g of groups) {
+    const left = g.inner.filter((id) => !atoms.has(id));
+    if (left.length && left.length < g.inner.length && left.every((id) => plainH(doc, id) && doc.neighbors(id).every((n) => atoms.has(n.id)))) for (const id of left) out.add(id);
+  }
+  return [...out];
+}
+
+/**
  * Two substituents on one ring atom are the same group: their bonds to the ring, and the whole of
  * each group (element, isotope, label, charge, radical, the order of each bond), so an ethyl and a
  * vinyl, an H and a D, or an n-nonyl and an n-decyl are different. Compared by refining atom
