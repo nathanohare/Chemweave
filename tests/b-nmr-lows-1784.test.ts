@@ -101,6 +101,15 @@ describe('NMR report lows, 2026-12-22', () => {
     expect(checked(`${C}171, 128, 21; 310 (M+), 105, 77`)).toEqual([[171, 128, 21]]);
     for (const r of ['CDCl3/CD3OD 4.0/1.0', 'CDCl3/CD3OD = 9.5/0.5 (v/v)']) both(`${C}${r}, 170.5, 21.0`, [170.5, 21]);
   });
+  it('keeps the peaks the outside review found lost or invented', () => {
+    both('13C NMR δ 162.3 (d, J = 245.0 Hz, 128.5 CH, 77.2 CH2, 30.1 CH3', [162.3, 128.5, 77.2, 30.1]);
+    expect(listed('1H NMR (400 MHz, CDCl3) (δ 7.26 (d, J = 8.0 Hz, 2H, 3.50 (H-2, d, J = 7.0 Hz, 1H), 0.90 (t, 3H))')).toEqual([7.26, 3.5, 0.9]);
+    both(`${H}7.26 (1H, dd, 8.0, 2.0, 1.20 (s, 3H)`, [7.26, 1.2]);
+    both('13C NMR (101 MHz, CDCl3/CD3OD) 60.5/39.5 ppm, 21.0, 14.2', [60.5, 39.5, 21, 14.2]);
+    expect(peaks('1H NMR (400 MHz, CDCl3) δH 7 -6.8 (m), 2.10 (s, 3H)').map((p) => [p.shift, p.end])).toEqual([[7, 6.8], [2.1, null]]);
+    expect(listed('13C NMR δC170/169 ppm, 60.4, 21.0, 14.2')).toEqual([170, 169, 60.4, 21, 14.2]);
+    both('1H NMR (400 MHz, CDCl3) major isomer 7 (ArH, 2H), 2 (CH3, 3H)', [7, 2]);
+  });
   it('reads labels with whole shifts and lists of labels', () => {
     for (const label of ['C 1 171.36, C 2 60.49', 'C1 171, C2 60', 'C2, 6 = 128.4, 21.0']) expect(listed(C + label), label).toHaveLength(2);
   });

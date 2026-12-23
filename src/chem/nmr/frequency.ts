@@ -80,7 +80,7 @@ export function withoutFrequencies(text: string, found?: (mhz: number) => void):
 }
 
 /** The two numbers of a solvent ratio written with decimals, "9.5/0.5", "95.0:5.0"; read by withoutDecimalRatios. */
-const DECIMAL_RATIO = /(\d{1,3}(?:\.\d{1,2})?)\s{0,2}[/:]\s{0,2}(\d{1,3}(?:\.\d{1,2})?)(?![\d.]|\s{0,3}\((?!v\/v))/g;
+const DECIMAL_RATIO = /(\d{1,3}(?:\.\d{1,2})?)\s{0,2}[/:]\s{0,2}(\d{1,3}(?:\.\d{1,2})?)(?![\d.]|\s{0,3}\((?!v\/v)|\s{0,3}ppm)/g;
 /** A mixture at the end of a text, "CDCl3/CD3OD ", "CDCl3–CD3OD (", and at the start of one, " CDCl3/CD3OD": [1] the mixture. (A hyphen
  *  joins no two solvents: it is in a name, "DMSO-d6", or a label, "C-3".) */
 const MIXTURE_BEFORE = /(?:^|[\s,;(])([A-Za-z([][\w()[\]-]{1,24}\s{0,3}(?:[/:+‒–—]|and)\s{0,3}[A-Za-z([][\w()[\]-]{1,24}?)[\s,(=]{0,4}$/;
@@ -121,7 +121,8 @@ export function withoutHeadingNote(text: string): string {
   // (its note is letters, "(major isomer)", or anything that is no peak's details: "(R = 4-MeOC6H4)", "(CDCl3)", "(2 rotamers)", "(major
   // isomer, 60%)"; not "7 (s, 1H)", a peak of a list with no δ)
   return head.replace(/\b(?:(?:of|for)\s{1,3}(?:(?:compound|product|spectrum|sample|isomer|mixture)\s{1,3}){0,2}|(?:compound|cmpd|product|sample|isomer|entry)\s{1,3})[A-Za-z]{0,2}\d{1,3}[a-z]?\s{0,3}\(([^()]{1,60})\)/gi,
-    (g: string, note: string) => ((/^(?:of|for)\s/i.test(g) && /^[A-Za-z][A-Za-z ,;+/=-]*$/.test(note)) || !PEAK_DETAILS_START.test(note) ? ' ' : g)) + (end < 0 ? '' : text.slice(end));
+    // (with no "of" before it, "major isomer 7 (ArH, 2H)" is a peak: its brackets hold a count of H)
+    (g: string, note: string) => (!/^(?:of|for)\s/i.test(g) && /[,;]\s{0,3}\d{1,3}\s{0,3}H\s{0,3}$/.test(note) ? g : (/^(?:of|for)\s/i.test(g) && /^[A-Za-z][A-Za-z ,;+/=-]*$/.test(note)) || !PEAK_DETAILS_START.test(note) ? ' ' : g)) + (end < 0 ? '' : text.slice(end));
 }
 
 /** A report's header, "(400 MHz, CDCl3)" or "(CDCl3, 400MHz)", with one level of brackets inside it ("(400 MHz, (CD3)2SO)"): [1] the text before the frequency, [2] the frequency as written, [3] the text after it. One reader for Check NMR Data and the SI Project checks.

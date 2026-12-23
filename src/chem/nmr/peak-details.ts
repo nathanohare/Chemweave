@@ -229,17 +229,18 @@ export const NEXT_PEAK = /(?:[,;]\s{0,3}|\.\s{1,3}|\s{1,3})-?\d+(?:\.\d+)?(?:\s{
 /** Where a bracket never closed ends before a bare decimal, ", 128.5" (sticky, at the comma or semicolon): not a J value of its own,
  *  whose Hz may come only after the values that follow it ("J = 245.0 Hz, 21.0, 8.5 Hz"), nor a count ("0.5 H") or a number with
  *  the peak's count after it ("J = 8.0 Hz, 2.0, 2H"). */
-export const NEXT_BARE_SHIFT = /[,;]\s{0,3}-?\d+\.\d+(?!\d)(?!(?:\s{0,3}(?:,|and|&)\s{0,3}\d{1,4}(?:\.\d{1,4})?(?![\d.])){0,6}\s{0,3}[Hh][Zz])(?!\s{0,3}[HC](?![a-z])|\s{0,3},\s{0,3}\d{1,3}\s{0,3}H\b)/y;
+export const NEXT_BARE_SHIFT = /[,;]\s{0,3}-?\d+\.\d+(?!\d)(?!(?:\s{0,3}(?:,|and|&)\s{0,3}\d{1,4}(?:\.\d{1,4})?(?![\d.])){0,6}\s{0,3}[Hh][Zz])(?!\s{0,3}H(?![a-z])|\s{0,3},\s{0,3}\d{1,3}\s{0,3}H\b)/y;
 
 /** A value's uncertainty in its last digit, "8.0(2)", from the "(" on (sticky): no peak's details. */
 const UNCERTAINTY = /\(\d{1,2}\)/y;
-/** A multiplicity whose couplings may follow it with no J, "dd, 8.0, 2.0", at the start of a peak's details. */
-const COUPLED = /^\s{0,3}(?:(?:br|app)\.?\s{0,3})?[dtqph]/;
+/** A multiplicity whose couplings may follow it with no J, "dd, 8.0, 2.0", at the start of a peak's details or after its count, "1H, dd, 8.0". */
+const COUPLED = /^\s{0,3}(?:\d{1,3}\s{0,3}H\s{0,3}[,;]\s{0,3})?(?:(?:br|app)\.?\s{0,3})?[dtqph]/;
 /** Whether what follows a number's "(" inside a closed bracket shows that the number is a peak of its own: a peak's details, or for a
- *  decimal its atom's label. */
+ *  decimal its atom's label, also before a count of H (LABEL_FIRST). */
+const LABEL_FIRST = /^[^()]{1,60}[,;]\s{0,3}\d{1,3}\s{0,3}H\s{0,3}[),;]/;
 const peakInside = (text: string, at: number, open: number): boolean => {
-  const details = text.slice(open, open + 40);
-  return PEAK_DETAILS_START.test(details) || (ATOM_LABEL.test(details) && text.slice(at, open).includes('.', 1));
+  const details = text.slice(open, open + 80);
+  return PEAK_DETAILS_START.test(details) || ((ATOM_LABEL.test(details) || LABEL_FIRST.test(details)) && text.slice(at, open).includes('.', 1));
 };
 
 /** The place of the ")" that closes the "(" at a place of the text, -1 for one never closed: every bracket paired in one pass, so

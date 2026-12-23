@@ -490,12 +490,12 @@ function unlabelled(data: string, afterDelta: boolean): string {
   // (another nucleus glued to its shift, "δF-62.1", "δ31P5.3", or "ppm", "δ ppm-62.1", so the shift is read with its sign)
   if (afterDelta) data = data.replace(/^\s*ppm(?=[−-]?\d)/, '').replace(OTHER_NUCLEUS, '');
   data = data.replace(LATER_NUCLEUS, ' ');
-  if (afterDelta) data = data.replace(/^\s*[HC](?=[−-]?\d)(?![−-]?\d{1,3}[a-z']*\s*\(\s*[−-]?\d+\.\d)(?![−-]\d+[a-z']*(?:\s|:))(?!\d{1,3}[a-z'′]*\s{0,3}[:=/]|\d{1,2}[a-z'′]*\s{1,3}[−-]?\d{1,3}(?:\.\d|\s{0,3}(?:[,;(]|$))|\d{1,3}[a-z'′]{0,2}\s{0,3},\s{0,3}[CH]?\d{1,3}[a-z'′]{0,2}\s{0,3}[:=])/, '');
+  if (afterDelta) data = data.replace(/^\s*[HC](?=[−-]?\d)(?![−-]?\d{1,3}[a-z']*\s*\(\s*[−-]?\d+\.\d)(?![−-]\d+[a-z']*(?:\s|:))(?!\d{1,3}[a-z'′]*\s{0,3}(?:[:=]|\/\s{0,3}(?:[CH]\d|\d{1,3}[a-z'′]{0,2}\s{0,3}[:=]))|\d{1,2}[a-z'′]*\s{1,3}\d{1,3}(?:\.\d|\s{0,3}(?:[,;(]|$))|\d{1,3}[a-z'′]{0,2}\s{0,3},\s{0,3}[CH]?\d{1,3}[a-z'′]{0,2}\s{0,3}[:=])/, '');
   // (δF and δP too, whose shifts are often negative: "δF-63 (s, 3F)", "δP–12"; not a label's number, "δF-1 -63.2", "δF-1 (-63.2)")
   if (afterDelta) data = data.replace(/^\s*[FP][−–-](?=\d+(?:\.\d+)?\s{0,3}(?:$|[,;]|ppm|\((?!\s{0,3}[−-]?\d+\.\d)))/, '-');
   return data
     // (an atom's label with a space before its number and none of ":" or "=" after it, "C 1 171.36")
-    .replace(/(^\s*|[,;]\s*)[CH]\s{1,3}\d{1,2}[a-z'′]{0,2}\s{1,3}(?=[−-]?\d{1,3}\.\d)/g, (w, pre: string, at: number, all: string) => (outside(all, at) ? pre : w))
+    .replace(/(^\s*|[,;]\s*)[CH]\s{1,3}\d{1,2}[a-z'′]{0,2}\s{1,3}(?=\d{1,3}\.\d)/g, (w, pre: string, at: number, all: string) => (outside(all, at) ? pre : w))
     // (an atom's label with a space before its number, or several with a slash or comma, with a ":" or "=" after it: "C 1: 171.36",
     // "C1/3: 171.36", "C2, 6 = 128.4")
     .replace(/(^\s*|[,;]\s*)[CH](?:\s{1,3}\d{1,3}|-?\d{1,3})[a-z'′]{0,2}(?:\s{0,2}[/,]\s{0,2}[CH]?-?\d{1,3}[a-z'′]{0,2}){0,4}\s{0,3}[:=]\s{0,3}(?=[−-]?\d)/g, (w, pre: string, at: number, all: string) => (outside(all, at) ? pre : w))
