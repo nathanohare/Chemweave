@@ -380,19 +380,6 @@ export async function stampOf(ref: FileRef): Promise<FileStamp | null> {
 }
 
 /**
- * Whether a browser's file that couldn't be looked at (stampOf gave null) is gone: `false` when it is there and
- * can't be read just now (a drive away, another program holding it), undefined when the browser won't say before it
- * has asked for permission.
- */
-export async function handleMissing(ref: FileRef & { kind: 'handle' }): Promise<boolean | undefined> {
-  try { await ref.handle.getFile(); return undefined; } catch (e) {
-    // (File System Access: NotFoundError for a file that is gone, NotAllowedError without permission)
-    const name = (e as { name?: unknown } | null)?.name;
-    return name === 'NotFoundError' ? true : name === 'NotReadableError' || name === 'NoModificationAllowedError' || name === 'InvalidStateError' ? false : undefined;
-  }
-}
-
-/**
  * A file read with `read` (a dropped file's own reader, say), with its stamp taken first when it
  * has a place on disk (`path`): a file another program writes just after the read then has a newer
  * stamp than this, so the next save asks instead of writing over that change. A stamp that can't

@@ -94,33 +94,32 @@ export type FoundAs = 'without' | 'drawn';
  * What to ask PubChem for a structure, best first. PubChem's search reads a CXSMILES as the SMILES
  * before its |…| extras, so a racemate (alanine with |&1:1|) would come back as the enantiomer drawn
  * (L-alanine, CID 5950) and not as the racemate (DL-alanine, CID 602: a record with no
- * configuration). An "and" group of one stereocenter is asked for without that center's
- * configuration, then as drawn. A group of several, or an "or" group, is asked for as drawn: its
- * centers' configuration to each other (or the one enantiomer it is) would be lost.
+ * configuration). With "and" groups of one stereocenter each, it is asked for without those centers'
+ * configuration, then as drawn. With a group of several, or an "or" group, it is asked for as drawn:
+ * the centers' configuration to each other (or the one enantiomer it is) would be lost.
  */
 export function askedAs(smiles: string): { smiles: string; as?: FoundAs }[] {
   const cx = cxSmiles(smiles);
   if (!cx) return [{ smiles }];
-  const flat = new Set<number>();
-  let grouped = false;
+  const atoms = smilesAtoms(cx.smiles), groups = new Map<string, number[]>();
   for (const f of cxFields(cx.extras)) {
-    const g = /^([&o])\d+:(\d+(?:,\d+)*)$/.exec(f);
-    if (!g) continue;
-    grouped = true;
-    const at = g[2].split(',').map(Number);
-    if (g[1] === '&' && at.length === 1) flat.add(at[0]);
+    const g = /^([&o]\d+):(\d+(?:,\d+)*)$/.exec(f);
+    // (an atom with no configuration drawn says nothing in a group)
+    const at = g?.[2].split(',').map(Number).filter((k) => atoms[k]?.includes('@')) ?? [];
+    if (g && at.length) groups.set(g[1], [...(groups.get(g[1]) ?? []), ...at]);
   }
-  if (!grouped) return [{ smiles: cx.smiles }];
+  if (!groups.size) return [{ smiles: cx.smiles }];
   const drawn = { smiles: cx.smiles, as: 'drawn' as const };
-  if (!flat.size) return [drawn];
+  if ([...groups].some(([name, at]) => name[0] !== '&' || at.length > 1)) return [drawn];
+  const flat = new Set([...groups.values()].flat());
   let without = '', from = 0;
-  smilesAtoms(cx.smiles).forEach((atom, i) => {
+  atoms.forEach((atom, i) => {
     const at = cx.smiles.indexOf(atom, from);
     without += cx.smiles.slice(from, at) + (flat.has(i) ? atom.replace(/@+(?:(?:TH|AL|SP|TB|OH)\d+)?/, '') : atom);
     from = at + atom.length;
   });
   without += cx.smiles.slice(from);
-  return without === cx.smiles ? [drawn] : [{ smiles: without, as: 'without' }, drawn];
+  return [{ smiles: without, as: 'without' }, drawn];
 }
 
 /** Why the record found for a racemate or a relative configuration may not be of it (empty when it is). */

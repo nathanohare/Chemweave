@@ -11,6 +11,10 @@ vi.mock('../src/ui/keep-ui', async (orig) => ({
   choose: async (title: string) => { ui.asked.push(title); return ui.answer; },
 }));
 
+const fields = vi.hoisted(() => [] as { value: string }[][]);
+vi.mock('../src/ui/ask', async (orig) => ({ ...await orig<typeof import('../src/ui/ask')>(), ask: async (_t: string, f: { value: string }[]) => { fields.push(f); return { px: f[0].value }; } }));
+
+import { rig, stubBrowser } from './review-batch12-harness';
 import { docMode } from './doc-mode-harness';
 import { askedAs, pubchemCard, pubchemCasOf, pubchemFind, type Fetch } from '../src/chem/pubchem';
 import { CasMemory, casForStructure } from '../src/chem/cas';
@@ -64,10 +68,15 @@ describe('PubChem ▸ a racemate', () => {
   });
 
   it('keeps the configuration its centers have to each other, and the rest of the structure’s', () => {
+    // (no source needed: each is the SMILES given, with marks taken off as its groups say)
     // (racemic threonine: both centers in one group; an epimer at one center of two; two groups of one)
     expect(askedAs('C[C@@H](O)[C@H](N)C(=O)O |&1:1,3|')).toEqual([{ smiles: 'C[C@@H](O)[C@H](N)C(=O)O', as: 'drawn' }]);
     expect(askedAs('C[C@@H](O)[C@H](N)C(=O)O |a:3,&1:1|')[0]).toEqual({ smiles: 'C[CH](O)[C@H](N)C(=O)O', as: 'without' });
     expect(askedAs('C[C@@H](O)[C@H](N)C(=O)O |&1:1,&2:3|')[0]).toEqual({ smiles: 'C[CH](O)[CH](N)C(=O)O', as: 'without' });
+    // (another group beside it: nothing is taken off, and it is said)
+    for (const g of ['&1:1,o1:3', '&1:1,&2:3,99,&2:1']) expect(askedAs(`C[C@@H](O)[C@H](N)C(=O)O |${g}|`)).toEqual([{ smiles: 'C[C@@H](O)[C@H](N)C(=O)O', as: 'drawn' }]);
+    // (a group with no configuration drawn: no source needed)
+    expect(askedAs('CC(N)C(=O)O |&1:1|')).toEqual([{ smiles: 'CC(N)C(=O)O' }]);
     // (one enantiomer, which one unknown)
     expect(askedAs('C[C@H](N)C(=O)O |o1:1|')).toEqual([{ smiles: 'C[C@H](N)C(=O)O', as: 'drawn' }]);
     // (extras with no group in them are left off)
@@ -87,6 +96,8 @@ describe('PubChem ▸ a racemate', () => {
     const got = await casForStructure(key, deps);
     expect(got).toMatchObject({ kind: 'found', cas: ['56-41-7'], note: expect.stringContaining('enantiomer drawn') });
     expect(await casForStructure(key, deps)).toMatchObject({ note: expect.stringContaining('enantiomer drawn') });
+    // (nor does L-alanine's number bring back the racemate)
+    expect(memory.byCas('56-41-7')).toBeNull();
     expect(casHtml(got, 0).row).toContain('(enantiomer)');
     const c = { cid: 5950, title: 'L-alanine', iupac: '', cas: [], hazards: { signal: null, pictograms: [], statements: [] }, meltingPoint: [], boilingPoint: [], density: [] };
     expect(pubchemHtml({ kind: 'found', c, as: 'drawn' }, 0)).toContain('enantiomer drawn');
@@ -117,6 +128,17 @@ describe('Document ▸ a length box where what is picked differs', () => {
     el.focus(); el.value = '1'; enter(el);
     expect(f.t.paras!.map((p) => p.indent)).toEqual([72, 72]);
   }, 60_000);
+  it('is empty for cells dragged across whose paragraphs differ', async () => {
+    const cell = (text: string, indent: number) => ({ runs: [{ text }], paras: [{ indent }] });
+    const { dm, f } = await docMode({ runs: [{ text: '\ufffc', obj: 2 }, { text: '\n' }], paras: [{}, {}], objects: { 2: { kind: 'table', table: { cols: [100, 100], rows: [[cell('Entry', 18), cell('Yield', 36)]], head: 1 } } } } as never);
+    const p = dm as never as { startCell(id: number, r: number, c: number): boolean; cellRange: unknown; updateRibbon(): void };
+    p.startCell(2, 0, 0);
+    p.cellRange = { id: 2, r0: 0, c0: 0, r1: 0, c1: 1 };
+    p.updateRibbon();
+    expect(box('#doc-ind-left').value).toBe('');
+    enter(box('#doc-ind-left'));
+    expect((f.t.objects[2] as never as { table: { rows: { paras: { indent?: number }[] }[][] } }).table.rows[0].map((c) => c.paras[0].indent)).toEqual([18, 36]);
+  }, 60_000);
   it('is empty for a table picked whole whose columns differ', async () => {
     const cell = (text: string) => ({ runs: [{ text }] });
     const { dm, f } = await docMode({ runs: [{ text: '\ufffc', obj: 2 }], paras: [{}], objects: { 2: { kind: 'table', table: { cols: [100, 60], rows: [[cell('Entry'), cell('Yield')]], head: 1 } } } } as never);
@@ -137,9 +159,26 @@ describe('Document ▸ a length box where what is picked differs', () => {
   }, 60_000);
 });
 
+describe('Spreadsheet ▸ Row Height and Column Width', () => {
+  it('are empty for rows or columns of other sizes, and OK then changes none', async () => {
+    stubBrowser();
+    const { mode, wb, priv } = rig();
+    const s = wb.sheet;
+    wb.edit('t', () => { s.setRowHeight(1, 50); s.setColWidth(2, 90); });
+    const ask = async (kind: 'row' | 'col', a: number, b: number) => {
+      mode.view.select({ r1: a, c1: a, r2: b, c2: b }, { r: a, c: a });
+      await (priv as never as { askSize(kind: string): Promise<void> }).askSize(kind);
+      return fields.pop()![0].value;
+    };
+    expect([await ask('row', 0, 2), await ask('col', 1, 3)]).toEqual(['', '']);
+    expect([s.rowHeights.get(1), s.rowHeights.get(2), s.colWidths.get(2), s.colWidths.get(3)]).toEqual([50, undefined, 90, undefined]);
+    expect([await ask('row', 1, 1), await ask('col', 2, 2)]).toEqual(['50', '90']);
+  });
+});
+
 describe('Save over a browser’s file that can’t be read', () => {
   const run = async (error: string, how: 'saved' | 'autosaved') => {
-    const handle = { name: 'a.cdxml', getFile: async () => { throw new DOMException('no', error); } };
+    const handle = { name: 'a.cdxml', getFile: async () => { throw new DOMException('no', error); }, queryPermission: async () => (error === 'NotAllowedError' ? 'prompt' : 'granted') };
     const tab = { id: 1, name: 'a.cdxml', mode: 'drawing', ref: { kind: 'handle', handle }, stamp: { modified: 1, size: 2 }, dirty: true } as unknown as Tab;
     const prefs = { ...DEFAULT_KEEP, versionsKeep: 0, versionsDays: 0, autoSave: true, recoveryMinutes: 0, lockFiles: false };
     const keeper = new Keeper({ ws: { tabs: [tab], fileTabs: [tab] } as unknown as Workspace, prefs: () => prefs, setPrefs: () => {}, flash: () => {}, refresh: () => {} }, memoryStore());
@@ -150,7 +189,8 @@ describe('Save over a browser’s file that can’t be read', () => {
     expect(await run('NotReadableError', 'saved')).toBe('stop');
     expect(ui.asked).toEqual(['File Changed on Disk']);
     expect(await run('NotReadableError', 'autosaved')).toBe('stop');
+    expect(await run('UnknownError', 'saved')).toBe('stop');
     for (const gone of ['NotFoundError', 'NotAllowedError']) expect(await run(gone, 'saved')).toBe('go');
-    expect(ui.asked).toHaveLength(1);
+    expect(ui.asked).toHaveLength(2);
   });
 });

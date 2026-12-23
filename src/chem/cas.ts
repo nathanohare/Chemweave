@@ -95,6 +95,9 @@ const NONE = '';
  * CAS RNs found before, newest last. Looked up by CAS RN or by the structure's RDKit SMILES;
  * a structure PubChem lists no CAS RN for is kept too (with an empty CAS RN).
  */
+/** Is this SMILES a racemate's or a relative configuration's (it names its and/or groups)? */
+const grouped = (smiles: string): boolean => askedAs(smiles).some((q) => q.as);
+
 export class CasMemory {
   private list: CasEntry[] | null = null;
   constructor(private store: CasStore = browserCasStore, private keep = CAS_KEEP) {}
@@ -111,7 +114,8 @@ export class CasMemory {
 
   /** The structure kept for a CAS RN. */
   byCas(cas: string): CasEntry | null {
-    return [...this.all()].reverse().find((e) => e.cas === cas) ?? null;
+    // (not a racemate's answer that is its drawn enantiomer's number: the number is not the racemate's)
+    return [...this.all()].reverse().find((e) => e.cas === cas && (e.as ? e.as !== 'drawn' : !e.whole || !grouped(e.smiles))) ?? null;
   }
 
   /**
@@ -121,7 +125,7 @@ export class CasMemory {
    */
   byKey(key: string): { cas: string[]; name?: string; cid?: number; source: CasEntry['source']; as?: FoundAs } | null {
     // (a racemate's answer kept without saying how it was found is its drawn enantiomer's: asked again)
-    const told = askedAs(key).some((q) => q.as);
+    const told = grouped(key);
     const ours = this.all().filter((e) => e.key === key && (!told || !e.whole || !!e.as));
     const asked = ours.filter((e) => e.whole);
     const mine = asked.length ? asked : ours.filter((e) => e.cas);

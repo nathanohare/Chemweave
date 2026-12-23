@@ -1180,6 +1180,13 @@ export class DocumentMode {
     }
   }
 
+  /** The paragraphs of every cell dragged across (a cell that keeps none has one with nothing set), or null with no cells chosen. */
+  private blockParas(): ParaStyle[] | null {
+    const f = this.file, b = f?.box?.cell ? this.rangeNow() : null;
+    const o = b ? f!.t.objects[this.cellRange!.id] : undefined;
+    return b && o?.kind === 'table' ? blockCells(o.table, b).flatMap(({ r, c }) => { const p = o.table.rows[r][c].paras; return p?.length ? p.map((x) => x ?? {}) : [{}]; }) : null;
+  }
+
   /**
    * Change the text of every cell dragged across, in one step of Undo: `change` is given their text
    * as one, all of it selected. False (and nothing done) with no cells chosen, or already in here.
@@ -8248,7 +8255,7 @@ export class DocumentMode {
     }
     // Layout > Paragraph: indents and spacing
     // (empty when the paragraphs picked differ, so that Enter with nothing typed changes none)
-    const [first, last] = ed.selectedParas(), picked = last > first ? ed.t.paras.slice(first, last + 1) : [];
+    const [first, last] = ed.selectedParas(), picked = this.blockParas() ?? (last > first ? ed.t.paras.slice(first, last + 1) : []);
     for (const [id, key] of [['#doc-ind-left', 'indent'], ['#doc-ind-right', 'indentRight'], ['#doc-sp-before', 'spaceBefore'], ['#doc-sp-after', 'spaceAfter']] as const) {
       const el = this.ribbon.querySelector<HTMLInputElement>(id), v = para[key] ?? 0;
       if (el && el !== active && picked.some((p) => Math.abs((p[key] ?? 0) - v) >= 0.01)) this.showNoLength(el);
