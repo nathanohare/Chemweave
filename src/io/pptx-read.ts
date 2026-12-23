@@ -800,7 +800,7 @@ class Reader {
     if (guides) view = { ...(view ?? { showGuides: false, snapToGrid: true, grid: 7.2 }), guides };
     // (PowerPoint's co-authoring history, ppt/changesInfos and ppt/revisionInfo.xml, is left out:
     // it is out of date once the deck is changed here, and PowerPoint starts it again)
-    const kept = readKeptParts(this.r, { main });
+    const kept = readKeptParts(this.r, { main, damaged: (note) => this.warnings.add(note) });
     if (!ours && this.tagsLost()) {
       this.warnings.add(this.recovered
         ? 'This file was saved by a program that leaves out Chemweave\'s own data (LibreOffice, for one): its structures were read from their pictures, and some text and shapes may look a little different.'

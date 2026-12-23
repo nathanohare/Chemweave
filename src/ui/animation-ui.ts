@@ -195,7 +195,10 @@ function paintedMarkerBox(doc: Doc, p: Part): Rect | null {
 
 export class AnimationUI {
   /** The animation picked in the pane (its place in the slide's list), or null. */
-  private picked: number | null = null;
+  private get picked(): number | null { return this.pick0 && this.pick0.deck === this.hooks.deck() && this.pick0.slide === this.hooks.deck()?.current?.id ? this.pick0.n : null; }
+  private set picked(n: number | null) { const deck = this.hooks.deck(); this.pick0 = n === null || !deck ? null : { deck, slide: deck.current?.id, n }; }
+  /** The pick with the presentation and slide it was made on: another tab's animation can have the same number. */
+  private pick0: { deck: Deck; slide: number | undefined; n: number } | null = null;
   private paneOn = false;
   private list: HTMLDivElement;
   private paneKey = '';
