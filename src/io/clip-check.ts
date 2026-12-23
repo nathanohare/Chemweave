@@ -140,7 +140,7 @@ const attachment = { atoms: ids, side: oneOf('below', 'above', 'left', 'right'),
 const step = { reactants: [''], products: [''], above: [''], below: [''], plusses: [''], inside: [''], manual: true, reagentArrows: true } satisfies Record<keyof StepRoles, Spec>;
 const morph = { pairs: [[0]], exact: true, shifts: [[0]], slides: [[[0]]] } satisfies Record<keyof MorphStep, Spec>;
 const textLook = { align: { above: '', below: '', results: '' }, guides: true } satisfies Record<keyof ArrowTextLook, Spec>;
-const borderLine = { style: str, w: 0, color: '', word: '' } satisfies Record<keyof BorderLine, Spec>;
+const borderLine = { style: oneOf('none', 'single', 'double', 'dotted', 'dashed'), w: 0, color: '', word: '' } satisfies Record<keyof BorderLine, Spec>;
 const cell = { runs: [run], paras: [para], align: '', span: 0, rowSpan: 0, fill: '', noFill: true, valign: '', textDir: '', fig: { w: 0, h: 0 }, borders: { top: borderLine, bottom: borderLine, left: borderLine, right: borderLine } satisfies Record<BorderSide, Spec>, pad: { top: 0, bottom: 0, left: 0, right: 0 } satisfies Record<keyof CellMargins, Spec> } satisfies Record<keyof TableCell, Spec>;
 const table = { ...(specimenOf(emptyTable(2, 2, 10)) as { [k: string]: Spec }), rows: [[cell]], title: [run], notes: [run], size: length, lineW: length, styleColor: '', edges: [[{ left: 0, top: 0, bottom: 0, right: 0 }]], edgesKey: '',
   align: [orNull(str)], style: '', look: { header: true, total: true, bandRows: true, firstCol: true, lastCol: true, bandCols: true }, pad: { top: 0, bottom: 0, left: 0, right: 0 }, rowH: [orNull((v) => obj(v) && num(v.h))],
@@ -369,6 +369,14 @@ export function soundStyle(style: Obj, fresh: Obj): Obj {
   return out;
 }
 
+/** A plate whose crystal's fading and label size are kept to what its window takes (a fade of 100 would write colors that are none). */
+export function soundCrystalLook<T extends object>(plate: T): T {
+  const c = (plate as Obj).crystal;
+  if (!obj(c) || !obj(c.view)) return plate;
+  const v = c.view, within = (k: string, lo: number, hi: number) => (typeof v[k] === 'number' ? { [k]: Math.min(hi, Math.max(lo, v[k])) } : {});
+  return { ...plate, crystal: { ...c, view: { ...v, ...within('fade', 0, 1), ...within('labelSize', 4, 30) } } };
+}
+
 /** A shape whose fields fit, with the settings that are put right rather than refused. */
 function madeSound(shape: Obj): Obj {
   let s = shape;
@@ -380,6 +388,7 @@ function madeSound(shape: Obj): Obj {
   }
   // a d-orbital splitting diagram's choices (a label that isn't text would stop it drawing)
   if (obj(s.plate)) s = { ...s, plate: soundPlateDSplit(s.plate) };
+  if (obj(s.plate)) s = { ...s, plate: soundCrystalLook(s.plate) };
   // an energy diagram's barrier and overall spans kept near the diagram (a span a million widths away would draw a curve of millions of points)
   if (obj(s.energy) && (s.energy.barrierX !== undefined || s.energy.overallX !== undefined)) {
     const e = s.energy, clampSpan = (v: unknown) => (typeof v === 'number' ? Math.max(-1, Math.min(2, v)) : v);
