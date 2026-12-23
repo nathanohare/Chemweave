@@ -134,6 +134,21 @@ function toldBy(c: Contents, smiles: string): Told {
       units.push({ inside, text });
     }
   }
+  let left = MARK_STEPS;
+  /** Marks of the atoms, each with those round it, until a round tells no more atoms apart than the last. */
+  const refined = (from: string[]): string[] => {
+    let now = from;
+    // bounded: each round but the last has more kinds of atom than the one before it, and there are no more than atoms
+    for (let n = new Set(now).size; ;) {
+      left -= atoms.length;
+      if (left < 0) { draw = true; return now; }
+      const seen = now;
+      now = seen.map((m, i) => short(`${m}(${next[i].map((j) => seen[j]).sort().join(',')})`));
+      const kinds = new Set(now).size;
+      if (kinds <= n) return now;
+      n = kinds;
+    }
+  };
   // the wedges and bold or hashed bonds the SMILES leaves out: those at an atom with a double bond (an allene's or a hindered
   // biaryl's), and any where more are drawn than it has stereocenters
   const starred = smiles.includes('*');
@@ -149,6 +164,13 @@ function toldBy(c: Contents, smiles: string): Told {
   };
   /** Could it be a stereocenter: three or more bonds, none of them double (a sulfoxide's sulfur and the like may have one). */
   const central = (i: number) => next[i].length > 2 && !plain(i) && (!doubled.has(i) || [15, 16].includes(atoms[i].z));
+  let branches: string[] | null = null;
+  /** Is it a stereocenter by what is round it, each branch unlike the others (a cyclohexyl group's first carbon has two alike), and no amine's nitrogen, which turns inside out? */
+  const unlike = (i: number) => {
+    if (!central(i) || (atoms[i].z === 7 && !charges[i] && next[i].length === 3)) return false;
+    branches ??= refined(atoms.map((_, k) => `${kindOf(k)}/${Math.floor(orders[k])}`));
+    return new Set(next[i].map((j) => branches![j])).size === next[i].length;
+  };
   const shown = new Set<string>(), hidden = new Set<number>(atoms.flatMap((a, i) => (a.hDot ? [i] : [])));
   bonds.forEach(({ i, j }, n) => {
     const code = codes[n];
@@ -161,8 +183,9 @@ function toldBy(c: Contents, smiles: string): Told {
     if ((plain(i) && next[j].length === 1) || (plain(j) && next[i].length === 1)) return;
     const wedge = code === 'u' || code === 'd', sulfur = [15, 16].includes(atoms[i].z);
     if (wedge ? doubled.has(i) && !sulfur : starred) draw = true;
-    // (nor can it be a stereocenter's where neither end could be one: a biaryl's or an allene's, whatever other stereocenters the SMILES has)
-    if ((doubled.has(i) || doubled.has(j)) && !central(i) && !central(j)) draw = true;
+    // (nor is it a stereocenter's, but a biaryl's or an allene's, where the end it is narrow at isn't one, whatever other
+    // stereocenters the SMILES has; one as wide all along may be either's)
+    if ((doubled.has(i) || doubled.has(j)) && !(wedge && unlike(i))) draw = true;
     if (central(i)) hidden.delete(i);
     if (!wedge && central(j)) hidden.delete(j);
     shown.add(wedge ? `${i}` : `${i}-${j}`);
@@ -171,21 +194,7 @@ function toldBy(c: Contents, smiles: string): Told {
 
   const detailed = starred || draw || extra.some((x) => x.length > 0);
   let marks = atoms.map((a, i) => `${a.label ?? ''}/${a.z}${detailed ? `/${Math.floor(orders[i])}/${charges[i]}/${a.isotope || 0}/${a.radical ?? ''}/${a.enhStereo?.type ?? ''}/${a.multi ? (a.variable ? 'any' : 'all') : ''}/${extra[i].sort().join()}` : ''}`);
-  let left = MARK_STEPS;
-  const kinds = (l: string[]) => new Set(l).size;
-  // (until a round tells no more atoms apart than the last)
-  const spread = () => {
-    // bounded: each round but the last has more kinds of atom than the one before it, and there are no more than atoms
-    for (let n = kinds(marks); ;) {
-      left -= atoms.length;
-      if (left < 0) { draw = true; break; }
-      const seen = marks;
-      marks = seen.map((m, i) => short(`${m}(${next[i].map((j) => seen[j]).sort().join(',')})`));
-      const now = kinds(marks);
-      if (now <= n) break;
-      n = now;
-    }
-  };
+  const spread = () => { marks = refined(marks); };
   // (only a structure with something the SMILES may leave out needs telling apart)
   if (detailed || centers.length || units.length || atoms.some((a) => a.label || a.multi)) spread();
   /** What the drawing says of each atom, told by its neighbors' marks, so the same however it is turned or sized; '?' where the drawing doesn't say. */
@@ -203,7 +212,15 @@ function toldBy(c: Contents, smiles: string): Told {
   }
   // the atoms in the same brackets, and those a bond to several goes to, by their marks: which they are, not only how many
   for (const { inside, text } of units) { const all = short(`${text} ${inside.map((i) => marks[i]).sort().join()}`); for (const i of inside) more[i].push(`with ${all}`); }
-  atoms.forEach((a, i) => { const to = Array.isArray(a.multi) ? a.multi.flatMap((id) => at.get(id) ?? []) : []; if (to.length) more[i].push(`to ${short(to.map((j) => marks[j]).sort().join())}`); });
+  const alike = new Map<string, number>();
+  for (const m of marks) alike.set(m, (alike.get(m) ?? 0) + 1);
+  atoms.forEach((a, i) => {
+    const to = [...new Set(Array.isArray(a.multi) ? a.multi.flatMap((id) => at.get(id) ?? []) : [])];
+    if (!to.length) return;
+    more[i].push(`to ${short(to.map((j) => marks[j]).sort().join())}`);
+    // (a group on either of some places of a ring whose other places are like them, 1 and 2 or 1 and 4 of one: which they are only the drawing tells)
+    if (a.variable) for (const m of new Set(to.map((j) => marks[j]))) if (alike.get(m) !== to.filter((j) => marks[j] === m).length) draw = true;
+  });
   if (starred) {
     const way = (i: number, j: number) => { const x = atoms[j].x - atoms[i].x, y = atoms[j].y - atoms[i].y, l = Math.hypot(x, y) || 1; return [x / l, y / l]; };
     const sign = (v: number) => (Math.abs(v) < 0.05 ? '?' : v > 0 ? '+' : '-');

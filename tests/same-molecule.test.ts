@@ -131,6 +131,34 @@ describe('different molecules with one SMILES are told apart', () => {
     };
     return [on([1, 2]), on([0, 1])];
   }]);
+  pairs.push(['a chlorine on places 1 and 2 or 1 and 4 of a ring alike all round', () => {
+    const on = (to: number[]) => {
+      const c = drawn([...six(0, 0).map(([x, y]): At => [x, y]), [30, 30], [50, 45, 17]], [...benzene(0), [6, 7]]);
+      Object.assign(c.atoms[6], { multi: to.map((i) => c.atoms[i].id), variable: true });
+      return c;
+    };
+    return [on([0, 1]), on([0, 3])];
+  }]);
+  // a biaryl shown by its bond to a cyclohexyl group or an amine, no stereocenter, beside a label with one of its own (its @ explained by no bond)
+  for (const group of ['cyclohexyl', 'ethyl(methyl)amino'] as const) for (const d of ['wedge', 'bold'] as const) {
+    pairs.push([`the enantiomers of a biaryl shown by a ${d} bond to ${group === 'cyclohexyl' ? 'a' : 'an'} ${group} group`, () => {
+      const side = (display: Bond['display']) => withCenter(biaryl([]), (n) => {
+        // (on the methyl group's place, 13, which becomes the group's first atom)
+        const atoms: At[] = group === 'cyclohexyl' ? [[40, -60], [40, -80], [20, -90], [0, -80], [0, -60]] : [[40, -60], [0, -60], [-17, -70]];
+        const joins: Join[] = group === 'cyclohexyl' ? [[13, n], [n, n + 1], [n + 1, n + 2], [n + 2, n + 3], [n + 3, n + 4], [n + 4, 13]] : [[13, n], [13, n + 1], [n + 1, n + 2]];
+        const m = n + atoms.length;
+return [[...atoms, [100, 0, 6, { label: 'sBu', group: '[C@H](C)CC' }]], [...joins, [9, m]]];
+      });
+      const make = (display: Bond['display']) => {
+        const c = side(display), bond = c.bonds.find((b) => [b.a1, b.a2].includes(c.atoms[13].id) && [b.a1, b.a2].includes(c.atoms[5].id))!;
+        if (group !== 'cyclohexyl') c.atoms[13].z = 7;
+        Object.assign(bond, { a1: c.atoms[13].id, a2: c.atoms[5].id, display });
+        expect(smiles(c)).toContain('@');
+        return c;
+      };
+      return [make(d), make(FLIPPED[d]!)];
+    }]);
+  }
   for (const [name, two] of pairs) it(name, () => { const [a, b] = two(); expect(same(a, b)).toBe(false); });
 
   // selenoxides and arsine oxides: the SMILES has no stereocenter there
