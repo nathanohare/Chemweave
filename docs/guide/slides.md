@@ -456,7 +456,8 @@ When the show ends, a window lists each slide's time (🎙 marks the ones with n
 **File ▸ Print…** (Ctrl+P) opens the [Print screen](files-and-sharing.md). Its **Layout** list has:
 
 - **Full Page Slides**, one to a page;
-- **Notes Pages**, and the **Outline** (each slide's title and text);
+- **Notes Pages**, with the notes' bold, italic, underlined and struck-through words and bullets (**Notes Formatting** off prints them as plain text). Notes too long for the space under their slide go on to more pages; **Long Notes** can scale them to fit one page instead, or cut them off at its end;
+- the **Outline** (each slide's title and text);
 - **Handouts** with 2, 3, 4, 6 or 9 slides a page. Three a page leaves lines beside each slide for notes.
 
 **Frame Slides** draws a border around the slides. **Print Hidden Slides** shows when the presentation has hidden slides. **Print Comments** adds a page of comments after each slide that has any (with full page slides and notes pages). When you print, the PowerPoint file keeps the layout and the color, and whether to print hidden slides, frame the slides and scale them to fit the paper.

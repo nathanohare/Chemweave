@@ -4,17 +4,17 @@
 
 import { fitEnergyUnit } from '../energy-unit';
 import type { SeriesData } from '../sheet/chart';
-import { ChartBox, boxData, PX_PER_PT } from '../sheet/chart-box';
+import { BoxCache, ChartBox, boxData, PX_PER_PT } from '../sheet/chart-box';
 import { drawChart, chartCanvas } from './chart-draw';
 
-const data = new WeakMap<ChartBox, SeriesData[]>();
+/** The most numbers and labels kept of the large charts' series, so that a page of them is not worked out again each time it is drawn. */
+const KEPT_VALUES = 20_000_000;
+/** The numbers and labels held by a chart's series: labels that several of them share count once. */
+export const valuesIn = (d: SeriesData[]): number => d.reduce((n, s) => n + s.ys.length, 0) + [...new Set(d.map((s) => s.cats))].reduce((n, c) => n + c.length, 0);
+const data = new BoxCache<SeriesData[]>(boxData, valuesIn, KEPT_VALUES);
 
-/** The box's series (worked out once: boxes are never changed in place). */
-export function chartBoxData(b: ChartBox): SeriesData[] {
-  let d = data.get(b);
-  if (!d) { d = boxData(b); data.set(b, d); }
-  return d;
-}
+/** The box's series. */
+export const chartBoxData = (b: ChartBox): SeriesData[] => data.get(b);
 
 /** Draw the chart into the box x, y, w × h (in the context's units, points). */
 export function paintChartBox(ctx: CanvasRenderingContext2D, b: ChartBox, x: number, y: number, w: number, h: number): void {

@@ -448,6 +448,11 @@ export class PrintScreen {
         this.change({ slideLayout: v as PrintOptions['slideLayout'], ...(hand(v) !== hand(this.o.slideLayout) ? { frame: hand(v) } : {}) }, true);
       }, 'Notes pages are laid out by the Notes Master, and handouts take their header and footer from Insert ▸ Header & Footer ▸ Notes and Handouts.'));
       if (o.slideLayout !== 'notes' && o.slideLayout !== 'outline') els.push(this.check('Frame Slides', o.frame, (v) => this.change({ frame: v })));
+      if (o.slideLayout === 'notes') {
+        els.push(this.select('Long Notes', o.longNotes, [['pages', 'Continue on More Pages'], ['shrink', 'Scale to Fit One Page'], ['cut', 'One Page, Cut Off']], (v) => this.change({ longNotes: v as PrintOptions['longNotes'] }),
+          'Notes too long for the space under their slide. Scale to Fit One Page makes the type smaller, down to 6 points; notes still too long then go on to more pages.'));
+        els.push(this.check('Notes Formatting', o.notesFormatting, (v) => this.change({ notesFormatting: v }), 'On: bold, italic, underlined and struck-through words, and bulleted lines set in. Off: plain text.'));
+      }
       if (slides.hidden) els.push(this.check('Print Hidden Slides', o.hiddenSlides, (v) => this.change({ hiddenSlides: v })));
       if (o.slideLayout === '1' || o.slideLayout === 'notes') els.push(this.check('Print Comments', o.markup, (v) => this.change({ markup: v }), slides.comments ? 'A page listing a slide’s comments follows each slide that has them.' : 'There are no comments in this presentation.'));
     }
@@ -616,8 +621,8 @@ export class PrintScreen {
     const html = s.pages[at];
     // whether another page shows than did: with the same choices of pages, one from another place; with others (Odd Pages puts
     // another page in the same place, or leaves the first where it was), one that isn't the same page
-    const { which, range, parity, perSheet, slideLayout, hiddenSlides, skipBlank, canvasLayout, sheetWhat, markup } = this.o;
-    const pick = JSON.stringify([which, range, parity, perSheet, slideLayout, hiddenSlides, skipBlank, canvasLayout, sheetWhat, this.src.slides && markup]);
+    const { which, range, parity, perSheet, slideLayout, hiddenSlides, skipBlank, canvasLayout, sheetWhat, markup, longNotes, notesFormatting } = this.o;
+    const pick = JSON.stringify([which, range, parity, perSheet, slideLayout, hiddenSlides, skipBlank, canvasLayout, sheetWhat, this.src.slides && markup, slideLayout === 'notes' && [longNotes, notesFormatting]]);
     const from = s.from[at], was = this.shown;
     const turned = !was || (was.pick === pick ? was.from.place !== from.place : was.from.page.html !== from.page.html);
     if (this.shown?.sheets !== s || this.shown.at !== at) {

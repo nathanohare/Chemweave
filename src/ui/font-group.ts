@@ -58,8 +58,9 @@ export const DIALOG_LAUNCHER_ICON = '<svg viewBox="0 0 10 10" width="10" height=
  * the mode takes (Excel takes 1 to 409 points). The box then shows the real size again.
  */
 export function typedSize(text: string, min: number, max: number): number | string {
-  const n = Number(text.trim().replace(/\s*pt$/i, ''));
-  return text.trim() !== '' && n >= min && n <= max ? n : `Type a font size from ${min} to ${max} points.`;
+  const typed = text.trim().replace(/\s*pt$/i, ''), n = Number(typed);
+  // (digits and a point only: Number also reads 0x10 and 1e2)
+  return /^[\d.]+$/.test(typed) && n >= min && n <= max ? n : `Type a font size from ${min} to ${max} points.`;
 }
 
 /** How a mode runs a control: the attribute (and its value) its code looks for, and a mode's own tip. */

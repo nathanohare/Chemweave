@@ -58,13 +58,13 @@ import { DocSiPanel, DocSiUI, whyNotInHeader, type SiAccess } from './doc-si';
 import { paintCanRun } from './can-run';
 import { bookmarkName, linkAtPoint, shownLinkAt, linkSpans } from '../links';
 import { compareMessage, compareTitle, titlesKeptMessage } from '../document/compare-names';
-import { addBookmark, bareMarks, bookmarkInner, bookmarkPara, bookmarksOf, docPlaces, ownEntries, pastedInnerMarks, pastedMarks, placeLink, placeName, removeBookmark, takenParas, withoutTaken, liveParas } from '../document/bookmarks';
+import { addBookmark, bareMarks, bookmarkInner, bookmarkPara, bookmarksOf, docPlaces, ownEntries, pastedInnerMarks, pastedMarks, placeLink, placeName, removeBookmark, takenParas, withoutTaken } from '../document/bookmarks';
 import { DocComments } from './doc-comments';
 import { Ruler, docRulerPrefs, rulerGeometryOf, type RulerGeometry } from './ruler';
 import { StylesPane } from './styles-pane';
 import { TOF_NAMES, tocEntries, tofEntries } from '../document/toc';
 import { cellsText, countText, documentText, rangeText, rangesText } from '../document/word-count';
-import { changeName, changesIn, countChanges, decide, decideEverywhere, goneInView, keepDeleted, parseRev, proofedPlace, shownOnly, proofedRuns, readsAs, reviewAuthor, reviewers, setTrackFormatting, trackFormattingIn, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
+import { changeName, changesIn, countChanges, decide, decideEverywhere, goneInView, keepDeleted, noteCopied, ownHeads, parseRev, proofedPlace, shownOnly, proofedRuns, readsAs, reviewAuthor, reviewers, setTrackFormatting, trackFormattingIn, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
 import { highlightUnder } from '../document/ink-highlight';
 import { PageInk, type InkPens } from './page-ink';
 import { drawThings, type InkThing } from '../ai/ink-draw';
@@ -312,6 +312,9 @@ const TEXT_INSERTS = new Map([['compound-number', 'seq'], ['si-compound', 'seq']
 
 /** Commands that work on the marks of the paragraph typed in, in a table cell, a text box or a note (not a header or footer, whose marks are not listed). */
 const MARK_COMMANDS = /^mark-(entry|citation)$/;
+
+/** Commands on the whole document that ask first, after which typing goes on where it was (DocSiUI.update puts the text typed into in step). */
+const STAY_COMMANDS = /^si-(link|update|check|renumber)$/;
 
 /** Commands on the structure or picture picked, which work on one picked in a table cell, text box, note or header too (others leave it first). */
 const PICKED_COMMANDS = /^(make-editable(-|$)|revert-to-picture$|compare-original$|convert-to-figure$|trace-original$|make-figure$|figure-fit$|remove-figure$|alt-text$|edit-figure$|edit-chart$|open-object$|picture-format$|pic-(remove-bg|reset)$)/;
@@ -744,6 +747,7 @@ export class DocumentMode {
       ed: () => this.ed,
       insertObject: (o, kind) => this.insertObject(o, kind),
       stopBox: () => this.stopBox(),
+      typingAgain: () => this.typingAgain(),
       flash: (msg, ms) => this.host.flash(msg, ms),
       focus: () => this.focus(),
       quickParts: () => this.host.quickParts?.() ?? [],
@@ -2946,14 +2950,16 @@ export class DocumentMode {
     const was = ed.t, { text, start, end } = ed;
     const last = start > 0 && text[start - 1] !== '\n' ? ed.selected().paras.at(-1) : undefined;
     // (an entry that a paragraph not cut has too, as when a tracked cut and paste were decided apart, stays that one's; not one deleted with Track Changes, which this text was moved from)
-    const p1 = paraAt(text, start), p2 = paraAt(text, end), live = liveParas(was.runs);
-    const stays = marksOf(was.paras.filter((_p, k) => (k < p1 || k > p2) && live.has(k))).entries;
+    const p1 = paraAt(text, start), p2 = paraAt(text, end), heads = ownHeads(was.runs);
+    const stays = marksOf(was.paras.filter((_p, k) => (k < p1 || k > p2) && heads[k] !== 'del')).entries;
     if (!ed.replaceSelection([], undefined, 'cut')) return;
     // (with Track Changes, text is only marked deleted, but what was put in with it goes)
     const gone = ed.text.length === text.length - (end - start);
     if (!this.clip) return;
-    if (stays.size) this.clip.paras = this.clip.paras.map((p) => ownEntries(p, stays));
-    this.clip.moved = { gone, on: true, ed, was, now: ed.t, ...(last && gone ? { back: { runs: ed.t.runs, at: ed.start, last: stays.size ? ownEntries(last, stays) : last } } : {}) };
+    // (with Track Changes those are a copy's: they go when it is rejected)
+    const own = (p: ParaStyle): ParaStyle => { const made = ownEntries(p, stays); return made !== p && this.file?.t.track ? noteCopied([made])[0] : made; };
+    if (stays.size) this.clip.paras = this.clip.paras.map(own);
+    this.clip.moved = { gone, on: true, ed, was, now: ed.t, ...(last && gone ? { back: { runs: ed.t.runs, at: ed.start, last: stays.size ? own(last) : last } } : {}) };
   }
 
   /** After Undo or Redo: whether the text cut last is out of the document and not pasted yet, so that the next paste moves it. */
@@ -2984,12 +2990,12 @@ export class DocumentMode {
   }
 
   /** The document a cut is pasted back into, without the marks it left there. */
-  private withoutLeft(t: DocText, own: OwnCopy, moved: OwnCopy['moved']): DocText { return moved?.gone && own.paras.length > 1 ? withoutTaken(t, own.paras) : t; }
+  private withoutLeft(t: DocText, own: OwnCopy, moved: OwnCopy['moved']): DocText { return moved && own.paras.length > 1 ? withoutTaken(t, own.paras) : t; }
 
   /** Puts text pasted from this window's own copy in the text typed into, with its marks (`moved`: pasteMoves). */
   private pasteMarked(f: DocFile, ed: TextEditing, runs: TextRun[], paras: ParaStyle[], moved: OwnCopy['moved'], kind: string | null): void {
     if (paras.length < 2) { ed.replace(ed.start, ed.end, runs, undefined, kind); return; }
-    if (moved?.gone && ed !== f.ed) {
+    if (moved && ed !== f.ed) {
       // (the cell or box typed into has its text apart from the document's)
       const held = withoutTaken({ ...f.t, runs: ed.t.runs, paras: ed.t.paras, objects: {} }, paras).paras;
       if (held.some((p, i) => p !== ed.t.paras[i])) ed.update({ ...ed.t, paras: held }, kind);
@@ -5514,6 +5520,17 @@ export class DocumentMode {
 
   /** Run a command from the ribbon, the menus or a key. False when it doesn't apply here. */
   run(cmd: string): boolean {
+    const f = this.file, b = f?.t.protect && f.box && !f.box.hf ? f.box : null;
+    if (!f || !b) return this.runNow(cmd);
+    const { id, cell } = b, { start, end } = b.ed, was = f.t;
+    f.ed.turnedAway = false;
+    const ran = this.runNow(cmd);
+    // (a protected document turned the command away, which had left the cell, box or note first: back in it, as it was selected)
+    if (this.file === f && !f.box && f.t === was && f.ed.turnedAway && (cell ? this.startCell(id, cell.r, cell.c) : this.startBox(id))) f.box!.ed.select(start, end);
+    return ran;
+  }
+
+  private runNow(cmd: string): boolean {
     const f = this.file;
     if (!f) return false;
     // (said before the header or footer is left: what is typed there goes on)
@@ -5523,7 +5540,7 @@ export class DocumentMode {
     const cite = f.box && /^(insert-citation|zotero-cite)$/.test(cmd) ? this.pickedField('cite')?.id : undefined;
     // in a text box, the text buttons work on its text; other commands leave it first
     if (f.box && !BOX_COMMANDS.test(cmd) && !(f.box.cell && CELL_COMMANDS.test(cmd)) && !(f.box.hf && HF_COMMANDS.test(cmd))
-      && !(!f.box.hf && MARK_COMMANDS.test(cmd)) && !((PICKED_COMMANDS.test(cmd) || (cmd === 'insert-caption' && this.boxTakes(f, 'seq'))) && this.pickedObject() !== null) && !this.boxTakes(f, TEXT_INSERTS.get(cmd))) this.stopBox('beside');
+      && !(!f.box.hf && MARK_COMMANDS.test(cmd)) && !((PICKED_COMMANDS.test(cmd) || (cmd === 'insert-caption' && this.boxTakes(f, 'seq'))) && this.pickedObject() !== null) && !STAY_COMMANDS.test(cmd) && !this.boxTakes(f, TEXT_INSERTS.get(cmd))) this.stopBox('beside');
     if (cmd === 'doc-indent') { this.indentMore(); this.focus(); return true; }
     if (BLOCK_COMMANDS.test(cmd)) {
       let ran = false;
