@@ -2,6 +2,7 @@ import { isModal, popupHost } from './popup-host';
 import { closeTip, infoIcon, toggleTip } from './info-tip';
 import { onAction, onFirst, ownRoot, toolButton } from './dev-capture';
 import { parseAction } from '../editor/keymap';
+import { isTypingField } from '../editor/field-keys';
 
 /**
  * Developer ▸ Inspect Element: point at any part of the window to see its standard UI name, the
@@ -399,9 +400,8 @@ export const POINTER_EVENTS = ['pointerdown', 'pointerup', 'click', 'auxclick', 
 /** A field the person is typing in: the arrows and Ctrl+C there are theirs, not the inspector's. */
 export function isTypingTarget(t: EventTarget | null): boolean {
   if (!(t instanceof Element)) return false;
-  // (a drop-down list is not typed in: its arrow keys change a setting, so they are kept from it)
-  if (t.closest('input, textarea, [contenteditable=""], [contenteditable="true"]')) return true;
-  return false;
+  // (a drop-down list, slider or option button is not typed in: its arrow keys change a setting, so they are kept from it)
+  return isTypingField(t) || !!t.closest('[contenteditable=""], [contenteditable="true"]');
 }
 
 /**

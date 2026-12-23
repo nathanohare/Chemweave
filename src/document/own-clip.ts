@@ -19,6 +19,16 @@ import { withoutBook, type ChartBox } from '../sheet/chart-box';
 export interface OwnCopy { runs: TextRun[]; paras: ParaStyle[]; objects: Record<number, DocObject>; references?: Reference[]; /** Which open document it was copied from (so a compound number pasted back into it stays the same compound). */ from?: string;
   /** Copied in a header or footer, a note or a text box (not the document's text or a table cell): pasted into a box of the same kind, its figures and fields come back with it. */
   box?: OwnBox;
+  /**
+   * Cut (this window's copy only). `on`: not pasted yet, so the next paste takes its bookmarks, index entries and marked
+   * citations along. `gone`: its text was deleted, not only marked so by Track Changes. The texts it was cut from (`ed`,
+   * `was`, `now`) and pasted into (`pasted`) are to know them again after Undo and Redo.
+   */
+  moved?: {
+    gone: boolean; on: boolean; ed: object; was: object; now: object; pasted?: { was: object; now?: object };
+    /** Where it was cut from partway into a line, and the style of its last paragraph: pasted right back, that one's marks are its own again. */
+    back?: { runs: TextRun[]; at: number; last: ParaStyle };
+  };
   /** The text each field showed where it was copied (this window's copy only): a field the box it is pasted into can't hold goes in as that text. */
   shown?: Record<number, string>;
   /** Its figures and fields in text the markup view left out when it was copied (a tracked deletion in No Markup): what a paste leaves out is not said of them. */
@@ -193,6 +203,62 @@ export function ownObject(v: unknown): DocObject | null {
 
 const MAX_NEST = 32;
 
+/** The texts a figure holds: a table's title, cells and notes, a note's or a text box's own. */
+function* textsIn(o: DocObject | undefined): Generator<TextRun[]> {
+  if (o?.kind === 'table') {
+    if (o.table.title) yield o.table.title;
+    for (const row of o.table.rows) for (const c of row) yield c.runs;
+    if (o.table.notes) yield o.table.notes;
+  } else if (o?.kind === 'note' || o?.kind === 'textbox') yield o.runs;
+}
+
+/** How much bigger (in characters of its JSON) a copy may get when each of its figures is written out every time it is used. */
+const MAX_REPEATED = 1_000_000;
+/** What a drawing or picture used again counts for at most: its data is kept once. */
+const MAX_REPEATED_PICTURE = 10_000;
+
+/**
+ * Whether figures used many times over (a table with ten of one table in it, that one with ten of a third, and so on; one
+ * picture put in a million times) make a copy far bigger than it is: a real copy has each in one place. The figures hold no
+ * cycle (hasCycleOrDeepNest).
+ */
+function repeatsTooMuch(runs: TextRun[], objects: Record<number, DocObject>): boolean {
+  /** How many times each figure is used in a text (a run can have a figure's character more than once). */
+  const usesIn = (rs: TextRun[], into: Map<number, number>) => {
+    for (const r of rs) if (r.obj !== undefined && Object.hasOwn(objects, r.obj)) into.set(r.obj, (into.get(r.obj) ?? 0) + r.text.length);
+  };
+  const inside = new Map<number, Map<number, number>>();
+  const top = new Map<number, number>();
+  usesIn(runs, top);
+  const all = new Map(top);
+  for (const k of Object.keys(objects)) {
+    const m = new Map<number, number>();
+    for (const rs of textsIn(objects[Number(k)])) usesIn(rs, m);
+    if (m.size) inside.set(Number(k), m);
+    for (const [id, n] of m) all.set(id, (all.get(id) ?? 0) + n);
+  }
+  if (![...all.values()].some((n) => n > 1)) return false;
+  /** Each figure's own size with those of the figures in it, as often as they are used. */
+  const sizes = new Map<number, number>();
+  let own = 0;
+  const total = (uses: Map<number, number>): number => {
+    let n = 0;
+    for (const [id, times] of uses) n += times * sizeOf(id);
+    return n;
+  };
+  const sizeOf = (id: number): number => {
+    const known = sizes.get(id);
+    if (known !== undefined) return known;
+    const o = objects[id], json = JSON.stringify(o).length;
+    const mine = o.kind === 'drawing' || o.kind === 'picture' ? Math.min(json, MAX_REPEATED_PICTURE) : json;
+    own += mine;
+    const size = mine + total(inside.get(id) ?? new Map());
+    sizes.set(id, size);
+    return size;
+  };
+  return total(top) - own > MAX_REPEATED;
+}
+
 /** Reject cyclic or overly deep object references (a self-referencing note or table). */
 function hasCycleOrDeepNest(objects: Record<number, DocObject>): boolean {
   // (each object's height, the most objects nested inside it, kept once worked out: so a deep chain
@@ -206,12 +272,7 @@ function hasCycleOrDeepNest(objects: Record<number, DocObject>): boolean {
     if (open.has(id) || depth > MAX_NEST) return Infinity;
     open.add(id);
     let h = 0;
-    const check = (rs: TextRun[]) => {
-      for (const r of rs) if (h <= MAX_NEST && r.obj !== undefined && Object.hasOwn(objects, r.obj)) h = Math.max(h, visit(r.obj, depth + 1) + 1);
-    };
-    const o = objects[id];
-    if (o?.kind === 'table') for (const row of o.table.rows) for (const c of row) check(c.runs);
-    else if (o?.kind === 'note' || o?.kind === 'textbox') check(o.runs);
+    for (const rs of textsIn(objects[id])) for (const r of rs) if (h <= MAX_NEST && r.obj !== undefined && Object.hasOwn(objects, r.obj)) h = Math.max(h, visit(r.obj, depth + 1) + 1);
     open.delete(id);
     height.set(id, h);
     return h;
@@ -236,7 +297,7 @@ export function checkedOwn(v: unknown): OwnCopy | null {
     const got = Number.isSafeInteger(id) && id >= 0 ? ownObject(o) : null;
     if (got) { objects[id] = got; n++; }
   }
-  if (hasCycleOrDeepNest(objects)) return null;
+  if (hasCycleOrDeepNest(objects) || repeatsTooMuch(text.runs, objects)) return null;
   const references = Array.isArray(v.references)
     ? v.references.slice(0, MAX_REFS).filter((r): r is Obj => isObj(r) && typeof r.id === 'string' && r.id !== '').map((r) => cleanRef(r))
     : [];

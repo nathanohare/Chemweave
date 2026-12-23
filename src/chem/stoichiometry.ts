@@ -27,6 +27,8 @@ export interface StoichRow {
   mw?: number;
   /** Equivalents written with it on the drawing, as "NaH (1.2 equiv)" (else 1). */
   equiv?: number;
+  /** A note for its Equiv cell (SpeciesEntry.equivNote). */
+  equivNote?: string;
   /** A solution's concentration written with it, as "n-BuLi (2.5 M in hexanes)" (mol/L). */
   conc?: number;
   /** Drawn with an R group or an element list: several compounds, so no formula or weight of its own. */
@@ -173,8 +175,12 @@ export function isCondition(text: string): boolean {
  * and "5% Pd/C" are species.
  */
 export function isStepResult(text: string): boolean {
-  const whole = oneSpace(text).trim();
-  const t = whole.replace(/\s*\([^()]*\)/g, '').trim() || whole.replace(/^\(|\)$/g, '').trim();
+  // (a decimal comma, "85,5%", and "e.e." and "d.e." read as "ee" and "de")
+  const whole = oneSpace(text).trim().replace(/(\d),(?=\d)/g, '$1.').replace(/\b([ed])\. ?e\.?(?![A-Za-z])/gi, '$1e');
+  // (a ratio with its name in brackets, "95:5 (dr)", "dr (95:5)")
+  const t = whole.replace(/^([<>≥≤~]? ?\d+(?:\.\d+)? ?: ?\d+(?:\.\d+)?) ?\((e\.?r\.?|d\.?r\.?|r\.?r\.?|E[/:]Z|Z[/:]E)\)$/i, '$1 $2')
+    .replace(/^(e\.?r\.?|d\.?r\.?|r\.?r\.?|E[/:]Z|Z[/:]E) ?\(([<>≥≤~]? ?\d+(?:\.\d+)? ?: ?\d+(?:\.\d+)?)\)$/i, '$1 $2')
+    .replace(/\s*\([^()]*\)/g, '').trim() || whole.replace(/^\(|\)$/g, '').trim();
   return /^[<>≥≤~]? ?\d+(?:\.\d+)? ?%(?: ?(?:(?:isolated |NMR |GC |HPLC )?yield|ee|de|brsm|conv(?:ersion|\.)?))?(?:,? (?:over|for|in) (?:\d+|two|three|four|five|six) steps)?$/i.test(t)
     || /^(?:(?:isolated |NMR |GC |HPLC )?yield|ee|de|conv(?:ersion|\.)?) ?[:=]? ?[<>≥≤~]? ?\d+(?:\.\d+)? ?%$/i.test(t)
     || /^[<>≥≤~]? ?\d+(?:\.\d+)? ?: ?\d+(?:\.\d+)? ?(?:e\.?r\.?|d\.?r\.?|r\.?r\.?|E[/:]Z|Z[/:]E)$/i.test(t)
@@ -207,6 +213,7 @@ export function stoichiometryBook(given: readonly StoichRow[], mmol = 1): Workbo
       sh.setInput(y, 1, r.role);
       if (r.formula) sh.setInput(y, 2, valueInput(r.formula));
       if (r.conc) sh.setInput(y, 9, String(r.conc));
+      if (r.equivNote) sh.setNote(y, 4, { kind: 'note', author: '', date: '', text: r.equivNote, noAuthorLine: true });
       const mass = `IF(OR(H${n}="",NOT(ISNUMBER(H${n}))),F${n}*D${n},IF(H${n}<=0,F${n}*D${n},IF(H${n}<=1,F${n}*D${n}/H${n},F${n}*D${n}*100/H${n})))`;
       const solution = `IF(ISNUMBER(J${n}),J${n}>0,FALSE)`;
       // (a density of 0 or text, or a mass that is text, leaves the volume empty, not #DIV/0! or #VALUE!)

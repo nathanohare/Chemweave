@@ -40,7 +40,7 @@ function page(at: { x: number; y: number }, how: PageLook['pasteAtWall'] = 'ask'
     sel: none(), tablePart: null as unknown,
     changed: () => {}, placeClear: () => {}, editTable: () => {}, selectedHolder: () => null,
     hasSelection: () => editor.sel.atoms.size + editor.sel.captions.size + editor.sel.arrows.size + editor.sel.shapes.size > 0,
-    measure: () => plainMeasure(doc), selBox: () => selectionBox(doc, editor.sel, plainMeasure(doc)),
+    measure: () => plainMeasure(doc), selBox: () => selectionBox(doc, editor.sel, plainMeasure(doc)), movingBox: () => editor.selBox(),
   };
   const deps: Record<string, unknown> = {
     doc, editor, units, joinLoose, moveUnit, clampMove, crossesWalls, insetWalls, wallRect, extentRect, pageExtent, wrapPieces, tableWithStructures, plainMeasure, placedSize, rowsLeftOutNote,

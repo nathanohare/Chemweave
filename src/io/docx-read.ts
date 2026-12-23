@@ -2309,6 +2309,7 @@ class DocxReader {
     if (!!r.italic !== !!para.italic) own.italic = !!r.italic;
     if (!Object.keys(own).length) return;
     const look = [...(o.look ?? [])];
+    // budget: level is one digit, 1 to 9
     while (look.length < level - 1) look.push(null);
     look[level - 1] = own;
     this.objects[f!.tocId!] = { ...o, look };
@@ -3433,7 +3434,7 @@ class DocxReader {
     f.done = true;
     if (this.swallowing(true)) return;
     const ins = f.instr.trim();
-    const seq = /^SEQ\s+(?:"([^"]+)"|(\S+))(.*)$/i.exec(ins);
+    const seq = /^SEQ\s+(?:"([^"]+)"|(\S+))([^]*)/i.exec(ins);
     // (one starting again (\r, \s), repeating the last number (\c), not in arabic numbers or with a numeric picture is kept
     // as Word had it, showing that text and still counting, as rtf.ts does; one hidden (\h, or whose result is hidden text) is
     // counted and shown as nothing, keeping the number Word cached for it)
@@ -5635,7 +5636,7 @@ class DocxReader {
     const text = tp?.getAttribute('string');
     if (shape && tp && text) {
       const style = shape.getAttribute('style') ?? '';
-      const font = /font-family:\s*"?([^";]+)"?/.exec(tp.getAttribute('style') ?? '')?.[1]?.trim();
+      const font = /font-family:\s*(?:"\s*)?([^";\s][^";]*)/.exec(tp.getAttribute('style') ?? '')?.[1]?.trim();
       const fill = (shape.getAttribute('fillcolor') ?? 'silver').trim().toLowerCase();
       const color = colourOf(fill.replace(/^#/, '')) ?? VML_COLOURS[fill.split(/\s/)[0]] ?? '#c0c0c0';
       const op = Array.from(shape.getElementsByTagNameNS('*', 'fill'))[0]?.getAttribute('opacity');

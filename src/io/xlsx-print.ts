@@ -31,6 +31,7 @@ export function pageSetupXml(ps: PageSetup | null): { fitToPage: boolean; printO
   const opts = `${ps.headings ? ' headings="1"' : ''}${ps.gridlines ? ' gridLines="1"' : ''}${ps.centerH ? ' horizontalCentered="1"' : ''}${ps.centerV ? ' verticalCentered="1"' : ''}`;
   const attrs: string[] = [];
   if (ps.paper) attrs.push(`paperSize="${SHEET_PAPERS[ps.paper].code}"`);
+  else if (ps.paperCode) attrs.push(`paperSize="${ps.paperCode}"`);
   if (ps.scale && ps.scale !== 100) attrs.push(`scale="${Math.round(ps.scale)}"`);
   // (a first page number of 1 from a file restarts the numbering at this sheet when the workbook is printed)
   if (ps.firstPage !== undefined) attrs.push(`firstPageNumber="${ps.firstPage}"`);
@@ -43,8 +44,9 @@ export function pageSetupXml(ps: PageSetup | null): { fitToPage: boolean; printO
     return t ? `<${tag}>${xml(t)}</${tag}>` : '';
   };
   const first = ps.differentFirst ? hf('firstHeader', ps.firstHeader) + hf('firstFooter', ps.firstFooter) : '';
-  const body = hf('oddHeader', ps.header) + hf('oddFooter', ps.footer) + first;
-  const headerFooter = body || ps.differentFirst ? `<headerFooter${ps.differentFirst ? ' differentFirst="1"' : ''}>${body}</headerFooter>` : '';
+  const even = (tag: string, t: string | undefined) => (t ? `<${tag}>${xml(t)}</${tag}>` : '');
+  const body = hf('oddHeader', ps.header) + hf('oddFooter', ps.footer) + even('evenHeader', ps.even?.header) + even('evenFooter', ps.even?.footer) + first;
+  const headerFooter = body || ps.differentFirst || ps.even ? `<headerFooter${ps.even ? ' differentOddEven="1"' : ''}${ps.differentFirst ? ' differentFirst="1"' : ''}>${body}</headerFooter>` : '';
   const brk = (tag: string, list: number[] | undefined, max: number) => list?.length
     ? `<${tag} count="${list.length}" manualBreakCount="${list.length}">${list.map((i) => `<brk id="${i}" max="${max}" man="1"/>`).join('')}</${tag}>`
     : '';
@@ -151,8 +153,11 @@ export function readPageSetup(ws: Element, names: Element[], sheetName: string, 
   const setup = kid(ws, 'pageSetup');
   const fitOn = isOn(kid(ws, 'sheetPr', 'pageSetUpPr')?.getAttribute('fitToPage'));
   if (setup) {
-    const paper = paperFromCode(num(setup.getAttribute('paperSize'), 1));
-    if (setup.hasAttribute('paperSize') && paper) ps.paper = paper;
+    const code = num(setup.getAttribute('paperSize'), 1), paper = paperFromCode(code);
+    if (setup.hasAttribute('paperSize')) {
+      if (paper) ps.paper = paper;
+      else if (Number.isInteger(code) && code > 0 && code < 2 ** 31) ps.paperCode = code;
+    }
     const o = setup.getAttribute('orientation');
     if (o === 'landscape' || o === 'portrait') ps.orientation = o;
     const scale = num(setup.getAttribute('scale'), 100);
@@ -165,6 +170,10 @@ export function readPageSetup(ws: Element, names: Element[], sheetName: string, 
   if (hf) {
     ps.header = readHeaderFooter(kid(hf, 'oddHeader')?.textContent);
     ps.footer = readHeaderFooter(kid(hf, 'oddFooter')?.textContent);
+    if (isOn(hf.getAttribute('differentOddEven'))) {
+      const header = kid(hf, 'evenHeader')?.textContent, footer = kid(hf, 'evenFooter')?.textContent;
+      ps.even = { ...(header ? { header } : {}), ...(footer ? { footer } : {}) };
+    }
     if (isOn(hf.getAttribute('differentFirst'))) {
       ps.differentFirst = true;
       ps.firstHeader = readHeaderFooter(kid(hf, 'firstHeader')?.textContent);

@@ -5,6 +5,7 @@
 
 import type { Justify, ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
+import { colorChannels, isCssColor } from '../render/css-color';
 import { cssFamily, safeColor } from '../render/css-string';
 import { allowedLink, ownCopy } from './own-copy';
 import { fitParas, formatNumber, lineGroups, listInfo, listMarkers, LIST_SCHEMES, ownSchemeId, paraCount, splitParagraphs, type NumFormat, type SchemeLevel } from './paragraphs';
@@ -252,17 +253,13 @@ interface Ctx extends rt.RunStyle { pos?: 'sub' | 'sup'; /** Inside <pre> (or te
 const BLOCKS = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'TR', 'BLOCKQUOTE', 'PRE', 'TABLE', 'UL', 'OL', 'DL', 'DT', 'DD', 'SECTION', 'ARTICLE', 'HEADER', 'FOOTER']);
 const SKIP = new Set(['STYLE', 'SCRIPT', 'HEAD', 'TITLE', 'META', 'LINK', 'XML', 'O:P', 'TEMPLATE', 'NOSCRIPT', 'DESC', 'METADATA', 'DEFS']);
 
-/** CSS colour → #rrggbb (or null for black and anything unreadable). */
+/** CSS colour → #rrggbb (or null for black and anything unreadable), read as CSS reads one (css-color.ts colorChannels). */
 export function cssColor(v: string): string | null {
-  v = v.trim().toLowerCase();
-  let m = /^#([0-9a-f]{3})$/.exec(v);
-  if (m) v = '#' + [...m[1]].map((c) => c + c).join('');
-  m = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/.exec(v);
-  if (m) v = '#' + [m[1], m[2], m[3]].map((x) => Math.min(255, Number(x)).toString(16).padStart(2, '0')).join('');
-  const named: Record<string, string> = { red: '#ff0000', blue: '#0000ff', green: '#008000', black: '#000000', white: '#ffffff', gray: '#808080', grey: '#808080', windowtext: '#000000' };
-  if (named[v]) v = named[v];
-  if (!/^#[0-9a-f]{6}$/.test(v)) return null;
-  return v === '#000000' ? null : v;
+  // (windowtext, which Word's HTML writes, is the system's text colour: black)
+  const k = colorChannels(v);
+  if (!k) return null;
+  const hex = '#' + k.slice(0, 3).map((x) => Math.round(x).toString(16).padStart(2, '0')).join('');
+  return hex === '#000000' ? null : hex;
 }
 
 /** Text size from CSS, in points. */
@@ -274,12 +271,17 @@ function cssSize(v: string): number | null {
   return m[2] === 'px' ? n * 0.75 : m[2] === 'em' || m[2] === '%' ? null : n;
 }
 
+/** One property of a tag's own style, without an "!important" at its end (CSS Cascade 4 §8.1: it is no part of the value). */
 export function styleDecl(el: Element, prop: string): string | null {
   const s = el.getAttribute('style');
   if (!s) return null;
   for (const part of s.split(';')) {
     const i = part.indexOf(':');
-    if (i > 0 && part.slice(0, i).trim().toLowerCase() === prop) return part.slice(i + 1).trim();
+    if (i > 0 && part.slice(0, i).trim().toLowerCase() === prop) {
+      const v = part.slice(i + 1).trim();
+      const mark = v.lastIndexOf('!');
+      return mark >= 0 && v.slice(mark + 1).trim().toLowerCase() === 'important' ? v.slice(0, mark).trim() : v;
+    }
   }
   return null;
 }
@@ -446,7 +448,8 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
     const va = styleDecl(el, 'vertical-align');
     if (va) n.pos = va === 'sub' ? 'sub' : va === 'super' ? 'sup' : va === 'baseline' ? undefined : n.pos;
     const col = styleDecl(el, 'color') ?? (tag === 'FONT' ? el.getAttribute('color') : null);
-    if (col) { const v = cssColor(col); if (v) n.color = v; else delete n.color; }
+    // (a value CSS can't read, or one that says the text around it, leaves the color it has)
+    if (col && isCssColor(col.trim()) && !/^(?:inherit|unset|revert|currentcolor|none)$/i.test(col.trim())) { const v = cssColor(col); if (v) n.color = v; else delete n.color; }
     const size = styleDecl(el, 'font-size');
     if (size) { const v = cssSize(size); if (v) n.size = v; }
     const face = styleDecl(el, 'font-family') ?? (tag === 'FONT' ? el.getAttribute('face') : null);

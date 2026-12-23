@@ -2,7 +2,7 @@
 // The workspace keeps one for each document tab, so switching tabs keeps each document's
 // Undo history and place.
 
-import type { Measure, TextFrame } from '../text/layout';
+import { caretPos, type Measure, type TextFrame } from '../text/layout';
 import { TextEditing, type ChangeKind, type EditMark, type RichText } from '../text/editing';
 import { documentMeasure } from '../text/font-measure';
 import { isInkObject } from './ink-objects';
@@ -11,8 +11,9 @@ import { DocLayouter, boxTextTop, movedLayout, showsPages, type DocLayout } from
 import { goneInView, hasChangesAnywhere, reviewAuthor, revisionDate, type ReviewView } from './revisions';
 import { setPart } from '../table';
 import { FigurePictures } from './figures';
-import { BOX_PAD, newDocument, nextObjectId, noteStyle, runStyleOf, styleOf, type DocObject, type DocText, type HfKey } from './document';
+import { BOX_PAD, fieldTexts, innerObjects, newDocument, objectOffsets, nextObjectId, noteStyle, runStyleOf, styleOf, type DocObject, type DocText, type HfKey } from './document';
 import { bodyAsZones, hfKeyFor, plainLook, zonesAsBody } from './hf-bodies';
+import { bibliography } from './references';
 import { changeSection, sectionsOf } from './sections';
 import { allowedEdit } from './protect';
 import type { ParaStyle, TextRun } from '../model';
@@ -582,11 +583,38 @@ export class DocFile {
     this.box?.ed.relayout();
   }
 
-  /** Other text laid out on pages as this document's prints (File > Print > Print Selection), its own pages left as they are. */
+  /**
+   * A part of this document laid out on pages by itself (File > Print > Print Selection), the document's own pages left as they
+   * are. Its fields, references, note numbers and bibliography read as in the whole document printed the same way.
+   */
   layoutApart(t: DocText, review: ReviewView): DocLayout {
     const l = new DocLayouter({ measure: docMeasure, drawingSize: (c, s) => figures.size(c, s) });
     l.review = review;
+    const whole = this.printLayout(review), numbers = whole.paraTops.map((pt) => whole.pages[pt.page]?.number ?? '');
+    const gone = hasChangesAnywhere(this.t) ? (r: TextRun) => goneInView(r, review) : undefined;
+    l.fieldsFrom = fieldTexts(this.t, (p) => numbers[p] ?? '', whole.pages.length, gone);
+    l.entriesFrom = bibliography(this.t, gone);
     return l.layout(t);
+  }
+
+  /** The page of `lay` (the pages as they print) the cursor is on, in the views with no pages of their own to be on; else null. */
+  caretPage(lay: DocLayout): number | null {
+    if (!continuous(this.shown.kind)) return null;
+    // (in a table's cell, a text box or a note, or one inside another: the page a note is printed on, or the place in the text that has it)
+    let at = this.ed.focus;
+    if (this.box) {
+      const tops = objectOffsets(this.t.runs), holder = new Map<number, number>(), seen = new Set<number>();
+      for (const k of Object.keys(this.t.objects).map(Number)) for (const inner of innerObjects(this.t.objects[k])) if (!holder.has(inner)) holder.set(inner, k);
+      // bounded: each object once, a damaged file's tables that hold each other too
+      for (let id: number | undefined = this.box.id; id !== undefined && !seen.has(id); id = holder.get(id)) {
+        seen.add(id);
+        const note = lay.notes.get(id), top = tops.get(id);
+        if (note) return note.page;
+        if (top !== undefined) { at = top; break; }
+      }
+    }
+    const { line } = caretPos(lay.text, at, !this.box && this.ed.upstream);
+    return Math.max(0, lay.pages.findIndex((p) => line >= p.first && line < p.end));
   }
 
   private layoutOf(frame: TextFrame): DocLayout {
