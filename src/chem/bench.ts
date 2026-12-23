@@ -125,9 +125,9 @@ function temperatureEnd(t: string, at: number): number | null {
   return is ? end : null;
 }
 
-/** Whether the brackets before a value give it a unit that is not g/mL: "(g/L)", "(20 °C, kg/m3)", "(in g/L)", "(values as g/L)". */
-const otherLabel = (remarks: string): boolean => (remarks.match(/\([^)]*\)|\[[^\]]*\]/g) ?? [])
-  .some((r) => [r, ...r.split(/\b(?:in|as|units?|given|expressed|reported|measured|values?)\b[\s:=]*/i).slice(1)].some((u) => /^(?:kg|other)/.test(unitAfterNumber(u) ?? '')));
+/** Whether the brackets before a value name a unit that is not g/mL, whatever words stand before it: "(g/L)", "(20 °C, kg/m3)", "(in units of g/L)". A number's own unit is that number's. */
+const otherLabel = (remarks: string): boolean => (remarks.slice(0, 400).match(/\([^)]*\)|\[[^\]]*\]/g) ?? [])
+  .some((r) => [r, ...[...r.matchAll(/(?<![\w./·⋅-]|\d\s)[a-zµμ]/gi)].map((m) => r.slice(m.index))].some((u) => /^(?:kg|other)/.test(unitAfterNumber(u) ?? '')));
 
 /** The density after a name that ends at `from`, past the temperatures, pressures and remarks before it: where it begins and ends; null where the text has none that is sure. */
 function valueAfter(t: string, from: number, first = /^[^:\d([]*:?\s*/): { at: number; end: number; remarks: string } | null {
@@ -146,8 +146,8 @@ function valueAfter(t: string, from: number, first = /^[^:\d([]*:?\s*/): { at: n
     // (a pressure with its thousands apart, "1,013 hPa")
     const thousands = /^\d{1,3}(?:,\d{3})+/.exec(t.slice(at, at + 20))?.[0];
     if (thousands && PRESSURE.test(t.slice(at + thousands.length, at + thousands.length + 40))) { end = at + thousands.length + PRESSURE.exec(t.slice(at + thousands.length, at + thousands.length + 40))![0].length; past = true; continue; }
-    // ("Specific gravity, water = 1.26", "vs water = 1.26" are the value too, unless it could be water's own, 0.95 to 1.00)
-    const ofWater = /(?:,|\bvs\.?|\bversus) ?(?:water|h₂o)\s?=\s?$/i.test(gap) && /^(?:0\.(?:[0-8]|9[0-4])|1\.(?!00|0\s?$)\d|(?:[2-9]|1\d|2[0-2])\.\d)\d*\s?$/.test(t.slice(at, at + 40)) && t.length < at + 40;
+    // ("Specific gravity, water = 1.26", "vs water = 1.26" are the value too, unless it could be water's own, 0.95 to 1.00, or its temperature, 4.0 or 15.6)
+    const ofWater = /(?:,|\bvs\.?|\bversus) ?(?:water|h₂o)\s?=\s?$/i.test(gap) && /^(?:0\.(?:[0-8]|9[0-4])|1\.(?!00|0\s?$)\d|(?!3\.9|4\.0)[2-9]\.\d)\d*\s?$/.test(t.slice(at, at + 40)) && t.length < at + 40;
     // (the 1 of "water = 1", or water's own density; "relative to water = 1.02" is the value itself, where nothing but a temperature follows)
     if (/(?:water|h₂o)\s?=\s?$/i.test(gap) && !ofWater && !(/\b(?:relative|compared|referred) to (?:water|h₂o)\s?=\s?$/i.test(gap) && /^(?:0\.(?!99)|1\.(?!0+(?!\d))|[2-9]|1\d)[\d.]*(?:(?:\sat\s|\s?@\s?|\s)\d+\s?(?:°\s?|deg\s?)[CFK]\.?)?\s?$/i.test(t.slice(at, at + 40)) && t.length < at + 40)) { end = at + /^[\d.]+/.exec(t.slice(at, at + 40))![0].replace(/\.$/, '').length; continue; }
     const degrees = temperatureEnd(t, at);

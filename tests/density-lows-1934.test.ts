@@ -36,8 +36,8 @@ describe('a relative density', () => {
   });
   it('is not a value whose label, after the temperature, names another unit, a powder or a critical density', () => {
     for (const d of ['20 °C', '20 deg C']) lab(['g/L): 1.25', 'kg/m3): 1.2', 'lb/gal): 8.5', 'bulk): 0.85', 'critical): 0.45', '10% solution): 1.07'].map((x) => `Density: ${d} (${x}`), null);
-    lab(['in g/L', 'as g/L', 'units: g/L', 'given in kg/m3', 'values in lb/gal'].map((x) => `Density: 20 °C (${x}): 1.25`), null);
-    lab(['Density: 20 °C (g/mL): 0.98', 'Density: 20 °C (liquid): 0.98', 'Density: 20 °C (in g/mL): 0.98', 'Density: 20 °C (as liquid): 0.98'], 0.98);
+    lab(['in g/L', 'as g/L', 'units: g/L', 'given in kg/m3', 'values in lb/gal', 'units of g/L', 'in units of g/L', 'in unit of kg/m3', 'in terms of g/L', 'unit of measure: g/L', 'the unit is g/L', 'liquid, kg per m3', 'unit = mg/mL'].map((x) => `Density: 20 °C (${x}): 1.25`), null);
+    lab(['Density: 20 °C (g/mL): 0.98', 'Density: 20 °C (liquid): 0.98', 'Density: 20 °C (in g/mL): 0.98', 'Density: 20 °C (as liquid): 0.98', 'Density: 20 °C (in units of g/mL): 0.98', 'Density: 20 °C (unit of measure: g/cu cm): 0.98', 'Density: 20 °C (grams per cubic centimeter): 0.98', 'Density: 20 °C (g per mL): 0.98', 'Density: 20 °C (in g cm-3): 0.98', 'Density: 20 °C (large sample, lit. value): 0.98', 'Density: 20 °C (soluble, 5 g/L): 0.98'], 0.98);
   });
   it('is the first number of a pair where that can be a density', () => {
     for (const [d, t] of [[13.6, '3.5'], [13.6, '4.0'], [11.3, '1.0'], [22.5, '3.0']] as const) lab([`Specific gravity ${d}/${t}`], d);
@@ -45,7 +45,7 @@ describe('a relative density', () => {
   });
   it('is the number water is written equal to only where that is not water\'s own', () => {
     lab(['Specific gravity, water = 1.26', 'Specific gravity vs water = 1.26', 'Specific gravity vs. water = 1.26'], 1.26);
-    lab(['Specific gravity, water = 1.00', 'Specific gravity, water = 1.0', 'Specific gravity vs water = 0.998', 'Specific gravity, water = 0.98'], null);
+    lab(['Specific gravity, water = 1.00', 'Specific gravity, water = 1.0', 'Specific gravity vs water = 0.998', 'Specific gravity, water = 0.98', 'Specific gravity at 20 °C, water = 4.0', 'Specific gravity at 20 °C, water = 3.98', 'Specific gravity, water = 15.6'], null);
   });
   it('is not the strength or the sample of a solution', () => {
     lab(['Specific gravity at 20 °C of 1.5 g NaCl: 1.06', 'Specific gravity at 20 °C of 2.5 to 3.0% solution: 1.02', 'Specific gravity at 20 °C (5% pure): 1.07', 'Specific gravity at 20 °C (50% pure in hexane): 0.8'], null);
