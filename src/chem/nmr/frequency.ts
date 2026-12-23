@@ -152,7 +152,9 @@ export function labelsFromFirst(list: string): boolean {
 }
 /** A peak list without such labels (SPACED_LABELS, COMMA_LABELS): their numbers are no shifts. One reader for both. */
 export function withoutListLabels(list: string): string {
-  let out = list;
+  // (whole numbers and decimals together, "C1, 14, C2, 21, C3, 28.5", every shift with its label, in one pass)
+  const all = [...list.matchAll(WHOLE_COMMA_LABELS)];
+  let out = all.length >= 2 && (all.some((m) => Number(m[2]) > 30) || labelsFromFirst(list)) ? list.replace(WHOLE_COMMA_LABELS, '$1') : list;
   for (const re of [SPACED_LABELS, COMMA_LABELS]) {
     if ((out.match(re)?.length ?? 0) >= 2) out = out.replace(re, '$1');
   }
@@ -403,7 +405,7 @@ function ratioColon(text: string, at: number): boolean {
  *  (170.5, C=O)" ([1]), only after a label (LABEL_JUST_BEFORE). */
 const BRACKETED_DECIMAL = /\(\s{0,3}[-−]?\d{1,5}[.,]\d{1,6}(?:\s?[-‒–—−]\s?\d{1,3}[.,]\d{1,3})?\s{0,3}(?:ppm\s{0,3}(?:,(?:[^()]|\([^()]{0,40}\)){1,120})?|(,(?:[^()]|\([^()]{0,40}\)){1,120}))?\)/y;
 /** A carbon's or hydrogen's label at the end of a text, "C1 ", "Cq-4"; not a compound's code, "A1 (25.0, TFA salt)". */
-export const LABEL_JUST_BEFORE = /(?:^|[^A-Za-z\d])(?:Cq?|H)-?\d{1,3}[a-z'′″]{0,3}\s{0,3}$/;
+export const LABEL_JUST_BEFORE = /(?:^|[^A-Za-z\d])(?:C(?:q|H[23]?)?|H)-?\d{1,3}[a-z'′″]{0,3}\s{0,3}$/;
 /** A whole number with a bracket after it that holds no frequency: "170 (C=O)", "7 (ArH)", or a compound's number, "3 (major isomer)". */
 const WEAK_TOKEN = /\d{1,5}\s{0,3}\((?!\s{0,3}\d{2,4}(?:[.,]\d{1,6})?\s{0,3}[Mm][Hh][Zz])/y;
 /** The end of a sentence: a full stop with a capital letter, a bracket or the end of the text after it. */

@@ -102,7 +102,10 @@ describe('soft hyphens (w:softHyphen)', () => {
   it('breaks a word moved whole to a new line at a hyphenation point, hyphenation on', () => {
     const t2 = 'the hydroboration';
     const hyphenate = { points: (w: string) => (w === 'hydroboration' ? [5] : []), zone: 0, limit: 0, caps: true };
-    const lay = layoutText({ runs: [{ text: t2 }], justify: 'left', wrap: plainW('the hyd'), boxes: true, hyphenate }, 10, measure);
+    // (room for the rest of the word: a longer rest would be cut at the line's end, as Word cuts it)
+    const wrap = plainW('boration') + 0.5;
+    expect(plainW('the hydro-')).toBeGreaterThan(wrap);
+    const lay = layoutText({ runs: [{ text: t2 }], justify: 'left', wrap, boxes: true, hyphenate }, 10, measure);
     expect(lay.lines.map((l) => t2.slice(l.start, l.end))).toEqual(['the ', 'hydro', 'boration']);
     expect(lay.lines[1].pieces.find((g) => g.decor)?.text).toBe('-');
   });

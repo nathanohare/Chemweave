@@ -250,7 +250,7 @@ describe('Action Settings on a shape that links to a deleted slide', () => {
     const d = drawing(), shape = { id: 1, link: '#slide=99' };
     const update = vi.fn();
     const run = fromMain<() => Promise<void>>('async function actionSettings(', '\n}\n', 'actionSettings', {
-      ask, flash: d.flash, sameDrawing: d.sameDrawing, deckNow: () => ({ index: 0, slides: [{ id: 1 }] }), slideTitle: () => '', takesAction: () => true,
+      ask, flash: d.flash, sameDrawing: d.sameDrawing, deckNow: () => ({ index: 0, slides: [{ id: 1 }] }), slideTitle: () => '', firstSlideNumber: () => 1, takesAction: () => true,
       SHOW_JUMPS: { '#next': 'Next Slide' }, SHOW_TOOLS: {}, keyOfLink, slideOfLink, retypedLink: (x: string) => x,
       editor: { sel: { shapes: new Set([1]) }, changed: () => {} }, doc: { shapes: new Map([[1, shape]]), edit: (_l: string, fn: () => void) => fn(), updateShape: update },
     });

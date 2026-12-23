@@ -38,7 +38,7 @@ function insideBrackets(t: string): Uint8Array {
     const from = open.pop()!.at;
     // (a label before it, "C1" or "C-1": the shift its bracket starts with is the list's, with nothing, its group, its count or a peak's
     // details after it, "C1 (170,5 ppm, C=O)", "C2 (128,4, 2×C)", "H-2 (7,26, 2H, d, J = 8,0 Hz)")
-    const head = ch === ')' && /[A-Za-z][-‐‑]?\d{0,3}['′″]?\s?$/.test(t.slice(Math.max(0, from - 6), from)) ? LABELED_SHIFT.exec(t.slice(from, Math.min(i + 1, from + 40))) : null;
+    const head = ch === ')' && /[A-Za-z][23]?[-‐‑]?\d{0,3}['′″]?\s?$/.test(t.slice(Math.max(0, from - 8), from)) ? LABELED_SHIFT.exec(t.slice(from, Math.min(i + 1, from + 40))) : null;
     change[head ? from + head[0].length : from]++;
     change[i + 1]--;
   }
@@ -128,7 +128,7 @@ function listCommas(text: string, inside: Uint8Array, from: number, to: number):
     at.push(i + comma);
     last.comma = i + comma;
     // (the shift a numbered label's bracket starts with, "H-2 (7,26, 2H, d)", "C-1 (140,2)": insideBrackets leaves only that one of it outside)
-    if (/[A-Za-z][-‐‑]?\d{1,3}['′″]{0,2}\s?\(\s?$/.test(text.slice(Math.max(0, i - 12), i))) certain.push(i + comma);
+    if (/[A-Za-z][23]?[-‐‑]?\d{1,3}['′″]{0,2}\s?\(\s?$/.test(text.slice(Math.max(0, i - 12), i))) certain.push(i + comma);
     if (proton && peakDetails(after)) { if (start >= 0) certain.push(start); certain.push(i + comma); }
     sure ||= (!proton && digits === 1) || /^\s{0,3}ppm/.test(after) || /^\s{0,3}[-‒–—−]\s{0,3}-?\d/.test(after);
   }
