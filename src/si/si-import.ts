@@ -384,15 +384,37 @@ export function labelsFromSuperscripts(f: string): string {
 /** Subscript digits (C₈H₁₄NO, [M+NH₄]⁺) as plain ones, as the NMR reader takes them: one character each, so places in the text stay. */
 const subToDigits = (s: string): string => s.replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080));
 
+/** Ligands and groups in a complex ion's formula whose letters are elements' and give what they hold (not COD, OAc or NHC). */
+const PLAIN_GROUP = /\((CN|NC|CO|NO|OH|SH|NCS|SCN|OCN|NCO|(?=[A-Z0-9]*\d)(?:(?:Cl|Br|Si|[HBCNOFPSI])\d{0,2}){1,8})\)(\d{0,2})/g;
+/** A formula's groups in brackets counted out: Fe(CN)6 → FeC6N6. */
+const groupsOut = (f: string): string => f.replace(PLAIN_GROUP, (_m, group: string, n: string) => group.replace(/([A-Z][a-z]?)(\d*)/g, (_a, el: string, c: string) => { const k = Number(c || 1) * Number(n || 1); return el + (k === 1 ? '' : k); }));
+/**
+ * The text after "calcd" with the charge of an ion's formula written one way, C10H16N2²+ (with a radical's dot after the
+ * number), however it is printed: raised or on the line after brackets, with two signs or more, or an en dash for a minus.
+ */
+function ionCharges(text: string, adduct: boolean): string {
+  return text
+    // (a raised range of citations, C10H16N2²–³, is no charge)
+    .replace(/([A-Za-z0-9\])])[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}[-–][⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}(?![+\-−–⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹])/g, '$1')
+    // (the groups of a complex ion, [Fe(CN)6]4−)
+    .replace(/\[[A-Z][A-Za-z0-9]{0,30}(?:\([A-Z][A-Za-z0-9]{0,20}\)[A-Za-z0-9]{0,30}){1,4}\](?=\s?[•·⁰¹²³⁴⁵⁶⁷⁸⁹\d+\-−–⁺⁻])/g, groupsOut)
+    // (a radical's dots before, after or beside the number, and a space between them)
+    .replace(/([A-Za-z0-9\])])\s?[•·]{1,2}\s?([²³⁴⁵⁶⁷⁸⁹])\s?[•·]?\s?([+⁺\-−⁻–])(?![A-Za-z0-9])/g, '$1$2•$3')
+    .replace(/([A-Za-z0-9\])])\s?([²³⁴⁵⁶⁷⁸⁹])\s?[•·]{1,2}\s?([+⁺\-−⁻–])(?![A-Za-z0-9])/g, '$1$2•$3')
+    .replace(/([\])]|[A-Za-z0-9]\s)([2-9])\s?[•·]{1,2}\s?([+⁺\-−⁻–])(?![A-Za-z0-9])/g, (_m, end: string, n: string, sign: string) => `${end.trimEnd()}${plainToSuper(n)}•${sign}`)
+    // (a raised charge with an en dash after the ion's formula, C4H4O4²–, as one with a minus)
+    .replace(/([A-Za-z0-9\])][²³⁴⁵⁶⁷⁸⁹][•·]?)–(?![A-Za-z0-9])/g, '$1−')
+    // (a charge after an ion's brackets on the line, [C10H16N2]2+, and one of two signs or more, C10H16N2++, as raised; not an adduct's, [M+2H]2+)
+    .replace(/(\[(?!\d?M(?![a-z]))[A-Z][A-Za-z0-9]{1,60}\]|\((?!\d?M(?![a-z]))[A-Z][A-Za-z0-9]{1,60}\))([2-9])([+\-−])(?![A-Za-z0-9])/g, (_m, ion: string, n: string, sign: string) => ion + plainToSuper(n) + sign)
+    // (two hyphens may be typed for a dash: a charge only where no adduct gives the ion's)
+    .replace(/(\[(?!\d?M(?![a-z]))[A-Z][A-Za-z0-9]{1,60}\]|\b(?=[A-Za-z]{1,8}\d)[A-Z][A-Za-z0-9]{1,60})(\+{2,4}|−{2,4}|--)(?![+\-−A-Za-z0-9])/g, (all, ion: string, signs: string) => (signs === '--' && adduct ? all : `${ion}${plainToSuper(String(signs.length))}${signs[0] === '+' ? '+' : '−'}`));
+}
+
 /** [{ionization, adduct, found}, the calculated m/z as printed, the ion's formula as printed, a charge of two or more as "²+" at its end] from an HRMS sentence. */
 export function parseHrms(textIn: string): [Values, string, string] {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
   const read = noLongDigits(oneSpace(subToDigits(textIn)));
-  // (a raised charge with an en dash after the ion's formula, C4H4O4²–, as one with a minus)
-  const calc = read.search(/\bcalc/i), from = calc < 0 ? read.length : calc, text = read.slice(0, from) + read.slice(from).replace(/([A-Za-z0-9\])][²³⁴⁵⁶⁷⁸⁹][•·]?)–(?![A-Za-z0-9])/g, '$1−')
-    // (a charge after an ion's brackets on the line, [C10H16N2]2+, and one of two signs, C10H16N2++, as raised; not an adduct's, [M+2H]2+)
-    .replace(/(\[(?!\d?M(?![a-z]))[A-Z][A-Za-z0-9]{1,60}\])([2-9])([+\-−])(?![A-Za-z0-9])/g, (_m, ion: string, n: string, sign: string) => ion + plainToSuper(n) + sign)
-    .replace(/(\[(?!\d?M(?![a-z]))[A-Z][A-Za-z0-9]{1,60}\]|\b(?=[A-Za-z]{1,8}\d)[A-Z][A-Za-z0-9]{1,60})(?:(\+\+)|−−)(?![+\-−A-Za-z0-9])/g, (_m, ion: string, plus?: string) => `${ion}²${plus ? '+' : '−'}`);
+  const calc = read.search(/\bcalc/i), from = calc < 0 ? read.length : calc, text = read.slice(0, from) + ionCharges(read.slice(from), !!search(ADDUCT, read));
   const value: Values = {};
   const head = search(KEY.get('hrms')!, text);
   const rest = head ? text.slice(head.end) : text;

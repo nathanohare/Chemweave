@@ -159,6 +159,17 @@ function cslName(a: string): Json {
 }
 
 /**
+ * A reference as edited here from `was`. A group whose braces were taken off is a person now: the authors go into
+ * its manager's item, or the name would be taken for one a file saved before braces were read holds without them
+ * (cslFromRef). EndNote's record is read against the names as they are (endNoteRecord).
+ */
+export function withPeople(was: Reference, now: Reference): Reference {
+  if (!now.live?.item || now.live.app === 'endnote') return now;
+  if (!was.authors.some((a) => groupName(a)?.includes(',') && !now.authors.includes(a) && now.authors.includes(authorShown(a)))) return now;
+  return { ...now, live: { ...now.live, item: { ...now.live.item, author: namedAuthors(now.authors).named.map(cslName) } } };
+}
+
+/**
  * A reference as CSL-JSON itemData: what its manager gave (so fields we don't keep, such as
  * the abstract or ISSN, go back as they came), with what was changed here put over it.
  */
@@ -304,7 +315,10 @@ export function endNoteRecord(r: Reference): string {
     // (one whose braces are taken off is still there, as a person)
     const bare = (a: string) => a.replace(/^\{(.*)\}$/, '$1'), here = new Set(r.authors.map(bare));
     const gone = new Set([...groups.keys()].filter((a) => !here.has(bare(a))).flatMap(words));
-    renamed = (a) => gone.size > 0 && !/[,{}]/.test(a) && !names.has(a) && (groupLike(a) || words(a).some((w) => gone.has(w)));
+    // (a word shared only as the name's last, which was not the group's last, is a family name, "Jane Example" for Example Chemicals, and so is any after an initial)
+    const lastGone = new Set([...groups.keys()].filter((a) => !here.has(bare(a))).map((a) => words(a).pop()));
+    const personal = (a: string) => { const w = words(a), all = a.trim().split(/\s+/), last = w[w.length - 1]; return all.length > 1 && (/^\p{Lu}\.?$/u.test(all[0]) || (all.length < 4 && all.every((x) => /^\p{Lu}/u.test(x)) && !w.slice(0, -1).some((x) => gone.has(x)) && !lastGone.has(last))); };
+    renamed = (a) => gone.size > 0 && !/[,{}]/.test(a) && !names.has(a) && (groupLike(a) || (words(a).some((w) => gone.has(w)) && !personal(a)));
     const was = refFromEndNote(rec, r.id);
     // (as in cslFromRef: a title kept with its tags is EndNote's own)
     // (and so is a group's name with EndNote's own commas, by a file saved when they were not read)

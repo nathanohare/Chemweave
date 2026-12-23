@@ -186,12 +186,12 @@ const ACRONYM = /^(?:[A-Z][A-Z&]+|(?:[A-Z]\.){3,}|(?:U\. ?S\.|U\. ?K\.|E\. ?U\.|
 /** Whether a name reads as a group's: with a word only a group's name has, or an acronym (IUPAC, NIOSH-CDC, U.S. EPA). */
 export const groupLike = (name: string): boolean => GROUP_WORD.test(name) || ACRONYM.test(name.trim());
 
-/** A person's family name ("Fulmer" from "Fulmer, Gregory R."), or a group's whole name (one in braces, or with a word that says it is a group). */
+/** A person's family name ("Fulmer" from "Fulmer, Gregory R."), or a group's whole name (one in braces, with a word that says it is a group, or an acronym: U.S. EPA). */
 export function surname(author: string): string {
   const a = author.trim(), group = groupName(a);
   if (group !== null) return group;
   if (a.includes(',')) return a.split(',')[0].trim();
-  if (GROUP_WORD.test(a)) return a;
+  if (groupLike(a)) return a;
   const parts = a.split(/\s+/);
   return parts[parts.length - 1] ?? '';
 }
@@ -607,11 +607,11 @@ function latexChar(name: string): string | undefined {
 const LATEX_ESCAPED = '%_#$&{}';
 const LATEX_LETTERS: Record<string, string> = { o: 'ø', O: 'Ø', ss: 'ß', ae: 'æ', AE: 'Æ', l: 'ł', L: 'Ł', aa: 'å', AA: 'Å', i: 'ı' };
 
-/** A superscript in LaTeX math: ^ with a group in braces (one more pair may be in it), a command or one character. */
-const SUPERSCRIPT = /\^\s*(?:\{((?:[^{}]|\{[^{}]*\})*)\}|(\\[A-Za-z]+|[^\s\\{}]))/g;
+/** A superscript in LaTeX math: ^ with a group in braces (one more pair may be in it), a font's command and its group (\mathrm{2+}), a command or one character. */
+const SUPERSCRIPT = /\^\s*(?:\{((?:[^{}]|\{[^{}]*\})*)\}|(\\(?:math(?:rm|it|bf|sf|tt|cal|normal)|text(?:rm|it|bf|sf|tt|up|normal)?|operatorname|boldsymbol)\s*\{[^{}]*\}|\\[A-Za-z]+|[^\s\\{}]))/g;
 
-/** What is raised in LaTeX: the characters its commands stand for (and the dot of a radical, .-), without its other commands, braces, signs of math and signs of more scripts. */
-const raisedText = (s: string): string => superText(s.replace(/^(\d*)\.(?=[-+]$)/, '$1•').replace(/\\([A-Za-z]+)\s*/g, (_c, k: string) => latexChar(k) ?? '').replace(/[{}^_$]/g, ''), '\ue007');
+/** What is raised in LaTeX: the characters its commands stand for (and the dot of a radical, .- or (2.)-), without its other commands, braces, signs of math and signs of more scripts. */
+const raisedText = (s: string): string => superText(s.replace(/\\([A-Za-z]+)\s*/g, (_c, k: string) => latexChar(k) ?? '').replace(/[{}^_$]/g, '').replace(/^(\d*|\(\d*)\.(?=\)?[-+]$)/, '$1•'), '\ue007');
 
 /** Where the brace opened at each place is closed; one that isn't is not there. (\{ and \} are characters.) */
 function closingBraces(t: string): Map<number, number> {
@@ -634,11 +634,11 @@ function ceAsText(t: string): string {
     if (m.index < from || end === undefined) continue;
     out += t.slice(from, m.index);
     let at = start;
-    for (const s of t.slice(start, end).matchAll(/\^\s*(?:((?:\\(?!d?frac)[A-Za-z]+\s*)?\{)|(\\[A-Za-z]+(?:[-+](?![-+>A-Za-z]))?|\d*\.[-+]|\.(?=\s|$)|\d*[-+]|\d*[mnxyz][-+](?![A-Za-z])|[IVX]+(?![A-Za-z])|\d+))/g)) {
+    for (const s of t.slice(start, end).matchAll(/\^\s*(?:((?:\\(?!d?frac)[A-Za-z]+\s*)?\{)|(\\[A-Za-z]+(?:[-+](?![-+>A-Za-z]))?|\d*\.[-+](?![-+>A-Za-z])|\.(?!\d)|\d*[-+]|\d*[mnxyz][-+](?![A-Za-z])|[IVX]+(?![A-Za-z])|\d+))/g)) {
       const i = start + s.index, brace = i + s[0].length - 1;
       if (i < at) continue;
       const to = s[1] ? close.get(brace)! : i + s[0].length;
-      out += t.slice(at, i).replace(/_(?=[\d{])/g, '') + raisedText((s[1] ? t.slice(brace + 1, to) : s[2]).replace(/^\.$/, '•'));
+      out += t.slice(at, i).replace(/_(?=[\d{])/g, '') + raisedText((s[1] ? s[1].slice(0, -1) + t.slice(brace + 1, to) : s[2]).replace(/^\.$/, '•'));
       at = s[1] ? to + 1 : to;
     }
     out += t.slice(at, end).replace(/_(?=[\d{])/g, '');
