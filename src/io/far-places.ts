@@ -42,11 +42,11 @@ export function within(v: number, least: number, most: number): number {
 
 /**
  * A file's bond lengths, shortest first, less those to atoms put extremely far off: from the first one more than a
- * thousand times the one before it, where it is longer than any program draws a bond (1,000 ångströms, points or pixels;
- * not one after two atoms all but on one spot). However many go to such an atom, they say nothing of the drawing's scale.
+ * thousand times the one before it, where it is longer than any program draws a bond (1,000 ångströms, points or pixels,
+ * or a million after two atoms all but on one spot). However many go to such an atom, they say nothing of the drawing's scale.
  */
 export function soundLengths(lengths: readonly number[]): number[] {
-  const all = [...lengths].sort((a, b) => a - b), gap = all.findIndex((l, i) => i > 0 && l > 1000 && l > 1000 * all[i - 1]);
+  const all = [...lengths].sort((a, b) => a - b), gap = all.findIndex((l, i) => i > 0 && l > (all[i - 1] < 0.1 ? 1e6 : 1000) && l > 1000 * all[i - 1]);
   return gap < 0 ? all : all.slice(0, gap);
 }
 

@@ -2,7 +2,7 @@
 // (OH vs HO, CH3 vs H3C), and turning it into atoms for the chemistry engine.
 
 import { trimEndChars } from '../text/space-runs';
-import { chargeDigitAt, plainSigns } from './typed-charge';
+import { chargeDigitAt, plainSigns, raisedCharge } from './typed-charge';
 import { hLabel, labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { boxInk, inkCut, inPolygon, passParam, rectsOverlap, type Rect, type Vec } from '../geom';
 import { arialWidth } from '../text-metrics';
@@ -547,7 +547,12 @@ export function digitsCountAtoms(el: string, tail: string): boolean {
 }
 
 export function tokenize(label: string): Token[] {
-  // (a charge typed in superscript characters, MnO4⁻ or CO3²⁻, one character for another, so places in the text stay the same)
+  // (a charge typed in superscript characters, MnO4⁻ or C8H8²⁻, is the charge, and the digits before it a count)
+  const raised = raisedCharge(label), last = raised && !/[+\-−]$/.test(label.slice(0, raised.at)) ? tokenize(label.slice(0, raised.at)) : [];
+  if (raised && last.length) {
+    Object.assign(last[last.length - 1], { charge: raised.charge, chargeAt: raised.at });
+    return last;
+  }
   label = plainSigns(label);
   const out: Token[] = [];
   // (the last token that is not an H, kept as tokens are added: a rescan per token would be quadratic)

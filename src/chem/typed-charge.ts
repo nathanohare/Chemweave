@@ -13,6 +13,18 @@ export function plainSigns(text: string): string {
 }
 
 /**
+ * A charge typed in superscript characters at the end of a label or formula, where it starts and in plain
+ * characters: the 2− of C8H8²⁻, whose digits are never a count (IUPAC Red Book 2005, IR-4.3), and the − of MnO4⁻,
+ * after which the 4 is one. Null where there is none, and for a lone element with a plain digit before a raised
+ * sign, Fe3⁺, which is read as Fe3+ is.
+ */
+export function raisedCharge(text: string): { at: number; charge: string } | null {
+  const m = /[⁺⁻]$/.test(text) ? /[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,2}[⁺⁻]{1,9}$/.exec(text) : null;
+  if (!m?.index || /^[A-Z][a-z]?\d$/.test(text.slice(0, m.index)) && /^[⁺⁻]/.test(m[0])) return null;
+  return { at: m.index, charge: plainSigns(m[0]) };
+}
+
+/**
  * Where the charge starts in a formula that ends in digits and one sign ("SO42-": 3), when its last
  * digit can only be the charge; undefined when the digits count atoms (NH3+, C10H22+, NBu4+).
  * One digit is never split, Fe3+ and N3− being for digitsCountAtoms, but after square brackets round

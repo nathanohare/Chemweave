@@ -18,7 +18,7 @@
 // Anything worked out here can be set by hand on the metal (Atom.ecount, from the Side Panel's
 // Electron Count): a ligand's type, the oxidation state, the complex's charge and the count expected.
 
-import { chargeDigitAt } from './typed-charge';
+import { chargeDigitAt, plainSigns, raisedCharge } from './typed-charge';
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, isOxideBond, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
 import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, lowestValence, metalBondRoom, metalFormula, bracketedComplex, groupNumber, valenceOfBonds } from './elements';
 import { labelBridge } from './diatomic-bridge';
@@ -200,10 +200,12 @@ const MAX_LABEL_LIGANDS = 24;
  */
 function metalLabelParts(label: string): { z: number; ligands: string[]; orders: number[]; /** The anions beside the complex: BF4. */ counter: { name: string; minus: number }[] } | null {
   label = label.trim();
-  if (/[+\-−]$/.test(label)) {
+  const raised = raisedCharge(label);
+  if (!raised) label = plainSigns(label);
+  if (raised || /[+\-−]$/.test(label)) {
     // (Pd(PPh3)22+ is two phosphines and 2+; of two digits that can't be told apart, Fe(CO)12−, neither is read)
-    if (/\D\d{2,}[+\-−]$/.test(label) && chargeDigitAt(label) === undefined) return null;
-    label = label.slice(0, tokenize(label).at(-1)?.chargeAt);
+    if (!raised && /\D\d{2,}[+\-−]$/.test(label) && chargeDigitAt(label) === undefined) return null;
+    label = label.slice(0, raised?.at ?? tokenize(label).at(-1)?.chargeAt);
     // (an ion in brackets of its own, [PtCl4]2−; not [Pd]+, a metal whose ligands aren't said)
     label = /^\[([A-Z][a-z]?[^a-z[\]][^[\]]*)\]$/.exec(label)?.[1] ?? label;
   }
@@ -338,7 +340,7 @@ function spelledAnionAt(text: string): string | null {
  */
 function metalLastParts(label: string): ReturnType<typeof metalLabelParts> {
   // (a charge after the metal, Cl2Pd−, is the metal's, as in PdCl2−)
-  const text = metalFormula(label.trim().replace(/([A-Za-z])[+\-−]$/, '$1'));
+  const text = metalFormula(label.trim().slice(0, raisedCharge(label.trim())?.at).replace(/([A-Za-z])[+\-−]$/, '$1'));
   if (NICKNAMES[label] || leadingMetal(text) !== null) return null;
   const last = /^(.+?)([A-Z][a-z]?)$/.exec(text);
   if (!last || !isMetal(elementNumber(last[2]) ?? 0) || GROUP_LIKE.has(last[2])) return null;

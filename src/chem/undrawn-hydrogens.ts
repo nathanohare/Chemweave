@@ -101,7 +101,7 @@ const acidOf = (doc: Doc, id: number): AcidLabel | null => {
   if (!a?.label || a.group) return null;
   const t = a.label.trim(), ext = doc.degree(id) ? Math.round(doc.valenceSum(id)) : 0;
   // (its charge typed, NHMe2+, or kept as the atom's, as read from a file)
-  if (a.charge === 1 && !/[+\-−]\d*$/.test(t)) return acidLabel(t, true, ext);
+  if (a.charge === 1 && !/[+\-−⁺⁻]\d*$/.test(t)) return acidLabel(t, true, ext);
   if (a.charge) return null;
   // (else, for HOCH2CH2NMe3+, its O–H)
   return (/[^+]\+$/.test(t) ? acidLabel(t.slice(0, -1), true, ext) : null) ?? (ext ? null : acidLabel(t));
