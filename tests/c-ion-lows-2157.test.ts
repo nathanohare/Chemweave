@@ -65,16 +65,18 @@ describe('a metal complex typed with its charge, opened again from a ChemDraw XM
 });
 
 describe('phosphines and amines whose letters spell platinum and nickel', () => {
-  const counted = (text: string) => { const { doc, id } = label(text); return countElectrons(doc, id).flatMap((c) => c.ligands); };
+  const counted = (text: string) => { const { doc, id } = label(text); return countElectrons(doc, id); };
   it('are no complexes, with an H before them, brackets round a group or another group on them', () => {
-    for (const text of ['H[PtBu2(Me)]', 'H[PtBu2Cl]', 'H[PtBu2(CF3)]', 'H[NiPr2Me]', '[PtBu2(Me)]', '[NiPr2Et]', '[NiBu2Et]', '[NiPr2Ph]', '[NiPr2(Et)]']) expect(counted(text), text).toEqual([]);
+    for (const text of ['H[PtBu2(Me)]', 'H[PtBu2Cl]', 'H[PtBu2(CF3)]', 'H[NiPr2Me]', '[PtBu2(Me)]', '[NiPr2Et]', '[NiBu2Et]', '[NiPr2Ph]', '[NiPr2(Et)]', '[PtBu2Cl]', '[NiPr2Cl]', '[PtBu2Me]']) expect(counted(text), text).toEqual([]);
     // (a complex of nickel with two phosphines, and one of platinum with four alkyls, still are)
-    for (const text of ['[NiBu2(PPh3)2]', '[PtBu2Me2]']) expect(counted(text).length, text).toBe(2);
+    for (const text of ['[NiBu2(PPh3)2]', '[PtBu2Me2]']) expect(counted(text).flatMap((c) => c.ligands).length, text).toBe(2);
+    // (with a charge it may be the metal's, platinum(II) with three ligands and 14 electrons)
+    expect(counted('[PtBu2Cl]-').map((c) => [c.oxidation, c.electrons])).toEqual([[2, 14]]);
   });
   it('are read as their nitrogen or phosphorus in round brackets', () => {
     // (N,N-diisopropylethylamine's nitrogen, and the phosphorus of di-tert-butylmethylphosphine on palladium)
     expect(labelGraph('(NiPr2Et)', 0)?.atoms[0].z).toBe(7);
-    expect(labelGraph('Pd(PtBu2(Me))2Cl2', 0)?.atoms.filter((a) => a.z === 15 || a.z === 78).map((a) => a.z)).toEqual([15, 15]);
+    for (const text of ['Pd(PtBu2(Me))2Cl2', 'Pd(PtBu2Cl)2Cl2', 'Pd(PtBu2(CF3))2Cl2']) expect(labelGraph(text, 0)?.atoms.filter((a) => a.z === 15 || a.z === 78).map((a) => a.z), text).toEqual([15, 15]);
   });
 });
 
@@ -95,6 +97,6 @@ describe('the charge after a complex with alkyls and aryls', () => {
   });
   it('stays as typed where the groups are on a ligand and the 2 may count a dimer', () => {
     // (dimethyl sulfoxide and triphenylphosphine oxide, two chlorides that can bridge)
-    for (const text of ['[PtCl2(S(O)Me2)]2-', '[PtCl2(P(O)Ph3)]2-', '[PtCl2(P(Ph)3)]2-', '[PtCl2(NHMe2)]2-']) expect(raised(text), text).toBe('');
+    for (const text of ['[PtCl2(S(O)Me2)]2-', '[PtCl2(P(O)Ph3)]2-', '[PtCl2(P(Ph)3)]2-', '[PtCl2(NHMe2)]2-', '[PtCl2Me2PhP]2-']) expect(raised(text), text).toBe('');
   });
 });

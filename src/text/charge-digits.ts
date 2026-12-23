@@ -71,12 +71,11 @@ function metalAlkyls(formula: string): number {
   const before = /^\[?[A-Z][a-z]?(?=\(?(?:Me|Et|Ph|CH3))|[\d)·]|Cl|Br/g, alkyl = /\(?(?:Me|Et|Ph|CH3)(?![a-z])\)?(\d?)/y;
   let count = 0;
   while (before.exec(f)) {
+    let run = 0;
     alkyl.lastIndex = before.lastIndex;
-    for (let m = alkyl.exec(f); m; m = alkyl.exec(f)) {
-      before.lastIndex = alkyl.lastIndex;
-      // (not the Me2 of an Me2NH or an Me2S)
-      if (!/^(?:[NOS\d]|P(?!h))/.test(f.slice(alkyl.lastIndex, alkyl.lastIndex + 2))) count += Number(m[1] || 1);
-    }
+    for (let m = alkyl.exec(f); m; m = alkyl.exec(f)) { before.lastIndex = alkyl.lastIndex; run += Number(m[1] || 1); }
+    // (not the Me2 of an Me2NH, an Me2S or an Me2PhP)
+    if (!/[NOPS\d]/.test(f[before.lastIndex] ?? '')) count += run;
   }
   return count;
 }
