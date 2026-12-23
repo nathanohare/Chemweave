@@ -482,7 +482,7 @@ describe('names that use each other many times over', () => {
     const F = 12;
     const names = [] as { name: string; formula: string }[];
     for (let d = 1; d <= 3; d++) names.push({ name: `Lvl_${d}`, formula: '=' + Array.from({ length: F }, () => `Lvl_${d + 1}`).join('+') });
-    names.push({ name: 'Lvl_4', formula: '=S!A1' });
+    names.push({ name: 'Lvl_4', formula: '=S!$A$1' });
     wb.build(() => { s.setInput(0, 0, '1'); wb.setNames(names as never); s.setInput(1, 0, '=' + Array.from({ length: F }, () => 'Lvl_1').join('+')); });
     // (no source needed: each level adds its next F times, so the cell is F⁴ times A1)
     expect(s.value(1, 0)).toBe(F ** 4);
