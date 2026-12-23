@@ -9,7 +9,7 @@ import { sharedStereoGroups } from '../io/ole-kept';
 import type { StyleMode } from '../drawing-styles';
 import type { GroupAnswer, PasteAnswers } from '../style';
 import { askChoice } from './ask';
-import { isReactionArrow } from '../chem/reaction';
+import { isStepArrow } from '../chem/reaction';
 
 /** What Settings answers, and the file worked in; main.ts fills in the parts about the file. */
 export const pasteQuestions: {
@@ -66,13 +66,13 @@ export async function askStereoGroups(doc: Doc, src: Doc | Iterable<Atom>, what 
   if (!shared.length) return 'renumber';
   const always = groupAnswer();
   if (always !== 'ask') return always;
-  // (a reaction pasted as a drawing, copied here, is one too)
-  const one = shared.length === 1, whole = what === 'reaction' || (what === 'pasted' && 'arrows' in src && [...src.arrows.values()].some(isReactionArrow));
+  // (a reaction pasted or inserted as a drawing is one too)
+  const one = shared.length === 1, whole = what === 'reaction' || ('arrows' in src && [...src.arrows.values()].some((r) => isStepArrow(src, r)));
   // (kept for the file once the answer is known: the box is read as the window closes)
   let keepIt = false;
   const pick = await askChoice<'renumber' | 'keep' | 'cancel'>(
     'Stereo Group Already Used',
-    `A structure in this drawing already uses stereo ${one ? 'group' : 'groups'} ${listed(shared)}. Renumber the ${whole ? 'pasted reaction’s' : `${what} structure’s`} ${one ? 'group' : 'groups'}, or keep the same ${one ? 'number' : 'numbers'}?`,
+    `A structure in this drawing already uses stereo ${one ? 'group' : 'groups'} ${listed(shared)}. Renumber the ${whole ? `${what === 'reaction' ? 'pasted' : what} reaction’s` : `${what} structure’s`} ${one ? 'group' : 'groups'}, or keep the same ${one ? 'number' : 'numbers'}?`,
     [{ value: 'renumber', label: 'Renumber', primary: true }, { value: 'keep', label: 'Keep Same Number' }, { value: 'cancel', label: 'Cancel' }],
     'cancel',
     'AND (&) and OR groups with the same number are one group, whatever structure they are in: Renumber keeps the two apart (each its own mixture); Keep Same Number makes them one group. Either can be changed afterward with Chemistry ▸ Stereo ▸ Stereo Group (abs, &, or)….',

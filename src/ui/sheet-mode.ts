@@ -3075,6 +3075,8 @@ export class SheetMode {
     const v = this.view, s = v.sheet, wb = this.book, at = { ...v.sel.active };
     if (!s || !wb) return;
     const m = s.mergeAt(at.r, at.c), r = m?.r1 ?? at.r, c = m?.c1 ?? at.c;
+    // (a cell that takes no structure is said before the question, not after it)
+    if (!isBlankDrawing(contents) && !textOfDrawing(contents) && this.refusesStructure(s, r, c)) return;
     if (!(await this.labelsFree([contents], 'inserted', wb, s, (row, col) => row === r && col === c))) return;
     if (v.sheet !== s || v.sel.active.r !== at.r || v.sel.active.c !== at.c) { this.host.flash('The structure was not inserted: another cell was selected while its label was checked. Try again.', 6000); return; }
     this.putStructure(contents);
@@ -3244,10 +3246,11 @@ export class SheetMode {
       return;
     }
     if (!block) { this.host.flash(got.picture ? 'Pictures can\'t go in a cell yet: paste structures, or text from Excel.' : 'There is nothing to paste.'); return; }
+    // cells cut here move, onto this sheet or another of the workbook (onto one of another workbook they are copied there, and emptied where they were);
+    // known before typing in progress goes in, which ends the cut
+    let cutClip = fromClip && this.clip?.cut ? this.clip : null;
     /** Where the cells go and what is in the way there (said, and null). */
     const plan = () => {
-      // cells cut here move, onto this sheet or another of the workbook (onto one of another workbook they are copied there, and emptied where they were)
-      const cutClip = fromClip && this.clip?.cut ? this.clip : null;
       // a block pasted on a larger selection that holds it a whole number of times is repeated (as in
       // Excel); cut cells move once, whatever is selected
       // (one merged block selected is one cell: several copied cells go in once, from its top left cell; a single one below)
@@ -3294,7 +3297,7 @@ export class SheetMode {
       // only the look, for the block's edges, so no value sits there unseen)
       const merges = b.rows === 1 && b.cols === 1 && timesR * timesC > 1 ? s.merges.filter((x) => x.r1 <= target.r2 && x.r2 >= target.r1 && x.c1 <= target.c2 && x.c2 >= target.c1) : [];
       const under = (r: number, c: number) => merges.some((x) => inRange(x, r, c) && (x.r1 !== r || x.c1 !== c));
-      return { cutClip, cut, b, timesR, timesC, top, left, target, covered, out, under };
+      return { cut, b, timesR, timesC, top, left, target, covered, out, under };
     };
     let to = plan();
     if (!to) return;
@@ -3302,10 +3305,13 @@ export class SheetMode {
     if (what !== 'formats' && blockHasStructure(to.b)) {
       const { target: T, out: hidden, under: below } = to;
       if (!(await this.blockLabelsFree(to.b, fromClip, wb, s, (r, c) => inRange(T, r, c) && !hidden(r) && !below(r, c)))) return;
+      // (cut cells changed while the question was open are copied, not moved, as when changed before the paste)
+      this.endStaleCut();
+      if (cutClip && this.endedCut === cutClip) cutClip = null;
       to = plan();
       if (!to) return;
     }
-    const { cutClip, cut, b, timesR, timesC, top, left, target, covered, out, under } = to;
+    const { cut, b, timesR, timesC, top, left, target, covered, out, under } = to;
     if (!this.editSheet(s, cut ? 'Move' : 'Paste', (sh) => {
       if (covered.length) sh.setMerges(sh.merges.filter((m) => !covered.includes(m)));
       if (cut) {

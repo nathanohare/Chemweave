@@ -22,6 +22,7 @@ import { askLabelClash, askStereoGroups, labelsWarned, pasteQuestions } from '..
 import { pastedLabelClashes } from '../src/chem/compound-numbers';
 import { plainMeasure } from '../src/chem/reaction';
 import { plainText } from '../src/richtext';
+import type { Workbook } from '../src/sheet/workbook';
 import type { PasteSpecialOptions } from '../src/sheet/data-tools';
 import { rig, stubBrowser } from './review-batch12-harness';
 
@@ -116,6 +117,41 @@ describe('the question about a label', () => {
     expect(t.seen).toHaveLength(1);
     expect(t.s.cell(0, 0)?.structure).toBeTruthy();
   });
+  it('is not asked for a structure inserted where the cell takes none', async () => {
+    const t = windows();
+    t.to.wb.edit('column', () => { t.s.setInput(1, 0, '1'); t.s.setColDef(1, { formula: '=A2*2', firstRow: 1 }); });
+    t.to.mode.view.selectCell(1, 1);
+    await t.to.mode.insertChecked(drawing(6, '1'));
+    expect(t.to.flashes.join()).toMatch(/calculates a property/);
+    expect(t.seen).toEqual([]);
+    t.to.mode.view.selectCell(4, 4);
+    await t.to.mode.insertChecked(drawing(6, '1'));
+    expect(t.seen).toHaveLength(1);
+    expect(t.s.cell(4, 4)?.structure).toBeTruthy();
+  });
+  /** A structure cut from A1 and pasted in C3 of the same workbook or `into` another, with `reading` run while the clipboard is read and `asking` while the question is open. */
+  const moved = async (reading: (w: ReturnType<typeof rig>) => void, asking: (w: ReturnType<typeof rig>) => void, into?: Workbook) => {
+    let held: { own?: string } = {};
+    const w: ReturnType<typeof rig> = rig(['Sheet1'], { writeCells: async (own: string) => { held = { own }; }, readCells: async () => { reading(w); return held; }, labelsAllow: async () => { asking(w); return true; } } as never);
+    w.wb.edit('data', () => { w.wb.sheet.setStructure(0, 0, drawing()); w.wb.sheet.setInput(1, 0, 'x'); });
+    w.mode.view.select(R(0, 0, 1, 0), { r: 0, c: 0 });
+    await w.mode.copy(true);
+    if (into) w.mode.show({ book: into } as never);
+    w.mode.view.selectCell(2, 2);
+    await w.mode.paste(null);
+    expect((into ?? w.wb).sheet.cell(2, 2)?.structure).toBeTruthy();
+    return w;
+  };
+  it('leaves cut cells moved when typing was in progress', async () => {
+    const w = await moved((x) => { x.mode.view.selectCell(5, 5); x.mode.view.editCell('hello'); }, () => {});
+    expect(w.wb.sheet.cell(0, 0)?.structure).toBeUndefined();
+    expect(w.wb.sheet.cell(5, 5)?.input).toBe('hello');
+  });
+  it('copies cut cells that changed while it was open', async () => {
+    const w = await moved(() => {}, (x) => { x.wb.edit('other', () => x.wb.sheet.setInput(1, 0, 'changed')); }, rig(['Sheet1']).wb);
+    expect(w.wb.sheet.cell(0, 0)?.structure).toBeTruthy();
+    expect(w.flashes.join()).toMatch(/copied here, not moved/);
+  });
 });
 
 describe('SMILES pasted over a filtered list', () => {
@@ -155,16 +191,15 @@ describe('a property column’s cell from the clipboard', () => {
 });
 
 describe('Shift+Home', () => {
-  it('stops at the first column shown, and Ctrl+Shift+Home at the first row too', () => {
+  it('stops at the first column shown', () => {
     const { mode, wb } = rig();
     wb.edit('hide', () => { wb.sheet.setInput(5, 5, 'x'); for (const c of [0, 1]) wb.sheet.setColHidden(c, true); wb.sheet.setRowHidden(0, true); });
-    const press = (ctrlKey: boolean) => {
+    const press = () => {
       mode.view.select(R(4, 4), { r: 4, c: 4 });
-      (mode.view as unknown as { scroller: HTMLElement }).scroller.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', shiftKey: true, ctrlKey, bubbles: true, cancelable: true }));
+      (mode.view as unknown as { scroller: HTMLElement }).scroller.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', shiftKey: true, bubbles: true, cancelable: true }));
       return mode.view.sel.range;
     };
-    expect(press(false)).toEqual(R(4, 2, 4, 4));
-    expect(press(true)).toEqual(R(1, 2, 4, 4));
+    expect(press()).toEqual(R(4, 2, 4, 4));
   });
 });
 
@@ -179,8 +214,10 @@ describe('the stereo group question', () => {
     };
     await askStereoGroups(grouped(false), grouped(true));
     await askStereoGroups(grouped(false), grouped(false));
+    await askStereoGroups(grouped(false), grouped(true), 'inserted');
     expect(asked[0].message).toMatch(/Renumber the pasted reaction’s group,/);
     expect(asked[1].message).toMatch(/Renumber the pasted structure’s group,/);
+    expect(asked[2].message).toMatch(/Renumber the inserted reaction’s group,/);
   });
 });
 
@@ -203,7 +240,8 @@ describe('a structure compared with many drawings', () => {
     const analyze = async (mols: { molblock: string }[]) => { read += mols.length; return { results: mols.map((x) => ({ smiles: x.molblock.split('\n').slice(3).join('\n') })) }; };
     const deps: Record<string, unknown> = { plainText, plainMeasure, pastedLabelClashes, chem: { analyze }, labelsWarned, placedDrawings: () => Array.from({ length: 30 }, (_, i) => ({ where: cellName(i, 0), doc: structureDoc(drawing(6, '1'), ACS_1996) })) };
     const js = ts.transpileModule(main.slice(at, main.indexOf('\n}\n', at) + 2), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-    const run = new Function(...Object.keys(deps), `${js}; return clashesInFile;`)(...Object.values(deps)) as (tab: unknown, srcs: Doc[], skip: () => boolean, found: Set<string>, over: () => boolean) => Promise<void>;
+    const build = () => new Function(...Object.keys(deps), `${js}; return clashesInFile;`)(...Object.values(deps)) as (tab: unknown, srcs: Doc[], skip: () => boolean, found: Set<string>, over: () => boolean) => Promise<void>;
+    const run = build();
     const found = new Set<string>();
     await run({ book: {} }, [structureDoc(drawing(6, '1'), ACS_1996)], () => false, found, () => false);
     expect([...found]).toEqual([]);
@@ -211,5 +249,15 @@ describe('a structure compared with many drawings', () => {
     expect(read).toBe(1);
     await run({ book: {} }, [structureDoc(drawing(8, '1'), ACS_1996)], () => false, found, () => false);
     expect([...found]).toEqual(['1']);
+    // (a reading that failed is tried again for the next drawing)
+    let calls = 0;
+    deps.chem = { analyze: async (mols: { molblock: string }[]) => { if (++calls === 1) throw new Error('stopped'); return analyze(mols); } };
+    found.clear();
+    await build()({ book: {} }, [structureDoc(drawing(8, '1'), ACS_1996)], () => false, found, () => false);
+    expect([...found]).toEqual(['1']);
+    // (a presentation's slides are not looked at)
+    found.clear();
+    await build()({ deck: {} }, [structureDoc(drawing(8, '1'), ACS_1996)], () => false, found, () => false);
+    expect([...found]).toEqual([]);
   });
 });
