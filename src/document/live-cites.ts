@@ -286,7 +286,7 @@ function endNoteName(a: string): string {
 }
 
 /** Words of a group's name that say nothing of which group it is. */
-const SMALL_WORDS = new Set(['the', 'and', 'for', 'von', 'van', 'der', 'des', 'del']);
+const SMALL_WORDS = new Set(['the', 'and', 'for', 'von', 'van', 'der', 'des', 'del', 'los', 'las', 'les', 'die']);
 
 /** A reference as an EndNote record: the one EndNote gave when nothing was changed here, else written afresh. */
 export function endNoteRecord(r: Reference): string {

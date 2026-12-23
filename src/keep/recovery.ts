@@ -216,7 +216,7 @@ export class Recovery {
       let n = 0;
       const live = new Set<number>();
       // one tab that can't be copied doesn't stop the others (its last copy, if any, stays)
-      const failed = new Map<number, unknown>(), gone: string[] = [], held = new Map<number, unknown>();
+      const failed = new Map<number, unknown>(), held = new Map<number, unknown>();
       for (const t of tabs) {
         if (!t.dirty) continue;
         live.add(t.id);
@@ -239,7 +239,7 @@ export class Recovery {
           const ext = /\.([A-Za-z0-9]+)$/.exec(c.name)?.[1] ?? 'bin';
           const file = `tab-${t.id}.${ext.toLowerCase()}`;
           await this.store.put(this.key(file), c.data);
-          if (had && had.file !== file) gone.push(had.file);
+          if (had && had.file !== file) await this.store.remove(this.key(had.file)).catch(() => {});
           this.tabs.set(t.id, { id: t.id, ...meta, file, copied: this.now() });
           this.tokens.set(t.id, token);
           n++;
@@ -250,11 +250,10 @@ export class Recovery {
       this.failed = new Map([...held, ...failed]);
       for (const [id, c] of [...this.tabs]) {
         if (live.has(id)) continue;
-        gone.push(c.file);
+        await this.store.remove(this.key(c.file));
         this.forgetTab(id);
       }
-      // (the list first: one that names a copy no longer there would offer a file that can't be opened)
-      try { await this.writeManifest(); } finally { for (const file of gone) await this.store.remove(this.key(file)); }
+      await this.writeManifest();
       // (said after the others are copied and the list is written)
       if (failed.size) throw failed.values().next().value;
       return n;
@@ -272,11 +271,11 @@ export class Recovery {
       const name = `tab-${t.id}.${ext.toLowerCase()}`;
       const had = this.tabs.get(t.id);
       await this.store.put(this.key(name), data);
+      if (had && had.file !== name) await this.store.remove(this.key(had.file)).catch(() => {});
       this.tabs.set(t.id, { id: t.id, name: t.name, mode: t.mode, path: t.path, stamp: t.stamp, file: name, copied: this.now(), ...flagsOf(t) });
       this.tokens.set(t.id, t.token);
       this.reopened.add(t.id);
       await this.writeManifest();
-      if (had && had.file !== name) await this.store.remove(this.key(had.file)).catch(() => {});
     });
   }
 
@@ -316,8 +315,9 @@ export class Recovery {
     return this.serial(async () => {
       const had = this.tabs.get(id);
       if (!had) return;
+      await this.store.remove(this.key(had.file));
       this.forgetTab(id);
-      try { await this.writeManifest(); } finally { await this.store.remove(this.key(had.file)); }
+      await this.writeManifest();
     });
   }
 
@@ -350,8 +350,11 @@ export class Recovery {
         return;
       }
       if (!gone.length) return;
-      for (const [id] of gone) this.forgetTab(id);
-      try { await this.writeManifest(); } finally { for (const [, c] of gone) await this.store.remove(this.key(c.file)); }
+      for (const [id, c] of gone) {
+        await this.store.remove(this.key(c.file));
+        this.forgetTab(id);
+      }
+      await this.writeManifest();
     });
   }
 
