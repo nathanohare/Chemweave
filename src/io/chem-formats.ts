@@ -307,6 +307,33 @@ function statedLabel(m: FMol, i: number, z: number | undefined, sums: Map<number
 }
 
 /**
+ * A ring or allyl on a line from the metal to each of its atoms, once it is drawn: its atoms count no
+ * bond for the lines (chem/hapto-kekule.ts), so one labelled with the hydrogens the file states (CH) for having
+ * a line, as statedLabel counts it, is plain again where the drawing gives it those hydrogens by itself.
+ */
+function plainOnLines(doc: Doc, m: FMol, ids: readonly number[]): void {
+  for (const [i, a] of m.atoms.entries()) {
+    if (a.label || a.showH) continue;
+    const atom = doc.atoms.get(ids[i]);
+    if (!atom || atom.multi) continue;
+    if (a.hCount === undefined) {
+      // (a pyrrole's N on coordination bonds, with nothing stated, has the hydrogen its two ring bonds leave: shown as NH, as
+      // the drawing has it, since a bare N there is a pyrrolyl's)
+      if (atom.label || atom.charge || atom.radical || (atom.z !== 7 && atom.z !== 15)) continue;
+      const own = (doc.adj.get(atom.id) ?? []).filter((bid) => doc.bonds.get(bid)!.display !== 'dative' && !m.bonds.some((b) => b.dative && doc.bondBetween(ids[b.a], ids[b.b])?.id === bid)).map((bid) => doc.bonds.get(bid)!.order);
+      if (own.length === 2 && own[0] === 1 && own[1] === 1 && doc.haptoWritten(atom.id)?.spokes && doc.adj.get(atom.id)!.some((bid) => doc.haptoWritten(atom.id)!.spokes.has(bid))) doc.updateAtom(atom.id, { label: hLabel(atom.z, 1) });
+      continue;
+    }
+    if (!atom.label) continue;
+    // (the NH of a pyrrole says the ring is neutral: without it the ring would be a pyrrolyl)
+    if (a.hCount > 0 && (atom.z === 7 || atom.z === 15)) continue;
+    const spokes = doc.haptoWritten(atom.id)?.spokes;
+    if (!spokes || !doc.adj.get(atom.id)?.some((bid) => spokes.has(bid))) continue;
+    if (implicitHydrogens(atom.z, doc.valenceSum(atom.id), atom.charge) === a.hCount) doc.updateAtom(atom.id, { label: null });
+  }
+}
+
+/**
  * The molecule of a molfile (V2000 or V3000), or null when it can't be read. Abbreviations
  * (superatom S-groups) come back as one atom with the label, unless `keepSup` (for writing a
  * drawing out again: the atoms stay, with the groups in `sup`).
@@ -380,6 +407,7 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
   // own symbol is L
   const lists = new Map<number, { names: string[]; not: boolean }>();
   const nl = parseInt(counts.slice(6, 9), 10) || 0;
+  // budget: one line of the file each
   for (let k = 0; k < nl && i < lines.length && /^\s*\d+ /.test(lines[i]) && !lines[i].startsWith('M  '); k++, i++) {
     const l = lines[i];
     const n = Math.min(parseInt(l.slice(9, 10), 10) || 0, 5);
@@ -427,6 +455,7 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
       // the substitution, unsaturation and ring bond counts a query asks for (0: none; BIOVIA CTfile
       // Formats 2020, property block)
       const n = parseInt(l.slice(6, 9), 10);
+      // budget: a number of three digits at most (its columns in the line)
       for (let k = 0; k < n; k++) {
         const a = atoms[parseInt(l.slice(10 + k * 8, 13 + k * 8), 10) - 1];
         if (!a) break;
@@ -442,6 +471,7 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
     } else if (l.startsWith('M  RGP')) {
       // M  RGP: the R-group number of each R# atom
       const n = parseInt(l.slice(6, 9), 10);
+      // budget: a number of three digits at most (its columns in the line)
       for (let k = 0; k < n; k++) {
         const idx = parseInt(l.slice(10 + k * 8, 13 + k * 8), 10) - 1;
         const v = parseInt(l.slice(14 + k * 8, 17 + k * 8), 10);
@@ -449,6 +479,7 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
       }
     } else if (l.startsWith('M  STY')) {
       const n = parseInt(l.slice(6, 9), 10);
+      // budget: a number of three digits at most (its columns in the line)
       for (let k = 0; k < n; k++) {
         const id = parseInt(l.slice(10 + k * 8, 13 + k * 8), 10);
         const type = l.slice(14 + k * 8, 17 + k * 8).trim();
@@ -460,6 +491,7 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
       const m = mul.get(id);
       const into = l.startsWith('M  SPA') ? m?.parents : sup.get(id)?.atoms ?? m?.atoms;
       const n = parseInt(l.slice(10, 13), 10);
+      // budget: a number of three digits at most (its columns in the line)
       for (let k = 0; k < n && into; k++) into.push(parseInt(l.slice(14 + k * 4, 17 + k * 4), 10) - 1);
     } else if (l.startsWith('M  SDI')) {
       // M  SDI sssnn4 x1 y1 x2 y2: a bracket of a multiple group
@@ -468,6 +500,7 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
       if (m && v.every(bracketPlace)) m.brackets.push(v as [number, number, number, number]);
     } else if (l.startsWith('M  SBT')) {
       const n = parseInt(l.slice(6, 9), 10);
+      // budget: a number of three digits at most (its columns in the line)
       for (let k = 0; k < n; k++) { const m = mul.get(parseInt(l.slice(10 + k * 8, 13 + k * 8), 10)); if (m && parseInt(l.slice(14 + k * 8, 17 + k * 8), 10) === 1) m.round = true; }
     } else if (l.startsWith('M  SMT')) {
       const id = parseInt(l.slice(6, 10), 10);
@@ -477,6 +510,7 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
     } else if (l.startsWith('M  SDS EXP')) {
       // M  SDS EXP n sss …: superatom groups the file shows expanded (their atoms stay)
       const n = parseInt(l.slice(10, 13), 10);
+      // budget: a number of three digits at most (its columns in the line)
       for (let k = 0; k < n; k++) { const g = sup.get(parseInt(l.slice(14 + k * 4, 17 + k * 4), 10)); if (g) g.expanded = true; }
     }
   }
@@ -2656,6 +2690,7 @@ export function sceneToDoc(scene: FScene, style: DocStyle, page: Doc['page'] = n
         stats.bonds++;
       }
       drawMulticentres(doc, centres, ids);
+      plainOnLines(doc, m, ids);
       addRepeatBrackets(doc, m, P);
       // a chiral flag of 1 (the wedges show the absolute configuration) comes in as an Abs flag on
       // each structure it applies to (review F1-R02, F1c-R03); a flag of 0 becomes a Rac flag only
@@ -2773,6 +2808,7 @@ export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, o
     doc.addBond(ids[b.a], ids[b.b], bondOrderOf(b, centres), centres.has(b.a) || centres.has(b.b) ? 'solid' : bondDisplay(m, b, !!opts.fromFile, byAtom), circles.has(b) ? { circle: true } : {});
   }
   drawMulticentres(doc, centres, ids);
+  plainOnLines(doc, m, ids);
   const brackets = addRepeatBrackets(doc, m, (x, y) => ({ x: cx + (x - mx) * k, y: cy - (y - my) * k }));
   opts.shapes?.push(...brackets);
   // a chiral flag of 1 comes in as an Abs flag beside each structure it applies to, so saving it again keeps it

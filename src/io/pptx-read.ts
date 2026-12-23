@@ -19,7 +19,7 @@ import { fromDataUrl } from '../render/images';
 import type { PinnedComment } from '../document/comments';
 import { COMMENT_REL, readCommentAuthors, readLegacyComments, readModernComments } from './pptx-comments';
 import { Doc, Caption, Shape, TextRun, ParaStyle, Arrow, Contents, Placeholder, Justify, enhancedGroupsFrom, usedStereoGroups, stripBase, takesAction, type TableCell, type TableData, type Pin, type PictureFx, type BackgroundRemoval, type PictureLook, type Frame, type ShapeMath, type Media, type OleMark, type OrbitalTag } from '../model';
-import { layoutTable, NOTE_SCALE } from '../table';
+import { layoutTable, NOTE_SCALE, OWN_MAX_COLS, OWN_WIDE_TABLE_NOTE } from '../table';
 import { PPT_STYLE_IDS, slideCellLook, themeStyleColor, unstyledRuns } from '../deck/table-styles';
 import { linesFromBorders, commonBorderWidth, tableBorders, tableShapeKey, sharedBorders, type Borders } from './cdxml-table';
 import { turnAbout, normDegrees, DEG, type Vec, type Rect } from '../geom';
@@ -72,7 +72,7 @@ import { readEffects } from './pptx-effects';
 import { isPlaceholderPng } from './picture-placeholder';
 import { readRunKept, finishRunKept, readParaKept, finishParaKept, keptFrame, keptBox, wordUnderline, runKept, keptNow } from './pptx-keep';
 import { readViewProps, readSlideGuides } from '../deck/guides';
-import { readMasterHF } from '../deck/notes-pages';
+import { handoutSetup, readMasterHF } from '../deck/notes-pages';
 import { readShowPr, readCustShows } from '../deck/show-setup';
 import { readPrintPr } from '../deck/print-settings';
 import { NARRATION_NAME } from '../deck/narration';
@@ -253,6 +253,9 @@ const PIC_FILL_WARNING = 'Picture fills in shapes were left out.';
 const PH_PIC_FILL_WARNING = 'Picture fills in placeholders were left out.';
 const CELL_PIC_FILL_WARNING = 'Picture fills in table cells were left out.';
 const CELL_FILL_WARNING = 'Gradient and pattern fills in table cells were left out.';
+/** The most cells a presentation's tables are given that its file doesn't hold (rows shorter than their table's columns, filled out). PowerPoint writes every cell. */
+const MAX_FILLED_CELLS = 100_000;
+const FILLED_CELLS_WARNING = 'Some tables have rows with most of their cells missing. They were cut to their first rows.';
 
 /** DrawingML's fills (ECMA-376 Part 1, 20.1.8: EG_FillProperties). */
 const FILL_KINDS = new Set(['noFill', 'solidFill', 'gradFill', 'blipFill', 'pattFill', 'grpFill']);
@@ -706,6 +709,7 @@ class Reader {
       try {
         const { artIds, print, notesMasterShapes: _notes, handoutMasterShapes: _handout, ...rest } = JSON.parse(ours) as Partial<Master> & { artIds?: ArtIds; print?: MasterPrint };
         cleanMaster(rest);
+        if (rest.handout !== undefined) rest.handout = handoutSetup(rest.handout);
         // (a built-in template renamed since the file was saved: its name now; for a deck saved before the file said
         // whether its theme is the person's own, the former name too: a theme of theirs may have it, and the Slide
         // Templates window, which knows their themes, settles it)
@@ -909,6 +913,8 @@ class Reader {
 
   /** While a table cell's text is read (an equation in it comes in as text). */
   private inCell = false;
+  /** How many more empty cells the tables' short rows may be filled out with (table()). */
+  private fillLeft = MAX_FILLED_CELLS;
 
   /** While a slide on another master's layout is read (its theme colors aren't the deck theme's). */
   private otherTheme = false;
@@ -3841,8 +3847,18 @@ class Reader {
     const tbl = kid(el, 'graphic', 'graphicData', 'tbl');
     if (!frame || !tbl) return;
     const cols = kids(kid(tbl, 'tblGrid'), 'gridCol').map((g) => fromEmu(g.getAttribute('w')) * t.sx);
+    // (PowerPoint makes tables of 75 columns at most, and one made here opens as wide as in a document)
+    if (cols.length > OWN_MAX_COLS) { cols.length = OWN_MAX_COLS; this.warnings.add(OWN_WIDE_TABLE_NOTE); }
     const m = cols.length;
     if (!m) return;
+    // (a row with fewer cells than the grid is filled out with empty ones: a small file of bare rows
+    // under a wide grid could ask for hundreds of millions, so past MAX_FILLED_CELLS the rows are left out)
+    const trs = kids(tbl, 'tr');
+    for (const [r, tr] of trs.entries()) {
+      const missing = Math.max(0, m - kids(tr, 'tc').length);
+      if (missing > this.fillLeft) { trs.length = r; this.warnings.add(FILLED_CELLS_WARNING); break; }
+      this.fillLeft -= missing;
+    }
     const rows: TableCell[][] = [];
     const borders: Borders[][] = [];
     let lines = false;
@@ -3860,7 +3876,7 @@ class Reader {
     const covered = new Set<string>();
     // the cells with a fill of their own, of any kind (noFill too): their style's doesn't show
     const filled = new Set<string>();
-    for (const tr of kids(tbl, 'tr')) {
+    for (const tr of trs) {
       const tcs = kids(tr, 'tc');
       const row: TableCell[] = [];
       const bs: Borders[] = [];
@@ -3976,7 +3992,7 @@ class Reader {
     // it looks, and its cells' lines and fills (native-print.ts)
     const printNow = slideTablePrint(tbl);
     // a new style picked in PowerPoint, or a fill changed there: PowerPoint's table, with our key (title and footnotes)
-    const lookNow = tableLookKey(style, ['firstRow', 'firstCol', 'lastCol', 'lastRow', 'bandRow', 'bandCol'].filter(flag), kids(tbl, 'tr').map((tr) => {
+    const lookNow = tableLookKey(style, ['firstRow', 'firstCol', 'lastCol', 'lastRow', 'bandRow', 'bandCol'].filter(flag), trs.map((tr) => {
       const tcs = kids(tr, 'tc');
       return Array.from({ length: m }, (_, c) => this.color(kid(kid(tcs[c] ?? null, 'tcPr'), 'solidFill')) ?? undefined);
     }));
@@ -3990,7 +4006,7 @@ class Reader {
     // height, where the row was written at another (rh: each row's height as written, in EMU)
     // (a row without a height, or one of none, is as tall as its text; a difference of up to 2 pt
     // is PowerPoint laying out the same text with its own font measures, not a row resized there)
-    const trH = kids(tbl, 'tr').map((tr) => { const h = emuOf(tr.getAttribute('h')); return tr.hasAttribute('h') && Number.isFinite(h) && h > 0 ? h : null; });
+    const trH = trs.map((tr) => { const h = emuOf(tr.getAttribute('h')); return tr.hasAttribute('h') && Number.isFinite(h) && h > 0 ? h : null; });
     const resized = (was: TableData['rowH']): TableData['rowH'] | undefined => {
       const rh = saved?.rh;
       if (!Array.isArray(rh) || rh.length !== trH.length) return was;
@@ -4029,7 +4045,7 @@ class Reader {
       const widths = saved.table.cols.map((w, k) => (Math.abs(w - cols[k]) > 0.5 ? cols[k] : w));
       // (cells whose words and look are unchanged still take links added, changed or taken away in
       // PowerPoint: a link alone isn't in the text's print)
-      const tcs = kids(tbl, 'tr').map((tr) => kids(tr, 'tc'));
+      const tcs = trs.map((tr) => kids(tr, 'tc'));
       const own = same ? saved.table.rows.map((row, r) => row.map((c, k) => {
         const tc = tcs[r]?.[k];
         if (!tc || !Array.isArray(c?.runs)) return c;

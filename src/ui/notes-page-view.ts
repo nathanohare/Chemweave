@@ -5,7 +5,7 @@
 
 import type { Deck, Master, NotesHF } from '../deck/deck';
 import { firstSlideNumber, defaultNotesHF, DATE_FORMATS } from '../deck/deck';
-import { HANDOUT_COUNTS, defaultHandout, notesLayout, pageTexts, type Box, type HandoutSetup, type NotesPageSetup } from '../deck/notes-pages';
+import { HANDOUT_COUNTS, handoutSetup, notesLayout, pageTexts, type Box, type HandoutSetup, type NotesPageSetup } from '../deck/notes-pages';
 import { paintSlide } from '../deck/slide-view';
 import { paintFewAtATime, repaintWhenPictures } from '../render/images';
 import { labelledPaint, repaintWhenLabels, type LabelledPaint } from './labelled-paint';
@@ -227,7 +227,7 @@ export async function editNotesMaster(m: Master): Promise<Master | null> {
 
 /** View > Handout Master: slides to a page, the page's way up, frames, and the header and footer. */
 export async function editHandoutMaster(m: Master): Promise<Master | null> {
-  const s: HandoutSetup = m.handout ?? defaultHandout();
+  const s: HandoutSetup = handoutSetup(m.handout);
   const hf = m.notesHF ?? defaultNotesHF();
   const v = await ask('Handout Master', [
     { name: 'per', label: 'Slides per page', value: String(s.perPage), options: HANDOUT_COUNTS.map((n) => ({ value: String(n), label: n === 3 ? '3 (with lines for notes)' : String(n) })) },
