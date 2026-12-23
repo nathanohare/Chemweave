@@ -246,10 +246,6 @@ export interface WorkspaceHooks {
     discarded(tab: Tab): void;
     /** Don't Save was chosen for it as the window closes (the other tabs still to be asked about): an AutoSave under way stops before it replaces the file. */
     stopAutoSave?(tab: Tab): void;
-    /** Until no save of the project is being written. */
-    savesDone?(tab: Tab): Promise<void>;
-    /** The project's file was replaced by something else (releaseHandle): it has no file now, and all of it is unsaved. */
-    released?(tab: Tab): void;
     /** How many changes the project has had (it goes up with each one), to tell a change made since a question was answered. */
     changes?(tab: Tab): number;
   };
@@ -1061,37 +1057,6 @@ export class Workspace {
   /** Whether a file on disk is another tab's own (not one of the windows of this tab's document). */
   private openElsewhere(tab: Tab, path: string): boolean {
     return this.tabs.some((t) => this.mainOf(t) !== this.mainOf(tab) && t.ref.kind === 'path' && samePath(t.ref.path, path));
-  }
-
-  /**
-   * A file chosen in the browser's Save window for something else (`but`: the tab saving to it): the tab
-   * that has it open keeps its contents and no longer has a file, so it counts as unsaved. It can't be
-   * refused there, as on the desktop: the window asks about replacing the file and clears it at once
-   * (File System Access, showSaveFilePicker), before the app hears of it. Gives what to say, or nothing.
-   */
-  async releaseHandle(handle: FileHandle, name: string, but?: Tab): Promise<string[]> {
-    const released = new Set<Tab>();
-    for (const t of [...this.tabs]) {
-      const main = this.mainOf(t);
-      if (released.has(main) || (but && main === this.mainOf(but))) continue;
-      const has = async () => main.ref.kind === 'handle' && this.tabs.includes(main) && await sameFile(main.ref.handle, handle);
-      if (!(await has())) continue;
-      // (a save of it under way ends first, never after what is written now; a Save As may have moved it to another file)
-      for (let w = this.writing.get(main); w; w = this.writing.get(main)) await w;
-      if (main.mode === 'si') await this.hooks.si?.savesDone?.(main);
-      if (!(await has())) continue;
-      released.add(main);
-      main.ref = { kind: 'none' };
-      main.stamp = null;
-      main.stampUnknown = false;
-      if (main.mode === 'si') this.hooks.si?.released?.(main);
-      else if (main.deck || main.book || main.document) main.savedEdits = -1; // (no count of edits: unsaved until it is saved)
-      else main.changes++;
-      main.dirty = true;
-      this.syncWindows(main);
-      this.hooks.changed();
-    }
-    return released.size ? [`Another tab had ${name} open and is unsaved now: save that one under another name to keep it.`] : [];
   }
 
   /** The tab saving to a browser's file, if any. */
@@ -1906,7 +1871,6 @@ export class Workspace {
       await showError(`${target.name} is open in another tab: close it first, or choose another name.`);
       return this.tellUnsaved(said);
     }
-    if (target.ref.kind === 'handle') said = [...said, ...await this.releaseHandle(target.ref.handle, target.name, tab)];
     const more = (await this.hooks.beforeSaveAs?.(tab, target.name)) ?? [];
     return this.writeTo(tab, target.ref, target.name, 'saved', [...said, ...more], asked);
   }

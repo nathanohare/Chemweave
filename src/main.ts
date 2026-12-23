@@ -6813,16 +6813,6 @@ const ws: Workspace = new Workspace(doc, {
       const file = t.si ? siFileStates.get(t.si) : undefined;
       if (file) stopSiAutoSave(file);
     },
-    savesDone: async (t) => { const st = t.si ? siWebStates.get(t.si) : undefined; if (st) await siSavesDone(st); },
-    released: (t) => {
-      const st = t.si ? siWebStates.get(t.si) : undefined;
-      if (!st) return;
-      st.ref = { kind: 'none' };
-      st.stamp = null;
-      st.counter.saved = st.counter.changes - 1;
-      // (one open read-only has something to save now: what it holds is in no file)
-      if (t.si!.readOnly) t.si!.stoppedSaving = true;
-    },
     stopAutoSave: (t) => { const st = t.si ? siFileStates.get(t.si) : undefined; if (st) stopSiAutoSave(st); },
     flush: async (t) => { if (t.si && siMode) await siMode.saved(t.si).catch(() => {}); },
   },
@@ -13634,13 +13624,12 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
   let ref = st.ref;
   let name = siWebSaveName(tab, st);
   let asked = false;
-  let said: string[] = [];
   // (in Chrome and Edge, a file that came without a handle, dropped on the window say, is saved where the person picks, and then back to it)
   if (as || (ref.kind === 'none' && canSaveBack())) {
     const target = await saveFileDialog(name.replace(/\.[^.]*$/, '') + '.' + CHEMSI.extension, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
     if (!target) return false;
-    // (a file open in another tab: that one keeps its contents, unsaved. A read-only project's copy over its own file too: the tab isn't the copy's)
-    if (target.ref.kind === 'handle') said = await ws.releaseHandle(target.ref.handle, target.name, p.readOnly ? undefined : tab);
+    // (a read-only project's copy can't go over its own file either: that is the file it was opened from)
+    if (target.ref.kind === 'handle' && await siWebTabOf(target.ref.handle, p.readOnly ? undefined : tab)) { await showError(`${target.name} is open in a tab: close it first, or choose another name.`); return false; }
     asked = true;
     ref = target.ref;
     name = /\.chemsi$/i.test(target.name) ? target.name : `${target.name}.${CHEMSI.extension}`;
@@ -13692,7 +13681,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
     } catch (e) {
       const msg = `${name} could not be saved: ${e instanceof Error ? e.message : String(e)}`;
       if (how === 'autosaved') { if (!st.autoPaused) flash(`${msg}. AutoSave stopped for it; your changes are kept, and Save (Ctrl+S) tries again.`, 10000); st.autoPaused = true; }
-      else await showError([`${msg}. Your changes are kept: try again, or File ▸ Save As to save them elsewhere.`, ...said].join(' '));
+      else await showError(`${msg}. Your changes are kept: try again, or File ▸ Save As to save them elsewhere.`);
       return false;
     }
     st.autoPaused = st.untilSaved = false;
@@ -13704,7 +13693,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
       ws.noteChange(tab);
       renderTabs();
       updateTitle();
-      flash([`Saved a copy as ${name}. Open it to edit it (this tab stays read-only).`, ...said].join(' '), 8000);
+      flash(`Saved a copy as ${name}. Open it to edit it (this tab stays read-only).`, 8000);
       return true;
     }
     st.counter.saved = changes;
@@ -13725,7 +13714,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
     ws.noteChange(tab);
     renderTabs();
     updateTitle();
-    if (how === 'saved') flash(ref.kind === 'none' ? `Downloaded ${name}: the browser put it in its downloads folder. Each Save downloads it again.` : [said.length ? `Saved ${name}.` : `Saved ${name}`, ...said].join(' '), ref.kind === 'none' || said.length ? 8000 : 3500);
+    if (how === 'saved') flash(ref.kind === 'none' ? `Downloaded ${name}: the browser put it in its downloads folder. Each Save downloads it again.` : `Saved ${name}`, ref.kind === 'none' ? 8000 : 3500);
     return true;
   })();
   const plain = run.then((r) => r === true);
