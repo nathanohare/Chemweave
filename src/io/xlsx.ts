@@ -632,7 +632,8 @@ export function movedCondFormats(cf: CondFormat, sheet: string, m: Mover): CondF
   const parts = movedParts(cf.ranges, condFormatHome, [eq ? rule.formula : '=' + rule.formula], sheet, m);
   if (parts) return parts.map((p, i) => ({ ...cf, ...(i ? { id: newCondFormatId() } : {}), ranges: p.ranges, rule: { ...rule, formula: eq ? p.texts[0] : p.texts[0].replace(/^=/, '') } }));
   // (a formula whose places are not all known, such as a row of another sheet the grid doesn't list, stays as it was, never dropped)
-  const formula = movedHomeFormula(rule.formula, sheet, cf.ranges[0], ranges[0], m) ?? rule.formula;
+  const corner = (list: Range[]): Range => { const { row, col } = condFormatHome(list); return { r1: row, c1: col, r2: row, c2: col }; };
+  const formula = movedHomeFormula(rule.formula, sheet, corner(cf.ranges), corner(ranges), m) ?? rule.formula;
   return [{ ...cf, ranges, rule: { ...rule, formula } }];
 }
 
@@ -1433,17 +1434,13 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         } else if (v === null || v === '') {
           body = f ? `<c r="${ref}"${sAttr}>${f}</c>` : sAttr ? `<c r="${ref}"${sAttr}/>` : '';
         } else if (typeof v === 'number') {
-          // a workbook counting from 1904 holds its dates 1462 lower than they are held here
-          wrote = book.date1904 && holdsDate(style?.numFmt, v) ? v - DAYS_1900_TO_1904 : v;
-          body = `<c r="${ref}"${sAttr}>${f}<v>${Number.isFinite(wrote) ? String(wrote) : 0}</v></c>`;
+          wrote = filedValue(v, book.date1904 ? style?.numFmt : undefined, !!book.date1904);
+          body = `<c r="${ref}"${sAttr}>${f}<v>${Number.isFinite(wrote as number) ? String(wrote) : 0}</v></c>`;
         } else if (typeof v === 'boolean') {
           wrote = v;
           body = `<c r="${ref}"${sAttr} t="b">${f}<v>${v ? 1 : 0}</v></c>`;
         } else if (isError(v)) {
-          // (an error the file format has no code for, such as #SPILL! or #FIELD!, is saved as #VALUE!,
-          // and recorded as what was saved, so the cell is known again when the file is opened)
-          const code = (v as CellError).code;
-          wrote = FILE_ERRORS.includes(code) ? code : '#VALUE!';
+          wrote = filedValue(v);
           body = `<c r="${ref}"${sAttr} t="e">${f}<v>${wrote}</v></c>`;
         } else {
           wrote = excelCellText(v as string);
@@ -1579,7 +1576,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     }
     for (const { entry, hashes } of bigSpills) entry.spillHashes = spillHashText(hashes);
     // (what each chemistry formula reads, and what else is in its row, as saved)
-    const valueNow = (k: number): Wrote => wroteOf(headerName.get(k) ?? saved(s, k) ?? s.values.get(k) ?? null);
+    // (as the file has it, which is what the reader compares with)
+    const valueNow = (k: number): Wrote => filedValue(headerName.get(k) ?? saved(s, k) ?? s.values.get(k) ?? null, book.date1904 ? s.styleAt(rowOf(k), colOf(k))?.numFmt : undefined, !!book.date1904);
     // (each cell's number made once, however many formulas read it)
     const hashes = new Map<number, number>();
     const hashNow = (r: number, c: number): number => {
@@ -2872,7 +2870,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
     }
     const ids = () => take((si) => byId.get(Number(sheetEls[si].getAttribute('sheetId') ?? NaN)));
     const names = () => take((si) => byName.get(book.sheets[si].name));
-    if (/^LibreOffice/i.test(kid(pkg.xml('docProps/app.xml')?.documentElement ?? null, 'Application')?.textContent?.trim() ?? '')) { names(); ids(); } else { ids(); names(); }
+    let app: Element | null = null;
+    try { app = pkg.xml('docProps/app.xml')?.documentElement ?? null; } catch { /* damaged: its note is readKeptParts' */ }
+    if (/^LibreOffice/i.test(kid(app, 'Application')?.textContent?.trim() ?? '')) { names(); ids(); } else { ids(); names(); }
     if (!byId.size && model.sheets.length === book.sheets.length) take((si) => model.sheets[si]);
   }
   const savedSheetOf = (_el: Element, si: number): ModelSheet | undefined => savedSheets[si];
@@ -3209,7 +3209,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           if (input === undefined) {
             if (typeof value === 'number') {
               const n = date1904 && t !== 'd' && holdsDate(style?.numFmt, value + DAYS_1900_TO_1904) ? value + DAYS_1900_TO_1904 : value;
-              input = Number.isFinite(n) ? String(n) : undefined;
+              // (one too large to hold stays as the file wrote it, as typing it does)
+              input = Number.isFinite(n) ? String(n) : textInput(v?.trim() ?? '');
             }
             else if (typeof value === 'boolean') input = value ? 'TRUE' : 'FALSE';
             else if (typeof value === 'string') input = t === 'e' ? value : textInput(value);
@@ -4368,6 +4369,19 @@ function readFilterColumn(fc: Element): Condition | null {
     return { kind: 'compare', op: a.op, value: a.value, join: isOn(custom.getAttribute('and')) ? 'and' : 'or', op2: b.op, value2: b.value };
   }
   return null;
+}
+
+/**
+ * A cell's value as its cell in the file holds it: a date (by its number format) counted from 1904 in a workbook
+ * counting from there, which holds them 1462 lower than they are held here; an error the file format has no code
+ * for, such as #SPILL! or #FIELD!, as #VALUE!; text no longer than a cell takes. The marks that find a cell again
+ * when the file is opened (readsKey, rowKey, heldCells) are made from it, as they are compared with the file's values.
+ */
+export function filedValue(v: Value, numFmt?: string, date1904 = false): Wrote {
+  if (typeof v === 'number') return date1904 && holdsDate(numFmt, v) ? v - DAYS_1900_TO_1904 : v;
+  if (typeof v === 'string') return excelCellText(v);
+  const code = wroteOf(v);
+  return isError(v) && !FILE_ERRORS.includes(code as string) ? '#VALUE!' : code;
 }
 
 /** For tests and the cell panel: the value a cell was saved with. */
