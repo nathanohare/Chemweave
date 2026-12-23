@@ -494,9 +494,11 @@ function baseAt(base: number[] | undefined, x: number): number {
 
 /**
  * Each value as its share of its category's whole, the sum of the category's values without their
- * signs (as Excel draws a 100% stacked chart); error amounts scaled with it.
+ * signs (as Excel draws a 100% stacked chart); error amounts scaled with it. None of them when a series was left out
+ * (SeriesData.cut): shares of a part of the whole would be wrong.
  */
 export function percentData(data: SeriesData[]): SeriesData[] {
+  if (data.some((d) => d.cut)) return data.map((d) => ({ ...d, ys: [] }));
   const n = Math.max(0, ...data.map((d) => d.ys.length));
   const whole = Array.from({ length: n }, (_, j) => data.reduce((t, d) => t + (Number.isFinite(d.ys[j]) ? Math.abs(d.ys[j]) : 0), 0));
   const share = (v: number, j: number) => (Number.isFinite(v) && whole[j] > 0 ? v / whole[j] : Number.isFinite(v) ? 0 : v);
@@ -538,6 +540,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const raw = chart.kind === 'histogram' ? histogramData(chart, data0) : data0;
   // 100% stacked: each category's stack as shares of its whole (labels still say the values)
   const pct = percentStacked(chart);
+  const missing = data0.some((d) => d.cut);
   const shares = pct ? percentData(raw) : raw;
   const data = stackedLines(chart) ? stackLines(shares) : shares;
   // (a stacked line chart's fitted lines are worked out from each series' own values, or its shares for 100%, as the chart
@@ -568,6 +571,11 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     if (!lines) text(ctx, chart.title, w / 2, top + ts * 0.9, opt(ts, { align: 'center' }));
     else lines.forEach((line, k) => text(ctx, titleMarkup(line), w / 2, top + ts * 0.9 + k * ts * 1.2, opt(ts, { align: 'center', rich: line })));
     top += ts * 1.3 + 4 + ((lines?.length ?? 1) - 1) * ts * 1.2;
+  }
+
+  if (missing) {
+    text(ctx, fitText(ctx, 'Some series have too much data to show.', w - 2 * pad, opt(fs * 0.85, { plain: true })), w / 2, bottom - fs * 0.15, opt(fs * 0.85, { align: 'center', plain: true }));
+    bottom -= fs * 1.3;
   }
 
   // legend

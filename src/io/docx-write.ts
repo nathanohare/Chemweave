@@ -26,6 +26,7 @@ import { DEFAULT_MARGINS, builtInStyle } from '../document/table-styles';
 import { PLAIN_LOOK, borderXml, bordersXml, lookXml as tableLookXml, marginsXml, rowHeightXml, tableFloatXml, tableStyleXml, tableWidthXml } from './docx-table-styles';
 import { BORDER_SPACE, cleanBorders } from '../document/para-borders';
 import { fieldInstr } from '../document/fields';
+import { pageOfPlace, type InnerPages } from '../document/inner-objects';
 import type { DocStyle } from '../style';
 import * as rt from '../richtext';
 import { RepeatCache, textKey } from './repeat-cache';
@@ -72,7 +73,7 @@ import { appPropsXml, controlTag, corePropsXml, relativeTarget, writeKeptParts, 
 import { defaultTabTwips, settingsChildren } from './docx-settings';
 import { cmlGuid, contentsSig, writeCml } from './cml';
 import {
-  BIB_MARK, CHART_NAME, chunkKey, CITE_FIELD, SI_FIELD, CONT_MARK, HEAD_MARK, DOCX_CT, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, w14Look, w14Parts, DOCX_REL, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, MC_NS, M_NS, PIC_NS, TABLE_MARK, W_NS, WORD_HIGHLIGHTS, WP_NS, WPS_NS, WPG_NS, textDirection, twips, toWordDate, type DocxModel,
+  BIB_MARK, CHART_NAME, CHUNK_GONE_NOTE, chunkKey, CITE_FIELD, SI_FIELD, CONT_MARK, HEAD_MARK, DOCX_CT, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, w14Look, w14Parts, DOCX_REL, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, MC_NS, M_NS, PIC_NS, TABLE_MARK, W_NS, WORD_HIGHLIGHTS, WP_NS, WPS_NS, WPG_NS, textDirection, twips, toWordDate, type DocxModel,
 } from './docx-base';
 import { minOf, maxOf, pushAll } from './min-max';
 import { OBJECT_LOST_NOTE, PICTURE_EFFECTS_NOTE, PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE, PICTURE_WORKED_IN_NOTE } from './picture-note';
@@ -119,6 +120,8 @@ export interface DocxDeps {
   gone?(t: DocText): ((r: TextRun) => boolean) | undefined;
   /** Each endnote's page number as laid out here, for the index entries and citations marked in it. */
   endnotePages?(t: DocText): Map<number, string> | undefined;
+  /** The pages of table rows and text boxes as laid out here (inner-objects.ts innerPageKey), for a page reference to a bookmark in one. */
+  innerPages?(t: DocText): InnerPages | undefined;
   /** A drawing as CDX, ChemDraw's own format, for a ChemDraw object (null when it can't be written). */
   cdx?(contents: Contents, style: DocStyle, notes?: string[]): Uint8Array | null;
   /**
@@ -234,7 +237,8 @@ const breakBefore = (ps: ParaStyle, first: boolean): string => {
 const emptyBreak = (ps: ParaStyle, runs: TextRun[]): boolean => !!(ps.pageBreak || ps.colBreak) && !runs.some((r) => r.text || r.obj !== undefined);
 /** A Word paragraph with another's runs added after a line break (or the page or column break `ps` starts with). */
 const joinTo = (para: string, body: string, ps?: ParaStyle): string =>
-  `${para.slice(0, -'</w:p>'.length)}<w:r><w:br${ps?.pageBreak ? ' w:type="page"' : ps?.colBreak ? ' w:type="column"' : ''}/></w:r>${body}</w:p>`;
+  // (an embedded part kept after the paragraph stays after it; with nothing but one, the runs are a paragraph of their own)
+  para.includes('</w:p>') ? `${para.slice(0, para.lastIndexOf('</w:p>'))}<w:r><w:br${ps?.pageBreak ? ' w:type="page"' : ps?.colBreak ? ' w:type="column"' : ''}/></w:r>${body}${para.slice(para.lastIndexOf('</w:p>'))}` : `${para}<w:p>${body}</w:p>`;
 
 /** Save a document as a Word file. */
 const THEME_CT = 'application/vnd.openxmlformats-officedocument.theme+xml';
@@ -273,7 +277,7 @@ export async function writeDocx(t: DocText, deps: DocxDeps, title = ''): Promise
   // (both asked about the document as given: what they know it by is not the copy the writer works on)
   // (a table sharing its paragraph with text is split from it: Word has tables only between paragraphs)
   const apart = tablesApart(pruneObjects(t), true);
-  return new DocxWriter(apart.t, deps, pagesApart(deps.pages?.(t), apart.from), deps.pageCount?.(t), deps.endnotePages?.(t), deps.gone?.(t)).write(title);
+  return new DocxWriter(apart.t, deps, pagesApart(deps.pages?.(t), apart.from), deps.pageCount?.(t), deps.endnotePages?.(t), deps.gone?.(t), deps.innerPages?.(t)).write(title);
 }
 
 /**
@@ -588,14 +592,14 @@ class DocxWriter {
 
   /** The count each caption number reached (a hidden one with no cached number is written as this). */
   private seqCounts = new Map<number, number>();
-  constructor(private t: DocText, private deps: DocxDeps, private pages?: string[], pageCount?: number, private endnotePages?: Map<number, string>, private gone?: (r: TextRun) => boolean) {
+  constructor(private t: DocText, private deps: DocxDeps, private pages?: string[], pageCount?: number, private endnotePages?: Map<number, string>, private gone?: (r: TextRun) => boolean, private innerPages?: InnerPages) {
     // the file's own lists, under ids of their own past ours (their definitions are written back whole)
     t.kept?.numbering?.nums.forEach((n, i) => { this.keptNumIds.set(n.id, String(i + 1)); this.keptAbsOf.set(String(i + 1), n.abs); });
     // (the page numbers are labels, as the numbers are formatted: "iii", "S-3": without the count, the changes of label, or a
     // plain number's own value where a paragraph spans pages and so skips some, whichever is more)
     const counted = pageTotalOf(pages, pageCount);
     this.pageTotal = counted === undefined ? 1 : Math.max(1, counted);
-    this.shown = savedFieldTexts(t, pages ? (p) => pages[p] ?? '' : undefined, counted === undefined ? undefined : Math.max(1, counted), gone, this.seqCounts);
+    this.shown = savedFieldTexts(t, pages ? pageOfPlace(pages, innerPages) : undefined, counted === undefined ? undefined : Math.max(1, counted), gone, this.seqCounts);
     this.charStyles = charStylesOf(t);
     for (const o of Object.values(t.objects)) {
       if (o.kind === 'toc' && !o.noLinks) for (const e of tocEntries(t, o.levels, this.shown)) this.tocTargets.add(e.para);
@@ -852,7 +856,7 @@ class DocxWriter {
         const brk = inTable ? '' : breakBefore(ps, p === 0);
         if (brk) out.push(brk);
         else if (lastWasTable && !(lastFloats && only.table.float)) out.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>');
-        out.push(this.cmtCarried(this.cmtRound(runs[0], await this.tableXml(main, runs[0], ps, only.table, ps.align ?? styleOf(t, ps).align, inTable))));
+        out.push(this.cmtCarried(this.cmtRound(runs[0], await this.tableXml(main, runs[0], this.withTocMark(ps, p), only.table, ps.align ?? styleOf(t, ps).align, inTable))));
         lastContent = { at: out.length - 1, table: true };
         lastWasTable = true;
         lastFloats = !!only.table.float;
@@ -914,7 +918,7 @@ class DocxWriter {
         close();
         plain = null;
       } else if (plain?.p === p - 1 && plain.at === out.length - 1 && !sectXml && !endsSection.has(p - 1) && !markRev[p - 1] && !markRev[p] && joins(paras[p - 1], ps) && !emptyBreak(ps, runs)) {
-        out[plain.at] = joinTo(out[plain.at], await this.paragraph(main, ps, runs, listNum, p, '', true), ps);
+        out[plain.at] = this.joined(out[plain.at], await this.paragraph(main, ps, runs, listNum, p, '', true), ps);
         plain = { p, at: plain.at };
         if (runs.some((r) => r.text)) lastContent = { at: plain.at, table: false };
       } else {
@@ -1176,23 +1180,41 @@ class DocxWriter {
     return rid ? `<w:altChunk r:id="${rid}">${kept.pr ?? ''}</w:altChunk>` : '';
   }
 
-  /** A paragraph (paragraphXml), with the embedded parts kept that stand in it: each a w:altChunk of its own, in place of a paragraph with nothing else in it, else after it. */
+  /** The embedded parts of a line joined to the paragraph before it, to go after that paragraph. */
+  private afterJoined = '';
+  /** joinTo, with the embedded parts of the line joined after the paragraph. */
+  private joined(para: string, body: string, ps?: ParaStyle): string {
+    const after = this.afterJoined;
+    this.afterJoined = '';
+    // (nothing but the parts in the line: no line break for it)
+    return (after && !body ? para : joinTo(para, body, ps)) + after;
+  }
+
+  /** A paragraph (paragraphXml), with the embedded parts kept that stand in it: each a w:altChunk of its own, in place of a paragraph with nothing else in it, else before it (where it begins the paragraph) or after it. */
   private async paragraph(...[main, ps, runs, listNum, index, sectXml, bodyOnly, ...rest]: Parameters<DocxWriter['paragraphXml']>): Promise<string> {
     const xmls = new Map<TextRun, string>();
-    if (!bodyOnly && this.t.kept?.chunks) for (const r of runs) {
+    if (this.t.kept?.chunks) for (const r of runs) {
       const x = r.obj !== undefined ? this.chunkXml(main, r.obj) : '';
       if (x) xmls.set(r, x);
     }
     if (!xmls.size) return this.paragraphXml(main, ps, runs, listNum, index, sectXml, bodyOnly, ...rest);
     const left = runs.filter((r) => !xmls.has(r)), chunks = [...xmls.values()].join('');
-    if (left.some((r) => r.text)) return await this.paragraphXml(main, ps, left, listNum, index, sectXml, bodyOnly, ...rest) + chunks;
+    // (in a line joined to the paragraph before it: after that paragraph, where joined() puts them)
+    if (bodyOnly) { this.afterJoined += chunks; return this.paragraphXml(main, ps, left, listNum, index, sectXml, bodyOnly, ...rest); }
+    if (left.some((r) => r.text)) {
+      // (the parts before any of the paragraph's text, as after the line that stands for one is joined to the next paragraph: before it, on the page it begins)
+      const from = runs.findIndex((r) => r.text && !xmls.has(r));
+      const lead = runs.slice(0, from).map((r) => xmls.get(r) ?? '').join(''), after = runs.slice(from).map((r) => xmls.get(r) ?? '').join('');
+      const brk = lead ? breakBefore(ps, index === 0) : '';
+      return brk + lead + await this.paragraphXml(main, brk ? { ...ps, pageBreak: undefined, colBreak: undefined } : ps, left, listNum, index, sectXml, bodyOnly, ...rest) + after;
+    }
     return `${breakBefore(ps, index === 0)}${chunks}${sectXml ? `<w:p><w:pPr>${sectXml}</w:pPr></w:p>` : ''}`;
   }
 
   private async paragraphXml(main: string, ps: ParaStyle, runs: TextRun[], listNum: number, index = -1, sectXml = '', bodyOnly = false, cmtAt: { at: number; own: boolean } = { at: index, own: true }, note?: { /** The notes' style. */ st: NamedStyle; /** The note's number, before its first paragraph's text. */ lead: string }): Promise<string> {
     const t = this.t;
     // a heading the contents lists: the bookmark its line links to, round it (as Word's _Toc ones)
-    if (index >= 0 && !bodyOnly && this.tocTargets.has(index) && !ps.marks?.includes(tocMark(index))) ps = { ...ps, marks: [...(ps.marks ?? []), tocMark(index)] };
+    if (index >= 0 && !bodyOnly) ps = this.withTocMark(ps, index);
     const st = note?.st ?? styleOf(t, ps);
     const pPr: string[] = [];
     if (st.id !== 'Normal') pPr.push(`<w:pStyle w:val="${xml(st.id)}"/>`);
@@ -1605,7 +1627,7 @@ class DocxWriter {
           blockTo(paras[i].cc, (runsOf[i] ?? []).map((r) => r.obj));
           this.shownN = lists[i].n;
           if (i > 0 && xmls.length === before && joins(paras[i - 1], paras[i])) {
-            xmls[xmls.length - 1] = joinTo(xmls[xmls.length - 1], await this.paragraph(part, paras[i], runs, lists[i].num, -1, '', true, undefined, { st: nst, lead: '' }), paras[i]);
+            xmls[xmls.length - 1] = this.joined(xmls[xmls.length - 1], await this.paragraph(part, paras[i], runs, lists[i].num, -1, '', true, undefined, { st: nst, lead: '' }), paras[i]);
             continue;
           }
           // the note's number, and the space after it (or what the note had there in Word)
@@ -1680,7 +1702,7 @@ class DocxWriter {
     // hidden text kept from a Word file, as it was; a field kept from Word with the result it showed (none: no result)
     if (o.kind === 'field' && o.code === 'hidden') return run(this.runProps(r, st, { cs: this.charStyleOf(r), vanish: true }), o.text ?? '');
     // (the stand-in of an embedded part kept, where that part can't be written: its words)
-    if (chunkKey(o)) return run(rPr, shown);
+    if (chunkKey(o)) { if (!this.t.kept?.chunks?.[chunkKey(o)!]) this.deps.warn?.(CHUNK_GONE_NOTE); return run(rPr, shown); }
     if (o.kind === 'field' && o.code === 'word' && !shown) return markField(fieldInstr(o), rPr);
     if (o.kind === 'field') return field(rPr, xml(fieldInstr(o.target ? { ...o, target: this.wordMark(o.target) } : o)), shown);
     if (o.kind === 'ref') {
@@ -1914,7 +1936,7 @@ class DocxWriter {
         lastTable = true;
         continue;
       }
-      if (p > 0 && !lastTable && ps.length === before && joins(paras[p - 1], paras[p])) ps[ps.length - 1] = joinTo(ps[ps.length - 1], await this.paragraph(main, paras[p], runsOf[p] ?? [], lists[p].num, -1, '', true), paras[p]);
+      if (p > 0 && !lastTable && ps.length === before && joins(paras[p - 1], paras[p])) ps[ps.length - 1] = this.joined(ps[ps.length - 1], await this.paragraph(main, paras[p], runsOf[p] ?? [], lists[p].num, -1, '', true), paras[p]);
       else ps.push(await this.paragraph(main, paras[p], runs, lists[p].num));
       lastTable = false;
     }
@@ -2000,29 +2022,34 @@ class DocxWriter {
   private chartNo = 0;
   private async chart(main: string, id: number, o: Extract<DocObject, { kind: 'picture' }>, box: ChartBox, rPr: string): Promise<string> {
     const size = shownSize({ w: o.w, h: o.h }, o.scale, this.textW);
-    const { rid, print, keptBook } = await addChart(this.pkg, main, 'word', ++this.chartNo, box, size.w, size.h);
+    const { rid, print, keptBook, copy } = await addChart(this.pkg, main, 'word', ++this.chartNo, box, size.w, size.h);
     // (under its number in the file, not the id it has while open: the reader gives it a new one, and the
     // same file saved again writes the same; without its workbook's bytes, which are embedded beside it)
-    (this.model.charts ??= {})[id] = keptCopy({ ...box, chart: { ...box.chart, id: this.chartNo } }, keptBook);
-    if (print) (this.model.chartPrints ??= {})[id] = print;
+    // (a chart its file showed in several places is kept once, and named as that one in them all)
+    const as = Number(copy?.at ?? id);
+    if (!copy?.at) {
+      (this.model.charts ??= {})[id] = keptCopy({ ...box, chart: { ...box.chart, id: this.chartNo } }, keptBook);
+      if (print) (this.model.chartPrints ??= {})[id] = print;
+      if (copy) copy.at = String(id);
+    }
     const n = this.docPr++;
     const ex = isChartEx(box.chart.kind);
     const uri = ex ? CX_NS : C_NS;
     const tag = ex ? 'cx' : 'c';
     const chart = '<w:drawing>' + this.placed(o, emu(size.w), emu(size.h),
-      `<wp:docPr id="${n}" name="${CHART_NAME} ${id}"${o.alt?.trim() ? ` descr="${xmlAttr(o.alt.trim())}"` : ''}/><wp:cNvGraphicFramePr/>` +
+      `<wp:docPr id="${n}" name="${CHART_NAME} ${as}"${o.alt?.trim() ? ` descr="${xmlAttr(o.alt.trim())}"` : ''}/><wp:cNvGraphicFramePr/>` +
       `<a:graphic><a:graphicData uri="${uri}"><${tag}:chart xmlns:${tag}="${uri}" r:id="${rid}"/></a:graphicData></a:graphic>`) + '</w:drawing>';
     const r = rPr ? `<w:rPr>${rPr}</w:rPr>` : '';
     if (!ex) return `<w:r>${r}${chart}</w:r>`;
     // Word 2016's newer chart, with a picture of it for older programs
     let fallback = '';
     try {
-      const { place, bytes } = await this.wordPicture(fromDataUrl(chartPictureNow(box, size.w, size.h, o.src)));
+      const { place, bytes } = await this.wordPicture(fromDataUrl(chartPictureNow(box, size.w, size.h, o.src, true)));
       if (place && place.ext !== 'svg') {
         const blip = this.media(main, bytes, place.ext, place);
         const cx = emu(size.w), cy = emu(size.h), m = this.docPr++;
         fallback = '<w:drawing>' + this.placed(o, cx, cy,
-          `<wp:docPr id="${m}" name="${CHART_NAME} ${id}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>` +
+          `<wp:docPr id="${m}" name="${CHART_NAME} ${as}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>` +
           `<a:graphic><a:graphicData uri="${PIC_NS}"><pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="Chart"/><pic:cNvPicPr/></pic:nvPicPr>` +
           `<pic:blipFill><a:blip r:embed="${blip}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
           `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>`) + '</w:drawing>';
@@ -2438,6 +2465,12 @@ class DocxWriter {
     return `${titlePara}${tbl}${notesPara}`;
   }
 
+  /** A paragraph's style with the bookmark a line of the contents or of a table of figures goes to, where one lists it (a heading's, a caption's, or that of a table with a caption in a cell). */
+  private withTocMark(ps: ParaStyle, index: number): ParaStyle {
+    const mark = tocMark(index);
+    return this.tocTargets.has(index) && !ps.marks?.includes(mark) ? { ...ps, marks: [...(ps.marks ?? []), mark] } : ps;
+  }
+
   /** A table's paragraph's bookmarks (moved onto it as the file was read), written just before the table so links to them still find it; also a note's paragraph's. */
   private tableMarkXml(ps: ParaStyle | undefined, table?: TableData): string {
     let out = '';
@@ -2579,7 +2612,7 @@ class DocxWriter {
           const cps: ParaStyle = { ...ps[i], align: ps[i]?.align ?? ca, ...(as.page && !tab.title?.length && r === 0 && c === 0 && i === 0 ? { pageBreak: true } : {}) };
           cellList = this.numberedList(cps, shownHere[i], itemBeforeCell(i), cellList);
           this.shownN = cps.list === 'number' && !cps.cont ? shownHere[i]?.n : undefined;
-          if (i > 0 && !lastTable && paras.length === before && paras.length && joins({ ...ps[i - 1], align: ps[i - 1]?.align ?? ca }, cps)) paras[paras.length - 1] = joinTo(paras[paras.length - 1], await this.paragraph(main, cps, pr, cellList, -1, '', true), cps);
+          if (i > 0 && !lastTable && paras.length === before && paras.length && joins({ ...ps[i - 1], align: ps[i - 1]?.align ?? ca }, cps)) paras[paras.length - 1] = this.joined(paras[paras.length - 1], await this.paragraph(main, cps, pr, cellList, -1, '', true), cps);
           else paras.push(await this.paragraph(main, cps, pr, cellList));
           lastTable = false;
         }
@@ -2786,7 +2819,7 @@ class DocxWriter {
           if (walked.has(id)) continue;
           walked.add(id);
           const o = t.objects[id];
-          if (o?.kind === 'field' && !this.shown.has(id)) this.shown.set(id, hfFieldText(o, t, String(t.hf.start ?? 1), this.pageTotal, this.pages ? (p) => this.pages![p] ?? '' : undefined, this.fieldCache, 0, this.shown));
+          if (o?.kind === 'field' && !this.shown.has(id)) this.shown.set(id, hfFieldText(o, t, String(t.hf.start ?? 1), this.pageTotal, this.pages ? pageOfPlace(this.pages, this.innerPages) : undefined, this.fieldCache, 0, this.shown));
           else for (const inner of innerObjects(o)) todo.push(inner);
         }
       };
@@ -2806,7 +2839,7 @@ class DocxWriter {
       }
       lastTable = false;
       const joined = p > 0 && out.length && joins(ps[p - 1], ps[p]) && out[out.length - 1].endsWith('</w:p>');
-      if (joined) out[out.length - 1] = joinTo(out[out.length - 1], await this.paragraph(part, ps[p], runs, lists[p].num, -1, '', true), ps[p]);
+      if (joined) out[out.length - 1] = this.joined(out[out.length - 1], await this.paragraph(part, ps[p], runs, lists[p].num, -1, '', true), ps[p]);
       else out.push(await this.paragraph(part, ps[p], runs, lists[p].num));
     }
     blockTo(undefined);

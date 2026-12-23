@@ -146,6 +146,8 @@ To open it again, use **File ▸ Workspace ▸ Open Workspace…** or **File ▸
 
 Files inside the workspace folder are listed by name, so you can move or copy the whole folder (to another computer through a cloud drive, say) and it still opens. If a file has been moved or deleted, the rest open and a message names the missing ones.
 
+A workspace can list files on another computer. One you didn't save on this computer asks before it opens those, unless they are on the same server or shared drive as the workspace itself. After you choose **Open**, the same workspace doesn't ask again until it changes.
+
 ## AutoSave, recovery and Version History
 
 Every kind of tab (canvases, presentations, spreadsheets, documents and designs) is kept safe in three ways. Set them all in **File ▸ Versions and Recovery ▸ AutoSave and Recovery Options…**.
@@ -204,7 +206,7 @@ The choices are remembered for each mode. In the Windows app you also pick the p
 | Tab | Its own choices |
 |---|---|
 | Canvas | Each page of the page grid (blank ones skipped) or the whole drawing on one page; the selected structures and objects by themselves |
-| Presentation | Full page slides, notes pages, the outline, or handouts; frames; hidden slides; comments; the slides selected in the slide list |
+| Presentation | Full page slides, notes pages (long notes on more pages, or scaled to fit), the outline, or handouts; frames; hidden slides; comments; the slides selected in the slide list |
 | Design | Every page, or the ones you pick, at its own size or fitted to the paper |
 | Document | **Print Markup** on (every tracked change marked) or off (as it would be with every change accepted); the selected text by itself |
 | Spreadsheet | The active sheet, the selected cells or the entire workbook; gridlines, headings and **Print Titles…**; the sheet's own page setup |
