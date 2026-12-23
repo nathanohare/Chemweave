@@ -666,6 +666,8 @@ export class DocView {
       const p = win ? { ...page, first: win.first, end: win.end } : page;
       const shows = (y1: number, y2: number) => !win || (y2 >= win.top && y1 <= win.bottom);
       if (!endless) { drawHeaderFooter(ctx, t, p); drawHfBodies(ctx, t, lay, p.index, (o) => this.hfObject(ctx, t, lay, p, o, !!ov.hf)); drawLineNumbers(ctx, lay, p.index, '#555'); drawChangeBars(ctx, lay, p.index); }
+      // (the views without pages have a narrow margin, and Outline its headings' marks beside the text: at its left edge)
+      else drawChangeBars(ctx, lay, p.index, p.x + SHEET_MARGIN / 4, shows);
       drawParaShading(ctx, lay.frames, p.index);
       // the found text and the selection, under the text
       const from = lay.text.lines[p.first]?.start ?? 0;
@@ -736,8 +738,14 @@ export class DocView {
     const onPageOf = (o: PlacedObject) => at(lay.pages[o.page] ?? lay.pages[0]);
     // the picked figure's frame and handle
     if (ov.picked !== null && ov.picked !== this.live?.id) {
-      const o = lay.objects.find((x) => x.id === ov.picked);
-      if (o) {
+      // (one in the header or footer typed into: in that page's own; it has no handles, as its size is not dragged there)
+      const o = ov.hf ? lay.hfs.find((h) => h.page === ov.hf!.page && h.kind === ov.hf!.kind)?.objects.find((x) => x.id === ov.picked) : lay.objects.find((x) => x.id === ov.picked);
+      if (o && ov.hf) {
+        onPageOf(o);
+        ctx.strokeStyle = OBJECT_FRAME;
+        ctx.lineWidth = 1.2 / k;
+        ctx.strokeRect(o.x, o.y, o.w, o.h);
+      } else if (o) {
         onPageOf(o);
         const px = 1 / k;
         ctx.strokeStyle = OBJECT_FRAME;

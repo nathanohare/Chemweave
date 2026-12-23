@@ -226,6 +226,7 @@ describe('where an accepted proposal lands', () => {
     const first = b.indexOf('await smilesOf(picked)');
     expect(first).toBeGreaterThan(-1);
     expect(b.slice(first)).toMatch(/if \(gone\(\)\) return null;/);
-    expect(b.match(/if \(gone\(\)\) return null;/g)!.length).toBe(3);
+    // (after each wait: the selection, a step's species, a polymer in it, and the whole drawing)
+    expect(b.match(/if \(gone\(\)\) return null;/g)!.length).toBe(4);
   });
 });

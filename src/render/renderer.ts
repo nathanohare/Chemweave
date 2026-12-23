@@ -31,7 +31,7 @@ import { arialWidth } from '../text-metrics';
 import { inkCut, labelInk, ownInk, placeInk, roundInk, type Ink } from '../chem/label-ink';
 import { attachBeadSize, attachDiamondSize, attachStarSize, hasAttachDiamond, hDotOver, isMapNumber, mapBox, traceHDot } from './atom-marks';
 import { paintMapBox } from './map-box';
-import { layoutText, FONT_STACK, withStack, PPT_SINGLE, type TextLayout } from '../text/layout';
+import { layoutText, FONT_STACK, withStack, cssFamily, PPT_SINGLE, type TextLayout } from '../text/layout';
 import { drawLayout } from '../text/draw';
 import { geoDef, moveSteps, shapeOutline, shapeTextArea, traceSteps, type GeoStep } from '../design/geo';
 import { inkLine, inkSteps, plainInk } from '../design/ink';
@@ -89,7 +89,7 @@ interface AtomCache {
   /** All the label's letters (without the charge), for a bond that starts from a letter further along. */
   allInk: Ink[];
   margin: number;
-  /** The charge shown by the label: which of `boxes` it is, where a bond touches it, and where a bond touching it stops; and for a wide end the sign itself, with the room it keeps to each side and past its end. */
+  /** The charge shown by the label: which of `boxes` it is (−1 for one typed in the label's text, which isn't picked up on its own), where a bond touches it, and where a bond touching it stops; and for a wide end the sign itself, with the room it keeps to each side and past its end. */
   charge?: { index: number; hit: Rect[]; cut: Rect[]; ink: Ink[]; near: number; gap: number };
   /** The font list the label is set in: the drawing's, or the atom's own. */
   stack: string;
@@ -132,7 +132,8 @@ const screenMeasure: TextMeasure = (text, size, font, style) => {
   let w = widthCache.get(key);
   if (w === undefined) {
     mctx ??= (typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(8, 8).getContext('2d') : document.createElement('canvas').getContext('2d'))!;
-    mctx.font = `${style} 100px ${font}`;
+    // (quoted: a name such as Source Sans 3 is no CSS without it, and the font set before would be measured)
+    mctx.font = `${style} 100px ${cssFamily(font)}`;
     w = mctx.measureText(text).width / 100;
     // (kept to a size: typing measures every slice of a line, and these build up over a session)
     if (widthCache.size > 50000) widthCache.clear();
@@ -532,7 +533,8 @@ export class Renderer {
       layout = layoutLabel(spec, labelBonds(doc, a), size, (t, s, l) => measureText(t, s, stack, [l?.italic && 'italic', (weight || l?.bold) && 'bold'].filter(Boolean).join(' ')), a.just);
       if (weight) layout.bold = true;
       const m = margin;
-      labelInk(layout).forEach((r, i) => { if (r && i !== layout!.charge) allInk.push(placeInk(r, a)); });
+      const sign = layout.charge ?? layout.typedCharge;
+      labelInk(layout).forEach((r, i) => { if (r && i !== sign) allInk.push(placeInk(r, a)); });
       for (const r of ownInk(layout, m)) ink.push(placeInk(r, a));
       for (const b of layout.boxes) boxes.push({ x1: a.x + b.x1 - m, y1: a.y + b.y1 - m, x2: a.x + b.x2 + m, y2: a.y + b.y2 + m });
     }
@@ -545,15 +547,16 @@ export class Renderer {
       boxes.push({ x1: a.x - h, y1: a.y - h, x2: a.x + h, y2: a.y + h });
     }
     const c: AtomCache = { layout, boxes, ink, allInk, margin, stack };
-    if (layout?.charge !== undefined) {
+    const shown = layout?.charge ?? layout?.typedCharge;
+    if (layout && shown !== undefined) {
       // a bond is cut short at the charge only where it would touch the sign itself
-      const r = layout.runs[layout.charge];
+      const r = layout.runs[shown];
       const ink = chargeInk(r.text, a.x + r.dx, a.y + r.dy, r.size, (t, s) => measureText(t, s, stack, layout!.bold ? 'bold' : ''));
       const grow = (m: number): Rect[] => ink.map((b) => ({ x1: b.x1 - m, y1: b.y1 - m, x2: b.x2 + m, y2: b.y2 + m }));
       // (the signs are small, so three quarters of the label margin keeps the same look of space)
       const near = doc.style.lineWidth * k / 2 + CHARGE_ROOM * size;
       const gap = Math.max(near, atomMargin(doc.style, a) * 0.75);
-      c.charge = { index: layout.charge, hit: grow(near), cut: grow(gap), ink: ink.map(boxInk), near, gap };
+      c.charge = { index: layout.charge ?? -1, hit: grow(near), cut: grow(gap), ink: ink.map(boxInk), near, gap };
     }
     return c;
   }

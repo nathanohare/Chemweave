@@ -58,6 +58,7 @@ import type { Validation } from '../sheet/validation';
 import { TableDef, tableColumnNames, seenTableId, newTableId } from '../sheet/table-styles';
 import { pageSetupXml, printNames, readPageSetup, objectAnchorXml, quarterTurned, readObjects, ReadAnchor, sheetKeptInks, inkAnchorXml, cellFinder } from './xlsx-print';
 import { addInkPart, contentPartInk, inkChoice } from './inkml';
+import { paperFromFile } from '../sheet/page-setup';
 import { dataUrlBytes, bytesDataUrl, seenObjectId, type SheetObject } from '../sheet/sheet-objects';
 import type { CellNote } from '../sheet/notes';
 import { keepPivot, needsFile, keepFile, writeKeptPivot, reportCut, pivotLostNote, type PivotFormats } from './xlsx-pivot-kept';
@@ -1870,7 +1871,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   const cross = crossRefs(gridSheets);
   heldCells(gridSheets);
   for (const { ms, name, si } of gridSheets) {
-    const grid = gridOf(ms, name, cross.get(name.toLowerCase()));
+    // (a dashboard's stand-in always has one, which says whose sheet it is when Excel gives the id of a deleted sheet to a new one)
+    const grid = gridOf(ms, name, cross.get(name.toLowerCase())) ?? (ms.dashboard ? { cols: [0], rows: [0] } : null);
     if (grid) { ms.grid = grid; gridNames.push(gridNameXml(grid, name, si)); }
   }
   if (lists.length) {
@@ -2794,11 +2796,17 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       if (x.id !== undefined && !byId.has(x.id)) byId.set(x.id, x);
       if (!byName.has(x.name)) byName.set(x.name, x);
     }
-    const ids = () => take((si) => byId.get(Number(sheetEls[si].getAttribute('sheetId') ?? NaN)));
-    const names = () => take((si) => byName.get(book.sheets[si].name));
+    // (Excel gives a new sheet the id of a deleted last sheet. The hidden name of the sheet's columns and rows goes with a deleted
+    // sheet and stays with a renamed one: a sheet of another name without it is new, in a file whose program keeps such names)
+    const gridded = new Set(definedNames.filter((d) => d.getAttribute('name') === GRID_NAME).map((d) => Number(d.getAttribute('localSheetId'))));
     let app: Element | null = null;
     try { app = pkg.xml('docProps/app.xml')?.documentElement ?? null; } catch { /* damaged: its note is readKeptParts' */ }
-    if (/^LibreOffice/i.test(kid(app, 'Application')?.textContent?.trim() ?? '')) { names(); ids(); } else { ids(); names(); }
+    const application = kid(app, 'Application')?.textContent?.trim() ?? '';
+    const keepsNames = gridded.size > 0 || /^Microsoft/i.test(application);
+    const isNew = (x: ModelSheet, si: number) => keepsNames && !!x.grid && x.name !== book.sheets[si].name && !gridded.has(allSheetEls.indexOf(sheetEls[si]));
+    const ids = () => take((si) => { const x = byId.get(Number(sheetEls[si].getAttribute('sheetId') ?? NaN)); return x && !isNew(x, si) ? x : undefined; });
+    const names = () => take((si) => byName.get(book.sheets[si].name));
+    if (/^LibreOffice/i.test(application)) { names(); ids(); } else { ids(); names(); }
     if (!byId.size && model.sheets.length === book.sheets.length) take((si) => model.sheets[si]);
   }
   const savedSheetOf = (_el: Element, si: number): ModelSheet | undefined => savedSheets[si];
@@ -3683,7 +3691,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       if (sparks.length) { for (const g of sparks) seenSparkId(g.id); s.setSparklines(sparks); }
       const ps = readPageSetup(ws, definedNames, s.name, allSheetEls.indexOf(el));
       if (ps) s.setPageSetup(ps);
-      if (ps?.paperCode) keptUnshown.add('paper sizes not in the list here');
+      if (paperFromFile(ps)) keptUnshown.add('paper sizes not in the list here');
       if (ps?.even) keptUnshown.add('headers and footers for even pages');
       // links: Excel's own (a cell range takes its link on each of its cells)
       const linkRels = pkg.rels(path!);

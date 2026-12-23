@@ -251,6 +251,8 @@ export function newChartBox(kind: ChartKind, w = 360, h = 216, cells: string[][]
   chart.h = Math.round(h * PX_PER_PT);
   if (kind === 'histogram') chart.y = { ...chart.y, title: 'Count' };
   else if (kind === 'combo') { chart.y = { ...chart.y, title: 'Yield (%)' }; chart.y2 = { title: 'TON' }; }
+  // (bars lie along x, their value axis)
+  else if (kind === 'bar') { if (!chart.x.title) chart.x = { ...chart.x, title: '%' }; }
   else if (kind !== 'pie' && kind !== 'radar' && !isXY(kind) && !hasLevels(kind) && !chart.y.title) chart.y = { ...chart.y, title: '%' };
   return { chart, cells };
 }

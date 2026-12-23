@@ -9,7 +9,7 @@ import type { Contents } from '../model';
 import type { DocStyle } from '../style';
 import { drawLayout, drawMarks } from '../text/draw';
 import { BOX_PAD, SHADOWS, borderRect, lookOf, styleOf, watermarkPlace, type DocText, type HeaderFooter, type NumberPlace, type PageBorder, type Watermark } from './document';
-import { withStack, type TextLayout } from '../text/layout';
+import { layoutText, withStack, type TextLayout } from '../text/layout';
 import { geoDef, moveSteps, traceSteps } from '../design/geo';
 import { inkSteps } from '../design/ink';
 import { inkObjectLine, isInkObject, type InkObject } from './ink-objects';
@@ -25,7 +25,7 @@ import { paintChartBox, chartPictureAs } from '../render/chart-box-paint';
 import { fxSrcToShare, hidesPart, showsFx, traceShape } from '../render/picture-fx';
 import { fillLeftOut } from '../render/fx-ready';
 import { drawParaBorders, drawParaShading } from './para-borders';
-import { hfKeyFor, numbersFor, plainSize, zonesFor } from './hf-bodies';
+import { bodyFromZones, hfKeyFor, numbersFor, plainSize, zonesFor } from './hf-bodies';
 import { turnOf } from './arrange';
 import type { PdfHeading, PdfLink } from '../io/pdf';
 import type { TextRun } from '../model';
@@ -72,9 +72,29 @@ export function drawHeaderFooter(ctx: CanvasRenderingContext2D, t: DocText, p: P
   const pg = p.setup;
   // (where the part before it on the line ends: a long one moves the next along, as text does at a tab stop, never under it)
   const ends = { header: -Infinity, footer: -Infinity };
-  for (const part of headerFooterText(t, p.label, p.hf, p)) {
+  const parts = headerFooterText(t, p.label, p.hf, p);
+  const W = p.w - pg.left - pg.right;
+  /** Where a part goes along its line, when nothing before it is in its way. */
+  const placeOf = (part: HfPart) => p.x + (part.align === 'left' ? pg.left : part.align === 'center' ? (pg.left + p.w - pg.right) / 2 - part.w / 2 : p.w - pg.right - part.w);
+  // one whose parts don't fit on a line goes on to the next, as it does when typed into: laid out as
+  // that paragraph, a header down from its top and a footer up from its bottom
+  const wrapped = new Set<string>();
+  for (const where of ['header', 'footer'] as const) {
+    const own = parts.filter((x) => x.where === where);
+    let end = -Infinity;
+    for (const x of own) end = Math.max(end, placeOf(x)) + x.w;
+    if (W < 36 || (end <= p.x + p.w - pg.right + 0.5 && own.every((x) => placeOf(x) >= p.x + pg.left - 0.5))) continue;
+    wrapped.add(where);
+    const zones = (['left', 'center', 'right'] as const).map((a) => own.find((x) => x.align === a)?.text ?? '') as [string, string, string];
+    const body = bodyFromZones(zones, -1, '', { font: styleOf(t, undefined).font, size: own[0].size }, W, () => 0);
+    const lay = layoutText({ runs: body.runs, paras: body.paras, justify: 'left', wrap: W, boxes: true }, own[0].size, docMeasure);
+    ctx.fillStyle = '#000';
+    drawLayout(ctx, lay, p.x + pg.left, (where === 'header' ? p.top + pg.header : p.top + p.h - pg.footer - (lay.box.y2 - lay.box.y1)) - lay.box.y1);
+  }
+  for (const part of parts) {
+    if (wrapped.has(part.where)) continue;
     const y = part.where === 'header' ? p.top + pg.header + part.size * 0.8 : p.top + p.h - pg.footer - part.size * 0.25;
-    const x = Math.max(ends[part.where], p.x + (part.align === 'left' ? pg.left : part.align === 'center' ? (pg.left + p.w - pg.right) / 2 - part.w / 2 : p.w - pg.right - part.w));
+    const x = Math.max(ends[part.where], placeOf(part));
     ends[part.where] = x + part.w;
     ctx.font = `${part.size}px ${part.font}`;
     ctx.fillStyle = '#000';
@@ -228,11 +248,11 @@ export function turnItems(items: Item[], o: { x: number; y: number; w: number; h
   });
 }
 
-/** The bars in the left margin by lines with tracked changes: grey in All Markup, red in Simple Markup (as Word's). */
-export function drawChangeBars(ctx: CanvasRenderingContext2D, lay: DocLayout, page: number): void {
+export function drawChangeBars(ctx: CanvasRenderingContext2D, lay: DocLayout, page: number, x?: number, shows?: (y1: number, y2: number) => boolean): void {
   for (const b of lay.barsOn(page)) {
+    if (shows && !shows(b.y1, b.y2)) continue;
     ctx.fillStyle = b.simple ? '#c00000' : '#808080';
-    ctx.fillRect(b.x - 0.5, b.y1, 1, b.y2 - b.y1);
+    ctx.fillRect((x ?? b.x) - 0.5, b.y1, 1, b.y2 - b.y1);
   }
 }
 
