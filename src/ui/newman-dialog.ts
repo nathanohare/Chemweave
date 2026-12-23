@@ -152,7 +152,7 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
         <label title="Draw the bonds 120° apart and staggered at exactly 60°, as textbooks do. Off: the conformer's own angles."><input name="ideal" type="checkbox" /> Idealized Angles</label>
         <label title="Make the labels smaller, down to 70%, where they would not fit at full size."><input name="auto" type="checkbox" /> Auto-Scale Text</label>
         <label title="On the sawhorse, a wedge and a hashed wedge on each atom show which groups point toward and away from you."><input name="wedges" type="checkbox" /> Wedges</label>
-        <label title="Show (R) or (S) beside each stereocenter on the Newman and sawhorse projections."><input name="rs" type="checkbox" /> R/S Labels</label>
+        <label title="Show R or S beside each stereocenter on the Newman and sawhorse projections."><input name="rs" type="checkbox" /> R/S Labels</label>
         <label title="Mark the viewing direction on the structure with an eye and a dotted arrow."><input name="mark" type="checkbox" /> Viewing Mark</label>
         <label title="Update the projection automatically whenever its structure changes."><input name="linked" type="checkbox" /> Linked</label>
       </div>
@@ -190,7 +190,7 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
       rsBox.disabled = !ok;
       rsBox.checked = ok ? choice.rs : false;
       rsLabel.title = ok
-        ? 'Show (R) or (S) beside each stereocenter on the Newman and sawhorse projections.'
+        ? 'Show R or S beside each stereocenter on the Newman and sawhorse projections.'
         : 'Neither atom on this bond is an R/S stereocenter.';
     };
     const paint = () => {
