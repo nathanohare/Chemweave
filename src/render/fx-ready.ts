@@ -4,7 +4,7 @@ import type { PictureFx } from '../model';
 import { fxPicturesReady, fxSrcToShare, hasFx, picFillFx, type FxPicture } from './picture-fx';
 import { imageLoading } from './images';
 
-type DrawnShape = { kind: string; hidden?: boolean; src?: string; fx?: PictureFx; geo?: string; picFill?: { src?: string; transparency?: number; px?: { w: number; h: number } }; x1: number; y1: number; x2: number; y2: number };
+type DrawnShape = { kind: string; hidden?: boolean; src?: string; fx?: PictureFx; geo?: string; flipH?: boolean; flipV?: boolean; picFill?: { src?: string; transparency?: number; px?: { w: number; h: number } }; x1: number; y1: number; x2: number; y2: number };
 type Drawn = { shapes: Map<number, DrawnShape> };
 
 /**
@@ -43,7 +43,9 @@ export function fxDrawingLoading(d: Drawn, all = false): boolean {
  */
 export function fillLeftOut(s: DrawnShape): boolean {
   if (s.kind !== 'geo' || s.hidden || !s.picFill?.src) return false;
-  return fxSrcToShare({ src: s.picFill.src, px: s.picFill.px, fx: picFillFx(s.geo, s.picFill.transparency), x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2 }) === undefined;
+  const fx = picFillFx(s.geo, s.picFill.transparency);
+  // (the same settings as the renderer draws it with, so the copy made to try it is the one drawn)
+  return fxSrcToShare({ src: s.picFill.src, px: s.picFill.px, fx, x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2, ...(fx?.shape && (s.flipH || s.flipV) ? { cutFlip: { h: s.flipH, v: s.flipV } } : {}) }) === undefined;
 }
 
 /** How many shapes shown are filled with a picture that a recorded picture leaves out (fillLeftOut). */
