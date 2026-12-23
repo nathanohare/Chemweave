@@ -82,9 +82,12 @@ export class SeveralSheets extends Error {
  * The error of a reference whose sheet isn't there. One over several sheets that are there stops the formula instead: COUNT,
  * IFERROR or IF would take an error for an answer and give a wrong one, in place of the value Excel worked out.
  */
+const missingSheets = new WeakSet<CellError>();
 function noSheet(name: string, host: EvalHost): CellError {
   if (host.spansSheets?.(name)) throw new SeveralSheets(name);
-  return ERR.ref(`There is no sheet called "${name}"`);
+  const e = ERR.ref(`There is no sheet called "${name}"`);
+  missingSheets.add(e);
+  return e;
 }
 
 /** A number as a cell holds it: −0 is 0, infinities and NaN are #NUM!. */
@@ -1002,6 +1005,18 @@ function pointsAtCell(a: Node, host: EvalHost): boolean {
   return (host.vars?.has(key) ? host.varRefs?.get(key) : host.nameRef?.(a.v))?.kind === 'cell';
 }
 
+/** Functions besides INDIRECT and OFFSET whose answer can be a cell itself: whether an error they give is one that cell holds can't be told. */
+const GIVES_CELL = new Set(['IF', 'IFS', 'CHOOSE', 'SWITCH', 'INDEX', 'XLOOKUP', 'IFERROR', 'IFNA', 'LET']);
+
+/** Is the error `e` an argument gave what a cell it points at holds (rather than what became of the reference)? */
+function cellHoldingError(a: Node, e: CellError, host: EvalHost): boolean {
+  const there = (r: RefToken | CellError | undefined) => !!r && !isError(r) && !r.broken && !r.spill && (r.sheet === undefined || host.hasSheet(r.sheet));
+  if (a.t === 'ref' || a.t === 'name') return there(refNamed(a, host));
+  if (a.t !== 'fn') return false;
+  if (a.name === 'INDIRECT' || a.name === 'OFFSET') return there(refOf(a, host));
+  return GIVES_CELL.has(a.name) && !missingSheets.has(e);
+}
+
 /** The cells of `r` INDEX reads with these arguments: the row, column or cell it picks, or all of them when it can't be told. */
 function pickedRef(args: Arg[], r: RefToken): RefToken {
   const b = args[0];
@@ -1048,11 +1063,6 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
   // INDEX over cells INDIRECT or OFFSET points at reads only the one it picks: the others are not what the formula waits for
   const made: RefToken[] | null = name === 'INDEX' && host.madeRef && argNodes[0].t === 'fn' && (argNodes[0].name === 'INDIRECT' || argNodes[0].name === 'OFFSET') ? [] : null;
   const quiet = made ? Object.create(host, { madeRef: { value: (r: RefToken) => { made.push(r); } } }) as EvalHost : host;
-  // (each counts cells whatever they hold, so an error in place of a range would pass for one cell)
-  if (name === 'ROWS' || name === 'COLUMNS' || name === 'COUNTBLANK') {
-    const a = argNodes[0];
-    if (a?.t === 'ref' && a.v.sheet !== undefined && !host.hasSheet(a.v.sheet)) return noSheet(a.v.sheet, host);
-  }
   const args = argNodes.map((a, i) => {
     const v = evalNode(a, i === 0 ? quiet : host);
     // text in a single cell that is pointed at is left out of a sum, as in a range (only typed text is read as a number)
@@ -1066,6 +1076,8 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
     }
     return v;
   });
+  // (each counts cells whatever they hold, so an error in place of a range would pass for one cell)
+  if ((name === 'ROWS' || name === 'COLUMNS' || name === 'COUNTBLANK') && isError(args[0] as Value) && !cellHoldingError(argNodes[0], args[0] as CellError, host)) return args[0];
   // empty slots (as in ROUND(A1,)) are left out; a written "" is text
   const slots = new Set<number>();
   argNodes.forEach((a, i) => { if (isEmptySlot(a)) slots.add(i); });

@@ -149,6 +149,9 @@ const readCell = (t: string): { row: number; col: number } | null => {
 /** A block written with $ signs, as Excel's windows show them. */
 const absName = (r: Range) => rangeName(r).replace(/([A-Z]+)(\d+)/g, '$$$1$$$2');
 
+/** How many rows a filter shows, as a sentence. */
+export const rowsShow = (shown: number, total: number): string => `${shown} of ${total} ${total === 1 ? 'row shows' : 'rows show'}.`;
+
 export class SheetData {
   /** What Find and Replace last looked for (the window opens with it, and Find Next goes on from it). */
   private lastFind: FindOptions & { within: 'sheet' | 'workbook'; replace: string } = { text: '', lookIn: 'formulas', within: 'sheet', replace: '' };
@@ -370,12 +373,15 @@ export class SheetData {
   private replaceOne(status: HTMLElement): boolean {
     const v = this.view;
     const { r, c } = v.sel.active;
+    const from = v.sheet!;
     const o = this.lastFind;
     if (!o.text) return false;
     let done = false;
     this.host.edit('Replace', (sh) => { done = replaceCell(sh, r, c, o, o.replace); });
     if (!done) { this.findNext(status); return false; }
     this.findNext(status, `Replaced in ${cellName(r, c)}. `);
+    // (the next match is on another sheet, which shows now: say where the cell replaced is)
+    if (v.sheet !== from) status.textContent = status.textContent!.replace('. ', () => ` on ${from.name}. `);
     return true;
   }
 
@@ -971,7 +977,7 @@ export class SheetData {
         if (e instanceof WildcardTooLong) return `${e.message}. Use fewer * in the criteria range.`;
         throw e;
       }
-      this.host.flash(copy ? `Copied ${got.shown} of ${got.total} rows.` : `${got.shown} of ${got.total} rows show. Data ▸ Clear shows them all again.`, 6000);
+      this.host.flash(copy ? `Copied ${got.shown} of ${got.total} row${got.total === 1 ? '' : 's'}.` : `${rowsShow(got.shown, got.total)} Data ▸ Clear shows them all again.`, 6000);
       return undefined;
     };
     w.onOk(() => run(''));

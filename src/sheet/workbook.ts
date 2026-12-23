@@ -295,6 +295,9 @@ export interface ChemHost {
   hammett?(mol: Structure | string, ref: string, style?: DocStyle): HammettResult | CellError;
 }
 
+/** The copied cells whose formula was their property column's, not their own. */
+const fromColumn = new WeakSet<Cell>();
+
 /** A block of cells taken by Copy, to paste elsewhere. */
 export interface CellBlock {
   rows: number;
@@ -2121,8 +2124,12 @@ export class Sheet {
     return st ?? (!lined && this.lineStyle(row, col) && !this.rangeStyleAt(row, col) ? this.plainLook : undefined);
   }
 
-  /** Put a block of copied cells at a place, moving formulas by the distance (Excel's paste). */
-  paste(at: { row: number; col: number }, block: CellBlock, what: 'all' | 'values' | 'formats' = 'all'): Range {
+  /**
+   * Put a block of copied cells at a place, moving formulas by the distance (Excel's paste). `again`: the block is pasted
+   * several times in one step, so the cells that may take their column's formula are listed there, for takeColumns after the last.
+   */
+  paste(at: { row: number; col: number }, block: CellBlock, what: 'all' | 'values' | 'formats' = 'all', again?: number[]): Range {
+    const given = again ?? [];
     const target: Range = { r1: at.row, c1: at.col, r2: at.row + block.rows - 1, c2: at.col + block.cols - 1 };
     // the copied cells' formatting takes the place of what was kept for the empty cells there
     if (what !== 'values') this.cutLayer(target);
@@ -2168,6 +2175,7 @@ export class Sheet {
       const asIs = (same || (what === 'values' && input === src?.input && !input?.startsWith('='))) && !block.foreign;
       const rich = asIs && src?.rich && block.from === this.wb ? { rich: { ...src.rich } } : {};
       this.setCell(row, col, { input, structure: src?.structure, style, link: what === 'values' ? old?.link : src?.link, ...(runs ? { runs } : {}), ...compound, ...array, ...rich });
+      if (what === 'all' && src && !block.moved && fromColumn.has(src) && this.isColumnFormula(row, col, input)) given.push(keyOf(row, col));
       const note = block.notes?.[i]?.[j];
       if (what === 'all' && note) this.setNote(row, col, copyNote(note));
     };
@@ -2208,6 +2216,7 @@ export class Sheet {
         }
       }
     }
+    if (!again) this.takeColumns(given);
     return target;
   }
 
@@ -2289,6 +2298,7 @@ export class Sheet {
       const style = wholeRows && !c && this.rowStyles.has(row) && !this.defAt(row, col) && !this.rangeStyleAt(row, col) ? undefined : this.styleAt(row, col);
       const runs = runsOf(c);
       const cell = input || c?.structure || style || c?.link || c?.rich ? { input, structure: c?.structure, style, ...(c?.link ? { link: c.link } : {}), ...(runs ? { runs } : {}), ...(c?.compound ? { compound: c.compound } : {}), ...(c?.array ? { array: { ...c.array } } : {}), ...(c?.rich ? { rich: { ...c.rich } } : {}) } : undefined;
+      if (cell && !c?.input && this.defAt(row, col)) fromColumn.add(cell);
       // what a formula shows, for Paste Values; a cell its copied array spilled into has no input of
       // its own, so it is kept the same way (review: Paste Values of a spill kept only the first value)
       if (input?.startsWith('=')) { formulas = true; return { cell, seen: valueInput(this.value(row, col)) }; }
@@ -2444,24 +2454,8 @@ export class Sheet {
     if (!srcLen) return;
     // (the hidden cells under a merged block take nothing: it would sit there unseen)
     const under = this.underMerge(dst);
-    // a cell typed over in a property column, filled with the column's own formula, takes it from the column again
-    // (not below everything else on the sheet, where only the cell itself makes the column reach: it would
-    // go blank. The cells being filled don't count for that, as they may all take the column's formula)
-    let reach: number | undefined;
-    const takesDef = (r: number, c: number, input: string | undefined): boolean => {
-      const def = this.colDefs.get(c);
-      if (!def || r < def.firstRow || input !== shiftFormula(def.formula, r - def.firstRow, 0)) return false;
-      if (reach === undefined) {
-        reach = -1;
-        for (const [k, x] of this.cells) {
-          const kr = rowOf(k), kc = colOf(k);
-          if (kr <= reach || !(x.input || x.structure)) continue;
-          const d = this.colDefs.get(kc);
-          if (!d || kr < d.firstRow || (this.isOverride(kr, kc) && !inRange(dst, kr, kc))) reach = kr;
-        }
-      }
-      return r <= reach;
-    };
+    // the cells given their property column's own formula, which may take it from the column (takeColumns, below)
+    const again: number[] = [];
     for (let l = 0; l < lines; l++) {
       if (!vertical && out(src.r1 + l)) continue;
       // the source cells of this column (or row), in order
@@ -2490,15 +2484,43 @@ export class Sheet {
           // S1, S2 → S3, S4 (the cells go on as one series); otherwise each cell counts on by itself (a1, b7 → a2, b8)
           input = textStep !== null ? countOn(srcCells[0].input!, textStep * pos) : countOn(input, Math.floor(pos / srcLen));
         }
-        const keepsDef = !s.cell?.input && (this.defAt(r, c) ? input === this.effectiveInput(r, c) : takesDef(r, c, input));
+        if (!s.cell?.input && this.isColumnFormula(r, c, input)) again.push(keyOf(r, c));
         // a cell copied as it is keeps its rich text and its Compound card
         const same = !!s.cell?.input && input === s.cell.input;
         const runs = same ? runsOf(s.cell) : undefined;
         const array = s.cell?.array && input?.startsWith('=') ? { array: { ...s.cell.array } } : {};
         // (a picture placed in the cell goes with it, as in Excel)
         const rich = (same || !s.cell?.input) && s.cell?.rich && input === s.cell.input ? { rich: { ...s.cell.rich } } : {};
-        this.setCell(r, c, { input: keepsDef ? undefined : input, structure: s.cell?.structure, style: this.filledStyle(s.r, s.c, r, c), link: s.cell?.link, ...(runs ? { runs } : {}), ...(same && s.cell?.compound ? { compound: s.cell.compound } : {}), ...array, ...rich });
+        this.setCell(r, c, { input, structure: s.cell?.structure, style: this.filledStyle(s.r, s.c, r, c), link: s.cell?.link, ...(runs ? { runs } : {}), ...(same && s.cell?.compound ? { compound: s.cell.compound } : {}), ...array, ...rich });
       }
+    }
+    this.takeColumns(again);
+  }
+
+  /** Is `input` the formula the cell's property column gives it? */
+  private isColumnFormula(row: number, col: number, input: string | undefined): boolean {
+    const def = this.colDefs.get(col);
+    return !!def && !!input && row >= def.firstRow && input === shiftFormula(def.formula, row - def.firstRow, 0);
+  }
+
+  /**
+   * Cells just filled or pasted with their property column's own formula (by key) take it from the
+   * column again, and follow its later changes. Not below everything else on the sheet, where only
+   * the cell itself makes the column reach: it would go blank, so it keeps a formula of its own.
+   */
+  takeColumns(keys: Iterable<number>): void {
+    const given = new Set(keys);
+    if (!given.size) return;
+    let reach = -1;
+    for (const [k, x] of this.cells) {
+      const r = rowOf(k), c = colOf(k);
+      if (r <= reach) continue;
+      // (the rows that hold data, as recalcAll finds them)
+      if (x.structure || (x.input && !given.has(k) && (this.isOverride(r, c) || !this.colDefs.has(c) || r < this.colDefs.get(c)!.firstRow))) reach = r;
+    }
+    for (const k of given) {
+      const r = rowOf(k), c = colOf(k), x = this.cells.get(k);
+      if (r <= reach && x && this.isColumnFormula(r, c, x.input)) this.setCell(r, c, { ...x, input: undefined });
     }
   }
 
@@ -5501,7 +5523,7 @@ function caseOrder(a: string, b: string): number {
 }
 
 /** Do a cell before and after a change hold the same thing, its look aside? */
-const sameContent = (a: Cell | undefined, b: Cell | undefined): boolean => a?.input === b?.input && a?.structure === b?.structure && a?.compound === b?.compound;
+const sameContent = (a: Cell | undefined, b: Cell | undefined): boolean => a?.input === b?.input && a?.structure === b?.structure && a?.compound === b?.compound && a?.rich === b?.rich;
 
 /** Whether a recorded change's value before and after are the same (by value; sheets themselves by identity). */
 function sameValue(a: unknown, b: unknown): boolean {

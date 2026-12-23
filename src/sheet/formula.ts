@@ -132,7 +132,7 @@ export function tokenize(src: string): Token[] {
   return out;
 }
 
-/** A reference starting at position i: [sheet!]A1, A1:B2, A:C. */
+/** A reference starting at position i: [sheet!]A1, A1:B2, A:C, 3:5. */
 function readRef(src: string, i: number): { ref: RefToken; end: number } | null {
   let j = i;
   let sheet: string | undefined;
@@ -177,6 +177,17 @@ function readRef(src: string, i: number): { ref: RefToken; end: number } | null 
       };
     }
   }
+  // whole rows, 3:5: all their cells (the columns never move)
+  m = /^(\$?)(\d{1,7}):(\$?)(\d{1,7})/.exec(s);
+  if (m && ends(m[0].length)) {
+    const r1 = Number(m[2]) - 1, r2 = Number(m[4]) - 1;
+    if (r1 >= 0 && r2 >= 0 && r1 < MAX_ROWS && r2 < MAX_ROWS) {
+      return {
+        ref: { sheet, kind: 'range', a: { row: r1, col: 0, absRow: m[1] === '$', absCol: true }, b: { row: r2, col: MAX_COLS - 1, absRow: m[3] === '$', absCol: true } },
+        end: j + m[0].length,
+      };
+    }
+  }
   m = /^\$?[A-Za-z]{1,3}\$?\d{1,7}/.exec(s);
   if (m && ends(m[0].length)) {
     const a = parseCellRef(m[0]);
@@ -195,12 +206,17 @@ function sheetText(sheet: string): string {
   return at < 0 ? quoteSheet(sheet) : quoteSheets(sheet.slice(0, at), sheet.slice(at + 1));
 }
 
+/** Is a reference whole rows (3:5, or $A3:$XFD5, which is the same)? Columns put in or taken out never change it. */
+export const isWholeRows = (r: RefToken): boolean => r.kind === 'range' && r.a.col === 0 && r.a.absCol && r.b!.col === MAX_COLS - 1 && r.b!.absCol;
+
 /** A reference written out again. */
 export function refText(r: RefToken): string {
   const pre = r.sheet !== undefined ? `${sheetText(r.sheet)}!` : '';
   if (r.broken) return `${pre}#REF!`;
   if (r.kind === 'cell') return pre + formatCellRef(r.a) + (r.spill ? '#' : '');
   if (r.kind === 'cols') return `${pre}${r.a.absCol ? '$' : ''}${colName(r.a.col)}:${r.b!.absCol ? '$' : ''}${colName(r.b!.col)}`;
+  // (as Excel writes them)
+  if (isWholeRows(r)) return `${pre}${r.a.absRow ? '$' : ''}${r.a.row + 1}:${r.b!.absRow ? '$' : ''}${r.b!.row + 1}`;
   return `${pre}${formatCellRef(r.a)}:${formatCellRef(r.b!)}`;
 }
 
@@ -461,7 +477,7 @@ const onSheet = (r: RefToken, home: string, sheet: string) => (r.sheet ?? home).
 export function adjustRef(r: RefToken, home: string, ch: SheetChange): RefToken {
   if (r.broken || !onSheet(r, home, ch.sheet)) return r;
   const key = ch.axis === 'row' ? 'row' : 'col';
-  if (r.kind === 'cols' && ch.axis === 'row') return r;
+  if (ch.axis === 'row' ? r.kind === 'cols' : isWholeRows(r)) return r;
   const pos = (c: CellRef) => c[key];
   const set = (c: CellRef, v: number): CellRef => ({ ...c, [key]: v });
   // a block typed backwards (A10:A5) is the same block put in order

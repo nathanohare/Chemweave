@@ -6,7 +6,7 @@
 
 import { cfbStreams } from './cfb';
 import { Workbook, CellStyle, type Sheet } from '../sheet/workbook';
-import { colName, fixSheetNames, quoteSheets, keyOf, Range, MAX_COLS } from '../sheet/refs';
+import { colName, fixSheetNames, quoteSheets, keyOf, Range, MAX_COLS, MAX_ROWS } from '../sheet/refs';
 import { normalizeFormula } from '../sheet/formula';
 import type { DefinedName } from '../sheet/names';
 import { BUILTIN_FORMATS, pxFromWidth, textInput } from './xlsx';
@@ -24,7 +24,7 @@ const R = {
   LABELSST: 0x00fd, LABEL: 0x0204, RSTRING: 0x00d6, NUMBER: 0x0203, RK: 0x027e, MULRK: 0x00bd, BOOLERR: 0x0205,
   BLANK: 0x0201, MULBLANK: 0x00be,
   FORMULA: 0x0006, STRING: 0x0207, SHRFMLA: 0x04bc, ARRAY: 0x0221, MERGECELLS: 0x00e5, COLINFO: 0x007d, ROW: 0x0208,
-  NOTE: 0x001c, FILTERMODE: 0x009b, AUTOFILTERINFO: 0x009d,
+  NOTE: 0x001c, FILTERMODE: 0x009b, AUTOFILTERINFO: 0x009d, DEFAULTROWHEIGHT: 0x0225,
 } as const;
 
 /**
@@ -487,6 +487,8 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   book.autoChem = false;
   book.date1904 = date1904;
   let unreadFormulas = 0;
+  // rows of no record hidden by their sheet's setting that are still kept one by one
+  let unlistedLeft = MAX_ROWS;
   // formatted empty cells (BLANK and MULBLANK) read, and those left out past the limit
   const blankRoom = { pieces: MAX_BLANK_CELLS, cells: MAX_BLANK_CELLS };
   let blanksLeft = 0;
@@ -514,7 +516,8 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       const recs = records(stream, sh.at, room);
       if (room.bytes <= 0) sheetsCut++;
       const merges: Range[] = [];
-      let filtering = false;
+      let filtering = false, active = false;
+      const listed = new Set<number>();
       const shared: { r1: number; r2: number; c1: number; c2: number; d: Uint8Array; at: number; end: number; breaks: number[]; home: string }[] = [];
       /** The cell of the last FORMULA record: the one a SHRFMLA record goes with. */
       let lastFormula = '';
@@ -650,8 +653,13 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
           }
           // (in Excel 5 and 95 a long comment goes on in records of no cell)
           case R.NOTE: if (d.length >= 4 && (biff8 || r !== 0xffff)) comments++; break;
-          case R.FILTERMODE: case R.AUTOFILTERINFO: filtering = true; break;
+          // (the arrows of a filter alone hide nothing: the rows hidden then were hidden by hand)
+          case R.FILTERMODE: filtering = active = true; break;
+          case R.AUTOFILTERINFO: filtering = true; break;
+          // (rows with no record of their own are hidden: Excel's Hide on everything below a table)
+          case R.DEFAULTROWHEIGHT: if (d.length >= 4 && u16(d, 0) & 2) { const h = u16(d, 2) / 20; s.fileRowHeight = { pt: h > 0 && h < 410 ? h : 15, zero: true }; } break;
           case R.ROW: {
+            listed.add(r);
             // (Excel 5 and 95 have the same flags there; a hidden row keeps the height it has once shown again)
             const h = u16(d, 6) & 0x7fff, flags = d.length >= 14 ? u16(d, 12) : 0;
             // (one dragged shut, of no height, is hidden too)
@@ -682,7 +690,14 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         put(p.r, p.c, p.xf, input ?? p.cached);
       }
       if (merges.length) s.setMerges(merges);
-      if (filtering) (s.hiddenRows.size ? filteredSheets : filterOnly).push(`"${names[si]}"`);
+      // (rows hidden unless listed: up to the last listed here, the rest by the sheet's own setting, as for an .xlsx)
+      if (s.fileRowHeight?.zero) {
+        let last = -1;
+        for (const r of listed) if (r > last) last = r;
+        // budget: a record's row is at most 65,535, and MAX_ROWS rows are hidden so in all the sheets together
+        for (let r = 0; r <= last && unlistedLeft > 0; r++) if (!listed.has(r)) { s.setRowHidden(r, true); unlistedLeft--; }
+      }
+      if (filtering) (active && s.hiddenRows.size ? filteredSheets : filterOnly).push(`"${names[si]}"`);
       if (sh.hidden) warnings.push(`The sheet "${names[si]}" was hidden; it shows here.`);
     });
     longCells = longLeft;
