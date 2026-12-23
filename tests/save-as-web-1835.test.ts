@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 //
-// Save As in a browser onto a file that is open in another tab: that tab keeps its contents, unsaved.
+// Save As in a browser onto a file that is open in another tab: that tab keeps its contents, and is asked about
+// at once, until they are saved under another name or discarded.
 // All files here are made up in the tests.
 
 import { readFileSync } from 'node:fs';
@@ -8,7 +9,7 @@ import { join } from 'node:path';
 import ts from 'typescript';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const sys = vi.hoisted(() => ({ disk: new Map<string, Uint8Array>(), errors: [] as string[], saveTo: null as string | null, picked: null as unknown, wrote: [] as string[], fail: '' }));
+const sys = vi.hoisted(() => ({ disk: new Map<string, Uint8Array>(), errors: [] as string[], saveTo: null as string | null, picked: null as unknown, next: [] as unknown[], offered: [] as string[], wrote: [] as string[], fail: '' }));
 vi.mock('@tauri-apps/api/core', () => ({
   isTauri: () => false,
   invoke: async (cmd: string, args: unknown) => {
@@ -23,7 +24,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 }));
 vi.mock('../src/io/files', async (orig) => ({
   ...(await orig<typeof import('../src/io/files')>()),
-  saveFileDialog: async () => (sys.picked ? { name: 'a.cdxml', ref: { kind: 'handle', handle: sys.picked } } : sys.saveTo ? { name: sys.saveTo.split('/').pop()!, ref: { kind: 'path', path: sys.saveTo } } : null),
+  saveFileDialog: async (n: string) => (sys.offered.push(n), sys.next.length ? sys.next.shift() : sys.picked ? { name: 'a.cdxml', ref: { kind: 'handle', handle: sys.picked } } : sys.saveTo ? { name: sys.saveTo.split('/').pop()!, ref: { kind: 'path', path: sys.saveTo } } : null),
   showError: async (m: string) => { sys.errors.push(m); },
   writeFile: async (ref: { path?: string }, name: string) => { if (sys.fail) throw new Error(sys.fail); sys.wrote.push(ref.path ?? name); },
   stampOf: async () => ({ modified: 1, size: 1 }),
@@ -31,6 +32,7 @@ vi.mock('../src/io/files', async (orig) => ({
 
 import { newDocument } from '../src/document/document';
 import { writeCdxml } from '../src/io/cdxml-write';
+import { freeName } from '../src/io/workspace-file';
 import { Doc } from '../src/model';
 import { Workspace, type WorkspaceHooks } from '../src/workspace';
 
@@ -48,15 +50,22 @@ afterEach(() => { document.body.replaceChildren(); });
 const measure = (t: string, s: number) => t.length * s * 0.5;
 const enc = (t: string) => new TextEncoder().encode(t);
 function workspace() {
-  const flashes: string[] = [], entered: string[] = [];
+  const flashes: string[] = [], entered: string[] = [], asked: string[] = [], answers: ('save' | 'discard' | '')[] = [];
   const hooks: WorkspaceHooks = {
     leave: () => {}, enter: (t) => entered.push(t.name), changed: () => {}, flash: (m) => flashes.push(m),
     pptx: { async picture() { return null; }, async svgToPng() { return new Uint8Array(4); } },
     measure,
     sheets: { read: async () => { throw new Error('no sheets here'); }, write: async () => '' },
     documents: { read: async () => ({ doc: newDocument(), warnings: [] }), write: async () => new Uint8Array() },
+    // (the name asked about, and the tab showing then; a question with no answer given here ends the test)
+    replaced: async (n) => {
+      asked.push(`${n} in ${ws.active.name}, ${ws.active.dirty ? 'unsaved' : 'saved'}`);
+      if (!answers.length) throw new Error('asked once too often');
+      return answers.shift()!;
+    },
   };
-  return { ws: new Workspace(new Doc(), hooks), flashes, entered };
+  const ws = new Workspace(new Doc(), hooks);
+  return { ws, flashes, entered, asked, answers };
 }
 function drawing(name: string): void {
   const d = new Doc();
@@ -75,33 +84,76 @@ describe('Save As in a browser onto a file open in another tab', () => {
     await first(made.ws);
     const a = made.ws.active;
     await open(made.ws, 'b.cdxml');
-    sys.errors = []; sys.wrote = [];
+    sys.errors = []; sys.wrote = []; sys.offered = [];
     sys.picked = handle();
     return { ...made, a };
   };
-  afterEach(() => { sys.picked = null; sys.fail = ''; });
-  it('saves it, and the other tab is kept as an unsaved file, saying so', async () => {
-    const { ws, a, flashes } = await setUp();
-    expect(await ws.saveAs(ws.active)).toBe(true);
-    expect(sys.wrote).toEqual(['a.cdxml']);
-    expect(ws.active.dirty).toBe(false);
-    expect(ws.tabs).toContain(a);
-    expect(a.ref).toEqual({ kind: 'none' });
-    ws.noteChange(a);
-    expect(a.dirty).toBe(true);
-    expect(flashes.join()).toMatch(/Another tab had a\.cdxml open and is unsaved now/);
-    // (and AutoSave has nowhere to write it)
-    expect(ws.canAutoSave(a)).toBe(false);
+  afterEach(() => { sys.picked = null; sys.next = []; sys.fail = ''; });
+  const other = { name: 'c.cdxml', ref: { kind: 'path', path: '/w/c.cdxml' } };
+  it('saves it, then asks about the other tab at once and saves that one under another name', async () => {
+    const { ws, a, asked, answers } = await setUp();
+    const b = ws.active;
+    sys.next = [{ name: 'a.cdxml', ref: { kind: 'handle', handle: handle() } }, other];
+    answers.push('save');
+    expect(await ws.saveAs(b)).toBe(true);
+    expect(asked).toEqual(['a.cdxml in a.cdxml, unsaved']);
+    expect(sys.wrote).toEqual(['a.cdxml', '/w/c.cdxml']);
+    expect(a).toMatchObject({ name: 'c.cdxml', ref: other.ref, dirty: false });
+    // (not offered the name of the file just replaced)
+    expect(sys.offered).toEqual(['b.cdxml', 'a (2).cdxml']);
+    // (back to the tab that was saved)
+    expect(ws.active).toBe(b);
+    expect(b.dirty).toBe(false);
   });
-  it('keeps a document unsaved too, however often its changes are counted, and when the save fails', async () => {
-    const { ws, a } = await setUp((w) => w.openBytes(enc('PK\u0003\u0004'), 'a.docx', { kind: 'handle', handle: handle() } as never));
-    expect(a.mode).toBe('document');
+  it('asks again after no answer, a canceled Save window and a save that failed, the contents kept meanwhile', async () => {
+    const { ws, a, asked, answers } = await setUp();
+    const b = ws.active;
+    sys.next = [{ name: 'a.cdxml', ref: { kind: 'handle', handle: handle() } }, null, other, other];
+    answers.push('', 'save', 'save', 'save');
+    const write = vi.spyOn(sys.wrote, 'push');
+    write.mockImplementationOnce(() => 1).mockImplementationOnce(() => { throw new Error('no room'); });
+    expect(await ws.saveAs(b)).toBe(true);
+    write.mockRestore();
+    expect(asked).toEqual(Array(4).fill('a.cdxml in a.cdxml, unsaved'));
+    expect(sys.errors).toHaveLength(1);
+    expect(a).toMatchObject({ name: 'c.cdxml', dirty: false });
+    expect(ws.active).toBe(b);
+    ws.activate(a);
+    expect(ws.host.atoms.size).toBe(2);
+  });
+  it('closes the other tab on Discard, with the other windows of its document, and asks nothing more', async () => {
+    const { ws, a, asked, answers } = await setUp((w) => w.openBytes(enc('PK\u0003\u0004'), 'a.docx', { kind: 'handle', handle: handle() } as never));
+    const b = ws.active;
+    answers.push('discard');
+    expect(await ws.saveAs(b)).toBe(true);
+    expect(asked).toHaveLength(1);
+    expect(ws.tabs).not.toContain(a);
+    expect(ws.tabs.some((t) => t.windowOf === a)).toBe(false);
+    expect(ws.active).toBe(b);
+  });
+  it('asks when the save itself fails too, as the file is empty by then', async () => {
+    const { ws, a, asked, answers } = await setUp((w) => w.openBytes(enc('PK\u0003\u0004'), 'a.docx', { kind: 'handle', handle: handle() } as never));
     expect(a.dirty).toBe(false);
     sys.fail = 'no room';
+    answers.push('discard');
     expect(await ws.saveAs(ws.active)).toBe(false);
-    ws.noteChange(a);
-    expect(a.dirty).toBe(true);
-    expect(a.ref).toEqual({ kind: 'none' });
+    expect(asked).toEqual(['a.docx in a.docx, unsaved']);
+  });
+  it('asks about a third tab whose file the second one’s Save As replaces', async () => {
+    const { ws, a, asked, answers } = await setUp();
+    const b = ws.active;
+    const h = { name: 'd.cdxml', of: 'd', isSameEntry: async (o: { of?: string }) => o.of === 'd' };
+    await ws.openBytes(sys.disk.get('/w/b.cdxml')!, 'd.cdxml', { kind: 'handle', handle: h } as never);
+    const d = ws.active;
+    ws.activate(b);
+    sys.next = [{ name: 'a.cdxml', ref: { kind: 'handle', handle: handle() } }, { name: 'd.cdxml', ref: { kind: 'handle', handle: h } }];
+    answers.push('save', 'discard');
+    expect(await ws.saveAs(b)).toBe(true);
+    expect(asked).toEqual(['a.cdxml in a.cdxml, unsaved', 'd.cdxml in d.cdxml, unsaved']);
+    expect(ws.tabs).toContain(a);
+    expect(a).toMatchObject({ name: 'd.cdxml', dirty: false });
+    expect(ws.tabs).not.toContain(d);
+    expect(ws.active).toBe(b);
   });
   it('leaves alone a tab whose own Save As moves it to another file first', async () => {
     const { ws, a } = await setUp();
@@ -115,16 +167,20 @@ describe('Save As in a browser onto a file open in another tab', () => {
   it('and so for an SI project, saved over another tab’s file or having its own replaced', async () => {
     const p = { readOnly: false }, tab = { si: p, name: 'Example.chemsi' };
     const st = { ref: { kind: 'none' } as unknown, stamp: null as unknown, counter: { saved: 0, changes: 3, get dirty() { return this.saved !== this.changes; } }, folder: { files: new Map() }, saving: null, name: 'Example.chemsi', recoveryId: 'r' };
-    const said: string[] = [], released: unknown[] = [];
-    const save = run<(tab: unknown, how: string, as: boolean) => Promise<boolean>>(body('async function saveSiWeb('), {
+    const said: string[] = [], released: unknown[] = [], asked: unknown[] = [], offered: string[] = [];
+    const save = run<(tab: unknown, how: string, as: boolean, another?: boolean) => Promise<boolean>>(body('async function saveSiWeb('), {
       siWebStates: new Map([[p, st]]), flash: (m: string) => said.push(m), siWebSaveName: () => st.name, canSaveBack: () => true, canKeepHandles: () => false, CHEMSI: { extension: 'chemsi' },
-      saveFileDialog: async () => ({ name: 'Other.chemsi', ref: { kind: 'handle', handle: 'h' } }), siMode: { saved: async () => {} }, packWeb: async () => new Uint8Array(1), writeFile: async () => {}, stampOf: async () => null,
-      ws: { noteChange: () => {}, releaseHandle: async (...a: unknown[]) => { released.push(a); return ['The other tab is unsaved now.']; } }, renderTabs: () => {}, updateTitle: () => {}, siWebKept: async () => ({ remove: async () => {} }),
+      freeName, saveFileDialog: async (n: string) => { offered.push(n); return { name: 'Other.chemsi', ref: { kind: 'handle', handle: 'h' } }; }, siMode: { saved: async () => {} }, packWeb: async () => new Uint8Array(1), writeFile: async () => {}, stampOf: async () => null,
+      ws: { tabs: [tab, { name: 'example (2).chemsi' }], noteChange: () => {}, releaseHandle: async (...a: unknown[]) => { released.push(a); return ['the other tab']; }, askReplaced: async (t: unknown) => { asked.push(t, st.counter.dirty); } }, renderTabs: () => {}, updateTitle: () => {}, siWebKept: async () => ({ remove: async () => {} }),
     });
     expect(await save(tab, 'saved', true)).toBe(true);
     // (whatever kind of tab has it, this one apart)
-    expect(released).toEqual([['h', 'Other.chemsi', tab]]);
-    expect(said).toEqual(['Saved Other.chemsi. The other tab is unsaved now.']);
+    expect(released).toEqual([['h', tab]]);
+    // (asked about once this one is saved)
+    expect(asked).toEqual([['the other tab'], false]);
+    expect(said).toEqual(['Saved Other.chemsi']);
+    expect(await save(tab, 'saved', true, true)).toBe(true);
+    expect(offered).toEqual(['Example.chemsi', 'Other (2).chemsi']);
     // its own replaced: no file, and all of it unsaved, though it was open read-only
     const from = main.indexOf('    released: (t) => {'), release = main.slice(from, main.indexOf('\n    },\n', from) + 6).replace('released: ', '');
     p.readOnly = true;
