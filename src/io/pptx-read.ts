@@ -73,7 +73,7 @@ import { readEffects } from './pptx-effects';
 import { isPlaceholderPng } from './picture-placeholder';
 import { soundLevels, readRunKept, finishRunKept, readParaKept, finishParaKept, keptFrame, keptBox, wordUnderline, runKept, keptNow } from './pptx-keep';
 import { readViewProps, readSlideGuides } from '../deck/guides';
-import { handoutSetup, readMasterHF } from '../deck/notes-pages';
+import { handoutSetup, notesPageSetup, readMasterHF } from '../deck/notes-pages';
 import { readShowPr, readCustShows } from '../deck/show-setup';
 import { readPrintPr } from '../deck/print-settings';
 import { NARRATION_NAME } from '../deck/narration';
@@ -777,6 +777,7 @@ class Reader {
         const { artIds, print, notesMasterShapes: _notes, handoutMasterShapes: _handout, ...rest } = JSON.parse(ours) as Partial<Master> & { artIds?: ArtIds; print?: MasterPrint };
         cleanMaster(rest);
         if (rest.handout !== undefined) rest.handout = handoutSetup(rest.handout);
+        if (rest.notesPage !== undefined) rest.notesPage = notesPageSetup(rest.notesPage);
         // (a built-in template renamed since the file was saved: its name now; for a deck saved before the file said
         // whether its theme is the person's own, the former name too: a theme of theirs may have it, and the Slide
         // Templates window, which knows their themes, settles it)

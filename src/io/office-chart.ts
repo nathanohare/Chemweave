@@ -282,10 +282,11 @@ export function readChart(pkg: PackageReader, path: string, w: number, h: number
   let box: ChartBox = { ...boxFromCaches(got.chart, cachesOf(doc, cut), cut), autoChem: false };
   // (its data workbook as embedded, with its formulas and other sheets, kept to save back while the
   // chart's data is unchanged; not when its references had to be moved to fit the cached values
-  // on one sheet, as they no longer name the workbook's cells: coordinators #736)
+  // on one sheet, as they no longer name the workbook's cells: coordinators #736; where some of its numbers were
+  // too many to show, the workbook still has them all)
   const { xlsx, part, tooBig } = embeddedBook(pkg, path, doc);
   const moved = JSON.stringify(chartRefs(box.chart)) !== JSON.stringify(chartRefs(got.chart));
-  if (xlsx && !cut.values && !moved) box = { ...box, book: { xlsx, key: boxBookKey(box), ...(part ? { part } : {}) } };
+  if (xlsx && !moved) box = { ...box, book: { xlsx, key: boxBookKey(box), ...(part ? { part } : {}) } };
   return { box, partial: got.partial, cut: cut.values > 0, print, legacyPrint, clrMap: map, ...(xlsx ? { xlsx, ...(part ? { xlsxPart: part } : {}) } : {}), ...(tooBig ? { bookTooBig: true } : {}), ...(moved ? { moved } : {}), ...(got.lost ? { lost: got.lost } : {}) };
 }
 

@@ -1294,6 +1294,12 @@ export function diagramParts(d: DiagramData): { shapes: Omit<Shape, 'id'>[]; lin
   return { shapes, lines };
 }
 
+/** The text size, in points to the nearest half, a diagram's items get when none is set: the largest any of its shapes is written in. */
+export function diagramTextSize(d: DiagramData): number | undefined {
+  const got = diagramParts({ ...d, size: undefined }).shapes.flatMap((s) => (s.name?.startsWith('Item') ? (s.text?.runs ?? []).flatMap((r) => r.size ?? []) : []));
+  return got.length ? Math.round(2 * maxOf(got)) / 2 : undefined;
+}
+
 /** The width and height of what is drawn for a diagram (its frame's box). */
 function drawnSize(d: DiagramData): { w: number; h: number } {
   const b = laidBox(d, lay(d));
@@ -1449,6 +1455,9 @@ export function heldLane(s: Pick<Shape, 'name'>): number | null {
   const m = /^Lane (\d{1,5})$/.exec(s.name ?? '');
   return m ? Number(m[1]) : null;
 }
+
+/** The first line of a swimlane diagram's text that names lane `n` (from 1), or null: where its name is changed. */
+export const laneLine = (d: Pick<DiagramData, 'text'>, n: number): number | null => swimLanes(parseOutline(d.text, false)).lines[n - 1]?.[0]?.n ?? null;
 
 /** A shape's words, its paragraphs joined by line breaks. */
 const saidBy = (s: Pick<Shape, 'text'> | null | undefined): string => s?.text?.runs.map((r) => r.text).join('') ?? '';
