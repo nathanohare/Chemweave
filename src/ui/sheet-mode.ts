@@ -25,6 +25,8 @@ import { fillReagentTable } from '../sheet/reagents';
 import { unitPrefs } from '../sheet/template-units';
 import { smilesCandidate, smilesPrefs, writtenAsSmiles } from '../sheet/smiles-cells';
 import { shiftFormula } from '../sheet/formula';
+import { calculatedIn, cellHoldsContent } from '../sheet/cell-holds';
+import { inTheWay } from '../sheet/placement';
 import { MAX_CELLS, cutShort, deleteCount, lastLine, sizeLines, usedPart } from './sheet-lines';
 import { PROPERTIES, MolProps, propertyValue } from '../sheet/properties';
 import { FORMATS, changeDecimals, describeFormat, formatValue } from '../sheet/numfmt';
@@ -196,6 +198,8 @@ export class SheetMode {
   private panelTitle: HTMLElement;
   private ribbon: HTMLElement;
   private panelQueued = false;
+  private panelPressed = false;
+  private panelLate = false;
   /** Conditional formatting and tables. */
   readonly formatting: SheetFormatting;
   /** Charts on the sheets. */
@@ -252,6 +256,17 @@ export class SheetMode {
     this.nameBox = $('#sh-name');
     this.bar = $('#sh-formula');
     this.panel = $('#cell-body');
+    this.panel.addEventListener('pointerdown', () => {
+      this.panelPressed = true;
+      const up = () => {
+        window.removeEventListener('pointerup', up, true);
+        window.removeEventListener('pointercancel', up, true);
+        // (the click comes after this)
+        setTimeout(() => { this.panelPressed = false; if (this.panelLate) { this.panelLate = false; this.schedulePanel(); } }, 0);
+      };
+      window.addEventListener('pointerup', up, true);
+      window.addEventListener('pointercancel', up, true);
+    }, true);
     this.panelTitle = $('#cell-name');
     this.ribbon = $('#sheet-ribbon');
     // the pointer resting on a ribbon button: a check that needs the whole table is made now (G5-28)
@@ -2520,9 +2535,11 @@ export class SheetMode {
     const width = 3 + (found ? 3 : 0) + (found && got.chart === 'mirror' ? 1 : 0), height = 4 + peaks.length;
     let col = region.c2 + 2;
     const fits = (c0: number) => fitsOnSheet({ r1: region.r1, c1: c0, r2: region.r1 + height - 1, c2: c0 + width - 1 });
+    // (nothing held there, nothing worked out there by a property column or an array, and no table, merge, PivotTable or data table)
     const free = (c0: number) => {
-      for (let rr = region.r1; rr < region.r1 + height; rr++) for (let cc = c0; cc < c0 + width; cc++) if (s.cell(rr, cc)?.input || s.cell(rr, cc)?.structure) return false;
-      return true;
+      const R = { r1: region.r1, c1: c0, r2: region.r1 + height - 1, c2: c0 + width - 1 };
+      // (nor the cells an array that is blocked now would fill)
+      return !inTheWay(s, R) && !calculatedIn(s, R) && ![...s.spillWanted.values()].some((x) => rangesOverlap(x, R)) && !s.keysIn(R).some((k) => cellHoldsContent(s.cells.get(k)));
     };
     while (fits(col) && !free(col)) col++;
     if (!fits(col)) { this.host.flash('The isotope pattern does not fit to the right of these cells: move the structure further up or to the left.', 8000); return; }
@@ -3232,14 +3249,18 @@ export class SheetMode {
   /**
    * Copy as SMILES: the structures in the selection, one per line. `leftOut` is told, when some were
    * copied and others refused (an atom with too many bonds), how many were left out and why, for the
-   * message saying what was copied. (`waited`: asked again after the chemistry's answers came, when
-   * typing begun meanwhile goes on.)
+   * message saying what was copied. (`again`: the structures asked for, once the chemistry's answers came:
+   * the same ones, whatever is selected or moved by then, and typing begun meanwhile goes on.)
    */
-  async copySmiles(leftOut?: (note: string) => void, waited = false): Promise<string | null> {
+  async copySmiles(leftOut?: (note: string) => void, again?: { s: Sheet; asked: Structure[] }): Promise<string | null> {
     const v = this.view;
-    const s = v.sheet;
-    if (!s || (!waited && !this.finishTyping())) return null;
-    if (!v.areas().some((a) => s.clip(a))) return null;
+    const s = again?.s ?? v.sheet;
+    if (!s || (!again && !this.finishTyping())) return null;
+    if (!again && !v.areas().some((a) => s.clip(a))) return null;
+    const asked = again?.asked ?? [...this.keysSelected(s, (a) => s.clip(a))].flatMap((k) => {
+      const st = s.hiddenRows.has(rowOf(k)) || s.hiddenCols.has(colOf(k)) ? undefined : s.cells.get(k)?.structure;
+      return st ? [st] : [];
+    });
     const out: string[] = [];
     let busy = false;
     let failure: ChemistryEngineError | undefined;
@@ -3250,10 +3271,7 @@ export class SheetMode {
     let allHidden = false;
     /** Each reason a structure was refused, once. */
     const why = new Set<string>();
-    for (const k of this.keysSelected(s, (a) => s.clip(a))) {
-      if (s.hiddenRows.has(rowOf(k)) || s.hiddenCols.has(colOf(k))) continue;
-      const whole = s.cells.get(k)?.structure;
-      if (!whole) continue;
+    for (const whole of asked) {
       // (only what is shown, as Copy As Molfile and Copy As CDXML: hidden text boxes, shapes and ChemDraw objects stay out)
       const st = shownStructure(whole, this.book?.drawingStyle ?? ACS_1996);
       if (st !== whole && !st.contents.atoms.length) { allHidden = true; continue; }
@@ -3268,7 +3286,7 @@ export class SheetMode {
     }
     if (busy) {
       await this.chem.settled();
-      return this.copySmiles(leftOut, true);
+      return this.copySmiles(leftOut, { s, asked });
     }
     // (a failed engine could not read the structures: say so, rather than copy some of them)
     if (failure) { this.host.flash(`${failure.detail} No SMILES were copied.`, 10000); return null; }
@@ -3513,7 +3531,8 @@ export class SheetMode {
     this.panelQueued = true;
     requestAnimationFrame(() => {
       this.panelQueued = false;
-      this.renderPanel();
+      // (a press on one of its buttons that also put in what was typed: built again once the click is through)
+      if (this.panelPressed) this.panelLate = true; else this.renderPanel();
       this.showRibbonState();
       this.chartGallery.refresh(true);
     });
@@ -3806,18 +3825,28 @@ export class SheetMode {
     fmt.value = st?.numFmt ?? 'General';
     fmt.spellcheck = false;
     fmt.title = 'An Excel number format: 0.00, 0.0%, 0.00E+00, #,##0, or a number with a unit such as 0.0" mg/mL" (General for none)';
+    // (for the cells selected when it was built: a click on another cell may select that one before the box hears it was left)
+    const areas = this.view.areas();
+    let was = fmt.value;
+    const apply = () => {
+      was = fmt.value;
+      const code = fmt.value.trim();
+      this.editSheet(s, 'Number Format', (sh) => { for (const a of areas) sh.patchStyle(growToMerges(sh, a), { numFmt: !code || /^general$/i.test(code) ? undefined : code }); });
+    };
+    fmt.addEventListener('change', () => { if (fmt.value !== was) apply(); });
     fmt.addEventListener('keydown', (e) => {
       e.stopPropagation();
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        const code = fmt.value.trim();
-        this.style('Number Format', { numFmt: !code || /^general$/i.test(code) ? undefined : code });
-        this.view.focus();
-      } else if (e.key === 'Escape') { e.preventDefault(); this.view.focus(); }
+      if (e.key === 'Enter') { e.preventDefault(); apply(); this.view.focus(); }
+      else if (e.key === 'Escape') { e.preventDefault(); fmt.value = was; this.view.focus(); }
     });
     fmtRow.append(Object.assign(document.createElement('span'), { textContent: 'Format' }), fmt);
     parts.push(fmtRow, para(describeFormat(st?.numFmt), 'muted small'));
+    // (Tab from the Format box puts the format in and goes to the next control: that one keeps the focus)
+    const controls = () => [...p.querySelectorAll<HTMLElement>('button, input, select, textarea, [tabindex]')];
+    const at = p.dataset.cell === String(k) ? controls().indexOf(document.activeElement as HTMLElement) : -1;
+    p.dataset.cell = String(k);
     p.replaceChildren(...parts);
+    if (at >= 0) controls()[at]?.focus({ preventScroll: true });
   }
 
   /** A structure's properties, each with a button to add it as a column. */

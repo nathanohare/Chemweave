@@ -116,7 +116,8 @@ function resolvedRange(r: RefToken, host: EvalHost): Range | CellError {
 
 function evalNode(n: Node, host: EvalHost): Arg {
   switch (n.t) {
-    case 'num': return n.v;
+    // (a number written too large, 1E500, is #NUM!)
+    case 'num': return tidyValue(n.v);
     case 'str': return n.v;
     case 'bool': return n.v;
     case 'err': return new CellError(n.v);
@@ -688,6 +689,7 @@ const LIFTED: Record<string, number | ((k: number) => boolean)> = {
   'NORM.DIST': 4, NORMDIST: 4, 'NORM.S.DIST': 2, NORMSDIST: 1, 'NORM.INV': 3, NORMINV: 3, 'NORM.S.INV': 1, NORMSINV: 1,
   'T.DIST': 3, 'T.DIST.2T': 2, 'T.DIST.RT': 2, TDIST: 3, 'T.INV': 2, 'T.INV.2T': 2, TINV: 2,
   'F.DIST': 4, 'F.DIST.RT': 3, FDIST: 3, 'F.INV': 3, 'F.INV.RT': 3, FINV: 3,
+  'CHISQ.DIST': 3, 'CHISQ.DIST.RT': 2, CHIDIST: 2, 'CHISQ.INV': 2, 'CHISQ.INV.RT': 2, CHIINV: 2,
   CONFIDENCE: 3, 'CONFIDENCE.NORM': 3, 'CONFIDENCE.T': 3, PMT: 5, SIGMA: 2,
   ...DATE_LIFTED,
 };
@@ -755,6 +757,9 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
   // ROW([reference]) and COLUMN([reference]): row and column numbers (of the formula's own cell when left out)
   ROW: (argNodes, host) => rowCol(argNodes, host, true),
   COLUMN: (argNodes, host) => rowCol(argNodes, host, false),
+  // ROWS(block) and COLUMNS(block): how many rows and columns it has
+  ROWS: (argNodes, host) => sizeOf(argNodes, host, true),
+  COLUMNS: (argNodes, host) => sizeOf(argNodes, host, false),
   // IFS(test1, value1, test2, value2, …): the value of the first test that is TRUE
   IFS: (argNodes, host) => {
     if (argNodes.length < 2 || argNodes.length % 2) return ERR.value('IFS needs pairs: IFS(test1, value1, test2, value2, …)');
@@ -878,6 +883,44 @@ function rowCol(argNodes: Node[], host: EvalHost, row: boolean): Arg {
   return array([Array.from({ length: R.c2 - R.c1 + 1 }, (_, j) => R.c1 + j + 1)]);
 }
 
+/** ROWS and COLUMNS: an error gives that error, but one cell that holds an error is still one row and one column. */
+function sizeOf(argNodes: Node[], host: EvalHost, rows: boolean): Value {
+  if (argNodes.length !== 1) return ERR.value(`${rows ? 'ROWS' : 'COLUMNS'} needs 1 argument`);
+  const a = evalNode(argNodes[0], host);
+  if (isBlock(a)) return rows ? a.h : a.w;
+  if (!isError(a)) return 1;
+  return errorOfCell(argNodes[0], a, host) ? 1 : a;
+}
+
+/**
+ * Is `err`, the answer of `n`, what one cell that `n` refers to holds, and not an error of `n` itself: A1, OFFSET(…), and
+ * the functions that hand back a reference they are given (INDEX(A1:A3,2), IF(TRUE,A1)…)? A cell's error comes through those as
+ * the very same object, and one they make is a new one.
+ */
+function errorOfCell(n: Node, err: CellError, host: EvalHost, inner = false): boolean {
+  if (pointsAtCell(n, host)) {
+    const r = refOf(n, host);
+    // (there may be no such cell)
+    return !isError(r) && !r.broken && !r.spill && (r.sheet === undefined || host.hasSheet(r.sheet)) && (!inner || evalNode(n, host) === err);
+  }
+  if (n.t === 'at') return holdsError(n.x, err, host) || errorOfCell(n.x, err, host, true);
+  if (n.t !== 'fn') return false;
+  const gives = (x: Node) => evalNode(x, host) === err;
+  switch (n.name) {
+    case 'INDEX': return !n.args.slice(1).some(gives) && (holdsError(n.args[0], err, host) || errorOfCell(n.args[0], err, host, true));
+    case 'XLOOKUP': return n.args.length > 2 && !gives(n.args[0]) && (holdsError(n.args[2], err, host) || errorOfCell(n.args[2], err, host, true));
+    // (the first argument decides: its error is the function's own)
+    case 'IF': case 'IFS': case 'CHOOSE': case 'SWITCH': return !gives(n.args[0]) && n.args.slice(1).some((x) => errorOfCell(x, err, host, true));
+    default: return false;
+  }
+}
+
+/** Is `err` in a block of cells that `n` refers to? */
+function holdsError(n: Node, err: CellError, host: EvalHost): boolean {
+  const b = n.t === 'ref' || n.t === 'name' ? evalNode(n, host) : null;
+  return b !== null && isBlock(b) && !!b.at && b.block.some((row) => row.includes(err));
+}
+
 /** Functions whose cells can't be known from the formula's text, or whose answers change by themselves, so they are worked out again after the others and after every change. */
 export const VOLATILE_FUNCTIONS = ['OFFSET', 'INDIRECT', 'TODAY', 'NOW'];
 
@@ -899,6 +942,9 @@ function refOf(n: Node, host: EvalHost): RefToken | CellError {
         const b = v as Block;
         return blockRef(b.sheet, b.at!.r, b.at!.c, b.at!.r + b.h - 1, b.at!.c + b.w - 1);
       }
+      // (a name given one cell holds its value, and remembers which cell it was)
+      const cell = host.varRefs?.get(key);
+      if (cell) return cell;
       return ERR.value('A cell reference is needed here');
     }
     const r = host.nameRef?.(n.v);

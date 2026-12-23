@@ -4,7 +4,8 @@
 // sheet: the workbook works out what the formulas would give and puts everything back (see
 // Workbook.whatIf). Solver, which tries many cells at once, is in solver.ts.
 
-import type { Range } from './refs';
+import type { Sheet } from './workbook';
+import { MAX_COLS, MAX_ROWS, type Range } from './refs';
 
 /**
  * A data table (Excel's {=TABLE(row_input, col_input)}): the block of results it fills. Its
@@ -21,6 +22,9 @@ export interface DataTable {
   /** Where the values down the left column are put in. */
   colInput?: string;
 }
+
+/** The most result cells a data table made here has: each is a trial of the workbook, worked out again at every change. */
+export const MAX_DATA_TABLE_CELLS = 100000;
 
 let nextId = 1;
 export const newDataTableId = (): number => nextId++;
@@ -53,6 +57,18 @@ export function dataTableCell(t: DataTable, row: number, col: number): DataTable
 export function dataTableRef(sel: Range): Range | string {
   if (sel.r2 <= sel.r1 || sel.c2 <= sel.c1) return 'Select the whole table: the values to try, the formulas, and the cells for the results (at least two rows and two columns).';
   return { r1: sel.r1 + 1, c1: sel.c1 + 1, r2: sel.r2, c2: sel.c2 };
+}
+
+/**
+ * The result cells of the data table a selection on a sheet makes, or why it makes none: whole columns or rows go as
+ * far as what those columns or rows hold, and no more than MAX_DATA_TABLE_CELLS.
+ */
+export function dataTableOn(s: Sheet, sel: Range): Range | string {
+  const rows = sel.r2 >= MAX_ROWS - 1, cols = sel.c2 >= MAX_COLS - 1;
+  const used = rows || cols ? s.clipToValues(sel) : null;
+  const ref = dataTableRef({ ...sel, ...(rows ? { r2: used?.r2 ?? sel.r1 } : {}), ...(cols ? { c2: used?.c2 ?? sel.c1 } : {}) });
+  if (typeof ref !== 'string' && (ref.r2 - ref.r1 + 1) * (ref.c2 - ref.c1 + 1) > MAX_DATA_TABLE_CELLS) return `A data table can have up to ${MAX_DATA_TABLE_CELLS.toLocaleString('en-US')} result cells. Select fewer cells.`;
+  return ref;
 }
 
 // ---------------------------------------------------------------- Goal Seek

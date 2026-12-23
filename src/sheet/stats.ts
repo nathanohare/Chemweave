@@ -124,7 +124,8 @@ function gammaP(a: number, x: number): number {
   const lead = Math.exp(-x + a * Math.log(x) - lnGamma(a));
   if (x < a + 1) {
     let sum = 1 / a, term = sum;
-    for (let n = 1; n < 1000; n++) {
+    // (a large a takes more terms: about its square root, some times over)
+    for (let n = 1, most = 1000 + 20 * Math.sqrt(a); n < most; n++) {
       term *= x / (a + n);
       sum += term;
       if (Math.abs(term) < Math.abs(sum) * 1e-17) break;
@@ -137,7 +138,7 @@ function gammaP(a: number, x: number): number {
 function gammaQFraction(a: number, x: number): number {
   const TINY = 1e-300;
   let b = x + 1 - a, c = 1 / TINY, d = 1 / b, h = d;
-  for (let i = 1; i < 1000; i++) {
+  for (let i = 1, most = 1000 + 20 * Math.sqrt(a); i < most; i++) {
     const an = -i * (i - a);
     b += 2;
     d = an * d + b; if (Math.abs(d) < TINY) d = TINY;
@@ -148,6 +149,48 @@ function gammaQFraction(a: number, x: number): number {
     if (Math.abs(del - 1) < 1e-16) break;
   }
   return h;
+}
+
+/** The chi-square distribution past this many degrees of freedom: from the normal one, as its series would take too long. */
+const CHI_NORMAL = 1e6;
+/** Wilson and Hilferty's cube root of a chi-square as a normal z (Proc. Natl. Acad. Sci. USA 1931, 17, 684). */
+const chiZ = (x: number, df: number): number => (Math.cbrt(x / df) - (1 - 2 / (9 * df))) / Math.sqrt(2 / (9 * df));
+
+/** The chi-square distribution: the chance of a value at or below x (the left tail). */
+export function chiCdf(x: number, df: number): number {
+  if (x <= 0) return 0;
+  return df > CHI_NORMAL ? normCdf(chiZ(x, df)) : gammaP(df / 2, x / 2);
+}
+
+/** The chi-square distribution: the chance of a value above x (the right tail), kept exact far out in the tail. */
+export function chiTail(x: number, df: number): number {
+  if (x <= 0) return 1;
+  if (df > CHI_NORMAL) return normTail(chiZ(x, df));
+  const a = df / 2, h = x / 2;
+  return h < a + 1 ? 1 - gammaP(a, h) : gammaQFraction(a, h) * Math.exp(-h + a * Math.log(h) - lnGamma(a));
+}
+
+/** The chi-square density. */
+export function chiPdf(x: number, df: number): number {
+  if (x < 0) return 0;
+  if (x === 0) return df < 2 ? Infinity : df === 2 ? 0.5 : 0;
+  return Math.exp((df / 2 - 1) * Math.log(x) - x / 2 - (df / 2) * Math.LN2 - lnGamma(df / 2));
+}
+
+/** The chi-square with a chance p of a value at or below it (`right`: above it), 0 < p < 1. */
+export function chiInv(p: number, df: number, right = false): number {
+  /** Is x short of the value looked for? */
+  const short = (x: number) => (right ? chiTail(x, df) > p : chiCdf(x, df) < p);
+  let lo = 0, hi = df;
+  // bounded: hi doubles, and no chance that a number holds is past a few thousand times the degrees of freedom
+  while (short(hi) && hi < 1e300) { lo = hi; hi *= 2; }
+  for (let i = 0; i < 1100; i++) {
+    // (by ratio far below 1, where halving the distance would take long)
+    const mid = lo > 0 && hi / lo > 4 ? Math.sqrt(lo) * Math.sqrt(hi) : lo === 0 && hi > 1e-300 ? hi / 16 : (lo + hi) / 2;
+    if (short(mid)) lo = mid; else hi = mid;
+    if (hi - lo <= 1e-15 * hi) break;
+  }
+  return (lo + hi) / 2;
 }
 
 /** erfc(x), accurate in the far tails too. */

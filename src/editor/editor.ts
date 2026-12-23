@@ -43,6 +43,7 @@ import { ASCENT, blankRoomAt } from '../text/layout';
 import { cellAlign, insertRow, nextCell, partAt, partRuns, setColumnWidth, scaleTableByHand, setPart, spanOf, NOTE_SCALE, type TablePart } from '../table';
 import { slideCellLook, styledRuns, unstyledRuns } from '../deck/table-styles';
 import { Vec, Rect, add, sub, mul, norm, dist, len, dot, distToSegment, rectContains, angleOf, fromAngle, snapAngle, normAngle, perp, DEG, exitParam, lockAxis, turnAbout, turnedCorners, normDegrees, TINY_BOND, typicalLength } from '../geom';
+import { wheelZooms, type WheelDoes } from './input-prefs';
 import { PASTE_MARGIN, clampMove, insetWalls, inWalls, ontoOnePage, pageCell } from '../page-grid';
 
 /** Does this text have a box of a height of its own (a placeholder, or a text box that doesn't grow with its text)? */
@@ -114,7 +115,7 @@ import { groupHandles, groupPull, groupSizing, placeGroupText, stretchGroup, typ
 import { bracketPartner, groupMembers, groupSelection, keepGroupsWhole, newBracketPair, selectedGroups, ungroupSelection, withBracketPartners, withGroups } from './groups';
 import { aromaticBondInRing, circleRing, circleRings, kekulize } from '../chem/aromatic';
 import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
-import { RING_VIEW_NAMES, depthCentres, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
+import { RING_VIEW_NAMES, depthCentres, hydrogensReadBy, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
 import { nextNumber as nextCompound, planNumbers, ROMAN_MOST, type NumberOptions } from '../chem/compound-numbers';
 import { endAt, startAt } from '../chem/arrow-ends';
 import { acrossWay, drawUndrawnH, givesProton, offUndrawn, onlyBondsToGive, originOf, restsOn, undrawnAt, undrawnCount, undrawnWays, type UndrawnH } from '../chem/undrawn-hydrogens';
@@ -931,7 +932,11 @@ export class Editor {
       if (!this.freeAngleKey(e)) this.onKey(e);
     });
     window.addEventListener('keyup', (e) => this.freeAngleKey(e));
-    window.addEventListener('blur', () => { this.spaceHeld = false; });
+    window.addEventListener('blur', () => { this.spaceHeld = this.ctrlHeld = false; });
+    // (seen before anything can take the key)
+    for (const type of ['keydown', 'keyup'] as const) window.addEventListener(type, (e) => { this.ctrlHeld = e.ctrlKey || (e.key === 'Control' && type === 'keydown'); }, true);
+    // (and one pressed or let go while another window had the keys)
+    for (const type of ['pointermove', 'pointerdown'] as const) window.addEventListener(type, (e) => { this.ctrlHeld = e.ctrlKey; }, { capture: true, passive: true });
     // holding Ctrl over the selection shows that a drag will copy it
     const ctrlKey = (e: KeyboardEvent) => { if (e.key === 'Control' || e.key === 'Meta') this.showPointer(e.type === 'keydown'); };
     window.addEventListener('keydown', ctrlKey);
@@ -1426,7 +1431,7 @@ export class Editor {
       }
     }
     const at = this.tol(5);
-    for (const r of doc.arrows.values()) if (!oleHidden(r) && !held.arrows.has(r.id) && arrowHit(r, p, at, turnsIn(doc.shapes))) found.push({ kind: 'arrow', id: r.id });
+    for (const r of doc.arrows.values()) if (!oleHidden(r) && !held.arrows.has(r.id) && arrowHit(r, p, at, turnsIn(doc.shapes), doc.style.lineWidth)) found.push({ kind: 'arrow', id: r.id });
     for (const s of doc.shapes.values()) if (!s.hidden && !oleHidden(s) && !s.locked && shapeHit(s, p, at)) found.push({ kind: 'shape', id: s.id });
     const key = (h: NonNullable<Hit>): string => {
       if (h.kind === 'bond') { const b = doc.bonds.get(h.id); return 'a' + (b?.a1 ?? -1); }
@@ -1515,7 +1520,7 @@ export class Editor {
     const at = this.tol(5);
     const held = figureHeld(this.doc).locked.arrows;
     for (const r of this.doc.arrows.values()) {
-      if (!oleHidden(r) && !held.has(r.id) && arrowHit(r, p, at, turnsIn(this.doc.shapes))) return { kind: 'arrow', id: r.id };
+      if (!oleHidden(r) && !held.has(r.id) && arrowHit(r, p, at, turnsIn(this.doc.shapes), this.doc.style.lineWidth)) return { kind: 'arrow', id: r.id };
     }
     const order = shapeOrder([...this.doc.shapes.values()]);
     for (let i = order.length - 1; i >= 0; i--) {
@@ -2770,11 +2775,16 @@ export class Editor {
     }
   }
 
+  /** What the wheel does with no key held (Settings ▸ Canvas Page and Navigation); null: it scrolls. */
+  wheelDoes: (() => WheelDoes) | null = null;
+  /** The Ctrl key itself is down: a trackpad's pinch comes as a wheel with Ctrl, and no key. */
+  private ctrlHeld = false;
+
   private onWheel(e: WheelEvent): void {
     e.preventDefault();
     const rect = this.r.overlay.getBoundingClientRect();
     const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
-    if (e.ctrlKey || e.metaKey) {
+    if (wheelZooms(this.wheelDoes?.() ?? 'scroll', e, this.ctrlHeld)) {
       const f = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0025));
       this.zoomAt(sx, sy, f);
     } else {
@@ -7502,9 +7512,10 @@ export class Editor {
    * part of the compound objects in it (withCompoundParts) and the text tied to a structure that goes
    * whole, which Delete takes with it (refitAttached). With whole species of a Smart Scheme selected
    * (`smart`), what Remove Species takes out: the species with their steps' arrows and conditions,
-   * worked out on a copy of the drawing (empty when none of them can go; Delete then says why).
+   * worked out on a copy of the drawing (empty when none of them can go; Delete then says why). `hydrogens`: those not
+   * selected that go with the stereocentre they show.
    */
-  cutTargets(): { took: Selection; smart: boolean } {
+  cutTargets(): { took: Selection; smart: boolean; hydrogens?: number[] } {
     const doc = this.doc;
     const plan = this.smartSpeciesPicked();
     if (plan) {
@@ -7522,9 +7533,11 @@ export class Editor {
     }
     // (text tied to a structure that keeps atoms Delete keeps, of a bond Shift+clicked out, stays with it)
     const all = withCompoundParts(doc, this.sel), kept = this.keptByNotes(this.sel, all);
-    const took = withTiedText(doc, all, kept);
+    // (and the hydrogen a stereocentre that goes is read by, which the copy takes: not left behind on its own)
+    const hs = hydrogensReadBy(doc, all.atoms, this.leftOutOf(all)).filter((h) => doc.neighbors(h).some((n) => all.atoms.has(n.id) && !kept.has(n.id)));
+    const took = withTiedText(doc, hs.length ? { ...all, atoms: new Set([...all.atoms, ...hs]) } : all, kept);
     // (and the repeat brackets of groups that go whole, as Delete takes them)
-    return { took: { ...took, shapes: new Set([...took.shapes, ...this.bracketsGoing(all, kept)]) }, smart: false };
+    return { took: { ...took, shapes: new Set([...took.shapes, ...this.bracketsGoing(all, kept)]) }, smart: false, ...(hs.length ? { hydrogens: hs } : {}) };
   }
 
   private erase(h: NonNullable<Hit>): void {
@@ -8063,9 +8076,7 @@ export class Editor {
       if (to !== x.display) wedged.push([x.id, to]);
     }
     const name = `Flip ${axis === 'h' ? 'Horizontal' : 'Vertical'}${keep ? ', Keeping Configuration' : ''}`;
-    // atoms drawn in perspective (a chair) show their configuration by their depth too
     const ids = snap.atoms.map((x) => x.id);
-    const deep = ids.filter((id) => doc.atoms.get(id)?.depth);
     // the chiral axes (a biaryl's) of the structures flipped: one ring of BINOL flipped on its own is
     // the other atropisomer, whether or not the wedge is on that ring
     const whole = new Set<number>();
@@ -8086,6 +8097,8 @@ export class Editor {
     });
     this.lastFlipHaworths = haworths.length;
     this.changed();
+    // atoms drawn in perspective (a chair, a flattened one given its depths by the flip) show their configuration by their depth too
+    const deep = ids.filter((id) => doc.atoms.get(id)?.depth);
     // (a plain flip makes the mirror image only where there is a configuration: depth on a plain
     // cyclohexane chair shows none)
     // (an H-Dot or H-Dash shows a configuration too)
