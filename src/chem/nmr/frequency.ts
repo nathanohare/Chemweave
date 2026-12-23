@@ -596,6 +596,8 @@ export function preambleParts(text: string): string[] {
 export function conditionsToColon(text: string, at: number, end: number): boolean {
   const colon = text.slice(end, end + 60).search(/:(?!\d)/);
   if (colon < 0 || !/^\d{1,3}$/.test(text.slice(at, end))) return false;
+  // (a peak of one isomer before the other's list: "minor isomer 2 (s), major: 2.10")
+  if (/^\s{0,3}\(|(?:^|[^A-Za-z])(?:major|minor|(?:[a-z]{0,12}(?:isom|rotam|om))ers?)(?![A-Za-z])/i.test(text.slice(end, end + colon))) return false;
   for (const n of text.slice(end, end + colon).matchAll(/[-−]?\d{1,5}(?:\.\d{1,6})?/g)) {
     if (!isCondition(text, end + n.index, end + n.index + n[0].length)) return false;
   }
@@ -1015,6 +1017,8 @@ function listInHeader(after: string, rest: string): number {
   if (/\d,\d/.test(list) || list.search(LIST_END) >= 0 || /[δ𝛿]|\d\.\d|\d\s{0,3}[(,;]/u.test(end < 0 ? rest : rest.slice(0, end))) return -1;
   const first = after.slice(m.index + m[0].length), one = /^[-−]?\d{1,3}\.\d{1,4}(?:\s{0,3}[-‒–—−]\s{0,3}\d{1,3}\.\d{1,4})?\s{0,3}(?=\(|([,;])\s{0,3}[-−]?\d{1,3}\.\d)/.exec(first);
   if (!one || holdsReferenceWord(list) || findSolvent(list) || /\b(?:residual|solvent)\b/i.test(list)) return -1;
+  // (a condition after the reference is no second shift: "δ 77.16, 25.0 °C")
+  if (one[1] && /^[^,;]{0,20}[,;]\s{0,3}[-−]?\d{1,3}\.\d{1,6}/.test(first) && UNIT_AFTER.test(first.replace(/^[^,;]{0,20}[,;]\s{0,3}[-−]?\d{1,3}\.\d{1,6}/, ''))) return -1;
   const details = first.slice(one[0].length + 1);
   return one[1] || ATOM_LABEL.test(details) || /^[^()]{0,60}(?:^|[\s,;(])\d{1,3}\s{0,3}[HC]\s{0,3}[),;]/.test(details) ? at : -1;
 }

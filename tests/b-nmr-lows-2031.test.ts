@@ -1,7 +1,7 @@
 // no source needed: the shifts, couplings and solvents below are made-up numbers in the shape of a report's text; the tests are of how the text is read
 import { describe, expect, it } from 'vitest';
 import { parsePeakLists } from '../src/chem/nmr/check';
-import { couplings, peaks } from '../src/si/nmr';
+import { couplings, peaks, solventOf } from '../src/si/nmr';
 
 const H = '1H NMR (400 MHz, CDCl3) δ ', C = '13C NMR (101 MHz, CDCl3) δ ';
 /** The shifts Check NMR Data and the SI Project read, list by list for the first. */
@@ -91,5 +91,12 @@ describe('how NMR reports are read, third part', () => {
     expect(js(`${H}7.26 (ddd, J = 9.0 Hz; 8.0; 2.0 Hz, 1H)`)).toEqual([[9, 8, 2], [9, 8, 2]]);
     expect(js(`${H}7.26 (dd, 2JHH = 11.0(1), 3JHH = 4.5(1) Hz, 1H)`)).toEqual([[11, 4.5], [11, 4.5]]);
     expect(js(`${H}7.26 (ddd, J1 = 11.0, J2 = 4.5, J3 = 2.0 Hz, 1H)`)).toEqual([[11, 4.5, 2], [11, 4.5, 2]]);
+  });
+  it('a condition after the reference in a header, a solvent the sample shares with the literature, and a small shift of one isomer are read as they are', () => {
+    expect(listed('13C NMR (101 MHz, CDCl3, δ 77.16, 25.0 °C)')).toEqual([]);
+    expect(checked('13C NMR (101 MHz, CDCl3, δ 77.16, 25.0 °C)').flat()).toEqual([]);
+    both('13C NMR (101 MHz, CDCl3, δ 170.5, 128.4)', [170.5, 128.4]);
+    expect(solventOf('1H NMR (400 MHz), in accord with lit. in CDCl3: δ 7.26 (s, 1H)')).toBe('CDCl3');
+    expect(listed(`${H}7.26 (s, 1H), minor isomer 2 (s), major: 2.10 (s, 3H)`)).toEqual([7.26, 2, 2.1]);
   });
 });
