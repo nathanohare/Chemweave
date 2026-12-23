@@ -28,6 +28,8 @@ export interface EvalHost {
   block(sheet: string | undefined, r: Range): Value[][];
   /** False when a formula names a sheet that isn't there. */
   hasSheet(name: string): boolean;
+  /** Whether a reference's sheet part names several sheets of the workbook, the first and last of them (Jan:Mar). */
+  spansSheets?(name: string): boolean;
   /** Do two sheet names (undefined: the formula's own sheet) name the same sheet? */
   sameSheet?(a: string | undefined, b: string | undefined): boolean;
   /**
@@ -71,6 +73,20 @@ export interface EvalHost {
   sumColumn?(sheet: string | undefined, col: number, r1: number, r2: number): number | CellError | undefined;
 }
 
+/** Thrown where a formula reads a range over several sheets (Jan:Mar!B1), which isn't worked out here: the whole formula is an error then. */
+export class SeveralSheets extends Error {
+  constructor(name: string) { super(`Formulas over several sheets (${name}) can't be calculated here`); }
+}
+
+/**
+ * The error of a reference whose sheet isn't there. One over several sheets that are there stops the formula instead: COUNT,
+ * IFERROR or IF would take an error for an answer and give a wrong one, in place of the value Excel worked out.
+ */
+function noSheet(name: string, host: EvalHost): CellError {
+  if (host.spansSheets?.(name)) throw new SeveralSheets(name);
+  return ERR.ref(`There is no sheet called "${name}"`);
+}
+
 /** A number as a cell holds it: −0 is 0, infinities and NaN are #NUM!. */
 export const tidyValue = (v: Value): Value => (typeof v === 'number' ? (Number.isFinite(v) ? (v === 0 ? 0 : v) : ERR.num()) : v);
 
@@ -92,7 +108,7 @@ export function refRange(r: RefToken): Range {
 
 function resolvedRange(r: RefToken, host: EvalHost): Range | CellError {
   if (r.spill) {
-    if (r.sheet !== undefined && !host.hasSheet(r.sheet)) return ERR.ref(`There is no sheet called "${r.sheet}"`);
+    if (r.sheet !== undefined && !host.hasSheet(r.sheet)) return noSheet(r.sheet, host);
     return host.spill ? host.spill(r.sheet, r.a.row, r.a.col) : ERR.ref();
   }
   return refRange(r);
@@ -109,7 +125,7 @@ function evalNode(n: Node, host: EvalHost): Arg {
     case 'ref': {
       const r = n.v;
       if (r.broken) return ERR.ref();
-      if (r.sheet !== undefined && !host.hasSheet(r.sheet)) return ERR.ref(`There is no sheet called "${r.sheet}"`);
+      if (r.sheet !== undefined && !host.hasSheet(r.sheet)) return noSheet(r.sheet, host);
       if (r.spill) {
         const sp = host.spill ? host.spill(r.sheet, r.a.row, r.a.col) : ERR.ref();
         return isError(sp) ? sp : blockOf(host, r.sheet, sp);
@@ -832,7 +848,7 @@ function fieldValue(argNodes: Node[], host: EvalHost): Arg {
   if (isError(name)) return name;
   const r = refOf(argNodes[0], host);
   if (isError(r)) return ERR.field('FIELDVALUE needs a cell holding a compound (Data ▸ Data Types ▸ Compound)');
-  if (r.sheet !== undefined && !host.hasSheet(r.sheet)) return ERR.ref(`There is no sheet called "${r.sheet}"`);
+  if (r.sheet !== undefined && !host.hasSheet(r.sheet)) return noSheet(r.sheet, host);
   const one = (row: number, col: number): Value => {
     const v = host.field?.(r.sheet, row, col, String(name ?? ''));
     if (v === undefined) return ERR.field('The cell isn\'t a compound (Data ▸ Data Types ▸ Compound)');
@@ -1094,7 +1110,7 @@ function chemistry(name: string, argNodes: Node[], host: EvalHost): Value {
   const first = argNodes[0];
   let mol: MolProps | CellError | null;
   if (first.t === 'ref' && first.v.kind === 'cell' && !first.v.broken) {
-    if (first.v.sheet !== undefined && !host.hasSheet(first.v.sheet)) return ERR.ref(`There is no sheet called "${first.v.sheet}"`);
+    if (first.v.sheet !== undefined && !host.hasSheet(first.v.sheet)) return noSheet(first.v.sheet, host);
     mol = host.molecule({ sheet: first.v.sheet, row: first.v.a.row, col: first.v.a.col });
   } else {
     const v = scalar(evalNode(first, host));
@@ -1120,7 +1136,7 @@ function hammett(argNodes: Node[], host: EvalHost): Value {
   const first = argNodes[0];
   let src: { sheet: string | undefined; row: number; col: number } | { smiles: string };
   if (first.t === 'ref' && first.v.kind === 'cell' && !first.v.broken) {
-    if (first.v.sheet !== undefined && !host.hasSheet(first.v.sheet)) return ERR.ref(`There is no sheet called "${first.v.sheet}"`);
+    if (first.v.sheet !== undefined && !host.hasSheet(first.v.sheet)) return noSheet(first.v.sheet, host);
     src = { sheet: first.v.sheet, row: first.v.a.row, col: first.v.a.col };
   } else {
     const v = scalar(evalNode(first, host));
@@ -1187,7 +1203,7 @@ function duplicate(argNodes: Node[], host: EvalHost): Value {
   if (argNodes.length !== 2) return ERR.value(usage);
   const [a, b] = argNodes;
   if (a.t !== 'ref' || a.v.kind !== 'cell' || a.v.broken || b.t !== 'ref' || b.v.broken) return ERR.value(usage);
-  for (const r of [a.v, b.v]) if (r.sheet !== undefined && !host.hasSheet(r.sheet)) return ERR.ref(`There is no sheet called "${r.sheet}"`);
+  for (const r of [a.v, b.v]) if (r.sheet !== undefined && !host.hasSheet(r.sheet)) return noSheet(r.sheet, host);
   const mol = host.molecule({ sheet: a.v.sheet, row: a.v.a.row, col: a.v.a.col });
   if (mol === null) return '';
   if (isError(mol)) return mol;

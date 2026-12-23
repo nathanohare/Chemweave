@@ -22,6 +22,7 @@ import { cameraAt, compoundId, distanceDur, isCamera, keyRect, keysBounds, shown
 import { selectionBox } from '../editor/arrange';
 import { stackItems } from '../editor/stacking';
 import { figureHeld } from '../editor/frames';
+import { clipConvex } from '../render/fills';
 import { isHidden } from '../live/visible';
 import { paintedBox, shapeBox, shapeHit, shapeMid, shapeTurn } from '../objects';
 import { plainMeasure } from '../chem/reaction';
@@ -117,7 +118,15 @@ export function paraBands(doc: Doc, id: number): Rect[] {
 
 /** A video or sound on the slide in the show: its picture's place on the canvas, in CSS pixels. */
 /** Where a video or sound goes in the show, in CSS pixels on the canvas: its box, and `rot`, the degrees it is turned about the box's middle. */
-export interface MediaSpot { id: number; media: Media; x: number; y: number; w: number; h: number; rot?: number }
+export interface MediaSpot {
+  id: number; media: Media; x: number; y: number; w: number; h: number; rot?: number;
+  /** How solid its animations have it so far (Transparency, a Fade), when not fully: 0 to 1. */
+  alpha?: number;
+  /** Its corners as a Wipe shows it so far, from its own top left corner, as parts of its width and height before it is turned. */
+  wipe?: Vec[];
+  /** On its way over an edge of the slide (Fly In, Fly Out): cut at the slide's edge. */
+  flying?: boolean;
+}
 
 /** Whether a point (CSS pixels on the canvas) is on a video or sound where it shows, turned as it is. */
 export function onSpot(s: { x: number; y: number; w: number; h: number; rot?: number }, px: number, py: number): boolean {
@@ -487,10 +496,17 @@ export class SlideFrames {
 
   /** The picture, table or filled shape in front at a point on the slide, and its place in the drawing order, if there is one. */
   private covering(p: Vec, done: number, fired?: Map<string, { done: number; t: number }>): { id: number; rank: number } | null {
-    const over = this.shapesAt(p, done, fired).filter(({ s, q }) => covers(s, q));
+    const over = this.shapesAt(p, done, fired).filter(({ s, q }) => this.blocks(s, q, done, fired));
     if (!over.length) return null;
     const rank = this.stackRank();
     return over.map(({ s }) => ({ id: s.id, rank: rank.get(`shape:${s.id}`) ?? 0 })).reduce((a, b) => (b.rank > a.rank ? b : a));
+  }
+
+  /** Whether a shape hides what is behind it at a point (`q`: where that is on the shape): not one its Transparency animation has made wholly see-through by now. */
+  private blocks(s: Shape, q: Vec, done: number, fired?: Map<string, { done: number; t: number }>): boolean {
+    if (!covers(s, q)) return false;
+    const states = this.statesAt(done, fired), L = states && this.layers.find((l) => l.part.sel.shapes.has(s.id));
+    return !L || (states.get(L.part)?.emph?.alpha ?? 1) > 0;
   }
 
   /** A part's place in the drawing order: its frontmost object's. */
@@ -514,12 +530,28 @@ export class SlideFrames {
       // hidden in the Layers panel or Selection Pane: not drawn, so not played either
       if (sh.kind !== 'picture' || !sh.video || sh.hidden) continue;
       const L = states && this.layers.find((l) => l.part.sel.shapes.has(sh.id));
-      if (L && !(states!.get(L.part)?.visible ?? true)) continue;
+      const st = L ? states!.get(L.part) : undefined;
+      if (!(st?.visible ?? true)) continue;
       // (a turned one is turned about its middle, where the still picture under it is drawn; moved, grown
       // and turned by its own animations so far as draw() shows it: its middle taken there, its size grown
       // and the animation's turn added to its own. A video is never mirrored, flipsFreely, nor its still picture)
       const w = Math.abs(sh.x2 - sh.x1), h = Math.abs(sh.y2 - sh.y1);
       let mid = { x: Math.min(sh.x1, sh.x2) + w / 2, y: Math.min(sh.y1, sh.y2) + h / 2 }, g = 1, rot = shapeTurn(sh);
+      // (what its own Fade, Wipe or Fly has done to it so far, as draw() shows the picture under it)
+      const run = st?.running, a = run?.anim, p = run ? (a!.exit ? 1 - run.p : run.p) : 1;
+      const alpha = Math.max(0, Math.min(1, (st?.emph?.alpha ?? 1) * (a?.effect === 'fade' ? p : 1)));
+      const own = { x: Math.min(sh.x1, sh.x2), y: Math.min(sh.y1, sh.y2) };
+      let wipe: Vec[] | undefined;
+      if (L && a?.effect === 'wipe' && w > 0 && h > 0) {
+        const r = wipeRect(L.box, a.from ?? 'bottom', p);
+        wipe = [{ x: r.x1, y: r.y1 }, { x: r.x2, y: r.y1 }, { x: r.x2, y: r.y2 }, { x: r.x1, y: r.y2 }]
+          .map((q) => turnAbout(q, mid, -rot)).map((q) => ({ x: (q.x - own.x) / w, y: (q.y - own.y) / h }));
+      }
+      const flying = !!L && a?.effect === 'fly';
+      if (flying) {
+        const off = flyOffset(L.box, a.from ?? 'bottom', this.page.size), f = a.exit ? ease(run!.p) : 1 - ease(run!.p);
+        mid = { x: mid.x + off.x * f, y: mid.y + off.y * f };
+      }
       const mv = this.motionIn((part) => part.sel.shapes.has(sh.id), done, fired, states);
       if (mv) {
         const q = turnAbout({ x: mv.c.x + (mid.x - mv.c.x) * mv.k, y: mv.c.y + (mid.y - mv.c.y) * mv.k }, mv.c, mv.rot);
@@ -530,7 +562,7 @@ export class SlideFrames {
       out.push({
         id: sh.id, media: sh.video,
         x: x + (mid.x - (w * g) / 2) * k, y: y + (mid.y - (h * g) / 2) * k, w: w * g * k, h: h * g * k,
-        ...(rot ? { rot } : {}),
+        ...(rot ? { rot } : {}), ...(alpha < 1 ? { alpha } : {}), ...(wipe ? { wipe } : {}), ...(flying ? { flying } : {}),
       });
     }
     return out;
@@ -542,7 +574,8 @@ export class SlideFrames {
    * picture, table or filled shape is drawn over it there.
    */
   mediaSpotAt(px: number, py: number, done: number, fired?: Map<string, { done: number; t: number }>, has: (s: MediaSpot) => boolean = () => true): MediaSpot | null {
-    const on = this.videoSpots(done, fired).filter((s) => onSpot(s, px, py) && has(s));
+    // (one its Transparency animation has made wholly see-through takes no click, as a shape made so)
+    const on = this.videoSpots(done, fired).filter((s) => s.alpha !== 0 && onSpot(s, px, py) && has(s));
     const videos = on.filter((s) => !s.media.audio);
     if (videos.length || !on.length) return videos[videos.length - 1] ?? null;
     const { x, y, k } = this.at, rank = this.stackRank();
@@ -576,7 +609,7 @@ export class SlideFrames {
     const p = { x: (px - x) / k, y: (py - y) / k };
     // (an oval's box has corners the oval isn't in: a click there is not on it)
     // (a picture, table or filled shape in front of a shape with an action covers it there: the click is the one in front's, as in PowerPoint)
-    const hits = this.shapesAt(p, done, fired).filter(({ s, q }) => (s.link && (s.kind !== 'oval' || shapeHit({ ...s, filled: true }, q, 0))) || covers(s, q)).map(({ s }) => s);
+    const hits = this.shapesAt(p, done, fired).filter(({ s, q }) => (s.link && (s.kind !== 'oval' || shapeHit({ ...s, filled: true }, q, 0))) || this.blocks(s, q, done, fired)).map(({ s }) => s);
     if (!hits.some((s) => s.link)) return null;
     const rank = hits.length > 1 ? this.stackRank() : new Map<string, number>();
     const top = hits.sort((a, b) => (rank.get(`shape:${a.id}`) ?? 0) - (rank.get(`shape:${b.id}`) ?? 0)).pop();
@@ -667,11 +700,16 @@ export class SlideFrames {
    */
   private placed(L: { part: Part; box: Rect }, e: Emph | undefined): Placed | null {
     return placedBy(e, L.box, this.page.size, () => {
-      // (the whole box: all its paragraphs)
+      // (the whole box: all its paragraphs, worked out once for each text box: this is asked for every paragraph at every frame and pointer move)
       const id = Math.min(...L.part.sel.captions);
-      return this.layers.filter((o) => o.part.para !== undefined && o.part.sel.captions.has(id)).reduce((b, o) => unionRect(b, o.box), L.box);
+      let b = this.wholeBoxes.get(id);
+      if (!b) this.wholeBoxes.set(id, (b = this.layers.filter((o) => o.part.para !== undefined && o.part.sel.captions.has(id)).reduce((r, o) => unionRect(r, o.box), L.box)));
+      return b;
     });
   }
+
+  /** The box around each text box played a paragraph at a time, by its id, once asked for. */
+  private readonly wholeBoxes = new Map<number, Rect>();
 
   /** Each shape's and text box's place in the drawing order, back (0) to front, keyed `shape:<id>` and `caption:<id>`, with each atom's and arrow's, `atom:<id>` and `arrow:<id>` (worked out once for each version of the slide). */
   private stackRank(): Map<string, number> {
@@ -1729,13 +1767,17 @@ export class Player {
   /** The videos already playing go along with their own animations while a step or a trigger's plays, `t` seconds into the step (where the view has them, as a canvas is looked round). */
   private followVideos(t: number, fired: Map<string, { done: number; t: number }>): void {
     if (![...this.vids.values()].some((v) => !v.media.audio)) return;
+    const gone = new Set(this.vids.keys());
     for (const s of this.current.videoSpots(this.done, fired, t).map((x) => this.fromFrame(x))) {
       const v = this.vids.get(s.id);
+      gone.delete(s.id);
       if (v && !v.media.audio) this.place(v.el, s);
     }
+    // (one gone out before the rest of its step has played is not left as its last frame had it)
+    for (const id of gone) { const v = this.vids.get(id)!; if (!v.media.audio) v.el.style.opacity = '0'; }
   }
 
-  private place(el: HTMLMediaElement, s: { x: number; y: number; w: number; h: number; rot?: number }): void {
+  private place(el: HTMLMediaElement, s: Omit<MediaSpot, 'id' | 'media'>): void {
     const full = el.dataset.full === '1';
     // (turned as the picture under it is, about its middle; full screen, not turned)
     el.style.transform = s.rot && !full ? `rotate(${s.rot}deg)` : '';
@@ -1745,22 +1787,26 @@ export class Player {
     el.style.height = `${full ? this.h : s.h}px`;
     el.style.objectFit = full ? 'contain' : 'fill';
     el.style.background = full ? '#000' : '';
-    el.style.clipPath = full ? '' : this.cutToSlide(s);
+    el.style.opacity = s.alpha !== undefined && !full ? String(s.alpha) : '';
+    const edge = full ? null : this.cutToSlide(s), wiped = full || !s.wipe ? null : s.wipe.map((q) => ({ x: q.x * s.w, y: q.y * s.h }));
+    const cut = wiped && edge ? clipConvex(wiped, edge) : wiped ?? edge;
+    // (none of it left: a cut with no area)
+    el.style.clipPath = cut ? `polygon(${(cut.length ? cut : [{ x: 0, y: 0 }]).map((q) => `${q.x.toFixed(1)}px ${q.y.toFixed(1)}px`).join(', ')})` : '';
   }
 
   /**
-   * On a canvas slide, where a view can have part of a video past the slide's own place on the screen:
+   * On a canvas slide, where a view can have part of a video past the slide's own place on the screen, and for one flying in or out:
    * the cut that keeps it inside, as the drawing is, in the video's own coordinates (it is turned after
    * it is cut). None when all of it is inside.
    */
-  private cutToSlide(s: { x: number; y: number; w: number; h: number; rot?: number }): string {
-    if (!this.deck.slides[this.i]?.canvas) return '';
+  private cutToSlide(s: { x: number; y: number; w: number; h: number; rot?: number; flying?: boolean }): Vec[] | null {
+    if (!s.flying && !this.deck.slides[this.i]?.canvas) return null;
     const size = this.deck.size, at = slidePlace(this.w, this.h, { size });
     const box = { x1: at.x, y1: at.y, x2: at.x + size.w * at.k, y2: at.y + size.h * at.k };
     const mid = { x: s.x + s.w / 2, y: s.y + s.h / 2 }, rot = s.rot ?? 0;
     const corners = (x1: number, y1: number, x2: number, y2: number): Vec[] => [{ x: x1, y: y1 }, { x: x2, y: y1 }, { x: x2, y: y2 }, { x: x1, y: y2 }];
-    if (corners(s.x, s.y, s.x + s.w, s.y + s.h).map((q) => turnAbout(q, mid, rot)).every((q) => q.x >= box.x1 - 0.5 && q.x <= box.x2 + 0.5 && q.y >= box.y1 - 0.5 && q.y <= box.y2 + 0.5)) return '';
-    return `polygon(${corners(box.x1, box.y1, box.x2, box.y2).map((q) => turnAbout(q, mid, -rot)).map((q) => `${(q.x - s.x).toFixed(1)}px ${(q.y - s.y).toFixed(1)}px`).join(', ')})`;
+    if (corners(s.x, s.y, s.x + s.w, s.y + s.h).map((q) => turnAbout(q, mid, rot)).every((q) => q.x >= box.x1 - 0.5 && q.x <= box.x2 + 0.5 && q.y >= box.y1 - 0.5 && q.y <= box.y2 + 0.5)) return null;
+    return corners(box.x1, box.y1, box.x2, box.y2).map((q) => turnAbout(q, mid, -rot)).map((q) => ({ x: q.x - s.x, y: q.y - s.y }));
   }
 
   private play(v: { el: HTMLMediaElement; media: Media }): void {

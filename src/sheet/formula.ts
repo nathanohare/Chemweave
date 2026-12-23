@@ -3,7 +3,7 @@
 // copying a formula shifts its relative references, inserting or deleting rows and columns
 // moves every reference that points past them, and renaming a sheet renames references to it.
 
-import { CellRef, MAX_COLS, MAX_ROWS, colIndex, colName, formatCellRef, parseCellRef, quoteSheet } from './refs';
+import { CellRef, MAX_COLS, MAX_ROWS, colIndex, colName, formatCellRef, parseCellRef, quoteSheet, quoteSheets } from './refs';
 
 /** A reference as written: one cell, a block of cells, or whole columns (A:C). */
 export interface RefToken {
@@ -151,8 +151,9 @@ function readRef(src: string, i: number): { ref: RefToken; end: number } | null 
     j = k + 2;
   } else {
     // (accented, Greek and other letters too: Excel doesn't quote Übersicht!A1)
-    const m = /^([\p{L}_][\p{L}\p{M}\p{Nd}_.]*)!/u.exec(src.slice(j));
-    if (m) { sheet = m[1]; j += m[0].length; }
+    // (and a 3-D reference's first and last sheet, Jan:Mar!B1, where the first isn't a cell: A1:Mar!B1)
+    const m = /^([\p{L}_][\p{L}\p{M}\p{Nd}_.]*(?::[\p{L}_][\p{L}\p{M}\p{Nd}_.]*)?)!/u.exec(src.slice(j));
+    if (m && !(m[1].includes(':') && parseCellRef(m[1].slice(0, m[1].indexOf(':'))))) { sheet = m[1]; j += m[0].length; }
   }
   const s = src.slice(j);
   // Sheet2!#REF!: a reference to cells that are gone, as refText writes it (and Excel saves it)
@@ -188,9 +189,15 @@ function readRef(src: string, i: number): { ref: RefToken; end: number } | null 
   return null;
 }
 
+/** A reference's sheet part as Excel writes it: a 3-D reference's two sheets quoted only where either needs it (Jan:Mar, 'Run 1:Run 3'). */
+function sheetText(sheet: string): string {
+  const at = sheet.includes('[') ? -1 : sheet.indexOf(':');
+  return at < 0 ? quoteSheet(sheet) : quoteSheets(sheet.slice(0, at), sheet.slice(at + 1));
+}
+
 /** A reference written out again. */
 export function refText(r: RefToken): string {
-  const pre = r.sheet !== undefined ? `${quoteSheet(r.sheet)}!` : '';
+  const pre = r.sheet !== undefined ? `${sheetText(r.sheet)}!` : '';
   if (r.broken) return `${pre}#REF!`;
   if (r.kind === 'cell') return pre + formatCellRef(r.a) + (r.spill ? '#' : '');
   if (r.kind === 'cols') return `${pre}${r.a.absCol ? '$' : ''}${colName(r.a.col)}:${r.b!.absCol ? '$' : ''}${colName(r.b!.col)}`;
@@ -525,18 +532,37 @@ export function qualifyRefs(text: string, sheet: string): string {
   return mapRefs(text, (r) => (r.sheet === undefined ? { ...r, sheet } : r));
 }
 
-/** A formula after a sheet is deleted: what it pointed at on that sheet is #REF! (a new sheet of the same name is not what it meant). */
-export function breakSheetInFormula(text: string, name: string): string {
-  return mapRefs(text, (r) => (r.sheet !== undefined && r.sheet.toLowerCase() === name.toLowerCase() && !r.broken ? { ...r, broken: true } : r));
+/** A formula after a sheet is deleted: what it pointed at on that sheet is #REF! (a new sheet of the same name is not what it meant). `order`: the sheets as they stood before, for 3-D references. */
+export function breakSheetInFormula(text: string, name: string, order: readonly string[] = []): string {
+  const gone = name.toLowerCase();
+  return mapRefs(text, (r) => {
+    if (r.sheet === undefined || r.broken) return r;
+    if (r.sheet.toLowerCase() === gone) return { ...r, broken: true };
+    // (a 3-D reference that began or ended at it: at the next sheet inside its span, as in Excel)
+    const place = (n: string) => order.findIndex((x) => x.toLowerCase() === n.toLowerCase());
+    const at = elsewhere(r.sheet) || place(r.sheet) >= 0 ? -1 : r.sheet.indexOf(':');
+    if (at < 0) return r;
+    const ends = [r.sheet.slice(0, at), r.sheet.slice(at + 1)], i = place(ends[0]), j = place(ends[1]);
+    if (!ends.some((n) => n.toLowerCase() === gone)) return r;
+    // (nor is there a span left when its other end is no sheet)
+    if (i < 0 || j < 0 || i === j) return { ...r, broken: true };
+    const step = Math.sign(j - i), a = order[ends[0].toLowerCase() === gone ? i + step : i], b = order[ends[1].toLowerCase() === gone ? j - step : j];
+    return { ...r, sheet: a === b ? a : `${a}:${b}` };
+  });
 }
+
+/** Whether a reference's sheet part names a file ([1]Jan, or with its folder; a sheet's own name holds none of these). */
+const elsewhere = (sheet: string): boolean => /[[\\/]/.test(sheet);
 
 /**
  * A reference's sheet part with its sheets renamed (`to` gives a sheet's new name, or undefined): the one sheet it
- * names, or the first and last of a 3-D reference's (Jan:Mar!B2; a sheet's own name holds no colon).
+ * names, or the first and last of a 3-D reference's (Jan:Mar!B2; a sheet's own name holds no colon). A sheet of
+ * another workbook ([1]Jan:Mar, or with its folder) is not one of these.
  */
 export function renamedSheetPart(sheet: string, to: (name: string) => string | undefined): string {
   const one = to(sheet);
   if (one !== undefined) return one;
+  if (elsewhere(sheet)) return sheet;
   const at = sheet.indexOf(':');
   if (at < 0) return sheet;
   const a = sheet.slice(0, at), b = sheet.slice(at + 1);
