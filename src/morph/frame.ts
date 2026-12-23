@@ -504,7 +504,7 @@ function still(sc: MScene, key: (k: string) => string, grp: (bid: string) => str
       out.boxes.set(key(n.key), { rects: L.boxes.map((r) => shiftR(r, n.p)), ink: L.ink.map((k) => placeInk(k, n.p)), margin: L.margin, alpha: 1, at: n.p });
     }
   }
-  for (const n of sc.nodes.values()) putSign(out.boxes.get(key(n.key)), n.charge?.sign, n.p, 1);
+  for (const n of sc.nodes.values()) putSign(out.boxes.get(key(n.key)), n.charge?.sign ?? n.label?.sign, n.p, 1);
   for (const n of sc.nodes.values()) { drawCharge(out.texts, n, n.p, 1); drawDots(out.texts, n, n.p, 1); drawHMark(out.marks, n, n.p, 1); }
   for (const ring of sc.circles) out.rings.push(circleOf(sc, ring, P, 1));
   for (const chain of sc.arcs) out.arcs.push(arcOf(sc, chain, P, 1));
@@ -857,6 +857,13 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
     if (!same) pushCharge(nb, PB, fadeIn);
     if (!same || !ca.sign) putSign(boxes.get(kb(b)), nb.charge.sign, PB.get(b)!, fadeIn);
   }
+
+  // (a charge typed in a label comes and goes with the label, and stays with one that is in both)
+  for (const [a, na] of A.nodes) {
+    const b = nmap.get(a), other = b !== undefined ? B.nodes.get(b)!.label : null;
+    putSign(boxes.get(ka(a)), na.label?.sign, PA.get(a)!, other?.sign && other.canon === na.label?.canon ? 1 : fadeOut);
+  }
+  for (const [b, nb] of B.nodes) putSign(boxes.get(kb(b)), nb.label?.sign, PB.get(b)!, fadeIn);
 
   // ---- radical dots: as the charges, travelling with their atom, or fading where the radical comes or goes
   const pushDots = (n: MNode, P: Map<string, Vec>, alpha: number, other?: MNode) => {

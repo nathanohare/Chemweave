@@ -90,20 +90,26 @@ export function labelInk(layout: Pick<LabelLayout, 'runs' | 'boxes'>): (Ink | nu
   return layout.runs.map((r, i) => runInk(r, layout.boxes[i].x2 - layout.boxes[i].x1));
 }
 
+/** How far from the atom the letters of a centered label stop its bonds, as a part of the label's size (a bond is about 1.4 long). */
+const CENTRED_REACH = 1.1;
+
 /**
  * The ink a bond from the atom stops at: the piece of the label on the atom, and any other full-size
  * letters within `margin` of the atom (the A and the B of a centered "A B"). The rest of the label is laid out clear of the
  * bonds where it can be; where it can't (the 13 of a ¹³C with a bond from the left, a CO2 between two
  * bonds) a bond cut past all of it would all but disappear. With the atom in a gap between two pieces,
- * the ones on either side of it.
+ * the ones on either side of it. A centered label ("IO" with its middle on the atom) has every letter there: the atom
+ * is on none of them in particular, and a bond from the I's side stops at the I. Letters
+ * further out than CENTRED_REACH are left out, as a bond of the usual length would be cut to nothing by them.
  */
 export function ownInk(layout: LabelLayout, margin: number): Ink[] {
-  const inks = labelInk(layout), { runs, boxes } = layout;
-  const on = (i: number, m: number) => { const b = boxes[i]; return !!inks[i] && i !== layout.charge && b.x1 <= m && b.x2 >= -m && b.y1 <= m && b.y2 >= -m; };
+  const inks = labelInk(layout), { runs, boxes } = layout, sign = layout.charge ?? layout.typedCharge;
+  const on = (i: number, m: number) => { const b = boxes[i]; return !!inks[i] && i !== sign && b.x1 <= m && b.x2 >= -m && b.y1 <= m && b.y2 >= -m; };
   const all = runs.map((_, i) => i), full = Math.max(0, ...runs.map((r) => r.size));
-  const own = all.filter((i) => on(i, runs[i].size > 0.99 * full ? Math.max(margin, 1e-6) : 1e-6));
+  const near = (i: number) => !!layout.centred && !!inks[i] && i !== sign && Math.max(-boxes[i].x1, boxes[i].x2) <= CENTRED_REACH * full;
+  const own = all.filter((i) => near(i) || on(i, runs[i].size > 0.99 * full ? Math.max(margin, 1e-6) : 1e-6));
   if (!own.length) {
-    const line = all.filter((i) => inks[i] && i !== layout.charge && boxes[i].y1 <= margin && boxes[i].y2 >= -margin);
+    const line = all.filter((i) => inks[i] && i !== sign && boxes[i].y1 <= margin && boxes[i].y2 >= -margin);
     const left = line.filter((i) => boxes[i].x2 < 0).sort((a, b) => boxes[b].x2 - boxes[a].x2)[0];
     const right = line.filter((i) => boxes[i].x1 > 0).sort((a, b) => boxes[a].x1 - boxes[b].x1)[0];
     for (const i of [left, right]) if (i !== undefined) own.push(i);
