@@ -24,7 +24,7 @@ import { defaultTabOf, flatRuns, drawingOwnSize, nestedTables, BOX_PAD, LINE_NUM
 import { pageNumText, samePaper, sectionOfParas, sectionsOf } from './sections';
 import { bibliography, type BibEntry } from './references';
 import { emptyTof, tocLevelStyle, tocLines, tocWithLeftOut, tofEntries, type TocEntry } from './toc';
-import { EMPTY_INDEX, emptyToa, indexItems, listLines, markedPlaces, toaItems, type ListItem } from './index-toa';
+import { EMPTY_INDEX, emptyToa, indexItems, indexSep, listLines, markedPlaces, toaItems, type ListItem } from './index-toa';
 import { ALL_MARKUP, changesIn, documentColours, goneInView, hasChanges, hasChangesAnywhere, showChanges, type Change, type ReviewView } from './revisions';
 import { maxOf } from '../io/min-max';
 import { layoutMath, type MathBox } from './math';
@@ -406,10 +406,11 @@ function stackFloats(objects: PlacedObject[], t: DocText): void {
 /**
  * Ink placed from its page's edges and anchored in a later line of a paragraph that began on an earlier
  * page: on the page that line is on, where it was drawn (other figures go with the paragraph's first line).
- * A drawing over or under the text that is placed past its page's edges is on the page that far on, as ink is.
+ * A drawing over or under the text that is placed past its page's edges is on the page that far on, as ink is, and so is
+ * a picture that says so (Float.past).
  */
 function placeInk(objects: PlacedObject[], t: DocText, lines: LaidLine[], pages: PageBox[]): void {
-  const over = (o: PlacedObject) => (o.wrap === 'front' || o.wrap === 'behind') && t.objects[o.id]?.kind === 'drawing';
+  const over = (o: PlacedObject) => (o.wrap === 'front' || o.wrap === 'behind') && (t.objects[o.id]?.kind === 'drawing' || (t.objects[o.id]?.kind === 'picture' && floatOf(t.objects[o.id])?.past));
   const at = objects.some((o) => o.wrap && (isInk(t.objects[o.id]) || over(o))) ? objectOffsets(t.runs) : null;
   if (!at) return;
   objects.forEach((o, i) => {
@@ -893,14 +894,14 @@ export class DocLayouter {
     const blockLook = (id: number) => {
       const o = t.objects[id];
       if (o?.kind === 'toc') return [id, o.levels, !!o.noLinks, Array.from({ length: Math.min(9, o.levels) }, (_, i) => tocLevelStyle(t, o, i + 1) ?? null)];
-      return [id, o?.kind === 'index' ? [!!o.right, !!o.letters] : o?.kind === 'toa' ? [o.cat, !!o.passim] : o?.kind === 'tof' ? o.name : 0];
+      return [id, o?.kind === 'index' ? [!!o.right, !!o.letters, o.sep] : o?.kind === 'toa' ? [o.cat, !!o.passim] : o?.kind === 'tof' ? o.name : 0];
     };
     const isBib = (r: { obj?: number }) => r.obj !== undefined && ['bib', 'toc', 'tof', 'index', 'toa'].includes(t.objects[r.obj]?.kind);
     const blockLines = (id: number, st: NamedStyle, ps: ParaStyle, wrap: number): LaidLine[] | null => {
       const o = t.objects[id];
       if (o?.kind === 'toc') return tocLines(tocs.get(o.levels) ?? [], pageOf, st, ps.line, wrap, this.deps.measure, undefined, true, (n) => tocLevelStyle(t, o, n), !o.noLinks, this.tab);
       if (o?.kind === 'tof') return tocLines(tofs.get(o.name) ?? [], pageOf, st, ps.line, wrap, this.deps.measure, emptyTof(o.name), false, undefined, true, this.tab);
-      if (o?.kind === 'index') return listLines(listOf(o), st, ps.line, wrap, this.deps.measure, EMPTY_INDEX, !!o.right, this.tab);
+      if (o?.kind === 'index') return listLines(listOf(o), st, ps.line, wrap, this.deps.measure, EMPTY_INDEX, !!o.right, this.tab, indexSep(o));
       // (a category's heading with nothing marked under it is empty too: its words on what to do)
       if (o?.kind === 'toa') { const items = listOf(o); return listLines(items.some((i) => i.level) ? items : [], st, ps.line, wrap, this.deps.measure, emptyToa(o.cat), true, this.tab); }
       if (o?.kind !== 'bib') return null;

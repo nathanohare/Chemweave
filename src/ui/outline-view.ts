@@ -5,7 +5,7 @@
 // Click a slide's number to edit that slide. Bold, italic, underline and sub- and superscripts
 // show as on the slide, and Ctrl+B, Ctrl+I and Ctrl+U set them, as in PowerPoint's outline.
 
-import type { Deck } from '../deck/deck';
+import { firstSlideNumber, type Deck } from '../deck/deck';
 import type { Doc } from '../model';
 import { applyOutline, holdOutline, outlineLooks, outlineRuns, outlineText, parseOutline, slideOutline, type OutlineLine, type OutlineLook, type TitleKept } from '../deck/outline';
 import { RichInput } from './rich-input';
@@ -243,14 +243,15 @@ export class OutlineView {
       const num = document.createElement('button');
       num.type = 'button';
       num.className = 'ol-num';
-      num.textContent = `${i + 1}`;
-      num.title = `Edit slide ${i + 1}${s.hidden ? ' (hidden in the show)' : ''}`;
+      const no = i + firstSlideNumber(d.settings);
+      num.textContent = `${no}`;
+      num.title = `Edit slide ${no}${s.hidden ? ' (hidden in the show)' : ''}`;
       num.addEventListener('click', () => this.hooks.go(i));
       const col = document.createElement('div');
       col.className = 'ol-col';
-      const title = new OutlineBox('ol-title', `Slide ${i + 1} title`, o.title === null ? '(this layout has no title)' : 'Title', o.title === null, true);
+      const title = new OutlineBox('ol-title', `Slide ${no} title`, o.title === null ? '(this layout has no title)' : 'Title', o.title === null, true);
       title.show(text.title, text.titleLooks);
-      const body = new OutlineBox('ol-body', `Slide ${i + 1} text`, o.body === null ? '(no text placeholder)' : 'Text', o.body === null, false);
+      const body = new OutlineBox('ol-body', `Slide ${no} text`, o.body === null ? '(no text placeholder)' : 'Text', o.body === null, false);
       body.show(text.body, text.bodyLooks);
       this.rows[i] = { title, body, doc, version: doc.version };
       body.spellcheck = true;

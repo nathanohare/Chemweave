@@ -76,7 +76,7 @@ function formulaPieces(m: Found): Run[] {
 
 /** Subscripts in formulas (CDCl3 → CDCl₃, Na2SO4, Et3N) and deuterated solvents (DMSO-d6 → DMSO-d₆). */
 export function formatChemistry(runs: readonly Run[], leave: Leave = NO_WORDS): Run[] {
-  let out = split(runs, (t) => allMatches(DEUTERATED, t).filter((m) => !leave.words.has(m.groups[0].toLowerCase().replace(/[‐‑]/g, '-'))),
+  let out = split(runs, (t) => allMatches(DEUTERATED, t).filter((m) => !leave.words.has(m.groups[0].toLowerCase().replace(/[‐‑–]/g, '-'))),
     // (the hyphen as written: a non-breaking one stays non-breaking)
     (m) => [R(`${m.groups[1]}${m.groups[0].charAt(m.groups[1].length)}`), R('d', { italic: true }), R(m.groups[2], { valign: 'sub' })]);
   out = split(out, (t) => allMatches(DEUTERATED_PREFIX, t), (m) => [R('d', { italic: true }), R(m.groups[1], { valign: 'sub' }), R(m.groups[0].slice(-1))]);
@@ -93,7 +93,7 @@ export function plainWhereFormatted(t: string, leave: Leave = NO_WORDS): string 
   // (one UTF-16 unit for each subscript digit, so the places of `plain` are the text's)
   const plain = t.replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080));
   const out = t.split('');
-  const found = [...allMatches(DEUTERATED, plain).filter((m) => !leave.words.has(m.groups[0].toLowerCase().replace(/[‐‑]/g, '-'))), ...allMatches(DEUTERATED_PREFIX, plain)];
+  const found = [...allMatches(DEUTERATED, plain).filter((m) => !leave.words.has(m.groups[0].toLowerCase().replace(/[‐‑–]/g, '-'))), ...allMatches(DEUTERATED_PREFIX, plain)];
   for (const m of found) for (let i = m.start; i < m.end; i++) out[i] = plain[i];
   return out.join('');
 }

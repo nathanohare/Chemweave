@@ -5,7 +5,6 @@ Fixed: Spreadsheet: Feb 29 typed without a year is accepted as a date limit in a
 Fixed: Spreadsheet: Fill gives a typed cell back to its property column also when the column is filled together with others, or when only a structure lies below.
 Fixed: Spreadsheet: Pasting (Paste Special too) a property column's own formula over a typed cell gives the cell back to the column, so it follows later changes of the column.
 Fixed: Spreadsheet: Merge & Center says that only one link is kept when the upper left cell's link and another cell's meet.
-Fixed: Spreadsheet: Home and Ctrl+Home go to the first cell shown when the first rows or columns are hidden.
 Fixed: Spreadsheet: Replace names the sheet of the cell it changed when the next match is on another sheet.
 Fixed: Spreadsheet: Messages about a single row say "1 row", in filters, Advanced Filter, Sort and dashboards.
 Fixed: Spreadsheet: Moving Average refuses an interval that is not a whole number, such as 2.5, instead of cutting it to 2.

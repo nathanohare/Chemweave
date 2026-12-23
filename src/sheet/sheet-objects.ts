@@ -39,6 +39,8 @@ export interface SheetObject {
   geo?: string;
   /** Ink's transparency, 0 to 1. */
   clear?: number;
+  /** The pen ink was drawn with, where its transparency doesn't say it (design/ink.ts, pagePenOf). */
+  pen?: 'pen' | 'highlighter';
   /** Pictures: a data: URL (PNG, JPEG, GIF or BMP). */
   src?: string;
   /**
