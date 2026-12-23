@@ -670,11 +670,11 @@ export class DocLayouter {
 
   /** The page number of each table's rows and of each text box in a layout. */
   innerPagesOf(t: DocText, lay: DocLayout): InnerPages {
-    const out = new Map<string, string>();
-    const number = (page: number): string => lay.pages[page]?.number ?? '';
-    for (const [id, tb] of lay.tables) tb.rows.forEach((row, r) => out.set(innerPageKey(id, r), number(row.page)));
-    for (const o of lay.objects) if (t.objects[o.id]?.kind === 'textbox') out.set(innerPageKey(o.id), number(o.page));
-    return out;
+    const out = new Map<string, string>(), sheets = new Map<string, number>();
+    const put = (key: string, page: number): void => { out.set(key, lay.pages[page]?.number ?? ''); sheets.set(key, page); };
+    for (const [id, tb] of lay.tables) tb.rows.forEach((row, r) => put(innerPageKey(id, r), row.page));
+    for (const o of lay.objects) if (t.objects[o.id]?.kind === 'textbox') put(innerPageKey(o.id), o.page);
+    return Object.assign(out, { sheets: { inner: sheets, paras: lay.paraTops.map((pt) => pt.page) } });
   }
 
   /**
@@ -880,7 +880,7 @@ export class DocLayouter {
     // the indexes' and tables of authorities' lines, each kind asked for worked out once
     // (an entry in an endnote is on the endnote's page, as Word lists it; one in deleted text this view hides is not listed)
     const lists = new Map<string, ListItem[]>();
-    const markPage = (p: number, end?: number, at?: InnerPlace) => (end !== undefined ? this.notePages.get(end) : undefined) ?? placed(p, at);
+    const markPage = Object.assign((p: number, end?: number, at?: InnerPlace) => (end !== undefined ? this.notePages.get(end) : undefined) ?? placed(p, at), { sheet: placed.sheet });
     const gone = this.goneOf(t);
     const listOf = (o: Extract<DocObject, { kind: 'index' | 'toa' }>): ListItem[] => {
       const k = o.kind === 'index' ? `i${o.letters ? 1 : 0}` : `a${o.cat}${o.passim ? 'p' : ''}`;
