@@ -76,7 +76,7 @@ import { CasMemory, readCas, casTypoMessage, structureForCas, casForStructure, t
 import { casHtml, casRuns, type CasState } from './ui/cas-panel';
 import { pubchemHtml, pubchemRuns, type PubChemState } from './ui/pubchem-panel';
 import { NMR_DESKTOP_ONLY, NmrCommandNotes, nmrCommandBlock, nmrCommandTitle } from './ui/nmr-command';
-import { endnotePages, goneAsShown, pageTotals, paragraphPages } from './document/doc-file';
+import { endnotePages, goneAsShown, innerPages, pageTotals, paragraphPages } from './document/doc-file';
 import { hasChangesAnywhere, reviewAuthor, setReviewAuthor, type ReviewView } from './document/revisions';
 import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
 import { paintCanRun, clearCanRun, cantRun, fullCheckButton, menuAsksLazily } from './ui/can-run';
@@ -92,10 +92,10 @@ import { analysisPrefs, setAnalysisPrefs, onAnalysisPrefs, parseAnalysisPrefs, c
 import { newCalc } from './chem/bench';
 import { dragRow } from './ui/row-drag';
 import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type AnalysisSettingsHost } from './ui/analysis-settings';
-import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
+import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, withNotes, countedRow, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, placeUnderText, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
-import { repeatGroups, expandNumbered, speciesDrawnOut, hasNumbered, movedCuts, labelBrackets, pairsOf, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, REPEAT_LEFT_SMILES, type RepeatGroup } from './chem/polymer';
+import { repeatGroups, expandNumbered, speciesDrawnOut, hasNumbered, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup } from './chem/polymer';
 import { rGroupsOf, rowMolfiles, rowNumbers, rGroupCells, rowsForLabels, rowMasses, type RowMass } from './chem/rgroup';
 import { genericSites, genericNamesOf, combinations, buildVariant, variantMolfile, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
 import { rGroupGrid, type RGroupRow } from './ui/rgroup-grid';
@@ -135,13 +135,14 @@ import { askLink, followLink, setLinkHost, type LinkPlace } from './ui/links-ui'
 import type { LigandLibraryWindow } from './ui/ligand-library';
 import { SHOW_JUMPS, jumpOutsideShow, SHOW_TOOLS, cellOfLink, keyOfLink, linkSpans, removeLink, retypedLink, setLink, slideOfLink } from './links';
 import { mayOpenObject } from './ui/confirm';
-import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, sameFile, readStamped, readRef, saveFileDialog, writeFile, fileThereAlready, showError, baseName, readPath, withExtension, setEmbeddedWriter, fileMissing, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, SLIDES_PICK, WORD_PICK, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, saveQuestionOpen, type FileType } from './io/files';
+import { saveCopy, setOpenFiles } from './io/save-copy';
+import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, sameFile, readStamped, readRef, saveFileDialog, writeFile, fileThereAlready, showError, baseName, extensionOf as fileExtension, readPath, withExtension, setEmbeddedWriter, fileMissing, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, SLIDES_PICK, WORD_PICK, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, saveQuestionOpen, type FileType } from './io/files';
 import { writeTiff } from './render/tiff';
 import { itemsToEps } from './render/eps';
 import { GLOW_TRANSPARENCY } from './render/shape-fx';
 import { Workspace, Tab, masterLabelsReady, MODE_NAMES, counted, drawingCounts, type SaveHow } from './workspace';
 import { LiveLink, siTabProblem, tabNamed, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
-import { shownFragments, shownProblems, withoutHidden } from './live/visible';
+import { isHidden, shownFragments, shownProblems, withoutHidden } from './live/visible';
 import { assistantIonsEach, structuresSmiles } from './chem/assistant-smiles';
 import { edgeTargets, paintedObjects, rightOfEverything } from './live/painted';
 import { drawnAtomIds } from './editor/frames';
@@ -222,7 +223,7 @@ import { Backstage, addFileTabs } from './ui/backstage';
 import { fileViewSections, MNEMONIC_SECTIONS, renderFileSection, sectionShows, type FileSectionSpec } from './ui/file-view-pages';
 import { SmartPane } from './ui/smart-pane';
 import { commandDef } from './commands/registry';
-import { commentPagesSvg, handoutLayout, handoutSetup, handoutPageSvg, notesPageSize, notesPageSvg, outlinePagesSvg, type HandoutSetup } from './deck/notes-pages';
+import { commentPagesSvg, handoutLayout, handoutSetup, handoutPageSvg, notesPageSize, notesPagesSvg, outlinePagesSvg, type HandoutSetup } from './deck/notes-pages';
 import { OutlineView } from './ui/outline-view';
 import { pasteChoices } from './ui/paste-options';
 import { NotesPageView, editHandoutMaster, editNotesMaster } from './ui/notes-page-view';
@@ -344,7 +345,7 @@ import { installTouchUi, keypadShowing, setTouchMode, showKeypad, touchMode, tou
 import { FeedbackDialog } from './ui/feedback-dialog';
 import { addRecent, removeRecent, recentLabel } from './recent';
 import { canKeepHandles, forgetHandles, handleFor, isHandleEntry, keepHandle } from './recent-handles';
-import { groupWarnings } from './ui/warning-groups';
+import { groupWarnings, type WarningItem } from './ui/warning-groups';
 import { NameReader, captionName, attachmentAtoms, cxNotes } from './chem/names';
 import { Model3dBuilder } from './chem/model3d';
 import { StructureNamer, confirmedName, nameRuns, namedWithStereoGroups, type NameTools } from './chem/namer';
@@ -468,8 +469,9 @@ import { finishForUpdate, LIBRARY_CLOSE_MS, libraryMayClose } from './library/cl
 import { measuredReports } from './library/saved-reports';
 import { compoundBySmiles, newId, noteMentions, unreadNote, type LibCompound, type LibSpectrum } from './library/library';
 import { fetchPubmed, parseZoteroLink } from './library/online';
-import { libraryForms, libraryPart, numberedLeft, saltMolfile, slideDrawings, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, type Found, type LibraryForms, type Spot, type FileReaders } from './library/structures';
+import { libraryForms, libraryPart, numberedLeft, saltMolfile, slideDrawings, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, SEARCHED_EXTENSIONS, type Found, type LibraryForms, type Spot, type FileReaders } from './library/structures';
 import { FileScans } from './library/file-scan';
+import { onAnotherComputer } from './io/network-place';
 import { engineSmiles, parseIndex, indexText } from './library/file-index';
 import { libraryHolder } from './ui/library-refs';
 import type { CompoundLibraryWindow, CompoundLibraryHost, StructureIn } from './ui/compound-library';
@@ -903,7 +905,7 @@ const TOOL_GROUPS: ToolbarItem[][] = [
     WEDGES,
     DASHES,
     HAPTO_TOOLS,
-    { name: 'chain', title: 'Chain: drag to draw a zig-zag chain, or click to type how many atoms (Alt+click: the same number again)' },
+    { name: 'chain', title: 'Chain: drag to draw a zig-zag chain, or click to type how many atoms (Alt+click: the same number again; Alt+drag: 15° steps)' },
   ],
   // the everyday tools next, where they show without scrolling
   [
@@ -3298,17 +3300,17 @@ function conformerTools(molblock: string): ConformerTools {
       const one: FileType = { description: what, extension: ext, mime: 'text/plain' };
       const zip: FileType = { description: `${what} files (zip)`, extension: 'zip', mime: 'application/zip' };
       const single = files.length === 1;
-      const target = await saveFileDialog(single ? files[0].name : files[0].name.replace(/_conf\d+\.\w+$/, '') + `_${ext}.zip`, single ? one : zip).catch(async (e) => { await showError(String(e)); return null; });
-      if (!target) return null;
-      try {
-        if (single) await writeFile(target.ref, target.name, files[0].text, one);
-        else await writeFile(target.ref, target.name, zipSync(Object.fromEntries(files.map((f) => [f.name, new TextEncoder().encode(f.text)]))), zip);
-        flash(`Saved ${target.name}.`);
-        return target.name;
-      } catch (e) {
-        await showError(`Could not save ${target.name}: ${String(e)}`);
-        return null;
-      }
+      return saveCopy(single ? files[0].name : files[0].name.replace(/_conf\d+\.\w+$/, '') + `_${ext}.zip`, single ? one : zip, async (target) => {
+        try {
+          if (single) await writeFile(target.ref, target.name, files[0].text, one);
+          else await writeFile(target.ref, target.name, zipSync(Object.fromEntries(files.map((f) => [f.name, new TextEncoder().encode(f.text)]))), zip);
+          flash(`Saved ${target.name}.`);
+          return target.name;
+        } catch (e) {
+          await showError(`Could not save ${target.name}: ${String(e)}`);
+          return null;
+        }
+      });
     },
   };
 }
@@ -4683,8 +4685,8 @@ async function assistantItems(): Promise<SendItem[] | null> {
     const sel = docMode.selectedText().trim();
     if (sel) items.push({ id: 'text', ...cappedText('the selected text', sel, TEXT_CAP.selection), on: true });
     const all = docMode.documentText();
-    // (ticked only when chosen in Settings > AI Model: a whole document is a large request)
-    if (all.trim()) items.push({ id: 'document', ...cappedText('the whole document\'s text', all, TEXT_CAP.document), on: !sel && aiPrefs.sendDocument === true });
+    // (on only when chosen, in Settings > AI Model or for this file in the Assistant, which decides it: a whole document is a large request)
+    if (all.trim()) items.push({ id: 'document', ...cappedText('the whole document\'s text', all, TEXT_CAP.document), on: false });
     return items;
   }
   if (mode === 'sheet') {
@@ -6165,7 +6167,7 @@ async function nameToStructure(): Promise<void> {
   const found: { cap: Caption; name: string; mb: string; attach: number[] }[] = [];
   const problems: { name: string; why: string }[] = [], notes: string[] = [];
   // (the name reader may load first, or PubChem be asked: up to 10 s, while another tab can come up)
-  const here = sameDrawing(caps.length > 1 ? 'The structures' : 'The structure');
+  const here = sameDrawing(`Adding the structure${caps.length > 1 ? 's' : ''}`, 'done');
   for (const cap of caps) {
     const name = captionName(cap.runs.map((r) => r.text).join(''));
     const got = await nameToMolfile(name);
@@ -6278,10 +6280,10 @@ async function saveAiGuide(): Promise<void> {
   const MARKDOWN: FileType = { description: 'Markdown text', extension: 'md', mime: 'text/markdown' };
   try {
     const { guideToCopy, loadAiGuide, AI_GUIDE_FILE_NAME } = await import('./si/ai-guide');
-    const target = await saveFileDialog(AI_GUIDE_FILE_NAME, MARKDOWN);
-    if (!target) return;
-    await writeFile(target.ref, target.name, guideToCopy(await loadAiGuide()), MARKDOWN);
-    flash(`Saved ${target.name}: give it to your AI assistant, with where your files are.`);
+    await saveCopy(AI_GUIDE_FILE_NAME, MARKDOWN, async (target) => {
+      await writeFile(target.ref, target.name, guideToCopy(await loadAiGuide()), MARKDOWN);
+      flash(`Saved ${target.name}: give it to your AI assistant, with where your files are.`);
+    }, (e) => { throw e; });
   } catch (e) {
     await showError(`The guide could not be saved: ${e instanceof Error ? e.message : String(e)}`);
   }
@@ -6742,7 +6744,7 @@ const sheetFiles: SheetFileDeps = {
 };
 
 /** Pictures of a document's drawings for Word files (300 dots to the inch), as the command line makes them too (src/io/office-options.ts). */
-const docFiles: DocxDeps = docxDepsWith(officePictures('docx'), (t) => paragraphPages.get(t), (t) => pageTotals.get(t), (t) => endnotePages.get(t), goneAsShown);
+const docFiles: DocxDeps = docxDepsWith(officePictures('docx'), (t) => paragraphPages.get(t), (t) => pageTotals.get(t), (t) => endnotePages.get(t), goneAsShown, (t) => innerPages.get(t));
 
 /**
  * A Word file written outside File ▸ Save (an open document taken into an SI project, an SI
@@ -6925,14 +6927,15 @@ const ws: Workspace = new Workspace(doc, {
     `Some features in your workbook might be lost if you save ${name} as ${kind === 'csv' ? 'CSV' : 'an SD file'}: ${lost} would be left out.`, [
     { value: 'cancel' as const, label: 'Cancel' }, { value: 'keep' as const, label: 'Keep Current Format' }, { value: 'save-as' as const, label: 'Save As…', primary: true },
   ], 'cancel', `${kind === 'csv' ? 'A CSV file keeps only the values' : 'An SD file keeps only the structures and values'} of the sheet showing. Save As saves an Excel workbook (.xlsx), which keeps everything.`),
+  focused: () => focusTab(),
   secure: (tabs) => {
     if (keepPrefs.recoveryMinutes <= 0) return;
     void keeper.copyNow().catch(() => {});
     for (const t of tabs) if (t.si) void copySiWeb(t);
   },
-  replaced: (name) => askChoice('File Replaced', `${name}, the file open in this tab, was just replaced by a Save As. What this tab holds is in no file now: save it under another name, or discard it.`, [
+  replaced: (name) => askChoice('File Replaced', `${name} is open in a tab, and was just replaced by what you saved. What the tab holds is in no file now: save it under another name, or discard it.`, [
     { value: 'discard' as const, label: 'Discard', careful: true }, { value: 'save' as const, label: 'Save As…', primary: true },
-  ], '', 'The browser replaces a file as soon as it is chosen in its Save window. Discard closes this tab without saving it.'),
+  ], '', 'The browser replaces a file as soon as it is chosen in its Save window. Discard closes the tab without saving it.'),
   excelLimit: async (name) => (await askChoice('Shorten Long Text?', `Some text in this sheet is longer than an Excel cell can hold, so saving ${name} shortens it.`, [
     { value: 'cancel' as const, label: 'Cancel', focus: true }, { value: 'save' as const, label: 'Save Anyway', primary: true },
   ], 'cancel', 'An Excel workbook holds at most 32,767 characters in a cell.')) === 'save',
@@ -6956,6 +6959,7 @@ const ws: Workspace = new Workspace(doc, {
     if (id !== undefined) { embeddedTabs.delete(tab); void invoke('ole_close', { id }).catch(() => {}); }
   },
 });
+setOpenFiles(ws.openFiles);
 
 // AutoSave, recovery copies, Version History and shared folders (File > Versions and Recovery > AutoSave and Recovery Options)
 let keepPrefs: KeepPrefs = { ...DEFAULT_KEEP };
@@ -9634,12 +9638,28 @@ const compoundHost = {
   pickSdf: async () => { const f = await openBytesDialog('SD file', [SDF], ['sd']); return f ? { name: f.name, text: new TextDecoder().decode(f.bytes) } : null; },
   // (a dialog or a write that fails rejects: the Compound Library window says so, with the reason)
   saveSdf: async (name, text, notes = []) => {
-    const target = await saveFileDialog(name, SDF);
-    if (!target) return;
-    await writeFile(target.ref, target.name, text, SDF);
-    flash([`Saved ${target.name}.`, ...notes].join(' '), notes.length ? 8000 : 3500);
+    await saveCopy(name, SDF, async (target) => {
+      await writeFile(target.ref, target.name, text, SDF);
+      flash([`Saved ${target.name}.`, ...notes].join(' '), notes.length ? 8000 : 3500);
+    }, (e) => { throw e; });
   },
   fileName: () => { const t = ws.mainOf(focusTab()); return t.ref.kind === 'path' ? t.ref.path : ''; },
+  check: async (compounds, progress) => {
+    if (!chem.ready) return engineDownText();
+    const { checkCompounds } = await import('./library/check');
+    return checkCompounds(compounds, {
+      // (one the engine can't read is left as it is; rejects when it answers none)
+      smiles: async (mbs) => (await engineSmiles(mbs, (mols) => chem.analyze(mols))).map((x) => x || null),
+      structure: async (d, part) => (await structuresFor(d, [part]))[0] ?? null,
+      file: async (path) => {
+        // (a file named by a library that others use too is not read from another computer without being asked for)
+        // (nor one of a kind no structures are looked for in, an SI Project: said, not taken to have none)
+        if (!isTauri() || !SEARCHED_EXTENSIONS.includes(fileExtension(path)) || await onAnotherComputer(path)) throw new Error('not read');
+        return foundInFile(await readPath(path), path, folderReaders);
+      },
+      progress,
+    });
+  },
   location: () => libraryLocation(),
 } satisfies CompoundLibraryHost;
 const compoundWindow = madeLater(async (): Promise<CompoundLibraryWindow> => new (await import('./ui/compound-library')).CompoundLibraryWindow(library, compoundHost));
@@ -9668,6 +9688,12 @@ async function addToCompoundLibrary(): Promise<void> {
   flash((r.added.length ? `Added ${r.added.length} compound${r.added.length === 1 ? '' : 's'} to your library${names ? ` (${names})` : ''}.` : `Already in your library${names ? ` (${names})` : ''}.`) + extra, molNotes.length || unsaved ? 9000 : 5000,
     { label: 'Show', run: () => void openCompoundLibrary([...r.added, ...r.known].map((c) => c.id)) });
   void sayIfNotSaved(lib, $('#flash'), (text) => flash(text, 9000));
+}
+
+/** Chemistry > Compound Library > Check Library. */
+async function checkLibrary(): Promise<void> {
+  await openCompoundLibrary();
+  await (await compoundWindow.get()).check();
 }
 
 async function openCompoundLibrary(select: string[] = []): Promise<void> {
@@ -11129,73 +11155,74 @@ async function batchConvert(): Promise<void> {
   const ZIP_TYPE: FileType = { description: 'Converted files (zip)', extension: 'zip', mime: 'application/zip' };
   // (a SMILES list is offered as a .smi file, not a .zip: review F025)
   const saveAs = format === 'smi' ? 'smi' : 'zip';
-  const zipTarget = toFolder ? null : await saveFileDialog(files.length === 1 ? withExtension(files[0].name, saveAs) : `converted.${saveAs}`, format === 'smi' ? { description: 'SMILES list', extension: 'smi', mime: 'text/plain' } : ZIP_TYPE).catch(async (e) => { await showError(String(e)); return null; });
-  if (!toFolder && !zipTarget) return;
-  const used = new Set<string>();
-  // into a folder: never over a file already there (the files converted among them), review F026
-  const inFolder = (name: string) => joinPath(folder!, name);
-  // (a folder that can't be checked stops the save, with why, rather than risk writing over a file)
-  const taken = (name: string) => pathExists(inFolder(name));
-  const out: { stem: string; bytes: Uint8Array }[] = [];
-  const lines: string[] = [];
-  let failed = 0, empty = 0, done = 0, flatFailed = 0, missedPictures = 0, leftOut = 0, smiName = 'converted.smi';
-  // (what had to change for a format to hold a drawing, each said once with the structures it happened to)
-  const changed = new Map<string, number>(), unshown = new Map<string, number>();
-  // (each molfile written, so what it holds differently from its drawing can be said)
-  const mols: MolNoteSource[] = [];
-  // (the files' atom lists and query bonds, said as opening them says them)
-  const query: QueryCounts = {};
-  const enc = new TextEncoder();
-  flash('Converting…');
-  for (const f of files) {
-    let got: Awaited<ReturnType<typeof readBatchFile>>;
-    try { got = await readBatchFile(f.name, f.bytes, deps); } catch { endSdProgress(); failed++; continue; }
-    failed += got.failed;
-    flatFailed += got.flatFailed;
-    leftOut += got.leftOut;
-    if (got.cxLeftOut) changed.set('CXSMILES S-groups, link nodes or ligand orders left out, as a drawing cannot show them', (changed.get('CXSMILES S-groups, link nodes or ligand orders left out, as a drawing cannot show them') ?? 0) + got.cxLeftOut);
-    addQueryCounts(query, got.query);
-    // (what a ChemDraw file had that isn't shown, as opening it says)
-    for (const n of got.notes ?? []) unshown.set(n, (unshown.get(n) ?? 0) + 1);
-    for (const it of got.items) {
-      if (format === 'smi') {
-        const line = await smilesLine(it, deps);
-        if (line) { lines.push(line); done++; } else empty++;
-        continue;
+  const convertTo = async (zipTarget: { name: string; ref: FileRef } | null): Promise<void> => {
+    const used = new Set<string>();
+    // into a folder: never over a file already there (the files converted among them), review F026
+    const inFolder = (name: string) => joinPath(folder!, name);
+    // (a folder that can't be checked stops the save, with why, rather than risk writing over a file)
+    const taken = (name: string) => pathExists(inFolder(name));
+    const out: { stem: string; bytes: Uint8Array }[] = [];
+    const lines: string[] = [];
+    let failed = 0, empty = 0, done = 0, flatFailed = 0, missedPictures = 0, leftOut = 0, smiName = 'converted.smi';
+    // (what had to change for a format to hold a drawing, each said once with the structures it happened to)
+    const changed = new Map<string, number>(), unshown = new Map<string, number>();
+    // (each molfile written, so what it holds differently from its drawing can be said)
+    const mols: MolNoteSource[] = [];
+    // (the files' atom lists and query bonds, said as opening them says them)
+    const query: QueryCounts = {};
+    const enc = new TextEncoder();
+    flash('Converting…');
+    for (const f of files) {
+      let got: Awaited<ReturnType<typeof readBatchFile>>;
+      try { got = await readBatchFile(f.name, f.bytes, deps); } catch { endSdProgress(); failed++; continue; }
+      failed += got.failed;
+      flatFailed += got.flatFailed;
+      leftOut += got.leftOut;
+      if (got.cxLeftOut) changed.set('CXSMILES S-groups, link nodes or ligand orders left out, as a drawing cannot show them', (changed.get('CXSMILES S-groups, link nodes or ligand orders left out, as a drawing cannot show them') ?? 0) + got.cxLeftOut);
+      addQueryCounts(query, got.query);
+      // (what a ChemDraw file had that isn't shown, as opening it says)
+      for (const n of got.notes ?? []) unshown.set(n, (unshown.get(n) ?? 0) + 1);
+      for (const it of got.items) {
+        if (format === 'smi') {
+          const line = await smilesLine(it, deps);
+          if (line) { lines.push(line); done++; } else empty++;
+          continue;
+        }
+        let data: Uint8Array | string | null;
+        const told: string[] = [];
+        try { data = await writeBatchItem(it, format, Math.max(30, Math.min(2400, Number(v.dpi) || 300)), keepDrawingInPictures, (n) => { missedPictures += n; }, told, mols); } catch { failed++; continue; }
+        for (const t of told) changed.set(t, (changed.get(t) ?? 0) + 1);
+        if (data === null) { empty++; continue; }
+        const bytes = typeof data === 'string' ? enc.encode(data) : data;
+        if (folder) {
+          // into a folder, each file is written as it is made: a big batch of high-resolution pictures is never all in memory
+          try { await writeNewBatchFile(it.name, format, used, taken, folder, (name) => writeFile({ kind: 'path', path: inFolder(name) }, name, bytes, ZIP_TYPE, { own: true, createNew: true }), fileThereAlready); }
+          catch (e) { await showError(`Could not save the converted files: ${e instanceof Error ? e.message : String(e)}`); return; }
+        } else out.push({ stem: it.name, bytes });
+        done++;
       }
-      let data: Uint8Array | string | null;
-      const told: string[] = [];
-      try { data = await writeBatchItem(it, format, Math.max(30, Math.min(2400, Number(v.dpi) || 300)), keepDrawingInPictures, (n) => { missedPictures += n; }, told, mols); } catch { failed++; continue; }
-      for (const t of told) changed.set(t, (changed.get(t) ?? 0) + 1);
-      if (data === null) { empty++; continue; }
-      const bytes = typeof data === 'string' ? enc.encode(data) : data;
-      if (folder) {
-        // into a folder, each file is written as it is made: a big batch of high-resolution pictures is never all in memory
-        try { await writeNewBatchFile(it.name, format, used, taken, folder, (name) => writeFile({ kind: 'path', path: inFolder(name) }, name, bytes, ZIP_TYPE, { own: true, createNew: true }), fileThereAlready); }
-        catch (e) { await showError(`Could not save the converted files: ${e instanceof Error ? e.message : String(e)}`); return; }
-      } else out.push({ stem: it.name, bytes });
-      done++;
     }
-  }
-  const tally = { done, where: '', format, failed, empty, flatFailed, missedPictures, leftOut, changed, unshown, mols, query };
-  if (!done) { flash(batchSummary(tally).text, 8000); return; }
-  try {
-    if (format === 'smi') {
-      const text = lines.join('\n') + '\n';
-      if (folder) smiName = await writeNewBatchFile('converted', 'smi', used, taken, folder, (name) => writeFile({ kind: 'path', path: inFolder(name) }, name, text, { description: 'SMILES list', extension: 'smi', mime: 'text/plain' }, { own: true, createNew: true }), fileThereAlready);
-      else await writeFile(zipTarget!.ref, zipTarget!.name, text, { description: 'SMILES list', extension: 'smi', mime: 'text/plain' });
-    } else if (!folder) {
-      const zip: Record<string, Uint8Array> = {};
-      for (const o of out) zip[uniqueName(o.stem, format, used)] = o.bytes;
-      await writeFile(zipTarget!.ref, zipTarget!.name, zipSync(zip), ZIP_TYPE);
+    const tally = { done, where: '', format, failed, empty, flatFailed, missedPictures, leftOut, changed, unshown, mols, query };
+    if (!done) { flash(batchSummary(tally).text, 8000); return; }
+    try {
+      if (format === 'smi') {
+        const text = lines.join('\n') + '\n';
+        if (folder) smiName = await writeNewBatchFile('converted', 'smi', used, taken, folder, (name) => writeFile({ kind: 'path', path: inFolder(name) }, name, text, { description: 'SMILES list', extension: 'smi', mime: 'text/plain' }, { own: true, createNew: true }), fileThereAlready);
+        else await writeFile(zipTarget!.ref, zipTarget!.name, text, { description: 'SMILES list', extension: 'smi', mime: 'text/plain' });
+      } else if (!folder) {
+        const zip: Record<string, Uint8Array> = {};
+        for (const o of out) zip[uniqueName(o.stem, format, used)] = o.bytes;
+        await writeFile(zipTarget!.ref, zipTarget!.name, zipSync(zip), ZIP_TYPE);
+      }
+    } catch (e) {
+      await showError(`Could not save the converted files: ${e instanceof Error ? e.message : String(e)}`);
+      return;
     }
-  } catch (e) {
-    await showError(`Could not save the converted files: ${e instanceof Error ? e.message : String(e)}`);
-    return;
-  }
-  const where = format === 'smi' ? (folder ? smiName : zipTarget!.name) : folder ? baseName(folder) : zipTarget!.name;
-  const said = batchSummary({ ...tally, where });
-  flash(said.text, said.notes ? 8000 : 4000);
+    const where = format === 'smi' ? (folder ? smiName : zipTarget!.name) : folder ? baseName(folder) : zipTarget!.name;
+    const said = batchSummary({ ...tally, where });
+    flash(said.text, said.notes ? 8000 : 4000);
+  };
+  await (toFolder ? convertTo(null) : saveCopy(files.length === 1 ? withExtension(files[0].name, saveAs) : `converted.${saveAs}`, format === 'smi' ? { description: 'SMILES list', extension: 'smi', mime: 'text/plain' } : ZIP_TYPE, convertTo));
 }
 const batchChoices = { format: 'cdxml', dpi: '300', to: 'folder' };
 
@@ -11258,16 +11285,16 @@ async function exportMolfile(): Promise<void> {
   // (as Save As MOL writes it: labels, dative bonds, hapto bonds, enhanced stereo and the chiral flag kept)
   const ex = molfileToSave(doc, ids, '', { species });
   const { molblock } = ex;
-  const target = await saveFileDialog(withExtension(focusTab().name, MOL.extension), MOL).catch(async (e) => { await showError(String(e)); return null; });
-  if (!target) return;
-  try {
-    await writeFile(target.ref, target.name, molblock, MOL);
-  } catch (e) {
-    await showError(`Could not save ${target.name}: ${String(e)}`);
-    return;
-  }
-  const said = molfileNote(`Saved ${target.name}`, ex);
-  flash(said, said === `Saved ${target.name}.` ? 3500 : 8000);
+  await saveCopy(withExtension(focusTab().name, MOL.extension), MOL, async (target) => {
+    try {
+      await writeFile(target.ref, target.name, molblock, MOL);
+    } catch (e) {
+      await showError(`Could not save ${target.name}: ${String(e)}`);
+      return;
+    }
+    const said = molfileNote(`Saved ${target.name}`, ex);
+    flash(said, said === `Saved ${target.name}.` ? 3500 : 8000);
+  });
 }
 
 /**
@@ -11363,25 +11390,25 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
     if (taken.inside !== null) attach = [{ name: PDF_FILE_NAME, mime: 'application/xml', description: 'The drawing, for opening again in Chemweave', data: new TextEncoder().encode(taken.inside) }];
   }
   watch?.hide();
-  const target = await saveFileDialog(withExtension(name, PDF.extension), PDF).catch(async (e) => { await showError(String(e)); return null; });
-  if (!target) return;
-  watch?.show();
-  // cropped pictures cut down to the part shown, as Export Picture's SVG and EPS have them: under a clip the
-  // cropped-away part would still be in the file for anyone to take out (one that can't be read is left out)
-  // (each picture read once, however many slides it is on, and let go after its last cropped copy: a
-  // deck of different large photos never holds all their pixels at once)
-  let missed = 0;
-  try {
-    // (with the progress note File ▸ Print shows, taken down when they are done or a cut fails)
-    missed = await cropPagesForSvg(pages, imagePixels, printCutProgress).finally(endPrintCutProgress);
-    const bytes = await writePdf(pages, { title: name.replace(/\.[^.]+$/, ''), image: pdfImage, fonts: pdfFonts, fallback: pdfFallbackFonts, ...(attach ? { attachments: attach } : {}), ...(watch ? { progress: (d: number, t: number) => watch.progress(d, t) } : {}) });
-    await writeFile(target.ref, target.name, bytes, PDF);
-  } catch (e) {
-    if (watch?.cancelled) { flash(`${target.name} was not saved (canceled)`); return; }
-    await showError(`Could not save ${target.name}: ${e instanceof Error ? e.message : String(e)}`);
-    return;
-  }
-  flash(`Saved ${target.name}${pages.length > 1 ? ` (${pages.length} pages)` : ''}${!currentSlide && left > 0 ? `; ${left} hidden slide${left > 1 ? 's' : ''} omitted` : ''}${missed + unmade ? `; ${leftOutOfPages(missed, unmade)}` : ''}${labels ? '' : `. ${STEREO_LEFT_OUT}`}`, missed + unmade || !labels ? 8000 : undefined);
+  await saveCopy(withExtension(name, PDF.extension), PDF, async (target) => {
+    watch?.show();
+    // cropped pictures cut down to the part shown, as Export Picture's SVG and EPS have them: under a clip the
+    // cropped-away part would still be in the file for anyone to take out (one that can't be read is left out)
+    // (each picture read once, however many slides it is on, and let go after its last cropped copy: a
+    // deck of different large photos never holds all their pixels at once)
+    let missed = 0;
+    try {
+      // (with the progress note File ▸ Print shows, taken down when they are done or a cut fails)
+      missed = await cropPagesForSvg(pages, imagePixels, printCutProgress).finally(endPrintCutProgress);
+      const bytes = await writePdf(pages, { title: name.replace(/\.[^.]+$/, ''), image: pdfImage, fonts: pdfFonts, fallback: pdfFallbackFonts, ...(attach ? { attachments: attach } : {}), ...(watch ? { progress: (d: number, t: number) => watch.progress(d, t) } : {}) });
+      await writeFile(target.ref, target.name, bytes, PDF);
+    } catch (e) {
+      if (watch?.cancelled) { flash(`${target.name} was not saved (canceled)`); return; }
+      await showError(`Could not save ${target.name}: ${e instanceof Error ? e.message : String(e)}`);
+      return;
+    }
+    flash(`Saved ${target.name}${pages.length > 1 ? ` (${pages.length} pages)` : ''}${!currentSlide && left > 0 ? `; ${left} hidden slide${left > 1 ? 's' : ''} omitted` : ''}${missed + unmade ? `; ${leftOutOfPages(missed, unmade)}` : ''}${labels ? '' : `. ${STEREO_LEFT_OUT}`}`, missed + unmade || !labels ? 8000 : undefined);
+  });
 }
 
 // ---------------------------------------------------------------- printing
@@ -11542,7 +11569,7 @@ function printSource(tab: Tab): PrintSource | null {
       };
     }
     const m = deck.master;
-    const measure = (t: string, k: number) => measureText(t, k, m.notesPage?.font || m.bodyFont || 'Arial');
+    const measure = (t: string, k: number, style = '') => measureText(t, k, m.notesPage?.font || m.bodyFont || 'Arial', style);
     // (comments and the outline are in the body font, whatever the notes are in)
     const bodyFont = m.bodyFont || 'Arial', measureBody = (t: string, k: number) => measureText(t, k, bodyFont);
     const handout = handoutSetup(m.handout);
@@ -11558,7 +11585,7 @@ function printSource(tab: Tab): PrintSource | null {
         // (nothing saved, and nothing changed from PowerPoint's own: the presentation isn't marked changed for it)
         if (deck.settings.print || JSON.stringify(print) !== JSON.stringify(deckPrintOf(defaultOptions('slides'), 6))) deck.setSettings({ ...deck.settings, print }, 'Print Settings');
       },
-      makeKey: (o) => `${o.slideLayout}|${o.frame}|${o.hiddenSlides}|${o.markup}|${o.paper}|${o.which}|${printedWay(o)}`,
+      makeKey: (o) => `${o.slideLayout}|${o.frame}|${o.hiddenSlides}|${o.markup}|${o.longNotes}|${o.notesFormatting}|${o.paper}|${o.which}|${printedWay(o)}`,
       make: async (o, picked = []) => {
         // hidden slides only when asked for (or the current slide, printed by itself)
         const list = o.which === 'current' || o.hiddenSlides ? picked : picked.filter((i) => !deck.slides[i]?.hidden);
@@ -11588,7 +11615,8 @@ function printSource(tab: Tab): PrintSource | null {
           const size = notesPageSize(m.notesPage);
           const pages: { html: string; w: number; h: number }[] = [];
           list.forEach((i, j) => {
-            pages.push({ html: notesPageSvg(m, deck.size, firsts[j], deck.slides[i].notes, i + firstSlideNumber(deck.settings), measure, placeSvg), w: size.w, h: size.h });
+            const s = deck.slides[i];
+            for (const html of notesPagesSvg(m, deck.size, firsts[j], { text: s.notes, look: s.notesLook }, i + firstSlideNumber(deck.settings), measure, placeSvg, { long: o.longNotes, formatted: o.notesFormatting })) pages.push({ html, w: size.w, h: size.h });
             if (withComments && commentsOf(i).length) for (const html of commentPagesSvg(size, i + firstSlideNumber(deck.settings), commentsOf(i), measureBody, bodyFont)) pages.push({ html, w: size.w, h: size.h });
           });
           return { pages, note: missedNote(got.missed, got.unmade) };
@@ -11749,55 +11777,55 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     };
   }
   const recorded = vector ? items() : null;
-  const target = await saveFileDialog(withExtension(name, type.extension), type).catch(async (e) => { await showError(String(e)); return null; });
-  if (!target) return;
-  try {
-    if (type === SVG) {
-      // (cropped pictures cut down to the part shown: a clip would keep the rest in the file)
-      const p = recorded!;
-      const cut = await cropPicturesForSvg(p.items, imagePixels);
-      const text = itemsToSvg(cut.items, p.box);
-      await writeFile(target.ref, target.name, inside ? svgWithDrawing(text, inside) : text, SVG);
-      const left = cut.missed + unmade;
-      if (left) note += ` without ${left === 1 ? 'one picture' : `${left} pictures`} that could not be read`;
-    }
-    else if (type === EMF) {
-      const p = recorded!;
-      // (a picture the browser can't read, a WMF or a TIFF one, can't go in: said so)
-      let missed = 0;
-      const emf = await itemsToEmfWithPictures(p.items, p.box, async (src, part) => { const px = await imagePixels(src, part).catch(() => null); if (!px && !part) missed++; return px; });
-      await writeFile(target.ref, target.name, inside ? emfWithDrawing(emf, inside) : emf, EMF);
-      const left = missed + unmade;
-      if (left) note += ` without ${left === 1 ? 'one picture' : `${left} pictures`} that could not be read`;
-    }
-    else if (type === EPS) {
-      // (cropped pictures cut down to the part shown, as for SVG: a clip would keep the rest in the file)
-      const p = recorded!;
-      const cut = await cropPicturesForSvg(p.items, imagePixels);
-      await writeFile(target.ref, target.name, await itemsToEps(cut.items, p.box, pdfImage, name.replace(/\.[^.]+$/, '')), EPS);
-      const left = cut.missed + unmade, what = unmade ? 'picture' : 'cropped picture';
-      if (left) note += ` without ${left === 1 ? `one ${what}` : `${left} ${what}s`} that could not be read`;
-    }
-    else {
-      const c = png(bitmapScale(w, h, dpi, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS));
-      const got = Math.round((c.width / w) * 72);
-      // (before any note already made: the drawing left out is still said)
-      if (got < dpi - 1) note = ` at ${got} dpi (the most for a page this big)` + note;
-      if (type === TIFF) {
-        const px = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
-        await writeFile(target.ref, target.name, writeTiff(px, c.width, c.height, (c.width / w) * 72, clear), TIFF);
-      } else {
-        const bytes = new Uint8Array(await (await canvasPng(c)).arrayBuffer());
-        const marked = pngWithDpi(bytes, (c.width / w) * 72);
-        await writeFile(target.ref, target.name, inside ? pngWithDrawing(marked, inside) : marked, PICTURE);
+  await saveCopy(withExtension(name, type.extension), type, async (target) => {
+    try {
+      if (type === SVG) {
+        // (cropped pictures cut down to the part shown: a clip would keep the rest in the file)
+        const p = recorded!;
+        const cut = await cropPicturesForSvg(p.items, imagePixels);
+        const text = itemsToSvg(cut.items, p.box);
+        await writeFile(target.ref, target.name, inside ? svgWithDrawing(text, inside) : text, SVG);
+        const left = cut.missed + unmade;
+        if (left) note += ` without ${left === 1 ? 'one picture' : `${left} pictures`} that could not be read`;
       }
-      note = `, ${c.width} × ${c.height} pixels` + note;
+      else if (type === EMF) {
+        const p = recorded!;
+        // (a picture the browser can't read, a WMF or a TIFF one, can't go in: said so)
+        let missed = 0;
+        const emf = await itemsToEmfWithPictures(p.items, p.box, async (src, part) => { const px = await imagePixels(src, part).catch(() => null); if (!px && !part) missed++; return px; });
+        await writeFile(target.ref, target.name, inside ? emfWithDrawing(emf, inside) : emf, EMF);
+        const left = missed + unmade;
+        if (left) note += ` without ${left === 1 ? 'one picture' : `${left} pictures`} that could not be read`;
+      }
+      else if (type === EPS) {
+        // (cropped pictures cut down to the part shown, as for SVG: a clip would keep the rest in the file)
+        const p = recorded!;
+        const cut = await cropPicturesForSvg(p.items, imagePixels);
+        await writeFile(target.ref, target.name, await itemsToEps(cut.items, p.box, pdfImage, name.replace(/\.[^.]+$/, '')), EPS);
+        const left = cut.missed + unmade, what = unmade ? 'picture' : 'cropped picture';
+        if (left) note += ` without ${left === 1 ? `one ${what}` : `${left} ${what}s`} that could not be read`;
+      }
+      else {
+        const c = png(bitmapScale(w, h, dpi, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS));
+        const got = Math.round((c.width / w) * 72);
+        // (before any note already made: the drawing left out is still said)
+        if (got < dpi - 1) note = ` at ${got} dpi (the most for a page this big)` + note;
+        if (type === TIFF) {
+          const px = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+          await writeFile(target.ref, target.name, writeTiff(px, c.width, c.height, (c.width / w) * 72, clear), TIFF);
+        } else {
+          const bytes = new Uint8Array(await (await canvasPng(c)).arrayBuffer());
+          const marked = pngWithDpi(bytes, (c.width / w) * 72);
+          await writeFile(target.ref, target.name, inside ? pngWithDrawing(marked, inside) : marked, PICTURE);
+        }
+        note = `, ${c.width} × ${c.height} pixels` + note;
+      }
+    } catch (e) {
+      await showError(`Could not save ${target.name}: ${e instanceof Error ? e.message : String(e)}`);
+      return;
     }
-  } catch (e) {
-    await showError(`Could not save ${target.name}: ${e instanceof Error ? e.message : String(e)}`);
-    return;
-  }
-  flash(`Saved ${target.name}${note}${labels ? '' : `. ${STEREO_LEFT_OUT}`}`, labels ? undefined : 8000);
+    flash(`Saved ${target.name}${note}${labels ? '' : `. ${STEREO_LEFT_OUT}`}`, labels ? undefined : 8000);
+  });
 }
 
 /** A picture's pixels for a PDF: JPEGs go in as they are; others are read through the browser. */
@@ -13668,12 +13696,23 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
   let name = siWebSaveName(tab, st);
   let asked = false;
   let replaced: Tab[] = [];
+  let end: (() => void) | null = null;
   // (in Chrome and Edge, a file that came without a handle, dropped on the window say, is saved where the person picks, and then back to it)
   if (as || (ref.kind === 'none' && canSaveBack())) {
     const target = await saveFileDialog((another ? freeName(name, [name, ...ws.namesOpen]) : name).replace(/\.[^.]*$/, '') + '.' + CHEMSI.extension, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
     if (!target) return false;
     // (a file open in another tab: that one keeps its contents, and is asked about after this save. A read-only project saved as a copy over its own file too: the tab doesn't become the copy, so its file is gone)
-    if (target.ref.kind === 'handle') replaced = await ws.releaseHandle(target.ref.handle, p.readOnly ? undefined : tab);
+    if (target.ref.kind === 'handle') {
+      ({ replaced, end } = await ws.takeHandle(target.ref.handle, p.readOnly ? undefined : tab));
+      // (its own file, emptied by now: the project is unsaved if this save fails)
+      if (st.ref.kind === 'handle' && await sameFile(st.ref.handle, target.ref.handle)) {
+        st.counter.saved = st.counter.changes - 1;
+        st.copied = -1;
+        st.stamp = await stampOf(st.ref);
+        ws.noteChange(tab);
+        if (keepPrefs.recoveryMinutes > 0) void copySiWeb(tab);
+      }
+    }
     asked = true;
     ref = target.ref;
     name = /\.chemsi$/i.test(target.name) ? target.name : `${target.name}.${CHEMSI.extension}`;
@@ -13768,6 +13807,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
   let got: boolean | 'save-as';
   try { got = await run; } finally {
     if (st.saving === plain) st.saving = null;
+    end?.();
     if (replaced.length) await ws.askReplaced(replaced);
   }
   return got === 'save-as' ? saveSiWeb(tab, 'saved', true) : got;
@@ -14493,7 +14533,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 /** Menu commands that work the same whatever shows. */
-const ANY_TAB = new Set(['menu-bar', 'tabs-in-menu', 'references', 'compound-library', 'knowledge-base', 'ligand-library', 'toolbox-text', 'toolbox-guides', 'toolbox-ink', 'insert-compound', 'add-to-compound-library', 'library-location', 'find-structure-files', 'new-from-template', 'check-accessibility', 'format-painter', 'insert-symbol', 'edit-palettes', 'preferences', 'export-settings', 'import-settings', 'customize-ribbon', 'toolbox-main', 'toolbox-structure', 'toolbox-arrange', 'toolbox-templates', 'toolbox-colours', 'toolbox-highlight', 'toolbox-custom', 'toolbox-schemes', 'toolbox-diagrams', 'toolbox-tables', 'toolbox-biopolymers', 'toolbox-perspective', 'fold-side', 'customize-toolbox', 'customize-quick-bar', 'lock-toolboxes', 'reset-toolboxes', 'new', 'new-slides', 'new-design', 'new-sheet', 'new-document', 'new-si-project', 'open', 'open-si-project', 'open-si-folder', 'open-workspace', 'save-workspace', 'save-workspace-as', 'batch-convert', 'save', 'save-as', 'autosave', 'version-history', 'recover-work', 'keep-options', 'close-tab', 'next-tab', 'prev-tab', 'undo', 'redo',
+const ANY_TAB = new Set(['menu-bar', 'tabs-in-menu', 'references', 'compound-library', 'knowledge-base', 'ligand-library', 'toolbox-text', 'toolbox-guides', 'toolbox-ink', 'insert-compound', 'add-to-compound-library', 'library-location', 'check-library', 'find-structure-files', 'new-from-template', 'check-accessibility', 'format-painter', 'insert-symbol', 'edit-palettes', 'preferences', 'export-settings', 'import-settings', 'customize-ribbon', 'toolbox-main', 'toolbox-structure', 'toolbox-arrange', 'toolbox-templates', 'toolbox-colours', 'toolbox-highlight', 'toolbox-custom', 'toolbox-schemes', 'toolbox-diagrams', 'toolbox-tables', 'toolbox-biopolymers', 'toolbox-perspective', 'fold-side', 'customize-toolbox', 'customize-quick-bar', 'lock-toolboxes', 'reset-toolboxes', 'new', 'new-slides', 'new-design', 'new-sheet', 'new-document', 'new-si-project', 'open', 'open-si-project', 'open-si-folder', 'open-workspace', 'save-workspace', 'save-workspace-as', 'batch-convert', 'save', 'save-as', 'autosave', 'version-history', 'recover-work', 'keep-options', 'close-tab', 'next-tab', 'prev-tab', 'undo', 'redo',
   'drawing-style', 'navigation-settings', 'dark-page', 'dark-colours', 'hotkeys', 'typing-spelling', 'mode-colours', 'dev-tools', 'inspect-element', 'annotate-window', 'style-check', 'round-trip-check', 'command-log', 'window-size', ...STRESS_SIZES.map((n) => `stress-${n}`), 'scroll-bars', 'ribbon-auto-fold', 'title-bar-in-menu', 'collapse-ribbon', 'ui-scale-in', 'ui-scale-out', 'ui-scale-reset', ...UI_SCALES.map((v) => `ui-scale-${Math.round(v * 100)}`), 'text-bar-docked', 'text-bar-floating', 'text-bar-hidden', 'theme-system', 'theme-light', 'theme-dark', 'theme-darkgray', 'density-snug', 'density-cozy', 'density-normal', 'density-standard', 'density-large', 'shadows-light', 'shadows-strong', 'shadows-off', 'icons-mode', 'icons-kind', 'shape-ink-accent', 'focus-view', 'one-column-tools', 'group-tips', 'tool-tips', 'touch-mode-auto', 'touch-mode-on', 'touch-mode-off', 'atom-keypad', 'show-stereo', 'clipboard-formats', 'close-split', 'command-search', 'next-region', 'prev-region', 'print',
   'assistant', 'help', 'about', 'user-guide', 'help-here', 'send-feedback', 'report-problem', 'support-project', 'copy-diagnostics', 'copy-ai-guide', 'save-ai-guide', 'open-log-folder', 'open-inspector', 'check-updates', 'whats-new']);
 
@@ -15335,6 +15375,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'insert-compound': () => void openCompoundLibrary(),
   'add-to-compound-library': () => void addToCompoundLibrary(),
   'library-location': () => void libraryLocation(),
+  'check-library': () => void checkLibrary(),
   'find-structure-files': () => findStructureInFiles(),
   'insert-date-time': () => void headerFooter('slide', true),
   'insert-slide-number': () => void headerFooter('slide', false, true),
@@ -15598,7 +15639,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'arrow-shape-loop': () => { if (!pickedCurved()) flash(WHY.curved); else if (!editor.setArrowShape('loop')) flash('The selected arrows are loops already.'); },
   'arrow-reverse': async () => {
     if (!editor.reverseNeedsPairs) { if (!editor.reverseArrows()) flash(WHY.curved); return; }
-    const here = sameDrawing('Reverse Direction');
+    const here = sameDrawing('Reverse Direction', 'done');
     const { stepPairs } = await import('./morph/step-pairs');
     if (here.left()) return;
     editor.reverseArrows((id) => stepPairs(doc, id, renderer));
@@ -17227,7 +17268,7 @@ const restartHooks: RestartHooks = {
     // and only one of the app's own, in its working folder: the list is only trusted so far)
     const files = si.working ? await siFiles() : null;
     const ours = files ? await files.leftOver().catch(() => []) : [];
-    const working = si.working && ours.some((l) => samePath(l.working, si.working!.working)) && folderKey(si.working.root).startsWith(`${folderKey(si.working.working)}/`) && !/(^|[\\/])\.\.([\\/]|$)/.test(si.working.root) ? si.working : null;
+    const working = si.working && ours.some((l) => !l.deleting && samePath(l.working, si.working!.working)) && folderKey(si.working.root).startsWith(`${folderKey(si.working.working)}/`) && !/(^|[\\/])\.\.([\\/]|$)/.test(si.working.root) ? si.working : null;
     const src = working && files ? await files.source(working.working) : null;
     const withRenamed = working && src?.renamed?.length ? { ...working, renamed: src.renamed } : working;
     // (unsaved changes to a project open already, or open elsewhere now: they open apart from its file, and Save As keeps them)
@@ -17586,7 +17627,7 @@ async function drawingPreferences(): Promise<void> {
       { value: '15', label: '15° (standard: 30°, 45°, 60°, 90°)' },
       { value: '30', label: '30° (coarse: 30°, 60°, 90°, 120°)' },
       { value: '10', label: '10° (fine increments)' },
-    ], help: 'Angle increment used when Fixed bond angles is on (or while holding Shift when Fixed bond angles is off).' },
+    ], help: 'Angle increment used when Fixed bond angles is on (or while holding Shift when Fixed bond angles is off), and by the Chain tool (hold Alt for 15°).' },
     { name: 'matchStructure', label: 'New bonds match the structure they\'re added to', type: 'checkbox', value: String(matchStructure.on),
       help: 'Bonds, rings and chains added to an existing structure inherit its bond length, line widths and colors rather than the document defaults.' },
     { name: 'straightenLinear', label: 'Straighten alkynes and allenes when a bond becomes triple', type: 'checkbox', value: String(straightenLinear.on),
@@ -18191,7 +18232,7 @@ async function offerAlkylRestyle(look: AlkylLook): Promise<void> {
   const n = restyleAlkyl(doc, look, false);
   if (!n.labels && !n.texts) return;
   const parts = [n.labels && `${n.labels} atom label${n.labels > 1 ? 's' : ''}`, n.texts && `${n.texts} text box${n.texts > 1 ? 'es' : ''}`].filter(Boolean).join(' and ');
-  const here = sameDrawing('The alkyl groups', 'changed');
+  const here = sameDrawing('The change to the alkyl groups', 'made');
   const yes = await ask('Change Existing Alkyl Groups?', [], { ok: 'Change Them', note: `${parts} in this drawing ${n.labels + n.texts > 1 ? 'are' : 'is'} written another way. Change ${n.labels + n.texts > 1 ? 'them' : 'it'} to the new style? Cancel leaves ${n.labels + n.texts > 1 ? 'them' : 'it'} as ${n.labels + n.texts > 1 ? 'they are' : 'it is'}; new labels and text take the new style either way.` });
   if (!yes || here.left()) return;
   restyleAlkyl(doc, look, true);
@@ -18400,12 +18441,12 @@ function currentSettings(): Settings {
 
 /** Save every setting in one file, to keep or to use on another computer. */
 async function exportSettings(say: (text: string) => void = flash): Promise<void> {
-  const target = await saveFileDialog('Chemweave settings.json', SETTINGS_FILE).catch((e) => { say(String(e)); return null; });
-  if (!target) return;
-  await writeFile(target.ref, target.name, exportText(currentSettings()), SETTINGS_FILE).then(
-    () => say(`Saved every setting in ${target.name}. Import it on another computer (Edit ▸ Settings File ▸ Import Settings) to set that one up the same.`),
-    (e) => say(`Could not save the settings: ${e}`),
-  );
+  await saveCopy('Chemweave settings.json', SETTINGS_FILE, async (target) => {
+    await writeFile(target.ref, target.name, exportText(currentSettings()), SETTINGS_FILE).then(
+      () => say(`Saved every setting in ${target.name}. Import it on another computer (Edit ▸ Settings File ▸ Import Settings) to set that one up the same.`),
+      (e) => say(`Could not save the settings: ${e}`),
+    );
+  }, (e) => say(String(e)));
 }
 
 /**
@@ -18516,13 +18557,13 @@ const hotkeysDialog = new HotkeysDialog({
     set: (v) => { editor.options.stickyHotspot = v; storeSettings(); },
   },
   exportKeys: async () => {
-    const target = await saveFileDialog('Chemweave keyboard shortcuts.json', KEYMAP_FILE).catch((e) => { hotkeysDialog.say(String(e)); return null; });
-    if (!target) return;
-    const text = JSON.stringify({ app: 'Chem Illustrator', kind: 'hotkeys', version: 1, hotkeys: keymap.overrides() }, null, 2) + '\n';
-    await writeFile(target.ref, target.name, text, KEYMAP_FILE).then(
-      () => hotkeysDialog.say(`Saved your keys in ${target.name}. Import it on another computer to use them there.`),
-      (e) => hotkeysDialog.say(`Could not save the keys: ${e}`),
-    );
+    await saveCopy('Chemweave keyboard shortcuts.json', KEYMAP_FILE, async (target) => {
+      const text = JSON.stringify({ app: 'Chem Illustrator', kind: 'hotkeys', version: 1, hotkeys: keymap.overrides() }, null, 2) + '\n';
+      await writeFile(target.ref, target.name, text, KEYMAP_FILE).then(
+        () => hotkeysDialog.say(`Saved your keys in ${target.name}. Import it on another computer to use them there.`),
+        (e) => hotkeysDialog.say(`Could not save the keys: ${e}`),
+      );
+    }, (e) => hotkeysDialog.say(String(e)));
   },
   importKeys: async () => {
     const got = await openFileDialog([KEYMAP_FILE]).catch((e) => { hotkeysDialog.say(String(e)); return null; });
@@ -18977,7 +19018,7 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
   const { ex, cuts, broken } = src;
   // (a line across only hapto bonds, to a ring's or allyl's middle, which aren't broken here, draws nothing)
   if (!cuts.length) { flash('Hapto bonds (to the middle of a ring or allyl) aren’t broken by Mass Fragmentation. Draw the line across bonds between atoms.', 6000); return; }
-  const here = sameDrawing('The fragments');
+  const here = sameDrawing('Adding the fragments', 'done');
   // (where the broken bonds' atoms are: the dashed line is drawn where they were)
   const cutPlaces = () => bonds.map((b) => [b.a1, b.a2].map((id) => { const a = doc.atoms.get(id); return a ? `${a.x},${a.y}` : ''; }).join(';')).join('|');
   const cutWas = cutPlaces();
@@ -19365,7 +19406,7 @@ function analysisExport(f: Set<number>, ions: Caption[], groups: RepeatGroup[]):
   const x = expandNumbered(doc, f, groups, undefined, species.species);
   // (with what holds each hapto complex together, from the drawing the molfile was written from, so
   // a metal copied by a drawn-out unit is joined to its own rings: molfile.ts haptoJoins)
-  if (!x) { const e0 = toMolfile(doc, f, '', species); return { ...e0, left: groups.filter((g) => g.inner.some((id) => f.has(id))), names, groups, joins: haptoJoins(doc, e0) }; }
+  if (!x) { const e0 = toMolfile(doc, f, '', species); return { ...e0, left: groups.filter((g) => unitOf(g, f)), names, groups, joins: haptoJoins(doc, e0) }; }
   const ex = toMolfile(x.doc, x.ids, '', { species: speciesDrawnOut(species.species, x) });
   // a crossing bond the drawing-out moved (a chain's far end, now from its last unit), by the
   // molfile's atom indices, so a bracket beside it is cut where the bond now is
@@ -19406,7 +19447,7 @@ async function attachDescriptors(chosen = chosenStructures()): Promise<void> {
   if (!frags.length) { flash(WHY.structure); return; }
   if (!chem.ready) { flash(engineDownText()); return; }
   const made: number[] = [];
-  const here = sameDrawing('The formula and masses');
+  const here = sameDrawing('Adding the formula and masses', 'done');
   const groups = repeatGroups(doc);
   const show = newDescriptors();
   // each structure's signature as it is weighed: one edited while the masses are worked out keeps
@@ -19654,11 +19695,14 @@ async function runAnalysis(force: boolean): Promise<void> {
     const pic = usable ? fragmentPicture(frags[firstAt], exports[firstAt]?.molblock) : undefined;
     labCalcPane.setStructure(usable ? { mw: first.mw, label: first.formula, ...(pic ? { picture: pic } : {}), ...(first.smiles ? { key: first.smiles } : {}) } : null);
   }
+  const lone = unpairedRepeats(doc).filter((s) => !s.ignoreWarnings && !isHidden(s)).map((s) => ({ atoms: unpairedRepeatAtoms(doc, s), text: unpairedRepeatText(s) }));
   panel.innerHTML = results.map((r, i) => {
     const p = polymers[i], ex = exports[i], ids = frags[i];
-    if (p) return polymerHtml(p, ex.names);
+    // (a repeat label with no partner is left out of what is shown, so the panel says so)
+    const notes = lone.filter((x) => x.atoms.some((a) => ids.has(a))).map((x) => x.text);
+    if (p) return withNotes(polymerHtml(p, ex.names), notes);
     const lookup = !r.error && !!r.smiles && !r.partial;
-    return analysisHtml(r, i, adductSel.value, {
+    return withNotes(analysisHtml(r, i, adductSel.value, {
       textBox: !ids.size,
       prefs, bench: benchOf(r), customize: analysisCustomize, ions: COMMON_ADDUCTS,
       stereo: r.error ? '' : stereoSummary(ids), unknown: ex.unknownLabels, rGroups: ex.names,
@@ -19666,7 +19710,7 @@ async function runAnalysis(force: boolean): Promise<void> {
       name: lookup ? nameHtml(nameStates.get(r.smiles) ?? { kind: 'idle' }) : '',
       pubchem: lookup ? pubchemHtml(pubchemStates.get(r.smiles) ?? { kind: 'idle' }, i) : '',
       cas: lookup ? casHtml(casStateOf(r.smiles), i) : undefined,
-    });
+    }), notes);
   }).join('') + (more ? `<p class="muted small">and ${more} more selected (the first ${ANALYZED_AT_ONCE} are analyzed)</p>` : '');
   if (analysisCustomize) { panel.insertAdjacentHTML('afterbegin', CUSTOMIZE_BAR); upgradeInfoIcons(panel); }
   infoFromAttrs(panel);
@@ -19790,7 +19834,8 @@ async function rGroupTable(): Promise<void> {
   if (cols.formula) {
     // (null for a row that gets no formula: a group left empty, or one that could be anything, #366)
     const mols = rowMolfiles(doc, ids, labels, rows);
-    masses = await rowMasses(mols, mols.map((m) => !!m), (sent) => chem.analyze(sent.flatMap((m) => (m ? [{ molblock: m.molblock, map: m.map }] : []))));
+    masses = await rowMasses(mols, mols.map((m) => !!m), (sent) => chem.analyze(sent.flatMap((m) => (m ? [{ molblock: m.molblock, map: m.map }] : []))),
+      (m, r) => (m?.left.length ? countedRow(doc, m, r, (mb, cuts, joins) => chem.fragments(mb, cuts, joins)) : undefined));
     if (here.left()) return;
   }
   if (gone()) { flash('The R-group table was not made: the structure was changed while it was being calculated. Try again.', 6000); return; }
@@ -19803,6 +19848,8 @@ async function rGroupTable(): Promise<void> {
     ? (bad === 1
       ? 'Table created. 1 compound’s formula couldn’t be determined (an empty or unrecognized group, or a repeat group that can’t be counted) and shows ?. Double-click the cell to enter it.'
       : `Table created. ${bad} compounds’ formulas couldn’t be determined (empty or unrecognized groups, or repeat groups that can’t be counted) and show ?. Double-click a cell to enter one.`)
+    : cols.mw && masses.some((m) => m?.units)
+      ? 'Table created. A polymer’s formula is given per repeat unit; its mass depends on the chain length, so it shows ?. Double-click a cell to change it.'
     : 'Made the table. Double-click any cell to change it; the Style panel has its rows, columns and lines.';
   flash(note, 8000);
   await keepPasteInside(false, false, note);
@@ -19824,7 +19871,7 @@ async function expandGeneric(): Promise<void> {
   const ids = [...doc.fragmentOf(root)];
   const sites = genericSites(doc, ids);
   if (!sites.length) { flash('This structure has nothing to expand. Give it R groups (R1, R2…), an element list such as [Cl, Br, I], or a variable attachment.'); return; }
-  const here = sameDrawing('The structures', 'drawn');
+  const here = sameDrawing('Drawing the structures', 'done');
   const step = doc.topStep;
   const rLabels = sites.flatMap((s) => (s.kind === 'rgroup' ? [s.label] : []));
   // the R-Group Table's compounds, when it was last made for these same R groups
@@ -20032,9 +20079,9 @@ warnBox.addEventListener('change', () => {
 const warnTip = $<HTMLDivElement>('#warn-tip');
 let warnKey = '';
 
-/** Every problem in the drawing, as the Warnings panel lists them and Check Structure steps through them: atoms and bonds, then text boxes. */
-function drawingProblems(): { kind: 'atom' | 'bond' | 'caption'; id: number; text: string[] }[] {
-  const list: { kind: 'atom' | 'bond' | 'caption'; id: number; text: string[] }[] = checks.list();
+/** Every problem in the drawing, as the Warnings panel lists them and Check Structure steps through them: atoms, bonds and repeat brackets, then text boxes. */
+function drawingProblems(): WarningItem[] {
+  const list: WarningItem[] = checks.list();
   for (const [id, text] of labelWarnings) if (doc.captions.has(id)) list.push({ kind: 'caption', id, text: [text] });
   // text boxes read as chemistry: an ion without its charge or that leaves its salt with one, text set to Chemical that can't be read
   for (const c of doc.captions.values()) {
@@ -20060,7 +20107,7 @@ const ignoredProblems = (): number => ignoredShown().length;
 
 /** The Warnings panel and the tip shown when pointing at a problem. Runs after each paint. */
 function updateWarnings(): void {
-  // tip for the atom or bond under the pointer
+  // tip for the atom, bond, text box or bracket under the pointer
   const h = editor.hover;
   let tip: string[] | undefined;
   let at: { x: number; y: number } | null = null;
@@ -20078,6 +20125,9 @@ function updateWarnings(): void {
       const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
       at = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
     }
+  } else if (h?.kind === 'shape') {
+    const s = doc.shapes.get(h.id);
+    if (s) { tip = checks.forShape(s); at = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }; }
   }
   if (tip && at && renderer.showWarnings) {
     const s = renderer.toScreen(at);
@@ -20125,6 +20175,7 @@ function updateWarnings(): void {
         for (const w of g.items) {
           if (w.kind === 'atom') doc.updateAtom(w.id, { ignoreWarnings: true });
           else if (w.kind === 'bond') doc.updateBond(w.id, { ignoreWarnings: true });
+          else if (w.kind === 'shape') doc.updateShape(w.id, { ignoreWarnings: true });
           else doc.updateCaption(w.id, { ignoreWarnings: true });
         }
       });
@@ -20138,6 +20189,7 @@ function updateWarnings(): void {
       for (const w of which) {
         if (w.kind === 'atom') doc.updateAtom(w.id, { ignoreWarnings: false });
         else if (w.kind === 'bond') doc.updateBond(w.id, { ignoreWarnings: false });
+        else if (w.kind === 'shape') doc.updateShape(w.id, { ignoreWarnings: undefined });
         else doc.updateCaption(w.id, { ignoreWarnings: undefined });
       }
     });
@@ -20304,7 +20356,7 @@ function checkStructure(): void {
     flash(ignoredProblems() ? 'No problems found (apart from the ones you chose to ignore).' : 'No problems found.');
     return;
   }
-  const cur = list.findIndex((w) => (w.kind === 'atom' ? editor.sel.atoms : w.kind === 'bond' ? editor.sel.bonds : editor.sel.captions).has(w.id));
+  const cur = list.findIndex((w) => (w.kind === 'atom' ? editor.sel.atoms : w.kind === 'bond' ? editor.sel.bonds : w.kind === 'shape' ? editor.sel.shapes : editor.sel.captions).has(w.id));
   const w = list[(cur + 1) % list.length];
   editor.reveal(w.kind, w.id);
   flash(`${(cur + 1) % list.length + 1} of ${list.length}: ${w.text.join(' ')}`);
@@ -22159,8 +22211,7 @@ const ribbonLive = new RibbonLive({
   set: (p) => { ribbonPrefs = p; applyRibbons(); storeSettings(); },
   customize: (id) => ribbonEditor.open(id),
   saveText: async (name, text) => {
-    const target = await saveFileDialog(name, SETTINGS_FILE).catch((e) => { flash(String(e)); return null; });
-    if (target) await writeFile(target.ref, target.name, text, SETTINGS_FILE).then(() => flash(`Saved the layout in ${target.name}.`), (e) => flash(`Could not save the layout: ${e}`));
+    await saveCopy(name, SETTINGS_FILE, (target) => writeFile(target.ref, target.name, text, SETTINGS_FILE).then(() => flash(`Saved the layout in ${target.name}.`), (e) => flash(`Could not save the layout: ${e}`)), (e) => flash(String(e)));
   },
   openText: async () => (await openFileDialog([SETTINGS_FILE]).catch((e) => { flash(String(e)); return null; }))?.text ?? null,
   flash: (m) => flash(m, 6000),
@@ -22476,7 +22527,7 @@ const SETTINGS_PAGES: SettingsPage[] = [
     words: 'ai artificial intelligence claude anthropic chatgpt gpt openai gemini google ollama openrouter api key llm model assistant local only online pubchem cas rn lookup internet live link mcp server desktop allow',
     open: aiAndOnlineSettings,
     // (the Assistant is switched on and off from Edit ▸ Assistant, not on this page)
-    reset: () => resetSettingsKeys(['pubchemNames', 'live'], { ai: ['provider', 'model', 'base', 'localOnly', 'assistantLook', 'sendDocument'] }),
+    reset: () => resetSettingsKeys(['pubchemNames', 'live'], { ai: ['provider', 'model', 'base', 'localOnly', 'assistantLook', 'sendDocument', 'keepDocument'] }),
   },
 ];
 // Apply on a Settings page uses its settings and keeps them. Pages about the open file (Drawing

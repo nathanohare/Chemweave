@@ -13,12 +13,13 @@ import { criteriaNumber } from '../sheet/fn-criteria';
 import { readTyped } from '../sheet/values';
 import { pickedCells } from './picked-cells';
 import { tableNames } from '../sheet/query-sheet';
-import { Range, parseRange, rangeName, cellName, rangesOverlap, keyOf, rowOf, colOf, inRange, MAX_ROWS, MAX_COLS, SHIFT_OFF_SHEET } from '../sheet/refs';
+import { Range, parseRange, rangeName, cellName, rangesOverlap, rangeMinus, keyOf, rowOf, colOf, inRange, MAX_ROWS, MAX_COLS, SHIFT_OFF_SHEET } from '../sheet/refs';
 import {
   CondFormat, CfRule, CfLook, CfOp, CfValue, IconSetName, newCondFormat, scaleRule, describeRule,
   PRESET_LOOKS, PRESET_SCALES, PRESET_BARS, ICON_SETS, rulesAt, mixColour, ruleHome,
 } from '../sheet/conditional';
 import { CONDITIONAL, ruleOutside } from '../sheet/rule-moves';
+import { textInput } from '../io/xlsx';
 import { TABLE_STYLES, TableDef, newTable, tableCellLook, tableColumnNames, DEFAULT_TABLE_STYLE, tableStyleInfo } from '../sheet/table-styles';
 import { safeColor } from '../render/css-string';
 
@@ -674,8 +675,37 @@ export class SheetFormatting {
     this.host.edit(label, (s) => s.setTables(s.tables.map((x) => (x.id === t.id ? { ...x, ...patch } : x))));
   }
 
-  /** The tables whose totals row was put in as a whole sheet row since the workbook was opened, so taking it out puts everything back. */
-  private rowPutIn = new WeakMap<Sheet, Set<number>>();
+  /**
+   * The tables whose totals row was put in as a whole sheet row since the workbook was opened, each with where the formatting
+   * beside it was then: while it is still there, taking the row out puts everything back (also after Undo of taking it out).
+   */
+  private rowPutIn = new WeakMap<Sheet, Map<number, string>>();
+
+  /**
+   * Header Row turned on for a table whose header row was deleted: a row over its first record with
+   * the names the table kept for its columns. It goes in the row above when that is free, else a row
+   * is made for it, unless cells beside the table would move too (a message says so).
+   */
+  addHeaderRow(t: TableDef): void {
+    const s = this.host.view.sheet, was = s?.tables.find((x) => x.id === t.id);
+    if (!s || !was || was.header) return;
+    const R = was.range, above = R.r1 - 1;
+    const free = above >= 0 && !holdsAnything(s, { r1: above, c1: R.c1, r2: above, c2: R.c2 }, t.id, true);
+    if (!free && besideTable(s, R.r1, R.c1, R.c2)) {
+      this.host.flash('The header row has no room: the row above the table is in use, and cells beside the table would move too. Clear that row or move the cells beside the table first.', 6000);
+      return;
+    }
+    if (!free && s.insertLosesData('row', R.r1, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
+    this.host.edit('Header Row', (sh) => {
+      const row = free ? above : R.r1;
+      if (!free) sh.insertRows(row, 1);
+      const range = { ...R, r1: row, r2: free ? R.r2 : R.r2 + 1 };
+      const names = tableColumnNames(Array.from({ length: R.c2 - R.c1 + 1 }, (_, i) => was.columns?.[i]?.name ?? ''));
+      names.forEach((n, i) => sh.setInput(row, R.c1 + i, textInput(n)));
+      sh.setTables(sh.tables.map((x) => (x.id === t.id ? { ...x, header: true, range } : x)));
+      if (!sh.filter && !was.noFilter) sh.setFilter({ range, conditions: {} });
+    });
+  }
 
   /**
    * Turn the totals row on or off: a row under the table with a sum for each column of numbers.
@@ -685,7 +715,7 @@ export class SheetFormatting {
    * beside it, turning on changes nothing (a message says why) and turning off only clears the row.
    */
   toggleTotals(t: TableDef): void {
-    const moved = (s: Sheet) => { let of = this.rowPutIn.get(s); if (!of) this.rowPutIn.set(s, (of = new Set())); return of; };
+    const moved = (s: Sheet) => { let of = this.rowPutIn.get(s); if (!of) this.rowPutIn.set(s, (of = new Map())); return of; };
     const s = this.host.view.sheet;
     if (!s) return;
     const cur0 = s.tables.find((x) => x.id === t.id);
@@ -710,11 +740,10 @@ export class SheetFormatting {
       // (a note counts here: deleting the row would take a note beside the table with it)
       if (!holdsAnything(s, { r1: row + 1, c1: R0.c1, r2: row + 1, c2: R0.c2 }, t.id, true)) mode = 'clear';
       // (nor formatting, rules and sparklines, which would shift up from their cells, unless turning the row on moved them down)
-      else if (!besideTable(s, row, R0.c1, R0.c2, true) && (moved(s).has(t.id) || !looksBeside(s, row, R0.c1, R0.c2))) mode = 'delete';
+      else if (!besideTable(s, row, R0.c1, R0.c2, true) && (!looksBeside(s, row, R0.c1, R0.c2) || moved(s).get(t.id) === looksBeside(s, row, R0.c1, R0.c2))) mode = 'delete';
       else mode = 'gap';
     }
     if (on && mode === 'shift' && s.insertLosesData('row', R0.r2 + 1, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
-    if (mode === 'shift') moved(s).add(t.id); else moved(s).delete(t.id);
     this.host.edit(on ? 'Totals Row' : 'No Totals Row', (sh) => {
       const x0 = sh.tables.find((x) => x.id === t.id)!, R = x0.range;
       if (on) {
@@ -736,6 +765,8 @@ export class SheetFormatting {
         if (mode === 'delete') sh.deleteRows(row, 1);
       }
     });
+    if (mode === 'shift') moved(s).set(t.id, looksBeside(s, R0.r2 + 1, R0.c1, R0.c2));
+    else if (on) moved(s).delete(t.id);
     if (mode === 'gap') this.host.flash('The totals row is cleared. The cells below it were not shifted up because adjacent cells contain data or formatting.', 6000);
   }
 
@@ -794,17 +825,46 @@ function besideTable(s: Sheet, from: number, c1: number, c2: number, notes = fal
 }
 
 /**
- * Whether cells beside the columns c1 to c2 from a row down (or whole rows there) have a format, a data validation or conditional
- * formatting rule, or a sparkline of their own, which taking a row out would shift. (A block that reaches
- * the sheet's last row covers whole columns: it stays over its cells.)
+ * Where cells beside the columns c1 to c2 from a row down (or whole rows there) have a format, a data validation or conditional
+ * formatting rule, or a sparkline of their own, which taking a row out would shift: '' for nowhere, else the places counted
+ * from that row and column. (A block that reaches the sheet's last row covers whole columns: it stays over its cells.)
  */
-function looksBeside(s: Sheet, from: number, c1: number, c2: number): boolean {
+function looksBeside(s: Sheet, from: number, c1: number, c2: number): string {
   const out = (c: number) => c < c1 || c > c2;
   const beside = (r: Range) => r.r2 >= from && r.r2 < MAX_ROWS - 1 && (out(r.c1) || out(r.c2));
-  for (const [k, c] of s.cells) if (c.style && rowOf(k) >= from && out(colOf(k))) return true;
-  for (const r of s.rowStyles.keys()) if (r >= from) return true;
-  return s.rangeStyles.some((x) => beside(x.range)) || s.validations.some((v) => v.ranges.some(beside)) || s.condFormats.some((cf) => cf.ranges.some(beside))
-    || s.sparklines.some((g) => g.items.some((it) => it.row >= from && out(it.col)));
+  const at: string[] = [];
+  // (blocks as the cells they cover, so one cut into pieces, or reaching up beside a table that grew, is still the same)
+  const block = (kind: string, blocks: Range[]) => {
+    const parts = blocks.filter(beside).flatMap((r) => rangeMinus({ ...r, r1: Math.max(r.r1, from) }, { r1: 0, c1, r2: MAX_ROWS - 1, c2 }));
+    for (const r of joined(parts)) at.push(`${kind}${r.r1 - from},${r.c1 - c1},${r.r2 - from},${r.c2 - c1}`);
+  };
+  for (const [k, c] of s.cells) if (c.style && rowOf(k) >= from && out(colOf(k))) at.push(`c${rowOf(k) - from},${colOf(k) - c1}`);
+  for (const r of s.rowStyles.keys()) if (r >= from) at.push(`r${r - from}`);
+  block('s', s.rangeStyles.map((x) => x.range));
+  block('v', s.validations.flatMap((v) => v.ranges));
+  block('f', s.condFormats.flatMap((f) => f.ranges));
+  for (const g of s.sparklines) for (const it of g.items) if (it.row >= from && out(it.col)) at.push(`l${it.row - from},${it.col - c1}`);
+  return at.sort().join(' ');
+}
+
+/** The cells some blocks cover, as the fewest full-width bands of columns, the same however the blocks were cut (too many to compare that way: as they are). */
+function joined(blocks: Range[]): Range[] {
+  if (blocks.length > 500) return blocks;
+  const rows = [...new Set(blocks.flatMap((r) => [r.r1, r.r2 + 1]))].sort((a, b) => a - b);
+  const out: Range[] = [];
+  let open: Range[] = [];
+  for (let i = 0; i + 1 < rows.length; i++) {
+    const here: [number, number][] = [];
+    for (const r of blocks.filter((x) => x.r1 <= rows[i] && x.r2 >= rows[i]).sort((a, b) => a.c1 - b.c1)) {
+      const last = here[here.length - 1];
+      if (last && r.c1 <= last[1] + 1) last[1] = Math.max(last[1], r.c2);
+      else here.push([r.c1, r.c2]);
+    }
+    if (open.length && open.length === here.length && open.every((r, j) => r.c1 === here[j][0] && r.c2 === here[j][1])) { for (const r of open) r.r2 = rows[i + 1] - 1; continue; }
+    open = here.map(([a, b]) => ({ r1: rows[i], c1: a, r2: rows[i + 1] - 1, c2: b }));
+    for (const r of open) out.push(r);
+  }
+  return out;
 }
 
 /** The parts of range a outside range b. */

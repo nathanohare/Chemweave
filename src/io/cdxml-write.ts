@@ -12,7 +12,7 @@ import { guidesText } from '../editor/guides';
 import { CdxmlSource, PARTIAL, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, isChartFrame, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, type HighlightStyle, type MorphStep } from '../model';
 import { arrowRoles, interpretArrow, isStepArrow, isStepArrowAmong, isStep, itemsFor, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
 import { SYMBOLS, valenceOfBonds } from '../chem/elements';
-import { diatomicBridge } from '../chem/diatomic-bridge';
+import { labelBridge } from '../chem/diatomic-bridge';
 import { givenPairs, headDonations } from '../chem/given-pairs';
 import { labelBonds, atomLabelGraph, chargedDiatomic, unreadIon, readingBonds, labelSpec, layoutLabel, labelDir, hydronium, labelGraph, readAsWritten, labelJoinAt, tokenize, isGenericLabel, fileLabelZ, Measure, MiniGraph, kekulize, labelLook, labelPieces, isCarbonylLabel, CARBONYL_LIGAND } from '../chem/labels';
 import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '../geom';
@@ -30,7 +30,7 @@ import { layoutText, SINGLE } from '../text/layout';
 import { asDrawn, hybridAtomTag, hybridBondTag, hybridFileCharge } from '../chem/hybrid';
 import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachTag } from '../editor/attached';
-import { captionSpecies, loneIon } from '../chem/species';
+import { captionSpecies, loneIon, readSpecies } from '../chem/species';
 import { atomStereoText, bondStereoText, StereoPlacer, PlacedLabel } from '../chem/stereo';
 import { flagOwners } from '../chem/chiral-flag';
 import { dataUrl, fromDataUrl, rasterPng } from '../render/images';
@@ -59,6 +59,7 @@ import { newmanForFile } from '../design/newman';
 import { bondWidths, docMapLook, labelBold, type DocStyle } from '../style';
 import { isMapNumber } from '../render/atom-marks';
 import { minOf, maxOf, pushAll } from './min-max';
+import { nearPlace } from './far-places';
 import { withoutBook } from '../sheet/chart-box';
 import { ROLE_LISTS } from '../chem/gone-atoms';
 import { fragSpans, fragAtomsIn } from './kept-refs';
@@ -1592,9 +1593,9 @@ class CdxmlWriter {
     // carbonyl C has no room left for its own =O)
     const laterAt = new Map<number, number>();
     const later = a.group ? 0 : laterJoinValence(this.doc, a.id, label, ext, (b) => !donations.has(b.id) && !joins.get(b.id)?.dative, laterAt);
-    // (N2 or O2 between two atoms: a bond on each of its atoms, as the molfile writer joins it)
-    const bridge = diatomicBridge(this.doc, a);
-    if (bridge) { joins.clear(); joins.set(bridge.second, { k: 1, dative: false }); }
+    // (N2, O2 or a group such as CH2CH2 between two atoms: a bond at each end, as the molfile writer joins it)
+    const bridge = labelBridge(this.doc, a);
+    if (bridge) { joins.clear(); joins.set(bridge.second, { k: bridge.at, dative: false }); }
     // (a charged N2 or O2 ligand with its charge, as the molfile writer has it)
     const ion = !a.group && !(this.doc.adj.get(a.id) ?? []).length ? loneIon(label, a.charge) : null;
     if (ion) {
@@ -1613,6 +1614,14 @@ class CdxmlWriter {
     // as one atom, the line would be an ordinary bond, an NH3 with four bonds)
     // (a stored group that is what the name reads as, NH for NH, is that element too)
     const heavy = (!a.group || readAsWritten(diatomic ?? labelGraph(label, bonds), g)) && g.atoms.length === 1 && !g.atoms[0].dummy && toks.every((t) => t.kind === 'el') && !donations.size && ![...joins.values()].some((j) => j.dative);
+    // (O2, O3 or N2 typed with its − on it, with no bonds: every atom of the ion, as with the charge beside it)
+    const chain = heavy && !a.charge && !(this.doc.adj.get(a.id) ?? []).length ? readSpecies(label, { fragments: true }) : null;
+    if (chain?.charge && chain.graph.atoms.length > 1) {
+      n.removeAttribute('Element');
+      n.setAttribute('NodeType', 'Fragment');
+      n.insertBefore(this.innerFragment(a, chain.graph, donations), n.firstChild);
+      return;
+    }
     if (heavy) {
       // e.g. "NH" typed as a label: an element with its hydrogens
       n.setAttribute('Element', String(g.atoms[0].z));
@@ -4525,7 +4534,8 @@ function shift(e: Element, dx: number, dy: number): void {
   for (const name of [...POSITION_ATTRS, 'CurvePoints']) {
     const v = e.getAttribute(name);
     if (v === null) continue;
-    const n = nums(v);
+    // (from where it was read: one too far from the page was brought closer)
+    const n = nums(v).map((x) => nearPlace(x));
     const is3D = name.endsWith('3D');
     const out = n.map((x, i) => (is3D ? (i % 3 === 0 ? x + dx : i % 3 === 1 ? x + dy : x) : i % 2 === 0 ? x + dx : x + dy));
     e.setAttribute(name, out.map((x, i) => (is3D && i % 3 === 2 ? String(x) : f2(x))).join(' '));

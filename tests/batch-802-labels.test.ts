@@ -68,7 +68,7 @@ describe('molfile: a CH=CH label between two atoms (#683)', () => {
     const mb = toMolfile(d, new Set(d.atoms.keys())).molblock;
     expect(canon(mb)).toBe(canon('FC=CCl'));
   });
-  it('an azide or isocyanate label gets no "either" bond, and a bond index past the label\'s end is its first atom', () => {
+  it('an azide or isocyanate label gets no "either" bond, and a bond index past the label\'s end tells no atom', () => {
     for (const label of ['N3', 'NCO']) {
       const d = new Doc();
       d.bulk(() => { const a = d.addAtom(0, 0, 6), b = d.addAtom(L, 0, 7); d.updateAtom(b.id, { label }); d.addBond(a.id, b.id); });
@@ -81,6 +81,6 @@ describe('molfile: a CH=CH label between two atoms (#683)', () => {
       d.addBond(f.id, c.id);
       d.addBond(c.id, cl.id, 1, 'solid', { beginAttach: 50 });
     });
-    expect(canon(toMolfile(d, new Set(d.atoms.keys())).molblock)).toBe(canon('CC(F)Cl'));
+    expect(canon(toMolfile(d, new Set(d.atoms.keys())).molblock)).toBe(canon('FCCCl')); // (an ethane-1,2-diyl, IUPAC Blue Book 2013, P-29.3.2.2, joined by its place on the page)
   });
 });

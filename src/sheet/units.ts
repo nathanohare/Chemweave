@@ -47,7 +47,9 @@ export function unitOfFormat(code: string | undefined): Unit | null {
   if (!code) return null;
   const first = code.split(';')[0];
   const m = /^[0#?.,]+"\s?([^"]*)"$/.exec(first);
-  return m ? UNITS.find((u) => u.unit === m[1]) ?? null : null;
+  // ("mol %" is mol%)
+  const plain = (t: string) => t.replace(/\s/g, '');
+  return m ? UNITS.find((u) => plain(u.unit) === plain(m[1])) ?? null : null;
 }
 
 /** A number typed with a unit after it: the unit, the number and its decimal places. */
