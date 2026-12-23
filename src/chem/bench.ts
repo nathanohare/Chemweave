@@ -61,9 +61,103 @@ export function unitAfterNumber(rest: string): 'g/mL' | 'kg/m3' | 'other' | null
   if (kg && /^(?:cum|m3)$/.test(v)) return 'kg/m3';
   return 'other';
 }
+// The name before a relative density.
+const RELATIVE_DENSITY = /relative density|specific gravity/i;
 // (a decimal comma, "1,25", is not read; a comma after a number with a decimal point is a separator only when a
 // temperature follows it, "1.25,20 °C": "1.5,3.0" and "0.9,5" are no density; outside review of PR #1250)
-const RELATIVE_DENSITY = /(?:relative density|specific gravity)(\s*\([^)]*\))?[^:\d(]*:?\s*([−-]?(?:\d+\.\d+(?!\d|\.\d)(?:(?=,\s*[−-]?\d+(?:\.\d+)?\s*(?:°|[Dd]eg|K(?:elvin)?\b))|(?!,\d))|\d+(?!\d|[.,]\d)))/i;
+const PLAIN_NUMBER = /^(?:\d+\.\d+(?!\d|\.\d)(?:(?=,\s*[−-]?\d+(?:\.\d+)?\s*(?:°|[Dd]eg|K(?:elvin)?\b))|(?!,\d))|\d+(?!\d|[.,]\d))/;
+/** A degree sign as records write it ("°", "℃", "˚C", "oC", "deg C", "DEG C"; not "1.365 deg 15 C"). */
+const SIGNED_DEGREES = /^\s?(?:[°º˚⁰℃℉]|deg(?:rees?)?\b\.?(?!\s?\d)|deg(?=[CF]\b)|o(?=[CF]\b))(?:\s?(?:C(?:elsius|entigrade)?|F(?:ahrenheit)?|K(?:elvin)?)\b)?/i;
+/** The same, or C, F or K alone. */
+function degreesAt(t: string): RegExpExecArray | null {
+  return SIGNED_DEGREES.exec(t) ?? /^\s?(?:C|F|K|Celsius|Centigrade|Fahrenheit|Kelvin)\b/i.exec(t);
+}
+/** A second number after a first: the end of a range, a tolerance, the next of a list ("20-25", "20±5", "20 and 25"), or the temperature of the water it is compared with ("20/4"). */
+const SECOND = /^\s?(\/|±|\+\s?\/?\s?[−-]|[−–—-]|to\b|and\b|or\b|,(?=\s))\s?[−-]?(\d+(?:\.\d+)?)/i;
+/** A number with one of these after it is a pressure. */
+const PRESSURE = /^\s?(?:atm(?:ospheres?)?|m?bars?|[hkM]?Pa|mm(?:\s?Hg)?|torr|psi[ag]?|p\.\s?s\.\s?i\.?)(?![a-z])/i;
+/** What may stand between a temperature and the density measured at it. */
+const BETWEEN = /^(?:[\s:=,~≈<>≤≥@/−–—-]|(?:is|was|at|and|or|d|D|about|circa|ca\.?|approx(?:imately|\.)?|vs\.?|water|h[2₂]o|relative|referred|compared|to|with|under|pressure|specific gravity|relative density|density|liquid|solid)(?![a-z]))*$/i;
+
+/** Where the temperature that begins with the number at `at` of a text ends ("20 °C/4 °C", "20-25 °C", "20/4", "@ 20"), or null where that number is none. */
+function temperatureEnd(t: string, at: number): number | null {
+  const first = /^\d+(?:\.\d+)?/.exec(t.slice(at, at + 40));
+  if (!first) return null;
+  const whole = !first[0].includes('.'), v = Number(first[0]);
+  const said = /(?:\bat|@|\bbetween|\bfrom|\bd)\s?[−-]?$/i.test(t.slice(Math.max(0, at - 9), at)) && (whole || v >= 10 || /water at\s?$/i.test(t.slice(Math.max(0, at - 9), at)));
+  let end = at + first[0].length, is = said;
+  const rest = (n = 60) => t.slice(end, end + n);
+  // (a small number with a decimal point and a letter alone after it, "1.2 C.", is a value; with a degree sign it is a temperature)
+  const degrees = whole || v >= 5 || said ? degreesAt(rest()) : SIGNED_DEGREES.exec(rest());
+  if (degrees) { is = true; end += degrees[0].length; }
+  for (let n = 0; n < 4; n++) {
+    const m = SECOND.exec(rest());
+    if (!m) break;
+    const past = t.slice(end + m[0].length, end + m[0].length + 60), more = degreesAt(past), pair = m[1] === '/', second = !m[2].includes('.');
+    // ("20 °C and 760 mm Hg", and a name between slashes, "8 /3,3-Dimethylbutane/", "8 /1-Octene/")
+    if (PRESSURE.test(past) || (pair && /^(?:[,'′]\S|-[a-z])/i.test(past))) break;
+    if (!is) {
+      // a value may have its temperature after a slash, a dash or "to" ("13.6/4", "0.98/20 °C", "1.02 - 20 °C"): two
+      // temperatures are whole numbers, or alike ("15.5/15.5"), or have a value after them ("15.6/4: 0.98"); a single
+      // digit is a value where none follows ("1 - 20 °C", "7-9")
+      const value = /^[\s:=]{0,3}\d+\.\d/.test(past.slice(more?.[0].length ?? 0));
+      if (pair ? !(whole || m[2] === first[0] || (v >= 10 && value)) : !whole || (v < 10 && !value) || !(more || (second && !/^\s?[%a-z]/i.test(past)))) return null;
+      is = true;
+    } else if (!more) {
+      // (after a temperature, "at 20/0.98" and "at 20, 0.98" have the value there; "at 15.6/15.6: 0.98" has it later)
+      const later = m[2] === first[0] || /^[\s:=,]{0,3}\d+\.\d/.test(past);
+      if (pair ? !second && !later : !second || (m[1] === ',' && !/^\s?(?:,|and\b|or\b)/.test(past))) break;
+    }
+    end += m[0].length + (more?.[0].length ?? 0);
+  }
+  // (a whole number and then one with a decimal point, "25 0.98", "20 = 0.98")
+  if (!is && whole && /^\s*[:=]?\s*\d+\.\d/.test(rest(20))) return end;
+  return is ? end : null;
+}
+
+/** The density after a name that ends at `from`, past the temperatures, pressures and remarks before it: where it begins and ends; null where the text has none that is sure. */
+function valueAfter(t: string, from: number, first = /^[^:\d([]*:?\s*/): { at: number; end: number; remarks: string } | null {
+  let end = from, remarks = '', past = false;
+  // (the 2 of H2O is no number)
+  t = t.replace(/h2o/gi, 'h₂o');
+  for (let n = 0; n < 8; n++) {
+    // (a remark in brackets, "(water = 1)", "(20/4 °C)", "[20 °C]")
+    const bracket = /^[\s:,]{0,3}(\([^)]{0,80}\)|\[[^\]]{0,80}\])/.exec(t.slice(end, end + 90));
+    // (a solution's, "at 20 °C (10% solution): 1.07")
+    if (bracket && past && bracket[1].includes('%')) return null;
+    if (bracket) { remarks += bracket[1]; end += bracket[0].length; continue; }
+    const gap = /^[^\d([]{0,80}/.exec(t.slice(end, end + 81))![0], at = end + gap.length;
+    if (!/\d/.test(t[at] ?? '')) return null;
+    if (past ? !BETWEEN.test(gap) : first.exec(gap)![0] !== gap) return null;
+    if (/(?:water|h₂o)\s?=\s?$/i.test(gap)) { end = at + /^[\d.]+/.exec(t.slice(at, at + 40))![0].replace(/\.$/, '').length; continue; }
+    const degrees = temperatureEnd(t, at);
+    if (degrees !== null) { end = degrees; past = true; continue; }
+    const number = PLAIN_NUMBER.exec(t.slice(at, at + 60))?.[0];
+    // (a value below zero is none)
+    if (!number || /(?:^|[\s:=])[−-]$/.test(gap)) return null;
+    end = at + number.length;
+    // (a remark between slashes and "/water" are no unit: "2.066 at 15 °C /Disodium phosphate dihydrate/", "1.02 at 20 °C/water")
+    const rest = t.slice(end, end + 200).replace(SLASH_REMARK, ' ').replace(/\s\/(?!\s?(?:cu|cubic|c?m[23³]?|dm[3³]?|cc|m?l|lit\w*|gal\w*|ft|mol)\b)[^/]{1,200}\/(?=[\s.,;)]|$)/gi, ' ').replace(/\/\s?(?:water|h₂o|room|ambient)(?![a-z])/i, ' ');
+    if (PRESSURE.test(rest)) { end += PRESSURE.exec(rest)![0].length; past = true; continue; }
+    // (nor a solution's strength, "Specific gravity @ 17.5 °C: 5% solution, 1.0407", a power of ten or another unit's number)
+    if (/^\s?(?:%|percent|per cent|[MN]\b|mol(?:e|es|ar|al)?\b|(?:wt|weight)\.?\s?(?:%|per)|[x×*]\s?10)/i.test(rest) || (!/^\s?\/\s?\d/.test(rest) && (unitAfterNumber(rest) ?? 'g/mL') !== 'g/mL')) return null;
+    return { at, end, remarks };
+  }
+  return null;
+}
+
+/**
+ * A relative density in a text, past the temperature it was measured at ("Specific gravity @ 15 °C = 1.001" is 1.001, not
+ * 15); null where only a temperature follows its name ("3.654 at 21.7 °C, relative density to water at 4 °C").
+ */
+function relativeDensity(t: string): { index: number; 0: string; 1: string; 2: string } | null {
+  const name = RELATIVE_DENSITY.exec(t);
+  if (!name) return null;
+  const from = name.index + name[0].length, m = valueAfter(t, from);
+  // (a gas's, "Specific gravity of gas at 20 °C: 1.5")
+  if (!m || /\b(?:gas|vapou?r|air)\b(?!-free)/i.test(t.slice(from, m.at))) return null;
+  return { index: name.index, 0: t.slice(name.index, m.end), 1: m.remarks, 2: t.slice(m.at, m.end) };
+}
 // what marks a value as a gas's or vapor's density: in its own clause, before it ("vapor density",
 // "Gas: 1.2") or right after it ("(GAS)", "(cold gas)", "(VAPOR)", "(gaseous)", "(relative gas
 // density)", "(air = 1)", "vs air"), though not another value of its own after it ("1.05 g/mL
@@ -140,7 +234,7 @@ export function readDensity(texts: string[], name = ''): number | null {
         const g = /^kg\s*\/\s*(?:m|cu)/.test(u) ? v / 1000 : v;
         if (g >= 0.05 && g <= 25) return g;
       }
-      const rel = RELATIVE_DENSITY.exec(t);
+      const rel = relativeDensity(t);
       if (rel && !/gas|vapou?r|air/i.test(rel[1] ?? '')) {
         const at = rel.index + rel[0].length - rel[2].length;
         // (a decimal comma, "1,25", is not read, and the same range as a density with its unit)
@@ -157,6 +251,13 @@ export function readDensity(texts: string[], name = ''): number | null {
       // "1.2 (g/L)", "1.2/L", "1.2, mg/mL": that is the number's unit, not g/mL; kg/m³ is divided by 1000)
       if (!bare || /mm|Pa\b|atm|bar\b/i.test(t) || isGas(t, 0, bare[0].length)) continue;
       if (isBulk('', t.slice(bare[0].length)) || anotherSubstance(t.slice(bare[0].length), name)) continue;
+      // (nor the temperature a density was measured at, "Density: 20 deg C: 0.98", "20/4 0.98": the density is after it)
+      const start = bare[0].length - bare[1].length;
+      if (temperatureEnd(t, start) !== null) {
+        const m = valueAfter(t, start), w = m ? toNum(t.slice(m.at, m.end)) : 0;
+        if (m && w > 0.3 && w < 25) return w;
+        continue;
+      }
       const unit = unitAfterNumber(t.slice(bare[0].length).replace(SLASH_REMARK, ' '));
       if (unit === 'other') continue;
       // (with its unit in brackets, a gas's or vapor's tag can come after that: "105 (kg/m³) (vapor)";
