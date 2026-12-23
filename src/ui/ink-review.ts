@@ -77,6 +77,8 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
   const esc = (e: Event) => { e.preventDefault(); if (Date.now() - back >= 800) void leave(); };
   d.addEventListener('keydown', (e) => { if (e.key === 'Escape') esc(e); });
   d.addEventListener('cancel', esc);
+  /** Why what was chosen couldn't go in, said beside the count until it is tried again. */
+  let failed = '';
   let rows: Row[] | null = null, asked = 0, editing = false, asking = false, say = () => {}, back = 0;
 
   /** Before anything is sent: the picture that would be, and where to. */
@@ -115,6 +117,7 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
     const gen = ++row.gen, { item } = row, its = marksOf(item), problems: string[] = [];
     row.busy = true;
     row.off = false;
+    failed = '';
     counted();
     const box = boxOfPoints(its.flatMap((m) => m.lines.map((l) => l.pts)));
     let thing: InkThing | null = null;
@@ -206,7 +209,7 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
     list.replaceChildren(...rows.map((r) => r.el));
     all.hidden = none.hidden = false;
     const read = `${who} read ${count(items.filter((i) => i.kind !== 'other').length, 'item')}.`, left = `${stray ? ` ${count(stray, 'more item')} matched none of the ink and ${stray === 1 ? 'was' : 'were'} left out.` : ''}${cut ? ' The answer was cut off, so more may be missing.' : ''}`;
-    say = () => { const n = rows!.filter((r) => r.item.kind !== 'other' && r.doubt).length; status.textContent = `${read}${n ? ` ${n} marked ⚠ ${n === 1 ? 'needs' : 'need'} a closer look.` : ''}${left}`; };
+    say = () => { const n = rows!.filter((r) => r.item.kind !== 'other' && r.doubt).length; status.textContent = `${failed ? failed + ' ' : ''}${read}${n ? ` ${n} marked ⚠ ${n === 1 ? 'needs' : 'need'} a closer look.` : ''}${left}`; };
     say();
     // (Send, which had the focus, waits for the checks)
     list.tabIndex = -1;
@@ -223,7 +226,8 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
     const chosen = rows.filter((r) => r.tick.checked && r.thing);
     // (the window stays open with what was read when it can't go in)
     const why = h.convert(chosen.map((r) => r.thing!), replacedInk(chosen.map((r) => r.item), rows.map((r) => r.item), marks));
-    if (why) status.textContent = why; else d.close();
+    failed = why ?? '';
+    if (why) say(); else d.close();
   });
   before();
   document.body.append(d);
