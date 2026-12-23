@@ -91,7 +91,7 @@ describe('one large structure shown by a great many shapes', () => {
     const files = unzipSync(await writePptx(data, opts)), RELS = 'ppt/slides/_rels/slide1.xml.rels';
     const slide = strFromU8(files[SLIDE]), rels = strFromU8(files[RELS]);
     const one = /<p:pic>.*?<\/p:pic>/s.exec(slide)![0], id = /<p:tags r:id="([^"]+)"/.exec(one)![1];
-    const target = new RegExp(`<Relationship [^>]*Id="${id}"[^>]*>`).exec(rels)![0];
+    const target = rels.match(/<Relationship [^>]*>/g)!.find((r) => r.includes(`Id="${id}"`))!;
     const file = (n: number) => {
       let shapes = '', more = '';
       for (let k = 1; k < n; k++) {
