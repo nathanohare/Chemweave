@@ -420,6 +420,9 @@ type ValueField = 'merges' | 'extracts' | 'filter' | 'frozen' | 'split' | 'name'
   | 'sparklines' | 'viewOpts' | 'outline' | 'ole' | 'excel' | 'rangeStyles' | 'lastSort';
 const VALUE_FIELDS = new Set<string>(['merges', 'extracts', 'filter', 'frozen', 'split', 'name', 'condFormats', 'tables', 'charts', 'dashboard', 'validations', 'objects', 'pageSetup', 'dataTables', 'pivots', 'sparklines', 'viewOpts', 'outline', 'ole', 'excel', 'rangeStyles', 'lastSort']);
 
+/** A sort made: its block and the sort before it. */
+export interface SortMade extends Range { before: SortMade | null }
+
 interface Change {
   sheet: Sheet | null; // null: the workbook's list of sheets, its names, theme or custom views
   field: MapField | ValueField | 'sheets' | 'names' | 'theme' | 'customViews' | 'queries' | 'drawingStyle' | 'autoChem';
@@ -1014,16 +1017,30 @@ export class Sheet {
       if (unit.numFmt) style = patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: unit.numFmt });
     }
     const text = input.startsWith('=') ? normalizeFormula(input, this.wb.nameCase()) : input;
-    const typed = readTyped(text);
-    if (typed.format && !this.styleAt(row, col)?.numFmt) style = patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: typed.format });
-    this.setCell(row, col, { input: text || undefined, style, link: old?.link });
+    this.setCell(row, col, { input: text || undefined, style: this.typedLook(row, col, text, style), link: old?.link });
   }
+
+  /** The look `style` of a cell with the number format its typing suggests (12.5% a percentage, 2026-12-22 a date), where it has none of its own. */
+  private typedLook(row: number, col: number, text: string, style: CellStyle | undefined): CellStyle | undefined {
+    // (only text with a digit, or a formula, can suggest one: words are not read here)
+    if (text[0] !== '=' && !/\d/.test(text)) return style;
+    const { format } = readTyped(text);
+    if (!format || this.styleAt(row, col)?.numFmt) return style;
+    // (a pasted column of dates shares one look, rather than each cell having a copy)
+    const base = style ?? this.baseStyle(row, col), last = this.lastTypedLook;
+    if (last && last.base === base && last.format === format) return last.look;
+    const look = patchStyleWith(base, { numFmt: format });
+    this.lastTypedLook = { base, format, look };
+    return look;
+  }
+  private lastTypedLook: { base: CellStyle | undefined; format: string; look: CellStyle | undefined } | null = null;
 
   /**
    * Text from another program put in a cell (by Paste Special too) is read as typing is: kept as
    * text in a cell formatted as Text, and a number with a unit converted to the unit the cell
-   * shows (from its column or row too) or kept as text when it can't be (unitEntry). Returns what
-   * the cell is to hold, and its look `style` with the format that suggests.
+   * shows (from its column or row too) or kept as text when it can't be (unitEntry); a date, a
+   * time, a percentage or a number with a unit shows as one. Returns what the cell is to hold,
+   * and its look `style` with the format that suggests.
    */
   foreignEntry(row: number, col: number, input: string, style: CellStyle | undefined): { input: string; style: CellStyle | undefined } {
     if (!input) return { input, style };
@@ -1033,9 +1050,12 @@ export class Sheet {
       style = patchStyleWith(style ?? this.baseStyle(row, col), { wrap: true });
     }
     if (asText) return { input: input.startsWith("'") ? input : `'${input}`, style };
-    if (!UNIT_START.test(input)) return { input, style };
-    const unit = this.unitEntryAt(row, col, input);
-    return { input: unit.input, style: unit.numFmt ? patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: unit.numFmt }) : style };
+    if (UNIT_START.test(input)) {
+      const unit = this.unitEntryAt(row, col, input);
+      input = unit.input;
+      if (unit.numFmt) style = patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: unit.numFmt });
+    }
+    return { input, style: this.typedLook(row, col, input, style) };
   }
 
   /** The heading searches of the edit in progress, by column (`headerUnit`; large pastes ask once per column, not once per cell). */
@@ -1987,20 +2007,32 @@ export class Sheet {
     // (and the empty cells a filter hides keep the look of a column that loses its own)
     const wholeCols = r.r1 === 0 && r.r2 >= MAX_ROWS - 1;
     if (skip && what !== 'contents' && wholeCols) {
-      const cols = [...this.colStyles.keys()].filter((c) => c >= r.c1 && c <= r.c2);
+      const cols = [...this.colStyles.keys()].filter((c) => c >= r.c1 && c <= r.c2).sort((a, b) => a - b);
       const rows = cols.length ? runsIn([...this.hiddenRows.keys()].filter((row) => skip(row) && !this.rowStyles.get(row))) : [];
+      // (columns side by side with one look are one block for each run of rows)
+      const bands: { c1: number; c2: number; style: CellStyle }[] = [];
+      for (const c of cols) {
+        const style = this.colStyles.get(c)!, last = bands[bands.length - 1];
+        if (last && last.c2 === c - 1 && sameStyle(last.style, style)) last.c2 = c; else bands.push({ c1: c, c2: c, style });
+      }
       // (under the blocks already there, whose look showed over the column's)
-      if (rows.length) this.setRangeStyles([...cols.flatMap((c) => rows.map(([a, b]) => ({ range: { r1: a, c1: c, r2: b, c2: c }, style: this.colStyles.get(c)! }))), ...this.rangeStyles]);
+      if (rows.length) this.setRangeStyles([...bands.flatMap((x) => rows.map(([a, b]) => ({ range: { r1: a, c1: x.c1, r2: b, c2: x.c2 }, style: x.style }))), ...this.rangeStyles]);
     }
     // every formatted column in the range, also those past the cells in use
     if (what !== 'contents' && r.r1 === 0 && r.r2 >= MAX_ROWS - 1) for (const c of [...this.colStyles.keys()]) if (c >= r.c1 && c <= r.c2) this.setColStyle(c, undefined);
     // and the formatting kept for empty cells there
     // (kept in the rows left as they are: an empty cell a filter hides has its look there)
     if (what !== 'contents') {
-      const hidden = skip ? this.rangeStyles.flatMap((x) => {
+      const runs = skip && this.rangeStyles.length ? runsIn([...this.hiddenRows.keys()].filter((row) => row >= r.r1 && row <= r.r2 && skip(row))) : [];
+      const hidden = runs.length ? this.rangeStyles.flatMap((x) => {
         const r1 = Math.max(x.range.r1, r.r1), r2 = Math.min(x.range.r2, r.r2), c1 = Math.max(x.range.c1, r.c1), c2 = Math.min(x.range.c2, r.c2);
         if (r1 > r2 || c1 > c2) return [];
-        return runsIn([...this.hiddenRows.keys()].filter((row) => row >= r1 && row <= r2 && skip(row)).sort((a, b) => a - b)).map(([a, b]) => ({ range: { r1: a, c1, r2: b, c2 }, style: x.style }));
+        // (the runs of hidden rows from the first that reaches it)
+        let lo = 0, hi = runs.length;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (runs[mid][1] < r1) lo = mid + 1; else hi = mid; } // bounded: halves the runs each time
+        const out: RangeStyle[] = [];
+        for (let i = lo; i < runs.length && runs[i][0] <= r2; i++) out.push({ range: { r1: Math.max(runs[i][0], r1), c1, r2: Math.min(runs[i][1], r2), c2 }, style: x.style });
+        return out;
       }) : [];
       this.cutLayer(r);
       if (hidden.length) this.setRangeStyles([...this.rangeStyles, ...hidden]);
@@ -2935,7 +2967,7 @@ export class Sheet {
     const before = (line: number) => { let lo = 0, hi = keyedLines.length; while (lo < hi) { const m = (lo + hi) >> 1; if (keyedLines[m] < line) lo = m + 1; else hi = m; } return lo; };
     const dest = keyed.map((x, i) => (!sparse || i < keyedLines.length ? first + i : first + keyedLines.length + (x.line - first) - before(x.line)));
     if (keyed.every((x, i) => x.line === dest[i])) return;
-    this.assign('lastSort', { ...r });
+    this.assign('lastSort', { ...r, before: this.lastSort });
     const width = across ? r.r2 - r.r1 + 1 : r.c2 - r.c1 + 1;
     const at = (line: number, j: number): [number, number] => (across ? [r.r1 + j, line] : [line, r.c1 + j]);
     const blocks = keyed.map(({ line }) => {
@@ -2974,8 +3006,8 @@ export class Sheet {
     });
   }
 
-  /** The block of the last sort that moved something, a new object each time and put back by Undo (a pending Cut of its cells ends, also where equal values changed places). */
-  lastSort: Range | null = null;
+  /** The block of the last sort that moved something, a new object each time and put back by Undo (a pending Cut of its cells ends, also where equal values changed places), with the sort before it. */
+  lastSort: SortMade | null = null;
 
   /** Turn the filter on for a table (its first row holding the headers), or off with null. */
   setFilter(f: Filter | null): void {
@@ -4057,6 +4089,8 @@ export class Workbook {
     this.forgetRunningSums();
     this.blocks.clear();
     this.graph = null;
+    this.sizedSums.clear();
+    this.newSizedSums = false;
     this.spilled = 0;
     this.refused = 0;
     const sheetIndex = new Map(this.sheets.map((s, i) => [s, i] as const));
@@ -4239,10 +4273,12 @@ export class Workbook {
     const volatile: number[] = [], dynamic: number[] = [];
     const volatileNames = this.namesCalling(VOLATILE), dynamicNames = this.namesCalling(DYNAMIC_REF);
     nodes.forEach((n, i) => {
-      if (!done[i] || !(VOLATILE.test(n.text) || usesName(n.text, volatileNames))) return;
+      const sized = this.sizedSums.has(n);
+      if (!done[i] || !(sized || VOLATILE.test(n.text) || usesName(n.text, volatileNames))) return;
       volatile.push(i);
-      if (DYNAMIC_REF.test(n.text) || usesName(n.text, dynamicNames)) dynamic.push(i);
+      if (sized || DYNAMIC_REF.test(n.text) || usesName(n.text, dynamicNames)) dynamic.push(i);
     });
+    this.newSizedSums = false;
     const rank: number[] = [];
     queue.forEach((i, k) => { rank[i] = k; });
     this.graph = {
@@ -4278,6 +4314,38 @@ export class Workbook {
       this.forgetChangedIdentities(n, spilledBefore);
     }
     return changed;
+  }
+
+  /** The formula being worked out in its cell (evaluateNode). */
+  private evaluating: FormulaNode | null = null;
+  /**
+   * Formulas whose SUMIF or AVERAGEIF read a sum range that their text doesn't name: sized to a tested range
+   * that was itself worked out, SUMIF(INDEX(A1:C3,0,1),1,B1) or a LAMBDA's. They are kept up to date as INDIRECT's are.
+   */
+  private sizedSums = new Set<FormulaNode>();
+  /** Has one been found since the graph's lists were made? */
+  private newSizedSums = false;
+
+  /** Does a formula's text, or a name it uses, name all of a block of cells? */
+  private namesInText(n: FormulaNode, s: Sheet, r: Range): boolean {
+    return this.refsIn(n.text, n.s).some((ref) => {
+      if (ref.broken || ref.spill || (ref.sheet !== undefined ? this.sheetNamed(ref.sheet) : n.s) !== s) return false;
+      const R = refRange(ref);
+      return R.r1 <= r.r1 && R.r2 >= r.r2 && R.c1 <= r.c1 && R.c2 >= r.c2;
+    });
+  }
+
+  /** Put the formulas newly found in sizedSums among the graph's that read cells their text doesn't name. */
+  private takeSizedSums(g: Graph): void {
+    if (!this.newSizedSums) return;
+    this.newSizedSums = false;
+    const volatile = new Set(g.volatile), dynamic = new Set(g.dynamic);
+    g.nodes.forEach((n, i) => {
+      if (!this.sizedSums.has(n)) return;
+      if (!volatile.has(i)) g.volatile.push(i);
+      if (!dynamic.has(i)) g.dynamic.push(i);
+    });
+    this.plans.delete(g);
   }
 
   /** The references INDIRECT and OFFSET make while a formula is worked out, when settleVolatile asks for them. */
@@ -4352,6 +4420,7 @@ export class Workbook {
    * after the cells it turned out to read, until nothing changes.
    */
   private settleVolatile(g: Graph, roots = g.volatile, held?: Set<string>): void {
+    this.takeSizedSums(g);
     if (!roots.length) return;
     // those formulas and the ones that read them, in order
     const withReaders = (from: number[]): number[] => {
@@ -4486,6 +4555,7 @@ export class Workbook {
       for (let j = 0; j < list.length; j += 3) if (list[j] <= r && r <= list[j + 1]) start.add(list[j + 2]);
     }
     // formulas using INDIRECT or OFFSET might read any cell
+    this.takeSizedSums(g);
     for (const i of g.volatile) start.add(i);
     // and those that read those, and so on
     const todo = new Set<number>();
@@ -4581,6 +4651,7 @@ export class Workbook {
       for (let pass = 0; pass < passes; pass++) {
         this.spillMoves = [];
         for (const i of plan) this.evaluateNode(g.nodes[i]);
+        this.takeSizedSums(g);
         if (g.dynamic.length) {
           const inPlan = new Set(plan);
           const dynamic = g.dynamic.filter((i) => inPlan.has(i));
@@ -4608,6 +4679,7 @@ export class Workbook {
 
   /** The formulas to work out again, in order, when values are tried in some cells. */
   private trialPlan(g: Graph, inputs: { s: Sheet; key: number }[]): number[] {
+    this.takeSizedSums(g);
     const id = inputs.map((i) => `${g.sheets.indexOf(i.s)}:${i.key}`).join(',');
     let plans = this.plans.get(g);
     if (!plans) this.plans.set(g, (plans = new Map()));
@@ -5110,6 +5182,8 @@ export class Workbook {
     this.chemistryRead = null;
     const wasWatching = this.watching;
     this.watching = !!this.tableWatch?.nodes.has(n);
+    const evaluatingBefore = this.evaluating;
+    this.evaluating = n;
     try {
       if (tree instanceof CellError) v = tree;
       else if (this.refused > MAX_REFUSED) v = ERR.spill("The chart's data would be too large");
@@ -5124,6 +5198,7 @@ export class Workbook {
       // one formula that fails outright shows an error in its cell rather than stopping every other
       v = formulaFailed(e);
     }
+    this.evaluating = evaluatingBefore;
     this.watching = wasWatching;
     const failure = this.chemistryRead;
     this.chemistryRead = previousChemistryRead;
@@ -5350,6 +5425,14 @@ export class Workbook {
       hasSheet: (name) => !!this.sheetNamed(name),
       spansSheets: (name) => this.sheetsSpanned(name).length > 0,
       madeRef: (r) => { const s = this.madeRefs && sheetOf(r.sheet); if (s) this.madeRefs!.push({ s, r: refRange(r) }); },
+      sizedRef: (sheet, r) => {
+        const s = sheetOf(sheet), n = this.evaluating;
+        if (!s || !n) return;
+        this.madeRefs?.push({ s, r });
+        if (this.sizedSums.has(n) || this.namesInText(n, s, r)) return;
+        this.sizedSums.add(n);
+        this.newSizedSums = true;
+      },
       sameSheet: (a, b) => { const x = sheetOf(a); return !!x && x === sheetOf(b); },
       sumColumn: (sheet, col, r1, r2) => {
         const s = sheetOf(sheet);

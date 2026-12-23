@@ -479,6 +479,7 @@ import { measuredReports } from './library/saved-reports';
 import { compoundBySmiles, newId, noteMentions, unreadNote, type LibCompound, type LibSpectrum } from './library/library';
 import { fetchPubmed, parseZoteroLink } from './library/online';
 import { libraryForms, libraryPart, numberedLeft, saltMolfile, slideDrawings, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, SEARCHED_EXTENSIONS, type Found, type LibraryForms, type Spot, type FileReaders } from './library/structures';
+import { shownFigure } from './document/shown-figure';
 import { FileScans } from './library/file-scan';
 import { onAnotherComputer } from './io/network-place';
 import { engineSmiles, parseIndex, indexText } from './library/file-index';
@@ -9496,7 +9497,7 @@ function pickedDrawing(): Doc | null {
   if (docActive()) {
     const id = docMode.pickedObject();
     const o = id !== null ? docMode.file?.t.objects[id] : undefined;
-    return o?.kind === 'drawing' ? structureDoc(o.contents, docStyle()) : null;
+    return o?.kind === 'drawing' ? shownFigure(o, docStyle()) : null;
   }
   if (sheetActive()) {
     const c = sheetMode.activeStructure();
@@ -9532,7 +9533,7 @@ async function numberedForLibrary(): Promise<StructureIn[] | string> {
   const out: StructureIn[] = [];
   const docs: Doc[] = [];
   if (t.deck) t.deck.slides.forEach((_, i) => docs.push(t.deck!.docOf(i)));
-  else if (t.document) for (const id of usedObjects(t.document.t)) { const o = t.document.t.objects[id]; if (o?.kind === 'drawing') docs.push(structureDoc(o.contents, t.document.t.drawingStyle)); }
+  else if (t.document) for (const id of usedObjects(t.document.t)) { const o = t.document.t.objects[id]; if (o?.kind === 'drawing') docs.push(shownFigure(o, t.document.t.drawingStyle)); }
   else if (t.book) return 'Add Numbered works on drawings, slides and documents: in a spreadsheet, select a cell and use Add Selected.';
   else docs.push(ws.docOf(t));
   // (every drawing is read before the first wait: the slide showing is the app's own drawing, which
@@ -14506,12 +14507,12 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
   return p?.kind === 'nothing' && p.html ? { html: p.html } : {};
 }
 
-/** The structure picked in the document, as a drawing (for Copy as SMILES, Molfile and CDXML). */
+/** The structure picked in the document, as a drawing (for Copy as SMILES, Molfile, CDXML and SVG: a flipped one as it is shown). */
 function pickedFigureDoc(): Doc | null {
   const f = ws.active.document;
   const id = docMode?.pickedObject();
   const o = f && id !== null ? f.t.objects[id] : null;
-  return o?.kind === 'drawing' ? structureDoc(o.contents, f!.t.drawingStyle) : null;
+  return o?.kind === 'drawing' ? shownFigure(o, f!.t.drawingStyle) : null;
 }
 
 /**
@@ -14704,11 +14705,13 @@ function selectionInView(): boolean {
 
 /** Alt Text… in a drawing, on a slide or in a design: for the picture or chart picked, or else the structure picked. */
 async function drawingAltText(): Promise<boolean> {
-  const pics = [...editor.sel.shapes].map((id) => doc.shapes.get(id)).filter((x): x is Shape => x?.kind === 'picture');
+  const picked = [...editor.sel.shapes].map((id) => doc.shapes.get(id)).filter((x): x is Shape => !!x);
+  // (one shape, line or table picked by itself has alt text too)
+  const pics = picked.length === 1 && !editor.sel.atoms.size && !picked[0].picture && picked[0].kind !== 'ring' ? picked : picked.filter((x) => x.kind === 'picture');
   if (pics.length === 1) {
     const p = pics[0];
     const here = sameDrawing('The alt text', 'saved');
-    const got = await askAltText(p.chart ? 'chart' : p.math ? 'equation' : p.video ? (p.video.audio ? 'sound' : 'video') : 'picture', p.alt);
+    const got = await askAltText(p.chart ? 'chart' : p.math ? 'equation' : p.video ? (p.video.audio ? 'sound' : 'video') : p.kind === 'picture' ? 'picture' : p.kind === 'table' ? 'table' : 'shape', p.alt);
     if (got === null || here.left() || !doc.shapes.has(p.id)) return false;
     doc.edit('Alt Text', () => doc.updateShape(p.id, { alt: got || undefined }));
     editor.changed();
@@ -21070,7 +21073,7 @@ function drawingMenu(): MenuItem[] {
       { cmd: 'add-frame' },
     ] },
     ...(shapes.some((x) => x.chart) ? [{ cmd: 'edit-chart', label: 'Edit Chart…' }] : []),
-    ...(shapes.length === 1 && shapes[0].kind === 'picture' ? [{ cmd: 'alt-text', label: 'Alt Text…' }] : []),
+    ...(shapes.length === 1 && !atoms && !shapes[0].picture && shapes[0].kind !== 'ring' || shapes.length === 1 && shapes[0].kind === 'picture' ? [{ cmd: 'alt-text', label: 'Alt Text…' }] : []),
     // (Design keeps fill and effects on its ribbon: Home and Shape Format)
     ...(shapes.some((x) => x.kind === 'geo' && !x.diagram && !isInk(x)) && ws.active.mode !== 'design' ? [
       { cmd: 'shape-styles-here', label: 'Shape Style…' },

@@ -101,6 +101,14 @@ describe('physical size units (in / mm / pt)', () => {
     expect(box.getPt()).toEqual({ w: 252, h: 180 });
   });
 
+  it('takes no size over 200 inches', () => {
+    // (the most a PDF page has: ISO 32000-1, Annex C)
+    const wIn = document.createElement('input'), hIn = document.createElement('input');
+    const box = bindSizeInputs(wIn, hIn, document.createElement('select'), 300, 180, { w: 60, h: 40 }, () => {});
+    for (const [el, v] of [[wIn, '1e308'], [hIn, '201']] as const) { el.value = v; fire(el, 'input'); }
+    expect(box.getPt()).toEqual({ w: 14400, h: 14400 });
+  });
+
   it('converts CSS pixels (96 DPI: 1 px = 0.75 pt) and exposes px only when opted in', () => {
     // W3C CSS Values and Units Module Level 3 (Section 5.2, Absolute Lengths): 1 in = 96 px = 72 pt, so 1 px = 0.75 pt exact.
     expect(unitToPt(1, 'px')).toBe(0.75);

@@ -275,11 +275,13 @@ export function notesPagesSvg(m: Master, slide: SlideSize, slideSvg: string, not
     inner + frameSvg(L, pageTexts(m.notesHF, page), font) + '</svg>';
   const block = (part: NotesLine[], b: Box) => part.map((l, i) => line(l, b.x, b.y + size + i * size * LINE)).join('');
   const out = [sheet(place(slideSvg, L.slide) + `<rect x="${L.slide.x}" y="${L.slide.y}" width="${L.slide.w}" height="${L.slide.h}" fill="none" stroke="#000" stroke-width="0.75"/>` + block(lines.slice(0, first), L.notes))];
+  // (the first line that shows: pages of blank lines before it hold no notes to go on from)
+  const begins = lines.findIndex((l) => l.runs.length || l.bullet);
   // bounded: `more` is at least 1
   for (let i = first; i < lines.length; i += more) {
     // (blank lines where a page would start are left out)
     while (i < lines.length && !lines[i].runs.length && !lines[i].bullet) i++;
-    out.push(sheet(`<text x="${rest.x}" y="${72 + head}" font-family="${esc(cssFamily(font))}" font-size="${head}" font-weight="bold" fill="#000">${i || first ? title : `Slide ${page} Notes`}</text>` + block(lines.slice(i, i + more), rest)));
+    out.push(sheet(`<text x="${rest.x}" y="${72 + head}" font-family="${esc(cssFamily(font))}" font-size="${head}" font-weight="bold" fill="#000">${i > begins ? title : `Slide ${page} Notes`}</text>` + block(lines.slice(i, i + more), rest)));
   }
   return out;
 }
