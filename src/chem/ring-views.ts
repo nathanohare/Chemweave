@@ -20,7 +20,7 @@ import { bracketedCopy, followBrackets } from './bracket-refit';
 import { templateById } from './templates';
 import { ringBonds, ringsThroughBond } from './aromatic';
 import { haworthDepths, haworthEdges, haworthFaces, type HaworthFaces } from './haworth';
-import { mayHaveStereo, stereoAnchor, stereoSense, possibleStereocentres } from './stereo';
+import { centreRank, mayHaveStereo, stereoAnchor, stereoSense, possibleStereocentres } from './stereo';
 import { apply, centroid, cross3 as cross, faceTold, facingNormal, fitTurn, mostlyPlane, offPlane, sheetWidth, type M3 } from './perspective';
 
 export type RingView = 'flat' | 'chair' | 'chair-flip' | 'boat';
@@ -1186,19 +1186,53 @@ export function readByHydrogen(doc: Doc, c: number, h: number): boolean {
 }
 
 /**
- * The hydrogens drawn on stereocentres among `atoms`, and not among them, that those centres are read by: taken out alone,
- * the atoms would lose the configuration without a word. One in the wedge or hashed wedge that is all its centre has, or the
- * one a centre turned nearly edge-on needs (readByHydrogen); none where another of the centre's groups isn't among them.
+ * Whether a stereocentre with a wedge or hashed wedge would say something else, or nothing, without its drawn hydrogen `h`:
+ * the hydrogen's bond has the only wedge, the centre is seen nearly edge-on without it (readByHydrogen), or the wedges
+ * mean the mirror image with four bonds drawn (IUPAC 2006 recommendations, Graphical representation of stereochemical
+ * configuration, Pure Appl. Chem. 78, 1897).
  */
-export function hydrogensReadBy(doc: Doc, atoms: ReadonlySet<number>): number[] {
+export function needsHydrogen(doc: Doc, c: number, h: number): boolean {
+  const at = doc.atoms.get(c)!, bonds = (doc.adj.get(c) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b));
+  const other = (b: Bond) => (b.a1 === c ? b.a2 : b.a1), rest = bonds.filter((b) => other(b) !== h), own = bonds.find((b) => other(b) === h);
+  if (!own || !bonds.some((b) => wedgeFrom(doc, b, c) !== 0) || centreRank(doc, c) < 2) return false;
+  // (a P-H phosphine, the end of an allene: the hydrogen is one of the three groups)
+  if (rest.length < 3 || !rest.some((b) => wedgeFrom(doc, b, c) !== 0) || readByHydrogen(doc, c, h)) return true;
+  if (rest.length > 3) return false;
+  const [p, q, r, s] = [...rest, own].map((b): V3 => {
+    const o = doc.atoms.get(other(b))!, dx = o.x - at.x, dy = o.y - at.y, l = Math.hypot(dx, dy) || 1;
+    return [dx / l, dy / l, wedgeFrom(doc, b, c)];
+  });
+  // (one group up and another down among the three, or opposite the hydrogen, is read one way or the other, or not at all,
+  // by the bonds there are)
+  const ways = [p, q, r].map((v) => v[2]), round = [p, q, r, s].sort((a, b) => Math.atan2(a[1], a[0]) - Math.atan2(b[1], b[0]));
+  if (ways.includes(1) && ways.includes(-1) || round[(round.indexOf(s) + 2) % 4][2] * s[2] < 0) return true;
+  // (the three say it alone only where each three of the four bonds say the same, or nothing, seen from the centre)
+  const said = [det3(p, q, r), -det3(p, q, s), det3(p, r, s), -det3(q, r, s)];
+  return Math.abs(said[0]) < 0.05 || said.some((d) => d * Math.sign(said[0]) < -0.05);
+}
+
+/**
+ * The hydrogens drawn on stereocentres among `atoms`, and not among them, that those centres are read by (needsHydrogen):
+ * taken out alone, the atoms would lose the configuration, or show the mirror image, without a word. None where another
+ * of the centre's groups isn't among them, or its bond is in `leftOut`.
+ */
+export function hydrogensReadBy(doc: Doc, atoms: ReadonlySet<number>, leftOut?: ReadonlySet<number>): number[] {
   const out: number[] = [];
-  for (const c of atoms) for (const bid of doc.adj.get(c) ?? []) {
-    const b = doc.bonds.get(bid)!, h = b.a1 === c ? b.a2 : b.a1, a = doc.atoms.get(h);
-    if (atoms.has(h) || a?.z !== 1 || a.label || a.multi || doc.degree(h) !== 1) continue;
-    const rest = (doc.adj.get(c) ?? []).filter((x) => x !== bid).map((x) => doc.bonds.get(x)!);
-    if (rest.length < 3 || !rest.every((x) => atoms.has(x.a1 === c ? x.a2 : x.a1))) continue;
-    const shows = wedgeFrom(doc, b, c) !== 0 && !rest.some((x) => wedgeFrom(doc, x, c) !== 0);
-    if (shows || readByHydrogen(doc, c, h)) out.push(h);
+  for (const c of atoms) {
+    const adj = doc.adj.get(c) ?? [];
+    let hs: number[] | null = [];
+    for (const bid of adj) {
+      const b = doc.bonds.get(bid)!, o = b.a1 === c ? b.a2 : b.a1;
+      if (outsideValence(b)) continue;
+      if (atoms.has(o)) { if (leftOut?.has(bid)) { hs = null; break; } continue; }
+      const a = doc.atoms.get(o)!;
+      if (a.multi || !(a.z === 1 && !a.label || ['H', 'D', 'T'].includes(a.label ?? ''))) { hs = null; break; }
+      hs.push(o);
+    }
+    if (!hs?.length) continue;
+    // (an H and a D are two of its groups: with neither copied, both say what it is)
+    const needed = hs.length === 1 ? needsHydrogen(doc, c, hs[0]) : centreRank(doc, c) === 2 && adj.some((bid) => wedgeFrom(doc, doc.bonds.get(bid)!, c) !== 0);
+    if (needed) for (const h of hs) out.push(h);
   }
   return out;
 }

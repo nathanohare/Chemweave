@@ -63,7 +63,7 @@ export function stereoAnchor(doc: Doc, b: Bond): number | null {
  * hydrogen counts on a phosphorus, sulfur and the like, which keep their shape (a P–H phosphine), and at the end of
  * an allene; a metal's hydrides are ligands like any other. Hydrogen and ionic bonds are not among its bonds.
  */
-function centreRank(doc: Doc, id: number): 0 | 1 | 2 {
+export function centreRank(doc: Doc, id: number): 0 | 1 | 2 {
   const joined = (x: number) => (doc.adj.get(x) ?? []).filter((bid) => { const d = doc.bonds.get(bid)!.display; return d !== 'hydrogen' && d !== 'ionic'; });
   const adj = joined(id), a = doc.atoms.get(id)!;
   if (adj.length < 3) return 0;
