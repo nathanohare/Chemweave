@@ -239,10 +239,11 @@ function nextValue(after: string): number {
 }
 /** A gas's or vapor's tag further on in a density's own text: "(cold gas)", "(colorless, flammable gas)", "(relative gas density)", "(air = 1)", "/Gas/". */
 const GAS_TAGGED = /\( ?(?:[a-z]+ ){0,2}(?:gas(?:eous|es)?|vapou?rs?) ?(?:[),]|at\b|@)|\((?![^()]{0,60}\b(?:liq|(?:under|in|with|by|to|into|from|an|the|releases?|evolves?|forms?) ))[a-z][a-z ,-]{0,60}[ -](?:gas|vapou?r) ?\)|, ?(?:(?:colou?rless|odou?rless|(?:non)?flammable|toxic|pale|yellow|green|brown|red|[a-z]{3,9}ish)(?:, ?|[ -])){1,4}gas ?(?=$|[,;.)])|\b(?:gas|vapou?r) (?:density|phase) ?(?=$|[,;.)\]])|\bair ?= ?1(?:\.0{1,6})?(?!\d|\.\d)|\b(?:vs\.?|relative to|compared (?:to|with)) ?air\b(?!-free)|\/ ?(?:gas(?:eous)?|vapou?r) ?\//i;
+/** What follows a density, past a range's second number, its unit in brackets, and the temperature and pressure it was measured at. */
+const besideValue = (after: string): string => pastConditions(after.replace(/^ ?(?:to|-|–) ?\d{1,7}(?:\.\d{1,6})?/, '').replace(/^ /, '').replace(UNIT_IN_BRACKETS, '')).replace(/^[ /'"–—-]+/, '');
 /** Whether what follows a density says straight away that it is a gas's or vapor's: "0.637, 20 C, GAS", "1.25 (20 °C) (gas)", "1.59, 20 °C, vs. air". */
 function gasFollows(after: string): boolean {
-  // (a range's second number first)
-  const s = pastConditions(after.replace(/^ ?(?:to|-|–) ?\d{1,7}(?:\.\d{1,6})?/, '').replace(/^ /, '').replace(UNIT_IN_BRACKETS, '')).replace(/^[ /'"–—-]+/, '');
+  const s = besideValue(after);
   if (AGAINST_AIR.test(s)) return true;
   const m = STATE.exec(s);
   if (!m) return false;
@@ -280,7 +281,7 @@ export function isGasDensity(before: string, after: string, unit = false): boole
   const label = labelBefore(oneSpace(before.slice(-200)));
   // (a label that says liquid or solid settles it: "Density of liquid at -34 °C: 1.56 g/mL, of gas at 0 °C: 3.2 g/L")
   // (one that names both, "Liquid/gas density", leaves it to what the value is compared with, unless it has a unit of its own)
-  if (/\bliq(?:uid|uefied)?\b|\bsolid\b/i.test(label)) return !unit && BOTH_STATES.test(label) && (AIR_LABEL.test(label) || AGAINST_AIR.test(oneSpace(after.slice(0, 200)).replace(/^[ (,[]{1,4}/, '')));
+  if (/\bliq(?:uid|uefied)?\b|\bsolid\b/i.test(label)) return !unit && BOTH_STATES.test(label) && (AIR_LABEL.test(label) || AGAINST_AIR.test(besideValue(oneSpace(after.slice(0, 200)))));
   if (GAS_LABEL.test(label) || AIR_LABEL.test(label)) return true;
   // (what counts stands close to the number: a long text is not gone through)
   const near = oneSpace(after.slice(0, 400)).replace(REMARK_TAGS, '');
@@ -351,12 +352,24 @@ export function anotherSubstance(after: string, name = ''): boolean {
   return false;
 }
 
-/** A solution in the brackets of a density's label: "Specific gravity (10% solution) at 20 °C:", "Relative density (30% aq.):"; "(100% solution)" is the compound itself. */
-const SOLUTION_LABEL = /\( ?(?!100(?:\.0+)? ?%)\d+(?:\.\d+)?(?: ?[-–] ?\d+(?:\.\d+)?)? ?%[^()]{0,30}\b(?:solutions?|solns?\.?|aq(?:ueous|\.)?) ?\)[^\d();]{0,12}(?:\d+(?:\.\d+)?(?: ?\/ ?\d+)? ?(?:°|deg)[^\d();]{0,12}(?:\d+(?:\.\d+)? ?(?:°|deg)[^\d();]{0,12})?)?$/i;
+/** What makes a percentage in the brackets of a density's label a solution's: "(10% solution, 20 °C)", "(30% aq.)", "(10% w/v)", "(50% in ethanol)"; "(100% solution)" and "(99% purity)" are the compound itself. */
+const SOLUTION_WORDS = /\b(?:solutions?|solns?|aq|aqueous|w\/v|wt\/vol|v\/v)\b|% ?(?:w\/w |by (?:weight|volume) )?in [a-z]/i;
 /** Whether the text before a value, or a whole text, names a solution as what it is of. */
 export const solutionNamed = (before: string): boolean => OF_SOLUTION.test(before);
 /** The same for a density, whose label may name the solution in brackets. */
-export const solutionDensity = (before: string): boolean => solutionNamed(before) || SOLUTION_LABEL.test(before.slice(-120));
+export function solutionDensity(before: string): boolean {
+  if (solutionNamed(before)) return true;
+  const label = before.slice(-160);
+  for (const m of label.matchAll(/\([^()]{0,100}\)|\[[^[\]]{0,100}\]/g)) {
+    if (!SOLUTION_WORDS.test(m[0]) || ![...m[0].matchAll(/(\d+(?:\.\d+)?) ?%/g)].some((p) => Number(p[1]) < 100)) continue;
+    // (only the value's own label: another number after the bracket is another value, "(10% solution) 1.07, pure 0.98")
+    const rest = label.slice(m.index + m[0].length);
+    if (!rest.includes(';') && !hasNumber(rest.replace(/\b\d{1,2}(?:\.\d)? ?\/ ?\d{1,2}(?:\.\d)?(?![\d.])/g, ''))) return true;
+  }
+  return false;
+}
+/** An amount a number is given for, straight after it: the "/100 mL" of "1.02/100 mL", "per 100 g", "in 100 c.c.": no density. */
+export const PER_AMOUNT = /^ ?(?:\/|per\b|in\b) ?\d+ ?(?:[mcd]?l|cc|c\. ?c|cu|cubic|[cd]?m[3³]?|[km]?g|gms?|grams?|lbs?)(?![a-z])/i;
 
 /**
  * A source's text without the parts, between its semicolons, that give a solution's value: "Anhydrous: 35 °C;
