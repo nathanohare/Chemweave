@@ -19,7 +19,7 @@ import { figureAtoms } from './figure-kind';
 import { structureDoc } from '../sheet/structure-doc';
 import { installDom } from './engine';
 import { drawingObjects, compareDrawings, type CompareResult } from './compare';
-import { view, pngArgs, readInput, recordAt, recordNote, indexGiven, str, outFormat, formatNamed, wholeArg, type Content } from './tool-args';
+import { STEREO_PROPS, view, pngArgs, readInput, recordAt, recordNote, indexGiven, str, outFormat, formatNamed, wholeArg, type Content } from './tool-args';
 import { samplerCdxml, sections as samplerSections } from '../../scripts/samplers/cdxml-sampler';
 
 type Args = Record<string, unknown>;
@@ -254,6 +254,7 @@ export function compareText(r: CompareResult, original: string, copy: string, al
 const FORMATS = () => OUT_FORMATS.map((f) => f.format);
 const TYPES = FIGURE_TYPES.map((f) => `${f.type} (${f.about})`).join('; ');
 const OUTPUT_PROPS = {
+  ...STEREO_PROPS,
   output: { type: 'string', description: 'The file to write; its extension gives the format unless "format" is given.' },
   format: { type: 'string', enum: FORMATS() },
   overwrite: { type: 'boolean', description: 'Replace the output file if it exists (default false). The input file is never replaced.' },
@@ -456,7 +457,8 @@ export const FIGURE_HELP = `  chemweave figure <type> [<settings JSON or .json f
       "atoms": [2, 5]}]; atom numbers from 1 in the file's atom order;
       a 3-D molfile's hydrogen atoms are not counted).
   chemweave save <file> -o <file> [--to <format>] [--index <n>] [--v3000] [--chemdraw-objects]
-      [--dpi <number>] [--background <color>] [--force]
+      [--dpi <number>] [--background <color>] [--stereo-labels <style>] [--stereo-size <percent>]
+      [--force]
       Save one drawing in any format written here (pptx and docx too), V3000 on request.
   chemweave objects <file> [--index <n>] [--json]
       List the drawing's objects: figures, structures, text, arrows and shapes, with their boxes.
@@ -477,7 +479,7 @@ export const FIGURE_OPTIONS = {
   v3000: { type: 'boolean' }, 'chemdraw-objects': { type: 'boolean' },
 } as const;
 
-const SAVES = ['output', 'to', 'index', 'force', 'v3000', 'chemdraw-objects', 'dpi', 'background'];
+const SAVES = ['output', 'to', 'index', 'force', 'v3000', 'chemdraw-objects', 'dpi', 'background', 'stereo-labels', 'stereo-size'];
 /** The options each of these commands takes (--max-nesting goes with every command) and how many files or other words. */
 const TAKES: Record<string, { options: string[]; files: number }> = {
   figure: { options: [...SAVES, 'input'], files: 2 },
@@ -492,7 +494,7 @@ const TAKES: Record<string, { options: string[]; files: number }> = {
 export interface FigureOpts {
   output?: string; to?: string; 'out-dir'?: string; force?: boolean; json?: boolean; input?: string; index?: string; flag?: string; groups?: string; structure?: string;
   'original-index'?: string; 'copy-index'?: string; all?: boolean;
-  tolerance?: string; which?: string; split?: boolean; cdx?: boolean; v3000?: boolean; 'chemdraw-objects'?: boolean;
+  'stereo-labels'?: string; 'stereo-size'?: string; tolerance?: string; which?: string; split?: boolean; cdx?: boolean; v3000?: boolean; 'chemdraw-objects'?: boolean;
 }
 
 const log = (s: string) => process.stderr.write(plainText(s) + '\n');
