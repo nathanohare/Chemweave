@@ -1333,7 +1333,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // SMILES can only join by an ordinary bond: else it would lose a hydrogen. Written as a drawn line from such a
       // ligand is, a coordination bond, for the engine too; #1503)
       if (g && !carbonyl) g = (a.group ? givenPairs(g, '', { files: true, ext: own }) : givenPairs(g, a.label, { files: files || opts.coordination, ext: own - later, later: laterAt })) ?? g;
-      const bridge = charged.has(id) ? null : labelBridge(doc, a);
+      // (a diazoalkane's lone pair given to aluminum, gallium or indium is an ate complex's bond: its +
+      // charge, added below, goes on the end N, which has none left, C=N⁺=N–Al⁻)
+      const between = labelBridge(doc, a), bridge = charged.has(id) && between?.gives === undefined ? null : between;
       if (bridge) { g = bridge.graph; bridgeEnd.set(id, bridge); }
       if (!g) unknown.push(a.label);
     }
