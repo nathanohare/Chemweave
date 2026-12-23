@@ -349,7 +349,7 @@ fn without_comments(text: &[u8]) -> Vec<u8> {
 
 /// Where the link at `path` leads, read link by link: for one whose file isn't there, and for a
 /// drive on which the whole path can't be asked for (some memory and network drives).
-fn read_links(path: &Path) -> std::io::Result<PathBuf> {
+pub(crate) fn read_links(path: &Path) -> std::io::Result<PathBuf> {
     let mut at = path.to_path_buf();
     for _ in 0..40 {
         if !std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink()) {
