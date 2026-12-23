@@ -158,11 +158,11 @@ describe('a Haworth ring', () => {
   const sugar = () => { const doc = new Doc(); doc.bulk(() => { placeTemplate(doc, templateById('b-glc')!, freePlacement({ x: 200, y: 200 }, doc.style.bondLength)); }); return doc; };
   it('with a group moved to its other side is another structure for a Newman projection', () => {
     const doc = sugar(), was = structureKey(doc, doc.atoms.keys()), read = smilesOf(doc);
-    // (the O of a hydroxy on a ring carbon: on a carbon with three neighbors)
+    // (the CH2OH, on the ring carbon away from the bold front edge: two atoms, mirrored across that carbon)
     const next = (id: number) => (doc.adj.get(id) ?? []).map((bid) => { const x = doc.bonds.get(bid)!; return x.a1 === id ? x.a2 : x.a1; });
-    const oh = [...doc.atoms.values()].find((a) => next(a.id).length === 1 && doc.degree(next(a.id)[0]) === 3)!;
-    const b = doc.bonds.get(doc.adj.get(oh.id)![0])!, on = doc.atoms.get(b.a1 === oh.id ? b.a2 : b.a1)!;
-    doc.edit('Move', () => doc.updateAtom(oh.id, { y: 2 * on.y - oh.y }));
+    const end = [...doc.atoms.values()].find((a) => a.z === 8 && next(a.id).length === 1 && doc.degree(next(a.id)[0]) === 2)!;
+    const mid = doc.atoms.get(next(end.id)[0])!, on = doc.atoms.get(next(mid.id).find((id) => id !== end.id)!)!;
+    doc.edit('Move', () => { for (const a of [mid, end]) doc.updateAtom(a.id, { y: 2 * on.y - a.y }); });
     expect(smilesOf(doc)).not.toBe(read);
     expect(structureKey(doc, doc.atoms.keys())).not.toBe(was);
     doc.edit('Move', () => doc.moveAtoms([...doc.atoms.keys()], 30, 10));
