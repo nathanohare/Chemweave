@@ -415,11 +415,11 @@ export function planCleanUp(doc: Doc, m: Measure, arrowIds?: Iterable<number>, o
  */
 export interface PlanExtra { held?: boolean; fixStructures?: boolean }
 
-function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanExtra): SchemePlan | null {
+const PARTS = ['reactants', 'products', 'above', 'below', 'plusses'] as const;
+
+/** Every step Clean Up Reaction reads: the straight arrows of the drawing with their roles, and the resonance and retrosynthetic arrows. */
+function stepsRead(doc: Doc, items: Item[]): Step[] {
   const bond = doc.style.bondLength;
-  const items = schemeItems(doc, m);
-  const find = itemFinder(items);
-  const ids = arrowIds ? new Set(arrowIds) : null;
   const all: Step[] = [];
   for (const r of doc.arrows.values()) {
     // (curved arrows, arcs or Bézier curves, as round a catalytic cycle, are laid out by Chemistry > Reactions and Schemes > Arrange Scheme)
@@ -433,6 +433,24 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
   }
   // a row of a wrapped scheme goes on from the last product of the row above
   linkRows(all, items, bond);
+  return all;
+}
+
+/** Whether a step is one Clean Up Reaction lays out: with something on both sides, or conditions. */
+const isLaid = ({ roles }: Step): boolean => isStep(roles) || roles.above.length > 0 || roles.below.length > 0;
+
+/** Does a step Clean Up Reaction would lay out (of `arrowIds`, else any) have a structure in it? */
+export function cleanUpMovesStructures(doc: Doc, m: Measure, arrowIds?: Iterable<number>): boolean {
+  const items = schemeItems(doc, m), find = itemFinder(items), ids = arrowIds ? new Set(arrowIds) : null;
+  return stepsRead(doc, items).some((s) => isLaid(s) && (!ids || ids.has(s.arrow.id)) && PARTS.some((k) => (s.roles[k] ?? []).some((ref) => (find(ref)?.atoms.length ?? 0) > 0)));
+}
+
+function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanExtra): SchemePlan | null {
+  const bond = doc.style.bondLength;
+  const items = schemeItems(doc, m);
+  const find = itemFinder(items);
+  const ids = arrowIds ? new Set(arrowIds) : null;
+  const all = stepsRead(doc, items);
   // (a step with an arrow, structure or text in a locked figure is left as it is: laying it out as if that moved would plan its
   // other parts for a place it never takes; the other steps are still tidied)
   const held = figureHeld(doc).locked;
@@ -440,9 +458,8 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
     const it = find(ref);
     return !!it && isLockedItem(doc, held, it);
   };
-  const PARTS = ['reactants', 'products', 'above', 'below', 'plusses'] as const;
   const partsOf = (roles: StepRoles, ks: readonly (typeof PARTS)[number][] = PARTS): Item[] => ks.flatMap((k) => (roles[k] ?? []).map((r) => find(r)).filter((it): it is Item => !!it));
-  const laid = all.filter(({ roles }) => isStep(roles) || roles.above.length || roles.below.length);
+  const laid = all.filter(isLaid);
   const skipped = new Set(laid.filter(({ arrow, roles }) => held.arrows.has(arrow.id) || PARTS.some((k) => (roles[k] ?? []).some(touchesLocked))));
   // (what a step that is left as it is has, structures and text, stays where it is: the other steps are laid out round it.
   // A step that starts from one of them keeps it as its starting material, so its arrow goes on from there; a step that
@@ -490,7 +507,8 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
   // so a row that goes on from it is still known to start a new row, not pulled up beside it)
   const chosen = new Set(mine), startsOf = new Set<Item>();
   for (const o of steps) for (const r of o.roles.reactants) { const it = find(r); if (it) startsOf.add(it); }
-  for (const s of laid) {
+  // (an arrow that has products only, the start of a scheme, is not laid out at all: so are its products)
+  for (const s of all) {
     if (skipped.has(s) || chosen.has(s)) continue;
     for (const ref of s.roles.products) {
       const it = find(ref);
@@ -588,7 +606,8 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
       if (pinnedL < own.get(st)!) continue;
       // (a product or starting material that lies off the arrow's line, further than one may, is not this arrow's to reach: it stays as drawn)
       const lane = ROLE_LIMITS.lane * bond;
-      if ([...P, ...R].some((it) => { const q = span([it]); return q.s1 > lane || q.s2 < -lane; })) continue;
+      // (what a row that goes on from the end of the row above starts from is up there)
+      if ([...P, ...(wrapped ? R.filter((it) => !anchor.includes(it)) : R)].some((it) => { const q = span([it]); return q.s1 > lane || q.s2 < -lane; })) continue;
     }
     // the arrow fits its conditions, and matches the scheme's other arrows
     let widest = 0;
