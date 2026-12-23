@@ -1,5 +1,5 @@
-// View > Notes Page: every slide on its own page with its speaker notes under it, as the pages
-// print (the Notes Master's way up, picture size and type, and the header and footer from
+// View > Notes Page: every slide on its own page with its speaker notes under it, as plain text, laid out as the
+// first page of each prints (the Notes Master's way up, picture size and type, and the header and footer from
 // Header & Footer > Notes and Handouts). Type in a page's notes; click a slide's picture to
 // go back to Normal view on it. Notes Master and Handout Master are small windows of settings.
 

@@ -1,4 +1,4 @@
-// The start-up check on pull requests: starts the built app of the branch being merged into and of
+// The start-up check on the pull request into main: starts the built app of the branch being merged into and of
 // the pull request (each served by `vite preview`) in turns on the same machine, and fails when the
 // pull request's app takes more than 25% and 100 ms longer to be up. The fastest start of each
 // side is compared, which shakes off most of a shared machine's noise (as scripts/bench-gate.mjs

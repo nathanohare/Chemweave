@@ -652,13 +652,14 @@ export function chainFrom(doc: Doc, atomId: number | null, at: Vec, n: number, c
 
 /**
  * Zig-zag chain points from `start` towards `end` (ChemDraw's acyclic chain tool).
- * `firstUp` picks which side the first bond leans to.
+ * `firstUp` picks which side the first bond leans to, `step` the angle increment (degrees) the
+ * chain's direction snaps to.
  */
-export function chainPoints(start: Vec, end: Vec, L: number, chainAngle = 120, firstUp?: boolean): Vec[] {
+export function chainPoints(start: Vec, end: Vec, L: number, chainAngle = 120, firstUp?: boolean, step = 15): Vec[] {
   const axis = sub(end, start);
   const l = Math.hypot(axis.x, axis.y);
   if (l < L * 0.3) return [start];
-  const ang = Math.round(angleOf(axis) / (15 * DEG)) * 15 * DEG;
+  const ang = Math.round(angleOf(axis) / (step * DEG)) * step * DEG;
   const half = (180 - chainAngleIn(chainAngle)) / 2 * DEG;
   const stepLen = L * Math.cos(half);
   const n = Math.min(MAX_CHAIN, Math.max(1, Math.round(l / stepLen)));

@@ -43,7 +43,7 @@ describe('Cross-reference list, captions in table cells', () => {
     expect(asked[0].fields[0].options!.map((x) => x.label)).toEqual(['Caption: Table 1. Yields', 'Caption: Figure 1. Outside']);
   });
 
-  it('inserts a reference to it, by its text and by its page (bookmarked at the table)', async () => {
+  it('inserts a reference to it, by its text and by its page (bookmarked at the caption in the cell)', async () => {
     const { ui, f, inserted } = setup(doc());
     answers = { target: 'c:2', what: 'text' };
     await ui.crossReference();
@@ -51,7 +51,9 @@ describe('Cross-reference list, captions in table cells', () => {
     answers = { target: 'c:2', what: 'page' };
     await ui.crossReference();
     expect(inserted[1]).toMatchObject({ kind: 'field', code: 'pageref', target: '_Cap2' });
-    // the bookmark is on the paragraph holding the table
-    expect(f.t.paras[1].marks).toContain('_Cap2');
+    // the bookmark is on the caption's own paragraph: its row can be on a later page than the table starts on
+    const table = f.t.objects[1] as Extract<DocObject, { kind: 'table' }>;
+    expect(table.table.rows[0][0].paras![0].marks).toEqual(['_Cap2']);
+    expect(f.t.paras[1].marks).toBeUndefined();
   });
 });
