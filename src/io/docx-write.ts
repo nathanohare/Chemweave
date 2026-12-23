@@ -26,6 +26,7 @@ import { DEFAULT_MARGINS, builtInStyle } from '../document/table-styles';
 import { PLAIN_LOOK, borderXml, bordersXml, lookXml as tableLookXml, marginsXml, rowHeightXml, tableFloatXml, tableStyleXml, tableWidthXml } from './docx-table-styles';
 import { BORDER_SPACE, cleanBorders } from '../document/para-borders';
 import { fieldInstr } from '../document/fields';
+import { pageOfPlace, type InnerPages } from '../document/inner-objects';
 import type { DocStyle } from '../style';
 import * as rt from '../richtext';
 import { RepeatCache, textKey } from './repeat-cache';
@@ -119,6 +120,8 @@ export interface DocxDeps {
   gone?(t: DocText): ((r: TextRun) => boolean) | undefined;
   /** Each endnote's page number as laid out here, for the index entries and citations marked in it. */
   endnotePages?(t: DocText): Map<number, string> | undefined;
+  /** The pages of table rows and text boxes as laid out here (inner-objects.ts innerPageKey), for a page reference to a bookmark in one. */
+  innerPages?(t: DocText): InnerPages | undefined;
   /** A drawing as CDX, ChemDraw's own format, for a ChemDraw object (null when it can't be written). */
   cdx?(contents: Contents, style: DocStyle, notes?: string[]): Uint8Array | null;
   /**
@@ -274,7 +277,7 @@ export async function writeDocx(t: DocText, deps: DocxDeps, title = ''): Promise
   // (both asked about the document as given: what they know it by is not the copy the writer works on)
   // (a table sharing its paragraph with text is split from it: Word has tables only between paragraphs)
   const apart = tablesApart(pruneObjects(t), true);
-  return new DocxWriter(apart.t, deps, pagesApart(deps.pages?.(t), apart.from), deps.pageCount?.(t), deps.endnotePages?.(t), deps.gone?.(t)).write(title);
+  return new DocxWriter(apart.t, deps, pagesApart(deps.pages?.(t), apart.from), deps.pageCount?.(t), deps.endnotePages?.(t), deps.gone?.(t), deps.innerPages?.(t)).write(title);
 }
 
 /**
@@ -589,14 +592,14 @@ class DocxWriter {
 
   /** The count each caption number reached (a hidden one with no cached number is written as this). */
   private seqCounts = new Map<number, number>();
-  constructor(private t: DocText, private deps: DocxDeps, private pages?: string[], pageCount?: number, private endnotePages?: Map<number, string>, private gone?: (r: TextRun) => boolean) {
+  constructor(private t: DocText, private deps: DocxDeps, private pages?: string[], pageCount?: number, private endnotePages?: Map<number, string>, private gone?: (r: TextRun) => boolean, private innerPages?: InnerPages) {
     // the file's own lists, under ids of their own past ours (their definitions are written back whole)
     t.kept?.numbering?.nums.forEach((n, i) => { this.keptNumIds.set(n.id, String(i + 1)); this.keptAbsOf.set(String(i + 1), n.abs); });
     // (the page numbers are labels, as the numbers are formatted: "iii", "S-3": without the count, the changes of label, or a
     // plain number's own value where a paragraph spans pages and so skips some, whichever is more)
     const counted = pageTotalOf(pages, pageCount);
     this.pageTotal = counted === undefined ? 1 : Math.max(1, counted);
-    this.shown = savedFieldTexts(t, pages ? (p) => pages[p] ?? '' : undefined, counted === undefined ? undefined : Math.max(1, counted), gone, this.seqCounts);
+    this.shown = savedFieldTexts(t, pages ? pageOfPlace(pages, innerPages) : undefined, counted === undefined ? undefined : Math.max(1, counted), gone, this.seqCounts);
     this.charStyles = charStylesOf(t);
     for (const o of Object.values(t.objects)) {
       if (o.kind === 'toc' && !o.noLinks) for (const e of tocEntries(t, o.levels, this.shown)) this.tocTargets.add(e.para);
@@ -2818,7 +2821,7 @@ class DocxWriter {
           if (walked.has(id)) continue;
           walked.add(id);
           const o = t.objects[id];
-          if (o?.kind === 'field' && !this.shown.has(id)) this.shown.set(id, hfFieldText(o, t, String(t.hf.start ?? 1), this.pageTotal, this.pages ? (p) => this.pages![p] ?? '' : undefined, this.fieldCache, 0, this.shown));
+          if (o?.kind === 'field' && !this.shown.has(id)) this.shown.set(id, hfFieldText(o, t, String(t.hf.start ?? 1), this.pageTotal, this.pages ? pageOfPlace(this.pages, this.innerPages) : undefined, this.fieldCache, 0, this.shown));
           else for (const inner of innerObjects(o)) todo.push(inner);
         }
       };

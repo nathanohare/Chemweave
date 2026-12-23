@@ -32,7 +32,8 @@ import type { PptxOptions } from './io/pptx-write';
 import { PASSWORD_NOTE, odfWithPassword, passwordKind, zipHas } from './io/ooxml';
 import { pathKey, samePath } from './io/same-path';
 import { askOpen, shownPath } from './ui/confirm';
-import { onAnotherComputer } from './io/network-place';
+import { onOtherComputerThan } from './io/network-place';
+import { isOwnWorkspace, rememberOwnWorkspace } from './io/own-workspaces';
 import { isXls, isOds, excelLimitNote, ODF_PASSWORD_NOTE } from './io/sheet-sniff';
 import { DOC_OPEN_ONLY, documentSaveNote, isOtherDocument } from './io/doc-sniff';
 import { hasChangesAnywhere } from './document/revisions';
@@ -2173,7 +2174,9 @@ export class Workspace {
       return { file: relativeTo(folder, (t.ref as { path: string }).path), ...(p !== undefined ? { beside: p } : {}) };
     });
     try {
-      await writeFile({ kind: 'path', path }, baseName(path), workspaceText({ tabs, active: Math.max(0, own.indexOf(this.mainOf(this.active))) }), WORKSPACE);
+      const text = workspaceText({ tabs, active: Math.max(0, own.indexOf(this.mainOf(this.active))) });
+      await writeFile({ kind: 'path', path }, baseName(path), text, WORKSPACE);
+      rememberOwnWorkspace(path, text);
     } catch (e) {
       await showError(`Could not save the workspace: ${e instanceof Error ? e.message : String(e)}`);
       return false;
@@ -2207,7 +2210,7 @@ export class Workspace {
   /**
    * How many links in files the app is following now (a count, so two followed at once each
    * keep it set until both are done). While any is, a workspace opened from one: the
-   * files it lists on another computer are read only once the person says yes, as the link's own
+   * files it lists on any other computer, its own too, are read only once the person says yes, as the link's own
    * file is (links-ui.ts), since the link and the workspace may come from anyone.
    */
   fromLink = 0;
@@ -2225,13 +2228,15 @@ export class Workspace {
     const folder = folderOf(path);
     const opened: (Tab | null)[] = [];
     const missing: string[] = [];
-    // (opened from a link: files on another computer are asked about once, and left closed on No)
-    const listed = this.fromLink > 0 ? [...new Set(list.tabs.map((e) => resolveIn(folder, e.file)))].filter((f) => !samePath(f, path)) : [];
-    const isFar = await Promise.all(listed.map((f) => onAnotherComputer(f)));
-    const far = listed.filter((_, i) => isFar[i]);
+    // (files on another computer than the workspace's own are asked about once, and left closed on No, but not for
+    // a workspace the person saved here. Opened from a link: those on any other computer, whoever saved it)
+    const listed = [...new Set(list.tabs.map((e) => resolveIn(folder, e.file)))].filter((f) => !samePath(f, path));
+    const far = this.fromLink > 0 ? await onOtherComputerThan('', listed) : isOwnWorkspace(path, text) ? [] : await onOtherComputerThan(path, listed);
     const farSet = new Set(far);
     const one = far.length === 1;
     const farOk = !far.length || await askOpen(one ? 'Open This File?' : 'Open These Files?', `${shownPath(baseName(path))} lists ${one ? 'a file' : 'files'} on another computer on the network:\n\n${far.slice(0, 5).map(shownPath).join('\n')}${far.length > 5 ? `\n…and ${far.length - 5} more` : ''}\n\nOpen ${one ? 'it' : 'them'}? Only open files you trust, from computers you trust.`);
+    // (not one a link opened: a yes there is for that link alone)
+    if (far.length && farOk && this.fromLink === 0) rememberOwnWorkspace(path, text);
     const leftClosed: string[] = [], failed: string[] = [], copies: string[] = [];
     // Each file opens behind the tab showing, never coming to the front, so none is drawn,
     // recalculated or analyzed as it opens: only the tab the workspace was showing is, at the end. Each
