@@ -6,7 +6,7 @@
 import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
 import { cleanPara, fitParas, marksOf, paraCount, withoutMarks } from '../text/paragraphs';
-import { noteCopied, ownHeads } from './revisions';
+import { isCutCell, noteCopied, ownHeads } from './revisions';
 import type { LinkPlace } from '../links';
 import type { DocObject, DocText, HeaderFooter, HfKey } from './document';
 import { innerMarks, type InnerPlace } from './inner-objects';
@@ -37,7 +37,11 @@ function cellBookmarks(t: Marked): Bookmark[] {
   const kept = cellMarked.get(t.objects);
   if (kept && kept.runs === t.runs) return kept.found;
   // (a text box's or a note's paragraphs too: a link to one goes to the paragraph the box or the note's mark is in)
-  const out: Bookmark[] = innerMarks({ runs: t.runs, objects: t.objects }).map((m) => ({ name: m.name, para: m.para, inner: m.at }));
+  const marks = innerMarks({ runs: t.runs, objects: t.objects });
+  // (a cell cut with Track Changes on and pasted: the bookmark is where it was pasted)
+  const cut = marks.map(({ at }) => { const o = t.objects![at.id]; return o?.kind === 'table' && !!at.cell && isCutCell(o.table.rows[at.cell.r][at.cell.c].paras?.[at.para] ?? {}); });
+  const live = new Set(cut.includes(true) ? marks.flatMap((m, i) => (cut[i] ? [] : [m.name.toLowerCase()])) : []);
+  const out: Bookmark[] = marks.filter((m, i) => !cut[i] || !live.has(m.name.toLowerCase())).map((m) => ({ name: m.name, para: m.para, inner: m.at }));
   cellMarked.set(t.objects, { runs: t.runs, found: out });
   return out;
 }
@@ -237,7 +241,7 @@ export function pastedMarks(paras: ParaStyle[], t: DocText, into: { runs: TextRu
   const have = new Set<string>();
   if (into.paras !== t.paras) for (const p of t.paras) for (const m of p?.marks ?? []) have.add(m.toLowerCase());
   const own = new Set((into.paras ?? []).flatMap((p) => p?.marks ?? []).map((m) => m.toLowerCase()));
-  for (const b of [...cellBookmarks(t), ...hfBookmarks(t)]) if (into.paras === t.paras || !own.has(b.name.toLowerCase())) have.add(b.name.toLowerCase());
+  for (const b of [...cellBookmarks({ ...t, objects: withoutCut(t.objects) }), ...hfBookmarks(t)]) if (into.paras === t.paras || !own.has(b.name.toLowerCase())) have.add(b.name.toLowerCase());
   const live = liveParas(into.runs);
   let at = 0;
   rt.plainText(into.runs).split('\n').forEach((line, i) => {
@@ -249,6 +253,9 @@ export function pastedMarks(paras: ParaStyle[], t: DocText, into: { runs: TextRu
   const copied = paras.map((p, i) => (partway && !i ? bareMarks(p) : copiedPara(p, have)));
   return t.track ? noteCopied(copied) : copied;
 }
+
+/** The document's objects without the bookmarks of cells cut with Track Changes on. */
+const withoutCut = (objects: DocText['objects']): DocText['objects'] => innerParas(objects, (p) => (isCutCell(p) ? bareMarks(p) : p));
 
 /** The objects a copy brought (`ids`), their paragraphs as pastedMarks has the text's. A bookmark in an object that the paste replaces (in `over`, the text it goes over) doesn't count. */
 export function pastedInnerMarks(t: DocText, objects: DocText['objects'], ids: ReadonlySet<number>, over: TextRun[] = []): DocText['objects'] {
@@ -263,7 +270,7 @@ export function pastedInnerMarks(t: DocText, objects: DocText['objects'], ids: R
     }
   };
   drop(over);
-  const have = new Set(bookmarksOf({ ...t, objects: left }).map((b) => b.name.toLowerCase()));
+  const have = new Set(bookmarksOf({ ...t, objects: withoutCut(left) }).map((b) => b.name.toLowerCase()));
   return innerParas(objects, (p) => copiedPara(p, have), ids);
 }
 

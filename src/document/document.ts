@@ -736,6 +736,10 @@ export function noteStyle(t: Pick<DocText, 'styles'>): NamedStyle {
 /** Paper sizes in points. */
 /** The least and the most width and height of a page, in points (0.1 in and 22 in, Word's own limits). */
 export const MIN_PAPER = 7.2, MAX_PAPER = 1584;
+/** The largest page side read from a file, in points: 3 m, wider than any poster paper. A file's page past MAX_PAPER (a poster) is shown as it is; a damaged file can give any number. */
+export const MOST_PAPER = 8504;
+/** The largest font size read from a file, in points: Word's own largest. */
+export const MOST_SIZE = 1638;
 
 /** The least width and height of the text on a page: what the layout uses when the margins leave less. */
 export const MIN_TEXT = 36;
