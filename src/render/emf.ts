@@ -371,9 +371,14 @@ export async function itemsToEmfWithPictures(items: Item[], box: EmfBox, pixels:
  */
 export async function ownPixels(it: ImageItem, px: EmfPixels, pixels: ReadPixels): Promise<{ it: ImageItem; px: EmfPixels }> {
   const c = it.crop;
-  if (!px.reduced || !c || !(c.l >= 0 && c.t >= 0 && c.r >= 0 && c.b >= 0)) return { it, px };
-  const part = await pixels(it.src, c).catch(() => null);
-  return part?.part ? { it: { ...it, crop: undefined }, px: part } : { it, px };
+  if (!px.reduced || !c || ![c.l, c.t, c.r, c.b].every(Number.isFinite)) return { it, px };
+  // (a side cropped by less than nothing has room added there: it stays, counted by the size of the part)
+  const cut = { l: Math.max(0, c.l), t: Math.max(0, c.t), r: Math.max(0, c.r), b: Math.max(0, c.b) };
+  const room = Math.min(c.l, c.t, c.r, c.b) < 0, w = 1 - cut.l - cut.r, h = 1 - cut.t - cut.b;
+  if (room && (!(cut.l || cut.t || cut.r || cut.b) || !(w > 0 && h > 0))) return { it, px };
+  const part = await pixels(it.src, cut).catch(() => null);
+  if (!part?.part) return { it, px };
+  return { it: { ...it, crop: room ? { l: Math.min(0, c.l) / w, t: Math.min(0, c.t) / h, r: Math.min(0, c.r) / w, b: Math.min(0, c.b) / h } : undefined }, px: part };
 }
 
 /** `pixels` with the last part read kept, so a photo cropped alike in many places has that part read once. */
