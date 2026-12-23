@@ -1269,9 +1269,17 @@ const outerBonds = (kept: readonly number[], near: readonly FBond[]): number[] =
 /** Is bond `at` of a group, in a ring, laid out with the ring going off to opposite sides of it at its two ends? `place`: where each atom is. */
 function transInRing(g: Pick<MiniGraph, 'atoms' | 'bonds'>, at: number, place: (k: number) => { x: number; y: number }): boolean {
   const { a, b } = g.bonds[at], next = g.atoms.map(() => [] as number[]);
-  g.bonds.forEach((x, i) => { if (i !== at) { next[x.a].push(x.b); next[x.b].push(x.a); } });
-  const from = new Map([[a, a]]), queue = [a];
-  for (let q = 0; q < queue.length && !from.has(b); q++) for (const y of next[queue[q]]) if (!from.has(y)) { from.set(y, queue[q]); queue.push(y); }
+  for (const x of g.bonds) { next[x.a].push(x.b); next[x.b].push(x.a); }
+  /** The shortest way from one atom to another bonded to it, not by their bond: each atom's place in it, by the one after. */
+  const way = (start: number, end: number): Map<number, number> => {
+    const from = new Map([[start, start]]), queue = [start];
+    for (let q = 0; q < queue.length && !from.has(end); q++) for (const y of next[queue[q]]) if (!from.has(y) && !(queue[q] === start && y === end)) { from.set(y, queue[q]); queue.push(y); }
+    return from;
+  };
+  const size = (from: Map<number, number>, start: number, end: number): number => { let n = 1; for (let k = end; k !== start; k = from.get(k)!) n++; return n; };
+  // (a porphyrin's large ring turns in and out at its pyrroles: a C=C at an atom of a small ring too says nothing of cis or trans)
+  if ([a, b].some((e) => next[e].some((n) => { const w = way(e, n); return w.has(n) && size(w, e, n) < 8; }))) return false;
+  const from = way(a, b);
   if (!from.has(b)) return false;
   let first = b;
   while (from.get(first) !== a) first = from.get(first)!;
