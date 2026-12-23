@@ -1,0 +1,3 @@
+Fixed: Spreadsheet: A structure cell copied in Excel to another sheet comes back as the structure in its picture. It came back with R1 and R2 swapped when the other sheet had a structure with the same SMILES at the same address.
+Fixed: Spreadsheet: Opening an Excel file says so, and shows the SMILES, when a copied structure cell could be any of several with the same SMILES, such as two that differ in which end R1 is on. One of them was taken.
+Fixed: Spreadsheet: Structures saved as ChemDraw objects stay with their rows when the rows are sorted in Excel, also where two of them have the same SMILES, such as R1–CH2–O–R2 and R2–CH2–O–R1.
