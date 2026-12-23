@@ -35,7 +35,7 @@ function idsFrom(line: string, at: number): { ids: string[]; whole: boolean } {
     // (a number followed by a colon is one only after ids too long to be a list's: "PMIDs: 123 456: notes")
     const long = ids.length > 0 && ids.every((x) => x.length > 4);
     // (and one with a colon and more text after it: "31234567 2: Doe J")
-    if (long && m[1].length <= 4 && /^\s+\d+$/.test(m[0]) && /^:\s*[\p{L}\p{N}]/u.test(line.slice(next.lastIndex, next.lastIndex + 80))) break;
+    if (long && m[1].length <= 4 && /^[\s,;]+\d+$/.test(m[0]) && /^:\s*[\p{L}\p{N}]/u.test(line.slice(next.lastIndex, next.lastIndex + 80))) break;
     // (and one with a full stop or colon that ends the line, only a space before it: "PMID: 31234567 2.")
     if (ids.length && m[1].length <= 4 && /^\s+\d+$/.test(m[0]) && (long ? /^[.:]\s*$/ : /^\.\s*$/).test(line.slice(next.lastIndex, next.lastIndex + 80))) break;
     ids.push(m[1]);

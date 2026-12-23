@@ -70,7 +70,7 @@ describe('Groups as authors', () => {
 
 describe('PubMed IDs', () => {
   it('a list number with a colon left at the end is no ID after a mark', () => {
-    for (const t of ['PMID: 31234567 2:', 'PMID: 31234567 2: Doe J', 'PMID: 31234567\n2:\nPMID: 31234567']) expect(parsePmids(t), t).toEqual(['31234567']);
+    for (const t of ['PMID: 31234567 2:', 'PMID: 31234567 2: Doe J', 'PMID: 31234567, 2: Doe J', 'PMID: 31234567\n2:\nPMID: 31234567']) expect(parsePmids(t), t).toEqual(['31234567']);
     expect(parsePmids('PMID: 31234567, 123:')).toEqual(['31234567', '123']);
     expect(parsePmids('PMIDs: 123 456: notes')).toEqual(['123', '456']);
   });
@@ -96,19 +96,21 @@ describe('Charges in Import SI', () => {
     expect(parseHrms('HRMS (ESI) [M+H]+ m/z calcd for C10H16N2-- 165.1386, found 165.1385')[2]).toBe('C10H16N2-');
   });
   it('after round brackets are read', () => {
-    expect([f('(C10H16N2)2+'), f('(C4H4O4)2−')]).toEqual(['C10H16N2²+', 'C4H4O4²−']);
+    expect([f('(C10H16N2)2+'), f('(C4H4O4)2−'), f('(C10H16N2)++')]).toEqual(['C10H16N2²+', 'C4H4O4²−', 'C10H16N2²+']);
   });
   it('of a complex ion with groups in brackets are read', () => {
     expect([f('[Fe(CN)6]4−'), f('[Fe(CN)6]⁴⁻'), f('[Co(NH3)6]3+'), f('[Fe(CN)5(NO)]2-')]).toEqual(['FeC6N6⁴−', 'FeC6N6⁴−', 'CoN6H18³+', 'FeC5N5NO²−']);
     // (letters that are a ligand's name, not elements)
     expect([f('[Rh(COD)2]+'), f('[Pd(OAc)3]−'), f('[Ru(CO)2(PPh3)]+')]).toEqual(['', '', '']);
-    expect([f('[Zn(OH)4]2–'), f('[Fe(CN)6] 4−'), f('[Pt(Cl)4]2-')]).toEqual(['ZnO4H4²−', 'FeC6N6⁴−', 'PtCl4²−']);
+    expect([f('[Zn(OH)4]2–'), f('[Fe(CN)6] 4−'), f('[Pt(Cl)4]2-'), f('[Co(NH3)6]3⁺')]).toEqual(['ZnO4H4²−', 'FeC6N6⁴−', 'PtCl4²−', 'CoN6H18³+']);
   });
   const read1 = (name: string, line: string) => { const c = parseCompound('1', name, []); parseData(line, c); return [c.values.hrms?.adduct, c.values.hrms?.formula]; };
   it('of a metal\'s complex are its own, with no H added or lost', () => {
     // (m/z from IUPAC's 2021 atomic masses: ferrocenium C10H10Fe+ 186.0126, as printed with it)
     expect(read1('Complex 2', 'HRMS (ESI) m/z: calcd for [Fe(C5H5)2]+ 186.0126; found 186.0125.')).toEqual(['[M]+', 'C10H10Fe+']);
     expect(read1('Complex 2', 'HRMS (ESI) m/z: found 52.9880, calcd for [Fe(CN)6]4−.')).toEqual(['[M]4−', 'C6FeN6⁴⁻']);
+    // (the same with its numbers printed as subscripts)
+    expect(read1('Complex 2', 'HRMS (ESI) m/z: found 52.9880, calcd for [Fe(CN)₆]₄−.')).toEqual(['[M]4−', 'C6FeN6⁴⁻']);
   });
   it('typed as two hyphens are one where the m/z says so', () => {
     // (benzoate-like C10H13O2−, m/z 165.0921: the mass only has to fit one charge)

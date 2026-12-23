@@ -409,9 +409,9 @@ function ionCharges(text: string, adduct: boolean): string {
     // (a raised charge with an en dash after the ion's formula, C4H4O4²–, as one with a minus)
     .replace(/([A-Za-z0-9\])][²³⁴⁵⁶⁷⁸⁹][•·]?)–(?![A-Za-z0-9])/g, '$1−')
     // (a charge after an ion's brackets on the line, [C10H16N2]2+, and one of two signs or more, C10H16N2++, as raised; not an adduct's, [M+2H]2+)
-    .replace(/(\[(?!\d?M(?![a-z]))[A-Z][A-Za-z0-9]{1,60}\]\s?|\((?!\d?M(?![a-z]))[A-Z][A-Za-z0-9]{1,60}\))([2-9])([+\-−–])(?![A-Za-z0-9])/g, (_m, ion: string, n: string, sign: string) => ion.trimEnd() + plainToSuper(n) + (sign === '–' ? '−' : sign))
+    .replace(/(\[(?!\d?M(?![a-z]))[A-Z][A-Za-z0-9]{1,60}\]\s?|\((?!\d?M(?![a-z]))[A-Z][A-Za-z0-9]{1,60}\))([2-9])([+\-−–⁺⁻])(?![A-Za-z0-9])/g, (_m, ion: string, n: string, sign: string) => ion.trimEnd() + plainToSuper(n) + (/[–⁻]/.test(sign) ? '−' : sign === '⁺' ? '+' : sign))
     // (two hyphens may be typed for a dash: a charge only where no adduct gives the ion's)
-    .replace(/(\[(?!\d?M(?![a-z]))[A-Z][A-Za-z0-9]{1,60}\]|\b(?=[A-Za-z]{1,8}\d)[A-Z][A-Za-z0-9]{1,60})([+⁺]{2,4}|[−⁻]{2,4}|--)(?![+\-−⁺⁻A-Za-z0-9])/g, (all, ion: string, signs: string) => (signs === '--' && adduct ? all : `${ion}${plainToSuper(String(signs.length))}${/[+⁺]/.test(signs) ? '+' : '−'}`));
+    .replace(/(\[(?!\d?M(?![a-z]))[A-Z][A-Za-z0-9]{1,60}\]|\((?!\d?M(?![a-z]))[A-Z][A-Za-z0-9]{1,60}\)|\b(?=[A-Za-z]{1,8}\d)[A-Z][A-Za-z0-9]{1,60})([+⁺]{2,4}|[−⁻]{2,4}|--)(?![+\-−⁺⁻A-Za-z0-9])/g, (all, ion: string, signs: string) => (signs === '--' && adduct ? all : `${ion}${plainToSuper(String(signs.length))}${/[+⁺]/.test(signs) ? '+' : '−'}`));
 }
 
 /** [{ionization, adduct, found}, the calculated m/z as printed, the ion's formula as printed, a charge of two or more as "²+" at its end] from an HRMS sentence. */
@@ -1229,7 +1229,7 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     if (/²−$/.test(printed) && calcd && /[A-Za-z0-9\])]--(?!-)/.test(piece) && !mFormula(printed.slice(0, -2), '[M]2−', calcd)) [value, calcd, printed] = parseHrms(piece.replace(/--/g, '-'));
     let formula = printed;
     // (a metal's complex printed as an ion with its groups in brackets, [Fe(CN)6]4−, is M itself, with no H added or lost)
-    const ofSalt = COMPLEX_ION.test(piece) && hasMetal(printed) ? /^/ : /ium\b|\bsalt\b|\bate\b/i;
+    const ofSalt = COMPLEX_ION.test(subToDigits(piece)) && hasMetal(printed) ? /^/ : /ium\b|\bsalt\b|\bate\b/i;
     const charges = Number(superToPlain(/([⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2})[+\-−]$/.exec(printed)?.[1] ?? '')) || 1;
     if (!value.found && !calcd) return false;
     // (isotope labels that only name a natural peak, unless the name or line says it is labeled)
