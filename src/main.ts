@@ -6826,13 +6826,14 @@ const ws: Workspace = new Workspace(doc, {
       const file = t.si ? siFileStates.get(t.si) : undefined;
       if (file) stopSiAutoSave(file);
     },
-    savesDone: async (t) => { const st = t.si ? siWebStates.get(t.si) : undefined; if (st) await siSavesDone(st); },
+    saving: (t) => (t.si ? siWebStates.get(t.si)?.saving : null) ?? null,
     released: (t) => {
       const st = t.si ? siWebStates.get(t.si) : undefined;
       if (!st) return;
       st.ref = { kind: 'none' };
       st.stamp = null;
       st.counter.saved = st.counter.changes - 1;
+      st.copied = -1;
       // (one open read-only has something to save now: what it holds is in no file)
       if (t.si!.readOnly) t.si!.stoppedSaving = true;
     },
@@ -6924,7 +6925,12 @@ const ws: Workspace = new Workspace(doc, {
     `Some features in your workbook might be lost if you save ${name} as ${kind === 'csv' ? 'CSV' : 'an SD file'}: ${lost} would be left out.`, [
     { value: 'cancel' as const, label: 'Cancel' }, { value: 'keep' as const, label: 'Keep Current Format' }, { value: 'save-as' as const, label: 'Save As…', primary: true },
   ], 'cancel', `${kind === 'csv' ? 'A CSV file keeps only the values' : 'An SD file keeps only the structures and values'} of the sheet showing. Save As saves an Excel workbook (.xlsx), which keeps everything.`),
-  replaced: (name) => askChoice('File Replaced', `Another tab was just saved over ${name}, the file open in this tab. What this tab holds is in no file now: save it under another name, or discard it.`, [
+  secure: (tabs) => {
+    if (keepPrefs.recoveryMinutes <= 0) return;
+    void keeper.copyNow().catch(() => {});
+    for (const t of tabs) if (t.si) void copySiWeb(t);
+  },
+  replaced: (name) => askChoice('File Replaced', `${name}, the file open in this tab, was just replaced by a Save As. What this tab holds is in no file now: save it under another name, or discard it.`, [
     { value: 'discard' as const, label: 'Discard', careful: true }, { value: 'save' as const, label: 'Save As…', primary: true },
   ], '', 'The browser replaces a file as soon as it is chosen in its Save window. Discard closes this tab without saving it.'),
   excelLimit: async (name) => (await askChoice('Shorten Long Text?', `Some text in this sheet is longer than an Excel cell can hold, so saving ${name} shortens it.`, [
@@ -13664,7 +13670,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
   if (as || (ref.kind === 'none' && canSaveBack())) {
     const target = await saveFileDialog((another ? freeName(name, [name, ...ws.tabs.map((t) => t.name)]) : name).replace(/\.[^.]*$/, '') + '.' + CHEMSI.extension, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
     if (!target) return false;
-    // (a file open in another tab: that one keeps its contents, and is asked about after this save. A read-only project's copy over its own file too: the tab isn't the copy's)
+    // (a file open in another tab: that one keeps its contents, and is asked about after this save. A read-only project saved as a copy over its own file too: the tab doesn't become the copy, so its file is gone)
     if (target.ref.kind === 'handle') replaced = await ws.releaseHandle(target.ref.handle, p.readOnly ? undefined : tab);
     asked = true;
     ref = target.ref;
@@ -13682,6 +13688,8 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean, another = false): 
   if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
   // (a save waited for may have been a Save As: a plain save goes where the project saves to now)
   if (!asked) { ref = st.ref; name = siWebSaveName(tab, st); }
+  // (its file was replaced by another tab's Save As meanwhile: that asks what to do with this one)
+  if (!asked && ref.kind === 'none' && canSaveBack()) return false;
   const fresh = asked;
   const run = (async (): Promise<boolean | 'save-as'> => {
     // what is being typed is written to the project first

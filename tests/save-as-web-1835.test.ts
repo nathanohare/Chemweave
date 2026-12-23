@@ -50,13 +50,14 @@ afterEach(() => { document.body.replaceChildren(); });
 const measure = (t: string, s: number) => t.length * s * 0.5;
 const enc = (t: string) => new TextEncoder().encode(t);
 function workspace() {
-  const flashes: string[] = [], entered: string[] = [], asked: string[] = [], answers: ('save' | 'discard' | '')[] = [];
+  const flashes: string[] = [], entered: string[] = [], asked: string[] = [], answers: ('save' | 'discard' | '')[] = [], secured: unknown[] = [];
   const hooks: WorkspaceHooks = {
     leave: () => {}, enter: (t) => entered.push(t.name), changed: () => {}, flash: (m) => flashes.push(m),
     pptx: { async picture() { return null; }, async svgToPng() { return new Uint8Array(4); } },
     measure,
     sheets: { read: async () => { throw new Error('no sheets here'); }, write: async () => '' },
     documents: { read: async () => ({ doc: newDocument(), warnings: [] }), write: async () => new Uint8Array() },
+    secure: (tabs) => { secured.push({ tabs: [...tabs], dirty: tabs.every((t) => t.dirty), wrote: sys.wrote.length, asked: asked.length }); },
     // (the name asked about, and the tab showing then; a question with no answer given here ends the test)
     replaced: async (n) => {
       asked.push(`${n} in ${ws.active.name}, ${ws.active.dirty ? 'unsaved' : 'saved'}`);
@@ -65,7 +66,7 @@ function workspace() {
     },
   };
   const ws = new Workspace(new Doc(), hooks);
-  return { ws, flashes, entered, asked, answers };
+  return { ws, flashes, entered, asked, answers, secured };
 }
 function drawing(name: string): void {
   const d = new Doc();
@@ -124,11 +125,15 @@ describe('Save As in a browser onto a file open in another tab', () => {
   it('closes the other tab on Discard, with the other windows of its document, and asks nothing more', async () => {
     const { ws, a, asked, answers } = await setUp((w) => w.openBytes(enc('PK\u0003\u0004'), 'a.docx', { kind: 'handle', handle: handle() } as never));
     const b = ws.active;
+    ws.activate(a);
+    const w = ws.newWindow()!;
+    expect(w.windowOf).toBe(a);
+    ws.activate(b);
     answers.push('discard');
     expect(await ws.saveAs(b)).toBe(true);
     expect(asked).toHaveLength(1);
     expect(ws.tabs).not.toContain(a);
-    expect(ws.tabs.some((t) => t.windowOf === a)).toBe(false);
+    expect(ws.tabs).not.toContain(w);
     expect(ws.active).toBe(b);
   });
   it('asks when the save itself fails too, as the file is empty by then', async () => {
@@ -155,6 +160,31 @@ describe('Save As in a browser onto a file open in another tab', () => {
     expect(ws.tabs).not.toContain(d);
     expect(ws.active).toBe(b);
   });
+  it('makes a recovery copy of the other tab before the save is written, and before asking', async () => {
+    const { ws, a, answers, secured } = await setUp();
+    answers.push('discard');
+    await ws.saveAs(ws.active);
+    expect(secured).toEqual([{ tabs: [a], dirty: true, wrote: 0, asked: 0 }]);
+  });
+  it('waits for a save of the other tab that begins while its file is looked up', async () => {
+    const { ws, a, asked, answers } = await setUp();
+    const writing = (ws as unknown as { writing: Map<unknown, Promise<unknown>> }).writing;
+    let looks = 0;
+    // (the save writes to the file it had, and leaves the tab on it, as a save does)
+    const own = { ...handle(), isSameEntry: async (o: { of?: string }) => {
+      if (++looks === 2) {
+        const save = Promise.resolve().then(() => new Promise((r) => setTimeout(r, 5))).then(() => { sys.wrote.push('AutoSave'); a.ref = { kind: 'handle', handle: own } as never; writing.delete(a); });
+        writing.set(a, save);
+      }
+      return o.of === 'a';
+    } };
+    a.ref = { kind: 'handle', handle: own } as never;
+    answers.push('discard');
+    expect(await ws.saveAs(ws.active)).toBe(true);
+    expect(sys.wrote).toEqual(['AutoSave', 'a.cdxml']);
+    expect(asked).toHaveLength(1);
+    expect(ws.tabs).not.toContain(a);
+  });
   it('leaves alone a tab whose own Save As moves it to another file first', async () => {
     const { ws, a } = await setUp();
     const moving = Promise.resolve().then(() => { a.ref = { kind: 'path', path: '/w/moved.cdxml' }; });
@@ -169,7 +199,7 @@ describe('Save As in a browser onto a file open in another tab', () => {
     const st = { ref: { kind: 'none' } as unknown, stamp: null as unknown, counter: { saved: 0, changes: 3, get dirty() { return this.saved !== this.changes; } }, folder: { files: new Map() }, saving: null, name: 'Example.chemsi', recoveryId: 'r' };
     const said: string[] = [], released: unknown[] = [], asked: unknown[] = [], offered: string[] = [];
     const save = run<(tab: unknown, how: string, as: boolean, another?: boolean) => Promise<boolean>>(body('async function saveSiWeb('), {
-      siWebStates: new Map([[p, st]]), flash: (m: string) => said.push(m), siWebSaveName: () => st.name, canSaveBack: () => true, canKeepHandles: () => false, CHEMSI: { extension: 'chemsi' },
+      siWebStates: new Map([[p, st]]), flash: (m: string) => said.push(m), siWebSaveName: () => st.name, canSaveBack: () => true, canKeepHandles: () => false, mayWrite: async () => true, saveQuestionOpen: () => false, CHEMSI: { extension: 'chemsi' },
       freeName, saveFileDialog: async (n: string) => { offered.push(n); return { name: 'Other.chemsi', ref: { kind: 'handle', handle: 'h' } }; }, siMode: { saved: async () => {} }, packWeb: async () => new Uint8Array(1), writeFile: async () => {}, stampOf: async () => null,
       ws: { tabs: [tab, { name: 'example (2).chemsi' }], noteChange: () => {}, releaseHandle: async (...a: unknown[]) => { released.push(a); return ['the other tab']; }, askReplaced: async (t: unknown) => { asked.push(t, st.counter.dirty); } }, renderTabs: () => {}, updateTitle: () => {}, siWebKept: async () => ({ remove: async () => {} }),
     });
@@ -181,6 +211,12 @@ describe('Save As in a browser onto a file open in another tab', () => {
     expect(said).toEqual(['Saved Other.chemsi']);
     expect(await save(tab, 'saved', true, true)).toBe(true);
     expect(offered).toEqual(['Example.chemsi', 'Other (2).chemsi']);
+    // (an AutoSave that waited while its file was replaced downloads nothing, and leaves it unsaved)
+    st.ref = { kind: 'handle', handle: 'h' };
+    st.counter.changes++;
+    st.saving = Promise.resolve().then(() => { st.ref = { kind: 'none' }; st.saving = null; }) as never;
+    expect(await save(tab, 'autosaved', false)).toBe(false);
+    expect(st.counter.dirty).toBe(true);
     // its own replaced: no file, and all of it unsaved, though it was open read-only
     const from = main.indexOf('    released: (t) => {'), release = main.slice(from, main.indexOf('\n    },\n', from) + 6).replace('released: ', '');
     p.readOnly = true;
