@@ -343,12 +343,31 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
 /** What parts the keys of a salt's ions in wholeKey. */
 const ION_JOIN = ' . ';
 
+/** The charge a piece of SMILES has: the sum of its bracket atoms' (OpenSMILES, 3.1.4: +, -, +2, ++, before an atom map). */
+const smilesCharge = (s: string): number => {
+  let q = 0;
+  for (const [, sign, n] of s.matchAll(/([+-])(\d+|\+*|-*)(?::\d+)?\]/g)) q += (sign === '+' ? 1 : -1) * (/^\d/.test(n) ? Number(n) : 1 + n.length);
+  return q;
+};
+
+/**
+ * A key's ions, when it is of a salt: every piece of it has a charge of its own. Any other key is one: the SMILES
+ * of a metal complex has its ligands as pieces too (ethylene, benzene, PPh3; cyclopentadienide, an ion by its charged
+ * carbon), and the free ligand is another compound than its complex. (Cyanide is an ion like any other.)
+ */
+const ionsOf = (key: string): string[] => {
+  if (key.includes(' ')) return [key];
+  const parts = key.split('.');
+  const ion = (s: string) => smilesCharge(s) !== 0 && !/\[(?:\d+)?[cC]H?\d*-\d*\]/.test(s.replace(/^\[C-\]#N$|^N#\[C-\]$/, ''));
+  return parts.length > 1 && parts.every(ion) ? parts : [key];
+};
+
 /**
  * One key for a structure of these keys, in the same order however it was drawn. A salt drawn with an ionic
  * bond has one key for all its ions, [Cl-].[Na+], and is the salt of the same ions grouped. (Not one with a
  * stereo group after its SMILES, whose atom numbers count through all its ions.)
  */
-const joinKeys = (keys: readonly string[]): string => keys.flatMap((k) => (k.includes(' ') ? [k] : k.split('.'))).sort().join(ION_JOIN);
+const joinKeys = (keys: readonly string[]): string => keys.flatMap(ionsOf).sort().join(ION_JOIN);
 
 /**
  * Can structures with these keys be one compound? The same one, or an ion drawn alone and a grouped salt

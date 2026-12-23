@@ -245,6 +245,14 @@ describe('the structures under one label', () => {
     expect(joined).toBe(grouped);
     expect(says('[Na+]', joined)).toBeUndefined();
   });
+  it('are a metal complex and its free ligand, though its SMILES gives the ligand as a piece', () => {
+    // (no source needed: SMILES of made-up drawings, to tell pieces with a charge from those without, not values)
+    const alone = (s: string) => partsKey(new Map([[1, s]]), [[1]])!;
+    for (const [ligand, complex] of [['C=C', 'C=C.[Fe]'], ['C=C', 'C=C.[Cl-].[Cl-].[Pt+2]'], ['c1ccccc1', '[Cr].c1ccccc1'], ['C1CCOC1', '[Mg+2].[Cl-].[Cl-].C1CCOC1'], ['c1cc[cH-]c1', '[Fe+2].c1cc[cH-]c1.c1cc[cH-]c1']])
+      expect(says(alone(ligand), alone(complex)), complex).toContain('2 different');
+    expect(says(alone('[K+]'), alone('[C-]#N.[K+]'))).toBeUndefined();
+    expect(says(alone('[Mg+2]'), alone('[Cl-].[Cl-].[Mg+2]'))).toBeUndefined();
+  });
 });
 
 describe('Split Hapto Bond', () => {
