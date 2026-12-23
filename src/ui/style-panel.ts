@@ -125,8 +125,7 @@ const TABLE_LINES: Opt<TableData['lines']>[] = [['acs', 'ACS style (rules above 
 /** How an atom's label lines up on the atom (ChemDraw's label alignment; Above and Below are one Center choice). */
 const LABEL_ALIGNS: Opt<LabelAlign>[] = [['auto', 'Auto (away from the bonds)'], ['left', 'Left (OMe)'], ['center', 'Center (stacked on the atom)'], ['right', 'Right (MeO)']];
 
-/** The looks a style offers: solid black is a line drawing's. */
-const phaseLooks = (solid: boolean): Opt<OrbitalLook>[] => ORBITAL_LOOK_NAMES.filter((k) => !solid || k.value !== 'solid').map((k) => [k.value, k.label]);
+const PHASE_LOOKS: Opt<OrbitalLook>[] = ORBITAL_LOOK_NAMES.map((k) => [k.value, k.label]);
 
 type Fill = 'none' | 'solid' | 'faded' | 'shaded' | 'gradient';
 const FILLS: Opt<Fill>[] = [['none', 'None'], ['solid', 'Solid color'], ['faded', 'Faded (light tint)'], ['shaded', 'Shaded (light to dark)'], ['gradient', 'Gradient (two colors)']];
@@ -548,7 +547,7 @@ export class StylePanel {
     const set = (patch: Partial<OrbitalSpec>) => { this.key = ''; this.orbital?.restyle(shapes.map((x) => x.id), patch); };
     this.select('Orbital', ORBITAL_KIND_NAMES.map((k): Opt<OrbitalKind> => [k.value, k.label]), spec.kind, (v) => set({ kind: v }));
     this.select<'2d' | '3d'>('Style', [['2d', '2-D Lobes'], ['3d', '3-D Lobes']], spec.style ?? '2d', (v) => set(v === '3d' ? { style: '3d', ...(spec.look === 'shaded' || spec.look === 'solid' ? { look: 'colour' } : {}) } : { style: undefined, ...(spec.look === 'colour' && !spec.colours ? { look: 'shaded' } : {}) }));
-    this.select('Phases', phaseLooks(!!spec.style), spec.look, (v) => set({ look: v }));
+    this.select('Phases', PHASE_LOOKS, spec.look, (v) => set({ look: v }));
     const tilted = spec.up && own[0].some((x) => x.pin?.on === 'atom' && inPerspective(this.doc, x.pin.ref[0]));
     if (tilted && spec.kind === 'p') {
       this.select<'follow' | 'fixed'>('Direction', [['follow', 'Follow Molecule'], ['fixed', 'Fixed on Atom']], spec.fixed ? 'fixed' : 'follow', (v) => set({ fixed: v === 'fixed' }));
@@ -605,12 +604,14 @@ export class StylePanel {
     this.subheading('Format');
     const blended = look.style === 'mo', style = look.style ?? '2d';
     this.select<'2d' | '3d' | 'mo'>('Style', [['2d', '2-D Lobes'], ['3d', '3-D Lobes'], ['mo', 'Blended Surface']], style, (v) => set({
-      style: v === '2d' ? undefined : v, near: v === '3d', behind: v !== 'mo', clear: undefined,
+      style: v === '2d' ? undefined : v, near: v === '3d',
+      // (a surface is see-through, so it starts by depth, and lobes behind the molecule)
+      ...(v === 'mo' ? { behind: false } : style === 'mo' ? { behind: true } : {}),
       // (solids are told apart best by color, a line drawing by shading: until colors are chosen)
       ...(v !== '2d' && style === '2d' && look.look !== 'outline' ? { look: 'colour' } : v === '2d' && look.look === 'colour' && !look.colours ? { look: 'shaded' } : {}),
     }));
     this.tipOnLast('2-D Lobes are drawn as in a line drawing. 3-D Lobes are shaded as solids. Blended Surface runs neighboring lobes of the same phase together, with a node where the phase changes: a picture of the Hückel orbital, not a computed one.');
-    this.select('Phases', phaseLooks(!!look.style), look.look, (v) => set({ look: v }));
+    this.select('Phases', PHASE_LOOKS, look.look, (v) => set({ look: v }));
     if (look.look === 'colour') {
       const c = piColours(first);
       this.color('Phase 1 Color', c[0], (v) => set({ colours: [v ?? '#000000', c[1]] }));
@@ -790,7 +791,7 @@ export class StylePanel {
     const f = any(fillable);
     if (f) {
       const now: Fill = !f.filled ? 'none' : f.fill ?? 'solid';
-      if (!phases) this.select('Fill', FILLS, now, (v) => set('Fill', fillable, () => (v === 'none' ? { filled: false } : { filled: true, fill: v === 'solid' ? undefined : v })));
+      if (!phases) this.select('Fill', FILLS, now, (v) => set('Fill', fillable, () => (v === 'none' ? { filled: false } : { filled: true, fill: v === 'solid' ? undefined : v, ...(v === 'shaded' ? { gradRadial: undefined } : {}) })));
       // a ring fill has no line of its own: its colour unless chosen is the soft blue
       const ringOnly = shapes.every((x) => x.kind === 'ring');
       if (f.filled && !phases) {
@@ -1073,7 +1074,7 @@ export class StylePanel {
     // (the pictures show two atoms' orbitals mixing, so they are for two atoms only)
     if (!molecule) this.check('Orbital Pictures', !!mo.pictures, (v) => set({ ...mo, pictures: v || undefined }), 'Each atomic orbital\'s shape beside it, and each molecular orbital\'s in-phase or out-of-phase combination');
     if (mo.pictures && !molecule) this.number('Picture Size (%)', Math.round((mo.pictureSize ?? 1) * 100), 10, 20, 400, (v) => set({ ...mo, pictureSize: v / 100 }));
-    if (mo.pictures && !molecule) this.select('Phases', ORBITAL_LOOK_NAMES.map((k): Opt<OrbitalLook> => [k.value, k.label]), mo.pictureLook ?? 'shaded', (v) => set({ ...mo, pictureLook: v }));
+    if (mo.pictures && !molecule) this.select('Phases', PHASE_LOOKS, mo.pictureLook ?? 'shaded', (v) => set({ ...mo, pictureLook: v }));
     this.check('White Background Behind Names', !!mo.labelBack, (v) => set({ ...mo, labelBack: v ? 'white' : undefined }));
     this.check('Names Avoid Dashed Lines', !!mo.labelClear, (v) => set({ ...mo, labelClear: v || undefined }));
     this.moLineRows(sh, d, mo);

@@ -28,7 +28,7 @@ const LEVEL = 0.36;
 /** Grid points along the length of a lobe, across the page and into it. */
 const FINE = 11, DEEP = 7;
 /** The most grid points across, and in all. */
-const MOST = 400, MOST_POINTS = 4e6;
+const MOST = 6000, MOST_POINTS = 2.5e6;
 
 /** The surface for lobes of length `size`. `ends`: the sides of the molecule wanted. */
 export function piSurface(atoms: SurfaceAtom[], size: number, ends: readonly (0 | 1)[] = [0, 1]): Sheet[] {
@@ -40,6 +40,8 @@ export function piSurface(atoms: SurfaceAtom[], size: number, ends: readonly (0 
   let h = Math.max(size / FINE, Math.max(hi[0] - lo[0], hi[1] - lo[1]) / MOST), hz = Math.max(size / DEEP, (hi[2] - lo[2]) / MOST);
   const coarser = Math.cbrt(((hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2])) / (h * h * hz) / MOST_POINTS);
   if (coarser > 1) { h *= coarser; hz *= coarser; }
+  // (too coarse for the lobes to be seen at all)
+  if (h > size / 3) return [];
   const nx = Math.ceil((hi[0] - lo[0]) / h) + 1, ny = Math.ceil((hi[1] - lo[1]) / h) + 1, nz = Math.ceil((hi[2] - lo[2]) / hz) + 1;
   const out: Sheet[] = [];
   for (const end of ends) {

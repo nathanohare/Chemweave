@@ -9,7 +9,7 @@
 
 import type { Atom, Bond, Doc, Entity, Shape } from '../model';
 import { atomNormal, awayFromBonds, inPerspective, intoFrame, outOfFrame } from './atom-frame';
-import { angleOfDir, labelGap, orbitalAtom, orbitalDepths, orbitalPartsOf, orbitalShapes, pinIn3d, readOrbital, shapeCentre, turnedOnPage, type OrbitalKind, type OrbitalSpec } from './orbitals';
+import { angleOfDir, labelGap, orbitalAtom, orbitalDepths, orbitalPartsOf, orbitalShapes, pinIn3d, readOrbital, shapeCentre, startNow, turnedOnPage, type OrbitalKind, type OrbitalSpec } from './orbitals';
 import { apply, type M3, type V3 } from './perspective';
 import { atomsKey, clearNodes, isPiPart, keepPlace, refitPi, shows } from './pi-orbitals';
 import { pinHeld, shapeAxis } from './pins';
@@ -55,6 +55,22 @@ export function followOrbitals(doc: Doc, before?: Before): void {
       }
     } else refit(doc, parts, before, changed?.moved);
   }
+  if (before) keepClear(doc);
+}
+
+/** Move every lobe out from its atom, or back in, by as much as the label there now is larger or smaller than the one it was drawn clear of; what was done to it by hand stays. */
+function keepClear(doc: Doc): void {
+  const gaps = new Map<number, ReturnType<typeof labelGap>>();
+  for (const s of [...doc.shapes.values()]) {
+    if (s.kind !== 'geo' || s.orb?.gap === undefined || s.pin?.on !== 'atom' || !doc.atoms.has(s.pin.ref[0])) continue;
+    const id = s.pin.ref[0], gap = gaps.get(id) ?? labelGap(doc, id), axis = shapeAxis(s)!;
+    gaps.set(id, gap);
+    const to = startNow(s, gap), by = to - s.orb.gap;
+    if (Math.abs(by) < 1e-3) continue;
+    const x = axis.x * by, y = axis.y * by, box = { x1: s.x1 + x, y1: s.y1 + y, x2: s.x2 + x, y2: s.y2 + y };
+    const pin = pinHeld(doc, s.pin, shapeCentre(box), axis);
+    doc.updateShape(s.id, { ...box, orb: { ...s.orb, gap: to }, ...(pin ? { pin } : {}) });
+  }
 }
 
 /**
@@ -81,7 +97,7 @@ function keepObjects(doc: Doc, before: Before): void {
     const still = left.filter((s) => { const was = before.get('s' + s.id) as Shape | null | undefined; return !was || (Math.abs(was.x1 - s.x1) < 1e-3 && Math.abs(was.y1 - s.y1) < 1e-3); });
     if (mine.length && !still.some(shows)) continue;
     if (!left.some(shows)) { for (const s of left) doc.removeShape(s.id); continue; }
-    for (const s of mine) doc.updateShape(s.id, { orb: undefined });
+    for (const s of mine) doc.updateShape(s.id, { orb: undefined, ...(s.fill === 'shaded' ? { gradRadial: true } : {}) });
     // (a blended surface drawn again, all its parts changed, has as many as it needs now: none was deleted)
     const has = new Set(left.map((s) => s.orb!.part)), again = left.every((s) => before.has('s' + s.id));
     for (const s of gone) if (!has.has(s.orb!.part) && !(again && s.orb!.pi!.sheet !== undefined)) { has.add(s.orb!.part); keepPlace(doc, s, left[0]); }

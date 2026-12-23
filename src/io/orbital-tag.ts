@@ -24,7 +24,7 @@ export function soundOrbitalTag(value: unknown): OrbitalTag | undefined {
   const up = unitAxis(v.up), right = unitAxis(v.right), pi = soundPiTag(v.pi);
   // (a π system's part with nothing sound about the system is no orbital any more)
   if (v.kind === 'pi' && !pi) return undefined;
-  return { kind: v.kind, look: v.look, ...(v.style === '3d' || (v.style === 'mo' && v.kind === 'pi') ? { style: v.style } : {}), ...(v.flip === true ? { flip: true } : {}), ...colours, part: v.part, ...id, ...(up ? { up } : {}), ...(up && right ? { right } : {}), ...(v.fixed === true ? { fixed: true } : {}), ...(v.front === true ? { front: true } : {}), ...(v.behind === true ? { behind: true } : {}), ...(pi ? { pi } : {}) };
+  return { kind: v.kind, look: v.look, ...(v.style === '3d' || (v.style === 'mo' && v.kind === 'pi') ? { style: v.style } : {}), ...(v.flip === true ? { flip: true } : {}), ...colours, part: v.part, ...id, ...(up ? { up } : {}), ...(up && right ? { right } : {}), ...(v.fixed === true ? { fixed: true } : {}), ...(v.front === true ? { front: true } : {}), ...(v.behind === true ? { behind: true } : {}), ...(typeof v.gap === 'number' && v.gap >= 0 && v.gap <= 1e4 ? { gap: v.gap } : {}), ...(pi ? { pi } : {}) };
 }
 
 /** What a π system's part keeps, made sound: undefined without an energy level or a coefficient. */
@@ -34,7 +34,7 @@ export function soundPiTag(value: unknown): PiTag | undefined {
   if (!v || typeof v !== 'object' || !whole(v.level, -1, MAX_PI_ATOMS) || !num(v.c, -1.001, 1.001)) return undefined;
   const k = Array.isArray(v.k) ? v.k.slice(0, 4 * MAX_PI_ATOMS).filter((b) => Array.isArray(b) && b.length === 3 && whole(b[0], 0, MAX_PI_ATOMS) && whole(b[1], 0, MAX_PI_ATOMS) && num(b[2], -20, 20)) : [];
   return {
-    level: v.level, c: v.c, ...(v.side === true ? { side: true } : {}), ...(v.equal === true ? { equal: true } : {}), ...(v.part === true ? { part: true } : {}), ...(v.off === true ? { off: true } : {}), ...(v.near === true ? { near: true } : {}), ...(num(v.clear, 0, 1) ? { clear: v.clear } : {}), ...(num(v.d, -1, 1) ? { d: v.d } : {}),
+    level: v.level, c: v.c, ...(v.side === true ? { side: true } : {}), ...(v.equal === true ? { equal: true } : {}), ...(v.part === true ? { part: true } : {}), ...(v.off === true ? { off: true } : {}), ...(v.near === true ? { near: true } : {}), ...(num(v.clear, 0, 0.95) ? { clear: v.clear } : {}), ...(num(v.d, -1, 1) ? { d: v.d } : {}),
     ...(whole(v.sheet, 0, MOST_SHEETS - 1) ? { sheet: v.sheet, ...(num(v.size, 0.01, 1e5) && num(v.w, 0.01, 1e6) ? { size: v.size, w: v.w } : {}) } : {}),
     ...(whole(v.e, 0, 2) ? { e: v.e } : {}), ...(num(v.h, -20, 20) ? { h: v.h } : {}), ...(k.length ? { k } : {}), ...(whole(v.electrons, 0, 2 * MAX_PI_ATOMS) ? { electrons: v.electrons } : {}), ...(v.set === 'streitwieser' ? { set: v.set } : {}),
   };

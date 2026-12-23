@@ -12513,7 +12513,7 @@ export class Editor {
 
   /** A single lobe as it will be placed: its point at `at`, pointing along `dir`. */
   private drawLobeGhost(ctx: CanvasRenderingContext2D, at: Vec, dir: Vec): void {
-    const on = [...this.doc.atoms.values()].find((a) => a.x === at.x && a.y === at.y);
+    const on = 'id' in at ? this.doc.atoms.get((at as Atom).id) : undefined;
     const sh = orbitalShapes(this.lobeSpec(dir), at, undefined, on && labelGap(this.doc, on.id))[0];
     const def = GEO_BY_ID.get(ORBITAL_LOBE);
     if (!def) return;

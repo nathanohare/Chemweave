@@ -9,7 +9,7 @@
 import type { Doc, OrbitalTag, Pin, Shape } from '../model';
 import type { Vec } from '../geom';
 import { isPathId, ORBITAL_LOBE } from '../design/geo';
-import { lobeAlong, lobeLength, LOBE_WIDTH } from './lobe-3d';
+import { lobeAlong, lobeLength, lobeStart, LOBE_WIDTH } from './lobe-3d';
 import type { V3 } from './perspective';
 import { makePin, shapeAxis } from './pins';
 import { atomNormal, awayFromBonds, facingBond, inPerspective, intoFrame } from './atom-frame';
@@ -44,8 +44,8 @@ export const ORBITAL_LOOKS: { value: OrbitalLook; label: string }[] = [
 ];
 
 export const ORBITAL_STYLES: { value: OrbitalStyle | '2d'; label: string }[] = [
-  { value: '2d', label: '2-D lobes' },
-  { value: '3d', label: '3-D lobes' },
+  { value: '2d', label: '2-D Lobes' },
+  { value: '3d', label: '3-D Lobes' },
 ];
 
 export interface OrbitalSpec {
@@ -126,6 +126,13 @@ export function labelGap(doc: Doc, id: number): (dir: Vec) => number {
 
 /** How far out a lobe starts, by its direction (labelGap). */
 type Gap = (dir: Vec) => number;
+/** How far out this part starts, clear of the label of the atom it is on now (0 for a sphere or ring, which are round the atom). */
+export function startNow(s: Pick<Shape, 'kind' | 'x1' | 'y1' | 'x2' | 'y2' | 'rot' | 'orb'>, gap: Gap): number {
+  const o = s.orb!, axis = s.kind === 'geo' ? shapeAxis(s) : null, up = o.up?.length === 3 ? o.up as V3 : null;
+  if (!axis) return 0;
+  const dir = !up ? null : o.kind === 'pi' ? up : lobeDirs(o.kind as OrbitalKind, up, (o.right?.length === 3 ? o.right as V3 : null) ?? across(up))?.[o.part]?.dir, cos = dir ? Math.min(1, Math.hypot(dir[0], dir[1])) : 1;
+  return lobeStart([axis.x * cos, axis.y * cos, 0], gap);
+}
 const none: Gap = () => 0;
 
 /** A lobe of length `len` with its point at `at`, pointing `angle` degrees clockwise from up. */
@@ -150,8 +157,11 @@ export const NEARER = 0.03;
 const short = (v: number): number => Math.round(v * 1e6) / 1e6 || 0;
 
 /** The shapes of an orbital centred on `at` (in drawing order: the back lobe first), each tagged with how it was asked for. */
-export function orbitalShapes(spec: OrbitalSpec, at: Vec, id?: number, gap: Gap = none): Omit<Shape, 'id'>[] {
-  return untaggedShapes(spec, at, gap).map((sh, part) => ({ ...sh, orb: tagOf(spec, part, id) }));
+export function orbitalShapes(spec: OrbitalSpec, at: Vec, id?: number, gap?: Gap): Omit<Shape, 'id'>[] {
+  return untaggedShapes(spec, at, gap ?? none).map((sh, part) => {
+    const s = { ...sh, orb: tagOf(spec, part, id) };
+    return gap ? { ...s, orb: { ...s.orb, gap: short(startNow(s, gap)) } } : s;
+  });
 }
 
 function untaggedShapes(spec: OrbitalSpec, at: Vec, gap: Gap): Omit<Shape, 'id'>[] {
@@ -264,15 +274,16 @@ export function readOrbital(parts: Shape[]): { spec: OrbitalSpec; at: Vec } | nu
     const l = lobeDirs(kind, up, right ?? across(up))[part.orb!.part];
     const size = l ? lobeLength(part) / l.k : Math.abs(part.x2 - part.x1) / 2 / 0.62;
     // (where the lobe is drawn for an atom at the origin says how far its middle is from the atom)
-    const off = l ? shapeCentre(lobeAlong({ x: 0, y: 0 }, l.dir, size * l.k)) : { x: 0, y: 0 }, mid = shapeCentre(part);
+    const off = l ? shapeCentre(lobeAlong({ x: 0, y: 0 }, l.dir, size * l.k)) : { x: 0, y: 0 }, mid = shapeCentre(part), out = l && part.orb!.gap ? shapeAxis(part) : null;
+    if (out) { off.x += out.x * part.orb!.gap!; off.y += out.y * part.orb!.gap!; }
     return { spec: { ...base, up, ...(right ? { right } : {}), angle: angleOfDir({ x: up[0], y: up[1] }), size }, at: { x: mid.x - off.x, y: mid.y - off.y } };
   }
   // a lobe tells the angle, the size and the middle (its point)
   const lobe = tagged.find((s) => s.kind === 'geo' && lobeOf(kind, s.orb!.part));
   if (lobe) {
     const g = lobeOf(kind, lobe.orb!.part)!;
-    const len = Math.abs(lobe.y2 - lobe.y1), r = ((lobe.rot ?? 0) * Math.PI) / 180, mid = shapeCentre(lobe);
-    return { spec: { ...base, angle: degrees((lobe.rot ?? 0) - g.off), size: len / g.k }, at: { x: mid.x - (Math.sin(r) * len) / 2, y: mid.y + (Math.cos(r) * len) / 2 } };
+    const len = Math.abs(lobe.y2 - lobe.y1), r = ((lobe.rot ?? 0) * Math.PI) / 180, mid = shapeCentre(lobe), out = len / 2 + (lobe.orb!.gap ?? 0);
+    return { spec: { ...base, angle: degrees((lobe.rot ?? 0) - g.off), size: len / g.k }, at: { x: mid.x - Math.sin(r) * out, y: mid.y + Math.cos(r) * out } };
   }
   // an s orbital's sphere (or a dz²'s ring on its own): its middle, and its size across
   const o = tagged[0];
@@ -410,7 +421,7 @@ export function putOrbital(doc: Doc, given: OrbitalSpec, at: Vec, atom?: number,
   const spec = atom !== undefined && !given.up && given.kind !== 's' && inPerspective(doc, atom) ? { ...given, ...standing(doc, given, atom) } : given;
   const depth = orbitalDepths(spec);
   // (put in from the back, so the part nearest the reader is drawn last)
-  const shapes = orbitalShapes(spec, at, newOrbitalId(doc), atom !== undefined ? labelGap(doc, atom) : none).sort((a, b) => depth[a.orb!.part] - depth[b.orb!.part]);
+  const shapes = orbitalShapes(spec, at, newOrbitalId(doc), atom !== undefined ? labelGap(doc, atom) : undefined).sort((a, b) => depth[a.orb!.part] - depth[b.orb!.part]);
   const g = grp ?? (shapes.length > 1 ? newGroupNumber(doc) : undefined);
   return shapes.map((sh) => {
     const flat = atom !== undefined ? makePin(doc, 'atom', [atom], shapeCentre(sh), shapeAxis(sh)) ?? undefined : undefined;

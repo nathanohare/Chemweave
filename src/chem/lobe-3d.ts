@@ -19,7 +19,7 @@ export const LOBE_WIDTH = 0.56;
 const IN_PAGE = 0.035;
 
 /** The balloon's half width and height along its axis from the point (both as shares of its length), in steps: its right side, a curve of two parts. */
-const PROFILE: { t: number; r: number }[] = (() => {
+export const PROFILE: { t: number; r: number }[] = (() => {
   // (the right side of ORBITAL_LOBE's curves, from the point at the bottom up)
   const parts = [[[0.5, 1], [0.64, 0.88], [1, 0.56], [1, 0.28]], [[1, 0.28], [1, 0.09], [0.83, 0], [0.5, 0]]];
   const out: { t: number; r: number }[] = [];
@@ -88,9 +88,15 @@ function lobeShape(sin: number): { geo: string; lo: number; hi: number; half: nu
 
 const turned = (axis: { x: number; y: number }): number => { const r = Math.round((((Math.atan2(axis.x, -axis.y) * 180) / Math.PI) + 360) * 1e6) / 1e6 % 360; return r; };
 
+/** How far out a lobe pointing along `dir` (a unit vector) starts; one seen nearly end-on stays round its atom. */
+export function lobeStart(dir: V3, gap: (dir: Vec) => number): number {
+  const cos = Math.hypot(dir[0], dir[1]);
+  return cos > 0.15 ? gap({ x: dir[0] / cos, y: dir[1] / cos }) * Math.min(1, (cos - 0.15) / 0.35) : 0;
+}
+
 /**
  * A lobe of length `len` with its point at `at`, pointing along `dir` (a unit vector). `gap`: how far from there it
- * starts, clear of its atom's label; one seen nearly end-on stays round its atom.
+ * starts, clear of its atom's label (lobeStart).
  */
 export function lobeAlong(at: Vec, dir: V3, len: number, gap: (dir: Vec) => number = () => 0): Pick<Shape, 'kind' | 'geo' | 'x1' | 'y1' | 'x2' | 'y2' | 'rot'> {
   const cos = Math.hypot(dir[0], dir[1]), sin = Math.min(1, Math.abs(dir[2]));
@@ -98,8 +104,7 @@ export function lobeAlong(at: Vec, dir: V3, len: number, gap: (dir: Vec) => numb
   const ax = cos > 1e-6 ? { x: dir[0] / cos, y: dir[1] / cos } : { x: 0, y: -1 };
   const flat = sin < IN_PAGE, s = flat ? null : lobeShape(sin);
   const lo = s ? s.lo * len : 0, hi = s ? s.hi * len : len, half = s ? s.half * len : (LOBE_WIDTH * len) / 2;
-  const off = cos > 0.15 ? gap(ax) * Math.min(1, (cos - 0.15) / 0.35) : 0;
-  const mid = (lo + hi) / 2 + off, h = (hi - lo) / 2;
+  const mid = (lo + hi) / 2 + lobeStart(dir, gap), h = (hi - lo) / 2;
   const cx = at.x + ax.x * mid, cy = at.y + ax.y * mid, rot = turned(ax);
   return { kind: 'geo', geo: s ? s.geo : ORBITAL_LOBE, x1: cx - half, y1: cy - h, x2: cx + half, y2: cy + h, ...(rot ? { rot } : {}) };
 }

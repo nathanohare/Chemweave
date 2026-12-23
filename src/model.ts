@@ -1514,6 +1514,8 @@ export interface OrbitalTag {
   front?: boolean;
   /** All of it is drawn behind the structure, wherever its lobes are in space. */
   behind?: boolean;
+  /** How far from its atom this lobe starts, clear of the label (chem/orbitals.ts labelGap). Not set for one on no atom, or drawn before lobes kept off labels. */
+  gap?: number;
   /** A π system's orbital (kind 'pi'; chem/pi-orbitals.ts): the same on every part but for `c`, `e` and `h`, which are its atom's. */
   pi?: PiTag;
 }

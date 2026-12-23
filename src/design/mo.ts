@@ -778,7 +778,7 @@ export function mixOf(levels: MoLevel[], mo: MoLevel): MoMix | null {
 }
 
 type Piece = Omit<Shape, 'id'>;
-const untag = (s: Piece): Piece => { const { orb: _o, ...rest } = s; return rest; };
+const untag = (s: Piece): Piece => { const { orb: _o, ...rest } = s; return rest.fill === 'shaded' ? { ...rest, gradRadial: true } : rest; };
 
 /** How far an orbital reaches along the bond from its centre: towards the other atom (its big lobe) and away. */
 const reach = (k: MoAo, u: number): { front: number; back: number; half: number } => {

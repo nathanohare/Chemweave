@@ -611,7 +611,7 @@ export function askMo(
       <div class="dlg-periph-opts">
         <label class="ask-row ask-check" data-row="mixing"><input name="mixing" type="checkbox" /><span class="mo-mix-head">π Below σ (2s–2p Mixing)</span></label>
         <label class="ask-row ask-check"><input name="pictures" type="checkbox" /><span>Orbital lobe pictures</span></label>
-        <label class="ask-row" data-row="picture-look"><span class="ask-name">Picture Style</span><select name="pictureLook"><option value="shaded">Shaded</option><option value="colour">Color</option><option value="outline">Outline</option></select></label>
+        <label class="ask-row" data-row="picture-look"><span class="ask-name">Picture Style</span><select name="pictureLook"><option value="shaded">Shaded</option><option value="solid">Solid Black</option><option value="colour">Color</option><option value="outline">Outline</option></select></label>
         <label class="ask-row ask-check"><input name="axis" type="checkbox" /><span>Energy axis</span></label>
         <label class="ask-row ask-check"><input name="labelBack" type="checkbox" /><span>White background behind names</span></label>
       </div>

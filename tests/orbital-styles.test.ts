@@ -4,7 +4,10 @@
 // blended surface; clear of the labels under them, and the same object whichever way they are drawn.
 
 import { describe, expect, it } from 'vitest';
-import { flatten, insideOutline, moveSteps, shapeOutline } from '../src/design/geo';
+import { energyDrawn } from '../src/design/energy';
+import { flatten, insideOutline, moveSteps, ORBITAL_LOBE, shapeOutline } from '../src/design/geo';
+import { LOBE_WIDTH, PROFILE } from '../src/chem/lobe-3d';
+import { followPins } from '../src/chem/pins';
 import { labelGap, putOrbital, readOrbital } from '../src/chem/orbitals';
 import { readPi, redrawPi, shows, untinted, type PiLook } from '../src/chem/pi-orbitals';
 import { piSurface, SHEET_EDGES } from '../src/chem/pi-surface';
@@ -168,5 +171,95 @@ describe('the tint of a selected orbital', () => {
     // (a piece of light selected alone is marked)
     const light = seen(doc).find((s) => s.orb!.pi!.sheet! % SHEET_EDGES)!;
     expect(untinted(doc, new Set([light.id])).size).toBe(0);
+  });
+});
+
+describe('what is done by hand, and what changes under an orbital', () => {
+  const shape = (doc: Doc, id: number) => doc.shapes.get(id)!;
+  const lobes = (doc: Doc) => seen(doc).filter((s) => s.orb!.pi!.sheet === undefined);
+  const p = (doc: Doc, atom: number, size = 12) => { const a = doc.atoms.get(atom)!; return doc.edit('p', () => putOrbital(doc, { kind: 'p', look: 'shaded', angle: 0, size }, a, atom)); };
+
+  it('lobes move out from a label that comes, grows or goes, and keep what was done to them', () => {
+    const { doc, atoms } = polyene(4), a = doc.atoms.get(atoms[1])!, [, up] = p(doc, atoms[1]);
+    doc.edit('Narrower', () => doc.updateShape(up, { x1: shape(doc, up).x1 + 1, x2: shape(doc, up).x2 - 1 }));
+    const before = snapshot(doc), bottom = () => shape(doc, up).y2, wide = shape(doc, up).x2 - shape(doc, up).x1;
+    expect(bottom()).toBeCloseTo(a.y, 6);
+    doc.edit('Nitrogen', () => doc.updateAtom(atoms[1], { z: 7 }));
+    const clear = a.y - bottom();
+    expect(clear).toBeCloseTo(labelGap(doc, atoms[1])({ x: 0, y: -1 }), 5);
+    expect(clear).toBeGreaterThan(3);
+    expect(shape(doc, up).x2 - shape(doc, up).x1).toBeCloseTo(wide, 6);
+    doc.edit('Carbon', () => doc.updateAtom(atoms[1], { z: 6 }));
+    expect(bottom()).toBeCloseTo(a.y, 5);
+    doc.undo(); doc.undo();
+    expect(snapshot(doc)).toBe(before);
+  });
+
+  it('so do the lobes of a π system when a carbon is shown', () => {
+    const { doc, atoms } = polyene(4);
+    addPi(doc, atoms, { side: true, level: 1 });
+    const own = () => lobes(doc).filter((s) => s.pin!.ref[0] === atoms[0] && s.orb!.part % 2 === 0)[0].y2;
+    const y = own();
+    doc.edit('Show Carbon', () => doc.updateAtom(atoms[0], { showCarbon: true }));
+    expect(y - own()).toBeGreaterThan(3);
+  });
+
+  it('an orbital taken off its atom is redrawn where it is', () => {
+    const { doc, atoms } = phenoxide(), ids = p(doc, atoms[6]), a = doc.atoms.get(atoms[6])!, o = readOrbital(ids.map((id) => shape(doc, id)))!;
+    expect(o.at.x).toBeCloseTo(a.x, 5);
+    expect(o.at.y).toBeCloseTo(a.y, 5);
+  });
+
+  it('a color, line or size set by hand stays through 2-D and 3-D, a new transparency and a change elsewhere', () => {
+    const { doc, atoms } = polyene(4);
+    addPi(doc, atoms, { level: 1 });
+    turn(doc, [1, 0, 0], 60);
+    const mine = () => lobes(doc).find((s) => s.orb!.part === 1)!;
+    doc.edit('By hand', () => doc.updateShape(mine().id, { fillColor: '#228833', lineWidth: 2 }));
+    redraw(doc, { style: '3d' });
+    expect(mine()).toMatchObject({ fillColor: '#228833', lineWidth: 2 });
+    const box = { x1: mine().x1 - 3, x2: mine().x2 + 3 };
+    doc.edit('Wider', () => doc.updateShape(mine().id, box));
+    followPins(doc);
+    expect(mine()).toMatchObject(box);
+    redraw(doc, { style: 'mo' });
+    const sheet = silhouettes(doc)[0].id;
+    doc.edit('Green', () => doc.updateShape(sheet, { fillColor: '#228833' }));
+    const which = shape(doc, sheet).orb!.pi!.sheet, now = () => silhouettes(doc).find((s) => s.orb!.pi!.sheet === which)!;
+    redraw(doc, { clear: 0.65 });
+    expect(now()).toMatchObject({ fillColor: '#228833', transparency: 0.65 });
+  });
+
+  it('3-D lobes keep their size through turns and changes, whether or not the nearer are larger', () => {
+    for (const near of [true, false]) {
+      const { doc, atoms } = build([{}, {}, { charge: 1 }], [[0, 1, 2], [1, 2, 1]]);
+      addPi(doc, atoms, { level: 0, size: 12, equal: true });
+      redraw(doc, { style: '3d', near });
+      for (let i = 0; i < 8; i++) { turn(doc, [1, 0.3, 0], 9); redraw(doc, { flip: i % 2 === 0 }); }
+      expect(readPi(piParts(doc))!.look.size).toBeCloseTo(12, 1);
+    }
+  });
+
+  it('a surface too small or large to work out is drawn as lobes, never as nothing', () => {
+    const { doc, atoms } = polyene(4);
+    addPi(doc, atoms, { level: 1, side: true });
+    redraw(doc, { style: 'mo', size: 0.2 });
+    expect(seen(doc).length).toBeGreaterThan(0);
+  });
+
+  it('an ordinary shaded oval that once had a gradient is shaded in its own color', () => {
+    const oval = { id: 1, kind: 'oval', x1: 0, y1: 0, x2: 10, y2: 10, filled: true, fill: 'shaded', fillColor: '#0000ff', fill2: '#ff0000' } as Shape;
+    expect(fillShade(oval)!.light).toBeUndefined();
+    expect(fillShade({ ...oval, orb: { kind: 's', look: 'shaded', part: 0 } })!.light).toBeDefined();
+  });
+
+  it('the solid lobe has the outline of the flat one', () => {
+    const flat = flatten(moveSteps(shapeOutline({ kind: 'geo', geo: ORBITAL_LOBE } as Shape, 1, 1).body, 0, 0)).flat();
+    for (const { t, r } of PROFILE) expect(Math.min(...flat.map((v) => Math.hypot(v.x - (0.5 + r / LOBE_WIDTH), v.y - (1 - t))))).toBeLessThan(0.05);
+  });
+
+  it('an s orbital on a species of an energy diagram is not one of the balls the diagram draws', () => {
+    const { doc, atoms } = polyene(2), a = doc.atoms.get(atoms[0])!;
+    for (const style of [undefined, '3d'] as const) for (const id of doc.edit('s', () => putOrbital(doc, { kind: 's', look: 'shaded', angle: 0, size: 12, ...(style ? { style } : {}) }, a, a.id))) expect(energyDrawn(shape(doc, id))).toBe(false);
   });
 });

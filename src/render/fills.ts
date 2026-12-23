@@ -382,15 +382,15 @@ export interface FillShade {
 export function fillShade(s: Shape): FillShade | null {
   if (!s.filled || (s.fill !== 'shaded' && s.fill !== 'gradient')) return null;
   const c = fillInk(s), shaded = s.fill === 'shaded';
-  if (shaded && (isLobe(s) || (s.kind === 'oval' && !!s.fill2))) return { shaded, radial: true, angle: 0, light: lobeLight(s), ...lobeTones(s, c) };
+  if (shaded && isLobe(s)) return { shaded, radial: true, angle: 0, light: lobeLight(s), ...lobeTones(s, c) };
   return {
     shaded, from: shaded ? tint(c, SHADE) : c, to: shaded ? c : s.fill2 ?? '#ffffff',
     radial: shaded ? s.kind === 'oval' : !!s.gradRadial, angle: shaded ? 45 : s.gradAngle ?? 90,
   };
 }
 
-/** Whether a shape is a lobe of an orbital, whichever way it is seen (chem/lobe-3d.ts). */
-const isLobe = (s: Pick<Shape, 'kind' | 'geo' | 'orb'>): boolean => s.kind === 'geo' && (s.geo === ORBITAL_LOBE || (!!s.orb && isPathId(s.geo)));
+/** Whether a shape is part of an orbital, whichever way it is seen (chem/lobe-3d.ts); one that is no orbital's any more (dragged off its atom, or in a molecular orbital diagram's pictures) is marked by `gradRadial`. */
+const isLobe = (s: Pick<Shape, 'kind' | 'geo' | 'orb' | 'gradRadial'>): boolean => (s.kind === 'geo' && s.geo === ORBITAL_LOBE) || ((!!s.orb || !!s.gradRadial) && (s.kind === 'oval' || (s.kind === 'geo' && isPathId(s.geo))));
 
 /** The upper left of the page, as a lobe turned with `rot` (and mirrored) has it in its own box. */
 function lobeLight(s: Pick<Shape, 'rot' | 'flipH' | 'flipV'>): Vec {
