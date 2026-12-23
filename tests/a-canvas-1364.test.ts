@@ -336,9 +336,12 @@ it('the isotope pattern of a very large formula shows its tallest peak', () => {
   expect(html).toContain('<td>100.0%</td>');
   expect(html.match(/%<\/td>/g)!.length).toBeLessThanOrEqual(12);
   // (and the Spreadsheet's Isotope Pattern lists the same peaks)
-  const ion = { formula: 'C2000H4002' } as never, listed = listedPeaks(ion, '[M]+') as number[];
-  expect(Math.max(...listed.map((k) => isotopeValue('ISOABUND', ion, '[M]+', k) as number))).toBeCloseTo(100, 6);
-  expect(listed.length).toBeLessThanOrEqual(12);
+  // (also where M itself is too small to be kept at all: Br50, C2800H5602 and a formula as large as a protein's)
+  for (const formula of ['C2000H4002', 'Br50', 'C2800H5602', 'C6400H9900N1700O2000S40']) {
+    const ion = { formula } as never, listed = listedPeaks(ion, '[M]+') as number[];
+    expect(Math.max(...listed.map((k) => isotopeValue('ISOABUND', ion, '[M]+', k) as number)), formula).toBeCloseTo(100, 6);
+    expect(listed.length).toBeLessThanOrEqual(12);
+  }
 });
 
 it('a new lab calculation never gets the id of a deleted one, which labels in drawings may still name', () => {

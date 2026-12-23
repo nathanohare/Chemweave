@@ -202,7 +202,8 @@ export function isotopeValue(name: string, src: IsotopeSource, adductText: strin
 export function listedPeaks(src: IsotopeSource, adductText: string, min = 0.5): number[] | CellError {
   const got = ionPeaks(src, adductText);
   if ('code' in got) return got;
-  const w = peakWindow(got.peaks.map((p) => p?.rel ?? 0), min);
+  // (a hole where a peak is too small to keep, M itself of Br50 among them, is a 0: map would skip it)
+  const w = peakWindow(Array.from(got.peaks, (p) => p?.rel ?? 0), min);
   return w ? Array.from({ length: w[1] - w[0] + 1 }, (_, i) => w[0] + i) : [];
 }
 
